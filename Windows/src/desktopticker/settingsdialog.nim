@@ -3,10 +3,13 @@
 ## original config on Cancel so the caller can revert any live preview.
 
 import winim
+import winim/inc/commdlg
 import std/[strutils]
 import ./config
 
 proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
+
+
 
 const
   DLG_CLASS  = "DTSettings"
@@ -19,8 +22,7 @@ const
   IDC_SPEED      = 2003
   IDC_MAXITEMS   = 2004
   IDC_TIMEOUT    = 2005
-  IDC_FONTFAM    = 2006
-  IDC_FONTSIZE   = 2007
+  IDC_FONTBTN    = 2006   # "Choose Font…" button — replaces separate family+size edits
   IDC_WIDTH      = 2008
   IDC_OLDDAYS    = 2009
   IDC_OLDHOURS   = 2010
@@ -38,6 +40,11 @@ const
   TBM_SETRANGE = 0x0406
   TBM_SETPOS   = 0x0405
   TBS_AUTOTICKS = 0x0001'i32
+
+  # ChooseFont flags
+  CF_SCREENFONTS         = 0x00000001'i32
+  CF_INITTOLOGFONTSTRUCT = 0x00000040'i32
+  CF_NOVERTFONTS         = 0x01000000'i32
 
 type SettingsCtx = object
   original:  Config
@@ -100,8 +107,8 @@ proc readDialogToConfig(hwnd: HWND): Config =
   result.scrollSpeedPxPerSec    = max(1, getSpinInt(hwnd, IDC_SPEED))
   result.maxItemsPerFeed        = max(1, getSpinInt(hwnd, IDC_MAXITEMS))
   result.feedTimeoutSec         = max(1, getSpinInt(hwnd, IDC_TIMEOUT))
-  result.fontFamily             = getEditTextW(hwnd, IDC_FONTFAM)
-  result.fontPointSize          = max(6, getSpinInt(hwnd, IDC_FONTSIZE))
+  result.fontFamily             = gCtx.current.fontFamily
+  result.fontPointSize          = gCtx.current.fontPointSize
   result.tickerWidth            = max(100, getSpinInt(hwnd, IDC_WIDTH))
   result.oldAfterDays           = max(0, getSpinInt(hwnd, IDC_OLDDAYS))
   result.oldAfterHours          = max(0, getSpinInt(hwnd, IDC_OLDHOURS))
@@ -146,8 +153,9 @@ proc populateDialog(hwnd: HWND) =
   SetWindowTextW(GetDlgItem(hwnd, IDC_SPEED),    newWideCString($cfg.scrollSpeedPxPerSec))
   SetWindowTextW(GetDlgItem(hwnd, IDC_MAXITEMS), newWideCString($cfg.maxItemsPerFeed))
   SetWindowTextW(GetDlgItem(hwnd, IDC_TIMEOUT),  newWideCString($cfg.feedTimeoutSec))
-  SetWindowTextW(GetDlgItem(hwnd, IDC_FONTFAM),  newWideCString(cfg.fontFamily))
-  SetWindowTextW(GetDlgItem(hwnd, IDC_FONTSIZE),  newWideCString($cfg.fontPointSize))
+  let fontLbl = (if cfg.fontFamily.len > 0: cfg.fontFamily else: "Segoe UI") &
+                ", " & $cfg.fontPointSize & "pt"
+  SetWindowTextW(GetDlgItem(hwnd, IDC_FONTBTN),  newWideCString(fontLbl))
   SetWindowTextW(GetDlgItem(hwnd, IDC_WIDTH),    newWideCString($cfg.tickerWidth))
   SetWindowTextW(GetDlgItem(hwnd, IDC_OLDDAYS),  newWideCString($cfg.oldAfterDays))
   SetWindowTextW(GetDlgItem(hwnd, IDC_OLDHOURS), newWideCString($cfg.oldAfterHours))
@@ -180,10 +188,8 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_MAXITEMS); y += 28
     makeLabel(hwnd, "Feed timeout (sec):", L, y, LW, 20)
     discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_TIMEOUT); y += 28
-    makeLabel(hwnd, "Font family:", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 200, 20, IDC_FONTFAM); y += 28
-    makeLabel(hwnd, "Font size (pt):", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_FONTSIZE); y += 28
+    makeLabel(hwnd, "Font:", L, y, LW, 20)
+    makeButton(hwnd, "Choose Font...", EX, y, 200, 22, IDC_FONTBTN); y += 30
     makeLabel(hwnd, "Window width (px):", L, y, LW, 20)
     discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_WIDTH); y += 28
     makeLabel(hwnd, "Dim after days:", L, y, LW, 20)
@@ -218,7 +224,39 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_COMMAND:
     let id = LOWORD(wParam)
-    if id == IDC_APPLY:
+    if id == IDC_FONTBTN:
+      var lf: LOGFONTW
+      let famWide = newWideCString(
+        if gCtx.current.fontFamily.len > 0: gCtx.current.fontFamily else: "Segoe UI")
+      copyMem(addr lf.lfFaceName[0], unsafeAddr famWide[0],
+              min(famWide.len + 1, LF_FACESIZE) * sizeof(WCHAR))
+      let hdc = GetDC(hwnd)
+      lf.lfHeight = -MulDiv(gCtx.current.fontPointSize.int32,
+                             GetDeviceCaps(hdc, LOGPIXELSY), 72)
+      discard ReleaseDC(hwnd, hdc)
+      var cf: TCHOOSEFONTW
+      cf.lStructSize = DWORD(sizeof(TCHOOSEFONTW))
+      cf.hwndOwner   = hwnd
+      cf.lpLogFont   = addr lf
+      cf.Flags       = DWORD(CF_SCREENFONTS or CF_INITTOLOGFONTSTRUCT or CF_NOVERTFONTS)
+      if ChooseFontW(addr cf) != 0:
+        var fam = ""
+        for i in 0 ..< LF_FACESIZE:
+          if lf.lfFaceName[i] == 0: break
+          let c = lf.lfFaceName[i].int
+          if c < 0x80: fam.add(char(c))
+          elif c < 0x800:
+            fam.add(char(0xC0 or (c shr 6))); fam.add(char(0x80 or (c and 0x3F)))
+          else:
+            fam.add(char(0xE0 or (c shr 12)))
+            fam.add(char(0x80 or ((c shr 6) and 0x3F)))
+            fam.add(char(0x80 or (c and 0x3F)))
+        let pt = max(6, cf.iPointSize div 10)
+        gCtx.current.fontFamily    = fam
+        gCtx.current.fontPointSize = pt
+        SetWindowTextW(GetDlgItem(hwnd, IDC_FONTBTN),
+                       newWideCString(fam & ", " & $pt & "pt"))
+    elif id == IDC_APPLY:
       let newCfg = readDialogToConfig(hwnd)
       gCtx.original = newCfg   # update baseline so Cancel won't revert past this point
       gCtx.current  = newCfg
