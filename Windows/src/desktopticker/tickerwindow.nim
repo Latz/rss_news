@@ -197,9 +197,8 @@ proc applyFont*(s: var TickerState) =
   discard ReleaseDC(HWND(0), hdc2)
 
   s.winH      = int32(lineH) + VertPadPx
-  s.dotRadius = max(2, int(lineH) div 5)
-  let gap      = max(4, int(lineH) div 4)
-  s.separatorW = gap * 2 + s.dotRadius * 2
+  s.dotRadius = 2
+  s.separatorW = s.dotRadius * 2 + 6   # 3px each side
 
   if s.hwnd != HWND(0):
     discard SetWindowPos(s.hwnd, HWND(0), 0, 0, s.winW, s.winH,
@@ -326,7 +325,7 @@ proc drawTicker(g: ptr GpGraphics, s: var TickerState) =
       if isHov:
         discard GdipFillRectangle(g, br, titleXf, H-2, REAL(seg.titleWidth), 1)
 
-      let dotCx = baseXf + REAL(seg.endX) + REAL(s.separatorW) / 2
+      let dotCx = baseXf + REAL(seg.endX) - 1 + REAL(s.separatorW) / 2
       let dotCy = H / 2
       let dr    = REAL(s.dotRadius)
       discard GdipFillEllipse(g, br, dotCx-dr, dotCy-dr, dr*2, dr*2)
@@ -495,7 +494,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
       discard TrackMouseEvent(addr tme)
 
       var newKey = ""
-      if x >= HorizPadPx and x < gState.winW - HorizPadPx:
+      if x >= gState.winH and x < gState.winW - HorizPadPx:
         let seg = segmentAt(gState.segments, gState.totalWidth,
                              gState.scrollXf.int, x.int - HorizPadPx)
         if seg.headline.title.len > 0:
