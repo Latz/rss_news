@@ -197,8 +197,8 @@ proc applyFont*(s: var TickerState) =
   discard ReleaseDC(HWND(0), hdc2)
 
   s.winH      = int32(lineH) + VertPadPx
-  s.dotRadius = max(3, int(lineH) div 4)
-  let gap      = max(6, int(lineH) div 2)
+  s.dotRadius = max(2, int(lineH) div 5)
+  let gap      = max(4, int(lineH) div 4)
   s.separatorW = gap * 2 + s.dotRadius * 2
 
   if s.hwnd != HWND(0):
