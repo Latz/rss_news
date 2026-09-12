@@ -1,0 +1,16 @@
+# Nim build artifacts
+nimcache/
+*.exe
+*.o
+*.a
+*.dll
+
+# Nimble
+.nimble/
+nimble.lock
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*~
