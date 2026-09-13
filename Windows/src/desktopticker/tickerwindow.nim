@@ -347,9 +347,11 @@ proc renderFrame(hwnd: HWND) =
   drawTicker(gState.dibG, gState)
   release(gSegLock)
   let screenDC = GetDC(HWND(0))
-  var ptDst = POINT(x: gState.wndX, y: gState.wndY)
-  var ptSrc = POINT(x: 0,           y: 0)
-  var sz    = SIZE(cx: gState.winW,  cy: gState.winH)
+  var rc: RECT
+  discard GetWindowRect(hwnd, addr rc)
+  var ptDst = POINT(x: rc.left, y: rc.top)
+  var ptSrc = POINT(x: 0,       y: 0)
+  var sz    = SIZE(cx: gState.winW, cy: gState.winH)
   var bf    = BLENDFUNCTION(BlendOp: 0, BlendFlags: 0,
                              SourceConstantAlpha: gState.opacity, AlphaFormat: 0)
   discard UpdateLayeredWindow(hwnd, screenDC, addr ptDst, addr sz,
@@ -486,6 +488,12 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
           gState.dragging = true
           ReleaseCapture()
           discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION), 0)
+          gState.dragging    = false
+          gState.hoverPaused = false
+          gState.hoveredKey  = ""
+          gState.dragStartX  = x
+          gState.dragStartY  = y
+          hideTooltip(gState)
     else:
       var tme: TTRACKMOUSEEVENT
       tme.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
@@ -554,6 +562,10 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 1
 
   of WM_EXITSIZEMOVE:
+    gState.dragging    = false
+    gState.hoverPaused = false
+    gState.hoveredKey  = ""
+    hideTooltip(gState)
     if not gState.onGeomChanged.isNil: gState.onGeomChanged()
     result = 0
 
