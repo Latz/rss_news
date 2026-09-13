@@ -99,6 +99,7 @@ var gdipToken      {.global.}: ULONG_PTR
 var gSegLock       {.global.}: Lock       # guards gState.segments / totalWidth swap
 var gRenderThread  {.global.}: Thread[HWND]
 var gRenderRunning {.global.}: bool
+var gPosEstablished{.global.}: bool       # first UpdateLayeredWindow has set position
 
 # ── GDI+ helpers ──────────────────────────────────────────────────────────────
 
@@ -347,15 +348,23 @@ proc renderFrame(hwnd: HWND) =
   drawTicker(gState.dibG, gState)
   release(gSegLock)
   let screenDC = GetDC(HWND(0))
-  var rc: RECT
-  discard GetWindowRect(hwnd, addr rc)
-  var ptDst = POINT(x: rc.left, y: rc.top)
-  var ptSrc = POINT(x: 0,       y: 0)
+  var ptSrc = POINT(x: 0, y: 0)
   var sz    = SIZE(cx: gState.winW, cy: gState.winH)
   var bf    = BLENDFUNCTION(BlendOp: 0, BlendFlags: 0,
                              SourceConstantAlpha: gState.opacity, AlphaFormat: 0)
-  discard UpdateLayeredWindow(hwnd, screenDC, addr ptDst, addr sz,
-                               gState.dibDC, addr ptSrc, COLORREF(0), addr bf, ULW_ALPHA)
+  if not gPosEstablished:
+    # First call must supply pptDst so the layered surface has an initial
+    # position; subsequent calls leave it nil so the render thread never
+    # fights with the OS over where the window is (which breaks hover tracking).
+    var rc: RECT
+    discard GetWindowRect(hwnd, addr rc)
+    var ptDst = POINT(x: rc.left, y: rc.top)
+    discard UpdateLayeredWindow(hwnd, screenDC, addr ptDst, addr sz,
+                                 gState.dibDC, addr ptSrc, COLORREF(0), addr bf, ULW_ALPHA)
+    gPosEstablished = true
+  else:
+    discard UpdateLayeredWindow(hwnd, screenDC, nil, addr sz,
+                                 gState.dibDC, addr ptSrc, COLORREF(0), addr bf, ULW_ALPHA)
   discard ReleaseDC(HWND(0), screenDC)
 
 # Dedicated render thread — advances scroll position and presents via
