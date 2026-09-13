@@ -9,45 +9,7 @@ import ./config
 
 proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 
-# ── dark mode ─────────────────────────────────────────────────────────────────
 
-const
-  DWMWA_USE_IMMERSIVE_DARK_MODE = 20'u32
-  DARK_BG  = COLORREF(0x001E1E1E)   # RGB(30,30,30)  dialog background
-  DARK_MID = COLORREF(0x00323232)   # RGB(50,50,50)  edit fields
-  DARK_FG  = COLORREF(0x00E6E6E6)   # RGB(230,230,230) text
-
-# Persistent wide strings — avoids passing a GC-managed temporary to a C
-# function, which could be collected before the callee reads the pointer.
-var wsNoTheme {.global.} = newWideCString("")
-
-# Persistent brushes — WM_CTLCOLOR* must return a brush that stays alive
-# until the next paint; creating one per message and immediately freeing
-# it causes use-after-free in the control's renderer.
-var gBrBg   {.global.}: HBRUSH
-var gBrEdit {.global.}: HBRUSH
-
-proc ensureDarkBrushes() =
-  if gBrBg   == HBRUSH(0): gBrBg   = CreateSolidBrush(DARK_BG)
-  if gBrEdit == HBRUSH(0): gBrEdit = CreateSolidBrush(DARK_MID)
-
-proc optInDarkMode() =
-  # SetPreferredAppMode(ForceDark=2) via uxtheme ordinal 138.
-  # Do NOT call RefreshImmersiveColorPolicyState here — that broadcasts
-  # WM_THEMECHANGED process-wide and invalidates the ticker's layered surface.
-  type SetPrefProc = proc(mode: int32): int32 {.stdcall.}
-  let lib = LoadLibraryW("uxtheme.dll")
-  if lib == HMODULE(0): return
-  let fn = GetProcAddress(lib, cast[LPCSTR](138))
-  if fn != nil: discard cast[SetPrefProc](fn)(2)
-  discard FreeLibrary(lib)
-
-proc darkChildCallback(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
-  # Strip visual styles so WM_CTLCOLOR* from the parent is respected.
-  # wsNoTheme is a persistent module-level WideCString — safe across the call.
-  discard SetWindowTheme(child, wsNoTheme, wsNoTheme)
-  discard InvalidateRect(child, nil, TRUE)
-  result = TRUE
 
 const
   DLG_CLASS  = "DTSettings"
@@ -213,7 +175,6 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
                       lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_CREATE:
-    discard SetWindowTheme(hwnd, wsNoTheme, wsNoTheme)
     let L = 10'i32; let LW = 130'i32; let EX = 150'i32; let EW = 250'i32
     var y: int32 = 10
 
@@ -250,43 +211,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     makeButton(hwnd, "Apply",  WND_W - 180, y, 80, 28, IDC_APPLY)
     makeButton(hwnd, "Cancel", WND_W -  90, y, 80, 28, IDC_CANCEL)
     populateDialog(hwnd)
-    discard EnumChildWindows(hwnd, darkChildCallback, 0)
     result = 0
-
-  of WM_ERASEBKGND:
-    var rc: RECT
-    discard GetClientRect(hwnd, addr rc)
-    ensureDarkBrushes()
-    discard FillRect(HDC(wParam), addr rc, gBrBg)
-    return 1
-
-  of WM_CTLCOLORSTATIC:
-    ensureDarkBrushes()
-    discard SetTextColor(HDC(wParam), DARK_FG)
-    discard SetBkColor(HDC(wParam), DARK_BG)
-    return LRESULT(gBrBg)
-
-  of WM_CTLCOLOREDIT:
-    ensureDarkBrushes()
-    discard SetTextColor(HDC(wParam), DARK_FG)
-    discard SetBkColor(HDC(wParam), DARK_MID)
-    return LRESULT(gBrEdit)
-
-  of WM_CTLCOLORBTN:
-    ensureDarkBrushes()
-    discard SetTextColor(HDC(wParam), DARK_FG)
-    discard SetBkColor(HDC(wParam), DARK_BG)
-    return LRESULT(gBrBg)
-
-  of WM_CTLCOLORSCROLLBAR:
-    ensureDarkBrushes()
-    return LRESULT(gBrEdit)
-
-  of WM_CTLCOLORLISTBOX:
-    ensureDarkBrushes()
-    discard SetTextColor(HDC(wParam), DARK_FG)
-    discard SetBkColor(HDC(wParam), DARK_MID)
-    return LRESULT(gBrEdit)
 
   of WM_HSCROLL:
     let slHwnd = GetDlgItem(hwnd, IDC_OPACITY)
@@ -361,18 +286,16 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
 proc registerSettingsClass() =
-  optInDarkMode()
   InitCommonControls()
-  ensureDarkBrushes()
   var wc: WNDCLASSEXW
-  wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  wc.lpfnWndProc   = settingsWndProc
-  wc.hInstance     = GetModuleHandleW(nil)
-  wc.hbrBackground = gBrBg   # dark brush baked in — no flash of light bg
-  let wsClass      = +$DLG_CLASS
+  wc.cbSize      = UINT(sizeof(WNDCLASSEXW))
+  wc.style       = UINT(CS_HREDRAW or CS_VREDRAW)
+  wc.lpfnWndProc = settingsWndProc
+  wc.hInstance   = GetModuleHandleW(nil)
+  wc.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
+  let wsClass    = +$DLG_CLASS
   wc.lpszClassName = wsClass
-  wc.hCursor       = LoadCursorW(0, IDC_ARROW)
+  wc.hCursor     = LoadCursorW(0, IDC_ARROW)
   discard RegisterClassExW(addr wc)
 
 var classRegistered = false
@@ -396,6 +319,3 @@ proc showSettingsDialog*(owner: HWND, cfg: Config,
     owner, 0, GetModuleHandleW(nil), nil)
   discard SetWindowPos(gDlgHwnd, HWND_TOPMOST, 0, 0, 0, 0,
                         SWP_NOMOVE or SWP_NOSIZE)
-  var dark = BOOL(1)
-  discard DwmSetWindowAttribute(gDlgHwnd, DWORD(DWMWA_USE_IMMERSIVE_DARK_MODE),
-                                 cast[LPCVOID](addr dark), DWORD(sizeof(BOOL)))
