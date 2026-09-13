@@ -570,6 +570,10 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
   of WM_SETCURSOR:
     result = 1
 
+  of WM_THEMECHANGED:
+    gPosEstablished = false
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
   of WM_EXITSIZEMOVE:
     gState.dragging    = false
     gState.hoverPaused = false
