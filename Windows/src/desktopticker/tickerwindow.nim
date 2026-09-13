@@ -147,13 +147,15 @@ proc rebuildSegments*(s: var TickerState) =
     let pfxText = if showPfx: h.feedTitle & ": " else: ""
     prev  = h.feedTitle
     first = false
+    let age      = getTime() - h.firstSeenTime
+    let dispTitle = h.title & " (" & formatAge(age) & ")"
     let pfxWf = gpMeasureW(s, s.gpBoldFont, pfxText)
-    let titWf = gpMeasureW(s, s.gpFont, h.title)
+    let titWf = gpMeasureW(s, s.gpFont, dispTitle)
     let pfxW  = pfxWf.int
     let titW  = titWf.int
     segs.add(Segment(headline:     h,
                      prefixText:   pfxText,
-                     displayTitle: h.title,
+                     displayTitle: dispTitle,
                      startX:       x,
                      prefixEndX:   x + pfxW,
                      endX:         x + pfxW + titW,

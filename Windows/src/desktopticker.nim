@@ -111,12 +111,14 @@ proc openSettings() =
 
 proc doQuit() =
   savePosition()
+  saveSeenItems(gState.seenTimes)
   removeTrayIcon()
   if gState.hwnd != 0:
     DestroyWindow(gState.hwnd)
 
 proc doRestart() =
   savePosition()
+  saveSeenItems(gState.seenTimes)
   var exeBuf: array[1024, WCHAR]
   discard GetModuleFileNameW(0, cast[LPWSTR](addr exeBuf[0]), 1024)
   var si: STARTUPINFOW
