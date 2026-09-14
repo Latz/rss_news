@@ -13,3 +13,7 @@ task build, "Release build (smallest binary)":
 
 task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:desktopticker-debug.exe src/desktopticker.nim"
+
+task test, "Run the unit test suite":
+  for f in ["test_model", "test_feedparse", "test_config", "test_tickerlayout", "test_fetcher"]:
+    exec "nim c -r -d:debug --hints:off --app:console -o:tests/" & f & ".exe tests/" & f & ".nim"

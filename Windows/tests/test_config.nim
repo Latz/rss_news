@@ -1,0 +1,234 @@
+import std/[unittest, os, times, tables, strformat]
+import desktopticker/config
+
+# All tests that touch disk use unique paths under the OS temp dir, cleaned
+# up immediately after use, so they never touch the user's real config.json
+# / seen.json (which default to getConfigDir()/desktopticker/*.json).
+
+var counter = 0
+proc tempPath(name: string): string =
+  inc counter
+  getTempDir() / &"dtticker_test_{name}_{counter}.json"
+
+template withTempFile(path: untyped, name: string, body: untyped) =
+  let path = tempPath(name)
+  try:
+    body
+  finally:
+    if fileExists(path): removeFile(path)
+
+suite "config.defaultConfig":
+  test "has sane out-of-the-box values":
+    let c = defaultConfig()
+    check c.feeds.len == 1
+    check c.refreshIntervalMinutes == 15
+    check c.scrollSpeedPxPerSec == 80
+    check c.feedTimeoutSec == 10
+    check c.maxItemsPerFeed == 10
+    check c.oldAfterDays == 0
+    check c.oldAfterHours == 0
+    check c.removeOldItems == false
+    check c.ageBasis == "added"
+    check c.fontPointSize == 10
+    check c.tickerWidth == 480
+    check c.windowOpacity == 0.9
+    check c.clickThrough == false
+    check c.alwaysOnTop == true
+    check c.screenName == ""
+
+suite "config.configuredMaxAgeSeconds":
+  test "combines days and hours into seconds":
+    check configuredMaxAgeSeconds(0, 0) == 0
+    check configuredMaxAgeSeconds(1, 0) == 86400
+    check configuredMaxAgeSeconds(0, 1) == 3600
+    check configuredMaxAgeSeconds(2, 3) == 2 * 86400 + 3 * 3600
+
+suite "config.removeAfterSeconds / dimOldAfterSeconds":
+  test "remove mode returns the threshold as removeAfterSeconds, zero for dim":
+    check removeAfterSeconds(true, 3600) == 3600
+    check dimOldAfterSeconds(true, 3600) == 0
+
+  test "dim mode returns the threshold as dimOldAfterSeconds, zero for remove":
+    check removeAfterSeconds(false, 3600) == 0
+    check dimOldAfterSeconds(false, 3600) == 3600
+
+  test "zero threshold stays zero either way":
+    check removeAfterSeconds(true, 0) == 0
+    check dimOldAfterSeconds(false, 0) == 0
+
+suite "config.ageSettingsChanged":
+  test "identical configs report no change":
+    let a = defaultConfig()
+    let b = defaultConfig()
+    check ageSettingsChanged(a, b) == false
+
+  test "ageBasis difference is detected":
+    var a = defaultConfig()
+    var b = defaultConfig()
+    b.ageBasis = "published"
+    check ageSettingsChanged(a, b) == true
+
+  test "removeOldItems difference is detected":
+    var a = defaultConfig()
+    var b = defaultConfig()
+    b.removeOldItems = true
+    check ageSettingsChanged(a, b) == true
+
+  test "oldAfterDays difference is detected":
+    var a = defaultConfig()
+    var b = defaultConfig()
+    b.oldAfterDays = 5
+    check ageSettingsChanged(a, b) == true
+
+  test "oldAfterHours difference is detected":
+    var a = defaultConfig()
+    var b = defaultConfig()
+    b.oldAfterHours = 5
+    check ageSettingsChanged(a, b) == true
+
+  test "unrelated field differences are ignored":
+    var a = defaultConfig()
+    var b = defaultConfig()
+    b.fontPointSize = 99
+    b.tickerWidth = 999
+    b.feeds = @["https://example.com/other.xml"]
+    check ageSettingsChanged(a, b) == false
+
+suite "config.loadConfig":
+  test "missing file falls back to defaults":
+    let path = tempPath("missing")
+    check not fileExists(path)
+    let c = loadConfig(path)
+    check c == defaultConfig()
+
+  test "malformed JSON falls back to defaults":
+    withTempFile(path, "malformed"):
+      writeFile(path, "{not valid json")
+      let c = loadConfig(path)
+      check c == defaultConfig()
+
+  test "empty object falls back to all defaults":
+    withTempFile(path, "empty"):
+      writeFile(path, "{}")
+      let c = loadConfig(path)
+      check c == defaultConfig()
+
+  test "partial config merges with defaults for missing fields":
+    withTempFile(path, "partial"):
+      writeFile(path, """{"fontPointSize": 14, "tickerWidth": 600}""")
+      let c = loadConfig(path)
+      check c.fontPointSize == 14
+      check c.tickerWidth == 600
+      # everything else should still be default
+      check c.refreshIntervalMinutes == defaultConfig().refreshIntervalMinutes
+      check c.feeds == defaultConfig().feeds
+
+  test "wrong JSON type for a field is ignored, default kept":
+    withTempFile(path, "wrongtype"):
+      writeFile(path, """{"refreshIntervalMinutes": "fifteen"}""")
+      let c = loadConfig(path)
+      check c.refreshIntervalMinutes == defaultConfig().refreshIntervalMinutes
+
+  test "invalid ageBasis value is ignored, default kept":
+    withTempFile(path, "badagebasis"):
+      writeFile(path, """{"ageBasis": "yesterday"}""")
+      let c = loadConfig(path)
+      check c.ageBasis == "added"
+
+  test "valid ageBasis value is honored":
+    withTempFile(path, "goodagebasis"):
+      writeFile(path, """{"ageBasis": "published"}""")
+      let c = loadConfig(path)
+      check c.ageBasis == "published"
+
+  test "blank feed URLs are dropped":
+    withTempFile(path, "blankfeed"):
+      writeFile(path, """{"feeds": ["https://a.example/x.xml", "   ", ""]}""")
+      let c = loadConfig(path)
+      check c.feeds == @["https://a.example/x.xml"]
+
+  test "non-string feed entries don't crash the loader":
+    withTempFile(path, "badfeedtype"):
+      writeFile(path, """{"feeds": [1, true, "https://a.example/x.xml"]}""")
+      let c = loadConfig(path)
+      check c.feeds == @["https://a.example/x.xml"]
+
+  test "full round trip via saveConfig preserves every field":
+    withTempFile(path, "roundtrip"):
+      var c = defaultConfig()
+      c.feeds = @["https://a.example/x.xml", "https://b.example/y.xml"]
+      c.refreshIntervalMinutes = 30
+      c.scrollSpeedPxPerSec = 120
+      c.feedTimeoutSec = 20
+      c.maxItemsPerFeed = 25
+      c.oldAfterDays = 2
+      c.oldAfterHours = 6
+      c.removeOldItems = true
+      c.ageBasis = "published"
+      c.fontFamily = "Consolas"
+      c.fontPointSize = 12
+      c.tickerWidth = 700
+      c.windowOpacity = 0.75
+      c.clickThrough = true
+      c.alwaysOnTop = false
+      c.windowX = 123
+      c.windowY = 456
+      c.screenName = "\\\\.\\DISPLAY2"
+      saveConfig(c, path)
+      let loaded = loadConfig(path)
+      check loaded == c
+
+suite "config.loadSeenItems / saveSeenItems":
+  test "missing file returns an empty table":
+    let path = tempPath("noseen")
+    let items = loadSeenItems(path)
+    check items.len == 0
+
+  test "malformed JSON returns an empty table":
+    withTempFile(path, "badseen"):
+      writeFile(path, "not json at all")
+      let items = loadSeenItems(path)
+      check items.len == 0
+
+  test "old plain-array format migrates keys to epoch time":
+    withTempFile(path, "oldformat"):
+      writeFile(path, """["https://a.example/1", "https://a.example/2"]""")
+      let items = loadSeenItems(path)
+      check items.len == 2
+      check items["https://a.example/1"] == fromUnix(0)
+      check items["https://a.example/2"] == fromUnix(0)
+
+  test "current object format round-trips key -> Time":
+    withTempFile(path, "currentformat"):
+      var items = initOrderedTable[string, Time]()
+      items["https://a.example/1"] = fromUnix(1000)
+      items["https://a.example/2"] = fromUnix(2000)
+      saveSeenItems(items, path)
+      let loaded = loadSeenItems(path)
+      check loaded.len == 2
+      check loaded["https://a.example/1"] == fromUnix(1000)
+      check loaded["https://a.example/2"] == fromUnix(2000)
+
+  test "saving caps to the newest 500 entries":
+    withTempFile(path, "capped"):
+      var items = initOrderedTable[string, Time]()
+      for i in 0 ..< 505:
+        items["key" & $i] = fromUnix(i.int64)
+      saveSeenItems(items, path)
+      let loaded = loadSeenItems(path)
+      check loaded.len == 500
+      # the 5 oldest (smallest timestamps) should have been dropped
+      for i in 0 ..< 5:
+        check not loaded.hasKey("key" & $i)
+      # the newest should have survived
+      check loaded.hasKey("key504")
+      check loaded.hasKey("key104")
+
+  test "fewer than the cap are all preserved":
+    withTempFile(path, "uncapped"):
+      var items = initOrderedTable[string, Time]()
+      items["only"] = fromUnix(42)
+      saveSeenItems(items, path)
+      let loaded = loadSeenItems(path)
+      check loaded.len == 1
+      check loaded["only"] == fromUnix(42)

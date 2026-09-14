@@ -26,7 +26,7 @@ const PublishedDateFormats = [
   "yyyy-MM-dd HH:mm:ss",
 ]
 
-proc parsePublished(s: string): Time =
+proc parsePublished*(s: string): Time =
   let trimmed = s.strip()
   if trimmed.len > 0:
     for fmt in PublishedDateFormats:
@@ -41,7 +41,7 @@ proc withPublishedTime(headlines: seq[Headline]): seq[Headline] =
   for h in result.mitems:
     h.publishedTime = parsePublished(h.published)
 
-proc newestFirst(headlines: seq[Headline], maxItems, maxAgeSecs: int): seq[Headline] =
+proc newestFirst*(headlines: seq[Headline], maxItems, maxAgeSecs: int): seq[Headline] =
   result = headlines
   result.sort proc(a, b: Headline): int =
     cmp(b.publishedTime.toUnix(), a.publishedTime.toUnix())
@@ -51,7 +51,7 @@ proc newestFirst(headlines: seq[Headline], maxItems, maxAgeSecs: int): seq[Headl
   if maxItems > 0 and result.len > maxItems:
     result.setLen(maxItems)
 
-proc parseFeedBody(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[Headline], ok: bool, error: string] =
+proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[Headline], ok: bool, error: string] =
   var root: XmlNode
   try:
     root = parseXML(newStringStream(body))
