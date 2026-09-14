@@ -687,13 +687,6 @@ proc setAlwaysOnTop*(on: bool) =
   discard SetWindowPos(gState.hwnd, z, 0, 0, 0, 0,
                         SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
 
-proc setClickThrough*(on: bool) =
-  if gState.hwnd == HWND(0): return
-  var ex = GetWindowLongW(gState.hwnd, GWL_EXSTYLE)
-  if on: ex = ex or int32(WS_EX_TRANSPARENT)
-  else:  ex = ex and (not int32(WS_EX_TRANSPARENT))
-  discard SetWindowLongW(gState.hwnd, GWL_EXSTYLE, ex)
-
 proc setOpacity*(v: float) =
   gState.opacity = uint8(clamp(int(v * 255.0 + 0.5), 0, 255))
 

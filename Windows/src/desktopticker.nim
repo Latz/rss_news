@@ -102,7 +102,6 @@ proc applyConfig() =
   gState.useAddedDate    = cfg.ageBasis == "added"
   setShowAddedTime(cfg.showAddedTime)
   setOpacity(cfg.windowOpacity)
-  setClickThrough(cfg.clickThrough)
   setAlwaysOnTop(cfg.alwaysOnTop)
   if gState.hwnd != 0:
     SetWindowPos(gState.hwnd, 0, 0, 0, cfg.tickerWidth.int32, gState.winH,
@@ -220,7 +219,6 @@ proc main() =
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
   gState.showAddedTime   = cfg.showAddedTime
-  setClickThrough(cfg.clickThrough)
   setRefreshInterval(cfg.refreshIntervalMinutes)
 
   gState.onPollTimer = proc() =

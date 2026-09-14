@@ -14,7 +14,7 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS  = "DTSettings"
   WND_W      = 420
-  WND_H      = 590
+  WND_H      = 562
 
   # Control IDs
   IDC_FEEDS      = 2001
@@ -26,7 +26,6 @@ const
   IDC_OLDDAYS    = 2009
   IDC_OLDHOURS   = 2010
   IDC_REMOVEOLD  = 2011
-  IDC_CLICKTHRU  = 2012
   IDC_ONTOP      = 2013
   IDC_OPACITY    = 2014
   IDC_OPACITYLBL = 2015
@@ -116,7 +115,6 @@ proc readDialogToConfig(hwnd: HWND): Config =
   result.windowOpacity          = clamp(opPos.int, 10, 100).float / 100.0
   result.removeOldItems         = getCheckBox(hwnd, IDC_REMOVEOLD)
   result.showAddedTime          = getCheckBox(hwnd, IDC_SHOWADDED)
-  result.clickThrough           = getCheckBox(hwnd, IDC_CLICKTHRU)
   result.alwaysOnTop            = getCheckBox(hwnd, IDC_ONTOP)
 
 proc makeLabel(parent: HWND, text: string, x, y, w, h: int32) =
@@ -168,8 +166,6 @@ proc populateDialog(hwnd: HWND) =
     if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
   SendMessageW(GetDlgItem(hwnd, IDC_SHOWADDED), BM_SETCHECK,
     if cfg.showAddedTime: BST_CHECKED else: BST_UNCHECKED, 0)
-  SendMessageW(GetDlgItem(hwnd, IDC_CLICKTHRU), BM_SETCHECK,
-    if cfg.clickThrough: BST_CHECKED else: BST_UNCHECKED, 0)
   SendMessageW(GetDlgItem(hwnd, IDC_ONTOP), BM_SETCHECK,
     if cfg.alwaysOnTop: BST_CHECKED else: BST_UNCHECKED, 0)
 
@@ -206,7 +202,6 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     y += 30
     discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, 360, 20, IDC_REMOVEOLD, false); y += 28
     discard makeCheck(hwnd, "Display added time next to headlines", L, y, 360, 20, IDC_SHOWADDED, true); y += 28
-    discard makeCheck(hwnd, "Click-through (ignore mouse input)", L, y, 360, 20, IDC_CLICKTHRU, false); y += 28
     discard makeCheck(hwnd, "Always on top", L, y, 200, 20, IDC_ONTOP, true); y += 36
     makeButton(hwnd, "OK",     WND_W - 270, y, 80, 28, IDC_OK)
     makeButton(hwnd, "Apply",  WND_W - 180, y, 80, 28, IDC_APPLY)
