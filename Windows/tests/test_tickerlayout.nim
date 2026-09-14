@@ -2,24 +2,18 @@ import std/[unittest, times, strutils]
 import desktopticker/model
 import desktopticker/tickerlayout
 
-suite "tickerlayout.formatAge":
-  test "zero duration":
-    check formatAge(initDuration(seconds = 0)) == "00:00"
+suite "tickerlayout.formatAddedTime":
+  test "pads single-digit hour and minute":
+    let t = dateTime(2024, mJan, 1, 5, 3, 0, zone = local()).toTime()
+    check formatAddedTime(t) == "05:03"
 
-  test "minutes under an hour":
-    check formatAge(initDuration(minutes = 45)) == "00:45"
+  test "formats a typical afternoon time":
+    let t = dateTime(2024, mJan, 1, 16, 23, 0, zone = local()).toTime()
+    check formatAddedTime(t) == "16:23"
 
-  test "exactly one hour":
-    check formatAge(initDuration(minutes = 60)) == "01:00"
-
-  test "hours and minutes":
-    check formatAge(initDuration(minutes = 75)) == "01:15"
-
-  test "hours past 24 are not wrapped into days":
-    check formatAge(initDuration(hours = 25)) == "25:00"
-
-  test "sub-minute durations floor to zero minutes":
-    check formatAge(initDuration(seconds = 30)) == "00:00"
+  test "midnight":
+    let t = dateTime(2024, mJan, 1, 0, 0, 0, zone = local()).toTime()
+    check formatAddedTime(t) == "00:00"
 
 suite "tickerlayout.headlineKey":
   test "prefers the link when present (no guid)":

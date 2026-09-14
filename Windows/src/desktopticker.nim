@@ -1,9 +1,9 @@
 ## Application entry point: loads config, creates the ticker window and tray
 ## icon, schedules feed refreshes, wires settings and position persistence.
 
-import std/[os, tables, sets, sequtils]
+import std/[os, tables, sets, sequtils, times]
 import winim/lean
-import desktopticker/[config, model, fetcher, tickerwindow, tray, settingsdialog, winhttp]
+import desktopticker/[config, model, fetcher, tickerwindow, tray, settingsdialog, debugdialog, winhttp]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
@@ -122,6 +122,7 @@ proc onSettingsSaved(newCfg: Config) =
   saveConfig(cfg)
   applyConfig()
   doRefresh(bypassSchedule = true)
+  refreshDebugDialog()
 
 proc onSettingsPreview(newCfg: Config) =
   setOpacity(newCfg.windowOpacity)
@@ -136,21 +137,70 @@ proc doQuit() =
   if gState.hwnd != 0:
     DestroyWindow(gState.hwnd)
 
-proc doRestart() =
-  savePosition()
-  saveSeenItems(gState.seenTimes)
-  var exeBuf: array[1024, WCHAR]
-  discard GetModuleFileNameW(0, cast[LPWSTR](addr exeBuf[0]), 1024)
-  var si: STARTUPINFOW
-  si.cb = DWORD(sizeof(STARTUPINFOW))
-  var pi: PROCESS_INFORMATION
-  discard CreateProcessW(cast[LPWSTR](addr exeBuf[0]), nil, nil, nil,
-                          FALSE, 0, nil, nil, addr si, addr pi)
-  discard CloseHandle(pi.hThread)
-  discard CloseHandle(pi.hProcess)
-  removeTrayIcon()
-  if gState.hwnd != 0:
-    DestroyWindow(gState.hwnd)
+proc formatTime(t: Time): string =
+  if t == fromUnix(0): "never"
+  else: t.local().format("yyyy-MM-dd HH:mm:ss")
+
+proc formatAge(secs: int64): string =
+  let h = secs div 3600
+  let m = (secs mod 3600) div 60
+  if h > 0: $h & "h" & $m & "m"
+  else: $m & "m"
+
+proc formatDebugInfo(showUntilSuppressed: bool): string =
+  result.add("Config file:     " & configFile() & "\r\n")
+  result.add("Seen items file: " & seenKeysFile() & "\r\n")
+  result.add("Feed state file: " & feedStateFile() & "\r\n")
+  result.add("\r\nFeeds (" & $cfg.feeds.len & "):\r\n")
+  let suppressed = suppressedHeadlines()
+  let active      = activeHeadlines()
+  let cutoff      = removeAfterSecs()
+  let now         = getTime()
+  for url in cfg.feeds:
+    result.add("\r\n" & url & "\r\n")
+    if feedStates.hasKey(url):
+      let st = feedStates[url]
+      result.add("  status: " & $st.lastStatus)
+      if st.disabled: result.add("  [DISABLED]")
+      result.add("\r\n  last checked: " & formatTime(st.lastCheckedAt))
+      result.add("\r\n  last success: " & formatTime(st.lastSuccessAt))
+      let updated =
+        if st.lastCheckedAt != st.lastSuccessAt: "no (last check failed)"
+        elif st.consecutiveNoChangeCount == 0: "yes"
+        else: "no (unchanged)"
+      result.add("\r\n  updated last check: " & updated)
+      result.add("\r\n  next check: " & formatTime(st.nextEligibleCheck))
+      result.add("\r\n  consecutive errors: " & $st.consecutiveErrorCount &
+                  "  no-change: " & $st.consecutiveNoChangeCount &
+                  "  404s: " & $st.consecutive404Count & "\r\n")
+    else:
+      result.add("  (not yet checked)\r\n")
+    if not cfg.removeOldItems:
+      discard # "remove old items" is off -- nothing is ever suppressed by age
+    else:
+      let feedSuppressed = suppressed.filterIt(it.feedUrl == url)
+      if feedSuppressed.len > 0:
+        result.add("  suppressed (older than cutoff): " & $feedSuppressed.len & "\r\n")
+        for s in feedSuppressed:
+          result.add("    - " & s.title & "  (age: " & formatAge(s.ageSecs) & ")\r\n")
+      else:
+        result.add("  suppressed: none\r\n")
+    if showUntilSuppressed:
+      if not cfg.removeOldItems:
+        result.add("  time until suppressed: n/a (remove old items is off)\r\n")
+      else:
+        let feedActive = active.filterIt(it.feedUrl == url)
+        if feedActive.len > 0:
+          result.add("  time until suppressed:\r\n")
+          for h in feedActive:
+            let ageTime   = if cfg.ageBasis == "added": h.firstSeenTime else: h.publishedTime
+            let remaining = max(int64(cutoff) - (now - ageTime).inSeconds, 0'i64)
+            result.add("    - " & h.title & "  (" & formatAge(remaining) & ")\r\n")
+        else:
+          result.add("  time until suppressed: (no active headlines)\r\n")
+
+proc openDebug() =
+  showDebugDialog(mainHwnd, formatDebugInfo)
 
 proc main() =
   cfg = loadConfig()
@@ -181,6 +231,7 @@ proc main() =
       let merged = mergeFetchResults(cfg.feeds, results, lastGoodItems)
       setHeadlines(merged)
       saveSeenItems(gState.seenTimes)
+      refreshDebugDialog()
 
   gState.onRefreshTimer = proc() =
     doRefresh()
@@ -219,8 +270,8 @@ proc main() =
         savePosition()
       of IDM_SETTINGS:
         openSettings()
-      of IDM_RESTART:
-        doRestart()
+      of IDM_DEBUG:
+        openDebug()
       of IDM_QUIT:
         doQuit()
       else: discard

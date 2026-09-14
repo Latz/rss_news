@@ -17,12 +17,9 @@ type
     prefixWidth*: float    # pixel width of prefixText (cached to avoid per-frame measurement)
     titleWidth*:  float    # pixel width of displayTitle (cached)
 
-proc formatAge*(d: Duration): string =
-  ## Renders a duration as "hh:mm", e.g. an item 2h15m old -> "02:15".
-  let totalMinutes = d.inMinutes
-  let hours = totalMinutes div 60
-  let minutes = totalMinutes mod 60
-  result = align($hours, 2, '0') & ":" & align($minutes, 2, '0')
+proc formatAddedTime*(t: Time): string =
+  ## Renders the local clock time a headline was first seen, e.g. "16:23".
+  t.local().format("HH:mm")
 
 proc normalizeLink(link: string): string =
   ## Light, conservative URL normalization for dedup purposes: strips a

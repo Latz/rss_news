@@ -10,7 +10,7 @@ const
   IDM_ONTOP*    = 1002
   IDM_SAVEPOS*  = 1003
   IDM_SETTINGS* = 1004
-  IDM_RESTART*  = 1005
+  IDM_DEBUG*    = 1005
   IDM_QUIT*     = 1006
 
 var gTrayNid: NOTIFYICONDATAW
@@ -80,7 +80,7 @@ proc buildTrayMenu*(alwaysOnTop: bool): HMENU =
   discard AppendMenuW(gTrayMenu, MF_STRING,    UINT_PTR(IDM_SAVEPOS),  "Save Position")
   discard AppendMenuW(gTrayMenu, MF_STRING,    UINT_PTR(IDM_SETTINGS), "Settings...")
   discard AppendMenuW(gTrayMenu, MF_SEPARATOR, 0, "")
-  discard AppendMenuW(gTrayMenu, MF_STRING,    UINT_PTR(IDM_RESTART),  "Restart")
+  discard AppendMenuW(gTrayMenu, MF_STRING,    UINT_PTR(IDM_DEBUG),    "Debug...")
   discard AppendMenuW(gTrayMenu, MF_STRING,    UINT_PTR(IDM_QUIT),     "Quit")
   gTrayMenu
 

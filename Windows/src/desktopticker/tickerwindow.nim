@@ -35,6 +35,14 @@ template GET_Y(lp: LPARAM): int32 = int32(int16((lp shr 16) and 0xFFFF))
 proc argb(r, g, b: int): ARGB =
   cast[ARGB](0xFF000000'u32 or (r.uint32 shl 16) or (g.uint32 shl 8) or b.uint32)
 
+type SuppressedHeadline* = object
+  ## A headline that was fetched but excluded from the ticker because it's
+  ## older than the "remove old items" cutoff (see setHeadlines) -- kept
+  ## around only so the debug window can explain why it's missing.
+  feedUrl*: string
+  title*:   string
+  ageSecs*: int64
+
 type TickerState* = object
   hwnd*:           HWND
   tipHwnd*:        HWND
@@ -73,6 +81,7 @@ type TickerState* = object
   hoverPaused*:    bool
   hoveredKey*:     string
   seenTimes*:      OrderedTable[string, Time]
+  suppressed*:     seq[SuppressedHeadline]
   hasLoadedOnce*:  bool
   oldAfterSeconds*:int
   removeAfterSecs*:int
@@ -147,8 +156,7 @@ proc rebuildSegments*(s: var TickerState) =
     let pfxText = if showPfx: h.feedTitle & ": " else: ""
     prev  = h.feedTitle
     first = false
-    let age      = getTime() - h.firstSeenTime
-    let dispTitle = h.title & " (" & formatAge(age) & ")"
+    let dispTitle = h.title & " (" & formatAddedTime(h.firstSeenTime) & ")"
     let pfxWf = gpMeasureW(s, s.gpBoldFont, pfxText)
     let titWf = gpMeasureW(s, s.gpFont, dispTitle)
     let pfxW  = pfxWf.int
@@ -630,6 +638,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
 proc setHeadlines*(feedResults: seq[FeedResult]) =
   var hs: seq[Headline] = @[]
+  var suppressed: seq[SuppressedHeadline] = @[]
   let now = getTime()
   for fr in feedResults:
     if not fr.ok: continue
@@ -645,15 +654,23 @@ proc setHeadlines*(feedResults: seq[FeedResult]) =
         gState.seenTimes[key] = now
       if gState.removeAfterSecs > 0:
         let ageTime = if gState.useAddedDate: hh.firstSeenTime else: hh.publishedTime
-        if (now - ageTime) > initDuration(seconds = gState.removeAfterSecs):
+        let age = now - ageTime
+        if age > initDuration(seconds = gState.removeAfterSecs):
+          suppressed.add(SuppressedHeadline(feedUrl: fr.url, title: hh.title,
+                                             ageSecs: age.inSeconds))
           continue
       hs.add(hh)
   acquire(gSegLock)
   gState.headlines     = hs
+  gState.suppressed    = suppressed
   gState.hasLoadedOnce = true
   rebuildSegments(gState)
   gState.scrollXf      = 0
   release(gSegLock)
+
+proc suppressedHeadlines*(): seq[SuppressedHeadline] = gState.suppressed
+
+proc activeHeadlines*(): seq[Headline] = gState.headlines
 
 proc getWindowPos*(): tuple[x, y, w: int] =
   if gState.hwnd == HWND(0): return (0, 0, 480)
