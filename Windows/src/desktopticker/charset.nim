@@ -91,6 +91,13 @@ proc transcodeToUtf8*(raw: string, charset: string): string =
   if raw.len == 0:
     return raw
 
+  # raw.len is a live HTTP response body size -- guard the narrowing
+  # int-to-int32 conversions below (the Win32 APIs here take int32
+  # lengths) so an oversized response can't raise an uncatchable
+  # RangeDefect.
+  if raw.len > int32.high.int:
+    return raw
+
   var wideBuf: seq[uint16]
   if normalized in ["utf-16", "utf-16le"]:
     wideBuf = utf16BytesToWide(raw, littleEndian = true)
@@ -113,6 +120,9 @@ proc transcodeToUtf8*(raw: string, charset: string): string =
       return raw
     wideBuf.setLen(wideWritten)
   else:
+    return raw
+
+  if wideBuf.len == 0 or wideBuf.len > int32.high.int:
     return raw
 
   let widePtr = cast[LPCWCH](addr wideBuf[0])

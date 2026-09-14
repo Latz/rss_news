@@ -45,9 +45,17 @@ proc decodeEntities(s: string): string =
                                  parseHexInt(name[2 .. ^1])
                                else:
                                  parseInt(name[1 .. ^1])
-              result.add(Rune(codepoint).toUTF8())
-              i = semiIdx + 1
-              continue
+              # A codepoint outside the valid Unicode scalar range (or a
+              # surrogate half) would make `Rune(codepoint)` raise a
+              # RangeDefect -- a Defect, not a CatchableError, so it can't
+              # be caught below and would crash the whole process. Bounds-
+              # check first and fall through to literal text instead, same
+              # as any other unparseable entity.
+              if codepoint >= 0 and codepoint <= 0x10FFFF and
+                 not (codepoint >= 0xD800 and codepoint <= 0xDFFF):
+                result.add(Rune(codepoint).toUTF8())
+                i = semiIdx + 1
+                continue
             except ValueError:
               discard
       result.add(s[i])

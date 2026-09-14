@@ -36,6 +36,20 @@ suite "htmlsanitize.sanitizeToPlainText":
     check sanitizeToPlainText("&#39;single&#39;") == "'single'"
     check sanitizeToPlainText("&#x27;hex&#x27;") == "'hex'"
 
+  test "a numeric entity whose codepoint is out of Unicode range doesn't crash":
+    # Regression guard: an out-of-range decimal/hex numeric entity used to
+    # raise a RangeDefect (uncatchable, crashes the whole process) when
+    # converting the parsed codepoint to a Rune. If that regresses, this
+    # test process itself crashes rather than failing normally.
+    check sanitizeToPlainText("before &#9999999999; after") == "before &#9999999999; after"
+    check sanitizeToPlainText("before &#x1FFFFFFFF; after") == "before &#x1FFFFFFFF; after"
+
+  test "a negative-looking numeric entity doesn't crash":
+    check sanitizeToPlainText("weird &#-5; entity") == "weird &#-5; entity"
+
+  test "a surrogate-half numeric entity doesn't crash and is left as literal text":
+    check sanitizeToPlainText("surrogate &#xD800; here") == "surrogate &#xD800; here"
+
   test "whitespace (including from stripped block tags) collapses to single spaces":
     check sanitizeToPlainText("a\n\n<p>b</p>\t\tc") == "a b c"
 
