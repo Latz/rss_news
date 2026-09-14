@@ -12,6 +12,7 @@
 ## (by XmlNode kind) instead of by slicing/prefix-sniffing the rendered string.
 import std/xmltree
 import ./model
+import ./htmlsanitize
 
 proc textOf*(node: XmlNode): string =
   ## Concatenates the text content of a node's children, recursing into
@@ -37,11 +38,12 @@ proc parseRssHeadlines*(channel: XmlNode): seq[Headline] =
   let feedTitle = channel.child("title").textOf
   for item in channel.findAll("item"):
     result.add(Headline(
-      title: item.child("title").textOf,
+      title: sanitizeToPlainText(item.child("title").textOf),
       link: (if item.child("link") != nil: item.child("link").innerText else: ""),
-      summary: item.child("description").textOf,
+      summary: sanitizeToPlainText(item.child("description").textOf),
       feedTitle: feedTitle,
-      published: (if item.child("pubDate") != nil: item.child("pubDate").innerText else: "")
+      published: (if item.child("pubDate") != nil: item.child("pubDate").innerText else: ""),
+      guid: (if item.child("guid") != nil: item.child("guid").textOf else: "")
     ))
 
 proc parseAtomHeadlines*(root: XmlNode): seq[Headline] =
@@ -54,11 +56,13 @@ proc parseAtomHeadlines*(root: XmlNode): seq[Headline] =
     let link = entry.child("link")
     let published = entry.child("published")
     let updated = entry.child("updated")
+    let id = entry.child("id")
     result.add(Headline(
-      title: entry.child("title").textOf,
+      title: sanitizeToPlainText(entry.child("title").textOf),
       link: (if link != nil: link.attr("href") else: ""),
-      summary: entry.child("summary").textOf,
+      summary: sanitizeToPlainText(entry.child("summary").textOf),
       feedTitle: feedTitle,
       published: (if published != nil and published.innerText.len > 0: published.innerText
-                  elif updated != nil: updated.innerText else: "")
+                  elif updated != nil: updated.innerText else: ""),
+      guid: (if id != nil: id.textOf else: "")
     ))

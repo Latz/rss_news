@@ -1,4 +1,4 @@
-import std/[unittest, times]
+import std/[unittest, times, strutils]
 import desktopticker/model
 import desktopticker/tickerlayout
 
@@ -22,17 +22,43 @@ suite "tickerlayout.formatAge":
     check formatAge(initDuration(seconds = 30)) == "00:00"
 
 suite "tickerlayout.headlineKey":
-  test "prefers the link when present":
+  test "prefers the link when present (no guid)":
     let h = Headline(link: "https://example.com/a", feedTitle: "Feed", title: "Title")
     check headlineKey(h) == "https://example.com/a"
 
-  test "falls back to feedTitle|title when link is missing":
-    let h = Headline(link: "", feedTitle: "Feed", title: "Title")
-    check headlineKey(h) == "Feed|Title"
+  test "guid takes priority over link":
+    let h = Headline(link: "https://example.com/a", guid: "guid-1", feedUrl: "https://feed.example/rss")
+    check headlineKey(h) == "https://feed.example/rss#guid-1"
 
-  test "falls back key is empty|empty when both are blank":
-    let h = Headline(link: "", feedTitle: "", title: "")
-    check headlineKey(h) == "|"
+  test "guid is namespaced by feedUrl so identical guids in different feeds don't collide":
+    let a = Headline(guid: "same-id", feedUrl: "https://feed-a.example/rss")
+    let b = Headline(guid: "same-id", feedUrl: "https://feed-b.example/rss")
+    check headlineKey(a) != headlineKey(b)
+
+  test "link is NOT namespaced by feedUrl -- identical links across feeds still dedupe together":
+    let a = Headline(link: "https://example.com/a", feedUrl: "https://feed-a.example/rss")
+    let b = Headline(link: "https://example.com/a", feedUrl: "https://feed-b.example/rss")
+    check headlineKey(a) == headlineKey(b)
+
+  test "link fragment is stripped":
+    let h = Headline(link: "https://example.com/a#section")
+    check headlineKey(h) == "https://example.com/a"
+
+  test "a single trailing slash is stripped from the link":
+    let h = Headline(link: "https://example.com/a/")
+    check headlineKey(h) == "https://example.com/a"
+
+  test "link scheme and host case are normalized, path case is preserved":
+    let h = Headline(link: "HTTPS://Example.COM/A")
+    check headlineKey(h) == "https://example.com/A"
+
+  test "falls back to a feedUrl-namespaced content hash when both guid and link are blank":
+    let a = Headline(feedUrl: "https://feed.example/rss", title: "Title", summary: "Body")
+    let b = Headline(feedUrl: "https://feed.example/rss", title: "Title", summary: "Body")
+    let c = Headline(feedUrl: "https://other.example/rss", title: "Title", summary: "Body")
+    check headlineKey(a) == headlineKey(b) # deterministic for identical content
+    check headlineKey(a) != headlineKey(c) # namespaced by feedUrl
+    check headlineKey(a).startsWith("https://feed.example/rss#")
 
 suite "tickerlayout.firstVisibleIndex":
   let segs = @[

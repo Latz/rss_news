@@ -3,7 +3,7 @@
 ## Deliberately kept Qt-free (only depends on ./model) so it's testable
 ## without the Qt toolchain -- see tests/test_tickerlayout.nim.
 
-import std/[strutils, times]
+import std/[strutils, times, hashes, uri]
 import ./model
 
 type
@@ -24,11 +24,44 @@ proc formatAge*(d: Duration): string =
   let minutes = totalMinutes mod 60
   result = align($hours, 2, '0') & ":" & align($minutes, 2, '0')
 
+proc normalizeLink(link: string): string =
+  ## Light, conservative URL normalization for dedup purposes: strips a
+  ## #fragment and one trailing slash, lowercases scheme+host only (path and
+  ## query stay case-sensitive -- some servers do treat paths that way).
+  ## Deliberately does NOT strip tracking query params (utm_* etc.) -- a
+  ## much larger and more failure-prone scope than this needs to cover.
+  if link.len == 0:
+    return link
+  try:
+    var u = parseUri(link)
+    u.scheme = u.scheme.toLowerAscii()
+    u.hostname = u.hostname.toLowerAscii()
+    u.anchor = ""
+    if u.path.len > 1 and u.path[^1] == '/':
+      u.path = u.path[0 ..< ^1]
+    $u
+  except ValueError:
+    link
+
 proc headlineKey*(h: Headline): string =
-  ## Identity used to detect "seen before" across refreshes. Falls back to
-  ## feed+title when a link is missing rather than leaving the item
-  ## unidentifiable (which would make it look "new" on every refresh).
-  if h.link.len > 0: h.link else: h.feedTitle & "|" & h.title
+  ## Identity used to detect "seen before" across refreshes, in priority
+  ## order:
+  ##  1. guid/id -- namespaced by feedUrl, since RSS/Atom only guarantee
+  ##     guid uniqueness WITHIN a feed, not globally.
+  ##  2. normalized link -- NOT namespaced by feedUrl, preserving the
+  ##     existing behavior where two different feeds linking to the
+  ##     identical article URL dedupe together.
+  ##  3. content hash of title+summary -- namespaced by feedUrl (a hash
+  ##     collision across unrelated feeds isn't inherently meaningful),
+  ##     used only when neither guid nor link is available, so the item
+  ##     isn't left unidentifiable (which would make it look "new" on
+  ##     every refresh).
+  if h.guid.len > 0:
+    h.feedUrl & "#" & h.guid
+  elif h.link.len > 0:
+    normalizeLink(h.link)
+  else:
+    h.feedUrl & "#" & $hash(h.title & "\n" & h.summary)
 
 proc firstVisibleIndex*(segments: seq[Segment], minEndX: int): int =
   ## Index of the first segment whose endX > minEndX, found by binary

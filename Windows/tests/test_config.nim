@@ -1,5 +1,6 @@
 import std/[unittest, os, times, tables, strformat]
 import desktopticker/config
+import desktopticker/model
 
 # All tests that touch disk use unique paths under the OS temp dir, cleaned
 # up immediately after use, so they never touch the user's real config.json
@@ -22,6 +23,7 @@ suite "config.defaultConfig":
     let c = defaultConfig()
     check c.feeds.len == 1
     check c.refreshIntervalMinutes == 15
+    check c.feedDisableAfterNotFoundCount == 8
     check c.scrollSpeedPxPerSec == 80
     check c.feedTimeoutSec == 10
     check c.maxItemsPerFeed == 10
@@ -158,6 +160,7 @@ suite "config.loadConfig":
       var c = defaultConfig()
       c.feeds = @["https://a.example/x.xml", "https://b.example/y.xml"]
       c.refreshIntervalMinutes = 30
+      c.feedDisableAfterNotFoundCount = 12
       c.scrollSpeedPxPerSec = 120
       c.feedTimeoutSec = 20
       c.maxItemsPerFeed = 25
@@ -232,3 +235,76 @@ suite "config.loadSeenItems / saveSeenItems":
       let loaded = loadSeenItems(path)
       check loaded.len == 1
       check loaded["only"] == fromUnix(42)
+
+suite "config.defaultFeedState":
+  test "a brand-new feed is always due":
+    let st = defaultFeedState()
+    check st.nextEligibleCheck == fromUnix(0)
+    check st.disabled == false
+    check st.etag == ""
+    check st.lastModified == ""
+
+suite "config.loadFeedStates / saveFeedStates":
+  test "missing file returns an empty table":
+    let path = tempPath("nofeedstate")
+    let states = loadFeedStates(path)
+    check states.len == 0
+
+  test "malformed JSON returns an empty table":
+    withTempFile(path, "badfeedstate"):
+      writeFile(path, "not json at all")
+      let states = loadFeedStates(path)
+      check states.len == 0
+
+  test "round trip preserves every field":
+    withTempFile(path, "feedstateroundtrip"):
+      var states = initTable[string, FeedState]()
+      states["https://a.example/rss"] = FeedState(
+        etag: "\"abc123\"",
+        lastModified: "Wed, 01 Jan 2025 00:00:00 GMT",
+        lastCheckedAt: fromUnix(1000),
+        lastSuccessAt: fromUnix(900),
+        consecutiveNoChangeCount: 3,
+        consecutiveErrorCount: 1,
+        consecutive404Count: 2,
+        nextEligibleCheck: fromUnix(2000),
+        disabled: false,
+        lastStatus: 200,
+      )
+      saveFeedStates(states, path)
+      let loaded = loadFeedStates(path)
+      check loaded.len == 1
+      check loaded["https://a.example/rss"] == states["https://a.example/rss"]
+
+  test "a disabled feed round-trips its disabled flag":
+    withTempFile(path, "feedstatedisabled"):
+      var states = initTable[string, FeedState]()
+      states["https://dead.example/rss"] = FeedState(disabled: true, consecutive404Count: 9)
+      saveFeedStates(states, path)
+      let loaded = loadFeedStates(path)
+      check loaded["https://dead.example/rss"].disabled == true
+      check loaded["https://dead.example/rss"].consecutive404Count == 9
+
+  test "a partial/older-version record loads what it can, rest stays default":
+    withTempFile(path, "feedstatepartial"):
+      writeFile(path, """{"https://a.example/rss": {"etag": "\"v1\""}}""")
+      let loaded = loadFeedStates(path)
+      check loaded["https://a.example/rss"].etag == "\"v1\""
+      check loaded["https://a.example/rss"].disabled == false
+
+suite "config.pruneFeedStates":
+  test "drops entries for URLs no longer in the feed list":
+    var states = initTable[string, FeedState]()
+    states["https://keep.example/rss"] = FeedState()
+    states["https://gone.example/rss"] = FeedState()
+    let pruned = pruneFeedStates(states, @["https://keep.example/rss"])
+    check pruned.len == 1
+    check pruned.hasKey("https://keep.example/rss")
+    check not pruned.hasKey("https://gone.example/rss")
+
+  test "keeps everything when all URLs are still valid":
+    var states = initTable[string, FeedState]()
+    states["https://a.example/rss"] = FeedState()
+    states["https://b.example/rss"] = FeedState()
+    let pruned = pruneFeedStates(states, @["https://a.example/rss", "https://b.example/rss"])
+    check pruned.len == 2

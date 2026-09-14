@@ -76,7 +76,7 @@ suite "feedparse.parseRssHeadlines":
       </rss>
     """)
     let items = parseRssHeadlines(doc.child("channel"))
-    check items[0].summary == "<p>rich text</p>"
+    check items[0].summary == "rich text" # tags stripped by sanitizeToPlainText
 
   test "item without a link yields an empty link":
     let doc = parse("""
@@ -136,6 +136,61 @@ suite "feedparse.parseRssHeadlines":
       </rss>
     """)
     check parseRssHeadlines(doc.child("channel")).len == 0
+
+  test "guid is captured":
+    let doc = parse("""
+      <rss version="2.0">
+        <channel>
+          <title>Feed</title>
+          <link>https://example.com</link>
+          <description>desc</description>
+          <item><title>A</title><guid>urn:uuid:abc-123</guid></item>
+        </channel>
+      </rss>
+    """)
+    check parseRssHeadlines(doc.child("channel"))[0].guid == "urn:uuid:abc-123"
+
+  test "guid with isPermaLink=false is still captured by its content, not the attribute":
+    let doc = parse("""
+      <rss version="2.0">
+        <channel>
+          <title>Feed</title>
+          <link>https://example.com</link>
+          <description>desc</description>
+          <item><title>A</title><guid isPermaLink="false">non-url-id</guid></item>
+        </channel>
+      </rss>
+    """)
+    check parseRssHeadlines(doc.child("channel"))[0].guid == "non-url-id"
+
+  test "missing guid yields an empty guid, not a crash":
+    let doc = parse("""
+      <rss version="2.0">
+        <channel>
+          <title>Feed</title>
+          <link>https://example.com</link>
+          <description>desc</description>
+          <item><title>No guid</title></item>
+        </channel>
+      </rss>
+    """)
+    check parseRssHeadlines(doc.child("channel"))[0].guid == ""
+
+  test "a <script> tag in the description is stripped from summary":
+    let doc = parse("""
+      <rss version="2.0">
+        <channel>
+          <title>Feed</title>
+          <link>https://example.com</link>
+          <description>desc</description>
+          <item>
+            <title>A</title>
+            <description>Hello &lt;script&gt;alert(1)&lt;/script&gt; world</description>
+          </item>
+        </channel>
+      </rss>
+    """)
+    check parseRssHeadlines(doc.child("channel"))[0].summary == "Hello world"
 
   test "every item is tagged with the channel's feed title":
     let doc = parse("""
@@ -241,7 +296,36 @@ suite "feedparse.parseAtomHeadlines":
         </entry>
       </feed>
     """)
-    check parseAtomHeadlines(doc)[0].summary == "<p>rich</p>"
+    check parseAtomHeadlines(doc)[0].summary == "rich" # tags stripped by sanitizeToPlainText
+
+  test "id is captured":
+    let doc = parse("""
+      <feed xmlns="http://www.w3.org/2005/Atom">
+        <title>Atom Feed</title>
+        <id>urn:example</id>
+        <updated>2024-01-01T00:00:00Z</updated>
+        <entry>
+          <title>Entry</title>
+          <id>urn:example:entry-1</id>
+          <updated>2024-01-01T00:00:00Z</updated>
+        </entry>
+      </feed>
+    """)
+    check parseAtomHeadlines(doc)[0].guid == "urn:example:entry-1"
+
+  test "missing entry id yields an empty guid, not a crash":
+    let doc = parse("""
+      <feed xmlns="http://www.w3.org/2005/Atom">
+        <title>Atom Feed</title>
+        <id>urn:example</id>
+        <updated>2024-01-01T00:00:00Z</updated>
+        <entry>
+          <title>Entry</title>
+          <updated>2024-01-01T00:00:00Z</updated>
+        </entry>
+      </feed>
+    """)
+    check parseAtomHeadlines(doc)[0].guid == ""
 
   test "multiple entries preserve document order":
     let doc = parse("""

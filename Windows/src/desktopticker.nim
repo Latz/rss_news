@@ -1,11 +1,13 @@
 ## Application entry point: loads config, creates the ticker window and tray
 ## icon, schedules feed refreshes, wires settings and position persistence.
 
-import std/[os, tables]
+import std/[os, tables, sets, sequtils]
 import winim/lean
-import desktopticker/[config, model, fetcher, tickerwindow, tray, settingsdialog]
+import desktopticker/[config, model, fetcher, tickerwindow, tray, settingsdialog, winhttp]
 
 var cfg: Config
+var feedStates: Table[string, FeedState]
+var lastGoodItems: Table[string, seq[Headline]]
 
 proc configuredMaxAge(): int =
   config.configuredMaxAgeSeconds(cfg.oldAfterDays, cfg.oldAfterHours)
@@ -72,8 +74,26 @@ proc savePosition() =
   cfg.tickerWidth = w
   saveConfig(cfg)
 
-proc doRefresh() =
-  fetchAllAsync(cfg.feeds, cfg.feedTimeoutSec, cfg.maxItemsPerFeed, 0)
+proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
+  ## bypassSchedule: fetch every enabled feed now regardless of its
+  ## per-feed adaptive "next eligible check" (startup, settings-saved, and
+  ## the manual tray refresh all need this -- a cold in-memory cache on
+  ## startup, or a feed the user just added/edited, shouldn't wait for its
+  ## next scheduled tick). bypassDisabled: also retry a feed that's been
+  ## disabled after repeated 404/410s -- the manual tray "Refresh" only, the
+  ## sole recovery path given there's no UI to show/clear feed health.
+  let seenKeys = toHashSet(toSeq(gState.seenTimes.keys))
+  let policy = FetchPolicy(
+    timeoutSec:        cfg.feedTimeoutSec,
+    maxItemsPerFeed:   cfg.maxItemsPerFeed,
+    maxAgeSeconds:     0,
+    bypassSchedule:    bypassSchedule,
+    bypassDisabled:    bypassDisabled,
+    notFoundThreshold: cfg.feedDisableAfterNotFoundCount,
+    baseIntervalSec:   cfg.refreshIntervalMinutes * 60,
+    userAgent:         DefaultUserAgent,
+  )
+  fetchAllAsync(cfg.feeds, feedStates, seenKeys, policy)
 
 proc applyConfig() =
   setScrollSpeed(cfg.scrollSpeedPxPerSec)
@@ -101,7 +121,7 @@ proc onSettingsSaved(newCfg: Config) =
   cfg = newCfg
   saveConfig(cfg)
   applyConfig()
-  doRefresh()
+  doRefresh(bypassSchedule = true)
 
 proc onSettingsPreview(newCfg: Config) =
   setOpacity(newCfg.windowOpacity)
@@ -136,6 +156,7 @@ proc main() =
   cfg = loadConfig()
   gState.seenTimes     = loadSeenItems()
   gState.hasLoadedOnce = gState.seenTimes.len > 0
+  feedStates = pruneFeedStates(loadFeedStates(), cfg.feeds)
 
   registerClasses()
 
@@ -152,13 +173,14 @@ proc main() =
 
   gState.onPollTimer = proc() =
     let (ready, results) = pollResults()
-    if ready and results.len > 0:
-      var anyOk = false
+    if ready:
       for r in results:
-        if r.ok: anyOk = true
-      if anyOk:
-        setHeadlines(results)
-        saveSeenItems(gState.seenTimes)
+        feedStates[r.url] = r.newState
+      feedStates = pruneFeedStates(feedStates, cfg.feeds)
+      saveFeedStates(feedStates)
+      let merged = mergeFetchResults(cfg.feeds, results, lastGoodItems)
+      setHeadlines(merged)
+      saveSeenItems(gState.seenTimes)
 
   gState.onRefreshTimer = proc() =
     doRefresh()
@@ -170,7 +192,7 @@ proc main() =
     showTrayMenu(mainHwnd, x, y, cfg.alwaysOnTop)
 
   addTrayIcon(mainHwnd)
-  doRefresh()
+  doRefresh(bypassSchedule = true)
 
   # Message loop — also handles tray and menu commands
   var msg: MSG
@@ -188,7 +210,7 @@ proc main() =
     if msg.message == WM_COMMAND:
       case LOWORD(msg.wParam)
       of IDM_REFRESH:
-        doRefresh()
+        doRefresh(bypassSchedule = true, bypassDisabled = true)
       of IDM_ONTOP:
         cfg.alwaysOnTop = not cfg.alwaysOnTop
         setAlwaysOnTop(cfg.alwaysOnTop)

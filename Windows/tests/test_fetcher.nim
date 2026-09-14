@@ -1,6 +1,7 @@
-import std/[unittest, times, sequtils, strutils]
+import std/[unittest, times, sequtils, strutils, tables, sets]
 import desktopticker/model
 import desktopticker/fetcher
+import desktopticker/tickerlayout
 
 suite "fetcher.parsePublished":
   test "RFC 822 with weekday":
@@ -174,3 +175,201 @@ suite "fetcher.parseFeedBody: malformed input":
   test "empty body is rejected without raising":
     let r = parseFeedBody("", 0, 0)
     check not r.ok
+
+suite "fetcher.preRepairXml":
+  test "a bare & is escaped":
+    check preRepairXml("Tom & Jerry") == "Tom &amp; Jerry"
+
+  test "an already-escaped &amp; is left untouched, not double-escaped":
+    check preRepairXml("Tom &amp; Jerry") == "Tom &amp; Jerry"
+
+  test "&lt; &gt; &quot; &apos; are left untouched":
+    check preRepairXml("&lt;&gt;&quot;&apos;") == "&lt;&gt;&quot;&apos;"
+
+  test "a decimal numeric entity is left untouched":
+    check preRepairXml("&#39;") == "&#39;"
+
+  test "a hex numeric entity is left untouched":
+    check preRepairXml("&#x2019;") == "&#x2019;"
+
+  test "an & followed by non-entity text is escaped":
+    check preRepairXml("Q&A") == "Q&amp;A"
+
+  test "a trailing & with nothing after it is escaped":
+    check preRepairXml("end&") == "end&amp;"
+
+  test "a leading UTF-8 BOM is stripped":
+    check preRepairXml("\xEF\xBB\xBF<rss/>") == "<rss/>"
+
+  test "empty input stays empty":
+    check preRepairXml("") == ""
+
+  test "well-formed XML with no bare & is unchanged (besides BOM handling)":
+    let xml = "<rss><item>ok</item></rss>"
+    check preRepairXml(xml) == xml
+
+suite "fetcher.isDue":
+  test "a brand-new (never-checked) feed is due":
+    check isDue(defaultFeedState(), getTime(), false, false)
+
+  test "not yet due when nextEligibleCheck is in the future":
+    let st = FeedState(nextEligibleCheck: getTime() + initDuration(hours = 1))
+    check not isDue(st, getTime(), false, false)
+
+  test "due once nextEligibleCheck has passed":
+    let st = FeedState(nextEligibleCheck: getTime() - initDuration(seconds = 1))
+    check isDue(st, getTime(), false, false)
+
+  test "bypassSchedule forces due regardless of nextEligibleCheck":
+    let st = FeedState(nextEligibleCheck: getTime() + initDuration(days = 1))
+    check isDue(st, getTime(), true, false)
+
+  test "a disabled feed is not due even if otherwise on schedule":
+    let st = FeedState(disabled: true, nextEligibleCheck: getTime() - initDuration(seconds = 1))
+    check not isDue(st, getTime(), false, false)
+
+  test "bypassSchedule alone does not override disabled":
+    let st = FeedState(disabled: true)
+    check not isDue(st, getTime(), true, false)
+
+  test "bypassDisabled retries a disabled feed":
+    let st = FeedState(disabled: true, nextEligibleCheck: getTime() - initDuration(seconds = 1))
+    check isDue(st, getTime(), false, true)
+
+suite "fetcher.computeNextCheck":
+  test "resets to exactly the base interval when consecutiveNoChangeCount is 0":
+    let now = getTime()
+    let st = FeedState(consecutiveNoChangeCount: 0)
+    check computeNextCheck(st, 900, now) == now + initDuration(seconds = 900)
+
+  test "grows geometrically with consecutiveNoChangeCount":
+    let now = getTime()
+    let st1 = FeedState(consecutiveNoChangeCount: 1)
+    let st2 = FeedState(consecutiveNoChangeCount: 2)
+    let next1 = computeNextCheck(st1, 900, now)
+    let next2 = computeNextCheck(st2, 900, now)
+    check next1 > now + initDuration(seconds = 900)
+    check next2 > next1
+
+  test "growth is capped at 8x the base interval":
+    let now = getTime()
+    let st = FeedState(consecutiveNoChangeCount: 100)
+    let next = computeNextCheck(st, 900, now)
+    check next == now + initDuration(seconds = 900 * 8)
+
+suite "fetcher.computeErrorBackoffSec":
+  test "no prior errors backs off to just the base interval":
+    check computeErrorBackoffSec(FeedState(consecutiveErrorCount: 0), 900) == 900
+
+  test "grows exponentially with consecutiveErrorCount":
+    let s1 = computeErrorBackoffSec(FeedState(consecutiveErrorCount: 1), 900)
+    let s2 = computeErrorBackoffSec(FeedState(consecutiveErrorCount: 2), 900)
+    check s1 == 1800
+    check s2 == 3600
+
+  test "is capped at 6 hours":
+    check computeErrorBackoffSec(FeedState(consecutiveErrorCount: 30), 900) == 6 * 3600
+
+suite "fetcher.parseRetryAfter":
+  test "delta-seconds form":
+    check parseRetryAfter("120") == 120
+
+  test "delta-seconds form with surrounding whitespace":
+    check parseRetryAfter("  30  ") == 30
+
+  test "empty header value is unparseable":
+    check parseRetryAfter("") == -1
+
+  test "garbage is unparseable":
+    check parseRetryAfter("not a valid value") == -1
+
+  test "an HTTP-date in the future yields a positive delta":
+    let now = dateTime(2024, mJan, 1, 0, 0, 0, zone = utc()).toTime()
+    let future = "Mon, 01 Jan 2024 00:05:00 GMT" # 5 minutes after `now`
+    check parseRetryAfter(future, now) == 300
+
+  test "an HTTP-date in the past clamps to 0 rather than going negative":
+    let now = dateTime(2024, mJan, 1, 0, 5, 0, zone = utc()).toTime()
+    let past = "Mon, 01 Jan 2024 00:00:00 GMT"
+    check parseRetryAfter(past, now) == 0
+
+suite "fetcher.buildConditionalHeaders":
+  test "passes through the feed's stored etag/lastModified":
+    let st = FeedState(etag: "\"abc\"", lastModified: "Wed, 01 Jan 2025 00:00:00 GMT")
+    let (etag, lastMod) = buildConditionalHeaders(st)
+    check etag == "\"abc\""
+    check lastMod == "Wed, 01 Jan 2025 00:00:00 GMT"
+
+  test "a never-checked feed has no conditional headers":
+    let (etag, lastMod) = buildConditionalHeaders(defaultFeedState())
+    check etag == ""
+    check lastMod == ""
+
+suite "fetcher.stampFeedUrl":
+  test "sets feedUrl on every item":
+    let items = @[Headline(title: "a"), Headline(title: "b")]
+    let stamped = stampFeedUrl(items, "https://feed.example/rss")
+    check stamped.mapIt(it.feedUrl) == @["https://feed.example/rss", "https://feed.example/rss"]
+    check stamped.mapIt(it.title) == @["a", "b"] # other fields untouched
+
+suite "fetcher.feedHasNewItems":
+  test "true when an item's key isn't in seenKeys":
+    let items = @[Headline(link: "https://example.com/new")]
+    check feedHasNewItems(items, initHashSet[string]())
+
+  test "false when every item's key is already in seenKeys":
+    let h = Headline(link: "https://example.com/old")
+    check not feedHasNewItems(@[h], toHashSet([headlineKey(h)]))
+
+  test "empty items is never new":
+    check not feedHasNewItems(@[], initHashSet[string]())
+
+suite "fetcher.mergeFetchResults":
+  test "a fresh successful fetch updates the cache and passes through":
+    var cache = initTable[string, seq[Headline]]()
+    let fresh = @[FeedResult(url: "https://a.example/rss", ok: true,
+                              items: @[Headline(title: "New")])]
+    let merged = mergeFetchResults(@["https://a.example/rss"], fresh, cache)
+    check merged.len == 1
+    check merged[0].ok
+    check merged[0].items[0].title == "New"
+    check cache["https://a.example/rss"][0].title == "New"
+
+  test "a 304 substitutes the cached items instead of showing empty":
+    var cache = initTable[string, seq[Headline]]()
+    cache["https://a.example/rss"] = @[Headline(title: "Cached")]
+    let fresh = @[FeedResult(url: "https://a.example/rss", ok: true, notModified: true, items: @[])]
+    let merged = mergeFetchResults(@["https://a.example/rss"], fresh, cache)
+    check merged[0].ok
+    check merged[0].items[0].title == "Cached"
+
+  test "a feed skipped this cycle (absent from fresh) substitutes the cache":
+    var cache = initTable[string, seq[Headline]]()
+    cache["https://a.example/rss"] = @[Headline(title: "Cached")]
+    let merged = mergeFetchResults(@["https://a.example/rss"], @[], cache)
+    check merged.len == 1
+    check merged[0].ok
+    check merged[0].items[0].title == "Cached"
+
+  test "an error with prior cached items still shows them, ok=true":
+    var cache = initTable[string, seq[Headline]]()
+    cache["https://a.example/rss"] = @[Headline(title: "Cached")]
+    let fresh = @[FeedResult(url: "https://a.example/rss", ok: false, error: "HTTP 500")]
+    let merged = mergeFetchResults(@["https://a.example/rss"], fresh, cache)
+    check merged[0].ok
+    check merged[0].items[0].title == "Cached"
+
+  test "an error with no prior cache correctly reports failure":
+    var cache = initTable[string, seq[Headline]]()
+    let fresh = @[FeedResult(url: "https://a.example/rss", ok: false, error: "HTTP 500")]
+    let merged = mergeFetchResults(@["https://a.example/rss"], fresh, cache)
+    check not merged[0].ok
+    check merged[0].items.len == 0
+
+  test "always produces exactly one result per configured URL, in order":
+    var cache = initTable[string, seq[Headline]]()
+    let fresh = @[FeedResult(url: "https://b.example/rss", ok: true, items: @[Headline(title: "B")])]
+    let merged = mergeFetchResults(@["https://a.example/rss", "https://b.example/rss"], fresh, cache)
+    check merged.len == 2
+    check merged[0].url == "https://a.example/rss"
+    check merged[1].url == "https://b.example/rss"
