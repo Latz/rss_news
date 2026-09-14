@@ -29,6 +29,8 @@ type
     fontPointSize*: int
     tickerWidth*: int
     windowOpacity*: float
+    showAddedTime*: bool # append "(HH:mm)" -- the time each headline was
+                         # first seen -- after its title in the ticker.
     clickThrough*: bool
     alwaysOnTop*: bool
     windowX*: int
@@ -53,6 +55,7 @@ proc defaultConfig*(): Config =
     fontPointSize: 10,
     tickerWidth: 480,
     windowOpacity: 0.9,
+    showAddedTime: true,
     clickThrough: false,
     alwaysOnTop: true,
     windowX: 200,
@@ -131,6 +134,8 @@ proc loadConfig*(path: string = configFile()): Config =
       result.tickerWidth = node["tickerWidth"].getInt()
     if node.hasKey("windowOpacity") and node["windowOpacity"].kind == JFloat:
       result.windowOpacity = node["windowOpacity"].getFloat()
+    if node.hasKey("showAddedTime") and node["showAddedTime"].kind == JBool:
+      result.showAddedTime = node["showAddedTime"].getBool()
     if node.hasKey("clickThrough") and node["clickThrough"].kind == JBool:
       result.clickThrough = node["clickThrough"].getBool()
     if node.hasKey("alwaysOnTop") and node["alwaysOnTop"].kind == JBool:
@@ -162,6 +167,7 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "fontPointSize": cfg.fontPointSize,
     "tickerWidth": cfg.tickerWidth,
     "windowOpacity": cfg.windowOpacity,
+    "showAddedTime": cfg.showAddedTime,
     "clickThrough": cfg.clickThrough,
     "alwaysOnTop": cfg.alwaysOnTop,
     "windowX": cfg.windowX,

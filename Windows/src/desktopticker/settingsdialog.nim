@@ -23,7 +23,6 @@ const
   IDC_MAXITEMS   = 2004
   IDC_TIMEOUT    = 2005
   IDC_FONTBTN    = 2006   # "Choose Font…" button — replaces separate family+size edits
-  IDC_WIDTH      = 2008
   IDC_OLDDAYS    = 2009
   IDC_OLDHOURS   = 2010
   IDC_REMOVEOLD  = 2011
@@ -32,6 +31,7 @@ const
   IDC_OPACITY    = 2014
   IDC_OPACITYLBL = 2015
   IDC_APPLY      = 2016
+  IDC_SHOWADDED  = 2017
   IDC_OK         = IDOK
   IDC_CANCEL     = IDCANCEL
 
@@ -109,12 +109,13 @@ proc readDialogToConfig(hwnd: HWND): Config =
   result.feedTimeoutSec         = max(1, getSpinInt(hwnd, IDC_TIMEOUT))
   result.fontFamily             = gCtx.current.fontFamily
   result.fontPointSize          = gCtx.current.fontPointSize
-  result.tickerWidth            = max(100, getSpinInt(hwnd, IDC_WIDTH))
+  result.tickerWidth            = gCtx.current.tickerWidth
   result.oldAfterDays           = max(0, getSpinInt(hwnd, IDC_OLDDAYS))
   result.oldAfterHours          = max(0, getSpinInt(hwnd, IDC_OLDHOURS))
   let opPos = SendMessageW(GetDlgItem(hwnd, IDC_OPACITY), TBM_GETPOS, 0, 0)
   result.windowOpacity          = clamp(opPos.int, 10, 100).float / 100.0
   result.removeOldItems         = getCheckBox(hwnd, IDC_REMOVEOLD)
+  result.showAddedTime          = getCheckBox(hwnd, IDC_SHOWADDED)
   result.clickThrough           = getCheckBox(hwnd, IDC_CLICKTHRU)
   result.alwaysOnTop            = getCheckBox(hwnd, IDC_ONTOP)
 
@@ -156,7 +157,6 @@ proc populateDialog(hwnd: HWND) =
   let fontLbl = (if cfg.fontFamily.len > 0: cfg.fontFamily else: "Segoe UI") &
                 ", " & $cfg.fontPointSize & "pt"
   SetWindowTextW(GetDlgItem(hwnd, IDC_FONTBTN),  newWideCString(fontLbl))
-  SetWindowTextW(GetDlgItem(hwnd, IDC_WIDTH),    newWideCString($cfg.tickerWidth))
   SetWindowTextW(GetDlgItem(hwnd, IDC_OLDDAYS),  newWideCString($cfg.oldAfterDays))
   SetWindowTextW(GetDlgItem(hwnd, IDC_OLDHOURS), newWideCString($cfg.oldAfterHours))
   let opPct = clamp(int(cfg.windowOpacity * 100.0 + 0.5), 10, 100)
@@ -166,6 +166,8 @@ proc populateDialog(hwnd: HWND) =
   SetWindowTextW(GetDlgItem(hwnd, IDC_OPACITYLBL), newWideCString($opPct & "%"))
   SendMessageW(GetDlgItem(hwnd, IDC_REMOVEOLD), BM_SETCHECK,
     if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
+  SendMessageW(GetDlgItem(hwnd, IDC_SHOWADDED), BM_SETCHECK,
+    if cfg.showAddedTime: BST_CHECKED else: BST_UNCHECKED, 0)
   SendMessageW(GetDlgItem(hwnd, IDC_CLICKTHRU), BM_SETCHECK,
     if cfg.clickThrough: BST_CHECKED else: BST_UNCHECKED, 0)
   SendMessageW(GetDlgItem(hwnd, IDC_ONTOP), BM_SETCHECK,
@@ -190,8 +192,6 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_TIMEOUT); y += 28
     makeLabel(hwnd, "Font:", L, y, LW, 20)
     makeButton(hwnd, "Choose Font...", EX, y, 200, 22, IDC_FONTBTN); y += 30
-    makeLabel(hwnd, "Window width (px):", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_WIDTH); y += 28
     makeLabel(hwnd, "Dim after days:", L, y, LW, 20)
     discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_OLDDAYS); y += 28
     makeLabel(hwnd, "Dim after hours:", L, y, LW, 20)
@@ -205,6 +205,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       EX + 186, y, 44, 20, hwnd, HMENU(IDC_OPACITYLBL), GetModuleHandleW(nil), nil)
     y += 30
     discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, 360, 20, IDC_REMOVEOLD, false); y += 28
+    discard makeCheck(hwnd, "Display added time next to headlines", L, y, 360, 20, IDC_SHOWADDED, true); y += 28
     discard makeCheck(hwnd, "Click-through (ignore mouse input)", L, y, 360, 20, IDC_CLICKTHRU, false); y += 28
     discard makeCheck(hwnd, "Always on top", L, y, 200, 20, IDC_ONTOP, true); y += 36
     makeButton(hwnd, "OK",     WND_W - 270, y, 80, 28, IDC_OK)

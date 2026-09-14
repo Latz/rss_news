@@ -34,6 +34,7 @@ suite "config.defaultConfig":
     check c.fontPointSize == 10
     check c.tickerWidth == 480
     check c.windowOpacity == 0.9
+    check c.showAddedTime == true
     check c.clickThrough == false
     check c.alwaysOnTop == true
     check c.screenName == ""
@@ -172,6 +173,7 @@ suite "config.loadConfig":
       c.fontPointSize = 12
       c.tickerWidth = 700
       c.windowOpacity = 0.75
+      c.showAddedTime = false
       c.clickThrough = true
       c.alwaysOnTop = false
       c.windowX = 123

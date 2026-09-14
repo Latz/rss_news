@@ -86,6 +86,7 @@ type TickerState* = object
   oldAfterSeconds*:int
   removeAfterSecs*:int
   useAddedDate*:   bool
+  showAddedTime*:  bool
   alwaysOnTop*:    bool
   winW*:           int32
   winH*:           int32
@@ -156,7 +157,8 @@ proc rebuildSegments*(s: var TickerState) =
     let pfxText = if showPfx: h.feedTitle & ": " else: ""
     prev  = h.feedTitle
     first = false
-    let dispTitle = h.title & " (" & formatAddedTime(h.firstSeenTime) & ")"
+    let dispTitle = if s.showAddedTime: h.title & " (" & formatAddedTime(h.firstSeenTime) & ")"
+                    else: h.title
     let pfxWf = gpMeasureW(s, s.gpBoldFont, pfxText)
     let titWf = gpMeasureW(s, s.gpFont, dispTitle)
     let pfxW  = pfxWf.int
@@ -697,6 +699,13 @@ proc setOpacity*(v: float) =
 
 proc setScrollSpeed*(pxPerSec: int) =
   gState.pxPerSec = pxPerSec.float
+
+proc setShowAddedTime*(on: bool) =
+  if gState.showAddedTime == on: return
+  gState.showAddedTime = on
+  acquire(gSegLock)
+  rebuildSegments(gState)
+  release(gSegLock)
 
 proc setRefreshInterval*(minutes: int) =
   if gState.hwnd != HWND(0):

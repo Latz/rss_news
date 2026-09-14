@@ -100,6 +100,7 @@ proc applyConfig() =
   gState.oldAfterSeconds = dimOldAfterSecs()
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
+  setShowAddedTime(cfg.showAddedTime)
   setOpacity(cfg.windowOpacity)
   setClickThrough(cfg.clickThrough)
   setAlwaysOnTop(cfg.alwaysOnTop)
@@ -218,6 +219,7 @@ proc main() =
   gState.oldAfterSeconds = dimOldAfterSecs()
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
+  gState.showAddedTime   = cfg.showAddedTime
   setClickThrough(cfg.clickThrough)
   setRefreshInterval(cfg.refreshIntervalMinutes)
 
