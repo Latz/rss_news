@@ -39,6 +39,7 @@ const
   TIMER_SCROLL    = 1
   TIMER_REFRESH   = 3
   WM_FETCHDONE*   = WM_APP + 1  # posted by fetcher.nim once a refresh cycle's results are ready
+  WM_STRIPSTALE   = WM_APP + 2  # posted by the render thread: the strip no longer matches
 
 template GET_X(lp: LPARAM): int32 = int32(int16(lp and 0xFFFF))
 template GET_Y(lp: LPARAM): int32 = int32(int16((lp shr 16) and 0xFFFF))
@@ -84,7 +85,6 @@ type TickerState* = object
   headlines*:      seq[Headline]
   segments*:       seq[Segment]
   totalWidth*:     int
-  stripDirty*:     bool           # segments/fonts/age settings changed: re-rasterize the strip
   scrollXf*:       float
   pxPerSec*:       float
   dragging*:       bool
@@ -129,12 +129,14 @@ const
   StripTileW = 4096          # GDI surface width used while rasterizing the strip
   BgColor    = 0xFF141414'u32 # argb(20, 20, 20), shared by brBg and the direct pixel fill
 
-# Render-thread-only strip state (the strip itself is built under gSegLock).
-var gStrip         {.global.}: seq[uint32] # gStripW x gStripH top-down BGRX pixels
-var gStripW        {.global.}: int
-var gStripH        {.global.}: int
-var gStripOldCount {.global.}: int        # dimmed segments baked into the strip
-var gStripChecked  {.global.}: MonoTime   # last time the dimmed count was re-checked
+# The strip is rasterized on the UI thread and swapped in under gSegLock
+# together with the segments it shows; the render thread only reads it.
+var gStrip            {.global.}: seq[uint32] # gStripW x gStripH top-down BGRX pixels
+var gStripW           {.global.}: int
+var gStripH           {.global.}: int
+var gStripOldCount    {.global.}: int        # dimmed segments baked into the strip
+var gStripStalePosted {.global.}: bool       # WM_STRIPSTALE sent, rebuild not swapped in yet
+var gStripChecked     {.global.}: MonoTime   # render thread: last dimmed-count check
 
 proc requestRender() =
   ## Wakes the render thread while it idles (nothing scrolling) so a state
@@ -223,15 +225,7 @@ proc buildSegments(s: TickerState): tuple[segs: seq[Segment], width: int] =
   discard GdipDeleteFont(boldFont)
   discard GdipDeleteStringFormat(fmt)
 
-proc rebuildSegments*(s: var TickerState) =
-  if s.gpFont == nil: return
-  let (segs, width) = buildSegments(s)
-  acquire(gSegLock)
-  s.segments   = segs
-  s.totalWidth = width
-  s.stripDirty = true
-  release(gSegLock)
-  requestRender()
+proc rebuildSegments(s: var TickerState, forceStrip: bool)
 
 # ── font / layout application ─────────────────────────────────────────────────
 
@@ -289,7 +283,6 @@ proc applyFont*(s: var TickerState) =
   s.winH         = int32(lineH) + VertPadPx
   s.dotRadius    = 2
   s.separatorW   = s.dotRadius * 2 + 6   # 3px each side
-  s.stripDirty   = true
   release(gSegLock)
 
   if oldFont      != nil: discard GdipDeleteFont(oldFont)
@@ -302,7 +295,7 @@ proc applyFont*(s: var TickerState) =
   if s.hwnd != HWND(0):
     discard SetWindowPos(s.hwnd, HWND(0), 0, 0, s.winW, s.winH,
                           SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE)
-    rebuildSegments(s)
+    rebuildSegments(s, forceStrip = true)
 
 # ── GDI+ drawing ──────────────────────────────────────────────────────────────
 
@@ -363,28 +356,42 @@ proc ensureDib(s: var TickerState) =
 proc oldCutoff(s: TickerState): Time =
   getTime() - initDuration(seconds = s.oldAfterSeconds)
 
-proc isOldSeg(s: TickerState, seg: ptr Segment, cutoff: Time): bool {.inline.} =
+proc isOldSeg(s: TickerState, seg: Segment, cutoff: Time): bool {.inline.} =
   let ageTime = if s.useAddedDate: seg.headline.firstSeenTime
                 else:              seg.headline.publishedTime
   s.oldAfterSeconds > 0 and not seg.headline.isNew and ageTime < cutoff
 
-proc segBrush(s: TickerState, seg: ptr Segment, cutoff: Time): ptr GpBrush =
+proc segBrush(s: TickerState, seg: Segment, cutoff: Time): ptr GpBrush =
   if seg.headline.isNew: s.brNew
   elif isOldSeg(s, seg, cutoff): s.brOld
   else: s.brNormal
 
-proc countOld(s: var TickerState): int =
+proc countOld(s: TickerState, segs: seq[Segment]): int =
   let cutoff = oldCutoff(s)
-  for i in 0 ..< s.segments.len:
-    if isOldSeg(s, addr s.segments[i], cutoff): inc result
+  for seg in segs:
+    if isOldSeg(s, seg, cutoff): inc result
 
-proc renderStrip(s: var TickerState) =
-  ## Rasterizes every segment (text + separator dot) once into gStrip, via
-  ## StripTileW-wide DIB tiles so no GDI surface gets huge.
-  let total = s.totalWidth
-  let H     = s.dibH.int
-  gStrip.setLen(total * H)
+proc buildStrip(s: TickerState, segs: seq[Segment], total, H: int):
+               tuple[pixels: seq[uint32], oldCount: int] =
+  ## UI thread: rasterizes every segment (text + separator dot) into a strip,
+  ## via StripTileW-wide DIB tiles so no GDI surface gets huge. Uses private
+  ## clones of the GDI+ objects: the render thread keeps drawing with the
+  ## originals meanwhile, and GDI+ objects must not be shared across threads.
+  result.pixels = newSeq[uint32](total * H)
   let tileW = min(StripTileW, total)
+
+  var font, boldFont: ptr GpFont
+  var fmt: ptr GpStringFormat
+  var bBg, bNew, bOld, bNormal: ptr GpBrush
+  acquire(gSegLock)
+  discard GdipCloneFont(s.gpFont, addr font)
+  discard GdipCloneFont(s.gpBoldFont, addr boldFont)
+  discard GdipCloneStringFormat(s.gpFmt, addr fmt)
+  discard GdipCloneBrush(s.brBg, addr bBg)
+  discard GdipCloneBrush(s.brNew, addr bNew)
+  discard GdipCloneBrush(s.brOld, addr bOld)
+  discard GdipCloneBrush(s.brNormal, addr bNormal)
+  release(gSegLock)
 
   let screenDC = GetDC(HWND(0))
   let tileDC   = CreateCompatibleDC(screenDC)
@@ -412,43 +419,100 @@ proc renderStrip(s: var TickerState) =
   var tileX  = 0
   while tileX < total:
     let tw = min(tileW, total - tileX)
-    discard GdipFillRectangle(g, s.brBg, 0, 0, REAL(tileW), Hf)
+    discard GdipFillRectangle(g, bBg, 0, 0, REAL(tileW), Hf)
     # glyphs can overhang their measured box a little, so widen the tile's range by H
-    for i in firstVisibleIndex(s.segments, tileX - H - s.separatorW) ..< s.segments.len:
-      let seg = addr s.segments[i]
+    for i in firstVisibleIndex(segs, tileX - H - s.separatorW) ..< segs.len:
+      let seg = unsafeAddr segs[i]
       if seg.startX - H >= tileX + tw: break
-      let br = segBrush(s, seg, cutoff)
+      let br = if seg.headline.isNew: bNew
+               elif isOldSeg(s, seg[], cutoff): bOld
+               else: bNormal
       if seg.prefixText.len > 0:
         var rp = GpRectF(X: REAL(seg.startX - tileX), Y: 0, Width: 100000, Height: Hf)
-        discard GdipDrawString(g, cast[LPWSTR](addr seg.prefixW[0]), -1,
-                               s.gpBoldFont, addr rp, s.gpFmt, br)
+        discard GdipDrawString(g, cast[LPWSTR](unsafeAddr seg.prefixW[0]), -1,
+                               boldFont, addr rp, fmt, br)
       var rt = GpRectF(X: REAL(seg.prefixEndX - tileX), Y: 0, Width: 100000, Height: Hf)
-      discard GdipDrawString(g, cast[LPWSTR](addr seg.titleW[0]), -1,
-                             s.gpFont, addr rt, s.gpFmt, br)
+      discard GdipDrawString(g, cast[LPWSTR](unsafeAddr seg.titleW[0]), -1,
+                             font, addr rt, fmt, br)
       let dotCx = REAL(seg.endX - tileX) - 1 + REAL(s.separatorW) / 2
       discard GdipFillEllipse(g, br, dotCx - dr, Hf / 2 - dr, dr * 2, dr * 2)
     discard GdiFlush()
     for y in 0 ..< H:
-      copyMem(addr gStrip[y * total + tileX], addr src[y * tileW], tw * sizeof(uint32))
+      copyMem(addr result.pixels[y * total + tileX], addr src[y * tileW], tw * sizeof(uint32))
     tileX += tw
 
   discard GdipDeleteGraphics(g)
   discard SelectObject(tileDC, oldBmp)
   discard DeleteObject(cast[HGDIOBJ](tileBmp))
   discard DeleteDC(tileDC)
-  gStripW        = total
-  gStripH        = H
-  gStripOldCount = countOld(s)
-  gStripChecked  = getMonoTime()
-  s.stripDirty   = false
+  discard GdipDeleteFont(font)
+  discard GdipDeleteFont(boldFont)
+  discard GdipDeleteStringFormat(fmt)
+  for b in [bBg, bNew, bOld, bNormal]: discard GdipDeleteBrush(b)
+  result.oldCount = countOld(s, segs)
 
-proc ensureStrip(s: var TickerState) =
-  if s.stripDirty or gStripW != s.totalWidth or gStripH != s.dibH.int:
-    renderStrip(s)
-  elif s.oldAfterSeconds > 0 and getMonoTime() - gStripChecked >= initDuration(seconds = 1):
-    # headlines turn "old" as time passes; re-rasterize only when that changes
+proc installLayout(s: var TickerState, segs: sink seq[Segment], width: int) =
+  ## UI thread: swaps in a new segment list. The strip is re-rasterized (here,
+  ## never on the render thread) only when the layout really changed, and the
+  ## headline at the left edge stays where it is.
+  let H = s.winH.int
+  if sameLayout(s.segments, segs) and gStripW == width and gStripH == H:
+    acquire(gSegLock)
+    s.segments = segs   # same pixels, but fresh headline data for tooltips/links
+    release(gSegLock)
+    return
+  var strip: tuple[pixels: seq[uint32], oldCount: int]
+  if width > 0 and H > 0:
+    strip = buildStrip(s, segs, width, H)
+  acquire(gSegLock)
+  s.scrollXf        = anchoredScrollX(s.segments, s.totalWidth, s.scrollXf, segs, width)
+  s.segments        = segs
+  s.totalWidth      = width
+  gStrip            = move strip.pixels
+  gStripW           = width
+  gStripH           = H
+  gStripOldCount    = strip.oldCount
+  gStripStalePosted = false
+  release(gSegLock)
+  requestRender()
+
+proc refreshStrip(s: var TickerState) =
+  ## UI thread: re-rasterizes the strip for the current segments (glyphs,
+  ## height or dimming changed without the layout changing) and swaps it in.
+  let H = s.winH.int
+  var strip: tuple[pixels: seq[uint32], oldCount: int]
+  if s.totalWidth > 0 and H > 0:
+    strip = buildStrip(s, s.segments, s.totalWidth, H)
+  acquire(gSegLock)
+  gStrip            = move strip.pixels
+  gStripW           = s.totalWidth
+  gStripH           = H
+  gStripOldCount    = strip.oldCount
+  gStripStalePosted = false
+  release(gSegLock)
+  requestRender()
+
+proc rebuildSegments(s: var TickerState, forceStrip: bool) =
+  if s.gpFont == nil: return
+  let (segs, width) = buildSegments(s)
+  if forceStrip and sameLayout(s.segments, segs):
+    refreshStrip(s)   # same positions but new glyphs, e.g. a font with identical metrics
+  else:
+    installLayout(s, segs, width)
+
+proc checkStrip(s: var TickerState) =
+  ## Render thread (under gSegLock): when the strip no longer matches -- the
+  ## window height changed, or a headline aged into the dimmed state -- ask
+  ## the UI thread to rebuild it instead of rasterizing here and dropping frames.
+  if gStripStalePosted or s.hwnd == HWND(0): return
+  var stale = gStripW != s.totalWidth or gStripH != s.dibH.int
+  if not stale and s.oldAfterSeconds > 0 and
+     getMonoTime() - gStripChecked >= initDuration(seconds = 1):
     gStripChecked = getMonoTime()
-    if countOld(s) != gStripOldCount: renderStrip(s)
+    stale = countOld(s, s.segments) != gStripOldCount
+  if stale:
+    gStripStalePosted = true
+    discard PostMessageW(s.hwnd, WM_STRIPSTALE, 0, 0)
 
 proc blitStrip(s: TickerState) =
   ## Writes the background and the visible, wrapped strip section straight
@@ -489,7 +553,7 @@ proc drawTicker(g: ptr GpGraphics, s: var TickerState) =
     discard GdipDrawString(g, wl, -1, s.gpFont, addr r, s.gpFmtCenter, s.brLoad)
     return
 
-  ensureStrip(s)
+  checkStrip(s)
   blitStrip(s)
 
   if s.hoveredKey.len > 0:
@@ -500,7 +564,7 @@ proc drawTicker(g: ptr GpGraphics, s: var TickerState) =
     for i in 0 ..< s.segments.len:
       let seg = addr s.segments[i]
       if seg.key != s.hoveredKey: continue
-      let br = segBrush(s, seg, cutoff)
+      let br = segBrush(s, seg[], cutoff)
       for copy in 0..1:
         let baseXf = REAL(HorizPadPx) + REAL(s.scrollXf) + REAL(copy * s.totalWidth)
         if seg.prefixText.len > 0:
@@ -673,6 +737,10 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_FETCHDONE:
     if not gState.onFetchDone.isNil: gState.onFetchDone()
+    result = 0
+
+  of WM_STRIPSTALE:
+    refreshStrip(gState)
     result = 0
 
   of WM_PAINT:
@@ -877,18 +945,12 @@ proc setHeadlines*(feedResults: seq[FeedResult]) =
                                              ageSecs: age.inSeconds))
           continue
       hs.add(hh)
-  # headlines/suppressed are UI-thread-only; measure first, lock just for the swap.
+  # headlines/suppressed are UI-thread-only; installLayout does the locked swap.
   gState.headlines     = hs
   gState.suppressed    = suppressed
   gState.hasLoadedOnce = true
   let (segs, width) = buildSegments(gState)
-  acquire(gSegLock)
-  gState.segments   = segs
-  gState.totalWidth = width
-  gState.stripDirty = true
-  gState.scrollXf   = 0
-  release(gSegLock)
-  requestRender()
+  installLayout(gState, segs, width)
 
 proc suppressedHeadlines*(): seq[SuppressedHeadline] = gState.suppressed
 
@@ -917,14 +979,11 @@ proc setScrollSpeed*(pxPerSec: int) =
 proc setShowAddedTime*(on: bool) =
   if gState.showAddedTime == on: return
   gState.showAddedTime = on
-  rebuildSegments(gState)
+  rebuildSegments(gState, forceStrip = false)
 
 proc invalidateStrip*() =
-  ## Age/dimming settings changed: re-rasterize the strip on the next frame.
-  acquire(gSegLock)
-  gState.stripDirty = true
-  release(gSegLock)
-  requestRender()
+  ## Age/dimming settings changed: re-rasterize the strip now, on the UI thread.
+  refreshStrip(gState)
 
 proc setRefreshInterval*(minutes: int) =
   if gState.hwnd != HWND(0):

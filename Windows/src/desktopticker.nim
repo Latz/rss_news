@@ -101,33 +101,41 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
     pendingBypassDisabled = pendingBypassDisabled or bypassDisabled
 
-proc applyConfig() =
+proc applyConfig(prev: Config) =
+  ## Applies cfg, touching only what differs from `prev` -- the settings
+  ## dialog calls this on every Apply/OK/Cancel, usually with little changed.
   setScrollSpeed(cfg.scrollSpeedPxPerSec)
   gState.oldAfterSeconds = dimOldAfterSecs()
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
-  invalidateStrip()
+  if ageSettingsChanged(prev, cfg):
+    invalidateStrip()
   setShowAddedTime(cfg.showAddedTime)
   setOpacity(cfg.windowOpacity)
-  setAlwaysOnTop(cfg.alwaysOnTop)
-  if gState.hwnd != 0:
+  if cfg.alwaysOnTop != prev.alwaysOnTop:
+    setAlwaysOnTop(cfg.alwaysOnTop)
+  if gState.hwnd != 0 and cfg.tickerWidth != prev.tickerWidth:
     SetWindowPos(gState.hwnd, 0, 0, 0, cfg.tickerWidth.int32, gState.winH,
                   SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE)
     gState.winW = cfg.tickerWidth.int32
-  # Re-apply font if changed
   if cfg.fontFamily != gState.fontFamily or cfg.fontPointSize != gState.fontPointSize:
     gState.fontFamily    = cfg.fontFamily
     gState.fontPointSize = cfg.fontPointSize
     applyFont(gState)
-  setRefreshInterval(cfg.refreshIntervalMinutes)
+  if cfg.refreshIntervalMinutes != prev.refreshIntervalMinutes:
+    setRefreshInterval(cfg.refreshIntervalMinutes)
 
 var mainHwnd: HWND
 
 proc onSettingsSaved(newCfg: Config) =
+  let prev = cfg
   cfg = newCfg
   saveConfig(cfg)
-  applyConfig()
-  doRefresh(bypassSchedule = true)
+  applyConfig(prev)
+  # Only a change to what gets fetched or filtered needs new data right away.
+  if cfg.feeds != prev.feeds or cfg.maxItemsPerFeed != prev.maxItemsPerFeed or
+     cfg.feedTimeoutSec != prev.feedTimeoutSec or ageSettingsChanged(prev, cfg):
+    doRefresh(bypassSchedule = true)
   refreshDebugDialog()
 
 proc onSettingsPreview(newCfg: Config) =

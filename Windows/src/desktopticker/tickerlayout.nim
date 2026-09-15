@@ -3,7 +3,7 @@
 ## Deliberately kept Qt-free (only depends on ./model) so it's testable
 ## without the Qt toolchain -- see tests/test_tickerlayout.nim.
 
-import std/[strutils, times, hashes, uri]
+import std/[strutils, times, hashes, uri, math]
 import ./model
 
 type
@@ -140,3 +140,39 @@ proc resampleRow*(src: ptr UncheckedArray[uint32], srcLen: int,
     let ni = if ci + 1 == srcLen: 0 else: ci + 1
     dst[x] = lerpPixel(src[ci], src[ni], weight)
     ci = ni
+
+proc sameLayout*(a, b: seq[Segment]): bool =
+  ## True when both layouts rasterize to identical strip pixels, so a new
+  ## segment list can be swapped in without rebuilding the strip or moving
+  ## the scroll position.
+  if a.len != b.len: return false
+  for i in 0 ..< a.len:
+    if a[i].key != b[i].key or a[i].startX != b[i].startX or
+       a[i].prefixEndX != b[i].prefixEndX or a[i].endX != b[i].endX or
+       a[i].prefixText != b[i].prefixText or a[i].displayTitle != b[i].displayTitle or
+       a[i].headline.isNew != b[i].headline.isNew:
+      return false
+  true
+
+proc anchoredScrollX*(oldSegs: seq[Segment], oldTotal: int, oldScroll: float,
+                      newSegs: seq[Segment], newTotal: int): float =
+  ## Scroll offset for newSegs that keeps the headline at the ticker's left
+  ## edge exactly where it is (including how far into it -- or, inside a
+  ## separator gap, how far before it -- the edge sits). If that headline was
+  ## removed (e.g. aged out in "remove old items" mode), the next headline in
+  ## the old order that still exists moves to the edge instead, so the ticker
+  ## carries on rather than restarting. Returns 0 only when none survived.
+  if oldTotal <= 0 or newTotal <= 0 or oldSegs.len == 0: return 0.0
+  let c = floorMod(-oldScroll, oldTotal.float)   # strip x at the left edge
+  var anchor = firstVisibleIndex(oldSegs, int(floor(c)))
+  let offset =
+    if anchor < oldSegs.len: c - oldSegs[anchor].startX.float
+    else: c - float(oldTotal + oldSegs[0].startX) # gap after the last one
+  if anchor >= oldSegs.len: anchor = 0
+  for k in 0 ..< oldSegs.len:
+    let key = oldSegs[(anchor + k) mod oldSegs.len].key
+    for seg in newSegs:
+      if seg.key == key:
+        let off = if k == 0: offset else: 0.0   # a successor starts right at the edge
+        return -floorMod(seg.startX.float + off, newTotal.float)
+  0.0
