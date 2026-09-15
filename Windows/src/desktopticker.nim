@@ -1,9 +1,9 @@
-## Application entry point: loads config, creates the ticker window and tray
-## icon, schedules feed refreshes, wires settings and position persistence.
+## Application entry point: loads config, creates the ticker window,
+## schedules feed refreshes, wires settings and position persistence.
 
 import std/[os, tables, sets, sequtils, times]
 import winim/lean
-import desktopticker/[config, model, fetcher, tickerwindow, tray, settingsdialog, debugdialog, winhttp]
+import desktopticker/[config, model, fetcher, tickerwindow, popupmenu, settingsdialog, debugdialog, winhttp]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
@@ -77,10 +77,10 @@ proc savePosition() =
 proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## bypassSchedule: fetch every enabled feed now regardless of its
   ## per-feed adaptive "next eligible check" (startup, settings-saved, and
-  ## the manual tray refresh all need this -- a cold in-memory cache on
+  ## the manual menu refresh all need this -- a cold in-memory cache on
   ## startup, or a feed the user just added/edited, shouldn't wait for its
   ## next scheduled tick). bypassDisabled: also retry a feed that's been
-  ## disabled after repeated 404/410s -- the manual tray "Refresh" only, the
+  ## disabled after repeated 404/410s -- the manual menu "Refresh" only, the
   ## sole recovery path given there's no UI to show/clear feed health.
   let seenKeys = toHashSet(toSeq(gState.seenTimes.keys))
   let policy = FetchPolicy(
@@ -131,9 +131,9 @@ proc openSettings() =
   showSettingsDialog(mainHwnd, cfg, onSettingsSaved, onSettingsPreview)
 
 proc doQuit() =
+  diagLog("doQuit() called (IDM_QUIT via WM_COMMAND)")
   savePosition()
   saveSeenItems(gState.seenTimes)
-  removeTrayIcon()
   if gState.hwnd != 0:
     DestroyWindow(gState.hwnd)
 
@@ -240,24 +240,15 @@ proc main() =
     savePosition()
 
   gState.onHamburger = proc(x, y: int32) =
-    showTrayMenu(mainHwnd, x, y, cfg.alwaysOnTop)
+    showPopupMenu(mainHwnd, x, y, cfg.alwaysOnTop)
 
-  addTrayIcon(mainHwnd)
   doRefresh(bypassSchedule = true)
+  diagLog("entering message loop, mainHwnd=" & $mainHwnd)
 
-  # Message loop — also handles tray and menu commands
+  # Message loop — also handles menu commands
   var msg: MSG
   while GetMessageW(addr msg, 0, 0, 0) > 0:
-    # Tray icon events
-    if msg.message == WM_TRAYICON:
-      case msg.lParam.int
-      of WM_RBUTTONUP, WM_LBUTTONDBLCLK:
-        var pt: POINT
-        discard GetCursorPos(addr pt)
-        showTrayMenu(mainHwnd, pt.x, pt.y, cfg.alwaysOnTop)
-      else: discard
-
-    # Menu commands (from tray or hamburger)
+    # Menu commands (from the hamburger menu)
     if msg.message == WM_COMMAND:
       case LOWORD(msg.wParam)
       of IDM_REFRESH:
@@ -278,6 +269,8 @@ proc main() =
 
     TranslateMessage(addr msg)
     discard DispatchMessageW(addr msg)
+
+  diagLog("message loop exited (WM_QUIT posted) -- process ending normally")
 
 when isMainModule:
   main()

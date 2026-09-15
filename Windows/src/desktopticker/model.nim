@@ -61,7 +61,7 @@ type
                              # now >= this.
     disabled*: bool # set once consecutive404Count crosses the configured
                     # threshold; a feed in this state is only ever retried by
-                    # a bypassDisabled fetch (the manual "Refresh" tray
+                    # a bypassDisabled fetch (the manual "Refresh" menu
                     # action) -- there's no other UI to surface/clear this.
     lastStatus*: int # last observed HTTP status code; 0 for a transport-level
                      # failure that never got a response.

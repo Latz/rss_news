@@ -2,10 +2,22 @@
 ## GDI+ lets GdipDrawString accept float X coordinates, so scrollXf feeds in
 ## directly — no integer truncation, no ratcheting.
 
-import std/[monotimes, times, tables, locks]
+import std/[monotimes, times, tables, locks, os]
 import winim
 import ./model
 import ./tickerlayout
+
+proc diagLog*(msg: string) =
+  ## TEMPORARY diagnostic: appends a timestamped line to %APPDATA%/desktopticker/diag.log.
+  ## Used to catch what triggers an unexplained shutdown -- remove once root-caused.
+  try:
+    let path = getConfigDir() / "desktopticker" / "diag.log"
+    createDir(path.parentDir)
+    let f = open(path, fmAppend)
+    f.writeLine($now() & "  " & msg)
+    f.close()
+  except CatchableError:
+    discard
 
 proc timeBeginPeriod(p: UINT): MMRESULT {.stdcall, dynlib: "winmm.dll", importc.}
 proc timeEndPeriod  (p: UINT): MMRESULT {.stdcall, dynlib: "winmm.dll", importc.}
@@ -616,7 +628,20 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
       discard
     result = 0
 
+  of WM_CLOSE:
+    diagLog("WM_CLOSE received (wParam=" & $wParam & " lParam=" & $lParam & ")")
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
+  of WM_QUERYENDSESSION:
+    diagLog("WM_QUERYENDSESSION received (lParam=" & $lParam & ")")
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
+  of WM_ENDSESSION:
+    diagLog("WM_ENDSESSION received (wParam=" & $wParam & " lParam=" & $lParam & ")")
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
   of WM_DESTROY:
+    diagLog("WM_DESTROY -- tearing down")
     gRenderRunning = false
     joinThread(gRenderThread)
     discard KillTimer(hwnd, TIMER_POLL)
