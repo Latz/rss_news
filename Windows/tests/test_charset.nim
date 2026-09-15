@@ -1,5 +1,5 @@
 import std/unittest
-import desktopticker/charset
+import midashigawa/charset
 
 suite "charset.detectCharset":
   test "charset from Content-Type header":

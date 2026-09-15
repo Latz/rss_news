@@ -3,7 +3,7 @@
 
 import std/[os, tables, sets, sequtils, times]
 import winim/lean
-import desktopticker/[config, model, fetcher, tickerwindow, tickerlayout, popupmenu, settingsdialog, debugdialog, winhttp]
+import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, popupmenu, settingsdialog, debugdialog, winhttp]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
@@ -226,6 +226,7 @@ proc openDebug() =
   showDebugDialog(mainHwnd, formatDebugInfo)
 
 proc main() =
+  migrateConfigDir()
   cfg = loadConfig()
   gState.seenTimes     = loadSeenItems()
   gState.hasLoadedOnce = gState.seenTimes.len > 0

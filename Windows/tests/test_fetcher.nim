@@ -1,7 +1,7 @@
 import std/[unittest, times, sequtils, strutils, tables, sets]
-import desktopticker/model
-import desktopticker/fetcher
-import desktopticker/tickerlayout
+import midashigawa/model
+import midashigawa/fetcher
+import midashigawa/tickerlayout
 
 suite "fetcher.parsePublished":
   test "RFC 822 with weekday":

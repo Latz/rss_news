@@ -24,7 +24,7 @@ const
 ## RSS/HTTP best practice so a host operator can identify and contact the
 ## client behind unexpected traffic. Placeholder URL -- this repo has no
 ## public remote configured yet; swap in a real project URL once it does.
-const DefaultUserAgent* = "DesktopTicker/0.1 (+https://example.com/desktopticker)"
+const DefaultUserAgent* = "Midashigawa/0.1 (+https://example.com/midashigawa)"
 
 proc WinHttpOpen(pszAgent: WideCString, dwAccessType: DWORD,
                   pszProxy: WideCString, pszProxyBypass: WideCString,

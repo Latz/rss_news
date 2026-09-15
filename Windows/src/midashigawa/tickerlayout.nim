@@ -141,6 +141,29 @@ proc resampleRow*(src: ptr UncheckedArray[uint32], srcLen: int,
     dst[x] = lerpPixel(src[ci], src[ni], weight)
     ci = ni
 
+proc applyBackgroundOpacity*(pixels: ptr UncheckedArray[uint32], count: int,
+                             bgRGB: uint32, opacity: uint8) =
+  ## Gives the window per-pixel alpha for UpdateLayeredWindow's AC_SRC_ALPHA
+  ## mode, so opacity fades only the plain background: a pixel whose RGB
+  ## exactly matches `bgRGB` -- untouched by any drawing -- is faded to
+  ## `opacity` (and premultiplied, as AC_SRC_ALPHA requires); every other
+  ## pixel -- headline text, separator dots, hover underline, drag border,
+  ## hamburger icon -- is forced fully opaque.
+  let o = opacity.uint32
+  for i in 0 ..< count:
+    let px = pixels[i]
+    let rgb = px and 0x00FFFFFF'u32
+    if rgb == bgRGB:
+      if o == 255'u32:
+        pixels[i] = 0xFF000000'u32 or rgb
+      else:
+        let b = ((rgb and 0xFF) * o) div 255
+        let g = (((rgb shr 8) and 0xFF) * o) div 255
+        let r = (((rgb shr 16) and 0xFF) * o) div 255
+        pixels[i] = (o shl 24) or (r shl 16) or (g shl 8) or b
+    else:
+      pixels[i] = 0xFF000000'u32 or rgb
+
 proc sameLayout*(a, b: seq[Segment]): bool =
   ## True when both layouts rasterize to identical strip pixels, so a new
   ## segment list can be swapped in without rebuilding the strip or moving

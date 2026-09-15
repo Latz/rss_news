@@ -1,5 +1,5 @@
 import std/unittest
-import desktopticker/htmlsanitize
+import midashigawa/htmlsanitize
 
 suite "htmlsanitize.sanitizeToPlainText":
   test "plain text passes through unchanged":

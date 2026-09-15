@@ -1,6 +1,6 @@
 import std/unittest
 import zippy
-import desktopticker/compression
+import midashigawa/compression
 
 suite "compression.decompressBody":
   test "no Content-Encoding is a passthrough":

@@ -1,5 +1,5 @@
 import std/[unittest, xmlparser, xmltree, streams]
-import desktopticker/feedparse
+import midashigawa/feedparse
 
 proc parse(xml: string): XmlNode =
   parseXML(newStringStream(xml))

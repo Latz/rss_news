@@ -1,10 +1,10 @@
 import std/[unittest, os, times, tables, sets, strformat]
-import desktopticker/config
-import desktopticker/model
+import midashigawa/config
+import midashigawa/model
 
 # All tests that touch disk use unique paths under the OS temp dir, cleaned
 # up immediately after use, so they never touch the user's real config.json
-# / seen.json (which default to getConfigDir()/desktopticker/*.json).
+# / seen.json (which default to getConfigDir()/midashigawa/*.json).
 
 var counter = 0
 proc tempPath(name: string): string =

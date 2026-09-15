@@ -1,6 +1,6 @@
 import std/[unittest, times, strutils]
-import desktopticker/model
-import desktopticker/tickerlayout
+import midashigawa/model
+import midashigawa/tickerlayout
 
 suite "tickerlayout.formatAddedTime":
   test "pads single-digit hour and minute":
@@ -188,6 +188,32 @@ suite "tickerlayout.resampleRow":
 
   test "alpha is forced opaque":
     check lerpPixel(0x00000010'u32, 0x00000010'u32, 0) == 0xFF000010'u32
+
+suite "tickerlayout.applyBackgroundOpacity":
+  const bgRGB = 0x00141414'u32   # matches BgColor in tickerwindow.nim, minus its alpha byte
+  const textRGB = 0x00F0F0F0'u32 # an arbitrary non-background color
+
+  proc apply(pixels: seq[uint32], opacity: uint8): seq[uint32] =
+    result = pixels
+    applyBackgroundOpacity(cast[ptr UncheckedArray[uint32]](addr result[0]),
+                           result.len, bgRGB, opacity)
+
+  test "a background pixel is premultiplied and gets the given alpha":
+    let got = apply(@[0xFF000000'u32 or bgRGB], 128)[0]
+    check (got shr 24) == 128'u32
+    check (got and 0xFF) == (0x14'u32 * 128) div 255       # blue
+    check ((got shr 8) and 0xFF) == (0x14'u32 * 128) div 255  # green
+    check ((got shr 16) and 0xFF) == (0x14'u32 * 128) div 255 # red
+
+  test "full opacity leaves a background pixel exactly as-is":
+    check apply(@[0xFF000000'u32 or bgRGB], 255) == @[0xFF000000'u32 or bgRGB]
+
+  test "zero opacity makes a background pixel fully transparent":
+    check (apply(@[0xFF000000'u32 or bgRGB], 0)[0] shr 24) == 0'u32
+
+  test "a non-background pixel stays fully opaque at any opacity":
+    for opacity in [0'u8, 1'u8, 128'u8, 255'u8]:
+      check apply(@[0xFF000000'u32 or textRGB], opacity) == @[0xFF000000'u32 or textRGB]
 
 suite "tickerlayout.sameLayout":
   proc seg(key: string, startX, endX: int): Segment =

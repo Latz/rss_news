@@ -1,5 +1,5 @@
 import std/[unittest, tables]
-import desktopticker/winhttp
+import midashigawa/winhttp
 
 suite "winhttp.parseRawHeaders":
   test "parses simple CRLF-joined headers":

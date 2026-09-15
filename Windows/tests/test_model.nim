@@ -1,5 +1,5 @@
 import std/[unittest, times]
-import desktopticker/model
+import midashigawa/model
 
 suite "model":
   test "Headline default values":

@@ -9,10 +9,10 @@ import ./model
 import ./tickerlayout
 
 proc diagLog*(msg: string) =
-  ## TEMPORARY diagnostic: appends a timestamped line to %APPDATA%/desktopticker/diag.log.
+  ## TEMPORARY diagnostic: appends a timestamped line to %APPDATA%/midashigawa/diag.log.
   ## Used to catch what triggers an unexplained shutdown -- remove once root-caused.
   try:
-    let path = getConfigDir() / "desktopticker" / "diag.log"
+    let path = getConfigDir() / "midashigawa" / "diag.log"
     createDir(path.parentDir)
     let f = open(path, fmAppend)
     f.writeLine($now() & "  " & msg)
@@ -23,8 +23,8 @@ proc diagLog*(msg: string) =
 proc DwmFlush(): HRESULT {.stdcall, dynlib: "dwmapi.dll", importc.}
 
 const
-  TICKER_CLASS    = "DesktopTickerWnd"
-  TOOLTIP_CLASS   = "DesktopTickerTip"
+  TICKER_CLASS    = "MidashigawaWnd"
+  TOOLTIP_CLASS   = "MidashigawaTip"
   DragThresholdPx = 4
   ResizeBorderPx  = 6
   HorizPadPx      = 12
@@ -103,7 +103,7 @@ type TickerState* = object
   alwaysOnTop*:    bool
   winW*:           int32
   winH*:           int32
-  separatorW*:     int
+  separatorW*:     int            # gap reserved between headlines for the separator dot
   dotRadius*:      int
   fontFamily*:     string
   fontPointSize*:  int
@@ -152,12 +152,25 @@ proc freeGpFonts(s: var TickerState) =
 
 proc gpMeasureW(g: ptr GpGraphics, fmt: ptr GpStringFormat, font: ptr GpFont,
                 text: seq[uint16]): float32 =
+  ## Measures `text`'s rendered advance width. `fmt` is GenericTypographic
+  ## (see applyFont), which silently excludes a string's *trailing*
+  ## whitespace from GdipMeasureString's result while still advancing past
+  ## it when actually drawn -- appending a sentinel character before
+  ## measuring, then subtracting its own width, neutralizes that for any
+  ## text ending in whitespace (e.g. the bold feed-name prefix's "name: ").
   if text.len <= 1: return 0   # just the NUL terminator
+  const Sentinel = 'x'.uint16
+  var withSentinel = text[0 ..< text.len - 1]
+  withSentinel.add(Sentinel)
+  withSentinel.add(0'u16)
+  var sentinelOnly = @[Sentinel, 0'u16]
   var lay = GpRectF(X: 0, Y: 0, Width: 100000, Height: 10000)
-  var box: GpRectF
-  discard GdipMeasureString(g, cast[LPWSTR](unsafeAddr text[0]), -1, font,
+  var box, sentinelBox: GpRectF
+  discard GdipMeasureString(g, cast[LPWSTR](addr withSentinel[0]), -1, font,
                              addr lay, fmt, addr box, nil, nil)
-  box.Width
+  discard GdipMeasureString(g, cast[LPWSTR](addr sentinelOnly[0]), -1, font,
+                             addr lay, fmt, addr sentinelBox, nil, nil)
+  box.Width - sentinelBox.Width
 
 # ── GDI font for tooltip ──────────────────────────────────────────────────────
 
@@ -190,6 +203,12 @@ proc buildSegments(s: TickerState): tuple[segs: seq[Segment], width: int] =
   let hdc = GetDC(HWND(0))
   var g: ptr GpGraphics
   discard GdipCreateFromHDC(hdc, addr g)
+  # Must match buildStrip's draw-time hint (AntiAliasGridFit): that mode
+  # snaps each glyph to the pixel grid, so a width measured under any other
+  # hint drifts from what actually gets drawn -- more per character, so
+  # longer headlines drift further -- throwing off endX and, with it, the
+  # separator gap positioned from it.
+  discard GdipSetTextRenderingHint(g, textRenderingHintAntiAliasGridFit)
   var x    = 0
   var prev = ""
   var first = true
@@ -242,8 +261,16 @@ proc applyFont*(s: var TickerState) =
   discard GdipCreateFont(family, REAL(s.fontPointSize),
                           fontStyleBold,    unitPoint, addr boldFont)
 
+  # GenericTypographic (cloned, since the shared instance GDI+ returns must
+  # not be mutated) measures tight to the glyphs' actual ink, unlike
+  # GdipCreateStringFormat's GenericDefault, which pads every string with
+  # extra space reserved for compatibility with old GDI line metrics --
+  # confirmed to throw segment boundaries (endX) well past a title's visible
+  # end, independent of anything to do with the separator drawn there.
+  var genericTypo: ptr GpStringFormat
+  discard GdipStringFormatGetGenericTypographic(addr genericTypo)
   var fmt: ptr GpStringFormat
-  discard GdipCreateStringFormat(0, 0, addr fmt)
+  discard GdipCloneStringFormat(genericTypo, addr fmt)
   discard GdipSetStringFormatFlags(fmt,
     INT(stringFormatFlagsNoWrap or stringFormatFlagsNoClip))
   discard GdipSetStringFormatLineAlign(fmt, stringAlignmentCenter)
@@ -266,6 +293,11 @@ proc applyFont*(s: var TickerState) =
   discard GdipDeleteGraphics(g2)
   discard ReleaseDC(HWND(0), hdc2)
 
+  # Scales with font size so the separator stays visible at any text size;
+  # drawn as a plain filled circle (see buildStrip) rather than a font
+  # glyph, so its position is exact pixel math instead of font metrics.
+  let dotRadius = max(2, s.fontPointSize div 4)
+
   let oldFamily    = s.gpFontFamily
   let oldFont      = s.gpFont
   let oldBoldFont  = s.gpBoldFont
@@ -281,8 +313,8 @@ proc applyFont*(s: var TickerState) =
   s.gpFmtCenter  = fmtCenter
   s.hFont        = hFont
   s.winH         = int32(lineH) + VertPadPx
-  s.dotRadius    = 2
-  s.separatorW   = s.dotRadius * 2 + 6   # 3px each side
+  s.dotRadius    = dotRadius
+  s.separatorW   = dotRadius * 2 + 20
   release(gSegLock)
 
   if oldFont      != nil: discard GdipDeleteFont(oldFont)
@@ -312,7 +344,7 @@ proc freeBrushes(s: var TickerState) =
 
 proc buildBrushes(s: var TickerState) =
   freeBrushes(s)
-  s.brNew     = solidBrush(argb(60,  60,  230))
+  s.brNew     = solidBrush(argb(255, 100, 100))
   s.brOld     = solidBrush(argb(130, 130, 130))
   s.brNormal  = solidBrush(argb(240, 240, 240))
   s.brBg      = solidBrush(cast[ARGB](BgColor))
@@ -434,7 +466,7 @@ proc buildStrip(s: TickerState, segs: seq[Segment], total, H: int):
       var rt = GpRectF(X: REAL(seg.prefixEndX - tileX), Y: 0, Width: 100000, Height: Hf)
       discard GdipDrawString(g, cast[LPWSTR](unsafeAddr seg.titleW[0]), -1,
                              font, addr rt, fmt, br)
-      let dotCx = REAL(seg.endX - tileX) - 1 + REAL(s.separatorW) / 2
+      let dotCx = REAL(seg.endX - tileX) + REAL(s.separatorW) / 2
       discard GdipFillEllipse(g, br, dotCx - dr, Hf / 2 - dr, dr * 2, dr * 2)
     discard GdiFlush()
     for y in 0 ..< H:
@@ -594,12 +626,17 @@ proc renderFrame(hwnd: HWND, advanceSecs: float) =
       gState.scrollXf += gState.totalWidth.float
   ensureDib(gState)
   drawTicker(gState.dibG, gState)
+  # Per-pixel alpha for AC_SRC_ALPHA below: only the plain background (never
+  # touched by GDI+ drawing) fades with opacity; text and overlays stay opaque.
+  applyBackgroundOpacity(cast[ptr UncheckedArray[uint32]](gState.dibBits),
+                         gState.dibW.int * gState.dibH.int,
+                         BgColor and 0x00FFFFFF'u32, gState.opacity)
   var sz = SIZE(cx: gState.dibW, cy: gState.dibH)
   release(gSegLock)
   let screenDC = GetDC(HWND(0))
   var ptSrc = POINT(x: 0, y: 0)
   var bf    = BLENDFUNCTION(BlendOp: 0, BlendFlags: 0,
-                             SourceConstantAlpha: gState.opacity, AlphaFormat: 0)
+                             SourceConstantAlpha: 255'u8, AlphaFormat: AC_SRC_ALPHA)
   if not gPosEstablished:
     # First call must supply pptDst so the layered surface has an initial
     # position; subsequent calls leave it nil so the render thread never
@@ -1034,7 +1071,7 @@ proc createTickerWindow*(x, y, w: int32; family: string; pointSize: int;
   let exStyle = DWORD(WS_EX_TOPMOST or WS_EX_TOOLWINDOW or WS_EX_LAYERED or WS_EX_NOACTIVATE)
   result = CreateWindowExW(
     exStyle,
-    TICKER_CLASS, "DesktopTicker",
+    TICKER_CLASS, "Midashigawa",
     DWORD(WS_POPUP or WS_VISIBLE),
     x, y, w, gState.winH,
     0, 0, GetModuleHandleW(nil), nil)

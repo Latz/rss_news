@@ -158,7 +158,7 @@ proc showDebugDialog*(owner: HWND, getInfo: proc(showUntilSuppressed: bool): str
   gDlgHwnd = CreateWindowExW(
     DWORD(0),
     DLG_CLASS,
-    "DesktopTicker Debug Info",
+    "Midashigawa Debug Info",
     DWORD(WS_OVERLAPPEDWINDOW or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
     owner, 0, GetModuleHandleW(nil), nil)

@@ -309,7 +309,7 @@ proc showSettingsDialog*(owner: HWND, cfg: Config,
   gDlgHwnd = CreateWindowExW(
     DWORD(WS_EX_DLGMODALFRAME),
     DLG_CLASS,
-    "DesktopTicker Settings",
+    "Midashigawa Settings",
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
     owner, 0, GetModuleHandleW(nil), nil)

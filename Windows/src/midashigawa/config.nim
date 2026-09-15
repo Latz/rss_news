@@ -1,5 +1,5 @@
 ## Persistence for user settings and the "already seen this headline"
-## history, as two separate JSON files under `getConfigDir()/desktopticker`:
+## history, as two separate JSON files under `getConfigDir()/midashigawa`:
 ## `config.json` (settings, window geometry) and `seen.json` (headline
 ## dedup keys plus when each was first seen, capped so it doesn't grow
 ## forever -- see saveSeenItems).
@@ -83,8 +83,19 @@ proc ageSettingsChanged*(a, b: Config): bool =
   a.ageBasis != b.ageBasis or a.removeOldItems != b.removeOldItems or
     a.oldAfterDays != b.oldAfterDays or a.oldAfterHours != b.oldAfterHours
 
+proc migrateConfigDir*() =
+  ## One-time migration from the old "desktopticker" AppData folder name,
+  ## so existing settings/seen/feedstate survive the app's rename.
+  let oldDir = getConfigDir() / "desktopticker"
+  let newDir = getConfigDir() / "midashigawa"
+  if dirExists(oldDir) and not dirExists(newDir):
+    try:
+      moveDir(oldDir, newDir)
+    except OSError:
+      discard
+
 proc configFile*(): string =
-  getConfigDir() / "desktopticker" / "config.json"
+  getConfigDir() / "midashigawa" / "config.json"
 
 proc loadConfig*(path: string = configFile()): Config =
   ## Never raises: falls back to defaults for a missing/malformed config
@@ -175,7 +186,7 @@ const MaxSeenKeys = 500 # caps the persisted file so it doesn't grow forever
                         # across months of refreshes; oldest-seen go first.
 
 proc seenKeysFile*(): string =
-  getConfigDir() / "desktopticker" / "seen.json"
+  getConfigDir() / "midashigawa" / "seen.json"
 
 proc loadSeenItems*(path: string = seenKeysFile()): OrderedTable[string, Time] =
   ## Never raises: a missing or malformed file just means "nothing seen
@@ -229,7 +240,7 @@ proc saveSeenItems*(items: OrderedTable[string, Time], path: string = seenKeysFi
   writeFile(path, node.pretty)
 
 proc feedStateFile*(): string =
-  getConfigDir() / "desktopticker" / "feedstate.json"
+  getConfigDir() / "midashigawa" / "feedstate.json"
 
 proc loadFeedStates*(path: string = feedStateFile()): Table[string, FeedState] =
   ## Never raises: a missing or malformed file just means every feed starts
