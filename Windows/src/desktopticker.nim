@@ -106,6 +106,7 @@ proc applyConfig() =
   gState.oldAfterSeconds = dimOldAfterSecs()
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
+  invalidateStrip()
   setShowAddedTime(cfg.showAddedTime)
   setOpacity(cfg.windowOpacity)
   setAlwaysOnTop(cfg.alwaysOnTop)

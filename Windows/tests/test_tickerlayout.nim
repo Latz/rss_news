@@ -164,3 +164,27 @@ suite "tickerlayout.toUtf16Z":
   test "ASCII, BMP and non-BMP text become NUL-terminated UTF-16":
     check toUtf16Z("Ab") == @[65'u16, 98, 0]
     check toUtf16Z("ü€😀") == @[0x00FC'u16, 0x20AC, 0xD83D, 0xDE00, 0]
+
+suite "tickerlayout.resampleRow":
+  proc px(blue: uint32): uint32 = 0xFF000000'u32 or blue
+
+  proc sample(src: seq[uint32], dstLen, startCol: int, weight: uint32): seq[uint32] =
+    var s = src
+    result = newSeq[uint32](dstLen)
+    resampleRow(cast[ptr UncheckedArray[uint32]](addr s[0]), s.len,
+                cast[ptr UncheckedArray[uint32]](addr result[0]), dstLen, startCol, weight)
+
+  test "weight 0 copies pixels and wraps around the strip end":
+    check sample(@[px(1), px(2), px(3)], 5, 2, 0) == @[px(3), px(1), px(2), px(3), px(1)]
+
+  test "a negative start column wraps":
+    check sample(@[px(1), px(2), px(3)], 2, -1, 0) == @[px(3), px(1)]
+
+  test "half weight averages every channel with the next pixel":
+    check sample(@[0xFF000000'u32, 0xFFFFFFFF'u32], 1, 0, 128) == @[0xFF7F7F7F'u32]
+
+  test "blending at the wrap seam uses the strip's first pixel":
+    check sample(@[px(0), px(200)], 1, 1, 128) == @[px(100)]
+
+  test "alpha is forced opaque":
+    check lerpPixel(0x00000010'u32, 0x00000010'u32, 0) == 0xFF000010'u32

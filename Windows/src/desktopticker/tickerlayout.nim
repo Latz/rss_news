@@ -115,3 +115,28 @@ proc segmentAt*(segments: seq[Segment], totalWidth, scrollX, x: int): Segment =
   ## (empty headline) when nothing matches.
   let i = segmentIndexAt(segments, totalWidth, scrollX, x)
   if i >= 0: segments[i] else: Segment()
+
+proc lerpPixel*(a, b: uint32, weight: uint32): uint32 {.inline.} =
+  ## Per-channel blend of two BGRX pixels, `weight` being b's share in 0..256.
+  ## Alpha is forced opaque (the layered window uses constant alpha only).
+  let iw = 256'u32 - weight
+  let bl = ((a and 0xFF) * iw + (b and 0xFF) * weight) shr 8
+  let gr = (((a shr 8) and 0xFF) * iw + ((b shr 8) and 0xFF) * weight) shr 8
+  let rd = (((a shr 16) and 0xFF) * iw + ((b shr 16) and 0xFF) * weight) shr 8
+  0xFF000000'u32 or (rd shl 16) or (gr shl 8) or bl
+
+proc resampleRow*(src: ptr UncheckedArray[uint32], srcLen: int,
+                  dst: ptr UncheckedArray[uint32], dstLen: int,
+                  startCol: int, weight: uint32) =
+  ## Fills `dst` with the looping strip row `src` sampled from column
+  ## startCol + weight/256 onward, blending each pixel with its right
+  ## neighbour and wrapping at the strip's end. This box-filters a
+  ## fractional scroll offset, so the pre-rendered strip moves sub-pixel
+  ## smoothly without re-rasterizing any text.
+  if srcLen <= 0: return
+  var ci = startCol mod srcLen
+  if ci < 0: ci += srcLen
+  for x in 0 ..< dstLen:
+    let ni = if ci + 1 == srcLen: 0 else: ci + 1
+    dst[x] = lerpPixel(src[ci], src[ni], weight)
+    ci = ni
