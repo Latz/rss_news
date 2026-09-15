@@ -3,7 +3,7 @@
 
 import std/[os, tables, sets, sequtils, times]
 import winim/lean
-import desktopticker/[config, model, fetcher, tickerwindow, popupmenu, settingsdialog, debugdialog, winhttp]
+import desktopticker/[config, model, fetcher, tickerwindow, tickerlayout, popupmenu, settingsdialog, debugdialog, winhttp]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
@@ -76,6 +76,14 @@ proc savePosition() =
 
 var pendingRefresh, pendingBypassSchedule, pendingBypassDisabled: bool
 
+proc activeFeedKeys(): HashSet[string] =
+  ## Keys of every headline currently listed in some feed, including ones
+  ## "remove old items" hides -- their first-seen times must survive saving.
+  result = initHashSet[string]()
+  for items in lastGoodItems.values:
+    for h in items:
+      result.incl headlineKey(h)
+
 proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## bypassSchedule: fetch every enabled feed now regardless of its
   ## per-feed adaptive "next eligible check" (startup, settings-saved, and
@@ -95,7 +103,8 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     baseIntervalSec:   cfg.refreshIntervalMinutes * 60,
     userAgent:         DefaultUserAgent,
   )
-  if not fetchAllAsync(cfg.feeds, feedStates, seenKeys, policy, gState.hwnd, WM_FETCHDONE):
+  let states = withoutConditionalForUncached(feedStates, cfg.feeds, lastGoodItems)
+  if not fetchAllAsync(cfg.feeds, states, seenKeys, policy, gState.hwnd, WM_FETCHDONE):
     # A fetch is still running; onFetchDone re-issues this once it lands.
     pendingRefresh        = true
     pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
@@ -147,7 +156,7 @@ proc openSettings() =
 proc doQuit() =
   diagLog("doQuit() called (IDM_QUIT via WM_COMMAND)")
   savePosition()
-  saveSeenItems(gState.seenTimes)
+  saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
   if gState.hwnd != 0:
     DestroyWindow(gState.hwnd)
 
@@ -244,7 +253,7 @@ proc main() =
       saveFeedStates(feedStates)
       let merged = mergeFetchResults(cfg.feeds, results, lastGoodItems)
       setHeadlines(merged)
-      saveSeenItems(gState.seenTimes)
+      saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
       refreshDebugDialog()
       if pendingRefresh:
         let bs = pendingBypassSchedule

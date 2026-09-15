@@ -245,6 +245,17 @@ proc mergeFetchResults*(allUrls: seq[string], fresh: seq[FeedResult],
       let cached = lastGoodItems.getOrDefault(url, @[])
       result.add(FeedResult(url: url, ok: cached.len > 0, items: cached))
 
+proc withoutConditionalForUncached*(states: Table[string, FeedState], urls: seq[string],
+                                    cached: Table[string, seq[Headline]]): Table[string, FeedState] =
+  ## Clears ETag/Last-Modified for feeds with no items in memory yet (e.g.
+  ## right after a restart): a 304 there would leave the feed blank until it
+  ## next changes, so its first fetch must return the full body.
+  result = states
+  for url in urls:
+    if not cached.hasKey(url) and result.hasKey(url):
+      result[url].etag = ""
+      result[url].lastModified = ""
+
 # -- Fetch thread ---------------------------------------------------------
 
 const

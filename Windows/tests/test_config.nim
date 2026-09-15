@@ -1,4 +1,4 @@
-import std/[unittest, os, times, tables, strformat]
+import std/[unittest, os, times, tables, sets, strformat]
 import desktopticker/config
 import desktopticker/model
 
@@ -235,6 +235,35 @@ suite "config.loadSeenItems / saveSeenItems":
       let loaded = loadSeenItems(path)
       check loaded.len == 1
       check loaded["only"] == fromUnix(42)
+
+  test "headlines still listed in a feed are never trimmed, however old":
+    withTempFile(path, "keepold"):
+      var items = initOrderedTable[string, Time]()
+      for i in 0 ..< 505:
+        items["key" & $i] = fromUnix(i.int64)
+      saveSeenItems(items, path, keep = toHashSet(["key0", "key1"]))
+      let loaded = loadSeenItems(path)
+      check loaded.len == 500
+      check loaded["key0"] == fromUnix(0)
+      check loaded["key1"] == fromUnix(1)
+      # the two listed entries take their room from the oldest unlisted ones
+      for i in 2 ..< 7:
+        check not loaded.hasKey("key" & $i)
+      check loaded.hasKey("key7")
+      check loaded.hasKey("key504")
+
+  test "more listed headlines than the cap are all kept":
+    withTempFile(path, "keepall"):
+      var items = initOrderedTable[string, Time]()
+      var keep = initHashSet[string]()
+      for i in 0 ..< 510:
+        items["key" & $i] = fromUnix(i.int64)
+        keep.incl("key" & $i)
+      items["unlisted"] = fromUnix(9999)
+      saveSeenItems(items, path, keep = keep)
+      let loaded = loadSeenItems(path)
+      check loaded.len == 510
+      check not loaded.hasKey("unlisted")
 
 suite "config.defaultFeedState":
   test "a brand-new feed is always due":

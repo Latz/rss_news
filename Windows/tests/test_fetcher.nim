@@ -373,3 +373,26 @@ suite "fetcher.mergeFetchResults":
     check merged.len == 2
     check merged[0].url == "https://a.example/rss"
     check merged[1].url == "https://b.example/rss"
+
+suite "fetcher.withoutConditionalForUncached":
+  test "clears validators only for feeds with nothing cached":
+    var states = initTable[string, FeedState]()
+    states["https://a.example/rss"] = FeedState(etag: "\"a1\"",
+      lastModified: "Mon, 01 Jan 2024 00:00:00 GMT", lastStatus: 200)
+    states["https://b.example/rss"] = FeedState(etag: "\"b1\"",
+      lastModified: "Tue, 02 Jan 2024 00:00:00 GMT", lastStatus: 304)
+    var cache = initTable[string, seq[Headline]]()
+    cache["https://b.example/rss"] = @[Headline(title: "B")]
+    let adjusted = withoutConditionalForUncached(states,
+      @["https://a.example/rss", "https://b.example/rss"], cache)
+    check adjusted["https://a.example/rss"].etag == ""
+    check adjusted["https://a.example/rss"].lastModified == ""
+    check adjusted["https://a.example/rss"].lastStatus == 200 # other fields untouched
+    check adjusted["https://b.example/rss"].etag == "\"b1\""
+    check adjusted["https://b.example/rss"].lastModified == "Tue, 02 Jan 2024 00:00:00 GMT"
+    check states["https://a.example/rss"].etag == "\"a1\"" # the input is not modified
+
+  test "feeds without any stored state are left out":
+    let adjusted = withoutConditionalForUncached(initTable[string, FeedState](),
+      @["https://new.example/rss"], initTable[string, seq[Headline]]())
+    check adjusted.len == 0

@@ -205,20 +205,26 @@ proc loadSeenItems*(path: string = seenKeysFile()): OrderedTable[string, Time] =
   except CatchableError:
     result = initOrderedTable[string, Time]()
 
-proc saveSeenItems*(items: OrderedTable[string, Time], path: string = seenKeysFile()) =
+proc saveSeenItems*(items: OrderedTable[string, Time], path: string = seenKeysFile(),
+                    keep: HashSet[string] = initHashSet[string]()) =
   ## Persists the "already seen" dedup keys with the time each was first
-  ## seen, trimming to the newest MaxSeenKeys entries by that time so the
-  ## file stays bounded across a long-running install rather than growing
-  ## indefinitely.
+  ## seen. Keys in `keep` -- headlines still listed in some feed -- are always
+  ## written: dropping one would make it look brand new after a restart. The
+  ## rest is trimmed to the newest entries so the file stays within
+  ## MaxSeenKeys rather than growing indefinitely.
   createDir(path.parentDir)
-  var pairs = newSeq[(string, Time)]()
+  var kept, others = newSeq[(string, Time)]()
   for key, time in items:
-    pairs.add((key, time))
-  pairs.sort(proc(a, b: (string, Time)): int = cmp(b[1].toUnix(), a[1].toUnix())) # newest first
-  if pairs.len > MaxSeenKeys:
-    pairs.setLen(MaxSeenKeys)
+    if key in keep: kept.add((key, time))
+    else: others.add((key, time))
+  others.sort(proc(a, b: (string, Time)): int = cmp(b[1].toUnix(), a[1].toUnix())) # newest first
+  let room = max(MaxSeenKeys - kept.len, 0)
+  if others.len > room:
+    others.setLen(room)
   var node = newJObject()
-  for (key, time) in pairs:
+  for (key, time) in kept:
+    node[key] = %(time.toUnix())
+  for (key, time) in others:
     node[key] = %(time.toUnix())
   writeFile(path, node.pretty)
 
