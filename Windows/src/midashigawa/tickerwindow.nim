@@ -393,10 +393,15 @@ proc isOldSeg(s: TickerState, seg: Segment, cutoff: Time): bool {.inline.} =
                 else:              seg.headline.publishedTime
   s.oldAfterSeconds > 0 and not seg.headline.isNew and ageTime < cutoff
 
+proc segAccentBrush(s: TickerState, seg: Segment, cutoff: Time): ptr GpBrush =
+  ## Like segBrush but never returns the "new" brush -- for the separator dot
+  ## and feed-title prefix, which should only ever look normal or old-dimmed.
+  if isOldSeg(s, seg, cutoff): s.brOld
+  else: s.brNormal
+
 proc segBrush(s: TickerState, seg: Segment, cutoff: Time): ptr GpBrush =
   if seg.headline.isNew: s.brNew
-  elif isOldSeg(s, seg, cutoff): s.brOld
-  else: s.brNormal
+  else: segAccentBrush(s, seg, cutoff)
 
 proc countOld(s: TickerState, segs: seq[Segment]): int =
   let cutoff = oldCutoff(s)
@@ -456,18 +461,18 @@ proc buildStrip(s: TickerState, segs: seq[Segment], total, H: int):
     for i in firstVisibleIndex(segs, tileX - H - s.separatorW) ..< segs.len:
       let seg = unsafeAddr segs[i]
       if seg.startX - H >= tileX + tw: break
-      let br = if seg.headline.isNew: bNew
-               elif isOldSeg(s, seg[], cutoff): bOld
-               else: bNormal
+      let old     = isOldSeg(s, seg[], cutoff)
+      let otherBr = if old: bOld else: bNormal
+      let titleBr = if seg.headline.isNew: bNew else: otherBr
       if seg.prefixText.len > 0:
         var rp = GpRectF(X: REAL(seg.startX - tileX), Y: 0, Width: 100000, Height: Hf)
         discard GdipDrawString(g, cast[LPWSTR](unsafeAddr seg.prefixW[0]), -1,
-                               boldFont, addr rp, fmt, br)
+                               boldFont, addr rp, fmt, otherBr)
       var rt = GpRectF(X: REAL(seg.prefixEndX - tileX), Y: 0, Width: 100000, Height: Hf)
       discard GdipDrawString(g, cast[LPWSTR](unsafeAddr seg.titleW[0]), -1,
-                             font, addr rt, fmt, br)
+                             font, addr rt, fmt, titleBr)
       let dotCx = REAL(seg.endX - tileX) + REAL(s.separatorW) / 2
-      discard GdipFillEllipse(g, br, dotCx - dr, Hf / 2 - dr, dr * 2, dr * 2)
+      discard GdipFillEllipse(g, otherBr, dotCx - dr, Hf / 2 - dr, dr * 2, dr * 2)
     discard GdiFlush()
     for y in 0 ..< H:
       copyMem(addr result.pixels[y * total + tileX], addr src[y * tileW], tw * sizeof(uint32))
@@ -596,13 +601,14 @@ proc drawTicker(g: ptr GpGraphics, s: var TickerState) =
     for i in 0 ..< s.segments.len:
       let seg = addr s.segments[i]
       if seg.key != s.hoveredKey: continue
-      let br = segBrush(s, seg[], cutoff)
+      let titleBr  = segBrush(s, seg[], cutoff)
+      let prefixBr = segAccentBrush(s, seg[], cutoff)
       for copy in 0..1:
         let baseXf = REAL(HorizPadPx) + REAL(s.scrollXf) + REAL(copy * s.totalWidth)
         if seg.prefixText.len > 0:
-          discard GdipFillRectangle(g, br, baseXf + REAL(seg.startX), H-2,
+          discard GdipFillRectangle(g, prefixBr, baseXf + REAL(seg.startX), H-2,
                                     REAL(seg.prefixWidth), 1)
-        discard GdipFillRectangle(g, br, baseXf + REAL(seg.prefixEndX), H-2,
+        discard GdipFillRectangle(g, titleBr, baseXf + REAL(seg.prefixEndX), H-2,
                                   REAL(seg.titleWidth), 1)
     discard GdipResetClip(g)
 
