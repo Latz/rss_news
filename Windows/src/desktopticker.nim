@@ -74,6 +74,8 @@ proc savePosition() =
   cfg.tickerWidth = w
   saveConfig(cfg)
 
+var pendingRefresh, pendingBypassSchedule, pendingBypassDisabled: bool
+
 proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## bypassSchedule: fetch every enabled feed now regardless of its
   ## per-feed adaptive "next eligible check" (startup, settings-saved, and
@@ -93,7 +95,11 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     baseIntervalSec:   cfg.refreshIntervalMinutes * 60,
     userAgent:         DefaultUserAgent,
   )
-  fetchAllAsync(cfg.feeds, feedStates, seenKeys, policy)
+  if not fetchAllAsync(cfg.feeds, feedStates, seenKeys, policy, gState.hwnd, WM_FETCHDONE):
+    # A fetch is still running; onFetchDone re-issues this once it lands.
+    pendingRefresh        = true
+    pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
+    pendingBypassDisabled = pendingBypassDisabled or bypassDisabled
 
 proc applyConfig() =
   setScrollSpeed(cfg.scrollSpeedPxPerSec)
@@ -112,7 +118,6 @@ proc applyConfig() =
     gState.fontFamily    = cfg.fontFamily
     gState.fontPointSize = cfg.fontPointSize
     applyFont(gState)
-    rebuildSegments(gState)
   setRefreshInterval(cfg.refreshIntervalMinutes)
 
 var mainHwnd: HWND
@@ -221,7 +226,7 @@ proc main() =
   gState.showAddedTime   = cfg.showAddedTime
   setRefreshInterval(cfg.refreshIntervalMinutes)
 
-  gState.onPollTimer = proc() =
+  gState.onFetchDone = proc() =
     let (ready, results) = pollResults()
     if ready:
       for r in results:
@@ -232,6 +237,13 @@ proc main() =
       setHeadlines(merged)
       saveSeenItems(gState.seenTimes)
       refreshDebugDialog()
+      if pendingRefresh:
+        let bs = pendingBypassSchedule
+        let bd = pendingBypassDisabled
+        pendingRefresh        = false
+        pendingBypassSchedule = false
+        pendingBypassDisabled = false
+        doRefresh(bypassSchedule = bs, bypassDisabled = bd)
 
   gState.onRefreshTimer = proc() =
     doRefresh()

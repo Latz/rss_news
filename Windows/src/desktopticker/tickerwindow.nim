@@ -19,8 +19,6 @@ proc diagLog*(msg: string) =
   except CatchableError:
     discard
 
-proc timeBeginPeriod(p: UINT): MMRESULT {.stdcall, dynlib: "winmm.dll", importc.}
-proc timeEndPeriod  (p: UINT): MMRESULT {.stdcall, dynlib: "winmm.dll", importc.}
 proc DwmFlush(): HRESULT {.stdcall, dynlib: "dwmapi.dll", importc.}
 
 const
@@ -38,8 +36,8 @@ const
   TooltipOffsetY  = 20
   WND_ALPHA_DEFAULT = 190'u8
   TIMER_SCROLL    = 1
-  TIMER_POLL      = 2
   TIMER_REFRESH   = 3
+  WM_FETCHDONE*   = WM_APP + 1  # posted by fetcher.nim once a refresh cycle's results are ready
 
 template GET_X(lp: LPARAM): int32 = int32(int16(lp and 0xFFFF))
 template GET_Y(lp: LPARAM): int32 = int32(int16((lp shr 16) and 0xFFFF))
@@ -63,6 +61,7 @@ type TickerState* = object
   gpBoldFont*:     ptr GpFont
   gpFontFamily*:   ptr GpFontFamily
   gpFmt*:          ptr GpStringFormat  # NoWrap, left, vcenter
+  gpFmtCenter*:    ptr GpStringFormat  # NoWrap, centered -- "Loading" placeholder
   dibDC*:          HDC            # persistent memory DC for UpdateLayeredWindow
   dibBmp*:         HBITMAP
   dibOld*:         HGDIOBJ
@@ -85,7 +84,6 @@ type TickerState* = object
   totalWidth*:     int
   scrollXf*:       float
   pxPerSec*:       float
-  lastTick*:       MonoTime
   dragging*:       bool
   dragStartX*:     int32
   dragStartY*:     int32
@@ -108,7 +106,7 @@ type TickerState* = object
   fontPointSize*:  int
   onHamburger*:    proc(x, y: int32) {.closure.}
   onGeomChanged*:  proc() {.closure.}
-  onPollTimer*:    proc() {.closure.}
+  onFetchDone*:    proc() {.closure.}
   onRefreshTimer*: proc() {.closure.}
   onRefresh*:      proc() {.closure.}
   onQuit*:         proc() {.closure.}
@@ -122,6 +120,12 @@ var gSegLock       {.global.}: Lock       # guards gState.segments / totalWidth 
 var gRenderThread  {.global.}: Thread[HWND]
 var gRenderRunning {.global.}: bool
 var gPosEstablished{.global.}: bool       # first UpdateLayeredWindow has set position
+var gRenderEvent   {.global.}: HANDLE     # auto-reset; wakes an idle render thread
+
+proc requestRender() =
+  ## Wakes the render thread while it idles (nothing scrolling) so a state
+  ## change is presented immediately instead of on its next 1 s tick.
+  if gRenderEvent != 0: discard SetEvent(gRenderEvent)
 
 # ── GDI+ helpers ──────────────────────────────────────────────────────────────
 
@@ -130,18 +134,13 @@ proc freeGpFonts(s: var TickerState) =
   if s.gpBoldFont != nil: discard GdipDeleteFont(s.gpBoldFont);       s.gpBoldFont = nil
   if s.gpFontFamily != nil: discard GdipDeleteFontFamily(s.gpFontFamily); s.gpFontFamily = nil
 
-proc gpMeasureW(s: var TickerState, font: ptr GpFont, text: string): float32 =
-  if text.len == 0: return 0
-  let hdc = GetDC(HWND(0))
-  var g: ptr GpGraphics
-  discard GdipCreateFromHDC(hdc, addr g)
-  let ws  = +$text; let wsp: LPWSTR = ws
+proc gpMeasureW(g: ptr GpGraphics, fmt: ptr GpStringFormat, font: ptr GpFont,
+                text: seq[uint16]): float32 =
+  if text.len <= 1: return 0   # just the NUL terminator
   var lay = GpRectF(X: 0, Y: 0, Width: 100000, Height: 10000)
   var box: GpRectF
-  discard GdipMeasureString(g, wsp, -1, font,
-                             addr lay, s.gpFmt, addr box, nil, nil)
-  discard GdipDeleteGraphics(g)
-  discard ReleaseDC(HWND(0), hdc)
+  discard GdipMeasureString(g, cast[LPWSTR](unsafeAddr text[0]), -1, font,
+                             addr lay, fmt, addr box, nil, nil)
   box.Width
 
 # ── GDI font for tooltip ──────────────────────────────────────────────────────
@@ -158,9 +157,23 @@ proc buildGdiFont(family: string, pointSize: int): HFONT =
 
 # ── segment rebuild ───────────────────────────────────────────────────────────
 
-proc rebuildSegments*(s: var TickerState) =
+proc buildSegments(s: TickerState): tuple[segs: seq[Segment], width: int] =
+  ## Lays out and measures every headline with one shared GpGraphics. Only
+  ## reads UI-thread-owned state, so it runs outside gSegLock; the caller
+  ## swaps the result in.
   if s.gpFont == nil: return
-  var segs: seq[Segment] = @[]
+  # GDI+ objects must not be used by two threads at once and the render
+  # thread draws with the originals, so measure with private clones.
+  var font, boldFont: ptr GpFont
+  var fmt: ptr GpStringFormat
+  acquire(gSegLock)
+  discard GdipCloneFont(s.gpFont, addr font)
+  discard GdipCloneFont(s.gpBoldFont, addr boldFont)
+  discard GdipCloneStringFormat(s.gpFmt, addr fmt)
+  release(gSegLock)
+  let hdc = GetDC(HWND(0))
+  var g: ptr GpGraphics
+  discard GdipCreateFromHDC(hdc, addr g)
   var x    = 0
   var prev = ""
   var first = true
@@ -171,59 +184,104 @@ proc rebuildSegments*(s: var TickerState) =
     first = false
     let dispTitle = if s.showAddedTime: h.title & " (" & formatAddedTime(h.firstSeenTime) & ")"
                     else: h.title
-    let pfxWf = gpMeasureW(s, s.gpBoldFont, pfxText)
-    let titWf = gpMeasureW(s, s.gpFont, dispTitle)
+    let pfx16 = toUtf16Z(pfxText)
+    let tit16 = toUtf16Z(dispTitle)
+    let pfxWf = gpMeasureW(g, fmt, boldFont, pfx16)
+    let titWf = gpMeasureW(g, fmt, font, tit16)
     let pfxW  = pfxWf.int
     let titW  = titWf.int
-    segs.add(Segment(headline:     h,
-                     prefixText:   pfxText,
-                     displayTitle: dispTitle,
-                     startX:       x,
-                     prefixEndX:   x + pfxW,
-                     endX:         x + pfxW + titW,
-                     prefixWidth:  pfxWf,
-                     titleWidth:   titWf))
+    result.segs.add(Segment(headline:     h,
+                            key:          headlineKey(h),
+                            prefixText:   pfxText,
+                            displayTitle: dispTitle,
+                            prefixW:      pfx16,
+                            titleW:       tit16,
+                            startX:       x,
+                            prefixEndX:   x + pfxW,
+                            endX:         x + pfxW + titW,
+                            prefixWidth:  pfxWf,
+                            titleWidth:   titWf))
     x += pfxW + titW + s.separatorW
+  result.width = x
+  discard GdipDeleteGraphics(g)
+  discard ReleaseDC(HWND(0), hdc)
+  discard GdipDeleteFont(font)
+  discard GdipDeleteFont(boldFont)
+  discard GdipDeleteStringFormat(fmt)
+
+proc rebuildSegments*(s: var TickerState) =
+  if s.gpFont == nil: return
+  let (segs, width) = buildSegments(s)
+  acquire(gSegLock)
   s.segments   = segs
-  s.totalWidth = x
+  s.totalWidth = width
+  release(gSegLock)
+  requestRender()
 
 # ── font / layout application ─────────────────────────────────────────────────
 
 proc applyFont*(s: var TickerState) =
-  freeGpFonts(s)
-  if s.hFont != HFONT(0): discard DeleteObject(cast[HGDIOBJ](s.hFont))
-  if s.gpFmt != nil:
-    discard GdipDeleteStringFormat(s.gpFmt)
-    s.gpFmt = nil
-
+  ## Creates the new fonts/formats first, swaps them in under gSegLock, and
+  ## only then frees the old ones -- the render thread may be mid-draw with them.
   let famName = if s.fontFamily.len > 0: s.fontFamily else: "Segoe UI"
   let wsFam = +$famName; let wfp: LPWSTR = wsFam
-  discard GdipCreateFontFamilyFromName(wfp, nil, addr s.gpFontFamily)
-  discard GdipCreateFont(s.gpFontFamily, REAL(s.fontPointSize),
-                          fontStyleRegular, unitPoint, addr s.gpFont)
-  discard GdipCreateFont(s.gpFontFamily, REAL(s.fontPointSize),
-                          fontStyleBold,    unitPoint, addr s.gpBoldFont)
+  var family: ptr GpFontFamily
+  var font, boldFont: ptr GpFont
+  discard GdipCreateFontFamilyFromName(wfp, nil, addr family)
+  discard GdipCreateFont(family, REAL(s.fontPointSize),
+                          fontStyleRegular, unitPoint, addr font)
+  discard GdipCreateFont(family, REAL(s.fontPointSize),
+                          fontStyleBold,    unitPoint, addr boldFont)
 
-  discard GdipCreateStringFormat(0, 0, addr s.gpFmt)
-  discard GdipSetStringFormatFlags(s.gpFmt,
+  var fmt: ptr GpStringFormat
+  discard GdipCreateStringFormat(0, 0, addr fmt)
+  discard GdipSetStringFormatFlags(fmt,
     INT(stringFormatFlagsNoWrap or stringFormatFlagsNoClip))
-  discard GdipSetStringFormatLineAlign(s.gpFmt, stringAlignmentCenter)
-  discard GdipSetStringFormatAlign(s.gpFmt, stringAlignmentNear)
+  discard GdipSetStringFormatLineAlign(fmt, stringAlignmentCenter)
+  discard GdipSetStringFormatAlign(fmt, stringAlignmentNear)
 
-  s.hFont = buildGdiFont(famName, s.fontPointSize)
+  var fmtCenter: ptr GpStringFormat
+  discard GdipCreateStringFormat(0, 0, addr fmtCenter)
+  discard GdipSetStringFormatFlags(fmtCenter, INT(stringFormatFlagsNoWrap))
+  discard GdipSetStringFormatLineAlign(fmtCenter, stringAlignmentCenter)
+  discard GdipSetStringFormatAlign(fmtCenter, stringAlignmentCenter)
+
+  let hFont = buildGdiFont(famName, s.fontPointSize)
 
   # Line height → window height
   let hdc2 = GetDC(HWND(0))
   var g2: ptr GpGraphics
   discard GdipCreateFromHDC(hdc2, addr g2)
   var lineH: REAL
-  discard GdipGetFontHeight(s.gpFont, g2, addr lineH)
+  discard GdipGetFontHeight(font, g2, addr lineH)
   discard GdipDeleteGraphics(g2)
   discard ReleaseDC(HWND(0), hdc2)
 
-  s.winH      = int32(lineH) + VertPadPx
-  s.dotRadius = 2
-  s.separatorW = s.dotRadius * 2 + 6   # 3px each side
+  let oldFamily    = s.gpFontFamily
+  let oldFont      = s.gpFont
+  let oldBoldFont  = s.gpBoldFont
+  let oldFmt       = s.gpFmt
+  let oldFmtCenter = s.gpFmtCenter
+  let oldHFont     = s.hFont
+
+  acquire(gSegLock)
+  s.gpFontFamily = family
+  s.gpFont       = font
+  s.gpBoldFont   = boldFont
+  s.gpFmt        = fmt
+  s.gpFmtCenter  = fmtCenter
+  s.hFont        = hFont
+  s.winH         = int32(lineH) + VertPadPx
+  s.dotRadius    = 2
+  s.separatorW   = s.dotRadius * 2 + 6   # 3px each side
+  release(gSegLock)
+
+  if oldFont      != nil: discard GdipDeleteFont(oldFont)
+  if oldBoldFont  != nil: discard GdipDeleteFont(oldBoldFont)
+  if oldFamily    != nil: discard GdipDeleteFontFamily(oldFamily)
+  if oldFmt       != nil: discard GdipDeleteStringFormat(oldFmt)
+  if oldFmtCenter != nil: discard GdipDeleteStringFormat(oldFmtCenter)
+  if oldHFont != HFONT(0): discard DeleteObject(cast[HGDIOBJ](oldHFont))
 
   if s.hwnd != HWND(0):
     discard SetWindowPos(s.hwnd, HWND(0), 0, 0, s.winW, s.winH,
@@ -299,15 +357,9 @@ proc drawTicker(g: ptr GpGraphics, s: var TickerState) =
     discard GdipFillRectangle(g, s.brAccent, W-bw, 0, bw, H)
 
   if s.segments.len == 0:
-    var cFmt: ptr GpStringFormat
-    discard GdipCreateStringFormat(0, 0, addr cFmt)
-    discard GdipSetStringFormatFlags(cFmt, INT(stringFormatFlagsNoWrap))
-    discard GdipSetStringFormatLineAlign(cFmt, stringAlignmentCenter)
-    discard GdipSetStringFormatAlign(cFmt, stringAlignmentCenter)
     var r = GpRectF(X: REAL(HorizPadPx), Y: 0, Width: W - REAL(HorizPadPx*2), Height: H)
     let ws = +$"Loading headlines..."; let wl: LPWSTR = ws
-    discard GdipDrawString(g, wl, -1, s.gpFont, addr r, cFmt, s.brLoad)
-    discard GdipDeleteStringFormat(cFmt)
+    discard GdipDrawString(g, wl, -1, s.gpFont, addr r, s.gpFmtCenter, s.brLoad)
     return
 
   let dimEnabled = s.oldAfterSeconds > 0
@@ -324,29 +376,29 @@ proc drawTicker(g: ptr GpGraphics, s: var TickerState) =
     let startI = firstVisibleIndex(s.segments, int(loX))
 
     for idx in startI ..< s.segments.len:
-      let seg    = s.segments[idx]
+      let seg    = addr s.segments[idx]   # no per-frame copy of the segment's strings
       let drawXf = baseXf + REAL(seg.startX)
       if drawXf > hiX: break
 
       let ageTime = if s.useAddedDate: seg.headline.firstSeenTime
                     else:              seg.headline.publishedTime
       let isOld = dimEnabled and not seg.headline.isNew and ageTime < oldCutoff
-      let isHov = s.hoveredKey.len > 0 and headlineKey(seg.headline) == s.hoveredKey
+      let isHov = s.hoveredKey.len > 0 and seg.key == s.hoveredKey
       let br    = if seg.headline.isNew: s.brNew
                   elif isOld:            s.brOld
                   else:                  s.brNormal
 
       if seg.prefixText.len > 0:
         var rp = GpRectF(X: drawXf, Y: 0, Width: 100000, Height: H)
-        let wpfx = +$seg.prefixText; let wpp: LPWSTR = wpfx
-        discard GdipDrawString(g, wpp, -1, s.gpBoldFont, addr rp, s.gpFmt, br)
+        discard GdipDrawString(g, cast[LPWSTR](addr seg.prefixW[0]), -1,
+                               s.gpBoldFont, addr rp, s.gpFmt, br)
         if isHov:
           discard GdipFillRectangle(g, br, drawXf, H-2, REAL(seg.prefixWidth), 1)
 
       let titleXf = baseXf + REAL(seg.prefixEndX)
       var rt = GpRectF(X: titleXf, Y: 0, Width: 100000, Height: H)
-      let wtit = +$seg.displayTitle; let wtp: LPWSTR = wtit
-      discard GdipDrawString(g, wtp, -1, s.gpFont, addr rt, s.gpFmt, br)
+      discard GdipDrawString(g, cast[LPWSTR](addr seg.titleW[0]), -1,
+                             s.gpFont, addr rt, s.gpFmt, br)
       if isHov:
         discard GdipFillRectangle(g, br, titleXf, H-2, REAL(seg.titleWidth), 1)
 
@@ -366,14 +418,19 @@ proc drawTicker(g: ptr GpGraphics, s: var TickerState) =
     for off in [REAL(-gap), REAL(0), REAL(gap)]:
       discard GdipFillRectangle(g, s.brHamIcon, cx - lw/2, cy + off - 1, lw, 2)
 
-proc renderFrame(hwnd: HWND) =
-  ensureDib(gState)
+proc renderFrame(hwnd: HWND, advanceSecs: float) =
   acquire(gSegLock)
+  # Scroll advances under the lock so setHeadlines' reset to 0 can't be lost.
+  if advanceSecs > 0 and gState.totalWidth > 0:
+    gState.scrollXf -= gState.pxPerSec * advanceSecs
+    if gState.scrollXf <= -gState.totalWidth.float:
+      gState.scrollXf += gState.totalWidth.float
+  ensureDib(gState)
   drawTicker(gState.dibG, gState)
+  var sz = SIZE(cx: gState.dibW, cy: gState.dibH)
   release(gSegLock)
   let screenDC = GetDC(HWND(0))
   var ptSrc = POINT(x: 0, y: 0)
-  var sz    = SIZE(cx: gState.winW, cy: gState.winH)
   var bf    = BLENDFUNCTION(BlendOp: 0, BlendFlags: 0,
                              SourceConstantAlpha: gState.opacity, AlphaFormat: 0)
   if not gPosEstablished:
@@ -397,16 +454,22 @@ proc renderFrame(hwnd: HWND) =
 # WM_MOUSEMOVE or WM_TIMER latency can cause jitter.
 proc renderLoop(hwnd: HWND) {.thread.} =
   {.cast(gcsafe).}:
+    var lastTick = getMonoTime()
     while gRenderRunning:
+      let animating = not gState.dragging and not gState.hoverPaused and
+                      gState.totalWidth > 0
       let now     = getMonoTime()
-      let elapsed = (now - gState.lastTick).inNanoseconds.float / 1_000_000_000.0
-      gState.lastTick = now
-      if not gState.dragging and not gState.hoverPaused and gState.totalWidth > 0:
-        gState.scrollXf -= gState.pxPerSec * elapsed
-        if gState.scrollXf <= -gState.totalWidth.float:
-          gState.scrollXf += gState.totalWidth.float
-      renderFrame(hwnd)
-      discard DwmFlush()
+      let elapsed = (now - lastTick).inNanoseconds.float / 1_000_000_000.0
+      lastTick = now
+      renderFrame(hwnd, if animating: elapsed else: 0.0)
+      if animating:
+        # DwmFlush fails instantly when composition is unavailable (display
+        # off, some RDP sessions); sleep instead of spinning a core.
+        if DwmFlush() < 0: sleep(16)
+      else:
+        # Nothing moves: idle until requestRender() or a 1 s tick (age dimming).
+        discard WaitForSingleObject(gRenderEvent, 1000)
+        lastTick = getMonoTime()
 
 # ── tooltip window ────────────────────────────────────────────────────────────
 
@@ -465,6 +528,22 @@ proc hideTooltip*(s: var TickerState) =
   if s.tipHwnd != HWND(0):
     discard ShowWindow(s.tipHwnd, SW_HIDE)
 
+proc moveTooltip(s: TickerState, x, y: int32) =
+  ## Follows the cursor over the same headline without re-measuring/repainting.
+  if s.tipHwnd != HWND(0):
+    discard SetWindowPos(s.tipHwnd, HWND(0), x + TooltipOffsetX, y + TooltipOffsetY,
+                          0, 0, SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
+
+proc setHover(s: var TickerState, key: string) =
+  ## The render thread reads hoveredKey while drawing -- swap it under
+  ## gSegLock so the old string buffer is never freed mid-read.
+  if key == s.hoveredKey and s.hoverPaused == (key.len > 0): return
+  acquire(gSegLock)
+  s.hoveredKey  = key
+  s.hoverPaused = key.len > 0
+  release(gSegLock)
+  requestRender()
+
 # ── main window procedure ─────────────────────────────────────────────────────
 
 proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
@@ -475,7 +554,6 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     gState.hwnd = hwnd
     var rc: RECT; discard GetWindowRect(hwnd, addr rc)
     gState.wndX = rc.left; gState.wndY = rc.top
-    discard SetTimer(hwnd, TIMER_POLL, 50, nil)
     result = 0
 
   of WM_MOVE:
@@ -485,11 +563,13 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_TIMER:
     case wParam.int
-    of TIMER_POLL:
-      if not gState.onPollTimer.isNil: gState.onPollTimer()
     of TIMER_REFRESH:
       if not gState.onRefreshTimer.isNil: gState.onRefreshTimer()
     else: discard
+    result = 0
+
+  of WM_FETCHDONE:
+    if not gState.onFetchDone.isNil: gState.onFetchDone()
     result = 0
 
   of WM_PAINT:
@@ -522,8 +602,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
           ReleaseCapture()
           discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION), 0)
           gState.dragging    = false
-          gState.hoverPaused = false
-          gState.hoveredKey  = ""
+          setHover(gState, "")
           gState.dragStartX  = x
           gState.dragStartY  = y
           hideTooltip(gState)
@@ -536,21 +615,22 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
       var newKey = ""
       if x >= gState.winH and x < gState.winW - HorizPadPx:
-        let seg = segmentAt(gState.segments, gState.totalWidth,
-                             gState.scrollXf.int, x.int - HorizPadPx)
-        if seg.headline.title.len > 0:
-          newKey = headlineKey(seg.headline)
+        let idx = segmentIndexAt(gState.segments, gState.totalWidth,
+                                 gState.scrollXf.int, x.int - HorizPadPx)
+        if idx >= 0 and gState.segments[idx].headline.title.len > 0:
+          newKey = gState.segments[idx].key
           var pt = POINT(x: x, y: y)
           ClientToScreen(hwnd, addr pt)
-          showTooltip(gState, seg.headline.summary, pt.x, pt.y)
+          if newKey != gState.hoveredKey:
+            showTooltip(gState, gState.segments[idx].headline.summary, pt.x, pt.y)
+          else:
+            moveTooltip(gState, pt.x, pt.y)
         else:
           hideTooltip(gState)
       else:
         hideTooltip(gState)
 
-      if newKey != gState.hoveredKey:
-        gState.hoveredKey  = newKey
-        gState.hoverPaused = newKey.len > 0
+      setHover(gState, newKey)
 
       if x < ResizeBorderPx or x >= gState.winW - ResizeBorderPx:
         discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEWE))
@@ -561,13 +641,14 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
     if not gState.hovering:
       gState.hovering = true
+      requestRender()
     result = 0
 
   of WM_MOUSELEAVE:
-    gState.hovering    = false
-    gState.hoveredKey  = ""
-    gState.hoverPaused = false
+    gState.hovering = false
+    setHover(gState, "")
     hideTooltip(gState)
+    requestRender()
     result = 0
 
   of WM_LBUTTONUP:
@@ -580,11 +661,11 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
           ClientToScreen(hwnd, addr pt)
           gState.onHamburger(pt.x, pt.y)
       elif x >= HorizPadPx and x < gState.winW - HorizPadPx:
-        let seg = segmentAt(gState.segments, gState.totalWidth,
-                             gState.scrollXf.int, x.int - HorizPadPx)
-        if seg.headline.link.len > 0:
+        let idx = segmentIndexAt(gState.segments, gState.totalWidth,
+                                 gState.scrollXf.int, x.int - HorizPadPx)
+        if idx >= 0 and gState.segments[idx].headline.link.len > 0:
           discard ShellExecuteW(HWND(0), newWideCString("open"),
-                                 newWideCString(seg.headline.link),
+                                 newWideCString(gState.segments[idx].headline.link),
                                  nil, nil, SW_SHOWNORMAL)
     else:
       if not gState.onGeomChanged.isNil: gState.onGeomChanged()
@@ -596,19 +677,23 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_THEMECHANGED:
     gPosEstablished = false
+    requestRender()
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
   of WM_EXITSIZEMOVE:
-    gState.dragging    = false
-    gState.hoverPaused = false
-    gState.hoveredKey  = ""
+    gState.dragging = false
+    setHover(gState, "")
     hideTooltip(gState)
+    requestRender()
     if not gState.onGeomChanged.isNil: gState.onGeomChanged()
     result = 0
 
   of WM_SIZE:
+    acquire(gSegLock)   # the render thread sizes its DIB from these
     gState.winW = LOWORD(lParam).int32
     gState.winH = HIWORD(lParam).int32
+    release(gSegLock)
+    requestRender()
     result = 0
 
   of WM_COMMAND:
@@ -643,8 +728,10 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
   of WM_DESTROY:
     diagLog("WM_DESTROY -- tearing down")
     gRenderRunning = false
+    requestRender()   # an idle render thread is blocked in WaitForSingleObject
     joinThread(gRenderThread)
-    discard KillTimer(hwnd, TIMER_POLL)
+    discard CloseHandle(gRenderEvent)
+    gRenderEvent = 0
     discard KillTimer(hwnd, TIMER_REFRESH)
     if gState.tipHwnd != HWND(0):
       discard DestroyWindow(gState.tipHwnd)
@@ -652,9 +739,9 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     freeBrushes(gState)
     freeGpFonts(gState)
     if gState.gpFmt != nil: discard GdipDeleteStringFormat(gState.gpFmt)
+    if gState.gpFmtCenter != nil: discard GdipDeleteStringFormat(gState.gpFmtCenter)
     if gState.hFont != HFONT(0): discard DeleteObject(cast[HGDIOBJ](gState.hFont))
     GdiplusShutdown(gdipToken)
-    discard timeEndPeriod(1)
     PostQuitMessage(0)
     result = 0
 
@@ -687,13 +774,17 @@ proc setHeadlines*(feedResults: seq[FeedResult]) =
                                              ageSecs: age.inSeconds))
           continue
       hs.add(hh)
-  acquire(gSegLock)
+  # headlines/suppressed are UI-thread-only; measure first, lock just for the swap.
   gState.headlines     = hs
   gState.suppressed    = suppressed
   gState.hasLoadedOnce = true
-  rebuildSegments(gState)
-  gState.scrollXf      = 0
+  let (segs, width) = buildSegments(gState)
+  acquire(gSegLock)
+  gState.segments   = segs
+  gState.totalWidth = width
+  gState.scrollXf   = 0
   release(gSegLock)
+  requestRender()
 
 proc suppressedHeadlines*(): seq[SuppressedHeadline] = gState.suppressed
 
@@ -714,6 +805,7 @@ proc setAlwaysOnTop*(on: bool) =
 
 proc setOpacity*(v: float) =
   gState.opacity = uint8(clamp(int(v * 255.0 + 0.5), 0, 255))
+  requestRender()
 
 proc setScrollSpeed*(pxPerSec: int) =
   gState.pxPerSec = pxPerSec.float
@@ -721,9 +813,7 @@ proc setScrollSpeed*(pxPerSec: int) =
 proc setShowAddedTime*(on: bool) =
   if gState.showAddedTime == on: return
   gState.showAddedTime = on
-  acquire(gSegLock)
   rebuildSegments(gState)
-  release(gSegLock)
 
 proc setRefreshInterval*(minutes: int) =
   if gState.hwnd != HWND(0):
@@ -731,7 +821,6 @@ proc setRefreshInterval*(minutes: int) =
     discard SetTimer(gState.hwnd, TIMER_REFRESH, UINT(minutes * 60_000), nil)
 
 proc registerClasses*() =
-  discard timeBeginPeriod(1)   # 1ms system timer resolution — reduces WM_TIMER jitter
   var si: GdiplusStartupInput
   si.GdiplusVersion = 1
   discard GdiplusStartup(addr gdipToken, addr si, nil)
@@ -761,13 +850,14 @@ proc registerClasses*() =
 proc createTickerWindow*(x, y, w: int32; family: string; pointSize: int;
                           pxPerSec: int; alwaysOnTop: bool;
                           opacity: float = 0.9): HWND =
+  initLock(gSegLock)   # applyFont and WM_SIZE (sent inside CreateWindowExW) take it
+  gRenderEvent = CreateEventW(nil, FALSE, FALSE, nil)
   gState.fontFamily    = family
   gState.fontPointSize = pointSize
   gState.pxPerSec      = pxPerSec.float
   gState.alwaysOnTop   = alwaysOnTop
   gState.winW          = w
   gState.opacity       = uint8(clamp(int(opacity * 255.0 + 0.5), 0, 255))
-  gState.lastTick      = getMonoTime()
   applyFont(gState)
   buildBrushes(gState)
 
@@ -791,6 +881,5 @@ proc createTickerWindow*(x, y, w: int32; family: string; pointSize: int;
     0, 0, GetModuleHandleW(nil), nil)
   discard SetLayeredWindowAttributes(gState.tipHwnd, COLORREF(0), 230'u8, LWA_ALPHA)
 
-  initLock(gSegLock)
   gRenderRunning = true
   createThread(gRenderThread, renderLoop, result)

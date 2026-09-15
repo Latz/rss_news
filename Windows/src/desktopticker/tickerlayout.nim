@@ -16,6 +16,18 @@ type
     endX*:        int
     prefixWidth*: float    # pixel width of prefixText (cached to avoid per-frame measurement)
     titleWidth*:  float    # pixel width of displayTitle (cached)
+    key*:         string   # headlineKey(headline), cached so hover/draw never re-parse the link
+    prefixW*:     seq[uint16] # NUL-terminated UTF-16 of prefixText (see toUtf16Z)
+    titleW*:      seq[uint16] # NUL-terminated UTF-16 of displayTitle
+
+proc toUtf16Z*(s: string): seq[uint16] =
+  ## NUL-terminated UTF-16 copy of `s`, built once per layout so drawing
+  ## doesn't convert every frame. A plain seq rather than WideCStringObj,
+  ## which can't be copied and so can't live in a copyable Segment.
+  let w = newWideCString(s)
+  result = newSeq[uint16](w.len + 1)
+  for i in 0 ..< w.len:
+    result[i] = cast[uint16](w[i])
 
 proc formatAddedTime*(t: Time): string =
   ## Renders the local clock time a headline was first seen, e.g. "16:23".
@@ -83,20 +95,23 @@ proc tooltipHeight*(measuredTextHeight, chromePx, minHeight, maxHeight: int): in
   ## grows past the 16:9 cap (see TooltipHeight in tickerwindow.nim).
   clamp(measuredTextHeight + 2 * chromePx, minHeight, maxHeight)
 
-proc segmentAt*(segments: seq[Segment], totalWidth, scrollX, x: int): Segment =
-  ## Finds which headline (if any) is under widget-local x, given the
-  ## current scroll offset. The ticker loops the whole segment list end to
-  ## end, so x is wrapped into [0, totalWidth) with `mod` first -- this is
-  ## what makes hovering/clicking work correctly on the second, looped-back
-  ## copy drawn in paintEvent, not just the first. Returns a zero-value
-  ## Segment (empty headline) when nothing matches, which callers check via
-  ## `.headline.title.len > 0` / `.headline.link.len > 0`.
+proc segmentIndexAt*(segments: seq[Segment], totalWidth, scrollX, x: int): int =
+  ## Index of the headline segment under widget-local x, given the current
+  ## scroll offset, or -1 when nothing matches (e.g. a separator gap). The
+  ## ticker loops the whole segment list end to end, so x is wrapped into
+  ## [0, totalWidth) with `mod` first -- this is what makes hovering/clicking
+  ## work on the second, looped-back copy too. Binary search via
+  ## firstVisibleIndex, since endX increases monotonically.
   if totalWidth <= 0 or segments.len == 0:
-    return Segment()
+    return -1
   var contentX = (x - scrollX) mod totalWidth
   if contentX < 0:
     contentX += totalWidth
-  for seg in segments:
-    if contentX >= seg.startX and contentX < seg.endX:
-      return seg
-  return Segment()
+  let i = firstVisibleIndex(segments, contentX)
+  if i < segments.len and contentX >= segments[i].startX: i else: -1
+
+proc segmentAt*(segments: seq[Segment], totalWidth, scrollX, x: int): Segment =
+  ## segmentIndexAt returning the segment itself, or a zero-value Segment
+  ## (empty headline) when nothing matches.
+  let i = segmentIndexAt(segments, totalWidth, scrollX, x)
+  if i >= 0: segments[i] else: Segment()

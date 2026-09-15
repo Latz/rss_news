@@ -127,3 +127,40 @@ suite "tickerlayout.segmentAt":
 
   test "x with no matching segment returns an empty segment":
     check segmentAt(@[seg("only", 0, 10)], 250, 0, 50).headline.title.len == 0
+
+suite "tickerlayout.segmentIndexAt":
+  # 10px gaps between segments model the separator dots
+  let segs = @[
+    Segment(startX: 0,   endX: 90),
+    Segment(startX: 100, endX: 190),
+    Segment(startX: 200, endX: 290),
+    Segment(startX: 300, endX: 390),
+  ]
+  const totalWidth = 400
+
+  test "finds every segment, including both edges":
+    check segmentIndexAt(segs, totalWidth, 0, 0) == 0
+    check segmentIndexAt(segs, totalWidth, 0, 150) == 1
+    check segmentIndexAt(segs, totalWidth, 0, 200) == 2
+    check segmentIndexAt(segs, totalWidth, 0, 389) == 3
+
+  test "a separator gap matches nothing":
+    check segmentIndexAt(segs, totalWidth, 0, 95) == -1
+    check segmentIndexAt(segs, totalWidth, 0, 395) == -1
+
+  test "wraps around and applies the scroll offset":
+    check segmentIndexAt(segs, totalWidth, 0, 410) == 0
+    check segmentIndexAt(segs, totalWidth, -100, 50) == 1 # contentX = 150
+    check segmentIndexAt(segs, totalWidth, 0, -50) == 3   # -50 wraps to 350
+
+  test "empty segments or non-positive width returns -1":
+    check segmentIndexAt(@[], totalWidth, 0, 50) == -1
+    check segmentIndexAt(segs, 0, 0, 50) == -1
+
+suite "tickerlayout.toUtf16Z":
+  test "empty string is just the terminator":
+    check toUtf16Z("") == @[0'u16]
+
+  test "ASCII, BMP and non-BMP text become NUL-terminated UTF-16":
+    check toUtf16Z("Ab") == @[65'u16, 98, 0]
+    check toUtf16Z("ü€😀") == @[0x00FC'u16, 0x20AC, 0xD83D, 0xDE00, 0]

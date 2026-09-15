@@ -8,7 +8,7 @@ import ./compression
 const winhttpDll = "winhttp.dll"
 
 type
-  HINTERNET = pointer
+  HINTERNET* = pointer
 
 const
   WINHTTP_ACCESS_TYPE_DEFAULT_PROXY = DWORD(0)
@@ -102,6 +102,19 @@ proc setTimeoutOpt(h: HINTERNET, opt: DWORD, ms: int32) =
   var v = ms
   discard WinHttpSetOption(h, opt, addr v, DWORD(sizeof(v)))
 
+proc openSession*(userAgent: string = DefaultUserAgent): HINTERNET =
+  ## A WinHTTP session to reuse across requests: WinHTTP pools keep-alive
+  ## connections and TLS sessions per session handle.
+  let wAgent   = newWideCString(userAgent)
+  let hSession = WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                              WideCString(nil), WideCString(nil), DWORD(0))
+  if hSession == nil:
+    raise newException(WinHttpError, "WinHttpOpen failed")
+  hSession
+
+proc closeSession*(hSession: HINTERNET) =
+  discard WinHttpCloseHandle(hSession)
+
 proc queryStatusCode(hRequest: HINTERNET): int =
   var statusCode: DWORD = 0
   var statusSize = DWORD(sizeof(statusCode))
@@ -125,9 +138,10 @@ proc queryRawHeaders(hRequest: HINTERNET): string =
     return ""
   $buf
 
-proc httpGet*(url: string, timeoutMs: int, etag: string = "",
-              lastModified: string = "", userAgent: string = DefaultUserAgent): HttpResponse =
-  ## Fetches `url` and returns its status code, response headers, and body.
+proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "",
+              lastModified: string = ""): HttpResponse =
+  ## Fetches `url` on `hSession` (see openSession) and returns its status
+  ## code, response headers, and body.
   ## Raises WinHttpError ONLY on a transport-level failure (DNS/connect/TLS/
   ## timeout/handle-open failure) -- an HTTP-level outcome (200, 304, 404,
   ## 429, 5xx, ...) is a normal return via .statusCode, not an exception.
@@ -145,18 +159,6 @@ proc httpGet*(url: string, timeoutMs: int, etag: string = "",
   if path.len == 0: path = "/"
   if parsed.query.len > 0: path &= "?" & parsed.query
 
-  let wAgent   = newWideCString(userAgent)
-  let hSession = WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                              WideCString(nil), WideCString(nil), DWORD(0))
-  if hSession == nil:
-    raise newException(WinHttpError, "WinHttpOpen failed")
-  defer: discard WinHttpCloseHandle(hSession)
-
-  let ms = timeoutMs.int32
-  setTimeoutOpt(hSession, WINHTTP_OPTION_CONNECT_TIMEOUT, ms)
-  setTimeoutOpt(hSession, WINHTTP_OPTION_SEND_TIMEOUT,    ms)
-  setTimeoutOpt(hSession, WINHTTP_OPTION_RECEIVE_TIMEOUT, ms)
-
   let wHost    = newWideCString(host)
   let hConnect = WinHttpConnect(hSession, wHost, port.WORD, DWORD(0))
   if hConnect == nil:
@@ -172,6 +174,12 @@ proc httpGet*(url: string, timeoutMs: int, etag: string = "",
   if hRequest == nil:
     raise newException(WinHttpError, "WinHttpOpenRequest failed")
   defer: discard WinHttpCloseHandle(hRequest)
+
+  # Per request, since the session is shared by callers with different timeouts.
+  let ms = timeoutMs.int32
+  setTimeoutOpt(hRequest, WINHTTP_OPTION_CONNECT_TIMEOUT, ms)
+  setTimeoutOpt(hRequest, WINHTTP_OPTION_SEND_TIMEOUT,    ms)
+  setTimeoutOpt(hRequest, WINHTTP_OPTION_RECEIVE_TIMEOUT, ms)
 
   # WinHTTP's own built-in decompression (WINHTTP_OPTION_DECOMPRESSION) only
   # understands gzip/deflate, not Brotli, and ties our Accept-Encoding header
@@ -213,3 +221,10 @@ proc httpGet*(url: string, timeoutMs: int, etag: string = "",
     body = decompressBody(body, headers.getOrDefault("content-encoding", ""))
 
   HttpResponse(statusCode: statusCode, headers: headers, body: body)
+
+proc httpGet*(url: string, timeoutMs: int, etag: string = "",
+              lastModified: string = "", userAgent: string = DefaultUserAgent): HttpResponse =
+  ## One-off request on its own short-lived session.
+  let hSession = openSession(userAgent)
+  defer: closeSession(hSession)
+  httpGet(hSession, url, timeoutMs, etag, lastModified)
