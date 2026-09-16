@@ -1,5 +1,5 @@
 import std/unittest
-import midashigawa/htmlsanitize
+import midashigawa/fetcher/htmlsanitize
 
 suite "htmlsanitize.sanitizeToPlainText":
   test "plain text passes through unchanged":

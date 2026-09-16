@@ -11,11 +11,9 @@
 import std/[tables, sets, monotimes, uri, os, times, strutils]
 from winim/lean import HWND, UINT, PostMessageW
 import ./model
-import ./winhttp
-import ./charset
-import ./fetcher/[feedbody, fetchschedule]
+import ./fetcher/[feedbody, fetchschedule, winhttp, charset]
 
-export feedbody, fetchschedule
+export feedbody, fetchschedule, winhttp
 
 type
   FetchPolicy* = object

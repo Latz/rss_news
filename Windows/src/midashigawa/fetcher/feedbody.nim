@@ -3,7 +3,7 @@
 
 import std/[strutils, xmlparser, xmltree, streams, times, sequtils, algorithm]
 import ../model
-import ../feedparse
+import ./feedparse
 
 const PublishedDateFormats* = [
   "ddd, dd MMM yyyy HH:mm:ss ZZZ",

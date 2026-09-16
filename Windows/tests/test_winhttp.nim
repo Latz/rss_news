@@ -1,5 +1,5 @@
 import std/[unittest, tables]
-import midashigawa/winhttp
+import midashigawa/fetcher/winhttp
 
 suite "winhttp.parseRawHeaders":
   test "parses simple CRLF-joined headers":

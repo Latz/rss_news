@@ -3,7 +3,7 @@
 
 import std/[os, tables, sets, sequtils, times]
 import winim/lean
-import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, popupmenu, settingsdialog, debugdialog, winhttp]
+import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, popupmenu, settingsdialog, debugdialog]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]

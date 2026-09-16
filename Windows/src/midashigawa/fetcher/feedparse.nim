@@ -11,7 +11,7 @@
 ## 9 characters. textOf below fixes both by extracting text structurally
 ## (by XmlNode kind) instead of by slicing/prefix-sniffing the rendered string.
 import std/xmltree
-import ./model
+import ../model
 import ./htmlsanitize
 
 proc textOf*(node: XmlNode): string =

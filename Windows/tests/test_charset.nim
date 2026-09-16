@@ -1,5 +1,5 @@
 import std/unittest
-import midashigawa/charset
+import midashigawa/fetcher/charset
 
 suite "charset.detectCharset":
   test "charset from Content-Type header":
