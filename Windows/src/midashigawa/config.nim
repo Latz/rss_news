@@ -1,11 +1,11 @@
-## Persistence for user settings and the "already seen this headline"
-## history, as two separate JSON files under `getConfigDir()/midashigawa`:
-## `config.json` (settings, window geometry) and `seen.json` (headline
-## dedup keys plus when each was first seen, capped so it doesn't grow
-## forever -- see saveSeenItems).
+## Persistence for user settings, as `getConfigDir()/midashigawa/config.json`.
+## The "already seen this headline" history and per-feed fetch/backoff state
+## live in their own files -- see seenstore.nim and feedstatestore.nim.
 
-import std/[json, os, strutils, tables, times, algorithm, sets]
-import ./model
+import std/[json, os, strutils]
+import ./config/[seenstore, feedstatestore]
+
+export seenstore, feedstatestore
 
 type
   Config* = object
@@ -181,133 +181,3 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "screenName": cfg.screenName,
   }
   writeFile(path, node.pretty)
-
-const MaxSeenKeys = 500 # caps the persisted file so it doesn't grow forever
-                        # across months of refreshes; oldest-seen go first.
-
-proc seenKeysFile*(): string =
-  getConfigDir() / "midashigawa" / "seen.json"
-
-proc loadSeenItems*(path: string = seenKeysFile()): OrderedTable[string, Time] =
-  ## Never raises: a missing or malformed file just means "nothing seen
-  ## before", same as a fresh install. Each key maps to the Time it was
-  ## first seen -- what "old" is measured from (see model.nim's
-  ## firstSeenTime). Also reads the older plain-array format (no
-  ## timestamps, from before "old" was based on first-seen time rather
-  ## than the feed's own publish date): those keys are migrated in as
-  ## already-seen-at-the-epoch, so they read as old immediately rather
-  ## than incorrectly looking brand new after an upgrade.
-  result = initOrderedTable[string, Time]()
-  if not fileExists(path):
-    return
-  try:
-    let node = parseJson(readFile(path))
-    case node.kind
-    of JArray: # old format: plain list of keys, no timestamps
-      for item in node:
-        if item.kind == JString:
-          result[item.str] = fromUnix(0)
-    of JObject: # current format: key -> unix seconds first seen
-      for key, val in node:
-        if val.kind == JInt:
-          result[key] = fromUnix(val.getInt())
-    else:
-      discard
-  except CatchableError:
-    result = initOrderedTable[string, Time]()
-
-proc saveSeenItems*(items: OrderedTable[string, Time], path: string = seenKeysFile(),
-                    keep: HashSet[string] = initHashSet[string]()) =
-  ## Persists the "already seen" dedup keys with the time each was first
-  ## seen. Keys in `keep` -- headlines still listed in some feed -- are always
-  ## written: dropping one would make it look brand new after a restart. The
-  ## rest is trimmed to the newest entries so the file stays within
-  ## MaxSeenKeys rather than growing indefinitely.
-  createDir(path.parentDir)
-  var kept, others = newSeq[(string, Time)]()
-  for key, time in items:
-    if key in keep: kept.add((key, time))
-    else: others.add((key, time))
-  others.sort(proc(a, b: (string, Time)): int = cmp(b[1].toUnix(), a[1].toUnix())) # newest first
-  let room = max(MaxSeenKeys - kept.len, 0)
-  if others.len > room:
-    others.setLen(room)
-  var node = newJObject()
-  for (key, time) in kept:
-    node[key] = %(time.toUnix())
-  for (key, time) in others:
-    node[key] = %(time.toUnix())
-  writeFile(path, node.pretty)
-
-proc feedStateFile*(): string =
-  getConfigDir() / "midashigawa" / "feedstate.json"
-
-proc loadFeedStates*(path: string = feedStateFile()): Table[string, FeedState] =
-  ## Never raises: a missing or malformed file just means every feed starts
-  ## fresh (defaultFeedState: always due, no conditional headers, not
-  ## disabled) -- same fail-open philosophy as loadSeenItems/loadConfig.
-  ## Keyed by feed URL. Each field is read individually so a file from an
-  ## older version (missing newer fields) or a hand-edited bad value still
-  ## loads the rest.
-  result = initTable[string, FeedState]()
-  if not fileExists(path):
-    return
-  try:
-    let node = parseJson(readFile(path))
-    if node.kind != JObject:
-      return
-    for url, v in node:
-      if v.kind != JObject:
-        continue
-      var st = defaultFeedState()
-      if v.hasKey("etag") and v["etag"].kind == JString:
-        st.etag = v["etag"].str
-      if v.hasKey("lastModified") and v["lastModified"].kind == JString:
-        st.lastModified = v["lastModified"].str
-      if v.hasKey("lastCheckedAt") and v["lastCheckedAt"].kind == JInt:
-        st.lastCheckedAt = fromUnix(v["lastCheckedAt"].getInt())
-      if v.hasKey("lastSuccessAt") and v["lastSuccessAt"].kind == JInt:
-        st.lastSuccessAt = fromUnix(v["lastSuccessAt"].getInt())
-      if v.hasKey("consecutiveNoChangeCount") and v["consecutiveNoChangeCount"].kind == JInt:
-        st.consecutiveNoChangeCount = v["consecutiveNoChangeCount"].getInt()
-      if v.hasKey("consecutiveErrorCount") and v["consecutiveErrorCount"].kind == JInt:
-        st.consecutiveErrorCount = v["consecutiveErrorCount"].getInt()
-      if v.hasKey("consecutive404Count") and v["consecutive404Count"].kind == JInt:
-        st.consecutive404Count = v["consecutive404Count"].getInt()
-      if v.hasKey("nextEligibleCheck") and v["nextEligibleCheck"].kind == JInt:
-        st.nextEligibleCheck = fromUnix(v["nextEligibleCheck"].getInt())
-      if v.hasKey("disabled") and v["disabled"].kind == JBool:
-        st.disabled = v["disabled"].getBool()
-      if v.hasKey("lastStatus") and v["lastStatus"].kind == JInt:
-        st.lastStatus = v["lastStatus"].getInt()
-      result[url] = st
-  except CatchableError:
-    result = initTable[string, FeedState]()
-
-proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateFile()) =
-  createDir(path.parentDir)
-  var node = newJObject()
-  for url, st in states:
-    node[url] = %*{
-      "etag": st.etag,
-      "lastModified": st.lastModified,
-      "lastCheckedAt": st.lastCheckedAt.toUnix(),
-      "lastSuccessAt": st.lastSuccessAt.toUnix(),
-      "consecutiveNoChangeCount": st.consecutiveNoChangeCount,
-      "consecutiveErrorCount": st.consecutiveErrorCount,
-      "consecutive404Count": st.consecutive404Count,
-      "nextEligibleCheck": st.nextEligibleCheck.toUnix(),
-      "disabled": st.disabled,
-      "lastStatus": st.lastStatus,
-    }
-  writeFile(path, node.pretty)
-
-proc pruneFeedStates*(states: Table[string, FeedState], validUrls: seq[string]): Table[string, FeedState] =
-  ## Drops entries for feed URLs no longer in Config.feeds, so removing a
-  ## feed in Settings doesn't leave an orphaned etag/backoff entry behind
-  ## forever in feedstate.json.
-  let valid = validUrls.toHashSet()
-  result = initTable[string, FeedState]()
-  for url, st in states:
-    if url in valid:
-      result[url] = st

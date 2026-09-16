@@ -3,12 +3,10 @@
 
 import std/[strutils, uri, tables]
 import winim/lean
+import winim/inc/winhttp
 import ./compression
 
-const winhttpDll = "winhttp.dll"
-
-type
-  HINTERNET* = pointer
+export winhttp
 
 const
   WINHTTP_ACCESS_TYPE_DEFAULT_PROXY = DWORD(0)
@@ -25,51 +23,6 @@ const
 ## client behind unexpected traffic. Placeholder URL -- this repo has no
 ## public remote configured yet; swap in a real project URL once it does.
 const DefaultUserAgent* = "Midashigawa/0.1 (+https://example.com/midashigawa)"
-
-proc WinHttpOpen(pszAgent: WideCString, dwAccessType: DWORD,
-                  pszProxy: WideCString, pszProxyBypass: WideCString,
-                  dwFlags: DWORD): HINTERNET
-  {.importc: "WinHttpOpen", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpConnect(hSession: HINTERNET, pswzServerName: WideCString,
-                     nServerPort: WORD, dwReserved: DWORD): HINTERNET
-  {.importc: "WinHttpConnect", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpOpenRequest(hConnect: HINTERNET, pwszVerb: WideCString,
-                         pwszObjectName: WideCString, pwszVersion: WideCString,
-                         pwszReferrer: WideCString, ppwszAcceptTypes: pointer,
-                         dwFlags: DWORD): HINTERNET
-  {.importc: "WinHttpOpenRequest", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpSendRequest(hRequest: HINTERNET, pwszHeaders: WideCString,
-                         dwHeadersLength: DWORD, lpOptional: pointer,
-                         dwOptionalLength: DWORD, dwTotalLength: DWORD,
-                         dwContext: DWORD_PTR): WINBOOL
-  {.importc: "WinHttpSendRequest", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpReceiveResponse(hRequest: HINTERNET, lpReserved: pointer): WINBOOL
-  {.importc: "WinHttpReceiveResponse", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpQueryDataAvailable(hRequest: HINTERNET,
-                                lpdwNumberOfBytesAvailable: ptr DWORD): WINBOOL
-  {.importc: "WinHttpQueryDataAvailable", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpReadData(hRequest: HINTERNET, lpBuffer: pointer,
-                      dwNumberOfBytesToRead: DWORD,
-                      lpdwNumberOfBytesRead: ptr DWORD): WINBOOL
-  {.importc: "WinHttpReadData", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpCloseHandle(hInternet: HINTERNET): WINBOOL
-  {.importc: "WinHttpCloseHandle", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpSetOption(hInternet: HINTERNET, dwOption: DWORD,
-                       lpBuffer: pointer, dwBufferLength: DWORD): WINBOOL
-  {.importc: "WinHttpSetOption", dynlib: winhttpDll, stdcall.}
-
-proc WinHttpQueryHeaders(hRequest: HINTERNET, dwInfoLevel: DWORD,
-                          pwszName: WideCString, lpBuffer: pointer,
-                          lpdwBufferLength: ptr DWORD, lpdwIndex: ptr DWORD): WINBOOL
-  {.importc: "WinHttpQueryHeaders", dynlib: winhttpDll, stdcall.}
 
 type
   WinHttpError* = object of CatchableError
@@ -107,7 +60,7 @@ proc openSession*(userAgent: string = DefaultUserAgent): HINTERNET =
   ## connections and TLS sessions per session handle.
   let wAgent   = newWideCString(userAgent)
   let hSession = WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                              WideCString(nil), WideCString(nil), DWORD(0))
+                              LPCWSTR(nil), LPCWSTR(nil), DWORD(0))
   if hSession == nil:
     raise newException(WinHttpError, "WinHttpOpen failed")
   hSession
@@ -119,7 +72,7 @@ proc queryStatusCode(hRequest: HINTERNET): int =
   var statusCode: DWORD = 0
   var statusSize = DWORD(sizeof(statusCode))
   let ok = WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE or WINHTTP_QUERY_FLAG_NUMBER,
-                                WideCString(nil), addr statusCode, addr statusSize, nil)
+                                LPCWSTR(nil), addr statusCode, addr statusSize, nil)
   if ok == 0:
     return 0
   statusCode.int
@@ -128,12 +81,12 @@ proc queryRawHeaders(hRequest: HINTERNET): string =
   var size: DWORD = 0
   # First call with a nil buffer just to learn the required size.
   discard WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                               WideCString(nil), nil, addr size, nil)
+                               LPCWSTR(nil), nil, addr size, nil)
   if size == 0:
     return ""
   var buf = newWideCString(size.int div 2)
   let ok = WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                                WideCString(nil), addr buf[0], addr size, nil)
+                                LPCWSTR(nil), addr buf[0], addr size, nil)
   if ok == 0:
     return ""
   $buf
@@ -169,7 +122,7 @@ proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "
   let wPath    = newWideCString(path)
   let flags    = if isHttps: WINHTTP_FLAG_SECURE else: DWORD(0)
   let hRequest = WinHttpOpenRequest(hConnect, wVerb, wPath,
-                                     WideCString(nil), WideCString(nil),
+                                     LPCWSTR(nil), LPCWSTR(nil),
                                      nil, flags)
   if hRequest == nil:
     raise newException(WinHttpError, "WinHttpOpenRequest failed")

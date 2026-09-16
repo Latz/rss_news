@@ -3,7 +3,8 @@
 ## Mirrors settingsdialog.nim's approach: a plain window class with controls
 ## created in WM_CREATE, no dialog resource.
 
-import winim
+import winim/lean
+import ./wincontrols
 
 const
   DLG_CLASS = "DTDebug"
@@ -33,9 +34,6 @@ var gDlgHwnd: HWND
 var gShowUntilApplied: bool  ## last-applied value of the checkbox -- only
                               ## changes when Apply is pressed, so toggling
                               ## the checkbox alone doesn't affect the view.
-
-proc getCheckBox(hwnd: HWND, id: int): bool =
-  SendDlgItemMessageW(hwnd, id.int32, BM_GETCHECK, 0, 0) == BST_CHECKED
 
 proc setInfoText(hwnd: HWND) =
   ## Replaces the info box's text while preserving the reader's scroll
