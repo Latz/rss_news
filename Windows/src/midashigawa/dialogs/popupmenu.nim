@@ -1,7 +1,7 @@
 ## Popup menu shown from the ticker's hamburger overlay.
 
-import winim
-import ./tickerwindow
+import winim/lean
+import ../tickerwindow
 
 const
   IDM_REFRESH*  = 1001

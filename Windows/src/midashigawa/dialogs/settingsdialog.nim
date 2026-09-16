@@ -5,7 +5,7 @@
 import winim/lean
 import winim/inc/commdlg
 import std/strutils
-import ./config
+import ../config
 import ./wincontrols
 
 proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
