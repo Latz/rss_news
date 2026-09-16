@@ -32,8 +32,6 @@ const
   TooltipMinH*     = 50
   TooltipOffsetX*  = 16
   TooltipOffsetY*  = 20
-  WND_ALPHA_DEFAULT* = 190'u8
-  TIMER_SCROLL*    = 1
   TIMER_REFRESH*   = 3
   WM_FETCHDONE*    = WM_APP + 1  # posted by fetcher.nim once a refresh cycle's results are ready
   WM_STRIPSTALE*   = WM_APP + 2  # posted by the render thread: the strip no longer matches

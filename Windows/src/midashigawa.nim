@@ -1,7 +1,7 @@
 ## Application entry point: loads config, creates the ticker window,
 ## schedules feed refreshes, wires settings and position persistence.
 
-import std/[os, tables, sets, sequtils, times]
+import std/[tables, sets, sequtils, times]
 import winim/lean
 import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout]
 import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog]
