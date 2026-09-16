@@ -69,6 +69,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
         let dy = y - gState.dragStartY
         if abs(dx) > DragThresholdPx or abs(dy) > DragThresholdPx:
           gState.dragging = true
+          discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
           ReleaseCapture()
           discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION), 0)
           gState.dragging    = false
@@ -143,6 +144,8 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 0
 
   of WM_SETCURSOR:
+    if gState.dragging:
+      discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
     result = 1
 
   of WM_THEMECHANGED:
