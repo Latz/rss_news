@@ -4,7 +4,9 @@
 ## text moves sub-pixel smoothly without being re-rendered every frame.
 
 import std/[monotimes, times, tables, locks, os, math]
-import winim
+import winim/lean
+import winim/inc/gdiplus
+import winim/shell
 import ./model
 import ./tickerlayout
 
@@ -58,6 +60,7 @@ type SuppressedHeadline* = object
 type TickerState* = object
   hwnd*:           HWND
   tipHwnd*:        HWND
+  tipH*:           int32          # last computed tooltip height, reused by moveTooltip
   hFont*:          HFONT          # GDI font – tooltip only
   gpFont*:         ptr GpFont
   gpBoldFont*:     ptr GpFont
@@ -184,6 +187,14 @@ proc buildGdiFont(family: string, pointSize: int): HFONT =
     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
     CLEARTYPE_QUALITY, DEFAULT_PITCH or FF_DONTCARE, wfam)
 
+const TooltipFontPx = 12  # fixed tooltip text size, independent of the ticker font size
+
+proc buildGdiFontPx(family: string, pixelHeight: int): HFONT =
+  let wfam = newWideCString(if family.len > 0: family else: "Segoe UI")
+  CreateFontW(-pixelHeight.int32, 0, 0, 0, FW_NORMAL, 0, 0, 0,
+    DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+    CLEARTYPE_QUALITY, DEFAULT_PITCH or FF_DONTCARE, wfam)
+
 # ── segment rebuild ───────────────────────────────────────────────────────────
 
 proc buildSegments(s: TickerState): tuple[segs: seq[Segment], width: int] =
@@ -282,7 +293,7 @@ proc applyFont*(s: var TickerState) =
   discard GdipSetStringFormatLineAlign(fmtCenter, stringAlignmentCenter)
   discard GdipSetStringFormatAlign(fmtCenter, stringAlignmentCenter)
 
-  let hFont = buildGdiFont(famName, s.fontPointSize)
+  let hFont = buildGdiFontPx(famName, TooltipFontPx)
 
   # Line height → window height
   let hdc2 = GetDC(HWND(0))
@@ -718,6 +729,21 @@ proc tipWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
+proc tooltipPos(s: TickerState, x, h: int32): tuple[x, y: int32] =
+  ## Keeps the tooltip inside the ticker's monitor work area: flips
+  ## above/below the ticker if the default side would run off-screen.
+  var mi: MONITORINFO
+  mi.cbSize = sizeof(MONITORINFO).DWORD
+  discard GetMonitorInfoW(MonitorFromWindow(s.hwnd, MONITOR_DEFAULTTONEAREST), addr mi)
+  let wa = mi.rcWork
+  let yBelow = s.wndY + s.winH + TooltipOffsetY
+  let yAbove = s.wndY - TooltipOffsetY - h
+  result.y =
+    if yBelow + h <= wa.bottom: yBelow
+    elif yAbove >= wa.top: yAbove
+    else: clamp(yBelow, wa.top, wa.bottom - h)  # ponytail: screen too short for either side, clamp as last resort
+  result.x = clamp(x + TooltipOffsetX, wa.left, wa.right - TooltipW)
+
 proc showTooltip*(s: var TickerState, summary: string, x, y: int32) =
   if s.tipHwnd == HWND(0): return
   tipSummary = summary
@@ -730,7 +756,9 @@ proc showTooltip*(s: var TickerState, summary: string, x, y: int32) =
   discard SelectObject(hdc, old)
   discard ReleaseDC(s.tipHwnd, hdc)
   let h = clamp(mr.bottom + 12, TooltipMinH, TooltipH)
-  discard SetWindowPos(s.tipHwnd, HWND_TOPMOST, x + TooltipOffsetX, y + TooltipOffsetY,
+  s.tipH = h.int32
+  let (tx, ty) = tooltipPos(s, x, s.tipH)
+  discard SetWindowPos(s.tipHwnd, HWND_TOPMOST, tx, ty,
                         TooltipW.int32, h.int32, SWP_NOACTIVATE or SWP_SHOWWINDOW)
   discard InvalidateRect(s.tipHwnd, nil, TRUE)
 
@@ -741,7 +769,8 @@ proc hideTooltip*(s: var TickerState) =
 proc moveTooltip(s: TickerState, x, y: int32) =
   ## Follows the cursor over the same headline without re-measuring/repainting.
   if s.tipHwnd != HWND(0):
-    discard SetWindowPos(s.tipHwnd, HWND(0), x + TooltipOffsetX, y + TooltipOffsetY,
+    let (tx, ty) = tooltipPos(s, x, s.tipH)
+    discard SetWindowPos(s.tipHwnd, HWND(0), tx, ty,
                           0, 0, SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
 
 proc setHover(s: var TickerState, key: string) =
