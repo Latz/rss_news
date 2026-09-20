@@ -155,8 +155,16 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_EXITSIZEMOVE:
     gState.dragging = false
+    gState.hovering = false
     setHover(gState, "")
     hideTooltip(gState)
+    # The modal move loop's mouse capture swallows the pending WM_MOUSELEAVE;
+    # re-arm it (posts immediately if the cursor is already outside).
+    var tme: TTRACKMOUSEEVENT
+    tme.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
+    tme.dwFlags   = TME_LEAVE
+    tme.hwndTrack = hwnd
+    discard TrackMouseEvent(addr tme)
     requestRender()
     if not gState.onGeomChanged.isNil: gState.onGeomChanged()
     result = 0
