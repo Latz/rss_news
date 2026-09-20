@@ -31,6 +31,9 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     case wParam.int
     of TIMER_REFRESH:
       if not gState.onRefreshTimer.isNil: gState.onRefreshTimer()
+    of TIMER_HOLD:
+      discard KillTimer(hwnd, TIMER_HOLD)
+      discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
     else: discard
     result = 0
 
@@ -58,6 +61,8 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     elif x >= gState.winW - ResizeBorderPx:
       ReleaseCapture()
       discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTRIGHT), 0)
+    else:
+      discard SetTimer(hwnd, TIMER_HOLD, HoldMs, nil)
     result = 0
 
   of WM_MOUSEMOVE:
@@ -69,6 +74,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
         let dy = y - gState.dragStartY
         if abs(dx) > DragThresholdPx or abs(dy) > DragThresholdPx:
           gState.dragging = true
+          discard KillTimer(hwnd, TIMER_HOLD)
           discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
           ReleaseCapture()
           discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION), 0)
@@ -123,6 +129,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 0
 
   of WM_LBUTTONUP:
+    discard KillTimer(hwnd, TIMER_HOLD)
     if not gState.dragging:
       let x   = GET_X(lParam)
       let hbW = gState.winH

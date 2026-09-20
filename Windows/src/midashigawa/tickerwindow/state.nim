@@ -33,6 +33,8 @@ const
   TooltipOffsetX*  = 16
   TooltipOffsetY*  = 20
   TIMER_REFRESH*   = 3
+  TIMER_HOLD*      = 4    # press-and-hold: switch to the move cursor before any movement
+  HoldMs*          = 300
   WM_FETCHDONE*    = WM_APP + 1  # posted by fetcher.nim once a refresh cycle's results are ready
   WM_STRIPSTALE*   = WM_APP + 2  # posted by the render thread: the strip no longer matches
 
