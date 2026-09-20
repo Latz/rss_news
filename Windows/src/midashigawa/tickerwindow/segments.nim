@@ -47,12 +47,10 @@ proc buildSegments*(s: TickerState): tuple[segs: seq[Segment], width: int] =
   let hdc = GetDC(HWND(0))
   var g: ptr GpGraphics
   discard GdipCreateFromHDC(hdc, addr g)
-  # Must match buildStrip's draw-time hint (AntiAliasGridFit): that mode
-  # snaps each glyph to the pixel grid, so a width measured under any other
-  # hint drifts from what actually gets drawn -- more per character, so
-  # longer headlines drift further -- throwing off endX and, with it, the
-  # separator gap positioned from it.
-  discard GdipSetTextRenderingHint(g, textRenderingHintAntiAliasGridFit)
+  # Must match buildStrip's draw-time hint. Plain AntiAlias, not GridFit:
+  # GridFit measures each headline wider than it is drawn (13-28 px per
+  # headline, growing with length), which pushed the separator dot off-center.
+  discard GdipSetTextRenderingHint(g, textRenderingHintAntiAlias)
   var x    = 0
   var prev = ""
   var first = true

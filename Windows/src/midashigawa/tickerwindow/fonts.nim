@@ -86,7 +86,7 @@ proc applyFont*(s: var TickerState) =
   s.hFont        = hFont
   s.winH         = int32(lineH) + VertPadPx
   s.dotRadius    = dotRadius
-  s.separatorW   = dotRadius * 2 + 20
+  s.separatorW   = dotRadius * 2 + 30
   release(gSegLock)
 
   if oldFont      != nil: discard GdipDeleteFont(oldFont)

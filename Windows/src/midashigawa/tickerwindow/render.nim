@@ -126,7 +126,7 @@ proc buildStrip*(s: TickerState, segs: seq[Segment], total, H: int):
   let oldBmp = SelectObject(tileDC, tileBmp)
   var g: ptr GpGraphics
   discard GdipCreateFromHDC(tileDC, addr g)
-  discard GdipSetTextRenderingHint(g, textRenderingHintAntiAliasGridFit)
+  discard GdipSetTextRenderingHint(g, textRenderingHintAntiAlias)
   discard GdipSetSmoothingMode(g, smoothingModeAntiAlias)
 
   let cutoff = oldCutoff(s)
