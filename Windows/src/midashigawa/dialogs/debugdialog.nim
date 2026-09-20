@@ -25,9 +25,8 @@ const
   IDC_SHOWUNTIL  = 3004
   IDC_APPLY      = 3005
 
-  # EDIT control messages (plain EDIT, not RichEdit -- no EM_GETSCROLLPOS)
-  EM_GETFIRSTVISIBLELINE = 0x00CE
-  EM_LINESCROLL          = 0x00B6
+  EM_SETSEL     = 0x00B1
+  EM_SCROLLCARET = 0x00B7
 
 var gGetInfo: proc(showUntilSuppressed: bool): string {.closure.}
 var gDlgHwnd: HWND
@@ -36,15 +35,12 @@ var gShowUntilApplied: bool  ## last-applied value of the checkbox -- only
                               ## the checkbox alone doesn't affect the view.
 
 proc setInfoText(hwnd: HWND) =
-  ## Replaces the info box's text while preserving the reader's scroll
-  ## position -- SetWindowTextW alone snaps back to line 0, which is
-  ## disruptive when this fires from a background auto-refresh while
-  ## someone is reading further down.
-  let editHwnd  = GetDlgItem(hwnd, IDC_INFO)
-  let firstLine = SendMessageW(editHwnd, EM_GETFIRSTVISIBLELINE, 0, 0).int
+  ## Replaces the info box's text and scrolls to the end, so newly appended
+  ## output is always in view.
+  let editHwnd = GetDlgItem(hwnd, IDC_INFO)
   SetWindowTextW(editHwnd, newWideCString(gGetInfo(gShowUntilApplied)))
-  if firstLine > 0:
-    discard SendMessageW(editHwnd, EM_LINESCROLL, WPARAM(0), LPARAM(firstLine))
+  discard SendMessageW(editHwnd, EM_SETSEL, WPARAM(-1), LPARAM(-1))  # caret to end
+  discard SendMessageW(editHwnd, EM_SCROLLCARET, 0, 0)
 
 proc refreshDebugDialog*() =
   ## Re-renders the debug window's content if it's currently open; a no-op
@@ -160,5 +156,6 @@ proc showDebugDialog*(owner: HWND, getInfo: proc(showUntilSuppressed: bool): str
     DWORD(WS_OVERLAPPEDWINDOW or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
     owner, 0, GetModuleHandleW(nil), nil)
+  setInfoText(gDlgHwnd)  # WM_CREATE's call runs before the window is shown and doesn't scroll
   discard SetWindowPos(gDlgHwnd, HWND_TOPMOST, 0, 0, 0, 0,
                         SWP_NOMOVE or SWP_NOSIZE)
