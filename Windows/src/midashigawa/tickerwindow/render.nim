@@ -293,6 +293,19 @@ proc renderFrame(hwnd: HWND, advanceSecs: float) =
 # UpdateLayeredWindow, then blocks on DwmFlush() until the next monitor
 # vblank. This decouples rendering from the message pump entirely so no
 # WM_MOUSEMOVE or WM_TIMER latency can cause jitter.
+proc healStuckInput(hwnd: HWND) =
+  ## Safety net: hover/drag state is driven by mouse messages that a modal
+  ## move loop or a lost WM_MOUSELEAVE can swallow, which would freeze the
+  ## scroll for good. While idle, check the real cursor/button state and have
+  ## the UI thread run its normal "mouse left" / "drag ended" handling.
+  var pt: POINT
+  var rc: RECT
+  if GetCursorPos(addr pt) == 0 or GetWindowRect(hwnd, addr rc) == 0: return
+  if (gState.hovering or gState.hoverPaused) and PtInRect(addr rc, pt) == 0:
+    discard PostMessageW(hwnd, WM_MOUSELEAVE, 0, 0)
+  if gState.dragging and (GetAsyncKeyState(VK_LBUTTON) and 0x8000) == 0:
+    discard PostMessageW(hwnd, WM_EXITSIZEMOVE, 0, 0)
+
 proc renderLoop*(hwnd: HWND) {.thread.} =
   {.cast(gcsafe).}:
     var lastTick = getMonoTime()
@@ -309,5 +322,6 @@ proc renderLoop*(hwnd: HWND) {.thread.} =
         if DwmFlush() < 0: sleep(16)
       else:
         # Nothing moves: idle until requestRender() or a 1 s tick (age dimming).
+        healStuckInput(hwnd)
         discard WaitForSingleObject(gRenderEvent, 1000)
         lastTick = getMonoTime()

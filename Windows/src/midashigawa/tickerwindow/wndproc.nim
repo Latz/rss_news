@@ -62,6 +62,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
       ReleaseCapture()
       discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTRIGHT), 0)
     else:
+      SetCapture(hwnd)   # so a drag keeps receiving moves/button-up outside the window
       discard SetTimer(hwnd, TIMER_HOLD, HoldMs, nil)
     result = 0
 
@@ -76,13 +77,17 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
           gState.dragging = true
           discard KillTimer(hwnd, TIMER_HOLD)
           discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
-          ReleaseCapture()
-          discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTCAPTION), 0)
-          gState.dragging    = false
           setHover(gState, "")
-          gState.dragStartX  = x
-          gState.dragStartY  = y
           hideTooltip(gState)
+          requestRender()
+      if gState.dragging:
+        # Moved by hand under mouse capture rather than via the system's modal
+        # move loop, whose lost button-up / mouse-leave messages froze the ticker.
+        var pt: POINT
+        discard GetCursorPos(addr pt)
+        discard SetWindowPos(hwnd, HWND(0), pt.x - gState.dragStartX,
+                             pt.y - gState.dragStartY, 0, 0,
+                             SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
     else:
       var tme: TTRACKMOUSEEVENT
       tme.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
@@ -130,7 +135,10 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_LBUTTONUP:
     discard KillTimer(hwnd, TIMER_HOLD)
-    if not gState.dragging:
+    let wasDragging = gState.dragging
+    gState.dragging = false
+    if GetCapture() == hwnd: ReleaseCapture()
+    if not wasDragging:
       let x   = GET_X(lParam)
       let hbW = gState.winH
       if gState.hovering and x < hbW:
@@ -146,8 +154,16 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
                                  newWideCString(gState.segments[idx].headline.link),
                                  nil, nil, SW_SHOWNORMAL)
     else:
+      requestRender()
       if not gState.onGeomChanged.isNil: gState.onGeomChanged()
-    gState.dragging = false
+    result = 0
+
+  of WM_CAPTURECHANGED:
+    # capture stolen mid-drag (alt-tab, another window): end the drag cleanly
+    if gState.dragging:
+      gState.dragging = false
+      requestRender()
+      if not gState.onGeomChanged.isNil: gState.onGeomChanged()
     result = 0
 
   of WM_SETCURSOR:
