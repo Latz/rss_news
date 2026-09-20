@@ -20,19 +20,15 @@ const
   CheckH     = 20
 
   IDC_INFO       = 3001
-  IDC_REFRESH    = 3002
   IDC_CLOSE      = 3003
   IDC_SHOWUNTIL  = 3004
-  IDC_APPLY      = 3005
 
   EM_SETSEL     = 0x00B1
   EM_SCROLLCARET = 0x00B7
 
 var gGetInfo: proc(showUntilSuppressed: bool): string {.closure.}
 var gDlgHwnd: HWND
-var gShowUntilApplied: bool  ## last-applied value of the checkbox -- only
-                              ## changes when Apply is pressed, so toggling
-                              ## the checkbox alone doesn't affect the view.
+var gShowUntilApplied: bool  ## current value of the checkbox
 
 proc setInfoText(hwnd: HWND) =
   ## Replaces the info box's text and scrolls to the end, so newly appended
@@ -61,10 +57,6 @@ proc layoutControls(hwnd: HWND) =
     MarginPx, MarginPx, max(w - 2*MarginPx, 0), editH, SWP_NOZORDER)
   discard SetWindowPos(GetDlgItem(hwnd, IDC_SHOWUNTIL), 0,
     MarginPx, checkY, max(w - 2*MarginPx, 0), CheckH, SWP_NOZORDER)
-  discard SetWindowPos(GetDlgItem(hwnd, IDC_REFRESH), 0,
-    w - MarginPx - 3*ButtonW - 2*ButtonGapY, btnY, ButtonW, ButtonH, SWP_NOZORDER)
-  discard SetWindowPos(GetDlgItem(hwnd, IDC_APPLY), 0,
-    w - MarginPx - 2*ButtonW - ButtonGapY, btnY, ButtonW, ButtonH, SWP_NOZORDER)
   discard SetWindowPos(GetDlgItem(hwnd, IDC_CLOSE), 0,
     w - MarginPx - ButtonW, btnY, ButtonW, ButtonH, SWP_NOZORDER)
 
@@ -76,12 +68,6 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       DWORD(WS_CHILD or WS_VISIBLE or WS_BORDER or WS_VSCROLL or
             ES_MULTILINE or ES_AUTOVSCROLL or ES_READONLY),
       0, 0, 0, 0, hwnd, HMENU(IDC_INFO), GetModuleHandleW(nil), nil)
-    discard CreateWindowExW(DWORD(0), "BUTTON", "Refresh",
-      DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
-      0, 0, 0, 0, hwnd, HMENU(IDC_REFRESH), GetModuleHandleW(nil), nil)
-    discard CreateWindowExW(DWORD(0), "BUTTON", "Apply",
-      DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
-      0, 0, 0, 0, hwnd, HMENU(IDC_APPLY), GetModuleHandleW(nil), nil)
     discard CreateWindowExW(DWORD(0), "BUTTON", "Close",
       DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
       0, 0, 0, 0, hwnd, HMENU(IDC_CLOSE), GetModuleHandleW(nil), nil)
@@ -104,9 +90,7 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_COMMAND:
     let id = LOWORD(wParam)
-    if id == IDC_REFRESH:
-      setInfoText(hwnd)
-    elif id == IDC_APPLY:
+    if id == IDC_SHOWUNTIL:
       gShowUntilApplied = getCheckBox(hwnd, IDC_SHOWUNTIL)
       setInfoText(hwnd)
     elif id == IDC_CLOSE:
