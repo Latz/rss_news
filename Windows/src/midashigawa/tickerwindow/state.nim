@@ -112,7 +112,6 @@ type TickerState* = object
   onRefreshTimer*: proc() {.closure.}
   onRefresh*:      proc() {.closure.}
   onQuit*:         proc() {.closure.}
-  onSavePos*:      proc() {.closure.}
   onSettings*:     proc() {.closure.}
   onToggleTop*:    proc() {.closure.}
 

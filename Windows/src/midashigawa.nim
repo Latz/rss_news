@@ -293,8 +293,6 @@ proc main() =
         cfg.alwaysOnTop = not cfg.alwaysOnTop
         setAlwaysOnTop(cfg.alwaysOnTop)
         saveConfig(cfg)
-      of IDM_SAVEPOS:
-        savePosition()
       of IDM_SETTINGS:
         openSettings()
       of IDM_DEBUG:

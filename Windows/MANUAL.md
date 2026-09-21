@@ -29,9 +29,7 @@ window chrome — configure it from the hamburger menu (see below).
   link instead) to move it.
 - **Grab the left or right edge** (about 6 pixels wide) and drag to
   resize its width.
-- Moving or resizing already saves the new position/size automatically —
-  you don't need to use "Save Position" for this. That menu item exists
-  for the rare case you want to force-save without moving anything.
+- Moving or resizing saves the new position/size automatically.
 
 ## The hamburger menu
 
@@ -42,7 +40,6 @@ left edge. Click it to open the menu:
 |---|---|
 | **Refresh Now** | Fetches every feed immediately, ignoring their normal schedule. |
 | **Always on Top** | Toggles whether the ticker stays above other windows. Checked = on. |
-| **Save Position** | Force-saves the current position/size (see note above — usually not needed). |
 | **Settings...** | Opens the Settings dialog (below). |
 | **Debug...** | Opens the Debug window (below). |
 | **Quit** | Closes Midashigawa. |

@@ -207,8 +207,6 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
       if not gState.onRefresh.isNil:   gState.onRefresh()
     of 1002:
       if not gState.onToggleTop.isNil: gState.onToggleTop()
-    of 1003:
-      if not gState.onSavePos.isNil:   gState.onSavePos()
     of 1004:
       if not gState.onSettings.isNil:  gState.onSettings()
     of 1005:

@@ -37,7 +37,6 @@ your own via the hamburger menu's **Settings...**.
   - **Refresh Now** — fetch all feeds immediately.
   - **Always on Top** — toggle whether the ticker stays above other
     windows.
-  - **Save Position** — persist the ticker's current position/size.
   - **Settings...** — feeds, refresh interval, scroll speed, font (via the
     native Choose Font dialog), dimming/removal of old headlines, opacity,
     and more — Apply previews changes live.
@@ -69,7 +68,7 @@ your own via the hamburger menu's **Settings...**.
 ## Configuration
 
 Settings live in `%APPDATA%\midashigawa\config.json`, written by the app
-itself (via the Settings dialog, or "Save Position") — you normally
+itself (via the Settings dialog, or by moving/resizing the ticker) — you normally
 shouldn't need to hand-edit it, but it's plain JSON if you do. Two more
 files in the same folder track state between runs: `seen.json` (which
 headlines have already been shown, so a restart doesn't re-highlight

@@ -6,7 +6,6 @@ import ../tickerwindow
 const
   IDM_REFRESH*  = 1001
   IDM_ONTOP*    = 1002
-  IDM_SAVEPOS*  = 1003
   IDM_SETTINGS* = 1004
   IDM_DEBUG*    = 1005
   IDM_QUIT*     = 1006
@@ -39,7 +38,6 @@ proc buildPopupMenu*(alwaysOnTop: bool): HMENU =
   discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_REFRESH),  "Refresh Now")
   let topFlag = UINT(if alwaysOnTop: MF_STRING or MF_CHECKED else: MF_STRING)
   discard AppendMenuW(gPopupMenu, topFlag,       UINT_PTR(IDM_ONTOP),    "Always on Top")
-  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_SAVEPOS),  "Save Position")
   discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_SETTINGS), "Settings...")
   discard AppendMenuW(gPopupMenu, MF_SEPARATOR, 0, "")
   discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_DEBUG),    "Debug...")
