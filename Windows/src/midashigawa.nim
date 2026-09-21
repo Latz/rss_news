@@ -102,7 +102,9 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     bypassDisabled:    bypassDisabled,
     notFoundThreshold: cfg.feedDisableAfterNotFoundCount,
     baseIntervalSec:   cfg.refreshIntervalMinutes * 60,
-    userAgent:         DefaultUserAgent,
+    userAgent:         if cfg.userAgent.len > 0: cfg.userAgent else: DefaultUserAgent,
+    proxy:             cfg.proxyServer,
+    maxWorkers:        cfg.parallelRequests,
   )
   let states = withoutConditionalForUncached(feedStates, cfg.feeds, lastGoodItems)
   if not fetchAllAsync(cfg.feeds, states, seenKeys, policy, gState.hwnd, WM_FETCHDONE):
@@ -156,7 +158,9 @@ proc onSettingsSaved(newCfg: Config) =
   applyConfig(prev)
   # Only a change to what gets fetched or filtered needs new data right away.
   if cfg.feeds != prev.feeds or cfg.maxItemsPerFeed != prev.maxItemsPerFeed or
-     cfg.feedTimeoutSec != prev.feedTimeoutSec or ageSettingsChanged(prev, cfg):
+     cfg.feedTimeoutSec != prev.feedTimeoutSec or ageSettingsChanged(prev, cfg) or
+     cfg.userAgent != prev.userAgent or cfg.proxyServer != prev.proxyServer or
+     cfg.parallelRequests != prev.parallelRequests:
     doRefresh(bypassSchedule = true)
   refreshDebugDialog()
 

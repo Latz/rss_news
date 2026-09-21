@@ -32,3 +32,14 @@ suite "winhttp.parseRawHeaders":
   test "value with surrounding whitespace is trimmed":
     let headers = parseRawHeaders("X-Spacey:   value with spaces  \r\n")
     check headers["x-spacey"] == "value with spaces"
+
+suite "winhttp.proxyForWinHttp":
+  test "keeps host:port as is":
+    check proxyForWinHttp("proxy.example:8080") == "proxy.example:8080"
+
+  test "strips a URL scheme and trailing slash":
+    check proxyForWinHttp("http://proxy.example:8080/") == "proxy.example:8080"
+    check proxyForWinHttp("HTTPS://proxy.example:3128") == "proxy.example:3128"
+
+  test "blank input means no proxy":
+    check proxyForWinHttp("   ") == ""

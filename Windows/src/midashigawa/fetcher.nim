@@ -28,6 +28,8 @@ type
     baseIntervalSec*: int   # cfg.refreshIntervalMinutes*60 -- the "1x" anchor
                             # adaptive backoff multiplies/divides from
     userAgent*: string
+    proxy*: string         # "" = Windows default proxy, else "host:port"
+    maxWorkers*: int       # parallel fetch threads (1..MaxFetchWorkers)
 
   FetchArgs = object
     urls:     seq[string]
@@ -47,7 +49,7 @@ resultChannel.open()
 
 const
   SameHostMinGap  = initDuration(milliseconds = 500)
-  MaxFetchWorkers = 4
+  MaxFetchWorkers = 16
 
 var workerChannel: Channel[FeedResult]
 workerChannel.open()
@@ -131,7 +133,7 @@ proc fetchWorker(args: FetchArgs) {.thread.} =
   ## keeping the same-host politeness gap. Sends exactly one result per URL.
   var hSession: HINTERNET = nil
   try:
-    hSession = openSession(args.policy.userAgent)
+    hSession = openSession(args.policy.userAgent, args.policy.proxy)
   except CatchableError:
     discard # fetchOne reports it per feed
   defer:
@@ -161,7 +163,7 @@ proc fetchThreadProc(args: FetchArgs) {.thread.} =
     groups.mgetOrPut(if host.len > 0: host else: url, @[]).add(url)
     inc dueCount
 
-  let workerCount = min(MaxFetchWorkers, groups.len)
+  let workerCount = min(clamp(args.policy.maxWorkers, 1, MaxFetchWorkers), groups.len)
   var workerArgs = newSeq[FetchArgs](workerCount)
   for i in 0 ..< workerCount:
     workerArgs[i] = args

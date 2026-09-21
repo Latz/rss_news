@@ -55,12 +55,29 @@ proc setTimeoutOpt(h: HINTERNET, opt: DWORD, ms: int32) =
   var v = ms
   discard WinHttpSetOption(h, opt, addr v, DWORD(sizeof(v)))
 
-proc openSession*(userAgent: string = DefaultUserAgent): HINTERNET =
+proc proxyForWinHttp*(proxy: string): string =
+  ## WinHTTP wants "host:port" (or "http=host:port;https=..."), not a URL:
+  ## drops a leading "http://"/"https://" and any trailing "/".
+  result = proxy.strip()
+  for scheme in ["http://", "https://"]:
+    if result.toLowerAscii().startsWith(scheme):
+      result = result[scheme.len .. ^1]
+  result = result.strip(chars = {'/'})
+
+proc openSession*(userAgent: string = DefaultUserAgent, proxy: string = ""): HINTERNET =
   ## A WinHTTP session to reuse across requests: WinHTTP pools keep-alive
-  ## connections and TLS sessions per session handle.
-  let wAgent   = newWideCString(userAgent)
-  let hSession = WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                              LPCWSTR(nil), LPCWSTR(nil), DWORD(0))
+  ## connections and TLS sessions per session handle. `proxy` "" uses the
+  ## Windows default proxy settings, otherwise the named proxy.
+  let wAgent   = newWideCString(if userAgent.len > 0: userAgent else: DefaultUserAgent)
+  let px       = proxyForWinHttp(proxy)
+  let hSession =
+    if px.len == 0:
+      WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                  LPCWSTR(nil), LPCWSTR(nil), DWORD(0))
+    else:
+      let wProxy = newWideCString(px)
+      WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
+                  wProxy, LPCWSTR(nil), DWORD(0))
   if hSession == nil:
     raise newException(WinHttpError, "WinHttpOpen failed")
   hSession
