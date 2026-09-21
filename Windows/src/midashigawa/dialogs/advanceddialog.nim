@@ -72,15 +72,6 @@ proc swatch(parent: HWND, x, y, w, h, id: int32) =
     DWORD(WS_CHILD or WS_VISIBLE or WS_BORDER or SS_LEFT),
     x, y, w, h, parent, HMENU(id), GetModuleHandleW(nil), nil)
 
-proc addTabStop(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
-  var cls: array[8, WCHAR]
-  discard GetClassNameW(child, cast[LPWSTR](addr cls[0]), 8)
-  let isButton = cls[0] == WCHAR('B')
-  let isEdit   = cls[0] == WCHAR('E')
-  if isEdit or (isButton and (GetWindowLongW(child, GWL_STYLE) and 0xF) != BS_GROUPBOX):
-    discard SetWindowLongW(child, GWL_STYLE, GetWindowLongW(child, GWL_STYLE) or WS_TABSTOP)
-  1
-
 proc updateColorState(hwnd: HWND) =
   setText(hwnd, IDC_COLORNOTE,
           if gWork.themeKind == tkCustom: "Used by Theme: Custom."
@@ -248,7 +239,7 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     makeButton(hwnd, "OK",     R - 168 + 8, y + 8, 80, 28, IDC_OK)
     makeButton(hwnd, "Cancel", R -  80 + 8, y + 8, 80, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
-    discard EnumChildWindows(hwnd, addTabStop, 0)
+    discard EnumChildWindows(hwnd, addTabStops, 0)
     populate(hwnd)
     result = 0
 
@@ -280,27 +271,13 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-var classRegistered = false
-
 proc showAdvancedSettingsDialog*(hwndParent: HWND, cfg: var Config): bool =
   ## Modal: blocks (running its own message loop) until closed. Returns true
   ## and updates `cfg` only when OK was pressed.
   if gDlg != 0: return false
-  if not classRegistered:
-    var wc: WNDCLASSEXW
-    wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
-    wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-    wc.lpfnWndProc   = advancedWndProc
-    wc.hInstance     = GetModuleHandleW(nil)
-    wc.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
-    let wsClass      = +$DLG_CLASS
-    wc.lpszClassName = wsClass
-    wc.hCursor       = LoadCursorW(0, IDC_ARROW)
-    discard RegisterClassExW(addr wc)
-    classRegistered = true
+  registerDialogClass(DLG_CLASS, advancedWndProc)
   gWork     = cfg
   gAccepted = false
-  discard EnableWindow(hwndParent, FALSE)
   # owned by the settings dialog, so it stays above it even though that is topmost
   gDlg = CreateWindowExW(
     DWORD(WS_EX_DLGMODALFRAME),
@@ -309,18 +286,7 @@ proc showAdvancedSettingsDialog*(hwndParent: HWND, cfg: var Config): bool =
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
     hwndParent, 0, GetModuleHandleW(nil), nil)
-  var msg: MSG
-  while gDlg != 0:
-    let r = GetMessageW(addr msg, 0, 0, 0)
-    if r == 0:                       # WM_QUIT: pass it on to the main loop
-      PostQuitMessage(int32(msg.wParam))
-      break
-    if r < 0: break
-    if IsDialogMessageW(gDlg, addr msg) == 0:
-      TranslateMessage(addr msg)
-      discard DispatchMessageW(addr msg)
-  discard EnableWindow(hwndParent, TRUE)
-  discard SetForegroundWindow(hwndParent)
+  runModal(hwndParent, gDlg)
   for b in gSwatchBrush.mitems:
     if b != 0: discard DeleteObject(cast[HGDIOBJ](b)); b = 0
   if gAccepted: cfg = gWork

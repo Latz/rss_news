@@ -337,3 +337,21 @@ proc runModal*(owner, dlg: HWND) =
   discard SetForegroundWindow(owner)
 
 proc darkThemeActive*(): bool = gDark
+
+var gRegisteredClasses: seq[string]
+
+proc registerDialogClass*(name: string, wndProc: WNDPROC) =
+  ## Registers a plain dialog-style window class once (button-face background,
+  ## arrow cursor); later calls with the same name do nothing.
+  if name in gRegisteredClasses: return
+  gRegisteredClasses.add(name)
+  var wc: WNDCLASSEXW
+  wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
+  wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
+  wc.lpfnWndProc   = wndProc
+  wc.hInstance     = GetModuleHandleW(nil)
+  wc.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
+  let wsClass      = +$name
+  wc.lpszClassName = wsClass
+  wc.hCursor       = LoadCursorW(0, IDC_ARROW)
+  discard RegisterClassExW(addr wc)

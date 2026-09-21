@@ -178,24 +178,8 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc registerClass(name: string, proc0: WNDPROC) =
-  var wc: WNDCLASSEXW
-  wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  wc.lpfnWndProc   = proc0
-  wc.hInstance     = GetModuleHandleW(nil)
-  wc.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
-  let wsClass      = +$name
-  wc.lpszClassName = wsClass
-  wc.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr wc)
-
-var edClassRegistered = false
-
 proc showFeedEditDialog(owner: HWND, title: string, url, name: var string): bool =
-  if not edClassRegistered:
-    registerClass(EDIT_CLASS, editWndProc)
-    edClassRegistered = true
+  registerDialogClass(EDIT_CLASS, editWndProc)
   gEdUrl = url; gEdName = name; gEdAccepted = false
   gEdDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), EDIT_CLASS, title,
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
@@ -384,17 +368,13 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-var fmClassRegistered = false
-
 proc showFeedManagerDialog*(hwndParent: HWND, feeds: var seq[FeedConfig],
                             timeoutSec: int, userAgent, proxy: string): bool =
   ## Modal. Returns true and updates `feeds` (order, names, enabled flags,
   ## statuses) only when OK was pressed. `timeoutSec`/`userAgent`/`proxy` are
   ## what the Test buttons use for their requests.
-  if not fmClassRegistered:
-    InitCommonControls()
-    registerClass(FM_CLASS, feedManagerWndProc)
-    fmClassRegistered = true
+  InitCommonControls()
+  registerDialogClass(FM_CLASS, feedManagerWndProc)
   gFeeds = feeds; gAccepted = false
   gTimeoutSec = max(1, timeoutSec); gUserAgent = userAgent; gProxy = proxy
   inc gGen

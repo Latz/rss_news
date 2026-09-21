@@ -110,29 +110,13 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc registerDebugClass() =
-  var wc: WNDCLASSEXW
-  wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  wc.lpfnWndProc   = debugWndProc
-  wc.hInstance     = GetModuleHandleW(nil)
-  wc.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
-  let wsClass      = +$DLG_CLASS
-  wc.lpszClassName = wsClass
-  wc.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr wc)
-
-var classRegistered = false
-
 proc showDebugDialog*(owner: HWND, getInfo: proc(): string {.closure.},
                       w, h: int, onResized: proc(w, h: int) {.closure.}) =
   ## w/h: remembered outer size (0 = default); onResized reports a new size after the user resizes.
   if gDlgHwnd != 0:
     SetForegroundWindow(gDlgHwnd)
     return
-  if not classRegistered:
-    registerDebugClass()
-    classRegistered = true
+  registerDialogClass(DLG_CLASS, debugWndProc)
   gGetInfo = getInfo
   gOnResized = onResized
   gDlgHwnd = CreateWindowExW(

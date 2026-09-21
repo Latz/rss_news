@@ -261,30 +261,14 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc registerSettingsClass() =
-  InitCommonControls()
-  var wc: WNDCLASSEXW
-  wc.cbSize      = UINT(sizeof(WNDCLASSEXW))
-  wc.style       = UINT(CS_HREDRAW or CS_VREDRAW)
-  wc.lpfnWndProc = settingsWndProc
-  wc.hInstance   = GetModuleHandleW(nil)
-  wc.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
-  let wsClass    = +$DLG_CLASS
-  wc.lpszClassName = wsClass
-  wc.hCursor     = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr wc)
-
-var classRegistered = false
-
 proc showSettingsDialog*(owner: HWND, cfg: Config,
                           onSave:    proc(cfg: Config) {.closure.},
                           onPreview: proc(cfg: Config) {.closure.} = nil) =
   if gDlgHwnd != 0:
     SetForegroundWindow(gDlgHwnd)
     return
-  if not classRegistered:
-    registerSettingsClass()
-    classRegistered = true
+  InitCommonControls()
+  registerDialogClass(DLG_CLASS, settingsWndProc)
   gCtx = SettingsCtx(original: cfg, current: cfg, onSave: onSave, onPreview: onPreview)
   gDlgHwnd = CreateWindowExW(
     DWORD(WS_EX_DLGMODALFRAME),
