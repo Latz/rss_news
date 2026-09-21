@@ -28,6 +28,8 @@ type
     fontFamily*: string
     fontPointSize*: int
     tickerWidth*: int
+    debugWidth*: int   # debug window's outer size; 0 = default
+    debugHeight*: int
     windowOpacity*: float
     showAddedTime*: bool # append "(HH:mm)" -- the time each headline was
                          # first seen -- after its title in the ticker.
@@ -53,6 +55,8 @@ proc defaultConfig*(): Config =
     fontFamily: "",
     fontPointSize: 10,
     tickerWidth: 480,
+    debugWidth: 0,
+    debugHeight: 0,
     windowOpacity: 0.9,
     showAddedTime: true,
     alwaysOnTop: true,
@@ -141,6 +145,10 @@ proc loadConfig*(path: string = configFile()): Config =
       result.fontPointSize = node["fontPointSize"].getInt()
     if node.hasKey("tickerWidth") and node["tickerWidth"].kind == JInt:
       result.tickerWidth = node["tickerWidth"].getInt()
+    if node.hasKey("debugWidth") and node["debugWidth"].kind == JInt:
+      result.debugWidth = node["debugWidth"].getInt()
+    if node.hasKey("debugHeight") and node["debugHeight"].kind == JInt:
+      result.debugHeight = node["debugHeight"].getInt()
     if node.hasKey("windowOpacity") and node["windowOpacity"].kind == JFloat:
       result.windowOpacity = node["windowOpacity"].getFloat()
     if node.hasKey("showAddedTime") and node["showAddedTime"].kind == JBool:
@@ -173,6 +181,8 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "fontFamily": cfg.fontFamily,
     "fontPointSize": cfg.fontPointSize,
     "tickerWidth": cfg.tickerWidth,
+    "debugWidth": cfg.debugWidth,
+    "debugHeight": cfg.debugHeight,
     "windowOpacity": cfg.windowOpacity,
     "showAddedTime": cfg.showAddedTime,
     "alwaysOnTop": cfg.alwaysOnTop,

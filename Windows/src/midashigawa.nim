@@ -171,7 +171,7 @@ proc formatAge(secs: int64): string =
   if h > 0: $h & "h" & $m & "m"
   else: $m & "m"
 
-proc formatDebugInfo(showUntilSuppressed: bool): string =
+proc formatDebugInfo(): string =
   result.add("Config file:     " & configFile() & "\r\n")
   result.add("Seen items file: " & seenKeysFile() & "\r\n")
   result.add("Feed state file: " & feedStateFile() & "\r\n")
@@ -209,22 +209,25 @@ proc formatDebugInfo(showUntilSuppressed: bool): string =
           result.add("    - " & s.title & "  (age: " & formatAge(s.ageSecs) & ")\r\n")
       else:
         result.add("  suppressed: none\r\n")
-    if showUntilSuppressed:
-      if not cfg.removeOldItems:
-        result.add("  time until suppressed: n/a (remove old items is off)\r\n")
+    if not cfg.removeOldItems:
+      result.add("  time until suppressed: n/a (remove old items is off)\r\n")
+    else:
+      let feedActive = active.filterIt(it.feedUrl == url)
+      if feedActive.len > 0:
+        result.add("  time until suppressed:\r\n")
+        for h in feedActive:
+          let ageTime   = if cfg.ageBasis == "added": h.firstSeenTime else: h.publishedTime
+          let remaining = max(int64(cutoff) - (now - ageTime).inSeconds, 0'i64)
+          result.add("    - " & h.title & "  (" & formatAge(remaining) & ")\r\n")
       else:
-        let feedActive = active.filterIt(it.feedUrl == url)
-        if feedActive.len > 0:
-          result.add("  time until suppressed:\r\n")
-          for h in feedActive:
-            let ageTime   = if cfg.ageBasis == "added": h.firstSeenTime else: h.publishedTime
-            let remaining = max(int64(cutoff) - (now - ageTime).inSeconds, 0'i64)
-            result.add("    - " & h.title & "  (" & formatAge(remaining) & ")\r\n")
-        else:
-          result.add("  time until suppressed: (no active headlines)\r\n")
+        result.add("  time until suppressed: (no active headlines)\r\n")
 
 proc openDebug() =
-  showDebugDialog(mainHwnd, formatDebugInfo)
+  showDebugDialog(mainHwnd, formatDebugInfo, cfg.debugWidth, cfg.debugHeight,
+    proc(w, h: int) =
+      cfg.debugWidth  = w
+      cfg.debugHeight = h
+      saveConfig(cfg))
 
 proc main() =
   migrateConfigDir()

@@ -4,7 +4,6 @@
 ## created in WM_CREATE, no dialog resource.
 
 import winim/lean
-import ./wincontrols
 
 const
   DLG_CLASS = "DTDebug"
@@ -17,26 +16,26 @@ const
   ButtonW    = 80
   ButtonH    = 28
   ButtonGapY = 10
-  CheckH     = 20
 
   IDC_INFO       = 3001
   IDC_CLOSE      = 3003
-  IDC_SHOWUNTIL  = 3004
 
-  EM_SETSEL     = 0x00B1
-  EM_SCROLLCARET = 0x00B7
+  EM_GETLINECOUNT = 0x00BA
+  EM_LINESCROLL   = 0x00B6
 
-var gGetInfo: proc(showUntilSuppressed: bool): string {.closure.}
+var gGetInfo: proc(): string {.closure.}
 var gDlgHwnd: HWND
-var gShowUntilApplied: bool  ## current value of the checkbox
+var gOnResized: proc(w, h: int) {.closure.}
 
 proc setInfoText(hwnd: HWND) =
   ## Replaces the info box's text and scrolls to the end, so newly appended
   ## output is always in view.
   let editHwnd = GetDlgItem(hwnd, IDC_INFO)
-  SetWindowTextW(editHwnd, newWideCString(gGetInfo(gShowUntilApplied)))
-  discard SendMessageW(editHwnd, EM_SETSEL, WPARAM(-1), LPARAM(-1))  # caret to end
-  discard SendMessageW(editHwnd, EM_SCROLLCARET, 0, 0)
+  SetWindowTextW(editHwnd, newWideCString(gGetInfo()))
+  # EM_SCROLLCARET is unreliable on an unfocused read-only edit; scroll by lines
+  # instead (the control clamps to the last line).
+  let lines = SendMessageW(editHwnd, EM_GETLINECOUNT, 0, 0)
+  discard SendMessageW(editHwnd, EM_LINESCROLL, 0, lines)
 
 proc refreshDebugDialog*() =
   ## Re-renders the debug window's content if it's currently open; a no-op
@@ -51,12 +50,9 @@ proc layoutControls(hwnd: HWND) =
   let w = rc.right - rc.left
   let h = rc.bottom - rc.top
   let btnY   = h - MarginPx - ButtonH
-  let checkY = btnY - ButtonGapY - CheckH
-  let editH  = max(checkY - ButtonGapY - MarginPx, 0)
+  let editH  = max(btnY - ButtonGapY - MarginPx, 0)
   discard SetWindowPos(GetDlgItem(hwnd, IDC_INFO), 0,
     MarginPx, MarginPx, max(w - 2*MarginPx, 0), editH, SWP_NOZORDER)
-  discard SetWindowPos(GetDlgItem(hwnd, IDC_SHOWUNTIL), 0,
-    MarginPx, checkY, max(w - 2*MarginPx, 0), CheckH, SWP_NOZORDER)
   discard SetWindowPos(GetDlgItem(hwnd, IDC_CLOSE), 0,
     w - MarginPx - ButtonW, btnY, ButtonW, ButtonH, SWP_NOZORDER)
 
@@ -71,15 +67,19 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard CreateWindowExW(DWORD(0), "BUTTON", "Close",
       DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
       0, 0, 0, 0, hwnd, HMENU(IDC_CLOSE), GetModuleHandleW(nil), nil)
-    discard CreateWindowExW(DWORD(0), "BUTTON", "Show time until suppressed",
-      DWORD(WS_CHILD or WS_VISIBLE or BS_AUTOCHECKBOX),
-      0, 0, 0, 0, hwnd, HMENU(IDC_SHOWUNTIL), GetModuleHandleW(nil), nil)
     layoutControls(hwnd)
     setInfoText(hwnd)
     result = 0
 
   of WM_SIZE:
     layoutControls(hwnd)
+    result = 0
+
+  of WM_EXITSIZEMOVE:
+    var rc: RECT
+    if not gOnResized.isNil and IsZoomed(hwnd) == 0 and IsIconic(hwnd) == 0 and
+       GetWindowRect(hwnd, addr rc) != 0:
+      gOnResized(int(rc.right - rc.left), int(rc.bottom - rc.top))
     result = 0
 
   of WM_GETMINMAXINFO:
@@ -90,10 +90,7 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_COMMAND:
     let id = LOWORD(wParam)
-    if id == IDC_SHOWUNTIL:
-      gShowUntilApplied = getCheckBox(hwnd, IDC_SHOWUNTIL)
-      setInfoText(hwnd)
-    elif id == IDC_CLOSE:
+    if id == IDC_CLOSE:
       DestroyWindow(hwnd)
       gDlgHwnd = 0
     result = 0
@@ -124,7 +121,9 @@ proc registerDebugClass() =
 
 var classRegistered = false
 
-proc showDebugDialog*(owner: HWND, getInfo: proc(showUntilSuppressed: bool): string {.closure.}) =
+proc showDebugDialog*(owner: HWND, getInfo: proc(): string {.closure.},
+                      w, h: int, onResized: proc(w, h: int) {.closure.}) =
+  ## w/h: remembered outer size (0 = default); onResized reports a new size after the user resizes.
   if gDlgHwnd != 0:
     SetForegroundWindow(gDlgHwnd)
     return
@@ -132,13 +131,14 @@ proc showDebugDialog*(owner: HWND, getInfo: proc(showUntilSuppressed: bool): str
     registerDebugClass()
     classRegistered = true
   gGetInfo = getInfo
-  gShowUntilApplied = false # fresh checkbox starts unchecked -- keep in sync
+  gOnResized = onResized
   gDlgHwnd = CreateWindowExW(
     DWORD(0),
     DLG_CLASS,
     "Midashigawa Debug Info",
     DWORD(WS_OVERLAPPEDWINDOW or WS_VISIBLE),
-    CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
+    CW_USEDEFAULT, CW_USEDEFAULT,
+    (if w >= MIN_W: w.int32 else: WND_W), (if h >= MIN_H: h.int32 else: WND_H),
     owner, 0, GetModuleHandleW(nil), nil)
   setInfoText(gDlgHwnd)  # WM_CREATE's call runs before the window is shown and doesn't scroll
   discard SetWindowPos(gDlgHwnd, HWND_TOPMOST, 0, 0, 0, 0,
