@@ -4,7 +4,7 @@ A small, standalone floating RSS/Atom news ticker for the Windows desktop:
 a thin, frameless, translucent bar that continuously scrolls headlines
 across the screen, like a classic TV news ticker.
 
-Native Win32 + GDI+ + WinHTTP — no Qt, no .NET, no installer, no runtime
+Native Win32 + Direct2D/DirectComposition + WinHTTP — no Qt, no .NET, no installer, no runtime
 dependencies beyond Windows itself. Just one small `.exe`.
 
 ## Requirements

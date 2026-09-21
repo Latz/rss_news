@@ -1,11 +1,9 @@
-## Win32 + GDI+ ticker window. Frameless, layered, always-on-top.
-## Segments are rasterized once into a pixel strip; each frame resamples that
-## strip at the fractional scroll offset (tickerlayout.resampleRow), so the
-## text moves sub-pixel smoothly without being re-rendered every frame.
+## Win32 + Direct2D ticker window. Frameless, always-on-top, transparent via
+## DirectComposition. Text is drawn every frame by DirectWrite/Direct2D at the
+## fractional scroll offset and presented through a flip-model swapchain.
 
 import std/[times, tables, locks]
 import winim/lean
-import winim/inc/gdiplus
 import ./model
 import ./tickerlayout
 import ./tickerwindow/[state, fonts, segments, render, tooltip, wndproc]
@@ -71,11 +69,11 @@ proc setShowAddedTime*(on, published: bool) =
   if gState.showAddedTime == on and gState.showPublishedTime == published: return
   gState.showAddedTime = on
   gState.showPublishedTime = published
-  rebuildSegments(gState, forceStrip = false)
+  rebuildSegments(gState)
 
 proc invalidateStrip*() =
-  ## Age/dimming settings changed: re-rasterize the strip now, on the UI thread.
-  refreshStrip(gState)
+  ## Age/dimming settings changed: dimming is evaluated per frame, so just redraw.
+  requestRender()
 
 proc setRefreshInterval*(minutes: int) =
   if gState.hwnd != HWND(0):
@@ -83,10 +81,6 @@ proc setRefreshInterval*(minutes: int) =
     discard SetTimer(gState.hwnd, TIMER_REFRESH, UINT(minutes * 60_000), nil)
 
 proc registerClasses*() =
-  var si: GdiplusStartupInput
-  si.GdiplusVersion = 1
-  discard GdiplusStartup(addr gdipToken, addr si, nil)
-
   var wc: WNDCLASSEXW
   wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
   wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
@@ -121,9 +115,8 @@ proc createTickerWindow*(x, y, w: int32; family: string; pointSize: int;
   gState.winW          = w
   gState.opacity       = uint8(clamp(int(opacity * 255.0 + 0.5), 0, 255))
   applyFont(gState)
-  buildBrushes(gState)
 
-  let exStyle = DWORD(WS_EX_TOPMOST or WS_EX_TOOLWINDOW or WS_EX_LAYERED or WS_EX_NOACTIVATE)
+  let exStyle = DWORD(WS_EX_TOPMOST or WS_EX_TOOLWINDOW or WS_EX_NOREDIRECTIONBITMAP or WS_EX_NOACTIVATE)
   result = CreateWindowExW(
     exStyle,
     TICKER_CLASS, "Midashigawa",

@@ -3,11 +3,8 @@
 
 import std/locks
 import winim/lean
-import winim/inc/gdiplus
 import winim/shell
 import ./state
-import ./segments
-import ./render
 import ./fonts
 import ./tooltip
 import ../tickerlayout
@@ -39,10 +36,6 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_FETCHDONE:
     if not gState.onFetchDone.isNil: gState.onFetchDone()
-    result = 0
-
-  of WM_STRIPSTALE:
-    refreshStrip(gState)
     result = 0
 
   of WM_PAINT:
@@ -172,7 +165,6 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 1
 
   of WM_THEMECHANGED:
-    gPosEstablished = false
     requestRender()
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
@@ -193,7 +185,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 0
 
   of WM_SIZE:
-    acquire(gSegLock)   # the render thread sizes its DIB from these
+    acquire(gSegLock)   # the render thread resizes its swapchain from these
     gState.winW = LOWORD(lParam).int32
     gState.winH = HIWORD(lParam).int32
     release(gSegLock)
@@ -237,13 +229,8 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard KillTimer(hwnd, TIMER_REFRESH)
     if gState.tipHwnd != HWND(0):
       discard DestroyWindow(gState.tipHwnd)
-    freeDib(gState)
-    freeBrushes(gState)
-    freeGpFonts(gState)
-    if gState.gpFmt != nil: discard GdipDeleteStringFormat(gState.gpFmt)
-    if gState.gpFmtCenter != nil: discard GdipDeleteStringFormat(gState.gpFmtCenter)
+    freeFonts(gState)
     if gState.hFont != HFONT(0): discard DeleteObject(cast[HGDIOBJ](gState.hFont))
-    GdiplusShutdown(gdipToken)
     PostQuitMessage(0)
     result = 0
 
