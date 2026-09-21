@@ -151,9 +151,6 @@ proc onSettingsSaved(newCfg: Config) =
 proc onSettingsPreview(newCfg: Config) =
   setOpacity(newCfg.windowOpacity)
 
-proc openSettings() =
-  showSettingsDialog(mainHwnd, cfg, onSettingsSaved, onSettingsPreview)
-
 proc doQuit() =
   diagLog("doQuit() called (IDM_QUIT via WM_COMMAND)")
   savePosition()
@@ -228,6 +225,9 @@ proc openDebug() =
       cfg.debugWidth  = w
       cfg.debugHeight = h
       saveConfig(cfg))
+
+proc openSettings() =
+  showSettingsDialog(mainHwnd, cfg, onSettingsSaved, onSettingsPreview)
 
 proc main() =
   migrateConfigDir()

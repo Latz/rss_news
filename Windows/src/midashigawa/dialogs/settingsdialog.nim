@@ -7,6 +7,7 @@ import winim/inc/commdlg
 import std/strutils
 import ../config
 import ./wincontrols
+import ./advanceddialog
 
 proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 
@@ -14,16 +15,17 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 
 const
   DLG_CLASS  = "DTSettings"
-  WND_W      = 420
-  WND_H      = 640
+  WND_W      = 440
+  WND_H      = 626
 
   # Control IDs
   IDC_FEEDS      = 2001
   IDC_REFRESH    = 2002
   IDC_SPEED      = 2003
   IDC_MAXITEMS   = 2004
-  IDC_TIMEOUT    = 2005
-  IDC_FONTBTN    = 2006   # "Choose Font…" button — replaces separate family+size edits
+  IDC_FONTBTN    = 2006   # "Change..." button next to the read-only font edit
+  IDC_FONTEDIT   = 2020
+  IDC_ADVANCED   = 2019
   IDC_OLDDAYS    = 2009
   IDC_OLDHOURS   = 2010
   IDC_REMOVEOLD  = 2011
@@ -68,7 +70,6 @@ proc readDialogToConfig(hwnd: HWND): Config =
   result.refreshIntervalMinutes = max(1, getSpinInt(hwnd, IDC_REFRESH))
   result.scrollSpeedPxPerSec    = max(1, getSpinInt(hwnd, IDC_SPEED))
   result.maxItemsPerFeed        = max(1, getSpinInt(hwnd, IDC_MAXITEMS))
-  result.feedTimeoutSec         = max(1, getSpinInt(hwnd, IDC_TIMEOUT))
   result.fontFamily             = gCtx.current.fontFamily
   result.fontPointSize          = gCtx.current.fontPointSize
   result.tickerWidth            = gCtx.current.tickerWidth
@@ -89,17 +90,16 @@ proc populateDialog(hwnd: HWND) =
   SetWindowTextW(GetDlgItem(hwnd, IDC_REFRESH),  newWideCString($cfg.refreshIntervalMinutes))
   SetWindowTextW(GetDlgItem(hwnd, IDC_SPEED),    newWideCString($cfg.scrollSpeedPxPerSec))
   SetWindowTextW(GetDlgItem(hwnd, IDC_MAXITEMS), newWideCString($cfg.maxItemsPerFeed))
-  SetWindowTextW(GetDlgItem(hwnd, IDC_TIMEOUT),  newWideCString($cfg.feedTimeoutSec))
   let fontLbl = (if cfg.fontFamily.len > 0: cfg.fontFamily else: "Segoe UI") &
                 ", " & $cfg.fontPointSize & "pt"
-  SetWindowTextW(GetDlgItem(hwnd, IDC_FONTBTN),  newWideCString(fontLbl))
+  SetWindowTextW(GetDlgItem(hwnd, IDC_FONTEDIT), newWideCString(fontLbl))
   SetWindowTextW(GetDlgItem(hwnd, IDC_OLDDAYS),  newWideCString($cfg.oldAfterDays))
   SetWindowTextW(GetDlgItem(hwnd, IDC_OLDHOURS), newWideCString($cfg.oldAfterHours))
   let opPct = clamp(int(cfg.windowOpacity * 100.0 + 0.5), 10, 100)
   let slHwnd = GetDlgItem(hwnd, IDC_OPACITY)
   discard SendMessageW(slHwnd, TBM_SETRANGE, WPARAM(1), LPARAM(MAKELONG(10, 100)))
   discard SendMessageW(slHwnd, TBM_SETPOS,   WPARAM(1), LPARAM(opPct))
-  SetWindowTextW(GetDlgItem(hwnd, IDC_OPACITYLBL), newWideCString($opPct & "%"))
+  SetWindowTextW(GetDlgItem(hwnd, IDC_OPACITYLBL), newWideCString($opPct))
   SendMessageW(GetDlgItem(hwnd, IDC_REMOVEOLD), BM_SETCHECK,
     if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
   SendMessageW(GetDlgItem(hwnd, IDC_SHOWADDED), BM_SETCHECK,
@@ -114,40 +114,48 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
-    let L = 10'i32; let LW = 130'i32; let EX = 150'i32; let EW = 250'i32
-    var y: int32 = 10
+    # Grid: labels at L, controls at EX, everything inside a 16px padding
+    # (client width is WND_W minus the ~16px frame).
+    let L = 16'i32; let LW = 150'i32; let EX = 170'i32; let R = 408'i32
+    let NumW = 80'i32
+    var y: int32 = 16
 
-    makeLabel(hwnd, "Feed URLs (one per line):", L, y, LW, 16); y += 16
-    discard makeEdit(hwnd, "", L, y, EX + EW - L, 100, IDC_FEEDS, multiline = true); y += 108
+    makeLabel(hwnd, "Feed URLs (one per line):", L, y, R - L, 16); y += 20
+    discard makeEdit(hwnd, "", L, y, R - L, 100, IDC_FEEDS, multiline = true); y += 112
     makeLabel(hwnd, "Refresh interval (min):", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_REFRESH); y += 32
+    discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_REFRESH); y += 34
     makeLabel(hwnd, "Scroll speed (px/sec):", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_SPEED); y += 32
+    discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_SPEED); y += 34
     makeLabel(hwnd, "Max items per feed:", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_MAXITEMS); y += 32
-    makeLabel(hwnd, "Feed timeout (sec):", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_TIMEOUT); y += 32
+    discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_MAXITEMS); y += 34
     makeLabel(hwnd, "Font:", L, y + 3, LW, 20)
-    makeButton(hwnd, "Choose Font...", EX, y, 200, 24, IDC_FONTBTN); y += 34
+    discard CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "EDIT", "",
+      DWORD(WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL or ES_READONLY),
+      EX, y, R - EX - 88, 22, hwnd, HMENU(IDC_FONTEDIT), GetModuleHandleW(nil), nil)
+    makeButton(hwnd, "Change...", R - 80, y - 1, 80, 24, IDC_FONTBTN); y += 34
     makeLabel(hwnd, "Dim after days:", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_OLDDAYS); y += 32
+    discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_OLDDAYS); y += 34
     makeLabel(hwnd, "Dim after hours:", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_OLDHOURS); y += 32
-    makeLabel(hwnd, "Opacity (%):", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_OLDHOURS); y += 34
+    makeLabel(hwnd, "Opacity:", L, y + 3, LW, 20)
     discard CreateWindowExW(DWORD(0), "msctls_trackbar32", "",
       DWORD(WS_CHILD or WS_VISIBLE or TBS_AUTOTICKS),
-      EX, y, 180, 24, hwnd, HMENU(IDC_OPACITY), GetModuleHandleW(nil), nil)
-    discard CreateWindowExW(DWORD(0), "STATIC", "90%",
-      DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
-      EX + 186, y, 44, 20, hwnd, HMENU(IDC_OPACITYLBL), GetModuleHandleW(nil), nil)
-    y += 34
-    discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, 360, 22, IDC_REMOVEOLD, false); y += 30
-    discard makeCheck(hwnd, "Display added time next to headlines", L, y, 360, 22, IDC_SHOWADDED, true); y += 30
-    discard makeCheck(hwnd, "Show publish time instead of added time", L, y, 360, 22, IDC_SHOWPUB, false); y += 30
-    discard makeCheck(hwnd, "Always on top", L, y, 200, 20, IDC_ONTOP, true); y += 44
-    makeButton(hwnd, "OK",     WND_W - 270, y, 80, 28, IDC_OK)
-    makeButton(hwnd, "Apply",  WND_W - 180, y, 80, 28, IDC_APPLY)
-    makeButton(hwnd, "Cancel", WND_W -  90, y, 80, 28, IDC_CANCEL)
+      EX - 6, y, 186, 24, hwnd, HMENU(IDC_OPACITY), GetModuleHandleW(nil), nil)
+    # number right-aligned against a fixed "%" so 99 -> 100 doesn't shift the % sign
+    discard CreateWindowExW(DWORD(0), "STATIC", "90",
+      DWORD(WS_CHILD or WS_VISIBLE or SS_RIGHT),
+      EX + 186, y + 3, 30, 20, hwnd, HMENU(IDC_OPACITYLBL), GetModuleHandleW(nil), nil)
+    makeLabel(hwnd, "%", EX + 218, y + 3, 16, 20)
+    y += 38
+    discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, R - L, 22, IDC_REMOVEOLD, false); y += 34
+    discard makeCheck(hwnd, "Display added time next to headlines", L, y, R - L, 22, IDC_SHOWADDED, true); y += 34
+    discard makeCheck(hwnd, "Show publish time instead of added time", L, y, R - L, 22, IDC_SHOWPUB, false); y += 34
+    discard makeCheck(hwnd, "Always on top", L, y, R - L, 22, IDC_ONTOP, true); y += 44
+    # Windows order: OK, Cancel, Apply; Advanced sits alone on the left.
+    makeButton(hwnd, "Advanced...", L,           y, 100, 28, IDC_ADVANCED)
+    makeButton(hwnd, "OK",         R - 256,      y,  80, 28, IDC_OK)
+    makeButton(hwnd, "Cancel",     R - 168,      y,  80, 28, IDC_CANCEL)
+    makeButton(hwnd, "Apply",      R -  80,      y,  80, 28, IDC_APPLY)
     applyModernStyle(hwnd)
     populateDialog(hwnd)
     result = 0
@@ -156,7 +164,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     let slHwnd = GetDlgItem(hwnd, IDC_OPACITY)
     if HWND(lParam) == slHwnd:
       let pos = SendMessageW(slHwnd, TBM_GETPOS, 0, 0)
-      SetWindowTextW(GetDlgItem(hwnd, IDC_OPACITYLBL), newWideCString($pos.int & "%"))
+      SetWindowTextW(GetDlgItem(hwnd, IDC_OPACITYLBL), newWideCString($pos.int))
       if not gCtx.onPreview.isNil:
         gCtx.onPreview(readDialogToConfig(hwnd))
     result = 0
@@ -195,8 +203,11 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
         let pt = max(6, cf.iPointSize div 10)
         gCtx.current.fontFamily    = fam
         gCtx.current.fontPointSize = pt
-        SetWindowTextW(GetDlgItem(hwnd, IDC_FONTBTN),
+        SetWindowTextW(GetDlgItem(hwnd, IDC_FONTEDIT),
                        newWideCString(fam & ", " & $pt & "pt"))
+    elif id == IDC_ADVANCED:
+      showAdvancedDialog(hwnd, gCtx.current.feedTimeoutSec,
+        proc(t: int) = gCtx.current.feedTimeoutSec = t)
     elif id == IDC_APPLY:
       let newCfg = readDialogToConfig(hwnd)
       gCtx.original = newCfg   # update baseline so Cancel won't revert past this point
