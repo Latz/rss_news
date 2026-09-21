@@ -506,3 +506,60 @@ suite "config: sanitizing and atomic writes":
       check loadConfig(path).scrollSpeedPxPerSec == 22
       check not fileExists(path & ".tmp")
 
+suite "config: feed helpers":
+  test "isFeedUrl accepts http(s) URLs only":
+    check isFeedUrl("http://a.example/rss")
+    check isFeedUrl("  HTTPS://a.example/rss  ")
+    check not isFeedUrl("ftp://a.example/rss")
+    check not isFeedUrl("a.example/rss")
+    check not isFeedUrl("http://")
+    check not isFeedUrl("")
+
+  test "withFeedNames replaces the prefix only for feeds with a custom name":
+    let feeds = @[newFeed("https://a", "Alpha"), newFeed("https://b")]
+    let results = @[
+      FeedResult(url: "https://a", ok: true, items: @[Headline(title: "x", feedTitle: "Orig A")]),
+      FeedResult(url: "https://b", ok: true, items: @[Headline(title: "y", feedTitle: "Orig B")])]
+    let named = withFeedNames(feeds, results)
+    check named[0].items[0].feedTitle == "Alpha"
+    check named[1].items[0].feedTitle == "Orig B"
+    check results[0].items[0].feedTitle == "Orig A"   # input untouched
+
+  test "learnFeedMeta records status and channel title, and reports changes":
+    var feeds = @[newFeed("https://a"), newFeed("https://b")]
+    let fetched = @[FeedResult(url: "https://a", ok: true),
+                    FeedResult(url: "https://b", ok: false, error: "HTTP 404")]
+    let merged = @[FeedResult(url: "https://a", ok: true, items: @[Headline(feedTitle: "Alpha News")]),
+                   FeedResult(url: "https://b", ok: false)]
+    check learnFeedMeta(feeds, fetched, merged)
+    check feeds[0].lastStatus == "OK" and feeds[0].title == "Alpha News"
+    check feeds[1].lastStatus == "HTTP 404" and feeds[1].title == ""
+    check not learnFeedMeta(feeds, fetched, merged)     # nothing new the second time
+
+  test "learnFeedMeta ignores results for unknown feeds":
+    var feeds = @[newFeed("https://a")]
+    check not learnFeedMeta(feeds, @[FeedResult(url: "https://zzz", ok: true)],
+                            @[FeedResult(url: "https://zzz", items: @[Headline(feedTitle: "T")])])
+
+suite "config: enum settings load and save":
+  test "every theme kind, timestamp mode and old action survives a round trip":
+    for kind in ThemeKind:
+      for mode in TimestampMode:
+        withTempFile(path, "enums"):
+          var c = defaultConfig()
+          c.themeKind = kind
+          c.timestampMode = mode
+          saveConfig(c, path)
+          let l = loadConfig(path)
+          check l.themeKind == kind
+          check l.timestampMode == mode
+
+  test "unknown timestampMode is ignored, legacy bool keys still migrate":
+    withTempFile(path, "ts"):
+      writeFile(path, """{"timestampMode": "sometimes"}""")
+      check loadConfig(path).timestampMode == defaultConfig().timestampMode
+      writeFile(path, """{"showAddedTime": false}""")
+      check loadConfig(path).timestampMode == tmNone
+      writeFile(path, """{"showPublishedTime": true}""")
+      check loadConfig(path).timestampMode == tmPublish
+

@@ -9,6 +9,7 @@ import std/strutils
 import winim/lean
 import winim/inc/commdlg
 import ../config
+import ../theme
 import ../autostart
 import ./wincontrols
 
@@ -47,12 +48,8 @@ var
   gAccepted: bool
   gSwatchBrush: array[3, HBRUSH]   # bg, text, accent
 
-proc colorRef(rgb: int): COLORREF =
-  ## 0xRRGGBB -> COLORREF (0x00BBGGRR)
-  COLORREF(((rgb and 0xFF) shl 16) or (rgb and 0xFF00) or ((rgb shr 16) and 0xFF))
-
-proc fromColorRef(c: COLORREF): int =
-  int(((c.int and 0xFF) shl 16) or (c.int and 0xFF00) or ((c.int shr 16) and 0xFF))
+proc colorRef(rgb: int): COLORREF = COLORREF(swapRb(rgb))   # 0xRRGGBB -> COLORREF (0x00BBGGRR)
+proc fromColorRef(c: COLORREF): int = swapRb(c.int)
 
 proc setSwatch(idx: int, rgb: int) =
   if gSwatchBrush[idx] != 0: discard DeleteObject(cast[HGDIOBJ](gSwatchBrush[idx]))

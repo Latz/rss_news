@@ -18,6 +18,10 @@ proc blend*(a, b: int, weightB: int): int =
     let cb = (b shr shift) and 0xFF
     result = result or (((ca * (100 - weightB) + cb * weightB) div 100) shl shift)
 
+proc swapRb*(c: int): int =
+  ## 0xRRGGBB <-> 0xBBGGRR (Win32 COLORREF); its own inverse.
+  ((c and 0xFF) shl 16) or (c and 0xFF00) or ((c shr 16) and 0xFF)
+
 proc luminance*(rgb: int): int =
   ## Perceived brightness 0..255 (Rec. 601 weights).
   (((rgb shr 16) and 0xFF) * 299 + ((rgb shr 8) and 0xFF) * 587 + (rgb and 0xFF) * 114) div 1000

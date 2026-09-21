@@ -4,6 +4,7 @@
 
 import std/[json, os, strutils, sequtils]
 import ./config/[seenstore, feedstatestore, atomicwrite]
+import ./model
 
 export seenstore, feedstatestore
 
@@ -86,9 +87,39 @@ proc displayName*(f: FeedConfig): string =
   elif f.title.len > 0: f.title
   else: f.url
 
+proc isFeedUrl*(s: string): bool =
+  ## What the feed dialogs accept: an http(s) URL with something after the scheme.
+  let l = s.strip().toLowerAscii()
+  (l.startsWith("http://") and l.len > 7) or (l.startsWith("https://") and l.len > 8)
+
 proc customNameFor*(feeds: seq[FeedConfig], url: string): string =
   for f in feeds:
     if f.url == url: return f.customName
+
+proc withFeedNames*(feeds: seq[FeedConfig], results: seq[FeedResult]): seq[FeedResult] =
+  ## A feed's custom name replaces its own title as the headline prefix.
+  result = results
+  for fr in result.mitems:
+    let name = customNameFor(feeds, fr.url)
+    if name.len > 0:
+      for h in fr.items.mitems: h.feedTitle = name
+
+proc learnFeedMeta*(feeds: var seq[FeedConfig], fetched, merged: seq[FeedResult]): bool =
+  ## Records each feed's status ("OK" or the error text) from this cycle's
+  ## fetch results and its own channel title from the merged (fetched or
+  ## cached) items. True when anything changed and the config needs saving.
+  for r in fetched:
+    let status = if r.ok: "OK" else: r.error
+    for f in feeds.mitems:
+      if f.url == r.url and f.lastStatus != status:
+        f.lastStatus = status
+        result = true
+  for fr in merged:
+    if fr.items.len > 0 and fr.items[0].feedTitle.len > 0:
+      for f in feeds.mitems:
+        if f.url == fr.url and f.title != fr.items[0].feedTitle:
+          f.title = fr.items[0].feedTitle
+          result = true
 
 proc fetchSetChanged*(a, b: seq[FeedConfig]): bool =
   ## Whether the list of *enabled* feed URLs differs (order matters: it is the

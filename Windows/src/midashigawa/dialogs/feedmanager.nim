@@ -135,10 +135,6 @@ var
   gEdUrl, gEdName: string
   gEdAccepted: bool
 
-proc validUrl(s: string): bool =
-  let l = s.toLowerAscii()
-  (l.startsWith("http://") and l.len > 7) or (l.startsWith("https://") and l.len > 8)
-
 proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
@@ -158,7 +154,7 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     let id = LOWORD(wParam)
     if id == IDC_OK:
       let url = getEditTextW(hwnd, IDC_URL).strip()
-      if not validUrl(url):
+      if not isFeedUrl(url):
         discard MessageBoxW(hwnd, "Please enter an http:// or https:// feed URL.",
                             "Feed URL", MB_OK or MB_ICONWARNING)
         discard SetFocus(GetDlgItem(hwnd, IDC_URL))

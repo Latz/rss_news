@@ -1,4 +1,4 @@
-import ../src/midashigawa/[config, theme]
+import midashigawa/[config, theme]
 
 proc check(name: string, ok: bool) =
   if not ok:
@@ -49,3 +49,6 @@ applyThemePreset(tkCustom, cfg)
 check "choosing Custom keeps the colours", cfg.themeKind == tkCustom and cfg.customBg == 0x0D0B18
 applyThemePreset(tkSystem, cfg)
 check "choosing System keeps the colours", cfg.themeKind == tkSystem and cfg.customAccent == 0xFF0055
+check "swapRb converts RGB to COLORREF order and back", swapRb(0x112233) == 0x332211 and swapRb(swapRb(0xABCDEF)) == 0xABCDEF
+check "swapRb keeps grey values", swapRb(0x808080) == 0x808080
+

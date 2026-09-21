@@ -124,17 +124,9 @@ proc applyTheme(c: Config) =
   setDialogTheme(if c.themeKind == tkSystem: -1
                  elif isDark(c.themeKind, c.customBg, false): 1 else: 0)
 
-proc withFeedNames(results: seq[FeedResult]): seq[FeedResult] =
-  ## A feed's custom name replaces its own title as the headline prefix.
-  result = results
-  for fr in result.mitems:
-    let name = customNameFor(cfg.feeds, fr.url)
-    if name.len > 0:
-      for h in fr.items.mitems: h.feedTitle = name
-
 proc redisplay() =
   ## Re-lays out the ticker from the cached items (a rename or feed toggle needs no fetch).
-  setHeadlines(withFeedNames(mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)))
+  setHeadlines(withFeedNames(cfg.feeds, mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)))
 
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
@@ -295,21 +287,9 @@ proc main() =
       feedStates = pruneFeedStates(feedStates, allUrls(cfg.feeds))
       saveFeedStates(feedStates)
       let merged = mergeFetchResults(enabledUrls(cfg.feeds), results, lastGoodItems)
-      var statusChanged = false
-      for r in results:   # keep each feed's Status column current
-        for f in cfg.feeds.mitems:
-          let status = if r.ok: "OK" else: r.error
-          if f.url == r.url and f.lastStatus != status:
-            f.lastStatus = status
-            statusChanged = true
-      for fr in merged:   # learn each feed's own channel title (shown in the feed manager)
-        if fr.items.len > 0 and fr.items[0].feedTitle.len > 0:
-          for f in cfg.feeds.mitems:
-            if f.url == fr.url and f.title != fr.items[0].feedTitle:
-              f.title = fr.items[0].feedTitle
-              statusChanged = true
-      if statusChanged: saveConfig(cfg)
-      setHeadlines(withFeedNames(merged))
+      # keep each feed's Status column and learned channel title current
+      if learnFeedMeta(cfg.feeds, results, merged): saveConfig(cfg)
+      setHeadlines(withFeedNames(cfg.feeds, merged))
       saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
       refreshDebugDialog()
       if pendingRefresh:
