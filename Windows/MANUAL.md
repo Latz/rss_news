@@ -55,7 +55,8 @@ Opened from the hamburger menu's **Settings...**. Fields:
 - **Feeds** — a summary such as "5 feeds configured (4 active)". Click
   **Manage Feeds...** to open the feed manager:
   - The list shows, per feed, an *Enabled* checkbox (a turned-off feed is
-    neither fetched nor shown), its *Display Name*, its *URL* and its last
+    neither fetched nor shown), its *Display Name* (your custom name, else the feed's own channel title once it
+    has been fetched or tested, else the URL), its *URL* and its last
     *Status* ("OK", "404 Not Found", "Not a valid feed", "Connection
     failed", or "Untested"). The status is updated by every refresh and by
     the test buttons.

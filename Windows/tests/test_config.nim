@@ -449,3 +449,19 @@ suite "config: feed list":
     check customNameFor(fs, "https://a") == "Alpha"
     check customNameFor(fs, "https://b") == ""
     check customNameFor(fs, "https://zzz") == ""
+
+  test "displayName: custom name, else channel title, else URL":
+    var f = newFeed("https://a.example/x.xml")
+    check displayName(f) == "https://a.example/x.xml"
+    f.title = "Alpha News"
+    check displayName(f) == "Alpha News"
+    f.customName = "Mine"
+    check displayName(f) == "Mine"
+
+  test "the channel title round-trips":
+    withTempFile(path, "title"):
+      var c = defaultConfig()
+      c.feeds = @[newFeed("https://a.example/x.xml")]
+      c.feeds[0].title = "Alpha News"
+      saveConfig(c, path)
+      check loadConfig(path).feeds[0].title == "Alpha News"

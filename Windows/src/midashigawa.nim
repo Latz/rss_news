@@ -303,6 +303,12 @@ proc main() =
           if f.url == r.url and f.lastStatus != status:
             f.lastStatus = status
             statusChanged = true
+      for fr in merged:   # learn each feed's own channel title (shown in the feed manager)
+        if fr.items.len > 0 and fr.items[0].feedTitle.len > 0:
+          for f in cfg.feeds.mitems:
+            if f.url == fr.url and f.title != fr.items[0].feedTitle:
+              f.title = fr.items[0].feedTitle
+              statusChanged = true
       if statusChanged: saveConfig(cfg)
       setHeadlines(withFeedNames(merged))
       saveSeenItems(gState.seenTimes, keep = activeFeedKeys())

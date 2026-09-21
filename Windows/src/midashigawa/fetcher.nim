@@ -224,9 +224,10 @@ proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
   else:
     (false, @[])
 
-proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): string =
-  ## One-off reachability/validity test for the feed manager: "OK", an HTTP
-  ## status such as "404 Not Found", "Not a valid feed", or the error text.
+proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[status, title: string] =
+  ## One-off reachability/validity test for the feed manager: status "OK", an
+  ## HTTP status such as "404 Not Found", "Not a valid feed", or the error
+  ## text, plus the feed's channel title when it has items.
   ## Never raises; safe to call from a worker thread.
   var hSession: HINTERNET = nil
   try:
@@ -236,12 +237,13 @@ proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): string 
       let prefixLen = min(1024, resp.body.len)
       let cs = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
       let parsed = parseFeedBody(transcodeToUtf8(resp.body, cs), 10, 0)
-      result = if parsed.ok: "OK" else: "Not a valid feed"
+      result.status = if parsed.ok: "OK" else: "Not a valid feed"
+      if parsed.ok and parsed.items.len > 0: result.title = parsed.items[0].feedTitle
     else:
-      result = $HttpCode(resp.statusCode)
+      result.status = $HttpCode(resp.statusCode)
   except WinHttpError:
-    result = "Connection failed"
+    result.status = "Connection failed"
   except CatchableError as e:
-    result = e.msg.splitLines()[0]
+    result.status = e.msg.splitLines()[0]
   finally:
     if hSession != nil: closeSession(hSession)

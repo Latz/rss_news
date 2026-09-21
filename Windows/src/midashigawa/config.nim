@@ -16,6 +16,7 @@ type
   FeedConfig* = object
     url*: string
     customName*: string  # shown as the headline prefix instead of the feed's own title; "" = use that
+    title*: string       # the feed's own channel title, learned from a fetch/test ("" = not known yet)
     enabled*: bool       # disabled feeds are neither fetched nor shown
     lastStatus*: string  # "Untested", "OK", "404 Not Found", ... (see the feed manager)
 
@@ -77,6 +78,13 @@ proc enabledUrls*(feeds: seq[FeedConfig]): seq[string] =
 
 proc allUrls*(feeds: seq[FeedConfig]): seq[string] =
   for f in feeds: result.add(f.url)
+
+proc displayName*(f: FeedConfig): string =
+  ## What the feed list shows: the custom name, else the feed's own channel
+  ## title, else the URL.
+  if f.customName.len > 0: f.customName
+  elif f.title.len > 0: f.title
+  else: f.url
 
 proc customNameFor*(feeds: seq[FeedConfig], url: string): string =
   for f in feeds:
@@ -193,6 +201,8 @@ proc loadConfig*(path: string = configFile()): Config =
           var f = newFeed(item["url"].str.strip())
           if item.hasKey("customName") and item["customName"].kind == JString:
             f.customName = item["customName"].str
+          if item.hasKey("title") and item["title"].kind == JString:
+            f.title = item["title"].str
           if item.hasKey("enabled") and item["enabled"].kind == JBool:
             f.enabled = item["enabled"].getBool()
           if item.hasKey("lastStatus") and item["lastStatus"].kind == JString:
@@ -285,7 +295,7 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
   ## Overwrites config.json wholesale with the current settings.
   createDir(path.parentDir)
   let node = %*{
-    "feeds": cfg.feeds.mapIt(%*{"url": it.url, "customName": it.customName,
+    "feeds": cfg.feeds.mapIt(%*{"url": it.url, "customName": it.customName, "title": it.title,
                                 "enabled": it.enabled, "lastStatus": it.lastStatus}),
     "refreshIntervalMinutes": cfg.refreshIntervalMinutes,
     "feedDisableAfterNotFoundCount": cfg.feedDisableAfterNotFoundCount,

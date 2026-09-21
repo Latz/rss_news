@@ -49,7 +49,7 @@ var
   gTimeoutSec: int
   gUserAgent, gProxy: string
   gGen: int                                   # dialog instance; late test results of an older one are dropped
-  gTestChan: Channel[tuple[gen: int, url, status: string]]
+  gTestChan: Channel[tuple[gen: int, url, status, title: string]]
   gTestThread: Thread[TestArgs]
   gTestStarted: bool
   gTestRunning: Atomic[bool]
@@ -60,7 +60,8 @@ gTestChan.open()
 
 proc testWorker(a: TestArgs) {.thread.} =
   for url in a.urls:
-    gTestChan.send((a.gen, url, checkFeed(url, a.timeoutSec, a.userAgent, a.proxy)))
+    let r = checkFeed(url, a.timeoutSec, a.userAgent, a.proxy)
+    gTestChan.send((a.gen, url, r.status, r.title))
     discard PostMessageW(a.hwnd, WM_TESTDONE, 0, 0)
   gTestRunning.store(false)
   discard PostMessageW(a.hwnd, WM_TESTDONE, 0, 0)
@@ -116,7 +117,7 @@ proc fillList(hwnd: HWND, select = -1) =
     item.pszText = cast[LPWSTR](unsafeAddr empty[0])
     discard SendMessageW(lv(hwnd), LVM_INSERTITEMW, 0, cast[LPARAM](addr item))
     setChecked(hwnd, i, f.enabled)
-    cellText(i, 1, if f.customName.len > 0: f.customName else: f.url, hwnd)
+    cellText(i, 1, displayName(f), hwnd)
     cellText(i, 2, f.url, hwnd)
     cellText(i, 3, f.lastStatus, hwnd)
   if select >= 0 and select < gFeeds.len:
@@ -229,6 +230,7 @@ proc editSelected(hwnd: HWND) =
   if not showFeedEditDialog(hwnd, "Edit Feed", url, name): return
   if url != gFeeds[sel].url:
     gFeeds[sel].url = url
+    gFeeds[sel].title = ""
     gFeeds[sel].lastStatus = "Untested"
   gFeeds[sel].customName = name
   fillList(hwnd, sel)
@@ -276,7 +278,7 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     discard SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
       LPARAM(LVS_EX_CHECKBOXES or LVS_EX_FULLROWSELECT or LVS_EX_DOUBLEBUFFER))
     var col = 0'i32
-    for (title, w) in [("Enabled", 64'i32), ("Display Name", 120'i32), ("URL", 165'i32), ("Status", 145'i32)]:
+    for (title, w) in [("Enabled", 64'i32), ("Display Name", 150'i32), ("URL", 150'i32), ("Status", 110'i32)]:
       let wt = newWideCString(title)
       var c: LVCOLUMNW
       c.mask    = LVCF_TEXT or LVCF_WIDTH
@@ -321,6 +323,9 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
         if gFeeds[i].url == r.msg.url:
           gFeeds[i].lastStatus = r.msg.status
           cellText(i, 3, r.msg.status, hwnd)
+          if r.msg.title.len > 0 and gFeeds[i].title != r.msg.title:
+            gFeeds[i].title = r.msg.title
+            cellText(i, 1, displayName(gFeeds[i]), hwnd)
     updateButtons(hwnd)
     result = 0
 
