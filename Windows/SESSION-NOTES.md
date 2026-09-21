@@ -47,6 +47,17 @@ Zum Weitermachen. Alles unten ist committet (Branch `d2d`, letzter Commit `48897
 - Tot, aber von Tests noch genutzt: `resampleRow`, `lerpPixel`, `applyBackgroundOpacity` in `tickerlayout.nim`.
 - Messwerte (Ticker scrollt, 1720 px): ca. 3–5 % eines Kerns, keine Handle-/Speicherlecks.
 
+**Advanced-Optionen (Branch `advancedoptions`)**
+- Config (`config.nim`): `themeMode` (`thSystem/thLight/thDark/thCustom`) + `customBg/Text/Accent` (0xRRGGBB), `userAgent`, `proxyServer`, `parallelRequests` (1-16),
+  `maxFps` (0 = Bildwiederholrate), `pauseOnHover`, `pauseOnFullscreen`, `autostart`; `isConfigFile` prüft Importdateien.
+- `theme.nim` (rein, `tests/test_theme.nim`): `Palette`, `resolvePalette`, `isDark`. Der Ticker baut seine D2D-Brushes bei `themeGen`-Wechsel neu (`gpu.setBrushColors`);
+  `applyTheme` in midashigawa.nim läuft bei jedem `applyConfig` (auch Cancel) und beim Dropdown-Preview. Dialoge/Popup-Menü: `wincontrols.setDialogTheme` (-1 System, 0 hell, 1 dunkel),
+  `retheme(hwnd)`; Popup nutzt `SetPreferredAppMode` 1/2/3. Bei "System Default" folgt der Ticker über `WM_SETTINGCHANGE` (`gState.onSettingChange`).
+- Advanced-Dialog: `showAdvancedSettingsDialog(hwndParent, var cfg): bool` (modal, eigene Nachrichtenschleife). Vollbild-Pause: `SHQueryUserNotificationState` (Zustand 2/3),
+  FPS-Limit per Sleep + `timeBeginPeriod(1)` im Render-Thread. Autostart: `autostart.nim` (HKCU Run, Registry ist die Wahrheit, nur bei Wertänderung geschrieben).
+- Bewusst weggelassen: "Ignore SSL Certificate Errors" (Sicherheitsrisiko) und "Minimize to Tray" (kein Taskleistenfenster).
+- Screenshots von Dialogen: `WM_COMMAND` 1004 (Settings) bzw. 2019 (Advanced) per `PostMessage` an `MidashigawaWnd`/`DTSettings`; Fenster per `EnumWindows` nach Prozess-ID finden.
+
 **Fenster / GUI (reines Win32 + winim, keine Frameworks)**
 - Debug-Fenster: scrollt beim Öffnen/Aktualisieren ans Ende (`EM_LINESCROLL`), merkt sich die Größe (`debugWidth/debugHeight`),
   Refresh/Apply/Checkbox entfernt, "time until suppressed" immer angezeigt.
