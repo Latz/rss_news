@@ -46,6 +46,8 @@ const
   SwitchH = 22'i32
   SwitchOn  = COLORREF(0x0043A02E)  # RGB 2E A0 43
   SwitchOff = COLORREF(0x002828C6)  # RGB C6 28 28
+  SwitchOnDark  = COLORREF(0x002C681E)  # dimmed for dark mode: RGB 1E 68 2C
+  SwitchOffDark = COLORREF(0x001A1A80)  # RGB 80 1A 1A
 
 proc isSwitch(h: HWND): bool =
   h != 0 and (GetWindowLongW(h, GWL_STYLE) and 0xF) == BS_OWNERDRAW
@@ -171,12 +173,13 @@ proc drawSwitch(di: ptr DRAWITEMSTRUCT) =
   let w = rc.right - rc.left
   let h = rc.bottom - rc.top
   discard FillRect(di.hDC, unsafeAddr di.rcItem, if gDark: gDarkBrush else: GetSysColorBrush(COLOR_BTNFACE))
-  var track = if on: SwitchOn else: SwitchOff
+  var track = if gDark: (if on: SwitchOnDark else: SwitchOffDark)
+              else:     (if on: SwitchOn else: SwitchOff)
   if not enabled:   # washed out
     let r = (track.int and 0xFF); let g = (track.int shr 8) and 0xFF; let b = (track.int shr 16) and 0xFF
     track = COLORREF(((b + 255) div 2 shl 16) or ((g + 255) div 2 shl 8) or ((r + 255) div 2))
   let brTrack = CreateSolidBrush(track)
-  let brKnob  = CreateSolidBrush(COLORREF(0x00FFFFFF))
+  let brKnob  = CreateSolidBrush(if gDark: COLORREF(0x00000000) else: COLORREF(0x00FFFFFF))  # black knob in dark mode
   let oldBr   = SelectObject(di.hDC, cast[HGDIOBJ](brTrack))
   let oldPen  = SelectObject(di.hDC, GetStockObject(NULL_PEN))
   discard RoundRect(di.hDC, rc.left, rc.top, rc.right + 1, rc.bottom + 1, h, h)
