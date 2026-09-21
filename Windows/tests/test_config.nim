@@ -465,3 +465,44 @@ suite "config: feed list":
       c.feeds[0].title = "Alpha News"
       saveConfig(c, path)
       check loadConfig(path).feeds[0].title == "Alpha News"
+
+suite "config: sanitizing and atomic writes":
+  test "out-of-range values from a file are clamped":
+    withTempFile(path, "insane"):
+      writeFile(path, """{"refreshIntervalMinutes": 0, "feedTimeoutSec": -5, "scrollSpeedPxPerSec": 0,
+        "maxItemsPerFeed": 0, "oldAfterDays": -3, "fontPointSize": 0, "tickerWidth": 5,
+        "windowOpacity": 7.5, "maxFps": 3, "feedDisableAfterNotFoundCount": 0}""")
+      let c = loadConfig(path)
+      check c.refreshIntervalMinutes == 1
+      check c.feedTimeoutSec == 1
+      check c.scrollSpeedPxPerSec == 1
+      check c.maxItemsPerFeed == 1
+      check c.oldAfterDays == 0
+      check c.fontPointSize == 6
+      check c.tickerWidth == 100
+      check c.windowOpacity == 1.0
+      check c.maxFps == 10
+      check c.feedDisableAfterNotFoundCount == 1
+
+  test "sensible values are left alone":
+    var c = defaultConfig()
+    let before = c
+    sanitize(c)
+    check c == before
+
+  test "maxFps 0 (display rate) stays 0":
+    var c = defaultConfig()
+    c.maxFps = 0
+    sanitize(c)
+    check c.maxFps == 0
+
+  test "saveConfig replaces the file and leaves no temporary behind":
+    withTempFile(path, "atomic"):
+      var c = defaultConfig()
+      c.scrollSpeedPxPerSec = 11
+      saveConfig(c, path)
+      c.scrollSpeedPxPerSec = 22
+      saveConfig(c, path)
+      check loadConfig(path).scrollSpeedPxPerSec == 22
+      check not fileExists(path & ".tmp")
+

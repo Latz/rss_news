@@ -3,6 +3,7 @@
 
 import std/[json, os, tables, times, sets]
 import ../model
+import ./atomicwrite
 
 proc feedStateFile*(): string =
   getConfigDir() / "midashigawa" / "feedstate.json"
@@ -65,7 +66,7 @@ proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateF
       "disabled": st.disabled,
       "lastStatus": st.lastStatus,
     }
-  writeFile(path, node.pretty)
+  writeFileAtomic(path, node.pretty)
 
 proc pruneFeedStates*(states: Table[string, FeedState], validUrls: seq[string]): Table[string, FeedState] =
   ## Drops entries for feed URLs no longer in Config.feeds, so removing a

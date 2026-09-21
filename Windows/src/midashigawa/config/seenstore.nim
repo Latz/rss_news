@@ -3,6 +3,7 @@
 ## forever across months of refreshes; oldest-seen go first.
 
 import std/[json, os, tables, times, algorithm, sets]
+import ./atomicwrite
 
 const MaxSeenKeys = 500 # caps the persisted file so it doesn't grow forever
                         # across months of refreshes; oldest-seen go first.
@@ -59,4 +60,4 @@ proc saveSeenItems*(items: OrderedTable[string, Time], path: string = seenKeysFi
     node[key] = %(time.toUnix())
   for (key, time) in others:
     node[key] = %(time.toUnix())
-  writeFile(path, node.pretty)
+  writeFileAtomic(path, node.pretty)

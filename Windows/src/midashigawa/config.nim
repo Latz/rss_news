@@ -3,7 +3,7 @@
 ## live in their own files -- see seenstore.nim and feedstatestore.nim.
 
 import std/[json, os, strutils, sequtils]
-import ./config/[seenstore, feedstatestore]
+import ./config/[seenstore, feedstatestore, atomicwrite]
 
 export seenstore, feedstatestore
 
@@ -177,6 +177,25 @@ proc migrateConfigDir*() =
 proc configFile*(): string =
   getConfigDir() / "midashigawa" / "config.json"
 
+proc sanitize*(cfg: var Config) =
+  ## Clamps values a hand-edited or imported file could get wrong to what the
+  ## settings dialogs allow: a zero refresh interval would refetch endlessly,
+  ## a zero font size or width cannot be drawn.
+  cfg.refreshIntervalMinutes = max(1, cfg.refreshIntervalMinutes)
+  cfg.feedDisableAfterNotFoundCount = max(1, cfg.feedDisableAfterNotFoundCount)
+  cfg.scrollSpeedPxPerSec = max(1, cfg.scrollSpeedPxPerSec)
+  cfg.feedTimeoutSec = clamp(cfg.feedTimeoutSec, 1, 300)
+  cfg.maxItemsPerFeed = max(1, cfg.maxItemsPerFeed)
+  cfg.oldAfterDays = max(0, cfg.oldAfterDays)
+  cfg.oldAfterHours = max(0, cfg.oldAfterHours)
+  cfg.fontPointSize = clamp(cfg.fontPointSize, 6, 72)
+  cfg.tickerWidth = clamp(cfg.tickerWidth, 100, 20000)
+  cfg.debugWidth = max(0, cfg.debugWidth)
+  cfg.debugHeight = max(0, cfg.debugHeight)
+  cfg.windowOpacity = clamp(cfg.windowOpacity, 0.1, 1.0)
+  cfg.parallelRequests = clamp(cfg.parallelRequests, 1, 16)
+  cfg.maxFps = if cfg.maxFps <= 0: 0 else: clamp(cfg.maxFps, 10, 240)
+
 proc loadConfig*(path: string = configFile()): Config =
   ## Never raises: falls back to defaults for a missing/malformed config
   ## file so the app always starts with something usable. Each field is
@@ -288,6 +307,7 @@ proc loadConfig*(path: string = configFile()): Config =
       result.windowY = node["windowY"].getInt()
     if node.hasKey("screenName") and node["screenName"].kind == JString:
       result.screenName = node["screenName"].str
+    sanitize(result)
   except CatchableError:
     result = defaultConfig()
 
@@ -337,7 +357,7 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "windowY": cfg.windowY,
     "screenName": cfg.screenName,
   }
-  writeFile(path, node.pretty)
+  writeFileAtomic(path, node.pretty)
 
 proc isConfigFile*(path: string): bool =
   ## True when `path` is a readable JSON object with a "feeds" array -- the
