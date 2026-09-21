@@ -139,6 +139,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     makeLabel(hwnd, "days", EX + 58, y + 3, 34, 20)
     discard makeEdit(hwnd, "", EX + 100, y, 50, 22, IDC_OLDHOURS)
     makeLabel(hwnd, "hours", EX + 158, y + 3, 40, 20); y += 34
+    discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, R - L, 22, IDC_REMOVEOLD, false); y += 34
     makeLabel(hwnd, "Opacity:", L, y + 3, LW, 20)
     discard CreateWindowExW(DWORD(0), "msctls_trackbar32", "",
       DWORD(WS_CHILD or WS_VISIBLE or TBS_AUTOTICKS),
@@ -157,7 +158,6 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       let w = newWideCString(item)
       discard SendMessageW(cbTheme, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr w[0]))
     y += 34
-    discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, R - L, 22, IDC_REMOVEOLD, false); y += 34
     makeLabel(hwnd, "Timestamp display:", L, y + 3, LW, 20)
     let cbTs = CreateWindowExW(DWORD(0), "COMBOBOX", "",
       DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
