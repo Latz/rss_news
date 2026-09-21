@@ -40,6 +40,8 @@ proc setHeadlines*(feedResults: seq[FeedResult]) =
   gState.hasLoadedOnce = true
   let (segs, width) = buildSegments(gState)
   installLayout(gState, segs, width)
+  # drop start-up/parse pages from the working set; they fault back in only if needed
+  discard SetProcessWorkingSetSize(GetCurrentProcess(), -1, -1)
 
 proc suppressedHeadlines*(): seq[SuppressedHeadline] = gState.suppressed
 
