@@ -136,8 +136,8 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard makeEdit(hwnd, "", EX, y, 50, 22, IDC_OLDDAYS)
     makeLabel(hwnd, "days", EX + 58, y + 3, 34, 20)
     discard makeEdit(hwnd, "", EX + 100, y, 50, 22, IDC_OLDHOURS)
-    makeLabel(hwnd, "hours", EX + 158, y + 3, 40, 20); y += 26
-    discard makeSwitch(hwnd, "Remove old items", L, EX, y, IDC_REMOVEOLD, false); y += 42
+    makeLabel(hwnd, "hours", EX + 158, y + 3, 40, 20); y += 34
+    discard makeSwitch(hwnd, "Remove old items", L, EX, y, IDC_REMOVEOLD, false); y += 34
     makeLabel(hwnd, "Opacity:", L, y + 3, LW, 20)
     discard CreateWindowExW(DWORD(0), "msctls_trackbar32", "",
       DWORD(WS_CHILD or WS_VISIBLE or TBS_AUTOTICKS),
