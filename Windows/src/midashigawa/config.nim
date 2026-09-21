@@ -2,7 +2,7 @@
 ## The "already seen this headline" history and per-feed fetch/backoff state
 ## live in their own files -- see seenstore.nim and feedstatestore.nim.
 
-import std/[json, os, strutils]
+import std/[json, os, strutils, sequtils]
 import ./config/[seenstore, feedstatestore]
 
 export seenstore, feedstatestore
@@ -13,6 +13,12 @@ type
     tmAdded    ## "(HH:mm)" the headline was first seen
     tmPublish  ## "(HH:mm)" the feed published it
 
+  FeedConfig* = object
+    url*: string
+    customName*: string  # shown as the headline prefix instead of the feed's own title; "" = use that
+    enabled*: bool       # disabled feeds are neither fetched nor shown
+    lastStatus*: string  # "Untested", "OK", "404 Not Found", ... (see the feed manager)
+
   ThemeKind* = enum
     tkSystem      ## follow the Windows light/dark app mode
     tkDarkMinimal ## fixed presets, see theme.nim
@@ -21,7 +27,7 @@ type
     tkCustom      ## customBg/customText/customAccent
 
   Config* = object
-    feeds*: seq[string]
+    feeds*: seq[FeedConfig]
     refreshIntervalMinutes*: int
     feedDisableAfterNotFoundCount*: int # consecutive 404/410 responses before
                                         # a feed stops being actively polled
@@ -62,9 +68,37 @@ type
                          # (old behavior / no screen matched yet); once set,
                          # windowX/Y are relative to that screen's origin.
 
+proc newFeed*(url: string, customName = ""): FeedConfig =
+  FeedConfig(url: url, customName: customName, enabled: true, lastStatus: "Untested")
+
+proc enabledUrls*(feeds: seq[FeedConfig]): seq[string] =
+  for f in feeds:
+    if f.enabled: result.add(f.url)
+
+proc allUrls*(feeds: seq[FeedConfig]): seq[string] =
+  for f in feeds: result.add(f.url)
+
+proc customNameFor*(feeds: seq[FeedConfig], url: string): string =
+  for f in feeds:
+    if f.url == url: return f.customName
+
+proc fetchSetChanged*(a, b: seq[FeedConfig]): bool =
+  ## Whether the list of *enabled* feed URLs differs (order matters: it is the
+  ## ticker order) -- names and statuses don't need a refetch.
+  enabledUrls(a) != enabledUrls(b)
+
+proc feedNamesChanged*(a, b: seq[FeedConfig]): bool =
+  for f in b:
+    if customNameFor(a, f.url) != f.customName: return true
+
+proc feedSummary*(feeds: seq[FeedConfig]): string =
+  ## "5 feeds configured (4 active)"
+  let n = feeds.len
+  $n & (if n == 1: " feed" else: " feeds") & " configured (" & $enabledUrls(feeds).len & " active)"
+
 proc defaultConfig*(): Config =
   Config(
-    feeds: @["https://feeds.bbci.co.uk/news/rss.xml"],
+    feeds: @[newFeed("https://feeds.bbci.co.uk/news/rss.xml")],
     refreshIntervalMinutes: 15,
     feedDisableAfterNotFoundCount: 8,
     scrollSpeedPxPerSec: 80,
@@ -153,7 +187,17 @@ proc loadConfig*(path: string = configFile()): Config =
       result.feeds = @[]
       for item in node["feeds"]:
         if item.kind == JString and item.str.strip().len > 0:
-          result.feeds.add(item.str)
+          result.feeds.add(newFeed(item.str.strip()))   # older configs: a plain URL list
+        elif item.kind == JObject and item.hasKey("url") and item["url"].kind == JString and
+             item["url"].str.strip().len > 0:
+          var f = newFeed(item["url"].str.strip())
+          if item.hasKey("customName") and item["customName"].kind == JString:
+            f.customName = item["customName"].str
+          if item.hasKey("enabled") and item["enabled"].kind == JBool:
+            f.enabled = item["enabled"].getBool()
+          if item.hasKey("lastStatus") and item["lastStatus"].kind == JString:
+            f.lastStatus = item["lastStatus"].str
+          result.feeds.add(f)
     if node.hasKey("refreshIntervalMinutes") and node["refreshIntervalMinutes"].kind == JInt:
       result.refreshIntervalMinutes = node["refreshIntervalMinutes"].getInt()
     if node.hasKey("feedDisableAfterNotFoundCount") and node["feedDisableAfterNotFoundCount"].kind == JInt:
@@ -241,7 +285,8 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
   ## Overwrites config.json wholesale with the current settings.
   createDir(path.parentDir)
   let node = %*{
-    "feeds": cfg.feeds,
+    "feeds": cfg.feeds.mapIt(%*{"url": it.url, "customName": it.customName,
+                                "enabled": it.enabled, "lastStatus": it.lastStatus}),
     "refreshIntervalMinutes": cfg.refreshIntervalMinutes,
     "feedDisableAfterNotFoundCount": cfg.feedDisableAfterNotFoundCount,
     "scrollSpeedPxPerSec": cfg.scrollSpeedPxPerSec,

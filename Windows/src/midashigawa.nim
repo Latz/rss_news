@@ -106,8 +106,9 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     proxy:             cfg.proxyServer,
     maxWorkers:        cfg.parallelRequests,
   )
-  let states = withoutConditionalForUncached(feedStates, cfg.feeds, lastGoodItems)
-  if not fetchAllAsync(cfg.feeds, states, seenKeys, policy, gState.hwnd, WM_FETCHDONE):
+  let urls = enabledUrls(cfg.feeds)
+  let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
+  if not fetchAllAsync(urls, states, seenKeys, policy, gState.hwnd, WM_FETCHDONE):
     # A fetch is still running; onFetchDone re-issues this once it lands.
     pendingRefresh        = true
     pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
@@ -122,6 +123,18 @@ proc applyTheme(c: Config) =
   setTheme(themePalette(c))
   setDialogTheme(if c.themeKind == tkSystem: -1
                  elif isDark(c.themeKind, c.customBg, false): 1 else: 0)
+
+proc withFeedNames(results: seq[FeedResult]): seq[FeedResult] =
+  ## A feed's custom name replaces its own title as the headline prefix.
+  result = results
+  for fr in result.mitems:
+    let name = customNameFor(cfg.feeds, fr.url)
+    if name.len > 0:
+      for h in fr.items.mitems: h.feedTitle = name
+
+proc redisplay() =
+  ## Re-lays out the ticker from the cached items (a rename or feed toggle needs no fetch).
+  setHeadlines(withFeedNames(mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)))
 
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
@@ -159,11 +172,13 @@ proc onSettingsSaved(newCfg: Config) =
   saveConfig(cfg)
   applyConfig(prev)
   # Only a change to what gets fetched or filtered needs new data right away.
-  if cfg.feeds != prev.feeds or cfg.maxItemsPerFeed != prev.maxItemsPerFeed or
+  if fetchSetChanged(prev.feeds, cfg.feeds) or cfg.maxItemsPerFeed != prev.maxItemsPerFeed or
      cfg.feedTimeoutSec != prev.feedTimeoutSec or ageSettingsChanged(prev, cfg) or
      cfg.userAgent != prev.userAgent or cfg.proxyServer != prev.proxyServer or
      cfg.parallelRequests != prev.parallelRequests:
     doRefresh(bypassSchedule = true)
+  elif feedNamesChanged(prev.feeds, cfg.feeds):
+    redisplay()
   refreshDebugDialog()
 
 proc onSettingsPreview(newCfg: Config) =
@@ -191,13 +206,15 @@ proc formatDebugInfo(): string =
   result.add("Config file:     " & configFile() & "\r\n")
   result.add("Seen items file: " & seenKeysFile() & "\r\n")
   result.add("Feed state file: " & feedStateFile() & "\r\n")
-  result.add("\r\nFeeds (" & $cfg.feeds.len & "):\r\n")
+  result.add("\r\n" & feedSummary(cfg.feeds) & ":\r\n")
   let suppressed = suppressedHeadlines()
   let active      = activeHeadlines()
   let cutoff      = removeAfterSecs()
   let now         = getTime()
-  for url in cfg.feeds:
-    result.add("\r\n" & url & "\r\n")
+  for feed in cfg.feeds:
+    let url = feed.url
+    result.add("\r\n" & url & (if feed.customName.len > 0: "  (" & feed.customName & ")" else: "") &
+               (if feed.enabled: "" else: "  [turned off]") & "\r\n")
     if feedStates.hasKey(url):
       let st = feedStates[url]
       result.add("  status: " & $st.lastStatus)
@@ -253,7 +270,7 @@ proc main() =
   cfg = loadConfig()
   gState.seenTimes     = loadSeenItems()
   gState.hasLoadedOnce = gState.seenTimes.len > 0
-  feedStates = pruneFeedStates(loadFeedStates(), cfg.feeds)
+  feedStates = pruneFeedStates(loadFeedStates(), allUrls(cfg.feeds))
 
   registerClasses()
 
@@ -276,10 +293,18 @@ proc main() =
     if ready:
       for r in results:
         feedStates[r.url] = r.newState
-      feedStates = pruneFeedStates(feedStates, cfg.feeds)
+      feedStates = pruneFeedStates(feedStates, allUrls(cfg.feeds))
       saveFeedStates(feedStates)
-      let merged = mergeFetchResults(cfg.feeds, results, lastGoodItems)
-      setHeadlines(merged)
+      let merged = mergeFetchResults(enabledUrls(cfg.feeds), results, lastGoodItems)
+      var statusChanged = false
+      for r in results:   # keep each feed's Status column current
+        for f in cfg.feeds.mitems:
+          let status = if r.ok: "OK" else: r.error
+          if f.url == r.url and f.lastStatus != status:
+            f.lastStatus = status
+            statusChanged = true
+      if statusChanged: saveConfig(cfg)
+      setHeadlines(withFeedNames(merged))
       saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
       refreshDebugDialog()
       if pendingRefresh:

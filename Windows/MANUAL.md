@@ -52,8 +52,23 @@ saves the current position automatically.
 
 Opened from the hamburger menu's **Settings...**. Fields:
 
-- **Feed URLs (one per line)** — the RSS/Atom feeds to scroll. Add,
-  remove, or edit lines freely.
+- **Feeds** — a summary such as "5 feeds configured (4 active)". Click
+  **Manage Feeds...** to open the feed manager:
+  - The list shows, per feed, an *Enabled* checkbox (a turned-off feed is
+    neither fetched nor shown), its *Display Name*, its *URL* and its last
+    *Status* ("OK", "404 Not Found", "Not a valid feed", "Connection
+    failed", or "Untested"). The status is updated by every refresh and by
+    the test buttons.
+  - **Add...** / **Edit...** ask for a feed URL and an optional display name.
+    A display name replaces the feed's own title as the bold prefix in front
+    of its headlines.
+  - **Delete** removes the selected feed.
+  - **Test Selected** / **Test All** request the feed(s) in the background
+    and update the *Status* column live.
+  - **Move Up** / **Move Down** change the order; that is also the order of
+    the feeds in the ticker.
+  - **OK** keeps the changes (they are saved with Settings' OK/Apply),
+    **Cancel** discards them.
 - **Refresh interval (min)** — how often feeds are checked *at minimum*.
   Feeds that haven't changed in a while get checked less often than this
   automatically (adaptive backoff); this sets the baseline.

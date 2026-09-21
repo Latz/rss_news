@@ -97,7 +97,7 @@ suite "config.ageSettingsChanged":
     var b = defaultConfig()
     b.fontPointSize = 99
     b.tickerWidth = 999
-    b.feeds = @["https://example.com/other.xml"]
+    b.feeds = @[newFeed("https://example.com/other.xml")]
     check ageSettingsChanged(a, b) == false
 
 suite "config.loadConfig":
@@ -151,18 +151,20 @@ suite "config.loadConfig":
     withTempFile(path, "blankfeed"):
       writeFile(path, """{"feeds": ["https://a.example/x.xml", "   ", ""]}""")
       let c = loadConfig(path)
-      check c.feeds == @["https://a.example/x.xml"]
+      check allUrls(c.feeds) == @["https://a.example/x.xml"]
 
   test "non-string feed entries don't crash the loader":
     withTempFile(path, "badfeedtype"):
       writeFile(path, """{"feeds": [1, true, "https://a.example/x.xml"]}""")
       let c = loadConfig(path)
-      check c.feeds == @["https://a.example/x.xml"]
+      check allUrls(c.feeds) == @["https://a.example/x.xml"]
 
   test "full round trip via saveConfig preserves every field":
     withTempFile(path, "roundtrip"):
       var c = defaultConfig()
-      c.feeds = @["https://a.example/x.xml", "https://b.example/y.xml"]
+      c.feeds = @[newFeed("https://a.example/x.xml", "A"), newFeed("https://b.example/y.xml")]
+      c.feeds[1].enabled = false
+      c.feeds[1].lastStatus = "404 Not Found"
       c.refreshIntervalMinutes = 30
       c.feedDisableAfterNotFoundCount = 12
       c.scrollSpeedPxPerSec = 120
@@ -396,3 +398,54 @@ suite "config: advanced options":
       writeFile(path, "not json")
       check not isConfigFile(path)
     check not isConfigFile(tempPath("missing"))
+
+suite "config: feed list":
+  test "a plain URL list from an older config becomes enabled, untested feeds":
+    withTempFile(path, "oldfeeds"):
+      writeFile(path, """{"feeds": ["https://a.example/x.xml", "https://b.example/y.xml"]}""")
+      let c = loadConfig(path)
+      check c.feeds.len == 2
+      check c.feeds[0] == newFeed("https://a.example/x.xml")
+      check c.feeds[1].enabled and c.feeds[1].lastStatus == "Untested" and c.feeds[1].customName == ""
+
+  test "feed objects keep name, enabled flag and status; missing fields get defaults":
+    withTempFile(path, "objfeeds"):
+      writeFile(path, """{"feeds": [{"url": "https://a.example/x.xml", "customName": "Alpha",
+        "enabled": false, "lastStatus": "OK"}, {"url": "https://b.example/y.xml"}, {"customName": "no url"}]}""")
+      let c = loadConfig(path)
+      check c.feeds.len == 2
+      check c.feeds[0].customName == "Alpha" and not c.feeds[0].enabled and c.feeds[0].lastStatus == "OK"
+      check c.feeds[1] == newFeed("https://b.example/y.xml")
+
+  test "enabledUrls / allUrls keep the list order":
+    var fs = @[newFeed("https://a"), newFeed("https://b"), newFeed("https://c")]
+    fs[1].enabled = false
+    check enabledUrls(fs) == @["https://a", "https://c"]
+    check allUrls(fs) == @["https://a", "https://b", "https://c"]
+
+  test "feedSummary counts configured and active feeds":
+    var fs = @[newFeed("https://a"), newFeed("https://b")]
+    check feedSummary(fs) == "2 feeds configured (2 active)"
+    fs[0].enabled = false
+    check feedSummary(fs) == "2 feeds configured (1 active)"
+    check feedSummary(@[newFeed("https://a")]) == "1 feed configured (1 active)"
+    check feedSummary(@[]) == "0 feeds configured (0 active)"
+
+  test "only enabled-list or order changes need a refetch; names do not":
+    let a = @[newFeed("https://a"), newFeed("https://b")]
+    var renamed = a
+    renamed[0].customName = "A"
+    renamed[1].lastStatus = "OK"
+    check not fetchSetChanged(a, renamed)
+    check feedNamesChanged(a, renamed)
+    var off = a
+    off[1].enabled = false
+    check fetchSetChanged(a, off)
+    check fetchSetChanged(a, @[a[1], a[0]])
+    check not feedNamesChanged(a, a)
+
+  test "customNameFor finds a feed's name by URL":
+    let fs = @[newFeed("https://a", "Alpha"), newFeed("https://b")]
+    check customNameFor(fs, "https://a") == "Alpha"
+    check customNameFor(fs, "https://b") == ""
+    check customNameFor(fs, "https://zzz") == ""

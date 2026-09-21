@@ -58,6 +58,17 @@ Zum Weitermachen. Alles unten ist committet (Branch `d2d`, letzter Commit `48897
 - Bewusst weggelassen: "Ignore SSL Certificate Errors" (Sicherheitsrisiko) und "Minimize to Tray" (kein Taskleistenfenster).
 - Screenshots von Dialogen: `WM_COMMAND` 1004 (Settings) bzw. 2019 (Advanced) per `PostMessage` an `MidashigawaWnd`/`DTSettings`; Fenster per `EnumWindows` nach Prozess-ID finden.
 
+**Feed-Verwaltung (Branch `feedmanagement`)**
+- `Config.feeds` ist `seq[FeedConfig]` (`url`, `customName`, `enabled`, `lastStatus`); alte Configs mit reiner URL-Liste werden beim Laden migriert. Helfer in config.nim:
+  `enabledUrls`, `allUrls`, `customNameFor`, `fetchSetChanged` (nur enabled-Liste/Reihenfolge -> Refetch), `feedNamesChanged` (Rename -> nur `redisplay()`), `feedSummary`.
+- Deaktivierte Feeds werden nicht geholt und nicht angezeigt (Feed-State bleibt erhalten, `pruneFeedStates` bekommt `allUrls`). `customName` ersetzt den fetten Präfix (`withFeedNames` in midashigawa.nim).
+  `onFetchDone` schreibt `lastStatus` ("OK" oder der Fehlertext) in die Config.
+- `dialogs/feedmanager.nim`: `showFeedManagerDialog(parent, var feeds, timeoutSec, userAgent, proxy): bool` (modal via `wincontrols.runModal`), ListView mit `LVS_EX_CHECKBOXES`,
+  Add/Edit-Unterdialog (`DTFeedEdit`), Tests laufen in einem Worker-Thread (`fetcher.checkFeed`) und melden über `Channel` + `WM_APP+21`; Ergebnisse tragen eine Dialog-Generation und die URL
+  (bei Move/Delete während des Tests bleibt die Zuordnung stimmig). Dark Mode: `DarkMode_ItemsView` + `SetWindowSubclass` auf der ListView, weil der Header seine Custom-Draw-Notifications
+  an die ListView schickt (nicht an den Dialog) und der Themen-Text sonst schwarz bleibt.
+- Screenshot-Trick: `PostMessage(WM_COMMAND, 2023)` an `DTSettings` öffnet den Feed-Manager, `5006` = Test All, `5002` = Add.
+
 **Fenster / GUI (reines Win32 + winim, keine Frameworks)**
 - Debug-Fenster: scrollt beim Öffnen/Aktualisieren ans Ende (`EM_LINESCROLL`), merkt sich die Größe (`debugWidth/debugHeight`),
   Refresh/Apply/Checkbox entfernt, "time until suppressed" immer angezeigt.

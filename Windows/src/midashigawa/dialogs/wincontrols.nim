@@ -120,7 +120,7 @@ proc SetWindowTheme(hwnd: HWND, subApp, subIdList: LPCWSTR): HRESULT
 const
   DarkBg     = COLORREF(0x00202020)  # window background
   DarkEditBg = COLORREF(0x002B2B2B)  # edit controls
-  DarkText   = COLORREF(0x00F0F0F0)
+  DarkText*  = COLORREF(0x00F0F0F0)
 
 var
   gDark: bool
@@ -154,6 +154,8 @@ proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
     discard SetWindowTheme(child, "", "")
   elif gDark and cls[0] == WCHAR('C') and cls[1] == WCHAR('o') and cls[2] == WCHAR('m'):
     discard SetWindowTheme(child, "DarkMode_CFD", nil)   # ComboBox
+  elif gDark and cls[0] == WCHAR('S') and cls[3] == WCHAR('L') and cls[4] == WCHAR('i'):
+    discard SetWindowTheme(child, "DarkMode_ItemsView", nil)   # SysListView32 (and its header)
   else:
     discard SetWindowTheme(child, (if gDark: "DarkMode_Explorer" else: "Explorer"), nil)
   1
@@ -305,3 +307,41 @@ proc retheme*(hwnd: HWND) =
     gDarkBrush     = CreateSolidBrush(DarkBg)
     gDarkEditBrush = CreateSolidBrush(DarkEditBg)
   applyTheme(hwnd)
+
+proc darkListColors*(list: HWND) =
+  ## List views ignore WM_CTLCOLOR*: in dark mode set their colours directly.
+  if not gDark: return
+  discard SendMessageW(list, 0x1001, 0, LPARAM(DarkEditBg))   # LVM_SETBKCOLOR
+  discard SendMessageW(list, 0x1026, 0, LPARAM(DarkEditBg))   # LVM_SETTEXTBKCOLOR
+  discard SendMessageW(list, 0x1024, 0, LPARAM(DarkText))     # LVM_SETTEXTCOLOR
+  let header = HWND(SendMessageW(list, 0x101F, 0, 0))         # LVM_GETHEADER
+  if header != 0: discard SetWindowTheme(header, "DarkMode_ItemsView", nil)
+
+proc addTabStops*(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
+  ## EnumChildWindows callback: edits and buttons (not group boxes) become Tab stops.
+  var cls: array[8, WCHAR]
+  discard GetClassNameW(child, cast[LPWSTR](addr cls[0]), 8)
+  let isButton = cls[0] == WCHAR('B')
+  let isEdit   = cls[0] == WCHAR('E')
+  if isEdit or (isButton and (GetWindowLongW(child, GWL_STYLE) and 0xF) != BS_GROUPBOX):
+    discard SetWindowLongW(child, GWL_STYLE, GetWindowLongW(child, GWL_STYLE) or WS_TABSTOP)
+  1
+
+proc runModal*(owner, dlg: HWND) =
+  ## Blocks in its own message loop until `dlg` is destroyed; `owner` is
+  ## disabled meanwhile. Tab/Enter/Esc work through IsDialogMessage.
+  discard EnableWindow(owner, FALSE)
+  var msg: MSG
+  while IsWindow(dlg) != 0:
+    let r = GetMessageW(addr msg, 0, 0, 0)
+    if r == 0:                       # WM_QUIT: pass it on to the main loop
+      PostQuitMessage(int32(msg.wParam))
+      break
+    if r < 0: break
+    if IsDialogMessageW(dlg, addr msg) == 0:
+      TranslateMessage(addr msg)
+      discard DispatchMessageW(addr msg)
+  discard EnableWindow(owner, TRUE)
+  discard SetForegroundWindow(owner)
+
+proc darkThemeActive*(): bool = gDark

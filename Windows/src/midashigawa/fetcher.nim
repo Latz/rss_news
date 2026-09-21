@@ -8,7 +8,7 @@
 ## (fetchschedule.nim) live in their own modules; this file is just the
 ## thread orchestration around them.
 
-import std/[tables, sets, monotimes, uri, os, times, strutils]
+import std/[tables, sets, monotimes, uri, os, times, strutils, httpcore]
 from winim/lean import HWND, UINT, PostMessageW
 import ./model
 import ./fetcher/[feedbody, fetchschedule, winhttp, charset]
@@ -223,3 +223,25 @@ proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
     (true, r.msg)
   else:
     (false, @[])
+
+proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): string =
+  ## One-off reachability/validity test for the feed manager: "OK", an HTTP
+  ## status such as "404 Not Found", "Not a valid feed", or the error text.
+  ## Never raises; safe to call from a worker thread.
+  var hSession: HINTERNET = nil
+  try:
+    hSession = openSession(userAgent, proxy)
+    let resp = httpGet(hSession, url, timeoutSec * 1000)
+    if resp.statusCode == 200:
+      let prefixLen = min(1024, resp.body.len)
+      let cs = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
+      let parsed = parseFeedBody(transcodeToUtf8(resp.body, cs), 10, 0)
+      result = if parsed.ok: "OK" else: "Not a valid feed"
+    else:
+      result = $HttpCode(resp.statusCode)
+  except WinHttpError:
+    result = "Connection failed"
+  except CatchableError as e:
+    result = e.msg.splitLines()[0]
+  finally:
+    if hSession != nil: closeSession(hSession)

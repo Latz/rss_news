@@ -9,6 +9,7 @@ import ../config
 import ../theme
 import ./wincontrols
 import ./advanceddialog
+import ./feedmanager
 
 proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 
@@ -17,10 +18,11 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS  = "DTSettings"
   WND_W      = 440
-  WND_H      = 592
+  WND_H      = 528
 
   # Control IDs
-  IDC_FEEDS      = 2001
+  IDC_FEEDSUM    = 2001
+  IDC_FEEDMGR    = 2023
   IDC_REFRESH    = 2002
   IDC_SPEED      = 2003
   IDC_MAXITEMS   = 2004
@@ -61,13 +63,7 @@ var gDlgHwnd: HWND
 
 proc readDialogToConfig(hwnd: HWND): Config =
   result = gCtx.current
-  # Feeds: one URL per line in the multiline edit
-  let feedsRaw = getEditTextW(hwnd, IDC_FEEDS)
-  result.feeds = @[]
-  for line in feedsRaw.splitLines():
-    let s = line.strip()
-    if s.len > 0:
-      result.feeds.add(s)
+  # result.feeds is edited in the feed manager and travels along in gCtx.current
   result.refreshIntervalMinutes = max(1, getSpinInt(hwnd, IDC_REFRESH))
   result.scrollSpeedPxPerSec    = max(1, getSpinInt(hwnd, IDC_SPEED))
   result.maxItemsPerFeed        = max(1, getSpinInt(hwnd, IDC_MAXITEMS))
@@ -87,9 +83,7 @@ proc readDialogToConfig(hwnd: HWND): Config =
 
 proc populateDialog(hwnd: HWND) =
   let cfg = gCtx.current
-  # Feed URLs: join with CRLF for Windows multiline edit
-  let feedsText = cfg.feeds.join("\r\n")
-  SetWindowTextW(GetDlgItem(hwnd, IDC_FEEDS), newWideCString(feedsText))
+  SetWindowTextW(GetDlgItem(hwnd, IDC_FEEDSUM), newWideCString(feedSummary(cfg.feeds)))
   SetWindowTextW(GetDlgItem(hwnd, IDC_REFRESH),  newWideCString($cfg.refreshIntervalMinutes))
   SetWindowTextW(GetDlgItem(hwnd, IDC_SPEED),    newWideCString($cfg.scrollSpeedPxPerSec))
   SetWindowTextW(GetDlgItem(hwnd, IDC_MAXITEMS), newWideCString($cfg.maxItemsPerFeed))
@@ -119,8 +113,12 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     let NumW = 80'i32
     var y: int32 = 16
 
-    makeLabel(hwnd, "Feed URLs (one per line):", L, y, R - L, 16); y += 20
-    discard makeEdit(hwnd, "", L, y, R - L, 100, IDC_FEEDS, multiline = true); y += 112
+    makeLabel(hwnd, "Feeds:", L, y + 3, LW, 20)
+    discard CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "EDIT", "",
+      DWORD(WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL or ES_READONLY),
+      EX, y, R - EX, 22, hwnd, HMENU(IDC_FEEDSUM), GetModuleHandleW(nil), nil)
+    y += 30
+    makeButton(hwnd, "Manage Feeds...", EX, y, 130, 26, IDC_FEEDMGR); y += 38
     makeLabel(hwnd, "Refresh interval (min):", L, y + 3, LW, 20)
     discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_REFRESH); y += 34
     makeLabel(hwnd, "Scroll speed (px/sec):", L, y + 3, LW, 20)
@@ -226,6 +224,13 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
         gCtx.current.fontPointSize = pt
         SetWindowTextW(GetDlgItem(hwnd, IDC_FONTEDIT),
                        newWideCString(fam & ", " & $pt & "pt"))
+    elif id == IDC_FEEDMGR:
+      gCtx.current = readDialogToConfig(hwnd)
+      var feeds = gCtx.current.feeds
+      if showFeedManagerDialog(hwnd, feeds, gCtx.current.feedTimeoutSec,
+                               gCtx.current.userAgent, gCtx.current.proxyServer):
+        gCtx.current.feeds = feeds
+        populateDialog(hwnd)
     elif id == IDC_ADVANCED:
       gCtx.current = readDialogToConfig(hwnd)   # the dialog sees the current Theme choice
       applyThemePreset(gCtx.current.themeKind, gCtx.current)   # swatches show the active preset colours
