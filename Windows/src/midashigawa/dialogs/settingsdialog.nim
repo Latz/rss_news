@@ -114,9 +114,9 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     var y: int32 = 16
 
     makeLabel(hwnd, "Feeds:", L, y + 3, LW, 20)
-    discard CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "EDIT", "",
-      DWORD(WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL or ES_READONLY),
-      EX, y, R - EX, 22, hwnd, HMENU(IDC_FEEDSUM), GetModuleHandleW(nil), nil)
+    discard CreateWindowExW(DWORD(0), "STATIC", "",
+      DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
+      EX, y + 3, R - EX, 20, hwnd, HMENU(IDC_FEEDSUM), GetModuleHandleW(nil), nil)
     y += 30
     makeButton(hwnd, "Manage Feeds...", EX, y, 130, 26, IDC_FEEDMGR); y += 38
     makeLabel(hwnd, "Refresh interval (min):", L, y + 3, LW, 20)
