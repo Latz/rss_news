@@ -17,7 +17,7 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS  = "DTSettings"
   WND_W      = 440
-  WND_H      = 626
+  WND_H      = 592
 
   # Control IDs
   IDC_FEEDS      = 2001
@@ -134,10 +134,11 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       DWORD(WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL or ES_READONLY),
       EX, y, R - EX - 88, 22, hwnd, HMENU(IDC_FONTEDIT), GetModuleHandleW(nil), nil)
     makeButton(hwnd, "Change...", R - 80, y - 1, 80, 24, IDC_FONTBTN); y += 34
-    makeLabel(hwnd, "Dim after days:", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_OLDDAYS); y += 34
-    makeLabel(hwnd, "Dim after hours:", L, y + 3, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_OLDHOURS); y += 34
+    makeLabel(hwnd, "Dim after:", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, 50, 22, IDC_OLDDAYS)
+    makeLabel(hwnd, "days", EX + 58, y + 3, 34, 20)
+    discard makeEdit(hwnd, "", EX + 100, y, 50, 22, IDC_OLDHOURS)
+    makeLabel(hwnd, "hours", EX + 158, y + 3, 40, 20); y += 34
     makeLabel(hwnd, "Opacity:", L, y + 3, LW, 20)
     discard CreateWindowExW(DWORD(0), "msctls_trackbar32", "",
       DWORD(WS_CHILD or WS_VISIBLE or TBS_AUTOTICKS),
