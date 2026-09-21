@@ -172,7 +172,7 @@ proc createFormat*(family: string, bold: bool, sizePx: float32,
   if hr < 0: return nil
   let fmt = result
   discard slot(fmt, 5, proc(t: ComP, v: uint32): Hr {.stdcall.})(fmt, 1)          # NO_WRAP
-  discard slot(fmt, 4, proc(t: ComP, v: uint32): Hr {.stdcall.})(fmt, 1)          # paragraph: centre
+  discard slot(fmt, 4, proc(t: ComP, v: uint32): Hr {.stdcall.})(fmt, 2)          # paragraph: CENTER (0 near, 1 far)
   discard slot(fmt, 3, proc(t: ComP, v: uint32): Hr {.stdcall.})(fmt, if centered: 2 else: 0)
 
 proc createLayout*(fmt: ComP, text: openArray[uint16], maxW, maxH: float32): ComP =
