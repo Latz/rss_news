@@ -7,7 +7,7 @@ import winim/lean
 import ./wincontrols
 
 const
-  DLG_CLASS = "DTDebug"
+  DLG_CLASS* = "DTDebug"
   WND_W     = 560
   WND_H     = 460
   MIN_W     = 320
@@ -18,8 +18,8 @@ const
   ButtonH    = 28
   ButtonGapY = 10
 
-  IDC_INFO       = 3001
-  IDC_CLOSE      = 3003
+  IDC_INFO*       = 3001
+  IDC_CLOSE*      = 3003
 
   EM_GETLINECOUNT = 0x00BA
   EM_LINESCROLL   = 0x00B6

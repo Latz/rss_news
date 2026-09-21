@@ -12,24 +12,24 @@ import ../fetcher
 import ./wincontrols
 
 const
-  FM_CLASS   = "DTFeeds"
-  EDIT_CLASS = "DTFeedEdit"
+  FM_CLASS*   = "DTFeeds"
+  EDIT_CLASS* = "DTFeedEdit"
   FM_W = 664
   FM_H = 452
 
-  IDC_LIST    = 5001
-  IDC_ADD     = 5002
-  IDC_EDIT    = 5003
-  IDC_DELETE  = 5004
-  IDC_TESTSEL = 5005
-  IDC_TESTALL = 5006
-  IDC_UP      = 5007
-  IDC_DOWN    = 5008
-  IDC_OK      = IDOK
-  IDC_CANCEL  = IDCANCEL
+  IDC_LIST*    = 5001
+  IDC_ADD*     = 5002
+  IDC_EDIT*    = 5003
+  IDC_DELETE*  = 5004
+  IDC_TESTSEL* = 5005
+  IDC_TESTALL* = 5006
+  IDC_UP*      = 5007
+  IDC_DOWN*    = 5008
+  IDC_OK*      = IDOK
+  IDC_CANCEL*  = IDCANCEL
 
-  IDC_URL  = 5101
-  IDC_NAME = 5102
+  IDC_URL*  = 5101
+  IDC_NAME* = 5102
 
   WM_TESTDONE  = WM_APP + 21
   TIMER_BUTTONS = 1

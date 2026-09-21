@@ -14,29 +14,29 @@ import ../autostart
 import ./wincontrols
 
 const
-  DLG_CLASS = "DTAdvanced"
+  DLG_CLASS* = "DTAdvanced"
   WND_W     = 486
   WND_H     = 676
 
-  IDC_BGBTN     = 4001
-  IDC_TEXTBTN   = 4002
-  IDC_ACCBTN    = 4003
-  IDC_BGSW      = 4004
-  IDC_TEXTSW    = 4005
-  IDC_ACCSW     = 4006
-  IDC_COLORNOTE = 4007
-  IDC_UA        = 4010
-  IDC_PROXY     = 4011
-  IDC_PARALLEL  = 4012
-  IDC_TIMEOUT   = 4013
-  IDC_FPS       = 4020
-  IDC_HOVER     = 4021
-  IDC_FULLSCR   = 4022
-  IDC_AUTOSTART = 4030
-  IDC_EXPORT    = 4031
-  IDC_IMPORT    = 4032
-  IDC_OK        = IDOK
-  IDC_CANCEL    = IDCANCEL
+  IDC_BGBTN*     = 4001
+  IDC_TEXTBTN*   = 4002
+  IDC_ACCBTN*    = 4003
+  IDC_BGSW*      = 4004
+  IDC_TEXTSW*    = 4005
+  IDC_ACCSW*     = 4006
+  IDC_COLORNOTE* = 4007
+  IDC_UA*        = 4010
+  IDC_PROXY*     = 4011
+  IDC_PARALLEL*  = 4012
+  IDC_TIMEOUT*   = 4013
+  IDC_FPS*       = 4020
+  IDC_HOVER*     = 4021
+  IDC_FULLSCR*   = 4022
+  IDC_AUTOSTART* = 4030
+  IDC_EXPORT*    = 4031
+  IDC_IMPORT*    = 4032
+  IDC_OK*        = IDOK
+  IDC_CANCEL*    = IDCANCEL
 
   CC_RGBINIT    = 0x00000001'i32
   CC_FULLOPEN   = 0x00000002'i32
@@ -122,8 +122,11 @@ proc changeColor(hwnd: HWND, current: int, idx: int) =
   setSwatch(idx, picked)
   updateColorState(hwnd)
 
+var pickFile*: proc(save: bool): string {.nimcall.}   # test seam: replaces the common file dialog
+
 proc fileDialog(hwnd: HWND, save: bool): string =
   ## Export (save) / import (open) file picker for *.json; "" when cancelled.
+  if not pickFile.isNil: return pickFile(save)
   var buf: array[520, WCHAR]
   if save:
     let name = newWideCString("midashigawa-config.json")

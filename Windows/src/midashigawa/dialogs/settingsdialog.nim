@@ -15,29 +15,29 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 
 
 const
-  DLG_CLASS  = "DTSettings"
+  DLG_CLASS*  = "DTSettings"
   WND_W      = 440
   WND_H      = 494
 
   # Control IDs
-  IDC_FEEDMGR    = 2023
-  IDC_REFRESH    = 2002
-  IDC_SPEED      = 2003
-  IDC_MAXITEMS   = 2004
-  IDC_FONTBTN    = 2006   # "Change..." button next to the read-only font edit
-  IDC_FONTEDIT   = 2020
-  IDC_ADVANCED   = 2019
-  IDC_OLDDAYS    = 2009
-  IDC_OLDHOURS   = 2010
-  IDC_REMOVEOLD  = 2011
-  IDC_ONTOP      = 2013
-  IDC_OPACITY    = 2014
-  IDC_OPACITYLBL = 2015
-  IDC_APPLY      = 2016
-  IDC_TIMESTAMP  = 2017
-  IDC_THEME      = 2021
-  IDC_OK         = IDOK
-  IDC_CANCEL     = IDCANCEL
+  IDC_FEEDMGR*    = 2023
+  IDC_REFRESH*    = 2002
+  IDC_SPEED*      = 2003
+  IDC_MAXITEMS*   = 2004
+  IDC_FONTBTN*    = 2006   # "Change..." button next to the read-only font edit
+  IDC_FONTEDIT*   = 2020
+  IDC_ADVANCED*   = 2019
+  IDC_OLDDAYS*    = 2009
+  IDC_OLDHOURS*   = 2010
+  IDC_REMOVEOLD*  = 2011
+  IDC_ONTOP*      = 2013
+  IDC_OPACITY*    = 2014
+  IDC_OPACITYLBL* = 2015
+  IDC_APPLY*      = 2016
+  IDC_TIMESTAMP*  = 2017
+  IDC_THEME*      = 2021
+  IDC_OK*         = IDOK
+  IDC_CANCEL*     = IDCANCEL
 
   # Trackbar messages (commctrl)
   TBM_GETPOS   = 0x0400
