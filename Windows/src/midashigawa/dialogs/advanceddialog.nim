@@ -233,14 +233,14 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     makeLabel(hwnd, "Max frame rate (FPS):", L, gy + 3, 154, 20)
     discard makeEdit(hwnd, "", EX, gy, 80, 22, IDC_FPS)
     makeLabel(hwnd, "(0 = display rate)", EX + 90, gy + 3, 170, 20); gy += 32
-    discard makeSwitch(hwnd, "Pause ticker on mouse hover", L, gy, R - L, 22, IDC_HOVER, false); gy += 26
-    discard makeSwitch(hwnd, "Pause when fullscreen application is running", L, gy, R - L, 22, IDC_FULLSCR, false)
+    discard makeSwitch(hwnd, "Pause on hover", L, EX, gy, IDC_HOVER, false); gy += 26
+    discard makeSwitch(hwnd, "Pause in fullscreen", L, EX, gy, IDC_FULLSCR, false)
     y += 130
 
     # -- System & integration
     group(hwnd, "System && Integration", GX, y, GW, 94)
     gy = y + 22
-    discard makeSwitch(hwnd, "Start automatically with Windows", L, gy, R - L, 22, IDC_AUTOSTART, false); gy += 30
+    discard makeSwitch(hwnd, "Start with Windows", L, EX, gy, IDC_AUTOSTART, false); gy += 30
     makeButton(hwnd, "Export Config...", L, gy, 130, 26, IDC_EXPORT)
     makeButton(hwnd, "Import Config...", L + 142, gy, 130, 26, IDC_IMPORT)
     y += 106

@@ -67,9 +67,8 @@ Opened from the hamburger menu's **Settings...**. Fields:
   = 36 hours).
 - **Opacity** — the bar's background transparency; text stays fully
   opaque regardless. Dragging the slider previews live.
-- **Remove old items instead of dimming** — unchecked (default): old
-  headlines stay but are dimmed. Checked: old headlines disappear from
-  the ticker entirely instead.
+- **Remove old items** — off (default): old headlines stay but are
+  dimmed. On: old headlines disappear from the ticker entirely instead.
 - **Theme** — *System Default* follows the Windows light/dark app mode;
   *Dark Minimal*, *Paper & Ink* and *Cyberpunk* are fixed colour sets;
   *Custom* uses your own colours from Advanced. Picking a preset copies its

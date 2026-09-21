@@ -89,15 +89,15 @@ proc makeCheck*(parent: HWND, text: string, x, y, w, h, id: int32,
   discard SendMessageW(hw, BM_SETCHECK, if checked: BST_CHECKED else: BST_UNCHECKED, 0)
   hw
 
-proc makeSwitch*(parent: HWND, text: string, x, y, w, h, id: int32,
+proc makeSwitch*(parent: HWND, text: string, labelX, switchX, y, id: int32,
                  checked: bool): HWND =
-  ## Label on the left of the row [x, x+w), the switch flush right.
+  ## Label at labelX, the switch on the input-field axis switchX (row height 22).
   discard CreateWindowExW(DWORD(0), "STATIC", text,
     DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
-    x, y + (h - 16) div 2, w - SwitchW - 8, 20, parent, 0, GetModuleHandleW(nil), nil)
+    labelX, y + 3, switchX - labelX - 8, 20, parent, 0, GetModuleHandleW(nil), nil)
   result = CreateWindowExW(DWORD(0), "BUTTON", "",
     DWORD(WS_CHILD or WS_VISIBLE or BS_OWNERDRAW),
-    x + w - SwitchW, y + (h - SwitchH) div 2, SwitchW, SwitchH,
+    switchX, y, SwitchW, SwitchH,
     parent, HMENU(id), GetModuleHandleW(nil), nil)
   discard SetWindowLongPtrW(result, GWLP_USERDATA, if checked: 1 else: 0)
 
