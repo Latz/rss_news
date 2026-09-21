@@ -15,7 +15,7 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS  = "DTSettings"
   WND_W      = 420
-  WND_H      = 562
+  WND_H      = 640
 
   # Control IDs
   IDC_FEEDS      = 2001
@@ -32,6 +32,7 @@ const
   IDC_OPACITYLBL = 2015
   IDC_APPLY      = 2016
   IDC_SHOWADDED  = 2017
+  IDC_SHOWPUB    = 2018
   IDC_OK         = IDOK
   IDC_CANCEL     = IDCANCEL
 
@@ -77,6 +78,7 @@ proc readDialogToConfig(hwnd: HWND): Config =
   result.windowOpacity          = clamp(opPos.int, 10, 100).float / 100.0
   result.removeOldItems         = getCheckBox(hwnd, IDC_REMOVEOLD)
   result.showAddedTime          = getCheckBox(hwnd, IDC_SHOWADDED)
+  result.showPublishedTime      = getCheckBox(hwnd, IDC_SHOWPUB)
   result.alwaysOnTop            = getCheckBox(hwnd, IDC_ONTOP)
 
 proc populateDialog(hwnd: HWND) =
@@ -102,11 +104,14 @@ proc populateDialog(hwnd: HWND) =
     if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
   SendMessageW(GetDlgItem(hwnd, IDC_SHOWADDED), BM_SETCHECK,
     if cfg.showAddedTime: BST_CHECKED else: BST_UNCHECKED, 0)
+  SendMessageW(GetDlgItem(hwnd, IDC_SHOWPUB), BM_SETCHECK,
+    if cfg.showPublishedTime: BST_CHECKED else: BST_UNCHECKED, 0)
   SendMessageW(GetDlgItem(hwnd, IDC_ONTOP), BM_SETCHECK,
     if cfg.alwaysOnTop: BST_CHECKED else: BST_UNCHECKED, 0)
 
 proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
                       lParam: LPARAM): LRESULT {.stdcall.} =
+  if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
     let L = 10'i32; let LW = 130'i32; let EX = 150'i32; let EW = 250'i32
@@ -114,34 +119,36 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
     makeLabel(hwnd, "Feed URLs (one per line):", L, y, LW, 16); y += 16
     discard makeEdit(hwnd, "", L, y, EX + EW - L, 100, IDC_FEEDS, multiline = true); y += 108
-    makeLabel(hwnd, "Refresh interval (min):", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_REFRESH); y += 28
-    makeLabel(hwnd, "Scroll speed (px/sec):", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_SPEED); y += 28
-    makeLabel(hwnd, "Max items per feed:", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_MAXITEMS); y += 28
-    makeLabel(hwnd, "Feed timeout (sec):", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_TIMEOUT); y += 28
-    makeLabel(hwnd, "Font:", L, y, LW, 20)
-    makeButton(hwnd, "Choose Font...", EX, y, 200, 22, IDC_FONTBTN); y += 30
-    makeLabel(hwnd, "Dim after days:", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_OLDDAYS); y += 28
-    makeLabel(hwnd, "Dim after hours:", L, y, LW, 20)
-    discard makeEdit(hwnd, "", EX, y, 60, 20, IDC_OLDHOURS); y += 28
-    makeLabel(hwnd, "Opacity (%):", L, y, LW, 20)
+    makeLabel(hwnd, "Refresh interval (min):", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_REFRESH); y += 32
+    makeLabel(hwnd, "Scroll speed (px/sec):", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_SPEED); y += 32
+    makeLabel(hwnd, "Max items per feed:", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_MAXITEMS); y += 32
+    makeLabel(hwnd, "Feed timeout (sec):", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_TIMEOUT); y += 32
+    makeLabel(hwnd, "Font:", L, y + 3, LW, 20)
+    makeButton(hwnd, "Choose Font...", EX, y, 200, 24, IDC_FONTBTN); y += 34
+    makeLabel(hwnd, "Dim after days:", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_OLDDAYS); y += 32
+    makeLabel(hwnd, "Dim after hours:", L, y + 3, LW, 20)
+    discard makeEdit(hwnd, "", EX, y, 60, 22, IDC_OLDHOURS); y += 32
+    makeLabel(hwnd, "Opacity (%):", L, y + 3, LW, 20)
     discard CreateWindowExW(DWORD(0), "msctls_trackbar32", "",
       DWORD(WS_CHILD or WS_VISIBLE or TBS_AUTOTICKS),
-      EX, y, 180, 22, hwnd, HMENU(IDC_OPACITY), GetModuleHandleW(nil), nil)
+      EX, y, 180, 24, hwnd, HMENU(IDC_OPACITY), GetModuleHandleW(nil), nil)
     discard CreateWindowExW(DWORD(0), "STATIC", "90%",
       DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
       EX + 186, y, 44, 20, hwnd, HMENU(IDC_OPACITYLBL), GetModuleHandleW(nil), nil)
-    y += 30
-    discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, 360, 20, IDC_REMOVEOLD, false); y += 28
-    discard makeCheck(hwnd, "Display added time next to headlines", L, y, 360, 20, IDC_SHOWADDED, true); y += 28
-    discard makeCheck(hwnd, "Always on top", L, y, 200, 20, IDC_ONTOP, true); y += 36
+    y += 34
+    discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, 360, 22, IDC_REMOVEOLD, false); y += 30
+    discard makeCheck(hwnd, "Display added time next to headlines", L, y, 360, 22, IDC_SHOWADDED, true); y += 30
+    discard makeCheck(hwnd, "Show publish time instead of added time", L, y, 360, 22, IDC_SHOWPUB, false); y += 30
+    discard makeCheck(hwnd, "Always on top", L, y, 200, 20, IDC_ONTOP, true); y += 44
     makeButton(hwnd, "OK",     WND_W - 270, y, 80, 28, IDC_OK)
     makeButton(hwnd, "Apply",  WND_W - 180, y, 80, 28, IDC_APPLY)
     makeButton(hwnd, "Cancel", WND_W -  90, y, 80, 28, IDC_CANCEL)
+    applyModernStyle(hwnd)
     populateDialog(hwnd)
     result = 0
 

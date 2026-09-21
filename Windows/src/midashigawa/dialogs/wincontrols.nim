@@ -69,3 +69,100 @@ proc makeButton*(parent: HWND, text: string, x, y, w, h, id: int32) =
   discard CreateWindowExW(DWORD(0), "BUTTON", text,
     DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
     x, y, w, h, parent, HMENU(id), GetModuleHandleW(nil), nil)
+
+var gUiFont: HFONT
+
+# ── Dark mode (follows the Windows "app mode" setting) ───────────────────────
+
+proc DwmSetWindowAttribute(hwnd: HWND, attr: DWORD, pv: pointer, cb: DWORD): HRESULT
+  {.stdcall, dynlib: "dwmapi.dll", importc.}
+proc SetWindowTheme(hwnd: HWND, subApp, subIdList: LPCWSTR): HRESULT
+  {.stdcall, dynlib: "uxtheme.dll", importc.}
+
+const
+  DarkBg     = COLORREF(0x00202020)  # window background
+  DarkEditBg = COLORREF(0x002B2B2B)  # edit controls
+  DarkText   = COLORREF(0x00F0F0F0)
+
+var
+  gDark: bool
+  gDarkBrush, gDarkEditBrush: HBRUSH
+
+proc systemUsesDark(): bool =
+  ## Windows Settings > Personalization > Colors > "Choose your default app mode".
+  var v, size: DWORD = 4
+  result = RegGetValueW(HKEY_CURRENT_USER,
+    r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+    "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr v, addr size) == 0 and v == 0
+
+proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
+  var cls: array[8, WCHAR]
+  discard GetClassNameW(child, cast[LPWSTR](addr cls[0]), 8)
+  let btnType = GetWindowLongW(child, GWL_STYLE) and 0xF
+  if gDark and cls[0] == WCHAR('B') and (btnType == BS_CHECKBOX or btnType == BS_AUTOCHECKBOX):
+    # A themed checkbox draws its label in the theme's (black) text color and
+    # ignores WM_CTLCOLOR*; the un-themed classic one honours it.
+    discard SetWindowTheme(child, "", "")
+  else:
+    discard SetWindowTheme(child, (if gDark: "DarkMode_Explorer" else: "Explorer"), nil)
+  1
+
+proc applyTheme(hwnd: HWND) =
+  var on: DWORD = if gDark: 1 else: 0
+  # attribute 20 (Win10 20H1+/Win11); 19 on the earlier 1903/1909 builds
+  if DwmSetWindowAttribute(hwnd, 20, addr on, 4) != 0:
+    discard DwmSetWindowAttribute(hwnd, 19, addr on, 4)
+  discard EnumChildWindows(hwnd, setChildTheme, 0)
+  discard RedrawWindow(hwnd, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN or RDW_FRAME)
+
+proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
+                     res: var LRESULT): bool =
+  ## Shared by the settings and debug window procs: paints the window and its
+  ## controls dark while Windows is in dark app mode, and re-themes live when
+  ## the setting changes. Returns true if the message was handled (`res` set).
+  case msg
+  of WM_ERASEBKGND:
+    if not gDark: return false
+    var rc: RECT
+    discard GetClientRect(hwnd, addr rc)
+    discard FillRect(HDC(wParam), addr rc, gDarkBrush)
+    res = 1
+    return true
+  of WM_CTLCOLORSTATIC, WM_CTLCOLOREDIT, WM_CTLCOLORBTN:
+    if not gDark: return false
+    var cls: array[8, WCHAR]
+    discard GetClassNameW(HWND(lParam), cast[LPWSTR](addr cls[0]), 8)
+    let isEdit = cls[0] == WCHAR('E') and cls[1] == WCHAR('d')  # "Edit" (incl. read-only)
+    let hdc = HDC(wParam)
+    discard SetTextColor(hdc, DarkText)
+    discard SetBkColor(hdc, if isEdit: DarkEditBg else: DarkBg)
+    res = cast[LRESULT](if isEdit: gDarkEditBrush else: gDarkBrush)
+    return true
+  of WM_SETTINGCHANGE:
+    let now = systemUsesDark()
+    if now != gDark:
+      gDark = now
+      applyTheme(hwnd)
+    return false
+  else:
+    return false
+
+
+proc setChildFont(child: HWND, font: LPARAM): WINBOOL {.stdcall.} =
+  discard SendMessageW(child, WM_SETFONT, WPARAM(font), 1)
+  1
+
+proc applyModernStyle*(hwndParent: HWND) =
+  ## Gives every child control Segoe UI instead of the default bitmap system
+  ## font. Call once after the controls exist. (Common Controls v6 visual
+  ## styles come from the manifest winim64.res already links in.)
+  if gUiFont == 0:
+    gUiFont = CreateFontW(-12, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET,
+      OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+      DEFAULT_PITCH or FF_DONTCARE, "Segoe UI")
+  discard EnumChildWindows(hwndParent, setChildFont, LPARAM(gUiFont))
+  if gDarkBrush == 0:
+    gDarkBrush     = CreateSolidBrush(DarkBg)
+    gDarkEditBrush = CreateSolidBrush(DarkEditBg)
+  gDark = systemUsesDark()
+  applyTheme(hwndParent)

@@ -4,6 +4,7 @@
 ## created in WM_CREATE, no dialog resource.
 
 import winim/lean
+import ./wincontrols
 
 const
   DLG_CLASS = "DTDebug"
@@ -58,6 +59,7 @@ proc layoutControls(hwnd: HWND) =
 
 proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
                    lParam: LPARAM): LRESULT {.stdcall.} =
+  if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
     discard CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "EDIT", "",
@@ -67,6 +69,7 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard CreateWindowExW(DWORD(0), "BUTTON", "Close",
       DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
       0, 0, 0, 0, hwnd, HMENU(IDC_CLOSE), GetModuleHandleW(nil), nil)
+    applyModernStyle(hwnd)
     layoutControls(hwnd)
     setInfoText(hwnd)
     result = 0
