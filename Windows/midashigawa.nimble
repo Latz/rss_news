@@ -19,5 +19,5 @@ task debug, "Debug build with console":
 
 task test, "Run the unit test suite":
   for f in ["test_model", "test_feedparse", "test_config", "test_tickerlayout", "test_fetcher",
-            "test_charset", "test_htmlsanitize", "test_winhttp", "test_compression"]:
+            "test_charset", "test_htmlsanitize", "test_winhttp", "test_compression", "test_theme"]:
     exec "nim c -r -d:debug --hints:off --app:console -o:tests/" & f & ".exe tests/" & f & ".nim"

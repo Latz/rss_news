@@ -13,6 +13,12 @@ type
     tmAdded    ## "(HH:mm)" the headline was first seen
     tmPublish  ## "(HH:mm)" the feed published it
 
+  ThemeMode* = enum
+    thSystem  ## follow the Windows app mode
+    thLight
+    thDark
+    thCustom  ## customBg/customText/customAccent
+
   Config* = object
     feeds*: seq[string]
     refreshIntervalMinutes*: int
@@ -36,6 +42,17 @@ type
     debugWidth*: int   # debug window's outer size; 0 = default
     debugHeight*: int
     windowOpacity*: float
+    themeMode*: ThemeMode
+    customBg*: int      # 0xRRGGBB, used when themeMode == thCustom
+    customText*: int
+    customAccent*: int
+    userAgent*: string  # "" -> the built-in default
+    proxyServer*: string # "" -> the Windows default proxy; else "host:port"
+    parallelRequests*: int # fetch worker threads (feeds of one host stay sequential)
+    maxFps*: int        # 0 = display refresh rate
+    pauseOnHover*: bool
+    pauseOnFullscreen*: bool
+    autostart*: bool    # mirrors the HKCU Run entry (see autostart.nim)
     timestampMode*: TimestampMode # which time, if any, follows each title
     alwaysOnTop*: bool
     windowX*: int
@@ -62,6 +79,17 @@ proc defaultConfig*(): Config =
     debugWidth: 0,
     debugHeight: 0,
     windowOpacity: 0.9,
+    themeMode: thSystem,
+    customBg: 0x141414,
+    customText: 0xF0F0F0,
+    customAccent: 0x409CFF,
+    userAgent: "Midashigawa/1.0",
+    proxyServer: "",
+    parallelRequests: 4,
+    maxFps: 0,
+    pauseOnHover: true,
+    pauseOnFullscreen: false,
+    autostart: false,
     timestampMode: tmAdded,
     alwaysOnTop: true,
     windowX: 200,
@@ -168,6 +196,33 @@ proc loadConfig*(path: string = configFile()): Config =
       of "added":   result.timestampMode = tmAdded
       of "publish": result.timestampMode = tmPublish
       else: discard
+    if node.hasKey("themeMode") and node["themeMode"].kind == JString:
+      case node["themeMode"].str
+      of "system": result.themeMode = thSystem
+      of "light":  result.themeMode = thLight
+      of "dark":   result.themeMode = thDark
+      of "custom": result.themeMode = thCustom
+      else: discard
+    if node.hasKey("customBg") and node["customBg"].kind == JInt:
+      result.customBg = node["customBg"].getInt() and 0xFFFFFF
+    if node.hasKey("customText") and node["customText"].kind == JInt:
+      result.customText = node["customText"].getInt() and 0xFFFFFF
+    if node.hasKey("customAccent") and node["customAccent"].kind == JInt:
+      result.customAccent = node["customAccent"].getInt() and 0xFFFFFF
+    if node.hasKey("userAgent") and node["userAgent"].kind == JString:
+      result.userAgent = node["userAgent"].str
+    if node.hasKey("proxyServer") and node["proxyServer"].kind == JString:
+      result.proxyServer = node["proxyServer"].str
+    if node.hasKey("parallelRequests") and node["parallelRequests"].kind == JInt:
+      result.parallelRequests = clamp(node["parallelRequests"].getInt(), 1, 16)
+    if node.hasKey("maxFps") and node["maxFps"].kind == JInt:
+      result.maxFps = node["maxFps"].getInt()
+    if node.hasKey("pauseOnHover") and node["pauseOnHover"].kind == JBool:
+      result.pauseOnHover = node["pauseOnHover"].getBool()
+    if node.hasKey("pauseOnFullscreen") and node["pauseOnFullscreen"].kind == JBool:
+      result.pauseOnFullscreen = node["pauseOnFullscreen"].getBool()
+    if node.hasKey("autostart") and node["autostart"].kind == JBool:
+      result.autostart = node["autostart"].getBool()
     if node.hasKey("alwaysOnTop") and node["alwaysOnTop"].kind == JBool:
       result.alwaysOnTop = node["alwaysOnTop"].getBool()
     if node.hasKey("windowX") and node["windowX"].kind == JInt:
@@ -203,9 +258,34 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
                       of tmNone: "none"
                       of tmAdded: "added"
                       of tmPublish: "publish"),
+    "themeMode": (case cfg.themeMode
+                  of thSystem: "system"
+                  of thLight: "light"
+                  of thDark: "dark"
+                  of thCustom: "custom"),
+    "customBg": cfg.customBg,
+    "customText": cfg.customText,
+    "customAccent": cfg.customAccent,
+    "userAgent": cfg.userAgent,
+    "proxyServer": cfg.proxyServer,
+    "parallelRequests": cfg.parallelRequests,
+    "maxFps": cfg.maxFps,
+    "pauseOnHover": cfg.pauseOnHover,
+    "pauseOnFullscreen": cfg.pauseOnFullscreen,
+    "autostart": cfg.autostart,
     "alwaysOnTop": cfg.alwaysOnTop,
     "windowX": cfg.windowX,
     "windowY": cfg.windowY,
     "screenName": cfg.screenName,
   }
   writeFile(path, node.pretty)
+
+proc isConfigFile*(path: string): bool =
+  ## True when `path` is a readable JSON object with a "feeds" array -- the
+  ## check before importing a config (loadConfig alone silently falls back to
+  ## defaults for anything else).
+  try:
+    let node = parseJson(readFile(path))
+    node.kind == JObject and node.hasKey("feeds") and node["feeds"].kind == JArray
+  except CatchableError:
+    false

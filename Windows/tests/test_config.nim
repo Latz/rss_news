@@ -34,7 +34,11 @@ suite "config.defaultConfig":
     check c.fontPointSize == 10
     check c.tickerWidth == 480
     check c.windowOpacity == 0.9
-    check c.showAddedTime == true
+    check c.timestampMode == tmAdded
+    check c.themeMode == thSystem
+    check c.userAgent == "Midashigawa/1.0"
+    check c.parallelRequests == 4
+    check c.pauseOnHover
     check c.alwaysOnTop == true
     check c.screenName == ""
 
@@ -172,7 +176,7 @@ suite "config.loadConfig":
       c.fontPointSize = 12
       c.tickerWidth = 700
       c.windowOpacity = 0.75
-      c.showAddedTime = false
+      c.timestampMode = tmNone
       c.alwaysOnTop = false
       c.windowX = 123
       c.windowY = 456
@@ -337,3 +341,58 @@ suite "config.pruneFeedStates":
     states["https://b.example/rss"] = FeedState()
     let pruned = pruneFeedStates(states, @["https://a.example/rss", "https://b.example/rss"])
     check pruned.len == 2
+
+suite "config: advanced options":
+  test "new fields round-trip through save/load":
+    withTempFile(path, "adv"):
+      var c = defaultConfig()
+      c.themeMode = thCustom
+      c.customBg = 0x102030
+      c.customText = 0xA0B0C0
+      c.customAccent = 0x00FF7F
+      c.userAgent = "Test/2.0"
+      c.proxyServer = "proxy.example:8080"
+      c.parallelRequests = 7
+      c.maxFps = 30
+      c.pauseOnHover = false
+      c.pauseOnFullscreen = true
+      c.autostart = true
+      saveConfig(c, path)
+      let l = loadConfig(path)
+      check l.themeMode == thCustom
+      check l.customBg == 0x102030
+      check l.customText == 0xA0B0C0
+      check l.customAccent == 0x00FF7F
+      check l.userAgent == "Test/2.0"
+      check l.proxyServer == "proxy.example:8080"
+      check l.parallelRequests == 7
+      check l.maxFps == 30
+      check l.pauseOnHover == false
+      check l.pauseOnFullscreen == true
+      check l.autostart == true
+
+  test "an old config without the new keys gets the defaults":
+    withTempFile(path, "old"):
+      writeFile(path, """{"feeds": ["https://a.example/rss"], "scrollSpeedPxPerSec": 50}""")
+      let l = loadConfig(path)
+      check l.scrollSpeedPxPerSec == 50
+      check l.themeMode == thSystem
+      check l.parallelRequests == 4
+      check l.pauseOnHover == true
+
+  test "parallelRequests is clamped, an unknown themeMode is ignored":
+    withTempFile(path, "clamp"):
+      writeFile(path, """{"parallelRequests": 99, "themeMode": "neon"}""")
+      let l = loadConfig(path)
+      check l.parallelRequests == 16
+      check l.themeMode == thSystem
+
+  test "isConfigFile accepts only a JSON object with a feeds array":
+    withTempFile(path, "isc"):
+      writeFile(path, """{"feeds": []}""")
+      check isConfigFile(path)
+      writeFile(path, """{"other": 1}""")
+      check not isConfigFile(path)
+      writeFile(path, "not json")
+      check not isConfigFile(path)
+    check not isConfigFile(tempPath("missing"))
