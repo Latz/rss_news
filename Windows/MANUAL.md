@@ -71,9 +71,12 @@ Opened from the hamburger menu's **Settings...**. Fields:
   headlines stay but are dimmed. Checked: old headlines disappear from
   the ticker entirely instead.
 - **Theme** — *System Default* follows the Windows light/dark app mode;
-  *Light* and *Dark* force one look; *Custom* uses the colours from
-  Advanced. It changes the ticker, the Settings/Debug windows and the
-  hamburger menu together, and previews live.
+  *Dark Minimal*, *Paper & Ink* and *Cyberpunk* are fixed colour sets;
+  *Custom* uses your own colours from Advanced. Picking a preset copies its
+  colours into the custom fields (so you can start from it), and changing
+  a colour in Advanced switches Theme to *Custom*. The theme applies to the
+  ticker, the Settings/Debug windows and the hamburger menu, and previews
+  live (Cancel undoes it).
 - **Timestamp display** — none, the time a headline was first seen, or the
   time its feed published it, e.g. "(14:32)", after its title.
 - **Always on top** — same setting as the hamburger menu's toggle.
@@ -83,7 +86,7 @@ Opened from the hamburger menu's **Settings...**. Fields:
 The **Advanced...** button (bottom left) opens a second window:
 
 - **Custom Colors** — background, text and accent/hover colour (native
-  colour picker). Only active while Theme is *Custom*.
+  colour picker). Changing one switches Theme to *Custom*.
 - **Network & Fetching** — the *User agent* sent with requests, an *HTTP
   proxy* (`host:port`; empty uses the Windows setting), the number of
   *Parallel requests* (feeds of the same host are still fetched one after

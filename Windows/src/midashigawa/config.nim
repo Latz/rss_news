@@ -13,11 +13,12 @@ type
     tmAdded    ## "(HH:mm)" the headline was first seen
     tmPublish  ## "(HH:mm)" the feed published it
 
-  ThemeMode* = enum
-    thSystem  ## follow the Windows app mode
-    thLight
-    thDark
-    thCustom  ## customBg/customText/customAccent
+  ThemeKind* = enum
+    tkSystem      ## follow the Windows light/dark app mode
+    tkDarkMinimal ## fixed presets, see theme.nim
+    tkPaperInk
+    tkCyberpunk
+    tkCustom      ## customBg/customText/customAccent
 
   Config* = object
     feeds*: seq[string]
@@ -42,7 +43,7 @@ type
     debugWidth*: int   # debug window's outer size; 0 = default
     debugHeight*: int
     windowOpacity*: float
-    themeMode*: ThemeMode
+    themeKind*: ThemeKind
     customBg*: int      # 0xRRGGBB, used when themeMode == thCustom
     customText*: int
     customAccent*: int
@@ -79,10 +80,11 @@ proc defaultConfig*(): Config =
     debugWidth: 0,
     debugHeight: 0,
     windowOpacity: 0.9,
-    themeMode: thSystem,
-    customBg: 0x141414,
-    customText: 0xF0F0F0,
-    customAccent: 0x409CFF,
+    themeKind: tkSystem,
+    # custom colours start as the Dark Minimal preset
+    customBg: 0x1E1E1E,
+    customText: 0xE0E0E0,
+    customAccent: 0x0078D4,
     userAgent: "Midashigawa/1.0",
     proxyServer: "",
     parallelRequests: 4,
@@ -196,12 +198,13 @@ proc loadConfig*(path: string = configFile()): Config =
       of "added":   result.timestampMode = tmAdded
       of "publish": result.timestampMode = tmPublish
       else: discard
-    if node.hasKey("themeMode") and node["themeMode"].kind == JString:
-      case node["themeMode"].str
-      of "system": result.themeMode = thSystem
-      of "light":  result.themeMode = thLight
-      of "dark":   result.themeMode = thDark
-      of "custom": result.themeMode = thCustom
+    if node.hasKey("themeKind") and node["themeKind"].kind == JString:
+      case node["themeKind"].str
+      of "system":      result.themeKind = tkSystem
+      of "darkMinimal": result.themeKind = tkDarkMinimal
+      of "paperInk":    result.themeKind = tkPaperInk
+      of "cyberpunk":   result.themeKind = tkCyberpunk
+      of "custom":      result.themeKind = tkCustom
       else: discard
     if node.hasKey("customBg") and node["customBg"].kind == JInt:
       result.customBg = node["customBg"].getInt() and 0xFFFFFF
@@ -258,11 +261,12 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
                       of tmNone: "none"
                       of tmAdded: "added"
                       of tmPublish: "publish"),
-    "themeMode": (case cfg.themeMode
-                  of thSystem: "system"
-                  of thLight: "light"
-                  of thDark: "dark"
-                  of thCustom: "custom"),
+    "themeKind": (case cfg.themeKind
+                  of tkSystem: "system"
+                  of tkDarkMinimal: "darkMinimal"
+                  of tkPaperInk: "paperInk"
+                  of tkCyberpunk: "cyberpunk"
+                  of tkCustom: "custom"),
     "customBg": cfg.customBg,
     "customText": cfg.customText,
     "customAccent": cfg.customAccent,

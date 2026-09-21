@@ -10,16 +10,42 @@ check "blend 0 keeps a, 100 gives b", blend(0x102030, 0xF0E0D0, 0) == 0x102030 a
                                       blend(0x102030, 0xF0E0D0, 100) == 0xF0E0D0
 check "blend mixes per channel", blend(0x000000, 0xFEFEFE, 50) == 0x7F7F7F
 check "luminance of black/white", luminance(0) == 0 and luminance(0xFFFFFF) == 255
-check "system mode follows the system", isDark(thSystem, 0, true) and not isDark(thSystem, 0, false)
-check "light/dark ignore the system", not isDark(thLight, 0, true) and isDark(thDark, 0xFFFFFF, false)
-check "custom decides by background luminance",
-  isDark(thCustom, 0x101010, false) and not isDark(thCustom, 0xF0F0F0, true)
-let dark  = resolvePalette(thDark,  0, 0, 0, false)
-let light = resolvePalette(thLight, 0, 0, 0, true)
-check "dark preset keeps the original colours", dark.bg == 0x141414 and dark.text == 0xF0F0F0
-check "light differs from dark", light.bg != dark.bg and light.text != dark.text
-check "system palette follows systemDark", resolvePalette(thSystem, 0, 0, 0, true) == dark and
-                                          resolvePalette(thSystem, 0, 0, 0, false) == light
-let cust = resolvePalette(thCustom, 0x123456, 0xABCDEF, 0x00FF00, false)
-check "custom uses the user colours", cust.bg == 0x123456 and cust.text == 0xABCDEF and cust.accent == 0x00FF00
-check "old colour lies between text and bg", cust.oldColor == blend(0xABCDEF, 0x123456, 45)
+
+check "presets have the specified colours",
+  presetColors(tkDarkMinimal) == (bg: 0x1E1E1E, text: 0xE0E0E0, accent: 0x0078D4, muted: 0x888888) and
+  presetColors(tkPaperInk)    == (bg: 0xF7F6F3, text: 0x111111, accent: 0xC0392B, muted: 0x666666) and
+  presetColors(tkCyberpunk)   == (bg: 0x0D0B18, text: 0x00F3FF, accent: 0xFF0055, muted: 0x9D00FF)
+check "only the three named themes are presets",
+  isPreset(tkDarkMinimal) and isPreset(tkPaperInk) and isPreset(tkCyberpunk) and
+  not isPreset(tkSystem) and not isPreset(tkCustom)
+
+check "system dialogs follow Windows", isDark(tkSystem, 0, true) and not isDark(tkSystem, 0, false)
+check "presets decide dark/light by their background",
+  isDark(tkDarkMinimal, 0, false) and isDark(tkCyberpunk, 0xFFFFFF, false) and
+  not isDark(tkPaperInk, 0, true)
+check "custom decides by its background",
+  isDark(tkCustom, 0x101010, false) and not isDark(tkCustom, 0xF0F0F0, true)
+
+let dark = resolvePalette(tkDarkMinimal, 0, 0, 0, false)
+check "palette of a preset uses its colours",
+  dark.bg == 0x1E1E1E and dark.text == 0xE0E0E0 and dark.accent == 0x0078D4 and
+  dark.newColor == 0x0078D4 and dark.oldColor == 0x888888
+let cyber = resolvePalette(tkCyberpunk, 0, 0, 0, true)
+check "cyberpunk palette", cyber.bg == 0x0D0B18 and cyber.text == 0x00F3FF and cyber.oldColor == 0x9D00FF
+check "system palette follows Windows",
+  resolvePalette(tkSystem, 0, 0, 0, true).bg == 0x141414 and
+  resolvePalette(tkSystem, 0, 0, 0, false).bg == 0xF3F3F3
+let cust = resolvePalette(tkCustom, 0x123456, 0xABCDEF, 0x00FF00, false)
+check "custom uses the user colours", cust.bg == 0x123456 and cust.text == 0xABCDEF and
+                                      cust.accent == 0x00FF00 and cust.newColor == 0x00FF00
+check "custom dims towards the background", cust.oldColor == blend(0xABCDEF, 0x123456, 45)
+
+var cfg = defaultConfig()
+applyThemePreset(tkCyberpunk, cfg)
+check "applying a preset selects it and fills the custom colours",
+  cfg.themeKind == tkCyberpunk and cfg.customBg == 0x0D0B18 and
+  cfg.customText == 0x00F3FF and cfg.customAccent == 0xFF0055
+applyThemePreset(tkCustom, cfg)
+check "choosing Custom keeps the colours", cfg.themeKind == tkCustom and cfg.customBg == 0x0D0B18
+applyThemePreset(tkSystem, cfg)
+check "choosing System keeps the colours", cfg.themeKind == tkSystem and cfg.customAccent == 0xFF0055

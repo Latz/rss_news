@@ -35,7 +35,7 @@ suite "config.defaultConfig":
     check c.tickerWidth == 480
     check c.windowOpacity == 0.9
     check c.timestampMode == tmAdded
-    check c.themeMode == thSystem
+    check c.themeKind == tkSystem
     check c.userAgent == "Midashigawa/1.0"
     check c.parallelRequests == 4
     check c.pauseOnHover
@@ -346,7 +346,7 @@ suite "config: advanced options":
   test "new fields round-trip through save/load":
     withTempFile(path, "adv"):
       var c = defaultConfig()
-      c.themeMode = thCustom
+      c.themeKind = tkCyberpunk
       c.customBg = 0x102030
       c.customText = 0xA0B0C0
       c.customAccent = 0x00FF7F
@@ -359,7 +359,7 @@ suite "config: advanced options":
       c.autostart = true
       saveConfig(c, path)
       let l = loadConfig(path)
-      check l.themeMode == thCustom
+      check l.themeKind == tkCyberpunk
       check l.customBg == 0x102030
       check l.customText == 0xA0B0C0
       check l.customAccent == 0x00FF7F
@@ -376,16 +376,16 @@ suite "config: advanced options":
       writeFile(path, """{"feeds": ["https://a.example/rss"], "scrollSpeedPxPerSec": 50}""")
       let l = loadConfig(path)
       check l.scrollSpeedPxPerSec == 50
-      check l.themeMode == thSystem
+      check l.themeKind == tkSystem
       check l.parallelRequests == 4
       check l.pauseOnHover == true
 
-  test "parallelRequests is clamped, an unknown themeMode is ignored":
+  test "parallelRequests is clamped, an unknown themeKind is ignored":
     withTempFile(path, "clamp"):
-      writeFile(path, """{"parallelRequests": 99, "themeMode": "neon"}""")
+      writeFile(path, """{"parallelRequests": 99, "themeKind": "neon"}""")
       let l = loadConfig(path)
       check l.parallelRequests == 16
-      check l.themeMode == thSystem
+      check l.themeKind == tkSystem
 
   test "isConfigFile accepts only a JSON object with a feeds array":
     withTempFile(path, "isc"):

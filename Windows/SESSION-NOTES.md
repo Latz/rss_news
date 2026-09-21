@@ -48,9 +48,9 @@ Zum Weitermachen. Alles unten ist committet (Branch `d2d`, letzter Commit `48897
 - Messwerte (Ticker scrollt, 1720 px): ca. 3–5 % eines Kerns, keine Handle-/Speicherlecks.
 
 **Advanced-Optionen (Branch `advancedoptions`)**
-- Config (`config.nim`): `themeMode` (`thSystem/thLight/thDark/thCustom`) + `customBg/Text/Accent` (0xRRGGBB), `userAgent`, `proxyServer`, `parallelRequests` (1-16),
+- Config (`config.nim`): `themeKind` (`ThemeKind`: `tkSystem/tkDarkMinimal/tkPaperInk/tkCyberpunk/tkCustom`, JSON `themeKind`) + `customBg/Text/Accent` (0xRRGGBB), `userAgent`, `proxyServer`, `parallelRequests` (1-16),
   `maxFps` (0 = Bildwiederholrate), `pauseOnHover`, `pauseOnFullscreen`, `autostart`; `isConfigFile` prüft Importdateien.
-- `theme.nim` (rein, `tests/test_theme.nim`): `Palette`, `resolvePalette`, `isDark`. Der Ticker baut seine D2D-Brushes bei `themeGen`-Wechsel neu (`gpu.setBrushColors`);
+- `theme.nim` (rein, `tests/test_theme.nim`): `Palette`, `resolvePalette`, `isDark`, `presetColors`, `applyThemePreset` (kopiert Preset-Farben in die custom-Felder; im Dropdown und beim Öffnen von Advanced aufgerufen; Farbänderung in Advanced setzt `tkCustom`). Der Ticker baut seine D2D-Brushes bei `themeGen`-Wechsel neu (`gpu.setBrushColors`);
   `applyTheme` in midashigawa.nim läuft bei jedem `applyConfig` (auch Cancel) und beim Dropdown-Preview. Dialoge/Popup-Menü: `wincontrols.setDialogTheme` (-1 System, 0 hell, 1 dunkel),
   `retheme(hwnd)`; Popup nutzt `SetPreferredAppMode` 1/2/3. Bei "System Default" folgt der Ticker über `WM_SETTINGCHANGE` (`gState.onSettingChange`).
 - Advanced-Dialog: `showAdvancedSettingsDialog(hwndParent, var cfg): bool` (modal, eigene Nachrichtenschleife). Vollbild-Pause: `SHQueryUserNotificationState` (Zustand 2/3),

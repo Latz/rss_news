@@ -1,11 +1,15 @@
-## Ticker colour palettes for the theme presets (System Default / Light / Dark /
-## Custom). Pure logic, no Win32 -- see tests/test_theme.nim.
+## Ticker colour palettes for the theme presets (System Default / Dark Minimal /
+## Paper & Ink / Cyberpunk / Custom). Pure logic, no Win32 -- see
+## tests/test_theme.nim.
 
 import ./config
 
-type Palette* = object
-  ## All 0xRRGGBB.
-  bg*, text*, accent*, newColor*, oldColor*, hamBg*, hamIcon*, loadColor*: int
+type
+  Palette* = object
+    ## All 0xRRGGBB.
+    bg*, text*, accent*, newColor*, oldColor*, hamBg*, hamIcon*, loadColor*: int
+
+  PresetColors* = tuple[bg, text, accent, muted: int]
 
 proc blend*(a, b: int, weightB: int): int =
   ## Per-channel mix of two 0xRRGGBB colours; weightB in 0..100 is b's share.
@@ -18,27 +22,51 @@ proc luminance*(rgb: int): int =
   ## Perceived brightness 0..255 (Rec. 601 weights).
   (((rgb shr 16) and 0xFF) * 299 + ((rgb shr 8) and 0xFF) * 587 + (rgb and 0xFF) * 114) div 1000
 
-proc isDark*(mode: ThemeMode, customBg: int, systemDark: bool): bool =
-  case mode
-  of thSystem: systemDark
-  of thLight:  false
-  of thDark:   true
-  of thCustom: luminance(customBg) < 128
+proc presetColors*(kind: ThemeKind): PresetColors =
+  ## The fixed colours of a named preset (tkSystem/tkCustom have none: zero).
+  case kind
+  of tkDarkMinimal: (bg: 0x1E1E1E, text: 0xE0E0E0, accent: 0x0078D4, muted: 0x888888)
+  of tkPaperInk:    (bg: 0xF7F6F3, text: 0x111111, accent: 0xC0392B, muted: 0x666666)
+  of tkCyberpunk:   (bg: 0x0D0B18, text: 0x00F3FF, accent: 0xFF0055, muted: 0x9D00FF)
+  else:             (bg: 0, text: 0, accent: 0, muted: 0)
 
-proc resolvePalette*(mode: ThemeMode, customBg, customText, customAccent: int,
+proc isPreset*(kind: ThemeKind): bool = kind in {tkDarkMinimal, tkPaperInk, tkCyberpunk}
+
+proc applyThemePreset*(kind: ThemeKind, cfg: var Config) =
+  ## Selecting a named preset copies its colours into the custom colour
+  ## fields (so the Advanced window shows them and editing one there turns the
+  ## theme into Custom) and makes it the active theme. System/Custom keep the
+  ## colours as they are.
+  cfg.themeKind = kind
+  if isPreset(kind):
+    let c = presetColors(kind)
+    cfg.customBg = c.bg; cfg.customText = c.text; cfg.customAccent = c.accent
+
+proc isDark*(kind: ThemeKind, customBg: int, systemDark: bool): bool =
+  ## Whether dialogs and menus should be dark for this theme.
+  case kind
+  of tkSystem: systemDark
+  of tkCustom: luminance(customBg) < 128
+  else:        luminance(presetColors(kind).bg) < 128
+
+proc resolvePalette*(kind: ThemeKind, customBg, customText, customAccent: int,
                      systemDark: bool): Palette =
-  var bg, text, accent, newColor: int
-  case mode
-  of thCustom:
-    bg = customBg; text = customText; accent = customAccent
-    newColor = if luminance(customBg) < 128: 0xFF6464 else: 0xC82828
-  else:
-    if isDark(mode, customBg, systemDark):
+  var bg, text, accent, newColor, muted: int
+  case kind
+  of tkSystem:
+    if systemDark:
       bg = 0x141414; text = 0xF0F0F0; accent = 0x409CFF; newColor = 0xFF6464
     else:
       bg = 0xF3F3F3; text = 0x1E1E1E; accent = 0x0067C0; newColor = 0xC82828
+    muted = blend(text, bg, 45)
+  of tkCustom:
+    bg = customBg; text = customText; accent = customAccent; newColor = customAccent
+    muted = blend(text, bg, 45)
+  else:
+    let c = presetColors(kind)
+    bg = c.bg; text = c.text; accent = c.accent; newColor = c.accent; muted = c.muted
   Palette(bg: bg, text: text, accent: accent, newColor: newColor,
-          oldColor:  blend(text, bg, 45),   # dimmed (old) headlines
+          oldColor:  muted,               # dimmed (old) headlines
           hamBg:     blend(bg, text, 8),
           hamIcon:   text,
-          loadColor: blend(text, bg, 15))
+          loadColor: if kind.isPreset: muted else: blend(text, bg, 15))

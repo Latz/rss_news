@@ -86,11 +86,9 @@ proc addTabStop(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
   1
 
 proc updateColorState(hwnd: HWND) =
-  let custom = gWork.themeMode == thCustom
-  for id in [IDC_BGBTN, IDC_TEXTBTN, IDC_ACCBTN]:
-    discard EnableWindow(GetDlgItem(hwnd, id.int32), if custom: TRUE else: FALSE)
   setText(hwnd, IDC_COLORNOTE,
-          if custom: "" else: "Active when Theme is set to Custom.")
+          if gWork.themeKind == tkCustom: "Used by Theme: Custom."
+          else: "Changing a colour switches Theme to Custom.")
   setSwatch(0, gWork.customBg); setSwatch(1, gWork.customText); setSwatch(2, gWork.customAccent)
 
 proc populate(hwnd: HWND) =
@@ -127,6 +125,18 @@ proc pickColor(hwnd: HWND, current: int): int =
   cc.Flags        = DWORD(CC_RGBINIT or CC_FULLOPEN or CC_ENABLEHOOK)
   cc.lpfnHook     = darkDialogHook
   if ChooseColorW(addr cc) != 0: fromColorRef(cc.rgbResult) else: current
+
+proc changeColor(hwnd: HWND, current: int, idx: int) =
+  ## Picks a new colour for swatch `idx`; an actual change makes the theme Custom.
+  let picked = pickColor(hwnd, current)
+  if picked == current: return
+  case idx
+  of 0: gWork.customBg = picked
+  of 1: gWork.customText = picked
+  else: gWork.customAccent = picked
+  gWork.themeKind = tkCustom
+  setSwatch(idx, picked)
+  updateColorState(hwnd)
 
 proc fileDialog(hwnd: HWND, save: bool): string =
   ## Export (save) / import (open) file picker for *.json; "" when cancelled.
@@ -249,9 +259,9 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   of WM_COMMAND:
     let id = LOWORD(wParam)
     case id
-    of IDC_BGBTN:   gWork.customBg     = pickColor(hwnd, gWork.customBg);     setSwatch(0, gWork.customBg)
-    of IDC_TEXTBTN: gWork.customText   = pickColor(hwnd, gWork.customText);   setSwatch(1, gWork.customText)
-    of IDC_ACCBTN:  gWork.customAccent = pickColor(hwnd, gWork.customAccent);  setSwatch(2, gWork.customAccent)
+    of IDC_BGBTN:   changeColor(hwnd, gWork.customBg, 0)
+    of IDC_TEXTBTN: changeColor(hwnd, gWork.customText, 1)
+    of IDC_ACCBTN:  changeColor(hwnd, gWork.customAccent, 2)
     of IDC_EXPORT:  doExport(hwnd)
     of IDC_IMPORT:  doImport(hwnd)
     of IDC_OK:

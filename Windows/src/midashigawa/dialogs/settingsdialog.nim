@@ -6,6 +6,7 @@ import winim/lean
 import winim/inc/commdlg
 import std/strutils
 import ../config
+import ../theme
 import ./wincontrols
 import ./advanceddialog
 
@@ -82,7 +83,7 @@ proc readDialogToConfig(hwnd: HWND): Config =
   result.timestampMode          = TimestampMode(clamp(tsSel, 0, ord(high(TimestampMode))))
   result.alwaysOnTop            = getCheckBox(hwnd, IDC_ONTOP)
   let thSel = SendMessageW(GetDlgItem(hwnd, IDC_THEME), CB_GETCURSEL, 0, 0).int
-  result.themeMode              = ThemeMode(clamp(thSel, 0, ord(high(ThemeMode))))
+  result.themeKind              = ThemeKind(clamp(thSel, 0, ord(high(ThemeKind))))
 
 proc populateDialog(hwnd: HWND) =
   let cfg = gCtx.current
@@ -105,7 +106,7 @@ proc populateDialog(hwnd: HWND) =
   SendMessageW(GetDlgItem(hwnd, IDC_REMOVEOLD), BM_SETCHECK,
     if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
   discard SendMessageW(GetDlgItem(hwnd, IDC_TIMESTAMP), CB_SETCURSEL, WPARAM(ord(cfg.timestampMode)), 0)
-  discard SendMessageW(GetDlgItem(hwnd, IDC_THEME), CB_SETCURSEL, WPARAM(ord(cfg.themeMode)), 0)
+  discard SendMessageW(GetDlgItem(hwnd, IDC_THEME), CB_SETCURSEL, WPARAM(ord(cfg.themeKind)), 0)
   SendMessageW(GetDlgItem(hwnd, IDC_ONTOP), BM_SETCHECK,
     if cfg.alwaysOnTop: BST_CHECKED else: BST_UNCHECKED, 0)
 
@@ -151,7 +152,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     let cbTheme = CreateWindowExW(DWORD(0), "COMBOBOX", "",
       DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
       EX, y, 150, 120, hwnd, HMENU(IDC_THEME), GetModuleHandleW(nil), nil)
-    for item in ["System Default", "Light", "Dark", "Custom"]:
+    for item in ["System Default", "Dark Minimal", "Paper & Ink", "Cyberpunk", "Custom"]:
       let w = newWideCString(item)
       discard SendMessageW(cbTheme, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr w[0]))
     y += 34
@@ -186,8 +187,11 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   of WM_COMMAND:
     let id = LOWORD(wParam)
     if id == IDC_THEME and HIWORD(wParam) == CBN_SELCHANGE:
-      # live preview on the ticker; the dialogs follow the preset at once
-      if not gCtx.onPreview.isNil: gCtx.onPreview(readDialogToConfig(hwnd))
+      # a preset's colours go into the custom colour fields; the ticker and the
+      # dialogs follow at once (Cancel restores the original config)
+      gCtx.current = readDialogToConfig(hwnd)
+      applyThemePreset(gCtx.current.themeKind, gCtx.current)
+      if not gCtx.onPreview.isNil: gCtx.onPreview(gCtx.current)
       retheme(hwnd)
     elif id == IDC_FONTBTN:
       var lf: LOGFONTW
@@ -225,8 +229,11 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
                        newWideCString(fam & ", " & $pt & "pt"))
     elif id == IDC_ADVANCED:
       gCtx.current = readDialogToConfig(hwnd)   # the dialog sees the current Theme choice
+      applyThemePreset(gCtx.current.themeKind, gCtx.current)   # swatches show the active preset colours
       if showAdvancedSettingsDialog(hwnd, gCtx.current):
-        populateDialog(hwnd)
+        populateDialog(hwnd)   # also flips the Theme dropdown to Custom after a colour edit
+        if not gCtx.onPreview.isNil: gCtx.onPreview(gCtx.current)
+        retheme(hwnd)
     elif id == IDC_APPLY:
       let newCfg = readDialogToConfig(hwnd)
       gCtx.original = newCfg   # update baseline so Cancel won't revert past this point

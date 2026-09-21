@@ -114,14 +114,14 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     pendingBypassDisabled = pendingBypassDisabled or bypassDisabled
 
 proc themePalette(c: Config): Palette =
-  resolvePalette(c.themeMode, c.customBg, c.customText, c.customAccent, systemUsesDark())
+  resolvePalette(c.themeKind, c.customBg, c.customText, c.customAccent, systemUsesDark())
 
 proc applyTheme(c: Config) =
   ## Ticker palette plus the dialogs'/popup menu's light-dark mode. Always
   ## applied (not only on a change) so Cancel undoes a live preview.
   setTheme(themePalette(c))
-  setDialogTheme(if c.themeMode == thSystem: -1
-                 elif isDark(c.themeMode, c.customBg, false): 1 else: 0)
+  setDialogTheme(if c.themeKind == tkSystem: -1
+                 elif isDark(c.themeKind, c.customBg, false): 1 else: 0)
 
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
@@ -294,7 +294,7 @@ proc main() =
     doRefresh()
 
   gState.onSettingChange = proc() =
-    if cfg.themeMode == thSystem: applyTheme(cfg)   # Windows switched light/dark
+    if cfg.themeKind == tkSystem: applyTheme(cfg)   # Windows switched light/dark
 
   gState.onGeomChanged = proc() =
     savePosition()
