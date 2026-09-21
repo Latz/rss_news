@@ -52,8 +52,7 @@ saves the current position automatically.
 
 Opened from the hamburger menu's **Settings...**. Fields:
 
-- **Feeds** — a summary such as "5 feeds configured (4 active)". Click
-  **Manage Feeds...** to open the feed manager:
+- **Feeds** — the **Manage Feeds...** button opens the feed manager:
   - The list shows, per feed, an *Enabled* checkbox (a turned-off feed is
     neither fetched nor shown), its *Display Name* (your custom name, else the feed's own channel title once it
     has been fetched or tested, else the URL), its *URL* and its last

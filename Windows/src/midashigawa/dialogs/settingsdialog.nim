@@ -18,10 +18,9 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS  = "DTSettings"
   WND_W      = 440
-  WND_H      = 528
+  WND_H      = 494
 
   # Control IDs
-  IDC_FEEDSUM    = 2001
   IDC_FEEDMGR    = 2023
   IDC_REFRESH    = 2002
   IDC_SPEED      = 2003
@@ -83,7 +82,6 @@ proc readDialogToConfig(hwnd: HWND): Config =
 
 proc populateDialog(hwnd: HWND) =
   let cfg = gCtx.current
-  SetWindowTextW(GetDlgItem(hwnd, IDC_FEEDSUM), newWideCString(feedSummary(cfg.feeds)))
   SetWindowTextW(GetDlgItem(hwnd, IDC_REFRESH),  newWideCString($cfg.refreshIntervalMinutes))
   SetWindowTextW(GetDlgItem(hwnd, IDC_SPEED),    newWideCString($cfg.scrollSpeedPxPerSec))
   SetWindowTextW(GetDlgItem(hwnd, IDC_MAXITEMS), newWideCString($cfg.maxItemsPerFeed))
@@ -114,11 +112,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     var y: int32 = 16
 
     makeLabel(hwnd, "Feeds:", L, y + 3, LW, 20)
-    discard CreateWindowExW(DWORD(0), "STATIC", "",
-      DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
-      EX, y + 3, R - EX, 20, hwnd, HMENU(IDC_FEEDSUM), GetModuleHandleW(nil), nil)
-    y += 30
-    makeButton(hwnd, "Manage Feeds...", EX, y, 130, 26, IDC_FEEDMGR); y += 38
+    makeButton(hwnd, "Manage Feeds...", EX, y - 1, 130, 26, IDC_FEEDMGR); y += 34
     makeLabel(hwnd, "Refresh interval (min):", L, y + 3, LW, 20)
     discard makeEdit(hwnd, "", EX, y, NumW, 22, IDC_REFRESH); y += 34
     makeLabel(hwnd, "Scroll speed (px/sec):", L, y + 3, LW, 20)
