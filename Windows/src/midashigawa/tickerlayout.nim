@@ -1,7 +1,7 @@
 ## Pure ticker-layout logic: the headline segment shape and the wraparound
-## hit-testing/dedup-key math that TickerWidget (tickerwindow.nim) uses.
-## Deliberately kept Qt-free (only depends on ./model) so it's testable
-## without the Qt toolchain -- see tests/test_tickerlayout.nim.
+## hit-testing/dedup-key/scroll-anchoring math the ticker window
+## (tickerwindow/) uses. Deliberately free of Win32 (only depends on ./model)
+## so it is testable on its own -- see tests/test_tickerlayout.nim.
 
 import std/[strutils, times, hashes, uri, math]
 import ./model
@@ -75,9 +75,10 @@ proc headlineKey*(h: Headline): string =
 proc firstVisibleIndex*(segments: seq[Segment], minEndX: int): int =
   ## Index of the first segment whose endX > minEndX, found by binary
   ## search over the monotonically increasing endX values built by
-  ## rebuildSegments. Used to skip straight to the first on-screen segment
-  ## in paintEvent's draw loop instead of scanning every segment every
-  ## frame. Returns segments.len if every segment ends at or before minEndX.
+  ## buildSegments. Used to skip straight to the first on-screen segment in
+  ## the draw loop (and for hit-testing) instead of scanning every segment
+  ## every frame. Returns segments.len if every segment ends at or before
+  ## minEndX.
   var lo = 0
   var hi = segments.len
   while lo < hi:
@@ -87,13 +88,6 @@ proc firstVisibleIndex*(segments: seq[Segment], minEndX: int): int =
     else:
       hi = mid
   result = lo
-
-proc tooltipHeight*(measuredTextHeight, chromePx, minHeight, maxHeight: int): int =
-  ## Height for the hover-summary popup: the wrapped text's measured height
-  ## plus chrome (padding+border) on both top and bottom, clamped so it
-  ## never shrinks below a floor (a one-word summary shouldn't collapse) or
-  ## grows past the 16:9 cap (see TooltipHeight in tickerwindow.nim).
-  clamp(measuredTextHeight + 2 * chromePx, minHeight, maxHeight)
 
 proc segmentIndexAt*(segments: seq[Segment], totalWidth, scrollX, x: int): int =
   ## Index of the headline segment under widget-local x, given the current
@@ -110,64 +104,9 @@ proc segmentIndexAt*(segments: seq[Segment], totalWidth, scrollX, x: int): int =
   let i = firstVisibleIndex(segments, contentX)
   if i < segments.len and contentX >= segments[i].startX: i else: -1
 
-proc segmentAt*(segments: seq[Segment], totalWidth, scrollX, x: int): Segment =
-  ## segmentIndexAt returning the segment itself, or a zero-value Segment
-  ## (empty headline) when nothing matches.
-  let i = segmentIndexAt(segments, totalWidth, scrollX, x)
-  if i >= 0: segments[i] else: Segment()
-
-proc lerpPixel*(a, b: uint32, weight: uint32): uint32 {.inline.} =
-  ## Per-channel blend of two BGRX pixels, `weight` being b's share in 0..256.
-  ## Alpha is forced opaque (the layered window uses constant alpha only).
-  let iw = 256'u32 - weight
-  let bl = ((a and 0xFF) * iw + (b and 0xFF) * weight) shr 8
-  let gr = (((a shr 8) and 0xFF) * iw + ((b shr 8) and 0xFF) * weight) shr 8
-  let rd = (((a shr 16) and 0xFF) * iw + ((b shr 16) and 0xFF) * weight) shr 8
-  0xFF000000'u32 or (rd shl 16) or (gr shl 8) or bl
-
-proc resampleRow*(src: ptr UncheckedArray[uint32], srcLen: int,
-                  dst: ptr UncheckedArray[uint32], dstLen: int,
-                  startCol: int, weight: uint32) =
-  ## Fills `dst` with the looping strip row `src` sampled from column
-  ## startCol + weight/256 onward, blending each pixel with its right
-  ## neighbour and wrapping at the strip's end. This box-filters a
-  ## fractional scroll offset, so the pre-rendered strip moves sub-pixel
-  ## smoothly without re-rasterizing any text.
-  if srcLen <= 0: return
-  var ci = startCol mod srcLen
-  if ci < 0: ci += srcLen
-  for x in 0 ..< dstLen:
-    let ni = if ci + 1 == srcLen: 0 else: ci + 1
-    dst[x] = lerpPixel(src[ci], src[ni], weight)
-    ci = ni
-
-proc applyBackgroundOpacity*(pixels: ptr UncheckedArray[uint32], count: int,
-                             bgRGB: uint32, opacity: uint8) =
-  ## Gives the window per-pixel alpha for UpdateLayeredWindow's AC_SRC_ALPHA
-  ## mode, so opacity fades only the plain background: a pixel whose RGB
-  ## exactly matches `bgRGB` -- untouched by any drawing -- is faded to
-  ## `opacity` (and premultiplied, as AC_SRC_ALPHA requires); every other
-  ## pixel -- headline text, separator dots, hover underline, drag border,
-  ## hamburger icon -- is forced fully opaque.
-  let o = opacity.uint32
-  for i in 0 ..< count:
-    let px = pixels[i]
-    let rgb = px and 0x00FFFFFF'u32
-    if rgb == bgRGB:
-      if o == 255'u32:
-        pixels[i] = 0xFF000000'u32 or rgb
-      else:
-        let b = ((rgb and 0xFF) * o) div 255
-        let g = (((rgb shr 8) and 0xFF) * o) div 255
-        let r = (((rgb shr 16) and 0xFF) * o) div 255
-        pixels[i] = (o shl 24) or (r shl 16) or (g shl 8) or b
-    else:
-      pixels[i] = 0xFF000000'u32 or rgb
-
 proc sameLayout*(a, b: seq[Segment]): bool =
-  ## True when both layouts rasterize to identical strip pixels, so a new
-  ## segment list can be swapped in without rebuilding the strip or moving
-  ## the scroll position.
+  ## True when both layouts draw identically (same texts and positions), so a
+  ## new segment list can be swapped in without moving the scroll position.
   if a.len != b.len: return false
   for i in 0 ..< a.len:
     if a[i].key != b[i].key or a[i].startX != b[i].startX or
@@ -186,7 +125,7 @@ proc anchoredScrollX*(oldSegs: seq[Segment], oldTotal: int, oldScroll: float,
   ## the old order that still exists moves to the edge instead, so the ticker
   ## carries on rather than restarting. Returns 0 only when none survived.
   if oldTotal <= 0 or newTotal <= 0 or oldSegs.len == 0: return 0.0
-  let c = floorMod(-oldScroll, oldTotal.float)   # strip x at the left edge
+  let c = floorMod(-oldScroll, oldTotal.float)   # content x at the left edge
   var anchor = firstVisibleIndex(oldSegs, int(floor(c)))
   let offset =
     if anchor < oldSegs.len: c - oldSegs[anchor].startX.float

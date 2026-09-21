@@ -132,7 +132,6 @@ proc fillList(hwnd: HWND, select = -1) =
 
 var
   gEdDlg: HWND
-  gEdTitle: string
   gEdUrl, gEdName: string
   gEdAccepted: bool
 

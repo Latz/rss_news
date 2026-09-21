@@ -86,10 +86,6 @@ proc setShowAddedTime*(on, published: bool) =
   gState.showPublishedTime = published
   rebuildSegments(gState)
 
-proc invalidateStrip*() =
-  ## Age/dimming settings changed: dimming is evaluated per frame, so just redraw.
-  requestRender()
-
 proc setRefreshInterval*(minutes: int) =
   if gState.hwnd != HWND(0):
     discard KillTimer(gState.hwnd, TIMER_REFRESH)

@@ -4,7 +4,6 @@
 
 import winim/lean
 import winim/inc/commdlg
-import std/strutils
 import ../config
 import ../theme
 import ./wincontrols

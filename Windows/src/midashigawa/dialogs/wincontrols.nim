@@ -83,14 +83,6 @@ proc makeEdit*(parent: HWND, text: string, x, y, w, h, id: int32,
     style, x, y, w, h, parent, HMENU(id),
     GetModuleHandleW(nil), nil)
 
-proc makeCheck*(parent: HWND, text: string, x, y, w, h, id: int32,
-               checked: bool): HWND =
-  let hw = CreateWindowExW(DWORD(0), "BUTTON", text,
-    DWORD(WS_CHILD or WS_VISIBLE or BS_AUTOCHECKBOX),
-    x, y, w, h, parent, HMENU(id), GetModuleHandleW(nil), nil)
-  discard SendMessageW(hw, BM_SETCHECK, if checked: BST_CHECKED else: BST_UNCHECKED, 0)
-  hw
-
 proc makeSwitch*(parent: HWND, text: string, labelX, switchX, y, id: int32,
                  checked: bool): HWND =
   ## Label at labelX, the switch on the input-field axis switchX (row height 22).

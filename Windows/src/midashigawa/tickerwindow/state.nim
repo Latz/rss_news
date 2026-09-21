@@ -8,9 +8,9 @@ import ../tickerlayout
 import ../theme
 import ./gpu
 
-proc diagLog*(msg: string) =
-  ## TEMPORARY diagnostic: appends a timestamped line to %APPDATA%/midashigawa/diag.log.
-  ## Used to catch what triggers an unexplained shutdown -- remove once root-caused.
+proc logError*(msg: string) =
+  ## Appends a timestamped line to %APPDATA%/midashigawa/diag.log (used for
+  ## GPU failures the user would otherwise never see).
   try:
     let path = getConfigDir() / "midashigawa" / "diag.log"
     createDir(path.parentDir)

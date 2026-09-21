@@ -1,7 +1,6 @@
 ## Popup menu shown from the ticker's hamburger overlay.
 
 import winim/lean
-import ../tickerwindow
 import ./wincontrols
 
 const
@@ -55,14 +54,10 @@ proc buildPopupMenu*(alwaysOnTop: bool): HMENU =
 proc showPopupMenu*(hwnd: HWND, x, y: int32, alwaysOnTop: bool) =
   allowDarkMenus()
   let menu = buildPopupMenu(alwaysOnTop)
-  let fgOk = SetForegroundWindow(hwnd) != 0
-  diagLog("showPopupMenu: x=" & $x & " y=" & $y & " SetForegroundWindow->" & $fgOk &
-          " GetForegroundWindow=" & $GetForegroundWindow() & " hwnd=" & $hwnd)
+  discard SetForegroundWindow(hwnd)   # else the menu would not close when clicking elsewhere
   # TPM_TOPMOST: the ticker window is WS_EX_TOPMOST by default (Always on
   # Top), and a plain TrackPopupMenu popup isn't placed in that z-band on
   # its own -- without this flag the menu opens invisibly behind it.
-  let cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON or TPM_BOTTOMALIGN or TPM_TOPMOST,
-                            x, y, 0, hwnd, nil)
-  diagLog("showPopupMenu: TrackPopupMenu returned " & $cmd &
-          " GetLastError=" & $GetLastError())
+  discard TrackPopupMenu(menu, TPM_RIGHTBUTTON or TPM_BOTTOMALIGN or TPM_TOPMOST,
+                          x, y, 0, hwnd, nil)
   discard PostMessageW(hwnd, WM_NULL, 0, 0)

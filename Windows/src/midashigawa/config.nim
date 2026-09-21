@@ -147,7 +147,7 @@ proc configuredMaxAgeSeconds*(days, hours: int): int =
 
 # "Remove" mode auto-expires old items; "dim" mode leaves them in and just
 # recolors them. Only one of the two is ever non-zero -- see
-# TickerWidget.removeAfterSeconds/oldAfterSeconds in tickerwindow.nim,
+# gState.removeAfterSecs/oldAfterSeconds (tickerwindow/state.nim),
 # which these feed.
 proc removeAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
   if removeOldItems: maxAgeSeconds else: 0

@@ -79,55 +79,6 @@ suite "tickerlayout.firstVisibleIndex":
     check firstVisibleIndex(segs, 50) == segs.len
     check firstVisibleIndex(segs, 1000) == segs.len
 
-suite "tickerlayout.tooltipHeight":
-  test "measured height within bounds is used as-is":
-    check tooltipHeight(100, 10, 50, 300) == 120
-
-  test "clamps up to the minimum":
-    check tooltipHeight(0, 5, 50, 300) == 50
-
-  test "clamps down to the maximum":
-    check tooltipHeight(1000, 10, 50, 300) == 300
-
-  test "exactly at the minimum boundary":
-    check tooltipHeight(30, 10, 50, 300) == 50
-
-suite "tickerlayout.segmentAt":
-  proc seg(title: string, startX, endX: int): Segment =
-    Segment(headline: Headline(title: title), startX: startX, endX: endX)
-
-  let segs = @[
-    seg("first",  0, 100),
-    seg("second", 100, 250),
-  ]
-  const totalWidth = 250
-
-  test "zero or negative totalWidth returns an empty segment":
-    check segmentAt(segs, 0, 0, 50).headline.title.len == 0
-    check segmentAt(segs, -1, 0, 50).headline.title.len == 0
-
-  test "empty segments returns an empty segment":
-    check segmentAt(@[], totalWidth, 0, 50).headline.title.len == 0
-
-  test "finds the segment under x with no scroll":
-    check segmentAt(segs, totalWidth, 0, 50).headline.title == "first"
-    check segmentAt(segs, totalWidth, 0, 150).headline.title == "second"
-
-  test "boundary between segments belongs to the next one (startX inclusive)":
-    check segmentAt(segs, totalWidth, 0, 100).headline.title == "second"
-
-  test "wraps around past totalWidth into the looped copy":
-    check segmentAt(segs, totalWidth, 0, 300).headline.title == "first" # 300 mod 250 = 50
-
-  test "accounts for scroll offset":
-    check segmentAt(segs, totalWidth, 20, 20).headline.title == "first" # contentX = 0
-
-  test "negative wrapped x (scrolled past origin) still resolves":
-    check segmentAt(segs, totalWidth, 0, -10).headline.title == "second" # -10 mod 250 -> 240
-
-  test "x with no matching segment returns an empty segment":
-    check segmentAt(@[seg("only", 0, 10)], 250, 0, 50).headline.title.len == 0
-
 suite "tickerlayout.segmentIndexAt":
   # 10px gaps between segments model the separator dots
   let segs = @[
@@ -164,56 +115,6 @@ suite "tickerlayout.toUtf16Z":
   test "ASCII, BMP and non-BMP text become NUL-terminated UTF-16":
     check toUtf16Z("Ab") == @[65'u16, 98, 0]
     check toUtf16Z("ü€😀") == @[0x00FC'u16, 0x20AC, 0xD83D, 0xDE00, 0]
-
-suite "tickerlayout.resampleRow":
-  proc px(blue: uint32): uint32 = 0xFF000000'u32 or blue
-
-  proc sample(src: seq[uint32], dstLen, startCol: int, weight: uint32): seq[uint32] =
-    var s = src
-    result = newSeq[uint32](dstLen)
-    resampleRow(cast[ptr UncheckedArray[uint32]](addr s[0]), s.len,
-                cast[ptr UncheckedArray[uint32]](addr result[0]), dstLen, startCol, weight)
-
-  test "weight 0 copies pixels and wraps around the strip end":
-    check sample(@[px(1), px(2), px(3)], 5, 2, 0) == @[px(3), px(1), px(2), px(3), px(1)]
-
-  test "a negative start column wraps":
-    check sample(@[px(1), px(2), px(3)], 2, -1, 0) == @[px(3), px(1)]
-
-  test "half weight averages every channel with the next pixel":
-    check sample(@[0xFF000000'u32, 0xFFFFFFFF'u32], 1, 0, 128) == @[0xFF7F7F7F'u32]
-
-  test "blending at the wrap seam uses the strip's first pixel":
-    check sample(@[px(0), px(200)], 1, 1, 128) == @[px(100)]
-
-  test "alpha is forced opaque":
-    check lerpPixel(0x00000010'u32, 0x00000010'u32, 0) == 0xFF000010'u32
-
-suite "tickerlayout.applyBackgroundOpacity":
-  const bgRGB = 0x00141414'u32   # matches BgColor in tickerwindow.nim, minus its alpha byte
-  const textRGB = 0x00F0F0F0'u32 # an arbitrary non-background color
-
-  proc apply(pixels: seq[uint32], opacity: uint8): seq[uint32] =
-    result = pixels
-    applyBackgroundOpacity(cast[ptr UncheckedArray[uint32]](addr result[0]),
-                           result.len, bgRGB, opacity)
-
-  test "a background pixel is premultiplied and gets the given alpha":
-    let got = apply(@[0xFF000000'u32 or bgRGB], 128)[0]
-    check (got shr 24) == 128'u32
-    check (got and 0xFF) == (0x14'u32 * 128) div 255       # blue
-    check ((got shr 8) and 0xFF) == (0x14'u32 * 128) div 255  # green
-    check ((got shr 16) and 0xFF) == (0x14'u32 * 128) div 255 # red
-
-  test "full opacity leaves a background pixel exactly as-is":
-    check apply(@[0xFF000000'u32 or bgRGB], 255) == @[0xFF000000'u32 or bgRGB]
-
-  test "zero opacity makes a background pixel fully transparent":
-    check (apply(@[0xFF000000'u32 or bgRGB], 0)[0] shr 24) == 0'u32
-
-  test "a non-background pixel stays fully opaque at any opacity":
-    for opacity in [0'u8, 1'u8, 128'u8, 255'u8]:
-      check apply(@[0xFF000000'u32 or textRGB], opacity) == @[0xFF000000'u32 or textRGB]
 
 suite "tickerlayout.sameLayout":
   proc seg(key: string, startX, endX: int): Segment =

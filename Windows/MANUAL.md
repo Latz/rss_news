@@ -77,9 +77,9 @@ Opened from the hamburger menu's **Settings...**. Fields:
   shown at once.
 - **Font** — click **Change...** to pick the family and size used
   for headlines (the tooltip's own text size doesn't change with this).
-- **Dim after days / Dim after hours** — together, the age at which a
-  headline is considered "old" (added together, so e.g. 1 day + 12 hours
-  = 36 hours).
+- **Dim after: … days … hours** — together, the age at which a headline
+  is considered "old" (added together, so e.g. 1 day + 12 hours = 36
+  hours).
 - **Opacity** — the bar's background transparency; text stays fully
   opaque regardless. Dragging the slider previews live.
 - **Remove old items** — off (default): old headlines stay but are
@@ -125,9 +125,9 @@ Opened from the hamburger menu's **Debug...**. A read-only window showing:
 - Every configured feed's current status: last checked/succeeded time,
   last HTTP status code, consecutive error/404 count, and whether it's
   been auto-disabled.
-- Optionally (via its own checkbox + **Apply**), how long until a
-  currently-hidden old headline would have been shown, for feeds using
-  "remove old items".
+- For feeds using "Remove old items", how long until each currently
+  visible headline would be removed (and which headlines were already
+  hidden as too old).
 
 Use this to figure out why a feed isn't showing headlines — a wrong URL,
 a feed that's been failing repeatedly, or one that's been auto-disabled

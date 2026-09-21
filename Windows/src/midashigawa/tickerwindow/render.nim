@@ -172,7 +172,7 @@ proc renderLoop*(hwnd: HWND) {.thread.} =
         gp.themeGen = gState.themeGen
         release(gSegLock)
         if not ok:
-          diagLog("initGpu failed at line " & $gpuFail.line & " hr=" & $gpuFail.hr)
+          logError("initGpu failed at line " & $gpuFail.line & " hr=" & $gpuFail.hr)
           sleep(500)   # retry: e.g. GPU driver still resetting
           continue
         lastTick = getMonoTime()
@@ -193,7 +193,7 @@ proc renderLoop*(hwnd: HWND) {.thread.} =
       lastTick = now
       let hr = renderFrame(gp, if animating: elapsed else: 0.0)
       if hr == DeviceRemoved or hr == DeviceReset or hr == RecreateTarget:
-        diagLog("device lost (hr=" & $hr & "), rebuilding GPU resources")
+        logError("device lost (hr=" & $hr & "), rebuilding GPU resources")
         releaseGpu(gp)
         continue
       if hr < 0 or hr == Occluded:

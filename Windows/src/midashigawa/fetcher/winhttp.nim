@@ -22,7 +22,7 @@ const
 ## RSS/HTTP best practice so a host operator can identify and contact the
 ## client behind unexpected traffic. Placeholder URL -- this repo has no
 ## public remote configured yet; swap in a real project URL once it does.
-const DefaultUserAgent* = "Midashigawa/0.1 (+https://example.com/midashigawa)"
+const DefaultUserAgent* = "Midashigawa/1.0"
 
 type
   WinHttpError* = object of CatchableError
@@ -191,10 +191,3 @@ proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "
     body = decompressBody(body, headers.getOrDefault("content-encoding", ""))
 
   HttpResponse(statusCode: statusCode, headers: headers, body: body)
-
-proc httpGet*(url: string, timeoutMs: int, etag: string = "",
-              lastModified: string = "", userAgent: string = DefaultUserAgent): HttpResponse =
-  ## One-off request on its own short-lived session.
-  let hSession = openSession(userAgent)
-  defer: closeSession(hSession)
-  httpGet(hSession, url, timeoutMs, etag, lastModified)

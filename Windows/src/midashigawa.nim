@@ -144,7 +144,7 @@ proc applyConfig(prev: Config) =
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
   if ageSettingsChanged(prev, cfg):
-    invalidateStrip()
+    requestRender()   # dimming is evaluated per frame; just redraw
   setShowAddedTime(cfg.timestampMode != tmNone, cfg.timestampMode == tmPublish)
   setOpacity(cfg.windowOpacity)
   applyTheme(cfg)
@@ -186,7 +186,6 @@ proc onSettingsPreview(newCfg: Config) =
   applyTheme(newCfg)
 
 proc doQuit() =
-  diagLog("doQuit() called (IDM_QUIT via WM_COMMAND)")
   savePosition()
   saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
   if gState.hwnd != 0:
@@ -334,7 +333,6 @@ proc main() =
     showPopupMenu(mainHwnd, x, y, cfg.alwaysOnTop)
 
   doRefresh(bypassSchedule = true)
-  diagLog("entering message loop, mainHwnd=" & $mainHwnd)
 
   # Message loop — also handles menu commands
   var msg: MSG
@@ -359,7 +357,6 @@ proc main() =
     TranslateMessage(addr msg)
     discard DispatchMessageW(addr msg)
 
-  diagLog("message loop exited (WM_QUIT posted) -- process ending normally")
 
 when isMainModule:
   main()

@@ -231,20 +231,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
       discard
     result = 0
 
-  of WM_CLOSE:
-    diagLog("WM_CLOSE received (wParam=" & $wParam & " lParam=" & $lParam & ")")
-    result = DefWindowProcW(hwnd, msg, wParam, lParam)
-
-  of WM_QUERYENDSESSION:
-    diagLog("WM_QUERYENDSESSION received (lParam=" & $lParam & ")")
-    result = DefWindowProcW(hwnd, msg, wParam, lParam)
-
-  of WM_ENDSESSION:
-    diagLog("WM_ENDSESSION received (wParam=" & $wParam & " lParam=" & $lParam & ")")
-    result = DefWindowProcW(hwnd, msg, wParam, lParam)
-
   of WM_DESTROY:
-    diagLog("WM_DESTROY -- tearing down")
     gRenderRunning = false
     requestRender()   # an idle render thread is blocked in WaitForSingleObject
     joinThread(gRenderThread)
