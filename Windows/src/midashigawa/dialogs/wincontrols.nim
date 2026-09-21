@@ -103,6 +103,8 @@ proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
     # A themed checkbox draws its label in the theme's (black) text color and
     # ignores WM_CTLCOLOR*; the un-themed classic one honours it.
     discard SetWindowTheme(child, "", "")
+  elif gDark and cls[0] == WCHAR('C') and cls[1] == WCHAR('o') and cls[2] == WCHAR('m'):
+    discard SetWindowTheme(child, "DarkMode_CFD", nil)   # ComboBox
   else:
     discard SetWindowTheme(child, (if gDark: "DarkMode_Explorer" else: "Explorer"), nil)
   1
@@ -128,11 +130,12 @@ proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
     discard FillRect(HDC(wParam), addr rc, gDarkBrush)
     res = 1
     return true
-  of WM_CTLCOLORSTATIC, WM_CTLCOLOREDIT, WM_CTLCOLORBTN:
+  of WM_CTLCOLORSTATIC, WM_CTLCOLOREDIT, WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORDLG:
     if not gDark: return false
     var cls: array[8, WCHAR]
     discard GetClassNameW(HWND(lParam), cast[LPWSTR](addr cls[0]), 8)
-    let isEdit = cls[0] == WCHAR('E') and cls[1] == WCHAR('d')  # "Edit" (incl. read-only)
+    # "Edit" (incl. read-only) and list boxes get the lighter field color
+    let isEdit = (cls[0] == WCHAR('E') and cls[1] == WCHAR('d')) or msg == WM_CTLCOLORLISTBOX
     let hdc = HDC(wParam)
     discard SetTextColor(hdc, DarkText)
     discard SetBkColor(hdc, if isEdit: DarkEditBg else: DarkBg)
@@ -147,6 +150,41 @@ proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
   else:
     return false
 
+
+proc darkDialogHook*(hdlg: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): UINT_PTR {.stdcall.} =
+  ## CF_ENABLEHOOK / OFN_ENABLEHOOK procedure for common dialogs (e.g. the font
+  ## chooser): themes the dialog dark while Windows is in dark app mode.
+  ## Returning 0 leaves the message to the dialog's own processing.
+  if msg == WM_INITDIALOG:
+    gDark = systemUsesDark()
+    if gDark:
+      if gDarkBrush == 0:
+        gDarkBrush     = CreateSolidBrush(DarkBg)
+        gDarkEditBrush = CreateSolidBrush(DarkEditBg)
+      applyTheme(hdlg)
+    return 0
+  if msg == WM_DRAWITEM and gDark:
+    # The font chooser's owner-drawn lists paint with COLOR_WINDOW (white), so
+    # draw those items ourselves (the TrueType marker icon is dropped).
+    let di = cast[ptr DRAWITEMSTRUCT](lParam)
+    if (di.CtlType == ODT_COMBOBOX or di.CtlType == ODT_LISTBOX) and di.itemID != UINT(-1):
+      var buf: array[128, WCHAR]
+      discard SendMessageW(di.hwndItem,
+        if di.CtlType == ODT_COMBOBOX: CB_GETLBTEXT else: LB_GETTEXT,
+        WPARAM(di.itemID), cast[LPARAM](addr buf[0]))
+      let sel = (di.itemState and ODS_SELECTED) != 0
+      discard FillRect(di.hDC, addr di.rcItem,
+        if sel: GetSysColorBrush(COLOR_HIGHLIGHT) else: gDarkEditBrush)
+      discard SetBkMode(di.hDC, TRANSPARENT)
+      discard SetTextColor(di.hDC, if sel: GetSysColor(COLOR_HIGHLIGHTTEXT) else: DarkText)
+      var rc = di.rcItem
+      rc.left += 6
+      discard DrawTextW(di.hDC, cast[LPWSTR](addr buf[0]), -1, addr rc,
+                        DT_SINGLELINE or DT_VCENTER or DT_NOPREFIX)
+      return 1
+  var res: LRESULT
+  if handleThemeMsg(hdlg, msg, wParam, lParam, res): return UINT_PTR(res)
+  0
 
 proc setChildFont(child: HWND, font: LPARAM): WINBOOL {.stdcall.} =
   discard SendMessageW(child, WM_SETFONT, WPARAM(font), 1)

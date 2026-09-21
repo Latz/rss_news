@@ -177,7 +177,9 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       cf.lStructSize = DWORD(sizeof(TCHOOSEFONTW))
       cf.hwndOwner   = hwnd
       cf.lpLogFont   = addr lf
-      cf.Flags       = DWORD(CF_SCREENFONTS or CF_INITTOLOGFONTSTRUCT or CF_NOVERTFONTS)
+      cf.Flags       = DWORD(CF_SCREENFONTS or CF_INITTOLOGFONTSTRUCT or CF_NOVERTFONTS or
+                        CF_ENABLEHOOK)
+      cf.lpfnHook    = darkDialogHook
       if ChooseFontW(addr cf) != 0:
         var fam = ""
         for i in 0 ..< LF_FACESIZE:
