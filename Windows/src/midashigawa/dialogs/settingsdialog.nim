@@ -16,7 +16,7 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS  = "DTSettings"
   WND_W      = 440
-  WND_H      = 592
+  WND_H      = 626
 
   # Control IDs
   IDC_FEEDS      = 2001
@@ -34,6 +34,7 @@ const
   IDC_OPACITYLBL = 2015
   IDC_APPLY      = 2016
   IDC_TIMESTAMP  = 2017
+  IDC_THEME      = 2021
   IDC_OK         = IDOK
   IDC_CANCEL     = IDCANCEL
 
@@ -80,6 +81,8 @@ proc readDialogToConfig(hwnd: HWND): Config =
   let tsSel = SendMessageW(GetDlgItem(hwnd, IDC_TIMESTAMP), CB_GETCURSEL, 0, 0).int
   result.timestampMode          = TimestampMode(clamp(tsSel, 0, ord(high(TimestampMode))))
   result.alwaysOnTop            = getCheckBox(hwnd, IDC_ONTOP)
+  let thSel = SendMessageW(GetDlgItem(hwnd, IDC_THEME), CB_GETCURSEL, 0, 0).int
+  result.themeMode              = ThemeMode(clamp(thSel, 0, ord(high(ThemeMode))))
 
 proc populateDialog(hwnd: HWND) =
   let cfg = gCtx.current
@@ -102,6 +105,7 @@ proc populateDialog(hwnd: HWND) =
   SendMessageW(GetDlgItem(hwnd, IDC_REMOVEOLD), BM_SETCHECK,
     if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
   discard SendMessageW(GetDlgItem(hwnd, IDC_TIMESTAMP), CB_SETCURSEL, WPARAM(ord(cfg.timestampMode)), 0)
+  discard SendMessageW(GetDlgItem(hwnd, IDC_THEME), CB_SETCURSEL, WPARAM(ord(cfg.themeMode)), 0)
   SendMessageW(GetDlgItem(hwnd, IDC_ONTOP), BM_SETCHECK,
     if cfg.alwaysOnTop: BST_CHECKED else: BST_UNCHECKED, 0)
 
@@ -143,6 +147,14 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       EX + 186, y + 3, 30, 20, hwnd, HMENU(IDC_OPACITYLBL), GetModuleHandleW(nil), nil)
     makeLabel(hwnd, "%", EX + 218, y + 3, 16, 20)
     y += 38
+    makeLabel(hwnd, "Theme:", L, y + 3, LW, 20)
+    let cbTheme = CreateWindowExW(DWORD(0), "COMBOBOX", "",
+      DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
+      EX, y, 150, 120, hwnd, HMENU(IDC_THEME), GetModuleHandleW(nil), nil)
+    for item in ["System Default", "Light", "Dark", "Custom"]:
+      let w = newWideCString(item)
+      discard SendMessageW(cbTheme, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr w[0]))
+    y += 34
     discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, R - L, 22, IDC_REMOVEOLD, false); y += 34
     makeLabel(hwnd, "Timestamp display:", L, y + 3, LW, 20)
     let cbTs = CreateWindowExW(DWORD(0), "COMBOBOX", "",
@@ -173,7 +185,11 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_COMMAND:
     let id = LOWORD(wParam)
-    if id == IDC_FONTBTN:
+    if id == IDC_THEME and HIWORD(wParam) == CBN_SELCHANGE:
+      # live preview on the ticker; the dialogs follow the preset at once
+      if not gCtx.onPreview.isNil: gCtx.onPreview(readDialogToConfig(hwnd))
+      retheme(hwnd)
+    elif id == IDC_FONTBTN:
       var lf: LOGFONTW
       let famWide = newWideCString(
         if gCtx.current.fontFamily.len > 0: gCtx.current.fontFamily else: "Segoe UI")
@@ -208,13 +224,15 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
         SetWindowTextW(GetDlgItem(hwnd, IDC_FONTEDIT),
                        newWideCString(fam & ", " & $pt & "pt"))
     elif id == IDC_ADVANCED:
-      showAdvancedDialog(hwnd, gCtx.current.feedTimeoutSec,
-        proc(t: int) = gCtx.current.feedTimeoutSec = t)
+      gCtx.current = readDialogToConfig(hwnd)   # the dialog sees the current Theme choice
+      if showAdvancedSettingsDialog(hwnd, gCtx.current):
+        populateDialog(hwnd)
     elif id == IDC_APPLY:
       let newCfg = readDialogToConfig(hwnd)
       gCtx.original = newCfg   # update baseline so Cancel won't revert past this point
       gCtx.current  = newCfg
       gCtx.onSave(newCfg)
+      retheme(hwnd)
     elif id == IDC_OK:
       let newCfg = readDialogToConfig(hwnd)
       gCtx.onSave(newCfg)

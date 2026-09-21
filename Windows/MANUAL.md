@@ -60,9 +60,7 @@ Opened from the hamburger menu's **Settings...**. Fields:
 - **Scroll speed (px/sec)** — how fast headlines move across the bar.
 - **Max items per feed** — caps how many of a feed's newest headlines are
   shown at once.
-- **Feed timeout (sec)** — how long to wait for a feed to respond before
-  giving up on that attempt.
-- **Font** — click **Choose Font...** to pick the family and size used
+- **Font** — click **Change...** to pick the family and size used
   for headlines (the tooltip's own text size doesn't change with this).
 - **Dim after days / Dim after hours** — together, the age at which a
   headline is considered "old" (added together, so e.g. 1 day + 12 hours
@@ -72,9 +70,31 @@ Opened from the hamburger menu's **Settings...**. Fields:
 - **Remove old items instead of dimming** — unchecked (default): old
   headlines stay but are dimmed. Checked: old headlines disappear from
   the ticker entirely instead.
-- **Display added time next to headlines** — appends the time a headline
-  was first seen, e.g. "(14:32)", after its title.
+- **Theme** — *System Default* follows the Windows light/dark app mode;
+  *Light* and *Dark* force one look; *Custom* uses the colours from
+  Advanced. It changes the ticker, the Settings/Debug windows and the
+  hamburger menu together, and previews live.
+- **Timestamp display** — none, the time a headline was first seen, or the
+  time its feed published it, e.g. "(14:32)", after its title.
 - **Always on top** — same setting as the hamburger menu's toggle.
+
+### Advanced...
+
+The **Advanced...** button (bottom left) opens a second window:
+
+- **Custom Colors** — background, text and accent/hover colour (native
+  colour picker). Only active while Theme is *Custom*.
+- **Network & Fetching** — the *User agent* sent with requests, an *HTTP
+  proxy* (`host:port`; empty uses the Windows setting), the number of
+  *Parallel requests* (feeds of the same host are still fetched one after
+  another) and the *Feed timeout (sec)*.
+- **Performance & Rendering** — *Max frame rate* (0 = the display's
+  rate), and whether the ticker pauses while the mouse is over a headline
+  or while a fullscreen application is running.
+- **System & Integration** — *Start automatically with Windows*, and
+  **Export Config...** / **Import Config...** to save or load all
+  settings as a JSON file (the window position and size are not imported;
+  press OK in Settings to apply an import).
 
 **OK** saves and closes; **Apply** saves without closing (so you can keep
 tweaking and watch the ticker update live); **Cancel** discards any

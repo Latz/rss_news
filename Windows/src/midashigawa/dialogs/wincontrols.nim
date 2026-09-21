@@ -109,7 +109,8 @@ proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
   var cls: array[8, WCHAR]
   discard GetClassNameW(child, cast[LPWSTR](addr cls[0]), 8)
   let btnType = GetWindowLongW(child, GWL_STYLE) and 0xF
-  if gDark and cls[0] == WCHAR('B') and (btnType == BS_CHECKBOX or btnType == BS_AUTOCHECKBOX):
+  if gDark and cls[0] == WCHAR('B') and (btnType == BS_CHECKBOX or btnType == BS_AUTOCHECKBOX or
+                                          btnType == BS_GROUPBOX):
     # A themed checkbox draws its label in the theme's (black) text color and
     # ignores WM_CTLCOLOR*; the un-themed classic one honours it.
     discard SetWindowTheme(child, "", "")

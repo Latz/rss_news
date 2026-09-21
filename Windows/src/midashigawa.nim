@@ -3,7 +3,7 @@
 
 import std/[tables, sets, sequtils, times]
 import winim/lean
-import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme]
+import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme, autostart]
 import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog, wincontrols]
 
 var cfg: Config
@@ -136,6 +136,8 @@ proc applyConfig(prev: Config) =
   setOpacity(cfg.windowOpacity)
   applyTheme(cfg)
   setPerformance(cfg.maxFps, cfg.pauseOnHover, cfg.pauseOnFullscreen)
+  if cfg.autostart != prev.autostart:
+    setAutostart(cfg.autostart)
   if cfg.alwaysOnTop != prev.alwaysOnTop:
     setAlwaysOnTop(cfg.alwaysOnTop)
   if gState.hwnd != 0 and cfg.tickerWidth != prev.tickerWidth:
