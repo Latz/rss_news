@@ -1,20 +1,30 @@
 ## Text-segment layout: measuring headlines, rebuilding the segment list,
 ## and swapping the result in.
 
-import std/[locks, times]
+import std/[locks, times, tables]
 import winim/lean
 import ./state
 import ./gpu
 import ../tickerlayout
 
-proc measureW(fmt: ComP, text: seq[uint16]): float32 =
+# UI-thread only. Widths from the previous build, keyed by font generation,
+# weight and text: a refresh usually brings mostly the same headlines, so
+# they are looked up instead of re-laid-out. Each build keeps only what it used.
+var gWidths, gWidthsNext: Table[string, float32]
+
+proc measureW(s: TickerState, bold: bool, text: string, w: seq[uint16]): float32 =
   ## Advance width of `text`, trailing whitespace included (the bold feed-name
   ## prefix ends in "name: " and the title is drawn right after it).
-  if text.len <= 1 or fmt == nil: return 0
-  var lay = createLayout(fmt, text, 100000, 10000)
-  if lay == nil: return 0
-  result = metrics(lay).widthIncludingTrailingWhitespace
-  release(lay)
+  let fmt = if bold: s.dwFmtBold else: s.dwFmt
+  if w.len <= 1 or fmt == nil: return 0
+  let key = $s.fontGen & (if bold: "b" else: "r") & text
+  if key in gWidths: result = gWidths[key]
+  else:
+    var lay = createLayout(fmt, w, 100000, 10000)
+    if lay == nil: return 0
+    result = metrics(lay).widthIncludingTrailingWhitespace
+    release(lay)
+  gWidthsNext[key] = result
 
 proc buildSegments*(s: TickerState): tuple[segs: seq[Segment], width: int] =
   ## Lays out and measures every headline with DirectWrite. Only
@@ -36,8 +46,8 @@ proc buildSegments*(s: TickerState): tuple[segs: seq[Segment], width: int] =
                     else: h.title
     let pfx16 = toUtf16Z(pfxText)
     let tit16 = toUtf16Z(dispTitle)
-    let pfxWf = measureW(s.dwFmtBold, pfx16)
-    let titWf = measureW(s.dwFmt, tit16)
+    let pfxWf = measureW(s, true, pfxText, pfx16)
+    let titWf = measureW(s, false, dispTitle, tit16)
     let pfxW  = pfxWf.int
     let titW  = titWf.int
     result.segs.add(Segment(headline:     h,
@@ -53,6 +63,8 @@ proc buildSegments*(s: TickerState): tuple[segs: seq[Segment], width: int] =
                             titleWidth:   titWf))
     x += pfxW + titW + s.separatorW
   result.width = x
+  swap(gWidths, gWidthsNext)
+  gWidthsNext.clear()
 
 proc installLayout*(s: var TickerState, segs: sink seq[Segment], width: int) =
   ## UI thread: swaps in a new segment list. When the layout really changed the

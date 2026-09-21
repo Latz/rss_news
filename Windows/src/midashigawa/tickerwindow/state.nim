@@ -101,6 +101,7 @@ var gState*        {.global.}: TickerState
 var gSegLock*      {.global.}: Lock       # guards gState.segments / totalWidth swap
 var gRenderThread* {.global.}: Thread[HWND]
 var gRenderRunning*{.global.}: bool
+var gRenderPaused* {.global.}: bool       # session locked: nothing is visible, stop rendering
 var gRenderEvent*  {.global.}: HANDLE     # auto-reset; wakes an idle render thread
 
 

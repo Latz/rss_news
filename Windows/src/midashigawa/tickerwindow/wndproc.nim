@@ -9,6 +9,17 @@ import ./fonts
 import ./tooltip
 import ../tickerlayout
 
+const
+  WM_WTSSESSION_CHANGE = 0x02B1
+  WTS_SESSION_LOCK     = 7
+  WTS_SESSION_UNLOCK   = 8
+  NOTIFY_FOR_THIS_SESSION = 0
+
+proc WTSRegisterSessionNotification(h: HWND, flags: DWORD): WINBOOL
+  {.stdcall, dynlib: "wtsapi32.dll", importc.}
+proc WTSUnRegisterSessionNotification(h: HWND): WINBOOL
+  {.stdcall, dynlib: "wtsapi32.dll", importc.}
+
 proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
                     lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
@@ -17,6 +28,15 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     gState.hwnd = hwnd
     var rc: RECT; discard GetWindowRect(hwnd, addr rc)
     gState.wndX = rc.left; gState.wndY = rc.top
+    discard WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)
+    result = 0
+
+  of WM_WTSSESSION_CHANGE:
+    # nothing is visible while the session is locked: don't render at 60 fps for nobody
+    if wParam == WTS_SESSION_LOCK: gRenderPaused = true
+    elif wParam == WTS_SESSION_UNLOCK:
+      gRenderPaused = false
+      requestRender()
     result = 0
 
   of WM_MOVE:
@@ -227,6 +247,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard CloseHandle(gRenderEvent)
     gRenderEvent = 0
     discard KillTimer(hwnd, TIMER_REFRESH)
+    discard WTSUnRegisterSessionNotification(hwnd)
     if gState.tipHwnd != HWND(0):
       discard DestroyWindow(gState.tipHwnd)
     freeFonts(gState)

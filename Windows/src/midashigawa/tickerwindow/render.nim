@@ -151,8 +151,13 @@ proc renderLoop*(hwnd: HWND) {.thread.} =
           sleep(500)   # retry: e.g. GPU driver still resetting
           continue
         lastTick = getMonoTime()
+      if gRenderPaused:
+        discard WaitForSingleObject(gRenderEvent, 1000)
+        lastTick = getMonoTime()
+        continue
       let animating = not gState.dragging and not gState.hoverPaused and
                       gState.totalWidth > 0
+      if animating: gp.waitFrame(100)   # vsync pacing; timeout keeps the loop alive if DWM stalls
       let now     = getMonoTime()
       let elapsed = (now - lastTick).inNanoseconds.float / 1_000_000_000.0
       lastTick = now

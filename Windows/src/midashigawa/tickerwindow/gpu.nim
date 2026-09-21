@@ -51,9 +51,11 @@ type
     dc*: ComP
     dcompDev, dcompTarget, dcompVisual: ComP
     brushes*: array[Brush, ComP]
+    frameWait: HANDLE   # signalled when the swapchain can take another frame
     w*, h*: int32
 
 const
+  FrameLatencyFlag = 0x40'u32   # DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
   DeviceRemoved* = cast[Hr](0x887A0005'u32)
   DeviceReset*   = cast[Hr](0x887A0007'u32)
   RecreateTarget* = cast[Hr](0x8899000C'u32)
@@ -64,6 +66,8 @@ let
     d4: [0x8c'u8, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c])
   IidDxgiFactory2 = Guid(d1: 0x50c83a1c'u32, d2: 0xe072, d3: 0x4c48,
     d4: [0x87'u8, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0])
+  IidDxgiSwapChain2 = Guid(d1: 0xa8be2ac4'u32, d2: 0x199f, d3: 0x4946,
+    d4: [0xb3'u8, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7])
   IidDxgiSurface  = Guid(d1: 0xcafcb56c'u32, d2: 0x6ac3, d3: 0x4889,
     d4: [0xbf'u8, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec])
   IidDWriteFactory = Guid(d1: 0xb859ee5a'u32, d2: 0xd838, d3: 0x4b5b,
@@ -102,7 +106,7 @@ proc getBuffer(sc: ComP, i: uint32, iid: Guid, res: ptr ComP): Hr =
   slot(sc, 9, proc(t: ComP, i: uint32, g: ptr Guid, r: ptr ComP): Hr {.stdcall.})(sc, i, addr g, res)
 
 proc resizeBuffers(sc: ComP, w, h: uint32): Hr =
-  slot(sc, 13, proc(t: ComP, n, w, h, fmt, fl: uint32): Hr {.stdcall.})(sc, 0, w, h, 0, 0)
+  slot(sc, 13, proc(t: ComP, n, w, h, fmt, fl: uint32): Hr {.stdcall.})(sc, 0, w, h, 0, FrameLatencyFlag)
 
 # ── Direct2D (ID2D1DeviceContext) ────────────────────────────────────────────
 
@@ -195,6 +199,7 @@ proc color*(r, g, b: int, a: float32 = 1.0): ColorF =
   ColorF(r: r.float32 / 255, g: g.float32 / 255, b: b.float32 / 255, a: a)
 
 proc releaseGpu*(g: var Gpu) =
+  if g.frameWait != 0: discard CloseHandle(g.frameWait); g.frameWait = 0
   if g.dc != nil: setTarget(g.dc, nil)
   for b in g.brushes.mitems: release(b)
   release(g.bitmap); release(g.dcompVisual); release(g.dcompTarget)
@@ -242,11 +247,20 @@ proc initGpu*(g: var Gpu, hwnd: HWND, w, h: int32): bool =
   check hr
   var desc = SwapDesc(width: g.w.uint32, height: g.h.uint32, format: 87,
                       sampleCount: 1, bufferUsage: 0x20, bufferCount: 2,
-                      scaling: 0, swapEffect: 3, alphaMode: 1)  # FLIP_SEQUENTIAL, premultiplied
+                      scaling: 0, swapEffect: 3, alphaMode: 1,
+                      flags: FrameLatencyFlag)  # FLIP_SEQUENTIAL, premultiplied
   hr = slot(factory, 24, proc(t: ComP, dev: ComP, d: ptr SwapDesc, out2: pointer,
       r: ptr ComP): Hr {.stdcall.})(factory, g.d3d, addr desc, nil, addr g.swap)
   release(factory)
   check hr
+
+  # Pace on the swapchain's waitable object with at most one frame queued:
+  # a frame of latency less than Present(1,0) alone, and an even frame interval.
+  var sc2: ComP
+  if qi(g.swap, IidDxgiSwapChain2, addr sc2) >= 0:
+    discard slot(sc2, 31, proc(t: ComP, n: uint32): Hr {.stdcall.})(sc2, 1)
+    g.frameWait = slot(sc2, 33, proc(t: ComP): HANDLE {.stdcall.})(sc2)
+    release(sc2)
 
   var diid = IidDCompDevice
   check DCompositionCreateDevice(g.dxgiDev, addr diid, addr g.dcompDev)
@@ -285,3 +299,7 @@ proc endDrawFrame*(g: Gpu): Hr =
 proc presentFrame*(g: Gpu): Hr =
   ## Vsync-paced present; blocks up to a frame, so call it without holding locks.
   present(g.swap, 1, 0)
+
+proc waitFrame*(g: Gpu, ms: uint32) =
+  ## Blocks until the swapchain can take the next frame (or `ms` pass).
+  if g.frameWait != 0: discard WaitForSingleObject(g.frameWait, DWORD(ms))
