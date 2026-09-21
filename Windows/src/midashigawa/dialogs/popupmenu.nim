@@ -13,19 +13,21 @@ const
   TPM_TOPMOST   = 0x0800'i32 # not exported by winim's TrackPopupMenu flags
 
 var gPopupMenu: HMENU
-var gMenuModeSet: bool
-
 proc allowDarkMenus() =
   ## Native popup menus have no documented dark mode. uxtheme's unnamed exports
   ## SetPreferredAppMode (#135) and FlushMenuThemes (#136), which Explorer and
   ## Notepad use, make them follow the system app mode (Win10 1903+/Win11).
-  ## Missing on older Windows -> silently stays light.
-  if gMenuModeSet: return
-  gMenuModeSet = true
+  ## uxtheme caches that mode per process, so every call first re-reads it
+  ## (RefreshImmersiveColorPolicyState, #104) -- otherwise the menu keeps the
+  ## theme it had at first use after the user switches Windows between light
+  ## and dark. Missing on older Windows -> silently stays light.
   let lib = LoadLibraryW("uxtheme.dll")
   if lib == 0: return
+  let refresh = GetProcAddress(lib, cast[LPCSTR](104))
   let setMode = GetProcAddress(lib, cast[LPCSTR](135))
   let flush   = GetProcAddress(lib, cast[LPCSTR](136))
+  if refresh != nil:
+    cast[proc() {.stdcall.}](refresh)()
   if setMode != nil:
     discard cast[proc(mode: int32): int32 {.stdcall.}](setMode)(1)  # 1 = AllowDark
   if flush != nil:
