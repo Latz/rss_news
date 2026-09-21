@@ -8,6 +8,11 @@ import ./config/[seenstore, feedstatestore]
 export seenstore, feedstatestore
 
 type
+  TimestampMode* = enum
+    tmNone     ## no time next to headlines
+    tmAdded    ## "(HH:mm)" the headline was first seen
+    tmPublish  ## "(HH:mm)" the feed published it
+
   Config* = object
     feeds*: seq[string]
     refreshIntervalMinutes*: int
@@ -31,10 +36,7 @@ type
     debugWidth*: int   # debug window's outer size; 0 = default
     debugHeight*: int
     windowOpacity*: float
-    showAddedTime*: bool # append "(HH:mm)" -- the time each headline was
-                         # first seen -- after its title in the ticker.
-    showPublishedTime*: bool # the time above is the feed's publish time
-                             # instead of when the headline was first seen.
+    timestampMode*: TimestampMode # which time, if any, follows each title
     alwaysOnTop*: bool
     windowX*: int
     windowY*: int
@@ -60,8 +62,7 @@ proc defaultConfig*(): Config =
     debugWidth: 0,
     debugHeight: 0,
     windowOpacity: 0.9,
-    showAddedTime: true,
-    showPublishedTime: false,
+    timestampMode: tmAdded,
     alwaysOnTop: true,
     windowX: 200,
     windowY: 200,
@@ -154,10 +155,19 @@ proc loadConfig*(path: string = configFile()): Config =
       result.debugHeight = node["debugHeight"].getInt()
     if node.hasKey("windowOpacity") and node["windowOpacity"].kind == JFloat:
       result.windowOpacity = node["windowOpacity"].getFloat()
-    if node.hasKey("showAddedTime") and node["showAddedTime"].kind == JBool:
-      result.showAddedTime = node["showAddedTime"].getBool()
-    if node.hasKey("showPublishedTime") and node["showPublishedTime"].kind == JBool:
-      result.showPublishedTime = node["showPublishedTime"].getBool()
+    # older configs stored two bools instead of timestampMode
+    if node.hasKey("showAddedTime") and node["showAddedTime"].kind == JBool and
+       not node["showAddedTime"].getBool():
+      result.timestampMode = tmNone
+    elif node.hasKey("showPublishedTime") and node["showPublishedTime"].kind == JBool and
+         node["showPublishedTime"].getBool():
+      result.timestampMode = tmPublish
+    if node.hasKey("timestampMode") and node["timestampMode"].kind == JString:
+      case node["timestampMode"].str
+      of "none":    result.timestampMode = tmNone
+      of "added":   result.timestampMode = tmAdded
+      of "publish": result.timestampMode = tmPublish
+      else: discard
     if node.hasKey("alwaysOnTop") and node["alwaysOnTop"].kind == JBool:
       result.alwaysOnTop = node["alwaysOnTop"].getBool()
     if node.hasKey("windowX") and node["windowX"].kind == JInt:
@@ -189,8 +199,10 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "debugWidth": cfg.debugWidth,
     "debugHeight": cfg.debugHeight,
     "windowOpacity": cfg.windowOpacity,
-    "showAddedTime": cfg.showAddedTime,
-    "showPublishedTime": cfg.showPublishedTime,
+    "timestampMode": (case cfg.timestampMode
+                      of tmNone: "none"
+                      of tmAdded: "added"
+                      of tmPublish: "publish"),
     "alwaysOnTop": cfg.alwaysOnTop,
     "windowX": cfg.windowX,
     "windowY": cfg.windowY,

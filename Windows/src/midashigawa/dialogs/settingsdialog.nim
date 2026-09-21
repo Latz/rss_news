@@ -16,7 +16,7 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS  = "DTSettings"
   WND_W      = 440
-  WND_H      = 626
+  WND_H      = 592
 
   # Control IDs
   IDC_FEEDS      = 2001
@@ -33,8 +33,7 @@ const
   IDC_OPACITY    = 2014
   IDC_OPACITYLBL = 2015
   IDC_APPLY      = 2016
-  IDC_SHOWADDED  = 2017
-  IDC_SHOWPUB    = 2018
+  IDC_TIMESTAMP  = 2017
   IDC_OK         = IDOK
   IDC_CANCEL     = IDCANCEL
 
@@ -78,8 +77,8 @@ proc readDialogToConfig(hwnd: HWND): Config =
   let opPos = SendMessageW(GetDlgItem(hwnd, IDC_OPACITY), TBM_GETPOS, 0, 0)
   result.windowOpacity          = clamp(opPos.int, 10, 100).float / 100.0
   result.removeOldItems         = getCheckBox(hwnd, IDC_REMOVEOLD)
-  result.showAddedTime          = getCheckBox(hwnd, IDC_SHOWADDED)
-  result.showPublishedTime      = getCheckBox(hwnd, IDC_SHOWPUB)
+  let tsSel = SendMessageW(GetDlgItem(hwnd, IDC_TIMESTAMP), CB_GETCURSEL, 0, 0).int
+  result.timestampMode          = TimestampMode(clamp(tsSel, 0, ord(high(TimestampMode))))
   result.alwaysOnTop            = getCheckBox(hwnd, IDC_ONTOP)
 
 proc populateDialog(hwnd: HWND) =
@@ -102,10 +101,7 @@ proc populateDialog(hwnd: HWND) =
   SetWindowTextW(GetDlgItem(hwnd, IDC_OPACITYLBL), newWideCString($opPct))
   SendMessageW(GetDlgItem(hwnd, IDC_REMOVEOLD), BM_SETCHECK,
     if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
-  SendMessageW(GetDlgItem(hwnd, IDC_SHOWADDED), BM_SETCHECK,
-    if cfg.showAddedTime: BST_CHECKED else: BST_UNCHECKED, 0)
-  SendMessageW(GetDlgItem(hwnd, IDC_SHOWPUB), BM_SETCHECK,
-    if cfg.showPublishedTime: BST_CHECKED else: BST_UNCHECKED, 0)
+  discard SendMessageW(GetDlgItem(hwnd, IDC_TIMESTAMP), CB_SETCURSEL, WPARAM(ord(cfg.timestampMode)), 0)
   SendMessageW(GetDlgItem(hwnd, IDC_ONTOP), BM_SETCHECK,
     if cfg.alwaysOnTop: BST_CHECKED else: BST_UNCHECKED, 0)
 
@@ -148,8 +144,13 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     makeLabel(hwnd, "%", EX + 218, y + 3, 16, 20)
     y += 38
     discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, R - L, 22, IDC_REMOVEOLD, false); y += 34
-    discard makeCheck(hwnd, "Display added time next to headlines", L, y, R - L, 22, IDC_SHOWADDED, true); y += 34
-    discard makeCheck(hwnd, "Show publish time instead of added time", L, y, R - L, 22, IDC_SHOWPUB, false); y += 34
+    makeLabel(hwnd, "Timestamp display:", L, y + 3, LW, 20)
+    let cbTs = CreateWindowExW(DWORD(0), "COMBOBOX", "",
+      DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
+      EX, y, 150, 120, hwnd, HMENU(IDC_TIMESTAMP), GetModuleHandleW(nil), nil)
+    for item in ["None", "Added time", "Publish time"]:
+      discard SendMessageW(cbTs, CB_ADDSTRING, 0, cast[LPARAM](newWideCString(item)))
+    y += 34
     discard makeCheck(hwnd, "Always on top", L, y, R - L, 22, IDC_ONTOP, true); y += 44
     # Windows order: OK, Cancel, Apply; Advanced sits alone on the left.
     makeButton(hwnd, "Advanced...", L,           y, 100, 28, IDC_ADVANCED)
