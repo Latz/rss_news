@@ -2,33 +2,41 @@
 ## presents it through a DXGI flip-model swapchain (see gpu.nim). Present(1, 0)
 ## is itself the vsync pacing primitive -- no DwmFlush/UpdateLayeredWindow.
 
-import std/[times, tables, monotimes, locks, os]
+import std/[times, math, monotimes, locks, os]
 import winim/lean
 import ./state
 import ./gpu
 import ../tickerlayout
 
 const BgRgb = (r: 20, g: 20, b: 20)
-const MaxCachedLayouts = 256
 
-# Render-thread only: one DirectWrite layout per distinct (weight, text),
-# reused every frame so scrolling never re-shapes text.
-var gLayouts {.global.}: Table[string, ComP]
-var gLayoutsGen {.global.}: int
-var gLayoutsH {.global.}: int32
+# Render-thread only: DirectWrite layouts parallel to gState.segments (prefix,
+# title), created on first use and reused every frame so scrolling never
+# re-shapes text. Rebuilt whenever the segments, fonts or height change.
+var gLayPfx {.global.}: seq[ComP]
+var gLayTit {.global.}: seq[ComP]
+var gLayFont {.global.}, gLaySeg {.global.}: int
+var gLayH {.global.}: int32
 
 proc dropLayouts() =
-  for l in gLayouts.mvalues: release(l)
-  gLayouts.clear()
+  for l in gLayPfx.mitems: release(l)
+  for l in gLayTit.mitems: release(l)
+  gLayPfx.setLen(0); gLayTit.setLen(0)
 
-proc layoutFor(s: TickerState, bold: bool, text: string, w: seq[uint16]): ComP =
-  if gLayoutsGen != s.fontGen or gLayoutsH != s.winH or gLayouts.len > MaxCachedLayouts:
+proc syncLayouts(s: TickerState) =
+  if gLayFont != s.fontGen or gLaySeg != s.segGen or gLayH != s.winH or
+     gLayPfx.len != s.segments.len:
     dropLayouts()
-    gLayoutsGen = s.fontGen; gLayoutsH = s.winH
-  let key = (if bold: "b" else: "r") & text
-  if key in gLayouts: return gLayouts[key]
-  result = createLayout(if bold: s.dwFmtBold else: s.dwFmt, w, 100000, s.winH.float32)
-  gLayouts[key] = result
+    gLayPfx.setLen(s.segments.len); gLayTit.setLen(s.segments.len)
+    gLayFont = s.fontGen; gLaySeg = s.segGen; gLayH = s.winH
+
+proc layoutAt(s: TickerState, i: int, bold: bool): ComP =
+  let slot = if bold: addr gLayPfx[i] else: addr gLayTit[i]
+  if slot[] == nil:
+    let seg = unsafeAddr s.segments[i]
+    slot[] = if bold: createLayout(s.dwFmtBold, seg.prefixW, 100000, s.winH.float32)
+             else:    createLayout(s.dwFmt, seg.titleW, 100000, s.winH.float32)
+  slot[]
 
 proc oldCutoff(s: TickerState): Time =
   getTime() - initDuration(seconds = s.oldAfterSeconds)
@@ -57,19 +65,22 @@ proc drawTicker(gp: Gpu, s: TickerState) =
       release(lay)
   else:
     pushClip(dc, pad, 0, W - pad, H)
+    syncLayouts(s)
     let cutoff = oldCutoff(s)
     let dr = s.dotRadius.float32
     for copy in 0 .. 1:
       let baseX = pad + s.scrollXf.float32 + (copy * s.totalWidth).float32
-      for seg in s.segments:
+      # first segment whose dot/text still reaches the left clip edge (binary search)
+      let leftContent = int(floor(-s.scrollXf)) - copy * s.totalWidth
+      for i in firstVisibleIndex(s.segments, leftContent - s.separatorW - s.dotRadius) ..< s.segments.len:
+        let seg = unsafeAddr s.segments[i]
         if baseX + seg.startX.float32 > W: break                       # sorted: the rest is off-screen
-        if baseX + (seg.endX + s.separatorW).float32 < 0: continue
-        let otherBr = segAccentBrush(gp, s, seg, cutoff)
+        let otherBr = segAccentBrush(gp, s, seg[], cutoff)
         let titleBr = if seg.headline.isNew: gp.brushes[brNew] else: otherBr
         if seg.prefixText.len > 0:
-          let lay = layoutFor(s, true, seg.prefixText, seg.prefixW)
+          let lay = layoutAt(s, i, true)
           if lay != nil: drawLayout(dc, baseX + seg.startX.float32, 0, lay, otherBr)
-        let lay = layoutFor(s, false, seg.displayTitle, seg.titleW)
+        let lay = layoutAt(s, i, false)
         if lay != nil: drawLayout(dc, baseX + seg.prefixEndX.float32, 0, lay, titleBr)
         fillEllipse(dc, baseX + seg.endX.float32 + s.separatorW.float32 / 2, s.dotCy, dr, dr, otherBr)
         if s.hoveredKey.len > 0 and seg.key == s.hoveredKey:
@@ -108,8 +119,10 @@ proc renderFrame(gp: var Gpu, advanceSecs: float): Hr =
     return DeviceReset   # swapchain unusable: rebuild everything
   gp.beginFrame()
   drawTicker(gp, gState)
-  result = gp.endFrame()
+  result = gp.endDrawFrame()
   release(gSegLock)
+  # Present blocks until vsync: never hold gSegLock across it (the UI thread takes it).
+  if result >= 0: result = gp.presentFrame()
 
 proc healStuckInput(hwnd: HWND) =
   ## Safety net: hover/drag state is driven by mouse messages that a modal

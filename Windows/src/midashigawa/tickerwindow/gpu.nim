@@ -277,9 +277,11 @@ proc resizeGpu*(g: var Gpu, w, h: int32): bool =
 
 proc beginFrame*(g: Gpu) = beginDraw(g.dc)
 
-proc endFrame*(g: Gpu): Hr =
-  ## Ends drawing and presents with vsync. Returns the first failing HRESULT
-  ## (compare with DeviceRemoved/DeviceReset/RecreateTarget -> releaseGpu + re-init).
-  result = endDraw(g.dc)
-  if result < 0: return
-  result = present(g.swap, 1, 0)
+proc endDrawFrame*(g: Gpu): Hr =
+  ## Finishes drawing. Failing HRESULTs (DeviceRemoved/DeviceReset/RecreateTarget)
+  ## mean: releaseGpu + re-init.
+  endDraw(g.dc)
+
+proc presentFrame*(g: Gpu): Hr =
+  ## Vsync-paced present; blocks up to a frame, so call it without holding locks.
+  present(g.swap, 1, 0)

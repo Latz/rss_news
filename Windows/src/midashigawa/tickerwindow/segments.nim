@@ -63,6 +63,7 @@ proc installLayout*(s: var TickerState, segs: sink seq[Segment], width: int) =
   if not same:
     s.scrollXf   = anchoredScrollX(s.segments, s.totalWidth, s.scrollXf, segs, width)
     s.totalWidth = width
+    inc s.segGen
   s.segments = segs
   release(gSegLock)
   requestRender()

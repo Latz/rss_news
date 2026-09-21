@@ -56,6 +56,7 @@ type TickerState* = object
   dwFmt*:          ComP           # IDWriteTextFormat: regular, bold, centred ("Loading" placeholder)
   dwFmtBold*:      ComP
   dwFmtCenter*:    ComP
+  segGen*:         int            # bumped whenever the segment texts/positions change (layout cache key)
   fontGen*:        int            # bumped whenever the formats/height change; invalidates the layout cache
   opacity*:        uint8          # 0-255 window alpha (maps from cfg.windowOpacity)
   wndX*:           int32          # cached screen position (updated on WM_MOVE)
