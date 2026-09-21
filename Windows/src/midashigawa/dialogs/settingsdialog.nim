@@ -149,7 +149,8 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
       EX, y, 150, 120, hwnd, HMENU(IDC_TIMESTAMP), GetModuleHandleW(nil), nil)
     for item in ["None", "Added time", "Publish time"]:
-      discard SendMessageW(cbTs, CB_ADDSTRING, 0, cast[LPARAM](newWideCString(item)))
+      let w = newWideCString(item)
+      discard SendMessageW(cbTs, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr w[0]))
     y += 34
     discard makeCheck(hwnd, "Always on top", L, y, R - L, 22, IDC_ONTOP, true); y += 44
     # Windows order: OK, Cancel, Apply; Advanced sits alone on the left.
