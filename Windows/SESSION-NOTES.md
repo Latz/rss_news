@@ -69,6 +69,16 @@ Zum Weitermachen. Alles unten ist committet (Branch `d2d`, letzter Commit `48897
   an die ListView schickt (nicht an den Dialog) und der Themen-Text sonst schwarz bleibt.
 - Screenshot-Trick: `PostMessage(WM_COMMAND, 2023)` an `DTSettings` öffnet den Feed-Manager, `5006` = Test All, `5002` = Add.
 
+**Tests (Branch `tests`)**
+- 15 Testdateien, `nimble test`. Zeilenabdeckung (`python tools/coverage.py`, ca. 15 min): **~85 %** von `src/` (vorher ~24 %; nur `midashigawa.nim`, die App-Hauptschleife, ist nicht gelinkt).
+- Neu: `test_gpu` (echte DirectWrite/D3D11/D2D/DComp-Pipeline auf verstecktem Fenster, WARP-Fallback), `test_ticker` (Layout + lebendes Ticker-Fenster, weit außerhalb des Bildschirms),
+  `test_fetchflow` (lokaler HTTP-Testserver `tests/testserver.nim`: Redirect, gzip, Latin-1, ETag/304, Fehlerstatus, Proxy — der Server dient auch selbst als Proxy —, UA, Worker),
+  `test_dialogs` (Settings/Advanced/Feed-Manager/Debug; modale Dialoge steuert `tests/robot.nim`, ein Thread, der per PostMessage/SendMessage klickt und Text setzt),
+  `test_system` (wincontrols, Schalter-Pixel, Autostart mit eigenem Testwert `MidashigawaTestEntry`).
+- Testnähte: `advanceddialog.pickFile` ersetzt den Datei-Dialog (die Explorer-Dialoge sind per Nachricht nicht steuerbar); Dialog-Control-IDs sind exportiert.
+- Robot-Regeln: Befehle, die einen modalen Unterdialog öffnen können, per **Post** (Send würde den Robot blockieren); nach dem Erscheinen eines Fensters 200 ms warten (sonst überschreibt `populate` die gesetzten Werte); bei fehlendem Fenster schließt der Robot offene Dialoge, ein Watchdog (200 s) beendet hängende Läufe.
+- Gefunden durch die Tests: `GET_X/GET_Y` warfen in geprüften Builds eine RangeDefect bei negativen Fensterkoordinaten (Monitor links vom Hauptmonitor) – behoben.
+
 **Fenster / GUI (reines Win32 + winim, keine Frameworks)**
 - Debug-Fenster: scrollt beim Öffnen/Aktualisieren ans Ende (`EM_LINESCROLL`), merkt sich die Größe (`debugWidth/debugHeight`),
   Refresh/Apply/Checkbox entfernt, "time until suppressed" immer angezeigt.

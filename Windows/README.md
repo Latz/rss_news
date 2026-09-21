@@ -82,7 +82,8 @@ Requires [Nim](https://nim-lang.org/) >= 2.0.0.
 ```sh
 nimble install   # fetches winim, zippy, brotli
 nimble build      # or: build-release.bat, for the smallest optimized binary
-nimble test        # runs the unit test suite
+nimble test        # unit tests plus GUI/integration tests (needs a Windows desktop session)
+python tools/coverage.py   # line coverage of src/ by the tests (gcov via Nim's bundled gcc)
 ```
 
 See `midashigawa.nimble` for the full task list.
