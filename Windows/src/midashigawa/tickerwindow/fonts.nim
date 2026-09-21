@@ -52,8 +52,8 @@ proc applyFont*(s: var TickerState) =
   s.hFont       = hFont
   s.winH        = int32(lineH) + VertPadPx
   s.dotRadius   = dotRadius
-  # text is vertically centred in the window; the dot sits at half the x-height above the baseline
-  s.dotCy       = (s.winH.float32 - lineH) / 2 + base - sizePx * 0.26
+  # text is vertically centred in the window; the dot sits at half the cap height above the baseline (~0.72 em)
+  s.dotCy       = (s.winH.float32 - lineH) / 2 + base - sizePx * 0.36
   s.separatorW  = dotRadius * 2 + 30
   inc s.fontGen
   release(gSegLock)
