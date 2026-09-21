@@ -62,10 +62,6 @@ proc setSwatch(idx: int, rgb: int) =
 proc setText(hwnd: HWND, id: int, s: string) =
   discard SetWindowTextW(GetDlgItem(hwnd, id.int32), newWideCString(s))
 
-proc setCheck(hwnd: HWND, id: int, on: bool) =
-  discard SendDlgItemMessageW(hwnd, id.int32, BM_SETCHECK,
-                              if on: BST_CHECKED else: BST_UNCHECKED, 0)
-
 proc group(parent: HWND, title: string, x, y, w, h: int32) =
   discard CreateWindowExW(DWORD(0), "BUTTON", title,
     DWORD(WS_CHILD or WS_VISIBLE or BS_GROUPBOX), x, y, w, h,
@@ -97,9 +93,9 @@ proc populate(hwnd: HWND) =
   setText(hwnd, IDC_PARALLEL, $gWork.parallelRequests)
   setText(hwnd, IDC_TIMEOUT,  $gWork.feedTimeoutSec)
   setText(hwnd, IDC_FPS,      $gWork.maxFps)
-  setCheck(hwnd, IDC_HOVER,   gWork.pauseOnHover)
-  setCheck(hwnd, IDC_FULLSCR, gWork.pauseOnFullscreen)
-  setCheck(hwnd, IDC_AUTOSTART, isAutostart())   # the registry is the truth
+  setCheckBox(hwnd, IDC_HOVER,   gWork.pauseOnHover)
+  setCheckBox(hwnd, IDC_FULLSCR, gWork.pauseOnFullscreen)
+  setCheckBox(hwnd, IDC_AUTOSTART, isAutostart())   # the registry is the truth
   updateColorState(hwnd)
 
 proc readControls(hwnd: HWND) =
@@ -237,14 +233,14 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     makeLabel(hwnd, "Max frame rate (FPS):", L, gy + 3, 154, 20)
     discard makeEdit(hwnd, "", EX, gy, 80, 22, IDC_FPS)
     makeLabel(hwnd, "(0 = display rate)", EX + 90, gy + 3, 170, 20); gy += 32
-    discard makeCheck(hwnd, "Pause ticker on mouse hover", L, gy, R - L, 22, IDC_HOVER, false); gy += 26
-    discard makeCheck(hwnd, "Pause when fullscreen application is running", L, gy, R - L, 22, IDC_FULLSCR, false)
+    discard makeSwitch(hwnd, "Pause ticker on mouse hover", L, gy, R - L, 22, IDC_HOVER, false); gy += 26
+    discard makeSwitch(hwnd, "Pause when fullscreen application is running", L, gy, R - L, 22, IDC_FULLSCR, false)
     y += 130
 
     # -- System & integration
     group(hwnd, "System && Integration", GX, y, GW, 94)
     gy = y + 22
-    discard makeCheck(hwnd, "Start automatically with Windows", L, gy, R - L, 22, IDC_AUTOSTART, false); gy += 30
+    discard makeSwitch(hwnd, "Start automatically with Windows", L, gy, R - L, 22, IDC_AUTOSTART, false); gy += 30
     makeButton(hwnd, "Export Config...", L, gy, 130, 26, IDC_EXPORT)
     makeButton(hwnd, "Import Config...", L + 142, gy, 130, 26, IDC_IMPORT)
     y += 106

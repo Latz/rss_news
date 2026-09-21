@@ -37,8 +37,32 @@ proc getEditTextW*(hwnd: HWND, id: int): string =
     inc i
   result = utf8
 
+# -- Switches: an owner-drawn button (rounded track + knob), red when off and
+# green when on, with its own label to the left. The on/off state lives in the
+# button's GWLP_USERDATA; toggling and painting are done in handleThemeMsg.
+
+const
+  SwitchW = 44'i32
+  SwitchH = 22'i32
+  SwitchOn  = COLORREF(0x0043A02E)  # RGB 2E A0 43
+  SwitchOff = COLORREF(0x002828C6)  # RGB C6 28 28
+
+proc isSwitch(h: HWND): bool =
+  h != 0 and (GetWindowLongW(h, GWL_STYLE) and 0xF) == BS_OWNERDRAW
+
 proc getCheckBox*(hwnd: HWND, id: int): bool =
-  SendDlgItemMessageW(hwnd, id.int32, BM_GETCHECK, 0, 0) == BST_CHECKED
+  ## Works for switches and for ordinary checkboxes.
+  let h = GetDlgItem(hwnd, id.int32)
+  if isSwitch(h): GetWindowLongPtrW(h, GWLP_USERDATA) != 0
+  else: SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED
+
+proc setCheckBox*(hwnd: HWND, id: int, on: bool) =
+  let h = GetDlgItem(hwnd, id.int32)
+  if isSwitch(h):
+    discard SetWindowLongPtrW(h, GWLP_USERDATA, if on: 1 else: 0)
+    discard InvalidateRect(h, nil, FALSE)
+  else:
+    discard SendMessageW(h, BM_SETCHECK, if on: BST_CHECKED else: BST_UNCHECKED, 0)
 
 proc getSpinInt*(hwnd: HWND, id: int): int =
   try: parseInt(getEditText(hwnd, id))
@@ -64,6 +88,18 @@ proc makeCheck*(parent: HWND, text: string, x, y, w, h, id: int32,
     x, y, w, h, parent, HMENU(id), GetModuleHandleW(nil), nil)
   discard SendMessageW(hw, BM_SETCHECK, if checked: BST_CHECKED else: BST_UNCHECKED, 0)
   hw
+
+proc makeSwitch*(parent: HWND, text: string, x, y, w, h, id: int32,
+                 checked: bool): HWND =
+  ## Label on the left of the row [x, x+w), the switch flush right.
+  discard CreateWindowExW(DWORD(0), "STATIC", text,
+    DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
+    x, y + (h - 16) div 2, w - SwitchW - 8, 20, parent, 0, GetModuleHandleW(nil), nil)
+  result = CreateWindowExW(DWORD(0), "BUTTON", "",
+    DWORD(WS_CHILD or WS_VISIBLE or BS_OWNERDRAW),
+    x + w - SwitchW, y + (h - SwitchH) div 2, SwitchW, SwitchH,
+    parent, HMENU(id), GetModuleHandleW(nil), nil)
+  discard SetWindowLongPtrW(result, GWLP_USERDATA, if checked: 1 else: 0)
 
 proc makeButton*(parent: HWND, text: string, x, y, w, h, id: int32) =
   discard CreateWindowExW(DWORD(0), "BUTTON", text,
@@ -128,12 +164,55 @@ proc applyTheme(hwnd: HWND) =
   discard EnumChildWindows(hwnd, setChildTheme, 0)
   discard RedrawWindow(hwnd, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN or RDW_FRAME)
 
+proc drawSwitch(di: ptr DRAWITEMSTRUCT) =
+  let on = GetWindowLongPtrW(di.hwndItem, GWLP_USERDATA) != 0
+  let enabled = (di.itemState and ODS_DISABLED) == 0
+  let rc = di.rcItem
+  let w = rc.right - rc.left
+  let h = rc.bottom - rc.top
+  discard FillRect(di.hDC, unsafeAddr di.rcItem, if gDark: gDarkBrush else: GetSysColorBrush(COLOR_BTNFACE))
+  var track = if on: SwitchOn else: SwitchOff
+  if not enabled:   # washed out
+    let r = (track.int and 0xFF); let g = (track.int shr 8) and 0xFF; let b = (track.int shr 16) and 0xFF
+    track = COLORREF(((b + 255) div 2 shl 16) or ((g + 255) div 2 shl 8) or ((r + 255) div 2))
+  let brTrack = CreateSolidBrush(track)
+  let brKnob  = CreateSolidBrush(COLORREF(0x00FFFFFF))
+  let oldBr   = SelectObject(di.hDC, cast[HGDIOBJ](brTrack))
+  let oldPen  = SelectObject(di.hDC, GetStockObject(NULL_PEN))
+  discard RoundRect(di.hDC, rc.left, rc.top, rc.right + 1, rc.bottom + 1, h, h)
+  discard SelectObject(di.hDC, cast[HGDIOBJ](brKnob))
+  let d = h - 6                                   # knob diameter, 3 px margin
+  let kx = if on: rc.left + w - 3 - d else: rc.left + 3
+  discard Ellipse(di.hDC, kx, rc.top + 3, kx + d + 1, rc.top + 3 + d + 1)
+  discard SelectObject(di.hDC, oldBr)
+  discard SelectObject(di.hDC, oldPen)
+  discard DeleteObject(cast[HGDIOBJ](brTrack))
+  discard DeleteObject(cast[HGDIOBJ](brKnob))
+  if (di.itemState and ODS_FOCUS) != 0:
+    var f = rc
+    InflateRect(addr f, 1, 1)
+    discard DrawFocusRect(di.hDC, addr f)
+
 proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
                      res: var LRESULT): bool =
   ## Shared by the settings and debug window procs: paints the window and its
   ## controls dark while Windows is in dark app mode, and re-themes live when
   ## the setting changes. Returns true if the message was handled (`res` set).
   case msg
+  of WM_DRAWITEM:
+    let di = cast[ptr DRAWITEMSTRUCT](lParam)
+    if di.CtlType == ODT_BUTTON and isSwitch(di.hwndItem):
+      drawSwitch(di)
+      res = 1
+      return true
+    return false
+  of WM_COMMAND:
+    # a click on a switch flips it; the parent's own handler still runs afterwards
+    if HIWORD(wParam) == BN_CLICKED and isSwitch(HWND(lParam)):
+      let h = HWND(lParam)
+      discard SetWindowLongPtrW(h, GWLP_USERDATA, if GetWindowLongPtrW(h, GWLP_USERDATA) != 0: 0 else: 1)
+      discard InvalidateRect(h, nil, FALSE)
+    return false
   of WM_ERASEBKGND:
     if not gDark: return false
     var rc: RECT

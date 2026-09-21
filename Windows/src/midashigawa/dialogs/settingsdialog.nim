@@ -103,12 +103,10 @@ proc populateDialog(hwnd: HWND) =
   discard SendMessageW(slHwnd, TBM_SETRANGE, WPARAM(1), LPARAM(MAKELONG(10, 100)))
   discard SendMessageW(slHwnd, TBM_SETPOS,   WPARAM(1), LPARAM(opPct))
   SetWindowTextW(GetDlgItem(hwnd, IDC_OPACITYLBL), newWideCString($opPct))
-  SendMessageW(GetDlgItem(hwnd, IDC_REMOVEOLD), BM_SETCHECK,
-    if cfg.removeOldItems: BST_CHECKED else: BST_UNCHECKED, 0)
+  setCheckBox(hwnd, IDC_REMOVEOLD, cfg.removeOldItems)
   discard SendMessageW(GetDlgItem(hwnd, IDC_TIMESTAMP), CB_SETCURSEL, WPARAM(ord(cfg.timestampMode)), 0)
   discard SendMessageW(GetDlgItem(hwnd, IDC_THEME), CB_SETCURSEL, WPARAM(ord(cfg.themeKind)), 0)
-  SendMessageW(GetDlgItem(hwnd, IDC_ONTOP), BM_SETCHECK,
-    if cfg.alwaysOnTop: BST_CHECKED else: BST_UNCHECKED, 0)
+  setCheckBox(hwnd, IDC_ONTOP, cfg.alwaysOnTop)
 
 proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
                       lParam: LPARAM): LRESULT {.stdcall.} =
@@ -139,7 +137,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     makeLabel(hwnd, "days", EX + 58, y + 3, 34, 20)
     discard makeEdit(hwnd, "", EX + 100, y, 50, 22, IDC_OLDHOURS)
     makeLabel(hwnd, "hours", EX + 158, y + 3, 40, 20); y += 26
-    discard makeCheck(hwnd, "Remove old items instead of dimming", L, y, R - L, 22, IDC_REMOVEOLD, false); y += 42
+    discard makeSwitch(hwnd, "Remove old items instead of dimming", L, y, R - L, 22, IDC_REMOVEOLD, false); y += 42
     makeLabel(hwnd, "Opacity:", L, y + 3, LW, 20)
     discard CreateWindowExW(DWORD(0), "msctls_trackbar32", "",
       DWORD(WS_CHILD or WS_VISIBLE or TBS_AUTOTICKS),
@@ -166,7 +164,7 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       let w = newWideCString(item)
       discard SendMessageW(cbTs, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr w[0]))
     y += 34
-    discard makeCheck(hwnd, "Always on top", L, y, R - L, 22, IDC_ONTOP, true); y += 44
+    discard makeSwitch(hwnd, "Always on top", L, y, R - L, 22, IDC_ONTOP, true); y += 44
     # Windows order: OK, Cancel, Apply; Advanced sits alone on the left.
     makeButton(hwnd, "Advanced...", L,           y, 100, 28, IDC_ADVANCED)
     makeButton(hwnd, "OK",         R - 256,      y,  80, 28, IDC_OK)
