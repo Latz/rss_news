@@ -184,6 +184,10 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
       discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
     result = 1
 
+  of WM_SETTINGCHANGE:
+    if not gState.onSettingChange.isNil: gState.onSettingChange()
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
   of WM_THEMECHANGED:
     requestRender()
     result = DefWindowProcW(hwnd, msg, wParam, lParam)

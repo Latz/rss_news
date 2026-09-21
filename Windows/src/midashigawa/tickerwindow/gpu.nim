@@ -51,6 +51,7 @@ type
     dc*: ComP
     dcompDev, dcompTarget, dcompVisual: ComP
     brushes*: array[Brush, ComP]
+    themeGen*: int      # palette generation the brushes were built for
     frameWait: HANDLE   # signalled when the swapchain can take another frame
     w*, h*: int32
 
@@ -220,7 +221,14 @@ proc bindTarget(g: var Gpu): bool =
   setTarget(g.dc, g.bitmap)
   true
 
-proc initGpu*(g: var Gpu, hwnd: HWND, w, h: int32): bool =
+proc setBrushColors*(g: var Gpu, cols: array[Brush, ColorF]): bool =
+  ## (Re)creates every brush with the given colours; the palette changed.
+  for b in Brush:
+    release(g.brushes[b])
+    if createBrush(g.dc, cols[b], addr g.brushes[b]) < 0: return false
+  true
+
+proc initGpu*(g: var Gpu, hwnd: HWND, w, h: int32, cols: array[Brush, ColorF]): bool =
   ## Builds device, swapchain and the DirectComposition tree. False (with
   ## everything released again) on any failure.
   g.w = max(w, 1); g.h = max(h, 1)
@@ -272,12 +280,7 @@ proc initGpu*(g: var Gpu, hwnd: HWND, w, h: int32): bool =
   check slot(g.dcompDev, 3, proc(t: ComP): Hr {.stdcall.})(g.dcompDev)   # Commit
 
   if not bindTarget(g): releaseGpu(g); return false
-  let cols = [brNew: color(255, 100, 100), brOld: color(130, 130, 130),
-              brNormal: color(240, 240, 240), brAccent: color(64, 156, 255),
-              brHamBg: color(30, 30, 30), brHamIcon: color(220, 220, 220),
-              brLoad: color(200, 200, 200)]
-  for b in Brush:
-    check createBrush(g.dc, cols[b], addr g.brushes[b])
+  if not setBrushColors(g, cols): releaseGpu(g); return false
   true
 
 proc resizeGpu*(g: var Gpu, w, h: int32): bool =

@@ -2,6 +2,7 @@
 
 import winim/lean
 import ../tickerwindow
+import ./wincontrols
 
 const
   IDM_REFRESH*  = 1001
@@ -29,7 +30,12 @@ proc allowDarkMenus() =
   if refresh != nil:
     cast[proc() {.stdcall.}](refresh)()
   if setMode != nil:
-    discard cast[proc(mode: int32): int32 {.stdcall.}](setMode)(1)  # 1 = AllowDark
+    # PreferredAppMode: 1 = AllowDark (follow Windows), 2 = ForceDark, 3 = ForceLight
+    let mode = case dialogThemeForce()
+               of 1: 2'i32
+               of 0: 3'i32
+               else: 1'i32
+    discard cast[proc(mode: int32): int32 {.stdcall.}](setMode)(mode)
   if flush != nil:
     cast[proc() {.stdcall.}](flush)()
 

@@ -86,9 +86,9 @@ proc moveTooltip*(s: TickerState, x, y: int32) =
 proc setHover*(s: var TickerState, key: string) =
   ## The render thread reads hoveredKey while drawing -- swap it under
   ## gSegLock so the old string buffer is never freed mid-read.
-  if key == s.hoveredKey and s.hoverPaused == (key.len > 0): return
+  if key == s.hoveredKey and s.hoverPaused == (key.len > 0 and s.pauseOnHover): return
   acquire(gSegLock)
   s.hoveredKey  = key
-  s.hoverPaused = key.len > 0
+  s.hoverPaused = key.len > 0 and s.pauseOnHover
   release(gSegLock)
   requestRender()

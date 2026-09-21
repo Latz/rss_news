@@ -3,8 +3,8 @@
 
 import std/[tables, sets, sequtils, times]
 import winim/lean
-import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout]
-import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog]
+import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme]
+import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog, wincontrols]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
@@ -111,6 +111,16 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
     pendingBypassDisabled = pendingBypassDisabled or bypassDisabled
 
+proc themePalette(c: Config): Palette =
+  resolvePalette(c.themeMode, c.customBg, c.customText, c.customAccent, systemUsesDark())
+
+proc applyTheme(c: Config) =
+  ## Ticker palette plus the dialogs'/popup menu's light-dark mode. Always
+  ## applied (not only on a change) so Cancel undoes a live preview.
+  setTheme(themePalette(c))
+  setDialogTheme(if c.themeMode == thSystem: -1
+                 elif isDark(c.themeMode, c.customBg, false): 1 else: 0)
+
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
   ## dialog calls this on every Apply/OK/Cancel, usually with little changed.
@@ -122,6 +132,8 @@ proc applyConfig(prev: Config) =
     invalidateStrip()
   setShowAddedTime(cfg.timestampMode != tmNone, cfg.timestampMode == tmPublish)
   setOpacity(cfg.windowOpacity)
+  applyTheme(cfg)
+  setPerformance(cfg.maxFps, cfg.pauseOnHover, cfg.pauseOnFullscreen)
   if cfg.alwaysOnTop != prev.alwaysOnTop:
     setAlwaysOnTop(cfg.alwaysOnTop)
   if gState.hwnd != 0 and cfg.tickerWidth != prev.tickerWidth:
@@ -150,6 +162,7 @@ proc onSettingsSaved(newCfg: Config) =
 
 proc onSettingsPreview(newCfg: Config) =
   setOpacity(newCfg.windowOpacity)
+  applyTheme(newCfg)
 
 proc doQuit() =
   diagLog("doQuit() called (IDM_QUIT via WM_COMMAND)")
@@ -242,7 +255,9 @@ proc main() =
   mainHwnd = createTickerWindow(startX, startY, cfg.tickerWidth.int32,
                                  cfg.fontFamily, cfg.fontPointSize,
                                  cfg.scrollSpeedPxPerSec, cfg.alwaysOnTop,
-                                 cfg.windowOpacity)
+                                 cfg.windowOpacity, themePalette(cfg))
+  applyTheme(cfg)
+  setPerformance(cfg.maxFps, cfg.pauseOnHover, cfg.pauseOnFullscreen)
   gState.oldAfterSeconds = dimOldAfterSecs()
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
@@ -271,6 +286,9 @@ proc main() =
 
   gState.onRefreshTimer = proc() =
     doRefresh()
+
+  gState.onSettingChange = proc() =
+    if cfg.themeMode == thSystem: applyTheme(cfg)   # Windows switched light/dark
 
   gState.onGeomChanged = proc() =
     savePosition()

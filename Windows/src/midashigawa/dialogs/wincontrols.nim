@@ -87,13 +87,23 @@ const
 var
   gDark: bool
   gDarkBrush, gDarkEditBrush: HBRUSH
+  gForceDark = -1  # theme preset: -1 follow Windows, 0 light, 1 dark
 
-proc systemUsesDark(): bool =
+proc systemUsesDark*(): bool =
   ## Windows Settings > Personalization > Colors > "Choose your default app mode".
   var v, size: DWORD = 4
   result = RegGetValueW(HKEY_CURRENT_USER,
     r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
     "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr v, addr size) == 0 and v == 0
+
+proc setDialogTheme*(force: int) =
+  ## Theme preset for every dialog: -1 = follow the Windows app mode, 0 = light, 1 = dark.
+  gForceDark = force
+
+proc dialogThemeForce*(): int = gForceDark
+
+proc themeIsDark(): bool =
+  if gForceDark >= 0: gForceDark == 1 else: systemUsesDark()
 
 proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
   var cls: array[8, WCHAR]
@@ -142,7 +152,7 @@ proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
     res = cast[LRESULT](if isEdit: gDarkEditBrush else: gDarkBrush)
     return true
   of WM_SETTINGCHANGE:
-    let now = systemUsesDark()
+    let now = themeIsDark()
     if now != gDark:
       gDark = now
       applyTheme(hwnd)
@@ -156,7 +166,7 @@ proc darkDialogHook*(hdlg: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): UIN
   ## chooser): themes the dialog dark while Windows is in dark app mode.
   ## Returning 0 leaves the message to the dialog's own processing.
   if msg == WM_INITDIALOG:
-    gDark = systemUsesDark()
+    gDark = themeIsDark()
     if gDark:
       if gDarkBrush == 0:
         gDarkBrush     = CreateSolidBrush(DarkBg)
@@ -202,5 +212,13 @@ proc applyModernStyle*(hwndParent: HWND) =
   if gDarkBrush == 0:
     gDarkBrush     = CreateSolidBrush(DarkBg)
     gDarkEditBrush = CreateSolidBrush(DarkEditBg)
-  gDark = systemUsesDark()
+  gDark = themeIsDark()
   applyTheme(hwndParent)
+
+proc retheme*(hwnd: HWND) =
+  ## Re-applies the current theme preset to an already open window.
+  gDark = themeIsDark()
+  if gDarkBrush == 0:
+    gDarkBrush     = CreateSolidBrush(DarkBg)
+    gDarkEditBrush = CreateSolidBrush(DarkEditBg)
+  applyTheme(hwnd)

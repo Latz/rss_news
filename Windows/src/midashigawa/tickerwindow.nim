@@ -6,6 +6,7 @@ import std/[times, tables, locks]
 import winim/lean
 import ./model
 import ./tickerlayout
+import ./theme
 import ./tickerwindow/[state, fonts, segments, render, tooltip, wndproc]
 
 export state, fonts
@@ -64,6 +65,18 @@ proc setOpacity*(v: float) =
   gState.opacity = uint8(clamp(int(v * 255.0 + 0.5), 0, 255))
   requestRender()
 
+proc setTheme*(p: Palette) =
+  gState.palette = p
+  inc gState.themeGen
+  requestRender()
+
+proc setPerformance*(maxFps: int, pauseOnHover, pauseOnFullscreen: bool) =
+  gState.maxFps = maxFps
+  gState.pauseOnHover = pauseOnHover
+  gState.pauseOnFullscreen = pauseOnFullscreen
+  if not pauseOnHover: gState.hoverPaused = false
+  requestRender()
+
 proc setScrollSpeed*(pxPerSec: int) =
   gState.pxPerSec = pxPerSec.float
 
@@ -107,13 +120,16 @@ proc registerClasses*() =
 
 proc createTickerWindow*(x, y, w: int32; family: string; pointSize: int;
                           pxPerSec: int; alwaysOnTop: bool;
-                          opacity: float = 0.9): HWND =
+                          opacity: float = 0.9,
+                          palette: Palette = Palette()): HWND =
   initLock(gSegLock)   # applyFont and WM_SIZE (sent inside CreateWindowExW) take it
   gRenderEvent = CreateEventW(nil, FALSE, FALSE, nil)
   gState.fontFamily    = family
   gState.fontPointSize = pointSize
   gState.pxPerSec      = pxPerSec.float
   gState.alwaysOnTop   = alwaysOnTop
+  gState.palette       = palette
+  gState.pauseOnHover  = true
   gState.winW          = w
   gState.opacity       = uint8(clamp(int(opacity * 255.0 + 0.5), 0, 255))
   applyFont(gState)

@@ -5,6 +5,7 @@ import std/[times, tables, locks, os]
 import winim/lean
 import ../model
 import ../tickerlayout
+import ../theme
 import ./gpu
 
 proc diagLog*(msg: string) =
@@ -58,6 +59,11 @@ type TickerState* = object
   dwFmtCenter*:    ComP
   segGen*:         int            # bumped whenever the segment texts/positions change (layout cache key)
   fontGen*:        int            # bumped whenever the formats/height change; invalidates the layout cache
+  palette*:        Palette        # ticker colours, see theme.nim
+  themeGen*:       int            # bumped when the palette changes (render thread re-creates brushes)
+  maxFps*:         int            # 0 = display refresh rate
+  pauseOnHover*:   bool
+  pauseOnFullscreen*: bool
   opacity*:        uint8          # 0-255 window alpha (maps from cfg.windowOpacity)
   wndX*:           int32          # cached screen position (updated on WM_MOVE)
   wndY*:           int32
@@ -89,6 +95,7 @@ type TickerState* = object
   fontFamily*:     string
   fontPointSize*:  int
   onHamburger*:    proc(x, y: int32) {.closure.}
+  onSettingChange*: proc() {.closure.}   # WM_SETTINGCHANGE, e.g. Windows light/dark switch
   onGeomChanged*:  proc() {.closure.}
   onFetchDone*:    proc() {.closure.}
   onRefreshTimer*: proc() {.closure.}

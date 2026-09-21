@@ -7,8 +7,29 @@ import winim/lean
 import ./state
 import ./gpu
 import ../tickerlayout
+import ../theme
 
-const BgRgb = (r: 20, g: 20, b: 20)
+proc timeBeginPeriod(ms: uint32): uint32 {.stdcall, dynlib: "winmm.dll", importc.}
+proc SHQueryUserNotificationState(state: ptr int32): int32 {.stdcall, dynlib: "shell32.dll", importc.}
+
+proc rgb(c: int, a: float32 = 1.0): ColorF = color((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF, a)
+
+proc paletteColors(p: Palette): array[Brush, ColorF] =
+  [brNew: rgb(p.newColor), brOld: rgb(p.oldColor), brNormal: rgb(p.text),
+   brAccent: rgb(p.accent), brHamBg: rgb(p.hamBg), brHamIcon: rgb(p.hamIcon),
+   brLoad: rgb(p.loadColor)]
+
+var gFullscreenChecked {.global.}: MonoTime
+var gFullscreenBusy {.global.}: bool
+
+proc fullscreenBusy(): bool =
+  ## A fullscreen app/game (QUNS_BUSY or QUNS_RUNNING_D3D_FULL_SCREEN) is in
+  ## front. Asked at most once a second.
+  if getMonoTime() - gFullscreenChecked >= initDuration(seconds = 1):
+    gFullscreenChecked = getMonoTime()
+    var st: int32
+    gFullscreenBusy = SHQueryUserNotificationState(addr st) >= 0 and (st == 2 or st == 3)
+  gFullscreenBusy
 
 # Render-thread only: DirectWrite layouts parallel to gState.segments (prefix,
 # title), created on first use and reused every frame so scrolling never
@@ -56,7 +77,7 @@ proc drawTicker(gp: Gpu, s: TickerState) =
   let dc = gp.dc
   let W = s.winW.float32; let H = s.winH.float32
   let pad = HorizPadPx.float32
-  clear(dc, color(BgRgb.r, BgRgb.g, BgRgb.b, s.opacity.float32 / 255))
+  clear(dc, rgb(s.palette.bg, s.opacity.float32 / 255))
 
   if s.segments.len == 0:
     var lay = createLayout(s.dwFmtCenter, toUtf16Z("Loading headlines..."), W - pad * 2, H)
@@ -117,6 +138,8 @@ proc renderFrame(gp: var Gpu, advanceSecs: float): Hr =
   if not resizeGpu(gp, gState.winW, gState.winH):
     release(gSegLock)
     return DeviceReset   # swapchain unusable: rebuild everything
+  if gp.themeGen != gState.themeGen:
+    if setBrushColors(gp, paletteColors(gState.palette)): gp.themeGen = gState.themeGen
   gp.beginFrame()
   drawTicker(gp, gState)
   result = gp.endDrawFrame()
@@ -141,22 +164,29 @@ proc renderLoop*(hwnd: HWND) {.thread.} =
   {.cast(gcsafe).}:
     var gp: Gpu
     var lastTick = getMonoTime()
+    discard timeBeginPeriod(1)   # Sleep() granularity for the FPS cap
     while gRenderRunning:
       if gp.dc == nil:
         acquire(gSegLock)
-        let ok = initGpu(gp, hwnd, gState.winW, gState.winH)
+        let ok = initGpu(gp, hwnd, gState.winW, gState.winH, paletteColors(gState.palette))
+        gp.themeGen = gState.themeGen
         release(gSegLock)
         if not ok:
           diagLog("initGpu failed at line " & $gpuFail.line & " hr=" & $gpuFail.hr)
           sleep(500)   # retry: e.g. GPU driver still resetting
           continue
         lastTick = getMonoTime()
-      if gRenderPaused:
+      if gRenderPaused or (gState.pauseOnFullscreen and fullscreenBusy()):
         discard WaitForSingleObject(gRenderEvent, 1000)
         lastTick = getMonoTime()
         continue
       let animating = not gState.dragging and not gState.hoverPaused and
                       gState.totalWidth > 0
+      if animating and gState.maxFps > 0:
+        # ponytail: FPS cap by sleeping to the frame budget -- ~1 ms accurate, not a hard limiter
+        let budgetMs = 1000 div max(gState.maxFps, 1)
+        let sinceMs = int((getMonoTime() - lastTick).inMilliseconds)
+        if sinceMs < budgetMs: sleep(budgetMs - sinceMs)
       if animating: gp.waitFrame(100)   # vsync pacing; timeout keeps the loop alive if DWM stalls
       let now     = getMonoTime()
       let elapsed = (now - lastTick).inNanoseconds.float / 1_000_000_000.0
