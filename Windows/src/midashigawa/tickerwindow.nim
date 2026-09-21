@@ -67,9 +67,10 @@ proc setOpacity*(v: float) =
 proc setScrollSpeed*(pxPerSec: int) =
   gState.pxPerSec = pxPerSec.float
 
-proc setShowAddedTime*(on: bool) =
-  if gState.showAddedTime == on: return
+proc setShowAddedTime*(on, published: bool) =
+  if gState.showAddedTime == on and gState.showPublishedTime == published: return
   gState.showAddedTime = on
+  gState.showPublishedTime = published
   rebuildSegments(gState, forceStrip = false)
 
 proc invalidateStrip*() =

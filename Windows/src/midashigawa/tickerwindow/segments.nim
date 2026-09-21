@@ -1,7 +1,7 @@
 ## Text-segment layout: measuring headlines, rebuilding the segment list,
 ## and swapping a freshly-rasterized strip in.
 
-import std/locks
+import std/[locks, times]
 import winim/lean
 import winim/inc/gdiplus
 import ./state
@@ -59,7 +59,10 @@ proc buildSegments*(s: TickerState): tuple[segs: seq[Segment], width: int] =
     let pfxText = if showPfx: h.feedTitle & ": " else: ""
     prev  = h.feedTitle
     first = false
-    let dispTitle = if s.showAddedTime: h.title & " (" & formatAddedTime(h.firstSeenTime) & ")"
+    # a feed without a parseable publish date falls back to when it was first seen
+    let shownTime = if s.showPublishedTime and h.publishedTime != fromUnix(0): h.publishedTime
+                    else: h.firstSeenTime
+    let dispTitle = if s.showAddedTime: h.title & " (" & formatAddedTime(shownTime) & ")"
                     else: h.title
     let pfx16 = toUtf16Z(pfxText)
     let tit16 = toUtf16Z(dispTitle)

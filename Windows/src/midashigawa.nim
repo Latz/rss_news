@@ -120,7 +120,7 @@ proc applyConfig(prev: Config) =
   gState.useAddedDate    = cfg.ageBasis == "added"
   if ageSettingsChanged(prev, cfg):
     invalidateStrip()
-  setShowAddedTime(cfg.showAddedTime)
+  setShowAddedTime(cfg.showAddedTime, cfg.showPublishedTime)
   setOpacity(cfg.windowOpacity)
   if cfg.alwaysOnTop != prev.alwaysOnTop:
     setAlwaysOnTop(cfg.alwaysOnTop)
@@ -247,6 +247,7 @@ proc main() =
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
   gState.showAddedTime   = cfg.showAddedTime
+  gState.showPublishedTime = cfg.showPublishedTime
   setRefreshInterval(cfg.refreshIntervalMinutes)
 
   gState.onFetchDone = proc() =

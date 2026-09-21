@@ -98,6 +98,7 @@ type TickerState* = object
   removeAfterSecs*:int
   useAddedDate*:   bool
   showAddedTime*:  bool
+  showPublishedTime*: bool
   alwaysOnTop*:    bool
   winW*:           int32
   winH*:           int32

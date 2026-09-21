@@ -33,6 +33,8 @@ type
     windowOpacity*: float
     showAddedTime*: bool # append "(HH:mm)" -- the time each headline was
                          # first seen -- after its title in the ticker.
+    showPublishedTime*: bool # the time above is the feed's publish time
+                             # instead of when the headline was first seen.
     alwaysOnTop*: bool
     windowX*: int
     windowY*: int
@@ -59,6 +61,7 @@ proc defaultConfig*(): Config =
     debugHeight: 0,
     windowOpacity: 0.9,
     showAddedTime: true,
+    showPublishedTime: false,
     alwaysOnTop: true,
     windowX: 200,
     windowY: 200,
@@ -153,6 +156,8 @@ proc loadConfig*(path: string = configFile()): Config =
       result.windowOpacity = node["windowOpacity"].getFloat()
     if node.hasKey("showAddedTime") and node["showAddedTime"].kind == JBool:
       result.showAddedTime = node["showAddedTime"].getBool()
+    if node.hasKey("showPublishedTime") and node["showPublishedTime"].kind == JBool:
+      result.showPublishedTime = node["showPublishedTime"].getBool()
     if node.hasKey("alwaysOnTop") and node["alwaysOnTop"].kind == JBool:
       result.alwaysOnTop = node["alwaysOnTop"].getBool()
     if node.hasKey("windowX") and node["windowX"].kind == JInt:
@@ -185,6 +190,7 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "debugHeight": cfg.debugHeight,
     "windowOpacity": cfg.windowOpacity,
     "showAddedTime": cfg.showAddedTime,
+    "showPublishedTime": cfg.showPublishedTime,
     "alwaysOnTop": cfg.alwaysOnTop,
     "windowX": cfg.windowX,
     "windowY": cfg.windowY,
