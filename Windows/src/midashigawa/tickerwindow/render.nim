@@ -124,13 +124,18 @@ proc drawTicker(gpu: Gpu, s: TickerState) =
     fillRect(dc, 0, 0, W, borderWidth, accentBrush); fillRect(dc, 0, H - borderWidth, W, H, accentBrush)
     fillRect(dc, 0, 0, borderWidth, H, accentBrush); fillRect(dc, W - borderWidth, 0, W, H, accentBrush)
 
-  if s.hovering and s.segments.len > 0:
-    fillRect(dc, 0, 0, H, H, gpu.brushes[brHamBg])
-    let iconLineWidth = H * 0.5
-    let iconLineGap = H * 0.22
-    for off in [-iconLineGap, 0'f32, iconLineGap]:
-      fillRect(dc, H / 2 - iconLineWidth / 2, H / 2 + off - 1, H / 2 + iconLineWidth / 2, H / 2 + off + 1,
-               gpu.brushes[brHamIcon])
+  if s.hovering:
+    # Resize-handle hint: the left edge already gets this tint from the
+    # hamburger square below (it's wider than the resize zone); the right
+    # edge has no other indicator, so it gets its own strip.
+    fillRect(dc, W - ResizeBorderPx.float32, 0, W, H, gpu.brushes[brHamBg])
+    if s.segments.len > 0:
+      fillRect(dc, 0, 0, H, H, gpu.brushes[brHamBg])
+      let iconLineWidth = H * 0.5
+      let iconLineGap = H * 0.22
+      for off in [-iconLineGap, 0'f32, iconLineGap]:
+        fillRect(dc, H / 2 - iconLineWidth / 2, H / 2 + off - 1, H / 2 + iconLineWidth / 2, H / 2 + off + 1,
+                 gpu.brushes[brHamIcon])
 
 proc renderFrame(gpu: var Gpu, advanceSecs: float): Hr =
   ## One frame: advance the scroll, draw, present. Holds gSegLock while

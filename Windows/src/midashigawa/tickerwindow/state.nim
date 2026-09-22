@@ -24,7 +24,7 @@ const
   TICKER_CLASS*    = "MidashigawaWnd"
   TOOLTIP_CLASS*   = "MidashigawaTip"
   DragThresholdPx* = 4
-  ResizeBorderPx*  = 6
+  ResizeBorderPx*  = 12  # wide enough to actually grab without hunting pixel-precisely
   HorizPadPx*      = 12
   VertPadPx*       = 10
   BorderWidthPx*   = 2
