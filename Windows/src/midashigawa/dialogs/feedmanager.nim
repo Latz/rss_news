@@ -9,6 +9,7 @@ import winim/lean
 import winim/inc/commctrl
 import ../config
 import ../fetcher
+import ../opml
 import ./wincontrols
 
 const
@@ -17,7 +18,7 @@ const
   GLOBALFILTERS_CLASS* = "DTGlobalFilters"
   HIGHLIGHTKEYWORDS_CLASS* = "DTHighlightKeywords"
   FM_W = 664
-  FM_H = 452
+  FM_H = 502
 
   IDC_LIST*    = 5001
   IDC_ADD*     = 5002
@@ -29,6 +30,8 @@ const
   IDC_DOWN*    = 5008
   IDC_GLOBALFILTERS* = 5009
   IDC_HIGHLIGHTKEYWORDS* = 5010
+  IDC_IMPORTOPML* = 5011
+  IDC_EXPORTOPML* = 5012
   IDC_OK*      = IDOK
   IDC_CANCEL*  = IDCANCEL
 
@@ -319,6 +322,44 @@ proc startTest(hwnd: HWND, urls: seq[string]) =
   createThread(gTestThread, testWorker, TestArgs(urls: urls, gen: gGen, hwnd: hwnd,
     timeoutSec: gTimeoutSec, userAgent: gUserAgent, proxy: gProxy))
 
+var pickFile*: proc(save: bool): string {.nimcall.}   # test seam: replaces the common file dialog
+
+proc fileDialog(hwnd: HWND, save: bool): string =
+  ## Export (save) / import (open) file picker for *.opml; "" when cancelled.
+  if not pickFile.isNil: return pickFile(save)
+  pickFileDialog(hwnd, save, "OPML files (*.opml)", "*.opml", "midashigawa-feeds.opml", "opml")
+
+proc doImportOpml(hwnd: HWND) =
+  let path = fileDialog(hwnd, false)
+  if path.len == 0: return
+  if not isOpmlFile(path):
+    discard MessageBoxW(hwnd, "This is not an OPML file.", "Import OPML", MB_OK or MB_ICONWARNING)
+    return
+  let imported = loadOpmlFile(path)
+  var added = 0
+  for feed in imported:
+    var isDuplicate = false
+    for existing in gFeeds:
+      if existing.url == feed.url: isDuplicate = true
+    if not isDuplicate:
+      gFeeds.add(feed)
+      inc added
+  fillList(hwnd, gFeeds.len - 1)
+  let skipped = imported.len - added
+  var summary = $added & (if added == 1: " feed" else: " feeds") & " imported"
+  if skipped > 0: summary.add(" (" & $skipped & " already present)")
+  discard MessageBoxW(hwnd, summary & ".", "Import OPML", MB_OK or MB_ICONINFORMATION)
+
+proc doExportOpml(hwnd: HWND) =
+  syncChecks(hwnd)
+  let path = fileDialog(hwnd, true)
+  if path.len == 0: return
+  try:
+    saveOpmlFile(gFeeds, path)
+  except CatchableError as err:
+    discard MessageBoxW(hwnd, newWideCString("Could not write the file:\n" & err.msg),
+                        "Export OPML", MB_OK or MB_ICONERROR)
+
 proc editSelected(hwnd: HWND) =
   let selectedIndex = selectedRow(hwnd)
   if selectedIndex < 0: return
@@ -399,8 +440,10 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     makeButton(hwnd, "Move Up",        520, 238, 112, 28, IDC_UP)
     makeButton(hwnd, "Move Down",      520, 272, 112, 28, IDC_DOWN)
     makeButton(hwnd, "Highlight Keywords...", 520, 306, 112, 28, IDC_HIGHLIGHTKEYWORDS)
-    makeButton(hwnd, "OK",     456, 366, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", 544, 366, 88, 28, IDC_CANCEL)
+    makeButton(hwnd, "Import OPML...", 520, 344, 112, 28, IDC_IMPORTOPML)
+    makeButton(hwnd, "Export OPML...", 520, 378, 112, 28, IDC_EXPORTOPML)
+    makeButton(hwnd, "OK",     456, 416, 80, 28, IDC_OK)
+    makeButton(hwnd, "Cancel", 544, 416, 88, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     darkListColors(list)
     discard SetWindowSubclass(list, listSubclassProc, 1, 0)
@@ -480,6 +523,8 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
       discard showGlobalFiltersDialog(hwnd, gGlobalFilters)
     of IDC_HIGHLIGHTKEYWORDS:
       discard showHighlightKeywordsDialog(hwnd, gHighlightKeywords)
+    of IDC_IMPORTOPML: doImportOpml(hwnd)
+    of IDC_EXPORTOPML: doExportOpml(hwnd)
     of IDC_OK:
       syncChecks(hwnd)
       gAccepted = true

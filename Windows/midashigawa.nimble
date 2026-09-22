@@ -18,7 +18,7 @@ task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:midashigawa-debug.exe src/midashigawa.nim"
 
 task test, "Run the unit and integration test suites (the GUI ones need a Windows desktop session)":
-  for f in ["test_model", "test_feedparse", "test_config", "test_tickerlayout", "test_fetcher",
+  for f in ["test_model", "test_feedparse", "test_config", "test_opml", "test_tickerlayout", "test_fetcher",
             "test_charset", "test_htmlsanitize", "test_winhttp", "test_compression", "test_theme",
             "test_fetchflow", "test_gpu", "test_system", "test_ticker", "test_dialogs"]:
     exec "nim c -r -d:debug --hints:off --app:console --path:tests -o:tests/" & f & ".exe tests/" & f & ".nim"

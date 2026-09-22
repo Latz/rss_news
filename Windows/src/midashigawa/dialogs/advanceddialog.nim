@@ -144,28 +144,7 @@ var pickFile*: proc(save: bool): string {.nimcall.}   # test seam: replaces the 
 proc fileDialog(hwnd: HWND, save: bool): string =
   ## Export (save) / import (open) file picker for *.json; "" when cancelled.
   if not pickFile.isNil: return pickFile(save)
-  var pathBuf: array[520, WCHAR]
-  if save:
-    let name = newWideCString("midashigawa-config.json")
-    copyMem(addr pathBuf[0], unsafeAddr name[0], (name.len + 1) * 2)
-  var openFileName: OPENFILENAMEW
-  openFileName.lStructSize = DWORD(sizeof(OPENFILENAMEW))
-  openFileName.hwndOwner   = hwnd
-  # newWideCString stops at the first NUL, so build the double-NUL filter by hand
-  var filterBuf: seq[WCHAR]
-  for part in ["JSON files (*.json)", "*.json", "All files (*.*)", "*.*"]:
-    let wideFilter = newWideCString(part)
-    for idx in 0 ..< wideFilter.len: filterBuf.add(WCHAR(wideFilter[idx]))
-    filterBuf.add(WCHAR(0))
-  filterBuf.add(WCHAR(0))
-  openFileName.lpstrFilter = cast[LPCWSTR](addr filterBuf[0])
-  openFileName.lpstrFile   = cast[LPWSTR](addr pathBuf[0])
-  openFileName.nMaxFile    = 520
-  openFileName.lpstrDefExt = "json"
-  openFileName.Flags       = DWORD(if save: OFN_OVERWRITEPROMPT or OFN_PATHMUSTEXIST
-                          else: OFN_FILEMUSTEXIST or OFN_PATHMUSTEXIST)
-  let dialogResult = if save: GetSaveFileNameW(addr openFileName) else: GetOpenFileNameW(addr openFileName)
-  if dialogResult != 0: result = $cast[WideCString](addr pathBuf[0])
+  pickFileDialog(hwnd, save, "JSON files (*.json)", "*.json", "midashigawa-config.json", "json")
 
 proc doExport(hwnd: HWND) =
   readControls(hwnd)

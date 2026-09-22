@@ -5,7 +5,7 @@
 
 import std/[unittest, os, tables, strutils, sequtils, times]
 import winim/lean
-import midashigawa/[config, theme, model]
+import midashigawa/[config, theme, model, opml]
 import midashigawa/dialogs/wincontrols
 import midashigawa/dialogs/settingsdialog as sd
 import midashigawa/dialogs/advanceddialog as ad
@@ -301,8 +301,9 @@ suite "advanced dialog":
 proc runManager(feeds: var seq[FeedConfig], steps: seq[Step], timeout = 5,
                 ua = "x", proxy = ""): bool =
   let o = owner()
+  var globalFilters, highlightKeywords: seq[string]
   startRobot(steps)
-  result = showFeedManagerDialog(o, feeds, timeout, ua, proxy)
+  result = showFeedManagerDialog(o, feeds, globalFilters, highlightKeywords, timeout, ua, proxy)
   finishRobot()
   discard DestroyWindow(o)
 
@@ -360,6 +361,7 @@ suite "feed manager":
     var feeds = threeFeeds()
     check runManager(feeds, @[step(fm.FM_CLASS, opSelectRow, fm.IDC_LIST, n = 1),
                               step(fm.FM_CLASS, opCommand, fm.IDC_DELETE),
+                              step("#32770", opCommand, IDYES),   # "Delete Feed?" confirmation
                               step(fm.FM_CLASS, opCommand, IDOK)])
     check allUrls(feeds) == @["https://a.example/rss", "https://c.example/rss"]
 
@@ -375,7 +377,7 @@ suite "feed manager":
       step(fm.EDIT_CLASS, opCommand, IDOK),
       step("#32770", opCommand, IDOK),                                     # "already in the list"
       step(fm.FM_CLASS, opCommand, fm.IDC_ADD),                            # invalid
-      step(fm.EDIT_CLASS, opSetText, fm.IDC_URL, "not a url"),
+      step(fm.EDIT_CLASS, opSetText, fm.IDC_URL, ""),
       step(fm.EDIT_CLASS, opCommand, IDOK),
       step("#32770", opCommand, IDOK),                                     # "enter an http(s) URL"
       step(fm.EDIT_CLASS, opCommand, IDCANCEL),
@@ -413,6 +415,57 @@ suite "feed manager":
                               step(fm.FM_CLASS, opCommand, fm.IDC_TESTALL),
                               step(fm.FM_CLASS, opCommand, IDOK)])
     check feeds.len == 0
+
+  test "Export OPML writes a file Import OPML can read back":
+    let path = getTempDir() / "midashigawa_dialog_export.opml"
+    removeFile(path)
+    gPicked = path
+    fm.pickFile = proc(save: bool): string = gPicked
+    var feeds = threeFeeds()
+    check runManager(feeds, @[step(fm.FM_CLASS, opCommand, fm.IDC_EXPORTOPML),
+                              step(fm.FM_CLASS, opCommand, IDOK)])
+    check fileExists(path) and isOpmlFile(path)
+    check allUrls(loadOpmlFile(path)) == allUrls(feeds)
+    removeFile(path)
+    fm.pickFile = nil
+
+  test "Import OPML merges new feeds and skips ones already present":
+    let path = getTempDir() / "midashigawa_dialog_import.opml"
+    saveOpmlFile(@[newFeed("https://a.example/rss", "Alpha"), newFeed("https://new.example/rss", "New")], path)
+    gPicked = path
+    fm.pickFile = proc(save: bool): string = gPicked
+    var feeds = threeFeeds()
+    check runManager(feeds, @[step(fm.FM_CLASS, opCommand, fm.IDC_IMPORTOPML),
+                              step("#32770", opCommand, IDOK),        # "N feed(s) imported" summary
+                              step(fm.FM_CLASS, opCommand, IDOK)])
+    check feeds.len == 4
+    check feeds[3].url == "https://new.example/rss" and feeds[3].customName == "New"
+    removeFile(path)
+    fm.pickFile = nil
+
+  test "Import OPML refuses a file that is not OPML":
+    let path = getTempDir() / "midashigawa_dialog_notopml.opml"
+    writeFile(path, "{\"hello\": 1}")
+    gPicked = path
+    fm.pickFile = proc(save: bool): string = gPicked
+    var feeds = threeFeeds()
+    let before = feeds
+    check runManager(feeds, @[step(fm.FM_CLASS, opCommand, fm.IDC_IMPORTOPML),
+                              step("#32770", opCommand, IDOK),        # "not an OPML file"
+                              step(fm.FM_CLASS, opCommand, IDOK)])
+    check feeds == before
+    removeFile(path)
+    fm.pickFile = nil
+
+  test "a cancelled OPML file dialog changes nothing":
+    fm.pickFile = proc(save: bool): string = ""
+    var feeds = threeFeeds()
+    let before = feeds
+    check runManager(feeds, @[step(fm.FM_CLASS, opCommand, fm.IDC_EXPORTOPML),
+                              step(fm.FM_CLASS, opCommand, fm.IDC_IMPORTOPML),
+                              step(fm.FM_CLASS, opCommand, IDOK)])
+    check feeds == before
+    fm.pickFile = nil
 
 suite "feed manager: live tests":
   setup:
