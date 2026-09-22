@@ -26,7 +26,10 @@ type
                            # otherwise clear a disabled feed
     notFoundThreshold*: int # consecutive 404/410 count that flips disabled=true
     baseIntervalSec*: int   # cfg.refreshIntervalMinutes*60 -- the "1x" anchor
-                            # adaptive backoff multiplies/divides from
+                            # adaptive backoff multiplies/divides from, and the
+                            # fallback for a feed absent from feedIntervalSec
+    feedIntervalSec*: Table[string, int] # per-feed override of baseIntervalSec,
+                            # keyed by feed URL (see config.effectiveRefreshMinutes)
     userAgent*: string
     proxy*: string         # "" = Windows default proxy, else "host:port"
     maxWorkers*: int       # parallel fetch threads (1..MaxFetchWorkers)
@@ -61,6 +64,7 @@ proc fetchOne(hSession: HINTERNET, url: string, state: FeedState, args: FetchArg
   ## One feed's fetch/parse and its FeedState transition. Never raises.
   var newState = state
   newState.lastCheckedAt = args.now
+  let intervalSec = args.policy.feedIntervalSec.getOrDefault(url, args.policy.baseIntervalSec)
   try:
     if hSession == nil:
       raise newException(WinHttpError, "WinHttpOpen failed")
@@ -73,7 +77,7 @@ proc fetchOne(hSession: HINTERNET, url: string, state: FeedState, args: FetchArg
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount = 0
       newState.consecutiveNoChangeCount.inc
-      newState.nextEligibleCheck = computeNextCheck(newState, args.policy.baseIntervalSec, args.now)
+      newState.nextEligibleCheck = computeNextCheck(newState, intervalSec, args.now)
       result = FeedResult(url: url, ok: true, notModified: true, items: @[], newState: newState)
       # -- abort immediately, skip parsing entirely, per spec
 
@@ -91,19 +95,19 @@ proc fetchOne(hSession: HINTERNET, url: string, state: FeedState, args: FetchArg
         newState.lastSuccessAt = args.now
         newState.consecutiveNoChangeCount = if feedHasNewItems(items, args.seenKeys): 0
                                              else: newState.consecutiveNoChangeCount + 1
-        newState.nextEligibleCheck = computeNextCheck(newState, args.policy.baseIntervalSec, args.now)
+        newState.nextEligibleCheck = computeNextCheck(newState, intervalSec, args.now)
         result = FeedResult(url: url, ok: true, items: items, newState: newState)
       else:
         newState.consecutiveErrorCount.inc
         newState.nextEligibleCheck = args.now + initDuration(
-          seconds = computeErrorBackoffSec(newState, args.policy.baseIntervalSec))
+          seconds = computeErrorBackoffSec(newState, intervalSec))
         result = FeedResult(url: url, ok: false, error: parsed.error, newState: newState)
 
     of 404, 410:
       newState.consecutive404Count.inc
       if newState.consecutive404Count >= args.policy.notFoundThreshold:
         newState.disabled = true
-      newState.nextEligibleCheck = args.now + initDuration(seconds = args.policy.baseIntervalSec)
+      newState.nextEligibleCheck = args.now + initDuration(seconds = intervalSec)
       result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
 
     of 429, 500..599:
@@ -111,21 +115,21 @@ proc fetchOne(hSession: HINTERNET, url: string, state: FeedState, args: FetchArg
       newState.consecutiveErrorCount.inc
       let retryAfterSec = parseRetryAfter(resp.headers.getOrDefault("retry-after", ""), args.now)
       let delaySec = if retryAfterSec > 0:
-                       clamp(retryAfterSec, args.policy.baseIntervalSec, MaxErrorBackoffSec)
+                       clamp(retryAfterSec, intervalSec, MaxErrorBackoffSec)
                      else:
-                       computeErrorBackoffSec(newState, args.policy.baseIntervalSec)
+                       computeErrorBackoffSec(newState, intervalSec)
       newState.nextEligibleCheck = args.now + initDuration(seconds = delaySec)
       result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
 
     else: # other status (3xx is already followed by WinHTTP itself)
       newState.consecutiveErrorCount.inc
-      newState.nextEligibleCheck = args.now + initDuration(seconds = args.policy.baseIntervalSec)
+      newState.nextEligibleCheck = args.now + initDuration(seconds = intervalSec)
       result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
 
   except CatchableError as err:
     newState.consecutiveErrorCount.inc
     newState.nextEligibleCheck = args.now + initDuration(
-      seconds = computeErrorBackoffSec(newState, args.policy.baseIntervalSec))
+      seconds = computeErrorBackoffSec(newState, intervalSec))
     result = FeedResult(url: url, ok: false, error: err.msg.splitLines()[0], newState: newState)
 
 proc fetchWorker(args: FetchArgs) {.thread.} =

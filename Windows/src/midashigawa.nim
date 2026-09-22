@@ -85,6 +85,12 @@ proc activeFeedKeys(): HashSet[string] =
     for headline in items:
       result.incl headlineKey(headline)
 
+const SchedulerTickMinutes = 1
+  ## The OS timer's fixed heartbeat: real per-feed cadence (global default or
+  ## a per-feed override, see config.effectiveRefreshMinutes) is entirely
+  ## enforced by FeedState.nextEligibleCheck/isDue, not by this timer's
+  ## period, so it just needs to tick often enough for that to feel prompt.
+
 proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## bypassSchedule: fetch every enabled feed now regardless of its
   ## per-feed adaptive "next eligible check" (startup, settings-saved, and
@@ -94,6 +100,9 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## disabled after repeated 404/410s -- the manual menu "Refresh" only, the
   ## sole recovery path given there's no UI to show/clear feed health.
   let seenKeys = toHashSet(toSeq(gState.seenTimes.keys))
+  var feedIntervalSec: Table[string, int]
+  for feed in cfg.feeds:
+    feedIntervalSec[feed.url] = effectiveRefreshMinutes(feed, cfg.refreshIntervalMinutes) * 60
   let policy = FetchPolicy(
     timeoutSec:        cfg.feedTimeoutSec,
     maxItemsPerFeed:   cfg.maxItemsPerFeed,
@@ -102,6 +111,7 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     bypassDisabled:    bypassDisabled,
     notFoundThreshold: cfg.feedDisableAfterNotFoundCount,
     baseIntervalSec:   cfg.refreshIntervalMinutes * 60,
+    feedIntervalSec:   feedIntervalSec,
     userAgent:         if cfg.userAgent.len > 0: cfg.userAgent else: DefaultUserAgent,
     proxy:             cfg.proxyServer,
     maxWorkers:        cfg.parallelRequests,
@@ -158,9 +168,6 @@ proc applyConfig(prev: Config) =
     gState.fontFamily    = cfg.fontFamily
     gState.fontPointSize = cfg.fontPointSize
     applyFont(gState)
-  if cfg.refreshIntervalMinutes != prev.refreshIntervalMinutes:
-    setRefreshInterval(cfg.refreshIntervalMinutes)
-
 var mainHwnd: HWND
 
 proc onSettingsSaved(newCfg: Config) =
@@ -284,7 +291,7 @@ proc main() =
   gState.useAddedDate    = cfg.ageBasis == "added"
   gState.showAddedTime   = cfg.timestampMode != tmNone
   gState.showPublishedTime = cfg.timestampMode == tmPublish
-  setRefreshInterval(cfg.refreshIntervalMinutes)
+  setRefreshInterval(SchedulerTickMinutes)
 
   gState.onFetchDone = proc() =
     let (ready, results) = pollResults()

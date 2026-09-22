@@ -187,6 +187,7 @@ suite "config.loadConfig":
       c.feeds[0].excludeTitles = @["transfer"]
       c.highlightKeywords = @["urgent", "exclusive"]
       c.feeds[0].highlightTitles = @["breaking"]
+      c.feeds[0].refreshIntervalMinutes = 5
       saveConfig(c, path)
       let loaded = loadConfig(path)
       check loaded == c
@@ -199,6 +200,7 @@ suite "config.loadConfig":
       check c.feeds[0].excludeTitles == newSeq[string]()
       check c.highlightKeywords == newSeq[string]()
       check c.feeds[0].highlightTitles == newSeq[string]()
+      check c.feeds[0].refreshIntervalMinutes == 0
 
 suite "config.loadSeenItems / saveSeenItems":
   test "missing file returns an empty table":
@@ -539,6 +541,12 @@ suite "config: feed helpers":
     check normalizeFeedUrl("HTTPS://a.example/rss") == "HTTPS://a.example/rss"
     check normalizeFeedUrl("") == ""
     check normalizeFeedUrl("   ") == ""
+
+  test "effectiveRefreshMinutes falls back to the global default when unset":
+    var feed = newFeed("https://a")
+    check effectiveRefreshMinutes(feed, 30) == 30
+    feed.refreshIntervalMinutes = 5
+    check effectiveRefreshMinutes(feed, 30) == 5
 
   test "withFeedNames replaces the prefix only for feeds with a custom name":
     let feeds = @[newFeed("https://a", "Alpha"), newFeed("https://b")]

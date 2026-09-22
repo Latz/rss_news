@@ -22,6 +22,7 @@ type
     lastStatus*: string  # "Untested", "OK", "404 Not Found", ... (see the feed manager)
     excludeTitles*: seq[string] # headlines containing any of these (case-insensitive) are hidden, this feed only
     highlightTitles*: seq[string] # headlines containing any of these (case-insensitive) are highlighted, this feed only
+    refreshIntervalMinutes*: int # 0 = use Config.refreshIntervalMinutes; otherwise this feed's own polling cadence
 
   ThemeKind* = enum
     tkSystem      ## follow the Windows light/dark app mode
@@ -138,6 +139,11 @@ proc excludeTitlesFor*(feeds: seq[FeedConfig], url: string): seq[string] =
 proc highlightTitlesFor*(feeds: seq[FeedConfig], url: string): seq[string] =
   for feed in feeds:
     if feed.url == url: return feed.highlightTitles
+
+proc effectiveRefreshMinutes*(feed: FeedConfig, globalMinutes: int): int =
+  ## A feed's own polling cadence, falling back to the app-wide default when
+  ## it hasn't set one (refreshIntervalMinutes == 0).
+  if feed.refreshIntervalMinutes > 0: feed.refreshIntervalMinutes else: globalMinutes
 
 proc matchesKeyword*(title: string, patterns: seq[string], wholeWord = false): bool =
   let lower = title.toLowerAscii()
@@ -342,6 +348,8 @@ proc loadConfig*(path: string = configFile()): Config =
           if item.hasKey("highlightTitles") and item["highlightTitles"].kind == JArray:
             for keyword in item["highlightTitles"]:
               if keyword.kind == JString: feed.highlightTitles.add(keyword.str)
+          if item.hasKey("refreshIntervalMinutes") and item["refreshIntervalMinutes"].kind == JInt:
+            feed.refreshIntervalMinutes = max(0, item["refreshIntervalMinutes"].getInt())
           result.feeds.add(feed)
     if node.hasKey("globalFilters") and node["globalFilters"].kind == JArray:
       for keyword in node["globalFilters"]:
@@ -443,7 +451,8 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
   let node = %*{
     "feeds": cfg.feeds.mapIt(%*{"url": it.url, "customName": it.customName, "title": it.title,
                                 "enabled": it.enabled, "lastStatus": it.lastStatus,
-                                "excludeTitles": it.excludeTitles, "highlightTitles": it.highlightTitles}),
+                                "excludeTitles": it.excludeTitles, "highlightTitles": it.highlightTitles,
+                                "refreshIntervalMinutes": it.refreshIntervalMinutes}),
     "globalFilters": cfg.globalFilters,
     "highlightKeywords": cfg.highlightKeywords,
     "wholeWordKeywords": cfg.wholeWordKeywords,

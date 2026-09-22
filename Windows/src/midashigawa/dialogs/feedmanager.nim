@@ -38,6 +38,7 @@ const
   IDC_GLOBALFILTERS_TEXT* = 5104
   IDC_HIGHLIGHT* = 5105
   IDC_HIGHLIGHTKEYWORDS_TEXT* = 5106
+  IDC_REFRESHOVERRIDE* = 5107
 
   WM_TESTDONE  = WM_APP + 21
   TIMER_BUTTONS = 1
@@ -143,6 +144,7 @@ proc fillList(hwnd: HWND, select = -1) =
 var
   gEdDlg: HWND
   gEdUrl, gEdName, gEdExclude, gEdHighlight: string
+  gEdRefreshOverride: int
   gEdAccepted: bool
 
 proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
@@ -158,8 +160,11 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     discard makeEdit(hwnd, gEdExclude, 16, 168, 428, 22, IDC_EXCLUDE)
     makeLabel(hwnd, "Highlight keywords (comma-separated, this feed only):", 16, 200, 428, 18)
     discard makeEdit(hwnd, gEdHighlight, 16, 220, 428, 22, IDC_HIGHLIGHT)
-    makeButton(hwnd, "OK",     276, 260, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", 364, 260, 80, 28, IDC_CANCEL)
+    makeLabel(hwnd, "Refresh interval override (minutes, blank = use global):", 16, 252, 428, 18)
+    let overrideText = if gEdRefreshOverride > 0: $gEdRefreshOverride else: ""
+    discard makeEdit(hwnd, overrideText, 16, 272, 100, 22, IDC_REFRESHOVERRIDE)
+    makeButton(hwnd, "OK",     276, 312, 80, 28, IDC_OK)
+    makeButton(hwnd, "Cancel", 364, 312, 80, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     discard SetFocus(GetDlgItem(hwnd, IDC_URL))
@@ -177,6 +182,7 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
         gEdName = getEditTextW(hwnd, IDC_NAME).strip()
         gEdExclude = getEditTextW(hwnd, IDC_EXCLUDE).strip()
         gEdHighlight = getEditTextW(hwnd, IDC_HIGHLIGHT).strip()
+        gEdRefreshOverride = max(0, getSpinInt(hwnd, IDC_REFRESHOVERRIDE))
         gEdAccepted = true
         DestroyWindow(hwnd)
     elif ctrlId == IDC_CANCEL:
@@ -190,15 +196,18 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc showFeedEditDialog(owner: HWND, title: string, url, name, exclude, highlight: var string): bool =
+proc showFeedEditDialog(owner: HWND, title: string, url, name, exclude, highlight: var string,
+                        refreshOverride: var int): bool =
   registerDialogClass(EDIT_CLASS, editWndProc)
-  gEdUrl = url; gEdName = name; gEdExclude = exclude; gEdHighlight = highlight; gEdAccepted = false
+  gEdUrl = url; gEdName = name; gEdExclude = exclude; gEdHighlight = highlight
+  gEdRefreshOverride = refreshOverride; gEdAccepted = false
   gEdDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), EDIT_CLASS, title,
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
-    CW_USEDEFAULT, CW_USEDEFAULT, 476, 340, owner, 0, GetModuleHandleW(nil), nil)
+    CW_USEDEFAULT, CW_USEDEFAULT, 476, 392, owner, 0, GetModuleHandleW(nil), nil)
   runModal(owner, gEdDlg)
   if gEdAccepted:
     url = gEdUrl; name = gEdName; exclude = gEdExclude; highlight = gEdHighlight
+    refreshOverride = gEdRefreshOverride
   result = gEdAccepted
 
 # ── Global Filters sub-dialog ────────────────────────────────────────────────
@@ -318,7 +327,8 @@ proc editSelected(hwnd: HWND) =
   var name = gFeeds[selectedIndex].customName
   var exclude = joinKeywords(gFeeds[selectedIndex].excludeTitles)
   var highlight = joinKeywords(gFeeds[selectedIndex].highlightTitles)
-  if not showFeedEditDialog(hwnd, "Edit Feed", url, name, exclude, highlight): return
+  var refreshOverride = gFeeds[selectedIndex].refreshIntervalMinutes
+  if not showFeedEditDialog(hwnd, "Edit Feed", url, name, exclude, highlight, refreshOverride): return
   if url != gFeeds[selectedIndex].url:
     gFeeds[selectedIndex].url = url
     gFeeds[selectedIndex].title = ""
@@ -326,6 +336,7 @@ proc editSelected(hwnd: HWND) =
   gFeeds[selectedIndex].customName = name
   gFeeds[selectedIndex].excludeTitles = parseKeywords(exclude)
   gFeeds[selectedIndex].highlightTitles = parseKeywords(highlight)
+  gFeeds[selectedIndex].refreshIntervalMinutes = refreshOverride
   fillList(hwnd, selectedIndex)
 
 proc headerCustomDraw(lParam: LPARAM, header: HWND): LRESULT =
@@ -429,8 +440,8 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     case ctrlId
     of IDC_ADD:
       syncChecks(hwnd)
-      var url = ""; var name = ""; var exclude = ""; var highlight = ""
-      if showFeedEditDialog(hwnd, "Add Feed", url, name, exclude, highlight):
+      var url = ""; var name = ""; var exclude = ""; var highlight = ""; var refreshOverride = 0
+      if showFeedEditDialog(hwnd, "Add Feed", url, name, exclude, highlight, refreshOverride):
         var isDuplicate = false
         for feed in gFeeds:
           if feed.url == url: isDuplicate = true
@@ -440,6 +451,7 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
           gFeeds.add(newFeed(url, name))
           gFeeds[^1].excludeTitles = parseKeywords(exclude)
           gFeeds[^1].highlightTitles = parseKeywords(highlight)
+          gFeeds[^1].refreshIntervalMinutes = refreshOverride
           fillList(hwnd, gFeeds.len - 1)
     of IDC_EDIT: editSelected(hwnd)
     of IDC_DELETE:
