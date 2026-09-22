@@ -146,6 +146,19 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     requestRender()
     result = 0
 
+  of WM_CONTEXTMENU:
+    # Sent for a right-click anywhere on the window, and also for the
+    # keyboard context-menu key / Shift+F10 (then x/y arrive as -1,-1) --
+    # unlike WM_LBUTTONUP's hamburger-only zone, this works anywhere on the
+    # ticker, restoring the conventional right-click-for-menu gesture.
+    if not gState.onHamburger.isNil:
+      var menuX = GET_X(lParam)
+      var menuY = GET_Y(lParam)
+      if menuX == -1 and menuY == -1:
+        menuX = gState.wndX; menuY = gState.wndY
+      gState.onHamburger(menuX, menuY)
+    result = 0
+
   of WM_LBUTTONUP:
     discard KillTimer(hwnd, TIMER_HOLD)
     let wasDragging = gState.dragging
