@@ -34,6 +34,7 @@ type
     feeds*: seq[FeedConfig]
     globalFilters*: seq[string] # headlines containing any of these (case-insensitive) are hidden, every feed
     highlightKeywords*: seq[string] # headlines containing any of these (case-insensitive) are highlighted, every feed
+    wholeWordKeywords*: bool # exclude/highlight keywords match whole words only, not substrings ("art" won't match "cartoon")
     refreshIntervalMinutes*: int
     feedDisableAfterNotFoundCount*: int # consecutive 404/410 responses before
                                         # a feed stops being actively polled
@@ -138,31 +139,44 @@ proc highlightTitlesFor*(feeds: seq[FeedConfig], url: string): seq[string] =
   for feed in feeds:
     if feed.url == url: return feed.highlightTitles
 
-proc matchesKeyword*(title: string, patterns: seq[string]): bool =
+proc matchesKeyword*(title: string, patterns: seq[string], wholeWord = false): bool =
   let lower = title.toLowerAscii()
   for pattern in patterns:
-    if pattern.len > 0 and lower.contains(pattern.toLowerAscii()): return true
+    let needle = pattern.toLowerAscii()
+    if needle.len == 0: continue
+    if not wholeWord:
+      if lower.contains(needle): return true
+    else:
+      var searchFrom = 0
+      while true:
+        let idx = lower.find(needle, searchFrom)
+        if idx < 0: break
+        let beforeOk = idx == 0 or not lower[idx - 1].isAlphaNumeric()
+        let afterIdx = idx + needle.len
+        let afterOk = afterIdx >= lower.len or not lower[afterIdx].isAlphaNumeric()
+        if beforeOk and afterOk: return true
+        searchFrom = idx + 1
 
 proc filterExcluded*(feeds: seq[FeedConfig], globalFilters: seq[string],
-                      results: seq[FeedResult]): seq[FeedResult] =
+                      results: seq[FeedResult], wholeWord = false): seq[FeedResult] =
   ## Drops items whose title matches a global or (that feed's) specific
-  ## exclusion keyword, case-insensitive substring match.
+  ## exclusion keyword, case-insensitive substring (or whole-word) match.
   result = results
   for feedResult in result.mitems:
     let patterns = globalFilters & excludeTitlesFor(feeds, feedResult.url)
     if patterns.len == 0: continue
-    feedResult.items = feedResult.items.filterIt(not matchesKeyword(it.title, patterns))
+    feedResult.items = feedResult.items.filterIt(not matchesKeyword(it.title, patterns, wholeWord))
 
 proc markHighlights*(feeds: seq[FeedConfig], globalKeywords: seq[string],
-                      results: seq[FeedResult]): seq[FeedResult] =
+                      results: seq[FeedResult], wholeWord = false): seq[FeedResult] =
   ## Sets isHighlighted on items whose title matches a global or (that feed's)
-  ## specific highlight keyword, case-insensitive substring match.
+  ## specific highlight keyword, case-insensitive substring (or whole-word) match.
   result = results
   for feedResult in result.mitems:
     let patterns = globalKeywords & highlightTitlesFor(feeds, feedResult.url)
     if patterns.len == 0: continue
     for headline in feedResult.items.mitems:
-      headline.isHighlighted = matchesKeyword(headline.title, patterns)
+      headline.isHighlighted = matchesKeyword(headline.title, patterns, wholeWord)
 
 proc learnFeedMeta*(feeds: var seq[FeedConfig], fetched, merged: seq[FeedResult]): bool =
   ## Records each feed's status ("OK" or the error text) from this cycle's
@@ -335,6 +349,8 @@ proc loadConfig*(path: string = configFile()): Config =
     if node.hasKey("highlightKeywords") and node["highlightKeywords"].kind == JArray:
       for keyword in node["highlightKeywords"]:
         if keyword.kind == JString: result.highlightKeywords.add(keyword.str)
+    if node.hasKey("wholeWordKeywords") and node["wholeWordKeywords"].kind == JBool:
+      result.wholeWordKeywords = node["wholeWordKeywords"].getBool()
     if node.hasKey("refreshIntervalMinutes") and node["refreshIntervalMinutes"].kind == JInt:
       result.refreshIntervalMinutes = node["refreshIntervalMinutes"].getInt()
     if node.hasKey("feedDisableAfterNotFoundCount") and node["feedDisableAfterNotFoundCount"].kind == JInt:
@@ -430,6 +446,7 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
                                 "excludeTitles": it.excludeTitles, "highlightTitles": it.highlightTitles}),
     "globalFilters": cfg.globalFilters,
     "highlightKeywords": cfg.highlightKeywords,
+    "wholeWordKeywords": cfg.wholeWordKeywords,
     "refreshIntervalMinutes": cfg.refreshIntervalMinutes,
     "feedDisableAfterNotFoundCount": cfg.feedDisableAfterNotFoundCount,
     "scrollSpeedPxPerSec": cfg.scrollSpeedPxPerSec,

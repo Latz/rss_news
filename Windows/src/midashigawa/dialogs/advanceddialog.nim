@@ -16,7 +16,7 @@ import ./wincontrols
 const
   DLG_CLASS* = "DTAdvanced"
   WND_W     = 486
-  WND_H     = 708
+  WND_H     = 774
 
   IDC_BGBTN*        = 4001
   IDC_TEXTBTN*      = 4002
@@ -31,6 +31,7 @@ const
   IDC_PROXY*     = 4011
   IDC_PARALLEL*  = 4012
   IDC_TIMEOUT*   = 4013
+  IDC_WHOLEWORD* = 4014
   IDC_FPS*       = 4020
   IDC_HOVER*     = 4021
   IDC_FULLSCR*   = 4022
@@ -89,6 +90,7 @@ proc populate(hwnd: HWND) =
   setCheckBox(hwnd, IDC_HOVER,   gWork.pauseOnHover)
   setCheckBox(hwnd, IDC_FULLSCR, gWork.pauseOnFullscreen)
   setCheckBox(hwnd, IDC_AUTOSTART, isAutostart())   # the registry is the truth
+  setCheckBox(hwnd, IDC_WHOLEWORD, gWork.wholeWordKeywords)
   updateColorState(hwnd)
 
 proc readControls(hwnd: HWND) =
@@ -101,6 +103,7 @@ proc readControls(hwnd: HWND) =
   gWork.pauseOnHover      = getCheckBox(hwnd, IDC_HOVER)
   gWork.pauseOnFullscreen = getCheckBox(hwnd, IDC_FULLSCR)
   gWork.autostart         = getCheckBox(hwnd, IDC_AUTOSTART)
+  gWork.wholeWordKeywords = getCheckBox(hwnd, IDC_WHOLEWORD)
 
 var gCustColors: array[16, COLORREF]
 
@@ -219,6 +222,12 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard CreateWindowExW(DWORD(0), "STATIC", "", DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
       labelX, innerY, rightEdge - labelX, 16, hwnd, HMENU(IDC_COLORNOTE), GetModuleHandleW(nil), nil)
     rowY += 184
+
+    # -- Keyword matching
+    group(hwnd, "Keyword Matching", groupX, rowY, groupWidth, 56)
+    innerY = rowY + 22
+    discard makeSwitch(hwnd, "Match whole words only", labelX, editX, innerY, IDC_WHOLEWORD, false)
+    rowY += 66
 
     # -- Network & fetching
     group(hwnd, "Network && Fetching", groupX, rowY, groupWidth, 158)

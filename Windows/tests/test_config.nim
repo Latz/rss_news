@@ -366,6 +366,7 @@ suite "config: advanced options":
       c.customText = 0xA0B0C0
       c.customAccent = 0x00FF7F
       c.customHighlight = 0xABCDEF
+      c.wholeWordKeywords = true
       c.userAgent = "Test/2.0"
       c.proxyServer = "proxy.example:8080"
       c.parallelRequests = 7
@@ -380,6 +381,7 @@ suite "config: advanced options":
       check l.customText == 0xA0B0C0
       check l.customAccent == 0x00FF7F
       check l.customHighlight == 0xABCDEF
+      check l.wholeWordKeywords == true
       check l.userAgent == "Test/2.0"
       check l.proxyServer == "proxy.example:8080"
       check l.parallelRequests == 7
@@ -590,6 +592,21 @@ suite "config.matchesKeyword":
   test "empty pattern entries are ignored":
     check not matchesKeyword("headline", @[""])
 
+  test "wholeWord: a substring inside a longer word does not match":
+    check not matchesKeyword("cartoon news", @["art"], wholeWord = true)
+    check matchesKeyword("cartoon news", @["art"], wholeWord = false)
+
+  test "wholeWord: the word itself still matches, at start/middle/end and with punctuation":
+    check matchesKeyword("art show", @["art"], wholeWord = true)
+    check matchesKeyword("a great art show", @["art"], wholeWord = true)
+    check matchesKeyword("modern art", @["art"], wholeWord = true)
+    check matchesKeyword("art, redefined", @["art"], wholeWord = true)
+    check matchesKeyword("ART is back", @["art"], wholeWord = true)
+
+  test "wholeWord: a multi-word pattern still needs word boundaries on both ends":
+    check matchesKeyword("breaking news today", @["breaking news"], wholeWord = true)
+    check not matchesKeyword("groundbreaking newsworthy", @["breaking news"], wholeWord = true)
+
 suite "config.filterExcluded":
   test "a global pattern removes matches from every feed":
     let feeds = @[newFeed("https://a"), newFeed("https://b")]
@@ -622,6 +639,13 @@ suite "config.filterExcluded":
     let feeds = @[newFeed("https://a")]
     let results = @[FeedResult(url: "https://a", ok: true, items: @[Headline(title: "x")])]
     check filterExcluded(feeds, @[], results) == results
+
+  test "wholeWord is threaded through: a substring-only match survives":
+    let feeds = @[newFeed("https://a")]
+    let results = @[FeedResult(url: "https://a", ok: true,
+      items: @[Headline(title: "cartoon news"), Headline(title: "modern art")])]
+    let filtered = filterExcluded(feeds, @["art"], results, wholeWord = true)
+    check filtered[0].items.len == 1 and filtered[0].items[0].title == "cartoon news"
 
 suite "config.markHighlights":
   test "a global keyword marks matches in every feed, leaves others alone":

@@ -126,8 +126,11 @@ proc applyTheme(c: Config) =
 
 proc redisplay() =
   ## Re-lays out the ticker from the cached items (a rename or feed toggle needs no fetch).
-  setHeadlines(markHighlights(cfg.feeds, cfg.highlightKeywords, filterExcluded(cfg.feeds, cfg.globalFilters,
-    withFeedNames(cfg.feeds, mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)))))
+  setHeadlines(markHighlights(cfg.feeds, cfg.highlightKeywords,
+    filterExcluded(cfg.feeds, cfg.globalFilters,
+      withFeedNames(cfg.feeds, mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)),
+      cfg.wholeWordKeywords),
+    cfg.wholeWordKeywords))
 
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
@@ -172,7 +175,7 @@ proc onSettingsSaved(newCfg: Config) =
      cfg.parallelRequests != prev.parallelRequests:
     doRefresh(bypassSchedule = true)
   elif feedNamesChanged(prev.feeds, cfg.feeds) or cfg.globalFilters != prev.globalFilters or
-       cfg.highlightKeywords != prev.highlightKeywords:
+       cfg.highlightKeywords != prev.highlightKeywords or cfg.wholeWordKeywords != prev.wholeWordKeywords:
     redisplay()
   refreshDebugDialog()
 
@@ -294,7 +297,8 @@ proc main() =
       # keep each feed's Status column and learned channel title current
       if learnFeedMeta(cfg.feeds, results, merged): saveConfig(cfg)
       setHeadlines(markHighlights(cfg.feeds, cfg.highlightKeywords,
-        filterExcluded(cfg.feeds, cfg.globalFilters, withFeedNames(cfg.feeds, merged))))
+        filterExcluded(cfg.feeds, cfg.globalFilters, withFeedNames(cfg.feeds, merged), cfg.wholeWordKeywords),
+        cfg.wholeWordKeywords))
       saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
       refreshDebugDialog()
       if pendingRefresh:
