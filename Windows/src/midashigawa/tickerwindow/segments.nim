@@ -12,18 +12,18 @@ import ../tickerlayout
 # they are looked up instead of re-laid-out. Each build keeps only what it used.
 var gWidths, gWidthsNext: Table[string, float32]
 
-proc measureW(s: TickerState, bold: bool, text: string, w: seq[uint16]): float32 =
+proc measureW(state: TickerState, bold: bool, text: string, utf16Text: seq[uint16]): float32 =
   ## Advance width of `text`, trailing whitespace included (the bold feed-name
   ## prefix ends in "name: " and the title is drawn right after it).
-  let fmt = if bold: s.dwFmtBold else: s.dwFmt
-  if w.len <= 1 or fmt == nil: return 0
-  let key = $s.fontGen & (if bold: "b" else: "r") & text
+  let format = if bold: state.dwFmtBold else: state.dwFmt
+  if utf16Text.len <= 1 or format == nil: return 0
+  let key = $state.fontGen & (if bold: "b" else: "r") & text
   if key in gWidths: result = gWidths[key]
   else:
-    var lay = createLayout(fmt, w, 100000, 10000)
-    if lay == nil: return 0
-    result = metrics(lay).widthIncludingTrailingWhitespace
-    release(lay)
+    var layout = createLayout(format, utf16Text, 100000, 10000)
+    if layout == nil: return 0
+    result = metrics(layout).widthIncludingTrailingWhitespace
+    release(layout)
   gWidthsNext[key] = result
 
 proc buildSegments*(s: TickerState): tuple[segs: seq[Segment], width: int] =
@@ -31,38 +31,38 @@ proc buildSegments*(s: TickerState): tuple[segs: seq[Segment], width: int] =
   ## reads UI-thread-owned state, so it runs outside gSegLock; the caller
   ## swaps the result in.
   if s.dwFmt == nil: return
-  var x    = 0
-  var prev = ""
+  var xPos = 0
+  var prevFeedTitle = ""
   var first = true
-  for h in s.headlines:
-    let showPfx = h.feedTitle.len > 0 and (first or h.feedTitle != prev)
-    let pfxText = if showPfx: h.feedTitle & ": " else: ""
-    prev  = h.feedTitle
+  for headline in s.headlines:
+    let showPfx = headline.feedTitle.len > 0 and (first or headline.feedTitle != prevFeedTitle)
+    let pfxText = if showPfx: headline.feedTitle & ": " else: ""
+    prevFeedTitle = headline.feedTitle
     first = false
     # a feed without a parseable publish date falls back to when it was first seen
-    let shownTime = if s.showPublishedTime and h.publishedTime != fromUnix(0): h.publishedTime
-                    else: h.firstSeenTime
-    let dispTitle = if s.showAddedTime: h.title & " (" & formatAddedTime(shownTime) & ")"
-                    else: h.title
+    let shownTime = if s.showPublishedTime and headline.publishedTime != fromUnix(0): headline.publishedTime
+                    else: headline.firstSeenTime
+    let dispTitle = if s.showAddedTime: headline.title & " (" & formatAddedTime(shownTime) & ")"
+                    else: headline.title
     let pfx16 = toUtf16Z(pfxText)
     let tit16 = toUtf16Z(dispTitle)
     let pfxWf = measureW(s, true, pfxText, pfx16)
     let titWf = measureW(s, false, dispTitle, tit16)
     let pfxW  = pfxWf.int
     let titW  = titWf.int
-    result.segs.add(Segment(headline:     h,
-                            key:          headlineKey(h),
+    result.segs.add(Segment(headline:     headline,
+                            key:          headlineKey(headline),
                             prefixText:   pfxText,
                             displayTitle: dispTitle,
                             prefixW:      pfx16,
                             titleW:       tit16,
-                            startX:       x,
-                            prefixEndX:   x + pfxW,
-                            endX:         x + pfxW + titW,
+                            startX:       xPos,
+                            prefixEndX:   xPos + pfxW,
+                            endX:         xPos + pfxW + titW,
                             prefixWidth:  pfxWf,
                             titleWidth:   titWf))
-    x += pfxW + titW + s.separatorW
-  result.width = x
+    xPos += pfxW + titW + s.separatorW
+  result.width = xPos
   swap(gWidths, gWidthsNext)
   gWidthsNext.clear()
 

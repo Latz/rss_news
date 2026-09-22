@@ -15,29 +15,29 @@ import std/[strutils, unicode]
 
 const SkippedBodyTags = ["script", "style"]
 
-proc tagNameAt(s: string, start: int): string =
+proc tagNameAt(text: string, start: int): string =
   ## Reads an ASCII tag name (letters/digits/-) starting at `start` (just
   ## after '<' or '</'). Returns "" if there isn't one there.
-  var i = start
-  while i < s.len and (s[i].isAlphaAscii() or s[i].isDigit() or s[i] == '-'):
-    inc i
-  s[start ..< i].toLowerAscii()
+  var pos = start
+  while pos < text.len and (text[pos].isAlphaAscii() or text[pos].isDigit() or text[pos] == '-'):
+    inc pos
+  text[start ..< pos].toLowerAscii()
 
-proc decodeEntities(s: string): string =
-  result = newStringOfCap(s.len)
-  var i = 0
-  while i < s.len:
-    if s[i] == '&':
-      let semiIdx = s.find(';', i + 1, min(i + 12, s.len - 1))
-      if semiIdx > i:
-        let name = s[i + 1 ..< semiIdx]
+proc decodeEntities(text: string): string =
+  result = newStringOfCap(text.len)
+  var pos = 0
+  while pos < text.len:
+    if text[pos] == '&':
+      let semiIdx = text.find(';', pos + 1, min(pos + 12, text.len - 1))
+      if semiIdx > pos:
+        let name = text[pos + 1 ..< semiIdx]
         case name
-        of "amp": result.add('&'); i = semiIdx + 1; continue
-        of "lt": result.add('<'); i = semiIdx + 1; continue
-        of "gt": result.add('>'); i = semiIdx + 1; continue
-        of "quot": result.add('"'); i = semiIdx + 1; continue
-        of "apos": result.add('\''); i = semiIdx + 1; continue
-        of "nbsp": result.add(' '); i = semiIdx + 1; continue
+        of "amp": result.add('&'); pos = semiIdx + 1; continue
+        of "lt": result.add('<'); pos = semiIdx + 1; continue
+        of "gt": result.add('>'); pos = semiIdx + 1; continue
+        of "quot": result.add('"'); pos = semiIdx + 1; continue
+        of "apos": result.add('\''); pos = semiIdx + 1; continue
+        of "nbsp": result.add(' '); pos = semiIdx + 1; continue
         else:
           if name.len > 1 and name[0] == '#':
             try:
@@ -54,20 +54,20 @@ proc decodeEntities(s: string): string =
               if codepoint >= 0 and codepoint <= 0x10FFFF and
                  not (codepoint >= 0xD800 and codepoint <= 0xDFFF):
                 result.add(Rune(codepoint).toUTF8())
-                i = semiIdx + 1
+                pos = semiIdx + 1
                 continue
             except ValueError:
               discard
-      result.add(s[i])
-      inc i
+      result.add(text[pos])
+      inc pos
     else:
-      result.add(s[i])
-      inc i
+      result.add(text[pos])
+      inc pos
 
-proc collapseWhitespace(s: string): string =
-  result = newStringOfCap(s.len)
+proc collapseWhitespace(text: string): string =
+  result = newStringOfCap(text.len)
   var lastWasSpace = false
-  for ch in s:
+  for ch in text:
     if ch in Whitespace:
       if not lastWasSpace:
         result.add(' ')
@@ -84,23 +84,23 @@ proc sanitizeToPlainText*(raw: string): string =
   ## as literal text from that point on rather than silently swallowed, so
   ## one malformed snippet can't eat the rest of a feed item's content.
   var stripped = newStringOfCap(raw.len)
-  var i = 0
-  while i < raw.len:
-    if raw[i] == '<':
-      if raw.len - i >= 4 and raw[i+1] == '!' and raw[i+2] == '-' and raw[i+3] == '-':
-        let closeIdx = raw.find("-->", i + 4)
+  var pos = 0
+  while pos < raw.len:
+    if raw[pos] == '<':
+      if raw.len - pos >= 4 and raw[pos+1] == '!' and raw[pos+2] == '-' and raw[pos+3] == '-':
+        let closeIdx = raw.find("-->", pos + 4)
         if closeIdx < 0:
           break # unterminated comment: drop the rest rather than guess
-        i = closeIdx + 3
+        pos = closeIdx + 3
         continue
 
-      let isClosing = i + 1 < raw.len and raw[i+1] == '/'
-      let nameStart = if isClosing: i + 2 else: i + 1
+      let isClosing = pos + 1 < raw.len and raw[pos+1] == '/'
+      let nameStart = if isClosing: pos + 2 else: pos + 1
       let name = tagNameAt(raw, nameStart)
-      let gtIdx = raw.find('>', i + 1)
+      let gtIdx = raw.find('>', pos + 1)
       if gtIdx < 0:
         # No closing '>' anywhere ahead -- treat the rest as literal text.
-        stripped.add(raw[i .. ^1])
+        stripped.add(raw[pos .. ^1])
         break
 
       if name in SkippedBodyTags and not isClosing:
@@ -109,12 +109,12 @@ proc sanitizeToPlainText*(raw: string): string =
         if closeIdx < 0:
           break # unterminated <script>/<style>: drop the rest
         let afterClose = raw.find('>', closeIdx)
-        i = if afterClose >= 0: afterClose + 1 else: raw.len
+        pos = if afterClose >= 0: afterClose + 1 else: raw.len
         continue
 
-      i = gtIdx + 1
+      pos = gtIdx + 1
     else:
-      stripped.add(raw[i])
-      inc i
+      stripped.add(raw[pos])
+      inc pos
 
   collapseWhitespace(decodeEntities(stripped))

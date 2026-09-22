@@ -125,13 +125,15 @@ suite "tickerlayout.sameLayout":
   test "identical layouts match":
     check sameLayout(base, @[seg("a", 0, 90), seg("b", 100, 190)])
 
-  test "a different width, key, count or new-flag does not":
+  test "a different width, key or count does not":
     check not sameLayout(base, @[seg("a", 0, 95), seg("b", 105, 195)])
     check not sameLayout(base, @[seg("a", 0, 90), seg("c", 100, 190)])
     check not sameLayout(base, @[seg("a", 0, 90)])
+
+  test "a new-flag difference is ignored (draw-time color only, not geometry)":
     var flagged = @[seg("a", 0, 90), seg("b", 100, 190)]
     flagged[1].headline.isNew = true
-    check not sameLayout(base, flagged)
+    check sameLayout(base, flagged)
 
 suite "tickerlayout.anchoredScrollX":
   proc seg(key: string, startX, endX: int): Segment =

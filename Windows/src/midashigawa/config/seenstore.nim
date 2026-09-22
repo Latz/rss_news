@@ -31,9 +31,9 @@ proc loadSeenItems*(path: string = seenKeysFile()): OrderedTable[string, Time] =
         if item.kind == JString:
           result[item.str] = fromUnix(0)
     of JObject: # current format: key -> unix seconds first seen
-      for key, val in node:
-        if val.kind == JInt:
-          result[key] = fromUnix(val.getInt())
+      for key, value in node:
+        if value.kind == JInt:
+          result[key] = fromUnix(value.getInt())
     else:
       discard
   except CatchableError:
@@ -51,7 +51,7 @@ proc saveSeenItems*(items: OrderedTable[string, Time], path: string = seenKeysFi
   for key, time in items:
     if key in keep: kept.add((key, time))
     else: others.add((key, time))
-  others.sort(proc(a, b: (string, Time)): int = cmp(b[1].toUnix(), a[1].toUnix())) # newest first
+  others.sort(proc(entryA, entryB: (string, Time)): int = cmp(entryB[1].toUnix(), entryA[1].toUnix())) # newest first
   let room = max(MaxSeenKeys - kept.len, 0)
   if others.len > room:
     others.setLen(room)

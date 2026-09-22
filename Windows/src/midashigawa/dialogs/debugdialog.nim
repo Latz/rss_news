@@ -46,16 +46,16 @@ proc refreshDebugDialog*() =
     setInfoText(gDlgHwnd)
 
 proc layoutControls(hwnd: HWND) =
-  var rc: RECT
-  discard GetClientRect(hwnd, addr rc)
-  let w = rc.right - rc.left
-  let h = rc.bottom - rc.top
-  let btnY   = h - MarginPx - ButtonH
-  let editH  = max(btnY - ButtonGapY - MarginPx, 0)
+  var clientRect: RECT
+  discard GetClientRect(hwnd, addr clientRect)
+  let width = clientRect.right - clientRect.left
+  let height = clientRect.bottom - clientRect.top
+  let buttonY   = height - MarginPx - ButtonH
+  let editHeight  = max(buttonY - ButtonGapY - MarginPx, 0)
   discard SetWindowPos(GetDlgItem(hwnd, IDC_INFO), 0,
-    MarginPx, MarginPx, max(w - 2*MarginPx, 0), editH, SWP_NOZORDER)
+    MarginPx, MarginPx, max(width - 2*MarginPx, 0), editHeight, SWP_NOZORDER)
   discard SetWindowPos(GetDlgItem(hwnd, IDC_CLOSE), 0,
-    w - MarginPx - ButtonW, btnY, ButtonW, ButtonH, SWP_NOZORDER)
+    width - MarginPx - ButtonW, buttonY, ButtonW, ButtonH, SWP_NOZORDER)
 
 proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
                    lParam: LPARAM): LRESULT {.stdcall.} =
@@ -79,21 +79,21 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 0
 
   of WM_EXITSIZEMOVE:
-    var rc: RECT
+    var windowRect: RECT
     if not gOnResized.isNil and IsZoomed(hwnd) == 0 and IsIconic(hwnd) == 0 and
-       GetWindowRect(hwnd, addr rc) != 0:
-      gOnResized(int(rc.right - rc.left), int(rc.bottom - rc.top))
+       GetWindowRect(hwnd, addr windowRect) != 0:
+      gOnResized(int(windowRect.right - windowRect.left), int(windowRect.bottom - windowRect.top))
     result = 0
 
   of WM_GETMINMAXINFO:
-    let mmi = cast[ptr MINMAXINFO](lParam)
-    mmi.ptMinTrackSize.x = MIN_W
-    mmi.ptMinTrackSize.y = MIN_H
+    let minMax = cast[ptr MINMAXINFO](lParam)
+    minMax.ptMinTrackSize.x = MIN_W
+    minMax.ptMinTrackSize.y = MIN_H
     result = 0
 
   of WM_COMMAND:
-    let id = LOWORD(wParam)
-    if id == IDC_CLOSE:
+    let ctrlId = LOWORD(wParam)
+    if ctrlId == IDC_CLOSE:
       DestroyWindow(hwnd)
       gDlgHwnd = 0
     result = 0

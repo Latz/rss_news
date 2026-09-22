@@ -24,10 +24,10 @@ proc toUtf16Z*(s: string): seq[uint16] =
   ## NUL-terminated UTF-16 copy of `s`, built once per layout so drawing
   ## doesn't convert every frame. A plain seq rather than WideCStringObj,
   ## which can't be copied and so can't live in a copyable Segment.
-  let w = newWideCString(s)
-  result = newSeq[uint16](w.len + 1)
-  for i in 0 ..< w.len:
-    result[i] = cast[uint16](w[i])
+  let wide = newWideCString(s)
+  result = newSeq[uint16](wide.len + 1)
+  for i in 0 ..< wide.len:
+    result[i] = cast[uint16](wide[i])
 
 proc formatAddedTime*(t: Time): string =
   ## Renders the local clock time a headline was first seen, e.g. "16:23".
@@ -42,13 +42,13 @@ proc normalizeLink(link: string): string =
   if link.len == 0:
     return link
   try:
-    var u = parseUri(link)
-    u.scheme = u.scheme.toLowerAscii()
-    u.hostname = u.hostname.toLowerAscii()
-    u.anchor = ""
-    if u.path.len > 1 and u.path[^1] == '/':
-      u.path = u.path[0 ..< ^1]
-    $u
+    var parsedUri = parseUri(link)
+    parsedUri.scheme = parsedUri.scheme.toLowerAscii()
+    parsedUri.hostname = parsedUri.hostname.toLowerAscii()
+    parsedUri.anchor = ""
+    if parsedUri.path.len > 1 and parsedUri.path[^1] == '/':
+      parsedUri.path = parsedUri.path[0 ..< ^1]
+    $parsedUri
   except ValueError:
     link
 
@@ -79,15 +79,15 @@ proc firstVisibleIndex*(segments: seq[Segment], minEndX: int): int =
   ## the draw loop (and for hit-testing) instead of scanning every segment
   ## every frame. Returns segments.len if every segment ends at or before
   ## minEndX.
-  var lo = 0
-  var hi = segments.len
-  while lo < hi:
-    let mid = (lo + hi) div 2
-    if segments[mid].endX <= minEndX:
-      lo = mid + 1
+  var low = 0
+  var high = segments.len
+  while low < high:
+    let middle = (low + high) div 2
+    if segments[middle].endX <= minEndX:
+      low = middle + 1
     else:
-      hi = mid
-  result = lo
+      high = middle
+  result = low
 
 proc segmentIndexAt*(segments: seq[Segment], totalWidth, scrollX, x: int): int =
   ## Index of the headline segment under widget-local x, given the current
@@ -101,18 +101,21 @@ proc segmentIndexAt*(segments: seq[Segment], totalWidth, scrollX, x: int): int =
   var contentX = (x - scrollX) mod totalWidth
   if contentX < 0:
     contentX += totalWidth
-  let i = firstVisibleIndex(segments, contentX)
-  if i < segments.len and contentX >= segments[i].startX: i else: -1
+  let idx = firstVisibleIndex(segments, contentX)
+  if idx < segments.len and contentX >= segments[idx].startX: idx else: -1
 
 proc sameLayout*(a, b: seq[Segment]): bool =
-  ## True when both layouts draw identically (same texts and positions), so a
-  ## new segment list can be swapped in without moving the scroll position.
+  ## True when both layouts draw identically in position/text, so a new
+  ## segment list can be swapped in without moving the scroll position or
+  ## dropping the render thread's cached text layouts. headline.isNew is
+  ## deliberately excluded: it only picks a draw-time brush color (see
+  ## render.nim), never geometry, so its near-constant flipping between
+  ## refreshes must not count as a layout change.
   if a.len != b.len: return false
-  for i in 0 ..< a.len:
-    if a[i].key != b[i].key or a[i].startX != b[i].startX or
-       a[i].prefixEndX != b[i].prefixEndX or a[i].endX != b[i].endX or
-       a[i].prefixText != b[i].prefixText or a[i].displayTitle != b[i].displayTitle or
-       a[i].headline.isNew != b[i].headline.isNew:
+  for idx in 0 ..< a.len:
+    if a[idx].key != b[idx].key or a[idx].startX != b[idx].startX or
+       a[idx].prefixEndX != b[idx].prefixEndX or a[idx].endX != b[idx].endX or
+       a[idx].prefixText != b[idx].prefixText or a[idx].displayTitle != b[idx].displayTitle:
       return false
   true
 
@@ -125,16 +128,16 @@ proc anchoredScrollX*(oldSegs: seq[Segment], oldTotal: int, oldScroll: float,
   ## the old order that still exists moves to the edge instead, so the ticker
   ## carries on rather than restarting. Returns 0 only when none survived.
   if oldTotal <= 0 or newTotal <= 0 or oldSegs.len == 0: return 0.0
-  let c = floorMod(-oldScroll, oldTotal.float)   # content x at the left edge
-  var anchor = firstVisibleIndex(oldSegs, int(floor(c)))
+  let edgeContentX = floorMod(-oldScroll, oldTotal.float)   # content x at the left edge
+  var anchor = firstVisibleIndex(oldSegs, int(floor(edgeContentX)))
   let offset =
-    if anchor < oldSegs.len: c - oldSegs[anchor].startX.float
-    else: c - float(oldTotal + oldSegs[0].startX) # gap after the last one
+    if anchor < oldSegs.len: edgeContentX - oldSegs[anchor].startX.float
+    else: edgeContentX - float(oldTotal + oldSegs[0].startX) # gap after the last one
   if anchor >= oldSegs.len: anchor = 0
-  for k in 0 ..< oldSegs.len:
-    let key = oldSegs[(anchor + k) mod oldSegs.len].key
+  for step in 0 ..< oldSegs.len:
+    let key = oldSegs[(anchor + step) mod oldSegs.len].key
     for seg in newSegs:
       if seg.key == key:
-        let off = if k == 0: offset else: 0.0   # a successor starts right at the edge
-        return -floorMod(seg.startX.float + off, newTotal.float)
+        let edgeOffset = if step == 0: offset else: 0.0   # a successor starts right at the edge
+        return -floorMod(seg.startX.float + edgeOffset, newTotal.float)
   0.0

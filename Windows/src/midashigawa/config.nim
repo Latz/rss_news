@@ -20,6 +20,8 @@ type
     title*: string       # the feed's own channel title, learned from a fetch/test ("" = not known yet)
     enabled*: bool       # disabled feeds are neither fetched nor shown
     lastStatus*: string  # "Untested", "OK", "404 Not Found", ... (see the feed manager)
+    excludeTitles*: seq[string] # headlines containing any of these (case-insensitive) are hidden, this feed only
+    highlightTitles*: seq[string] # headlines containing any of these (case-insensitive) are highlighted, this feed only
 
   ThemeKind* = enum
     tkSystem      ## follow the Windows light/dark app mode
@@ -30,6 +32,8 @@ type
 
   Config* = object
     feeds*: seq[FeedConfig]
+    globalFilters*: seq[string] # headlines containing any of these (case-insensitive) are hidden, every feed
+    highlightKeywords*: seq[string] # headlines containing any of these (case-insensitive) are highlighted, every feed
     refreshIntervalMinutes*: int
     feedDisableAfterNotFoundCount*: int # consecutive 404/410 responses before
                                         # a feed stops being actively polled
@@ -55,6 +59,7 @@ type
     customBg*: int      # 0xRRGGBB, used when themeMode == thCustom
     customText*: int
     customAccent*: int
+    customHighlight*: int # 0xRRGGBB, highlight-keyword color -- applies in every theme, not just Custom
     userAgent*: string  # "" -> the built-in default
     proxyServer*: string # "" -> the Windows default proxy; else "host:port"
     parallelRequests*: int # fetch worker threads (feeds of one host stay sequential)
@@ -74,11 +79,11 @@ proc newFeed*(url: string, customName = ""): FeedConfig =
   FeedConfig(url: url, customName: customName, enabled: true, lastStatus: "Untested")
 
 proc enabledUrls*(feeds: seq[FeedConfig]): seq[string] =
-  for f in feeds:
-    if f.enabled: result.add(f.url)
+  for feed in feeds:
+    if feed.enabled: result.add(feed.url)
 
 proc allUrls*(feeds: seq[FeedConfig]): seq[string] =
-  for f in feeds: result.add(f.url)
+  for feed in feeds: result.add(feed.url)
 
 proc displayName*(f: FeedConfig): string =
   ## What the feed list shows: the custom name, else the feed's own channel
@@ -89,36 +94,91 @@ proc displayName*(f: FeedConfig): string =
 
 proc isFeedUrl*(s: string): bool =
   ## What the feed dialogs accept: an http(s) URL with something after the scheme.
-  let l = s.strip().toLowerAscii()
-  (l.startsWith("http://") and l.len > 7) or (l.startsWith("https://") and l.len > 8)
+  let lower = s.strip().toLowerAscii()
+  (lower.startsWith("http://") and lower.len > 7) or (lower.startsWith("https://") and lower.len > 8)
+
+proc normalizeFeedUrl*(s: string): string =
+  ## A bare pasted domain ("example.com/feed") is as valid a paste as a full
+  ## URL, so if there's no scheme at all, assume https:// rather than reject it.
+  let trimmed = s.strip()
+  if trimmed.len > 0 and not trimmed.toLowerAscii().startsWith("http://") and
+     not trimmed.toLowerAscii().startsWith("https://"):
+    "https://" & trimmed
+  else:
+    trimmed
 
 proc customNameFor*(feeds: seq[FeedConfig], url: string): string =
-  for f in feeds:
-    if f.url == url: return f.customName
+  for feed in feeds:
+    if feed.url == url: return feed.customName
 
 proc withFeedNames*(feeds: seq[FeedConfig], results: seq[FeedResult]): seq[FeedResult] =
   ## A feed's custom name replaces its own title as the headline prefix.
   result = results
-  for fr in result.mitems:
-    let name = customNameFor(feeds, fr.url)
+  for feedResult in result.mitems:
+    let name = customNameFor(feeds, feedResult.url)
     if name.len > 0:
-      for h in fr.items.mitems: h.feedTitle = name
+      for headline in feedResult.items.mitems: headline.feedTitle = name
+
+proc parseKeywords*(s: string): seq[string] =
+  ## Turns an edit box's raw text (comma- and/or newline-separated) into a
+  ## clean keyword list: trimmed, empties dropped.
+  for line in s.split('\n'):
+    for piece in line.split(','):
+      let keyword = piece.strip()
+      if keyword.len > 0: result.add(keyword)
+
+proc joinKeywords*(k: seq[string]): string =
+  k.join(", ")
+
+proc excludeTitlesFor*(feeds: seq[FeedConfig], url: string): seq[string] =
+  for feed in feeds:
+    if feed.url == url: return feed.excludeTitles
+
+proc highlightTitlesFor*(feeds: seq[FeedConfig], url: string): seq[string] =
+  for feed in feeds:
+    if feed.url == url: return feed.highlightTitles
+
+proc matchesKeyword*(title: string, patterns: seq[string]): bool =
+  let lower = title.toLowerAscii()
+  for pattern in patterns:
+    if pattern.len > 0 and lower.contains(pattern.toLowerAscii()): return true
+
+proc filterExcluded*(feeds: seq[FeedConfig], globalFilters: seq[string],
+                      results: seq[FeedResult]): seq[FeedResult] =
+  ## Drops items whose title matches a global or (that feed's) specific
+  ## exclusion keyword, case-insensitive substring match.
+  result = results
+  for feedResult in result.mitems:
+    let patterns = globalFilters & excludeTitlesFor(feeds, feedResult.url)
+    if patterns.len == 0: continue
+    feedResult.items = feedResult.items.filterIt(not matchesKeyword(it.title, patterns))
+
+proc markHighlights*(feeds: seq[FeedConfig], globalKeywords: seq[string],
+                      results: seq[FeedResult]): seq[FeedResult] =
+  ## Sets isHighlighted on items whose title matches a global or (that feed's)
+  ## specific highlight keyword, case-insensitive substring match.
+  result = results
+  for feedResult in result.mitems:
+    let patterns = globalKeywords & highlightTitlesFor(feeds, feedResult.url)
+    if patterns.len == 0: continue
+    for headline in feedResult.items.mitems:
+      headline.isHighlighted = matchesKeyword(headline.title, patterns)
 
 proc learnFeedMeta*(feeds: var seq[FeedConfig], fetched, merged: seq[FeedResult]): bool =
   ## Records each feed's status ("OK" or the error text) from this cycle's
   ## fetch results and its own channel title from the merged (fetched or
   ## cached) items. True when anything changed and the config needs saving.
-  for r in fetched:
-    let status = if r.ok: "OK" else: r.error
-    for f in feeds.mitems:
-      if f.url == r.url and f.lastStatus != status:
-        f.lastStatus = status
+  for fetchResult in fetched:
+    let status = if fetchResult.ok: "OK" else: fetchResult.error
+    for feed in feeds.mitems:
+      if feed.url == fetchResult.url and feed.lastStatus != status:
+        feed.lastStatus = status
         result = true
-  for fr in merged:
-    if fr.items.len > 0 and fr.items[0].feedTitle.len > 0:
-      for f in feeds.mitems:
-        if f.url == fr.url and f.title != fr.items[0].feedTitle:
-          f.title = fr.items[0].feedTitle
+  for feedResult in merged:
+    if feedResult.items.len > 0 and feedResult.items[0].feedTitle.len > 0:
+      for feed in feeds.mitems:
+        if feed.url == feedResult.url and feed.title != feedResult.items[0].feedTitle:
+          feed.title = feedResult.items[0].feedTitle
           result = true
 
 proc fetchSetChanged*(a, b: seq[FeedConfig]): bool =
@@ -127,13 +187,17 @@ proc fetchSetChanged*(a, b: seq[FeedConfig]): bool =
   enabledUrls(a) != enabledUrls(b)
 
 proc feedNamesChanged*(a, b: seq[FeedConfig]): bool =
-  for f in b:
-    if customNameFor(a, f.url) != f.customName: return true
+  ## Whether a display-only setting changed that needs a redisplay but not a
+  ## refetch: custom name, exclude keywords, or highlight keywords.
+  for feed in b:
+    if customNameFor(a, feed.url) != feed.customName: return true
+    if excludeTitlesFor(a, feed.url) != feed.excludeTitles: return true
+    if highlightTitlesFor(a, feed.url) != feed.highlightTitles: return true
 
 proc feedSummary*(feeds: seq[FeedConfig]): string =
   ## "5 feeds configured (4 active)"
-  let n = feeds.len
-  $n & (if n == 1: " feed" else: " feeds") & " configured (" & $enabledUrls(feeds).len & " active)"
+  let count = feeds.len
+  $count & (if count == 1: " feed" else: " feeds") & " configured (" & $enabledUrls(feeds).len & " active)"
 
 proc defaultConfig*(): Config =
   Config(
@@ -158,6 +222,7 @@ proc defaultConfig*(): Config =
     customBg: 0x1E1E1E,
     customText: 0xE0E0E0,
     customAccent: 0x0078D4,
+    customHighlight: 0xFFC107,
     userAgent: "Midashigawa/1.0",
     proxyServer: "",
     parallelRequests: 4,
@@ -248,16 +313,28 @@ proc loadConfig*(path: string = configFile()): Config =
           result.feeds.add(newFeed(item.str.strip()))   # older configs: a plain URL list
         elif item.kind == JObject and item.hasKey("url") and item["url"].kind == JString and
              item["url"].str.strip().len > 0:
-          var f = newFeed(item["url"].str.strip())
+          var feed = newFeed(item["url"].str.strip())
           if item.hasKey("customName") and item["customName"].kind == JString:
-            f.customName = item["customName"].str
+            feed.customName = item["customName"].str
           if item.hasKey("title") and item["title"].kind == JString:
-            f.title = item["title"].str
+            feed.title = item["title"].str
           if item.hasKey("enabled") and item["enabled"].kind == JBool:
-            f.enabled = item["enabled"].getBool()
+            feed.enabled = item["enabled"].getBool()
           if item.hasKey("lastStatus") and item["lastStatus"].kind == JString:
-            f.lastStatus = item["lastStatus"].str
-          result.feeds.add(f)
+            feed.lastStatus = item["lastStatus"].str
+          if item.hasKey("excludeTitles") and item["excludeTitles"].kind == JArray:
+            for keyword in item["excludeTitles"]:
+              if keyword.kind == JString: feed.excludeTitles.add(keyword.str)
+          if item.hasKey("highlightTitles") and item["highlightTitles"].kind == JArray:
+            for keyword in item["highlightTitles"]:
+              if keyword.kind == JString: feed.highlightTitles.add(keyword.str)
+          result.feeds.add(feed)
+    if node.hasKey("globalFilters") and node["globalFilters"].kind == JArray:
+      for keyword in node["globalFilters"]:
+        if keyword.kind == JString: result.globalFilters.add(keyword.str)
+    if node.hasKey("highlightKeywords") and node["highlightKeywords"].kind == JArray:
+      for keyword in node["highlightKeywords"]:
+        if keyword.kind == JString: result.highlightKeywords.add(keyword.str)
     if node.hasKey("refreshIntervalMinutes") and node["refreshIntervalMinutes"].kind == JInt:
       result.refreshIntervalMinutes = node["refreshIntervalMinutes"].getInt()
     if node.hasKey("feedDisableAfterNotFoundCount") and node["feedDisableAfterNotFoundCount"].kind == JInt:
@@ -316,6 +393,8 @@ proc loadConfig*(path: string = configFile()): Config =
       result.customText = node["customText"].getInt() and 0xFFFFFF
     if node.hasKey("customAccent") and node["customAccent"].kind == JInt:
       result.customAccent = node["customAccent"].getInt() and 0xFFFFFF
+    if node.hasKey("customHighlight") and node["customHighlight"].kind == JInt:
+      result.customHighlight = node["customHighlight"].getInt() and 0xFFFFFF
     if node.hasKey("userAgent") and node["userAgent"].kind == JString:
       result.userAgent = node["userAgent"].str
     if node.hasKey("proxyServer") and node["proxyServer"].kind == JString:
@@ -347,7 +426,10 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
   createDir(path.parentDir)
   let node = %*{
     "feeds": cfg.feeds.mapIt(%*{"url": it.url, "customName": it.customName, "title": it.title,
-                                "enabled": it.enabled, "lastStatus": it.lastStatus}),
+                                "enabled": it.enabled, "lastStatus": it.lastStatus,
+                                "excludeTitles": it.excludeTitles, "highlightTitles": it.highlightTitles}),
+    "globalFilters": cfg.globalFilters,
+    "highlightKeywords": cfg.highlightKeywords,
     "refreshIntervalMinutes": cfg.refreshIntervalMinutes,
     "feedDisableAfterNotFoundCount": cfg.feedDisableAfterNotFoundCount,
     "scrollSpeedPxPerSec": cfg.scrollSpeedPxPerSec,
@@ -376,6 +458,7 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "customBg": cfg.customBg,
     "customText": cfg.customText,
     "customAccent": cfg.customAccent,
+    "customHighlight": cfg.customHighlight,
     "userAgent": cfg.userAgent,
     "proxyServer": cfg.proxyServer,
     "parallelRequests": cfg.parallelRequests,

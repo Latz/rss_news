@@ -25,8 +25,8 @@ proc computeNextCheck*(state: FeedState, baseIntervalSec: int, now: Time): Time 
   ## MaxBackoffMultiplier x the base interval. A state whose
   ## consecutiveNoChangeCount was just reset to 0 (i.e. this poll yielded a
   ## new item) yields exactly `now + baseIntervalSec` -- the reset to base.
-  let mult = min(pow(NoChangeGrowthFactor, state.consecutiveNoChangeCount.float), MaxBackoffMultiplier)
-  now + initDuration(seconds = int(baseIntervalSec.float * mult))
+  let multiplier = min(pow(NoChangeGrowthFactor, state.consecutiveNoChangeCount.float), MaxBackoffMultiplier)
+  now + initDuration(seconds = int(baseIntervalSec.float * multiplier))
 
 proc computeErrorBackoffSec*(state: FeedState, baseIntervalSec: int): int =
   min(int(baseIntervalSec.float * pow(ErrorGrowthFactor, state.consecutiveErrorCount.float)), MaxErrorBackoffSec)
@@ -44,8 +44,8 @@ proc parseRetryAfter*(headerVal: string, now: Time = getTime()): int =
     discard
   for fmt in PublishedDateFormats:
     try:
-      let t = trimmed.parse(fmt, utc()).toTime()
-      let delta = (t - now).inSeconds
+      let parsedTime = trimmed.parse(fmt, utc()).toTime()
+      let delta = (parsedTime - now).inSeconds
       return (if delta > 0: delta.int else: 0)
     except CatchableError:
       discard
@@ -56,12 +56,12 @@ proc buildConditionalHeaders*(state: FeedState): tuple[etag, lastModified: strin
 
 proc stampFeedUrl*(items: seq[Headline], url: string): seq[Headline] =
   result = items
-  for h in result.mitems:
-    h.feedUrl = url
+  for headline in result.mitems:
+    headline.feedUrl = url
 
 proc feedHasNewItems*(items: seq[Headline], seenKeys: HashSet[string]): bool =
-  for h in items:
-    if headlineKey(h) notin seenKeys:
+  for headline in items:
+    if headlineKey(headline) notin seenKeys:
       return true
   false
 
@@ -75,19 +75,19 @@ proc mergeFetchResults*(allUrls: seq[string], fresh: seq[FeedResult],
   ## not being due yet) no longer blanks that feed's headlines off the
   ## ticker.
   var byUrl = initTable[string, FeedResult]()
-  for r in fresh:
-    byUrl[r.url] = r
+  for freshResult in fresh:
+    byUrl[freshResult.url] = freshResult
   result = @[]
   for url in allUrls:
     if byUrl.hasKey(url):
-      let r = byUrl[url]
-      if r.ok and not r.notModified:
-        lastGoodItems[url] = r.items
-        result.add(r)
+      let freshResult = byUrl[url]
+      if freshResult.ok and not freshResult.notModified:
+        lastGoodItems[url] = freshResult.items
+        result.add(freshResult)
       else:
         let cached = lastGoodItems.getOrDefault(url, @[])
-        result.add(FeedResult(url: url, ok: r.ok or cached.len > 0, error: r.error,
-                               items: cached, notModified: r.notModified, newState: r.newState))
+        result.add(FeedResult(url: url, ok: freshResult.ok or cached.len > 0, error: freshResult.error,
+                               items: cached, notModified: freshResult.notModified, newState: freshResult.newState))
     else:
       let cached = lastGoodItems.getOrDefault(url, @[])
       result.add(FeedResult(url: url, ok: cached.len > 0, items: cached))

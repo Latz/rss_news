@@ -51,9 +51,9 @@ proc parseRawHeaders*(raw: string): Table[string, string] =
     if key.len > 0:
       result[key] = val
 
-proc setTimeoutOpt(h: HINTERNET, opt: DWORD, ms: int32) =
-  var v = ms
-  discard WinHttpSetOption(h, opt, addr v, DWORD(sizeof(v)))
+proc setTimeoutOpt(requestHandle: HINTERNET, option: DWORD, milliseconds: int32) =
+  var value = milliseconds
+  discard WinHttpSetOption(requestHandle, option, addr value, DWORD(sizeof(value)))
 
 proc proxyForWinHttp*(proxy: string): string =
   ## WinHTTP wants "host:port" (or "http=host:port;https=..."), not a URL:
@@ -69,13 +69,13 @@ proc openSession*(userAgent: string = DefaultUserAgent, proxy: string = ""): HIN
   ## connections and TLS sessions per session handle. `proxy` "" uses the
   ## Windows default proxy settings, otherwise the named proxy.
   let wAgent   = newWideCString(if userAgent.len > 0: userAgent else: DefaultUserAgent)
-  let px       = proxyForWinHttp(proxy)
+  let proxyHostPort = proxyForWinHttp(proxy)
   let hSession =
-    if px.len == 0:
+    if proxyHostPort.len == 0:
       WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
                   LPCWSTR(nil), LPCWSTR(nil), DWORD(0))
     else:
-      let wProxy = newWideCString(px)
+      let wProxy = newWideCString(proxyHostPort)
       WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
                   wProxy, LPCWSTR(nil), DWORD(0))
   if hSession == nil:
@@ -88,9 +88,9 @@ proc closeSession*(hSession: HINTERNET) =
 proc queryStatusCode(hRequest: HINTERNET): int =
   var statusCode: DWORD = 0
   var statusSize = DWORD(sizeof(statusCode))
-  let ok = WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE or WINHTTP_QUERY_FLAG_NUMBER,
-                                LPCWSTR(nil), addr statusCode, addr statusSize, nil)
-  if ok == 0:
+  let success = WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE or WINHTTP_QUERY_FLAG_NUMBER,
+                                     LPCWSTR(nil), addr statusCode, addr statusSize, nil)
+  if success == 0:
     return 0
   statusCode.int
 
@@ -101,12 +101,12 @@ proc queryRawHeaders(hRequest: HINTERNET): string =
                                LPCWSTR(nil), nil, addr size, nil)
   if size == 0:
     return ""
-  var buf = newWideCString(size.int div 2)
-  let ok = WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF,
-                                LPCWSTR(nil), addr buf[0], addr size, nil)
-  if ok == 0:
+  var wideBuf = newWideCString(size.int div 2)
+  let success = WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_RAW_HEADERS_CRLF,
+                                     LPCWSTR(nil), addr wideBuf[0], addr size, nil)
+  if success == 0:
     return ""
-  $buf
+  $wideBuf
 
 proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "",
               lastModified: string = ""): HttpResponse =
@@ -146,10 +146,10 @@ proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "
   defer: discard WinHttpCloseHandle(hRequest)
 
   # Per request, since the session is shared by callers with different timeouts.
-  let ms = timeoutMs.int32
-  setTimeoutOpt(hRequest, WINHTTP_OPTION_CONNECT_TIMEOUT, ms)
-  setTimeoutOpt(hRequest, WINHTTP_OPTION_SEND_TIMEOUT,    ms)
-  setTimeoutOpt(hRequest, WINHTTP_OPTION_RECEIVE_TIMEOUT, ms)
+  let timeoutMillis = timeoutMs.int32
+  setTimeoutOpt(hRequest, WINHTTP_OPTION_CONNECT_TIMEOUT, timeoutMillis)
+  setTimeoutOpt(hRequest, WINHTTP_OPTION_SEND_TIMEOUT,    timeoutMillis)
+  setTimeoutOpt(hRequest, WINHTTP_OPTION_RECEIVE_TIMEOUT, timeoutMillis)
 
   # WinHTTP's own built-in decompression (WINHTTP_OPTION_DECOMPRESSION) only
   # understands gzip/deflate, not Brotli, and ties our Accept-Encoding header
@@ -182,10 +182,10 @@ proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "
       var avail: DWORD = 0
       if WinHttpQueryDataAvailable(hRequest, addr avail) == 0 or avail == 0:
         break
-      var buf = newString(avail.int)
+      var chunk = newString(avail.int)
       var read: DWORD = 0
-      if WinHttpReadData(hRequest, addr buf[0], avail, addr read) != 0 and read > 0:
-        body.add(buf.substr(0, read.int - 1))
+      if WinHttpReadData(hRequest, addr chunk[0], avail, addr read) != 0 and read > 0:
+        body.add(chunk.substr(0, read.int - 1))
       else:
         break
     body = decompressBody(body, headers.getOrDefault("content-encoding", ""))

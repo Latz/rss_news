@@ -14,9 +14,9 @@ proc logError*(msg: string) =
   try:
     let path = getConfigDir() / "midashigawa" / "diag.log"
     createDir(path.parentDir)
-    let f = open(path, fmAppend)
-    f.writeLine($now() & "  " & msg)
-    f.close()
+    let logFile = open(path, fmAppend)
+    logFile.writeLine($now() & "  " & msg)
+    logFile.close()
   except CatchableError:
     discard
 
@@ -81,6 +81,7 @@ type TickerState* = object
   seenTimes*:      OrderedTable[string, Time]
   suppressed*:     seq[SuppressedHeadline]
   hasLoadedOnce*:  bool
+  enabledFeedCount*: int  # 0 = show "no feeds configured" instead of "Loading..."
   oldAfterSeconds*:int
   removeAfterSecs*:int
   useAddedDate*:   bool

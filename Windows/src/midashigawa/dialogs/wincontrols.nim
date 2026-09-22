@@ -6,35 +6,35 @@ import std/strutils
 import winim/lean
 
 proc getEditText*(hwnd: HWND, id: int): string =
-  let h = GetDlgItem(hwnd, id.int32)
-  let len = GetWindowTextLengthW(h) + 1
-  var buf = newSeq[WCHAR](len)
-  discard GetWindowTextW(h, cast[LPWSTR](addr buf[0]), len.int32)
+  let editCtrl = GetDlgItem(hwnd, id.int32)
+  let bufLen = GetWindowTextLengthW(editCtrl) + 1
+  var buffer = newSeq[WCHAR](bufLen)
+  discard GetWindowTextW(editCtrl, cast[LPWSTR](addr buffer[0]), bufLen.int32)
   result = ""
-  for w in buf:
-    if w == 0: break
-    result.add(char(w.int and 0xFF))  # ASCII range only for these fields
+  for wch in buffer:
+    if wch == 0: break
+    result.add(char(wch.int and 0xFF))  # ASCII range only for these fields
 
 proc getEditTextW*(hwnd: HWND, id: int): string =
-  let h = GetDlgItem(hwnd, id.int32)
-  let len = GetWindowTextLengthW(h) + 1
-  var buf = newSeq[WCHAR](len + 1)
-  discard GetWindowTextW(h, cast[LPWSTR](addr buf[0]), (len + 1).int32)
+  let editCtrl = GetDlgItem(hwnd, id.int32)
+  let bufLen = GetWindowTextLengthW(editCtrl) + 1
+  var buffer = newSeq[WCHAR](bufLen + 1)
+  discard GetWindowTextW(editCtrl, cast[LPWSTR](addr buffer[0]), (bufLen + 1).int32)
   # Convert WCHAR array to UTF-8 Nim string
   var utf8: string = ""
-  var i = 0
-  while i < buf.len and buf[i] != 0:
-    let c = buf[i].int
-    if c < 0x80:
-      utf8.add(char(c))
-    elif c < 0x800:
-      utf8.add(char(0xC0 or (c shr 6)))
-      utf8.add(char(0x80 or (c and 0x3F)))
+  var idx = 0
+  while idx < buffer.len and buffer[idx] != 0:
+    let codeUnit = buffer[idx].int
+    if codeUnit < 0x80:
+      utf8.add(char(codeUnit))
+    elif codeUnit < 0x800:
+      utf8.add(char(0xC0 or (codeUnit shr 6)))
+      utf8.add(char(0x80 or (codeUnit and 0x3F)))
     else:
-      utf8.add(char(0xE0 or (c shr 12)))
-      utf8.add(char(0x80 or ((c shr 6) and 0x3F)))
-      utf8.add(char(0x80 or (c and 0x3F)))
-    inc i
+      utf8.add(char(0xE0 or (codeUnit shr 12)))
+      utf8.add(char(0x80 or ((codeUnit shr 6) and 0x3F)))
+      utf8.add(char(0x80 or (codeUnit and 0x3F)))
+    inc idx
   result = utf8
 
 # -- Switches: an owner-drawn button (rounded track + knob), red when off and
@@ -49,22 +49,22 @@ const
   SwitchOnDark  = COLORREF(0x002C681E)  # dimmed for dark mode: RGB 1E 68 2C
   SwitchOffDark = COLORREF(0x001A1A80)  # RGB 80 1A 1A
 
-proc isSwitch(h: HWND): bool =
-  h != 0 and (GetWindowLongW(h, GWL_STYLE) and 0xF) == BS_OWNERDRAW
+proc isSwitch(ctrl: HWND): bool =
+  ctrl != 0 and (GetWindowLongW(ctrl, GWL_STYLE) and 0xF) == BS_OWNERDRAW
 
 proc getCheckBox*(hwnd: HWND, id: int): bool =
   ## Works for switches and for ordinary checkboxes.
-  let h = GetDlgItem(hwnd, id.int32)
-  if isSwitch(h): GetWindowLongPtrW(h, GWLP_USERDATA) != 0
-  else: SendMessageW(h, BM_GETCHECK, 0, 0) == BST_CHECKED
+  let ctrl = GetDlgItem(hwnd, id.int32)
+  if isSwitch(ctrl): GetWindowLongPtrW(ctrl, GWLP_USERDATA) != 0
+  else: SendMessageW(ctrl, BM_GETCHECK, 0, 0) == BST_CHECKED
 
 proc setCheckBox*(hwnd: HWND, id: int, on: bool) =
-  let h = GetDlgItem(hwnd, id.int32)
-  if isSwitch(h):
-    discard SetWindowLongPtrW(h, GWLP_USERDATA, if on: 1 else: 0)
-    discard InvalidateRect(h, nil, FALSE)
+  let ctrl = GetDlgItem(hwnd, id.int32)
+  if isSwitch(ctrl):
+    discard SetWindowLongPtrW(ctrl, GWLP_USERDATA, if on: 1 else: 0)
+    discard InvalidateRect(ctrl, nil, FALSE)
   else:
-    discard SendMessageW(h, BM_SETCHECK, if on: BST_CHECKED else: BST_UNCHECKED, 0)
+    discard SendMessageW(ctrl, BM_SETCHECK, if on: BST_CHECKED else: BST_UNCHECKED, 0)
 
 proc getSpinInt*(hwnd: HWND, id: int): int =
   try: parseInt(getEditText(hwnd, id))
@@ -136,17 +136,17 @@ proc themeIsDark(): bool =
   if gForceDark >= 0: gForceDark == 1 else: systemUsesDark()
 
 proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
-  var cls: array[8, WCHAR]
-  discard GetClassNameW(child, cast[LPWSTR](addr cls[0]), 8)
+  var className: array[8, WCHAR]
+  discard GetClassNameW(child, cast[LPWSTR](addr className[0]), 8)
   let btnType = GetWindowLongW(child, GWL_STYLE) and 0xF
-  if gDark and cls[0] == WCHAR('B') and (btnType == BS_CHECKBOX or btnType == BS_AUTOCHECKBOX or
+  if gDark and className[0] == WCHAR('B') and (btnType == BS_CHECKBOX or btnType == BS_AUTOCHECKBOX or
                                           btnType == BS_GROUPBOX):
     # A themed checkbox draws its label in the theme's (black) text color and
     # ignores WM_CTLCOLOR*; the un-themed classic one honours it.
     discard SetWindowTheme(child, "", "")
-  elif gDark and cls[0] == WCHAR('C') and cls[1] == WCHAR('o') and cls[2] == WCHAR('m'):
+  elif gDark and className[0] == WCHAR('C') and className[1] == WCHAR('o') and className[2] == WCHAR('m'):
     discard SetWindowTheme(child, "DarkMode_CFD", nil)   # ComboBox
-  elif gDark and cls[0] == WCHAR('S') and cls[3] == WCHAR('L') and cls[4] == WCHAR('i'):
+  elif gDark and className[0] == WCHAR('S') and className[3] == WCHAR('L') and className[4] == WCHAR('i'):
     discard SetWindowTheme(child, "DarkMode_ItemsView", nil)   # SysListView32 (and its header)
   else:
     discard SetWindowTheme(child, (if gDark: "DarkMode_Explorer" else: "Explorer"), nil)
@@ -160,35 +160,35 @@ proc applyTheme(hwnd: HWND) =
   discard EnumChildWindows(hwnd, setChildTheme, 0)
   discard RedrawWindow(hwnd, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN or RDW_FRAME)
 
-proc drawSwitch(di: ptr DRAWITEMSTRUCT) =
-  let on = GetWindowLongPtrW(di.hwndItem, GWLP_USERDATA) != 0
-  let enabled = (di.itemState and ODS_DISABLED) == 0
-  let rc = di.rcItem
-  let w = rc.right - rc.left
-  let h = rc.bottom - rc.top
-  discard FillRect(di.hDC, unsafeAddr di.rcItem, if gDark: gDarkBrush else: GetSysColorBrush(COLOR_BTNFACE))
-  var track = if gDark: (if on: SwitchOnDark else: SwitchOffDark)
-              else:     (if on: SwitchOn else: SwitchOff)
+proc drawSwitch(drawItem: ptr DRAWITEMSTRUCT) =
+  let isOn = GetWindowLongPtrW(drawItem.hwndItem, GWLP_USERDATA) != 0
+  let enabled = (drawItem.itemState and ODS_DISABLED) == 0
+  let itemRect = drawItem.rcItem
+  let width = itemRect.right - itemRect.left
+  let height = itemRect.bottom - itemRect.top
+  discard FillRect(drawItem.hDC, unsafeAddr drawItem.rcItem, if gDark: gDarkBrush else: GetSysColorBrush(COLOR_BTNFACE))
+  var track = if gDark: (if isOn: SwitchOnDark else: SwitchOffDark)
+              else:     (if isOn: SwitchOn else: SwitchOff)
   if not enabled:   # washed out
-    let r = (track.int and 0xFF); let g = (track.int shr 8) and 0xFF; let b = (track.int shr 16) and 0xFF
-    track = COLORREF(((b + 255) div 2 shl 16) or ((g + 255) div 2 shl 8) or ((r + 255) div 2))
+    let red = (track.int and 0xFF); let green = (track.int shr 8) and 0xFF; let blue = (track.int shr 16) and 0xFF
+    track = COLORREF(((blue + 255) div 2 shl 16) or ((green + 255) div 2 shl 8) or ((red + 255) div 2))
   let brTrack = CreateSolidBrush(track)
   let brKnob  = CreateSolidBrush(if gDark: COLORREF(0x00000000) else: COLORREF(0x00FFFFFF))  # black knob in dark mode
-  let oldBr   = SelectObject(di.hDC, cast[HGDIOBJ](brTrack))
-  let oldPen  = SelectObject(di.hDC, GetStockObject(NULL_PEN))
-  discard RoundRect(di.hDC, rc.left, rc.top, rc.right + 1, rc.bottom + 1, h, h)
-  discard SelectObject(di.hDC, cast[HGDIOBJ](brKnob))
-  let d = h - 6                                   # knob diameter, 3 px margin
-  let kx = if on: rc.left + w - 3 - d else: rc.left + 3
-  discard Ellipse(di.hDC, kx, rc.top + 3, kx + d + 1, rc.top + 3 + d + 1)
-  discard SelectObject(di.hDC, oldBr)
-  discard SelectObject(di.hDC, oldPen)
+  let oldBrush = SelectObject(drawItem.hDC, cast[HGDIOBJ](brTrack))
+  let oldPen  = SelectObject(drawItem.hDC, GetStockObject(NULL_PEN))
+  discard RoundRect(drawItem.hDC, itemRect.left, itemRect.top, itemRect.right + 1, itemRect.bottom + 1, height, height)
+  discard SelectObject(drawItem.hDC, cast[HGDIOBJ](brKnob))
+  let knobDiameter = height - 6                                   # knob diameter, 3 px margin
+  let knobX = if isOn: itemRect.left + width - 3 - knobDiameter else: itemRect.left + 3
+  discard Ellipse(drawItem.hDC, knobX, itemRect.top + 3, knobX + knobDiameter + 1, itemRect.top + 3 + knobDiameter + 1)
+  discard SelectObject(drawItem.hDC, oldBrush)
+  discard SelectObject(drawItem.hDC, oldPen)
   discard DeleteObject(cast[HGDIOBJ](brTrack))
   discard DeleteObject(cast[HGDIOBJ](brKnob))
-  if (di.itemState and ODS_FOCUS) != 0:
-    var f = rc
-    InflateRect(addr f, 1, 1)
-    discard DrawFocusRect(di.hDC, addr f)
+  if (drawItem.itemState and ODS_FOCUS) != 0:
+    var focusRect = itemRect
+    InflateRect(addr focusRect, 1, 1)
+    discard DrawFocusRect(drawItem.hDC, addr focusRect)
 
 proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
                      res: var LRESULT): bool =
@@ -197,41 +197,41 @@ proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
   ## the setting changes. Returns true if the message was handled (`res` set).
   case msg
   of WM_DRAWITEM:
-    let di = cast[ptr DRAWITEMSTRUCT](lParam)
-    if di.CtlType == ODT_BUTTON and isSwitch(di.hwndItem):
-      drawSwitch(di)
+    let drawItem = cast[ptr DRAWITEMSTRUCT](lParam)
+    if drawItem.CtlType == ODT_BUTTON and isSwitch(drawItem.hwndItem):
+      drawSwitch(drawItem)
       res = 1
       return true
     return false
   of WM_COMMAND:
     # a click on a switch flips it; the parent's own handler still runs afterwards
     if HIWORD(wParam) == BN_CLICKED and isSwitch(HWND(lParam)):
-      let h = HWND(lParam)
-      discard SetWindowLongPtrW(h, GWLP_USERDATA, if GetWindowLongPtrW(h, GWLP_USERDATA) != 0: 0 else: 1)
-      discard InvalidateRect(h, nil, FALSE)
+      let switchCtrl = HWND(lParam)
+      discard SetWindowLongPtrW(switchCtrl, GWLP_USERDATA, if GetWindowLongPtrW(switchCtrl, GWLP_USERDATA) != 0: 0 else: 1)
+      discard InvalidateRect(switchCtrl, nil, FALSE)
     return false
   of WM_ERASEBKGND:
     if not gDark: return false
-    var rc: RECT
-    discard GetClientRect(hwnd, addr rc)
-    discard FillRect(HDC(wParam), addr rc, gDarkBrush)
+    var clientRect: RECT
+    discard GetClientRect(hwnd, addr clientRect)
+    discard FillRect(HDC(wParam), addr clientRect, gDarkBrush)
     res = 1
     return true
   of WM_CTLCOLORSTATIC, WM_CTLCOLOREDIT, WM_CTLCOLORBTN, WM_CTLCOLORLISTBOX, WM_CTLCOLORDLG:
     if not gDark: return false
-    var cls: array[8, WCHAR]
-    discard GetClassNameW(HWND(lParam), cast[LPWSTR](addr cls[0]), 8)
+    var className: array[8, WCHAR]
+    discard GetClassNameW(HWND(lParam), cast[LPWSTR](addr className[0]), 8)
     # "Edit" (incl. read-only) and list boxes get the lighter field color
-    let isEdit = (cls[0] == WCHAR('E') and cls[1] == WCHAR('d')) or msg == WM_CTLCOLORLISTBOX
+    let isEdit = (className[0] == WCHAR('E') and className[1] == WCHAR('d')) or msg == WM_CTLCOLORLISTBOX
     let hdc = HDC(wParam)
     discard SetTextColor(hdc, DarkText)
     discard SetBkColor(hdc, if isEdit: DarkEditBg else: DarkBg)
     res = cast[LRESULT](if isEdit: gDarkEditBrush else: gDarkBrush)
     return true
   of WM_SETTINGCHANGE:
-    let now = themeIsDark()
-    if now != gDark:
-      gDark = now
+    let nowDark = themeIsDark()
+    if nowDark != gDark:
+      gDark = nowDark
       applyTheme(hwnd)
     return false
   else:
@@ -253,24 +253,24 @@ proc darkDialogHook*(hdlg: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): UIN
   if msg == WM_DRAWITEM and gDark:
     # The font chooser's owner-drawn lists paint with COLOR_WINDOW (white), so
     # draw those items ourselves (the TrueType marker icon is dropped).
-    let di = cast[ptr DRAWITEMSTRUCT](lParam)
-    if (di.CtlType == ODT_COMBOBOX or di.CtlType == ODT_LISTBOX) and di.itemID != UINT(-1):
-      var buf: array[128, WCHAR]
-      discard SendMessageW(di.hwndItem,
-        if di.CtlType == ODT_COMBOBOX: CB_GETLBTEXT else: LB_GETTEXT,
-        WPARAM(di.itemID), cast[LPARAM](addr buf[0]))
-      let sel = (di.itemState and ODS_SELECTED) != 0
-      discard FillRect(di.hDC, addr di.rcItem,
-        if sel: GetSysColorBrush(COLOR_HIGHLIGHT) else: gDarkEditBrush)
-      discard SetBkMode(di.hDC, TRANSPARENT)
-      discard SetTextColor(di.hDC, if sel: GetSysColor(COLOR_HIGHLIGHTTEXT) else: DarkText)
-      var rc = di.rcItem
-      rc.left += 6
-      discard DrawTextW(di.hDC, cast[LPWSTR](addr buf[0]), -1, addr rc,
+    let drawItem = cast[ptr DRAWITEMSTRUCT](lParam)
+    if (drawItem.CtlType == ODT_COMBOBOX or drawItem.CtlType == ODT_LISTBOX) and drawItem.itemID != UINT(-1):
+      var itemText: array[128, WCHAR]
+      discard SendMessageW(drawItem.hwndItem,
+        if drawItem.CtlType == ODT_COMBOBOX: CB_GETLBTEXT else: LB_GETTEXT,
+        WPARAM(drawItem.itemID), cast[LPARAM](addr itemText[0]))
+      let isSelected = (drawItem.itemState and ODS_SELECTED) != 0
+      discard FillRect(drawItem.hDC, addr drawItem.rcItem,
+        if isSelected: GetSysColorBrush(COLOR_HIGHLIGHT) else: gDarkEditBrush)
+      discard SetBkMode(drawItem.hDC, TRANSPARENT)
+      discard SetTextColor(drawItem.hDC, if isSelected: GetSysColor(COLOR_HIGHLIGHTTEXT) else: DarkText)
+      var itemRect = drawItem.rcItem
+      itemRect.left += 6
+      discard DrawTextW(drawItem.hDC, cast[LPWSTR](addr itemText[0]), -1, addr itemRect,
                         DT_SINGLELINE or DT_VCENTER or DT_NOPREFIX)
       return 1
-  var res: LRESULT
-  if handleThemeMsg(hdlg, msg, wParam, lParam, res): return UINT_PTR(res)
+  var msgResult: LRESULT
+  if handleThemeMsg(hdlg, msg, wParam, lParam, msgResult): return UINT_PTR(msgResult)
   0
 
 proc setChildFont(child: HWND, font: LPARAM): WINBOOL {.stdcall.} =
@@ -311,10 +311,10 @@ proc darkListColors*(list: HWND) =
 
 proc addTabStops*(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
   ## EnumChildWindows callback: edits and buttons (not group boxes) become Tab stops.
-  var cls: array[8, WCHAR]
-  discard GetClassNameW(child, cast[LPWSTR](addr cls[0]), 8)
-  let isButton = cls[0] == WCHAR('B')
-  let isEdit   = cls[0] == WCHAR('E')
+  var className: array[8, WCHAR]
+  discard GetClassNameW(child, cast[LPWSTR](addr className[0]), 8)
+  let isButton = className[0] == WCHAR('B')
+  let isEdit   = className[0] == WCHAR('E')
   if isEdit or (isButton and (GetWindowLongW(child, GWL_STYLE) and 0xF) != BS_GROUPBOX):
     discard SetWindowLongW(child, GWL_STYLE, GetWindowLongW(child, GWL_STYLE) or WS_TABSTOP)
   1
@@ -325,11 +325,11 @@ proc runModal*(owner, dlg: HWND) =
   discard EnableWindow(owner, FALSE)
   var msg: MSG
   while IsWindow(dlg) != 0:
-    let r = GetMessageW(addr msg, 0, 0, 0)
-    if r == 0:                       # WM_QUIT: pass it on to the main loop
+    let getMsgResult = GetMessageW(addr msg, 0, 0, 0)
+    if getMsgResult == 0:                       # WM_QUIT: pass it on to the main loop
       PostQuitMessage(int32(msg.wParam))
       break
-    if r < 0: break
+    if getMsgResult < 0: break
     if IsDialogMessageW(dlg, addr msg) == 0:
       TranslateMessage(addr msg)
       discard DispatchMessageW(addr msg)
@@ -345,13 +345,13 @@ proc registerDialogClass*(name: string, wndProc: WNDPROC) =
   ## arrow cursor); later calls with the same name do nothing.
   if name in gRegisteredClasses: return
   gRegisteredClasses.add(name)
-  var wc: WNDCLASSEXW
-  wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  wc.lpfnWndProc   = wndProc
-  wc.hInstance     = GetModuleHandleW(nil)
-  wc.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
-  let wsClass      = +$name
-  wc.lpszClassName = wsClass
-  wc.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr wc)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize        = UINT(sizeof(WNDCLASSEXW))
+  windowClass.style         = UINT(CS_HREDRAW or CS_VREDRAW)
+  windowClass.lpfnWndProc   = wndProc
+  windowClass.hInstance     = GetModuleHandleW(nil)
+  windowClass.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
+  let classNameWide         = +$name
+  windowClass.lpszClassName = classNameWide
+  windowClass.hCursor       = LoadCursorW(0, IDC_ARROW)
+  discard RegisterClassExW(addr windowClass)

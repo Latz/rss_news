@@ -12,31 +12,31 @@ import ./tickerwindow/[state, fonts, segments, render, tooltip, wndproc]
 export state, fonts
 
 proc setHeadlines*(feedResults: seq[FeedResult]) =
-  var hs: seq[Headline] = @[]
+  var keptHeadlines: seq[Headline] = @[]
   var suppressed: seq[SuppressedHeadline] = @[]
   let now = getTime()
   for fr in feedResults:
     if not fr.ok: continue
-    for h in fr.items:
-      var hh = h
-      let key = headlineKey(h)
+    for item in fr.items:
+      var headline = item
+      let key = headlineKey(item)
       if gState.seenTimes.hasKey(key):
-        hh.isNew         = false
-        hh.firstSeenTime = gState.seenTimes[key]
+        headline.isNew         = false
+        headline.firstSeenTime = gState.seenTimes[key]
       else:
-        hh.isNew         = gState.hasLoadedOnce
-        hh.firstSeenTime = now
+        headline.isNew         = gState.hasLoadedOnce
+        headline.firstSeenTime = now
         gState.seenTimes[key] = now
       if gState.removeAfterSecs > 0:
-        let ageTime = if gState.useAddedDate: hh.firstSeenTime else: hh.publishedTime
+        let ageTime = if gState.useAddedDate: headline.firstSeenTime else: headline.publishedTime
         let age = now - ageTime
         if age > initDuration(seconds = gState.removeAfterSecs):
-          suppressed.add(SuppressedHeadline(feedUrl: fr.url, title: hh.title,
+          suppressed.add(SuppressedHeadline(feedUrl: fr.url, title: headline.title,
                                              ageSecs: age.inSeconds))
           continue
-      hs.add(hh)
+      keptHeadlines.add(headline)
   # headlines/suppressed are UI-thread-only; installLayout does the locked swap.
-  gState.headlines     = hs
+  gState.headlines     = keptHeadlines
   gState.suppressed    = suppressed
   gState.hasLoadedOnce = true
   let (segs, width) = buildSegments(gState)
@@ -50,9 +50,9 @@ proc activeHeadlines*(): seq[Headline] = gState.headlines
 
 proc getWindowPos*(): tuple[x, y, w: int] =
   if gState.hwnd == HWND(0): return (0, 0, 480)
-  var rc: RECT
-  discard GetWindowRect(gState.hwnd, addr rc)
-  (rc.left.int, rc.top.int, (rc.right - rc.left).int)
+  var windowRect: RECT
+  discard GetWindowRect(gState.hwnd, addr windowRect)
+  (windowRect.left.int, windowRect.top.int, (windowRect.right - windowRect.left).int)
 
 proc setAlwaysOnTop*(on: bool) =
   gState.alwaysOnTop = on
@@ -92,27 +92,27 @@ proc setRefreshInterval*(minutes: int) =
     discard SetTimer(gState.hwnd, TIMER_REFRESH, UINT(minutes * 60_000), nil)
 
 proc registerClasses*() =
-  var wc: WNDCLASSEXW
-  wc.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  wc.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  wc.lpfnWndProc   = tickerWndProc
-  wc.hInstance     = GetModuleHandleW(nil)
-  wc.hbrBackground = 0
-  let wsC1 = +$TICKER_CLASS
-  wc.lpszClassName = wsC1
-  wc.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr wc)
+  var tickerWndClass: WNDCLASSEXW
+  tickerWndClass.cbSize        = UINT(sizeof(WNDCLASSEXW))
+  tickerWndClass.style         = UINT(CS_HREDRAW or CS_VREDRAW)
+  tickerWndClass.lpfnWndProc   = tickerWndProc
+  tickerWndClass.hInstance     = GetModuleHandleW(nil)
+  tickerWndClass.hbrBackground = 0
+  let tickerClassName = +$TICKER_CLASS
+  tickerWndClass.lpszClassName = tickerClassName
+  tickerWndClass.hCursor       = LoadCursorW(0, IDC_ARROW)
+  discard RegisterClassExW(addr tickerWndClass)
 
-  var wt: WNDCLASSEXW
-  wt.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  wt.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  wt.lpfnWndProc   = tipWndProc
-  wt.hInstance     = GetModuleHandleW(nil)
-  wt.hbrBackground = 0
-  let wsC2 = +$TOOLTIP_CLASS
-  wt.lpszClassName = wsC2
-  wt.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr wt)
+  var tooltipWndClass: WNDCLASSEXW
+  tooltipWndClass.cbSize        = UINT(sizeof(WNDCLASSEXW))
+  tooltipWndClass.style         = UINT(CS_HREDRAW or CS_VREDRAW)
+  tooltipWndClass.lpfnWndProc   = tipWndProc
+  tooltipWndClass.hInstance     = GetModuleHandleW(nil)
+  tooltipWndClass.hbrBackground = 0
+  let tooltipClassName = +$TOOLTIP_CLASS
+  tooltipWndClass.lpszClassName = tooltipClassName
+  tooltipWndClass.hCursor       = LoadCursorW(0, IDC_ARROW)
+  discard RegisterClassExW(addr tooltipWndClass)
 
 proc createTickerWindow*(x, y, w: int32; family: string; pointSize: int;
                           pxPerSec: int; alwaysOnTop: bool;

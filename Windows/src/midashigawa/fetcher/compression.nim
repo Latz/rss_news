@@ -43,8 +43,8 @@ proc decompressBrotliSafe(src: string): string =
     var outSize = csize_t(bufSize)
     let srcPtr = cast[ptr UncheckedArray[uint8]](unsafeAddr src[0])
     let outPtr = cast[ptr UncheckedArray[uint8]](addr outBuf[0])
-    let res = BrotliDecoderDecompress(csize_t(src.len), srcPtr, addr outSize, outPtr)
-    if res == BROTLI_DECODER_RESULT_SUCCESS:
+    let decodeResult = BrotliDecoderDecompress(csize_t(src.len), srcPtr, addr outSize, outPtr)
+    if decodeResult == BROTLI_DECODER_RESULT_SUCCESS:
       outBuf.setLen(outSize.int)
       return outBuf
     bufSize *= BrotliBufferGrowthFactor

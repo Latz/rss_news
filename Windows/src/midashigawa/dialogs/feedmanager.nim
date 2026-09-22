@@ -14,6 +14,8 @@ import ./wincontrols
 const
   FM_CLASS*   = "DTFeeds"
   EDIT_CLASS* = "DTFeedEdit"
+  GLOBALFILTERS_CLASS* = "DTGlobalFilters"
+  HIGHLIGHTKEYWORDS_CLASS* = "DTHighlightKeywords"
   FM_W = 664
   FM_H = 452
 
@@ -25,11 +27,17 @@ const
   IDC_TESTALL* = 5006
   IDC_UP*      = 5007
   IDC_DOWN*    = 5008
+  IDC_GLOBALFILTERS* = 5009
+  IDC_HIGHLIGHTKEYWORDS* = 5010
   IDC_OK*      = IDOK
   IDC_CANCEL*  = IDCANCEL
 
-  IDC_URL*  = 5101
-  IDC_NAME* = 5102
+  IDC_URL*     = 5101
+  IDC_NAME*    = 5102
+  IDC_EXCLUDE* = 5103
+  IDC_GLOBALFILTERS_TEXT* = 5104
+  IDC_HIGHLIGHT* = 5105
+  IDC_HIGHLIGHTKEYWORDS_TEXT* = 5106
 
   WM_TESTDONE  = WM_APP + 21
   TIMER_BUTTONS = 1
@@ -45,6 +53,8 @@ type
 var
   gDlg: HWND
   gFeeds: seq[FeedConfig]
+  gGlobalFilters: seq[string]
+  gHighlightKeywords: seq[string]
   gAccepted: bool
   gTimeoutSec: int
   gUserAgent, gProxy: string
@@ -58,81 +68,81 @@ gTestChan.open()
 
 # ── background tests ─────────────────────────────────────────────────────────
 
-proc testWorker(a: TestArgs) {.thread.} =
-  for url in a.urls:
-    let r = checkFeed(url, a.timeoutSec, a.userAgent, a.proxy)
-    gTestChan.send((a.gen, url, r.status, r.title))
-    discard PostMessageW(a.hwnd, WM_TESTDONE, 0, 0)
+proc testWorker(args: TestArgs) {.thread.} =
+  for url in args.urls:
+    let checkResult = checkFeed(url, args.timeoutSec, args.userAgent, args.proxy)
+    gTestChan.send((args.gen, url, checkResult.status, checkResult.title))
+    discard PostMessageW(args.hwnd, WM_TESTDONE, 0, 0)
   gTestRunning.store(false)
-  discard PostMessageW(a.hwnd, WM_TESTDONE, 0, 0)
+  discard PostMessageW(args.hwnd, WM_TESTDONE, 0, 0)
 
 # ── list view helpers ────────────────────────────────────────────────────────
 
-proc lv(hwnd: HWND): HWND = GetDlgItem(hwnd, IDC_LIST)
+proc listView(hwnd: HWND): HWND = GetDlgItem(hwnd, IDC_LIST)
 
-proc cellText(row, col: int, s: string, hwnd: HWND) =
-  let w = newWideCString(s)
+proc cellText(row, col: int, text: string, hwnd: HWND) =
+  let wideText = newWideCString(text)
   var item: LVITEMW
   item.iSubItem = int32(col)
-  item.pszText  = cast[LPWSTR](unsafeAddr w[0])
-  discard SendMessageW(lv(hwnd), LVM_SETITEMTEXTW, WPARAM(row), cast[LPARAM](addr item))
+  item.pszText  = cast[LPWSTR](unsafeAddr wideText[0])
+  discard SendMessageW(listView(hwnd), LVM_SETITEMTEXTW, WPARAM(row), cast[LPARAM](addr item))
 
 proc setChecked(hwnd: HWND, row: int, on: bool) =
   var item: LVITEMW
   item.stateMask = LVIS_STATEIMAGEMASK
   item.state     = UINT((if on: 2 else: 1) shl 12)
-  discard SendMessageW(lv(hwnd), LVM_SETITEMSTATE, WPARAM(row), cast[LPARAM](addr item))
+  discard SendMessageW(listView(hwnd), LVM_SETITEMSTATE, WPARAM(row), cast[LPARAM](addr item))
 
 proc isChecked(hwnd: HWND, row: int): bool =
-  ((SendMessageW(lv(hwnd), LVM_GETITEMSTATE, WPARAM(row), LPARAM(LVIS_STATEIMAGEMASK)).int shr 12) == 2)
+  ((SendMessageW(listView(hwnd), LVM_GETITEMSTATE, WPARAM(row), LPARAM(LVIS_STATEIMAGEMASK)).int shr 12) == 2)
 
 proc selectedRow(hwnd: HWND): int =
-  SendMessageW(lv(hwnd), LVM_GETNEXTITEM, WPARAM(-1), LPARAM(LVNI_SELECTED)).int
+  SendMessageW(listView(hwnd), LVM_GETNEXTITEM, WPARAM(-1), LPARAM(LVNI_SELECTED)).int
 
 proc syncChecks(hwnd: HWND) =
   ## The checkboxes live in the list view; copy them into the working list.
-  if SendMessageW(lv(hwnd), LVM_GETITEMCOUNT, 0, 0).int != gFeeds.len: return
-  for i in 0 ..< gFeeds.len: gFeeds[i].enabled = isChecked(hwnd, i)
+  if SendMessageW(listView(hwnd), LVM_GETITEMCOUNT, 0, 0).int != gFeeds.len: return
+  for idx in 0 ..< gFeeds.len: gFeeds[idx].enabled = isChecked(hwnd, idx)
 
 proc updateButtons(hwnd: HWND) =
-  let sel = selectedRow(hwnd)
-  let has = sel >= 0
-  let idle = not gTestRunning.load()
-  proc on(id: int, v: bool) = discard EnableWindow(GetDlgItem(hwnd, id.int32), if v: TRUE else: FALSE)
-  on IDC_EDIT, has
-  on IDC_DELETE, has
-  on IDC_UP, has and sel > 0
-  on IDC_DOWN, has and sel < gFeeds.len - 1
-  on IDC_TESTSEL, has and idle
-  on IDC_TESTALL, gFeeds.len > 0 and idle
+  let selectedIndex = selectedRow(hwnd)
+  let hasSelection = selectedIndex >= 0
+  let testsIdle = not gTestRunning.load()
+  proc setEnabled(id: int, enable: bool) = discard EnableWindow(GetDlgItem(hwnd, id.int32), if enable: TRUE else: FALSE)
+  setEnabled IDC_EDIT, hasSelection
+  setEnabled IDC_DELETE, hasSelection
+  setEnabled IDC_UP, hasSelection and selectedIndex > 0
+  setEnabled IDC_DOWN, hasSelection and selectedIndex < gFeeds.len - 1
+  setEnabled IDC_TESTSEL, hasSelection and testsIdle
+  setEnabled IDC_TESTALL, gFeeds.len > 0 and testsIdle
 
 proc fillList(hwnd: HWND, select = -1) =
   ## Rebuilds the rows from the working list (keeping/putting the selection).
-  discard SendMessageW(lv(hwnd), LVM_DELETEALLITEMS, 0, 0)
-  for i, f in gFeeds:
+  discard SendMessageW(listView(hwnd), LVM_DELETEALLITEMS, 0, 0)
+  for idx, feed in gFeeds:
     var item: LVITEMW
     item.mask = LVIF_TEXT
-    item.iItem = int32(i)
+    item.iItem = int32(idx)
     let empty = newWideCString("")
     item.pszText = cast[LPWSTR](unsafeAddr empty[0])
-    discard SendMessageW(lv(hwnd), LVM_INSERTITEMW, 0, cast[LPARAM](addr item))
-    setChecked(hwnd, i, f.enabled)
-    cellText(i, 1, displayName(f), hwnd)
-    cellText(i, 2, f.url, hwnd)
-    cellText(i, 3, f.lastStatus, hwnd)
+    discard SendMessageW(listView(hwnd), LVM_INSERTITEMW, 0, cast[LPARAM](addr item))
+    setChecked(hwnd, idx, feed.enabled)
+    cellText(idx, 1, displayName(feed), hwnd)
+    cellText(idx, 2, feed.url, hwnd)
+    cellText(idx, 3, feed.lastStatus, hwnd)
   if select >= 0 and select < gFeeds.len:
     var item: LVITEMW
     item.stateMask = LVIS_SELECTED or LVIS_FOCUSED
     item.state     = LVIS_SELECTED or LVIS_FOCUSED
-    discard SendMessageW(lv(hwnd), LVM_SETITEMSTATE, WPARAM(select), cast[LPARAM](addr item))
-    discard SendMessageW(lv(hwnd), LVM_ENSUREVISIBLE, WPARAM(select), 0)
+    discard SendMessageW(listView(hwnd), LVM_SETITEMSTATE, WPARAM(select), cast[LPARAM](addr item))
+    discard SendMessageW(listView(hwnd), LVM_ENSUREVISIBLE, WPARAM(select), 0)
   updateButtons(hwnd)
 
 # ── Add / Edit sub-dialog ────────────────────────────────────────────────────
 
 var
   gEdDlg: HWND
-  gEdUrl, gEdName: string
+  gEdUrl, gEdName, gEdExclude, gEdHighlight: string
   gEdAccepted: bool
 
 proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
@@ -144,16 +154,20 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     makeLabel(hwnd, "Display name (optional):", 16, 70, 380, 18)
     discard makeEdit(hwnd, gEdName, 16, 90, 428, 22, IDC_NAME)
     makeLabel(hwnd, "Empty: the feed's own title is used as the headline prefix.", 16, 118, 428, 18)
-    makeButton(hwnd, "OK",     276, 148, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", 364, 148, 80, 28, IDC_CANCEL)
+    makeLabel(hwnd, "Exclude keywords (comma-separated, this feed only):", 16, 148, 428, 18)
+    discard makeEdit(hwnd, gEdExclude, 16, 168, 428, 22, IDC_EXCLUDE)
+    makeLabel(hwnd, "Highlight keywords (comma-separated, this feed only):", 16, 200, 428, 18)
+    discard makeEdit(hwnd, gEdHighlight, 16, 220, 428, 22, IDC_HIGHLIGHT)
+    makeButton(hwnd, "OK",     276, 260, 80, 28, IDC_OK)
+    makeButton(hwnd, "Cancel", 364, 260, 80, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     discard SetFocus(GetDlgItem(hwnd, IDC_URL))
     result = 0
   of WM_COMMAND:
-    let id = LOWORD(wParam)
-    if id == IDC_OK:
-      let url = getEditTextW(hwnd, IDC_URL).strip()
+    let ctrlId = LOWORD(wParam)
+    if ctrlId == IDC_OK:
+      let url = normalizeFeedUrl(getEditTextW(hwnd, IDC_URL))
       if not isFeedUrl(url):
         discard MessageBoxW(hwnd, "Please enter an http:// or https:// feed URL.",
                             "Feed URL", MB_OK or MB_ICONWARNING)
@@ -161,9 +175,11 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
       else:
         gEdUrl = url
         gEdName = getEditTextW(hwnd, IDC_NAME).strip()
+        gEdExclude = getEditTextW(hwnd, IDC_EXCLUDE).strip()
+        gEdHighlight = getEditTextW(hwnd, IDC_HIGHLIGHT).strip()
         gEdAccepted = true
         DestroyWindow(hwnd)
-    elif id == IDC_CANCEL:
+    elif ctrlId == IDC_CANCEL:
       DestroyWindow(hwnd)
     result = 0
   of WM_CLOSE:
@@ -174,16 +190,110 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc showFeedEditDialog(owner: HWND, title: string, url, name: var string): bool =
+proc showFeedEditDialog(owner: HWND, title: string, url, name, exclude, highlight: var string): bool =
   registerDialogClass(EDIT_CLASS, editWndProc)
-  gEdUrl = url; gEdName = name; gEdAccepted = false
+  gEdUrl = url; gEdName = name; gEdExclude = exclude; gEdHighlight = highlight; gEdAccepted = false
   gEdDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), EDIT_CLASS, title,
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
-    CW_USEDEFAULT, CW_USEDEFAULT, 476, 230, owner, 0, GetModuleHandleW(nil), nil)
+    CW_USEDEFAULT, CW_USEDEFAULT, 476, 340, owner, 0, GetModuleHandleW(nil), nil)
   runModal(owner, gEdDlg)
   if gEdAccepted:
-    url = gEdUrl; name = gEdName
+    url = gEdUrl; name = gEdName; exclude = gEdExclude; highlight = gEdHighlight
   result = gEdAccepted
+
+# ── Global Filters sub-dialog ────────────────────────────────────────────────
+
+var
+  gGfDlg: HWND
+  gGfText: string
+  gGfAccepted: bool
+
+proc globalFiltersWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
+  case msg
+  of WM_CREATE:
+    makeLabel(hwnd, "One keyword per line or comma-separated:", 16, 16, 428, 18)
+    discard makeEdit(hwnd, gGfText, 16, 36, 428, 160, IDC_GLOBALFILTERS_TEXT, multiline = true)
+    makeButton(hwnd, "OK",     276, 208, 80, 28, IDC_OK)
+    makeButton(hwnd, "Cancel", 364, 208, 80, 28, IDC_CANCEL)
+    applyModernStyle(hwnd)
+    discard EnumChildWindows(hwnd, addTabStops, 0)
+    discard SetFocus(GetDlgItem(hwnd, IDC_GLOBALFILTERS_TEXT))
+    result = 0
+  of WM_COMMAND:
+    let ctrlId = LOWORD(wParam)
+    if ctrlId == IDC_OK:
+      gGfText = getEditTextW(hwnd, IDC_GLOBALFILTERS_TEXT)
+      gGfAccepted = true
+      DestroyWindow(hwnd)
+    elif ctrlId == IDC_CANCEL:
+      DestroyWindow(hwnd)
+    result = 0
+  of WM_CLOSE:
+    DestroyWindow(hwnd)
+    result = 0
+  of WM_DESTROY:
+    result = 0
+  else:
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
+proc showGlobalFiltersDialog(owner: HWND, filters: var seq[string]): bool =
+  registerDialogClass(GLOBALFILTERS_CLASS, globalFiltersWndProc)
+  gGfText = joinKeywords(filters); gGfAccepted = false
+  gGfDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), GLOBALFILTERS_CLASS, "Global Filters",
+    DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
+    CW_USEDEFAULT, CW_USEDEFAULT, 476, 290, owner, 0, GetModuleHandleW(nil), nil)
+  runModal(owner, gGfDlg)
+  if gGfAccepted:
+    filters = parseKeywords(gGfText)
+  result = gGfAccepted
+
+# ── Highlight Keywords sub-dialog ────────────────────────────────────────────
+
+var
+  gHkDlg: HWND
+  gHkText: string
+  gHkAccepted: bool
+
+proc highlightKeywordsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
+  case msg
+  of WM_CREATE:
+    makeLabel(hwnd, "One keyword per line or comma-separated:", 16, 16, 428, 18)
+    discard makeEdit(hwnd, gHkText, 16, 36, 428, 160, IDC_HIGHLIGHTKEYWORDS_TEXT, multiline = true)
+    makeButton(hwnd, "OK",     276, 208, 80, 28, IDC_OK)
+    makeButton(hwnd, "Cancel", 364, 208, 80, 28, IDC_CANCEL)
+    applyModernStyle(hwnd)
+    discard EnumChildWindows(hwnd, addTabStops, 0)
+    discard SetFocus(GetDlgItem(hwnd, IDC_HIGHLIGHTKEYWORDS_TEXT))
+    result = 0
+  of WM_COMMAND:
+    let ctrlId = LOWORD(wParam)
+    if ctrlId == IDC_OK:
+      gHkText = getEditTextW(hwnd, IDC_HIGHLIGHTKEYWORDS_TEXT)
+      gHkAccepted = true
+      DestroyWindow(hwnd)
+    elif ctrlId == IDC_CANCEL:
+      DestroyWindow(hwnd)
+    result = 0
+  of WM_CLOSE:
+    DestroyWindow(hwnd)
+    result = 0
+  of WM_DESTROY:
+    result = 0
+  else:
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
+proc showHighlightKeywordsDialog(owner: HWND, keywords: var seq[string]): bool =
+  registerDialogClass(HIGHLIGHTKEYWORDS_CLASS, highlightKeywordsWndProc)
+  gHkText = joinKeywords(keywords); gHkAccepted = false
+  gHkDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), HIGHLIGHTKEYWORDS_CLASS, "Highlight Keywords",
+    DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
+    CW_USEDEFAULT, CW_USEDEFAULT, 476, 290, owner, 0, GetModuleHandleW(nil), nil)
+  runModal(owner, gHkDlg)
+  if gHkAccepted:
+    keywords = parseKeywords(gHkText)
+  result = gHkAccepted
 
 # ── manager window ───────────────────────────────────────────────────────────
 
@@ -192,48 +302,52 @@ proc startTest(hwnd: HWND, urls: seq[string]) =
   if gTestStarted: joinThread(gTestThread)   # the previous run has finished
   gTestRunning.store(true)
   gTestStarted = true
-  for i in 0 ..< gFeeds.len:
-    if gFeeds[i].url in urls:
-      gFeeds[i].lastStatus = "Testing..."
-      cellText(i, 3, gFeeds[i].lastStatus, hwnd)
+  for idx in 0 ..< gFeeds.len:
+    if gFeeds[idx].url in urls:
+      gFeeds[idx].lastStatus = "Testing..."
+      cellText(idx, 3, gFeeds[idx].lastStatus, hwnd)
   updateButtons(hwnd)
   createThread(gTestThread, testWorker, TestArgs(urls: urls, gen: gGen, hwnd: hwnd,
     timeoutSec: gTimeoutSec, userAgent: gUserAgent, proxy: gProxy))
 
 proc editSelected(hwnd: HWND) =
-  let sel = selectedRow(hwnd)
-  if sel < 0: return
+  let selectedIndex = selectedRow(hwnd)
+  if selectedIndex < 0: return
   syncChecks(hwnd)
-  var url = gFeeds[sel].url
-  var name = gFeeds[sel].customName
-  if not showFeedEditDialog(hwnd, "Edit Feed", url, name): return
-  if url != gFeeds[sel].url:
-    gFeeds[sel].url = url
-    gFeeds[sel].title = ""
-    gFeeds[sel].lastStatus = "Untested"
-  gFeeds[sel].customName = name
-  fillList(hwnd, sel)
+  var url = gFeeds[selectedIndex].url
+  var name = gFeeds[selectedIndex].customName
+  var exclude = joinKeywords(gFeeds[selectedIndex].excludeTitles)
+  var highlight = joinKeywords(gFeeds[selectedIndex].highlightTitles)
+  if not showFeedEditDialog(hwnd, "Edit Feed", url, name, exclude, highlight): return
+  if url != gFeeds[selectedIndex].url:
+    gFeeds[selectedIndex].url = url
+    gFeeds[selectedIndex].title = ""
+    gFeeds[selectedIndex].lastStatus = "Untested"
+  gFeeds[selectedIndex].customName = name
+  gFeeds[selectedIndex].excludeTitles = parseKeywords(exclude)
+  gFeeds[selectedIndex].highlightTitles = parseKeywords(highlight)
+  fillList(hwnd, selectedIndex)
 
 proc headerCustomDraw(lParam: LPARAM, header: HWND): LRESULT =
   ## Dark mode: the themed column header paints black text on dark, so draw the
   ## cells ourselves (CDDS_ITEMPREPAINT -> skip the default).
-  let cd = cast[LPNMCUSTOMDRAW](lParam)
-  if cd.dwDrawStage == CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW
-  if cd.dwDrawStage == CDDS_ITEMPREPAINT:
-    var buf: array[64, WCHAR]
+  let customDraw = cast[LPNMCUSTOMDRAW](lParam)
+  if customDraw.dwDrawStage == CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW
+  if customDraw.dwDrawStage == CDDS_ITEMPREPAINT:
+    var headerText: array[64, WCHAR]
     var item: HDITEMW
     item.mask = HDI_TEXT
-    item.pszText = cast[LPWSTR](addr buf[0])
+    item.pszText = cast[LPWSTR](addr headerText[0])
     item.cchTextMax = 63
-    discard SendMessageW(header, HDM_GETITEMW, WPARAM(cd.dwItemSpec), cast[LPARAM](addr item))
-    var rc = cd.rc
-    let bg = CreateSolidBrush(COLORREF(0x00303030))
-    discard FillRect(cd.hdc, addr rc, bg)
-    discard DeleteObject(cast[HGDIOBJ](bg))
-    discard SetBkMode(cd.hdc, TRANSPARENT)
-    discard SetTextColor(cd.hdc, DarkText)
-    rc.left += 6
-    discard DrawTextW(cd.hdc, cast[LPWSTR](addr buf[0]), -1, addr rc,
+    discard SendMessageW(header, HDM_GETITEMW, WPARAM(customDraw.dwItemSpec), cast[LPARAM](addr item))
+    var itemRect = customDraw.rc
+    let bgBrush = CreateSolidBrush(COLORREF(0x00303030))
+    discard FillRect(customDraw.hdc, addr itemRect, bgBrush)
+    discard DeleteObject(cast[HGDIOBJ](bgBrush))
+    discard SetBkMode(customDraw.hdc, TRANSPARENT)
+    discard SetTextColor(customDraw.hdc, DarkText)
+    itemRect.left += 6
+    discard DrawTextW(customDraw.hdc, cast[LPWSTR](addr headerText[0]), -1, addr itemRect,
                       DT_SINGLELINE or DT_VCENTER or DT_NOPREFIX)
     return CDRF_SKIPDEFAULT
   CDRF_DODEFAULT
@@ -242,9 +356,9 @@ proc listSubclassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
                       idSubclass: UINT_PTR, refData: DWORD_PTR): LRESULT {.stdcall.} =
   # the header reports its custom-draw stages to its parent, the list view
   if msg == WM_NOTIFY and darkThemeActive():
-    let hdr = cast[ptr NMHDR](lParam)
-    if hdr.code == UINT(NM_CUSTOMDRAW) and hdr.hwndFrom == HWND(SendMessageW(hwnd, 0x101F, 0, 0)):
-      return headerCustomDraw(lParam, hdr.hwndFrom)
+    let notifyHeader = cast[ptr NMHDR](lParam)
+    if notifyHeader.code == UINT(NM_CUSTOMDRAW) and notifyHeader.hwndFrom == HWND(SendMessageW(hwnd, 0x101F, 0, 0)):
+      return headerCustomDraw(lParam, notifyHeader.hwndFrom)
   DefSubclassProc(hwnd, msg, wParam, lParam)
 
 proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
@@ -257,21 +371,23 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     discard SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
       LPARAM(LVS_EX_CHECKBOXES or LVS_EX_FULLROWSELECT or LVS_EX_DOUBLEBUFFER))
     var col = 0'i32
-    for (title, w) in [("Enabled", 64'i32), ("Display Name", 150'i32), ("URL", 150'i32), ("Status", 110'i32)]:
-      let wt = newWideCString(title)
-      var c: LVCOLUMNW
-      c.mask    = LVCF_TEXT or LVCF_WIDTH
-      c.cx      = w
-      c.pszText = cast[LPWSTR](unsafeAddr wt[0])
-      discard SendMessageW(list, LVM_INSERTCOLUMNW, WPARAM(col), cast[LPARAM](addr c))
+    for (title, colWidth) in [("Enabled", 64'i32), ("Display Name", 150'i32), ("URL", 150'i32), ("Status", 110'i32)]:
+      let wideTitle = newWideCString(title)
+      var colInfo: LVCOLUMNW
+      colInfo.mask    = LVCF_TEXT or LVCF_WIDTH
+      colInfo.cx      = colWidth
+      colInfo.pszText = cast[LPWSTR](unsafeAddr wideTitle[0])
+      discard SendMessageW(list, LVM_INSERTCOLUMNW, WPARAM(col), cast[LPARAM](addr colInfo))
       inc col
     makeButton(hwnd, "Add...",         520,  12, 112, 28, IDC_ADD)
     makeButton(hwnd, "Edit...",        520,  46, 112, 28, IDC_EDIT)
     makeButton(hwnd, "Delete",         520,  80, 112, 28, IDC_DELETE)
     makeButton(hwnd, "Test Selected",  520, 142, 112, 28, IDC_TESTSEL)
     makeButton(hwnd, "Test All",       520, 176, 112, 28, IDC_TESTALL)
+    makeButton(hwnd, "Global Filters...", 520, 210, 112, 28, IDC_GLOBALFILTERS)
     makeButton(hwnd, "Move Up",        520, 238, 112, 28, IDC_UP)
     makeButton(hwnd, "Move Down",      520, 272, 112, 28, IDC_DOWN)
+    makeButton(hwnd, "Highlight Keywords...", 520, 306, 112, 28, IDC_HIGHLIGHTKEYWORDS)
     makeButton(hwnd, "OK",     456, 366, 80, 28, IDC_OK)
     makeButton(hwnd, "Cancel", 544, 366, 88, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
@@ -283,10 +399,10 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     result = 0
 
   of WM_NOTIFY:
-    let hdr = cast[ptr NMHDR](lParam)
-    if hdr.idFrom == UINT_PTR(IDC_LIST):
-      if hdr.code == UINT(LVN_ITEMCHANGED): updateButtons(hwnd)
-      elif hdr.code == UINT(NM_DBLCLK): editSelected(hwnd)
+    let notifyHeader = cast[ptr NMHDR](lParam)
+    if notifyHeader.idFrom == UINT_PTR(IDC_LIST):
+      if notifyHeader.code == UINT(LVN_ITEMCHANGED): updateButtons(hwnd)
+      elif notifyHeader.code == UINT(NM_DBLCLK): editSelected(hwnd)
     result = 0
 
   of WM_TIMER:
@@ -295,55 +411,63 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
 
   of WM_TESTDONE:
     while true:
-      let r = gTestChan.tryRecv()
-      if not r.dataAvailable: break
-      if r.msg.gen != gGen: continue
-      for i in 0 ..< gFeeds.len:
-        if gFeeds[i].url == r.msg.url:
-          gFeeds[i].lastStatus = r.msg.status
-          cellText(i, 3, r.msg.status, hwnd)
-          if r.msg.title.len > 0 and gFeeds[i].title != r.msg.title:
-            gFeeds[i].title = r.msg.title
-            cellText(i, 1, displayName(gFeeds[i]), hwnd)
+      let testResult = gTestChan.tryRecv()
+      if not testResult.dataAvailable: break
+      if testResult.msg.gen != gGen: continue
+      for idx in 0 ..< gFeeds.len:
+        if gFeeds[idx].url == testResult.msg.url:
+          gFeeds[idx].lastStatus = testResult.msg.status
+          cellText(idx, 3, testResult.msg.status, hwnd)
+          if testResult.msg.title.len > 0 and gFeeds[idx].title != testResult.msg.title:
+            gFeeds[idx].title = testResult.msg.title
+            cellText(idx, 1, displayName(gFeeds[idx]), hwnd)
     updateButtons(hwnd)
     result = 0
 
   of WM_COMMAND:
-    let id = LOWORD(wParam)
-    case id
+    let ctrlId = LOWORD(wParam)
+    case ctrlId
     of IDC_ADD:
       syncChecks(hwnd)
-      var url = ""; var name = ""
-      if showFeedEditDialog(hwnd, "Add Feed", url, name):
-        var dup = false
-        for f in gFeeds:
-          if f.url == url: dup = true
-        if dup:
+      var url = ""; var name = ""; var exclude = ""; var highlight = ""
+      if showFeedEditDialog(hwnd, "Add Feed", url, name, exclude, highlight):
+        var isDuplicate = false
+        for feed in gFeeds:
+          if feed.url == url: isDuplicate = true
+        if isDuplicate:
           discard MessageBoxW(hwnd, "This feed is already in the list.", "Add Feed", MB_OK or MB_ICONINFORMATION)
         else:
           gFeeds.add(newFeed(url, name))
+          gFeeds[^1].excludeTitles = parseKeywords(exclude)
+          gFeeds[^1].highlightTitles = parseKeywords(highlight)
           fillList(hwnd, gFeeds.len - 1)
     of IDC_EDIT: editSelected(hwnd)
     of IDC_DELETE:
-      let sel = selectedRow(hwnd)
-      if sel >= 0:
-        syncChecks(hwnd)
-        gFeeds.delete(sel)
-        fillList(hwnd, min(sel, gFeeds.len - 1))
+      let selectedIndex = selectedRow(hwnd)
+      if selectedIndex >= 0:
+        let prompt = "Delete \"" & displayName(gFeeds[selectedIndex]) & "\"?"
+        if MessageBoxW(hwnd, prompt, "Delete Feed", MB_YESNO or MB_ICONWARNING) == IDYES:
+          syncChecks(hwnd)
+          gFeeds.delete(selectedIndex)
+          fillList(hwnd, min(selectedIndex, gFeeds.len - 1))
     of IDC_UP, IDC_DOWN:
-      let sel = selectedRow(hwnd)
-      let to = if id == IDC_UP: sel - 1 else: sel + 1
-      if sel >= 0 and to >= 0 and to < gFeeds.len:
+      let selectedIndex = selectedRow(hwnd)
+      let targetIndex = if ctrlId == IDC_UP: selectedIndex - 1 else: selectedIndex + 1
+      if selectedIndex >= 0 and targetIndex >= 0 and targetIndex < gFeeds.len:
         syncChecks(hwnd)
-        swap(gFeeds[sel], gFeeds[to])
-        fillList(hwnd, to)
+        swap(gFeeds[selectedIndex], gFeeds[targetIndex])
+        fillList(hwnd, targetIndex)
     of IDC_TESTSEL:
-      let sel = selectedRow(hwnd)
-      if sel >= 0: startTest(hwnd, @[gFeeds[sel].url])
+      let selectedIndex = selectedRow(hwnd)
+      if selectedIndex >= 0: startTest(hwnd, @[gFeeds[selectedIndex].url])
     of IDC_TESTALL:
       var urls: seq[string]
-      for f in gFeeds: urls.add(f.url)
+      for feed in gFeeds: urls.add(feed.url)
       startTest(hwnd, urls)
+    of IDC_GLOBALFILTERS:
+      discard showGlobalFiltersDialog(hwnd, gGlobalFilters)
+    of IDC_HIGHLIGHTKEYWORDS:
+      discard showHighlightKeywordsDialog(hwnd, gHighlightKeywords)
     of IDC_OK:
       syncChecks(hwnd)
       gAccepted = true
@@ -364,19 +488,24 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc showFeedManagerDialog*(hwndParent: HWND, feeds: var seq[FeedConfig],
+proc showFeedManagerDialog*(hwndParent: HWND, feeds: var seq[FeedConfig], globalFilters: var seq[string],
+                            highlightKeywords: var seq[string],
                             timeoutSec: int, userAgent, proxy: string): bool =
   ## Modal. Returns true and updates `feeds` (order, names, enabled flags,
-  ## statuses) only when OK was pressed. `timeoutSec`/`userAgent`/`proxy` are
-  ## what the Test buttons use for their requests.
+  ## statuses, exclude/highlight keywords), `globalFilters` and
+  ## `highlightKeywords` only when OK was pressed. `timeoutSec`/`userAgent`/
+  ## `proxy` are what the Test buttons use for their requests.
   InitCommonControls()
   registerDialogClass(FM_CLASS, feedManagerWndProc)
-  gFeeds = feeds; gAccepted = false
+  gFeeds = feeds; gGlobalFilters = globalFilters; gHighlightKeywords = highlightKeywords; gAccepted = false
   gTimeoutSec = max(1, timeoutSec); gUserAgent = userAgent; gProxy = proxy
   inc gGen
   gDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), FM_CLASS, "Manage Feeds",
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, FM_W, FM_H, hwndParent, 0, GetModuleHandleW(nil), nil)
   runModal(hwndParent, gDlg)
-  if gAccepted: feeds = gFeeds
+  if gAccepted:
+    feeds = gFeeds
+    globalFilters = gGlobalFilters
+    highlightKeywords = gHighlightKeywords
   result = gAccepted

@@ -26,8 +26,8 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
   of WM_CREATE:
     gState.hwnd = hwnd
-    var rc: RECT; discard GetWindowRect(hwnd, addr rc)
-    gState.wndX = rc.left; gState.wndY = rc.top
+    var windowRect: RECT; discard GetWindowRect(hwnd, addr windowRect)
+    gState.wndX = windowRect.left; gState.wndY = windowRect.top
     discard WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)
     result = 0
 
@@ -63,15 +63,15 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 0
 
   of WM_LBUTTONDOWN:
-    let x = GET_X(lParam)
-    let y = GET_Y(lParam)
-    gState.dragStartX = x
-    gState.dragStartY = y
+    let mouseX = GET_X(lParam)
+    let mouseY = GET_Y(lParam)
+    gState.dragStartX = mouseX
+    gState.dragStartY = mouseY
     gState.dragging   = false
-    if x < ResizeBorderPx:
+    if mouseX < ResizeBorderPx:
       ReleaseCapture()
       discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTLEFT), 0)
-    elif x >= gState.winW - ResizeBorderPx:
+    elif mouseX >= gState.winW - ResizeBorderPx:
       ReleaseCapture()
       discard SendMessageW(hwnd, WM_NCLBUTTONDOWN, WPARAM(HTRIGHT), 0)
     else:
@@ -80,13 +80,13 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     result = 0
 
   of WM_MOUSEMOVE:
-    let x = GET_X(lParam)
-    let y = GET_Y(lParam)
+    let mouseX = GET_X(lParam)
+    let mouseY = GET_Y(lParam)
     if (wParam.int and MK_LBUTTON.int) != 0:
       if not gState.dragging:
-        let dx = x - gState.dragStartX
-        let dy = y - gState.dragStartY
-        if abs(dx) > DragThresholdPx or abs(dy) > DragThresholdPx:
+        let deltaX = mouseX - gState.dragStartX
+        let deltaY = mouseY - gState.dragStartY
+        if abs(deltaX) > DragThresholdPx or abs(deltaY) > DragThresholdPx:
           gState.dragging = true
           discard KillTimer(hwnd, TIMER_HOLD)
           discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
@@ -96,30 +96,30 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
       if gState.dragging:
         # Moved by hand under mouse capture rather than via the system's modal
         # move loop, whose lost button-up / mouse-leave messages froze the ticker.
-        var pt: POINT
-        discard GetCursorPos(addr pt)
-        discard SetWindowPos(hwnd, HWND(0), pt.x - gState.dragStartX,
-                             pt.y - gState.dragStartY, 0, 0,
+        var cursorPos: POINT
+        discard GetCursorPos(addr cursorPos)
+        discard SetWindowPos(hwnd, HWND(0), cursorPos.x - gState.dragStartX,
+                             cursorPos.y - gState.dragStartY, 0, 0,
                              SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
     else:
-      var tme: TTRACKMOUSEEVENT
-      tme.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
-      tme.dwFlags   = TME_LEAVE
-      tme.hwndTrack = hwnd
-      discard TrackMouseEvent(addr tme)
+      var trackEvent: TTRACKMOUSEEVENT
+      trackEvent.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
+      trackEvent.dwFlags   = TME_LEAVE
+      trackEvent.hwndTrack = hwnd
+      discard TrackMouseEvent(addr trackEvent)
 
       var newKey = ""
-      if x >= gState.winH and x < gState.winW - HorizPadPx:
-        let idx = segmentIndexAt(gState.segments, gState.totalWidth,
-                                 gState.scrollXf.int, x.int - HorizPadPx)
-        if idx >= 0 and gState.segments[idx].headline.title.len > 0:
-          newKey = gState.segments[idx].key
-          var pt = POINT(x: x, y: y)
-          ClientToScreen(hwnd, addr pt)
+      if mouseX >= gState.winH and mouseX < gState.winW - HorizPadPx:
+        let segIndex = segmentIndexAt(gState.segments, gState.totalWidth,
+                                 gState.scrollXf.int, mouseX.int - HorizPadPx)
+        if segIndex >= 0 and gState.segments[segIndex].headline.title.len > 0:
+          newKey = gState.segments[segIndex].key
+          var screenPos = POINT(x: mouseX, y: mouseY)
+          ClientToScreen(hwnd, addr screenPos)
           if newKey != gState.hoveredKey:
-            showTooltip(gState, gState.segments[idx].headline.summary, pt.x, pt.y)
+            showTooltip(gState, gState.segments[segIndex].headline.summary, screenPos.x, screenPos.y)
           else:
-            moveTooltip(gState, pt.x, pt.y)
+            moveTooltip(gState, screenPos.x, screenPos.y)
         else:
           hideTooltip(gState)
       else:
@@ -127,7 +127,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 
       setHover(gState, newKey)
 
-      if x < ResizeBorderPx or x >= gState.winW - ResizeBorderPx:
+      if mouseX < ResizeBorderPx or mouseX >= gState.winW - ResizeBorderPx:
         discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEWE))
       elif newKey.len > 0:
         discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_HAND))
@@ -152,19 +152,19 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     gState.dragging = false
     if GetCapture() == hwnd: ReleaseCapture()
     if not wasDragging:
-      let x   = GET_X(lParam)
-      let hbW = gState.winH
-      if gState.hovering and x < hbW:
+      let mouseX = GET_X(lParam)
+      let hamburgerWidth = gState.winH
+      if gState.hovering and mouseX < hamburgerWidth:
         if not gState.onHamburger.isNil:
-          var pt = POINT(x: x, y: GET_Y(lParam))
-          ClientToScreen(hwnd, addr pt)
-          gState.onHamburger(pt.x, pt.y)
-      elif x >= HorizPadPx and x < gState.winW - HorizPadPx:
-        let idx = segmentIndexAt(gState.segments, gState.totalWidth,
-                                 gState.scrollXf.int, x.int - HorizPadPx)
-        if idx >= 0 and gState.segments[idx].headline.link.len > 0:
+          var screenPos = POINT(x: mouseX, y: GET_Y(lParam))
+          ClientToScreen(hwnd, addr screenPos)
+          gState.onHamburger(screenPos.x, screenPos.y)
+      elif mouseX >= HorizPadPx and mouseX < gState.winW - HorizPadPx:
+        let segIndex = segmentIndexAt(gState.segments, gState.totalWidth,
+                                 gState.scrollXf.int, mouseX.int - HorizPadPx)
+        if segIndex >= 0 and gState.segments[segIndex].headline.link.len > 0:
           discard ShellExecuteW(HWND(0), newWideCString("open"),
-                                 newWideCString(gState.segments[idx].headline.link),
+                                 newWideCString(gState.segments[segIndex].headline.link),
                                  nil, nil, SW_SHOWNORMAL)
     else:
       requestRender()
@@ -199,11 +199,11 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     hideTooltip(gState)
     # The modal move loop's mouse capture swallows the pending WM_MOUSELEAVE;
     # re-arm it (posts immediately if the cursor is already outside).
-    var tme: TTRACKMOUSEEVENT
-    tme.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
-    tme.dwFlags   = TME_LEAVE
-    tme.hwndTrack = hwnd
-    discard TrackMouseEvent(addr tme)
+    var trackEvent: TTRACKMOUSEEVENT
+    trackEvent.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
+    trackEvent.dwFlags   = TME_LEAVE
+    trackEvent.hwndTrack = hwnd
+    discard TrackMouseEvent(addr trackEvent)
     requestRender()
     if not gState.onGeomChanged.isNil: gState.onGeomChanged()
     result = 0

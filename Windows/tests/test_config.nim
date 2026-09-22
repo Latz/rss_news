@@ -183,9 +183,22 @@ suite "config.loadConfig":
       c.windowX = 123
       c.windowY = 456
       c.screenName = "\\\\.\\DISPLAY2"
+      c.globalFilters = @["rumor", "clickbait"]
+      c.feeds[0].excludeTitles = @["transfer"]
+      c.highlightKeywords = @["urgent", "exclusive"]
+      c.feeds[0].highlightTitles = @["breaking"]
       saveConfig(c, path)
       let loaded = loadConfig(path)
       check loaded == c
+
+  test "filters are absent for an old config without the keys":
+    withTempFile(path, "oldnofilters"):
+      writeFile(path, """{"feeds": ["https://a.example/x.xml"]}""")
+      let c = loadConfig(path)
+      check c.globalFilters == newSeq[string]()
+      check c.feeds[0].excludeTitles == newSeq[string]()
+      check c.highlightKeywords == newSeq[string]()
+      check c.feeds[0].highlightTitles == newSeq[string]()
 
 suite "config.loadSeenItems / saveSeenItems":
   test "missing file returns an empty table":
@@ -352,6 +365,7 @@ suite "config: advanced options":
       c.customBg = 0x102030
       c.customText = 0xA0B0C0
       c.customAccent = 0x00FF7F
+      c.customHighlight = 0xABCDEF
       c.userAgent = "Test/2.0"
       c.proxyServer = "proxy.example:8080"
       c.parallelRequests = 7
@@ -365,6 +379,7 @@ suite "config: advanced options":
       check l.customBg == 0x102030
       check l.customText == 0xA0B0C0
       check l.customAccent == 0x00FF7F
+      check l.customHighlight == 0xABCDEF
       check l.userAgent == "Test/2.0"
       check l.proxyServer == "proxy.example:8080"
       check l.parallelRequests == 7
@@ -515,6 +530,14 @@ suite "config: feed helpers":
     check not isFeedUrl("http://")
     check not isFeedUrl("")
 
+  test "normalizeFeedUrl prefixes a bare domain with https, leaves a scheme alone":
+    check normalizeFeedUrl("example.com/rss") == "https://example.com/rss"
+    check normalizeFeedUrl("  example.com/rss  ") == "https://example.com/rss"
+    check normalizeFeedUrl("http://a.example/rss") == "http://a.example/rss"
+    check normalizeFeedUrl("HTTPS://a.example/rss") == "HTTPS://a.example/rss"
+    check normalizeFeedUrl("") == ""
+    check normalizeFeedUrl("   ") == ""
+
   test "withFeedNames replaces the prefix only for feeds with a custom name":
     let feeds = @[newFeed("https://a", "Alpha"), newFeed("https://b")]
     let results = @[
@@ -540,6 +563,100 @@ suite "config: feed helpers":
     var feeds = @[newFeed("https://a")]
     check not learnFeedMeta(feeds, @[FeedResult(url: "https://zzz", ok: true)],
                             @[FeedResult(url: "https://zzz", items: @[Headline(feedTitle: "T")])])
+
+suite "config.parseKeywords / joinKeywords":
+  test "splits on commas and newlines, trims, drops empties":
+    check parseKeywords("a, b,c") == @["a", "b", "c"]
+    check parseKeywords("a\nb\n\nc") == @["a", "b", "c"]
+    check parseKeywords(" a , , b \n c") == @["a", "b", "c"]
+    check parseKeywords("") == newSeq[string]()
+    check parseKeywords("   ,  ,\n") == newSeq[string]()
+
+  test "joinKeywords round-trips through parseKeywords":
+    let k = @["a", "b", "c"]
+    check parseKeywords(joinKeywords(k)) == k
+    check joinKeywords(k) == "a, b, c"
+
+suite "config.matchesKeyword":
+  test "case-insensitive substring match":
+    check matchesKeyword("Breaking News", @["breaking"])
+    check matchesKeyword("breaking news", @["BREAKING"])
+    check not matchesKeyword("headline", @["breaking"])
+
+  test "empty pattern list or empty title never matches":
+    check not matchesKeyword("headline", @[])
+    check not matchesKeyword("", @["x"])
+
+  test "empty pattern entries are ignored":
+    check not matchesKeyword("headline", @[""])
+
+suite "config.filterExcluded":
+  test "a global pattern removes matches from every feed":
+    let feeds = @[newFeed("https://a"), newFeed("https://b")]
+    let results = @[
+      FeedResult(url: "https://a", ok: true, items: @[Headline(title: "Breaking: x"), Headline(title: "calm")]),
+      FeedResult(url: "https://b", ok: true, items: @[Headline(title: "Also Breaking")])]
+    let filtered = filterExcluded(feeds, @["breaking"], results)
+    check filtered[0].items.len == 1 and filtered[0].items[0].title == "calm"
+    check filtered[1].items.len == 0
+
+  test "a feed-specific pattern only affects that feed":
+    var feeds = @[newFeed("https://a"), newFeed("https://b")]
+    feeds[0].excludeTitles = @["transfer"]
+    let results = @[
+      FeedResult(url: "https://a", ok: true, items: @[Headline(title: "Transfer news")]),
+      FeedResult(url: "https://b", ok: true, items: @[Headline(title: "Transfer news")])]
+    let filtered = filterExcluded(feeds, @[], results)
+    check filtered[0].items.len == 0
+    check filtered[1].items.len == 1
+
+  test "global and feed-specific patterns union":
+    var feeds = @[newFeed("https://a")]
+    feeds[0].excludeTitles = @["transfer"]
+    let results = @[FeedResult(url: "https://a", ok: true,
+      items: @[Headline(title: "Transfer news"), Headline(title: "Breaking"), Headline(title: "calm")])]
+    let filtered = filterExcluded(feeds, @["breaking"], results)
+    check filtered[0].items.len == 1 and filtered[0].items[0].title == "calm"
+
+  test "no patterns leaves items untouched":
+    let feeds = @[newFeed("https://a")]
+    let results = @[FeedResult(url: "https://a", ok: true, items: @[Headline(title: "x")])]
+    check filterExcluded(feeds, @[], results) == results
+
+suite "config.markHighlights":
+  test "a global keyword marks matches in every feed, leaves others alone":
+    let feeds = @[newFeed("https://a"), newFeed("https://b")]
+    let results = @[
+      FeedResult(url: "https://a", ok: true, items: @[Headline(title: "Breaking: x"), Headline(title: "calm")]),
+      FeedResult(url: "https://b", ok: true, items: @[Headline(title: "Also Breaking")])]
+    let marked = markHighlights(feeds, @["breaking"], results)
+    check marked[0].items[0].isHighlighted and not marked[0].items[1].isHighlighted
+    check marked[1].items[0].isHighlighted
+    check marked[0].items.len == 2 and marked[1].items.len == 1   # nothing dropped
+
+  test "a feed-specific keyword only marks that feed":
+    var feeds = @[newFeed("https://a"), newFeed("https://b")]
+    feeds[0].highlightTitles = @["transfer"]
+    let results = @[
+      FeedResult(url: "https://a", ok: true, items: @[Headline(title: "Transfer news")]),
+      FeedResult(url: "https://b", ok: true, items: @[Headline(title: "Transfer news")])]
+    let marked = markHighlights(feeds, @[], results)
+    check marked[0].items[0].isHighlighted
+    check not marked[1].items[0].isHighlighted
+
+  test "global and feed-specific keywords union":
+    var feeds = @[newFeed("https://a")]
+    feeds[0].highlightTitles = @["transfer"]
+    let results = @[FeedResult(url: "https://a", ok: true,
+      items: @[Headline(title: "Transfer news"), Headline(title: "Breaking"), Headline(title: "calm")])]
+    let marked = markHighlights(feeds, @["breaking"], results)
+    check marked[0].items[0].isHighlighted and marked[0].items[1].isHighlighted
+    check not marked[0].items[2].isHighlighted
+
+  test "no keywords leaves items untouched":
+    let feeds = @[newFeed("https://a")]
+    let results = @[FeedResult(url: "https://a", ok: true, items: @[Headline(title: "x")])]
+    check markHighlights(feeds, @[], results) == results
 
 suite "config: enum settings load and save":
   test "every theme kind, timestamp mode and old action survives a round trip":

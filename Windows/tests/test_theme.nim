@@ -26,19 +26,24 @@ check "presets decide dark/light by their background",
 check "custom decides by its background",
   isDark(tkCustom, 0x101010, false) and not isDark(tkCustom, 0xF0F0F0, true)
 
-let dark = resolvePalette(tkDarkMinimal, 0, 0, 0, false)
+let dark = resolvePalette(tkDarkMinimal, 0, 0, 0, 0xFFC107, false)
 check "palette of a preset uses its colours",
   dark.bg == 0x1E1E1E and dark.text == 0xE0E0E0 and dark.accent == 0x0078D4 and
   dark.newColor == 0x0078D4 and dark.oldColor == 0x888888
-let cyber = resolvePalette(tkCyberpunk, 0, 0, 0, true)
+let cyber = resolvePalette(tkCyberpunk, 0, 0, 0, 0xFFC107, true)
 check "cyberpunk palette", cyber.bg == 0x0D0B18 and cyber.text == 0x00F3FF and cyber.oldColor == 0x9D00FF
 check "system palette follows Windows",
-  resolvePalette(tkSystem, 0, 0, 0, true).bg == 0x141414 and
-  resolvePalette(tkSystem, 0, 0, 0, false).bg == 0xF3F3F3
-let cust = resolvePalette(tkCustom, 0x123456, 0xABCDEF, 0x00FF00, false)
+  resolvePalette(tkSystem, 0, 0, 0, 0, true).bg == 0x141414 and
+  resolvePalette(tkSystem, 0, 0, 0, 0, false).bg == 0xF3F3F3
+let cust = resolvePalette(tkCustom, 0x123456, 0xABCDEF, 0x00FF00, 0xFFC107, false)
 check "custom uses the user colours", cust.bg == 0x123456 and cust.text == 0xABCDEF and
                                       cust.accent == 0x00FF00 and cust.newColor == 0x00FF00
 check "custom dims towards the background", cust.oldColor == blend(0xABCDEF, 0x123456, 45)
+
+check "highlightColor is the user's chosen colour, independent of theme",
+  dark.highlightColor == 0xFFC107 and cyber.highlightColor == 0xFFC107 and cust.highlightColor == 0xFFC107
+check "a different highlight colour carries straight through",
+  resolvePalette(tkSystem, 0, 0, 0, 0xABCDEF, true).highlightColor == 0xABCDEF
 
 var cfg = defaultConfig()
 applyThemePreset(tkCyberpunk, cfg)

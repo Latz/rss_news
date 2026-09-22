@@ -15,6 +15,9 @@ type
                          # firstSeenTime below instead.
     isNew*: bool # set by the ticker widget, not the fetcher -- true if this
                  # item wasn't present in a previous refresh's headlines
+    isHighlighted*: bool # set by markHighlights (config.nim) -- true if the
+                         # title matches a global or feed-specific highlight
+                         # keyword; purely a draw-time color choice
     firstSeenTime*: Time # set by the ticker widget the first time this
                          # headline (by headlineKey) was ever shown, and
                          # persisted across restarts (see seen.json) --

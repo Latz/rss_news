@@ -68,11 +68,11 @@ proc utf16BytesToWide(raw: string, littleEndian: bool): seq[uint16] =
   if raw.len mod 2 != 0:
     return @[]
   result = newSeq[uint16](raw.len div 2)
-  for i in 0 ..< result.len:
-    let b0 = raw[2*i].uint8
-    let b1 = raw[2*i + 1].uint8
-    result[i] = if littleEndian: uint16(b0) or (uint16(b1) shl 8)
-                else: (uint16(b0) shl 8) or uint16(b1)
+  for charIdx in 0 ..< result.len:
+    let lowByte = raw[2*charIdx].uint8
+    let highByte = raw[2*charIdx + 1].uint8
+    result[charIdx] = if littleEndian: uint16(lowByte) or (uint16(highByte) shl 8)
+                       else: (uint16(lowByte) shl 8) or uint16(highByte)
 
 proc transcodeToUtf8*(raw: string, charset: string): string =
   ## No-op passthrough (after stripping a leading UTF-8 BOM) for "", "utf-8",

@@ -20,13 +20,13 @@ proc dimOldAfterSecs(): int =
   config.dimOldAfterSeconds(cfg.removeOldItems, configuredMaxAge())
 
 proc monitorNameAt(x, y: int32): string =
-  var pt = POINT(x: x, y: y)
-  let hMon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-  var mi: MONITORINFOEXW
-  mi.cbSize = sizeof(MONITORINFOEXW).DWORD
-  if GetMonitorInfoW(hMon, cast[ptr MONITORINFO](addr mi)) != 0:
+  var point = POINT(x: x, y: y)
+  let monitor = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST)
+  var monitorInfo: MONITORINFOEXW
+  monitorInfo.cbSize = sizeof(MONITORINFOEXW).DWORD
+  if GetMonitorInfoW(monitor, cast[ptr MONITORINFO](addr monitorInfo)) != 0:
     result = ""
-    for c in mi.szDevice:
+    for c in monitorInfo.szDevice:
       if c == 0: break
       result.add(char(c.int and 0xFF))
   else:
@@ -38,16 +38,16 @@ proc monitorRect(name: string): RECT =
   result = RECT(left:0, top:0, right:1920, bottom:1080)
   # Enumerate monitors via EnumDisplayMonitors callback is complex;
   # for simplicity use MonitorFromPoint on primary if name lookup fails.
-  let hMon = MonitorFromPoint(POINT(x:0,y:0), MONITOR_DEFAULTTOPRIMARY)
-  var mi: MONITORINFOEXW
-  mi.cbSize = sizeof(MONITORINFOEXW).DWORD
-  if GetMonitorInfoW(hMon, cast[ptr MONITORINFO](addr mi)) != 0:
-    result = mi.rcMonitor
+  let monitor = MonitorFromPoint(POINT(x:0,y:0), MONITOR_DEFAULTTOPRIMARY)
+  var monitorInfo: MONITORINFOEXW
+  monitorInfo.cbSize = sizeof(MONITORINFOEXW).DWORD
+  if GetMonitorInfoW(monitor, cast[ptr MONITORINFO](addr monitorInfo)) != 0:
+    result = monitorInfo.rcMonitor
 
 proc isOnScreen(x, y: int32): bool =
   ## True if the point is within any connected monitor.
-  let hMon = MonitorFromPoint(POINT(x: x, y: y), MONITOR_DEFAULTTONULL)
-  hMon != 0
+  let monitor = MonitorFromPoint(POINT(x: x, y: y), MONITOR_DEFAULTTONULL)
+  monitor != 0
 
 proc resolveStartPos(): tuple[x, y: int32] =
   var ax, ay: int32
@@ -55,22 +55,22 @@ proc resolveStartPos(): tuple[x, y: int32] =
     ax = cfg.windowX.int32
     ay = cfg.windowY.int32
   else:
-    let rc = monitorRect(cfg.screenName)
-    ax = (rc.left + cfg.windowX).int32
-    ay = (rc.top + cfg.windowY).int32
+    let rect = monitorRect(cfg.screenName)
+    ax = (rect.left + cfg.windowX).int32
+    ay = (rect.top + cfg.windowY).int32
   if not isOnScreen(ax, ay):
     # Saved monitor gone — fall back to primary top-left
-    let rc = monitorRect("")
-    ax = rc.left.int32 + 200
-    ay = rc.top.int32 + 200
+    let rect = monitorRect("")
+    ax = rect.left.int32 + 200
+    ay = rect.top.int32 + 200
   (ax, ay)
 
 proc savePosition() =
   let (x, y, w) = getWindowPos()
   let name = monitorNameAt(x.int32, y.int32)
-  let rc   = monitorRect(name)
-  cfg.windowX    = x - rc.left.int
-  cfg.windowY    = y - rc.top.int
+  let rect = monitorRect(name)
+  cfg.windowX    = x - rect.left.int
+  cfg.windowY    = y - rect.top.int
   cfg.screenName = name
   cfg.tickerWidth = w
   saveConfig(cfg)
@@ -82,8 +82,8 @@ proc activeFeedKeys(): HashSet[string] =
   ## "remove old items" hides -- their first-seen times must survive saving.
   result = initHashSet[string]()
   for items in lastGoodItems.values:
-    for h in items:
-      result.incl headlineKey(h)
+    for headline in items:
+      result.incl headlineKey(headline)
 
 proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## bypassSchedule: fetch every enabled feed now regardless of its
@@ -115,7 +115,7 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     pendingBypassDisabled = pendingBypassDisabled or bypassDisabled
 
 proc themePalette(c: Config): Palette =
-  resolvePalette(c.themeKind, c.customBg, c.customText, c.customAccent, systemUsesDark())
+  resolvePalette(c.themeKind, c.customBg, c.customText, c.customAccent, c.customHighlight, systemUsesDark())
 
 proc applyTheme(c: Config) =
   ## Ticker palette plus the dialogs'/popup menu's light-dark mode. Always
@@ -126,12 +126,14 @@ proc applyTheme(c: Config) =
 
 proc redisplay() =
   ## Re-lays out the ticker from the cached items (a rename or feed toggle needs no fetch).
-  setHeadlines(withFeedNames(cfg.feeds, mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)))
+  setHeadlines(markHighlights(cfg.feeds, cfg.highlightKeywords, filterExcluded(cfg.feeds, cfg.globalFilters,
+    withFeedNames(cfg.feeds, mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)))))
 
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
   ## dialog calls this on every Apply/OK/Cancel, usually with little changed.
   setScrollSpeed(cfg.scrollSpeedPxPerSec)
+  gState.enabledFeedCount = enabledUrls(cfg.feeds).len
   gState.oldAfterSeconds = dimOldAfterSecs()
   gState.removeAfterSecs = removeAfterSecs()
   gState.useAddedDate    = cfg.ageBasis == "added"
@@ -169,7 +171,8 @@ proc onSettingsSaved(newCfg: Config) =
      cfg.userAgent != prev.userAgent or cfg.proxyServer != prev.proxyServer or
      cfg.parallelRequests != prev.parallelRequests:
     doRefresh(bypassSchedule = true)
-  elif feedNamesChanged(prev.feeds, cfg.feeds):
+  elif feedNamesChanged(prev.feeds, cfg.feeds) or cfg.globalFilters != prev.globalFilters or
+       cfg.highlightKeywords != prev.highlightKeywords:
     redisplay()
   refreshDebugDialog()
 
@@ -188,10 +191,10 @@ proc formatTime(t: Time): string =
   else: t.local().format("yyyy-MM-dd HH:mm:ss")
 
 proc formatAge(secs: int64): string =
-  let h = secs div 3600
-  let m = (secs mod 3600) div 60
-  if h > 0: $h & "h" & $m & "m"
-  else: $m & "m"
+  let hours = secs div 3600
+  let minutes = (secs mod 3600) div 60
+  if hours > 0: $hours & "h" & $minutes & "m"
+  else: $minutes & "m"
 
 proc formatDebugInfo(): string =
   result.add("Config file:     " & configFile() & "\r\n")
@@ -207,20 +210,20 @@ proc formatDebugInfo(): string =
     result.add("\r\n" & url & (if feed.customName.len > 0: "  (" & feed.customName & ")" else: "") &
                (if feed.enabled: "" else: "  [turned off]") & "\r\n")
     if feedStates.hasKey(url):
-      let st = feedStates[url]
-      result.add("  status: " & $st.lastStatus)
-      if st.disabled: result.add("  [DISABLED]")
-      result.add("\r\n  last checked: " & formatTime(st.lastCheckedAt))
-      result.add("\r\n  last success: " & formatTime(st.lastSuccessAt))
+      let state = feedStates[url]
+      result.add("  status: " & $state.lastStatus)
+      if state.disabled: result.add("  [DISABLED]")
+      result.add("\r\n  last checked: " & formatTime(state.lastCheckedAt))
+      result.add("\r\n  last success: " & formatTime(state.lastSuccessAt))
       let updated =
-        if st.lastCheckedAt != st.lastSuccessAt: "no (last check failed)"
-        elif st.consecutiveNoChangeCount == 0: "yes"
+        if state.lastCheckedAt != state.lastSuccessAt: "no (last check failed)"
+        elif state.consecutiveNoChangeCount == 0: "yes"
         else: "no (unchanged)"
       result.add("\r\n  updated last check: " & updated)
-      result.add("\r\n  next check: " & formatTime(st.nextEligibleCheck))
-      result.add("\r\n  consecutive errors: " & $st.consecutiveErrorCount &
-                  "  no-change: " & $st.consecutiveNoChangeCount &
-                  "  404s: " & $st.consecutive404Count & "\r\n")
+      result.add("\r\n  next check: " & formatTime(state.nextEligibleCheck))
+      result.add("\r\n  consecutive errors: " & $state.consecutiveErrorCount &
+                  "  no-change: " & $state.consecutiveNoChangeCount &
+                  "  404s: " & $state.consecutive404Count & "\r\n")
     else:
       result.add("  (not yet checked)\r\n")
     if not cfg.removeOldItems:
@@ -229,8 +232,8 @@ proc formatDebugInfo(): string =
       let feedSuppressed = suppressed.filterIt(it.feedUrl == url)
       if feedSuppressed.len > 0:
         result.add("  suppressed (older than cutoff): " & $feedSuppressed.len & "\r\n")
-        for s in feedSuppressed:
-          result.add("    - " & s.title & "  (age: " & formatAge(s.ageSecs) & ")\r\n")
+        for item in feedSuppressed:
+          result.add("    - " & item.title & "  (age: " & formatAge(item.ageSecs) & ")\r\n")
       else:
         result.add("  suppressed: none\r\n")
     if not cfg.removeOldItems:
@@ -239,10 +242,10 @@ proc formatDebugInfo(): string =
       let feedActive = active.filterIt(it.feedUrl == url)
       if feedActive.len > 0:
         result.add("  time until suppressed:\r\n")
-        for h in feedActive:
-          let ageTime   = if cfg.ageBasis == "added": h.firstSeenTime else: h.publishedTime
+        for headline in feedActive:
+          let ageTime   = if cfg.ageBasis == "added": headline.firstSeenTime else: headline.publishedTime
           let remaining = max(int64(cutoff) - (now - ageTime).inSeconds, 0'i64)
-          result.add("    - " & h.title & "  (" & formatAge(remaining) & ")\r\n")
+          result.add("    - " & headline.title & "  (" & formatAge(remaining) & ")\r\n")
       else:
         result.add("  time until suppressed: (no active headlines)\r\n")
 
@@ -261,6 +264,7 @@ proc main() =
   cfg = loadConfig()
   gState.seenTimes     = loadSeenItems()
   gState.hasLoadedOnce = gState.seenTimes.len > 0
+  gState.enabledFeedCount = enabledUrls(cfg.feeds).len
   feedStates = pruneFeedStates(loadFeedStates(), allUrls(cfg.feeds))
 
   registerClasses()
@@ -282,23 +286,24 @@ proc main() =
   gState.onFetchDone = proc() =
     let (ready, results) = pollResults()
     if ready:
-      for r in results:
-        feedStates[r.url] = r.newState
+      for fetchResult in results:
+        feedStates[fetchResult.url] = fetchResult.newState
       feedStates = pruneFeedStates(feedStates, allUrls(cfg.feeds))
       saveFeedStates(feedStates)
       let merged = mergeFetchResults(enabledUrls(cfg.feeds), results, lastGoodItems)
       # keep each feed's Status column and learned channel title current
       if learnFeedMeta(cfg.feeds, results, merged): saveConfig(cfg)
-      setHeadlines(withFeedNames(cfg.feeds, merged))
+      setHeadlines(markHighlights(cfg.feeds, cfg.highlightKeywords,
+        filterExcluded(cfg.feeds, cfg.globalFilters, withFeedNames(cfg.feeds, merged))))
       saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
       refreshDebugDialog()
       if pendingRefresh:
-        let bs = pendingBypassSchedule
-        let bd = pendingBypassDisabled
+        let bypassSchedule = pendingBypassSchedule
+        let bypassDisabled = pendingBypassDisabled
         pendingRefresh        = false
         pendingBypassSchedule = false
         pendingBypassDisabled = false
-        doRefresh(bypassSchedule = bs, bypassDisabled = bd)
+        doRefresh(bypassSchedule = bypassSchedule, bypassDisabled = bypassDisabled)
 
   gState.onRefreshTimer = proc() =
     doRefresh()

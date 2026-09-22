@@ -44,7 +44,7 @@ type
     maxBidiReorderingDepth*, lineCount*: uint32
 
   Brush* = enum
-    brNew, brOld, brNormal, brAccent, brHamBg, brHamIcon, brLoad
+    brNew, brOld, brNormal, brAccent, brHamBg, brHamIcon, brLoad, brHighlight
 
   Gpu* = object
     d3d, dxgiDev, d2dDev, swap, bitmap: ComP
@@ -208,17 +208,17 @@ proc releaseGpu*(g: var Gpu) =
   release(g.dxgiDev); release(g.d3d)
   g.w = 0; g.h = 0
 
-proc bindTarget(g: var Gpu): bool =
-  var surf: ComP
-  let h1 = getBuffer(g.swap, 0, IidDxgiSurface, addr surf)
-  if h1 < 0: gpuFail = (-1, h1); return false
+proc bindTarget(gpu: var Gpu): bool =
+  var surface: ComP
+  let bufferResult = getBuffer(gpu.swap, 0, IidDxgiSurface, addr surface)
+  if bufferResult < 0: gpuFail = (-1, bufferResult); return false
   var props = BitmapProps1(format: 87, alphaMode: 1, dpiX: 96, dpiY: 96,
                            options: 3)   # B8G8R8A8_UNORM, premultiplied, TARGET | CANNOT_DRAW
-  let hr = slot(g.dc, 62, proc(t: ComP, s: ComP, p: ptr BitmapProps1,
-      r: ptr ComP): Hr {.stdcall.})(g.dc, surf, addr props, addr g.bitmap)
-  release(surf)
+  let hr = slot(gpu.dc, 62, proc(t: ComP, s: ComP, p: ptr BitmapProps1,
+      r: ptr ComP): Hr {.stdcall.})(gpu.dc, surface, addr props, addr gpu.bitmap)
+  release(surface)
   if hr < 0: gpuFail = (-2, hr); return false
-  setTarget(g.dc, g.bitmap)
+  setTarget(gpu.dc, gpu.bitmap)
   true
 
 proc setBrushColors*(g: var Gpu, cols: array[Brush, ColorF]): bool =

@@ -22,49 +22,49 @@ proc loadFeedStates*(path: string = feedStateFile()): Table[string, FeedState] =
     let node = parseJson(readFile(path))
     if node.kind != JObject:
       return
-    for url, v in node:
-      if v.kind != JObject:
+    for url, value in node:
+      if value.kind != JObject:
         continue
-      var st = defaultFeedState()
-      if v.hasKey("etag") and v["etag"].kind == JString:
-        st.etag = v["etag"].str
-      if v.hasKey("lastModified") and v["lastModified"].kind == JString:
-        st.lastModified = v["lastModified"].str
-      if v.hasKey("lastCheckedAt") and v["lastCheckedAt"].kind == JInt:
-        st.lastCheckedAt = fromUnix(v["lastCheckedAt"].getInt())
-      if v.hasKey("lastSuccessAt") and v["lastSuccessAt"].kind == JInt:
-        st.lastSuccessAt = fromUnix(v["lastSuccessAt"].getInt())
-      if v.hasKey("consecutiveNoChangeCount") and v["consecutiveNoChangeCount"].kind == JInt:
-        st.consecutiveNoChangeCount = v["consecutiveNoChangeCount"].getInt()
-      if v.hasKey("consecutiveErrorCount") and v["consecutiveErrorCount"].kind == JInt:
-        st.consecutiveErrorCount = v["consecutiveErrorCount"].getInt()
-      if v.hasKey("consecutive404Count") and v["consecutive404Count"].kind == JInt:
-        st.consecutive404Count = v["consecutive404Count"].getInt()
-      if v.hasKey("nextEligibleCheck") and v["nextEligibleCheck"].kind == JInt:
-        st.nextEligibleCheck = fromUnix(v["nextEligibleCheck"].getInt())
-      if v.hasKey("disabled") and v["disabled"].kind == JBool:
-        st.disabled = v["disabled"].getBool()
-      if v.hasKey("lastStatus") and v["lastStatus"].kind == JInt:
-        st.lastStatus = v["lastStatus"].getInt()
-      result[url] = st
+      var state = defaultFeedState()
+      if value.hasKey("etag") and value["etag"].kind == JString:
+        state.etag = value["etag"].str
+      if value.hasKey("lastModified") and value["lastModified"].kind == JString:
+        state.lastModified = value["lastModified"].str
+      if value.hasKey("lastCheckedAt") and value["lastCheckedAt"].kind == JInt:
+        state.lastCheckedAt = fromUnix(value["lastCheckedAt"].getInt())
+      if value.hasKey("lastSuccessAt") and value["lastSuccessAt"].kind == JInt:
+        state.lastSuccessAt = fromUnix(value["lastSuccessAt"].getInt())
+      if value.hasKey("consecutiveNoChangeCount") and value["consecutiveNoChangeCount"].kind == JInt:
+        state.consecutiveNoChangeCount = value["consecutiveNoChangeCount"].getInt()
+      if value.hasKey("consecutiveErrorCount") and value["consecutiveErrorCount"].kind == JInt:
+        state.consecutiveErrorCount = value["consecutiveErrorCount"].getInt()
+      if value.hasKey("consecutive404Count") and value["consecutive404Count"].kind == JInt:
+        state.consecutive404Count = value["consecutive404Count"].getInt()
+      if value.hasKey("nextEligibleCheck") and value["nextEligibleCheck"].kind == JInt:
+        state.nextEligibleCheck = fromUnix(value["nextEligibleCheck"].getInt())
+      if value.hasKey("disabled") and value["disabled"].kind == JBool:
+        state.disabled = value["disabled"].getBool()
+      if value.hasKey("lastStatus") and value["lastStatus"].kind == JInt:
+        state.lastStatus = value["lastStatus"].getInt()
+      result[url] = state
   except CatchableError:
     result = initTable[string, FeedState]()
 
 proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateFile()) =
   createDir(path.parentDir)
   var node = newJObject()
-  for url, st in states:
+  for url, state in states:
     node[url] = %*{
-      "etag": st.etag,
-      "lastModified": st.lastModified,
-      "lastCheckedAt": st.lastCheckedAt.toUnix(),
-      "lastSuccessAt": st.lastSuccessAt.toUnix(),
-      "consecutiveNoChangeCount": st.consecutiveNoChangeCount,
-      "consecutiveErrorCount": st.consecutiveErrorCount,
-      "consecutive404Count": st.consecutive404Count,
-      "nextEligibleCheck": st.nextEligibleCheck.toUnix(),
-      "disabled": st.disabled,
-      "lastStatus": st.lastStatus,
+      "etag": state.etag,
+      "lastModified": state.lastModified,
+      "lastCheckedAt": state.lastCheckedAt.toUnix(),
+      "lastSuccessAt": state.lastSuccessAt.toUnix(),
+      "consecutiveNoChangeCount": state.consecutiveNoChangeCount,
+      "consecutiveErrorCount": state.consecutiveErrorCount,
+      "consecutive404Count": state.consecutive404Count,
+      "nextEligibleCheck": state.nextEligibleCheck.toUnix(),
+      "disabled": state.disabled,
+      "lastStatus": state.lastStatus,
     }
   writeFileAtomic(path, node.pretty)
 

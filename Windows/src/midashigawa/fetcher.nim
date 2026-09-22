@@ -83,8 +83,8 @@ proc fetchOne(hSession: HINTERNET, url: string, state: FeedState, args: FetchArg
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount = 0
       let prefixLen = min(1024, resp.body.len)
-      let cs = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
-      let utf8Body = transcodeToUtf8(resp.body, cs)
+      let charset = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
+      let utf8Body = transcodeToUtf8(resp.body, charset)
       let parsed = parseFeedBody(utf8Body, args.policy.maxItemsPerFeed, args.policy.maxAgeSeconds)
       if parsed.ok:
         let items = stampFeedUrl(parsed.items, url)
@@ -122,11 +122,11 @@ proc fetchOne(hSession: HINTERNET, url: string, state: FeedState, args: FetchArg
       newState.nextEligibleCheck = args.now + initDuration(seconds = args.policy.baseIntervalSec)
       result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
 
-  except CatchableError as e:
+  except CatchableError as err:
     newState.consecutiveErrorCount.inc
     newState.nextEligibleCheck = args.now + initDuration(
       seconds = computeErrorBackoffSec(newState, args.policy.baseIntervalSec))
-    result = FeedResult(url: url, ok: false, error: e.msg.splitLines()[0], newState: newState)
+    result = FeedResult(url: url, ok: false, error: err.msg.splitLines()[0], newState: newState)
 
 proc fetchWorker(args: FetchArgs) {.thread.} =
   ## Fetches args.urls (all already due) in order on one WinHTTP session,
@@ -168,10 +168,10 @@ proc fetchThreadProc(args: FetchArgs) {.thread.} =
   for i in 0 ..< workerCount:
     workerArgs[i] = args
     workerArgs[i].urls = @[]
-  var gi = 0
+  var groupIdx = 0
   for _, urls in groups:
-    workerArgs[gi mod workerCount].urls.add(urls)
-    inc gi
+    workerArgs[groupIdx mod workerCount].urls.add(urls)
+    inc groupIdx
 
   var workers: array[MaxFetchWorkers, Thread[FetchArgs]]
   for i in 0 ..< workerCount:
@@ -217,10 +217,10 @@ proc fetchAllAsync*(urls: seq[string], states: Table[string, FeedState],
 proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
   ## Non-blocking: returns (true, results) if a fetch completed since the
   ## last call, (false, @[]) otherwise.
-  let r = resultChannel.tryRecv()
-  if r.dataAvailable:
+  let recvResult = resultChannel.tryRecv()
+  if recvResult.dataAvailable:
     fetchInFlight = false
-    (true, r.msg)
+    (true, recvResult.msg)
   else:
     (false, @[])
 
@@ -235,15 +235,15 @@ proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[s
     let resp = httpGet(hSession, url, timeoutSec * 1000)
     if resp.statusCode == 200:
       let prefixLen = min(1024, resp.body.len)
-      let cs = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
-      let parsed = parseFeedBody(transcodeToUtf8(resp.body, cs), 10, 0)
+      let charset = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
+      let parsed = parseFeedBody(transcodeToUtf8(resp.body, charset), 10, 0)
       result.status = if parsed.ok: "OK" else: "Not a valid feed"
       if parsed.ok and parsed.items.len > 0: result.title = parsed.items[0].feedTitle
     else:
       result.status = $HttpCode(resp.statusCode)
   except WinHttpError:
     result.status = "Connection failed"
-  except CatchableError as e:
-    result.status = e.msg.splitLines()[0]
+  except CatchableError as err:
+    result.status = err.msg.splitLines()[0]
   finally:
     if hSession != nil: closeSession(hSession)
