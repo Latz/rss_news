@@ -74,7 +74,7 @@ proc segAccentBrush(gpu: Gpu, s: TickerState, seg: Segment, cutoff: Time): ComP 
 
 proc drawTicker(gpu: Gpu, s: TickerState) =
   if s.dwFmt == nil: return
-  let dc = gpu.dc
+  let dc = gpu.deviceContext
   let W = s.winW.float32; let H = s.winH.float32
   let pad = HorizPadPx.float32
   clear(dc, rgb(s.palette.bg, s.opacity.float32 / 255))
@@ -82,7 +82,7 @@ proc drawTicker(gpu: Gpu, s: TickerState) =
   if s.segments.len == 0:
     let emptyText =
       if s.enabledFeedCount == 0: "No feeds configured. Add one in Settings."
-      elif not s.hasLoadedOnce: "Loading headlines..."
+      elif not s.everDisplayed: "Loading feeds..."
       else: "No headlines available. Check your feeds in Settings."
     var emptyLayout = createLayout(s.dwFmtCenter, toUtf16Z(emptyText), W - pad * 2, H)
     if emptyLayout != nil:
@@ -177,7 +177,7 @@ proc renderLoop*(hwnd: HWND) {.thread.} =
     var lastTick = getMonoTime()
     discard timeBeginPeriod(1)   # Sleep() granularity for the FPS cap
     while gRenderRunning:
-      if gpu.dc == nil:
+      if gpu.deviceContext == nil:
         acquire(gSegLock)
         let gpuInitialized = initGpu(gpu, hwnd, gState.winW, gState.winH, paletteColors(gState.palette))
         gpu.themeGen = gState.themeGen

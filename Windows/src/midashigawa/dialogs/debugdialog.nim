@@ -128,5 +128,3 @@ proc showDebugDialog*(owner: HWND, getInfo: proc(): string {.closure.},
     (if w >= MIN_W: w.int32 else: WND_W), (if h >= MIN_H: h.int32 else: WND_H),
     owner, 0, GetModuleHandleW(nil), nil)
   setInfoText(gDlgHwnd)  # WM_CREATE's call runs before the window is shown and doesn't scroll
-  discard SetWindowPos(gDlgHwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                        SWP_NOMOVE or SWP_NOSIZE)

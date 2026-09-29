@@ -241,7 +241,6 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       gCtx.original = newCfg   # update baseline so Cancel won't revert past this point
       gCtx.current  = newCfg
       gCtx.onSave(newCfg)
-      retheme(hwnd)
     elif ctrlId == IDC_OK:
       let newCfg = readDialogToConfig(hwnd)
       gCtx.onSave(newCfg)
@@ -282,5 +281,3 @@ proc showSettingsDialog*(owner: HWND, cfg: Config,
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
     owner, 0, GetModuleHandleW(nil), nil)
-  discard SetWindowPos(gDlgHwnd, HWND_TOPMOST, 0, 0, 0, 0,
-                        SWP_NOMOVE or SWP_NOSIZE)

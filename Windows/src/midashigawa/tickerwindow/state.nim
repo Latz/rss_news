@@ -81,6 +81,8 @@ type TickerState* = object
   seenTimes*:      OrderedTable[string, Time]
   suppressed*:     seq[SuppressedHeadline]
   hasLoadedOnce*:  bool
+  everDisplayed*:  bool  # true once setHeadlines has run this session -- distinct from
+                         # hasLoadedOnce, which can already be true from yesterday's cache
   enabledFeedCount*: int  # 0 = show "no feeds configured" instead of "Loading..."
   oldAfterSeconds*:int
   removeAfterSecs*:int

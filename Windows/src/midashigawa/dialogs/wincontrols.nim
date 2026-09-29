@@ -3,6 +3,7 @@
 ## label/edit/checkbox/button children in a WM_CREATE handler.
 
 import std/strutils
+import std/tables
 import winim/lean
 import winim/inc/commdlg
 
@@ -50,6 +51,38 @@ const
   SwitchOnDark  = COLORREF(0x002C681E)  # dimmed for dark mode: RGB 1E 68 2C
   SwitchOffDark = COLORREF(0x001A1A80)  # RGB 80 1A 1A
 
+# -- Toggle animation: a switch slides/crossfades from its old to its new
+# state over a few ticks instead of snapping. GWLP_USERDATA stays the
+# authoritative logical (target) state throughout, so getCheckBox/setCheckBox
+# always reflect it instantly; gSwitchAnims only tracks the visual progress.
+
+const
+  SwitchAnimStepMs  = 15'i32              # timer tick interval
+  SwitchAnimTotalMs = 165'i32             # total animation duration
+  SwitchAnimSteps   = SwitchAnimTotalMs div SwitchAnimStepMs
+
+type
+  SwitchAnimState = object
+    fromProgress: float   # visual progress (0.0=off..1.0=on) when the click landed
+    toProgress: float     # target progress, mirrors GWLP_USERDATA
+    step: int32           # ticks elapsed so far
+
+var gSwitchAnims = initTable[HWND, SwitchAnimState]()
+
+proc easeOutCubic(t: float): float =
+  let inv = 1.0 - t
+  1.0 - inv * inv * inv
+
+proc switchProgress(ctrl: HWND): float =
+  ## Visual progress for drawing: interpolated while animating, else the
+  ## instant logical state from GWLP_USERDATA.
+  if gSwitchAnims.hasKey(ctrl):
+    let anim = gSwitchAnims[ctrl]
+    let t = easeOutCubic(min(1.0, anim.step.float / SwitchAnimSteps.float))
+    anim.fromProgress + (anim.toProgress - anim.fromProgress) * t
+  else:
+    (if GetWindowLongPtrW(ctrl, GWLP_USERDATA) != 0: 1.0 else: 0.0)
+
 proc isSwitch(ctrl: HWND): bool =
   ctrl != 0 and (GetWindowLongW(ctrl, GWL_STYLE) and 0xF) == BS_OWNERDRAW
 
@@ -63,6 +96,9 @@ proc setCheckBox*(hwnd: HWND, id: int, on: bool) =
   let ctrl = GetDlgItem(hwnd, id.int32)
   if isSwitch(ctrl):
     discard SetWindowLongPtrW(ctrl, GWLP_USERDATA, if on: 1 else: 0)
+    # programmatic set: snap instantly, cancel any in-flight animation
+    gSwitchAnims.del(ctrl)
+    discard KillTimer(hwnd, UINT_PTR(ctrl))
     discard InvalidateRect(ctrl, nil, FALSE)
   else:
     discard SendMessageW(ctrl, BM_SETCHECK, if on: BST_CHECKED else: BST_UNCHECKED, 0)
@@ -79,7 +115,7 @@ proc makeLabel*(parent: HWND, text: string, x, y, w, h: int32) =
 proc makeEdit*(parent: HWND, text: string, x, y, w, h, id: int32,
               multiline = false): HWND =
   let multiStyle = if multiline: ES_MULTILINE or ES_WANTRETURN or WS_VSCROLL or ES_AUTOVSCROLL else: 0
-  let style = DWORD(WS_CHILD or WS_VISIBLE or WS_BORDER or ES_AUTOHSCROLL or multiStyle)
+  let style = DWORD(WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL or multiStyle)
   result = CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "EDIT", text,
     style, x, y, w, h, parent, HMENU(id),
     GetModuleHandleW(nil), nil)
@@ -97,8 +133,12 @@ proc makeSwitch*(parent: HWND, text: string, labelX, switchX, y, id: int32,
   discard SetWindowLongPtrW(result, GWLP_USERDATA, if checked: 1 else: 0)
 
 proc makeButton*(parent: HWND, text: string, x, y, w, h, id: int32) =
+  # WS_CLIPSIBLINGS: without it, an overlapping sibling repainting itself
+  # (e.g. a background panel) isn't clipped against this button's rect and
+  # can paint straight over it, regardless of Z-order (see feedmanager.nim's
+  # toolbar panel).
   discard CreateWindowExW(DWORD(0), "BUTTON", text,
-    DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
+    DWORD(WS_CHILD or WS_VISIBLE or WS_CLIPSIBLINGS or BS_PUSHBUTTON),
     x, y, w, h, parent, HMENU(id), GetModuleHandleW(nil), nil)
 
 var gUiFont: HFONT
@@ -161,31 +201,68 @@ proc applyTheme(hwnd: HWND) =
   discard EnumChildWindows(hwnd, setChildTheme, 0)
   discard RedrawWindow(hwnd, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN or RDW_FRAME)
 
+const SwitchSuperSample = 4'i32  # supersample factor for the offscreen render (fake AA via HALFTONE downscale)
+
+proc lerpColor(fromColor, toColor: COLORREF, t: float): COLORREF =
+  let a = fromColor.int; let b = toColor.int
+  template lerpByte(shift: int): int =
+    let av = (a shr shift) and 0xFF
+    let bv = (b shr shift) and 0xFF
+    int(av.float + (bv.float - av.float) * t)
+  COLORREF(lerpByte(0) or (lerpByte(8) shl 8) or (lerpByte(16) shl 16))
+
 proc drawSwitch(drawItem: ptr DRAWITEMSTRUCT) =
-  let isOn = GetWindowLongPtrW(drawItem.hwndItem, GWLP_USERDATA) != 0
+  let progress = switchProgress(drawItem.hwndItem)   # 0.0=off .. 1.0=on, incl. mid-animation
   let enabled = (drawItem.itemState and ODS_DISABLED) == 0
   let itemRect = drawItem.rcItem
   let width = itemRect.right - itemRect.left
   let height = itemRect.bottom - itemRect.top
   discard FillRect(drawItem.hDC, unsafeAddr drawItem.rcItem, if gDark: gDarkBrush else: GetSysColorBrush(COLOR_BTNFACE))
-  var track = if gDark: (if isOn: SwitchOnDark else: SwitchOffDark)
-              else:     (if isOn: SwitchOn else: SwitchOff)
+
+  var track = lerpColor(if gDark: SwitchOffDark else: SwitchOff,
+                         if gDark: SwitchOnDark else: SwitchOn, progress)
   if not enabled:   # washed out
     let red = (track.int and 0xFF); let green = (track.int shr 8) and 0xFF; let blue = (track.int shr 16) and 0xFF
     track = COLORREF(((blue + 255) div 2 shl 16) or ((green + 255) div 2 shl 8) or ((red + 255) div 2))
+
+  # Render the pill + knob at N x scale into an offscreen bitmap, then
+  # StretchBlt it down with HALFTONE: cheap area-averaged AA without GDI+.
+  let bigW = width * SwitchSuperSample
+  let bigH = height * SwitchSuperSample
+  let memDC = CreateCompatibleDC(drawItem.hDC)
+  let memBmp = CreateCompatibleBitmap(drawItem.hDC, bigW, bigH)
+  let oldBmp = SelectObject(memDC, cast[HGDIOBJ](memBmp))
+
+  var bigRect = RECT(left: 0, top: 0, right: bigW, bottom: bigH)
+  discard FillRect(memDC, addr bigRect, if gDark: gDarkBrush else: GetSysColorBrush(COLOR_BTNFACE))
+
   let brTrack = CreateSolidBrush(track)
   let brKnob  = CreateSolidBrush(if gDark: COLORREF(0x00000000) else: COLORREF(0x00FFFFFF))  # black knob in dark mode
-  let oldBrush = SelectObject(drawItem.hDC, cast[HGDIOBJ](brTrack))
-  let oldPen  = SelectObject(drawItem.hDC, GetStockObject(NULL_PEN))
-  discard RoundRect(drawItem.hDC, itemRect.left, itemRect.top, itemRect.right + 1, itemRect.bottom + 1, height, height)
-  discard SelectObject(drawItem.hDC, cast[HGDIOBJ](brKnob))
-  let knobDiameter = height - 6                                   # knob diameter, 3 px margin
-  let knobX = if isOn: itemRect.left + width - 3 - knobDiameter else: itemRect.left + 3
-  discard Ellipse(drawItem.hDC, knobX, itemRect.top + 3, knobX + knobDiameter + 1, itemRect.top + 3 + knobDiameter + 1)
-  discard SelectObject(drawItem.hDC, oldBrush)
-  discard SelectObject(drawItem.hDC, oldPen)
+  let oldBrush = SelectObject(memDC, cast[HGDIOBJ](brTrack))
+  let oldPen  = SelectObject(memDC, GetStockObject(NULL_PEN))
+  discard RoundRect(memDC, 0, 0, bigW + SwitchSuperSample, bigH + SwitchSuperSample, bigH, bigH)
+  discard SelectObject(memDC, cast[HGDIOBJ](brKnob))
+  let knobDiameter = (height - 6) * SwitchSuperSample             # knob diameter, 3 px margin
+  let knobMargin = 3 * SwitchSuperSample
+  let knobTravel = bigW - 2 * knobMargin - knobDiameter
+  let knobX = knobMargin + int32(knobTravel.float * progress)
+  discard Ellipse(memDC, knobX, knobMargin, knobX + knobDiameter + SwitchSuperSample,
+                   knobMargin + knobDiameter + SwitchSuperSample)
+  discard SelectObject(memDC, oldBrush)
+  discard SelectObject(memDC, oldPen)
   discard DeleteObject(cast[HGDIOBJ](brTrack))
   discard DeleteObject(cast[HGDIOBJ](brKnob))
+
+  # HALFTONE needs SetBrushOrgEx (per MSDN) so the dither pattern doesn't shift.
+  discard SetStretchBltMode(drawItem.hDC, HALFTONE)
+  discard SetBrushOrgEx(drawItem.hDC, 0, 0, nil)
+  discard StretchBlt(drawItem.hDC, itemRect.left, itemRect.top, width, height,
+                      memDC, 0, 0, bigW, bigH, SRCCOPY)
+
+  discard SelectObject(memDC, oldBmp)
+  discard DeleteObject(cast[HGDIOBJ](memBmp))
+  discard DeleteDC(memDC)
+
   if (drawItem.itemState and ODS_FOCUS) != 0:
     var focusRect = itemRect
     InflateRect(addr focusRect, 1, 1)
@@ -208,8 +285,40 @@ proc handleThemeMsg*(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
     # a click on a switch flips it; the parent's own handler still runs afterwards
     if HIWORD(wParam) == BN_CLICKED and isSwitch(HWND(lParam)):
       let switchCtrl = HWND(lParam)
-      discard SetWindowLongPtrW(switchCtrl, GWLP_USERDATA, if GetWindowLongPtrW(switchCtrl, GWLP_USERDATA) != 0: 0 else: 1)
+      let nowOn = GetWindowLongPtrW(switchCtrl, GWLP_USERDATA) == 0
+      # animate from wherever it visually is now (so a click mid-animation
+      # reverses smoothly instead of jumping) -- must read this BEFORE flipping
+      # GWLP_USERDATA, since the non-animating fallback in switchProgress reads it
+      let fromProgress = switchProgress(switchCtrl)
+      discard SetWindowLongPtrW(switchCtrl, GWLP_USERDATA, if nowOn: 1 else: 0)
+      gSwitchAnims[switchCtrl] = SwitchAnimState(
+        fromProgress: fromProgress,
+        toProgress: (if nowOn: 1.0 else: 0.0),
+        step: 0)
+      discard SetTimer(hwnd, UINT_PTR(switchCtrl), UINT(SwitchAnimStepMs), nil)
       discard InvalidateRect(switchCtrl, nil, FALSE)
+    return false
+  of WM_TIMER:
+    let switchCtrl = HWND(wParam)   # timer ID is the switch's own HWND
+    if not gSwitchAnims.hasKey(switchCtrl):
+      return false                  # not ours: let other timers (e.g. TIMER_REFRESH) through
+    var anim = gSwitchAnims[switchCtrl]
+    inc anim.step
+    if anim.step >= SwitchAnimSteps:
+      gSwitchAnims.del(switchCtrl)
+      discard KillTimer(hwnd, UINT_PTR(switchCtrl))
+    else:
+      gSwitchAnims[switchCtrl] = anim
+    discard InvalidateRect(switchCtrl, nil, FALSE)
+    res = 0
+    return true
+  of WM_DESTROY:
+    var toRemove: seq[HWND]
+    for ctrl in gSwitchAnims.keys:
+      if IsChild(hwnd, ctrl) != 0: toRemove.add(ctrl)
+    for ctrl in toRemove:
+      discard KillTimer(hwnd, UINT_PTR(ctrl))
+      gSwitchAnims.del(ctrl)
     return false
   of WM_ERASEBKGND:
     if not gDark: return false

@@ -39,6 +39,7 @@ proc setHeadlines*(feedResults: seq[FeedResult]) =
   gState.headlines     = keptHeadlines
   gState.suppressed    = suppressed
   gState.hasLoadedOnce = true
+  gState.everDisplayed = true
   let (segs, width) = buildSegments(gState)
   installLayout(gState, segs, width)
   # drop start-up/parse pages from the working set; they fault back in only if needed

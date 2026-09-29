@@ -19,6 +19,10 @@ type
     opWaitCell    ## wait until cell (row n, column 3) of list view `id` is no longer "Testing..."/"Untested"
     opSleep       ## sleep `n` ms
     opClose       ## WM_CLOSE
+    opKeyDown     ## WM_KEYDOWN with virtual-key code `n` on control `id`
+    opCheckHitTest ## logs a mismatch if the real screen point at control `id`'s
+                    ## center doesn't hit-test back to that same control (a
+                    ## sibling drawn on top would silently eat its clicks)
 
   Step* = object
     cls*: string
@@ -104,6 +108,26 @@ proc runSteps() {.thread.} =
       of opClose:
         discard PostMessageW(win, WM_CLOSE, 0, 0)
         sleep(80)
+      of opKeyDown:
+        discard PostMessageW(child, WM_KEYDOWN, WPARAM(s.n), 0)
+        sleep(80)
+      of opCheckHitTest:
+        # otherwise a window from the desktop's other, unrelated apps can
+        # legitimately be topmost over part of this one and produce a
+        # mismatch that has nothing to do with this dialog's own Z-order
+        discard SetForegroundWindow(win)
+        sleep(30)
+        var rect: RECT
+        discard GetWindowRect(child, addr rect)
+        var pt: POINT
+        pt.x = (rect.left + rect.right) div 2
+        pt.y = (rect.top + rect.bottom) div 2
+        let hit = WindowFromPoint(pt)
+        if hit != child:
+          var hitClass: array[64, WCHAR]
+          discard GetClassNameW(hit, cast[LPWSTR](addr hitClass[0]), 63)
+          gLog.add("hit-test mismatch for control " & $s.id & ": got " & $hit &
+                    " class=" & $cast[WideCString](addr hitClass[0]) & ", want " & $child)
       of opSleep: discard
 
 proc startRobot*(steps: seq[Step]) =

@@ -13,38 +13,55 @@ import ../opml
 import ./wincontrols
 
 const
-  FM_CLASS*   = "DTFeeds"
-  EDIT_CLASS* = "DTFeedEdit"
-  GLOBALFILTERS_CLASS* = "DTGlobalFilters"
-  HIGHLIGHTKEYWORDS_CLASS* = "DTHighlightKeywords"
-  FM_W = 664
-  FM_H = 502
+  FM_CLASS*   = "DTFeeds"                       # window class of the Manage Feeds dialog itself
+  EDIT_CLASS* = "DTFeedEdit"                    # window class of the Add/Edit-feed sub-dialog
+  GLOBALFILTERS_CLASS* = "DTGlobalFilters"      # window class of the Global Filters sub-dialog
+  HIGHLIGHTKEYWORDS_CLASS* = "DTHighlightKeywords" # window class of the Global Highlight Keywords sub-dialog
+  FM_W = 620                                    # Manage Feeds dialog width, px
+  FM_H = 440                                    # Manage Feeds dialog height, px
 
-  IDC_LIST*    = 5001
-  IDC_ADD*     = 5002
-  IDC_EDIT*    = 5003
-  IDC_DELETE*  = 5004
-  IDC_TESTSEL* = 5005
-  IDC_TESTALL* = 5006
-  IDC_UP*      = 5007
-  IDC_DOWN*    = 5008
-  IDC_GLOBALFILTERS* = 5009
-  IDC_HIGHLIGHTKEYWORDS* = 5010
-  IDC_IMPORTOPML* = 5011
-  IDC_EXPORTOPML* = 5012
-  IDC_OK*      = IDOK
-  IDC_CANCEL*  = IDCANCEL
+  FM_MarginPx    = 12'i32                       # outer margin around the dialog's content
+  FM_ToolbarH    = 26'i32                       # height of a single row of toolbar buttons
+  FM_PanelPad    = 7'i32                        # inside the toolbar panel, around the buttons
+  FM_PanelH      = FM_ToolbarH + 2 * FM_PanelPad # total toolbar panel height (buttons + padding)
+  FM_PanelFooterGapY = 16'i32                   # panel-to-OK/Cancel gap (vs. 0 list-to-panel)
+  FM_BtnGapX     = 6'i32                        # horizontal gap between adjacent toolbar buttons
+  FM_AddW        = 55'i32                       # "Add" button width, px
+  FM_EditW       = 55'i32                       # "Edit" button width, px
+  FM_DeleteW     = 65'i32                       # "Delete" button width, px
+  FM_ArrowW      = 30'i32                       # Move Up / Move Down button width, px
+  FM_ToolsW      = 90'i32                       # "Tools" menu button width, px
+  FM_IeW         = 140'i32                      # Import/Export OPML button width, px
+  FM_OkW         = 80'i32                       # "OK" button width, px
+  FM_CancelW     = 88'i32                       # "Cancel" button width, px
 
-  IDC_URL*     = 5101
-  IDC_NAME*    = 5102
-  IDC_EXCLUDE* = 5103
-  IDC_GLOBALFILTERS_TEXT* = 5104
-  IDC_HIGHLIGHT* = 5105
-  IDC_HIGHLIGHTKEYWORDS_TEXT* = 5106
-  IDC_REFRESHOVERRIDE* = 5107
+  IDC_LIST*    = 5001                           # feed ListView control
+  IDC_ADD*     = 5002                           # opens the Add-feed sub-dialog
+  IDC_EDIT*    = 5003                           # opens the Edit-feed sub-dialog for the selection
+  IDC_DELETE*  = 5004                           # removes the selected feed (after confirmation)
+  IDC_TESTSEL* = 5005                           # runs an HTTP check on the selected feed(s)
+  IDC_TESTALL* = 5006                           # runs an HTTP check on every feed
+  IDC_UP*      = 5007                           # moves the selected feed up in the list
+  IDC_DOWN*    = 5008                           # moves the selected feed down in the list
+  IDC_GLOBALFILTERS* = 5009                     # opens the Global Filters sub-dialog
+  IDC_HIGHLIGHTKEYWORDS* = 5010                 # opens the Global Highlight Keywords sub-dialog
+  IDC_IMPORTOPML* = 5011                        # imports feeds from an OPML file
+  IDC_EXPORTOPML* = 5012                        # exports the feed list as an OPML file
+  IDC_TOOLSMENU* = 5013                         # dropdown holding the OPML import/export commands
+  IDC_IEMENU*    = 5014                         # dropdown holding Global Filters/Highlight commands
+  IDC_TOOLBARPANEL* = 5015                      # static panel that groups the toolbar buttons
+  IDC_OK*      = IDOK                           # standard OK button, accepts gFeeds
+  IDC_CANCEL*  = IDCANCEL                       # standard Cancel button, discards changes
 
-  WM_TESTDONE  = WM_APP + 21
-  TIMER_BUTTONS = 1
+  IDC_URL*     = 5101                           # feed URL edit field (Add/Edit sub-dialog)
+  IDC_NAME*    = 5102                           # custom display-name edit field
+  IDC_EXCLUDE* = 5103                           # per-feed exclude-keywords edit field
+  IDC_GLOBALFILTERS_TEXT* = 5104                # multi-line text box in the Global Filters dialog
+  IDC_HIGHLIGHT* = 5105                         # per-feed highlight-keywords edit field
+  IDC_HIGHLIGHTKEYWORDS_TEXT* = 5106            # multi-line text box in the Highlight Keywords dialog
+  IDC_REFRESHOVERRIDE* = 5107                   # per-feed refresh-interval override edit field
+
+  WM_TESTDONE  = WM_APP + 21                    # posted by a worker thread when a feed test finishes
 
 type
   TestArgs = object
@@ -109,27 +126,29 @@ proc syncChecks(hwnd: HWND) =
   for idx in 0 ..< gFeeds.len: gFeeds[idx].enabled = isChecked(hwnd, idx)
 
 proc updateButtons(hwnd: HWND) =
+  ## Test Selected/Test All aren't real controls any more (they live in the
+  ## Tools menu, greyed there at open time instead) -- only the toolbar
+  ## buttons need their enabled state kept in sync with the selection.
   let selectedIndex = selectedRow(hwnd)
   let hasSelection = selectedIndex >= 0
-  let testsIdle = not gTestRunning.load()
   proc setEnabled(id: int, enable: bool) = discard EnableWindow(GetDlgItem(hwnd, id.int32), if enable: TRUE else: FALSE)
   setEnabled IDC_EDIT, hasSelection
   setEnabled IDC_DELETE, hasSelection
   setEnabled IDC_UP, hasSelection and selectedIndex > 0
   setEnabled IDC_DOWN, hasSelection and selectedIndex < gFeeds.len - 1
-  setEnabled IDC_TESTSEL, hasSelection and testsIdle
-  setEnabled IDC_TESTALL, gFeeds.len > 0 and testsIdle
 
 proc fillList(hwnd: HWND, select = -1) =
   ## Rebuilds the rows from the working list (keeping/putting the selection).
-  discard SendMessageW(listView(hwnd), LVM_DELETEALLITEMS, 0, 0)
+  let list = listView(hwnd)
+  discard SendMessageW(list, WM_SETREDRAW, WPARAM(0), 0) # avoid the delete/rebuild flicker
+  discard SendMessageW(list, LVM_DELETEALLITEMS, 0, 0)
   for idx, feed in gFeeds:
     var item: LVITEMW
     item.mask = LVIF_TEXT
     item.iItem = int32(idx)
     let empty = newWideCString("")
     item.pszText = cast[LPWSTR](unsafeAddr empty[0])
-    discard SendMessageW(listView(hwnd), LVM_INSERTITEMW, 0, cast[LPARAM](addr item))
+    discard SendMessageW(list, LVM_INSERTITEMW, 0, cast[LPARAM](addr item))
     setChecked(hwnd, idx, feed.enabled)
     cellText(idx, 1, displayName(feed), hwnd)
     cellText(idx, 2, feed.url, hwnd)
@@ -138,8 +157,11 @@ proc fillList(hwnd: HWND, select = -1) =
     var item: LVITEMW
     item.stateMask = LVIS_SELECTED or LVIS_FOCUSED
     item.state     = LVIS_SELECTED or LVIS_FOCUSED
-    discard SendMessageW(listView(hwnd), LVM_SETITEMSTATE, WPARAM(select), cast[LPARAM](addr item))
-    discard SendMessageW(listView(hwnd), LVM_ENSUREVISIBLE, WPARAM(select), 0)
+    discard SendMessageW(list, LVM_SETITEMSTATE, WPARAM(select), cast[LPARAM](addr item))
+    discard SendMessageW(list, LVM_ENSUREVISIBLE, WPARAM(select), 0)
+    discard SetFocus(list)
+  discard SendMessageW(list, WM_SETREDRAW, WPARAM(1), 0)
+  discard InvalidateRect(list, nil, TRUE)
   updateButtons(hwnd)
 
 # ── Add / Edit sub-dialog ────────────────────────────────────────────────────
@@ -360,6 +382,37 @@ proc doExportOpml(hwnd: HWND) =
     discard MessageBoxW(hwnd, newWideCString("Could not write the file:\n" & err.msg),
                         "Export OPML", MB_OK or MB_ICONERROR)
 
+proc showButtonMenu(hwnd: HWND, buttonId: int, menu: HMENU) =
+  ## Drops `menu` below the toolbar button `buttonId`; the chosen item (if
+  ## any) arrives back as an ordinary WM_COMMAND, same as the same ID would
+  ## if it were still a plain button -- see feedManagerWndProc's WM_COMMAND,
+  ## which doesn't care where an ID came from.
+  var btnRect: RECT
+  discard GetWindowRect(GetDlgItem(hwnd, buttonId.int32), addr btnRect)
+  discard SetForegroundWindow(hwnd)
+  discard TrackPopupMenu(menu, TPM_LEFTALIGN, btnRect.left, btnRect.bottom, 0, hwnd, nil)
+  discard DestroyMenu(menu)
+  discard PostMessageW(hwnd, WM_NULL, 0, 0)   # nudges the loop to dispatch the posted command promptly
+
+proc showToolsMenu(hwnd: HWND) =
+  let hasSelection = selectedRow(hwnd) >= 0
+  let testsIdle = not gTestRunning.load()
+  let menu = CreatePopupMenu()
+  discard AppendMenuW(menu, UINT(if hasSelection and testsIdle: MF_STRING else: MF_STRING or MF_GRAYED),
+                      UINT_PTR(IDC_TESTSEL), "Test Selected")
+  discard AppendMenuW(menu, UINT(if gFeeds.len > 0 and testsIdle: MF_STRING else: MF_STRING or MF_GRAYED),
+                      UINT_PTR(IDC_TESTALL), "Test All")
+  discard AppendMenuW(menu, MF_SEPARATOR, 0, "")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_GLOBALFILTERS), "Global Filters...")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_HIGHLIGHTKEYWORDS), "Highlight Keywords...")
+  showButtonMenu(hwnd, IDC_TOOLSMENU, menu)
+
+proc showImportExportMenu(hwnd: HWND) =
+  let menu = CreatePopupMenu()
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_IMPORTOPML), "Import OPML...")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_EXPORTOPML), "Export OPML...")
+  showButtonMenu(hwnd, IDC_IEMENU, menu)
+
 proc editSelected(hwnd: HWND) =
   let selectedIndex = selectedRow(hwnd)
   if selectedIndex < 0: return
@@ -404,6 +457,59 @@ proc headerCustomDraw(lParam: LPARAM, header: HWND): LRESULT =
     return CDRF_SKIPDEFAULT
   CDRF_DODEFAULT
 
+proc listItemCustomDraw(lParam: LPARAM): LRESULT =
+  ## Always paint a selected row with the active-highlight colours, even
+  ## while the list has lost keyboard focus to a toolbar button (Move
+  ## Up/Down etc.) -- otherwise the selection briefly looks like it
+  ## vanished, since the default unfocused-selection colour is barely
+  ## distinguishable from the background.
+  let customDraw = cast[LPNMLVCUSTOMDRAW](lParam)
+  if customDraw.nmcd.dwDrawStage == CDDS_PREPAINT: return CDRF_NOTIFYITEMDRAW
+  if customDraw.nmcd.dwDrawStage == CDDS_ITEMPREPAINT:
+    # nmcd.uItemState isn't reliable here -- ask the list directly instead.
+    let state = SendMessageW(customDraw.nmcd.hdr.hwndFrom, LVM_GETITEMSTATE,
+                              WPARAM(customDraw.nmcd.dwItemSpec), LPARAM(LVIS_SELECTED))
+    if (state and LVIS_SELECTED) != 0:
+      customDraw.clrTextBk = COLORREF(GetSysColor(COLOR_HIGHLIGHT))
+      customDraw.clrText   = COLORREF(GetSysColor(COLOR_HIGHLIGHTTEXT))
+      return CDRF_NEWFONT
+  CDRF_DODEFAULT
+
+proc showRowContextMenu(list: HWND, x, y: int32) =
+  ## `x, y` are screen coordinates, or (-1, -1) for a keyboard-invoked menu
+  ## (Shift+F10 / the Menu key) -- then the already-selected row is the
+  ## target, anchored at its own rect instead of a click point. For a real
+  ## right-click, hit-test to find and select the row actually clicked.
+  let parent = GetParent(list)
+  var screenX = x
+  var screenY = y
+  if x == -1 and y == -1:
+    let sel = SendMessageW(list, LVM_GETNEXTITEM, WPARAM(-1), LPARAM(LVNI_SELECTED)).int
+    if sel < 0: return
+    var rect: RECT
+    discard ListView_GetItemRect(list, int32(sel), addr rect, LVIR_BOUNDS)
+    var pt = POINT(x: rect.left, y: rect.bottom)
+    discard ClientToScreen(list, addr pt)
+    screenX = pt.x; screenY = pt.y
+  else:
+    var pt = POINT(x: x, y: y)
+    discard ScreenToClient(list, addr pt)
+    var hit: LVHITTESTINFO
+    hit.pt = pt
+    let row = ListView_HitTest(list, addr hit)
+    if row < 0: return
+    var item: LVITEMW
+    item.stateMask = LVIS_SELECTED or LVIS_FOCUSED
+    item.state     = LVIS_SELECTED or LVIS_FOCUSED
+    discard SendMessageW(list, LVM_SETITEMSTATE, WPARAM(row), cast[LPARAM](addr item))
+  let menu = CreatePopupMenu()
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_EDIT), "Edit...")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_DELETE), "Delete")
+  discard SetForegroundWindow(parent)
+  discard TrackPopupMenu(menu, TPM_RIGHTBUTTON, screenX, screenY, 0, parent, nil)
+  discard DestroyMenu(menu)
+  discard PostMessageW(parent, WM_NULL, 0, 0)
+
 proc listSubclassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
                       idSubclass: UINT_PTR, refData: DWORD_PTR): LRESULT {.stdcall.} =
   # the header reports its custom-draw stages to its parent, the list view
@@ -411,19 +517,32 @@ proc listSubclassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
     let notifyHeader = cast[ptr NMHDR](lParam)
     if notifyHeader.code == UINT(NM_CUSTOMDRAW) and notifyHeader.hwndFrom == HWND(SendMessageW(hwnd, 0x101F, 0, 0)):
       return headerCustomDraw(lParam, notifyHeader.hwndFrom)
+  if msg == WM_CONTEXTMENU:
+    showRowContextMenu(hwnd, GET_X_LPARAM(lParam).int32, GET_Y_LPARAM(lParam).int32)
+    return 0
+  if msg == WM_KEYDOWN and wParam == WPARAM(VK_DELETE):
+    discard SendMessageW(GetParent(hwnd), WM_COMMAND, WPARAM(IDC_DELETE), 0)
+    return 0
   DefSubclassProc(hwnd, msg, wParam, lParam)
 
 proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
+    # list on top, directly attached (no gap) to a bordered toolbar panel
+    # (management | reorder | bundled menus) below it, then OK/Cancel
+    let footerY = FM_H - FM_MarginPx - 28
+    let panelY = footerY - FM_PanelFooterGapY - FM_PanelH
+    let listY = FM_MarginPx
+    let listW = FM_W - 2 * FM_MarginPx
+    let listH = panelY - listY
     let list = CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "SysListView32", "",
       DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or LVS_REPORT or LVS_SINGLESEL or LVS_SHOWSELALWAYS),
-      12, 12, 496, 340, hwnd, HMENU(IDC_LIST), GetModuleHandleW(nil), nil)
+      FM_MarginPx, listY, listW, listH, hwnd, HMENU(IDC_LIST), GetModuleHandleW(nil), nil)
     discard SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
       LPARAM(LVS_EX_CHECKBOXES or LVS_EX_FULLROWSELECT or LVS_EX_DOUBLEBUFFER))
     var col = 0'i32
-    for (title, colWidth) in [("Enabled", 64'i32), ("Display Name", 150'i32), ("URL", 150'i32), ("Status", 110'i32)]:
+    for (title, colWidth) in [("Enabled", 64'i32), ("Display Name", 150'i32), ("URL", 260'i32), ("Status", 110'i32)]:
       let wideTitle = newWideCString(title)
       var colInfo: LVCOLUMNW
       colInfo.mask    = LVCF_TEXT or LVCF_WIDTH
@@ -431,25 +550,55 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
       colInfo.pszText = cast[LPWSTR](unsafeAddr wideTitle[0])
       discard SendMessageW(list, LVM_INSERTCOLUMNW, WPARAM(col), cast[LPARAM](addr colInfo))
       inc col
-    makeButton(hwnd, "Add...",         520,  12, 112, 28, IDC_ADD)
-    makeButton(hwnd, "Edit...",        520,  46, 112, 28, IDC_EDIT)
-    makeButton(hwnd, "Delete",         520,  80, 112, 28, IDC_DELETE)
-    makeButton(hwnd, "Test Selected",  520, 142, 112, 28, IDC_TESTSEL)
-    makeButton(hwnd, "Test All",       520, 176, 112, 28, IDC_TESTALL)
-    makeButton(hwnd, "Global Filters...", 520, 210, 112, 28, IDC_GLOBALFILTERS)
-    makeButton(hwnd, "Move Up",        520, 238, 112, 28, IDC_UP)
-    makeButton(hwnd, "Move Down",      520, 272, 112, 28, IDC_DOWN)
-    makeButton(hwnd, "Highlight Keywords...", 520, 306, 112, 28, IDC_HIGHLIGHTKEYWORDS)
-    makeButton(hwnd, "Import OPML...", 520, 344, 112, 28, IDC_IMPORTOPML)
-    makeButton(hwnd, "Export OPML...", 520, 378, 112, 28, IDC_EXPORTOPML)
-    makeButton(hwnd, "OK",     456, 416, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", 544, 416, 88, 28, IDC_CANCEL)
+
+    # an empty, headerless, row-less SysListView32 -- not a real list, just a
+    # background panel for the toolbar buttons. Same control class as the
+    # feed list above, so it goes through the exact same theming path
+    # (setChildTheme/darkListColors) and its border and fill are guaranteed
+    # to match pixel-for-pixel, in both light and dark mode, without having
+    # to reverse-engineer and duplicate the ListView's own themed rendering.
+    let panel = CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "SysListView32", "",
+      DWORD(WS_CHILD or WS_VISIBLE or WS_CLIPSIBLINGS or LVS_REPORT or LVS_NOCOLUMNHEADER),
+      FM_MarginPx, panelY, listW, FM_PanelH, hwnd, HMENU(IDC_TOOLBARPANEL), GetModuleHandleW(nil), nil)
+    darkListColors(panel)
+    let toolbarY = panelY + FM_PanelPad
+    # three related-action clusters (manage / reorder / menus): tight gap
+    # within a group, a bigger gap between groups -- spread evenly across
+    # the panel's inner width, instead of fixed gaps
+    let toolbarGroups = @[
+      @[("Add", FM_AddW, IDC_ADD), ("Edit", FM_EditW, IDC_EDIT), ("Delete", FM_DeleteW, IDC_DELETE)],
+      @[("▲", FM_ArrowW, IDC_UP), ("▼", FM_ArrowW, IDC_DOWN)],
+      @[("Tools ▾", FM_ToolsW, IDC_TOOLSMENU), ("Import / Export ▾", FM_IeW, IDC_IEMENU)]]
+    var buttonsW = 0'i32
+    var innerGaps = 0'i32
+    for group in toolbarGroups:
+      for (_, w, _) in group: buttonsW += w
+      innerGaps += int32(group.len - 1)
+    let groupGap = (listW - 2 * FM_PanelPad - buttonsW - innerGaps * FM_BtnGapX) div int32(toolbarGroups.len - 1)
+    var x = FM_MarginPx + FM_PanelPad
+    for groupIdx, group in toolbarGroups:
+      for btnIdx, (label, w, id) in group:
+        makeButton(hwnd, label, x, toolbarY, w, FM_ToolbarH, id.int32)
+        x += w + (if btnIdx < group.len - 1: FM_BtnGapX else: 0)
+      if groupIdx < toolbarGroups.len - 1: x += groupGap
+
+    let cancelX = FM_W - FM_MarginPx - FM_CancelW
+    let okX = cancelX - FM_BtnGapX - FM_OkW
+    makeButton(hwnd, "OK",     okX,     footerY, FM_OkW, 28, IDC_OK)
+    makeButton(hwnd, "Cancel", cancelX, footerY, FM_CancelW, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
+    # applyModernStyle's SetWindowTheme(panel, ...) pass re-inserts the panel
+    # at the top of the sibling Z-order as a side effect, silently covering
+    # the toolbar buttons and eating their clicks (confirmed via
+    # WindowFromPoint) even though they still paint on top visually -- push
+    # it back behind everything else, now that no further theming will touch it.
+    # (WS_CLIPSIBLINGS on the panel and the buttons keeps this fix from being
+    # undone by the panel's own later repaints, e.g. on focus changes.)
+    discard SetWindowPos(panel, HWND_BOTTOM, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
     darkListColors(list)
     discard SetWindowSubclass(list, listSubclassProc, 1, 0)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     fillList(hwnd, if gFeeds.len > 0: 0 else: -1)
-    discard SetTimer(hwnd, TIMER_BUTTONS, 500, nil)   # re-enables the Test buttons when a run ends
     result = 0
 
   of WM_NOTIFY:
@@ -457,10 +606,7 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     if notifyHeader.idFrom == UINT_PTR(IDC_LIST):
       if notifyHeader.code == UINT(LVN_ITEMCHANGED): updateButtons(hwnd)
       elif notifyHeader.code == UINT(NM_DBLCLK): editSelected(hwnd)
-    result = 0
-
-  of WM_TIMER:
-    updateButtons(hwnd)
+      elif notifyHeader.code == UINT(NM_CUSTOMDRAW): return listItemCustomDraw(lParam)
     result = 0
 
   of WM_TESTDONE:
@@ -525,6 +671,8 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
       discard showHighlightKeywordsDialog(hwnd, gHighlightKeywords)
     of IDC_IMPORTOPML: doImportOpml(hwnd)
     of IDC_EXPORTOPML: doExportOpml(hwnd)
+    of IDC_TOOLSMENU: showToolsMenu(hwnd)
+    of IDC_IEMENU: showImportExportMenu(hwnd)
     of IDC_OK:
       syncChecks(hwnd)
       gAccepted = true
@@ -539,7 +687,6 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     result = 0
 
   of WM_DESTROY:
-    discard KillTimer(hwnd, TIMER_BUTTONS)
     result = 0
 
   else:
@@ -557,9 +704,17 @@ proc showFeedManagerDialog*(hwndParent: HWND, feeds: var seq[FeedConfig], global
   gFeeds = feeds; gGlobalFilters = globalFilters; gHighlightKeywords = highlightKeywords; gAccepted = false
   gTimeoutSec = max(1, timeoutSec); gUserAgent = userAgent; gProxy = proxy
   inc gGen
-  gDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), FM_CLASS, "Manage Feeds",
-    DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
-    CW_USEDEFAULT, CW_USEDEFAULT, FM_W, FM_H, hwndParent, 0, GetModuleHandleW(nil), nil)
+  # FM_W/FM_H (and every layout calculation in WM_CREATE) are client-area
+  # sizes; CreateWindowExW's w/h are OUTER sizes including the title bar and
+  # borders, so without this the bottom of the content (the OK/Cancel row)
+  # ends up below the actual client rect and gets clipped.
+  const dlgStyle = DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE)
+  const dlgExStyle = DWORD(WS_EX_DLGMODALFRAME)
+  var windowRect = RECT(left: 0, top: 0, right: FM_W, bottom: FM_H)
+  discard AdjustWindowRectEx(addr windowRect, dlgStyle, FALSE, dlgExStyle)
+  gDlg = CreateWindowExW(dlgExStyle, FM_CLASS, "Manage Feeds", dlgStyle,
+    CW_USEDEFAULT, CW_USEDEFAULT, windowRect.right - windowRect.left, windowRect.bottom - windowRect.top,
+    hwndParent, 0, GetModuleHandleW(nil), nil)
   runModal(hwndParent, gDlg)
   if gAccepted:
     feeds = gFeeds

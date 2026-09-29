@@ -2,6 +2,8 @@
 ## vtable bindings -- winim has none for these). Vtable slot numbers were
 ## checked against the mingw-w64 headers (offsetof on the *Vtbl structs;
 ## dcomp.h by reading), because a wrong index is silent memory corruption.
+## Every `slot(...)` call below is commented with the interface::method it
+## invokes, so the index can be re-verified against the headers if needed.
 ##
 ## Ownership: `Gpu` and everything in it belongs to the render thread only.
 ## The DirectWrite factory/formats/layouts are free-threaded and shared.
@@ -10,299 +12,609 @@ import winim/lean
 
 type
   ComObj* = object
-    vtbl*: ptr UncheckedArray[pointer]
-  ComP* = ptr ComObj
-  Hr* = int32
+    ## The common header every COM interface starts with: a pointer to its
+    ## vtable (array of method pointers). We never model the interface-specific
+    ## fields after it -- everything is reached through `vtbl` and `slot`.
+    vtbl*: ptr UncheckedArray[pointer]   ## the interface's vtable (array of method function pointers)
+  ComP* = ptr ComObj                     ## a COM interface pointer (`nil` means "not created" / "released")
+  Hr* = int32                            ## HRESULT: negative = failure, >= 0 = success (0 = S_OK)
+
   Guid = object
-    d1: uint32
-    d2, d3: uint16
-    d4: array[8, uint8]
+    ## Binary layout of a Win32 GUID (16 bytes total), used to identify which
+    ## COM interface to fetch from QueryInterface or to create.
+    data1: uint32          ## first 4 bytes
+    data2, data3: uint16   ## next 2 + 2 bytes
+    data4: array[8, uint8] ## last 8 bytes, taken verbatim from the header's byte list
 
   Pt2F = object
-    x, y: float32
+    ## D2D1_POINT_2F -- a 2D point in DIPs (device-independent pixels, 1 DIP = 1/96 inch).
+    x, y: float32           ## horizontal / vertical position, in DIPs
+
   ColorF* = object
-    r*, g*, b*, a*: float32
+    ## D2D1_COLOR_F -- a colour as four 0.0..1.0 float channels (not 0..255 bytes).
+    r*, g*, b*, a*: float32 ## red / green / blue / alpha (1.0 = fully opaque)
+
   RectF* = object
-    l*, t*, r*, b*: float32
+    ## D2D1_RECT_F -- an axis-aligned rectangle in DIPs, given by its edges
+    ## (not by an origin + size).
+    left*, top*, right*, bottom*: float32 ## edge positions, in DIPs
+
   EllipseF = object
-    x, y, rx, ry: float32
+    ## D2D1_ELLIPSE -- an ellipse given by its centre point and the two radii.
+    centerX, centerY: float32  ## centre position, in DIPs
+    radiusX, radiusY: float32  ## horizontal / vertical radius, in DIPs
+
   CreationProps = object
-    threadingMode, debugLevel, options: uint32
+    ## D2D1_CREATION_PROPERTIES, passed to D2D1CreateDevice. We always pass
+    ## this zeroed (see `initGpu`), which selects the defaults described below.
+    threadingMode: uint32 ## D2D1_THREADING_MODE (0 = single-threaded, what we use)
+    debugLevel: uint32    ## D2D1_DEBUG_LEVEL (0 = none, no debug layer)
+    options: uint32       ## D2D1_DEVICE_CONTEXT_OPTIONS bitmask (0 = none)
+
   SwapDesc = object
-    width, height, format: uint32
-    stereo: int32
-    sampleCount, sampleQuality: uint32
-    bufferUsage, bufferCount, scaling, swapEffect, alphaMode, flags: uint32
+    ## DXGI_SWAP_CHAIN_DESC1, describing the swapchain to create.
+    width, height: uint32     ## back-buffer size, in pixels
+    format: uint32             ## DXGI_FORMAT of the back buffer (we use 87 = B8G8R8A8_UNORM)
+    stereo: int32               ## DXGI_BOOL: stereo (3D) swapchain; we always pass 0 (false)
+    sampleCount: uint32       ## MSAA sample count; 1 = no multisampling
+    sampleQuality: uint32     ## MSAA quality level; 0 when sampleCount is 1
+    bufferUsage: uint32       ## DXGI_USAGE bitmask (we use 0x20 = RENDER_TARGET_OUTPUT)
+    bufferCount: uint32       ## number of back buffers (we use 2, i.e. double-buffered)
+    scaling: uint32             ## DXGI_SCALING if the window size differs from the buffer (0 = STRETCH)
+    swapEffect: uint32         ## DXGI_SWAP_EFFECT (we use 3 = FLIP_SEQUENTIAL)
+    alphaMode: uint32         ## DXGI_ALPHA_MODE (we use 1 = PREMULTIPLIED, required for composition)
+    flags: uint32               ## DXGI_SWAP_CHAIN_FLAG bitmask (we set the frame-latency-waitable flag)
+
   BitmapProps1 = object
-    format, alphaMode: uint32
-    dpiX, dpiY: float32
-    options: uint32
-    colorContext: pointer
+    ## D2D1_BITMAP_PROPERTIES1, describing the D2D bitmap wrapped around the
+    ## swapchain's back-buffer surface in `bindTarget`.
+    format: uint32          ## DXGI_FORMAT of the bitmap (matches the swapchain's format, 87)
+    alphaMode: uint32       ## D2D1_ALPHA_MODE (1 = PREMULTIPLIED)
+    dpiX, dpiY: float32     ## bitmap DPI; we always use 96 (i.e. 1 DIP = 1 pixel)
+    options: uint32         ## D2D1_BITMAP_OPTIONS bitmask (3 = TARGET | CANNOT_DRAW: usable as a
+                             ## render target, but not as a source for D2D drawing operations)
+    colorContext: pointer   ## optional ID2D1ColorContext*; nil = use the default colour space
+
   TextMetrics* = object
-    left*, top*, width*, widthIncludingTrailingWhitespace*, height*: float32
-    layoutWidth*, layoutHeight*: float32
-    maxBidiReorderingDepth*, lineCount*: uint32
+    ## DWRITE_TEXT_METRICS, the measured size/shape of a laid-out text block.
+    left*, top*: float32                       ## offset of the text's bounding box from the layout origin
+    width*: float32                             ## width of the formatted text, ignoring trailing whitespace
+    widthIncludingTrailingWhitespace*: float32  ## width including any trailing whitespace on the line
+    height*: float32                             ## height of the formatted text
+    layoutWidth*, layoutHeight*: float32       ## the maxWidth/maxHeight the layout was created with
+    maxBidiReorderingDepth*: uint32             ## deepest bidirectional (RTL/LTR) nesting level used
+    lineCount*: uint32                           ## number of text lines
 
   Brush* = enum
-    brNew, brOld, brNormal, brAccent, brHamBg, brHamIcon, brLoad, brHighlight
+    ## Every solid-colour brush the ticker draws with, recreated whenever the
+    ## colour palette (light/dark theme) changes; see `setBrushColors`.
+    brNew,       ## a headline marked as new/unread
+    brOld,       ## a headline older than the "fresh" cutoff (faded)
+    brNormal,    ## a regular (not new, not old, not highlighted) headline
+    brAccent,    ## the window's border accent stripe
+    brHamBg,     ## background of the hamburger-menu icon button
+    brHamIcon,   ## the hamburger icon's bars
+    brLoad,      ## the "loading..." placeholder text shown before any feed data arrives
+    brHighlight  ## a headline matching one of the user's highlight keywords
 
   Gpu* = object
-    d3d, dxgiDev, d2dDev, swap, bitmap: ComP
-    dc*: ComP
-    dcompDev, dcompTarget, dcompVisual: ComP
-    brushes*: array[Brush, ComP]
-    themeGen*: int      # palette generation the brushes were built for
-    frameWait: HANDLE   # signalled when the swapchain can take another frame
-    w*, h*: int32
+    ## All GPU/COM state for one ticker window. Zero-value (`Gpu()`) means
+    ## "not initialized yet"; `deviceContext == nil` is the standard check for that.
+    d3dDevice: ComP        ## ID3D11Device -- the Direct3D 11 device
+    dxgiDevice: ComP       ## IDXGIDevice -- `d3dDevice`, queried for its DXGI interface
+    d2dDevice: ComP        ## ID2D1Device -- the Direct2D device built on top of `dxgiDevice`
+    swapChain: ComP        ## IDXGISwapChain1 -- the DXGI swapchain feeding the composition visual
+    targetBitmap: ComP     ## ID2D1Bitmap1 -- D2D bitmap wrapping the swapchain's current back buffer
+    deviceContext*: ComP   ## ID2D1DeviceContext -- issues every draw call (fillRect, drawLayout, ...)
+    dcompDevice: ComP      ## IDCompositionDevice -- the DirectComposition device for this window
+    dcompTarget: ComP      ## IDCompositionTarget -- binds the composition tree to `hwnd`
+    dcompVisual: ComP      ## IDCompositionVisual -- the single visual displaying `swapChain`
+    brushes*: array[Brush, ComP]  ## one ID2D1SolidColorBrush per `Brush` role, see `setBrushColors`
+    themeGen*: int          ## palette "generation" counter the brushes were last built for
+                             ## (compared against TickerState.palette generation to know when to rebuild)
+    frameWaitHandle: HANDLE ## signalled by DXGI when the swapchain can accept another frame;
+                             ## 0 if the swapchain doesn't support frame-latency waiting
+    width*, height*: int32  ## current back-buffer size in pixels (as last passed to initGpu/resizeGpu)
 
 const
-  FrameLatencyFlag = 0x40'u32   # DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT
-  DeviceRemoved* = cast[Hr](0x887A0005'u32)
-  DeviceReset*   = cast[Hr](0x887A0007'u32)
-  RecreateTarget* = cast[Hr](0x8899000C'u32)
-  Occluded*      = Hr(0x087A0001)
+  FrameLatencyFlag = 0x40'u32    ## DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT:
+                                  ## lets us fetch a waitable handle for frame pacing (see `waitFrame`)
+  DeviceRemoved* = cast[Hr](0x887A0005'u32)  ## DXGI_ERROR_DEVICE_REMOVED: GPU driver reset/crashed/unplugged
+  DeviceReset*   = cast[Hr](0x887A0007'u32)  ## DXGI_ERROR_DEVICE_RESET: GPU device was reset
+  RecreateTarget* = cast[Hr](0x8899000C'u32) ## D2DERR_RECREATE_TARGET: the D2D target must be rebuilt
+  Occluded*      = Hr(0x087A0001)             ## DXGI_STATUS_OCCLUDED: window fully hidden, Present() was a no-op
 
 let
-  IidDxgiDevice   = Guid(d1: 0x54ec77fa'u32, d2: 0x1377, d3: 0x44e6,
-    d4: [0x8c'u8, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c])
-  IidDxgiFactory2 = Guid(d1: 0x50c83a1c'u32, d2: 0xe072, d3: 0x4c48,
-    d4: [0x87'u8, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0])
-  IidDxgiSwapChain2 = Guid(d1: 0xa8be2ac4'u32, d2: 0x199f, d3: 0x4946,
-    d4: [0xb3'u8, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7])
-  IidDxgiSurface  = Guid(d1: 0xcafcb56c'u32, d2: 0x6ac3, d3: 0x4889,
-    d4: [0xbf'u8, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec])
-  IidDWriteFactory = Guid(d1: 0xb859ee5a'u32, d2: 0xd838, d3: 0x4b5b,
-    d4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
-  IidDCompDevice  = Guid(d1: 0xc37ea93a'u32, d2: 0xe7aa, d3: 0x450d,
-    d4: [0xb1'u8, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3])
+  ## Interface IDs (IIDs), used with QueryInterface / the *CreateDevice calls
+  ## to say which COM interface we want back. Each one identifies exactly one
+  ## interface; the names say which.
+  IidDxgiDevice   = Guid(data1: 0x54ec77fa'u32, data2: 0x1377, data3: 0x44e6,
+    data4: [0x8c'u8, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c])          ## IID_IDXGIDevice
+  IidDxgiFactory2 = Guid(data1: 0x50c83a1c'u32, data2: 0xe072, data3: 0x4c48,
+    data4: [0x87'u8, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0])          ## IID_IDXGIFactory2
+  IidDxgiSwapChain2 = Guid(data1: 0xa8be2ac4'u32, data2: 0x199f, data3: 0x4946,
+    data4: [0xb3'u8, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7])          ## IID_IDXGISwapChain2
+  IidDxgiSurface  = Guid(data1: 0xcafcb56c'u32, data2: 0x6ac3, data3: 0x4889,
+    data4: [0xbf'u8, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec])          ## IID_IDXGISurface
+  IidDWriteFactory = Guid(data1: 0xb859ee5a'u32, data2: 0xd838, data3: 0x4b5b,
+    data4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])          ## IID_IDWriteFactory
+  IidDCompDevice  = Guid(data1: 0xc37ea93a'u32, data2: 0xe7aa, data3: 0x450d,
+    data4: [0xb1'u8, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3])          ## IID_IDCompositionDevice
 
-proc D3D11CreateDevice(adapter: pointer, driverType: uint32, software: pointer,
-    flags: uint32, levels: pointer, nLevels, sdk: uint32, dev: ptr ComP,
-    level: pointer, ctx: pointer): Hr {.stdcall, dynlib: "d3d11.dll", importc.}
-proc D2D1CreateDevice(dxgi: ComP, props: ptr CreationProps,
-    dev: ptr ComP): Hr {.stdcall, dynlib: "d2d1.dll", importc.}
-proc DWriteCreateFactory(kind: uint32, iid: ptr Guid,
-    fac: ptr ComP): Hr {.stdcall, dynlib: "dwrite.dll", importc.}
-proc DCompositionCreateDevice(dxgi: ComP, iid: ptr Guid,
-    dev: ptr ComP): Hr {.stdcall, dynlib: "dcomp.dll", importc.}
+proc D3D11CreateDevice(
+    adapter: pointer,          # IDXGIAdapter* to use, or nil for the default adapter
+    driverType: uint32,        # D3D_DRIVER_TYPE (1 = HARDWARE, 5 = WARP software rasterizer)
+    software: pointer,         # HMODULE of a software rasterizer DLL; nil unless driverType = SOFTWARE
+    flags: uint32,             # D3D11_CREATE_DEVICE_* bitmask (we pass BGRA_SUPPORT for D2D interop)
+    featureLevels: pointer,    # caller-supplied D3D_FEATURE_LEVEL array, or nil to let D3D choose
+    numFeatureLevels: uint32,  # length of `featureLevels`; 0 when `featureLevels` is nil
+    sdkVersion: uint32,        # always D3D11_SDK_VERSION (7)
+    outDevice: ptr ComP,       # out: the created ID3D11Device
+    outFeatureLevel: pointer,  # out: D3D_FEATURE_LEVEL* actually selected, or nil if not needed
+    outContext: pointer        # out: ID3D11DeviceContext**, or nil if not needed
+    ): Hr {.stdcall, dynlib: "d3d11.dll", importc.}
 
-template slot(o: ComP, i: int, T: typedesc): untyped = cast[T](o.vtbl[i])
+proc D2D1CreateDevice(
+    dxgiDevice: ComP,             # the IDXGIDevice to build the D2D device on top of
+    props: ptr CreationProps,     # creation properties (threading mode / debug level / options)
+    outDevice: ptr ComP           # out: the created ID2D1Device
+    ): Hr {.stdcall, dynlib: "d2d1.dll", importc.}
 
-proc release*(p: var ComP) =
-  if p != nil:
-    discard slot(p, 2, proc(t: ComP): uint32 {.stdcall.})(p)
-    p = nil
+proc DWriteCreateFactory(
+    factoryType: uint32,   # DWRITE_FACTORY_TYPE (0 = SHARED: cached, free-threaded, process-wide)
+    iid: ptr Guid,          # IID of the factory interface to create (we pass IidDWriteFactory)
+    outFactory: ptr ComP   # out: the created IDWriteFactory
+    ): Hr {.stdcall, dynlib: "dwrite.dll", importc.}
 
-proc qi(p: ComP, iid: Guid, res: ptr ComP): Hr =
-  var g = iid
-  slot(p, 0, proc(t: ComP, i: ptr Guid, r: ptr ComP): Hr {.stdcall.})(p, addr g, res)
+proc DCompositionCreateDevice(
+    dxgiDevice: ComP,     # the IDXGIDevice the composition device will render through
+    iid: ptr Guid,         # IID of the device interface to create (we pass IidDCompDevice)
+    outDevice: ptr ComP   # out: the created IDCompositionDevice
+    ): Hr {.stdcall, dynlib: "dcomp.dll", importc.}
+
+template slot(obj: ComP, index: int, ProcType: typedesc): untyped =
+  ## Reads vtable slot `index` off `obj` (a COM interface pointer) and casts
+  ## it to a callable of type `ProcType`. The caller must then invoke the
+  ## result with `obj` as the first ("this") argument, exactly like every COM
+  ## method call does in C++.
+  ##   obj      -- the COM interface pointer whose vtable to index into
+  ##   index    -- zero-based vtable slot (method position in the interface)
+  ##   ProcType -- a `proc(self: ComP, ...): T {.stdcall.}` type matching that method's signature
+  ## Returns: the vtable entry, cast to `ProcType` (a callable function pointer).
+  cast[ProcType](obj.vtbl[index])
+
+proc release*(obj: var ComP) =
+  ## IUnknown::Release (slot 2, universal for every COM interface). Decrements
+  ## the object's reference count and sets `obj` to nil so it can't be used
+  ## (or released) again. Safe to call on an already-nil `obj` (no-op).
+  ##   obj -- (in/out) the interface pointer to release; set to nil afterwards
+  ## No return value.
+  if obj != nil:
+    discard slot(obj, 2, proc(self: ComP): uint32 {.stdcall.})(obj)
+    obj = nil
+
+proc queryInterface(obj: ComP, iid: Guid, outObj: ptr ComP): Hr =
+  ## IUnknown::QueryInterface (slot 0, universal for every COM interface).
+  ## Asks `obj` for a pointer to one of the other COM interfaces it implements.
+  ##   obj    -- the interface pointer to query
+  ##   iid    -- the IID of the interface being requested
+  ##   outObj -- out: the requested interface pointer, or nil on failure
+  ## Returns: an Hr; negative means `obj` does not implement that interface.
+  var iidCopy = iid
+  slot(obj, 0, proc(self: ComP, iid: ptr Guid, outObj: ptr ComP): Hr {.stdcall.})(
+    obj, addr iidCopy, outObj)
 
 # ── DXGI ─────────────────────────────────────────────────────────────────────
 
-proc present(sc: ComP, sync, flags: uint32): Hr =
-  slot(sc, 8, proc(t: ComP, a, b: uint32): Hr {.stdcall.})(sc, sync, flags)
+proc present(swapChain: ComP, syncInterval, presentFlags: uint32): Hr =
+  ## IDXGISwapChain::Present (slot 8). Hands the completed frame to DWM.
+  ##   swapChain    -- the swapchain to present
+  ##   syncInterval -- vblanks to wait for before presenting (we always pass 1)
+  ##   presentFlags -- DXGI_PRESENT_* bitmask (we always pass 0)
+  ## Returns: an Hr; also carries status codes like `Occluded` (not just errors).
+  slot(swapChain, 8, proc(self: ComP, syncInterval, presentFlags: uint32): Hr {.stdcall.})(
+    swapChain, syncInterval, presentFlags)
 
-proc getBuffer(sc: ComP, i: uint32, iid: Guid, res: ptr ComP): Hr =
-  var g = iid
-  slot(sc, 9, proc(t: ComP, i: uint32, g: ptr Guid, r: ptr ComP): Hr {.stdcall.})(sc, i, addr g, res)
+proc getBuffer(swapChain: ComP, bufferIndex: uint32, iid: Guid, outSurface: ptr ComP): Hr =
+  ## IDXGISwapChain::GetBuffer (slot 9). Fetches one of the swapchain's back-buffer surfaces.
+  ##   swapChain   -- the swapchain to fetch a buffer from
+  ##   bufferIndex -- which back buffer (we always pass 0, the current one)
+  ##   iid         -- IID of the surface interface wanted (we pass IidDxgiSurface)
+  ##   outSurface  -- out: the requested IDXGISurface
+  ## Returns: an Hr; negative on failure.
+  var iidCopy = iid
+  slot(swapChain, 9, proc(self: ComP, bufferIndex: uint32, iid: ptr Guid,
+      outSurface: ptr ComP): Hr {.stdcall.})(swapChain, bufferIndex, addr iidCopy, outSurface)
 
-proc resizeBuffers(sc: ComP, w, h: uint32): Hr =
-  slot(sc, 13, proc(t: ComP, n, w, h, fmt, fl: uint32): Hr {.stdcall.})(sc, 0, w, h, 0, FrameLatencyFlag)
+proc resizeBuffers(swapChain: ComP, width, height: uint32): Hr =
+  ## IDXGISwapChain::ResizeBuffers (slot 13). Recreates the back buffers at a
+  ## new size; the caller must release every reference to the old buffers
+  ## (`gpu.targetBitmap`) before calling this.
+  ##   swapChain -- the swapchain to resize
+  ##   width, height -- new back-buffer size, in pixels
+  ## Returns: an Hr; negative on failure. Keeps the existing buffer count (0 =
+  ## "don't change") and format (0 = "don't change"); FrameLatencyFlag is
+  ## re-applied since ResizeBuffers replaces the whole flags value.
+  slot(swapChain, 13, proc(self: ComP, bufferCount, width, height, newFormat,
+      flags: uint32): Hr {.stdcall.})(swapChain, 0, width, height, 0, FrameLatencyFlag)
 
-# ── Direct2D (ID2D1DeviceContext) ────────────────────────────────────────────
+# ── Direct2D (ID2D1DeviceContext, which extends ID2D1RenderTarget) ──────────
 
-proc createBrush(dc: ComP, c: ColorF, res: ptr ComP): Hr =
-  var col = c
-  slot(dc, 8, proc(t: ComP, c: ptr ColorF, p: pointer, r: ptr ComP): Hr {.stdcall.})(dc, addr col, nil, res)
+proc createBrush(deviceContext: ComP, color: ColorF, outBrush: ptr ComP): Hr =
+  ## ID2D1RenderTarget::CreateSolidColorBrush (slot 8).
+  ##   deviceContext -- the device context to create the brush on
+  ##   color         -- the brush's (constant) colour
+  ##   outBrush      -- out: the created ID2D1SolidColorBrush
+  ## Returns: an Hr; negative on failure. Brush properties argument is nil
+  ## (accepts the default opacity of 1.0 and identity transform).
+  var colorCopy = color
+  slot(deviceContext, 8, proc(self: ComP, color: ptr ColorF, brushProps: pointer,
+      outBrush: ptr ComP): Hr {.stdcall.})(deviceContext, addr colorCopy, nil, outBrush)
 
-proc fillRect*(dc: ComP, l, t, r, b: float32, br: ComP) =
-  var rc = RectF(l: l, t: t, r: r, b: b)
-  slot(dc, 17, proc(t: ComP, r: ptr RectF, b: ComP) {.stdcall.})(dc, addr rc, br)
+proc fillRect*(deviceContext: ComP, left, top, right, bottom: float32, brush: ComP) =
+  ## ID2D1RenderTarget::FillRectangle (slot 17). Fills an axis-aligned
+  ## rectangle with a solid brush.
+  ##   deviceContext -- the device context to draw into
+  ##   left, top, right, bottom -- rectangle edges, in DIPs
+  ##   brush -- the (solid-colour) brush to fill with
+  ## No return value.
+  var rect = RectF(left: left, top: top, right: right, bottom: bottom)
+  slot(deviceContext, 17, proc(self: ComP, rect: ptr RectF, brush: ComP) {.stdcall.})(
+    deviceContext, addr rect, brush)
 
-proc fillEllipse*(dc: ComP, cx, cy, rx, ry: float32, br: ComP) =
-  var e = EllipseF(x: cx, y: cy, rx: rx, ry: ry)
-  slot(dc, 21, proc(t: ComP, e: ptr EllipseF, b: ComP) {.stdcall.})(dc, addr e, br)
+proc fillEllipse*(deviceContext: ComP, centerX, centerY, radiusX, radiusY: float32, brush: ComP) =
+  ## ID2D1RenderTarget::FillEllipse (slot 21). Used to draw the round
+  ## separator dot between ticker headlines.
+  ##   deviceContext -- the device context to draw into
+  ##   centerX, centerY -- ellipse centre, in DIPs
+  ##   radiusX, radiusY -- horizontal / vertical radius, in DIPs (equal radii = a circle)
+  ##   brush -- the (solid-colour) brush to fill with
+  ## No return value.
+  var ellipse = EllipseF(centerX: centerX, centerY: centerY, radiusX: radiusX, radiusY: radiusY)
+  slot(deviceContext, 21, proc(self: ComP, ellipse: ptr EllipseF, brush: ComP) {.stdcall.})(
+    deviceContext, addr ellipse, brush)
 
-proc drawLayout*(dc: ComP, x, y: float32, layout, br: ComP) =
+proc drawLayout*(deviceContext: ComP, x, y: float32, layout, brush: ComP) =
+  ## ID2D1RenderTarget::DrawTextLayout (slot 28). Draws a pre-measured
+  ## IDWriteTextLayout (see `createLayout`) at a given origin.
+  ##   deviceContext -- the device context to draw into
+  ##   x, y   -- top-left origin to draw the layout at, in DIPs
+  ##   layout -- the IDWriteTextLayout to draw (from `createLayout`)
+  ##   brush  -- the (solid-colour) brush used for the glyphs
+  ## No return value.
   ## D2D1_DRAW_TEXT_OPTIONS_NO_SNAP (1): keeps fractional x, so text scrolls sub-pixel.
-  slot(dc, 28, proc(t: ComP, o: Pt2F, l, b: ComP, opt: uint32) {.stdcall.})(
-    dc, Pt2F(x: x, y: y), layout, br, 1)
+  slot(deviceContext, 28, proc(self: ComP, origin: Pt2F, layout, brush: ComP,
+      options: uint32) {.stdcall.})(deviceContext, Pt2F(x: x, y: y), layout, brush, 1)
 
-proc pushClip*(dc: ComP, l, t, r, b: float32) =
-  var rc = RectF(l: l, t: t, r: r, b: b)
-  slot(dc, 45, proc(t: ComP, r: ptr RectF, aa: uint32) {.stdcall.})(dc, addr rc, 1) # ALIASED
+proc pushClip*(deviceContext: ComP, left, top, right, bottom: float32) =
+  ## ID2D1RenderTarget::PushAxisAlignedClip (slot 45). Restricts subsequent
+  ## drawing to a rectangle until the matching `popClip`.
+  ##   deviceContext -- the device context to clip
+  ##   left, top, right, bottom -- clip rectangle edges, in DIPs
+  ## No return value. D2D1_ANTIALIAS_MODE_ALIASED (1) is used for the clip
+  ## edge, matching the sharp text edges used elsewhere.
+  var rect = RectF(left: left, top: top, right: right, bottom: bottom)
+  slot(deviceContext, 45, proc(self: ComP, rect: ptr RectF, antialiasMode: uint32) {.stdcall.})(
+    deviceContext, addr rect, 1)
 
-proc popClip*(dc: ComP) =
-  slot(dc, 46, proc(t: ComP) {.stdcall.})(dc)
+proc popClip*(deviceContext: ComP) =
+  ## ID2D1RenderTarget::PopAxisAlignedClip (slot 46). Ends the clip region
+  ## pushed by the matching `pushClip`.
+  ##   deviceContext -- the device context to restore
+  ## No return value.
+  slot(deviceContext, 46, proc(self: ComP) {.stdcall.})(deviceContext)
 
-proc clear*(dc: ComP, c: ColorF) =
-  var col = c
-  slot(dc, 47, proc(t: ComP, c: ptr ColorF) {.stdcall.})(dc, addr col)
+proc clear*(deviceContext: ComP, color: ColorF) =
+  ## ID2D1RenderTarget::Clear (slot 47). Fills the entire render target with
+  ## one colour, discarding whatever was drawn before.
+  ##   deviceContext -- the device context to clear
+  ##   color -- the fill colour (alpha honoured, since the swapchain is premultiplied)
+  ## No return value.
+  var colorCopy = color
+  slot(deviceContext, 47, proc(self: ComP, color: ptr ColorF) {.stdcall.})(deviceContext, addr colorCopy)
 
-proc beginDraw(dc: ComP) =
-  slot(dc, 48, proc(t: ComP) {.stdcall.})(dc)
+proc beginDraw(deviceContext: ComP) =
+  ## ID2D1RenderTarget::BeginDraw (slot 48). Must be called before any drawing
+  ## calls; pairs with `endDraw`.
+  ##   deviceContext -- the device context to start drawing on
+  ## No return value.
+  slot(deviceContext, 48, proc(self: ComP) {.stdcall.})(deviceContext)
 
-proc endDraw(dc: ComP): Hr =
-  slot(dc, 49, proc(t: ComP, a, b: pointer): Hr {.stdcall.})(dc, nil, nil)
+proc endDraw(deviceContext: ComP): Hr =
+  ## ID2D1RenderTarget::EndDraw (slot 49). Flushes and validates the frame's
+  ## drawing commands.
+  ##   deviceContext -- the device context to finish drawing on
+  ## Returns: an Hr; negative (e.g. `DeviceRemoved`, `RecreateTarget`) means
+  ## the device/target must be rebuilt. Tag-pointer out-params are nil (unused).
+  slot(deviceContext, 49, proc(self: ComP, tag1, tag2: pointer): Hr {.stdcall.})(deviceContext, nil, nil)
 
-proc setTarget(dc: ComP, bmp: ComP) =
-  slot(dc, 74, proc(t: ComP, b: ComP) {.stdcall.})(dc, bmp)
+proc setTarget(deviceContext: ComP, bitmap: ComP) =
+  ## ID2D1DeviceContext::SetTarget (slot 74). Chooses which bitmap subsequent
+  ## drawing calls render into.
+  ##   deviceContext -- the device context to retarget
+  ##   bitmap -- the ID2D1Bitmap1 to render into, or nil to unbind
+  ## No return value.
+  slot(deviceContext, 74, proc(self: ComP, bitmap: ComP) {.stdcall.})(deviceContext, bitmap)
 
 # ── DirectWrite ──────────────────────────────────────────────────────────────
 
-var gDWrite: ComP
-var gpuFail*: tuple[line: int, hr: Hr]   # last initGpu failure, for diagnostics
+var gDWriteFactory: ComP
+  ## The single process-wide IDWriteFactory, created on first use by
+  ## `dwriteFactory` and never released (DirectWrite factories are meant to
+  ## live for the process's lifetime).
+var gpuFail*: tuple[line: int, hr: Hr]
+  ## Diagnostics for the most recent `initGpu` failure: the source line of the
+  ## failing `check`, and the HRESULT it failed with. Read by the caller after
+  ## `initGpu` returns false, to log what went wrong.
 
 proc dwriteFactory*(): ComP =
-  if gDWrite == nil:
-    var g = IidDWriteFactory
-    discard DWriteCreateFactory(0, addr g, addr gDWrite)   # DWRITE_FACTORY_TYPE_SHARED
-  gDWrite
+  ## Lazily creates (once) the process-wide, free-threaded IDWriteFactory.
+  ## No parameters.
+  ## Returns: the shared IDWriteFactory (never nil once DirectWrite is
+  ## available; nil only if DWriteCreateFactory itself fails, which is not
+  ## expected on any supported Windows version).
+  if gDWriteFactory == nil:
+    var iid = IidDWriteFactory
+    discard DWriteCreateFactory(0, addr iid, addr gDWriteFactory)   # DWRITE_FACTORY_TYPE_SHARED
+  gDWriteFactory
 
 proc createFormat*(family: string, bold: bool, sizePx: float32,
                    centered: bool): ComP =
-  ## Single-line, vertically centred text format; horizontally centred if `centered`.
-  let fam = newWideCString(family)
-  let loc = newWideCString("en-us")
-  let f = dwriteFactory()
-  let hr = slot(f, 15, proc(t: ComP, fam: pointer, coll: pointer, weight, style,
-      stretch: uint32, size: float32, loc: pointer, res: ptr ComP): Hr {.stdcall.})(
-    f, unsafeAddr fam[0], nil, if bold: 700 else: 400, 0, 5, sizePx,
-    unsafeAddr loc[0], addr result)
+  ## Creates a single-line, vertically centred IDWriteTextFormat; horizontally
+  ## centred too if `centered` is set.
+  ##   family   -- font family name (e.g. "Segoe UI")
+  ##   bold     -- true for weight 700 (bold), false for 400 (regular)
+  ##   sizePx   -- font size, in DIPs
+  ##   centered -- true to centre text horizontally; false to left-align it
+  ## Returns: the created IDWriteTextFormat, or nil on failure.
+  let familyName = newWideCString(family)
+  let localeName = newWideCString("en-us")
+  let factory = dwriteFactory()
+  ## IDWriteFactory::CreateTextFormat (slot 15).
+  ## weight 700=bold/400=regular, style 0=normal, stretch 5=normal.
+  let hr = slot(factory, 15, proc(self: ComP, familyName, fontCollection: pointer,
+      weight, style, stretch: uint32, sizePx: float32, localeName: pointer,
+      outFormat: ptr ComP): Hr {.stdcall.})(
+    factory, unsafeAddr familyName[0], nil, if bold: 700'u32 else: 400'u32, 0, 5, sizePx,
+    unsafeAddr localeName[0], addr result)
   if hr < 0: return nil
-  let fmt = result
-  discard slot(fmt, 5, proc(t: ComP, v: uint32): Hr {.stdcall.})(fmt, 1)          # NO_WRAP
-  discard slot(fmt, 4, proc(t: ComP, v: uint32): Hr {.stdcall.})(fmt, 2)          # paragraph: CENTER (0 near, 1 far)
-  discard slot(fmt, 3, proc(t: ComP, v: uint32): Hr {.stdcall.})(fmt, if centered: 2 else: 0)
+  let format = result
+  ## IDWriteTextFormat: WordWrapping=NO_WRAP(1) (slot 5) so long headlines
+  ## stay on one line, ParagraphAlignment=CENTER(2) for vertical centering
+  ## (slot 4), TextAlignment=CENTER(2) or LEADING(0) horizontally (slot 3).
+  discard slot(format, 5, proc(self: ComP, wordWrapping: uint32): Hr {.stdcall.})(format, 1)
+  discard slot(format, 4, proc(self: ComP, paragraphAlignment: uint32): Hr {.stdcall.})(format, 2)
+  discard slot(format, 3, proc(self: ComP, textAlignment: uint32): Hr {.stdcall.})(
+    format, if centered: 2'u32 else: 0'u32)
 
-proc createLayout*(fmt: ComP, text: openArray[uint16], maxW, maxH: float32): ComP =
-  ## `text` is NUL-terminated UTF-16 (see tickerlayout.toUtf16Z).
-  let f = dwriteFactory()
-  let hr = slot(f, 18, proc(t: ComP, s: pointer, n: uint32, fmt: ComP,
-      w, h: float32, res: ptr ComP): Hr {.stdcall.})(
-    f, unsafeAddr text[0], uint32(text.len - 1), fmt, maxW, maxH, addr result)
+proc createLayout*(format: ComP, text: openArray[uint16], maxWidth, maxHeight: float32): ComP =
+  ## IDWriteFactory::CreateTextLayout (slot 18). Measures and shapes `text`
+  ## with `format` into a layout that can be drawn (`drawLayout`) or measured
+  ## (`metrics`, `baseline`).
+  ##   format    -- the IDWriteTextFormat to shape with (from `createFormat`)
+  ##   text      -- NUL-terminated UTF-16 text (see tickerlayout.toUtf16Z); the
+  ##                trailing NUL is excluded from the length passed to DirectWrite
+  ##   maxWidth  -- layout box width, in DIPs (text is clipped/wrapped to this)
+  ##   maxHeight -- layout box height, in DIPs
+  ## Returns: the created IDWriteTextLayout, or nil on failure.
+  let factory = dwriteFactory()
+  let hr = slot(factory, 18, proc(self: ComP, text: pointer, textLength: uint32, format: ComP,
+      maxWidth, maxHeight: float32, outLayout: ptr ComP): Hr {.stdcall.})(
+    factory, unsafeAddr text[0], uint32(text.len - 1), format, maxWidth, maxHeight, addr result)
   if hr < 0: result = nil
 
 proc metrics*(layout: ComP): TextMetrics =
-  discard slot(layout, 60, proc(t: ComP, m: ptr TextMetrics): Hr {.stdcall.})(layout, addr result)
+  ## IDWriteTextLayout::GetMetrics (slot 60). Reads the overall size the
+  ## laid-out text ended up needing.
+  ##   layout -- the IDWriteTextLayout to measure (from `createLayout`)
+  ## Returns: the layout's TextMetrics (all fields zeroed if the call fails).
+  discard slot(layout, 60, proc(self: ComP, outMetrics: ptr TextMetrics): Hr {.stdcall.})(
+    layout, addr result)
 
 proc baseline*(layout: ComP): float32 =
-  ## Distance from the top of the (single) line to its baseline.
-  var lm: array[6, uint32]   # DWRITE_LINE_METRICS: length, trailing ws, newline, height, baseline, trimmed
-  var n: uint32
-  discard slot(layout, 59, proc(t: ComP, m: pointer, max: uint32, n: ptr uint32): Hr {.stdcall.})(
-    layout, addr lm, 1, addr n)
-  cast[float32](lm[4])
+  ## Distance from the top of the (single) line to its baseline, used to
+  ## vertically align text drawn with `drawLayout`.
+  ##   layout -- the IDWriteTextLayout to measure (from `createLayout`); must be single-line
+  ## Returns: the baseline offset, in DIPs.
+  ## IDWriteTextLayout::GetLineMetrics (slot 59); each DWRITE_LINE_METRICS
+  ## entry is [length, trailingWhitespaceLength, newlineLength, height,
+  ## baseline, isTrimmed] -- we only need index 4 (baseline), for line 0.
+  var lineMetrics: array[6, uint32]  ## room for exactly one DWRITE_LINE_METRICS entry
+  var actualLineCount: uint32        ## how many lines GetLineMetrics actually wrote (expected: 1)
+  discard slot(layout, 59, proc(self: ComP, outMetrics: pointer, maxLineCount: uint32,
+      outActualLineCount: ptr uint32): Hr {.stdcall.})(layout, addr lineMetrics, 1, addr actualLineCount)
+  cast[float32](lineMetrics[4])
 
 # ── device / swapchain / composition lifecycle ───────────────────────────────
 
 proc color*(r, g, b: int, a: float32 = 1.0): ColorF =
+  ## Converts a 0..255-per-channel colour to the 0.0..1.0-float ColorF Direct2D expects.
+  ##   r, g, b -- channel values, 0..255
+  ##   a       -- alpha, already 0.0..1.0 (default: fully opaque)
+  ## Returns: the equivalent ColorF.
   ColorF(r: r.float32 / 255, g: g.float32 / 255, b: b.float32 / 255, a: a)
 
-proc releaseGpu*(g: var Gpu) =
-  if g.frameWait != 0: discard CloseHandle(g.frameWait); g.frameWait = 0
-  if g.dc != nil: setTarget(g.dc, nil)
-  for b in g.brushes.mitems: release(b)
-  release(g.bitmap); release(g.dcompVisual); release(g.dcompTarget)
-  release(g.dcompDev); release(g.swap); release(g.dc); release(g.d2dDev)
-  release(g.dxgiDev); release(g.d3d)
-  g.w = 0; g.h = 0
+proc releaseGpu*(gpu: var Gpu) =
+  ## Releases every COM object owned by `gpu`, in reverse creation order, and
+  ## zeroes its size -- so `gpu` is safe to either re-initialize with `initGpu`
+  ## or simply drop. Safe to call on an already-released/default `Gpu`.
+  ##   gpu -- (in/out) the Gpu state to tear down
+  ## No return value.
+  if gpu.frameWaitHandle != 0: discard CloseHandle(gpu.frameWaitHandle); gpu.frameWaitHandle = 0
+  if gpu.deviceContext != nil: setTarget(gpu.deviceContext, nil)
+  for brush in gpu.brushes.mitems: release(brush)
+  release(gpu.targetBitmap); release(gpu.dcompVisual); release(gpu.dcompTarget)
+  release(gpu.dcompDevice); release(gpu.swapChain); release(gpu.deviceContext); release(gpu.d2dDevice)
+  release(gpu.dxgiDevice); release(gpu.d3dDevice)
+  gpu.width = 0; gpu.height = 0
 
 proc bindTarget(gpu: var Gpu): bool =
-  var surface: ComP
-  let bufferResult = getBuffer(gpu.swap, 0, IidDxgiSurface, addr surface)
+  ## Wraps the swapchain's current back buffer in a D2D bitmap and makes it
+  ## the device context's render target. Called once from `initGpu` and again
+  ## after every `resizeGpu`.
+  ##   gpu -- (in/out) must already have a live swapChain and deviceContext;
+  ##          `gpu.targetBitmap` is (re)created
+  ## Returns: true on success; false (with `gpuFail` set) on failure. Does not
+  ## release `gpu` itself on failure -- the caller does that.
+  var backBufferSurface: ComP  ## the swapchain's back-buffer surface (IDXGISurface), released below
+  let bufferResult = getBuffer(gpu.swapChain, 0, IidDxgiSurface, addr backBufferSurface)
   if bufferResult < 0: gpuFail = (-1, bufferResult); return false
-  var props = BitmapProps1(format: 87, alphaMode: 1, dpiX: 96, dpiY: 96,
-                           options: 3)   # B8G8R8A8_UNORM, premultiplied, TARGET | CANNOT_DRAW
-  let hr = slot(gpu.dc, 62, proc(t: ComP, s: ComP, p: ptr BitmapProps1,
-      r: ptr ComP): Hr {.stdcall.})(gpu.dc, surface, addr props, addr gpu.bitmap)
-  release(surface)
+  var bitmapProps = BitmapProps1(format: 87, alphaMode: 1, dpiX: 96, dpiY: 96,
+                                 options: 3)   # B8G8R8A8_UNORM, premultiplied, TARGET | CANNOT_DRAW
+  ## ID2D1DeviceContext::CreateBitmapFromDxgiSurface (slot 62).
+  let hr = slot(gpu.deviceContext, 62, proc(self: ComP, surface: ComP, props: ptr BitmapProps1,
+      outBitmap: ptr ComP): Hr {.stdcall.})(
+    gpu.deviceContext, backBufferSurface, addr bitmapProps, addr gpu.targetBitmap)
+  release(backBufferSurface)
   if hr < 0: gpuFail = (-2, hr); return false
-  setTarget(gpu.dc, gpu.bitmap)
+  setTarget(gpu.deviceContext, gpu.targetBitmap)
   true
 
-proc setBrushColors*(g: var Gpu, cols: array[Brush, ColorF]): bool =
-  ## (Re)creates every brush with the given colours; the palette changed.
-  for b in Brush:
-    release(g.brushes[b])
-    if createBrush(g.dc, cols[b], addr g.brushes[b]) < 0: return false
+proc setBrushColors*(gpu: var Gpu, colors: array[Brush, ColorF]): bool =
+  ## (Re)creates every brush in `gpu.brushes` with the given colours; call
+  ## this whenever the colour palette (theme) changes.
+  ##   gpu    -- (in/out) `gpu.brushes` is released and recreated in place
+  ##   colors -- the new colour for each `Brush` role
+  ## Returns: true if every brush was created successfully; false (leaving
+  ## some brushes possibly nil) if any single one failed.
+  for brush in Brush:
+    release(gpu.brushes[brush])
+    if createBrush(gpu.deviceContext, colors[brush], addr gpu.brushes[brush]) < 0: return false
   true
 
-proc initGpu*(g: var Gpu, hwnd: HWND, w, h: int32, cols: array[Brush, ColorF]): bool =
-  ## Builds device, swapchain and the DirectComposition tree. False (with
-  ## everything released again) on any failure.
-  g.w = max(w, 1); g.h = max(h, 1)
-  var hr = D3D11CreateDevice(nil, 1, nil, 0x20, nil, 0, 7, addr g.d3d, nil, nil)
-  if hr < 0:   # no usable GPU: WARP software rasterizer
-    hr = D3D11CreateDevice(nil, 5, nil, 0x20, nil, 0, 7, addr g.d3d, nil, nil)
-  template check(e: Hr) =
-    if e < 0: gpuFail = (instantiationInfo().line, e); releaseGpu(g); return false
+proc initGpu*(gpu: var Gpu, hwnd: HWND, width, height: int32, colors: array[Brush, ColorF]): bool =
+  ## Builds the D3D/D2D/DXGI devices, the swapchain, the DirectComposition
+  ## tree that displays it in `hwnd`, and the initial brush set.
+  ##   gpu    -- (out) filled in on success; on failure, everything created so
+  ##             far is released again and `gpu` is left at its zero value
+  ##   hwnd   -- the window to composite the swapchain into
+  ##   width, height -- initial back-buffer size, in pixels (clamped to >= 1)
+  ##   colors -- initial colour for each `Brush` role
+  ## Returns: true on success; false (with `gpuFail` set) on any failure.
+  gpu.width = max(width, 1); gpu.height = max(height, 1)
+
+  ## D3D_DRIVER_TYPE_HARDWARE (1); D3D11_CREATE_DEVICE_BGRA_SUPPORT (0x20) so
+  ## Direct2D can share the D3D device; D3D11_SDK_VERSION (7).
+  var hr = D3D11CreateDevice(nil, 1, nil, 0x20, nil, 0, 7, addr gpu.d3dDevice, nil, nil)
+  if hr < 0:   # no usable GPU: fall back to the D3D_DRIVER_TYPE_WARP (5) software rasterizer
+    hr = D3D11CreateDevice(nil, 5, nil, 0x20, nil, 0, 7, addr gpu.d3dDevice, nil, nil)
+  template check(hresult: Hr) =
+    ## Aborts `initGpu` on a failing HRESULT: records `gpuFail`, releases
+    ## everything built so far, and returns false from the enclosing proc.
+    ##   hresult -- the Hr to check; only negative values trigger the abort
+    if hresult < 0: gpuFail = (instantiationInfo().line, hresult); releaseGpu(gpu); return false
   check hr
-  check qi(g.d3d, IidDxgiDevice, addr g.dxgiDev)
-  var props = CreationProps()
-  check D2D1CreateDevice(g.dxgiDev, addr props, addr g.d2dDev)
-  check slot(g.d2dDev, 4, proc(t: ComP, o: uint32, r: ptr ComP): Hr {.stdcall.})(
-    g.d2dDev, 0, addr g.dc)
-  slot(g.dc, 51, proc(t: ComP, x, y: float32) {.stdcall.})(g.dc, 96, 96)
-  slot(g.dc, 34, proc(t: ComP, m: uint32) {.stdcall.})(g.dc, 2) # grayscale text AA
 
-  var adapter, factory: ComP
-  check slot(g.dxgiDev, 7, proc(t: ComP, r: ptr ComP): Hr {.stdcall.})(g.dxgiDev, addr adapter)
-  var fiid = IidDxgiFactory2
-  hr = slot(adapter, 6, proc(t: ComP, i: ptr Guid, r: ptr ComP): Hr {.stdcall.})(
-    adapter, addr fiid, addr factory)
+  check queryInterface(gpu.d3dDevice, IidDxgiDevice, addr gpu.dxgiDevice)
+  var creationProps = CreationProps()   # all zero: single-threaded, no debug layer, no options
+  check D2D1CreateDevice(gpu.dxgiDevice, addr creationProps, addr gpu.d2dDevice)
+  ## ID2D1Device::CreateDeviceContext (slot 4); options=0 (D2D1_DEVICE_CONTEXT_OPTIONS_NONE).
+  check slot(gpu.d2dDevice, 4, proc(self: ComP, options: uint32, outContext: ptr ComP): Hr {.stdcall.})(
+    gpu.d2dDevice, 0, addr gpu.deviceContext)
+  ## ID2D1RenderTarget::SetDpi (slot 51) and SetTextAntialiasMode (slot 34);
+  ## D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE (2) for crisp small ticker text.
+  slot(gpu.deviceContext, 51, proc(self: ComP, dpiX, dpiY: float32) {.stdcall.})(gpu.deviceContext, 96, 96)
+  slot(gpu.deviceContext, 34, proc(self: ComP, mode: uint32) {.stdcall.})(gpu.deviceContext, 2)
+
+  var adapter: ComP  ## IDXGIAdapter that `dxgiDevice` runs on, released once `factory` is found
+  var factory: ComP  ## IDXGIFactory2 used to create the swapchain, released once the swapchain exists
+  ## IDXGIDevice::GetAdapter (slot 7), then IDXGIObject::GetParent (slot 6) to
+  ## climb from the adapter back up to its owning IDXGIFactory2.
+  check slot(gpu.dxgiDevice, 7, proc(self: ComP, outAdapter: ptr ComP): Hr {.stdcall.})(
+    gpu.dxgiDevice, addr adapter)
+  var factoryIid = IidDxgiFactory2  ## local copy so we can take its address for the GetParent call
+  hr = slot(adapter, 6, proc(self: ComP, iid: ptr Guid, outFactory: ptr ComP): Hr {.stdcall.})(
+    adapter, addr factoryIid, addr factory)
   release(adapter)
   check hr
-  var desc = SwapDesc(width: g.w.uint32, height: g.h.uint32, format: 87,
-                      sampleCount: 1, bufferUsage: 0x20, bufferCount: 2,
-                      scaling: 0, swapEffect: 3, alphaMode: 1,
-                      flags: FrameLatencyFlag)  # FLIP_SEQUENTIAL, premultiplied
-  hr = slot(factory, 24, proc(t: ComP, dev: ComP, d: ptr SwapDesc, out2: pointer,
-      r: ptr ComP): Hr {.stdcall.})(factory, g.d3d, addr desc, nil, addr g.swap)
+
+  var swapDesc = SwapDesc(width: gpu.width.uint32, height: gpu.height.uint32, format: 87,
+                          sampleCount: 1, bufferUsage: 0x20, bufferCount: 2,
+                          scaling: 0, swapEffect: 3, alphaMode: 1,
+                          flags: FrameLatencyFlag)  # B8G8R8A8_UNORM, RENDER_TARGET_OUTPUT,
+                                                     # STRETCH, FLIP_SEQUENTIAL, premultiplied
+  ## IDXGIFactory2::CreateSwapChainForComposition (slot 24): no target window --
+  ## this swapchain is fed into the DirectComposition visual tree below.
+  hr = slot(factory, 24, proc(self: ComP, device: ComP, desc: ptr SwapDesc, restrictToOutput: pointer,
+      outSwapChain: ptr ComP): Hr {.stdcall.})(factory, gpu.d3dDevice, addr swapDesc, nil, addr gpu.swapChain)
   release(factory)
   check hr
 
   # Pace on the swapchain's waitable object with at most one frame queued:
   # a frame of latency less than Present(1,0) alone, and an even frame interval.
-  var sc2: ComP
-  if qi(g.swap, IidDxgiSwapChain2, addr sc2) >= 0:
-    discard slot(sc2, 31, proc(t: ComP, n: uint32): Hr {.stdcall.})(sc2, 1)
-    g.frameWait = slot(sc2, 33, proc(t: ComP): HANDLE {.stdcall.})(sc2)
-    release(sc2)
+  var swapChain2: ComP  ## IDXGISwapChain2 view of `gpu.swapChain`, only needed transiently here
+  if queryInterface(gpu.swapChain, IidDxgiSwapChain2, addr swapChain2) >= 0:
+    ## IDXGISwapChain2::SetMaximumFrameLatency (slot 31) and
+    ## ::GetFrameLatencyWaitableObject (slot 33).
+    discard slot(swapChain2, 31, proc(self: ComP, maxLatency: uint32): Hr {.stdcall.})(swapChain2, 1)
+    gpu.frameWaitHandle = slot(swapChain2, 33, proc(self: ComP): HANDLE {.stdcall.})(swapChain2)
+    release(swapChain2)
 
-  var diid = IidDCompDevice
-  check DCompositionCreateDevice(g.dxgiDev, addr diid, addr g.dcompDev)
-  check slot(g.dcompDev, 6, proc(t: ComP, h: HWND, top: int32, r: ptr ComP): Hr {.stdcall.})(
-    g.dcompDev, hwnd, 1, addr g.dcompTarget)
-  check slot(g.dcompDev, 7, proc(t: ComP, r: ptr ComP): Hr {.stdcall.})(g.dcompDev, addr g.dcompVisual)
-  check slot(g.dcompVisual, 15, proc(t: ComP, c: ComP): Hr {.stdcall.})(g.dcompVisual, g.swap)
-  check slot(g.dcompTarget, 3, proc(t: ComP, v: ComP): Hr {.stdcall.})(g.dcompTarget, g.dcompVisual)
-  check slot(g.dcompDev, 3, proc(t: ComP): Hr {.stdcall.})(g.dcompDev)   # Commit
+  var dcompDeviceIid = IidDCompDevice  ## local copy so we can take its address for DCompositionCreateDevice
+  check DCompositionCreateDevice(gpu.dxgiDevice, addr dcompDeviceIid, addr gpu.dcompDevice)
+  ## IDCompositionDevice::CreateTargetForHwnd (slot 6, topmost=TRUE) and
+  ## ::CreateVisual (slot 7).
+  check slot(gpu.dcompDevice, 6, proc(self: ComP, hwnd: HWND, topmost: int32,
+      outTarget: ptr ComP): Hr {.stdcall.})(gpu.dcompDevice, hwnd, 1, addr gpu.dcompTarget)
+  check slot(gpu.dcompDevice, 7, proc(self: ComP, outVisual: ptr ComP): Hr {.stdcall.})(
+    gpu.dcompDevice, addr gpu.dcompVisual)
+  ## Wire visual -> swapchain content, target -> root visual, then publish:
+  ## IDCompositionVisual::SetContent (slot 15), IDCompositionTarget::SetRoot
+  ## (slot 3), IDCompositionDevice::Commit (slot 3).
+  check slot(gpu.dcompVisual, 15, proc(self: ComP, content: ComP): Hr {.stdcall.})(
+    gpu.dcompVisual, gpu.swapChain)
+  check slot(gpu.dcompTarget, 3, proc(self: ComP, rootVisual: ComP): Hr {.stdcall.})(
+    gpu.dcompTarget, gpu.dcompVisual)
+  check slot(gpu.dcompDevice, 3, proc(self: ComP): Hr {.stdcall.})(gpu.dcompDevice)
 
-  if not bindTarget(g): releaseGpu(g); return false
-  if not setBrushColors(g, cols): releaseGpu(g); return false
+  if not bindTarget(gpu): releaseGpu(gpu); return false
+  if not setBrushColors(gpu, colors): releaseGpu(gpu); return false
   true
 
-proc resizeGpu*(g: var Gpu, w, h: int32): bool =
-  let nw = max(w, 1); let nh = max(h, 1)
-  if nw == g.w and nh == g.h: return true
-  setTarget(g.dc, nil)
-  release(g.bitmap)
-  if resizeBuffers(g.swap, nw.uint32, nh.uint32) < 0: return false
-  g.w = nw; g.h = nh
-  bindTarget(g)
+proc resizeGpu*(gpu: var Gpu, width, height: int32): bool =
+  ## Resizes the swapchain's back buffers to match a new window size, and
+  ## rebuilds the D2D target bitmap around the new buffer. A no-op if the
+  ## size hasn't actually changed.
+  ##   gpu    -- (in/out) must already be initialized (`initGpu` succeeded)
+  ##   width, height -- new back-buffer size, in pixels (clamped to >= 1)
+  ## Returns: true on success (including the no-op case); false if
+  ## ResizeBuffers or the target rebuild failed (`gpu` is left released of
+  ## its target bitmap, but otherwise still initialized).
+  let newWidth = max(width, 1)
+  let newHeight = max(height, 1)
+  if newWidth == gpu.width and newHeight == gpu.height: return true
+  setTarget(gpu.deviceContext, nil)   # drop the reference to the old back buffer first
+  release(gpu.targetBitmap)
+  if resizeBuffers(gpu.swapChain, newWidth.uint32, newHeight.uint32) < 0: return false
+  gpu.width = newWidth; gpu.height = newHeight
+  bindTarget(gpu)
 
-proc beginFrame*(g: Gpu) = beginDraw(g.dc)
+proc beginFrame*(gpu: Gpu) =
+  ## Starts a new frame's drawing commands on `gpu`'s device context.
+  ##   gpu -- the initialized Gpu to draw with
+  ## No return value.
+  beginDraw(gpu.deviceContext)
 
-proc endDrawFrame*(g: Gpu): Hr =
-  ## Finishes drawing. Failing HRESULTs (DeviceRemoved/DeviceReset/RecreateTarget)
-  ## mean: releaseGpu + re-init.
-  endDraw(g.dc)
+proc endDrawFrame*(gpu: Gpu): Hr =
+  ## Finishes the current frame's drawing commands.
+  ##   gpu -- the Gpu that `beginFrame` was called on
+  ## Returns: an Hr; failing HRESULTs (`DeviceRemoved`/`DeviceReset`/
+  ## `RecreateTarget`) mean the caller must releaseGpu + re-init.
+  endDraw(gpu.deviceContext)
 
-proc presentFrame*(g: Gpu): Hr =
-  ## Vsync-paced present; blocks up to a frame, so call it without holding locks.
-  present(g.swap, 1, 0)
+proc presentFrame*(gpu: Gpu): Hr =
+  ## Presents the finished frame to the screen, paced to vsync.
+  ##   gpu -- the Gpu whose swapchain to present
+  ## Returns: an Hr; may be `Occluded` (window fully hidden, nothing drawn) as
+  ## well as an outright failure. Blocks up to one frame, so call it without
+  ## holding any locks.
+  present(gpu.swapChain, 1, 0)
 
-proc waitFrame*(g: Gpu, ms: uint32) =
-  ## Blocks until the swapchain can take the next frame (or `ms` pass).
-  if g.frameWait != 0: discard WaitForSingleObject(g.frameWait, DWORD(ms))
+proc waitFrame*(gpu: Gpu, ms: uint32) =
+  ## Blocks the calling (render) thread until the swapchain can accept
+  ## another frame, or until `ms` milliseconds pass -- whichever comes first.
+  ##   gpu -- the Gpu to wait on
+  ##   ms  -- maximum time to wait, in milliseconds
+  ## No return value. A no-op if this swapchain has no frame-latency waitable
+  ## object (`gpu.frameWaitHandle == 0`).
+  if gpu.frameWaitHandle != 0: discard WaitForSingleObject(gpu.frameWaitHandle, DWORD(ms))

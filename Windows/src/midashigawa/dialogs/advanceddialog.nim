@@ -283,7 +283,7 @@ proc showAdvancedSettingsDialog*(hwndParent: HWND, cfg: var Config): bool =
   registerDialogClass(DLG_CLASS, advancedWndProc)
   gWork     = cfg
   gAccepted = false
-  # owned by the settings dialog, so it stays above it even though that is topmost
+  # owned by the settings dialog, so it always stays above it
   gDlg = CreateWindowExW(
     DWORD(WS_EX_DLGMODALFRAME),
     DLG_CLASS,

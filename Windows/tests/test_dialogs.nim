@@ -318,6 +318,28 @@ suite "feed manager":
     check runManager(feeds, @[step(fm.FM_CLASS, opCommand, IDOK)])
     check feeds == before
 
+  test "every toolbar button is actually clickable, not covered by the panel behind it":
+    # opCommand/opClick post synthetic messages straight to the dialog, so
+    # they can't catch a sibling window drawn on top silently eating real
+    # clicks (this happened once: the toolbar's background panel ended up
+    # above the buttons in Z-order) -- this checks real screen hit-testing.
+    var feeds = threeFeeds()
+    check not runManager(feeds, @[
+      # row 1 (not the first/last): Up and Down are both enabled, since
+      # WindowFromPoint deliberately skips disabled windows (by design --
+      # that's not the bug this guards against) and would otherwise mask a
+      # real Z-order regression on whichever of the two happens to be enabled.
+      step(fm.FM_CLASS, opSelectRow, fm.IDC_LIST, n = 1),
+      step(fm.FM_CLASS, opCheckHitTest, fm.IDC_ADD),
+      step(fm.FM_CLASS, opCheckHitTest, fm.IDC_EDIT),
+      step(fm.FM_CLASS, opCheckHitTest, fm.IDC_DELETE),
+      step(fm.FM_CLASS, opCheckHitTest, fm.IDC_UP),
+      step(fm.FM_CLASS, opCheckHitTest, fm.IDC_DOWN),
+      step(fm.FM_CLASS, opCheckHitTest, fm.IDC_TOOLSMENU),
+      step(fm.FM_CLASS, opCheckHitTest, fm.IDC_IEMENU),
+      step(fm.FM_CLASS, opCommand, IDCANCEL)])
+    check gLog.len == 0
+
   test "Cancel and closing discard every change":
     var feeds = threeFeeds()
     let before = feeds
@@ -361,6 +383,14 @@ suite "feed manager":
     var feeds = threeFeeds()
     check runManager(feeds, @[step(fm.FM_CLASS, opSelectRow, fm.IDC_LIST, n = 1),
                               step(fm.FM_CLASS, opCommand, fm.IDC_DELETE),
+                              step("#32770", opCommand, IDYES),   # "Delete Feed?" confirmation
+                              step(fm.FM_CLASS, opCommand, IDOK)])
+    check allUrls(feeds) == @["https://a.example/rss", "https://c.example/rss"]
+
+  test "the Delete key on the list does the same as the Delete button":
+    var feeds = threeFeeds()
+    check runManager(feeds, @[step(fm.FM_CLASS, opSelectRow, fm.IDC_LIST, n = 1),
+                              step(fm.FM_CLASS, opKeyDown, fm.IDC_LIST, n = VK_DELETE),
                               step("#32770", opCommand, IDYES),   # "Delete Feed?" confirmation
                               step(fm.FM_CLASS, opCommand, IDOK)])
     check allUrls(feeds) == @["https://a.example/rss", "https://c.example/rss"]
