@@ -35,6 +35,10 @@ const
   TipImageWidth = 112'i32       # the feed picture in a row's tooltip (cover-cropped)
   TipImageHeight = 76'i32
   MaxTipImages = 12
+  ScoreDotSize = 7'f32        # the hero's score bar: ten dots, filled = score
+  ScoreDotGap = 4'f32
+  ScoreDotsWidth = 10 * ScoreDotSize + 9 * ScoreDotGap
+  StrongScore = 8             # from this score on the dots and the top bar use the highlight colour
   TickMs        = 60_000
   MinW = 420'i32
   MinH = 360'i32
@@ -353,6 +357,17 @@ proc buildFonts(app: var App) =
 
 # ---------------------------------------------------------------- drawing
 
+proc drawScoreDots(deviceContext: ComP, app: var App, score: int, x, y: float32) =
+  ## Ten dots, `score` of them filled (9 of 10 = ●●●●●●●●●○): the importance at a glance.
+  let filled = if score >= StrongScore: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brAccent]
+  let centerY = y + 9
+  for dot in 0 ..< 10:
+    let centerX = x + dot.float32 * (ScoreDotSize + ScoreDotGap) + ScoreDotSize / 2
+    if dot < score:
+      fillEllipse(deviceContext, centerX, centerY, ScoreDotSize / 2, ScoreDotSize / 2, filled)
+    else:
+      strokeEllipse(deviceContext, centerX, centerY, ScoreDotSize / 2 - 0.5, ScoreDotSize / 2 - 0.5, app.gpu.brushes[brOld], 1)
+
 proc drawHero(deviceContext: ComP, app: var App) =
   let card = app.regions.hero
   if app.view.hero < 0:
@@ -371,23 +386,25 @@ proc drawHero(deviceContext: ComP, app: var App) =
   strokeRoundedRect(deviceContext, card.x + 0.5, card.y + 0.5, card.x + card.w - 0.5, card.y + card.h - 0.5, CardRadius,
                     app.gpu.brushes[brGlassBorder])
   fillRect(deviceContext, card.x + CardRadius, card.y + 1, card.x + card.w - CardRadius, card.y + 2, app.gpu.brushes[brSpecular])
+  if article.aiDone:   # 2 px bar along the top edge: as wide as the score (score 9 = 90 % of the edge)
+    let barWidth = (card.w - 2 * CardRadius) * clamp(storyInfo.effScore, 0, 10).float32 / 10
+    fillRoundedRect(deviceContext, card.x + CardRadius, card.y + 1, card.x + CardRadius + barWidth, card.y + 3, 1,
+                    if storyInfo.effScore >= StrongScore: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brAccent])
   let innerX = card.x + 16
   let innerWidth = card.w - 32
   var cursorY = card.y + 14
   let badgeW = drawBadge(deviceContext, app, article.feedTitle, innerX, cursorY, innerWidth * 0.5)
   var metaText = relativeTime(article.displayTime(), getTime())
   if article.category.len > 0: metaText = article.category & (if metaText.len > 0: "  ·  " & metaText else: "")
-  # right side of the header: breaking pill (or the plain score below it) and the trend arrow
+  # right side of the header: the score dots, the breaking pill left of them, then the trend arrow
   var rightEdge = innerX + innerWidth
   if article.aiDone:
+    drawScoreDots(deviceContext, app, storyInfo.effScore, rightEdge - ScoreDotsWidth, cursorY)
+    rightEdge -= ScoreDotsWidth + 10
     if isBreaking(article, storyInfo):
       let breakingWidth = pillWidthOf(app.badgeFont, BreakingLabel)
       discard drawPill(deviceContext, app, BreakingLabel, rightEdge - breakingWidth, cursorY, app.badgeFont, brHighlight, brNew)
       rightEdge -= breakingWidth + 8
-    else:
-      drawText(deviceContext, app.smallFont, "Wichtigkeit " & $storyInfo.effScore & "/10",
-               Box(x: rightEdge - 110, y: cursorY, w: 110, h: 18), app.gpu.brushes[brOld])
-      rightEdge -= 110
     if isRising(app.trend, app.view.heroKey, storyInfo.effScore):
       drawText(deviceContext, app.smallFont, TrendArrow, Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18), app.gpu.brushes[brHighlight])
       rightEdge -= 20
