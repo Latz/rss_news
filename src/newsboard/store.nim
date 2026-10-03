@@ -23,10 +23,10 @@ proc feedStateFile*(): string = dataDir() / "feedstate.json"
 proc parseSeen*(text: string): Table[string, int64] =
   result = initTable[string, int64]()
   try:
-    let n = parseJson(text)
-    if n.kind == JObject:
-      for k, v in n:
-        if v.kind == JInt: result[k] = v.getBiggestInt()
+    let root = parseJson(text)
+    if root.kind == JObject:
+      for key, seenAt in root:
+        if seenAt.kind == JInt: result[key] = seenAt.getBiggestInt()
   except CatchableError:
     result.clear()
 
@@ -34,10 +34,10 @@ proc trimSeen*(seen: Table[string, int64], cap: int = MaxSeenKeys): Table[string
   ## Keeps the `cap` most recently seen keys.
   if seen.len <= cap: return seen
   var entries: seq[(string, int64)]
-  for k, v in seen: entries.add((k, v))
-  entries.sort(proc(a, b: (string, int64)): int = cmp(b[1], a[1]))
+  for key, seenAt in seen: entries.add((key, seenAt))
+  entries.sort(proc(first, second: (string, int64)): int = cmp(second[1], first[1]))
   result = initTable[string, int64]()
-  for i in 0 ..< cap: result[entries[i][0]] = entries[i][1]
+  for rank in 0 ..< cap: result[entries[rank][0]] = entries[rank][1]
 
 proc loadSeen*(path: string = seenFile()): Table[string, int64] =
   if fileExists(path):
@@ -47,46 +47,46 @@ proc loadSeen*(path: string = seenFile()): Table[string, int64] =
 
 proc saveSeen*(seen: Table[string, int64], path: string = seenFile()) =
   createDir(path.parentDir)
-  var n = newJObject()
-  for k, v in trimSeen(seen): n[k] = %v
-  writeFileAtomic(path, n.pretty)
+  var root = newJObject()
+  for key, seenAt in trimSeen(seen): root[key] = %seenAt
+  writeFileAtomic(path, root.pretty)
 
 # -- article cache --------------------------------------------------------
 
-proc toJson*(h: Headline): JsonNode =
-  %*{"title": h.title, "link": h.link, "summary": h.summary, "feedTitle": h.feedTitle,
-     "published": h.published, "publishedTime": h.publishedTime.toUnix(), "guid": h.guid,
-     "feedUrl": h.feedUrl, "category": h.category, "firstSeen": h.firstSeenTime.toUnix(),
-     "aiDone": h.aiDone, "aiTries": h.aiTries, "score": h.score, "aiSummary": h.aiSummary,
-     "heroTitle": h.heroTitle, "reasoning": h.reasoning, "clusterOf": h.clusterOf, "timeless": h.timeless,
-     "contentType": h.contentType, "emb": h.emb}
+proc toJson*(headline: Headline): JsonNode =
+  %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "feedTitle": headline.feedTitle,
+     "published": headline.published, "publishedTime": headline.publishedTime.toUnix(), "guid": headline.guid,
+     "feedUrl": headline.feedUrl, "category": headline.category, "firstSeen": headline.firstSeenTime.toUnix(),
+     "aiDone": headline.aiDone, "aiTries": headline.aiTries, "score": headline.score, "aiSummary": headline.aiSummary,
+     "heroTitle": headline.heroTitle, "reasoning": headline.reasoning, "clusterOf": headline.clusterOf, "timeless": headline.timeless,
+     "contentType": headline.contentType, "emb": headline.emb}
 
-proc headlineFromJson*(n: JsonNode): Headline =
-  proc s(key: string): string =
-    if n.hasKey(key) and n[key].kind == JString: n[key].str else: ""
-  proc i(key: string): int =
-    if n.hasKey(key) and n[key].kind == JInt: n[key].getInt() else: 0
-  result = Headline(title: s("title"), link: s("link"), summary: s("summary"),
-                    feedTitle: s("feedTitle"), published: s("published"), guid: s("guid"),
-                    feedUrl: s("feedUrl"), category: s("category"), aiSummary: s("aiSummary"),
-                    heroTitle: s("heroTitle"), reasoning: s("reasoning"), clusterOf: s("clusterOf"), contentType: s("contentType"),
-                    publishedTime: fromUnix(i("publishedTime")), firstSeenTime: fromUnix(i("firstSeen")),
-                    aiTries: i("aiTries"), score: i("score"))
-  if n.hasKey("emb") and n["emb"].kind == JArray:
-    for x in n["emb"]:
-      if x.kind == JInt: result.emb.add(int16(clamp(x.getInt(), -10000, 10000)))
-  result.timeless = n.hasKey("timeless") and n["timeless"].kind == JBool and n["timeless"].getBool()
-  result.aiDone = n.hasKey("aiDone") and n["aiDone"].kind == JBool and n["aiDone"].getBool()
+proc headlineFromJson*(node: JsonNode): Headline =
+  proc stringOf(key: string): string =
+    if node.hasKey(key) and node[key].kind == JString: node[key].str else: ""
+  proc intOf(key: string): int =
+    if node.hasKey(key) and node[key].kind == JInt: node[key].getInt() else: 0
+  result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stringOf("summary"),
+                    feedTitle: stringOf("feedTitle"), published: stringOf("published"), guid: stringOf("guid"),
+                    feedUrl: stringOf("feedUrl"), category: stringOf("category"), aiSummary: stringOf("aiSummary"),
+                    heroTitle: stringOf("heroTitle"), reasoning: stringOf("reasoning"), clusterOf: stringOf("clusterOf"), contentType: stringOf("contentType"),
+                    publishedTime: fromUnix(intOf("publishedTime")), firstSeenTime: fromUnix(intOf("firstSeen")),
+                    aiTries: intOf("aiTries"), score: intOf("score"))
+  if node.hasKey("emb") and node["emb"].kind == JArray:
+    for component in node["emb"]:
+      if component.kind == JInt: result.emb.add(int16(clamp(component.getInt(), -10000, 10000)))
+  result.timeless = node.hasKey("timeless") and node["timeless"].kind == JBool and node["timeless"].getBool()
+  result.aiDone = node.hasKey("aiDone") and node["aiDone"].kind == JBool and node["aiDone"].getBool()
 
 proc loadArticles*(path: string = articlesFile()): seq[Headline] =
   if not fileExists(path): return @[]
   try:
-    let n = parseJson(readFile(path))
-    if n.kind == JArray:
-      for item in n:
+    let root = parseJson(readFile(path))
+    if root.kind == JArray:
+      for item in root:
         if item.kind == JObject:
-          let h = headlineFromJson(item)
-          if h.title.len > 0: result.add(h)
+          let headline = headlineFromJson(item)
+          if headline.title.len > 0: result.add(headline)
   except CatchableError:
     result = @[]
 
@@ -98,9 +98,9 @@ proc saveArticles*(items: seq[Headline], path: string = articlesFile()) =
   createDir(path.parentDir)
   var kept = newestFirst(items)
   if kept.len > MaxStoredArticles: kept.setLen(MaxStoredArticles)
-  var arr = newJArray()
-  for h in kept: arr.add(toJson(h))
-  writeFileAtomic(path, arr.pretty)
+  var articlesJson = newJArray()
+  for headline in kept: articlesJson.add(toJson(headline))
+  writeFileAtomic(path, articlesJson.pretty)
 
 # -- click log ------------------------------------------------------------
 
@@ -112,10 +112,10 @@ type ClickEntry* = object
   title*, source*, category*: string
   time*: int64
 
-proc recordClick*(clicks: var seq[ClickEntry], h: Headline, now: Time = getTime()) =
+proc recordClick*(clicks: var seq[ClickEntry], headline: Headline, now: Time = getTime()) =
   ## Newest first; clicking the same article again just moves it to the front.
-  clicks.keepItIf(it.title != h.title)
-  clicks.insert(ClickEntry(title: h.title, source: h.feedTitle, category: h.category,
+  clicks.keepItIf(it.title != headline.title)
+  clicks.insert(ClickEntry(title: headline.title, source: headline.feedTitle, category: headline.category,
                            time: now.toUnix()), 0)
   if clicks.len > MaxStoredClicks: clicks.setLen(MaxStoredClicks)
 
@@ -130,38 +130,38 @@ proc clickStats*(clicks: seq[ClickEntry], now: Time = getTime(),
   ## Time-weighted click count per category and per source, highest first
   ## (ties by name). Recent clicks dominate, so changing interests show up
   ## within a couple of weeks instead of being drowned by old history.
-  var cats, srcs = initTable[string, float]()
+  var categoryWeights, sourceWeights = initTable[string, float]()
   let nowUnix = now.toUnix()
-  for c in clicks:
-    let w = clickWeight(c.time, nowUnix, halfLifeDays)
-    if c.category.len > 0: cats[c.category] = cats.getOrDefault(c.category) + w
-    if c.source.len > 0: srcs[c.source] = srcs.getOrDefault(c.source) + w
+  for click in clicks:
+    let weight = clickWeight(click.time, nowUnix, halfLifeDays)
+    if click.category.len > 0: categoryWeights[click.category] = categoryWeights.getOrDefault(click.category) + weight
+    if click.source.len > 0: sourceWeights[click.source] = sourceWeights.getOrDefault(click.source) + weight
   result.total = clicks.len
-  proc ranked(t: Table[string, float]): seq[tuple[name: string, n: float]] =
-    for k, v in t: result.add((name: k, n: v))
-    result.sort(proc(a, b: tuple[name: string, n: float]): int =
-      if a.n != b.n: cmp(b.n, a.n) else: cmp(a.name, b.name))
-  result.categories = ranked(cats)
-  result.sources = ranked(srcs)
+  proc ranked(weights: Table[string, float]): seq[tuple[name: string, n: float]] =
+    for name, weight in weights: result.add((name: name, n: weight))
+    result.sort(proc(first, second: tuple[name: string, n: float]): int =
+      if first.n != second.n: cmp(second.n, first.n) else: cmp(first.name, second.name))
+  result.categories = ranked(categoryWeights)
+  result.sources = ranked(sourceWeights)
 
 proc loadClicks*(path: string = clicksFile()): seq[ClickEntry] =
   if not fileExists(path): return @[]
   try:
-    let n = parseJson(readFile(path))
-    if n.kind == JArray:
-      for e in n:
-        if e.kind == JObject and e.hasKey("title") and e["title"].kind == JString:
-          result.add(ClickEntry(title: e["title"].str, source: e{"source"}.getStr(),
-                                category: e{"category"}.getStr(), time: e{"time"}.getBiggestInt()))
+    let root = parseJson(readFile(path))
+    if root.kind == JArray:
+      for entry in root:
+        if entry.kind == JObject and entry.hasKey("title") and entry["title"].kind == JString:
+          result.add(ClickEntry(title: entry["title"].str, source: entry{"source"}.getStr(),
+                                category: entry{"category"}.getStr(), time: entry{"time"}.getBiggestInt()))
   except CatchableError:
     result = @[]
 
 proc saveClicks*(clicks: seq[ClickEntry], path: string = clicksFile()) =
   createDir(path.parentDir)
-  var arr = newJArray()
-  for c in clicks:
-    arr.add(%*{"title": c.title, "source": c.source, "category": c.category, "time": c.time})
-  writeFileAtomic(path, arr.pretty)
+  var clicksJson = newJArray()
+  for click in clicks:
+    clicksJson.add(%*{"title": click.title, "source": click.source, "category": click.category, "time": click.time})
+  writeFileAtomic(path, clicksJson.pretty)
 
 # -- token usage ----------------------------------------------------------
 
@@ -180,8 +180,8 @@ proc addUsage*(day: var UsageDay, usage: TokenUsage, embedTokens: int = 0, now: 
   day.completionTokens += usage.completionTokens
   day.embedTokens += embedTokens
 
-proc formatTokens*(n: int): string =
-  if n < 1000: $n else: formatFloat(n.float / 1000, ffDecimal, 1).replace('.', ',') & "k"
+proc formatTokens*(tokenCount: int): string =
+  if tokenCount < 1000: $tokenCount else: formatFloat(tokenCount.float / 1000, ffDecimal, 1).replace('.', ',') & "k"
 
 proc usageText*(day: UsageDay, now: Time = getTime()): string =
   ## "heute 9,4k Tokens (62 % gecacht)" -- "" when nothing was used today.
@@ -194,10 +194,10 @@ proc usageText*(day: UsageDay, now: Time = getTime()): string =
 proc loadUsage*(path: string = usageFile()): UsageDay =
   if not fileExists(path): return
   try:
-    let n = parseJson(readFile(path))
-    result = UsageDay(date: n{"date"}.getStr(), requests: n{"requests"}.getInt(), promptTokens: n{"prompt"}.getInt(),
-                      cachedTokens: n{"cached"}.getInt(), completionTokens: n{"completion"}.getInt(),
-                      embedTokens: n{"embed"}.getInt())
+    let root = parseJson(readFile(path))
+    result = UsageDay(date: root{"date"}.getStr(), requests: root{"requests"}.getInt(), promptTokens: root{"prompt"}.getInt(),
+                      cachedTokens: root{"cached"}.getInt(), completionTokens: root{"completion"}.getInt(),
+                      embedTokens: root{"embed"}.getInt())
   except CatchableError:
     result = UsageDay()
 
@@ -213,38 +213,38 @@ proc loadFeedStates*(path: string = feedStateFile()): Table[string, FeedState] =
   result = initTable[string, FeedState]()
   if not fileExists(path): return
   try:
-    let n = parseJson(readFile(path))
-    if n.kind != JObject: return
-    for url, v in n:
-      if v.kind != JObject: continue
-      var st = defaultFeedState()
-      if v.hasKey("etag") and v["etag"].kind == JString: st.etag = v["etag"].str
-      if v.hasKey("lastModified") and v["lastModified"].kind == JString: st.lastModified = v["lastModified"].str
+    let root = parseJson(readFile(path))
+    if root.kind != JObject: return
+    for url, stateNode in root:
+      if stateNode.kind != JObject: continue
+      var state = defaultFeedState()
+      if stateNode.hasKey("etag") and stateNode["etag"].kind == JString: state.etag = stateNode["etag"].str
+      if stateNode.hasKey("lastModified") and stateNode["lastModified"].kind == JString: state.lastModified = stateNode["lastModified"].str
       var counts: array[4, int]
-      for idx, key in ["noChange", "errors", "notFound", "status"]:
-        if v.hasKey(key) and v[key].kind == JInt: counts[idx] = v[key].getInt()
-      st.consecutiveNoChangeCount = counts[0]; st.consecutiveErrorCount = counts[1]
-      st.consecutive404Count = counts[2]; st.lastStatus = counts[3]
-      proc at(key: string, dflt: Time): Time =
-        if v.hasKey(key) and v[key].kind == JInt: fromUnix(v[key].getBiggestInt()) else: dflt
-      st.lastCheckedAt = at("checked", st.lastCheckedAt)
-      st.lastSuccessAt = at("success", st.lastSuccessAt)
-      st.nextEligibleCheck = at("next", st.nextEligibleCheck)
-      if v.hasKey("disabled") and v["disabled"].kind == JBool: st.disabled = v["disabled"].getBool()
-      result[url] = st
+      for countIndex, key in ["noChange", "errors", "notFound", "status"]:
+        if stateNode.hasKey(key) and stateNode[key].kind == JInt: counts[countIndex] = stateNode[key].getInt()
+      state.consecutiveNoChangeCount = counts[0]; state.consecutiveErrorCount = counts[1]
+      state.consecutive404Count = counts[2]; state.lastStatus = counts[3]
+      proc timeAt(key: string, fallback: Time): Time =
+        if stateNode.hasKey(key) and stateNode[key].kind == JInt: fromUnix(stateNode[key].getBiggestInt()) else: fallback
+      state.lastCheckedAt = timeAt("checked", state.lastCheckedAt)
+      state.lastSuccessAt = timeAt("success", state.lastSuccessAt)
+      state.nextEligibleCheck = timeAt("next", state.nextEligibleCheck)
+      if stateNode.hasKey("disabled") and stateNode["disabled"].kind == JBool: state.disabled = stateNode["disabled"].getBool()
+      result[url] = state
   except CatchableError:
     result.clear()
 
 proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateFile()) =
   createDir(path.parentDir)
-  var n = newJObject()
-  for url, st in states:
-    n[url] = %*{"etag": st.etag, "lastModified": st.lastModified,
-                "noChange": st.consecutiveNoChangeCount, "errors": st.consecutiveErrorCount,
-                "notFound": st.consecutive404Count, "status": st.lastStatus,
-                "checked": st.lastCheckedAt.toUnix(), "success": st.lastSuccessAt.toUnix(),
-                "next": st.nextEligibleCheck.toUnix(), "disabled": st.disabled}
-  writeFileAtomic(path, n.pretty)
+  var root = newJObject()
+  for url, state in states:
+    root[url] = %*{"etag": state.etag, "lastModified": state.lastModified,
+                   "noChange": state.consecutiveNoChangeCount, "errors": state.consecutiveErrorCount,
+                   "notFound": state.consecutive404Count, "status": state.lastStatus,
+                   "checked": state.lastCheckedAt.toUnix(), "success": state.lastSuccessAt.toUnix(),
+                   "next": state.nextEligibleCheck.toUnix(), "disabled": state.disabled}
+  writeFileAtomic(path, root.pretty)
 
 # -- merging fetched items into the board ---------------------------------
 
@@ -256,39 +256,39 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
   ## are added already clustered (`clusterOf` set) and are never sent to the AI;
   ## advertising and description-less podcast episodes are classified locally (junk.nim).
   var have = initHashSet[string]()
-  var prints: seq[Fingerprint]
-  for h in board:
-    have.incl headlineKey(h)
-    prints.add(fingerprint(h))
+  var boardFingerprints: seq[Fingerprint]
+  for existing in board:
+    have.incl headlineKey(existing)
+    boardFingerprints.add(fingerprint(existing))
   for item in fetched:
     let key = headlineKey(item)
     if key in have or item.title.len == 0: continue
     if seen.hasKey(key):
       continue # seen before but aged out of the cache: don't resurrect it
-    var h = item
-    h.summary = stripPaywallBoilerplate(h.summary)   # "Lesen Sie weiter mit Abo" is not a summary
-    if minTeaserChars > 0 and h.summary.len < minTeaserChars:
+    var headline = item
+    headline.summary = stripPaywallBoilerplate(headline.summary)   # "Lesen Sie weiter mit Abo" is not a summary
+    if minTeaserChars > 0 and headline.summary.len < minTeaserChars:
       seen[key] = now.toUnix()   # optional hard filter: remembered, so it is not re-examined every refresh
       continue
-    let feed = feeds.feedFor(h.feedUrl)
-    if feed.name.len > 0: h.feedTitle = feed.name
-    h.category = feed.category
-    h.firstSeenTime = now
+    let feed = feeds.feedFor(headline.feedUrl)
+    if feed.name.len > 0: headline.feedTitle = feed.name
+    headline.category = feed.category
+    headline.firstSeenTime = now
     seen[key] = now.toUnix()
     have.incl key
-    case judge(h)   # locally decided: never sent to the AI
+    case judge(headline)   # locally decided: never sent to the AI
     of jkAdvertising:       # hidden by the view (content type "sponsored")
-      h.contentType = "sponsored"; h.aiDone = true; h.score = 1
+      headline.contentType = "sponsored"; headline.aiDone = true; headline.score = 1
     of jkPodcastNoContent:  # a podcast episode without description: low-value roundup (capped)
-      h.contentType = "roundup"; h.aiDone = true; h.score = 3
+      headline.contentType = "roundup"; headline.aiDone = true; headline.score = 3
     of jkKeep: discard
     # near-duplicate of an article already on the board (agency copy)? Fold it into
     # that story right away: no AI call needed, it also works with the AI off.
-    let fp = fingerprint(h)
-    for j in 0 ..< prints.len:
-      if nearDuplicate(fp, prints[j]):
-        h.clusterOf = headlineKey(board[leadIndex(board, keyIndex(board), j)])
+    let newFingerprint = fingerprint(headline)
+    for boardIndex in 0 ..< boardFingerprints.len:
+      if nearDuplicate(newFingerprint, boardFingerprints[boardIndex]):
+        headline.clusterOf = headlineKey(board[leadIndex(board, keyIndex(board), boardIndex)])
         break
-    prints.add(fp)
-    board.add(h)
+    boardFingerprints.add(newFingerprint)
+    board.add(headline)
     result.add(board.high)

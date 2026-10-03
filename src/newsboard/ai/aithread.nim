@@ -38,10 +38,10 @@ proc rateAsync*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
   true
 
 proc pollAi*(): tuple[ready: bool, outcome: AiOutcome] =
-  let r = aiChannel.tryRecv()
-  if r.dataAvailable:
+  let received = aiChannel.tryRecv()
+  if received.dataAvailable:
     aiInFlight = false
-    (true, r.msg)
+    (true, received.msg)
   else:
     (false, AiOutcome())
 
@@ -75,9 +75,9 @@ proc embedAsync*(ai: AiSettings, texts: seq[string], hwnd: HWND, msg: UINT): boo
   true
 
 proc pollEmbed*(): tuple[ready: bool, outcome: EmbedOutcome] =
-  let r = embedChannel.tryRecv()
-  if r.dataAvailable:
+  let received = embedChannel.tryRecv()
+  if received.dataAvailable:
     embedInFlight = false
-    (true, r.msg)
+    (true, received.msg)
   else:
     (false, EmbedOutcome())

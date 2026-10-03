@@ -77,67 +77,67 @@ proc effectiveApiKey*(ai: AiSettings): string =
 proc aiAvailable*(ai: AiSettings): bool =
   ai.enabled and effectiveApiKey(ai).len > 0
 
-proc intField(n: JsonNode, key: string, dest: var int, lo, hi: int) =
-  if n.hasKey(key) and n[key].kind == JInt: dest = clamp(n[key].getInt(), lo, hi)
+proc intField(node: JsonNode, key: string, dest: var int, lo, hi: int) =
+  if node.hasKey(key) and node[key].kind == JInt: dest = clamp(node[key].getInt(), lo, hi)
 
-proc floatField(n: JsonNode, key: string, dest: var float, lo, hi: float) =
-  if n.hasKey(key) and n[key].kind in {JFloat, JInt}: dest = clamp(n[key].getFloat(), lo, hi)
+proc floatField(node: JsonNode, key: string, dest: var float, lo, hi: float) =
+  if node.hasKey(key) and node[key].kind in {JFloat, JInt}: dest = clamp(node[key].getFloat(), lo, hi)
 
-proc strField(n: JsonNode, key: string, dest: var string) =
-  if n.hasKey(key) and n[key].kind == JString: dest = n[key].str
+proc strField(node: JsonNode, key: string, dest: var string) =
+  if node.hasKey(key) and node[key].kind == JString: dest = node[key].str
 
-proc boolField(n: JsonNode, key: string, dest: var bool) =
-  if n.hasKey(key) and n[key].kind == JBool: dest = n[key].getBool()
+proc boolField(node: JsonNode, key: string, dest: var bool) =
+  if node.hasKey(key) and node[key].kind == JBool: dest = node[key].getBool()
 
 proc parseSettings*(text: string): Settings =
   ## Never raises; bad/missing fields keep their defaults.
   result = defaultSettings()
   try:
-    let n = parseJson(text)
-    if n.kind != JObject: return
-    intField(n, "refreshMinutes", result.refreshMinutes, 1, 1440)
-    intField(n, "feedTimeoutSec", result.feedTimeoutSec, 3, 120)
-    intField(n, "maxItemsPerFeed", result.maxItemsPerFeed, 5, 200)
-    intField(n, "minTeaserChars", result.minTeaserChars, 0, 2000)
-    intField(n, "heroMaxAgeHours", result.heroMaxAgeHours, 1, 24 * 14)
-    intField(n, "subRows", result.subRows, 5, 7)
-    intField(n, "windowX", result.windowX, -32000, 32000)
-    intField(n, "windowY", result.windowY, -32000, 32000)
-    intField(n, "windowW", result.windowW, 420, 4000)
-    intField(n, "windowH", result.windowH, 320, 4000)
-    boolField(n, "alwaysOnTop", result.alwaysOnTop)
-    if n.hasKey("ai") and n["ai"].kind == JObject:
-      let a = n["ai"]
-      boolField(a, "enabled", result.ai.enabled)
-      strField(a, "baseUrl", result.ai.baseUrl)
-      strField(a, "model", result.ai.model)
-      strField(a, "apiKey", result.ai.apiKey)
-      intField(a, "maxBatch", result.ai.maxBatch, 1, 100)
-      intField(a, "timeoutSec", result.ai.timeoutSec, 5, 300)
-      strField(a, "interests", result.ai.interests)
-      boolField(a, "useClicks", result.ai.useClicks)
-      boolField(a, "reasoning", result.ai.reasoning)
-      intField(a, "minScore", result.ai.minScore, 0, 10)
-      intField(a, "maxAgeHours", result.ai.maxAgeHours, 0, 720)
-      intField(a, "snippetChars", result.ai.snippetChars, 0, 800)
-      boolField(a, "embeddings", result.ai.embeddings)
-      strField(a, "embeddingModel", result.ai.embeddingModel)
-      floatField(a, "clusterThreshold", result.ai.clusterThreshold, 0.5, 0.99)
+    let root = parseJson(text)
+    if root.kind != JObject: return
+    intField(root, "refreshMinutes", result.refreshMinutes, 1, 1440)
+    intField(root, "feedTimeoutSec", result.feedTimeoutSec, 3, 120)
+    intField(root, "maxItemsPerFeed", result.maxItemsPerFeed, 5, 200)
+    intField(root, "minTeaserChars", result.minTeaserChars, 0, 2000)
+    intField(root, "heroMaxAgeHours", result.heroMaxAgeHours, 1, 24 * 14)
+    intField(root, "subRows", result.subRows, 5, 7)
+    intField(root, "windowX", result.windowX, -32000, 32000)
+    intField(root, "windowY", result.windowY, -32000, 32000)
+    intField(root, "windowW", result.windowW, 420, 4000)
+    intField(root, "windowH", result.windowH, 320, 4000)
+    boolField(root, "alwaysOnTop", result.alwaysOnTop)
+    if root.hasKey("ai") and root["ai"].kind == JObject:
+      let aiNode = root["ai"]
+      boolField(aiNode, "enabled", result.ai.enabled)
+      strField(aiNode, "baseUrl", result.ai.baseUrl)
+      strField(aiNode, "model", result.ai.model)
+      strField(aiNode, "apiKey", result.ai.apiKey)
+      intField(aiNode, "maxBatch", result.ai.maxBatch, 1, 100)
+      intField(aiNode, "timeoutSec", result.ai.timeoutSec, 5, 300)
+      strField(aiNode, "interests", result.ai.interests)
+      boolField(aiNode, "useClicks", result.ai.useClicks)
+      boolField(aiNode, "reasoning", result.ai.reasoning)
+      intField(aiNode, "minScore", result.ai.minScore, 0, 10)
+      intField(aiNode, "maxAgeHours", result.ai.maxAgeHours, 0, 720)
+      intField(aiNode, "snippetChars", result.ai.snippetChars, 0, 800)
+      boolField(aiNode, "embeddings", result.ai.embeddings)
+      strField(aiNode, "embeddingModel", result.ai.embeddingModel)
+      floatField(aiNode, "clusterThreshold", result.ai.clusterThreshold, 0.5, 0.99)
   except CatchableError:
     result = defaultSettings()
 
-proc settingsToJson*(s: Settings): JsonNode =
+proc settingsToJson*(settings: Settings): JsonNode =
   %*{
-    "refreshMinutes": s.refreshMinutes, "feedTimeoutSec": s.feedTimeoutSec,
-    "maxItemsPerFeed": s.maxItemsPerFeed, "minTeaserChars": s.minTeaserChars, "heroMaxAgeHours": s.heroMaxAgeHours,
-    "subRows": s.subRows, "windowX": s.windowX, "windowY": s.windowY,
-    "windowW": s.windowW, "windowH": s.windowH, "alwaysOnTop": s.alwaysOnTop,
-    "ai": {"enabled": s.ai.enabled, "baseUrl": s.ai.baseUrl, "model": s.ai.model,
-           "apiKey": s.ai.apiKey, "maxBatch": s.ai.maxBatch, "timeoutSec": s.ai.timeoutSec,
-           "interests": s.ai.interests, "useClicks": s.ai.useClicks,
-           "reasoning": s.ai.reasoning, "minScore": s.ai.minScore, "maxAgeHours": s.ai.maxAgeHours, "snippetChars": s.ai.snippetChars,
-           "embeddings": s.ai.embeddings, "embeddingModel": s.ai.embeddingModel,
-           "clusterThreshold": s.ai.clusterThreshold}}
+    "refreshMinutes": settings.refreshMinutes, "feedTimeoutSec": settings.feedTimeoutSec,
+    "maxItemsPerFeed": settings.maxItemsPerFeed, "minTeaserChars": settings.minTeaserChars, "heroMaxAgeHours": settings.heroMaxAgeHours,
+    "subRows": settings.subRows, "windowX": settings.windowX, "windowY": settings.windowY,
+    "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
+    "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
+           "apiKey": settings.ai.apiKey, "maxBatch": settings.ai.maxBatch, "timeoutSec": settings.ai.timeoutSec,
+           "interests": settings.ai.interests, "useClicks": settings.ai.useClicks,
+           "reasoning": settings.ai.reasoning, "minScore": settings.ai.minScore, "maxAgeHours": settings.ai.maxAgeHours, "snippetChars": settings.ai.snippetChars,
+           "embeddings": settings.ai.embeddings, "embeddingModel": settings.ai.embeddingModel,
+           "clusterThreshold": settings.ai.clusterThreshold}}
 
 proc loadSettings*(path: string = settingsFile()): Settings =
   if fileExists(path):
@@ -145,38 +145,38 @@ proc loadSettings*(path: string = settingsFile()): Settings =
     except CatchableError: discard
   defaultSettings()
 
-proc saveSettings*(s: Settings, path: string = settingsFile()) =
+proc saveSettings*(settings: Settings, path: string = settingsFile()) =
   createDir(path.parentDir)
-  writeFileAtomic(path, settingsToJson(s).pretty)
+  writeFileAtomic(path, settingsToJson(settings).pretty)
 
 proc parseFeeds*(text: string): FeedsConfig =
   ## Never raises. Returns defaults when the file yields no usable feed.
   result = FeedsConfig()
   try:
-    let n = parseJson(text)
-    if n.kind == JObject:
-      if n.hasKey("categories") and n["categories"].kind == JArray:
-        for c in n["categories"]:
-          if c.kind == JString and c.str.strip().len > 0 and c.str.strip() notin result.categories:
-            result.categories.add(c.str.strip())
-      if n.hasKey("feeds") and n["feeds"].kind == JArray:
-        for f in n["feeds"]:
-          if f.kind != JObject or not f.hasKey("url") or f["url"].kind != JString: continue
-          var d = FeedDef(url: f["url"].str.strip(), enabled: true)
-          if d.url.len == 0: continue
-          strField(f, "name", d.name)
-          strField(f, "category", d.category)
-          boolField(f, "enabled", d.enabled)
-          result.feeds.add(d)
-          if d.category.len > 0 and d.category notin result.categories:
-            result.categories.add(d.category)
+    let root = parseJson(text)
+    if root.kind == JObject:
+      if root.hasKey("categories") and root["categories"].kind == JArray:
+        for category in root["categories"]:
+          if category.kind == JString and category.str.strip().len > 0 and category.str.strip() notin result.categories:
+            result.categories.add(category.str.strip())
+      if root.hasKey("feeds") and root["feeds"].kind == JArray:
+        for feedNode in root["feeds"]:
+          if feedNode.kind != JObject or not feedNode.hasKey("url") or feedNode["url"].kind != JString: continue
+          var feedDef = FeedDef(url: feedNode["url"].str.strip(), enabled: true)
+          if feedDef.url.len == 0: continue
+          strField(feedNode, "name", feedDef.name)
+          strField(feedNode, "category", feedDef.category)
+          boolField(feedNode, "enabled", feedDef.enabled)
+          result.feeds.add(feedDef)
+          if feedDef.category.len > 0 and feedDef.category notin result.categories:
+            result.categories.add(feedDef.category)
   except CatchableError:
     discard
   if result.feeds.len == 0: result = defaultFeeds()
 
-proc feedsToJson*(c: FeedsConfig): JsonNode =
-  %*{"categories": c.categories,
-     "feeds": c.feeds.mapIt(%*{"url": it.url, "name": it.name, "category": it.category, "enabled": it.enabled})}
+proc feedsToJson*(config: FeedsConfig): JsonNode =
+  %*{"categories": config.categories,
+     "feeds": config.feeds.mapIt(%*{"url": it.url, "name": it.name, "category": it.category, "enabled": it.enabled})}
 
 proc loadFeeds*(path: string = feedsFile()): FeedsConfig =
   ## Writes the default feeds.json on first start so the user has something to edit.
@@ -190,10 +190,10 @@ proc loadFeeds*(path: string = feedsFile()): FeedsConfig =
   except CatchableError:
     discard
 
-proc enabledUrls*(c: FeedsConfig): seq[string] =
-  c.feeds.filterIt(it.enabled).mapIt(it.url)
+proc enabledUrls*(config: FeedsConfig): seq[string] =
+  config.feeds.filterIt(it.enabled).mapIt(it.url)
 
-proc feedFor*(c: FeedsConfig, url: string): FeedDef =
-  for f in c.feeds:
-    if f.url == url: return f
+proc feedFor*(config: FeedsConfig, url: string): FeedDef =
+  for feed in config.feeds:
+    if feed.url == url: return feed
   FeedDef(url: url, enabled: true)

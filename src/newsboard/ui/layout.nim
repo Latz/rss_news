@@ -44,11 +44,11 @@ const
   PreferredBonus*   = 1     # breaking news, first reports and technical analyses are preferred
   UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
 
-proc contains*(r: Box, px, py: float32): bool =
-  px >= r.x and px < r.x + r.w and py >= r.y and py < r.y + r.h
+proc contains*(box: Box, px, py: float32): bool =
+  px >= box.x and px < box.x + box.w and py >= box.y and py < box.y + box.h
 
-proc inTab(h: Headline, tab: string): bool =
-  tab == AllTab or h.category == tab
+proc inTab(headline: Headline, tab: string): bool =
+  tab == AllTab or headline.category == tab
 
 proc timeAdjust*(ageSecs: int64, timeless: bool): int =
   ## Score adjustment for the age of a story: fresh news is lifted, day-old news
@@ -66,119 +66,119 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   ## ones always show. Without AI scores this degrades to plain "newest first".
   result.hero = -1
   let byKey = keyIndex(board)
-  template leadOf(i: int): int = leadIndex(board, byKey, i)
-  var info = initTable[int, ClusterInfo]()
-  for i, h in board:
-    info[i] = ClusterInfo(members: 1, latest: h.displayTime(), pubs: @[publisherOf(h)])
-  for i, h in board:
-    let lead = leadOf(i)
-    if lead == i: continue
-    var li = info[lead]
-    inc li.members
-    let pub = publisherOf(h)
-    if pub notin li.pubs:   # "independent" = a different publisher, not just a different feed
-      li.pubs.add(pub)
-      li.others.add(if h.feedTitle.len > 0: h.feedTitle else: pub)
-    if h.displayTime() > li.latest: li.latest = h.displayTime()
-    info[lead] = li
-  for i, h in board:
-    var li = info[i]
-    if h.aiDone:
-      var score = h.score + min(li.others.len, 2) + timeAdjust((now - li.latest).inSeconds, h.timeless)
-      if h.contentType in ["breaking", "analysis"]: score += PreferredBonus
+  template leadOf(boardIndex: int): int = leadIndex(board, byKey, boardIndex)
+  var clusterInfo = initTable[int, ClusterInfo]()
+  for boardIndex, headline in board:
+    clusterInfo[boardIndex] = ClusterInfo(members: 1, latest: headline.displayTime(), pubs: @[publisherOf(headline)])
+  for boardIndex, headline in board:
+    let lead = leadOf(boardIndex)
+    if lead == boardIndex: continue
+    var leadInfo = clusterInfo[lead]
+    inc leadInfo.members
+    let publisher = publisherOf(headline)
+    if publisher notin leadInfo.pubs:   # "independent" = a different publisher, not just a different feed
+      leadInfo.pubs.add(publisher)
+      leadInfo.others.add(if headline.feedTitle.len > 0: headline.feedTitle else: publisher)
+    if headline.displayTime() > leadInfo.latest: leadInfo.latest = headline.displayTime()
+    clusterInfo[lead] = leadInfo
+  for boardIndex, headline in board:
+    var storyInfo = clusterInfo[boardIndex]
+    if headline.aiDone:
+      var score = headline.score + min(storyInfo.others.len, 2) + timeAdjust((now - storyInfo.latest).inSeconds, headline.timeless)
+      if headline.contentType in ["breaking", "analysis"]: score += PreferredBonus
       score = clamp(score, 1, 10)
-      if h.contentType == "roundup": score = min(score, RoundupCap)
-      li.effScore = score
+      if headline.contentType == "roundup": score = min(score, RoundupCap)
+      storyInfo.effScore = score
     else:
-      li.effScore = h.score
-    info[i] = li
+      storyInfo.effScore = headline.score
+    clusterInfo[boardIndex] = storyInfo
 
-  var idx: seq[int]
-  for i, h in board:
-    if leadOf(i) != i or not inTab(h, tab): continue
-    if h.contentType == "sponsored":   # advertising never shows, whatever the minimum score
+  var candidates: seq[int]   # board indices of the story leads shown in this tab
+  for boardIndex, headline in board:
+    if leadOf(boardIndex) != boardIndex or not inTab(headline, tab): continue
+    if headline.contentType == "sponsored":   # advertising never shows, whatever the minimum score
       inc result.hidden
       continue
-    if minScore > 0 and h.aiDone and info[i].effScore < minScore:
+    if minScore > 0 and headline.aiDone and clusterInfo[boardIndex].effScore < minScore:
       inc result.hidden
       continue
-    idx.add(i)
-  idx.sort(proc(a, b: int): int = cmp(info[b].latest.toUnix(), info[a].latest.toUnix()))
-  if idx.len == 0: return
+    candidates.add(boardIndex)
+  candidates.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
+  if candidates.len == 0: return
   let cutoff = now - initDuration(seconds = heroMaxAgeSecs)
   var best = -1
-  for i in idx: # newest-first, so ties on score keep the newer story
-    if info[i].latest < cutoff: continue
-    if best < 0 or info[i].effScore > info[best].effScore: best = i
-  result.hero = if best >= 0: best else: idx[0]
+  for candidate in candidates: # newest-first, so ties on score keep the newer story
+    if clusterInfo[candidate].latest < cutoff: continue
+    if best < 0 or clusterInfo[candidate].effScore > clusterInfo[best].effScore: best = candidate
+  result.hero = if best >= 0: best else: candidates[0]
   # Rows: greedy pick by  score - age penalty - topic-repeat penalty. A topic
   # (category) already on screen -- the hero counts -- costs DiversityPenalty
   # points, so between stories of *similar* score the one from a new topic wins,
   # while a clearly more important story still beats variety. One chatty feed
   # is additionally capped at MaxPerSource rows in a first pass (leftovers fill
-  # free slots afterwards). Ties go to the newer story (idx is newest-first).
+  # free slots afterwards). Ties go to the newer story (candidates is newest-first).
   var perSource = initCountTable[string]()
   var perTopic = initCountTable[string]()
   perSource.inc(board[result.hero].feedUrl)
   perTopic.inc(board[result.hero].category)
   var taken = initHashSet[int]()
   taken.incl(result.hero)
-  proc rank(i: int): float =
-    let score = if board[i].aiDone: info[i].effScore.float else: UnratedScore
-    let ageDays = max(0.0, (now - info[i].latest).inSeconds.float / 86400.0)
-    score - AgePenaltyPerDay * ageDays - DiversityPenalty * perTopic.getOrDefault(board[i].category).float
+  proc rank(boardIndex: int): float =
+    let score = if board[boardIndex].aiDone: clusterInfo[boardIndex].effScore.float else: UnratedScore
+    let ageDays = max(0.0, (now - clusterInfo[boardIndex].latest).inSeconds.float / 86400.0)
+    score - AgePenaltyPerDay * ageDays - DiversityPenalty * perTopic.getOrDefault(board[boardIndex].category).float
   for capped in [true, false]:
     while result.rows.len < subRows:
       var best = -1
       var bestRank = 0.0
-      for i in idx:
-        if i in taken: continue
-        if capped and perSource.getOrDefault(board[i].feedUrl) >= MaxPerSource: continue
-        let r = rank(i)
-        if best < 0 or r > bestRank: best = i; bestRank = r
+      for candidate in candidates:
+        if candidate in taken: continue
+        if capped and perSource.getOrDefault(board[candidate].feedUrl) >= MaxPerSource: continue
+        let candidateRank = rank(candidate)
+        if best < 0 or candidateRank > bestRank: best = candidate; bestRank = candidateRank
       if best < 0: break
       taken.incl(best)
       perSource.inc(board[best].feedUrl)
       perTopic.inc(board[best].category)
       result.rows.add(best)
-  result.rows.sort(proc(a, b: int): int = cmp(info[b].latest.toUnix(), info[a].latest.toUnix()))
+  result.rows.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
   result.info = initTable[int, ClusterInfo]()
-  result.info[result.hero] = info[result.hero]
-  for i in result.rows: result.info[i] = info[i]
+  result.info[result.hero] = clusterInfo[result.hero]
+  for rowBoardIndex in result.rows: result.info[rowBoardIndex] = clusterInfo[rowBoardIndex]
 
-proc computeRegions*(w, h: float32, subRows: int): Regions =
-  result.tabBar = Box(x: 0, y: 0, w: w, h: TabBarH)
-  result.closeBtn = Box(x: w - TabBarH, y: 0, w: TabBarH, h: TabBarH)
-  result.gearBtn = Box(x: w - 2 * TabBarH, y: 0, w: TabBarH, h: TabBarH)
-  result.status = Box(x: 0, y: h - StatusH, w: w, h: StatusH)
-  result.hero = Box(x: Pad, y: TabBarH + 8, w: w - 2 * Pad, h: HeroH)
+proc computeRegions*(width, height: float32, subRows: int): Regions =
+  result.tabBar = Box(x: 0, y: 0, w: width, h: TabBarH)
+  result.closeBtn = Box(x: width - TabBarH, y: 0, w: TabBarH, h: TabBarH)
+  result.gearBtn = Box(x: width - 2 * TabBarH, y: 0, w: TabBarH, h: TabBarH)
+  result.status = Box(x: 0, y: height - StatusH, w: width, h: StatusH)
+  result.hero = Box(x: Pad, y: TabBarH + 8, w: width - 2 * Pad, h: HeroH)
   let top = result.hero.y + HeroH + 10
-  let avail = result.status.y - 6 - top
-  let rowH = max(24'f32, min(40'f32, avail / max(subRows, 1).float32))
-  for i in 0 ..< subRows:
-    result.rows.add(Box(x: Pad, y: top + i.float32 * rowH, w: w - 2 * Pad, h: rowH))
+  let availableHeight = result.status.y - 6 - top
+  let rowH = max(24'f32, min(40'f32, availableHeight / max(subRows, 1).float32))
+  for row in 0 ..< subRows:
+    result.rows.add(Box(x: Pad, y: top + row.float32 * rowH, w: width - 2 * Pad, h: rowH))
 
 proc rowAt*(regions: Regions, px, py: float32): int =
   ## Index into `rows` under the point, or -1.
-  for i, r in regions.rows:
-    if r.contains(px, py): return i
+  for row, box in regions.rows:
+    if box.contains(px, py): return row
   -1
 
-proc relativeTime*(t, now: Time): string =
+proc relativeTime*(articleTime, now: Time): string =
   ## Short German relative stamp: "gerade eben", "vor 5 Min", "vor 3 Std", "gestern", "12.03.".
-  if t.toUnix() <= 0: return ""
-  let secs = (now - t).inSeconds
-  if secs < 0: return t.local().format("HH:mm")
-  if secs < 60: "gerade eben"
-  elif secs < 3600: "vor " & $(secs div 60) & " Min"
-  elif secs < 86400: "vor " & $(secs div 3600) & " Std"
-  elif secs < 2 * 86400: "gestern"
-  else: t.local().format("dd.MM.")
+  if articleTime.toUnix() <= 0: return ""
+  let ageSeconds = (now - articleTime).inSeconds
+  if ageSeconds < 0: return articleTime.local().format("HH:mm")
+  if ageSeconds < 60: "gerade eben"
+  elif ageSeconds < 3600: "vor " & $(ageSeconds div 60) & " Min"
+  elif ageSeconds < 86400: "vor " & $(ageSeconds div 3600) & " Std"
+  elif ageSeconds < 2 * 86400: "gestern"
+  else: articleTime.local().format("dd.MM.")
 
 proc tabNames*(categories: seq[string]): seq[string] =
   @[AllTab] & categories
 
-proc clipTitle*(s: string, maxRunes: int): string =
+proc clipTitle*(title: string, maxRunes: int): string =
   ## Cuts to `maxRunes` characters (on a rune boundary) with a trailing "…".
-  let runes = s.strip().toRunes()
+  let runes = title.strip().toRunes()
   if runes.len <= maxRunes: $runes else: $runes[0 ..< maxRunes] & "…"

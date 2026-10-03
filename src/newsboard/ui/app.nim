@@ -42,11 +42,11 @@ type
   App* = object
     hwnd*: HWND
     gpu: Gpu
-    w, h: int32
+    width, height: int32
     palette: Palette
     themeGen, gpuThemeGen: int
     # fonts (DirectWrite text formats)
-    fTab, fTitle, fBody, fSmall, fRow, fBadge, fStatus: ComP
+    tabFont, titleFont, bodyFont, smallFont, rowFont, badgeFont, statusFont: ComP
     # data
     board: seq[Headline]
     tabs: seq[string]
@@ -68,23 +68,23 @@ type
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
     onFetchDone*, onAiDone*, onEmbedDone*: proc ()
-    onArticleClick*: proc (h: Headline)   # called before the article opens in the browser
+    onArticleClick*: proc (headline: Headline)   # called before the article opens in the browser
 
 var gApp*: App
 
 # ---------------------------------------------------------------- helpers
 
-proc rgbf(c: int, a: float32 = 1.0): ColorF = color((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF, a)
+proc rgbf(rgb: int, alpha: float32 = 1.0): ColorF = color((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, alpha)
 
-proc toU16Z(s: string): seq[uint16] =
-  let wide = newWideCString(s)
+proc toU16Z(text: string): seq[uint16] =
+  let wide = newWideCString(text)
   result = newSeq[uint16](wide.len + 1)
-  for i in 0 ..< wide.len: result[i] = cast[uint16](wide[i])
+  for pos in 0 ..< wide.len: result[pos] = cast[uint16](wide[pos])
 
 proc systemUsesDark(): bool =
-  var v, size: DWORD = 4
+  var lightThemeFlag, size: DWORD = 4
   RegGetValueW(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-               "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr v, addr size) == 0 and v == 0
+               "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr lightThemeFlag, addr size) == 0 and lightThemeFlag == 0
 
 proc resolvePalette(): Palette =
   if systemUsesDark():
@@ -94,69 +94,69 @@ proc resolvePalette(): Palette =
     Palette(bg: 0xF3F5F9, text: 0x1E2025, muted: 0x636872, accent: 0x2F6FDE, onAccent: 0xFFFFFF,
             hot: 0xD9480F, dark: false, tintAlpha: 0.72)
 
-proc brushColors(p: Palette): array[Brush, ColorF] =
+proc brushColors(palette: Palette): array[Brush, ColorF] =
   ## Dark: white glass on a dark tint, light rim. Light: bright milky glass,
   ## darker rim. The legacy ticker roles (brHamBg/brHamIcon/brLoad) are kept
   ## filled but unused by the newsboard drawing code.
   let white = 0xFFFFFF
   let black = 0x000000
-  if p.dark:
-    [brNew: rgbf(p.onAccent), brOld: rgbf(p.muted), brNormal: rgbf(p.text), brAccent: rgbf(p.accent),
-     brHamBg: rgbf(white, 0.12), brHamIcon: rgbf(white, 0.15), brLoad: rgbf(p.bg), brHighlight: rgbf(p.hot),
-     brTint: rgbf(p.bg, p.tintAlpha), brGlass: rgbf(white, 0.07), brGlassHover: rgbf(white, 0.13),
+  if palette.dark:
+    [brNew: rgbf(palette.onAccent), brOld: rgbf(palette.muted), brNormal: rgbf(palette.text), brAccent: rgbf(palette.accent),
+     brHamBg: rgbf(white, 0.12), brHamIcon: rgbf(white, 0.15), brLoad: rgbf(palette.bg), brHighlight: rgbf(palette.hot),
+     brTint: rgbf(palette.bg, palette.tintAlpha), brGlass: rgbf(white, 0.07), brGlassHover: rgbf(white, 0.13),
      brGlassBorder: rgbf(white, 0.15), brSpecular: rgbf(white, 0.30), brShadow: rgbf(black, 0.10),
-     brAccentSoft: rgbf(p.accent, 0.32)]
+     brAccentSoft: rgbf(palette.accent, 0.32)]
   else:
-    [brNew: rgbf(p.onAccent), brOld: rgbf(p.muted), brNormal: rgbf(p.text), brAccent: rgbf(p.accent),
-     brHamBg: rgbf(white, 0.8), brHamIcon: rgbf(black, 0.10), brLoad: rgbf(p.bg), brHighlight: rgbf(p.hot),
-     brTint: rgbf(p.bg, p.tintAlpha), brGlass: rgbf(white, 0.55), brGlassHover: rgbf(white, 0.85),
+    [brNew: rgbf(palette.onAccent), brOld: rgbf(palette.muted), brNormal: rgbf(palette.text), brAccent: rgbf(palette.accent),
+     brHamBg: rgbf(white, 0.8), brHamIcon: rgbf(black, 0.10), brLoad: rgbf(palette.bg), brHighlight: rgbf(palette.hot),
+     brTint: rgbf(palette.bg, palette.tintAlpha), brGlass: rgbf(white, 0.55), brGlassHover: rgbf(white, 0.85),
      brGlassBorder: rgbf(black, 0.10), brSpecular: rgbf(white, 0.95), brShadow: rgbf(black, 0.05),
-     brAccentSoft: rgbf(p.accent, 0.20)]
+     brAccentSoft: rgbf(palette.accent, 0.20)]
 
-proc measure(fmt: ComP, text: string): float32 =
-  var layout = createLayout(fmt, toU16Z(text), 100000, 1000)
+proc measure(textFormat: ComP, text: string): float32 =
+  var layout = createLayout(textFormat, toU16Z(text), 100000, 1000)
   if layout == nil: return 0
   result = metrics(layout).widthIncludingTrailingWhitespace
   release(layout)
 
-proc ellipsize(fmt: ComP, text: string, maxW: float32): string =
-  ## Longest prefix (on rune boundaries) that fits maxW with a trailing "…".
-  if maxW <= 0: return ""
-  if measure(fmt, text) <= maxW: return text
+proc ellipsize(textFormat: ComP, text: string, maxWidth: float32): string =
+  ## Longest prefix (on rune boundaries) that fits maxWidth with a trailing "…".
+  if maxWidth <= 0: return ""
+  if measure(textFormat, text) <= maxWidth: return text
   let runes = text.toRunes()
-  var lo = 0
-  var hi = runes.len
-  while lo < hi:
-    let mid = (lo + hi + 1) div 2
-    if measure(fmt, $runes[0 ..< mid] & "…") <= maxW: lo = mid else: hi = mid - 1
-  if lo == 0: "…" else: $runes[0 ..< lo] & "…"
+  var fitting = 0   # binary search for the longest rune prefix that still fits
+  var upperBound = runes.len
+  while fitting < upperBound:
+    let middle = (fitting + upperBound + 1) div 2
+    if measure(textFormat, $runes[0 ..< middle] & "…") <= maxWidth: fitting = middle else: upperBound = middle - 1
+  if fitting == 0: "…" else: $runes[0 ..< fitting] & "…"
 
-proc drawText(dc: ComP, fmt: ComP, text: string, r: Box, brush: ComP) =
-  if text.len == 0 or r.w <= 0 or r.h <= 0: return
-  var layout = createLayout(fmt, toU16Z(text), r.w, r.h)
+proc drawText(deviceContext: ComP, textFormat: ComP, text: string, bounds: Box, brush: ComP) =
+  if text.len == 0 or bounds.w <= 0 or bounds.h <= 0: return
+  var layout = createLayout(textFormat, toU16Z(text), bounds.w, bounds.h)
   if layout == nil: return
-  pushClip(dc, r.x, r.y, r.x + r.w, r.y + r.h)
-  drawLayout(dc, r.x, r.y, layout, brush)
-  popClip(dc)
+  pushClip(deviceContext, bounds.x, bounds.y, bounds.x + bounds.w, bounds.y + bounds.h)
+  drawLayout(deviceContext, bounds.x, bounds.y, layout, brush)
+  popClip(deviceContext)
   release(layout)
 
 const
   CardRadius = 16'f32
   WindowRadius = 18'f32
 
-proc drawBadge(dc: ComP, a: var App, text: string, x, y: float32, maxW: float32): float32 =
+proc drawBadge(deviceContext: ComP, app: var App, text: string, x, y: float32, maxWidth: float32): float32 =
   ## Source badge: accent pill with light text. Returns the badge's width.
-  let label = ellipsize(a.fBadge, text, maxW - 14)
-  let w = measure(a.fBadge, label) + 14
-  fillRoundedRect(dc, x, y, x + w, y + 18, 9, a.gpu.brushes[brAccent])
-  drawText(dc, a.fBadge, label, Box(x: x + 7, y: y, w: w - 7, h: 18), a.gpu.brushes[brNew])
-  w
+  let label = ellipsize(app.badgeFont, text, maxWidth - 14)
+  let badgeWidth = measure(app.badgeFont, label) + 14
+  fillRoundedRect(deviceContext, x, y, x + badgeWidth, y + 18, 9, app.gpu.brushes[brAccent])
+  drawText(deviceContext, app.badgeFont, label, Box(x: x + 7, y: y, w: badgeWidth - 7, h: 18), app.gpu.brushes[brNew])
+  badgeWidth
 
 # ---------------------------------------------------------------- state / layout
 
-proc recompute(a: var App) =
-  a.view = selectView(a.board, a.activeTab, a.heroMaxAgeSecs, a.subRows, minScore = a.minScore)
-  a.regions = computeRegions(a.w.float32, a.h.float32, a.subRows)
+proc recompute(app: var App) =
+  app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore)
+  app.regions = computeRegions(app.width.float32, app.height.float32, app.subRows)
 
 proc requestRender*() =
   if gApp.hwnd != 0: discard InvalidateRect(gApp.hwnd, nil, FALSE)
@@ -184,191 +184,191 @@ proc setStatus*(aiState: string) =
   gApp.aiState = aiState
   requestRender()
 
-proc setAlwaysOnTop*(on: bool) =
-  gApp.alwaysOnTop = on
+proc setAlwaysOnTop*(enabled: bool) =
+  gApp.alwaysOnTop = enabled
   if gApp.hwnd != 0:
-    discard SetWindowPos(gApp.hwnd, if on: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
+    discard SetWindowPos(gApp.hwnd, if enabled: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
                          SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
 
 proc windowRect*(): tuple[x, y, w, h: int] =
-  var r: RECT
-  if gApp.hwnd == 0 or GetWindowRect(gApp.hwnd, addr r) == 0: return (0, 0, 0, 0)
-  (r.left.int, r.top.int, (r.right - r.left).int, (r.bottom - r.top).int)
+  var windowBounds: RECT
+  if gApp.hwnd == 0 or GetWindowRect(gApp.hwnd, addr windowBounds) == 0: return (0, 0, 0, 0)
+  (windowBounds.left.int, windowBounds.top.int, (windowBounds.right - windowBounds.left).int,
+   (windowBounds.bottom - windowBounds.top).int)
 
 # ---------------------------------------------------------------- fonts
 
-proc freeFonts(a: var App) =
-  for f in [addr a.fTab, addr a.fTitle, addr a.fBody, addr a.fSmall, addr a.fRow, addr a.fBadge, addr a.fStatus]:
-    release(f[])
+proc freeFonts(app: var App) =
+  for font in [addr app.tabFont, addr app.titleFont, addr app.bodyFont, addr app.smallFont, addr app.rowFont, addr app.badgeFont, addr app.statusFont]:
+    release(font[])
 
-proc buildFonts(a: var App) =
-  freeFonts(a)
-  const fam = "Segoe UI"
-  a.fTab    = createFormat(fam, false, 14, false)
-  a.fTitle  = createFormat(fam, true, 21, false, wrap = true)
-  a.fBody   = createFormat(fam, false, 14.5, false, wrap = true)
-  a.fSmall  = createFormat(fam, false, 12, false)
-  a.fRow    = createFormat(fam, false, 14.5, false)
-  a.fBadge  = createFormat(fam, true, 11, false)
-  a.fStatus = createFormat(fam, false, 11.5, false)
+proc buildFonts(app: var App) =
+  freeFonts(app)
+  const fontFamily = "Segoe UI"
+  app.tabFont    = createFormat(fontFamily, false, 14, false)
+  app.titleFont  = createFormat(fontFamily, true, 21, false, wrap = true)
+  app.bodyFont   = createFormat(fontFamily, false, 14.5, false, wrap = true)
+  app.smallFont  = createFormat(fontFamily, false, 12, false)
+  app.rowFont    = createFormat(fontFamily, false, 14.5, false)
+  app.badgeFont  = createFormat(fontFamily, true, 11, false)
+  app.statusFont = createFormat(fontFamily, false, 11.5, false)
 
 # ---------------------------------------------------------------- drawing
 
-proc drawHero(dc: ComP, a: var App) =
-  let r = a.regions.hero
-  if a.view.hero < 0:
-    let msg = if not a.loaded: "Lade Feeds…" else: "Keine Meldungen in dieser Kategorie."
-    drawText(dc, a.fTab, msg, Box(x: r.x, y: r.y, w: r.w, h: 40), a.gpu.brushes[brOld])
+proc drawHero(deviceContext: ComP, app: var App) =
+  let card = app.regions.hero
+  if app.view.hero < 0:
+    let placeholder = if not app.loaded: "Lade Feeds…" else: "Keine Meldungen in dieser Kategorie."
+    drawText(deviceContext, app.tabFont, placeholder, Box(x: card.x, y: card.y, w: card.w, h: 40), app.gpu.brushes[brOld])
     return
-  let h = a.board[a.view.hero]
-  let info = a.view.info.getOrDefault(a.view.hero)
+  let article = app.board[app.view.hero]
+  let storyInfo = app.view.info.getOrDefault(app.view.hero)
   # soft shadow (three growing, faint layers), then the glass card
-  for i in 0 .. 2:
-    let e = i.float32 * 2.5
-    fillRoundedRect(dc, r.x - e, r.y + 3 - e, r.x + r.w + e, r.y + r.h + 5 + e, CardRadius + e,
-                    a.gpu.brushes[brShadow])
-  fillRoundedRect(dc, r.x, r.y, r.x + r.w, r.y + r.h, CardRadius,
-                  if a.hoverHero: a.gpu.brushes[brGlassHover] else: a.gpu.brushes[brGlass])
-  strokeRoundedRect(dc, r.x + 0.5, r.y + 0.5, r.x + r.w - 0.5, r.y + r.h - 0.5, CardRadius,
-                    a.gpu.brushes[brGlassBorder])
-  fillRect(dc, r.x + CardRadius, r.y + 1, r.x + r.w - CardRadius, r.y + 2, a.gpu.brushes[brSpecular])
-  let ix = r.x + 16
-  let iw = r.w - 32
-  var y = r.y + 14
-  let badgeW = drawBadge(dc, a, h.feedTitle, ix, y, iw * 0.5)
-  var meta = relativeTime(h.displayTime(), getTime())
-  if h.category.len > 0: meta = h.category & (if meta.len > 0: "  ·  " & meta else: "")
-  if info.others.len > 0:   # the same story from other feeds
-    let shown = info.others[0 ..< min(info.others.len, 3)].join(", ")
-    meta.add("  ·  auch: " & shown & (if info.others.len > 3: " +" & $(info.others.len - 3) else: ""))
-  drawText(dc, a.fSmall, meta, Box(x: ix + badgeW + 10, y: y, w: iw - badgeW - 10 - 110, h: 18),
-           a.gpu.brushes[brOld])
-  if h.aiDone:
-    drawText(dc, a.fSmall, "Wichtigkeit " & $info.effScore & "/10",
-             Box(x: ix + iw - 110, y: y, w: 110, h: 18),
-             if info.effScore >= 8: a.gpu.brushes[brHighlight] else: a.gpu.brushes[brOld])
-  y += 28
-  let title = clipTitle(if h.heroTitle.len > 0: h.heroTitle else: h.title, 150)
-  var titleH = 58'f32
-  var measured = createLayout(a.fTitle, toU16Z(title), iw, 1000)
-  if measured != nil:
-    titleH = min(metrics(measured).height, 58'f32)
-    release(measured)
-  drawText(dc, a.fTitle, title, Box(x: ix, y: y, w: iw, h: 58), a.gpu.brushes[brNormal])
-  y += titleH + 8
-  let summary = if h.aiSummary.len > 0: h.aiSummary else: h.summary
-  let reasonH = if h.reasoning.len > 0: 24'f32 else: 0'f32
-  drawText(dc, a.fBody, clipTitle(summary, 260), Box(x: ix, y: y, w: iw, h: r.y + r.h - y - 8 - reasonH),
-           a.gpu.brushes[brOld])
-  if h.reasoning.len > 0:   # optional: why the AI chose this score
-    drawText(dc, a.fSmall, "Warum: " & h.reasoning, Box(x: ix, y: r.y + r.h - 28, w: iw, h: 20),
-             a.gpu.brushes[brOld])
+  for layer in 0 .. 2:
+    let grow = layer.float32 * 2.5
+    fillRoundedRect(deviceContext, card.x - grow, card.y + 3 - grow, card.x + card.w + grow, card.y + card.h + 5 + grow, CardRadius + grow,
+                    app.gpu.brushes[brShadow])
+  fillRoundedRect(deviceContext, card.x, card.y, card.x + card.w, card.y + card.h, CardRadius,
+                  if app.hoverHero: app.gpu.brushes[brGlassHover] else: app.gpu.brushes[brGlass])
+  strokeRoundedRect(deviceContext, card.x + 0.5, card.y + 0.5, card.x + card.w - 0.5, card.y + card.h - 0.5, CardRadius,
+                    app.gpu.brushes[brGlassBorder])
+  fillRect(deviceContext, card.x + CardRadius, card.y + 1, card.x + card.w - CardRadius, card.y + 2, app.gpu.brushes[brSpecular])
+  let innerX = card.x + 16
+  let innerWidth = card.w - 32
+  var cursorY = card.y + 14
+  let badgeW = drawBadge(deviceContext, app, article.feedTitle, innerX, cursorY, innerWidth * 0.5)
+  var metaText = relativeTime(article.displayTime(), getTime())
+  if article.category.len > 0: metaText = article.category & (if metaText.len > 0: "  ·  " & metaText else: "")
+  if storyInfo.others.len > 0:   # the same story from other feeds
+    let shown = storyInfo.others[0 ..< min(storyInfo.others.len, 3)].join(", ")
+    metaText.add("  ·  auch: " & shown & (if storyInfo.others.len > 3: " +" & $(storyInfo.others.len - 3) else: ""))
+  drawText(deviceContext, app.smallFont, metaText, Box(x: innerX + badgeW + 10, y: cursorY, w: innerWidth - badgeW - 10 - 110, h: 18),
+           app.gpu.brushes[brOld])
+  if article.aiDone:
+    drawText(deviceContext, app.smallFont, "Wichtigkeit " & $storyInfo.effScore & "/10",
+             Box(x: innerX + innerWidth - 110, y: cursorY, w: 110, h: 18),
+             if storyInfo.effScore >= 8: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brOld])
+  cursorY += 28
+  let title = clipTitle(if article.heroTitle.len > 0: article.heroTitle else: article.title, 150)
+  var titleHeight = 58'f32
+  var titleLayout = createLayout(app.titleFont, toU16Z(title), innerWidth, 1000)
+  if titleLayout != nil:
+    titleHeight = min(metrics(titleLayout).height, 58'f32)
+    release(titleLayout)
+  drawText(deviceContext, app.titleFont, title, Box(x: innerX, y: cursorY, w: innerWidth, h: 58), app.gpu.brushes[brNormal])
+  cursorY += titleHeight + 8
+  let summary = if article.aiSummary.len > 0: article.aiSummary else: article.summary
+  let reasonHeight = if article.reasoning.len > 0: 24'f32 else: 0'f32
+  drawText(deviceContext, app.bodyFont, clipTitle(summary, 260), Box(x: innerX, y: cursorY, w: innerWidth, h: card.y + card.h - cursorY - 8 - reasonHeight),
+           app.gpu.brushes[brOld])
+  if article.reasoning.len > 0:   # optional: why the AI chose this score
+    drawText(deviceContext, app.smallFont, "Warum: " & article.reasoning, Box(x: innerX, y: card.y + card.h - 28, w: innerWidth, h: 20),
+             app.gpu.brushes[brOld])
 
-proc drawRows(dc: ComP, a: var App) =
+proc drawRows(deviceContext: ComP, app: var App) =
   let now = getTime()
-  for i, idx in a.view.rows:
-    let r = a.regions.rows[i]
-    let h = a.board[idx]
-    if i == a.hoverRow:
-      fillRoundedRect(dc, r.x, r.y + 2, r.x + r.w, r.y + r.h - 2, 12, a.gpu.brushes[brGlassHover])
-      strokeRoundedRect(dc, r.x + 0.5, r.y + 2.5, r.x + r.w - 0.5, r.y + r.h - 2.5, 12,
-                        a.gpu.brushes[brGlassBorder])
-    let cy = r.y + (r.h - 18) / 2
-    let timeW = 78'f32
-    let badgeW = drawBadge(dc, a, h.feedTitle, r.x + 8, cy, 120)
-    var tx = r.x + 8 + badgeW + 12
-    let others = a.view.info.getOrDefault(idx).others.len
-    if others > 0:   # "+2": the same story also ran in two more feeds
-      let more = "+" & $others
-      let moreW = measure(a.fSmall, more) + 6
-      drawText(dc, a.fSmall, more, Box(x: tx - 4, y: r.y, w: moreW, h: r.h), a.gpu.brushes[brOld])
-      tx += moreW
-    let tw = r.x + r.w - timeW - 8 - tx
-    let titleBrush = if h.aiDone and a.view.info.getOrDefault(idx).effScore >= 8: a.gpu.brushes[brHighlight] else: a.gpu.brushes[brNormal]
-    let shownTitle = if h.heroTitle.len > 0: h.heroTitle else: h.title
-    drawText(dc, a.fRow, ellipsize(a.fRow, shownTitle, tw), Box(x: tx, y: r.y, w: tw, h: r.h), titleBrush)
-    drawText(dc, a.fSmall, relativeTime(h.displayTime(), now),
-             Box(x: r.x + r.w - timeW - 4, y: r.y, w: timeW, h: r.h), a.gpu.brushes[brOld])
+  for rowPos, boardIndex in app.view.rows:
+    let row = app.regions.rows[rowPos]
+    let article = app.board[boardIndex]
+    if rowPos == app.hoverRow:
+      fillRoundedRect(deviceContext, row.x, row.y + 2, row.x + row.w, row.y + row.h - 2, 12, app.gpu.brushes[brGlassHover])
+      strokeRoundedRect(deviceContext, row.x + 0.5, row.y + 2.5, row.x + row.w - 0.5, row.y + row.h - 2.5, 12,
+                        app.gpu.brushes[brGlassBorder])
+    let centerY = row.y + (row.h - 18) / 2
+    let timeWidth = 78'f32
+    let badgeWidth = drawBadge(deviceContext, app, article.feedTitle, row.x + 8, centerY, 120)
+    var textX = row.x + 8 + badgeWidth + 12
+    let otherCount = app.view.info.getOrDefault(boardIndex).others.len
+    if otherCount > 0:   # "+2": the same story also ran in two more feeds
+      let moreText = "+" & $otherCount
+      let moreWidth = measure(app.smallFont, moreText) + 6
+      drawText(deviceContext, app.smallFont, moreText, Box(x: textX - 4, y: row.y, w: moreWidth, h: row.h), app.gpu.brushes[brOld])
+      textX += moreWidth
+    let titleWidth = row.x + row.w - timeWidth - 8 - textX
+    let titleBrush = if article.aiDone and app.view.info.getOrDefault(boardIndex).effScore >= 8: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brNormal]
+    let shownTitle = if article.heroTitle.len > 0: article.heroTitle else: article.title
+    drawText(deviceContext, app.rowFont, ellipsize(app.rowFont, shownTitle, titleWidth), Box(x: textX, y: row.y, w: titleWidth, h: row.h), titleBrush)
+    drawText(deviceContext, app.smallFont, relativeTime(article.displayTime(), now),
+             Box(x: row.x + row.w - timeWidth - 4, y: row.y, w: timeWidth, h: row.h), app.gpu.brushes[brOld])
 
-proc drawTabs(dc: ComP, a: var App) =
-  let bar = a.regions.tabBar
-  a.tabRects.setLen(0)
-  var x = Pad
-  for i, name in a.tabs:
-    let w = measure(a.fTab, name) + 26
-    let r = Box(x: x, y: 0, w: w, h: bar.h)
-    a.tabRects.add(r)
-    let active = name == a.activeTab
+proc drawTabs(deviceContext: ComP, app: var App) =
+  let bar = app.regions.tabBar
+  app.tabRects.setLen(0)
+  var tabX = Pad
+  for tabPos, name in app.tabs:
+    let tabWidth = measure(app.tabFont, name) + 26
+    let tabRect = Box(x: tabX, y: 0, w: tabWidth, h: bar.h)
+    app.tabRects.add(tabRect)
+    let active = name == app.activeTab
     if active:
-      fillRoundedRect(dc, r.x, 7, r.x + r.w, bar.h - 7, (bar.h - 14) / 2, a.gpu.brushes[brAccentSoft])
-    elif i == a.hoverTab:
-      fillRoundedRect(dc, r.x, 7, r.x + r.w, bar.h - 7, (bar.h - 14) / 2, a.gpu.brushes[brGlass])
-    drawText(dc, a.fTab, name, Box(x: r.x + 13, y: 0, w: w - 13, h: bar.h),
-             if active: a.gpu.brushes[brNormal] else: a.gpu.brushes[brOld])
-    x += w + 4
+      fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brAccentSoft])
+    elif tabPos == app.hoverTab:
+      fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brGlass])
+    drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 13, y: 0, w: tabWidth - 13, h: bar.h),
+             if active: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
+    tabX += tabWidth + 4
   # gear icon: ring + 8 teeth + hole, from ellipses (only axis-aligned primitives exist)
-  let g = a.regions.gearBtn
-  let gx = g.x + g.w / 2
-  let gy = g.h / 2
-  if a.hoverGear: fillEllipse(dc, gx, gy, 15, 15, a.gpu.brushes[brGlassHover])
-  let gb = if a.hoverGear: a.gpu.brushes[brNormal] else: a.gpu.brushes[brOld]
-  for k in 0 ..< 8:
-    let ang = k.float * PI / 4
-    fillEllipse(dc, gx + cos(ang).float32 * 8, gy + sin(ang).float32 * 8, 2.4, 2.4, gb)
-  strokeEllipse(dc, gx, gy, 5.2, 5.2, gb, 2.4)   # hollow ring (the window behind is translucent)
+  let gear = app.regions.gearBtn
+  let gearX = gear.x + gear.w / 2
+  let gearY = gear.h / 2
+  if app.hoverGear: fillEllipse(deviceContext, gearX, gearY, 15, 15, app.gpu.brushes[brGlassHover])
+  let gearBrush = if app.hoverGear: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld]
+  for tooth in 0 ..< 8:
+    let angle = tooth.float * PI / 4
+    fillEllipse(deviceContext, gearX + cos(angle).float32 * 8, gearY + sin(angle).float32 * 8, 2.4, 2.4, gearBrush)
+  strokeEllipse(deviceContext, gearX, gearY, 5.2, 5.2, gearBrush, 2.4)   # hollow ring (the window behind is translucent)
   # close button
-  let c = a.regions.closeBtn
-  let cx = c.x + c.w / 2
-  let cy = c.h / 2
-  if a.hoverClose: fillEllipse(dc, cx, cy, 15, 15, a.gpu.brushes[brGlassHover])
+  let closeButton = app.regions.closeBtn
+  let closeX = closeButton.x + closeButton.w / 2
+  let closeY = closeButton.h / 2
+  if app.hoverClose: fillEllipse(deviceContext, closeX, closeY, 15, 15, app.gpu.brushes[brGlassHover])
   # a drawn "x" would need lines; two thin squares are enough at this size
-  for d in -5 .. 5:
-    fillRect(dc, cx + d.float32 - 0.5, cy + d.float32 - 0.5, cx + d.float32 + 0.5, cy + d.float32 + 0.5,
-             a.gpu.brushes[brOld])
-    fillRect(dc, cx + d.float32 - 0.5, cy - d.float32 - 0.5, cx + d.float32 + 0.5, cy - d.float32 + 0.5,
-             a.gpu.brushes[brOld])
+  for offset in -5 .. 5:
+    fillRect(deviceContext, closeX + offset.float32 - 0.5, closeY + offset.float32 - 0.5, closeX + offset.float32 + 0.5, closeY + offset.float32 + 0.5,
+             app.gpu.brushes[brOld])
+    fillRect(deviceContext, closeX + offset.float32 - 0.5, closeY - offset.float32 - 0.5, closeX + offset.float32 + 0.5, closeY - offset.float32 + 0.5,
+             app.gpu.brushes[brOld])
 
-proc drawStatus(dc: ComP, a: var App) =
-  let s = a.regions.status
-  var left = $a.board.len & " Meldungen"
-  if a.view.hidden > 0: left.add("  ·  " & $a.view.hidden & " ausgeblendet")
-  if a.lastUpdate.toUnix() > 0: left.add("  ·  aktualisiert " & a.lastUpdate.local().format("HH:mm"))
-  drawText(dc, a.fStatus, left, Box(x: Pad, y: s.y, w: s.w * 0.55, h: s.h), a.gpu.brushes[brOld])
-  let ai = a.aiState
-  drawText(dc, a.fStatus, ai, Box(x: s.w * 0.55, y: s.y, w: s.w * 0.45 - Pad, h: s.h),
-           a.gpu.brushes[brOld])
+proc drawStatus(deviceContext: ComP, app: var App) =
+  let statusBar = app.regions.status
+  var leftText = $app.board.len & " Meldungen"
+  if app.view.hidden > 0: leftText.add("  ·  " & $app.view.hidden & " ausgeblendet")
+  if app.lastUpdate.toUnix() > 0: leftText.add("  ·  aktualisiert " & app.lastUpdate.local().format("HH:mm"))
+  drawText(deviceContext, app.statusFont, leftText, Box(x: Pad, y: statusBar.y, w: statusBar.w * 0.55, h: statusBar.h), app.gpu.brushes[brOld])
+  drawText(deviceContext, app.statusFont, app.aiState, Box(x: statusBar.w * 0.55, y: statusBar.y, w: statusBar.w * 0.45 - Pad, h: statusBar.h),
+           app.gpu.brushes[brOld])
 
-proc drawFrame(a: var App) =
-  let dc = a.gpu.deviceContext
-  clear(dc, rgbf(a.palette.bg, a.palette.tintAlpha))   # translucent: blurred desktop shows through
-  drawTabs(dc, a)
-  drawHero(dc, a)
-  drawRows(dc, a)
-  drawStatus(dc, a)
+proc drawFrame(app: var App) =
+  let deviceContext = app.gpu.deviceContext
+  clear(deviceContext, rgbf(app.palette.bg, app.palette.tintAlpha))   # translucent: blurred desktop shows through
+  drawTabs(deviceContext, app)
+  drawHero(deviceContext, app)
+  drawRows(deviceContext, app)
+  drawStatus(deviceContext, app)
   # rounded rim + a faint top highlight; the corners outside the radius stay transparent
-  let W = a.w.float32
-  let H = a.h.float32
-  strokeRoundedRect(dc, 0.5, 0.5, W - 0.5, H - 0.5, WindowRadius, a.gpu.brushes[brGlassBorder])
-  fillRect(dc, WindowRadius, 1, W - WindowRadius, 2, a.gpu.brushes[brSpecular])
+  let windowWidth = app.width.float32
+  let windowHeight = app.height.float32
+  strokeRoundedRect(deviceContext, 0.5, 0.5, windowWidth - 0.5, windowHeight - 0.5, WindowRadius, app.gpu.brushes[brGlassBorder])
+  fillRect(deviceContext, WindowRadius, 1, windowWidth - WindowRadius, 2, app.gpu.brushes[brSpecular])
 
-proc paint(a: var App) =
-  if a.hwnd == 0 or a.w <= 0 or a.h <= 0: return
-  if a.gpu.deviceContext == nil:
-    if not initGpu(a.gpu, a.hwnd, a.w, a.h, brushColors(a.palette)):
+proc paint(app: var App) =
+  if app.hwnd == 0 or app.width <= 0 or app.height <= 0: return
+  if app.gpu.deviceContext == nil:
+    if not initGpu(app.gpu, app.hwnd, app.width, app.height, brushColors(app.palette)):
       return
-    a.gpuThemeGen = a.themeGen
-    buildFonts(a)
-  if not resizeGpu(a.gpu, a.w, a.h):
-    releaseGpu(a.gpu); freeFonts(a); requestRender(); return
-  if a.gpuThemeGen != a.themeGen:
-    if setBrushColors(a.gpu, brushColors(a.palette)): a.gpuThemeGen = a.themeGen
-  a.gpu.beginFrame()
-  drawFrame(a)
-  let hr = a.gpu.endDrawFrame()
-  if hr < 0:
+    app.gpuThemeGen = app.themeGen
+    buildFonts(app)
+  if not resizeGpu(app.gpu, app.width, app.height):
+    releaseGpu(app.gpu); freeFonts(app); requestRender(); return
+  if app.gpuThemeGen != app.themeGen:
+    if setBrushColors(app.gpu, brushColors(app.palette)): app.gpuThemeGen = app.themeGen
+  app.gpu.beginFrame()
+  drawFrame(app)
+  let drawResult = app.gpu.endDrawFrame()   # HRESULT
+  if drawResult < 0:
     # device lost / target must be rebuilt: drop everything, next paint re-inits
-    releaseGpu(a.gpu); freeFonts(a); requestRender(); return
-  discard a.gpu.presentFrame()
+    releaseGpu(app.gpu); freeFonts(app); requestRender(); return
+  discard app.gpu.presentFrame()
 
 # ---------------------------------------------------------------- input
 
@@ -376,72 +376,72 @@ proc openUrl(url: string) =
   if url.len > 0:
     discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
 
-proc xOf(lp: LPARAM): float32 = int16(lp and 0xFFFF).float32
-proc yOf(lp: LPARAM): float32 = int16((lp shr 16) and 0xFFFF).float32
+proc xOf(lParam: LPARAM): float32 = int16(lParam and 0xFFFF).float32
+proc yOf(lParam: LPARAM): float32 = int16((lParam shr 16) and 0xFFFF).float32
 
-proc hitTest(a: App, x, y: float32): tuple[tab, row: int, hero, close, gear: bool] =
+proc hitTest(app: App, x, y: float32): tuple[tab, row: int, hero, close, gear: bool] =
   result = (-1, -1, false, false, false)
-  if a.regions.gearBtn.contains(x, y): result.gear = true; return
-  if a.regions.closeBtn.contains(x, y): result.close = true; return
+  if app.regions.gearBtn.contains(x, y): result.gear = true; return
+  if app.regions.closeBtn.contains(x, y): result.close = true; return
   if y < TabBarH:
-    for i, r in a.tabRects:
-      if r.contains(x, y): result.tab = i; return
+    for tabPos, tabRect in app.tabRects:
+      if tabRect.contains(x, y): result.tab = tabPos; return
     return
-  if a.view.hero >= 0 and a.regions.hero.contains(x, y): result.hero = true; return
-  let row = rowAt(a.regions, x, y)
-  if row >= 0 and row < a.view.rows.len: result.row = row
+  if app.view.hero >= 0 and app.regions.hero.contains(x, y): result.hero = true; return
+  let row = rowAt(app.regions, x, y)
+  if row >= 0 and row < app.view.rows.len: result.row = row
 
-proc updateHover(a: var App, x, y: float32) =
-  let hit = hitTest(a, x, y)
-  if hit.tab != a.hoverTab or hit.row != a.hoverRow or hit.hero != a.hoverHero or hit.close != a.hoverClose or
-     hit.gear != a.hoverGear:
-    a.hoverTab = hit.tab; a.hoverRow = hit.row; a.hoverHero = hit.hero; a.hoverClose = hit.close
-    a.hoverGear = hit.gear
+proc updateHover(app: var App, x, y: float32) =
+  let hit = hitTest(app, x, y)
+  if hit.tab != app.hoverTab or hit.row != app.hoverRow or hit.hero != app.hoverHero or hit.close != app.hoverClose or
+     hit.gear != app.hoverGear:
+    app.hoverTab = hit.tab; app.hoverRow = hit.row; app.hoverHero = hit.hero; app.hoverClose = hit.close
+    app.hoverGear = hit.gear
     requestRender()
 
-proc showMenu(a: var App, x, y: int32) =
+proc showMenu(app: var App, x, y: int32) =
   let menu = CreatePopupMenu()
   discard AppendMenuW(menu, MF_STRING, IdRefresh, "Jetzt aktualisieren")
-  discard AppendMenuW(menu, UINT(MF_STRING or (if a.alwaysOnTop: MF_CHECKED else: 0)), IdTop, "Immer im Vordergrund")
+  discard AppendMenuW(menu, UINT(MF_STRING or (if app.alwaysOnTop: MF_CHECKED else: 0)), IdTop, "Immer im Vordergrund")
   discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
   discard AppendMenuW(menu, MF_STRING, IdGear, "Einstellungen…")
   discard AppendMenuW(menu, MF_STRING, IdFeeds, "feeds.json öffnen")
   discard AppendMenuW(menu, MF_STRING, IdSettings, "settings.json öffnen")
   discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
   discard AppendMenuW(menu, MF_STRING, IdQuit, "Beenden")
-  discard SetForegroundWindow(a.hwnd)
-  let cmd = TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON, x, y, 0, a.hwnd, nil)
+  discard SetForegroundWindow(app.hwnd)
+  let chosenCommand = TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON, x, y, 0, app.hwnd, nil)
   discard DestroyMenu(menu)
-  template call(cb: proc ()) =
-    if not cb.isNil: cb()
-  case cmd.int
-  of IdRefresh: call(a.onRefresh)
-  of IdTop: call(a.onToggleTop)
-  of IdGear: call(a.onGear)
-  of IdFeeds: call(a.onOpenFeeds)
-  of IdSettings: call(a.onOpenSettings)
-  of IdQuit: call(a.onQuit)
+  template call(callback: proc ()) =
+    if not callback.isNil: callback()
+  case chosenCommand.int
+  of IdRefresh: call(app.onRefresh)
+  of IdTop: call(app.onToggleTop)
+  of IdGear: call(app.onGear)
+  of IdFeeds: call(app.onOpenFeeds)
+  of IdSettings: call(app.onOpenSettings)
+  of IdQuit: call(app.onQuit)
   else: discard
 
 proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_CREATE:
     gApp.hwnd = hwnd
-    var rc: RECT
-    discard GetClientRect(hwnd, addr rc)
-    gApp.w = rc.right; gApp.h = rc.bottom
+    var clientRect: RECT
+    discard GetClientRect(hwnd, addr clientRect)
+    gApp.width = clientRect.right; gApp.height = clientRect.bottom
     discard SetTimer(hwnd, TimerTick, UINT(TickMs), nil)
     discard enableBlurBehind(hwnd)   # frosted glass (Windows 10/11); without it the tint is just translucent
     result = 0
   of WM_SIZE:
-    gApp.w = LOWORD(lParam).int32; gApp.h = HIWORD(lParam).int32
-    setRoundedRegion(hwnd, gApp.w, gApp.h, WindowRadius.int32)
+    gApp.width = LOWORD(lParam).int32; gApp.height = HIWORD(lParam).int32
+    setRoundedRegion(hwnd, gApp.width, gApp.height, WindowRadius.int32)
     recompute(gApp)
     requestRender()
     result = 0
   of WM_GETMINMAXINFO:
-    let mmi = cast[ptr MINMAXINFO](lParam)
-    mmi.ptMinTrackSize = POINT(x: MinW, y: MinH)
+    let minMaxInfo = cast[ptr MINMAXINFO](lParam)
+    minMaxInfo.ptMinTrackSize = POINT(x: MinW, y: MinH)
     result = 0
   of WM_PAINT:
     discard ValidateRect(hwnd, nil)
@@ -450,11 +450,11 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
   of WM_ERASEBKGND:
     result = 1
   of WM_NCHITTEST:
-    var p = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))
-    discard ScreenToClient(hwnd, addr p)
-    let x = p.x; let y = p.y
-    let left = x < ResizeBorder; let right = x >= gApp.w - ResizeBorder
-    let top = y < ResizeBorder; let bottom = y >= gApp.h - ResizeBorder
+    var clientPoint = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))
+    discard ScreenToClient(hwnd, addr clientPoint)
+    let x = clientPoint.x; let y = clientPoint.y
+    let left = x < ResizeBorder; let right = x >= gApp.width - ResizeBorder
+    let top = y < ResizeBorder; let bottom = y >= gApp.height - ResizeBorder
     if top and left: result = HTTOPLEFT
     elif top and right: result = HTTOPRIGHT
     elif bottom and left: result = HTBOTTOMLEFT
@@ -472,8 +472,8 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
         result = HTCLIENT
   of WM_MOUSEMOVE:
     if not gApp.tracking:
-      var te = TTRACKMOUSEEVENT(cbSize: DWORD(sizeof(TTRACKMOUSEEVENT)), dwFlags: TME_LEAVE, hwndTrack: hwnd)
-      discard TrackMouseEvent(addr te)
+      var trackRequest = TTRACKMOUSEEVENT(cbSize: DWORD(sizeof(TTRACKMOUSEEVENT)), dwFlags: TME_LEAVE, hwndTrack: hwnd)
+      discard TrackMouseEvent(addr trackRequest)
       gApp.tracking = true
     updateHover(gApp, xOf(lParam), yOf(lParam))
     result = 0
@@ -483,8 +483,8 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     result = 0
   of WM_SETCURSOR:
     if LOWORD(lParam).int == HTCLIENT:
-      let hot = gApp.hoverTab >= 0 or gApp.hoverRow >= 0 or gApp.hoverHero or gApp.hoverClose or gApp.hoverGear
-      discard SetCursor(LoadCursorW(HINSTANCE(0), if hot: IDC_HAND else: IDC_ARROW))
+      let isHot = gApp.hoverTab >= 0 or gApp.hoverRow >= 0 or gApp.hoverHero or gApp.hoverClose or gApp.hoverGear
+      discard SetCursor(LoadCursorW(HINSTANCE(0), if isHot: IDC_HAND else: IDC_ARROW))
       result = 1
     else:
       result = DefWindowProcW(hwnd, msg, wParam, lParam)
@@ -509,7 +509,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     var x = GET_X_LPARAM(lParam)
     var y = GET_Y_LPARAM(lParam)
     if x == -1 and y == -1:
-      let wr = windowRect(); x = wr.x; y = wr.y
+      let bounds = windowRect(); x = bounds.x; y = bounds.y
     showMenu(gApp, x.int32, y.int32)
     result = 0
   of WM_EXITSIZEMOVE:
@@ -521,9 +521,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       requestRender() # relative timestamps age
     result = 0
   of WM_SETTINGCHANGE:
-    let p = resolvePalette()
-    if p != gApp.palette:
-      gApp.palette = p
+    let newPalette = resolvePalette()
+    if newPalette != gApp.palette:
+      gApp.palette = newPalette
       inc gApp.themeGen
       requestRender()
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
@@ -548,7 +548,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc createMainWindow*(x, y, w, h: int32, onTop: bool): HWND =
+proc createMainWindow*(x, y, width, height: int32, onTop: bool): HWND =
   gApp.palette = resolvePalette()
   gApp.hoverTab = -1; gApp.hoverRow = -1
   gApp.activeTab = AllTab
@@ -556,7 +556,7 @@ proc createMainWindow*(x, y, w, h: int32, onTop: bool): HWND =
   gApp.subRows = 6
   gApp.heroMaxAgeSecs = 24 * 3600
   gApp.alwaysOnTop = onTop
-  gApp.w = w; gApp.h = h
+  gApp.width = width; gApp.height = height
 
   var wc: WNDCLASSEXW
   wc.cbSize = UINT(sizeof(WNDCLASSEXW))
@@ -565,12 +565,12 @@ proc createMainWindow*(x, y, w, h: int32, onTop: bool): HWND =
   wc.hInstance = GetModuleHandleW(nil)
   wc.hCursor = LoadCursorW(0, IDC_ARROW)
   wc.hIcon = LoadIconW(0, IDI_APPLICATION)
-  let cn = +$ClassName
-  wc.lpszClassName = cn
+  let className = +$ClassName
+  wc.lpszClassName = className
   discard RegisterClassExW(addr wc)
 
-  var ex = DWORD(WS_EX_NOREDIRECTIONBITMAP or WS_EX_APPWINDOW)
-  if onTop: ex = ex or DWORD(WS_EX_TOPMOST)
-  result = CreateWindowExW(ex, ClassName, "Newsboard",
+  var extendedStyle = DWORD(WS_EX_NOREDIRECTIONBITMAP or WS_EX_APPWINDOW)
+  if onTop: extendedStyle = extendedStyle or DWORD(WS_EX_TOPMOST)
+  result = CreateWindowExW(extendedStyle, ClassName, "Newsboard",
                            DWORD(WS_POPUP or WS_VISIBLE or WS_MINIMIZEBOX or WS_SYSMENU),
-                           x, y, w, h, 0, 0, GetModuleHandleW(nil), nil)
+                           x, y, width, height, 0, 0, GetModuleHandleW(nil), nil)

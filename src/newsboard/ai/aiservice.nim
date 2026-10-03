@@ -49,57 +49,57 @@ type
     ratings*: seq[AiRating]
     usage*: TokenUsage
 
-proc clip*(s: string, maxChars: int): string =
+proc clip*(text: string, maxChars: int): string =
   ## Cuts to at most `maxChars` bytes without splitting a UTF-8 sequence. Prefers to end on a
   ## complete sentence, else on a word boundary (each only if that costs at most a fifth of the
   ## budget); a cut text gets "...", a text ending on a full sentence does not.
-  let t = s.strip()
-  if t.len <= maxChars: return t
+  let trimmed = text.strip()
+  if trimmed.len <= maxChars: return trimmed
   var cut = maxChars
-  while cut > 0 and (t[cut].ord and 0xC0) == 0x80: dec cut
+  while cut > 0 and (trimmed[cut].ord and 0xC0) == 0x80: dec cut
   let floor = maxChars * 4 div 5
-  var sentence = -1
-  var word = -1
-  for i in countdown(cut - 1, floor):
-    if i < 0: break
-    if t[i] in {'.', '!', '?'} and (i + 1 >= t.len or t[i + 1] == ' '):
-      sentence = i + 1
+  var sentenceEnd = -1
+  var wordEnd = -1
+  for pos in countdown(cut - 1, floor):
+    if pos < 0: break
+    if trimmed[pos] in {'.', '!', '?'} and (pos + 1 >= trimmed.len or trimmed[pos + 1] == ' '):
+      sentenceEnd = pos + 1
       break
-    if word < 0 and t[i] == ' ': word = i
-  if sentence > 0: return t[0 ..< sentence]
-  if word > 0: cut = word
-  t[0 ..< cut].strip() & "..."
+    if wordEnd < 0 and trimmed[pos] == ' ': wordEnd = pos
+  if sentenceEnd > 0: return trimmed[0 ..< sentenceEnd]
+  if wordEnd > 0: cut = wordEnd
+  trimmed[0 ..< cut].strip() & "..."
 
-proc ageLabel*(t, now: Time): string =
+proc ageLabel*(articleTime, now: Time): string =
   ## Age of an article for the prompt: "vor 20 Min", "vor 3 Std", "vor 2 Tagen", else "unbekannt".
-  if t.toUnix() <= 0: return "unbekannt"
-  let secs = (now - t).inSeconds
-  if secs < 0: "gerade eben"
-  elif secs < 3600: "vor " & $max(secs div 60, 1) & " Min"
-  elif secs < 86400: "vor " & $(secs div 3600) & " Std"
+  if articleTime.toUnix() <= 0: return "unbekannt"
+  let ageSeconds = (now - articleTime).inSeconds
+  if ageSeconds < 0: "gerade eben"
+  elif ageSeconds < 3600: "vor " & $max(ageSeconds div 60, 1) & " Min"
+  elif ageSeconds < 86400: "vor " & $(ageSeconds div 3600) & " Std"
   else:
-    let days = secs div 86400
+    let days = ageSeconds div 86400
     "vor " & $days & (if days == 1: " Tag" else: " Tagen")
 
 proc toAiItems*(articles: seq[Headline], now: Time = getTime(),
                 snippetChars: int = MaxSnippetChars): seq[AiItem] =
-  for i, h in articles:
-    result.add(AiItem(id: i + 1, source: h.feedTitle.replace("|", "/"),
-                      age: ageLabel(h.displayTime(), now),
-                      title: clip(h.title, MaxTitleChars).replace("|", "/"),
-                      snippet: (if snippetChars > 0: clip(h.summary, snippetChars).replace("|", "/") else: "")))
+  for position, article in articles:
+    result.add(AiItem(id: position + 1, source: article.feedTitle.replace("|", "/"),
+                      age: ageLabel(article.displayTime(), now),
+                      title: clip(article.title, MaxTitleChars).replace("|", "/"),
+                      snippet: (if snippetChars > 0: clip(article.summary, snippetChars).replace("|", "/") else: "")))
 
-proc contentWords(h: Headline): HashSet[string] =
+proc contentWords(headline: Headline): HashSet[string] =
   ## Normalised words of the title and the first teaser words: the cheap local similarity signal.
-  let summaryWords = normalizedWords(h.summary)
-  toHashSet(normalizedWords(h.title) & summaryWords[0 ..< min(summaryWords.len, 30)])
+  let summaryWords = normalizedWords(headline.summary)
+  toHashSet(normalizedWords(headline.title) & summaryWords[0 ..< min(summaryWords.len, 30)])
 
-proc plausiblySameStory*(a, b: HashSet[string]): bool =
+proc plausiblySameStory*(firstWords, secondWords: HashSet[string]): bool =
   ## Share at least 3 words or 12 % of all words -- generous on purpose, the AI makes the real call;
   ## this only decides whether an old story is worth showing it at all.
-  if a.len == 0 or b.len == 0: return false
-  let shared = card(a * b)
-  shared >= 3 or shared.float / (a.len + b.len - shared).float >= 0.12
+  if firstWords.len == 0 or secondWords.len == 0: return false
+  let shared = card(firstWords * secondWords)
+  shared >= 3 or shared.float / (firstWords.len + secondWords.len - shared).float >= 0.12
 
 proc knownContext*(board: seq[Headline], excludeIdx: seq[int], newItems: seq[Headline] = @[],
                    now: Time = getTime()): tuple[items: seq[AiItem], indices: seq[int]] =
@@ -109,18 +109,18 @@ proc knownContext*(board: seq[Headline], excludeIdx: seq[int], newItems: seq[Hea
   ## it all recent leads qualify. Ids are KnownIdBase + 1 + position; `indices[position]` is the
   ## board index.
   var newWords: seq[HashSet[string]]
-  for h in newItems: newWords.add(contentWords(h))
-  for i, h in board:
+  for newItem in newItems: newWords.add(contentWords(newItem))
+  for boardIndex, candidate in board:
     if result.items.len >= MaxKnown: break
-    if i in excludeIdx or not h.aiDone or h.clusterOf.len > 0 or h.contentType == "sponsored": continue
-    if (now - h.displayTime()).inSeconds > KnownMaxAgeSecs: continue
+    if boardIndex in excludeIdx or not candidate.aiDone or candidate.clusterOf.len > 0 or candidate.contentType == "sponsored": continue
+    if (now - candidate.displayTime()).inSeconds > KnownMaxAgeSecs: continue
     if newItems.len > 0:
-      let words = contentWords(h)
-      if not newWords.anyIt(plausiblySameStory(words, it)): continue
-    result.items.add(AiItem(id: KnownIdBase + 1 + result.items.len, source: h.feedTitle.replace("|", "/"),
-                            age: ageLabel(h.displayTime(), now),
-                            title: clip(h.title, MaxKnownTitleChars).replace("|", "/")))
-    result.indices.add(i)
+      let candidateWords = contentWords(candidate)
+      if not newWords.anyIt(plausiblySameStory(candidateWords, it)): continue
+    result.items.add(AiItem(id: KnownIdBase + 1 + result.items.len, source: candidate.feedTitle.replace("|", "/"),
+                            age: ageLabel(candidate.displayTime(), now),
+                            title: clip(candidate.title, MaxKnownTitleChars).replace("|", "/")))
+    result.indices.add(boardIndex)
 
 proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string], legend: string] =
   ## Short codes (S1, S2, ...) for the source names in a request, in order of
@@ -128,11 +128,11 @@ proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string]
   ## every item line. Unnamed sources share the code "S0".
   var parts: seq[string]
   result.codes = initTable[string, string]()
-  for it in items & known:
-    if it.source.len > 0 and not result.codes.hasKey(it.source):
+  for item in items & known:
+    if item.source.len > 0 and not result.codes.hasKey(item.source):
       let code = "S" & $(result.codes.len + 1)
-      result.codes[it.source] = code
-      parts.add(code & "=" & it.source)
+      result.codes[item.source] = code
+      parts.add(code & "=" & item.source)
   result.legend = if parts.len > 0: "Quellen: " & parts.join(", ") & "\n" else: ""
 
 proc allowedCategories*(categories: seq[string]): seq[string] =
@@ -193,24 +193,24 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
   let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
   var clickLine = ""
   if clicks.total >= MinClicksForStats:
-    proc fmt(entries: seq[tuple[name: string, n: float]]): string =
+    proc formatStats(entries: seq[tuple[name: string, n: float]]): string =
       entries[0 ..< min(entries.len, MaxStatEntries)].mapIt(it.name.replace("|", "/") & " " & formatFloat(it.n, ffDecimal, 1)).join(", ")
     var parts: seq[string]
-    if clicks.categories.len > 0: parts.add("Kategorien: " & fmt(clicks.categories))
-    if clicks.sources.len > 0: parts.add("Quellen: " & fmt(clicks.sources))
+    if clicks.categories.len > 0: parts.add("Kategorien: " & formatStats(clicks.categories))
+    if clicks.sources.len > 0: parts.add("Quellen: " & formatStats(clicks.sources))
     if parts.len > 0:
       clickLine = "Klickverhalten des Lesers (" & $clicks.total & " Klicks, juengere zaehlen mehr) - " & parts.join("; ") & "\n"
   let (codes, legend) = sourceCodes(items, known)
-  template code(src: string): string = codes.getOrDefault(src, "S0")
+  template code(source: string): string = codes.getOrDefault(source, "S0")
   var lines = ""
-  for it in items:
-    lines.add($it.id & "|" & code(it.source) & "|" & (if it.age.len > 0: it.age else: "unbekannt") & "|" &
-              it.title & "|" & it.snippet & "\n")
+  for item in items:
+    lines.add($item.id & "|" & code(item.source) & "|" & (if item.age.len > 0: item.age else: "unbekannt") & "|" &
+              item.title & "|" & item.snippet & "\n")
   var knownBlock = ""
   if known.len > 0:
     knownBlock = "Bereits bekannte Meldungen (nur fuer story_ref, nicht bewerten):\n"
-    for k in known:
-      knownBlock.add($k.id & "|" & code(k.source) & "|" & (if k.age.len > 0: k.age else: "unbekannt") & "|" & k.title & "\n")
+    for knownItem in known:
+      knownBlock.add($knownItem.id & "|" & code(knownItem.source) & "|" & (if knownItem.age.len > 0: knownItem.age else: "unbekannt") & "|" & knownItem.title & "\n")
     knownBlock.add("\n")
   # Short property names: the model repeats them for every item, and output tokens are the
   # expensive ones (see the legend in the system prompt).
@@ -251,10 +251,10 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
 proc parseUsage*(root: JsonNode): TokenUsage =
   ## The API's `usage` block; cached tokens are reported under prompt_tokens_details.
   if root.kind == JObject and root.hasKey("usage") and root["usage"].kind == JObject:
-    let u = root["usage"]
-    result.promptTokens = u{"prompt_tokens"}.getInt(0)
-    result.completionTokens = u{"completion_tokens"}.getInt(0)
-    result.cachedTokens = u{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
+    let usageNode = root["usage"]
+    result.promptTokens = usageNode{"prompt_tokens"}.getInt(0)
+    result.completionTokens = usageNode{"completion_tokens"}.getInt(0)
+    result.cachedTokens = usageNode{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
 
 proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                       knownIds: seq[int] = @[]): AiOutcome =
@@ -265,9 +265,9 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
   try:
     let root = parseJson(body)
     if root.hasKey("error"):
-      let msg = if root["error"].kind == JObject and root["error"].hasKey("message"):
+      let errorMessage = if root["error"].kind == JObject and root["error"].hasKey("message"):
                   root["error"]["message"].getStr() else: "API error"
-      return AiOutcome(ok: false, error: msg.splitLines()[0])
+      return AiOutcome(ok: false, error: errorMessage.splitLines()[0])
     let message = root["choices"][0]["message"]
     if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
       return AiOutcome(ok: false, error: "refused")
@@ -286,7 +286,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                                   storyRef: storyRef,
                                   headline: clip(entry{"h"}.getStr(), MaxHeadlineChars),
                                   timeless: entry{"t"}.getBool(false),
-                                  contentType: (let k = entry{"k"}.getStr(); if k in ContentTypes: k else: "standard"),
+                                  contentType: (let rawType = entry{"k"}.getStr(); if rawType in ContentTypes: rawType else: "standard"),
                                   reasoning: clip(entry{"w"}.getStr(), MaxReasoningChars)))
     result.ok = result.ratings.len > 0
     if not result.ok: result.error = "no usable ratings"
@@ -305,52 +305,52 @@ proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutco
   var rated = newSeq[bool](indices.len)
   if outcome.ok:
     let byKey = keyIndex(board)
-    template leadOf(i: int): int = leadIndex(board, byKey, i)
+    template leadOf(boardIndex: int): int = leadIndex(board, byKey, boardIndex)
     template boardIdx(id: int): int =
       (if id >= 1 and id <= indices.len: indices[id - 1]
        elif id > KnownIdBase and id - KnownIdBase - 1 < knownIdx.len: knownIdx[id - KnownIdBase - 1]
        else: -1)
-    for r in outcome.ratings:
-      let me = boardIdx(r.id)
-      if me < 0 or r.id > indices.len: continue
-      let h = addr board[me]
-      h.aiDone = true
-      h.score = r.score
-      h.aiSummary = r.summary
-      h.category = r.category
-      h.heroTitle = r.headline
-      h.reasoning = r.reasoning
-      h.timeless = r.timeless
-      h.contentType = r.contentType
-      rated[r.id - 1] = true
+    for rating in outcome.ratings:
+      let ratedIndex = boardIdx(rating.id)
+      if ratedIndex < 0 or rating.id > indices.len: continue
+      let article = addr board[ratedIndex]
+      article.aiDone = true
+      article.score = rating.score
+      article.aiSummary = rating.summary
+      article.category = rating.category
+      article.heroTitle = rating.headline
+      article.reasoning = rating.reasoning
+      article.timeless = rating.timeless
+      article.contentType = rating.contentType
+      rated[rating.id - 1] = true
     # clustering pass after all ratings are in, in response order
-    for r in outcome.ratings:
-      let me = boardIdx(r.id)
-      if me < 0 or r.id > indices.len or r.storyRef == 0 or r.storyRef == r.id: continue
-      let target = boardIdx(r.storyRef)
-      if target < 0: continue
-      let lead = leadOf(target)
-      if lead == me or leadOf(me) == lead: continue
-      let leadKey = headlineKey(board[lead])
-      let meKey = headlineKey(board[me])
-      for j in 0 ..< board.len:                      # my own followers follow me to the new lead
-        if j != me and board[j].clusterOf == meKey: board[j].clusterOf = leadKey
-      board[me].clusterOf = leadKey
+    for rating in outcome.ratings:
+      let ratedIndex = boardIdx(rating.id)
+      if ratedIndex < 0 or rating.id > indices.len or rating.storyRef == 0 or rating.storyRef == rating.id: continue
+      let targetIndex = boardIdx(rating.storyRef)
+      if targetIndex < 0: continue
+      let leadBoardIndex = leadOf(targetIndex)
+      if leadBoardIndex == ratedIndex or leadOf(ratedIndex) == leadBoardIndex: continue
+      let leadKey = headlineKey(board[leadBoardIndex])
+      let ratedKey = headlineKey(board[ratedIndex])
+      for otherIndex in 0 ..< board.len:             # the rated article's own followers follow it to the new lead
+        if otherIndex != ratedIndex and board[otherIndex].clusterOf == ratedKey: board[otherIndex].clusterOf = leadKey
+      board[ratedIndex].clusterOf = leadKey
   for slot, idx in indices:
     if idx >= 0 and not rated[slot]: inc board[idx].aiTries
 
-proc eligibleForAi*(h: Headline, maxAgeHours: int, now: Time = getTime()): bool =
+proc eligibleForAi*(headline: Headline, maxAgeHours: int, now: Time = getTime()): bool =
   ## Hard pre-filter: an article older than `maxAgeHours` is not worth a rating token (the
   ## time weighting sinks it anyway). 0 = no limit.
-  maxAgeHours <= 0 or (now - h.displayTime()).inSeconds <= maxAgeHours.int64 * 3600
+  maxAgeHours <= 0 or (now - headline.displayTime()).inSeconds <= maxAgeHours.int64 * 3600
 
 proc pendingForAi*(board: seq[Headline], maxBatch: int, maxAgeHours: int = 0,
                    now: Time = getTime()): seq[int] =
   ## Board indices still worth sending: unrated, not out of retries, not folded into another
   ## story (clusterOf) and not too old, newest first, capped at maxBatch.
-  for i, h in board:
-    if not h.aiDone and h.aiTries < MaxAiTries and h.clusterOf.len == 0 and eligibleForAi(h, maxAgeHours, now):
-      result.add(i)
+  for boardIndex, headline in board:
+    if not headline.aiDone and headline.aiTries < MaxAiTries and headline.clusterOf.len == 0 and eligibleForAi(headline, maxAgeHours, now):
+      result.add(boardIndex)
   # board is kept newest-first by the caller; just cap
   if result.len > maxBatch: result.setLen(maxBatch)
 
@@ -361,19 +361,19 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
                 clicks: ClickStats = ClickStats(), known: seq[AiItem] = @[]): AiOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread.
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
-  let key = effectiveApiKey(ai)
-  if not ai.enabled or key.len == 0: return AiOutcome(ok: false, error: "no api key")
+  let apiKey = effectiveApiKey(ai)
+  if not ai.enabled or apiKey.len == 0: return AiOutcome(ok: false, error: "no api key")
   var session: HINTERNET = nil
   try:
     session = openSession()
-    let resp = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
+    let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
                             buildRequestBody(items, categories, ai.model, ai.interests,
                                              if ai.useClicks: clicks else: ClickStats(),
-                                             known, ai.reasoning), key)
-    if resp.statusCode != 200 and resp.body.len == 0:
-      return AiOutcome(ok: false, error: "HTTP " & $resp.statusCode)
-    result = parseAiResponse(resp.body, items.mapIt(it.id), categories, known.mapIt(it.id))
-    if not result.ok and result.error.len == 0: result.error = "HTTP " & $resp.statusCode
+                                             known, ai.reasoning), apiKey)
+    if response.statusCode != 200 and response.body.len == 0:
+      return AiOutcome(ok: false, error: "HTTP " & $response.statusCode)
+    result = parseAiResponse(response.body, items.mapIt(it.id), categories, known.mapIt(it.id))
+    if not result.ok and result.error.len == 0: result.error = "HTTP " & $response.statusCode
   except CatchableError as err:
     result = AiOutcome(ok: false, error: err.msg.splitLines()[0])
   finally:

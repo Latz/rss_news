@@ -169,22 +169,22 @@ proc fetchThreadProc(args: FetchArgs) {.thread.} =
 
   let workerCount = min(clamp(args.policy.maxWorkers, 1, MaxFetchWorkers), groups.len)
   var workerArgs = newSeq[FetchArgs](workerCount)
-  for i in 0 ..< workerCount:
-    workerArgs[i] = args
-    workerArgs[i].urls = @[]
+  for worker in 0 ..< workerCount:
+    workerArgs[worker] = args
+    workerArgs[worker].urls = @[]
   var groupIdx = 0
   for _, urls in groups:
     workerArgs[groupIdx mod workerCount].urls.add(urls)
     inc groupIdx
 
   var workers: array[MaxFetchWorkers, Thread[FetchArgs]]
-  for i in 0 ..< workerCount:
-    createThread(workers[i], fetchWorker, workerArgs[i])
+  for worker in 0 ..< workerCount:
+    createThread(workers[worker], fetchWorker, workerArgs[worker])
   var results = newSeqOfCap[FeedResult](dueCount)
   for _ in 0 ..< dueCount:
     results.add(workerChannel.recv())
-  for i in 0 ..< workerCount:
-    joinThread(workers[i])
+  for worker in 0 ..< workerCount:
+    joinThread(workers[worker])
 
   resultChannel.send(results)
   if args.notifyHwnd != 0:
@@ -221,10 +221,10 @@ proc fetchAllAsync*(urls: seq[string], states: Table[string, FeedState],
 proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
   ## Non-blocking: returns (true, results) if a fetch completed since the
   ## last call, (false, @[]) otherwise.
-  let recvResult = resultChannel.tryRecv()
-  if recvResult.dataAvailable:
+  let received = resultChannel.tryRecv()
+  if received.dataAvailable:
     fetchInFlight = false
-    (true, recvResult.msg)
+    (true, received.msg)
   else:
     (false, @[])
 

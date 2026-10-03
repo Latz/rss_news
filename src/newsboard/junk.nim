@@ -22,22 +22,22 @@ const
                     "subscribe to read", "subscribers only", "subscribe to continue", "paywall"]
   PodcastMinTeaserChars* = 100   # a podcast episode with a shorter description has no real content
 
-proc isWordChar(c: char): bool = c.isAlphaNumeric or c.ord > 127
+proc isWordChar(ch: char): bool = ch.isAlphaNumeric or ch.ord > 127
 
 proc startsWithMarker(text: string): bool =
   ## "Anzeige: ...", "[Werbung] ...", "Sponsored | ..." -- but not "Anzeigenmarkt" (more letters
   ## follow) and not "Werbung der Zukunft" (no separator after the marker).
-  let t = text.toLowerAscii().strip(trailing = false, chars = Whitespace + {'[', '(', '*', '#', '|', '-', ':'})
+  let normalized = text.toLowerAscii().strip(trailing = false, chars = Whitespace + {'[', '(', '*', '#', '|', '-', ':'})
   for marker in AdMarkers:
-    if not t.startsWith(marker): continue
-    let rest = t[marker.len .. ^1].strip(trailing = false, chars = {' '})
+    if not normalized.startsWith(marker): continue
+    let rest = normalized[marker.len .. ^1].strip(trailing = false, chars = {' '})
     if rest.len == 0 or rest[0] in {':', ']', ')', '|', '-', '*'}: return true
   false
 
 proc hasBracketedMarker(text: string): bool =
-  let t = text.toLowerAscii()
+  let lowered = text.toLowerAscii()
   for marker in AdMarkers:
-    if ("[" & marker & "]") in t or ("(" & marker & ")") in t: return true
+    if ("[" & marker & "]") in lowered or ("(" & marker & ")") in lowered: return true
   false
 
 proc isAdvertising*(title, summary: string): bool =
@@ -45,12 +45,12 @@ proc isAdvertising*(title, summary: string): bool =
 
 proc isPodcastTitle*(title: string): bool =
   ## "Podcast: ...", "Podcast - ...", "Folge 12: ...", "Episode 7 ..." at the START of the title only.
-  let t = title.toLowerAscii().strip(chars = Whitespace + {'[', '(', '#'})
-  if t.startsWith("podcast"):
-    let rest = t[7 .. ^1]
+  let normalized = title.toLowerAscii().strip(chars = Whitespace + {'[', '(', '#'})
+  if normalized.startsWith("podcast"):
+    let rest = normalized[7 .. ^1]
     return rest.len == 0 or not isWordChar(rest[0])
   for word in ["folge ", "episode "]:
-    if t.startsWith(word) and t.len > word.len and t[word.len].isDigit: return true
+    if normalized.startsWith(word) and normalized.len > word.len and normalized[word.len].isDigit: return true
   false
 
 proc stripPaywallBoilerplate*(summary: string): string =
@@ -58,11 +58,11 @@ proc stripPaywallBoilerplate*(summary: string): string =
   ## teaser. A teaser that was nothing but boilerplate becomes "".
   var kept: seq[string]
   for sentence in summary.split(". "):
-    let low = sentence.toLowerAscii()
-    var bad = false
+    let lowered = sentence.toLowerAscii()
+    var isPaywallCall = false
     for phrase in PaywallPhrases:
-      if phrase in low: bad = true; break
-    if not bad: kept.add(sentence)
+      if phrase in lowered: isPaywallCall = true; break
+    if not isPaywallCall: kept.add(sentence)
   result = kept.join(". ").strip()
   if result.len > 0 and result.len < summary.strip().len and result[^1] notin {'.', '!', '?'}: result.add('.')
 

@@ -46,38 +46,38 @@ proc startAi() =
   let pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours)
   if pending.len == 0: return
   aiKeysInFlight = pending.mapIt(headlineKey(board[it]))
-  let ctx = knownContext(board, pending, pending.mapIt(board[it]))
-  aiKnownKeys = ctx.indices.mapIt(headlineKey(board[it]))
+  let context = knownContext(board, pending, pending.mapIt(board[it]))
+  aiKnownKeys = context.indices.mapIt(headlineKey(board[it]))
   let items = toAiItems(pending.mapIt(board[it]), snippetChars = settings.ai.snippetChars)
-  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), ctx.items, gApp.hwnd, WM_AIDONE):
+  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), context.items, gApp.hwnd, WM_AIDONE):
     setStatus("KI bewertet " & $items.len & " neue Meldungen…")
 
 proc startPipeline() =
   ## Optional embedding stage first (cluster near-same stories so only one of them reaches
   ## the ranking LLM), then the AI. A failed or disabled embedding stage just continues.
   if embeddingsEnabled(settings.ai) and not embedBusy():
-    var idx: seq[int]
-    for i, h in board:
-      if h.emb.len == 0 and h.clusterOf.len == 0 and idx.len < MaxEmbedBatch: idx.add(i)
-    if idx.len > 0:
-      embedKeys = idx.mapIt(headlineKey(board[it]))
-      if embedAsync(settings.ai, idx.mapIt(embeddingText(board[it])), gApp.hwnd, WM_EMBEDDONE):
-        setStatus("Embeddings für " & $idx.len & " Meldungen…")
+    var unembedded: seq[int]
+    for boardIndex, headline in board:
+      if headline.emb.len == 0 and headline.clusterOf.len == 0 and unembedded.len < MaxEmbedBatch: unembedded.add(boardIndex)
+    if unembedded.len > 0:
+      embedKeys = unembedded.mapIt(headlineKey(board[it]))
+      if embedAsync(settings.ai, unembedded.mapIt(embeddingText(board[it])), gApp.hwnd, WM_EMBEDDONE):
+        setStatus("Embeddings für " & $unembedded.len & " Meldungen…")
         return
   startAi()
 
 proc onEmbedDone() =
   let (ready, outcome) = pollEmbed()
   if not ready: return
-  var keyToIdx = initTable[string, int]()
-  for i, h in board: keyToIdx[headlineKey(h)] = i
+  var keyToBoardIndex = initTable[string, int]()
+  for boardIndex, headline in board: keyToBoardIndex[headlineKey(headline)] = boardIndex
   if outcome.ok:
     var embedded: seq[int]
     for slot, key in embedKeys:
-      let idx = keyToIdx.getOrDefault(key, -1)
-      if idx >= 0 and slot < outcome.vectors.len:
-        board[idx].emb = outcome.vectors[slot]
-        embedded.add(idx)
+      let boardIndex = keyToBoardIndex.getOrDefault(key, -1)
+      if boardIndex >= 0 and slot < outcome.vectors.len:
+        board[boardIndex].emb = outcome.vectors[slot]
+        embedded.add(boardIndex)
     let merged = clusterByEmbedding(board, embedded, settings.ai.clusterThreshold)
     addUsage(usageDay, TokenUsage(), embedTokens = outcome.tokens)
     saveUsage(usageDay)
@@ -93,14 +93,14 @@ proc onAiDone() =
   let (ready, outcome) = pollAi()
   if not ready: return
   # the board may have been re-sorted while the request ran: map by key
-  var indices: seq[int]
-  var keyToIdx = initTable[string, int]()
-  for i, h in board: keyToIdx[headlineKey(h)] = i
-  for k in aiKeysInFlight:
-    indices.add(keyToIdx.getOrDefault(k, -1))
-  var knownIdx: seq[int]
-  for k in aiKnownKeys: knownIdx.add(keyToIdx.getOrDefault(k, -1))
-  applyRatings(board, indices, outcome, knownIdx)
+  var batchIndices: seq[int]
+  var keyToBoardIndex = initTable[string, int]()
+  for boardIndex, headline in board: keyToBoardIndex[headlineKey(headline)] = boardIndex
+  for key in aiKeysInFlight:
+    batchIndices.add(keyToBoardIndex.getOrDefault(key, -1))
+  var knownBoardIndices: seq[int]
+  for key in aiKnownKeys: knownBoardIndices.add(keyToBoardIndex.getOrDefault(key, -1))
+  applyRatings(board, batchIndices, outcome, knownBoardIndices)
   if outcome.ok:
     addUsage(usageDay, outcome.usage)
     saveUsage(usageDay)
@@ -127,12 +127,12 @@ proc doRefresh(manual = false) =
 proc onFetchDone() =
   let (ready, results) = pollResults()
   if not ready: return
-  for fr in results: feedStates[fr.url] = fr.newState
+  for feedResult in results: feedStates[feedResult.url] = feedResult.newState
   saveFeedStates(feedStates)
   let merged = mergeFetchResults(enabledUrls(feedsCfg), results, lastGoodItems)
   var fetched: seq[Headline]
-  for fr in merged:
-    if fr.ok: fetched.add(fr.items)
+  for feedResult in merged:
+    if feedResult.ok: fetched.add(feedResult.items)
   discard mergeNew(board, fetched, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
   board = newestFirst(board)
   if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
@@ -143,9 +143,9 @@ proc onFetchDone() =
   startPipeline()
 
 proc savePosition() =
-  let r = windowRect()
-  if r.w > 0 and r.x > -30000:
-    settings.windowX = r.x; settings.windowY = r.y; settings.windowW = r.w; settings.windowH = r.h
+  let rect = windowRect()
+  if rect.w > 0 and rect.x > -30000:
+    settings.windowX = rect.x; settings.windowY = rect.y; settings.windowW = rect.w; settings.windowH = rect.h
     saveSettings(settings)
 
 proc openInEditor(path: string) =
@@ -161,7 +161,7 @@ proc main() =
   clicks = loadClicks()
   usageDay = loadUsage()
   feedStates = loadFeedStates()
-  for h in board: seen[headlineKey(h)] = max(seen.getOrDefault(headlineKey(h)), h.firstSeenTime.toUnix())
+  for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
 
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop)
@@ -184,36 +184,36 @@ proc main() =
     setAlwaysOnTop(settings.alwaysOnTop)
     saveSettings(settings)
   gApp.onGear = proc () =
-    showSettingsDialog(gApp.hwnd, settings.ai, feedsCfg.categories, proc (ai: AiSettings) =
-      settings.ai = ai
+    showSettingsDialog(gApp.hwnd, settings.ai, feedsCfg.categories, proc (aiSettings: AiSettings) =
+      settings.ai = aiSettings
       saveSettings(settings)
       setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
-      for h in board.mitems:
-        if not h.aiDone: h.aiTries = 0   # a fixed key/model deserves a fresh try
+      for headline in board.mitems:
+        if not headline.aiDone: headline.aiTries = 0   # a fixed key/model deserves a fresh try
       aiFailed = false
       setStatus(aiStatus())
       startAi(),
-    proc (ai: AiSettings): int =
+    proc (aiSettings: AiSettings): int =
       ## "Alle neu bewerten": saves the dialog's AI settings, then re-rates the newest
       ## maxBatch articles (one request). Old ratings stay visible until replaced.
-      settings.ai = ai
+      settings.ai = aiSettings
       saveSettings(settings)
       setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
       aiFailed = false
       if not aiAvailable(settings.ai):
         setStatus(aiStatus()); return 0
-      for i, h in board.mpairs:
-        if i >= settings.ai.maxBatch: break
-        if not eligibleForAi(h, settings.ai.maxAgeHours): continue   # too old to be re-rated: keep its rating
-        h.aiDone = false; h.aiTries = 0; h.clusterOf = ""   # re-rating also redoes the clustering
+      for boardIndex, headline in board.mpairs:
+        if boardIndex >= settings.ai.maxBatch: break
+        if not eligibleForAi(headline, settings.ai.maxAgeHours): continue   # too old to be re-rated: keep its rating
+        headline.aiDone = false; headline.aiTries = 0; headline.clusterOf = ""   # re-rating also redoes the clustering
         result.inc
       startAi(),
     proc (): int =
       result = clicks.len
       clicks = @[]
       saveClicks(clicks))
-  gApp.onArticleClick = proc (h: Headline) =
-    recordClick(clicks, h)
+  gApp.onArticleClick = proc (headline: Headline) =
+    recordClick(clicks, headline)
     saveClicks(clicks)
   gApp.onOpenFeeds = proc () = openInEditor(feedsFile())
   gApp.onOpenSettings = proc () = openInEditor(settingsFile())
