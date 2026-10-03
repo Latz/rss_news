@@ -48,11 +48,24 @@ type
     ratings*: seq[AiRating]
 
 proc clip*(s: string, maxChars: int): string =
-  ## Cuts to `maxChars` bytes without splitting a UTF-8 sequence, adding "...".
+  ## Cuts to at most `maxChars` bytes without splitting a UTF-8 sequence. Prefers to end on a
+  ## complete sentence, else on a word boundary (each only if that costs at most a fifth of the
+  ## budget); a cut text gets "...", a text ending on a full sentence does not.
   let t = s.strip()
   if t.len <= maxChars: return t
   var cut = maxChars
   while cut > 0 and (t[cut].ord and 0xC0) == 0x80: dec cut
+  let floor = maxChars * 4 div 5
+  var sentence = -1
+  var word = -1
+  for i in countdown(cut - 1, floor):
+    if i < 0: break
+    if t[i] in {'.', '!', '?'} and (i + 1 >= t.len or t[i + 1] == ' '):
+      sentence = i + 1
+      break
+    if word < 0 and t[i] == ' ': word = i
+  if sentence > 0: return t[0 ..< sentence]
+  if word > 0: cut = word
   t[0 ..< cut].strip() & "..."
 
 proc ageLabel*(t, now: Time): string =
@@ -66,12 +79,13 @@ proc ageLabel*(t, now: Time): string =
     let days = secs div 86400
     "vor " & $days & (if days == 1: " Tag" else: " Tagen")
 
-proc toAiItems*(articles: seq[Headline], now: Time = getTime()): seq[AiItem] =
+proc toAiItems*(articles: seq[Headline], now: Time = getTime(),
+                snippetChars: int = MaxSnippetChars): seq[AiItem] =
   for i, h in articles:
     result.add(AiItem(id: i + 1, source: h.feedTitle.replace("|", "/"),
                       age: ageLabel(h.displayTime(), now),
                       title: clip(h.title, MaxTitleChars).replace("|", "/"),
-                      snippet: clip(h.summary, MaxSnippetChars).replace("|", "/")))
+                      snippet: (if snippetChars > 0: clip(h.summary, snippetChars).replace("|", "/") else: "")))
 
 proc knownContext*(board: seq[Headline], excludeIdx: seq[int], now: Time = getTime()):
     tuple[items: seq[AiItem], indices: seq[int]] =

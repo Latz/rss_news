@@ -47,6 +47,8 @@ working if this stage is off or fails. The threshold has not been tuned against 
 
 Articles older than `ai.maxAgeHours` (default 36, 0 = no limit) are never sent to the AI; they stay visible, unrated.
 
+Only the headline and the start of the plain-text teaser go to the AI: `ai.snippetChars` (default 200, 0 = title only, max 800); the cut prefers a sentence end, else a word boundary.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

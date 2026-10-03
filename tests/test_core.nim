@@ -599,3 +599,25 @@ suite "age pre-filter before the AI":
     check parseSettings("""{"ai": {"maxAgeHours": 0}}""").ai.maxAgeHours == 0
     check parseSettings("""{"ai": {"maxAgeHours": 99999}}""").ai.maxAgeHours == 720
     check parseSettings($settingsToJson(Settings(ai: AiSettings(maxAgeHours: 12)))).ai.maxAgeHours == 12
+
+suite "teaser cut for the AI":
+  test "clip: whole sentence if it fits the last fifth, else word boundary, never mid-UTF-8":
+    let text = "Erster Satz ist hier. Zweiter Satz folgt direkt danach und ist deutlich laenger als der Rest."
+    check clip(text, 25) == "Erster Satz ist hier."          # ends on a sentence, no ellipsis
+    check clip(text, 40) == "Erster Satz ist hier. Zweiter Satz..."   # no sentence end in range: word boundary
+    check clip("kurz", 100) == "kurz"
+    check clip("Abcdefghijklmnopqrstuvwxyz", 10) == "Abcdefghij..."     # no space: hard cut
+    check clip("äääää", 3) == "ä..."
+    check clip("Ein. Zwei", 4).len > 0                                   # tiny budgets do not crash
+    check clip("x", 0) == "..."
+
+  test "snippetChars: 200 default, larger values keep more, 0 sends titles only":
+    let long = "Satz eins ist ziemlich lang und erzaehlt etwas. ".repeat(12)         # ~570 chars
+    let h = Headline(title: "T", summary: long, link: "l")
+    check toAiItems(@[h])[0].snippet.len <= MaxSnippetChars + 3
+    check toAiItems(@[h], snippetChars = 400)[0].snippet.len > MaxSnippetChars
+    check toAiItems(@[h], snippetChars = 400)[0].snippet.len <= 403
+    check toAiItems(@[h], snippetChars = 0)[0].snippet == ""
+    check parseSettings("{}").ai.snippetChars == 200
+    check parseSettings("""{"ai": {"snippetChars": 400}}""").ai.snippetChars == 400
+    check parseSettings("""{"ai": {"snippetChars": 5000}}""").ai.snippetChars == 800
