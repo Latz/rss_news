@@ -1,5 +1,5 @@
 import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
-import newsboard/[model, dedup, store, config]
+import newsboard/[model, dedup, store, config, junk]
 import newsboard/ai/aiservice
 import newsboard/ui/layout
 
@@ -451,3 +451,50 @@ suite "near-duplicate detection":
     # the view shows one story with the other publishers listed
     let v = selectView(board, AllTab, 7 * 24 * 3600, 6)
     check v.info[0].members == 3 and v.info[0].others.len == 2
+
+suite "junk filter":
+  test "advertising markers count only as a prefix or a bracketed tag":
+    check isAdvertising("Anzeige: Neue Matratze im Test", "")
+    check isAdvertising("[Werbung] Gewinnspiel: Jetzt mitmachen", "")
+    check isAdvertising("Sponsored | So sparen Sie Energie", "")
+    check isAdvertising("Tolles Produkt (Anzeige)", "")
+    check isAdvertising("Ein Titel", "Advertorial - Unser Partner stellt vor")
+    check not isAdvertising("KI-Update kompakt: Gemini 4 Argon, ChatGPT-Werbung, Manus", "")
+    check not isAdvertising("Anzeigenmarkt wächst deutlich", "")
+    check not isAdvertising("Werbung der Zukunft: Was bleibt", "")
+    check not isAdvertising("Carpodgo T4 Plus im Test: Perfekt zum Nachrüsten", "Der Sponsored-Link im Text")
+  test "podcast titles only at the start, with a number for episodes":
+    check isPodcastTitle("Podcast: Die Woche in Berlin") and isPodcastTitle("Folge 12: Netzausbau") and isPodcastTitle("Episode 7 - Gast")
+    check not isPodcastTitle("Mini-PCs im Test | c't Podcast") and not isPodcastTitle("Folgen der Dürre in Spanien")
+    check not isPodcastTitle("Podcasting wird erwachsen")
+  test "paywall boilerplate is cut out, the rest of the teaser stays":
+    check stripPaywallBoilerplate("Der Kanzler tritt zurück. Lesen Sie weiter mit Abo.") == "Der Kanzler tritt zurück."
+    check stripPaywallBoilerplate("Nur für Abonnenten sichtbar") == ""
+    check stripPaywallBoilerplate("Normale Meldung ohne Werbung im Text.") == "Normale Meldung ohne Werbung im Text."
+  test "mergeNew: ads and empty podcasts are classified locally and skip the AI; paywall text is stripped":
+    var board: seq[Headline]
+    var seen = initTable[string, int64]()
+    let feeds = FeedsConfig(feeds: @[FeedDef(url: "f", name: "F", enabled: true)])
+    let ad = Headline(title: "Anzeige: Jetzt Vorteil sichern", link: "http://f/1", feedUrl: "f")
+    let pod = Headline(title: "Podcast: Folge 3 zur Energiewende", link: "http://f/2", feedUrl: "f", summary: "Kurz.")
+    let news = Headline(title: "Kanzler tritt zurück", link: "http://f/3", feedUrl: "f",
+                        summary: "Der Kanzler hat seinen Rücktritt erklärt. Lesen Sie weiter mit Abo.")
+    discard mergeNew(board, @[ad, pod, news], seen, feeds)
+    check board.len == 3
+    check board[0].contentType == "sponsored" and board[0].aiDone
+    check board[1].contentType == "roundup" and board[1].aiDone
+    check board[2].aiDone == false and board[2].summary == "Der Kanzler hat seinen Rücktritt erklärt."
+    check pendingForAi(board, 10) == @[2]
+    let v = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check v.hidden == 1 and 0 notin v.rows and v.hero != 0         # the ad never shows
+  test "minTeaserChars is off by default and drops short items (remembering them) when set":
+    let feeds = FeedsConfig(feeds: @[FeedDef(url: "f", name: "F", enabled: true)])
+    let short = Headline(title: "Nur Titel", link: "http://f/1", feedUrl: "f", summary: "Kurz")
+    let long = Headline(title: "Mit Teaser", link: "http://f/2", feedUrl: "f", summary: "x".repeat(120))
+    var b0: seq[Headline]; var s0 = initTable[string, int64]()
+    discard mergeNew(b0, @[short, long], s0, feeds)
+    check b0.len == 2
+    var b1: seq[Headline]; var s1 = initTable[string, int64]()
+    discard mergeNew(b1, @[short, long], s1, feeds, minTeaserChars = 100)
+    check b1.len == 1 and b1[0].title == "Mit Teaser" and headlineKey(short) in s1
+    check parseSettings("""{"minTeaserChars": 99999}""").minTeaserChars == 2000 and parseSettings("{}").minTeaserChars == 0

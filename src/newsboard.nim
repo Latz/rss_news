@@ -89,7 +89,7 @@ proc onFetchDone() =
   var fetched: seq[Headline]
   for fr in merged:
     if fr.ok: fetched.add(fr.items)
-  discard mergeNew(board, fetched, seen, feedsCfg)
+  discard mergeNew(board, fetched, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
   board = newestFirst(board)
   if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
   gApp.lastUpdate = getTime()

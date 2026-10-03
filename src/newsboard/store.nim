@@ -6,7 +6,7 @@
 ##   feedstate.json  per-feed ETag/Last-Modified/backoff state
 
 import std/[json, os, tables, times, algorithm, sets, sequtils, math]
-import ./atomicwrite, ./model, ./dedup, ./config
+import ./atomicwrite, ./model, ./dedup, ./config, ./junk
 
 const
   MaxSeenKeys*    = 2000
@@ -201,11 +201,12 @@ proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateF
 # -- merging fetched items into the board ---------------------------------
 
 proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table[string, int64],
-               feeds: FeedsConfig, now: Time = getTime()): seq[int] =
+               feeds: FeedsConfig, now: Time = getTime(), minTeaserChars: int = 0): seq[int] =
   ## Adds only articles whose key isn't in `seen` (or already on the board),
   ## stamping source name/category from feeds.json and firstSeenTime. Returns
   ## the board indices of the new articles. Near-duplicates of existing articles
-  ## are added already clustered (`clusterOf` set) and are never sent to the AI.
+  ## are added already clustered (`clusterOf` set) and are never sent to the AI;
+  ## advertising and description-less podcast episodes are classified locally (junk.nim).
   var have = initHashSet[string]()
   var prints: seq[Fingerprint]
   for h in board:
@@ -217,12 +218,22 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
     if seen.hasKey(key):
       continue # seen before but aged out of the cache: don't resurrect it
     var h = item
+    h.summary = stripPaywallBoilerplate(h.summary)   # "Lesen Sie weiter mit Abo" is not a summary
+    if minTeaserChars > 0 and h.summary.len < minTeaserChars:
+      seen[key] = now.toUnix()   # optional hard filter: remembered, so it is not re-examined every refresh
+      continue
     let feed = feeds.feedFor(h.feedUrl)
     if feed.name.len > 0: h.feedTitle = feed.name
     h.category = feed.category
     h.firstSeenTime = now
     seen[key] = now.toUnix()
     have.incl key
+    case judge(h)   # locally decided: never sent to the AI
+    of jkAdvertising:       # hidden by the view (content type "sponsored")
+      h.contentType = "sponsored"; h.aiDone = true; h.score = 1
+    of jkPodcastNoContent:  # a podcast episode without description: low-value roundup (capped)
+      h.contentType = "roundup"; h.aiDone = true; h.score = 3
+    of jkKeep: discard
     # near-duplicate of an article already on the board (agency copy)? Fold it into
     # that story right away: no AI call needed, it also works with the AI off.
     let fp = fingerprint(h)

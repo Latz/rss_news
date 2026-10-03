@@ -28,6 +28,7 @@ type
     refreshMinutes*: int
     feedTimeoutSec*: int
     maxItemsPerFeed*: int
+    minTeaserChars*: int    # drop items whose description is shorter (0 = off; headline-only feeds exist)
     heroMaxAgeHours*: int   # hero = most important article younger than this
     subRows*: int           # compact rows below the hero (5..7)
     windowX*, windowY*, windowW*, windowH*: int
@@ -47,7 +48,7 @@ proc feedsFile*(): string =
   if fileExists(portable): portable else: dataDir() / "feeds.json"
 
 proc defaultSettings*(): Settings =
-  Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, heroMaxAgeHours: 24,
+  Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, interests: ""))
@@ -88,6 +89,7 @@ proc parseSettings*(text: string): Settings =
     intField(n, "refreshMinutes", result.refreshMinutes, 1, 1440)
     intField(n, "feedTimeoutSec", result.feedTimeoutSec, 3, 120)
     intField(n, "maxItemsPerFeed", result.maxItemsPerFeed, 5, 200)
+    intField(n, "minTeaserChars", result.minTeaserChars, 0, 2000)
     intField(n, "heroMaxAgeHours", result.heroMaxAgeHours, 1, 24 * 14)
     intField(n, "subRows", result.subRows, 5, 7)
     intField(n, "windowX", result.windowX, -32000, 32000)
@@ -113,7 +115,7 @@ proc parseSettings*(text: string): Settings =
 proc settingsToJson*(s: Settings): JsonNode =
   %*{
     "refreshMinutes": s.refreshMinutes, "feedTimeoutSec": s.feedTimeoutSec,
-    "maxItemsPerFeed": s.maxItemsPerFeed, "heroMaxAgeHours": s.heroMaxAgeHours,
+    "maxItemsPerFeed": s.maxItemsPerFeed, "minTeaserChars": s.minTeaserChars, "heroMaxAgeHours": s.heroMaxAgeHours,
     "subRows": s.subRows, "windowX": s.windowX, "windowY": s.windowY,
     "windowW": s.windowW, "windowH": s.windowH, "alwaysOnTop": s.alwaysOnTop,
     "ai": {"enabled": s.ai.enabled, "baseUrl": s.ai.baseUrl, "model": s.ai.model,

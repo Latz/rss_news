@@ -35,6 +35,11 @@ A story counts as covered by several sources only when they come from different 
 Near-identical copies of an article (agency reprints) are folded into the existing story before the AI is asked:
 same normalised title, or >= 85 % word-bigram overlap of title + teaser. They are never sent to the AI and work with the AI off.
 
+Junk handling (src/newsboard/junk.nim): advertising markers at the start of a title/teaser ("Anzeige:", "[Werbung]", ...) are
+classified locally as sponsored, podcast episodes without a description as low-value roundups (neither goes to the AI),
+paywall calls ("Lesen Sie weiter mit Abo") are cut out of teasers. `minTeaserChars` in settings.json (default 0 = off)
+drops items with a shorter description; careful, headline-only feeds exist.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.
