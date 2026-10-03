@@ -19,6 +19,8 @@ type
     apiKey*: string     # settings.json value; env OPENAI_API_KEY is used if this is empty
     maxBatch*: int      # max articles per request (token cost cap)
     timeoutSec*: int
+    reasoning*: bool    # ask the AI for a one-sentence reason per score (more output tokens)
+    minScore*: int      # hide rated articles below this score (0 = show everything)
     useClicks*: bool    # feed the reader's recent clicks into the prompt as interest hints
     interests*: string  # free text: topics the reader cares about, added to the AI prompt
 
@@ -48,7 +50,7 @@ proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, heroMaxAgeHours: 24,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
-                          apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, interests: ""))
+                          apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, interests: ""))
 
 proc defaultFeeds*(): FeedsConfig =
   FeedsConfig(
@@ -103,6 +105,8 @@ proc parseSettings*(text: string): Settings =
       intField(a, "timeoutSec", result.ai.timeoutSec, 5, 300)
       strField(a, "interests", result.ai.interests)
       boolField(a, "useClicks", result.ai.useClicks)
+      boolField(a, "reasoning", result.ai.reasoning)
+      intField(a, "minScore", result.ai.minScore, 0, 10)
   except CatchableError:
     result = defaultSettings()
 
@@ -114,7 +118,8 @@ proc settingsToJson*(s: Settings): JsonNode =
     "windowW": s.windowW, "windowH": s.windowH, "alwaysOnTop": s.alwaysOnTop,
     "ai": {"enabled": s.ai.enabled, "baseUrl": s.ai.baseUrl, "model": s.ai.model,
            "apiKey": s.ai.apiKey, "maxBatch": s.ai.maxBatch, "timeoutSec": s.ai.timeoutSec,
-           "interests": s.ai.interests, "useClicks": s.ai.useClicks}}
+           "interests": s.ai.interests, "useClicks": s.ai.useClicks,
+           "reasoning": s.ai.reasoning, "minScore": s.ai.minScore}}
 
 proc loadSettings*(path: string = settingsFile()): Settings =
   if fileExists(path):

@@ -18,6 +18,7 @@ var
   feedStates: Table[string, FeedState]
   lastGoodItems: Table[string, seq[Headline]]
   aiKeysInFlight: seq[string]        # headlineKey of each article in the running AI batch
+  aiKnownKeys: seq[string]           # ... and of the already-rated context articles sent with it
   aiFailed: bool
   clicks: seq[ClickEntry]            # reader's recent clicks, newest first
 
@@ -41,8 +42,10 @@ proc startAi() =
   let pending = pendingForAi(board, settings.ai.maxBatch)
   if pending.len == 0: return
   aiKeysInFlight = pending.mapIt(headlineKey(board[it]))
+  let ctx = knownContext(board, pending)
+  aiKnownKeys = ctx.indices.mapIt(headlineKey(board[it]))
   let items = toAiItems(pending.mapIt(board[it]))
-  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), gApp.hwnd, WM_AIDONE):
+  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), ctx.items, gApp.hwnd, WM_AIDONE):
     setStatus("KI bewertet " & $items.len & " neue Meldungen…")
 
 proc onAiDone() =
@@ -54,21 +57,12 @@ proc onAiDone() =
   for i, h in board: keyToIdx[headlineKey(h)] = i
   for k in aiKeysInFlight:
     indices.add(keyToIdx.getOrDefault(k, -1))
-  var valid, validIdx: seq[int]
-  for slot, idx in indices:
-    if idx >= 0: valid.add(slot + 1); validIdx.add(idx)
-  # applyRatings addresses batch slots 1..n; remap ids to the surviving subset
-  var remapped = outcome
-  if outcome.ok:
-    remapped.ratings = @[]
-    for r in outcome.ratings:
-      let pos = valid.find(r.id)
-      if pos >= 0:
-        var rr = r; rr.id = pos + 1
-        remapped.ratings.add(rr)
-  applyRatings(board, validIdx, remapped)
+  var knownIdx: seq[int]
+  for k in aiKnownKeys: knownIdx.add(keyToIdx.getOrDefault(k, -1))
+  applyRatings(board, indices, outcome, knownIdx)
   aiFailed = not outcome.ok
   aiKeysInFlight = @[]
+  aiKnownKeys = @[]
   saveArticles(board)
   refreshUi()
   setStatus(if outcome.ok: "KI aktiv" else: "KI-Fehler (" & outcome.error & ") – Rohdaten")
@@ -126,7 +120,7 @@ proc main() =
 
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop)
-  setViewOptions(settings.subRows, settings.heroMaxAgeHours)
+  setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
   setCategories(feedsCfg.categories)
   setStatus(aiStatus())
   if board.len > 0:
@@ -147,6 +141,7 @@ proc main() =
     showSettingsDialog(gApp.hwnd, settings.ai, feedsCfg.categories, proc (ai: AiSettings) =
       settings.ai = ai
       saveSettings(settings)
+      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
       for h in board.mitems:
         if not h.aiDone: h.aiTries = 0   # a fixed key/model deserves a fresh try
       aiFailed = false
@@ -157,12 +152,13 @@ proc main() =
       ## maxBatch articles (one request). Old ratings stay visible until replaced.
       settings.ai = ai
       saveSettings(settings)
+      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
       aiFailed = false
       if not aiAvailable(settings.ai):
         setStatus(aiStatus()); return 0
       for i, h in board.mpairs:
         if i >= settings.ai.maxBatch: break
-        h.aiDone = false; h.aiTries = 0
+        h.aiDone = false; h.aiTries = 0; h.clusterOf = ""   # re-rating also redoes the clustering
         result.inc
       startAi(),
     proc (): int =

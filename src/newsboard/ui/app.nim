@@ -9,7 +9,7 @@
 ##   rows      - 5..7 compact lines: source badge, title, time
 ##   status    - article count / last refresh and AI state (AI off -> raw data)
 
-import std/[times, unicode, strutils, math]
+import std/[times, unicode, strutils, math, tables]
 import winim/lean
 import winim/shell
 import ../model, ../config
@@ -52,6 +52,7 @@ type
     activeTab*: string
     subRows: int
     heroMaxAgeSecs: int
+    minScore: int
     view: View
     regions: Regions
     tabRects: seq[Box]
@@ -153,7 +154,7 @@ proc drawBadge(dc: ComP, a: var App, text: string, x, y: float32, maxW: float32)
 # ---------------------------------------------------------------- state / layout
 
 proc recompute(a: var App) =
-  a.view = selectView(a.board, a.activeTab, a.heroMaxAgeSecs, a.subRows)
+  a.view = selectView(a.board, a.activeTab, a.heroMaxAgeSecs, a.subRows, minScore = a.minScore)
   a.regions = computeRegions(a.w.float32, a.h.float32, a.subRows)
 
 proc requestRender*() =
@@ -171,8 +172,9 @@ proc setCategories*(categories: seq[string]) =
   recompute(gApp)
   requestRender()
 
-proc setViewOptions*(subRows, heroMaxAgeHours: int) =
+proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int) =
   gApp.subRows = subRows
+  gApp.minScore = minScore
   gApp.heroMaxAgeSecs = heroMaxAgeHours * 3600
   recompute(gApp)
   requestRender()
@@ -218,6 +220,7 @@ proc drawHero(dc: ComP, a: var App) =
     drawText(dc, a.fTab, msg, Box(x: r.x, y: r.y, w: r.w, h: 40), a.gpu.brushes[brOld])
     return
   let h = a.board[a.view.hero]
+  let info = a.view.info.getOrDefault(a.view.hero)
   # soft shadow (three growing, faint layers), then the glass card
   for i in 0 .. 2:
     let e = i.float32 * 2.5
@@ -234,14 +237,17 @@ proc drawHero(dc: ComP, a: var App) =
   let badgeW = drawBadge(dc, a, h.feedTitle, ix, y, iw * 0.5)
   var meta = relativeTime(h.displayTime(), getTime())
   if h.category.len > 0: meta = h.category & (if meta.len > 0: "  ·  " & meta else: "")
+  if info.others.len > 0:   # the same story from other feeds
+    let shown = info.others[0 ..< min(info.others.len, 3)].join(", ")
+    meta.add("  ·  auch: " & shown & (if info.others.len > 3: " +" & $(info.others.len - 3) else: ""))
   drawText(dc, a.fSmall, meta, Box(x: ix + badgeW + 10, y: y, w: iw - badgeW - 10 - 110, h: 18),
            a.gpu.brushes[brOld])
   if h.aiDone:
-    drawText(dc, a.fSmall, "Wichtigkeit " & $h.score & "/10",
+    drawText(dc, a.fSmall, "Wichtigkeit " & $info.effScore & "/10",
              Box(x: ix + iw - 110, y: y, w: 110, h: 18),
-             if h.score >= 8: a.gpu.brushes[brHighlight] else: a.gpu.brushes[brOld])
+             if info.effScore >= 8: a.gpu.brushes[brHighlight] else: a.gpu.brushes[brOld])
   y += 28
-  let title = clipTitle(h.title, 150)
+  let title = clipTitle(if h.heroTitle.len > 0: h.heroTitle else: h.title, 150)
   var titleH = 58'f32
   var measured = createLayout(a.fTitle, toU16Z(title), iw, 1000)
   if measured != nil:
@@ -250,8 +256,12 @@ proc drawHero(dc: ComP, a: var App) =
   drawText(dc, a.fTitle, title, Box(x: ix, y: y, w: iw, h: 58), a.gpu.brushes[brNormal])
   y += titleH + 8
   let summary = if h.aiSummary.len > 0: h.aiSummary else: h.summary
-  drawText(dc, a.fBody, clipTitle(summary, 260), Box(x: ix, y: y, w: iw, h: r.y + r.h - y - 8),
+  let reasonH = if h.reasoning.len > 0: 24'f32 else: 0'f32
+  drawText(dc, a.fBody, clipTitle(summary, 260), Box(x: ix, y: y, w: iw, h: r.y + r.h - y - 8 - reasonH),
            a.gpu.brushes[brOld])
+  if h.reasoning.len > 0:   # optional: why the AI chose this score
+    drawText(dc, a.fSmall, "Warum: " & h.reasoning, Box(x: ix, y: r.y + r.h - 28, w: iw, h: 20),
+             a.gpu.brushes[brOld])
 
 proc drawRows(dc: ComP, a: var App) =
   let now = getTime()
@@ -265,10 +275,17 @@ proc drawRows(dc: ComP, a: var App) =
     let cy = r.y + (r.h - 18) / 2
     let timeW = 78'f32
     let badgeW = drawBadge(dc, a, h.feedTitle, r.x + 8, cy, 120)
-    let tx = r.x + 8 + badgeW + 12
+    var tx = r.x + 8 + badgeW + 12
+    let others = a.view.info.getOrDefault(idx).others.len
+    if others > 0:   # "+2": the same story also ran in two more feeds
+      let more = "+" & $others
+      let moreW = measure(a.fSmall, more) + 6
+      drawText(dc, a.fSmall, more, Box(x: tx - 4, y: r.y, w: moreW, h: r.h), a.gpu.brushes[brOld])
+      tx += moreW
     let tw = r.x + r.w - timeW - 8 - tx
-    let titleBrush = if h.aiDone and h.score >= 8: a.gpu.brushes[brHighlight] else: a.gpu.brushes[brNormal]
-    drawText(dc, a.fRow, ellipsize(a.fRow, h.title, tw), Box(x: tx, y: r.y, w: tw, h: r.h), titleBrush)
+    let titleBrush = if h.aiDone and a.view.info.getOrDefault(idx).effScore >= 8: a.gpu.brushes[brHighlight] else: a.gpu.brushes[brNormal]
+    let shownTitle = if h.heroTitle.len > 0: h.heroTitle else: h.title
+    drawText(dc, a.fRow, ellipsize(a.fRow, shownTitle, tw), Box(x: tx, y: r.y, w: tw, h: r.h), titleBrush)
     drawText(dc, a.fSmall, relativeTime(h.displayTime(), now),
              Box(x: r.x + r.w - timeW - 4, y: r.y, w: timeW, h: r.h), a.gpu.brushes[brOld])
 
@@ -313,6 +330,7 @@ proc drawTabs(dc: ComP, a: var App) =
 proc drawStatus(dc: ComP, a: var App) =
   let s = a.regions.status
   var left = $a.board.len & " Meldungen"
+  if a.view.hidden > 0: left.add("  ·  " & $a.view.hidden & " ausgeblendet")
   if a.lastUpdate.toUnix() > 0: left.add("  ·  aktualisiert " & a.lastUpdate.local().format("HH:mm"))
   drawText(dc, a.fStatus, left, Box(x: Pad, y: s.y, w: s.w * 0.55, h: s.h), a.gpu.brushes[brOld])
   let ai = a.aiState

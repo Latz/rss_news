@@ -163,3 +163,101 @@ suite "layout":
     let n = getTime()
     check relativeTime(n - initDuration(minutes = 5), n) == "vor 5 Min"
     check relativeTime(n - initDuration(hours = 3), n) == "vor 3 Std"
+
+proc art(title, link, source: string, score = 0, ageH = 1, done = false): Headline =
+  result = hl(title, link, score, ageH)
+  result.feedTitle = source
+  result.aiDone = done
+
+suite "story clustering":
+  let cats = @["Energie", "Umwelt"]
+
+  test "schema and prompt: story_ref/headline always, reasoning only on request, known context block":
+    let items = toAiItems(@[hl("Titel", "l")])
+    let known = @[AiItem(id: 1001, source: "Zeit", age: "vor 2 Std", title: "Bekannte Meldung")]
+    let off = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), known, false))
+    let props = off["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
+    check props["properties"].hasKey("story_ref") and props["properties"].hasKey("headline")
+    check not props["properties"].hasKey("reasoning")
+    check "reasoning" notin $props["required"]
+    let user = off["messages"][1]["content"].getStr()
+    check "1001|Zeit|vor 2 Std|Bekannte Meldung" in user and "Zu bewertende Meldungen:" in user
+    check "story_ref" in off["messages"][0]["content"].getStr()
+    check "reasoning" notin off["messages"][0]["content"].getStr()
+    let on = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), @[], true))
+    check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"].hasKey("reasoning")
+    check "reasoning" in on["messages"][0]["content"].getStr()
+    check "Bereits bekannte" notin on["messages"][1]["content"].getStr()
+
+  test "parse: headline, reasoning, story_ref validated":
+    let content = $(%*{"items": [
+      {"id": 1, "category": "Energie", "importance_score": 8, "one_line_summary": "a", "story_ref": 1001,
+       "headline": "Neutrale Ueberschrift", "reasoning": "weil"},
+      {"id": 2, "category": "Energie", "importance_score": 5, "one_line_summary": "b", "story_ref": 77,
+       "headline": "", "reasoning": ""}]})
+    let resp = $(%*{"choices": [{"message": {"content": content}}]})
+    let o = parseAiResponse(resp, @[1, 2], cats, @[1001])
+    check o.ok and o.ratings[0].storyRef == 1001 and o.ratings[0].headline == "Neutrale Ueberschrift"
+    check o.ratings[0].reasoning == "weil"
+    check o.ratings[1].storyRef == 0   # unknown reference is dropped
+
+  test "knownContext: rated recent leads only, not the batch":
+    var board = @[art("neu", "n", "A"), art("lead", "l1", "B", 7, 2, true), art("alt", "l2", "C", 7, 48, true),
+                  art("mitglied", "l3", "D", 6, 3, true), art("lead2", "l4", "E", 4, 5, true)]
+    board[3].clusterOf = headlineKey(board[1])
+    let ctx = knownContext(board, @[0])
+    check ctx.indices == @[1, 4]
+    check ctx.items[0].id == KnownIdBase + 1 and ctx.items[1].id == KnownIdBase + 2
+
+  test "applyRatings clusters new->new, new->known, re-points followers, survives cycles":
+    var board = @[art("A", "a", "S1"), art("B", "b", "S2"), art("C", "c", "S3"), art("K", "k", "S4", 6, 2, true)]
+    func rating(id, storyRef: int, headline = ""): AiRating =
+      AiRating(id: id, category: "Energie", score: 7, summary: "s", storyRef: storyRef, headline: headline)
+    # batch ids 1..3 -> board 0..2; known id 1001 -> board 3
+    let out1 = AiOutcome(ok: true, ratings: @[rating(1, 1, "Kopf A"), rating(2, 1), rating(3, 1001)])
+    applyRatings(board, @[0, 1, 2], out1, @[3])
+    check board[0].heroTitle == "Kopf A" and board[0].clusterOf == ""
+    check board[1].clusterOf == headlineKey(board[0])          # B -> A
+    check board[2].clusterOf == headlineKey(board[3])          # C -> known K
+    # now A joins K's story: B (follower of A) must follow to K
+    var board2 = board
+    applyRatings(board2, @[0], AiOutcome(ok: true, ratings: @[rating(1, 1001)]), @[3])
+    check board2[0].clusterOf == headlineKey(board2[3])
+    check board2[1].clusterOf == headlineKey(board2[3])
+    # mutual references do not create a cycle
+    var board3 = @[art("A", "a", "S1"), art("B", "b", "S2")]
+    applyRatings(board3, @[0, 1], AiOutcome(ok: true, ratings: @[rating(1, 2), rating(2, 1)]))
+    check (board3[0].clusterOf == "") != (board3[1].clusterOf == "")   # exactly one is the lead
+    # vanished articles (-1) are skipped, not crashed on
+    var board4 = @[art("A", "a", "S1")]
+    applyRatings(board4, @[-1, 0], AiOutcome(ok: true, ratings: @[rating(1, 2), rating(2, 1)]))
+    check board4[0].aiDone
+
+  test "selectView folds stories, adds a source bonus, honours minScore":
+    var board = @[art("Lead", "l", "A", 6, 2, true), art("Zweit", "m", "B", 6, 1, true),
+                  art("Solo", "s", "C", 7, 3, true), art("Rauschen", "r", "D", 2, 1, true),
+                  art("Unbewertet", "u", "E", 0, 1, false)]
+    board[1].clusterOf = headlineKey(board[0])
+    let v = selectView(board, AllTab, 24 * 3600, 6)
+    check 1 notin v.rows and v.hero != 1                    # the member is folded away
+    check v.info[0].others == @["B"] and v.info[0].members == 2
+    check v.info[0].effScore == 7                           # 6 + one extra source
+    check v.hero == 2 or v.hero == 0                        # tie between Lead(7) and Solo(7): newer story wins
+    check v.info[v.hero].effScore == 7
+    let hidden = selectView(board, AllTab, 24 * 3600, 6, minScore = 5)
+    check hidden.hidden == 1 and 3 notin hidden.rows and hidden.hero != 3
+    check 4 in hidden.rows or hidden.hero == 4              # unrated is never hidden
+    check selectView(board, AllTab, 24 * 3600, 6).hidden == 0
+
+suite "settings and storage for clustering":
+  test "ai settings: reasoning and minScore":
+    check parseSettings("""{"ai": {"minScore": 99, "reasoning": true}}""").ai.minScore == 10
+    check parseSettings("""{"ai": {"reasoning": true}}""").ai.reasoning
+    check parseSettings("{}").ai.minScore == 0 and not parseSettings("{}").ai.reasoning
+    let back = parseSettings($settingsToJson(Settings(ai: AiSettings(minScore: 4, reasoning: true))))
+    check back.ai.minScore == 4 and back.ai.reasoning
+  test "articles keep heroTitle, reasoning and clusterOf":
+    var h = art("T", "t", "S", 7, 1, true)
+    h.heroTitle = "Kopf"; h.reasoning = "weil"; h.clusterOf = "k"
+    let back = headlineFromJson(toJson(h))
+    check back.heroTitle == "Kopf" and back.reasoning == "weil" and back.clusterOf == "k"

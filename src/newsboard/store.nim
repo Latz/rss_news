@@ -56,7 +56,8 @@ proc toJson*(h: Headline): JsonNode =
   %*{"title": h.title, "link": h.link, "summary": h.summary, "feedTitle": h.feedTitle,
      "published": h.published, "publishedTime": h.publishedTime.toUnix(), "guid": h.guid,
      "feedUrl": h.feedUrl, "category": h.category, "firstSeen": h.firstSeenTime.toUnix(),
-     "aiDone": h.aiDone, "aiTries": h.aiTries, "score": h.score, "aiSummary": h.aiSummary}
+     "aiDone": h.aiDone, "aiTries": h.aiTries, "score": h.score, "aiSummary": h.aiSummary,
+     "heroTitle": h.heroTitle, "reasoning": h.reasoning, "clusterOf": h.clusterOf}
 
 proc headlineFromJson*(n: JsonNode): Headline =
   proc s(key: string): string =
@@ -66,6 +67,7 @@ proc headlineFromJson*(n: JsonNode): Headline =
   result = Headline(title: s("title"), link: s("link"), summary: s("summary"),
                     feedTitle: s("feedTitle"), published: s("published"), guid: s("guid"),
                     feedUrl: s("feedUrl"), category: s("category"), aiSummary: s("aiSummary"),
+                    heroTitle: s("heroTitle"), reasoning: s("reasoning"), clusterOf: s("clusterOf"),
                     publishedTime: fromUnix(i("publishedTime")), firstSeenTime: fromUnix(i("firstSeen")),
                     aiTries: i("aiTries"), score: i("score"))
   result.aiDone = n.hasKey("aiDone") and n["aiDone"].kind == JBool and n["aiDone"].getBool()

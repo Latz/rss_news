@@ -16,6 +16,12 @@ request (source, title, 200-char teaser), answered as strict JSON: `category`, `
 `one_line_summary`. The hero is the highest-scored article of the last 24 h. Without a key, or on any AI
 error, the raw feed data is shown (status bar: "KI aus - Rohdaten"); a failed article is retried at most twice.
 
+Beyond the score, the same request clusters articles about the same event across feeds (also against
+recently rated ones, sent as context): the story shows once, with the other sources listed ("auch: Heise, Zeit"),
+and gets +1 score per extra source (max +2). Important stories and clusters get a neutral AI-written headline.
+Optional in the settings window: a one-sentence reason per score ("Warum: ...", costs output tokens) and a
+minimum score below which rated stories are hidden (status bar: "N ausgeblendet").
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

@@ -1,15 +1,18 @@
 ## Token-efficient AI rating of NEW articles (OpenAI Chat Completions or any
 ## compatible endpoint). All new articles of a refresh go out in ONE request,
 ## each reduced to `id|source|age|title|snippet`; the model answers with strict
-## structured JSON: category, importance_score (1-10) and a one-line summary.
+## structured JSON: category, importance_score (1-10), a one-line summary, a
+## `story_ref` that clusters articles about the same event (also against
+## recently rated ones sent as context), a neutral `headline` for important
+## stories and optionally a short `reasoning`.
 ##
 ## Everything except `rateBatch` is pure (prompt building, response parsing,
 ## merging) and unit-tested without network. Any failure -- no key, transport
 ## error, HTTP error, refusal, malformed JSON -- is reported as `ok = false`
 ## and the caller simply keeps the raw RSS data (see applyRatings).
 
-import std/[json, strutils, sequtils, times]
-import ../model, ../config
+import std/[json, strutils, sequtils, times, tables]
+import ../model, ../config, ../dedup
 import ../fetcher/winhttp
 
 const
@@ -17,6 +20,12 @@ const
   MaxTitleChars*   = 200
   MaxAiTries*      = 2      # failed attempts per article before it stays raw for good
   FallbackCategory* = "Sonstiges"
+  KnownIdBase*     = 1000   # ids of already-rated context articles start above this
+  MaxKnown*        = 20     # recent rated stories sent as context for clustering
+  KnownMaxAgeSecs* = 24 * 3600
+  MaxKnownTitleChars* = 80
+  MaxHeadlineChars* = 140
+  MaxReasoningChars* = 200
 
 type
   AiItem* = object
@@ -28,6 +37,8 @@ type
     category*: string
     score*: int             # clamped to 1..10
     summary*: string
+    storyRef*: int          # id of the lead article of the same story (own id / 0 = alone)
+    headline*, reasoning*: string
 
   AiOutcome* = object
     ok*: bool
@@ -60,6 +71,20 @@ proc toAiItems*(articles: seq[Headline], now: Time = getTime()): seq[AiItem] =
                       title: clip(h.title, MaxTitleChars).replace("|", "/"),
                       snippet: clip(h.summary, MaxSnippetChars).replace("|", "/")))
 
+proc knownContext*(board: seq[Headline], excludeIdx: seq[int], now: Time = getTime()):
+    tuple[items: seq[AiItem], indices: seq[int]] =
+  ## Recently rated story leads (newest first, `board` is kept newest-first) sent
+  ## as context so a new article about the same event can attach to them. Ids are
+  ## KnownIdBase + 1 + position; `indices[position]` is the board index.
+  for i, h in board:
+    if result.items.len >= MaxKnown: break
+    if i in excludeIdx or not h.aiDone or h.clusterOf.len > 0: continue
+    if (now - h.displayTime()).inSeconds > KnownMaxAgeSecs: continue
+    result.items.add(AiItem(id: KnownIdBase + 1 + result.items.len, source: h.feedTitle.replace("|", "/"),
+                            age: ageLabel(h.displayTime(), now),
+                            title: clip(h.title, MaxKnownTitleChars).replace("|", "/")))
+    result.indices.add(i)
+
 proc allowedCategories*(categories: seq[string]): seq[string] =
   result = categories.filterIt(it.len > 0)
   if FallbackCategory notin result: result.add(FallbackCategory)
@@ -76,8 +101,9 @@ const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz, damit Sc
 - "Hersteller veroeffentlicht Software-Update mit neuen Funktionen" (vor 2 Std) -> 3
 - "Heimatverein feiert 50-jaehriges Bestehen" (vor 4 Std) -> 1"""
 
-const SystemPrompt = """Du bist Redakteur und priorisierst Nachrichten-Schlagzeilen.
-Bewerte jede Zeile im Format "id|Quelle|Alter|Titel|Teaser" und antworte ausschliesslich im vorgegebenen JSON-Schema.
+const
+  SystemPromptHead = """Du bist Redakteur und priorisierst Nachrichten-Schlagzeilen.
+Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quelle|Alter|Titel|Teaser" und antworte ausschliesslich im vorgegebenen JSON-Schema.
 - category: genau eine der erlaubten Kategorien, die am besten zum Thema passt.
 - importance_score: Ganzzahl 1..10 nach diesen Baendern:
   9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr oder Ereignisse mit sehr breiter Wirkung;
@@ -87,14 +113,23 @@ Bewerte jede Zeile im Format "id|Quelle|Alter|Titel|Teaser" und antworte ausschl
   Nutze die ganze Skala; die meisten Meldungen liegen zwischen 3 und 6.
 - Aktualitaet: Das Alter erhoeht die Dringlichkeit frischer Ereignisse. Meldungen, die aelter als etwa einen Tag sind, bekommen hoechstens 7, ausser sie haben ausserordentliche Tragweite.
 - one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
-Gib fuer jede id genau einen Eintrag zurueck.
+- story_ref: Ganzzahl. Behandeln mehrere Zeilen dasselbe konkrete Ereignis (nicht nur dasselbe Thema) - auch im Vergleich mit den "bereits bekannten Meldungen" (ids ueber 1000) - nenne bei jeder dieser Zeilen die id der informativsten davon; eine bekannte Meldung hat Vorrang, wenn sie das Ereignis schon abdeckt. Sonst die eigene id.
+- headline: neutrale, praegnante deutsche Ueberschrift (hoechstens 90 Zeichen, kein Clickbait, keine Wertung), aber NUR wenn importance_score >= 7 ist oder story_ref nicht die eigene id ist; sonst ein leerer String."""
+  SystemPromptReasoning = """
+- reasoning: ein kurzer deutscher Satz (hoechstens 100 Zeichen), warum dieser importance_score vergeben wurde."""
+  SystemPromptTail = """
+Gib fuer jede zu bewertende id genau einen Eintrag zurueck. Bekannte Meldungen werden nicht bewertet.
 Falls angegeben, zeigt das Klickverhalten (zeitlich gewichtete Klickzahl je Kategorie und Quelle, juengere Klicks zaehlen mehr), was den Leser tatsaechlich interessiert: gewichte Meldungen aus oft angeklickten Kategorien/Quellen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ab.
 Wenn der Leser Interessen angegeben hat, erhalten dazu passende Meldungen einen hoeheren importance_score; Meldungen ohne Bezug werden nach den allgemeinen Kriterien bewertet, nicht abgewertet.
 
-""" & CalibrationExamples
+"""
+
+proc systemPrompt*(reasoning: bool): string =
+  SystemPromptHead & (if reasoning: SystemPromptReasoning else: "") & SystemPromptTail & CalibrationExamples
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
-                       interests: string = "", clicks: ClickStats = ClickStats()): string =
+                       interests: string = "", clicks: ClickStats = ClickStats(),
+                       known: seq[AiItem] = @[], reasoning: bool = false): string =
   let cats = allowedCategories(categories)
   let interest = clip(interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
   let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
@@ -111,16 +146,27 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
   for it in items:
     lines.add($it.id & "|" & it.source & "|" & (if it.age.len > 0: it.age else: "unbekannt") & "|" &
               it.title & "|" & it.snippet & "\n")
+  var knownBlock = ""
+  if known.len > 0:
+    knownBlock = "Bereits bekannte Meldungen (nur fuer story_ref, nicht bewerten):\n"
+    for k in known:
+      knownBlock.add($k.id & "|" & k.source & "|" & (if k.age.len > 0: k.age else: "unbekannt") & "|" & k.title & "\n")
+    knownBlock.add("\n")
+  var itemProps = %*{
+    "id": {"type": "integer"},
+    "category": {"type": "string", "enum": cats},
+    "importance_score": {"type": "integer"},
+    "one_line_summary": {"type": "string"},
+    "story_ref": {"type": "integer"},
+    "headline": {"type": "string"}}
+  var required = @["id", "category", "importance_score", "one_line_summary", "story_ref", "headline"]
+  if reasoning:
+    itemProps["reasoning"] = %*{"type": "string"}
+    required.add("reasoning")
   let schema = %*{
     "type": "object",
     "properties": {"items": {"type": "array", "items": {
-      "type": "object",
-      "properties": {
-        "id": {"type": "integer"},
-        "category": {"type": "string", "enum": cats},
-        "importance_score": {"type": "integer"},
-        "one_line_summary": {"type": "string"}},
-      "required": ["id", "category", "importance_score", "one_line_summary"],
+      "type": "object", "properties": itemProps, "required": required,
       "additionalProperties": false}}},
     "required": ["items"],
     "additionalProperties": false}
@@ -128,12 +174,14 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     "model": model,
     "temperature": 0,
     "messages": [
-      {"role": "system", "content": SystemPrompt},
-      {"role": "user", "content": "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & clickLine & "\n" & lines}],
+      {"role": "system", "content": systemPrompt(reasoning)},
+      {"role": "user", "content": "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & clickLine & "\n" &
+        knownBlock & "Zu bewertende Meldungen:\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
 
-proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string]): AiOutcome =
+proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
+                      knownIds: seq[int] = @[]): AiOutcome =
   ## Parses a chat.completions response. Entries with unknown ids are dropped,
   ## scores clamped to 1..10, unknown categories mapped to FallbackCategory.
   ## Fails (ok=false) when no usable rating results.
@@ -155,31 +203,60 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string])
       var category = entry{"category"}.getStr()
       if category notin cats: category = FallbackCategory
       let score = clamp(entry{"importance_score"}.getInt(), 1, 10)
+      var storyRef = entry{"story_ref"}.getInt(0)
+      if storyRef != id and storyRef notin validIds and storyRef notin knownIds: storyRef = 0
       result.ratings.add(AiRating(id: id, category: category, score: score,
-                                  summary: entry{"one_line_summary"}.getStr().strip()))
+                                  summary: entry{"one_line_summary"}.getStr().strip(),
+                                  storyRef: storyRef,
+                                  headline: clip(entry{"headline"}.getStr(), MaxHeadlineChars),
+                                  reasoning: clip(entry{"reasoning"}.getStr(), MaxReasoningChars)))
     result.ok = result.ratings.len > 0
     if not result.ok: result.error = "no usable ratings"
   except CatchableError as err:
     result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 
-proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutcome) =
-  ## `indices[i]` is the board index of batch id i+1. On success rated articles
-  ## get score/summary/category; unrated ones in the batch count one failed try.
-  ## On failure every article in the batch counts one failed try. Raw RSS
+proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutcome,
+                   knownIdx: seq[int] = @[]) =
+  ## `indices[i]` is the board index of batch id i+1 (-1 if that article has
+  ## since vanished); `knownIdx[k]` that of context id KnownIdBase+1+k. On
+  ## success rated articles get score/summary/category/headline/reasoning and are
+  ## clustered by their story_ref; unrated ones in the batch count one failed
+  ## try. On failure every article in the batch counts one failed try. Raw RSS
   ## fields are never touched, so the fallback display is always intact.
   var rated = newSeq[bool](indices.len)
   if outcome.ok:
+    let byKey = keyIndex(board)
+    template leadOf(i: int): int = leadIndex(board, byKey, i)
+    template boardIdx(id: int): int =
+      (if id >= 1 and id <= indices.len: indices[id - 1]
+       elif id > KnownIdBase and id - KnownIdBase - 1 < knownIdx.len: knownIdx[id - KnownIdBase - 1]
+       else: -1)
     for r in outcome.ratings:
-      let slot = r.id - 1
-      if slot < 0 or slot >= indices.len: continue
-      let h = addr board[indices[slot]]
+      let me = boardIdx(r.id)
+      if me < 0 or r.id > indices.len: continue
+      let h = addr board[me]
       h.aiDone = true
       h.score = r.score
       h.aiSummary = r.summary
       h.category = r.category
-      rated[slot] = true
+      h.heroTitle = r.headline
+      h.reasoning = r.reasoning
+      rated[r.id - 1] = true
+    # clustering pass after all ratings are in, in response order
+    for r in outcome.ratings:
+      let me = boardIdx(r.id)
+      if me < 0 or r.id > indices.len or r.storyRef == 0 or r.storyRef == r.id: continue
+      let target = boardIdx(r.storyRef)
+      if target < 0: continue
+      let lead = leadOf(target)
+      if lead == me or leadOf(me) == lead: continue
+      let leadKey = headlineKey(board[lead])
+      let meKey = headlineKey(board[me])
+      for j in 0 ..< board.len:                      # my own followers follow me to the new lead
+        if j != me and board[j].clusterOf == meKey: board[j].clusterOf = leadKey
+      board[me].clusterOf = leadKey
   for slot, idx in indices:
-    if not rated[slot]: inc board[idx].aiTries
+    if idx >= 0 and not rated[slot]: inc board[idx].aiTries
 
 proc pendingForAi*(board: seq[Headline], maxBatch: int): seq[int] =
   ## Board indices still worth sending: unrated and not out of retries, newest
@@ -193,7 +270,7 @@ proc chatUrl*(baseUrl: string): string =
   baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
 
 proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
-                clicks: ClickStats = ClickStats()): AiOutcome =
+                clicks: ClickStats = ClickStats(), known: seq[AiItem] = @[]): AiOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread.
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
   let key = effectiveApiKey(ai)
@@ -203,10 +280,11 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
     session = openSession()
     let resp = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
                             buildRequestBody(items, categories, ai.model, ai.interests,
-                                             if ai.useClicks: clicks else: ClickStats()), key)
+                                             if ai.useClicks: clicks else: ClickStats(),
+                                             known, ai.reasoning), key)
     if resp.statusCode != 200 and resp.body.len == 0:
       return AiOutcome(ok: false, error: "HTTP " & $resp.statusCode)
-    result = parseAiResponse(resp.body, items.mapIt(it.id), categories)
+    result = parseAiResponse(resp.body, items.mapIt(it.id), categories, known.mapIt(it.id))
     if not result.ok and result.error.len == 0: result.error = "HTTP " & $resp.statusCode
   except CatchableError as err:
     result = AiOutcome(ok: false, error: err.msg.splitLines()[0])

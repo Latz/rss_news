@@ -19,6 +19,9 @@ type
     aiTries*: int           # failed AI attempts so far (capped, see aiservice.MaxAiTries)
     score*: int             # importance 1..10 (AI) or 0 = unrated
     aiSummary*: string      # one-line summary from the AI ("" -> fall back to `summary`)
+    heroTitle*: string      # neutral headline written by the AI ("" -> show `title`)
+    reasoning*: string      # the AI's one-sentence reason for the score (only if enabled)
+    clusterOf*: string      # headlineKey of the lead article of this story ("" = own lead)
 
   FeedState* = object
     ## Per-feed HTTP-caching/backoff state (persisted in feedstate.json).

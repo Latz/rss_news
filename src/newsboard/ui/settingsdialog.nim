@@ -21,6 +21,8 @@ const
   IdRerate  = 109
   IdUseClicks = 110
   IdClearClicks = 111
+  IdReasoning = 112
+  IdMinScore = 113
   IdOk      = IDOK.int
   IdCancel  = IDCANCEL.int
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
@@ -52,9 +54,13 @@ proc textOf(dlg: HWND, id: int): string =
 proc checked(dlg: HWND, id: int): bool =
   SendMessageW(GetDlgItem(dlg, id.int32), BM_GETCHECK, 0, 0) == BST_CHECKED
 
+proc minScoreOf(dlg: HWND): int =
+  try: parseInt(textOf(dlg, IdMinScore)) except ValueError: 0
+
 proc collect(dlg: HWND): AiSettings =
   AiSettings(enabled: checked(dlg, IdEnable), apiKey: textOf(dlg, IdKey), model: textOf(dlg, IdModel),
-             baseUrl: textOf(dlg, IdUrl), interests: textOf(dlg, IdInterests), useClicks: checked(dlg, IdUseClicks), maxBatch: gMaxBatch, timeoutSec: gTimeout)
+             baseUrl: textOf(dlg, IdUrl), interests: textOf(dlg, IdInterests), useClicks: checked(dlg, IdUseClicks),
+             reasoning: checked(dlg, IdReasoning), minScore: clamp(minScoreOf(dlg), 0, 10), maxBatch: gMaxBatch, timeoutSec: gTimeout)
 
 proc setFont(ctl: HWND) =
   discard SendMessageW(ctl, WM_SETFONT, WPARAM(gFont), LPARAM(TRUE))
@@ -140,7 +146,7 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   discard RegisterClassExW(addr wc)
 
   const W = 500'i32
-  const H = 580'i32
+  const H = 660'i32
   var ownerRect: RECT
   discard GetWindowRect(owner, addr ownerRect)
   let x = ownerRect.left + ((ownerRect.right - ownerRect.left) - W) div 2
@@ -153,7 +159,7 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   let L = 20'i32          # left margin
   let F = 150'i32         # field x
   let FW = W - F - 36     # field width
-  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, W - 36, 476)
+  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, W - 36, 556)
   discard add(dlg, "STATIC", "Anbieter", DWORD(SS_LEFT), L, 40, 120, 22)
   discard add(dlg, "STATIC", "OpenAI", DWORD(SS_LEFT), F, 40, FW, 22)
   let en = add(dlg, "BUTTON", "KI-Bewertung aktivieren", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), F, 68, FW, 24, IdEnable)
@@ -188,9 +194,17 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   discard SendMessageW(uc, BM_SETCHECK, if ai.useClicks: BST_CHECKED else: BST_UNCHECKED, 0)
   discard add(dlg, "BUTTON", "Verlauf löschen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), F + 210, 385, 130, 28, IdClearClicks)
 
-  discard add(dlg, "BUTTON", "Verbindung testen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), F, 432, 150, 28, IdTest)
-  discard add(dlg, "BUTTON", "Alle neu bewerten", DWORD(BS_PUSHBUTTON or WS_TABSTOP), F + 160, 432, 160, 28, IdRerate)
-  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), L, 468, W - 36 - 20, 22, IdResult)
+  let rs = add(dlg, "BUTTON", "Begründung zum Score anfordern", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), F, 420, FW, 24, IdReasoning)
+  discard SendMessageW(rs, BM_SETCHECK, if ai.reasoning: BST_CHECKED else: BST_UNCHECKED, 0)
+  discard add(dlg, "STATIC", "Mindest-Score", DWORD(SS_LEFT), L, 456, 120, 22)
+  discard add(dlg, "EDIT", $ai.minScore, DWORD(ES_AUTOHSCROLL or ES_NUMBER or WS_TABSTOP), F, 452, 50, 26, IdMinScore,
+              DWORD(WS_EX_CLIENTEDGE))
+  discard add(dlg, "STATIC", "0 = alles anzeigen; bewertete Meldungen darunter werden ausgeblendet.",
+              DWORD(SS_LEFT), F + 60, 454, FW - 60, 38)
+
+  discard add(dlg, "BUTTON", "Verbindung testen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), F, 500, 150, 28, IdTest)
+  discard add(dlg, "BUTTON", "Alle neu bewerten", DWORD(BS_PUSHBUTTON or WS_TABSTOP), F + 160, 500, 160, 28, IdRerate)
+  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), L, 536, W - 36 - 20, 22, IdResult)
 
   discard add(dlg, "BUTTON", "OK", DWORD(BS_DEFPUSHBUTTON or WS_TABSTOP), W - 36 - 180, H - 86, 84, 28, IdOk)
   discard add(dlg, "BUTTON", "Abbrechen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), W - 36 - 90, H - 86, 90, 28, IdCancel)
