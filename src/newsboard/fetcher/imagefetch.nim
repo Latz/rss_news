@@ -12,6 +12,9 @@ const
   MaxImageBytes* = 3_000_000
   MaxCachedImages* = 60
   MaxPageBytes = 400_000   # only the start of a page is searched (the <head>)
+  ## Article pages are fetched with a browser-style prefix: some publishers (zeit.de) answer a bare
+  ## "Newsboard/1.0" with HTTP 403. The product token stays in the string.
+  PageUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) Newsboard/1.0"
   ImageTimeoutMs = 15_000
 
 type
@@ -61,7 +64,7 @@ proc imageProc(args: ImageArgs) {.thread.} =
   if args.pageUrl.len > 0:
     var session: HINTERNET = nil
     try:
-      session = openSession()
+      session = openSession(PageUserAgent)
       let response = httpGet(session, args.pageUrl, ImageTimeoutMs)
       if response.statusCode == 200:
         outcome.pageImageUrl = findPageImage(response.body[0 ..< min(response.body.len, MaxPageBytes)], args.pageUrl)
