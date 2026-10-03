@@ -4,6 +4,7 @@ import newsboard/ai/aiservice
 import newsboard/ai/embeddings
 import newsboard/ui/layout
 import newsboard/fetcher/feedbody
+import newsboard/fetcher/[htmlsanitize, imagefetch]
 
 proc hl(title, link: string, score = 0, ageH = 1, cat = "Energie"): Headline =
   Headline(title: title, link: link, feedTitle: "Src", category: cat, score: score,
@@ -888,3 +889,42 @@ suite "hero text":
     check heroText(h) == "KI-Zeile"
     h.body = "Teaser und deutlich mehr Inhalt"
     check heroText(h) == h.body
+
+suite "hero image":
+  proc rss(itemInner: string): string =
+    "<?xml version=\"1.0\"?><rss version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel><title>T</title><link>l</link><description>d</description>" &
+      "<item><title>A</title><link>http://x/a</link>" & itemInner & "</item></channel></rss>"
+  proc imageOf(itemInner: string): string = parseFeedBody(rss(itemInner), 10, 0).items[0].imageUrl
+  test "firstImageSrc: quotes, case, protocol-relative, data URIs skipped":
+    check firstImageSrc("<p>x</p><IMG alt='a' SRC=\"http://h/a.jpg\">") == "http://h/a.jpg"
+    check firstImageSrc("<img src='//cdn.x/p.png' />") == "https://cdn.x/p.png"
+    check firstImageSrc("<img src=\"data:image/png;base64,AAAA\"><img src=\"https://h/b.jpg\">") == "https://h/b.jpg"
+    check firstImageSrc("no images <b>here</b>") == "" and firstImageSrc("<img src=") == ""
+  test "feed image sources, in order: enclosure, media:content, media:thumbnail, <img> in content":
+    check imageOf("<enclosure url=\"http://h/e.jpg\" type=\"image/jpeg\" length=\"1\"/>") == "http://h/e.jpg"
+    check imageOf("<enclosure url=\"http://h/e.mp3\" type=\"audio/mpeg\"/>") == ""
+    check imageOf("<media:content url=\"http://h/m.jpg\" medium=\"image\"/>") == "http://h/m.jpg"
+    check imageOf("<media:content url=\"http://h/clip.mp4\" medium=\"video\"/>") == ""
+    check imageOf("<media:content url=\"http://h/p.PNG?w=1\"/>") == "http://h/p.PNG?w=1"
+    check imageOf("<media:thumbnail url=\"http://h/t.jpg\"/>") == "http://h/t.jpg"
+    check imageOf("<description><![CDATA[<p>Hi</p><img src=\"https://h/d.jpg\">]]></description>") == "https://h/d.jpg"
+    check imageOf("<media:thumbnail url=\"http://h/t.jpg\"/><description>&lt;img src=\"http://h/d.jpg\"&gt;</description>") == "http://h/t.jpg"
+    check imageOf("<enclosure url=\"ftp://h/e.jpg\" type=\"image/jpeg\"/>") == ""
+    check imageOf("<media:thumbnail url=\"http://h/logo.svg\"/>") == ""
+  test "Atom: enclosure link and <img> in content":
+    let atom = "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\"><id>i</id><title>T</title><updated>2026-01-01T00:00:00Z</updated>" &
+               "<entry><id>1</id><title>A</title><link href=\"http://x/a\"/><link rel=\"enclosure\" type=\"image/png\" href=\"http://h/e.png\"/><updated>2026-01-01T00:00:00Z</updated></entry>" &
+               "<entry><id>2</id><title>B</title><link href=\"http://x/b\"/><updated>2026-01-01T00:00:00Z</updated><content type=\"html\">&lt;img src=\"http://h/c.jpg\"&gt;</content></entry></feed>"
+    var urls: seq[string]
+    for item in parseFeedBody(atom, 10, 0).items: urls.add(item.imageUrl)
+    check "http://h/e.png" in urls and "http://h/c.jpg" in urls
+  test "imageUrl survives the article cache; old cache without it loads":
+    var h = hl("A", "http://a")
+    h.imageUrl = "http://h/a.jpg"
+    check headlineFromJson(toJson(h)).imageUrl == "http://h/a.jpg"
+    check headlineFromJson(%*{"title": "alt"}).imageUrl == ""
+  test "looksLikeImage checks magic bytes; cache path is stable per url":
+    check looksLikeImage("\xFF\xD8\xFF\xE0" & "x".repeat(20)) and looksLikeImage("\x89PNG\r\n\x1a\n" & "x".repeat(20))
+    check not looksLikeImage("<html>" & "x".repeat(20)) and not looksLikeImage("short")
+    check imageCachePath("http://h/a.jpg") == imageCachePath("http://h/a.jpg")
+    check imageCachePath("http://h/a.jpg") != imageCachePath("http://h/b.jpg")

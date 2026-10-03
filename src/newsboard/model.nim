@@ -15,6 +15,7 @@ type
     title*: string
     link*: string
     summary*: string        # plain-text teaser from the feed (RSS description / Atom summary)
+    imageUrl*: string       # lead image of the article from the feed (enclosure / media:* / first <img>), "" if none
     body*: string           # plain text of the feed's full content (content:encoded / Atom content), "" if none
     feedTitle*: string      # source name shown in the badge (overridden by feeds.json "name")
     published*: string

@@ -77,6 +77,26 @@ proc collapseWhitespace(text: string): string =
       lastWasSpace = false
   result = result.strip()
 
+proc firstImageSrc*(html: string): string =
+  ## `src` of the first <img> tag in raw HTML ("" if none or not a plain URL). Protocol-relative
+  ## URLs get https:; data: URIs are ignored.
+  let lowered = html.toLowerAscii()
+  var tagStart = lowered.find("<img")
+  while tagStart >= 0:
+    let tagEnd = lowered.find('>', tagStart)
+    if tagEnd < 0: return ""
+    let srcAt = lowered.find("src=", tagStart)
+    if srcAt >= 0 and srcAt < tagEnd and srcAt + 5 < html.len:
+      let quote = html[srcAt + 4]
+      if quote in {'"', '\''}:
+        let valueEnd = html.find(quote, srcAt + 5)
+        if valueEnd > srcAt + 5 and valueEnd <= tagEnd:
+          let url = html[srcAt + 5 ..< valueEnd].strip()
+          if url.startsWith("//"): return "https:" & url
+          if url.startsWith("http://") or url.startsWith("https://"): return url
+    tagStart = lowered.find("<img", tagEnd)
+  ""
+
 proc sanitizeToPlainText*(raw: string): string =
   ## Strips ALL tags (dropping <script>/<style> bodies and HTML comments
   ## entirely), decodes common entities, and collapses whitespace. An

@@ -7,6 +7,7 @@ import std/[tables, sets, sequtils, times, os]
 import winim/lean
 import winim/shell
 import newsboard/[config, model, dedup, store, fetcher, trend]
+import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings]
 import newsboard/ui/[app, settingsdialog]
 
@@ -164,6 +165,7 @@ proc main() =
   usageDay = loadUsage()
   feedStates = loadFeedStates()
   gApp.trend = loadTrend()
+  pruneImageCache()
   for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
 
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,

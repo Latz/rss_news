@@ -54,7 +54,7 @@ proc saveSeen*(seen: Table[string, int64], path: string = seenFile()) =
 # -- article cache --------------------------------------------------------
 
 proc toJson*(headline: Headline): JsonNode =
-  %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "body": headline.body, "feedTitle": headline.feedTitle,
+  %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "body": headline.body, "imageUrl": headline.imageUrl, "feedTitle": headline.feedTitle,
      "published": headline.published, "publishedTime": headline.publishedTime.toUnix(), "guid": headline.guid,
      "feedUrl": headline.feedUrl, "category": headline.category, "firstSeen": headline.firstSeenTime.toUnix(),
      "aiDone": headline.aiDone, "aiTries": headline.aiTries, "score": headline.score, "aiSummary": headline.aiSummary,
@@ -66,7 +66,7 @@ proc headlineFromJson*(node: JsonNode): Headline =
     if node.hasKey(key) and node[key].kind == JString: node[key].str else: ""
   proc intOf(key: string): int =
     if node.hasKey(key) and node[key].kind == JInt: node[key].getInt() else: 0
-  result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stringOf("summary"), body: stringOf("body"),
+  result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stringOf("summary"), body: stringOf("body"), imageUrl: stringOf("imageUrl"),
                     feedTitle: stringOf("feedTitle"), published: stringOf("published"), guid: stringOf("guid"),
                     feedUrl: stringOf("feedUrl"), category: stringOf("category"), aiSummary: stringOf("aiSummary"),
                     heroTitle: stringOf("heroTitle"), reasoning: stringOf("reasoning"), clusterOf: stringOf("clusterOf"), contentType: stringOf("contentType"),

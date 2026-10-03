@@ -9,16 +9,22 @@
 ##   rows      - 5..7 compact lines: source badge, title, time
 ##   status    - article count / last refresh and AI state (AI off -> raw data)
 
-import std/[times, unicode, strutils, math, tables]
+import std/[times, unicode, strutils, math, tables, sets]
 import winim/lean
 import winim/shell
 import ../model, ../config, ../dedup, ../trend
+import ../fetcher/imagefetch
 import ./gpu, ./layout, ./glass
 
 const
   WM_FETCHDONE* = WM_APP + 1
   WM_AIDONE*    = WM_APP + 2
   WM_EMBEDDONE* = WM_APP + 3
+  WM_IMAGEDONE* = WM_APP + 4
+  HeroImageWidth = 160'i32      # hero picture box (pixels); the picture is cover-cropped into it
+  HeroImageHeight = 120'i32
+  HeroImageGap = 14'f32
+  HeroImageMinCardWidth = 460'f32   # narrower hero cards show no picture
   TimerTick     = 1
   TickMs        = 60_000
   MinW = 420'i32
@@ -73,6 +79,11 @@ type
     sourceRects: seq[Box]
     sourceTargets: seq[int]   # board index per sourceRects entry
     trend*: ScoreHistory      # persisted by newsboard.nim (trend.json)
+    # hero picture: url it belongs to, decoded pixels (CPU copy, survives a lost GPU), GPU objects
+    heroImageUrl: string
+    heroImage: DecodedImage
+    heroBitmap, heroBrush: ComP
+    failedImages: HashSet[string]
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
@@ -193,6 +204,28 @@ proc drawBadge(deviceContext: ComP, app: var App, text: string, x, y: float32, m
 
 # ---------------------------------------------------------------- state / layout
 
+proc releaseHeroImageGpu(app: var App) =
+  release(app.heroBrush)
+  release(app.heroBitmap)
+
+proc heroImageUrlOf(app: App): string =
+  ## The hero's picture: its own, else the first one of the story's other publishers.
+  if app.view.hero < 0: return ""
+  if app.board[app.view.hero].imageUrl.len > 0: return app.board[app.view.hero].imageUrl
+  for sourceIndex in app.view.info.getOrDefault(app.view.hero).sourceIdx:
+    if app.board[sourceIndex].imageUrl.len > 0: return app.board[sourceIndex].imageUrl
+
+proc syncHeroImage(app: var App) =
+  ## Keeps the picture state in step with the hero: drops the old picture when the hero changed and
+  ## starts the download of the new one (one at a time; WM_IMAGEDONE continues from there).
+  let url = heroImageUrlOf(app)
+  if url != app.heroImageUrl:
+    releaseHeroImageGpu(app)
+    app.heroImage = DecodedImage()
+    app.heroImageUrl = url
+  if url.len == 0 or app.heroImage.width > 0 or url in app.failedImages or app.hwnd == 0 or imageBusy(): return
+  discard requestImage(url, app.hwnd, WM_IMAGEDONE)
+
 proc recompute(app: var App) =
   let lock = app.heroLocks.getOrDefault(app.activeTab)
   app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
@@ -203,6 +236,7 @@ proc recompute(app: var App) =
   elif app.view.heroKey != lock.key:   # a new hero: its hold time starts now
     app.heroLocks[app.activeTab] = HeroLock(key: app.view.heroKey, since: getTime())
   app.regions = computeRegions(app.width.float32, app.height.float32, app.subRows)
+  syncHeroImage(app)
 
 proc requestRender*() =
   if gApp.hwnd != 0: discard InvalidateRect(gApp.hwnd, nil, FALSE)
@@ -249,6 +283,7 @@ proc windowRect*(): tuple[x, y, w, h: int] =
 proc freeFonts(app: var App) =
   for font in [addr app.tabFont, addr app.titleFont, addr app.bodyFont, addr app.smallFont, addr app.rowFont, addr app.badgeFont, addr app.statusFont]:
     release(font[])
+  releaseHeroImageGpu(app)   # GPU objects die with the device; the decoded pixels stay
 
 proc buildFonts(app: var App) =
   freeFonts(app)
@@ -304,13 +339,28 @@ proc drawHero(deviceContext: ComP, app: var App) =
   drawText(deviceContext, app.smallFont, metaText, Box(x: innerX + badgeW + 10, y: cursorY, w: rightEdge - (innerX + badgeW + 10) - 8, h: 18),
            app.gpu.brushes[brOld])
   cursorY += 28
+  let showImage = app.heroImage.width > 0 and innerWidth + 32 >= HeroImageMinCardWidth
+  if showImage and app.heroBrush == nil:   # (re)create the GPU objects from the decoded pixels
+    if not createImageBrush(deviceContext, app.heroImage, addr app.heroBitmap, addr app.heroBrush):
+      app.failedImages.incl(app.heroImageUrl)
+      app.heroImage = DecodedImage()
+  var textWidth = innerWidth
+  if showImage and app.heroBrush != nil:
+    let imageX = innerX + innerWidth - HeroImageWidth.float32
+    # the bitmap covers the box: centre it, the overflow is cropped by the rounded-rect fill
+    setBrushOffset(app.heroBrush, imageX - (app.heroImage.width - HeroImageWidth).float32 / 2,
+                   cursorY - (app.heroImage.height - HeroImageHeight).float32 / 2)
+    fillRoundedRect(deviceContext, imageX, cursorY, imageX + HeroImageWidth.float32, cursorY + HeroImageHeight.float32, 10, app.heroBrush)
+    strokeRoundedRect(deviceContext, imageX + 0.5, cursorY + 0.5, imageX + HeroImageWidth.float32 - 0.5,
+                      cursorY + HeroImageHeight.float32 - 0.5, 10, app.gpu.brushes[brGlassBorder])
+    textWidth = innerWidth - HeroImageWidth.float32 - HeroImageGap
   let title = clipTitle(if article.heroTitle.len > 0: article.heroTitle else: article.title, 150)
   var titleHeight = 58'f32
-  var titleLayout = createLayout(app.titleFont, toU16Z(title), innerWidth, 1000)
+  var titleLayout = createLayout(app.titleFont, toU16Z(title), textWidth, 1000)
   if titleLayout != nil:
     titleHeight = min(metrics(titleLayout).height, 58'f32)
     release(titleLayout)
-  drawText(deviceContext, app.titleFont, title, Box(x: innerX, y: cursorY, w: innerWidth, h: 58), app.gpu.brushes[brNormal])
+  drawText(deviceContext, app.titleFont, title, Box(x: innerX, y: cursorY, w: textWidth, h: 58), app.gpu.brushes[brNormal])
   cursorY += titleHeight + 8
   app.heroPill = Box()
   app.sourceRects.setLen(0)
@@ -335,26 +385,26 @@ proc drawHero(deviceContext: ComP, app: var App) =
       let memberIndex = storyInfo.sourceIdx[sourcePos]
       let member = app.board[memberIndex]
       let sourceName = if member.feedTitle.len > 0: member.feedTitle else: publisherOf(member)
-      let sourceRect = Box(x: innerX, y: cursorY, w: innerWidth, h: SourceLineHeight)
+      let sourceRect = Box(x: innerX, y: cursorY, w: textWidth, h: SourceLineHeight)
       if sourcePos == app.hoverSource:
         fillRoundedRect(deviceContext, sourceRect.x - 4, sourceRect.y, sourceRect.x + sourceRect.w + 4, sourceRect.y + sourceRect.h, 8,
                         app.gpu.brushes[brGlassHover])
-      drawText(deviceContext, app.smallFont, ellipsize(app.smallFont, sourceName & "  ·  " & member.title, innerWidth), sourceRect,
+      drawText(deviceContext, app.smallFont, ellipsize(app.smallFont, sourceName & "  ·  " & member.title, textWidth), sourceRect,
                app.gpu.brushes[brNormal])
       app.sourceRects.add(sourceRect)
       app.sourceTargets.add(memberIndex)
       cursorY += SourceLineHeight
     if shownCount < storyInfo.sourceIdx.len and capacity > 0:
       drawText(deviceContext, app.smallFont, "+ " & $(storyInfo.sourceIdx.len - shownCount) & " weitere",
-               Box(x: innerX, y: cursorY, w: innerWidth, h: SourceLineHeight), app.gpu.brushes[brOld])
+               Box(x: innerX, y: cursorY, w: textWidth, h: SourceLineHeight), app.gpu.brushes[brOld])
   else:
     let articleText = clipTitle(heroText(article), HeroTextMaxChars)
     let reasonHeight = if article.reasoning.len > 0: 24'f32 else: 0'f32
     let textHeight = card.y + card.h - cursorY - 8 - reasonHeight
-    drawText(deviceContext, app.bodyFont, fitText(app.bodyFont, articleText, innerWidth, textHeight),
-             Box(x: innerX, y: cursorY, w: innerWidth, h: textHeight), app.gpu.brushes[brOld])
+    drawText(deviceContext, app.bodyFont, fitText(app.bodyFont, articleText, textWidth, textHeight),
+             Box(x: innerX, y: cursorY, w: textWidth, h: textHeight), app.gpu.brushes[brOld])
     if article.reasoning.len > 0:   # optional: why the AI chose this score
-      drawText(deviceContext, app.smallFont, "Warum: " & article.reasoning, Box(x: innerX, y: card.y + card.h - 28, w: innerWidth, h: 20),
+      drawText(deviceContext, app.smallFont, "Warum: " & article.reasoning, Box(x: innerX, y: card.y + card.h - 28, w: textWidth, h: 20),
                app.gpu.brushes[brOld])
 
 proc drawRows(deviceContext: ComP, app: var App) =
@@ -641,6 +691,17 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_FETCHDONE:
     if not gApp.onFetchDone.isNil: gApp.onFetchDone()
+    result = 0
+  of WM_IMAGEDONE:
+    let (ready, outcome) = pollImage()
+    if ready:
+      if outcome.path.len == 0:
+        gApp.failedImages.incl(outcome.url)
+      elif outcome.url == gApp.heroImageUrl:   # (the hero may have changed while it downloaded)
+        gApp.heroImage = decodeImageFile(outcome.path, HeroImageWidth, HeroImageHeight)
+        if gApp.heroImage.width == 0: gApp.failedImages.incl(outcome.url)
+      syncHeroImage(gApp)   # next picture, if the hero moved on
+      requestRender()
     result = 0
   of WM_EMBEDDONE:
     if not gApp.onEmbedDone.isNil: gApp.onEmbedDone()
