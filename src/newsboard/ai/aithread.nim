@@ -1,7 +1,7 @@
 ## Runs one AI batch on a worker thread and posts a message to the UI when the
 ## outcome is in aiChannel (same pattern as fetcher.fetchAllAsync).
 
-import ./aiservice
+import ./aiservice, ./embeddings
 import ../config, ../model
 from winim/lean import HWND, UINT, PostMessageW
 
@@ -44,3 +44,40 @@ proc pollAi*(): tuple[ready: bool, outcome: AiOutcome] =
     (true, r.msg)
   else:
     (false, AiOutcome())
+
+# -- embeddings: a second, independent worker so the AI batch and the embedding
+# request never block each other's bookkeeping ------------------------------
+
+type EmbedArgs = object
+  ai: AiSettings
+  texts: seq[string]
+  notifyHwnd: HWND
+  notifyMsg: UINT
+
+var embedChannel: Channel[EmbedOutcome]
+embedChannel.open()
+
+var embedThread: Thread[EmbedArgs]
+var embedStarted, embedInFlight: bool
+
+proc embedProc(args: EmbedArgs) {.thread.} =
+  embedChannel.send(embedBatch(args.ai, args.texts))
+  if args.notifyHwnd != 0:
+    discard PostMessageW(args.notifyHwnd, args.notifyMsg, 0, 0)
+
+proc embedBusy*(): bool = embedInFlight
+
+proc embedAsync*(ai: AiSettings, texts: seq[string], hwnd: HWND, msg: UINT): bool =
+  if embedInFlight: return false
+  if embedStarted: joinThread(embedThread)
+  embedInFlight = true; embedStarted = true
+  createThread(embedThread, embedProc, EmbedArgs(ai: ai, texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
+  true
+
+proc pollEmbed*(): tuple[ready: bool, outcome: EmbedOutcome] =
+  let r = embedChannel.tryRecv()
+  if r.dataAvailable:
+    embedInFlight = false
+    (true, r.msg)
+  else:
+    (false, EmbedOutcome())

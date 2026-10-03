@@ -1,6 +1,7 @@
 import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
 import newsboard/[model, dedup, store, config, junk]
 import newsboard/ai/aiservice
+import newsboard/ai/embeddings
 import newsboard/ui/layout
 
 proc hl(title, link: string, score = 0, ageH = 1, cat = "Energie"): Headline =
@@ -498,3 +499,72 @@ suite "junk filter":
     discard mergeNew(b1, @[short, long], s1, feeds, minTeaserChars = 100)
     check b1.len == 1 and b1[0].title == "Mit Teaser" and headlineKey(short) in s1
     check parseSettings("""{"minTeaserChars": 99999}""").minTeaserChars == 2000 and parseSettings("{}").minTeaserChars == 0
+
+suite "embedding clustering":
+  proc mk(title, summary: string, vec: seq[float], rated = false): Headline =
+    Headline(title: title, link: title, feedUrl: title, feedTitle: title, summary: summary,
+             emb: quantize(vec), aiDone: rated)
+  let cats = @["Energie"]
+
+  test "quantize and cosine":
+    check quantize(@[3.0, 4.0]) == @[6000'i16, 8000'i16]
+    check quantize(@[0.0, 0.0]).len == 0
+    check abs(cosine(quantize(@[1.0, 2.0, 3.0]), quantize(@[1.0, 2.0, 3.0])) - 1.0) < 1e-3
+    check abs(cosine(quantize(@[1.0, 0.0]), quantize(@[0.0, 1.0]))) < 1e-3
+    check cosine(quantize(@[1.0, 0.0]), quantize(@[1.0, 0.0, 0.0])) == 0.0   # different model / dimensions
+    check cosine(@[], quantize(@[1.0])) == 0.0
+
+  test "request: dimensions only for text-embedding-3, inputs as array":
+    let b3 = parseJson(buildEmbeddingBody(@["a", "b"], "text-embedding-3-small"))
+    check b3["dimensions"].getInt() == EmbeddingDims and b3["input"].len == 2
+    check not parseJson(buildEmbeddingBody(@["a"], "text-embedding-ada-002")).hasKey("dimensions")
+    check embeddingsUrl("https://api.openai.com/v1/") == "https://api.openai.com/v1/embeddings"
+    check embeddingText(Headline(title: "Titel", summary: "")) == "Titel"
+    check embeddingText(Headline(title: "Titel", summary: "Teaser")) == "Titel. Teaser"
+
+  test "response: ordered by index, short or broken answers fail":
+    let shuffled = $(%*{"data": [{"index": 1, "embedding": [0.0, 1.0]}, {"index": 0, "embedding": [1.0, 0.0]}]})
+    let ok = parseEmbeddingResponse(shuffled, 2)
+    check ok.ok and ok.vectors[0] == @[10000'i16, 0'i16] and ok.vectors[1] == @[0'i16, 10000'i16]
+    check not parseEmbeddingResponse($(%*{"data": [{"index": 0, "embedding": [1.0, 0.0]}]}), 2).ok   # incomplete
+    check not parseEmbeddingResponse($(%*{"data": [{"index": 0, "embedding": [0.0, 0.0]}]}), 1).ok   # zero vector
+    check not parseEmbeddingResponse("""{"error": {"message": "bad key"}}""", 1).ok
+    check not parseEmbeddingResponse("garbage", 1).ok
+
+  test "similar new articles fold into the rated story; unrelated ones stay; longer teaser leads between unrated":
+    var board = @[mk("A", "kurz", @[1.0, 0.0, 0.0, 0.0], rated = true),
+                  mk("B", "Kopie von A", @[0.95, 0.31, 0.0, 0.0]),
+                  mk("C", "kurz", @[0.0, 1.0, 0.0, 0.0]),
+                  mk("D", "viel ausfuehrlicherer Teaser zu C mit mehr Details", @[0.0, 0.98, 0.2, 0.0])]
+    let merges = clusterByEmbedding(board, @[1, 2, 3], 0.82)
+    check merges == 2
+    check board[1].clusterOf == headlineKey(board[0]) and board[0].clusterOf == ""    # rated lead wins
+    check board[2].clusterOf == headlineKey(board[3]) and board[3].clusterOf == ""    # longer description leads
+    check pendingForAi(board, 10) == @[3]                                              # A is rated, B and C are followers
+
+  test "threshold decides; followers move with a losing lead; same story is merged once":
+    let near = @[mk("X", "x", @[1.0, 0.0]), mk("Y", "y", @[0.8, 0.6])]                 # cosine 0.80
+    var strict = near
+    check clusterByEmbedding(strict, @[1], 0.82) == 0 and strict[1].clusterOf == ""
+    var loose = near
+    check clusterByEmbedding(loose, @[1], 0.78) == 1
+    var board = @[mk("X", "unrated", @[1.0, 0.0]), mk("Y", "member of X", @[0.99, 0.1]),
+                  mk("Z", "rated newcomer", @[0.98, 0.15], rated = true)]
+    board[1].clusterOf = headlineKey(board[0])
+    check clusterByEmbedding(board, @[2], 0.82) == 1                                   # one merge, not one per neighbour
+    check board[2].clusterOf == "" and board[0].clusterOf == headlineKey(board[2])
+    check board[1].clusterOf == headlineKey(board[2])                                   # X's follower moved to the new lead
+    var mismatched = @[mk("P", "p", @[1.0, 0.0]), mk("Q", "q", @[1.0, 0.0, 0.0])]
+    check clusterByEmbedding(mismatched, @[1], 0.5) == 0                                # different dimensions never match
+
+  test "settings and storage":
+    check not parseSettings("{}").ai.embeddings and parseSettings("{}").ai.clusterThreshold == 0.82
+    let s = parseSettings("""{"ai": {"embeddings": true, "embeddingModel": "m", "clusterThreshold": 0.9}}""")
+    check s.ai.embeddings and s.ai.embeddingModel == "m" and s.ai.clusterThreshold == 0.9
+    check parseSettings("""{"ai": {"clusterThreshold": 0.2}}""").ai.clusterThreshold == 0.5
+    check parseSettings("""{"ai": {"clusterThreshold": 3}}""").ai.clusterThreshold == 0.99
+    check embeddingsEnabled(AiSettings(enabled: true, apiKey: "k", embeddings: true))
+    check not embeddingsEnabled(AiSettings(enabled: true, apiKey: "k", embeddings: false))
+    check not embeddingsEnabled(AiSettings(enabled: false, apiKey: "k", embeddings: true))
+    let h = mk("T", "t", @[1.0, 2.0, 2.0])
+    check headlineFromJson(toJson(h)).emb == h.emb

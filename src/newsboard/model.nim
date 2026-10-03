@@ -27,6 +27,7 @@ type
     aiSummary*: string      # one-line summary from the AI ("" -> fall back to `summary`)
     heroTitle*: string      # neutral headline written by the AI ("" -> show `title`)
     reasoning*: string      # the AI's one-sentence reason for the score (only if enabled)
+    emb*: seq[int16]        # quantised embedding (x10000) of title + teaser; @[] = not embedded
     contentType*: string    # one of ContentTypes ("" = unclassified = standard)
     timeless*: bool         # AI: exclusive interview / deep analysis -- exempt from the age penalty
     clusterOf*: string      # headlineKey of the lead article of this story ("" = own lead)

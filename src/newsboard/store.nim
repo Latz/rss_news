@@ -58,7 +58,7 @@ proc toJson*(h: Headline): JsonNode =
      "feedUrl": h.feedUrl, "category": h.category, "firstSeen": h.firstSeenTime.toUnix(),
      "aiDone": h.aiDone, "aiTries": h.aiTries, "score": h.score, "aiSummary": h.aiSummary,
      "heroTitle": h.heroTitle, "reasoning": h.reasoning, "clusterOf": h.clusterOf, "timeless": h.timeless,
-     "contentType": h.contentType}
+     "contentType": h.contentType, "emb": h.emb}
 
 proc headlineFromJson*(n: JsonNode): Headline =
   proc s(key: string): string =
@@ -71,6 +71,9 @@ proc headlineFromJson*(n: JsonNode): Headline =
                     heroTitle: s("heroTitle"), reasoning: s("reasoning"), clusterOf: s("clusterOf"), contentType: s("contentType"),
                     publishedTime: fromUnix(i("publishedTime")), firstSeenTime: fromUnix(i("firstSeen")),
                     aiTries: i("aiTries"), score: i("score"))
+  if n.hasKey("emb") and n["emb"].kind == JArray:
+    for x in n["emb"]:
+      if x.kind == JInt: result.emb.add(int16(clamp(x.getInt(), -10000, 10000)))
   result.timeless = n.hasKey("timeless") and n["timeless"].kind == JBool and n["timeless"].getBool()
   result.aiDone = n.hasKey("aiDone") and n["aiDone"].kind == JBool and n["aiDone"].getBool()
 

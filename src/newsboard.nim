@@ -7,7 +7,7 @@ import std/[tables, sets, sequtils, times, os]
 import winim/lean
 import winim/shell
 import newsboard/[config, model, dedup, store, fetcher]
-import newsboard/ai/[aiservice, aithread]
+import newsboard/ai/[aiservice, aithread, embeddings]
 import newsboard/ui/[app, settingsdialog]
 
 var
@@ -20,6 +20,7 @@ var
   aiKeysInFlight: seq[string]        # headlineKey of each article in the running AI batch
   aiKnownKeys: seq[string]           # ... and of the already-rated context articles sent with it
   aiFailed: bool
+  embedKeys: seq[string]             # headlineKey of each article in the running embedding request
   clicks: seq[ClickEntry]            # reader's recent clicks, newest first
 
 proc refreshUi() =
@@ -47,6 +48,41 @@ proc startAi() =
   let items = toAiItems(pending.mapIt(board[it]))
   if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), ctx.items, gApp.hwnd, WM_AIDONE):
     setStatus("KI bewertet " & $items.len & " neue Meldungen…")
+
+proc startPipeline() =
+  ## Optional embedding stage first (cluster near-same stories so only one of them reaches
+  ## the ranking LLM), then the AI. A failed or disabled embedding stage just continues.
+  if embeddingsEnabled(settings.ai) and not embedBusy():
+    var idx: seq[int]
+    for i, h in board:
+      if h.emb.len == 0 and h.clusterOf.len == 0 and idx.len < MaxEmbedBatch: idx.add(i)
+    if idx.len > 0:
+      embedKeys = idx.mapIt(headlineKey(board[it]))
+      if embedAsync(settings.ai, idx.mapIt(embeddingText(board[it])), gApp.hwnd, WM_EMBEDDONE):
+        setStatus("Embeddings für " & $idx.len & " Meldungen…")
+        return
+  startAi()
+
+proc onEmbedDone() =
+  let (ready, outcome) = pollEmbed()
+  if not ready: return
+  var keyToIdx = initTable[string, int]()
+  for i, h in board: keyToIdx[headlineKey(h)] = i
+  if outcome.ok:
+    var embedded: seq[int]
+    for slot, key in embedKeys:
+      let idx = keyToIdx.getOrDefault(key, -1)
+      if idx >= 0 and slot < outcome.vectors.len:
+        board[idx].emb = outcome.vectors[slot]
+        embedded.add(idx)
+    let merged = clusterByEmbedding(board, embedded, settings.ai.clusterThreshold)
+    saveArticles(board)
+    refreshUi()
+    setStatus(aiStatus() & (if merged > 0: " · " & $merged & " per Embedding gebündelt" else: ""))
+  else:
+    setStatus("Embeddings fehlgeschlagen (" & outcome.error & ") – KI clustert allein")
+  embedKeys = @[]
+  startAi()
 
 proc onAiDone() =
   let (ready, outcome) = pollAi()
@@ -96,7 +132,7 @@ proc onFetchDone() =
   saveState()
   refreshUi()
   setStatus(aiStatus())
-  startAi()
+  startPipeline()
 
 proc savePosition() =
   let r = windowRect()
@@ -129,6 +165,7 @@ proc main() =
 
   gApp.onFetchDone = onFetchDone
   gApp.onAiDone = onAiDone
+  gApp.onEmbedDone = onEmbedDone
   gApp.onTick = proc () =
     doRefresh()
     startAi() # retries articles whose last AI attempt failed (capped by MaxAiTries)

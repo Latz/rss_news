@@ -18,6 +18,7 @@ import ./gpu, ./layout, ./glass
 const
   WM_FETCHDONE* = WM_APP + 1
   WM_AIDONE*    = WM_APP + 2
+  WM_EMBEDDONE* = WM_APP + 3
   TimerTick     = 1
   TickMs        = 60_000
   MinW = 420'i32
@@ -66,7 +67,7 @@ type
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
-    onFetchDone*, onAiDone*: proc ()
+    onFetchDone*, onAiDone*, onEmbedDone*: proc ()
     onArticleClick*: proc (h: Headline)   # called before the article opens in the browser
 
 var gApp*: App
@@ -528,6 +529,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_FETCHDONE:
     if not gApp.onFetchDone.isNil: gApp.onFetchDone()
+    result = 0
+  of WM_EMBEDDONE:
+    if not gApp.onEmbedDone.isNil: gApp.onEmbedDone()
     result = 0
   of WM_AIDONE:
     if not gApp.onAiDone.isNil: gApp.onAiDone()

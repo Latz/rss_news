@@ -40,6 +40,11 @@ classified locally as sponsored, podcast episodes without a description as low-v
 paywall calls ("Lesen Sie weiter mit Abo") are cut out of teasers. `minTeaserChars` in settings.json (default 0 = off)
 drops items with a shorter description; careful, headline-only feeds exist.
 
+Optional (`ai.embeddings: true` in settings.json, off by default): new articles are vectorised with one cheap embeddings
+request (`text-embedding-3-small`, 256 dimensions) and folded into the story of their most similar neighbour at cosine
+>= `ai.clusterThreshold` (default 0.82; the ranking LLM then only sees the lead article). The AI's own clustering keeps
+working if this stage is off or fails. The threshold has not been tuned against real OpenAI vectors yet.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.
