@@ -42,6 +42,9 @@ the order is kept in `categories.json`). In the settings window the reader can a
 they are always the first tabs, the AI sorts stories there first, and their stories get +1 score. "Kategorien zuruecksetzen" starts the
 automatic ones over (then "Alle neu bewerten"). Without AI only "Alle" and the preferred tabs exist.
 
+The rows under the hero show only the title and age; hovering a row shows a tooltip with its source pills (the story's publishers)
+and the short text (AI one-liner, else the teaser).
+
 The hero shows as much article text as fits (up to ~500 characters): the feed's full content (`content:encoded` / Atom `<content>`)
 when the feed provides it, else the AI one-liner or the teaser.
 

@@ -1092,3 +1092,25 @@ suite "auto categories":
     check "eine neue anlegen" in body["messages"][0]["content"].getStr()
     check not body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"]["c"].hasKey("enum")
     check "weniger als " & $MaxTabs & " Kategorien" in body["messages"][0]["content"].getStr()
+
+suite "row tooltip":
+  test "tooltipSources: own source first, then the story's other publishers, no empty or double names":
+    var h = hl("A", "http://a")
+    h.feedTitle = "Spiegel"
+    check tooltipSources(h, ClusterInfo(others: @["Zeit", "Spiegel", "", "Heise"])) == @["Spiegel", "Zeit", "Heise"]
+    check tooltipSources(h, ClusterInfo()) == @["Spiegel"]
+    h.feedTitle = ""
+    h.feedUrl = "https://www.tagesschau.de/rss"
+    check tooltipSources(h, ClusterInfo(others: @["Zeit"])) == @["tagesschau.de", "Zeit"]    # no name: the publisher
+    h.feedUrl = ""
+    check tooltipSources(h, ClusterInfo()).len == 0
+  test "tooltipText: AI one-liner, else teaser, else full content":
+    var h = hl("A", "http://a")
+    check tooltipText(h) == ""
+    h.body = "Volltext"
+    check tooltipText(h) == "Volltext"
+    h.summary = "Teaser"
+    check tooltipText(h) == "Teaser"
+    h.aiSummary = "KI-Zeile"
+    check tooltipText(h) == "KI-Zeile"
+

@@ -27,6 +27,11 @@ const
   HeroImageGap = 14'f32
   HeroImageMinCardWidth = 460'f32   # narrower hero cards show no picture
   TimerTick     = 1
+  TimerTip      = 2
+  TipDelayMs    = 450      # hover time before a row's tooltip appears
+  TooltipMaxWidth = 380'f32
+  TooltipPad    = 12'f32
+  MaxTooltipPills = 5
   TickMs        = 60_000
   MinW = 420'i32
   MinH = 360'i32
@@ -76,6 +81,7 @@ type
     # input
     hoverTab, hoverRow, hoverSource: int   # -1 = none
     hoverHero, hoverClose, hoverGear, hoverPill, tracking: bool
+    tipVisible: bool          # the hovered row's tooltip is showing
     # hero: expandable source list (rectangles of the last drawn frame, like tabRects)
     expandedHeroKey: string   # heroKey whose sources are unfolded ("" = none)
     heroPill: Box             # the "N Quellen" pill, zero-sized when the hero has a single source
@@ -168,15 +174,18 @@ proc drawText(deviceContext: ComP, textFormat: ComP, text: string, bounds: Box, 
   popClip(deviceContext)
   release(layout)
 
+proc textHeightOf(textFormat: ComP, text: string, width: float32): float32 =
+  ## Height of `text` wrapped to `width` (0 if it cannot be laid out).
+  var layout = createLayout(textFormat, toU16Z(text), width, 10000)
+  if layout == nil: return 0
+  result = metrics(layout).height
+  release(layout)
+
 proc fitText(textFormat: ComP, text: string, width, maxHeight: float32): string =
   ## Longest rune prefix of `text` (with a trailing "…" when cut) whose wrapped layout fits maxHeight,
   ## so a long text never ends in a half-visible line.
   if maxHeight <= 0 or width <= 0: return ""
-  proc heightOf(candidate: string): float32 =
-    var layout = createLayout(textFormat, toU16Z(candidate), width, 10000)
-    if layout == nil: return 0
-    result = metrics(layout).height
-    release(layout)
+  template heightOf(candidate: string): float32 = textHeightOf(textFormat, candidate, width)
   if heightOf(text) <= maxHeight: return text
   let runes = text.toRunes()
   var fitting = 0
@@ -439,21 +448,13 @@ proc drawRows(deviceContext: ComP, app: var App) =
       fillRoundedRect(deviceContext, row.x, row.y + 2, row.x + row.w, row.y + row.h - 2, 12, app.gpu.brushes[brGlassHover])
       strokeRoundedRect(deviceContext, row.x + 0.5, row.y + 2.5, row.x + row.w - 0.5, row.y + row.h - 2.5, 12,
                         app.gpu.brushes[brGlassBorder])
-    let centerY = row.y + (row.h - 18) / 2
     let timeWidth = 78'f32
-    let badgeWidth = drawBadge(deviceContext, app, article.feedTitle, row.x + 8, centerY, 120)
-    var textX = row.x + 8 + badgeWidth + 12
+    let textX = row.x + 14   # sources and the short text live in the row's tooltip
     let storyInfo = app.view.info.getOrDefault(boardIndex)
     let breaking = isBreaking(article, storyInfo)
     let rising = article.aiDone and isRising(app.trend, headlineKey(article), storyInfo.effScore)
     if breaking:   # accent bar at the left edge
       fillRoundedRect(deviceContext, row.x + 1, row.y + 8, row.x + 4, row.y + row.h - 8, 1.5, app.gpu.brushes[brHighlight])
-    if storyInfo.pubs.len > 1:   # "3 Quellen": the same story ran at several publishers
-      let sourcesText = $storyInfo.pubs.len & " Quellen"
-      let pillWidth = pillWidthOf(app.smallFont, sourcesText)
-      fillRoundedRect(deviceContext, textX - 4, centerY, textX - 4 + pillWidth, centerY + 18, 9, app.gpu.brushes[brAccentSoft])
-      drawText(deviceContext, app.smallFont, sourcesText, Box(x: textX + 4, y: centerY, w: pillWidth - 8, h: 18), app.gpu.brushes[brNormal])
-      textX += pillWidth + 4
     let titleWidth = row.x + row.w - timeWidth - 8 - textX - (if rising: 18'f32 else: 0'f32)
     if rising:
       drawText(deviceContext, app.smallFont, TrendArrow, Box(x: row.x + row.w - timeWidth - 22, y: row.y, w: 16, h: row.h), app.gpu.brushes[brHighlight])
@@ -462,6 +463,51 @@ proc drawRows(deviceContext: ComP, app: var App) =
     drawText(deviceContext, app.rowFont, ellipsize(app.rowFont, shownTitle, titleWidth), Box(x: textX, y: row.y, w: titleWidth, h: row.h), titleBrush)
     drawText(deviceContext, app.smallFont, relativeTime(article.displayTime(), now),
              Box(x: row.x + row.w - timeWidth - 4, y: row.y, w: timeWidth, h: row.h), app.gpu.brushes[brOld])
+
+proc drawTooltip(deviceContext: ComP, app: var App) =
+  ## The hovered row's tooltip: source pills (the row's source, then the story's other publishers)
+  ## and the short text, in a glass panel below the row (above it near the bottom of the window).
+  if not app.tipVisible or app.hoverRow < 0 or app.hoverRow >= app.view.rows.len: return
+  let boardIndex = app.view.rows[app.hoverRow]
+  let article = app.board[boardIndex]
+  let row = app.regions.rows[app.hoverRow]
+  var sources = tooltipSources(article, app.view.info.getOrDefault(boardIndex))
+  if sources.len > MaxTooltipPills:
+    sources = sources[0 ..< MaxTooltipPills - 1] & @["+" & $(sources.len - MaxTooltipPills + 1)]
+  let text = clipTitle(tooltipText(article), 320)
+  if sources.len == 0 and text.len == 0: return
+  let panelWidth = min(TooltipMaxWidth, app.width.float32 - 2 * Pad)
+  let innerWidth = panelWidth - 2 * TooltipPad
+  const PillHeight = 18'f32
+  const PillGap = 6'f32
+  # pills left to right, wrapping into further lines
+  var pills: seq[tuple[x, y: float32, name: string]]
+  var cursorX = 0'f32
+  var cursorY = 0'f32
+  for name in sources:
+    let pillWidth = measure(app.badgeFont, ellipsize(app.badgeFont, name, 136)) + 14   # as drawBadge sizes it
+    if cursorX > 0 and cursorX + pillWidth > innerWidth:
+      cursorX = 0; cursorY += PillHeight + PillGap
+    pills.add((x: cursorX, y: cursorY, name: name))
+    cursorX += pillWidth + PillGap
+  let pillsHeight = if pills.len > 0: cursorY + PillHeight else: 0'f32
+  let shownText = fitText(app.bodyFont, text, innerWidth, 84)   # about 4 lines
+  let textHeight = if shownText.len > 0: textHeightOf(app.bodyFont, shownText, innerWidth) else: 0'f32
+  let panelHeight = 2 * TooltipPad + pillsHeight + (if pillsHeight > 0 and textHeight > 0: 8'f32 else: 0'f32) + textHeight
+  let panelX = clamp(row.x + 24, Pad, max(Pad, app.width.float32 - Pad - panelWidth))
+  var panelY = row.y + row.h + 2
+  if panelY + panelHeight > app.regions.status.y - 2: panelY = row.y - panelHeight - 2
+  panelY = max(panelY, TabBarH + 2)
+  for fill in [brTint, brTint, brGlass]:   # the tint twice: opaque enough to read over the rows below
+    fillRoundedRect(deviceContext, panelX, panelY, panelX + panelWidth, panelY + panelHeight, 12, app.gpu.brushes[fill])
+  strokeRoundedRect(deviceContext, panelX + 0.5, panelY + 0.5, panelX + panelWidth - 0.5, panelY + panelHeight - 0.5, 12,
+                    app.gpu.brushes[brGlassBorder])
+  for pill in pills:
+    discard drawBadge(deviceContext, app, pill.name, panelX + TooltipPad + pill.x, panelY + TooltipPad + pill.y, 150)
+  if shownText.len > 0:
+    let textY = panelY + TooltipPad + pillsHeight + (if pillsHeight > 0: 8'f32 else: 0'f32)
+    drawText(deviceContext, app.bodyFont, shownText, Box(x: panelX + TooltipPad, y: textY, w: innerWidth, h: textHeight + 2),
+             app.gpu.brushes[brNormal])
 
 proc drawTabs(deviceContext: ComP, app: var App) =
   let bar = app.regions.tabBar
@@ -517,6 +563,7 @@ proc drawFrame(app: var App) =
   drawHero(deviceContext, app)
   drawRows(deviceContext, app)
   drawStatus(deviceContext, app)
+  drawTooltip(deviceContext, app)
   # rounded rim + a faint top highlight; the corners outside the radius stay transparent
   let windowWidth = app.width.float32
   let windowHeight = app.height.float32
@@ -571,6 +618,11 @@ proc hitTest(app: App, x, y: float32): tuple[tab, row, source: int, hero, close,
 
 proc updateHover(app: var App, x, y: float32) =
   let hit = hitTest(app, x, y)
+  if hit.row != app.hoverRow:   # another row: its tooltip starts over
+    app.tipVisible = false
+    if app.hwnd != 0:
+      discard KillTimer(app.hwnd, TimerTip)
+      if hit.row >= 0: discard SetTimer(app.hwnd, TimerTip, UINT(TipDelayMs), nil)
   if hit.tab != app.hoverTab or hit.row != app.hoverRow or hit.hero != app.hoverHero or hit.close != app.hoverClose or
      hit.gear != app.hoverGear or hit.pill != app.hoverPill or hit.source != app.hoverSource:
     app.hoverTab = hit.tab; app.hoverRow = hit.row; app.hoverHero = hit.hero; app.hoverClose = hit.close
@@ -675,6 +727,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     else:
       result = DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_LBUTTONUP:
+    gApp.tipVisible = false
     let hit = hitTest(gApp, xOf(lParam), yOf(lParam))
     if hit.gear:
       if not gApp.onGear.isNil: gApp.onGear()
@@ -699,6 +752,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       openUrl(gApp.board[gApp.view.rows[hit.row]].link)
     result = 0
   of WM_CONTEXTMENU:
+    gApp.tipVisible = false
     var x = GET_X_LPARAM(lParam)
     var y = GET_Y_LPARAM(lParam)
     if x == -1 and y == -1:
@@ -719,6 +773,11 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     if wParam.int == TimerTick:
       if not gApp.onTick.isNil: gApp.onTick()
       requestRender() # relative timestamps age
+    elif wParam.int == TimerTip:   # hovered long enough: show the row's tooltip
+      discard KillTimer(hwnd, TimerTip)
+      if gApp.hoverRow >= 0:
+        gApp.tipVisible = true
+        requestRender()
     result = 0
   of WM_SETTINGCHANGE:
     let newPalette = resolvePalette()

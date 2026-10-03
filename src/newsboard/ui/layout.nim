@@ -73,6 +73,19 @@ proc heroText*(headline: Headline): string =
   elif headline.aiSummary.len > 0: headline.aiSummary
   else: headline.summary
 
+proc tooltipSources*(headline: Headline, info: ClusterInfo): seq[string] =
+  ## Source names for the row tooltip: the row's own source first, then the other publishers of the story.
+  let own = if headline.feedTitle.len > 0: headline.feedTitle else: publisherOf(headline)
+  if own.len > 0: result.add(own)
+  for name in info.others:
+    if name.len > 0 and name notin result: result.add(name)
+
+proc tooltipText*(headline: Headline): string =
+  ## Short text for the row tooltip: the AI's one-liner, else the feed teaser, else the full content.
+  if headline.aiSummary.len > 0: headline.aiSummary
+  elif headline.summary.len > 0: headline.summary
+  else: headline.body
+
 proc heuristicScore*(mentions: int, ageSeconds: int64): int =
   ## Local stand-in for the AI score (API down, rate-limited, no key): UnratedScore, raised by every
   ## additional publisher covering the story and lowered as it ages. 1..HeuristicMaxScore.
