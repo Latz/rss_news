@@ -1,0 +1,191 @@
+## Newsboard entry point: loads config + state, creates the window and wires
+## the pipeline  timer -> feed fetch (threads) -> dedup/merge -> AI rating of
+## NEW articles only (one batched request, optional) -> window.
+## Without an API key, or when the AI fails, the raw RSS data is shown as-is.
+
+import std/[tables, sets, sequtils, times, os]
+import winim/lean
+import winim/shell
+import newsboard/[config, model, dedup, store, fetcher]
+import newsboard/ai/[aiservice, aithread]
+import newsboard/ui/[app, settingsdialog]
+
+var
+  settings: Settings
+  feedsCfg: FeedsConfig
+  board: seq[Headline]               # newest first, capped (store.MaxStoredArticles)
+  seen: Table[string, int64]
+  feedStates: Table[string, FeedState]
+  lastGoodItems: Table[string, seq[Headline]]
+  aiKeysInFlight: seq[string]        # headlineKey of each article in the running AI batch
+  aiFailed: bool
+  clicks: seq[ClickEntry]            # reader's recent clicks, newest first
+
+proc refreshUi() =
+  setBoard(board)
+
+proc saveState() =
+  saveSeen(seen)
+  saveArticles(board)
+
+proc aiStatus(): string =
+  if not aiAvailable(settings.ai): "KI aus – Rohdaten"
+  elif aiFailed: "KI nicht erreichbar – Rohdaten"
+  else: "KI aktiv"
+
+proc startAi() =
+  ## Sends all still-unrated articles as one batch (never articles already rated).
+  if not aiAvailable(settings.ai):
+    setStatus(aiStatus()); return
+  if aiBusy(): return
+  let pending = pendingForAi(board, settings.ai.maxBatch)
+  if pending.len == 0: return
+  aiKeysInFlight = pending.mapIt(headlineKey(board[it]))
+  let items = toAiItems(pending.mapIt(board[it]))
+  if rateAsync(settings.ai, items, feedsCfg.categories, clicks.mapIt(it.title), gApp.hwnd, WM_AIDONE):
+    setStatus("KI bewertet " & $items.len & " neue Meldungen…")
+
+proc onAiDone() =
+  let (ready, outcome) = pollAi()
+  if not ready: return
+  # the board may have been re-sorted while the request ran: map by key
+  var indices: seq[int]
+  var keyToIdx = initTable[string, int]()
+  for i, h in board: keyToIdx[headlineKey(h)] = i
+  for k in aiKeysInFlight:
+    indices.add(keyToIdx.getOrDefault(k, -1))
+  var valid, validIdx: seq[int]
+  for slot, idx in indices:
+    if idx >= 0: valid.add(slot + 1); validIdx.add(idx)
+  # applyRatings addresses batch slots 1..n; remap ids to the surviving subset
+  var remapped = outcome
+  if outcome.ok:
+    remapped.ratings = @[]
+    for r in outcome.ratings:
+      let pos = valid.find(r.id)
+      if pos >= 0:
+        var rr = r; rr.id = pos + 1
+        remapped.ratings.add(rr)
+  applyRatings(board, validIdx, remapped)
+  aiFailed = not outcome.ok
+  aiKeysInFlight = @[]
+  saveArticles(board)
+  refreshUi()
+  setStatus(if outcome.ok: "KI aktiv" else: "KI-Fehler (" & outcome.error & ") – Rohdaten")
+  if outcome.ok: startAi() # more than maxBatch pending: next chunk
+
+proc doRefresh(manual = false) =
+  var feedIntervalSec: Table[string, int]
+  let urls = enabledUrls(feedsCfg)
+  let policy = FetchPolicy(
+    timeoutSec: settings.feedTimeoutSec, maxItemsPerFeed: settings.maxItemsPerFeed, maxAgeSeconds: 0,
+    bypassSchedule: manual, bypassDisabled: manual, notFoundThreshold: 8,
+    baseIntervalSec: settings.refreshMinutes * 60, feedIntervalSec: feedIntervalSec,
+    userAgent: DefaultUserAgent, proxy: "", maxWorkers: 6)
+  let seenKeys = toHashSet(toSeq(seen.keys))
+  let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
+  discard fetchAllAsync(urls, states, seenKeys, policy, gApp.hwnd, WM_FETCHDONE)
+
+proc onFetchDone() =
+  let (ready, results) = pollResults()
+  if not ready: return
+  for fr in results: feedStates[fr.url] = fr.newState
+  saveFeedStates(feedStates)
+  let merged = mergeFetchResults(enabledUrls(feedsCfg), results, lastGoodItems)
+  var fetched: seq[Headline]
+  for fr in merged:
+    if fr.ok: fetched.add(fr.items)
+  discard mergeNew(board, fetched, seen, feedsCfg)
+  board = newestFirst(board)
+  if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
+  gApp.lastUpdate = getTime()
+  saveState()
+  refreshUi()
+  setStatus(aiStatus())
+  startAi()
+
+proc savePosition() =
+  let r = windowRect()
+  if r.w > 0 and r.x > -30000:
+    settings.windowX = r.x; settings.windowY = r.y; settings.windowW = r.w; settings.windowH = r.h
+    saveSettings(settings)
+
+proc openInEditor(path: string) =
+  discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString("notepad.exe"),
+                        newWideCString("\"" & path & "\""), nil, SW_SHOWNORMAL)
+
+proc main() =
+  settings = loadSettings()
+  if not fileExists(settingsFile()): saveSettings(settings) # gives the user a file to put the API key in
+  feedsCfg = loadFeeds()
+  board = newestFirst(loadArticles())
+  seen = loadSeen()
+  clicks = loadClicks()
+  feedStates = loadFeedStates()
+  for h in board: seen[headlineKey(h)] = max(seen.getOrDefault(headlineKey(h)), h.firstSeenTime.toUnix())
+
+  let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
+                              settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop)
+  setViewOptions(settings.subRows, settings.heroMaxAgeHours)
+  setCategories(feedsCfg.categories)
+  setStatus(aiStatus())
+  if board.len > 0:
+    gApp.lastUpdate = getTime()
+    refreshUi()
+
+  gApp.onFetchDone = onFetchDone
+  gApp.onAiDone = onAiDone
+  gApp.onTick = proc () =
+    doRefresh()
+    startAi() # retries articles whose last AI attempt failed (capped by MaxAiTries)
+  gApp.onRefresh = proc () = doRefresh(manual = true)
+  gApp.onToggleTop = proc () =
+    settings.alwaysOnTop = not settings.alwaysOnTop
+    setAlwaysOnTop(settings.alwaysOnTop)
+    saveSettings(settings)
+  gApp.onGear = proc () =
+    showSettingsDialog(gApp.hwnd, settings.ai, feedsCfg.categories, proc (ai: AiSettings) =
+      settings.ai = ai
+      saveSettings(settings)
+      for h in board.mitems:
+        if not h.aiDone: h.aiTries = 0   # a fixed key/model deserves a fresh try
+      aiFailed = false
+      setStatus(aiStatus())
+      startAi(),
+    proc (ai: AiSettings): int =
+      ## "Alle neu bewerten": saves the dialog's AI settings, then re-rates the newest
+      ## maxBatch articles (one request). Old ratings stay visible until replaced.
+      settings.ai = ai
+      saveSettings(settings)
+      aiFailed = false
+      if not aiAvailable(settings.ai):
+        setStatus(aiStatus()); return 0
+      for i, h in board.mpairs:
+        if i >= settings.ai.maxBatch: break
+        h.aiDone = false; h.aiTries = 0
+        result.inc
+      startAi(),
+    proc (): int =
+      result = clicks.len
+      clicks = @[]
+      saveClicks(clicks))
+  gApp.onArticleClick = proc (h: Headline) =
+    recordClick(clicks, h)
+    saveClicks(clicks)
+  gApp.onOpenFeeds = proc () = openInEditor(feedsFile())
+  gApp.onOpenSettings = proc () = openInEditor(settingsFile())
+  gApp.onGeom = savePosition
+  gApp.onQuit = proc () =
+    savePosition()
+    saveState()
+    discard DestroyWindow(hwnd)
+
+  doRefresh(manual = true)
+
+  var msg: MSG
+  while GetMessageW(addr msg, 0, 0, 0) > 0:
+    discard TranslateMessage(addr msg)
+    discard DispatchMessageW(addr msg)
+
+when isMainModule:
+  main()

@@ -1,0 +1,209 @@
+## Token-efficient AI rating of NEW articles (OpenAI Chat Completions or any
+## compatible endpoint). All new articles of a refresh go out in ONE request,
+## each reduced to `id|source|age|title|snippet`; the model answers with strict
+## structured JSON: category, importance_score (1-10) and a one-line summary.
+##
+## Everything except `rateBatch` is pure (prompt building, response parsing,
+## merging) and unit-tested without network. Any failure -- no key, transport
+## error, HTTP error, refusal, malformed JSON -- is reported as `ok = false`
+## and the caller simply keeps the raw RSS data (see applyRatings).
+
+import std/[json, strutils, sequtils, times]
+import ../model, ../config
+import ../fetcher/winhttp
+
+const
+  MaxSnippetChars* = 200
+  MaxTitleChars*   = 200
+  MaxAiTries*      = 2      # failed attempts per article before it stays raw for good
+  FallbackCategory* = "Sonstiges"
+
+type
+  AiItem* = object
+    id*: int                # position within the batch, echoed back by the model
+    source*, age*, title*, snippet*: string
+
+  AiRating* = object
+    id*: int
+    category*: string
+    score*: int             # clamped to 1..10
+    summary*: string
+
+  AiOutcome* = object
+    ok*: bool
+    error*: string
+    ratings*: seq[AiRating]
+
+proc clip*(s: string, maxChars: int): string =
+  ## Cuts to `maxChars` bytes without splitting a UTF-8 sequence, adding "...".
+  let t = s.strip()
+  if t.len <= maxChars: return t
+  var cut = maxChars
+  while cut > 0 and (t[cut].ord and 0xC0) == 0x80: dec cut
+  t[0 ..< cut].strip() & "..."
+
+proc ageLabel*(t, now: Time): string =
+  ## Age of an article for the prompt: "vor 20 Min", "vor 3 Std", "vor 2 Tagen", else "unbekannt".
+  if t.toUnix() <= 0: return "unbekannt"
+  let secs = (now - t).inSeconds
+  if secs < 0: "gerade eben"
+  elif secs < 3600: "vor " & $max(secs div 60, 1) & " Min"
+  elif secs < 86400: "vor " & $(secs div 3600) & " Std"
+  else:
+    let days = secs div 86400
+    "vor " & $days & (if days == 1: " Tag" else: " Tagen")
+
+proc toAiItems*(articles: seq[Headline], now: Time = getTime()): seq[AiItem] =
+  for i, h in articles:
+    result.add(AiItem(id: i + 1, source: h.feedTitle.replace("|", "/"),
+                      age: ageLabel(h.displayTime(), now),
+                      title: clip(h.title, MaxTitleChars).replace("|", "/"),
+                      snippet: clip(h.summary, MaxSnippetChars).replace("|", "/")))
+
+proc allowedCategories*(categories: seq[string]): seq[string] =
+  result = categories.filterIt(it.len > 0)
+  if FallbackCategory notin result: result.add(FallbackCategory)
+
+const
+  MaxInterestChars* = 600
+  MaxClickTitles*   = 12     # most recent clicked titles sent as interest hints
+  MaxClickTitleChars* = 100
+
+const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz, damit Scores ueber alle Laeufe vergleichbar bleiben):
+- "Schweres Erdbeben erschuettert Grossstadt, hunderte Tote befuerchtet" (vor 1 Std) -> 10
+- "Bundestag beschliesst Gesetz mit spuerbaren Folgen fuer Millionen Haushalte" (vor 3 Std) -> 7
+- "Studie: Branche erwartet leicht steigende Umsaetze im naechsten Jahr" (vor 5 Std) -> 5
+- "Hersteller veroeffentlicht Software-Update mit neuen Funktionen" (vor 2 Std) -> 3
+- "Heimatverein feiert 50-jaehriges Bestehen" (vor 4 Std) -> 1"""
+
+const SystemPrompt = """Du bist Redakteur und priorisierst Nachrichten-Schlagzeilen.
+Bewerte jede Zeile im Format "id|Quelle|Alter|Titel|Teaser" und antworte ausschliesslich im vorgegebenen JSON-Schema.
+- category: genau eine der erlaubten Kategorien, die am besten zum Thema passt.
+- importance_score: Ganzzahl 1..10 nach diesen Baendern:
+  9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr oder Ereignisse mit sehr breiter Wirkung;
+  7-8 ueberregional bedeutsam (Politik, Wirtschaft, Gesetze mit spuerbaren Folgen);
+  4-6 relevante Routine, Hintergrund, Analysen;
+  1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert.
+  Nutze die ganze Skala; die meisten Meldungen liegen zwischen 3 und 6.
+- Aktualitaet: Das Alter erhoeht die Dringlichkeit frischer Ereignisse. Meldungen, die aelter als etwa einen Tag sind, bekommen hoechstens 7, ausser sie haben ausserordentliche Tragweite.
+- one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
+Gib fuer jede id genau einen Eintrag zurueck.
+Falls angegeben, zeigen die zuletzt angeklickten Meldungen, was den Leser tatsaechlich interessiert: gewichte aehnliche Themen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ohne Bezug ab.
+Wenn der Leser Interessen angegeben hat, erhalten dazu passende Meldungen einen hoeheren importance_score; Meldungen ohne Bezug werden nach den allgemeinen Kriterien bewertet, nicht abgewertet.
+
+""" & CalibrationExamples
+
+proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
+                       interests: string = "", clicked: seq[string] = @[]): string =
+  let cats = allowedCategories(categories)
+  let interest = clip(interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
+  let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
+  var clickLine = ""
+  if clicked.len > 0:
+    clickLine = "Zuletzt vom Leser angeklickt (neueste zuerst): " &
+      clicked[0 ..< min(clicked.len, MaxClickTitles)].mapIt(clip(it, MaxClickTitleChars)).join(" | ") & "\n"
+  var lines = ""
+  for it in items:
+    lines.add($it.id & "|" & it.source & "|" & (if it.age.len > 0: it.age else: "unbekannt") & "|" &
+              it.title & "|" & it.snippet & "\n")
+  let schema = %*{
+    "type": "object",
+    "properties": {"items": {"type": "array", "items": {
+      "type": "object",
+      "properties": {
+        "id": {"type": "integer"},
+        "category": {"type": "string", "enum": cats},
+        "importance_score": {"type": "integer"},
+        "one_line_summary": {"type": "string"}},
+      "required": ["id", "category", "importance_score", "one_line_summary"],
+      "additionalProperties": false}}},
+    "required": ["items"],
+    "additionalProperties": false}
+  $(%*{
+    "model": model,
+    "temperature": 0,
+    "messages": [
+      {"role": "system", "content": SystemPrompt},
+      {"role": "user", "content": "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & clickLine & "\n" & lines}],
+    "response_format": {"type": "json_schema",
+                        "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
+
+proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string]): AiOutcome =
+  ## Parses a chat.completions response. Entries with unknown ids are dropped,
+  ## scores clamped to 1..10, unknown categories mapped to FallbackCategory.
+  ## Fails (ok=false) when no usable rating results.
+  let cats = allowedCategories(categories)
+  try:
+    let root = parseJson(body)
+    if root.hasKey("error"):
+      let msg = if root["error"].kind == JObject and root["error"].hasKey("message"):
+                  root["error"]["message"].getStr() else: "API error"
+      return AiOutcome(ok: false, error: msg.splitLines()[0])
+    let message = root["choices"][0]["message"]
+    if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
+      return AiOutcome(ok: false, error: "refused")
+    let content = parseJson(message["content"].getStr())
+    for entry in content["items"]:
+      if entry.kind != JObject or not entry.hasKey("id") or entry["id"].kind != JInt: continue
+      let id = entry["id"].getInt()
+      if id notin validIds: continue
+      var category = entry{"category"}.getStr()
+      if category notin cats: category = FallbackCategory
+      let score = clamp(entry{"importance_score"}.getInt(), 1, 10)
+      result.ratings.add(AiRating(id: id, category: category, score: score,
+                                  summary: entry{"one_line_summary"}.getStr().strip()))
+    result.ok = result.ratings.len > 0
+    if not result.ok: result.error = "no usable ratings"
+  except CatchableError as err:
+    result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
+
+proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutcome) =
+  ## `indices[i]` is the board index of batch id i+1. On success rated articles
+  ## get score/summary/category; unrated ones in the batch count one failed try.
+  ## On failure every article in the batch counts one failed try. Raw RSS
+  ## fields are never touched, so the fallback display is always intact.
+  var rated = newSeq[bool](indices.len)
+  if outcome.ok:
+    for r in outcome.ratings:
+      let slot = r.id - 1
+      if slot < 0 or slot >= indices.len: continue
+      let h = addr board[indices[slot]]
+      h.aiDone = true
+      h.score = r.score
+      h.aiSummary = r.summary
+      h.category = r.category
+      rated[slot] = true
+  for slot, idx in indices:
+    if not rated[slot]: inc board[idx].aiTries
+
+proc pendingForAi*(board: seq[Headline], maxBatch: int): seq[int] =
+  ## Board indices still worth sending: unrated and not out of retries, newest
+  ## first, capped at maxBatch.
+  for i, h in board:
+    if not h.aiDone and h.aiTries < MaxAiTries: result.add(i)
+  # board is kept newest-first by the caller; just cap
+  if result.len > maxBatch: result.setLen(maxBatch)
+
+proc chatUrl*(baseUrl: string): string =
+  baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
+
+proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
+                clicked: seq[string] = @[]): AiOutcome =
+  ## One HTTPS request. Never raises. Safe to call from a worker thread.
+  if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
+  let key = effectiveApiKey(ai)
+  if not ai.enabled or key.len == 0: return AiOutcome(ok: false, error: "no api key")
+  var session: HINTERNET = nil
+  try:
+    session = openSession()
+    let resp = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
+                            buildRequestBody(items, categories, ai.model, ai.interests,
+                                             if ai.useClicks: clicked else: @[]), key)
+    if resp.statusCode != 200 and resp.body.len == 0:
+      return AiOutcome(ok: false, error: "HTTP " & $resp.statusCode)
+    result = parseAiResponse(resp.body, items.mapIt(it.id), categories)
+    if not result.ok and result.error.len == 0: result.error = "HTTP " & $resp.statusCode
+  except CatchableError as err:
+    result = AiOutcome(ok: false, error: err.msg.splitLines()[0])
+  finally:
+    if session != nil: closeSession(session)

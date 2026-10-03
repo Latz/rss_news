@@ -1,0 +1,21 @@
+# Newsboard
+
+Calm native Windows RSS/Atom board (Nim, Win32 + Direct2D/DirectWrite, WinHTTP): a static list with a hero
+story, 5-7 compact rows and category tabs. No scrolling, no runtime dependencies.
+
+## Configuration (`%APPDATA%\newsboard\`, created on first start; right-click the window to open them)
+- `feeds.json` - `{"categories": [...], "feeds": [{"url", "name", "category", "enabled"}]}`
+  (a `feeds.json` next to the exe takes precedence).
+- `settings.json` - refresh interval, window position and the `ai` block.
+- `seen.json`, `articles.json`, `feedstate.json` - dedup history, article cache incl. AI ratings, HTTP cache state.
+
+## AI prioritisation (optional)
+Set `ai.apiKey` in `settings.json` or the environment variable `OPENAI_API_KEY` (default model `gpt-4o-mini`,
+`ai.baseUrl` can point at any OpenAI-compatible endpoint). Only articles not seen before are sent, all in one
+request (source, title, 200-char teaser), answered as strict JSON: `category`, `importance_score` (1-10),
+`one_line_summary`. The hero is the highest-scored article of the last 24 h. Without a key, or on any AI
+error, the raw feed data is shown (status bar: "KI aus - Rohdaten"); a failed article is retried at most twice.
+
+## Build
+`nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
+Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

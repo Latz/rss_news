@@ -1,0 +1,192 @@
+## State / DB: everything that must survive a restart, as small JSON files in
+## the data dir.
+##   seen.json       articleKey -> unix time first seen (dedup; capped, oldest dropped)
+##   articles.json   the newest articles incl. AI results, so a restart neither
+##                   empties the board nor re-sends rated articles to the AI
+##   feedstate.json  per-feed ETag/Last-Modified/backoff state
+
+import std/[json, os, tables, times, algorithm, sets, sequtils]
+import ./atomicwrite, ./model, ./dedup, ./config
+
+const
+  MaxSeenKeys*    = 2000
+  MaxStoredArticles* = 300
+
+proc seenFile*(): string = dataDir() / "seen.json"
+proc articlesFile*(): string = dataDir() / "articles.json"
+proc clicksFile*(): string = dataDir() / "clicks.json"
+proc feedStateFile*(): string = dataDir() / "feedstate.json"
+
+# -- seen keys ------------------------------------------------------------
+
+proc parseSeen*(text: string): Table[string, int64] =
+  result = initTable[string, int64]()
+  try:
+    let n = parseJson(text)
+    if n.kind == JObject:
+      for k, v in n:
+        if v.kind == JInt: result[k] = v.getBiggestInt()
+  except CatchableError:
+    result.clear()
+
+proc trimSeen*(seen: Table[string, int64], cap: int = MaxSeenKeys): Table[string, int64] =
+  ## Keeps the `cap` most recently seen keys.
+  if seen.len <= cap: return seen
+  var entries: seq[(string, int64)]
+  for k, v in seen: entries.add((k, v))
+  entries.sort(proc(a, b: (string, int64)): int = cmp(b[1], a[1]))
+  result = initTable[string, int64]()
+  for i in 0 ..< cap: result[entries[i][0]] = entries[i][1]
+
+proc loadSeen*(path: string = seenFile()): Table[string, int64] =
+  if fileExists(path):
+    try: return parseSeen(readFile(path))
+    except CatchableError: discard
+  initTable[string, int64]()
+
+proc saveSeen*(seen: Table[string, int64], path: string = seenFile()) =
+  createDir(path.parentDir)
+  var n = newJObject()
+  for k, v in trimSeen(seen): n[k] = %v
+  writeFileAtomic(path, n.pretty)
+
+# -- article cache --------------------------------------------------------
+
+proc toJson*(h: Headline): JsonNode =
+  %*{"title": h.title, "link": h.link, "summary": h.summary, "feedTitle": h.feedTitle,
+     "published": h.published, "publishedTime": h.publishedTime.toUnix(), "guid": h.guid,
+     "feedUrl": h.feedUrl, "category": h.category, "firstSeen": h.firstSeenTime.toUnix(),
+     "aiDone": h.aiDone, "aiTries": h.aiTries, "score": h.score, "aiSummary": h.aiSummary}
+
+proc headlineFromJson*(n: JsonNode): Headline =
+  proc s(key: string): string =
+    if n.hasKey(key) and n[key].kind == JString: n[key].str else: ""
+  proc i(key: string): int =
+    if n.hasKey(key) and n[key].kind == JInt: n[key].getInt() else: 0
+  result = Headline(title: s("title"), link: s("link"), summary: s("summary"),
+                    feedTitle: s("feedTitle"), published: s("published"), guid: s("guid"),
+                    feedUrl: s("feedUrl"), category: s("category"), aiSummary: s("aiSummary"),
+                    publishedTime: fromUnix(i("publishedTime")), firstSeenTime: fromUnix(i("firstSeen")),
+                    aiTries: i("aiTries"), score: i("score"))
+  result.aiDone = n.hasKey("aiDone") and n["aiDone"].kind == JBool and n["aiDone"].getBool()
+
+proc loadArticles*(path: string = articlesFile()): seq[Headline] =
+  if not fileExists(path): return @[]
+  try:
+    let n = parseJson(readFile(path))
+    if n.kind == JArray:
+      for item in n:
+        if item.kind == JObject:
+          let h = headlineFromJson(item)
+          if h.title.len > 0: result.add(h)
+  except CatchableError:
+    result = @[]
+
+proc newestFirst*(items: seq[Headline]): seq[Headline] =
+  result = items
+  result.sort(proc(a, b: Headline): int = cmp(b.displayTime().toUnix(), a.displayTime().toUnix()))
+
+proc saveArticles*(items: seq[Headline], path: string = articlesFile()) =
+  createDir(path.parentDir)
+  var kept = newestFirst(items)
+  if kept.len > MaxStoredArticles: kept.setLen(MaxStoredArticles)
+  var arr = newJArray()
+  for h in kept: arr.add(toJson(h))
+  writeFileAtomic(path, arr.pretty)
+
+# -- click log ------------------------------------------------------------
+
+const MaxStoredClicks* = 50
+
+type ClickEntry* = object
+  title*, source*, category*: string
+  time*: int64
+
+proc recordClick*(clicks: var seq[ClickEntry], h: Headline, now: Time = getTime()) =
+  ## Newest first; clicking the same article again just moves it to the front.
+  clicks.keepItIf(it.title != h.title)
+  clicks.insert(ClickEntry(title: h.title, source: h.feedTitle, category: h.category,
+                           time: now.toUnix()), 0)
+  if clicks.len > MaxStoredClicks: clicks.setLen(MaxStoredClicks)
+
+proc loadClicks*(path: string = clicksFile()): seq[ClickEntry] =
+  if not fileExists(path): return @[]
+  try:
+    let n = parseJson(readFile(path))
+    if n.kind == JArray:
+      for e in n:
+        if e.kind == JObject and e.hasKey("title") and e["title"].kind == JString:
+          result.add(ClickEntry(title: e["title"].str, source: e{"source"}.getStr(),
+                                category: e{"category"}.getStr(), time: e{"time"}.getBiggestInt()))
+  except CatchableError:
+    result = @[]
+
+proc saveClicks*(clicks: seq[ClickEntry], path: string = clicksFile()) =
+  createDir(path.parentDir)
+  var arr = newJArray()
+  for c in clicks:
+    arr.add(%*{"title": c.title, "source": c.source, "category": c.category, "time": c.time})
+  writeFileAtomic(path, arr.pretty)
+
+# -- feed state -----------------------------------------------------------
+
+proc loadFeedStates*(path: string = feedStateFile()): Table[string, FeedState] =
+  result = initTable[string, FeedState]()
+  if not fileExists(path): return
+  try:
+    let n = parseJson(readFile(path))
+    if n.kind != JObject: return
+    for url, v in n:
+      if v.kind != JObject: continue
+      var st = defaultFeedState()
+      if v.hasKey("etag") and v["etag"].kind == JString: st.etag = v["etag"].str
+      if v.hasKey("lastModified") and v["lastModified"].kind == JString: st.lastModified = v["lastModified"].str
+      var counts: array[4, int]
+      for idx, key in ["noChange", "errors", "notFound", "status"]:
+        if v.hasKey(key) and v[key].kind == JInt: counts[idx] = v[key].getInt()
+      st.consecutiveNoChangeCount = counts[0]; st.consecutiveErrorCount = counts[1]
+      st.consecutive404Count = counts[2]; st.lastStatus = counts[3]
+      proc at(key: string, dflt: Time): Time =
+        if v.hasKey(key) and v[key].kind == JInt: fromUnix(v[key].getBiggestInt()) else: dflt
+      st.lastCheckedAt = at("checked", st.lastCheckedAt)
+      st.lastSuccessAt = at("success", st.lastSuccessAt)
+      st.nextEligibleCheck = at("next", st.nextEligibleCheck)
+      if v.hasKey("disabled") and v["disabled"].kind == JBool: st.disabled = v["disabled"].getBool()
+      result[url] = st
+  except CatchableError:
+    result.clear()
+
+proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateFile()) =
+  createDir(path.parentDir)
+  var n = newJObject()
+  for url, st in states:
+    n[url] = %*{"etag": st.etag, "lastModified": st.lastModified,
+                "noChange": st.consecutiveNoChangeCount, "errors": st.consecutiveErrorCount,
+                "notFound": st.consecutive404Count, "status": st.lastStatus,
+                "checked": st.lastCheckedAt.toUnix(), "success": st.lastSuccessAt.toUnix(),
+                "next": st.nextEligibleCheck.toUnix(), "disabled": st.disabled}
+  writeFileAtomic(path, n.pretty)
+
+# -- merging fetched items into the board ---------------------------------
+
+proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table[string, int64],
+               feeds: FeedsConfig, now: Time = getTime()): seq[int] =
+  ## Adds only articles whose key isn't in `seen` (or already on the board),
+  ## stamping source name/category from feeds.json and firstSeenTime. Returns
+  ## the board indices of the new articles -- the only ones sent to the AI.
+  var have = initHashSet[string]()
+  for h in board: have.incl headlineKey(h)
+  for item in fetched:
+    let key = headlineKey(item)
+    if key in have or item.title.len == 0: continue
+    if seen.hasKey(key):
+      continue # seen before but aged out of the cache: don't resurrect it
+    var h = item
+    let feed = feeds.feedFor(h.feedUrl)
+    if feed.name.len > 0: h.feedTitle = feed.name
+    h.category = feed.category
+    h.firstSeenTime = now
+    seen[key] = now.toUnix()
+    have.incl key
+    board.add(h)
+    result.add(board.high)

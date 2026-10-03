@@ -1,0 +1,49 @@
+## Shared data types: articles (named Headline to stay compatible with the
+## feed parser copied from MidashiGawa), per-feed HTTP state and fetch results.
+
+import std/times
+
+type
+  Headline* = object
+    title*: string
+    link*: string
+    summary*: string        # plain-text teaser from the feed (RSS description / Atom summary)
+    feedTitle*: string      # source name shown in the badge (overridden by feeds.json "name")
+    published*: string
+    publishedTime*: Time    # parsed from `published` (epoch 0 if unparseable)
+    guid*: string
+    feedUrl*: string        # stamped by fetchschedule.stampFeedUrl
+    category*: string       # feeds.json category, replaced by the AI's category if it returns one
+    firstSeenTime*: Time    # when this app first saw the article (fallback sort key)
+    aiDone*: bool           # true once the AI has rated this article
+    aiTries*: int           # failed AI attempts so far (capped, see aiservice.MaxAiTries)
+    score*: int             # importance 1..10 (AI) or 0 = unrated
+    aiSummary*: string      # one-line summary from the AI ("" -> fall back to `summary`)
+
+  FeedState* = object
+    ## Per-feed HTTP-caching/backoff state (persisted in feedstate.json).
+    etag*: string
+    lastModified*: string
+    lastCheckedAt*: Time
+    lastSuccessAt*: Time
+    consecutiveNoChangeCount*: int
+    consecutiveErrorCount*: int
+    consecutive404Count*: int
+    nextEligibleCheck*: Time
+    disabled*: bool
+    lastStatus*: int
+
+  FeedResult* = object
+    url*: string
+    ok*: bool
+    error*: string
+    items*: seq[Headline]
+    notModified*: bool      # 304: ok with no items means "unchanged", NOT "empty"
+    newState*: FeedState
+
+proc defaultFeedState*(): FeedState =
+  FeedState(nextEligibleCheck: fromUnix(0))
+
+proc displayTime*(h: Headline): Time =
+  ## The time an article is sorted/shown by: its publish time, else when we first saw it.
+  if h.publishedTime.toUnix() > 0: h.publishedTime else: h.firstSeenTime
