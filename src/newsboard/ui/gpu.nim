@@ -39,6 +39,11 @@ type
     ## (not by an origin + size).
     left*, top*, right*, bottom*: float32 ## edge positions, in DIPs
 
+  RoundedRectF = object
+    ## D2D1_ROUNDED_RECT -- a rectangle (edges) with one corner radius per axis.
+    rect: RectF
+    radiusX, radiusY: float32
+
   EllipseF = object
     ## D2D1_ELLIPSE -- an ellipse given by its centre point and the two radii.
     centerX, centerY: float32  ## centre position, in DIPs
@@ -95,7 +100,15 @@ type
     brHamBg,     ## background of the hamburger-menu icon button
     brHamIcon,   ## the hamburger icon's bars
     brLoad,      ## the "loading..." placeholder text shown before any feed data arrives
-    brHighlight  ## a headline matching one of the user's highlight keywords
+    brHighlight, ## a headline matching one of the user's highlight keywords
+    ## newsboard glass look (all carry an alpha channel):
+    brTint,       ## window surface, translucent so the blur shows through
+    brGlass,      ## card / pill fill
+    brGlassHover, ## hovered card / pill fill
+    brGlassBorder, ## 1px rim of cards and of the window
+    brSpecular,   ## light edge along the top of a card
+    brShadow,     ## soft drop shadow layer under cards
+    brAccentSoft  ## translucent accent: the active tab pill
 
   Gpu* = object
     ## All GPU/COM state for one ticker window. Zero-value (`Gpu()`) means
@@ -273,6 +286,32 @@ proc fillEllipse*(deviceContext: ComP, centerX, centerY, radiusX, radiusY: float
   var ellipse = EllipseF(centerX: centerX, centerY: centerY, radiusX: radiusX, radiusY: radiusY)
   slot(deviceContext, 21, proc(self: ComP, ellipse: ptr EllipseF, brush: ComP) {.stdcall.})(
     deviceContext, addr ellipse, brush)
+
+proc strokeEllipse*(deviceContext: ComP, centerX, centerY, radiusX, radiusY: float32, brush: ComP,
+                    width: float32 = 1) =
+  ## ID2D1RenderTarget::DrawEllipse (slot 20). Outline of an ellipse (gear ring).
+  ##   brush -- stroke brush; width -- stroke width in DIPs. Stroke style is nil (solid).
+  var ellipse = EllipseF(centerX: centerX, centerY: centerY, radiusX: radiusX, radiusY: radiusY)
+  slot(deviceContext, 20, proc(self: ComP, ellipse: ptr EllipseF, brush: ComP, strokeWidth: float32,
+      strokeStyle: pointer) {.stdcall.})(deviceContext, addr ellipse, brush, width, nil)
+
+proc fillRoundedRect*(deviceContext: ComP, left, top, right, bottom, radius: float32, brush: ComP) =
+  ## ID2D1RenderTarget::FillRoundedRectangle (slot 19; checked against d2d1.h:
+  ## ...FillRectangle 17, DrawRoundedRectangle 18, FillRoundedRectangle 19).
+  ##   left, top, right, bottom -- edges in DIPs; radius -- corner radius (both axes)
+  var rr = RoundedRectF(rect: RectF(left: left, top: top, right: right, bottom: bottom),
+                        radiusX: radius, radiusY: radius)
+  slot(deviceContext, 19, proc(self: ComP, rr: ptr RoundedRectF, brush: ComP) {.stdcall.})(
+    deviceContext, addr rr, brush)
+
+proc strokeRoundedRect*(deviceContext: ComP, left, top, right, bottom, radius: float32, brush: ComP,
+                        width: float32 = 1) =
+  ## ID2D1RenderTarget::DrawRoundedRectangle (slot 18). Outline centred on the
+  ## given edges (use +0.5 insets for crisp 1px lines). Stroke style is nil.
+  var rr = RoundedRectF(rect: RectF(left: left, top: top, right: right, bottom: bottom),
+                        radiusX: radius, radiusY: radius)
+  slot(deviceContext, 18, proc(self: ComP, rr: ptr RoundedRectF, brush: ComP, strokeWidth: float32,
+      strokeStyle: pointer) {.stdcall.})(deviceContext, addr rr, brush, width, nil)
 
 proc drawLayout*(deviceContext: ComP, x, y: float32, layout, brush: ComP) =
   ## ID2D1RenderTarget::DrawTextLayout (slot 28). Draws a pre-measured

@@ -13,7 +13,7 @@ import std/[times, unicode, strutils, math]
 import winim/lean
 import winim/shell
 import ../model, ../config
-import ./gpu, ./layout
+import ./gpu, ./layout, ./glass
 
 const
   WM_FETCHDONE* = WM_APP + 1
@@ -34,7 +34,9 @@ const
 type
   Palette = object
     ## All 0xRRGGBB.
-    bg, panel, divider, text, muted, accent, onAccent, hot: int
+    bg, text, muted, accent, onAccent, hot: int
+    dark: bool
+    tintAlpha: float32   # opacity of the window surface (rest is the blurred desktop)
 
   App* = object
     hwnd*: HWND
@@ -70,7 +72,7 @@ var gApp*: App
 
 # ---------------------------------------------------------------- helpers
 
-proc rgbf(c: int): ColorF = color((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF)
+proc rgbf(c: int, a: float32 = 1.0): ColorF = color((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF, a)
 
 proc toU16Z(s: string): seq[uint16] =
   let wide = newWideCString(s)
@@ -84,18 +86,30 @@ proc systemUsesDark(): bool =
 
 proc resolvePalette(): Palette =
   if systemUsesDark():
-    Palette(bg: 0x1B1D21, panel: 0x24272D, divider: 0x30343B, text: 0xE8E9EB, muted: 0x8D929B,
-            accent: 0x4C8DFF, onAccent: 0xFFFFFF, hot: 0xFF9F43)
+    Palette(bg: 0x14181E, text: 0xECEDEF, muted: 0x9298A2, accent: 0x5B9BFF, onAccent: 0xFFFFFF,
+            hot: 0xFFA552, dark: true, tintAlpha: 0.74)
   else:
-    Palette(bg: 0xF6F5F2, panel: 0xFFFFFF, divider: 0xDEDCD6, text: 0x1E1F22, muted: 0x6B6F76,
-            accent: 0x2F6FDE, onAccent: 0xFFFFFF, hot: 0xD9480F)
+    Palette(bg: 0xF3F5F9, text: 0x1E2025, muted: 0x636872, accent: 0x2F6FDE, onAccent: 0xFFFFFF,
+            hot: 0xD9480F, dark: false, tintAlpha: 0.72)
 
 proc brushColors(p: Palette): array[Brush, ColorF] =
-  ## Brush roles are reused (the enum comes from the ticker): brNormal text,
-  ## brOld muted text, brAccent accent, brNew text on accent, brHamBg panel,
-  ## brHamIcon divider lines, brLoad window background (gear hole), brHighlight "important" colour.
-  [brNew: rgbf(p.onAccent), brOld: rgbf(p.muted), brNormal: rgbf(p.text), brAccent: rgbf(p.accent),
-   brHamBg: rgbf(p.panel), brHamIcon: rgbf(p.divider), brLoad: rgbf(p.bg), brHighlight: rgbf(p.hot)]
+  ## Dark: white glass on a dark tint, light rim. Light: bright milky glass,
+  ## darker rim. The legacy ticker roles (brHamBg/brHamIcon/brLoad) are kept
+  ## filled but unused by the newsboard drawing code.
+  let white = 0xFFFFFF
+  let black = 0x000000
+  if p.dark:
+    [brNew: rgbf(p.onAccent), brOld: rgbf(p.muted), brNormal: rgbf(p.text), brAccent: rgbf(p.accent),
+     brHamBg: rgbf(white, 0.12), brHamIcon: rgbf(white, 0.15), brLoad: rgbf(p.bg), brHighlight: rgbf(p.hot),
+     brTint: rgbf(p.bg, p.tintAlpha), brGlass: rgbf(white, 0.07), brGlassHover: rgbf(white, 0.13),
+     brGlassBorder: rgbf(white, 0.15), brSpecular: rgbf(white, 0.30), brShadow: rgbf(black, 0.10),
+     brAccentSoft: rgbf(p.accent, 0.32)]
+  else:
+    [brNew: rgbf(p.onAccent), brOld: rgbf(p.muted), brNormal: rgbf(p.text), brAccent: rgbf(p.accent),
+     brHamBg: rgbf(white, 0.8), brHamIcon: rgbf(black, 0.10), brLoad: rgbf(p.bg), brHighlight: rgbf(p.hot),
+     brTint: rgbf(p.bg, p.tintAlpha), brGlass: rgbf(white, 0.55), brGlassHover: rgbf(white, 0.85),
+     brGlassBorder: rgbf(black, 0.10), brSpecular: rgbf(white, 0.95), brShadow: rgbf(black, 0.05),
+     brAccentSoft: rgbf(p.accent, 0.20)]
 
 proc measure(fmt: ComP, text: string): float32 =
   var layout = createLayout(fmt, toU16Z(text), 100000, 1000)
@@ -124,11 +138,15 @@ proc drawText(dc: ComP, fmt: ComP, text: string, r: Box, brush: ComP) =
   popClip(dc)
   release(layout)
 
+const
+  CardRadius = 16'f32
+  WindowRadius = 18'f32
+
 proc drawBadge(dc: ComP, a: var App, text: string, x, y: float32, maxW: float32): float32 =
   ## Source badge: accent pill with light text. Returns the badge's width.
   let label = ellipsize(a.fBadge, text, maxW - 14)
   let w = measure(a.fBadge, label) + 14
-  fillRect(dc, x, y, x + w, y + 18, a.gpu.brushes[brAccent])
+  fillRoundedRect(dc, x, y, x + w, y + 18, 9, a.gpu.brushes[brAccent])
   drawText(dc, a.fBadge, label, Box(x: x + 7, y: y, w: w - 7, h: 18), a.gpu.brushes[brNew])
   w
 
@@ -200,9 +218,16 @@ proc drawHero(dc: ComP, a: var App) =
     drawText(dc, a.fTab, msg, Box(x: r.x, y: r.y, w: r.w, h: 40), a.gpu.brushes[brOld])
     return
   let h = a.board[a.view.hero]
-  fillRect(dc, r.x, r.y, r.x + r.w, r.y + r.h, a.gpu.brushes[brHamBg])
-  if a.hoverHero:
-    fillRect(dc, r.x, r.y, r.x + 3, r.y + r.h, a.gpu.brushes[brAccent])
+  # soft shadow (three growing, faint layers), then the glass card
+  for i in 0 .. 2:
+    let e = i.float32 * 2.5
+    fillRoundedRect(dc, r.x - e, r.y + 3 - e, r.x + r.w + e, r.y + r.h + 5 + e, CardRadius + e,
+                    a.gpu.brushes[brShadow])
+  fillRoundedRect(dc, r.x, r.y, r.x + r.w, r.y + r.h, CardRadius,
+                  if a.hoverHero: a.gpu.brushes[brGlassHover] else: a.gpu.brushes[brGlass])
+  strokeRoundedRect(dc, r.x + 0.5, r.y + 0.5, r.x + r.w - 0.5, r.y + r.h - 0.5, CardRadius,
+                    a.gpu.brushes[brGlassBorder])
+  fillRect(dc, r.x + CardRadius, r.y + 1, r.x + r.w - CardRadius, r.y + 2, a.gpu.brushes[brSpecular])
   let ix = r.x + 16
   let iw = r.w - 32
   var y = r.y + 14
@@ -234,8 +259,9 @@ proc drawRows(dc: ComP, a: var App) =
     let r = a.regions.rows[i]
     let h = a.board[idx]
     if i == a.hoverRow:
-      fillRect(dc, r.x, r.y, r.x + r.w, r.y + r.h - 1, a.gpu.brushes[brHamBg])
-    fillRect(dc, r.x, r.y + r.h - 1, r.x + r.w, r.y + r.h, a.gpu.brushes[brHamIcon])
+      fillRoundedRect(dc, r.x, r.y + 2, r.x + r.w, r.y + r.h - 2, 12, a.gpu.brushes[brGlassHover])
+      strokeRoundedRect(dc, r.x + 0.5, r.y + 2.5, r.x + r.w - 0.5, r.y + r.h - 2.5, 12,
+                        a.gpu.brushes[brGlassBorder])
     let cy = r.y + (r.h - 18) / 2
     let timeW = 78'f32
     let badgeW = drawBadge(dc, a, h.feedTitle, r.x + 8, cy, 120)
@@ -248,7 +274,6 @@ proc drawRows(dc: ComP, a: var App) =
 
 proc drawTabs(dc: ComP, a: var App) =
   let bar = a.regions.tabBar
-  fillRect(dc, bar.x, bar.y + bar.h - 1, bar.x + bar.w, bar.y + bar.h, a.gpu.brushes[brHamIcon])
   a.tabRects.setLen(0)
   var x = Pad
   for i, name in a.tabs:
@@ -256,29 +281,28 @@ proc drawTabs(dc: ComP, a: var App) =
     let r = Box(x: x, y: 0, w: w, h: bar.h)
     a.tabRects.add(r)
     let active = name == a.activeTab
-    if i == a.hoverTab and not active:
-      fillRect(dc, r.x, 6, r.x + r.w, bar.h - 6, a.gpu.brushes[brHamBg])
+    if active:
+      fillRoundedRect(dc, r.x, 7, r.x + r.w, bar.h - 7, (bar.h - 14) / 2, a.gpu.brushes[brAccentSoft])
+    elif i == a.hoverTab:
+      fillRoundedRect(dc, r.x, 7, r.x + r.w, bar.h - 7, (bar.h - 14) / 2, a.gpu.brushes[brGlass])
     drawText(dc, a.fTab, name, Box(x: r.x + 13, y: 0, w: w - 13, h: bar.h),
              if active: a.gpu.brushes[brNormal] else: a.gpu.brushes[brOld])
-    if active:
-      fillRect(dc, r.x + 8, bar.h - 3, r.x + r.w - 8, bar.h - 1, a.gpu.brushes[brAccent])
-    x += w + 2
+    x += w + 4
   # gear icon: ring + 8 teeth + hole, from ellipses (only axis-aligned primitives exist)
   let g = a.regions.gearBtn
-  if a.hoverGear: fillRect(dc, g.x, g.y, g.x + g.w, g.y + g.h - 1, a.gpu.brushes[brHamBg])
   let gx = g.x + g.w / 2
-  let gy = (g.h - 1) / 2
+  let gy = g.h / 2
+  if a.hoverGear: fillEllipse(dc, gx, gy, 15, 15, a.gpu.brushes[brGlassHover])
   let gb = if a.hoverGear: a.gpu.brushes[brNormal] else: a.gpu.brushes[brOld]
   for k in 0 ..< 8:
     let ang = k.float * PI / 4
     fillEllipse(dc, gx + cos(ang).float32 * 8, gy + sin(ang).float32 * 8, 2.4, 2.4, gb)
-  fillEllipse(dc, gx, gy, 7, 7, gb)
-  fillEllipse(dc, gx, gy, 3, 3, a.gpu.brushes[brLoad])
+  strokeEllipse(dc, gx, gy, 5.2, 5.2, gb, 2.4)   # hollow ring (the window behind is translucent)
   # close button
   let c = a.regions.closeBtn
-  if a.hoverClose: fillRect(dc, c.x, c.y, c.x + c.w, c.y + c.h - 1, a.gpu.brushes[brHamBg])
   let cx = c.x + c.w / 2
-  let cy = (c.h - 1) / 2
+  let cy = c.h / 2
+  if a.hoverClose: fillEllipse(dc, cx, cy, 15, 15, a.gpu.brushes[brGlassHover])
   # a drawn "x" would need lines; two thin squares are enough at this size
   for d in -5 .. 5:
     fillRect(dc, cx + d.float32 - 0.5, cy + d.float32 - 0.5, cx + d.float32 + 0.5, cy + d.float32 + 0.5,
@@ -297,17 +321,16 @@ proc drawStatus(dc: ComP, a: var App) =
 
 proc drawFrame(a: var App) =
   let dc = a.gpu.deviceContext
-  clear(dc, rgbf(a.palette.bg))
+  clear(dc, rgbf(a.palette.bg, a.palette.tintAlpha))   # translucent: blurred desktop shows through
   drawTabs(dc, a)
   drawHero(dc, a)
   drawRows(dc, a)
   drawStatus(dc, a)
-  # hairline window border
-  let b = a.gpu.brushes[brHamIcon]
+  # rounded rim + a faint top highlight; the corners outside the radius stay transparent
   let W = a.w.float32
   let H = a.h.float32
-  fillRect(dc, 0, 0, W, 1, b); fillRect(dc, 0, H - 1, W, H, b)
-  fillRect(dc, 0, 0, 1, H, b); fillRect(dc, W - 1, 0, W, H, b)
+  strokeRoundedRect(dc, 0.5, 0.5, W - 0.5, H - 0.5, WindowRadius, a.gpu.brushes[brGlassBorder])
+  fillRect(dc, WindowRadius, 1, W - WindowRadius, 2, a.gpu.brushes[brSpecular])
 
 proc paint(a: var App) =
   if a.hwnd == 0 or a.w <= 0 or a.h <= 0: return
@@ -381,9 +404,6 @@ proc showMenu(a: var App, x, y: int32) =
   of IdQuit: call(a.onQuit)
   else: discard
 
-proc dwmSetWindowAttribute(hwnd: HWND, attr: DWORD, value: pointer, size: DWORD): int32
-  {.stdcall, dynlib: "dwmapi.dll", importc: "DwmSetWindowAttribute".}
-
 proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_CREATE:
@@ -392,11 +412,11 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     discard GetClientRect(hwnd, addr rc)
     gApp.w = rc.right; gApp.h = rc.bottom
     discard SetTimer(hwnd, TimerTick, UINT(TickMs), nil)
-    var pref: int32 = 2 # DWMWCP_ROUND (Windows 11); harmless error elsewhere
-    discard dwmSetWindowAttribute(hwnd, 33, addr pref, 4)
+    discard enableBlurBehind(hwnd)   # frosted glass (Windows 10/11); without it the tint is just translucent
     result = 0
   of WM_SIZE:
     gApp.w = LOWORD(lParam).int32; gApp.h = HIWORD(lParam).int32
+    setRoundedRegion(hwnd, gApp.w, gApp.h, WindowRadius.int32)
     recompute(gApp)
     requestRender()
     result = 0
