@@ -149,6 +149,24 @@ proc drawText(deviceContext: ComP, textFormat: ComP, text: string, bounds: Box, 
   popClip(deviceContext)
   release(layout)
 
+proc fitText(textFormat: ComP, text: string, width, maxHeight: float32): string =
+  ## Longest rune prefix of `text` (with a trailing "…" when cut) whose wrapped layout fits maxHeight,
+  ## so a long text never ends in a half-visible line.
+  if maxHeight <= 0 or width <= 0: return ""
+  proc heightOf(candidate: string): float32 =
+    var layout = createLayout(textFormat, toU16Z(candidate), width, 10000)
+    if layout == nil: return 0
+    result = metrics(layout).height
+    release(layout)
+  if heightOf(text) <= maxHeight: return text
+  let runes = text.toRunes()
+  var fitting = 0
+  var upperBound = runes.len
+  while fitting < upperBound:
+    let middle = (fitting + upperBound + 1) div 2
+    if heightOf($runes[0 ..< middle] & "…") <= maxHeight: fitting = middle else: upperBound = middle - 1
+  if fitting == 0: "" else: $runes[0 ..< fitting] & "…"
+
 const
   BreakingLabel = "Eilmeldung"
   TrendArrow = "▲"
@@ -330,10 +348,11 @@ proc drawHero(deviceContext: ComP, app: var App) =
       drawText(deviceContext, app.smallFont, "+ " & $(storyInfo.sourceIdx.len - shownCount) & " weitere",
                Box(x: innerX, y: cursorY, w: innerWidth, h: SourceLineHeight), app.gpu.brushes[brOld])
   else:
-    let summary = if article.aiSummary.len > 0: article.aiSummary else: article.summary
+    let articleText = clipTitle(heroText(article), HeroTextMaxChars)
     let reasonHeight = if article.reasoning.len > 0: 24'f32 else: 0'f32
-    drawText(deviceContext, app.bodyFont, clipTitle(summary, 260), Box(x: innerX, y: cursorY, w: innerWidth, h: card.y + card.h - cursorY - 8 - reasonHeight),
-             app.gpu.brushes[brOld])
+    let textHeight = card.y + card.h - cursorY - 8 - reasonHeight
+    drawText(deviceContext, app.bodyFont, fitText(app.bodyFont, articleText, innerWidth, textHeight),
+             Box(x: innerX, y: cursorY, w: innerWidth, h: textHeight), app.gpu.brushes[brOld])
     if article.reasoning.len > 0:   # optional: why the AI chose this score
       drawText(deviceContext, app.smallFont, "Warum: " & article.reasoning, Box(x: innerX, y: card.y + card.h - 28, w: innerWidth, h: 20),
                app.gpu.brushes[brOld])

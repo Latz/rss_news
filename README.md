@@ -28,6 +28,9 @@ Signals instead of raw numbers: stories with an effective score >= 9 get an oran
 stories covered by several publishers show an "N Quellen" pill, which unfolds the other sources under the hero headline (click a
 source to open it); a ▲ marks stories whose score rose by >= 2 within 3 h (history in `trend.json`).
 
+The hero shows as much article text as fits (up to ~500 characters): the feed's full content (`content:encoded` / Atom `<content>`)
+when the feed provides it, else the AI one-liner or the teaser.
+
 The rows below the hero are picked by score, age and topic: between stories of similar score (about one point apart)
 the one from a topic not yet on screen wins; a clearly more important story still beats variety.
 

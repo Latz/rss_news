@@ -3,6 +3,7 @@ import newsboard/[model, dedup, store, config, junk, trend]
 import newsboard/ai/aiservice
 import newsboard/ai/embeddings
 import newsboard/ui/layout
+import newsboard/fetcher/feedbody
 
 proc hl(title, link: string, score = 0, ageH = 1, cat = "Energie"): Headline =
   Headline(title: title, link: link, feedTitle: "Src", category: cat, score: score,
@@ -842,3 +843,48 @@ suite "json guardrails":
   test "schema: entries without integer id or numeric score are dropped, float scores rounded":
     let o = parseAiResponse(wrap("""{"items":[{"i":"1","s":5},{"i":1},{"i":2,"s":7.6,"c":"Energie"}]}"""), @[1, 2], cats)
     check o.ratings.len == 1 and o.ratings[0].id == 2 and o.ratings[0].score == 8
+
+suite "hero text":
+  const rss = """<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
+    <title>T</title><link>http://x</link><description>d</description>
+    <item><title>A</title><link>http://x/a</link><description>Kurzer Teaser</description>
+      <content:encoded><![CDATA[<p>Langer <b>Volltext</b> mit Absaetzen.</p><p>Zweiter Absatz.</p>]]></content:encoded></item>
+    <item><title>B</title><link>http://x/b</link><description>Nur Teaser</description></item></channel></rss>"""
+  const atom = """<?xml version="1.0"?><feed xmlns="http://www.w3.org/2005/Atom"><id>i</id><title>T</title><updated>2026-01-01T00:00:00Z</updated>
+    <entry><id>1</id><title>A</title><link href="http://x/a"/><updated>2026-01-01T00:00:00Z</updated><summary>Teaser</summary>
+      <content type="html">&lt;p&gt;Atom &lt;i&gt;Volltext&lt;/i&gt;&lt;/p&gt;</content></entry></feed>"""
+  test "RSS content:encoded and Atom content become plain-text body; missing node gives empty body":
+    let items = parseFeedBody(rss, 10, 0).items
+    check items.len == 2
+    for item in items:
+      if item.title == "A": check item.body.contains("Langer Volltext mit Absaetzen.") and '<' notin item.body
+      else: check item.body == "" and item.summary == "Nur Teaser"
+    let atomItems = parseFeedBody(atom, 10, 0).items
+    check atomItems.len == 1 and atomItems[0].body == "Atom Volltext" and atomItems[0].summary == "Teaser"
+  test "body is capped on a UTF-8 boundary":
+    let long = "<?xml version=\"1.0\"?><rss version=\"2.0\" xmlns:content=\"c\"><channel><title>T</title><link>l</link><description>d</description>" &
+               "<item><title>A</title><content:encoded>" & "ä".repeat(2000) & "</content:encoded></item></channel></rss>"
+    let body = parseFeedBody(long, 10, 0).items[0].body
+    check body.len <= MaxBodyBytes and body.len > MaxBodyBytes - 4 and body.len mod 2 == 0
+  test "body survives the article cache; old cache without it loads":
+    var h = hl("A", "http://a")
+    h.body = "Volltext"
+    check headlineFromJson(toJson(h)).body == "Volltext"
+    check headlineFromJson(%*{"title": "alt"}).body == ""
+  test "mergeNew strips paywall calls from the body":
+    var board: seq[Headline]
+    var seen = initTable[string, int64]()
+    var h = hl("A", "http://a")
+    h.body = "Erster Satz. Lesen Sie weiter mit Abo. Dritter Satz."
+    discard mergeNew(board, @[h], seen, FeedsConfig(feeds: @[FeedDef(url: "f", enabled: true)]))
+    check board[0].body == "Erster Satz. Dritter Satz."
+  test "heroText prefers a body that adds to the teaser, then the AI line, then the teaser":
+    var h = hl("A", "http://a")
+    h.summary = "Teaser"
+    check heroText(h) == "Teaser"
+    h.aiSummary = "KI-Zeile"
+    check heroText(h) == "KI-Zeile"
+    h.body = "Teaser"                   # not longer than the teaser: no gain
+    check heroText(h) == "KI-Zeile"
+    h.body = "Teaser und deutlich mehr Inhalt"
+    check heroText(h) == h.body

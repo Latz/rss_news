@@ -63,6 +63,15 @@ proc contains*(box: Box, px, py: float32): bool =
 proc inTab(headline: Headline, tab: string): bool =
   tab == AllTab or headline.category == tab
 
+const HeroTextMaxChars* = 500   # most characters of article text the hero shows
+
+proc heroText*(headline: Headline): string =
+  ## Text under the hero headline: the feed's full content when it adds something beyond the
+  ## teaser, else the AI's one-liner, else the teaser.
+  if headline.body.len > headline.summary.len: headline.body
+  elif headline.aiSummary.len > 0: headline.aiSummary
+  else: headline.summary
+
 proc heuristicScore*(mentions: int, ageSeconds: int64): int =
   ## Local stand-in for the AI score (API down, rate-limited, no key): UnratedScore, raised by every
   ## additional publisher covering the story and lowered as it ages. 1..HeuristicMaxScore.

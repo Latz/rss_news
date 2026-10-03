@@ -4,6 +4,7 @@
 import std/times
 
 const
+  MaxBodyBytes* = 1200   # cap of Headline.body (the hero shows at most ~500 characters of it)
   ContentTypes* = ["breaking", "analysis", "roundup", "sponsored", "standard"]
     ## AI classification of an article: breaking = real breaking news / first report,
     ## analysis = technical or in-depth analysis, roundup = link dump / weekly review /
@@ -14,6 +15,7 @@ type
     title*: string
     link*: string
     summary*: string        # plain-text teaser from the feed (RSS description / Atom summary)
+    body*: string           # plain text of the feed's full content (content:encoded / Atom content), "" if none
     feedTitle*: string      # source name shown in the badge (overridden by feeds.json "name")
     published*: string
     publishedTime*: Time    # parsed from `published` (epoch 0 if unparseable)

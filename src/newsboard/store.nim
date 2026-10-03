@@ -54,7 +54,7 @@ proc saveSeen*(seen: Table[string, int64], path: string = seenFile()) =
 # -- article cache --------------------------------------------------------
 
 proc toJson*(headline: Headline): JsonNode =
-  %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "feedTitle": headline.feedTitle,
+  %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "body": headline.body, "feedTitle": headline.feedTitle,
      "published": headline.published, "publishedTime": headline.publishedTime.toUnix(), "guid": headline.guid,
      "feedUrl": headline.feedUrl, "category": headline.category, "firstSeen": headline.firstSeenTime.toUnix(),
      "aiDone": headline.aiDone, "aiTries": headline.aiTries, "score": headline.score, "aiSummary": headline.aiSummary,
@@ -66,7 +66,7 @@ proc headlineFromJson*(node: JsonNode): Headline =
     if node.hasKey(key) and node[key].kind == JString: node[key].str else: ""
   proc intOf(key: string): int =
     if node.hasKey(key) and node[key].kind == JInt: node[key].getInt() else: 0
-  result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stringOf("summary"),
+  result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stringOf("summary"), body: stringOf("body"),
                     feedTitle: stringOf("feedTitle"), published: stringOf("published"), guid: stringOf("guid"),
                     feedUrl: stringOf("feedUrl"), category: stringOf("category"), aiSummary: stringOf("aiSummary"),
                     heroTitle: stringOf("heroTitle"), reasoning: stringOf("reasoning"), clusterOf: stringOf("clusterOf"), contentType: stringOf("contentType"),
@@ -266,7 +266,8 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
     if seen.hasKey(key):
       continue # seen before but aged out of the cache: don't resurrect it
     var headline = item
-    headline.summary = stripPaywallBoilerplate(headline.summary)   # "Lesen Sie weiter mit Abo" is not a summary
+    headline.summary = stripPaywallBoilerplate(headline.summary)
+    headline.body = stripPaywallBoilerplate(headline.body)   # "Lesen Sie weiter mit Abo" is not a summary
     if minTeaserChars > 0 and headline.summary.len < minTeaserChars:
       seen[key] = now.toUnix()   # optional hard filter: remembered, so it is not re-examined every refresh
       continue
