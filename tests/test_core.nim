@@ -106,6 +106,13 @@ suite "ai":
     check "Klickverhalten des Lesers" notin buildRequestBody(items, cats, "m", "", ClickStats(total: 2,
           categories: @[(name: "Energie", n: 2.0)]))
     check "Zuletzt vom Leser angeklickt" notin buildRequestBody(items, cats, "m", "", stats)
+  test "prompt carries the current date, weekday and age caps":
+    let items = toAiItems(@[hl("Titel", "l")])
+    let noon = dateTime(2026, mOct, 3, 12, 30, 0, zone = local()).toTime()   # a Saturday
+    let body = parseJson(buildRequestBody(items, cats, "m", now = noon))
+    check body["messages"][1]["content"].getStr().startsWith("Aktuelle Zeit: 2026-10-03 12:30 (Samstag, Ortszeit)")
+    let sys = body["messages"][0]["content"].getStr()
+    check "aelter als ca. 3 Tage hoechstens 5" in sys and "aktuelle Zeit" in sys
   test "valid response parsed, clamped, unknown category mapped":
     let content = $(%*{"items": [
       {"id": 1, "category": "Energie", "importance_score": 42, "one_line_summary": "x"},

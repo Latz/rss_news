@@ -111,7 +111,7 @@ Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quelle|Alter|Ti
   4-6 relevante Routine, Hintergrund, Analysen;
   1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert.
   Nutze die ganze Skala; die meisten Meldungen liegen zwischen 3 und 6.
-- Aktualitaet: Das Alter erhoeht die Dringlichkeit frischer Ereignisse. Meldungen, die aelter als etwa einen Tag sind, bekommen hoechstens 7, ausser sie haben ausserordentliche Tragweite.
+- Aktualitaet: Die aktuelle Zeit steht oben in der Anfrage, das Alter in jeder Zeile. Aktuelles verdraengt Aelteres: frische Ereignisse erhalten mehr Dringlichkeit, aeltere verlieren an Relevanz. Hoechstwerte nach Alter: aelter als ca. 1 Tag hoechstens 7, aelter als ca. 3 Tage hoechstens 5, aelter als ca. 7 Tage hoechstens 3 - ausser die Meldung hat ausserordentliche Tragweite, die ueber den Tag hinaus anhaelt. Beachte auch Zeitangaben im Titel (heute, gestern, Wochentage) im Vergleich zur aktuellen Zeit.
 - one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
 - story_ref: Ganzzahl. Behandeln mehrere Zeilen dasselbe konkrete Ereignis (nicht nur dasselbe Thema) - auch im Vergleich mit den "bereits bekannten Meldungen" (ids ueber 1000) - nenne bei jeder dieser Zeilen die id der informativsten davon; eine bekannte Meldung hat Vorrang, wenn sie das Ereignis schon abdeckt. Sonst die eigene id.
 - headline: neutrale, praegnante deutsche Ueberschrift (hoechstens 90 Zeichen, kein Clickbait, keine Wertung), aber NUR wenn importance_score >= 7 ist oder story_ref nicht die eigene id ist; sonst ein leerer String."""
@@ -129,8 +129,13 @@ proc systemPrompt*(reasoning: bool): string =
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
                        interests: string = "", clicks: ClickStats = ClickStats(),
-                       known: seq[AiItem] = @[], reasoning: bool = false): string =
+                       known: seq[AiItem] = @[], reasoning: bool = false,
+                       now: Time = getTime()): string =
   let cats = allowedCategories(categories)
+  const weekdays = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
+  let local = now.local()
+  let nowLine = "Aktuelle Zeit: " & local.format("yyyy-MM-dd HH:mm") & " (" &
+                weekdays[ord(local.weekday)] & ", Ortszeit)\n"
   let interest = clip(interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
   let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
   var clickLine = ""
@@ -175,7 +180,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     "temperature": 0,
     "messages": [
       {"role": "system", "content": systemPrompt(reasoning)},
-      {"role": "user", "content": "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & clickLine & "\n" &
+      {"role": "user", "content": nowLine & "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & clickLine & "\n" &
         knownBlock & "Zu bewertende Meldungen:\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
