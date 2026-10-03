@@ -28,6 +28,7 @@ type
     ok*: bool
     error*: string
     vectors*: seq[seq[int16]]   # one quantised vector per requested text, in order
+    tokens*: int                # tokens billed for the request (usage.total_tokens)
 
 proc embeddingsEnabled*(ai: AiSettings): bool = aiAvailable(ai) and ai.embeddings
 
@@ -80,7 +81,7 @@ proc parseEmbeddingResponse*(body: string, count: int): EmbedOutcome =
       if vectors[idx].len == 0: inc got
       vectors[idx] = v
     if got < count: return EmbedOutcome(ok: false, error: "incomplete embeddings (" & $got & "/" & $count & ")")
-    EmbedOutcome(ok: true, vectors: vectors)
+    EmbedOutcome(ok: true, vectors: vectors, tokens: root{"usage"}{"total_tokens"}.getInt(0))
   except CatchableError as err:
     EmbedOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 

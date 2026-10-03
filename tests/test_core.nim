@@ -112,7 +112,7 @@ suite "ai":
     let items = toAiItems(@[hl("Titel", "l")])
     let noon = dateTime(2026, mOct, 3, 12, 30, 0, zone = local()).toTime()   # a Saturday
     let body = parseJson(buildRequestBody(items, cats, "m", now = noon))
-    check body["messages"][1]["content"].getStr().startsWith("Aktuelle Zeit: 2026-10-03 12:30 (Samstag, Ortszeit)")
+    check "Aktuelle Zeit: 2026-10-03 12:30 (Samstag, Ortszeit)" in body["messages"][1]["content"].getStr()
     let sys = body["messages"][0]["content"].getStr()
     check "unabhaengig vom Alter" in sys and "timeless" in sys and "Bonus unter 6 Stunden" in sys
     check "hoechstens 5" notin sys   # the old in-prompt age caps are gone: the app applies the age adjustment
@@ -131,9 +131,9 @@ suite "ai":
     check "1|S1|" in user and "2|S2|" in user and "3|S1|" in user and "4|S0|" in user
   test "valid response parsed, clamped, unknown category mapped":
     let content = $(%*{"items": [
-      {"id": 1, "category": "Energie", "importance_score": 42, "one_line_summary": "x"},
-      {"id": 2, "category": "Quatsch", "importance_score": 5, "one_line_summary": "y"},
-      {"id": 9, "category": "Energie", "importance_score": 5, "one_line_summary": "z"}]})
+      {"i": 1, "c": "Energie", "s": 42, "u": "x"},
+      {"i": 2, "c": "Quatsch", "s": 5, "u": "y"},
+      {"i": 9, "c": "Energie", "s": 5, "u": "z"}]})
     let resp = $(%*{"choices": [{"message": {"content": content}}]})
     let o = parseAiResponse(resp, @[1, 2], cats)
     check o.ok and o.ratings.len == 2
@@ -243,25 +243,25 @@ suite "story clustering":
     let known = @[AiItem(id: 1001, source: "Zeit", age: "vor 2 Std", title: "Bekannte Meldung")]
     let off = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), known, false))
     let props = off["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
-    check props["properties"].hasKey("story_ref") and props["properties"].hasKey("headline")
-    check not props["properties"].hasKey("reasoning")
-    check "reasoning" notin $props["required"]
+    check props["properties"].hasKey("r") and props["properties"].hasKey("h")
+    check not props["properties"].hasKey("w")
+    check "w" notin props["required"].getElems().mapIt(it.getStr())
     let user = off["messages"][1]["content"].getStr()
     check "1001|S2|vor 2 Std|Bekannte Meldung" in user and "Zu bewertende Meldungen:" in user
     check "Quellen: S1=Src, S2=Zeit" in user
     check "story_ref" in off["messages"][0]["content"].getStr()
     check "reasoning" notin off["messages"][0]["content"].getStr()
     let on = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), @[], true))
-    check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"].hasKey("reasoning")
+    check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"].hasKey("w")
     check "reasoning" in on["messages"][0]["content"].getStr()
     check "Bereits bekannte" notin on["messages"][1]["content"].getStr()
 
   test "parse: headline, reasoning, story_ref validated":
     let content = $(%*{"items": [
-      {"id": 1, "category": "Energie", "importance_score": 8, "one_line_summary": "a", "story_ref": 1001,
-       "headline": "Neutrale Ueberschrift", "reasoning": "weil"},
-      {"id": 2, "category": "Energie", "importance_score": 5, "one_line_summary": "b", "story_ref": 77,
-       "headline": "", "reasoning": ""}]})
+      {"i": 1, "c": "Energie", "s": 8, "u": "a", "r": 1001,
+       "h": "Neutrale Ueberschrift", "w": "weil"},
+      {"i": 2, "c": "Energie", "s": 5, "u": "b", "r": 77,
+       "h": "", "w": ""}]})
     let resp = $(%*{"choices": [{"message": {"content": content}}]})
     let o = parseAiResponse(resp, @[1, 2], cats, @[1001])
     check o.ok and o.ratings[0].storyRef == 1001 and o.ratings[0].headline == "Neutrale Ueberschrift"
@@ -378,16 +378,16 @@ suite "cross-coverage and content types":
 
   test "content_type: parsed, unknown values become standard, schema enum and prompt definitions":
     let content = $(%*{"items": [
-      {"id": 1, "category": "Energie", "importance_score": 5, "one_line_summary": "a", "story_ref": 1,
-       "headline": "", "timeless": false, "content_type": "roundup"},
-      {"id": 2, "category": "Energie", "importance_score": 5, "one_line_summary": "b", "story_ref": 2,
-       "headline": "", "timeless": false, "content_type": "irgendwas"}]})
+      {"i": 1, "c": "Energie", "s": 5, "u": "a", "r": 1,
+       "h": "", "t": false, "k": "roundup"},
+      {"i": 2, "c": "Energie", "s": 5, "u": "b", "r": 2,
+       "h": "", "t": false, "k": "irgendwas"}]})
     let o = parseAiResponse($(%*{"choices": [{"message": {"content": content}}]}), @[1, 2], cats)
     check o.ratings[0].contentType == "roundup" and o.ratings[1].contentType == "standard"
     let body = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))
     let props = body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
-    check props["properties"]["content_type"]["enum"].getElems().mapIt(it.getStr()) == @ContentTypes
-    check "content_type" in $props["required"]
+    check props["properties"]["k"]["enum"].getElems().mapIt(it.getStr()) == @ContentTypes
+    check "k" in props["required"].getElems().mapIt(it.getStr())
     let sys = body["messages"][0]["content"].getStr()
     check "sponsored" in sys and "roundup" in sys and "Linkschleuder" in sys and "Erstbericht" in sys
     check "leere Teaser, Werbung" notin sys                         # ads are a type now, not a penalty
@@ -621,3 +621,88 @@ suite "teaser cut for the AI":
     check parseSettings("{}").ai.snippetChars == 200
     check parseSettings("""{"ai": {"snippetChars": 400}}""").ai.snippetChars == 400
     check parseSettings("""{"ai": {"snippetChars": 5000}}""").ai.snippetChars == 800
+
+suite "token optimisation":
+  let cats = @["Energie", "Umwelt"]
+  proc rated(title, summary: string, ageH = 3): Headline =
+    Headline(title: title, summary: summary, link: title, feedUrl: title, feedTitle: "Q", aiDone: true, score: 6,
+             publishedTime: getTime() - initDuration(hours = ageH))
+
+  test "schema: short property names only, w only with reasoning, summary rule in the prompt":
+    let items = toAiItems(@[hl("Titel", "l")])
+    let off = parseJson(buildRequestBody(items, cats, "m"))
+    let schemaOff = off["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
+    check schemaOff["properties"].len == 8
+    check schemaOff["required"].getElems().mapIt(it.getStr()) == @["i", "c", "s", "u", "r", "h", "t", "k"]
+    check not schemaOff["properties"].hasKey("importance_score") and not schemaOff["properties"].hasKey("one_line_summary")
+    let on = parseJson(buildRequestBody(items, cats, "m", reasoning = true))
+    check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].getElems().mapIt(it.getStr()).contains("w")
+    let sys = off["messages"][0]["content"].getStr()
+    check "i=id, c=category, s=importance_score, u=one_line_summary" in sys           # legend for the short names
+    check "NUR wenn importance_score >= " & $SummaryMinScore in sys
+
+  test "short-key answer with empty summaries parses; usage is read":
+    let content = $(%*{"items": [
+      {"i": 1, "c": "Energie", "s": 8, "u": "Nur bei hohem Score.", "r": 1, "h": "", "t": false, "k": "breaking"},
+      {"i": 2, "c": "Energie", "s": 3, "u": "", "r": 2, "h": "", "t": false, "k": "standard"}]})
+    let resp = $(%*{"choices": [{"message": {"content": content}}],
+                    "usage": {"prompt_tokens": 1500, "completion_tokens": 90, "prompt_tokens_details": {"cached_tokens": 1024}}})
+    let o = parseAiResponse(resp, @[1, 2], cats)
+    check o.ok and o.ratings[0].summary == "Nur bei hohem Score." and o.ratings[1].summary == ""
+    check o.usage == TokenUsage(promptTokens: 1500, cachedTokens: 1024, completionTokens: 90)
+    let bare = parseAiResponse($(%*{"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}), @[1, 2], cats)
+    check bare.usage.cachedTokens == 0 and bare.usage.promptTokens == 10
+    check parseAiResponse($(%*{"choices": [{"message": {"content": content}}]}), @[1, 2], cats).usage == TokenUsage()
+
+  test "cache-friendly request: system prompt, schema and the first user lines do not depend on items or time":
+    let a = parseJson(buildRequestBody(toAiItems(@[hl("Erste Meldung", "a")]), cats, "m", "Energiewende",
+                                       ClickStats(), @[], false, dateTime(2026, mOct, 3, 10, 0, 0, zone = local()).toTime()))
+    let b = parseJson(buildRequestBody(toAiItems(@[hl("Ganz andere Meldung", "b"), hl("Noch eine", "c")]), cats, "m", "Energiewende",
+                                       ClickStats(total: 9, categories: @[(name: "Energie", n: 4.0)], sources: @[(name: "Q", n: 4.0)]),
+                                       @[AiItem(id: 1001, source: "Z", title: "Bekannt")], false,
+                                       dateTime(2026, mOct, 4, 18, 45, 0, zone = local()).toTime()))
+    check a["messages"][0]["content"] == b["messages"][0]["content"]
+    check a["response_format"] == b["response_format"]
+    let ua = a["messages"][1]["content"].getStr()
+    let ub = b["messages"][1]["content"].getStr()
+    let stable = "Erlaubte Kategorien: Energie, Umwelt, Sonstiges" & chr(10) & "Interessen des Lesers: Energiewende" & chr(10)
+    check ua.startsWith(stable) and ub.startsWith(stable)
+    check ua.find("Aktuelle Zeit") == stable.len                                  # the first changing line follows right after
+
+  test "known context is pruned to stories related to the new articles":
+    let board = @[hl("neu", "n"),
+                  rated("Bundestag beschliesst Haushalt 2027 nach langer Debatte", "Der Haushalt wurde verabschiedet"),
+                  rated("Fuechse Berlin gewinnen Handballspiel gegen Kiel", "Sport"),
+                  rated("Neue Studie zur Solarenergie in Deutschland", "Photovoltaik waechst")]
+    var fresh = Headline(title: "Haushalt 2027: Bundestag verabschiedet den Etat", summary: "Der Haushalt wurde verabschiedet", link: "x", feedUrl: "x")
+    let all = knownContext(board, @[0])
+    check all.indices == @[1, 2, 3]                                               # no new items given: everything recent qualifies
+    let pruned = knownContext(board, @[0], @[fresh])
+    check pruned.indices == @[1] and pruned.items[0].id == KnownIdBase + 1        # only the Bundestag story is related
+    check knownContext(board, @[0], @[Headline(title: "Voellig anderes Thema", link: "y", feedUrl: "y")]).indices.len == 0
+    # a long list is capped
+    var many: seq[Headline] = @[hl("neu", "n")]
+    for i in 0 ..< 30: many.add(rated("Bundestag Haushalt Etat Debatte " & $i, "Haushalt Etat Bundestag"))
+    check knownContext(many, @[0], @[fresh]).indices.len == MaxKnown
+    # no known block is sent when nothing is related
+    let body = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m", known = @[]))
+    check "Bereits bekannte" notin body["messages"][1]["content"].getStr()
+
+  test "daily usage counter: add, format, midnight rollover, persistence":
+    let noon = dateTime(2026, mOct, 3, 12, 0, 0, zone = local()).toTime()
+    let nextDay = noon + initDuration(days = 1)
+    var day: UsageDay
+    check usageText(day, noon) == ""
+    addUsage(day, TokenUsage(promptTokens: 2000, cachedTokens: 1000, completionTokens: 400), now = noon)
+    addUsage(day, TokenUsage(promptTokens: 2000, completionTokens: 600), embedTokens = 500, now = noon)
+    check day.requests == 2 and day.promptTokens == 4000 and day.cachedTokens == 1000 and day.completionTokens == 1000
+    check usageText(day, noon) == "heute 5,5k Tokens (25 % gecacht)"
+    check usageText(day, nextDay) == ""                                           # yesterday's numbers are not shown today
+    addUsage(day, TokenUsage(promptTokens: 100, completionTokens: 50), now = nextDay)
+    check day.requests == 1 and day.promptTokens == 100 and day.date != ""       # rolled over
+    check formatTokens(999) == "999" and formatTokens(1000) == "1,0k" and formatTokens(12345) == "12,3k"
+    let path = getTempDir() / "newsboard_usage_test.json"
+    saveUsage(day, path)
+    check loadUsage(path) == day
+    removeFile(path)
+    check loadUsage(path) == UsageDay()

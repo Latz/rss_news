@@ -49,6 +49,11 @@ Articles older than `ai.maxAgeHours` (default 36, 0 = no limit) are never sent t
 
 Only the headline and the start of the plain-text teaser go to the AI: `ai.snippetChars` (default 200, 0 = title only, max 800); the cut prefers a sentence end, else a word boundary.
 
+Token diet: the answer schema uses one-letter field names, one-line summaries are only requested from score 6 on (rows
+show titles only), only recent stories related to the new articles are sent as clustering context, and the request is ordered
+so that the static prefix (system prompt, schema, categories, interests) is identical between calls and can be cached by the API.
+The status bar shows today's consumption ("heute 9,4k Tokens (62 % gecacht)"; kept in usage.json).
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

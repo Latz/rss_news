@@ -5,7 +5,7 @@
 ##                   empties the board nor re-sends rated articles to the AI
 ##   feedstate.json  per-feed ETag/Last-Modified/backoff state
 
-import std/[json, os, tables, times, algorithm, sets, sequtils, math]
+import std/[json, os, tables, times, algorithm, sets, sequtils, math, strutils]
 import ./atomicwrite, ./model, ./dedup, ./config, ./junk
 
 const
@@ -15,6 +15,7 @@ const
 proc seenFile*(): string = dataDir() / "seen.json"
 proc articlesFile*(): string = dataDir() / "articles.json"
 proc clicksFile*(): string = dataDir() / "clicks.json"
+proc usageFile*(): string = dataDir() / "usage.json"
 proc feedStateFile*(): string = dataDir() / "feedstate.json"
 
 # -- seen keys ------------------------------------------------------------
@@ -161,6 +162,50 @@ proc saveClicks*(clicks: seq[ClickEntry], path: string = clicksFile()) =
   for c in clicks:
     arr.add(%*{"title": c.title, "source": c.source, "category": c.category, "time": c.time})
   writeFileAtomic(path, arr.pretty)
+
+# -- token usage ----------------------------------------------------------
+
+type UsageDay* = object
+  ## Today's API consumption (local date); rolls over at midnight.
+  date*: string
+  requests*, promptTokens*, cachedTokens*, completionTokens*, embedTokens*: int
+
+proc today(now: Time): string = now.local().format("yyyy-MM-dd")
+
+proc addUsage*(day: var UsageDay, usage: TokenUsage, embedTokens: int = 0, now: Time = getTime()) =
+  if day.date != today(now): day = UsageDay(date: today(now))
+  inc day.requests
+  day.promptTokens += usage.promptTokens
+  day.cachedTokens += usage.cachedTokens
+  day.completionTokens += usage.completionTokens
+  day.embedTokens += embedTokens
+
+proc formatTokens*(n: int): string =
+  if n < 1000: $n else: formatFloat(n.float / 1000, ffDecimal, 1).replace('.', ',') & "k"
+
+proc usageText*(day: UsageDay, now: Time = getTime()): string =
+  ## "heute 9,4k Tokens (62 % gecacht)" -- "" when nothing was used today.
+  if day.date != today(now) or day.requests == 0: return ""
+  let total = day.promptTokens + day.completionTokens + day.embedTokens
+  result = "heute " & formatTokens(total) & " Tokens"
+  if day.promptTokens > 0 and day.cachedTokens > 0:
+    result.add(" (" & $(day.cachedTokens * 100 div day.promptTokens) & " % gecacht)")
+
+proc loadUsage*(path: string = usageFile()): UsageDay =
+  if not fileExists(path): return
+  try:
+    let n = parseJson(readFile(path))
+    result = UsageDay(date: n{"date"}.getStr(), requests: n{"requests"}.getInt(), promptTokens: n{"prompt"}.getInt(),
+                      cachedTokens: n{"cached"}.getInt(), completionTokens: n{"completion"}.getInt(),
+                      embedTokens: n{"embed"}.getInt())
+  except CatchableError:
+    result = UsageDay()
+
+proc saveUsage*(day: UsageDay, path: string = usageFile()) =
+  createDir(path.parentDir)
+  writeFileAtomic(path, $(%*{"date": day.date, "requests": day.requests, "prompt": day.promptTokens,
+                              "cached": day.cachedTokens, "completion": day.completionTokens,
+                              "embed": day.embedTokens}))
 
 # -- feed state -----------------------------------------------------------
 

@@ -66,3 +66,8 @@ type
     ## (time-weighted: a click loses half its weight every ClickHalfLifeDays). Sent to the AI instead of titles.
     total*: int         # raw number of clicks in the log
     categories*, sources*: seq[tuple[name: string, n: float]]   # time-weighted click count, highest first
+
+type
+  TokenUsage* = object
+    ## What one API call cost, as reported by the API's `usage` block.
+    promptTokens*, cachedTokens*, completionTokens*: int

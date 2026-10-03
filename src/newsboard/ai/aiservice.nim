@@ -11,7 +11,7 @@
 ## error, HTTP error, refusal, malformed JSON -- is reported as `ok = false`
 ## and the caller simply keeps the raw RSS data (see applyRatings).
 
-import std/[json, strutils, sequtils, times, tables]
+import std/[json, strutils, sequtils, times, tables, sets]
 import ../model, ../config, ../dedup
 import ../fetcher/winhttp
 
@@ -21,7 +21,8 @@ const
   MaxAiTries*      = 2      # failed attempts per article before it stays raw for good
   FallbackCategory* = "Sonstiges"
   KnownIdBase*     = 1000   # ids of already-rated context articles start above this
-  MaxKnown*        = 20     # recent rated stories sent as context for clustering
+  MaxKnown*        = 12     # at most this many related, recently rated stories are sent as clustering context
+  SummaryMinScore* = 6      # the one-line summary is only requested from this score on (rows show titles only)
   KnownMaxAgeSecs* = 24 * 3600
   MaxKnownTitleChars* = 80
   MaxHeadlineChars* = 140
@@ -46,6 +47,7 @@ type
     ok*: bool
     error*: string
     ratings*: seq[AiRating]
+    usage*: TokenUsage
 
 proc clip*(s: string, maxChars: int): string =
   ## Cuts to at most `maxChars` bytes without splitting a UTF-8 sequence. Prefers to end on a
@@ -87,15 +89,34 @@ proc toAiItems*(articles: seq[Headline], now: Time = getTime(),
                       title: clip(h.title, MaxTitleChars).replace("|", "/"),
                       snippet: (if snippetChars > 0: clip(h.summary, snippetChars).replace("|", "/") else: "")))
 
-proc knownContext*(board: seq[Headline], excludeIdx: seq[int], now: Time = getTime()):
-    tuple[items: seq[AiItem], indices: seq[int]] =
-  ## Recently rated story leads (newest first, `board` is kept newest-first) sent
-  ## as context so a new article about the same event can attach to them. Ids are
-  ## KnownIdBase + 1 + position; `indices[position]` is the board index.
+proc contentWords(h: Headline): HashSet[string] =
+  ## Normalised words of the title and the first teaser words: the cheap local similarity signal.
+  let summaryWords = normalizedWords(h.summary)
+  toHashSet(normalizedWords(h.title) & summaryWords[0 ..< min(summaryWords.len, 30)])
+
+proc plausiblySameStory*(a, b: HashSet[string]): bool =
+  ## Share at least 3 words or 12 % of all words -- generous on purpose, the AI makes the real call;
+  ## this only decides whether an old story is worth showing it at all.
+  if a.len == 0 or b.len == 0: return false
+  let shared = card(a * b)
+  shared >= 3 or shared.float / (a.len + b.len - shared).float >= 0.12
+
+proc knownContext*(board: seq[Headline], excludeIdx: seq[int], newItems: seq[Headline] = @[],
+                   now: Time = getTime()): tuple[items: seq[AiItem], indices: seq[int]] =
+  ## Recently rated story leads (newest first, `board` is kept newest-first) sent as context so a
+  ## new article about the same event can attach to them. With `newItems` only the ones that look
+  ## related to at least one new article are sent (saves input tokens on every request); without
+  ## it all recent leads qualify. Ids are KnownIdBase + 1 + position; `indices[position]` is the
+  ## board index.
+  var newWords: seq[HashSet[string]]
+  for h in newItems: newWords.add(contentWords(h))
   for i, h in board:
     if result.items.len >= MaxKnown: break
     if i in excludeIdx or not h.aiDone or h.clusterOf.len > 0 or h.contentType == "sponsored": continue
     if (now - h.displayTime()).inSeconds > KnownMaxAgeSecs: continue
+    if newItems.len > 0:
+      let words = contentWords(h)
+      if not newWords.anyIt(plausiblySameStory(words, it)): continue
     result.items.add(AiItem(id: KnownIdBase + 1 + result.items.len, source: h.feedTitle.replace("|", "/"),
                             age: ageLabel(h.displayTime(), now),
                             title: clip(h.title, MaxKnownTitleChars).replace("|", "/")))
@@ -132,7 +153,7 @@ const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz, damit Sc
 
 const
   SystemPromptHead = """Du bist Redakteur und priorisierst Nachrichten-Schlagzeilen.
-Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alter|Titel|Teaser" (die Zeile "Quellen:" loest die Codes auf, z. B. S1=Spiegel) und antworte ausschliesslich im vorgegebenen JSON-Schema.
+Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alter|Titel|Teaser" (die Zeile "Quellen:" loest die Codes auf, z. B. S1=Spiegel) und antworte ausschliesslich im vorgegebenen JSON-Schema. Dessen Feldnamen sind kurz: i=id, c=category, s=importance_score, u=one_line_summary, r=story_ref, h=headline, t=timeless, k=content_type.
 - category: genau eine der erlaubten Kategorien, die am besten zum Thema passt.
 - importance_score: Ganzzahl 1..10 nach diesen Baendern:
   9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr oder Ereignisse mit sehr breiter Wirkung;
@@ -144,11 +165,11 @@ Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alt
 - content_type: genau einer von breaking (echte Eilmeldung oder Erstbericht), analysis (technische Analyse oder Tiefenanalyse mit eigener Recherche), roundup (Linkschleuder, woechentlicher Rueckblick, Podcast-Episode ohne eigene neue Meldung), sponsored (Werbung, gesponserter Beitrag, Produktwerbung, Gewinnspiel), standard (alles andere). Im Zweifel standard.
 - timeless: true NUR bei einem herausragenden Exklusiv-Interview oder einer umfassenden Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt; sonst false.
 - Abzuege: Ziehe 2 Punkte (mindestens bis zur Untergrenze 1) ab bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), stark reisserischen Clickbait-Titeln (Superlative, Zurueckhalten der Pointe, Fragen als Schlagzeile) und Meldungen ohne Substanz (Wiederholung bekannter Fakten ohne Neuigkeit, leere Teaser). Der Abzug gilt zusaetzlich zu den Baendern und Alters-Hoechstwerten und schliesst Interessen-/Klick-Aufschlaege nicht aus, hebt aber nie einen Score ueber 10 oder unter 1.
-- one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
+- one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen - NUR wenn importance_score >= 6 ist, sonst ein leerer String.
 - story_ref: Ganzzahl. Behandeln mehrere Zeilen dasselbe konkrete Ereignis (nicht nur dasselbe Thema) - auch im Vergleich mit den "bereits bekannten Meldungen" (ids ueber 1000) - nenne bei jeder dieser Zeilen die id der informativsten davon; eine bekannte Meldung hat Vorrang, wenn sie das Ereignis schon abdeckt. Sonst die eigene id.
 - headline: neutrale, praegnante deutsche Ueberschrift (hoechstens 90 Zeichen, kein Clickbait, keine Wertung), aber NUR wenn importance_score >= 7 ist oder story_ref nicht die eigene id ist; sonst ein leerer String."""
   SystemPromptReasoning = """
-- reasoning: ein kurzer deutscher Satz (hoechstens 100 Zeichen), warum dieser importance_score vergeben wurde."""
+- reasoning (Feld w): ein kurzer deutscher Satz (hoechstens 100 Zeichen), warum dieser importance_score vergeben wurde."""
   SystemPromptTail = """
 Gib fuer jede zu bewertende id genau einen Eintrag zurueck. Bekannte Meldungen werden nicht bewertet.
 Falls angegeben, zeigt das Klickverhalten (zeitlich gewichtete Klickzahl je Kategorie und Quelle, juengere Klicks zaehlen mehr), was den Leser tatsaechlich interessiert: gewichte Meldungen aus oft angeklickten Kategorien/Quellen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ab.
@@ -191,19 +212,21 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     for k in known:
       knownBlock.add($k.id & "|" & code(k.source) & "|" & (if k.age.len > 0: k.age else: "unbekannt") & "|" & k.title & "\n")
     knownBlock.add("\n")
+  # Short property names: the model repeats them for every item, and output tokens are the
+  # expensive ones (see the legend in the system prompt).
   var itemProps = %*{
-    "id": {"type": "integer"},
-    "category": {"type": "string", "enum": cats},
-    "importance_score": {"type": "integer"},
-    "one_line_summary": {"type": "string"},
-    "story_ref": {"type": "integer"},
-    "headline": {"type": "string"},
-    "timeless": {"type": "boolean"},
-    "content_type": {"type": "string", "enum": ContentTypes}}
-  var required = @["id", "category", "importance_score", "one_line_summary", "story_ref", "headline", "timeless", "content_type"]
+    "i": {"type": "integer"},
+    "c": {"type": "string", "enum": cats},
+    "s": {"type": "integer"},
+    "u": {"type": "string"},
+    "r": {"type": "integer"},
+    "h": {"type": "string"},
+    "t": {"type": "boolean"},
+    "k": {"type": "string", "enum": ContentTypes}}
+  var required = @["i", "c", "s", "u", "r", "h", "t", "k"]
   if reasoning:
-    itemProps["reasoning"] = %*{"type": "string"}
-    required.add("reasoning")
+    itemProps["w"] = %*{"type": "string"}
+    required.add("w")
   let schema = %*{
     "type": "object",
     "properties": {"items": {"type": "array", "items": {
@@ -216,10 +239,22 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     "temperature": 0,
     "messages": [
       {"role": "system", "content": systemPrompt(reasoning)},
-      {"role": "user", "content": nowLine & "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & clickLine & "\n" &
+      {"role": "user", "content":
+        # static lines first, then the ones that change per request: together with the system
+        # prompt and the schema this keeps the longest possible prefix identical between
+        # requests, which the API caches at a discount (from 1024 tokens on)
+        "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & nowLine & clickLine & "\n" &
         legend & knownBlock & "Zu bewertende Meldungen:\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
+
+proc parseUsage*(root: JsonNode): TokenUsage =
+  ## The API's `usage` block; cached tokens are reported under prompt_tokens_details.
+  if root.kind == JObject and root.hasKey("usage") and root["usage"].kind == JObject:
+    let u = root["usage"]
+    result.promptTokens = u{"prompt_tokens"}.getInt(0)
+    result.completionTokens = u{"completion_tokens"}.getInt(0)
+    result.cachedTokens = u{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
 
 proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                       knownIds: seq[int] = @[]): AiOutcome =
@@ -238,23 +273,24 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
       return AiOutcome(ok: false, error: "refused")
     let content = parseJson(message["content"].getStr())
     for entry in content["items"]:
-      if entry.kind != JObject or not entry.hasKey("id") or entry["id"].kind != JInt: continue
-      let id = entry["id"].getInt()
+      if entry.kind != JObject or not entry.hasKey("i") or entry["i"].kind != JInt: continue
+      let id = entry["i"].getInt()
       if id notin validIds: continue
-      var category = entry{"category"}.getStr()
+      var category = entry{"c"}.getStr()
       if category notin cats: category = FallbackCategory
-      let score = clamp(entry{"importance_score"}.getInt(), 1, 10)
-      var storyRef = entry{"story_ref"}.getInt(0)
+      let score = clamp(entry{"s"}.getInt(), 1, 10)
+      var storyRef = entry{"r"}.getInt(0)
       if storyRef != id and storyRef notin validIds and storyRef notin knownIds: storyRef = 0
       result.ratings.add(AiRating(id: id, category: category, score: score,
-                                  summary: entry{"one_line_summary"}.getStr().strip(),
+                                  summary: entry{"u"}.getStr().strip(),
                                   storyRef: storyRef,
-                                  headline: clip(entry{"headline"}.getStr(), MaxHeadlineChars),
-                                  timeless: entry{"timeless"}.getBool(false),
-                                  contentType: (let t = entry{"content_type"}.getStr(); if t in ContentTypes: t else: "standard"),
-                                  reasoning: clip(entry{"reasoning"}.getStr(), MaxReasoningChars)))
+                                  headline: clip(entry{"h"}.getStr(), MaxHeadlineChars),
+                                  timeless: entry{"t"}.getBool(false),
+                                  contentType: (let k = entry{"k"}.getStr(); if k in ContentTypes: k else: "standard"),
+                                  reasoning: clip(entry{"w"}.getStr(), MaxReasoningChars)))
     result.ok = result.ratings.len > 0
     if not result.ok: result.error = "no usable ratings"
+    result.usage = parseUsage(root)
   except CatchableError as err:
     result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 

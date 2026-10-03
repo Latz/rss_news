@@ -22,6 +22,7 @@ var
   aiFailed: bool
   embedKeys: seq[string]             # headlineKey of each article in the running embedding request
   clicks: seq[ClickEntry]            # reader's recent clicks, newest first
+  usageDay: UsageDay                 # today's API token consumption (usage.json)
 
 proc refreshUi() =
   setBoard(board)
@@ -33,7 +34,9 @@ proc saveState() =
 proc aiStatus(): string =
   if not aiAvailable(settings.ai): "KI aus – Rohdaten"
   elif aiFailed: "KI nicht erreichbar – Rohdaten"
-  else: "KI aktiv"
+  else:
+    let used = usageText(usageDay)
+    if used.len > 0: "KI aktiv · " & used else: "KI aktiv"
 
 proc startAi() =
   ## Sends all still-unrated articles as one batch (never articles already rated).
@@ -43,7 +46,7 @@ proc startAi() =
   let pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours)
   if pending.len == 0: return
   aiKeysInFlight = pending.mapIt(headlineKey(board[it]))
-  let ctx = knownContext(board, pending)
+  let ctx = knownContext(board, pending, pending.mapIt(board[it]))
   aiKnownKeys = ctx.indices.mapIt(headlineKey(board[it]))
   let items = toAiItems(pending.mapIt(board[it]), snippetChars = settings.ai.snippetChars)
   if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), ctx.items, gApp.hwnd, WM_AIDONE):
@@ -76,6 +79,8 @@ proc onEmbedDone() =
         board[idx].emb = outcome.vectors[slot]
         embedded.add(idx)
     let merged = clusterByEmbedding(board, embedded, settings.ai.clusterThreshold)
+    addUsage(usageDay, TokenUsage(), embedTokens = outcome.tokens)
+    saveUsage(usageDay)
     saveArticles(board)
     refreshUi()
     setStatus(aiStatus() & (if merged > 0: " · " & $merged & " per Embedding gebündelt" else: ""))
@@ -96,12 +101,15 @@ proc onAiDone() =
   var knownIdx: seq[int]
   for k in aiKnownKeys: knownIdx.add(keyToIdx.getOrDefault(k, -1))
   applyRatings(board, indices, outcome, knownIdx)
+  if outcome.ok:
+    addUsage(usageDay, outcome.usage)
+    saveUsage(usageDay)
   aiFailed = not outcome.ok
   aiKeysInFlight = @[]
   aiKnownKeys = @[]
   saveArticles(board)
   refreshUi()
-  setStatus(if outcome.ok: "KI aktiv" else: "KI-Fehler (" & outcome.error & ") – Rohdaten")
+  setStatus(if outcome.ok: aiStatus() else: "KI-Fehler (" & outcome.error & ") – Rohdaten")
   if outcome.ok: startAi() # more than maxBatch pending: next chunk
 
 proc doRefresh(manual = false) =
@@ -151,6 +159,7 @@ proc main() =
   board = newestFirst(loadArticles())
   seen = loadSeen()
   clicks = loadClicks()
+  usageDay = loadUsage()
   feedStates = loadFeedStates()
   for h in board: seen[headlineKey(h)] = max(seen.getOrDefault(headlineKey(h)), h.firstSeenTime.toUnix())
 
