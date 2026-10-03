@@ -1,0 +1,3 @@
+* text=auto
+*.nim text eol=lf
+*.nimble text eol=lf
