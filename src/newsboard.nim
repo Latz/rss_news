@@ -8,7 +8,7 @@ import winim/lean
 import winim/shell
 import newsboard/[config, model, dedup, store, fetcher, trend]
 import newsboard/fetcher/imagefetch
-import newsboard/ai/[aiservice, aithread, embeddings]
+import newsboard/ai/[aiservice, aithread, embeddings, topics]
 import newsboard/ui/[app, settingsdialog]
 
 var
@@ -23,6 +23,8 @@ var
   aiFailed: bool
   embedKeys: seq[string]             # headlineKey of each article in the running embedding request
   clicks: seq[ClickEntry]            # reader's recent clicks, newest first
+  signals: seq[SignalEntry]          # explicit feedback: saved / dismissed stories, newest first
+  topicHints: TopicHints             # topics learned from the reader's behaviour (topics.json)
   usageDay: UsageDay                 # today's API token consumption (usage.json)
 
 proc refreshUi() =
@@ -52,8 +54,33 @@ proc startAi() =
   let context = knownContext(board, pending, pending.mapIt(board[it]))
   aiKnownKeys = context.indices.mapIt(headlineKey(board[it]))
   let items = toAiItems(pending.mapIt(board[it]), snippetChars = settings.ai.snippetChars)
-  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), context.items, gApp.hwnd, WM_AIDONE):
+  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), context.items, topicHints, gApp.hwnd, WM_AIDONE):
     setStatus("KI bewertet " & $items.len & " neue Meldungen…")
+
+proc startTopics() =
+  ## Distils saved / opened / dismissed titles into the boost / suppress lists once enough new
+  ## signals have piled up (and at most every few hours).
+  if not aiAvailable(settings.ai) or not settings.ai.useClicks or topicsBusy() or not topicsDue(topicHints): return
+  var positive = signalTitles(signals, skSave, MaxTitlesPerGroup)
+  for click in clicks:
+    if positive.len >= MaxTitlesPerGroup: break
+    if click.title notin positive: positive.add(click.title)
+  let negative = signalTitles(signals, skDismiss, MaxTitlesPerGroup)
+  if positive.len == 0 and negative.len == 0: return
+  discard topicsAsync(settings.ai, positive, negative, topicHints, gApp.hwnd, WM_TOPICSDONE)
+
+proc onTopicsDone() =
+  let (ready, outcome) = pollTopics()
+  if not ready: return
+  topicHints.updatedAt = getTime().toUnix()   # on failure too: the next attempt waits for the gap
+  if outcome.ok:
+    topicHints.boost = outcome.hints.boost
+    topicHints.suppress = outcome.hints.suppress
+    topicHints.pending = 0
+    addUsage(usageDay, outcome.usage)
+    saveUsage(usageDay)
+  saveTopics(topicHints)
+  setStatus(aiStatus())
 
 proc startPipeline() =
   ## Optional embedding stage first (cluster near-same stories so only one of them reaches
@@ -162,6 +189,8 @@ proc main() =
   board = newestFirst(loadArticles())
   seen = loadSeen()
   clicks = loadClicks()
+  signals = loadSignals()
+  topicHints = loadTopics()
   usageDay = loadUsage()
   feedStates = loadFeedStates()
   gApp.trend = loadTrend()
@@ -173,6 +202,7 @@ proc main() =
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore)
   setCategories(feedsCfg.categories)
+  setDismissed(dismissedKeys(signals))
   setStatus(aiStatus())
   if board.len > 0:
     gApp.lastUpdate = getTime()
@@ -181,8 +211,10 @@ proc main() =
   gApp.onFetchDone = onFetchDone
   gApp.onAiDone = onAiDone
   gApp.onEmbedDone = onEmbedDone
+  gApp.onTopicsDone = onTopicsDone
   gApp.onTick = proc () =
     doRefresh()
+    startTopics()
     startAi() # retries articles whose last AI attempt failed (capped by MaxAiTries)
   gApp.onRefresh = proc () = doRefresh(manual = true)
   gApp.onToggleTop = proc () =
@@ -219,10 +251,23 @@ proc main() =
     proc (): int =
       result = clicks.len
       clicks = @[]
-      saveClicks(clicks))
+      saveClicks(clicks),
+    proc (): TopicHints = topicHints,
+    proc () =
+      topicHints = TopicHints()
+      saveTopics(topicHints))
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)
     saveClicks(clicks)
+    inc topicHints.pending
+    saveTopics(topicHints)
+  gApp.onSignal = proc (headline: Headline, kind: SignalKind) =
+    recordSignal(signals, headline, kind)
+    saveSignals(signals)
+    inc topicHints.pending
+    saveTopics(topicHints)
+    setDismissed(dismissedKeys(signals))   # a dismissed story disappears at once
+    startTopics()
   gApp.onOpenFeeds = proc () = openInEditor(feedsFile())
   gApp.onOpenSettings = proc () = openInEditor(settingsFile())
   gApp.onGeom = savePosition

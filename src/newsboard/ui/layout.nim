@@ -92,12 +92,14 @@ proc timeAdjust*(ageSecs: int64, timeless: bool): int =
 
 proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
                  now: Time = getTime(), minScore: int = 0,
-                 lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10): View =
+                 lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
+                 dismissed: HashSet[string] = initHashSet[string]()): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
   ## hero = most important story (effective AI score, then recency) among those
   ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
   ## Rated stories below `minScore` are hidden (counted in `hidden`); unrated
   ## ones always show. Without AI scores this degrades to plain "newest first".
+  ## Stories whose lead key is in `dismissed` (reader feedback) are left out entirely.
   ## Sticky hero: while `lock` (the previous hero) is younger than `holdSeconds` and still
   ## eligible, it stays hero unless another story reaches `breakScore` and outscores it.
   result.hero = -1
@@ -135,6 +137,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   var candidates: seq[int]   # board indices of the story leads shown in this tab
   for boardIndex, headline in board:
     if leadOf(boardIndex) != boardIndex or not inTab(headline, tab): continue
+    if dismissed.len > 0 and headlineKey(headline) in dismissed: continue   # hidden by the reader
     if headline.contentType == "sponsored":   # advertising never shows, whatever the minimum score
       inc result.hidden
       continue

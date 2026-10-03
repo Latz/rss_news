@@ -163,6 +163,78 @@ proc saveClicks*(clicks: seq[ClickEntry], path: string = clicksFile()) =
     clicksJson.add(%*{"title": click.title, "source": click.source, "category": click.category, "time": click.time})
   writeFileAtomic(path, clicksJson.pretty)
 
+# -- explicit feedback: saved / dismissed articles -----------------------------
+
+const MaxStoredSignals* = 300
+
+type SignalEntry* = object
+  key*, title*, source*, category*: string   # key = headlineKey of the story's lead
+  kind*: SignalKind
+  time*: int64
+
+proc signalsFile*(): string = dataDir() / "signals.json"
+proc topicsFile*(): string = dataDir() / "topics.json"
+
+proc recordSignal*(signals: var seq[SignalEntry], headline: Headline, kind: SignalKind, now: Time = getTime()) =
+  ## Newest first. A story has at most one signal: a later one (save after dismiss) replaces it.
+  let key = headlineKey(headline)
+  signals.keepItIf(it.key != key)
+  signals.insert(SignalEntry(key: key, title: headline.title, source: headline.feedTitle,
+                             category: headline.category, kind: kind, time: now.toUnix()), 0)
+  if signals.len > MaxStoredSignals: signals.setLen(MaxStoredSignals)
+
+proc dismissedKeys*(signals: seq[SignalEntry]): HashSet[string] =
+  result = initHashSet[string]()
+  for signal in signals:
+    if signal.kind == skDismiss: result.incl(signal.key)
+
+proc signalTitles*(signals: seq[SignalEntry], kind: SignalKind, limit: int): seq[string] =
+  ## Titles of the newest `limit` signals of a kind.
+  for signal in signals:
+    if signal.kind == kind and signal.title notin result:
+      result.add(signal.title)
+      if result.len >= limit: break
+
+proc loadSignals*(path: string = signalsFile()): seq[SignalEntry] =
+  if not fileExists(path): return @[]
+  try:
+    let root = parseJson(readFile(path))
+    if root.kind == JArray:
+      for entry in root:
+        if entry.kind == JObject and entry{"key"}.getStr().len > 0:
+          result.add(SignalEntry(key: entry{"key"}.getStr(), title: entry{"title"}.getStr(), source: entry{"source"}.getStr(),
+                                 category: entry{"category"}.getStr(),
+                                 kind: (if entry{"kind"}.getStr() == "save": skSave else: skDismiss),
+                                 time: entry{"time"}.getBiggestInt()))
+  except CatchableError:
+    result = @[]
+
+proc saveSignals*(signals: seq[SignalEntry], path: string = signalsFile()) =
+  createDir(path.parentDir)
+  var signalsJson = newJArray()
+  for signal in signals:
+    signalsJson.add(%*{"key": signal.key, "title": signal.title, "source": signal.source, "category": signal.category,
+                       "kind": (if signal.kind == skSave: "save" else: "dismiss"), "time": signal.time})
+  writeFileAtomic(path, signalsJson.pretty)
+
+proc loadTopics*(path: string = topicsFile()): TopicHints =
+  ## topics.json: {"user_interests": {"boost_topics": [...], "suppress_topics": [...]}, "updatedAt": n, "pending": n}
+  if not fileExists(path): return
+  try:
+    let root = parseJson(readFile(path))
+    let interests = root{"user_interests"}
+    for topic in interests{"boost_topics"}.getElems(): result.boost.add(topic.getStr())
+    for topic in interests{"suppress_topics"}.getElems(): result.suppress.add(topic.getStr())
+    result.updatedAt = root{"updatedAt"}.getBiggestInt()
+    result.pending = root{"pending"}.getInt()
+  except CatchableError:
+    result = TopicHints()
+
+proc saveTopics*(hints: TopicHints, path: string = topicsFile()) =
+  createDir(path.parentDir)
+  writeFileAtomic(path, (%*{"user_interests": {"boost_topics": hints.boost, "suppress_topics": hints.suppress},
+                            "updatedAt": hints.updatedAt, "pending": hints.pending}).pretty)
+
 # -- token usage ----------------------------------------------------------
 
 type UsageDay* = object

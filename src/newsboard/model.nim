@@ -65,6 +65,18 @@ proc displayTime*(h: Headline): Time =
   if h.publishedTime.toUnix() > 0: h.publishedTime else: h.firstSeenTime
 
 type
+  SignalKind* = enum
+    ## Explicit reader feedback on an article (context menu).
+    skSave,      ## "Merken": more like this
+    skDismiss    ## "Ausblenden": less like this, and the story disappears
+
+  TopicHints* = object
+    ## The reader's learned topics, distilled by the AI from saved / opened / dismissed articles
+    ## (ai/topics.nim) and sent along with every rating request. Persisted in topics.json.
+    boost*, suppress*: seq[string]
+    updatedAt*: int64    # unix time of the last distillation (0 = never)
+    pending*: int        # new signals since then
+
   ClickStats* = object
     ## How often the reader clicked articles of each category / source
     ## (time-weighted: a click loses half its weight every ClickHalfLifeDays). Sent to the AI instead of titles.

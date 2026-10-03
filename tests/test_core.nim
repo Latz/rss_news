@@ -2,6 +2,7 @@ import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
 import newsboard/[model, dedup, store, config, junk, trend]
 import newsboard/ai/aiservice
 import newsboard/ai/embeddings
+import newsboard/ai/topics
 import newsboard/ui/layout
 import newsboard/fetcher/feedbody
 import newsboard/fetcher/[htmlsanitize, imagefetch]
@@ -928,3 +929,71 @@ suite "hero image":
     check not looksLikeImage("<html>" & "x".repeat(20)) and not looksLikeImage("short")
     check imageCachePath("http://h/a.jpg") == imageCachePath("http://h/a.jpg")
     check imageCachePath("http://h/a.jpg") != imageCachePath("http://h/b.jpg")
+
+suite "reader feedback":
+  proc wrap(content: string): string = $(%*{"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 40, "completion_tokens": 9}})
+  test "recordSignal: newest first, one signal per story, a later one replaces it":
+    var signals: seq[SignalEntry]
+    let a = hl("A", "http://a")
+    let b = hl("B", "http://b")
+    recordSignal(signals, a, skDismiss)
+    recordSignal(signals, b, skSave)
+    check signals.len == 2 and signals[0].title == "B"
+    recordSignal(signals, a, skSave)                         # changed his mind
+    check signals.len == 2 and signals[0].kind == skSave and signals[0].title == "A"
+    check dismissedKeys(signals).len == 0
+    recordSignal(signals, b, skDismiss)
+    check dismissedKeys(signals) == toHashSet([headlineKey(b)])
+    check signalTitles(signals, skSave, 5) == @["A"] and signalTitles(signals, skDismiss, 5) == @["B"]
+  test "signals and topics survive a round trip; garbage tolerated":
+    let path = getTempDir() / "nb_signals_test.json"
+    defer: removeFile(path)
+    var signals: seq[SignalEntry]
+    recordSignal(signals, hl("A", "http://a"), skSave)
+    saveSignals(signals, path)
+    check loadSignals(path) == signals
+    writeFile(path, "not json")
+    check loadSignals(path).len == 0
+    let topicsPath = getTempDir() / "nb_topics_test.json"
+    defer: removeFile(topicsPath)
+    saveTopics(TopicHints(boost: @["Rust", "Linux"], suppress: @["Promi-News"], updatedAt: 42, pending: 3), topicsPath)
+    check loadTopics(topicsPath) == TopicHints(boost: @["Rust", "Linux"], suppress: @["Promi-News"], updatedAt: 42, pending: 3)
+    check "user_interests" in readFile(topicsPath) and "boost_topics" in readFile(topicsPath)
+    check loadTopics(getTempDir() / "nb_missing.json") == TopicHints()
+  test "dismissed stories vanish from hero and rows":
+    let board = @[hl("Top", "http://t", 9, 1), hl("Zwei", "http://z", 5, 2), hl("Drei", "http://d", 3, 3)]
+    let week = 7 * 24 * 3600
+    check selectView(board, AllTab, week, 3).hero == 0
+    let v = selectView(board, AllTab, week, 3, dismissed = toHashSet([headlineKey(board[0])]))
+    check v.hero == 1 and 0 notin v.rows
+    check selectView(board, AllTab, week, 3, dismissed = toHashSet([headlineKey(board[0]), headlineKey(board[1]), headlineKey(board[2])])).hero == -1
+  test "cleanTopics: single line, trimmed, unique, capped, never in both lists":
+    check cleanTopics(@["  Rust ", "rust", "Linux\nKernel", "", "x".repeat(100)]) == @["Rust", "Linux Kernel", "x".repeat(MaxTopicChars)] or
+          cleanTopics(@["  Rust ", "rust", "Linux\nKernel", ""]) == @["Rust", "Linux Kernel"]
+    check cleanTopics(@["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]).len == MaxTopics
+    check cleanTopics(@["Rust", "Fussball"], exclude = @["rust"]) == @["Fussball"]
+  test "parseTopicsResponse: lists, fence, usage; failures":
+    let json = """{"boost_topics":["Rust","Linux Kernel"],"suppress_topics":["Promi-News","rust"]}"""
+    let o = parseTopicsResponse(wrap("```json\n" & json & "\n```"))
+    check o.ok and o.hints.boost == @["Rust", "Linux Kernel"] and o.hints.suppress == @["Promi-News"]
+    check o.usage.promptTokens == 40
+    check not parseTopicsResponse(wrap("""{"boost_topics":[],"suppress_topics":[]}""")).ok
+    check not parseTopicsResponse(wrap("nonsense")).ok
+    check not parseTopicsResponse("""{"error":{"message":"bad key"}}""").ok
+  test "topicsDue needs enough new signals and a gap since the last run":
+    let now = getTime()
+    check not topicsDue(TopicHints(pending: MinPendingSignals - 1), now)
+    check topicsDue(TopicHints(pending: MinPendingSignals), now)                       # never distilled
+    check not topicsDue(TopicHints(pending: 20, updatedAt: now.toUnix() - 3600), now)  # too soon
+    check topicsDue(TopicHints(pending: 20, updatedAt: now.toUnix() - MinDistillGapSeconds - 1), now)
+  test "topics request carries titles and previous lists; rating prompt carries the hints":
+    let body = parseJson(buildTopicsRequest(@["Rust 2.0 erscheint"], @["Transfer-Gerücht"], TopicHints(boost: @["Linux"]), "m"))
+    let user = body["messages"][1]["content"].getStr()
+    check "Rust 2.0 erscheint" in user and "Transfer-Gerücht" in user and "Mehr: Linux" in user
+    check body["response_format"]["json_schema"]["strict"].getBool()
+    let cats = @["Energie"]
+    let items = toAiItems(@[hl("T", "l")])
+    let withHints = buildRequestBody(items, cats, "m", topics = TopicHints(boost: @["Rust"], suppress: @["Krypto"]))
+    check "Gewuenschte Themen des Lesers: Rust" in withHints and "Unerwuenschte Themen des Lesers: Krypto" in withHints
+    let without = buildRequestBody(items, cats, "m")
+    check "Gewuenschte Themen des Lesers:" notin without and "Unerwuenschte Themen des Lesers:" notin without

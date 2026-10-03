@@ -21,6 +21,7 @@ const
   WM_AIDONE*    = WM_APP + 2
   WM_EMBEDDONE* = WM_APP + 3
   WM_IMAGEDONE* = WM_APP + 4
+  WM_TOPICSDONE* = WM_APP + 5
   HeroImageWidth = 160'i32      # hero picture box (pixels); the picture is cover-cropped into it
   HeroImageHeight = 120'i32
   HeroImageGap = 14'f32
@@ -36,6 +37,8 @@ const
   IdSettings = 1004
   IdQuit    = 1005
   IdGear    = 1006
+  IdSave    = 1007
+  IdDismiss = 1008
   ClassName = "NewsboardWindow"
 
 type
@@ -84,10 +87,12 @@ type
     heroImage: DecodedImage
     heroBitmap, heroBrush: ComP
     failedImages: HashSet[string]
+    dismissed: HashSet[string]   # headlineKeys the reader hid (signals.json)
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
-    onFetchDone*, onAiDone*, onEmbedDone*: proc ()
+    onFetchDone*, onAiDone*, onEmbedDone*, onTopicsDone*: proc ()
+    onSignal*: proc (headline: Headline, kind: SignalKind)   # context-menu feedback on an article
     onArticleClick*: proc (headline: Headline)   # called before the article opens in the browser
 
 var gApp*: App
@@ -229,7 +234,8 @@ proc syncHeroImage(app: var App) =
 proc recompute(app: var App) =
   let lock = app.heroLocks.getOrDefault(app.activeTab)
   app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
-                        lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore)
+                        lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore,
+                        dismissed = app.dismissed)
   recordScores(app.trend, app.view.leadScores)
   if app.expandedHeroKey != app.view.heroKey: app.expandedHeroKey = ""
   if app.view.heroKey.len == 0: app.heroLocks.del(app.activeTab)
@@ -259,6 +265,11 @@ proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int
   gApp.heroMaxAgeSecs = heroMaxAgeHours * 3600
   gApp.heroHoldSeconds = heroHoldHours * 3600
   gApp.heroBreakScore = heroBreakScore
+  recompute(gApp)
+  requestRender()
+
+proc setDismissed*(keys: HashSet[string]) =
+  gApp.dismissed = keys
   recompute(gApp)
   requestRender()
 
@@ -554,8 +565,13 @@ proc updateHover(app: var App, x, y: float32) =
     app.hoverGear = hit.gear; app.hoverPill = hit.pill; app.hoverSource = hit.source
     requestRender()
 
-proc showMenu(app: var App, x, y: int32) =
+proc showMenu(app: var App, x, y: int32, target: int = -1) =
+  ## `target` = board index of the article under the cursor (-1 = none): adds the feedback entries.
   let menu = CreatePopupMenu()
+  if target >= 0:
+    discard AppendMenuW(menu, MF_STRING, IdSave, "Merken – mehr davon")
+    discard AppendMenuW(menu, MF_STRING, IdDismiss, "Ausblenden – weniger davon")
+    discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
   discard AppendMenuW(menu, MF_STRING, IdRefresh, "Jetzt aktualisieren")
   discard AppendMenuW(menu, UINT(MF_STRING or (if app.alwaysOnTop: MF_CHECKED else: 0)), IdTop, "Immer im Vordergrund")
   discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
@@ -573,6 +589,9 @@ proc showMenu(app: var App, x, y: int32) =
   of IdRefresh: call(app.onRefresh)
   of IdTop: call(app.onToggleTop)
   of IdGear: call(app.onGear)
+  of IdSave, IdDismiss:
+    if target >= 0 and target < app.board.len and not app.onSignal.isNil:
+      app.onSignal(app.board[target], if chosenCommand.int == IdSave: skSave else: skDismiss)
   of IdFeeds: call(app.onOpenFeeds)
   of IdSettings: call(app.onOpenSettings)
   of IdQuit: call(app.onQuit)
@@ -672,7 +691,14 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     var y = GET_Y_LPARAM(lParam)
     if x == -1 and y == -1:
       let bounds = windowRect(); x = bounds.x; y = bounds.y
-    showMenu(gApp, x.int32, y.int32)
+    var target = -1
+    if not (x == -1 and y == -1):   # opened by mouse: which article is under the cursor?
+      var clientPoint = POINT(x: LONG(x), y: LONG(y))
+      discard ScreenToClient(hwnd, addr clientPoint)
+      let hit = hitTest(gApp, clientPoint.x.float32, clientPoint.y.float32)
+      if hit.hero and gApp.view.hero >= 0: target = gApp.view.hero
+      elif hit.row >= 0 and hit.row < gApp.view.rows.len: target = gApp.view.rows[hit.row]
+    showMenu(gApp, x.int32, y.int32, target)
     result = 0
   of WM_EXITSIZEMOVE:
     if not gApp.onGeom.isNil: gApp.onGeom()
@@ -705,6 +731,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     result = 0
   of WM_EMBEDDONE:
     if not gApp.onEmbedDone.isNil: gApp.onEmbedDone()
+    result = 0
+  of WM_TOPICSDONE:
+    if not gApp.onTopicsDone.isNil: gApp.onTopicsDone()
     result = 0
   of WM_AIDONE:
     if not gApp.onAiDone.isNil: gApp.onAiDone()

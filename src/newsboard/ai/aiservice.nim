@@ -174,6 +174,7 @@ Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alt
 Gib fuer jede zu bewertende id genau einen Eintrag zurueck. Bekannte Meldungen werden nicht bewertet.
 Falls angegeben, zeigt das Klickverhalten (zeitlich gewichtete Klickzahl je Kategorie und Quelle, juengere Klicks zaehlen mehr), was den Leser tatsaechlich interessiert: gewichte Meldungen aus oft angeklickten Kategorien/Quellen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ab.
 Wenn der Leser Interessen angegeben hat, erhalten dazu passende Meldungen einen hoeheren importance_score; Meldungen ohne Bezug werden nach den allgemeinen Kriterien bewertet, nicht abgewertet.
+Falls gewuenschte bzw. unerwuenschte Themen des Lesers angegeben sind (aus seinem Verhalten gelernt): passende Meldungen 1-2 Punkte hoeher bzw. niedriger bewerten (der Score bleibt in 1..10), alle anderen unveraendert.
 
 """
 
@@ -183,7 +184,7 @@ proc systemPrompt*(reasoning: bool): string =
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
                        interests: string = "", clicks: ClickStats = ClickStats(),
                        known: seq[AiItem] = @[], reasoning: bool = false,
-                       now: Time = getTime()): string =
+                       now: Time = getTime(), topics: TopicHints = TopicHints()): string =
   let cats = allowedCategories(categories)
   const weekdays = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
   let local = now.local()
@@ -191,6 +192,8 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
                 weekdays[ord(local.weekday)] & ", Ortszeit)\n"
   let interest = clip(interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
   let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
+  let topicLines = (if topics.boost.len > 0: "Gewuenschte Themen des Lesers: " & topics.boost.join(", ") & "\n" else: "") &
+                   (if topics.suppress.len > 0: "Unerwuenschte Themen des Lesers: " & topics.suppress.join(", ") & "\n" else: "")
   var clickLine = ""
   if clicks.total >= MinClicksForStats:
     proc formatStats(entries: seq[tuple[name: string, n: float]]): string =
@@ -243,7 +246,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
         # static lines first, then the ones that change per request: together with the system
         # prompt and the schema this keeps the longest possible prefix identical between
         # requests, which the API caches at a discount (from 1024 tokens on)
-        "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & nowLine & clickLine & "\n" &
+        "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & topicLines & nowLine & clickLine & "\n" &
         legend & knownBlock & "Zu bewertende Meldungen:\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
@@ -409,7 +412,8 @@ proc chatUrl*(baseUrl: string): string =
   baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
 
 proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
-                clicks: ClickStats = ClickStats(), known: seq[AiItem] = @[]): AiOutcome =
+                clicks: ClickStats = ClickStats(), known: seq[AiItem] = @[],
+                topics: TopicHints = TopicHints()): AiOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread.
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
   let apiKey = effectiveApiKey(ai)
@@ -420,7 +424,7 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
     let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
                             buildRequestBody(items, categories, ai.model, ai.interests,
                                              if ai.useClicks: clicks else: ClickStats(),
-                                             known, ai.reasoning), apiKey)
+                                             known, ai.reasoning, topics = (if ai.useClicks: topics else: TopicHints())), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return AiOutcome(ok: false, error: "HTTP " & $response.statusCode)
     result = parseAiResponse(response.body, items.mapIt(it.id), categories, known.mapIt(it.id))

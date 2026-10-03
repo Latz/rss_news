@@ -5,7 +5,7 @@
 
 import std/strutils
 import winim/lean
-import ../config
+import ../config, ../model
 import ../ai/aiservice
 
 const
@@ -23,6 +23,9 @@ const
   IdClearClicks = 111
   IdReasoning = 112
   IdMinScore = 113
+  IdTopicsBoost = 114
+  IdTopicsSuppress = 115
+  IdResetTopics = 116
   IdOk      = IDOK.int
   IdCancel  = IDCANCEL.int
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
@@ -33,6 +36,8 @@ var
   gSave: proc (ai: AiSettings)
   gClearClicks: proc (): int            # returns how many clicks were forgotten
   gRerate: proc (ai: AiSettings): int   # saves, resets the newest ratings; returns how many
+  gGetTopics: proc (): TopicHints       # the topics learned from the reader's behaviour
+  gResetTopics: proc ()                 # forgets them
   gCategories: seq[string]
   gMaxBatch, gTimeout: int   # carried through unchanged (not editable here)
 
@@ -71,6 +76,14 @@ proc add(parent: HWND, className, text: string, style: DWORD, x, y, width, heigh
                            parent, HMENU(id), GetModuleHandleW(nil), nil)
   setFont(result)
 
+proc topicsLine(topics: seq[string]): string =
+  if topics.len == 0: "(noch nichts gelernt)" else: topics.join(", ")
+
+proc showTopics(dlg: HWND) =
+  let hints = if gGetTopics.isNil: TopicHints() else: gGetTopics()
+  discard SetWindowTextW(GetDlgItem(dlg, IdTopicsBoost.int32), "Mehr davon: " & topicsLine(hints.boost))
+  discard SetWindowTextW(GetDlgItem(dlg, IdTopicsSuppress.int32), "Weniger davon: " & topicsLine(hints.suppress))
+
 proc runTest(dlg: HWND) =
   let aiSettings = collect(dlg)
   let label = GetDlgItem(dlg, IdResult.int32)
@@ -107,6 +120,9 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       discard SetWindowTextW(GetDlgItem(hwnd, IdResult.int32),
         if rerateCount == 0: "Nichts zu bewerten (oder KI aus / kein Key)."
         else: "Neubewertung gestartet: " & $rerateCount & " Meldungen.")
+    of IdResetTopics:
+      if not gResetTopics.isNil: gResetTopics()
+      showTopics(hwnd)
     of IdOk:
       if not gSave.isNil: gSave(collect(hwnd))
       discard DestroyWindow(hwnd)
@@ -124,12 +140,15 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
 
 proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          onSave: proc (ai: AiSettings), onRerate: proc (ai: AiSettings): int,
-                         onClearClicks: proc (): int) =
+                         onClearClicks: proc (): int, getTopics: proc (): TopicHints,
+                         onResetTopics: proc ()) =
   if gDlg != 0:
     discard SetForegroundWindow(gDlg); return
   gSave = onSave
   gRerate = onRerate
   gClearClicks = onClearClicks
+  gGetTopics = getTopics
+  gResetTopics = onResetTopics
   gCategories = categories
   gMaxBatch = ai.maxBatch; gTimeout = ai.timeoutSec
   if gFont == 0:
@@ -146,7 +165,7 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   discard RegisterClassExW(addr wc)
 
   const DialogWidth = 500'i32
-  const DialogHeight = 660'i32
+  const DialogHeight = 780'i32
   var ownerRect: RECT
   discard GetWindowRect(owner, addr ownerRect)
   let dialogX = ownerRect.left + ((ownerRect.right - ownerRect.left) - DialogWidth) div 2
@@ -159,7 +178,7 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   let labelX = 20'i32         # left margin of the labels
   let fieldX = 150'i32
   let fieldWidth = DialogWidth - fieldX - 36
-  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, DialogWidth - 36, 556)
+  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, DialogWidth - 36, 676)
   discard add(dlg, "STATIC", "Anbieter", DWORD(SS_LEFT), labelX, 40, 120, 22)
   discard add(dlg, "STATIC", "OpenAI", DWORD(SS_LEFT), fieldX, 40, fieldWidth, 22)
   let enableCheckbox = add(dlg, "BUTTON", "KI-Bewertung aktivieren", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), fieldX, 68, fieldWidth, 24, IdEnable)
@@ -205,6 +224,12 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   discard add(dlg, "BUTTON", "Verbindung testen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX, 500, 150, 28, IdTest)
   discard add(dlg, "BUTTON", "Alle neu bewerten", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX + 160, 500, 160, 28, IdRerate)
   discard add(dlg, "STATIC", "", DWORD(SS_LEFT), labelX, 536, DialogWidth - 36 - 20, 22, IdResult)
+
+  discard add(dlg, "STATIC", "Gelernte Themen", DWORD(SS_LEFT), labelX, 574, 120, 22)
+  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), fieldX, 574, fieldWidth, 40, IdTopicsBoost)
+  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), fieldX, 618, fieldWidth, 40, IdTopicsSuppress)
+  discard add(dlg, "BUTTON", "Themen zurücksetzen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX, 662, 150, 28, IdResetTopics)
+  showTopics(dlg)
 
   discard add(dlg, "BUTTON", "OK", DWORD(BS_DEFPUSHBUTTON or WS_TABSTOP), DialogWidth - 36 - 180, DialogHeight - 86, 84, 28, IdOk)
   discard add(dlg, "BUTTON", "Abbrechen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), DialogWidth - 36 - 90, DialogHeight - 86, 90, 28, IdCancel)
