@@ -1,7 +1,7 @@
 ## Pure view logic (no Win32): which article is the hero, which fill the
 ## compact rows, the window regions, hit-testing and relative timestamps.
 
-import std/[times, algorithm, strutils, unicode, tables]
+import std/[times, algorithm, strutils, unicode, tables, sets]
 import ../model, ../config, ../dedup
 
 type
@@ -13,7 +13,7 @@ type
     ## articles of the same story that were folded into it.
     members*: int         # articles in the story, lead included
     others*: seq[string]  # distinct source names besides the lead's own
-    effScore*: int        # AI score, +1 per extra source (max +2), capped at 10
+    effScore*: int        # AI score, +1 per extra source (max +2), +/- time adjustment, within 1..10
     latest*: Time         # newest member's time -- what the story is sorted by
 
   View* = object
@@ -33,12 +33,26 @@ const
   StatusH* = 26'f32
   HeroH* = 184'f32
   MaxPerSource* = 2   # rows per feed before other feeds get a turn
+  DiversityPenalty* = 1.0   # score points a row loses per article of its topic already shown
+  AgePenaltyPerDay* = 1.0   # score points a story loses per day of age when picking rows
+  FreshHours*       = 6     # stories younger than this get FreshBonus
+  StaleHours*       = 24    # stories older than this lose StalePenalty (unless timeless)
+  FreshBonus*       = 1     # = +10..15 on a 100-point scale
+  StalePenalty*     = 2     # = -20 on a 100-point scale
+  UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
 
 proc contains*(r: Box, px, py: float32): bool =
   px >= r.x and px < r.x + r.w and py >= r.y and py < r.y + r.h
 
 proc inTab(h: Headline, tab: string): bool =
   tab == AllTab or h.category == tab
+
+proc timeAdjust*(ageSecs: int64, timeless: bool): int =
+  ## Score adjustment for the age of a story: fresh news is lifted, day-old news
+  ## sinks, except for timeless pieces (exclusive interviews, deep analyses).
+  if ageSecs < FreshHours * 3600: FreshBonus
+  elif ageSecs > StaleHours * 3600 and not timeless: -StalePenalty
+  else: 0
 
 proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
                  now: Time = getTime(), minScore: int = 0): View =
@@ -64,7 +78,9 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     info[lead] = li
   for i, h in board:
     var li = info[i]
-    li.effScore = if h.aiDone: min(10, h.score + min(li.others.len, 2)) else: h.score
+    li.effScore = if h.aiDone:
+                    clamp(h.score + min(li.others.len, 2) + timeAdjust((now - li.latest).inSeconds, h.timeless), 1, 10)
+                  else: h.score
     info[i] = li
 
   var idx: seq[int]
@@ -82,22 +98,36 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     if info[i].latest < cutoff: continue
     if best < 0 or info[i].effScore > info[best].effScore: best = i
   result.hero = if best >= 0: best else: idx[0]
-  # Source diversity: one chatty feed must not fill every row. First pass allows
-  # MaxPerSource rows per feed (the hero counts), then leftovers fill free slots.
+  # Rows: greedy pick by  score - age penalty - topic-repeat penalty. A topic
+  # (category) already on screen -- the hero counts -- costs DiversityPenalty
+  # points, so between stories of *similar* score the one from a new topic wins,
+  # while a clearly more important story still beats variety. One chatty feed
+  # is additionally capped at MaxPerSource rows in a first pass (leftovers fill
+  # free slots afterwards). Ties go to the newer story (idx is newest-first).
   var perSource = initCountTable[string]()
+  var perTopic = initCountTable[string]()
   perSource.inc(board[result.hero].feedUrl)
-  var skipped: seq[int]
-  for i in idx:
-    if i == result.hero: continue
-    if result.rows.len >= subRows: break
-    if perSource.getOrDefault(board[i].feedUrl) < MaxPerSource:
-      perSource.inc(board[i].feedUrl)
-      result.rows.add(i)
-    else:
-      skipped.add(i)
-  for i in skipped:
-    if result.rows.len >= subRows: break
-    result.rows.add(i)
+  perTopic.inc(board[result.hero].category)
+  var taken = initHashSet[int]()
+  taken.incl(result.hero)
+  proc rank(i: int): float =
+    let score = if board[i].aiDone: info[i].effScore.float else: UnratedScore
+    let ageDays = max(0.0, (now - info[i].latest).inSeconds.float / 86400.0)
+    score - AgePenaltyPerDay * ageDays - DiversityPenalty * perTopic.getOrDefault(board[i].category).float
+  for capped in [true, false]:
+    while result.rows.len < subRows:
+      var best = -1
+      var bestRank = 0.0
+      for i in idx:
+        if i in taken: continue
+        if capped and perSource.getOrDefault(board[i].feedUrl) >= MaxPerSource: continue
+        let r = rank(i)
+        if best < 0 or r > bestRank: best = i; bestRank = r
+      if best < 0: break
+      taken.incl(best)
+      perSource.inc(board[best].feedUrl)
+      perTopic.inc(board[best].category)
+      result.rows.add(best)
   result.rows.sort(proc(a, b: int): int = cmp(info[b].latest.toUnix(), info[a].latest.toUnix()))
   result.info = initTable[int, ClusterInfo]()
   result.info[result.hero] = info[result.hero]

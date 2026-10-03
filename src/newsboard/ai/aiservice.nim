@@ -39,6 +39,7 @@ type
     summary*: string
     storyRef*: int          # id of the lead article of the same story (own id / 0 = alone)
     headline*, reasoning*: string
+    timeless*: bool         # exclusive interview / deep analysis: its value does not expire with the day
 
   AiOutcome* = object
     ok*: bool
@@ -124,7 +125,8 @@ Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alt
   4-6 relevante Routine, Hintergrund, Analysen;
   1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert.
   Nutze die ganze Skala; die meisten Meldungen liegen zwischen 3 und 6.
-- Aktualitaet: Die aktuelle Zeit steht oben in der Anfrage, das Alter in jeder Zeile. Aktuelles verdraengt Aelteres: frische Ereignisse erhalten mehr Dringlichkeit, aeltere verlieren an Relevanz. Hoechstwerte nach Alter: aelter als ca. 1 Tag hoechstens 7, aelter als ca. 3 Tage hoechstens 5, aelter als ca. 7 Tage hoechstens 3 - ausser die Meldung hat ausserordentliche Tragweite, die ueber den Tag hinaus anhaelt. Beachte auch Zeitangaben im Titel (heute, gestern, Wochentage) im Vergleich zur aktuellen Zeit.
+- Alter: Bewerte die inhaltliche Wichtigkeit unabhaengig vom Alter; die App rechnet die Aktualitaet selbst ein (Bonus unter 6 Stunden, Abzug nach ueber 24 Stunden). Die aktuelle Zeit oben in der Anfrage dient nur dazu, Zeitangaben im Titel (heute, gestern, Wochentage) einzuordnen.
+- timeless: true NUR bei einem herausragenden Exklusiv-Interview oder einer umfassenden Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt; sonst false.
 - Abzuege: Ziehe 2 Punkte (mindestens bis zur Untergrenze 1) ab bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), stark reisserischen Clickbait-Titeln (Superlative, Zurueckhalten der Pointe, Fragen als Schlagzeile) und Meldungen ohne Substanz (Wiederholung bekannter Fakten ohne Neuigkeit, leere Teaser, Werbung, Gewinnspiele). Der Abzug gilt zusaetzlich zu den Baendern und Alters-Hoechstwerten und schliesst Interessen-/Klick-Aufschlaege nicht aus, hebt aber nie einen Score ueber 10 oder unter 1.
 - one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
 - story_ref: Ganzzahl. Behandeln mehrere Zeilen dasselbe konkrete Ereignis (nicht nur dasselbe Thema) - auch im Vergleich mit den "bereits bekannten Meldungen" (ids ueber 1000) - nenne bei jeder dieser Zeilen die id der informativsten davon; eine bekannte Meldung hat Vorrang, wenn sie das Ereignis schon abdeckt. Sonst die eigene id.
@@ -179,8 +181,9 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     "importance_score": {"type": "integer"},
     "one_line_summary": {"type": "string"},
     "story_ref": {"type": "integer"},
-    "headline": {"type": "string"}}
-  var required = @["id", "category", "importance_score", "one_line_summary", "story_ref", "headline"]
+    "headline": {"type": "string"},
+    "timeless": {"type": "boolean"}}
+  var required = @["id", "category", "importance_score", "one_line_summary", "story_ref", "headline", "timeless"]
   if reasoning:
     itemProps["reasoning"] = %*{"type": "string"}
     required.add("reasoning")
@@ -230,6 +233,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                                   summary: entry{"one_line_summary"}.getStr().strip(),
                                   storyRef: storyRef,
                                   headline: clip(entry{"headline"}.getStr(), MaxHeadlineChars),
+                                  timeless: entry{"timeless"}.getBool(false),
                                   reasoning: clip(entry{"reasoning"}.getStr(), MaxReasoningChars)))
     result.ok = result.ratings.len > 0
     if not result.ok: result.error = "no usable ratings"
@@ -262,6 +266,7 @@ proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutco
       h.category = r.category
       h.heroTitle = r.headline
       h.reasoning = r.reasoning
+      h.timeless = r.timeless
       rated[r.id - 1] = true
     # clustering pass after all ratings are in, in response order
     for r in outcome.ratings:

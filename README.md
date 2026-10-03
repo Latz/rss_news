@@ -22,6 +22,12 @@ and gets +1 score per extra source (max +2). Important stories and clusters get 
 Optional in the settings window: a one-sentence reason per score ("Warum: ...", costs output tokens) and a
 minimum score below which rated stories are hidden (status bar: "N ausgeblendet").
 
+The rows below the hero are picked by score, age and topic: between stories of similar score (about one point apart)
+the one from a topic not yet on screen wins; a clearly more important story still beats variety.
+
+Scores age live: stories under 6 hours old get +1, stories over 24 hours old lose 2 (exclusive interviews and deep
+analyses flagged `timeless` by the AI are exempt); this also drives the hero choice and the minimum-score filter.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

@@ -113,7 +113,8 @@ suite "ai":
     let body = parseJson(buildRequestBody(items, cats, "m", now = noon))
     check body["messages"][1]["content"].getStr().startsWith("Aktuelle Zeit: 2026-10-03 12:30 (Samstag, Ortszeit)")
     let sys = body["messages"][0]["content"].getStr()
-    check "aelter als ca. 3 Tage hoechstens 5" in sys and "aktuelle Zeit" in sys
+    check "unabhaengig vom Alter" in sys and "timeless" in sys and "Bonus unter 6 Stunden" in sys
+    check "hoechstens 5" notin sys   # the old in-prompt age caps are gone: the app applies the age adjustment
   test "prompt penalises opinion pieces, clickbait and substance-free news":
     let sys = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))["messages"][0]["content"].getStr()
     check "Abzuege: Ziehe 2 Punkte" in sys and "Clickbait" in sys and "Meinungsstuecken" in sys and "ohne Substanz" in sys
@@ -180,6 +181,48 @@ suite "layout":
     var many: seq[Headline]
     for i in 0 ..< 20: many.add(hl("t" & $i, $i))
     check selectView(many, AllTab, 86400, 5).rows.len == 5
+  test "similar scores prefer topic variety, clearly higher scores still win":
+    proc topic(title, cat: string, score, ageH: int): Headline =
+      result = hl(title, title, score, ageH, cat)
+      result.aiDone = true
+      result.feedUrl = title   # distinct feeds: keep the per-source cap out of this test
+    var board = @[topic("Hero", "Politik", 9, 1), topic("Tech", "Technik", 5, 1)]
+    for i in 0 ..< 4: board.add(topic("Pol" & $i, "Politik", 6, 2))
+    board.add(topic("Sport", "Sport", 2, 2))
+    let v = selectView(board, AllTab, 24 * 3600, 3)
+    check v.hero == 0
+    check 1 in v.rows                    # Technik (5) beats a 4th-ranked Politik (6) because the topic is new...
+    check 6 notin v.rows                 # ...but Sport (2) is too much lower than Politik to be preferred
+    var board2 = board
+    board2[1].score = 2                  # Technik now clearly less important: no variety bonus can save it
+    check 1 notin selectView(board2, AllTab, 24 * 3600, 3).rows
+  test "no AI scores: topics still alternate":
+    var board: seq[Headline]
+    for i in 0 ..< 4:
+      var a = hl("a" & $i, "a" & $i, 0, 1 + i, "Politik"); a.feedUrl = "fa" & $i; board.add(a)
+    var t = hl("t", "t", 0, 6, "Technik"); t.feedUrl = "ft"; board.add(t)
+    let v = selectView(board, AllTab, 24 * 3600, 2)
+    check 4 in v.rows                    # the older Technik article makes it in next to the newest Politik ones
+  test "timeAdjust: fresh bonus, stale penalty, timeless exempt":
+    check timeAdjust(2 * 3600, false) == FreshBonus
+    check timeAdjust(12 * 3600, false) == 0
+    check timeAdjust(30 * 3600, false) == -StalePenalty
+    check timeAdjust(30 * 3600, true) == 0
+    check timeAdjust(6 * 3600, false) == 0 and timeAdjust(24 * 3600, false) == 0   # boundaries are neutral
+  test "stale high score sinks below a fresh lower one; timeless keeps its place; stale falls under minScore":
+    proc rated(title: string, score, ageH: int): Headline =
+      result = hl(title, title, score, ageH)
+      result.aiDone = true
+      result.feedUrl = title
+    let week = 7 * 24 * 3600
+    var board = @[rated("alt9", 9, 30), rated("frisch7", 7, 2)]
+    check selectView(board, AllTab, week, 3).hero == 1           # 9-2=7 vs 7+1=8
+    board[0].timeless = true
+    check selectView(board, AllTab, week, 3).hero == 0           # 9 vs 8
+    let old4 = @[rated("alt4", 4, 30), rated("frisch5", 5, 3)]
+    let v = selectView(old4, AllTab, week, 3, minScore = 3)      # 4-2=2 < 3 hidden, 5+1=6 shown
+    check v.hidden == 1 and v.hero == 1
+    check selectView(@[rated("x", 10, 1)], AllTab, week, 3).info[0].effScore == 10   # clamped
   test "relative time":
     let n = getTime()
     check relativeTime(n - initDuration(minutes = 5), n) == "vor 5 Min"
@@ -263,9 +306,9 @@ suite "story clustering":
     let v = selectView(board, AllTab, 24 * 3600, 6)
     check 1 notin v.rows and v.hero != 1                    # the member is folded away
     check v.info[0].others == @["B"] and v.info[0].members == 2
-    check v.info[0].effScore == 7                           # 6 + one extra source
+    check v.info[0].effScore == 8                           # 6 + one extra source + fresh bonus
     check v.hero == 2 or v.hero == 0                        # tie between Lead(7) and Solo(7): newer story wins
-    check v.info[v.hero].effScore == 7
+    check v.info[v.hero].effScore == 8
     let hidden = selectView(board, AllTab, 24 * 3600, 6, minScore = 5)
     check hidden.hidden == 1 and 3 notin hidden.rows and hidden.hero != 3
     check 4 in hidden.rows or hidden.hero == 4              # unrated is never hidden
@@ -280,6 +323,6 @@ suite "settings and storage for clustering":
     check back.ai.minScore == 4 and back.ai.reasoning
   test "articles keep heroTitle, reasoning and clusterOf":
     var h = art("T", "t", "S", 7, 1, true)
-    h.heroTitle = "Kopf"; h.reasoning = "weil"; h.clusterOf = "k"
+    h.heroTitle = "Kopf"; h.reasoning = "weil"; h.clusterOf = "k"; h.timeless = true
     let back = headlineFromJson(toJson(h))
-    check back.heroTitle == "Kopf" and back.reasoning == "weil" and back.clusterOf == "k"
+    check back.heroTitle == "Kopf" and back.reasoning == "weil" and back.clusterOf == "k" and back.timeless

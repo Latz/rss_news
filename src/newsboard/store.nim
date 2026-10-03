@@ -57,7 +57,7 @@ proc toJson*(h: Headline): JsonNode =
      "published": h.published, "publishedTime": h.publishedTime.toUnix(), "guid": h.guid,
      "feedUrl": h.feedUrl, "category": h.category, "firstSeen": h.firstSeenTime.toUnix(),
      "aiDone": h.aiDone, "aiTries": h.aiTries, "score": h.score, "aiSummary": h.aiSummary,
-     "heroTitle": h.heroTitle, "reasoning": h.reasoning, "clusterOf": h.clusterOf}
+     "heroTitle": h.heroTitle, "reasoning": h.reasoning, "clusterOf": h.clusterOf, "timeless": h.timeless}
 
 proc headlineFromJson*(n: JsonNode): Headline =
   proc s(key: string): string =
@@ -70,6 +70,7 @@ proc headlineFromJson*(n: JsonNode): Headline =
                     heroTitle: s("heroTitle"), reasoning: s("reasoning"), clusterOf: s("clusterOf"),
                     publishedTime: fromUnix(i("publishedTime")), firstSeenTime: fromUnix(i("firstSeen")),
                     aiTries: i("aiTries"), score: i("score"))
+  result.timeless = n.hasKey("timeless") and n["timeless"].kind == JBool and n["timeless"].getBool()
   result.aiDone = n.hasKey("aiDone") and n["aiDone"].kind == JBool and n["aiDone"].getBool()
 
 proc loadArticles*(path: string = articlesFile()): seq[Headline] =
