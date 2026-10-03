@@ -57,7 +57,8 @@ proc toJson*(h: Headline): JsonNode =
      "published": h.published, "publishedTime": h.publishedTime.toUnix(), "guid": h.guid,
      "feedUrl": h.feedUrl, "category": h.category, "firstSeen": h.firstSeenTime.toUnix(),
      "aiDone": h.aiDone, "aiTries": h.aiTries, "score": h.score, "aiSummary": h.aiSummary,
-     "heroTitle": h.heroTitle, "reasoning": h.reasoning, "clusterOf": h.clusterOf, "timeless": h.timeless}
+     "heroTitle": h.heroTitle, "reasoning": h.reasoning, "clusterOf": h.clusterOf, "timeless": h.timeless,
+     "contentType": h.contentType}
 
 proc headlineFromJson*(n: JsonNode): Headline =
   proc s(key: string): string =
@@ -67,7 +68,7 @@ proc headlineFromJson*(n: JsonNode): Headline =
   result = Headline(title: s("title"), link: s("link"), summary: s("summary"),
                     feedTitle: s("feedTitle"), published: s("published"), guid: s("guid"),
                     feedUrl: s("feedUrl"), category: s("category"), aiSummary: s("aiSummary"),
-                    heroTitle: s("heroTitle"), reasoning: s("reasoning"), clusterOf: s("clusterOf"),
+                    heroTitle: s("heroTitle"), reasoning: s("reasoning"), clusterOf: s("clusterOf"), contentType: s("contentType"),
                     publishedTime: fromUnix(i("publishedTime")), firstSeenTime: fromUnix(i("firstSeen")),
                     aiTries: i("aiTries"), score: i("score"))
   result.timeless = n.hasKey("timeless") and n["timeless"].kind == JBool and n["timeless"].getBool()

@@ -28,6 +28,10 @@ the one from a topic not yet on screen wins; a clearly more important story stil
 Scores age live: stories under 6 hours old get +1, stories over 24 hours old lose 2 (exclusive interviews and deep
 analyses flagged `timeless` by the AI are exempt); this also drives the hero choice and the minimum-score filter.
 
+The AI also classifies each article (`breaking`, `analysis`, `roundup`, `sponsored`, `standard`): sponsored
+posts are hidden, link dumps / weekly reviews / podcast episodes are capped at score 5, breaking news and analyses get +1.
+A story counts as covered by several sources only when they come from different publishers (domains), not just different feeds.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

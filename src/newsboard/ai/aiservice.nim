@@ -39,6 +39,7 @@ type
     summary*: string
     storyRef*: int          # id of the lead article of the same story (own id / 0 = alone)
     headline*, reasoning*: string
+    contentType*: string    # one of ContentTypes
     timeless*: bool         # exclusive interview / deep analysis: its value does not expire with the day
 
   AiOutcome* = object
@@ -79,7 +80,7 @@ proc knownContext*(board: seq[Headline], excludeIdx: seq[int], now: Time = getTi
   ## KnownIdBase + 1 + position; `indices[position]` is the board index.
   for i, h in board:
     if result.items.len >= MaxKnown: break
-    if i in excludeIdx or not h.aiDone or h.clusterOf.len > 0: continue
+    if i in excludeIdx or not h.aiDone or h.clusterOf.len > 0 or h.contentType == "sponsored": continue
     if (now - h.displayTime()).inSeconds > KnownMaxAgeSecs: continue
     result.items.add(AiItem(id: KnownIdBase + 1 + result.items.len, source: h.feedTitle.replace("|", "/"),
                             age: ageLabel(h.displayTime(), now),
@@ -126,8 +127,9 @@ Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alt
   1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert.
   Nutze die ganze Skala; die meisten Meldungen liegen zwischen 3 und 6.
 - Alter: Bewerte die inhaltliche Wichtigkeit unabhaengig vom Alter; die App rechnet die Aktualitaet selbst ein (Bonus unter 6 Stunden, Abzug nach ueber 24 Stunden). Die aktuelle Zeit oben in der Anfrage dient nur dazu, Zeitangaben im Titel (heute, gestern, Wochentage) einzuordnen.
+- content_type: genau einer von breaking (echte Eilmeldung oder Erstbericht), analysis (technische Analyse oder Tiefenanalyse mit eigener Recherche), roundup (Linkschleuder, woechentlicher Rueckblick, Podcast-Episode ohne eigene neue Meldung), sponsored (Werbung, gesponserter Beitrag, Produktwerbung, Gewinnspiel), standard (alles andere). Im Zweifel standard.
 - timeless: true NUR bei einem herausragenden Exklusiv-Interview oder einer umfassenden Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt; sonst false.
-- Abzuege: Ziehe 2 Punkte (mindestens bis zur Untergrenze 1) ab bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), stark reisserischen Clickbait-Titeln (Superlative, Zurueckhalten der Pointe, Fragen als Schlagzeile) und Meldungen ohne Substanz (Wiederholung bekannter Fakten ohne Neuigkeit, leere Teaser, Werbung, Gewinnspiele). Der Abzug gilt zusaetzlich zu den Baendern und Alters-Hoechstwerten und schliesst Interessen-/Klick-Aufschlaege nicht aus, hebt aber nie einen Score ueber 10 oder unter 1.
+- Abzuege: Ziehe 2 Punkte (mindestens bis zur Untergrenze 1) ab bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), stark reisserischen Clickbait-Titeln (Superlative, Zurueckhalten der Pointe, Fragen als Schlagzeile) und Meldungen ohne Substanz (Wiederholung bekannter Fakten ohne Neuigkeit, leere Teaser). Der Abzug gilt zusaetzlich zu den Baendern und Alters-Hoechstwerten und schliesst Interessen-/Klick-Aufschlaege nicht aus, hebt aber nie einen Score ueber 10 oder unter 1.
 - one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
 - story_ref: Ganzzahl. Behandeln mehrere Zeilen dasselbe konkrete Ereignis (nicht nur dasselbe Thema) - auch im Vergleich mit den "bereits bekannten Meldungen" (ids ueber 1000) - nenne bei jeder dieser Zeilen die id der informativsten davon; eine bekannte Meldung hat Vorrang, wenn sie das Ereignis schon abdeckt. Sonst die eigene id.
 - headline: neutrale, praegnante deutsche Ueberschrift (hoechstens 90 Zeichen, kein Clickbait, keine Wertung), aber NUR wenn importance_score >= 7 ist oder story_ref nicht die eigene id ist; sonst ein leerer String."""
@@ -182,8 +184,9 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     "one_line_summary": {"type": "string"},
     "story_ref": {"type": "integer"},
     "headline": {"type": "string"},
-    "timeless": {"type": "boolean"}}
-  var required = @["id", "category", "importance_score", "one_line_summary", "story_ref", "headline", "timeless"]
+    "timeless": {"type": "boolean"},
+    "content_type": {"type": "string", "enum": ContentTypes}}
+  var required = @["id", "category", "importance_score", "one_line_summary", "story_ref", "headline", "timeless", "content_type"]
   if reasoning:
     itemProps["reasoning"] = %*{"type": "string"}
     required.add("reasoning")
@@ -234,6 +237,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                                   storyRef: storyRef,
                                   headline: clip(entry{"headline"}.getStr(), MaxHeadlineChars),
                                   timeless: entry{"timeless"}.getBool(false),
+                                  contentType: (let t = entry{"content_type"}.getStr(); if t in ContentTypes: t else: "standard"),
                                   reasoning: clip(entry{"reasoning"}.getStr(), MaxReasoningChars)))
     result.ok = result.ratings.len > 0
     if not result.ok: result.error = "no usable ratings"
@@ -267,6 +271,7 @@ proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutco
       h.heroTitle = r.headline
       h.reasoning = r.reasoning
       h.timeless = r.timeless
+      h.contentType = r.contentType
       rated[r.id - 1] = true
     # clustering pass after all ratings are in, in response order
     for r in outcome.ratings:

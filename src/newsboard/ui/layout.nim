@@ -13,6 +13,7 @@ type
     ## articles of the same story that were folded into it.
     members*: int         # articles in the story, lead included
     others*: seq[string]  # distinct source names besides the lead's own
+    pubs*: seq[string]    # independent publishers in the story, lead's first
     effScore*: int        # AI score, +1 per extra source (max +2), +/- time adjustment, within 1..10
     latest*: Time         # newest member's time -- what the story is sorted by
 
@@ -39,6 +40,8 @@ const
   StaleHours*       = 24    # stories older than this lose StalePenalty (unless timeless)
   FreshBonus*       = 1     # = +10..15 on a 100-point scale
   StalePenalty*     = 2     # = -20 on a 100-point scale
+  RoundupCap*       = 5     # link dumps / weekly reviews / podcasts never score above this (= 50/100)
+  PreferredBonus*   = 1     # breaking news, first reports and technical analyses are preferred
   UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
 
 proc contains*(r: Box, px, py: float32): bool =
@@ -66,26 +69,36 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   template leadOf(i: int): int = leadIndex(board, byKey, i)
   var info = initTable[int, ClusterInfo]()
   for i, h in board:
-    info[i] = ClusterInfo(members: 1, latest: h.displayTime())
+    info[i] = ClusterInfo(members: 1, latest: h.displayTime(), pubs: @[publisherOf(h)])
   for i, h in board:
     let lead = leadOf(i)
     if lead == i: continue
     var li = info[lead]
     inc li.members
-    if h.feedTitle.len > 0 and h.feedTitle != board[lead].feedTitle and h.feedTitle notin li.others:
-      li.others.add(h.feedTitle)
+    let pub = publisherOf(h)
+    if pub notin li.pubs:   # "independent" = a different publisher, not just a different feed
+      li.pubs.add(pub)
+      li.others.add(if h.feedTitle.len > 0: h.feedTitle else: pub)
     if h.displayTime() > li.latest: li.latest = h.displayTime()
     info[lead] = li
   for i, h in board:
     var li = info[i]
-    li.effScore = if h.aiDone:
-                    clamp(h.score + min(li.others.len, 2) + timeAdjust((now - li.latest).inSeconds, h.timeless), 1, 10)
-                  else: h.score
+    if h.aiDone:
+      var score = h.score + min(li.others.len, 2) + timeAdjust((now - li.latest).inSeconds, h.timeless)
+      if h.contentType in ["breaking", "analysis"]: score += PreferredBonus
+      score = clamp(score, 1, 10)
+      if h.contentType == "roundup": score = min(score, RoundupCap)
+      li.effScore = score
+    else:
+      li.effScore = h.score
     info[i] = li
 
   var idx: seq[int]
   for i, h in board:
     if leadOf(i) != i or not inTab(h, tab): continue
+    if h.contentType == "sponsored":   # advertising never shows, whatever the minimum score
+      inc result.hidden
+      continue
     if minScore > 0 and h.aiDone and info[i].effScore < minScore:
       inc result.hidden
       continue

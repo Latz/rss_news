@@ -45,3 +45,19 @@ proc leadIndex*(board: seq[Headline], byKey: Table[string, int], i: int): int =
     if nxt == cur: return cur
     cur = nxt
   cur
+
+proc publisherOf*(h: Headline): string =
+  ## The publisher behind an article's feed, used to count "independent" sources:
+  ## the registrable domain of the feed URL (www.spiegel.de and spiegel.de/wirtschaft
+  ## are one publisher; bbc.co.uk keeps three labels). Falls back to the raw feed
+  ## URL or the feed title when the URL has no host.
+  var host = ""
+  try: host = parseUri(h.feedUrl).hostname.toLowerAscii()
+  except ValueError: discard
+  if host.len == 0: return if h.feedUrl.len > 0: h.feedUrl else: h.feedTitle
+  let labels = host.split('.')
+  if labels.len <= 2: return host
+  let tld = labels[^1]
+  let second = labels[^2]
+  let take = if tld.len == 2 and second in ["co", "com", "org", "net", "gov", "ac", "edu"]: 3 else: 2
+  labels[max(0, labels.len - take) .. ^1].join(".")

@@ -3,6 +3,12 @@
 
 import std/times
 
+const
+  ContentTypes* = ["breaking", "analysis", "roundup", "sponsored", "standard"]
+    ## AI classification of an article: breaking = real breaking news / first report,
+    ## analysis = technical or in-depth analysis, roundup = link dump / weekly review /
+    ## podcast episode without news of its own, sponsored = advertising, standard = rest.
+
 type
   Headline* = object
     title*: string
@@ -21,6 +27,7 @@ type
     aiSummary*: string      # one-line summary from the AI ("" -> fall back to `summary`)
     heroTitle*: string      # neutral headline written by the AI ("" -> show `title`)
     reasoning*: string      # the AI's one-sentence reason for the score (only if enabled)
+    contentType*: string    # one of ContentTypes ("" = unclassified = standard)
     timeless*: bool         # AI: exclusive interview / deep analysis -- exempt from the age penalty
     clusterOf*: string      # headlineKey of the lead article of this story ("" = own lead)
 

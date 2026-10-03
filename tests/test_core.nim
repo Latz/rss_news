@@ -231,6 +231,7 @@ suite "layout":
 proc art(title, link, source: string, score = 0, ageH = 1, done = false): Headline =
   result = hl(title, link, score, ageH)
   result.feedTitle = source
+  result.feedUrl = "https://" & source.toLowerAscii() & ".example/rss"   # one publisher per source name
   result.aiDone = done
 
 suite "story clustering":
@@ -326,3 +327,77 @@ suite "settings and storage for clustering":
     h.heroTitle = "Kopf"; h.reasoning = "weil"; h.clusterOf = "k"; h.timeless = true
     let back = headlineFromJson(toJson(h))
     check back.heroTitle == "Kopf" and back.reasoning == "weil" and back.clusterOf == "k" and back.timeless
+
+suite "cross-coverage and content types":
+  let cats = @["Energie", "Umwelt"]
+  proc story(title, host: string, score = 6, ageH = 10, kind = "standard"): Headline =
+    result = hl(title, title, score, ageH)
+    result.feedTitle = title
+    result.feedUrl = "https://" & host & "/feed"
+    result.aiDone = true
+    result.contentType = kind
+
+  test "publisherOf: registrable domain, www and subdomains stripped, co.uk kept":
+    check publisherOf(Headline(feedUrl: "https://www.theguardian.com/environment/rss")) == "theguardian.com"
+    check publisherOf(Headline(feedUrl: "https://newsfeed.zeit.de/index")) == "zeit.de"
+    check publisherOf(Headline(feedUrl: "https://feeds.bbc.co.uk/news/rss.xml")) == "bbc.co.uk"
+    check publisherOf(Headline(feedUrl: "https://spiegel.de/a")) == publisherOf(Headline(feedUrl: "https://www.spiegel.de/b"))
+    check publisherOf(Headline(feedUrl: "", feedTitle: "Nur Titel")) == "Nur Titel"
+    check publisherOf(Headline(feedUrl: "kein-host")) == "kein-host"
+
+  test "independent = different publisher: two feeds of one publisher count once, three publishers give +2":
+    var board = @[story("Lead", "a.de"), story("Zweit", "www.a.de"), story("Dritt", "b.de"), story("Viert", "c.de")]
+    board[1].clusterOf = headlineKey(board[0])
+    var v = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check v.info[0].others.len == 0 and v.info[0].members == 2    # same publisher: no cross-coverage
+    check v.info[0].effScore == 6
+    board[2].clusterOf = headlineKey(board[0])
+    v = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check v.info[0].others == @["Dritt"] and v.info[0].effScore == 7
+    board[3].clusterOf = headlineKey(board[0])
+    v = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check v.info[0].others.len == 2 and v.info[0].effScore == 8   # 3 independent publishers: +2
+
+  test "content types: sponsored hidden, roundup capped, breaking/analysis preferred":
+    let week = 7 * 24 * 3600
+    var board = @[story("Werbung", "ad.de", 9, 10, "sponsored"), story("Rueckblick", "r.de", 9, 10, "roundup"),
+                  story("Eilmeldung", "e.de", 5, 10, "breaking"), story("Analyse", "t.de", 5, 10, "analysis"),
+                  story("Normal", "n.de", 5, 10, "standard"), story("Alt-unklassifiziert", "u.de", 5, 10, "")]
+    let v = selectView(board, AllTab, week, 6)
+    check v.hidden == 1 and v.hero != 0 and 0 notin v.rows         # sponsored is gone even with minScore 0
+    check selectView(board, AllTab, week, 6, minScore = 0).hidden == 1
+    var all = v.rows
+    all.add(v.hero)
+    var eff: seq[int] = @[0, 0, 0, 0, 0, 0]
+    for i in all: eff[i] = v.info[i].effScore
+    check eff[1] == RoundupCap                                       # 9 capped to 5
+    check eff[2] == 5 + PreferredBonus and eff[3] == 5 + PreferredBonus
+    check eff[4] == 5 and eff[5] == 5                                # standard / unclassified untouched
+    check v.hero != 1                                                # the capped roundup does not win the hero
+
+  test "content_type: parsed, unknown values become standard, schema enum and prompt definitions":
+    let content = $(%*{"items": [
+      {"id": 1, "category": "Energie", "importance_score": 5, "one_line_summary": "a", "story_ref": 1,
+       "headline": "", "timeless": false, "content_type": "roundup"},
+      {"id": 2, "category": "Energie", "importance_score": 5, "one_line_summary": "b", "story_ref": 2,
+       "headline": "", "timeless": false, "content_type": "irgendwas"}]})
+    let o = parseAiResponse($(%*{"choices": [{"message": {"content": content}}]}), @[1, 2], cats)
+    check o.ratings[0].contentType == "roundup" and o.ratings[1].contentType == "standard"
+    let body = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))
+    let props = body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
+    check props["properties"]["content_type"]["enum"].getElems().mapIt(it.getStr()) == @ContentTypes
+    check "content_type" in $props["required"]
+    let sys = body["messages"][0]["content"].getStr()
+    check "sponsored" in sys and "roundup" in sys and "Linkschleuder" in sys and "Erstbericht" in sys
+    check "leere Teaser, Werbung" notin sys                         # ads are a type now, not a penalty
+
+  test "applyRatings stores the type; knownContext skips sponsored; storage roundtrip":
+    var board = @[story("Neu", "n.de", 5, 1, ""), story("Bekannt", "b.de", 6, 2, "standard"),
+                  story("Anzeige", "ad.de", 6, 2, "sponsored")]
+    board[0].aiDone = false
+    applyRatings(board, @[0], AiOutcome(ok: true, ratings: @[AiRating(id: 1, category: "Energie", score: 5,
+                 summary: "s", contentType: "breaking")]))
+    check board[0].contentType == "breaking"
+    let ctx = knownContext(board, @[0])
+    check ctx.indices == @[1]
+    check headlineFromJson(toJson(board[2])).contentType == "sponsored"
