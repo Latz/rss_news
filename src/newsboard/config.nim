@@ -22,6 +22,7 @@ type
     embeddings*: bool       # cluster by embedding similarity before the ranking LLM (extra cheap request)
     embeddingModel*: string
     clusterThreshold*: float  # cosine similarity from which two articles are one story
+    maxAgeHours*: int       # articles older than this are never sent to the AI (0 = no limit)
     reasoning*: bool    # ask the AI for a one-sentence reason per score (more output tokens)
     minScore*: int      # hide rated articles below this score (0 = show everything)
     useClicks*: bool    # feed the reader's recent clicks into the prompt as interest hints
@@ -54,7 +55,7 @@ proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
-                          apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, embeddings: false,
+                          apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, embeddings: false,
                           embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: ""))
 
 proc defaultFeeds*(): FeedsConfig =
@@ -116,6 +117,7 @@ proc parseSettings*(text: string): Settings =
       boolField(a, "useClicks", result.ai.useClicks)
       boolField(a, "reasoning", result.ai.reasoning)
       intField(a, "minScore", result.ai.minScore, 0, 10)
+      intField(a, "maxAgeHours", result.ai.maxAgeHours, 0, 720)
       boolField(a, "embeddings", result.ai.embeddings)
       strField(a, "embeddingModel", result.ai.embeddingModel)
       floatField(a, "clusterThreshold", result.ai.clusterThreshold, 0.5, 0.99)
@@ -131,7 +133,7 @@ proc settingsToJson*(s: Settings): JsonNode =
     "ai": {"enabled": s.ai.enabled, "baseUrl": s.ai.baseUrl, "model": s.ai.model,
            "apiKey": s.ai.apiKey, "maxBatch": s.ai.maxBatch, "timeoutSec": s.ai.timeoutSec,
            "interests": s.ai.interests, "useClicks": s.ai.useClicks,
-           "reasoning": s.ai.reasoning, "minScore": s.ai.minScore,
+           "reasoning": s.ai.reasoning, "minScore": s.ai.minScore, "maxAgeHours": s.ai.maxAgeHours,
            "embeddings": s.ai.embeddings, "embeddingModel": s.ai.embeddingModel,
            "clusterThreshold": s.ai.clusterThreshold}}
 

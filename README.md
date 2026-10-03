@@ -45,6 +45,8 @@ request (`text-embedding-3-small`, 256 dimensions) and folded into the story of 
 >= `ai.clusterThreshold` (default 0.82; the ranking LLM then only sees the lead article). The AI's own clustering keeps
 working if this stage is off or fails. The threshold has not been tuned against real OpenAI vectors yet.
 
+Articles older than `ai.maxAgeHours` (default 36, 0 = no limit) are never sent to the AI; they stay visible, unrated.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

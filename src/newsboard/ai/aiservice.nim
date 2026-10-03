@@ -289,11 +289,18 @@ proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutco
   for slot, idx in indices:
     if idx >= 0 and not rated[slot]: inc board[idx].aiTries
 
-proc pendingForAi*(board: seq[Headline], maxBatch: int): seq[int] =
-  ## Board indices still worth sending: unrated and not out of retries, newest
-  ## first, capped at maxBatch.
+proc eligibleForAi*(h: Headline, maxAgeHours: int, now: Time = getTime()): bool =
+  ## Hard pre-filter: an article older than `maxAgeHours` is not worth a rating token (the
+  ## time weighting sinks it anyway). 0 = no limit.
+  maxAgeHours <= 0 or (now - h.displayTime()).inSeconds <= maxAgeHours.int64 * 3600
+
+proc pendingForAi*(board: seq[Headline], maxBatch: int, maxAgeHours: int = 0,
+                   now: Time = getTime()): seq[int] =
+  ## Board indices still worth sending: unrated, not out of retries, not folded into another
+  ## story (clusterOf) and not too old, newest first, capped at maxBatch.
   for i, h in board:
-    if not h.aiDone and h.aiTries < MaxAiTries and h.clusterOf.len == 0: result.add(i)
+    if not h.aiDone and h.aiTries < MaxAiTries and h.clusterOf.len == 0 and eligibleForAi(h, maxAgeHours, now):
+      result.add(i)
   # board is kept newest-first by the caller; just cap
   if result.len > maxBatch: result.setLen(maxBatch)
 

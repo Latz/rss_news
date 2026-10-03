@@ -40,7 +40,7 @@ proc startAi() =
   if not aiAvailable(settings.ai):
     setStatus(aiStatus()); return
   if aiBusy(): return
-  let pending = pendingForAi(board, settings.ai.maxBatch)
+  let pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours)
   if pending.len == 0: return
   aiKeysInFlight = pending.mapIt(headlineKey(board[it]))
   let ctx = knownContext(board, pending)
@@ -195,6 +195,7 @@ proc main() =
         setStatus(aiStatus()); return 0
       for i, h in board.mpairs:
         if i >= settings.ai.maxBatch: break
+        if not eligibleForAi(h, settings.ai.maxAgeHours): continue   # too old to be re-rated: keep its rating
         h.aiDone = false; h.aiTries = 0; h.clusterOf = ""   # re-rating also redoes the clustering
         result.inc
       startAi(),

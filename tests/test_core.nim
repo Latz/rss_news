@@ -568,3 +568,34 @@ suite "embedding clustering":
     check not embeddingsEnabled(AiSettings(enabled: false, apiKey: "k", embeddings: true))
     let h = mk("T", "t", @[1.0, 2.0, 2.0])
     check headlineFromJson(toJson(h)).emb == h.emb
+
+suite "age pre-filter before the AI":
+  proc old(title: string, ageH: int): Headline =
+    Headline(title: title, link: title, feedUrl: "f", publishedTime: getTime() - initDuration(hours = ageH))
+
+  test "pendingForAi skips articles older than maxAgeHours, 0 disables the filter":
+    let board = @[old("frisch", 2), old("knapp drunter", 35), old("alt", 40), old("sehr alt", 200)]
+    check pendingForAi(board, 10, 36) == @[0, 1]
+    check pendingForAi(board, 10, 0) == @[0, 1, 2, 3]
+    check pendingForAi(board, 10) == @[0, 1, 2, 3]                       # default: no limit
+    check pendingForAi(board, 1, 36) == @[0]                              # batch cap still applies
+
+  test "rated, retried-out and clustered articles stay out as before":
+    var board = @[old("a", 1), old("b", 1), old("c", 1), old("d", 1)]
+    board[0].aiDone = true
+    board[1].aiTries = MaxAiTries
+    board[2].clusterOf = "x"
+    check pendingForAi(board, 10, 36) == @[3]
+
+  test "no publish date falls back to firstSeenTime":
+    var h = Headline(title: "t", link: "t", feedUrl: "f")                  # publishedTime = epoch 0
+    h.firstSeenTime = getTime() - initDuration(hours = 5)
+    check eligibleForAi(h, 36)
+    h.firstSeenTime = getTime() - initDuration(hours = 100)
+    check not eligibleForAi(h, 36) and eligibleForAi(h, 0)
+
+  test "setting: default 36, clamped":
+    check parseSettings("{}").ai.maxAgeHours == 36
+    check parseSettings("""{"ai": {"maxAgeHours": 0}}""").ai.maxAgeHours == 0
+    check parseSettings("""{"ai": {"maxAgeHours": 99999}}""").ai.maxAgeHours == 720
+    check parseSettings($settingsToJson(Settings(ai: AiSettings(maxAgeHours: 12)))).ai.maxAgeHours == 12
