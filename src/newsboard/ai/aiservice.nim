@@ -85,6 +85,19 @@ proc knownContext*(board: seq[Headline], excludeIdx: seq[int], now: Time = getTi
                             title: clip(h.title, MaxKnownTitleChars).replace("|", "/")))
     result.indices.add(i)
 
+proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string], legend: string] =
+  ## Short codes (S1, S2, ...) for the source names in a request, in order of
+  ## first appearance, plus the legend line. Saves the repeated long names in
+  ## every item line. Unnamed sources share the code "S0".
+  var parts: seq[string]
+  result.codes = initTable[string, string]()
+  for it in items & known:
+    if it.source.len > 0 and not result.codes.hasKey(it.source):
+      let code = "S" & $(result.codes.len + 1)
+      result.codes[it.source] = code
+      parts.add(code & "=" & it.source)
+  result.legend = if parts.len > 0: "Quellen: " & parts.join(", ") & "\n" else: ""
+
 proc allowedCategories*(categories: seq[string]): seq[string] =
   result = categories.filterIt(it.len > 0)
   if FallbackCategory notin result: result.add(FallbackCategory)
@@ -103,7 +116,7 @@ const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz, damit Sc
 
 const
   SystemPromptHead = """Du bist Redakteur und priorisierst Nachrichten-Schlagzeilen.
-Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quelle|Alter|Titel|Teaser" und antworte ausschliesslich im vorgegebenen JSON-Schema.
+Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alter|Titel|Teaser" (die Zeile "Quellen:" loest die Codes auf, z. B. S1=Spiegel) und antworte ausschliesslich im vorgegebenen JSON-Schema.
 - category: genau eine der erlaubten Kategorien, die am besten zum Thema passt.
 - importance_score: Ganzzahl 1..10 nach diesen Baendern:
   9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr oder Ereignisse mit sehr breiter Wirkung;
@@ -112,6 +125,7 @@ Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quelle|Alter|Ti
   1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert.
   Nutze die ganze Skala; die meisten Meldungen liegen zwischen 3 und 6.
 - Aktualitaet: Die aktuelle Zeit steht oben in der Anfrage, das Alter in jeder Zeile. Aktuelles verdraengt Aelteres: frische Ereignisse erhalten mehr Dringlichkeit, aeltere verlieren an Relevanz. Hoechstwerte nach Alter: aelter als ca. 1 Tag hoechstens 7, aelter als ca. 3 Tage hoechstens 5, aelter als ca. 7 Tage hoechstens 3 - ausser die Meldung hat ausserordentliche Tragweite, die ueber den Tag hinaus anhaelt. Beachte auch Zeitangaben im Titel (heute, gestern, Wochentage) im Vergleich zur aktuellen Zeit.
+- Abzuege: Ziehe 2 Punkte (mindestens bis zur Untergrenze 1) ab bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), stark reisserischen Clickbait-Titeln (Superlative, Zurueckhalten der Pointe, Fragen als Schlagzeile) und Meldungen ohne Substanz (Wiederholung bekannter Fakten ohne Neuigkeit, leere Teaser, Werbung, Gewinnspiele). Der Abzug gilt zusaetzlich zu den Baendern und Alters-Hoechstwerten und schliesst Interessen-/Klick-Aufschlaege nicht aus, hebt aber nie einen Score ueber 10 oder unter 1.
 - one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
 - story_ref: Ganzzahl. Behandeln mehrere Zeilen dasselbe konkrete Ereignis (nicht nur dasselbe Thema) - auch im Vergleich mit den "bereits bekannten Meldungen" (ids ueber 1000) - nenne bei jeder dieser Zeilen die id der informativsten davon; eine bekannte Meldung hat Vorrang, wenn sie das Ereignis schon abdeckt. Sonst die eigene id.
 - headline: neutrale, praegnante deutsche Ueberschrift (hoechstens 90 Zeichen, kein Clickbait, keine Wertung), aber NUR wenn importance_score >= 7 ist oder story_ref nicht die eigene id ist; sonst ein leerer String."""
@@ -147,15 +161,17 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     if clicks.sources.len > 0: parts.add("Quellen: " & fmt(clicks.sources))
     if parts.len > 0:
       clickLine = "Klickverhalten des Lesers (" & $clicks.total & " Klicks, juengere zaehlen mehr) - " & parts.join("; ") & "\n"
+  let (codes, legend) = sourceCodes(items, known)
+  template code(src: string): string = codes.getOrDefault(src, "S0")
   var lines = ""
   for it in items:
-    lines.add($it.id & "|" & it.source & "|" & (if it.age.len > 0: it.age else: "unbekannt") & "|" &
+    lines.add($it.id & "|" & code(it.source) & "|" & (if it.age.len > 0: it.age else: "unbekannt") & "|" &
               it.title & "|" & it.snippet & "\n")
   var knownBlock = ""
   if known.len > 0:
     knownBlock = "Bereits bekannte Meldungen (nur fuer story_ref, nicht bewerten):\n"
     for k in known:
-      knownBlock.add($k.id & "|" & k.source & "|" & (if k.age.len > 0: k.age else: "unbekannt") & "|" & k.title & "\n")
+      knownBlock.add($k.id & "|" & code(k.source) & "|" & (if k.age.len > 0: k.age else: "unbekannt") & "|" & k.title & "\n")
     knownBlock.add("\n")
   var itemProps = %*{
     "id": {"type": "integer"},
@@ -181,7 +197,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     "messages": [
       {"role": "system", "content": systemPrompt(reasoning)},
       {"role": "user", "content": nowLine & "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & clickLine & "\n" &
-        knownBlock & "Zu bewertende Meldungen:\n" & lines}],
+        legend & knownBlock & "Zu bewertende Meldungen:\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
 

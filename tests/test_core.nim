@@ -64,7 +64,8 @@ suite "ai":
     let sys = body["messages"][0]["content"].getStr()
     check "9-10" in sys and "1-3" in sys and "Kalibrierungsbeispiele" in sys and "-> 10" in sys
     let userLines = body["messages"][1]["content"].getStr().splitLines()
-    check userLines.anyIt(it.startsWith("1|Src|vor 1 Std|Titel|"))
+    check userLines.anyIt(it.startsWith("1|S1|vor 1 Std|Titel|"))
+    check userLines.anyIt(it == "Quellen: S1=Src")
   test "recordClick: newest first, deduped, capped":
     var clicks: seq[ClickEntry]
     recordClick(clicks, hl("A", "a")); recordClick(clicks, hl("B", "b")); recordClick(clicks, hl("A", "a"))
@@ -113,6 +114,19 @@ suite "ai":
     check body["messages"][1]["content"].getStr().startsWith("Aktuelle Zeit: 2026-10-03 12:30 (Samstag, Ortszeit)")
     let sys = body["messages"][0]["content"].getStr()
     check "aelter als ca. 3 Tage hoechstens 5" in sys and "aktuelle Zeit" in sys
+  test "prompt penalises opinion pieces, clickbait and substance-free news":
+    let sys = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))["messages"][0]["content"].getStr()
+    check "Abzuege: Ziehe 2 Punkte" in sys and "Clickbait" in sys and "Meinungsstuecken" in sys and "ohne Substanz" in sys
+  test "source codes: one per distinct name, legend once, long names not repeated":
+    var a = hl("Eins", "1"); a.feedTitle = "Deutschlandfunk"
+    var b = hl("Zwei", "2"); b.feedTitle = "Spiegel"
+    var c = hl("Drei", "3"); c.feedTitle = "Deutschlandfunk"
+    var d = hl("Vier", "4"); d.feedTitle = ""
+    let items = toAiItems(@[a, b, c, d])
+    let user = parseJson(buildRequestBody(items, cats, "m"))["messages"][1]["content"].getStr()
+    check "Quellen: S1=Deutschlandfunk, S2=Spiegel\n" in user
+    check user.count("Deutschlandfunk") == 1 and user.count("Spiegel") == 1
+    check "1|S1|" in user and "2|S2|" in user and "3|S1|" in user and "4|S0|" in user
   test "valid response parsed, clamped, unknown category mapped":
     let content = $(%*{"items": [
       {"id": 1, "category": "Energie", "importance_score": 42, "one_line_summary": "x"},
@@ -188,7 +202,8 @@ suite "story clustering":
     check not props["properties"].hasKey("reasoning")
     check "reasoning" notin $props["required"]
     let user = off["messages"][1]["content"].getStr()
-    check "1001|Zeit|vor 2 Std|Bekannte Meldung" in user and "Zu bewertende Meldungen:" in user
+    check "1001|S2|vor 2 Std|Bekannte Meldung" in user and "Zu bewertende Meldungen:" in user
+    check "Quellen: S1=Src, S2=Zeit" in user
     check "story_ref" in off["messages"][0]["content"].getStr()
     check "reasoning" notin off["messages"][0]["content"].getStr()
     let on = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), @[], true))
