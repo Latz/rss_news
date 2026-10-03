@@ -1,4 +1,4 @@
-import std/[unittest, json, times, tables, os, strutils, sequtils]
+import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
 import newsboard/[model, dedup, store, config]
 import newsboard/ai/aiservice
 import newsboard/ui/layout
@@ -401,3 +401,53 @@ suite "cross-coverage and content types":
     let ctx = knownContext(board, @[0])
     check ctx.indices == @[1]
     check headlineFromJson(toJson(board[2])).contentType == "sponsored"
+
+suite "near-duplicate detection":
+  proc item(title, summary, link: string, feed = "f"): Headline =
+    Headline(title: title, summary: summary, link: link, feedUrl: feed, feedTitle: feed)
+  let wire = "Die Bundesregierung hat am Mittwoch in Berlin neue Eckpunkte fuer den Ausbau der Stromnetze vorgestellt. " &
+             "Demnach sollen bis 2030 mehrere tausend Kilometer Leitungen gebaut werden, Genehmigungen schneller erteilt werden. " &
+             "Die Opposition kritisierte den Plan als unzureichend, Verbaende der Energiewirtschaft begruessten ihn dagegen ausdruecklich."
+
+  test "normalizedWords: case, punctuation, stopwords, umlauts, digits":
+    check normalizedWords("Der Bundestag beschließt: Haushalt 2027!") == @["bundestag", "beschließt", "haushalt", "2027"]
+    check normalizedWords("  ") == newSeq[string]()
+    check normalizedWords("A b the of") == newSeq[string]()
+
+  test "same normalised title is a duplicate, different titles are not":
+    let a = fingerprint(item("Der Bundestag beschließt Haushalt 2027!", "", "a"))
+    let b = fingerprint(item("bundestag beschließt: Haushalt 2027", "", "b"))
+    let c = fingerprint(item("Bundestag beschließt Rentenreform", "", "c"))
+    check a.titleHash.len > 0 and nearDuplicate(a, b) and not nearDuplicate(a, c)
+    check fingerprint(item("Eilmeldung Rücktritt", "", "d")).titleHash == ""    # 2 words: too short to hash
+
+  test "jaccard: one edited word stays above 85 %, a different story stays below":
+    let a = fingerprint(item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "a"))
+    let edited = fingerprint(item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor",
+                                  wire.replace("mehrere tausend", "viele tausend"), "b"))
+    let other = fingerprint(item("Handball: Berlin siegt knapp",
+                                 "Die Fuechse Berlin haben am Mittwoch ein enges Spiel gegen Kiel gewonnen und die Tabellenspitze erobert.", "c"))
+    check jaccard(a.shingles, edited.shingles) >= NearDupThreshold and nearDuplicate(a, edited)
+    check jaccard(a.shingles, other.shingles) < 0.2 and not nearDuplicate(a, other)
+    check jaccard(initHashSet[string](), a.shingles) == 0.0
+
+  test "mergeNew folds near-duplicates into the existing story without sending them to the AI":
+    var board = @[item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "http://a/1", "a")]
+    board[0].aiDone = false
+    var seen = initTable[string, int64]()
+    let feeds = FeedsConfig(feeds: @[FeedDef(url: "a", name: "A", enabled: true), FeedDef(url: "b", name: "B", enabled: true)])
+    let dup = item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor!", wire, "http://b/9", "b")
+    let fresh = item("Handball: Berlin siegt knapp", "Die Fuechse Berlin gewannen am Mittwoch gegen Kiel.", "http://b/10", "b")
+    let added = mergeNew(board, @[dup, fresh], seen, feeds)
+    check added.len == 2 and board.len == 3
+    check board[1].clusterOf == headlineKey(board[0])               # folded into the lead
+    check board[2].clusterOf == ""
+    check pendingForAi(board, 10) == @[0, 2]                         # the copy never goes to the AI
+    check headlineKey(board[1]) in seen
+    # a third copy attaches to the lead, not to the copy
+    let third = item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "http://c/3", "c")
+    discard mergeNew(board, @[third], seen, FeedsConfig(feeds: @[FeedDef(url: "c", name: "C", enabled: true)]))
+    check board[3].clusterOf == headlineKey(board[0])
+    # the view shows one story with the other publishers listed
+    let v = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check v.info[0].members == 3 and v.info[0].others.len == 2

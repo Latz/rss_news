@@ -204,9 +204,13 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
                feeds: FeedsConfig, now: Time = getTime()): seq[int] =
   ## Adds only articles whose key isn't in `seen` (or already on the board),
   ## stamping source name/category from feeds.json and firstSeenTime. Returns
-  ## the board indices of the new articles -- the only ones sent to the AI.
+  ## the board indices of the new articles. Near-duplicates of existing articles
+  ## are added already clustered (`clusterOf` set) and are never sent to the AI.
   var have = initHashSet[string]()
-  for h in board: have.incl headlineKey(h)
+  var prints: seq[Fingerprint]
+  for h in board:
+    have.incl headlineKey(h)
+    prints.add(fingerprint(h))
   for item in fetched:
     let key = headlineKey(item)
     if key in have or item.title.len == 0: continue
@@ -219,5 +223,13 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
     h.firstSeenTime = now
     seen[key] = now.toUnix()
     have.incl key
+    # near-duplicate of an article already on the board (agency copy)? Fold it into
+    # that story right away: no AI call needed, it also works with the AI off.
+    let fp = fingerprint(h)
+    for j in 0 ..< prints.len:
+      if nearDuplicate(fp, prints[j]):
+        h.clusterOf = headlineKey(board[leadIndex(board, keyIndex(board), j)])
+        break
+    prints.add(fp)
     board.add(h)
     result.add(board.high)

@@ -32,6 +32,9 @@ The AI also classifies each article (`breaking`, `analysis`, `roundup`, `sponsor
 posts are hidden, link dumps / weekly reviews / podcast episodes are capped at score 5, breaking news and analyses get +1.
 A story counts as covered by several sources only when they come from different publishers (domains), not just different feeds.
 
+Near-identical copies of an article (agency reprints) are folded into the existing story before the AI is asked:
+same normalised title, or >= 85 % word-bigram overlap of title + teaser. They are never sent to the AI and work with the AI off.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.

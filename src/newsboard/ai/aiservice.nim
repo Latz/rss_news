@@ -293,7 +293,7 @@ proc pendingForAi*(board: seq[Headline], maxBatch: int): seq[int] =
   ## Board indices still worth sending: unrated and not out of retries, newest
   ## first, capped at maxBatch.
   for i, h in board:
-    if not h.aiDone and h.aiTries < MaxAiTries: result.add(i)
+    if not h.aiDone and h.aiTries < MaxAiTries and h.clusterOf.len == 0: result.add(i)
   # board is kept newest-first by the caller; just cap
   if result.len > maxBatch: result.setLen(maxBatch)
 
