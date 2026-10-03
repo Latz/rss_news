@@ -17,8 +17,14 @@ type
     effScore*: int        # AI score, +1 per extra source (max +2), +/- time adjustment, within 1..10
     latest*: Time         # newest member's time -- what the story is sorted by
 
+  HeroLock* = object
+    ## The story currently pinned as hero of a tab and since when (see selectView).
+    key*: string          # headlineKey of the lead article, "" = nothing pinned
+    since*: Time
+
   View* = object
     hero*: int            # board index, -1 if the tab has no articles
+    heroKey*: string      # headlineKey of the hero ("" if none), for the caller's HeroLock
     rows*: seq[int]       # board indices, newest first
     info*: Table[int, ClusterInfo]  # for the hero and the rows (keyed by board index)
     hidden*: int          # rated stories below the minimum score, not shown
@@ -58,12 +64,15 @@ proc timeAdjust*(ageSecs: int64, timeless: bool): int =
   else: 0
 
 proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
-                 now: Time = getTime(), minScore: int = 0): View =
+                 now: Time = getTime(), minScore: int = 0,
+                 lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
   ## hero = most important story (effective AI score, then recency) among those
   ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
   ## Rated stories below `minScore` are hidden (counted in `hidden`); unrated
   ## ones always show. Without AI scores this degrades to plain "newest first".
+  ## Sticky hero: while `lock` (the previous hero) is younger than `holdSeconds` and still
+  ## eligible, it stays hero unless another story reaches `breakScore` and outscores it.
   result.hero = -1
   let byKey = keyIndex(board)
   template leadOf(boardIndex: int): int = leadIndex(board, byKey, boardIndex)
@@ -111,6 +120,15 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     if clusterInfo[candidate].latest < cutoff: continue
     if best < 0 or clusterInfo[candidate].effScore > clusterInfo[best].effScore: best = candidate
   result.hero = if best >= 0: best else: candidates[0]
+  if holdSeconds > 0 and lock.key.len > 0 and (now - lock.since).inSeconds < holdSeconds:
+    for candidate in candidates:
+      if headlineKey(board[candidate]) != lock.key: continue
+      let lockedStillFresh = clusterInfo[candidate].latest >= cutoff
+      let breaksThrough = clusterInfo[result.hero].effScore >= breakScore and
+                          clusterInfo[result.hero].effScore > clusterInfo[candidate].effScore
+      if lockedStillFresh and not breaksThrough: result.hero = candidate
+      break
+  result.heroKey = headlineKey(board[result.hero])
   # Rows: greedy pick by  score - age penalty - topic-repeat penalty. A topic
   # (category) already on screen -- the hero counts -- costs DiversityPenalty
   # points, so between stories of *similar* score the one from a new topic wins,

@@ -165,7 +165,8 @@ proc main() =
 
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop)
-  setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
+  setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
+                 settings.heroHoldHours, settings.heroBreakScore)
   setCategories(feedsCfg.categories)
   setStatus(aiStatus())
   if board.len > 0:
@@ -187,7 +188,8 @@ proc main() =
     showSettingsDialog(gApp.hwnd, settings.ai, feedsCfg.categories, proc (aiSettings: AiSettings) =
       settings.ai = aiSettings
       saveSettings(settings)
-      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
+      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
+                     settings.heroHoldHours, settings.heroBreakScore)
       for headline in board.mitems:
         if not headline.aiDone: headline.aiTries = 0   # a fixed key/model deserves a fresh try
       aiFailed = false
@@ -198,7 +200,8 @@ proc main() =
       ## maxBatch articles (one request). Old ratings stay visible until replaced.
       settings.ai = aiSettings
       saveSettings(settings)
-      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore)
+      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
+                     settings.heroHoldHours, settings.heroBreakScore)
       aiFailed = false
       if not aiAvailable(settings.ai):
         setStatus(aiStatus()); return 0

@@ -224,6 +224,31 @@ suite "layout":
     let v = selectView(old4, AllTab, week, 3, minScore = 3)      # 4-2=2 < 3 hidden, 5+1=6 shown
     check v.hidden == 1 and v.hero == 1
     check selectView(@[rated("x", 10, 1)], AllTab, week, 3).info[0].effScore == 10   # clamped
+  test "sticky hero: stays during the hold time unless another story reaches the break score":
+    proc rated(title: string, score, ageH: int): Headline =
+      result = hl(title, title, score, ageH)
+      result.aiDone = true
+      result.feedUrl = title
+    let week = 7 * 24 * 3600
+    let hold = 3 * 3600
+    let now = getTime()
+    let pinned = HeroLock(key: "a", since: now - initDuration(hours = 1))
+    let expired = HeroLock(key: "a", since: now - initDuration(hours = 4))
+    let a = rated("a", 6, 2)                                  # effective 7 (fresh bonus)
+    check headlineKey(a) == "a"
+    let slightlyBetter = @[a, rated("b", 7, 1)]               # effective 8
+    check selectView(slightlyBetter, AllTab, week, 3, now).hero == 1                       # no lock: flips
+    check selectView(slightlyBetter, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).hero == 0
+    check selectView(slightlyBetter, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).heroKey == "a"
+    check selectView(slightlyBetter, AllTab, week, 3, now, lock = expired, holdSeconds = hold).hero == 1
+    check selectView(slightlyBetter, AllTab, week, 3, now, lock = pinned, holdSeconds = 0).hero == 1   # off
+    let breaking = @[a, rated("c", 9, 1)]                     # effective 10 = break score
+    check selectView(breaking, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).hero == 1
+    let bothTop = @[rated("a", 9, 2), rated("c", 9, 1)]       # 10 vs 10: no flicker
+    check selectView(bothTop, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).hero == 0
+    # the pinned story is gone from the view (hidden by minScore / other tab): lock is ignored
+    check selectView(slightlyBetter, AllTab, week, 3, now, minScore = 8, lock = pinned, holdSeconds = hold).hero == 1
+    check selectView(slightlyBetter, AllTab, 3600, 3, now, lock = pinned, holdSeconds = hold).hero == 1   # too old for hero
   test "relative time":
     let n = getTime()
     check relativeTime(n - initDuration(minutes = 5), n) == "vor 5 Min"

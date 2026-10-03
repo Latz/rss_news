@@ -53,6 +53,9 @@ type
     activeTab*: string
     subRows: int
     heroMaxAgeSecs: int
+    heroHoldSeconds: int     # sticky hero: minimum time a hero stays (0 = off)
+    heroBreakScore: int      # effective score that overrides the hold
+    heroLocks: Table[string, HeroLock]   # per tab: the pinned hero
     minScore: int
     view: View
     regions: Regions
@@ -155,7 +158,12 @@ proc drawBadge(deviceContext: ComP, app: var App, text: string, x, y: float32, m
 # ---------------------------------------------------------------- state / layout
 
 proc recompute(app: var App) =
-  app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore)
+  let lock = app.heroLocks.getOrDefault(app.activeTab)
+  app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
+                        lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore)
+  if app.view.heroKey.len == 0: app.heroLocks.del(app.activeTab)
+  elif app.view.heroKey != lock.key:   # a new hero: its hold time starts now
+    app.heroLocks[app.activeTab] = HeroLock(key: app.view.heroKey, since: getTime())
   app.regions = computeRegions(app.width.float32, app.height.float32, app.subRows)
 
 proc requestRender*() =
@@ -173,10 +181,12 @@ proc setCategories*(categories: seq[string]) =
   recompute(gApp)
   requestRender()
 
-proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int) =
+proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int = 0, heroBreakScore: int = 10) =
   gApp.subRows = subRows
   gApp.minScore = minScore
   gApp.heroMaxAgeSecs = heroMaxAgeHours * 3600
+  gApp.heroHoldSeconds = heroHoldHours * 3600
+  gApp.heroBreakScore = heroBreakScore
   recompute(gApp)
   requestRender()
 

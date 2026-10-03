@@ -35,6 +35,8 @@ type
     maxItemsPerFeed*: int
     minTeaserChars*: int    # drop items whose description is shorter (0 = off; headline-only feeds exist)
     heroMaxAgeHours*: int   # hero = most important article younger than this
+    heroHoldHours*: int     # a chosen hero stays at least this long (0 = off) ...
+    heroBreakScore*: int    # ... unless another story reaches this effective score (1..10)
     subRows*: int           # compact rows below the hero (5..7)
     windowX*, windowY*, windowW*, windowH*: int
     alwaysOnTop*: bool
@@ -54,6 +56,7 @@ proc feedsFile*(): string =
 
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
+           heroHoldHours: 3, heroBreakScore: 10,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, snippetChars: 200, embeddings: false,
@@ -100,6 +103,8 @@ proc parseSettings*(text: string): Settings =
     intField(root, "maxItemsPerFeed", result.maxItemsPerFeed, 5, 200)
     intField(root, "minTeaserChars", result.minTeaserChars, 0, 2000)
     intField(root, "heroMaxAgeHours", result.heroMaxAgeHours, 1, 24 * 14)
+    intField(root, "heroHoldHours", result.heroHoldHours, 0, 24)
+    intField(root, "heroBreakScore", result.heroBreakScore, 1, 10)
     intField(root, "subRows", result.subRows, 5, 7)
     intField(root, "windowX", result.windowX, -32000, 32000)
     intField(root, "windowY", result.windowY, -32000, 32000)
@@ -130,6 +135,7 @@ proc settingsToJson*(settings: Settings): JsonNode =
   %*{
     "refreshMinutes": settings.refreshMinutes, "feedTimeoutSec": settings.feedTimeoutSec,
     "maxItemsPerFeed": settings.maxItemsPerFeed, "minTeaserChars": settings.minTeaserChars, "heroMaxAgeHours": settings.heroMaxAgeHours,
+    "heroHoldHours": settings.heroHoldHours, "heroBreakScore": settings.heroBreakScore,
     "subRows": settings.subRows, "windowX": settings.windowX, "windowY": settings.windowY,
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
     "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
