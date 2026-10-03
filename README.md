@@ -43,7 +43,8 @@ they are always the first tabs, the AI sorts stories there first, and their stor
 automatic ones over (then "Alle neu bewerten"). Without AI only "Alle" and the preferred tabs exist.
 
 The rows under the hero show only the title and age; hovering a row shows a tooltip with its source pills (the story's publishers)
-and the short text (AI one-liner, else the teaser).
+and the short text (AI one-liner, else the teaser), always above the headline; if the feed names a picture for the story it is shown
+left of the text.
 
 The hero shows as much article text as fits (up to ~500 characters): the feed's full content (`content:encoded` / Atom `<content>`)
 when the feed provides it, else the AI one-liner or the teaser.

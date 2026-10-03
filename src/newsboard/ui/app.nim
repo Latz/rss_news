@@ -32,6 +32,9 @@ const
   TooltipMaxWidth = 380'f32
   TooltipPad    = 12'f32
   MaxTooltipPills = 5
+  TipImageWidth = 112'i32       # the feed picture in a row's tooltip (cover-cropped)
+  TipImageHeight = 76'i32
+  MaxTipImages = 12
   TickMs        = 60_000
   MinW = 420'i32
   MinH = 360'i32
@@ -47,6 +50,10 @@ const
   ClassName = "NewsboardWindow"
 
 type
+  TipImageGpu = object
+    ## GPU side of one tooltip picture (bitmap + brush); the pixels stay in App.tipImages.
+    bitmap, brush: ComP
+
   Palette = object
     ## All 0xRRGGBB.
     bg, text, muted, accent, onAccent, hot: int
@@ -93,6 +100,8 @@ type
     heroImage: DecodedImage
     heroBitmap, heroBrush: ComP
     failedImages: HashSet[string]
+    tipImages: Table[string, DecodedImage]   # decoded feed pictures of recently hovered rows (url -> pixels)
+    tipGpu: Table[string, TipImageGpu]
     pagesWithoutImage: HashSet[string]   # article links whose page gave no image (this session)
     dismissed: HashSet[string]   # headlineKeys the reader hid (signals.json)
     preferredCategories: seq[string]   # the reader's preferred categories (score bonus)
@@ -224,6 +233,14 @@ proc drawBadge(deviceContext: ComP, app: var App, text: string, x, y: float32, m
 proc releaseHeroImageGpu(app: var App) =
   release(app.heroBrush)
   release(app.heroBitmap)
+  for gpuImage in app.tipGpu.mvalues:
+    release(gpuImage.brush)
+    release(gpuImage.bitmap)
+  app.tipGpu.clear()
+
+proc tipImageUrlOf(app: App): string =
+  ## The feed picture of the hovered row's article ("" if none).
+  if app.hoverRow >= 0 and app.hoverRow < app.view.rows.len: app.board[app.view.rows[app.hoverRow]].imageUrl else: ""
 
 proc heroImageUrlOf(app: App): string =
   ## The hero's picture: its own, else the first one of the story's other publishers.
@@ -248,6 +265,12 @@ proc syncHeroImage(app: var App) =
         discard requestPageImage(link, app.hwnd, WM_IMAGEDONE)
     return
   if app.heroImage.width > 0 or url in app.failedImages: return
+  discard requestImage(url, app.hwnd, WM_IMAGEDONE)
+
+proc syncTipImage(app: var App) =
+  ## Fetches the hovered row's feed picture for its tooltip (the one image worker is shared with the hero).
+  let url = tipImageUrlOf(app)
+  if url.len == 0 or url in app.tipImages or url in app.failedImages or app.hwnd == 0 or imageBusy(): return
   discard requestImage(url, app.hwnd, WM_IMAGEDONE)
 
 proc recompute(app: var App) =
@@ -491,22 +514,43 @@ proc drawTooltip(deviceContext: ComP, app: var App) =
     pills.add((x: cursorX, y: cursorY, name: name))
     cursorX += pillWidth + PillGap
   let pillsHeight = if pills.len > 0: cursorY + PillHeight else: 0'f32
-  let shownText = fitText(app.bodyFont, text, innerWidth, 84)   # about 4 lines
-  let textHeight = if shownText.len > 0: textHeightOf(app.bodyFont, shownText, innerWidth) else: 0'f32
-  let panelHeight = 2 * TooltipPad + pillsHeight + (if pillsHeight > 0 and textHeight > 0: 8'f32 else: 0'f32) + textHeight
+  # the feed picture of the article, once it is downloaded and decoded: left of the text
+  let imageUrl = article.imageUrl
+  let tipImage = app.tipImages.getOrDefault(imageUrl)
+  if tipImage.width > 0 and not app.tipGpu.hasKey(imageUrl):
+    var gpuImage: TipImageGpu
+    if createImageBrush(deviceContext, tipImage, addr gpuImage.bitmap, addr gpuImage.brush):
+      app.tipGpu[imageUrl] = gpuImage
+    else:
+      app.failedImages.incl(imageUrl)
+      app.tipImages.del(imageUrl)
+  let showImage = app.tipGpu.hasKey(imageUrl)
+  let textWidth = if showImage: innerWidth - TipImageWidth.float32 - 12 else: innerWidth
+  let shownText = fitText(app.bodyFont, text, textWidth, 84)   # about 4 lines
+  let textHeight = if shownText.len > 0: textHeightOf(app.bodyFont, shownText, textWidth) else: 0'f32
+  let bodyHeight = max(textHeight, if showImage: TipImageHeight.float32 else: 0'f32)
+  let panelHeight = 2 * TooltipPad + pillsHeight + (if pillsHeight > 0 and bodyHeight > 0: 8'f32 else: 0'f32) + bodyHeight
   let panelX = clamp(row.x + 24, Pad, max(Pad, app.width.float32 - Pad - panelWidth))
-  var panelY = row.y + row.h + 2
-  if panelY + panelHeight > app.regions.status.y - 2: panelY = row.y - panelHeight - 2
-  panelY = max(panelY, TabBarH + 2)
+  let panelY = max(row.y - panelHeight - 2, TabBarH + 2)   # always above the headline
   for fill in [brTint, brTint, brGlass]:   # the tint twice: opaque enough to read over the rows below
     fillRoundedRect(deviceContext, panelX, panelY, panelX + panelWidth, panelY + panelHeight, 12, app.gpu.brushes[fill])
   strokeRoundedRect(deviceContext, panelX + 0.5, panelY + 0.5, panelX + panelWidth - 0.5, panelY + panelHeight - 0.5, 12,
                     app.gpu.brushes[brGlassBorder])
   for pill in pills:
     discard drawBadge(deviceContext, app, pill.name, panelX + TooltipPad + pill.x, panelY + TooltipPad + pill.y, 150)
+  let bodyY = panelY + TooltipPad + pillsHeight + (if pillsHeight > 0: 8'f32 else: 0'f32)
+  var textX = panelX + TooltipPad
+  if showImage:
+    let gpuImage = app.tipGpu[imageUrl]
+    let imageX = panelX + TooltipPad
+    setBrushOffset(gpuImage.brush, imageX - (tipImage.width - TipImageWidth).float32 / 2,
+                   bodyY - (tipImage.height - TipImageHeight).float32 / 2)
+    fillRoundedRect(deviceContext, imageX, bodyY, imageX + TipImageWidth.float32, bodyY + TipImageHeight.float32, 8, gpuImage.brush)
+    strokeRoundedRect(deviceContext, imageX + 0.5, bodyY + 0.5, imageX + TipImageWidth.float32 - 0.5,
+                      bodyY + TipImageHeight.float32 - 0.5, 8, app.gpu.brushes[brGlassBorder])
+    textX += TipImageWidth.float32 + 12
   if shownText.len > 0:
-    let textY = panelY + TooltipPad + pillsHeight + (if pillsHeight > 0: 8'f32 else: 0'f32)
-    drawText(deviceContext, app.bodyFont, shownText, Box(x: panelX + TooltipPad, y: textY, w: innerWidth, h: textHeight + 2),
+    drawText(deviceContext, app.bodyFont, shownText, Box(x: textX, y: bodyY, w: textWidth, h: textHeight + 2),
              app.gpu.brushes[brNormal])
 
 proc drawTabs(deviceContext: ComP, app: var App) =
@@ -627,6 +671,7 @@ proc updateHover(app: var App, x, y: float32) =
      hit.gear != app.hoverGear or hit.pill != app.hoverPill or hit.source != app.hoverSource:
     app.hoverTab = hit.tab; app.hoverRow = hit.row; app.hoverHero = hit.hero; app.hoverClose = hit.close
     app.hoverGear = hit.gear; app.hoverPill = hit.pill; app.hoverSource = hit.source
+    syncTipImage(app)   # a hovered row's picture starts downloading during the tooltip delay
     requestRender()
 
 proc showMenu(app: var App, x, y: int32, target: int = -1) =
@@ -802,7 +847,16 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       elif outcome.url == gApp.heroImageUrl:   # (the hero may have changed while it downloaded)
         gApp.heroImage = decodeImageFile(outcome.path, HeroImageWidth, HeroImageHeight)
         if gApp.heroImage.width == 0: gApp.failedImages.incl(outcome.url)
+      if outcome.pageUrl.len == 0 and outcome.path.len > 0 and outcome.url == tipImageUrlOf(gApp) and
+         outcome.url notin gApp.tipImages:   # the hovered row's picture for its tooltip
+        if gApp.tipImages.len >= MaxTipImages:
+          gApp.tipImages.clear()
+          releaseHeroImageGpu(gApp)
+        let decoded = decodeImageFile(outcome.path, TipImageWidth, TipImageHeight)
+        if decoded.width > 0: gApp.tipImages[outcome.url] = decoded
+        else: gApp.failedImages.incl(outcome.url)
       syncHeroImage(gApp)   # next picture, if the hero moved on
+      syncTipImage(gApp)
       requestRender()
     result = 0
   of WM_EMBEDDONE:
