@@ -11,7 +11,7 @@
 ## error, HTTP error, refusal, malformed JSON -- is reported as `ok = false`
 ## and the caller simply keeps the raw RSS data (see applyRatings).
 
-import std/[json, strutils, sequtils, times, tables, sets]
+import std/[json, strutils, sequtils, times, tables, sets, math]
 import ../model, ../config, ../dedup
 import ../fetcher/winhttp
 
@@ -256,10 +256,52 @@ proc parseUsage*(root: JsonNode): TokenUsage =
     result.completionTokens = usageNode{"completion_tokens"}.getInt(0)
     result.cachedTokens = usageNode{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
 
+proc unwrapJson*(content: string): string =
+  ## Models sometimes wrap the answer in a ```json fence or add a sentence around it:
+  ## keeps the text from the first `{` to the last `}` (to the end when it was cut off).
+  let first = content.find('{')
+  if first < 0: return content
+  let last = content.rfind('}')
+  if last > first: content[first .. last] else: content[first .. ^1]
+
+proc salvageItems*(text: string): seq[JsonNode] =
+  ## For an answer that was cut off (token limit) or is otherwise not valid JSON as a whole:
+  ## every complete object of the "items" array is parsed on its own, the unfinished tail is dropped.
+  let marker = text.find("\"items\"")
+  if marker < 0: return
+  let arrayStart = text.find('[', marker)
+  if arrayStart < 0: return
+  var depth = 0
+  var objectStart = -1
+  var inString, escaped = false
+  for pos in arrayStart + 1 ..< text.len:
+    let ch = text[pos]
+    if inString:
+      if escaped: escaped = false
+      elif ch == '\\': escaped = true
+      elif ch == '"': inString = false
+      continue
+    case ch
+    of '"': inString = true
+    of '{':
+      if depth == 0: objectStart = pos
+      inc depth
+    of '}':
+      if depth > 0:
+        dec depth
+        if depth == 0 and objectStart >= 0:
+          try: result.add(parseJson(text[objectStart .. pos]))
+          except JsonParsingError: discard
+          objectStart = -1
+    of ']':
+      if depth == 0: break
+    else: discard
+
 proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                       knownIds: seq[int] = @[]): AiOutcome =
   ## Parses a chat.completions response. Entries with unknown ids are dropped,
   ## scores clamped to 1..10, unknown categories mapped to FallbackCategory.
+  ## Tolerates a ```json fence around the answer and a truncated answer (complete items are kept).
   ## Fails (ok=false) when no usable rating results.
   let cats = allowedCategories(categories)
   try:
@@ -271,14 +313,23 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
     let message = root["choices"][0]["message"]
     if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
       return AiOutcome(ok: false, error: "refused")
-    let content = parseJson(message["content"].getStr())
-    for entry in content["items"]:
+    let contentText = unwrapJson(message["content"].getStr())
+    var entries: seq[JsonNode]
+    try:
+      let content = parseJson(contentText)
+      if content.kind == JObject and content.hasKey("items") and content["items"].kind == JArray:
+        entries = content["items"].elems
+    except JsonParsingError:
+      entries = salvageItems(contentText)   # truncated or malformed as a whole: keep the complete items
+    for entry in entries:
+      # schema check: an object with an integer id and a numeric score, everything else is optional
       if entry.kind != JObject or not entry.hasKey("i") or entry["i"].kind != JInt: continue
+      if not entry.hasKey("s") or entry["s"].kind notin {JInt, JFloat}: continue
       let id = entry["i"].getInt()
       if id notin validIds: continue
       var category = entry{"c"}.getStr()
       if category notin cats: category = FallbackCategory
-      let score = clamp(entry{"s"}.getInt(), 1, 10)
+      let score = clamp(int(round(entry["s"].getFloat())), 1, 10)
       var storyRef = entry{"r"}.getInt(0)
       if storyRef != id and storyRef notin validIds and storyRef notin knownIds: storyRef = 0
       result.ratings.add(AiRating(id: id, category: category, score: score,

@@ -820,3 +820,25 @@ suite "fallback scoring":
     rated.add(hl("KI top", "top", 8, 1))
     rated[^1].aiDone = true
     check rated[selectView(rated, AllTab, week, 3).hero].title == "KI top"
+
+suite "json guardrails":
+  let cats = @["Energie"]
+  proc wrap(content: string): string = $(%*{"choices": [{"message": {"content": content}}]})
+  const full = """{"items":[{"i":1,"c":"Energie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"},""" &
+               """{"i":2,"c":"Energie","s":4,"u":"","r":0,"h":"","t":false,"k":"standard"}]}"""
+  test "markdown fence and surrounding prose are stripped":
+    check parseAiResponse(wrap("```json\n" & full & "\n```"), @[1, 2], cats).ratings.len == 2
+    check parseAiResponse(wrap("Hier das Ergebnis: " & full & " Viel Erfolg!"), @[1, 2], cats).ratings.len == 2
+    check unwrapJson("no json here") == "no json here"
+  test "truncated answer keeps the complete items":
+    let cut = full[0 ..< full.len - 25]            # second item is cut off mid-object
+    let o = parseAiResponse(wrap(cut), @[1, 2], cats)
+    check o.ok and o.ratings.len == 1 and o.ratings[0].id == 1 and o.ratings[0].score == 7
+    check not parseAiResponse(wrap("""{"items":[{"i":1,"c":"Ene"""), @[1], cats).ok   # nothing complete
+  test "braces and escaped quotes inside strings do not confuse the salvage":
+    let tricky = "{\"items\":[{\"i\":1,\"c\":\"Energie\",\"s\":6,\"u\":\"mit } und \\\"Klammer\\\" {\",\"r\":0,\"h\":\"\",\"t\":false,\"k\":\"standard\"},{\"i\":2,\"c\":\"Ene"
+    let o = parseAiResponse(wrap(tricky), @[1, 2], cats)
+    check o.ratings.len == 1 and o.ratings[0].summary == "mit } und \"Klammer\" {"
+  test "schema: entries without integer id or numeric score are dropped, float scores rounded":
+    let o = parseAiResponse(wrap("""{"items":[{"i":"1","s":5},{"i":1},{"i":2,"s":7.6,"c":"Energie"}]}"""), @[1, 2], cats)
+    check o.ratings.len == 1 and o.ratings[0].id == 2 and o.ratings[0].score == 8
