@@ -2,14 +2,14 @@
 ## outcome is in aiChannel (same pattern as fetcher.fetchAllAsync).
 
 import ./aiservice
-import ../config
+import ../config, ../model
 from winim/lean import HWND, UINT, PostMessageW
 
 type AiArgs = object
   ai: AiSettings
   items: seq[AiItem]
   categories: seq[string]
-  clicked: seq[string]
+  clicks: ClickStats
   notifyHwnd: HWND
   notifyMsg: UINT
 
@@ -20,19 +20,19 @@ var aiThread: Thread[AiArgs]
 var aiStarted, aiInFlight: bool
 
 proc aiProc(args: AiArgs) {.thread.} =
-  aiChannel.send(rateBatch(args.ai, args.items, args.categories, args.clicked))
+  aiChannel.send(rateBatch(args.ai, args.items, args.categories, args.clicks))
   if args.notifyHwnd != 0:
     discard PostMessageW(args.notifyHwnd, args.notifyMsg, 0, 0)
 
 proc aiBusy*(): bool = aiInFlight
 
 proc rateAsync*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
-                clicked: seq[string], hwnd: HWND, msg: UINT): bool =
+                clicks: ClickStats, hwnd: HWND, msg: UINT): bool =
   ## False (nothing started) while the previous batch is still running.
   if aiInFlight: return false
   if aiStarted: joinThread(aiThread)
   aiInFlight = true; aiStarted = true
-  createThread(aiThread, aiProc, AiArgs(ai: ai, items: items, categories: categories, clicked: clicked,
+  createThread(aiThread, aiProc, AiArgs(ai: ai, items: items, categories: categories, clicks: clicks,
                                         notifyHwnd: hwnd, notifyMsg: msg))
   true
 

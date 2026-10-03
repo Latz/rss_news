@@ -47,3 +47,10 @@ proc defaultFeedState*(): FeedState =
 proc displayTime*(h: Headline): Time =
   ## The time an article is sorted/shown by: its publish time, else when we first saw it.
   if h.publishedTime.toUnix() > 0: h.publishedTime else: h.firstSeenTime
+
+type
+  ClickStats* = object
+    ## How often the reader clicked articles of each category / source
+    ## (counted over the stored click log). Sent to the AI instead of titles.
+    total*: int
+    categories*, sources*: seq[tuple[name: string, n: int]]   # most clicked first

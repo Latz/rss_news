@@ -96,7 +96,7 @@ proc saveArticles*(items: seq[Headline], path: string = articlesFile()) =
 
 # -- click log ------------------------------------------------------------
 
-const MaxStoredClicks* = 50
+const MaxStoredClicks* = 200
 
 type ClickEntry* = object
   title*, source*, category*: string
@@ -108,6 +108,20 @@ proc recordClick*(clicks: var seq[ClickEntry], h: Headline, now: Time = getTime(
   clicks.insert(ClickEntry(title: h.title, source: h.feedTitle, category: h.category,
                            time: now.toUnix()), 0)
   if clicks.len > MaxStoredClicks: clicks.setLen(MaxStoredClicks)
+
+proc clickStats*(clicks: seq[ClickEntry]): ClickStats =
+  ## Counts clicks per category and per source, most clicked first (ties by name).
+  var cats, srcs = initCountTable[string]()
+  for c in clicks:
+    if c.category.len > 0: cats.inc(c.category)
+    if c.source.len > 0: srcs.inc(c.source)
+  result.total = clicks.len
+  proc ranked(t: CountTable[string]): seq[tuple[name: string, n: int]] =
+    for k, v in t: result.add((name: k, n: v))
+    result.sort(proc(a, b: tuple[name: string, n: int]): int =
+      if a.n != b.n: cmp(b.n, a.n) else: cmp(a.name, b.name))
+  result.categories = ranked(cats)
+  result.sources = ranked(srcs)
 
 proc loadClicks*(path: string = clicksFile()): seq[ClickEntry] =
   if not fileExists(path): return @[]

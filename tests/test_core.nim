@@ -69,17 +69,29 @@ suite "ai":
     var clicks: seq[ClickEntry]
     recordClick(clicks, hl("A", "a")); recordClick(clicks, hl("B", "b")); recordClick(clicks, hl("A", "a"))
     check clicks.len == 2 and clicks[0].title == "A" and clicks[1].title == "B"
-    for i in 0 ..< 80: recordClick(clicks, hl("t" & $i, "l"))
-    check clicks.len == MaxStoredClicks and clicks[0].title == "t79"
-  test "clicked titles go into the prompt only when given":
+    for i in 0 ..< 250: recordClick(clicks, hl("t" & $i, "l"))
+    check clicks.len == MaxStoredClicks and clicks[0].title == "t249"
+  test "clickStats counts per category and source":
+    var clicks: seq[ClickEntry]
+    for (t, src, cat) in [("a", "Heise", "Energie"), ("b", "Heise", "Energie"), ("c", "Spiegel", "Energie"),
+                          ("d", "Spiegel", "Umwelt"), ("e", "Heise", "")]:
+      var h = hl(t, t, cat = cat); h.feedTitle = src
+      recordClick(clicks, h)
+    let st = clickStats(clicks)
+    check st.total == 5
+    check st.categories == @[(name: "Energie", n: 3), (name: "Umwelt", n: 1)]
+    check st.sources == @[(name: "Heise", n: 3), (name: "Spiegel", n: 2)]
+  test "click statistics go into the prompt, only with enough clicks":
     let items = toAiItems(@[hl("Titel", "l")])
-    let with = parseJson(buildRequestBody(items, cats, "m", "", @["Netzausbau beschleunigt", "Bahn streikt"]))
-    check "Zuletzt vom Leser angeklickt (neueste zuerst): Netzausbau beschleunigt | Bahn streikt" in
-          with["messages"][1]["content"].getStr()
-    check "Zuletzt vom Leser angeklickt" notin buildRequestBody(items, cats, "m")
-    var many: seq[string]
-    for i in 0 ..< 30: many.add("T" & $i)
-    check buildRequestBody(items, cats, "m", "", many).count(" | ") == MaxClickTitles - 1
+    let stats = ClickStats(total: 20, categories: @[(name: "Energie", n: 12), (name: "Umwelt", n: 8)],
+                           sources: @[(name: "Heise", n: 9)])
+    let body = parseJson(buildRequestBody(items, cats, "m", "", stats))
+    check "Klickverhalten des Lesers (20 Klicks) - Kategorien: Energie 12, Umwelt 8; Quellen: Heise 9" in
+          body["messages"][1]["content"].getStr()
+    check "Klickverhalten des Lesers" notin buildRequestBody(items, cats, "m")
+    check "Klickverhalten des Lesers" notin buildRequestBody(items, cats, "m", "", ClickStats(total: 2,
+          categories: @[(name: "Energie", n: 2)]))
+    check "Zuletzt vom Leser angeklickt" notin buildRequestBody(items, cats, "m", "", stats)
   test "valid response parsed, clamped, unknown category mapped":
     let content = $(%*{"items": [
       {"id": 1, "category": "Energie", "importance_score": 42, "one_line_summary": "x"},

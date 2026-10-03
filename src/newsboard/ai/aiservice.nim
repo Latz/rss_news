@@ -66,8 +66,8 @@ proc allowedCategories*(categories: seq[string]): seq[string] =
 
 const
   MaxInterestChars* = 600
-  MaxClickTitles*   = 12     # most recent clicked titles sent as interest hints
-  MaxClickTitleChars* = 100
+  MinClicksForStats* = 5     # fewer clicks than this are noise, not sent
+  MaxStatEntries*   = 6      # top categories / sources listed in the prompt
 
 const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz, damit Scores ueber alle Laeufe vergleichbar bleiben):
 - "Schweres Erdbeben erschuettert Grossstadt, hunderte Tote befuerchtet" (vor 1 Std) -> 10
@@ -88,20 +88,25 @@ Bewerte jede Zeile im Format "id|Quelle|Alter|Titel|Teaser" und antworte ausschl
 - Aktualitaet: Das Alter erhoeht die Dringlichkeit frischer Ereignisse. Meldungen, die aelter als etwa einen Tag sind, bekommen hoechstens 7, ausser sie haben ausserordentliche Tragweite.
 - one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
 Gib fuer jede id genau einen Eintrag zurueck.
-Falls angegeben, zeigen die zuletzt angeklickten Meldungen, was den Leser tatsaechlich interessiert: gewichte aehnliche Themen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ohne Bezug ab.
+Falls angegeben, zeigt das Klickverhalten (Anzahl Klicks je Kategorie und Quelle), was den Leser tatsaechlich interessiert: gewichte Meldungen aus oft angeklickten Kategorien/Quellen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ab.
 Wenn der Leser Interessen angegeben hat, erhalten dazu passende Meldungen einen hoeheren importance_score; Meldungen ohne Bezug werden nach den allgemeinen Kriterien bewertet, nicht abgewertet.
 
 """ & CalibrationExamples
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
-                       interests: string = "", clicked: seq[string] = @[]): string =
+                       interests: string = "", clicks: ClickStats = ClickStats()): string =
   let cats = allowedCategories(categories)
   let interest = clip(interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
   let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
   var clickLine = ""
-  if clicked.len > 0:
-    clickLine = "Zuletzt vom Leser angeklickt (neueste zuerst): " &
-      clicked[0 ..< min(clicked.len, MaxClickTitles)].mapIt(clip(it, MaxClickTitleChars)).join(" | ") & "\n"
+  if clicks.total >= MinClicksForStats:
+    proc fmt(entries: seq[tuple[name: string, n: int]]): string =
+      entries[0 ..< min(entries.len, MaxStatEntries)].mapIt(it.name.replace("|", "/") & " " & $it.n).join(", ")
+    var parts: seq[string]
+    if clicks.categories.len > 0: parts.add("Kategorien: " & fmt(clicks.categories))
+    if clicks.sources.len > 0: parts.add("Quellen: " & fmt(clicks.sources))
+    if parts.len > 0:
+      clickLine = "Klickverhalten des Lesers (" & $clicks.total & " Klicks) - " & parts.join("; ") & "\n"
   var lines = ""
   for it in items:
     lines.add($it.id & "|" & it.source & "|" & (if it.age.len > 0: it.age else: "unbekannt") & "|" &
@@ -188,7 +193,7 @@ proc chatUrl*(baseUrl: string): string =
   baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
 
 proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
-                clicked: seq[string] = @[]): AiOutcome =
+                clicks: ClickStats = ClickStats()): AiOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread.
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
   let key = effectiveApiKey(ai)
@@ -198,7 +203,7 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
     session = openSession()
     let resp = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
                             buildRequestBody(items, categories, ai.model, ai.interests,
-                                             if ai.useClicks: clicked else: @[]), key)
+                                             if ai.useClicks: clicks else: ClickStats()), key)
     if resp.statusCode != 200 and resp.body.len == 0:
       return AiOutcome(ok: false, error: "HTTP " & $resp.statusCode)
     result = parseAiResponse(resp.body, items.mapIt(it.id), categories)

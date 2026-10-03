@@ -42,7 +42,7 @@ proc startAi() =
   if pending.len == 0: return
   aiKeysInFlight = pending.mapIt(headlineKey(board[it]))
   let items = toAiItems(pending.mapIt(board[it]))
-  if rateAsync(settings.ai, items, feedsCfg.categories, clicks.mapIt(it.title), gApp.hwnd, WM_AIDONE):
+  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), gApp.hwnd, WM_AIDONE):
     setStatus("KI bewertet " & $items.len & " neue Meldungen…")
 
 proc onAiDone() =
