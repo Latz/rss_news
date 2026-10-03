@@ -88,7 +88,7 @@ Bewerte jede Zeile im Format "id|Quelle|Alter|Titel|Teaser" und antworte ausschl
 - Aktualitaet: Das Alter erhoeht die Dringlichkeit frischer Ereignisse. Meldungen, die aelter als etwa einen Tag sind, bekommen hoechstens 7, ausser sie haben ausserordentliche Tragweite.
 - one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen.
 Gib fuer jede id genau einen Eintrag zurueck.
-Falls angegeben, zeigt das Klickverhalten (Anzahl Klicks je Kategorie und Quelle), was den Leser tatsaechlich interessiert: gewichte Meldungen aus oft angeklickten Kategorien/Quellen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ab.
+Falls angegeben, zeigt das Klickverhalten (zeitlich gewichtete Klickzahl je Kategorie und Quelle, juengere Klicks zaehlen mehr), was den Leser tatsaechlich interessiert: gewichte Meldungen aus oft angeklickten Kategorien/Quellen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ab.
 Wenn der Leser Interessen angegeben hat, erhalten dazu passende Meldungen einen hoeheren importance_score; Meldungen ohne Bezug werden nach den allgemeinen Kriterien bewertet, nicht abgewertet.
 
 """ & CalibrationExamples
@@ -100,13 +100,13 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
   let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
   var clickLine = ""
   if clicks.total >= MinClicksForStats:
-    proc fmt(entries: seq[tuple[name: string, n: int]]): string =
-      entries[0 ..< min(entries.len, MaxStatEntries)].mapIt(it.name.replace("|", "/") & " " & $it.n).join(", ")
+    proc fmt(entries: seq[tuple[name: string, n: float]]): string =
+      entries[0 ..< min(entries.len, MaxStatEntries)].mapIt(it.name.replace("|", "/") & " " & formatFloat(it.n, ffDecimal, 1)).join(", ")
     var parts: seq[string]
     if clicks.categories.len > 0: parts.add("Kategorien: " & fmt(clicks.categories))
     if clicks.sources.len > 0: parts.add("Quellen: " & fmt(clicks.sources))
     if parts.len > 0:
-      clickLine = "Klickverhalten des Lesers (" & $clicks.total & " Klicks) - " & parts.join("; ") & "\n"
+      clickLine = "Klickverhalten des Lesers (" & $clicks.total & " Klicks, juengere zaehlen mehr) - " & parts.join("; ") & "\n"
   var lines = ""
   for it in items:
     lines.add($it.id & "|" & it.source & "|" & (if it.age.len > 0: it.age else: "unbekannt") & "|" &

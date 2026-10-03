@@ -5,7 +5,7 @@
 ##                   empties the board nor re-sends rated articles to the AI
 ##   feedstate.json  per-feed ETag/Last-Modified/backoff state
 
-import std/[json, os, tables, times, algorithm, sets, sequtils]
+import std/[json, os, tables, times, algorithm, sets, sequtils, math]
 import ./atomicwrite, ./model, ./dedup, ./config
 
 const
@@ -96,7 +96,9 @@ proc saveArticles*(items: seq[Headline], path: string = articlesFile()) =
 
 # -- click log ------------------------------------------------------------
 
-const MaxStoredClicks* = 200
+const
+  MaxStoredClicks* = 200
+  ClickHalfLifeDays* = 14.0   # a click counts half as much after this many days
 
 type ClickEntry* = object
   title*, source*, category*: string
@@ -109,16 +111,27 @@ proc recordClick*(clicks: var seq[ClickEntry], h: Headline, now: Time = getTime(
                            time: now.toUnix()), 0)
   if clicks.len > MaxStoredClicks: clicks.setLen(MaxStoredClicks)
 
-proc clickStats*(clicks: seq[ClickEntry]): ClickStats =
-  ## Counts clicks per category and per source, most clicked first (ties by name).
-  var cats, srcs = initCountTable[string]()
+proc clickWeight*(clickTime, now: int64, halfLifeDays: float = ClickHalfLifeDays): float =
+  ## Exponential decay: 1.0 for a click right now, 0.5 after one half-life, ...
+  ## (a click "in the future", e.g. clock change, counts as fresh).
+  let ageDays = max(0.0, (now - clickTime).float / 86400.0)
+  pow(0.5, ageDays / halfLifeDays)
+
+proc clickStats*(clicks: seq[ClickEntry], now: Time = getTime(),
+                 halfLifeDays: float = ClickHalfLifeDays): ClickStats =
+  ## Time-weighted click count per category and per source, highest first
+  ## (ties by name). Recent clicks dominate, so changing interests show up
+  ## within a couple of weeks instead of being drowned by old history.
+  var cats, srcs = initTable[string, float]()
+  let nowUnix = now.toUnix()
   for c in clicks:
-    if c.category.len > 0: cats.inc(c.category)
-    if c.source.len > 0: srcs.inc(c.source)
+    let w = clickWeight(c.time, nowUnix, halfLifeDays)
+    if c.category.len > 0: cats[c.category] = cats.getOrDefault(c.category) + w
+    if c.source.len > 0: srcs[c.source] = srcs.getOrDefault(c.source) + w
   result.total = clicks.len
-  proc ranked(t: CountTable[string]): seq[tuple[name: string, n: int]] =
+  proc ranked(t: Table[string, float]): seq[tuple[name: string, n: float]] =
     for k, v in t: result.add((name: k, n: v))
-    result.sort(proc(a, b: tuple[name: string, n: int]): int =
+    result.sort(proc(a, b: tuple[name: string, n: float]): int =
       if a.n != b.n: cmp(b.n, a.n) else: cmp(a.name, b.name))
   result.categories = ranked(cats)
   result.sources = ranked(srcs)

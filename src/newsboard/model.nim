@@ -51,6 +51,6 @@ proc displayTime*(h: Headline): Time =
 type
   ClickStats* = object
     ## How often the reader clicked articles of each category / source
-    ## (counted over the stored click log). Sent to the AI instead of titles.
-    total*: int
-    categories*, sources*: seq[tuple[name: string, n: int]]   # most clicked first
+    ## (time-weighted: a click loses half its weight every ClickHalfLifeDays). Sent to the AI instead of titles.
+    total*: int         # raw number of clicks in the log
+    categories*, sources*: seq[tuple[name: string, n: float]]   # time-weighted click count, highest first

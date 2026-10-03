@@ -79,18 +79,32 @@ suite "ai":
       recordClick(clicks, h)
     let st = clickStats(clicks)
     check st.total == 5
-    check st.categories == @[(name: "Energie", n: 3), (name: "Umwelt", n: 1)]
-    check st.sources == @[(name: "Heise", n: 3), (name: "Spiegel", n: 2)]
+    check st.categories.mapIt(it.name) == @["Energie", "Umwelt"]
+    check st.sources.mapIt(it.name) == @["Heise", "Spiegel"]
+    check abs(st.categories[0].n - 3.0) < 0.01 and abs(st.sources[1].n - 2.0) < 0.01   # all clicks are fresh
+  test "click weight halves every half-life, newer interests win":
+    let now = getTime()
+    check abs(clickWeight(now.toUnix(), now.toUnix()) - 1.0) < 1e-9
+    check abs(clickWeight(now.toUnix() - 14 * 86400, now.toUnix(), 14.0) - 0.5) < 1e-6
+    check abs(clickWeight(now.toUnix() - 28 * 86400, now.toUnix(), 14.0) - 0.25) < 1e-6
+    check clickWeight(now.toUnix() + 3600, now.toUnix()) == 1.0
+    var clicks = @[ClickEntry(title: "n1", source: "A", category: "Neu", time: now.toUnix()),
+                   ClickEntry(title: "o1", source: "B", category: "Alt", time: now.toUnix() - 60 * 86400),
+                   ClickEntry(title: "o2", source: "B", category: "Alt", time: now.toUnix() - 60 * 86400),
+                   ClickEntry(title: "o3", source: "B", category: "Alt", time: now.toUnix() - 60 * 86400)]
+    let st = clickStats(clicks, now, 14.0)
+    check st.categories[0].name == "Neu"   # 1 fresh click beats 3 clicks from two months ago
+    check st.total == 4
   test "click statistics go into the prompt, only with enough clicks":
     let items = toAiItems(@[hl("Titel", "l")])
-    let stats = ClickStats(total: 20, categories: @[(name: "Energie", n: 12), (name: "Umwelt", n: 8)],
-                           sources: @[(name: "Heise", n: 9)])
+    let stats = ClickStats(total: 20, categories: @[(name: "Energie", n: 7.26), (name: "Umwelt", n: 3.0)],
+                           sources: @[(name: "Heise", n: 9.0)])
     let body = parseJson(buildRequestBody(items, cats, "m", "", stats))
-    check "Klickverhalten des Lesers (20 Klicks) - Kategorien: Energie 12, Umwelt 8; Quellen: Heise 9" in
+    check "Klickverhalten des Lesers (20 Klicks, juengere zaehlen mehr) - Kategorien: Energie 7.3, Umwelt 3.0; Quellen: Heise 9.0" in
           body["messages"][1]["content"].getStr()
     check "Klickverhalten des Lesers" notin buildRequestBody(items, cats, "m")
     check "Klickverhalten des Lesers" notin buildRequestBody(items, cats, "m", "", ClickStats(total: 2,
-          categories: @[(name: "Energie", n: 2)]))
+          categories: @[(name: "Energie", n: 2.0)]))
     check "Zuletzt vom Leser angeklickt" notin buildRequestBody(items, cats, "m", "", stats)
   test "valid response parsed, clamped, unknown category mapped":
     let content = $(%*{"items": [
