@@ -3,6 +3,7 @@ import newsboard/[model, dedup, store, config, junk, trend]
 import newsboard/ai/aiservice
 import newsboard/ai/embeddings
 import newsboard/ai/topics
+import newsboard/categories
 import newsboard/ui/layout
 import newsboard/fetcher/feedbody
 import newsboard/fetcher/[htmlsanitize, imagefetch]
@@ -23,7 +24,7 @@ suite "store":
     let feeds = FeedsConfig(feeds: @[FeedDef(url: "f", name: "Name", category: "Umwelt", enabled: true)])
     let a = hl("A", "http://a")
     check mergeNew(board, @[a, hl("B", "http://b")], seen, feeds).len == 2
-    check board[0].feedTitle == "Name" and board[0].category == "Umwelt"
+    check board[0].feedTitle == "Name" and board[0].category == "Energie"   # not overwritten with the feed's category (the AI assigns them)
     check mergeNew(board, @[a, hl("C", "http://c")], seen, feeds).len == 1
     # aged out of the cache but still in `seen`: not resurrected
     var small: seq[Headline]
@@ -132,15 +133,15 @@ suite "ai":
     check "Quellen: S1=Deutschlandfunk, S2=Spiegel\n" in user
     check user.count("Deutschlandfunk") == 1 and user.count("Spiegel") == 1
     check "1|S1|" in user and "2|S2|" in user and "3|S1|" in user and "4|S0|" in user
-  test "valid response parsed, clamped, unknown category mapped":
+  test "valid response parsed, clamped, new category accepted, spelling aligned":
     let content = $(%*{"items": [
-      {"i": 1, "c": "Energie", "s": 42, "u": "x"},
+      {"i": 1, "c": "energie", "s": 42, "u": "x"},
       {"i": 2, "c": "Quatsch", "s": 5, "u": "y"},
       {"i": 9, "c": "Energie", "s": 5, "u": "z"}]})
     let resp = $(%*{"choices": [{"message": {"content": content}}]})
     let o = parseAiResponse(resp, @[1, 2], cats)
     check o.ok and o.ratings.len == 2
-    check o.ratings[0].score == 10 and o.ratings[1].category == FallbackCategory
+    check o.ratings[0].score == 10 and o.ratings[0].category == "Energie" and o.ratings[1].category == "Quatsch"
   test "garbage / error / refusal -> not ok":
     check not parseAiResponse("not json", @[1], cats).ok
     check not parseAiResponse("""{"error":{"message":"bad key"}}""", @[1], cats).ok
@@ -694,7 +695,7 @@ suite "token optimisation":
     check a["response_format"] == b["response_format"]
     let ua = a["messages"][1]["content"].getStr()
     let ub = b["messages"][1]["content"].getStr()
-    let stable = "Kategorien: [Energie, Umwelt, Sonstiges]" & chr(10) & "Interessen: Energiewende" & chr(10)
+    let stable = "Kategorien: [Energie, Umwelt]" & chr(10) & "Interessen: Energiewende" & chr(10)
     check ua.startsWith(stable) and ub.startsWith(stable)
     check ua.find("Zeit: ") == stable.len                                  # the first changing line follows right after
 
@@ -1021,3 +1022,72 @@ suite "page image":
   test "only the head is searched":
     check findPageImage("""<head></head><body><meta property="og:image" content="http://x/late.jpg"></body>""", page) == ""
     check findPageImage("""<meta property="og:image" content="http://x/ok.jpg"></head><body></body>""", page) == "http://x/ok.jpg"
+
+suite "auto categories":
+  proc art(category: string, ageH = 1, title = "t"): Headline =
+    result = hl(title & category & $ageH, "l" & category & $ageH & title, 5, ageH, category)
+  test "cleanCategory: single line, clipped, empty -> Sonstiges, aligned to a known spelling":
+    check cleanCategory("  Künstliche \n Intelligenz ") == "Künstliche Intelligenz"
+    check cleanCategory("") == FallbackCategory and cleanCategory("  \n ") == FallbackCategory
+    check cleanCategory("x".repeat(80)).len <= MaxCategoryChars
+    check cleanCategory("umwelt", @["Energie", "Umwelt"]) == "Umwelt"
+    check cleanCategory("Verkehr", @["Energie"]) == "Verkehr"
+  test "parseAiResponse takes the AI's new categories":
+    let resp = $(%*{"choices": [{"message": {"content": $(%*{"items": [{"i": 1, "c": "Gesundheit", "s": 5, "u": ""}]})}}]})
+    check parseAiResponse(resp, @[1], @["Energie"]).ratings[0].category == "Gesundheit"
+  test "updateTabs: preferred first and always there, the AI fills the free places":
+    let now = getTime()
+    var board: seq[Headline]
+    for i in 0 ..< 3: board.add(art("Gesundheit", i + 1))
+    for i in 0 ..< 2: board.add(art("Verkehr", i + 1))
+    board.add(art("Einzeln", 1))                       # one article is not enough
+    board.add(art("Alt", 60)); board.add(art("Alt", 61))   # outside the 48 h window
+    let tabs = updateTabs(@["Politik", "Energie"], @[], board, now)
+    check tabs == @["Politik", "Energie", "Gesundheit", "Verkehr"]
+    check updateTabs(@[], @[], @[], now).len == 0
+    check "Gesundheit" notin updateTabs(@["Gesundheit"], @[], board, now)[1 .. ^1]   # no duplicate of a preferred one
+  test "updateTabs: cap at MaxTabs, stable order, empty tabs vanish, preferred spelling wins":
+    let now = getTime()
+    var board: seq[Headline]
+    for name in ["A1", "B2", "C3", "D4", "E5", "F6", "G7", "H8", "I9", "J0"]:
+      for i in 0 ..< 3: board.add(art(name, i + 1))
+    check updateTabs(@["X"], @[], board, now).len == MaxTabs
+    check updateTabs(@[], @[], board, now).len == MaxTabs
+    # previous order is kept, a category without recent articles drops out
+    let order = @["J0", "Zombie", "A1"]
+    let tabs = updateTabs(@[], order, board, now)
+    check tabs[0] == "J0" and tabs[1] == "A1" and "Zombie" notin tabs
+    # one article of "umwelt" in the board, the reader prefers "Umwelt": one tab, preferred spelling
+    var small = @[art("umwelt", 1), art("umwelt", 2)]
+    check updateTabs(@["Umwelt"], @[], small, now) == @["Umwelt"]
+    check automaticTabs(@["Umwelt", "Gesundheit"], @["umwelt"]) == @["Gesundheit"]
+  test "tabs survive a restart (categories.json)":
+    let path = getTempDir() / "nb_categories_test.json"
+    defer: removeFile(path)
+    saveTabs(@["Gesundheit", "Verkehr"], path)
+    check loadTabs(path) == @["Gesundheit", "Verkehr"]
+    writeFile(path, "garbage")
+    check loadTabs(path).len == 0 and loadTabs(getTempDir() / "nb_no_such.json").len == 0
+  test "preferred categories: cleaned up, saved with the settings, +1 score in the view":
+    check normalizeCategories(@[" Politik ", "politik", "", "Alle", "Sonstiges", "KI\n Forschung"]) == @["Politik", "KI Forschung"]
+    check normalizeCategories(@["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]).len == MaxTabs
+    var settings = defaultSettings()
+    settings.ai.preferredCategories = @["Politik", "Energie"]
+    check parseSettings($settingsToJson(settings)).ai.preferredCategories == @["Politik", "Energie"]
+    check defaultSettings().ai.preferredCategories.len == 0
+    var board = @[hl("Neutral", "a", 5, 20, "Sport"), hl("Bevorzugt", "b", 5, 20, "politik")]
+    for h in board.mitems:
+      h.aiDone = true
+      h.feedUrl = h.title
+    let view = selectView(board, AllTab, 7 * 24 * 3600, 3, preferred = @["Politik"])
+    check view.info[1].effScore == view.info[0].effScore + PreferredCategoryBonus
+    check selectView(board, "POLITIK", 7 * 24 * 3600, 3).hero == 1             # tabs match case-insensitively
+  test "the rating prompt carries tabs, preferred categories and the rule for new ones":
+    let items = toAiItems(@[hl("T", "l")])
+    let body = parseJson(buildRequestBody(items, @["Energie", "Gesundheit"], "m", preferred = @["Politik"]))
+    let user = body["messages"][1]["content"].getStr()
+    check "Kategorien: [Energie, Gesundheit]" in user and "Bevorzugt: [Politik]" in user
+    check "Bevorzugt:" notin parseJson(buildRequestBody(items, @["Energie"], "m"))["messages"][1]["content"].getStr()
+    check "eine neue anlegen" in body["messages"][0]["content"].getStr()
+    check not body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"]["c"].hasKey("enum")
+    check "weniger als " & $MaxTabs & " Kategorien" in body["messages"][0]["content"].getStr()

@@ -19,7 +19,6 @@ const
   MaxSnippetChars* = 200
   MaxTitleChars*   = 200
   MaxAiTries*      = 2      # failed attempts per article before it stays raw for good
-  FallbackCategory* = "Sonstiges"
   KnownIdBase*     = 1000   # ids of already-rated context articles start above this
   MaxKnown*        = 12     # at most this many related, recently rated stories are sent as clustering context
   SummaryMinScore* = 6      # the one-line summary is only requested from this score on (rows show titles only)
@@ -135,9 +134,15 @@ proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string]
       parts.add(code & "=" & item.source)
   result.legend = if parts.len > 0: "Quellen: " & parts.join(", ") & "\n" else: ""
 
-proc allowedCategories*(categories: seq[string]): seq[string] =
-  result = categories.filterIt(it.len > 0)
-  if FallbackCategory notin result: result.add(FallbackCategory)
+proc cleanCategory*(raw: string, known: seq[string] = @[]): string =
+  ## A category name from the model: single line, at most MaxCategoryChars, empty -> FallbackCategory;
+  ## a name that matches a known one (case-insensitive) takes the known spelling.
+  let single = raw.splitWhitespace().join(" ")
+  let clipped = if single.len > MaxCategoryChars: clip(single, MaxCategoryChars).strip(chars = {'.', ' '}) else: single
+  if clipped.len == 0: return FallbackCategory
+  for name in known:
+    if sameCategory(name, clipped): return name
+  clipped
 
 const
   MaxInterestChars* = 600
@@ -160,7 +165,7 @@ const
 | Feld | Regel |
 |---|---|
 | i | id der Zeile |
-| c | category: genau eine erlaubte Kategorie, die am besten passt |
+| c | category: Kurzname des Themenfelds (1-2 deutsche Woerter). Zeile "Bevorzugt" zuerst beachten, dann die uebrigen "Kategorien" wiederverwenden; nur wenn keine passt und weniger als 8 Kategorien existieren, eine neue anlegen, sonst "Sonstiges" |
 | s | importance_score 1..10. 9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr, sehr breite Wirkung; 7-8 ueberregional bedeutsam (Politik, Wirtschaft, Gesetze mit spuerbaren Folgen); 4-6 relevante Routine, Hintergrund, Analysen; 1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert. Ganze Skala nutzen, die meisten liegen bei 3-6 |
 | u | one_line_summary: deutscher Satz, max. 120 Zeichen, ohne den Titel zu wiederholen; NUR wenn s >= 6, sonst "" |
 | r | story_ref: betreffen mehrere Zeilen dasselbe konkrete Ereignis (nicht nur Thema), auch gegen bekannte Meldungen, bei jeder die id der informativsten (bekannte hat Vorrang, wenn sie das Ereignis abdeckt); sonst eigene id |
@@ -185,8 +190,9 @@ proc systemPrompt*(reasoning: bool): string =
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
                        interests: string = "", clicks: ClickStats = ClickStats(),
                        known: seq[AiItem] = @[], reasoning: bool = false,
-                       now: Time = getTime(), topics: TopicHints = TopicHints()): string =
-  let cats = allowedCategories(categories)
+                       now: Time = getTime(), topics: TopicHints = TopicHints(),
+                       preferred: seq[string] = @[]): string =
+  let cats = categories.filterIt(it.len > 0)
   const weekdays = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
   let local = now.local()
   let nowLine = "Zeit: " & local.format("yyyy-MM-dd HH:mm") & " " & weekdays[ord(local.weekday)] & "\n"
@@ -218,7 +224,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
   # expensive ones (the field table and the one-line example in the system prompt explain them).
   var itemProps = %*{
     "i": {"type": "integer"},
-    "c": {"type": "string", "enum": cats},
+    "c": {"type": "string"},
     "s": {"type": "integer"},
     "u": {"type": "string"},
     "r": {"type": "integer"},
@@ -245,7 +251,9 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
         # static lines first, then the ones that change per request: together with the system
         # prompt and the schema this keeps the longest possible prefix identical between
         # requests, which the API caches at a discount (from 1024 tokens on)
-        "Kategorien: [" & cats.join(", ") & "]\n" & interestLine & topicLines & nowLine & clickLine &
+        "Kategorien: [" & cats.join(", ") & "]\n" &
+        (if preferred.len > 0: "Bevorzugt: [" & preferred.join(", ") & "]\n" else: "") &
+        interestLine & topicLines & nowLine & clickLine &
         legend & knownBlock & "Neu:\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
@@ -305,7 +313,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
   ## scores clamped to 1..10, unknown categories mapped to FallbackCategory.
   ## Tolerates a ```json fence around the answer and a truncated answer (complete items are kept).
   ## Fails (ok=false) when no usable rating results.
-  let cats = allowedCategories(categories)
+  let known = categories.filterIt(it.len > 0)
   try:
     let root = parseJson(body)
     if root.hasKey("error"):
@@ -329,8 +337,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
       if not entry.hasKey("s") or entry["s"].kind notin {JInt, JFloat}: continue
       let id = entry["i"].getInt()
       if id notin validIds: continue
-      var category = entry{"c"}.getStr()
-      if category notin cats: category = FallbackCategory
+      let category = cleanCategory(entry{"c"}.getStr(), known)
       let score = clamp(int(round(entry["s"].getFloat())), 1, 10)
       var storyRef = entry{"r"}.getInt(0)
       if storyRef != id and storyRef notin validIds and storyRef notin knownIds: storyRef = 0
@@ -423,7 +430,8 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
     let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
                             buildRequestBody(items, categories, ai.model, ai.interests,
                                              if ai.useClicks: clicks else: ClickStats(),
-                                             known, ai.reasoning, topics = (if ai.useClicks: topics else: TopicHints())), apiKey)
+                                             known, ai.reasoning, topics = (if ai.useClicks: topics else: TopicHints()),
+                                             preferred = ai.preferredCategories), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return AiOutcome(ok: false, error: "HTTP " & $response.statusCode)
     result = parseAiResponse(response.body, items.mapIt(it.id), categories, known.mapIt(it.id))

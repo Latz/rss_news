@@ -89,6 +89,7 @@ type
     failedImages: HashSet[string]
     pagesWithoutImage: HashSet[string]   # article links whose page gave no image (this session)
     dismissed: HashSet[string]   # headlineKeys the reader hid (signals.json)
+    preferredCategories: seq[string]   # the reader's preferred categories (score bonus)
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
@@ -244,7 +245,7 @@ proc recompute(app: var App) =
   let lock = app.heroLocks.getOrDefault(app.activeTab)
   app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
                         lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore,
-                        dismissed = app.dismissed)
+                        dismissed = app.dismissed, preferred = app.preferredCategories)
   recordScores(app.trend, app.view.leadScores)
   if app.expandedHeroKey != app.view.heroKey: app.expandedHeroKey = ""
   if app.view.heroKey.len == 0: app.heroLocks.del(app.activeTab)
@@ -268,7 +269,9 @@ proc setCategories*(categories: seq[string]) =
   recompute(gApp)
   requestRender()
 
-proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int = 0, heroBreakScore: int = 10) =
+proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int = 0, heroBreakScore: int = 10,
+                     preferredCategories: seq[string] = @[]) =
+  gApp.preferredCategories = preferredCategories
   gApp.subRows = subRows
   gApp.minScore = minScore
   gApp.heroMaxAgeSecs = heroMaxAgeHours * 3600

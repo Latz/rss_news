@@ -1,7 +1,7 @@
 ## Pure view logic (no Win32): which article is the hero, which fill the
 ## compact rows, the window regions, hit-testing and relative timestamps.
 
-import std/[times, algorithm, strutils, unicode, tables, sets, math]
+import std/[times, algorithm, strutils, unicode, tables, sets, math, sequtils]
 import ../model, ../config, ../dedup
 
 type
@@ -51,6 +51,7 @@ const
   StalePenalty*     = 2     # = -20 on a 100-point scale
   RoundupCap*       = 5     # link dumps / weekly reviews / podcasts never score above this (= 50/100)
   PreferredBonus*   = 1     # breaking news, first reports and technical analyses are preferred
+  PreferredCategoryBonus* = 1   # stories in one of the reader's preferred categories
   UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
   HeuristicMaxScore* = 7    # fallback scores stay below a confident AI top rating
   MentionBonus      = 0.5   # fallback score: +50 % per additional publisher covering the story
@@ -61,7 +62,7 @@ proc contains*(box: Box, px, py: float32): bool =
   px >= box.x and px < box.x + box.w and py >= box.y and py < box.y + box.h
 
 proc inTab(headline: Headline, tab: string): bool =
-  tab == AllTab or headline.category == tab
+  tab == AllTab or sameCategory(headline.category, tab)
 
 const HeroTextMaxChars* = 500   # most characters of article text the hero shows
 
@@ -93,7 +94,8 @@ proc timeAdjust*(ageSecs: int64, timeless: bool): int =
 proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
                  now: Time = getTime(), minScore: int = 0,
                  lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
-                 dismissed: HashSet[string] = initHashSet[string]()): View =
+                 dismissed: HashSet[string] = initHashSet[string](),
+                 preferred: seq[string] = @[]): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
   ## hero = most important story (effective AI score, then recency) among those
   ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
@@ -125,6 +127,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     if headline.aiDone:
       var score = headline.score + min(storyInfo.others.len, 2) + timeAdjust((now - storyInfo.latest).inSeconds, headline.timeless)
       if headline.contentType in ["breaking", "analysis"]: score += PreferredBonus
+      if preferred.anyIt(sameCategory(it, headline.category)): score += PreferredCategoryBonus
       score = clamp(score, 1, 10)
       if headline.contentType == "roundup": score = min(score, RoundupCap)
       storyInfo.effScore = score

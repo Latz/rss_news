@@ -4,8 +4,8 @@ Calm native Windows RSS/Atom board (Nim, Win32 + Direct2D/DirectWrite, WinHTTP):
 story, 5-7 compact rows and category tabs. No scrolling, no runtime dependencies.
 
 ## Configuration (`%APPDATA%\newsboard\`, created on first start; right-click the window to open them)
-- `feeds.json` - `{"categories": [...], "feeds": [{"url", "name", "category", "enabled"}]}`
-  (a `feeds.json` next to the exe takes precedence).
+- `feeds.json` - `{"feeds": [{"url", "name", "enabled"}]}` (a `feeds.json` next to the exe takes precedence; the old `categories` /
+  `category` fields are still read but ignored: the AI assigns the categories).
 - `settings.json` - refresh interval, window position and the `ai` block.
 - `seen.json`, `articles.json`, `feedstate.json` - dedup history, article cache incl. AI ratings, HTTP cache state.
 
@@ -35,6 +35,12 @@ rating request ("Meine Klicks beruecksichtigen" switches this off). The learned 
 
 If the feed names no picture for the hero (and no other publisher of the story does), the article's own page is fetched once
 and its `og:image` (or `twitter:image` / `image_src`) is used; the url is remembered in `articles.json`.
+
+Categories (the tabs) are created and kept up to date by the AI: it assigns every rated article a short category, reusing the existing
+ones and adding a new one only while tab places are free (at most 8 tabs besides "Alle"; a category needs 2 articles from the last 48 h,
+the order is kept in `categories.json`). In the settings window the reader can add *preferred categories* (one per line, `ai.preferredCategories`):
+they are always the first tabs, the AI sorts stories there first, and their stories get +1 score. "Kategorien zuruecksetzen" starts the
+automatic ones over (then "Alle neu bewerten"). Without AI only "Alle" and the preferred tabs exist.
 
 The hero shows as much article text as fits (up to ~500 characters): the feed's full content (`content:encoded` / Atom `<content>`)
 when the feed provides it, else the AI one-liner or the teaser.

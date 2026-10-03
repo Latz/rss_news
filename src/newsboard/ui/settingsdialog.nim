@@ -26,6 +26,8 @@ const
   IdTopicsBoost = 114
   IdTopicsSuppress = 115
   IdResetTopics = 116
+  IdPreferred = 117
+  IdResetCategories = 118
   IdOk      = IDOK.int
   IdCancel  = IDCANCEL.int
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
@@ -38,6 +40,7 @@ var
   gRerate: proc (ai: AiSettings): int   # saves, resets the newest ratings; returns how many
   gGetTopics: proc (): TopicHints       # the topics learned from the reader's behaviour
   gResetTopics: proc ()                 # forgets them
+  gResetCategories: proc ()             # the AI's categories start over
   gCategories: seq[string]
   gMaxBatch, gTimeout: int   # carried through unchanged (not editable here)
 
@@ -65,7 +68,8 @@ proc minScoreOf(dlg: HWND): int =
 proc collect(dlg: HWND): AiSettings =
   AiSettings(enabled: checked(dlg, IdEnable), apiKey: textOf(dlg, IdKey), model: textOf(dlg, IdModel),
              baseUrl: textOf(dlg, IdUrl), interests: textOf(dlg, IdInterests), useClicks: checked(dlg, IdUseClicks),
-             reasoning: checked(dlg, IdReasoning), minScore: clamp(minScoreOf(dlg), 0, 10), maxBatch: gMaxBatch, timeoutSec: gTimeout)
+             reasoning: checked(dlg, IdReasoning), minScore: clamp(minScoreOf(dlg), 0, 10), maxBatch: gMaxBatch, timeoutSec: gTimeout,
+             preferredCategories: textOf(dlg, IdPreferred).splitLines())   # cleaned up by the caller
 
 proc setFont(control: HWND) =
   discard SendMessageW(control, WM_SETFONT, WPARAM(gFont), LPARAM(TRUE))
@@ -120,6 +124,9 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       discard SetWindowTextW(GetDlgItem(hwnd, IdResult.int32),
         if rerateCount == 0: "Nichts zu bewerten (oder KI aus / kein Key)."
         else: "Neubewertung gestartet: " & $rerateCount & " Meldungen.")
+    of IdResetCategories:
+      if not gResetCategories.isNil: gResetCategories()
+      discard SetWindowTextW(GetDlgItem(hwnd, IdResult.int32), "Automatische Kategorien zurückgesetzt – „Alle neu bewerten“ baut sie neu auf.")
     of IdResetTopics:
       if not gResetTopics.isNil: gResetTopics()
       showTopics(hwnd)
@@ -141,7 +148,7 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
 proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          onSave: proc (ai: AiSettings), onRerate: proc (ai: AiSettings): int,
                          onClearClicks: proc (): int, getTopics: proc (): TopicHints,
-                         onResetTopics: proc ()) =
+                         onResetTopics: proc (), onResetCategories: proc ()) =
   if gDlg != 0:
     discard SetForegroundWindow(gDlg); return
   gSave = onSave
@@ -149,6 +156,7 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gClearClicks = onClearClicks
   gGetTopics = getTopics
   gResetTopics = onResetTopics
+  gResetCategories = onResetCategories
   gCategories = categories
   gMaxBatch = ai.maxBatch; gTimeout = ai.timeoutSec
   if gFont == 0:
@@ -164,7 +172,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   wc.lpszClassName = windowClassName
   discard RegisterClassExW(addr wc)
 
-  const DialogWidth = 500'i32
+  const PanelWidth = 500'i32      # the AI panel; the category panel sits to its right
+  const DialogWidth = 780'i32
   const DialogHeight = 780'i32
   var ownerRect: RECT
   discard GetWindowRect(owner, addr ownerRect)
@@ -177,8 +186,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
 
   let labelX = 20'i32         # left margin of the labels
   let fieldX = 150'i32
-  let fieldWidth = DialogWidth - fieldX - 36
-  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, DialogWidth - 36, 676)
+  let fieldWidth = PanelWidth - fieldX - 36
+  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, PanelWidth - 36, 676)
   discard add(dlg, "STATIC", "Anbieter", DWORD(SS_LEFT), labelX, 40, 120, 22)
   discard add(dlg, "STATIC", "OpenAI", DWORD(SS_LEFT), fieldX, 40, fieldWidth, 22)
   let enableCheckbox = add(dlg, "BUTTON", "KI-Bewertung aktivieren", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), fieldX, 68, fieldWidth, 24, IdEnable)
@@ -223,13 +232,25 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
 
   discard add(dlg, "BUTTON", "Verbindung testen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX, 500, 150, 28, IdTest)
   discard add(dlg, "BUTTON", "Alle neu bewerten", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX + 160, 500, 160, 28, IdRerate)
-  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), labelX, 536, DialogWidth - 36 - 20, 22, IdResult)
+  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), labelX, 536, PanelWidth - 36 - 20, 22, IdResult)
 
   discard add(dlg, "STATIC", "Gelernte Themen", DWORD(SS_LEFT), labelX, 574, 120, 22)
   discard add(dlg, "STATIC", "", DWORD(SS_LEFT), fieldX, 574, fieldWidth, 40, IdTopicsBoost)
   discard add(dlg, "STATIC", "", DWORD(SS_LEFT), fieldX, 618, fieldWidth, 40, IdTopicsSuppress)
   discard add(dlg, "BUTTON", "Themen zurücksetzen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX, 662, 150, 28, IdResetTopics)
   showTopics(dlg)
+
+  # right panel: the reader's preferred categories (the AI adds more, up to the free tab places)
+  let panelX = PanelWidth - 14
+  discard add(dlg, "BUTTON", " Kategorien ", DWORD(BS_GROUPBOX), panelX, 8, DialogWidth - panelX - 22, 676)
+  discard add(dlg, "STATIC", "Bevorzugt (eine pro Zeile):", DWORD(SS_LEFT), panelX + 14, 40, 240, 22)
+  let preferred = add(dlg, "EDIT", "", DWORD(ES_MULTILINE or ES_AUTOVSCROLL or ES_WANTRETURN or WS_VSCROLL or WS_TABSTOP),
+                      panelX + 14, 66, 240, 150, IdPreferred, DWORD(WS_EX_CLIENTEDGE))
+  discard SetWindowTextW(preferred, ai.preferredCategories.join("\r\n"))
+  discard add(dlg, "STATIC", "Diese Kategorien stehen immer vorn, die KI ordnet Meldungen bevorzugt dort ein (+1 Score). " &
+              "Freie Tab-Plätze (höchstens 8) füllt die KI automatisch mit weiteren Kategorien aus den aktuellen Meldungen.",
+              DWORD(SS_LEFT), panelX + 14, 224, 240, 170)
+  discard add(dlg, "BUTTON", "Kategorien zurücksetzen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), panelX + 14, 404, 200, 28, IdResetCategories)
 
   discard add(dlg, "BUTTON", "OK", DWORD(BS_DEFPUSHBUTTON or WS_TABSTOP), DialogWidth - 36 - 180, DialogHeight - 86, 84, 28, IdOk)
   discard add(dlg, "BUTTON", "Abbrechen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), DialogWidth - 36 - 90, DialogHeight - 86, 90, 28, IdCancel)

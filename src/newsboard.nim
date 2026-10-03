@@ -6,7 +6,7 @@
 import std/[tables, sets, sequtils, times, os]
 import winim/lean
 import winim/shell
-import newsboard/[config, model, dedup, store, fetcher, trend]
+import newsboard/[config, model, dedup, store, fetcher, trend, categories]
 import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings, topics]
 import newsboard/ui/[app, settingsdialog]
@@ -24,10 +24,25 @@ var
   embedKeys: seq[string]             # headlineKey of each article in the running embedding request
   clicks: seq[ClickEntry]            # reader's recent clicks, newest first
   signals: seq[SignalEntry]          # explicit feedback: saved / dismissed stories, newest first
+  tabs: seq[string]                  # category tabs: the reader's preferred ones, then the AI's (categories.nim)
+  autoTabOrder: seq[string]          # the AI's part of `tabs`, remembered in categories.json
   topicHints: TopicHints             # topics learned from the reader's behaviour (topics.json)
   usageDay: UsageDay                 # today's API token consumption (usage.json)
 
+proc refreshTabs() =
+  ## Recomputes the tabs from the preferred categories and the AI's categories of the recent articles.
+  let preferred = normalizeCategories(settings.ai.preferredCategories)
+  let updated = updateTabs(preferred, autoTabOrder, board)
+  let order = automaticTabs(updated, preferred)
+  if order != autoTabOrder:
+    autoTabOrder = order
+    saveTabs(autoTabOrder)
+  if updated != tabs:
+    tabs = updated
+    setCategories(tabs)
+
 proc refreshUi() =
+  refreshTabs()
   countMentions(board)   # fallback ranking signal for unrated stories
   setBoard(board)
 
@@ -54,7 +69,7 @@ proc startAi() =
   let context = knownContext(board, pending, pending.mapIt(board[it]))
   aiKnownKeys = context.indices.mapIt(headlineKey(board[it]))
   let items = toAiItems(pending.mapIt(board[it]), snippetChars = settings.ai.snippetChars)
-  if rateAsync(settings.ai, items, feedsCfg.categories, clickStats(clicks), context.items, topicHints, gApp.hwnd, WM_AIDONE):
+  if rateAsync(settings.ai, items, tabs, clickStats(clicks), context.items, topicHints, gApp.hwnd, WM_AIDONE):
     setStatus("KI bewertet " & $items.len & " neue Meldungen…")
 
 proc startTopics() =
@@ -81,6 +96,15 @@ proc onTopicsDone() =
     saveUsage(usageDay)
   saveTopics(topicHints)
   setStatus(aiStatus())
+
+proc adoptAiSettings(aiSettings: AiSettings) =
+  ## The settings window's values become the live settings (preferred categories cleaned up).
+  settings.ai = aiSettings
+  settings.ai.preferredCategories = normalizeCategories(aiSettings.preferredCategories)
+  saveSettings(settings)
+  setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
+                 settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories)
+  refreshTabs()
 
 proc startPipeline() =
   ## Optional embedding stage first (cluster near-same stories so only one of them reaches
@@ -190,6 +214,7 @@ proc main() =
   seen = loadSeen()
   clicks = loadClicks()
   signals = loadSignals()
+  autoTabOrder = loadTabs()
   topicHints = loadTopics()
   usageDay = loadUsage()
   feedStates = loadFeedStates()
@@ -200,8 +225,8 @@ proc main() =
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
-                 settings.heroHoldHours, settings.heroBreakScore)
-  setCategories(feedsCfg.categories)
+                 settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories)
+  refreshTabs()
   setDismissed(dismissedKeys(signals))
   setStatus(aiStatus())
   if board.len > 0:
@@ -222,11 +247,8 @@ proc main() =
     setAlwaysOnTop(settings.alwaysOnTop)
     saveSettings(settings)
   gApp.onGear = proc () =
-    showSettingsDialog(gApp.hwnd, settings.ai, feedsCfg.categories, proc (aiSettings: AiSettings) =
-      settings.ai = aiSettings
-      saveSettings(settings)
-      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
-                     settings.heroHoldHours, settings.heroBreakScore)
+    showSettingsDialog(gApp.hwnd, settings.ai, tabs, proc (aiSettings: AiSettings) =
+      adoptAiSettings(aiSettings)
       for headline in board.mitems:
         if not headline.aiDone: headline.aiTries = 0   # a fixed key/model deserves a fresh try
       aiFailed = false
@@ -235,10 +257,7 @@ proc main() =
     proc (aiSettings: AiSettings): int =
       ## "Alle neu bewerten": saves the dialog's AI settings, then re-rates the newest
       ## maxBatch articles (one request). Old ratings stay visible until replaced.
-      settings.ai = aiSettings
-      saveSettings(settings)
-      setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
-                     settings.heroHoldHours, settings.heroBreakScore)
+      adoptAiSettings(aiSettings)
       aiFailed = false
       if not aiAvailable(settings.ai):
         setStatus(aiStatus()); return 0
@@ -255,7 +274,13 @@ proc main() =
     proc (): TopicHints = topicHints,
     proc () =
       topicHints = TopicHints()
-      saveTopics(topicHints))
+      saveTopics(topicHints),
+    proc () =   # "Kategorien zuruecksetzen": the AI's categories start over (the preferred ones stay)
+      for headline in board.mitems: headline.category = ""
+      autoTabOrder = @[]
+      saveTabs(autoTabOrder)
+      saveArticles(board)
+      refreshUi())
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)
     saveClicks(clicks)

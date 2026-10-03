@@ -345,7 +345,7 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
       continue
     let feed = feeds.feedFor(headline.feedUrl)
     if feed.name.len > 0: headline.feedTitle = feed.name
-    headline.category = feed.category
+    # the category is assigned by the AI (the feed's own category field is ignored)
     headline.firstSeenTime = now
     seen[key] = now.toUnix()
     have.incl key

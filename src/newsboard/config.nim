@@ -5,7 +5,7 @@
 ## sitting next to the exe wins (portable use).
 
 import std/[json, os, strutils, sequtils]
-import ./atomicwrite
+import ./atomicwrite, ./model
 
 type
   FeedDef* = object
@@ -28,6 +28,7 @@ type
     minScore*: int      # hide rated articles below this score (0 = show everything)
     useClicks*: bool    # feed the reader's recent clicks into the prompt as interest hints
     interests*: string  # free text: topics the reader cares about, added to the AI prompt
+    preferredCategories*: seq[string]  # reader's own category tabs: always shown first, favoured by the AI (+1 score)
 
   Settings* = object
     refreshMinutes*: int
@@ -54,24 +55,34 @@ proc feedsFile*(): string =
   let portable = getAppDir() / "feeds.json"
   if fileExists(portable): portable else: dataDir() / "feeds.json"
 
+proc normalizeCategories*(raw: seq[string]): seq[string] =
+  ## The reader's preferred categories: single-line, trimmed, at most MaxCategoryChars, no empty or
+  ## duplicate (case-insensitive) entries, not "Alle" / "Sonstiges" (reserved), at most MaxTabs.
+  for name in raw:
+    var clean = name.splitWhitespace().join(" ")
+    if clean.len > MaxCategoryChars: clean = clean[0 ..< MaxCategoryChars].strip()
+    if clean.len == 0 or sameCategory(clean, AllTab) or sameCategory(clean, FallbackCategory): continue
+    if result.anyIt(sameCategory(it, clean)): continue
+    result.add(clean)
+    if result.len >= MaxTabs: break
+
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            heroHoldHours: 3, heroBreakScore: 10,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, snippetChars: 200, embeddings: false,
-                          embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: ""))
+                          embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: "", preferredCategories: @[]))
 
 proc defaultFeeds*(): FeedsConfig =
   FeedsConfig(
-    categories: @["Energie", "Umwelt", "Transit"],
     feeds: @[
-      FeedDef(url: "https://www.tagesschau.de/infoservices/alle-meldungen-100~rss2.xml", name: "Tagesschau", category: "Energie", enabled: true),
-      FeedDef(url: "https://www.heise.de/rss/heise-atom.xml", name: "heise", category: "Energie", enabled: true),
-      FeedDef(url: "https://www.theguardian.com/environment/rss", name: "Guardian Umwelt", category: "Umwelt", enabled: true),
-      FeedDef(url: "https://www.deutschlandfunk.de/nachrichten-100.rss", name: "Deutschlandfunk", category: "Umwelt", enabled: true),
-      FeedDef(url: "https://www.spiegel.de/schlagzeilen/index.rss", name: "Spiegel", category: "Transit", enabled: true),
-      FeedDef(url: "https://newsfeed.zeit.de/index", name: "Zeit", category: "Transit", enabled: true),
+      FeedDef(url: "https://www.tagesschau.de/infoservices/alle-meldungen-100~rss2.xml", name: "Tagesschau", category: "", enabled: true),
+      FeedDef(url: "https://www.heise.de/rss/heise-atom.xml", name: "heise", category: "", enabled: true),
+      FeedDef(url: "https://www.theguardian.com/environment/rss", name: "Guardian Umwelt", category: "", enabled: true),
+      FeedDef(url: "https://www.deutschlandfunk.de/nachrichten-100.rss", name: "Deutschlandfunk", category: "", enabled: true),
+      FeedDef(url: "https://www.spiegel.de/schlagzeilen/index.rss", name: "Spiegel", category: "", enabled: true),
+      FeedDef(url: "https://newsfeed.zeit.de/index", name: "Zeit", category: "", enabled: true),
     ])
 
 proc effectiveApiKey*(ai: AiSettings): string =
@@ -120,6 +131,11 @@ proc parseSettings*(text: string): Settings =
       intField(aiNode, "maxBatch", result.ai.maxBatch, 1, 100)
       intField(aiNode, "timeoutSec", result.ai.timeoutSec, 5, 300)
       strField(aiNode, "interests", result.ai.interests)
+      if aiNode.hasKey("preferredCategories") and aiNode["preferredCategories"].kind == JArray:
+        var raw: seq[string]
+        for item in aiNode["preferredCategories"]:
+          if item.kind == JString: raw.add(item.str)
+        result.ai.preferredCategories = normalizeCategories(raw)
       boolField(aiNode, "useClicks", result.ai.useClicks)
       boolField(aiNode, "reasoning", result.ai.reasoning)
       intField(aiNode, "minScore", result.ai.minScore, 0, 10)
@@ -140,7 +156,8 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
     "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
            "apiKey": settings.ai.apiKey, "maxBatch": settings.ai.maxBatch, "timeoutSec": settings.ai.timeoutSec,
-           "interests": settings.ai.interests, "useClicks": settings.ai.useClicks,
+           "interests": settings.ai.interests, "preferredCategories": settings.ai.preferredCategories,
+           "useClicks": settings.ai.useClicks,
            "reasoning": settings.ai.reasoning, "minScore": settings.ai.minScore, "maxAgeHours": settings.ai.maxAgeHours, "snippetChars": settings.ai.snippetChars,
            "embeddings": settings.ai.embeddings, "embeddingModel": settings.ai.embeddingModel,
            "clusterThreshold": settings.ai.clusterThreshold}}

@@ -1,9 +1,12 @@
 ## Shared data types: articles (named Headline to stay compatible with the
 ## feed parser copied from MidashiGawa), per-feed HTTP state and fetch results.
 
-import std/times
+import std/[times, strutils]
 
 const
+  FallbackCategory* = "Sonstiges"   # the AI's category when nothing fits; never gets a tab
+  MaxTabs* = 8                       # category tabs next to "Alle": preferred ones first, the AI fills the rest
+  MaxCategoryChars* = 24
   MaxBodyBytes* = 1200   # cap of Headline.body (the hero shows at most ~500 characters of it)
   ContentTypes* = ["breaking", "analysis", "roundup", "sponsored", "standard"]
     ## AI classification of an article: breaking = real breaking news / first report,
@@ -56,6 +59,10 @@ type
     items*: seq[Headline]
     notModified*: bool      # 304: ok with no items means "unchanged", NOT "empty"
     newState*: FeedState
+
+proc sameCategory*(first, second: string): bool =
+  ## Category names compare case-insensitively ("umwelt" is "Umwelt").
+  first.len > 0 and first.toLowerAscii() == second.toLowerAscii()
 
 proc defaultFeedState*(): FeedState =
   FeedState(nextEligibleCheck: fromUnix(0))
