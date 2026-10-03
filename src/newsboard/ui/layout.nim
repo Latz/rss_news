@@ -40,7 +40,7 @@ const
   Pad* = 16'f32
   TabBarH* = 44'f32
   StatusH* = 26'f32
-  BreakingScore* = 9   # effective score from which a story gets the breaking accent (= 90/100)
+  BreakingScore* = 10  # effective score from which a story gets the breaking accent (= 100/100)
   HeroH* = 184'f32
   MaxPerSource* = 2   # rows per feed before other feeds get a turn
   DiversityPenalty* = 1.0   # score points a row loses per article of its topic already shown

@@ -24,7 +24,7 @@ and gets +1 score per extra source (max +2). Important stories and clusters get 
 Optional in the settings window: a one-sentence reason per score ("Warum: ...", costs output tokens) and a
 minimum score below which rated stories are hidden (status bar: "N ausgeblendet").
 
-Signals instead of raw numbers: stories with an effective score >= 9 get an orange "Eilmeldung" pill (hero) or accent bar (rows);
+Signals instead of raw numbers: stories with the top effective score (10) get an orange "Eilmeldung" pill (hero) or accent bar (rows);
 stories covered by several publishers show an "N Quellen" pill, which unfolds the other sources under the hero headline (click a
 source to open it); a ▲ marks stories whose score rose by >= 2 within 3 h (history in `trend.json`).
 

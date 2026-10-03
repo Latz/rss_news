@@ -742,11 +742,12 @@ suite "signals":
     result = hl(title, title, score, ageH)
     result.aiDone = true
     result.feedUrl = feedUrl
-  test "breaking from effective score 9, only for rated stories":
+  test "breaking only at the top effective score, only for rated stories":
     let week = 7 * 24 * 3600
-    let board = @[rated("a", 8, 2, "http://one.de/rss"), rated("b", 5, 12, "http://two.de/rss"), hl("raw", "r", 0, 1)]
+    let board = @[rated("a", 9, 2, "http://one.de/rss"), rated("b", 5, 12, "http://two.de/rss"), hl("raw", "r", 0, 1), rated("c", 8, 2, "http://three.de/rss")]
     let v = selectView(board, AllTab, week, 3)
-    check isBreaking(board[0], v.info[0])          # 8 + fresh bonus = 9
+    check isBreaking(board[0], v.info[0])          # 9 + fresh bonus = 10
+    check not isBreaking(board[3], v.info[3])      # 8 + fresh bonus = 9: strong, but not breaking
     check not isBreaking(board[2], ClusterInfo(effScore: 10))   # unrated
     check not isBreaking(board[1], ClusterInfo(effScore: BreakingScore - 1, members: 1))
   test "sourceIdx lists one article per other publisher, parallel to others":
