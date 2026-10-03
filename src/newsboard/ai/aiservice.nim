@@ -144,42 +144,43 @@ const
   MinClicksForStats* = 5     # fewer clicks than this are noise, not sent
   MaxStatEntries*   = 6      # top categories / sources listed in the prompt
 
-const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz, damit Scores ueber alle Laeufe vergleichbar bleiben):
-- "Schweres Erdbeben erschuettert Grossstadt, hunderte Tote befuerchtet" (vor 1 Std) -> 10
-- "Bundestag beschliesst Gesetz mit spuerbaren Folgen fuer Millionen Haushalte" (vor 3 Std) -> 7
-- "Studie: Branche erwartet leicht steigende Umsaetze im naechsten Jahr" (vor 5 Std) -> 5
-- "Hersteller veroeffentlicht Software-Update mit neuen Funktionen" (vor 2 Std) -> 3
-- "Heimatverein feiert 50-jaehriges Bestehen" (vor 4 Std) -> 1"""
+const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz):
+| Titel | Alter | s |
+|---|---|---|
+| Schweres Erdbeben erschuettert Grossstadt, hunderte Tote befuerchtet | 1 Std | 10 |
+| Bundestag beschliesst Gesetz mit spuerbaren Folgen fuer Millionen Haushalte | 3 Std | 7 |
+| Studie: Branche erwartet leicht steigende Umsaetze im naechsten Jahr | 5 Std | 5 |
+| Hersteller veroeffentlicht Software-Update mit neuen Funktionen | 2 Std | 3 |
+| Heimatverein feiert 50-jaehriges Bestehen | 4 Std | 1 |"""
 
 const
-  SystemPromptHead = """Du bist Redakteur und priorisierst Nachrichten-Schlagzeilen.
-Bewerte jede Zeile unter "Zu bewertende Meldungen" im Format "id|Quellencode|Alter|Titel|Teaser" (die Zeile "Quellen:" loest die Codes auf, z. B. S1=Spiegel) und antworte ausschliesslich im vorgegebenen JSON-Schema. Dessen Feldnamen sind kurz: i=id, c=category, s=importance_score, u=one_line_summary, r=story_ref, h=headline, t=timeless, k=content_type.
-- category: genau eine der erlaubten Kategorien, die am besten zum Thema passt.
-- importance_score: Ganzzahl 1..10 nach diesen Baendern:
-  9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr oder Ereignisse mit sehr breiter Wirkung;
-  7-8 ueberregional bedeutsam (Politik, Wirtschaft, Gesetze mit spuerbaren Folgen);
-  4-6 relevante Routine, Hintergrund, Analysen;
-  1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert.
-  Nutze die ganze Skala; die meisten Meldungen liegen zwischen 3 und 6.
-- Alter: Bewerte die inhaltliche Wichtigkeit unabhaengig vom Alter; die App rechnet die Aktualitaet selbst ein (Bonus unter 6 Stunden, Abzug nach ueber 24 Stunden). Die aktuelle Zeit oben in der Anfrage dient nur dazu, Zeitangaben im Titel (heute, gestern, Wochentage) einzuordnen.
-- content_type: genau einer von breaking (echte Eilmeldung oder Erstbericht), analysis (technische Analyse oder Tiefenanalyse mit eigener Recherche), roundup (Linkschleuder, woechentlicher Rueckblick, Podcast-Episode ohne eigene neue Meldung), sponsored (Werbung, gesponserter Beitrag, Produktwerbung, Gewinnspiel), standard (alles andere). Im Zweifel standard.
-- timeless: true NUR bei einem herausragenden Exklusiv-Interview oder einer umfassenden Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt; sonst false.
-- Abzuege: Ziehe 2 Punkte (mindestens bis zur Untergrenze 1) ab bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), stark reisserischen Clickbait-Titeln (Superlative, Zurueckhalten der Pointe, Fragen als Schlagzeile) und Meldungen ohne Substanz (Wiederholung bekannter Fakten ohne Neuigkeit, leere Teaser). Der Abzug gilt zusaetzlich zu den Baendern und Alters-Hoechstwerten und schliesst Interessen-/Klick-Aufschlaege nicht aus, hebt aber nie einen Score ueber 10 oder unter 1.
-- one_line_summary: praegnanter deutscher Satz, hoechstens 120 Zeichen, ohne den Titel zu wiederholen - NUR wenn importance_score >= 6 ist, sonst ein leerer String.
-- story_ref: Ganzzahl. Behandeln mehrere Zeilen dasselbe konkrete Ereignis (nicht nur dasselbe Thema) - auch im Vergleich mit den "bereits bekannten Meldungen" (ids ueber 1000) - nenne bei jeder dieser Zeilen die id der informativsten davon; eine bekannte Meldung hat Vorrang, wenn sie das Ereignis schon abdeckt. Sonst die eigene id.
-- headline: neutrale, praegnante deutsche Ueberschrift (hoechstens 90 Zeichen, kein Clickbait, keine Wertung), aber NUR wenn importance_score >= 7 ist oder story_ref nicht die eigene id ist; sonst ein leerer String."""
-  SystemPromptReasoning = """
-- reasoning (Feld w): ein kurzer deutscher Satz (hoechstens 100 Zeichen), warum dieser importance_score vergeben wurde."""
-  SystemPromptTail = """
-Gib fuer jede zu bewertende id genau einen Eintrag zurueck. Bekannte Meldungen werden nicht bewertet.
-Falls angegeben, zeigt das Klickverhalten (zeitlich gewichtete Klickzahl je Kategorie und Quelle, juengere Klicks zaehlen mehr), was den Leser tatsaechlich interessiert: gewichte Meldungen aus oft angeklickten Kategorien/Quellen leicht hoeher (um hoechstens 1-2 Punkte), werte aber nichts ab.
-Wenn der Leser Interessen angegeben hat, erhalten dazu passende Meldungen einen hoeheren importance_score; Meldungen ohne Bezug werden nach den allgemeinen Kriterien bewertet, nicht abgewertet.
-Falls gewuenschte bzw. unerwuenschte Themen des Lesers angegeben sind (aus seinem Verhalten gelernt): passende Meldungen 1-2 Punkte hoeher bzw. niedriger bewerten (der Score bleibt in 1..10), alle anderen unveraendert.
+  SystemPromptHead = """Redakteur: priorisiert Nachrichten-Schlagzeilen. Eingabe je Zeile: id|Quellencode|Alter|Titel|Teaser (Codes siehe "Quellen:"). Ausgabe NUR JSON, je zu bewertender id genau ein Eintrag, bekannte Meldungen (ids > 1000) nicht bewerten:
+{"items":[{"i":1,"c":"Kategorie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
 
-"""
+| Feld | Regel |
+|---|---|
+| i | id der Zeile |
+| c | category: genau eine erlaubte Kategorie, die am besten passt |
+| s | importance_score 1..10. 9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr, sehr breite Wirkung; 7-8 ueberregional bedeutsam (Politik, Wirtschaft, Gesetze mit spuerbaren Folgen); 4-6 relevante Routine, Hintergrund, Analysen; 1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert. Ganze Skala nutzen, die meisten liegen bei 3-6 |
+| u | one_line_summary: deutscher Satz, max. 120 Zeichen, ohne den Titel zu wiederholen; NUR wenn s >= 6, sonst "" |
+| r | story_ref: betreffen mehrere Zeilen dasselbe konkrete Ereignis (nicht nur Thema), auch gegen bekannte Meldungen, bei jeder die id der informativsten (bekannte hat Vorrang, wenn sie das Ereignis abdeckt); sonst eigene id |
+| h | headline: neutrale deutsche Ueberschrift, max. 90 Zeichen, kein Clickbait, keine Wertung; NUR wenn s >= 7 oder r != i, sonst "" |
+| t | timeless: true NUR bei herausragendem Exklusiv-Interview oder umfassender Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt |
+| k | content_type: breaking (echte Eilmeldung, Erstbericht) / analysis (technische Analyse, Tiefenanalyse mit eigener Recherche) / roundup (Linkschleuder, woechentlicher Rueckblick, Podcast-Episode ohne eigene neue Meldung) / sponsored (Werbung, gesponserter Beitrag, Produktwerbung, Gewinnspiel) / standard (Rest, im Zweifel) |"""
+  SystemPromptReasoning = """| w | reasoning: ein deutscher Satz, max. 100 Zeichen, warum dieser Score |"""
+  SystemPromptTail = """| Regel | Wirkung |
+|---|---|
+| Alter | s bewertet die Wichtigkeit unabhaengig vom Alter (die App rechnet die Aktualitaet selbst ein: Bonus < 6 Std, Abzug > 24 Std); "Zeit" dient nur dem Einordnen von Zeitangaben im Titel |
+| Abzug | s -2 (min. 1) bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), reisserischem Clickbait (Superlative, zurueckgehaltene Pointe, Frage als Schlagzeile), Meldungen ohne Substanz (bekannte Fakten ohne Neuigkeit, leere Teaser); zusaetzlich zu den Baendern, schliesst Interessen-/Klick-Aufschlaege nicht aus, s bleibt in 1..10 |
+| Klicks | Kategorien/Quellen mit vielen Klicks (juengere zaehlen mehr): s hoechstens +1-2, nie abwerten |
+| Interessen | passende Meldungen hoeher bewerten, andere nach den allgemeinen Kriterien, nicht abwerten |
+| Boost / Suppress | aus dem Leserverhalten gelernte Themen: passend s +1-2 bzw. -1-2 (s bleibt in 1..10), sonst unveraendert |"""
 
 proc systemPrompt*(reasoning: bool): string =
-  SystemPromptHead & (if reasoning: SystemPromptReasoning else: "") & SystemPromptTail & CalibrationExamples
+  ## Field table, optional reasoning row, rule table, calibration table. A triple-quoted Nim string
+  ## drops its first newline, so the separators between the parts are explicit here.
+  SystemPromptHead & "\n" & (if reasoning: SystemPromptReasoning & "\n" else: "") & "\n" &
+    SystemPromptTail & "\n\n" & CalibrationExamples
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
                        interests: string = "", clicks: ClickStats = ClickStats(),
@@ -188,21 +189,20 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
   let cats = allowedCategories(categories)
   const weekdays = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
   let local = now.local()
-  let nowLine = "Aktuelle Zeit: " & local.format("yyyy-MM-dd HH:mm") & " (" &
-                weekdays[ord(local.weekday)] & ", Ortszeit)\n"
+  let nowLine = "Zeit: " & local.format("yyyy-MM-dd HH:mm") & " " & weekdays[ord(local.weekday)] & "\n"
   let interest = clip(interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
-  let interestLine = if interest.len > 0: "Interessen des Lesers: " & interest & "\n" else: ""
-  let topicLines = (if topics.boost.len > 0: "Gewuenschte Themen des Lesers: " & topics.boost.join(", ") & "\n" else: "") &
-                   (if topics.suppress.len > 0: "Unerwuenschte Themen des Lesers: " & topics.suppress.join(", ") & "\n" else: "")
+  let interestLine = if interest.len > 0: "Interessen: " & interest & "\n" else: ""
+  let topicLines = if topics.boost.len + topics.suppress.len == 0: "" else:
+                     "Boost: [" & topics.boost.join(", ") & "] Suppress: [" & topics.suppress.join(", ") & "]\n"
   var clickLine = ""
   if clicks.total >= MinClicksForStats:
     proc formatStats(entries: seq[tuple[name: string, n: float]]): string =
       entries[0 ..< min(entries.len, MaxStatEntries)].mapIt(it.name.replace("|", "/") & " " & formatFloat(it.n, ffDecimal, 1)).join(", ")
     var parts: seq[string]
-    if clicks.categories.len > 0: parts.add("Kategorien: " & formatStats(clicks.categories))
-    if clicks.sources.len > 0: parts.add("Quellen: " & formatStats(clicks.sources))
+    if clicks.categories.len > 0: parts.add("Kategorien[" & formatStats(clicks.categories) & "]")
+    if clicks.sources.len > 0: parts.add("Quellen[" & formatStats(clicks.sources) & "]")
     if parts.len > 0:
-      clickLine = "Klickverhalten des Lesers (" & $clicks.total & " Klicks, juengere zaehlen mehr) - " & parts.join("; ") & "\n"
+      clickLine = "Klicks: " & $clicks.total & " " & parts.join(" ") & "\n"
   let (codes, legend) = sourceCodes(items, known)
   template code(source: string): string = codes.getOrDefault(source, "S0")
   var lines = ""
@@ -211,12 +211,11 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
               item.title & "|" & item.snippet & "\n")
   var knownBlock = ""
   if known.len > 0:
-    knownBlock = "Bereits bekannte Meldungen (nur fuer story_ref, nicht bewerten):\n"
+    knownBlock = "Bekannt (nur story_ref):\n"
     for knownItem in known:
       knownBlock.add($knownItem.id & "|" & code(knownItem.source) & "|" & (if knownItem.age.len > 0: knownItem.age else: "unbekannt") & "|" & knownItem.title & "\n")
-    knownBlock.add("\n")
   # Short property names: the model repeats them for every item, and output tokens are the
-  # expensive ones (see the legend in the system prompt).
+  # expensive ones (the field table and the one-line example in the system prompt explain them).
   var itemProps = %*{
     "i": {"type": "integer"},
     "c": {"type": "string", "enum": cats},
@@ -246,8 +245,8 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
         # static lines first, then the ones that change per request: together with the system
         # prompt and the schema this keeps the longest possible prefix identical between
         # requests, which the API caches at a discount (from 1024 tokens on)
-        "Erlaubte Kategorien: " & cats.join(", ") & "\n" & interestLine & topicLines & nowLine & clickLine & "\n" &
-        legend & knownBlock & "Zu bewertende Meldungen:\n" & lines}],
+        "Kategorien: [" & cats.join(", ") & "]\n" & interestLine & topicLines & nowLine & clickLine &
+        legend & knownBlock & "Neu:\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
 

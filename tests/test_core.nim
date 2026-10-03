@@ -54,8 +54,8 @@ suite "ai":
     check body["response_format"]["json_schema"]["strict"].getBool()
     check body["messages"][1]["content"].getStr().count('\n') >= 3
     check items[0].title == "Titel / mit pipe"
-    check "Interessen des Lesers: Energie" in buildRequestBody(items, cats, "m", "Energie")
-    check "Interessen des Lesers:" notin buildRequestBody(items, cats, "m")
+    check "Interessen: Energie" in buildRequestBody(items, cats, "m", "Energie")
+    check "Interessen:" notin buildRequestBody(items, cats, "m")
   test "age labels":
     let n = getTime()
     check ageLabel(n - initDuration(minutes = 20), n) == "vor 20 Min"
@@ -66,7 +66,7 @@ suite "ai":
   test "prompt has scale bands, calibration anchors and age column":
     let body = parseJson(buildRequestBody(toAiItems(@[hl("Titel", "l")]), cats, "m"))
     let sys = body["messages"][0]["content"].getStr()
-    check "9-10" in sys and "1-3" in sys and "Kalibrierungsbeispiele" in sys and "-> 10" in sys
+    check "9-10" in sys and "1-3" in sys and "Kalibrierungsbeispiele" in sys and "| 10 |" in sys
     let userLines = body["messages"][1]["content"].getStr().splitLines()
     check userLines.anyIt(it.startsWith("1|S1|vor 1 Std|Titel|"))
     check userLines.anyIt(it == "Quellen: S1=Src")
@@ -105,23 +105,23 @@ suite "ai":
     let stats = ClickStats(total: 20, categories: @[(name: "Energie", n: 7.26), (name: "Umwelt", n: 3.0)],
                            sources: @[(name: "Heise", n: 9.0)])
     let body = parseJson(buildRequestBody(items, cats, "m", "", stats))
-    check "Klickverhalten des Lesers (20 Klicks, juengere zaehlen mehr) - Kategorien: Energie 7.3, Umwelt 3.0; Quellen: Heise 9.0" in
+    check "Klicks: 20 Kategorien[Energie 7.3, Umwelt 3.0] Quellen[Heise 9.0]" in
           body["messages"][1]["content"].getStr()
-    check "Klickverhalten des Lesers" notin buildRequestBody(items, cats, "m")
-    check "Klickverhalten des Lesers" notin buildRequestBody(items, cats, "m", "", ClickStats(total: 2,
+    check "Klicks:" notin buildRequestBody(items, cats, "m")
+    check "Klicks:" notin buildRequestBody(items, cats, "m", "", ClickStats(total: 2,
           categories: @[(name: "Energie", n: 2.0)]))
     check "Zuletzt vom Leser angeklickt" notin buildRequestBody(items, cats, "m", "", stats)
   test "prompt carries the current date, weekday and age caps":
     let items = toAiItems(@[hl("Titel", "l")])
     let noon = dateTime(2026, mOct, 3, 12, 30, 0, zone = local()).toTime()   # a Saturday
     let body = parseJson(buildRequestBody(items, cats, "m", now = noon))
-    check "Aktuelle Zeit: 2026-10-03 12:30 (Samstag, Ortszeit)" in body["messages"][1]["content"].getStr()
+    check "Zeit: 2026-10-03 12:30 Samstag" in body["messages"][1]["content"].getStr()
     let sys = body["messages"][0]["content"].getStr()
-    check "unabhaengig vom Alter" in sys and "timeless" in sys and "Bonus unter 6 Stunden" in sys
+    check "unabhaengig vom Alter" in sys and "timeless" in sys and "Bonus < 6 Std" in sys
     check "hoechstens 5" notin sys   # the old in-prompt age caps are gone: the app applies the age adjustment
   test "prompt penalises opinion pieces, clickbait and substance-free news":
     let sys = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))["messages"][0]["content"].getStr()
-    check "Abzuege: Ziehe 2 Punkte" in sys and "Clickbait" in sys and "Meinungsstuecken" in sys and "ohne Substanz" in sys
+    check "| Abzug | s -2" in sys and "Clickbait" in sys and "Meinungsstuecken" in sys and "ohne Substanz" in sys
   test "source codes: one per distinct name, legend once, long names not repeated":
     var a = hl("Eins", "1"); a.feedTitle = "Deutschlandfunk"
     var b = hl("Zwei", "2"); b.feedTitle = "Spiegel"
@@ -275,7 +275,7 @@ suite "story clustering":
     check not props["properties"].hasKey("w")
     check "w" notin props["required"].getElems().mapIt(it.getStr())
     let user = off["messages"][1]["content"].getStr()
-    check "1001|S2|vor 2 Std|Bekannte Meldung" in user and "Zu bewertende Meldungen:" in user
+    check "1001|S2|vor 2 Std|Bekannte Meldung" in user and "Neu:" in user
     check "Quellen: S1=Src, S2=Zeit" in user
     check "story_ref" in off["messages"][0]["content"].getStr()
     check "reasoning" notin off["messages"][0]["content"].getStr()
@@ -666,8 +666,9 @@ suite "token optimisation":
     let on = parseJson(buildRequestBody(items, cats, "m", reasoning = true))
     check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].getElems().mapIt(it.getStr()).contains("w")
     let sys = off["messages"][0]["content"].getStr()
-    check "i=id, c=category, s=importance_score, u=one_line_summary" in sys           # legend for the short names
-    check "NUR wenn importance_score >= " & $SummaryMinScore in sys
+    check """{"items":[{"i":1,"c":"Kategorie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}""" in sys   # one-line example + field table explain the short names
+    check "| s | importance_score" in sys and "| u | one_line_summary" in sys
+    check "NUR wenn s >= " & $SummaryMinScore in sys
 
   test "short-key answer with empty summaries parses; usage is read":
     let content = $(%*{"items": [
@@ -693,9 +694,9 @@ suite "token optimisation":
     check a["response_format"] == b["response_format"]
     let ua = a["messages"][1]["content"].getStr()
     let ub = b["messages"][1]["content"].getStr()
-    let stable = "Erlaubte Kategorien: Energie, Umwelt, Sonstiges" & chr(10) & "Interessen des Lesers: Energiewende" & chr(10)
+    let stable = "Kategorien: [Energie, Umwelt, Sonstiges]" & chr(10) & "Interessen: Energiewende" & chr(10)
     check ua.startsWith(stable) and ub.startsWith(stable)
-    check ua.find("Aktuelle Zeit") == stable.len                                  # the first changing line follows right after
+    check ua.find("Zeit: ") == stable.len                                  # the first changing line follows right after
 
   test "known context is pruned to stories related to the new articles":
     let board = @[hl("neu", "n"),
@@ -989,11 +990,11 @@ suite "reader feedback":
   test "topics request carries titles and previous lists; rating prompt carries the hints":
     let body = parseJson(buildTopicsRequest(@["Rust 2.0 erscheint"], @["Transfer-Gerücht"], TopicHints(boost: @["Linux"]), "m"))
     let user = body["messages"][1]["content"].getStr()
-    check "Rust 2.0 erscheint" in user and "Transfer-Gerücht" in user and "Mehr: Linux" in user
+    check "Rust 2.0 erscheint" in user and "Transfer-Gerücht" in user and "Boost: [Linux] Suppress: []" in user
     check body["response_format"]["json_schema"]["strict"].getBool()
     let cats = @["Energie"]
     let items = toAiItems(@[hl("T", "l")])
     let withHints = buildRequestBody(items, cats, "m", topics = TopicHints(boost: @["Rust"], suppress: @["Krypto"]))
-    check "Gewuenschte Themen des Lesers: Rust" in withHints and "Unerwuenschte Themen des Lesers: Krypto" in withHints
+    check "Boost: [Rust] Suppress: [Krypto]" in withHints
     let without = buildRequestBody(items, cats, "m")
-    check "Gewuenschte Themen des Lesers:" notin without and "Unerwuenschte Themen des Lesers:" notin without
+    check "Boost: [" notin without and "Suppress: [" notin without

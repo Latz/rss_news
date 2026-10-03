@@ -41,12 +41,14 @@ proc cleanTopics*(raw: seq[string], exclude: seq[string] = @[]): seq[string] =
     result.add(clipped)
     if result.len >= MaxTopics: break
 
-const TopicsSystemPrompt = """Du verdichtest das Leseverhalten eines Nachrichtenlesers zu zwei kurzen Themenlisten.
-Du erhaeltst Titel von Artikeln, die der Leser gemerkt oder geoeffnet hat (positiv) und die er ausgeblendet hat (negativ), sowie die bisherigen Listen.
-Antworte ausschliesslich im vorgegebenen JSON-Schema:
-- boost_topics: hoechstens 8 kurze deutsche Themen (1-3 Woerter), die der Leser haeufiger sehen moechte.
-- suppress_topics: hoechstens 8 kurze deutsche Themen, die er seltener sehen moechte.
-Ein Thema soll sich auf mehrere Titel stuetzen oder eindeutig aus einem Titel folgen. Behalte bisherige Eintraege, solange die neuen Titel sie nicht widerlegen. Kein Thema steht in beiden Listen. Keine Namen von Privatpersonen."""
+const TopicsSystemPrompt = """Verdichtet Leseverhalten zu Themenlisten. Eingabe: bisherige Listen, Titel gemerkter/geoeffneter Artikel (positiv), Titel ausgeblendeter Artikel (negativ). Ausgabe NUR JSON:
+{"boost_topics":["Thema"],"suppress_topics":["Thema"]}
+
+| Feld | Regel |
+|---|---|
+| boost_topics | max. 8 kurze deutsche Themen (1-3 Woerter), die der Leser haeufiger sehen will |
+| suppress_topics | max. 8 kurze deutsche Themen, die er seltener sehen will |
+| alle | Thema stuetzt sich auf mehrere Titel oder folgt eindeutig aus einem; bisherige Eintraege behalten, solange nicht widerlegt; nie in beiden Listen; keine Namen von Privatpersonen |"""
 
 proc buildTopicsRequest*(positive, negative: seq[string], current: TopicHints, model: string): string =
   proc bullets(titles: seq[string]): string =
@@ -57,9 +59,8 @@ proc buildTopicsRequest*(positive, negative: seq[string], current: TopicHints, m
                    "suppress_topics": {"type": "array", "items": {"type": "string"}}},
     "required": ["boost_topics", "suppress_topics"],
     "additionalProperties": false}
-  let userText = "Bisherige Listen:\nMehr: " & current.boost.join(", ") & "\nWeniger: " & current.suppress.join(", ") &
-                 "\n\nPositiv (gemerkt/geoeffnet):\n" & bullets(positive) &
-                 "\n\nNegativ (ausgeblendet):\n" & bullets(negative) & "\n"
+  let userText = "Bisher: Boost: [" & current.boost.join(", ") & "] Suppress: [" & current.suppress.join(", ") & "]\n" &
+                 "Positiv:\n" & bullets(positive) & "\nNegativ:\n" & bullets(negative) & "\n"
   $(%*{
     "model": model,
     "temperature": 0,
