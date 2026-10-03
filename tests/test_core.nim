@@ -998,3 +998,26 @@ suite "reader feedback":
     check "Boost: [Rust] Suppress: [Krypto]" in withHints
     let without = buildRequestBody(items, cats, "m")
     check "Boost: [" notin without and "Suppress: [" notin without
+
+suite "page image":
+  const page = "http://news.example/artikel/1"
+  test "og:image: either attribute order and quote style, entities decoded":
+    check findPageImage("""<head><meta property="og:image" content="http://cdn.x/a.jpg?w=1&amp;h=2"></head>""", page) == "http://cdn.x/a.jpg?w=1&h=2"
+    check findPageImage("<head><meta content='http://cdn.x/b.jpg' property='og:image' /></head>", page) == "http://cdn.x/b.jpg"
+    check findPageImage("""<head><META NAME="og:image" CONTENT="https://cdn.x/c.png"></head>""", page) == "https://cdn.x/c.png"
+    check findPageImage("<head><meta property=og:image content=http://cdn.x/d.jpg></head>", page) == "http://cdn.x/d.jpg"
+  test "relative and protocol-relative urls are resolved against the page":
+    check findPageImage("""<meta property="og:image" content="//cdn.x/e.jpg">""", page) == "https://cdn.x/e.jpg"
+    check findPageImage("""<meta property="og:image" content="/img/f.jpg">""", page) == "http://news.example/img/f.jpg"
+    check findPageImage("""<meta property="og:image" content="bild/g.jpg">""", page) == "http://news.example/artikel/bild/g.jpg"
+  test "priority: og:image before twitter:image before link image_src; junk is skipped":
+    check findPageImage("""<meta name="twitter:image" content="http://t.x/t.jpg"><meta property="og:image" content="http://o.x/o.jpg">""", page) == "http://o.x/o.jpg"
+    check findPageImage("""<meta name="twitter:image" content="http://t.x/t.jpg">""", page) == "http://t.x/t.jpg"
+    check findPageImage("""<link rel="image_src" href="http://l.x/l.jpg">""", page) == "http://l.x/l.jpg"
+    check findPageImage("""<meta property="og:image" content="http://x/logo.svg"><meta name="twitter:image" content="http://t.x/t.jpg">""", page) == "http://t.x/t.jpg"
+    check findPageImage("""<meta property="og:image" content="data:image/png;base64,AAAA">""", page) == ""
+    check findPageImage("""<meta property="og:title" content="Titel"><title>x</title>""", page) == ""
+    check findPageImage("", page) == ""
+  test "only the head is searched":
+    check findPageImage("""<head></head><body><meta property="og:image" content="http://x/late.jpg"></body>""", page) == ""
+    check findPageImage("""<meta property="og:image" content="http://x/ok.jpg"></head><body></body>""", page) == "http://x/ok.jpg"

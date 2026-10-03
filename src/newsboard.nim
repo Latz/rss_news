@@ -261,6 +261,11 @@ proc main() =
     saveClicks(clicks)
     inc topicHints.pending
     saveTopics(topicHints)
+  gApp.onPageImage = proc (link, imageUrl: string) =
+    for headline in board.mitems:
+      if headline.link == link and headline.imageUrl.len == 0: headline.imageUrl = imageUrl
+    saveArticles(board)
+    refreshUi()   # recompute: the hero now has a picture url
   gApp.onSignal = proc (headline: Headline, kind: SignalKind) =
     recordSignal(signals, headline, kind)
     saveSignals(signals)

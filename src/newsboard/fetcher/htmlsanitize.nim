@@ -11,7 +11,7 @@
 ## Hand-rolled single-pass scan rather than std/re/PCRE, consistent with
 ## this project shipping a self-contained static exe.
 
-import std/[strutils, unicode]
+import std/[strutils, unicode, uri]
 
 const SkippedBodyTags = ["script", "style"]
 
@@ -77,6 +77,15 @@ proc collapseWhitespace(text: string): string =
       lastWasSpace = false
   result = result.strip()
 
+proc cleanImageUrl*(url: string): string =
+  ## Accepts plain http(s) URLs (protocol-relative ones get https:), not SVG, not absurdly long.
+  let trimmed = url.strip()
+  let lowered = trimmed.toLowerAscii()
+  if trimmed.len == 0 or trimmed.len > 2000 or lowered.endsWith(".svg"): return ""
+  if trimmed.startsWith("//"): "https:" & trimmed
+  elif lowered.startsWith("http://") or lowered.startsWith("https://"): trimmed
+  else: ""
+
 proc firstImageSrc*(html: string): string =
   ## `src` of the first <img> tag in raw HTML ("" if none or not a plain URL). Protocol-relative
   ## URLs get https:; data: URIs are ignored.
@@ -138,3 +147,69 @@ proc sanitizeToPlainText*(raw: string): string =
       inc pos
 
   collapseWhitespace(decodeEntities(stripped))
+
+# -- the lead image of an article page (fallback when the feed names none) ---------
+
+proc attrValue(tag, name: string): string =
+  ## Value of the attribute `name` inside one tag ("" if absent): either quote style, or unquoted;
+  ## HTML entities decoded.
+  let lowered = tag.toLowerAscii()
+  var pos = 0
+  while true:
+    let at = lowered.find(name, pos)
+    if at < 0: return ""
+    var after = at + name.len
+    while after < tag.len and tag[after] == ' ': inc after
+    if (at == 0 or tag[at - 1] in Whitespace) and after < tag.len and tag[after] == '=':
+      inc after
+      while after < tag.len and tag[after] == ' ': inc after
+      if after >= tag.len: return ""
+      if tag[after] in {'"', '\''}:
+        let close = tag.find(tag[after], after + 1)
+        return if close > after: decodeEntities(tag[after + 1 ..< close]).strip() else: ""
+      var finish = after
+      while finish < tag.len and tag[finish] notin Whitespace + {'>'}: inc finish
+      return decodeEntities(tag[after ..< finish]).strip()
+    pos = at + 1
+
+proc resolveImageUrl(url, pageUrl: string): string =
+  ## Absolute and protocol-relative URLs as they are; relative ones are resolved against the page.
+  result = cleanImageUrl(url)
+  if result.len > 0 or url.strip().len == 0: return
+  try:
+    result = cleanImageUrl($combine(parseUri(pageUrl), parseUri(url.strip())))
+  except ValueError:
+    result = ""
+
+proc findPageImage*(html, pageUrl: string): string =
+  ## The article's lead image from its page: og:image, og:image:secure_url, og:image:url, twitter:image,
+  ## twitter:image:src (in this priority, <meta property|name=... content=...>), else
+  ## <link rel="image_src" href=...>. Only the <head> is looked at. "" if there is none.
+  let headEnd = html.toLowerAscii().find("</head>")
+  let head = if headEnd >= 0: html[0 ..< headEnd] else: html
+  let lowered = head.toLowerAscii()
+  const wanted = ["og:image", "og:image:secure_url", "og:image:url", "twitter:image", "twitter:image:src"]
+  var found: array[5, string]
+  var pos = lowered.find("<meta")
+  while pos >= 0:
+    let tagEnd = lowered.find('>', pos)
+    if tagEnd < 0: break
+    let tag = head[pos .. tagEnd]
+    var key = attrValue(tag, "property").toLowerAscii()
+    if key.len == 0: key = attrValue(tag, "name").toLowerAscii()
+    let index = wanted.find(key)
+    if index >= 0 and found[index].len == 0: found[index] = attrValue(tag, "content")
+    pos = lowered.find("<meta", tagEnd)
+  for candidate in found:
+    let url = resolveImageUrl(candidate, pageUrl)
+    if url.len > 0: return url
+  pos = lowered.find("<link")
+  while pos >= 0:
+    let tagEnd = lowered.find('>', pos)
+    if tagEnd < 0: break
+    let tag = head[pos .. tagEnd]
+    if attrValue(tag, "rel").toLowerAscii() == "image_src":
+      let url = resolveImageUrl(attrValue(tag, "href"), pageUrl)
+      if url.len > 0: return url
+    pos = lowered.find("<link", tagEnd)
+  ""

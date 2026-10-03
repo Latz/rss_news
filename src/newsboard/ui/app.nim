@@ -87,11 +87,13 @@ type
     heroImage: DecodedImage
     heroBitmap, heroBrush: ComP
     failedImages: HashSet[string]
+    pagesWithoutImage: HashSet[string]   # article links whose page gave no image (this session)
     dismissed: HashSet[string]   # headlineKeys the reader hid (signals.json)
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
     onFetchDone*, onAiDone*, onEmbedDone*, onTopicsDone*: proc ()
+    onPageImage*: proc (link, imageUrl: string)   # an article page named a lead image: remember it
     onSignal*: proc (headline: Headline, kind: SignalKind)   # context-menu feedback on an article
     onArticleClick*: proc (headline: Headline)   # called before the article opens in the browser
 
@@ -228,7 +230,14 @@ proc syncHeroImage(app: var App) =
     releaseHeroImageGpu(app)
     app.heroImage = DecodedImage()
     app.heroImageUrl = url
-  if url.len == 0 or app.heroImage.width > 0 or url in app.failedImages or app.hwnd == 0 or imageBusy(): return
+  if app.hwnd == 0 or imageBusy(): return
+  if url.len == 0:   # the feed names no picture: look at the article's own page (once per link)
+    if app.view.hero >= 0:
+      let link = app.board[app.view.hero].link
+      if (link.startsWith("http://") or link.startsWith("https://")) and link notin app.pagesWithoutImage:
+        discard requestPageImage(link, app.hwnd, WM_IMAGEDONE)
+    return
+  if app.heroImage.width > 0 or url in app.failedImages: return
   discard requestImage(url, app.hwnd, WM_IMAGEDONE)
 
 proc recompute(app: var App) =
@@ -721,7 +730,12 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
   of WM_IMAGEDONE:
     let (ready, outcome) = pollImage()
     if ready:
-      if outcome.path.len == 0:
+      if outcome.pageUrl.len > 0:   # answer of a page lookup
+        if outcome.pageImageUrl.len > 0 and not gApp.onPageImage.isNil:
+          gApp.onPageImage(outcome.pageUrl, outcome.pageImageUrl)   # sets the url on the board; the picture follows
+        else:
+          gApp.pagesWithoutImage.incl(outcome.pageUrl)
+      elif outcome.path.len == 0:
         gApp.failedImages.incl(outcome.url)
       elif outcome.url == gApp.heroImageUrl:   # (the hero may have changed while it downloaded)
         gApp.heroImage = decodeImageFile(outcome.path, HeroImageWidth, HeroImageHeight)

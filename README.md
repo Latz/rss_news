@@ -33,6 +33,9 @@ story disappears for good). Together with clicks, the AI condenses these into sh
 `user_interests.boost_topics` / `suppress_topics`, one small request after >= 6 new signals, at most every 6 h) that are sent with every
 rating request ("Meine Klicks beruecksichtigen" switches this off). The learned topics can be viewed and reset in the settings window.
 
+If the feed names no picture for the hero (and no other publisher of the story does), the article's own page is fetched once
+and its `og:image` (or `twitter:image` / `image_src`) is used; the url is remembered in `articles.json`.
+
 The hero shows as much article text as fits (up to ~500 characters): the feed's full content (`content:encoded` / Atom `<content>`)
 when the feed provides it, else the AI one-liner or the teaser.
 

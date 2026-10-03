@@ -32,15 +32,6 @@ proc textOf*(node: XmlNode): string =
 
 proc isImageType(mime: string): bool = mime.toLowerAscii().startsWith("image/")
 
-proc cleanImageUrl(url: string): string =
-  ## Accepts plain http(s) URLs (protocol-relative ones get https:), not SVG, not absurdly long.
-  let trimmed = url.strip()
-  let lowered = trimmed.toLowerAscii()
-  if trimmed.len == 0 or trimmed.len > 2000 or lowered.endsWith(".svg"): return ""
-  if trimmed.startsWith("//"): "https:" & trimmed
-  elif lowered.startsWith("http://") or lowered.startsWith("https://"): trimmed
-  else: ""
-
 proc hasImageExtension(url: string): bool =
   let path = url.toLowerAscii().split('?')[0]
   path.endsWith(".jpg") or path.endsWith(".jpeg") or path.endsWith(".png") or path.endsWith(".gif")

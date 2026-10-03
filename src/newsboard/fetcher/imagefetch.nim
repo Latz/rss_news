@@ -6,20 +6,24 @@
 import std/[os, hashes, strutils, algorithm, times]
 from winim/lean import HWND, UINT, PostMessageW
 import ../config, ../atomicwrite
-import ./winhttp
+import ./winhttp, ./htmlsanitize
 
 const
   MaxImageBytes* = 3_000_000
   MaxCachedImages* = 60
+  MaxPageBytes = 400_000   # only the start of a page is searched (the <head>)
   ImageTimeoutMs = 15_000
 
 type
   ImageResult* = object
     url*: string
     path*: string    # cached file; "" when the download failed or was not an image
+    pageUrl*: string       # set for a page lookup (see requestPageImage), then `url`/`path` are unused
+    pageImageUrl*: string  # the image found on that page, "" if none
 
   ImageArgs = object
     url: string
+    pageUrl: string      # non-empty: look for the lead image on this page instead of downloading `url`
     notifyHwnd: HWND
     notifyMsg: UINT
 
@@ -52,9 +56,20 @@ var imageThread: Thread[ImageArgs]
 var imageStarted, imageInFlight: bool
 
 proc imageProc(args: ImageArgs) {.thread.} =
-  var outcome = ImageResult(url: args.url)
+  var outcome = ImageResult(url: args.url, pageUrl: args.pageUrl)
   let path = imageCachePath(args.url)
-  if fileExists(path):
+  if args.pageUrl.len > 0:
+    var session: HINTERNET = nil
+    try:
+      session = openSession()
+      let response = httpGet(session, args.pageUrl, ImageTimeoutMs)
+      if response.statusCode == 200:
+        outcome.pageImageUrl = findPageImage(response.body[0 ..< min(response.body.len, MaxPageBytes)], args.pageUrl)
+    except CatchableError:
+      discard
+    finally:
+      if session != nil: closeSession(session)
+  elif fileExists(path):
     outcome.path = path
   else:
     var session: HINTERNET = nil
@@ -75,13 +90,21 @@ proc imageProc(args: ImageArgs) {.thread.} =
 
 proc imageBusy*(): bool = imageInFlight
 
-proc requestImage*(url: string, hwnd: HWND, msg: UINT): bool =
-  ## False (nothing started) while the previous download is still running.
+proc startJob(args: ImageArgs): bool =
   if imageInFlight: return false
   if imageStarted: joinThread(imageThread)
   imageInFlight = true; imageStarted = true
-  createThread(imageThread, imageProc, ImageArgs(url: url, notifyHwnd: hwnd, notifyMsg: msg))
+  createThread(imageThread, imageProc, args)
   true
+
+proc requestImage*(url: string, hwnd: HWND, msg: UINT): bool =
+  ## False (nothing started) while the previous job is still running.
+  startJob(ImageArgs(url: url, notifyHwnd: hwnd, notifyMsg: msg))
+
+proc requestPageImage*(pageUrl: string, hwnd: HWND, msg: UINT): bool =
+  ## Fetches the article page and looks for its lead image (og:image & co., see findPageImage).
+  ## The answer arrives like an image result, with `pageUrl` set and `pageImageUrl` filled (or "").
+  startJob(ImageArgs(pageUrl: pageUrl, notifyHwnd: hwnd, notifyMsg: msg))
 
 proc pollImage*(): tuple[ready: bool, outcome: ImageResult] =
   let received = imageChannel.tryRecv()
