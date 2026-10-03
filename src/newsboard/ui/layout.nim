@@ -1,7 +1,7 @@
 ## Pure view logic (no Win32): which article is the hero, which fill the
 ## compact rows, the window regions, hit-testing and relative timestamps.
 
-import std/[times, algorithm, strutils, unicode, tables, sets]
+import std/[times, algorithm, strutils, unicode, tables, sets, math]
 import ../model, ../config, ../dedup
 
 type
@@ -13,6 +13,7 @@ type
     ## articles of the same story that were folded into it.
     members*: int         # articles in the story, lead included
     others*: seq[string]  # distinct source names besides the lead's own
+    sourceIdx*: seq[int]  # board index of one article per other publisher (parallel to `others`), newest first
     pubs*: seq[string]    # independent publishers in the story, lead's first
     effScore*: int        # AI score, +1 per extra source (max +2), +/- time adjustment, within 1..10
     latest*: Time         # newest member's time -- what the story is sorted by
@@ -28,6 +29,7 @@ type
     rows*: seq[int]       # board indices, newest first
     info*: Table[int, ClusterInfo]  # for the hero and the rows (keyed by board index)
     hidden*: int          # rated stories below the minimum score, not shown
+    leadScores*: seq[tuple[key: string, score: int]]  # headlineKey + effective score of every shown rated story (for trend.recordScores)
 
   Regions* = object
     tabBar*, hero*, status*: Box
@@ -38,6 +40,7 @@ const
   Pad* = 16'f32
   TabBarH* = 44'f32
   StatusH* = 26'f32
+  BreakingScore* = 9   # effective score from which a story gets the breaking accent (= 90/100)
   HeroH* = 184'f32
   MaxPerSource* = 2   # rows per feed before other feeds get a turn
   DiversityPenalty* = 1.0   # score points a row loses per article of its topic already shown
@@ -49,12 +52,27 @@ const
   RoundupCap*       = 5     # link dumps / weekly reviews / podcasts never score above this (= 50/100)
   PreferredBonus*   = 1     # breaking news, first reports and technical analyses are preferred
   UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
+  HeuristicMaxScore* = 7    # fallback scores stay below a confident AI top rating
+  MentionBonus      = 0.5   # fallback score: +50 % per additional publisher covering the story
+  FreshnessSpanHours = 36   # fallback score: freshness falls linearly to its floor over this time
+  FreshnessFloor    = 0.25
 
 proc contains*(box: Box, px, py: float32): bool =
   px >= box.x and px < box.x + box.w and py >= box.y and py < box.y + box.h
 
 proc inTab(headline: Headline, tab: string): bool =
   tab == AllTab or headline.category == tab
+
+proc heuristicScore*(mentions: int, ageSeconds: int64): int =
+  ## Local stand-in for the AI score (API down, rate-limited, no key): UnratedScore, raised by every
+  ## additional publisher covering the story and lowered as it ages. 1..HeuristicMaxScore.
+  let freshness = clamp(1.0 - ageSeconds.float / (FreshnessSpanHours * 3600).float, FreshnessFloor, 1.0)
+  let raw = UnratedScore * (1.0 + MentionBonus * (max(mentions, 1) - 1).float) * freshness
+  clamp(int(round(raw)), 1, HeuristicMaxScore)
+
+proc isBreaking*(headline: Headline, info: ClusterInfo): bool =
+  ## Rated story with an effective score of at least BreakingScore.
+  headline.aiDone and info.effScore >= BreakingScore
 
 proc timeAdjust*(ageSecs: int64, timeless: bool): int =
   ## Score adjustment for the age of a story: fresh news is lifted, day-old news
@@ -88,6 +106,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     if publisher notin leadInfo.pubs:   # "independent" = a different publisher, not just a different feed
       leadInfo.pubs.add(publisher)
       leadInfo.others.add(if headline.feedTitle.len > 0: headline.feedTitle else: publisher)
+      leadInfo.sourceIdx.add(boardIndex)
     if headline.displayTime() > leadInfo.latest: leadInfo.latest = headline.displayTime()
     clusterInfo[lead] = leadInfo
   for boardIndex, headline in board:
@@ -98,8 +117,10 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       score = clamp(score, 1, 10)
       if headline.contentType == "roundup": score = min(score, RoundupCap)
       storyInfo.effScore = score
-    else:
+    elif headline.score > 0:   # being re-rated: the previous rating stays visible
       storyInfo.effScore = headline.score
+    else:   # unrated: local fallback from mentions x freshness
+      storyInfo.effScore = heuristicScore(max(storyInfo.pubs.len, headline.mentions), (now - storyInfo.latest).inSeconds)
     clusterInfo[boardIndex] = storyInfo
 
   var candidates: seq[int]   # board indices of the story leads shown in this tab
@@ -113,6 +134,9 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       continue
     candidates.add(boardIndex)
   candidates.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
+  for candidate in candidates:
+    if board[candidate].aiDone:
+      result.leadScores.add((key: headlineKey(board[candidate]), score: clusterInfo[candidate].effScore))
   if candidates.len == 0: return
   let cutoff = now - initDuration(seconds = heroMaxAgeSecs)
   var best = -1
@@ -142,7 +166,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   var taken = initHashSet[int]()
   taken.incl(result.hero)
   proc rank(boardIndex: int): float =
-    let score = if board[boardIndex].aiDone: clusterInfo[boardIndex].effScore.float else: UnratedScore
+    let score = clusterInfo[boardIndex].effScore.float
     let ageDays = max(0.0, (now - clusterInfo[boardIndex].latest).inSeconds.float / 86400.0)
     score - AgePenaltyPerDay * ageDays - DiversityPenalty * perTopic.getOrDefault(board[boardIndex].category).float
   for capped in [true, false]:

@@ -12,7 +12,7 @@
 import std/[times, unicode, strutils, math, tables]
 import winim/lean
 import winim/shell
-import ../model, ../config
+import ../model, ../config, ../dedup, ../trend
 import ./gpu, ./layout, ./glass
 
 const
@@ -65,8 +65,14 @@ type
     aiState*: string      # e.g. "KI aktiv", "KI aus - Rohdaten"
     loaded*: bool
     # input
-    hoverTab, hoverRow: int   # -1 = none
-    hoverHero, hoverClose, hoverGear, tracking: bool
+    hoverTab, hoverRow, hoverSource: int   # -1 = none
+    hoverHero, hoverClose, hoverGear, hoverPill, tracking: bool
+    # hero: expandable source list (rectangles of the last drawn frame, like tabRects)
+    expandedHeroKey: string   # heroKey whose sources are unfolded ("" = none)
+    heroPill: Box             # the "N Quellen" pill, zero-sized when the hero has a single source
+    sourceRects: seq[Box]
+    sourceTargets: seq[int]   # board index per sourceRects entry
+    trend*: ScoreHistory      # persisted by newsboard.nim (trend.json)
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
@@ -144,8 +150,20 @@ proc drawText(deviceContext: ComP, textFormat: ComP, text: string, bounds: Box, 
   release(layout)
 
 const
+  BreakingLabel = "Eilmeldung"
+  TrendArrow = "▲"
   CardRadius = 16'f32
   WindowRadius = 18'f32
+
+proc pillWidthOf(font: ComP, text: string): float32 = measure(font, text) + 16
+
+proc drawPill(deviceContext: ComP, app: var App, text: string, x, y: float32, font: ComP,
+              fill, textColor: Brush): float32 =
+  ## Small rounded label (18 px high). Returns its width.
+  let pillWidth = pillWidthOf(font, text)
+  fillRoundedRect(deviceContext, x, y, x + pillWidth, y + 18, 9, app.gpu.brushes[fill])
+  drawText(deviceContext, font, text, Box(x: x + 8, y: y, w: pillWidth - 8, h: 18), app.gpu.brushes[textColor])
+  pillWidth
 
 proc drawBadge(deviceContext: ComP, app: var App, text: string, x, y: float32, maxWidth: float32): float32 =
   ## Source badge: accent pill with light text. Returns the badge's width.
@@ -161,6 +179,8 @@ proc recompute(app: var App) =
   let lock = app.heroLocks.getOrDefault(app.activeTab)
   app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
                         lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore)
+  recordScores(app.trend, app.view.leadScores)
+  if app.expandedHeroKey != app.view.heroKey: app.expandedHeroKey = ""
   if app.view.heroKey.len == 0: app.heroLocks.del(app.activeTab)
   elif app.view.heroKey != lock.key:   # a new hero: its hold time starts now
     app.heroLocks[app.activeTab] = HeroLock(key: app.view.heroKey, since: getTime())
@@ -249,15 +269,22 @@ proc drawHero(deviceContext: ComP, app: var App) =
   let badgeW = drawBadge(deviceContext, app, article.feedTitle, innerX, cursorY, innerWidth * 0.5)
   var metaText = relativeTime(article.displayTime(), getTime())
   if article.category.len > 0: metaText = article.category & (if metaText.len > 0: "  ·  " & metaText else: "")
-  if storyInfo.others.len > 0:   # the same story from other feeds
-    let shown = storyInfo.others[0 ..< min(storyInfo.others.len, 3)].join(", ")
-    metaText.add("  ·  auch: " & shown & (if storyInfo.others.len > 3: " +" & $(storyInfo.others.len - 3) else: ""))
-  drawText(deviceContext, app.smallFont, metaText, Box(x: innerX + badgeW + 10, y: cursorY, w: innerWidth - badgeW - 10 - 110, h: 18),
-           app.gpu.brushes[brOld])
+  # right side of the header: breaking pill (or the plain score below it) and the trend arrow
+  var rightEdge = innerX + innerWidth
   if article.aiDone:
-    drawText(deviceContext, app.smallFont, "Wichtigkeit " & $storyInfo.effScore & "/10",
-             Box(x: innerX + innerWidth - 110, y: cursorY, w: 110, h: 18),
-             if storyInfo.effScore >= 8: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brOld])
+    if isBreaking(article, storyInfo):
+      let breakingWidth = pillWidthOf(app.badgeFont, BreakingLabel)
+      discard drawPill(deviceContext, app, BreakingLabel, rightEdge - breakingWidth, cursorY, app.badgeFont, brHighlight, brNew)
+      rightEdge -= breakingWidth + 8
+    else:
+      drawText(deviceContext, app.smallFont, "Wichtigkeit " & $storyInfo.effScore & "/10",
+               Box(x: rightEdge - 110, y: cursorY, w: 110, h: 18), app.gpu.brushes[brOld])
+      rightEdge -= 110
+    if isRising(app.trend, app.view.heroKey, storyInfo.effScore):
+      drawText(deviceContext, app.smallFont, TrendArrow, Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18), app.gpu.brushes[brHighlight])
+      rightEdge -= 20
+  drawText(deviceContext, app.smallFont, metaText, Box(x: innerX + badgeW + 10, y: cursorY, w: rightEdge - (innerX + badgeW + 10) - 8, h: 18),
+           app.gpu.brushes[brOld])
   cursorY += 28
   let title = clipTitle(if article.heroTitle.len > 0: article.heroTitle else: article.title, 150)
   var titleHeight = 58'f32
@@ -267,13 +294,49 @@ proc drawHero(deviceContext: ComP, app: var App) =
     release(titleLayout)
   drawText(deviceContext, app.titleFont, title, Box(x: innerX, y: cursorY, w: innerWidth, h: 58), app.gpu.brushes[brNormal])
   cursorY += titleHeight + 8
-  let summary = if article.aiSummary.len > 0: article.aiSummary else: article.summary
-  let reasonHeight = if article.reasoning.len > 0: 24'f32 else: 0'f32
-  drawText(deviceContext, app.bodyFont, clipTitle(summary, 260), Box(x: innerX, y: cursorY, w: innerWidth, h: card.y + card.h - cursorY - 8 - reasonHeight),
-           app.gpu.brushes[brOld])
-  if article.reasoning.len > 0:   # optional: why the AI chose this score
-    drawText(deviceContext, app.smallFont, "Warum: " & article.reasoning, Box(x: innerX, y: card.y + card.h - 28, w: innerWidth, h: 20),
+  app.heroPill = Box()
+  app.sourceRects.setLen(0)
+  app.sourceTargets.setLen(0)
+  let sourceCount = storyInfo.pubs.len   # independent publishers, the lead's included
+  let expanded = sourceCount > 1 and app.expandedHeroKey == app.view.heroKey
+  if sourceCount > 1:
+    let label = $sourceCount & " Quellen " & (if expanded: "▴" else: "▾")
+    let pillWidth = pillWidthOf(app.smallFont, label)
+    fillRoundedRect(deviceContext, innerX, cursorY, innerX + pillWidth, cursorY + 20, 10,
+                    if app.hoverPill: app.gpu.brushes[brAccent] else: app.gpu.brushes[brAccentSoft])
+    drawText(deviceContext, app.smallFont, label, Box(x: innerX + 8, y: cursorY, w: pillWidth - 8, h: 20),
+             if app.hoverPill: app.gpu.brushes[brNew] else: app.gpu.brushes[brNormal])
+    app.heroPill = Box(x: innerX, y: cursorY, w: pillWidth, h: 20)
+    cursorY += 26
+  if expanded:   # one line per other publisher: "Source · title", click opens that article
+    const SourceLineHeight = 20'f32
+    let capacity = max(0, int((card.y + card.h - 8 - cursorY) / SourceLineHeight))
+    var shownCount = storyInfo.sourceIdx.len
+    if shownCount > capacity: shownCount = max(0, capacity - 1)   # keep a line for "+n weitere"
+    for sourcePos in 0 ..< shownCount:
+      let memberIndex = storyInfo.sourceIdx[sourcePos]
+      let member = app.board[memberIndex]
+      let sourceName = if member.feedTitle.len > 0: member.feedTitle else: publisherOf(member)
+      let sourceRect = Box(x: innerX, y: cursorY, w: innerWidth, h: SourceLineHeight)
+      if sourcePos == app.hoverSource:
+        fillRoundedRect(deviceContext, sourceRect.x - 4, sourceRect.y, sourceRect.x + sourceRect.w + 4, sourceRect.y + sourceRect.h, 8,
+                        app.gpu.brushes[brGlassHover])
+      drawText(deviceContext, app.smallFont, ellipsize(app.smallFont, sourceName & "  ·  " & member.title, innerWidth), sourceRect,
+               app.gpu.brushes[brNormal])
+      app.sourceRects.add(sourceRect)
+      app.sourceTargets.add(memberIndex)
+      cursorY += SourceLineHeight
+    if shownCount < storyInfo.sourceIdx.len and capacity > 0:
+      drawText(deviceContext, app.smallFont, "+ " & $(storyInfo.sourceIdx.len - shownCount) & " weitere",
+               Box(x: innerX, y: cursorY, w: innerWidth, h: SourceLineHeight), app.gpu.brushes[brOld])
+  else:
+    let summary = if article.aiSummary.len > 0: article.aiSummary else: article.summary
+    let reasonHeight = if article.reasoning.len > 0: 24'f32 else: 0'f32
+    drawText(deviceContext, app.bodyFont, clipTitle(summary, 260), Box(x: innerX, y: cursorY, w: innerWidth, h: card.y + card.h - cursorY - 8 - reasonHeight),
              app.gpu.brushes[brOld])
+    if article.reasoning.len > 0:   # optional: why the AI chose this score
+      drawText(deviceContext, app.smallFont, "Warum: " & article.reasoning, Box(x: innerX, y: card.y + card.h - 28, w: innerWidth, h: 20),
+               app.gpu.brushes[brOld])
 
 proc drawRows(deviceContext: ComP, app: var App) =
   let now = getTime()
@@ -288,14 +351,21 @@ proc drawRows(deviceContext: ComP, app: var App) =
     let timeWidth = 78'f32
     let badgeWidth = drawBadge(deviceContext, app, article.feedTitle, row.x + 8, centerY, 120)
     var textX = row.x + 8 + badgeWidth + 12
-    let otherCount = app.view.info.getOrDefault(boardIndex).others.len
-    if otherCount > 0:   # "+2": the same story also ran in two more feeds
-      let moreText = "+" & $otherCount
-      let moreWidth = measure(app.smallFont, moreText) + 6
-      drawText(deviceContext, app.smallFont, moreText, Box(x: textX - 4, y: row.y, w: moreWidth, h: row.h), app.gpu.brushes[brOld])
-      textX += moreWidth
-    let titleWidth = row.x + row.w - timeWidth - 8 - textX
-    let titleBrush = if article.aiDone and app.view.info.getOrDefault(boardIndex).effScore >= 8: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brNormal]
+    let storyInfo = app.view.info.getOrDefault(boardIndex)
+    let breaking = isBreaking(article, storyInfo)
+    let rising = article.aiDone and isRising(app.trend, headlineKey(article), storyInfo.effScore)
+    if breaking:   # accent bar at the left edge
+      fillRoundedRect(deviceContext, row.x + 1, row.y + 8, row.x + 4, row.y + row.h - 8, 1.5, app.gpu.brushes[brHighlight])
+    if storyInfo.pubs.len > 1:   # "3 Quellen": the same story ran at several publishers
+      let sourcesText = $storyInfo.pubs.len & " Quellen"
+      let pillWidth = pillWidthOf(app.smallFont, sourcesText)
+      fillRoundedRect(deviceContext, textX - 4, centerY, textX - 4 + pillWidth, centerY + 18, 9, app.gpu.brushes[brAccentSoft])
+      drawText(deviceContext, app.smallFont, sourcesText, Box(x: textX + 4, y: centerY, w: pillWidth - 8, h: 18), app.gpu.brushes[brNormal])
+      textX += pillWidth + 4
+    let titleWidth = row.x + row.w - timeWidth - 8 - textX - (if rising: 18'f32 else: 0'f32)
+    if rising:
+      drawText(deviceContext, app.smallFont, TrendArrow, Box(x: row.x + row.w - timeWidth - 22, y: row.y, w: 16, h: row.h), app.gpu.brushes[brHighlight])
+    let titleBrush = if breaking: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brNormal]
     let shownTitle = if article.heroTitle.len > 0: article.heroTitle else: article.title
     drawText(deviceContext, app.rowFont, ellipsize(app.rowFont, shownTitle, titleWidth), Box(x: textX, y: row.y, w: titleWidth, h: row.h), titleBrush)
     drawText(deviceContext, app.smallFont, relativeTime(article.displayTime(), now),
@@ -389,24 +459,30 @@ proc openUrl(url: string) =
 proc xOf(lParam: LPARAM): float32 = int16(lParam and 0xFFFF).float32
 proc yOf(lParam: LPARAM): float32 = int16((lParam shr 16) and 0xFFFF).float32
 
-proc hitTest(app: App, x, y: float32): tuple[tab, row: int, hero, close, gear: bool] =
-  result = (-1, -1, false, false, false)
+proc hitTest(app: App, x, y: float32): tuple[tab, row, source: int, hero, close, gear, pill: bool] =
+  result = (-1, -1, -1, false, false, false, false)
   if app.regions.gearBtn.contains(x, y): result.gear = true; return
   if app.regions.closeBtn.contains(x, y): result.close = true; return
   if y < TabBarH:
     for tabPos, tabRect in app.tabRects:
       if tabRect.contains(x, y): result.tab = tabPos; return
     return
-  if app.view.hero >= 0 and app.regions.hero.contains(x, y): result.hero = true; return
+  if app.view.hero >= 0 and app.regions.hero.contains(x, y):
+    result.hero = true
+    if app.heroPill.contains(x, y): result.pill = true
+    else:
+      for sourcePos, sourceRect in app.sourceRects:
+        if sourceRect.contains(x, y): result.source = sourcePos; break
+    return
   let row = rowAt(app.regions, x, y)
   if row >= 0 and row < app.view.rows.len: result.row = row
 
 proc updateHover(app: var App, x, y: float32) =
   let hit = hitTest(app, x, y)
   if hit.tab != app.hoverTab or hit.row != app.hoverRow or hit.hero != app.hoverHero or hit.close != app.hoverClose or
-     hit.gear != app.hoverGear:
+     hit.gear != app.hoverGear or hit.pill != app.hoverPill or hit.source != app.hoverSource:
     app.hoverTab = hit.tab; app.hoverRow = hit.row; app.hoverHero = hit.hero; app.hoverClose = hit.close
-    app.hoverGear = hit.gear
+    app.hoverGear = hit.gear; app.hoverPill = hit.pill; app.hoverSource = hit.source
     requestRender()
 
 proc showMenu(app: var App, x, y: int32) =
@@ -493,7 +569,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     result = 0
   of WM_SETCURSOR:
     if LOWORD(lParam).int == HTCLIENT:
-      let isHot = gApp.hoverTab >= 0 or gApp.hoverRow >= 0 or gApp.hoverHero or gApp.hoverClose or gApp.hoverGear
+      let isHot = gApp.hoverTab >= 0 or gApp.hoverRow >= 0 or gApp.hoverHero or gApp.hoverClose or gApp.hoverGear or gApp.hoverPill or gApp.hoverSource >= 0
       discard SetCursor(LoadCursorW(HINSTANCE(0), if isHot: IDC_HAND else: IDC_ARROW))
       result = 1
     else:
@@ -508,6 +584,13 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       gApp.activeTab = gApp.tabs[hit.tab]
       recompute(gApp)
       requestRender()
+    elif hit.pill:   # fold the hero's other sources in or out
+      gApp.expandedHeroKey = if gApp.expandedHeroKey == gApp.view.heroKey: "" else: gApp.view.heroKey
+      requestRender()
+    elif hit.source >= 0 and hit.source < gApp.sourceTargets.len:
+      let target = gApp.board[gApp.sourceTargets[hit.source]]
+      if not gApp.onArticleClick.isNil: gApp.onArticleClick(target)
+      openUrl(target.link)
     elif hit.hero and gApp.view.hero >= 0:
       if not gApp.onArticleClick.isNil: gApp.onArticleClick(gApp.board[gApp.view.hero])
       openUrl(gApp.board[gApp.view.hero].link)
@@ -560,7 +643,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
 
 proc createMainWindow*(x, y, width, height: int32, onTop: bool): HWND =
   gApp.palette = resolvePalette()
-  gApp.hoverTab = -1; gApp.hoverRow = -1
+  gApp.hoverTab = -1; gApp.hoverRow = -1; gApp.hoverSource = -1
   gApp.activeTab = AllTab
   gApp.tabs = @[AllTab]
   gApp.subRows = 6

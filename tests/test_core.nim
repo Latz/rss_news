@@ -1,5 +1,5 @@
 import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
-import newsboard/[model, dedup, store, config, junk]
+import newsboard/[model, dedup, store, config, junk, trend]
 import newsboard/ai/aiservice
 import newsboard/ai/embeddings
 import newsboard/ui/layout
@@ -731,3 +731,92 @@ suite "token optimisation":
     check loadUsage(path) == day
     removeFile(path)
     check loadUsage(path) == UsageDay()
+
+suite "signals":
+  proc rated(title: string, score, ageH: int, feedUrl: string): Headline =
+    result = hl(title, title, score, ageH)
+    result.aiDone = true
+    result.feedUrl = feedUrl
+  test "breaking from effective score 9, only for rated stories":
+    let week = 7 * 24 * 3600
+    let board = @[rated("a", 8, 2, "http://one.de/rss"), rated("b", 5, 12, "http://two.de/rss"), hl("raw", "r", 0, 1)]
+    let v = selectView(board, AllTab, week, 3)
+    check isBreaking(board[0], v.info[0])          # 8 + fresh bonus = 9
+    check not isBreaking(board[2], ClusterInfo(effScore: 10))   # unrated
+    check not isBreaking(board[1], ClusterInfo(effScore: BreakingScore - 1, members: 1))
+  test "sourceIdx lists one article per other publisher, parallel to others":
+    let week = 7 * 24 * 3600
+    var board = @[rated("lead", 7, 2, "http://one.de/rss"), rated("copy1", 5, 2, "http://two.de/rss"),
+                  rated("copy2", 5, 2, "http://www.two.de/other"), rated("copy3", 5, 2, "http://three.de/rss")]
+    for i in 1 .. 3: board[i].clusterOf = headlineKey(board[0])
+    let v = selectView(board, AllTab, week, 3)
+    let info = v.info[v.hero]
+    check info.pubs.len == 3 and info.others.len == 2 and info.sourceIdx.len == 2
+    check info.sourceIdx == @[1, 3]                # copy2 shares a publisher with copy1
+  test "leadScores holds every shown rated lead":
+    let board = @[rated("a", 6, 2, "f1"), hl("raw", "r", 0, 1), rated("c", 3, 30, "f3")]
+    let v = selectView(board, AllTab, 7 * 24 * 3600, 3)
+    check v.leadScores.len == 2
+    check (key: headlineKey(board[0]), score: v.info[v.hero].effScore) in v.leadScores
+  test "trend: rising needs a drop-free climb of MinRise within the window":
+    let now = getTime()
+    var history: ScoreHistory
+    recordScores(history, @[(key: "a", score: 5)], now - initDuration(hours = 2))
+    check not isRising(history, "a", 5, now)
+    check not isRising(history, "a", 6, now)       # +1 is not enough
+    check isRising(history, "a", 7, now)
+    check not isRising(history, "unknown", 9, now)
+    check not isRising(history, "a", 7, now + initDuration(hours = 2))   # sample left the 3 h window
+  test "trend: samples only on change or after the gap, old stories are forgotten":
+    let now = getTime()
+    var history: ScoreHistory
+    recordScores(history, @[(key: "a", score: 5)], now)
+    recordScores(history, @[(key: "a", score: 5)], now + initDuration(minutes = 5))
+    check history["a"].len == 1
+    recordScores(history, @[(key: "a", score: 6)], now + initDuration(minutes = 6))
+    check history["a"].len == 2
+    recordScores(history, @[(key: "b", score: 4)], now + initDuration(hours = 13))
+    check not history.hasKey("a") and history.hasKey("b")
+  test "trend: json round trip, garbage tolerated":
+    var history: ScoreHistory
+    recordScores(history, @[(key: "k", score: 4)], fromUnix(1_700_000_000))
+    let restored = parseTrend($(%*{"k": [[1_700_000_000, 4]], "bad": "x", "worse": [[1]]}))
+    check restored["k"] == history["k"] and not restored.hasKey("bad") and not restored.hasKey("worse")
+    check parseTrend("not json").len == 0
+
+suite "fallback scoring":
+  proc item(title, feedUrl: string, ageH = 1): Headline =
+    result = hl(title, title, 0, ageH)
+    result.feedUrl = feedUrl
+  test "heuristicScore: more publishers raise it, age lowers it, bounded 1..7":
+    let hour = 3600'i64
+    check heuristicScore(1, hour) == 4
+    check heuristicScore(2, hour) > heuristicScore(1, hour)
+    check heuristicScore(10, hour) == HeuristicMaxScore
+    check heuristicScore(1, 24 * hour) < heuristicScore(1, hour)
+    check heuristicScore(1, 400 * hour) == 1
+    check heuristicScore(1, -hour) == 4          # a clock skew counts as fresh
+    check heuristicScore(0, hour) == heuristicScore(1, hour)
+  test "countMentions: distinct publishers on the same story within 24 h":
+    var board = @[item("Bundestag beschliesst neues Energiegesetz fuer Haushalte", "http://a.de/rss"),
+                  item("Neues Energiegesetz fuer Haushalte vom Bundestag beschlossen", "http://b.de/rss"),
+                  item("Energiegesetz fuer Haushalte: Bundestag beschliesst Reform", "http://www.b.de/other"),   # same publisher as b
+                  item("Heimatverein feiert fuenfzigjaehriges Bestehen mit Fest", "http://c.de/rss"),
+                  item("Bundestag beschliesst neues Energiegesetz fuer Haushalte", "http://d.de/rss", 40)]       # too old
+    countMentions(board)
+    check board[0].mentions == 2 and board[1].mentions == 2 and board[2].mentions == 2
+    check board[3].mentions == 1 and board[4].mentions == 1
+  test "unrated: a story covered by several publishers beats a newer single report; AI top rating beats any fallback":
+    let week = 7 * 24 * 3600
+    var board = @[item("Einzelmeldung ueber lokales Strassenfest am Marktplatz", "http://x.de/rss", 1),
+                  item("Bundestag beschliesst neues Energiegesetz fuer Haushalte", "http://a.de/rss", 3),
+                  item("Neues Energiegesetz fuer Haushalte vom Bundestag beschlossen", "http://b.de/rss", 3),
+                  item("Energiegesetz Haushalte Bundestag beschliesst Reform heute", "http://c.de/rss", 3)]
+    countMentions(board)
+    let v = selectView(board, AllTab, week, 3)
+    check board[v.hero].title.startsWith("Bundestag") or board[v.hero].title.startsWith("Neues") or board[v.hero].title.startsWith("Energie")
+    check v.info[v.hero].effScore > heuristicScore(1, 3600)
+    var rated = board
+    rated.add(hl("KI top", "top", 8, 1))
+    rated[^1].aiDone = true
+    check rated[selectView(rated, AllTab, week, 3).hero].title == "KI top"

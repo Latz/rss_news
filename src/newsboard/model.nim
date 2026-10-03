@@ -31,6 +31,7 @@ type
     contentType*: string    # one of ContentTypes ("" = unclassified = standard)
     timeless*: bool         # AI: exclusive interview / deep analysis -- exempt from the age penalty
     clusterOf*: string      # headlineKey of the lead article of this story ("" = own lead)
+    mentions*: int          # transient (not persisted): publishers covering the same story, see dedup.countMentions
 
   FeedState* = object
     ## Per-feed HTTP-caching/backoff state (persisted in feedstate.json).

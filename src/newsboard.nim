@@ -6,7 +6,7 @@
 import std/[tables, sets, sequtils, times, os]
 import winim/lean
 import winim/shell
-import newsboard/[config, model, dedup, store, fetcher]
+import newsboard/[config, model, dedup, store, fetcher, trend]
 import newsboard/ai/[aiservice, aithread, embeddings]
 import newsboard/ui/[app, settingsdialog]
 
@@ -25,15 +25,17 @@ var
   usageDay: UsageDay                 # today's API token consumption (usage.json)
 
 proc refreshUi() =
+  countMentions(board)   # fallback ranking signal for unrated stories
   setBoard(board)
 
 proc saveState() =
   saveSeen(seen)
   saveArticles(board)
+  saveTrend(gApp.trend)
 
 proc aiStatus(): string =
-  if not aiAvailable(settings.ai): "KI aus – Rohdaten"
-  elif aiFailed: "KI nicht erreichbar – Rohdaten"
+  if not aiAvailable(settings.ai): "KI aus – lokale Sortierung"
+  elif aiFailed: "KI nicht erreichbar – lokale Sortierung"
   else:
     let used = usageText(usageDay)
     if used.len > 0: "KI aktiv · " & used else: "KI aktiv"
@@ -109,7 +111,7 @@ proc onAiDone() =
   aiKnownKeys = @[]
   saveArticles(board)
   refreshUi()
-  setStatus(if outcome.ok: aiStatus() else: "KI-Fehler (" & outcome.error & ") – Rohdaten")
+  setStatus(if outcome.ok: aiStatus() else: "KI-Fehler (" & outcome.error & ") – lokale Sortierung")
   if outcome.ok: startAi() # more than maxBatch pending: next chunk
 
 proc doRefresh(manual = false) =
@@ -161,6 +163,7 @@ proc main() =
   clicks = loadClicks()
   usageDay = loadUsage()
   feedStates = loadFeedStates()
+  gApp.trend = loadTrend()
   for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
 
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,

@@ -15,13 +15,18 @@ Set `ai.apiKey` in `settings.json` or the environment variable `OPENAI_API_KEY` 
 request (source, title, 200-char teaser), answered as strict JSON: `category`, `importance_score` (1-10),
 `one_line_summary`. The hero is the highest-scored article of the last 24 h; once chosen it stays for at least
 `heroHoldHours` (settings.json, default 3, 0 = off) unless another story reaches effective score `heroBreakScore` (default 10) and outscores it. Without a key, or on any AI
-error, the raw feed data is shown (status bar: "KI aus - Rohdaten"); a failed article is retried at most twice.
+error, unrated stories are ranked locally (status bar: "KI aus - lokale Sortierung"): number of independent publishers covering
+the story within 24 h x freshness, capped below the AI's top ratings; a failed article is retried at most twice.
 
 Beyond the score, the same request clusters articles about the same event across feeds (also against
 recently rated ones, sent as context): the story shows once, with the other sources listed ("auch: Heise, Zeit"),
 and gets +1 score per extra source (max +2). Important stories and clusters get a neutral AI-written headline.
 Optional in the settings window: a one-sentence reason per score ("Warum: ...", costs output tokens) and a
 minimum score below which rated stories are hidden (status bar: "N ausgeblendet").
+
+Signals instead of raw numbers: stories with an effective score >= 9 get an orange "Eilmeldung" pill (hero) or accent bar (rows);
+stories covered by several publishers show an "N Quellen" pill, which unfolds the other sources under the hero headline (click a
+source to open it); a ▲ marks stories whose score rose by >= 2 within 3 h (history in `trend.json`).
 
 The rows below the hero are picked by score, age and topic: between stories of similar score (about one point apart)
 the one from a topic not yet on screen wins; a clearly more important story still beats variety.

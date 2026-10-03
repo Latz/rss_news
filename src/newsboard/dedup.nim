@@ -1,6 +1,6 @@
 ## Article identity used for de-duplication across refreshes and restarts.
 
-import std/[strutils, hashes, uri, tables, sets, unicode]
+import std/[strutils, hashes, uri, tables, sets, unicode, sequtils, times]
 import ./model
 
 proc normalizeLink(link: string): string =
@@ -116,3 +116,31 @@ proc nearDuplicate*(first, second: Fingerprint): bool =
   if first.titleHash.len > 0 and first.titleHash == second.titleHash: return true
   first.shingles.len >= MinShingles and second.shingles.len >= MinShingles and
     jaccard(first.shingles, second.shingles) >= NearDupThreshold
+
+# -- mentions (fallback ranking when the AI has not rated a story) --------------
+
+const
+  MentionWindowSeconds* = 24 * 3600
+  MentionMinSharedWords* = 3
+  MentionMinOverlap* = 0.25
+
+proc contentWordSet(headline: Headline): HashSet[string] =
+  let teaserWords = normalizedWords(headline.summary)
+  toHashSet(normalizedWords(headline.title) & teaserWords[0 ..< min(teaserWords.len, FingerprintTeaserWords)])
+
+proc countMentions*(board: var seq[Headline]) =
+  ## Sets `mentions` of every article to the number of distinct publishers (its own included) that
+  ## report the same story within +-MentionWindowSeconds: >= 3 shared content words and >= 25 %
+  ## word overlap. Pairwise on the whole board, so call it once per refresh, not per frame.
+  let wordSets = board.mapIt(contentWordSet(it))
+  let publishers = board.mapIt(publisherOf(it))
+  let displayTimes = board.mapIt(it.displayTime().toUnix())
+  for i in 0 ..< board.len:
+    var covering = toHashSet([publishers[i]])
+    for j in 0 ..< board.len:
+      if j == i or publishers[j] in covering or abs(displayTimes[i] - displayTimes[j]) > MentionWindowSeconds: continue
+      let shared = card(wordSets[i] * wordSets[j])
+      if shared >= MentionMinSharedWords and
+         shared.float / (wordSets[i].len + wordSets[j].len - shared).float >= MentionMinOverlap:
+        covering.incl(publishers[j])
+    board[i].mentions = covering.len
