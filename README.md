@@ -28,6 +28,11 @@ Signals instead of raw numbers: stories with the top effective score (10) get an
 stories covered by several publishers show an "N Quellen" pill, which unfolds the other sources under the hero headline (click a
 source to open it); a ▲ marks stories whose score rose by >= 2 within 3 h (history in `trend.json`).
 
+Settings window (gear icon): provider, AI on/off, API key, model, interests, minimum score, clicks, and on the right the preferred
+categories. "Erweiterte Einstellungen…" opens the rarely used options (API URL, show the key in plain text, score reasoning, re-rate all,
+learned topics, clear click history, reset learned topics). Changes in that window only take effect with OK in the settings window;
+the data actions (clear history, reset topics / categories, re-rate) act at once.
+
 Reader feedback: right-click a story (hero or row) for "Merken - mehr davon" / "Ausblenden - weniger davon" (`signals.json`; a dismissed
 story disappears for good). Together with clicks, the AI condenses these into short topic lists (`topics.json`:
 `user_interests.boost_topics` / `suppress_topics`, one small request after >= 6 new signals, at most every 6 h) that are sent with every

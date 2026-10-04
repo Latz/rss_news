@@ -1,100 +1,66 @@
-## Settings window (opened by the gear icon). Currently only the AI section,
-## and only OpenAI: on/off, API key, model, API URL, plus a connection test.
-## Plain Win32 child controls on a small top-level window; OK/Übernehmen hands
-## the edited AiSettings back through `onSave`.
+## Settings window (opened by the gear icon): the everyday options -- provider, on/off, API key, model,
+## interests, minimum score, clicks -- and the reader's preferred categories. Rarely used options live in
+## the "Erweiterte KI-Einstellungen" window (advanceddialog.nim).
+## The window works on a draft of the settings: the advanced window applies into it, and only OK here
+## hands it to `onSave`; Cancel drops everything. Plain Win32 child controls (dialogkit.nim).
 
 import std/strutils
 import winim/lean
+import winim/inc/commctrl
 import ../config, ../model
 import ../ai/aiservice
+import ./dialogkit, ./advanceddialog
 
 const
   ClassName = "NewsboardSettings"
-  IdEnable  = 101
-  IdKey     = 102
-  IdShowKey = 103
-  IdModel   = 104
-  IdUrl     = 105
-  IdTest    = 106
-  IdResult  = 107
-  IdInterests = 108
-  IdRerate  = 109
-  IdUseClicks = 110
-  IdClearClicks = 111
-  IdReasoning = 112
-  IdMinScore = 113
-  IdTopicsBoost = 114
-  IdTopicsSuppress = 115
-  IdResetTopics = 116
-  IdPreferred = 117
-  IdResetCategories = 118
-  IdOk      = IDOK.int
-  IdCancel  = IDCANCEL.int
+  IdProvider = 101
+  IdEnable = 102
+  IdKey = 103
+  IdModel = 104
+  IdInterests = 105
+  IdMinScore = 106
+  IdMinScoreSpin = 107
+  IdUseClicks = 108
+  IdPreferred = 109
+  IdResetCategories = 110
+  IdTest = 111
+  IdAdvanced = 112
+  IdStatus = 113
+  IdOk = IDOK.int
+  IdCancel = IDCANCEL.int
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
+  ClientWidth = 780'i32
+  ClientHeight = 456'i32
+  PanelWidth = 474'i32      # the AI group; the category group sits to its right
 
 var
   gDlg: HWND
-  gFont: HFONT
+  gDraft: AiSettings        # the settings being edited (initial values + what the advanced window applied)
+  gKeyShown: bool           # the API key in plain text (display only, never saved)
   gSave: proc (ai: AiSettings)
-  gClearClicks: proc (): int            # returns how many clicks were forgotten
-  gRerate: proc (ai: AiSettings): int   # saves, resets the newest ratings; returns how many
-  gGetTopics: proc (): TopicHints       # the topics learned from the reader's behaviour
-  gResetTopics: proc ()                 # forgets them
-  gResetCategories: proc ()             # the AI's categories start over
+  gClearClicks: proc (): int
+  gRerate: proc (ai: AiSettings): int
+  gGetTopics: proc (): TopicHints
+  gResetTopics: proc ()
+  gResetCategories: proc ()
   gCategories: seq[string]
-  gMaxBatch, gTimeout: int   # carried through unchanged (not editable here)
-
-proc utf8Of(wide: seq[WCHAR], charCount: int): string =
-  if charCount <= 0: return ""
-  let byteCount = WideCharToMultiByte(CP_UTF8, 0, cast[LPCWSTR](unsafeAddr wide[0]), charCount.int32, nil, 0, nil, nil)
-  if byteCount <= 0: return ""
-  result = newString(byteCount)
-  discard WideCharToMultiByte(CP_UTF8, 0, cast[LPCWSTR](unsafeAddr wide[0]), charCount.int32,
-                              cast[LPSTR](addr result[0]), byteCount, nil, nil)
-
-proc textOf(dlg: HWND, id: int): string =
-  let control = GetDlgItem(dlg, id.int32)
-  let charCount = GetWindowTextLengthW(control)
-  var buffer = newSeq[WCHAR](charCount + 1)
-  discard GetWindowTextW(control, cast[LPWSTR](addr buffer[0]), charCount + 1)
-  utf8Of(buffer, charCount).strip()
-
-proc checked(dlg: HWND, id: int): bool =
-  SendMessageW(GetDlgItem(dlg, id.int32), BM_GETCHECK, 0, 0) == BST_CHECKED
 
 proc minScoreOf(dlg: HWND): int =
   try: parseInt(textOf(dlg, IdMinScore)) except ValueError: 0
 
-proc collect(dlg: HWND): AiSettings =
-  AiSettings(enabled: checked(dlg, IdEnable), apiKey: textOf(dlg, IdKey), model: textOf(dlg, IdModel),
-             baseUrl: textOf(dlg, IdUrl), interests: textOf(dlg, IdInterests), useClicks: checked(dlg, IdUseClicks),
-             reasoning: checked(dlg, IdReasoning), minScore: clamp(minScoreOf(dlg), 0, 10), maxBatch: gMaxBatch, timeoutSec: gTimeout,
+proc mainValues(dlg: HWND): MainValues =
+  MainValues(enabled: checked(dlg, IdEnable), useClicks: checked(dlg, IdUseClicks), apiKey: textOf(dlg, IdKey),
+             model: textOf(dlg, IdModel), interests: textOf(dlg, IdInterests), minScore: minScoreOf(dlg),
              preferredCategories: textOf(dlg, IdPreferred).splitLines())   # cleaned up by the caller
 
-proc setFont(control: HWND) =
-  discard SendMessageW(control, WM_SETFONT, WPARAM(gFont), LPARAM(TRUE))
-
-proc add(parent: HWND, className, text: string, style: DWORD, x, y, width, height: int32, id: int = 0,
-         exStyle: DWORD = 0): HWND =
-  result = CreateWindowExW(exStyle, className, text, DWORD(WS_CHILD or WS_VISIBLE) or style, x, y, width, height,
-                           parent, HMENU(id), GetModuleHandleW(nil), nil)
-  setFont(result)
-
-proc topicsLine(topics: seq[string]): string =
-  if topics.len == 0: "(noch nichts gelernt)" else: topics.join(", ")
-
-proc showTopics(dlg: HWND) =
-  let hints = if gGetTopics.isNil: TopicHints() else: gGetTopics()
-  discard SetWindowTextW(GetDlgItem(dlg, IdTopicsBoost.int32), "Mehr davon: " & topicsLine(hints.boost))
-  discard SetWindowTextW(GetDlgItem(dlg, IdTopicsSuppress.int32), "Weniger davon: " & topicsLine(hints.suppress))
+proc currentSettings(dlg: HWND): AiSettings = mergeDraft(gDraft, mainValues(dlg))
 
 proc runTest(dlg: HWND) =
-  let aiSettings = collect(dlg)
-  let label = GetDlgItem(dlg, IdResult.int32)
+  let aiSettings = currentSettings(dlg)
   if effectiveApiKey(AiSettings(apiKey: aiSettings.apiKey)).len == 0:
-    discard SetWindowTextW(label, "Kein API-Key angegeben."); return
-  discard SetWindowTextW(label, "Teste …")
-  discard UpdateWindow(label)
+    setText(dlg, IdStatus, "Kein API-Key angegeben."); return
+  setText(dlg, IdStatus, "Teste …")
+  discard UpdateWindow(GetDlgItem(dlg, IdStatus.int32))
   let previousCursor = SetCursor(LoadCursorW(HINSTANCE(0), IDC_WAIT))
   var probe = aiSettings
   probe.enabled = true
@@ -104,34 +70,43 @@ proc runTest(dlg: HWND) =
                  AiItem(id: 2, source: "Test", title: "Lokaler Verein feiert Jubiläum", snippet: "")]
   let outcome = rateBatch(probe, sample, gCategories)
   discard SetCursor(previousCursor)
-  discard SetWindowTextW(label, if outcome.ok: "Verbindung OK – Modell antwortet." else: "Fehler: " & outcome.error)
+  setText(dlg, IdStatus, if outcome.ok: "Verbindung OK – Modell antwortet." else: "Fehler: " & outcome.error)
+
+proc openAdvanced(dlg: HWND) =
+  showAdvancedDialog(dlg, currentSettings(dlg), gKeyShown, AdvancedActions(
+    onApply: proc (updated: AiSettings) =
+      gDraft.baseUrl = updated.baseUrl
+      gDraft.reasoning = updated.reasoning
+      discard SendMessageW(GetDlgItem(dlg, IdProvider.int32), CB_SETCURSEL, WPARAM(providerIndexFor(gDraft.baseUrl)), 0),
+    onShowKey: proc (plain: bool) =
+      gKeyShown = plain
+      showKeyPlain(GetDlgItem(dlg, IdKey.int32), plain),
+    onRerate: proc (ai: AiSettings): int =
+      if gRerate.isNil: 0 else: gRerate(ai),
+    onClearClicks: proc (): int =
+      if gClearClicks.isNil: 0 else: gClearClicks(),
+    getTopics: proc (): TopicHints =
+      if gGetTopics.isNil: TopicHints() else: gGetTopics(),
+    onResetTopics: proc () =
+      if not gResetTopics.isNil: gResetTopics()))
 
 proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
+  of WM_CTLCOLORSTATIC:
+    result = ctlColorStatic(HDC(wParam), HWND(lParam))
   of WM_COMMAND:
     case LOWORD(wParam).int
-    of IdShowKey:
-      let showKey = checked(hwnd, IdShowKey)
-      discard SendMessageW(GetDlgItem(hwnd, IdKey.int32), EM_SETPASSWORDCHAR,
-                           if showKey: 0 else: WPARAM(0x2022), 0)
-      discard InvalidateRect(GetDlgItem(hwnd, IdKey.int32), nil, TRUE)
+    of IdProvider:
+      if HIWORD(wParam).int == CBN_SELCHANGE and
+         SendMessageW(GetDlgItem(hwnd, IdProvider.int32), CB_GETCURSEL, 0, 0) == 0:
+        gDraft.baseUrl = DefaultBaseUrl   # "OpenAI": the official endpoint; a custom URL is set in the advanced window
     of IdTest: runTest(hwnd)
-    of IdClearClicks:
-      let clearedCount = if gClearClicks.isNil: 0 else: gClearClicks()
-      discard SetWindowTextW(GetDlgItem(hwnd, IdResult.int32), "Klickverlauf gelöscht (" & $clearedCount & " Einträge).")
-    of IdRerate:
-      let rerateCount = if gRerate.isNil: 0 else: gRerate(collect(hwnd))
-      discard SetWindowTextW(GetDlgItem(hwnd, IdResult.int32),
-        if rerateCount == 0: "Nichts zu bewerten (oder KI aus / kein Key)."
-        else: "Neubewertung gestartet: " & $rerateCount & " Meldungen.")
+    of IdAdvanced: openAdvanced(hwnd)
     of IdResetCategories:
       if not gResetCategories.isNil: gResetCategories()
-      discard SetWindowTextW(GetDlgItem(hwnd, IdResult.int32), "Automatische Kategorien zurückgesetzt – „Alle neu bewerten“ baut sie neu auf.")
-    of IdResetTopics:
-      if not gResetTopics.isNil: gResetTopics()
-      showTopics(hwnd)
+      setText(hwnd, IdStatus, "Automatische Kategorien zurückgesetzt – „Alle Meldungen neu bewerten“ baut sie neu auf.")
     of IdOk:
-      if not gSave.isNil: gSave(collect(hwnd))
+      if not gSave.isNil: gSave(currentSettings(hwnd))
       discard DestroyWindow(hwnd)
     of IdCancel: discard DestroyWindow(hwnd)
     else: discard
@@ -140,6 +115,7 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     discard DestroyWindow(hwnd)
     result = 0
   of WM_DESTROY:
+    forgetHelp(hwnd)
     gDlg = 0
     result = 0
   else:
@@ -158,10 +134,11 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gResetTopics = onResetTopics
   gResetCategories = onResetCategories
   gCategories = categories
-  gMaxBatch = ai.maxBatch; gTimeout = ai.timeoutSec
-  if gFont == 0:
-    gFont = CreateFontW(-15, 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH or FF_DONTCARE, "Segoe UI")
+  gDraft = ai
+  gKeyShown = false
+  ensureFonts()
+  var controls = TINITCOMMONCONTROLSEX(dwSize: DWORD(sizeof(TINITCOMMONCONTROLSEX)), dwICC: ICC_UPDOWN_CLASS)
+  discard InitCommonControlsEx(addr controls)
   var wc: WNDCLASSEXW
   wc.cbSize = UINT(sizeof(WNDCLASSEXW))
   wc.lpfnWndProc = dlgProc
@@ -172,85 +149,83 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   wc.lpszClassName = windowClassName
   discard RegisterClassExW(addr wc)
 
-  const PanelWidth = 500'i32      # the AI panel; the category panel sits to its right
-  const DialogWidth = 780'i32
-  const DialogHeight = 780'i32
+  let style = DWORD(WS_CAPTION or WS_SYSMENU or WS_VISIBLE)
+  let exStyle = DWORD(WS_EX_DLGMODALFRAME)
+  let (windowWidth, windowHeight) = windowSizeFor(ClientWidth, ClientHeight, style, exStyle)
   var ownerRect: RECT
   discard GetWindowRect(owner, addr ownerRect)
-  let dialogX = ownerRect.left + ((ownerRect.right - ownerRect.left) - DialogWidth) div 2
+  let dialogX = ownerRect.left + ((ownerRect.right - ownerRect.left) - windowWidth) div 2
   let dialogY = ownerRect.top + 40
-  let dlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), ClassName, "Einstellungen",
-                            DWORD(WS_CAPTION or WS_SYSMENU or WS_VISIBLE), dialogX, dialogY, DialogWidth, DialogHeight,
+  let dlg = CreateWindowExW(exStyle, ClassName, "Einstellungen", style, dialogX, dialogY, windowWidth, windowHeight,
                             owner, 0, GetModuleHandleW(nil), nil)
   gDlg = dlg
 
-  let labelX = 20'i32         # left margin of the labels
-  let fieldX = 150'i32
-  let fieldWidth = PanelWidth - fieldX - 36
-  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, PanelWidth - 36, 676)
-  discard add(dlg, "STATIC", "Anbieter", DWORD(SS_LEFT), labelX, 40, 120, 22)
-  discard add(dlg, "STATIC", "OpenAI", DWORD(SS_LEFT), fieldX, 40, fieldWidth, 22)
-  let enableCheckbox = add(dlg, "BUTTON", "KI-Bewertung aktivieren", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), fieldX, 68, fieldWidth, 24, IdEnable)
-  discard SendMessageW(enableCheckbox, BM_SETCHECK, if ai.enabled: BST_CHECKED else: BST_UNCHECKED, 0)
+  # -- KI-Priorisierung (left) ------------------------------------------------------------
+  let fieldWidth = PanelWidth - FieldX - 16
+  discard add(dlg, "BUTTON", " KI-Priorisierung ", DWORD(BS_GROUPBOX), 10, 8, PanelWidth - 10, 364)
 
-  discard add(dlg, "STATIC", "API-Key", DWORD(SS_LEFT), labelX, 106, 120, 22)
-  let keyField = add(dlg, "EDIT", ai.apiKey, DWORD(ES_AUTOHSCROLL or ES_PASSWORD or WS_TABSTOP), fieldX, 102, fieldWidth, 26,
-                IdKey, DWORD(WS_EX_CLIENTEDGE))
-  discard SendMessageW(keyField, EM_SETPASSWORDCHAR, WPARAM(0x2022), 0)
-  discard add(dlg, "BUTTON", "Key anzeigen", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), fieldX, 132, 160, 22, IdShowKey)
-  discard add(dlg, "STATIC", "Leer lassen, um die Umgebungsvariable OPENAI_API_KEY zu verwenden.",
-              DWORD(SS_LEFT), fieldX, 156, fieldWidth, 42)
+  discard addLabel(dlg, "Anbieter", 34)
+  let provider = add(dlg, "COMBOBOX", "", DWORD(CBS_DROPDOWNLIST or WS_VSCROLL or WS_TABSTOP),
+                     FieldX, 34, fieldWidth, 120, IdProvider)
+  for name in Providers: addItem(provider, name)
+  discard SendMessageW(provider, CB_SETCURSEL, WPARAM(providerIndexFor(ai.baseUrl)), 0)
 
-  discard add(dlg, "STATIC", "Modell", DWORD(SS_LEFT), labelX, 202, 120, 22)
+  setChecked(add(dlg, "BUTTON", "KI-Bewertung aktivieren", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP),
+                 FieldX, 68, fieldWidth, 24, IdEnable), ai.enabled)
+
+  discard addLabel(dlg, "API-Key", 100)
+  let keyField = add(dlg, "EDIT", ai.apiKey, DWORD(ES_AUTOHSCROLL or ES_PASSWORD or WS_TABSTOP),
+                     FieldX, 100, fieldWidth, EditHeight, IdKey, DWORD(WS_EX_CLIENTEDGE))
+  showKeyPlain(keyField, false)
+  discard addHelp(dlg, "Leer lassen für Umgebungsvariable OPENAI_API_KEY", FieldX, 128, fieldWidth, 18)
+
+  discard addLabel(dlg, "Modell", 156)
   let model = add(dlg, "COMBOBOX", "", DWORD(CBS_DROPDOWN or CBS_AUTOHSCROLL or WS_VSCROLL or WS_TABSTOP),
-                  fieldX, 198, fieldWidth, 200, IdModel)
-  for modelName in Models: discard SendMessageW(model, CB_ADDSTRING, 0, cast[LPARAM](newWideCString(modelName)))
+                  FieldX, 156, fieldWidth, 200, IdModel)
+  for modelName in Models: addItem(model, modelName)
   discard SetWindowTextW(model, ai.model)
 
-  discard add(dlg, "STATIC", "API-URL", DWORD(SS_LEFT), labelX, 240, 120, 22)
-  discard add(dlg, "EDIT", ai.baseUrl, DWORD(ES_AUTOHSCROLL or WS_TABSTOP), fieldX, 236, fieldWidth, 26, IdUrl,
-              DWORD(WS_EX_CLIENTEDGE))
+  discard addLabel(dlg, "Interessen", 194)
+  discard add(dlg, "EDIT", ai.interests, DWORD(ES_MULTILINE or ES_AUTOVSCROLL or ES_WANTRETURN or WS_VSCROLL or WS_TABSTOP),
+              FieldX, 194, fieldWidth, 60, IdInterests, DWORD(WS_EX_CLIENTEDGE))
+  discard addHelp(dlg, "z. B. Energiewende, ÖPNV. Passende Meldungen werden höher bewertet.",
+                  FieldX, 258, fieldWidth, 34)
 
-  discard add(dlg, "STATIC", "Interessen", DWORD(SS_LEFT), labelX, 278, 120, 22)
-  discard add(dlg, "EDIT", ai.interests,
-              DWORD(ES_MULTILINE or ES_AUTOVSCROLL or ES_WANTRETURN or WS_VSCROLL or WS_TABSTOP),
-              fieldX, 274, fieldWidth, 72, IdInterests, DWORD(WS_EX_CLIENTEDGE))
-  discard add(dlg, "STATIC", "z. B. Energiewende, Netzausbau, ÖPNV. Passende Meldungen werden höher bewertet.",
-              DWORD(SS_LEFT), fieldX, 350, fieldWidth, 36)
+  discard addLabel(dlg, "Mindest-Score", 298)
+  let minScore = add(dlg, "EDIT", $ai.minScore, DWORD(ES_NUMBER or WS_TABSTOP), FieldX, 298, 56, EditHeight,
+                     IdMinScore, DWORD(WS_EX_CLIENTEDGE))
+  let spin = add(dlg, UPDOWN_CLASS, "", DWORD(UDS_SETBUDDYINT or UDS_ALIGNRIGHT or UDS_ARROWKEYS or UDS_NOTHOUSANDS),
+                 0, 0, 0, 0, IdMinScoreSpin)
+  discard SendMessageW(spin, UDM_SETBUDDY, WPARAM(minScore), 0)
+  discard SendMessageW(spin, UDM_SETRANGE32, 0, 10)
+  discard SendMessageW(spin, UDM_SETPOS32, 0, LPARAM(clamp(ai.minScore, 0, 10)))
+  discard addHelp(dlg, "0 = alle anzeigen", FieldX + 66, 302, fieldWidth - 66, 18)
 
-  let useClicksCheckbox = add(dlg, "BUTTON", "Meine Klicks berücksichtigen", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), fieldX, 388, 200, 24, IdUseClicks)
-  discard SendMessageW(useClicksCheckbox, BM_SETCHECK, if ai.useClicks: BST_CHECKED else: BST_UNCHECKED, 0)
-  discard add(dlg, "BUTTON", "Verlauf löschen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX + 210, 385, 130, 28, IdClearClicks)
+  discard addLabel(dlg, "Optionen", 334)
+  setChecked(add(dlg, "BUTTON", "Meine Klicks berücksichtigen", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP),
+                 FieldX, 334, fieldWidth, 24, IdUseClicks), ai.useClicks)
 
-  let reasoningCheckbox = add(dlg, "BUTTON", "Begründung zum Score anfordern", DWORD(BS_AUTOCHECKBOX or WS_TABSTOP), fieldX, 420, fieldWidth, 24, IdReasoning)
-  discard SendMessageW(reasoningCheckbox, BM_SETCHECK, if ai.reasoning: BST_CHECKED else: BST_UNCHECKED, 0)
-  discard add(dlg, "STATIC", "Mindest-Score", DWORD(SS_LEFT), labelX, 456, 120, 22)
-  discard add(dlg, "EDIT", $ai.minScore, DWORD(ES_AUTOHSCROLL or ES_NUMBER or WS_TABSTOP), fieldX, 452, 50, 26, IdMinScore,
-              DWORD(WS_EX_CLIENTEDGE))
-  discard add(dlg, "STATIC", "0 = alles anzeigen; bewertete Meldungen darunter werden ausgeblendet.",
-              DWORD(SS_LEFT), fieldX + 60, 454, fieldWidth - 60, 38)
-
-  discard add(dlg, "BUTTON", "Verbindung testen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX, 500, 150, 28, IdTest)
-  discard add(dlg, "BUTTON", "Alle neu bewerten", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX + 160, 500, 160, 28, IdRerate)
-  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), labelX, 536, PanelWidth - 36 - 20, 22, IdResult)
-
-  discard add(dlg, "STATIC", "Gelernte Themen", DWORD(SS_LEFT), labelX, 574, 120, 22)
-  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), fieldX, 574, fieldWidth, 40, IdTopicsBoost)
-  discard add(dlg, "STATIC", "", DWORD(SS_LEFT), fieldX, 618, fieldWidth, 40, IdTopicsSuppress)
-  discard add(dlg, "BUTTON", "Themen zurücksetzen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), fieldX, 662, 150, 28, IdResetTopics)
-  showTopics(dlg)
-
-  # right panel: the reader's preferred categories (the AI adds more, up to the free tab places)
-  let panelX = PanelWidth - 14
-  discard add(dlg, "BUTTON", " Kategorien ", DWORD(BS_GROUPBOX), panelX, 8, DialogWidth - panelX - 22, 676)
-  discard add(dlg, "STATIC", "Bevorzugt (eine pro Zeile):", DWORD(SS_LEFT), panelX + 14, 40, 240, 22)
+  # -- Kategorien (right) -------------------------------------------------------------------
+  let panelX = PanelWidth + 10
+  let panelWidth = ClientWidth - panelX - 10
+  let innerX = panelX + 14
+  let innerWidth = panelWidth - 28
+  discard add(dlg, "BUTTON", " Kategorien ", DWORD(BS_GROUPBOX), panelX, 8, panelWidth, 364)
+  discard add(dlg, "STATIC", "Bevorzugte Kategorien", DWORD(SS_LEFT), innerX, 34, innerWidth, 20)
+  discard addHelp(dlg, "eine pro Zeile", innerX, 54, innerWidth, 18)
   let preferred = add(dlg, "EDIT", "", DWORD(ES_MULTILINE or ES_AUTOVSCROLL or ES_WANTRETURN or WS_VSCROLL or WS_TABSTOP),
-                      panelX + 14, 66, 240, 150, IdPreferred, DWORD(WS_EX_CLIENTEDGE))
+                      innerX, 76, innerWidth, 130, IdPreferred, DWORD(WS_EX_CLIENTEDGE))
   discard SetWindowTextW(preferred, ai.preferredCategories.join("\r\n"))
-  discard add(dlg, "STATIC", "Diese Kategorien stehen immer vorn, die KI ordnet Meldungen bevorzugt dort ein (+1 Score). " &
-              "Freie Tab-Plätze (höchstens 8) füllt die KI automatisch mit weiteren Kategorien aus den aktuellen Meldungen.",
-              DWORD(SS_LEFT), panelX + 14, 224, 240, 170)
-  discard add(dlg, "BUTTON", "Kategorien zurücksetzen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), panelX + 14, 404, 200, 28, IdResetCategories)
+  discard addHelp(dlg, "Stehen immer vorn, die KI ordnet Meldungen bevorzugt dort ein (+1 Score). Freie Tab-Plätze " &
+                  "(höchstens 8) füllt die KI mit weiteren Kategorien aus den aktuellen Meldungen.",
+                  innerX, 212, innerWidth, 104)
+  discard add(dlg, "BUTTON", "Kategorien zurücksetzen", DWORD(BS_PUSHBUTTON or WS_TABSTOP),
+              innerX, 326, innerWidth, ButtonHeight, IdResetCategories)
 
-  discard add(dlg, "BUTTON", "OK", DWORD(BS_DEFPUSHBUTTON or WS_TABSTOP), DialogWidth - 36 - 180, DialogHeight - 86, 84, 28, IdOk)
-  discard add(dlg, "BUTTON", "Abbrechen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), DialogWidth - 36 - 90, DialogHeight - 86, 90, 28, IdCancel)
+  # -- status line and footer --------------------------------------------------------------------
+  discard addHelp(dlg, "", 14, 382, ClientWidth - 28, 18, IdStatus)
+  let footerY = ClientHeight - 12 - ButtonHeight
+  discard add(dlg, "BUTTON", "Verbindung testen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), 10, footerY, 150, ButtonHeight, IdTest)
+  discard add(dlg, "BUTTON", "Erweiterte Einstellungen…", DWORD(BS_PUSHBUTTON or WS_TABSTOP), 170, footerY, 210, ButtonHeight, IdAdvanced)
+  discard add(dlg, "BUTTON", "OK", DWORD(BS_DEFPUSHBUTTON or WS_TABSTOP), ClientWidth - 10 - 90 - 8 - 84, footerY, 84, ButtonHeight, IdOk)
+  discard add(dlg, "BUTTON", "Abbrechen", DWORD(BS_PUSHBUTTON or WS_TABSTOP), ClientWidth - 10 - 90, footerY, 90, ButtonHeight, IdCancel)

@@ -6,7 +6,7 @@ import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
 import zippy
 import newsboard/[model, dedup, store, config, atomicwrite]
 import newsboard/fetcher/[fetchschedule, feedbody, feedparse, htmlsanitize, charset, compression, winhttp]
-import newsboard/ui/layout
+import newsboard/ui/[layout, dialogkit]
 
 proc item(title, link: string, guid = ""): Headline =
   Headline(title: title, link: link, guid: guid, feedUrl: "f", feedTitle: "Src")
@@ -396,3 +396,25 @@ suite "editorial feed order":
     check restored.feedPos == 3 and restored.topSince == 1_790_000_000
     let old = headlineFromJson(%*{"title": "alt"})
     check old.feedPos == 0 and old.topSince == 0
+
+suite "settings dialog state":
+  test "providerIndexFor: the official OpenAI endpoint (or none) is OpenAI, anything else a compatible one":
+    check providerIndexFor("") == 0
+    check providerIndexFor(DefaultBaseUrl) == 0
+    check providerIndexFor("HTTPS://api.openai.com/v1/") == 0
+    check providerIndexFor("http://localhost:11434/v1") == 1
+    check providerIndexFor("https://openrouter.ai/api/v1") == 1
+  test "mergeDraft: the main window's fields on top, everything no dialog shows stays as it was":
+    var draft = defaultSettings().ai
+    draft.snippetChars = 400; draft.maxAgeHours = 12; draft.embeddings = true; draft.embeddingModel = "emb-x"
+    draft.clusterThreshold = 0.9; draft.maxBatch = 25; draft.timeoutSec = 90
+    draft.baseUrl = "http://localhost:11434/v1"; draft.reasoning = true          # applied by the advanced window
+    let saved = mergeDraft(draft, MainValues(enabled: false, useClicks: false, apiKey: "k", model: "m",
+                                             interests: "Energie", minScore: 42, preferredCategories: @["Politik"]))
+    check not saved.enabled and not saved.useClicks and saved.apiKey == "k" and saved.model == "m"
+    check saved.interests == "Energie" and saved.preferredCategories == @["Politik"]
+    check saved.minScore == 10                                                     # clamped
+    check saved.snippetChars == 400 and saved.maxAgeHours == 12 and saved.embeddings and saved.embeddingModel == "emb-x"
+    check saved.clusterThreshold == 0.9 and saved.maxBatch == 25 and saved.timeoutSec == 90
+    check saved.baseUrl == "http://localhost:11434/v1" and saved.reasoning
+
