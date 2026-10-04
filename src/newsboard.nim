@@ -3,7 +3,7 @@
 ## NEW articles only (one batched request, optional) -> window.
 ## Without an API key, or when the AI fails, the raw RSS data is shown as-is.
 
-import std/[tables, sets, sequtils, times, os]
+import std/[tables, sets, sequtils, times, os, strutils, json]
 import winim/lean
 import winim/shell
 import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank]
@@ -212,6 +212,66 @@ proc openInEditor(path: string) =
   discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString("notepad.exe"),
                         newWideCString("\"" & path & "\""), nil, SW_SHOWNORMAL)
 
+proc promptPreview(): string =
+  ## The request the next AI call would send (same inputs as `startAi`): the still-unrated articles, or the
+  ## newest ones as a sample when nothing is pending. The JSON schema of the response is left out.
+  var pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours)
+  var heading = "KI-PROMPT (nächste Anfrage, " & $pending.len & " offene Meldungen)"
+  if pending.len == 0:
+    for boardIndex in 0 ..< min(board.len, 5): pending.add(boardIndex)
+    heading = "KI-PROMPT (Beispiel mit den " & $pending.len & " neuesten Meldungen – nichts offen)"
+  if pending.len == 0: return "KI-PROMPT: noch keine Meldungen vorhanden."
+  let context = knownContext(board, pending, pending.mapIt(board[it]))
+  let items = toAiItems(pending.mapIt(board[it]), snippetChars = settings.ai.snippetChars)
+  let body = buildRequestBody(items, tabs, settings.ai.model, settings.ai.interests,
+                              if settings.ai.useClicks: clickStats(clicks) else: ClickStats(),
+                              context.items, settings.ai.reasoning,
+                              topics = (if settings.ai.useClicks: topicHints else: TopicHints()),
+                              preferred = settings.ai.preferredCategories)
+  let request = parseJson(body)
+  result = heading & " · Modell " & request["model"].getStr() & ", temperature 0\n\n"
+  for message in request["messages"]:
+    result.add("[" & message["role"].getStr() & "]\n" & message["content"].getStr() & "\n\n")
+  result.add("(" & $body.len & " Zeichen Anfrage-JSON inkl. Antwort-Schema)")
+
+proc debugReport(): string =
+  ## Snapshot for the settings window's "Debug" button. Never contains the API key.
+  proc stamp(moment: Time): string =
+    if moment.toUnix() <= 0: "nie" else: moment.local().format("dd.MM. HH:mm:ss")
+  var lines: seq[string]
+  lines.add("DATEN")
+  lines.add("  Ordner:   " & dataDir())
+  lines.add("  feeds:    " & feedsFile() & (if fileExists(feedsFile()): "" else: "  (fehlt)"))
+  lines.add("  settings: " & settingsFile() & (if fileExists(settingsFile()): "" else: "  (fehlt)"))
+  lines.add("")
+  lines.add("MELDUNGEN")
+  let rated = board.countIt(it.aiDone)
+  lines.add("  " & $board.len & " gespeichert, " & $rated & " bewertet, " & $(board.len - rated) & " unbewertet")
+  lines.add("  Tabs: " & tabs.join(", "))
+  lines.add("  Klicks: " & $clicks.len & ", Merken/Ausblenden: " & $signals.len)
+  lines.add("  Letzte Aktualisierung: " & stamp(gApp.lastUpdate))
+  lines.add("")
+  lines.add("KI")
+  lines.add("  Status: " & aiStatus())
+  lines.add("  Aktiviert: " & $settings.ai.enabled & ", Key vorhanden: " & $(effectiveApiKey(settings.ai).len > 0))
+  lines.add("  Modell: " & settings.ai.model & ", Endpunkt: " & settings.ai.baseUrl)
+  lines.add("  Min-Score: " & $settings.ai.minScore & ", Batch: " & $settings.ai.maxBatch)
+  lines.add("  Nutzung heute: " & (let used = usageText(usageDay); if used.len > 0: used else: "–"))
+  lines.add("  Gelernt: " & $topicHints.boost.len & " mehr davon, " & $topicHints.suppress.len & " weniger davon")
+  lines.add("")
+  lines.add("FEEDS (" & $feedsCfg.feeds.len & ", Intervall " & $settings.refreshMinutes & " min)")
+  for feed in feedsCfg.feeds:
+    let state = feedStates.getOrDefault(feed.url)
+    lines.add("  " & (if feed.enabled: "[x] " else: "[ ] ") & (if feed.name.len > 0: feed.name else: feed.url))
+    var detail = "      HTTP " & $state.lastStatus & ", Fehler in Folge: " & $state.consecutiveErrorCount &
+                 ", letzter Erfolg: " & stamp(state.lastSuccessAt)
+    if state.disabled: detail.add(", AUTOMATISCH DEAKTIVIERT")
+    if state.consecutive404Count > 0: detail.add(", 404 x" & $state.consecutive404Count)
+    lines.add(detail)
+  lines.add("")
+  lines.add(promptPreview())
+  lines.join("\n")
+
 proc main() =
   settings = loadSettings()
   if not fileExists(settingsFile()): saveSettings(settings) # gives the user a file to put the API key in
@@ -286,7 +346,16 @@ proc main() =
       autoTabOrder = @[]
       saveTabs(autoTabOrder)
       saveArticles(board)
-      refreshUi())
+      refreshUi(),
+    feedsCfg.feeds,
+    proc (feeds: seq[FeedDef]) =   # the feed list edited in the settings window
+      feedsCfg.feeds = feeds
+      for feed in feeds:
+        if feed.category.len > 0 and feed.category notin feedsCfg.categories: feedsCfg.categories.add(feed.category)
+      try: saveFeeds(feedsCfg)
+      except CatchableError: setStatus("feeds.json konnte nicht gespeichert werden")
+      doRefresh(manual = true),   # new feeds are fetched at once
+    debugReport)
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)
     saveClicks(clicks)

@@ -1,4 +1,4 @@
-## "Erweiterte KI-Einstellungen": the rarely used options (reasoning, re-rate, learned topics), opened from the settings window. It edits a
+## "Erweiterte Einstellungen", two tabs: the rarely used options (reasoning, re-rate; learned topics, history), opened from the settings window. It edits a
 ## copy of the settings window's draft; OK hands the reasoning option back (`onApply`), Cancel drops them.
 ## Nothing is saved here -- that happens with OK in the settings window. The data actions (clear the
 ## click history, reset the learned topics, re-rate) act at once, as they always did.
@@ -11,7 +11,9 @@ import ./dialogkit, ./glassdialog, ./imguilite
 
 const
   ClientWidth = 540'i32
-  ClientHeight = 504'i32
+  ClientHeight = 380'i32
+  TabBarY = 50'f32
+  ContentY = 88'f32          # the card under the tab bar
   CardX = 14'f32
   CardWidth = 512'f32
   FieldX = 150'f32          # fields inside a card (card-local), labels at 14
@@ -48,9 +50,9 @@ proc label(text: string, y: float32) =
   cursor(14, y + 5)
   imguilite.text(text)
 
-proc drawContents(dialog: GlassDialog) =
+proc drawAnalysisTab() =
   # -- Analyse & Verhalten ------------------------------------------------------------------------
-  if beginCard("##analysis", CardX, 48, CardWidth, 190):
+  if beginCard("##analysis", CardX, ContentY, CardWidth, 190):
     cursor(14, 12); textMuted("Analyse & Verhalten")
     cursor(FieldX, 42); discard checkbox("Begründung zum Score anfordern", gReasoning)
     cursor(FieldX, 68); help("Erscheint im Hero als „Warum: …“ und kostet zusätzliche Ausgabe-Tokens.", FieldWidth)
@@ -62,8 +64,9 @@ proc drawContents(dialog: GlassDialog) =
     cursor(FieldX, 144); help("Übernimmt dafür die aktuellen Einstellungen und bewertet die neuesten Meldungen erneut.", FieldWidth)
   endCard()
 
+proc drawLearnedTab() =
   # -- Gelerntes Verhalten & Historie ---------------------------------------------------------------
-  if beginCard("##learned", CardX, 246, CardWidth, 184):
+  if beginCard("##learned", CardX, ContentY, CardWidth, 184):
     cursor(14, 12); textMuted("Gelerntes Verhalten & Historie")
     label("Mehr davon:", 42)
     cursor(FieldX, 47); textWrapped(gBoost, FieldWidth)
@@ -80,7 +83,15 @@ proc drawContents(dialog: GlassDialog) =
       gStatus = "Gelernte Themen zurückgesetzt."
   endCard()
 
-  cursor(18, 440); help(gStatus, ClientWidth.float32 - 36)
+proc drawContents(dialog: GlassDialog) =
+  if beginTabBar("##tabs", 16, TabBarY):
+    if beginTab("Analyse"):
+      drawAnalysisTab(); endTab()
+    if beginTab("Gelerntes"):
+      drawLearnedTab(); endTab()
+    endTabBar()
+
+  cursor(18, ContentY + 190 + 8); help(gStatus, ClientWidth.float32 - 36)
 
   cursor(ClientWidth.float32 - 14 - 90 - 8 - 84, ClientHeight.float32 - 14 - 32)
   if button("OK", 84, 32):
@@ -97,5 +108,5 @@ proc showAdvancedDialog*(owner: HWND, draft: AiSettings, keyShown: bool, actions
   gReasoning = draft.reasoning
   gStatus = ""
   showTopics()
-  discard openGlassDialog(owner, "Erweiterte KI-Einstellungen", ClientWidth, ClientHeight, 60, true,
+  discard openGlassDialog(owner, "Erweiterte Einstellungen", ClientWidth, ClientHeight, 60, true,
                           drawContents, onClosed = proc () = gOpen = false)

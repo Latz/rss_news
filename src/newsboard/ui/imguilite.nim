@@ -36,6 +36,11 @@ proc br_item_width(w: cfloat) {.importc, cdecl.}
 proc br_text_width(s: cstring): cfloat {.importc, cdecl.}
 proc br_card_begin(id: cstring, x, y, w, h: cfloat): cint {.importc, cdecl.}
 proc br_card_end() {.importc, cdecl.}
+proc br_list_begin(id: cstring, x, y, w, h: cfloat): cint {.importc, cdecl.}
+proc br_tab_bar_begin(id: cstring, x, y: cfloat): cint {.importc, cdecl.}
+proc br_tab_bar_end() {.importc, cdecl.}
+proc br_tab_item_begin(label: cstring): cint {.importc, cdecl.}
+proc br_tab_item_end() {.importc, cdecl.}
 proc br_text(s: cstring) {.importc, cdecl.}
 proc br_text_muted(s: cstring) {.importc, cdecl.}
 proc br_text_wrapped(s: cstring, wrap: cfloat) {.importc, cdecl.}
@@ -76,6 +81,14 @@ proc textWidth*(s: string): float32 = br_text_width(s.cstring)
 proc beginCard*(id: string, x, y, w, h: float32): bool = br_card_begin(id.cstring, x, y, w, h) != 0
 proc endCard*() = br_card_end()
 
+proc beginList*(id: string, x, y, w, h: float32): bool = br_list_begin(id.cstring, x, y, w, h) != 0
+  ## A scrolling area; close it with `endCard`.
+
+proc beginTabBar*(id: string, x, y: float32): bool = br_tab_bar_begin(id.cstring, x, y) != 0
+proc endTabBar*() = br_tab_bar_end()
+proc beginTab*(label: string): bool = br_tab_item_begin(label.cstring) != 0   ## close with `endTab` when true
+proc endTab*() = br_tab_item_end()
+
 proc text*(s: string) = br_text(s.cstring)
 proc textMuted*(s: string) = br_text_muted(s.cstring)
 proc textWrapped*(s: string, wrapWidth: float32) = br_text_wrapped(s.cstring, wrapWidth)
@@ -84,10 +97,10 @@ proc titleBar*(title: string): bool = br_title_bar(title.cstring) != 0   ## true
 
 # -- text buffers: a Nim string kept at a fixed capacity, edited in place by ImGui ----------------
 
-proc toBuffer*(value: string): string =
-  ## A buffer holding `value` (cut at the capacity), NUL-terminated.
-  result = newString(TextCapacity)
-  let count = min(value.len, TextCapacity - 1)
+proc toBuffer*(value: string, capacity = TextCapacity): string =
+  ## A buffer of `capacity` bytes holding `value` (cut to fit), NUL-terminated.
+  result = newString(capacity)
+  let count = min(value.len, capacity - 1)
   if count > 0: copyMem(addr result[0], unsafeAddr value[0], count)
 
 proc fromBuffer*(buffer: string): string =

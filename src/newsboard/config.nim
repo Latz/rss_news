@@ -213,6 +213,10 @@ proc loadFeeds*(path: string = feedsFile()): FeedsConfig =
   except CatchableError:
     discard
 
+proc saveFeeds*(config: FeedsConfig, path: string = feedsFile()) =
+  createDir(path.parentDir)
+  writeFileAtomic(path, feedsToJson(config).pretty)
+
 proc enabledUrls*(config: FeedsConfig): seq[string] =
   config.feeds.filterIt(it.enabled).mapIt(it.url)
 

@@ -1,6 +1,6 @@
-## Settings window (opened by the gear icon): the everyday options -- provider, on/off, API key, model,
-## interests, minimum score, clicks -- and the reader's preferred categories. Rarely used options live in
-## the "Erweiterte KI-Einstellungen" window (advanceddialog.nim).
+## Settings window (opened by the gear icon), three tabs: the feed list, the AI options (provider, on/off, API key, model,
+## interests, minimum score, clicks) and the reader's preferred categories. Rarely used options live in
+## the "Erweiterte Einstellungen" window (advanceddialog.nim).
 ## The window works on a draft of the settings: the advanced window applies into it, and only OK here
 ## hands it to `onSave`; Cancel drops everything. Drawn in the glass style of the main window
 ## (glassdialog.nim).
@@ -9,18 +9,25 @@ import std/strutils
 import winim/lean
 import ../config, ../model
 import ../ai/aiservice
-import ./dialogkit, ./advanceddialog, ./glassdialog, ./imguilite
+import ./dialogkit, ./advanceddialog, ./debugdialog, ./glassdialog, ./imguilite
 
 const
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
-  ClientWidth = 780'i32
-  ClientHeight = 500'i32
-  CardY = 48'f32
-  CardHeight = 372'f32
-  AiCardWidth = 474'f32      # the AI card; the category card sits to its right
-  CardGap = 10'f32
+  ClientWidth = 640'i32
+  ClientHeight = 530'i32
+  TabBarY = 50'f32
+  ContentY = 88'f32          # the card under the tab bar
+  ContentWidth = ClientWidth.float32 - 28
+  ContentHeight = 364'f32
+  StatusY = ContentY + ContentHeight + 8
   FieldX = 130'f32           # fields inside a card (card-local), labels at 14
-  AiFieldWidth = AiCardWidth - FieldX - 14
+  FieldWidth = ContentWidth - FieldX - 14
+  FeedFieldCapacity = 512    # bytes of a feed row's name / URL field
+
+type FeedRow = object
+  enabled: bool
+  name, url: string          # fixed-size edit buffers
+  category: string           # not shown, kept as it is in feeds.json
 
 var
   gDialog: GlassDialog
@@ -40,6 +47,11 @@ var
   gKey, gModel, gInterests, gPreferred: string
   gMinScore: int
   gStatus: string
+  gRows: seq[FeedRow]        # the feed list being edited
+  gOriginalFeeds: seq[FeedDef]
+  gNewUrl: string
+  gSaveFeeds: proc (feeds: seq[FeedDef])
+  gGetDebug: proc (): string
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
@@ -86,80 +98,143 @@ proc label(text: string, y: float32) =
   cursor(14, y + 5)
   imguilite.text(text)
 
-proc drawContents(dialog: GlassDialog) =
-  # -- KI-Priorisierung (left) ------------------------------------------------------------
-  if beginCard("##ai", 14, CardY, AiCardWidth, CardHeight):
-    cursor(14, 12); textMuted("KI-Priorisierung")
+proc feedDefs(): seq[FeedDef] =
+  for row in gRows:
+    result.add(FeedDef(url: fromBuffer(row.url), name: fromBuffer(row.name), category: row.category, enabled: row.enabled))
 
-    label("Anbieter", 42)
-    cursor(FieldX, 42); itemWidth(AiFieldWidth)
+proc addFeed() =
+  let url = fromBuffer(gNewUrl).strip()
+  if url.len == 0: return
+  let before = cleanFeeds(feedDefs()).len
+  var candidate = feedDefs()
+  candidate.add(FeedDef(url: url, enabled: true))
+  let cleaned = cleanFeeds(candidate)
+  if cleaned.len == before:
+    gStatus = "Keine gültige http(s)-Adresse – oder der Feed ist schon in der Liste."
+    return
+  let added = cleaned[^1]
+  gRows.insert(FeedRow(enabled: true, name: toBuffer(added.name, FeedFieldCapacity),
+                       url: toBuffer(added.url, FeedFieldCapacity)), 0)   # on top: visible at once
+  gNewUrl = toBuffer("", FeedFieldCapacity)
+  gStatus = "Feed hinzugefügt – gilt mit OK."
+
+proc drawAiTab(dialog: GlassDialog) =
+  if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):
+    label("Anbieter", 14)
+    cursor(FieldX, 14); itemWidth(FieldWidth)
     if combo("##provider", Providers, gProvider) and gProvider == 0:
-      gDraft.baseUrl = DefaultBaseUrl   # "OpenAI": the official endpoint; a custom URL is set in the advanced window
+      gDraft.baseUrl = DefaultBaseUrl   # "OpenAI": the official endpoint; a custom URL is set in settings.json
 
-    cursor(FieldX, 76); discard checkbox("KI-Bewertung aktivieren", gEnabled)
+    cursor(FieldX, 48); discard checkbox("KI-Bewertung aktivieren", gEnabled)
 
-    label("API-Key", 108)
-    cursor(FieldX, 108); itemWidth(AiFieldWidth); discard input("##key", gKey, password = not gKeyShown)
-    cursor(FieldX, 136); help("Leer lassen für Umgebungsvariable OPENAI_API_KEY", AiFieldWidth)
+    label("API-Key", 80)
+    cursor(FieldX, 80); itemWidth(FieldWidth); discard input("##key", gKey, password = not gKeyShown)
+    cursor(FieldX, 108); help("Leer lassen für Umgebungsvariable OPENAI_API_KEY", FieldWidth)
 
-    label("Modell", 162)
-    cursor(FieldX, 162); discard inputCombo("##model", gModel, Models, AiFieldWidth)
+    label("Modell", 134)
+    cursor(FieldX, 134); discard inputCombo("##model", gModel, Models, FieldWidth)
 
-    label("Interessen", 198)
-    cursor(FieldX, 198); discard inputMultiline("##interests", gInterests, AiFieldWidth, 60)
-    cursor(FieldX, 262); help("z. B. Energiewende, ÖPNV. Passende Meldungen werden höher bewertet.", AiFieldWidth)
+    label("Interessen", 170)
+    cursor(FieldX, 170); discard inputMultiline("##interests", gInterests, FieldWidth, 70)
+    cursor(FieldX, 246); help("z. B. Energiewende, ÖPNV. Passende Meldungen werden höher bewertet.", FieldWidth)
 
-    label("Mindest-Score", 302)
-    cursor(FieldX, 302); itemWidth(120); discard spin("##minscore", gMinScore, 0, 10)
-    cursor(FieldX + 132, 307); help("0 = alle anzeigen")
+    label("Mindest-Score", 288)
+    cursor(FieldX, 288); itemWidth(120); discard spin("##minscore", gMinScore, 0, 10)
+    cursor(FieldX + 132, 293); help("0 = alle anzeigen")
 
-    label("Optionen", 338)
-    cursor(FieldX, 338); discard checkbox("Meine Klicks berücksichtigen", gUseClicks)
+    label("Optionen", 324)
+    cursor(FieldX, 324); discard checkbox("Meine Klicks berücksichtigen", gUseClicks)
+    cursor(ContentWidth - 14 - 150, 320)
+    if button("Verbindung testen", 150, 32):
+      if effectiveApiKey(AiSettings(apiKey: fromBuffer(gKey).strip())).len == 0:
+        gStatus = "Kein API-Key angegeben."
+      else:
+        gStatus = "Teste …"
+        dialog.runAfterFrame(runTest)   # the request blocks; show "Teste …" first
   endCard()
 
-  # -- Kategorien (right) -------------------------------------------------------------------
-  let categoryX = 14 + AiCardWidth + CardGap
-  let categoryWidth = ClientWidth.float32 - categoryX - 14
-  let innerWidth = categoryWidth - 28
-  if beginCard("##categories", categoryX, CardY, categoryWidth, CardHeight):
-    cursor(14, 12); textMuted("Kategorien")
-    cursor(14, 42); imguilite.text("Bevorzugte Kategorien")
-    cursor(14, 64); help("eine pro Zeile", innerWidth)
-    cursor(14, 88); discard inputMultiline("##preferred", gPreferred, innerWidth, 130)
+proc drawCategoriesTab() =
+  let innerWidth = ContentWidth - 28
+  if beginCard("##categories", 14, ContentY, ContentWidth, ContentHeight):
+    cursor(14, 14); imguilite.text("Bevorzugte Kategorien")
+    cursor(14, 38); help("eine pro Zeile", innerWidth)
+    cursor(14, 62); discard inputMultiline("##preferred", gPreferred, innerWidth, 150)
     cursor(14, 226)
     help("Stehen immer vorn, die KI ordnet Meldungen bevorzugt dort ein (+1 Score). Freie Tab-Plätze " &
          "(höchstens 8) füllt die KI mit weiteren Kategorien aus den aktuellen Meldungen.", innerWidth)
-    cursor(14, CardHeight - 14 - 32)
-    if button("Kategorien zurücksetzen", innerWidth, 32):
+    cursor(14, ContentHeight - 14 - 32)
+    if button("Kategorien zurücksetzen", 240, 32):
       if not gResetCategories.isNil: gResetCategories()
       gStatus = "Automatische Kategorien zurückgesetzt – „Alle Meldungen neu bewerten“ baut sie neu auf."
   endCard()
 
+proc drawFeedsTab() =
+  const
+    AddCardHeight = 74'f32
+    ListHeight = ContentHeight - AddCardHeight - 8
+    ScrollbarRoom = 18'f32
+    NameWidth = 150'f32
+    UrlX = 46 + NameWidth + 8
+    DeleteWidth = 32'f32
+  let urlWidth = ContentWidth - 12 - ScrollbarRoom - UrlX - DeleteWidth - 8
+  if beginList("##feedlist", 14, ContentY, ContentWidth, ListHeight):
+    var removeIndex = -1
+    for index in 0 ..< gRows.len:
+      let rowY = 6'f32 + index.float32 * 34
+      cursor(8, rowY); discard checkbox("##on" & $index, gRows[index].enabled)
+      cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, gRows[index].name)
+      cursor(UrlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, gRows[index].url)
+      cursor(UrlX + urlWidth + 8, rowY)
+      if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
+    if gRows.len == 0:
+      cursor(10, 10); textMuted("Keine Feeds – mindestens einer wird gebraucht.")
+    if removeIndex >= 0: gRows.delete(removeIndex)   # after the loop: the rows were still being drawn
+  endCard()
+  if beginCard("##addfeed", 14, ContentY + ListHeight + 8, ContentWidth, AddCardHeight):
+    cursor(14, 12); itemWidth(ContentWidth - 28 - 8 - 120); discard input("##newurl", gNewUrl)
+    cursor(ContentWidth - 14 - 120, 12)
+    if button("Hinzufügen", 120, 0): addFeed()
+    cursor(14, 44); help("Adresse eines RSS-/Atom-Feeds. Änderungen an der Liste gelten mit OK.", ContentWidth - 28)
+  endCard()
+
+proc drawContents(dialog: GlassDialog) =
+  if beginTabBar("##tabs", 16, TabBarY):
+    if beginTab("Feeds"):
+      drawFeedsTab(); endTab()
+    if beginTab("KI & Bewertung"):
+      drawAiTab(dialog); endTab()
+    if beginTab("Kategorien"):
+      drawCategoriesTab(); endTab()
+    endTabBar()
+
   # -- status line and footer --------------------------------------------------------------------
-  cursor(18, CardY + CardHeight + 8); help(gStatus, ClientWidth.float32 - 36)
+  cursor(18, StatusY); help(gStatus, ClientWidth.float32 - 36)
 
   let footerY = ClientHeight.float32 - 14 - 32
   cursor(14, footerY)
-  if button("Verbindung testen", 150, 32):
-    if effectiveApiKey(AiSettings(apiKey: fromBuffer(gKey).strip())).len == 0:
-      gStatus = "Kein API-Key angegeben."
-    else:
-      gStatus = "Teste …"
-      dialog.runAfterFrame(runTest)   # the request blocks; show "Teste …" first
-  sameLine()
   if button("Erweiterte Einstellungen…", 210, 32):
     dialog.runAfterFrame(openAdvanced)   # creating a window inside a frame would paint it re-entrantly
   cursor(ClientWidth.float32 - 14 - 90 - 8 - 84, footerY)
   if button("OK", 84, 32):
-    if not gSave.isNil: gSave(currentSettings())
-    dialog.requestClose()
+    let feeds = cleanFeeds(feedDefs())
+    if feeds.len == 0:
+      gStatus = "Mindestens ein gültiger Feed wird gebraucht (Reiter „Feeds“)."
+    else:
+      if not gSave.isNil: gSave(currentSettings())
+      if feeds != gOriginalFeeds and not gSaveFeeds.isNil: gSaveFeeds(feeds)
+      dialog.requestClose()
   sameLine()
   if button("Abbrechen", 90, 32): dialog.requestClose()
+  cursor(14 + 210 + 8, footerY)
+  if button("Debug", 80, 32) and not gGetDebug.isNil:
+    showDebugDialog(gDialog.hwnd, gGetDebug())
 
 proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          onSave: proc (ai: AiSettings), onRerate: proc (ai: AiSettings): int,
                          onClearClicks: proc (): int, getTopics: proc (): TopicHints,
-                         onResetTopics: proc (), onResetCategories: proc ()) =
+                         onResetTopics: proc (), onResetCategories: proc (),
+                         feeds: seq[FeedDef], onSaveFeeds: proc (feeds: seq[FeedDef]),
+                         getDebug: proc (): string) =
   if gOpen:
     discard SetForegroundWindow(gDialog.hwnd); return
   gOpen = true
@@ -169,6 +244,14 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gGetTopics = getTopics
   gResetTopics = onResetTopics
   gResetCategories = onResetCategories
+  gSaveFeeds = onSaveFeeds
+  gGetDebug = getDebug
+  gOriginalFeeds = feeds
+  gRows = @[]
+  for feed in feeds:
+    gRows.add(FeedRow(enabled: feed.enabled, name: toBuffer(feed.name, FeedFieldCapacity),
+                      url: toBuffer(feed.url, FeedFieldCapacity), category: feed.category))
+  gNewUrl = toBuffer("", FeedFieldCapacity)
   gCategories = categories
   gDraft = ai
   gKeyShown = false

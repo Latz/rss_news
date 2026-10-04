@@ -125,6 +125,13 @@ void br_set_style(void* handle, int bg, int text, int muted, int accent, int hot
   c[ImGuiCol_HeaderHovered] = rgb(accent, 0.45f);
   c[ImGuiCol_HeaderActive] = rgb(accent, 0.55f);
   c[ImGuiCol_TextSelectedBg] = rgb(accent, 0.40f);
+  c[ImGuiCol_Tab] = ImVec4(k, k, k, b->dark ? 0.06f : 0.40f);
+  c[ImGuiCol_TabHovered] = rgb(accent, 0.45f);
+  c[ImGuiCol_TabSelected] = rgb(accent, 0.35f);
+  c[ImGuiCol_TabSelectedOverline] = rgb(accent);
+  c[ImGuiCol_TabDimmed] = ImVec4(k, k, k, b->dark ? 0.06f : 0.40f);
+  c[ImGuiCol_TabDimmedSelected] = rgb(accent, 0.35f);
+  s.TabRounding = 8; s.TabBarBorderSize = 0;
   c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
   c[ImGuiCol_ScrollbarGrab] = ImVec4(k, k, k, 0.25f);
   c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(k, k, k, 0.40f);
@@ -194,6 +201,25 @@ int br_card_begin(const char* id, float x, float y, float w, float h) {
   return open;
 }
 void br_card_end() { ImGui::EndChild(); }
+
+// A scrolling list area in the card look (rows are placed by the caller with br_cursor, child-local).
+int br_list_begin(const char* id, float x, float y, float w, float h) {
+  ImGui::SetCursorPos(ImVec2(x, y));
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6, 6));
+  int open = ImGui::BeginChild(id, ImVec2(w, h), ImGuiChildFlags_Borders, 0);
+  ImGui::PopStyleVar();
+  return open;
+}
+
+// ---- tabs ------------------------------------------------------------------------------------
+
+int br_tab_bar_begin(const char* id, float x, float y) {
+  ImGui::SetCursorPos(ImVec2(x, y));
+  return ImGui::BeginTabBar(id, ImGuiTabBarFlags_None);
+}
+void br_tab_bar_end() { ImGui::EndTabBar(); }
+int br_tab_item_begin(const char* label) { return ImGui::BeginTabItem(label); }
+void br_tab_item_end() { ImGui::EndTabItem(); }
 
 // ---- text ------------------------------------------------------------------------------------
 

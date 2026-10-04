@@ -418,3 +418,31 @@ suite "settings dialog state":
     check saved.clusterThreshold == 0.9 and saved.maxBatch == 25 and saved.timeoutSec == 90
     check saved.baseUrl == "http://localhost:11434/v1" and saved.reasoning
 
+suite "feed list editing":
+  test "feedNameFromUrl: host without www / feeds / rss prefix":
+    check feedNameFromUrl("https://www.tagesschau.de/feed.xml") == "tagesschau.de"
+    check feedNameFromUrl("https://feeds.arstechnica.com/arstechnica/index") == "arstechnica.com"
+    check feedNameFromUrl("not a url") == "not a url"
+  test "cleanFeeds: trims, drops invalid and duplicate URLs, names unnamed feeds, keeps category and enabled":
+    let cleaned = cleanFeeds(@[
+      FeedDef(url: "  https://www.heise.de/rss/heise-atom.xml ", name: " heise ", category: "Technik", enabled: false),
+      FeedDef(url: "HTTPS://WWW.HEISE.DE/rss/heise-atom.xml/", name: "doppelt", enabled: true),
+      FeedDef(url: "ftp://example.org/feed", name: "ftp", enabled: true),
+      FeedDef(url: "", name: "leer", enabled: true),
+      FeedDef(url: "https://", name: "kein Host", enabled: true),
+      FeedDef(url: "http://example.org/rss", name: "", enabled: true)])
+    check cleaned.len == 2
+    check cleaned[0].url == "https://www.heise.de/rss/heise-atom.xml" and cleaned[0].name == "heise"
+    check cleaned[0].category == "Technik" and not cleaned[0].enabled
+    check cleaned[1].name == "example.org" and cleaned[1].enabled
+  test "saveFeeds writes what parseFeeds reads back":
+    let dir = getTempDir() / "newsboard_feeds_test"
+    createDir(dir)
+    let path = dir / "feeds.json"
+    let config = FeedsConfig(categories: @["Technik"], feeds: @[
+      FeedDef(url: "https://a.example/rss", name: "A", category: "Technik", enabled: true),
+      FeedDef(url: "https://b.example/rss", name: "B", category: "", enabled: false)])
+    saveFeeds(config, path)
+    let back = parseFeeds(readFile(path))
+    check back.feeds == config.feeds and back.categories == @["Technik"]
+    removeFile(path)

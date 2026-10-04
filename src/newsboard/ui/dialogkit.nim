@@ -1,7 +1,7 @@
 ## The pure parts of the settings dialogs' state handling (provider choice, merging the edited values into a
 ## draft) -- no UI, so they are unit-tested (tests/test_infra.nim).
 
-import std/strutils
+import std/[strutils, uri, sequtils]
 import ../config
 
 const
@@ -33,3 +33,28 @@ proc mergeDraft*(draft: AiSettings, main: MainValues): AiSettings =
   result.interests = main.interests
   result.minScore = clamp(main.minScore, 0, 10)
   result.preferredCategories = main.preferredCategories
+
+proc feedNameFromUrl*(url: string): string =
+  ## A readable source name for a feed without one: the host without "www." / "feeds.".
+  result = parseUri(url).hostname.toLowerAscii()
+  for prefix in ["www.", "feeds.", "rss."]:
+    if result.startsWith(prefix): result = result[prefix.len .. ^1]
+  if result.len == 0: result = url
+
+proc cleanFeeds*(rows: seq[FeedDef]): seq[FeedDef] =
+  ## The feed list to save from the editor's rows: trimmed, only http(s) URLs, no duplicates (same URL
+  ## ignoring case and a trailing slash), a missing name filled in from the host. `category` and `enabled`
+  ## stay as they are.
+  var seenUrls: seq[string]
+  for row in rows:
+    var feed = row
+    feed.url = row.url.strip()
+    feed.name = row.name.strip()
+    let lowerUrl = feed.url.toLowerAscii()
+    if not (lowerUrl.startsWith("http://") or lowerUrl.startsWith("https://")) or parseUri(feed.url).hostname.len == 0:
+      continue
+    let key = lowerUrl.strip(chars = {'/'})
+    if key in seenUrls: continue
+    seenUrls.add(key)
+    if feed.name.len == 0: feed.name = feedNameFromUrl(feed.url)
+    result.add(feed)
