@@ -92,7 +92,10 @@ type
     # input
     hoverTab, hoverRow, hoverSource: int   # -1 = none
     hoverHero, hoverClose, hoverGear, hoverPill, tracking: bool
-    tipVisible: bool          # the hovered row's tooltip is showing
+    tipVisible: bool          # the hovered row's (or arrow's) tooltip is showing
+    hoverTrend: int           # -1 = pointer not on a rising arrow, 0 = the hero's, 1 + n = row n's
+    heroTrendRect: Box        # where the hero's rising arrow was last drawn (zero-sized: none)
+    rowTrendRects: seq[Box]   # the same for the rows, parallel to view.rows
     # hero: expandable source list (rectangles of the last drawn frame, like tabRects)
     expandedHeroKey: string   # heroKey whose sources are unfolded ("" = none)
     heroPill: Box             # the "N Quellen" pill, zero-sized when the hero has a single source
@@ -370,6 +373,7 @@ proc drawScoreDots(deviceContext: ComP, app: var App, score: int, x, y: float32)
 
 proc drawHero(deviceContext: ComP, app: var App) =
   let card = app.regions.hero
+  app.heroTrendRect = Box()
   if app.view.hero < 0:
     let placeholder = if not app.loaded: "Lade Feeds…" else: "Keine Meldungen in dieser Kategorie."
     drawText(deviceContext, app.tabFont, placeholder, Box(x: card.x, y: card.y, w: card.w, h: 40), app.gpu.brushes[brOld])
@@ -406,7 +410,8 @@ proc drawHero(deviceContext: ComP, app: var App) =
       discard drawPill(deviceContext, app, BreakingLabel, rightEdge - breakingWidth, cursorY, app.badgeFont, brHighlight, brNew)
       rightEdge -= breakingWidth + 8
     if isRising(app.trend, app.view.heroKey, storyInfo.effScore):
-      drawText(deviceContext, app.smallFont, TrendArrow, Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18), app.gpu.brushes[brHighlight])
+      app.heroTrendRect = Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18)
+      drawText(deviceContext, app.smallFont, TrendArrow, app.heroTrendRect, app.gpu.brushes[brHighlight])
       rightEdge -= 20
   drawText(deviceContext, app.smallFont, metaText, Box(x: innerX + badgeW + 10, y: cursorY, w: rightEdge - (innerX + badgeW + 10) - 8, h: 18),
            app.gpu.brushes[brOld])
@@ -481,8 +486,10 @@ proc drawHero(deviceContext: ComP, app: var App) =
 
 proc drawRows(deviceContext: ComP, app: var App) =
   let now = getTime()
+  app.rowTrendRects.setLen(0)
   for rowPos, boardIndex in app.view.rows:
     let row = app.regions.rows[rowPos]
+    app.rowTrendRects.add(Box())
     let article = app.board[boardIndex]
     if rowPos == app.hoverRow:
       fillRoundedRect(deviceContext, row.x, row.y + 2, row.x + row.w, row.y + row.h - 2, 12, app.gpu.brushes[brGlassHover])
@@ -497,7 +504,8 @@ proc drawRows(deviceContext: ComP, app: var App) =
       fillRoundedRect(deviceContext, row.x + 1, row.y + 8, row.x + 4, row.y + row.h - 8, 1.5, app.gpu.brushes[brHighlight])
     let titleWidth = row.x + row.w - timeWidth - 8 - textX - (if rising: 18'f32 else: 0'f32)
     if rising:
-      drawText(deviceContext, app.smallFont, TrendArrow, Box(x: row.x + row.w - timeWidth - 22, y: row.y, w: 16, h: row.h), app.gpu.brushes[brHighlight])
+      app.rowTrendRects[rowPos] = Box(x: row.x + row.w - timeWidth - 22, y: row.y, w: 16, h: row.h)
+      drawText(deviceContext, app.smallFont, TrendArrow, app.rowTrendRects[rowPos], app.gpu.brushes[brHighlight])
     let titleBrush = if breaking: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brNormal]
     let shownTitle = if article.heroTitle.len > 0: article.heroTitle else: article.title
     drawText(deviceContext, app.rowFont, ellipsize(app.rowFont, shownTitle, titleWidth), Box(x: textX, y: row.y, w: titleWidth, h: row.h), titleBrush)
@@ -507,7 +515,7 @@ proc drawRows(deviceContext: ComP, app: var App) =
 proc drawTooltip(deviceContext: ComP, app: var App) =
   ## The hovered row's tooltip: source pills (the row's source, then the story's other publishers)
   ## and the short text, in a glass panel below the row (above it near the bottom of the window).
-  if not app.tipVisible or app.hoverRow < 0 or app.hoverRow >= app.view.rows.len: return
+  if not app.tipVisible or app.hoverTrend >= 0 or app.hoverRow < 0 or app.hoverRow >= app.view.rows.len: return
   let boardIndex = app.view.rows[app.hoverRow]
   let article = app.board[boardIndex]
   let row = app.regions.rows[app.hoverRow]
@@ -570,6 +578,40 @@ proc drawTooltip(deviceContext: ComP, app: var App) =
     drawText(deviceContext, app.bodyFont, shownText, Box(x: textX, y: bodyY, w: textWidth, h: textHeight + 2),
              app.gpu.brushes[brNormal])
 
+proc drawTrendTooltip(deviceContext: ComP, app: var App) =
+  ## Explains the rising arrow under the pointer: how far the story's score climbed and since when.
+  if not app.tipVisible or app.hoverTrend < 0: return
+  var key = ""
+  var score = 0
+  var anchor = Box()
+  if app.hoverTrend == 0:
+    if app.view.hero < 0: return
+    key = app.view.heroKey
+    score = app.view.info.getOrDefault(app.view.hero).effScore
+    anchor = app.heroTrendRect
+  else:
+    let rowPos = app.hoverTrend - 1
+    if rowPos >= app.view.rows.len or rowPos >= app.rowTrendRects.len: return
+    let boardIndex = app.view.rows[rowPos]
+    key = headlineKey(app.board[boardIndex])
+    score = app.view.info.getOrDefault(boardIndex).effScore
+    anchor = app.rowTrendRects[rowPos]
+  let text = trendExplanation(app.trend, key, score)
+  if text.len == 0 or anchor.w <= 0: return
+  let panelWidth = min(260'f32, app.width.float32 - 2 * Pad)
+  let innerWidth = panelWidth - 2 * TooltipPad
+  let textHeight = textHeightOf(app.bodyFont, text, innerWidth)
+  let panelHeight = 2 * TooltipPad + textHeight
+  let panelX = clamp(anchor.x + anchor.w / 2 - panelWidth / 2, Pad, max(Pad, app.width.float32 - Pad - panelWidth))
+  let above = anchor.y - panelHeight - 4
+  let panelY = if above >= TabBarH + 2: above else: anchor.y + anchor.h + 4   # below it when there is no room above
+  for fill in [brTint, brTint, brGlass]:
+    fillRoundedRect(deviceContext, panelX, panelY, panelX + panelWidth, panelY + panelHeight, 12, app.gpu.brushes[fill])
+  strokeRoundedRect(deviceContext, panelX + 0.5, panelY + 0.5, panelX + panelWidth - 0.5, panelY + panelHeight - 0.5, 12,
+                    app.gpu.brushes[brGlassBorder])
+  drawText(deviceContext, app.bodyFont, text, Box(x: panelX + TooltipPad, y: panelY + TooltipPad, w: innerWidth, h: textHeight + 2),
+           app.gpu.brushes[brNormal])
+
 proc drawTabs(deviceContext: ComP, app: var App) =
   let bar = app.regions.tabBar
   app.tabRects.setLen(0)
@@ -625,6 +667,7 @@ proc drawFrame(app: var App) =
   drawRows(deviceContext, app)
   drawStatus(deviceContext, app)
   drawTooltip(deviceContext, app)
+  drawTrendTooltip(deviceContext, app)
   # rounded rim + a faint top highlight; the corners outside the radius stay transparent
   let windowWidth = app.width.float32
   let windowHeight = app.height.float32
@@ -659,8 +702,8 @@ proc openUrl(url: string) =
 proc xOf(lParam: LPARAM): float32 = int16(lParam and 0xFFFF).float32
 proc yOf(lParam: LPARAM): float32 = int16((lParam shr 16) and 0xFFFF).float32
 
-proc hitTest(app: App, x, y: float32): tuple[tab, row, source: int, hero, close, gear, pill: bool] =
-  result = (-1, -1, -1, false, false, false, false)
+proc hitTest(app: App, x, y: float32): tuple[tab, row, source: int, hero, close, gear, pill: bool, trend: int] =
+  result = (-1, -1, -1, false, false, false, false, -1)
   if app.regions.gearBtn.contains(x, y): result.gear = true; return
   if app.regions.closeBtn.contains(x, y): result.close = true; return
   if y < TabBarH:
@@ -669,25 +712,28 @@ proc hitTest(app: App, x, y: float32): tuple[tab, row, source: int, hero, close,
     return
   if app.view.hero >= 0 and app.regions.hero.contains(x, y):
     result.hero = true
+    if app.heroTrendRect.contains(x, y): result.trend = 0
     if app.heroPill.contains(x, y): result.pill = true
     else:
       for sourcePos, sourceRect in app.sourceRects:
         if sourceRect.contains(x, y): result.source = sourcePos; break
     return
   let row = rowAt(app.regions, x, y)
-  if row >= 0 and row < app.view.rows.len: result.row = row
+  if row >= 0 and row < app.view.rows.len:
+    result.row = row
+    if row < app.rowTrendRects.len and app.rowTrendRects[row].contains(x, y): result.trend = row + 1
 
 proc updateHover(app: var App, x, y: float32) =
   let hit = hitTest(app, x, y)
-  if hit.row != app.hoverRow:   # another row: its tooltip starts over
+  if hit.row != app.hoverRow or hit.trend != app.hoverTrend:   # another row or arrow: its tooltip starts over
     app.tipVisible = false
     if app.hwnd != 0:
       discard KillTimer(app.hwnd, TimerTip)
-      if hit.row >= 0: discard SetTimer(app.hwnd, TimerTip, UINT(TipDelayMs), nil)
+      if hit.row >= 0 or hit.trend >= 0: discard SetTimer(app.hwnd, TimerTip, UINT(TipDelayMs), nil)
   if hit.tab != app.hoverTab or hit.row != app.hoverRow or hit.hero != app.hoverHero or hit.close != app.hoverClose or
-     hit.gear != app.hoverGear or hit.pill != app.hoverPill or hit.source != app.hoverSource:
+     hit.gear != app.hoverGear or hit.pill != app.hoverPill or hit.source != app.hoverSource or hit.trend != app.hoverTrend:
     app.hoverTab = hit.tab; app.hoverRow = hit.row; app.hoverHero = hit.hero; app.hoverClose = hit.close
-    app.hoverGear = hit.gear; app.hoverPill = hit.pill; app.hoverSource = hit.source
+    app.hoverGear = hit.gear; app.hoverPill = hit.pill; app.hoverSource = hit.source; app.hoverTrend = hit.trend
     syncTipImage(app)   # a hovered row's picture starts downloading during the tooltip delay
     requestRender()
 
@@ -837,7 +883,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       requestRender() # relative timestamps age
     elif wParam.int == TimerTip:   # hovered long enough: show the row's tooltip
       discard KillTimer(hwnd, TimerTip)
-      if gApp.hoverRow >= 0:
+      if gApp.hoverRow >= 0 or gApp.hoverTrend >= 0:
         gApp.tipVisible = true
         requestRender()
     result = 0
@@ -899,7 +945,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
 
 proc createMainWindow*(x, y, width, height: int32, onTop: bool): HWND =
   gApp.palette = resolvePalette()
-  gApp.hoverTab = -1; gApp.hoverRow = -1; gApp.hoverSource = -1
+  gApp.hoverTab = -1; gApp.hoverRow = -1; gApp.hoverSource = -1; gApp.hoverTrend = -1
   gApp.activeTab = AllTab
   gApp.tabs = @[AllTab]
   gApp.subRows = 6

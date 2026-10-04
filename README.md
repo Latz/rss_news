@@ -45,6 +45,8 @@ automatic ones over (then "Alle neu bewerten"). Without AI only "Alle" and the p
 The hero shows the importance as ten dots (●●●●●●●●●○ = 9 of 10) and as a thin bar along the top edge of the card whose width follows the
 score; from 8 on both turn orange.
 
+The ▲ arrow (score climbing: >= 2 points within 3 h) has a tooltip with the real numbers ("von 5 auf 7 gestiegen, seit ca. 2 Std").
+
 The rows under the hero show only the title and age; hovering a row shows a tooltip with its source pills (the story's publishers)
 and the short text (AI one-liner, else the teaser), always above the headline; if the feed names a picture for the story it is shown
 left of the text.

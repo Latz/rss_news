@@ -1114,3 +1114,31 @@ suite "row tooltip":
     h.aiSummary = "KI-Zeile"
     check tooltipText(h) == "KI-Zeile"
 
+suite "trend tooltip":
+  test "trendExplanation names the real numbers and how long ago the low was":
+    let now = getTime()
+    var history: ScoreHistory
+    recordScores(history, @[(key: "a", score: 5)], now - initDuration(hours = 2))
+    check trendExplanation(history, "a", 7, now) == "Aufsteigend: Wichtigkeit von 5 auf 7 gestiegen (seit ca. 2 Std)."
+    var recent: ScoreHistory
+    recordScores(recent, @[(key: "a", score: 4)], now - initDuration(minutes = 3))
+    check trendExplanation(recent, "a", 6, now) == "Aufsteigend: Wichtigkeit von 4 auf 6 gestiegen (seit wenigen Minuten)."
+    var middle: ScoreHistory
+    recordScores(middle, @[(key: "a", score: 4)], now - initDuration(minutes = 40))
+    check "seit ca. 40 Min" in trendExplanation(middle, "a", 6, now)
+  test "trendExplanation is empty unless the story is rising":
+    let now = getTime()
+    var history: ScoreHistory
+    recordScores(history, @[(key: "a", score: 5)], now - initDuration(hours = 1))
+    check trendExplanation(history, "a", 6, now) == ""                      # +1 is not rising
+    check trendExplanation(history, "unknown", 9, now) == ""
+    check trendExplanation(history, "a", 7, now + initDuration(hours = 3)) == ""   # the low left the 3 h window
+    check isRising(history, "a", 7, now) == (trendExplanation(history, "a", 7, now).len > 0)
+  test "the latest sample at the low is where the climb started":
+    let now = getTime()
+    var history: ScoreHistory
+    recordScores(history, @[(key: "a", score: 5)], now - initDuration(hours = 2))
+    recordScores(history, @[(key: "a", score: 6)], now - initDuration(minutes = 90))
+    recordScores(history, @[(key: "a", score: 5)], now - initDuration(minutes = 30))
+    check "von 5 auf 8" in trendExplanation(history, "a", 8, now) and "seit ca. 30 Min" in trendExplanation(history, "a", 8, now)
+

@@ -37,14 +37,28 @@ proc recordScores*(history: var ScoreHistory, scores: seq[tuple[key: string, sco
     if samples.len == 0 or nowUnix - samples[^1].time > KeepSeconds: forgotten.add(key)
   for key in forgotten: history.del(key)
 
+proc windowLow(history: ScoreHistory, key: string, currentScore: int, now: Time): tuple[lowest: int, since: int64] =
+  ## Lowest score of the story within the window and when it was last seen (since = 0: only the current score).
+  result = (lowest: currentScore, since: 0'i64)
+  if not history.hasKey(key): return
+  let windowStart = now.toUnix() - TrendWindowSeconds
+  for sample in history[key]:
+    if sample.time >= windowStart and sample.score <= result.lowest:
+      result = (lowest: sample.score, since: sample.time)
+
 proc isRising*(history: ScoreHistory, key: string, currentScore: int, now: Time = getTime()): bool =
   ## True when the current score is at least MinRise above the lowest score seen in the window.
-  if not history.hasKey(key): return false
-  let windowStart = now.toUnix() - TrendWindowSeconds
-  var lowest = currentScore
-  for sample in history[key]:
-    if sample.time >= windowStart: lowest = min(lowest, sample.score)
-  currentScore - lowest >= MinRise
+  currentScore - windowLow(history, key, currentScore, now).lowest >= MinRise
+
+proc trendExplanation*(history: ScoreHistory, key: string, currentScore: int, now: Time = getTime()): string =
+  ## What the rising arrow means, with the real numbers ("" when the story is not rising).
+  let (lowest, since) = windowLow(history, key, currentScore, now)
+  if currentScore - lowest < MinRise: return ""
+  let minutes = max(0, int((now.toUnix() - since) div 60))
+  let ago = if minutes < 10: "seit wenigen Minuten"
+            elif minutes < 60: "seit ca. " & $minutes & " Min"
+            else: "seit ca. " & $((minutes + 30) div 60) & " Std"
+  "Aufsteigend: Wichtigkeit von " & $lowest & " auf " & $currentScore & " gestiegen (" & ago & ")."
 
 proc parseTrend*(text: string): ScoreHistory =
   result = initTable[string, seq[ScoreSample]]()
