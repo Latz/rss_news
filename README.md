@@ -29,7 +29,7 @@ stories covered by several publishers show an "N Quellen" pill, which unfolds th
 source to open it); a ▲ marks stories whose score rose by >= 2 within 3 h (history in `trend.json`).
 
 Settings window (gear icon): provider, AI on/off, API key, model, interests, minimum score, clicks, and on the right the preferred
-categories. "Erweiterte Einstellungen…" opens the rarely used options (API URL, show the key in plain text, score reasoning, re-rate all,
+categories. "Erweiterte Einstellungen…" opens the rarely used options (score reasoning, re-rate all,
 learned topics, clear click history, reset learned topics). Changes in that window only take effect with OK in the settings window;
 the data actions (clear history, reset topics / categories, re-rate) act at once. Both windows use the main window's glass look (blurred
 desktop, tinted surface, palette of the system theme); their controls are drawn by Dear ImGui (see below).
