@@ -1,0 +1,129 @@
+## Binding to the thin C layer over Dear ImGui (vendor/bridge.cpp). ImGui, its Win32 / DirectX 11
+## backends and the bridge are compiled statically into the exe (C++ files inside a C-backend build);
+## nothing is loaded at run time except the system's d3dcompiler_47.dll (shader compiler of the backend).
+## One `Bridge` per dialog window: its own ImGui context, drawing into that window's swapchain.
+## All widget calls act on the context of the last `begin`.
+
+import std/os
+
+const
+  vendorDir = currentSourcePath().parentDir() / ".." / ".." / ".." / "vendor"
+  imguiDir = vendorDir / "imgui"
+
+{.passC: "-I" & imguiDir & " -I" & imguiDir / "backends" & " -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -fno-exceptions -fno-rtti".}
+{.compile: imguiDir / "imgui.cpp".}
+{.compile: imguiDir / "imgui_draw.cpp".}
+{.compile: imguiDir / "imgui_tables.cpp".}
+{.compile: imguiDir / "imgui_widgets.cpp".}
+{.compile: imguiDir / "backends" / "imgui_impl_dx11.cpp".}
+{.compile: imguiDir / "backends" / "imgui_impl_win32.cpp".}
+{.compile: vendorDir / "bridge.cpp".}
+# -flto-partition=none: with the release build's -flto -Os, gcc 11 hits an internal compiler error in imgui.cpp when
+# the link-time optimiser splits the program into partitions; as a single unit it links fine (no effect without -flto).
+{.passL: "-static-libstdc++ -static-libgcc -flto-partition=none -ld3d11 -ldxgi -ldwmapi -ld3dcompiler".}
+
+type Bridge* = distinct pointer
+
+proc br_create(hwnd, device, swapchain: pointer, fontPath: cstring, sizeNormal, sizeSmall: cfloat): pointer {.importc, cdecl.}
+proc br_destroy(handle: pointer) {.importc, cdecl.}
+proc br_wndproc(handle, hwnd: pointer, msg: cuint, wParam: culonglong, lParam: clonglong): clonglong {.importc, cdecl.}
+proc br_set_style(handle: pointer, bg, text, muted, accent, hot, dark: cint, tintAlpha: cfloat) {.importc, cdecl.}
+proc br_begin(handle: pointer, width, height: cint) {.importc, cdecl.}
+proc br_end(handle: pointer, radius: cfloat) {.importc, cdecl.}
+proc br_cursor(x, y: cfloat) {.importc, cdecl.}
+proc br_same_line(x: cfloat) {.importc, cdecl.}
+proc br_item_width(w: cfloat) {.importc, cdecl.}
+proc br_text_width(s: cstring): cfloat {.importc, cdecl.}
+proc br_card_begin(id: cstring, x, y, w, h: cfloat): cint {.importc, cdecl.}
+proc br_card_end() {.importc, cdecl.}
+proc br_text(s: cstring) {.importc, cdecl.}
+proc br_text_muted(s: cstring) {.importc, cdecl.}
+proc br_text_wrapped(s: cstring, wrap: cfloat) {.importc, cdecl.}
+proc br_help(s: cstring, wrap: cfloat) {.importc, cdecl.}
+proc br_title_bar(title: cstring): cint {.importc, cdecl.}
+proc br_input(id: cstring, buf: cstring, cap: cint, password: cint): cint {.importc, cdecl.}
+proc br_input_multiline(id: cstring, buf: cstring, cap: cint, w, h: cfloat): cint {.importc, cdecl.}
+proc br_combo(id: cstring, items: ptr cstring, count: cint, current: ptr cint): cint {.importc, cdecl.}
+proc br_input_combo(id: cstring, buf: cstring, cap: cint, items: ptr cstring, count: cint, w: cfloat): cint {.importc, cdecl.}
+proc br_checkbox(label: cstring, value: ptr cint): cint {.importc, cdecl.}
+proc br_spin(id: cstring, value: ptr cint, minValue, maxValue: cint): cint {.importc, cdecl.}
+proc br_button(label: cstring, w, h: cfloat): cint {.importc, cdecl.}
+proc br_escape_pressed(): cint {.importc, cdecl.}
+proc br_wants_frames(): cint {.importc, cdecl.}
+
+const TextCapacity* = 4096   ## bytes of an edit buffer (UTF-8, incl. the terminating NUL)
+
+proc createBridge*(hwnd, device, swapchain: pointer, fontPath: string, sizeNormal, sizeSmall: float32): Bridge =
+  Bridge(br_create(hwnd, device, swapchain, fontPath.cstring, sizeNormal, sizeSmall))
+
+proc destroy*(b: Bridge) = br_destroy(pointer(b))
+
+proc handleMessage*(b: Bridge, hwnd: pointer, msg: uint32, wParam: uint64, lParam: int64): bool =
+  ## Feeds a window message to ImGui; true if ImGui consumed it.
+  br_wndproc(pointer(b), hwnd, msg, wParam, lParam) != 0
+
+proc setStyle*(b: Bridge, bg, text, muted, accent, hot: int, dark: bool, tintAlpha: float32) =
+  br_set_style(pointer(b), bg.cint, text.cint, muted.cint, accent.cint, hot.cint, cint(dark), tintAlpha)
+
+proc beginFrame*(b: Bridge, width, height: int) = br_begin(pointer(b), width.cint, height.cint)
+proc endFrame*(b: Bridge, cornerRadius: float32) = br_end(pointer(b), cornerRadius)
+
+proc cursor*(x, y: float32) = br_cursor(x, y)
+proc sameLine*(x: float32 = 0) = br_same_line(x)
+proc itemWidth*(w: float32) = br_item_width(w)
+proc textWidth*(s: string): float32 = br_text_width(s.cstring)
+
+proc beginCard*(id: string, x, y, w, h: float32): bool = br_card_begin(id.cstring, x, y, w, h) != 0
+proc endCard*() = br_card_end()
+
+proc text*(s: string) = br_text(s.cstring)
+proc textMuted*(s: string) = br_text_muted(s.cstring)
+proc textWrapped*(s: string, wrapWidth: float32) = br_text_wrapped(s.cstring, wrapWidth)
+proc help*(s: string, wrapWidth: float32 = 0) = br_help(s.cstring, wrapWidth)
+proc titleBar*(title: string): bool = br_title_bar(title.cstring) != 0   ## true: the close button was clicked
+
+# -- text buffers: a Nim string kept at a fixed capacity, edited in place by ImGui ----------------
+
+proc toBuffer*(value: string): string =
+  ## A buffer holding `value` (cut at the capacity), NUL-terminated.
+  result = newString(TextCapacity)
+  let count = min(value.len, TextCapacity - 1)
+  if count > 0: copyMem(addr result[0], unsafeAddr value[0], count)
+
+proc fromBuffer*(buffer: string): string =
+  ## The text up to the first NUL.
+  let terminator = buffer.find('\0')
+  if terminator < 0: buffer else: buffer[0 ..< terminator]
+
+proc input*(id: string, buffer: var string, password = false): bool =
+  br_input(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), cint(password)) != 0
+
+proc inputMultiline*(id: string, buffer: var string, w, h: float32): bool =
+  br_input_multiline(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), w, h) != 0
+
+proc combo*(id: string, items: openArray[string], current: var int): bool =
+  var pointers = newSeq[cstring](items.len)
+  for i, item in items: pointers[i] = item.cstring
+  var chosen = cint(current)
+  result = br_combo(id.cstring, addr pointers[0], cint(items.len), addr chosen) != 0
+  current = chosen
+
+proc inputCombo*(id: string, buffer: var string, items: openArray[string], w: float32): bool =
+  ## An editable field with a drop-down list of suggestions.
+  var pointers = newSeq[cstring](items.len)
+  for i, item in items: pointers[i] = item.cstring
+  br_input_combo(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), addr pointers[0], cint(items.len), w) != 0
+
+proc checkbox*(label: string, value: var bool): bool =
+  var flag = cint(value)
+  result = br_checkbox(label.cstring, addr flag) != 0
+  value = flag != 0
+
+proc spin*(id: string, value: var int, minValue, maxValue: int): bool =
+  var number = cint(value)
+  result = br_spin(id.cstring, addr number, cint(minValue), cint(maxValue)) != 0
+  value = number
+
+proc button*(label: string, w: float32 = 0, h: float32 = 0): bool = br_button(label.cstring, w, h) != 0
+proc escapePressed*(): bool = br_escape_pressed() != 0
+proc wantsFrames*(): bool = br_wants_frames() != 0

@@ -31,7 +31,8 @@ source to open it); a ▲ marks stories whose score rose by >= 2 within 3 h (his
 Settings window (gear icon): provider, AI on/off, API key, model, interests, minimum score, clicks, and on the right the preferred
 categories. "Erweiterte Einstellungen…" opens the rarely used options (API URL, show the key in plain text, score reasoning, re-rate all,
 learned topics, clear click history, reset learned topics). Changes in that window only take effect with OK in the settings window;
-the data actions (clear history, reset topics / categories, re-rate) act at once.
+the data actions (clear history, reset topics / categories, re-rate) act at once. Both windows use the main window's glass look (blurred
+desktop, tinted surface, palette of the system theme); their controls are drawn by Dear ImGui (see below).
 
 Reader feedback: right-click a story (hero or row) for "Merken - mehr davon" / "Ausblenden - weniger davon" (`signals.json`; a dismissed
 story disappears for good). Together with clicks, the AI condenses these into short topic lists (`topics.json`:
@@ -103,3 +104,7 @@ The status bar shows today's consumption ("heute 9,4k Tokens (62 % gecacht)"; ke
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.
+
+The settings windows are drawn with [Dear ImGui](https://github.com/ocornut/imgui) (MIT; sources in `vendor/imgui`, see `vendor/README.md`),
+compiled statically into the exe through a small C++ bridge (`vendor/bridge.cpp`, `src/newsboard/ui/imguilite.nim`). The build needs the
+C++ half of the mingw toolchain that ships with Nim; at run time the exe uses the system's `d3dcompiler_47.dll` (DirectX shader compiler).

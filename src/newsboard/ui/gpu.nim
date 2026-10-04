@@ -491,6 +491,12 @@ proc releaseGpu*(gpu: var Gpu) =
   release(gpu.dxgiDevice); release(gpu.d3dDevice)
   gpu.width = 0; gpu.height = 0
 
+proc d3dDeviceOf*(gpu: Gpu): ComP = gpu.d3dDevice
+  ## The ID3D11Device, for code that draws into the swapchain itself (the Dear ImGui dialogs).
+
+proc swapChainOf*(gpu: Gpu): ComP = gpu.swapChain
+  ## The IDXGISwapChain1 shown by the window's composition visual.
+
 proc bindTarget(gpu: var Gpu): bool =
   ## Wraps the swapchain's current back buffer in a D2D bitmap and makes it
   ## the device context's render target. Called once from `initGpu` and again

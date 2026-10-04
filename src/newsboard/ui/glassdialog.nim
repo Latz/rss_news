@@ -1,0 +1,170 @@
+## A dialog window in the main window's glass style: borderless rounded popup, blurred desktop behind a
+## tinted surface, palette from the system theme. Dear ImGui (imguilite.nim) draws the widgets into the
+## window's DirectComposition swapchain -- native Win32 controls cannot sit on such an alpha surface.
+##
+## The caller supplies a `draw` proc that runs once per frame and calls the imguilite widgets. Frames are
+## drawn on demand (after input, while a text field is active), so an open dialog costs no CPU when idle.
+
+import winim/lean
+import ./gpu, ./glass, ./palette, ./imguilite
+
+const
+  CornerRadius = 18'i32
+  TitleBarHeight = 44'i32
+  CloseButtonWidth = 52'i32      # the right end of the title bar stays clickable (not a drag area)
+  FramesAfterInput = 4           # ImGui needs a few frames to settle (hover, popups opening)
+  CaretTimerMs = 250
+  FontPath = r"C:\Windows\Fonts\segoeui.ttf"
+  ClassName = "NewsboardGlassDialog"
+
+type
+  GlassDialog* = ref object
+    hwnd*: HWND
+    owner: HWND
+    blocksOwner: bool            # the owner is disabled while the dialog is open (modal)
+    title: string
+    width, height: int32
+    palette: Palette
+    gpu: Gpu
+    bridge: Bridge
+    ready: bool                  # GPU and ImGui are created lazily at the first paint
+    framesLeft: int
+    keepDrawing: bool            # a text field is active: keep drawing for the caret blink
+    closing: bool
+    later: proc ()               # runs after the current frame is presented (slow actions)
+    draw: proc (dialog: GlassDialog)
+    onClosed: proc ()
+
+var
+  gDialogs: seq[GlassDialog]
+  gDrawing: bool   # a frame is being built: ImGui contexts must never interleave
+
+proc dialogOf(hwnd: HWND): GlassDialog =
+  for dialog in gDialogs:
+    if dialog.hwnd == hwnd: return dialog
+
+proc requestFrames*(dialog: GlassDialog, count = FramesAfterInput) =
+  dialog.framesLeft = max(dialog.framesLeft, count)
+  discard InvalidateRect(dialog.hwnd, nil, FALSE)
+
+proc requestClose*(dialog: GlassDialog) = dialog.closing = true
+
+proc runAfterFrame*(dialog: GlassDialog, action: proc ()) =
+  ## Runs `action` once the current frame is on screen -- for actions that block (network), so that the
+  ## status text set just before them is visible while they run.
+  dialog.later = action
+  requestFrames(dialog)
+
+proc closeNow(dialog: GlassDialog) =
+  if dialog.blocksOwner: discard EnableWindow(dialog.owner, TRUE)   # before destroying: activation goes back to the owner
+  discard DestroyWindow(dialog.hwnd)
+  if dialog.owner != 0: discard SetForegroundWindow(dialog.owner)
+
+proc renderFrame(dialog: GlassDialog) =
+  if not dialog.ready:
+    var colors = brushColors(dialog.palette)
+    if not initGpu(dialog.gpu, dialog.hwnd, dialog.width, dialog.height, colors):
+      dialog.closing = true; return
+    dialog.bridge = createBridge(cast[pointer](dialog.hwnd), cast[pointer](d3dDeviceOf(dialog.gpu)),
+                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 15, 13)
+    if cast[pointer](dialog.bridge) == nil:
+      releaseGpu(dialog.gpu); dialog.closing = true; return
+    let p = dialog.palette
+    dialog.bridge.setStyle(p.bg, p.text, p.muted, p.accent, p.hot, p.dark, p.tintAlpha)
+    dialog.ready = true
+  dialog.bridge.beginFrame(dialog.width, dialog.height)
+  if titleBar(dialog.title) or escapePressed(): dialog.closing = true
+  dialog.draw(dialog)
+  dialog.keepDrawing = wantsFrames()
+  dialog.bridge.endFrame(CornerRadius.float32)
+
+proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  let dialog = dialogOf(hwnd)
+  if dialog != nil and dialog.ready:
+    if dialog.bridge.handleMessage(cast[pointer](hwnd), uint32(msg), uint64(wParam), int64(lParam)): return 1
+    if (msg >= WM_MOUSEFIRST and msg <= WM_MOUSELAST) or (msg >= WM_KEYFIRST and msg <= WM_KEYLAST) or
+       msg == WM_SETFOCUS or msg == WM_KILLFOCUS or msg == 0x02A3:   # WM_MOUSELEAVE
+      requestFrames(dialog)
+  case msg
+  of WM_PAINT:
+    discard ValidateRect(hwnd, nil)
+    if dialog == nil or dialog.closing: return 0
+    if gDrawing:
+      # A paint arriving while a frame is being built or presented (Present waits inside a COM call that
+      # pumps messages). Don't invalidate again here -- that would spin the pump; the frame in progress
+      # repaints the waiting dialogs when it is done.
+      dialog.framesLeft = max(dialog.framesLeft, 1); return 0
+    gDrawing = true
+    renderFrame(dialog)
+    gDrawing = false
+    for other in gDialogs:
+      if other != dialog and other.framesLeft > 0: discard InvalidateRect(other.hwnd, nil, FALSE)
+    if dialog.closing:
+      closeNow(dialog); return 0
+    if dialog.later != nil:
+      let action = dialog.later
+      dialog.later = nil
+      action()
+      requestFrames(dialog)
+    elif dialog.framesLeft > 0:
+      dec dialog.framesLeft
+      discard InvalidateRect(hwnd, nil, FALSE)
+    result = 0
+  of WM_TIMER:
+    if dialog != nil and dialog.keepDrawing: requestFrames(dialog, 1)
+    result = 0
+  of WM_ERASEBKGND:
+    result = 1
+  of WM_NCHITTEST:
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+    if result == HTCLIENT and dialog != nil:
+      var point = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))
+      discard ScreenToClient(hwnd, addr point)
+      if point.y < TitleBarHeight and point.x < dialog.width - CloseButtonWidth: result = HTCAPTION   # drag by the title bar
+  of WM_CLOSE:
+    if dialog != nil: closeNow(dialog)
+    result = 0
+  of WM_DESTROY:
+    if dialog != nil:
+      discard KillTimer(hwnd, 1)
+      if dialog.ready:
+        destroy(dialog.bridge)   # ImGui's DX11 objects first, then the device they live on
+        releaseGpu(dialog.gpu)
+        dialog.ready = false
+      let index = gDialogs.find(dialog)
+      if index >= 0: gDialogs.delete(index)
+      if dialog.onClosed != nil: dialog.onClosed()
+    result = 0
+  else:
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+
+proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32, blocksOwner: bool,
+                      draw: proc (dialog: GlassDialog), onClosed: proc () = nil): GlassDialog =
+  ## Opens the dialog centred horizontally on `owner`, `offsetY` below its top edge. `draw` runs for every
+  ## frame. Closing (title-bar button, Escape) just destroys the window; the caller's OK / Cancel buttons
+  ## call `requestClose` after doing their work.
+  var wc: WNDCLASSEXW
+  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
+  wc.lpfnWndProc = glassProc
+  wc.hInstance = GetModuleHandleW(nil)
+  wc.hCursor = LoadCursorW(0, IDC_ARROW)
+  let windowClassName = +$ClassName
+  wc.lpszClassName = windowClassName
+  discard RegisterClassExW(addr wc)   # fails harmlessly when already registered
+
+  result = GlassDialog(owner: owner, blocksOwner: blocksOwner, title: title, width: width, height: height,
+                       palette: resolvePalette(), draw: draw, onClosed: onClosed)
+  gDialogs.add(result)
+  var ownerRect: RECT
+  discard GetWindowRect(owner, addr ownerRect)
+  let x = ownerRect.left + ((ownerRect.right - ownerRect.left) - width) div 2
+  let y = ownerRect.top + offsetY
+  result.hwnd = CreateWindowExW(DWORD(WS_EX_NOREDIRECTIONBITMAP), ClassName, title, DWORD(WS_POPUP),
+                                x, y, width, height, owner, 0, GetModuleHandleW(nil), nil)
+  discard enableBlurBehind(result.hwnd)
+  setRoundedRegion(result.hwnd, width, height, CornerRadius)
+  if blocksOwner: discard EnableWindow(owner, FALSE)
+  discard SetTimer(result.hwnd, 1, CaretTimerMs, nil)
+  discard ShowWindow(result.hwnd, SW_SHOW)
+  discard SetForegroundWindow(result.hwnd)
+  requestFrames(result)
