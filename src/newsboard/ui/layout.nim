@@ -29,7 +29,7 @@ type
     rows*: seq[int]       # board indices, newest first
     info*: Table[int, ClusterInfo]  # for the hero and the rows (keyed by board index)
     hidden*: int          # rated stories below the minimum score, not shown
-    leadScores*: seq[tuple[key: string, score: int]]  # headlineKey + effective score of every shown rated story (for trend.recordScores)
+    leadScores*: seq[tuple[key: string, score: int]]  # trendKey + effective score of every shown story (for trend.recordScores)
 
   Regions* = object
     tabBar*, hero*, status*: Box
@@ -85,6 +85,30 @@ proc tooltipText*(headline: Headline): string =
   if headline.aiSummary.len > 0: headline.aiSummary
   elif headline.summary.len > 0: headline.summary
   else: headline.body
+
+const
+  LongTopSeconds* = 2 * 3600   # on top of an editorial feed this long counts even a little further down
+  EditorialBonus* = 1
+  BurstMinPublishers* = 3      # publishers within dedup.BurstWindowSeconds for the burst bonus
+  BurstMaxAgeSeconds* = 3 * 3600
+  BurstBonus* = 1
+
+proc editorialBonus*(headline: Headline, now: Time): int =
+  ## +1 when the editors put the story near the top of their feed: in the first EditorialTopSlots places,
+  ## or for at least LongTopSeconds within the first EditorialKeepSlots. 0 for chronological feeds.
+  if headline.feedPos in 1 .. EditorialTopSlots: return EditorialBonus
+  if headline.feedPos in 1 .. EditorialKeepSlots and headline.topSince > 0 and
+     now.toUnix() - headline.topSince >= LongTopSeconds: return EditorialBonus
+  0
+
+proc burstBonus*(headline: Headline, ageSeconds: int64): int =
+  ## +1 for a fresh story that BurstMinPublishers publishers bring within two hours: breaking character.
+  if headline.burst >= BurstMinPublishers and ageSeconds <= BurstMaxAgeSeconds: BurstBonus else: 0
+
+proc trendKey*(headline: Headline): string =
+  ## Key of the story's score history: unrated stories get their own ("u:"), so the jump from the local
+  ## estimate to the AI's rating never counts as rising.
+  (if headline.aiDone: "" else: "u:") & headlineKey(headline)
 
 proc heuristicScore*(mentions: int, ageSeconds: int64, base: float = UnratedScore): int =
   ## Local stand-in for the AI score (API down, rate-limited, no key): `base` (UnratedScore, or what
@@ -150,7 +174,8 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       storyInfo.effScore = headline.score
     else:   # unrated: local fallback from mentions x freshness
       storyInfo.effScore = clamp(heuristicScore(max(storyInfo.pubs.len, headline.mentions), (now - storyInfo.latest).inSeconds,
-                                                 predictBase(ratingModel, headline)) + interestBonus(interest, headline),
+                                                 predictBase(ratingModel, headline)) + interestBonus(interest, headline) +
+                                 editorialBonus(headline, now) + burstBonus(headline, (now - storyInfo.latest).inSeconds),
                                  1, HeuristicMaxScore)   # learned base + the reader's own interests
     clusterInfo[boardIndex] = storyInfo
 
@@ -167,8 +192,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     candidates.add(boardIndex)
   candidates.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
   for candidate in candidates:
-    if board[candidate].aiDone:
-      result.leadScores.add((key: headlineKey(board[candidate]), score: clusterInfo[candidate].effScore))
+    result.leadScores.add((key: trendKey(board[candidate]), score: clusterInfo[candidate].effScore))
   if candidates.len == 0: return
   let cutoff = now - initDuration(seconds = heroMaxAgeSecs)
   var best = -1

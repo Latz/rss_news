@@ -760,10 +760,11 @@ suite "signals":
     let info = v.info[v.hero]
     check info.pubs.len == 3 and info.others.len == 2 and info.sourceIdx.len == 2
     check info.sourceIdx == @[1, 3]                # copy2 shares a publisher with copy1
-  test "leadScores holds every shown rated lead":
+  test "leadScores holds every shown lead, unrated ones under their own trend key":
     let board = @[rated("a", 6, 2, "f1"), hl("raw", "r", 0, 1), rated("c", 3, 30, "f3")]
     let v = selectView(board, AllTab, 7 * 24 * 3600, 3)
-    check v.leadScores.len == 2
+    check v.leadScores.len == 3
+    check v.leadScores.anyIt(it.key == "u:" & headlineKey(board[1]))
     check (key: headlineKey(board[0]), score: v.info[v.hero].effScore) in v.leadScores
   test "trend: rising needs a drop-free climb of MinRise within the window":
     let now = getTime()
@@ -1218,3 +1219,58 @@ suite "local ranking":
     let unrated = @[story("Neue Meldung A", "Boulevard"), story("Neue Meldung B", "Tagesschau")]
     check selectView(unrated, AllTab, week, 3, now, ratingModel = model).hero == 1
 
+suite "editorial placement and story dynamics":
+  let now = getTime()
+  proc unrated(title, source: string, ageMinutes = 60): Headline =
+    result = hl(title, "http://" & source & "/" & title, 0, 0)
+    result.publishedTime = now - initDuration(minutes = ageMinutes)
+    result.feedTitle = source
+    result.feedUrl = "https://www." & source & ".de/rss"
+  test "editorialBonus: first places +1, long near the top +1, chronological feeds nothing":
+    var h = unrated("A", "spiegel")
+    check editorialBonus(h, now) == 0                                   # feedPos 0: chronological / unknown
+    h.feedPos = 1
+    check editorialBonus(h, now) == EditorialBonus
+    h.feedPos = EditorialTopSlots + 1
+    check editorialBonus(h, now) == 0                                   # not in the first places, not long on top
+    h.topSince = now.toUnix() - LongTopSeconds
+    check editorialBonus(h, now) == EditorialBonus                      # held its place near the top for two hours
+    h.feedPos = EditorialKeepSlots + 1
+    check editorialBonus(h, now) == 0
+  test "countMentions counts a burst only for publishers within two hours":
+    var board = @[unrated("Erdbeben erschuettert Stadt im Sueden schwer", "a", 10),
+                  unrated("Erdbeben erschuettert Stadt im Sueden schwer heute", "b", 40),
+                  unrated("Schweres Erdbeben erschuettert Stadt im Sueden", "c", 90),
+                  unrated("Erdbeben erschuettert Stadt im Sueden schwer", "d", 600)]   # same story, ten hours earlier
+    countMentions(board)
+    check board[0].mentions == 4 and board[0].burst == 3
+    check board[3].mentions == 4 and board[3].burst == 1
+    check burstBonus(board[0], 600) == BurstBonus
+    check burstBonus(board[0], BurstMaxAgeSeconds + 1) == 0              # the story is no longer fresh
+    check burstBonus(board[3], 600) == 0
+  test "selectView: placement and burst lift unrated stories only, the cap stays":
+    let week = 7 * 24 * 3600
+    var board = @[unrated("Allgemeine Meldung eins", "x", 30), unrated("Allgemeine Meldung zwei", "y", 30)]
+    board[1].feedPos = 1
+    let v = selectView(board, AllTab, week, 3, now)
+    check v.info[1].effScore == v.info[0].effScore + EditorialBonus and v.hero == 1
+    for h in board.mitems:
+      h.burst = 5
+      h.mentions = 10
+    check selectView(board, AllTab, week, 3, now).info[1].effScore == HeuristicMaxScore
+    var rated = board
+    for h in rated.mitems:
+      h.aiDone = true
+      h.score = 5
+    let ratedView = selectView(rated, AllTab, week, 3, now)
+    check ratedView.info[0].effScore == ratedView.info[1].effScore     # the AI's rating ignores feed position and burst
+  test "trendKey: unrated stories keep their own history, the rating does not look like a climb":
+    var h = unrated("Meldung", "x", 30)
+    check trendKey(h) == "u:" & headlineKey(h)
+    var history: ScoreHistory
+    recordScores(history, @[(key: trendKey(h), score: 3)], now - initDuration(hours = 1))
+    h.aiDone = true
+    h.score = 9
+    check trendKey(h) == headlineKey(h)
+    check not isRising(history, trendKey(h), 9, now)                   # 3 (local) -> 9 (AI) is not a trend
+    check isRising(history, "u:" & headlineKey(h), 5, now)               # the unrated history itself does rise

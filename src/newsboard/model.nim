@@ -7,6 +7,8 @@ const
   FallbackCategory* = "Sonstiges"   # the AI's category when nothing fits; never gets a tab
   MaxTabs* = 8                       # category tabs next to "Alle": preferred ones first, the AI fills the rest
   MaxCategoryChars* = 24
+  EditorialTopSlots* = 3        # the first places of an editorially sorted feed
+  EditorialKeepSlots* = 6       # still "near the top" for the long-on-top signal
   MaxBodyBytes* = 1200   # cap of Headline.body (the hero shows at most ~500 characters of it)
   ContentTypes* = ["breaking", "analysis", "roundup", "sponsored", "standard"]
     ## AI classification of an article: breaking = real breaking news / first report,
@@ -38,6 +40,9 @@ type
     timeless*: bool         # AI: exclusive interview / deep analysis -- exempt from the age penalty
     clusterOf*: string      # headlineKey of the lead article of this story ("" = own lead)
     mentions*: int          # transient (not persisted): publishers covering the same story, see dedup.countMentions
+    burst*: int             # transient: publishers covering it within 2 h around this article (countMentions)
+    feedPos*: int           # 1-based place in an editorially sorted feed (latest fetch), 0 = unknown / chronological feed
+    topSince*: int64        # unix time since when it stays in the first EditorialKeepSlots places, 0 = not there
 
   FeedState* = object
     ## Per-feed HTTP-caching/backoff state (persisted in feedstate.json).

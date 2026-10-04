@@ -123,6 +123,7 @@ const
   MentionWindowSeconds* = 24 * 3600
   MentionMinSharedWords* = 3
   MentionMinOverlap* = 0.25
+  BurstWindowSeconds* = 2 * 3600   # "at the same time" for the burst count
 
 proc contentWordSet(headline: Headline): HashSet[string] =
   let teaserWords = normalizedWords(headline.summary)
@@ -131,16 +132,24 @@ proc contentWordSet(headline: Headline): HashSet[string] =
 proc countMentions*(board: var seq[Headline]) =
   ## Sets `mentions` of every article to the number of distinct publishers (its own included) that
   ## report the same story within +-MentionWindowSeconds: >= 3 shared content words and >= 25 %
-  ## word overlap. Pairwise on the whole board, so call it once per refresh, not per frame.
+  ## word overlap; `burst` counts the same within +-BurstWindowSeconds (a story breaking everywhere at once).
+  ## Pairwise on the whole board, so call it once per refresh, not per frame.
   let wordSets = board.mapIt(contentWordSet(it))
   let publishers = board.mapIt(publisherOf(it))
   let displayTimes = board.mapIt(it.displayTime().toUnix())
   for i in 0 ..< board.len:
     var covering = toHashSet([publishers[i]])
+    var burstCovering = toHashSet([publishers[i]])   # the same, but only within BurstWindowSeconds
     for j in 0 ..< board.len:
-      if j == i or publishers[j] in covering or abs(displayTimes[i] - displayTimes[j]) > MentionWindowSeconds: continue
+      if j == i: continue
+      let distance = abs(displayTimes[i] - displayTimes[j])
+      if distance > MentionWindowSeconds: continue
+      let inBurst = distance <= BurstWindowSeconds
+      if publishers[j] in covering and (not inBurst or publishers[j] in burstCovering): continue
       let shared = card(wordSets[i] * wordSets[j])
       if shared >= MentionMinSharedWords and
          shared.float / (wordSets[i].len + wordSets[j].len - shared).float >= MentionMinOverlap:
         covering.incl(publishers[j])
+        if inBurst: burstCovering.incl(publishers[j])
     board[i].mentions = covering.len
+    board[i].burst = burstCovering.len

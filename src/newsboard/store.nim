@@ -54,7 +54,8 @@ proc saveSeen*(seen: Table[string, int64], path: string = seenFile()) =
 # -- article cache --------------------------------------------------------
 
 proc toJson*(headline: Headline): JsonNode =
-  %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "body": headline.body, "imageUrl": headline.imageUrl, "feedTitle": headline.feedTitle,
+  %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "body": headline.body, "imageUrl": headline.imageUrl, "feedPos": headline.feedPos, "topSince": headline.topSince,
+     "feedTitle": headline.feedTitle,
      "published": headline.published, "publishedTime": headline.publishedTime.toUnix(), "guid": headline.guid,
      "feedUrl": headline.feedUrl, "category": headline.category, "firstSeen": headline.firstSeenTime.toUnix(),
      "aiDone": headline.aiDone, "aiTries": headline.aiTries, "score": headline.score, "aiSummary": headline.aiSummary,
@@ -71,7 +72,8 @@ proc headlineFromJson*(node: JsonNode): Headline =
                     feedUrl: stringOf("feedUrl"), category: stringOf("category"), aiSummary: stringOf("aiSummary"),
                     heroTitle: stringOf("heroTitle"), reasoning: stringOf("reasoning"), clusterOf: stringOf("clusterOf"), contentType: stringOf("contentType"),
                     publishedTime: fromUnix(intOf("publishedTime")), firstSeenTime: fromUnix(intOf("firstSeen")),
-                    aiTries: intOf("aiTries"), score: intOf("score"))
+                    aiTries: intOf("aiTries"), score: intOf("score"), feedPos: intOf("feedPos"))
+  if node.hasKey("topSince") and node["topSince"].kind == JInt: result.topSince = node["topSince"].getBiggestInt()
   if node.hasKey("emb") and node["emb"].kind == JArray:
     for component in node["emb"]:
       if component.kind == JInt: result.emb.add(int16(clamp(component.getInt(), -10000, 10000)))
@@ -320,6 +322,21 @@ proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateF
 
 # -- merging fetched items into the board ---------------------------------
 
+proc updateFeedRanks*(board: var seq[Headline], fetched: seq[Headline], now: Time = getTime()) =
+  ## Known articles are not merged again, so their place in the feed is refreshed here from the items
+  ## just fetched: `feedPos` follows the feed, `topSince` starts when an article enters the first
+  ## EditorialKeepSlots places and is cleared when it leaves them. Articles not in `fetched` keep theirs.
+  var positions = initTable[string, int]()
+  for item in fetched: positions[headlineKey(item)] = item.feedPos
+  for headline in board.mitems:
+    let key = headlineKey(headline)
+    if not positions.hasKey(key): continue
+    headline.feedPos = positions[key]
+    if headline.feedPos in 1 .. EditorialKeepSlots:
+      if headline.topSince == 0: headline.topSince = now.toUnix()
+    else:
+      headline.topSince = 0
+
 proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table[string, int64],
                feeds: FeedsConfig, now: Time = getTime(), minTeaserChars: int = 0): seq[int] =
   ## Adds only articles whose key isn't in `seen` (or already on the board),
@@ -347,6 +364,7 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
     if feed.name.len > 0: headline.feedTitle = feed.name
     # the category is assigned by the AI (the feed's own category field is ignored)
     headline.firstSeenTime = now
+    if headline.feedPos in 1 .. EditorialKeepSlots: headline.topSince = now.toUnix()
     seen[key] = now.toUnix()
     have.incl key
     case judge(headline)   # locally decided: never sent to the AI

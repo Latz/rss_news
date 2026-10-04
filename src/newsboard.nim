@@ -193,6 +193,7 @@ proc onFetchDone() =
   for feedResult in merged:
     if feedResult.ok: fetched.add(feedResult.items)
   discard mergeNew(board, fetched, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
+  updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
   board = newestFirst(board)
   if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
   gApp.lastUpdate = getTime()

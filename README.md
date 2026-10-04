@@ -41,6 +41,10 @@ stories whose title words and source the reader clicked or saved and lowers thos
 same 14-day recency weighting), and a model learned from the AI's earlier ratings (mean score per source and title word, shrunk towards the
 mean, from 15 rated stories on) replaces the fixed base score. Both only touch unrated stories and stay below the AI's top ratings (cap 7).
 
+Two more local signals for unrated stories: the editors' placement (a feed whose order is clearly not chronological counts as
+editorially sorted; its first 3 places, or 2 h within the first 6, give +1) and the story's dynamics (3 publishers within 2 h of a
+story at most 3 h old give +1). The rising arrow now also works for unrated stories, with a history of their own.
+
 Categories (the tabs) are created and kept up to date by the AI: it assigns every rated article a short category, reusing the existing
 ones and adding a new one only while tab places are free (at most 8 tabs besides "Alle"; a category needs 2 articles from the last 48 h,
 the order is kept in `categories.json`). In the settings window the reader can add *preferred categories* (one per line, `ai.preferredCategories`):

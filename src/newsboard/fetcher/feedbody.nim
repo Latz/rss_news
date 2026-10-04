@@ -32,6 +32,36 @@ proc withPublishedTime(headlines: seq[Headline]): seq[Headline] =
   for headline in result.mitems:
     headline.publishedTime = parsePublished(headline.published)
 
+const
+  EditorialMinItems* = 5              # fewer dated items: the order says nothing
+  ChronologicalConcordance* = 0.85    # share of item pairs in time order (either direction) from which a feed
+                                      # counts as chronological -- updated items out of place do not change that
+
+proc isEditorialOrder*(items: seq[Headline]): bool =
+  ## True when the document order of a feed clearly is not a time order: over all pairs of dated items,
+  ## neither "newer first" nor "older first" holds for at least ChronologicalConcordance of them. A
+  ## newest-first feed with a few updated (re-dated) items stays chronological (Tagesschau ~93 %), a
+  ## curated section feed is editorial (Guardian environment ~71 %).
+  var times: seq[int64]
+  for headline in items:
+    if headline.publishedTime.toUnix() > 0: times.add(headline.publishedTime.toUnix())
+  if times.len < EditorialMinItems: return false
+  var newerFirst, olderFirst = 0
+  for first in 0 ..< times.len:
+    for second in first + 1 ..< times.len:
+      if times[first] > times[second]: inc newerFirst
+      elif times[first] < times[second]: inc olderFirst
+  let ordered = newerFirst + olderFirst
+  if ordered == 0: return false
+  max(newerFirst, olderFirst).float / ordered.float < ChronologicalConcordance
+
+proc withFeedPositions(headlines: seq[Headline]): seq[Headline] =
+  ## Stamps the 1-based document position on every item of an editorially sorted feed (before the
+  ## items are re-sorted by time); a chronological feed keeps 0.
+  result = headlines
+  if isEditorialOrder(headlines):
+    for index, headline in result.mpairs: headline.feedPos = index + 1
+
 proc newestFirst*(headlines: seq[Headline], maxItems, maxAgeSecs: int): seq[Headline] =
   result = headlines
   result.sort proc(left, right: Headline): int =
@@ -104,7 +134,7 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[H
        channel.child("description") == nil:
       return (@[], false, "malformed RSS: missing title/link/description")
     try:
-      let items = parseRssHeadlines(channel).withPublishedTime()
+      let items = parseRssHeadlines(channel).withPublishedTime().withFeedPositions()
       return (newestFirst(items, maxItems, maxAgeSecs), true, "")
     except CatchableError as err:
       return (@[], false, "RSS parse error: " & err.msg.splitLines()[0])
@@ -113,7 +143,7 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[H
     if root.child("id") == nil or root.child("title") == nil or root.child("updated") == nil:
       return (@[], false, "malformed Atom: missing id/title/updated")
     try:
-      let items = parseAtomHeadlines(root).withPublishedTime()
+      let items = parseAtomHeadlines(root).withPublishedTime().withFeedPositions()
       return (newestFirst(items, maxItems, maxAgeSecs), true, "")
     except CatchableError as err:
       return (@[], false, "Atom parse error: " & err.msg.splitLines()[0])

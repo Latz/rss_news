@@ -419,10 +419,10 @@ proc drawHero(deviceContext: ComP, app: var App) =
       let breakingWidth = pillWidthOf(app.badgeFont, BreakingLabel)
       discard drawPill(deviceContext, app, BreakingLabel, rightEdge - breakingWidth, cursorY, app.badgeFont, brHighlight, brNew)
       rightEdge -= breakingWidth + 8
-    if isRising(app.trend, app.view.heroKey, storyInfo.effScore):
-      app.heroTrendRect = Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18)
-      drawText(deviceContext, app.smallFont, TrendArrow, app.heroTrendRect, app.gpu.brushes[brHighlight])
-      rightEdge -= 20
+  if isRising(app.trend, trendKey(article), storyInfo.effScore):   # rated or not: each has its own history
+    app.heroTrendRect = Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18)
+    drawText(deviceContext, app.smallFont, TrendArrow, app.heroTrendRect, app.gpu.brushes[brHighlight])
+    rightEdge -= 20
   drawText(deviceContext, app.smallFont, metaText, Box(x: innerX + badgeW + 10, y: cursorY, w: rightEdge - (innerX + badgeW + 10) - 8, h: 18),
            app.gpu.brushes[brOld])
   cursorY += 28
@@ -509,7 +509,7 @@ proc drawRows(deviceContext: ComP, app: var App) =
     let textX = row.x + 14   # sources and the short text live in the row's tooltip
     let storyInfo = app.view.info.getOrDefault(boardIndex)
     let breaking = isBreaking(article, storyInfo)
-    let rising = article.aiDone and isRising(app.trend, headlineKey(article), storyInfo.effScore)
+    let rising = isRising(app.trend, trendKey(article), storyInfo.effScore)
     if breaking:   # accent bar at the left edge
       fillRoundedRect(deviceContext, row.x + 1, row.y + 8, row.x + 4, row.y + row.h - 8, 1.5, app.gpu.brushes[brHighlight])
     let titleWidth = row.x + row.w - timeWidth - 8 - textX - (if rising: 18'f32 else: 0'f32)
@@ -596,14 +596,14 @@ proc drawTrendTooltip(deviceContext: ComP, app: var App) =
   var anchor = Box()
   if app.hoverTrend == 0:
     if app.view.hero < 0: return
-    key = app.view.heroKey
+    key = trendKey(app.board[app.view.hero])
     score = app.view.info.getOrDefault(app.view.hero).effScore
     anchor = app.heroTrendRect
   else:
     let rowPos = app.hoverTrend - 1
     if rowPos >= app.view.rows.len or rowPos >= app.rowTrendRects.len: return
     let boardIndex = app.view.rows[rowPos]
-    key = headlineKey(app.board[boardIndex])
+    key = trendKey(app.board[boardIndex])
     score = app.view.info.getOrDefault(boardIndex).effScore
     anchor = app.rowTrendRects[rowPos]
   let text = trendExplanation(app.trend, key, score)

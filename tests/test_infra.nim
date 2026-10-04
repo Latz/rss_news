@@ -338,3 +338,61 @@ suite "window geometry":
     check clipTitle("  kurz  ", 20) == "kurz"
     check clipTitle("äöüß weiter", 4) == "äöüß…"
     check clipTitle("123456", 6) == "123456"
+
+suite "editorial feed order":
+  let base = fromUnix(1_790_000_000)
+  proc dated(title: string, minutes: int): Headline =
+    result = item(title, "http://e/" & title, guid = title)
+    result.publishedTime = base + initDuration(minutes = minutes)
+  test "isEditorialOrder: newest-first and oldest-first feeds are chronological, a shuffled one is editorial":
+    check not isEditorialOrder(@[dated("a", 50), dated("b", 40), dated("c", 30), dated("d", 20), dated("e", 10)])
+    check not isEditorialOrder(@[dated("a", 10), dated("b", 20), dated("c", 30), dated("d", 40), dated("e", 50)])
+    check isEditorialOrder(@[dated("a", 10), dated("b", 50), dated("c", 20), dated("d", 40), dated("e", 30), dated("f", 5)])
+    check not isEditorialOrder(@[dated("a", 10), dated("b", 50), dated("c", 20)])          # too few items
+    # newest first with two updated (re-dated) items, like the Tagesschau feed: still chronological
+    check not isEditorialOrder(@[dated("a", 100), dated("b", 90), dated("c", 120), dated("d", 70), dated("e", 60),
+                                 dated("f", 50), dated("g", 95), dated("h", 30), dated("i", 20), dated("j", 10)])
+    check not isEditorialOrder(@[item("a", "http://e/a"), item("b", "http://e/b"), item("c", "http://e/c"),
+                                 item("d", "http://e/d"), item("e", "http://e/e")])      # no dates: no statement
+  proc rssWith(order: seq[(string, string)]): string =
+    result = "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>T</title><link>l</link><description>d</description>"
+    for (title, date) in order:
+      result.add("<item><title>" & title & "</title><link>http://e/" & title & "</link><guid>" & title &
+                 "</guid><pubDate>" & date & "</pubDate></item>")
+    result.add("</channel></rss>")
+  test "parseFeedBody stamps the document position only for editorial feeds, before sorting by time":
+    let shuffled = rssWith(@[("Top", "Sat, 03 Oct 2026 08:00:00 GMT"), ("Zwei", "Sat, 03 Oct 2026 12:00:00 GMT"),
+                             ("Drei", "Sat, 03 Oct 2026 09:00:00 GMT"), ("Vier", "Sat, 03 Oct 2026 11:00:00 GMT"),
+                             ("Fuenf", "Sat, 03 Oct 2026 10:00:00 GMT")])
+    let items = parseFeedBody(shuffled, 10, 0).items
+    check items[0].title == "Zwei"                                        # newest first after sorting ...
+    for headline in items:
+      if headline.title == "Top": check headline.feedPos == 1            # ... but the editors' first place is kept
+      if headline.title == "Zwei": check headline.feedPos == 2
+    let chronological = rssWith(@[("A", "Sat, 03 Oct 2026 12:00:00 GMT"), ("B", "Sat, 03 Oct 2026 11:00:00 GMT"),
+                                  ("C", "Sat, 03 Oct 2026 10:00:00 GMT"), ("D", "Sat, 03 Oct 2026 09:00:00 GMT"),
+                                  ("E", "Sat, 03 Oct 2026 08:00:00 GMT")])
+    check parseFeedBody(chronological, 10, 0).items.allIt(it.feedPos == 0)
+  test "updateFeedRanks follows the feed; topSince starts near the top and ends when the story slides out":
+    let now = fromUnix(1_790_000_000)
+    var board = @[item("A", "http://e/a"), item("B", "http://e/b"), item("C", "http://e/c")]
+    var fetchedA = item("A", "http://e/a"); fetchedA.feedPos = 2
+    var fetchedB = item("B", "http://e/b"); fetchedB.feedPos = 9
+    updateFeedRanks(board, @[fetchedA, fetchedB], now)
+    check board[0].feedPos == 2 and board[0].topSince == now.toUnix()
+    check board[1].feedPos == 9 and board[1].topSince == 0
+    check board[2].feedPos == 0 and board[2].topSince == 0               # not fetched: unchanged
+    fetchedA.feedPos = 4
+    updateFeedRanks(board, @[fetchedA], now + initDuration(hours = 1))
+    check board[0].feedPos == 4 and board[0].topSince == now.toUnix()   # still near the top: the start time stays
+    fetchedA.feedPos = 20
+    updateFeedRanks(board, @[fetchedA], now + initDuration(hours = 2))
+    check board[0].topSince == 0
+  test "feedPos and topSince survive the article cache; old files load as 0":
+    var h = item("A", "http://e/a")
+    h.feedPos = 3
+    h.topSince = 1_790_000_000
+    let restored = headlineFromJson(toJson(h))
+    check restored.feedPos == 3 and restored.topSince == 1_790_000_000
+    let old = headlineFromJson(%*{"title": "alt"})
+    check old.feedPos == 0 and old.topSince == 0
