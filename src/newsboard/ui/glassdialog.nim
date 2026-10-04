@@ -10,6 +10,7 @@ import ./gpu, ./glass, ./palette, ./imguilite
 
 const
   CornerRadius = 18'i32
+  DialogTintAlpha = 0.93'f32     # more opaque than the main window: text fields and small print must stay readable
   TitleBarHeight = 44'i32
   CloseButtonWidth = 52'i32      # the right end of the title bar stays clickable (not a drag area)
   FramesAfterInput = 4           # ImGui needs a few frames to settle (hover, popups opening)
@@ -66,11 +67,11 @@ proc renderFrame(dialog: GlassDialog) =
     if not initGpu(dialog.gpu, dialog.hwnd, dialog.width, dialog.height, colors):
       dialog.closing = true; return
     dialog.bridge = createBridge(cast[pointer](dialog.hwnd), cast[pointer](d3dDeviceOf(dialog.gpu)),
-                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 15, 13)
+                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 17, 14.5)
     if cast[pointer](dialog.bridge) == nil:
       releaseGpu(dialog.gpu); dialog.closing = true; return
     let p = dialog.palette
-    dialog.bridge.setStyle(p.bg, p.text, p.muted, p.accent, p.hot, p.dark, p.tintAlpha)
+    dialog.bridge.setStyle(p.bg, p.text, p.muted, p.accent, p.hot, p.dark, max(p.tintAlpha, DialogTintAlpha))
     dialog.ready = true
   dialog.bridge.beginFrame(dialog.width, dialog.height)
   if titleBar(dialog.title) or escapePressed(): dialog.closing = true
@@ -157,8 +158,14 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
   gDialogs.add(result)
   var ownerRect: RECT
   discard GetWindowRect(owner, addr ownerRect)
-  let x = ownerRect.left + ((ownerRect.right - ownerRect.left) - width) div 2
-  let y = ownerRect.top + offsetY
+  var x = ownerRect.left + ((ownerRect.right - ownerRect.left) - width) div 2
+  var y = ownerRect.top + offsetY
+  # keep the whole dialog on the owner's monitor (work area: without the taskbar)
+  var monitorInfo = MONITORINFO(cbSize: DWORD(sizeof(MONITORINFO)))
+  if GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), addr monitorInfo) != 0:
+    let area = monitorInfo.rcWork
+    x = max(area.left, min(x, area.right - width))
+    y = max(area.top, min(y, area.bottom - height))
   result.hwnd = CreateWindowExW(DWORD(WS_EX_NOREDIRECTIONBITMAP), ClassName, title, DWORD(WS_POPUP),
                                 x, y, width, height, owner, 0, GetModuleHandleW(nil), nil)
   discard enableBlurBehind(result.hwnd)
