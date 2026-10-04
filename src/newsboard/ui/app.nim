@@ -14,6 +14,7 @@ import winim/lean
 import winim/shell
 import ../model, ../config, ../dedup, ../trend
 import ../fetcher/imagefetch
+import ../localrank
 import ./gpu, ./layout, ./glass
 
 const
@@ -112,6 +113,8 @@ type
     pagesWithoutImage: HashSet[string]   # article links whose page gave no image (this session)
     dismissed: HashSet[string]   # headlineKeys the reader hid (signals.json)
     preferredCategories: seq[string]   # the reader's preferred categories (score bonus)
+    interest: InterestProfile          # local prioritisation of unrated stories (localrank.nim)
+    ratingModel: RatingModel
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
@@ -284,7 +287,8 @@ proc recompute(app: var App) =
   let lock = app.heroLocks.getOrDefault(app.activeTab)
   app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
                         lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore,
-                        dismissed = app.dismissed, preferred = app.preferredCategories)
+                        dismissed = app.dismissed, preferred = app.preferredCategories,
+                        interest = app.interest, ratingModel = app.ratingModel)
   recordScores(app.trend, app.view.leadScores)
   if app.expandedHeroKey != app.view.heroKey: app.expandedHeroKey = ""
   if app.view.heroKey.len == 0: app.heroLocks.del(app.activeTab)
@@ -316,6 +320,12 @@ proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int
   gApp.heroMaxAgeSecs = heroMaxAgeHours * 3600
   gApp.heroHoldSeconds = heroHoldHours * 3600
   gApp.heroBreakScore = heroBreakScore
+  recompute(gApp)
+  requestRender()
+
+proc setLocalRanking*(interest: InterestProfile, ratingModel: RatingModel) =
+  gApp.interest = interest
+  gApp.ratingModel = ratingModel
   recompute(gApp)
   requestRender()
 

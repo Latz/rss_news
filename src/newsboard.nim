@@ -6,7 +6,7 @@
 import std/[tables, sets, sequtils, times, os]
 import winim/lean
 import winim/shell
-import newsboard/[config, model, dedup, store, fetcher, trend, categories]
+import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank]
 import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings, topics]
 import newsboard/ui/[app, settingsdialog]
@@ -41,8 +41,13 @@ proc refreshTabs() =
     tabs = updated
     setCategories(tabs)
 
+proc refreshLocalRanking() =
+  ## Unrated stories are ordered by what the reader reads / hides and by what the AI rated highly before.
+  setLocalRanking(buildInterest(clicks, signals), trainRatingModel(board))
+
 proc refreshUi() =
   refreshTabs()
+  refreshLocalRanking()
   countMentions(board)   # fallback ranking signal for unrated stories
   setBoard(board)
 
@@ -284,6 +289,7 @@ proc main() =
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)
     saveClicks(clicks)
+    refreshLocalRanking()
     inc topicHints.pending
     saveTopics(topicHints)
   gApp.onPageImage = proc (link, imageUrl: string) =
@@ -294,6 +300,7 @@ proc main() =
   gApp.onSignal = proc (headline: Headline, kind: SignalKind) =
     recordSignal(signals, headline, kind)
     saveSignals(signals)
+    refreshLocalRanking()
     inc topicHints.pending
     saveTopics(topicHints)
     setDismissed(dismissedKeys(signals))   # a dismissed story disappears at once

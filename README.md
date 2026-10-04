@@ -36,6 +36,11 @@ rating request ("Meine Klicks beruecksichtigen" switches this off). The learned 
 If the feed names no picture for the hero (and no other publisher of the story does), the article's own page is fetched once
 and its `og:image` (or `twitter:image` / `image_src`) is used; the url is remembered in `articles.json`.
 
+Without the AI (or until a story is rated) the order is not only mentions x freshness: a local interest profile (`localrank.nim`) lifts
+stories whose title words and source the reader clicked or saved and lowers those he dismissed (up to +-2 points, from 5 events on, with the
+same 14-day recency weighting), and a model learned from the AI's earlier ratings (mean score per source and title word, shrunk towards the
+mean, from 15 rated stories on) replaces the fixed base score. Both only touch unrated stories and stay below the AI's top ratings (cap 7).
+
 Categories (the tabs) are created and kept up to date by the AI: it assigns every rated article a short category, reusing the existing
 ones and adding a new one only while tab places are free (at most 8 tabs besides "Alle"; a category needs 2 articles from the last 48 h,
 the order is kept in `categories.json`). In the settings window the reader can add *preferred categories* (one per line, `ai.preferredCategories`):

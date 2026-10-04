@@ -2,7 +2,7 @@
 ## compact rows, the window regions, hit-testing and relative timestamps.
 
 import std/[times, algorithm, strutils, unicode, tables, sets, math, sequtils]
-import ../model, ../config, ../dedup
+import ../model, ../config, ../dedup, ../localrank
 
 type
   Box* = object
@@ -86,11 +86,12 @@ proc tooltipText*(headline: Headline): string =
   elif headline.summary.len > 0: headline.summary
   else: headline.body
 
-proc heuristicScore*(mentions: int, ageSeconds: int64): int =
-  ## Local stand-in for the AI score (API down, rate-limited, no key): UnratedScore, raised by every
-  ## additional publisher covering the story and lowered as it ages. 1..HeuristicMaxScore.
+proc heuristicScore*(mentions: int, ageSeconds: int64, base: float = UnratedScore): int =
+  ## Local stand-in for the AI score (API down, rate-limited, no key): `base` (UnratedScore, or what
+  ## localrank.predictBase learned), raised by every additional publisher covering the story and
+  ## lowered as it ages. 1..HeuristicMaxScore.
   let freshness = clamp(1.0 - ageSeconds.float / (FreshnessSpanHours * 3600).float, FreshnessFloor, 1.0)
-  let raw = UnratedScore * (1.0 + MentionBonus * (max(mentions, 1) - 1).float) * freshness
+  let raw = base * (1.0 + MentionBonus * (max(mentions, 1) - 1).float) * freshness
   clamp(int(round(raw)), 1, HeuristicMaxScore)
 
 proc isBreaking*(headline: Headline, info: ClusterInfo): bool =
@@ -108,7 +109,8 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
                  now: Time = getTime(), minScore: int = 0,
                  lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
                  dismissed: HashSet[string] = initHashSet[string](),
-                 preferred: seq[string] = @[]): View =
+                 preferred: seq[string] = @[], interest: InterestProfile = InterestProfile(),
+                 ratingModel: RatingModel = RatingModel()): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
   ## hero = most important story (effective AI score, then recency) among those
   ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
@@ -147,7 +149,9 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     elif headline.score > 0:   # being re-rated: the previous rating stays visible
       storyInfo.effScore = headline.score
     else:   # unrated: local fallback from mentions x freshness
-      storyInfo.effScore = heuristicScore(max(storyInfo.pubs.len, headline.mentions), (now - storyInfo.latest).inSeconds)
+      storyInfo.effScore = clamp(heuristicScore(max(storyInfo.pubs.len, headline.mentions), (now - storyInfo.latest).inSeconds,
+                                                 predictBase(ratingModel, headline)) + interestBonus(interest, headline),
+                                 1, HeuristicMaxScore)   # learned base + the reader's own interests
     clusterInfo[boardIndex] = storyInfo
 
   var candidates: seq[int]   # board indices of the story leads shown in this tab

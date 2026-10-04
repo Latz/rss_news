@@ -4,6 +4,7 @@ import newsboard/ai/aiservice
 import newsboard/ai/embeddings
 import newsboard/ai/topics
 import newsboard/categories
+import newsboard/localrank
 import newsboard/ui/layout
 import newsboard/fetcher/feedbody
 import newsboard/fetcher/[htmlsanitize, imagefetch]
@@ -1141,4 +1142,79 @@ suite "trend tooltip":
     recordScores(history, @[(key: "a", score: 6)], now - initDuration(minutes = 90))
     recordScores(history, @[(key: "a", score: 5)], now - initDuration(minutes = 30))
     check "von 5 auf 8" in trendExplanation(history, "a", 8, now) and "seit ca. 30 Min" in trendExplanation(history, "a", 8, now)
+
+suite "local ranking":
+  let now = getTime()
+  proc click(title, source: string, ageDays = 0): ClickEntry =
+    ClickEntry(title: title, source: source, category: "", time: now.toUnix() - ageDays * 86400)
+  proc story(title, source: string, ageH = 1): Headline =
+    result = hl(title, title, 0, ageH)
+    result.feedTitle = source
+    result.feedUrl = source
+  test "interest profile: read and saved topics rise, dismissed ones sink, too little history changes nothing":
+    var clicks: seq[ClickEntry]
+    for i in 0 ..< 6: clicks.add(click("Rust Compiler neue Version veroeffentlicht", "heise"))
+    var signals: seq[SignalEntry]
+    recordSignal(signals, story("Fussball Transfer Geruecht Bundesliga", "Sport1"), skDismiss, now)
+    let profile = buildInterest(clicks, signals, now)
+    check profile.events == 7
+    check interestBonus(profile, story("Rust Compiler Update", "heise")) > 0
+    check interestBonus(profile, story("Bundesliga Transfer Neuigkeiten", "Sport1")) < 0
+    check interestBonus(profile, story("Wetter morgen sonnig", "Wetterdienst")) == 0
+    check interestBonus(buildInterest(clicks[0 ..< 3], @[], now), story("Rust Compiler Update", "heise")) == 0
+    for h in [story("Rust Rust Rust Compiler", "heise"), story("Bundesliga Transfer", "Sport1")]:
+      check abs(interestBonus(profile, h)) <= MaxInterestBonus
+  test "interest profile: old events count less, saves count more than clicks":
+    var oldClicks: seq[ClickEntry]
+    for i in 0 ..< 6: oldClicks.add(click("Windkraft Ausbau Genehmigung", "Zeit", ageDays = 90))
+    var freshClicks: seq[ClickEntry]
+    for i in 0 ..< 6: freshClicks.add(click("Windkraft Ausbau Genehmigung", "Zeit"))
+    check buildInterest(oldClicks, @[], now).words["windkraft"] < buildInterest(freshClicks, @[], now).words["windkraft"] / 10
+    var saved: seq[SignalEntry]
+    recordSignal(saved, story("Windkraft Ausbau Genehmigung", "Zeit"), skSave, now)
+    check buildInterest(@[], saved, now).words["windkraft"] > buildInterest(@[click("Windkraft Ausbau Genehmigung", "Zeit")], @[], now).words["windkraft"]
+  test "rating model: sources and words the AI rated high are predicted high, few samples shrink":
+    var board: seq[Headline]
+    proc rated(title, source: string, score: int): Headline =
+      result = story(title, source)
+      result.aiDone = true
+      result.score = score
+    for i in 0 ..< 10: board.add(rated("Krise Regierung Verhandlungen Tag " & $i, "Tagesschau", 8))
+    for i in 0 ..< 10: board.add(rated("Promi Urlaub Bilder Woche " & $i, "Boulevard", 2))
+    let model = trainRatingModel(board)
+    check model.samples == 20 and abs(model.mean - 5.0) < 1e-9
+    check predictBase(model, story("Etwas ganz anderes", "Tagesschau")) > predictBase(model, story("Etwas ganz anderes", "Boulevard"))
+    check predictBase(model, story("Krise im Land", "Unbekannt")) > predictBase(model, story("Promi Nachrichten", "Unbekannt"))
+    check predictBase(model, story("Etwas ganz anderes", "Neue Quelle")) == model.mean      # unknown source and words
+    check predictBase(model, story("x", "Tagesschau")) < 8.0                                   # shrunk towards the mean
+    check predictBase(trainRatingModel(board[0 ..< 5]), story("x", "Tagesschau")) == DefaultBase   # untrained
+    var withAds = board
+    withAds.add(rated("Anzeige", "Werbung", 1)); withAds[^1].contentType = "sponsored"
+    check trainRatingModel(withAds).samples == 20                                              # ads are no training data
+  test "selectView: unrated stories follow the profile and the model, rated ones do not":
+    let week = 7 * 24 * 3600
+    var clicks: seq[ClickEntry]
+    for i in 0 ..< 6: clicks.add(click("Rust Compiler neue Version", "heise"))
+    let profile = buildInterest(clicks, @[], now)
+    let board = @[story("Allgemeine Nachrichten des Tages", "Anderswo"), story("Rust Compiler Sicherheitsluecke gefunden", "heise")]
+    check selectView(board, AllTab, week, 3, now).hero == 0                                    # equal: the newer/first wins
+    let ranked = selectView(board, AllTab, week, 3, now, interest = profile)
+    check ranked.hero == 1 and ranked.info[1].effScore > ranked.info[0].effScore
+    check ranked.info[1].effScore <= HeuristicMaxScore                                          # still below confident AI ratings
+    var rated = board
+    for h in rated.mitems:
+      h.aiDone = true
+      h.score = 5
+    check selectView(rated, AllTab, week, 3, now, interest = profile).info[1].effScore ==
+          selectView(rated, AllTab, week, 3, now).info[1].effScore                              # the AI's rating is not touched
+    # a learned model: the AI rated "Tagesschau" high before, so a new unrated Tagesschau story ranks above the rest
+    var training: seq[Headline]
+    for i in 0 ..< 20:
+      var h = story("Training Meldung " & $i, (if i < 10: "Tagesschau" else: "Boulevard"))
+      h.aiDone = true
+      h.score = (if i < 10: 8 else: 2)
+      training.add(h)
+    let model = trainRatingModel(training)
+    let unrated = @[story("Neue Meldung A", "Boulevard"), story("Neue Meldung B", "Tagesschau")]
+    check selectView(unrated, AllTab, week, 3, now, ratingModel = model).hero == 1
 
