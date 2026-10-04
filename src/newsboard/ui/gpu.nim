@@ -109,7 +109,8 @@ type
     brGlassBorder, ## 1px rim of cards and of the window
     brSpecular,   ## light edge along the top of a card
     brShadow,     ## soft drop shadow layer under cards
-    brAccentSoft  ## translucent accent: the active tab pill
+    brAccentSoft, ## translucent accent: the active tab pill
+    brSkeleton    ## placeholder bars while the first feeds load (stacked 1..4 times for the shimmer)
 
   Gpu* = object
     ## All GPU/COM state for one ticker window. Zero-value (`Gpu()`) means

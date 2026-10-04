@@ -29,6 +29,8 @@ const
   HeroImageMinCardWidth = 460'f32   # narrower hero cards show no picture
   TimerTick     = 1
   TimerTip      = 2
+  TimerSkeleton = 3
+  SkeletonMs    = 50       # shimmer frame interval while the first feeds load
   TipDelayMs    = 450      # hover time before a row's tooltip appears
   TooltipMaxWidth = 380'f32
   TooltipPad    = 12'f32
@@ -263,6 +265,7 @@ proc requestRender*() =
 proc setBoard*(board: seq[Headline]) =
   gApp.board = board
   gApp.loaded = true
+  if gApp.hwnd != 0: discard KillTimer(gApp.hwnd, TimerSkeleton)
   recompute(gApp)
   requestRender()
 
@@ -341,12 +344,57 @@ proc drawScoreDots(deviceContext: ComP, app: var App, score: int, x, y: float32)
     else:
       strokeEllipse(deviceContext, centerX, centerY, ScoreDotSize / 2 - 0.5, ScoreDotSize / 2 - 0.5, app.gpu.brushes[brOld], 1)
 
+proc shimmerBar(deviceContext: ComP, app: var App, x, y, w, h: float32) =
+  ## One placeholder bar. A light wave runs diagonally across the window: the brightness comes from
+  ## stacking the skeleton brush 1..4 times (only fixed-alpha brushes exist).
+  let phase = (uint64(GetTickCount64()) mod 1_000_000'u64).float / 420.0 - (x + y).float / 170.0
+  let level = int((0.5 + 0.5 * sin(phase)) * 3.99)
+  for _ in 0 .. level:
+    fillRoundedRect(deviceContext, x, y, x + w, y + h, min(h / 2, 8'f32), app.gpu.brushes[brSkeleton])
+
+proc drawSkeleton(deviceContext: ComP, app: var App) =
+  ## Shown until the first articles arrive: the hero card and the rows as shimmering outlines, so the
+  ## layout is already in place when the data lands.
+  let card = app.regions.hero
+  for layer in 0 .. 2:
+    let grow = layer.float32 * 2.5
+    fillRoundedRect(deviceContext, card.x - grow, card.y + 3 - grow, card.x + card.w + grow, card.y + card.h + 5 + grow, CardRadius + grow,
+                    app.gpu.brushes[brShadow])
+  fillRoundedRect(deviceContext, card.x, card.y, card.x + card.w, card.y + card.h, CardRadius, app.gpu.brushes[brGlass])
+  strokeRoundedRect(deviceContext, card.x + 0.5, card.y + 0.5, card.x + card.w - 0.5, card.y + card.h - 0.5, CardRadius,
+                    app.gpu.brushes[brGlassBorder])
+  fillRect(deviceContext, card.x + CardRadius, card.y + 1, card.x + card.w - CardRadius, card.y + 2, app.gpu.brushes[brSpecular])
+  let innerX = card.x + 16
+  let innerWidth = card.w - 32
+  shimmerBar(deviceContext, app, innerX, card.y + 14, 96, 18)   # feed badge
+  var textWidth = innerWidth
+  if innerWidth + 32 >= HeroImageMinCardWidth:
+    textWidth = innerWidth - HeroImageWidth.float32 - HeroImageGap
+    shimmerBar(deviceContext, app, innerX + innerWidth - HeroImageWidth.float32, card.y + 42, HeroImageWidth.float32, HeroImageHeight.float32)
+  # branding instead of the headline bars: name, and a pulsing dot with the loading hint
+  drawText(deviceContext, app.titleFont, "Newsboard", Box(x: innerX, y: card.y + 42, w: textWidth, h: 34), app.gpu.brushes[brNormal])
+  let pulse = 0.5 + 0.5 * sin((uint64(GetTickCount64()) mod 1_000_000'u64).float / 260.0)
+  for _ in 0 .. int(pulse * 2.99):
+    fillEllipse(deviceContext, innerX + 5, card.y + 93, 5, 5, app.gpu.brushes[brAccentSoft])
+  fillEllipse(deviceContext, innerX + 5, card.y + 93, 2.5, 2.5, app.gpu.brushes[brAccent])
+  drawText(deviceContext, app.tabFont, "Lade Feeds…", Box(x: innerX + 18, y: card.y + 82, w: textWidth - 18, h: 22), app.gpu.brushes[brOld])
+  for line, fraction in [1.0'f32, 0.92, 0.55]:                              # teaser text
+    shimmerBar(deviceContext, app, innerX, card.y + 108 + line.float32 * 18, textWidth * fraction, 10)
+  const rowFractions = [0.82'f32, 0.66, 0.9, 0.58, 0.74, 0.86, 0.62, 0.78]
+  for rowPos, row in app.regions.rows:
+    let titleMax = row.w - 14 - 78 - 8
+    shimmerBar(deviceContext, app, row.x + 14, row.y + row.h / 2 - 6, titleMax * rowFractions[rowPos mod rowFractions.len], 12)
+    shimmerBar(deviceContext, app, row.x + row.w - 64, row.y + row.h / 2 - 5, 56, 10)   # time stamp
+
 proc drawHero(deviceContext: ComP, app: var App) =
   let card = app.regions.hero
   app.heroTrendRect = Box()
   if app.view.hero < 0:
-    let placeholder = if not app.loaded: "Lade Feeds…" else: "Keine Meldungen in dieser Kategorie."
-    drawText(deviceContext, app.tabFont, placeholder, Box(x: card.x, y: card.y, w: card.w, h: 40), app.gpu.brushes[brOld])
+    if not app.loaded:
+      drawSkeleton(deviceContext, app)
+    else:
+      drawText(deviceContext, app.tabFont, "Keine Meldungen in dieser Kategorie.", Box(x: card.x, y: card.y, w: card.w, h: 40),
+               app.gpu.brushes[brOld])
     return
   let article = app.board[app.view.hero]
   let storyInfo = app.view.info.getOrDefault(app.view.hero)
@@ -586,18 +634,24 @@ proc drawTabs(deviceContext: ComP, app: var App) =
   let bar = app.regions.tabBar
   app.tabRects.setLen(0)
   var tabX = Pad
-  for tabPos, name in app.tabs:
-    let tabWidth = measure(app.tabFont, name) + 26
-    let tabRect = Box(x: tabX, y: 0, w: tabWidth, h: bar.h)
-    app.tabRects.add(tabRect)
-    let active = name == app.activeTab
-    if active:
-      fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brAccentSoft])
-    elif tabPos == app.hoverTab:
-      fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brGlass])
-    drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 13, y: 0, w: tabWidth - 13, h: bar.h),
-             if active: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
-    tabX += tabWidth + 4
+  if not app.loaded:   # placeholder pills until the real categories are known
+    for width in [58'f32, 84, 72, 96, 66]:
+      if tabX + width > app.regions.gearBtn.x - Pad: break
+      shimmerBar(deviceContext, app, tabX, 9, width, bar.h - 18)
+      tabX += width + 8
+  else:
+    for tabPos, name in app.tabs:
+      let tabWidth = measure(app.tabFont, name) + 26
+      let tabRect = Box(x: tabX, y: 0, w: tabWidth, h: bar.h)
+      app.tabRects.add(tabRect)
+      let active = name == app.activeTab
+      if active:
+        fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brAccentSoft])
+      elif tabPos == app.hoverTab:
+        fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brGlass])
+      drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 13, y: 0, w: tabWidth - 13, h: bar.h),
+               if active: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
+      tabX += tabWidth + 4
   # gear icon: ring + 8 teeth + hole, from ellipses (only axis-aligned primitives exist)
   let gear = app.regions.gearBtn
   let gearX = gear.x + gear.w / 2
@@ -622,7 +676,7 @@ proc drawTabs(deviceContext: ComP, app: var App) =
 
 proc drawStatus(deviceContext: ComP, app: var App) =
   let statusBar = app.regions.status
-  var leftText = $app.board.len & " Meldungen"
+  var leftText = if app.loaded: $app.board.len & " Meldungen" else: "Lade Feeds…"
   if app.view.hidden > 0: leftText.add("  ·  " & $app.view.hidden & " ausgeblendet")
   if app.lastUpdate.toUnix() > 0: leftText.add("  ·  aktualisiert " & app.lastUpdate.local().format("HH:mm"))
   drawText(deviceContext, app.statusFont, leftText, Box(x: Pad, y: statusBar.y, w: statusBar.w * 0.55, h: statusBar.h), app.gpu.brushes[brOld])
@@ -747,6 +801,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     discard GetClientRect(hwnd, addr clientRect)
     gApp.width = clientRect.right; gApp.height = clientRect.bottom
     discard SetTimer(hwnd, TimerTick, UINT(TickMs), nil)
+    if not gApp.loaded: discard SetTimer(hwnd, TimerSkeleton, UINT(SkeletonMs), nil)
     discard enableBlurBehind(hwnd)   # frosted glass (Windows 10/11); without it the tint is just translucent
     result = 0
   of WM_SIZE:
@@ -851,6 +906,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     if wParam.int == TimerTick:
       if not gApp.onTick.isNil: gApp.onTick()
       requestRender() # relative timestamps age
+    elif wParam.int == TimerSkeleton:
+      if gApp.loaded: discard KillTimer(hwnd, TimerSkeleton)
+      else: requestRender()
     elif wParam.int == TimerTip:   # hovered long enough: show the row's tooltip
       discard KillTimer(hwnd, TimerTip)
       if gApp.hoverRow >= 0 or gApp.hoverTrend >= 0:

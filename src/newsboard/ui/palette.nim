@@ -37,10 +37,10 @@ proc brushColors*(palette: Palette): array[Brush, ColorF] =
      brHamBg: rgbf(white, 0.12), brHamIcon: rgbf(white, 0.15), brLoad: rgbf(palette.bg), brHighlight: rgbf(palette.hot),
      brTint: rgbf(palette.bg, palette.tintAlpha), brGlass: rgbf(white, 0.07), brGlassHover: rgbf(white, 0.13),
      brGlassBorder: rgbf(white, 0.15), brSpecular: rgbf(white, 0.30), brShadow: rgbf(black, 0.10),
-     brAccentSoft: rgbf(palette.accent, 0.32)]
+     brAccentSoft: rgbf(palette.accent, 0.32), brSkeleton: rgbf(white, 0.09)]
   else:
     [brNew: rgbf(palette.onAccent), brOld: rgbf(palette.muted), brNormal: rgbf(palette.text), brAccent: rgbf(palette.accent),
      brHamBg: rgbf(white, 0.8), brHamIcon: rgbf(black, 0.10), brLoad: rgbf(palette.bg), brHighlight: rgbf(palette.hot),
      brTint: rgbf(palette.bg, palette.tintAlpha), brGlass: rgbf(white, 0.55), brGlassHover: rgbf(white, 0.85),
      brGlassBorder: rgbf(black, 0.10), brSpecular: rgbf(white, 0.95), brShadow: rgbf(black, 0.05),
-     brAccentSoft: rgbf(palette.accent, 0.20)]
+     brAccentSoft: rgbf(palette.accent, 0.20), brSkeleton: rgbf(black, 0.05)]
