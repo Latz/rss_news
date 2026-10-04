@@ -18,3 +18,4 @@ task debug, "Debug build with console":
 
 task test, "Run the unit tests":
   exec "nim c -r -d:debug --hints:off --app:console --path:src -o:tests/test_core.exe tests/test_core.nim"
+  exec "nim c -r -d:debug --hints:off --app:console --path:src -o:tests/test_infra.exe tests/test_infra.nim"

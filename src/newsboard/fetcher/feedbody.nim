@@ -11,6 +11,7 @@ const PublishedDateFormats* = [
   "d MMM yyyy HH:mm:ss ZZZ",
   "dd MMM yyyy HH:mm:ss ZZZ",
   "ddd, dd MMM yyyy HH:mm:ss 'GMT'",
+  "ddd, d MMM yyyy HH:mm:ss 'GMT'",    # single-digit day with a literal GMT
   "yyyy-MM-dd'T'HH:mm:sszzz",
   "yyyy-MM-dd'T'HH:mm:ss'Z'",
   "yyyy-MM-dd HH:mm:ss",
