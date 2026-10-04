@@ -68,7 +68,7 @@ suite "ai":
   test "prompt has scale bands, calibration anchors and age column":
     let body = parseJson(buildRequestBody(toAiItems(@[hl("Titel", "l")]), cats, "m"))
     let sys = body["messages"][0]["content"].getStr()
-    check "9-10" in sys and "1-3" in sys and "Kalibrierungsbeispiele" in sys and "| 10 |" in sys
+    check "9-10" in sys and "1-3" in sys and "Kalibrierungsbeispiele" in sys and ",10]" in sys
     let userLines = body["messages"][1]["content"].getStr().splitLines()
     check userLines.anyIt(it.startsWith("1|S1|vor 1 Std|Titel|"))
     check userLines.anyIt(it == "Quellen: S1=Src")
@@ -123,7 +123,7 @@ suite "ai":
     check "hoechstens 5" notin sys   # the old in-prompt age caps are gone: the app applies the age adjustment
   test "prompt penalises opinion pieces, clickbait and substance-free news":
     let sys = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))["messages"][0]["content"].getStr()
-    check "| Abzug | s -2" in sys and "Clickbait" in sys and "Meinungsstuecken" in sys and "ohne Substanz" in sys
+    check "Abzug" in sys and "s -2" in sys and "Clickbait" in sys and "Meinungsstuecken" in sys and "ohne Substanz" in sys
   test "source codes: one per distinct name, legend once, long names not repeated":
     var a = hl("Eins", "1"); a.feedTitle = "Deutschlandfunk"
     var b = hl("Zwei", "2"); b.feedTitle = "Spiegel"
@@ -669,7 +669,7 @@ suite "token optimisation":
     check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].getElems().mapIt(it.getStr()).contains("w")
     let sys = off["messages"][0]["content"].getStr()
     check """{"items":[{"i":1,"c":"Kategorie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}""" in sys   # one-line example + field table explain the short names
-    check "| s | importance_score" in sys and "| u | one_line_summary" in sys
+    check chr(34) & "s" & chr(34) & ":" & chr(34) & "importance_score" in sys and chr(34) & "u" & chr(34) & ":" & chr(34) & "one_line_summary" in sys
     check "NUR wenn s >= " & $SummaryMinScore in sys
 
   test "short-key answer with empty summaries parses; usage is read":

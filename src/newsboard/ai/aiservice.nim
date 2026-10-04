@@ -149,42 +149,38 @@ const
   MinClicksForStats* = 5     # fewer clicks than this are noise, not sent
   MaxStatEntries*   = 6      # top categories / sources listed in the prompt
 
-const CalibrationExamples* = """Kalibrierungsbeispiele (feste Referenz):
-| Titel | Alter | s |
-|---|---|---|
-| Schweres Erdbeben erschuettert Grossstadt, hunderte Tote befuerchtet | 1 Std | 10 |
-| Bundestag beschliesst Gesetz mit spuerbaren Folgen fuer Millionen Haushalte | 3 Std | 7 |
-| Studie: Branche erwartet leicht steigende Umsaetze im naechsten Jahr | 5 Std | 5 |
-| Hersteller veroeffentlicht Software-Update mit neuen Funktionen | 2 Std | 3 |
-| Heimatverein feiert 50-jaehriges Bestehen | 4 Std | 1 |"""
+const CalibrationExamples* = """Kalibrierungsbeispiele [Titel,Alter,s]:
+[["Schweres Erdbeben erschuettert Grossstadt, hunderte Tote befuerchtet","1 Std",10],
+["Bundestag beschliesst Gesetz mit spuerbaren Folgen fuer Millionen Haushalte","3 Std",7],
+["Studie: Branche erwartet leicht steigende Umsaetze","5 Std",5],
+["Hersteller veroeffentlicht Software-Update","2 Std",3],
+["Heimatverein feiert 50-jaehriges Bestehen","4 Std",1]]"""
 
 const
-  SystemPromptHead = """Redakteur: priorisiert Nachrichten-Schlagzeilen. Eingabe je Zeile: id|Quellencode|Alter|Titel|Teaser (Codes siehe "Quellen:"). Ausgabe NUR JSON, je zu bewertender id genau ein Eintrag, bekannte Meldungen (ids > 1000) nicht bewerten:
+  SystemPromptHead = """Redakteur: priorisiert Schlagzeilen. Eingabe je Zeile: id|Quellencode|Alter|Titel|Teaser (Codes: "Quellen:"). Ausgabe NUR JSON, je zu bewertender id ein Eintrag, bekannte Meldungen (ids > 1000) nicht bewerten:
 {"items":[{"i":1,"c":"Kategorie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
-
-| Feld | Regel |
-|---|---|
-| i | id der Zeile |
-| c | category: Kurzname des Themenfelds (1-2 deutsche Woerter). Zeile "Bevorzugt" zuerst beachten, dann die uebrigen "Kategorien" wiederverwenden; nur wenn keine passt und weniger als 8 Kategorien existieren, eine neue anlegen, sonst "Sonstiges" |
-| s | importance_score 1..10. 9-10 Krisen, Katastrophen, Eilmeldungen, akute Gefahr, sehr breite Wirkung; 7-8 ueberregional bedeutsam (Politik, Wirtschaft, Gesetze mit spuerbaren Folgen); 4-6 relevante Routine, Hintergrund, Analysen; 1-3 Lokales, Boulevard, Werbung, Meinung ohne Neuigkeitswert. Ganze Skala nutzen, die meisten liegen bei 3-6 |
-| u | one_line_summary: deutscher Satz, max. 120 Zeichen, ohne den Titel zu wiederholen; NUR wenn s >= 6, sonst "" |
-| r | story_ref: betreffen mehrere Zeilen dasselbe konkrete Ereignis (nicht nur Thema), auch gegen bekannte Meldungen, bei jeder die id der informativsten (bekannte hat Vorrang, wenn sie das Ereignis abdeckt); sonst eigene id |
-| h | headline: neutrale deutsche Ueberschrift, max. 90 Zeichen, kein Clickbait, keine Wertung; NUR wenn s >= 7 oder r != i, sonst "" |
-| t | timeless: true NUR bei herausragendem Exklusiv-Interview oder umfassender Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt |
-| k | content_type: breaking (echte Eilmeldung, Erstbericht) / analysis (technische Analyse, Tiefenanalyse mit eigener Recherche) / roundup (Linkschleuder, woechentlicher Rueckblick, Podcast-Episode ohne eigene neue Meldung) / sponsored (Werbung, gesponserter Beitrag, Produktwerbung, Gewinnspiel) / standard (Rest, im Zweifel) |"""
-  SystemPromptReasoning = """| w | reasoning: ein deutscher Satz, max. 100 Zeichen, warum dieser Score |"""
-  SystemPromptTail = """| Regel | Wirkung |
-|---|---|
-| Alter | s bewertet die Relevanz unabhaengig vom Alter (die App rechnet die Aktualitaet selbst ein: Bonus < 6 Std, Abzug > 24 Std); "Zeit" dient nur dem Einordnen von Zeitangaben im Titel |
-| Abzug | s -2 (min. 1) bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), reisserischem Clickbait (Superlative, zurueckgehaltene Pointe, Frage als Schlagzeile), Meldungen ohne Substanz (bekannte Fakten ohne Neuigkeit, leere Teaser); zusaetzlich zu den Baendern, schliesst Interessen-/Klick-Aufschlaege nicht aus, s bleibt in 1..10 |
-| Klicks | Kategorien/Quellen mit vielen Klicks (juengere zaehlen mehr): s hoechstens +1-2, nie abwerten |
-| Interessen | passende Meldungen hoeher bewerten, andere nach den allgemeinen Kriterien, nicht abwerten |
-| Boost / Suppress | aus dem Leserverhalten gelernte Themen: passend s +1-2 bzw. -1-2 (s bleibt in 1..10), sonst unveraendert |"""
+{"i":"id",
+"c":"category: 1-2 deutsche Woerter; zuerst Bevorzugt, dann vorhandene Kategorien; nur wenn keine passt und weniger als 8 Kategorien existieren, eine neue anlegen, sonst Sonstiges",
+"s":"importance_score 1-10: 9-10 Krise, Katastrophe, Eilmeldung, sehr breite Wirkung; 7-8 ueberregional bedeutsam; 4-6 Routine, Hintergrund, Analyse; 1-3 Lokales, Boulevard, Werbung. Ganze Skala, meist 3-6",
+"u":"one_line_summary: deutscher Satz, max. 120 Zeichen, ohne Titelwiederholung; NUR wenn s >= 6, sonst leer",
+"r":"story_ref: dasselbe konkrete Ereignis in mehreren Zeilen (auch bekannte): bei allen die id der informativsten (bekannte bevorzugt), sonst eigene id",
+"h":"headline: neutrale deutsche Ueberschrift, max. 90 Zeichen; NUR wenn s >= 7 oder r != i, sonst leer",
+"t":"timeless: true NUR bei Exklusiv-Interview oder Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt",
+"k":"content_type: breaking (Eilmeldung, Erstbericht) / analysis (Tiefenanalyse mit eigener Recherche) / roundup (Linkschleuder, Rueckblick, Podcast) / sponsored (Werbung, Gewinnspiel) / standard (Rest, im Zweifel)""""
+  SystemPromptReasoning = """,
+"w":"reasoning: ein deutscher Satz, max. 100 Zeichen""""
+  SystemPromptTail = """}
+Regeln:
+{"Alter":"s bewertet unabhaengig vom Alter (die App rechnet Aktualitaet selbst ein: Bonus < 6 Std, Abzug > 24 Std); Zeit nur fuer Zeitangaben im Titel",
+"Abzug":"s -2 (min. 1) bei Meinungsstuecken (Kommentar, Kolumne), Clickbait (Superlative, Frage als Schlagzeile), Meldungen ohne Substanz (keine Neuigkeit, leerer Teaser); zusaetzlich zu den Baendern",
+"Klicks":"viel geklickte Kategorien/Quellen: s hoechstens +1-2, nie abwerten",
+"Interessen":"passende Meldungen hoeher, andere nicht abwerten",
+"Boost/Suppress":"gelernte Themen: passend s +1-2 bzw. -1-2, sonst unveraendert; s bleibt in 1..10"}"""
 
 proc systemPrompt*(reasoning: bool): string =
-  ## Field table, optional reasoning row, rule table, calibration table. A triple-quoted Nim string
-  ## drops its first newline, so the separators between the parts are explicit here.
-  SystemPromptHead & "\n" & (if reasoning: SystemPromptReasoning & "\n" else: "") & "\n" &
+  ## Intro + one-line example, field rules as a JSON object (the reasoning field is spliced in as its last
+  ## key), rule object, calibration examples. Every part is a plain constant, so the longest possible prefix stays identical.
+  SystemPromptHead & (if reasoning: SystemPromptReasoning else: "") & "\n" &
     SystemPromptTail & "\n\n" & CalibrationExamples
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
