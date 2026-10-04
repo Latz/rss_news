@@ -175,7 +175,7 @@ const
   SystemPromptReasoning = """| w | reasoning: ein deutscher Satz, max. 100 Zeichen, warum dieser Score |"""
   SystemPromptTail = """| Regel | Wirkung |
 |---|---|
-| Alter | s bewertet die Wichtigkeit unabhaengig vom Alter (die App rechnet die Aktualitaet selbst ein: Bonus < 6 Std, Abzug > 24 Std); "Zeit" dient nur dem Einordnen von Zeitangaben im Titel |
+| Alter | s bewertet die Relevanz unabhaengig vom Alter (die App rechnet die Aktualitaet selbst ein: Bonus < 6 Std, Abzug > 24 Std); "Zeit" dient nur dem Einordnen von Zeitangaben im Titel |
 | Abzug | s -2 (min. 1) bei reinen Meinungsstuecken (Kommentar, Kolumne, Gastbeitrag), reisserischem Clickbait (Superlative, zurueckgehaltene Pointe, Frage als Schlagzeile), Meldungen ohne Substanz (bekannte Fakten ohne Neuigkeit, leere Teaser); zusaetzlich zu den Baendern, schliesst Interessen-/Klick-Aufschlaege nicht aus, s bleibt in 1..10 |
 | Klicks | Kategorien/Quellen mit vielen Klicks (juengere zaehlen mehr): s hoechstens +1-2, nie abwerten |
 | Interessen | passende Meldungen hoeher bewerten, andere nach den allgemeinen Kriterien, nicht abwerten |

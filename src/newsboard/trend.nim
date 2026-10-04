@@ -58,7 +58,7 @@ proc trendExplanation*(history: ScoreHistory, key: string, currentScore: int, no
   let ago = if minutes < 10: "seit wenigen Minuten"
             elif minutes < 60: "seit ca. " & $minutes & " Min"
             else: "seit ca. " & $((minutes + 30) div 60) & " Std"
-  "Aufsteigend: Wichtigkeit von " & $lowest & " auf " & $currentScore & " gestiegen (" & ago & ")."
+  "Aufsteigend: Relevanz von " & $lowest & " auf " & $currentScore & " gestiegen (" & ago & ")."
 
 proc parseTrend*(text: string): ScoreHistory =
   result = initTable[string, seq[ScoreSample]]()

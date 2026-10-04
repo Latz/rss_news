@@ -1119,10 +1119,10 @@ suite "trend tooltip":
     let now = getTime()
     var history: ScoreHistory
     recordScores(history, @[(key: "a", score: 5)], now - initDuration(hours = 2))
-    check trendExplanation(history, "a", 7, now) == "Aufsteigend: Wichtigkeit von 5 auf 7 gestiegen (seit ca. 2 Std)."
+    check trendExplanation(history, "a", 7, now) == "Aufsteigend: Relevanz von 5 auf 7 gestiegen (seit ca. 2 Std)."
     var recent: ScoreHistory
     recordScores(recent, @[(key: "a", score: 4)], now - initDuration(minutes = 3))
-    check trendExplanation(recent, "a", 6, now) == "Aufsteigend: Wichtigkeit von 4 auf 6 gestiegen (seit wenigen Minuten)."
+    check trendExplanation(recent, "a", 6, now) == "Aufsteigend: Relevanz von 4 auf 6 gestiegen (seit wenigen Minuten)."
     var middle: ScoreHistory
     recordScores(middle, @[(key: "a", score: 4)], now - initDuration(minutes = 40))
     check "seit ca. 40 Min" in trendExplanation(middle, "a", 6, now)
