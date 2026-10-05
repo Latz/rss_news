@@ -254,7 +254,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
 proc computeRegions*(width, height: float32, subRows: int): Regions =
   result.tabBar = Box(x: 0, y: 0, w: width, h: TabBarH)
   result.closeBtn = Box(x: width - TabBarH, y: 0, w: TabBarH, h: TabBarH)
-  result.gearBtn = Box(x: width - 2 * TabBarH, y: 0, w: TabBarH, h: TabBarH)
+  result.gearBtn = Box(x: width - TabBarH - 32, y: 0, w: 32, h: TabBarH)   # sits right next to the close button
   result.status = Box(x: 0, y: height - StatusH, w: width, h: StatusH)
   result.hero = Box(x: Pad, y: TabBarH + 8, w: width - 2 * Pad, h: HeroH)
   let top = result.hero.y + HeroH + 10

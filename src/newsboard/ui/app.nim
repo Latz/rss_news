@@ -658,7 +658,7 @@ proc drawTabs(deviceContext: ComP, app: var App) =
       elif tabPos == app.hoverTab:
         fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brGlass])
       drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 9, y: 0, w: tabWidth - 9, h: bar.h),
-               if active: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
+               if active or tabPos == app.hoverTab: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
       tabX += tabWidth + 2
   # settings icon: three horizontal sliders (line + knob). Same muted brush as the close "x" at rest; the whole
   # button cell is the hit area, the hover shows a soft rounded highlight and the full-contrast brush.
@@ -666,7 +666,7 @@ proc drawTabs(deviceContext: ComP, app: var App) =
   let gearX = gear.x + gear.w / 2
   let gearY = gear.h / 2
   if app.hoverGear:
-    fillRoundedRect(deviceContext, gearX - 15, gearY - 15, gearX + 15, gearY + 15, 8, app.gpu.brushes[brGlass])
+    fillRoundedRect(deviceContext, gearX - 14, gearY - 15, gearX + 14, gearY + 15, 8, app.gpu.brushes[brGlass])
   let gearBrush = if app.hoverGear: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld]
   const knobOffsets = [-3'f32, 3, -1]   # knob position per slider, relative to the icon centre
   for slider in 0 ..< 3:
@@ -678,12 +678,13 @@ proc drawTabs(deviceContext: ComP, app: var App) =
   let closeX = closeButton.x + closeButton.w / 2
   let closeY = closeButton.h / 2
   if app.hoverClose: fillEllipse(deviceContext, closeX, closeY, 15, 15, app.gpu.brushes[brGlassHover])
+  let closeBrush = if app.hoverClose: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld]
   # a drawn "x" would need lines; two thin squares are enough at this size
   for offset in -5 .. 5:
     fillRect(deviceContext, closeX + offset.float32 - 0.5, closeY + offset.float32 - 0.5, closeX + offset.float32 + 0.5, closeY + offset.float32 + 0.5,
-             app.gpu.brushes[brOld])
+             closeBrush)
     fillRect(deviceContext, closeX + offset.float32 - 0.5, closeY - offset.float32 - 0.5, closeX + offset.float32 + 0.5, closeY - offset.float32 + 0.5,
-             app.gpu.brushes[brOld])
+             closeBrush)
 
 proc drawStatus(deviceContext: ComP, app: var App) =
   let statusBar = app.regions.status
