@@ -6,7 +6,7 @@
 
 import std/[json, strutils, sequtils, times]
 import ../model, ../config
-import ../fetcher/winhttp
+import winhttp_backend
 import ./aiservice
 
 const
@@ -99,7 +99,7 @@ proc distillTopics*(ai: AiSettings, positive, negative: seq[string], current: To
   if not ai.enabled or apiKey.len == 0: return TopicsOutcome(ok: false, error: "no api key")
   var session: HINTERNET = nil
   try:
-    session = openSession()
+    session = openSession("Newsboard/1.0")
     let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
                                 buildTopicsRequest(positive, negative, current, ai.model), apiKey)
     if response.statusCode != 200 and response.body.len == 0:

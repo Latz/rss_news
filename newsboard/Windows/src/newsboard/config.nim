@@ -6,7 +6,8 @@
 
 import std/[json, os, strutils, sequtils]
 from std/unicode import toLower, runeLen, runeSubStr
-import ./atomicwrite, ./model
+import feedcore/[atomicwrite, appdata, jsonfields]
+import ./model
 
 type
   FeedDef* = object
@@ -54,7 +55,7 @@ type
 
 const AllTab* = "Alle"
 
-proc dataDir*(): string = getConfigDir() / "newsboard"
+proc dataDir*(): string = appDataDir("newsboard")
 proc settingsFile*(): string = dataDir() / "settings.json"
 proc feedsFile*(): string =
   let portable = getAppDir() / "feeds.json"
@@ -113,18 +114,6 @@ proc effectiveApiKey*(ai: AiSettings): string =
 
 proc aiAvailable*(ai: AiSettings): bool =
   ai.enabled and effectiveApiKey(ai).len > 0
-
-proc intField(node: JsonNode, key: string, dest: var int, lo, hi: int) =
-  if node.hasKey(key) and node[key].kind == JInt: dest = clamp(node[key].getInt(), lo, hi)
-
-proc floatField(node: JsonNode, key: string, dest: var float, lo, hi: float) =
-  if node.hasKey(key) and node[key].kind in {JFloat, JInt}: dest = clamp(node[key].getFloat(), lo, hi)
-
-proc strField(node: JsonNode, key: string, dest: var string) =
-  if node.hasKey(key) and node[key].kind == JString: dest = node[key].str
-
-proc boolField(node: JsonNode, key: string, dest: var bool) =
-  if node.hasKey(key) and node[key].kind == JBool: dest = node[key].getBool()
 
 proc parseSettings*(text: string): Settings =
   ## Never raises; bad/missing fields keep their defaults.

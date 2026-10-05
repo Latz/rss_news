@@ -14,7 +14,7 @@
 
 import std/[json, strutils, sequtils, math]
 import ../model, ../config, ../dedup
-import ../fetcher/winhttp
+import winhttp_backend
 import ./aiservice
 
 const
@@ -92,7 +92,7 @@ proc embedBatch*(ai: AiSettings, texts: seq[string]): EmbedOutcome =
   if not embeddingsEnabled(ai): return EmbedOutcome(ok: false, error: "embeddings off")
   var session: HINTERNET = nil
   try:
-    session = openSession()
+    session = openSession("Newsboard/1.0")
     let response = httpPostJson(session, embeddingsUrl(ai.baseUrl), ai.timeoutSec * 1000,
                                 buildEmbeddingBody(texts, ai.embeddingModel), apiKey)
     if response.statusCode != 200 and response.body.len == 0:

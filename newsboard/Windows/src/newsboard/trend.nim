@@ -3,7 +3,8 @@
 ## headlineKey of the lead article and persisted in trend.json, so the trend survives a restart.
 
 import std/[json, os, tables, times]
-import ./atomicwrite, ./config
+import feedcore/atomicwrite
+import ./config
 
 const
   TrendWindowSeconds* = 3 * 3600

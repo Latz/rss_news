@@ -6,6 +6,7 @@
 ## drawn on demand (after input, while a text field is active), so an open dialog costs no CPU when idle.
 
 import winim/lean
+import winsys
 import ./gpu, ./glass, ./palette, ./imguilite
 
 const
@@ -144,14 +145,7 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
   ## Opens the dialog centred horizontally on `owner`, `offsetY` below its top edge. `draw` runs for every
   ## frame. Closing (title-bar button, Escape) just destroys the window; the caller's OK / Cancel buttons
   ## call `requestClose` after doing their work.
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
-  wc.lpfnWndProc = glassProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  let windowClassName = +$ClassName
-  wc.lpszClassName = windowClassName
-  discard RegisterClassExW(addr wc)   # fails harmlessly when already registered
+  discard registerWindowClass(ClassName, glassProc)   # fails harmlessly when already registered
 
   result = GlassDialog(owner: owner, blocksOwner: blocksOwner, title: title, width: width, height: height,
                        palette: resolvePalette(), draw: draw, onClosed: onClosed)
@@ -161,9 +155,8 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
   var x = ownerRect.left + ((ownerRect.right - ownerRect.left) - width) div 2
   var y = ownerRect.top + offsetY
   # keep the whole dialog on the owner's monitor (work area: without the taskbar)
-  var monitorInfo = MONITORINFO(cbSize: DWORD(sizeof(MONITORINFO)))
-  if GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), addr monitorInfo) != 0:
-    let area = monitorInfo.rcWork
+  var area: RECT
+  if workAreaOf(owner, area):
     x = max(area.left, min(x, area.right - width))
     y = max(area.top, min(y, area.bottom - height))
   result.hwnd = CreateWindowExW(DWORD(WS_EX_NOREDIRECTIONBITMAP), ClassName, title, DWORD(WS_POPUP),

@@ -12,13 +12,13 @@
 import std/[times, unicode, strutils, math, tables, sets]
 import winim/lean
 import winim/shell
+import winsys
 import ../model, ../config, ../dedup, ../trend
 import ../fetcher/imagefetch
 import ../localrank
 import ./gpu, ./layout, ./glass, ./palette
 
 const
-  WM_FETCHDONE* = WM_APP + 1
   WM_AIDONE*    = WM_APP + 2
   WM_EMBEDDONE* = WM_APP + 3
   WM_IMAGEDONE* = WM_APP + 4
@@ -311,8 +311,7 @@ proc setStatus*(aiState: string) =
 proc setAlwaysOnTop*(enabled: bool) =
   gApp.alwaysOnTop = enabled
   if gApp.hwnd != 0:
-    discard SetWindowPos(gApp.hwnd, if enabled: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
-                         SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
+    setWindowTopmost(gApp.hwnd, enabled)
 
 proc windowRect*(): tuple[x, y, w, h: int] =
   var windowBounds: RECT
@@ -698,7 +697,7 @@ proc drawStatus(deviceContext: ComP, app: var App) =
 
 proc drawFrame(app: var App) =
   let deviceContext = app.gpu.deviceContext
-  clear(deviceContext, rgbf(app.palette.bg, app.palette.tintAlpha))   # translucent: blurred desktop shows through
+  clear(deviceContext, rgbColor(app.palette.bg, app.palette.tintAlpha))   # translucent: blurred desktop shows through
   drawTabs(deviceContext, app)
   drawHero(deviceContext, app)
   drawRows(deviceContext, app)
@@ -856,8 +855,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
         result = HTCLIENT
   of WM_MOUSEMOVE:
     if not gApp.tracking:
-      var trackRequest = TTRACKMOUSEEVENT(cbSize: DWORD(sizeof(TTRACKMOUSEEVENT)), dwFlags: TME_LEAVE, hwndTrack: hwnd)
-      discard TrackMouseEvent(addr trackRequest)
+      trackMouseLeave(hwnd)
       gApp.tracking = true
     updateHover(gApp, xOf(lParam), yOf(lParam))
     result = 0
@@ -935,7 +933,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       inc gApp.themeGen
       requestRender()
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
-  of WM_FETCHDONE:
+  of WmFetchDone:
     if not gApp.onFetchDone.isNil: gApp.onFetchDone()
     result = 0
   of WM_IMAGEDONE:
@@ -1011,16 +1009,7 @@ proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int 
   gApp.alwaysOnTop = onTop
   gApp.width = width; gApp.height = height
 
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
-  wc.style = UINT(CS_HREDRAW or CS_VREDRAW)
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.hIcon = LoadIconW(0, IDI_APPLICATION)
-  let className = +$ClassName
-  wc.lpszClassName = className
-  discard RegisterClassExW(addr wc)
+  discard registerWindowClass(ClassName, wndProc, UINT(CS_HREDRAW or CS_VREDRAW), icon = true)
 
   var extendedStyle = DWORD(WS_EX_NOREDIRECTIONBITMAP or WS_EX_APPWINDOW)
   if onTop: extendedStyle = extendedStyle or DWORD(WS_EX_TOPMOST)

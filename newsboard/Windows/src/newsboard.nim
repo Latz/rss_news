@@ -6,6 +6,7 @@
 import std/[tables, sets, sequtils, times, os, strutils, json]
 import winim/lean
 import winim/shell
+import winsys
 import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank]
 import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings, topics]
@@ -17,7 +18,7 @@ var
   board: seq[Headline]               # newest first, capped (store.MaxStoredArticles)
   seen: Table[string, int64]
   feedStates: Table[string, FeedState]
-  lastGoodItems: Table[string, seq[Headline]]
+  lastGoodItems: Table[string, seq[FeedItem]]
   aiKeysInFlight: seq[string]        # headlineKey of each article in the running AI batch
   aiKnownKeys: seq[string]           # ... and of the already-rated context articles sent with it
   aiFailed: bool
@@ -186,7 +187,7 @@ proc doRefresh(manual = false) =
     userAgent: DefaultUserAgent, proxy: "", maxWorkers: 6)
   let seenKeys = toHashSet(toSeq(seen.keys))
   let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
-  discard fetchAllAsync(urls, states, seenKeys, policy, gApp.hwnd, WM_FETCHDONE)
+  discard fetchAllAsync(urls, states, seenKeys, policy, wakeWindow, int(gApp.hwnd))
 
 proc onFetchDone() =
   let (ready, results) = pollResults()
@@ -196,7 +197,8 @@ proc onFetchDone() =
   let merged = mergeFetchResults(enabledUrls(feedsCfg), results, lastGoodItems)
   var fetched: seq[Headline]
   for feedResult in merged:
-    if feedResult.ok: fetched.add(feedResult.items)
+    if feedResult.ok:
+      for item in feedResult.items: fetched.add(item.toHeadline())
   discard mergeNew(board, fetched, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
   updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
   board = newestFirst(board)

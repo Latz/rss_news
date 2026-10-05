@@ -5,8 +5,10 @@
 
 import std/[os, hashes, strutils, algorithm, times]
 from winim/lean import HWND, UINT, PostMessageW
-import ../config, ../atomicwrite
-import ./winhttp, ./htmlsanitize
+import ../config
+import feedcore/atomicwrite
+import winhttp_backend
+import feedcore/htmlsanitize
 
 const
   MaxImageBytes* = 3_000_000
@@ -77,7 +79,7 @@ proc imageProc(args: ImageArgs) {.thread.} =
   else:
     var session: HINTERNET = nil
     try:
-      session = openSession()
+      session = openSession("Newsboard/1.0")
       let response = httpGet(session, args.url, ImageTimeoutMs)
       if response.statusCode == 200 and response.body.len <= MaxImageBytes and looksLikeImage(response.body):
         createDir(imageCacheDir())

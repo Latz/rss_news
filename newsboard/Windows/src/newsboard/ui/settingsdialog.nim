@@ -10,7 +10,7 @@ import winim/lean
 import ../config, ../model
 import ../ai/aiservice
 from ../fetcher import checkFeed
-from ../fetcher/winhttp import DefaultUserAgent
+from ../fetcher import DefaultUserAgent
 import ./dialogkit, ./advanceddialog, ./debugdialog, ./messagedialog, ./glassdialog, ./imguilite
 
 const

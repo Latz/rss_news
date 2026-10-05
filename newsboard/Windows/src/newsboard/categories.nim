@@ -4,7 +4,8 @@
 ## categories.json so the tab bar does not jump around between runs.
 
 import std/[json, os, tables, times, strutils, algorithm, sequtils]
-import ./atomicwrite, ./config, ./model
+import feedcore/atomicwrite
+import ./config, ./model
 
 const
   MinCategoryArticles* = 2   # a new automatic tab needs this many recent articles

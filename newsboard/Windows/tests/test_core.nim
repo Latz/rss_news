@@ -6,8 +6,8 @@ import newsboard/ai/topics
 import newsboard/categories
 import newsboard/localrank
 import newsboard/ui/layout
-import newsboard/fetcher/feedbody
-import newsboard/fetcher/[htmlsanitize, imagefetch]
+import feedcore/[feedbody, htmlsanitize]
+import newsboard/fetcher/imagefetch
 
 proc hl(title, link: string, score = 0, ageH = 1, cat = "Energie"): Headline =
   Headline(title: title, link: link, feedTitle: "Src", category: cat, score: score,
@@ -927,33 +927,6 @@ suite "hero text":
     check heroText(h) == h.body
 
 suite "hero image":
-  proc rss(itemInner: string): string =
-    "<?xml version=\"1.0\"?><rss version=\"2.0\" xmlns:media=\"http://search.yahoo.com/mrss/\"><channel><title>T</title><link>l</link><description>d</description>" &
-      "<item><title>A</title><link>http://x/a</link>" & itemInner & "</item></channel></rss>"
-  proc imageOf(itemInner: string): string = parseFeedBody(rss(itemInner), 10, 0).items[0].imageUrl
-  test "firstImageSrc: quotes, case, protocol-relative, data URIs skipped":
-    check firstImageSrc("<p>x</p><IMG alt='a' SRC=\"http://h/a.jpg\">") == "http://h/a.jpg"
-    check firstImageSrc("<img src='//cdn.x/p.png' />") == "https://cdn.x/p.png"
-    check firstImageSrc("<img src=\"data:image/png;base64,AAAA\"><img src=\"https://h/b.jpg\">") == "https://h/b.jpg"
-    check firstImageSrc("no images <b>here</b>") == "" and firstImageSrc("<img src=") == ""
-  test "feed image sources, in order: enclosure, media:content, media:thumbnail, <img> in content":
-    check imageOf("<enclosure url=\"http://h/e.jpg\" type=\"image/jpeg\" length=\"1\"/>") == "http://h/e.jpg"
-    check imageOf("<enclosure url=\"http://h/e.mp3\" type=\"audio/mpeg\"/>") == ""
-    check imageOf("<media:content url=\"http://h/m.jpg\" medium=\"image\"/>") == "http://h/m.jpg"
-    check imageOf("<media:content url=\"http://h/clip.mp4\" medium=\"video\"/>") == ""
-    check imageOf("<media:content url=\"http://h/p.PNG?w=1\"/>") == "http://h/p.PNG?w=1"
-    check imageOf("<media:thumbnail url=\"http://h/t.jpg\"/>") == "http://h/t.jpg"
-    check imageOf("<description><![CDATA[<p>Hi</p><img src=\"https://h/d.jpg\">]]></description>") == "https://h/d.jpg"
-    check imageOf("<media:thumbnail url=\"http://h/t.jpg\"/><description>&lt;img src=\"http://h/d.jpg\"&gt;</description>") == "http://h/t.jpg"
-    check imageOf("<enclosure url=\"ftp://h/e.jpg\" type=\"image/jpeg\"/>") == ""
-    check imageOf("<media:thumbnail url=\"http://h/logo.svg\"/>") == ""
-  test "Atom: enclosure link and <img> in content":
-    let atom = "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\"><id>i</id><title>T</title><updated>2026-01-01T00:00:00Z</updated>" &
-               "<entry><id>1</id><title>A</title><link href=\"http://x/a\"/><link rel=\"enclosure\" type=\"image/png\" href=\"http://h/e.png\"/><updated>2026-01-01T00:00:00Z</updated></entry>" &
-               "<entry><id>2</id><title>B</title><link href=\"http://x/b\"/><updated>2026-01-01T00:00:00Z</updated><content type=\"html\">&lt;img src=\"http://h/c.jpg\"&gt;</content></entry></feed>"
-    var urls: seq[string]
-    for item in parseFeedBody(atom, 10, 0).items: urls.add(item.imageUrl)
-    check "http://h/e.png" in urls and "http://h/c.jpg" in urls
   test "imageUrl survives the article cache; old cache without it loads":
     var h = hl("A", "http://a")
     h.imageUrl = "http://h/a.jpg"
@@ -1032,29 +1005,6 @@ suite "reader feedback":
     check "Boost: [Rust] Suppress: [Krypto]" in withHints
     let without = buildRequestBody(items, cats, "m")
     check "Boost: [" notin without and "Suppress: [" notin without
-
-suite "page image":
-  const page = "http://news.example/artikel/1"
-  test "og:image: either attribute order and quote style, entities decoded":
-    check findPageImage("""<head><meta property="og:image" content="http://cdn.x/a.jpg?w=1&amp;h=2"></head>""", page) == "http://cdn.x/a.jpg?w=1&h=2"
-    check findPageImage("<head><meta content='http://cdn.x/b.jpg' property='og:image' /></head>", page) == "http://cdn.x/b.jpg"
-    check findPageImage("""<head><META NAME="og:image" CONTENT="https://cdn.x/c.png"></head>""", page) == "https://cdn.x/c.png"
-    check findPageImage("<head><meta property=og:image content=http://cdn.x/d.jpg></head>", page) == "http://cdn.x/d.jpg"
-  test "relative and protocol-relative urls are resolved against the page":
-    check findPageImage("""<meta property="og:image" content="//cdn.x/e.jpg">""", page) == "https://cdn.x/e.jpg"
-    check findPageImage("""<meta property="og:image" content="/img/f.jpg">""", page) == "http://news.example/img/f.jpg"
-    check findPageImage("""<meta property="og:image" content="bild/g.jpg">""", page) == "http://news.example/artikel/bild/g.jpg"
-  test "priority: og:image before twitter:image before link image_src; junk is skipped":
-    check findPageImage("""<meta name="twitter:image" content="http://t.x/t.jpg"><meta property="og:image" content="http://o.x/o.jpg">""", page) == "http://o.x/o.jpg"
-    check findPageImage("""<meta name="twitter:image" content="http://t.x/t.jpg">""", page) == "http://t.x/t.jpg"
-    check findPageImage("""<link rel="image_src" href="http://l.x/l.jpg">""", page) == "http://l.x/l.jpg"
-    check findPageImage("""<meta property="og:image" content="http://x/logo.svg"><meta name="twitter:image" content="http://t.x/t.jpg">""", page) == "http://t.x/t.jpg"
-    check findPageImage("""<meta property="og:image" content="data:image/png;base64,AAAA">""", page) == ""
-    check findPageImage("""<meta property="og:title" content="Titel"><title>x</title>""", page) == ""
-    check findPageImage("", page) == ""
-  test "only the head is searched":
-    check findPageImage("""<head></head><body><meta property="og:image" content="http://x/late.jpg"></body>""", page) == ""
-    check findPageImage("""<meta property="og:image" content="http://x/ok.jpg"></head><body></body>""", page) == "http://x/ok.jpg"
 
 suite "auto categories":
   proc art(category: string, ageH = 1, title = "t"): Headline =

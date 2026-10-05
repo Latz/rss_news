@@ -13,7 +13,7 @@
 
 import std/[json, strutils, sequtils, times, tables, sets, math]
 import ../model, ../config, ../dedup
-import ../fetcher/winhttp
+import winhttp_backend
 
 const
   MaxSnippetChars* = 200
@@ -424,7 +424,7 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
   if not ai.enabled or apiKey.len == 0: return AiOutcome(ok: false, error: "no api key")
   var session: HINTERNET = nil
   try:
-    session = openSession()
+    session = openSession("Newsboard/1.0")
     let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
                             buildRequestBody(items, categories, ai.model, ai.interests,
                                              if ai.useClicks: clicks else: ClickStats(),

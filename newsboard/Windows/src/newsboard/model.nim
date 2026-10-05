@@ -1,8 +1,10 @@
-## Shared data types: articles (named Headline to stay compatible with the
-## feed parser copied from MidashiGawa), per-feed HTTP state and fetch results.
+## Shared data types: articles (Headline; the feed loader's FeedItem is converted in fetcher.nim).
 
 import std/[times, strutils]
 from std/unicode import toLower, runeLen, lastRune, isAlpha
+from feedcore/types import FeedState, defaultFeedState, MaxBodyBytes
+
+export FeedState, defaultFeedState, MaxBodyBytes # loader types live in feedcore
 
 const
   FallbackCategory* = "Sonstiges"   # the AI's category when nothing fits; never gets a tab
@@ -10,7 +12,6 @@ const
   MaxCategoryChars* = 24
   EditorialTopSlots* = 3        # the first places of an editorially sorted feed
   EditorialKeepSlots* = 6       # still "near the top" for the long-on-top signal
-  MaxBodyBytes* = 1200   # cap of Headline.body (the hero shows at most ~500 characters of it)
   ContentTypes* = ["breaking", "analysis", "roundup", "sponsored", "standard"]
     ## AI classification of an article: breaking = real breaking news / first report,
     ## analysis = technical or in-depth analysis, roundup = link dump / weekly review /
@@ -45,27 +46,6 @@ type
     feedPos*: int           # 1-based place in an editorially sorted feed (latest fetch), 0 = unknown / chronological feed
     topSince*: int64        # unix time since when it stays in the first EditorialKeepSlots places, 0 = not there
 
-  FeedState* = object
-    ## Per-feed HTTP-caching/backoff state (persisted in feedstate.json).
-    etag*: string
-    lastModified*: string
-    lastCheckedAt*: Time
-    lastSuccessAt*: Time
-    consecutiveNoChangeCount*: int
-    consecutiveErrorCount*: int
-    consecutive404Count*: int
-    nextEligibleCheck*: Time
-    disabled*: bool
-    lastStatus*: int
-
-  FeedResult* = object
-    url*: string
-    ok*: bool
-    error*: string
-    items*: seq[Headline]
-    notModified*: bool      # 304: ok with no items means "unchanged", NOT "empty"
-    newState*: FeedState
-
 proc sameCategory*(first, second: string): bool =
   ## Category names compare case-insensitively ("umwelt" is "Umwelt").
   first.len > 0 and first.toLowerAscii() == second.toLowerAscii()
@@ -93,9 +73,6 @@ proc isExcluded*(headline: Headline, terms: seq[string]): bool =
         boundary = not (before.isAlpha or (before.int < 128 and char(before.int) in Digits))
       if boundary: return true
       start = title.find(needle, start + 1)
-
-proc defaultFeedState*(): FeedState =
-  FeedState(nextEligibleCheck: fromUnix(0))
 
 proc displayTime*(h: Headline): Time =
   ## The time an article is sorted/shown by: its publish time, else when we first saw it.

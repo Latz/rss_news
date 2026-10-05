@@ -2,7 +2,10 @@
 ## theme (read from the registry, like Explorer does) and the matching Direct2D brush set (glass look).
 
 import winim/lean
+import winsys
 import ./gpu
+
+export winsys # systemUsesDark
 
 type
   Palette* = object
@@ -10,13 +13,6 @@ type
     bg*, text*, muted*, accent*, onAccent*, hot*: int
     dark*: bool
     tintAlpha*: float32   # opacity of the window surface (rest is the blurred desktop)
-
-proc rgbf*(rgb: int, alpha: float32 = 1.0): ColorF = color((rgb shr 16) and 0xFF, (rgb shr 8) and 0xFF, rgb and 0xFF, alpha)
-
-proc systemUsesDark*(): bool =
-  var lightThemeFlag, size: DWORD = 4
-  RegGetValueW(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-               "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr lightThemeFlag, addr size) == 0 and lightThemeFlag == 0
 
 type ThemeMode* = enum
   tmAuto,    ## follow the Windows setting
@@ -57,14 +53,14 @@ proc brushColors*(palette: Palette): array[Brush, ColorF] =
   let white = 0xFFFFFF
   let black = 0x000000
   if palette.dark:
-    [brNew: rgbf(palette.onAccent), brOld: rgbf(palette.muted), brNormal: rgbf(palette.text), brAccent: rgbf(palette.accent),
-     brHamBg: rgbf(white, 0.12), brHamIcon: rgbf(white, 0.15), brLoad: rgbf(palette.bg), brHighlight: rgbf(palette.hot),
-     brTint: rgbf(palette.bg, palette.tintAlpha), brGlass: rgbf(white, 0.07), brGlassHover: rgbf(white, 0.13),
-     brGlassBorder: rgbf(white, 0.15), brSpecular: rgbf(white, 0.30), brShadow: rgbf(black, 0.10),
-     brAccentSoft: rgbf(palette.accent, 0.32), brSkeleton: rgbf(white, 0.09), brIconDim: rgbf(palette.muted, 0.6), brPanel: rgbf(palette.bg, 0.94)]
+    [brNew: rgbColor(palette.onAccent), brOld: rgbColor(palette.muted), brNormal: rgbColor(palette.text), brAccent: rgbColor(palette.accent),
+     brHamBg: rgbColor(white, 0.12), brHamIcon: rgbColor(white, 0.15), brLoad: rgbColor(palette.bg), brHighlight: rgbColor(palette.hot),
+     brTint: rgbColor(palette.bg, palette.tintAlpha), brGlass: rgbColor(white, 0.07), brGlassHover: rgbColor(white, 0.13),
+     brGlassBorder: rgbColor(white, 0.15), brSpecular: rgbColor(white, 0.30), brShadow: rgbColor(black, 0.10),
+     brAccentSoft: rgbColor(palette.accent, 0.32), brSkeleton: rgbColor(white, 0.09), brIconDim: rgbColor(palette.muted, 0.6), brPanel: rgbColor(palette.bg, 0.94)]
   else:
-    [brNew: rgbf(palette.onAccent), brOld: rgbf(palette.muted), brNormal: rgbf(palette.text), brAccent: rgbf(palette.accent),
-     brHamBg: rgbf(white, 0.8), brHamIcon: rgbf(black, 0.10), brLoad: rgbf(palette.bg), brHighlight: rgbf(palette.hot),
-     brTint: rgbf(palette.bg, palette.tintAlpha), brGlass: rgbf(white, 0.55), brGlassHover: rgbf(white, 0.85),
-     brGlassBorder: rgbf(black, 0.10), brSpecular: rgbf(white, 0.95), brShadow: rgbf(black, 0.05),
-     brAccentSoft: rgbf(palette.accent, 0.20), brSkeleton: rgbf(black, 0.05), brIconDim: rgbf(palette.muted, 0.6), brPanel: rgbf(palette.bg, 0.94)]
+    [brNew: rgbColor(palette.onAccent), brOld: rgbColor(palette.muted), brNormal: rgbColor(palette.text), brAccent: rgbColor(palette.accent),
+     brHamBg: rgbColor(white, 0.8), brHamIcon: rgbColor(black, 0.10), brLoad: rgbColor(palette.bg), brHighlight: rgbColor(palette.hot),
+     brTint: rgbColor(palette.bg, palette.tintAlpha), brGlass: rgbColor(white, 0.55), brGlassHover: rgbColor(white, 0.85),
+     brGlassBorder: rgbColor(black, 0.10), brSpecular: rgbColor(white, 0.95), brShadow: rgbColor(black, 0.05),
+     brAccentSoft: rgbColor(palette.accent, 0.20), brSkeleton: rgbColor(black, 0.05), brIconDim: rgbColor(palette.muted, 0.6), brPanel: rgbColor(palette.bg, 0.94)]

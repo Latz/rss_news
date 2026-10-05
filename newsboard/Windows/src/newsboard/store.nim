@@ -6,7 +6,10 @@
 ##   feedstate.json  per-feed ETag/Last-Modified/backoff state
 
 import std/[json, os, tables, times, algorithm, sets, sequtils, math, strutils]
-import ./atomicwrite, ./model, ./dedup, ./config, ./junk
+import feedcore/atomicwrite
+from feedcore/statestore as feedstates import nil
+from feedcore/seenstore as feedseen import nil
+import ./model, ./dedup, ./config, ./junk
 
 const
   MaxSeenKeys*    = 2000
@@ -21,35 +24,17 @@ proc feedStateFile*(): string = dataDir() / "feedstate.json"
 # -- seen keys ------------------------------------------------------------
 
 proc parseSeen*(text: string): Table[string, int64] =
-  result = initTable[string, int64]()
-  try:
-    let root = parseJson(text)
-    if root.kind == JObject:
-      for key, seenAt in root:
-        if seenAt.kind == JInt: result[key] = seenAt.getBiggestInt()
-  except CatchableError:
-    result.clear()
+  for key, seenAt in feedseen.parseSeen(text): result[key] = seenAt
 
 proc trimSeen*(seen: Table[string, int64], cap: int = MaxSeenKeys): Table[string, int64] =
   ## Keeps the `cap` most recently seen keys.
-  if seen.len <= cap: return seen
-  var entries: seq[(string, int64)]
-  for key, seenAt in seen: entries.add((key, seenAt))
-  entries.sort(proc(first, second: (string, int64)): int = cmp(second[1], first[1]))
-  result = initTable[string, int64]()
-  for rank in 0 ..< cap: result[entries[rank][0]] = entries[rank][1]
+  for key, seenAt in feedseen.trimSeen(seen, cap): result[key] = seenAt
 
 proc loadSeen*(path: string = seenFile()): Table[string, int64] =
-  if fileExists(path):
-    try: return parseSeen(readFile(path))
-    except CatchableError: discard
-  initTable[string, int64]()
+  for key, seenAt in feedseen.loadSeen(path): result[key] = seenAt
 
 proc saveSeen*(seen: Table[string, int64], path: string = seenFile()) =
-  createDir(path.parentDir)
-  var root = newJObject()
-  for key, seenAt in trimSeen(seen): root[key] = %seenAt
-  writeFileAtomic(path, root.pretty)
+  feedseen.saveSeen(seen, path, MaxSeenKeys)
 
 # -- article cache --------------------------------------------------------
 
@@ -284,41 +269,10 @@ proc saveUsage*(day: UsageDay, path: string = usageFile()) =
 # -- feed state -----------------------------------------------------------
 
 proc loadFeedStates*(path: string = feedStateFile()): Table[string, FeedState] =
-  result = initTable[string, FeedState]()
-  if not fileExists(path): return
-  try:
-    let root = parseJson(readFile(path))
-    if root.kind != JObject: return
-    for url, stateNode in root:
-      if stateNode.kind != JObject: continue
-      var state = defaultFeedState()
-      if stateNode.hasKey("etag") and stateNode["etag"].kind == JString: state.etag = stateNode["etag"].str
-      if stateNode.hasKey("lastModified") and stateNode["lastModified"].kind == JString: state.lastModified = stateNode["lastModified"].str
-      var counts: array[4, int]
-      for countIndex, key in ["noChange", "errors", "notFound", "status"]:
-        if stateNode.hasKey(key) and stateNode[key].kind == JInt: counts[countIndex] = stateNode[key].getInt()
-      state.consecutiveNoChangeCount = counts[0]; state.consecutiveErrorCount = counts[1]
-      state.consecutive404Count = counts[2]; state.lastStatus = counts[3]
-      proc timeAt(key: string, fallback: Time): Time =
-        if stateNode.hasKey(key) and stateNode[key].kind == JInt: fromUnix(stateNode[key].getBiggestInt()) else: fallback
-      state.lastCheckedAt = timeAt("checked", state.lastCheckedAt)
-      state.lastSuccessAt = timeAt("success", state.lastSuccessAt)
-      state.nextEligibleCheck = timeAt("next", state.nextEligibleCheck)
-      if stateNode.hasKey("disabled") and stateNode["disabled"].kind == JBool: state.disabled = stateNode["disabled"].getBool()
-      result[url] = state
-  except CatchableError:
-    result.clear()
+  feedstates.loadFeedStates(path)
 
 proc saveFeedStates*(states: Table[string, FeedState], path: string = feedStateFile()) =
-  createDir(path.parentDir)
-  var root = newJObject()
-  for url, state in states:
-    root[url] = %*{"etag": state.etag, "lastModified": state.lastModified,
-                   "noChange": state.consecutiveNoChangeCount, "errors": state.consecutiveErrorCount,
-                   "notFound": state.consecutive404Count, "status": state.lastStatus,
-                   "checked": state.lastCheckedAt.toUnix(), "success": state.lastSuccessAt.toUnix(),
-                   "next": state.nextEligibleCheck.toUnix(), "disabled": state.disabled}
-  writeFileAtomic(path, root.pretty)
+  feedstates.saveFeedStates(states, path)
 
 # -- merging fetched items into the board ---------------------------------
 

@@ -2,29 +2,8 @@
 
 import std/[strutils, hashes, uri, tables, sets, unicode, sequtils, times]
 import ./model
-
-proc normalizeLink(link: string): string =
-  ## Conservative URL normalisation: drops #fragment and one trailing slash,
-  ## lowercases scheme+host. Tracking params are deliberately left alone.
-  if link.len == 0: return link
-  try:
-    var uri = parseUri(link)
-    uri.scheme = uri.scheme.toLowerAscii()
-    uri.hostname = uri.hostname.toLowerAscii()
-    uri.anchor = ""
-    if uri.path.len > 1 and uri.path[^1] == '/':
-      uri.path = uri.path[0 ..< ^1]
-    $uri
-  except ValueError:
-    link
-
-proc headlineKey*(h: Headline): string =
-  ## Priority: guid (namespaced by feed, only unique within a feed) ->
-  ## normalised link (shared across feeds, so the same story from two feeds
-  ## collapses) -> hash of title+summary.
-  if h.guid.len > 0: h.feedUrl & "#" & h.guid
-  elif h.link.len > 0: normalizeLink(h.link)
-  else: h.feedUrl & "#" & $hash(h.title & "\n" & h.summary)
+import feedcore/identity
+export identity.headlineKey # article identity, shared with the loader
 
 proc keyIndex*(board: seq[Headline]): Table[string, int] =
   ## headlineKey -> board index (first occurrence wins).
