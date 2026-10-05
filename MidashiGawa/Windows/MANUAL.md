@@ -75,6 +75,10 @@ Opened from the hamburger menu's **Settings...**. Fields:
 - **Scroll speed (px/sec)** — how fast headlines move across the bar.
 - **Max items per feed** — caps how many of a feed's newest headlines are
   shown at once.
+- **Min items per feed** — each feed always keeps its newest N headlines
+  (default 3), even when they are older than the "Remove old items" cutoff,
+  so the ticker never runs empty. 0 turns this off. Each feed can override
+  the value in its Edit Feed dialog (blank = use this setting).
 - **Font** — click **Change...** to pick the family and size used
   for headlines (the tooltip's own text size doesn't change with this).
 - **Dim after: … days … hours** — together, the age at which a headline

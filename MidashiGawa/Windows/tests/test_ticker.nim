@@ -5,6 +5,7 @@
 
 import std/[unittest, times, locks, os, monotimes, sequtils, tables]
 import winim/lean
+import winsys
 import midashigawa/[model, tickerlayout, theme, config]
 import midashigawa/tickerwindow
 import midashigawa/tickerwindow/[state, fonts, segments]
@@ -202,7 +203,7 @@ suite "ticker: the live window":
 
   test "window messages reach the callbacks":
     discard SendMessageW(hwnd, WM_TIMER, WPARAM(TIMER_REFRESH), 0)
-    discard SendMessageW(hwnd, WM_FETCHDONE, 0, 0)
+    discard SendMessageW(hwnd, UINT(WmFetchDone), 0, 0)
     discard SendMessageW(hwnd, WM_COMMAND, 1001, 0)
     discard SendMessageW(hwnd, WM_COMMAND, 1002, 0)
     discard SendMessageW(hwnd, WM_COMMAND, 1004, 0)

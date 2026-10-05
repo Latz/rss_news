@@ -17,13 +17,14 @@ proc InitCommonControls() {.stdcall, dynlib: "comctl32.dll", importc.}
 const
   DLG_CLASS*  = "DTSettings"
   WND_W      = 440
-  WND_H      = 494
+  WND_H      = 528
 
   # Control IDs
   IDC_FEEDMGR*    = 2023
   IDC_REFRESH*    = 2002
   IDC_SPEED*      = 2003
   IDC_MAXITEMS*   = 2004
+  IDC_MINITEMS*   = 2001
   IDC_FONTBTN*    = 2006   # "Change..." button next to the read-only font edit
   IDC_FONTEDIT*   = 2020
   IDC_ADVANCED*   = 2019
@@ -65,6 +66,7 @@ proc readDialogToConfig(hwnd: HWND): Config =
   result.refreshIntervalMinutes = max(1, getSpinInt(hwnd, IDC_REFRESH))
   result.scrollSpeedPxPerSec    = max(1, getSpinInt(hwnd, IDC_SPEED))
   result.maxItemsPerFeed        = max(1, getSpinInt(hwnd, IDC_MAXITEMS))
+  result.minItemsPerFeed        = max(0, getSpinInt(hwnd, IDC_MINITEMS))
   result.fontFamily             = gCtx.current.fontFamily
   result.fontPointSize          = gCtx.current.fontPointSize
   result.tickerWidth            = gCtx.current.tickerWidth
@@ -84,6 +86,7 @@ proc populateDialog(hwnd: HWND) =
   SetWindowTextW(GetDlgItem(hwnd, IDC_REFRESH),  newWideCString($cfg.refreshIntervalMinutes))
   SetWindowTextW(GetDlgItem(hwnd, IDC_SPEED),    newWideCString($cfg.scrollSpeedPxPerSec))
   SetWindowTextW(GetDlgItem(hwnd, IDC_MAXITEMS), newWideCString($cfg.maxItemsPerFeed))
+  SetWindowTextW(GetDlgItem(hwnd, IDC_MINITEMS), newWideCString($cfg.minItemsPerFeed))
   let fontLabel = (if cfg.fontFamily.len > 0: cfg.fontFamily else: "Segoe UI") &
                 ", " & $cfg.fontPointSize & "pt"
   SetWindowTextW(GetDlgItem(hwnd, IDC_FONTEDIT), newWideCString(fontLabel))
@@ -118,6 +121,8 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard makeEdit(hwnd, "", editX, rowY, numWidth, 22, IDC_SPEED); rowY += 34
     makeLabel(hwnd, "Max items per feed:", labelX, rowY + 3, labelWidth, 20)
     discard makeEdit(hwnd, "", editX, rowY, numWidth, 22, IDC_MAXITEMS); rowY += 34
+    makeLabel(hwnd, "Min items per feed:", labelX, rowY + 3, labelWidth, 20)
+    discard makeEdit(hwnd, "", editX, rowY, numWidth, 22, IDC_MINITEMS); rowY += 34
     makeLabel(hwnd, "Font:", labelX, rowY + 3, labelWidth, 20)
     discard CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "EDIT", "",
       DWORD(WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL or ES_READONLY),

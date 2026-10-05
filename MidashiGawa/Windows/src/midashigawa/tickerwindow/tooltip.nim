@@ -2,6 +2,7 @@
 
 import std/locks
 import winim/lean
+import winsys
 import ./state
 
 var tipSummary {.global.}: string
@@ -42,10 +43,8 @@ proc tipWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
 proc tooltipPos(state: TickerState, desiredX, tipHeight: int32): tuple[x, y: int32] =
   ## Keeps the tooltip inside the ticker's monitor work area: flips
   ## above/below the ticker if the default side would run off-screen.
-  var monitorInfo: MONITORINFO
-  monitorInfo.cbSize = sizeof(MONITORINFO).DWORD
-  discard GetMonitorInfoW(MonitorFromWindow(state.hwnd, MONITOR_DEFAULTTONEAREST), addr monitorInfo)
-  let workArea = monitorInfo.rcWork
+  var workArea: RECT
+  discard workAreaOf(state.hwnd, workArea)
   let yBelow = state.wndY + state.winH + TooltipOffsetY
   let yAbove = state.wndY - TooltipOffsetY - tipHeight
   result.y =

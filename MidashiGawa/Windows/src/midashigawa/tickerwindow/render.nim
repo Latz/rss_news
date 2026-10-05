@@ -12,12 +12,11 @@ import ../theme
 proc timeBeginPeriod(ms: uint32): uint32 {.stdcall, dynlib: "winmm.dll", importc.}
 proc SHQueryUserNotificationState(state: ptr int32): int32 {.stdcall, dynlib: "shell32.dll", importc.}
 
-proc rgb(c: int, a: float32 = 1.0): ColorF = color((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF, a)
 
 proc paletteColors(p: Palette): array[Brush, ColorF] =
-  [brNew: rgb(p.newColor), brOld: rgb(p.oldColor), brNormal: rgb(p.text),
-   brAccent: rgb(p.accent), brHamBg: rgb(p.hamBg), brHamIcon: rgb(p.hamIcon),
-   brLoad: rgb(p.loadColor), brHighlight: rgb(p.highlightColor)]
+  [brNew: rgbColor(p.newColor), brOld: rgbColor(p.oldColor), brNormal: rgbColor(p.text),
+   brAccent: rgbColor(p.accent), brHamBg: rgbColor(p.hamBg), brHamIcon: rgbColor(p.hamIcon),
+   brLoad: rgbColor(p.loadColor), brHighlight: rgbColor(p.highlightColor)]
 
 var gFullscreenChecked {.global.}: MonoTime
 var gFullscreenBusy {.global.}: bool
@@ -77,7 +76,7 @@ proc drawTicker(gpu: Gpu, s: TickerState) =
   let dc = gpu.deviceContext
   let W = s.winW.float32; let H = s.winH.float32
   let pad = HorizPadPx.float32
-  clear(dc, rgb(s.palette.bg, s.opacity.float32 / 255))
+  clear(dc, rgbColor(s.palette.bg, s.opacity.float32 / 255))
 
   if s.segments.len == 0:
     let emptyText =

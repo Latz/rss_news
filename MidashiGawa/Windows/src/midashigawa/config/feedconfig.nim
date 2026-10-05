@@ -15,6 +15,7 @@ type
     excludeTitles*: seq[string] # headlines containing any of these (case-insensitive) are hidden, this feed only
     highlightTitles*: seq[string] # headlines containing any of these (case-insensitive) are highlighted, this feed only
     refreshIntervalMinutes*: int # 0 = use Config.refreshIntervalMinutes; otherwise this feed's own polling cadence
+    minItemsPerFeed*: int # 0 = use Config.minItemsPerFeed; otherwise this feed's own minimum of always-kept headlines
 
 proc newFeed*(url: string, customName = ""): FeedConfig =
   FeedConfig(url: url, customName: customName, enabled: true, lastStatus: "Untested")
@@ -73,6 +74,11 @@ proc effectiveRefreshMinutes*(feed: FeedConfig, globalMinutes: int): int =
   ## it hasn't set one (refreshIntervalMinutes == 0).
   if feed.refreshIntervalMinutes > 0: feed.refreshIntervalMinutes else: globalMinutes
 
+proc effectiveMinItems*(feed: FeedConfig, globalMin: int): int =
+  ## How many of the newest headlines are exempt from age removal: the feed's
+  ## own value, falling back to the app-wide default when it hasn't set one.
+  if feed.minItemsPerFeed > 0: feed.minItemsPerFeed else: globalMin
+
 proc learnFeedMeta*(feeds: var seq[FeedConfig], fetched, merged: seq[FeedResult]): bool =
   ## Records each feed's status ("OK" or the error text) from this cycle's
   ## fetch results and its own channel title from the merged (fetched or
@@ -102,6 +108,8 @@ proc feedNamesChanged*(a, b: seq[FeedConfig]): bool =
     if customNameFor(a, feed.url) != feed.customName: return true
     if excludeTitlesFor(a, feed.url) != feed.excludeTitles: return true
     if highlightTitlesFor(a, feed.url) != feed.highlightTitles: return true
+    for old in a:
+      if old.url == feed.url and old.minItemsPerFeed != feed.minItemsPerFeed: return true
 
 proc feedSummary*(feeds: seq[FeedConfig]): string =
   ## "5 feeds configured (4 active)"

@@ -6,6 +6,9 @@ import std/strutils
 import std/tables
 import winim/lean
 import winim/inc/commdlg
+import winsys
+
+export winsys # systemUsesDark
 
 proc getEditText*(hwnd: HWND, id: int): string =
   let editCtrl = GetDlgItem(hwnd, id.int32)
@@ -159,13 +162,6 @@ var
   gDark: bool
   gDarkBrush, gDarkEditBrush: HBRUSH
   gForceDark = -1  # theme preset: -1 follow Windows, 0 light, 1 dark
-
-proc systemUsesDark*(): bool =
-  ## Windows Settings > Personalization > Colors > "Choose your default app mode".
-  var v, size: DWORD = 4
-  result = RegGetValueW(HKEY_CURRENT_USER,
-    r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-    "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr v, addr size) == 0 and v == 0
 
 proc setDialogTheme*(force: int) =
   ## Theme preset for every dialog: -1 = follow the Windows app mode, 0 = light, 1 = dark.
@@ -455,16 +451,7 @@ proc registerDialogClass*(name: string, wndProc: WNDPROC) =
   ## arrow cursor); later calls with the same name do nothing.
   if name in gRegisteredClasses: return
   gRegisteredClasses.add(name)
-  var windowClass: WNDCLASSEXW
-  windowClass.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  windowClass.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  windowClass.lpfnWndProc   = wndProc
-  windowClass.hInstance     = GetModuleHandleW(nil)
-  windowClass.hbrBackground = cast[HBRUSH](COLOR_BTNFACE + 1)
-  let classNameWide         = +$name
-  windowClass.lpszClassName = classNameWide
-  windowClass.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr windowClass)
+  discard registerWindowClass(name, wndProc, UINT(CS_HREDRAW or CS_VREDRAW), cast[HBRUSH](COLOR_BTNFACE + 1))
 
 proc pickFileDialog*(hwnd: HWND, save: bool, filterLabel, filterExt, defaultName, defExt: string): string =
   ## Export (save) / import (open) file picker for one file type; "" when

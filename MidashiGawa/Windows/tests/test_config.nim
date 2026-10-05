@@ -202,90 +202,6 @@ suite "config.loadConfig":
       check c.feeds[0].highlightTitles == newSeq[string]()
       check c.feeds[0].refreshIntervalMinutes == 0
 
-suite "config.loadSeenItems / saveSeenItems":
-  test "missing file returns an empty table":
-    let path = tempPath("noseen")
-    let items = loadSeenItems(path)
-    check items.len == 0
-
-  test "malformed JSON returns an empty table":
-    withTempFile(path, "badseen"):
-      writeFile(path, "not json at all")
-      let items = loadSeenItems(path)
-      check items.len == 0
-
-  test "old plain-array format migrates keys to epoch time":
-    withTempFile(path, "oldformat"):
-      writeFile(path, """["https://a.example/1", "https://a.example/2"]""")
-      let items = loadSeenItems(path)
-      check items.len == 2
-      check items["https://a.example/1"] == fromUnix(0)
-      check items["https://a.example/2"] == fromUnix(0)
-
-  test "current object format round-trips key -> Time":
-    withTempFile(path, "currentformat"):
-      var items = initOrderedTable[string, Time]()
-      items["https://a.example/1"] = fromUnix(1000)
-      items["https://a.example/2"] = fromUnix(2000)
-      saveSeenItems(items, path)
-      let loaded = loadSeenItems(path)
-      check loaded.len == 2
-      check loaded["https://a.example/1"] == fromUnix(1000)
-      check loaded["https://a.example/2"] == fromUnix(2000)
-
-  test "saving caps to the newest 500 entries":
-    withTempFile(path, "capped"):
-      var items = initOrderedTable[string, Time]()
-      for i in 0 ..< 505:
-        items["key" & $i] = fromUnix(i.int64)
-      saveSeenItems(items, path)
-      let loaded = loadSeenItems(path)
-      check loaded.len == 500
-      # the 5 oldest (smallest timestamps) should have been dropped
-      for i in 0 ..< 5:
-        check not loaded.hasKey("key" & $i)
-      # the newest should have survived
-      check loaded.hasKey("key504")
-      check loaded.hasKey("key104")
-
-  test "fewer than the cap are all preserved":
-    withTempFile(path, "uncapped"):
-      var items = initOrderedTable[string, Time]()
-      items["only"] = fromUnix(42)
-      saveSeenItems(items, path)
-      let loaded = loadSeenItems(path)
-      check loaded.len == 1
-      check loaded["only"] == fromUnix(42)
-
-  test "headlines still listed in a feed are never trimmed, however old":
-    withTempFile(path, "keepold"):
-      var items = initOrderedTable[string, Time]()
-      for i in 0 ..< 505:
-        items["key" & $i] = fromUnix(i.int64)
-      saveSeenItems(items, path, keep = toHashSet(["key0", "key1"]))
-      let loaded = loadSeenItems(path)
-      check loaded.len == 500
-      check loaded["key0"] == fromUnix(0)
-      check loaded["key1"] == fromUnix(1)
-      # the two listed entries take their room from the oldest unlisted ones
-      for i in 2 ..< 7:
-        check not loaded.hasKey("key" & $i)
-      check loaded.hasKey("key7")
-      check loaded.hasKey("key504")
-
-  test "more listed headlines than the cap are all kept":
-    withTempFile(path, "keepall"):
-      var items = initOrderedTable[string, Time]()
-      var keep = initHashSet[string]()
-      for i in 0 ..< 510:
-        items["key" & $i] = fromUnix(i.int64)
-        keep.incl("key" & $i)
-      items["unlisted"] = fromUnix(9999)
-      saveSeenItems(items, path, keep = keep)
-      let loaded = loadSeenItems(path)
-      check loaded.len == 510
-      check not loaded.hasKey("unlisted")
-
 suite "config.defaultFeedState":
   test "a brand-new feed is always due":
     let st = defaultFeedState()
@@ -293,71 +209,6 @@ suite "config.defaultFeedState":
     check st.disabled == false
     check st.etag == ""
     check st.lastModified == ""
-
-suite "config.loadFeedStates / saveFeedStates":
-  test "missing file returns an empty table":
-    let path = tempPath("nofeedstate")
-    let states = loadFeedStates(path)
-    check states.len == 0
-
-  test "malformed JSON returns an empty table":
-    withTempFile(path, "badfeedstate"):
-      writeFile(path, "not json at all")
-      let states = loadFeedStates(path)
-      check states.len == 0
-
-  test "round trip preserves every field":
-    withTempFile(path, "feedstateroundtrip"):
-      var states = initTable[string, FeedState]()
-      states["https://a.example/rss"] = FeedState(
-        etag: "\"abc123\"",
-        lastModified: "Wed, 01 Jan 2025 00:00:00 GMT",
-        lastCheckedAt: fromUnix(1000),
-        lastSuccessAt: fromUnix(900),
-        consecutiveNoChangeCount: 3,
-        consecutiveErrorCount: 1,
-        consecutive404Count: 2,
-        nextEligibleCheck: fromUnix(2000),
-        disabled: false,
-        lastStatus: 200,
-      )
-      saveFeedStates(states, path)
-      let loaded = loadFeedStates(path)
-      check loaded.len == 1
-      check loaded["https://a.example/rss"] == states["https://a.example/rss"]
-
-  test "a disabled feed round-trips its disabled flag":
-    withTempFile(path, "feedstatedisabled"):
-      var states = initTable[string, FeedState]()
-      states["https://dead.example/rss"] = FeedState(disabled: true, consecutive404Count: 9)
-      saveFeedStates(states, path)
-      let loaded = loadFeedStates(path)
-      check loaded["https://dead.example/rss"].disabled == true
-      check loaded["https://dead.example/rss"].consecutive404Count == 9
-
-  test "a partial/older-version record loads what it can, rest stays default":
-    withTempFile(path, "feedstatepartial"):
-      writeFile(path, """{"https://a.example/rss": {"etag": "\"v1\""}}""")
-      let loaded = loadFeedStates(path)
-      check loaded["https://a.example/rss"].etag == "\"v1\""
-      check loaded["https://a.example/rss"].disabled == false
-
-suite "config.pruneFeedStates":
-  test "drops entries for URLs no longer in the feed list":
-    var states = initTable[string, FeedState]()
-    states["https://keep.example/rss"] = FeedState()
-    states["https://gone.example/rss"] = FeedState()
-    let pruned = pruneFeedStates(states, @["https://keep.example/rss"])
-    check pruned.len == 1
-    check pruned.hasKey("https://keep.example/rss")
-    check not pruned.hasKey("https://gone.example/rss")
-
-  test "keeps everything when all URLs are still valid":
-    var states = initTable[string, FeedState]()
-    states["https://a.example/rss"] = FeedState()
-    states["https://b.example/rss"] = FeedState()
-    let pruned = pruneFeedStates(states, @["https://a.example/rss", "https://b.example/rss"])
-    check pruned.len == 2
 
 suite "config: advanced options":
   test "new fields round-trip through save/load":
@@ -547,6 +398,24 @@ suite "config: feed helpers":
     check effectiveRefreshMinutes(feed, 30) == 30
     feed.refreshIntervalMinutes = 5
     check effectiveRefreshMinutes(feed, 30) == 5
+
+  test "effectiveMinItems falls back to the global default when unset":
+    var feed = newFeed("https://a")
+    check effectiveMinItems(feed, 3) == 3
+    feed.minItemsPerFeed = 1
+    check effectiveMinItems(feed, 3) == 1
+
+  test "minItemsPerFeed defaults to 3 and round-trips global and per feed":
+    check defaultConfig().minItemsPerFeed == 3
+    let path = getTempDir() / "midashigawa_minitems_test.json"
+    defer: removeFile(path)
+    var c = defaultConfig()
+    c.minItemsPerFeed = 5
+    c.feeds[0].minItemsPerFeed = 2
+    saveConfig(c, path)
+    let loaded = loadConfig(path)
+    check loaded.minItemsPerFeed == 5
+    check loaded.feeds[0].minItemsPerFeed == 2
 
   test "withFeedNames replaces the prefix only for feeds with a custom name":
     let feeds = @[newFeed("https://a", "Alpha"), newFeed("https://b")]

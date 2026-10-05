@@ -4,7 +4,10 @@
 ## configio.nim.
 
 import std/os
+import midashigawa_common/ageconfig
 import ./feedconfig
+
+export ageconfig # configuredMaxAgeSeconds, removeAfterSeconds, dimOldAfterSeconds, ageSettingsChanged
 
 type
   TimestampMode* = enum
@@ -32,6 +35,7 @@ type
     scrollSpeedPxPerSec*: int
     feedTimeoutSec*: int
     maxItemsPerFeed*: int
+    minItemsPerFeed*: int # a feed always keeps its newest N headlines, even past the remove-old age; 0 = off
     oldAfterDays*: int
     oldAfterHours*: int
     removeOldItems*: bool
@@ -73,6 +77,7 @@ proc defaultConfig*(): Config =
     scrollSpeedPxPerSec: 80,
     feedTimeoutSec: 10,
     maxItemsPerFeed: 10,
+    minItemsPerFeed: 3,
     oldAfterDays: 0,
     oldAfterHours: 0,
     removeOldItems: false,
@@ -103,28 +108,6 @@ proc defaultConfig*(): Config =
     screenName: "",
   )
 
-proc configuredMaxAgeSeconds*(days, hours: int): int =
-  ## The "mark item as old after" threshold from Settings, in seconds.
-  days * 86400 + hours * 3600
-
-# "Remove" mode auto-expires old items; "dim" mode leaves them in and just
-# recolors them. Only one of the two is ever non-zero -- see
-# gState.removeAfterSecs/oldAfterSeconds (tickerwindow/state.nim),
-# which these feed.
-proc removeAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
-  if removeOldItems: maxAgeSeconds else: 0
-
-proc dimOldAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
-  if removeOldItems: 0 else: maxAgeSeconds
-
-proc ageSettingsChanged*(a, b: Config): bool =
-  ## Whether the age-related fields differ between two configs -- used to
-  ## decide whether a settings save needs to trigger an immediate refresh
-  ## (remove mode only filters at fetch time, so a threshold/basis change
-  ## otherwise wouldn't take effect until the next scheduled refresh).
-  a.ageBasis != b.ageBasis or a.removeOldItems != b.removeOldItems or
-    a.oldAfterDays != b.oldAfterDays or a.oldAfterHours != b.oldAfterHours
-
 proc migrateConfigDir*() =
   ## One-time migration from the old "desktopticker" AppData folder name,
   ## so existing settings/seen/feedstate survive the app's rename.
@@ -148,6 +131,7 @@ proc sanitize*(cfg: var Config) =
   cfg.scrollSpeedPxPerSec = max(1, cfg.scrollSpeedPxPerSec)
   cfg.feedTimeoutSec = clamp(cfg.feedTimeoutSec, 1, 300)
   cfg.maxItemsPerFeed = max(1, cfg.maxItemsPerFeed)
+  cfg.minItemsPerFeed = max(0, cfg.minItemsPerFeed)
   cfg.oldAfterDays = max(0, cfg.oldAfterDays)
   cfg.oldAfterHours = max(0, cfg.oldAfterHours)
   cfg.fontPointSize = clamp(cfg.fontPointSize, 6, 72)

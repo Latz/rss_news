@@ -3,8 +3,11 @@
 ## (tickerwindow/) uses. Deliberately free of Win32 (only depends on ./model)
 ## so it is testable on its own -- see tests/test_tickerlayout.nim.
 
-import std/[strutils, times, hashes, uri, math]
+import std/math
 import ./model
+import midashigawa_common/tickerlayout
+
+export tickerlayout # headlineKey, firstVisibleIndex, segmentIndexAt, formatAddedTime: shared with Wayland
 
 type
   Segment* = object
@@ -28,81 +31,6 @@ proc toUtf16Z*(s: string): seq[uint16] =
   result = newSeq[uint16](wide.len + 1)
   for i in 0 ..< wide.len:
     result[i] = cast[uint16](wide[i])
-
-proc formatAddedTime*(t: Time): string =
-  ## Renders the local clock time a headline was first seen, e.g. "16:23".
-  t.local().format("HH:mm")
-
-proc normalizeLink(link: string): string =
-  ## Light, conservative URL normalization for dedup purposes: strips a
-  ## #fragment and one trailing slash, lowercases scheme+host only (path and
-  ## query stay case-sensitive -- some servers do treat paths that way).
-  ## Deliberately does NOT strip tracking query params (utm_* etc.) -- a
-  ## much larger and more failure-prone scope than this needs to cover.
-  if link.len == 0:
-    return link
-  try:
-    var parsedUri = parseUri(link)
-    parsedUri.scheme = parsedUri.scheme.toLowerAscii()
-    parsedUri.hostname = parsedUri.hostname.toLowerAscii()
-    parsedUri.anchor = ""
-    if parsedUri.path.len > 1 and parsedUri.path[^1] == '/':
-      parsedUri.path = parsedUri.path[0 ..< ^1]
-    $parsedUri
-  except ValueError:
-    link
-
-proc headlineKey*(h: Headline): string =
-  ## Identity used to detect "seen before" across refreshes, in priority
-  ## order:
-  ##  1. guid/id -- namespaced by feedUrl, since RSS/Atom only guarantee
-  ##     guid uniqueness WITHIN a feed, not globally.
-  ##  2. normalized link -- NOT namespaced by feedUrl, preserving the
-  ##     existing behavior where two different feeds linking to the
-  ##     identical article URL dedupe together.
-  ##  3. content hash of title+summary -- namespaced by feedUrl (a hash
-  ##     collision across unrelated feeds isn't inherently meaningful),
-  ##     used only when neither guid nor link is available, so the item
-  ##     isn't left unidentifiable (which would make it look "new" on
-  ##     every refresh).
-  if h.guid.len > 0:
-    h.feedUrl & "#" & h.guid
-  elif h.link.len > 0:
-    normalizeLink(h.link)
-  else:
-    h.feedUrl & "#" & $hash(h.title & "\n" & h.summary)
-
-proc firstVisibleIndex*(segments: seq[Segment], minEndX: int): int =
-  ## Index of the first segment whose endX > minEndX, found by binary
-  ## search over the monotonically increasing endX values built by
-  ## buildSegments. Used to skip straight to the first on-screen segment in
-  ## the draw loop (and for hit-testing) instead of scanning every segment
-  ## every frame. Returns segments.len if every segment ends at or before
-  ## minEndX.
-  var low = 0
-  var high = segments.len
-  while low < high:
-    let middle = (low + high) div 2
-    if segments[middle].endX <= minEndX:
-      low = middle + 1
-    else:
-      high = middle
-  result = low
-
-proc segmentIndexAt*(segments: seq[Segment], totalWidth, scrollX, x: int): int =
-  ## Index of the headline segment under widget-local x, given the current
-  ## scroll offset, or -1 when nothing matches (e.g. a separator gap). The
-  ## ticker loops the whole segment list end to end, so x is wrapped into
-  ## [0, totalWidth) with `mod` first -- this is what makes hovering/clicking
-  ## work on the second, looped-back copy too. Binary search via
-  ## firstVisibleIndex, since endX increases monotonically.
-  if totalWidth <= 0 or segments.len == 0:
-    return -1
-  var contentX = (x - scrollX) mod totalWidth
-  if contentX < 0:
-    contentX += totalWidth
-  let idx = firstVisibleIndex(segments, contentX)
-  if idx < segments.len and contentX >= segments[idx].startX: idx else: -1
 
 proc sameLayout*(a, b: seq[Segment]): bool =
   ## True when both layouts draw identically in position/text, so a new

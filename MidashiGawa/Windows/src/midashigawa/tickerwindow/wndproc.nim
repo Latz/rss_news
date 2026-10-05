@@ -4,6 +4,7 @@
 import std/locks
 import winim/lean
 import winim/shell
+import winsys
 import ./state
 import ./fonts
 import ./tooltip
@@ -54,7 +55,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     else: discard
     result = 0
 
-  of WM_FETCHDONE:
+  of WmFetchDone:
     if not gState.onFetchDone.isNil: gState.onFetchDone()
     result = 0
 
@@ -102,11 +103,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
                              cursorPos.y - gState.dragStartY, 0, 0,
                              SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
     else:
-      var trackEvent: TTRACKMOUSEEVENT
-      trackEvent.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
-      trackEvent.dwFlags   = TME_LEAVE
-      trackEvent.hwndTrack = hwnd
-      discard TrackMouseEvent(addr trackEvent)
+      trackMouseLeave(hwnd)
 
       var newKey = ""
       if mouseX >= gState.winH and mouseX < gState.winW - HorizPadPx:
@@ -212,11 +209,7 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     hideTooltip(gState)
     # The modal move loop's mouse capture swallows the pending WM_MOUSELEAVE;
     # re-arm it (posts immediately if the cursor is already outside).
-    var trackEvent: TTRACKMOUSEEVENT
-    trackEvent.cbSize    = DWORD(sizeof(TTRACKMOUSEEVENT))
-    trackEvent.dwFlags   = TME_LEAVE
-    trackEvent.hwndTrack = hwnd
-    discard TrackMouseEvent(addr trackEvent)
+    trackMouseLeave(hwnd)
     requestRender()
     if not gState.onGeomChanged.isNil: gState.onGeomChanged()
     result = 0

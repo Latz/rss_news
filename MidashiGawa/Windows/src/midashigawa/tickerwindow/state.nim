@@ -3,6 +3,7 @@
 
 import std/[times, tables, locks, os]
 import winim/lean
+import winsys
 import ../model
 import ../tickerlayout
 import ../theme
@@ -36,7 +37,6 @@ const
   TIMER_REFRESH*   = 3
   TIMER_HOLD*      = 4    # press-and-hold: switch to the move cursor before any movement
   HoldMs*          = 300
-  WM_FETCHDONE*    = WM_APP + 1  # posted by fetcher.nim once a refresh cycle's results are ready
 
 template GET_X*(lp: LPARAM): int32 = int32(cast[int16](lp and 0xFFFF))   # signed: monitors left of the primary have negative x
 template GET_Y*(lp: LPARAM): int32 = int32(cast[int16]((lp shr 16) and 0xFFFF))

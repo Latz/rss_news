@@ -4,6 +4,7 @@
 
 import std/[times, tables, locks]
 import winim/lean
+import winsys
 import ./model
 import ./tickerlayout
 import ./theme
@@ -11,13 +12,17 @@ import ./tickerwindow/[state, fonts, segments, render, tooltip, wndproc]
 
 export state, fonts
 
-proc setHeadlines*(feedResults: seq[FeedResult]) =
+proc setHeadlines*(feedResults: seq[FeedResult],
+                   feedMinItems: Table[string, int] = initTable[string, int]()) =
+  ## feedMinItems: per feed URL, how many of its newest headlines are exempt
+  ## from age removal (items arrive newest-first), so a feed never goes empty.
   var keptHeadlines: seq[Headline] = @[]
   var suppressed: seq[SuppressedHeadline] = @[]
   let now = getTime()
   for fr in feedResults:
     if not fr.ok: continue
-    for item in fr.items:
+    let minKeep = feedMinItems.getOrDefault(fr.url, 0)
+    for idx, item in fr.items:
       var headline = item
       let key = headlineKey(item)
       if gState.seenTimes.hasKey(key):
@@ -27,7 +32,7 @@ proc setHeadlines*(feedResults: seq[FeedResult]) =
         headline.isNew         = gState.hasLoadedOnce
         headline.firstSeenTime = now
         gState.seenTimes[key] = now
-      if gState.removeAfterSecs > 0:
+      if gState.removeAfterSecs > 0 and idx >= minKeep:
         let ageTime = if gState.useAddedDate: headline.firstSeenTime else: headline.publishedTime
         let age = now - ageTime
         if age > initDuration(seconds = gState.removeAfterSecs):
@@ -58,9 +63,7 @@ proc getWindowPos*(): tuple[x, y, w: int] =
 proc setAlwaysOnTop*(on: bool) =
   gState.alwaysOnTop = on
   if gState.hwnd == HWND(0): return
-  let z = if on: HWND_TOPMOST else: HWND_NOTOPMOST
-  discard SetWindowPos(gState.hwnd, z, 0, 0, 0, 0,
-                        SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
+  setWindowTopmost(gState.hwnd, on)
 
 proc setOpacity*(v: float) =
   gState.opacity = uint8(clamp(int(v * 255.0 + 0.5), 0, 255))
@@ -93,27 +96,9 @@ proc setRefreshInterval*(minutes: int) =
     discard SetTimer(gState.hwnd, TIMER_REFRESH, UINT(minutes * 60_000), nil)
 
 proc registerClasses*() =
-  var tickerWndClass: WNDCLASSEXW
-  tickerWndClass.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  tickerWndClass.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  tickerWndClass.lpfnWndProc   = tickerWndProc
-  tickerWndClass.hInstance     = GetModuleHandleW(nil)
-  tickerWndClass.hbrBackground = 0
-  let tickerClassName = +$TICKER_CLASS
-  tickerWndClass.lpszClassName = tickerClassName
-  tickerWndClass.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr tickerWndClass)
-
-  var tooltipWndClass: WNDCLASSEXW
-  tooltipWndClass.cbSize        = UINT(sizeof(WNDCLASSEXW))
-  tooltipWndClass.style         = UINT(CS_HREDRAW or CS_VREDRAW)
-  tooltipWndClass.lpfnWndProc   = tipWndProc
-  tooltipWndClass.hInstance     = GetModuleHandleW(nil)
-  tooltipWndClass.hbrBackground = 0
-  let tooltipClassName = +$TOOLTIP_CLASS
-  tooltipWndClass.lpszClassName = tooltipClassName
-  tooltipWndClass.hCursor       = LoadCursorW(0, IDC_ARROW)
-  discard RegisterClassExW(addr tooltipWndClass)
+  const style = UINT(CS_HREDRAW or CS_VREDRAW)
+  discard registerWindowClass(TICKER_CLASS, tickerWndProc, style)
+  discard registerWindowClass(TOOLTIP_CLASS, tipWndProc, style)
 
 proc createTickerWindow*(x, y, w: int32; family: string; pointSize: int;
                           pxPerSec: int; alwaysOnTop: bool;

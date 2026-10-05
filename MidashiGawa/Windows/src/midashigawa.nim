@@ -4,11 +4,12 @@
 import std/[tables, sets, sequtils, times]
 import winim/lean
 import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme, autostart]
+import feedcore/identity
 import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog, wincontrols]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
-var lastGoodItems: Table[string, seq[Headline]]
+var lastGoodItems: Table[string, seq[FeedItem]]
 
 proc configuredMaxAge(): int =
   config.configuredMaxAgeSeconds(cfg.oldAfterDays, cfg.oldAfterHours)
@@ -83,7 +84,7 @@ proc activeFeedKeys(): HashSet[string] =
   result = initHashSet[string]()
   for items in lastGoodItems.values:
     for headline in items:
-      result.incl headlineKey(headline)
+      result.incl itemKey(headline)
 
 const SchedulerTickMinutes = 1
   ## The OS timer's fixed heartbeat: real per-feed cadence (global default or
@@ -118,7 +119,7 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   )
   let urls = enabledUrls(cfg.feeds)
   let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
-  if not fetchAllAsync(urls, states, seenKeys, policy, gState.hwnd, WM_FETCHDONE):
+  if not fetchAllAsync(urls, states, seenKeys, policy, wakeWindow, int(gState.hwnd)):
     # A fetch is still running; onFetchDone re-issues this once it lands.
     pendingRefresh        = true
     pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
@@ -134,13 +135,18 @@ proc applyTheme(c: Config) =
   setDialogTheme(if c.themeKind == tkSystem: -1
                  elif isDark(c.themeKind, c.customBg, false): 1 else: 0)
 
+proc feedMinItems(): Table[string, int] =
+  ## Per feed URL: how many newest headlines survive age removal.
+  for feed in cfg.feeds:
+    result[feed.url] = effectiveMinItems(feed, cfg.minItemsPerFeed)
+
 proc redisplay() =
   ## Re-lays out the ticker from the cached items (a rename or feed toggle needs no fetch).
   setHeadlines(markHighlights(cfg.feeds, cfg.highlightKeywords,
     filterExcluded(cfg.feeds, cfg.globalFilters,
-      withFeedNames(cfg.feeds, mergeFetchResults(enabledUrls(cfg.feeds), @[], lastGoodItems)),
+      withFeedNames(cfg.feeds, mergeResults(enabledUrls(cfg.feeds), @[], lastGoodItems)),
       cfg.wholeWordKeywords),
-    cfg.wholeWordKeywords))
+    cfg.wholeWordKeywords), feedMinItems())
 
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
@@ -182,7 +188,8 @@ proc onSettingsSaved(newCfg: Config) =
      cfg.parallelRequests != prev.parallelRequests:
     doRefresh(bypassSchedule = true)
   elif feedNamesChanged(prev.feeds, cfg.feeds) or cfg.globalFilters != prev.globalFilters or
-       cfg.highlightKeywords != prev.highlightKeywords or cfg.wholeWordKeywords != prev.wholeWordKeywords:
+       cfg.highlightKeywords != prev.highlightKeywords or cfg.wholeWordKeywords != prev.wholeWordKeywords or
+       cfg.minItemsPerFeed != prev.minItemsPerFeed:
     redisplay()
   refreshDebugDialog()
 
@@ -300,12 +307,12 @@ proc main() =
         feedStates[fetchResult.url] = fetchResult.newState
       feedStates = pruneFeedStates(feedStates, allUrls(cfg.feeds))
       saveFeedStates(feedStates)
-      let merged = mergeFetchResults(enabledUrls(cfg.feeds), results, lastGoodItems)
+      let merged = mergeResults(enabledUrls(cfg.feeds), results, lastGoodItems)
       # keep each feed's Status column and learned channel title current
-      if learnFeedMeta(cfg.feeds, results, merged): saveConfig(cfg)
+      if learnFeedMeta(cfg.feeds, toResults(results), merged): saveConfig(cfg)
       setHeadlines(markHighlights(cfg.feeds, cfg.highlightKeywords,
         filterExcluded(cfg.feeds, cfg.globalFilters, withFeedNames(cfg.feeds, merged), cfg.wholeWordKeywords),
-        cfg.wholeWordKeywords))
+        cfg.wholeWordKeywords), feedMinItems())
       saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
       refreshDebugDialog()
       if pendingRefresh:

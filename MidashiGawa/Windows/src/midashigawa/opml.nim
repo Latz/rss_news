@@ -5,7 +5,7 @@
 ## in the file, discarding any folder nesting other readers used.
 import std/[xmltree, xmlparser, streams, strutils]
 import ./config
-import ./config/atomicwrite
+import feedcore/atomicwrite
 
 proc feedsToOpml*(feeds: seq[FeedConfig]): string =
   var body = newElement("body")

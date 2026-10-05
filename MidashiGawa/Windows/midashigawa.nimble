@@ -7,6 +7,7 @@ bin     = @["midashigawa"]
 
 requires "nim >= 2.0.0"
 requires "winim >= 3.0.0"
+# feedcore (../../feedcore) is found via --path in the .nim.cfg files; it brings in winim, zippy and brotli
 requires "zippy >= 0.10.0"  # pure-Nim gzip/deflate decompression
 requires "brotli >= 0.1.0"  # vendors and statically compiles Brotli's C
                             # decoder -- no external DLL needed
@@ -18,7 +19,7 @@ task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:midashigawa-debug.exe src/midashigawa.nim"
 
 task test, "Run the unit and integration test suites (the GUI ones need a Windows desktop session)":
-  for f in ["test_model", "test_feedparse", "test_config", "test_opml", "test_tickerlayout", "test_fetcher",
-            "test_charset", "test_htmlsanitize", "test_winhttp", "test_compression", "test_theme",
-            "test_fetchflow", "test_gpu", "test_system", "test_ticker", "test_dialogs"]:
+  for f in ["test_config", "test_opml", "test_tickerlayout",
+            "test_theme",
+            "test_system", "test_ticker", "test_dialogs"]:
     exec "nim c -r -d:debug --hints:off --app:console --path:tests -o:tests/" & f & ".exe tests/" & f & ".nim"
