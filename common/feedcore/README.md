@@ -23,7 +23,7 @@ Apps convert `FeedItem` to their own article type at the fetch boundary
 (see each app's `fetcher.nim`) and pass a `NotifyProc` (e.g. `PostMessageW`
 to their window) or just poll `pollResults()` on a timer.
 
-Consumers find the package through `--path:"../../../feedcore/src"`
+Consumers find the package through `--path:"../../../common/feedcore/src"`
 (`*.nim.cfg`). Tests: `nimble test` in this directory.
 
 ## What is not in here

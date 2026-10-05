@@ -7,7 +7,7 @@ Three programs that show RSS/Atom feeds, and the libraries they share.
 | `MidashiGawa/Windows` | floating headline ticker for Windows (Nim, Win32 + Direct2D) |
 | `MidashiGawa/Wayland` | the same ticker for KDE Plasma on Wayland (Nim + Qt6) |
 | `newsboard/Windows` | calm news board with optional AI ranking (Nim, Win32 + Direct2D + Dear ImGui) |
-| `feedcore` | feed loading shared by all three: fetch, decode, parse, schedule, JSON/state helpers |
+| `common/feedcore` | feed loading shared by all three: fetch, decode, parse, schedule, JSON/state helpers |
 | `MidashiGawa/common` | what only the two MidashiGawa programs share: model, ticker layout, seen history, age settings |
 | `Windows/gpu` | `wingpu`: Direct2D / DirectWrite / DirectComposition bindings (MidashiGawa + Newsboard) |
 | `Windows/winhttp` | WinHTTP client, the Windows transport backend of `feedcore/http` |

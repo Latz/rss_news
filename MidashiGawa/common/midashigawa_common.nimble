@@ -5,8 +5,8 @@ license = "MIT"
 srcDir  = "src"
 
 requires "nim >= 2.0.0"
-# feedcore (../../feedcore) is found via --path in the apps' .nim.cfg files.
+# feedcore (../../common/feedcore) is found via --path in the apps' .nim.cfg files.
 
 task test, "Run the test suites":
   for f in ["test_tickerlayout", "test_seenfile", "test_model"]:
-    exec "nim c -r -d:debug -d:ssl --hints:off --app:console --path:src --path:../../feedcore/src -o:tests/" & f & ".exe tests/" & f & ".nim"
+    exec "nim c -r -d:debug -d:ssl --hints:off --app:console --path:src --path:../../common/feedcore/src -o:tests/" & f & ".exe tests/" & f & ".nim"

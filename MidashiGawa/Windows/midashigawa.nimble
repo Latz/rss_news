@@ -7,7 +7,7 @@ bin     = @["midashigawa"]
 
 requires "nim >= 2.0.0"
 requires "winim >= 3.0.0"
-# feedcore (../../feedcore) is found via --path in the .nim.cfg files; it brings in winim, zippy and brotli
+# feedcore (../../common/feedcore) is found via --path in the .nim.cfg files; it brings in winim, zippy and brotli
 requires "zippy >= 0.10.0"  # pure-Nim gzip/deflate decompression
 requires "brotli >= 0.1.0"  # vendors and statically compiles Brotli's C
                             # decoder -- no external DLL needed
