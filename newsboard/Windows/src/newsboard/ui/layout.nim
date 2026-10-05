@@ -1,0 +1,289 @@
+## Pure view logic (no Win32): which article is the hero, which fill the
+## compact rows, the window regions, hit-testing and relative timestamps.
+
+import std/[times, algorithm, strutils, unicode, tables, sets, math, sequtils]
+import ../model, ../config, ../dedup, ../localrank
+
+type
+  Box* = object
+    x*, y*, w*, h*: float32
+
+  ClusterInfo* = object
+    ## Everything the UI needs about a story: the lead article plus the other
+    ## articles of the same story that were folded into it.
+    members*: int         # articles in the story, lead included
+    others*: seq[string]  # distinct source names besides the lead's own
+    sourceIdx*: seq[int]  # board index of one article per other publisher (parallel to `others`), newest first
+    pubs*: seq[string]    # independent publishers in the story, lead's first
+    effScore*: int        # AI score, +1 per extra source (max +2), +/- time adjustment, within 1..10
+    latest*: Time         # newest member's time -- what the story is sorted by
+
+  HeroLock* = object
+    ## The story currently pinned as hero of a tab and since when (see selectView).
+    key*: string          # headlineKey of the lead article, "" = nothing pinned
+    since*: Time
+
+  View* = object
+    hero*: int            # board index, -1 if the tab has no articles
+    heroKey*: string      # headlineKey of the hero ("" if none), for the caller's HeroLock
+    rows*: seq[int]       # board indices, newest first
+    info*: Table[int, ClusterInfo]  # for the hero and the rows (keyed by board index)
+    hidden*: int          # rated stories below the minimum score, not shown
+    excluded*: int        # stories hit by the reader's exclusion list, not shown
+    leadScores*: seq[tuple[key: string, score: int]]  # trendKey + effective score of every shown story (for trend.recordScores)
+
+  Regions* = object
+    tabBar*, hero*, status*: Box
+    rows*: seq[Box]
+    closeBtn*, gearBtn*: Box
+
+const
+  Pad* = 16'f32
+  TabBarH* = 44'f32
+  StatusH* = 26'f32
+  BreakingScore* = 10  # effective score from which a story gets the breaking accent (= 100/100)
+  HeroH* = 184'f32
+  MaxPerSource* = 2   # rows per feed before other feeds get a turn
+  DiversityPenalty* = 1.0   # score points a row loses per article of its topic already shown
+  AgePenaltyPerDay* = 1.0   # score points a story loses per day of age when picking rows
+  FreshHours*       = 6     # stories younger than this get FreshBonus
+  StaleHours*       = 24    # stories older than this lose StalePenalty (unless timeless)
+  FreshBonus*       = 1     # = +10..15 on a 100-point scale
+  StalePenalty*     = 2     # = -20 on a 100-point scale
+  RoundupCap*       = 5     # link dumps / weekly reviews / podcasts never score above this (= 50/100)
+  PreferredBonus*   = 1     # breaking news, first reports and technical analyses are preferred
+  PreferredCategoryBonus* = 1   # stories in one of the reader's preferred categories
+  AvoidedCategoryPenalty* = 1   # ... and the opposite: categories the reader wants to see less of
+  UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
+  HeuristicMaxScore* = 7    # fallback scores stay below a confident AI top rating
+  MentionBonus      = 0.5   # fallback score: +50 % per additional publisher covering the story
+  FreshnessSpanHours = 36   # fallback score: freshness falls linearly to its floor over this time
+  FreshnessFloor    = 0.25
+
+proc contains*(box: Box, px, py: float32): bool =
+  px >= box.x and px < box.x + box.w and py >= box.y and py < box.y + box.h
+
+proc inTab(headline: Headline, tab: string): bool =
+  tab == AllTab or sameCategory(headline.category, tab)
+
+const HeroTextMaxChars* = 500   # most characters of article text the hero shows
+
+proc heroText*(headline: Headline): string =
+  ## Text under the hero headline: the feed's full content when it adds something beyond the
+  ## teaser, else the AI's one-liner, else the teaser.
+  if headline.body.len > headline.summary.len: headline.body
+  elif headline.aiSummary.len > 0: headline.aiSummary
+  else: headline.summary
+
+proc tooltipSources*(headline: Headline, info: ClusterInfo): seq[string] =
+  ## Source names for the row tooltip: the row's own source first, then the other publishers of the story.
+  let own = if headline.feedTitle.len > 0: headline.feedTitle else: publisherOf(headline)
+  if own.len > 0: result.add(own)
+  for name in info.others:
+    if name.len > 0 and name notin result: result.add(name)
+
+proc tooltipText*(headline: Headline): string =
+  ## Short text for the row tooltip: the AI's one-liner, else the feed teaser, else the full content.
+  if headline.aiSummary.len > 0: headline.aiSummary
+  elif headline.summary.len > 0: headline.summary
+  else: headline.body
+
+const
+  LongTopSeconds* = 2 * 3600   # on top of an editorial feed this long counts even a little further down
+  EditorialBonus* = 1
+  BurstMinPublishers* = 3      # publishers within dedup.BurstWindowSeconds for the burst bonus
+  BurstMaxAgeSeconds* = 3 * 3600
+  BurstBonus* = 1
+
+proc editorialBonus*(headline: Headline, now: Time): int =
+  ## +1 when the editors put the story near the top of their feed: in the first EditorialTopSlots places,
+  ## or for at least LongTopSeconds within the first EditorialKeepSlots. 0 for chronological feeds.
+  if headline.feedPos in 1 .. EditorialTopSlots: return EditorialBonus
+  if headline.feedPos in 1 .. EditorialKeepSlots and headline.topSince > 0 and
+     now.toUnix() - headline.topSince >= LongTopSeconds: return EditorialBonus
+  0
+
+proc burstBonus*(headline: Headline, ageSeconds: int64): int =
+  ## +1 for a fresh story that BurstMinPublishers publishers bring within two hours: breaking character.
+  if headline.burst >= BurstMinPublishers and ageSeconds <= BurstMaxAgeSeconds: BurstBonus else: 0
+
+proc trendKey*(headline: Headline): string =
+  ## Key of the story's score history: unrated stories get their own ("u:"), so the jump from the local
+  ## estimate to the AI's rating never counts as rising.
+  (if headline.aiDone: "" else: "u:") & headlineKey(headline)
+
+proc heuristicScore*(mentions: int, ageSeconds: int64, base: float = UnratedScore): int =
+  ## Local stand-in for the AI score (API down, rate-limited, no key): `base` (UnratedScore, or what
+  ## localrank.predictBase learned), raised by every additional publisher covering the story and
+  ## lowered as it ages. 1..HeuristicMaxScore.
+  let freshness = clamp(1.0 - ageSeconds.float / (FreshnessSpanHours * 3600).float, FreshnessFloor, 1.0)
+  let raw = base * (1.0 + MentionBonus * (max(mentions, 1) - 1).float) * freshness
+  clamp(int(round(raw)), 1, HeuristicMaxScore)
+
+proc isBreaking*(headline: Headline, info: ClusterInfo): bool =
+  ## Rated story with an effective score of at least BreakingScore.
+  headline.aiDone and info.effScore >= BreakingScore
+
+proc timeAdjust*(ageSecs: int64, timeless: bool): int =
+  ## Score adjustment for the age of a story: fresh news is lifted, day-old news
+  ## sinks, except for timeless pieces (exclusive interviews, deep analyses).
+  if ageSecs < FreshHours * 3600: FreshBonus
+  elif ageSecs > StaleHours * 3600 and not timeless: -StalePenalty
+  else: 0
+
+proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
+                 now: Time = getTime(), minScore: int = 0,
+                 lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
+                 dismissed: HashSet[string] = initHashSet[string](),
+                 preferred: seq[string] = @[], avoided: seq[string] = @[], excluded: seq[string] = @[],
+                 interest: InterestProfile = InterestProfile(),
+                 ratingModel: RatingModel = RatingModel()): View =
+  ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
+  ## hero = most important story (effective AI score, then recency) among those
+  ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
+  ## Rated stories below `minScore` are hidden (counted in `hidden`); unrated
+  ## ones always show. Without AI scores this degrades to plain "newest first".
+  ## Stories whose lead key is in `dismissed` (reader feedback) are left out entirely.
+  ## Sticky hero: while `lock` (the previous hero) is younger than `holdSeconds` and still
+  ## eligible, it stays hero unless another story reaches `breakScore` and outscores it.
+  result.hero = -1
+  let byKey = keyIndex(board)
+  template leadOf(boardIndex: int): int = leadIndex(board, byKey, boardIndex)
+  var clusterInfo = initTable[int, ClusterInfo]()
+  for boardIndex, headline in board:
+    clusterInfo[boardIndex] = ClusterInfo(members: 1, latest: headline.displayTime(), pubs: @[publisherOf(headline)])
+  for boardIndex, headline in board:
+    let lead = leadOf(boardIndex)
+    if lead == boardIndex: continue
+    var leadInfo = clusterInfo[lead]
+    inc leadInfo.members
+    let publisher = publisherOf(headline)
+    if publisher notin leadInfo.pubs:   # "independent" = a different publisher, not just a different feed
+      leadInfo.pubs.add(publisher)
+      leadInfo.others.add(if headline.feedTitle.len > 0: headline.feedTitle else: publisher)
+      leadInfo.sourceIdx.add(boardIndex)
+    if headline.displayTime() > leadInfo.latest: leadInfo.latest = headline.displayTime()
+    clusterInfo[lead] = leadInfo
+  for boardIndex, headline in board:
+    var storyInfo = clusterInfo[boardIndex]
+    if headline.aiDone:
+      var score = headline.score + min(storyInfo.others.len, 2) + timeAdjust((now - storyInfo.latest).inSeconds, headline.timeless)
+      if headline.contentType in ["breaking", "analysis"]: score += PreferredBonus
+      if preferred.anyIt(sameCategory(it, headline.category)): score += PreferredCategoryBonus
+      if avoided.anyIt(sameCategory(it, headline.category)): score -= AvoidedCategoryPenalty
+      score = clamp(score, 1, 10)
+      if headline.contentType == "roundup": score = min(score, RoundupCap)
+      storyInfo.effScore = score
+    elif headline.score > 0:   # being re-rated: the previous rating stays visible
+      storyInfo.effScore = headline.score
+    else:   # unrated: local fallback from mentions x freshness
+      storyInfo.effScore = clamp(heuristicScore(max(storyInfo.pubs.len, headline.mentions), (now - storyInfo.latest).inSeconds,
+                                                 predictBase(ratingModel, headline)) + interestBonus(interest, headline) +
+                                 editorialBonus(headline, now) + burstBonus(headline, (now - storyInfo.latest).inSeconds),
+                                 1, HeuristicMaxScore)   # learned base + the reader's own interests
+    clusterInfo[boardIndex] = storyInfo
+
+  var candidates: seq[int]   # board indices of the story leads shown in this tab
+  for boardIndex, headline in board:
+    if leadOf(boardIndex) != boardIndex or not inTab(headline, tab): continue
+    if dismissed.len > 0 and headlineKey(headline) in dismissed: continue   # hidden by the reader
+    if excluded.len > 0 and isExcluded(headline, excluded):   # the reader's exclusion list (category or title word)
+      inc result.excluded
+      continue
+    if headline.contentType == "sponsored":   # advertising never shows, whatever the minimum score
+      inc result.hidden
+      continue
+    if minScore > 0 and headline.aiDone and clusterInfo[boardIndex].effScore < minScore:
+      inc result.hidden
+      continue
+    candidates.add(boardIndex)
+  candidates.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
+  for candidate in candidates:
+    result.leadScores.add((key: trendKey(board[candidate]), score: clusterInfo[candidate].effScore))
+  if candidates.len == 0: return
+  let cutoff = now - initDuration(seconds = heroMaxAgeSecs)
+  var best = -1
+  for candidate in candidates: # newest-first, so ties on score keep the newer story
+    if clusterInfo[candidate].latest < cutoff: continue
+    if best < 0 or clusterInfo[candidate].effScore > clusterInfo[best].effScore: best = candidate
+  result.hero = if best >= 0: best else: candidates[0]
+  if holdSeconds > 0 and lock.key.len > 0 and (now - lock.since).inSeconds < holdSeconds:
+    for candidate in candidates:
+      if headlineKey(board[candidate]) != lock.key: continue
+      let lockedStillFresh = clusterInfo[candidate].latest >= cutoff
+      let breaksThrough = clusterInfo[result.hero].effScore >= breakScore and
+                          clusterInfo[result.hero].effScore > clusterInfo[candidate].effScore
+      if lockedStillFresh and not breaksThrough: result.hero = candidate
+      break
+  result.heroKey = headlineKey(board[result.hero])
+  # Rows: greedy pick by  score - age penalty - topic-repeat penalty. A topic
+  # (category) already on screen -- the hero counts -- costs DiversityPenalty
+  # points, so between stories of *similar* score the one from a new topic wins,
+  # while a clearly more important story still beats variety. One chatty feed
+  # is additionally capped at MaxPerSource rows in a first pass (leftovers fill
+  # free slots afterwards). Ties go to the newer story (candidates is newest-first).
+  var perSource = initCountTable[string]()
+  var perTopic = initCountTable[string]()
+  perSource.inc(board[result.hero].feedUrl)
+  perTopic.inc(board[result.hero].category)
+  var taken = initHashSet[int]()
+  taken.incl(result.hero)
+  proc rank(boardIndex: int): float =
+    let score = clusterInfo[boardIndex].effScore.float
+    let ageDays = max(0.0, (now - clusterInfo[boardIndex].latest).inSeconds.float / 86400.0)
+    score - AgePenaltyPerDay * ageDays - DiversityPenalty * perTopic.getOrDefault(board[boardIndex].category).float
+  for capped in [true, false]:
+    while result.rows.len < subRows:
+      var best = -1
+      var bestRank = 0.0
+      for candidate in candidates:
+        if candidate in taken: continue
+        if capped and perSource.getOrDefault(board[candidate].feedUrl) >= MaxPerSource: continue
+        let candidateRank = rank(candidate)
+        if best < 0 or candidateRank > bestRank: best = candidate; bestRank = candidateRank
+      if best < 0: break
+      taken.incl(best)
+      perSource.inc(board[best].feedUrl)
+      perTopic.inc(board[best].category)
+      result.rows.add(best)
+  result.rows.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
+  result.info = initTable[int, ClusterInfo]()
+  result.info[result.hero] = clusterInfo[result.hero]
+  for rowBoardIndex in result.rows: result.info[rowBoardIndex] = clusterInfo[rowBoardIndex]
+
+proc computeRegions*(width, height: float32, subRows: int): Regions =
+  result.tabBar = Box(x: 0, y: 0, w: width, h: TabBarH)
+  result.closeBtn = Box(x: width - TabBarH, y: 0, w: TabBarH, h: TabBarH)
+  result.gearBtn = Box(x: width - TabBarH - 32, y: 0, w: 32, h: TabBarH)   # sits right next to the close button
+  result.status = Box(x: 0, y: height - StatusH, w: width, h: StatusH)
+  result.hero = Box(x: Pad, y: TabBarH + 8, w: width - 2 * Pad, h: HeroH)
+  let top = result.hero.y + HeroH + 10
+  let availableHeight = result.status.y - 6 - top
+  let rowH = max(24'f32, min(40'f32, availableHeight / max(subRows, 1).float32))
+  for row in 0 ..< subRows:
+    result.rows.add(Box(x: Pad, y: top + row.float32 * rowH, w: width - 2 * Pad, h: rowH))
+
+proc rowAt*(regions: Regions, px, py: float32): int =
+  ## Index into `rows` under the point, or -1.
+  for row, box in regions.rows:
+    if box.contains(px, py): return row
+  -1
+
+proc relativeTime*(articleTime, now: Time): string =
+  ## Short German relative stamp: "gerade eben", "vor 5 Min", "vor 3 Std", "gestern", "12.03.".
+  if articleTime.toUnix() <= 0: return ""
+  let ageSeconds = (now - articleTime).inSeconds
+  if ageSeconds < 0: return articleTime.local().format("HH:mm")
+  if ageSeconds < 60: "gerade eben"
+  elif ageSeconds < 3600: "vor " & $(ageSeconds div 60) & " Min"
+  elif ageSeconds < 86400: "vor " & $(ageSeconds div 3600) & " Std"
+  elif ageSeconds < 2 * 86400: "gestern"
+  else: articleTime.local().format("dd.MM.")
+
+proc tabNames*(categories: seq[string]): seq[string] =
+  @[AllTab] & categories
+
+proc clipTitle*(title: string, maxRunes: int): string =
+  ## Cuts to `maxRunes` characters (on a rune boundary) with a trailing "…".
+  let runes = title.strip().toRunes()
+  if runes.len <= maxRunes: $runes else: $runes[0 ..< maxRunes] & "…"
