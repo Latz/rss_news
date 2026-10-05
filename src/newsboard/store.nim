@@ -67,7 +67,7 @@ proc headlineFromJson*(node: JsonNode): Headline =
     if node.hasKey(key) and node[key].kind == JString: node[key].str else: ""
   proc intOf(key: string): int =
     if node.hasKey(key) and node[key].kind == JInt: node[key].getInt() else: 0
-  result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stripPlaceholder(stringOf("summary")), body: stringOf("body"), imageUrl: stringOf("imageUrl"),
+  result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stripPlaceholder(stringOf("summary")), body: stripPlaceholder(stringOf("body")), imageUrl: stringOf("imageUrl"),
                     feedTitle: stringOf("feedTitle"), published: stringOf("published"), guid: stringOf("guid"),
                     feedUrl: stringOf("feedUrl"), category: stringOf("category"), aiSummary: stringOf("aiSummary"),
                     heroTitle: stringOf("heroTitle"), reasoning: stringOf("reasoning"), clusterOf: stringOf("clusterOf"), contentType: stringOf("contentType"),
@@ -356,7 +356,7 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
       continue # seen before but aged out of the cache: don't resurrect it
     var headline = item
     headline.summary = stripPaywallBoilerplate(stripPlaceholder(headline.summary))
-    headline.body = stripPaywallBoilerplate(headline.body)   # "Lesen Sie weiter mit Abo" is not a summary
+    headline.body = stripPaywallBoilerplate(stripPlaceholder(headline.body))   # "Lesen Sie weiter mit Abo" is not a summary
     if minTeaserChars > 0 and headline.summary.len < minTeaserChars:
       seen[key] = now.toUnix()   # optional hard filter: remembered, so it is not re-examined every refresh
       continue
