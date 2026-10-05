@@ -55,8 +55,11 @@ story at most 3 h old give +1). The rising arrow now also works for unrated stor
 Categories (the tabs) are created and kept up to date by the AI: it assigns every rated article a short category, reusing the existing
 ones and adding a new one only while tab places are free (at most 8 tabs besides "Alle"; a category needs 2 articles from the last 48 h,
 the order is kept in `categories.json`). In the settings window the reader can add *preferred categories* (one per line, `ai.preferredCategories`):
-they are always the first tabs, the AI sorts stories there first, and their stories get +1 score. "Kategorien zuruecksetzen" starts the
-automatic ones over (then "Alle neu bewerten"). Without AI only "Alle" and the preferred tabs exist.
+they are always the first tabs, the AI sorts stories there first, and their stories get +1 score. The opposite, *Seltener anzeigen*
+(`ai.avoidedCategories`), gives -1 score. *Ausschließen* (`ai.excludedTerms`, default `Sport` and `Fußball`; an emptied list stays empty) hides stories completely: an entry hits the AI's category
+(case-insensitive) or a word in the title (word start, at least 3 characters: "Sport" hits "Sportler", not "Transport"). Excluded stories are
+not sent to the AI, get no tab and show up again when the entry is removed; the status bar counts them. Without AI only "Alle" and the
+preferred tabs exist.
 
 The hero shows the importance as ten dots (●●●●●●●●●○ = 9 of 10) and as a thin bar along the top edge of the card whose width follows the
 score; from 8 on both turn orange.

@@ -5,6 +5,7 @@
 ## sitting next to the exe wins (portable use).
 
 import std/[json, os, strutils, sequtils]
+from std/unicode import toLower, runeLen, runeSubStr
 import ./atomicwrite, ./model
 
 type
@@ -29,6 +30,8 @@ type
     useClicks*: bool    # feed the reader's recent clicks into the prompt as interest hints
     interests*: string  # free text: topics the reader cares about, added to the AI prompt
     preferredCategories*: seq[string]  # reader's own category tabs: always shown first, favoured by the AI (+1 score)
+    avoidedCategories*: seq[string]    # the opposite: stories there rank lower (-1 score), no tab priority
+    excludedTerms*: seq[string]        # categories or title words that hide a story completely (and keep it from the AI)
 
   Settings* = object
     refreshMinutes*: int
@@ -66,13 +69,26 @@ proc normalizeCategories*(raw: seq[string]): seq[string] =
     result.add(clean)
     if result.len >= MaxTabs: break
 
+proc normalizeTerms*(raw: seq[string]): seq[string] =
+  ## The exclusion list (categories or title words): single-line, trimmed, at most MaxTermChars characters,
+  ## no empty or duplicate (case-insensitive) entries, at most MaxExcludedTerms.
+  for name in raw:
+    var clean = name.splitWhitespace().join(" ")
+    if clean.runeLen > MaxTermChars: clean = clean.runeSubStr(0, MaxTermChars).strip()
+    if clean.len == 0 or result.anyIt(it.toLower() == clean.toLower()): continue
+    result.add(clean)
+    if result.len >= MaxExcludedTerms: break
+
+const DefaultExcludedTerms* = @["Sport", "Fußball"]   # excluded until the reader changes the list (an empty list stays empty)
+
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            heroHoldHours: 3, heroBreakScore: 10,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, snippetChars: 200, embeddings: false,
-                          embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: "", preferredCategories: @[]))
+                          embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: "", preferredCategories: @[],
+                          excludedTerms: DefaultExcludedTerms))
 
 proc defaultFeeds*(): FeedsConfig =
   FeedsConfig(
@@ -131,11 +147,19 @@ proc parseSettings*(text: string): Settings =
       intField(aiNode, "maxBatch", result.ai.maxBatch, 1, 100)
       intField(aiNode, "timeoutSec", result.ai.timeoutSec, 5, 300)
       strField(aiNode, "interests", result.ai.interests)
-      if aiNode.hasKey("preferredCategories") and aiNode["preferredCategories"].kind == JArray:
+      proc categoryList(key: string): seq[string] =
         var raw: seq[string]
-        for item in aiNode["preferredCategories"]:
+        if aiNode.hasKey(key) and aiNode[key].kind == JArray:
+          for item in aiNode[key]:
+            if item.kind == JString: raw.add(item.str)
+        normalizeCategories(raw)
+      result.ai.preferredCategories = categoryList("preferredCategories")
+      result.ai.avoidedCategories = categoryList("avoidedCategories")
+      if aiNode.hasKey("excludedTerms") and aiNode["excludedTerms"].kind == JArray:
+        var raw: seq[string]
+        for item in aiNode["excludedTerms"]:
           if item.kind == JString: raw.add(item.str)
-        result.ai.preferredCategories = normalizeCategories(raw)
+        result.ai.excludedTerms = normalizeTerms(raw)
       boolField(aiNode, "useClicks", result.ai.useClicks)
       boolField(aiNode, "reasoning", result.ai.reasoning)
       intField(aiNode, "minScore", result.ai.minScore, 0, 10)
@@ -156,7 +180,7 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
     "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
            "apiKey": settings.ai.apiKey, "maxBatch": settings.ai.maxBatch, "timeoutSec": settings.ai.timeoutSec,
-           "interests": settings.ai.interests, "preferredCategories": settings.ai.preferredCategories,
+           "interests": settings.ai.interests, "preferredCategories": settings.ai.preferredCategories, "avoidedCategories": settings.ai.avoidedCategories, "excludedTerms": settings.ai.excludedTerms,
            "useClicks": settings.ai.useClicks,
            "reasoning": settings.ai.reasoning, "minScore": settings.ai.minScore, "maxAgeHours": settings.ai.maxAgeHours, "snippetChars": settings.ai.snippetChars,
            "embeddings": settings.ai.embeddings, "embeddingModel": settings.ai.embeddingModel,

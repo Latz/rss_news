@@ -20,7 +20,7 @@ type MainValues* = object
   enabled*, useClicks*: bool
   apiKey*, model*, interests*: string
   minScore*: int
-  preferredCategories*: seq[string]
+  preferredCategories*, avoidedCategories*, excludedTerms*: seq[string]
 
 proc mergeDraft*(draft: AiSettings, main: MainValues): AiSettings =
   ## The settings to save: the draft (initial values plus what the advanced window applied) with the
@@ -33,6 +33,8 @@ proc mergeDraft*(draft: AiSettings, main: MainValues): AiSettings =
   result.interests = main.interests
   result.minScore = clamp(main.minScore, 0, 10)
   result.preferredCategories = main.preferredCategories
+  result.avoidedCategories = main.avoidedCategories
+  result.excludedTerms = main.excludedTerms
 
 proc feedNameFromUrl*(url: string): string =
   ## A readable source name for a feed without one: the host without "www." / "feeds.".

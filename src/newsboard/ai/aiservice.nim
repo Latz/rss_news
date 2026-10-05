@@ -160,7 +160,7 @@ const
   SystemPromptHead = """Redakteur: priorisiert Schlagzeilen. Eingabe je Zeile: id|Quellencode|Alter|Titel|Teaser (Codes: "Quellen:"). Ausgabe NUR JSON, je zu bewertender id ein Eintrag, bekannte Meldungen (ids > 1000) nicht bewerten:
 {"items":[{"i":1,"c":"Kategorie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
 {"i":"id",
-"c":"category: 1-2 deutsche Woerter; zuerst Bevorzugt, dann vorhandene Kategorien; nur wenn keine passt und weniger als 8 Kategorien existieren, eine neue anlegen, sonst Sonstiges",
+"c":"category: 1-2 deutsche Woerter; zuerst Bevorzugt, dann vorhandene Kategorien (Vermeiden: passt eine Meldung dorthin, genau diesen Namen nehmen); nur wenn keine passt und weniger als 8 Kategorien existieren, eine neue anlegen, sonst Sonstiges",
 "s":"importance_score 1-10: 9-10 Krise, Katastrophe, Eilmeldung, sehr breite Wirkung; 7-8 ueberregional bedeutsam; 4-6 Routine, Hintergrund, Analyse; 1-3 Lokales, Boulevard, Werbung. Ganze Skala, meist 3-6",
 "u":"one_line_summary: deutscher Satz, max. 120 Zeichen, ohne Titelwiederholung; NUR wenn s >= 6, sonst leer",
 "r":"story_ref: dasselbe konkrete Ereignis in mehreren Zeilen (auch bekannte): bei allen die id der informativsten (bekannte bevorzugt), sonst eigene id",
@@ -187,7 +187,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
                        interests: string = "", clicks: ClickStats = ClickStats(),
                        known: seq[AiItem] = @[], reasoning: bool = false,
                        now: Time = getTime(), topics: TopicHints = TopicHints(),
-                       preferred: seq[string] = @[]): string =
+                       preferred: seq[string] = @[], avoided: seq[string] = @[]): string =
   let cats = categories.filterIt(it.len > 0)
   const weekdays = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
   let local = now.local()
@@ -249,6 +249,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
         # requests, which the API caches at a discount (from 1024 tokens on)
         "Kategorien: [" & cats.join(", ") & "]\n" &
         (if preferred.len > 0: "Bevorzugt: [" & preferred.join(", ") & "]\n" else: "") &
+        (if avoided.len > 0: "Vermeiden: [" & avoided.join(", ") & "]\n" else: "") &
         interestLine & topicLines & nowLine & clickLine &
         legend & knownBlock & "Neu:\n" & lines}],
     "response_format": {"type": "json_schema",
@@ -401,11 +402,12 @@ proc eligibleForAi*(headline: Headline, maxAgeHours: int, now: Time = getTime())
   maxAgeHours <= 0 or (now - headline.displayTime()).inSeconds <= maxAgeHours.int64 * 3600
 
 proc pendingForAi*(board: seq[Headline], maxBatch: int, maxAgeHours: int = 0,
-                   now: Time = getTime()): seq[int] =
+                   now: Time = getTime(), excluded: seq[string] = @[]): seq[int] =
   ## Board indices still worth sending: unrated, not out of retries, not folded into another
-  ## story (clusterOf) and not too old, newest first, capped at maxBatch.
+  ## story (clusterOf), not too old and not on the reader's exclusion list, newest first, capped at maxBatch.
   for boardIndex, headline in board:
-    if not headline.aiDone and headline.aiTries < MaxAiTries and headline.clusterOf.len == 0 and eligibleForAi(headline, maxAgeHours, now):
+    if not headline.aiDone and headline.aiTries < MaxAiTries and headline.clusterOf.len == 0 and eligibleForAi(headline, maxAgeHours, now) and
+       not isExcluded(headline, excluded):
       result.add(boardIndex)
   # board is kept newest-first by the caller; just cap
   if result.len > maxBatch: result.setLen(maxBatch)
@@ -427,7 +429,7 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
                             buildRequestBody(items, categories, ai.model, ai.interests,
                                              if ai.useClicks: clicks else: ClickStats(),
                                              known, ai.reasoning, topics = (if ai.useClicks: topics else: TopicHints()),
-                                             preferred = ai.preferredCategories), apiKey)
+                                             preferred = ai.preferredCategories, avoided = ai.avoidedCategories), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return AiOutcome(ok: false, error: "HTTP " & $response.statusCode)
     result = parseAiResponse(response.body, items.mapIt(it.id), categories, known.mapIt(it.id))

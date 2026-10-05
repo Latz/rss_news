@@ -109,6 +109,8 @@ type
     pagesWithoutImage: HashSet[string]   # article links whose page gave no image (this session)
     dismissed: HashSet[string]   # headlineKeys the reader hid (signals.json)
     preferredCategories: seq[string]   # the reader's preferred categories (score bonus)
+    avoidedCategories: seq[string]     # the categories to see less of (score penalty)
+    excludedTerms: seq[string]         # categories / title words that hide a story completely
     interest: InterestProfile          # local prioritisation of unrated stories (localrank.nim)
     ratingModel: RatingModel
     alwaysOnTop*: bool
@@ -249,7 +251,8 @@ proc recompute(app: var App) =
   let lock = app.heroLocks.getOrDefault(app.activeTab)
   app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
                         lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore,
-                        dismissed = app.dismissed, preferred = app.preferredCategories,
+                        dismissed = app.dismissed, preferred = app.preferredCategories, avoided = app.avoidedCategories,
+                        excluded = app.excludedTerms,
                         interest = app.interest, ratingModel = app.ratingModel)
   recordScores(app.trend, app.view.leadScores)
   if app.expandedHeroKey != app.view.heroKey: app.expandedHeroKey = ""
@@ -276,8 +279,11 @@ proc setCategories*(categories: seq[string]) =
   requestRender()
 
 proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int = 0, heroBreakScore: int = 10,
-                     preferredCategories: seq[string] = @[]) =
+                     preferredCategories: seq[string] = @[], avoidedCategories: seq[string] = @[],
+                     excludedTerms: seq[string] = @[]) =
   gApp.preferredCategories = preferredCategories
+  gApp.avoidedCategories = avoidedCategories
+  gApp.excludedTerms = excludedTerms
   gApp.subRows = subRows
   gApp.minScore = minScore
   gApp.heroMaxAgeSecs = heroMaxAgeHours * 3600
@@ -678,6 +684,7 @@ proc drawStatus(deviceContext: ComP, app: var App) =
   let statusBar = app.regions.status
   var leftText = if app.loaded: $app.board.len & " Meldungen" else: "Lade Feeds…"
   if app.view.hidden > 0: leftText.add("  ·  " & $app.view.hidden & " ausgeblendet")
+  if app.view.excluded > 0: leftText.add("  ·  " & $app.view.excluded & " ausgeschlossen")
   if app.lastUpdate.toUnix() > 0: leftText.add("  ·  aktualisiert " & app.lastUpdate.local().format("HH:mm"))
   drawText(deviceContext, app.statusFont, leftText, Box(x: Pad, y: statusBar.y, w: statusBar.w * 0.55, h: statusBar.h), app.gpu.brushes[brOld])
   drawText(deviceContext, app.statusFont, app.aiState, Box(x: statusBar.w * 0.55, y: statusBar.y, w: statusBar.w * 0.45 - Pad, h: statusBar.h),

@@ -39,12 +39,11 @@ var
   gRerate: proc (ai: AiSettings): int
   gGetTopics: proc (): TopicHints
   gResetTopics: proc ()
-  gResetCategories: proc ()
   gCategories: seq[string]
   # the fields (text ones are fixed-size buffers, see imguilite.toBuffer)
   gProvider: int
   gEnabled, gUseClicks: bool
-  gKey, gModel, gInterests, gPreferred: string
+  gKey, gModel, gInterests, gPreferred, gAvoided, gExcluded: string
   gMinScore: int
   gStatus: string
   gRows: seq[FeedRow]        # the feed list being edited
@@ -56,7 +55,9 @@ var
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
              model: fromBuffer(gModel).strip(), interests: fromBuffer(gInterests).strip(), minScore: gMinScore,
-             preferredCategories: fromBuffer(gPreferred).splitLines())   # cleaned up by the caller
+             preferredCategories: fromBuffer(gPreferred).splitLines(),
+             avoidedCategories: fromBuffer(gAvoided).splitLines(),
+             excludedTerms: fromBuffer(gExcluded).splitLines())   # cleaned up by the caller
 
 proc currentSettings(): AiSettings = mergeDraft(gDraft, mainValues())
 
@@ -156,16 +157,16 @@ proc drawAiTab(dialog: GlassDialog) =
 proc drawCategoriesTab() =
   let innerWidth = ContentWidth - 28
   if beginCard("##categories", 14, ContentY, ContentWidth, ContentHeight):
-    cursor(14, 14); imguilite.text("Bevorzugte Kategorien")
-    cursor(14, 38); help("eine pro Zeile", innerWidth)
-    cursor(14, 62); discard inputMultiline("##preferred", gPreferred, innerWidth, 150)
-    cursor(14, 226)
-    help("Stehen immer vorn, die KI ordnet Meldungen bevorzugt dort ein (+1 Score). Freie Tab-Plätze " &
-         "(höchstens 8) füllt die KI mit weiteren Kategorien aus den aktuellen Meldungen.", innerWidth)
-    cursor(14, ContentHeight - 14 - 32)
-    if button("Kategorien zurücksetzen", 240, 32):
-      if not gResetCategories.isNil: gResetCategories()
-      gStatus = "Automatische Kategorien zurückgesetzt – „Alle Meldungen neu bewerten“ baut sie neu auf."
+    cursor(14, 12); imguilite.text("Bevorzugte Kategorien")
+    cursor(14, 34); help("eine pro Zeile · immer vorn, +1 Score · freie Tab-Plätze (höchstens 8) füllt die KI", innerWidth)
+    cursor(14, 54); discard inputMultiline("##preferred", gPreferred, innerWidth, 60)
+    cursor(14, 124); imguilite.text("Seltener anzeigen")
+    cursor(14, 146); help("eine pro Zeile · das Gegenteil: -1 Score", innerWidth)
+    cursor(14, 166); discard inputMultiline("##avoided", gAvoided, innerWidth, 60)
+    cursor(14, 236); imguilite.text("Ausschließen")
+    cursor(14, 258); help("eine pro Zeile · Kategorie oder Stichwort im Titel (z. B. Sport, Fußball): ausgeblendet, nicht an die KI gesendet",
+                          innerWidth)
+    cursor(14, 278); discard inputMultiline("##excluded", gExcluded, innerWidth, 60)
   endCard()
 
 proc drawFeedsTab() =
@@ -232,7 +233,7 @@ proc drawContents(dialog: GlassDialog) =
 proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          onSave: proc (ai: AiSettings), onRerate: proc (ai: AiSettings): int,
                          onClearClicks: proc (): int, getTopics: proc (): TopicHints,
-                         onResetTopics: proc (), onResetCategories: proc (),
+                         onResetTopics: proc (),
                          feeds: seq[FeedDef], onSaveFeeds: proc (feeds: seq[FeedDef]),
                          getDebug: proc (): string) =
   if gOpen:
@@ -243,7 +244,6 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gClearClicks = onClearClicks
   gGetTopics = getTopics
   gResetTopics = onResetTopics
-  gResetCategories = onResetCategories
   gSaveFeeds = onSaveFeeds
   gGetDebug = getDebug
   gOriginalFeeds = feeds
@@ -262,6 +262,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gModel = toBuffer(ai.model)
   gInterests = toBuffer(ai.interests)
   gPreferred = toBuffer(ai.preferredCategories.join("\n"))
+  gAvoided = toBuffer(ai.avoidedCategories.join("\n"))
+  gExcluded = toBuffer(ai.excludedTerms.join("\n"))
   gMinScore = clamp(ai.minScore, 0, 10)
   gStatus = ""
   gDialog = openGlassDialog(owner, "Einstellungen", ClientWidth, ClientHeight, 40, false,

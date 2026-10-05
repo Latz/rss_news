@@ -29,6 +29,7 @@ type
     rows*: seq[int]       # board indices, newest first
     info*: Table[int, ClusterInfo]  # for the hero and the rows (keyed by board index)
     hidden*: int          # rated stories below the minimum score, not shown
+    excluded*: int        # stories hit by the reader's exclusion list, not shown
     leadScores*: seq[tuple[key: string, score: int]]  # trendKey + effective score of every shown story (for trend.recordScores)
 
   Regions* = object
@@ -52,6 +53,7 @@ const
   RoundupCap*       = 5     # link dumps / weekly reviews / podcasts never score above this (= 50/100)
   PreferredBonus*   = 1     # breaking news, first reports and technical analyses are preferred
   PreferredCategoryBonus* = 1   # stories in one of the reader's preferred categories
+  AvoidedCategoryPenalty* = 1   # ... and the opposite: categories the reader wants to see less of
   UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
   HeuristicMaxScore* = 7    # fallback scores stay below a confident AI top rating
   MentionBonus      = 0.5   # fallback score: +50 % per additional publisher covering the story
@@ -133,7 +135,8 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
                  now: Time = getTime(), minScore: int = 0,
                  lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
                  dismissed: HashSet[string] = initHashSet[string](),
-                 preferred: seq[string] = @[], interest: InterestProfile = InterestProfile(),
+                 preferred: seq[string] = @[], avoided: seq[string] = @[], excluded: seq[string] = @[],
+                 interest: InterestProfile = InterestProfile(),
                  ratingModel: RatingModel = RatingModel()): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
   ## hero = most important story (effective AI score, then recency) among those
@@ -167,6 +170,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       var score = headline.score + min(storyInfo.others.len, 2) + timeAdjust((now - storyInfo.latest).inSeconds, headline.timeless)
       if headline.contentType in ["breaking", "analysis"]: score += PreferredBonus
       if preferred.anyIt(sameCategory(it, headline.category)): score += PreferredCategoryBonus
+      if avoided.anyIt(sameCategory(it, headline.category)): score -= AvoidedCategoryPenalty
       score = clamp(score, 1, 10)
       if headline.contentType == "roundup": score = min(score, RoundupCap)
       storyInfo.effScore = score
@@ -183,6 +187,9 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   for boardIndex, headline in board:
     if leadOf(boardIndex) != boardIndex or not inTab(headline, tab): continue
     if dismissed.len > 0 and headlineKey(headline) in dismissed: continue   # hidden by the reader
+    if excluded.len > 0 and isExcluded(headline, excluded):   # the reader's exclusion list (category or title word)
+      inc result.excluded
+      continue
     if headline.contentType == "sponsored":   # advertising never shows, whatever the minimum score
       inc result.hidden
       continue

@@ -32,7 +32,7 @@ var
 proc refreshTabs() =
   ## Recomputes the tabs from the preferred categories and the AI's categories of the recent articles.
   let preferred = normalizeCategories(settings.ai.preferredCategories)
-  let updated = updateTabs(preferred, autoTabOrder, board)
+  let updated = updateTabs(preferred, autoTabOrder, board.filterIt(not isExcluded(it, settings.ai.excludedTerms)))
   let order = automaticTabs(updated, preferred)
   if order != autoTabOrder:
     autoTabOrder = order
@@ -68,7 +68,7 @@ proc startAi() =
   if not aiAvailable(settings.ai):
     setStatus(aiStatus()); return
   if aiBusy(): return
-  let pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours)
+  let pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours, excluded = settings.ai.excludedTerms)
   if pending.len == 0: return
   aiKeysInFlight = pending.mapIt(headlineKey(board[it]))
   let context = knownContext(board, pending, pending.mapIt(board[it]))
@@ -106,9 +106,14 @@ proc adoptAiSettings(aiSettings: AiSettings) =
   ## The settings window's values become the live settings (preferred categories cleaned up).
   settings.ai = aiSettings
   settings.ai.preferredCategories = normalizeCategories(aiSettings.preferredCategories)
+  settings.ai.excludedTerms = normalizeTerms(aiSettings.excludedTerms)
+  settings.ai.avoidedCategories = @[]   # a category is either preferred or avoided
+  for name in normalizeCategories(aiSettings.avoidedCategories):
+    if not settings.ai.preferredCategories.anyIt(sameCategory(it, name)): settings.ai.avoidedCategories.add(name)
   saveSettings(settings)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
-                 settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories)
+                 settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
+                 settings.ai.excludedTerms)
   refreshTabs()
 
 proc startPipeline() =
@@ -215,7 +220,7 @@ proc openInEditor(path: string) =
 proc promptPreview(): string =
   ## The request the next AI call would send (same inputs as `startAi`): the still-unrated articles, or the
   ## newest ones as a sample when nothing is pending. The JSON schema of the response is left out.
-  var pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours)
+  var pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours, excluded = settings.ai.excludedTerms)
   var heading = "KI-PROMPT (nächste Anfrage, " & $pending.len & " offene Meldungen)"
   if pending.len == 0:
     for boardIndex in 0 ..< min(board.len, 5): pending.add(boardIndex)
@@ -227,7 +232,7 @@ proc promptPreview(): string =
                               if settings.ai.useClicks: clickStats(clicks) else: ClickStats(),
                               context.items, settings.ai.reasoning,
                               topics = (if settings.ai.useClicks: topicHints else: TopicHints()),
-                              preferred = settings.ai.preferredCategories)
+                              preferred = settings.ai.preferredCategories, avoided = settings.ai.avoidedCategories)
   let request = parseJson(body)
   result = heading & " · Modell " & request["model"].getStr() & ", temperature 0\n\n"
   for message in request["messages"]:
@@ -291,7 +296,8 @@ proc main() =
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
-                 settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories)
+                 settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
+                 settings.ai.excludedTerms)
   refreshTabs()
   setDismissed(dismissedKeys(signals))
   setStatus(aiStatus())
@@ -329,7 +335,7 @@ proc main() =
         setStatus(aiStatus()); return 0
       for boardIndex, headline in board.mpairs:
         if boardIndex >= settings.ai.maxBatch: break
-        if not eligibleForAi(headline, settings.ai.maxAgeHours): continue   # too old to be re-rated: keep its rating
+        if not eligibleForAi(headline, settings.ai.maxAgeHours) or isExcluded(headline, settings.ai.excludedTerms): continue   # too old to be re-rated: keep its rating
         headline.aiDone = false; headline.aiTries = 0; headline.clusterOf = ""   # re-rating also redoes the clustering
         result.inc
       startAi(),
@@ -341,12 +347,6 @@ proc main() =
     proc () =
       topicHints = TopicHints()
       saveTopics(topicHints),
-    proc () =   # "Kategorien zuruecksetzen": the AI's categories start over (the preferred ones stay)
-      for headline in board.mitems: headline.category = ""
-      autoTabOrder = @[]
-      saveTabs(autoTabOrder)
-      saveArticles(board)
-      refreshUi(),
     feedsCfg.feeds,
     proc (feeds: seq[FeedDef]) =   # the feed list edited in the settings window
       feedsCfg.feeds = feeds

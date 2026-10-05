@@ -2,6 +2,7 @@
 ## feed parser copied from MidashiGawa), per-feed HTTP state and fetch results.
 
 import std/[times, strutils]
+from std/unicode import toLower, runeLen, lastRune, isAlpha
 
 const
   FallbackCategory* = "Sonstiges"   # the AI's category when nothing fits; never gets a tab
@@ -68,6 +69,30 @@ type
 proc sameCategory*(first, second: string): bool =
   ## Category names compare case-insensitively ("umwelt" is "Umwelt").
   first.len > 0 and first.toLowerAscii() == second.toLowerAscii()
+
+const
+  MaxExcludedTerms* = 30
+  MaxTermChars* = 40
+  MinTermChars* = 3  # shorter exclusion terms only match a category name, never a word in a title
+
+proc isExcluded*(headline: Headline, terms: seq[string]): bool =
+  ## The reader's exclusion list: a term hits the story when it is the AI's category (case-insensitive)
+  ## or a word in the title. Title matches start at a word boundary and may continue ("Sport" hits
+  ## "Sportler" and "Fussball-EM", not "Transport").
+  if terms.len == 0: return false
+  let title = headline.title.toLower()
+  for term in terms:
+    if sameCategory(term, headline.category): return true
+    let needle = term.toLower()
+    if needle.runeLen < MinTermChars: continue
+    var start = title.find(needle)
+    while start >= 0:
+      var boundary = start == 0
+      if not boundary:
+        let before = lastRune(title, start - 1)[0]
+        boundary = not (before.isAlpha or (before.int < 128 and char(before.int) in Digits))
+      if boundary: return true
+      start = title.find(needle, start + 1)
 
 proc defaultFeedState*(): FeedState =
   FeedState(nextEligibleCheck: fromUnix(0))
