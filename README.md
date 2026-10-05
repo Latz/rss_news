@@ -27,3 +27,6 @@ The old branches stay reachable under `refs/archive/`:
     git log refs/archive/midashigawa/advanced    # theme presets, comments (not merged; paths without the MidashiGawa/ prefix)
     git log refs/archive/midashigawa/master
     git log refs/archive/newsboard/origin-main
+
+A plain `git clone` does not copy `refs/archive/`; fetch them with
+`git fetch <remote> "refs/archive/*:refs/archive/*"`.
