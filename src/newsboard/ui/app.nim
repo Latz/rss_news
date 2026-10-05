@@ -648,7 +648,8 @@ proc drawTabs(deviceContext: ComP, app: var App) =
       tabX += width + 8
   else:
     for tabPos, name in app.tabs:
-      let tabWidth = measure(app.tabFont, name) + 26
+      let tabWidth = measure(app.tabFont, name) + 18
+      if tabX + tabWidth > app.regions.gearBtn.x - Pad: break   # no room left: never reach into the gear icon
       let tabRect = Box(x: tabX, y: 0, w: tabWidth, h: bar.h)
       app.tabRects.add(tabRect)
       let active = name == app.activeTab
@@ -656,9 +657,9 @@ proc drawTabs(deviceContext: ComP, app: var App) =
         fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brAccentSoft])
       elif tabPos == app.hoverTab:
         fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brGlass])
-      drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 13, y: 0, w: tabWidth - 13, h: bar.h),
+      drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 9, y: 0, w: tabWidth - 9, h: bar.h),
                if active: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
-      tabX += tabWidth + 4
+      tabX += tabWidth + 2
   # gear icon: ring + 8 teeth + hole, from ellipses (only axis-aligned primitives exist)
   let gear = app.regions.gearBtn
   let gearX = gear.x + gear.w / 2
