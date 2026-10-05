@@ -502,6 +502,18 @@ suite "junk filter":
     check stripPaywallBoilerplate("Der Kanzler tritt zurück. Lesen Sie weiter mit Abo.") == "Der Kanzler tritt zurück."
     check stripPaywallBoilerplate("Nur für Abonnenten sichtbar") == ""
     check stripPaywallBoilerplate("Normale Meldung ohne Werbung im Text.") == "Normale Meldung ohne Werbung im Text."
+  test "a literal None / null description is no teaser; a real teaser stays":
+    check stripPlaceholder("None") == "" and stripPlaceholder(" null ") == "" and stripPlaceholder("N/A") == ""
+    check stripPlaceholder("None of the above was expected.") == "None of the above was expected."
+    check stripPlaceholder("") == ""
+    var board: seq[Headline]
+    var seen = initTable[string, int64]()
+    var item = hl("Rollerfahrer stirbt", "http://z")
+    item.summary = "None"
+    discard mergeNew(board, @[item], seen, FeedsConfig())
+    check board.len == 1 and board[0].summary == ""
+    let reloaded = headlineFromJson(toJson(Headline(title: "T", link: "l", summary: "None")))
+    check reloaded.summary == ""
   test "mergeNew: ads and empty podcasts are classified locally and skip the AI; paywall text is stripped":
     var board: seq[Headline]
     var seen = initTable[string, int64]()
@@ -1085,6 +1097,48 @@ suite "auto categories":
     let view = selectView(board, AllTab, 7 * 24 * 3600, 3, preferred = @["Politik"])
     check view.info[1].effScore == view.info[0].effScore + PreferredCategoryBonus
     check selectView(board, "POLITIK", 7 * 24 * 3600, 3).hero == 1             # tabs match case-insensitively
+  test "avoided categories: saved with the settings, -1 score in the view, named in the prompt":
+    var settings = defaultSettings()
+    settings.ai.avoidedCategories = @["Sport", "Boulevard"]
+    check parseSettings($settingsToJson(settings)).ai.avoidedCategories == @["Sport", "Boulevard"]
+    check defaultSettings().ai.avoidedCategories.len == 0
+    var board = @[hl("Neutral", "a", 5, 20, "Politik"), hl("Weniger", "b", 5, 20, "sport")]
+    for h in board.mitems:
+      h.aiDone = true
+      h.feedUrl = h.title
+    let view = selectView(board, AllTab, 7 * 24 * 3600, 3, avoided = @["Sport"])
+    check view.info[1].effScore == view.info[0].effScore - AvoidedCategoryPenalty
+    let body = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), @["Politik"], "m", avoided = @["Sport"]))
+    check "Vermeiden: [Sport]" in body["messages"][1]["content"].getStr()
+    check "Vermeiden:" notin parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), @["Politik"], "m"))["messages"][1]["content"].getStr()
+  test "excluded terms: category or title word, word start only, hidden in the view and kept from the AI":
+    var settings = defaultSettings()
+    check defaultSettings().ai.excludedTerms == @["Sport", "Fußball"]            # built-in default
+    check parseSettings("{}").ai.excludedTerms == @["Sport", "Fußball"]          # a settings.json without the key keeps it
+    settings.ai.excludedTerms = @["Politik", "Wetter"]
+    check parseSettings($settingsToJson(settings)).ai.excludedTerms == @["Politik", "Wetter"]
+    settings.ai.excludedTerms = @[]
+    check parseSettings($settingsToJson(settings)).ai.excludedTerms.len == 0     # the reader cleared the list: it stays empty
+    check normalizeTerms(@[" Sport ", "sport", "", "Fuß  ball"]) == @["Sport", "Fuß ball"]
+    check isExcluded(hl("Wetter heute", "a", 5, 20, "sport"), @["Sport"])                  # category, case-insensitive
+    check isExcluded(hl("Fußball-EM: Deutschland gewinnt", "a", 5, 20, "Politik"), @["Fußball"])
+    check isExcluded(hl("Der „Fußball“ ruft", "a", 5, 20, "Politik"), @["fußball"])         # quotes are a boundary
+    check isExcluded(hl("Sportler des Jahres gewählt", "a", 5, 20, "Politik"), @["Sport"])  # the word may continue
+    check not isExcluded(hl("Transport-Streik legt Bahn lahm", "a", 5, 20, "Politik"), @["Sport"])
+    check not isExcluded(hl("KI im Alltag", "a", 5, 20, "Politik"), @["KI"])               # too short for a title match
+    check isExcluded(hl("Alltag", "a", 5, 20, "KI"), @["KI"])                                # ... but fine as a category
+    check not isExcluded(hl("Sport", "a", 5, 20, "Sport"), @[])
+    var board = @[hl("Wahl", "a", 5, 20, "Politik"), hl("Bundesliga: Spieltag", "b", 5, 20, "Sport"), hl("Derby", "c", 5, 20, "Politik")]
+    for h in board.mitems:
+      h.aiDone = true
+      h.feedUrl = h.title
+    let view = selectView(board, AllTab, 7 * 24 * 3600, 3, excluded = @["Sport", "Derby"])
+    check view.excluded == 2 and 1 notin view.rows and view.hero == 0
+    var unrated = @[hl("Fußball heute", "a", 5, 20, "Politik"), hl("Wahl", "b", 5, 20, "Politik")]
+    for h in unrated.mitems:
+      h.feedUrl = h.title
+    check pendingForAi(unrated, 10, excluded = @["Fußball"]) == @[1]
+    check pendingForAi(unrated, 10) == @[0, 1]
   test "the rating prompt carries tabs, preferred categories and the rule for new ones":
     let items = toAiItems(@[hl("T", "l")])
     let body = parseJson(buildRequestBody(items, @["Energie", "Gesundheit"], "m", preferred = @["Politik"]))

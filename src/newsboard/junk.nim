@@ -53,6 +53,11 @@ proc isPodcastTitle*(title: string): bool =
     if normalized.startsWith(word) and normalized.len > word.len and normalized[word.len].isDigit: return true
   false
 
+proc stripPlaceholder*(text: string): string =
+  ## Some feeds ship a literal "None" / "null" as the description (a script printed an empty value). That is
+  ## no teaser: it becomes "".
+  if text.strip().toLowerAscii() in ["none", "null", "nil", "undefined", "n/a", "(null)", "[object object]"]: "" else: text
+
 proc stripPaywallBoilerplate*(summary: string): string =
   ## Removes sentences that are paywall/subscription calls ("Lesen Sie weiter mit Abo.") from a
   ## teaser. A teaser that was nothing but boilerplate becomes "".
