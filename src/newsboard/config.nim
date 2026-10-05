@@ -44,6 +44,7 @@ type
     subRows*: int           # compact rows below the hero (5..7)
     windowX*, windowY*, windowW*, windowH*: int
     alwaysOnTop*: bool
+    theme*: string          # colour scheme: "auto" (follow Windows), "dark" or "light"
     windowOpacity*: int     # how opaque the main window's surface is, in percent (the rest is the blurred desktop)
     ai*: AiSettings
 
@@ -90,7 +91,7 @@ proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            heroHoldHours: 3, heroBreakScore: 10,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
-           windowOpacity: DefaultWindowOpacity,
+           windowOpacity: DefaultWindowOpacity, theme: "auto",
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, snippetChars: 200, embeddings: false,
                           embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: "", preferredCategories: @[],
@@ -145,6 +146,9 @@ proc parseSettings*(text: string): Settings =
     intField(root, "windowH", result.windowH, 320, 4000)
     boolField(root, "alwaysOnTop", result.alwaysOnTop)
     intField(root, "windowOpacity", result.windowOpacity, MinWindowOpacity, 100)
+    var theme = result.theme
+    strField(root, "theme", theme)
+    if theme in ["auto", "dark", "light"]: result.theme = theme   # anything else: stay on "auto"
     if root.hasKey("ai") and root["ai"].kind == JObject:
       let aiNode = root["ai"]
       boolField(aiNode, "enabled", result.ai.enabled)
@@ -185,7 +189,7 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "heroHoldHours": settings.heroHoldHours, "heroBreakScore": settings.heroBreakScore,
     "subRows": settings.subRows, "windowX": settings.windowX, "windowY": settings.windowY,
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
-    "windowOpacity": settings.windowOpacity,
+    "windowOpacity": settings.windowOpacity, "theme": settings.theme,
     "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
            "apiKey": settings.ai.apiKey, "maxBatch": settings.ai.maxBatch, "timeoutSec": settings.ai.timeoutSec,
            "interests": settings.ai.interests, "preferredCategories": settings.ai.preferredCategories, "avoidedCategories": settings.ai.avoidedCategories, "excludedTerms": settings.ai.excludedTerms,

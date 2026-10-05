@@ -31,8 +31,10 @@ source to open it); a ▲ marks stories whose score rose by >= 2 within 3 h (his
 Settings window (gear icon), three tabs: **Feeds** (add, remove, enable/disable, rename; saved to `feeds.json` with OK and fetched at once),
 **KI & Bewertung** (provider, AI on/off, API key, model, interests, minimum score, clicks) and **Kategorien** (the preferred
 categories). "Erweiterte Einstellungen…" opens the rarely used options (score reasoning, re-rate all,
-learned topics, clear click history, reset learned topics) and, in the tab *Darstellung*, a slider for the main window's opacity
-(`windowOpacity` in `settings.json`, 30..100 %, default 74; live preview, kept with OK). Changes in that window only take effect with OK in the settings window;
+learned topics, clear click history, reset learned topics) and, in the tab *Darstellung*, radio buttons for the colour scheme (Dunkel / Hell / Automatisch = follow Windows;
+`theme` in `settings.json`: `dark`, `light` or `auto`) and a slider for the main window's opacity
+(`windowOpacity`, 30..100 %, default 74). Both preview live on the main window and are kept with OK; dialogs that are already open
+switch on their next opening. Changes in that window only take effect with OK in the settings window;
 the data actions (clear history, reset topics / categories, re-rate) act at once. Both windows use the main window's glass look (blurred
 desktop, tinted surface, palette of the system theme); their controls are drawn by Dear ImGui (see below).
 

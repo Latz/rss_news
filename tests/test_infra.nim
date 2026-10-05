@@ -6,7 +6,7 @@ import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
 import zippy
 import newsboard/[model, dedup, store, config, atomicwrite]
 import newsboard/fetcher/[fetchschedule, feedbody, feedparse, htmlsanitize, charset, compression, winhttp]
-import newsboard/ui/[layout, dialogkit]
+import newsboard/ui/[layout, dialogkit, palette]
 
 proc item(title, link: string, guid = ""): Headline =
   Headline(title: title, link: link, guid: guid, feedUrl: "f", feedTitle: "Src")
@@ -446,3 +446,18 @@ suite "feed list editing":
     let back = parseFeeds(readFile(path))
     check back.feeds == config.feeds and back.categories == @["Technik"]
     removeFile(path)
+
+suite "colour scheme":
+  test "resolvePalette follows the reader's choice; auto follows Windows; opacity overrides the alpha":
+    let saved = gThemeMode
+    gThemeMode = tmDark
+    check resolvePalette().dark
+    gThemeMode = tmLight
+    check not resolvePalette().dark
+    gThemeMode = tmAuto
+    check resolvePalette().dark == systemUsesDark()
+    check themeModeOf("dark") == tmDark and themeModeOf("light") == tmLight and themeModeOf("auto") == tmAuto and themeModeOf("x") == tmAuto
+    check themeName(tmDark) == "dark" and themeName(tmLight) == "light" and themeName(tmAuto) == "auto"
+    check resolvePalette().withOpacity(50).tintAlpha == 0.5'f32
+    check resolvePalette().withOpacity(5).tintAlpha == 0.3'f32 and resolvePalette().withOpacity(500).tintAlpha == 1.0'f32
+    gThemeMode = saved

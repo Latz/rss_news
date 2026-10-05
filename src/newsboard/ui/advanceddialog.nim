@@ -7,7 +7,7 @@
 import std/strutils
 import winim/lean
 import ../config, ../model
-import ./dialogkit, ./glassdialog, ./imguilite
+import ./dialogkit, ./glassdialog, ./imguilite, ./palette
 
 const
   ClientWidth = 540'i32
@@ -28,6 +28,8 @@ type AdvancedActions* = object
   onResetTopics*: proc ()
   getOpacity*: proc (): int                       # the main window's opacity in percent
   onOpacity*: proc (percent: int, save: bool)     # live preview while dragging; save = OK (kept and written to settings.json)
+  getTheme*: proc (): int                         # ord(ThemeMode) of the colour scheme
+  onTheme*: proc (mode: int, save: bool)          # same pattern as onOpacity
 
 var
   gOpen: bool
@@ -36,7 +38,8 @@ var
   gReasoning: bool
   gBoost, gSuppress, gStatus: string
   gOpacity, gOriginalOpacity: int
-  gCommitted: bool          # OK was pressed: the opacity stays, otherwise the value from opening comes back
+  gTheme, gOriginalTheme: int   # ord(ThemeMode)
+  gCommitted: bool          # OK was pressed: opacity and colour scheme stay, otherwise the values from opening come back
 
 proc collect(): AiSettings =
   result = gDraft
@@ -88,13 +91,22 @@ proc drawLearnedTab() =
   endCard()
 
 proc drawLooksTab() =
-  if beginCard("##looks", CardX, ContentY, CardWidth, 120):
+  if beginCard("##scheme", CardX, ContentY, CardWidth, 74):
+    cursor(14, 12); textMuted("Farbschema")
+    cursor(FieldX, 34)
+    var changed = radio("Dunkel", gTheme, ord(tmDark))
+    sameLine(); changed = radio("Hell", gTheme, ord(tmLight)) or changed
+    sameLine(); changed = radio("Automatisch", gTheme, ord(tmAuto)) or changed
+    if changed and not gActions.onTheme.isNil:
+      gActions.onTheme(gTheme, false)   # live: the main window switches at once
+  endCard()
+  if beginCard("##looks", CardX, ContentY + 82, CardWidth, 108):
     cursor(14, 12); textMuted("Hauptfenster")
-    label("Deckkraft", 42)
-    cursor(FieldX, 42); itemWidth(FieldWidth)
+    label("Deckkraft", 40)
+    cursor(FieldX, 40); itemWidth(FieldWidth)
     if slider("##opacity", gOpacity, MinWindowOpacity, 100) and not gActions.onOpacity.isNil:
       gActions.onOpacity(gOpacity, false)   # live: the main window follows while dragging
-    cursor(FieldX, 76); help("Wie stark das Hauptfenster den Hintergrund durchscheinen lässt (100 % = undurchsichtig).", FieldWidth)
+    cursor(FieldX, 70); help("Wie stark das Hauptfenster den Hintergrund durchscheinen lässt (100 % = undurchsichtig).", FieldWidth)
   endCard()
 
 proc drawContents(dialog: GlassDialog) =
@@ -113,6 +125,7 @@ proc drawContents(dialog: GlassDialog) =
   if button("OK", 84, 32):
     if not gActions.onApply.isNil: gActions.onApply(collect())
     if not gActions.onOpacity.isNil: gActions.onOpacity(gOpacity, true)
+    if not gActions.onTheme.isNil: gActions.onTheme(gTheme, true)
     gCommitted = true
     dialog.requestClose()
   sameLine()
@@ -128,9 +141,14 @@ proc showAdvancedDialog*(owner: HWND, draft: AiSettings, keyShown: bool, actions
   gCommitted = false
   gOpacity = if actions.getOpacity.isNil: DefaultWindowOpacity else: actions.getOpacity()
   gOriginalOpacity = gOpacity
+  gTheme = if actions.getTheme.isNil: ord(tmAuto) else: actions.getTheme()
+  gOriginalTheme = gTheme
   showTopics()
   discard openGlassDialog(owner, "Erweiterte Einstellungen", ClientWidth, ClientHeight, 60, true,
                           drawContents, onClosed = proc () =
                             gOpen = false
-                            if not gCommitted and gOpacity != gOriginalOpacity and not gActions.onOpacity.isNil:
-                              gActions.onOpacity(gOriginalOpacity, false))   # cancelled / closed: back to the old look
+                            if gCommitted: return   # cancelled / closed: back to the old look
+                            if gOpacity != gOriginalOpacity and not gActions.onOpacity.isNil:
+                              gActions.onOpacity(gOriginalOpacity, false)
+                            if gTheme != gOriginalTheme and not gActions.onTheme.isNil:
+                              gActions.onTheme(gOriginalTheme, false))

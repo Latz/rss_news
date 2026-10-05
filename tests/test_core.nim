@@ -511,6 +511,14 @@ suite "junk filter":
     check parseSettings("""{"windowOpacity": 5}""").windowOpacity == MinWindowOpacity
     check parseSettings("""{"windowOpacity": 500}""").windowOpacity == 100
     check parseSettings("""{"windowOpacity": "dunkel"}""").windowOpacity == 74
+  test "colour scheme: default auto, saved with the settings, unknown values fall back to auto":
+    check defaultSettings().theme == "auto" and parseSettings("{}").theme == "auto"
+    var settings = defaultSettings()
+    for name in ["dark", "light", "auto"]:
+      settings.theme = name
+      check parseSettings($settingsToJson(settings)).theme == name
+    check parseSettings("""{"theme": "sepia"}""").theme == "auto"
+    check parseSettings("""{"theme": 3}""").theme == "auto"
   test "a literal None / null description is no teaser; a real teaser stays":
     check stripPlaceholder("None") == "" and stripPlaceholder(" null ") == "" and stripPlaceholder("N/A") == ""
     check stripPlaceholder("None of the above was expected.") == "None of the above was expected."
@@ -519,10 +527,11 @@ suite "junk filter":
     var seen = initTable[string, int64]()
     var item = hl("Rollerfahrer stirbt", "http://z")
     item.summary = "None"
+    item.body = "None"   # content:encoded of the same feed: the hero shows the body when it is longer than the summary
     discard mergeNew(board, @[item], seen, FeedsConfig())
-    check board.len == 1 and board[0].summary == ""
-    let reloaded = headlineFromJson(toJson(Headline(title: "T", link: "l", summary: "None")))
-    check reloaded.summary == ""
+    check board.len == 1 and board[0].summary == "" and board[0].body == ""
+    let reloaded = headlineFromJson(toJson(Headline(title: "T", link: "l", summary: "None", body: "None")))
+    check reloaded.summary == "" and reloaded.body == ""
   test "mergeNew: ads and empty podcasts are classified locally and skip the AI; paywall text is stripped":
     var board: seq[Headline]
     var seen = initTable[string, int64]()

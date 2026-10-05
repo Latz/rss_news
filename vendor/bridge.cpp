@@ -101,11 +101,13 @@ void br_set_style(void* handle, int bg, int text, int muted, int accent, int hot
   s.ScrollbarRounding = 8; s.ScrollbarSize = 12;
   s.FramePadding = ImVec2(10, 5); s.ItemSpacing = ImVec2(8, 8); s.WindowPadding = ImVec2(0, 0);
   s.FrameBorderSize = 0; s.ChildBorderSize = 1; s.PopupBorderSize = 1; s.WindowBorderSize = 0;
-  const float k = b->dark ? 1.0f : 0.0f;          // white-on-dark glass vs. dark-on-light glass
-  ImVec4 glass(k, k, k, b->dark ? 0.07f : 0.55f);
-  ImVec4 glassHover(k, k, k, b->dark ? 0.13f : 0.85f);
-  ImVec4 rim(1 - k, 1 - k, 1 - k, b->dark ? 0.0f : 0.10f);
-  if (b->dark) rim = ImVec4(1, 1, 1, 0.15f);
+  // The glass is white in both schemes (a faint veil on dark, a milky one on light, like the main window's brushes);
+  // only the rim and the scrollbar follow the text side: white on dark, black on light.
+  const float k = b->dark ? 1.0f : 0.0f;
+  ImVec4 glass(1, 1, 1, b->dark ? 0.07f : 0.55f);
+  ImVec4 glassHover(1, 1, 1, b->dark ? 0.13f : 0.85f);
+  ImVec4 rim(k, k, k, b->dark ? 0.15f : 0.16f);
+  s.FrameBorderSize = b->dark ? 0 : 1;   // light: white fields, radio buttons and sliders need an edge to show on the white cards
   ImVec4* c = s.Colors;
   c[ImGuiCol_Text] = rgb(text);
   c[ImGuiCol_TextDisabled] = rgb(muted);
@@ -113,10 +115,10 @@ void br_set_style(void* handle, int bg, int text, int muted, int accent, int hot
   c[ImGuiCol_ChildBg] = glass;
   c[ImGuiCol_Border] = rim;
   c[ImGuiCol_PopupBg] = rgb(bg, 0.97f);
-  c[ImGuiCol_FrameBg] = ImVec4(k, k, k, b->dark ? 0.09f : 0.70f);
+  c[ImGuiCol_FrameBg] = ImVec4(1, 1, 1, b->dark ? 0.09f : 0.70f);
   c[ImGuiCol_FrameBgHovered] = glassHover;
   c[ImGuiCol_FrameBgActive] = glassHover;
-  c[ImGuiCol_Button] = ImVec4(k, k, k, b->dark ? 0.10f : 0.60f);
+  c[ImGuiCol_Button] = ImVec4(1, 1, 1, b->dark ? 0.10f : 0.60f);
   c[ImGuiCol_ButtonHovered] = glassHover;
   c[ImGuiCol_ButtonActive] = rgb(accent, 0.45f);
   c[ImGuiCol_CheckMark] = rgb(accent);
@@ -125,11 +127,11 @@ void br_set_style(void* handle, int bg, int text, int muted, int accent, int hot
   c[ImGuiCol_HeaderHovered] = rgb(accent, 0.45f);
   c[ImGuiCol_HeaderActive] = rgb(accent, 0.55f);
   c[ImGuiCol_TextSelectedBg] = rgb(accent, 0.40f);
-  c[ImGuiCol_Tab] = ImVec4(k, k, k, b->dark ? 0.06f : 0.40f);
+  c[ImGuiCol_Tab] = ImVec4(1, 1, 1, b->dark ? 0.06f : 0.40f);
   c[ImGuiCol_TabHovered] = rgb(accent, 0.45f);
   c[ImGuiCol_TabSelected] = rgb(accent, 0.35f);
   c[ImGuiCol_TabSelectedOverline] = rgb(accent);
-  c[ImGuiCol_TabDimmed] = ImVec4(k, k, k, b->dark ? 0.06f : 0.40f);
+  c[ImGuiCol_TabDimmed] = ImVec4(1, 1, 1, b->dark ? 0.06f : 0.40f);
   c[ImGuiCol_TabDimmedSelected] = rgb(accent, 0.35f);
   s.TabRounding = 8; s.TabBarBorderSize = 0;
   c[ImGuiCol_ScrollbarBg] = ImVec4(0, 0, 0, 0);
@@ -259,8 +261,9 @@ int br_title_bar(const char* title) {
   ImGui::SetCursorPos(ImVec2(g_current->width - size - 14, 8));
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, size / 2);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0);   // no ring in the light scheme either
   int clicked = ImGui::Button("x##close", ImVec2(size, size));
-  ImGui::PopStyleVar();
+  ImGui::PopStyleVar(2);
   ImGui::PopStyleColor();
   return clicked;
 }
@@ -322,6 +325,11 @@ int br_checkbox(const char* label, int* value) {
   int changed = ImGui::Checkbox(label, &v);
   *value = v ? 1 : 0;
   return changed;
+}
+
+// A radio button: selected while *current == value; clicking it stores `value`.
+int br_radio(const char* label, int* current, int value) {
+  return ImGui::RadioButton(label, current, value);
 }
 
 int br_spin(const char* id, int* value, int minV, int maxV) {

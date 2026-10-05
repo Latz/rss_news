@@ -9,7 +9,7 @@ import winim/shell
 import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank]
 import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings, topics]
-import newsboard/ui/[app, settingsdialog]
+import newsboard/ui/[app, settingsdialog, palette]
 
 var
   settings: Settings
@@ -293,6 +293,7 @@ proc main() =
   pruneImageCache()
   for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
 
+  gThemeMode = themeModeOf(settings.theme)   # before the window: its palette follows the reader's choice
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop, settings.windowOpacity)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
@@ -361,6 +362,13 @@ proc main() =
       setWindowOpacity(percent)
       if save:
         settings.windowOpacity = clamp(percent, MinWindowOpacity, 100)
+        saveSettings(settings),
+    proc (): int = ord(themeModeOf(settings.theme)),
+    proc (mode: int, save: bool) =   # the colour scheme radio buttons: live, saved with OK
+      let chosen = ThemeMode(clamp(mode, 0, ord(high(ThemeMode))))
+      setThemeMode(chosen)
+      if save:
+        settings.theme = themeName(chosen)
         saveSettings(settings))
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)

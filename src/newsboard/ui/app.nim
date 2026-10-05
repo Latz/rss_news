@@ -987,6 +987,14 @@ proc setWindowOpacity*(percent: int) =
   inc gApp.themeGen
   requestRender()
 
+proc setThemeMode*(mode: ThemeMode) =
+  ## Live change of the colour scheme (dark / light / follow Windows) of the main window; dialogs opened
+  ## afterwards pick it up through `resolvePalette`.
+  gThemeMode = mode
+  gApp.palette = resolvePalette().withOpacity(gApp.opacityPct)
+  inc gApp.themeGen
+  requestRender()
+
 proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int = DefaultWindowOpacity): HWND =
   gApp.opacityPct = clamp(opacityPct, MinWindowOpacity, 100)
   gApp.palette = resolvePalette().withOpacity(gApp.opacityPct)

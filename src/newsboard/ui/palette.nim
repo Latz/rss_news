@@ -18,8 +18,27 @@ proc systemUsesDark*(): bool =
   RegGetValueW(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
                "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr lightThemeFlag, addr size) == 0 and lightThemeFlag == 0
 
+type ThemeMode* = enum
+  tmAuto,    ## follow the Windows setting
+  tmDark,
+  tmLight
+
+var gThemeMode*: ThemeMode   # the reader's choice (settings.theme); every palette (main window, new dialogs) follows it
+
+proc themeModeOf*(name: string): ThemeMode =
+  case name
+  of "dark": tmDark
+  of "light": tmLight
+  else: tmAuto
+
+proc themeName*(mode: ThemeMode): string =
+  case mode
+  of tmDark: "dark"
+  of tmLight: "light"
+  of tmAuto: "auto"
+
 proc resolvePalette*(): Palette =
-  if systemUsesDark():
+  if gThemeMode == tmDark or (gThemeMode == tmAuto and systemUsesDark()):
     Palette(bg: 0x14181E, text: 0xECEDEF, muted: 0x9298A2, accent: 0x5B9BFF, onAccent: 0xFFFFFF,
             hot: 0xFFA552, dark: true, tintAlpha: 0.74)
   else:
