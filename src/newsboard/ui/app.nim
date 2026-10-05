@@ -660,16 +660,19 @@ proc drawTabs(deviceContext: ComP, app: var App) =
       drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 9, y: 0, w: tabWidth - 9, h: bar.h),
                if active: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
       tabX += tabWidth + 2
-  # gear icon: ring + 8 teeth + hole, from ellipses (only axis-aligned primitives exist)
+  # settings icon: three horizontal sliders (line + knob). Same muted brush as the close "x" at rest; the whole
+  # button cell is the hit area, the hover shows a soft rounded highlight and the full-contrast brush.
   let gear = app.regions.gearBtn
   let gearX = gear.x + gear.w / 2
   let gearY = gear.h / 2
-  if app.hoverGear: fillEllipse(deviceContext, gearX, gearY, 15, 15, app.gpu.brushes[brGlassHover])
+  if app.hoverGear:
+    fillRoundedRect(deviceContext, gearX - 15, gearY - 15, gearX + 15, gearY + 15, 8, app.gpu.brushes[brGlass])
   let gearBrush = if app.hoverGear: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld]
-  for tooth in 0 ..< 8:
-    let angle = tooth.float * PI / 4
-    fillEllipse(deviceContext, gearX + cos(angle).float32 * 8, gearY + sin(angle).float32 * 8, 2.4, 2.4, gearBrush)
-  strokeEllipse(deviceContext, gearX, gearY, 5.2, 5.2, gearBrush, 2.4)   # hollow ring (the window behind is translucent)
+  const knobOffsets = [-3'f32, 3, -1]   # knob position per slider, relative to the icon centre
+  for slider in 0 ..< 3:
+    let lineY = gearY + (slider - 1).float32 * 5.5
+    fillRect(deviceContext, gearX - 7, lineY - 0.75, gearX + 7, lineY + 0.75, gearBrush)
+    fillEllipse(deviceContext, gearX + knobOffsets[slider], lineY, 2.2, 2.2, gearBrush)
   # close button
   let closeButton = app.regions.closeBtn
   let closeX = closeButton.x + closeButton.w / 2
