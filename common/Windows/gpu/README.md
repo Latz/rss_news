@@ -16,4 +16,4 @@ makes `gpu.brushes[brNew]` work with one overload:
 image decoder does). Vtable slot numbers were checked against the mingw-w64 headers; every
 `slot(...)` call is commented with the method it invokes.
 
-Apps find it via `--path:"../../../Windows/gpu/src"`. Tests need a Windows desktop session.
+Apps find it via `--path:"../../../common/Windows/gpu/src"`. Tests need a Windows desktop session.

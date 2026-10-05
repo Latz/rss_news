@@ -18,5 +18,5 @@ task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:newsboard-debug.exe src/newsboard.nim"
 
 task test, "Run the unit tests":
-  exec "nim c -r -d:debug --hints:off --app:console --path:src --path:../../common/feedcore/src --path:../../Windows/winhttp/src --path:../../Windows/winsys/src --path:../../Windows/gpu/src -o:tests/test_core.exe tests/test_core.nim"
-  exec "nim c -r -d:debug --hints:off --app:console --path:src --path:../../common/feedcore/src --path:../../Windows/winhttp/src --path:../../Windows/winsys/src --path:../../Windows/gpu/src -o:tests/test_infra.exe tests/test_infra.nim"
+  exec "nim c -r -d:debug --hints:off --app:console --path:src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/winsys/src --path:../../common/Windows/gpu/src -o:tests/test_core.exe tests/test_core.nim"
+  exec "nim c -r -d:debug --hints:off --app:console --path:src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/winsys/src --path:../../common/Windows/gpu/src -o:tests/test_infra.exe tests/test_infra.nim"

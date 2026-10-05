@@ -9,9 +9,9 @@ Three programs that show RSS/Atom feeds, and the libraries they share.
 | `newsboard/Windows` | calm news board with optional AI ranking (Nim, Win32 + Direct2D + Dear ImGui) |
 | `common/feedcore` | feed loading shared by all three: fetch, decode, parse, schedule, JSON/state helpers |
 | `MidashiGawa/common` | what only the two MidashiGawa programs share: model, ticker layout, seen history, age settings |
-| `Windows/gpu` | `wingpu`: Direct2D / DirectWrite / DirectComposition bindings (MidashiGawa + Newsboard) |
-| `Windows/winhttp` | WinHTTP client, the Windows transport backend of `feedcore/http` |
-| `Windows/winsys` | small Windows helpers (dark mode, window classes, topmost, ...) |
+| `common/Windows/gpu` | `wingpu`: Direct2D / DirectWrite / DirectComposition bindings (MidashiGawa + Newsboard) |
+| `common/Windows/winhttp` | WinHTTP client, the Windows transport backend of `feedcore/http` |
+| `common/Windows/winsys` | small Windows helpers (dark mode, window classes, topmost, ...) |
 
 The packages find each other through `--path` entries in the `.nim.cfg` files, so build from a checkout of this
 repository. Every package has its own `.nimble` with a `test` task (`nimble test`); the GUI tests need a Windows

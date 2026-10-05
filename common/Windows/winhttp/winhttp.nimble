@@ -6,7 +6,7 @@ srcDir  = "src"
 
 requires "nim >= 2.0.0"
 requires "winim >= 3.0.0"
-# feedcore (../../common/feedcore) is found via --path (compression, httptypes).
+# feedcore (../../feedcore) is found via --path (compression, httptypes).
 
 task test, "Run the tests":
-  exec "nim c -r -d:debug --hints:off --app:console --path:src --path:../../common/feedcore/src -o:tests/test_winhttp.exe tests/test_winhttp.nim"
+  exec "nim c -r -d:debug --hints:off --app:console --path:src --path:../../feedcore/src -o:tests/test_winhttp.exe tests/test_winhttp.nim"

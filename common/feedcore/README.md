@@ -11,7 +11,7 @@ Shared RSS/Atom loader for MidashiGawa (Windows, Wayland) and Newsboard.
 | `htmlsanitize` | tags to plain text, image URL helpers, `findPageImage` |
 | `fetchschedule` | pure backoff/due/merge logic |
 | `compression`, `charset` | gzip/deflate/brotli, charset detection and transcoding |
-| `http` | transport: a program-provided `winhttp_backend` (rss_news/Windows/winhttp) on Windows, `stdhttp_backend` elsewhere (Wayland ships one on std/httpclient, needs `-d:ssl`) |
+| `http` | transport: a program-provided `winhttp_backend` (rss_news/common/Windows/winhttp) on Windows, `stdhttp_backend` elsewhere (Wayland ships one on std/httpclient, needs `-d:ssl`) |
 | `jsonfields` | tolerant, clamping readers for JSON object fields (`intField`, `strField`, ...) |
 | `atomicwrite` | crash-safe `writeFileAtomic` |
 | `appdata` | `appDataDir(app)` / `appDataFile(app, name)` in the user's config dir |

@@ -8,4 +8,4 @@ Small Windows helpers shared by MidashiGawa (Windows) and Newsboard:
 - `setWindowTopmost(hwnd, on)`, `trackMouseLeave(hwnd)`, `workAreaOf(hwnd, area)`
 - `registerWindowClass(name, wndProc, style, background, icon)`
 
-Found by the apps through `--path:"../../../Windows/winsys/src"`.
+Found by the apps through `--path:"../../../common/Windows/winsys/src"`.
