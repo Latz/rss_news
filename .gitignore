@@ -1,0 +1,26 @@
+# Nim build artifacts
+nimcache/
+*.exe
+*.o
+*.a
+*.dll
+*.tmp
+
+# Nimble
+.nimble/
+nimble.lock
+
+# Editor
+.vscode/
+.idea/
+*.swp
+*~
+
+# MidashiGawa for Wayland: binaries built without an extension
+/MidashiGawa/Wayland/desktopticker
+/MidashiGawa/Wayland/desktopticker-*
+/MidashiGawa/Wayland/tests/test_config
+/MidashiGawa/Wayland/tests/test_tickerlayout
+
+# Claude Code local state
+.claude/
