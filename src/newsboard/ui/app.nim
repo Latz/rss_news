@@ -667,12 +667,12 @@ proc drawTabs(deviceContext: ComP, app: var App) =
   let gearY = gear.h / 2
   if app.hoverGear:
     fillRoundedRect(deviceContext, gearX - 14, gearY - 15, gearX + 14, gearY + 15, 8, app.gpu.brushes[brGlass])
-  let gearBrush = if app.hoverGear: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld]
+  let gearBrush = if app.hoverGear: app.gpu.brushes[brNormal] else: app.gpu.brushes[brIconDim]
   const knobOffsets = [-3'f32, 3, -1]   # knob position per slider, relative to the icon centre
   for slider in 0 ..< 3:
     let lineY = gearY + (slider - 1).float32 * 5.5
-    fillRect(deviceContext, gearX - 7, lineY - 0.75, gearX + 7, lineY + 0.75, gearBrush)
-    fillEllipse(deviceContext, gearX + knobOffsets[slider], lineY, 2.2, 2.2, gearBrush)
+    fillRect(deviceContext, gearX - 7, lineY - 0.5, gearX + 7, lineY + 0.5, gearBrush)
+    fillEllipse(deviceContext, gearX + knobOffsets[slider], lineY, 1.8, 1.8, gearBrush)
   # close button
   let closeButton = app.regions.closeBtn
   let closeX = closeButton.x + closeButton.w / 2

@@ -111,6 +111,7 @@ type
     brShadow,     ## soft drop shadow layer under cards
     brAccentSoft, ## translucent accent: the active tab pill
     brSkeleton,   ## placeholder bars while the first feeds load (stacked 1..4 times for the shimmer)
+    brIconDim,    ## resting settings icon: the muted text colour, dimmed further
     brPanel       ## nearly opaque window colour: tooltips stay readable however transparent the window is
 
   Gpu* = object
