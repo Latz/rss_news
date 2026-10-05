@@ -51,6 +51,8 @@ var
   gNewUrl: string
   gSaveFeeds: proc (feeds: seq[FeedDef])
   gGetDebug: proc (): string
+  gGetOpacity: proc (): int
+  gOnOpacity: proc (percent: int, save: bool)
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
@@ -93,7 +95,11 @@ proc openAdvanced() =
     getTopics: proc (): TopicHints =
       if gGetTopics.isNil: TopicHints() else: gGetTopics(),
     onResetTopics: proc () =
-      if not gResetTopics.isNil: gResetTopics()))
+      if not gResetTopics.isNil: gResetTopics(),
+    getOpacity: proc (): int =
+      if gGetOpacity.isNil: DefaultWindowOpacity else: gGetOpacity(),
+    onOpacity: proc (percent: int, save: bool) =
+      if not gOnOpacity.isNil: gOnOpacity(percent, save)))
 
 proc label(text: string, y: float32) =
   cursor(14, y + 5)
@@ -235,7 +241,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          onClearClicks: proc (): int, getTopics: proc (): TopicHints,
                          onResetTopics: proc (),
                          feeds: seq[FeedDef], onSaveFeeds: proc (feeds: seq[FeedDef]),
-                         getDebug: proc (): string) =
+                         getDebug: proc (): string, getOpacity: proc (): int,
+                         onOpacity: proc (percent: int, save: bool)) =
   if gOpen:
     discard SetForegroundWindow(gDialog.hwnd); return
   gOpen = true
@@ -246,6 +253,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gResetTopics = onResetTopics
   gSaveFeeds = onSaveFeeds
   gGetDebug = getDebug
+  gGetOpacity = getOpacity
+  gOnOpacity = onOpacity
   gOriginalFeeds = feeds
   gRows = @[]
   for feed in feeds:

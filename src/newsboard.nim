@@ -294,7 +294,7 @@ proc main() =
   for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
 
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
-                              settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop)
+                              settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop, settings.windowOpacity)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
                  settings.ai.excludedTerms)
@@ -355,7 +355,13 @@ proc main() =
       try: saveFeeds(feedsCfg)
       except CatchableError: setStatus("feeds.json konnte nicht gespeichert werden")
       doRefresh(manual = true),   # new feeds are fetched at once
-    debugReport)
+    debugReport,
+    proc (): int = settings.windowOpacity,
+    proc (percent: int, save: bool) =   # the opacity slider of the advanced settings: live, saved with OK
+      setWindowOpacity(percent)
+      if save:
+        settings.windowOpacity = clamp(percent, MinWindowOpacity, 100)
+        saveSettings(settings))
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)
     saveClicks(clicks)

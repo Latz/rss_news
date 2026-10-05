@@ -66,6 +66,7 @@ type
     gpu: Gpu
     width, height: int32
     palette: Palette
+    opacityPct: int          # the reader's window opacity (settings.windowOpacity), applied over the theme's palette
     themeGen, gpuThemeGen: int
     # fonts (DirectWrite text formats)
     tabFont, titleFont, bodyFont, smallFont, rowFont, badgeFont, statusFont: ComP
@@ -581,7 +582,7 @@ proc drawTooltip(deviceContext: ComP, app: var App) =
   let panelHeight = 2 * TooltipPad + pillsHeight + (if pillsHeight > 0 and bodyHeight > 0: 8'f32 else: 0'f32) + bodyHeight
   let panelX = clamp(row.x + 24, Pad, max(Pad, app.width.float32 - Pad - panelWidth))
   let panelY = max(row.y - panelHeight - 2, TabBarH + 2)   # always above the headline
-  for fill in [brTint, brTint, brGlass]:   # the tint twice: opaque enough to read over the rows below
+  for fill in [brPanel, brGlass]:   # a nearly opaque panel: readable over the rows below, whatever the window opacity
     fillRoundedRect(deviceContext, panelX, panelY, panelX + panelWidth, panelY + panelHeight, 12, app.gpu.brushes[fill])
   strokeRoundedRect(deviceContext, panelX + 0.5, panelY + 0.5, panelX + panelWidth - 0.5, panelY + panelHeight - 0.5, 12,
                     app.gpu.brushes[brGlassBorder])
@@ -629,7 +630,7 @@ proc drawTrendTooltip(deviceContext: ComP, app: var App) =
   let panelX = clamp(anchor.x + anchor.w / 2 - panelWidth / 2, Pad, max(Pad, app.width.float32 - Pad - panelWidth))
   let above = anchor.y - panelHeight - 4
   let panelY = if above >= TabBarH + 2: above else: anchor.y + anchor.h + 4   # below it when there is no room above
-  for fill in [brTint, brTint, brGlass]:
+  for fill in [brPanel, brGlass]:
     fillRoundedRect(deviceContext, panelX, panelY, panelX + panelWidth, panelY + panelHeight, 12, app.gpu.brushes[fill])
   strokeRoundedRect(deviceContext, panelX + 0.5, panelY + 0.5, panelX + panelWidth - 0.5, panelY + panelHeight - 0.5, 12,
                     app.gpu.brushes[brGlassBorder])
@@ -923,7 +924,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
         requestRender()
     result = 0
   of WM_SETTINGCHANGE:
-    let newPalette = resolvePalette()
+    let newPalette = resolvePalette().withOpacity(gApp.opacityPct)
     if newPalette != gApp.palette:
       gApp.palette = newPalette
       inc gApp.themeGen
@@ -978,8 +979,17 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
   else:
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc createMainWindow*(x, y, width, height: int32, onTop: bool): HWND =
-  gApp.palette = resolvePalette()
+proc setWindowOpacity*(percent: int) =
+  ## Live change of the main window's opacity (the settings window's slider): the brushes are rebuilt through
+  ## the theme generation, the surface itself is cleared with the palette's alpha in `drawFrame`.
+  gApp.opacityPct = clamp(percent, MinWindowOpacity, 100)
+  gApp.palette = gApp.palette.withOpacity(gApp.opacityPct)
+  inc gApp.themeGen
+  requestRender()
+
+proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int = DefaultWindowOpacity): HWND =
+  gApp.opacityPct = clamp(opacityPct, MinWindowOpacity, 100)
+  gApp.palette = resolvePalette().withOpacity(gApp.opacityPct)
   gApp.hoverTab = -1; gApp.hoverRow = -1; gApp.hoverSource = -1; gApp.hoverTrend = -1
   gApp.activeTab = AllTab
   gApp.tabs = @[AllTab]

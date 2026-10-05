@@ -26,6 +26,8 @@ type AdvancedActions* = object
   onClearClicks*: proc (): int            # returns how many clicks were forgotten
   getTopics*: proc (): TopicHints
   onResetTopics*: proc ()
+  getOpacity*: proc (): int                       # the main window's opacity in percent
+  onOpacity*: proc (percent: int, save: bool)     # live preview while dragging; save = OK (kept and written to settings.json)
 
 var
   gOpen: bool
@@ -33,6 +35,8 @@ var
   gActions: AdvancedActions
   gReasoning: bool
   gBoost, gSuppress, gStatus: string
+  gOpacity, gOriginalOpacity: int
+  gCommitted: bool          # OK was pressed: the opacity stays, otherwise the value from opening comes back
 
 proc collect(): AiSettings =
   result = gDraft
@@ -83,12 +87,24 @@ proc drawLearnedTab() =
       gStatus = "Gelernte Themen zurückgesetzt."
   endCard()
 
+proc drawLooksTab() =
+  if beginCard("##looks", CardX, ContentY, CardWidth, 120):
+    cursor(14, 12); textMuted("Hauptfenster")
+    label("Deckkraft", 42)
+    cursor(FieldX, 42); itemWidth(FieldWidth)
+    if slider("##opacity", gOpacity, MinWindowOpacity, 100) and not gActions.onOpacity.isNil:
+      gActions.onOpacity(gOpacity, false)   # live: the main window follows while dragging
+    cursor(FieldX, 76); help("Wie stark das Hauptfenster den Hintergrund durchscheinen lässt (100 % = undurchsichtig).", FieldWidth)
+  endCard()
+
 proc drawContents(dialog: GlassDialog) =
   if beginTabBar("##tabs", 16, TabBarY):
     if beginTab("Analyse"):
       drawAnalysisTab(); endTab()
     if beginTab("Gelerntes"):
       drawLearnedTab(); endTab()
+    if beginTab("Darstellung"):
+      drawLooksTab(); endTab()
     endTabBar()
 
   cursor(18, ContentY + 190 + 8); help(gStatus, ClientWidth.float32 - 36)
@@ -96,6 +112,8 @@ proc drawContents(dialog: GlassDialog) =
   cursor(ClientWidth.float32 - 14 - 90 - 8 - 84, ClientHeight.float32 - 14 - 32)
   if button("OK", 84, 32):
     if not gActions.onApply.isNil: gActions.onApply(collect())
+    if not gActions.onOpacity.isNil: gActions.onOpacity(gOpacity, true)
+    gCommitted = true
     dialog.requestClose()
   sameLine()
   if button("Abbrechen", 90, 32): dialog.requestClose()
@@ -107,6 +125,12 @@ proc showAdvancedDialog*(owner: HWND, draft: AiSettings, keyShown: bool, actions
   gActions = actions
   gReasoning = draft.reasoning
   gStatus = ""
+  gCommitted = false
+  gOpacity = if actions.getOpacity.isNil: DefaultWindowOpacity else: actions.getOpacity()
+  gOriginalOpacity = gOpacity
   showTopics()
   discard openGlassDialog(owner, "Erweiterte Einstellungen", ClientWidth, ClientHeight, 60, true,
-                          drawContents, onClosed = proc () = gOpen = false)
+                          drawContents, onClosed = proc () =
+                            gOpen = false
+                            if not gCommitted and gOpacity != gOriginalOpacity and not gActions.onOpacity.isNil:
+                              gActions.onOpacity(gOriginalOpacity, false))   # cancelled / closed: back to the old look

@@ -502,6 +502,15 @@ suite "junk filter":
     check stripPaywallBoilerplate("Der Kanzler tritt zurück. Lesen Sie weiter mit Abo.") == "Der Kanzler tritt zurück."
     check stripPaywallBoilerplate("Nur für Abonnenten sichtbar") == ""
     check stripPaywallBoilerplate("Normale Meldung ohne Werbung im Text.") == "Normale Meldung ohne Werbung im Text."
+  test "window opacity: default, saved with the settings, clamped to 30..100":
+    check defaultSettings().windowOpacity == DefaultWindowOpacity and DefaultWindowOpacity == 74
+    check parseSettings("{}").windowOpacity == 74
+    var settings = defaultSettings()
+    settings.windowOpacity = 55
+    check parseSettings($settingsToJson(settings)).windowOpacity == 55
+    check parseSettings("""{"windowOpacity": 5}""").windowOpacity == MinWindowOpacity
+    check parseSettings("""{"windowOpacity": 500}""").windowOpacity == 100
+    check parseSettings("""{"windowOpacity": "dunkel"}""").windowOpacity == 74
   test "a literal None / null description is no teaser; a real teaser stays":
     check stripPlaceholder("None") == "" and stripPlaceholder(" null ") == "" and stripPlaceholder("N/A") == ""
     check stripPlaceholder("None of the above was expected.") == "None of the above was expected."

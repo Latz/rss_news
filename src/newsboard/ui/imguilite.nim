@@ -52,6 +52,7 @@ proc br_combo(id: cstring, items: ptr cstring, count: cint, current: ptr cint): 
 proc br_input_combo(id: cstring, buf: cstring, cap: cint, items: ptr cstring, count: cint, w: cfloat): cint {.importc, cdecl.}
 proc br_checkbox(label: cstring, value: ptr cint): cint {.importc, cdecl.}
 proc br_spin(id: cstring, value: ptr cint, minValue, maxValue: cint): cint {.importc, cdecl.}
+proc br_slider_int(id: cstring, value: ptr cint, minValue, maxValue: cint): cint {.importc, cdecl.}
 proc br_button(label: cstring, w, h: cfloat): cint {.importc, cdecl.}
 proc br_escape_pressed(): cint {.importc, cdecl.}
 proc br_wants_frames(): cint {.importc, cdecl.}
@@ -135,6 +136,12 @@ proc checkbox*(label: string, value: var bool): bool =
 proc spin*(id: string, value: var int, minValue, maxValue: int): bool =
   var number = cint(value)
   result = br_spin(id.cstring, addr number, cint(minValue), cint(maxValue)) != 0
+  value = number
+
+proc slider*(id: string, value: var int, minValue, maxValue: int): bool =
+  ## A horizontal slider over whole percent values (shown as "74 %"); true while the value changes.
+  var number = cint(value)
+  result = br_slider_int(id.cstring, addr number, cint(minValue), cint(maxValue)) != 0
   value = number
 
 proc button*(label: string, w: float32 = 0, h: float32 = 0): bool = br_button(label.cstring, w, h) != 0

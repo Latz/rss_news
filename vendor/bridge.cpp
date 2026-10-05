@@ -331,6 +331,11 @@ int br_spin(const char* id, int* value, int minV, int maxV) {
   return changed;
 }
 
+// A percent slider: the value is shown as "74 %". `w` = 0 keeps the item width set by br_item_width.
+int br_slider_int(const char* id, int* value, int minV, int maxV) {
+  return ImGui::SliderInt(id, value, minV, maxV, "%d %%");
+}
+
 int br_button(const char* label, float w, float h) { return ImGui::Button(label, ImVec2(w, h)); }
 
 // Escape closes an open drop-down first; only without one it counts as "cancel the dialog".
