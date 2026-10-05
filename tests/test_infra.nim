@@ -461,3 +461,14 @@ suite "colour scheme":
     check resolvePalette().withOpacity(50).tintAlpha == 0.5'f32
     check resolvePalette().withOpacity(5).tintAlpha == 0.3'f32 and resolvePalette().withOpacity(500).tintAlpha == 1.0'f32
     gThemeMode = saved
+
+suite "feed check message":
+  test "feedCheckMessage: German reason for each result of fetcher.checkFeed":
+    check feedCheckMessage("OK") == ""
+    check feedCheckMessage("Not a valid feed") == "Kein gültiger RSS-/Atom-Feed an dieser Adresse."
+    check feedCheckMessage("Connection failed") == "Keine Verbindung – Adresse oder Netzwerk prüfen."
+    check feedCheckMessage("404 Not Found") == "Nicht gefunden (404)."
+    check feedCheckMessage("500 Internal Server Error") == "Der Server antwortet mit 500."
+    check feedCheckMessage("403 Forbidden").endsWith("403.")
+    check feedCheckMessage("The operation timed out") == "Fehler: The operation timed out"
+    check feedCheckMessage("") == "Der Feed konnte nicht geprüft werden."

@@ -60,3 +60,14 @@ proc cleanFeeds*(rows: seq[FeedDef]): seq[FeedDef] =
     seenUrls.add(key)
     if feed.name.len == 0: feed.name = feedNameFromUrl(feed.url)
     result.add(feed)
+
+proc feedCheckMessage*(status: string): string =
+  ## The reader's message for the status `fetcher.checkFeed` reports when a feed is added ("" = fine).
+  let text = status.strip()
+  if text == "OK": return ""
+  if text == "Not a valid feed": return "Kein gültiger RSS-/Atom-Feed an dieser Adresse."
+  if text == "Connection failed": return "Keine Verbindung – Adresse oder Netzwerk prüfen."
+  if text.len >= 3 and text[0 .. 2].allIt(it.isDigit):   # an HTTP status such as "404 Not Found"
+    let code = text[0 .. 2]
+    return if code == "404": "Nicht gefunden (404)." else: "Der Server antwortet mit " & code & "."
+  if text.len == 0: "Der Feed konnte nicht geprüft werden." else: "Fehler: " & text

@@ -9,7 +9,9 @@ import std/strutils
 import winim/lean
 import ../config, ../model
 import ../ai/aiservice
-import ./dialogkit, ./advanceddialog, ./debugdialog, ./glassdialog, ./imguilite
+from ../fetcher import checkFeed
+from ../fetcher/winhttp import DefaultUserAgent
+import ./dialogkit, ./advanceddialog, ./debugdialog, ./messagedialog, ./glassdialog, ./imguilite
 
 const
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
@@ -115,21 +117,47 @@ proc feedDefs(): seq[FeedDef] =
   for row in gRows:
     result.add(FeedDef(url: fromBuffer(row.url), name: fromBuffer(row.name), category: row.category, enabled: row.enabled))
 
-proc addFeed() =
-  let url = fromBuffer(gNewUrl).strip()
-  if url.len == 0: return
+const FeedCheckTimeoutSec = 10
+
+proc addableUrl(url: string): bool =
+  ## Form and duplicate check (no network): a valid http(s) address that is not in the list yet.
   let before = cleanFeeds(feedDefs()).len
   var candidate = feedDefs()
   candidate.add(FeedDef(url: url, enabled: true))
+  cleanFeeds(candidate).len > before
+
+proc finishAddFeed(url: string) =
+  ## Runs after the "Prüfe Feed …" frame is on screen: the request blocks (like the connection test of the AI tab).
+  ## Only a feed that answers and parses is added, named after the feed's own title when it has one.
+  let previousCursor = SetCursor(LoadCursorW(HINSTANCE(0), IDC_WAIT))
+  let outcome = checkFeed(url, FeedCheckTimeoutSec, DefaultUserAgent, "")
+  discard SetCursor(previousCursor)
+  let problem = feedCheckMessage(outcome.status)
+  if problem.len > 0:
+    gStatus = ""
+    showMessageDialog(gDialog.hwnd, "Feed nicht hinzugefügt", problem, url)   # not just the status line: it must not be overlooked
+    return
+  let before = cleanFeeds(feedDefs()).len
+  var candidate = feedDefs()
+  candidate.add(FeedDef(url: url, name: outcome.title.splitWhitespace().join(" "), enabled: true))
   let cleaned = cleanFeeds(candidate)
-  if cleaned.len == before:
+  if cleaned.len <= before:   # not addable after all (e.g. a duplicate)
     gStatus = "Keine gültige http(s)-Adresse – oder der Feed ist schon in der Liste."
     return
   let added = cleaned[^1]
   gRows.insert(FeedRow(enabled: true, name: toBuffer(added.name, FeedFieldCapacity),
                        url: toBuffer(added.url, FeedFieldCapacity)), 0)   # on top: visible at once
   gNewUrl = toBuffer("", FeedFieldCapacity)
-  gStatus = "Feed hinzugefügt – gilt mit OK."
+  gStatus = "Feed gefunden („" & added.name & "“) – gilt mit OK."
+
+proc addFeed(dialog: GlassDialog) =
+  let url = fromBuffer(gNewUrl).strip()
+  if url.len == 0: return
+  if not addableUrl(url):
+    gStatus = "Keine gültige http(s)-Adresse – oder der Feed ist schon in der Liste."
+    return
+  gStatus = "Prüfe Feed …"
+  dialog.runAfterFrame(proc () = finishAddFeed(url))   # show the status text before the request blocks
 
 proc drawAiTab(dialog: GlassDialog) =
   if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):
@@ -181,7 +209,7 @@ proc drawCategoriesTab() =
     cursor(14, 278); discard inputMultiline("##excluded", gExcluded, innerWidth, 60)
   endCard()
 
-proc drawFeedsTab() =
+proc drawFeedsTab(dialog: GlassDialog) =
   const
     AddCardHeight = 74'f32
     ListHeight = ContentHeight - AddCardHeight - 8
@@ -206,14 +234,14 @@ proc drawFeedsTab() =
   if beginCard("##addfeed", 14, ContentY + ListHeight + 8, ContentWidth, AddCardHeight):
     cursor(14, 12); itemWidth(ContentWidth - 28 - 8 - 120); discard input("##newurl", gNewUrl)
     cursor(ContentWidth - 14 - 120, 12)
-    if button("Hinzufügen", 120, 0): addFeed()
-    cursor(14, 44); help("Adresse eines RSS-/Atom-Feeds. Änderungen an der Liste gelten mit OK.", ContentWidth - 28)
+    if button("Hinzufügen", 120, 0): addFeed(dialog)
+    cursor(14, 44); help("Adresse eines RSS-/Atom-Feeds, wird beim Hinzufügen geprüft. Änderungen an der Liste gelten mit OK.", ContentWidth - 28)
   endCard()
 
 proc drawContents(dialog: GlassDialog) =
   if beginTabBar("##tabs", 16, TabBarY):
     if beginTab("Feeds"):
-      drawFeedsTab(); endTab()
+      drawFeedsTab(dialog); endTab()
     if beginTab("KI & Bewertung"):
       drawAiTab(dialog); endTab()
     if beginTab("Kategorien"):
