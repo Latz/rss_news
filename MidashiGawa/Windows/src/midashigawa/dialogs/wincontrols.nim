@@ -7,6 +7,7 @@ import std/tables
 import winim/lean
 import winim/inc/commdlg
 import winsys
+import ../i18n
 
 export winsys # systemUsesDark
 
@@ -466,7 +467,7 @@ proc pickFileDialog*(hwnd: HWND, save: bool, filterLabel, filterExt, defaultName
   openFileName.hwndOwner   = hwnd
   # newWideCString stops at the first NUL, so build the double-NUL filter by hand
   var filterBuf: seq[WCHAR]
-  for part in [filterLabel, filterExt, "All files (*.*)", "*.*"]:
+  for part in [filterLabel, filterExt, tr("All files (*.*)"), "*.*"]:
     let wideFilter = newWideCString(part)
     for idx in 0 ..< wideFilter.len: filterBuf.add(WCHAR(wideFilter[idx]))
     filterBuf.add(WCHAR(0))

@@ -5,6 +5,7 @@
 import winim/lean
 import winim/inc/commdlg
 import ../config
+import ../i18n
 import ../theme
 import ./wincontrols
 import ./advanceddialog
@@ -113,28 +114,28 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     let numWidth = 80'i32
     var rowY: int32 = 16
 
-    makeLabel(hwnd, "Feeds:", labelX, rowY + 3, labelWidth, 20)
-    makeButton(hwnd, "Manage Feeds...", editX, rowY - 1, 130, 26, IDC_FEEDMGR); rowY += 34
-    makeLabel(hwnd, "Refresh interval (min):", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("Feeds:"), labelX, rowY + 3, labelWidth, 20)
+    makeButton(hwnd, tr("Manage Feeds..."), editX, rowY - 1, 130, 26, IDC_FEEDMGR); rowY += 34
+    makeLabel(hwnd, tr("Refresh interval (min):"), labelX, rowY + 3, labelWidth, 20)
     discard makeEdit(hwnd, "", editX, rowY, numWidth, 22, IDC_REFRESH); rowY += 34
-    makeLabel(hwnd, "Scroll speed (px/sec):", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("Scroll speed (px/sec):"), labelX, rowY + 3, labelWidth, 20)
     discard makeEdit(hwnd, "", editX, rowY, numWidth, 22, IDC_SPEED); rowY += 34
-    makeLabel(hwnd, "Max items per feed:", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("Max items per feed:"), labelX, rowY + 3, labelWidth, 20)
     discard makeEdit(hwnd, "", editX, rowY, numWidth, 22, IDC_MAXITEMS); rowY += 34
-    makeLabel(hwnd, "Min items per feed:", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("Min items per feed:"), labelX, rowY + 3, labelWidth, 20)
     discard makeEdit(hwnd, "", editX, rowY, numWidth, 22, IDC_MINITEMS); rowY += 34
-    makeLabel(hwnd, "Font:", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("Font:"), labelX, rowY + 3, labelWidth, 20)
     discard CreateWindowExW(DWORD(WS_EX_CLIENTEDGE), "EDIT", "",
       DWORD(WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL or ES_READONLY),
       editX, rowY, rightEdge - editX - 88, 22, hwnd, HMENU(IDC_FONTEDIT), GetModuleHandleW(nil), nil)
-    makeButton(hwnd, "Change...", rightEdge - 80, rowY - 1, 80, 24, IDC_FONTBTN); rowY += 34
-    makeLabel(hwnd, "Dim after:", labelX, rowY + 3, labelWidth, 20)
+    makeButton(hwnd, tr("Change..."), rightEdge - 80, rowY - 1, 80, 24, IDC_FONTBTN); rowY += 34
+    makeLabel(hwnd, tr("Dim after:"), labelX, rowY + 3, labelWidth, 20)
     discard makeEdit(hwnd, "", editX, rowY, 50, 22, IDC_OLDDAYS)
-    makeLabel(hwnd, "days", editX + 58, rowY + 3, 34, 20)
+    makeLabel(hwnd, tr("days"), editX + 58, rowY + 3, 34, 20)
     discard makeEdit(hwnd, "", editX + 100, rowY, 50, 22, IDC_OLDHOURS)
-    makeLabel(hwnd, "hours", editX + 158, rowY + 3, 40, 20); rowY += 34
-    discard makeSwitch(hwnd, "Remove old items", labelX, editX, rowY, IDC_REMOVEOLD, false); rowY += 34
-    makeLabel(hwnd, "Opacity:", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("hours"), editX + 158, rowY + 3, 40, 20); rowY += 34
+    discard makeSwitch(hwnd, tr("Remove old items"), labelX, editX, rowY, IDC_REMOVEOLD, false); rowY += 34
+    makeLabel(hwnd, tr("Opacity:"), labelX, rowY + 3, labelWidth, 20)
     discard CreateWindowExW(DWORD(0), "msctls_trackbar32", "",
       DWORD(WS_CHILD or WS_VISIBLE or TBS_AUTOTICKS),
       editX - 6, rowY, 186, 24, hwnd, HMENU(IDC_OPACITY), GetModuleHandleW(nil), nil)
@@ -144,28 +145,28 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       editX + 186, rowY + 3, 30, 20, hwnd, HMENU(IDC_OPACITYLBL), GetModuleHandleW(nil), nil)
     makeLabel(hwnd, "%", editX + 218, rowY + 3, 16, 20)
     rowY += 38
-    makeLabel(hwnd, "Theme:", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("Theme:"), labelX, rowY + 3, labelWidth, 20)
     let themeCombo = CreateWindowExW(DWORD(0), "COMBOBOX", "",
       DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
       editX, rowY, 150, 120, hwnd, HMENU(IDC_THEME), GetModuleHandleW(nil), nil)
-    for item in ["System Default", "Dark Minimal", "Paper & Ink", "Cyberpunk", "Custom"]:
+    for item in [tr("System Default"), tr("Dark Minimal"), tr("Paper & Ink"), tr("Cyberpunk"), tr("Custom")]:
       let wideItem = newWideCString(item)
       discard SendMessageW(themeCombo, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr wideItem[0]))
     rowY += 34
-    makeLabel(hwnd, "Timestamp display:", labelX, rowY + 3, labelWidth, 20)
+    makeLabel(hwnd, tr("Timestamp display:"), labelX, rowY + 3, labelWidth, 20)
     let timestampCombo = CreateWindowExW(DWORD(0), "COMBOBOX", "",
       DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
       editX, rowY, 150, 120, hwnd, HMENU(IDC_TIMESTAMP), GetModuleHandleW(nil), nil)
-    for item in ["None", "Added time", "Publish time"]:
+    for item in [tr("None"), tr("Added time"), tr("Publish time")]:
       let wideItem = newWideCString(item)
       discard SendMessageW(timestampCombo, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr wideItem[0]))
     rowY += 34
-    discard makeSwitch(hwnd, "Always on top", labelX, editX, rowY, IDC_ONTOP, true); rowY += 44
+    discard makeSwitch(hwnd, tr("Always on top"), labelX, editX, rowY, IDC_ONTOP, true); rowY += 44
     # Windows order: OK, Cancel, Apply; Advanced sits alone on the left.
-    makeButton(hwnd, "Advanced...", labelX,       rowY, 100, 28, IDC_ADVANCED)
-    makeButton(hwnd, "OK",         rightEdge - 256, rowY,  80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel",     rightEdge - 168, rowY,  80, 28, IDC_CANCEL)
-    makeButton(hwnd, "Apply",      rightEdge -  80, rowY,  80, 28, IDC_APPLY)
+    makeButton(hwnd, tr("Advanced..."), labelX,       rowY, 100, 28, IDC_ADVANCED)
+    makeButton(hwnd, tr("OK"),         rightEdge - 256, rowY,  80, 28, IDC_OK)
+    makeButton(hwnd, tr("Cancel"),     rightEdge - 168, rowY,  80, 28, IDC_CANCEL)
+    makeButton(hwnd, tr("Apply"),      rightEdge -  80, rowY,  80, 28, IDC_APPLY)
     applyModernStyle(hwnd)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     populateDialog(hwnd)
@@ -282,7 +283,7 @@ proc showSettingsDialog*(owner: HWND, cfg: Config,
   gDlgHwnd = CreateWindowExW(
     DWORD(WS_EX_DLGMODALFRAME),
     DLG_CLASS,
-    "Midashigawa Settings",
+    tr("Midashigawa Settings"),
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
     owner, 0, GetModuleHandleW(nil), nil)

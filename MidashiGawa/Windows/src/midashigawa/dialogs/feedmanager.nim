@@ -8,6 +8,7 @@ import std/[strutils, atomics]
 import winim/lean
 import winim/inc/commctrl
 import ../config
+import ../i18n
 import ../fetcher
 import ../opml
 import ./wincontrols
@@ -153,7 +154,7 @@ proc fillList(hwnd: HWND, select = -1) =
     setChecked(hwnd, idx, feed.enabled)
     cellText(idx, 1, displayName(feed), hwnd)
     cellText(idx, 2, feed.url, hwnd)
-    cellText(idx, 3, feed.lastStatus, hwnd)
+    cellText(idx, 3, displayStatus(feed.lastStatus), hwnd)
   if select >= 0 and select < gFeeds.len:
     var item: LVITEMW
     item.stateMask = LVIS_SELECTED or LVIS_FOCUSED
@@ -177,23 +178,23 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
   if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
-    makeLabel(hwnd, "Feed URL:", 16, 16, 380, 18)
+    makeLabel(hwnd, tr("Feed URL:"), 16, 16, 380, 18)
     discard makeEdit(hwnd, gEdUrl, 16, 36, 428, 22, IDC_URL)
-    makeLabel(hwnd, "Display name (optional):", 16, 70, 380, 18)
+    makeLabel(hwnd, tr("Display name (optional):"), 16, 70, 380, 18)
     discard makeEdit(hwnd, gEdName, 16, 90, 428, 22, IDC_NAME)
-    makeLabel(hwnd, "Empty: the feed's own title is used as the headline prefix.", 16, 118, 428, 18)
-    makeLabel(hwnd, "Exclude keywords (comma-separated, this feed only):", 16, 148, 428, 18)
+    makeLabel(hwnd, tr("Empty: the feed's own title is used as the headline prefix."), 16, 118, 428, 18)
+    makeLabel(hwnd, tr("Exclude keywords (comma-separated, this feed only):"), 16, 148, 428, 18)
     discard makeEdit(hwnd, gEdExclude, 16, 168, 428, 22, IDC_EXCLUDE)
-    makeLabel(hwnd, "Highlight keywords (comma-separated, this feed only):", 16, 200, 428, 18)
+    makeLabel(hwnd, tr("Highlight keywords (comma-separated, this feed only):"), 16, 200, 428, 18)
     discard makeEdit(hwnd, gEdHighlight, 16, 220, 428, 22, IDC_HIGHLIGHT)
-    makeLabel(hwnd, "Refresh interval override (minutes, blank = use global):", 16, 252, 428, 18)
+    makeLabel(hwnd, tr("Refresh interval override (minutes, blank = use global):"), 16, 252, 428, 18)
     let overrideText = if gEdRefreshOverride > 0: $gEdRefreshOverride else: ""
     discard makeEdit(hwnd, overrideText, 16, 272, 100, 22, IDC_REFRESHOVERRIDE)
-    makeLabel(hwnd, "Min headlines override (always kept, blank = use global):", 16, 304, 428, 18)
+    makeLabel(hwnd, tr("Min headlines override (always kept, blank = use global):"), 16, 304, 428, 18)
     let minItemsText = if gEdMinItems > 0: $gEdMinItems else: ""
     discard makeEdit(hwnd, minItemsText, 16, 324, 100, 22, IDC_MINITEMSOVERRIDE)
-    makeButton(hwnd, "OK",     276, 364, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", 364, 364, 80, 28, IDC_CANCEL)
+    makeButton(hwnd, tr("OK"),     276, 364, 80, 28, IDC_OK)
+    makeButton(hwnd, tr("Cancel"), 364, 364, 80, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     discard SetFocus(GetDlgItem(hwnd, IDC_URL))
@@ -203,8 +204,8 @@ proc editWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     if ctrlId == IDC_OK:
       let url = normalizeFeedUrl(getEditTextW(hwnd, IDC_URL))
       if not isFeedUrl(url):
-        discard MessageBoxW(hwnd, "Please enter an http:// or https:// feed URL.",
-                            "Feed URL", MB_OK or MB_ICONWARNING)
+        discard MessageBoxW(hwnd, tr("Please enter an http:// or https:// feed URL."),
+                            tr("Feed URL"), MB_OK or MB_ICONWARNING)
         discard SetFocus(GetDlgItem(hwnd, IDC_URL))
       else:
         gEdUrl = url
@@ -252,10 +253,10 @@ proc globalFiltersWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM)
   if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
-    makeLabel(hwnd, "One keyword per line or comma-separated:", 16, 16, 428, 18)
+    makeLabel(hwnd, tr("One keyword per line or comma-separated:"), 16, 16, 428, 18)
     discard makeEdit(hwnd, gGfText, 16, 36, 428, 160, IDC_GLOBALFILTERS_TEXT, multiline = true)
-    makeButton(hwnd, "OK",     276, 208, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", 364, 208, 80, 28, IDC_CANCEL)
+    makeButton(hwnd, tr("OK"),     276, 208, 80, 28, IDC_OK)
+    makeButton(hwnd, tr("Cancel"), 364, 208, 80, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     discard SetFocus(GetDlgItem(hwnd, IDC_GLOBALFILTERS_TEXT))
@@ -280,7 +281,7 @@ proc globalFiltersWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM)
 proc showGlobalFiltersDialog(owner: HWND, filters: var seq[string]): bool =
   registerDialogClass(GLOBALFILTERS_CLASS, globalFiltersWndProc)
   gGfText = joinKeywords(filters); gGfAccepted = false
-  gGfDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), GLOBALFILTERS_CLASS, "Global Filters",
+  gGfDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), GLOBALFILTERS_CLASS, tr("Global Filters"),
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, 476, 290, owner, 0, GetModuleHandleW(nil), nil)
   runModal(owner, gGfDlg)
@@ -299,10 +300,10 @@ proc highlightKeywordsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPA
   if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
-    makeLabel(hwnd, "One keyword per line or comma-separated:", 16, 16, 428, 18)
+    makeLabel(hwnd, tr("One keyword per line or comma-separated:"), 16, 16, 428, 18)
     discard makeEdit(hwnd, gHkText, 16, 36, 428, 160, IDC_HIGHLIGHTKEYWORDS_TEXT, multiline = true)
-    makeButton(hwnd, "OK",     276, 208, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", 364, 208, 80, 28, IDC_CANCEL)
+    makeButton(hwnd, tr("OK"),     276, 208, 80, 28, IDC_OK)
+    makeButton(hwnd, tr("Cancel"), 364, 208, 80, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     discard SetFocus(GetDlgItem(hwnd, IDC_HIGHLIGHTKEYWORDS_TEXT))
@@ -327,7 +328,7 @@ proc highlightKeywordsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPA
 proc showHighlightKeywordsDialog(owner: HWND, keywords: var seq[string]): bool =
   registerDialogClass(HIGHLIGHTKEYWORDS_CLASS, highlightKeywordsWndProc)
   gHkText = joinKeywords(keywords); gHkAccepted = false
-  gHkDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), HIGHLIGHTKEYWORDS_CLASS, "Highlight Keywords",
+  gHkDlg = CreateWindowExW(DWORD(WS_EX_DLGMODALFRAME), HIGHLIGHTKEYWORDS_CLASS, tr("Highlight Keywords"),
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, 476, 290, owner, 0, GetModuleHandleW(nil), nil)
   runModal(owner, gHkDlg)
@@ -345,7 +346,7 @@ proc startTest(hwnd: HWND, urls: seq[string]) =
   for idx in 0 ..< gFeeds.len:
     if gFeeds[idx].url in urls:
       gFeeds[idx].lastStatus = "Testing..."
-      cellText(idx, 3, gFeeds[idx].lastStatus, hwnd)
+      cellText(idx, 3, displayStatus(gFeeds[idx].lastStatus), hwnd)
   updateButtons(hwnd)
   createThread(gTestThread, testWorker, TestArgs(urls: urls, gen: gGen, hwnd: hwnd,
     timeoutSec: gTimeoutSec, userAgent: gUserAgent, proxy: gProxy))
@@ -355,13 +356,13 @@ var pickFile*: proc(save: bool): string {.nimcall.}   # test seam: replaces the 
 proc fileDialog(hwnd: HWND, save: bool): string =
   ## Export (save) / import (open) file picker for *.opml; "" when cancelled.
   if not pickFile.isNil: return pickFile(save)
-  pickFileDialog(hwnd, save, "OPML files (*.opml)", "*.opml", "midashigawa-feeds.opml", "opml")
+  pickFileDialog(hwnd, save, tr("OPML files (*.opml)"), "*.opml", "midashigawa-feeds.opml", "opml")
 
 proc doImportOpml(hwnd: HWND) =
   let path = fileDialog(hwnd, false)
   if path.len == 0: return
   if not isOpmlFile(path):
-    discard MessageBoxW(hwnd, "This is not an OPML file.", "Import OPML", MB_OK or MB_ICONWARNING)
+    discard MessageBoxW(hwnd, tr("This is not an OPML file."), tr("Import OPML"), MB_OK or MB_ICONWARNING)
     return
   let imported = loadOpmlFile(path)
   var added = 0
@@ -374,9 +375,9 @@ proc doImportOpml(hwnd: HWND) =
       inc added
   fillList(hwnd, gFeeds.len - 1)
   let skipped = imported.len - added
-  var summary = $added & (if added == 1: " feed" else: " feeds") & " imported"
-  if skipped > 0: summary.add(" (" & $skipped & " already present)")
-  discard MessageBoxW(hwnd, summary & ".", "Import OPML", MB_OK or MB_ICONINFORMATION)
+  var summary = trn("{0} feed imported", "{0} feeds imported", added)
+  if skipped > 0: summary.add(" " & trf("({0} already present)", skipped))
+  discard MessageBoxW(hwnd, summary & ".", tr("Import OPML"), MB_OK or MB_ICONINFORMATION)
 
 proc doExportOpml(hwnd: HWND) =
   syncChecks(hwnd)
@@ -385,8 +386,8 @@ proc doExportOpml(hwnd: HWND) =
   try:
     saveOpmlFile(gFeeds, path)
   except CatchableError as err:
-    discard MessageBoxW(hwnd, newWideCString("Could not write the file:\n" & err.msg),
-                        "Export OPML", MB_OK or MB_ICONERROR)
+    discard MessageBoxW(hwnd, newWideCString(trf("Could not write the file:\n{0}", err.msg)),
+                        tr("Export OPML"), MB_OK or MB_ICONERROR)
 
 proc showButtonMenu(hwnd: HWND, buttonId: int, menu: HMENU) =
   ## Drops `menu` below the toolbar button `buttonId`; the chosen item (if
@@ -405,18 +406,18 @@ proc showToolsMenu(hwnd: HWND) =
   let testsIdle = not gTestRunning.load()
   let menu = CreatePopupMenu()
   discard AppendMenuW(menu, UINT(if hasSelection and testsIdle: MF_STRING else: MF_STRING or MF_GRAYED),
-                      UINT_PTR(IDC_TESTSEL), "Test Selected")
+                      UINT_PTR(IDC_TESTSEL), tr("Test Selected"))
   discard AppendMenuW(menu, UINT(if gFeeds.len > 0 and testsIdle: MF_STRING else: MF_STRING or MF_GRAYED),
-                      UINT_PTR(IDC_TESTALL), "Test All")
+                      UINT_PTR(IDC_TESTALL), tr("Test All"))
   discard AppendMenuW(menu, MF_SEPARATOR, 0, "")
-  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_GLOBALFILTERS), "Global Filters...")
-  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_HIGHLIGHTKEYWORDS), "Highlight Keywords...")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_GLOBALFILTERS), tr("Global Filters..."))
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_HIGHLIGHTKEYWORDS), tr("Highlight Keywords..."))
   showButtonMenu(hwnd, IDC_TOOLSMENU, menu)
 
 proc showImportExportMenu(hwnd: HWND) =
   let menu = CreatePopupMenu()
-  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_IMPORTOPML), "Import OPML...")
-  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_EXPORTOPML), "Export OPML...")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_IMPORTOPML), tr("Import OPML..."))
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_EXPORTOPML), tr("Export OPML..."))
   showButtonMenu(hwnd, IDC_IEMENU, menu)
 
 proc editSelected(hwnd: HWND) =
@@ -429,7 +430,7 @@ proc editSelected(hwnd: HWND) =
   var highlight = joinKeywords(gFeeds[selectedIndex].highlightTitles)
   var refreshOverride = gFeeds[selectedIndex].refreshIntervalMinutes
   var minItemsOverride = gFeeds[selectedIndex].minItemsPerFeed
-  if not showFeedEditDialog(hwnd, "Edit Feed", url, name, exclude, highlight, refreshOverride, minItemsOverride): return
+  if not showFeedEditDialog(hwnd, tr("Edit Feed"), url, name, exclude, highlight, refreshOverride, minItemsOverride): return
   if url != gFeeds[selectedIndex].url:
     gFeeds[selectedIndex].url = url
     gFeeds[selectedIndex].title = ""
@@ -511,8 +512,8 @@ proc showRowContextMenu(list: HWND, x, y: int32) =
     item.state     = LVIS_SELECTED or LVIS_FOCUSED
     discard SendMessageW(list, LVM_SETITEMSTATE, WPARAM(row), cast[LPARAM](addr item))
   let menu = CreatePopupMenu()
-  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_EDIT), "Edit...")
-  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_DELETE), "Delete")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_EDIT), tr("Edit..."))
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IDC_DELETE), tr("Delete"))
   discard SetForegroundWindow(parent)
   discard TrackPopupMenu(menu, TPM_RIGHTBUTTON, screenX, screenY, 0, parent, nil)
   discard DestroyMenu(menu)
@@ -550,7 +551,7 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     discard SendMessageW(list, LVM_SETEXTENDEDLISTVIEWSTYLE, 0,
       LPARAM(LVS_EX_CHECKBOXES or LVS_EX_FULLROWSELECT or LVS_EX_DOUBLEBUFFER))
     var col = 0'i32
-    for (title, colWidth) in [("Enabled", 64'i32), ("Display Name", 150'i32), ("URL", 260'i32), ("Status", 110'i32)]:
+    for (title, colWidth) in [(tr("Enabled"), 64'i32), (tr("Display Name"), 150'i32), (tr("URL"), 260'i32), (tr("Status"), 110'i32)]:
       let wideTitle = newWideCString(title)
       var colInfo: LVCOLUMNW
       colInfo.mask    = LVCF_TEXT or LVCF_WIDTH
@@ -574,9 +575,9 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     # within a group, a bigger gap between groups -- spread evenly across
     # the panel's inner width, instead of fixed gaps
     let toolbarGroups = @[
-      @[("Add", FM_AddW, IDC_ADD), ("Edit", FM_EditW, IDC_EDIT), ("Delete", FM_DeleteW, IDC_DELETE)],
+      @[(tr("Add"), FM_AddW, IDC_ADD), (tr("Edit"), FM_EditW, IDC_EDIT), (tr("Delete"), FM_DeleteW, IDC_DELETE)],
       @[("▲", FM_ArrowW, IDC_UP), ("▼", FM_ArrowW, IDC_DOWN)],
-      @[("Tools ▾", FM_ToolsW, IDC_TOOLSMENU), ("Import / Export ▾", FM_IeW, IDC_IEMENU)]]
+      @[(tr("Tools") & " ▾", FM_ToolsW, IDC_TOOLSMENU), (tr("Import / Export") & " ▾", FM_IeW, IDC_IEMENU)]]
     var buttonsW = 0'i32
     var innerGaps = 0'i32
     for group in toolbarGroups:
@@ -592,8 +593,8 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
 
     let cancelX = FM_W - FM_MarginPx - FM_CancelW
     let okX = cancelX - FM_BtnGapX - FM_OkW
-    makeButton(hwnd, "OK",     okX,     footerY, FM_OkW, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", cancelX, footerY, FM_CancelW, 28, IDC_CANCEL)
+    makeButton(hwnd, tr("OK"),     okX,     footerY, FM_OkW, 28, IDC_OK)
+    makeButton(hwnd, tr("Cancel"), cancelX, footerY, FM_CancelW, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     # applyModernStyle's SetWindowTheme(panel, ...) pass re-inserts the panel
     # at the top of the sibling Z-order as a side effect, silently covering
@@ -625,7 +626,7 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
       for idx in 0 ..< gFeeds.len:
         if gFeeds[idx].url == testResult.msg.url:
           gFeeds[idx].lastStatus = testResult.msg.status
-          cellText(idx, 3, testResult.msg.status, hwnd)
+          cellText(idx, 3, displayStatus(testResult.msg.status), hwnd)
           if testResult.msg.title.len > 0 and gFeeds[idx].title != testResult.msg.title:
             gFeeds[idx].title = testResult.msg.title
             cellText(idx, 1, displayName(gFeeds[idx]), hwnd)
@@ -639,12 +640,12 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
       syncChecks(hwnd)
       var url = ""; var name = ""; var exclude = ""; var highlight = ""; var refreshOverride = 0
       var minItemsOverride = 0
-      if showFeedEditDialog(hwnd, "Add Feed", url, name, exclude, highlight, refreshOverride, minItemsOverride):
+      if showFeedEditDialog(hwnd, tr("Add Feed"), url, name, exclude, highlight, refreshOverride, minItemsOverride):
         var isDuplicate = false
         for feed in gFeeds:
           if feed.url == url: isDuplicate = true
         if isDuplicate:
-          discard MessageBoxW(hwnd, "This feed is already in the list.", "Add Feed", MB_OK or MB_ICONINFORMATION)
+          discard MessageBoxW(hwnd, tr("This feed is already in the list."), tr("Add Feed"), MB_OK or MB_ICONINFORMATION)
         else:
           gFeeds.add(newFeed(url, name))
           gFeeds[^1].excludeTitles = parseKeywords(exclude)
@@ -656,8 +657,8 @@ proc feedManagerWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): 
     of IDC_DELETE:
       let selectedIndex = selectedRow(hwnd)
       if selectedIndex >= 0:
-        let prompt = "Delete \"" & displayName(gFeeds[selectedIndex]) & "\"?"
-        if MessageBoxW(hwnd, prompt, "Delete Feed", MB_YESNO or MB_ICONWARNING) == IDYES:
+        let prompt = trf("Delete \"{0}\"?", displayName(gFeeds[selectedIndex]))
+        if MessageBoxW(hwnd, prompt, tr("Delete Feed"), MB_YESNO or MB_ICONWARNING) == IDYES:
           syncChecks(hwnd)
           gFeeds.delete(selectedIndex)
           fillList(hwnd, min(selectedIndex, gFeeds.len - 1))
@@ -722,7 +723,7 @@ proc showFeedManagerDialog*(hwndParent: HWND, feeds: var seq[FeedConfig], global
   const dlgExStyle = DWORD(WS_EX_DLGMODALFRAME)
   var windowRect = RECT(left: 0, top: 0, right: FM_W, bottom: FM_H)
   discard AdjustWindowRectEx(addr windowRect, dlgStyle, FALSE, dlgExStyle)
-  gDlg = CreateWindowExW(dlgExStyle, FM_CLASS, "Manage Feeds", dlgStyle,
+  gDlg = CreateWindowExW(dlgExStyle, FM_CLASS, tr("Manage Feeds"), dlgStyle,
     CW_USEDEFAULT, CW_USEDEFAULT, windowRect.right - windowRect.left, windowRect.bottom - windowRect.top,
     hwndParent, 0, GetModuleHandleW(nil), nil)
   runModal(hwndParent, gDlg)

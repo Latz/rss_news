@@ -75,6 +75,13 @@ headlines have already been shown, so a restart doesn't re-highlight
 everything as "new") and `feedstate.json` (each feed's ETag/backoff
 state).
 
+## Languages
+
+The interface is available in English and German (built into the exe). The language follows
+the Windows display language by default; change it under *Settings → Advanced… → System &
+Integration → Language*. More languages are plain gettext `.po` files in a `lang` folder next to
+the exe or in `%APPDATA%\midashigawa\lang` — no rebuild needed. See `Translating.md`.
+
 ## Building from source
 
 Requires [Nim](https://nim-lang.org/) >= 2.0.0.
@@ -91,3 +98,10 @@ See `midashigawa.nimble` for the full task list.
 ## License
 
 MIT
+
+## Feed daemon (optional)
+With the feeddaemon running (`feeddaemon/Windows`, `app_id` `midashigawa`) the ticker reads the articles it delivers into
+`%APPDATA%\midashigawa\feeds.db` and acknowledges them; without it the own feedcore fetch runs as before. Every tooltip
+ends with the active way, a switch is announced briefly under the ticker, the Debug window and the feed manager's Status column
+show the daemon's per-feed state. `config.json`: `"feedDaemon": "never"` turns the search off.
+Details: `common/Windows/feeddaemonclient/README.md`. Extra test: `tests/test_daemon.nim`.

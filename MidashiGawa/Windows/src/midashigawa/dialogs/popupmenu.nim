@@ -2,6 +2,7 @@
 
 import winim/lean
 import ./wincontrols
+import ../i18n
 
 const
   IDM_REFRESH*  = 1001
@@ -42,13 +43,13 @@ proc buildPopupMenu*(alwaysOnTop: bool): HMENU =
   if gPopupMenu != 0:
     discard DestroyMenu(gPopupMenu)
   gPopupMenu = CreatePopupMenu()
-  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_REFRESH),  "Refresh Now")
+  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_REFRESH),  tr("Refresh Now"))
   let topFlag = UINT(if alwaysOnTop: MF_STRING or MF_CHECKED else: MF_STRING)
-  discard AppendMenuW(gPopupMenu, topFlag,       UINT_PTR(IDM_ONTOP),    "Always on Top")
-  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_SETTINGS), "Settings...")
+  discard AppendMenuW(gPopupMenu, topFlag,       UINT_PTR(IDM_ONTOP),    tr("Always on Top"))
+  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_SETTINGS), tr("Settings..."))
   discard AppendMenuW(gPopupMenu, MF_SEPARATOR, 0, "")
-  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_DEBUG),    "Debug...")
-  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_QUIT),     "Quit")
+  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_DEBUG),    tr("Debug..."))
+  discard AppendMenuW(gPopupMenu, MF_STRING,    UINT_PTR(IDM_QUIT),     tr("Quit"))
   gPopupMenu
 
 proc showPopupMenu*(hwnd: HWND, x, y: int32, alwaysOnTop: bool) =

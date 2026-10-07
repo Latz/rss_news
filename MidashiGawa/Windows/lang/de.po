@@ -1,0 +1,495 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: MidashiGawa\n"
+"Language: de\n"
+"X-Language-Name: Deutsch\n"
+"X-Decimal-Separator: ,\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgid "No feeds configured. Add one in Settings."
+msgstr "Keine Feeds eingerichtet. Füge in den Einstellungen einen hinzu."
+
+msgid "Loading feeds..."
+msgstr "Feeds werden geladen..."
+
+msgid "No headlines available. Check your feeds in Settings."
+msgstr "Keine Schlagzeilen verfügbar. Prüfe deine Feeds in den Einstellungen."
+
+msgid "never"
+msgstr "nie"
+
+msgid "{0}h{1}m"
+msgstr "{0}h{1}m"
+
+msgid "{0}m"
+msgstr "{0}m"
+
+msgid "Config file"
+msgstr "Konfigurationsdatei"
+
+msgid "Seen items file"
+msgstr "Datei der gesehenen Meldungen"
+
+msgid "Feed state file"
+msgstr "Feed-Statusdatei"
+
+msgid "Feed source"
+msgstr "Feed-Quelle"
+
+msgid "(deciding)"
+msgstr "(wird ermittelt)"
+
+msgid "turned off"
+msgstr "ausgeschaltet"
+
+msgid "status"
+msgstr "Status"
+
+msgid "DISABLED"
+msgstr "DEAKTIVIERT"
+
+msgid "last checked"
+msgstr "zuletzt geprüft"
+
+msgid "last success"
+msgstr "letzter Erfolg"
+
+msgid "no (last check failed)"
+msgstr "nein (letzte Prüfung fehlgeschlagen)"
+
+msgid "yes"
+msgstr "ja"
+
+msgid "no (unchanged)"
+msgstr "nein (unverändert)"
+
+msgid "updated last check"
+msgstr "bei letzter Prüfung aktualisiert"
+
+msgid "next check"
+msgstr "nächste Prüfung"
+
+msgid "consecutive errors: {0}  no-change: {1}  404s: {2}"
+msgstr "aufeinanderfolgende Fehler: {0}  unverändert: {1}  404er: {2}"
+
+msgid "(not yet checked)"
+msgstr "(noch nicht geprüft)"
+
+msgid "suppressed (older than cutoff)"
+msgstr "ausgeblendet (älter als Grenze)"
+
+msgid "age: {0}"
+msgstr "Alter: {0}"
+
+msgid "suppressed: none"
+msgstr "ausgeblendet: keine"
+
+msgid "time until suppressed: n/a (remove old items is off)"
+msgstr "Zeit bis zum Ausblenden: entfällt (Alte Meldungen entfernen ist aus)"
+
+msgid "time until suppressed"
+msgstr "Zeit bis zum Ausblenden"
+
+msgid "time until suppressed: (no active headlines)"
+msgstr "Zeit bis zum Ausblenden: (keine aktiven Schlagzeilen)"
+
+msgid "Untested"
+msgstr "Ungetestet"
+
+msgid "Testing..."
+msgstr "Teste..."
+
+msgid "OK"
+msgstr "OK"
+
+msgid "disabled"
+msgstr "deaktiviert"
+
+msgid "waiting"
+msgstr "wartet"
+
+msgid "{0} ({1} errors)"
+msgstr "{0} ({1} Fehler)"
+
+msgid "{0} feed configured ({1} active)"
+msgid_plural "{0} feeds configured ({1} active)"
+msgstr[0] "{0} Feed eingerichtet ({1} aktiv)"
+msgstr[1] "{0} Feeds eingerichtet ({1} aktiv)"
+
+msgid "daemon: last fetch {0}, articles at the daemon: {1}"
+msgstr "Daemon: letzter Abruf {0}, Artikel beim Daemon: {1}"
+
+msgid "status: {0}  consecutive errors: {1}"
+msgstr "Status: {0}  aufeinanderfolgende Fehler: {1}"
+
+msgid "Automatic"
+msgstr "Automatisch"
+
+msgid "Used by Theme: Custom."
+msgstr "Wird vom Design „Benutzerdefiniert“ verwendet."
+
+msgid "Changing background/text/accent switches Theme to Custom."
+msgstr "Eine Änderung von Hintergrund/Text/Akzent schaltet das Design auf „Benutzerdefiniert“."
+
+msgid "JSON files (*.json)"
+msgstr "JSON-Dateien (*.json)"
+
+msgid ""
+"Could not write the file:\n"
+"{0}"
+msgstr ""
+"Die Datei konnte nicht geschrieben werden:\n"
+"{0}"
+
+msgid "Export Config"
+msgstr "Konfiguration exportieren"
+
+msgid "This is not a Midashigawa config file."
+msgstr "Das ist keine Midashigawa-Konfigurationsdatei."
+
+msgid "Import Config"
+msgstr "Konfiguration importieren"
+
+msgid "Imported. Press OK in Settings to apply it (Cancel discards it)."
+msgstr "Importiert. Mit OK in den Einstellungen übernehmen (Abbrechen verwirft sie)."
+
+msgid "Custom Colors"
+msgstr "Eigene Farben"
+
+msgid "Background Color..."
+msgstr "Hintergrundfarbe..."
+
+msgid "Text Color..."
+msgstr "Textfarbe..."
+
+msgid "Accent / Hover Color..."
+msgstr "Akzent-/Hover-Farbe..."
+
+msgid "Highlight Color..."
+msgstr "Hervorhebungsfarbe..."
+
+msgid "Keyword Matching"
+msgstr "Stichwortabgleich"
+
+msgid "Match whole words only"
+msgstr "Nur ganze Wörter"
+
+msgid "Network && Fetching"
+msgstr "Netzwerk && Abruf"
+
+msgid "User agent:"
+msgstr "User-Agent:"
+
+msgid "HTTP proxy (host:port):"
+msgstr "HTTP-Proxy (Host:Port):"
+
+msgid "Parallel requests:"
+msgstr "Parallele Anfragen:"
+
+msgid "(1-16, one host at a time)"
+msgstr "(1-16, ein Host nach dem anderen)"
+
+msgid "Feed timeout (sec):"
+msgstr "Feed-Zeitlimit (Sek.):"
+
+msgid "Performance && Rendering"
+msgstr "Leistung && Darstellung"
+
+msgid "Max frame rate (FPS):"
+msgstr "Max. Bildrate (FPS):"
+
+msgid "(0 = display rate)"
+msgstr "(0 = Bildschirmrate)"
+
+msgid "Pause on hover"
+msgstr "Pause bei Mauszeiger"
+
+msgid "Pause in fullscreen"
+msgstr "Pause im Vollbild"
+
+msgid "System && Integration"
+msgstr "System && Integration"
+
+msgid "Start with Windows"
+msgstr "Mit Windows starten"
+
+msgid "Export Config..."
+msgstr "Konfiguration exportieren..."
+
+msgid "Import Config..."
+msgstr "Konfiguration importieren..."
+
+msgid "Cancel"
+msgstr "Abbrechen"
+
+msgid "Advanced Settings"
+msgstr "Erweiterte Einstellungen"
+
+msgid "Close"
+msgstr "Schließen"
+
+msgid "Midashigawa Debug Info"
+msgstr "Midashigawa Debug-Info"
+
+msgid "Feed URL:"
+msgstr "Feed-URL:"
+
+msgid "Display name (optional):"
+msgstr "Anzeigename (optional):"
+
+msgid "Empty: the feed's own title is used as the headline prefix."
+msgstr "Leer: Der eigene Titel des Feeds wird als Präfix der Schlagzeile verwendet."
+
+msgid "Exclude keywords (comma-separated, this feed only):"
+msgstr "Ausschluss-Stichwörter (kommagetrennt, nur dieser Feed):"
+
+msgid "Highlight keywords (comma-separated, this feed only):"
+msgstr "Hervorhebungs-Stichwörter (kommagetrennt, nur dieser Feed):"
+
+msgid "Refresh interval override (minutes, blank = use global):"
+msgstr "Eigenes Aktualisierungsintervall (Minuten, leer = global):"
+
+msgid "Min headlines override (always kept, blank = use global):"
+msgstr "Eigene Mindestzahl Schlagzeilen (immer behalten, leer = global):"
+
+msgid "Please enter an http:// or https:// feed URL."
+msgstr "Bitte eine Feed-URL mit http:// oder https:// eingeben."
+
+msgid "Feed URL"
+msgstr "Feed-URL"
+
+msgid "One keyword per line or comma-separated:"
+msgstr "Ein Stichwort pro Zeile oder kommagetrennt:"
+
+msgid "Global Filters"
+msgstr "Globale Filter"
+
+msgid "Highlight Keywords"
+msgstr "Hervorhebungs-Stichwörter"
+
+msgid "OPML files (*.opml)"
+msgstr "OPML-Dateien (*.opml)"
+
+msgid "This is not an OPML file."
+msgstr "Das ist keine OPML-Datei."
+
+msgid "Import OPML"
+msgstr "OPML importieren"
+
+msgid "{0} feed imported"
+msgid_plural "{0} feeds imported"
+msgstr[0] "{0} Feed importiert"
+msgstr[1] "{0} Feeds importiert"
+
+msgid "({0} already present)"
+msgstr "({0} bereits vorhanden)"
+
+msgid "Export OPML"
+msgstr "OPML exportieren"
+
+msgid "Test Selected"
+msgstr "Auswahl testen"
+
+msgid "Test All"
+msgstr "Alle testen"
+
+msgid "Global Filters..."
+msgstr "Globale Filter..."
+
+msgid "Highlight Keywords..."
+msgstr "Hervorhebungs-Stichwörter..."
+
+msgid "Import OPML..."
+msgstr "OPML importieren..."
+
+msgid "Export OPML..."
+msgstr "OPML exportieren..."
+
+msgid "Edit Feed"
+msgstr "Feed bearbeiten"
+
+msgid "Edit..."
+msgstr "Bearbeiten..."
+
+msgid "Delete"
+msgstr "Löschen"
+
+msgid "Enabled"
+msgstr "Aktiv"
+
+msgid "Display Name"
+msgstr "Anzeigename"
+
+msgid "URL"
+msgstr "URL"
+
+msgid "Status"
+msgstr "Status"
+
+msgid "Add"
+msgstr "Neu"
+
+msgid "Edit"
+msgstr "Ändern"
+
+msgid "Tools"
+msgstr "Extras"
+
+msgid "Import / Export"
+msgstr "Import / Export"
+
+msgid "Add Feed"
+msgstr "Feed hinzufügen"
+
+msgid "This feed is already in the list."
+msgstr "Dieser Feed ist bereits in der Liste."
+
+msgid "Delete \"{0}\"?"
+msgstr "„{0}“ löschen?"
+
+msgid "Delete Feed"
+msgstr "Feed löschen"
+
+msgid "Manage Feeds"
+msgstr "Feeds verwalten"
+
+msgid "Refresh Now"
+msgstr "Jetzt aktualisieren"
+
+msgid "Always on Top"
+msgstr "Immer im Vordergrund"
+
+msgid "Settings..."
+msgstr "Einstellungen..."
+
+msgid "Debug..."
+msgstr "Debug..."
+
+msgid "Quit"
+msgstr "Beenden"
+
+msgid "Feeds:"
+msgstr "Feeds:"
+
+msgid "Manage Feeds..."
+msgstr "Feeds verwalten..."
+
+msgid "Refresh interval (min):"
+msgstr "Aktualisierung (Min.):"
+
+msgid "Scroll speed (px/sec):"
+msgstr "Lauftempo (px/Sek.):"
+
+msgid "Max items per feed:"
+msgstr "Max. Meldungen pro Feed:"
+
+msgid "Min items per feed:"
+msgstr "Min. Meldungen pro Feed:"
+
+msgid "Font:"
+msgstr "Schrift:"
+
+msgid "Change..."
+msgstr "Ändern..."
+
+msgid "Dim after:"
+msgstr "Abdunkeln nach:"
+
+msgid "days"
+msgstr "Tagen"
+
+msgid "hours"
+msgstr "Std."
+
+msgid "Remove old items"
+msgstr "Alte Meldungen entfernen"
+
+msgid "Opacity:"
+msgstr "Deckkraft:"
+
+msgid "Theme:"
+msgstr "Design:"
+
+msgid "System Default"
+msgstr "Systemstandard"
+
+msgid "Dark Minimal"
+msgstr "Dunkel minimal"
+
+msgid "Paper & Ink"
+msgstr "Papier & Tinte"
+
+msgid "Cyberpunk"
+msgstr "Cyberpunk"
+
+msgid "Custom"
+msgstr "Benutzerdefiniert"
+
+msgid "Timestamp display:"
+msgstr "Zeitanzeige:"
+
+msgid "None"
+msgstr "Keine"
+
+msgid "Added time"
+msgstr "Hinzugefügt"
+
+msgid "Publish time"
+msgstr "Veröffentlicht"
+
+msgid "Always on top"
+msgstr "Immer im Vordergrund"
+
+msgid "Advanced..."
+msgstr "Erweitert..."
+
+msgid "Apply"
+msgstr "Übernehmen"
+
+msgid "Midashigawa Settings"
+msgstr "Midashigawa Einstellungen"
+
+msgid "All files (*.*)"
+msgstr "Alle Dateien (*.*)"
+
+msgid "Language:"
+msgstr "Sprache:"
+
+msgid "Feed daemon no longer reachable – built-in fetching active"
+msgstr "Feed-Daemon nicht mehr erreichbar – Eingebauter Abruf aktiv"
+
+msgid "Feed daemon found – switching to the feed daemon"
+msgstr "Feed-Daemon gefunden – wechsle zum Feed-Daemon"
+
+msgid "Built-in fetching"
+msgstr "Eingebauter Abruf"
+
+msgid "Feed daemon active"
+msgstr "Feed-Daemon aktiv"
+
+msgid "waiting for sign-in"
+msgstr "wartet auf Anmeldung"
+
+msgid "last fetch"
+msgstr "letzter Abruf"
+
+msgid "feeds"
+msgstr "Feeds"
+
+msgid "unacknowledged"
+msgstr "unquittiert"
+
+msgid "none yet"
+msgstr "noch keiner"
+
+msgid "daemon switched off"
+msgstr "Daemon abgeschaltet"
+
+msgid "daemon not found"
+msgstr "Daemon nicht gefunden"
+
+msgid "daemon no longer reachable"
+msgstr "Daemon nicht mehr erreichbar"

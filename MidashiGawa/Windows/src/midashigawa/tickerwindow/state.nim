@@ -36,6 +36,8 @@ const
   TooltipOffsetY*  = 20
   TIMER_REFRESH*   = 3
   TIMER_HOLD*      = 4    # press-and-hold: switch to the move cursor before any movement
+  TIMER_NOTICE*    = 5    # hides the short feed-source notice (a tooltip) again
+  WmFeedLink*      = 0x8006   # WM_APP + 6: the feedlink thread has events (a literal, so it is a `case` label)
   HoldMs*          = 300
 
 template GET_X*(lp: LPARAM): int32 = int32(cast[int16](lp and 0xFFFF))   # signed: monitors left of the primary have negative x
@@ -90,6 +92,8 @@ type TickerState* = object
   showAddedTime*:  bool
   showPublishedTime*: bool
   alwaysOnTop*:    bool
+  textNoFeeds*, textLoading*, textNoHeadlines*: string   # placeholder texts, set by the main thread (i18n is main-thread only)
+  feedSource*:     string          # where the headlines come from ("Feed daemon active · ..."), shown in every tooltip
   winW*:           int32
   winH*:           int32
   separatorW*:     int            # gap reserved between headlines for the separator dot
@@ -101,6 +105,7 @@ type TickerState* = object
   onSettingChange*: proc() {.closure.}   # WM_SETTINGCHANGE, e.g. Windows light/dark switch
   onGeomChanged*:  proc() {.closure.}
   onFetchDone*:    proc() {.closure.}
+  onFeedLink*:     proc() {.closure.}
   onRefreshTimer*: proc() {.closure.}
   onRefresh*:      proc() {.closure.}
   onQuit*:         proc() {.closure.}

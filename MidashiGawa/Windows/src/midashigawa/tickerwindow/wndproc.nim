@@ -52,11 +52,18 @@ proc tickerWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     of TIMER_HOLD:
       discard KillTimer(hwnd, TIMER_HOLD)
       discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
+    of TIMER_NOTICE:
+      discard KillTimer(hwnd, TIMER_NOTICE)
+      hideTooltip(gState)
     else: discard
     result = 0
 
   of WmFetchDone:
     if not gState.onFetchDone.isNil: gState.onFetchDone()
+    result = 0
+
+  of WmFeedLink:
+    if not gState.onFeedLink.isNil: gState.onFeedLink()
     result = 0
 
   of WM_PAINT:

@@ -4,6 +4,7 @@
 
 import std/strutils
 import ../model
+import ../i18n
 
 type
   FeedConfig* = object
@@ -19,6 +20,22 @@ type
 
 proc newFeed*(url: string, customName = ""): FeedConfig =
   FeedConfig(url: url, customName: customName, enabled: true, lastStatus: "Untested")
+
+proc displayStatus*(status: string): string =
+  ## `lastStatus` is stored (and compared) in English; the Status column shows it in the current language.
+  ## Texts that are no known status (error messages of the fetch) stay as they are.
+  case status
+  of "Untested": tr("Untested")
+  of "Testing...": tr("Testing...")
+  of "OK": tr("OK")
+  of "disabled": tr("disabled")
+  of "waiting": tr("waiting")
+  else:
+    if status.startsWith("HTTP ") and status.endsWith(" errors)") and '(' in status:
+      let open = status.rfind('(')
+      let count = status[open + 1 ..< status.len - " errors)".len]
+      trf("{0} ({1} errors)", status[0 ..< open].strip(), count)
+    else: status
 
 proc enabledUrls*(feeds: seq[FeedConfig]): seq[string] =
   for feed in feeds:
@@ -114,4 +131,4 @@ proc feedNamesChanged*(a, b: seq[FeedConfig]): bool =
 proc feedSummary*(feeds: seq[FeedConfig]): string =
   ## "5 feeds configured (4 active)"
   let count = feeds.len
-  $count & (if count == 1: " feed" else: " feeds") & " configured (" & $enabledUrls(feeds).len & " active)"
+  trn("{0} feed configured ({1} active)", "{0} feeds configured ({1} active)", count, enabledUrls(feeds).len)

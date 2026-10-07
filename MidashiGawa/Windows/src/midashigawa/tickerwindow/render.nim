@@ -80,9 +80,9 @@ proc drawTicker(gpu: Gpu, s: TickerState) =
 
   if s.segments.len == 0:
     let emptyText =
-      if s.enabledFeedCount == 0: "No feeds configured. Add one in Settings."
-      elif not s.everDisplayed: "Loading feeds..."
-      else: "No headlines available. Check your feeds in Settings."
+      if s.enabledFeedCount == 0: (if s.textNoFeeds.len > 0: s.textNoFeeds else: "No feeds configured. Add one in Settings.")
+      elif not s.everDisplayed: (if s.textLoading.len > 0: s.textLoading else: "Loading feeds...")
+      else: (if s.textNoHeadlines.len > 0: s.textNoHeadlines else: "No headlines available. Check your feeds in Settings.")
     var emptyLayout = createLayout(s.dwFmtCenter, toUtf16Z(emptyText), W - pad * 2, H)
     if emptyLayout != nil:
       drawLayout(dc, pad, 0, emptyLayout, gpu.brushes[brLoad])

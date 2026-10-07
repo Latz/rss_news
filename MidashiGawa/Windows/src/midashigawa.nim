@@ -1,15 +1,18 @@
 ## Application entry point: loads config, creates the ticker window,
 ## schedules feed refreshes, wires settings and position persistence.
 
-import std/[tables, sets, sequtils, times]
+import std/[tables, sets, sequtils, times, os]
 import winim/lean
-import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme, autostart]
+import feedlink, feedbackend
+import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme, autostart, daemonfeed, i18n]
 import feedcore/identity
 import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog, wincontrols]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
 var lastGoodItems: Table[string, seq[FeedItem]]
+var daemonRowid: int64          # highest feeds.db rowid already in lastGoodItems (daemon mode)
+var daemonInfo: seq[FeedInfo]   # the daemon's per-feed state, for the debug window
 
 proc configuredMaxAge(): int =
   config.configuredMaxAgeSeconds(cfg.oldAfterDays, cfg.oldAfterHours)
@@ -100,6 +103,11 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## next scheduled tick). bypassDisabled: also retry a feed that's been
   ## disabled after repeated 404/410s -- the manual menu "Refresh" only, the
   ## sole recovery path given there's no UI to show/clear feed health.
+  ## Own fetching (feedcore) runs only while feedlink says the builtin way is active; with the daemon a
+  ## manual/forced refresh is passed on to it, the articles arrive through onFeedLink.
+  if not linkBuiltinActive():
+    if bypassSchedule: linkRefresh()
+    return
   let seenKeys = toHashSet(toSeq(gState.seenTimes.keys))
   var feedIntervalSec: Table[string, int]
   for feed in cfg.feeds:
@@ -148,9 +156,19 @@ proc redisplay() =
       cfg.wholeWordKeywords),
     cfg.wholeWordKeywords), feedMinItems())
 
+proc applyLanguageTexts() =
+  ## The ticker's render thread must not call tr: it gets the placeholder texts as values.
+  gState.textNoFeeds     = tr("No feeds configured. Add one in Settings.")
+  gState.textLoading     = tr("Loading feeds...")
+  gState.textNoHeadlines = tr("No headlines available. Check your feeds in Settings.")
+
 proc applyConfig(prev: Config) =
   ## Applies cfg, touching only what differs from `prev` -- the settings
   ## dialog calls this on every Apply/OK/Cancel, usually with little changed.
+  if cfg.language != prev.language:
+    setLanguage(cfg.language)
+    applyLanguageTexts()        # menus and dialogs opened from now on; the ticker texts follow on the next frame
+    requestRender()
   setScrollSpeed(cfg.scrollSpeedPxPerSec)
   gState.enabledFeedCount = enabledUrls(cfg.feeds).len
   gState.oldAfterSeconds = dimOldAfterSecs()
@@ -182,6 +200,7 @@ proc onSettingsSaved(newCfg: Config) =
   saveConfig(cfg)
   applyConfig(prev)
   # Only a change to what gets fetched or filtered needs new data right away.
+  if fetchSetChanged(prev.feeds, cfg.feeds): linkSetFeeds(toEntries(cfg.feeds))   # the daemon takes over the new list
   if fetchSetChanged(prev.feeds, cfg.feeds) or cfg.maxItemsPerFeed != prev.maxItemsPerFeed or
      cfg.feedTimeoutSec != prev.feedTimeoutSec or ageSettingsChanged(prev, cfg) or
      cfg.userAgent != prev.userAgent or cfg.proxyServer != prev.proxyServer or
@@ -198,25 +217,27 @@ proc onSettingsPreview(newCfg: Config) =
   applyTheme(newCfg)
 
 proc doQuit() =
+  stopLink()   # the thread only; the daemon keeps serving the ticker
   savePosition()
   saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
   if gState.hwnd != 0:
     DestroyWindow(gState.hwnd)
 
 proc formatTime(t: Time): string =
-  if t == fromUnix(0): "never"
+  if t == fromUnix(0): tr("never")
   else: t.local().format("yyyy-MM-dd HH:mm:ss")
 
 proc formatAge(secs: int64): string =
   let hours = secs div 3600
   let minutes = (secs mod 3600) div 60
-  if hours > 0: $hours & "h" & $minutes & "m"
-  else: $minutes & "m"
+  if hours > 0: trf("{0}h{1}m", hours, minutes)
+  else: trf("{0}m", minutes)
 
 proc formatDebugInfo(): string =
-  result.add("Config file:     " & configFile() & "\r\n")
-  result.add("Seen items file: " & seenKeysFile() & "\r\n")
-  result.add("Feed state file: " & feedStateFile() & "\r\n")
+  result.add(tr("Config file") & ": " & configFile() & "\r\n")
+  result.add(tr("Seen items file") & ": " & seenKeysFile() & "\r\n")
+  result.add(tr("Feed state file") & ": " & feedStateFile() & "\r\n")
+  result.add(tr("Feed source") & ": " & (if gState.feedSource.len > 0: gState.feedSource else: tr("(deciding)")) & "\r\n")
   result.add("\r\n" & feedSummary(cfg.feeds) & ":\r\n")
   let suppressed = suppressedHeadlines()
   let active      = activeHeadlines()
@@ -225,48 +246,51 @@ proc formatDebugInfo(): string =
   for feed in cfg.feeds:
     let url = feed.url
     result.add("\r\n" & url & (if feed.customName.len > 0: "  (" & feed.customName & ")" else: "") &
-               (if feed.enabled: "" else: "  [turned off]") & "\r\n")
+               (if feed.enabled: "" else: "  [" & tr("turned off") & "]") & "\r\n")
     if feedStates.hasKey(url):
       let state = feedStates[url]
-      result.add("  status: " & $state.lastStatus)
-      if state.disabled: result.add("  [DISABLED]")
-      result.add("\r\n  last checked: " & formatTime(state.lastCheckedAt))
-      result.add("\r\n  last success: " & formatTime(state.lastSuccessAt))
+      result.add("  " & tr("status") & ": " & $state.lastStatus)
+      if state.disabled: result.add("  [" & tr("DISABLED") & "]")
+      result.add("\r\n  " & tr("last checked") & ": " & formatTime(state.lastCheckedAt))
+      result.add("\r\n  " & tr("last success") & ": " & formatTime(state.lastSuccessAt))
       let updated =
-        if state.lastCheckedAt != state.lastSuccessAt: "no (last check failed)"
-        elif state.consecutiveNoChangeCount == 0: "yes"
-        else: "no (unchanged)"
-      result.add("\r\n  updated last check: " & updated)
-      result.add("\r\n  next check: " & formatTime(state.nextEligibleCheck))
-      result.add("\r\n  consecutive errors: " & $state.consecutiveErrorCount &
-                  "  no-change: " & $state.consecutiveNoChangeCount &
-                  "  404s: " & $state.consecutive404Count & "\r\n")
+        if state.lastCheckedAt != state.lastSuccessAt: tr("no (last check failed)")
+        elif state.consecutiveNoChangeCount == 0: tr("yes")
+        else: tr("no (unchanged)")
+      result.add("\r\n  " & tr("updated last check") & ": " & updated)
+      result.add("\r\n  " & tr("next check") & ": " & formatTime(state.nextEligibleCheck))
+      result.add("\r\n  " & trf("consecutive errors: {0}  no-change: {1}  404s: {2}",
+                  state.consecutiveErrorCount, state.consecutiveNoChangeCount, state.consecutive404Count) & "\r\n")
+    elif not linkBuiltinActive() and daemonInfo.anyIt(it.url == url):
+      for info in daemonInfo:
+        if info.url == url: result.add(debugLines(info))
     else:
-      result.add("  (not yet checked)\r\n")
+      result.add("  " & tr("(not yet checked)") & "\r\n")
     if not cfg.removeOldItems:
       discard # "remove old items" is off -- nothing is ever suppressed by age
     else:
       let feedSuppressed = suppressed.filterIt(it.feedUrl == url)
       if feedSuppressed.len > 0:
-        result.add("  suppressed (older than cutoff): " & $feedSuppressed.len & "\r\n")
+        result.add("  " & tr("suppressed (older than cutoff)") & ": " & $feedSuppressed.len & "\r\n")
         for item in feedSuppressed:
-          result.add("    - " & item.title & "  (age: " & formatAge(item.ageSecs) & ")\r\n")
+          result.add("    - " & item.title & "  (" & trf("age: {0}", formatAge(item.ageSecs)) & ")\r\n")
       else:
-        result.add("  suppressed: none\r\n")
+        result.add("  " & tr("suppressed: none") & "\r\n")
     if not cfg.removeOldItems:
-      result.add("  time until suppressed: n/a (remove old items is off)\r\n")
+      result.add("  " & tr("time until suppressed: n/a (remove old items is off)") & "\r\n")
     else:
       let feedActive = active.filterIt(it.feedUrl == url)
       if feedActive.len > 0:
-        result.add("  time until suppressed:\r\n")
+        result.add("  " & tr("time until suppressed") & ":\r\n")
         for headline in feedActive:
           let ageTime   = if cfg.ageBasis == "added": headline.firstSeenTime else: headline.publishedTime
           let remaining = max(int64(cutoff) - (now - ageTime).inSeconds, 0'i64)
           result.add("    - " & headline.title & "  (" & formatAge(remaining) & ")\r\n")
       else:
-        result.add("  time until suppressed: (no active headlines)\r\n")
+        result.add("  " & tr("time until suppressed: (no active headlines)") & "\r\n")
 
 proc openDebug() =
+  linkRequestInfo()   # refreshes daemonInfo for the next update of the window
   showDebugDialog(mainHwnd, formatDebugInfo, cfg.debugWidth, cfg.debugHeight,
     proc(w, h: int) =
       cfg.debugWidth  = w
@@ -274,11 +298,14 @@ proc openDebug() =
       saveConfig(cfg))
 
 proc openSettings() =
+  linkRequestInfo()   # the daemon's per-feed status for the Status column
   showSettingsDialog(mainHwnd, cfg, onSettingsSaved, onSettingsPreview)
 
 proc main() =
   migrateConfigDir()
   cfg = loadConfig()
+  initLanguages(cfg.language, @[getAppDir() / "lang", getConfigDir() / "midashigawa" / "lang"])
+  applyLanguageTexts()
   gState.seenTimes     = loadSeenItems()
   gState.hasLoadedOnce = gState.seenTimes.len > 0
   gState.enabledFeedCount = enabledUrls(cfg.feeds).len
@@ -326,6 +353,33 @@ proc main() =
   gState.onRefreshTimer = proc() =
     doRefresh()
 
+  gState.onFeedLink = proc() =
+    ## Events of the feedlink thread: which way is active, new articles from the daemon, feed-list changes.
+    while true:
+      let (ok, event) = linkPoll()
+      if not ok: break
+      gState.feedSource = localizeFeedText(event.status)
+      if event.feedsChanged and adoptDaemonFeeds(cfg.feeds, event.feeds):
+        saveConfig(cfg)
+        redisplay()
+      if event.infoValid:
+        daemonInfo = event.info
+        if applyInfo(cfg.feeds, event.info): saveConfig(cfg)
+      if event.modeChanged:
+        if event.notice.len > 0: showNotice(gState, localizeFeedText(event.notice) & "\r\n" & localizeFeedText(event.status))   # short, non-modal
+        if event.mode == fmBuiltin: doRefresh(bypassSchedule = true)   # the own fetching takes over now
+        else: linkRequestInfo()
+      if event.newData or (event.modeChanged and event.mode == fmDaemon):
+        # the DB is read in full when daemon mode starts (lastGoodItems is not persisted), then incrementally
+        let (rows, lastRowid) = readDaemonRows(daemonRowid)
+        daemonRowid = lastRowid
+        discard mergeDaemonItems(lastGoodItems, rows, cfg.maxItemsPerFeed)
+        redisplay()
+        saveSeenItems(gState.seenTimes, keep = activeFeedKeys())
+        if event.newData: linkAck(event.upTo)   # the articles are in the ticker: acknowledge exactly that far
+        linkRequestInfo()
+      refreshDebugDialog()
+
   gState.onSettingChange = proc() =
     if cfg.themeKind == tkSystem: applyTheme(cfg)   # Windows switched light/dark
 
@@ -335,7 +389,12 @@ proc main() =
   gState.onHamburger = proc(x, y: int32) =
     showPopupMenu(mainHwnd, x, y, cfg.alwaysOnTop)
 
-  doRefresh(bypassSchedule = true)
+  # which way fetches (daemon or the own feedcore loop) is decided on the feedlink thread; its first event
+  # (onFeedLink) starts the own fetching when there is no daemon
+  createDir(daemonWorkDir())
+  startLink(LinkConfig(appId: DaemonAppId, workDir: daemonWorkDir(), intervalMinutes: cfg.refreshIntervalMinutes,
+                       maxAgeDays: 0, setting: (if cfg.useDaemon: dsAuto else: dsNever), feeds: toEntries(cfg.feeds),
+                       hwnd: int(mainHwnd), msg: uint32(WmFeedLink)))
 
   # Message loop — also handles menu commands
   var msg: MSG

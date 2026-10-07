@@ -89,7 +89,12 @@ proc loadConfig*(path: string = configFile()): Config =
     node.boolField("pauseOnHover", result.pauseOnHover)
     node.boolField("pauseOnFullscreen", result.pauseOnFullscreen)
     node.boolField("autostart", result.autostart)
+    var feedDaemon = "auto"
+    node.strField("feedDaemon", feedDaemon)
+    result.useDaemon = feedDaemon.toLowerAscii() != "never"
     node.boolField("alwaysOnTop", result.alwaysOnTop)
+    node.strField("language", result.language)
+    if result.language.strip().len == 0: result.language = "auto"
     node.intField("windowX", result.windowX)
     node.intField("windowY", result.windowY)
     node.strField("screenName", result.screenName)
@@ -146,7 +151,9 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "pauseOnHover": cfg.pauseOnHover,
     "pauseOnFullscreen": cfg.pauseOnFullscreen,
     "autostart": cfg.autostart,
+    "feedDaemon": (if cfg.useDaemon: "auto" else: "never"),
     "alwaysOnTop": cfg.alwaysOnTop,
+    "language": cfg.language,
     "windowX": cfg.windowX,
     "windowY": cfg.windowY,
     "screenName": cfg.screenName,

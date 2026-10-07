@@ -61,8 +61,10 @@ type
     pauseOnHover*: bool
     pauseOnFullscreen*: bool
     autostart*: bool    # mirrors the HKCU Run entry (see autostart.nim)
+    useDaemon*: bool    # "feedDaemon": "auto" looks for the feeddaemon at start, "never" fetches on its own only
     timestampMode*: TimestampMode # which time, if any, follows each title
     alwaysOnTop*: bool
+    language*: string   # "auto" (Windows display language) or a language code such as "de", "en" (see i18n.nim)
     windowX*: int
     windowY*: int
     screenName*: string # "" means windowX/Y are absolute desktop coordinates
@@ -101,8 +103,10 @@ proc defaultConfig*(): Config =
     pauseOnHover: true,
     pauseOnFullscreen: false,
     autostart: false,
+    useDaemon: true,
     timestampMode: tmAdded,
     alwaysOnTop: true,
+    language: "auto",
     windowX: 200,
     windowY: 200,
     screenName: "",

@@ -5,6 +5,7 @@
 
 import winim/lean
 import ./wincontrols
+import ../i18n
 
 const
   DLG_CLASS* = "DTDebug"
@@ -66,7 +67,7 @@ proc debugWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
       DWORD(WS_CHILD or WS_VISIBLE or WS_BORDER or WS_VSCROLL or
             ES_MULTILINE or ES_AUTOVSCROLL or ES_READONLY),
       0, 0, 0, 0, hwnd, HMENU(IDC_INFO), GetModuleHandleW(nil), nil)
-    discard CreateWindowExW(DWORD(0), "BUTTON", "Close",
+    discard CreateWindowExW(DWORD(0), "BUTTON", tr("Close"),
       DWORD(WS_CHILD or WS_VISIBLE or BS_PUSHBUTTON),
       0, 0, 0, 0, hwnd, HMENU(IDC_CLOSE), GetModuleHandleW(nil), nil)
     applyModernStyle(hwnd)
@@ -122,7 +123,7 @@ proc showDebugDialog*(owner: HWND, getInfo: proc(): string {.closure.},
   gDlgHwnd = CreateWindowExW(
     DWORD(0),
     DLG_CLASS,
-    "Midashigawa Debug Info",
+    tr("Midashigawa Debug Info"),
     DWORD(WS_OVERLAPPEDWINDOW or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT,
     (if w >= MIN_W: w.int32 else: WND_W), (if h >= MIN_H: h.int32 else: WND_H),

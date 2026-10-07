@@ -53,8 +53,10 @@ proc tooltipPos(state: TickerState, desiredX, tipHeight: int32): tuple[x, y: int
     else: clamp(yBelow, workArea.top, workArea.bottom - tipHeight)  # ponytail: screen too short for either side, clamp as last resort
   result.x = clamp(desiredX + TooltipOffsetX, workArea.left, workArea.right - TooltipW)
 
-proc showTooltip*(s: var TickerState, summary: string, x, y: int32) =
+proc showTooltip*(s: var TickerState, text: string, x, y: int32) =
+  ## `text` is the headline's summary; the feed source (daemon / own fetch) is appended as a last line.
   if s.tipHwnd == HWND(0): return
+  let summary = if s.feedSource.len > 0: text & "\r\n\r\n" & s.feedSource else: text
   tipSummary = summary
   let hdc = GetDC(s.tipHwnd)
   let prevFont = SelectObject(hdc, cast[HGDIOBJ](s.hFont))
@@ -70,6 +72,15 @@ proc showTooltip*(s: var TickerState, summary: string, x, y: int32) =
   discard SetWindowPos(s.tipHwnd, HWND_TOPMOST, tooltipX, tooltipY,
                         TooltipW.int32, tipHeight.int32, SWP_NOACTIVATE or SWP_SHOWWINDOW)
   discard InvalidateRect(s.tipHwnd, nil, TRUE)
+
+proc showNotice*(s: var TickerState, text: string) =
+  ## A short, non-modal message (the feed source changed): the tooltip window under the ticker for a few seconds.
+  if s.tipHwnd == HWND(0) or s.hwnd == HWND(0): return
+  let saved = s.feedSource
+  s.feedSource = ""
+  showTooltip(s, text, s.wndX, s.wndY)
+  s.feedSource = saved
+  discard SetTimer(s.hwnd, TIMER_NOTICE, 6000, nil)
 
 proc hideTooltip*(s: var TickerState) =
   if s.tipHwnd != HWND(0):

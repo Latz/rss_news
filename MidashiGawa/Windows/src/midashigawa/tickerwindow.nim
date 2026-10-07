@@ -10,7 +10,7 @@ import ./tickerlayout
 import ./theme
 import ./tickerwindow/[state, fonts, segments, render, tooltip, wndproc]
 
-export state, fonts
+export state, fonts, tooltip.showNotice
 
 proc setHeadlines*(feedResults: seq[FeedResult],
                    feedMinItems: Table[string, int] = initTable[string, int]()) =

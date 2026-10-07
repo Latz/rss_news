@@ -11,12 +11,13 @@ import winim/inc/commdlg
 import ../config
 import ../theme
 import ../autostart
+import ../i18n
 import ./wincontrols
 
 const
   DLG_CLASS* = "DTAdvanced"
   WND_W     = 486
-  WND_H     = 774
+  WND_H     = 806
 
   IDC_BGBTN*        = 4001
   IDC_TEXTBTN*      = 4002
@@ -38,6 +39,7 @@ const
   IDC_AUTOSTART* = 4030
   IDC_EXPORT*    = 4031
   IDC_IMPORT*    = 4032
+  IDC_LANGUAGE*  = 4033
   IDC_OK*        = IDOK
   IDC_CANCEL*    = IDCANCEL
 
@@ -69,6 +71,23 @@ proc group(parent: HWND, title: string, x, y, w, h: int32) =
     DWORD(WS_CHILD or WS_VISIBLE or BS_GROUPBOX), x, y, w, h,
     parent, 0, GetModuleHandleW(nil), nil)
 
+proc languageItems(): seq[string] =
+  ## "Automatic", then English and the loaded translations (see i18n.languageChoices).
+  result.add(tr("Automatic"))
+  for choice in languageChoices(): result.add(choice.name)
+
+proc languageCode(index: int): string =
+  if index <= 0: AutoSetting
+  else:
+    let choices = languageChoices()
+    if index - 1 < choices.len: choices[index - 1].code else: AutoSetting
+
+proc languageIndex(setting: string): int =
+  if setting == AutoSetting: return 0
+  for index, choice in languageChoices():
+    if cmpIgnoreCase(choice.code, setting) == 0: return index + 1
+  0
+
 proc swatch(parent: HWND, x, y, w, h, id: int32) =
   discard CreateWindowExW(DWORD(0), "STATIC", "",
     DWORD(WS_CHILD or WS_VISIBLE or WS_BORDER or SS_LEFT),
@@ -76,8 +95,8 @@ proc swatch(parent: HWND, x, y, w, h, id: int32) =
 
 proc updateColorState(hwnd: HWND) =
   setText(hwnd, IDC_COLORNOTE,
-          if gWork.themeKind == tkCustom: "Used by Theme: Custom."
-          else: "Changing background/text/accent switches Theme to Custom.")
+          if gWork.themeKind == tkCustom: tr("Used by Theme: Custom.")
+          else: tr("Changing background/text/accent switches Theme to Custom."))
   setSwatch(0, gWork.customBg); setSwatch(1, gWork.customText); setSwatch(2, gWork.customAccent)
   setSwatch(3, gWork.customHighlight)
 
@@ -91,6 +110,7 @@ proc populate(hwnd: HWND) =
   setCheckBox(hwnd, IDC_FULLSCR, gWork.pauseOnFullscreen)
   setCheckBox(hwnd, IDC_AUTOSTART, isAutostart())   # the registry is the truth
   setCheckBox(hwnd, IDC_WHOLEWORD, gWork.wholeWordKeywords)
+  discard SendMessageW(GetDlgItem(hwnd, IDC_LANGUAGE), CB_SETCURSEL, WPARAM(languageIndex(gWork.language)), 0)
   updateColorState(hwnd)
 
 proc readControls(hwnd: HWND) =
@@ -104,6 +124,7 @@ proc readControls(hwnd: HWND) =
   gWork.pauseOnFullscreen = getCheckBox(hwnd, IDC_FULLSCR)
   gWork.autostart         = getCheckBox(hwnd, IDC_AUTOSTART)
   gWork.wholeWordKeywords = getCheckBox(hwnd, IDC_WHOLEWORD)
+  gWork.language          = languageCode(SendMessageW(GetDlgItem(hwnd, IDC_LANGUAGE), CB_GETCURSEL, 0, 0).int)
 
 var gCustColors: array[16, COLORREF]
 
@@ -144,7 +165,7 @@ var pickFile*: proc(save: bool): string {.nimcall.}   # test seam: replaces the 
 proc fileDialog(hwnd: HWND, save: bool): string =
   ## Export (save) / import (open) file picker for *.json; "" when cancelled.
   if not pickFile.isNil: return pickFile(save)
-  pickFileDialog(hwnd, save, "JSON files (*.json)", "*.json", "midashigawa-config.json", "json")
+  pickFileDialog(hwnd, save, tr("JSON files (*.json)"), "*.json", "midashigawa-config.json", "json")
 
 proc doExport(hwnd: HWND) =
   readControls(hwnd)
@@ -153,15 +174,15 @@ proc doExport(hwnd: HWND) =
   try:
     saveConfig(gWork, path)
   except CatchableError as e:
-    discard MessageBoxW(hwnd, newWideCString("Could not write the file:\n" & e.msg),
-                        "Export Config", MB_OK or MB_ICONERROR)
+    discard MessageBoxW(hwnd, newWideCString(trf("Could not write the file:\n{0}", e.msg)),
+                        tr("Export Config"), MB_OK or MB_ICONERROR)
 
 proc doImport(hwnd: HWND) =
   let path = fileDialog(hwnd, false)
   if path.len == 0: return
   if not isConfigFile(path):
-    discard MessageBoxW(hwnd, "This is not a Midashigawa config file.",
-                        "Import Config", MB_OK or MB_ICONWARNING)
+    discard MessageBoxW(hwnd, tr("This is not a Midashigawa config file."),
+                        tr("Import Config"), MB_OK or MB_ICONWARNING)
     return
   var imported = loadConfig(path)
   # the window's place and size belong to this machine, not to the file
@@ -170,8 +191,8 @@ proc doImport(hwnd: HWND) =
   imported.debugWidth = gWork.debugWidth; imported.debugHeight = gWork.debugHeight
   gWork = imported
   populate(hwnd)
-  discard MessageBoxW(hwnd, "Imported. Press OK in Settings to apply it (Cancel discards it).",
-                      "Import Config", MB_OK or MB_ICONINFORMATION)
+  discard MessageBoxW(hwnd, tr("Imported. Press OK in Settings to apply it (Cancel discards it)."),
+                      tr("Import Config"), MB_OK or MB_ICONINFORMATION)
 
 proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
                      lParam: LPARAM): LRESULT {.stdcall.} =
@@ -188,60 +209,68 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     var rowY: int32 = 8
 
     # -- Custom colours
-    group(hwnd, "Custom Colors", groupX, rowY, groupWidth, 172)
+    group(hwnd, tr("Custom Colors"), groupX, rowY, groupWidth, 172)
     var innerY = rowY + 22
-    makeButton(hwnd, "Background Color...", labelX, innerY, 190, 26, IDC_BGBTN)
+    makeButton(hwnd, tr("Background Color..."), labelX, innerY, 190, 26, IDC_BGBTN)
     swatch(hwnd, labelX + 202, innerY + 2, 60, 22, IDC_BGSW); innerY += 32
-    makeButton(hwnd, "Text Color...", labelX, innerY, 190, 26, IDC_TEXTBTN)
+    makeButton(hwnd, tr("Text Color..."), labelX, innerY, 190, 26, IDC_TEXTBTN)
     swatch(hwnd, labelX + 202, innerY + 2, 60, 22, IDC_TEXTSW); innerY += 32
-    makeButton(hwnd, "Accent / Hover Color...", labelX, innerY, 190, 26, IDC_ACCBTN)
+    makeButton(hwnd, tr("Accent / Hover Color..."), labelX, innerY, 190, 26, IDC_ACCBTN)
     swatch(hwnd, labelX + 202, innerY + 2, 60, 22, IDC_ACCSW); innerY += 32
-    makeButton(hwnd, "Highlight Color...", labelX, innerY, 190, 26, IDC_HIGHLIGHTBTN)
+    makeButton(hwnd, tr("Highlight Color..."), labelX, innerY, 190, 26, IDC_HIGHLIGHTBTN)
     swatch(hwnd, labelX + 202, innerY + 2, 60, 22, IDC_HIGHLIGHTSW); innerY += 32
     discard CreateWindowExW(DWORD(0), "STATIC", "", DWORD(WS_CHILD or WS_VISIBLE or SS_LEFT),
       labelX, innerY, rightEdge - labelX, 16, hwnd, HMENU(IDC_COLORNOTE), GetModuleHandleW(nil), nil)
     rowY += 184
 
     # -- Keyword matching
-    group(hwnd, "Keyword Matching", groupX, rowY, groupWidth, 56)
+    group(hwnd, tr("Keyword Matching"), groupX, rowY, groupWidth, 56)
     innerY = rowY + 22
-    discard makeSwitch(hwnd, "Match whole words only", labelX, editX, innerY, IDC_WHOLEWORD, false)
+    discard makeSwitch(hwnd, tr("Match whole words only"), labelX, editX, innerY, IDC_WHOLEWORD, false)
     rowY += 66
 
     # -- Network & fetching
-    group(hwnd, "Network && Fetching", groupX, rowY, groupWidth, 158)
+    group(hwnd, tr("Network && Fetching"), groupX, rowY, groupWidth, 158)
     innerY = rowY + 22
-    makeLabel(hwnd, "User agent:", labelX, innerY + 3, 150, 20)
+    makeLabel(hwnd, tr("User agent:"), labelX, innerY + 3, 150, 20)
     discard makeEdit(hwnd, "", editX, innerY, rightEdge - editX, 22, IDC_UA); innerY += 32
-    makeLabel(hwnd, "HTTP proxy (host:port):", labelX, innerY + 3, 154, 20)
+    makeLabel(hwnd, tr("HTTP proxy (host:port):"), labelX, innerY + 3, 154, 20)
     discard makeEdit(hwnd, "", editX, innerY, rightEdge - editX, 22, IDC_PROXY); innerY += 32
-    makeLabel(hwnd, "Parallel requests:", labelX, innerY + 3, 150, 20)
+    makeLabel(hwnd, tr("Parallel requests:"), labelX, innerY + 3, 150, 20)
     discard makeEdit(hwnd, "", editX, innerY, 80, 22, IDC_PARALLEL)
-    makeLabel(hwnd, "(1-16, one host at a time)", editX + 90, innerY + 3, 170, 20); innerY += 32
-    makeLabel(hwnd, "Feed timeout (sec):", labelX, innerY + 3, 150, 20)
+    makeLabel(hwnd, tr("(1-16, one host at a time)"), editX + 90, innerY + 3, 170, 20); innerY += 32
+    makeLabel(hwnd, tr("Feed timeout (sec):"), labelX, innerY + 3, 150, 20)
     discard makeEdit(hwnd, "", editX, innerY, 80, 22, IDC_TIMEOUT)
     rowY += 170
 
     # -- Performance & rendering
-    group(hwnd, "Performance && Rendering", groupX, rowY, groupWidth, 118)
+    group(hwnd, tr("Performance && Rendering"), groupX, rowY, groupWidth, 118)
     innerY = rowY + 22
-    makeLabel(hwnd, "Max frame rate (FPS):", labelX, innerY + 3, 154, 20)
+    makeLabel(hwnd, tr("Max frame rate (FPS):"), labelX, innerY + 3, 154, 20)
     discard makeEdit(hwnd, "", editX, innerY, 80, 22, IDC_FPS)
-    makeLabel(hwnd, "(0 = display rate)", editX + 90, innerY + 3, 170, 20); innerY += 32
-    discard makeSwitch(hwnd, "Pause on hover", labelX, editX, innerY, IDC_HOVER, false); innerY += 26
-    discard makeSwitch(hwnd, "Pause in fullscreen", labelX, editX, innerY, IDC_FULLSCR, false)
+    makeLabel(hwnd, tr("(0 = display rate)"), editX + 90, innerY + 3, 170, 20); innerY += 32
+    discard makeSwitch(hwnd, tr("Pause on hover"), labelX, editX, innerY, IDC_HOVER, false); innerY += 26
+    discard makeSwitch(hwnd, tr("Pause in fullscreen"), labelX, editX, innerY, IDC_FULLSCR, false)
     rowY += 130
 
     # -- System & integration
-    group(hwnd, "System && Integration", groupX, rowY, groupWidth, 94)
+    group(hwnd, tr("System && Integration"), groupX, rowY, groupWidth, 126)
     innerY = rowY + 22
-    discard makeSwitch(hwnd, "Start with Windows", labelX, editX, innerY, IDC_AUTOSTART, false); innerY += 30
-    makeButton(hwnd, "Export Config...", labelX, innerY, 130, 26, IDC_EXPORT)
-    makeButton(hwnd, "Import Config...", labelX + 142, innerY, 130, 26, IDC_IMPORT)
-    rowY += 106
+    discard makeSwitch(hwnd, tr("Start with Windows"), labelX, editX, innerY, IDC_AUTOSTART, false); innerY += 30
+    makeButton(hwnd, tr("Export Config..."), labelX, innerY, 130, 26, IDC_EXPORT)
+    makeButton(hwnd, tr("Import Config..."), labelX + 142, innerY, 130, 26, IDC_IMPORT)
+    innerY += 32
+    makeLabel(hwnd, tr("Language:"), labelX, innerY + 3, 150, 20)
+    let languageCombo = CreateWindowExW(DWORD(0), "COMBOBOX", "",
+      DWORD(WS_CHILD or WS_VISIBLE or WS_TABSTOP or CBS_DROPDOWNLIST),
+      editX, innerY, 200, 160, hwnd, HMENU(IDC_LANGUAGE), GetModuleHandleW(nil), nil)
+    for item in languageItems():
+      let wideItem = newWideCString(item)
+      discard SendMessageW(languageCombo, CB_ADDSTRING, 0, cast[LPARAM](unsafeAddr wideItem[0]))
+    rowY += 138
 
-    makeButton(hwnd, "OK",     rightEdge - 168 + 8, rowY + 8, 80, 28, IDC_OK)
-    makeButton(hwnd, "Cancel", rightEdge -  80 + 8, rowY + 8, 80, 28, IDC_CANCEL)
+    makeButton(hwnd, tr("OK"),     rightEdge - 168 + 8, rowY + 8, 80, 28, IDC_OK)
+    makeButton(hwnd, tr("Cancel"), rightEdge -  80 + 8, rowY + 8, 80, 28, IDC_CANCEL)
     applyModernStyle(hwnd)
     discard EnumChildWindows(hwnd, addTabStops, 0)
     populate(hwnd)
@@ -287,7 +316,7 @@ proc showAdvancedSettingsDialog*(hwndParent: HWND, cfg: var Config): bool =
   gDlg = CreateWindowExW(
     DWORD(WS_EX_DLGMODALFRAME),
     DLG_CLASS,
-    "Advanced Settings",
+    tr("Advanced Settings"),
     DWORD(WS_OVERLAPPED or WS_CAPTION or WS_SYSMENU or WS_VISIBLE),
     CW_USEDEFAULT, CW_USEDEFAULT, WND_W, WND_H,
     hwndParent, 0, GetModuleHandleW(nil), nil)
