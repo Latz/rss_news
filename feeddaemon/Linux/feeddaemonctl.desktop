@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=FeedDaemon Control
+Comment=Start, stop and inspect the feeddaemon
+Exec=feeddaemonctl
+Icon=application-rss+xml-symbolic
+Categories=Network;News;Settings;
+Terminal=false

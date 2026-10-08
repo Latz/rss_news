@@ -1,0 +1,10 @@
+[Unit]
+Description=Feed Daemon (fetches and stores RSS feeds for local and remote news apps)
+
+[Service]
+ExecStart=%h/.local/bin/feeddaemon run
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target

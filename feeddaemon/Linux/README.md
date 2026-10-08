@@ -1,0 +1,50 @@
+# feeddaemon (Linux)
+
+Linux port of `../Windows`: one background process fetches feeds for all apps (once per URL), stores the
+articles durably in `~/.local/share/feeddaemon/store.db` and serves them to local apps (Unix socket) and
+remote clients such as the Windows PC (HTTP + push stream).
+
+## Build / run
+    nimble release            # needs Nim >= 2.0, libssl.so.3 at runtime
+    ./feeddaemon run --verbose
+    nimble install_user && systemctl --user enable --now feeddaemon
+
+## How the Windows PC connects
+1. On the Linux machine: `feeddaemon token create winpc 15` prints a bearer token (app `winpc`, 15 min default interval).
+2. The daemon listens on `127.0.0.1:8765` (plain HTTP) by default. To serve the LAN, use HTTPS:
+   `feeddaemon cert create --ip 192.168.0.X` writes a self-signed cert + key to `~/.local/share/feeddaemon/tls/`
+   (override with `tls_cert`/`tls_key` in `config.json`) and prints the SHA-256 fingerprint; clients pin that
+   cert/fingerprint (`curl --cacert cert.pem https://192.168.0.X:8765/health`). Then set `{"http": "0.0.0.0:8765"}` in
+   `~/.local/share/feeddaemon/config.json` (or `--http host:port`). With a cert present the listener is HTTPS;
+   binding a non-loopback address without a cert is refused unless `--insecure-http` is given.
+   Open 8765/tcp to the LAN only. Alternatives: SSH tunnel (`ssh -L 8765:127.0.0.1:8765 linuxhost`), WireGuard/Tailscale.
+3. The client sends `Authorization: Bearer <token>`:
+   - `POST /rpc` with the JSON actions below
+   - `GET /events[?after_id=N]` Server-Sent Events; `event: new_articles` with `{count, latest_id}` is pushed as soon as
+     new articles arrive (the Windows client opens this connection itself, so no inbound port is needed on Windows)
+   - on a push, call `articles` to pull, then `ack`
+
+## Actions (same names as the Windows pipe protocol)
+`ping, register, unregister, subscribe, unsubscribe, set_feeds, list_feeds, articles, ack, refresh, status, get_config, set_config, create_token, revoke_token`.
+- `articles {after_id?, limit?}` -> `{articles:[{id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at}], last_id, more}`;
+  default `after_id` is the app's acked cursor.
+- `ack {up_to_id}` only moves the read cursor; articles are kept for `retention_days` (default 30, `0` = forever).
+- Remote clients can only act as the app their token belongs to, and cannot call `set_config`, `create_token` or `revoke_token` (local socket only; `feeddaemonctl` has "Create token" / "Revoke token" buttons).
+
+## Local socket
+`$XDG_RUNTIME_DIR/feeddaemon.sock` (mode 0600), one JSON line per request. `{"action":"watch","app_id":"x"}` keeps the
+connection open and streams `{"event":"new_articles",...}` lines.
+
+## CLI
+`feeddaemon token create|revoke <app_id>`, `status`, `refresh [app_id]`, `retention [days]`.
+
+## Differences to the Windows daemon
+No service/pipe/impersonation/GUI. No delivery into `matrix.db`/`feeds.db`: every client pulls with `articles`.
+Articles are not deleted on ack.
+
+## feeddaemonctl (GNOME)
+`src/feeddaemonctl.py` is the control window (GTK4 + libadwaita, needs `python3-gi` and `gir1.2-adw-1`): service state and
+start/stop/install/uninstall through `systemctl --user`, registered programs, feeds of the selected one, "Refresh now",
+log / data folder, retention. Run `python3 src/feeddaemonctl.py`; `nimble install_user` also installs it as
+`~/.local/bin/feeddaemonctl` with a launcher. "Install" in the window copies `feeddaemon` and `feeddaemon.service` from next
+to the script (or its parent) to `~/.local/bin` and `~/.config/systemd/user`.

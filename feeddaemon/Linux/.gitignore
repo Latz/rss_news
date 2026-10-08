@@ -1,0 +1,4 @@
+/feeddaemon
+*.db
+nimcache/
+__pycache__/
