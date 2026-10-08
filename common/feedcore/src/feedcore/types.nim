@@ -20,6 +20,9 @@ type
     guid*: string         # <guid> (RSS) / <id> (Atom), "" if the feed has none
     feedUrl*: string      # stamped after parsing (fetchschedule.stampFeedUrl)
     feedPos*: int         # 1-based document position in an editorially ordered feed, 0 = chronological
+    hasGeo*: bool         # the item carries explicit coordinates (georss:point / geo:lat+geo:long)
+    geoLat*, geoLon*: float  # valid only when hasGeo (always inside -90..90 / -180..180)
+    categories*: seq[string]  # <category> text (RSS) / term (Atom), plain text, empty ones dropped
 
   FeedState* = object
     ## Per-feed HTTP-caching/backoff state; apps persist it keyed by feed URL.

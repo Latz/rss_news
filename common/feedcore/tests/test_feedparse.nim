@@ -1,4 +1,4 @@
-import std/[unittest, xmlparser, xmltree, streams]
+import std/[unittest, xmlparser, xmltree, streams, times]
 import feedcore/feedparse
 
 proc parse(xml: string): XmlNode =
@@ -341,3 +341,57 @@ suite "feedparse.parseAtomHeadlines":
     check items.len == 2
     check items[0].title == "First"
     check items[1].title == "Second"
+
+suite "geo and categories":
+  test "georss:point and category text in RSS":
+    let doc = parse("""
+      <rss version="2.0" xmlns:georss="http://www.georss.org/georss"><channel><title>T</title><link>l</link><description>d</description>
+        <item><title>A</title><link>https://x/1</link>
+          <georss:point>51.34 9.47</georss:point><category>Politik</category><category><![CDATA[Blaulicht]]></category><category></category></item>
+        <item><title>B</title><link>https://x/2</link><georss:point>95 9</georss:point></item>
+        <item><title>C</title><link>https://x/3</link><geo:lat xmlns:geo="g">48,5</geo:lat><geo:long xmlns:geo="g">11.0</geo:long></item>
+      </channel></rss>""")
+    let items = parseRssHeadlines(doc.child("channel"))
+    check items[0].hasGeo and items[0].geoLat == 51.34 and items[0].geoLon == 9.47
+    check items[0].categories == @["Politik", "Blaulicht"]
+    check not items[1].hasGeo                       # latitude out of range
+    check items[2].hasGeo and items[2].geoLat == 48.5 and items[2].geoLon == 11.0
+  test "Atom category term and georss":
+    let doc = parse("""
+      <feed xmlns="http://www.w3.org/2005/Atom" xmlns:georss="g"><title>T</title><id>i</id><updated>2024-01-01T00:00:00Z</updated>
+        <entry><title>E</title><updated>2024-01-01T00:00:00Z</updated><category term="Verkehr"/><georss:point>1 2</georss:point></entry>
+      </feed>""")
+    let items = parseAtomHeadlines(doc)
+    check items[0].categories == @["Verkehr"] and items[0].hasGeo and items[0].geoLon == 2.0
+
+suite "RSS 1.0 (rdf)":
+  test "items next to the channel, dc:date as the date":
+    let doc = parse("""
+      <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <channel><title>RDF Feed</title><link>l</link><description>d</description></channel>
+        <item><title>One</title><link>https://x/1</link><dc:date>2024-01-01T10:00:00+01:00</dc:date></item>
+      </rdf:RDF>""")
+    let items = parseRssHeadlines(doc.child("channel"), doc)
+    check items.len == 1 and items[0].title == "One" and items[0].feedTitle == "RDF Feed"
+    check items[0].published == "2024-01-01T10:00:00+01:00"
+
+import feedcore/parser as standalone
+
+suite "standalone parseFeed with RDF and geo":
+  test "rdf:RDF feed end to end":
+    let xml = """<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/">
+      <channel><title>HNA</title><link>l</link><description>d</description></channel>
+      <item><title>Eins</title><link>https://x/1</link><dc:date>2024-01-01T10:00:00+01:00</dc:date></item></rdf:RDF>"""
+    let parsed = standalone.parseFeed(xml, feedUrl = "https://x/feed")
+    check parsed.ok and parsed.items.len == 1 and parsed.items[0].feedUrl == "https://x/feed"
+    check parsed.items[0].publishedTime.toUnix == 1704099600
+
+suite "parsePublished tolerance":
+  test "named zones, fractional seconds, missing seconds, date only":
+    check parsePublished("Tue, 03 Jun 2025 10:30:00 CEST").toUnix == 1748939400
+    check parsePublished("Tue, 03 Jun 2025 10:30:00 EST").toUnix == 1748964600
+    check parsePublished("Tue, 03 Jun 2025 10:30 +0200").toUnix == 1748939400
+    check parsePublished("2025-06-03T10:30:00.123+02:00").toUnix == 1748939400
+    check parsePublished("2025-06-03T08:30:00").toUnix == 1748939400
+    check parsePublished("2025-06-03").toUnix == 1748908800
+    check parsePublished("not a date").toUnix == 0

@@ -69,21 +69,57 @@ proc fullContentOf(node: XmlNode): string =
     while cut > 0 and (result[cut].ord and 0xC0) == 0x80: dec cut
     result = result[0 ..< cut]
 
-proc parseRssHeadlines*(channel: XmlNode): seq[FeedItem] =
+proc geoOf(node: XmlNode): tuple[ok: bool, lat, lon: float] =
+  ## Explicit coordinates of an item: <georss:point>lat lon</georss:point> or <geo:lat>/<geo:long|geo:lon>.
+  ## Anything unparsable or outside the valid range counts as "none".
+  var lat, lon: float
+  try:
+    let point = node.child("georss:point")
+    if point != nil:
+      let nums = point.textOf.splitWhitespace()
+      if nums.len >= 2:
+        lat = parseFloat(nums[0].replace(",", "."))
+        lon = parseFloat(nums[1].replace(",", "."))
+        result.ok = true
+    if not result.ok:
+      let la = node.child("geo:lat")
+      var lo = node.child("geo:long")
+      if lo == nil: lo = node.child("geo:lon")
+      if la != nil and lo != nil:
+        lat = parseFloat(la.textOf.strip().replace(",", "."))
+        lon = parseFloat(lo.textOf.strip().replace(",", "."))
+        result.ok = true
+  except ValueError:
+    result.ok = false
+  if result.ok and (lat < -90.0 or lat > 90.0 or lon < -180.0 or lon > 180.0): result.ok = false
+  if result.ok: (result.lat, result.lon) = (lat, lon)
+
+proc categoriesOf(node: XmlNode): seq[string] =
+  ## <category>text</category> (RSS) or <category term="..."/> (Atom), as plain text.
+  for category in node.findAll("category"):
+    var text = sanitizeToPlainText(category.textOf)
+    if text.len == 0: text = category.attr("term").strip()
+    if text.len > 0: result.add text
+
+proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil): seq[FeedItem] =
   ## Flattens an RSS <channel>'s <item>s into our FeedItem type, tagging
   ## every item with the channel's title (used for the bold prefix and for
   ## grouping in the ticker).
   result = @[]
   let feedTitle = channel.child("title").textOf
-  for item in channel.findAll("item"):
+  # RSS 1.0 (rdf:RDF) keeps the <item>s next to the <channel>, not inside it
+  for item in (if itemsFrom != nil: itemsFrom else: channel).findAll("item"):
+    let geo = geoOf(item)
     result.add(FeedItem(
+      hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(item),
       title: sanitizeToPlainText(item.child("title").textOf),
       link: (if item.child("link") != nil: item.child("link").innerText else: ""),
       summary: sanitizeToPlainText(item.child("description").textOf),
       body: fullContentOf(item.child("content:encoded")),
       imageUrl: imageUrlOf(item, [item.child("content:encoded").textOf, item.child("description").textOf]),
       feedTitle: feedTitle,
-      published: (if item.child("pubDate") != nil: item.child("pubDate").innerText else: ""),
+      published: (if item.child("pubDate") != nil: item.child("pubDate").innerText
+                  elif item.child("dc:date") != nil: item.child("dc:date").innerText else: ""),
       guid: (if item.child("guid") != nil: item.child("guid").textOf else: "")
     ))
 
@@ -98,7 +134,9 @@ proc parseAtomHeadlines*(root: XmlNode): seq[FeedItem] =
     let published = entry.child("published")
     let updated = entry.child("updated")
     let id = entry.child("id")
+    let geo = geoOf(entry)
     result.add(FeedItem(
+      hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(entry),
       title: sanitizeToPlainText(entry.child("title").textOf),
       link: (if link != nil: link.attr("href") else: ""),
       summary: sanitizeToPlainText(entry.child("summary").textOf),

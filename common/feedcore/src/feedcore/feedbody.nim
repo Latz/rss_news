@@ -15,16 +15,43 @@ const PublishedDateFormats* = [
   "yyyy-MM-dd'T'HH:mm:sszzz",
   "yyyy-MM-dd'T'HH:mm:ss'Z'",
   "yyyy-MM-dd HH:mm:ss",
+  "ddd, dd MMM yyyy HH:mm ZZZ",          # no seconds
+  "ddd, d MMM yyyy HH:mm ZZZ",
+  "yyyy-MM-dd'T'HH:mmzzz",
+  "yyyy-MM-dd'T'HH:mm:ss",               # no zone: UTC
+  "yyyy-MM-dd",
 ]
+
+const NamedZones = [("CEST", "+0200"), ("CET", "+0100"), ("EEST", "+0300"), ("EET", "+0200"), ("BST", "+0100"),
+                    ("EDT", "-0400"), ("EST", "-0500"), ("CDT", "-0500"), ("CST", "-0600"),
+                    ("MDT", "-0600"), ("MST", "-0700"), ("PDT", "-0700"), ("PST", "-0800"),
+                    ("UTC", "+0000"), ("UT", "+0000"), ("Z", "+0000")]
+
+proc normalizeDate(s: string): string =
+  ## What the strict formats above do not take: a named zone ("CEST") becomes its offset, fractional seconds go.
+  result = s
+  let space = result.rfind(' ')
+  if space > 0:
+    let zone = result[space + 1 .. ^1].toUpperAscii()
+    for (name, offset) in NamedZones:
+      if zone == name and name != "Z":
+        result = result[0 ..< space + 1] & offset
+        break
+  let dot = result.find('.')
+  if dot > 0 and result.find('T') in 0 ..< dot:
+    var stop = dot + 1
+    while stop < result.len and result[stop].isDigit: inc stop
+    result = result[0 ..< dot] & result[stop .. ^1]
 
 proc parsePublished*(s: string): Time =
   let trimmed = s.strip()
   if trimmed.len > 0:
-    for fmt in PublishedDateFormats:
-      try:
-        return trimmed.parse(fmt, utc()).toTime()
-      except CatchableError:
-        discard
+    for candidate in [trimmed, normalizeDate(trimmed)]:
+      for fmt in PublishedDateFormats:
+        try:
+          return candidate.parse(fmt, utc()).toTime()
+        except CatchableError:
+          discard
   fromUnix(0)
 
 proc withPublishedTime(headlines: seq[FeedItem]): seq[FeedItem] =
@@ -134,7 +161,7 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[F
        channel.child("description") == nil:
       return (@[], false, "malformed RSS: missing title/link/description")
     try:
-      let items = parseRssHeadlines(channel).withPublishedTime().withFeedPositions()
+      let items = parseRssHeadlines(channel, (if root.tag == "rdf:RDF": root else: nil)).withPublishedTime().withFeedPositions()
       return (newestFirst(items, maxItems, maxAgeSecs), true, "")
     except CatchableError as err:
       return (@[], false, "RSS parse error: " & err.msg.splitLines()[0])
