@@ -59,4 +59,5 @@ A closed push stream is noticed on the next heartbeat (up to 30 s later). `journ
 ## Polling interval
 Each app sets a base interval. Per feed, a poll without anything new stretches the next check by 1.5x per poll, up to 8x the
 base interval (10 min -> 80 min); a new article resets it. Errors back off 2x per failure up to 6 h (honouring `Retry-After`).
+A feed entry may carry its own `interval_minutes` (5..1440, rejected otherwise; omitted = the app's interval).
 `refresh` and new subscriptions ignore the backoff. The log shows `next check in ~N min` for every feed.

@@ -12,6 +12,12 @@ const
 
 proc fail*(msg: string): JsonNode = %*{"ok": false, "error": msg}
 
+proc badFeedInterval(spec: SubSpec): string =
+  ## "" if the per-feed interval is fine (0 = the app's default), else the error for the client.
+  if spec.intervalMin != 0 and (spec.intervalMin < MinInterval or spec.intervalMin > MaxInterval):
+    "interval_minutes of " & spec.url & " must be " & $MinInterval & ".." & $MaxInterval
+  else: ""
+
 proc kindOf*(n: JsonNode): JsonNodeKind =
   ## req{"x"}.kind raises a nil dereference for an absent key; this answers JNull instead.
   if n == nil: JNull else: n.kind
@@ -112,7 +118,10 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
       var specs: seq[SubSpec]
       for f in req["feeds"]:
         var s: SubSpec
-        if specFromJson(f, s): specs.add s
+        if specFromJson(f, s):
+          let bad = badFeedInterval(s)
+          if bad.len > 0: return fail(bad)
+          specs.add s
       if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
       discard storeSetSubs(appId, specs, interval)
       signalWake()
@@ -132,6 +141,8 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
   of "subscribe":
     var spec: SubSpec
     if not specFromJson(req, spec): return fail("url must be a valid http(s) URL")
+    let bad = badFeedInterval(spec)
+    if bad.len > 0: return fail(bad)
     if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
     let isNew = storeAddSub(appId, spec, interval)
     logLine(appId & ": subscribe " & spec.url & (if isNew: " (new)" else: " (already subscribed)"))
@@ -146,7 +157,10 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
     var specs: seq[SubSpec]
     for f in req["feeds"]:
       var s: SubSpec
-      if specFromJson(f, s): specs.add s
+      if specFromJson(f, s):
+        let bad = badFeedInterval(s)
+        if bad.len > 0: return fail(bad)
+        specs.add s
     if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
     let r = storeSetSubs(appId, specs, interval)
     logLine(appId & ": set_feeds +" & $r.added & " -" & $r.removed & ", now " & $specs.len)
