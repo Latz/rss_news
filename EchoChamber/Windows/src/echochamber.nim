@@ -8,6 +8,8 @@ import winim/inc/shellapi
 import winsys
 import echochamber/[d2d, model, worker, contrast, habits, config, aiclient, usage, aititles, feedlist, feedcheck, daemonlink, glass]
 
+{.passL: "echochamber.res".}   # the icon resource (echochamber.rc via windres, see build-*.bat); linked from the cwd
+
 proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
   {.stdcall, dynlib: "dwmapi.dll", importc.}
 proc SetProcessDpiAwarenessContext(c: HANDLE): WINBOOL {.stdcall, dynlib: "user32.dll", importc.}
@@ -46,6 +48,7 @@ let
 var
   hwnd: HWND
   d2dF, dwF, rt, br: Com
+  aboutIcon: Com                # 256x256 premultiplied BGRA, a device resource: rebuilt with the render target
   fTitle, fBody, fSmall, fAxisC, fTitleC, fAxisR, fAxisL, fQuad, fBig, fHead, fRow, fRowN: Com
   theme = darkTheme
   glassOn: bool                 # blur-behind active: the render target has an alpha channel and the window surface is translucent
@@ -83,7 +86,12 @@ proc addPoint(p: Dot) =
   pts.add p
 
 # ---- device resources ---------------------------------------------------------------------------
+const aboutIconData = staticRead("echochamber/about_icon.bgra")   # main_app_icon_1024_clean.png scaled to 256x256
+let aboutIconPixels = aboutIconData
+const aboutIconSize = 256
+
 proc releaseTarget() =
+  release(aboutIcon); aboutIcon = nil
   release(br); br = nil
   release(rt); rt = nil
 
@@ -94,6 +102,7 @@ proc createTarget(): bool =
   if rt == nil: return false
   setTextAA(rt, 1)   # ClearType is unreliable on alpha targets; grayscale text everywhere
   br = createBrush(rt, rgb(0xFFFFFF))
+  aboutIcon = createBitmap(rt, aboutIconSize, aboutIconSize, unsafeAddr aboutIconPixels[0])
   true
 
 proc refreshTheme() =
@@ -475,6 +484,8 @@ proc main() =
   wc.lpfnWndProc = wndProc
   wc.hInstance = GetModuleHandleW(nil)
   wc.hCursor = LoadCursorW(0, IDC_ARROW)
+  wc.hIcon = LoadIconW(wc.hInstance, cast[LPCWSTR](1))      # resource id 1: echochamber.ico
+  wc.hIconSm = wc.hIcon
   wc.lpszClassName = L"EchoChamberWnd"
   RegisterClassExW(addr wc)
   hwnd = CreateWindowExW(0, wc.lpszClassName, L"EchoChamber", WS_OVERLAPPEDWINDOW,

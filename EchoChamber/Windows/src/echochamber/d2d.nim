@@ -191,3 +191,19 @@ proc drawLine*(rt: Com, x0, y0, x1, y1, width: float32, b: Com) =
   ## which the MS x64 ABI passes by value in an integer register.
   cast[proc(s: Com, p0, p1: uint64, b: Com, w: float32, st: pointer) {.stdcall.}](rt.vtbl[15])(
     rt, packPt(x0, y0), packPt(x1, y1), b, width, nil)
+
+# ---- bitmaps (the About icon) --------------------------------------------------------------------
+type D2DBitmapProps = object
+  fmt, alpha: uint32           # DXGI_FORMAT_B8G8R8A8_UNORM (87), D2D1_ALPHA_MODE_PREMULTIPLIED (1)
+  dpiX, dpiY: float32
+
+proc createBitmap*(rt: Com, w, h: int, bgra: pointer): Com =
+  ## Premultiplied BGRA pixels, 4 bytes each, no row padding. The bitmap belongs to the render target.
+  var props = D2DBitmapProps(fmt: 87, alpha: 1, dpiX: 96, dpiY: 96)
+  let size = uint64(uint32(w)) or (uint64(uint32(h)) shl 32)   # D2D1_SIZE_U: 8 bytes, passed in a register
+  let fn = cast[proc(s: Com, size: uint64, data: pointer, pitch: uint32, p: ptr D2DBitmapProps, o: ptr Com): HRESULT {.stdcall.}](rt.vtbl[4])
+  if fn(rt, size, bgra, uint32(w * 4), addr props, addr result) < 0: result = nil
+
+proc drawBitmap*(rt: Com, bmp: Com, dest: D2DRect) =
+  var d = dest
+  cast[proc(s: Com, b: Com, d: ptr D2DRect, opacity: float32, mode: uint32, src: pointer) {.stdcall.}](rt.vtbl[26])(rt, bmp, addr d, 1, 1, nil)

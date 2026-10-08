@@ -661,8 +661,10 @@ proc drawAbout() =
   let dr = drawDialogFrame("About EchoChamber")
   let x0 = dr.left + 24
   let w = dr.right - dr.left - 48
-  text("Shows how differently publishers cover the same story.", fSmall, rect(x0, dr.top + 62, w, 18), theme.text)
+  if aboutIcon != nil: drawBitmap(rt, aboutIcon, rect(x0, dr.top + 62, 128, 128))
+  let tx = x0 + 144
+  text("Shows how differently publishers cover the same story.", fSmall, rect(tx, dr.top + 62, w - 144, 52), theme.text)
   text("Tone and fact density are scored offline from title and teaser, stories are grouped by shared keywords.",
-       fSmall, rect(x0, dr.top + 88, w, 40), theme.dim)
-  text("Data folder", fQuad, rect(x0, dr.top + 142, w, 16), theme.dim)
-  text(dataFile("x").parentDir, fAxisL, rect(x0, dr.top + 162, w, 32), theme.faint)
+       fSmall, rect(tx, dr.top + 118, w - 144, 72), theme.dim)
+  text("Data folder", fQuad, rect(x0, dr.top + 206, w, 16), theme.dim)
+  text(dataFile("x").parentDir, fAxisL, rect(x0, dr.top + 226, w, 32), theme.faint)

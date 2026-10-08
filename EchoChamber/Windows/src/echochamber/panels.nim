@@ -33,8 +33,8 @@ proc menuPopupRect(): D2DRect = rect(10, 42, 170, float32(menuItems.len) * 30 + 
 
 proc dialogRect(): D2DRect =
   ## Centered; the settings window is taller than the about window.
-  let w = if dialog == dlgAbout: 400'f32 else: 640'f32
-  let h = if dialog == dlgAbout: 230'f32 else: min(540'f32, max(200'f32, winH - 60))
+  let w = if dialog == dlgAbout: 460'f32 else: 640'f32
+  let h = if dialog == dlgAbout: 285'f32 else: min(540'f32, max(200'f32, winH - 60))
   rect(max(0'f32, (winW - w) / 2), max(10'f32, (winH - h) / 2), w, h)
 
 proc panelCaptures(x, y: float32): bool =
