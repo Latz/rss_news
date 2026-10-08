@@ -2,17 +2,14 @@
 ## message-driven (no idle timers).
 ##   left : stories (the same event from >= 2 publishers) with a sceptical..optimistic scale, most divided first
 ##   right: the selected story - most sceptical vs. most optimistic article, differing wording, every article
-import std/[unicode, strutils, times, os, tables, algorithm]
+import std/[unicode, strutils, times, os, tables, algorithm, math]
 import winim/lean
 import winim/inc/shellapi
 import winsys
-import echochamber/[d2d, model, worker, contrast, habits, config, aiclient, usage, aititles, feedlist, feedcheck]
+import echochamber/[d2d, model, worker, contrast, habits, config, aiclient, usage, aititles, feedlist, feedcheck, daemonlink, glass]
 
 proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
   {.stdcall, dynlib: "dwmapi.dll", importc.}
-proc DwmExtendFrameIntoClientArea(h: HWND, m: ptr array[4, int32]): HRESULT
-  {.stdcall, dynlib: "dwmapi.dll", importc.}
-proc RtlGetVersion(p: ptr OSVERSIONINFOW): int32 {.stdcall, dynlib: "ntdll.dll", importc.}
 proc SetProcessDpiAwarenessContext(c: HANDLE): WINBOOL {.stdcall, dynlib: "user32.dll", importc.}
 proc GetDpiForWindow(h: HWND): UINT {.stdcall, dynlib: "user32.dll", importc.}
 
@@ -22,20 +19,28 @@ const
   footerH = 34'f32
   listW = 400'f32
   WM_DPICHANGED = 0x02E0
+  timerSave = 3
   wheelStep = 70'f32
   sortW = 190'f32               # width of the sort control, top right; the AI usage sits left of it
 
 type Theme = object
-  bg, panel, grid, gridStrong, text, dim, faint, tipBg, tipBorder, accent, sceptic, optimist, pillText: D2DColor
+  ## glass look as in Newsboard: `tint` is the translucent window surface (the blurred desktop shows through), the
+  ## cards are white glass on it with a rim, a light top edge (`specular`) and a soft shadow.
+  bg, tint, panel, glassHover, glassBorder, specular, shadow, accentSoft: D2DColor
+  grid, gridStrong, text, dim, faint, tipBg, tipBorder, accent, sceptic, optimist, pillText: D2DColor
 
 let
-  darkTheme = Theme(bg: rgb(0x14161B), panel: rgb(0x1B1E25, 0.62), grid: rgb(0xFFFFFF, 0.06),
+  darkTheme = Theme(bg: rgb(0x14181E), tint: rgb(0x14181E, 0.74), panel: rgb(0xFFFFFF, 0.07), glassHover: rgb(0xFFFFFF, 0.13),
+    glassBorder: rgb(0xFFFFFF, 0.15), specular: rgb(0xFFFFFF, 0.30), shadow: rgb(0x000000, 0.10),
+    accentSoft: rgb(0x6EA8FE, 0.32), grid: rgb(0xFFFFFF, 0.06),
     gridStrong: rgb(0xFFFFFF, 0.18), text: rgb(0xEEF0F5), dim: rgb(0x9BA4B5), faint: rgb(0x687083),
-    tipBg: rgb(0x242831), tipBorder: rgb(0x3A4150), accent: rgb(0x6EA8FE),
+    tipBg: rgb(0x1B1F27, 0.95), tipBorder: rgb(0xFFFFFF, 0.15), accent: rgb(0x6EA8FE),
     sceptic: rgb(0xF28B82), optimist: rgb(0x81C995), pillText: rgb(0x1B1E25))
-  lightTheme = Theme(bg: rgb(0xF3F4F7), panel: rgb(0xFFFFFF, 0.70), grid: rgb(0x000000, 0.07),
+  lightTheme = Theme(bg: rgb(0xF3F5F9), tint: rgb(0xF3F5F9, 0.72), panel: rgb(0xFFFFFF, 0.55), glassHover: rgb(0xFFFFFF, 0.85),
+    glassBorder: rgb(0x000000, 0.10), specular: rgb(0xFFFFFF, 0.95), shadow: rgb(0x000000, 0.05),
+    accentSoft: rgb(0x2F6FE0, 0.20), grid: rgb(0x000000, 0.07),
     gridStrong: rgb(0x000000, 0.22), text: rgb(0x1B1E25), dim: rgb(0x4A5163), faint: rgb(0x8A92A3),
-    tipBg: rgb(0xFFFFFF), tipBorder: rgb(0xC9CEDA), accent: rgb(0x2F6FE0),
+    tipBg: rgb(0xFFFFFF, 0.95), tipBorder: rgb(0x000000, 0.12), accent: rgb(0x2F6FE0),
     sceptic: rgb(0xC5221F), optimist: rgb(0x188038), pillText: rgb(0xFFFFFF))
 
 var
@@ -43,7 +48,9 @@ var
   d2dF, dwF, rt, br: Com
   fTitle, fBody, fSmall, fAxisC, fTitleC, fAxisR, fAxisL, fQuad, fBig, fHead, fRow, fRowN: Com
   theme = darkTheme
-  mica: bool
+  glassOn: bool                 # blur-behind active: the render target has an alpha channel and the window surface is translucent
+  glassWanted = true            # the reader's choice (G); glassOn additionally needs the DWM to accept blur-behind
+  glassAlpha = -1'f32           # opacity of the window surface 0.25 .. 1, < 0 = the theme's default
   scale = 1.0'f32               # physical px per DIP
   winW, winH = 0'f32            # client size in DIPs
   pts: seq[Dot]
@@ -83,7 +90,7 @@ proc releaseTarget() =
 proc createTarget(): bool =
   var rc: RECT
   GetClientRect(hwnd, addr rc)
-  rt = createHwndRenderTarget(d2dF, hwnd, uint32(max(1, rc.right)), uint32(max(1, rc.bottom)), 96 * scale, mica)
+  rt = createHwndRenderTarget(d2dF, hwnd, uint32(max(1, rc.right)), uint32(max(1, rc.bottom)), 96 * scale, glassOn)
   if rt == nil: return false
   setTextAA(rt, 1)   # ClearType is unreliable on alpha targets; grayscale text everywhere
   br = createBrush(rt, rgb(0xFFFFFF))
@@ -128,6 +135,40 @@ proc fillC(r: D2DRect, c: D2DColor) =
 proc text(s: string, f: Com, r: D2DRect, c: D2DColor) =
   setColor(br, c); drawText(rt, s, f, r, br)
 
+proc userAlpha(): float32 =
+  if glassAlpha >= 0: glassAlpha else: theme.tint.a
+
+proc invalidate()
+
+proc saveGlassSoon() = SetTimer(hwnd, timerSave, 800, nil)
+
+proc applyGlass() =
+  ## Blur-behind on/off; the alpha mode of a render target is fixed at creation, so the target is rebuilt.
+  glassOn = glassWanted and enableBlurBehind(hwnd, glassWanted)
+  if not glassWanted: discard enableBlurBehind(hwnd, false)
+  releaseTarget()
+  invalidate()
+
+proc stepGlass(delta: int) =
+  ## Ctrl+wheel: one notch = 0.05; changing it while the glass is off switches it on.
+  glassAlpha = clamp(round((userAlpha() + float32(delta) * 0.05'f32) * 20) / 20, 0.25'f32, 1'f32)
+  if not glassOn:
+    glassWanted = true
+    applyGlass()
+  else: invalidate()
+  saveGlassSoon()
+
+proc glassCard(r: D2DRect, rad: float32, hover = false) =
+  ## A Newsboard glass card: soft shadow (three growing faint layers), glass fill, rim, light edge along the top.
+  for layer in 0 .. 2:
+    let g = float32(layer) * 2.5'f32
+    fillRound(rt, D2DRect(left: r.left - g, top: r.top + 3 - g, right: r.right + g, bottom: r.bottom + 5 + g), rad + g,
+              (setColor(br, theme.shadow); br))
+  fillRound(rt, r, rad, (setColor(br, if hover: theme.glassHover else: theme.panel); br))
+  strokeRound(rt, D2DRect(left: r.left + 0.5, top: r.top + 0.5, right: r.right - 0.5, bottom: r.bottom - 0.5), rad, 1,
+              (setColor(br, theme.glassBorder); br))
+  fillC(D2DRect(left: r.left + rad, top: r.top + 1, right: r.right - rad, bottom: r.top + 2), theme.specular)
+
 include echochamber/panels
 include echochamber/storyview
 include echochamber/settingsmenu
@@ -135,7 +176,7 @@ include echochamber/settingsmenu
 proc render() =
   if rt == nil and not createTarget(): return
   beginDraw(rt)
-  clear(rt, if mica: rgb(0x000000, 0.0) else: theme.bg)
+  clear(rt, if glassOn: withA(theme.tint, userAlpha()) else: theme.bg)   # translucent: the blurred desktop shows through
   hits.setLen 0
   let whole = rect(0, 0, winW, winH)
   drawMenuButton()
@@ -162,9 +203,9 @@ proc render() =
   var nStories = 0
   for r in rows:
     if r.ci >= 0: inc nStories
-  text(status, fAxisL, rect(marginX, winH - 26, max(100'f32, winW - marginX - 560), 16), theme.faint)
-  text($pts.len & " articles · " & $nStories & " stories · ↑↓ select · S sort · H habits · F5 refresh · right-click bookmark",
-       fAxisR, rect(winW - marginX - 560, winH - 26, 560, 16), theme.faint)
+  text(status, fAxisL, rect(marginX, winH - 26, max(100'f32, winW - marginX - 640), 16), theme.faint)
+  text($pts.len & " articles · " & $nStories & " stories · ↑↓ select · S sort · H habits · G / Ctrl+wheel glass · F5 refresh · right-click bookmark",
+       fAxisR, rect(winW - marginX - 640, winH - 26, 640, 16), theme.faint)
   let hr = endDraw(rt)
   if hr == D2DERR_RECREATE_TARGET:
     releaseTarget()
@@ -227,6 +268,10 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     onTitlesReady()
     invalidate()
     return 0
+  of WM_DAEMONTEST_READY:
+    daemonTestFinished()
+    invalidate()
+    return 0
   of WM_FEEDCHECK_READY:
     feedCheckFinished()
     invalidate()
@@ -283,6 +328,7 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
         if hit.idx < feedRows.len: feedRows[hit.idx].enabled = not feedRows[hit.idx].enabled
       of hkFeedDel:
         if hit.idx < feedRows.len: feedRows.delete(hit.idx)
+      of hkDaemon: daemonClick(hit.idx)
       of hkFeedAdd:
         addFeed()
         focusField = fNewUrl          # stay in the address field: fix a typo, or add the next one
@@ -306,7 +352,7 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       of hkArticle, hkDot: pi = hit.idx
       of hkRow:
         if hit.idx < rows.len and rows[hit.idx].ci < 0: pi = int(rows[hit.idx].members[0])
-      of hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd: discard
+      of hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd, hkDaemon: discard
       if pi >= 0:
         toggleBookmark(pi)
         invalidate()
@@ -319,6 +365,9 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     if dialog == dlgSettings and dropOpen:
       dropScroll = max(0, dropScroll - int(GET_WHEEL_DELTA_WPARAM(wp)) div 120)   # clamped when drawn
       invalidate()
+      return 0
+    if (GET_KEYSTATE_WPARAM(wp) and MK_CONTROL) != 0:
+      stepGlass(if GET_WHEEL_DELTA_WPARAM(wp) > 0: 1 else: -1)
       return 0
     if panelCaptures(mouseX, mouseY): return 0
     var p = POINT(x: int32(GET_X_LPARAM(lp)), y: int32(GET_Y_LPARAM(lp)))
@@ -362,6 +411,10 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       if selArt >= 0: openArticle(selArt)
       elif selRow >= 0 and selRow < rows.len and rows[selRow].ci < 0: openArticle(int(rows[selRow].members[0]))
     of 0x53: cycleSort()                  # S
+    of 0x47:                              # G: glass on / off
+      glassWanted = not glassWanted
+      applyGlass()
+      saveGlassSoon()
     of 0x48:                              # H: reading-habit drawer
       habitsOpen = not habitsOpen
     of VK_F5:
@@ -378,6 +431,11 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     SetWindowPos(h, 0, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER or SWP_NOACTIVATE)
     if rt != nil: setDpi(rt, 96 * scale)
     return 0
+  of WM_TIMER:
+    if wp == timerSave:
+      KillTimer(h, timerSave)
+      saveGlass(glassWanted, userAlpha().float)
+    return 0
   of WM_DESTROY:
     PostQuitMessage(0)
     return 0
@@ -390,11 +448,6 @@ proc initFonts() {.thread.} =
   {.cast(gcsafe).}:
     var dark: DWORD = if systemUsesDark(): 1 else: 0
     discard DwmSetWindowAttribute(hwnd, 20, addr dark, 4)
-    if mica:
-      var backdrop: DWORD = 2             # DWMSBT_MAINWINDOW (Mica)
-      discard DwmSetWindowAttribute(hwnd, 38, addr backdrop, 4)
-      var m = [-1'i32, -1, -1, -1]
-      discard DwmExtendFrameIntoClientArea(hwnd, addr m)
     stage("dwm attributes set")
     dwF = createDWriteFactory()
     if dwF == nil: return
@@ -415,10 +468,6 @@ proc initFonts() {.thread.} =
 proc main() =
   stage("main entered")
   discard SetProcessDpiAwarenessContext(cast[HANDLE](-4))
-  var ver: OSVERSIONINFOW
-  ver.dwOSVersionInfoSize = DWORD(sizeof(ver))
-  discard RtlGetVersion(addr ver)
-  mica = ver.dwBuildNumber >= 22621     # DWMWA_SYSTEMBACKDROP_TYPE exists from Win11 22H2
 
   var wc: WNDCLASSEXW
   wc.cbSize = UINT(sizeof(wc))
@@ -431,6 +480,10 @@ proc main() =
   hwnd = CreateWindowExW(0, wc.lpszClassName, L"EchoChamber", WS_OVERLAPPEDWINDOW,
     CW_USEDEFAULT, CW_USEDEFAULT, 1280, 820, 0, 0, wc.hInstance, nil)
   stage("window created")
+  let settings = loadSettings()
+  glassWanted = settings.glass
+  glassAlpha = float32(settings.glassAlpha)
+  glassOn = glassWanted and enableBlurBehind(hwnd)   # frosted glass (Windows 10/11); without it the window stays opaque
   scale = float32(GetDpiForWindow(hwnd)) / 96
   SetWindowPos(hwnd, 0, 0, 0, int32(1280 * scale), int32(820 * scale), SWP_NOMOVE or SWP_NOZORDER)
   theme = if systemUsesDark(): darkTheme else: lightTheme

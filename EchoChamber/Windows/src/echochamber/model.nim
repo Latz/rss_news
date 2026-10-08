@@ -54,7 +54,7 @@ type
     of umHabits:
       habits*: HabitStats
 
-  CmdKind* = enum ckRefresh, ckMarkRead, ckBookmark, ckApplyFeeds, ckQuit
+  CmdKind* = enum ckRefresh, ckMarkRead, ckBookmark, ckApplyFeeds, ckApplyDaemon, ckQuit
   Cmd* = object                ## UI -> worker
     kind*: CmdKind
     id*: string

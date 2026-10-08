@@ -203,10 +203,10 @@ proc drawRow(i: int, y: float32, lr: D2DRect) =
   let w = lr.right - lr.left
   let box = rect(x, y, w, rowH)
   if i == selRow:
-    fillC(box, withA(theme.accent, 0.16))
+    fillC(box, theme.accentSoft)
     fillC(rect(x, y, 3, rowH), theme.accent)
   elif hotIn(box) and inRect(lr, mouseX, mouseY):
-    fillC(box, theme.grid)
+    fillC(box, theme.glassHover)
   fillC(rect(x + 12, y + rowH - 1, w - 24, 1), theme.grid)
   addHit(box, lr, hkRow, i)
   if r.unread > 0:
@@ -226,7 +226,7 @@ proc drawRow(i: int, y: float32, lr: D2DRect) =
 
 proc drawList() =
   let lr = listRect()
-  fillRound(rt, lr, 10, (setColor(br, theme.panel); br))
+  glassCard(lr, 10)
   pushClip(rt, lr)
   let viewH = lr.bottom - lr.top
   let maxS = listMaxScroll()
@@ -257,9 +257,10 @@ proc card(side: int, x, y, w: float32, pi: int, terms, only: seq[string], clip: 
   let col = if side == 0: theme.sceptic elif side == 1: theme.optimist else: theme.accent
   let box = rect(x, y, w, cardH)
   let hot = hotIn(box) and inRect(clip, mouseX, mouseY)
-  fillRound(rt, box, 10, (setColor(br, theme.panel); br))
-  setColor(br, if hot: theme.accent else: theme.tipBorder)
-  strokeRound(rt, box, 10, if hot: 1.6 else: 1.0, br)
+  glassCard(box, 10, hot)
+  if hot:
+    setColor(br, theme.accent)
+    strokeRound(rt, box, 10, 1.6, br)
   fillC(rect(x + 10, y, w - 20, 3), col)
   let head = if side == 0: (if p.x <= -0.15: "◀ MOST SCEPTICAL" else: "◀ LOWEST TONE")
              elif side == 1: (if p.x >= 0.15: "MOST OPTIMISTIC ▶" else: "HIGHEST TONE ▶")
@@ -284,8 +285,8 @@ proc drawArticleRow(pi: int, x, y, w: float32, clip: D2DRect) =
   if y + artH < clip.top or y > clip.bottom: return
   let p = pts[pi]
   let box = rect(x, y, w, artH)
-  if pi == selArt: fillRound(rt, box, 8, (setColor(br, withA(theme.accent, 0.16)); br))
-  elif hotIn(box) and inRect(clip, mouseX, mouseY): fillRound(rt, box, 8, (setColor(br, theme.grid); br))
+  if pi == selArt: fillRound(rt, box, 8, (setColor(br, theme.accentSoft); br))
+  elif hotIn(box) and inRect(clip, mouseX, mouseY): fillRound(rt, box, 8, (setColor(br, theme.glassHover); br))
   else: fillC(rect(x + 8, y + artH - 1, w - 16, 1), theme.grid)
   setColor(br, toneColor(p.x))
   fillEllipse(rt, x + 18, y + 20, 5, br)

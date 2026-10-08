@@ -4,7 +4,7 @@
 ## and suggestions from the other side. Everything clickable registers a rectangle in `hits` while it draws.
 
 type
-  HitKind = enum hkRow, hkDot, hkArticle, hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd
+  HitKind = enum hkRow, hkDot, hkArticle, hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd, hkDaemon
   Dialog = enum dlgNone, dlgSettings, dlgAbout
   Hit = object
     r: D2DRect

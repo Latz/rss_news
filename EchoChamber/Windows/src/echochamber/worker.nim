@@ -7,8 +7,8 @@
 import std/[tables, sets, times, uri, strutils, os]
 import winim/lean
 import feedcore/[fetcher, types, statestore]
-import feedbackend
-import ./[model, store, scoring, config, cluster, habits]
+import feedbackend, feedsdb
+import ./[model, store, scoring, config, cluster, habits, daemonlink]
 
 const
   WM_NEW_DATA_READY* = WM_APP + 1
@@ -50,6 +50,12 @@ proc toPoint(item: FeedItem, now: int64): Dot =
         teaser: cutUtf8(item.summary, 300), publishedAt: (if ts > 0: min(ts, now) else: now),
         x: sc.x, y: sc.y)
 
+proc toPoint(a: DbArticle, now: int64): Dot =
+  ## An article pulled from an external daemon, scored here like one from the own fetch cycle.
+  let sc = scoreText(a.title, a.summary, a.content)
+  Dot(id: articleId(a.url), title: a.title, url: a.url, domain: hostOfUrl(a.url), teaser: cutUtf8(a.summary, 300),
+      publishedAt: (if a.publishedAt > 0: min(a.publishedAt, now) else: now), x: sc.x, y: sc.y)
+
 type FetchCtx = ref object
   ## What the builtin hooks and the status line share with the worker loop.
   ownFetching: bool                  # builtin mode: this thread runs the fetch cycle
@@ -59,9 +65,9 @@ type FetchCtx = ref object
   fetchStatus: string                # last result of the own fetch cycle (builtin mode)
   shownStatus: string
   backend: FeedBackend
+  auto: AutoBackend                  # the same object, to reach the remote inbox
 
-proc newBackend(c: FetchCtx, feeds: seq[FeedCfg], workDir: string, refreshMin, maxAgeD: int,
-                setting: DaemonSetting): FeedBackend =
+proc newBackend(c: FetchCtx, feeds: seq[FeedCfg], workDir: string, settings: Settings): FeedBackend =
   ## The own fetch cycle stays in workerBody; the hooks only switch it on and off and hand it the feed list.
   var hooks: BuiltinHooks
   hooks.begin = proc() =
@@ -76,15 +82,20 @@ proc newBackend(c: FetchCtx, feeds: seq[FeedCfg], workDir: string, refreshMin, m
         c.urls.add f.url
         c.names[f.url] = if f.name.len > 0: f.name else: hostOfUrl(f.url)
   hooks.refresh = proc() = c.refreshWanted = true
-  var cfg = AutoConfig(appId: AppName, workDir: workDir, intervalMinutes: refreshMin, maxAgeDays: maxAgeD,
-                       setting: setting)
+  let remote = settings.daemonRemote and settings.daemonUrl.len > 0
+  var cfg = AutoConfig(appId: AppName, workDir: workDir, intervalMinutes: settings.refreshMinutes,
+                       maxAgeDays: settings.maxAgeDays,
+                       setting: (if remote: dsRemote elif settings.useDaemon: dsAuto else: dsNever),
+                       remoteUrl: settings.daemonUrl, remoteToken: settings.daemonToken,
+                       remoteInsecure: settings.daemonInsecure, remoteCall: daemonlink.remoteCall)
   cfg.loadFeeds = proc(): seq[FeedEntry] =
     for f in feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
   cfg.saveFeeds = proc(list: seq[FeedEntry]) =
     var cs: seq[FeedCfg]
     for f in list: cs.add FeedCfg(url: f.url, name: f.name, enabled: f.enabled)
     saveFeeds(cs)
-  result = newAutoBackend(cfg, hooks)
+  c.auto = newAutoBackend(cfg, hooks)
+  result = c.auto
 
 proc workerBody(a: WorkerArgs) =
   let hwnd = cast[HWND](a.hwnd)
@@ -135,8 +146,7 @@ proc workerBody(a: WorkerArgs) =
   var inFlight = false
   var nextRefresh = getTime()
   let interval = initDuration(minutes = settings.refreshMinutes)
-  c.backend = newBackend(c, feeds, dataFile("x").parentDir, settings.refreshMinutes, settings.maxAgeDays,
-                         (if settings.useDaemon: dsAuto else: dsNever))
+  c.backend = newBackend(c, feeds, dataFile("x").parentDir, settings)
 
   proc postStatus(notice = "") =
     ## The status line always names the active way; a mode switch is announced in front of it, once.
@@ -174,6 +184,11 @@ proc workerBody(a: WorkerArgs) =
         c.backend.setFeeds(list)
         c.backend.refreshNow()
         postStatus()
+      of ckApplyDaemon:              # the FeedDaemon tab changed the way of fetching: start the link anew
+        settings = loadSettings()
+        c.backend = newBackend(c, loadFeeds(), dataFile("x").parentDir, settings)
+        c.backend.start()
+        postStatus(c.backend.takeNotice())
       of ckQuit: quit = true
     if quit: break
     if habitsDirty: sendHabits()
@@ -212,7 +227,22 @@ proc workerBody(a: WorkerArgs) =
 
     # --- the feeddaemon: new articles are already in the DB, read them, then acknowledge exactly that far
     let polled = c.backend.pollForNew()
-    if polled.newData or (polled.modeChanged and c.backend.mode == fmDaemon):
+    if c.backend.mode == fmDaemon and c.auto.daemonBackend.isRemote:
+      # external daemon: the articles come over HTTP (the daemon cannot write into this PC's matrix.db)
+      if polled.newData:
+        let now = getTime().toUnix
+        var fresh: seq[Dot]
+        st.beginTx()
+        for a in c.auto.takeRemoteArticles():
+          if a.url.len == 0 or a.title.len == 0: continue
+          let p = toPoint(a, now)
+          if st.insertArticle(p, a.content, now): fresh.add p
+        st.commitTx()
+        if fresh.len > 0:
+          post(UiMsg(kind: umPoints, replace: false, points: fresh))
+          sendClusters()
+        c.backend.acknowledge(polled.upTo)
+    elif polled.newData or (polled.modeChanged and c.backend.mode == fmDaemon):
       post(UiMsg(kind: umPoints, replace: true, points: st.loadPoints(getTime().toUnix - windowSec)))
       sendClusters()
       if polled.newData: c.backend.acknowledge(polled.upTo)

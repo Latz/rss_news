@@ -1,6 +1,6 @@
 ## %APPDATA%\echochamber\{feeds.json, settings.json, matrix.db, feedstate.json}.
 ## Both JSON files are created with defaults on first start; reading is tolerant.
-import std/[json, os, strutils, tables]
+import std/[json, os, strutils, tables, math]
 import feedcore/[appdata, atomicwrite, jsonfields]
 
 const AppName* = "echochamber"
@@ -13,6 +13,20 @@ type
     refreshMinutes*: int      ## fetch cycle interval
     maxAgeDays*: int          ## articles older than this are neither fetched nor shown
     useDaemon*: bool          ## "feedDaemon": "auto" (default) looks for the feeddaemon, "never" does not
+    daemonRemote*: bool       ## "feedDaemon": "remote" connects to an external feeddaemon over HTTP (daemonUrl + daemonToken)
+    daemonUrl*: string        ## base URL of the external daemon, e.g. http://host:8765
+    daemonToken*: string      ## its bearer token (feeddaemon token create echochamber), stored in plain text
+    daemonInsecure*: bool     ## accept a self-signed / mismatching TLS certificate of the external daemon
+    glass*: bool              ## frosted-glass window (blur behind + translucent tint)
+    glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
+
+proc normalizeDaemonUrl*(url: string): string =
+  ## "host:8765" -> "http://host:8765"; trailing slashes (and a pasted "/rpc") are dropped. "" stays "".
+  result = url.strip()
+  if result.len == 0: return
+  while result.endsWith("/"): result.setLen(result.len - 1)
+  if result.endsWith("/rpc"): result.setLen(result.len - 4)
+  if "://" notin result: result = "http://" & result
 
 proc dataFile*(name: string): string =
   ## ECHOCHAMBER_DATA overrides the data directory (tests, a second profile).
@@ -136,7 +150,7 @@ proc saveAi*(a: AiSettings) =
   except CatchableError: discard
 
 proc loadSettings*(): Settings =
-  result = Settings(refreshMinutes: 15, maxAgeDays: 14, useDaemon: true)
+  result = Settings(refreshMinutes: 15, maxAgeDays: 14, useDaemon: true, glass: true, glassAlpha: -1)
   let path = dataFile("settings.json")
   if fileExists(path):
     try:
@@ -146,9 +160,50 @@ proc loadSettings*(): Settings =
         root.intField("maxAgeDays", result.maxAgeDays, 1, 365)
         var mode = "auto"
         root.strField("feedDaemon", mode)
-        result.useDaemon = mode.toLowerAscii != "never"
+        result.useDaemon = mode.toLowerAscii notin ["never", "remote"]
+        result.daemonRemote = mode.toLowerAscii == "remote"
+        var url = ""
+        root.strField("daemonUrl", url)
+        result.daemonUrl = normalizeDaemonUrl(url)
+        root.strField("daemonToken", result.daemonToken)
+        result.daemonToken = result.daemonToken.strip()
+        root.boolField("daemonInsecure", result.daemonInsecure)
+        root.boolField("glass", result.glass)
+        let ga = root{"glassAlpha"}.getFloat(-1)
+        result.glassAlpha = if ga < 0: -1.0 else: clamp(ga, 0.25, 1.0)
       return
     except CatchableError: return
   try:
     writeFileAtomic(path, (%*{"refreshMinutes": result.refreshMinutes, "maxAgeDays": result.maxAgeDays, "feedDaemon": "auto"}).pretty)
+  except CatchableError: discard
+
+proc saveDaemon*(useLocal, useRemote: bool, url, token: string, insecure: bool) =
+  ## The FeedDaemon tab: writes only its keys, every other key of settings.json stays as it is. The address and token
+  ## are kept even when the external daemon is switched off.
+  var root = newJObject()
+  let path = dataFile("settings.json")
+  try:
+    if fileExists(path):
+      let j = parseJson(readFile(path))
+      if j.kind == JObject: root = j
+  except CatchableError: discard
+  root["feedDaemon"] = %(if useRemote: "remote" elif useLocal: "auto" else: "never")
+  root["daemonUrl"] = %url
+  root["daemonToken"] = %token
+  root["daemonInsecure"] = %insecure
+  try:
+    createDir(dataFile("x").parentDir)
+    writeFileAtomic(path, root.pretty)
+  except CatchableError: discard
+
+proc saveGlass*(glass: bool, alpha: float) =
+  ## Writes only the glass keys into settings.json, whatever else it holds (and whoever wrote it).
+  var root = newJObject()
+  try:
+    let old = parseJson(readFile(dataFile("settings.json")))
+    if old.kind == JObject: root = old
+  except CatchableError: discard
+  root["glass"] = %glass
+  root["glassAlpha"] = %(round(clamp(alpha, 0.25, 1.0), 2))
+  try: writeFileAtomic(dataFile("settings.json"), root.pretty)
   except CatchableError: discard

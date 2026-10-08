@@ -4,9 +4,13 @@
 
 const menuBtn = 28'f32
 
+type DaemonDraft = object
+  useLocal, useRemote, insecure: bool
+  url, token: string
+
 proc curProviderOf(id: string): AiProvider = aiProviders[providerIndex(id)]
 
-const settingsTabs = ["Feeds", "KI"]      ## one entry per tab of the settings window; add the name here and a branch in drawSettings
+const settingsTabs = ["Feeds", "KI", "FeedDaemon"]      ## one entry per tab of the settings window; add the name here and a branch in drawSettings
 
 var
   ai: AiSettings
@@ -19,6 +23,13 @@ var
   feedMsg = ""
   feedMsgErr = false
   feedBusy = false                         ## an address is being checked
+  daemonDraft: DaemonDraft                 ## the FeedDaemon tab's choice being edited (applies with OK)
+  daemonOrig: DaemonDraft
+  daemonFound = false                      ## a local feeddaemon answered when the window opened / on "Search again"
+  daemonTokenShown = false
+  daemonMsg = ""
+  daemonOk = false
+  daemonTesting = false
   newUrl = ""
 
 var usageLog: seq[UsageEntry]
@@ -48,6 +59,8 @@ const
   dropRows = 7                ## visible rows of the model dropdown
   fToken = 0                  ## field ids: the API token, the address to add, name / address of feed row i
   fNewUrl = 1
+  fDaemonUrl = 2              ## address / token of the external feeddaemon
+  fDaemonToken = 3
   fNameBase = 1000
   fUrlBase = 2000
 
@@ -69,6 +82,8 @@ proc modelChoices(): seq[string] = modelLists.getOrDefault(ai.provider)
 proc getField(id: int): string =
   if id == fToken: ai.keys.getOrDefault(ai.provider)
   elif id == fNewUrl: newUrl
+  elif id == fDaemonUrl: daemonDraft.url
+  elif id == fDaemonToken: daemonDraft.token
   elif id >= fUrlBase and id - fUrlBase < feedRows.len: feedRows[id - fUrlBase].url
   elif id >= fNameBase and id - fNameBase < feedRows.len: feedRows[id - fNameBase].name
   else: ""
@@ -77,6 +92,8 @@ proc setField(id: int, v: string) =
   if id == fToken:
     if v.len == 0: ai.keys.del ai.provider else: ai.keys[ai.provider] = v
   elif id == fNewUrl: newUrl = v
+  elif id == fDaemonUrl: daemonDraft.url = v
+  elif id == fDaemonToken: daemonDraft.token = v
   elif id >= fUrlBase and id - fUrlBase < feedRows.len: feedRows[id - fUrlBase].url = v
   elif id >= fNameBase and id - fNameBase < feedRows.len: feedRows[id - fNameBase].name = v
 
@@ -102,8 +119,8 @@ proc typeText(str: string) =
   for rn in str.runes:
     let c = int(rn)
     if c < 32 or c == 127: continue
-    if c == 32 and (id == fToken or id == fNewUrl or id >= fUrlBase): continue
-    if id == fToken and c > 126: continue
+    if c == 32 and (id < fNameBase or id >= fUrlBase): continue
+    if (id == fToken or id == fDaemonToken) and c > 126: continue
     add.add rn.toUTF8
   if add.len > 0: setField(id, getField(id) & add)
 
@@ -207,6 +224,13 @@ proc pickMenuItem(i: int) =
   of 0:
     dialog = dlgSettings
     aiSaved = ai
+    let cfg = loadSettings()
+    daemonDraft = DaemonDraft(useLocal: cfg.useDaemon and not cfg.daemonRemote, useRemote: cfg.daemonRemote,
+                              insecure: cfg.daemonInsecure, url: cfg.daemonUrl, token: cfg.daemonToken)
+    daemonOrig = daemonDraft
+    daemonFound = localDaemonFound()
+    daemonTokenShown = false
+    daemonMsg = ""
     feedRows = loadFeeds()
     feedsSaved = feedRows
     feedScroll = 0
@@ -231,6 +255,16 @@ proc applySettings() =
     if feeds != feedsSaved:
       saveFeeds(feeds)
       sendCmd(Cmd(kind: ckApplyFeeds))
+    block daemon:                          # the FeedDaemon tab
+      let url = normalizeDaemonUrl(daemonDraft.url)
+      let token = daemonDraft.token.strip()
+      let useRemote = daemonDraft.useRemote and url.len > 0
+      let useLocal = daemonDraft.useLocal and not useRemote
+      saveDaemon(useLocal, useRemote, url, token, daemonDraft.insecure)
+      let changed = useRemote != daemonOrig.useRemote or useLocal != daemonOrig.useLocal or
+                    (useRemote and (url != daemonOrig.url or token != daemonOrig.token or
+                                    daemonDraft.insecure != daemonOrig.insecure))
+      if changed: sendCmd(Cmd(kind: ckApplyDaemon))
     titleFailed = false
     titleMsg = ""
     maybeStartTitles()
@@ -244,6 +278,36 @@ proc closeDialog() =
   dialog = dlgNone
   focusField = -1
   dropOpen = false
+
+proc startDaemonCheck() =
+  if daemonTesting: return
+  if daemonDraft.url.strip().len == 0:
+    daemonOk = false
+    daemonMsg = "Enter the address of the external FeedDaemon."
+    return
+  daemonTesting = true
+  daemonOk = false
+  daemonMsg = "Testing…"
+  startDaemonTest(hwnd, daemonDraft.url, daemonDraft.token.strip(), daemonDraft.insecure)
+
+proc daemonTestFinished() =
+  let reason = finishDaemonTest()
+  daemonTesting = false
+  daemonOk = reason.len == 0
+  daemonMsg = if daemonOk: "Connection ok." else: "Connection failed: " & reason
+
+proc daemonClick(i: int) =
+  case i
+  of 0:
+    daemonDraft.useLocal = not daemonDraft.useLocal
+    if daemonDraft.useLocal: daemonDraft.useRemote = false
+  of 1:
+    daemonDraft.useRemote = not daemonDraft.useRemote
+    if daemonDraft.useRemote: daemonDraft.useLocal = false
+  of 2: daemonDraft.insecure = not daemonDraft.insecure
+  of 3: daemonFound = localDaemonFound()
+  of 4: startDaemonCheck()
+  else: daemonTokenShown = not daemonTokenShown
 
 proc addFeed() =
   ## "Add": form and duplicate check first, then the network check on a helper thread.
@@ -505,11 +569,77 @@ proc drawTabFeeds(dr: D2DRect, top: float32) =
   if not feedBusy: hits.add Hit(r: ab, kind: hkFeedAdd)
   text("Checked when added. Enter adds too. Changes apply with OK.", fAxisL, rect(x0, addTop + 38, w, 16), theme.faint)
 
+proc checkBox(x, y: float32, label: string, on: bool, idx: int, w: float32) =
+  let cb = rect(x, y + 3, 18, 18)
+  let hot = hotIn(rect(x - 4, y, w, 26), true)
+  setColor(br, if on: theme.accent elif hot: theme.dim else: theme.faint)
+  strokeRound(rt, cb, 4, 1.5, br)
+  if on:
+    drawLine(rt, cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, br)
+    drawLine(rt, cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, br)
+  text(label, fSmall, rect(x + 28, y + 5, w - 32, 16), theme.text)
+  hits.add Hit(r: rect(x - 4, y, w, 26), kind: hkDaemon, idx: idx)
+
+proc smallButton(r: D2DRect, label: string, idx: int, enabled = true) =
+  let hot = hotIn(r, true) and enabled
+  fillRound(rt, r, 6, (setColor(br, if hot: theme.accent else: theme.grid); br))
+  text(label, fTitleC, rect(r.left, r.top + 5, r.right - r.left, 20), if hot: theme.pillText else: theme.text)
+  if enabled: hits.add Hit(r: r, kind: hkDaemon, idx: idx)
+
+proc drawTabDaemon(dr: D2DRect, top: float32) =
+  let x0 = dr.left + 24
+  let w = dr.right - dr.left - 48
+  var y = top
+  text(if daemonFound: "A local FeedDaemon was found." else: "No local FeedDaemon found.", fSmall,
+       rect(x0, y + 6, w - 170, 16), theme.text)
+  smallButton(rect(x0 + w - 150, y, 150, 30), "Search again", 3)
+  y += 40
+  if daemonFound:
+    checkBox(x0, y, "Use the local FeedDaemon", daemonDraft.useLocal, 0, w)
+    text("It fetches the feeds for all programs; EchoChamber only reads the result.", fAxisL,
+         rect(x0 + 28, y + 26, w - 28, 16), theme.faint)
+    y += 58
+  checkBox(x0, y, "Connect to an external FeedDaemon", daemonDraft.useRemote, 1, w)
+  y += 36
+  let lw = 70'f32
+  text("Address", fSmall, rect(x0, y + 7, lw, 16), theme.dim)
+  let ur = rect(x0 + lw, y, w - lw, 30)
+  fieldBox(ur, focusField == fDaemonUrl)
+  text(fieldLabel(daemonDraft.url, ur, focusField == fDaemonUrl), fSmall,
+       rect(ur.left + 10, y + 7, ur.right - ur.left - 20, 16), theme.text)
+  hits.add Hit(r: ur, kind: hkField, idx: fDaemonUrl)
+  y += 34
+  text("e.g. http://server:8765, over the internet use https or a VPN/SSH tunnel.", fAxisL,
+       rect(x0 + lw, y, w - lw, 16), theme.faint)
+  y += 26
+  text("Token", fSmall, rect(x0, y + 7, lw, 16), theme.dim)
+  let tr0 = rect(x0 + lw, y, w - lw - 56, 30)
+  fieldBox(tr0, focusField == fDaemonToken)
+  let tok = if daemonTokenShown: daemonDraft.token else: "•".repeat(daemonDraft.token.len)
+  text(fieldLabel(tok, tr0, focusField == fDaemonToken), fSmall,
+       rect(tr0.left + 10, y + 7, tr0.right - tr0.left - 20, 16), theme.text)
+  hits.add Hit(r: tr0, kind: hkField, idx: fDaemonToken)
+  let eye = rect(x0 + w - 50, y, 50, 30)
+  text(if daemonTokenShown: "hide" else: "show", fAxisR, rect(eye.left, y + 8, 50, 16),
+       if hotIn(eye, true): theme.accent else: theme.dim)
+  hits.add Hit(r: eye, kind: hkDaemon, idx: 5)
+  y += 34
+  text("Created on the server with: feeddaemon token create echochamber", fAxisL,
+       rect(x0 + lw, y, w - lw, 16), theme.faint)
+  y += 26
+  checkBox(x0 + lw, y, "Ignore certificate errors (self-signed https)", daemonDraft.insecure, 2, w - lw)
+  y += 40
+  smallButton(rect(x0, y, 150, 30), if daemonTesting: "Testing…" else: "Test connection", 4, not daemonTesting)
+  if daemonMsg.len > 0:
+    text(daemonMsg, fAxisL, rect(x0 + 164, y + 7, w - 164, 16),
+         if daemonTesting: theme.dim elif daemonOk: theme.optimist else: theme.sceptic)
+
 proc drawSettings() =
   let dr = drawDialogFrame("Settings", closeX = false)
   let top = drawTabs(dr)
   case settingsTab
   of 0: drawTabFeeds(dr, top)
+  of 2: drawTabDaemon(dr, top)
   else: drawTabKi(dr, top)
   # footer: a note or message on the left, Cancel / OK on the right
   let x0 = dr.left + 24
