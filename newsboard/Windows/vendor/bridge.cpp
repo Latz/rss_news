@@ -250,6 +250,15 @@ void br_tab_item_end() { ImGui::EndTabItem(); }
 
 void br_text(const char* s) { ImGui::TextUnformatted(s); }
 
+void br_text_status(const char* s, int ok, float wrap) {
+  // a result line in green (ok) or red, wrapped; dark enough to read on the light glass as well
+  ImGui::PushStyleColor(ImGuiCol_Text, ok ? ImVec4(0.10f, 0.62f, 0.25f, 1.0f) : ImVec4(0.88f, 0.18f, 0.16f, 1.0f));
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
+  ImGui::TextUnformatted(s);
+  ImGui::PopTextWrapPos();
+  ImGui::PopStyleColor();
+}
+
 void br_text_muted(const char* s) {
   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
   ImGui::TextUnformatted(s);

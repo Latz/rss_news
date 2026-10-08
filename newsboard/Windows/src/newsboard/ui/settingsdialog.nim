@@ -24,6 +24,8 @@ const
   StatusY = ContentY + ContentHeight + 8
   FieldX = 130'f32           # fields inside a card (card-local), labels at 14
   FieldWidth = ContentWidth - FieldX - 14
+  CheckIcon = "\xEE\x9C\xBE"   # U+E73E (check mark)
+  CrossIcon = "\xEE\x9C\x91"   # U+E711 (cancel cross)
   ShowIcon = "\xEE\x9E\xB3"   # Segoe MDL2 Assets U+E7B3 (eye): click to show the token
   HideIcon = "\xEE\xB4\x9A"   # U+ED1A (eye crossed out): click to hide it
   FeedFieldCapacity = 512    # bytes of a feed row's name / URL field
@@ -78,6 +80,8 @@ var
   gUseLocal, gUseRemote, gInsecure: bool
   gDaemonUrl, gDaemonToken: string   # fixed-size edit buffers
   gTokenShown: bool          # the daemon token in plain text (display only)
+  gTestResult: string        # outcome of "Test connection", shown in colour next to the button ("" = none yet)
+  gTestOk: bool
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
@@ -231,9 +235,12 @@ proc probeLocal() =
 proc runDaemonTest() =
   let choice = daemonChoice()
   if choice.url.len == 0 or gDaemon.testRemote.isNil:
-    gStatus = tr("Enter the address of the external FeedDaemon."); return
+    gTestOk = false
+    gTestResult = CrossIcon & " " & tr("Enter the address of the external FeedDaemon."); gStatus = ""; return
   let reason = gDaemon.testRemote(normalizeDaemonUrl(choice.url), choice.token, choice.insecure)
-  gStatus = if reason.len == 0: tr("Connection ok.") else: trf("Connection failed: {0}", reason)
+  gTestOk = reason.len == 0
+  gTestResult = if gTestOk: CheckIcon & " " & tr("Connection ok.") else: CrossIcon & " " & trf("Connection failed: {0}", reason)
+  gStatus = ""
 
 proc drawDaemonTab(dialog: GlassDialog) =
   if beginCard("##daemon", 14, ContentY, ContentWidth, ContentHeight):
@@ -261,8 +268,11 @@ proc drawDaemonTab(dialog: GlassDialog) =
       cursor(FieldX, top + 150); discard checkbox(tr("Ignore certificate errors (self-signed https)"), gInsecure)
       cursor(ContentWidth - 14 - 150, top + 188)
       if button(tr("Test connection"), 150, 32):
+        gTestResult = ""
         gStatus = tr("Testing …")
         dialog.runAfterFrame(runDaemonTest)
+      if gTestResult.len > 0:
+        cursor(14, top + 193); textStatus(gTestResult, gTestOk, ContentWidth - 14 - 150 - 14 - 14)
   endCard()
 
 proc drawCategoriesTab() =
@@ -376,6 +386,7 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gDaemonUrl = toBuffer(daemon.initial.url, 512)
   gDaemonToken = toBuffer(daemon.initial.token, 512)
   gTokenShown = false
+  gTestResult = ""
   probeLocal()
   gOriginalFeeds = feeds
   gRows = @[]

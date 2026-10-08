@@ -43,6 +43,7 @@ proc br_tab_item_begin(label: cstring): cint {.importc, cdecl.}
 proc br_tab_item_end() {.importc, cdecl.}
 proc br_text(s: cstring) {.importc, cdecl.}
 proc br_text_muted(s: cstring) {.importc, cdecl.}
+proc br_text_status(s: cstring, ok: cint, wrap: cfloat) {.importc, cdecl.}
 proc br_text_wrapped(s: cstring, wrap: cfloat) {.importc, cdecl.}
 proc br_help(s: cstring, wrap: cfloat) {.importc, cdecl.}
 proc br_title_bar(title: cstring): cint {.importc, cdecl.}
@@ -93,6 +94,8 @@ proc endTab*() = br_tab_item_end()
 
 proc text*(s: string) = br_text(s.cstring)
 proc textMuted*(s: string) = br_text_muted(s.cstring)
+proc textStatus*(s: string, ok: bool, wrapWidth: float32) = br_text_status(s.cstring, cint(ok), wrapWidth)
+  ## A result line: green when `ok`, red otherwise.
 proc textWrapped*(s: string, wrapWidth: float32) = br_text_wrapped(s.cstring, wrapWidth)
 proc help*(s: string, wrapWidth: float32 = 0) = br_help(s.cstring, wrapWidth)
 proc titleBar*(title: string): bool = br_title_bar(title.cstring) != 0   ## true: the close button was clicked

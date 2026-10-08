@@ -20,6 +20,8 @@ const
   WINHTTP_OPTION_SEND_TIMEOUT       = DWORD(5)
   WINHTTP_OPTION_RECEIVE_TIMEOUT    = DWORD(6)
   WINHTTP_OPTION_SECURITY_FLAGS     = DWORD(31)
+  WINHTTP_OPTION_CLIENT_CERT_CONTEXT = DWORD(47)
+  ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED = DWORD(12044)
   # SECURITY_FLAG_IGNORE_UNKNOWN_CA | _WRONG_USAGE | _CERT_CN_INVALID | _CERT_DATE_INVALID
   IgnoreCertErrors                  = DWORD(0x100 or 0x200 or 0x1000 or 0x2000)
   WINHTTP_QUERY_STATUS_CODE         = DWORD(19)
@@ -172,12 +174,20 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
 
   let bodyPtr: pointer = if reqBody.len > 0: unsafeAddr reqBody[0] else: nil
   let bodyLen = DWORD(reqBody.len)
-  if WinHttpSendRequest(hRequest, wHeaders, DWORD(headerBlock.len),
-                         bodyPtr, bodyLen, bodyLen, DWORD_PTR(0)) == 0:
-    raise newException(WinHttpError, "WinHttpSendRequest failed")
+  proc send(): bool =
+    WinHttpSendRequest(hRequest, wHeaders, DWORD(headerBlock.len),
+                       bodyPtr, bodyLen, bodyLen, DWORD_PTR(0)) != 0
+  var sent = send()
+  if not sent and GetLastError() == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED:
+    # The server asks for a client certificate (optional for most servers, e.g. a self-signed feeddaemon):
+    # carry on without one instead of failing
+    discard WinHttpSetOption(hRequest, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, nil, DWORD(0))
+    sent = send()
+  if not sent:
+    raise newException(WinHttpError, "WinHttpSendRequest failed (error " & $GetLastError() & ")")
 
   if WinHttpReceiveResponse(hRequest, nil) == 0:
-    raise newException(WinHttpError, "WinHttpReceiveResponse failed")
+    raise newException(WinHttpError, "WinHttpReceiveResponse failed (error " & $GetLastError() & ")")
 
   let statusCode = queryStatusCode(hRequest)
   let headers = parseRawHeaders(queryRawHeaders(hRequest))

@@ -42,8 +42,20 @@ proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.
 proc checkRemote*(url, token: string, insecure: bool): tuple[ok: bool, message: string] =
   ## For the settings dialog's "Test connection": a ping with the token. Background thread only.
   let r = remoteCall(url, token, insecure, %*{"action": "ping"})
-  if r.isOk: (true, "")
-  else: (false, if r.errorText == NotReachable: "not reachable" else: r.errorText)
+  if r.isOk: return (true, "")
+  if r.errorText != NotReachable: return (false, r.errorText)
+  var session: HttpSession
+  try:
+    session = openSession("Newsboard/1.0")
+    discard httpPostJson(session, url & "/rpc", 6000, "{}", token, insecure)
+    result = (false, "not reachable")
+  except CatchableError as e:
+    # 12175 = the TLS certificate was refused (untrusted / wrong name)
+    result = (false, if "12175" in e.msg: "certificate not trusted (see \"Ignore certificate errors\")"
+                     elif "12029" in e.msg: "not reachable (connection refused)"
+                     else: "not reachable (" & e.msg & ")")
+  finally:
+    if session != nil: closeSession(session)
 
 proc toEntries*(cfg: FeedsConfig): seq[FeedEntry] =
   for f in cfg.feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
