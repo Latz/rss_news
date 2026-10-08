@@ -60,7 +60,9 @@ proc doArticles(appId: string, req: JsonNode): JsonNode =
   var arr = newJArray()
   for i in 0 ..< min(rows.len, limit): arr.add articleJson(rows[i])
   let last = if arr.len > 0: rows[arr.len - 1].id else: after
-  if arr.len > 0: storeMarkDelivered(appId, last)
+  if arr.len > 0:
+    storeMarkDelivered(appId, last)
+    logLine(appId & ": delivered " & $arr.len & " article(s) (id " & $rows[0].id & ".." & $last & ")")
   %*{"ok": true, "articles": arr, "last_id": last, "more": rows.len > limit}
 
 proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
@@ -86,11 +88,16 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
     if remote: return fail(action & " is only available on the local socket")
     let id = req{"app_id"}.getStr()
     if not validAppId(id): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
-    if action == "revoke_token": return %*{"ok": true, "app_id": id, "revoked": revokeTokens(id)}
+    if action == "revoke_token":
+      let n = revokeTokens(id)
+      logLine("token revoked for " & id & " (" & $n & ")")
+      return %*{"ok": true, "app_id": id, "revoked": n}
     let interval = req{"interval_minutes"}.getInt(DefaultInterval)
     if interval < MinInterval or interval > MaxInterval:
       return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
-    return %*{"ok": true, "app_id": id, "token": createToken(id, interval)}
+    let tok = createToken(id, interval)
+    logLine("token created for " & id & " (every " & $interval & " min)")
+    return %*{"ok": true, "app_id": id, "token": tok}
   of "status": return %*{"ok": true, "apps": statusJson(if remote: appId else: req{"app_id"}.getStr())}
   else: discard
   if appId.len == 0: return fail("app_id required")
@@ -118,16 +125,22 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
   case action
   of "unregister":
     storeRemoveApp(appId)
-    if unregisterApp(appId): %*{"ok": true} else: fail("unknown app_id")
+    if unregisterApp(appId):
+      logLine("unregistered " & appId)
+      %*{"ok": true}
+    else: fail("unknown app_id")
   of "subscribe":
     var spec: SubSpec
     if not specFromJson(req, spec): return fail("url must be a valid http(s) URL")
     if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
     let isNew = storeAddSub(appId, spec, interval)
+    logLine(appId & ": subscribe " & spec.url & (if isNew: " (new)" else: " (already subscribed)"))
     signalWake()
     %*{"ok": true, "new": isNew}
   of "unsubscribe":
-    %*{"ok": true, "removed": storeRemoveSub(appId, req{"url"}.getStr())}
+    let removed = storeRemoveSub(appId, req{"url"}.getStr())
+    logLine(appId & ": unsubscribe " & req{"url"}.getStr() & " (removed " & $removed & ")")
+    %*{"ok": true, "removed": removed}
   of "set_feeds":
     if kindOf(req{"feeds"}) != JArray: return fail("feeds must be an array")
     var specs: seq[SubSpec]
@@ -136,6 +149,7 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
       if specFromJson(f, s): specs.add s
     if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
     let r = storeSetSubs(appId, specs, interval)
+    logLine(appId & ": set_feeds +" & $r.added & " -" & $r.removed & ", now " & $specs.len)
     signalWake()
     %*{"ok": true, "added": r.added, "removed": r.removed, "feeds": specs.len}
   of "list_feeds": listFeeds(appId)
@@ -143,9 +157,11 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
   of "ack":
     if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
     let c = storeAck(appId, req["up_to_id"].getBiggestInt())
+    logLine(appId & ": ack up to " & $req["up_to_id"].getBiggestInt() & " (acked_up_to " & $c.acked & ")")
     %*{"ok": true, "acked_up_to": c.acked, "delivered_up_to": c.delivered}
   of "refresh":
     discard storeForce(appId)
+    logLine(appId & ": refresh requested")
     signalWake()
     %*{"ok": true}
   else: fail("unknown action")

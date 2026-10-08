@@ -8,8 +8,8 @@
 ##
 ## Every proc opens its own short-lived connection under one lock: simple, thread-safe, and nothing
 ## stays resident while the daemon is idle.
-import std/[json, sets, locks, times, os]
-import feedcore/types
+import std/[json, sets, locks, times, os, tables]
+import feedcore/[types, identity]
 import echochamber/sqlite
 import ./common
 
@@ -73,6 +73,7 @@ type
   FetchStats* = object
     feedsOk*, feedsFailed*, fresh*: int
     firstError*: string
+    freshByUrl*: Table[string, int]
 
   CursorInfo* = object
     delivered*, acked*, unacked*: int64
@@ -124,6 +125,8 @@ template withStore(db, body: untyped) =
         # auto_vacuum only takes effect on a new file; it lets prune() give disk space back
         db.exec("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
         db.exec(Schema)
+        if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='ckey'") == 0:
+          db.exec("ALTER TABLE seen ADD COLUMN ckey TEXT NOT NULL DEFAULT ''") # filled as the feeds are fetched again
         body
       finally:
         close(db)
@@ -277,10 +280,11 @@ proc storeActiveUrls*(): seq[string] =
   withStore(db):
     eachRow(db, "SELECT url FROM feeds WHERE orphan_since=0", [], st): result.add st.colText(0)
 
-proc storeKnownUrls*(): HashSet[string] =
-  ## Article urls seen before (feedcore: "does this fetch bring anything new?").
+proc storeKnownKeys*(): HashSet[string] =
+  ## feedcore item keys (itemKey: feed#guid, else the link) of articles seen before; feedcore compares its
+  ## own keys with these to decide "does this fetch bring anything new?" (drives the quiet-feed backoff).
   withStore(db):
-    eachRow(db, "SELECT url FROM seen ORDER BY seen_at DESC LIMIT 50000", [], st): result.incl st.colText(0)
+    eachRow(db, "SELECT ckey FROM seen WHERE ckey != '' ORDER BY seen_at DESC LIMIT 50000", [], st): result.incl st.colText(0)
 
 proc storeIngest*(results: seq[FeedResult]): FetchStats =
   withStore(db):
@@ -296,7 +300,11 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
       for item in r.items:
         if item.link.len == 0 or item.title.len == 0: continue
         # `seen` outlives the article, so an article deleted after its acks is not fetched back in
-        if db.run("INSERT OR IGNORE INTO seen (url,seen_at) VALUES (?1,?2)", a(item.link), a(now)) == 0: continue
+        let key = itemKey(item)
+        if db.run("INSERT OR IGNORE INTO seen (url,seen_at,ckey) VALUES (?1,?2,?3)", a(item.link), a(now), a(key)) == 0:
+          # already known; rows from before the ckey column get their key now
+          discard db.run("UPDATE seen SET ckey=?2 WHERE url=?1 AND ckey=''", a(item.link), a(key))
+          continue
         let ts = item.publishedTime.toUnix
         discard db.run("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
                        "published_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
@@ -304,6 +312,7 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
                        a(cutUtf8(item.body, MaxContentBytes)), a(item.imageUrl),
                        a(if ts > 0: min(ts, now) else: now), a(now))
         inc result.fresh
+        inc result.freshByUrl.mgetOrPut(r.url, 0)
     db.exec("COMMIT")
 
 proc storeMarkDelivered*(appId: string, id: int64) =

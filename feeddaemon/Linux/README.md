@@ -48,3 +48,15 @@ start/stop/install/uninstall through `systemctl --user`, registered programs, fe
 log / data folder, retention. Run `python3 src/feeddaemonctl.py`; `nimble install_user` also installs it as
 `~/.local/bin/feeddaemonctl` with a launcher. "Install" in the window copies `feeddaemon` and `feeddaemon.service` from next
 to the script (or its parent) to `~/.local/bin` and `~/.config/systemd/user`.
+
+## Log
+`~/.local/share/feeddaemon/feeddaemon.log` (rotated to `.old` past 2 MB; `feeddaemon run --verbose` also prints it).
+It records every fetch cycle with one line per feed (ok / unchanged / FAILED), pushes to clients
+(`app@ip: push new_articles ...`, stream opened/closed), deliveries and acks, subscription changes, token
+create/revoke (never the token itself), rejected tokens and failed TLS connections (once per client IP per minute).
+A closed push stream is noticed on the next heartbeat (up to 30 s later). `journalctl --user -u feeddaemon` shows only stdout/stderr, not this file.
+
+## Polling interval
+Each app sets a base interval. Per feed, a poll without anything new stretches the next check by 1.5x per poll, up to 8x the
+base interval (10 min -> 80 min); a new article resets it. Errors back off 2x per failure up to 6 h (honouring `Retry-After`).
+`refresh` and new subscriptions ignore the backoff. The log shows `next check in ~N min` for every feed.

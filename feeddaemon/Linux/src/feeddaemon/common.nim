@@ -4,7 +4,7 @@ import std/[os, times, atomics]
 
 const
   ServiceName* = "FeedDaemon"
-  MaxLogBytes = 512 * 1024
+  MaxLogBytes = 2 * 1024 * 1024
 
 var
   consoleMode* = false
@@ -46,7 +46,7 @@ proc socketPath*(): string =
   (if r.len > 0: r else: getTempDir()) / "feeddaemon.sock"
 
 proc logLine*(msg: string) =
-  ## Best-effort append to feeddaemon.log (rotated to .old past 512 KB). Never raises.
+  ## Best-effort append to feeddaemon.log (rotated to .old past 2 MB). Never raises.
   let line = now().format("yyyy-MM-dd HH:mm:ss") & "  " & msg
   if consoleMode: echo line
   try:

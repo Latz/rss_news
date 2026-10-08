@@ -6,7 +6,7 @@
 ##                GET  /events  Server-Sent Events push, `?after_id=N` or Last-Event-ID resumes
 ##                GET  /health  unauthenticated liveness
 ## HTTP is plain on loopback; with a cert + key (feeddaemon cert create) it serves HTTPS and may bind to the LAN.
-import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net]
+import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times, tables]
 import ./[common, registry, feedstore, api]
 
 const
@@ -15,12 +15,26 @@ const
   ReadTimeoutMs = 10_000
   HeartbeatMs = 30_000
   PollMs = 500
+  FailLogEveryS = 60.0
+
+var lastFailLog: Table[string, float] # client ip -> time of its last logged connection failure
+
+proc peerIp(c: AsyncSocket): string =
+  try: c.getPeerAddr()[0] except CatchableError: "?"
+
+proc logConnFailure(ip, msg: string) =
+  ## One line per client per minute, so a scanner cannot flood the log.
+  let t = epochTime()
+  if t - lastFailLog.getOrDefault(ip, 0.0) < FailLogEveryS: return
+  lastFailLog[ip] = t
+  if lastFailLog.len > 1000: lastFailLog.clear()
+  logLine("connection from " & ip & " failed: " & msg)
 
 type Streamer = proc(event: JsonNode): Future[void] {.closure, gcsafe.}
 
 # -- Push stream (shared by the socket and SSE) --------------------------------------------
 
-proc watchLoop(appId: string, afterId: int64, send: Streamer, heartbeat: proc(): Future[void] {.closure, gcsafe.}) {.async.} =
+proc watchLoop(label: string, appId: string, afterId: int64, send: Streamer, heartbeat: proc(): Future[void] {.closure, gcsafe.}) {.async.} =
   var last = afterId
   var gen = -1
   var idleMs = 0
@@ -31,6 +45,7 @@ proc watchLoop(appId: string, afterId: int64, send: Streamer, heartbeat: proc():
       let (count, maxId) = storeNewSince(appId, last)
       if count > 0:
         await send(%*{"event": "new_articles", "count": count, "latest_id": maxId, "after_id": last})
+        logLine(label & ": push new_articles count=" & $count & " latest_id=" & $maxId)
         last = maxId
         idleMs = 0
     await sleepAsync(PollMs)
@@ -42,6 +57,8 @@ proc watchLoop(appId: string, afterId: int64, send: Streamer, heartbeat: proc():
 # -- Unix socket ---------------------------------------------------------------------------------
 
 proc serveUnix(c: AsyncSocket) {.async.} =
+  var label = ""
+  var started = 0.0
   try:
     let lineFut = c.recvLine(maxLength = MaxRequestBytes)
     if not await withTimeout(lineFut, ReadTimeoutMs): return
@@ -55,8 +72,11 @@ proc serveUnix(c: AsyncSocket) {.async.} =
           await c.send($fail("unknown app_id (register first)") & "\n")
           return
         await c.send($(%*{"ok": true}) & "\n")
+        label = appId & "@unix"
+        started = epochTime()
+        logLine(label & ": push stream opened")
         let after = if kindOf(req{"after_id"}) == JInt: req["after_id"].getBiggestInt() else: storeCursor(appId).acked
-        await watchLoop(appId, after,
+        await watchLoop(label, appId, after,
                         proc(e: JsonNode): Future[void] = c.send($e & "\n"),
                         proc(): Future[void] = c.send("\n"))
         return
@@ -68,6 +88,7 @@ proc serveUnix(c: AsyncSocket) {.async.} =
     await c.send($resp & "\n")
   except CatchableError: discard # client went away
   finally:
+    if label.len > 0: logLine(label & ": push stream closed after " & $int(epochTime() - started) & " s")
     c.close()
 
 proc runUnix(path: string) {.async.} =
@@ -97,7 +118,10 @@ proc reply(c: AsyncSocket, code: int, reason: string, body: string, ctype = "app
 proc readRequest(c: AsyncSocket): Future[Request] {.async.} =
   let first = await c.recvLine(maxLength = 8192)
   let parts = first.split(' ')
-  if parts.len != 3: raise newException(ValueError, "bad request line")
+  if first.len == 0:
+    raise newException(ValueError, "closed without sending a request (a TLS client that rejects the certificate does this after the handshake)")
+  if parts.len != 3:
+    raise newException(ValueError, "bad request line: " & escape(first[0 ..< min(first.len, 40)]))
   result.meth = parts[0]
   result.target = parts[1]
   let u = parseUri(result.target)
@@ -121,15 +145,21 @@ proc bearerApp(r: Request): string =
   else: ""
 
 proc serveHttp(c: AsyncSocket) {.async.} =
+  let ip = peerIp(c)
+  var label = ""
+  var started = 0.0
   try:
     let rf = readRequest(c)
-    if not await withTimeout(rf, ReadTimeoutMs): return
+    if not await withTimeout(rf, ReadTimeoutMs):
+      logConnFailure(ip, "no request within " & $(ReadTimeoutMs div 1000) & " s")
+      return
     let r = rf.read()
     if r.meth == "GET" and r.path == "/health":
       await c.reply(200, "OK", $(%*{"ok": true, "service": ServiceName}))
       return
     let appId = r.bearerApp()
     if appId.len == 0:
+      logLine("rejected request from " & ip & ": missing or invalid token (" & r.meth & " " & r.path & ")")
       await c.reply(401, "Unauthorized", $fail("missing or invalid bearer token"))
       return
     if r.meth == "POST" and r.path == "/rpc":
@@ -148,8 +178,10 @@ proc serveHttp(c: AsyncSocket) {.async.} =
       if lastId.len > 0: after = max(after, parseBiggestInt(lastId))
       await c.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n" &
                    "Connection: close\r\nX-Accel-Buffering: no\r\n\r\nretry: 5000\n\n")
-      logLine(appId & ": push stream opened")
-      await watchLoop(appId, after,
+      label = appId & "@" & ip
+      started = epochTime()
+      logLine(label & ": push stream opened")
+      await watchLoop(label, appId, after,
                       proc(e: JsonNode): Future[void] =
                         c.send("event: new_articles\nid: " & $e["latest_id"].getBiggestInt() & "\ndata: " & $e & "\n\n"),
                       proc(): Future[void] = c.send(": ping\n\n"))
@@ -157,9 +189,11 @@ proc serveHttp(c: AsyncSocket) {.async.} =
       await c.reply(404, "Not Found", $fail("not found"))
   except CatchableError as e:
     # client went away (also the normal end of a push stream), or sent garbage
+    if label.len == 0: logConnFailure(ip, e.msg)
     try: await c.reply(400, "Bad Request", $fail(e.msg))
     except CatchableError: discard
   finally:
+    if label.len > 0: logLine(label & ": push stream closed after " & $int(epochTime() - started) & " s")
     c.close()
 
 proc runHttp(host: string, port: int, certFile, keyFile: string) {.async.} =
