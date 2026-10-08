@@ -915,3 +915,9 @@ msgstr "Verbindung fehlgeschlagen: {0}"
 #: daemonfeed.nim
 msgid "External feed daemon active"
 msgstr "Externer Feed-Daemon aktiv"
+
+
+
+#: settingsdialog.nim
+msgid "Ignore certificate errors (self-signed https)"
+msgstr "Zertifikatsfehler ignorieren (selbstsigniertes https)"

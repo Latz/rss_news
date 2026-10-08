@@ -15,7 +15,7 @@ type
   DaemonSetting* = enum dsAuto, dsNever, dsRemote
     ## "Use the feed daemon": automatic (local pipe) / never / an external daemon over HTTP (Linux feeddaemon)
 
-  RemoteCall* = proc (url, token: string, req: JsonNode): JsonNode {.nimcall, gcsafe.}
+  RemoteCall* = proc (url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.}
     ## The program's HTTP transport (POST <url>/rpc with a bearer token) so this library needs no HTTP stack.
     ## Must answer like daemonCall: a transport failure is {"ok":false,"error":NotReachable}.
 
@@ -120,6 +120,7 @@ type
     feedInfo*: seq[FeedInfo]
     lastSeen: int64                  ## highest delivered_up_to already reported by pollForNew
     remoteUrl, remoteToken: string   ## external daemon (remoteCall != nil): HTTP instead of the pipe
+    remoteInsecure: bool             ## accept an untrusted / mismatching TLS certificate
     remoteCall: RemoteCall
     inbox: seq[DbArticle]            ## remote mode: pulled articles waiting for the program (takeRemoteArticles)
     notifyHandle: HANDLE             ## the daemon's delivery event (SYNCHRONIZE only), 0 = older daemon / not available
@@ -131,7 +132,7 @@ proc isRemote*(d: DaemonBackend): bool = d.remoteCall != nil
 
 proc call(d: DaemonBackend, req: JsonNode): JsonNode =
   if not req.hasKey("app_id") and req{"action"}.getStr() != "ping": req["app_id"] = %d.appId
-  result = if d.isRemote: d.remoteCall(d.remoteUrl, d.remoteToken, req) else: daemonCall(req)
+  result = if d.isRemote: d.remoteCall(d.remoteUrl, d.remoteToken, d.remoteInsecure, req) else: daemonCall(req)
   if not result.isOk and result.errorText == NotReachable: inc d.failStreak
   else: d.failStreak = 0
 
@@ -274,6 +275,7 @@ type
     intervalMinutes*, maxAgeDays*: int
     setting*: DaemonSetting
     remoteUrl*, remoteToken*: string       ## dsRemote: base URL and bearer token of the external daemon
+    remoteInsecure*: bool                  ## dsRemote: accept an untrusted TLS certificate
     remoteCall*: RemoteCall                ## dsRemote: the HTTP transport
     loadFeeds*: proc(): seq[FeedEntry] {.closure.}          ## the program's own feed list (the cache)
     saveFeeds*: proc(list: seq[FeedEntry]) {.closure.}
@@ -303,6 +305,7 @@ proc newAutoBackend*(cfg: AutoConfig, hooks: BuiltinHooks): AutoBackend =
     else:
       result.daemon.remoteUrl = cfg.remoteUrl
       result.daemon.remoteToken = cfg.remoteToken
+      result.daemon.remoteInsecure = cfg.remoteInsecure
       result.daemon.remoteCall = cfg.remoteCall
 
 proc saveCache(a: AutoBackend) =

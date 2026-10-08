@@ -24,18 +24,20 @@ const
   StatusY = ContentY + ContentHeight + 8
   FieldX = 130'f32           # fields inside a card (card-local), labels at 14
   FieldWidth = ContentWidth - FieldX - 14
+  ShowIcon = "\xEE\x9E\xB3"   # Segoe MDL2 Assets U+E7B3 (eye): click to show the token
+  HideIcon = "\xEE\xB4\x9A"   # U+ED1A (eye crossed out): click to hide it
   FeedFieldCapacity = 512    # bytes of a feed row's name / URL field
 
 type
   DaemonChoice* = object
     ## The "FeedDaemon" tab's result: none (own fetching only), the local daemon, or an external one over HTTP.
-    useLocal*, useRemote*: bool
+    useLocal*, useRemote*, insecure*: bool
     url*, token*: string
 
   DaemonHooks* = object
     initial*: DaemonChoice
     localFound*: proc (): bool                        ## pings the local daemon (blocks briefly)
-    testRemote*: proc (url, token: string): string    ## "" = connection ok, else the reason (blocks)
+    testRemote*: proc (url, token: string, insecure: bool): string    ## "" = connection ok, else the reason (blocks)
     onSave*: proc (choice: DaemonChoice)              ## applied with OK
 
 type FeedRow = object
@@ -73,8 +75,9 @@ var
   gOnLanguage: proc (code: string, save: bool)
   gDaemon: DaemonHooks
   gLocalFound: bool          # the FeedDaemon tab: a local daemon answered when the window opened / on "Search again"
-  gUseLocal, gUseRemote: bool
+  gUseLocal, gUseRemote, gInsecure: bool
   gDaemonUrl, gDaemonToken: string   # fixed-size edit buffers
+  gTokenShown: bool          # the daemon token in plain text (display only)
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
@@ -218,7 +221,7 @@ proc drawAiTab(dialog: GlassDialog) =
 
 proc daemonChoice(): DaemonChoice =
   ## What the tab currently says. A section that is not shown cannot be on.
-  DaemonChoice(useLocal: gUseLocal and gLocalFound, useRemote: gUseRemote,
+  DaemonChoice(useLocal: gUseLocal and gLocalFound, useRemote: gUseRemote, insecure: gInsecure,
                url: fromBuffer(gDaemonUrl).strip(), token: fromBuffer(gDaemonToken).strip())
 
 proc probeLocal() =
@@ -229,7 +232,7 @@ proc runDaemonTest() =
   let choice = daemonChoice()
   if choice.url.len == 0 or gDaemon.testRemote.isNil:
     gStatus = tr("Enter the address of the external FeedDaemon."); return
-  let reason = gDaemon.testRemote(normalizeDaemonUrl(choice.url), choice.token)
+  let reason = gDaemon.testRemote(normalizeDaemonUrl(choice.url), choice.token, choice.insecure)
   gStatus = if reason.len == 0: tr("Connection ok.") else: trf("Connection failed: {0}", reason)
 
 proc drawDaemonTab(dialog: GlassDialog) =
@@ -251,9 +254,12 @@ proc drawDaemonTab(dialog: GlassDialog) =
       cursor(FieldX, top + 36); itemWidth(FieldWidth); discard input("##daemonurl", gDaemonUrl)
       cursor(FieldX, top + 64); help(tr("e.g. http://server:8765 – over the internet use https or a VPN/SSH tunnel."), FieldWidth)
       label(tr("Token"), top + 96)
-      cursor(FieldX, top + 96); itemWidth(FieldWidth); discard input("##daemontoken", gDaemonToken, password = true)
+      cursor(FieldX, top + 96); itemWidth(FieldWidth - 48); discard input("##daemontoken", gDaemonToken, password = not gTokenShown)
+      cursor(FieldX + FieldWidth - 40, top + 96)
+      if button((if gTokenShown: HideIcon else: ShowIcon) & "##tokeneye", 40, 0): gTokenShown = not gTokenShown
       cursor(FieldX, top + 124); help(tr("Created on the server with: feeddaemon token create newsboard"), FieldWidth)
-      cursor(ContentWidth - 14 - 150, top + 156)
+      cursor(FieldX, top + 150); discard checkbox(tr("Ignore certificate errors (self-signed https)"), gInsecure)
+      cursor(ContentWidth - 14 - 150, top + 188)
       if button(tr("Test connection"), 150, 32):
         gStatus = tr("Testing …")
         dialog.runAfterFrame(runDaemonTest)
@@ -366,8 +372,10 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gDaemon = daemon
   gUseLocal = daemon.initial.useLocal
   gUseRemote = daemon.initial.useRemote
+  gInsecure = daemon.initial.insecure
   gDaemonUrl = toBuffer(daemon.initial.url, 512)
   gDaemonToken = toBuffer(daemon.initial.token, 512)
+  gTokenShown = false
   probeLocal()
   gOriginalFeeds = feeds
   gRows = @[]

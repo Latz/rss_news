@@ -19,6 +19,9 @@ const
   WINHTTP_OPTION_CONNECT_TIMEOUT    = DWORD(3)
   WINHTTP_OPTION_SEND_TIMEOUT       = DWORD(5)
   WINHTTP_OPTION_RECEIVE_TIMEOUT    = DWORD(6)
+  WINHTTP_OPTION_SECURITY_FLAGS     = DWORD(31)
+  # SECURITY_FLAG_IGNORE_UNKNOWN_CA | _WRONG_USAGE | _CERT_CN_INVALID | _CERT_DATE_INVALID
+  IgnoreCertErrors                  = DWORD(0x100 or 0x200 or 0x1000 or 0x2000)
   WINHTTP_QUERY_STATUS_CODE         = DWORD(19)
   WINHTTP_QUERY_RAW_HEADERS_CRLF    = DWORD(22)
   WINHTTP_QUERY_FLAG_NUMBER         = DWORD(0x20000000)
@@ -108,7 +111,8 @@ proc queryRawHeaders(hRequest: HINTERNET): string =
 
 proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: string = "",
                   lastModified: string = "", extraHeaders: seq[string] = @[],
-                  reqBody: string = ""): HttpResponse =
+                  reqBody: string = "", ignoreCertErrors = false): HttpResponse =
+  ## `ignoreCertErrors` accepts an untrusted, expired or mismatching TLS certificate (self-signed servers on a LAN).
   ## Fetches `url` on `hSession` (see openSession) and returns its status
   ## code, response headers, and body.
   ## Raises WinHttpError ONLY on a transport-level failure (DNS/connect/TLS/
@@ -149,6 +153,9 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
   setTimeoutOpt(hRequest, WINHTTP_OPTION_CONNECT_TIMEOUT, timeoutMillis)
   setTimeoutOpt(hRequest, WINHTTP_OPTION_SEND_TIMEOUT,    timeoutMillis)
   setTimeoutOpt(hRequest, WINHTTP_OPTION_RECEIVE_TIMEOUT, timeoutMillis)
+  if ignoreCertErrors and isHttps:
+    var secFlags = IgnoreCertErrors
+    discard WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, addr secFlags, DWORD(sizeof(secFlags)))
 
   # WinHTTP's own built-in decompression (WINHTTP_OPTION_DECOMPRESSION) only
   # understands gzip/deflate, not Brotli, and ties our Accept-Encoding header
@@ -199,8 +206,8 @@ proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "
   httpRequest(hSession, "GET", url, timeoutMs, etag, lastModified)
 
 proc httpPostJson*(hSession: HINTERNET, url: string, timeoutMs: int, jsonBody: string,
-                   bearerToken: string = ""): HttpResponse =
+                   bearerToken: string = "", ignoreCertErrors = false): HttpResponse =
   ## POSTs `jsonBody` as application/json (optionally with an Authorization: Bearer header).
   var headers = @["Content-Type: application/json"]
   if bearerToken.len > 0: headers.add("Authorization: Bearer " & bearerToken)
-  httpRequest(hSession, "POST", url, timeoutMs, "", "", headers, jsonBody)
+  httpRequest(hSession, "POST", url, timeoutMs, "", "", headers, jsonBody, ignoreCertErrors)

@@ -13,6 +13,7 @@ type
     intervalMinutes*, maxAgeDays*: int
     setting*: DaemonSetting
     remoteUrl*, remoteToken*: string   ## setting = dsRemote: external daemon
+    remoteInsecure*: bool              ## ... accept an untrusted TLS certificate
     remoteCall*: RemoteCall
     feeds*: seq[FeedEntry]         ## the program's own list at start (handed over once, never re-read from here)
     hwnd*: int                     ## receives `msg` whenever events are waiting
@@ -78,7 +79,8 @@ proc body(cfg: LinkConfig) =
   hooks.stop = proc() = builtinOn.store(false)
   var ac = AutoConfig(appId: cfg.appId, workDir: cfg.workDir, intervalMinutes: cfg.intervalMinutes,
                       maxAgeDays: cfg.maxAgeDays, setting: cfg.setting,
-                      remoteUrl: cfg.remoteUrl, remoteToken: cfg.remoteToken, remoteCall: cfg.remoteCall)
+                      remoteUrl: cfg.remoteUrl, remoteToken: cfg.remoteToken,
+                      remoteInsecure: cfg.remoteInsecure, remoteCall: cfg.remoteCall)
   var pending: seq[LinkEvent]       # feed-list changes found while the backend is working
   ac.loadFeeds = proc(): seq[FeedEntry] = cfg.feeds
   ac.saveFeeds = proc(list: seq[FeedEntry]) =

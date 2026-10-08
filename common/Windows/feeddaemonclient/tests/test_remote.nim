@@ -14,7 +14,7 @@ template check(cond: bool, msg: string) =
     echo "FAIL: ", msg
     inc failures
 
-proc fakeServer(url, token: string, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
+proc fakeServer(url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
   {.cast(gcsafe).}:
     if not serverUp: return unreachable()
     if token != "good": return %*{"ok": false, "error": "invalid or missing token"}

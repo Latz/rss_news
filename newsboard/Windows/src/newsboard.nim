@@ -228,7 +228,8 @@ proc linkConfig(): LinkConfig =
   let remote = settings.daemonRemote and settings.daemonUrl.len > 0
   LinkConfig(appId: DaemonAppId, workDir: dataDir(), intervalMinutes: settings.refreshMinutes, maxAgeDays: 0,
              setting: (if remote: dsRemote elif settings.useDaemon: dsAuto else: dsNever),
-             remoteUrl: settings.daemonUrl, remoteToken: settings.daemonToken, remoteCall: daemonfeed.remoteCall,
+             remoteUrl: settings.daemonUrl, remoteToken: settings.daemonToken,
+             remoteInsecure: settings.daemonInsecure, remoteCall: daemonfeed.remoteCall,
              feeds: toEntries(feedsCfg), hwnd: int(gApp.hwnd), msg: uint32(WM_FEEDLINK))
 
 proc applyDaemonChoice(choice: DaemonChoice) =
@@ -237,11 +238,13 @@ proc applyDaemonChoice(choice: DaemonChoice) =
   let useRemote = choice.useRemote and url.len > 0
   let useLocal = choice.useLocal and not useRemote
   let changed = useRemote != settings.daemonRemote or useLocal != settings.useDaemon or
-                (useRemote and (url != settings.daemonUrl or choice.token != settings.daemonToken))
+                (useRemote and (url != settings.daemonUrl or choice.token != settings.daemonToken or
+                                choice.insecure != settings.daemonInsecure))
   settings.daemonRemote = useRemote
   settings.useDaemon = useLocal
   settings.daemonUrl = url           # kept even when switched off, so the address is not lost
   settings.daemonToken = choice.token
+  settings.daemonInsecure = choice.insecure
   saveSettings(settings)
   if changed:
     daemonRowid = 0                  # a different daemon, a different feeds.db position
@@ -459,9 +462,9 @@ proc main() =
         saveSettings(settings),
     DaemonHooks(
       initial: DaemonChoice(useLocal: settings.useDaemon and not settings.daemonRemote, useRemote: settings.daemonRemote,
-                            url: settings.daemonUrl, token: settings.daemonToken),
+                            url: settings.daemonUrl, token: settings.daemonToken, insecure: settings.daemonInsecure),
       localFound: proc (): bool = daemonCall(%*{"action": "ping"}).isOk,
-      testRemote: proc (url, token: string): string = checkRemote(url, token).message,
+      testRemote: proc (url, token: string, insecure: bool): string = checkRemote(url, token, insecure).message,
       onSave: applyDaemonChoice))
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)

@@ -60,7 +60,7 @@ void* br_create(void* hwnd, void* device, void* swapchain, const char* fontPath,
   io.LogFilename = nullptr;
   // Dear ImGui 1.92 rasterises glyphs on demand, so there is no list of characters to maintain: Segoe UI covers Latin,
   // Greek, Cyrillic and Vietnamese, and the fonts below are merged in as fall-backs for what it lacks (Chinese and
-  // Japanese kanji, kana, Hangul). They are only read when a text really uses such a character. A missing file is skipped.
+  // Japanese kanji, kana, Hangul; segmdl2.ttf: the icon glyphs of the UI, e.g. U+E7B3 / U+ED1A for show / hide). They are only read when a text really uses such a character. A missing file is skipped.
   b->sizeNormal = sizeNormal;
   b->sizeSmall = sizeSmall;
   b->fontNormal = fileExists(fontPath) ? io.Fonts->AddFontFromFileTTF(fontPath, sizeNormal) : nullptr;
@@ -69,7 +69,7 @@ void* br_create(void* hwnd, void* device, void* swapchain, const char* fontPath,
   } else {
     std::string folder(fontPath);
     folder = folder.substr(0, folder.find_last_of("\\/") + 1);
-    static const char* const fallbacks[] = {"msyh.ttc", "malgun.ttf", "YuGothR.ttc"};
+    static const char* const fallbacks[] = {"msyh.ttc", "malgun.ttf", "YuGothR.ttc", "segmdl2.ttf"};
     for (const char* name : fallbacks) {
       std::string path = folder + name;
       if (!fileExists(path.c_str())) continue;

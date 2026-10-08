@@ -818,6 +818,10 @@ msgid "Created on the server with: feeddaemon token create newsboard"
 msgstr ""
 
 #: settingsdialog.nim
+msgid "Ignore certificate errors (self-signed https)"
+msgstr ""
+
+#: settingsdialog.nim
 msgid "Preferred categories"
 msgstr ""
 

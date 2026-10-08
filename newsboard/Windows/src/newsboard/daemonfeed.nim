@@ -21,13 +21,13 @@ proc readDaemonArticles*(afterRowid: int64, path = daemonDbPath()): tuple[headli
   result.lastRowid = last
   for row in rows: result.headlines.add row.toHeadline()
 
-proc remoteCall*(url, token: string, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
+proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
   ## The external feeddaemon over HTTP: POST <url>/rpc with a bearer token, answered like the pipe client
   ## (a transport failure is "daemon not reachable"). Blocks for up to the timeout: background threads only.
   var session: HttpSession
   try:
     session = openSession("Newsboard/1.0")
-    let response = httpPostJson(session, url & "/rpc", 6000, $req, token)
+    let response = httpPostJson(session, url & "/rpc", 6000, $req, token, insecure)
     if response.statusCode == 401: return %*{"ok": false, "error": "invalid or missing token"}
     try:
       result = parseJson(response.body)
@@ -39,9 +39,9 @@ proc remoteCall*(url, token: string, req: JsonNode): JsonNode {.nimcall, gcsafe.
   finally:
     if session != nil: closeSession(session)
 
-proc checkRemote*(url, token: string): tuple[ok: bool, message: string] =
+proc checkRemote*(url, token: string, insecure: bool): tuple[ok: bool, message: string] =
   ## For the settings dialog's "Test connection": a ping with the token. Background thread only.
-  let r = remoteCall(url, token, %*{"action": "ping"})
+  let r = remoteCall(url, token, insecure, %*{"action": "ping"})
   if r.isOk: (true, "")
   else: (false, if r.errorText == NotReachable: "not reachable" else: r.errorText)
 

@@ -51,6 +51,7 @@ type
     useDaemon*: bool        # "feedDaemon": "auto" (default) looks for the feeddaemon, "never" fetches on its own only
     daemonRemote*: bool     # "feedDaemon": "remote" connects to an external feeddaemon over HTTP (daemonUrl + daemonToken)
     daemonUrl*: string      # base URL of the external daemon, e.g. http://host:8765
+    daemonInsecure*: bool   # accept a self-signed / mismatching TLS certificate of the external daemon
     daemonToken*: string    # its bearer token (feeddaemon token create newsboard); stored in clear text like ai.apiKey
     ai*: AiSettings
 
@@ -122,7 +123,7 @@ proc defaultSettings*(): Settings =
            heroHoldHours: 3, heroBreakScore: 10,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            windowOpacity: DefaultWindowOpacity, theme: "auto", language: "auto", useDaemon: true,
-           daemonRemote: false, daemonUrl: "", daemonToken: "",
+           daemonRemote: false, daemonUrl: "", daemonToken: "", daemonInsecure: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, snippetChars: 200, embeddings: false,
                           embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: "", preferredCategories: @[],
@@ -180,6 +181,7 @@ proc parseSettings*(text: string): Settings =
     strField(root, "daemonUrl", daemonUrl)
     result.daemonUrl = normalizeDaemonUrl(daemonUrl)
     strField(root, "daemonToken", result.daemonToken)
+    boolField(root, "daemonInsecure", result.daemonInsecure)
     result.daemonToken = result.daemonToken.strip()
     if root.hasKey("ai") and root["ai"].kind == JObject:
       let aiNode = root["ai"]
@@ -224,6 +226,7 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "windowOpacity": settings.windowOpacity, "theme": settings.theme, "language": settings.language,
     "feedDaemon": (if settings.daemonRemote: "remote" elif settings.useDaemon: "auto" else: "never"),
     "daemonUrl": settings.daemonUrl, "daemonToken": settings.daemonToken,
+    "daemonInsecure": settings.daemonInsecure,
     "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
            "apiKey": settings.ai.apiKey, "maxBatch": settings.ai.maxBatch, "timeoutSec": settings.ai.timeoutSec,
            "interests": settings.ai.interests, "preferredCategories": settings.ai.preferredCategories, "avoidedCategories": settings.ai.avoidedCategories, "excludedTerms": settings.ai.excludedTerms,
