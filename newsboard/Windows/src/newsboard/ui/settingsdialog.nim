@@ -7,7 +7,7 @@
 
 import std/strutils
 import winim/lean
-import ../config, ../model
+import ../config, ../model, ../i18n
 import ../ai/aiservice
 from ../fetcher import checkFeed
 from ../fetcher import DefaultUserAgent
@@ -57,6 +57,8 @@ var
   gOnOpacity: proc (percent: int, save: bool)
   gGetTheme: proc (): int
   gOnTheme: proc (mode: int, save: bool)
+  gGetLanguage: proc (): string
+  gOnLanguage: proc (code: string, save: bool)
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
@@ -70,17 +72,17 @@ proc currentSettings(): AiSettings = mergeDraft(gDraft, mainValues())
 proc runTest() =
   let aiSettings = currentSettings()
   if effectiveApiKey(AiSettings(apiKey: aiSettings.apiKey)).len == 0:
-    gStatus = "Kein API-Key angegeben."; return
+    gStatus = tr("No API key given."); return
   let previousCursor = SetCursor(LoadCursorW(HINSTANCE(0), IDC_WAIT))
   var probe = aiSettings
   probe.enabled = true
   probe.timeoutSec = 20
-  let sample = @[AiItem(id: 1, source: "Test", title: "Neues Gesetz zur Energiewende beschlossen",
-                        snippet: "Der Bundestag hat heute ein umfassendes Paket verabschiedet."),
-                 AiItem(id: 2, source: "Test", title: "Lokaler Verein feiert Jubiläum", snippet: "")]
-  let outcome = rateBatch(probe, sample, gCategories)
+  let sample = @[AiItem(id: 1, source: "Test", title: tr("New law on the energy transition passed"),
+                        snippet: tr("Parliament passed a comprehensive package today.")),
+                 AiItem(id: 2, source: "Test", title: tr("Local club celebrates anniversary"), snippet: "")]
+  let outcome = rateBatch(probe, sample, gCategories, promptTexts())
   discard SetCursor(previousCursor)
-  gStatus = if outcome.ok: "Verbindung OK – Modell antwortet." else: "Fehler: " & outcome.error
+  gStatus = if outcome.ok: tr("Connection OK – the model answers.") else: tr("Error: ") & outcome.error
 
 proc openAdvanced() =
   showAdvancedDialog(gDialog.hwnd, currentSettings(), gKeyShown, AdvancedActions(
@@ -107,7 +109,11 @@ proc openAdvanced() =
     getTheme: proc (): int =
       if gGetTheme.isNil: 0 else: gGetTheme(),
     onTheme: proc (mode: int, save: bool) =
-      if not gOnTheme.isNil: gOnTheme(mode, save)))
+      if not gOnTheme.isNil: gOnTheme(mode, save),
+    getLanguage: proc (): string =
+      if gGetLanguage.isNil: AutoSetting else: gGetLanguage(),
+    onLanguage: proc (code: string, save: bool) =
+      if not gOnLanguage.isNil: gOnLanguage(code, save)))
 
 proc label(text: string, y: float32) =
   cursor(14, y + 5)
@@ -135,76 +141,76 @@ proc finishAddFeed(url: string) =
   let problem = feedCheckMessage(outcome.status)
   if problem.len > 0:
     gStatus = ""
-    showMessageDialog(gDialog.hwnd, "Feed nicht hinzugefügt", problem, url)   # not just the status line: it must not be overlooked
+    showMessageDialog(gDialog.hwnd, tr("Feed not added"), problem, url)   # not just the status line: it must not be overlooked
     return
   let before = cleanFeeds(feedDefs()).len
   var candidate = feedDefs()
   candidate.add(FeedDef(url: url, name: outcome.title.splitWhitespace().join(" "), enabled: true))
   let cleaned = cleanFeeds(candidate)
   if cleaned.len <= before:   # not addable after all (e.g. a duplicate)
-    gStatus = "Keine gültige http(s)-Adresse – oder der Feed ist schon in der Liste."
+    gStatus = tr("Not a valid http(s) address – or the feed is already in the list.")
     return
   let added = cleaned[^1]
   gRows.insert(FeedRow(enabled: true, name: toBuffer(added.name, FeedFieldCapacity),
                        url: toBuffer(added.url, FeedFieldCapacity)), 0)   # on top: visible at once
   gNewUrl = toBuffer("", FeedFieldCapacity)
-  gStatus = "Feed gefunden („" & added.name & "“) – gilt mit OK."
+  gStatus = trf("Feed found (“{0}”) – applies with OK.", added.name)
 
 proc addFeed(dialog: GlassDialog) =
   let url = fromBuffer(gNewUrl).strip()
   if url.len == 0: return
   if not addableUrl(url):
-    gStatus = "Keine gültige http(s)-Adresse – oder der Feed ist schon in der Liste."
+    gStatus = tr("Not a valid http(s) address – or the feed is already in the list.")
     return
-  gStatus = "Prüfe Feed …"
+  gStatus = tr("Checking feed …")
   dialog.runAfterFrame(proc () = finishAddFeed(url))   # show the status text before the request blocks
 
 proc drawAiTab(dialog: GlassDialog) =
   if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):
-    label("Anbieter", 14)
+    label(tr("Provider"), 14)
     cursor(FieldX, 14); itemWidth(FieldWidth)
-    if combo("##provider", Providers, gProvider) and gProvider == 0:
+    if combo("##provider", providers(), gProvider) and gProvider == 0:
       gDraft.baseUrl = DefaultBaseUrl   # "OpenAI": the official endpoint; a custom URL is set in settings.json
 
-    cursor(FieldX, 48); discard checkbox("KI-Bewertung aktivieren", gEnabled)
+    cursor(FieldX, 48); discard checkbox(tr("Enable AI rating"), gEnabled)
 
-    label("API-Key", 80)
+    label(tr("API key"), 80)
     cursor(FieldX, 80); itemWidth(FieldWidth); discard input("##key", gKey, password = not gKeyShown)
-    cursor(FieldX, 108); help("Leer lassen für Umgebungsvariable OPENAI_API_KEY", FieldWidth)
+    cursor(FieldX, 108); help(tr("Leave empty to use the environment variable OPENAI_API_KEY"), FieldWidth)
 
-    label("Modell", 134)
+    label(tr("Model"), 134)
     cursor(FieldX, 134); discard inputCombo("##model", gModel, Models, FieldWidth)
 
-    label("Interessen", 170)
+    label(tr("Interests"), 170)
     cursor(FieldX, 170); discard inputMultiline("##interests", gInterests, FieldWidth, 70)
-    cursor(FieldX, 246); help("z. B. Energiewende, ÖPNV. Passende Meldungen werden höher bewertet.", FieldWidth)
+    cursor(FieldX, 246); help(tr("e.g. energy transition, public transport. Matching stories are rated higher."), FieldWidth)
 
-    label("Mindest-Score", 288)
+    label(tr("Minimum score"), 288)
     cursor(FieldX, 288); itemWidth(120); discard spin("##minscore", gMinScore, 0, 10)
-    cursor(FieldX + 132, 293); help("0 = alle anzeigen")
+    cursor(FieldX + 132, 293); help(tr("0 = show all"))
 
-    label("Optionen", 324)
-    cursor(FieldX, 324); discard checkbox("Meine Klicks berücksichtigen", gUseClicks)
+    label(tr("Options"), 324)
+    cursor(FieldX, 324); discard checkbox(tr("Take my clicks into account"), gUseClicks)
     cursor(ContentWidth - 14 - 150, 320)
-    if button("Verbindung testen", 150, 32):
+    if button(tr("Test connection"), 150, 32):
       if effectiveApiKey(AiSettings(apiKey: fromBuffer(gKey).strip())).len == 0:
-        gStatus = "Kein API-Key angegeben."
+        gStatus = tr("No API key given.")
       else:
-        gStatus = "Teste …"
+        gStatus = tr("Testing …")
         dialog.runAfterFrame(runTest)   # the request blocks; show "Teste …" first
   endCard()
 
 proc drawCategoriesTab() =
   let innerWidth = ContentWidth - 28
   if beginCard("##categories", 14, ContentY, ContentWidth, ContentHeight):
-    cursor(14, 12); imguilite.text("Bevorzugte Kategorien")
-    cursor(14, 34); help("eine pro Zeile · immer vorn, +1 Score · freie Tab-Plätze (höchstens 8) füllt die KI", innerWidth)
+    cursor(14, 12); imguilite.text(tr("Preferred categories"))
+    cursor(14, 34); help(tr("one per line · always first, +1 score · the AI fills the free tab places (at most 8)"), innerWidth)
     cursor(14, 54); discard inputMultiline("##preferred", gPreferred, innerWidth, 60)
-    cursor(14, 124); imguilite.text("Seltener anzeigen")
-    cursor(14, 146); help("eine pro Zeile · das Gegenteil: -1 Score", innerWidth)
+    cursor(14, 124); imguilite.text(tr("Show less often"))
+    cursor(14, 146); help(tr("one per line · the opposite: -1 score"), innerWidth)
     cursor(14, 166); discard inputMultiline("##avoided", gAvoided, innerWidth, 60)
-    cursor(14, 236); imguilite.text("Ausschließen")
-    cursor(14, 258); help("eine pro Zeile · Kategorie oder Stichwort im Titel (z. B. Sport, Fußball): ausgeblendet, nicht an die KI gesendet",
+    cursor(14, 236); imguilite.text(tr("Exclude"))
+    cursor(14, 258); help(tr("one per line · category or keyword in the title (e.g. Sport, Football): hidden, not sent to the AI"),
                           innerWidth)
     cursor(14, 278); discard inputMultiline("##excluded", gExcluded, innerWidth, 60)
   endCard()
@@ -228,23 +234,23 @@ proc drawFeedsTab(dialog: GlassDialog) =
       cursor(UrlX + urlWidth + 8, rowY)
       if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
     if gRows.len == 0:
-      cursor(10, 10); textMuted("Keine Feeds – mindestens einer wird gebraucht.")
+      cursor(10, 10); textMuted(tr("No feeds – at least one is needed."))
     if removeIndex >= 0: gRows.delete(removeIndex)   # after the loop: the rows were still being drawn
   endCard()
   if beginCard("##addfeed", 14, ContentY + ListHeight + 8, ContentWidth, AddCardHeight):
     cursor(14, 12); itemWidth(ContentWidth - 28 - 8 - 120); discard input("##newurl", gNewUrl)
     cursor(ContentWidth - 14 - 120, 12)
-    if button("Hinzufügen", 120, 0): addFeed(dialog)
-    cursor(14, 44); help("Adresse eines RSS-/Atom-Feeds, wird beim Hinzufügen geprüft. Änderungen an der Liste gelten mit OK.", ContentWidth - 28)
+    if button(tr("Add"), 120, 0): addFeed(dialog)
+    cursor(14, 44); help(tr("Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."), ContentWidth - 28)
   endCard()
 
 proc drawContents(dialog: GlassDialog) =
   if beginTabBar("##tabs", 16, TabBarY):
-    if beginTab("Feeds"):
+    if beginTab("Feeds##feeds"):   # fixed ids: the selected tab survives a language switch
       drawFeedsTab(dialog); endTab()
-    if beginTab("KI & Bewertung"):
+    if beginTab(tr("AI & rating") & "##ai"):
       drawAiTab(dialog); endTab()
-    if beginTab("Kategorien"):
+    if beginTab(tr("Categories") & "##categories"):
       drawCategoriesTab(); endTab()
     endTabBar()
 
@@ -253,19 +259,19 @@ proc drawContents(dialog: GlassDialog) =
 
   let footerY = ClientHeight.float32 - 14 - 32
   cursor(14, footerY)
-  if button("Erweiterte Einstellungen…", 210, 32):
+  if button(tr("Advanced settings…"), 210, 32):
     dialog.runAfterFrame(openAdvanced)   # creating a window inside a frame would paint it re-entrantly
   cursor(ClientWidth.float32 - 14 - 90 - 8 - 84, footerY)
   if button("OK", 84, 32):
     let feeds = cleanFeeds(feedDefs())
     if feeds.len == 0:
-      gStatus = "Mindestens ein gültiger Feed wird gebraucht (Reiter „Feeds“)."
+      gStatus = tr("At least one valid feed is needed (tab “Feeds”).")
     else:
       if not gSave.isNil: gSave(currentSettings())
       if feeds != gOriginalFeeds and not gSaveFeeds.isNil: gSaveFeeds(feeds)
       dialog.requestClose()
   sameLine()
-  if button("Abbrechen", 90, 32): dialog.requestClose()
+  if button(tr("Cancel"), 90, 32): dialog.requestClose()
   cursor(14 + 210 + 8, footerY)
   if button("Debug", 80, 32) and not gGetDebug.isNil:
     showDebugDialog(gDialog.hwnd, gGetDebug())
@@ -277,7 +283,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          feeds: seq[FeedDef], onSaveFeeds: proc (feeds: seq[FeedDef]),
                          getDebug: proc (): string, getOpacity: proc (): int,
                          onOpacity: proc (percent: int, save: bool), getTheme: proc (): int,
-                         onTheme: proc (mode: int, save: bool)) =
+                         onTheme: proc (mode: int, save: bool), getLanguage: proc (): string,
+                         onLanguage: proc (code: string, save: bool)) =
   if gOpen:
     discard SetForegroundWindow(gDialog.hwnd); return
   gOpen = true
@@ -292,6 +299,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gOnOpacity = onOpacity
   gGetTheme = getTheme
   gOnTheme = onTheme
+  gGetLanguage = getLanguage
+  gOnLanguage = onLanguage
   gOriginalFeeds = feeds
   gRows = @[]
   for feed in feeds:
@@ -312,5 +321,5 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gExcluded = toBuffer(ai.excludedTerms.join("\n"))
   gMinScore = clamp(ai.minScore, 0, 10)
   gStatus = ""
-  gDialog = openGlassDialog(owner, "Einstellungen", ClientWidth, ClientHeight, 40, false,
+  gDialog = openGlassDialog(owner, tr("Settings"), ClientWidth, ClientHeight, 40, false,
                             drawContents, onClosed = proc () = gOpen = false)

@@ -2,11 +2,13 @@
 ## draft) -- no UI, so they are unit-tested (tests/test_infra.nim).
 
 import std/[strutils, uri, sequtils]
-import ../config
+import ../config, ../i18n
 
 const
   DefaultBaseUrl* = "https://api.openai.com/v1"
-  Providers* = ["OpenAI", "OpenAI-kompatibel (eigene URL)"]
+
+proc providers*(): array[2, string] =
+  ["OpenAI", tr("OpenAI-compatible (own URL)")]
 
 # -- pure state handling (unit-tested) ------------------------------------------------
 
@@ -65,9 +67,11 @@ proc feedCheckMessage*(status: string): string =
   ## The reader's message for the status `fetcher.checkFeed` reports when a feed is added ("" = fine).
   let text = status.strip()
   if text == "OK": return ""
-  if text == "Not a valid feed": return "Kein gültiger RSS-/Atom-Feed an dieser Adresse."
-  if text == "Connection failed": return "Keine Verbindung – Adresse oder Netzwerk prüfen."
+  if text == "Not a valid feed": return tr("No valid RSS/Atom feed at this address.")
+  if text == "Connection failed": return tr("No connection – check the address or the network.")
   if text.len >= 3 and text[0 .. 2].allIt(it.isDigit):   # an HTTP status such as "404 Not Found"
     let code = text[0 .. 2]
-    return if code == "404": "Nicht gefunden (404)." else: "Der Server antwortet mit " & code & "."
-  if text.len == 0: "Der Feed konnte nicht geprüft werden." else: "Fehler: " & text
+    return if code == "404": tr("Not found (404).")
+           else: trf("The server answers with {0}.", code)
+  if text.len == 0: tr("The feed could not be checked.")
+  else: tr("Error: ") & text

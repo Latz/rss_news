@@ -2,7 +2,7 @@
 ## compact rows, the window regions, hit-testing and relative timestamps.
 
 import std/[times, algorithm, strutils, unicode, tables, sets, math, sequtils]
-import ../model, ../config, ../dedup, ../localrank
+import ../model, ../config, ../dedup, ../localrank, ../i18n
 
 type
   Box* = object
@@ -40,7 +40,7 @@ type
 const
   Pad* = 16'f32
   TabBarH* = 44'f32
-  StatusH* = 26'f32
+  StatusH* = 44'f32   # two lines: board / AI state, and where the articles come from
   BreakingScore* = 10  # effective score from which a story gets the breaking accent (= 100/100)
   HeroH* = 184'f32
   MaxPerSource* = 2   # rows per feed before other feeds get a turn
@@ -270,15 +270,16 @@ proc rowAt*(regions: Regions, px, py: float32): int =
   -1
 
 proc relativeTime*(articleTime, now: Time): string =
-  ## Short German relative stamp: "gerade eben", "vor 5 Min", "vor 3 Std", "gestern", "12.03.".
+  ## Short relative stamp: "gerade eben", "vor 5 Min", "vor 3 Std", "gestern", "12.03." (English: "just now",
+  ## "5 min ago", "3 h ago", "yesterday", "Mar 12").
   if articleTime.toUnix() <= 0: return ""
   let ageSeconds = (now - articleTime).inSeconds
   if ageSeconds < 0: return articleTime.local().format("HH:mm")
-  if ageSeconds < 60: "gerade eben"
-  elif ageSeconds < 3600: "vor " & $(ageSeconds div 60) & " Min"
-  elif ageSeconds < 86400: "vor " & $(ageSeconds div 3600) & " Std"
-  elif ageSeconds < 2 * 86400: "gestern"
-  else: articleTime.local().format("dd.MM.")
+  if ageSeconds < 60: tr("just now")
+  elif ageSeconds < 3600: trf("{0} min ago", (ageSeconds div 60))
+  elif ageSeconds < 86400: trf("{0} h ago", (ageSeconds div 3600))
+  elif ageSeconds < 2 * 86400: tr("yesterday")
+  else: articleTime.local().format(tr("MMM d"))
 
 proc tabNames*(categories: seq[string]): seq[string] =
   @[AllTab] & categories

@@ -3,10 +3,12 @@
 
 import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
 
-import newsboard/[model, dedup, store, config]
+import newsboard/[model, dedup, store, config, i18n]
 import feedcore/atomicwrite
 import feedcore/types
 import newsboard/ui/[layout, dialogkit, palette]
+
+initLanguages("de")   # the German texts below are pinned
 
 proc item(title, link: string, guid = ""): Headline =
   Headline(title: title, link: link, guid: guid, feedUrl: "f", feedTitle: "Src")
@@ -240,3 +242,15 @@ suite "feed check message":
     check feedCheckMessage("403 Forbidden").endsWith("403.")
     check feedCheckMessage("The operation timed out") == "Fehler: The operation timed out"
     check feedCheckMessage("") == "Der Feed konnte nicht geprüft werden."
+  test "feedCheckMessage in English":
+    setLanguage("en", "de-DE")
+    try:
+      check feedCheckMessage("OK") == ""
+      check feedCheckMessage("Not a valid feed") == "No valid RSS/Atom feed at this address."
+      check feedCheckMessage("404 Not Found") == "Not found (404)."
+      check feedCheckMessage("500 Internal Server Error") == "The server answers with 500."
+      check feedCheckMessage("The operation timed out") == "Error: The operation timed out"
+      check feedCheckMessage("") == "The feed could not be checked."
+      check providers()[1] == "OpenAI-compatible (own URL)"
+    finally:
+      setLanguage("de", "en-US")

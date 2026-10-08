@@ -7,7 +7,7 @@
 import std/[json, os, strutils, sequtils]
 from std/unicode import toLower, runeLen, runeSubStr
 import feedcore/[atomicwrite, appdata, jsonfields]
-import ./model
+import ./model, ./i18n
 
 type
   FeedDef* = object
@@ -46,14 +46,22 @@ type
     windowX*, windowY*, windowW*, windowH*: int
     alwaysOnTop*: bool
     theme*: string          # colour scheme: "auto" (follow Windows), "dark" or "light"
+    language*: string       # interface language: "auto" (follow Windows) or a language code ("en", "de", "fr", "pt-BR" ...)
     windowOpacity*: int     # how opaque the main window's surface is, in percent (the rest is the blurred desktop)
+    useDaemon*: bool        # "feedDaemon": "auto" (default) looks for the feeddaemon, "never" fetches on its own only
     ai*: AiSettings
 
   FeedsConfig* = object
     categories*: seq[string]
     feeds*: seq[FeedDef]
 
-const AllTab* = "Alle"
+const AllTab* = "Alle"   # internal id of the first tab (what the reader sees is allTabLabel())
+
+proc allTabLabel*(): string = tr("All")
+
+proc displayCategory*(category: string): string =
+  ## What the reader sees for a stored category: the fallback has a translated name, the AI's names stay.
+  if category == FallbackCategory: tr("Other") else: category
 
 proc dataDir*(): string = appDataDir("newsboard")
 proc settingsFile*(): string = dataDir() / "settings.json"
@@ -61,13 +69,23 @@ proc feedsFile*(): string =
   let portable = getAppDir() / "feeds.json"
   if fileExists(portable): portable else: dataDir() / "feeds.json"
 
+proc validLanguageSetting*(text: string): bool =
+  ## "auto" or something shaped like a language code (2-3 letters, optionally "-" and a region/script of up to 8
+  ## letters or digits). Whether such a language exists is decided at run time: an unknown code means "auto".
+  if text == "auto": return true
+  let parts = text.split('-')
+  if parts.len < 1 or parts.len > 2: return false
+  if parts[0].len < 2 or parts[0].len > 3 or not parts[0].allIt(it in {'a'..'z', 'A'..'Z'}): return false
+  parts.len == 1 or (parts[1].len in 2..8 and parts[1].allIt(it in {'a'..'z', 'A'..'Z', '0'..'9'}))
+
 proc normalizeCategories*(raw: seq[string]): seq[string] =
   ## The reader's preferred categories: single-line, trimmed, at most MaxCategoryChars, no empty or
   ## duplicate (case-insensitive) entries, not "Alle" / "Sonstiges" (reserved), at most MaxTabs.
   for name in raw:
     var clean = name.splitWhitespace().join(" ")
     if clean.len > MaxCategoryChars: clean = clean[0 ..< MaxCategoryChars].strip()
-    if clean.len == 0 or sameCategory(clean, AllTab) or sameCategory(clean, FallbackCategory): continue
+    if clean.len == 0 or sameCategory(clean, AllTab) or sameCategory(clean, "All") or
+       sameCategory(clean, FallbackCategory) or sameCategory(clean, "Other"): continue
     if result.anyIt(sameCategory(it, clean)): continue
     result.add(clean)
     if result.len >= MaxTabs: break
@@ -86,13 +104,13 @@ const
   MinWindowOpacity* = 30       # percent: below this the text is hard to read on a busy desktop
   DefaultWindowOpacity* = 74
 
-const DefaultExcludedTerms* = @["Sport", "Fußball"]   # excluded until the reader changes the list (an empty list stays empty)
+const DefaultExcludedTerms* = @["Sport", "Sports", "Fußball", "Soccer"]   # excluded until the reader changes the list (an empty list stays empty)
 
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            heroHoldHours: 3, heroBreakScore: 10,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
-           windowOpacity: DefaultWindowOpacity, theme: "auto",
+           windowOpacity: DefaultWindowOpacity, theme: "auto", language: "auto", useDaemon: true,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, snippetChars: 200, embeddings: false,
                           embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: "", preferredCategories: @[],
@@ -138,6 +156,12 @@ proc parseSettings*(text: string): Settings =
     var theme = result.theme
     strField(root, "theme", theme)
     if theme in ["auto", "dark", "light"]: result.theme = theme   # anything else: stay on "auto"
+    var language = result.language
+    strField(root, "language", language)
+    if validLanguageSetting(language): result.language = language
+    var feedDaemon = "auto"
+    strField(root, "feedDaemon", feedDaemon)
+    result.useDaemon = feedDaemon.toLowerAscii() != "never"
     if root.hasKey("ai") and root["ai"].kind == JObject:
       let aiNode = root["ai"]
       boolField(aiNode, "enabled", result.ai.enabled)
@@ -178,7 +202,8 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "heroHoldHours": settings.heroHoldHours, "heroBreakScore": settings.heroBreakScore,
     "subRows": settings.subRows, "windowX": settings.windowX, "windowY": settings.windowY,
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
-    "windowOpacity": settings.windowOpacity, "theme": settings.theme,
+    "windowOpacity": settings.windowOpacity, "theme": settings.theme, "language": settings.language,
+    "feedDaemon": (if settings.useDaemon: "auto" else: "never"),
     "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
            "apiKey": settings.ai.apiKey, "maxBatch": settings.ai.maxBatch, "timeoutSec": settings.ai.timeoutSec,
            "interests": settings.ai.interests, "preferredCategories": settings.ai.preferredCategories, "avoidedCategories": settings.ai.avoidedCategories, "excludedTerms": settings.ai.excludedTerms,

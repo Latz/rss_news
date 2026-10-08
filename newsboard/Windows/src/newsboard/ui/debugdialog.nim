@@ -2,6 +2,7 @@
 ## The text is built by the caller when the window opens. Drawn in the glass style of the main window (glassdialog.nim).
 
 import winim/lean
+import ../i18n
 import ./glassdialog, ./imguilite
 
 const
@@ -18,7 +19,7 @@ proc drawContents(dialog: GlassDialog) =
     cursor(10, 8); textWrapped(gReport, TextWidth)
   endCard()
   cursor(ClientWidth.float32 - 14 - 100, ClientHeight.float32 - 14 - 32)
-  if button("Schließen", 100, 32): dialog.requestClose()
+  if button(tr("Close"), 100, 32): dialog.requestClose()
 
 proc showDebugDialog*(owner: HWND, report: string) =
   if gOpen: return

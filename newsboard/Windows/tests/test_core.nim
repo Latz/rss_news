@@ -1,5 +1,6 @@
 import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
-import newsboard/[model, dedup, store, config, junk, trend]
+import newsboard/[model, dedup, store, config, junk, trend, i18n, daemonfeed]
+import ../tools/i18nextract
 import newsboard/ai/aiservice
 import newsboard/ai/embeddings
 import newsboard/ai/topics
@@ -8,6 +9,13 @@ import newsboard/localrank
 import newsboard/ui/layout
 import feedcore/[feedbody, htmlsanitize]
 import newsboard/fetcher/imagefetch
+
+initLanguages("de")   # the German texts below are pinned; the English ones are checked in "i18n" with inLang
+
+template inLang(code: string, body: untyped) =
+  setLanguage(code, "en-US")
+  try: body
+  finally: setLanguage("de", "en-US")
 
 proc hl(title, link: string, score = 0, ageH = 1, cat = "Energie"): Headline =
   Headline(title: title, link: link, feedTitle: "Src", category: cat, score: score,
@@ -1081,8 +1089,8 @@ suite "auto categories":
     check "Vermeiden:" notin parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), @["Politik"], "m"))["messages"][1]["content"].getStr()
   test "excluded terms: category or title word, word start only, hidden in the view and kept from the AI":
     var settings = defaultSettings()
-    check defaultSettings().ai.excludedTerms == @["Sport", "Fußball"]            # built-in default
-    check parseSettings("{}").ai.excludedTerms == @["Sport", "Fußball"]          # a settings.json without the key keeps it
+    check defaultSettings().ai.excludedTerms == @["Sport", "Sports", "Fußball", "Soccer"]            # built-in default
+    check parseSettings("{}").ai.excludedTerms == @["Sport", "Sports", "Fußball", "Soccer"]          # a settings.json without the key keeps it
     settings.ai.excludedTerms = @["Politik", "Wetter"]
     check parseSettings($settingsToJson(settings)).ai.excludedTerms == @["Politik", "Wetter"]
     settings.ai.excludedTerms = @[]
@@ -1296,3 +1304,198 @@ suite "editorial placement and story dynamics":
     check trendKey(h) == headlineKey(h)
     check not isRising(history, trendKey(h), 9, now)                   # 3 (local) -> 9 (AI) is not a trend
     check isRising(history, "u:" & headlineKey(h), 5, now)               # the unrated history itself does rise
+
+suite "i18n":
+  const sample = """
+# comment
+msgid ""
+msgstr ""
+"Language: xx\n"
+"X-Language-Name: Testisch\n"
+"X-Decimal-Separator: ,\n"
+"Plural-Forms: nplurals=3; plural=(n%10==1 && n%100!=11 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2);\n"
+
+msgid "Hello"
+msgstr "Hallo-xx"
+
+msgid "Found {0} of {1}"
+msgstr "{1} insgesamt, {0} gefunden"
+
+#, fuzzy
+msgid "Fuzzy text"
+msgstr "should not be used"
+
+msgid "Untranslated"
+msgstr ""
+
+msgctxt "menu"
+msgid "Open"
+msgstr "Oeffnen-xx"
+
+msgid "Two\nlines"
+msgstr ""
+"Zwei\n"
+"Zeilen \"zitiert\""
+
+msgid "{0} file"
+msgid_plural "{0} files"
+msgstr[0] "{0} Datei"
+msgstr[1] "{0} Dateien"
+msgstr[2] "{0} Dateien-xx"
+"""
+  setup:
+    registerCatalog(parsePo(sample, "xx"))
+  teardown:
+    setLanguage("de", "en-US")
+  test "po parser: header, escapes, continuation lines, context, fuzzy and empty entries":
+    let catalog = parsePo(sample, "yy")
+    check catalog.code == "xx" and catalog.name == "Testisch" and catalog.decimal == ","   # the header wins over the file name
+    check catalog.translated("Hello") and catalog.translated("Open", "menu") and not catalog.translated("Open")
+    check not catalog.translated("Fuzzy text") and not catalog.translated("Untranslated") and catalog.translated("Two\nlines")
+    check parsePo("msgid \"A\"\nmsgstr \"B\"\n", "zz").code == "zz"      # no header: the code of the file name
+  test "tr: the translation, English when there is none":
+    setLanguage("xx", "en-US")
+    check tr("Hello") == "Hallo-xx" and tr("Untranslated") == "Untranslated" and tr("Fuzzy text") == "Fuzzy text"
+    check tr("Two\nlines") == "Zwei\nZeilen \"zitiert\""
+    check trc("menu", "Open") == "Oeffnen-xx" and trc("other", "Open") == "Open" and tr("Open") == "Open"
+    check tr("Never translated at all") == "Never translated at all"
+    setLanguage("en", "de-DE")
+    check tr("Hello") == "Hello" and trc("menu", "Open") == "Open"
+  test "trf: placeholders may be reordered, a text without placeholders is untouched":
+    setLanguage("xx", "en-US")
+    check trf("Found {0} of {1}", 3, 10) == "10 insgesamt, 3 gefunden"
+    check trf("Hello") == "Hallo-xx"
+    setLanguage("en", "en-US")
+    check trf("Found {0} of {1}", 3, "ten") == "Found 3 of ten"
+  test "trn: plural forms follow the language's rule":
+    setLanguage("en", "en-US")
+    check trn("{0} file", "{0} files", 1) == "1 file" and trn("{0} file", "{0} files", 0) == "0 files" and trn("{0} file", "{0} files", 5) == "5 files"
+    setLanguage("xx", "en-US")
+    check trn("{0} file", "{0} files", 1) == "1 Datei" and trn("{0} file", "{0} files", 3) == "3 Dateien"
+    check trn("{0} file", "{0} files", 5) == "5 Dateien-xx" and trn("{0} file", "{0} files", 11) == "11 Dateien-xx" and trn("{0} file", "{0} files", 21) == "21 Datei"
+    setLanguage("de", "en-US")
+    check trn("{0} story", "{0} stories", 1) == "1 Meldung" and trn("{0} story", "{0} stories", 2) == "2 Meldungen"
+  test "plural expressions of common languages":
+    check pluralIndex("n != 1", 1) == 0 and pluralIndex("n != 1", 0) == 1 and pluralIndex("n != 1", 2) == 1
+    check pluralIndex("n > 1", 0) == 0 and pluralIndex("n > 1", 1) == 0 and pluralIndex("n > 1", 2) == 1          # French
+    check pluralIndex("0", 7) == 0                                                                                 # Japanese
+    let polish = "n==1 ? 0 : n%10>=2 && n%10<=4 && (n%100<10 || n%100>=20) ? 1 : 2"
+    check pluralIndex(polish, 1) == 0 and pluralIndex(polish, 3) == 1 and pluralIndex(polish, 5) == 2 and pluralIndex(polish, 22) == 1
+    check pluralIndex("garbage ((", 1) == 0 and pluralIndex("garbage ((", 4) == 1                                 # falls back to English
+  test "matching a Windows locale to the available languages":
+    check matchLanguage("de-DE", @["en", "de"]) == "de" and matchLanguage("de-AT", @["en", "de"]) == "de"
+    check matchLanguage("pt-PT", @["en", "pt-BR"]) == "pt-BR" and matchLanguage("pt-BR", @["pt", "pt-BR"]) == "pt-BR"
+    check matchLanguage("fr-FR", @["en", "de"]) == "en" and matchLanguage("", @["de"]) == "en"
+    check matchLanguage("zh_CN", @["zh-cn"]) == "zh-cn"
+  test "the setting: auto follows the system, a known code wins, an unknown code means auto":
+    check resolveCode("auto", "de-DE") == "de" and resolveCode("auto", "fr-FR") == "en" and resolveCode("", "de-DE") == "de"
+    check resolveCode("en", "de-DE") == "en" and resolveCode("DE", "en-US") == "de" and resolveCode("xx", "en-US") == "xx"
+    check resolveCode("fr", "de-DE") == "de" and resolveCode("fr", "es-ES") == "en"
+    setLanguage("auto", "de-AT")
+    check currentCode() == "de" and languageSetting() == "auto" and tr("Cancel") == "Abbrechen"
+    setLanguage("en", "de-AT")
+    check currentCode() == "en" and languageSetting() == "en" and tr("Cancel") == "Cancel"
+    check languageChoices()[0] == (code: "en", name: "English") and languageChoices().anyIt(it.code == "de" and it.name == "Deutsch")
+  test "settings: language is auto or a language code, anything else falls back to auto":
+    check defaultSettings().language == "auto" and parseSettings("{}").language == "auto"
+    var settings = defaultSettings()
+    for name in ["auto", "en", "de", "fr", "pt-BR", "zh-Hans"]:
+      settings.language = name
+      check parseSettings($settingsToJson(settings)).language == name
+    for bad in ["\"german\"", "\"d\"", "\"en-\"", "\"de-DE-x\"", "\"de de\"", "\"\"", "3", "null"]:
+      check parseSettings("{\"language\": " & bad & "}").language == "auto"
+  test "decimal separator and the token line follow the language":
+    let noon = dateTime(2026, mOct, 3, 12, 0, 0, zone = local()).toTime()
+    var day: UsageDay
+    addUsage(day, TokenUsage(promptTokens: 2000, cachedTokens: 1000, completionTokens: 400), now = noon)
+    addUsage(day, TokenUsage(promptTokens: 2000, completionTokens: 600), embedTokens = 500, now = noon)
+    check decimalSeparator() == ","
+    inLang("en"):
+      check decimalSeparator() == "."
+      check usageText(day, noon) == "today 5.5k tokens (25 % cached)"
+      check formatTokens(999) == "999" and formatTokens(12345) == "12.3k"
+  test "tab and category names: the stored ids stay, the display follows the language":
+    check AllTab == "Alle" and FallbackCategory == "Sonstiges"
+    check allTabLabel() == "Alle" and displayCategory("Sonstiges") == "Sonstiges" and displayCategory("Energie") == "Energie"
+    inLang("en"):
+      check allTabLabel() == "All" and displayCategory("Sonstiges") == "Other" and displayCategory("Energie") == "Energie"
+    check normalizeCategories(@["All", "Other", "alle", "Sonstiges", "Umwelt"]) == @["Umwelt"]
+  test "cleanCategory maps an English 'nothing fits' answer to the stored fallback":
+    for answer in ["Other", "other", "Misc", "Miscellaneous", "Sonstige", ""]:
+      check cleanCategory(answer) == FallbackCategory
+    check cleanCategory("Environment") == "Environment"
+  test "relative time in English":
+    let n = getTime()
+    inLang("en"):
+      check relativeTime(n - initDuration(seconds = 10), n) == "just now"
+      check relativeTime(n - initDuration(minutes = 5), n) == "5 min ago"
+      check relativeTime(n - initDuration(hours = 3), n) == "3 h ago"
+      check relativeTime(n - initDuration(hours = 30), n) == "yesterday"
+  test "trend tooltip in English":
+    let now = getTime()
+    var history: ScoreHistory
+    recordScores(history, @[(key: "a", score: 5)], now - initDuration(hours = 2))
+    inLang("en"):
+      check trendExplanation(history, "a", 7, now) == "Rising: relevance up from 5 to 7 (for about 2 h)."
+  test "feed source text of the shared daemon client: translated parts, unknown parts stay":
+    check localizeFeedText("Feed daemon active") == "Feed-Daemon aktiv"
+    check localizeFeedText("Built-in fetching (daemon switched off)") == "Eingebauter Abruf (Daemon abgeschaltet)"
+    inLang("en"):
+      check localizeFeedText("Feed daemon active") == "Feed daemon active"
+      check localizeFeedText("Built-in fetching (Port belegt)") == "Built-in fetching (Port belegt)"
+      check localizeFeedText("Feed daemon active · last fetch 2026-10-03 12:00 · 5 feeds · 0 unacknowledged") ==
+            "Feed daemon active · last fetch 2026-10-03 12:00 · 5 feeds · 0 unacknowledged"
+  test "AI texts: labels, ages and prompts come from PromptTexts, English by default, German with the German catalogue":
+    let now = getTime()
+    inLang("en"):
+      let en = promptTexts()
+      check ageLabel(now - initDuration(hours = 3), now, en) == "3 h ago" and ageLabel(fromUnix(0), now, en) == "unknown"
+      check ageLabel(now - initDuration(days = 1), now, en) == "1 day ago" and ageLabel(now - initDuration(days = 2), now, en) == "2 days ago"
+      check "English" in systemPrompt(false, en) and "deutsche" notin systemPrompt(false, en)
+      check systemPrompt(false, en) == systemPrompt(false, promptTexts())             # the cached prefix stays identical between calls
+      check systemPrompt(true, en).len > systemPrompt(false, en).len                  # the reasoning field is spliced in
+      check "Sonstiges" in systemPrompt(false, en)                                    # the stored fallback keeps its name in every prompt
+      let items = toAiItems(@[hl("Title", "l")], texts = en)
+      let english = parseJson(buildRequestBody(items, @["Politik"], "m", texts = en))["messages"][1]["content"].getStr()
+      check english.startsWith("Categories: [Politik]") and "New:\n" in english and "Kategorien" notin english
+      check buildRequestBody(items, @["Politik"], "m", preferred = @["Energie"], texts = en).contains("Preferred: [Energie]")
+      let topicsEn = parseJson(buildTopicsRequest(@["a"], @["b"], TopicHints(), "m", en))["messages"]
+      check "English" in topicsEn[0]["content"].getStr() and topicsEn[1]["content"].getStr().startsWith("So far:")
+    let de = promptTexts()
+    check ageLabel(now - initDuration(hours = 3), now, de) == "vor 3 Std" and ageLabel(now - initDuration(days = 2), now, de) == "vor 2 Tagen"
+    check "deutsche" in systemPrompt(false, de) and systemPrompt(false, de) != systemPrompt(false, PromptTexts())
+    let german = parseJson(buildRequestBody(toAiItems(@[hl("Title", "l")]), @["Politik"], "m"))["messages"][1]["content"].getStr()
+    check german.startsWith("Kategorien: [Politik]") and "Neu:\n" in german
+    let topicsDe = parseJson(buildTopicsRequest(@["a"], @["b"], TopicHints(), "m"))["messages"]
+    check "deutsche" in topicsDe[0]["content"].getStr() and topicsDe[1]["content"].getStr().startsWith("Bisher:")
+
+suite "translation files":
+  let root = currentSourcePath().parentDir.parentDir
+  test "every text in the source has a German translation, and the German file has no leftovers":
+    let messages = extractAll(root / "src")
+    check messages.len > 100
+    let german = parsePo(readFile(root / "lang" / "de.po"), "de")
+    var missing, leftovers: seq[string]
+    var wanted = initHashSet[string]()
+    for message in messages:
+      let key = if message.context.len > 0: message.context & ContextSeparator & message.msgid else: message.msgid
+      wanted.incl(key)
+      if not german.translated(message.msgid, message.context): missing.add(message.msgid)
+    for key in german.keys:
+      if key notin wanted: leftovers.add(key)
+    check missing == newSeq[string]()
+    check leftovers == newSeq[string]()
+  test "the template lang/newsboard.pot is current (run nim r tools/mkpot.nim)":
+    check readFile(root / "lang" / "newsboard.pot").replace("\r\n", "\n") == potText(extractAll(root / "src"))
+  test "a language file in a folder is found and replaces a built-in one":
+    let dir = getTempDir() / "newsboard_lang_test"
+    createDir(dir)
+    writeFile(dir / "xx.po", "msgid \"\"\nmsgstr \"\"\n\"X-Language-Name: Dateisprache\\n\"\n\nmsgid \"Cancel\"\nmsgstr \"Abbruch-xx\"\n")
+    initLanguages("xx", @[dir])
+    check currentCode() == "xx" and tr("Cancel") == "Abbruch-xx" and languageChoices().anyIt(it.name == "Dateisprache")
+    writeFile(dir / "de.po", "msgid \"Cancel\"\nmsgstr \"Ersetzt\"\n")
+    initLanguages("de", @[dir])
+    check tr("Cancel") == "Ersetzt"                     # the folder's de.po replaced the built-in German
+    initLanguages("de")
+    check tr("Cancel") == "Abbrechen"
+    removeDir(dir)

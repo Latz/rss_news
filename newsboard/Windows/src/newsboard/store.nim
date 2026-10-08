@@ -9,7 +9,7 @@ import std/[json, os, tables, times, algorithm, sets, sequtils, math, strutils]
 import feedcore/atomicwrite
 from feedcore/statestore as feedstates import nil
 from feedcore/seenstore as feedseen import nil
-import ./model, ./dedup, ./config, ./junk
+import ./model, ./dedup, ./config, ./junk, ./i18n
 
 const
   MaxSeenKeys*    = 2000
@@ -240,15 +240,18 @@ proc addUsage*(day: var UsageDay, usage: TokenUsage, embedTokens: int = 0, now: 
   day.embedTokens += embedTokens
 
 proc formatTokens*(tokenCount: int): string =
-  if tokenCount < 1000: $tokenCount else: formatFloat(tokenCount.float / 1000, ffDecimal, 1).replace('.', ',') & "k"
+  if tokenCount < 1000: return $tokenCount
+  let thousands = formatFloat(tokenCount.float / 1000, ffDecimal, 1)
+  thousands.replace(".", decimalSeparator()) & "k"
 
 proc usageText*(day: UsageDay, now: Time = getTime()): string =
-  ## "heute 9,4k Tokens (62 % gecacht)" -- "" when nothing was used today.
+  ## "heute 9,4k Tokens (62 % gecacht)" / "today 9.4k tokens (62 % cached)" -- "" when nothing was used today.
   if day.date != today(now) or day.requests == 0: return ""
   let total = day.promptTokens + day.completionTokens + day.embedTokens
-  result = "heute " & formatTokens(total) & " Tokens"
   if day.promptTokens > 0 and day.cachedTokens > 0:
-    result.add(" (" & $(day.cachedTokens * 100 div day.promptTokens) & " % gecacht)")
+    trf("today {0} tokens ({1} % cached)", formatTokens(total), day.cachedTokens * 100 div day.promptTokens)
+  else:
+    trf("today {0} tokens", formatTokens(total))
 
 proc loadUsage*(path: string = usageFile()): UsageDay =
   if not fileExists(path): return

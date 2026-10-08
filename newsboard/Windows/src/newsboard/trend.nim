@@ -4,7 +4,7 @@
 
 import std/[json, os, tables, times]
 import feedcore/atomicwrite
-import ./config
+import ./config, ./i18n
 
 const
   TrendWindowSeconds* = 3 * 3600
@@ -56,10 +56,10 @@ proc trendExplanation*(history: ScoreHistory, key: string, currentScore: int, no
   let (lowest, since) = windowLow(history, key, currentScore, now)
   if currentScore - lowest < MinRise: return ""
   let minutes = max(0, int((now.toUnix() - since) div 60))
-  let ago = if minutes < 10: "seit wenigen Minuten"
-            elif minutes < 60: "seit ca. " & $minutes & " Min"
-            else: "seit ca. " & $((minutes + 30) div 60) & " Std"
-  "Aufsteigend: Relevanz von " & $lowest & " auf " & $currentScore & " gestiegen (" & ago & ")."
+  let ago = if minutes < 10: tr("for a few minutes")
+            elif minutes < 60: trf("for about {0} min", minutes)
+            else: trf("for about {0} h", ((minutes + 30) div 60))
+  trf("Rising: relevance up from {0} to {1} ({2}).", lowest, currentScore, ago)
 
 proc parseTrend*(text: string): ScoreHistory =
   result = initTable[string, seq[ScoreSample]]()

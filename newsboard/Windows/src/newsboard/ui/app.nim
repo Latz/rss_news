@@ -13,7 +13,7 @@ import std/[times, unicode, strutils, math, tables, sets]
 import winim/lean
 import winim/shell
 import winsys
-import ../model, ../config, ../dedup, ../trend
+import ../model, ../config, ../dedup, ../trend, ../i18n
 import ../fetcher/imagefetch
 import ../localrank
 import ./gpu, ./layout, ./glass, ./palette
@@ -23,6 +23,7 @@ const
   WM_EMBEDDONE* = WM_APP + 3
   WM_IMAGEDONE* = WM_APP + 4
   WM_TOPICSDONE* = WM_APP + 5
+  WM_FEEDLINK*  = WM_APP + 6   # feedlink thread: the feed source has news (mode, status, articles in the DB)
   HeroImageWidth = 160'i32      # hero picture box (pixels); the picture is cover-cropped into it
   HeroImageHeight = 120'i32
   HeroImageGap = 14'f32
@@ -85,6 +86,7 @@ type
     tabRects: seq[Box]
     # status line
     lastUpdate*: Time
+    feedState*: string    # where the articles come from: "Feed daemon active · ..." / "Built-in fetching (...)"
     aiState*: string      # e.g. "KI aktiv", "KI aus - Rohdaten"
     loaded*: bool
     # input
@@ -117,7 +119,7 @@ type
     alwaysOnTop*: bool
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
-    onFetchDone*, onAiDone*, onEmbedDone*, onTopicsDone*: proc ()
+    onFetchDone*, onAiDone*, onEmbedDone*, onTopicsDone*, onFeedLink*: proc ()
     onPageImage*: proc (link, imageUrl: string)   # an article page named a lead image: remember it
     onSignal*: proc (headline: Headline, kind: SignalKind)   # context-menu feedback on an article
     onArticleClick*: proc (headline: Headline)   # called before the article opens in the browser
@@ -179,8 +181,13 @@ proc fitText(textFormat: ComP, text: string, width, maxHeight: float32): string 
     if heightOf($runes[0 ..< middle] & "…") <= maxHeight: fitting = middle else: upperBound = middle - 1
   if fitting == 0: "" else: $runes[0 ..< fitting] & "…"
 
+proc breakingLabel(): string = tr("Breaking")
+
+proc tabLabel(tab: string): string =
+  ## What a tab shows: the first tab's id and the fallback name are translated, the AI's category names stay.
+  if tab == AllTab: allTabLabel() else: displayCategory(tab)
+
 const
-  BreakingLabel = "Eilmeldung"
   TrendArrow = "▲"
   CardRadius = 16'f32
   WindowRadius = 18'f32
@@ -308,6 +315,10 @@ proc setStatus*(aiState: string) =
   gApp.aiState = aiState
   requestRender()
 
+proc setFeedState*(text: string) =
+  gApp.feedState = text
+  requestRender()
+
 proc setAlwaysOnTop*(enabled: bool) =
   gApp.alwaysOnTop = enabled
   if gApp.hwnd != 0:
@@ -383,14 +394,14 @@ proc drawSkeleton(deviceContext: ComP, app: var App) =
   for _ in 0 .. int(pulse * 2.99):
     fillEllipse(deviceContext, innerX + 5, card.y + 93, 5, 5, app.gpu.brushes[brAccentSoft])
   fillEllipse(deviceContext, innerX + 5, card.y + 93, 2.5, 2.5, app.gpu.brushes[brAccent])
-  drawText(deviceContext, app.tabFont, "Lade Feeds…", Box(x: innerX + 18, y: card.y + 82, w: textWidth - 18, h: 22), app.gpu.brushes[brOld])
+  drawText(deviceContext, app.tabFont, tr("Loading feeds…"), Box(x: innerX + 18, y: card.y + 82, w: textWidth - 18, h: 22), app.gpu.brushes[brOld])
   for line, fraction in [1.0'f32, 0.92, 0.55]:                              # teaser text
     shimmerBar(deviceContext, app, innerX, card.y + 108 + line.float32 * 18, textWidth * fraction, 10)
   const rowFractions = [0.82'f32, 0.66, 0.9, 0.58, 0.74, 0.86, 0.62, 0.78]
   for rowPos, row in app.regions.rows:
-    let titleMax = row.w - 14 - 78 - 8
+    let titleMax = card.w - 4 - 14 - 78 - 8
     shimmerBar(deviceContext, app, row.x + 14, row.y + row.h / 2 - 6, titleMax * rowFractions[rowPos mod rowFractions.len], 12)
-    shimmerBar(deviceContext, app, row.x + row.w - 64, row.y + row.h / 2 - 5, 56, 10)   # time stamp
+    shimmerBar(deviceContext, app, card.x + card.w - 4 - 56, row.y + row.h / 2 - 5, 56, 10)   # time stamp
 
 proc drawHero(deviceContext: ComP, app: var App) =
   let card = app.regions.hero
@@ -399,7 +410,7 @@ proc drawHero(deviceContext: ComP, app: var App) =
     if not app.loaded:
       drawSkeleton(deviceContext, app)
     else:
-      drawText(deviceContext, app.tabFont, "Keine Meldungen in dieser Kategorie.", Box(x: card.x, y: card.y, w: card.w, h: 40),
+      drawText(deviceContext, app.tabFont, tr("No stories in this category."), Box(x: card.x, y: card.y, w: card.w, h: 40),
                app.gpu.brushes[brOld])
     return
   let article = app.board[app.view.hero]
@@ -423,15 +434,15 @@ proc drawHero(deviceContext: ComP, app: var App) =
   var cursorY = card.y + 14
   let badgeW = drawBadge(deviceContext, app, article.feedTitle, innerX, cursorY, innerWidth * 0.5)
   var metaText = relativeTime(article.displayTime(), getTime())
-  if article.category.len > 0: metaText = article.category & (if metaText.len > 0: "  ·  " & metaText else: "")
+  if article.category.len > 0: metaText = displayCategory(article.category) & (if metaText.len > 0: "  ·  " & metaText else: "")
   # right side of the header: the score dots, the breaking pill left of them, then the trend arrow
   var rightEdge = innerX + innerWidth
   if article.aiDone:
     drawScoreDots(deviceContext, app, storyInfo.effScore, rightEdge - ScoreDotsWidth, cursorY)
     rightEdge -= ScoreDotsWidth + 10
     if isBreaking(article, storyInfo):
-      let breakingWidth = pillWidthOf(app.badgeFont, BreakingLabel)
-      discard drawPill(deviceContext, app, BreakingLabel, rightEdge - breakingWidth, cursorY, app.badgeFont, brHighlight, brNew)
+      let breakingWidth = pillWidthOf(app.badgeFont, breakingLabel())
+      discard drawPill(deviceContext, app, breakingLabel(), rightEdge - breakingWidth, cursorY, app.badgeFont, brHighlight, brNew)
       rightEdge -= breakingWidth + 8
   if isRising(app.trend, trendKey(article), storyInfo.effScore):   # rated or not: each has its own history
     app.heroTrendRect = Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18)
@@ -469,7 +480,7 @@ proc drawHero(deviceContext: ComP, app: var App) =
   let sourceCount = storyInfo.pubs.len   # independent publishers, the lead's included
   let expanded = sourceCount > 1 and app.expandedHeroKey == app.view.heroKey
   if sourceCount > 1:
-    let label = $sourceCount & " Quellen " & (if expanded: "▴" else: "▾")
+    let label = trf("{0} sources", sourceCount) & (if expanded: " ▴" else: " ▾")
     let pillWidth = pillWidthOf(app.smallFont, label)
     fillRoundedRect(deviceContext, innerX, cursorY, innerX + pillWidth, cursorY + 20, 10,
                     if app.hoverPill: app.gpu.brushes[brAccent] else: app.gpu.brushes[brAccentSoft])
@@ -496,7 +507,7 @@ proc drawHero(deviceContext: ComP, app: var App) =
       app.sourceTargets.add(memberIndex)
       cursorY += SourceLineHeight
     if shownCount < storyInfo.sourceIdx.len and capacity > 0:
-      drawText(deviceContext, app.smallFont, "+ " & $(storyInfo.sourceIdx.len - shownCount) & " weitere",
+      drawText(deviceContext, app.smallFont, trf("+ {0} more", (storyInfo.sourceIdx.len - shownCount)),
                Box(x: innerX, y: cursorY, w: textWidth, h: SourceLineHeight), app.gpu.brushes[brOld])
   else:
     let articleText = clipTitle(heroText(article), HeroTextMaxChars)
@@ -505,7 +516,7 @@ proc drawHero(deviceContext: ComP, app: var App) =
     drawText(deviceContext, app.bodyFont, fitText(app.bodyFont, articleText, textWidth, textHeight),
              Box(x: innerX, y: cursorY, w: textWidth, h: textHeight), app.gpu.brushes[brOld])
     if article.reasoning.len > 0:   # optional: why the AI chose this score
-      drawText(deviceContext, app.smallFont, "Warum: " & article.reasoning, Box(x: innerX, y: card.y + card.h - 28, w: textWidth, h: 20),
+      drawText(deviceContext, app.smallFont, trf("Why: {0}", article.reasoning), Box(x: innerX, y: card.y + card.h - 28, w: textWidth, h: 20),
                app.gpu.brushes[brOld])
 
 proc drawRows(deviceContext: ComP, app: var App) =
@@ -520,21 +531,24 @@ proc drawRows(deviceContext: ComP, app: var App) =
       strokeRoundedRect(deviceContext, row.x + 0.5, row.y + 2.5, row.x + row.w - 0.5, row.y + row.h - 2.5, 12,
                         app.gpu.brushes[brGlassBorder])
     let timeWidth = 78'f32
+    let rightEdge = app.regions.hero.x + app.regions.hero.w - 4   # the hero card's right edge
     let textX = row.x + 14   # sources and the short text live in the row's tooltip
     let storyInfo = app.view.info.getOrDefault(boardIndex)
     let breaking = isBreaking(article, storyInfo)
     let rising = isRising(app.trend, trendKey(article), storyInfo.effScore)
     if breaking:   # accent bar at the left edge
       fillRoundedRect(deviceContext, row.x + 1, row.y + 8, row.x + 4, row.y + row.h - 8, 1.5, app.gpu.brushes[brHighlight])
-    let titleWidth = row.x + row.w - timeWidth - 8 - textX - (if rising: 18'f32 else: 0'f32)
+    let titleWidth = rightEdge - timeWidth - 8 - textX - (if rising: 18'f32 else: 0'f32)
     if rising:
-      app.rowTrendRects[rowPos] = Box(x: row.x + row.w - timeWidth - 22, y: row.y, w: 16, h: row.h)
+      app.rowTrendRects[rowPos] = Box(x: rightEdge - timeWidth - 18, y: row.y, w: 16, h: row.h)
       drawText(deviceContext, app.smallFont, TrendArrow, app.rowTrendRects[rowPos], app.gpu.brushes[brHighlight])
     let titleBrush = if breaking: app.gpu.brushes[brHighlight] else: app.gpu.brushes[brNormal]
     let shownTitle = if article.heroTitle.len > 0: article.heroTitle else: article.title
     drawText(deviceContext, app.rowFont, ellipsize(app.rowFont, shownTitle, titleWidth), Box(x: textX, y: row.y, w: titleWidth, h: row.h), titleBrush)
-    drawText(deviceContext, app.smallFont, relativeTime(article.displayTime(), now),
-             Box(x: row.x + row.w - timeWidth - 4, y: row.y, w: timeWidth, h: row.h), app.gpu.brushes[brOld])
+    let timeText = relativeTime(article.displayTime(), now)
+    let timeTextWidth = min(measure(app.smallFont, timeText) + 2, timeWidth)   # right-aligned: the text ends at rightEdge
+    drawText(deviceContext, app.smallFont, timeText, Box(x: rightEdge - timeTextWidth, y: row.y, w: timeTextWidth + 2, h: row.h),
+             app.gpu.brushes[brOld])
 
 proc drawTooltip(deviceContext: ComP, app: var App) =
   ## The hovered row's tooltip: source pills (the row's source, then the story's other publishers)
@@ -647,7 +661,8 @@ proc drawTabs(deviceContext: ComP, app: var App) =
       tabX += width + 8
   else:
     for tabPos, name in app.tabs:
-      let tabWidth = measure(app.tabFont, name) + 18
+      let shownName = tabLabel(name)
+      let tabWidth = measure(app.tabFont, shownName) + 18
       if tabX + tabWidth > app.regions.gearBtn.x - Pad: break   # no room left: never reach into the gear icon
       let tabRect = Box(x: tabX, y: 0, w: tabWidth, h: bar.h)
       app.tabRects.add(tabRect)
@@ -656,7 +671,7 @@ proc drawTabs(deviceContext: ComP, app: var App) =
         fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brAccentSoft])
       elif tabPos == app.hoverTab:
         fillRoundedRect(deviceContext, tabRect.x, 7, tabRect.x + tabRect.w, bar.h - 7, (bar.h - 14) / 2, app.gpu.brushes[brGlass])
-      drawText(deviceContext, app.tabFont, name, Box(x: tabRect.x + 9, y: 0, w: tabWidth - 9, h: bar.h),
+      drawText(deviceContext, app.tabFont, shownName, Box(x: tabRect.x + 9, y: 0, w: tabWidth - 9, h: bar.h),
                if active or tabPos == app.hoverTab: app.gpu.brushes[brNormal] else: app.gpu.brushes[brOld])
       tabX += tabWidth + 2
   # settings icon: three horizontal sliders (line + knob). Same muted brush as the close "x" at rest; the whole
@@ -687,12 +702,15 @@ proc drawTabs(deviceContext: ComP, app: var App) =
 
 proc drawStatus(deviceContext: ComP, app: var App) =
   let statusBar = app.regions.status
-  var leftText = if app.loaded: $app.board.len & " Meldungen" else: "Lade Feeds…"
-  if app.view.hidden > 0: leftText.add("  ·  " & $app.view.hidden & " ausgeblendet")
-  if app.view.excluded > 0: leftText.add("  ·  " & $app.view.excluded & " ausgeschlossen")
-  if app.lastUpdate.toUnix() > 0: leftText.add("  ·  aktualisiert " & app.lastUpdate.local().format("HH:mm"))
-  drawText(deviceContext, app.statusFont, leftText, Box(x: Pad, y: statusBar.y, w: statusBar.w * 0.55, h: statusBar.h), app.gpu.brushes[brOld])
-  drawText(deviceContext, app.statusFont, app.aiState, Box(x: statusBar.w * 0.55, y: statusBar.y, w: statusBar.w * 0.45 - Pad, h: statusBar.h),
+  var leftText = if app.loaded: trn("{0} story", "{0} stories", app.board.len) else: tr("Loading feeds…")
+  if app.view.hidden > 0: leftText.add("  ·  " & trf("{0} hidden", app.view.hidden))
+  if app.view.excluded > 0: leftText.add("  ·  " & trf("{0} excluded", app.view.excluded))
+  if app.lastUpdate.toUnix() > 0: leftText.add("  ·  " & trf("updated {0}", app.lastUpdate.local().format("HH:mm")))
+  let lineH = statusBar.h - 18'f32   # the first line keeps its former height, the feed source gets the rest
+  drawText(deviceContext, app.statusFont, leftText, Box(x: Pad, y: statusBar.y, w: statusBar.w * 0.55, h: lineH), app.gpu.brushes[brOld])
+  drawText(deviceContext, app.statusFont, app.aiState, Box(x: statusBar.w * 0.55, y: statusBar.y, w: statusBar.w * 0.45 - Pad, h: lineH),
+           app.gpu.brushes[brOld])
+  drawText(deviceContext, app.statusFont, app.feedState, Box(x: Pad, y: statusBar.y + lineH - 4, w: statusBar.w - 2 * Pad, h: 22),
            app.gpu.brushes[brOld])
 
 proc drawFrame(app: var App) =
@@ -777,17 +795,17 @@ proc showMenu(app: var App, x, y: int32, target: int = -1) =
   ## `target` = board index of the article under the cursor (-1 = none): adds the feedback entries.
   let menu = CreatePopupMenu()
   if target >= 0:
-    discard AppendMenuW(menu, MF_STRING, IdSave, "Merken – mehr davon")
-    discard AppendMenuW(menu, MF_STRING, IdDismiss, "Ausblenden – weniger davon")
+    discard AppendMenuW(menu, MF_STRING, IdSave, tr("Save – more like this"))
+    discard AppendMenuW(menu, MF_STRING, IdDismiss, tr("Hide – less like this"))
     discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
-  discard AppendMenuW(menu, MF_STRING, IdRefresh, "Jetzt aktualisieren")
-  discard AppendMenuW(menu, UINT(MF_STRING or (if app.alwaysOnTop: MF_CHECKED else: 0)), IdTop, "Immer im Vordergrund")
+  discard AppendMenuW(menu, MF_STRING, IdRefresh, tr("Refresh now"))
+  discard AppendMenuW(menu, UINT(MF_STRING or (if app.alwaysOnTop: MF_CHECKED else: 0)), IdTop, tr("Always on top"))
   discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
-  discard AppendMenuW(menu, MF_STRING, IdGear, "Einstellungen…")
-  discard AppendMenuW(menu, MF_STRING, IdFeeds, "feeds.json öffnen")
-  discard AppendMenuW(menu, MF_STRING, IdSettings, "settings.json öffnen")
+  discard AppendMenuW(menu, MF_STRING, IdGear, tr("Settings…"))
+  discard AppendMenuW(menu, MF_STRING, IdFeeds, tr("Open feeds.json"))
+  discard AppendMenuW(menu, MF_STRING, IdSettings, tr("Open settings.json"))
   discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
-  discard AppendMenuW(menu, MF_STRING, IdQuit, "Beenden")
+  discard AppendMenuW(menu, MF_STRING, IdQuit, tr("Quit"))
   discard SetForegroundWindow(app.hwnd)
   let chosenCommand = TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON, x, y, 0, app.hwnd, nil)
   discard DestroyMenu(menu)
@@ -927,6 +945,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
         requestRender()
     result = 0
   of WM_SETTINGCHANGE:
+    refreshSystemLanguage()   # "auto" follows the Windows display language
     let newPalette = resolvePalette().withOpacity(gApp.opacityPct)
     if newPalette != gApp.palette:
       gApp.palette = newPalette
@@ -935,6 +954,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
   of WmFetchDone:
     if not gApp.onFetchDone.isNil: gApp.onFetchDone()
+    result = 0
+  of WM_FEEDLINK:
+    if not gApp.onFeedLink.isNil: gApp.onFeedLink()
     result = 0
   of WM_IMAGEDONE:
     let (ready, outcome) = pollImage()

@@ -109,6 +109,25 @@ show titles only), only recent stories related to the new articles are sent as c
 so that the static prefix (system prompt, schema, categories, interests) is identical between calls and can be cached by the API.
 The status bar shows today's consumption ("heute 9,4k Tokens (62 % gecacht)"; kept in usage.json).
 
+## Language (translations)
+User guides: `Anleitung.md` (German), `Manual.md` (English). Guide for translators: `Translating.md`.
+
+The program's texts are English; every other language is a gettext catalogue `lang/<code>.po` (German is built into the exe,
+`lang/de.po`). More languages are plain files in a `lang` folder next to the exe or in `%APPDATA%\newsboard\lang`: no code change,
+no rebuild. `language` in `settings.json` is `auto` (default: the Windows display language, matched by locale name: `de-AT` ->
+`de`, `pt-PT` -> `pt-BR`, else English) or a language code; an unknown code works like `auto`. The settings window offers the
+choice in *Erweiterte Einstellungen / Advanced settings -> Darstellung / Appearance* (live preview, kept with OK).
+
+In code: `tr("English text")`, `trf("... {0} ...", x)`, `trn("{0} story", "{0} stories", n)`, `trc(context, text)`
+(`src/newsboard/i18n.nim`); the text must be a string literal. `nim r tools/mkpot.nim` regenerates `lang/newsboard.pot` from the source
+(`--check` only verifies it), and the tests fail when the template is stale or `de.po` has gaps or leftovers. Worker threads never
+call `tr`: the AI request gets its prompts as a value (`aiservice.PromptTexts` from `promptTexts()`), so the AI answers in the interface
+language and the cached prompt prefix only changes when the language does. Stored data stays language-neutral: `AllTab` ("Alle") is the
+internal id of the first tab and `FallbackCategory` ("Sonstiges") the stored fallback category; only the display (`allTabLabel()`,
+`displayCategory()`) is translated, and `cleanCategory` maps an English "Other" answer back to the fallback. Already rated stories
+keep their old-language texts until re-rated. The feed-source line of the shared feeddaemonclient is German;
+`daemonfeed.localizeFeedText` translates its known phrases.
+
 ## Build
 `nimble install` then `nimble build` (-> `newsboard.exe`), `nimble test`.
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.
@@ -116,3 +135,9 @@ Network code, feed parsing and the Direct2D plumbing are adapted from the siblin
 The settings windows are drawn with [Dear ImGui](https://github.com/ocornut/imgui) (MIT; sources in `vendor/imgui`, see `vendor/README.md`),
 compiled statically into the exe through a small C++ bridge (`vendor/bridge.cpp`, `src/newsboard/ui/imguilite.nim`). The build needs the
 C++ half of the mingw toolchain that ships with Nim; at run time the exe uses the system's `d3dcompiler_47.dll` (DirectX shader compiler).
+
+## Feed daemon (optional)
+With the feeddaemon running (`feeddaemon/Windows`, `app_id` `newsboard`) the board reads the articles it delivers into
+`%APPDATA%\newsboard\feeds.db` and acknowledges them; without it the own feedcore fetch runs as before. The second
+status line names the active way; the Debug button lists the daemon's per-feed state. `settings.json`: `"feedDaemon": "never"`
+turns the search off. Details: `common/Windows/feeddaemonclient/README.md`. Extra test: `tests/test_daemon.nim`.

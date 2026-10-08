@@ -3,6 +3,7 @@
 ## until it is closed (OK button, Escape or the title bar button).
 
 import winim/lean
+import ../i18n
 import ./glassdialog, ./imguilite
 
 const
@@ -18,7 +19,7 @@ var
 proc drawContents(dialog: GlassDialog) =
   cursor(TextX, 62); textWrapped(gHeading, TextWidth)
   if gDetail.len > 0:
-    cursor(TextX, 122); textMuted("Adresse")
+    cursor(TextX, 122); textMuted(tr("Address"))
     cursor(TextX, 146); textWrapped(gDetail, TextWidth)
   cursor(ClientWidth.float32 - 14 - 84, ClientHeight.float32 - 14 - 32)
   if button("OK", 84, 32): dialog.requestClose()

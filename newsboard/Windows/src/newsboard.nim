@@ -7,7 +7,8 @@ import std/[tables, sets, sequtils, times, os, strutils, json]
 import winim/lean
 import winim/shell
 import winsys
-import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank]
+import feedlink, feedbackend
+import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n]
 import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings, topics]
 import newsboard/ui/[app, settingsdialog, palette]
@@ -29,6 +30,9 @@ var
   autoTabOrder: seq[string]          # the AI's part of `tabs`, remembered in categories.json
   topicHints: TopicHints             # topics learned from the reader's behaviour (topics.json)
   usageDay: UsageDay                 # today's API token consumption (usage.json)
+  feedStatus: string                 # where the articles come from, as the feedlink thread reports it
+  daemonRowid: int64                 # highest feeds.db rowid already merged into the board (daemon mode)
+  daemonInfo: seq[FeedInfo]          # the daemon's per-feed state, for the debug report
 
 proc refreshTabs() =
   ## Recomputes the tabs from the preferred categories and the AI's categories of the recent articles.
@@ -58,11 +62,11 @@ proc saveState() =
   saveTrend(gApp.trend)
 
 proc aiStatus(): string =
-  if not aiAvailable(settings.ai): "KI aus – lokale Sortierung"
-  elif aiFailed: "KI nicht erreichbar – lokale Sortierung"
+  if not aiAvailable(settings.ai): tr("AI off – local ranking")
+  elif aiFailed: tr("AI unreachable – local ranking")
   else:
     let used = usageText(usageDay)
-    if used.len > 0: "KI aktiv · " & used else: "KI aktiv"
+    if used.len > 0: trf("AI active · {0}", used) else: tr("AI active")
 
 proc startAi() =
   ## Sends all still-unrated articles as one batch (never articles already rated).
@@ -75,8 +79,8 @@ proc startAi() =
   let context = knownContext(board, pending, pending.mapIt(board[it]))
   aiKnownKeys = context.indices.mapIt(headlineKey(board[it]))
   let items = toAiItems(pending.mapIt(board[it]), snippetChars = settings.ai.snippetChars)
-  if rateAsync(settings.ai, items, tabs, clickStats(clicks), context.items, topicHints, gApp.hwnd, WM_AIDONE):
-    setStatus("KI bewertet " & $items.len & " neue Meldungen…")
+  if rateAsync(settings.ai, items, tabs, clickStats(clicks), context.items, topicHints, gApp.hwnd, WM_AIDONE, promptTexts()):
+    setStatus(trn("AI is rating {0} new story…", "AI is rating {0} new stories…", items.len))
 
 proc startTopics() =
   ## Distils saved / opened / dismissed titles into the boost / suppress lists once enough new
@@ -88,7 +92,7 @@ proc startTopics() =
     if click.title notin positive: positive.add(click.title)
   let negative = signalTitles(signals, skDismiss, MaxTitlesPerGroup)
   if positive.len == 0 and negative.len == 0: return
-  discard topicsAsync(settings.ai, positive, negative, topicHints, gApp.hwnd, WM_TOPICSDONE)
+  discard topicsAsync(settings.ai, positive, negative, topicHints, gApp.hwnd, WM_TOPICSDONE, promptTexts())
 
 proc onTopicsDone() =
   let (ready, outcome) = pollTopics()
@@ -127,7 +131,7 @@ proc startPipeline() =
     if unembedded.len > 0:
       embedKeys = unembedded.mapIt(headlineKey(board[it]))
       if embedAsync(settings.ai, unembedded.mapIt(embeddingText(board[it])), gApp.hwnd, WM_EMBEDDONE):
-        setStatus("Embeddings für " & $unembedded.len & " Meldungen…")
+        setStatus(trn("Embeddings for {0} story…", "Embeddings for {0} stories…", unembedded.len))
         return
   startAi()
 
@@ -148,9 +152,9 @@ proc onEmbedDone() =
     saveUsage(usageDay)
     saveArticles(board)
     refreshUi()
-    setStatus(aiStatus() & (if merged > 0: " · " & $merged & " per Embedding gebündelt" else: ""))
+    setStatus(aiStatus() & (if merged > 0: " · " & trf("{0} grouped by embedding", merged) else: ""))
   else:
-    setStatus("Embeddings fehlgeschlagen (" & outcome.error & ") – KI clustert allein")
+    setStatus(trf("Embeddings failed ({0}) – the AI groups on its own", outcome.error))
   embedKeys = @[]
   startAi()
 
@@ -174,10 +178,15 @@ proc onAiDone() =
   aiKnownKeys = @[]
   saveArticles(board)
   refreshUi()
-  setStatus(if outcome.ok: aiStatus() else: "KI-Fehler (" & outcome.error & ") – lokale Sortierung")
+  setStatus(if outcome.ok: aiStatus() else: trf("AI error ({0}) – local ranking", outcome.error))
   if outcome.ok: startAi() # more than maxBatch pending: next chunk
 
 proc doRefresh(manual = false) =
+  ## Own fetching (feedcore) only while feedlink says the builtin way is active; with the daemon a manual
+  ## refresh is passed on to it and the articles arrive through onFeedLink.
+  if not linkBuiltinActive():
+    if manual: linkRefresh()
+    return
   var feedIntervalSec: Table[string, int]
   let urls = enabledUrls(feedsCfg)
   let policy = FetchPolicy(
@@ -189,6 +198,18 @@ proc doRefresh(manual = false) =
   let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
   discard fetchAllAsync(urls, states, seenKeys, policy, wakeWindow, int(gApp.hwnd))
 
+proc takeFetched(fetched: seq[Headline], ranks: bool) =
+  ## Merges freshly fetched articles (own fetch or daemon DB) into the board and runs the rest of the pipeline.
+  discard mergeNew(board, fetched, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
+  if ranks: updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
+  board = newestFirst(board)
+  if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
+  gApp.lastUpdate = getTime()
+  saveState()
+  refreshUi()
+  setStatus(aiStatus())
+  startPipeline()
+
 proc onFetchDone() =
   let (ready, results) = pollResults()
   if not ready: return
@@ -199,15 +220,29 @@ proc onFetchDone() =
   for feedResult in merged:
     if feedResult.ok:
       for item in feedResult.items: fetched.add(item.toHeadline())
-  discard mergeNew(board, fetched, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
-  updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
-  board = newestFirst(board)
-  if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
-  gApp.lastUpdate = getTime()
-  saveState()
-  refreshUi()
-  setStatus(aiStatus())
-  startPipeline()
+  takeFetched(fetched, ranks = true)
+
+proc onFeedLink() =
+  ## Events of the feedlink thread: which way is active, new articles from the daemon, feed-list changes.
+  while true:
+    let (ok, event) = linkPoll()
+    if not ok: break
+    setFeedState(localizeFeedText(event.status))
+    feedStatus = event.status
+    if event.feedsChanged and adoptDaemonFeeds(feedsCfg, event.feeds):
+      try: saveFeeds(feedsCfg)
+      except CatchableError: setStatus(tr("feeds.json could not be saved"))
+    if event.infoValid: daemonInfo = event.info
+    if event.modeChanged:
+      if event.notice.len > 0: setFeedState(localizeFeedText(event.notice & " – " & event.status))   # shown once, the next update replaces it
+      if event.mode == fmBuiltin: doRefresh(manual = true)   # the own fetching takes over now
+      else: linkRequestInfo()
+    if event.newData:
+      let (fresh, lastRowid) = readDaemonArticles(daemonRowid)
+      daemonRowid = lastRowid
+      takeFetched(fresh, ranks = false)
+      linkAck(event.upTo)   # the articles are on the board and saved: acknowledge exactly that far
+      linkRequestInfo()
 
 proc savePosition() =
   let rect = windowRect()
@@ -223,11 +258,11 @@ proc promptPreview(): string =
   ## The request the next AI call would send (same inputs as `startAi`): the still-unrated articles, or the
   ## newest ones as a sample when nothing is pending. The JSON schema of the response is left out.
   var pending = pendingForAi(board, settings.ai.maxBatch, settings.ai.maxAgeHours, excluded = settings.ai.excludedTerms)
-  var heading = "KI-PROMPT (nächste Anfrage, " & $pending.len & " offene Meldungen)"
+  var heading = trf("AI PROMPT (next request, {0} open stories)", pending.len)
   if pending.len == 0:
     for boardIndex in 0 ..< min(board.len, 5): pending.add(boardIndex)
-    heading = "KI-PROMPT (Beispiel mit den " & $pending.len & " neuesten Meldungen – nichts offen)"
-  if pending.len == 0: return "KI-PROMPT: noch keine Meldungen vorhanden."
+    heading = trf("AI PROMPT (example with the {0} newest stories – nothing open)", pending.len)
+  if pending.len == 0: return tr("AI PROMPT: no stories yet.")
   let context = knownContext(board, pending, pending.mapIt(board[it]))
   let items = toAiItems(pending.mapIt(board[it]), snippetChars = settings.ai.snippetChars)
   let body = buildRequestBody(items, tabs, settings.ai.model, settings.ai.interests,
@@ -236,45 +271,53 @@ proc promptPreview(): string =
                               topics = (if settings.ai.useClicks: topicHints else: TopicHints()),
                               preferred = settings.ai.preferredCategories, avoided = settings.ai.avoidedCategories)
   let request = parseJson(body)
-  result = heading & " · Modell " & request["model"].getStr() & ", temperature 0\n\n"
+  result = trf("{0} · model {1}, temperature 0", heading, request["model"].getStr()) & "\n\n"
   for message in request["messages"]:
     result.add("[" & message["role"].getStr() & "]\n" & message["content"].getStr() & "\n\n")
-  result.add("(" & $body.len & " Zeichen Anfrage-JSON inkl. Antwort-Schema)")
+  result.add(trf("({0} characters of request JSON incl. answer schema)", body.len))
 
 proc debugReport(): string =
   ## Snapshot for the settings window's "Debug" button. Never contains the API key.
   proc stamp(moment: Time): string =
-    if moment.toUnix() <= 0: "nie" else: moment.local().format("dd.MM. HH:mm:ss")
+    if moment.toUnix() <= 0: tr("never") else: moment.local().format(tr("MMM d HH:mm:ss"))
   var lines: seq[string]
-  lines.add("DATEN")
-  lines.add("  Ordner:   " & dataDir())
-  lines.add("  feeds:    " & feedsFile() & (if fileExists(feedsFile()): "" else: "  (fehlt)"))
-  lines.add("  settings: " & settingsFile() & (if fileExists(settingsFile()): "" else: "  (fehlt)"))
+  lines.add(tr("DATA"))
+  lines.add("  " & trf("folder:   {0}", dataDir()))
+  let missing = "  " & tr("(missing)")
+  lines.add("  feeds:    " & feedsFile() & (if fileExists(feedsFile()): "" else: missing))
+  lines.add("  settings: " & settingsFile() & (if fileExists(settingsFile()): "" else: missing))
   lines.add("")
-  lines.add("MELDUNGEN")
+  lines.add(tr("STORIES"))
   let rated = board.countIt(it.aiDone)
-  lines.add("  " & $board.len & " gespeichert, " & $rated & " bewertet, " & $(board.len - rated) & " unbewertet")
-  lines.add("  Tabs: " & tabs.join(", "))
-  lines.add("  Klicks: " & $clicks.len & ", Merken/Ausblenden: " & $signals.len)
-  lines.add("  Letzte Aktualisierung: " & stamp(gApp.lastUpdate))
+  lines.add("  " & trf("{0} stored, {1} rated, {2} unrated", board.len, rated, (board.len - rated)))
+  lines.add("  Tabs: " & tabs.mapIt(displayCategory(it)).join(", "))
+  lines.add("  " & trf("Clicks: {0}, saved/hidden: {1}", clicks.len, signals.len))
+  lines.add("  " & trf("Last refresh: {0}", stamp(gApp.lastUpdate)))
   lines.add("")
-  lines.add("KI")
+  lines.add(tr("AI"))
   lines.add("  Status: " & aiStatus())
-  lines.add("  Aktiviert: " & $settings.ai.enabled & ", Key vorhanden: " & $(effectiveApiKey(settings.ai).len > 0))
-  lines.add("  Modell: " & settings.ai.model & ", Endpunkt: " & settings.ai.baseUrl)
-  lines.add("  Min-Score: " & $settings.ai.minScore & ", Batch: " & $settings.ai.maxBatch)
-  lines.add("  Nutzung heute: " & (let used = usageText(usageDay); if used.len > 0: used else: "–"))
-  lines.add("  Gelernt: " & $topicHints.boost.len & " mehr davon, " & $topicHints.suppress.len & " weniger davon")
+  lines.add("  " & trf("Enabled: {0}, key present: {1}", settings.ai.enabled, (effectiveApiKey(settings.ai).len > 0)))
+  lines.add("  " & trf("Model: {0}, endpoint: {1}", settings.ai.model, settings.ai.baseUrl))
+  lines.add("  " & trf("Min score: {0}, batch: {1}", settings.ai.minScore, settings.ai.maxBatch))
+  lines.add("  " & trf("Usage today: {0}", (let used = usageText(usageDay); if used.len > 0: used else: "–")))
+  lines.add("  " & trf("Learned: {0} more of this, {1} less of this", topicHints.boost.len, topicHints.suppress.len))
   lines.add("")
-  lines.add("FEEDS (" & $feedsCfg.feeds.len & ", Intervall " & $settings.refreshMinutes & " min)")
-  for feed in feedsCfg.feeds:
-    let state = feedStates.getOrDefault(feed.url)
-    lines.add("  " & (if feed.enabled: "[x] " else: "[ ] ") & (if feed.name.len > 0: feed.name else: feed.url))
-    var detail = "      HTTP " & $state.lastStatus & ", Fehler in Folge: " & $state.consecutiveErrorCount &
-                 ", letzter Erfolg: " & stamp(state.lastSuccessAt)
-    if state.disabled: detail.add(", AUTOMATISCH DEAKTIVIERT")
-    if state.consecutive404Count > 0: detail.add(", 404 x" & $state.consecutive404Count)
-    lines.add(detail)
+  lines.add(tr("FEED SOURCE"))
+  lines.add("  " & (if feedStatus.len > 0: localizeFeedText(feedStatus) else: tr("being determined…")))
+  lines.add("")
+  lines.add(trf("FEEDS ({0}, interval {1} min)", feedsCfg.feeds.len, settings.refreshMinutes))
+  linkRequestInfo()   # refreshes daemonInfo for the next time the report is opened
+  if not linkBuiltinActive() and daemonInfo.len > 0:
+    lines.add(feedLines(daemonInfo))
+  else:
+    for feed in feedsCfg.feeds:
+      let state = feedStates.getOrDefault(feed.url)
+      lines.add("  " & (if feed.enabled: "[x] " else: "[ ] ") & (if feed.name.len > 0: feed.name else: feed.url))
+      var detail = "      " & trf("HTTP {0}, consecutive errors: {1}, last success: {2}", state.lastStatus,
+                                     state.consecutiveErrorCount, stamp(state.lastSuccessAt))
+      if state.disabled: detail.add(", " & tr("DISABLED AUTOMATICALLY"))
+      if state.consecutive404Count > 0: detail.add(", 404 x" & $state.consecutive404Count)
+      lines.add(detail)
   lines.add("")
   lines.add(promptPreview())
   lines.join("\n")
@@ -295,6 +338,7 @@ proc main() =
   pruneImageCache()
   for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
 
+  initLanguages(settings.language, @[getAppDir() / "lang", dataDir() / "lang"])   # before the window: every text follows the reader's choice
   gThemeMode = themeModeOf(settings.theme)   # before the window: its palette follows the reader's choice
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop, settings.windowOpacity)
@@ -309,6 +353,7 @@ proc main() =
     refreshUi()
 
   gApp.onFetchDone = onFetchDone
+  gApp.onFeedLink = onFeedLink
   gApp.onAiDone = onAiDone
   gApp.onEmbedDone = onEmbedDone
   gApp.onTopicsDone = onTopicsDone
@@ -356,7 +401,8 @@ proc main() =
       for feed in feeds:
         if feed.category.len > 0 and feed.category notin feedsCfg.categories: feedsCfg.categories.add(feed.category)
       try: saveFeeds(feedsCfg)
-      except CatchableError: setStatus("feeds.json konnte nicht gespeichert werden")
+      except CatchableError: setStatus(tr("feeds.json could not be saved"))
+      linkSetFeeds(toEntries(feedsCfg))   # the daemon (if it is the active way) takes over the new list
       doRefresh(manual = true),   # new feeds are fetched at once
     debugReport,
     proc (): int = settings.windowOpacity,
@@ -371,6 +417,15 @@ proc main() =
       setThemeMode(chosen)
       if save:
         settings.theme = themeName(chosen)
+        saveSettings(settings),
+    proc (): string = settings.language,
+    proc (language: string, save: bool) =   # the language choice: live, saved with OK
+      setLanguage(language)
+      refreshUi()          # tab labels and status texts are built from the current language
+      setStatus(aiStatus())
+      if feedStatus.len > 0: setFeedState(localizeFeedText(feedStatus))
+      if save:
+        settings.language = language
         saveSettings(settings))
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)
@@ -395,11 +450,17 @@ proc main() =
   gApp.onOpenSettings = proc () = openInEditor(settingsFile())
   gApp.onGeom = savePosition
   gApp.onQuit = proc () =
+    stopLink()   # the thread only; the daemon keeps serving the board
     savePosition()
     saveState()
     discard DestroyWindow(hwnd)
 
-  doRefresh(manual = true)
+  # which way fetches (daemon or the own feedcore loop) is decided on the feedlink thread; its first event
+  # (onFeedLink) starts the own fetching when there is no daemon
+  createDir(dataDir())
+  startLink(LinkConfig(appId: DaemonAppId, workDir: dataDir(), intervalMinutes: settings.refreshMinutes, maxAgeDays: 0,
+                       setting: (if settings.useDaemon: dsAuto else: dsNever), feeds: toEntries(feedsCfg),
+                       hwnd: int(hwnd), msg: uint32(WM_FEEDLINK)))
 
   var msg: MSG
   while GetMessageW(addr msg, 0, 0, 0) > 0:

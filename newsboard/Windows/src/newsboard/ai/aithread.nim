@@ -2,7 +2,7 @@
 ## outcome is in aiChannel (same pattern as fetcher.fetchAllAsync).
 
 import ./aiservice, ./embeddings, ./topics
-import ../config, ../model
+import ../config, ../model, ../i18n
 from winim/lean import HWND, UINT, PostMessageW
 
 type AiArgs = object
@@ -12,6 +12,7 @@ type AiArgs = object
   clicks: ClickStats
   known: seq[AiItem]
   topics: TopicHints
+  texts: PromptTexts          # the prompts in the interface language of the moment the batch was started
   notifyHwnd: HWND
   notifyMsg: UINT
 
@@ -22,20 +23,21 @@ var aiThread: Thread[AiArgs]
 var aiStarted, aiInFlight: bool
 
 proc aiProc(args: AiArgs) {.thread.} =
-  aiChannel.send(rateBatch(args.ai, args.items, args.categories, args.clicks, args.known, args.topics))
+  aiChannel.send(rateBatch(args.ai, args.items, args.categories, args.texts, args.clicks, args.known, args.topics))
   if args.notifyHwnd != 0:
     discard PostMessageW(args.notifyHwnd, args.notifyMsg, 0, 0)
 
 proc aiBusy*(): bool = aiInFlight
 
 proc rateAsync*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
-                clicks: ClickStats, known: seq[AiItem], topics: TopicHints, hwnd: HWND, msg: UINT): bool =
+                clicks: ClickStats, known: seq[AiItem], topics: TopicHints, hwnd: HWND, msg: UINT,
+                texts: PromptTexts): bool =
   ## False (nothing started) while the previous batch is still running.
   if aiInFlight: return false
   if aiStarted: joinThread(aiThread)
   aiInFlight = true; aiStarted = true
   createThread(aiThread, aiProc, AiArgs(ai: ai, items: items, categories: categories, clicks: clicks, known: known, topics: topics,
-                                        notifyHwnd: hwnd, notifyMsg: msg))
+                                        texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
   true
 
 proc pollAi*(): tuple[ready: bool, outcome: AiOutcome] =
@@ -89,6 +91,7 @@ type TopicsArgs = object
   ai: AiSettings
   positive, negative: seq[string]
   current: TopicHints
+  texts: PromptTexts
   notifyHwnd: HWND
   notifyMsg: UINT
 
@@ -99,19 +102,19 @@ var topicsThread: Thread[TopicsArgs]
 var topicsStarted, topicsInFlight: bool
 
 proc topicsProc(args: TopicsArgs) {.thread.} =
-  topicsChannel.send(distillTopics(args.ai, args.positive, args.negative, args.current))
+  topicsChannel.send(distillTopics(args.ai, args.positive, args.negative, args.current, args.texts))
   if args.notifyHwnd != 0:
     discard PostMessageW(args.notifyHwnd, args.notifyMsg, 0, 0)
 
 proc topicsBusy*(): bool = topicsInFlight
 
 proc topicsAsync*(ai: AiSettings, positive, negative: seq[string], current: TopicHints,
-                  hwnd: HWND, msg: UINT): bool =
+                  hwnd: HWND, msg: UINT, texts: PromptTexts): bool =
   if topicsInFlight: return false
   if topicsStarted: joinThread(topicsThread)
   topicsInFlight = true; topicsStarted = true
   createThread(topicsThread, topicsProc, TopicsArgs(ai: ai, positive: positive, negative: negative,
-                                                    current: current, notifyHwnd: hwnd, notifyMsg: msg))
+                                                    current: current, texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
   true
 
 proc pollTopics*(): tuple[ready: bool, outcome: TopicsOutcome] =

@@ -5,7 +5,7 @@
 ## parsing are pure and unit-tested; only `distillTopics` touches the network.
 
 import std/[json, strutils, sequtils, times]
-import ../model, ../config
+import ../model, ../config, ../i18n
 import winhttp_backend
 import ./aiservice
 
@@ -41,16 +41,7 @@ proc cleanTopics*(raw: seq[string], exclude: seq[string] = @[]): seq[string] =
     result.add(clipped)
     if result.len >= MaxTopics: break
 
-const TopicsSystemPrompt = """Verdichtet Leseverhalten zu Themenlisten. Eingabe: bisherige Listen, Titel gemerkter/geoeffneter Artikel (positiv), Titel ausgeblendeter Artikel (negativ). Ausgabe NUR JSON:
-{"boost_topics":["Thema"],"suppress_topics":["Thema"]}
-
-| Feld | Regel |
-|---|---|
-| boost_topics | max. 8 kurze deutsche Themen (1-3 Woerter), die der Leser haeufiger sehen will |
-| suppress_topics | max. 8 kurze deutsche Themen, die er seltener sehen will |
-| alle | Thema stuetzt sich auf mehrere Titel oder folgt eindeutig aus einem; bisherige Eintraege behalten, solange nicht widerlegt; nie in beiden Listen; keine Namen von Privatpersonen |"""
-
-proc buildTopicsRequest*(positive, negative: seq[string], current: TopicHints, model: string): string =
+proc buildTopicsRequest*(positive, negative: seq[string], current: TopicHints, model: string, texts: PromptTexts = promptTexts()): string =
   proc bullets(titles: seq[string]): string =
     titles.mapIt("- " & it.replace('\n', ' ')).join("\n")
   let schema = %*{
@@ -59,12 +50,13 @@ proc buildTopicsRequest*(positive, negative: seq[string], current: TopicHints, m
                    "suppress_topics": {"type": "array", "items": {"type": "string"}}},
     "required": ["boost_topics", "suppress_topics"],
     "additionalProperties": false}
-  let userText = "Bisher: Boost: [" & current.boost.join(", ") & "] Suppress: [" & current.suppress.join(", ") & "]\n" &
-                 "Positiv:\n" & bullets(positive) & "\nNegativ:\n" & bullets(negative) & "\n"
+  let userText = texts.topicsSoFar & ": Boost: [" & current.boost.join(", ") & "] Suppress: [" & current.suppress.join(", ") & "]\n" &
+                 texts.topicsPositive & ":\n" & bullets(positive) & "\n" & texts.topicsNegative & ":\n" & bullets(negative) & "\n"
   $(%*{
     "model": model,
     "temperature": 0,
-    "messages": [{"role": "system", "content": TopicsSystemPrompt}, {"role": "user", "content": userText}],
+    "messages": [{"role": "system", "content": texts.topicsSystem},
+                 {"role": "user", "content": userText}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "user_interests", "strict": true, "schema": schema}}})
 
@@ -92,7 +84,7 @@ proc parseTopicsResponse*(body: string): TopicsOutcome =
   except CatchableError as err:
     TopicsOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 
-proc distillTopics*(ai: AiSettings, positive, negative: seq[string], current: TopicHints): TopicsOutcome =
+proc distillTopics*(ai: AiSettings, positive, negative: seq[string], current: TopicHints, texts: PromptTexts): TopicsOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread.
   if positive.len == 0 and negative.len == 0: return TopicsOutcome(ok: false, error: "no signals")
   let apiKey = effectiveApiKey(ai)
@@ -101,7 +93,7 @@ proc distillTopics*(ai: AiSettings, positive, negative: seq[string], current: To
   try:
     session = openSession("Newsboard/1.0")
     let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
-                                buildTopicsRequest(positive, negative, current, ai.model), apiKey)
+                                buildTopicsRequest(positive, negative, current, ai.model, texts), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return TopicsOutcome(ok: false, error: "HTTP " & $response.statusCode)
     result = parseTopicsResponse(response.body)

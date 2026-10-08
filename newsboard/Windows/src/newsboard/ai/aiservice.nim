@@ -12,7 +12,7 @@
 ## and the caller simply keeps the raw RSS data (see applyRatings).
 
 import std/[json, strutils, sequtils, times, tables, sets, math]
-import ../model, ../config, ../dedup
+import ../model, ../config, ../dedup, ../i18n
 import winhttp_backend
 
 const
@@ -69,22 +69,82 @@ proc clip*(text: string, maxChars: int): string =
   if wordEnd > 0: cut = wordEnd
   trimmed[0 ..< cut].strip() & "..."
 
-proc ageLabel*(articleTime, now: Time): string =
-  ## Age of an article for the prompt: "vor 20 Min", "vor 3 Std", "vor 2 Tagen", else "unbekannt".
-  if articleTime.toUnix() <= 0: return "unbekannt"
+type
+  PromptTexts* = object
+    ## Every language-dependent piece of the AI requests as plain strings. The worker thread gets this object by
+    ## value (it must not read the translation catalogue itself); `promptTexts()` builds it on the main thread.
+    systemHead*, systemReasoning*, systemTail*, calibration*: string
+    categories*, preferred*, avoid*, interests*, timeLabel*, clicks*, sources*, known*, newStories*: string
+    ageJustNow*, ageUnknown*, ageMinutes*, ageHours*, ageDay*, ageDays*: string   # the age patterns hold {0}
+    weekdays*: array[7, string]
+    topicsSystem*, topicsSoFar*, topicsPositive*, topicsNegative*: string
+
+proc promptTexts*(): PromptTexts =
+  ## The prompts and labels in the current language (the English text where a translation is missing).
+  PromptTexts(
+    systemHead: tr("""Editor: prioritises headlines. Input per line: id|source code|age|title|teaser (codes: "Sources:"). Output ONLY JSON, one entry per id to rate, do not rate known stories (ids > 1000):
+{"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
+{"i":"id",
+"c":"category: 1-2 English words; first Preferred, then existing categories (Avoid: if a story fits there, use exactly that name); only if none fits and fewer than 8 categories exist, create a new one, otherwise the literal word Sonstiges",
+"s":"importance_score 1-10: 9-10 crisis, disaster, breaking news, very broad impact; 7-8 nationally significant; 4-6 routine, background, analysis; 1-3 local, tabloid, advertising. Use the whole scale, mostly 3-6",
+"u":"one_line_summary: one English sentence, max. 120 characters, without repeating the title; ONLY if s >= 6, otherwise empty",
+"r":"story_ref: the same concrete event in several lines (known ones too): give all of them the id of the most informative one (prefer known ones), otherwise their own id",
+"h":"headline: neutral English headline, max. 90 characters; ONLY if s >= 7 or r != i, otherwise empty",
+"t":"timeless: true ONLY for an exclusive interview or in-depth analysis whose value does not decay with the day",
+"k":"content_type: breaking (breaking news, first report) / analysis (in-depth analysis with own research) / roundup (link dump, review, podcast) / sponsored (advertising, giveaway) / standard (the rest, when in doubt)""""),
+    systemReasoning: tr(""",
+"w":"reasoning: one English sentence, max. 100 characters""""),
+    systemTail: tr("""}
+Rules:
+{"Age":"s rates independently of age (the app factors in freshness itself: bonus < 6 h, penalty > 24 h); use the time only for dates in the title",
+"Penalty":"s -2 (min. 1) for opinion pieces (comment, column), clickbait (superlatives, question as headline), stories without substance (nothing new, empty teaser); in addition to the bands",
+"Clicks":"much-clicked categories/sources: s at most +1-2, never downgrade",
+"Interests":"matching stories higher, do not downgrade the others",
+"Boost/Suppress":"learned topics: matching s +1-2 resp. -1-2, otherwise unchanged; s stays in 1..10"}"""),
+    calibration: tr("""Calibration examples [title,age,s]:
+[["Severe earthquake shakes major city, hundreds feared dead","1 h",10],
+["Parliament passes law with noticeable consequences for millions of households","3 h",7],
+["Study: industry expects slightly rising sales","5 h",5],
+["Manufacturer releases software update","2 h",3],
+["Local club celebrates 50th anniversary","4 h",1]]"""),
+    categories: trc("ai", "Categories"), preferred: trc("ai", "Preferred"), avoid: trc("ai", "Avoid"),
+    interests: trc("ai", "Interests"), timeLabel: trc("ai", "Time"), clicks: trc("ai", "Clicks"),
+    sources: trc("ai", "Sources"), known: trc("ai", "Known (story_ref only)"), newStories: trc("ai", "New"),
+    ageJustNow: trc("ai", "just now"), ageUnknown: trc("ai", "unknown"), ageMinutes: trc("ai", "{0} min ago"),
+    ageHours: trc("ai", "{0} h ago"), ageDay: trc("ai", "{0} day ago"), ageDays: trc("ai", "{0} days ago"),
+    weekdays: [trc("ai", "Monday"), trc("ai", "Tuesday"), trc("ai", "Wednesday"), trc("ai", "Thursday"),
+               trc("ai", "Friday"), trc("ai", "Saturday"), trc("ai", "Sunday")],
+    topicsSystem: tr("""Condenses reading behaviour into topic lists. Input: previous lists, titles of saved/opened articles (positive), titles of hidden articles (negative). Output ONLY JSON:
+{"boost_topics":["Topic"],"suppress_topics":["Topic"]}
+
+| Field | Rule |
+|---|---|
+| boost_topics | max. 8 short English topics (1-3 words) the reader wants to see more often |
+| suppress_topics | max. 8 short English topics he wants to see less often |
+| all | topic rests on several titles or follows clearly from one; keep previous entries unless contradicted; never in both lists; no names of private persons |"""),
+    topicsSoFar: trc("ai", "So far"), topicsPositive: trc("ai", "Positive"), topicsNegative: trc("ai", "Negative"))
+
+proc fillIn*(pattern: string, args: varargs[string, `$`]): string =
+  ## {0}, {1} ... replaced by the arguments.
+  result = pattern
+  for index, value in args: result = result.replace("{" & $index & "}", value)
+
+proc ageLabel*(articleTime, now: Time, texts: PromptTexts = promptTexts()): string =
+  ## Age of an article for the prompt: "20 min ago", "3 h ago", "2 days ago", else "unknown" (in the language of `texts`).
+  if articleTime.toUnix() <= 0: return texts.ageUnknown
   let ageSeconds = (now - articleTime).inSeconds
-  if ageSeconds < 0: "gerade eben"
-  elif ageSeconds < 3600: "vor " & $max(ageSeconds div 60, 1) & " Min"
-  elif ageSeconds < 86400: "vor " & $(ageSeconds div 3600) & " Std"
+  if ageSeconds < 0: texts.ageJustNow
+  elif ageSeconds < 3600: fillIn(texts.ageMinutes, max(ageSeconds div 60, 1))
+  elif ageSeconds < 86400: fillIn(texts.ageHours, ageSeconds div 3600)
   else:
     let days = ageSeconds div 86400
-    "vor " & $days & (if days == 1: " Tag" else: " Tagen")
+    fillIn(if days == 1: texts.ageDay else: texts.ageDays, days)
 
 proc toAiItems*(articles: seq[Headline], now: Time = getTime(),
-                snippetChars: int = MaxSnippetChars): seq[AiItem] =
+                snippetChars: int = MaxSnippetChars, texts: PromptTexts = promptTexts()): seq[AiItem] =
   for position, article in articles:
     result.add(AiItem(id: position + 1, source: article.feedTitle.replace("|", "/"),
-                      age: ageLabel(article.displayTime(), now),
+                      age: ageLabel(article.displayTime(), now, texts),
                       title: clip(article.title, MaxTitleChars).replace("|", "/"),
                       snippet: (if snippetChars > 0: clip(article.summary, snippetChars).replace("|", "/") else: "")))
 
@@ -101,7 +161,7 @@ proc plausiblySameStory*(firstWords, secondWords: HashSet[string]): bool =
   shared >= 3 or shared.float / (firstWords.len + secondWords.len - shared).float >= 0.12
 
 proc knownContext*(board: seq[Headline], excludeIdx: seq[int], newItems: seq[Headline] = @[],
-                   now: Time = getTime()): tuple[items: seq[AiItem], indices: seq[int]] =
+                   now: Time = getTime(), texts: PromptTexts = promptTexts()): tuple[items: seq[AiItem], indices: seq[int]] =
   ## Recently rated story leads (newest first, `board` is kept newest-first) sent as context so a
   ## new article about the same event can attach to them. With `newItems` only the ones that look
   ## related to at least one new article are sent (saves input tokens on every request); without
@@ -117,11 +177,11 @@ proc knownContext*(board: seq[Headline], excludeIdx: seq[int], newItems: seq[Hea
       let candidateWords = contentWords(candidate)
       if not newWords.anyIt(plausiblySameStory(candidateWords, it)): continue
     result.items.add(AiItem(id: KnownIdBase + 1 + result.items.len, source: candidate.feedTitle.replace("|", "/"),
-                            age: ageLabel(candidate.displayTime(), now),
+                            age: ageLabel(candidate.displayTime(), now, texts),
                             title: clip(candidate.title, MaxKnownTitleChars).replace("|", "/")))
     result.indices.add(boardIndex)
 
-proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string], legend: string] =
+proc sourceCodes*(items, known: seq[AiItem], sourcesLabel: string = "Sources"): tuple[codes: Table[string, string], legend: string] =
   ## Short codes (S1, S2, ...) for the source names in a request, in order of
   ## first appearance, plus the legend line. Saves the repeated long names in
   ## every item line. Unnamed sources share the code "S0".
@@ -132,7 +192,7 @@ proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string]
       let code = "S" & $(result.codes.len + 1)
       result.codes[item.source] = code
       parts.add(code & "=" & item.source)
-  result.legend = if parts.len > 0: "Quellen: " & parts.join(", ") & "\n" else: ""
+  result.legend = if parts.len > 0: sourcesLabel & ": " & parts.join(", ") & "\n" else: ""
 
 proc cleanCategory*(raw: string, known: seq[string] = @[]): string =
   ## A category name from the model: single line, at most MaxCategoryChars, empty -> FallbackCategory;
@@ -140,6 +200,9 @@ proc cleanCategory*(raw: string, known: seq[string] = @[]): string =
   let single = raw.splitWhitespace().join(" ")
   let clipped = if single.len > MaxCategoryChars: clip(single, MaxCategoryChars).strip(chars = {'.', ' '}) else: single
   if clipped.len == 0: return FallbackCategory
+  # an English answer for "nothing fits" is still the (stored) fallback, never a tab of its own
+  for synonym in ["other", "misc", "miscellaneous", "others", "sonstige", "sonstiges"]:
+    if clipped.toLowerAscii() == synonym: return FallbackCategory
   for name in known:
     if sameCategory(name, clipped): return name
   clipped
@@ -149,51 +212,24 @@ const
   MinClicksForStats* = 5     # fewer clicks than this are noise, not sent
   MaxStatEntries*   = 6      # top categories / sources listed in the prompt
 
-const CalibrationExamples* = """Kalibrierungsbeispiele [Titel,Alter,s]:
-[["Schweres Erdbeben erschuettert Grossstadt, hunderte Tote befuerchtet","1 Std",10],
-["Bundestag beschliesst Gesetz mit spuerbaren Folgen fuer Millionen Haushalte","3 Std",7],
-["Studie: Branche erwartet leicht steigende Umsaetze","5 Std",5],
-["Hersteller veroeffentlicht Software-Update","2 Std",3],
-["Heimatverein feiert 50-jaehriges Bestehen","4 Std",1]]"""
-
-const
-  SystemPromptHead = """Redakteur: priorisiert Schlagzeilen. Eingabe je Zeile: id|Quellencode|Alter|Titel|Teaser (Codes: "Quellen:"). Ausgabe NUR JSON, je zu bewertender id ein Eintrag, bekannte Meldungen (ids > 1000) nicht bewerten:
-{"items":[{"i":1,"c":"Kategorie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
-{"i":"id",
-"c":"category: 1-2 deutsche Woerter; zuerst Bevorzugt, dann vorhandene Kategorien (Vermeiden: passt eine Meldung dorthin, genau diesen Namen nehmen); nur wenn keine passt und weniger als 8 Kategorien existieren, eine neue anlegen, sonst Sonstiges",
-"s":"importance_score 1-10: 9-10 Krise, Katastrophe, Eilmeldung, sehr breite Wirkung; 7-8 ueberregional bedeutsam; 4-6 Routine, Hintergrund, Analyse; 1-3 Lokales, Boulevard, Werbung. Ganze Skala, meist 3-6",
-"u":"one_line_summary: deutscher Satz, max. 120 Zeichen, ohne Titelwiederholung; NUR wenn s >= 6, sonst leer",
-"r":"story_ref: dasselbe konkrete Ereignis in mehreren Zeilen (auch bekannte): bei allen die id der informativsten (bekannte bevorzugt), sonst eigene id",
-"h":"headline: neutrale deutsche Ueberschrift, max. 90 Zeichen; NUR wenn s >= 7 oder r != i, sonst leer",
-"t":"timeless: true NUR bei Exklusiv-Interview oder Tiefenanalyse, deren Wert nicht mit dem Tag verfaellt",
-"k":"content_type: breaking (Eilmeldung, Erstbericht) / analysis (Tiefenanalyse mit eigener Recherche) / roundup (Linkschleuder, Rueckblick, Podcast) / sponsored (Werbung, Gewinnspiel) / standard (Rest, im Zweifel)""""
-  SystemPromptReasoning = """,
-"w":"reasoning: ein deutscher Satz, max. 100 Zeichen""""
-  SystemPromptTail = """}
-Regeln:
-{"Alter":"s bewertet unabhaengig vom Alter (die App rechnet Aktualitaet selbst ein: Bonus < 6 Std, Abzug > 24 Std); Zeit nur fuer Zeitangaben im Titel",
-"Abzug":"s -2 (min. 1) bei Meinungsstuecken (Kommentar, Kolumne), Clickbait (Superlative, Frage als Schlagzeile), Meldungen ohne Substanz (keine Neuigkeit, leerer Teaser); zusaetzlich zu den Baendern",
-"Klicks":"viel geklickte Kategorien/Quellen: s hoechstens +1-2, nie abwerten",
-"Interessen":"passende Meldungen hoeher, andere nicht abwerten",
-"Boost/Suppress":"gelernte Themen: passend s +1-2 bzw. -1-2, sonst unveraendert; s bleibt in 1..10"}"""
-
-proc systemPrompt*(reasoning: bool): string =
+proc systemPrompt*(reasoning: bool, texts: PromptTexts = promptTexts()): string =
   ## Intro + one-line example, field rules as a JSON object (the reasoning field is spliced in as its last
-  ## key), rule object, calibration examples. Every part is a plain constant, so the longest possible prefix stays identical.
-  SystemPromptHead & (if reasoning: SystemPromptReasoning else: "") & "\n" &
-    SystemPromptTail & "\n\n" & CalibrationExamples
+  ## key), rule object, calibration examples. Every part is a plain text, so the longest possible prefix stays
+  ## identical between requests of one language (the language swaps the whole text, nothing else varies).
+  texts.systemHead & (if reasoning: texts.systemReasoning else: "") & "\n" &
+    texts.systemTail & "\n\n" & texts.calibration
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
                        interests: string = "", clicks: ClickStats = ClickStats(),
                        known: seq[AiItem] = @[], reasoning: bool = false,
                        now: Time = getTime(), topics: TopicHints = TopicHints(),
-                       preferred: seq[string] = @[], avoided: seq[string] = @[]): string =
+                       preferred: seq[string] = @[], avoided: seq[string] = @[],
+                       texts: PromptTexts = promptTexts()): string =
   let cats = categories.filterIt(it.len > 0)
-  const weekdays = ["Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag", "Sonntag"]
   let local = now.local()
-  let nowLine = "Zeit: " & local.format("yyyy-MM-dd HH:mm") & " " & weekdays[ord(local.weekday)] & "\n"
+  let nowLine = texts.timeLabel & ": " & local.format("yyyy-MM-dd HH:mm") & " " & texts.weekdays[ord(local.weekday)] & "\n"
   let interest = clip(interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
-  let interestLine = if interest.len > 0: "Interessen: " & interest & "\n" else: ""
+  let interestLine = if interest.len > 0: texts.interests & ": " & interest & "\n" else: ""
   let topicLines = if topics.boost.len + topics.suppress.len == 0: "" else:
                      "Boost: [" & topics.boost.join(", ") & "] Suppress: [" & topics.suppress.join(", ") & "]\n"
   var clickLine = ""
@@ -201,21 +237,22 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     proc formatStats(entries: seq[tuple[name: string, n: float]]): string =
       entries[0 ..< min(entries.len, MaxStatEntries)].mapIt(it.name.replace("|", "/") & " " & formatFloat(it.n, ffDecimal, 1)).join(", ")
     var parts: seq[string]
-    if clicks.categories.len > 0: parts.add("Kategorien[" & formatStats(clicks.categories) & "]")
-    if clicks.sources.len > 0: parts.add("Quellen[" & formatStats(clicks.sources) & "]")
+    if clicks.categories.len > 0: parts.add(texts.categories & "[" & formatStats(clicks.categories) & "]")
+    if clicks.sources.len > 0: parts.add(texts.sources & "[" & formatStats(clicks.sources) & "]")
     if parts.len > 0:
-      clickLine = "Klicks: " & $clicks.total & " " & parts.join(" ") & "\n"
-  let (codes, legend) = sourceCodes(items, known)
+      clickLine = texts.clicks & ": " & $clicks.total & " " & parts.join(" ") & "\n"
+  let (codes, legend) = sourceCodes(items, known, texts.sources)
   template code(source: string): string = codes.getOrDefault(source, "S0")
   var lines = ""
   for item in items:
-    lines.add($item.id & "|" & code(item.source) & "|" & (if item.age.len > 0: item.age else: "unbekannt") & "|" &
+    lines.add($item.id & "|" & code(item.source) & "|" & (if item.age.len > 0: item.age else: texts.ageUnknown) & "|" &
               item.title & "|" & item.snippet & "\n")
   var knownBlock = ""
   if known.len > 0:
-    knownBlock = "Bekannt (nur story_ref):\n"
+    knownBlock = texts.known & ":\n"
     for knownItem in known:
-      knownBlock.add($knownItem.id & "|" & code(knownItem.source) & "|" & (if knownItem.age.len > 0: knownItem.age else: "unbekannt") & "|" & knownItem.title & "\n")
+      knownBlock.add($knownItem.id & "|" & code(knownItem.source) & "|" &
+                     (if knownItem.age.len > 0: knownItem.age else: texts.ageUnknown) & "|" & knownItem.title & "\n")
   # Short property names: the model repeats them for every item, and output tokens are the
   # expensive ones (the field table and the one-line example in the system prompt explain them).
   var itemProps = %*{
@@ -242,16 +279,16 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: strin
     "model": model,
     "temperature": 0,
     "messages": [
-      {"role": "system", "content": systemPrompt(reasoning)},
+      {"role": "system", "content": systemPrompt(reasoning, texts)},
       {"role": "user", "content":
         # static lines first, then the ones that change per request: together with the system
         # prompt and the schema this keeps the longest possible prefix identical between
         # requests, which the API caches at a discount (from 1024 tokens on)
-        "Kategorien: [" & cats.join(", ") & "]\n" &
-        (if preferred.len > 0: "Bevorzugt: [" & preferred.join(", ") & "]\n" else: "") &
-        (if avoided.len > 0: "Vermeiden: [" & avoided.join(", ") & "]\n" else: "") &
+        texts.categories & ": [" & cats.join(", ") & "]\n" &
+        (if preferred.len > 0: texts.preferred & ": [" & preferred.join(", ") & "]\n" else: "") &
+        (if avoided.len > 0: texts.avoid & ": [" & avoided.join(", ") & "]\n" else: "") &
         interestLine & topicLines & nowLine & clickLine &
-        legend & knownBlock & "Neu:\n" & lines}],
+        legend & knownBlock & texts.newStories & ":\n" & lines}],
     "response_format": {"type": "json_schema",
                         "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
 
@@ -415,10 +452,10 @@ proc pendingForAi*(board: seq[Headline], maxBatch: int, maxAgeHours: int = 0,
 proc chatUrl*(baseUrl: string): string =
   baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
 
-proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
+proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string], texts: PromptTexts,
                 clicks: ClickStats = ClickStats(), known: seq[AiItem] = @[],
                 topics: TopicHints = TopicHints()): AiOutcome =
-  ## One HTTPS request. Never raises. Safe to call from a worker thread.
+  ## One HTTPS request. Never raises. Safe to call from a worker thread (the texts come in as a value).
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
   let apiKey = effectiveApiKey(ai)
   if not ai.enabled or apiKey.len == 0: return AiOutcome(ok: false, error: "no api key")
@@ -429,7 +466,8 @@ proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
                             buildRequestBody(items, categories, ai.model, ai.interests,
                                              if ai.useClicks: clicks else: ClickStats(),
                                              known, ai.reasoning, topics = (if ai.useClicks: topics else: TopicHints()),
-                                             preferred = ai.preferredCategories, avoided = ai.avoidedCategories), apiKey)
+                                             preferred = ai.preferredCategories, avoided = ai.avoidedCategories,
+                                             texts = texts), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return AiOutcome(ok: false, error: "HTTP " & $response.statusCode)
     result = parseAiResponse(response.body, items.mapIt(it.id), categories, known.mapIt(it.id))

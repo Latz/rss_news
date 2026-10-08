@@ -2,6 +2,7 @@
 // One Bridge per dialog window: its own ImGui context, own backends, drawing into the window's
 // DirectComposition swapchain (created in Nim by ui/gpu.nim). All widget functions act on the
 // *current* context, selected by br_begin.
+#include <string>
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
@@ -22,6 +23,7 @@ struct Bridge {
   HWND hwnd = nullptr;
   ImFont* fontNormal = nullptr;
   ImFont* fontSmall = nullptr;
+  float sizeNormal = 0, sizeSmall = 0;
   float tint[4] = {0.08f, 0.09f, 0.12f, 0.74f};   // premultiplied in br_end
   bool dark = true;
   int width = 0, height = 0;
@@ -34,6 +36,11 @@ ImVec4 rgb(int c, float a = 1.0f) {
 }
 
 Bridge* g_current = nullptr;
+
+bool fileExists(const char* path) {
+  DWORD attributes = GetFileAttributesA(path);
+  return attributes != INVALID_FILE_ATTRIBUTES && !(attributes & FILE_ATTRIBUTE_DIRECTORY);
+}
 
 }  // namespace
 
@@ -51,11 +58,27 @@ void* br_create(void* hwnd, void* device, void* swapchain, const char* fontPath,
   ImGuiIO& io = ImGui::GetIO();
   io.IniFilename = nullptr;
   io.LogFilename = nullptr;
-  static const ImWchar ranges[] = {0x0020, 0x00FF, 0x2010, 0x2030, 0x20AC, 0x20AC, 0x2190, 0x2193, 0x25B2, 0x25B2, 0};
-  b->fontNormal = io.Fonts->AddFontFromFileTTF(fontPath, sizeNormal, nullptr, ranges);
-  if (!b->fontNormal) b->fontNormal = io.Fonts->AddFontDefault();
-  b->fontSmall = io.Fonts->AddFontFromFileTTF(fontPath, sizeSmall, nullptr, ranges);
-  if (!b->fontSmall) b->fontSmall = b->fontNormal;
+  // Dear ImGui 1.92 rasterises glyphs on demand, so there is no list of characters to maintain: Segoe UI covers Latin,
+  // Greek, Cyrillic and Vietnamese, and the fonts below are merged in as fall-backs for what it lacks (Chinese and
+  // Japanese kanji, kana, Hangul). They are only read when a text really uses such a character. A missing file is skipped.
+  b->sizeNormal = sizeNormal;
+  b->sizeSmall = sizeSmall;
+  b->fontNormal = fileExists(fontPath) ? io.Fonts->AddFontFromFileTTF(fontPath, sizeNormal) : nullptr;
+  if (!b->fontNormal) {
+    b->fontNormal = io.Fonts->AddFontDefault();
+  } else {
+    std::string folder(fontPath);
+    folder = folder.substr(0, folder.find_last_of("\\/") + 1);
+    static const char* const fallbacks[] = {"msyh.ttc", "malgun.ttf", "YuGothR.ttc"};
+    for (const char* name : fallbacks) {
+      std::string path = folder + name;
+      if (!fileExists(path.c_str())) continue;
+      ImFontConfig config;
+      config.MergeMode = true;
+      io.Fonts->AddFontFromFileTTF(path.c_str(), sizeNormal, &config);
+    }
+  }
+  b->fontSmall = b->fontNormal;   // one font, two sizes (PushFont below)
   if (!ImGui_ImplWin32_Init(hwnd) || !ImGui_ImplDX11_Init(b->dev, b->devCtx)) {
     ImGui::DestroyContext(b->ctx);
     delete b;
@@ -152,7 +175,7 @@ void br_begin(void* handle, int width, int height) {
   ImGui_ImplDX11_NewFrame();
   ImGui_ImplWin32_NewFrame();
   ImGui::NewFrame();
-  ImGui::PushFont(b->fontNormal);
+  ImGui::PushFont(b->fontNormal, b->sizeNormal);
   ImGui::SetNextWindowPos(ImVec2(0, 0));
   ImGui::SetNextWindowSize(ImVec2((float)width, (float)height));
   ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
@@ -167,7 +190,7 @@ void br_end(void* handle, float radius) {
   ImGui::PopFont();
   ImDrawList* fg = ImGui::GetForegroundDrawList();
   const float k = b->dark ? 1.0f : 0.0f;
-  fg->AddRect(ImVec2(0.5f, 0.5f), ImVec2(b->width - 0.5f, b->height - 0.5f), ImGui::GetColorU32(ImVec4(k, k, k, 0.15f)), radius, 0, 1.0f);
+  fg->AddRect(ImVec2(0.5f, 0.5f), ImVec2(b->width - 0.5f, b->height - 0.5f), ImGui::GetColorU32(ImVec4(k, k, k, 0.15f)), radius, 1.0f, 0);   // 1.92.8 swapped thickness and flags
   fg->AddLine(ImVec2(radius, 1.5f), ImVec2(b->width - radius, 1.5f), ImGui::GetColorU32(ImVec4(1, 1, 1, b->dark ? 0.30f : 0.95f)), 1.0f);
   ImGui::Render();
 
@@ -242,7 +265,7 @@ void br_text_wrapped(const char* s, float wrap) {
 
 // Small grey help text, wrapped to `wrap` pixels (0 = to the end of the line).
 void br_help(const char* s, float wrap) {
-  ImGui::PushFont(g_current->fontSmall);
+  ImGui::PushFont(g_current->fontSmall, g_current->sizeSmall);
   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
   ImGui::PushTextWrapPos(wrap > 0 ? ImGui::GetCursorPosX() + wrap : 0.0f);
   ImGui::TextUnformatted(s);
