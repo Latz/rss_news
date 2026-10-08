@@ -26,6 +26,18 @@ const
   FieldWidth = ContentWidth - FieldX - 14
   FeedFieldCapacity = 512    # bytes of a feed row's name / URL field
 
+type
+  DaemonChoice* = object
+    ## The "FeedDaemon" tab's result: none (own fetching only), the local daemon, or an external one over HTTP.
+    useLocal*, useRemote*: bool
+    url*, token*: string
+
+  DaemonHooks* = object
+    initial*: DaemonChoice
+    localFound*: proc (): bool                        ## pings the local daemon (blocks briefly)
+    testRemote*: proc (url, token: string): string    ## "" = connection ok, else the reason (blocks)
+    onSave*: proc (choice: DaemonChoice)              ## applied with OK
+
 type FeedRow = object
   enabled: bool
   name, url: string          # fixed-size edit buffers
@@ -59,6 +71,10 @@ var
   gOnTheme: proc (mode: int, save: bool)
   gGetLanguage: proc (): string
   gOnLanguage: proc (code: string, save: bool)
+  gDaemon: DaemonHooks
+  gLocalFound: bool          # the FeedDaemon tab: a local daemon answered when the window opened / on "Search again"
+  gUseLocal, gUseRemote: bool
+  gDaemonUrl, gDaemonToken: string   # fixed-size edit buffers
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
@@ -200,6 +216,50 @@ proc drawAiTab(dialog: GlassDialog) =
         dialog.runAfterFrame(runTest)   # the request blocks; show "Teste …" first
   endCard()
 
+proc daemonChoice(): DaemonChoice =
+  ## What the tab currently says. A section that is not shown cannot be on.
+  DaemonChoice(useLocal: gUseLocal and gLocalFound, useRemote: gUseRemote,
+               url: fromBuffer(gDaemonUrl).strip(), token: fromBuffer(gDaemonToken).strip())
+
+proc probeLocal() =
+  gLocalFound = not gDaemon.localFound.isNil and gDaemon.localFound()
+  if not gLocalFound: gUseLocal = false
+
+proc runDaemonTest() =
+  let choice = daemonChoice()
+  if choice.url.len == 0 or gDaemon.testRemote.isNil:
+    gStatus = tr("Enter the address of the external FeedDaemon."); return
+  let reason = gDaemon.testRemote(normalizeDaemonUrl(choice.url), choice.token)
+  gStatus = if reason.len == 0: tr("Connection ok.") else: trf("Connection failed: {0}", reason)
+
+proc drawDaemonTab(dialog: GlassDialog) =
+  let showRemote = not gLocalFound or gUseRemote
+  if beginCard("##daemon", 14, ContentY, ContentWidth, ContentHeight):
+    cursor(14, 14)
+    imguilite.text(if gLocalFound: tr("A local FeedDaemon was found.") else: tr("No local FeedDaemon found."))
+    cursor(ContentWidth - 14 - 150, 8)
+    if button(tr("Search again"), 150, 32): dialog.runAfterFrame(probeLocal)
+    if gLocalFound:
+      cursor(14, 52)
+      if checkbox(tr("Use the local FeedDaemon"), gUseLocal) and gUseLocal: gUseRemote = false
+      cursor(14, 80); help(tr("The daemon fetches the feeds for all programs; the board only reads the result."),
+                           ContentWidth - 28)
+    if showRemote:
+      let top = if gLocalFound: 124'f32 else: 52'f32
+      cursor(14, top)
+      if checkbox(tr("Connect to an external FeedDaemon"), gUseRemote) and gUseRemote: gUseLocal = false
+      label(tr("Address"), top + 36)
+      cursor(FieldX, top + 36); itemWidth(FieldWidth); discard input("##daemonurl", gDaemonUrl)
+      cursor(FieldX, top + 64); help(tr("e.g. http://server:8765 – over the internet use https or a VPN/SSH tunnel."), FieldWidth)
+      label(tr("Token"), top + 96)
+      cursor(FieldX, top + 96); itemWidth(FieldWidth); discard input("##daemontoken", gDaemonToken, password = true)
+      cursor(FieldX, top + 124); help(tr("Created on the server with: feeddaemon token create newsboard"), FieldWidth)
+      cursor(ContentWidth - 14 - 150, top + 156)
+      if button(tr("Test connection"), 150, 32):
+        gStatus = tr("Testing …")
+        dialog.runAfterFrame(runDaemonTest)
+  endCard()
+
 proc drawCategoriesTab() =
   let innerWidth = ContentWidth - 28
   if beginCard("##categories", 14, ContentY, ContentWidth, ContentHeight):
@@ -252,6 +312,8 @@ proc drawContents(dialog: GlassDialog) =
       drawAiTab(dialog); endTab()
     if beginTab(tr("Categories") & "##categories"):
       drawCategoriesTab(); endTab()
+    if beginTab(tr("FeedDaemon") & "##daemon"):
+      drawDaemonTab(dialog); endTab()
     endTabBar()
 
   # -- status line and footer --------------------------------------------------------------------
@@ -268,6 +330,7 @@ proc drawContents(dialog: GlassDialog) =
       gStatus = tr("At least one valid feed is needed (tab “Feeds”).")
     else:
       if not gSave.isNil: gSave(currentSettings())
+      if not gDaemon.onSave.isNil: gDaemon.onSave(daemonChoice())
       if feeds != gOriginalFeeds and not gSaveFeeds.isNil: gSaveFeeds(feeds)
       dialog.requestClose()
   sameLine()
@@ -284,7 +347,7 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          getDebug: proc (): string, getOpacity: proc (): int,
                          onOpacity: proc (percent: int, save: bool), getTheme: proc (): int,
                          onTheme: proc (mode: int, save: bool), getLanguage: proc (): string,
-                         onLanguage: proc (code: string, save: bool)) =
+                         onLanguage: proc (code: string, save: bool), daemon: DaemonHooks) =
   if gOpen:
     discard SetForegroundWindow(gDialog.hwnd); return
   gOpen = true
@@ -301,6 +364,12 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gOnTheme = onTheme
   gGetLanguage = getLanguage
   gOnLanguage = onLanguage
+  gDaemon = daemon
+  gUseLocal = daemon.initial.useLocal
+  gUseRemote = daemon.initial.useRemote
+  gDaemonUrl = toBuffer(daemon.initial.url, 512)
+  gDaemonToken = toBuffer(daemon.initial.token, 512)
+  probeLocal()
   gOriginalFeeds = feeds
   gRows = @[]
   for feed in feeds:

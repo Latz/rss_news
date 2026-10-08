@@ -1,8 +1,9 @@
 ## The board's side of the feeddaemon link: what comes out of the daemon's feeds.db becomes Headlines for the
 ## existing merge pipeline (store.mergeNew), and the feed list travels both ways between feeds.json and the daemon.
 ## The fetching itself (daemon or feedcore) is chosen by feedlink; nothing here knows the pipe.
-import std/[times, os, strutils]
-import feedsdb, feedbackend, feedadapter
+import std/[times, os, strutils, json]
+import feedsdb, feedbackend, feedadapter, daemonclient
+import winhttp_backend
 import ./[model, config, i18n]
 
 const DaemonAppId* = "newsboard"
@@ -19,6 +20,30 @@ proc readDaemonArticles*(afterRowid: int64, path = daemonDbPath()): tuple[headli
   let (rows, last) = drainDaemonRows(path, afterRowid)
   result.lastRowid = last
   for row in rows: result.headlines.add row.toHeadline()
+
+proc remoteCall*(url, token: string, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
+  ## The external feeddaemon over HTTP: POST <url>/rpc with a bearer token, answered like the pipe client
+  ## (a transport failure is "daemon not reachable"). Blocks for up to the timeout: background threads only.
+  var session: HttpSession
+  try:
+    session = openSession("Newsboard/1.0")
+    let response = httpPostJson(session, url & "/rpc", 6000, $req, token)
+    if response.statusCode == 401: return %*{"ok": false, "error": "invalid or missing token"}
+    try:
+      result = parseJson(response.body)
+      if result.kind != JObject: result = %*{"ok": false, "error": "malformed reply"}
+    except CatchableError:
+      result = %*{"ok": false, "error": "HTTP " & $response.statusCode}
+  except CatchableError:
+    result = unreachable()
+  finally:
+    if session != nil: closeSession(session)
+
+proc checkRemote*(url, token: string): tuple[ok: bool, message: string] =
+  ## For the settings dialog's "Test connection": a ping with the token. Background thread only.
+  let r = remoteCall(url, token, %*{"action": "ping"})
+  if r.isOk: (true, "")
+  else: (false, if r.errorText == NotReachable: "not reachable" else: r.errorText)
 
 proc toEntries*(cfg: FeedsConfig): seq[FeedEntry] =
   for f in cfg.feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
@@ -44,7 +69,8 @@ proc localizeFeedText*(text: string): string =
       ("Built-in fetching", tr("Built-in fetching")), ("Feed daemon active", tr("Feed daemon active")),
       (" · waiting for sign-in", " · " & tr("waiting for sign-in")), (" · last fetch ", " · " & tr("last fetch") & " "),
       (" feeds · ", " " & tr("feeds") & " · "), (" unacknowledged", " " & tr("unacknowledged")), ("none yet", tr("none yet")),
-      ("daemon switched off", tr("daemon switched off")), ("daemon not found", tr("daemon not found"))]:
+      ("daemon switched off", tr("daemon switched off")), ("daemon not found", tr("daemon not found")),
+      ("External feed daemon active", tr("External feed daemon active"))]:
     result = result.replace(german, translated)
 
 proc feedLines*(info: seq[FeedInfo]): seq[string] =

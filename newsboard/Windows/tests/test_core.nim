@@ -527,6 +527,17 @@ suite "junk filter":
       check parseSettings($settingsToJson(settings)).theme == name
     check parseSettings("""{"theme": "sepia"}""").theme == "auto"
     check parseSettings("""{"theme": 3}""").theme == "auto"
+  test "feed daemon: local by default, \"never\" / \"remote\" and the external address survive a round trip":
+    let defaults = parseSettings("{}")
+    check defaults.useDaemon and not defaults.daemonRemote and defaults.daemonUrl == "" and defaults.daemonToken == ""
+    check not parseSettings("""{"feedDaemon": "never"}""").useDaemon
+    let remote = parseSettings("""{"feedDaemon": "remote", "daemonUrl": "server:8765/", "daemonToken": " abc "}""")
+    check remote.daemonRemote and not remote.useDaemon
+    check remote.daemonUrl == "http://server:8765" and remote.daemonToken == "abc"
+    let again = parseSettings($settingsToJson(remote))
+    check again.daemonRemote and again.daemonUrl == remote.daemonUrl and again.daemonToken == "abc"
+    check normalizeDaemonUrl("https://h/rpc") == "https://h" and normalizeDaemonUrl("  ") == ""
+    check parseSettings("""{"feedDaemon": 5, "daemonUrl": 7}""").daemonUrl == ""
   test "a literal None / null description is no teaser; a real teaser stays":
     check stripPlaceholder("None") == "" and stripPlaceholder(" null ") == "" and stripPlaceholder("N/A") == ""
     check stripPlaceholder("None of the above was expected.") == "None of the above was expected."

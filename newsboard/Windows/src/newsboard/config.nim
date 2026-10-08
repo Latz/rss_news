@@ -49,6 +49,9 @@ type
     language*: string       # interface language: "auto" (follow Windows) or a language code ("en", "de", "fr", "pt-BR" ...)
     windowOpacity*: int     # how opaque the main window's surface is, in percent (the rest is the blurred desktop)
     useDaemon*: bool        # "feedDaemon": "auto" (default) looks for the feeddaemon, "never" fetches on its own only
+    daemonRemote*: bool     # "feedDaemon": "remote" connects to an external feeddaemon over HTTP (daemonUrl + daemonToken)
+    daemonUrl*: string      # base URL of the external daemon, e.g. http://host:8765
+    daemonToken*: string    # its bearer token (feeddaemon token create newsboard); stored in clear text like ai.apiKey
     ai*: AiSettings
 
   FeedsConfig* = object
@@ -106,11 +109,20 @@ const
 
 const DefaultExcludedTerms* = @["Sport", "Sports", "Fußball", "Soccer"]   # excluded until the reader changes the list (an empty list stays empty)
 
+proc normalizeDaemonUrl*(url: string): string =
+  ## "host:8765" -> "http://host:8765"; trailing slashes (and a pasted "/rpc") are dropped. "" stays "".
+  result = url.strip()
+  if result.len == 0: return
+  while result.endsWith("/"): result.setLen(result.len - 1)
+  if result.endsWith("/rpc"): result.setLen(result.len - 4)
+  if "://" notin result: result = "http://" & result
+
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            heroHoldHours: 3, heroBreakScore: 10,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            windowOpacity: DefaultWindowOpacity, theme: "auto", language: "auto", useDaemon: true,
+           daemonRemote: false, daemonUrl: "", daemonToken: "",
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
                           apiKey: "", maxBatch: 40, timeoutSec: 60, useClicks: true, reasoning: false, minScore: 0, maxAgeHours: 36, snippetChars: 200, embeddings: false,
                           embeddingModel: "text-embedding-3-small", clusterThreshold: 0.82, interests: "", preferredCategories: @[],
@@ -161,7 +173,14 @@ proc parseSettings*(text: string): Settings =
     if validLanguageSetting(language): result.language = language
     var feedDaemon = "auto"
     strField(root, "feedDaemon", feedDaemon)
-    result.useDaemon = feedDaemon.toLowerAscii() != "never"
+    let daemonMode = feedDaemon.toLowerAscii()
+    result.useDaemon = daemonMode notin ["never", "remote"]
+    result.daemonRemote = daemonMode == "remote"
+    var daemonUrl = result.daemonUrl
+    strField(root, "daemonUrl", daemonUrl)
+    result.daemonUrl = normalizeDaemonUrl(daemonUrl)
+    strField(root, "daemonToken", result.daemonToken)
+    result.daemonToken = result.daemonToken.strip()
     if root.hasKey("ai") and root["ai"].kind == JObject:
       let aiNode = root["ai"]
       boolField(aiNode, "enabled", result.ai.enabled)
@@ -203,7 +222,8 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "subRows": settings.subRows, "windowX": settings.windowX, "windowY": settings.windowY,
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
     "windowOpacity": settings.windowOpacity, "theme": settings.theme, "language": settings.language,
-    "feedDaemon": (if settings.useDaemon: "auto" else: "never"),
+    "feedDaemon": (if settings.daemonRemote: "remote" elif settings.useDaemon: "auto" else: "never"),
+    "daemonUrl": settings.daemonUrl, "daemonToken": settings.daemonToken,
     "ai": {"enabled": settings.ai.enabled, "baseUrl": settings.ai.baseUrl, "model": settings.ai.model,
            "apiKey": settings.ai.apiKey, "maxBatch": settings.ai.maxBatch, "timeoutSec": settings.ai.timeoutSec,
            "interests": settings.ai.interests, "preferredCategories": settings.ai.preferredCategories, "avoidedCategories": settings.ai.avoidedCategories, "excludedTerms": settings.ai.excludedTerms,

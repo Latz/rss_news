@@ -141,3 +141,8 @@ With the feeddaemon running (`feeddaemon/Windows`, `app_id` `newsboard`) the boa
 `%APPDATA%\newsboard\feeds.db` and acknowledges them; without it the own feedcore fetch runs as before. The second
 status line names the active way; the Debug button lists the daemon's per-feed state. `settings.json`: `"feedDaemon": "never"`
 turns the search off. Details: `common/Windows/feeddaemonclient/README.md`. Extra test: `tests/test_daemon.nim`.
+The settings window's **FeedDaemon** tab shows whether a local daemon answers (use it: on/off) and, when there is none,
+lets you connect to an **external** daemon (the Linux `feeddaemon`, HTTP): address (e.g. `http://server:8765`, no TLS built in, so use https
+or a VPN/SSH tunnel) and the bearer token from `feeddaemon token create newsboard`; "Test connection" pings it. Saved as
+`"feedDaemon": "remote"`, `daemonUrl`, `daemonToken` (clear text, like the API key) and applied at once with OK. Without the
+server the board falls back to its own fetching and retries every 5 minutes. Extra test: `common/Windows/feeddaemonclient/tests/test_remote.nim`.

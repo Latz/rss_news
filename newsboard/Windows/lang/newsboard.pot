@@ -392,6 +392,10 @@ msgid "daemon not found"
 msgstr ""
 
 #: daemonfeed.nim
+msgid "External feed daemon active"
+msgstr ""
+
+#: daemonfeed.nim
 msgid "last fetch: {0}, articles at the daemon: {1}"
 msgstr ""
 
@@ -670,7 +674,7 @@ msgstr ""
 msgid "MMM d"
 msgstr ""
 
-#: messagedialog.nim
+#: messagedialog.nim settingsdialog.nim
 msgid "Address"
 msgstr ""
 
@@ -764,6 +768,56 @@ msgid "Testing …"
 msgstr ""
 
 #: settingsdialog.nim
+msgid "Enter the address of the external FeedDaemon."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Connection ok."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Connection failed: {0}"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "A local FeedDaemon was found."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "No local FeedDaemon found."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Search again"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Use the local FeedDaemon"
+msgstr ""
+
+#: settingsdialog.nim
+msgid ""
+"The daemon fetches the feeds for all programs; the board only reads the result."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Connect to an external FeedDaemon"
+msgstr ""
+
+#: settingsdialog.nim
+msgid ""
+"e.g. http://server:8765 – over the internet use https or a VPN/SSH tunnel."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Token"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Created on the server with: feeddaemon token create newsboard"
+msgstr ""
+
+#: settingsdialog.nim
 msgid "Preferred categories"
 msgstr ""
 
@@ -808,6 +862,10 @@ msgstr ""
 
 #: settingsdialog.nim
 msgid "Categories"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "FeedDaemon"
 msgstr ""
 
 #: settingsdialog.nim

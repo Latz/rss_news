@@ -8,6 +8,7 @@ import winim/lean
 import winim/shell
 import winsys
 import feedlink, feedbackend
+from daemonclient import daemonCall, isOk
 import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n]
 import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings, topics]
@@ -222,6 +223,30 @@ proc onFetchDone() =
       for item in feedResult.items: fetched.add(item.toHeadline())
   takeFetched(fetched, ranks = true)
 
+proc linkConfig(): LinkConfig =
+  ## How the feedlink thread is started: the local pipe daemon, an external one over HTTP, or none.
+  let remote = settings.daemonRemote and settings.daemonUrl.len > 0
+  LinkConfig(appId: DaemonAppId, workDir: dataDir(), intervalMinutes: settings.refreshMinutes, maxAgeDays: 0,
+             setting: (if remote: dsRemote elif settings.useDaemon: dsAuto else: dsNever),
+             remoteUrl: settings.daemonUrl, remoteToken: settings.daemonToken, remoteCall: daemonfeed.remoteCall,
+             feeds: toEntries(feedsCfg), hwnd: int(gApp.hwnd), msg: uint32(WM_FEEDLINK))
+
+proc applyDaemonChoice(choice: DaemonChoice) =
+  ## The settings window's FeedDaemon tab: save it, and restart the link when the way of fetching changed.
+  let url = normalizeDaemonUrl(choice.url)
+  let useRemote = choice.useRemote and url.len > 0
+  let useLocal = choice.useLocal and not useRemote
+  let changed = useRemote != settings.daemonRemote or useLocal != settings.useDaemon or
+                (useRemote and (url != settings.daemonUrl or choice.token != settings.daemonToken))
+  settings.daemonRemote = useRemote
+  settings.useDaemon = useLocal
+  settings.daemonUrl = url           # kept even when switched off, so the address is not lost
+  settings.daemonToken = choice.token
+  saveSettings(settings)
+  if changed:
+    daemonRowid = 0                  # a different daemon, a different feeds.db position
+    restartLink(linkConfig())
+
 proc onFeedLink() =
   ## Events of the feedlink thread: which way is active, new articles from the daemon, feed-list changes.
   while true:
@@ -238,8 +263,13 @@ proc onFeedLink() =
       if event.mode == fmBuiltin: doRefresh(manual = true)   # the own fetching takes over now
       else: linkRequestInfo()
     if event.newData:
-      let (fresh, lastRowid) = readDaemonArticles(daemonRowid)
-      daemonRowid = lastRowid
+      var fresh: seq[Headline]
+      if event.articles.len > 0:         # external daemon: the articles came over HTTP
+        fresh = event.articles.map(toHeadline)
+      else:
+        let (rows, lastRowid) = readDaemonArticles(daemonRowid)
+        daemonRowid = lastRowid
+        fresh = rows
       takeFetched(fresh, ranks = false)
       linkAck(event.upTo)   # the articles are on the board and saved: acknowledge exactly that far
       linkRequestInfo()
@@ -426,7 +456,13 @@ proc main() =
       if feedStatus.len > 0: setFeedState(localizeFeedText(feedStatus))
       if save:
         settings.language = language
-        saveSettings(settings))
+        saveSettings(settings),
+    DaemonHooks(
+      initial: DaemonChoice(useLocal: settings.useDaemon and not settings.daemonRemote, useRemote: settings.daemonRemote,
+                            url: settings.daemonUrl, token: settings.daemonToken),
+      localFound: proc (): bool = daemonCall(%*{"action": "ping"}).isOk,
+      testRemote: proc (url, token: string): string = checkRemote(url, token).message,
+      onSave: applyDaemonChoice))
   gApp.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)
     saveClicks(clicks)
@@ -458,9 +494,7 @@ proc main() =
   # which way fetches (daemon or the own feedcore loop) is decided on the feedlink thread; its first event
   # (onFeedLink) starts the own fetching when there is no daemon
   createDir(dataDir())
-  startLink(LinkConfig(appId: DaemonAppId, workDir: dataDir(), intervalMinutes: settings.refreshMinutes, maxAgeDays: 0,
-                       setting: (if settings.useDaemon: dsAuto else: dsNever), feeds: toEntries(feedsCfg),
-                       hwnd: int(hwnd), msg: uint32(WM_FEEDLINK)))
+  startLink(linkConfig())
 
   var msg: MSG
   while GetMessageW(addr msg, 0, 0, 0) > 0:

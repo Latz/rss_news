@@ -8,11 +8,16 @@
 ## (daemon calls block for up to 2 s).
 import std/[json, times, monotimes]
 import winim/lean
-import ./daemonclient
+import ./[daemonclient, feedsdb]
 
 type
   FeedMode* = enum fmBuiltin, fmDaemon
-  DaemonSetting* = enum dsAuto, dsNever   ## "Use the feed daemon: automatic / never"
+  DaemonSetting* = enum dsAuto, dsNever, dsRemote
+    ## "Use the feed daemon": automatic (local pipe) / never / an external daemon over HTTP (Linux feeddaemon)
+
+  RemoteCall* = proc (url, token: string, req: JsonNode): JsonNode {.nimcall, gcsafe.}
+    ## The program's HTTP transport (POST <url>/rpc with a bearer token) so this library needs no HTTP stack.
+    ## Must answer like daemonCall: a transport failure is {"ok":false,"error":NotReachable}.
 
   FeedEntry* = object
     url*, name*: string
@@ -114,14 +119,19 @@ type
     status*: DaemonStatus
     feedInfo*: seq[FeedInfo]
     lastSeen: int64                  ## highest delivered_up_to already reported by pollForNew
+    remoteUrl, remoteToken: string   ## external daemon (remoteCall != nil): HTTP instead of the pipe
+    remoteCall: RemoteCall
+    inbox: seq[DbArticle]            ## remote mode: pulled articles waiting for the program (takeRemoteArticles)
     notifyHandle: HANDLE             ## the daemon's delivery event (SYNCHRONIZE only), 0 = older daemon / not available
 
 proc newDaemonBackend*(appId, workDir: string, intervalMinutes, maxAgeDays: int): DaemonBackend =
   DaemonBackend(appId: appId, workDir: workDir, intervalMinutes: intervalMinutes, maxAgeDays: maxAgeDays)
 
+proc isRemote*(d: DaemonBackend): bool = d.remoteCall != nil
+
 proc call(d: DaemonBackend, req: JsonNode): JsonNode =
   if not req.hasKey("app_id") and req{"action"}.getStr() != "ping": req["app_id"] = %d.appId
-  result = daemonCall(req)
+  result = if d.isRemote: d.remoteCall(d.remoteUrl, d.remoteToken, req) else: daemonCall(req)
   if not result.isOk and result.errorText == NotReachable: inc d.failStreak
   else: d.failStreak = 0
 
@@ -158,15 +168,18 @@ proc parseStatus(r: JsonNode, appId: string): DaemonStatus =
                         acked: a{"acked_up_to"}.getBiggestInt(), unacked: a{"unacked"}.getBiggestInt())
 
 proc ping*(d: DaemonBackend): string =
-  ## "" = daemon answered ok, else the reason.
-  let r = daemonCall(%*{"action": "ping"})
+  ## "" = daemon answered ok, else the reason. (Remote: also proves the token is accepted.)
+  let r = d.call(%*{"action": "ping"})
   if r.isOk: "" else: friendlyError(r)
 
 proc engage*(d: DaemonBackend, local: seq[FeedEntry]): string =
   ## register, then hand over `local` once if the daemon holds no subscriptions yet. "" = ok, else the reason.
   ## (feeds_file is not used: set_feeds does the same one-time import and works with any list format.)
-  var req = %*{"action": "register", "work_dir": d.workDir, "interval_minutes": d.intervalMinutes, "notify": true}
-  if d.maxAgeDays > 0: req["max_age_days"] = %d.maxAgeDays   # 0 = the program has no such setting: the daemon's default
+  var req = %*{"action": "register", "interval_minutes": d.intervalMinutes}
+  if not d.isRemote:                           # the pipe daemon writes into work_dir and signals an event; HTTP has neither
+    req["work_dir"] = %d.workDir
+    req["notify"] = %true
+  if d.maxAgeDays > 0 and not d.isRemote: req["max_age_days"] = %d.maxAgeDays   # 0 = the program has no such setting: the daemon's default
   var r = d.call(req)
   if not r.isOk: return friendlyError(r)
   d.lastSeen = r{"acked_up_to"}.getBiggestInt()
@@ -190,6 +203,7 @@ proc refreshStatus*(d: DaemonBackend): bool =
   if not r.isOk and r.errorText == NotReachable: r = d.call(%*{"action": "status"})
   if not r.isOk: return false
   d.status = parseStatus(r, d.appId)
+  if d.isRemote: d.status.authorized = true   # the bearer token already proved who we are; the Linux status has no such field
   true
 
 method start*(d: DaemonBackend) = discard d.engage(@[])
@@ -203,7 +217,27 @@ method listFeeds*(d: DaemonBackend): seq[FeedInfo] =
   if r.isOk: d.feedInfo = parseFeedInfo(r)
   d.feedInfo
 method refreshNow*(d: DaemonBackend) = discard d.call(%*{"action": "refresh"})
+proc pullArticles(d: DaemonBackend): PollResult =
+  ## Remote: fetch what is new over HTTP (the articles land in `inbox`, not in a feeds.db).
+  for _ in 1 .. 5:                           # `more` = the daemon holds further pages
+    let r = d.call(%*{"action": "articles", "after_id": d.lastSeen, "limit": 1000})
+    if not r.isOk: return
+    for a in r{"articles"}:
+      d.inbox.add DbArticle(rowid: a{"id"}.getBiggestInt(), feedUrl: a{"feed_url"}.getStr(),
+                            feedTitle: a{"feed_title"}.getStr(), title: a{"title"}.getStr(), url: a{"url"}.getStr(),
+                            guid: a{"guid"}.getStr(), summary: a{"summary"}.getStr(), content: a{"content"}.getStr(),
+                            imageUrl: a{"image_url"}.getStr(), publishedAt: a{"published_at"}.getBiggestInt())
+    let last = r{"last_id"}.getBiggestInt()
+    if last > d.lastSeen:
+      d.lastSeen = last
+      result = PollResult(newData: true, upTo: last)
+    if not r{"more"}.getBool(): break
+
 method pollForNew*(d: DaemonBackend): PollResult =
+  if d.isRemote:
+    result = d.pullArticles()
+    discard d.refreshStatus()                # for the status line
+    return
   if not d.refreshStatus() or not d.status.known: return
   if d.status.delivered > d.lastSeen:
     d.lastSeen = d.status.delivered
@@ -219,8 +253,11 @@ proc formatLastRun*(iso: string): string =
   try: parse(iso, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc()).local.format("yyyy-MM-dd HH:mm")
   except CatchableError: iso
 
-proc daemonText*(s: DaemonStatus): string =
-  result = "Feed daemon active"
+proc daemonText*(s: DaemonStatus, remote = false): string =
+  result = if remote: "External feed daemon active" else: "Feed daemon active"
+  if remote:
+    if s.known: result &= " · " & $s.feeds & " feeds · " & $s.unacked & " unacknowledged"
+    return
   if not s.known: return
   if not s.authorized: return result & " · waiting for sign-in"
   result &= " · last fetch " & formatLastRun(s.lastRun) & " · " & $s.feeds & " feeds · " & $s.unacked & " unacknowledged"
@@ -236,6 +273,8 @@ type
     appId*, workDir*: string
     intervalMinutes*, maxAgeDays*: int
     setting*: DaemonSetting
+    remoteUrl*, remoteToken*: string       ## dsRemote: base URL and bearer token of the external daemon
+    remoteCall*: RemoteCall                ## dsRemote: the HTTP transport
     loadFeeds*: proc(): seq[FeedEntry] {.closure.}          ## the program's own feed list (the cache)
     saveFeeds*: proc(list: seq[FeedEntry]) {.closure.}
 
@@ -255,9 +294,16 @@ type
 const FollowUpDelaysMs = [3_000'i64, 10_000, 30_000]
 
 proc newAutoBackend*(cfg: AutoConfig, hooks: BuiltinHooks): AutoBackend =
-  AutoBackend(cfg: cfg, builtin: newBuiltinBackend(hooks),
-              daemon: newDaemonBackend(cfg.appId, cfg.workDir, cfg.intervalMinutes, cfg.maxAgeDays),
-              pingEveryMs: 300_000, statusEveryMs: 60_000)
+  result = AutoBackend(cfg: cfg, builtin: newBuiltinBackend(hooks),
+                       daemon: newDaemonBackend(cfg.appId, cfg.workDir, cfg.intervalMinutes, cfg.maxAgeDays),
+                       pingEveryMs: 300_000, statusEveryMs: 60_000)
+  if cfg.setting == dsRemote:
+    if cfg.remoteCall == nil or cfg.remoteUrl.len == 0:
+      result.cfg.setting = dsNever           # nothing to connect to: behave as "daemon off"
+    else:
+      result.daemon.remoteUrl = cfg.remoteUrl
+      result.daemon.remoteToken = cfg.remoteToken
+      result.daemon.remoteCall = cfg.remoteCall
 
 proc saveCache(a: AutoBackend) =
   if a.cfg.saveFeeds != nil: a.cfg.saveFeeds(a.feeds)
@@ -332,7 +378,7 @@ proc checkFallback(a: AutoBackend) =
 method mode*(a: AutoBackend): FeedMode = a.active
 
 method statusText*(a: AutoBackend): string =
-  if a.active == fmDaemon: daemonText(a.daemon.status) else: builtinText(a.reason)
+  if a.active == fmDaemon: daemonText(a.daemon.status, a.daemon.isRemote) else: builtinText(a.reason)
 
 method takeNotice*(a: AutoBackend): string =
   result = a.notice
@@ -410,7 +456,7 @@ method pollForNew*(a: AutoBackend): PollResult =
       result = a.daemon.pollForNew()
       a.checkFallback()
   of fmBuiltin:
-    if a.cfg.setting == dsAuto and now >= a.nextPing:
+    if a.cfg.setting != dsNever and now >= a.nextPing:
       a.nextPing = now + a.pingEveryMs
       if a.tryDaemon():
         a.builtin.shutdown()          # never both at once: stop the own fetching, the daemon takes over
@@ -434,7 +480,7 @@ method acknowledge*(a: AutoBackend, upTo: int64) =
 method waitMs*(a: AutoBackend): int =
   let now = nowMs()
   var due = if a.active == fmDaemon: a.nextStatus
-            elif a.cfg.setting == dsAuto: a.nextPing
+            elif a.cfg.setting != dsNever: a.nextPing
             else: now + 3_600_000
   if a.active == fmDaemon:
     for f in a.followUps: due = min(due, f)
@@ -446,5 +492,9 @@ method wakeHandle*(a: AutoBackend): HANDLE =
   if a.active == fmDaemon: a.daemon.notifyHandle else: 0
 
 method shutdown*(a: AutoBackend) = discard   # the daemon keeps serving; nothing to stop on exit
+
+proc takeRemoteArticles*(a: AutoBackend): seq[DbArticle] =
+  ## Remote mode: the articles pulled since the last call (empty otherwise).
+  result = move a.daemon.inbox
 
 proc daemonBackend*(a: AutoBackend): DaemonBackend = a.daemon

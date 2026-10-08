@@ -5,13 +5,15 @@
 ## One link per process (the channels are globals).
 import std/atomics
 import winim/lean
-import ./[daemonclient, feedbackend]
+import ./[daemonclient, feedbackend, feedsdb]
 
 type
   LinkConfig* = object
     appId*, workDir*: string
     intervalMinutes*, maxAgeDays*: int
     setting*: DaemonSetting
+    remoteUrl*, remoteToken*: string   ## setting = dsRemote: external daemon
+    remoteCall*: RemoteCall
     feeds*: seq[FeedEntry]         ## the program's own list at start (handed over once, never re-read from here)
     hwnd*: int                     ## receives `msg` whenever events are waiting
     msg*: uint32
@@ -24,6 +26,7 @@ type
     modeChanged*: bool
     newData*: bool                 ## daemon mode: read the articles from the DB, then linkAck(upTo)
     upTo*: int64
+    articles*: seq[DbArticle]      ## remote mode: the pulled articles themselves (no local DB to read); still linkAck(upTo)
     feedsChanged*: bool            ## the daemon's list differs from the program's: adopt `feeds`
     feeds*: seq[FeedEntry]
     infoValid*: bool
@@ -74,7 +77,8 @@ proc body(cfg: LinkConfig) =
   hooks.begin = proc() = builtinOn.store(true)
   hooks.stop = proc() = builtinOn.store(false)
   var ac = AutoConfig(appId: cfg.appId, workDir: cfg.workDir, intervalMinutes: cfg.intervalMinutes,
-                      maxAgeDays: cfg.maxAgeDays, setting: cfg.setting)
+                      maxAgeDays: cfg.maxAgeDays, setting: cfg.setting,
+                      remoteUrl: cfg.remoteUrl, remoteToken: cfg.remoteToken, remoteCall: cfg.remoteCall)
   var pending: seq[LinkEvent]       # feed-list changes found while the backend is working
   ac.loadFeeds = proc(): seq[FeedEntry] = cfg.feeds
   ac.saveFeeds = proc(list: seq[FeedEntry]) =
@@ -91,6 +95,7 @@ proc body(cfg: LinkConfig) =
     let notice = if modeChanged: be.takeNotice() else: ""
     var e = LinkEvent(status: text, notice: notice, mode: be.mode, modeChanged: modeChanged, newData: newData,
                       upTo: upTo, infoValid: infoValid, info: info)
+    if newData: e.articles = be.takeRemoteArticles()
     for p in pending:
       e.feedsChanged = true
       e.feeds = p.feeds
@@ -143,3 +148,13 @@ proc startLink*(cfg: LinkConfig) =
 proc stopLink*() =
   ## Does not join and does not unregister: the daemon keeps serving the program.
   send(Cmd(kind: ckQuit))
+
+proc restartLink*(cfg: LinkConfig) =
+  ## Applies a changed daemon setting without restarting the program: stops the thread (waits for it, so a call
+  ## in flight delays this by up to its timeout), drops events and commands of the old run, starts a new one.
+  send(Cmd(kind: ckQuit))
+  joinThread(thread)
+  while events.tryRecv().dataAvailable: discard
+  while cmds.tryRecv().dataAvailable: discard
+  discard CloseHandle(wakeEvent)
+  startLink(cfg)
