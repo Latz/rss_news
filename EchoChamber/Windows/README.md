@@ -20,7 +20,7 @@ then every article of the story with tone and fact density.
 Click a row = select, click a dot = mark that article, click an article or card = open it in the browser and mark it read, right click = bookmark,
 mouse wheel scrolls the pane under the cursor, Up/Down/PageUp/PageDown/Home/End move the selection, Enter opens the marked article,
 **S** = sort (most divided / newest / most sources / unread first), **H** = reading-habit drawer, F5 = refresh, Esc = close the drawer.
-**Hamburger menu** (top left): Settings, About, Quit. Settings opens a window with tabs (so far *KI*): AI provider (off / Anthropic / OpenAI / Mistral / Ollama),
+**Hamburger menu** (top left): Settings, About, Quit. Settings opens a window with two tabs. **Feeds** (ported from newsboard): the feed list with enabled checkbox, name, address and delete per row, and an address field + *Add* that checks the feed over the network (reachable, valid RSS/Atom, takes the feed's own title) before it is inserted; OK needs at least one valid feed, writes `feeds.json` and the running fetcher picks the new list up at once (`feedlist.nim`, `feedcheck.nim`). **KI**: AI provider (off / Anthropic / OpenAI / Mistral / Ollama),
 API token field (Ctrl+V pastes; the token is stored in plain text in `settings.json` under `"ai"`, an empty field falls back to `ANTHROPIC_API_KEY` /
 `OPENAI_API_KEY` / `MISTRAL_API_KEY`), a model dropdown and **Test connection**: it fetches the provider's model list (`aiclient.nim`, WinHTTP on a helper thread),
 sorts it alphabetically and fills the dropdown. The chosen model is stored per provider; nothing calls an AI for scoring yet.

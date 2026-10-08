@@ -6,12 +6,20 @@ const menuBtn = 28'f32
 
 proc curProviderOf(id: string): AiProvider = aiProviders[providerIndex(id)]
 
-const settingsTabs = ["KI"]      ## one entry per tab of the settings window; add the name here and a branch in drawSettings
+const settingsTabs = ["Feeds", "KI"]      ## one entry per tab of the settings window; add the name here and a branch in drawSettings
 
 var
   ai: AiSettings
   aiSaved: AiSettings                      ## state when the settings window was opened (Cancel returns to it)
   settingsTab = 0
+  feedRows: seq[FeedCfg]                   ## the feed list being edited (applies with OK)
+  feedsSaved: seq[FeedCfg]                 ## the list when the settings window was opened
+  feedScroll = 0'f32
+  feedMax = 0'f32
+  feedMsg = ""
+  feedMsgErr = false
+  feedBusy = false                         ## an address is being checked
+  newUrl = ""
 
 var usageLog: seq[UsageEntry]
 
@@ -30,17 +38,22 @@ proc drawUsage() =
       let t = usageLog.totals(ai.provider, m)
       "AI: " & cur.label.split(" (")[0] & "  ·  " & (if m.len > 0: m else: "no model chosen") &
         "  ·  in " & fmtTokens(t.inTokens) & "  ·  out " & fmtTokens(t.outTokens) & " tokens"
-  text(line, fAxisR, rect(winW - marginX - 520, 38, 520, 16), theme.dim)
+  text(line, fAxisR, rect(winW - marginX - sortW - 20 - 520, 16, 520, 16), theme.dim)
   if titleMsg.len > 0:
     text(titleMsg, fAxisR, rect(winW - marginX - 520, 54, 520, 16), if titleFailed: theme.sceptic else: theme.faint)
 
 proc menuRect(): D2DRect = rect(10, 10, menuBtn, menuBtn)
 
-const dropRows = 7                ## visible rows of the model dropdown
+const
+  dropRows = 7                ## visible rows of the model dropdown
+  fToken = 0                  ## field ids: the API token, the address to add, name / address of feed row i
+  fNewUrl = 1
+  fNameBase = 1000
+  fUrlBase = 2000
 
 var
   modelLists: Table[string, seq[string]]   ## provider id -> models fetched by "Test connection" (not persisted)
-  keyFocus = false                         ## the token field takes typed characters
+  focusField = -1                          ## the text field that takes typed characters (-1 = none), see fToken ...
   keyShown = false                         ## token in clear text instead of dots
   dropOpen = false
   dropScroll = 0                           ## first visible row of the dropdown
@@ -53,11 +66,25 @@ proc curKey(): string = ai.keys.getOrDefault(ai.provider)
 proc curModel(): string = ai.picks.getOrDefault(ai.provider)
 proc modelChoices(): seq[string] = modelLists.getOrDefault(ai.provider)
 
+proc getField(id: int): string =
+  if id == fToken: ai.keys.getOrDefault(ai.provider)
+  elif id == fNewUrl: newUrl
+  elif id >= fUrlBase and id - fUrlBase < feedRows.len: feedRows[id - fUrlBase].url
+  elif id >= fNameBase and id - fNameBase < feedRows.len: feedRows[id - fNameBase].name
+  else: ""
+
+proc setField(id: int, v: string) =
+  if id == fToken:
+    if v.len == 0: ai.keys.del ai.provider else: ai.keys[ai.provider] = v
+  elif id == fNewUrl: newUrl = v
+  elif id >= fUrlBase and id - fUrlBase < feedRows.len: feedRows[id - fUrlBase].url = v
+  elif id >= fNameBase and id - fNameBase < feedRows.len: feedRows[id - fNameBase].name = v
+
 proc chooseProvider(i: int) =
   if i < 0 or i >= aiProviders.len or aiProviders[i].id == ai.provider: return
   ai.provider = aiProviders[i].id
   dropOpen = false
-  keyFocus = false
+  focusField = -1
   testMsg = ""
 
 proc chooseModel(i: int) =
@@ -66,21 +93,26 @@ proc chooseModel(i: int) =
   ai.picks[ai.provider] = ms[i]
   dropOpen = false
 
-proc typeKey(s: string) =
-  ## Appends to the token (no whitespace or control characters: it ends up in an HTTP header).
+proc typeText(str: string) =
+  ## Appends to the focused field. The token ends up in an HTTP header: ASCII without blanks. Addresses: no blanks either.
+  ## Feed names take any printable character.
+  let id = focusField
+  if id < 0: return
   var add = ""
-  for c in s:
-    if c > ' ' and c < '': add.add c
-  if add.len == 0: return
-  ai.keys[ai.provider] = curKey() & add
+  for rn in str.runes:
+    let c = int(rn)
+    if c < 32 or c == 127: continue
+    if c == 32 and (id == fToken or id == fNewUrl or id >= fUrlBase): continue
+    if id == fToken and c > 126: continue
+    add.add rn.toUTF8
+  if add.len > 0: setField(id, getField(id) & add)
 
-proc backspaceKey() =
-  let k = curKey()
-  if k.len == 0: return
-  if k.len == 1: ai.keys.del ai.provider
-  else: ai.keys[ai.provider] = k[0 ..< k.len - 1]
+proc backspaceField() =
+  let v = getField(focusField)
+  if v.len == 0: return
+  setField(focusField, v[0 ..< v.runeOffset(v.runeLen - 1)])
 
-proc pasteKey() =
+proc pasteField() =
   if OpenClipboard(hwnd) == 0: return
   defer: CloseClipboard()
   let h = GetClipboardData(CF_UNICODETEXT)
@@ -89,7 +121,7 @@ proc pasteKey() =
   if p == nil: return
   let t = $p
   GlobalUnlock(h)
-  typeKey(t)
+  typeText(strutils.splitWhitespace(t).join(if focusField >= fNameBase and focusField < fUrlBase: " " else: ""))
 
 proc startTest() =
   if testing: return
@@ -175,7 +207,13 @@ proc pickMenuItem(i: int) =
   of 0:
     dialog = dlgSettings
     aiSaved = ai
-    keyFocus = false
+    feedRows = loadFeeds()
+    feedsSaved = feedRows
+    feedScroll = 0
+    feedMsg = ""
+    newUrl = ""
+    settingsTab = 0
+    focusField = -1
     dropOpen = false
   of 1: dialog = dlgAbout
   else: PostMessageW(hwnd, WM_CLOSE, 0, 0)
@@ -183,20 +221,68 @@ proc pickMenuItem(i: int) =
 proc applySettings() =
   ## OK: keep and store what was changed in the settings window.
   if dialog == dlgSettings:
+    let feeds = cleanFeeds(feedRows)
+    if feeds.len == 0:
+      settingsTab = 0
+      feedMsg = "At least one valid feed is needed."
+      feedMsgErr = true
+      return
     saveAi(ai)
+    if feeds != feedsSaved:
+      saveFeeds(feeds)
+      sendCmd(Cmd(kind: ckApplyFeeds))
     titleFailed = false
     titleMsg = ""
     maybeStartTitles()
   dialog = dlgNone
-  keyFocus = false
+  focusField = -1
   dropOpen = false
 
 proc closeDialog() =
   ## Cancel / Esc / click outside / the X of the about window: changes of the settings window are dropped.
   if dialog == dlgSettings: ai = aiSaved
   dialog = dlgNone
-  keyFocus = false
+  focusField = -1
   dropOpen = false
+
+proc addFeed() =
+  ## "Add": form and duplicate check first, then the network check on a helper thread.
+  let url = newUrl.strip()
+  if url.len == 0 or feedBusy: return
+  let before = cleanFeeds(feedRows).len
+  var candidate = feedRows
+  candidate.add FeedCfg(url: url, enabled: true)
+  if cleanFeeds(candidate).len <= before:
+    feedMsg = "Not a valid http(s) address, or the feed is already in the list."
+    feedMsgErr = true
+    return
+  feedBusy = true
+  feedMsg = "Checking feed…"
+  feedMsgErr = false
+  startFeedCheck(hwnd, url)
+
+proc feedCheckFinished() =
+  let r = finishFeedCheck()
+  feedBusy = false
+  if dialog != dlgSettings: return
+  let problem = feedCheckMessage(r.status)
+  if problem.len > 0:
+    feedMsg = problem
+    feedMsgErr = true
+    return
+  let before = cleanFeeds(feedRows).len
+  var candidate = feedRows
+  candidate.add FeedCfg(url: r.url, name: strutils.splitWhitespace(r.title).join(" "), enabled: true)
+  let cleaned = cleanFeeds(candidate)
+  if cleaned.len <= before:
+    feedMsg = "Not a valid http(s) address, or the feed is already in the list."
+    feedMsgErr = true
+    return
+  feedRows.insert(cleaned[^1], 0)             # on top: visible at once
+  newUrl = ""
+  feedScroll = 0
+  feedMsg = "Feed found (" & cleaned[^1].name & "), applies with OK."
+  feedMsgErr = false
 
 proc drawMenuButton() =
   let r = menuRect()
@@ -286,19 +372,19 @@ proc drawTabKi(dr: D2DRect, top: float32) =
       text("API token", fQuad, rect(x0, y, w, 16), theme.dim)
       y += 22
       let kr = rect(x0, y, w, 30)
-      fieldBox(kr, keyFocus)
-      hits.add Hit(r: kr, kind: hkKeyField)
+      fieldBox(kr, focusField == fToken)
+      hits.add Hit(r: kr, kind: hkField, idx: fToken)
       let key = curKey()
       let shown = if keyShown: key else: "•".repeat(key.len)
       let showR = rect(kr.right - 52, y + 4, 46, 22)
       let tw = w - 70
-      if key.len == 0 and not keyFocus:
+      if key.len == 0 and focusField != fToken:
         let env = getEnv(cur.keyEnv).len > 0
         text(if env: "using " & cur.keyEnv else: "paste your key here (Ctrl+V)", fSmall, rect(kr.left + 10, y + 7, tw, 16), theme.faint)
       else:
         # show the end of a long token, where the typing happens
         let vis = if shown.runeLen > 44: "…" & shown.runeSubStr(shown.runeLen - 43) else: shown
-        text(vis & (if keyFocus: "|" else: ""), fSmall, rect(kr.left + 10, y + 7, tw, 16), theme.text)
+        text(vis & (if focusField == fToken: "|" else: ""), fSmall, rect(kr.left + 10, y + 7, tw, 16), theme.text)
       text(if keyShown: "hide" else: "show", fAxisR, rect(showR.left, y + 8, showR.right - showR.left, 16),
            if hotIn(showR, true): theme.accent else: theme.dim)
       hits.add Hit(r: showR, kind: hkReveal)
@@ -345,7 +431,94 @@ proc drawTabKi(dr: D2DRect, top: float32) =
         let th = (lr.bottom - lr.top - 8) * float32(shownRows) / float32(ms.len)
         let ty = lr.top + 4 + (lr.bottom - lr.top - 8 - th) * float32(dropScroll) / float32(ms.len - shownRows)
         fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)
-  text("The token is stored in plain text.", fAxisL, rect(x0, dr.bottom - 38, w - 190, 16), theme.faint)
+
+proc fieldLabel(v: string, r: D2DRect, focused: bool): string =
+  ## What fits into a field: the end of the text while typing, otherwise its beginning.
+  let maxChars = max(4, int((r.right - r.left - 18) / 6.3))
+  result = v
+  if v.runeLen > maxChars:
+    result = if focused: "…" & v.runeSubStr(v.runeLen - maxChars + 1) else: v.runeSubStr(0, maxChars - 1) & "…"
+  if focused: result.add "|"
+
+proc drawTabFeeds(dr: D2DRect, top: float32) =
+  const rowH = 34'f32
+  let x0 = dr.left + 24
+  let w = dr.right - dr.left - 48
+  let addTop = dr.bottom - 120
+  let lr = rect(x0, top, w, addTop - 10 - top)
+  fillRound(rt, lr, 8, (setColor(br, theme.bg); br))
+  setColor(br, theme.tipBorder)
+  strokeRound(rt, lr, 8, 1, br)
+  let listH = lr.bottom - lr.top
+  let contentH = float32(max(1, feedRows.len)) * rowH + 8
+  feedMax = max(0'f32, contentH - listH)
+  feedScroll = clamp(feedScroll, 0'f32, feedMax)
+  let clip = rect(lr.left + 1, lr.top + 1, w - 2, listH - 2)
+  pushClip(rt, clip)
+  if feedRows.len == 0:
+    text("No feeds: at least one is needed.", fSmall, rect(lr.left + 14, lr.top + 12, w - 28, 16), theme.faint)
+  let nameW = 160'f32
+  let urlX = x0 + 40 + nameW + 8
+  let urlW = x0 + w - 16 - 28 - 8 - urlX
+  for i in 0 ..< feedRows.len:
+    let y = lr.top + 4 + float32(i) * rowH - feedScroll
+    if y + 30 < lr.top or y > lr.bottom: continue
+    # enabled checkbox
+    let cb = rect(x0 + 12, y + 5, 18, 18)
+    setColor(br, if feedRows[i].enabled: theme.accent else: theme.faint)
+    strokeRound(rt, cb, 4, 1.5, br)
+    if feedRows[i].enabled:
+      drawLine(rt, cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, br)
+      drawLine(rt, cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, br)
+    addHit(rect(x0 + 6, y, 30, 28), clip, hkFeedOn, i)
+    # name and address
+    for (id, fr) in [(fNameBase + i, rect(x0 + 40, y, nameW, 28)), (fUrlBase + i, rect(urlX, y, urlW, 28))]:
+      fieldBox(fr, focusField == id)
+      text(fieldLabel(getField(id), fr, focusField == id), fSmall, rect(fr.left + 8, fr.top + 6, fr.right - fr.left - 12, 16),
+           if id >= fUrlBase: theme.dim else: theme.text)
+      addHit(fr, clip, hkField, id)
+    # delete
+    let dl = rect(urlX + urlW + 8, y, 28, 28)
+    let hotDel = hotIn(dl, true)
+    if hotDel: fillRound(rt, dl, 6, (setColor(br, theme.grid); br))
+    setColor(br, if hotDel: theme.sceptic else: theme.dim)
+    drawLine(rt, dl.left + 9, dl.top + 9, dl.left + 19, dl.top + 19, 1.4, br)
+    drawLine(rt, dl.left + 9, dl.top + 19, dl.left + 19, dl.top + 9, 1.4, br)
+    addHit(dl, clip, hkFeedDel, i)
+  popClip(rt)
+  if feedMax > 0:
+    let th = max(20'f32, (listH - 8) * listH / contentH)
+    let ty = lr.top + 4 + (listH - 8 - th) * feedScroll / feedMax
+    fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)
+  # add
+  let ur = rect(x0, addTop, w - 130, 30)
+  fieldBox(ur, focusField == fNewUrl)
+  if newUrl.len == 0 and focusField != fNewUrl:
+    text("https://…  address of an RSS/Atom feed", fSmall, rect(ur.left + 10, addTop + 7, ur.right - ur.left - 20, 16), theme.faint)
+  else:
+    text(fieldLabel(newUrl, ur, focusField == fNewUrl), fSmall, rect(ur.left + 10, addTop + 7, ur.right - ur.left - 20, 16), theme.text)
+  hits.add Hit(r: ur, kind: hkField, idx: fNewUrl)
+  let ab = rect(x0 + w - 120, addTop, 120, 30)
+  let hotAdd = hotIn(ab, true) and not feedBusy
+  fillRound(rt, ab, 6, (setColor(br, if hotAdd: theme.accent else: theme.grid); br))
+  text(if feedBusy: "Checking…" else: "Add", fTitleC, rect(ab.left, addTop + 5, 120, 20), if hotAdd: theme.pillText else: theme.text)
+  if not feedBusy: hits.add Hit(r: ab, kind: hkFeedAdd)
+  text("Checked when added. Enter adds too. Changes apply with OK.", fAxisL, rect(x0, addTop + 38, w, 16), theme.faint)
+
+proc drawSettings() =
+  let dr = drawDialogFrame("Settings", closeX = false)
+  let top = drawTabs(dr)
+  case settingsTab
+  of 0: drawTabFeeds(dr, top)
+  else: drawTabKi(dr, top)
+  # footer: a note or message on the left, Cancel / OK on the right
+  let x0 = dr.left + 24
+  let w = dr.right - dr.left - 48
+  if settingsTab == 0 and feedMsg.len > 0:
+    text(feedMsg, fAxisL, rect(x0, dr.bottom - 38, w - 190, 16),
+         if feedMsgErr: theme.sceptic elif feedBusy: theme.dim else: theme.optimist)
+  elif settingsTab == 1:
+    text("The token is stored in plain text.", fAxisL, rect(x0, dr.bottom - 38, w - 190, 16), theme.faint)
   for (k, label, bx) in [(hkCancel, "Cancel", dr.right - 24 - 172), (hkOk, "OK", dr.right - 24 - 80)]:
     let r = rect(bx, dr.bottom - 52, 80, 32)
     let hot = hotIn(r, true)
@@ -353,12 +526,6 @@ proc drawTabKi(dr: D2DRect, top: float32) =
     fillRound(rt, r, 6, (setColor(br, if primary: (if hot: theme.text else: theme.accent) elif hot: theme.gridStrong else: theme.grid); br))
     text(label, fTitleC, rect(r.left, r.top + 6, 80, 20), if primary: theme.pillText else: theme.text)
     hits.add Hit(r: r, kind: k)
-
-proc drawSettings() =
-  let dr = drawDialogFrame("Settings", closeX = false)
-  let top = drawTabs(dr)
-  case settingsTab
-  else: drawTabKi(dr, top)
 
 proc drawAbout() =
   let dr = drawDialogFrame("About EchoChamber")

@@ -6,7 +6,7 @@ import std/[unicode, strutils, times, os, tables, algorithm]
 import winim/lean
 import winim/inc/shellapi
 import winsys
-import echochamber/[d2d, model, worker, contrast, habits, config, aiclient, usage, aititles]
+import echochamber/[d2d, model, worker, contrast, habits, config, aiclient, usage, aititles, feedlist, feedcheck]
 
 proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
   {.stdcall, dynlib: "dwmapi.dll", importc.}
@@ -23,6 +23,7 @@ const
   listW = 400'f32
   WM_DPICHANGED = 0x02E0
   wheelStep = 70'f32
+  sortW = 190'f32               # width of the sort control, top right; the AI usage sits left of it
 
 type Theme = object
   bg, panel, grid, gridStrong, text, dim, faint, tipBg, tipBorder, accent, sceptic, optimist, pillText: D2DColor
@@ -140,7 +141,7 @@ proc render() =
   drawMenuButton()
   text("EchoChamber", fHead, rect(marginX + 28, 10, 300, 26), theme.text)
   text("How differently do publishers cover the same story?", fSmall, rect(marginX + 28, 36, 520, 16), theme.dim)
-  let sortR = rect(winW - marginX - 260, 14, 260, 20)
+  let sortR = rect(winW - marginX - sortW, 14, sortW, 20)
   text("Sort: " & sortNames[ord(sortMode)] & "  ▾  (S)", fAxisR, rect(sortR.left, sortR.top + 2, sortR.right - sortR.left, 16),
        if hotIn(sortR): theme.accent else: theme.dim)
   addHit(sortR, whole, hkSort, 0)
@@ -217,13 +218,17 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       invalidate()
     return 0
   of WM_CHAR:
-    if dialog == dlgSettings and keyFocus:
-      if wp == 8: backspaceKey()
-      elif wp > 32 and wp < 127: typeKey($char(wp))
+    if dialog == dlgSettings and focusField >= 0:
+      if wp == 8: backspaceField()
+      elif wp >= 32 and wp != 127: typeText($Rune(int(wp)))
       invalidate()
     return 0
   of WM_TITLES_READY:
     onTitlesReady()
+    invalidate()
+    return 0
+  of WM_FEEDCHECK_READY:
+    feedCheckFinished()
     invalidate()
     return 0
   of WM_MODELS_READY:
@@ -257,7 +262,7 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     if ph >= 0:
       let hit = hits[ph]
       if hit.kind notin {hkMenu, hkMenuItem}: menuOpen = false
-      if hit.kind != hkKeyField: keyFocus = false
+      if hit.kind != hkField: focusField = -1
       if hit.kind notin {hkDropdown, hkModel}: dropOpen = false
       case hit.kind
       of hkRow: selectRow(hit.idx)
@@ -273,7 +278,14 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       of hkTab: settingsTab = hit.idx
       of hkProvider: chooseProvider(hit.idx)
       of hkModel: chooseModel(hit.idx)
-      of hkKeyField: keyFocus = true
+      of hkField: focusField = hit.idx
+      of hkFeedOn:
+        if hit.idx < feedRows.len: feedRows[hit.idx].enabled = not feedRows[hit.idx].enabled
+      of hkFeedDel:
+        if hit.idx < feedRows.len: feedRows.delete(hit.idx)
+      of hkFeedAdd:
+        addFeed()
+        focusField = fNewUrl          # stay in the address field: fix a typo, or add the next one
       of hkReveal: keyShown = not keyShown
       of hkDropdown: dropOpen = not dropOpen
       of hkTest: startTest()
@@ -294,12 +306,16 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       of hkArticle, hkDot: pi = hit.idx
       of hkRow:
         if hit.idx < rows.len and rows[hit.idx].ci < 0: pi = int(rows[hit.idx].members[0])
-      of hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkKeyField, hkReveal, hkDropdown, hkTest: discard
+      of hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd: discard
       if pi >= 0:
         toggleBookmark(pi)
         invalidate()
     return 0
   of WM_MOUSEWHEEL:
+    if dialog == dlgSettings and settingsTab == 0 and not dropOpen:
+      feedScroll = clamp(feedScroll - float32(GET_WHEEL_DELTA_WPARAM(wp)) / 120 * 68, 0'f32, feedMax)
+      invalidate()
+      return 0
     if dialog == dlgSettings and dropOpen:
       dropScroll = max(0, dropScroll - int(GET_WHEEL_DELTA_WPARAM(wp)) div 120)   # clamped when drawn
       invalidate()
@@ -316,19 +332,19 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     invalidate()
     return 0
   of WM_KEYDOWN:
-    if dialog == dlgSettings and keyFocus and wp == 0x56 and (GetKeyState(VK_CONTROL) and 0x8000) != 0:
-      pasteKey()                        # Ctrl+V into the token field
+    if dialog == dlgSettings and focusField >= 0 and wp == 0x56 and (GetKeyState(VK_CONTROL) and 0x8000) != 0:
+      pasteField()                      # Ctrl+V into the focused field
       invalidate()
       return 0
     if dialog == dlgSettings and wp == VK_RETURN:
-      applySettings()
+      if focusField == fNewUrl: addFeed() else: applySettings()
       invalidate()
       return 0
     if dialog != dlgNone and wp != VK_ESCAPE: return 0
     case wp
     of VK_ESCAPE:
       if dropOpen: dropOpen = false
-      elif keyFocus: keyFocus = false
+      elif focusField >= 0: focusField = -1
       elif dialog != dlgNone: closeDialog()
       elif menuOpen: menuOpen = false
       else: habitsOpen = false

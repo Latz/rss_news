@@ -168,6 +168,12 @@ proc workerBody(a: WorkerArgs) =
           st.logRead(r.msg.id, getTime().toUnix)
           habitsDirty = true
       of ckBookmark: st.setBookmark(r.msg.id, r.msg.flag)
+      of ckApplyFeeds:               # the settings window saved feeds.json: hand the list to the active way, fetch now
+        var list: seq[FeedEntry]
+        for f in loadFeeds(): list.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+        c.backend.setFeeds(list)
+        c.backend.refreshNow()
+        postStatus()
       of ckQuit: quit = true
     if quit: break
     if habitsDirty: sendHabits()
