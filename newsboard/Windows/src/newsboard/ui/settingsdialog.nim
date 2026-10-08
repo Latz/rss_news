@@ -233,7 +233,6 @@ proc runDaemonTest() =
   gStatus = if reason.len == 0: tr("Connection ok.") else: trf("Connection failed: {0}", reason)
 
 proc drawDaemonTab(dialog: GlassDialog) =
-  let showRemote = not gLocalFound or gUseRemote
   if beginCard("##daemon", 14, ContentY, ContentWidth, ContentHeight):
     cursor(14, 14)
     imguilite.text(if gLocalFound: tr("A local FeedDaemon was found.") else: tr("No local FeedDaemon found."))
@@ -244,7 +243,7 @@ proc drawDaemonTab(dialog: GlassDialog) =
       if checkbox(tr("Use the local FeedDaemon"), gUseLocal) and gUseLocal: gUseRemote = false
       cursor(14, 80); help(tr("The daemon fetches the feeds for all programs; the board only reads the result."),
                            ContentWidth - 28)
-    if showRemote:
+    block remote:   # always offered, next to a local daemon too
       let top = if gLocalFound: 124'f32 else: 52'f32
       cursor(14, top)
       if checkbox(tr("Connect to an external FeedDaemon"), gUseRemote) and gUseRemote: gUseLocal = false
