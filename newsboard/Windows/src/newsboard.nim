@@ -171,6 +171,7 @@ proc onAiDone() =
   var knownBoardIndices: seq[int]
   for key in aiKnownKeys: knownBoardIndices.add(keyToBoardIndex.getOrDefault(key, -1))
   applyRatings(board, batchIndices, outcome, knownBoardIndices)
+  discard clusterSimilarTitles(board)   # what the AI left apart
   if outcome.ok:
     addUsage(usageDay, outcome.usage)
     saveUsage(usageDay)
@@ -205,6 +206,7 @@ proc takeFetched(fetched: seq[Headline], ranks: bool) =
   if ranks: updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
   board = newestFirst(board)
   if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
+  discard clusterSimilarTitles(board)   # reworded reports of one event become one story, before any AI tokens are spent
   gApp.lastUpdate = getTime()
   saveState()
   refreshUi()

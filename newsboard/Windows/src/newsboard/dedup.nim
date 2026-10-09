@@ -1,6 +1,6 @@
 ## Article identity used for de-duplication across refreshes and restarts.
 
-import std/[strutils, hashes, uri, tables, sets, unicode, sequtils, times]
+import std/[strutils, hashes, uri, tables, sets, unicode, sequtils, times, algorithm]
 import ./model
 import feedcore/identity
 export identity.headlineKey # article identity, shared with the loader
@@ -95,6 +95,65 @@ proc nearDuplicate*(first, second: Fingerprint): bool =
   if first.titleHash.len > 0 and first.titleHash == second.titleHash: return true
   first.shingles.len >= MinShingles and second.shingles.len >= MinShingles and
     jaccard(first.shingles, second.shingles) >= NearDupThreshold
+
+# -- same-event detection on titles (local, no AI) -------------------------------
+## Reworded headlines of one event ("Trump kündigt Dieselimport aus Russland an" / "... große
+## Dieselieferungen aus Russland an") are no agency copies, so nearDuplicate misses them. Title words
+## are cut to a 5-letter stem (German compounds and inflections share their start: Dieselimport /
+## Dieselieferungen -> "diese") and compared by overlap. A shared person plus a generic verb plus a
+## country is not enough: 3 stems need 60 % overlap, 4 or more need 40 %.
+
+const
+  StemLength*             = 5
+  EventMinShared*         = 3
+  EventOverlapFewShared*  = 0.6   # exactly EventMinShared shared stems
+  EventManyShared*        = 4
+  EventOverlapManyShared* = 0.4
+  EventWindowSeconds*     = 24 * 3600
+
+proc titleStems*(title: string): HashSet[string] =
+  result = initHashSet[string]()
+  for word in normalizedWords(title):
+    let runes = word.toRunes()
+    result.incl($runes[0 ..< min(runes.len, StemLength)])
+
+proc sameEvent*(first, second: HashSet[string]): bool =
+  let shared = card(first * second)
+  if shared < EventMinShared: return false
+  let overlap = shared.float / (first.len + second.len - shared).float
+  if shared >= EventManyShared: overlap >= EventOverlapManyShared else: overlap >= EventOverlapFewShared
+
+proc clusterSimilarTitles*(board: var seq[Headline]): int =
+  ## Folds reworded reports of one event (within EventWindowSeconds) into the story of the oldest one.
+  ## Articles that already belong to a story, and advertising, are left alone; a lead that itself
+  ## joins an older story takes its followers with it. Pairwise on the whole board (<= ~300 articles),
+  ## call it once per refresh. Returns the number of articles newly attached.
+  let stems = board.mapIt(titleStems(it.title))
+  let times = board.mapIt(it.displayTime().toUnix())
+  var oldestFirst = toSeq(0 ..< board.len)
+  oldestFirst.sort(proc (a, b: int): int = cmp((times[a], b), (times[b], a)))
+  for position, articleIndex in oldestFirst:
+    if board[articleIndex].clusterOf.len > 0 or board[articleIndex].contentType == "sponsored": continue
+    let byKey = keyIndex(board)
+    var bestLead = -1
+    var bestOverlap = 0.0
+    for olderPosition in 0 ..< position:
+      let olderIndex = oldestFirst[olderPosition]
+      if board[olderIndex].contentType == "sponsored": continue
+      if times[articleIndex] - times[olderIndex] > EventWindowSeconds: continue
+      if not sameEvent(stems[articleIndex], stems[olderIndex]): continue
+      let leadBoardIndex = leadIndex(board, byKey, olderIndex)
+      if leadBoardIndex == articleIndex: continue
+      let shared = card(stems[articleIndex] * stems[olderIndex])
+      let overlap = shared.float / (stems[articleIndex].len + stems[olderIndex].len - shared).float
+      if overlap > bestOverlap: (bestOverlap = overlap; bestLead = leadBoardIndex)
+    if bestLead < 0: continue
+    let leadKey = headlineKey(board[bestLead])
+    let articleKey = headlineKey(board[articleIndex])
+    for other in 0 ..< board.len:
+      if other != articleIndex and board[other].clusterOf == articleKey: board[other].clusterOf = leadKey
+    board[articleIndex].clusterOf = leadKey
+    inc result
 
 # -- mentions (fallback ranking when the AI has not rated a story) --------------
 

@@ -1520,3 +1520,47 @@ suite "translation files":
     initLanguages("de")
     check tr("Cancel") == "Abbrechen"
     removeDir(dir)
+
+suite "title event matching":
+  proc story(title, link: string, ageMinutes = 0, feed = "f"): Headline =
+    Headline(title: title, link: link, feedUrl: feed, feedTitle: feed,
+             publishedTime: fromUnix(1_800_000_000 - ageMinutes.int64 * 60))
+
+  let diesel = [
+    story("Trump kündigt Dieselimport aus Russland an und lockert Sanktionen", "http://a/1", 60, "a"),
+    story("Trump kündigt große Dieselieferungen aus Russland an", "http://b/1", 55, "b"),
+    story("Trump kündigt große Dieselieferungen aus Russland nach Telefonat mit Putin an", "http://c/1", 50, "c")]
+
+  test "reworded headlines of one event become one story led by the oldest":
+    var board = @[diesel[2], diesel[1], diesel[0]]
+    check clusterSimilarTitles(board) == 2
+    check board[2].clusterOf == ""
+    check board[1].clusterOf == headlineKey(board[2])
+    check board[0].clusterOf == headlineKey(board[2])
+
+  test "same person, different event stays apart; a generic verb plus a country is not enough":
+    var board = @[story("Trump besucht China", "http://d/1", 10), diesel[0],
+                  story("Trump kündigt Zölle gegen Russland an", "http://e/1", 5)]
+    check clusterSimilarTitles(board) == 0
+    check board.allIt(it.clusterOf == "")
+
+  test "the same event days apart is not folded":
+    var board = @[diesel[1], diesel[0]]
+    board[0].publishedTime = board[1].publishedTime + initDuration(days = 3)
+    check clusterSimilarTitles(board) == 0
+
+  test "advertising is left alone, existing stories are not reassigned":
+    var board = @[diesel[1], diesel[0]]
+    board[0].contentType = "sponsored"
+    check clusterSimilarTitles(board) == 0
+    board[0].contentType = ""
+    board[0].clusterOf = "keep-me"
+    check clusterSimilarTitles(board) == 0 and board[0].clusterOf == "keep-me"
+
+  test "a lead that joins an older story takes its followers along":
+    var board = @[diesel[2], diesel[1], diesel[0]]
+    board[0].clusterOf = headlineKey(board[1])      # the newest already follows the middle one
+    check clusterSimilarTitles(board) == 1          # only the middle lead joins the oldest story
+    check board[1].clusterOf == headlineKey(board[2])
+    check board[0].clusterOf == headlineKey(board[2])   # its follower was moved to the new lead
+    check board[2].clusterOf == ""
