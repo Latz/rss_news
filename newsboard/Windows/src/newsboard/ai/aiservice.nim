@@ -71,8 +71,8 @@ proc clip*(text: string, maxChars: int): string =
 
 type
   PromptTexts* = object
-    ## Every language-dependent piece of the AI requests as plain strings. The worker thread gets this object by
-    ## value (it must not read the translation catalogue itself); `promptTexts()` builds it on the main thread.
+    ## Every piece of the AI requests as plain strings. The worker thread gets this object by value (it must not
+    ## read the translation catalogue itself); `promptTexts()` builds it on the main thread.
     systemHead*, systemReasoning*, systemTail*, calibration*: string
     categories*, preferred*, avoid*, interests*, timeLabel*, clicks*, sources*, known*, newStories*: string
     ageJustNow*, ageUnknown*, ageMinutes*, ageHours*, ageDay*, ageDays*: string   # the age patterns hold {0}
@@ -80,49 +80,52 @@ type
     topicsSystem*, topicsSoFar*, topicsPositive*, topicsNegative*: string
 
 proc promptTexts*(): PromptTexts =
-  ## The prompts and labels in the current language (the English text where a translation is missing).
+  ## The prompts and labels of the AI requests. They are always English (the models follow English instructions best,
+  ## and one text serves every interface language); only the language the model WRITES in follows the interface
+  ## language: `{lang}` below is the language's own name ("English", "Deutsch", "Francais" ...).
+  let language = languageName()
+  proc forLanguage(text: string): string = text.replace("{lang}", language)
   PromptTexts(
-    systemHead: tr("""Editor: prioritises headlines. Input per line: id|source code|age|title|teaser (codes: "Sources:"). Output ONLY JSON, one entry per id to rate, do not rate known stories (ids > 1000):
+    systemHead: forLanguage("""Editor: prioritises headlines. Input per line: id|source code|age|title|teaser (codes: "Sources:"). Output ONLY JSON, one entry per id to rate, do not rate known stories (ids > 1000). Write category, summary and headline in {lang}:
 {"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
 {"i":"id",
-"c":"category: 1-2 English words; first Preferred, then existing categories (Avoid: if a story fits there, use exactly that name); only if none fits and fewer than 8 categories exist, create a new one, otherwise the literal word Sonstiges",
+"c":"category: 1-2 words in {lang}, the topic of the story; use a Preferred or existing category (exact name) ONLY if the story clearly belongs there by content - a country or region counts only if the story is about it, never because of the source's origin or language (Avoid: if a story fits there, use exactly that name); otherwise, if fewer than 8 categories exist, create a new one, else the literal word Sonstiges",
 "s":"importance_score 1-10: 9-10 crisis, disaster, breaking news, very broad impact; 7-8 nationally significant; 4-6 routine, background, analysis; 1-3 local, tabloid, advertising. Use the whole scale, mostly 3-6",
-"u":"one_line_summary: one English sentence, max. 120 characters, without repeating the title; ONLY if s >= 6, otherwise empty",
+"u":"one_line_summary: one sentence in {lang}, max. 120 characters, without repeating the title; ONLY if s >= 6, otherwise empty",
 "r":"story_ref: the same concrete event in several lines (known ones too): give all of them the id of the most informative one (prefer known ones), otherwise their own id",
-"h":"headline: neutral English headline, max. 90 characters; ONLY if s >= 7 or r != i, otherwise empty",
+"h":"headline: neutral headline in {lang}, max. 90 characters; ONLY if s >= 7 or r != i, otherwise empty",
 "t":"timeless: true ONLY for an exclusive interview or in-depth analysis whose value does not decay with the day",
 "k":"content_type: breaking (breaking news, first report) / analysis (in-depth analysis with own research) / roundup (link dump, review, podcast) / sponsored (advertising, giveaway) / standard (the rest, when in doubt)""""),
-    systemReasoning: tr(""",
-"w":"reasoning: one English sentence, max. 100 characters""""),
-    systemTail: tr("""}
+    systemReasoning: forLanguage(""",
+"w":"reasoning: one sentence in {lang}, max. 100 characters""""),
+    systemTail: """}
 Rules:
 {"Age":"s rates independently of age (the app factors in freshness itself: bonus < 6 h, penalty > 24 h); use the time only for dates in the title",
 "Penalty":"s -2 (min. 1) for opinion pieces (comment, column), clickbait (superlatives, question as headline), stories without substance (nothing new, empty teaser); in addition to the bands",
 "Clicks":"much-clicked categories/sources: s at most +1-2, never downgrade",
 "Interests":"matching stories higher, do not downgrade the others",
-"Boost/Suppress":"learned topics: matching s +1-2 resp. -1-2, otherwise unchanged; s stays in 1..10"}"""),
-    calibration: tr("""Calibration examples [title,age,s]:
+"Boost/Suppress":"learned topics: matching s +1-2 resp. -1-2, otherwise unchanged; s stays in 1..10"}""",
+    calibration: """Calibration examples [title,age,s]:
 [["Severe earthquake shakes major city, hundreds feared dead","1 h",10],
 ["Parliament passes law with noticeable consequences for millions of households","3 h",7],
 ["Study: industry expects slightly rising sales","5 h",5],
 ["Manufacturer releases software update","2 h",3],
-["Local club celebrates 50th anniversary","4 h",1]]"""),
-    categories: trc("ai", "Categories"), preferred: trc("ai", "Preferred"), avoid: trc("ai", "Avoid"),
-    interests: trc("ai", "Interests"), timeLabel: trc("ai", "Time"), clicks: trc("ai", "Clicks"),
-    sources: trc("ai", "Sources"), known: trc("ai", "Known (story_ref only)"), newStories: trc("ai", "New"),
-    ageJustNow: trc("ai", "just now"), ageUnknown: trc("ai", "unknown"), ageMinutes: trc("ai", "{0} min ago"),
-    ageHours: trc("ai", "{0} h ago"), ageDay: trc("ai", "{0} day ago"), ageDays: trc("ai", "{0} days ago"),
-    weekdays: [trc("ai", "Monday"), trc("ai", "Tuesday"), trc("ai", "Wednesday"), trc("ai", "Thursday"),
-               trc("ai", "Friday"), trc("ai", "Saturday"), trc("ai", "Sunday")],
-    topicsSystem: tr("""Condenses reading behaviour into topic lists. Input: previous lists, titles of saved/opened articles (positive), titles of hidden articles (negative). Output ONLY JSON:
+["Local club celebrates 50th anniversary","4 h",1]]""",
+    categories: "Categories", preferred: "Preferred", avoid: "Avoid",
+    interests: "Interests", timeLabel: "Time", clicks: "Clicks",
+    sources: "Sources", known: "Known (story_ref only)", newStories: "New",
+    ageJustNow: "just now", ageUnknown: "unknown", ageMinutes: "{0} min ago",
+    ageHours: "{0} h ago", ageDay: "{0} day ago", ageDays: "{0} days ago",
+    weekdays: ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"],
+    topicsSystem: forLanguage("""Condenses reading behaviour into topic lists. Input: previous lists, titles of saved/opened articles (positive), titles of hidden articles (negative). Output ONLY JSON:
 {"boost_topics":["Topic"],"suppress_topics":["Topic"]}
 
 | Field | Rule |
 |---|---|
-| boost_topics | max. 8 short English topics (1-3 words) the reader wants to see more often |
-| suppress_topics | max. 8 short English topics he wants to see less often |
+| boost_topics | max. 8 short topics in {lang} (1-3 words) the reader wants to see more often |
+| suppress_topics | max. 8 short topics in {lang} he wants to see less often |
 | all | topic rests on several titles or follows clearly from one; keep previous entries unless contradicted; never in both lists; no names of private persons |"""),
-    topicsSoFar: trc("ai", "So far"), topicsPositive: trc("ai", "Positive"), topicsNegative: trc("ai", "Negative"))
+    topicsSoFar: "So far", topicsPositive: "Positive", topicsNegative: "Negative")
 
 proc fillIn*(pattern: string, args: varargs[string, `$`]): string =
   ## {0}, {1} ... replaced by the arguments.
@@ -130,7 +133,7 @@ proc fillIn*(pattern: string, args: varargs[string, `$`]): string =
   for index, value in args: result = result.replace("{" & $index & "}", value)
 
 proc ageLabel*(articleTime, now: Time, texts: PromptTexts = promptTexts()): string =
-  ## Age of an article for the prompt: "20 min ago", "3 h ago", "2 days ago", else "unknown" (in the language of `texts`).
+  ## Age of an article for the prompt: "20 min ago", "3 h ago", "2 days ago", else "unknown" (in `texts`).
   if articleTime.toUnix() <= 0: return texts.ageUnknown
   let ageSeconds = (now - articleTime).inSeconds
   if ageSeconds < 0: texts.ageJustNow
@@ -215,7 +218,7 @@ const
 proc systemPrompt*(reasoning: bool, texts: PromptTexts = promptTexts()): string =
   ## Intro + one-line example, field rules as a JSON object (the reasoning field is spliced in as its last
   ## key), rule object, calibration examples. Every part is a plain text, so the longest possible prefix stays
-  ## identical between requests of one language (the language swaps the whole text, nothing else varies).
+  ## identical between requests of one language (only the name of the answer language varies).
   texts.systemHead & (if reasoning: texts.systemReasoning else: "") & "\n" &
     texts.systemTail & "\n\n" & texts.calibration
 

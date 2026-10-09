@@ -81,7 +81,6 @@ About 180 entries. The most important groups:
 | Settings dialogs | Labels, buttons, hints, status messages | Fixed widths, see below. |
 | Debug report | Technical lines | Less important; keep the alignment. |
 | Times | "{0} min ago", "yesterday", "MMM d" | See section 6. |
-| AI prompts | Long texts and labels with the context `ai` | See section 5. |
 
 ### Space is limited
 
@@ -89,14 +88,7 @@ Dialogs use fixed pixel sizes. A text much longer than the English original may 
 
 ## 5. The AI prompts
 
-The AI answers in the language of the prompt. This decides the language of **category names, one-line summaries, neutral headlines, the "Why" sentences and the learned topics**. If you do not translate the prompts, the AI keeps answering in English, which is a perfectly working fallback.
-
-To get answers in your language, translate these entries:
-
-1. **The long entries** (system prompt in three pieces, calibration examples, topic prompt). Easiest and safest: **copy the English text completely into `msgstr`** and change only the language instructions inside it: "1-2 English words" → "1-2 French words", "one English sentence" → "une phrase en français", "neutral English headline" … Instructions in English work fine with any answer language, and you keep the structure. For the calibration examples write five realistic headlines in your language with the same scores (10, 7, 5, 3, 1).
-2. **The short labels** with context `ai` ("Categories", "Preferred", "Time", "New", "Monday" … and the age words "{0} min ago", "unknown"). They are part of the request, so keep them short and plain.
-
-Do not change: the JSON examples and field letters (`i c s u r h t k w`), the content types `breaking analysis roundup sponsored standard`, the numbers (score bands, character limits), and the word **Sonstiges** in the category rule (the program stores that name for "nothing fits"; the reader sees it translated as "Other"/"Sonstiges" through the normal entry). A careless translation changes how the AI rates, so check the result (section 7). The system prompt is the same for every request, which lets the AI service cache it: do not put anything into it that changes from request to request.
+There is **nothing to translate** here. The requests to the AI are always English (models follow English instructions best), and Newsboard adds one thing: the AI is told to write category names, one-line summaries, neutral headlines, the "Why" sentences and the learned topics **in your language**. It uses the name from the `X-Language-Name` header line of your file ("Français", "Português (Brasil)" …), so fill that line in with the name of the language in the language itself. Without it the code (`fr`) is used, which models understand as well.
 
 ## 6. Dates, numbers and the little formats
 
@@ -126,9 +118,9 @@ When the program changes, the maintainer regenerates the template (`nim r tools/
 
 ## 10. For developers
 
-- **Texts in code** are English and written in place: `tr("Settings…")`, `trf("Found {0} of {1}", found, total)`, `trn("{0} story", "{0} stories", count)`, `trc("ai", "Time")` (`src/newsboard/i18n.nim`). The text must be a **string literal** (several literals may be joined with `&`), so the tool can find it. Never build a sentence from pieces: translators need the whole sentence with placeholders.
+- **Texts in code** are English and written in place: `tr("Settings…")`, `trf("Found {0} of {1}", found, total)`, `trn("{0} story", "{0} stories", count)` (`src/newsboard/i18n.nim`). The text must be a **string literal** (several literals may be joined with `&`), so the tool can find it. Never build a sentence from pieces: translators need the whole sentence with placeholders.
 - **After changing a text**, run `nim r tools/mkpot.nim` and update `lang/de.po`. The tests (`tests/test_core.nim`, suite "translation files") fail when the template is out of date, when a text has no German translation, or when `de.po` still has a text that no longer exists.
-- **Worker threads must not call `tr`.** The AI request gets its texts as a plain value (`aiservice.PromptTexts`, built on the main thread by `promptTexts()`).
+- **Worker threads must not call `tr`.** The AI request gets its texts (English, plus the name of the answer language) as a plain value (`aiservice.PromptTexts`, built on the main thread by `promptTexts()`).
 - **Stored data stays language-neutral**: `AllTab` ("Alle") is the id of the first tab and `FallbackCategory` ("Sonstiges") the stored fallback category; only the display (`allTabLabel()`, `displayCategory()`) is translated.
 - **Shipping a language inside the exe** (so users need no file): add the file to `lang/` and one line to `BuiltInLanguages` in `i18n.nim`. A file in a `lang` folder with the same code replaces the built-in one.
 - **Texts that depend on the feeds, not on the interface:** `dedup.nim` (stopwords) and `junk.nim` (advertisement and paywall markers) describe the language of the *feeds*. For readers of feeds in your language, extend these lists; it improves duplicate detection and removes advertisements. `DefaultExcludedTerms` in `config.nim` is the preset exclusion list. All three are optional and independent of the interface translation.

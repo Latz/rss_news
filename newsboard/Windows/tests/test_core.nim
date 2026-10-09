@@ -64,22 +64,22 @@ suite "ai":
     check body["response_format"]["json_schema"]["strict"].getBool()
     check body["messages"][1]["content"].getStr().count('\n') >= 3
     check items[0].title == "Titel / mit pipe"
-    check "Interessen: Energie" in buildRequestBody(items, cats, "m", "Energie")
-    check "Interessen:" notin buildRequestBody(items, cats, "m")
+    check "Interests: Energie" in buildRequestBody(items, cats, "m", "Energie")
+    check "Interests:" notin buildRequestBody(items, cats, "m")
   test "age labels":
     let n = getTime()
-    check ageLabel(n - initDuration(minutes = 20), n) == "vor 20 Min"
-    check ageLabel(n - initDuration(hours = 3), n) == "vor 3 Std"
-    check ageLabel(n - initDuration(days = 1), n) == "vor 1 Tag"
-    check ageLabel(n - initDuration(days = 2), n) == "vor 2 Tagen"
-    check ageLabel(fromUnix(0), n) == "unbekannt"
+    check ageLabel(n - initDuration(minutes = 20), n) == "20 min ago"
+    check ageLabel(n - initDuration(hours = 3), n) == "3 h ago"
+    check ageLabel(n - initDuration(days = 1), n) == "1 day ago"
+    check ageLabel(n - initDuration(days = 2), n) == "2 days ago"
+    check ageLabel(fromUnix(0), n) == "unknown"
   test "prompt has scale bands, calibration anchors and age column":
     let body = parseJson(buildRequestBody(toAiItems(@[hl("Titel", "l")]), cats, "m"))
     let sys = body["messages"][0]["content"].getStr()
-    check "9-10" in sys and "1-3" in sys and "Kalibrierungsbeispiele" in sys and ",10]" in sys
+    check "9-10" in sys and "1-3" in sys and "Calibration examples" in sys and ",10]" in sys
     let userLines = body["messages"][1]["content"].getStr().splitLines()
-    check userLines.anyIt(it.startsWith("1|S1|vor 1 Std|Titel|"))
-    check userLines.anyIt(it == "Quellen: S1=Src")
+    check userLines.anyIt(it.startsWith("1|S1|1 h ago|Titel|"))
+    check userLines.anyIt(it == "Sources: S1=Src")
   test "recordClick: newest first, deduped, capped":
     var clicks: seq[ClickEntry]
     recordClick(clicks, hl("A", "a")); recordClick(clicks, hl("B", "b")); recordClick(clicks, hl("A", "a"))
@@ -115,23 +115,23 @@ suite "ai":
     let stats = ClickStats(total: 20, categories: @[(name: "Energie", n: 7.26), (name: "Umwelt", n: 3.0)],
                            sources: @[(name: "Heise", n: 9.0)])
     let body = parseJson(buildRequestBody(items, cats, "m", "", stats))
-    check "Klicks: 20 Kategorien[Energie 7.3, Umwelt 3.0] Quellen[Heise 9.0]" in
+    check "Clicks: 20 Categories[Energie 7.3, Umwelt 3.0] Sources[Heise 9.0]" in
           body["messages"][1]["content"].getStr()
-    check "Klicks:" notin buildRequestBody(items, cats, "m")
-    check "Klicks:" notin buildRequestBody(items, cats, "m", "", ClickStats(total: 2,
+    check "Clicks:" notin buildRequestBody(items, cats, "m")
+    check "Clicks:" notin buildRequestBody(items, cats, "m", "", ClickStats(total: 2,
           categories: @[(name: "Energie", n: 2.0)]))
     check "Zuletzt vom Leser angeklickt" notin buildRequestBody(items, cats, "m", "", stats)
   test "prompt carries the current date, weekday and age caps":
     let items = toAiItems(@[hl("Titel", "l")])
     let noon = dateTime(2026, mOct, 3, 12, 30, 0, zone = local()).toTime()   # a Saturday
     let body = parseJson(buildRequestBody(items, cats, "m", now = noon))
-    check "Zeit: 2026-10-03 12:30 Samstag" in body["messages"][1]["content"].getStr()
+    check "Time: 2026-10-03 12:30 Saturday" in body["messages"][1]["content"].getStr()
     let sys = body["messages"][0]["content"].getStr()
-    check "unabhaengig vom Alter" in sys and "timeless" in sys and "Bonus < 6 Std" in sys
+    check "independently of age" in sys and "timeless" in sys and "bonus < 6 h" in sys
     check "hoechstens 5" notin sys   # the old in-prompt age caps are gone: the app applies the age adjustment
   test "prompt penalises opinion pieces, clickbait and substance-free news":
     let sys = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))["messages"][0]["content"].getStr()
-    check "Abzug" in sys and "s -2" in sys and "Clickbait" in sys and "Meinungsstuecken" in sys and "ohne Substanz" in sys
+    check "Penalty" in sys and "s -2" in sys and "clickbait" in sys and "opinion pieces" in sys and "without substance" in sys
   test "source codes: one per distinct name, legend once, long names not repeated":
     var a = hl("Eins", "1"); a.feedTitle = "Deutschlandfunk"
     var b = hl("Zwei", "2"); b.feedTitle = "Spiegel"
@@ -139,7 +139,7 @@ suite "ai":
     var d = hl("Vier", "4"); d.feedTitle = ""
     let items = toAiItems(@[a, b, c, d])
     let user = parseJson(buildRequestBody(items, cats, "m"))["messages"][1]["content"].getStr()
-    check "Quellen: S1=Deutschlandfunk, S2=Spiegel\n" in user
+    check "Sources: S1=Deutschlandfunk, S2=Spiegel\n" in user
     check user.count("Deutschlandfunk") == 1 and user.count("Spiegel") == 1
     check "1|S1|" in user and "2|S2|" in user and "3|S1|" in user and "4|S0|" in user
   test "valid response parsed, clamped, new category accepted, spelling aligned":
@@ -278,15 +278,15 @@ suite "story clustering":
 
   test "schema and prompt: story_ref/headline always, reasoning only on request, known context block":
     let items = toAiItems(@[hl("Titel", "l")])
-    let known = @[AiItem(id: 1001, source: "Zeit", age: "vor 2 Std", title: "Bekannte Meldung")]
+    let known = @[AiItem(id: 1001, source: "Zeit", age: "2 h ago", title: "Bekannte Meldung")]
     let off = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), known, false))
     let props = off["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
     check props["properties"].hasKey("r") and props["properties"].hasKey("h")
     check not props["properties"].hasKey("w")
     check "w" notin props["required"].getElems().mapIt(it.getStr())
     let user = off["messages"][1]["content"].getStr()
-    check "1001|S2|vor 2 Std|Bekannte Meldung" in user and "Neu:" in user
-    check "Quellen: S1=Src, S2=Zeit" in user
+    check "1001|S2|2 h ago|Bekannte Meldung" in user and "New:" in user
+    check "Sources: S1=Src, S2=Zeit" in user
     check "story_ref" in off["messages"][0]["content"].getStr()
     check "reasoning" notin off["messages"][0]["content"].getStr()
     let on = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), @[], true))
@@ -427,7 +427,7 @@ suite "cross-coverage and content types":
     check props["properties"]["k"]["enum"].getElems().mapIt(it.getStr()) == @ContentTypes
     check "k" in props["required"].getElems().mapIt(it.getStr())
     let sys = body["messages"][0]["content"].getStr()
-    check "sponsored" in sys and "roundup" in sys and "Linkschleuder" in sys and "Erstbericht" in sys
+    check "sponsored" in sys and "roundup" in sys and "link dump" in sys and "first report" in sys
     check "leere Teaser, Werbung" notin sys                         # ads are a type now, not a penalty
 
   test "applyRatings stores the type; knownContext skips sponsored; storage roundtrip":
@@ -717,9 +717,9 @@ suite "token optimisation":
     let on = parseJson(buildRequestBody(items, cats, "m", reasoning = true))
     check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].getElems().mapIt(it.getStr()).contains("w")
     let sys = off["messages"][0]["content"].getStr()
-    check """{"items":[{"i":1,"c":"Kategorie","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}""" in sys   # one-line example + field table explain the short names
+    check """{"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}""" in sys   # one-line example + field table explain the short names
     check chr(34) & "s" & chr(34) & ":" & chr(34) & "importance_score" in sys and chr(34) & "u" & chr(34) & ":" & chr(34) & "one_line_summary" in sys
-    check "NUR wenn s >= " & $SummaryMinScore in sys
+    check "ONLY if s >= " & $SummaryMinScore in sys
 
   test "short-key answer with empty summaries parses; usage is read":
     let content = $(%*{"items": [
@@ -745,9 +745,9 @@ suite "token optimisation":
     check a["response_format"] == b["response_format"]
     let ua = a["messages"][1]["content"].getStr()
     let ub = b["messages"][1]["content"].getStr()
-    let stable = "Kategorien: [Energie, Umwelt]" & chr(10) & "Interessen: Energiewende" & chr(10)
+    let stable = "Categories: [Energie, Umwelt]" & chr(10) & "Interests: Energiewende" & chr(10)
     check ua.startsWith(stable) and ub.startsWith(stable)
-    check ua.find("Zeit: ") == stable.len                                  # the first changing line follows right after
+    check ua.find("Time: ") == stable.len                                  # the first changing line follows right after
 
   test "known context is pruned to stories related to the new articles":
     let board = @[hl("neu", "n"),
@@ -1096,8 +1096,8 @@ suite "auto categories":
     let view = selectView(board, AllTab, 7 * 24 * 3600, 3, avoided = @["Sport"])
     check view.info[1].effScore == view.info[0].effScore - AvoidedCategoryPenalty
     let body = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), @["Politik"], "m", avoided = @["Sport"]))
-    check "Vermeiden: [Sport]" in body["messages"][1]["content"].getStr()
-    check "Vermeiden:" notin parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), @["Politik"], "m"))["messages"][1]["content"].getStr()
+    check "Avoid: [Sport]" in body["messages"][1]["content"].getStr()
+    check "Avoid:" notin parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), @["Politik"], "m"))["messages"][1]["content"].getStr()
   test "excluded terms: category or title word, word start only, hidden in the view and kept from the AI":
     var settings = defaultSettings()
     check defaultSettings().ai.excludedTerms == @["Sport", "Sports", "Fußball", "Soccer"]            # built-in default
@@ -1130,11 +1130,11 @@ suite "auto categories":
     let items = toAiItems(@[hl("T", "l")])
     let body = parseJson(buildRequestBody(items, @["Energie", "Gesundheit"], "m", preferred = @["Politik"]))
     let user = body["messages"][1]["content"].getStr()
-    check "Kategorien: [Energie, Gesundheit]" in user and "Bevorzugt: [Politik]" in user
-    check "Bevorzugt:" notin parseJson(buildRequestBody(items, @["Energie"], "m"))["messages"][1]["content"].getStr()
-    check "eine neue anlegen" in body["messages"][0]["content"].getStr()
+    check "Categories: [Energie, Gesundheit]" in user and "Preferred: [Politik]" in user
+    check "Preferred:" notin parseJson(buildRequestBody(items, @["Energie"], "m"))["messages"][1]["content"].getStr()
+    check "create a new one" in body["messages"][0]["content"].getStr()
     check not body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"]["c"].hasKey("enum")
-    check "weniger als " & $MaxTabs & " Kategorien" in body["messages"][0]["content"].getStr()
+    check "fewer than " & $MaxTabs & " categories" in body["messages"][0]["content"].getStr()
 
 suite "row tooltip":
   test "tooltipSources: own source first, then the story's other publishers, no empty or double names":
@@ -1456,29 +1456,39 @@ msgstr[2] "{0} Dateien-xx"
       check localizeFeedText("Built-in fetching (Port belegt)") == "Built-in fetching (Port belegt)"
       check localizeFeedText("Feed daemon active · last fetch 2026-10-03 12:00 · 5 feeds · 0 unacknowledged") ==
             "Feed daemon active · last fetch 2026-10-03 12:00 · 5 feeds · 0 unacknowledged"
-  test "AI texts: labels, ages and prompts come from PromptTexts, English by default, German with the German catalogue":
+  test "AI texts: the prompts are English in every language, only the answer language follows the interface":
     let now = getTime()
+    var enPrompt = ""
     inLang("en"):
       let en = promptTexts()
+      enPrompt = systemPrompt(false, en)
       check ageLabel(now - initDuration(hours = 3), now, en) == "3 h ago" and ageLabel(fromUnix(0), now, en) == "unknown"
       check ageLabel(now - initDuration(days = 1), now, en) == "1 day ago" and ageLabel(now - initDuration(days = 2), now, en) == "2 days ago"
-      check "English" in systemPrompt(false, en) and "deutsche" notin systemPrompt(false, en)
+      check "headline in English" in systemPrompt(false, en) and "{lang}" notin systemPrompt(false, en)
       check systemPrompt(false, en) == systemPrompt(false, promptTexts())             # the cached prefix stays identical between calls
       check systemPrompt(true, en).len > systemPrompt(false, en).len                  # the reasoning field is spliced in
       check "Sonstiges" in systemPrompt(false, en)                                    # the stored fallback keeps its name in every prompt
       let items = toAiItems(@[hl("Title", "l")], texts = en)
       let english = parseJson(buildRequestBody(items, @["Politik"], "m", texts = en))["messages"][1]["content"].getStr()
-      check english.startsWith("Categories: [Politik]") and "New:\n" in english and "Kategorien" notin english
+      check english.startsWith("Categories: [Politik]") and "New:\n" in english
       check buildRequestBody(items, @["Politik"], "m", preferred = @["Energie"], texts = en).contains("Preferred: [Energie]")
       let topicsEn = parseJson(buildTopicsRequest(@["a"], @["b"], TopicHints(), "m", en))["messages"]
-      check "English" in topicsEn[0]["content"].getStr() and topicsEn[1]["content"].getStr().startsWith("So far:")
+      check "topics in English" in topicsEn[0]["content"].getStr() and topicsEn[1]["content"].getStr().startsWith("So far:")
+    # German interface: same English prompt, only the answer language changes; no label or age is translated
     let de = promptTexts()
-    check ageLabel(now - initDuration(hours = 3), now, de) == "vor 3 Std" and ageLabel(now - initDuration(days = 2), now, de) == "vor 2 Tagen"
-    check "deutsche" in systemPrompt(false, de) and systemPrompt(false, de) != systemPrompt(false, PromptTexts())
+    check ageLabel(now - initDuration(hours = 3), now, de) == "3 h ago" and ageLabel(now - initDuration(days = 2), now, de) == "2 days ago"
+    check "headline in Deutsch" in systemPrompt(false, de) and "English" notin systemPrompt(false, de)
+    check systemPrompt(false, de).replace("Deutsch", "English") == enPrompt
     let german = parseJson(buildRequestBody(toAiItems(@[hl("Title", "l")]), @["Politik"], "m"))["messages"][1]["content"].getStr()
-    check german.startsWith("Kategorien: [Politik]") and "Neu:\n" in german
+    check german.startsWith("Categories: [Politik]") and "New:\n" in german
     let topicsDe = parseJson(buildTopicsRequest(@["a"], @["b"], TopicHints(), "m"))["messages"]
-    check "deutsche" in topicsDe[0]["content"].getStr() and topicsDe[1]["content"].getStr().startsWith("Bisher:")
+    check "topics in Deutsch" in topicsDe[0]["content"].getStr() and topicsDe[1]["content"].getStr().startsWith("So far:")
+  test "a language file without any prompt text still gets a complete prompt in its own language name":
+    initLanguages("de")
+    registerCatalog(parsePo("msgid \"\"\nmsgstr \"\"\n\"X-Language-Name: Francais\\n\"\n", "fr"))
+    setLanguage("fr", "fr-FR")
+    check "headline in Francais" in systemPrompt(false, promptTexts())
+    setLanguage("de", "en-US")
 
 suite "translation files":
   let root = currentSourcePath().parentDir.parentDir

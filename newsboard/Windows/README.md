@@ -121,8 +121,9 @@ choice in *Erweiterte Einstellungen / Advanced settings -> Darstellung / Appeara
 In code: `tr("English text")`, `trf("... {0} ...", x)`, `trn("{0} story", "{0} stories", n)`, `trc(context, text)`
 (`src/newsboard/i18n.nim`); the text must be a string literal. `nim r tools/mkpot.nim` regenerates `lang/newsboard.pot` from the source
 (`--check` only verifies it), and the tests fail when the template is stale or `de.po` has gaps or leftovers. Worker threads never
-call `tr`: the AI request gets its prompts as a value (`aiservice.PromptTexts` from `promptTexts()`), so the AI answers in the interface
-language and the cached prompt prefix only changes when the language does. Stored data stays language-neutral: `AllTab` ("Alle") is the
+call `tr`: the AI request gets its prompts as a value (`aiservice.PromptTexts` from `promptTexts()`). The prompts are always English and
+are not part of the catalogues; only the answer language is named in them (`languageName()`, the `X-Language-Name` of the catalogue), so
+every new language works without a prompt translation and the cached prompt prefix only changes when the language does. Stored data stays language-neutral: `AllTab` ("Alle") is the
 internal id of the first tab and `FallbackCategory` ("Sonstiges") the stored fallback category; only the display (`allTabLabel()`,
 `displayCategory()`) is translated, and `cleanCategory` maps an English "Other" answer back to the fallback. Already rated stories
 keep their old-language texts until re-rated. The feed-source line of the shared feeddaemonclient is German;

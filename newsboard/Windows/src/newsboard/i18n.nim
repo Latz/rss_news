@@ -359,4 +359,8 @@ proc decimalSeparator*(): string =
 
 proc currentCode*(): string = gCode
 
+proc languageName*(): string =
+  ## The current language's own name ("English", "Deutsch"): the language the AI is asked to write in.
+  if gCurrent != nil: gCurrent.name else: "English"
+
 proc languageSetting*(): string = gSetting
