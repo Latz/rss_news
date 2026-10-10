@@ -48,7 +48,7 @@ type
   AiRating* = object
     id*: int
     category*: string
-    score*: int
+    score*: float            ## 1.00 .. 10.00, two decimals
     summary*, headline*: string
     storyRef*: int
     contentType*: uint8
@@ -201,7 +201,7 @@ proc markJunk*(stories: var seq[Story], c: AiCfg, now: int64): int =
     if c.maxAgeHours > 0 and now - s.t > c.maxAgeHours.int64 * 3600: break
     if not s.aiDone and isAdvertising(s.title, s.summary):
       s.aiDone = true
-      s.score = 1
+      s.score = 100
       s.ctype = CtSponsored
       inc result
 
@@ -238,7 +238,7 @@ proc systemPrompt*(lang: string): string =
 {"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
 {"i":"id",
 "c":"category: 1-2 words in {lang}, the topic of the story; use an existing category (exact name) ONLY if the story clearly belongs there by content - a country or region counts only if the story is about it, never because of the source's origin or language; otherwise, if fewer than 8 categories exist, create a new one, else the literal word Misc",
-"s":"importance_score 1-10: 9-10 crisis, disaster, breaking news, very broad impact; 7-8 nationally significant; 4-6 routine, background, analysis; 1-3 local, tabloid, advertising. Use the whole scale, mostly 3-6",
+"s":"importance_score 1.00-10.00, a decimal with 2 decimals (e.g. 6.35) so that similar stories get different values: 9-10 crisis, disaster, breaking news, very broad impact; 7-8 nationally significant; 4-6 routine, background, analysis; 1-3 local, tabloid, advertising. Use the whole scale, mostly 3-6",
 "u":"one_line_summary: one sentence in {lang}, max. 120 characters, without repeating the title; ONLY if s >= 6, otherwise empty",
 "r":"story_ref: the same concrete event in several lines (known ones too): give all of them the id of the most informative one (prefer known ones), otherwise their own id",
 "h":"headline: neutral headline in {lang}, max. 90 characters; ONLY if s >= 7 or r != i, otherwise empty",
@@ -250,11 +250,11 @@ Rules:
 "Interests":"matching stories higher, do not downgrade the others"}
 
 Calibration examples [title,age,s]:
-[["Severe earthquake shakes major city, hundreds feared dead","1 h",10],
-["Parliament passes law with noticeable consequences for millions of households","3 h",7],
-["Study: industry expects slightly rising sales","5 h",5],
-["Manufacturer releases software update","2 h",3],
-["Local club celebrates 50th anniversary","4 h",1]]""".replace("{lang}", lang)
+[["Severe earthquake shakes major city, hundreds feared dead","1 h",9.85],
+["Parliament passes law with noticeable consequences for millions of households","3 h",7.40],
+["Study: industry expects slightly rising sales","5 h",5.15],
+["Manufacturer releases software update","2 h",3.30],
+["Local club celebrates 50th anniversary","4 h",1.20]]""".replace("{lang}", lang)
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
                        known: seq[AiItem] = @[], timeLine = ""): string =
@@ -273,7 +273,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
       knownBlock.add $k.id & "|" & code(k.source) & "|" & (if k.age.len > 0: k.age else: "unknown") & "|" & k.title & "\n"
   # Short property names: the model repeats them for every item, and output tokens are the expensive ones.
   let itemProps = %*{
-    "i": {"type": "integer"}, "c": {"type": "string"}, "s": {"type": "integer"}, "u": {"type": "string"},
+    "i": {"type": "integer"}, "c": {"type": "string"}, "s": {"type": "number"}, "u": {"type": "string"},
     "r": {"type": "integer"}, "h": {"type": "string"}, "t": {"type": "boolean"},
     "k": {"type": "string", "enum": ContentTypes}}
   let schema = %*{
@@ -398,7 +398,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
       let rawType = e{"k"}.getStr()
       let ct = ContentTypes.find(rawType)
       result.ratings.add AiRating(id: id, category: cleanCategory(e{"c"}.getStr(), known),
-                                  score: clamp(int(round(e["s"].getFloat())), 1, 10),
+                                  score: round(clamp(e["s"].getFloat(), 1.0, 10.0) * 100.0) / 100.0,   # two decimals
                                   summary: e{"u"}.getStr().strip(), storyRef: storyRef,
                                   headline: clip(e{"h"}.getStr(), MaxHeadlineChars),
                                   timeless: e{"t"}.getBool(false),
@@ -433,7 +433,7 @@ proc applyRatings*(stories: var seq[Story], indices: seq[int], outcome: AiOutcom
       if si < 0 or r.id > indices.len: continue
       let s = addr stories[si]
       s.aiDone = true
-      s.score = r.score.uint8
+      s.score = uint16(round(r.score * 100.0))
       s.aiSum = r.summary
       s.cat = r.category
       s.hero = r.headline
@@ -494,30 +494,41 @@ proc rateBatch*(c: AiCfg, items: seq[AiItem], categories: seq[string], known: se
     result = AiOutcome(ok: false, error: err.msg.splitLines()[0])
 
 # ---------------------------------------------------------------- ranking
-proc timeAdjust(age: int64, timeless: bool): int =
-  if age < 6 * 3600: 1
-  elif age > 24 * 3600 and not timeless: -2
-  else: 0
+proc timeAdjust(age: int64, timeless: bool): float =
+  ## Freshness: +1 for a brand-new story fading linearly to 0 at 6 h; no change up to 24 h; then fading linearly to -2 at
+  ## 48 h (not for timeless stories). Continuous, so stories of the same AI score still rank apart.
+  if age < 6 * 3600: 1.0 - age.float / (6 * 3600).float
+  elif age > 24 * 3600 and not timeless: -2.0 * min(1.0, (age - 24 * 3600).float / (24 * 3600).float)
+  else: 0.0
 
-proc heuristicScore(mentions: int, age: int64): int =
+proc heuristicScore(mentions: int, age: int64): float =
   let fresh = clamp(1.0 - age.float / (36 * 3600).float, 0.25, 1.0)
-  clamp(int(round(UnratedBase * (1.0 + 0.5 * float(max(1, mentions) - 1)) * fresh)), 1, HeuristicMax)
+  clamp(UnratedBase * (1.0 + 0.5 * float(max(1, mentions) - 1)) * fresh, 1.0, HeuristicMax.float)
 
-proc effScore*(s: Story, now: int64): int =
-  ## 1..10. Rated: AI score + cross-source bonus (max +2) + freshness + breaking/analysis bonus. Unrated: a local
-  ## heuristic from coverage and age, capped at 7 so it stays below confident AI ratings.
+proc aiScore*(s: Story): float =
+  ## The stored AI score as a number (kept in hundredths, two decimals); 0 = not rated.
+  s.score.float / 100.0
+
+proc effScore*(s: Story, now: int64): float =
+  ## Fine-grained ranking value 1..10 (many decimals): AI score + cross-source bonus (max +2) + freshness +
+  ## breaking/analysis bonus. Unrated: a local heuristic from coverage and age, capped at 7 so it stays below confident
+  ## AI ratings. The interface shows `effInt`; sorting uses this value.
   let age = max(0'i64, now - s.t)
   if not s.aiDone or s.score == 0:
     return heuristicScore(s.cover.int, age)
-  var e = s.score.int + min(max(1, s.cover.int) - 1, 2) + timeAdjust(age, s.timeless)
-  if s.ctype in {CtBreaking, CtAnalysis}: inc e
-  e = clamp(e, 1, 10)
-  if s.ctype == CtRoundup: e = min(e, 5)
+  var e = aiScore(s) + float(min(max(1, s.cover.int) - 1, 2)) + timeAdjust(age, s.timeless)
+  if s.ctype in {CtBreaking, CtAnalysis}: e += 1.0
+  e = clamp(e, 1.0, 10.0)
+  if s.ctype == CtRoundup: e = min(e, 5.0)
   e
+
+proc effInt*(s: Story, now: int64): int =
+  ## What the interface shows: the ranking value as a whole number 1..10.
+  clamp(int(round(effScore(s, now))), 1, 10)
 
 proc hiddenByAi*(s: Story, c: AiCfg, now: int64): bool =
   ## Sponsored and excluded stories, and rated stories below the minimum score, drop out of the list.
   if isExcluded(s.title, c.excluded): return true
   if not s.aiDone: return false
   if s.ctype == CtSponsored: return true
-  c.minScore > 0 and effScore(s, now) < c.minScore
+  c.minScore > 0 and effInt(s, now) < c.minScore

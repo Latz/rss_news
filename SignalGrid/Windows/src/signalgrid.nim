@@ -25,6 +25,7 @@ type
     idx: int
     label: string
   Mode = enum mNormal, mSearch, mCmd
+  SortCol = enum scNone, scAge, scSource, scCover, scAi, scTitle   ## list sorted by a column title (click or key)
   Job = object
     url, etag, lastMod: string
   FetchResult = object
@@ -67,6 +68,8 @@ var
   mode = mNormal
   query, cmdBuf = ""
   unreadOnly, showHelp, sortHot = false
+  sortCol = scNone               # column sort: scNone = by time / `w` (coverage or AI score)
+  sortRev = false                # reverse of the column's first-click order
   showPreview = true
   timing = false
   timed = false
@@ -354,7 +357,7 @@ proc saveCache() =
     s.add clean(st.title); s.add '\t'
     s.add clean(st.link); s.add '\t'
     s.add clean(st.summary); s.add '\t'
-    s.add $st.score; s.add '\t'
+    s.add formatFloat(st.score.float / 100, ffDecimal, 2); s.add '\t'      # AI score, two decimals
     s.add (if st.aiDone: "d" else: "") & (if st.timeless: "t" else: ""); s.add '\t'
     s.add $st.aiTries; s.add '\t'
     s.add $st.ctype; s.add '\t'
@@ -389,7 +392,7 @@ proc loadCache() =
       if p.len > 6: s.summary = p[6]
       if p.len > 14:                   # AI columns (older caches stop at 7 columns)
         try:
-          s.score = clamp(parseInt(p[7]), 0, 10).uint8
+          s.score = clamp(int(round(parseFloat(p[7]) * 100)), 0, 1000).uint16   # old caches hold whole numbers
           s.aiTries = clamp(parseInt(p[9]), 0, 255).uint8
           s.ctype = clamp(parseInt(p[10]), 0, ContentTypes.high).uint8
           if p[11].len > 0: s.lead = fromHex[uint64](p[11])
@@ -450,10 +453,27 @@ proc rebuildView(keep: uint64 = 0) =
     if words.len > 0 and not storyMatches(i, words): continue
     if aiCfg.enabled and hiddenByAi(s[], aiCfg, tnow): continue
     view.add int32(i)
-  if sortHot and aiActive():
+  if sortCol != scNone:
+    let col = if sortCol == scAi and not aiActive(): scCover else: sortCol
+    var eff: seq[float]
+    if col == scAi:
+      eff = newSeq[float](stories.len)
+      for v in view: eff[v] = effScore(stories[v], tnow)
+    let rev = sortRev
+    view.sort(proc(a, b: int32): int =
+      var c = case col
+        of scAge: cmp(stories[b].t, stories[a].t)            # youngest first
+        of scSource: cmpIgnoreCase(feeds[stories[a].feed].name, feeds[stories[b].feed].name)
+        of scCover: cmp(stories[b].cover, stories[a].cover)  # most sources first
+        of scAi: cmp(eff[b], eff[a])                         # highest score first
+        of scTitle: cmpIgnoreCase(stories[a].title, stories[b].title)
+        else: 0
+      if rev: c = -c
+      if c != 0: c else: cmp(stories[b].t, stories[a].t))
+  elif sortHot and aiActive():
     # AI score first (with the local freshness / coverage adjustments), then coverage, then time
-    var eff = newSeq[int8](stories.len)
-    for v in view: eff[v] = effScore(stories[v], tnow).int8
+    var eff = newSeq[float](stories.len)
+    for v in view: eff[v] = effScore(stories[v], tnow)
     view.sort(proc(a, b: int32): int =
       if eff[a] != eff[b]: return cmp(eff[b], eff[a])
       let ca = stories[a].cover.int
@@ -471,6 +491,46 @@ proc rebuildView(keep: uint64 = 0) =
         selPos = i
         break
   topPos = min(topPos, max(0, view.len - 1))
+
+proc sortName(c: SortCol): string =
+  case c
+  of scAge: "age"
+  of scSource: "source"
+  of scCover: "coverage"
+  of scAi: "AI score"
+  of scTitle: "headline"
+  of scNone: "time"
+
+proc sortUp(c: SortCol, rev: bool): bool =
+  ## true when the column reads ascending (arrow up): age, source and headline start ascending, coverage and AI descending
+  (c in {scAge, scSource, scTitle}) != rev
+
+proc sortBy(c: SortCol) =
+  ## A column title was clicked / its key pressed: sort by it, the same column again reverses the order.
+  if c == scNone: return
+  if c == scAi and not aiActive():
+    msg = "AI not active (:ai on)"
+    return
+  if sortCol == c: sortRev = not sortRev
+  else:
+    sortCol = c
+    sortRev = false
+  rebuildView(currentId())
+  let up = sortUp(c, sortRev)
+  msg = "sort: " & sortName(c) & " " & (case c
+    of scAge: (if up: "newest first" else: "oldest first")
+    of scSource, scTitle: (if up: "A-Z" else: "Z-A")
+    else: (if up: "low to high" else: "high to low"))
+
+proc headerCol(px: float32): SortCol =
+  ## Column under x (pixels from the left edge of the stories pane); mirrors the layout of drawStories.
+  let c = px / cw
+  if c < 3: scNone
+  elif c < 9: scAge
+  elif c < 21: scSource
+  elif c < 25: scCover
+  elif aiActive() and c < 28: scAi
+  else: scTitle
 
 proc buildNav() =
   nav.setLen 0
@@ -900,9 +960,21 @@ proc runCmd(line: string) =
         saveConfig()
       except ValueError: msg = "usage: :font [name] <size>"
   of "sort":
-    sortHot = p.len > 1 and p[1] == "hot"
-    rebuildView(currentId())
-    msg = "sort: " & (if sortHot: (if aiActive(): "AI score" else: "coverage") else: "time")
+    let arg = if p.len > 1: p[1].toLowerAscii else: ""
+    let col = case arg
+      of "age": scAge
+      of "source", "feed": scSource
+      of "cover", "coverage": scCover
+      of "ai", "score": scAi
+      of "title", "headline": scTitle
+      else: scNone
+    if col != scNone: sortBy(col)
+    else:
+      sortCol = scNone
+      sortRev = false
+      sortHot = arg == "hot"
+      rebuildView(currentId())
+      msg = "sort: " & (if sortHot: (if aiActive(): "AI score" else: "coverage") else: "time")
   of "interval":
     if p.len > 1:
       try:
@@ -1022,9 +1094,16 @@ proc normalChar(ch: int) =
   of 'N': nextUnread(-1)
   of 'p': showPreview = not showPreview
   of 'w':
+    sortCol = scNone
+    sortRev = false
     sortHot = not sortHot
     rebuildView(currentId())
     msg = "sort: " & (if sortHot: (if aiActive(): "AI score" else: "coverage") else: "time")
+  of 'a': sortBy(scAge)
+  of 'f': sortBy(scSource)
+  of 'x': sortBy(scCover)
+  of 'i': sortBy(scAi)
+  of 't': sortBy(scTitle)
   of 'y':
     if selPos < view.len:
       toClipboard(stories[view[selPos]].link)
@@ -1224,21 +1303,28 @@ proc drawStories(x, y0, w, h: float32) =
   fillRect(x, y0, w, h, cBg)
   panelTitle(x, y0, w, "STORIES", focus == 1)
   var info = nav[navSel].label
+  let ac = if sortCol == scAi and not aiActive(): scCover else: sortCol   # AI column hidden: sorted by coverage
   if unreadOnly: info.add "  [unread]"
-  if sortHot: info.add (if aiActive(): "  [score]" else: "  [coverage]")
+  if sortCol != scNone: info.add "  [by " & sortName(ac) & "]"
+  elif sortHot: info.add (if aiActive(): "  [score]" else: "  [coverage]")
   if query.len > 0: info.add "  /" & query
   text(x + cw * 10, y0, info, cDim)
   textR(x + w - cw, y0, (if view.len == 0: "0" else: $(selPos + 1)) & "/" & $view.len, cDim)
   let hy = y0 + rh
   fillRect(x, hy, w, rh, cPanel)
   let cols = int(w / cw)
-  text(x + cw * 3, hy, "AGE", cDimmer, true)
-  text(x + cw * 9, hy, "SOURCE", cDimmer, true)
-  text(x + cw * 21, hy, "×", cDimmer, true)
   let aiOn = aiActive()
-  if aiOn: text(x + cw * 25, hy, "AI", cDimmer, true)
+  proc colTitle(cx: float32, c: SortCol, label: string) =
+    ## column title; the active sort column is highlighted with an arrow (up = ascending)
+    let act = ac == c
+    text(x + cw * cx, hy, label, if act: cAccent else: cDimmer, true)
+    if act: text(x + cw * (cx + label.runeLen.float32), hy, if sortUp(sortCol, sortRev): "▲" else: "▼", cAccent, true)
+  colTitle(3, scAge, "AGE")
+  colTitle(9, scSource, "SOURCE")
+  colTitle(21, scCover, "×")
+  if aiOn: colTitle(25, scAi, "AI")
   let hx = if aiOn: 28 else: 25      # headline column
-  text(x + cw * hx.float32, hy, "HEADLINE", cDimmer, true)
+  colTitle(hx.float32, scTitle, "HEADLINE")
   lyListY = hy + rh
   lyListRows = int((y0 + h - lyListY) / rh)
   ensureVisible()
@@ -1262,7 +1348,7 @@ proc drawStories(x, y0, w, h: float32) =
     if st.cover >= 2:
       text(x + cw * 21, y, "×" & $st.cover, if st.cover >= 3: cHot else: cWarn, true)
     if aiOn and st.aiDone and st.score > 0:
-      let e = effScore(st[], now)
+      let e = effInt(st[], now)                  # whole number; sorting uses the finer effScore
       text(x + cw * 25, y, $e, if e >= 8: cHot elif e >= 6: cText else: cDim, e >= 8)
     let hit = watchHit(st.title)
     let tc = if hit.len > 0: cHot elif st.read: cDim else: cBright
@@ -1304,8 +1390,8 @@ proc drawIntel(x, y0, w, h: float32) =
   let hit = watchHit(st.title)
   if hit.len > 0: kv("WATCH", hit, cHot)
   if st.aiDone and st.score > 0:
-    let e = effScore(st[], nowUnix())
-    kv("AI", $st.score & "/10  eff " & $e & "  " & st.cat & "  " & ContentTypes[st.ctype] &
+    let e = effInt(st[], nowUnix())
+    kv("AI", $clamp(int(round(aiScore(st[]))), 1, 10) & "/10  eff " & $e & "  " & st.cat & "  " & ContentTypes[st.ctype] &
        (if st.timeless: "  timeless" else: ""), if e >= 8: cHot else: cText)
     if st.hero.len > 0:
       var first = true
@@ -1360,12 +1446,15 @@ const HelpLines = [
   "  m / Space        toggle read   M  mark all in view read",
   "  s                star          S  starred view",
   "  u                unread only   w  sort by AI score (coverage w/o AI) / time",
+  "  a f x i t        sort by age / feed / x coverage / AI / title (again = reverse)",
+  "                   or click a column title",
   "  y                copy link     p  toggle intel pane",
   "  r  /  R          refresh all / current scope",
   "  + -              font size",
   "", "COMMAND LINE",
   "  /text            live filter (Esc clears)",
   "  :add <url> [CAT] [name]   :del   :watch kw...   :sort hot|time",
+  "  :sort hot|time|age|source|cover|ai|title",
   "  :font [name] N   :interval S   :read   :refresh   :q",
   "  :daemon remote <url> <token> [insecure] | local | never | test",
   "  :ai on|off | key <k> | model <m> | url <u> | api <style> | rerate | status",
@@ -1574,10 +1663,12 @@ proc wndProc(h: HWND, m: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
           topPos = 0
       elif mx >= lyCenX and mx < lyCenX + lyCenW:
         focus = 1
-        let p = topPos + rowAt(my)
-        if my >= lyListY and p >= 0 and p < view.len:
-          selPos = p
-          if m == WM_LBUTTONDBLCLK: openSel()
+        if my < lyListY: sortBy(headerCol(mx - lyCenX))      # a column title
+        else:
+          let p = topPos + rowAt(my)
+          if p >= 0 and p < view.len:
+            selPos = p
+            if m == WM_LBUTTONDBLCLK: openSel()
       invalidate()
     return 0
   of WM_DPICHANGED:

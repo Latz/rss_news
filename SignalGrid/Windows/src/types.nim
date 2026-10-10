@@ -11,7 +11,7 @@ type
     sig*: array[4, uint64]  ## 256-bit token signature (recent stories only), prefilter for related()
     read*, star*: bool
     aiDone*, timeless*: bool
-    score*: uint8        ## AI importance 1-10, 0 = not rated (ai.nim)
+    score*: uint16       ## AI importance in hundredths (100..1000 = 1.00..10.00), 0 = not rated (ai.nim)
     aiTries*: uint8      ## failed rating attempts
     ctype*: uint8        ## ai.ContentType ordinal
     lead*: uint64        ## id of the story this one was folded into by the AI (0 = own lead)

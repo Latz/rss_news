@@ -8,7 +8,7 @@ SignalGrid war bewusst klein gebaut: 330 KB, null Rechenlast im Leerlauf, Bewert
 
 **Strukturierte Antworten.** Das Modell antwortet nach einem strikten JSON-Schema mit kurzen Schlüsseln (`i`, `s`, `c`, `r`, `u`, `h`, `t`, `k`). Es liefert Score, Kategorie, eine Zeile Zusammenfassung, eine neutrale Überschrift, einen Zeitlos-Marker und den Inhaltstyp. Dazu kommt eine `story_ref`, mit der es Berichte über dasselbe Ereignis zusammenfasst. Antworten sind trotzdem nie ganz verlässlich. Der Parser toleriert Markdown-Zäune, rettet bei abgeschnittenem JSON die vollständigen Einträge und verwirft unbekannte IDs. Scores werden auf 1 bis 10 begrenzt. Jeder Fehler endet als `ok = false`, nie als Absturz.
 
-**Das Urteil bleibt gemischt.** Das Modell bewertet die Wichtigkeit, nicht die Aktualität. Die Gewichtung nach Frische, Quellenabdeckung und Inhaltstyp rechnet die App selbst aus. Wer jünger als sechs Stunden ist, bekommt einen Bonus, wer älter als einen Tag ist, einen Abzug. Zwei weitere Quellen heben die Story um bis zu zwei Punkte. Roundups sind auf 5 gedeckelt. So bleibt das alte `×N`-Signal erhalten und die KI ersetzt es nicht, sie ergänzt es. Unbewertete Stories erhalten eine lokale Heuristik, die höchstens 7 erreicht und damit unter sicheren KI-Bewertungen bleibt.
+**Das Urteil bleibt gemischt.** Das Modell bewertet die Wichtigkeit, nicht die Aktualität. Die Gewichtung nach Frische, Quellenabdeckung und Inhaltstyp rechnet die App selbst aus. Die Frische wirkt stufenlos: Eine ganz neue Story bekommt +1, das schwindet bis sechs Stunden auf 0, und nach einem Tag sinkt es bis zu −2 bei 48 Stunden (zeitlose Stories ausgenommen). Zwei weitere Quellen heben die Story um bis zu zwei Punkte. Roundups sind auf 5 gedeckelt. So bleibt das alte `×N`-Signal erhalten und die KI ersetzt es nicht, sie ergänzt es. Unbewertete Stories erhalten eine lokale Heuristik, die höchstens 7 erreicht und damit unter sicheren KI-Bewertungen bleibt.
 
 **Ein Beispiel.** Vier neue Stories sind nach einem Refresh noch unbewertet. Die Interessen sind `Linux, Security` (`@aiinterests`), und die Kategorie `Tech` kennt die Liste schon. Der Nutzer-Teil der Anfrage sieht so aus:
 
@@ -28,22 +28,24 @@ Die Antwort des Modells, gekürzt auf das Wesentliche:
 
 ```json
 {"items":[
- {"i":1,"c":"World","s":9,"u":"Strong quake in northern Japan, tsunami warning for the coast.","r":0,"h":"Major earthquake hits northern Japan","t":false,"k":"breaking"},
- {"i":2,"c":"World","s":7,"u":"Guardian reports the same quake and aftershocks.","r":1,"h":"Earthquake in northern Japan","t":false,"k":"standard"},
- {"i":3,"c":"Tech","s":5,"u":"","r":0,"h":"","t":false,"k":"standard"},
- {"i":4,"c":"Tech","s":2,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
+ {"i":1,"c":"World","s":9.35,"u":"Strong quake in northern Japan, tsunami warning for the coast.","r":0,"h":"Major earthquake hits northern Japan","t":false,"k":"breaking"},
+ {"i":2,"c":"World","s":7.20,"u":"Guardian reports the same quake and aftershocks.","r":1,"h":"Earthquake in northern Japan","t":false,"k":"standard"},
+ {"i":3,"c":"Tech","s":5.15,"u":"","r":0,"h":"","t":false,"k":"standard"},
+ {"i":4,"c":"Tech","s":2.10,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
 ```
 
-Story 2 verweist mit `r:1` auf Story 1: Es ist dasselbe Ereignis, die App merkt sich Story 1 als ihre Leitmeldung. Beide bleiben sichtbar. Danach rechnet SignalGrid selbst. Die beiden Erdbeben-Meldungen kommen aus verschiedenen Feeds, haben also `×2`, und jede ist jünger als sechs Stunden:
+Story 2 verweist mit `r:1` auf Story 1: Es ist dasselbe Ereignis, die App merkt sich Story 1 als ihre Leitmeldung. Beide bleiben sichtbar. Der Score kommt mit zwei Nachkommastellen, damit ähnlich wichtige Stories nicht gleichauf liegen. Danach rechnet SignalGrid selbst. Die beiden Erdbeben-Meldungen kommen aus verschiedenen Feeds, haben also `×2`. Die Stories sind 25 min, 40 min, 3 h und 30 h alt:
 
-| Story | KI-Score | Quellen | Frische | Typ | effektiv |
-|---|---|---|---|---|---|
-| 1 Erdbeben (BBC) | 9 | +1 | +1 | breaking +1 | 12 → **10** |
-| 2 Erdbeben (Guardian) | 7 | +1 | +1 | – | **9** |
-| 3 Linux 6.14 | 5 | 0 | +1 | – | **6** |
-| 4 Show HN | 2 | 0 | −2 (älter als 24 h) | – | 0 → **1** |
+| Story | KI-Score | Quellen | Frische | Typ | intern | angezeigt |
+|---|---|---|---|---|---|---|
+| 1 Erdbeben (BBC) | 9.35 | +1 | +0.93 | breaking +1 | 12.28 → 10.00 | **10** |
+| 2 Erdbeben (Guardian) | 7.20 | +1 | +0.89 | – | 9.09 | **9** |
+| 3 Linux 6.14 | 5.15 | 0 | +0.50 | – | 5.65 | **6** |
+| 4 Show HN | 2.10 | 0 | −0.50 (30 h alt) | – | 1.60 | **2** |
 
-Mit `w` steht die Liste in dieser Reihenfolge, 10, 9, 6, 1. Die Fußzeile zeigt `AI <Modell>  4 rated`, und der Verbrauch dieses einen Aufrufs rechnet sich dort auf, etwa `today in 1.4k  out 0.2k`. Fiele der Aufruf aus, stünden die vier Stories mit der lokalen Heuristik (Abdeckung mal Frische, höchstens 7) in der Liste, und jede hätte einen Versuch weniger übrig.
+Intern rechnet und sortiert SignalGrid mit dem feinen Wert, die Oberfläche zeigt nur die gerundete ganze Zahl. Zwei Stories, die beide als `7` erscheinen, stehen deshalb trotzdem in einer festen Reihenfolge, nämlich nach dem Wert hinter dem Komma.
+
+Mit `w` steht die Liste in dieser Reihenfolge, 10, 9, 6, 2. Die Fußzeile zeigt `AI <Modell>  4 rated`, und der Verbrauch dieses einen Aufrufs rechnet sich dort auf, etwa `today in 1.4k  out 0.2k`. Fiele der Aufruf aus, stünden die vier Stories mit der lokalen Heuristik (Abdeckung mal Frische, höchstens 7) in der Liste, und jede hätte einen Versuch weniger übrig.
 
 **Einen Anbieter einbinden.** Im Programm ist kein Anbieter fest eingebaut, weder URL noch Modell noch der Name einer Key-Variable. Alles steht in `%APPDATA%/SignalGrid/feeds.txt`, und die mitgelieferte `feeds.txt` enthält die Beispiele unten zum Auskommentieren. Es gibt zwei Anfrage-Stile: `openai` (Chat Completions, den fast alle Anbieter und lokale Server sprechen) und `anthropic` (Messages-API mit `x-api-key`). Der Key kommt aus der Umgebungsvariable, die `@aikeyenv` nennt. Das ist die sauberste Lösung, denn er steht dann nicht in der Datei. Gesetzt wird sie zum Beispiel so, und das Programm muss danach neu gestartet werden:
 
