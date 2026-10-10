@@ -56,9 +56,9 @@ together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`,
 - Tuning (all optional): `@ailang` (language of category/summary, `English`), `@aibatch` (40), `@aiage` (36 h, 0 = no limit),
   `@aisnippet` (200 chars of teaser, 0 = title only), `@aitimeout` (60 s), `@aiminscore` (hide rated stories below it),
   `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent).
-- While the AI is active the top strip shows `AI <model> today in 12.3k (64% cached)  out 1.2k` (`rating...` during a
-  request, `error` in red after a failed one). The counters are per day and survive restarts (`ai-usage.txt`); the segment
-  is dropped when the window is too narrow.
+- The status line at the bottom right shows `AI <model>  N rated  today in 12.3k (64% cached)  out 1.2k` (`AI rating...` during a
+  request, a warning after a failed one, `AI: no key - local ranking` when something is missing). The counters are per day and
+  survive restarts (`ai-usage.txt`); the text is dropped when the window is too narrow. The top strip no longer shows the AI.
 - Commands: `:ai on|off`, `:ai key <k>`, `:ai model <m>`, `:ai url <u>`, `:ai api openai|anthropic`, `:ai rerate`, `:ai status`.
   A key typed with `:ai key` is stored in plain text in `feeds.txt`; `@aikeyenv` keeps it out of the file.
 - The request runs on its own thread (one in flight); the render path never waits for the network. Headlines, snippets and

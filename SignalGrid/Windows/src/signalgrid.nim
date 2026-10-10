@@ -595,12 +595,14 @@ proc onAiDone() =
   if o.ok: startAi()                           # more than one batch may be pending
 
 proc aiStatus(): tuple[text: string, bad: bool] =
+  ## Footer text: state, model and today's tokens in / out.
+  let usage = "today " & usageLine(aiPrompt, aiCached, aiCompl)
   if noNet or synthMode: ("", false)
   elif not aiCfg.enabled: ("AI off", false)
   elif aiProblem(aiCfg).len > 0: (("AI: " & aiProblem(aiCfg) & " - local ranking"), true)
-  elif aiLastErr.len > 0: (("AI error: " & aiLastErr).fit(60), true)
-  elif aiBusy: ("AI rating...", false)
-  else: ("AI " & $aiRated & " rated", false)    # tokens: header
+  elif aiLastErr.len > 0: (("AI error: " & aiLastErr).fit(50) & "  " & usage, true)
+  elif aiBusy: ("AI rating...  " & usage, false)
+  else: ("AI " & aiCfg.model.fit(24) & "  " & $aiRated & " rated  " & usage, false)
 
 proc onResults() =
   var batch: seq[FetchResult]
@@ -849,7 +851,8 @@ proc aiCmd(p: seq[string]) =
     msg = "re-rating " & $n & " stories"
     startAi(true)
   of "status", "":
-    msg = aiStatus().text & "  " & aiCfg.api & " " & aiCfg.model & " @ " & aiCfg.baseUrl
+    msg = "AI " & (if aiCfg.enabled: "on" else: "off") & "  " & aiCfg.api & " " & aiCfg.model & " @ " & aiCfg.baseUrl &
+          (if aiProblem(aiCfg).len > 0: "  (" & aiProblem(aiCfg) & ")" else: "")
   else: msg = "usage: :ai on|off | key <k> | model <m> | url <u> | api openai|anthropic | rerate | status"
 
 proc runCmd(line: string) =
@@ -1167,18 +1170,6 @@ proc drawHeader(w: float32) =
   text(x, 0, "FEEDS", cDim)
   text(x + cw * 6, 0, $ok & "/" & $feeds.len, cGood, true)
   if bad > 0: text(x + cw * 6 + float32(($ok & "/" & $feeds.len).len + 1) * cw, 0, $bad & " err", cBad, true)
-  if aiActive() or aiLastErr.len > 0:
-    # AI in use: state + today's tokens in / out (skipped when the right-hand status would be overlapped)
-    x += cw * 6 + float32(($ok & "/" & $feeds.len).len + (if bad > 0: ($bad & " err").len + 1 else: 0) + 2) * cw
-    let (st, sc) =
-      if aiBusy: ("rating...", cWarn)
-      elif aiLastErr.len > 0: ("error", cBad)
-      else: (aiCfg.model.fit(18), cGood)
-    let usage = "today " & usageLine(aiPrompt, aiCached, aiCompl)
-    if x + cw * float32(3 + st.runeLen + 2 + usage.runeLen) < w - cw * 22:
-      text(x, 0, "AI", cDim)
-      text(x + cw * 3, 0, st, sc, true)
-      text(x + cw * float32(3 + st.runeLen + 2), 0, usage, cText)
   if load > 0: textR(w - cw, 0, "fetching " & $load, cWarn, true)
   elif feedStatus.len > 0: textR(w - cw, 0, feedStatus, cDim)   # which way fetches: daemon or own
   hline(0, rh - 1, w, cLine)
@@ -1416,7 +1407,9 @@ proc drawStatus(y, w: float32) =
     if count > 0: textR(w - cw, y, $count, cWarn, true)
     else:
       let (at, bad) = aiStatus()
-      if at.len > 0: textR(w - cw, y, at, if bad: cWarn else: cDimmer)
+      let leftEnd = x + cw * float32((if msg.len > 0: msg else: "? help   j/k move   Enter open   / search   : command   r refresh").runeLen + 2)
+      if at.len > 0 and leftEnd < w - cw * float32(at.runeLen + 1):     # dropped when the window is too narrow
+        textR(w - cw, y, at, if bad or aiBusy: cWarn else: cDim)
 
 template profile(slot: int, body: untyped) =
   if timing:
