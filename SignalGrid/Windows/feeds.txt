@@ -1,7 +1,35 @@
 # SignalGrid feeds:  CATEGORY | NAME | URL
 # Default feed list: copied to %APPDATA%\SignalGrid\feeds.txt on first start.
 # Directives: @interval <seconds>   @font <name> <size>   @watch <keywords...>
-# AI rating (optional, off by default): @ai on   @aikey <key>  (or env OPENAI_API_KEY)   @aimodel gpt-4o-mini   @aiexclude <terms...>
+# AI rating (optional, off by default). No provider is built in: copy one block below (without the leading "# ") and
+# adjust it. Model names are examples, use a current one. The key comes from the environment variable named by
+# @aikeyenv, or from "@aikey <key>" (stored in plain text).
+#
+# OpenAI:
+#   @ai on
+#   @aiapi openai
+#   @aiurl https://api.openai.com/v1
+#   @aimodel gpt-4o-mini
+#   @aikeyenv OPENAI_API_KEY
+#
+# Anthropic:
+#   @ai on
+#   @aiapi anthropic
+#   @aiurl https://api.anthropic.com/v1
+#   @aimodel claude-haiku-5-5
+#   @aikeyenv ANTHROPIC_API_KEY
+#
+# Other servers speaking the OpenAI chat API only differ in url / model / key variable:
+#   Mistral    @aiurl https://api.mistral.ai/v1          @aimodel mistral-small-latest      @aikeyenv MISTRAL_API_KEY
+#   Gemini     @aiurl https://generativelanguage.googleapis.com/v1beta/openai   @aimodel gemini-2.0-flash   @aikeyenv GEMINI_API_KEY   @aijson object
+#   Groq       @aiurl https://api.groq.com/openai/v1     @aimodel llama-3.3-70b-versatile   @aikeyenv GROQ_API_KEY   @aijson object
+#   OpenRouter @aiurl https://openrouter.ai/api/v1       @aimodel anthropic/claude-haiku-5-5   @aikeyenv OPENROUTER_API_KEY   @aijson object
+#   Ollama     @aiurl http://localhost:11434/v1          @aimodel llama3.1   @aikey none   @aijson object
+# (each of these also needs "@ai on" and "@aiapi openai"; if a server rejects response_format, use @aijson object or none)
+#
+# More: @aijson schema|object|none (structured output, default schema)   @aimaxtokens <n>   @aiheader <Name>: <value>
+#   @ailang <language>   @aibatch <n>   @aiage <hours>   @aisnippet <chars>   @aitimeout <s>   @aiminscore <1-10>
+#   @aiinterests <text>   @aiexclude <terms...>
 @interval 600
 @watch nim rust cve zero-day ransomware openssl
 TECH | Hacker News | https://news.ycombinator.com/rss
@@ -20,3 +48,4 @@ SEC | The Hacker News | https://feeds.feedburner.com/TheHackersNews
 WORLD | BBC World | https://feeds.bbci.co.uk/news/world/rss.xml
 WORLD | Guardian World | https://www.theguardian.com/world/rss
 WORLD | Al Jazeera | https://www.aljazeera.com/xml/rss/all.xml
+

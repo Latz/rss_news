@@ -252,7 +252,12 @@ proc saveConfig() =
   elif daemonUrl.len > 0:
     s.add "@feeddaemon remote " & daemonUrl & " " & daemonToken & (if daemonInsecure: " insecure" else: "") & "\n"
   if aiTouched:
-    s.add "@ai " & (if aiCfg.enabled: "on" else: "off") & "\n@aiurl " & aiCfg.baseUrl & "\n@aimodel " & aiCfg.model & "\n"
+    s.add "@ai " & (if aiCfg.enabled: "on" else: "off") & "\n@aiapi " & aiCfg.api & "\n"
+    if aiCfg.baseUrl.len > 0: s.add "@aiurl " & aiCfg.baseUrl & "\n"
+    if aiCfg.model.len > 0: s.add "@aimodel " & aiCfg.model & "\n"
+    if aiCfg.keyEnv.len > 0: s.add "@aikeyenv " & aiCfg.keyEnv & "\n"
+    s.add "@aijson " & aiCfg.jsonMode & "\n@aimaxtokens " & $aiCfg.maxTokens & "\n"
+    for (k, v) in aiCfg.headers: s.add "@aiheader " & k & ": " & v & "\n"
     s.add "@ailang " & aiCfg.lang & "\n@aibatch " & $aiCfg.maxBatch & "\n@aiage " & $aiCfg.maxAgeHours & "\n"
     s.add "@aisnippet " & $aiCfg.snippetChars & "\n@aitimeout " & $aiCfg.timeoutSec & "\n@aiminscore " & $aiCfg.minScore & "\n"
     if aiCfg.apiKey.len > 0: s.add "@aikey " & aiCfg.apiKey & "\n"
@@ -294,7 +299,7 @@ proc loadConfig() =
           daemonToken = p[3]
           daemonInsecure = p.len > 4 and p[4].toLowerAscii == "insecure"
       of "@ai", "@aiurl", "@aimodel", "@aikey", "@ailang", "@aibatch", "@aiage", "@aisnippet", "@aitimeout",
-         "@aiminscore", "@aiinterests", "@aiexclude":
+         "@aiminscore", "@aiinterests", "@aiexclude", "@aiapi", "@aikeyenv", "@aijson", "@aimaxtokens", "@aiheader":
         aiTouched = true
         let arg = line[p[0].len .. ^1].strip
         proc num(lo, hi: int): int =
@@ -311,6 +316,13 @@ proc loadConfig() =
         of "@aitimeout": (let v = num(5, 300); if v >= 0: aiCfg.timeoutSec = v)
         of "@aiminscore": (let v = num(0, 10); if v >= 0: aiCfg.minScore = v)
         of "@aiinterests": aiCfg.interests = arg
+        of "@aiapi": (if arg.toLowerAscii in ["openai", "anthropic"]: aiCfg.api = arg.toLowerAscii)
+        of "@aikeyenv": aiCfg.keyEnv = arg
+        of "@aijson": (if arg.toLowerAscii in ["schema", "object", "none"]: aiCfg.jsonMode = arg.toLowerAscii)
+        of "@aimaxtokens": (let v = num(256, 64000); if v >= 0: aiCfg.maxTokens = v)
+        of "@aiheader":
+          let c = arg.find(':')            # `@aiheader Name: value`, may be repeated
+          if c > 0: aiCfg.headers.add (arg[0 ..< c].strip, arg[c + 1 .. ^1].strip)
         else: aiCfg.excluded = p[1 .. ^1].mapIt(it.toLower)   # @aiexclude
       of "@font":
         if p.len >= 3:
@@ -585,7 +597,7 @@ proc onAiDone() =
 proc aiStatus(): tuple[text: string, bad: bool] =
   if noNet or synthMode: ("", false)
   elif not aiCfg.enabled: ("AI off", false)
-  elif effectiveKey(aiCfg).len == 0: ("AI: no key - local ranking", true)
+  elif aiProblem(aiCfg).len > 0: (("AI: " & aiProblem(aiCfg) & " - local ranking"), true)
   elif aiLastErr.len > 0: (("AI error: " & aiLastErr).fit(60), true)
   elif aiBusy: ("AI rating...", false)
   else: ("AI " & $aiRated & " rated", false)    # tokens: header
@@ -779,8 +791,8 @@ proc aiCmd(p: seq[string]) =
     for s in stories.mitems:
       if not s.aiDone: s.aiTries = 0
     rebuildView(currentId())
-    if aiCfg.enabled and effectiveKey(aiCfg).len == 0:
-      msg = "AI on, but no key: :ai key <key> or env OPENAI_API_KEY"
+    if aiCfg.enabled and aiProblem(aiCfg).len > 0:
+      msg = "AI on, but " & aiProblem(aiCfg) & ": set @aiurl / @aimodel / @aikey (or @aikeyenv) in feeds.txt"
     else:
       msg = "AI " & sub
       startAi(true)
@@ -804,6 +816,22 @@ proc aiCmd(p: seq[string]) =
     aiTouched = true
     saveConfig()
     msg = "AI model " & aiCfg.model
+  of "url":
+    if p.len < 3:
+      msg = "url: " & aiCfg.baseUrl
+      return
+    aiCfg.baseUrl = p[2]
+    aiTouched = true
+    saveConfig()
+    msg = "AI url " & aiCfg.baseUrl
+  of "api":
+    if p.len < 3 or p[2].toLowerAscii notin ["openai", "anthropic"]:
+      msg = "api: " & aiCfg.api & "   usage: :ai api openai|anthropic"
+      return
+    aiCfg.api = p[2].toLowerAscii
+    aiTouched = true
+    saveConfig()
+    msg = "AI api style " & aiCfg.api
   of "rerate":
     if not aiActive():
       msg = "AI is not active (:ai on, :ai key <key>)"
@@ -821,8 +849,8 @@ proc aiCmd(p: seq[string]) =
     msg = "re-rating " & $n & " stories"
     startAi(true)
   of "status", "":
-    msg = aiStatus().text & "  model " & aiCfg.model
-  else: msg = "usage: :ai on|off | key <k> | model <m> | rerate | status"
+    msg = aiStatus().text & "  " & aiCfg.api & " " & aiCfg.model & " @ " & aiCfg.baseUrl
+  else: msg = "usage: :ai on|off | key <k> | model <m> | url <u> | api openai|anthropic | rerate | status"
 
 proc runCmd(line: string) =
   let p = line.strip.splitWhitespace
@@ -1349,7 +1377,7 @@ const HelpLines = [
   "  :add <url> [CAT] [name]   :del   :watch kw...   :sort hot|time",
   "  :font [name] N   :interval S   :read   :refresh   :q",
   "  :daemon remote <url> <token> [insecure] | local | never | test",
-  "  :ai on|off | key <k> | model <m> | rerate | status",
+  "  :ai on|off | key <k> | model <m> | url <u> | api <style> | rerate | status",
   "", "  Esc closes this help"]
 
 proc drawHelp(w, h: float32) =

@@ -31,7 +31,9 @@ Commands: `:add <url> [CAT] [name]`, `:del`, `:watch kw...`, `:sort hot|time`, `
 
 ## AI rating (optional, off by default)
 
-With `@ai on` and an API key SignalGrid lets an OpenAI-compatible chat model rate new headlines (ported from Newsboard).
+With `@ai on` and a configured provider SignalGrid lets a chat model rate new headlines (ported from Newsboard). No provider
+is built in: url, model and key come from `feeds.txt`, and any OpenAI-compatible server (OpenAI, Mistral, Groq, OpenRouter,
+Ollama ...) or Anthropic works.
 All unrated stories of a refresh go out in one request (`id|source|age|title|snippet`); the model answers with strict JSON:
 category, importance 1-10, a one-line summary, a neutral headline, a `story_ref` that folds reports of the same event
 together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`, `sponsored`, `standard`).
@@ -43,14 +45,22 @@ together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`,
   Unrated stories use a local heuristic (coverage x freshness, at most 7). Advertising ("Anzeige:", "[Werbung]") is
   rated locally and hidden without costing a token. A failed request counts one try per story (two at most).
 - Ratings are kept in `cache.tsv`; a story is rated once. `:ai rerate` re-rates the newest batch.
-- Directives in `feeds.txt` (all optional): `@ai on|off`, `@aikey <key>` (else env `OPENAI_API_KEY`), `@aiurl`
-  (default `https://api.openai.com/v1`), `@aimodel` (`gpt-4o-mini`), `@ailang` (language of category/summary, `English`),
-  `@aibatch` (40), `@aiage` (36 h, 0 = no limit), `@aisnippet` (200 chars of teaser, 0 = title only), `@aitimeout`
-  (60 s), `@aiminscore` (hide rated stories below it), `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent).
+- Provider directives in `feeds.txt` (a ready-made list of examples is in the shipped `feeds.txt`):
+  `@ai on|off`, `@aiapi openai|anthropic` (request style, default `openai` = chat completions; `anthropic` = messages API),
+  `@aiurl <base url>` (`/chat/completions` or `/messages` is appended), `@aimodel <name>`, `@aikeyenv <VARIABLE>` (the key is
+  read from this environment variable) or `@aikey <key>` (plain text; `none` sends no credentials, for local servers),
+  `@aijson schema|object|none` (structured output of the openai style: strict `json_schema`, plain `json_object`, or only the
+  prompt; use `object`/`none` for servers without `json_schema`), `@aimaxtokens <n>` (answer limit, 4096),
+  `@aiheader <Name>: <value>` (extra header, repeatable). Nothing is preset: without url, model and key the AI stays off and
+  the status line says what is missing.
+- Tuning (all optional): `@ailang` (language of category/summary, `English`), `@aibatch` (40), `@aiage` (36 h, 0 = no limit),
+  `@aisnippet` (200 chars of teaser, 0 = title only), `@aitimeout` (60 s), `@aiminscore` (hide rated stories below it),
+  `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent).
 - While the AI is active the top strip shows `AI <model> today in 12.3k (64% cached)  out 1.2k` (`rating...` during a
   request, `error` in red after a failed one). The counters are per day and survive restarts (`ai-usage.txt`); the segment
   is dropped when the window is too narrow.
-- Commands: `:ai on|off`, `:ai key <k>`, `:ai model <m>`, `:ai rerate`, `:ai status`. The key is stored in plain text in `feeds.txt`.
+- Commands: `:ai on|off`, `:ai key <k>`, `:ai model <m>`, `:ai url <u>`, `:ai api openai|anthropic`, `:ai rerate`, `:ai status`.
+  A key typed with `:ai key` is stored in plain text in `feeds.txt`; `@aikeyenv` keeps it out of the file.
 - The request runs on its own thread (one in flight); the render path never waits for the network. Headlines, snippets and
   your interests leave the machine for the configured endpoint.
 

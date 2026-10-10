@@ -127,8 +127,10 @@ proc httpGet*(url, etag, lastMod: string, maxBytes = 6_000_000): HttpRes =
     result.body.setLen(old + int(got))
     copyMem(addr result.body[old], addr chunk[0], int(got))
 
-proc httpPostJson*(url, token, body: string, insecure: bool, timeoutMs = 6000): HttpRes =
-  ## POST <body> as JSON with a bearer token (the external feeddaemon's /rpc). The body of a non-2xx answer is kept;
+proc httpPostJson*(url, token, body: string, insecure: bool, timeoutMs = 6000,
+                   headers: openArray[(string, string)] = []): HttpRes =
+  ## POST <body> as JSON with a bearer token (the external feeddaemon's /rpc, AI endpoints). `headers` are extra request
+  ## headers (e.g. `x-api-key`); CR/LF in them are dropped. The body of a non-2xx answer is kept;
   ## `err` is set only when the request itself failed. `insecure` accepts an untrusted / mismatching TLS certificate.
   if api.open == nil and not httpPreload():
     result.err = "winhttp unavailable"
@@ -165,6 +167,9 @@ proc httpPostJson*(url, token, body: string, insecure: bool, timeoutMs = 6000): 
     discard api.setOption(req, 31, addr flags, 4)
   var hdr = "Content-Type: application/json\r\n"
   if token.len > 0: hdr.add "Authorization: Bearer " & token & "\r\n"
+  for (k, v) in headers:
+    let name = k.multiReplace(("\r", ""), ("\n", ""), (":", "")).strip
+    if name.len > 0: hdr.add name & ": " & v.multiReplace(("\r", ""), ("\n", "")).strip & "\r\n"
   var whdr = toW(hdr)
   let n = uint32(body.len)
   if api.send(req, addr whdr[0], uint32(whdr.len - 1), (if n > 0: unsafeAddr body[0] else: nil), n, n, 0) == 0 or

@@ -32,7 +32,12 @@ const
 type
   AiCfg* = object
     enabled*: bool
+    api*: string             ## request style: "openai" (chat completions, also Mistral, Groq, Ollama, OpenRouter ...) or "anthropic"
     baseUrl*, model*, apiKey*, interests*, lang*: string
+    keyEnv*: string          ## environment variable holding the key when `apiKey` is empty
+    jsonMode*: string        ## openai style: "schema" (strict json_schema), "object" (json_object) or "none"
+    maxTokens*: int          ## answer limit (required by the anthropic style)
+    headers*: seq[(string, string)]   ## extra request headers
     maxBatch*, timeoutSec*, snippetChars*, maxAgeHours*, minScore*: int
     excluded*: seq[string]
 
@@ -56,14 +61,24 @@ type
     promptTokens*, cachedTokens*, completionTokens*: int
 
 proc defaultAiCfg*(): AiCfg =
-  AiCfg(enabled: false, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", lang: "English",
+  ## No provider is built in: url, model and key come from feeds.txt (`@aiurl`, `@aimodel`, `@aikey` / `@aikeyenv`).
+  AiCfg(enabled: false, api: "openai", jsonMode: "schema", maxTokens: 4096, lang: "English",
         maxBatch: 40, timeoutSec: 60, snippetChars: 200, maxAgeHours: 36, minScore: 0,
         excluded: @[])
 
 proc effectiveKey*(c: AiCfg): string =
-  if c.apiKey.len > 0: c.apiKey else: getEnv("OPENAI_API_KEY")
+  if c.apiKey.len > 0: c.apiKey
+  elif c.keyEnv.len > 0: getEnv(c.keyEnv)
+  else: ""
 
-proc aiAvailable*(c: AiCfg): bool = c.enabled and effectiveKey(c).len > 0
+proc aiProblem*(c: AiCfg): string =
+  ## What is missing before a request can go out ("" = nothing).
+  if c.baseUrl.strip.len == 0: "no url"
+  elif c.model.strip.len == 0: "no model"
+  elif effectiveKey(c).len == 0: "no key"
+  else: ""
+
+proc aiAvailable*(c: AiCfg): bool = c.enabled and aiProblem(c).len == 0
 
 proc fmtTok*(n: int): string =
   ## 999 -> "999", 1234 -> "1.2k", 1500000 -> "1.5M"
@@ -268,19 +283,31 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
       "additionalProperties": false}}},
     "required": ["items"],
     "additionalProperties": false}
-  $(%*{
+  # static lines first, then the ones that change per request (keeps the cacheable prefix long)
+  let user = "Categories: [" & cats.join(", ") & "]\n" &
+             (if interest.len > 0: "Interests: " & interest & "\n" else: "") &
+             (if timeLine.len > 0: "Time: " & timeLine & "\n" else: "") &
+             legend & knownBlock & "New:\n" & lines
+  if c.api == "anthropic":
+    return $(%*{
+      "model": c.model,
+      "max_tokens": c.maxTokens,
+      "temperature": 0,
+      "system": systemPrompt(c.lang),
+      "messages": [{"role": "user", "content": user}]})
+  var body = %*{
     "model": c.model,
     "temperature": 0,
     "messages": [
       {"role": "system", "content": systemPrompt(c.lang)},
-      {"role": "user", "content":
-        # static lines first, then the ones that change per request (keeps the cacheable prefix long)
-        "Categories: [" & cats.join(", ") & "]\n" &
-        (if interest.len > 0: "Interests: " & interest & "\n" else: "") &
-        (if timeLine.len > 0: "Time: " & timeLine & "\n" else: "") &
-        legend & knownBlock & "New:\n" & lines}],
-    "response_format": {"type": "json_schema",
-                        "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
+      {"role": "user", "content": user}]}
+  case c.jsonMode
+  of "object": body["response_format"] = %*{"type": "json_object"}
+  of "none": discard
+  else:
+    body["response_format"] = %*{"type": "json_schema",
+                                 "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}
+  $body
 
 # ---------------------------------------------------------------- response
 proc cleanCategory*(raw: string, known: seq[string] = @[]): string =
@@ -342,10 +369,18 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
       let m = if root["error"].kind == JObject and root["error"].hasKey("message"): root["error"]["message"].getStr()
               else: "API error"
       return AiOutcome(ok: false, error: m.splitLines()[0])
-    let message = root["choices"][0]["message"]
-    if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
-      return AiOutcome(ok: false, error: "refused")
-    let contentText = unwrapJson(message["content"].getStr())
+    var rawText = ""
+    if root.hasKey("content") and root["content"].kind == JArray:    # anthropic messages
+      for part in root["content"].elems:
+        if part{"type"}.getStr() == "text": rawText.add part{"text"}.getStr()
+      if root{"stop_reason"}.getStr() == "refusal":
+        return AiOutcome(ok: false, error: "refused")
+    else:                                                            # openai chat completions
+      let message = root["choices"][0]["message"]
+      if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
+        return AiOutcome(ok: false, error: "refused")
+      rawText = message["content"].getStr()
+    let contentText = unwrapJson(rawText)
     var entries: seq[JsonNode]
     try:
       let content = parseJson(contentText)
@@ -372,9 +407,14 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
     if not result.ok: result.error = "no usable ratings"
     if root.hasKey("usage") and root["usage"].kind == JObject:
       let u = root["usage"]
-      result.promptTokens = u{"prompt_tokens"}.getInt(0)
-      result.completionTokens = u{"completion_tokens"}.getInt(0)
-      result.cachedTokens = u{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
+      if u.hasKey("input_tokens"):                  # anthropic: cached reads / writes are reported separately
+        result.cachedTokens = u{"cache_read_input_tokens"}.getInt(0)
+        result.promptTokens = u["input_tokens"].getInt(0) + result.cachedTokens + u{"cache_creation_input_tokens"}.getInt(0)
+        result.completionTokens = u{"output_tokens"}.getInt(0)
+      else:
+        result.promptTokens = u{"prompt_tokens"}.getInt(0)
+        result.completionTokens = u{"completion_tokens"}.getInt(0)
+        result.cachedTokens = u{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
   except CatchableError as err:
     result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 
@@ -419,18 +459,33 @@ proc applyRatings*(stories: var seq[Story], indices: seq[int], outcome: AiOutcom
   for slot, idx in indices:
     if idx >= 0 and not rated[slot]: inc stories[idx].aiTries
 
-proc chatUrl*(baseUrl: string): string =
-  baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
+proc endpointUrl*(c: AiCfg): string =
+  ## The request URL: the base URL plus /chat/completions (openai style) or /messages (anthropic style);
+  ## a base URL that already ends with that path is used as it is.
+  let base = c.baseUrl.strip().strip(chars = {'/'})
+  let path = if c.api == "anthropic": "/messages" else: "/chat/completions"
+  if base.endsWith(path): base else: base & path
+
+proc requestHeaders*(c: AiCfg, key: string): tuple[bearer: string, headers: seq[(string, string)]] =
+  ## Authentication per API style. The key "none" sends no credentials (local servers).
+  let useKey = key.toLowerAscii != "none"
+  if c.api == "anthropic":
+    if useKey: result.headers.add ("x-api-key", key)
+    result.headers.add ("anthropic-version", "2023-06-01")
+  elif useKey:
+    result.bearer = key
+  result.headers.add c.headers
 
 proc rateBatch*(c: AiCfg, items: seq[AiItem], categories: seq[string], known: seq[AiItem] = @[],
                 timeLine = ""): AiOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread (everything comes in by value).
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
   let key = effectiveKey(c)
-  if not c.enabled or key.len == 0: return AiOutcome(ok: false, error: "no api key")
+  if not c.enabled or aiProblem(c).len > 0: return AiOutcome(ok: false, error: aiProblem(c))
   try:
-    let r = httpPostJson(chatUrl(c.baseUrl), key, buildRequestBody(items, categories, c, known, timeLine),
-                         false, c.timeoutSec * 1000)
+    let (bearer, headers) = requestHeaders(c, key)
+    let r = httpPostJson(endpointUrl(c), bearer, buildRequestBody(items, categories, c, known, timeLine),
+                         false, c.timeoutSec * 1000, headers)
     if r.err.len > 0: return AiOutcome(ok: false, error: r.err)
     if r.status != 200 and r.body.len == 0: return AiOutcome(ok: false, error: "HTTP " & $r.status)
     result = parseAiResponse(r.body, items.mapIt(it.id), categories, known.mapIt(it.id))

@@ -2,7 +2,7 @@
 
 SignalGrid war bewusst klein gebaut: 330 KB, null Rechenlast im Leerlauf, Bewertung nur durch Zählen, wie viele unabhängige Quellen dasselbe Ereignis melden. Eine KI einzubinden hieß deshalb, ein Werkzeug zuzulassen, ohne den Charakter des Programms zu verlieren. Fast jede Entscheidung folgte aus dieser Spannung.
 
-**Opt-in statt Standard.** Die KI ist standardmäßig aus. Wer `@ai on` setzt und einen Key hinterlegt, schickt Überschriften, Teaser und Interessen an einen fremden Endpunkt. Das darf nie versehentlich passieren. Ohne Key, mit `@ai off` oder mit `--offline` bleibt SignalGrid, was es war. Der Fallback ist kein Notbehelf, sondern der Normalzustand.
+**Opt-in statt Standard.** Die KI ist standardmäßig aus. Wer `@ai on` setzt und einen Anbieter samt Key hinterlegt, schickt Überschriften, Teaser und Interessen an einen fremden Endpunkt. Das darf nie versehentlich passieren. Ohne Key, mit `@ai off` oder mit `--offline` bleibt SignalGrid, was es war. Der Fallback ist kein Notbehelf, sondern der Normalzustand.
 
 **Ein Request pro Refresh.** Die Kosten eines Sprachmodells entstehen pro Token, also pro Aufruf und pro Wort. Alle neuen Stories gehen deshalb gebündelt in einer Anfrage hinaus, und jede ist auf eine Zeile verdichtet: `id|Quellenkürzel|Alter|Titel|Teaser`. Quellennamen werden zu `S1`, `S2`, und der Teaser ist auf 200 Zeichen beschnitten. Anzeigen erkennt ein lokaler Filter, bevor überhaupt ein Token ausgegeben wird. Jede Story wird nur einmal bewertet und mit ihrem Ergebnis im Cache abgelegt. Der statische Teil des Prompts steht vorn, damit der Anbieter ihn zwischenspeichern kann.
 
@@ -45,37 +45,93 @@ Story 2 verweist mit `r:1` auf Story 1: Es ist dasselbe Ereignis, die App merkt 
 
 Mit `w` steht die Liste in dieser Reihenfolge, 10, 9, 6, 1. Die Statuszeile zeigt `AI 4 rated`, und in der Kopfzeile rechnet sich der Verbrauch dieses einen Aufrufs auf, etwa `in 1.4k out 0.2k`. Fiele der Aufruf aus, stünden die vier Stories mit der lokalen Heuristik (Abdeckung mal Frische, höchstens 7) in der Liste, und jede hätte einen Versuch weniger übrig.
 
-**OpenAI einbinden.** Das Programm spricht die Chat-Completions-Schnittstelle an, also genügt ein API-Key von `platform.openai.com`. Der Key gehört nicht in die Konfiguration, wenn es sich vermeiden lässt. Am saubersten ist eine Umgebungsvariable:
+**Einen Anbieter einbinden.** Im Programm ist kein Anbieter fest eingebaut, weder URL noch Modell noch der Name einer Key-Variable. Alles steht in `%APPDATA%/SignalGrid/feeds.txt`, und die mitgelieferte `feeds.txt` enthält die Beispiele unten zum Auskommentieren. Es gibt zwei Anfrage-Stile: `openai` (Chat Completions, den fast alle Anbieter und lokale Server sprechen) und `anthropic` (Messages-API mit `x-api-key`). Der Key kommt aus der Umgebungsvariable, die `@aikeyenv` nennt. Das ist die sauberste Lösung, denn er steht dann nicht in der Datei. Gesetzt wird sie zum Beispiel so, und das Programm muss danach neu gestartet werden:
 
 ```
 setx OPENAI_API_KEY "sk-..."
 ```
 
-`setx` gilt erst für neu gestartete Programme, SignalGrid also danach neu starten. Wer das nicht will, tippt in der App `:ai key sk-...`. Dann steht der Key im Klartext in `feeds.txt`. Die Einstellungen stehen als Direktiven in `%APPDATA%\SignalGrid\feeds.txt`:
+Wer das nicht will, schreibt `@aikey <key>` oder tippt `:ai key <key>`. Dann steht der Key im Klartext in `feeds.txt`. Hier ein vollständiger Block je Anbieter. Jeder braucht nur diese Zeilen, alles andere hat einen Standardwert.
+
+**OpenAI**
 
 ```
 @ai on
+@aiapi openai
 @aiurl https://api.openai.com/v1
 @aimodel gpt-4o-mini
-@ailang Deutsch
-@aibatch 40
-@aiage 36
-@aiminscore 3
-@aiinterests Linux, Security, Nim
-@aiexclude fußball sport
+@aikeyenv OPENAI_API_KEY
 ```
 
-Davon ist nur `@ai on` nötig, alles andere sind die Standardwerte (bis auf `@ailang`, das standardmäßig `English` ist). `@ailang` bestimmt die Sprache von Kategorie, Zusammenfassung und neutraler Überschrift. `@aiminscore 3` blendet bewertete Stories unter 3 aus, `@aiexclude` blendet Stories mit diesen Begriffen aus und schickt sie nie an die API. Die Datei nur bei geschlossenem Programm von Hand ändern, denn SignalGrid schreibt sie beim Beenden aus dem Speicher neu. Im laufenden Programm geht es ohne Risiko über die Befehle:
+**Anthropic (Claude)**
 
 ```
-:ai on          einschalten (setzt die Versuche unbewerteter Stories zurück)
-:ai key sk-...  Key speichern
-:ai model gpt-4o
-:ai status      Zustand und Modell in der Statuszeile
-:ai rerate      die neuesten Stories noch einmal bewerten
+@ai on
+@aiapi anthropic
+@aiurl https://api.anthropic.com/v1
+@aimodel claude-haiku-5-5
+@aikeyenv ANTHROPIC_API_KEY
 ```
 
-Ob alles läuft, sieht man nach dem nächsten Refresh: In der Kopfzeile erscheint `AI gpt-4o-mini today in … out …`, die Liste bekommt die Spalte `AI`, und `w` sortiert danach. Steht stattdessen `AI: no key - local ranking` in der Statuszeile, hat das Programm den Key nicht gefunden, meist weil es vor `setx` gestartet wurde. Ein anderer Anbieter funktioniert über `@aiurl`, zum Beispiel ein lokaler Server mit `@aiurl http://localhost:11434/v1`. Er muss dieselbe Schnittstelle sprechen und `response_format` mit `json_schema` unterstützen. Dort genügt ein Platzhalter-Key wie `@aikey none`, weil das Programm ohne irgendeinen Key nichts sendet.
+**Mistral**
+
+```
+@ai on
+@aiapi openai
+@aiurl https://api.mistral.ai/v1
+@aimodel mistral-small-latest
+@aikeyenv MISTRAL_API_KEY
+```
+
+**Google Gemini** (über die OpenAI-kompatible Schnittstelle)
+
+```
+@ai on
+@aiapi openai
+@aiurl https://generativelanguage.googleapis.com/v1beta/openai
+@aimodel gemini-2.0-flash
+@aikeyenv GEMINI_API_KEY
+@aijson object
+```
+
+**Groq**
+
+```
+@ai on
+@aiapi openai
+@aiurl https://api.groq.com/openai/v1
+@aimodel llama-3.3-70b-versatile
+@aikeyenv GROQ_API_KEY
+@aijson object
+```
+
+**OpenRouter** (ein Zugang zu vielen Modellen, der Modellname hat die Form `anbieter/modell`)
+
+```
+@ai on
+@aiapi openai
+@aiurl https://openrouter.ai/api/v1
+@aimodel anthropic/claude-haiku-5-5
+@aikeyenv OPENROUTER_API_KEY
+@aijson object
+```
+
+**Ollama** (lokal, ohne Konto und ohne Key; die Anfragen verlassen den Rechner nicht)
+
+```
+@ai on
+@aiapi openai
+@aiurl http://localhost:11434/v1
+@aimodel llama3.1
+@aikey none
+@aijson object
+```
+
+`@aikey none` sendet gar keine Zugangsdaten, das Programm braucht aber irgendeinen Wert, um die KI als eingerichtet zu betrachten. `@aijson` steuert die strukturierte Ausgabe: `schema` (Standard) verlangt ein strenges JSON-Schema, `object` nur irgendein JSON-Objekt, `none` verlässt sich allein auf den Prompt. Meldet ein Server beim ersten Aufruf einen Fehler zu `response_format`, hilft `@aijson object` oder `none`. Das ist der einzige Unterschied, der zwischen den OpenAI-kompatiblen Anbietern wirklich zählt. Der Parser fängt auch freiere Antworten ab. Wer unsicher ist, beginnt mit `object`.
+
+Die Modellnamen sind Beispiele und veralten, dort gehört ein aktueller Name hin. `@aimaxtokens` begrenzt die Antwortlänge (bei Anthropic Pflicht, Standard 4096), und `@aiheader Name: Wert` fügt einen Header hinzu, den ein Anbieter zusätzlich verlangt. Die Datei nur bei geschlossenem Programm von Hand ändern, denn SignalGrid schreibt sie beim Beenden aus dem Speicher neu. Im laufenden Programm gehen die Befehle `:ai on`, `:ai key`, `:ai model`, `:ai url`, `:ai api openai|anthropic`, `:ai status` und `:ai rerate`.
+
+Ob alles läuft, sieht man nach dem nächsten Refresh: In der Kopfzeile erscheint `AI <Modell> today in … out …`, die Liste bekommt die Spalte `AI`, und `w` sortiert danach. Steht in der Statuszeile `AI: no url`, `no model` oder `no key`, fehlt genau das. Beim Key liegt es meist daran, dass das Programm vor `setx` gestartet wurde. Die Anthropic-Anbindung ist durch Tests der Anfrage und der Antwort abgedeckt, einen echten Aufruf habe ich damit noch nicht gemacht.
 
 **Der Netzwerkaufruf blockiert nie.** Die Oberfläche läuft auf einem Thread. Der Request läuft auf einem eigenen, höchstens einer gleichzeitig, und meldet sich per Windows-Nachricht zurück. Der Thread bekommt alles als Wert mit und greift nie auf UI-Zustand zu. Weil sich die Liste während der Anfrage verändern kann, werden Ergebnisse über die Story-ID zugeordnet, nicht über Positionen. Das Muster stand schon im Programm, bei den Fetch-Workern. Ich habe es wiederverwendet, statt etwas Neues zu erfinden.
 

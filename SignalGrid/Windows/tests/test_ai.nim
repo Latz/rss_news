@@ -1,5 +1,5 @@
 ## Offline tests of the AI rating logic.  nim c -r tests/test_ai.nim
-import std/[json, strutils]
+import std/[json, strutils, os]
 import ../src/[ai, types]
 
 proc story(id: uint64, title: string, t: int64 = 1000, feed: int32 = 0, cover: uint8 = 0): Story =
@@ -169,8 +169,72 @@ block usage:
   doAssert usageLine(10_000, 6_400, 500) == "in 10.0k (64% cached)  out 500"
   doAssert usageLine(100, 500, 1) == "in 100 (100% cached)  out 1"   # never above 100 %
 
+block providers:
+  # nothing is built in: an empty config is unusable and says what is missing
+  var c = defaultAiCfg()
+  c.enabled = true
+  doAssert c.baseUrl == "" and c.model == "" and c.api == "openai"
+  doAssert aiProblem(c) == "no url" and not aiAvailable(c)
+  c.baseUrl = "https://x.test/v1"
+  doAssert aiProblem(c) == "no model"
+  c.model = "m"
+  doAssert aiProblem(c) == "no key"
+  c.keyEnv = "SIGNALGRID_TEST_KEY_XYZ"
+  putEnv("SIGNALGRID_TEST_KEY_XYZ", "")
+  doAssert aiProblem(c) == "no key"
+  putEnv("SIGNALGRID_TEST_KEY_XYZ", "k-env")
+  doAssert effectiveKey(c) == "k-env" and aiAvailable(c)
+  c.apiKey = "k-file"
+  doAssert effectiveKey(c) == "k-file"                    # the file wins over the environment
+  delEnv("SIGNALGRID_TEST_KEY_XYZ")
+
+  # openai style: bearer token, structured-output modes
+  let items = @[AiItem(id: 1, source: "S", age: "1 h ago", title: "T")]
+  var o = c
+  o.headers = @[("X-Title", "SignalGrid")]
+  var (bearer, hdrs) = requestHeaders(o, "k1")
+  doAssert bearer == "k1" and hdrs == @[("X-Title", "SignalGrid")]
+  (bearer, hdrs) = requestHeaders(o, "none")
+  doAssert bearer == ""                                    # local server: no credentials
+  doAssert parseJson(buildRequestBody(items, @[], o))["response_format"]["type"].getStr == "json_schema"
+  o.jsonMode = "object"
+  doAssert parseJson(buildRequestBody(items, @[], o))["response_format"]["type"].getStr == "json_object"
+  o.jsonMode = "none"
+  doAssert not parseJson(buildRequestBody(items, @[], o)).hasKey("response_format")
+
+  # anthropic style: x-api-key + version header, system prompt on top level, max_tokens required
+  var a = c
+  a.api = "anthropic"
+  a.maxTokens = 2000
+  (bearer, hdrs) = requestHeaders(a, "ak")
+  doAssert bearer == "" and ("x-api-key", "ak") in hdrs and ("anthropic-version", "2023-06-01") in hdrs
+  let ab = parseJson(buildRequestBody(items, @["Tech"], a))
+  doAssert ab["max_tokens"].getInt == 2000 and ab["model"].getStr == "m"
+  doAssert ab["system"].getStr.startsWith("Editor: prioritises headlines")
+  doAssert ab["messages"].len == 1 and ab["messages"][0]["role"].getStr == "user"
+  doAssert not ab.hasKey("response_format")
+  doAssert "New:\n1|S1|1 h ago|T|" in ab["messages"][0]["content"].getStr
+
+  let aresp = $(%*{"content": [{"type": "text", "text": "```json\n{\"items\":[{\"i\":1,\"c\":\"Tech\",\"s\":6}]}\n```"}],
+                   "stop_reason": "end_turn",
+                   "usage": {"input_tokens": 100, "cache_read_input_tokens": 400, "cache_creation_input_tokens": 0,
+                             "output_tokens": 30}})
+  let ar = parseAiResponse(aresp, @[1], @[])
+  doAssert ar.ok and ar.ratings[0].score == 6
+  doAssert ar.promptTokens == 500 and ar.cachedTokens == 400 and ar.completionTokens == 30
+  doAssert parseAiResponse($(%*{"type": "error", "error": {"type": "authentication_error", "message": "invalid x-api-key"}}),
+                           @[1], @[]).error == "invalid x-api-key"
+  doAssert parseAiResponse($(%*{"content": [], "stop_reason": "refusal"}), @[1], @[]).error == "refused"
+
 block misc:
-  doAssert chatUrl(" https://x.test/v1/ ") == "https://x.test/v1/chat/completions"
+  var uc = defaultAiCfg()
+  uc.baseUrl = " https://x.test/v1/ "
+  doAssert endpointUrl(uc) == "https://x.test/v1/chat/completions"
+  uc.baseUrl = "https://x.test/v1/chat/completions"
+  doAssert endpointUrl(uc) == "https://x.test/v1/chat/completions"     # full URL is kept
+  uc.api = "anthropic"
+  uc.baseUrl = "https://api.example.test/v1"
+  doAssert endpointUrl(uc) == "https://api.example.test/v1/messages"
   doAssert cleanCategory("   ", @[]) == FallbackCategory
   doAssert cleanCategory("tECH", @["Tech"]) == "Tech"
   doAssert ageLabel(30) == "1 min ago" and ageLabel(7200) == "2 h ago" and ageLabel(86400) == "1 day ago"
