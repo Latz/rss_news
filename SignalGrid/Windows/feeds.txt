@@ -1,5 +1,7 @@
-const DefaultConfig* = """# SignalGrid feeds:  CATEGORY | NAME | URL
+# SignalGrid feeds:  CATEGORY | NAME | URL
+# Default feed list: copied to %APPDATA%\SignalGrid\feeds.txt on first start.
 # Directives: @interval <seconds>   @font <name> <size>   @watch <keywords...>
+# AI rating (optional, off by default): @ai on   @aikey <key>  (or env OPENAI_API_KEY)   @aimodel gpt-4o-mini   @aiexclude <terms...>
 @interval 600
 @watch nim rust cve zero-day ransomware openssl
 TECH | Hacker News | https://news.ycombinator.com/rss
@@ -18,4 +20,3 @@ SEC | The Hacker News | https://feeds.feedburner.com/TheHackersNews
 WORLD | BBC World | https://feeds.bbci.co.uk/news/world/rss.xml
 WORLD | Guardian World | https://www.theguardian.com/world/rss
 WORLD | Al Jazeera | https://www.aljazeera.com/xml/rss/all.xml
-"""

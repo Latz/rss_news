@@ -23,11 +23,36 @@ Needs Nim >= 2.0 and `winim` (`nimble install winim`). Output is a ~330 KB exe.
 
 `j k` / arrows move, `gg G` first/last, `5j` `12G` counts, `Ctrl-d/u` half page, `h l`/`Tab` switch pane,
 `Enter`/`o` open (marks read), `m`/`Space` toggle read, `M` mark view read, `s` star, `S` starred view,
-`u` unread only, `n N` next/prev unread, `w` sort by coverage, `y` copy link, `p` toggle intel,
+`u` unread only, `n N` next/prev unread, `w` sort by AI score (coverage without AI), `y` copy link, `p` toggle intel,
 `r` refresh all, `R` refresh scope, `+ -` / `Ctrl+wheel` font size, `/` live filter, `:` command, `?` help.
 
 Commands: `:add <url> [CAT] [name]`, `:del`, `:watch kw...`, `:sort hot|time`, `:font [name] N`,
-`:interval S`, `:read`, `:refresh`, `:daemon ...`, `:q`.
+`:interval S`, `:read`, `:refresh`, `:daemon ...`, `:ai ...`, `:q`.
+
+## AI rating (optional, off by default)
+
+With `@ai on` and an API key SignalGrid lets an OpenAI-compatible chat model rate new headlines (ported from Newsboard).
+All unrated stories of a refresh go out in one request (`id|source|age|title|snippet`); the model answers with strict JSON:
+category, importance 1-10, a one-line summary, a neutral headline, a `story_ref` that folds reports of the same event
+together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`, `sponsored`, `standard`).
+
+- The list gets an `AI` column with the effective score: AI score + up to +2 for cross-source coverage, +1 under 6 h,
+  -2 over 24 h (unless timeless), +1 for breaking/analysis, roundups capped at 5, clamped to 1-10. `w` / `:sort hot`
+  then sorts by that score, then coverage, then time. INTEL shows score, category, content type, headline and summary.
+- Without a key (or with `@ai off`, `--offline`) nothing is sent and the ranking is the plain `×N` coverage as before.
+  Unrated stories use a local heuristic (coverage x freshness, at most 7). Advertising ("Anzeige:", "[Werbung]") is
+  rated locally and hidden without costing a token. A failed request counts one try per story (two at most).
+- Ratings are kept in `cache.tsv`; a story is rated once. `:ai rerate` re-rates the newest batch.
+- Directives in `feeds.txt` (all optional): `@ai on|off`, `@aikey <key>` (else env `OPENAI_API_KEY`), `@aiurl`
+  (default `https://api.openai.com/v1`), `@aimodel` (`gpt-4o-mini`), `@ailang` (language of category/summary, `English`),
+  `@aibatch` (40), `@aiage` (36 h, 0 = no limit), `@aisnippet` (200 chars of teaser, 0 = title only), `@aitimeout`
+  (60 s), `@aiminscore` (hide rated stories below it), `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent).
+- While the AI is active the top strip shows `AI <model> today in 12.3k (64% cached)  out 1.2k` (`rating...` during a
+  request, `error` in red after a failed one). The counters are per day and survive restarts (`ai-usage.txt`); the segment
+  is dropped when the window is too narrow.
+- Commands: `:ai on|off`, `:ai key <k>`, `:ai model <m>`, `:ai rerate`, `:ai status`. The key is stored in plain text in `feeds.txt`.
+- The request runs on its own thread (one in flight); the render path never waits for the network. Headlines, snippets and
+  your interests leave the machine for the configured endpoint.
 
 ## Feeddaemon
 
@@ -40,7 +65,9 @@ token fails, SignalGrid falls back to its own fetching. The token is stored in p
 
 ## Files
 
-`%APPDATA%\SignalGrid\feeds.txt` (feed list, `@watch`, `@interval`, `@font`) and `cache.tsv` (stories + read/star state).
+`feeds.txt` in the project folder is the default feed list (no feeds are compiled in). On first start it is copied from next to
+the exe (or the folder above `build/`) to `%APPDATA%\SignalGrid\feeds.txt`; without it SignalGrid starts empty (`:add <url>`).
+`%APPDATA%\SignalGrid\feeds.txt` (feed list, `@watch`, `@interval`, `@font`, `@ai...`) and `cache.tsv` (stories + read/star state + AI ratings).
 
 ## Flags
 
@@ -60,4 +87,5 @@ Notes: rendering uses a Direct2D HWND target (software rasteriser by default: lo
 DirectComposition / Acrylic / Mica are not implemented: they need a D3D11 swap chain, which costs the memory and startup budget above.
 The window gets a dark title bar (and a matching caption colour on Windows 11).
 
-`tests/fetch_all.nim` fetches and parses every default feed live.
+`tests/fetch_all.nim` fetches and parses every default feed live. `tests/test_ai.nim` tests the AI logic offline
+(`nim c -r tests/test_ai.nim`).

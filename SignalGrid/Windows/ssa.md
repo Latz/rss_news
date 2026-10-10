@@ -22,7 +22,7 @@ Die Steuerung ist an Vim angelehnt. `j` und `k` bewegen die Auswahl, `gg` und `G
 
 ## Das Herzstück: Themenabdeckung
 
-Was SignalGrid von einem schlichten Reader unterscheidet, ist die Analyse in `analytics.nim`. Wenn mehrere unabhängige Quellen über dasselbe Ereignis berichten, ist das ein starkes Indiz für Relevanz. Das Programm macht diesen Effekt sichtbar, ganz ohne KI oder Cloud-Dienst:
+Was SignalGrid von einem schlichten Reader unterscheidet, ist die Analyse in `analytics.nim`. Wenn mehrere unabhängige Quellen über dasselbe Ereignis berichten, ist das ein starkes Indiz für Relevanz. Das Programm macht diesen Effekt sichtbar, ganz ohne KI oder Cloud-Dienst (eine optionale KI-Bewertung kann zusätzlich zugeschaltet werden, siehe README; standardmäßig ist sie aus):
 
 1. Jede Überschrift wird in aussagekräftige Wörter zerlegt (mindestens vier Zeichen, ohne Füllwörter wie „about“, „after“ oder „report“).
 2. Zwei Meldungen gelten als zum selben Thema gehörig, wenn sie **mindestens zwei** solcher Wörter teilen – ein einzelnes gemeinsames Wort reicht bewusst nicht aus, um Zufallstreffer zu vermeiden. Über einen invertierten Index werden die Kandidaten schnell gefunden; sehr häufige Wörter (mehr als 60 Vorkommen) werden als zu generisch ignoriert.

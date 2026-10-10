@@ -1,0 +1,179 @@
+## Offline tests of the AI rating logic.  nim c -r tests/test_ai.nim
+import std/[json, strutils]
+import ../src/[ai, types]
+
+proc story(id: uint64, title: string, t: int64 = 1000, feed: int32 = 0, cover: uint8 = 0): Story =
+  Story(id: id, title: title, t: t, feed: feed, cover: cover, summary: "")
+
+proc reply(items: string): string =
+  $(%*{"choices": [{"message": {"content": items}}],
+       "usage": {"prompt_tokens": 100, "completion_tokens": 20, "prompt_tokens_details": {"cached_tokens": 64}}})
+
+block clipping:
+  doAssert clip("short", 50) == "short"
+  doAssert clip("one two three four five six", 12).endsWith("...")
+  doAssert clip("First sentence. Second sentence here.", 18) == "First sentence."
+  let cut = clip("ääääääääää", 5)          # never splits a UTF-8 sequence
+  doAssert cut.endsWith("...") and cut.len <= 8
+
+block junk:
+  doAssert isAdvertising("Anzeige: Neue Matratzen", "")
+  doAssert isAdvertising("[Werbung] Rabatt", "")
+  doAssert isAdvertising("Tolle Uhr (Anzeige)", "")
+  doAssert not isAdvertising("Anzeigenmarkt wächst", "")
+  doAssert not isAdvertising("ChatGPT-Werbung kommt", "")
+  var cfg = defaultAiCfg()
+  var ss = @[story(1, "Anzeige: Kaufen"), story(2, "Regierung beschließt Gesetz")]
+  doAssert markJunk(ss, cfg, 1000) == 1
+  doAssert ss[0].aiDone and ss[0].ctype == CtSponsored and ss[0].score == 1
+  doAssert not ss[1].aiDone
+
+block exclusion:
+  doAssert isExcluded("Bundesliga: Fußball heute", ["fußball"])
+  doAssert isExcluded("FUSSBALL", ["fussball"])
+  doAssert not isExcluded("Wirtschaft", ["fußball"])
+  doAssert not isExcluded("Wirtschaft", [])
+
+block pending:
+  var cfg = defaultAiCfg()
+  cfg.maxBatch = 2
+  cfg.maxAgeHours = 1
+  cfg.excluded = @["sport"]
+  let now = 10_000'i64
+  var ss = @[story(1, "a", now - 10), story(2, "Sport heute", now - 20), story(3, "c", now - 30),
+             story(4, "d", now - 40), story(5, "old", now - 7200)]
+  ss[2].aiDone = true
+  doAssert pendingForAi(ss, cfg, now) == @[0, 3]          # excluded, rated skipped, capped at 2
+  cfg.maxBatch = 10
+  ss[3].aiTries = MaxAiTries.uint8
+  ss[0].lead = 99
+  doAssert pendingForAi(ss, cfg, now).len == 0            # folded, out of retries, rated, excluded, too old
+
+block requestBody:
+  var cfg = defaultAiCfg()
+  cfg.model = "m1"
+  cfg.interests = "nim\nrust"
+  let items = @[AiItem(id: 1, source: "BBC", age: "1 h ago", title: "T1", snippet: "S1"),
+                AiItem(id: 2, source: "Heise", age: "2 h ago", title: "T2", snippet: "")]
+  let known = @[AiItem(id: 1001, source: "BBC", age: "3 h ago", title: "K1")]
+  let body = parseJson(buildRequestBody(items, @["Tech", ""], cfg, known, "2026-10-10 12:00 Saturday"))
+  doAssert body["model"].getStr == "m1"
+  doAssert body["temperature"].getInt == 0
+  doAssert body["response_format"]["json_schema"]["strict"].getBool
+  doAssert body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].len == 8
+  let user = body["messages"][1]["content"].getStr
+  doAssert user.startsWith("Categories: [Tech]\nInterests: nim rust\n")
+  doAssert "Sources: S1=BBC, S2=Heise" in user
+  doAssert "Known (story_ref only):\n1001|S1|3 h ago|K1" in user
+  doAssert "New:\n1|S1|1 h ago|T1|S1\n2|S2|2 h ago|T2|" in user
+  doAssert "{lang}" notin body["messages"][0]["content"].getStr
+  doAssert "English" in body["messages"][0]["content"].getStr
+
+block parsing:
+  let good = reply("""{"items":[{"i":1,"c":"Tech","s":15,"u":"sum","r":0,"h":"","t":true,"k":"breaking"},
+    {"i":2,"c":"other","s":0.4,"u":"","r":1001,"h":"head","t":false,"k":"bogus"},
+    {"i":9,"c":"X","s":5,"u":"","r":0,"h":"","t":false,"k":"standard"},
+    {"i":3,"s":"x"}]}""")
+  let o = parseAiResponse(good, @[1, 2, 3], @["tech"], @[1001])
+  doAssert o.ok and o.ratings.len == 2                    # unknown id and non-numeric score dropped
+  doAssert o.ratings[0].score == 10 and o.ratings[0].category == "tech" and o.ratings[0].timeless
+  doAssert o.ratings[0].contentType == CtBreaking
+  doAssert o.ratings[1].score == 1 and o.ratings[1].category == FallbackCategory
+  doAssert o.ratings[1].storyRef == 1001 and o.ratings[1].contentType == CtStandard
+  doAssert o.promptTokens == 100 and o.cachedTokens == 64 and o.completionTokens == 20
+
+  let fenced = reply("```json\n{\"items\":[{\"i\":1,\"c\":\"A\",\"s\":5}]}\n```")
+  doAssert parseAiResponse(fenced, @[1], @[]).ok
+
+  let cutOff = reply("""{"items":[{"i":1,"c":"A","s":5,"u":"x"},{"i":2,"c":"B","s":6,"u":"unfin""")
+  let salvaged = parseAiResponse(cutOff, @[1, 2], @[])
+  doAssert salvaged.ok and salvaged.ratings.len == 1 and salvaged.ratings[0].id == 1
+
+  doAssert not parseAiResponse("""{"error":{"message":"bad key\nmore"}}""", @[1], @[]).ok
+  doAssert parseAiResponse("""{"error":{"message":"bad key\nmore"}}""", @[1], @[]).error == "bad key"
+  let refusal = $(%*{"choices": [{"message": {"content": "", "refusal": "no"}}]})
+  doAssert parseAiResponse(refusal, @[1], @[]).error == "refused"
+  doAssert not parseAiResponse("not json", @[1], @[]).ok
+  doAssert not parseAiResponse(reply("""{"items":[]}"""), @[1], @[]).ok
+
+block applying:
+  var ss = @[story(10, "lead", 900), story(11, "follower", 800), story(12, "unrated", 700),
+             story(13, "known lead", 600)]
+  ss[3].aiDone = true
+  ss[3].score = 6
+  let o = AiOutcome(ok: true, ratings: @[
+    AiRating(id: 1, category: "Tech", score: 8, summary: "s", headline: "h", storyRef: 0, contentType: CtAnalysis),
+    AiRating(id: 2, category: "Tech", score: 5, storyRef: 1),
+    AiRating(id: 3, category: "Tech", score: 4, storyRef: 1001)])
+  # batch = stories 0,1,2 ; known context 1001 = story 3
+  applyRatings(ss, @[0, 1, 2], o, @[3])
+  doAssert ss[0].aiDone and ss[0].score == 8 and ss[0].ctype == CtAnalysis and ss[0].cat == "Tech"
+  doAssert ss[1].lead == 10                               # folded into story 0
+  doAssert ss[2].lead == 13                               # folded into the known lead
+  doAssert ss[0].lead == 0
+
+  var ss2 = @[story(1, "a"), story(2, "b")]
+  applyRatings(ss2, @[0, 1], AiOutcome(ok: false, error: "boom"))
+  doAssert ss2[0].aiTries == 1 and ss2[1].aiTries == 1 and not ss2[0].aiDone
+  applyRatings(ss2, @[0, -1], AiOutcome(ok: true, ratings: @[AiRating(id: 1, score: 3, category: "X")]))
+  doAssert ss2[0].aiDone and ss2[1].aiTries == 1          # vanished story (-1) is skipped safely
+
+block ranking:
+  let now = 100_000'i64
+  var s = story(1, "x", now - 600, cover = 1)
+  s.aiDone = true
+  s.score = 6
+  doAssert effScore(s, now) == 7                          # fresh (< 6 h): +1
+  s.t = now - 30 * 3600
+  doAssert effScore(s, now) == 4                          # older than 24 h: -2
+  s.timeless = true
+  doAssert effScore(s, now) == 6
+  s.timeless = false
+  s.t = now - 10 * 3600
+  s.cover = 5
+  doAssert effScore(s, now) == 8                          # +2 for the sources (capped)
+  s.ctype = CtBreaking
+  doAssert effScore(s, now) == 9
+  s.ctype = CtRoundup
+  doAssert effScore(s, now) == 5                          # roundups never exceed 5
+  s.score = 10
+  s.ctype = CtAnalysis
+  doAssert effScore(s, now) == 5 or effScore(s, now) == 10
+  var u = story(2, "unrated", now - 600, cover = 4)
+  doAssert effScore(u, now) in 1 .. HeuristicMax          # heuristic stays below confident AI ratings
+  doAssert effScore(story(3, "u", now - 600, cover = 1), now) <= effScore(u, now)
+
+block hidden:
+  var cfg = defaultAiCfg()
+  var s = story(1, "Sport heute")
+  doAssert not hiddenByAi(s, cfg, 2000)
+  cfg.excluded = @["sport"]
+  doAssert hiddenByAi(s, cfg, 2000)
+  cfg.excluded = @[]
+  s.aiDone = true
+  s.score = 2
+  s.ctype = CtSponsored
+  doAssert hiddenByAi(s, cfg, 2000)
+  s.ctype = CtStandard
+  cfg.minScore = 5
+  doAssert hiddenByAi(s, cfg, 1000 + 7200)
+  s.score = 9
+  doAssert not hiddenByAi(s, cfg, 1000 + 7200)
+
+block usage:
+  doAssert fmtTok(0) == "0" and fmtTok(999) == "999"
+  doAssert fmtTok(1000) == "1.0k" and fmtTok(1234) == "1.2k" and fmtTok(999_999) == "1.0M"
+  doAssert fmtTok(1_500_000) == "1.5M"
+  doAssert usageLine(0, 0, 0) == "in 0  out 0"
+  doAssert usageLine(12_300, 0, 1200) == "in 12.3k  out 1.2k"
+  doAssert usageLine(10_000, 6_400, 500) == "in 10.0k (64% cached)  out 500"
+  doAssert usageLine(100, 500, 1) == "in 100 (100% cached)  out 1"   # never above 100 %
+
+block misc:
+  doAssert chatUrl(" https://x.test/v1/ ") == "https://x.test/v1/chat/completions"
+  doAssert cleanCategory("   ", @[]) == FallbackCategory
+  doAssert cleanCategory("tECH", @["Tech"]) == "Tech"
+  doAssert ageLabel(30) == "1 min ago" and ageLabel(7200) == "2 h ago" and ageLabel(86400) == "1 day ago"
+  doAssert not aiAvailable(defaultAiCfg())                # disabled by default
+
+echo "test_ai: all passed"

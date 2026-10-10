@@ -6,7 +6,7 @@ import winim/lean
 import feedlink
 from feedbackend import FeedMode, DaemonSetting, FeedInfo, fmBuiltin, fmDaemon, dsAuto, dsNever, dsRemote
 from feedsdb import DbArticle
-import types, feedparse, http, d2d, analytics, defaults, daemonfeed
+import types, feedparse, http, d2d, analytics, daemonfeed, ai
 
 # ---------------------------------------------------------------- constants
 const
@@ -14,6 +14,7 @@ const
   WmResults = WM_APP + 1
   WmFeedLink = WM_APP + 2
   WmDaemonTest = WM_APP + 3
+  WmAiDone = WM_APP + 4
   WM_DPICHANGED = 0x02E0
   Workers = 4
 
@@ -93,6 +94,14 @@ var
   feedStatus = ""                # which way fetches, from the feedlink thread
   daemonUrl, daemonToken = ""    # `@feeddaemon remote <url> <token> [insecure]`: the external (Linux) daemon over HTTP
   daemonInsecure = false         # accept its untrusted / self-signed TLS certificate
+  aiCfg = defaultAiCfg()         # `@ai ...` directives: AI rating of the headlines (ai.nim)
+  aiTouched = false              # an @ai directive was read or set: saveConfig writes the block
+  aiBusy = false                 # one rating request in flight
+  aiKeys, aiKnownKeys: seq[uint64]   # story ids of the batch / context in flight
+  aiRated = 0
+  aiLastErr = ""
+  aiPrompt, aiCached, aiCompl, aiReqs = 0   # tokens in / cached-in / out and requests of the current day (ai-usage.txt)
+  aiDay = ""
   cfgDir, cfgPath, cachePath: string
   # layout captured at paint time for mouse hit-testing
   lyNavX, lyNavW, lyCenX, lyCenW, lyY0, lyListY, lyH: float32
@@ -242,11 +251,30 @@ proc saveConfig() =
   if feedDaemonOff: s.add "@feeddaemon never\n"
   elif daemonUrl.len > 0:
     s.add "@feeddaemon remote " & daemonUrl & " " & daemonToken & (if daemonInsecure: " insecure" else: "") & "\n"
+  if aiTouched:
+    s.add "@ai " & (if aiCfg.enabled: "on" else: "off") & "\n@aiurl " & aiCfg.baseUrl & "\n@aimodel " & aiCfg.model & "\n"
+    s.add "@ailang " & aiCfg.lang & "\n@aibatch " & $aiCfg.maxBatch & "\n@aiage " & $aiCfg.maxAgeHours & "\n"
+    s.add "@aisnippet " & $aiCfg.snippetChars & "\n@aitimeout " & $aiCfg.timeoutSec & "\n@aiminscore " & $aiCfg.minScore & "\n"
+    if aiCfg.apiKey.len > 0: s.add "@aikey " & aiCfg.apiKey & "\n"
+    if aiCfg.interests.len > 0: s.add "@aiinterests " & aiCfg.interests.replace('\n', ' ') & "\n"
+    if aiCfg.excluded.len > 0: s.add "@aiexclude " & aiCfg.excluded.join(" ") & "\n"
   for f in feeds: s.add f.cat & " | " & f.name & " | " & f.url & "\n"
   try: writeFile(cfgPath, s) except IOError: discard
 
 proc loadConfig() =
-  if not fileExists(cfgPath): writeFile(cfgPath, DefaultConfig)
+  if not fileExists(cfgPath):
+    # first start: the feed list is the `feeds.txt` shipped next to the exe (or in the project folder above build/)
+    let dir = getAppDir()
+    var seeded = false
+    for src in [dir / "feeds.txt", dir.parentDir / "feeds.txt"]:
+      if fileExists(src):
+        try:
+          copyFile(src, cfgPath)
+          seeded = true
+        except CatchableError: discard
+        break
+    if not seeded:
+      writeFile(cfgPath, "# SignalGrid feeds:  CATEGORY | NAME | URL\n# Add feeds here or with :add <url> [CATEGORY] [name]\n@interval 600\n")
   feeds.setLen 0
   for raw in readFile(cfgPath).splitLines:
     let line = raw.strip
@@ -265,6 +293,25 @@ proc loadConfig() =
           daemonUrl = p[2]
           daemonToken = p[3]
           daemonInsecure = p.len > 4 and p[4].toLowerAscii == "insecure"
+      of "@ai", "@aiurl", "@aimodel", "@aikey", "@ailang", "@aibatch", "@aiage", "@aisnippet", "@aitimeout",
+         "@aiminscore", "@aiinterests", "@aiexclude":
+        aiTouched = true
+        let arg = line[p[0].len .. ^1].strip
+        proc num(lo, hi: int): int =
+          try: clamp(parseInt(arg), lo, hi) except ValueError: -1
+        case p[0]
+        of "@ai": aiCfg.enabled = arg.toLowerAscii in ["on", "true", "1", "yes"]
+        of "@aiurl": (if arg.len > 0: aiCfg.baseUrl = arg)
+        of "@aimodel": (if arg.len > 0: aiCfg.model = arg)
+        of "@aikey": aiCfg.apiKey = arg
+        of "@ailang": (if arg.len > 0: aiCfg.lang = arg)
+        of "@aibatch": (let v = num(1, 100); if v >= 0: aiCfg.maxBatch = v)
+        of "@aiage": (let v = num(0, 720); if v >= 0: aiCfg.maxAgeHours = v)
+        of "@aisnippet": (let v = num(0, 800); if v >= 0: aiCfg.snippetChars = v)
+        of "@aitimeout": (let v = num(5, 300); if v >= 0: aiCfg.timeoutSec = v)
+        of "@aiminscore": (let v = num(0, 10); if v >= 0: aiCfg.minScore = v)
+        of "@aiinterests": aiCfg.interests = arg
+        else: aiCfg.excluded = p[1 .. ^1].mapIt(it.toLower)   # @aiexclude
       of "@font":
         if p.len >= 3:
           fontPref = p[1 ..< p.len - 1].join(" ")
@@ -294,7 +341,15 @@ proc saveCache() =
     s.add (if st.read: "r" else: "") & (if st.star: "s" else: ""); s.add '\t'
     s.add clean(st.title); s.add '\t'
     s.add clean(st.link); s.add '\t'
-    s.add clean(st.summary); s.add '\n'
+    s.add clean(st.summary); s.add '\t'
+    s.add $st.score; s.add '\t'
+    s.add (if st.aiDone: "d" else: "") & (if st.timeless: "t" else: ""); s.add '\t'
+    s.add $st.aiTries; s.add '\t'
+    s.add $st.ctype; s.add '\t'
+    s.add (if st.lead != 0: st.lead.toHex(16) else: ""); s.add '\t'
+    s.add clean(st.cat); s.add '\t'
+    s.add clean(st.aiSum); s.add '\t'
+    s.add clean(st.hero); s.add '\n'
   try:
     writeFile(cachePath & ".tmp", s)
     moveFile(cachePath & ".tmp", cachePath)
@@ -320,6 +375,18 @@ proc loadCache() =
       s.title = p[4]
       s.link = p[5]
       if p.len > 6: s.summary = p[6]
+      if p.len > 14:                   # AI columns (older caches stop at 7 columns)
+        try:
+          s.score = clamp(parseInt(p[7]), 0, 10).uint8
+          s.aiTries = clamp(parseInt(p[9]), 0, 255).uint8
+          s.ctype = clamp(parseInt(p[10]), 0, ContentTypes.high).uint8
+          if p[11].len > 0: s.lead = fromHex[uint64](p[11])
+        except ValueError: discard
+        s.aiDone = 'd' in p[8]
+        s.timeless = 't' in p[8]
+        s.cat = p[12]
+        s.aiSum = p[13]
+        s.hero = p[14]
       if s.id in seen: continue
       seen.incl s.id
       stories.add s
@@ -352,8 +419,11 @@ proc currentId(): uint64 =
   ## 0 while the cursor rests on the first row, so the view keeps following the newest story.
   if selPos > 0 and selPos < view.len: stories[view[selPos]].id else: 0
 
+proc aiActive(): bool = not noNet and not synthMode and aiAvailable(aiCfg)
+
 proc rebuildView(keep: uint64 = 0) =
   view.setLen 0
+  let tnow = nowUnix()
   let words = query.toLowerAscii.splitWhitespace
   let it = if nav.len > 0: nav[navSel] else: NavItem(kind: nkAll)
   let catName = if it.kind == nkCat: it.label else: ""
@@ -366,8 +436,18 @@ proc rebuildView(keep: uint64 = 0) =
     of nkAll: discard
     if unreadOnly and s.read and not s.star: continue
     if words.len > 0 and not storyMatches(i, words): continue
+    if aiCfg.enabled and hiddenByAi(s[], aiCfg, tnow): continue
     view.add int32(i)
-  if sortHot:
+  if sortHot and aiActive():
+    # AI score first (with the local freshness / coverage adjustments), then coverage, then time
+    var eff = newSeq[int8](stories.len)
+    for v in view: eff[v] = effScore(stories[v], tnow).int8
+    view.sort(proc(a, b: int32): int =
+      if eff[a] != eff[b]: return cmp(eff[b], eff[a])
+      let ca = stories[a].cover.int
+      let cb = stories[b].cover.int
+      if ca != cb: cmp(cb, ca) else: cmp(stories[b].t, stories[a].t))
+  elif sortHot:
     view.sort(proc(a, b: int32): int =
       let ca = stories[a].cover.int
       let cb = stories[b].cover.int
@@ -409,6 +489,107 @@ proc scopeFeeds(): seq[int] =
     of nkFeed: (if i == it.idx: result.add i)
     else: result.add i
 
+# ---------------------------------------------------------------- AI rating
+type AiArgs = (AiCfg, seq[AiItem], seq[string], seq[AiItem], string)
+var
+  aiChan: Channel[AiOutcome]
+  aiThread: Thread[AiArgs]
+  aiStarted = false
+aiChan.open()
+
+proc aiMain(a: AiArgs) {.thread.} =
+  {.cast(gcsafe).}:
+    aiChan.send rateBatch(a[0], a[1], a[2], a[3], a[4])
+    discard PostMessage(hwnd, WmAiDone, 0, 0)
+
+proc aiCategories(): seq[string] =
+  for s in stories:
+    if s.cat.len > 0 and s.cat notin result: result.add s.cat
+
+proc startAi(scanJunk = false) =
+  ## Rates the stories that have no rating yet in one request (single flight). Nothing happens without a key.
+  if aiBusy or not aiActive(): return
+  let tnow = nowUnix()
+  if scanJunk and markJunk(stories, aiCfg, tnow) > 0: dirtyCache = true
+  let idx = pendingForAi(stories, aiCfg, tnow)
+  if idx.len == 0: return
+  var names: seq[string]
+  for f in feeds: names.add f.name
+  let items = toAiItems(stories, idx, names, tnow, aiCfg.snippetChars)
+  let ctx = knownContext(stories, names, idx, idx, tnow)
+  aiKeys = idx.mapIt(stories[it].id)
+  aiKnownKeys = ctx.indices.mapIt(stories[it].id)
+  aiBusy = true
+  if aiStarted: joinThread(aiThread)
+  aiStarted = true
+  createThread(aiThread, aiMain,
+               (aiCfg, items, aiCategories(), ctx.items, now().format("yyyy-MM-dd HH:mm dddd")))
+
+proc aiToday(): string = now().format("yyyy-MM-dd")
+
+proc loadAiUsage() =
+  ## Today's counters survive a restart; an older day starts at zero.
+  aiDay = aiToday()
+  if synthMode: return
+  try:
+    let p = readFile(cfgDir / "ai-usage.txt").strip.split('\t')
+    if p.len == 5 and p[0] == aiDay:
+      aiReqs = parseInt(p[1])
+      aiPrompt = parseInt(p[2])
+      aiCached = parseInt(p[3])
+      aiCompl = parseInt(p[4])
+  except CatchableError: discard
+
+proc saveAiUsage() =
+  if synthMode: return
+  try:
+    let f = cfgDir / "ai-usage.txt"
+    writeFile(f & ".tmp", [aiDay, $aiReqs, $aiPrompt, $aiCached, $aiCompl].join("\t"))
+    moveFile(f & ".tmp", f)
+  except CatchableError: discard
+
+proc rollAiUsage() =
+  let d = aiToday()
+  if d != aiDay:
+    aiDay = d
+    aiReqs = 0
+    aiPrompt = 0
+    aiCached = 0
+    aiCompl = 0
+
+proc onAiDone() =
+  let (got, o) = aiChan.tryRecv()
+  if not got: return
+  aiBusy = false
+  var byId = initTable[uint64, int]()
+  for i, s in stories: byId[s.id] = i          # the list may have been re-sorted while the request ran
+  applyRatings(stories, aiKeys.mapIt(byId.getOrDefault(it, -1)), o, aiKnownKeys.mapIt(byId.getOrDefault(it, -1)))
+  aiKeys.setLen 0
+  aiKnownKeys.setLen 0
+  dirtyCache = true
+  if o.ok:
+    aiRated += o.ratings.len
+    aiLastErr = ""
+    rollAiUsage()
+    inc aiReqs
+    aiPrompt += o.promptTokens
+    aiCached += o.cachedTokens
+    aiCompl += o.completionTokens
+    saveAiUsage()
+  else:
+    aiLastErr = o.error
+  rebuildView(currentId())
+  invalidate()
+  if o.ok: startAi()                           # more than one batch may be pending
+
+proc aiStatus(): tuple[text: string, bad: bool] =
+  if noNet or synthMode: ("", false)
+  elif not aiCfg.enabled: ("AI off", false)
+  elif effectiveKey(aiCfg).len == 0: ("AI: no key - local ranking", true)
+  elif aiLastErr.len > 0: (("AI error: " & aiLastErr).fit(60), true)
+  elif aiBusy: ("AI rating...", false)
+  else: ("AI " & $aiRated & " rated", false)    # tokens: header
+
 proc onResults() =
   var batch: seq[FetchResult]
   acquire(resLock)
@@ -444,8 +625,9 @@ proc onResults() =
     sortAndCap()
     dirtyCache = true
   recompute()
+  startAi(added > 0)
   rebuildView(keep)
-  SetTimer(hwnd, 3, 4000, nil)         # trim the working set once the fetch round has settled
+  SetTimer(hwnd, 3, 4000, nil)        # trim the working set once the fetch round has settled
   msg = if added > 0: "+" & $added & " new stories" else: "no new stories"
   if failed > 0: msg.add "  (" & $failed & " feed errors)"
   invalidate()
@@ -480,6 +662,7 @@ proc ingestRows(rows: seq[DbArticle]) =
     sortAndCap()
     dirtyCache = true
   recompute()
+  startAi(added > 0)
   rebuildView(keep)
   if added > 0: msg = "+" & $added & " new stories"
 
@@ -586,6 +769,61 @@ proc daemonCmd(p: seq[string]) =
   else:
     msg = "usage: :daemon remote <url> <token> [insecure] | local | never | test"
 
+proc aiCmd(p: seq[string]) =
+  let sub = if p.len > 1: p[1].toLowerAscii else: ""
+  case sub
+  of "on", "off":
+    aiCfg.enabled = sub == "on"
+    aiTouched = true
+    saveConfig()
+    for s in stories.mitems:
+      if not s.aiDone: s.aiTries = 0
+    rebuildView(currentId())
+    if aiCfg.enabled and effectiveKey(aiCfg).len == 0:
+      msg = "AI on, but no key: :ai key <key> or env OPENAI_API_KEY"
+    else:
+      msg = "AI " & sub
+      startAi(true)
+  of "key":
+    if p.len < 3:
+      msg = "usage: :ai key <api key>"
+      return
+    aiCfg.apiKey = p[2]
+    aiTouched = true
+    saveConfig()
+    for s in stories.mitems:
+      if not s.aiDone: s.aiTries = 0
+    aiLastErr = ""
+    msg = "AI key saved (stored in feeds.txt)"
+    startAi(true)
+  of "model":
+    if p.len < 3:
+      msg = "model: " & aiCfg.model
+      return
+    aiCfg.model = p[2]
+    aiTouched = true
+    saveConfig()
+    msg = "AI model " & aiCfg.model
+  of "rerate":
+    if not aiActive():
+      msg = "AI is not active (:ai on, :ai key <key>)"
+      return
+    let tnow = nowUnix()
+    var n = 0
+    for s in stories.mitems:
+      if n >= aiCfg.maxBatch: break
+      if eligibleForAi(s, aiCfg, tnow):
+        s.aiDone = false
+        s.aiTries = 0
+        s.lead = 0
+        inc n
+    dirtyCache = true
+    msg = "re-rating " & $n & " stories"
+    startAi(true)
+  of "status", "":
+    msg = aiStatus().text & "  model " & aiCfg.model
+  else: msg = "usage: :ai on|off | key <k> | model <m> | rerate | status"
+
 proc runCmd(line: string) =
   let p = line.strip.splitWhitespace
   if p.len == 0: return
@@ -617,6 +855,7 @@ proc runCmd(line: string) =
       msg = "removed " & n
     else: msg = "select a feed in the sources pane first"
   of "daemon": daemonCmd(p)
+  of "ai": aiCmd(p)
   of "watch":
     watch = p[1 .. ^1].mapIt(it.toLowerAscii)
     saveConfig()
@@ -632,7 +871,7 @@ proc runCmd(line: string) =
   of "sort":
     sortHot = p.len > 1 and p[1] == "hot"
     rebuildView(currentId())
-    msg = "sort: " & (if sortHot: "coverage" else: "time")
+    msg = "sort: " & (if sortHot: (if aiActive(): "AI score" else: "coverage") else: "time")
   of "interval":
     if p.len > 1:
       try:
@@ -754,7 +993,7 @@ proc normalChar(ch: int) =
   of 'w':
     sortHot = not sortHot
     rebuildView(currentId())
-    msg = "sort: " & (if sortHot: "coverage" else: "time")
+    msg = "sort: " & (if sortHot: (if aiActive(): "AI score" else: "coverage") else: "time")
   of 'y':
     if selPos < view.len:
       toClipboard(stories[view[selPos]].link)
@@ -900,6 +1139,18 @@ proc drawHeader(w: float32) =
   text(x, 0, "FEEDS", cDim)
   text(x + cw * 6, 0, $ok & "/" & $feeds.len, cGood, true)
   if bad > 0: text(x + cw * 6 + float32(($ok & "/" & $feeds.len).len + 1) * cw, 0, $bad & " err", cBad, true)
+  if aiActive() or aiLastErr.len > 0:
+    # AI in use: state + today's tokens in / out (skipped when the right-hand status would be overlapped)
+    x += cw * 6 + float32(($ok & "/" & $feeds.len).len + (if bad > 0: ($bad & " err").len + 1 else: 0) + 2) * cw
+    let (st, sc) =
+      if aiBusy: ("rating...", cWarn)
+      elif aiLastErr.len > 0: ("error", cBad)
+      else: (aiCfg.model.fit(18), cGood)
+    let usage = "today " & usageLine(aiPrompt, aiCached, aiCompl)
+    if x + cw * float32(3 + st.runeLen + 2 + usage.runeLen) < w - cw * 22:
+      text(x, 0, "AI", cDim)
+      text(x + cw * 3, 0, st, sc, true)
+      text(x + cw * float32(3 + st.runeLen + 2), 0, usage, cText)
   if load > 0: textR(w - cw, 0, "fetching " & $load, cWarn, true)
   elif feedStatus.len > 0: textR(w - cw, 0, feedStatus, cDim)   # which way fetches: daemon or own
   hline(0, rh - 1, w, cLine)
@@ -955,7 +1206,7 @@ proc drawStories(x, y0, w, h: float32) =
   panelTitle(x, y0, w, "STORIES", focus == 1)
   var info = nav[navSel].label
   if unreadOnly: info.add "  [unread]"
-  if sortHot: info.add "  [coverage]"
+  if sortHot: info.add (if aiActive(): "  [score]" else: "  [coverage]")
   if query.len > 0: info.add "  /" & query
   text(x + cw * 10, y0, info, cDim)
   textR(x + w - cw, y0, (if view.len == 0: "0" else: $(selPos + 1)) & "/" & $view.len, cDim)
@@ -965,7 +1216,10 @@ proc drawStories(x, y0, w, h: float32) =
   text(x + cw * 3, hy, "AGE", cDimmer, true)
   text(x + cw * 9, hy, "SOURCE", cDimmer, true)
   text(x + cw * 21, hy, "×", cDimmer, true)
-  text(x + cw * 25, hy, "HEADLINE", cDimmer, true)
+  let aiOn = aiActive()
+  if aiOn: text(x + cw * 25, hy, "AI", cDimmer, true)
+  let hx = if aiOn: 28 else: 25      # headline column
+  text(x + cw * hx.float32, hy, "HEADLINE", cDimmer, true)
   lyListY = hy + rh
   lyListRows = int((y0 + h - lyListY) / rh)
   ensureVisible()
@@ -988,9 +1242,12 @@ proc drawStories(x, y0, w, h: float32) =
     text(x + cw * 9, y, f.name.fit(11), if st.read: lerp(col(f.color), cDim, 0.6) else: col(f.color))
     if st.cover >= 2:
       text(x + cw * 21, y, "×" & $st.cover, if st.cover >= 3: cHot else: cWarn, true)
+    if aiOn and st.aiDone and st.score > 0:
+      let e = effScore(st[], now)
+      text(x + cw * 25, y, $e, if e >= 8: cHot elif e >= 6: cText else: cDim, e >= 8)
     let hit = watchHit(st.title)
     let tc = if hit.len > 0: cHot elif st.read: cDim else: cBright
-    text(x + cw * 25, y, st.title.fit(cols - 26), tc, st.read.not or hit.len > 0)
+    text(x + cw * hx.float32, y, st.title.fit(cols - hx - 1), tc, st.read.not or hit.len > 0)
   # scrollbar
   if view.len > lyListRows and lyListRows > 0:
     let th = max(8'f32, lyH * lyListRows.float32 / view.len.float32)
@@ -1027,6 +1284,20 @@ proc drawIntel(x, y0, w, h: float32) =
   if st.cover >= 2: kv("COVER", $st.cover & " sources", if st.cover >= 3: cHot else: cWarn)
   let hit = watchHit(st.title)
   if hit.len > 0: kv("WATCH", hit, cHot)
+  if st.aiDone and st.score > 0:
+    let e = effScore(st[], nowUnix())
+    kv("AI", $st.score & "/10  eff " & $e & "  " & st.cat & "  " & ContentTypes[st.ctype] &
+       (if st.timeless: "  timeless" else: ""), if e >= 8: cHot else: cText)
+    if st.hero.len > 0:
+      var first = true
+      for ln in wrap(st.hero, cols - 6):
+        kv(if first: "HEAD" else: "", ln, cBright)
+        first = false
+    if st.aiSum.len > 0:
+      var first = true
+      for ln in wrap(st.aiSum, cols - 6):
+        kv(if first: "SUM" else: "", ln, cText)
+        first = false
   y += rh * 0.4
   # reserve bottom block: related + activity
   if relFor != st.id:
@@ -1069,7 +1340,7 @@ const HelpLines = [
   "  Enter / o        open in browser (marks read)",
   "  m / Space        toggle read   M  mark all in view read",
   "  s                star          S  starred view",
-  "  u                unread only   w  sort by coverage / time",
+  "  u                unread only   w  sort by AI score (coverage w/o AI) / time",
   "  y                copy link     p  toggle intel pane",
   "  r  /  R          refresh all / current scope",
   "  + -              font size",
@@ -1078,6 +1349,7 @@ const HelpLines = [
   "  :add <url> [CAT] [name]   :del   :watch kw...   :sort hot|time",
   "  :font [name] N   :interval S   :read   :refresh   :q",
   "  :daemon remote <url> <token> [insecure] | local | never | test",
+  "  :ai on|off | key <k> | model <m> | rerate | status",
   "", "  Esc closes this help"]
 
 proc drawHelp(w, h: float32) =
@@ -1114,6 +1386,9 @@ proc drawStatus(y, w: float32) =
     if msg.len > 0: text(x, y, msg, cText)
     else: text(x, y, "? help   j/k move   Enter open   / search   : command   r refresh", cDimmer)
     if count > 0: textR(w - cw, y, $count, cWarn, true)
+    else:
+      let (at, bad) = aiStatus()
+      if at.len > 0: textR(w - cw, y, at, if bad: cWarn else: cDimmer)
 
 template profile(slot: int, body: untyped) =
   if timing:
@@ -1183,6 +1458,8 @@ proc onTick() =
   if linkBuiltinActive() or noNet:     # in daemon mode the daemon fetches
     for i in 0 ..< feeds.len:
       if feeds[i].status != fsLoading and feeds[i].nextFetch <= now: enqueue i
+  rollAiUsage()                        # midnight: the daily token counters restart
+  startAi()                            # retries after a failed request, picks up older leftovers
   if dirtyCache: saveCache()
   let m = int(now div 60)
   if m != lastMinute:
@@ -1225,6 +1502,9 @@ proc wndProc(h: HWND, m: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     return 0
   of WmFeedLink:
     onFeedLink()
+    return 0
+  of WmAiDone:
+    onAiDone()
     return 0
   of WmResults:
     onResults()
@@ -1358,6 +1638,7 @@ proc main() =
     else: discard
     inc i
   if synthN > 0: synth(synthN) else: loadCache()
+  loadAiUsage()
   sortAndCap()
   buildNav()
   recompute()

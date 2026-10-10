@@ -1,10 +1,11 @@
 ## Live check: fetch + parse every default feed.  nim c -r tests/fetch_all.nim
 import std/[strutils, times, os]
-import ../src/[http, feedparse, defaults, types]
+import ../src/[http, feedparse, types]
 
 doAssert httpPreload()
 let now = getTime().toUnix
-for line in DefaultConfig.splitLines:
+for line in readFile(currentSourcePath().parentDir.parentDir / "feeds.txt").splitLines:
+  if line.strip.startsWith("#"): continue
   let p = line.split('|')
   if p.len != 3: continue
   let url = p[2].strip

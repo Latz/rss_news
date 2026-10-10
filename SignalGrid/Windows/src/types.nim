@@ -10,7 +10,13 @@ type
     cover*: uint8        ## number of distinct sources covering the same topic
     sig*: array[4, uint64]  ## 256-bit token signature (recent stories only), prefilter for related()
     read*, star*: bool
+    aiDone*, timeless*: bool
+    score*: uint8        ## AI importance 1-10, 0 = not rated (ai.nim)
+    aiTries*: uint8      ## failed rating attempts
+    ctype*: uint8        ## ai.ContentType ordinal
+    lead*: uint64        ## id of the story this one was folded into by the AI (0 = own lead)
     title*, link*, summary*: string
+    cat*, aiSum*, hero*: string  ## AI category, one-line summary, neutral headline
 
   FeedStatus* = enum fsNew, fsLoading, fsOk, fsErr
 

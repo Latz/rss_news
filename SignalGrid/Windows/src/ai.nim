@@ -1,0 +1,468 @@
+## AI rating of headlines (OpenAI Chat Completions or any compatible endpoint), ported from newsboard.
+## All new stories of a refresh go out in ONE request, each reduced to `id|source code|age|title|snippet`;
+## the model answers with strict JSON: category, importance 1-10, one-line summary, a `story_ref` that
+## clusters the same event, a neutral headline, timeless flag and content type.
+##
+## Everything except `rateBatch` is pure and unit-tested without network. Any failure (no key, transport,
+## HTTP, refusal, malformed JSON) is reported as `ok = false`; the stories keep their local ranking.
+import std/[json, strutils, sequtils, tables, sets, math, os]
+from std/unicode import toLower
+import types, http
+
+const
+  MaxTitleChars* = 200
+  MaxAiTries* = 2          ## failed attempts per story before it stays unrated for good
+  KnownIdBase* = 1000      ## ids of already-rated context stories start above this
+  MaxKnown* = 12
+  KnownMaxAgeSecs* = 24 * 3600
+  MaxKnownTitleChars* = 80
+  MaxHeadlineChars* = 140
+  MaxInterestChars* = 600
+  MaxCategoryChars* = 24
+  FallbackCategory* = "Misc"
+  ContentTypes* = ["standard", "breaking", "analysis", "roundup", "sponsored"]
+  CtStandard* = 0'u8
+  CtBreaking* = 1'u8
+  CtAnalysis* = 2'u8
+  CtRoundup* = 3'u8
+  CtSponsored* = 4'u8
+  UnratedBase* = 4.0
+  HeuristicMax* = 7
+
+type
+  AiCfg* = object
+    enabled*: bool
+    baseUrl*, model*, apiKey*, interests*, lang*: string
+    maxBatch*, timeoutSec*, snippetChars*, maxAgeHours*, minScore*: int
+    excluded*: seq[string]
+
+  AiItem* = object
+    id*: int                 ## position within the batch (1-based), echoed back by the model
+    source*, age*, title*, snippet*: string
+
+  AiRating* = object
+    id*: int
+    category*: string
+    score*: int
+    summary*, headline*: string
+    storyRef*: int
+    contentType*: uint8
+    timeless*: bool
+
+  AiOutcome* = object
+    ok*: bool
+    error*: string
+    ratings*: seq[AiRating]
+    promptTokens*, cachedTokens*, completionTokens*: int
+
+proc defaultAiCfg*(): AiCfg =
+  AiCfg(enabled: false, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini", lang: "English",
+        maxBatch: 40, timeoutSec: 60, snippetChars: 200, maxAgeHours: 36, minScore: 0,
+        excluded: @[])
+
+proc effectiveKey*(c: AiCfg): string =
+  if c.apiKey.len > 0: c.apiKey else: getEnv("OPENAI_API_KEY")
+
+proc aiAvailable*(c: AiCfg): bool = c.enabled and effectiveKey(c).len > 0
+
+proc fmtTok*(n: int): string =
+  ## 999 -> "999", 1234 -> "1.2k", 1500000 -> "1.5M"
+  if n < 1000: $n
+  elif n < 999_950: formatFloat(n / 1000, ffDecimal, 1) & "k"
+  else: formatFloat(n / 1_000_000, ffDecimal, 1) & "M"
+
+proc usageLine*(inTok, cachedTok, outTok: int): string =
+  ## "in 12.3k (64% cached)  out 1.2k"
+  result = "in " & fmtTok(inTok)
+  if cachedTok > 0 and inTok > 0:
+    result.add " (" & $min(100, cachedTok * 100 div inTok) & "% cached)"
+  result.add "  out " & fmtTok(outTok)
+
+proc clip*(text: string, maxChars: int): string =
+  ## Cuts to at most `maxChars` bytes without splitting a UTF-8 sequence; prefers a sentence end, then a
+  ## word boundary (each only if that costs at most a fifth of the budget); a cut text gets "...".
+  let trimmed = text.strip()
+  if trimmed.len <= maxChars: return trimmed
+  var cut = maxChars
+  while cut > 0 and (trimmed[cut].ord and 0xC0) == 0x80: dec cut
+  let floor = maxChars * 4 div 5
+  var sentenceEnd = -1
+  var wordEnd = -1
+  for pos in countdown(cut - 1, floor):
+    if pos < 0: break
+    if trimmed[pos] in {'.', '!', '?'} and (pos + 1 >= trimmed.len or trimmed[pos + 1] == ' '):
+      sentenceEnd = pos + 1
+      break
+    if wordEnd < 0 and trimmed[pos] == ' ': wordEnd = pos
+  if sentenceEnd > 0: return trimmed[0 ..< sentenceEnd]
+  if wordEnd > 0: cut = wordEnd
+  trimmed[0 ..< cut].strip() & "..."
+
+# ---------------------------------------------------------------- local pre-filters
+const AdMarkers = ["anzeige", "sponsored content", "sponsored", "advertorial", "werbung", "promoted",
+                   "gesponsert", "partnerinhalt", "partner-content", "bezahlte partnerschaft", "paid post"]
+
+proc startsWithMarker(text: string): bool =
+  let normalized = text.toLowerAscii().strip(trailing = false, chars = Whitespace + {'[', '(', '*', '#', '|', '-', ':'})
+  for marker in AdMarkers:
+    if not normalized.startsWith(marker): continue
+    let rest = normalized[marker.len .. ^1].strip(trailing = false, chars = {' '})
+    if rest.len == 0 or rest[0] in {':', ']', ')', '|', '-', '*'}: return true
+  false
+
+proc isAdvertising*(title, summary: string): bool =
+  ## "Anzeige: ...", "[Werbung] ..." or "... (Anzeige)" -- markers only count at the start or as a whole tag.
+  if startsWithMarker(title) or startsWithMarker(summary): return true
+  let lowered = title.toLowerAscii()
+  for marker in AdMarkers:
+    if ("[" & marker & "]") in lowered or ("(" & marker & ")") in lowered: return true
+  false
+
+proc isExcluded*(title: string, excluded: openArray[string]): bool =
+  if excluded.len == 0: return false
+  let t = title.toLower
+  for e in excluded:
+    if e.len > 0 and e in t: return true
+
+# ---------------------------------------------------------------- prompt
+proc ageLabel*(secs: int64): string =
+  if secs < 0: "just now"
+  elif secs < 3600: $max(secs div 60, 1) & " min ago"
+  elif secs < 86400: $(secs div 3600) & " h ago"
+  else:
+    let d = secs div 86400
+    $d & (if d == 1: " day ago" else: " days ago")
+
+proc toAiItems*(stories: seq[Story], idx: seq[int], feedNames: seq[string], now: int64,
+                snippetChars: int): seq[AiItem] =
+  ## `feedNames[f]` is the name of feed `f`.
+  for pos, si in idx:
+    let s = stories[si]
+    result.add AiItem(id: pos + 1, source: feedNames[s.feed].replace("|", "/"),
+                      age: ageLabel(now - s.t),
+                      title: clip(s.title, MaxTitleChars).replace("|", "/"),
+                      snippet: (if snippetChars > 0: clip(s.summary, snippetChars).replace("|", "/") else: ""))
+
+proc words(s: string): HashSet[string] =
+  var cur = ""
+  for ch in s.toLowerAscii:
+    if ch in {'a' .. 'z', '0' .. '9'} or ch.ord > 127: cur.add ch
+    else:
+      if cur.len >= 4: result.incl cur
+      cur.setLen 0
+  if cur.len >= 4: result.incl cur
+
+proc contentWords(s: Story): HashSet[string] =
+  let sw = words(s.summary)
+  result = words(s.title)
+  var n = 0
+  for w in sw:
+    if n >= 30: break
+    result.incl w
+    inc n
+
+proc plausiblySameStory*(a, b: HashSet[string]): bool =
+  ## At least 3 shared words or 12 % overlap -- generous on purpose, the model makes the real call.
+  if a.len == 0 or b.len == 0: return false
+  let shared = card(a * b)
+  shared >= 3 or shared.float / (a.len + b.len - shared).float >= 0.12
+
+proc eligibleForAi*(s: Story, c: AiCfg, now: int64): bool =
+  c.maxAgeHours <= 0 or now - s.t <= c.maxAgeHours.int64 * 3600
+
+proc pendingForAi*(stories: seq[Story], c: AiCfg, now: int64): seq[int] =
+  ## Indices still worth sending (stories are kept newest-first): unrated, not out of retries, not folded,
+  ## not too old, not excluded; advertising is rated locally by `markJunk` first. Capped at maxBatch.
+  for i, s in stories:
+    if result.len >= c.maxBatch: break
+    if c.maxAgeHours > 0 and now - s.t > c.maxAgeHours.int64 * 3600: break   # newest-first: the rest is older
+    if not s.aiDone and s.aiTries < MaxAiTries.uint8 and s.lead == 0 and eligibleForAi(s, c, now) and
+       not isExcluded(s.title, c.excluded):
+      result.add i
+
+proc markJunk*(stories: var seq[Story], c: AiCfg, now: int64): int =
+  ## Advertising never costs a token: rated sponsored / score 1 locally. Returns how many were marked.
+  for s in stories.mitems:
+    if c.maxAgeHours > 0 and now - s.t > c.maxAgeHours.int64 * 3600: break
+    if not s.aiDone and isAdvertising(s.title, s.summary):
+      s.aiDone = true
+      s.score = 1
+      s.ctype = CtSponsored
+      inc result
+
+proc knownContext*(stories: seq[Story], feedNames: seq[string], exclude: seq[int], newIdx: seq[int],
+                   now: int64): tuple[items: seq[AiItem], indices: seq[int]] =
+  ## Recently rated story leads sent as clustering context (newest-first `stories`).
+  ## Only leads that look related to at least one new story are sent.
+  var newWords: seq[HashSet[string]]
+  for i in newIdx: newWords.add contentWords(stories[i])
+  for i, cand in stories:
+    if result.items.len >= MaxKnown: break
+    if now - cand.t > KnownMaxAgeSecs: break
+    if i in exclude or not cand.aiDone or cand.lead != 0 or cand.ctype == CtSponsored: continue
+    if newWords.len > 0:
+      let cw = contentWords(cand)
+      if not newWords.anyIt(plausiblySameStory(cw, it)): continue
+    result.items.add AiItem(id: KnownIdBase + 1 + result.items.len, source: feedNames[cand.feed].replace("|", "/"),
+                            age: ageLabel(now - cand.t), title: clip(cand.title, MaxKnownTitleChars).replace("|", "/"))
+    result.indices.add i
+
+proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string], legend: string] =
+  var parts: seq[string]
+  result.codes = initTable[string, string]()
+  for item in items & known:
+    if item.source.len > 0 and not result.codes.hasKey(item.source):
+      let code = "S" & $(result.codes.len + 1)
+      result.codes[item.source] = code
+      parts.add code & "=" & item.source
+  result.legend = if parts.len > 0: "Sources: " & parts.join(", ") & "\n" else: ""
+
+proc systemPrompt*(lang: string): string =
+  ## Static text (the answer language is the only variable) so the provider can cache the longest prefix.
+  """Editor: prioritises headlines. Input per line: id|source code|age|title|teaser (codes: "Sources:"). Output ONLY JSON, one entry per id to rate, do not rate known stories (ids > 1000). Write category, summary and headline in {lang}:
+{"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
+{"i":"id",
+"c":"category: 1-2 words in {lang}, the topic of the story; use an existing category (exact name) ONLY if the story clearly belongs there by content - a country or region counts only if the story is about it, never because of the source's origin or language; otherwise, if fewer than 8 categories exist, create a new one, else the literal word Misc",
+"s":"importance_score 1-10: 9-10 crisis, disaster, breaking news, very broad impact; 7-8 nationally significant; 4-6 routine, background, analysis; 1-3 local, tabloid, advertising. Use the whole scale, mostly 3-6",
+"u":"one_line_summary: one sentence in {lang}, max. 120 characters, without repeating the title; ONLY if s >= 6, otherwise empty",
+"r":"story_ref: the same concrete event in several lines (known ones too): give all of them the id of the most informative one (prefer known ones), otherwise their own id",
+"h":"headline: neutral headline in {lang}, max. 90 characters; ONLY if s >= 7 or r != i, otherwise empty",
+"t":"timeless: true ONLY for an exclusive interview or in-depth analysis whose value does not decay with the day",
+"k":"content_type: breaking (breaking news, first report) / analysis (in-depth analysis with own research) / roundup (link dump, review, podcast) / sponsored (advertising, giveaway) / standard (the rest, when in doubt)"}
+Rules:
+{"Age":"s rates independently of age (the app factors in freshness itself: bonus < 6 h, penalty > 24 h); use the time only for dates in the title",
+"Penalty":"s -2 (min. 1) for opinion pieces (comment, column), clickbait (superlatives, question as headline), stories without substance (nothing new, empty teaser); in addition to the bands",
+"Interests":"matching stories higher, do not downgrade the others"}
+
+Calibration examples [title,age,s]:
+[["Severe earthquake shakes major city, hundreds feared dead","1 h",10],
+["Parliament passes law with noticeable consequences for millions of households","3 h",7],
+["Study: industry expects slightly rising sales","5 h",5],
+["Manufacturer releases software update","2 h",3],
+["Local club celebrates 50th anniversary","4 h",1]]""".replace("{lang}", lang)
+
+proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
+                       known: seq[AiItem] = @[], timeLine = ""): string =
+  let cats = categories.filterIt(it.len > 0)
+  let interest = clip(c.interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
+  let (codes, legend) = sourceCodes(items, known)
+  template code(source: string): string = codes.getOrDefault(source, "S0")
+  var lines = ""
+  for item in items:
+    lines.add $item.id & "|" & code(item.source) & "|" & (if item.age.len > 0: item.age else: "unknown") & "|" &
+              item.title & "|" & item.snippet & "\n"
+  var knownBlock = ""
+  if known.len > 0:
+    knownBlock = "Known (story_ref only):\n"
+    for k in known:
+      knownBlock.add $k.id & "|" & code(k.source) & "|" & (if k.age.len > 0: k.age else: "unknown") & "|" & k.title & "\n"
+  # Short property names: the model repeats them for every item, and output tokens are the expensive ones.
+  let itemProps = %*{
+    "i": {"type": "integer"}, "c": {"type": "string"}, "s": {"type": "integer"}, "u": {"type": "string"},
+    "r": {"type": "integer"}, "h": {"type": "string"}, "t": {"type": "boolean"},
+    "k": {"type": "string", "enum": ContentTypes}}
+  let schema = %*{
+    "type": "object",
+    "properties": {"items": {"type": "array", "items": {
+      "type": "object", "properties": itemProps, "required": ["i", "c", "s", "u", "r", "h", "t", "k"],
+      "additionalProperties": false}}},
+    "required": ["items"],
+    "additionalProperties": false}
+  $(%*{
+    "model": c.model,
+    "temperature": 0,
+    "messages": [
+      {"role": "system", "content": systemPrompt(c.lang)},
+      {"role": "user", "content":
+        # static lines first, then the ones that change per request (keeps the cacheable prefix long)
+        "Categories: [" & cats.join(", ") & "]\n" &
+        (if interest.len > 0: "Interests: " & interest & "\n" else: "") &
+        (if timeLine.len > 0: "Time: " & timeLine & "\n" else: "") &
+        legend & knownBlock & "New:\n" & lines}],
+    "response_format": {"type": "json_schema",
+                        "json_schema": {"name": "headline_ratings", "strict": true, "schema": schema}}})
+
+# ---------------------------------------------------------------- response
+proc cleanCategory*(raw: string, known: seq[string] = @[]): string =
+  let single = raw.splitWhitespace().join(" ")
+  let clipped = if single.len > MaxCategoryChars: clip(single, MaxCategoryChars).strip(chars = {'.', ' '}) else: single
+  if clipped.len == 0: return FallbackCategory
+  for synonym in ["other", "misc", "miscellaneous", "others", "sonstige", "sonstiges"]:
+    if clipped.toLowerAscii == synonym: return FallbackCategory
+  for name in known:
+    if name.toLowerAscii == clipped.toLowerAscii: return name
+  clipped
+
+proc unwrapJson*(content: string): string =
+  ## Keeps the text from the first `{` to the last `}` (to the end when it was cut off): tolerates a ```json fence.
+  let first = content.find('{')
+  if first < 0: return content
+  let last = content.rfind('}')
+  if last > first: content[first .. last] else: content[first .. ^1]
+
+proc salvageItems*(text: string): seq[JsonNode] =
+  ## For a cut-off answer: every complete object of the "items" array is parsed on its own.
+  let marker = text.find("\"items\"")
+  if marker < 0: return
+  let arrayStart = text.find('[', marker)
+  if arrayStart < 0: return
+  var depth = 0
+  var objectStart = -1
+  var inString, escaped = false
+  for pos in arrayStart + 1 ..< text.len:
+    let ch = text[pos]
+    if inString:
+      if escaped: escaped = false
+      elif ch == '\\': escaped = true
+      elif ch == '"': inString = false
+      continue
+    case ch
+    of '"': inString = true
+    of '{':
+      if depth == 0: objectStart = pos
+      inc depth
+    of '}':
+      if depth > 0:
+        dec depth
+        if depth == 0 and objectStart >= 0:
+          try: result.add parseJson(text[objectStart .. pos])
+          except JsonParsingError: discard
+          objectStart = -1
+    of ']':
+      if depth == 0: break
+    else: discard
+
+proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
+                      knownIds: seq[int] = @[]): AiOutcome =
+  ## Entries with unknown ids are dropped, scores clamped to 1..10. Fails (ok=false) when no usable rating results.
+  let known = categories.filterIt(it.len > 0)
+  try:
+    let root = parseJson(body)
+    if root.hasKey("error"):
+      let m = if root["error"].kind == JObject and root["error"].hasKey("message"): root["error"]["message"].getStr()
+              else: "API error"
+      return AiOutcome(ok: false, error: m.splitLines()[0])
+    let message = root["choices"][0]["message"]
+    if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
+      return AiOutcome(ok: false, error: "refused")
+    let contentText = unwrapJson(message["content"].getStr())
+    var entries: seq[JsonNode]
+    try:
+      let content = parseJson(contentText)
+      if content.kind == JObject and content.hasKey("items") and content["items"].kind == JArray:
+        entries = content["items"].elems
+    except JsonParsingError:
+      entries = salvageItems(contentText)
+    for e in entries:
+      if e.kind != JObject or not e.hasKey("i") or e["i"].kind != JInt: continue
+      if not e.hasKey("s") or e["s"].kind notin {JInt, JFloat}: continue
+      let id = e["i"].getInt()
+      if id notin validIds: continue
+      var storyRef = e{"r"}.getInt(0)
+      if storyRef != id and storyRef notin validIds and storyRef notin knownIds: storyRef = 0
+      let rawType = e{"k"}.getStr()
+      let ct = ContentTypes.find(rawType)
+      result.ratings.add AiRating(id: id, category: cleanCategory(e{"c"}.getStr(), known),
+                                  score: clamp(int(round(e["s"].getFloat())), 1, 10),
+                                  summary: e{"u"}.getStr().strip(), storyRef: storyRef,
+                                  headline: clip(e{"h"}.getStr(), MaxHeadlineChars),
+                                  timeless: e{"t"}.getBool(false),
+                                  contentType: (if ct >= 0: ct.uint8 else: CtStandard))
+    result.ok = result.ratings.len > 0
+    if not result.ok: result.error = "no usable ratings"
+    if root.hasKey("usage") and root["usage"].kind == JObject:
+      let u = root["usage"]
+      result.promptTokens = u{"prompt_tokens"}.getInt(0)
+      result.completionTokens = u{"completion_tokens"}.getInt(0)
+      result.cachedTokens = u{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
+  except CatchableError as err:
+    result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
+
+proc applyRatings*(stories: var seq[Story], indices: seq[int], outcome: AiOutcome, knownIdx: seq[int] = @[]) =
+  ## `indices[i]` is the story index of batch id i+1 (-1 if it vanished); `knownIdx[k]` that of context id
+  ## KnownIdBase+1+k. On success rated stories get their fields and are folded by story_ref; unrated ones in the
+  ## batch count one failed try. On failure every story in the batch counts one. Raw RSS fields are never touched.
+  var rated = newSeq[bool](indices.len)
+  if outcome.ok:
+    template storyIdx(id: int): int =
+      (if id >= 1 and id <= indices.len: indices[id - 1]
+       elif id > KnownIdBase and id - KnownIdBase - 1 < knownIdx.len: knownIdx[id - KnownIdBase - 1]
+       else: -1)
+    for r in outcome.ratings:
+      let si = storyIdx(r.id)
+      if si < 0 or r.id > indices.len: continue
+      let s = addr stories[si]
+      s.aiDone = true
+      s.score = r.score.uint8
+      s.aiSum = r.summary
+      s.cat = r.category
+      s.hero = r.headline
+      s.timeless = r.timeless
+      s.ctype = r.contentType
+      rated[r.id - 1] = true
+    for r in outcome.ratings:
+      let si = storyIdx(r.id)
+      if si < 0 or r.id > indices.len or r.storyRef == 0 or r.storyRef == r.id: continue
+      let ti = storyIdx(r.storyRef)
+      if ti < 0 or ti == si: continue
+      var lead = ti                                   # a lead that was itself folded: use its lead
+      if stories[lead].lead != 0:
+        for k in 0 ..< stories.len:
+          if stories[k].id == stories[lead].lead:
+            lead = k
+            break
+      if lead == si: continue
+      let leadId = stories[lead].id
+      for k in 0 ..< stories.len:                     # the story's own followers follow it to the new lead
+        if k != si and stories[k].lead == stories[si].id: stories[k].lead = leadId
+      stories[si].lead = leadId
+  for slot, idx in indices:
+    if idx >= 0 and not rated[slot]: inc stories[idx].aiTries
+
+proc chatUrl*(baseUrl: string): string =
+  baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
+
+proc rateBatch*(c: AiCfg, items: seq[AiItem], categories: seq[string], known: seq[AiItem] = @[],
+                timeLine = ""): AiOutcome =
+  ## One HTTPS request. Never raises. Safe to call from a worker thread (everything comes in by value).
+  if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
+  let key = effectiveKey(c)
+  if not c.enabled or key.len == 0: return AiOutcome(ok: false, error: "no api key")
+  try:
+    let r = httpPostJson(chatUrl(c.baseUrl), key, buildRequestBody(items, categories, c, known, timeLine),
+                         false, c.timeoutSec * 1000)
+    if r.err.len > 0: return AiOutcome(ok: false, error: r.err)
+    if r.status != 200 and r.body.len == 0: return AiOutcome(ok: false, error: "HTTP " & $r.status)
+    result = parseAiResponse(r.body, items.mapIt(it.id), categories, known.mapIt(it.id))
+    if not result.ok and result.error.len == 0: result.error = "HTTP " & $r.status
+  except CatchableError as err:
+    result = AiOutcome(ok: false, error: err.msg.splitLines()[0])
+
+# ---------------------------------------------------------------- ranking
+proc timeAdjust(age: int64, timeless: bool): int =
+  if age < 6 * 3600: 1
+  elif age > 24 * 3600 and not timeless: -2
+  else: 0
+
+proc heuristicScore(mentions: int, age: int64): int =
+  let fresh = clamp(1.0 - age.float / (36 * 3600).float, 0.25, 1.0)
+  clamp(int(round(UnratedBase * (1.0 + 0.5 * float(max(1, mentions) - 1)) * fresh)), 1, HeuristicMax)
+
+proc effScore*(s: Story, now: int64): int =
+  ## 1..10. Rated: AI score + cross-source bonus (max +2) + freshness + breaking/analysis bonus. Unrated: a local
+  ## heuristic from coverage and age, capped at 7 so it stays below confident AI ratings.
+  let age = max(0'i64, now - s.t)
+  if not s.aiDone or s.score == 0:
+    return heuristicScore(s.cover.int, age)
+  var e = s.score.int + min(max(1, s.cover.int) - 1, 2) + timeAdjust(age, s.timeless)
+  if s.ctype in {CtBreaking, CtAnalysis}: inc e
+  e = clamp(e, 1, 10)
+  if s.ctype == CtRoundup: e = min(e, 5)
+  e
+
+proc hiddenByAi*(s: Story, c: AiCfg, now: int64): bool =
+  ## Sponsored and excluded stories, and rated stories below the minimum score, drop out of the list.
+  if isExcluded(s.title, c.excluded): return true
+  if not s.aiDone: return false
+  if s.ctype == CtSponsored: return true
+  c.minScore > 0 and effScore(s, now) < c.minScore
