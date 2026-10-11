@@ -54,9 +54,10 @@ category, importance 1-10, a one-line summary, a neutral headline, a `story_ref`
 together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`, `sponsored`, `standard`).
 
 - The model rates importance with two decimals (1.00-10.00, stored that way in `.cache.tsv`). SignalGrid ranks with a fine-grained
-  value: AI score + up to +2 for cross-source coverage + freshness (+1 for a new story fading to 0 at 6 h, nothing up to 24 h, then
-  fading to -2 at 48 h, not for timeless stories) + 1 for breaking/analysis, roundups capped at 5, clamped to 1-10. The interface
-  shows only the rounded whole number in the `AI` column and in INTEL; `w` / `:sort hot` and the AI column sort by the fine value,
+  value: AI score + bonuses (up to +2 for cross-source coverage, up to +1 freshness for a new story fading to 0 at 6 h, +1 for
+  breaking/analysis) which together are capped at +2, then minus the staleness penalty (nothing up to 24 h, then fading to -2 at
+  48 h, not for timeless stories); roundups capped at 5. The fine value has no upper clamp, so top stories keep their order. The
+  interface shows only the whole number, clamped to 1-10, in the `AI` column and in INTEL; `w` / `:sort hot` and the AI column sort by the fine value,
   then coverage, then time. INTEL shows score, category, content type, headline and summary.
 - Without a key (or with `@ai off`, `--offline`) nothing is sent and the ranking is the plain `×N` coverage as before.
   Unrated stories use a local heuristic (coverage x freshness, at most 7). Advertising ("Anzeige:", "[Werbung]") is
