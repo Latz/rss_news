@@ -158,12 +158,18 @@ block ranking:
   s.cover = 5
   doAssert near(effScore(s, now), 8.35) and effInt(s, now) == 8      # +2 for the sources (capped)
   s.ctype = CtBreaking
-  doAssert near(effScore(s, now), 9.35) and effInt(s, now) == 9
+  doAssert near(effScore(s, now), 8.35) and effInt(s, now) == 8      # sources + breaking: bonuses together capped at +2
+  s.t = now - 600
+  doAssert near(effScore(s, now), 8.35)                   # ... also with the freshness bonus on top
+  s.t = now - 30 * 3600
+  doAssert near(effScore(s, now), 6.35 + 2.0 - 0.5)       # the staleness penalty is not capped away
+  s.t = now - 10 * 3600
   s.ctype = CtRoundup
   doAssert near(effScore(s, now), 5.0)                    # roundups never exceed 5
   s.score = 1000
   s.ctype = CtAnalysis
-  doAssert near(effScore(s, now), 10.0)                   # clamped
+  doAssert near(effScore(s, now), 12.0)                   # no clamp at 10: top stories keep their order
+  doAssert effInt(s, now) == 10                           # the interface still shows 1..10
   # the fine value ranks stories that the interface shows with the same whole number
   var a = story(10, "a", now - 3600, cover = 1)
   var b = story(11, "b", now - 7200, cover = 1)

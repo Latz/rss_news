@@ -29,6 +29,7 @@ const
   CtSponsored* = 4'u8
   UnratedBase* = 4.0
   HeuristicMax* = 7
+  MaxBonus* = 2.0                    # cap on the summed positive ranking bonuses
 
 type
   AiCfg* = object
@@ -553,15 +554,17 @@ proc aiScore*(s: Story): float =
   s.score.float / 100.0
 
 proc effScore*(s: Story, now: int64): float =
-  ## Fine-grained ranking value 1..10 (many decimals): AI score + cross-source bonus (max +2) + freshness +
-  ## breaking/analysis bonus. Unrated: a local heuristic from coverage and age, capped at 7 so it stays below confident
-  ## AI ratings. The interface shows `effInt`; sorting uses this value.
+  ## Fine-grained ranking value (many decimals, at least 1, no upper clamp so top stories keep their order):
+  ## AI score + bonuses (cross-source up to +2, freshness up to +1, breaking/analysis +1; together at most +2, so
+  ## stacked bonuses cannot inflate ratings) + the full staleness penalty. Unrated: a local heuristic from coverage and
+  ## age, capped at 7 so it stays below confident AI ratings. The interface shows `effInt`; sorting uses this value.
   let age = max(0'i64, now - s.t)
   if not s.aiDone or s.score == 0:
     return heuristicScore(s.cover.int, age)
-  var e = aiScore(s) + float(min(max(1, s.cover.int) - 1, 2)) + timeAdjust(age, s.timeless)
-  if s.ctype in {CtBreaking, CtAnalysis}: e += 1.0
-  e = clamp(e, 1.0, 10.0)
+  let fresh = timeAdjust(age, s.timeless)
+  var bonus = float(min(max(1, s.cover.int) - 1, 2)) + max(0.0, fresh)
+  if s.ctype in {CtBreaking, CtAnalysis}: bonus += 1.0
+  var e = max(1.0, aiScore(s) + min(bonus, MaxBonus) + min(0.0, fresh))
   if s.ctype == CtRoundup: e = min(e, 5.0)
   e
 
