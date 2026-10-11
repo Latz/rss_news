@@ -47,7 +47,7 @@ Intern rechnet und sortiert SignalGrid mit dem feinen Wert, die Oberfläche zeig
 
 Mit `w` steht die Liste in dieser Reihenfolge, 10, 9, 6, 2. Die Fußzeile zeigt `AI <Modell>  4 rated`, und der Verbrauch dieses einen Aufrufs rechnet sich dort auf, etwa `today in 1.4k  out 0.2k`. Fiele der Aufruf aus, stünden die vier Stories mit der lokalen Heuristik (Abdeckung mal Frische, höchstens 7) in der Liste, und jede hätte einen Versuch weniger übrig.
 
-**Einen Anbieter einbinden.** Im Programm ist kein Anbieter fest eingebaut, weder URL noch Modell noch der Name einer Key-Variable. Alles steht in `%APPDATA%/SignalGrid/feeds.txt`, und die mitgelieferte `feeds.txt` enthält die Beispiele unten zum Auskommentieren. Es gibt zwei Anfrage-Stile: `openai` (Chat Completions, den fast alle Anbieter und lokale Server sprechen) und `anthropic` (Messages-API mit `x-api-key`). Der Key kommt aus der Umgebungsvariable, die `@aikeyenv` nennt. Das ist die sauberste Lösung, denn er steht dann nicht in der Datei. Gesetzt wird sie zum Beispiel so, und das Programm muss danach neu gestartet werden:
+**Einen Anbieter einbinden.** Im Programm ist kein Anbieter fest eingebaut, weder URL noch Modell noch der Name einer Key-Variable. Alles steht in `feeds.txt` neben der exe, und die mitgelieferte `feeds.txt` enthält die Beispiele unten zum Auskommentieren. Es gibt zwei Anfrage-Stile: `openai` (Chat Completions, den fast alle Anbieter und lokale Server sprechen) und `anthropic` (Messages-API mit `x-api-key`). Der Key kommt aus der Umgebungsvariable, die `@aikeyenv` nennt. Das ist die sauberste Lösung, denn er steht dann nicht in der Datei. Gesetzt wird sie zum Beispiel so, und das Programm muss danach neu gestartet werden:
 
 ```
 setx OPENAI_API_KEY "sk-..."

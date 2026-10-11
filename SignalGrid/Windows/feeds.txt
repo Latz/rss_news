@@ -1,5 +1,5 @@
 # SignalGrid feeds:  CATEGORY | NAME | URL
-# Default feed list: copied to %APPDATA%\SignalGrid\feeds.txt on first start.
+# Default feed list: copied next to the exe on first start.
 # Directives: @interval <seconds>   @font <name> <size>   @watch <keywords...>
 # AI rating (optional, off by default). No provider is built in: copy one block below (without the leading "# ") and
 # adjust it. Model names are examples, use a current one. The key comes from the environment variable named by

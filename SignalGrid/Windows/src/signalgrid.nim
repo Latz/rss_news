@@ -110,7 +110,7 @@ var
   aiKeys, aiKnownKeys: seq[uint64]   # story ids of the batch / context in flight
   aiRated = 0
   aiLastErr = ""
-  aiPrompt, aiCached, aiCompl, aiReqs = 0   # tokens in / cached-in / out and requests of the current day (ai-usage.txt)
+  aiPrompt, aiCached, aiCompl, aiReqs = 0   # tokens in / cached-in / out and requests of the current day (.ai-usage.txt)
   aiDay = ""
   cfgDir, cfgPath, cachePath: string
   # layout captured at paint time for mouse hit-testing
@@ -276,10 +276,10 @@ proc saveConfig() =
   for f in feeds: s.add f.cat & " | " & f.name & " | " & f.url & "\n"
   try: writeFile(cfgPath, s) except IOError: discard
 
-proc pushedPath(): string = cfgDir / "daemon-feeds.txt"
+proc pushedPath(): string = cfgDir / ".daemon-feeds.txt"
 
 proc loadDroppedFeeds() =
-  ## daemon-feeds.txt = the feeds.txt urls of the last run that the daemon was in sync with; what is missing now was deleted by hand.
+  ## .daemon-feeds.txt = the feeds.txt urls of the last run that the daemon was in sync with; what is missing now was deleted by hand.
   droppedFeeds.clear()
   if not fileExists(pushedPath()): return
   var listed: HashSet[string]
@@ -631,7 +631,7 @@ proc loadAiUsage() =
   aiDay = aiToday()
   if synthMode: return
   try:
-    let p = readFile(cfgDir / "ai-usage.txt").strip.split('\t')
+    let p = readFile(cfgDir / ".ai-usage.txt").strip.split('\t')
     if p.len == 5 and p[0] == aiDay:
       aiReqs = parseInt(p[1])
       aiPrompt = parseInt(p[2])
@@ -642,7 +642,7 @@ proc loadAiUsage() =
 proc saveAiUsage() =
   if synthMode: return
   try:
-    let f = cfgDir / "ai-usage.txt"
+    let f = cfgDir / ".ai-usage.txt"
     writeFile(f & ".tmp", [aiDay, $aiReqs, $aiPrompt, $aiCached, $aiCompl].join("\t"))
     moveFile(f & ".tmp", f)
   except CatchableError: discard
@@ -1837,10 +1837,21 @@ proc main() =
   let setAware = cast[proc(a: int): int32 {.stdcall.}](GetProcAddress(u32, "SetProcessDpiAwarenessContext"))
   if setAware != nil: discard setAware(-4)
   mark("main")
-  cfgDir = getEnv("APPDATA") / "SignalGrid"
-  createDir(cfgDir)
+  cfgDir = getAppDir()               # feeds.txt, cache and the other files live next to the exe
+  let oldDir = getEnv("APPDATA") / "SignalGrid"
+  const hidden = [("cache.tsv", ".cache.tsv"), ("ai-usage.txt", ".ai-usage.txt"), ("daemon-feeds.txt", ".daemon-feeds.txt")]
+  if not fileExists(cfgDir / "feeds.txt") and fileExists(oldDir / "feeds.txt"):
+    try: copyFile(oldDir / "feeds.txt", cfgDir / "feeds.txt")      # one-time takeover from %APPDATA%, the old copies stay
+    except CatchableError: discard
+    for (name, dotted) in hidden:
+      try: copyFile(oldDir / name, cfgDir / dotted)
+      except CatchableError: discard
+  for (name, dotted) in hidden:                                     # files of an earlier build without the leading dot
+    if fileExists(cfgDir / name) and not fileExists(cfgDir / dotted):
+      try: moveFile(cfgDir / name, cfgDir / dotted)
+      except CatchableError: discard
   cfgPath = cfgDir / "feeds.txt"
-  cachePath = cfgDir / "cache.tsv"
+  cachePath = cfgDir / ".cache.tsv"
   loadConfig()
   loadDroppedFeeds()
   var synthN = 0

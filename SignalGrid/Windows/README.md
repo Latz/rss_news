@@ -43,7 +43,7 @@ All unrated stories of a refresh go out in one request (`id|source|age|title|sni
 category, importance 1-10, a one-line summary, a neutral headline, a `story_ref` that folds reports of the same event
 together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`, `sponsored`, `standard`).
 
-- The model rates importance with two decimals (1.00-10.00, stored that way in `cache.tsv`). SignalGrid ranks with a fine-grained
+- The model rates importance with two decimals (1.00-10.00, stored that way in `.cache.tsv`). SignalGrid ranks with a fine-grained
   value: AI score + up to +2 for cross-source coverage + freshness (+1 for a new story fading to 0 at 6 h, nothing up to 24 h, then
   fading to -2 at 48 h, not for timeless stories) + 1 for breaking/analysis, roundups capped at 5, clamped to 1-10. The interface
   shows only the rounded whole number in the `AI` column and in INTEL; `w` / `:sort hot` and the AI column sort by the fine value,
@@ -51,7 +51,7 @@ together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`,
 - Without a key (or with `@ai off`, `--offline`) nothing is sent and the ranking is the plain `×N` coverage as before.
   Unrated stories use a local heuristic (coverage x freshness, at most 7). Advertising ("Anzeige:", "[Werbung]") is
   rated locally and hidden without costing a token. A failed request counts one try per story (two at most).
-- Ratings are kept in `cache.tsv`; a story is rated once. `:ai rerate` re-rates the newest batch.
+- Ratings are kept in `.cache.tsv`; a story is rated once. `:ai rerate` re-rates the newest batch.
 - Provider directives in `feeds.txt` (a ready-made list of examples is in the shipped `feeds.txt`):
   `@ai on|off`, `@aiapi openai|anthropic` (request style, default `openai` = chat completions; `anthropic` = messages API),
   `@aiurl <base url>` (`/chat/completions` or `/messages` is appended), `@aimodel <name>`, `@aikeyenv <VARIABLE>` (the key is
@@ -65,7 +65,7 @@ together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`,
   `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent; works without the AI too). `:ignore <word...>` / `:ignore /regex/` / `:unignore ...` / `:ignore` edit the list in the running program: a plain word matches inside the title, an entry in slashes is a case-insensitive regular expression (`:ignore /^show hn/`, spaces allowed). The list is stored as one `@ignore <entry>` line each.
 - The status line at the bottom right shows `AI <model>  N rated  today in 12.3k (64% cached)  out 1.2k` (`AI rating...` during a
   request, a warning after a failed one, `AI: no key - local ranking` when something is missing). The counters are per day and
-  survive restarts (`ai-usage.txt`); the text is dropped when the window is too narrow. The top strip no longer shows the AI.
+  survive restarts (`.ai-usage.txt`); the text is dropped when the window is too narrow. The top strip no longer shows the AI.
 - Commands: `:ai on|off`, `:ai key <k>`, `:ai model <m>`, `:ai url <u>`, `:ai api openai|anthropic`, `:ai min 0-10` (hide rated headlines below that score, saved as `@aiminscore`; without a number it shows the current value), `:ai rerate`, `:ai status`.
   A key typed with `:ai key` is stored in plain text in `feeds.txt`; `@aikeyenv` keeps it out of the file.
 - The request runs on its own thread (one in flight); the render path never waits for the network. Headlines, snippets and
@@ -82,9 +82,9 @@ token fails, SignalGrid falls back to its own fetching. The token is stored in p
 
 ## Files
 
-`feeds.txt` in the project folder is the default feed list (no feeds are compiled in). On first start it is copied from next to
-the exe (or the folder above `build/`) to `%APPDATA%\SignalGrid\feeds.txt`; without it SignalGrid starts empty (`:add <url>`).
-`%APPDATA%\SignalGrid\feeds.txt` (feed list, `@watch`, `@interval`, `@font`, `@ai...`) and `cache.tsv` (stories + read/star state + AI ratings).
+`feeds.txt` in the project folder is the default feed list (no feeds are compiled in). On first start it is copied from
+next to the exe or the folder above `build/` to the folder of the exe; without it SignalGrid starts empty (`:add <url>`). Config and state live next to the
+exe: `feeds.txt` (feed list, `@watch`, `@interval`, `@font`, `@ai...`) and `.cache.tsv` (stories + read/star state + AI ratings).
 
 ## Flags
 
