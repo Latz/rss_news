@@ -1,0 +1,243 @@
+## End-to-end: runs feeddaemon.exe in console mode (own pipe name + data dir), serves feeds from
+## 127.0.0.1 and drives the daemon over the named pipe. Run from the project directory after building.
+##   A  register / deliver / ack / subscribe / unsubscribe / refresh
+##   B  restart without registering: the daemon keeps fetching, delivery waits for the app
+##   C  restart with articles nobody acked: retention_days removes them
+import std/[json, os, times, tables]
+import winim/lean
+import echochamber/sqlite
+import testserver
+
+proc call(pipe: string, req: JsonNode): JsonNode =
+  var reply = newString(256 * 1024)
+  var got: DWORD
+  let msg = $req
+  for attempt in 0 ..< 50:
+    if CallNamedPipeW(pipe, unsafeAddr msg[0], DWORD(msg.len), addr reply[0], DWORD(reply.len), addr got, 5000) != 0:
+      reply.setLen(got)
+      return parseJson(reply)
+    sleep(100)
+  raise newException(IOError, "pipe call failed, error " & $GetLastError())
+
+proc scalar(dbPath, sql: string): int =
+  ## First column of the first row; -1 if the file or table does not exist yet.
+  if not fileExists(dbPath): return -1
+  try:
+    let db = openDb(dbPath)
+    defer: close(db)
+    let st = db.prepare(sql)
+    defer: finalize(st)
+    if st.step(): int(st.colInt(0)) else: 0
+  except CatchableError: -1
+
+proc edit(dbPath, sql: string) =
+  let db = openDb(dbPath)
+  db.exec(sql)
+  close(db)
+
+proc waitFor(what: string, cond: proc(): bool): bool =
+  for i in 0 ..< 150:
+    if cond(): return true
+    sleep(100)
+  echo "TIMEOUT waiting for ", what
+  false
+
+var failures = 0
+template check(cond: bool, msg: string) =
+  if not (cond):
+    echo "FAIL: ", msg
+    inc failures
+
+proc freshRss(tag: string): string =
+  ## Two items dated "now" (feedcore drops anything older than the app's maxAgeDays).
+  let stamp = now().utc.format("ddd, dd MMM yyyy HH:mm:ss") & " GMT"
+  """<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><link>http://x.example/</link><description>d</description>""" &
+  "<item><title>First " & tag & "</title><link>http://x.example/" & tag & "/1</link><guid>" & tag & "1</guid><pubDate>" & stamp & "</pubDate><description>One</description></item>" &
+  "<item><title>Second " & tag & "</title><link>http://x.example/" & tag & "/2</link><guid>" & tag & "2</guid><pubDate>" & stamp & "</pubDate><description>Two</description></item>" &
+  "</channel></rss>"
+
+var routes = defaultRoutes()
+routes["/ok.rss"] = Route(status: 200, body: freshRss("a"), contentType: "application/rss+xml")
+routes["/b.rss"] = Route(status: 200, body: freshRss("b"), contentType: "application/rss+xml")
+let port = startServer(routes)
+let urlA = "http://127.0.0.1:" & $port & "/ok.rss"
+let urlB = "http://127.0.0.1:" & $port & "/b.rss"
+
+let root = getTempDir() / "feeddaemon_test_" & $getCurrentProcessId()
+removeDir(root)
+let dataDir = root / "data"
+createDir(dataDir)
+let pipe = r"\\.\pipe\FeedDaemonTest" & $getCurrentProcessId()
+let storeDb = dataDir / "store.db"
+
+proc appDir(name: string, withFeeds: bool): string =
+  result = root / name
+  createDir(result)
+  if withFeeds: writeFile(result / "feeds.json", $ %*{"feeds": [{"url": urlA, "name": "T", "enabled": true}]})
+
+let echoDir = appDir("echochamber", true)
+let newsDir = appDir("newsboard", true)
+let readerDir = appDir("reader", false)
+
+putEnv("FEEDDAEMON_PIPE", pipe)
+putEnv("FEEDDAEMON_DATA", dataDir)
+let exe = getCurrentDir() / "feeddaemon.exe"
+
+proc startDaemon(): PROCESS_INFORMATION =
+  var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
+  var cmd = newWideCString("\"" & exe & "\" run")
+  doAssert CreateProcessW(nil, cast[LPWSTR](addr cmd[0]), nil, nil, FALSE, CREATE_NEW_PROCESS_GROUP, nil, nil,
+                          addr si, addr result) != 0, "cannot start feeddaemon.exe"
+
+proc stopDaemon(pi: PROCESS_INFORMATION) =
+  # graceful stop: CTRL_BREAK reaches the console handler, which sets the stop event
+  discard GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId)
+  if WaitForSingleObject(pi.hProcess, 15000) != WAIT_OBJECT_0:
+    echo "FAIL: daemon did not stop within 15 s"
+    inc failures
+    discard TerminateProcess(pi.hProcess, 1)
+
+proc reg(id, dir: string, withFeeds: bool): JsonNode =
+  var req = %*{"action": "register", "app_id": id, "work_dir": dir, "interval_minutes": 15}
+  if withFeeds: req["feeds_file"] = %(dir / "feeds.json")
+  call(pipe, req)
+
+proc app(id: string): JsonNode =
+  for a in call(pipe, %*{"action": "status"})["apps"]:
+    if a["app_id"].getStr() == id: return a
+  newJNull()
+
+let storeRows = "SELECT COUNT(*) FROM articles"
+
+# ======================= A =======================
+var daemon = startDaemon()
+try:
+  check call(pipe, %*{"action": "ping"}){"ok"}.getBool(), "ping"
+  check not call(pipe, %*{"action": "bogus", "app_id": "x"}){"ok"}.getBool(), "unknown action is rejected"
+  check not reg("Bad Id", echoDir, true){"ok"}.getBool(), "bad app_id is rejected"
+  check not call(pipe, %*{"action": "register", "app_id": "x", "work_dir": r"\\evil\share"}){"ok"}.getBool(), "UNC path is rejected"
+  check not call(pipe, %*{"action": "register", "app_id": "x", "work_dir": echoDir / "nope"}){"ok"}.getBool(), "missing work_dir is rejected"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "nobody", "url": urlA}){"ok"}.getBool(), "subscribe needs register"
+
+  for (id, dir) in [("echochamber", echoDir), ("newsboard", newsDir)]:
+    let r = reg(id, dir, true)
+    check r{"ok"}.getBool() and r{"feeds"}.getInt() == 1, "register " & id & ": " & $r
+
+  check waitFor("both apps to get the articles", proc(): bool =
+    scalar(echoDir / "matrix.db", "SELECT COUNT(*) FROM articles") == 2 and
+    scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2), "delivery"
+  check hits("/ok.rss") == 1, "one fetch serves both apps (hits " & $hits("/ok.rss") & ")"
+  check scalar(storeDb, storeRows) == 2, "store holds the 2 articles until acked"
+  check fileExists(dataDir / "registry.json"), "registry.json written on register"
+
+  # --- ack: an article leaves the store once every subscriber of its feed has acked it
+  var delivered = app("echochamber")["delivered_up_to"].getBiggestInt()
+  check delivered > 0 and app("echochamber")["unacked"].getInt() == 2, "status shows delivered_up_to / unacked"
+  let late = call(pipe, %*{"action": "ack", "app_id": "newsboard", "up_to_id": delivered + 1000})
+  check late["acked_up_to"].getBiggestInt() == delivered, "ack is clamped to what was delivered"
+  check scalar(storeDb, storeRows) == 2, "one ack is not enough"
+  check call(pipe, %*{"action": "ack", "app_id": "newsboard", "up_to_id": 0})["acked_up_to"].getBiggestInt() == delivered,
+        "ack never goes backwards"
+  discard call(pipe, %*{"action": "ack", "app_id": "echochamber", "up_to_id": delivered})
+  check scalar(storeDb, storeRows) == 0, "all subscribers acked -> deleted from the store"
+
+  # --- refresh does not bring the acked articles back
+  check call(pipe, %*{"action": "refresh", "app_id": "newsboard"}){"ok"}.getBool(), "refresh"
+  check waitFor("refetch", proc(): bool = hits("/ok.rss") == 2), "refresh fetches again"
+  sleep(800)
+  check scalar(storeDb, storeRows) == 0, "refetched, already-seen articles are not stored again"
+  check scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "no duplicates in the app database"
+
+  # --- feed management at run time
+  check reg("reader", readerDir, false){"feeds"}.getInt() == 0, "register without feeds_file"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "ftp://x/y"}){"ok"}.getBool(), "non-http url rejected"
+  check call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlB, "name": "B"}){"new"}.getBool(), "subscribe"
+  check waitFor("feed B delivered", proc(): bool = scalar(readerDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2),
+        "subscribing fetches and delivers"
+  check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds"
+  let sf = call(pipe, %*{"action": "set_feeds", "app_id": "reader", "feeds": [urlA, {"url": urlB, "name": "B2"}]})
+  check sf{"added"}.getInt() == 1 and sf{"removed"}.getInt() == 0, "set_feeds diff: " & $sf
+  check call(pipe, %*{"action": "unsubscribe", "app_id": "reader", "url": urlB}){"removed"}.getBool(), "unsubscribe"
+  let bHits = hits("/b.rss")
+  discard call(pipe, %*{"action": "refresh", "app_id": "reader"})
+  sleep(1500)
+  check hits("/b.rss") == bHits, "an unsubscribed feed is no longer fetched"
+  check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds after unsubscribe"
+
+  # reader holds the (unacked) articles of B; its ack must empty the store again
+  delivered = app("reader")["delivered_up_to"].getBiggestInt()
+  discard call(pipe, %*{"action": "ack", "app_id": "reader", "up_to_id": delivered})
+  # feed B has no subscriber left: its 2 articles are kept for a grace period (a re-subscribing app still gets them)
+  check scalar(storeDb, storeRows) == 2 and scalar(storeDb, "SELECT COUNT(*) FROM articles WHERE feed_url LIKE '%/ok.rss'") == 0,
+        "only the unsubscribed feed's articles remain in the store"
+
+  check call(pipe, %*{"action": "unregister", "app_id": "newsboard"}){"ok"}.getBool(), "unregister"
+  check not call(pipe, %*{"action": "unregister", "app_id": "newsboard"}){"ok"}.getBool(), "second unregister fails"
+
+  # --- get_config / set_config (retention_days)
+  check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 30, "default retention is 30 days"
+  writeFile(dataDir / "config.json", $ %*{"retention_days": 30, "other": "keep"})
+  check call(pipe, %*{"action": "set_config", "retention_days": 5}){"retention_days"}.getInt() == 5, "set_config"
+  check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "get_config returns the new value"
+  let cfgFile = parseJson(readFile(dataDir / "config.json"))
+  check cfgFile{"retention_days"}.getInt() == 5 and cfgFile{"other"}.getStr() == "keep", "config.json updated, other keys kept"
+  for bad in [%0, %61, %"x", newJNull()]:
+    check not call(pipe, %*{"action": "set_config", "retention_days": bad}){"ok"}.getBool(), "set_config rejects " & $bad
+  check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "rejected values change nothing"
+
+  # --- push: register with notify:true returns an event that is signalled after a delivery
+  check not reg("reader", readerDir, false).hasKey("notify_event"), "no notify_event unless asked (old clients unchanged)"
+  let pushDir = appDir("pusher", false)
+  let pr = call(pipe, %*{"action": "register", "app_id": "pusher", "work_dir": pushDir, "interval_minutes": 15, "notify": true})
+  check pr{"ok"}.getBool() and pr.hasKey("notify_event"), "register with notify returns notify_event: " & $pr
+  let evName = pr{"notify_event"}.getStr()
+  let ev = OpenEventW(SYNCHRONIZE, FALSE, evName)
+  check ev != 0, "client can open the event, error " & $GetLastError()
+  check OpenEventW(EVENT_MODIFY_STATE, FALSE, evName) == 0, "client cannot get set/reset rights on the event"
+  discard WaitForSingleObject(ev, 1500)              # drain a signal from the initial (empty) delivery, if any
+  check WaitForSingleObject(ev, 300) == WAIT_TIMEOUT, "no signal while nothing is delivered"
+  check call(pipe, %*{"action": "subscribe", "app_id": "pusher", "url": urlB, "name": "B"}){"ok"}.getBool(), "pusher subscribes"
+  check WaitForSingleObject(ev, 8000) == WAIT_OBJECT_0, "event is signalled after the delivery"
+  check scalar(pushDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "the articles are in the db when the event fires"
+  discard CloseHandle(ev)
+  check call(pipe, %*{"action": "unregister", "app_id": "pusher"}){"ok"}.getBool(), "unregister pusher"
+finally:
+  stopDaemon(daemon)
+
+# ======================= B: restart, nobody registers =======================
+edit(echoDir / "matrix.db", "DELETE FROM articles")               # the app lost its articles ...
+edit(storeDb, "DELETE FROM seen; UPDATE feeds SET last_fetch=1")   # ... and the feeds are due again
+edit(storeDb, "UPDATE feeds SET orphan_since=1 WHERE orphan_since>0") # ... and the grace period of feed B is over
+removeFile(dataDir / "feedstate.json")                             # (as if the feed backoff had elapsed)
+let hitsBefore = hits("/ok.rss")
+daemon = startDaemon()
+try:
+  check waitFor("fetch without any registration", proc(): bool =
+    hits("/ok.rss") > hitsBefore and scalar(storeDb, storeRows) == 2), "the daemon fetches the remembered feeds on its own"
+  check scalar(storeDb, "SELECT COUNT(*) FROM articles WHERE feed_url LIKE '%/b.rss'") == 0,
+        "articles of a feed nobody subscribes to are dropped after the grace period"
+  sleep(500)
+  check scalar(echoDir / "matrix.db", "SELECT COUNT(*) FROM articles") == 0, "no delivery before the app registers"
+  check not app("echochamber"){"authorized"}.getBool(), "restored app waits for re-registration"
+  check reg("echochamber", echoDir, false){"feeds"}.getInt() == 1, "subscriptions survived the restart"
+  check waitFor("backlog delivered after register", proc(): bool =
+    scalar(echoDir / "matrix.db", "SELECT COUNT(*) FROM articles") == 2), "backlog delivered on re-register"
+finally:
+  stopDaemon(daemon)
+
+# ======================= C: articles nobody acked are dropped by retention_days =======================
+writeFile(dataDir / "config.json", $ %*{"retention_days": 1})
+edit(storeDb, "UPDATE articles SET fetched_at=1")
+let sizeBefore = getFileSize(storeDb)
+daemon = startDaemon()
+try:
+  check waitFor("retention", proc(): bool = scalar(storeDb, storeRows) == 0), "retention_days removes unacked articles"
+finally:
+  stopDaemon(daemon)
+check getFileSize(storeDb) <= sizeBefore, "store.db did not grow"
+
+let reg2 = parseJson(readFile(dataDir / "registry.json"))
+check reg2["apps"].len == 2, "registry.json holds the two remaining apps"
+removeDir(root)
+stopServer()
+if failures == 0: echo "ALL OK" else: quit(1)

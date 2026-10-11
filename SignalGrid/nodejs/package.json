@@ -1,0 +1,30 @@
+{
+  "name": "signalgrid",
+  "version": "0.1.0",
+  "description": "Keyboard-first, ultra-dense RSS/Atom terminal (Node.js + Ink)",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "signalgrid": "dist/cli.js"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "start": "tsx src/cli.ts",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "clipboardy": "^5.3.2",
+    "open": "^11.0.4",
+    "undici": "^8.11.2"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.5",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vitest": "^5.0.3"
+  }
+}
