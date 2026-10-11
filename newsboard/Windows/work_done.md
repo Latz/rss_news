@@ -24,6 +24,8 @@ Projektanfang am 03.10.; ab `45fcae4` wurde in Arbeitssitzungen gearbeitet.
   unverändert (`45fcae4`). `.gitattributes` für LF bei Nim-Quellen (`251f167`).
 - **Sticky Hero:** der Hero bleibt mindestens 3 h stehen, außer eine andere Story erreicht Score 10; Einstellungen `heroHoldHours`,
   `heroBreakScore` (`a1498e8`).
+- **Hero-Altersabzug:** die Hero-Wahl zieht ab 6 h Alter 0,25 Rangpunkte pro Stunde ab (`HeroAgePenaltyPerHour`, Timeless ausgenommen),
+  damit ein ~11 h alter Hero einer frischen Meldung ähnlicher Wertung weicht; Sticky-Logik und Anzeige-Score unverändert.
 - **Signale statt Zahlen und Fallback:** Eilmeldung-Badge, „N Quellen“-Pill mit aufklappbarer Quellenliste im Hero, Trend-Pfeil mit
   gespeichertem Score-Verlauf (`trend.json`); heuristischer Fallback-Score (Verlage × Aktualität, Deckel 7), wenn die KI ausfällt
   (`254037c`).

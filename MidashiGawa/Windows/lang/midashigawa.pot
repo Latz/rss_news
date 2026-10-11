@@ -340,6 +340,10 @@ msgstr ""
 msgid "Import Config..."
 msgstr ""
 
+#: advanceddialog.nim popupmenu.nim
+msgid "Debug..."
+msgstr ""
+
 #: advanceddialog.nim
 msgid "Language:"
 msgstr ""
@@ -352,12 +356,20 @@ msgstr ""
 msgid "Advanced Settings"
 msgstr ""
 
-#: debugdialog.nim
+#: debugdialog.nim feedlogdialog.nim
 msgid "Close"
 msgstr ""
 
 #: debugdialog.nim
 msgid "Midashigawa Debug Info"
+msgstr ""
+
+#: feedlogdialog.nim
+msgid "Clear"
+msgstr ""
+
+#: feedlogdialog.nim
+msgid "Midashigawa Feed Log"
 msgstr ""
 
 #: feedmanager.nim
@@ -532,10 +544,6 @@ msgstr ""
 
 #: popupmenu.nim
 msgid "Settings..."
-msgstr ""
-
-#: popupmenu.nim
-msgid "Debug..."
 msgstr ""
 
 #: popupmenu.nim

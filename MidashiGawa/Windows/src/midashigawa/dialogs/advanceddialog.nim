@@ -13,6 +13,7 @@ import ../theme
 import ../autostart
 import ../i18n
 import ./wincontrols
+import ./feedlogdialog
 
 const
   DLG_CLASS* = "DTAdvanced"
@@ -40,6 +41,7 @@ const
   IDC_EXPORT*    = 4031
   IDC_IMPORT*    = 4032
   IDC_LANGUAGE*  = 4033
+  IDC_DEBUGLOG*  = 4034
   IDC_OK*        = IDOK
   IDC_CANCEL*    = IDCANCEL
 
@@ -189,6 +191,8 @@ proc doImport(hwnd: HWND) =
   imported.windowX = gWork.windowX; imported.windowY = gWork.windowY
   imported.screenName = gWork.screenName; imported.tickerWidth = gWork.tickerWidth
   imported.debugWidth = gWork.debugWidth; imported.debugHeight = gWork.debugHeight
+  imported.logX = gWork.logX; imported.logY = gWork.logY
+  imported.logWidth = gWork.logWidth; imported.logHeight = gWork.logHeight
   gWork = imported
   populate(hwnd)
   discard MessageBoxW(hwnd, tr("Imported. Press OK in Settings to apply it (Cancel discards it)."),
@@ -259,6 +263,7 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     discard makeSwitch(hwnd, tr("Start with Windows"), labelX, editX, innerY, IDC_AUTOSTART, false); innerY += 30
     makeButton(hwnd, tr("Export Config..."), labelX, innerY, 130, 26, IDC_EXPORT)
     makeButton(hwnd, tr("Import Config..."), labelX + 142, innerY, 130, 26, IDC_IMPORT)
+    makeButton(hwnd, tr("Debug..."), labelX + 284, innerY, 130, 26, IDC_DEBUGLOG)
     innerY += 32
     makeLabel(hwnd, tr("Language:"), labelX, innerY + 3, 150, 20)
     let languageCombo = CreateWindowExW(DWORD(0), "COMBOBOX", "",
@@ -285,6 +290,8 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
     of IDC_HIGHLIGHTBTN: changeHighlightColor(hwnd)
     of IDC_EXPORT:  doExport(hwnd)
     of IDC_IMPORT:  doImport(hwnd)
+    of IDC_DEBUGLOG:
+      if not feedLogOpener.isNil: feedLogOpener(GetWindow(hwnd, GW_OWNER))
     of IDC_OK:
       readControls(hwnd)
       gAccepted = true

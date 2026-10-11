@@ -37,6 +37,20 @@ proc loadFeeds*(): seq[FeedSource] =
   try: result = parseFeedLines(readFile(path))
   except IOError: result = parseFeedLines(DefaultFeeds)
 
+proc feedDaemonNever*(): bool =
+  ## `feedDaemon=never` anywhere in feeds.txt (e.g. as a comment line) keeps GlanceNews off the feeddaemon.
+  try:
+    for l in lines(appDir() / "feeds.txt"):
+      if l.strip.replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
+  except IOError: discard
+
+proc saveFeeds*(feeds: seq[FeedSource], never: bool) =
+  var s = "# GlanceNews feeds: one per line, \"Name | URL\". Lines starting with # are ignored.\n"
+  if never: s.add "# feedDaemon=never\n"
+  for f in feeds: s.add f.name & " | " & f.url & "\n"
+  try: writeFile(appDir() / "feeds.txt", s)
+  except IOError: discard
+
 type SavedState* = object
   x*, y*: int
   pinned*: bool

@@ -59,6 +59,7 @@ const
   MentionBonus      = 0.5   # fallback score: +50 % per additional publisher covering the story
   FreshnessSpanHours = 36   # fallback score: freshness falls linearly to its floor over this time
   FreshnessFloor    = 0.25
+  HeroAgePenaltyPerHour* = 0.25   # hero choice only: rank points a story loses per hour beyond FreshHours
 
 proc contains*(box: Box, px, py: float32): bool =
   px >= box.x and px < box.x + box.w and py >= box.y and py < box.y + box.h
@@ -134,12 +135,13 @@ proc timeAdjust*(ageSecs: int64, timeless: bool): int =
 proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
                  now: Time = getTime(), minScore: int = 0,
                  lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
+                 heroAgePenalty: float = HeroAgePenaltyPerHour,
                  dismissed: HashSet[string] = initHashSet[string](),
                  preferred: seq[string] = @[], avoided: seq[string] = @[], excluded: seq[string] = @[],
                  interest: InterestProfile = InterestProfile(),
                  ratingModel: RatingModel = RatingModel()): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
-  ## hero = most important story (effective AI score, then recency) among those
+  ## hero = most important story (effective AI score minus an age penalty after FreshHours, then recency) among those
   ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
   ## Rated stories below `minScore` are hidden (counted in `hidden`); unrated
   ## ones always show. Without AI scores this degrades to plain "newest first".
@@ -203,9 +205,14 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   if candidates.len == 0: return
   let cutoff = now - initDuration(seconds = heroMaxAgeSecs)
   var best = -1
-  for candidate in candidates: # newest-first, so ties on score keep the newer story
+  var bestRank = 0.0
+  for candidate in candidates: # newest-first, so ties on rank keep the newer story
     if clusterInfo[candidate].latest < cutoff: continue
-    if best < 0 or clusterInfo[candidate].effScore > clusterInfo[best].effScore: best = candidate
+    var heroRank = clusterInfo[candidate].effScore.float
+    if not board[candidate].timeless:   # a story that is hours old yields to a fresh one of similar score
+      let ageHours = (now - clusterInfo[candidate].latest).inSeconds.float / 3600.0
+      heroRank -= heroAgePenalty * max(0.0, ageHours - FreshHours.float)
+    if best < 0 or heroRank > bestRank: best = candidate; bestRank = heroRank
   result.hero = if best >= 0: best else: candidates[0]
   if holdSeconds > 0 and lock.key.len > 0 and (now - lock.since).inSeconds < holdSeconds:
     for candidate in candidates:

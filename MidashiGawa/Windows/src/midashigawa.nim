@@ -4,9 +4,9 @@
 import std/[tables, sets, sequtils, times, os]
 import winim/lean
 import feedlink, feedbackend
-import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme, autostart, daemonfeed, i18n]
+import midashigawa/[config, model, fetcher, tickerwindow, tickerlayout, theme, autostart, daemonfeed, i18n, feedlog]
 import feedcore/identity
-import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog, wincontrols]
+import midashigawa/dialogs/[popupmenu, settingsdialog, debugdialog, feedlogdialog, wincontrols]
 
 var cfg: Config
 var feedStates: Table[string, FeedState]
@@ -106,7 +106,10 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   ## Own fetching (feedcore) runs only while feedlink says the builtin way is active; with the daemon a
   ## manual/forced refresh is passed on to it, the articles arrive through onFeedLink.
   if not linkBuiltinActive():
-    if bypassSchedule: linkRefresh()
+    if bypassSchedule:
+      logEvent("Refresh requested, passed on to the feed daemon")
+      refreshFeedLogDialog()
+      linkRefresh()
     return
   let seenKeys = toHashSet(toSeq(gState.seenTimes.keys))
   var feedIntervalSec: Table[string, int]
@@ -127,7 +130,10 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
   )
   let urls = enabledUrls(cfg.feeds)
   let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
-  if not fetchAllAsync(urls, states, seenKeys, policy, wakeWindow, int(gState.hwnd)):
+  if fetchAllAsync(urls, states, seenKeys, policy, wakeWindow, int(gState.hwnd)):
+    logEvent("Fetch started: " & $urls.len & " feeds" & (if bypassSchedule: " (forced)" else: ""))
+    refreshFeedLogDialog()
+  else:
     # A fetch is still running; onFetchDone re-issues this once it lands.
     pendingRefresh        = true
     pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
@@ -197,6 +203,9 @@ var mainHwnd: HWND
 proc onSettingsSaved(newCfg: Config) =
   let prev = cfg
   cfg = newCfg
+  # the feed log window saves its own geometry; the dialog's copy may be stale
+  cfg.logX = prev.logX; cfg.logY = prev.logY
+  cfg.logWidth = prev.logWidth; cfg.logHeight = prev.logHeight
   saveConfig(cfg)
   applyConfig(prev)
   # Only a change to what gets fetched or filtered needs new data right away.
@@ -304,6 +313,12 @@ proc openSettings() =
 proc main() =
   migrateConfigDir()
   cfg = loadConfig()
+  feedLogOpener = proc(owner: HWND) =
+    showFeedLogDialog(mainHwnd, cfg.logX, cfg.logY, cfg.logWidth, cfg.logHeight,
+      proc(x, y, w, h: int) =
+        cfg.logX = x; cfg.logY = y
+        cfg.logWidth = w; cfg.logHeight = h
+        saveConfig(cfg))
   initLanguages(cfg.language, @[getAppDir() / "lang", getConfigDir() / "midashigawa" / "lang"])
   applyLanguageTexts()
   gState.seenTimes     = loadSeenItems()
@@ -332,6 +347,12 @@ proc main() =
     if ready:
       for fetchResult in results:
         feedStates[fetchResult.url] = fetchResult.newState
+        logEvent(fetchResult.url & ": " &
+          (if not fetchResult.ok: "ERROR " & fetchResult.error
+           elif fetchResult.notModified: "not modified"
+           else: "OK, " & $fetchResult.items.len & " items"))
+      logEvent("Fetch finished: " & $results.len & " feeds checked")
+      refreshFeedLogDialog()
       feedStates = pruneFeedStates(feedStates, allUrls(cfg.feeds))
       saveFeedStates(feedStates)
       let merged = mergeResults(enabledUrls(cfg.feeds), results, lastGoodItems)
@@ -359,6 +380,10 @@ proc main() =
       let (ok, event) = linkPoll()
       if not ok: break
       gState.feedSource = localizeFeedText(event.status)
+      if event.modeChanged or event.newData:
+        logEvent("Feed daemon: " & event.status &
+                 (if event.newData: " (new articles)" else: ""))
+        refreshFeedLogDialog()
       if event.feedsChanged and adoptDaemonFeeds(cfg.feeds, event.feeds):
         saveConfig(cfg)
         redisplay()

@@ -40,6 +40,8 @@ proc listFeeds(appId: string): JsonNode =
       n["http_status"] = %st.lastStatus
       n["consecutive_errors"] = %st.consecutiveErrorCount
       n["disabled"] = %st.disabled
+      n["next_check"] = %iso(st.nextEligibleCheck.toUnix)
+      n["quiet_polls"] = %st.consecutiveNoChangeCount
     arr.add n
   %*{"ok": true, "feeds": arr}
 

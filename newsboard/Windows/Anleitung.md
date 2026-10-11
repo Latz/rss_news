@@ -202,6 +202,7 @@ Einige Optionen gibt es nur in der Datei. Sie öffnen sie über Rechtsklick → 
 | `heroMaxAgeHours` | 24 (1–336) | Die Hauptmeldung darf höchstens so alt sein. |
 | `heroHoldHours` | 3 (0–24) | So lange bleibt eine Hauptmeldung mindestens stehen. 0 = sie darf sofort wechseln. |
 | `heroBreakScore` | 10 (1–10) | Ab dieser Wertung darf eine Meldung die stehende Hauptmeldung früher verdrängen. |
+| `heroAgePenaltyPct` | 25 (0–100) | Altersabzug der Hauptmeldung: Hundertstel Punkte pro Stunde ab 6 Std. Alter. Alle diese Werte sind auch unter Einstellungen → Erweitert → „Stellschrauben“ änderbar. |
 | `alwaysOnTop` | false | Fenster immer im Vordergrund (auch im Menü schaltbar). |
 | `theme` | `"auto"` | `"auto"`, `"dark"` oder `"light"` (auch in den erweiterten Einstellungen). |
 | `language` | `"auto"` | `"auto"` (folgt Windows) oder ein Sprachcode wie `"en"`, `"de"`, `"fr"`, `"pt-BR"` (auch in den erweiterten Einstellungen). Ein unbekannter Code wirkt wie `"auto"`. |

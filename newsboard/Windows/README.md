@@ -13,7 +13,7 @@ story, 5-7 compact rows and category tabs. No scrolling, no runtime dependencies
 Set `ai.apiKey` in `settings.json` or the environment variable `OPENAI_API_KEY` (default model `gpt-4o-mini`,
 `ai.baseUrl` can point at any OpenAI-compatible endpoint). Only articles not seen before are sent, all in one
 request (source, title, 200-char teaser), answered as strict JSON: `category`, `importance_score` (1-10),
-`one_line_summary`. The hero is the highest-scored article of the last 24 h; once chosen it stays for at least
+`one_line_summary`. The hero is the highest-scored article of the last 24 h (stories older than 6 h lose 0.25 rank points per hour, timeless ones excepted, so a fresh story of similar score takes over); once chosen it stays for at least
 `heroHoldHours` (settings.json, default 3, 0 = off) unless another story reaches effective score `heroBreakScore` (default 10) and outscores it. Without a key, or on any AI
 error, unrated stories are ranked locally (status bar: "KI aus - lokale Sortierung"): number of independent publishers covering
 the story within 24 h x freshness, capped below the AI's top ratings; a failed article is retried at most twice.

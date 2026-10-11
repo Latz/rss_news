@@ -205,7 +205,7 @@ proc blocks(x, tag: string): seq[string] =
     result.add x[o ..< c]
     i = c + tag.len + 3
 
-proc priorityFromTitle(t: string): PriorityLevel =
+proc priorityFromTitle*(t: string): PriorityLevel =
   let l = t.toLowerAscii
   if "eilmeldung" in l or "breaking" in l or "+++" in l or l.startsWith("live:"): plBreaking
   else: plNormal

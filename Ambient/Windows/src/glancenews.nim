@@ -8,10 +8,12 @@ import winim/inc/dwmapi
 import winim/inc/uxtheme
 import winim/inc/shellapi
 import wingpu
-import types, anim, selection, feeds, config, wstr
+import feedlink, feedbackend
+import types, anim, selection, feeds, config, wstr, daemonfeed
 
 const
   WM_FETCHED = WM_APP + 1
+  WM_FEEDLINK = WM_APP + 2
   TIMER_ANIM = 1
   TIMER_ROTATE = 2
   TIMER_RESUME = 3
@@ -61,6 +63,9 @@ var
   gLock: Lock
   gPending: seq[HeadlineItem]
   gPendingReady = false
+  daemonRowid = 0'i64
+  daemonItems: seq[HeadlineItem]   ## everything read from feeds.db so far (merged and aged by mergeClusters)
+  feedStatus = ""                  ## which way fetches, from the feedlink thread
 
 proc nowUnix(): int64 = getTime().toUnix
 proc tick(): uint64 = uint64(GetTickCount64())
@@ -294,15 +299,9 @@ proc startFetch() =
   fetching = true
   createThread(fetchThread, fetchWorker)
 
-proc applyFetched() =
-  var fresh: seq[HeadlineItem]
-  acquire(gLock)
-  if gPendingReady:
-    fresh = move(gPending)
-    gPendingReady = false
-  release(gLock)
-  joinThread(fetchThread)
-  fetching = false
+proc applyItems(fresh: seq[HeadlineItem]) =
+  ## Replaces the shown set (keeping impression counts and the current headline where it survives).
+  var fresh = fresh
   if fresh.len > 0:
     let curId = if st.currentIndex in 0 ..< st.headlines.len: st.headlines[st.currentIndex].id else: ""
     for it in fresh.mitems:
@@ -324,6 +323,33 @@ proc applyFetched() =
     draw()
   discard SetProcessWorkingSetSize(GetCurrentProcess(), cast[SIZE_T](-1), cast[SIZE_T](-1))
 
+proc applyFetched() =
+  var fresh: seq[HeadlineItem]
+  acquire(gLock)
+  if gPendingReady:
+    fresh = move(gPending)
+    gPendingReady = false
+  release(gLock)
+  joinThread(fetchThread)
+  fetching = false
+  applyItems(fresh)
+
+proc onFeedLink() =
+  ## Events of the feedlink thread: which way is active, new articles from the daemon, feed-list changes.
+  while true:
+    let (ok, ev) = linkPoll()
+    if not ok: break
+    feedStatus = ev.status
+    if ev.feedsChanged and adoptDaemonFeeds(feedList, ev.feeds): saveFeeds(feedList, feedDaemonNever())
+    if ev.modeChanged and ev.mode == fmBuiltin: startFetch()   # the own fetching takes over
+    # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
+    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+      let (items, last) = readDaemonItems(daemonRowid, nowUnix())
+      daemonRowid = last
+      daemonItems.add items
+      applyItems(mergeClusters(daemonItems, nowUnix()))
+      if ev.newData: linkAck(ev.upTo)   # the items are in memory: acknowledge exactly that far
+
 # ------------------------------------------------------------------ window
 
 proc setPinned(on: bool) =
@@ -340,6 +366,10 @@ proc showMenu() =
     var flags: UINT = MF_STRING
     if id == IDM_PIN and st.isPinnedTop: flags = flags or MF_CHECKED
     AppendMenuW(m, flags, UINT_PTR(id), wp(w))
+  if feedStatus.len > 0:
+    var label = toWz(feedStatus)
+    AppendMenuW(m, MF_SEPARATOR, 0, nil)
+    AppendMenuW(m, MF_STRING or MF_GRAYED, 0, wp(label))   # which way fetches: daemon or own
   var p: POINT
   GetCursorPos(addr p)
   SetForegroundWindow(hwnd)
@@ -444,7 +474,8 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
     of IDM_NEXT: nextHeadline()
     of IDM_OPEN:
       if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
-    of IDM_REFRESH: startFetch()
+    of IDM_REFRESH:
+      if linkBuiltinActive(): startFetch() else: linkRefresh()
     of IDM_QUIT: DestroyWindow(h)
     else: discard
     return 0
@@ -456,13 +487,18 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
     of TIMER_RESUME:
       KillTimer(h, TIMER_RESUME)
       if not st.isHovered: startRotation()
-    of TIMER_REFRESH: startFetch()
+    of TIMER_REFRESH:
+      if linkBuiltinActive(): startFetch()   # in daemon mode the daemon fetches
     else: discard
     return 0
   of WM_FETCHED:
     applyFetched()
     return 0
+  of WM_FEEDLINK:
+    onFeedLink()
+    return 0
   of WM_DESTROY:
+    stopLink()   # the thread only; the daemon keeps serving GlanceNews
     saveWindowState()
     PostQuitMessage(0)
     return 0
@@ -565,7 +601,11 @@ proc main() =
                                           int32(Radius * 2 * scale), int32(Radius * 2 * scale)), TRUE)
   ShowWindow(hwnd, SW_SHOWNOACTIVATE)
   curItem = placeholder()
-  startFetch()
+  # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
+  # when there is no daemon
+  startLink(LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: 10, maxAgeDays: 0,
+                       setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
+                       hwnd: int(hwnd), msg: WM_FEEDLINK))
   startRotation()
   SetTimer(hwnd, TIMER_REFRESH, RefreshMs, nil)
   draw()

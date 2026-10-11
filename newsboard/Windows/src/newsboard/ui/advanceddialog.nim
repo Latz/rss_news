@@ -11,14 +11,14 @@ import ./dialogkit, ./glassdialog, ./imguilite, ./palette
 
 const
   ClientWidth = 540'i32
-  ClientHeight = 460'i32
+  ClientHeight = 500'i32
   TabBarY = 50'f32
   ContentY = 88'f32          # the card under the tab bar
   CardX = 14'f32
   CardWidth = 512'f32
   FieldX = 150'f32          # fields inside a card (card-local), labels at 14
   FieldWidth = CardWidth - FieldX - 14
-  StatusY = ContentY + 280'f32   # below the tallest tab (appearance: colour scheme, language, main window)
+  StatusY = ContentY + 304'f32   # below the tallest tab (appearance: colour scheme, language, main window)
 
 type AdvancedActions* = object
   onApply*: proc (updated: AiSettings)    # OK: URL and reasoning back into the settings window's draft
@@ -33,6 +33,8 @@ type AdvancedActions* = object
   onTheme*: proc (mode: int, save: bool)          # same pattern as onOpacity
   getLanguage*: proc (): string                   # the setting: "auto" or a language code
   onLanguage*: proc (code: string, save: bool)    # same pattern as onTheme
+  getTuning*: proc (): Tuning                     # hero / row settings (the AI ones travel in the AiSettings draft)
+  onTuning*: proc (tuning: Tuning)                # OK: applied and saved
 
 var
   gOpen: bool
@@ -44,6 +46,8 @@ var
   gTheme, gOriginalTheme: int   # ord(ThemeMode)
   gLanguageIndex: int                 # the language drop-down: 0 = automatic, then one entry per language
   gOriginalLanguage: string           # the setting when the window opened ("auto" or a code)
+  gTuning: Tuning
+  gAiMaxAge, gAiBatch, gAiSnippet: int
   gCommitted: bool          # OK was pressed: opacity, colour scheme and language stay, otherwise the values from opening come back
 
 proc languageItems(): seq[string] =
@@ -62,6 +66,9 @@ proc languageIndex(code: string): int =
 proc collect(): AiSettings =
   result = gDraft
   result.reasoning = gReasoning
+  result.maxAgeHours = gAiMaxAge
+  result.maxBatch = gAiBatch
+  result.snippetChars = gAiSnippet
 
 proc topicsLine(topics: seq[string]): string =
   if topics.len == 0: tr("(nothing learned yet)") else: topics.join(", ")
@@ -135,6 +142,28 @@ proc drawLooksTab() =
     cursor(FieldX, 70); help(tr("How much of the desktop shows through the main window (100 % = opaque)."), FieldWidth)
   endCard()
 
+proc drawTuningTab() =
+  if beginCard("##tuning", CardX, ContentY, CardWidth, 296):
+    cursor(14, 12); textMuted(tr("Main story & rows"))
+    label(tr("Main story at most (hours old)"), 38)
+    cursor(FieldX + 150, 38); itemWidth(90); discard spin("##heromaxage", gTuning.heroMaxAgeHours, 1, 24 * 14)
+    label(tr("Main story stays at least (hours)"), 66)
+    cursor(FieldX + 150, 66); itemWidth(90); discard spin("##herohold", gTuning.heroHoldHours, 0, 24)
+    label(tr("Breaking score that replaces it"), 94)
+    cursor(FieldX + 150, 94); itemWidth(90); discard spin("##herobreak", gTuning.heroBreakScore, 1, 10)
+    label(tr("Age penalty per hour (1/100 point)"), 122)
+    cursor(FieldX + 150, 122); itemWidth(90); discard spin("##heropenalty", gTuning.heroAgePenaltyPct, 0, 100)
+    label(tr("Rows below the main story"), 150)
+    cursor(FieldX + 150, 150); itemWidth(90); discard spin("##subrows", gTuning.subRows, 5, 7)
+    cursor(14, 184); textMuted(tr("AI"))
+    label(tr("Do not rate stories older than (hours)"), 208)
+    cursor(FieldX + 150, 208); itemWidth(90); discard spin("##aimaxage", gAiMaxAge, 0, 720)
+    label(tr("Stories per request"), 236)
+    cursor(FieldX + 150, 236); itemWidth(90); discard spin("##aibatch", gAiBatch, 1, 100)
+    label(tr("Teaser characters per story"), 264)
+    cursor(FieldX + 150, 264); itemWidth(90); discard spin("##aisnippet", gAiSnippet, 0, 800)
+  endCard()
+
 proc drawContents(dialog: GlassDialog) =
   if beginTabBar("##tabs", 16, TabBarY):
     if beginTab(tr("Analysis") & "##analysis"):   # fixed ids: the selected tab survives a language switch
@@ -143,6 +172,8 @@ proc drawContents(dialog: GlassDialog) =
       drawLearnedTab(); endTab()
     if beginTab(tr("Appearance") & "##looks"):
       drawLooksTab(); endTab()
+    if beginTab(tr("Tuning") & "##tuning"):
+      drawTuningTab(); endTab()
     endTabBar()
 
   cursor(18, StatusY); help(gStatus, ClientWidth.float32 - 36)
@@ -150,6 +181,7 @@ proc drawContents(dialog: GlassDialog) =
   cursor(ClientWidth.float32 - 14 - 90 - 8 - 84, ClientHeight.float32 - 14 - 32)
   if button("OK", 84, 32):
     if not gActions.onApply.isNil: gActions.onApply(collect())
+    if not gActions.onTuning.isNil: gActions.onTuning(gTuning)
     if not gActions.onOpacity.isNil: gActions.onOpacity(gOpacity, true)
     if not gActions.onTheme.isNil: gActions.onTheme(gTheme, true)
     if not gActions.onLanguage.isNil: gActions.onLanguage(languageCode(gLanguageIndex), true)
@@ -164,6 +196,10 @@ proc showAdvancedDialog*(owner: HWND, draft: AiSettings, keyShown: bool, actions
   gDraft = draft
   gActions = actions
   gReasoning = draft.reasoning
+  gAiMaxAge = draft.maxAgeHours
+  gAiBatch = draft.maxBatch
+  gAiSnippet = draft.snippetChars
+  gTuning = if actions.getTuning.isNil: Tuning() else: actions.getTuning()
   gStatus = ""
   gCommitted = false
   gOpacity = if actions.getOpacity.isNil: DefaultWindowOpacity else: actions.getOpacity()

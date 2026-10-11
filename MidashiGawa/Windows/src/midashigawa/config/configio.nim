@@ -56,6 +56,10 @@ proc loadConfig*(path: string = configFile()): Config =
     node.intField("tickerWidth", result.tickerWidth)
     node.intField("debugWidth", result.debugWidth)
     node.intField("debugHeight", result.debugHeight)
+    node.intField("logX", result.logX)
+    node.intField("logY", result.logY)
+    node.intField("logWidth", result.logWidth)
+    node.intField("logHeight", result.logHeight)
     node.floatField("windowOpacity", result.windowOpacity)
     # older configs stored two bools instead of timestampMode
     if node.hasKey("showAddedTime") and node["showAddedTime"].kind == JBool and
@@ -129,6 +133,10 @@ proc saveConfig*(cfg: Config, path: string = configFile()) =
     "tickerWidth": cfg.tickerWidth,
     "debugWidth": cfg.debugWidth,
     "debugHeight": cfg.debugHeight,
+    "logX": cfg.logX,
+    "logY": cfg.logY,
+    "logWidth": cfg.logWidth,
+    "logHeight": cfg.logHeight,
     "windowOpacity": cfg.windowOpacity,
     "timestampMode": (case cfg.timestampMode
                       of tmNone: "none"

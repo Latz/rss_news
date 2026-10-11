@@ -206,7 +206,10 @@ proc render() =
   if menuOpen: drawMenuPopup()
   if dialog != dlgNone:
     drawerHitStart = hits.len           # the dialog is modal: only its own targets count
-    if dialog == dlgSettings: drawSettings() else: drawAbout()
+    case dialog
+    of dlgSettings: drawSettings()
+    of dlgDebug: drawDebug()
+    else: drawAbout()
   let ph = panelAt(mouseX, mouseY)
   if ph >= 0 and hits[ph].kind == hkDot and hits[ph].idx < pts.len: drawDotTip(hits[ph].idx)
   var nStories = 0
@@ -367,6 +370,10 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
         invalidate()
     return 0
   of WM_MOUSEWHEEL:
+    if dialog == dlgDebug:
+      debugScroll = clamp(debugScroll - float32(GET_WHEEL_DELTA_WPARAM(wp)) / 120 * 52, 0'f32, debugMax)
+      invalidate()
+      return 0
     if dialog == dlgSettings and settingsTab == 0 and not dropOpen:
       feedScroll = clamp(feedScroll - float32(GET_WHEEL_DELTA_WPARAM(wp)) / 120 * 68, 0'f32, feedMax)
       invalidate()

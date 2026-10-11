@@ -32,7 +32,10 @@ var
   daemonTesting = false
   newUrl = ""
 
-var usageLog: seq[UsageEntry]
+var
+  usageLog: seq[UsageEntry]
+  debugScroll = 0'f32                      ## debug window: scroll offset of the per-publisher list
+  debugMax = 0'f32
 
 var
   titleBusy = false
@@ -240,6 +243,9 @@ proc pickMenuItem(i: int) =
     focusField = -1
     dropOpen = false
   of 1: dialog = dlgAbout
+  of 2:
+    dialog = dlgDebug
+    debugScroll = 0
   else: PostMessageW(hwnd, WM_CLOSE, 0, 0)
 
 proc applySettings() =
@@ -668,3 +674,69 @@ proc drawAbout() =
        fSmall, rect(tx, dr.top + 118, w - 144, 72), theme.dim)
   text("Data folder", fQuad, rect(x0, dr.top + 206, w, 16), theme.dim)
   text(dataFile("x").parentDir, fAxisL, rect(x0, dr.top + 226, w, 32), theme.faint)
+
+proc stampStr(ts: int64): string =
+  fromUnix(ts).local.format("yyyy-MM-dd HH:mm:ss") & "  (" & ago(ts) & ")"
+
+proc drawDebug() =
+  let dr = drawDialogFrame("Debug: timestamps")
+  let x0 = dr.left + 24
+  let w = dr.right - dr.left - 48
+  let nowT = getTime()
+  var y = dr.top + 60
+  text("Now (local)   " & nowT.local.format("yyyy-MM-dd HH:mm:ss zzz"), fSmall, rect(x0, y, w, 16), theme.text)
+  y += 20
+  text("Now (UTC)     " & nowT.utc.format("yyyy-MM-dd HH:mm:ss") & "    unix " & $nowT.toUnix, fSmall, rect(x0, y, w, 16), theme.text)
+  y += 28
+  type Span = object
+    n: int
+    oldest, newest: int64
+  var perDomain: Table[string, Span]
+  var all = Span(oldest: high(int64), newest: low(int64))
+  var stampedNow = 0
+  let nowU = nowT.toUnix
+  for p in pts:
+    let t = p.publishedAt
+    if t >= nowU - 2: inc stampedNow            # the worker uses the fetch time when a feed has no usable date
+    inc all.n
+    all.oldest = min(all.oldest, t)
+    all.newest = max(all.newest, t)
+    var s = perDomain.getOrDefault(p.domain, Span(oldest: high(int64), newest: low(int64)))
+    inc s.n
+    s.oldest = min(s.oldest, t)
+    s.newest = max(s.newest, t)
+    perDomain[p.domain] = s
+  if all.n == 0:
+    text("No articles loaded.", fSmall, rect(x0, y, w, 16), theme.faint)
+    return
+  text("Articles      " & $all.n & "    stamped ≈ now: " & $stampedNow, fSmall, rect(x0, y, w, 16), theme.text)
+  y += 20
+  text("Newest        " & stampStr(all.newest), fSmall, rect(x0, y, w, 16), theme.text)
+  y += 20
+  text("Oldest        " & stampStr(all.oldest), fSmall, rect(x0, y, w, 16), theme.text)
+  y += 30
+  text("By publisher", fQuad, rect(x0, y, w, 16), theme.dim)
+  y += 22
+  var doms: seq[(string, Span)]
+  for d, s in perDomain: doms.add (d, s)
+  doms.sort(proc (a, b: (string, Span)): int = cmp(b[1].newest, a[1].newest))
+  const rowH = 44'f32
+  let lr = rect(x0, y, w, dr.bottom - 20 - y)
+  fillRound(rt, lr, 8, (setColor(br, theme.bg); br))
+  setColor(br, theme.tipBorder)
+  strokeRound(rt, lr, 8, 1, br)
+  let listH = lr.bottom - lr.top
+  let contentH = float32(doms.len) * rowH + 8
+  debugMax = max(0'f32, contentH - listH)
+  debugScroll = clamp(debugScroll, 0'f32, debugMax)
+  pushClip(rt, rect(lr.left + 1, lr.top + 1, w - 2, listH - 2))
+  for i, (d, s) in doms:
+    let ry = lr.top + 4 + float32(i) * rowH - debugScroll
+    if ry + rowH < lr.top or ry > lr.bottom: continue
+    text(d & "  ·  " & $s.n & " articles", fSmall, rect(lr.left + 12, ry + 2, w - 24, 16), theme.text)
+    text("newest " & stampStr(s.newest) & "   oldest " & stampStr(s.oldest), fAxisL, rect(lr.left + 12, ry + 21, w - 24, 16), theme.faint)
+  popClip(rt)
+  if debugMax > 0:
+    let th = max(20'f32, (listH - 8) * listH / contentH)
+    let ty = lr.top + 4 + (listH - 8 - th) * debugScroll / debugMax
+    fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)

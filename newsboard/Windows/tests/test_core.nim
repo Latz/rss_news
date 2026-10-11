@@ -237,6 +237,26 @@ suite "layout":
     let v = selectView(old4, AllTab, week, 3, minScore = 3)      # 4-2=2 < 3 hidden, 5+1=6 shown
     check v.hidden == 1 and v.hero == 1
     check selectView(@[rated("x", 10, 1)], AllTab, week, 3).info[0].effScore == 10   # clamped
+  test "hero: hours-old story yields to a fresh one of similar score; clearly higher / timeless stays":
+    proc rated(title: string, score, ageH: int): Headline =
+      result = hl(title, title, score, ageH)
+      result.aiDone = true
+      result.feedUrl = title
+    let week = 7 * 24 * 3600
+    var board = @[rated("alt9", 9, 11), rated("frisch8", 8, 0)]   # 9 - 1.25 = 7.75 vs 8 + 1 (fresh bonus)
+    check selectView(board, AllTab, week, 3).hero == 1
+    board = @[rated("alt10", 10, 11), rated("frisch8", 7, 0)]     # 10 - 1.25 = 8.75 vs 8
+    check selectView(board, AllTab, week, 3).hero == 0
+    board = @[rated("alt9", 9, 11), rated("frisch8", 7, 0)]       # 9 - 1.25 = 7.75 vs 8 : fresh wins
+    check selectView(board, AllTab, week, 3).hero == 1
+    board[0].timeless = true                                      # no age penalty: 9 vs 8
+    check selectView(board, AllTab, week, 3).hero == 0
+    board[0].timeless = false
+    check selectView(board, AllTab, week, 3, heroAgePenalty = 0.0).hero == 0        # penalty off: 9 vs 8
+    check selectView(board, AllTab, week, 3, heroAgePenalty = 1.0).hero == 1        # strong penalty
+    check parseSettings("{}").heroAgePenaltyPct == 25
+    check parseSettings("""{"heroAgePenaltyPct": 500}""").heroAgePenaltyPct == 100  # clamped
+    check parseSettings("""{"heroAgePenaltyPct": 40}""").heroAgePenaltyPct == 40
   test "sticky hero: stays during the hold time unless another story reaches the break score":
     proc rated(title: string, score, ageH: int): Headline =
       result = hl(title, title, score, ageH)

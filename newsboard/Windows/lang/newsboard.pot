@@ -49,7 +49,15 @@ msgid "Embeddings failed ({0}) – the AI groups on its own"
 msgstr ""
 
 #: newsboard.nim
+msgid "{0} grouped by title"
+msgstr ""
+
+#: newsboard.nim
 msgid "AI error ({0}) – local ranking"
+msgstr ""
+
+#: newsboard.nim
+msgid "Fetched {0} articles"
 msgstr ""
 
 #: newsboard.nim
@@ -113,7 +121,7 @@ msgstr ""
 msgid "Last refresh: {0}"
 msgstr ""
 
-#: newsboard.nim
+#: newsboard.nim advanceddialog.nim
 msgid "AI"
 msgstr ""
 
@@ -155,6 +163,10 @@ msgstr ""
 
 #: newsboard.nim daemonfeed.nim
 msgid "DISABLED AUTOMATICALLY"
+msgstr ""
+
+#: newsboard.nim
+msgid "LOG"
 msgstr ""
 
 #: config.nim
@@ -345,6 +357,42 @@ msgid ""
 msgstr ""
 
 #: advanceddialog.nim
+msgid "Main story & rows"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Main story at most (hours old)"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Main story stays at least (hours)"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Breaking score that replaces it"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Age penalty per hour (1/100 point)"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Rows below the main story"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Do not rate stories older than (hours)"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Stories per request"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Teaser characters per story"
+msgstr ""
+
+#: advanceddialog.nim
 msgid "Analysis"
 msgstr ""
 
@@ -354,6 +402,10 @@ msgstr ""
 
 #: advanceddialog.nim
 msgid "Appearance"
+msgstr ""
+
+#: advanceddialog.nim
+msgid "Tuning"
 msgstr ""
 
 #: advanceddialog.nim settingsdialog.nim

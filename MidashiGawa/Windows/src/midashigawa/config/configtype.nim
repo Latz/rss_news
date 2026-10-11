@@ -48,6 +48,10 @@ type
     tickerWidth*: int
     debugWidth*: int   # debug window's outer size; 0 = default
     debugHeight*: int
+    logX*: int          # feed-log window's outer rect (absolute desktop coords);
+    logY*: int          # logWidth/logHeight 0 = never placed, use defaults
+    logWidth*: int
+    logHeight*: int
     windowOpacity*: float
     themeKind*: ThemeKind
     customBg*: int      # 0xRRGGBB, used when themeMode == thCustom
@@ -89,6 +93,10 @@ proc defaultConfig*(): Config =
     tickerWidth: 480,
     debugWidth: 0,
     debugHeight: 0,
+    logX: 0,
+    logY: 0,
+    logWidth: 0,
+    logHeight: 0,
     windowOpacity: 0.9,
     themeKind: tkSystem,
     # custom colours start as the Dark Minimal preset
@@ -142,6 +150,8 @@ proc sanitize*(cfg: var Config) =
   cfg.tickerWidth = clamp(cfg.tickerWidth, 100, 20000)
   cfg.debugWidth = max(0, cfg.debugWidth)
   cfg.debugHeight = max(0, cfg.debugHeight)
+  cfg.logWidth = max(0, cfg.logWidth)
+  cfg.logHeight = max(0, cfg.logHeight)
   cfg.windowOpacity = clamp(cfg.windowOpacity, 0.1, 1.0)
   cfg.parallelRequests = clamp(cfg.parallelRequests, 1, 16)
   cfg.maxFps = if cfg.maxFps <= 0: 0 else: clamp(cfg.maxFps, 10, 240)

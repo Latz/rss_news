@@ -13,7 +13,7 @@ import std/[times, unicode, strutils, math, tables, sets]
 import winim/lean
 import winim/shell
 import winsys
-import ../model, ../config, ../dedup, ../trend, ../i18n
+import ../model, ../config, ../dedup, ../trend, ../i18n, ../eventlog
 import ../fetcher/imagefetch
 import ../localrank
 import ./gpu, ./layout, ./glass, ./palette
@@ -79,6 +79,7 @@ type
     heroMaxAgeSecs: int
     heroHoldSeconds: int     # sticky hero: minimum time a hero stays (0 = off)
     heroBreakScore: int      # effective score that overrides the hold
+    heroAgePenalty: float    # hero choice: rank points lost per hour beyond FreshHours
     heroLocks: Table[string, HeroLock]   # per tab: the pinned hero
     minScore: int
     view: View
@@ -259,6 +260,7 @@ proc recompute(app: var App) =
   let lock = app.heroLocks.getOrDefault(app.activeTab)
   app.view = selectView(app.board, app.activeTab, app.heroMaxAgeSecs, app.subRows, minScore = app.minScore,
                         lock = lock, holdSeconds = app.heroHoldSeconds, breakScore = app.heroBreakScore,
+                        heroAgePenalty = app.heroAgePenalty,
                         dismissed = app.dismissed, preferred = app.preferredCategories, avoided = app.avoidedCategories,
                         excluded = app.excludedTerms,
                         interest = app.interest, ratingModel = app.ratingModel)
@@ -288,7 +290,7 @@ proc setCategories*(categories: seq[string]) =
 
 proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int = 0, heroBreakScore: int = 10,
                      preferredCategories: seq[string] = @[], avoidedCategories: seq[string] = @[],
-                     excludedTerms: seq[string] = @[]) =
+                     excludedTerms: seq[string] = @[], heroAgePenaltyPct: int = 25) =
   gApp.preferredCategories = preferredCategories
   gApp.avoidedCategories = avoidedCategories
   gApp.excludedTerms = excludedTerms
@@ -297,6 +299,7 @@ proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int
   gApp.heroMaxAgeSecs = heroMaxAgeHours * 3600
   gApp.heroHoldSeconds = heroHoldHours * 3600
   gApp.heroBreakScore = heroBreakScore
+  gApp.heroAgePenalty = heroAgePenaltyPct.float / 100.0
   recompute(gApp)
   requestRender()
 
@@ -312,6 +315,7 @@ proc setDismissed*(keys: HashSet[string]) =
   requestRender()
 
 proc setStatus*(aiState: string) =
+  logEvent(aiState)
   gApp.aiState = aiState
   requestRender()
 
@@ -1028,6 +1032,7 @@ proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int 
   gApp.tabs = @[AllTab]
   gApp.subRows = 6
   gApp.heroMaxAgeSecs = 24 * 3600
+  gApp.heroAgePenalty = HeroAgePenaltyPerHour
   gApp.alwaysOnTop = onTop
   gApp.width = width; gApp.height = height
 

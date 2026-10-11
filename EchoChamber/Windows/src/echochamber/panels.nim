@@ -5,7 +5,7 @@
 
 type
   HitKind = enum hkRow, hkDot, hkArticle, hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd, hkDaemon
-  Dialog = enum dlgNone, dlgSettings, dlgAbout
+  Dialog = enum dlgNone, dlgSettings, dlgAbout, dlgDebug
   Hit = object
     r: D2DRect
     kind: HitKind
@@ -22,7 +22,7 @@ var
 
 const
   drawerW = 450'f32
-  menuItems = ["Settings", "About", "Quit"]
+  menuItems = ["Settings", "About", "Debug", "Quit"]
 
 proc inRect(r: D2DRect, x, y: float32): bool = x >= r.left and x <= r.right and y >= r.top and y <= r.bottom
 
@@ -34,7 +34,8 @@ proc menuPopupRect(): D2DRect = rect(10, 42, 170, float32(menuItems.len) * 30 + 
 proc dialogRect(): D2DRect =
   ## Centered; the settings window is taller than the about window.
   let w = if dialog == dlgAbout: 460'f32 else: 640'f32
-  let h = if dialog == dlgAbout: 285'f32 else: min(540'f32, max(200'f32, winH - 60))
+  let h = if dialog == dlgAbout: 285'f32 elif dialog == dlgDebug: min(460'f32, max(200'f32, winH - 60))
+          else: min(540'f32, max(200'f32, winH - 60))
   rect(max(0'f32, (winW - w) / 2), max(10'f32, (winH - h) / 2), w, h)
 
 proc panelCaptures(x, y: float32): bool =

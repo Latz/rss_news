@@ -354,6 +354,46 @@ msgstr "Gelerntes"
 msgid "Appearance"
 msgstr "Darstellung"
 
+#: advanceddialog.nim
+msgid "Tuning"
+msgstr "Stellschrauben"
+
+#: advanceddialog.nim
+msgid "Main story & rows"
+msgstr "Hauptmeldung & Zeilen"
+
+#: advanceddialog.nim
+msgid "Main story at most (hours old)"
+msgstr "Hauptmeldung höchstens (Std. alt)"
+
+#: advanceddialog.nim
+msgid "Main story stays at least (hours)"
+msgstr "Hauptmeldung bleibt mindestens (Std.)"
+
+#: advanceddialog.nim
+msgid "Breaking score that replaces it"
+msgstr "Eilmeldungs-Wertung, die sie ablöst"
+
+#: advanceddialog.nim
+msgid "Age penalty per hour (1/100 point)"
+msgstr "Altersabzug pro Stunde (1/100 Punkt)"
+
+#: advanceddialog.nim
+msgid "Rows below the main story"
+msgstr "Zeilen unter der Hauptmeldung"
+
+#: advanceddialog.nim
+msgid "Do not rate stories older than (hours)"
+msgstr "Meldungen älter als (Std.) nicht bewerten"
+
+#: advanceddialog.nim
+msgid "Stories per request"
+msgstr "Meldungen pro Anfrage"
+
+#: advanceddialog.nim
+msgid "Teaser characters per story"
+msgstr "Teaser-Zeichen pro Meldung"
+
 #: advanceddialog.nim settingsdialog.nim
 msgid "Cancel"
 msgstr "Abbrechen"
@@ -706,3 +746,15 @@ msgstr "Externer Feed-Daemon aktiv"
 #: settingsdialog.nim
 msgid "Ignore certificate errors (self-signed https)"
 msgstr "Zertifikatsfehler ignorieren (selbstsigniertes https)"
+
+#: newsboard.nim
+msgid "LOG"
+msgstr "PROTOKOLL"
+
+#: newsboard.nim
+msgid "Fetched {0} articles"
+msgstr "{0} Artikel abgerufen"
+
+#: newsboard.nim
+msgid "{0} grouped by title"
+msgstr "{0} nach Titel gruppiert"

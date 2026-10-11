@@ -75,6 +75,8 @@ var
   gOnTheme: proc (mode: int, save: bool)
   gGetLanguage: proc (): string
   gOnLanguage: proc (code: string, save: bool)
+  gGetTuning: proc (): Tuning
+  gOnTuning: proc (tuning: Tuning)
   gDaemon: DaemonHooks
   gLocalFound: bool          # the FeedDaemon tab: a local daemon answered when the window opened / on "Search again"
   gUseLocal, gUseRemote, gInsecure: bool
@@ -112,6 +114,9 @@ proc openAdvanced() =
     onApply: proc (updated: AiSettings) =
       gDraft.baseUrl = updated.baseUrl
       gDraft.reasoning = updated.reasoning
+      gDraft.maxAgeHours = updated.maxAgeHours
+      gDraft.maxBatch = updated.maxBatch
+      gDraft.snippetChars = updated.snippetChars
       gProvider = providerIndexFor(gDraft.baseUrl)
       gDialog.requestFrames(),
     onShowKey: proc (plain: bool) =
@@ -136,7 +141,11 @@ proc openAdvanced() =
     getLanguage: proc (): string =
       if gGetLanguage.isNil: AutoSetting else: gGetLanguage(),
     onLanguage: proc (code: string, save: bool) =
-      if not gOnLanguage.isNil: gOnLanguage(code, save)))
+      if not gOnLanguage.isNil: gOnLanguage(code, save),
+    getTuning: proc (): Tuning =
+      if gGetTuning.isNil: Tuning() else: gGetTuning(),
+    onTuning: proc (tuning: Tuning) =
+      if not gOnTuning.isNil: gOnTuning(tuning)))
 
 proc label(text: string, y: float32) =
   cursor(14, y + 5)
@@ -362,7 +371,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
                          getDebug: proc (): string, getOpacity: proc (): int,
                          onOpacity: proc (percent: int, save: bool), getTheme: proc (): int,
                          onTheme: proc (mode: int, save: bool), getLanguage: proc (): string,
-                         onLanguage: proc (code: string, save: bool), daemon: DaemonHooks) =
+                         onLanguage: proc (code: string, save: bool),
+                         getTuning: proc (): Tuning, onTuning: proc (tuning: Tuning), daemon: DaemonHooks) =
   if gOpen:
     discard SetForegroundWindow(gDialog.hwnd); return
   gOpen = true
@@ -379,6 +389,8 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gOnTheme = onTheme
   gGetLanguage = getLanguage
   gOnLanguage = onLanguage
+  gGetTuning = getTuning
+  gOnTuning = onTuning
   gDaemon = daemon
   gUseLocal = daemon.initial.useLocal
   gUseRemote = daemon.initial.useRemote

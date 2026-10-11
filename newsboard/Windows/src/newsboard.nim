@@ -9,7 +9,7 @@ import winim/shell
 import winsys
 import feedlink, feedbackend
 from daemonclient import daemonCall, isOk
-import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n]
+import newsboard/[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n, eventlog]
 import newsboard/fetcher/imagefetch
 import newsboard/ai/[aiservice, aithread, embeddings, topics]
 import newsboard/ui/[app, settingsdialog, palette]
@@ -119,7 +119,7 @@ proc adoptAiSettings(aiSettings: AiSettings) =
   saveSettings(settings)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
-                 settings.ai.excludedTerms)
+                 settings.ai.excludedTerms, settings.heroAgePenaltyPct)
   refreshTabs()
 
 proc startPipeline() =
@@ -171,7 +171,8 @@ proc onAiDone() =
   var knownBoardIndices: seq[int]
   for key in aiKnownKeys: knownBoardIndices.add(keyToBoardIndex.getOrDefault(key, -1))
   applyRatings(board, batchIndices, outcome, knownBoardIndices)
-  discard clusterSimilarTitles(board)   # what the AI left apart
+  let grouped = clusterSimilarTitles(board)   # what the AI left apart
+  if grouped > 0: logEvent(trf("{0} grouped by title", grouped))
   if outcome.ok:
     addUsage(usageDay, outcome.usage)
     saveUsage(usageDay)
@@ -206,7 +207,9 @@ proc takeFetched(fetched: seq[Headline], ranks: bool) =
   if ranks: updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
   board = newestFirst(board)
   if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
-  discard clusterSimilarTitles(board)   # reworded reports of one event become one story, before any AI tokens are spent
+  logEvent(trf("Fetched {0} articles", fetched.len))
+  let grouped = clusterSimilarTitles(board)   # reworded reports of one event become one story, before any AI tokens are spent
+  if grouped > 0: logEvent(trf("{0} grouped by title", grouped))
   gApp.lastUpdate = getTime()
   saveState()
   refreshUi()
@@ -354,6 +357,9 @@ proc debugReport(): string =
       if state.consecutive404Count > 0: detail.add(", 404 x" & $state.consecutive404Count)
       lines.add(detail)
   lines.add("")
+  lines.add(tr("LOG"))
+  for entry in logLines(): lines.add("  " & entry)
+  lines.add("")
   lines.add(promptPreview())
   lines.join("\n")
 
@@ -379,7 +385,7 @@ proc main() =
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop, settings.windowOpacity)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
-                 settings.ai.excludedTerms)
+                 settings.ai.excludedTerms, settings.heroAgePenaltyPct)
   refreshTabs()
   setDismissed(dismissedKeys(signals))
   setStatus(aiStatus())
@@ -462,6 +468,17 @@ proc main() =
       if save:
         settings.language = language
         saveSettings(settings),
+    proc (): Tuning =
+      Tuning(heroMaxAgeHours: settings.heroMaxAgeHours, heroHoldHours: settings.heroHoldHours,
+             heroBreakScore: settings.heroBreakScore, heroAgePenaltyPct: settings.heroAgePenaltyPct, subRows: settings.subRows),
+    proc (tuning: Tuning) =   # the "Tuning" tab of the advanced settings (OK)
+      settings.heroMaxAgeHours = clamp(tuning.heroMaxAgeHours, 1, 24 * 14)
+      settings.heroHoldHours = clamp(tuning.heroHoldHours, 0, 24)
+      settings.heroBreakScore = clamp(tuning.heroBreakScore, 1, 10)
+      settings.heroAgePenaltyPct = clamp(tuning.heroAgePenaltyPct, 0, 100)
+      settings.subRows = clamp(tuning.subRows, 5, 7)
+      saveSettings(settings)
+      adoptAiSettings(settings.ai),   # re-applies the view options
     DaemonHooks(
       initial: DaemonChoice(useLocal: settings.useDaemon and not settings.daemonRemote, useRemote: settings.daemonRemote,
                             url: settings.daemonUrl, token: settings.daemonToken, insecure: settings.daemonInsecure),

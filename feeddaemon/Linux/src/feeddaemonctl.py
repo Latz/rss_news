@@ -181,7 +181,9 @@ def app_row(a: dict) -> list[str]:
 
 def feed_row(f: dict) -> list[str]:
     status = "disabled" if f.get("disabled") else "errors" if f.get("consecutive_errors", 0) > 0 else "ok"
-    return [f.get("name", ""), f.get("url", ""), local_time(f.get("last_fetch", "")), str(f.get("articles", 0)),
+    return [f.get("name", ""), f.get("url", ""), f"{f['interval_minutes']} min" if "interval_minutes" in f else "-",
+            local_time(f.get("last_fetch", "")), "-" if f.get("disabled") else local_time(f.get("next_check", "")),
+            str(f.get("articles", 0)),
             str(f["http_status"]) if "http_status" in f else "-", str(f.get("consecutive_errors", 0)), status]
 
 
@@ -274,7 +276,7 @@ def run_gui() -> int:
 
             self.feeds_label = Gtk.Label(label="Feeds", xalign=0)
             self.feeds_store, self.feeds_sel, feeds_scroll = make_view(
-                [("Name", 160), ("URL", 330), ("Last fetch", 150), ("Articles", 70), ("HTTP", 50), ("Errors", 60),
+                [("Name", 160), ("URL", 330), ("Interval", 70), ("Last fetch", 150), ("Next poll", 150), ("Articles", 70), ("HTTP", 50), ("Errors", 60),
                  ("Status", 70)])
 
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8, margin_top=10, margin_bottom=10,

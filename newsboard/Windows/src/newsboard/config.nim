@@ -42,6 +42,7 @@ type
     heroMaxAgeHours*: int   # hero = most important article younger than this
     heroHoldHours*: int     # a chosen hero stays at least this long (0 = off) ...
     heroBreakScore*: int    # ... unless another story reaches this effective score (1..10)
+    heroAgePenaltyPct*: int # hero choice: 1/100 rank point lost per hour beyond layout.FreshHours (25 = 0.25)
     subRows*: int           # compact rows below the hero (5..7)
     windowX*, windowY*, windowW*, windowH*: int
     alwaysOnTop*: bool
@@ -54,6 +55,9 @@ type
     daemonInsecure*: bool   # accept a self-signed / mismatching TLS certificate of the external daemon
     daemonToken*: string    # its bearer token (feeddaemon token create newsboard); stored in clear text like ai.apiKey
     ai*: AiSettings
+
+  Tuning* = object          # the "Tuning" tab of the advanced settings: the knobs that shape the board
+    heroMaxAgeHours*, heroHoldHours*, heroBreakScore*, heroAgePenaltyPct*, subRows*: int
 
   FeedsConfig* = object
     categories*: seq[string]
@@ -120,7 +124,7 @@ proc normalizeDaemonUrl*(url: string): string =
 
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
-           heroHoldHours: 3, heroBreakScore: 10,
+           heroHoldHours: 3, heroBreakScore: 10, heroAgePenaltyPct: 25,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            windowOpacity: DefaultWindowOpacity, theme: "auto", language: "auto", useDaemon: true,
            daemonRemote: false, daemonUrl: "", daemonToken: "", daemonInsecure: false,
@@ -159,6 +163,7 @@ proc parseSettings*(text: string): Settings =
     intField(root, "heroMaxAgeHours", result.heroMaxAgeHours, 1, 24 * 14)
     intField(root, "heroHoldHours", result.heroHoldHours, 0, 24)
     intField(root, "heroBreakScore", result.heroBreakScore, 1, 10)
+    intField(root, "heroAgePenaltyPct", result.heroAgePenaltyPct, 0, 100)
     intField(root, "subRows", result.subRows, 5, 7)
     intField(root, "windowX", result.windowX, -32000, 32000)
     intField(root, "windowY", result.windowY, -32000, 32000)
@@ -221,6 +226,7 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "refreshMinutes": settings.refreshMinutes, "feedTimeoutSec": settings.feedTimeoutSec,
     "maxItemsPerFeed": settings.maxItemsPerFeed, "minTeaserChars": settings.minTeaserChars, "heroMaxAgeHours": settings.heroMaxAgeHours,
     "heroHoldHours": settings.heroHoldHours, "heroBreakScore": settings.heroBreakScore,
+    "heroAgePenaltyPct": settings.heroAgePenaltyPct,
     "subRows": settings.subRows, "windowX": settings.windowX, "windowY": settings.windowY,
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
     "windowOpacity": settings.windowOpacity, "theme": settings.theme, "language": settings.language,

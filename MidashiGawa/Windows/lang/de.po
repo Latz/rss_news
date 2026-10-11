@@ -234,6 +234,12 @@ msgstr "Schließen"
 msgid "Midashigawa Debug Info"
 msgstr "Midashigawa Debug-Info"
 
+msgid "Clear"
+msgstr "Leeren"
+
+msgid "Midashigawa Feed Log"
+msgstr "Midashigawa Feed-Log"
+
 msgid "Feed URL:"
 msgstr "Feed-URL:"
 
