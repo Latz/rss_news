@@ -24,3 +24,8 @@ nimble.lock
 
 # Claude Code local state
 .claude/
+
+# Stray/generated files
+/EchoChamber/*_n.jpg
+*.res
+/MidashiGawa/Windows/his.txt
