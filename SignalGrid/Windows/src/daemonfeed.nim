@@ -1,7 +1,7 @@
 ## SignalGrid's side of the feeddaemon link: rows of the daemon's feeds.db become Stories (same id as the own
 ## parser's, so a switch between the ways never duplicates), and feeds.txt travels both ways with the daemon's list.
 ## Which way fetches is decided by feedlink; nothing here talks to the pipe.
-import std/[strutils, json]
+import std/[strutils, json, sets]
 from std/unicode import runeLen, runeOffset
 import feedsdb, feedbackend, feedadapter, daemonclient
 import types, http
@@ -30,10 +30,12 @@ proc hostName(url: string): string =
   if s.startsWith("www."): s = s[4 .. ^1]
   s
 
-proc adoptDaemonFeeds*(feeds: var seq[Feed], list: seq[FeedEntry], color: proc (name: string): uint32): bool =
+proc adoptDaemonFeeds*(feeds: var seq[Feed], list: seq[FeedEntry], color: proc (name: string): uint32,
+                       dropped: HashSet[string]): bool =
   ## Enabled feeds the daemon holds and feeds.txt lacks are appended (category MISC). True if the list grew.
+  ## `dropped`: urls removed from feeds.txt by hand since the last run; they are unsubscribed, not taken back.
   for e in list:
-    if not e.enabled or feeds.len >= MaxFeeds: continue
+    if not e.enabled or feeds.len >= MaxFeeds or e.url in dropped: continue
     var known = false
     for f in feeds:
       if f.url == e.url: known = true

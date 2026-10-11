@@ -47,6 +47,8 @@ let
   cDim = col(0x6e7681)
   cDimmer = col(0x3d434c)
   cAccent = col(0x58a6ff)
+  cStripe = col(0x14171c)        # every second list row, barely lighter than cPanel
+  cHover = col(0x1d2735)         # list row under the mouse: clearly lighter than the stripes, calmer than the selection
   cSel = col(0x16273d)
   cSelDim = col(0x151a22)
   cHot = col(0xff7b3a)
@@ -68,6 +70,7 @@ var
   mode = mNormal
   query, cmdBuf = ""
   unreadOnly, showHelp, sortHot = false
+  cliMinAi = 0                   # `--min-ai N`: hide rated stories below N for this run (not saved to feeds.txt)
   sortCol = scNone               # column sort: scNone = by time / `w` (coverage or AI score)
   sortRev = false                # reverse of the column's first-click order
   showPreview = true
@@ -95,6 +98,10 @@ var
   feedDaemonOff = false          # `@feeddaemon never` in feeds.txt: never look for the feeddaemon
   daemonRowid = 0'i64            # last feeds.db row taken over
   feedStatus = ""                # which way fetches, from the feedlink thread
+  hoverRow = -1                  # list row (0 = first visible) under the mouse, -1 = none
+  mouseTracked = false           # WM_MOUSELEAVE is requested
+  pushedFeeds: HashSet[string]   # feeds.txt urls already subscribed at the daemon this run (no resending after a failure)
+  droppedFeeds: HashSet[string]  # urls the last run subscribed at the daemon that feeds.txt no longer lists: to unsubscribe
   daemonUrl, daemonToken = ""    # `@feeddaemon remote <url> <token> [insecure]`: the external (Linux) daemon over HTTP
   daemonInsecure = false         # accept its untrusted / self-signed TLS certificate
   aiCfg = defaultAiCfg()         # `@ai ...` directives: AI rating of the headlines (ai.nim)
@@ -268,6 +275,23 @@ proc saveConfig() =
     if aiCfg.excluded.len > 0: s.add "@aiexclude " & aiCfg.excluded.join(" ") & "\n"
   for f in feeds: s.add f.cat & " | " & f.name & " | " & f.url & "\n"
   try: writeFile(cfgPath, s) except IOError: discard
+
+proc pushedPath(): string = cfgDir / "daemon-feeds.txt"
+
+proc loadDroppedFeeds() =
+  ## daemon-feeds.txt = the feeds.txt urls of the last run that the daemon was in sync with; what is missing now was deleted by hand.
+  droppedFeeds.clear()
+  if not fileExists(pushedPath()): return
+  var listed: HashSet[string]
+  for f in feeds: listed.incl f.url
+  for ln in readFile(pushedPath()).splitLines:
+    let u = ln.strip
+    if u.len > 0 and u notin listed: droppedFeeds.incl u
+
+proc savePushedFeeds() =
+  var s = ""
+  for f in feeds: s.add f.url & "\n"
+  try: writeFile(pushedPath(), s) except IOError: discard
 
 proc loadConfig() =
   if not fileExists(cfgPath):
@@ -452,6 +476,7 @@ proc rebuildView(keep: uint64 = 0) =
     if unreadOnly and s.read and not s.star: continue
     if words.len > 0 and not storyMatches(i, words): continue
     if aiCfg.enabled and hiddenByAi(s[], aiCfg, tnow): continue
+    if cliMinAi > 0 and aiCfg.enabled and s.aiDone and effInt(s[], tnow) < cliMinAi: continue
     view.add int32(i)
   if sortCol != scNone:
     let col = if sortCol == scAi and not aiActive(): scCover else: sortCol
@@ -752,7 +777,7 @@ proc onFeedLink() =
     let (ok, ev) = linkPoll()
     if not ok: break
     feedStatus = ev.status
-    if ev.feedsChanged and adoptDaemonFeeds(feeds, ev.feeds, feedColor):
+    if ev.feedsChanged and adoptDaemonFeeds(feeds, ev.feeds, feedColor, droppedFeeds):
       buildNav()
       saveConfig()
     if ev.modeChanged and ev.mode == fmBuiltin: refreshAll()   # the own fetching takes over
@@ -775,6 +800,23 @@ proc onFeedLink() =
       for i in ev.info:
         let fi = feedByUrl(i.url)
         if fi >= 0: feeds[fi].applyInfo(i, now)
+      if ev.mode == fmDaemon and not noNet:
+        # feeds.txt is only handed over once (empty daemon): subscribe what the daemon lacks, e.g. feeds added by editing the file
+        var held: HashSet[string]
+        for i in ev.info: held.incl i.url
+        var sent = false
+        for f in feeds:
+          if f.url notin held and f.url notin pushedFeeds:
+            pushedFeeds.incl f.url
+            linkAddFeed(f.url, f.name)
+            sent = true
+        if ev.info.len > 0:                      # an empty answer may be a failed query: decide nothing then
+          for u in droppedFeeds:
+            if u in held: linkRemoveFeed(u)      # deleted from feeds.txt by hand: unsubscribe at the daemon too
+          if droppedFeeds.len > 0: sent = true
+          droppedFeeds.clear()
+          savePushedFeeds()
+        if sent: linkRequestInfo()
   invalidate()
 
 proc markRead(i: int, v: bool) =
@@ -894,6 +936,21 @@ proc aiCmd(p: seq[string]) =
     aiTouched = true
     saveConfig()
     msg = "AI api style " & aiCfg.api
+  of "min":
+    let cur = max(aiCfg.minScore, cliMinAi)
+    if p.len < 3:
+      msg = "min AI score: " & (if cur > 0: $cur else: "off") & "   usage: :ai min 0-10"
+      return
+    try:
+      aiCfg.minScore = clamp(parseInt(p[2]), 0, 10)
+    except ValueError:
+      msg = "usage: :ai min 0-10"
+      return
+    cliMinAi = 0                       # the command replaces a `--min-ai` start option
+    aiTouched = true
+    saveConfig()
+    rebuildView(currentId())
+    msg = "min AI score " & (if aiCfg.minScore > 0: $aiCfg.minScore else: "off")
   of "rerate":
     if not aiActive():
       msg = "AI is not active (:ai on, :ai key <key>)"
@@ -913,7 +970,7 @@ proc aiCmd(p: seq[string]) =
   of "status", "":
     msg = "AI " & (if aiCfg.enabled: "on" else: "off") & "  " & aiCfg.api & " " & aiCfg.model & " @ " & aiCfg.baseUrl &
           (if aiProblem(aiCfg).len > 0: "  (" & aiProblem(aiCfg) & ")" else: "")
-  else: msg = "usage: :ai on|off | key <k> | model <m> | url <u> | api openai|anthropic | rerate | status"
+  else: msg = "usage: :ai on|off | key <k> | model <m> | url <u> | api openai|anthropic | min 0-10 | rerate | status"
 
 proc runCmd(line: string) =
   let p = line.strip.splitWhitespace
@@ -1337,6 +1394,11 @@ proc drawStories(x, y0, w, h: float32) =
     if p == selPos:
       fillRect(x, y, w, rh, if focus == 1: cSel else: cSelDim)
       fillRect(x, y, 2, rh, cAccent)
+    elif r == hoverRow:
+      fillRect(x, y, w, rh, cHover)
+      fillRect(x, y, 2, rh, cDimmer)
+    elif p mod 2 == 1:                           # by list position, so rows keep their shade while scrolling
+      fillRect(x, y, w, rh, cStripe)
     let age = max(0'i64, now - st.t)
     let hc = heat(age)
     if not st.read: dot(x + cw * 1, y + rh / 2, 3, if st.cover >= 3: cHot else: cAccent)
@@ -1650,6 +1712,24 @@ proc wndProc(h: HWND, m: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       if old != focus and false: discard
     invalidate()
     return 0
+  of WM_MOUSEMOVE:
+    let mx = float32(cast[int16](lp and 0xFFFF))
+    let my = float32(cast[int16]((lp shr 16) and 0xFFFF))
+    if not mouseTracked:
+      var tme = TTRACKMOUSEEVENT(cbSize: DWORD(sizeof(TTRACKMOUSEEVENT)), dwFlags: TME_LEAVE, hwndTrack: h)
+      mouseTracked = TrackMouseEvent(addr tme) != 0
+    let row = if mx >= lyCenX and mx < lyCenX + lyCenW and my >= lyListY and
+                 topPos + rowAt(my) < view.len: rowAt(my) else: -1
+    if row != hoverRow:
+      hoverRow = row
+      invalidate()
+    return 0
+  of WM_MOUSELEAVE:
+    mouseTracked = false
+    if hoverRow != -1:
+      hoverRow = -1
+      invalidate()
+    return 0
   of WM_LBUTTONDOWN, WM_LBUTTONDBLCLK:
     let mx = float32(cast[int16](lp and 0xFFFF))
     let my = float32(cast[int16]((lp shr 16) and 0xFFFF))
@@ -1734,6 +1814,7 @@ proc main() =
   cfgPath = cfgDir / "feeds.txt"
   cachePath = cfgDir / "cache.tsv"
   loadConfig()
+  loadDroppedFeeds()
   var synthN = 0
 
   var i = 1
@@ -1745,6 +1826,10 @@ proc main() =
       synthMode = true
       inc i
     of "--offline": noNet = true
+    of "--min-ai":
+      if i < paramCount():
+        cliMinAi = clamp(parseInt(paramStr(i + 1)), 0, 10)
+        inc i
     of "--timing": timing = true
     of "--gpu": useSoftware = false
     else: discard
