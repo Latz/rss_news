@@ -20,6 +20,13 @@ proc tokens*(title: string): seq[string] =
     else: flush()
   flush()
 
+proc storyTokens*(s: Story): seq[string] =
+  ## Title tokens plus the AI keywords: English names make the same event meet across languages.
+  result = tokens(s.title)
+  if s.kw.len > 0:
+    for t in tokens(s.kw):
+      if t notin result: result.add t
+
 const SigWindow* = 1500    ## only the newest stories get signatures / cover
 
 proc sigOf(toks: seq[string]): array[4, uint64] =
@@ -35,7 +42,7 @@ proc recomputeCover*(stories: var seq[Story], now: int64) =
   for i in 0 ..< stories.len:
     stories[i].cover = 0
     if now - stories[i].t > 48 * 3600 or i >= SigWindow: break   # newest-first; bound the O(n) work
-    toks.add tokens(stories[i].title)
+    toks.add storyTokens(stories[i])
     stories[i].sig = sigOf(toks[i])
     for t in toks[i]:
       post.mgetOrPut(t, @[]).add int32(i)
@@ -55,7 +62,7 @@ proc recomputeCover*(stories: var seq[Story], now: int64) =
     if found: stories[i].cover = uint8(min(countSetBits(mask), 99))
 
 proc related*(stories: seq[Story], sel: int, limit = 6): seq[int] =
-  let base = tokens(stories[sel].title)
+  let base = storyTokens(stories[sel])
   if base.len == 0: return
   let bs = sigOf(base)
   var scored: seq[(int, int)]
@@ -67,7 +74,7 @@ proc related*(stories: seq[Story], sel: int, limit = 6): seq[int] =
     for k in 0 ..< 4: bits += countSetBits(bs[k] and stories[i].sig[k])
     if bits < 2: continue                       # cheap prefilter, then verify exactly
     var shared = 0
-    for t in tokens(stories[i].title):
+    for t in storyTokens(stories[i]):
       if t in base: inc shared
     if shared >= 2: scored.add (shared, i)
   for _ in 0 ..< limit:

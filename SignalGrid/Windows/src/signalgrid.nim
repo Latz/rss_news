@@ -268,7 +268,8 @@ proc saveConfig() =
     if aiCfg.keyEnv.len > 0: s.add "@aikeyenv " & aiCfg.keyEnv & "\n"
     s.add "@aijson " & aiCfg.jsonMode & "\n@aimaxtokens " & $aiCfg.maxTokens & "\n"
     for (k, v) in aiCfg.headers: s.add "@aiheader " & k & ": " & v & "\n"
-    s.add "@ailang " & aiCfg.lang & "\n@aibatch " & $aiCfg.maxBatch & "\n@aiage " & $aiCfg.maxAgeHours & "\n"
+    s.add "@ailang " & aiCfg.lang & "\n@aitextlang " & (if aiCfg.textLang.len > 0: aiCfg.textLang else: "original") &
+          "\n@aikeywords " & (if aiCfg.keywords: "on" else: "off") & "\n@aibatch " & $aiCfg.maxBatch & "\n@aiage " & $aiCfg.maxAgeHours & "\n"
     s.add "@aisnippet " & $aiCfg.snippetChars & "\n@aitimeout " & $aiCfg.timeoutSec & "\n@aiminscore " & $aiCfg.minScore & "\n"
     if aiCfg.apiKey.len > 0: s.add "@aikey " & aiCfg.apiKey & "\n"
     if aiCfg.interests.len > 0: s.add "@aiinterests " & aiCfg.interests.replace('\n', ' ') & "\n"
@@ -326,7 +327,7 @@ proc loadConfig() =
           daemonToken = p[3]
           daemonInsecure = p.len > 4 and p[4].toLowerAscii == "insecure"
       of "@ai", "@aiurl", "@aimodel", "@aikey", "@ailang", "@aibatch", "@aiage", "@aisnippet", "@aitimeout",
-         "@aiminscore", "@aiinterests", "@aiexclude", "@ignore", "@aiapi", "@aikeyenv", "@aijson", "@aimaxtokens", "@aiheader":
+         "@aiminscore", "@aiinterests", "@aiexclude", "@ignore", "@aitextlang", "@aikeywords", "@aiapi", "@aikeyenv", "@aijson", "@aimaxtokens", "@aiheader":
         aiTouched = true
         let arg = line[p[0].len .. ^1].strip
         proc num(lo, hi: int): int =
@@ -337,6 +338,8 @@ proc loadConfig() =
         of "@aimodel": (if arg.len > 0: aiCfg.model = arg)
         of "@aikey": aiCfg.apiKey = arg
         of "@ailang": (if arg.len > 0: aiCfg.lang = arg)
+        of "@aitextlang": aiCfg.textLang = (if arg.toLowerAscii in ["original", "auto"]: "" else: arg)
+        of "@aikeywords": aiCfg.keywords = arg.toLowerAscii in ["on", "true", "1", "yes"]
         of "@aibatch": (let v = num(1, 100); if v >= 0: aiCfg.maxBatch = v)
         of "@aiage": (let v = num(0, 720); if v >= 0: aiCfg.maxAgeHours = v)
         of "@aisnippet": (let v = num(0, 800); if v >= 0: aiCfg.snippetChars = v)
@@ -389,7 +392,8 @@ proc saveCache() =
     s.add (if st.lead != 0: st.lead.toHex(16) else: ""); s.add '\t'
     s.add clean(st.cat); s.add '\t'
     s.add clean(st.aiSum); s.add '\t'
-    s.add clean(st.hero); s.add '\n'
+    s.add clean(st.hero); s.add '\t'
+    s.add clean(st.kw); s.add '\n'
   try:
     writeFile(cachePath & ".tmp", s)
     moveFile(cachePath & ".tmp", cachePath)
@@ -427,6 +431,7 @@ proc loadCache() =
         s.cat = p[12]
         s.aiSum = p[13]
         s.hero = p[14]
+        if p.len > 15: s.kw = p[15]
       if s.id in seen: continue
       seen.incl s.id
       stories.add s
@@ -677,6 +682,7 @@ proc onAiDone() =
     saveAiUsage()
   else:
     aiLastErr = o.error
+  recompute()                                  # coverage uses the new keywords
   rebuildView(currentId())
   invalidate()
   if o.ok: startAi()                           # more than one batch may be pending

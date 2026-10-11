@@ -1,6 +1,6 @@
 ## Offline tests of the AI rating logic.  nim c -r tests/test_ai.nim
 import std/[json, strutils, os]
-import ../src/[ai, types]
+import ../src/[ai, types, analytics]
 
 proc story(id: uint64, title: string, t: int64 = 1000, feed: int32 = 0, cover: uint8 = 0): Story =
   Story(id: id, title: title, t: t, feed: feed, cover: cover, summary: "")
@@ -65,7 +65,7 @@ block requestBody:
   doAssert body["model"].getStr == "m1"
   doAssert body["temperature"].getInt == 0
   doAssert body["response_format"]["json_schema"]["strict"].getBool
-  doAssert body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].len == 8
+  doAssert body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].len == 9      # incl. the keywords field
   let user = body["messages"][1]["content"].getStr
   doAssert user.startsWith("Categories: [Tech]\nInterests: nim rust\n")
   doAssert "Sources: S1=BBC, S2=Heise" in user
@@ -266,5 +266,38 @@ block misc:
   doAssert cleanCategory("tECH", @["Tech"]) == "Tech"
   doAssert ageLabel(30) == "1 min ago" and ageLabel(7200) == "2 h ago" and ageLabel(86400) == "1 day ago"
   doAssert not aiAvailable(defaultAiCfg())                # disabled by default
+
+block languagesAndKeywords:
+  var cfg = defaultAiCfg()
+  let auto = systemPrompt(cfg.lang, cfg.textLang, cfg.keywords)
+  doAssert "language of the story's title" in auto and "{tlang}" notin auto and "@@" notin auto
+  doAssert "category in English" in auto.toLowerAscii or "the category in English" in auto
+  doAssert "\"w\":\"keywords" in auto
+  doAssert "English" in systemPrompt("English", "German", true) and "in German" in systemPrompt("English", "German", true)
+  let off = systemPrompt("English", "", false)
+  doAssert "\"w\"" notin off and "@@" notin off
+  cfg.keywords = false
+  let body = parseJson(buildRequestBody(@[AiItem(id: 1, source: "S", age: "1 h ago", title: "T")], @[], cfg))
+  doAssert body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].len == 8
+  doAssert cleanKeywords(" Merz, BUDGET ;germany, merz, a, b, c") == "merz, budget, germany, a"
+  doAssert cleanKeywords("") == "" and cleanKeywords("x" .repeat(30)) == ""
+  let o = parseAiResponse(reply("""{"items":[{"i":1,"c":"Tech","s":7,"u":"","r":0,"h":"","t":false,"k":"standard","w":"Merz, Budget"},
+    {"i":2,"c":"Tech","s":5,"u":"","r":0,"h":"","t":false,"k":"standard"}]}"""), @[1, 2], @["tech"], @[])
+  doAssert o.ok and o.ratings[0].keywords == "merz, budget" and o.ratings[1].keywords == ""
+  var ss = @[story(1, "Merz verteidigt Haushalt"), story(2, "German government defends budget")]
+  applyRatings(ss, @[0, 1], o)
+  doAssert ss[0].kw == "merz, budget"
+
+block crossLanguage:
+  var de = story(1, "Merz verteidigt Haushalt", feed = 0)
+  var en = story(2, "German government defends spending plan", feed = 1)
+  var ss = @[de, en]
+  recomputeCover(ss, 1000)
+  doAssert ss[0].cover == 0 and ss[1].cover == 0          # no shared tokens: not recognised without keywords
+  ss[0].kw = "merz, budget, germany"
+  ss[1].kw = "merz, budget, germany"
+  recomputeCover(ss, 1000)
+  doAssert ss[0].cover == 2 and ss[1].cover == 2          # the language-neutral keywords meet
+  doAssert related(ss, 0).len == 1
 
 echo "test_ai: all passed"

@@ -35,6 +35,8 @@ type
     enabled*: bool
     api*: string             ## request style: "openai" (chat completions, also Mistral, Groq, Ollama, OpenRouter ...) or "anthropic"
     baseUrl*, model*, apiKey*, interests*, lang*: string
+    textLang*: string        ## language of summary / headline; "" = the language of each story's title
+    keywords*: bool          ## ask for language-neutral keywords (coverage and clustering across languages)
     keyEnv*: string          ## environment variable holding the key when `apiKey` is empty
     jsonMode*: string        ## openai style: "schema" (strict json_schema), "object" (json_object) or "none"
     maxTokens*: int          ## answer limit (required by the anthropic style)
@@ -50,7 +52,7 @@ type
     id*: int
     category*: string
     score*: float            ## 1.00 .. 10.00, two decimals
-    summary*, headline*: string
+    summary*, headline*, keywords*: string
     storyRef*: int
     contentType*: uint8
     timeless*: bool
@@ -65,7 +67,7 @@ proc defaultAiCfg*(): AiCfg =
   ## No provider is built in: url, model and key come from feeds.txt (`@aiurl`, `@aimodel`, `@aikey` / `@aikeyenv`).
   AiCfg(enabled: false, api: "openai", jsonMode: "schema", maxTokens: 4096, lang: "English",
         maxBatch: 40, timeoutSec: 60, snippetChars: 200, maxAgeHours: 36, minScore: 0,
-        excluded: @[])
+        excluded: @[], keywords: true)
 
 proc effectiveKey*(c: AiCfg): string =
   if c.apiKey.len > 0: c.apiKey
@@ -193,6 +195,7 @@ proc contentWords(s: Story): HashSet[string] =
     if n >= 30: break
     result.incl w
     inc n
+  for w in words(s.kw): result.incl w
 
 proc plausiblySameStory*(a, b: HashSet[string]): bool =
   ## At least 3 shared words or 12 % overlap -- generous on purpose, the model makes the real call.
@@ -250,18 +253,33 @@ proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string]
       parts.add code & "=" & item.source
   result.legend = if parts.len > 0: "Sources: " & parts.join(", ") & "\n" else: ""
 
-proc systemPrompt*(lang: string): string =
-  ## Static text (the answer language is the only variable) so the provider can cache the longest prefix.
-  """Editor: prioritises headlines. Input per line: id|source code|age|title|teaser (codes: "Sources:"). Output ONLY JSON, one entry per id to rate, do not rate known stories (ids > 1000). Write category, summary and headline in {lang}:
-{"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}
+proc cleanKeywords*(raw: string): string =
+  ## At most 4 lowercase keywords of at most 24 characters, joined by ", ".
+  var parts: seq[string]
+  for p in raw.split({',', ';'}):
+    let w = p.strip.toLowerAscii
+    if w.len > 0 and w.len <= 24 and w notin parts: parts.add w
+    if parts.len >= 4: break
+  parts.join(", ")
+
+proc systemPrompt*(lang: string, textLang = "", keywords = true): string =
+  ## Static text (languages and the keywords switch are the only variables) so the provider can cache the longest prefix.
+  ## Category in `lang`; summary and headline in `textLang`, or in the language of each story's title when empty.
+  let tl = if textLang.len > 0: textLang else: "the language of the story's title (German title: German, English title: English, ...)"
+  let wExample = if keywords: ",\"w\":\"merz, budget, germany\"" else: ""
+  let wDef = if keywords:
+    "\"w\":\"keywords: 2-4 specific names (people, places, organisations, products) of the story as lowercase English words, comma-separated, translated to English if needed; no generic words such as news, government, market\",\n"
+    else: ""
+  """Editor: prioritises headlines. Input per line: id|source code|age|title|teaser (codes: "Sources:"). Output ONLY JSON, one entry per id to rate, do not rate known stories (ids > 1000). Write the category in {lang}, summary and headline in {tlang}:
+{"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"@@WEX@@}]}
 {"i":"id",
 "c":"category: 1-2 words in {lang}, the topic of the story; use an existing category (exact name) ONLY if the story clearly belongs there by content - a country or region counts only if the story is about it, never because of the source's origin or language; otherwise, if fewer than 8 categories exist, create a new one, else the literal word Misc",
 "s":"importance_score 1.00-10.00, a decimal with 2 decimals (e.g. 6.35) so that similar stories get different values: 9-10 crisis, disaster, breaking news, very broad impact; 7-8 nationally significant; 4-6 routine, background, analysis; 1-3 local, tabloid, advertising. Use the whole scale, mostly 3-6",
-"u":"one_line_summary: one sentence in {lang}, max. 120 characters, without repeating the title; ONLY if s >= 6, otherwise empty",
+"u":"one_line_summary: one sentence in {tlang}, max. 120 characters, without repeating the title; ONLY if s >= 6, otherwise empty",
 "r":"story_ref: the same concrete event in several lines (known ones too): give all of them the id of the most informative one (prefer known ones), otherwise their own id",
-"h":"headline: neutral headline in {lang}, max. 90 characters; ONLY if s >= 7 or r != i, otherwise empty",
+"h":"headline: neutral headline in {tlang}, max. 90 characters; ONLY if s >= 7 or r != i, otherwise empty",
 "t":"timeless: true ONLY for an exclusive interview or in-depth analysis whose value does not decay with the day",
-"k":"content_type: breaking (breaking news, first report) / analysis (in-depth analysis with own research) / roundup (link dump, review, podcast) / sponsored (advertising, giveaway) / standard (the rest, when in doubt)"}
+@@WDEF@@"k":"content_type: breaking (breaking news, first report) / analysis (in-depth analysis with own research) / roundup (link dump, review, podcast) / sponsored (advertising, giveaway) / standard (the rest, when in doubt)"}
 Rules:
 {"Age":"s rates independently of age (the app factors in freshness itself: bonus < 6 h, penalty > 24 h); use the time only for dates in the title",
 "Penalty":"s -2 (min. 1) for opinion pieces (comment, column), clickbait (superlatives, question as headline), stories without substance (nothing new, empty teaser); in addition to the bands",
@@ -272,7 +290,8 @@ Calibration examples [title,age,s]:
 ["Parliament passes law with noticeable consequences for millions of households","3 h",7.40],
 ["Study: industry expects slightly rising sales","5 h",5.15],
 ["Manufacturer releases software update","2 h",3.30],
-["Local club celebrates 50th anniversary","4 h",1.20]]""".replace("{lang}", lang)
+["Local club celebrates 50th anniversary","4 h",1.20]]""".replace("@@WEX@@", wExample).replace("@@WDEF@@", wDef)
+  .replace("{tlang}", tl).replace("{lang}", lang)
 
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
                        known: seq[AiItem] = @[], timeLine = ""): string =
@@ -294,10 +313,14 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
     "i": {"type": "integer"}, "c": {"type": "string"}, "s": {"type": "number"}, "u": {"type": "string"},
     "r": {"type": "integer"}, "h": {"type": "string"}, "t": {"type": "boolean"},
     "k": {"type": "string", "enum": ContentTypes}}
+  var required = @["i", "c", "s", "u", "r", "h", "t", "k"]
+  if c.keywords:
+    itemProps["w"] = %*{"type": "string"}
+    required.add "w"
   let schema = %*{
     "type": "object",
     "properties": {"items": {"type": "array", "items": {
-      "type": "object", "properties": itemProps, "required": ["i", "c", "s", "u", "r", "h", "t", "k"],
+      "type": "object", "properties": itemProps, "required": required,
       "additionalProperties": false}}},
     "required": ["items"],
     "additionalProperties": false}
@@ -311,13 +334,13 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
       "model": c.model,
       "max_tokens": c.maxTokens,
       "temperature": 0,
-      "system": systemPrompt(c.lang),
+      "system": systemPrompt(c.lang, c.textLang, c.keywords),
       "messages": [{"role": "user", "content": user}]})
   var body = %*{
     "model": c.model,
     "temperature": 0,
     "messages": [
-      {"role": "system", "content": systemPrompt(c.lang)},
+      {"role": "system", "content": systemPrompt(c.lang, c.textLang, c.keywords)},
       {"role": "user", "content": user}]}
   case c.jsonMode
   of "object": body["response_format"] = %*{"type": "json_object"}
@@ -419,6 +442,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                                   score: round(clamp(e["s"].getFloat(), 1.0, 10.0) * 100.0) / 100.0,   # two decimals
                                   summary: e{"u"}.getStr().strip(), storyRef: storyRef,
                                   headline: clip(e{"h"}.getStr(), MaxHeadlineChars),
+                                  keywords: cleanKeywords(e{"w"}.getStr()),
                                   timeless: e{"t"}.getBool(false),
                                   contentType: (if ct >= 0: ct.uint8 else: CtStandard))
     result.ok = result.ratings.len > 0
@@ -455,6 +479,7 @@ proc applyRatings*(stories: var seq[Story], indices: seq[int], outcome: AiOutcom
       s.aiSum = r.summary
       s.cat = r.category
       s.hero = r.headline
+      s.kw = r.keywords
       s.timeless = r.timeless
       s.ctype = r.contentType
       rated[r.id - 1] = true

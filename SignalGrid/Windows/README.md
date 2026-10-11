@@ -19,6 +19,8 @@ Needs Nim >= 2.0 and `winim` (`nimble install winim`). Output is a ~330 KB exe.
 | Right: INTEL | selected story detail, summary, other sources covering the same topic, feed activity |
 | Bottom | mode chip, search / command line, status messages |
 
+The story list shades every second row very slightly and lights up the row under the mouse pointer (selection keeps its own colour).
+
 ## Keys
 
 `j k` / arrows move, `gg G` first/last, `5j` `12G` counts, `Ctrl-d/u` half page, `h l`/`Tab` switch pane,
@@ -33,6 +35,14 @@ go back to the default order; `:sort age|source|cover|ai|title` does the same as
 
 Commands: `:add <url> [CAT] [name]`, `:del`, `:watch kw...`, `:sort hot|time`, `:font [name] N`,
 `:interval S`, `:read`, `:refresh`, `:daemon ...`, `:ai ...`, `:ignore`, `:unignore`, `:q`.
+
+## Ignore list
+
+Headlines whose title contains an ignored word are hidden, with or without the AI (they are never sent to it either).
+`:ignore <word...>` adds, `:unignore <word...>` removes, `:ignore` alone shows the list. A plain word matches inside the title
+(case-insensitive); an entry in slashes is a case-insensitive regular expression and may contain spaces:
+`:ignore /^show hn/`, `:ignore /\bcrypto(currency)?\b/`. A bad expression is refused (`bad regex: ...`). The list is saved as
+one `@ignore <entry>` line per entry in `feeds.txt`; the older `@aiexclude <words...>` is still read.
 
 ## AI rating (optional, off by default)
 
@@ -60,9 +70,12 @@ together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`,
   prompt; use `object`/`none` for servers without `json_schema`), `@aimaxtokens <n>` (answer limit, 4096),
   `@aiheader <Name>: <value>` (extra header, repeatable). Nothing is preset: without url, model and key the AI stays off and
   the status line says what is missing.
-- Tuning (all optional): `@ailang` (language of category/summary, `English`), `@aibatch` (40), `@aiage` (36 h, 0 = no limit),
+- Tuning (all optional): `@ailang` (language of the category, `English`), `@aitextlang` (language of summary and headline, default `original` = the
+  language of each story's title; or a fixed one such as `English`), `@aikeywords on|off` (default on: the model adds 2-4 English
+  keywords per rated story, +10-15 output tokens each, so coverage `×N` and clustering also recognise the same event across
+  languages; stored in the cache), `@aibatch` (40), `@aiage` (36 h, 0 = no limit),
   `@aisnippet` (200 chars of teaser, 0 = title only), `@aitimeout` (60 s), `@aiminscore` (hide rated stories below it),
-  `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent; works without the AI too). `:ignore <word...>` / `:ignore /regex/` / `:unignore ...` / `:ignore` edit the list in the running program: a plain word matches inside the title, an entry in slashes is a case-insensitive regular expression (`:ignore /^show hn/`, spaces allowed). The list is stored as one `@ignore <entry>` line each.
+  `@aiinterests <free text>`, `@aiexclude` / `@ignore` (see Ignore list).
 - The status line at the bottom right shows `AI <model>  N rated  today in 12.3k (64% cached)  out 1.2k` (`AI rating...` during a
   request, a warning after a failed one, `AI: no key - local ranking` when something is missing). The counters are per day and
   survive restarts (`.ai-usage.txt`); the text is dropped when the window is too narrow. The top strip no longer shows the AI.
@@ -80,11 +93,19 @@ By default SignalGrid uses the local Windows feeddaemon when it runs and otherwi
 switch back; changes apply after a restart. The status line then reads "External feed daemon active"; if the server or the
 token fails, SignalGrid falls back to its own fetching. The token is stored in plain text in `feeds.txt`.
 
+`feeds.txt` and the daemon's feed list are kept in step at every start (local and external daemon alike): feeds the file lists
+but the daemon lacks are subscribed, feeds the daemon holds and the file lacks are appended (category MISC), and a feed you
+deleted from `feeds.txt` by hand since the last run is unsubscribed at the daemon instead of being taken back (`.daemon-feeds.txt`
+remembers what was in step; other programs' feeds at the daemon are never touched). `:add` and `:del` talk to the daemon directly.
+
 ## Files
 
 `feeds.txt` in the project folder is the default feed list (no feeds are compiled in). On first start it is copied from
 next to the exe or the folder above `build/` to the folder of the exe; without it SignalGrid starts empty (`:add <url>`). Config and state live next to the
-exe: `feeds.txt` (feed list, `@watch`, `@interval`, `@font`, `@ai...`) and `.cache.tsv` (stories + read/star state + AI ratings).
+exe: `feeds.txt` (feed list, `@watch`, `@interval`, `@font`, `@ai...`, `@ignore`) and the state files `.cache.tsv` (stories + read/star
+state + AI ratings and keywords), `.ai-usage.txt` (today's token counters), `.daemon-feeds.txt` (feeds in step with the daemon),
+plus `feeds.db` (the local daemon's deliveries) and `timing.txt` (only with `--timing`). The program needs write access to that
+folder. An existing setup in `%APPDATA%\SignalGrid` is copied over once, the old files stay as a backup.
 
 ## Flags
 
