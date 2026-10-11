@@ -32,7 +32,7 @@ next to the pane title. First order: age newest first, source and headline A-Z, 
 go back to the default order; `:sort age|source|cover|ai|title` does the same as the keys.
 
 Commands: `:add <url> [CAT] [name]`, `:del`, `:watch kw...`, `:sort hot|time`, `:font [name] N`,
-`:interval S`, `:read`, `:refresh`, `:daemon ...`, `:ai ...`, `:q`.
+`:interval S`, `:read`, `:refresh`, `:daemon ...`, `:ai ...`, `:ignore`, `:unignore`, `:q`.
 
 ## AI rating (optional, off by default)
 
@@ -62,7 +62,7 @@ together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`,
   the status line says what is missing.
 - Tuning (all optional): `@ailang` (language of category/summary, `English`), `@aibatch` (40), `@aiage` (36 h, 0 = no limit),
   `@aisnippet` (200 chars of teaser, 0 = title only), `@aitimeout` (60 s), `@aiminscore` (hide rated stories below it),
-  `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent).
+  `@aiinterests <free text>`, `@aiexclude <terms...>` (hidden, never sent; works without the AI too). `:ignore <word...>` / `:ignore /regex/` / `:unignore ...` / `:ignore` edit the list in the running program: a plain word matches inside the title, an entry in slashes is a case-insensitive regular expression (`:ignore /^show hn/`, spaces allowed). The list is stored as one `@ignore <entry>` line each.
 - The status line at the bottom right shows `AI <model>  N rated  today in 12.3k (64% cached)  out 1.2k` (`AI rating...` during a
   request, a warning after a failed one, `AI: no key - local ranking` when something is missing). The counters are per day and
   survive restarts (`ai-usage.txt`); the text is dropped when the window is too narrow. The top strip no longer shows the AI.

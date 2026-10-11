@@ -33,6 +33,11 @@ block exclusion:
   doAssert isExcluded("FUSSBALL", ["fussball"])
   doAssert not isExcluded("Wirtschaft", ["fußball"])
   doAssert not isExcluded("Wirtschaft", [])
+  doAssert isExcluded("Show HN: my tool", ["/^show hn/"])           # regex entries, case-insensitive
+  doAssert isExcluded("Bitcoin and cryptocurrency", [r"/\bcrypto(currency)?\b/"])
+  doAssert not isExcluded("Cryptography news", [r"/\bcrypto(currency)?\b/"])
+  doAssert validIgnore("/^ok$/").len == 0 and validIgnore("word").len == 0 and validIgnore("/(/").len > 0
+  doAssert not isExcluded("anything", ["/(/"])                      # an invalid regex never matches
 
 block pending:
   var cfg = defaultAiCfg()

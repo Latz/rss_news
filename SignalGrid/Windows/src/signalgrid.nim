@@ -272,7 +272,7 @@ proc saveConfig() =
     s.add "@aisnippet " & $aiCfg.snippetChars & "\n@aitimeout " & $aiCfg.timeoutSec & "\n@aiminscore " & $aiCfg.minScore & "\n"
     if aiCfg.apiKey.len > 0: s.add "@aikey " & aiCfg.apiKey & "\n"
     if aiCfg.interests.len > 0: s.add "@aiinterests " & aiCfg.interests.replace('\n', ' ') & "\n"
-    if aiCfg.excluded.len > 0: s.add "@aiexclude " & aiCfg.excluded.join(" ") & "\n"
+    for e in aiCfg.excluded: s.add "@ignore " & e & "\n"                 # one per line: a /regex/ may hold spaces
   for f in feeds: s.add f.cat & " | " & f.name & " | " & f.url & "\n"
   try: writeFile(cfgPath, s) except IOError: discard
 
@@ -326,7 +326,7 @@ proc loadConfig() =
           daemonToken = p[3]
           daemonInsecure = p.len > 4 and p[4].toLowerAscii == "insecure"
       of "@ai", "@aiurl", "@aimodel", "@aikey", "@ailang", "@aibatch", "@aiage", "@aisnippet", "@aitimeout",
-         "@aiminscore", "@aiinterests", "@aiexclude", "@aiapi", "@aikeyenv", "@aijson", "@aimaxtokens", "@aiheader":
+         "@aiminscore", "@aiinterests", "@aiexclude", "@ignore", "@aiapi", "@aikeyenv", "@aijson", "@aimaxtokens", "@aiheader":
         aiTouched = true
         let arg = line[p[0].len .. ^1].strip
         proc num(lo, hi: int): int =
@@ -350,7 +350,8 @@ proc loadConfig() =
         of "@aiheader":
           let c = arg.find(':')            # `@aiheader Name: value`, may be repeated
           if c > 0: aiCfg.headers.add (arg[0 ..< c].strip, arg[c + 1 .. ^1].strip)
-        else: aiCfg.excluded = p[1 .. ^1].mapIt(it.toLower)   # @aiexclude
+        of "@ignore": (if arg.len > 0: aiCfg.excluded.add (if isRegexEntry(arg): arg else: arg.toLower))
+        else: aiCfg.excluded.add p[1 .. ^1].mapIt(it.toLower)   # @aiexclude: plain words
       of "@font":
         if p.len >= 3:
           fontPref = p[1 ..< p.len - 1].join(" ")
@@ -475,6 +476,7 @@ proc rebuildView(keep: uint64 = 0) =
     of nkAll: discard
     if unreadOnly and s.read and not s.star: continue
     if words.len > 0 and not storyMatches(i, words): continue
+    if aiCfg.excluded.len > 0 and isExcluded(s.title, aiCfg.excluded): continue   # ignore list works without the AI
     if aiCfg.enabled and hiddenByAi(s[], aiCfg, tnow): continue
     if cliMinAi > 0 and aiCfg.enabled and s.aiDone and effInt(s[], tnow) < cliMinAi: continue
     view.add int32(i)
@@ -1003,6 +1005,28 @@ proc runCmd(line: string) =
       msg = "removed " & n
     else: msg = "select a feed in the sources pane first"
   of "daemon": daemonCmd(p)
+  of "ignore", "unignore":
+    if p.len < 2:
+      msg = "ignored words: " & (if aiCfg.excluded.len > 0: aiCfg.excluded.join(" ") else: "none") &
+            "   usage: :ignore <word...> | :unignore <word...>"
+      return
+    let rest = line.strip[p[0].len .. ^1].strip
+    var entries: seq[string]
+    if rest.startsWith("/"): entries = @[rest]          # a /regex/ is one entry, spaces included
+    else: entries = p[1 .. ^1].mapIt(it.toLower)
+    for t in entries:
+      if p[0] == "ignore":
+        let bad = validIgnore(t)
+        if bad.len > 0:
+          msg = "bad regex: " & bad
+          return
+        if t notin aiCfg.excluded: aiCfg.excluded.add t
+      else:
+        aiCfg.excluded.keepItIf(it != t)
+    aiTouched = true
+    saveConfig()
+    rebuildView(currentId())
+    msg = "ignored words: " & (if aiCfg.excluded.len > 0: aiCfg.excluded.join(" ") else: "none")
   of "ai": aiCmd(p)
   of "watch":
     watch = p[1 .. ^1].mapIt(it.toLowerAscii)
@@ -1519,11 +1543,15 @@ const HelpLines = [
   "  :sort hot|time|age|source|cover|ai|title",
   "  :font [name] N   :interval S   :read   :refresh   :q",
   "  :daemon remote <url> <token> [insecure] | local | never | test",
-  "  :ai on|off | key <k> | model <m> | url <u> | api <style> | rerate | status",
+  "  :ai on|off | key <k> | model <m> | url <u> | api <style>",
+  "  :ai min 0-10 | rerate | status",
+  "  :ignore [word | /regex/]   :unignore ...   (matching headlines are hidden)",
   "", "  Esc closes this help"]
 
 proc drawHelp(w, h: float32) =
-  let cols = 78
+  var cols = 0                                   # as wide as the longest line plus a margin on both sides
+  for l in HelpLines: cols = max(cols, l.runeLen)
+  cols = min(cols + 3, max(20, int(w / cw)))
   let rows = HelpLines.len + 2
   let bw = cw * float32(cols)
   let bh = rh * float32(rows)

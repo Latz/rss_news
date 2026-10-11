@@ -7,6 +7,7 @@
 ## HTTP, refusal, malformed JSON) is reported as `ok = false`; the stories keep their local ranking.
 import std/[json, strutils, sequtils, tables, sets, math, os]
 from std/unicode import toLower
+from regex import Regex2, re2, contains, RegexError
 import types, http
 
 const
@@ -133,11 +134,28 @@ proc isAdvertising*(title, summary: string): bool =
     if ("[" & marker & "]") in lowered or ("(" & marker & ")") in lowered: return true
   false
 
+var ignoreRx {.threadvar.}: Table[string, Regex2]   # compiled `/regex/` entries; a bad one is simply absent
+
+proc isRegexEntry*(e: string): bool = e.len >= 3 and e[0] == '/' and e[^1] == '/'
+
+proc validIgnore*(e: string): string =
+  ## "" = fine, else why the `/regex/` entry does not compile (plain words are always fine).
+  if not e.isRegexEntry: return ""
+  try: discard re2("(?i)" & e[1 .. ^2])
+  except RegexError as x: return x.msg
+
 proc isExcluded*(title: string, excluded: openArray[string]): bool =
+  ## Entries are lowercase words (substring of the lowercased title) or `/regex/` (case-insensitive, on the title).
   if excluded.len == 0: return false
   let t = title.toLower
   for e in excluded:
-    if e.len > 0 and e in t: return true
+    if e.len == 0: continue
+    if e.isRegexEntry:
+      if e notin ignoreRx:
+        try: ignoreRx[e] = re2("(?i)" & e[1 .. ^2])
+        except RegexError: continue
+      if title.contains(ignoreRx[e]): return true
+    elif e in t: return true
 
 # ---------------------------------------------------------------- prompt
 proc ageLabel*(secs: int64): string =
