@@ -39,6 +39,20 @@ block exclusion:
   doAssert validIgnore("/^ok$/").len == 0 and validIgnore("word").len == 0 and validIgnore("/(/").len > 0
   doAssert not isExcluded("anything", ["/(/"])                      # an invalid regex never matches
 
+block excludedCategory:
+  var cfg = defaultAiCfg()
+  cfg.excluded = @["sports"]
+  var s = story(1, "Team wins final")
+  s.cat = "Sports"
+  doAssert not hiddenByAi(s, cfg, 1000)                   # not rated yet: no category to match
+  s.aiDone = true
+  doAssert hiddenByAi(s, cfg, 1000)                       # AI category matches the ignore list
+  s.cat = "Politics"
+  doAssert not hiddenByAi(s, cfg, 1000)
+  cfg.excluded = @["/^spor/"]
+  s.cat = "Sports"
+  doAssert hiddenByAi(s, cfg, 1000)                       # regex entries work on the category too
+
 block pending:
   var cfg = defaultAiCfg()
   cfg.maxBatch = 2

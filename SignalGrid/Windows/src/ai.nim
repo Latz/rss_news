@@ -573,5 +573,6 @@ proc hiddenByAi*(s: Story, c: AiCfg, now: int64): bool =
   ## Sponsored and excluded stories, and rated stories below the minimum score, drop out of the list.
   if isExcluded(s.title, c.excluded): return true
   if not s.aiDone: return false
+  if s.cat.len > 0 and isExcluded(s.cat, c.excluded): return true   # ignore also matches the AI category
   if s.ctype == CtSponsored: return true
   c.minScore > 0 and effInt(s, now) < c.minScore
