@@ -1,0 +1,7 @@
+# one feed URL per line
+https://feeds.bbci.co.uk/news/world/rss.xml
+https://feeds.npr.org/1001/rss.xml
+https://www.tagesschau.de/index~rss2.xml
+https://www.heise.de/rss/heise-atom.xml
+https://feeds.arstechnica.com/arstechnica/index
+https://www.theverge.com/rss/index.xml

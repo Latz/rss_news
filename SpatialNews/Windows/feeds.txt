@@ -1,0 +1,17 @@
+# name|category|url   (edit freely; lines starting with # are ignored)
+BBC World|World|https://feeds.bbci.co.uk/news/world/rss.xml
+BBC Technology|Technology|https://feeds.bbci.co.uk/news/technology/rss.xml
+BBC Business|Business|https://feeds.bbci.co.uk/news/business/rss.xml
+BBC Science|Science|https://feeds.bbci.co.uk/news/science_and_environment/rss.xml
+BBC Sport|Sport|https://feeds.bbci.co.uk/sport/rss.xml
+NPR News|World|https://feeds.npr.org/1001/rss.xml
+The Guardian|World|https://www.theguardian.com/world/rss
+NY Times|World|https://rss.nytimes.com/services/xml/rss/nyt/HomePage.xml
+Al Jazeera|World|https://www.aljazeera.com/xml/rss/all.xml
+Ars Technica|Technology|https://feeds.arstechnica.com/arstechnica/index
+The Verge|Technology|https://www.theverge.com/rss/index.xml
+Hacker News|Technology|https://hnrss.org/frontpage
+NASA|Science|https://www.nasa.gov/feed/
+Tagesschau|Politik|https://www.tagesschau.de/index~rss2.xml
+Spiegel|Politik|https://www.spiegel.de/schlagzeilen/index.rss
+Heise|Technology|https://www.heise.de/rss/heise-atom.xml

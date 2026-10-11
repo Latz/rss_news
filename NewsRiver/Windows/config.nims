@@ -1,0 +1,12 @@
+switch("threads", "on")
+switch("mm", "orc")
+switch("define", "release")
+switch("opt", "speed")
+switch("app", "gui")
+switch("passL", "-static")
+switch("passL", "-s")
+switch("outdir", "bin")
+switch("nimcache", "build/cache")
+# feeddaemon client; fetch threads exit before their Channel results are freed, hence useMalloc
+switch("path", "../../common/Windows/feeddaemonclient/src")
+switch("define", "useMalloc")

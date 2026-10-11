@@ -1,0 +1,4 @@
+*.exe
+nimcache/
+*.log
+dismissed.txt

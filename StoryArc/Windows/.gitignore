@@ -1,0 +1,6 @@
+*.exe
+articles.tsv
+articles.tsv.tmp
+nimcache/
+feeds.db
+feeds.db-*

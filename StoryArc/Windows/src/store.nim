@@ -1,0 +1,70 @@
+## Flat-file persistence next to the executable: feeds.txt (URLs) and articles.tsv.
+## Line format: ts \t feed \t link \t title \t snippet
+import std/[os, strutils, sets, hashes]
+import model
+
+const defaultFeeds = """
+https://feeds.bbci.co.uk/news/world/rss.xml
+https://feeds.npr.org/1001/rss.xml
+https://www.tagesschau.de/index~rss2.xml
+https://www.heise.de/rss/heise-atom.xml
+https://feeds.arstechnica.com/arstechnica/index
+https://www.theverge.com/rss/index.xml
+"""
+
+const MaxStored = 20000
+
+proc appDir*(): string =
+  ## Next to the executable; STORYARC_DIR overrides it (tests).
+  result = getEnv("STORYARC_DIR")
+  if result.len == 0: result = getAppDir()
+
+proc loadFeeds*(): seq[string] =
+  let p = appDir() / "feeds.txt"
+  if not fileExists(p): writeFile(p, "# one feed URL per line\n" & defaultFeeds.strip() & "\n")
+  for l in lines(p):
+    let s = l.strip()
+    if s.len > 0 and s[0] != '#': result.add s
+
+proc feedDaemonNever*(): bool =
+  ## `feedDaemon=never` anywhere in feeds.txt (e.g. as a comment line) keeps StoryArc off the feeddaemon.
+  let p = appDir() / "feeds.txt"
+  if not fileExists(p): return false
+  for l in lines(p):
+    if l.strip().replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
+
+proc saveFeeds*(urls: seq[string], never: bool) =
+  var s = "# one feed URL per line\n"
+  if never: s.add "# feedDaemon=never\n"
+  for u in urls: s.add u & "\n"
+  writeFile(appDir() / "feeds.txt", s)
+
+proc parseLine*(line: string, a: var Article): bool =
+  let f = line.split('\t')
+  if f.len < 4: return false
+  try:
+    a = Article(ts: parseBiggestInt(f[0]), feed: int16(parseInt(f[1])), link: f[2], title: f[3],
+                snippet: if f.len > 4: f[4] else: "", parent: -1)
+    return true
+  except ValueError:
+    return false
+
+proc loadArticles*(): seq[Article] =
+  let p = appDir() / "articles.tsv"
+  if not fileExists(p): return
+  for l in lines(p):
+    var a: Article
+    if parseLine(l, a): result.add a
+
+proc saveArticles*(arts: seq[Article]) =
+  var s = newStringOfCap(arts.len * 200)
+  let start = max(0, arts.len - MaxStored)
+  for i in start ..< arts.len:
+    let a = arts[i]
+    s.add $a.ts & '\t' & $a.feed & '\t' & a.link & '\t' & a.title & '\t' & a.snippet & '\n'
+  let tmp = appDir() / "articles.tsv.tmp"
+  writeFile(tmp, s)
+  moveFile(tmp, appDir() / "articles.tsv")
+
+proc linkSet*(arts: seq[Article]): HashSet[Hash] =
+  for a in arts: result.incl hash(a.link)
