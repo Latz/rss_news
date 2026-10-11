@@ -1,0 +1,194 @@
+import std/[unittest, sequtils, os, tables, sets]
+import entitymesh/[store, sqlite, model]
+
+let now = 1_800_000_000'i64
+
+proc addArticle(s: Store, id, title, text: string, ageDays: float) =
+  let st = s.rawDb.prepare("INSERT INTO articles (id,title,teaser,content_clean,url,publisher_domain,published_at," &
+    "pos_x,pos_y,created_at) VALUES (?1,?2,?3,'','http://x/' || ?1,'x.org',?4,0,0,?5)")
+  st.bindText(1, id); st.bindText(2, title); st.bindText(3, text)
+  st.bindInt(4, now - int64(ageDays * 86400)); st.bindInt(5, now)
+  discard st.step()
+  finalize(st)
+
+proc index(snap: Snapshot, name: string): int =
+  for i, n in snap.nodes:
+    if n.name == name: return i
+  -1
+
+suite "store":
+  test "analysis fills entities and edges, once per article":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Siemens acquires Rheinmetall", "Berlin approves.", 1)
+    s.addArticle("a2", "Siemens and Rheinmetall meet in Berlin", "", 2)
+    check s.hasUnprocessed(now)
+    check s.analyze(now) == 2
+    check not s.hasUnprocessed(now)
+    check s.analyze(now) == 0
+    let snap = s.loadSnapshot(now)
+    check snap.articles == 2
+    let a = snap.index("Siemens")
+    let b = snap.index("Rheinmetall")
+    check a >= 0 and b >= 0
+    check snap.nodes[a].mentions == 2
+    check snap.nodes[a].lastSeen > snap.nodes[a].firstSeen
+    let e = snap.edges.filterIt((it.a == int32(a) and it.b == int32(b)) or (it.a == int32(b) and it.b == int32(a)))
+    check e.len == 1
+    check e[0].kind == rkAcq                 # one article states the takeover
+    check e[0].dir != 0
+    s.close()
+
+  test "weights decay with a 14 day half-life and old edges disappear":
+    var s = openStore(":memory:")
+    s.addArticle("n1", "Tesla meets Nvidia", "", 0)
+    s.addArticle("n2", "Tesla meets Nvidia again", "", 0)
+    s.addArticle("o1", "Google meets Amazon", "", 14)
+    s.addArticle("o2", "Google meets Amazon again", "", 14)
+    s.addArticle("x1", "Meta meets Intel", "", 100)
+    s.addArticle("x2", "Meta meets Intel again", "", 100)
+    discard s.analyze(now, maxBatches = 1000)
+    # the 45-day window keeps the two 100-day-old articles out of the analysis
+    let snap = s.loadSnapshot(now)
+    check snap.index("Meta") < 0
+    let fresh = snap.edges.filterIt(it.a == int32(snap.index("Tesla")) or it.b == int32(snap.index("Tesla")))[0].w
+    let old = snap.edges.filterIt(it.a == int32(snap.index("Google")) or it.b == int32(snap.index("Google")))[0].w
+    check abs(old / fresh - 0.5'f32) < 0.01
+    # a month later the old pair has faded below the threshold, the fresh one has not
+    let later = s.loadSnapshot(now + 60 * 86400)
+    check later.index("Google") < 0
+
+  test "one-off entities are filtered, node cap keeps the strongest":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 1)
+    s.addArticle("a2", "Apple and Google meet again", "", 1)
+    s.addArticle("a3", "Apple and Meta meet", "", 1)
+    s.addArticle("a4", "Apple and Meta meet again", "", 1)
+    s.addArticle("a5", "Apple and Intel meet", "", 1)
+    discard s.analyze(now)
+    check s.loadSnapshot(now).index("Intel") < 0         # mentioned once
+    let capped = s.loadSnapshot(now, maxNodes = 2)
+    check capped.nodes.len == 2
+    check capped.index("Apple") >= 0
+    check capped.edges.allIt(it.a < 2 and it.b < 2)
+
+  test "headlines of an entity":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 3)
+    s.addArticle("a2", "Apple and Meta meet", "", 1)
+    discard s.analyze(now)
+    let snap = s.loadSnapshot(now, minMentions = 1)
+    let h = s.headlines(snap.nodes[snap.index("Apple")].id)
+    check h.len == 2
+    check h[0].title == "Apple and Meta meet"             # newest first
+    check h[0].url == "http://x/a2"
+
+  test "deleting an article cascades to its edges":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 1)
+    discard s.analyze(now)
+    check s.loadSnapshot(now, minMentions = 1).edges.len == 1
+    s.rawDb.exec("DELETE FROM articles WHERE id = 'a1'")
+    check s.loadSnapshot(now, minMentions = 1).edges.len == 0
+
+  test "an existing file is reopened with its entities":
+    let path = getTempDir() / "entitymesh_test_store.db"
+    for suffix in ["", "-wal", "-shm"]: removeFile(path & suffix)
+    block:
+      var s = openStore(path)
+      s.addArticle("a1", "Apple and Google meet", "", 1)
+      s.addArticle("a2", "Apple and Google meet again", "", 1)
+      discard s.analyze(now)
+      s.close()
+    var s = openStore(path)
+    s.addArticle("a3", "Apple and Google meet once more", "", 1)
+    check s.analyze(now) == 1
+    let snap = s.loadSnapshot(now)
+    check snap.nodes[snap.index("Apple")].mentions == 3
+    s.close()
+    for suffix in ["", "-wal", "-shm"]: removeFile(path & suffix)
+
+suite "article sources":
+  test "addArticles ignores known urls; the id is EchoChamber's":
+    var s = openStore(":memory:")
+    let a = NewArticle(title: "Apple meets Google", url: "http://x/1", domain: "x", publishedAt: now - 100)
+    check s.addArticles(@[a, a], now) == 1
+    check s.addArticles(@[a], now) == 0
+    check articleId("http://x/1").len == 16
+    check s.knownUrls() == @["http://x/1"]
+    check s.addArticles(@[NewArticle(title: "future", url: "http://x/2", publishedAt: now + 99999)], now) == 1
+    check s.analyze(now) == 2
+    s.close()
+
+  test "importFrom copies the recent articles of an EchoChamber database once":
+    let mx = getTempDir() / "entitymesh_test_matrix.db"
+    for suffix in ["", "-wal", "-shm"]: removeFile(mx & suffix)
+    var other = openStore(mx)                       # same articles table
+    other.addArticle("e1", "Apple and Google meet", "", 1)
+    other.addArticle("e2", "Old news", "", 90)
+    other.close()
+    var s = openStore(":memory:")
+    check s.importFrom(mx, now) == 1                # the 90 days old one is outside the window
+    check s.importFrom(mx, now) == 0
+    check s.importFrom(getTempDir() / "no_such.db", now) == 0
+    check s.analyze(now) == 1
+    # the same article arriving by feed does not become a second row
+    check s.addArticles(@[NewArticle(id: "e1", title: "Apple and Google meet", url: "http://x/e1", publishedAt: now)], now) == 0
+    s.close()
+    for suffix in ["", "-wal", "-shm"]: removeFile(mx & suffix)
+
+  test "opening deletes articles (and their relations) older than 60 days":
+    let path = getTempDir() / "entitymesh_test_prune.db"
+    for suffix in ["", "-wal", "-shm"]: removeFile(path & suffix)
+    var s = openStore(path)
+    s.addArticle("a1", "Apple and Google meet", "", 1)
+    s.rawDb.exec("INSERT INTO articles (id,title,url,publisher_domain,published_at,pos_x,pos_y,created_at) " &
+                 "VALUES ('old','Old','http://old','x',1000,0,0,1000)")
+    s.close()
+    s = openStore(path)
+    let st = s.rawDb.prepare("SELECT COUNT(*) FROM articles")
+    check st.step() and st.colInt(0) == 1
+    finalize(st)
+    s.close()
+    for suffix in ["", "-wal", "-shm"]: removeFile(path & suffix)
+
+suite "ai verdicts":
+  proc fixture(): Store =
+    result = openStore(":memory:")
+    result.addArticle("a1", "Tesla meets Nvidia", "", 1)
+    result.addArticle("a2", "Tesla meets Nvidia again", "", 2)
+    discard result.analyze(now)
+
+  test "verdicts apply only with useAi: invalid hides, type is corrected, importance rates":
+    var s = fixture()
+    let plain = s.loadSnapshot(now)
+    let tesla = plain.nodes[plain.index("Tesla")].id
+    let nvidia = plain.nodes[plain.index("Nvidia")].id
+    s.saveRatings(@[EntRating(id: tesla, valid: true, kind: "TECH", importance: 8),
+                    EntRating(id: nvidia, valid: false, kind: "", importance: 0)], now)
+    check s.loadSnapshot(now).index("Nvidia") >= 0            # AI off: nothing changes
+    let ai = s.loadSnapshot(now, useAi = true)
+    check ai.index("Nvidia") < 0
+    check ai.nodes.len == 0 or ai.nodes[ai.index("Tesla")].kind == etTech
+    check s.aiCounts() == (1, 1)
+    check s.ratedAt().len == 2
+    s.close()
+
+  test "the AI relation replaces plain co-occurrence only":
+    var s = fixture()
+    let plain = s.loadSnapshot(now)
+    check plain.edges[0].kind == rkCo
+    let a = plain.nodes[plain.edges[0].a].id
+    let b = plain.nodes[plain.edges[0].b].id
+    s.saveRelRatings(@[RelRating(lo: min(a, b), hi: max(a, b), kind: rkCoop, dir: 0)], now)
+    check s.ratedPairs().len == 1
+    check s.loadSnapshot(now, useAi = true).edges[0].kind == rkCoop
+    check s.loadSnapshot(now).edges[0].kind == rkCo
+    s.close()
+
+  test "token usage accumulates":
+    var s = openStore(":memory:")
+    check s.aiUsage() == (0, 0, 0)
+    s.addAiUsage(1, 1200, 300)
+    s.addAiUsage(1, 800, 200)
+    check s.aiUsage() == (2, 2000, 500)
+    s.close()

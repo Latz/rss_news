@@ -1,0 +1,522 @@
+## SQLite persistence of the knowledge graph, in the database FeedDaemon / EchoChamber fill (matrix.db).
+## EntityMesh adds its own tables next to the `articles` table it reads (the schema of the spec, plus `em_processed`,
+## which remembers which articles have been analysed). Owned by the worker thread; the UI never touches it.
+import std/[os, tables, json, algorithm, times, strutils, unicode, sets]
+import ./[sqlite, model, extract]
+
+const Schema = """
+PRAGMA journal_mode = WAL;
+PRAGMA synchronous = NORMAL;
+PRAGMA foreign_keys = ON;
+
+-- the table the daemon / EchoChamber deliver into (same definition, so that an empty database works, too)
+CREATE TABLE IF NOT EXISTS articles (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    teaser TEXT,
+    content_clean TEXT,
+    url TEXT UNIQUE NOT NULL,
+    publisher_domain TEXT NOT NULL,
+    published_at INTEGER NOT NULL,
+    category TEXT,
+    pos_x REAL NOT NULL,
+    pos_y REAL NOT NULL,
+    read_status INTEGER DEFAULT 0,
+    bookmarked INTEGER DEFAULT 0,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at);
+
+CREATE TABLE IF NOT EXISTS entities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    canonical_name TEXT NOT NULL UNIQUE,
+    entity_type TEXT NOT NULL,
+    aliases_json TEXT,
+    first_seen INTEGER NOT NULL,
+    last_seen INTEGER NOT NULL,
+    mention_count INTEGER DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS entity_edges (
+    source_id INTEGER REFERENCES entities(id) ON DELETE CASCADE,
+    target_id INTEGER REFERENCES entities(id) ON DELETE CASCADE,
+    relation_type TEXT NOT NULL,
+    weight REAL DEFAULT 1.0,
+    last_updated INTEGER NOT NULL,
+    article_id TEXT REFERENCES articles(id) ON DELETE CASCADE,
+    PRIMARY KEY (source_id, target_id, relation_type, article_id)
+);
+CREATE INDEX IF NOT EXISTS idx_entities_type ON entities(entity_type);
+CREATE INDEX IF NOT EXISTS idx_edges_nodes ON entity_edges(source_id, target_id);
+CREATE INDEX IF NOT EXISTS idx_edges_updated ON entity_edges(last_updated);
+CREATE INDEX IF NOT EXISTS idx_edges_target ON entity_edges(target_id);
+CREATE INDEX IF NOT EXISTS idx_edges_article ON entity_edges(article_id);
+
+CREATE TABLE IF NOT EXISTS em_processed (article_id TEXT PRIMARY KEY);
+
+-- the AI's judgement of entities and of pairs (cache: a verdict is asked for once and then reused)
+CREATE TABLE IF NOT EXISTS em_ai (
+    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+    valid INTEGER NOT NULL,
+    kind TEXT NOT NULL,
+    importance REAL NOT NULL,
+    rated_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS em_ai_usage (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    requests INTEGER NOT NULL,
+    in_tokens INTEGER NOT NULL,
+    out_tokens INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS em_ai_rel (
+    lo INTEGER NOT NULL,
+    hi INTEGER NOT NULL,
+    relation_type TEXT NOT NULL,
+    dir INTEGER NOT NULL,
+    rated_at INTEGER NOT NULL,
+    PRIMARY KEY (lo, hi)
+);
+"""
+
+const
+  ProcessWindowDays* = 45        ## older articles are not analysed
+  KeepArticleDays* = 60          ## articles (and with them their relations) older than this are deleted
+  KeepEntityDays = 120           ## entities without any edge and not seen for this long are removed
+  MaxAliases = 8
+
+type
+  EntRec = object
+    id: int64
+    kind: EntityType
+    aliases: seq[string]
+    aliasesDirty: bool
+
+  Store* = object
+    db: PDb
+    ents: Table[string, EntRec]
+    surnames: Table[string, string]     ## lower-case surname -> the one known person with it ("" when ambiguous)
+
+proc loadAliases(raw: string): seq[string] =
+  if raw.len == 0: return
+  try:
+    for n in parseJson(raw): result.add n.getStr
+  except CatchableError: discard
+
+proc registerPerson(s: var Store, name: string) =
+  let sp = name.rfind(' ')
+  if sp < 0: return
+  let key = unicode.toLower(name[sp + 1 .. ^1])
+  if key in s.surnames and s.surnames[key] != name: s.surnames[key] = ""
+  else: s.surnames[key] = name
+
+proc openStore*(path: string): Store =
+  if path != ":memory:": createDir(path.parentDir)
+  result.db = openDb(path)
+  result.db.exec(Schema)
+  let now = getTime().toUnix
+  # housekeeping: forget analysis marks of pruned articles and entities nothing refers to any more
+  let old = result.db.prepare("DELETE FROM articles WHERE published_at < ?1")
+  old.bindInt(1, now - KeepArticleDays * 86400)
+  discard old.step()
+  finalize(old)
+  result.db.exec("DELETE FROM em_processed WHERE article_id NOT IN (SELECT id FROM articles)")
+  let st = result.db.prepare("DELETE FROM entities WHERE last_seen < ?1 AND id NOT IN " &
+    "(SELECT source_id FROM entity_edges UNION SELECT target_id FROM entity_edges)")
+  st.bindInt(1, now - KeepEntityDays * 86400)
+  discard st.step()
+  finalize(st)
+  let q = result.db.prepare("SELECT id, canonical_name, entity_type, COALESCE(aliases_json,'') FROM entities")
+  while q.step():
+    result.ents[q.colText(1)] = EntRec(id: q.colInt(0), kind: parseType(q.colText(2)), aliases: loadAliases(q.colText(3)))
+    if result.ents[q.colText(1)].kind == etPerson: result.registerPerson(q.colText(1))
+  finalize(q)
+
+proc close*(s: var Store) = close(s.db)
+
+# ---- articles: where they come from -------------------------------------------------------------------------------
+type NewArticle* = object
+  id*, title*, teaser*, content*, url*, domain*: string
+  publishedAt*: int64
+
+proc articleId*(url: string): string =
+  ## The id EchoChamber uses (64-bit FNV-1a of the url, 16 hex digits): the same article from both sources is one row.
+  var h = 0xcbf29ce484222325'u64
+  for c in url: h = (h xor uint64(ord(c))) * 0x100000001b3'u64
+  toHex(h, 16).toLowerAscii
+
+proc addArticles*(s: Store, list: seq[NewArticle], now: int64): int =
+  ## Inserts the articles that are not known yet (the url is unique). Returns how many were new.
+  if list.len == 0: return
+  let st = s.db.prepare("INSERT OR IGNORE INTO articles (id, title, teaser, content_clean, url, publisher_domain, " &
+    "published_at, pos_x, pos_y, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, ?8)")
+  s.db.exec("BEGIN")
+  try:
+    for a in list:
+      if a.url.len == 0 or a.title.len == 0: continue
+      reset(st)
+      st.bindText(1, if a.id.len > 0: a.id else: articleId(a.url))
+      st.bindText(2, a.title); st.bindText(3, a.teaser); st.bindText(4, a.content); st.bindText(5, a.url)
+      st.bindText(6, a.domain); st.bindInt(7, min(a.publishedAt, now)); st.bindInt(8, now)
+      discard st.step()
+      result += s.db.changes()
+    s.db.exec("COMMIT")
+  except CatchableError:
+    s.db.exec("ROLLBACK")
+    raise
+  finally:
+    finalize(st)
+
+proc importFrom*(s: Store, otherDb: string, now: int64): int =
+  ## Copies the recent articles of another database with EchoChamber's `articles` table (read only there).
+  if otherDb.len == 0 or not fileExists(otherDb): return
+  let att = s.db.prepare("ATTACH DATABASE ?1 AS other")
+  att.bindText(1, otherDb)
+  try:
+    discard att.step()
+  finally:
+    finalize(att)
+  try:
+    let st = s.db.prepare("INSERT OR IGNORE INTO articles (id, title, teaser, content_clean, url, publisher_domain, " &
+      "published_at, pos_x, pos_y, created_at) SELECT id, title, teaser, content_clean, url, publisher_domain, " &
+      "MIN(published_at, ?2), 0, 0, ?2 FROM other.articles WHERE published_at >= ?1")
+    st.bindInt(1, now - ProcessWindowDays * 86400)
+    st.bindInt(2, now)
+    try:
+      discard st.step()
+      result = s.db.changes()
+    finally:
+      finalize(st)
+  except SqliteError:
+    discard                                   # no such table (yet): nothing to import
+  finally:
+    s.db.exec("DETACH DATABASE other")
+
+proc knownUrls*(s: Store, limit = 20_000): seq[string] =
+  ## For feedcore's "has this feed new items" logic.
+  let st = s.db.prepare("SELECT url FROM articles ORDER BY published_at DESC LIMIT ?1")
+  st.bindInt(1, limit)
+  while st.step(): result.add st.colText(0)
+  finalize(st)
+
+# ---- analysis ---------------------------------------------------------------------------------------------------
+
+type Article = object
+  id, title, text: string
+  publishedAt: int64
+
+proc nextArticles(s: Store, since: int64, limit: int): seq[Article] =
+  let st = s.db.prepare("SELECT a.id, a.title, COALESCE(a.teaser,'') || char(10) || COALESCE(a.content_clean,''), " &
+    "a.published_at FROM articles a LEFT JOIN em_processed p ON p.article_id = a.id " &
+    "WHERE p.article_id IS NULL AND a.published_at >= ?1 ORDER BY a.published_at LIMIT ?2")
+  st.bindInt(1, since)
+  st.bindInt(2, limit)
+  while st.step():
+    result.add Article(id: st.colText(0), title: st.colText(1), text: st.colText(2), publishedAt: st.colInt(3))
+  finalize(st)
+
+proc hasUnprocessed*(s: Store, now: int64): bool =
+  let st = s.db.prepare("SELECT 1 FROM articles a LEFT JOIN em_processed p ON p.article_id = a.id " &
+    "WHERE p.article_id IS NULL AND a.published_at >= ?1 LIMIT 1")
+  st.bindInt(1, now - ProcessWindowDays * 86400)
+  result = st.step()
+  finalize(st)
+
+proc entityId(s: var Store, m: Mention, ts: int64, ins, upd, alias: PStmt): int64 =
+  ## Finds or creates the entity; counts one mention and widens first/last seen.
+  var rec = s.ents.getOrDefault(m.name)
+  if m.name in s.ents:
+    reset(upd)
+    upd.bindInt(1, ts); upd.bindInt(2, ts); upd.bindInt(3, rec.id)
+    discard upd.step()
+  else:
+    reset(ins)
+    ins.bindText(1, m.name); ins.bindText(2, typeNames[m.kind]); ins.bindText(3, "[]")
+    ins.bindInt(4, ts); ins.bindInt(5, ts)
+    discard ins.step()
+    rec = EntRec(id: s.db.lastRowId, kind: m.kind)
+  if m.alias.len > 0 and m.alias != m.name and m.alias notin rec.aliases and rec.aliases.len < MaxAliases:
+    rec.aliases.add m.alias
+    reset(alias)
+    alias.bindText(1, $(%rec.aliases)); alias.bindInt(2, rec.id)
+    discard alias.step()
+  s.ents[m.name] = rec
+  if rec.kind == etPerson: s.registerPerson(m.name)
+  rec.id
+
+proc analyze*(s: var Store, now: int64, batch = 400, maxBatches = 1000000): int =
+  ## Extracts entities and relations from every article not analysed yet. Returns how many articles were done.
+  let ins = s.db.prepare("INSERT INTO entities (canonical_name, entity_type, aliases_json, first_seen, last_seen, " &
+    "mention_count) VALUES (?1, ?2, ?3, ?4, ?5, 1)")
+  let upd = s.db.prepare("UPDATE entities SET first_seen = MIN(first_seen, ?1), last_seen = MAX(last_seen, ?2), " &
+    "mention_count = mention_count + 1 WHERE id = ?3")
+  let alias = s.db.prepare("UPDATE entities SET aliases_json = ?1 WHERE id = ?2")
+  let edge = s.db.prepare("INSERT OR IGNORE INTO entity_edges (source_id, target_id, relation_type, weight, " &
+    "last_updated, article_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6)")
+  let mark = s.db.prepare("INSERT OR IGNORE INTO em_processed (article_id) VALUES (?1)")
+  defer:
+    for st in [ins, upd, alias, edge, mark]: finalize(st)
+  for _ in 0 ..< maxBatches:
+    let arts = s.nextArticles(now - ProcessWindowDays * 86400, batch)
+    if arts.len == 0: break
+    s.db.exec("BEGIN")
+    try:
+      for a in arts:
+        let ex = extract(a.title, a.text)
+        var ids = initTable[string, int64]()          # name as extracted -> entity id
+        var counted = initHashSet[int64]()
+        for m0 in ex.mentions:
+          var m = m0
+          # a lone surname is the full name of the one person with that surname seen before ("Trump")
+          if ' ' notin m.name and (m.kind == etPerson or m.guess):
+            let full = s.surnames.getOrDefault(unicode.toLower(m.name))
+            if full.len > 0 and full != m.name:
+              m.alias = m.name
+              m.name = full
+              m.kind = etPerson
+          if m.name in s.ents and s.ents[m.name].id in counted:
+            ids[m0.name] = s.ents[m.name].id               # the same entity twice in one article counts once
+          else:
+            ids[m0.name] = s.entityId(m, min(a.publishedAt, now), ins, upd, alias)
+            counted.incl ids[m0.name]
+        for r in ex.relations:
+          if r.a notin ids or r.b notin ids or ids[r.a] == ids[r.b]: continue
+          reset(edge)
+          edge.bindInt(1, ids[r.a]); edge.bindInt(2, ids[r.b]); edge.bindText(3, relNames[r.kind])
+          edge.bindFloat(4, r.weight); edge.bindInt(5, min(a.publishedAt, now)); edge.bindText(6, a.id)
+          discard edge.step()
+        reset(mark)
+        mark.bindText(1, a.id)
+        discard mark.step()
+        inc result
+      s.db.exec("COMMIT")
+    except CatchableError:
+      s.db.exec("ROLLBACK")
+      raise
+
+# ---- snapshot for the UI ----------------------------------------------------------------------------------------
+
+type PairAcc = object
+  w: float32
+  kindW: array[RelKind, float32]
+  fwd: array[RelKind, float32]     ## weight of the rows that run from the smaller to the larger id
+
+proc count(s: Store, sql: string): int =
+  let st = s.db.prepare(sql)
+  if st.step(): result = int(st.colInt(0))
+  finalize(st)
+
+proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi = false): Snapshot =
+  ## The strongest `maxNodes` entities with the edges between them, weights decayed to `now`.
+  ## Entities mentioned fewer than `minMentions` times and edges below PruneTheta are left out.
+  ## useAi: the stored AI verdicts apply - entities judged invalid vanish, types are corrected, the importance
+  ## weighs into the ranking and plain co-occurrence edges take the relation the AI found.
+  result.asOf = now
+  result.totalEntities = s.count("SELECT COUNT(*) FROM entities")
+  result.articles = s.count("SELECT COUNT(*) FROM em_processed")
+  var pairs = initTable[int64, PairAcc]()
+  var heat = initTable[int64, float32]()
+  let recent = now - 48 * 3600
+  let st = s.db.prepare("SELECT source_id, target_id, relation_type, weight, last_updated FROM entity_edges " &
+    "WHERE last_updated >= ?1")
+  st.bindInt(1, now - HorizonDays * 86400)
+  while st.step():
+    let src = st.colInt(0)
+    let dst = st.colInt(1)
+    if src == dst: continue
+    let ts = st.colInt(4)
+    let w = effectiveWeight(float32(st.colFloat(3)), ts, now)
+    if w < 1e-4'f32: continue
+    let kind = parseRel(st.colText(2))
+    let lo = min(src, dst)
+    let hi = max(src, dst)
+    let key = (lo shl 32) or hi
+    var acc = pairs.getOrDefault(key)
+    acc.w += w
+    acc.kindW[kind] += w
+    if src == lo: acc.fwd[kind] += w
+    pairs[key] = acc
+    if ts >= recent:
+      let raw = float32(st.colFloat(3))
+      heat[src] = heat.getOrDefault(src) + raw
+      heat[dst] = heat.getOrDefault(dst) + raw
+  finalize(st)
+
+  var live = initTable[int64, float32]()        # node -> sum of its surviving edge weights
+  for key, acc in pairs:
+    if acc.w < PruneTheta: continue
+    inc result.totalEdges
+    for id in [key shr 32, key and 0xFFFFFFFF'i64]: live[id] = live.getOrDefault(id) + acc.w
+
+  var verdict = initTable[int64, EntRating]()
+  var relVerdict = initTable[int64, RelRating]()
+  if useAi:
+    let av = s.db.prepare("SELECT entity_id, valid, kind, importance FROM em_ai")
+    while av.step():
+      verdict[av.colInt(0)] = EntRating(id: av.colInt(0), valid: av.colInt(1) != 0, kind: av.colText(2),
+                                        importance: float32(av.colFloat(3)))
+    finalize(av)
+    let ar = s.db.prepare("SELECT lo, hi, relation_type, dir FROM em_ai_rel")
+    while ar.step():
+      relVerdict[(ar.colInt(0) shl 32) or ar.colInt(1)] =
+        RelRating(lo: ar.colInt(0), hi: ar.colInt(1), kind: parseRel(ar.colText(2)), dir: int8(ar.colInt(3)))
+    finalize(ar)
+
+  var info = initTable[int64, NodeInfo]()
+  let q = s.db.prepare("SELECT id, canonical_name, entity_type, first_seen, last_seen, mention_count FROM entities")
+  while q.step():
+    let id = q.colInt(0)
+    if id in live and q.colInt(5) >= minMentions:
+      var n = NodeInfo(id: id, name: q.colText(1), kind: parseType(q.colText(2)), firstSeen: q.colInt(3),
+                       lastSeen: q.colInt(4), mentions: int32(q.colInt(5)), heat: heat.getOrDefault(id))
+      if id in verdict:
+        let v = verdict[id]
+        if not v.valid: continue
+        if v.kind.len > 0: n.kind = parseType(v.kind)
+        if v.importance >= 0:
+          n.rated = true
+          n.importance = v.importance
+      info[id] = n
+  finalize(q)
+
+  var strength = initTable[int64, float32]()
+  for key, acc in pairs:
+    if acc.w < PruneTheta: continue
+    let a = key shr 32
+    let b = key and 0xFFFFFFFF'i64
+    if a in info and b in info:
+      strength[a] = strength.getOrDefault(a) + acc.w
+      strength[b] = strength.getOrDefault(b) + acc.w
+  var order: seq[int64]
+  for id in strength.keys: order.add id
+  proc rank(id: int64): float32 =
+    ## the ranking decides who makes the cut and who is named first: strength, tilted by the AI's importance (0.4 .. 1.6)
+    if info[id].rated: strength[id] * (0.4'f32 + 0.12'f32 * info[id].importance) else: strength[id]
+  order.sort(proc(x, y: int64): int =
+    let c = cmp(rank(y), rank(x))
+    if c != 0: c else: cmp(x, y))
+  if order.len > maxNodes: order.setLen(maxNodes)
+  var index = initTable[int64, int32]()
+  for id in order:
+    var n = info[id]
+    n.strength = strength[id]
+    index[id] = int32(result.nodes.len)
+    result.nodes.add n
+  for key, acc in pairs:
+    if acc.w < PruneTheta: continue
+    let a = key shr 32
+    let b = key and 0xFFFFFFFF'i64
+    if a notin index or b notin index: continue
+    # the dominant relation: a verb relation as soon as there is a real one, else plain co-occurrence
+    var kind = rkCo
+    var best = 0.99'f32
+    for k in [rkAcq, rkCrit, rkCoop]:
+      if acc.kindW[k] > best:
+        best = acc.kindW[k]
+        kind = k
+    var dir = 0'i8
+    if kind != rkCo:
+      dir = if acc.fwd[kind] * 2 >= acc.kindW[kind]: 1'i8 else: 2'i8
+    if kind == rkCo and key in relVerdict and relVerdict[key].kind != rkCo:
+      kind = relVerdict[key].kind                  # the lo -> hi direction is a -> b (a is the smaller id)
+      dir = relVerdict[key].dir
+    result.edges.add EdgeInfo(a: index[a], b: index[b], w: acc.w, kind: kind, dir: dir)
+  # deterministic order (Table iteration is not)
+  result.edges.sort(proc(x, y: EdgeInfo): int = cmp((x.a, x.b), (y.a, y.b)))
+
+proc headlines*(s: Store, entityId: int64, limit = 8): seq[Headline] =
+  let st = s.db.prepare("SELECT title, url, publisher_domain, published_at FROM articles WHERE id IN " &
+    "(SELECT article_id FROM entity_edges WHERE source_id = ?1 UNION SELECT article_id FROM entity_edges " &
+    "WHERE target_id = ?1) ORDER BY published_at DESC LIMIT ?2")
+  st.bindInt(1, entityId)
+  st.bindInt(2, limit)
+  while st.step():
+    result.add Headline(title: st.colText(0), url: st.colText(1), domain: st.colText(2), publishedAt: st.colInt(3))
+  finalize(st)
+
+proc aliasesOf*(s: Store, entityId: int64): seq[string] =
+  let st = s.db.prepare("SELECT COALESCE(aliases_json,'') FROM entities WHERE id = ?1")
+  st.bindInt(1, entityId)
+  if st.step(): result = loadAliases(st.colText(0))
+  finalize(st)
+
+# ---- AI verdicts ------------------------------------------------------------------------------------------------
+
+proc ratedAt*(s: Store): Table[int64, int64] =
+  ## entity id -> when the AI judged it
+  let st = s.db.prepare("SELECT entity_id, rated_at FROM em_ai")
+  while st.step(): result[st.colInt(0)] = st.colInt(1)
+  finalize(st)
+
+proc ratedPairs*(s: Store): HashSet[int64] =
+  ## pair key ((lo shl 32) or hi) of every pair the AI has judged
+  let st = s.db.prepare("SELECT lo, hi FROM em_ai_rel")
+  while st.step(): result.incl (st.colInt(0) shl 32) or st.colInt(1)
+  finalize(st)
+
+proc aiCounts*(s: Store): tuple[rated, hidden: int] =
+  result.rated = s.count("SELECT COUNT(*) FROM em_ai WHERE valid = 1 AND importance >= 0")
+  result.hidden = s.count("SELECT COUNT(*) FROM em_ai WHERE valid = 0")
+
+proc addAiUsage*(s: Store, requests, inTok, outTok: int) =
+  ## Lifetime token counter of this database.
+  s.db.exec("INSERT OR IGNORE INTO em_ai_usage (id, requests, in_tokens, out_tokens) VALUES (1, 0, 0, 0)")
+  let st = s.db.prepare("UPDATE em_ai_usage SET requests = requests + ?1, in_tokens = in_tokens + ?2, " &
+    "out_tokens = out_tokens + ?3 WHERE id = 1")
+  st.bindInt(1, requests)
+  st.bindInt(2, inTok)
+  st.bindInt(3, outTok)
+  discard st.step()
+  finalize(st)
+
+proc aiUsage*(s: Store): tuple[requests, inTok, outTok: int] =
+  let st = s.db.prepare("SELECT requests, in_tokens, out_tokens FROM em_ai_usage WHERE id = 1")
+  if st.step(): result = (int(st.colInt(0)), int(st.colInt(1)), int(st.colInt(2)))
+  finalize(st)
+
+proc saveRatings*(s: Store, list: seq[EntRating], now: int64) =
+  s.db.exec("BEGIN")
+  try:
+    let st = s.db.prepare("INSERT OR REPLACE INTO em_ai (entity_id, valid, kind, importance, rated_at) " &
+      "SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM entities WHERE id = ?1)")
+    for r in list:
+      st.bindInt(1, r.id)
+      st.bindInt(2, if r.valid: 1 else: 0)
+      st.bindText(3, r.kind)
+      st.bindFloat(4, r.importance)
+      st.bindInt(5, now)
+      discard st.step()
+      reset(st)
+    finalize(st)
+    s.db.exec("COMMIT")
+  except CatchableError:
+    s.db.exec("ROLLBACK")
+    raise
+
+proc saveRelRatings*(s: Store, list: seq[RelRating], now: int64) =
+  s.db.exec("BEGIN")
+  try:
+    let st = s.db.prepare("INSERT OR REPLACE INTO em_ai_rel (lo, hi, relation_type, dir, rated_at) VALUES (?1, ?2, ?3, ?4, ?5)")
+    for r in list:
+      st.bindInt(1, r.lo)
+      st.bindInt(2, r.hi)
+      st.bindText(3, relNames[r.kind])
+      st.bindInt(4, r.dir)
+      st.bindInt(5, now)
+      discard st.step()
+      reset(st)
+    finalize(st)
+    s.db.exec("COMMIT")
+  except CatchableError:
+    s.db.exec("ROLLBACK")
+    raise
+
+proc pairHeadlines*(s: Store, a, b: int64, limit = 2): seq[string] =
+  ## Titles of the articles in which both entities appear, newest first.
+  let st = s.db.prepare("SELECT title FROM articles WHERE id IN (SELECT article_id FROM entity_edges WHERE " &
+    "(source_id = ?1 AND target_id = ?2) OR (source_id = ?2 AND target_id = ?1)) ORDER BY published_at DESC LIMIT ?3")
+  st.bindInt(1, a)
+  st.bindInt(2, b)
+  st.bindInt(3, limit)
+  while st.step(): result.add st.colText(0)
+  finalize(st)
+
+proc rawDb*(s: Store): PDb = s.db      ## for tests that insert articles

@@ -1,0 +1,83 @@
+## "Test connection": one cheap authenticated GET (the provider's model list - no tokens are spent) that proves the
+## endpoint is reachable, the key is accepted and, as a bonus, that the configured model exists.
+import std/[strutils, json, monotimes, times, algorithm]
+import winhttp_backend
+import config
+
+proc apiError(body: string): string =
+  ## The provider's own error text out of a JSON error body, shortened; "" when there is none.
+  try:
+    let root = parseJson(body)
+    var m = root{"error"}{"message"}.getStr()
+    if m.len == 0: m = root{"error"}.getStr()
+    if m.len == 0: m = root{"message"}.getStr()
+    if m.len == 0: m = root{"detail"}.getStr()
+    result = m.splitLines()[0].strip()
+    if result.len > 140: result = result[0 ..< 140] & "…"
+  except CatchableError: discard
+
+proc modelIds(provider, body: string): seq[string] =
+  ## The usable chat models out of a model-list reply, sorted.
+  try:
+    let root = parseJson(body)
+    if provider == "gemini":
+      for m in root{"models"}:
+        var ok = false
+        for meth in m{"supportedGenerationMethods"}:
+          if meth.getStr() == "generateContent": ok = true
+        var name = m{"name"}.getStr()
+        if name.startsWith("models/"): name = name[7 .. ^1]
+        if ok and name.len > 0: result.add name
+    else:
+      for m in root{"data"}:
+        let id = m{"id"}.getStr()
+        if id.len == 0: continue
+        var skip = false
+        for bad in ["embed", "moderation", "whisper", "tts", "dall-e", "transcribe"]:
+          if bad in id.toLowerAscii(): skip = true
+        if not skip: result.add id
+  except CatchableError: discard
+  result.sort()
+
+proc testConnection*(c: AiCfg): tuple[msg: string, models: seq[string]] =
+  ## Blocking (up to ~10 s); run it off the UI thread. msg is a one-line verdict starting with "OK" or "Failed";
+  ## models lists the provider's chat models when the connection works.
+  if c.apiKey.len == 0: return ("Failed: no API key entered", @[])
+  let base = c.endpoint.strip().strip(leading = false, chars = {'/'})
+  if not (base.startsWith("https://") or base.startsWith("http://")):
+    return ("Failed: the endpoint must start with https://", @[])
+  var url: string
+  var hdr: seq[string]
+  case c.provider
+  of "anthropic":
+    url = (if base.endsWith("/v1"): base else: base & "/v1") & "/models?limit=1000"
+    hdr = @["x-api-key: " & c.apiKey, "anthropic-version: 2023-06-01"]
+  of "gemini":
+    url = (if base.contains("/v1"): base else: base & "/v1beta") & "/models?pageSize=1000"
+    hdr = @["x-goog-api-key: " & c.apiKey]
+  else:                                            # openai, mistral (both: GET {base}/models with a bearer token)
+    url = base & "/models"
+    hdr = @["Authorization: Bearer " & c.apiKey]
+  let t0 = getMonoTime()
+  let session = openSession()
+  if session == nil: return ("Failed: could not open an HTTP session", @[])
+  defer: closeSession(session)
+  try:
+    let r = httpRequest(session, "GET", url, 10_000, extraHeaders = hdr)
+    let ms = (getMonoTime() - t0).inMilliseconds
+    case r.statusCode
+    of 200:
+      let models = modelIds(c.provider, r.body)
+      let head = "OK: connected in " & $ms & " ms, " & $models.len & " models"
+      if c.model.len == 0: (head & " – pick one", models)
+      elif c.model in models: (head & ", the selected one is available", models)
+      else: (head & "; '" & c.model & "' is not among them", models)
+    of 401, 403:
+      let e = apiError(r.body)
+      ("Failed: key rejected (HTTP " & $r.statusCode & ")" & (if e.len > 0: " – " & e else: ""), @[])
+    of 404: ("Failed: HTTP 404 – check the endpoint", @[])
+    else:
+      let e = apiError(r.body)
+      ("Failed: HTTP " & $r.statusCode & (if e.len > 0: " – " & e else: ""), @[])
+  except CatchableError as e:
+    ("Failed: " & e.msg, @[])

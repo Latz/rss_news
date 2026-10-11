@@ -1,0 +1,15 @@
+version     = "0.1.0"
+author      = "Latz"
+description = "EntityMesh - news knowledge graph: entities and their relations as a force-directed graph (Direct2D)"
+license     = "MIT"
+srcDir      = "src"
+bin         = @["entitymesh"]
+
+requires "nim >= 2.0.0"
+requires "winim >= 3.9.0"
+requires "zippy >= 0.10.0"
+requires "brotli >= 0.1.0"
+
+task test, "Runs the unit tests":
+  for t in ["test_extract", "test_graph", "test_store", "test_nav", "test_config"]:
+    exec "nim c -r -d:release --hints:off --app:console --nimcache:build/cache_" & t & " tests/" & t & ".nim"

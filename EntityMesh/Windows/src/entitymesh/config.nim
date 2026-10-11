@@ -1,0 +1,180 @@
+## %APPDATA%\entitymesh\{entitymesh.db, feeds.json, settings.json, feedstate.json, feeds.db (the daemon's delivery),
+## layout.bin}. ENTITYMESH_DATA moves the whole folder (tests, a second profile), ENTITYMESH_DB only the database.
+import std/[json, os, strutils]
+import secret
+
+const AppName* = "entitymesh"
+
+type
+  FeedCfg* = object
+    url*, name*: string
+    enabled*: bool
+  Settings* = object
+    refreshMinutes*: int      ## fetch interval handed to the daemon / the own fetch cycle
+    maxAgeDays*: int          ## articles older than this are neither fetched nor analysed
+    useDaemon*: bool          ## "feedDaemon": "auto" (default) looks for the feeddaemon, "never" does not
+    glass*: bool              ## frosted-glass window (blur behind + translucent tint)
+    glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
+
+proc dataDir*(): string =
+  let env = getEnv("ENTITYMESH_DATA")
+  if env.len > 0: env else: getEnv("APPDATA") / AppName
+
+proc dataFile*(name: string): string = dataDir() / name
+
+proc dbPath*(): string =
+  let env = getEnv("ENTITYMESH_DB")
+  if env.len > 0: env else: dataFile("entitymesh.db")
+
+proc matrixPath*(): string =
+  ## EchoChamber's database, read as an additional source of articles. ENTITYMESH_MATRIX="" switches it off.
+  if existsEnv("ENTITYMESH_MATRIX"): getEnv("ENTITYMESH_MATRIX")
+  else: getEnv("APPDATA") / "echochamber" / "matrix.db"
+
+proc layoutPath*(): string = dbPath().changeFileExt("") & ".layout"
+
+proc writeFileAtomic(path, content: string) =
+  createDir(path.parentDir)
+  let tmp = path & ".tmp"
+  writeFile(tmp, content)
+  moveFile(tmp, path)
+
+proc parseFeeds(path: string): seq[FeedCfg] =
+  try:
+    let root = parseJson(readFile(path))
+    if root.kind == JObject and root.hasKey("feeds") and root["feeds"].kind == JArray:
+      for f in root["feeds"]:
+        if f.kind != JObject: continue
+        let url = f{"url"}.getStr()
+        if url.len > 0:
+          result.add FeedCfg(url: url, name: f{"name"}.getStr(), enabled: f{"enabled"}.getBool(true))
+  except CatchableError: discard
+
+proc saveFeeds*(feeds: seq[FeedCfg]) =
+  var arr = newJArray()
+  for f in feeds: arr.add %*{"url": f.url, "name": f.name, "enabled": f.enabled}
+  try: writeFileAtomic(dataFile("feeds.json"), (%*{"feeds": arr}).pretty)
+  except CatchableError: discard
+
+const defaultFeeds = [
+  ("https://www.tagesschau.de/index~rss2.xml", "Tagesschau"),
+  ("https://www.spiegel.de/schlagzeilen/index.rss", "Spiegel"),
+  ("https://www.heise.de/rss/heise-atom.xml", "heise"),
+  ("https://feeds.bbci.co.uk/news/rss.xml", "BBC News"),
+  ("https://www.theguardian.com/world/rss", "The Guardian"),
+  ("https://feeds.npr.org/1001/rss.xml", "NPR"),
+  ("https://www.aljazeera.com/xml/rss/all.xml", "Al Jazeera"),
+  ("https://rss.dw.com/rdf/rss-en-all", "DW English")]
+
+proc loadFeeds*(): seq[FeedCfg] =
+  ## Own list; on the very first start it is copied from EchoChamber (same format), else a few defaults.
+  let own = dataFile("feeds.json")
+  if fileExists(own):
+    result = parseFeeds(own)
+    if result.len > 0: return
+  let echo = getEnv("APPDATA") / "echochamber" / "feeds.json"
+  if not existsEnv("ENTITYMESH_DATA") and fileExists(echo): result = parseFeeds(echo)
+  if result.len == 0:
+    for (u, n) in defaultFeeds: result.add FeedCfg(url: u, name: n, enabled: true)
+  saveFeeds(result)
+
+proc loadSettings*(): Settings =
+  result = Settings(refreshMinutes: 15, maxAgeDays: 30, useDaemon: getEnv("ENTITYMESH_FEEDDAEMON") != "never",
+                    glass: true, glassAlpha: -1)
+  try:
+    let root = parseJson(readFile(dataFile("settings.json")))
+    result.refreshMinutes = clamp(root{"refreshMinutes"}.getInt(result.refreshMinutes), 1, 1440)
+    result.maxAgeDays = clamp(root{"maxAgeDays"}.getInt(result.maxAgeDays), 1, 60)
+    if root{"feedDaemon"}.getStr() == "never": result.useDaemon = false
+    result.glass = root{"glass"}.getBool(true)
+    let ga = root{"glassAlpha"}.getFloat(-1)
+    result.glassAlpha = if ga < 0: -1.0 else: clamp(ga, 0.25, 1.0)
+    return
+  except CatchableError: discard
+  try:
+    writeFileAtomic(dataFile("settings.json"), (%*{"refreshMinutes": result.refreshMinutes,
+      "maxAgeDays": result.maxAgeDays, "feedDaemon": "auto"}).pretty)
+  except CatchableError: discard
+
+type
+  AiCfg* = object
+    ## Optional LLM used to rate entities / relations. The key lives encrypted (DPAPI) under settings.json "ai".
+    enabled*: bool
+    provider*: string         ## "anthropic" | "openai" (any OpenAI-compatible endpoint) | "gemini" | "mistral"
+    endpoint*, model*, apiKey*: string
+
+const AiProviders* = ["anthropic", "openai", "gemini", "mistral"]
+
+proc aiDefaultEndpoint*(provider: string): string =
+  case provider
+  of "openai": "https://api.openai.com/v1"
+  of "gemini": "https://generativelanguage.googleapis.com"
+  of "mistral": "https://api.mistral.ai/v1"
+  else: "https://api.anthropic.com"
+
+proc aiPricingUrl*(provider: string): string =
+  case provider
+  of "openai": "https://openai.com/api/pricing/"
+  of "gemini": "https://ai.google.dev/gemini-api/docs/pricing"
+  of "mistral": "https://docs.mistral.ai/inference/pricing"
+  else: "https://www.anthropic.com/pricing"
+
+proc aiDefaultModel*(provider: string): string =
+  ## None: the list comes from the provider (Test connection in the settings), the user picks.
+  ""
+
+proc loadAi*(): AiCfg =
+  result = AiCfg(provider: "anthropic", endpoint: aiDefaultEndpoint("anthropic"), model: "")
+  try:
+    let a = parseJson(readFile(dataFile("settings.json"))){"ai"}
+    if a.isNil or a.kind != JObject: return
+    result.enabled = a{"enabled"}.getBool(false)
+    let p = a{"provider"}.getStr()
+    if p in AiProviders: result.provider = p
+    result.endpoint = a{"endpoint"}.getStr(aiDefaultEndpoint(result.provider))
+    result.model = a{"model"}.getStr(aiDefaultModel(result.provider))
+    result.apiKey = unprotect(a{"key"}.getStr())
+  except CatchableError: discard
+
+proc saveAi*(c: AiCfg) =
+  ## Writes only the "ai" key into settings.json, whatever else it holds.
+  var root = newJObject()
+  try:
+    let old = parseJson(readFile(dataFile("settings.json")))
+    if old.kind == JObject: root = old
+  except CatchableError: discard
+  root["ai"] = %*{"enabled": c.enabled, "provider": c.provider, "endpoint": c.endpoint, "model": c.model,
+                  "key": protect(c.apiKey)}
+  try: writeFileAtomic(dataFile("settings.json"), root.pretty)
+  except CatchableError: discard
+
+proc loadAiModels*(provider: string): seq[string] =
+  ## The model list the last successful connection test fetched for this provider.
+  try:
+    let list = parseJson(readFile(dataFile("settings.json"))){"aiModels"}{provider}
+    if not list.isNil and list.kind == JArray:
+      for m in list: result.add m.getStr()
+  except CatchableError: discard
+
+proc saveAiModels*(provider: string, models: seq[string]) =
+  var root = newJObject()
+  try:
+    let old = parseJson(readFile(dataFile("settings.json")))
+    if old.kind == JObject: root = old
+  except CatchableError: discard
+  if root{"aiModels"}.isNil or root["aiModels"].kind != JObject: root["aiModels"] = newJObject()
+  root["aiModels"][provider] = %models
+  try: writeFileAtomic(dataFile("settings.json"), root.pretty)
+  except CatchableError: discard
+
+proc saveGlass*(glass: bool, alpha: float) =
+  ## Writes only the glass keys into settings.json, whatever else it holds (and whoever wrote it).
+  var root = newJObject()
+  try:
+    let old = parseJson(readFile(dataFile("settings.json")))
+    if old.kind == JObject: root = old
+  except CatchableError: discard
+  root["glass"] = %glass
+  root["glassAlpha"] = %(clamp(alpha, 0.25, 1.0))
+  try: writeFileAtomic(dataFile("settings.json"), root.pretty)
+  except CatchableError: discard

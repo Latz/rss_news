@@ -1,0 +1,112 @@
+import std/[unittest, strutils, sequtils]
+import entitymesh/[extract, model]
+
+proc has(e: Extracted, name: string, kind: EntityType): bool =
+  e.mentions.anyIt(it.name == name and it.kind == kind)
+
+proc names(e: Extracted): seq[string] =
+  for m in e.mentions: result.add m.name & ":" & typeNames[m.kind]
+
+proc rel(e: Extracted, a, b: string, kind: RelKind): bool =
+  e.relations.anyIt(it.kind == kind and ((it.a == a and it.b == b) or (kind == rkCo and it.a == b and it.b == a)))
+
+suite "entities (English)":
+  test "types and canonical names":
+    let e = extract("Rheinmetall AG wins order from Bundeswehr",
+      "Chancellor Olaf Scholz said Rheinmetall will build the plant in Lower Saxony. The deal was welcomed by the " &
+      "European Commission and by NATO. Nvidia and OpenAI also use Linux. Under the Digital Markets Act, Apple faces fines.")
+    check e.has("Rheinmetall", etOrg)             # legal form stripped
+    check e.has("Bundeswehr", etOrg)
+    check e.has("Olaf Scholz", etPerson)          # title is not part of the name
+    check e.has("European Commission", etOrg)
+    check e.has("NATO", etOrg)
+    check e.has("Linux", etTech)
+    check e.has("Digital Markets Act", etLaw)
+    check e.has("Apple", etOrg)
+    check not e.mentions.anyIt(it.name in ["Chancellor", "The", "Under"])
+
+  test "aliases collapse to one entity":
+    let e = extract("US and U.S. allies meet in Washington", "The United States and the UK back Kyiv. Britain agrees.")
+    check e.has("United States", etLoc)
+    check e.has("United Kingdom", etLoc)
+    check e.has("Kyiv", etLoc)
+    check e.mentions.countIt(it.name == "United States") == 1
+
+  test "surname resolves to the full name":
+    let e = extract("Elon Musk sues OpenAI", "Musk said the company betrayed its mission. Tesla's chief Musk added more.")
+    check e.has("Elon Musk", etPerson)
+    check not e.mentions.anyIt(it.name == "Musk")
+    check e.has("OpenAI", etOrg)
+    check e.has("Tesla", etOrg)
+
+  test "title case headlines do not turn every word into an entity":
+    let e = extract("Stocks Rally As Investors Cheer Strong Earnings Report", "")
+    check e.mentions.len == 0
+
+  test "acronyms only in capitals":
+    let e = extract("Who is WHO?", "Who knows. The IT department of the WHO.")
+    check e.has("World Health Organization", etOrg)
+    check not e.mentions.anyIt(it.name in ["Who", "IT"])
+
+suite "entities (German)":
+  test "nouns are not entities":
+    let e = extract("Die Regierung prüft neue Maßnahmen", "Der Bundeskanzler sagte, die Wirtschaft brauche Entlastung. " &
+      "Die Preise steigen weiter und die Verbraucher klagen über hohe Kosten.")
+    check e.mentions.len == 0
+
+  test "organisations, persons, places":
+    let e = extract("Deutsche Bahn und Siemens kooperieren in Hamburg",
+      "Bundeskanzler Olaf Scholz lobte die Zusammenarbeit. Die Deutsche Bank und die Europäische Union begrüßen das " &
+      "Lieferkettengesetz. Scholz reist nach Frankreich.")
+    check e.has("Deutsche Bahn", etOrg)
+    check e.has("Siemens", etOrg)
+    check e.has("Hamburg", etLoc)
+    check e.has("Olaf Scholz", etPerson)
+    check e.has("European Union", etOrg)
+    check e.has("France", etLoc)
+    check e.has("Lieferkettengesetz", etLaw)
+    check e.mentions.countIt(it.name == "Olaf Scholz") == 1
+
+suite "relations":
+  test "verbs decide the kind and direction":
+    let e = extract("Siemens acquires Rheinmetall", "")
+    check e.rel("Siemens", "Rheinmetall", rkAcq)
+    check not e.rel("Siemens", "Rheinmetall", rkCo)
+    let p = extract("Rheinmetall acquired by Siemens", "")
+    check p.rel("Siemens", "Rheinmetall", rkAcq)          # passive: the actor is the source
+    let c = extract("Tesla criticizes Volkswagen", "")
+    check c.rel("Tesla", "Volkswagen", rkCrit)
+    let k = extract("Apple partners with Nvidia", "")
+    check k.rel("Apple", "Nvidia", rkCoop)
+    let g = extract("Siemens kooperiert mit Bosch", "")
+    check g.rel("Siemens", "Bosch", rkCoop)
+
+  test "a verb does not link entities with another one in between":
+    let e = extract("Olaf Scholz says Rheinmetall will partner with Siemens", "")
+    check e.rel("Rheinmetall", "Siemens", rkCoop)
+    check not e.rel("Olaf Scholz", "Siemens", rkCoop)
+
+  test "plain co-occurrence is symmetric and weighted by place":
+    let e = extract("Apple and Google meet in Brussels", "Meta and Amazon also attended.")
+    check e.rel("Apple", "Google", rkCo)
+    check e.rel("Meta", "Amazon", rkCo)
+    let wt = e.relations.filterIt(it.kind == rkCo and it.a == "Apple" and it.b == "Google")[0].weight
+    let wb = e.relations.filterIt(it.kind == rkCo and it.a == "Amazon" and it.b == "Meta")[0].weight
+    check wt > wb
+
+  test "no self relations, names unique":
+    let e = extract("Apple, Apple and Apple", "Apple again")
+    check e.mentions.len == 1
+    check e.relations.len == 0
+
+  test "robust against odd input":
+    discard extract("", "")
+    discard extract("\xFF\xFE broken \xE2", "...?!. \n\n :: \"\" &&& ' ’s")
+    discard extract("A" & ' '.repeat(10), "I. J. K. L. M. N.")
+    check true
+
+suite "model":
+  test "decay halves every 14 days":
+    check abs(effectiveWeight(1.0, 0, 14 * 86400) - 0.5'f32) < 1e-4
+    check abs(effectiveWeight(2.0, 100, 100) - 2.0'f32) < 1e-6
+    check effectiveWeight(1.0, 200, 100) == 1.0'f32          # events in the future do not grow

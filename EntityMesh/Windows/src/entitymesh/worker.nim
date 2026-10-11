@@ -1,0 +1,445 @@
+## Worker thread: owns the SQLite connection and everything that may block.
+##   articles   come from the feeddaemon when it runs (it fetches into feeds.db, this thread reads and acknowledges), from
+##              the program's own feedcore fetch cycle when it does not (feedbackend.AutoBackend picks and switches),
+##              and from EchoChamber's matrix.db as an extra read-only source
+##   analysis   every new article once: entities and relations into the database
+##   snapshots  the strongest entities with their decayed edges, posted to the UI
+## Then it sleeps in WaitForMultipleObjects until a command, a fetch result, a change of the data folders or the next
+## daemon poll is due. Nothing polls faster than the backend asks for.
+import std/[os, strutils, times, tables, sets, uri, algorithm]
+import winim/lean
+import feedcore/[fetcher, types, statestore]
+import feedbackend, feedadapter, feedsdb
+import ./[model, store, config, aiclient, airate]
+
+const
+  WM_NEW_DATA* = WM_APP + 1
+  UserAgent = "EntityMesh/0.1"
+
+type
+  WorkerArgs = object
+    hwnd, wake: int
+    maxNodes, minMentions: int
+
+  Ctx = ref object
+    hwnd: HWND
+    wake: HANDLE
+    st: Store
+    settings: Settings
+    maxNodes, minMentions: int
+    stats, shownStatus, fetchStatus: string
+    backend: FeedBackend
+    ownFetching, refreshWanted, inFlight: bool
+    urls: seq[string]
+    names: Table[string, string]
+    states: Table[string, FeedState]
+    policy: FetchPolicy
+    nextRefresh: Time
+    lastRowid: int64                 ## feeds.db rows already taken over
+    matrixDirty, matrixForce: bool
+    mxStamp: string                  ## size + time of matrix.db(-wal) at the last import
+    ai: AiCfg                        ## the LLM configuration (gear button); see aiActive
+    snap: Snapshot                   ## the last snapshot posted: the AI judges its strongest nodes
+    aiMore: bool                     ## the last AI step did work, so another may follow right away
+    aiRetryAt: int64                 ## after a failed request: not before this time
+    aiStatus: string
+    sessIn, sessOut, sessReq: int    ## tokens / requests spent since the program started
+
+var
+  uiChan*: Channel[UiMsg]
+  cmdChan: Channel[Cmd]
+  wakeEvent: HANDLE
+  thread: Thread[WorkerArgs]
+
+uiChan.open()
+cmdChan.open()
+
+proc envInt(name: string, default: int): int =
+  try: result = parseInt(getEnv(name, $default))
+  except ValueError: result = default
+
+proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
+  discard SetEvent(cast[HANDLE](ctx))
+
+proc hostOfUrl(url: string): string =
+  try:
+    result = parseUri(url).hostname.toLowerAscii()
+    if result.startsWith("www."): result = result[4 .. ^1]
+  except CatchableError: discard
+
+proc cutUtf8(s: string, n: int): string =
+  if s.len <= n: return s
+  var cut = n
+  while cut > 0 and (ord(s[cut]) and 0xC0) == 0x80: dec cut
+  s[0 ..< cut]
+
+# ---- feed items / daemon rows -> articles -----------------------------------------------------------------------------
+proc toArticle(item: FeedItem, now: int64): NewArticle =
+  let ts = item.publishedTime.toUnix
+  NewArticle(id: articleId(item.link), title: item.title, teaser: cutUtf8(item.summary, 300),
+             content: cutUtf8(item.body, 8000), url: item.link, domain: hostOfUrl(item.link),
+             publishedAt: if ts > 0: min(ts, now) else: now)
+
+proc toArticle(r: DbArticle): NewArticle =
+  NewArticle(id: articleId(r.url), title: r.title, teaser: cutUtf8(r.summary, 300),
+             content: cutUtf8(if r.content.len > 0: r.content else: r.summary, 8000), url: r.url,
+             domain: hostOfUrl(r.url), publishedAt: if r.publishedAt > 0: r.publishedAt else: r.fetchedAt)
+
+# ---- talking to the UI ------------------------------------------------------------------------------------------------
+proc post(c: Ctx, m: sink UiMsg) =
+  uiChan.send(m)
+  discard PostMessageW(c.hwnd, WM_NEW_DATA, 0, 0)
+
+proc aiActive(c: Ctx): bool = c.ai.enabled and c.ai.apiKey.len > 0 and c.ai.model.len > 0
+
+proc postStatus(c: Ctx, notice = "") =
+  ## The status line always names the way the articles arrive; a mode switch is announced in front of it, once.
+  var text = c.stats
+  var way = c.backend.statusText()
+  if c.backend.mode == fmBuiltin and c.fetchStatus.len > 0: way = c.fetchStatus & " · " & way
+  if text.len > 0: text.add " · "
+  text.add way
+  if c.aiStatus.len > 0: text.add " · " & c.aiStatus
+  if notice.len > 0: text = notice & " – " & text
+  if text != c.shownStatus or notice.len > 0:
+    c.shownStatus = text
+    c.post(UiMsg(kind: umStatus, text: text))
+
+proc publish(c: Ctx) =
+  let snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive)
+  c.snap = snap
+  if snap.articles == 0 and snap.totalEntities == 0:
+    c.stats = "no articles analysed yet"
+  else:
+    c.stats = $snap.nodes.len & " of " & $snap.totalEntities & " entities · " & $snap.edges.len & " relations · " &
+              $snap.articles & " articles analysed"
+  c.post(UiMsg(kind: umSnapshot, snap: snap))
+  c.postStatus()
+
+# ---- the AI -----------------------------------------------------------------------------------------------------------
+const
+  AiTop = 150                  ## only the strongest nodes are judged: that is what gets named and looked at
+  EntBatch = 30
+  PairBatch = 25
+  PairsTotal = 200             ## upper bound of judged pairs
+  StaleSec = 3 * 86400         ## a verdict on an entity is renewed after this long (the news move on)
+
+proc tokens(n: int): string =
+  if n < 1000: $n
+  elif n < 1_000_000: formatFloat(n / 1000, ffDecimal, 1) & "k"
+  else: formatFloat(n / 1_000_000, ffDecimal, 2) & "M"
+
+proc aiLine(c: Ctx): string =
+  ## "AI <model>: 48 rated, 6 hidden · 12 requests, 38.4k in / 5.1k out this session · 210k / 30.2k in total"
+  let (n, hidden) = c.st.aiCounts()
+  let total = c.st.aiUsage()
+  result = "AI " & c.ai.model & ": " & $n & " rated" & (if hidden > 0: ", " & $hidden & " hidden" else: "")
+  result.add " · " & $c.sessReq & " requests, " & tokens(c.sessIn) & " in / " & tokens(c.sessOut) & " out this session"
+  if total.requests > 0: result.add " · " & tokens(total.inTok) & " / " & tokens(total.outTok) & " in total"
+
+proc countUsage(c: Ctx) =
+  let u = aiclient.lastUsage
+  inc c.sessReq
+  c.sessIn += u.inTok
+  c.sessOut += u.outTok
+  c.st.addAiUsage(1, u.inTok, u.outTok)
+
+proc aiStep(c: Ctx, now: int64): bool =
+  ## One request: a batch of unjudged entities of the snapshot, else a batch of its co-occurrence pairs. Returns
+  ## whether it asked (then there may be more). Raises on a failed request; nothing is stored in that case.
+  let nodes = c.snap.nodes
+  let top = min(nodes.len, AiTop)
+  let rated = c.st.ratedAt()
+  var todo: seq[int]
+  for i in 0 ..< top:
+    if nodes[i].id notin rated: todo.add i
+  if todo.len == 0:
+    for i in 0 ..< top:
+      if rated[nodes[i].id] < now - StaleSec: todo.add i
+  if todo.len > 0:
+    todo.setLen(min(todo.len, EntBatch))
+    var items: seq[EntItem]
+    for i in todo:
+      var it = EntItem(id: nodes[i].id, name: nodes[i].name, kind: nodes[i].kind, mentions: int(nodes[i].mentions))
+      for h in c.st.headlines(nodes[i].id, 3): it.headlines.add h.title
+      items.add it
+    c.aiStatus = "AI rating…"
+    c.st.saveRatings(rateEntities(c.ai, items), now)
+    c.countUsage()
+    result = true
+  else:
+    let done = c.st.ratedPairs()
+    if done.len >= PairsTotal: return false
+    var cand: seq[(float32, int)]
+    for k, e in c.snap.edges:
+      if e.kind != rkCo or int(e.a) >= top or int(e.b) >= top: continue
+      let lo = min(nodes[e.a].id, nodes[e.b].id)
+      let hi = max(nodes[e.a].id, nodes[e.b].id)
+      if ((lo shl 32) or hi) notin done: cand.add (e.w, k)
+    if cand.len == 0: return false
+    cand.sort(proc(x, y: (float32, int)): int = cmp(y[0], x[0]))
+    cand.setLen(min(cand.len, PairBatch))
+    var items: seq[PairItem]
+    var empty: seq[RelRating]
+    for (_, k) in cand:
+      let e = c.snap.edges[k]
+      let swap = nodes[e.a].id > nodes[e.b].id
+      let (a, b) = if swap: (nodes[e.b], nodes[e.a]) else: (nodes[e.a], nodes[e.b])
+      let hl = c.st.pairHeadlines(a.id, b.id, 2)
+      if hl.len == 0: empty.add RelRating(lo: a.id, hi: b.id, kind: rkCo)   # nothing to judge by: settled as it is
+      else: items.add PairItem(lo: a.id, hi: b.id, nameLo: a.name, nameHi: b.name, headlines: hl)
+    c.aiStatus = "AI rating…"
+    if items.len > 0:
+      empty.add ratePairs(c.ai, items)
+      c.countUsage()
+    c.st.saveRelRatings(empty, now)
+    result = true
+  c.aiStatus = c.aiLine()
+
+# ---- the backend ------------------------------------------------------------------------------------------------------
+proc newBackend(c: Ctx, feeds: seq[FeedCfg]): FeedBackend =
+  ## The own fetch cycle stays in the loop below; the hooks only switch it on and off and hand it the feed list.
+  var hooks: BuiltinHooks
+  hooks.begin = proc() =
+    c.ownFetching = true
+    c.refreshWanted = true
+  hooks.stop = proc() = c.ownFetching = false
+  hooks.applyFeeds = proc(list: seq[FeedEntry]) =
+    c.urls.setLen(0)
+    c.names.clear()
+    for f in list:
+      if f.enabled:
+        c.urls.add f.url
+        c.names[f.url] = if f.name.len > 0: f.name else: hostOfUrl(f.url)
+  hooks.refresh = proc() = c.refreshWanted = true
+  var cfg = AutoConfig(appId: AppName, workDir: dataDir(), intervalMinutes: c.settings.refreshMinutes,
+                       maxAgeDays: c.settings.maxAgeDays,
+                       setting: (if c.settings.useDaemon: dsAuto else: dsNever))
+  cfg.loadFeeds = proc(): seq[FeedEntry] =
+    for f in feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+  cfg.saveFeeds = proc(list: seq[FeedEntry]) =
+    var cs: seq[FeedCfg]
+    for f in list: cs.add FeedCfg(url: f.url, name: f.name, enabled: f.enabled)
+    saveFeeds(cs)
+  result = newAutoBackend(cfg, hooks)
+
+proc takeDaemonRows(c: Ctx, now: int64): int =
+  ## Articles the daemon delivered into feeds.db since the last look.
+  let (rows, last) = drainDaemonRows(dataFile("feeds.db"), c.lastRowid)
+  var list: seq[NewArticle]
+  for r in rows: list.add toArticle(r)
+  result = c.st.addArticles(list, now)
+  c.lastRowid = last
+
+proc finishFetch(c: Ctx, results: seq[FeedResult], now: int64): int =
+  var ok, failed = 0
+  var firstError = ""
+  var list: seq[NewArticle]
+  for r in results:
+    c.states[r.url] = r.newState
+    if not r.ok:
+      inc failed
+      if firstError.len == 0: firstError = c.names.getOrDefault(r.url, r.url) & ": " & r.error
+      continue
+    inc ok
+    for item in r.items:
+      if item.link.len > 0 and item.title.len > 0: list.add toArticle(item, now)
+  result = c.st.addArticles(list, now)
+  saveFeedStates(c.states, dataFile("feedstate.json"))
+  c.fetchStatus = $ok & " feeds ok"
+  if failed > 0: c.fetchStatus.add ", " & $failed & " failed (" & firstError & ")"
+  c.fetchStatus.add ", " & $result & " new"
+
+proc startFetch(c: Ctx) =
+  c.policy.bypassSchedule = c.refreshWanted
+  c.policy.bypassDisabled = c.refreshWanted
+  var seen = initHashSet[string]()
+  for u in c.st.knownUrls(): seen.incl u
+  if fetchAllAsync(c.urls, c.states, seen, c.policy, notifyWake, cast[int](c.wake)):
+    c.inFlight = true
+    c.refreshWanted = false
+    c.fetchStatus = "fetching " & $c.urls.len & " feeds…"
+    c.postStatus()
+  else:
+    # nothing is due (the fetcher keeps its own per-feed schedule): look again at the next cycle, do not spin
+    c.refreshWanted = false
+    c.nextRefresh = getTime() + initDuration(minutes = c.settings.refreshMinutes)
+
+proc fileStamp(path: string): string =
+  ## Size and modification time of a database and its WAL: opening a database for reading touches only the -shm file,
+  ## so this tells real writes from our own reads (which would otherwise make the folder watcher fire forever).
+  for f in [path, path & "-wal"]:
+    try: result.add $getFileSize(f) & "@" & $getLastModificationTime(f).toUnix & ";"
+    except CatchableError: result.add "-;"
+
+proc watch(dir: string): HANDLE =
+  if dir.len == 0 or not dirExists(dir): return INVALID_HANDLE_VALUE
+  FindFirstChangeNotificationW(newWideCString(dir), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE or FILE_NOTIFY_CHANGE_SIZE)
+
+proc workerBody(a: WorkerArgs) =
+  let c = Ctx(hwnd: cast[HWND](a.hwnd), wake: cast[HANDLE](a.wake), maxNodes: a.maxNodes,
+              minMentions: a.minMentions, names: initTable[string, string](), matrixDirty: true)
+  try:
+    c.settings = loadSettings()
+    c.ai = loadAi()
+    c.states = loadFeedStates(dataFile("feedstate.json"))
+    c.st = openStore(dbPath())
+  except CatchableError as e:
+    uiChan.send(UiMsg(kind: umStatus, text: "Cannot open the database: " & e.msg))
+    discard PostMessageW(c.hwnd, WM_NEW_DATA, 0, 0)
+    return
+  let feeds = loadFeeds()
+  c.policy = FetchPolicy(timeoutSec: 15, maxItemsPerFeed: 60, maxAgeSeconds: c.settings.maxAgeDays * 86400,
+                         bypassSchedule: true, notFoundThreshold: 8, baseIntervalSec: c.settings.refreshMinutes * 60,
+                         userAgent: UserAgent, maxWorkers: 6)
+  c.backend = newBackend(c, feeds)
+
+  # the stored graph first: the first picture must not wait for the daemon probe (which may block for a moment)
+  c.publish()
+  c.backend.start()
+  c.postStatus(c.backend.takeNotice())
+  c.nextRefresh = getTime()
+
+  let mx = matrixPath()
+  let watchMx = if mx.len > 0: watch(mx.parentDir) else: INVALID_HANDLE_VALUE
+  var handles: array[3, HANDLE]
+  var kinds: array[3, int]                      # 0 command, 2 matrix folder (the daemon's deliveries are found by its status poll)
+  var nHandles = 0
+  for (h, kind) in [(c.wake, 0), (watchMx, 2)]:
+    if h != INVALID_HANDLE_VALUE:
+      handles[nHandles] = h
+      kinds[nHandles] = kind
+      inc nHandles
+
+  var quit = false
+  var dirty = false
+  while not quit:
+    try:
+      let now = getTime().toUnix
+      # --- commands from the UI
+      while true:
+        let r = cmdChan.tryRecv()
+        if not r.dataAvailable: break
+        case r.msg.kind
+        of ckQuit: quit = true
+        of ckRefresh:
+          c.backend.refreshNow()
+          c.matrixDirty = true
+          c.matrixForce = true
+          dirty = true
+        of ckLimit:
+          c.maxNodes = r.msg.value
+          dirty = true
+        of ckAiReload:
+          c.ai = loadAi()
+          c.aiRetryAt = 0
+          c.aiStatus = ""
+          dirty = true
+        of ckDetail:
+          try:
+            c.post(UiMsg(kind: umDetail, entityId: r.msg.entityId, headlines: c.st.headlines(r.msg.entityId),
+                         aliases: c.st.aliasesOf(r.msg.entityId)))
+          except CatchableError: discard
+      if quit: break
+
+      # --- a finished own fetch
+      if c.inFlight:
+        let (ready, results) = pollResults()
+        if ready:
+          c.inFlight = false
+          discard c.finishFetch(results, now)
+          c.nextRefresh = getTime() + initDuration(minutes = c.settings.refreshMinutes)
+          c.postStatus()
+      # --- the feeddaemon: new articles are in feeds.db; take them, then acknowledge exactly that far
+      let polled = c.backend.pollForNew()
+      if polled.newData or (polled.modeChanged and c.backend.mode == fmDaemon):
+        discard c.takeDaemonRows(now)
+        if polled.newData: c.backend.acknowledge(polled.upTo)
+      if c.matrixDirty:
+        c.matrixDirty = false
+        let stamp = fileStamp(mx)
+        if stamp != c.mxStamp or c.matrixForce:
+          c.matrixForce = false
+          discard c.st.importFrom(mx, now)
+          c.mxStamp = fileStamp(mx)
+      c.postStatus(if polled.modeChanged: c.backend.takeNotice() else: "")
+      # --- an own fetch cycle (builtin mode only)
+      if c.ownFetching and not c.inFlight and (c.refreshWanted or getTime() >= c.nextRefresh): c.startFetch()
+
+      # --- analysis
+      if c.st.hasUnprocessed(now):
+        c.shownStatus = ""
+        c.post(UiMsg(kind: umStatus, text: "Analysing new articles…"))
+        var total = 0
+        while true:
+          let done = c.st.analyze(now, 250, 1)
+          if done == 0: break
+          total += done
+          if total mod 1000 < 250: c.publish()           # first pictures while a big backlog is worked off
+        dirty = true
+      if dirty:
+        c.publish()
+        dirty = false
+      # --- the AI: one batch per turn, so commands and new articles are never held up for longer than one request
+      c.aiMore = false
+      if c.aiActive and now >= c.aiRetryAt:
+        try:
+          c.aiMore = c.aiStep(now)
+          if c.aiMore: c.publish()                           # the verdicts change the picture right away
+          elif c.aiStatus.len == 0 or c.aiStatus == "AI rating…":
+            c.aiStatus = c.aiLine()                          # idle: show the totals
+            c.postStatus()
+        except CatchableError as e:
+          c.aiRetryAt = now + 300
+          c.aiStatus = "AI error: " & e.msg & " (retry in 5 min)"
+          c.postStatus()
+    except CatchableError as e:
+      c.post(UiMsg(kind: umStatus, text: "Database error: " & e.msg))
+      discard WaitForSingleObject(c.wake, 5000)          # busy / locked: try again soon
+
+    # --- sleep until something happens
+    var waitMs = DWORD(c.backend.waitMs())
+    if c.aiMore: waitMs = 200
+    if c.ownFetching and not c.inFlight:
+      waitMs = min(waitMs, DWORD(max(1000'i64, min((c.nextRefresh - getTime()).inMilliseconds, 3_600_000'i64))))
+    var hs = handles                                    # + the daemon's delivery event (push), when it offers one
+    var ks = kinds
+    var n = nHandles
+    let push = c.backend.wakeHandle()
+    if push != 0 and n < hs.len:
+      hs[n] = push
+      ks[n] = 3
+      inc n
+    let which = WaitForMultipleObjects(DWORD(n), addr hs[0], FALSE, waitMs)
+    if which >= WAIT_OBJECT_0 and which < WAIT_OBJECT_0 + DWORD(n):
+      let k = ks[int(which - WAIT_OBJECT_0)]
+      if k == 3: c.backend.pollSoon()                   # the daemon delivered: ask for the status right away
+      elif k != 0:
+        discard FindNextChangeNotification(hs[int(which - WAIT_OBJECT_0)])
+        if k == 2: c.matrixDirty = true
+        discard WaitForSingleObject(c.wake, 1500)        # let a burst of writes finish (a command ends the wait early)
+  if watchMx != INVALID_HANDLE_VALUE: discard FindCloseChangeNotification(watchMx)
+  c.st.close()
+
+proc workerMain(a: WorkerArgs) {.thread.} =
+  # feedcore's fetcher keeps its state in globals that only this thread touches
+  {.cast(gcsafe).}:
+    workerBody(a)
+
+proc startWorker*(hwnd: HWND) =
+  wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
+  createThread(thread, workerMain, WorkerArgs(hwnd: cast[int](hwnd), wake: cast[int](wakeEvent),
+    maxNodes: max(10, envInt("ENTITYMESH_MAX_NODES", 500)), minMentions: max(1, envInt("ENTITYMESH_MIN_MENTIONS", 2))))
+
+proc sendCmd*(c: Cmd) =
+  cmdChan.send(c)
+  discard SetEvent(wakeEvent)
+
+proc pollUi*(): tuple[ok: bool, msg: UiMsg] =
+  let r = uiChan.tryRecv()
+  (r.dataAvailable, r.msg)
+
+proc stopWorker*() =
+  ## Does not join: an analysis batch is one transaction and an in-flight fetch may take seconds; ending the
+  ## process is safe (SQLite is atomic, the daemon keeps serving).
+  sendCmd(Cmd(kind: ckQuit))

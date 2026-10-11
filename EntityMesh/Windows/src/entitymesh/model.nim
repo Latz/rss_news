@@ -1,0 +1,111 @@
+## Types shared by the extractor, the store, the worker thread and the UI. Plain value objects only
+## (they cross the thread boundary through a Channel).
+import std/math
+
+type
+  EntityType* = enum etOrg, etPerson, etLoc, etTech, etLaw
+  RelKind* = enum rkCo, rkCoop, rkAcq, rkCrit
+
+  Mention* = object
+    ## One entity found in one article.
+    name*: string              ## canonical name
+    alias*: string             ## the surface form as written
+    kind*: EntityType
+    sentence*: int             ## index of the sentence it was found in
+    inTitle*: bool
+    guess*: bool               ## nothing but the capital letters speaks for it
+
+  Relation* = object
+    ## One relation of one article. Directed unless kind == rkCo (then a < b by name).
+    a*, b*: string             ## canonical names, a is the source
+    kind*: RelKind
+    weight*: float32
+
+  Extracted* = object
+    mentions*: seq[Mention]    ## one per distinct entity of the article
+    relations*: seq[Relation]
+
+  NodeInfo* = object
+    id*: int64
+    name*: string
+    kind*: EntityType
+    mentions*: int32
+    firstSeen*, lastSeen*: int64
+    heat*: float32             ## weight of the incident relations of the last 48 h (mention velocity)
+    strength*: float32         ## sum of the effective weights of the incident edges at `asOf`
+    rated*: bool               ## the AI has judged this entity (importance is then valid)
+    importance*: float32       ## AI rating 0 .. 10 of how prominent the entity is in the news right now
+
+  EdgeInfo* = object
+    a*, b*: int32              ## node indices
+    w*: float32                ## effective weight at Snapshot.asOf
+    kind*: RelKind             ## dominant relation
+    dir*: int8                 ## 0 undirected, 1 a -> b, 2 b -> a
+
+  Snapshot* = object
+    ## What the UI shows: the strongest nodes of the graph and the edges between them.
+    asOf*: int64
+    nodes*: seq[NodeInfo]
+    edges*: seq[EdgeInfo]
+    totalEntities*, totalEdges*, articles*: int
+
+  Headline* = object
+    title*, url*, domain*: string
+    publishedAt*: int64
+
+  UiMsgKind* = enum umSnapshot, umStatus, umDetail
+  UiMsg* = object              ## worker -> UI
+    case kind*: UiMsgKind
+    of umSnapshot: snap*: Snapshot
+    of umStatus: text*: string
+    of umDetail:
+      entityId*: int64
+      headlines*: seq[Headline]
+      aliases*: seq[string]
+
+  EntRating* = object
+    ## The AI's verdict on one entity. importance < 0: not judged (the model left it out); kind "" = type unchanged.
+    id*: int64
+    valid*: bool               ## a specific real-world named entity rather than an extraction artefact
+    kind*: string
+    importance*: float32
+
+  RelRating* = object
+    ## The AI's verdict on one pair (lo < hi by entity id). dir: 0 undirected, 1 lo -> hi, 2 hi -> lo.
+    lo*, hi*: int64
+    kind*: RelKind
+    dir*: int8
+
+  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckQuit
+  Cmd* = object                ## UI -> worker
+    kind*: CmdKind
+    entityId*: int64
+    value*: int                ## ckLimit: how many nodes the snapshot may hold
+
+const
+  HalfLifeDays* = 14.0
+  Lambda* = ln(2.0) / (HalfLifeDays * 86400.0)   ## per second
+  PruneTheta* = 0.08'f32                         ## edges whose effective weight falls below this are not drawn
+  HorizonDays* = 120                             ## older relation rows cannot reach PruneTheta any more in practice
+
+proc decay*(dtSeconds: float64): float32 =
+  ## exp(-lambda * dt), the factor an edge weight has lost after dt seconds (dt < 0 counts as 0).
+  float32(exp(-Lambda * max(0.0, dtSeconds)))
+
+proc effectiveWeight*(wBase: float32, tEvent, tNow: int64): float32 =
+  ## W_eff(t) = W_base * e^(-lambda (t_now - t_event))
+  wBase * decay(float64(tNow - tEvent))
+
+const
+  typeNames*: array[EntityType, string] = ["ORG", "PERSON", "LOC", "TECH", "LAW"]
+  relNames*: array[RelKind, string] = ["CO_OCCURRENCE", "COOPERATION", "ACQUISITION", "CRITICIZES"]
+
+proc parseType*(s: string): EntityType =
+  for t in EntityType:
+    if typeNames[t] == s: return t
+  etOrg
+
+proc parseRel*(s: string): RelKind =
+  for r in RelKind:
+    if relNames[r] == s: return r
+  rkCo
