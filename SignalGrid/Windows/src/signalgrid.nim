@@ -49,8 +49,8 @@ let
   cAccent = col(0x58a6ff)
   cStripe = col(0x14171c)        # every second list row, barely lighter than cPanel
   cHover = col(0x1d2735)         # list row under the mouse: clearly lighter than the stripes, calmer than the selection
-  cSel = col(0x16273d)
-  cSelDim = col(0x151a22)
+  cSel = col(0x254a78)           # selected row, pane focused: clearly stronger than hover
+  cSelDim = col(0x2a3441)        # selected row, pane not focused
   cHot = col(0xff7b3a)
   cGood = col(0x3fb950)
   cBad = col(0xf85149)
@@ -1423,7 +1423,10 @@ proc drawStories(x, y0, w, h: float32) =
     let y = lyListY + rh * float32(r)
     if p == selPos:
       fillRect(x, y, w, rh, if focus == 1: cSel else: cSelDim)
-      fillRect(x, y, 2, rh, cAccent)
+      fillRect(x, y, 4, rh, cAccent)
+      if focus == 1:
+        hline(x, y, w, cAccent.withA(0.5))
+        hline(x, y + rh - 1, w, cAccent.withA(0.5))
     elif r == hoverRow:
       fillRect(x, y, w, rh, cHover)
       fillRect(x, y, 2, rh, cDimmer)
@@ -1443,8 +1446,9 @@ proc drawStories(x, y0, w, h: float32) =
       let e = effInt(st[], now)                  # whole number; sorting uses the finer effScore
       text(x + cw * 25, y, $e, if e >= 8: cHot elif e >= 6: cText else: cDim, e >= 8)
     let hit = watchHit(st.title)
-    let tc = if hit.len > 0: cHot elif st.read: cDim else: cBright
-    text(x + cw * hx.float32, y, st.title.fit(cols - hx - 1), tc, st.read.not or hit.len > 0)
+    let isSel = p == selPos
+    let tc = if hit.len > 0: cHot elif isSel: cBright elif st.read: cDim else: cBright
+    text(x + cw * hx.float32, y, st.title.fit(cols - hx - 1), tc, st.read.not or hit.len > 0 or isSel)
   # scrollbar
   if view.len > lyListRows and lyListRows > 0:
     let th = max(8'f32, lyH * lyListRows.float32 / view.len.float32)
