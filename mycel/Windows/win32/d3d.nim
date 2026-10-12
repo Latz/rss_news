@@ -2,7 +2,9 @@
 ##
 ## vtable-Indizes (nach IUnknown 0..2):
 ##   IDXGIDevice::GetAdapter = 7, IDXGIObject::GetParent = 6,
-##   IDXGIFactory2::CreateSwapChainForHwnd = 15,
+##   IDXGIFactory2::CreateSwapChainForHwnd = 15, CreateSwapChainForComposition = 24,
+##   IDCompositionDevice::Commit = 3, CreateTargetForHwnd = 6, CreateVisual = 7,
+##   IDCompositionTarget::SetRoot = 3, IDCompositionVisual::SetContent = 15,
 ##   IDXGISwapChain::Present = 8, GetBuffer = 9, ResizeBuffers = 13.
 import com
 
@@ -21,11 +23,13 @@ type
     dxgiDevice*: Com   ## IDXGIDevice (fuer D2D)
     swapChain*: Com    ## IDXGISwapChain1
     context: Com       ## ID3D11DeviceContext (fuer ClearState/Flush beim Abbau)
+    dcomp, dcompTarget, dcompVisual: Com  ## DirectComposition: Swapchain mit Pixel-Alpha (Glas)
 
 const
   FormatB8G8R8A8 = 87'u32
   UsageRenderTargetOutput = 0x20'u32
   SwapEffectFlipSequential = 3'u32
+  AlphaPremultiplied = 1'u32
   DriverHardware = 1'i32
   DriverWarp = 5'i32
   CreateBgraSupport = 0x20'u32
@@ -36,6 +40,12 @@ const
     [0x87'u8, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0])
   IidDxgiSurface* = guid(0xcafcb56c'u32, 0x6ac3, 0x4889,
     [0xbf'u8, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec])
+
+  IidDcompDevice = guid(0xC37EA93A'u32, 0xE7AA, 0x450D,
+    [0xB1'u8, 0x6F, 0x97, 0x46, 0xCB, 0x04, 0x07, 0xF3])
+
+proc dcompCreateDevice(dxgiDevice: Com, iid: ptr ComGuid, device: ptr Com): int32
+  {.stdcall, dynlib: "dcomp.dll", importc: "DCompositionCreateDevice".}
 
 proc d3d11CreateDevice(adapter: Com, driverType: int32, software: pointer,
     flags: uint32, featureLevels: pointer, count: uint32, sdkVersion: uint32,
@@ -48,6 +58,13 @@ type
   CreateSwapChainProc = proc(self: Com, device: Com, hwnd: pointer,
     desc: ptr SwapChainDesc1, fullscreen: pointer, output: pointer,
     swapChain: ptr Com): int32 {.stdcall.}
+  CreateCompSwapChainProc = proc(self: Com, device: Com, desc: ptr SwapChainDesc1,
+    output: pointer, swapChain: ptr Com): int32 {.stdcall.}
+  CreateTargetProc = proc(self: Com, hwnd: pointer, topmost: int32, target: ptr Com): int32 {.stdcall.}
+  CreateVisualProc = proc(self: Com, visual: ptr Com): int32 {.stdcall.}
+  SetRootProc = proc(self: Com, visual: Com): int32 {.stdcall.}
+  SetContentProc = proc(self: Com, content: Com): int32 {.stdcall.}
+  CommitProc = proc(self: Com): int32 {.stdcall.}
   PresentProc = proc(self: Com, syncInterval, flags: uint32): int32 {.stdcall.}
   GetBufferProc = proc(self: Com, index: uint32, riid: ptr ComGuid,
     surface: ptr Com): int32 {.stdcall.}
@@ -80,6 +97,30 @@ proc createD3d*(hwnd: pointer, width, height: int): D3d =
     format: FormatB8G8R8A8, sampleCount: 1,
     bufferUsage: UsageRenderTargetOutput, bufferCount: 2,
     swapEffect: SwapEffectFlipSequential)
+  # Swapchain fuer DirectComposition: nur sie traegt Pixel-Alpha (Glas). Faellt
+  # DirectComposition aus, bleibt der deckende HWND-Swapchain.
+  desc.alphaMode = AlphaPremultiplied
+  hr = cast[CreateCompSwapChainProc](factory.vtbl[24])(factory, result.device,
+    addr desc, nil, addr result.swapChain)
+  if hr >= 0:
+    var iid = IidDcompDevice
+    if dcompCreateDevice(result.dxgiDevice, addr iid, addr result.dcomp) >= 0 and
+        cast[CreateTargetProc](result.dcomp.vtbl[6])(result.dcomp, hwnd, 1,
+          addr result.dcompTarget) >= 0 and
+        cast[CreateVisualProc](result.dcomp.vtbl[7])(result.dcomp,
+          addr result.dcompVisual) >= 0 and
+        cast[SetContentProc](result.dcompVisual.vtbl[15])(result.dcompVisual,
+          result.swapChain) >= 0 and
+        cast[SetRootProc](result.dcompTarget.vtbl[3])(result.dcompTarget,
+          result.dcompVisual) >= 0 and
+        cast[CommitProc](result.dcomp.vtbl[3])(result.dcomp) >= 0:
+      comRelease(factory)
+      return
+    comRelease(result.dcompVisual)
+    comRelease(result.dcompTarget)
+    comRelease(result.dcomp)
+    comRelease(result.swapChain)
+  desc.alphaMode = 0
   hr = cast[CreateSwapChainProc](factory.vtbl[15])(factory, result.device, hwnd,
     addr desc, nil, nil, addr result.swapChain)
   comRelease(factory)
@@ -92,6 +133,9 @@ proc destroy*(d: var D3d) =
   if not d.context.isNil:
     cast[proc(self: Com) {.stdcall.}](d.context.vtbl[110])(d.context)
     cast[proc(self: Com) {.stdcall.}](d.context.vtbl[111])(d.context)
+  comRelease(d.dcompVisual)
+  comRelease(d.dcompTarget)
+  comRelease(d.dcomp)
   comRelease(d.swapChain)
   comRelease(d.context)
   comRelease(d.dxgiDevice)

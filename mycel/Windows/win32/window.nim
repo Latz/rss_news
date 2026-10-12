@@ -37,6 +37,12 @@ proc updateDragThreshold() =
   ## Drag-Schwelle aus Windows-Vorgabe (SM_CXDRAG) und aktueller DPI.
   tracker.threshold = dragThreshold(GetSystemMetrics(SM_CXDRAG).int, input.dpi.float)
 
+const
+  TitleBarDip* = 32'f32        ## Hoehe der eigenen Titelleiste
+  CaptionButtonDip* = 46'f32   ## Breite je Fensterknopf (Minimieren, Maximieren, Schliessen)
+  ResizeBorderDip = 6.0
+  CornerRadiusDip* = 12'f32    ## Rundung der Fensterecken
+
 let windowClassName = newWideCString("MyzelReaderWindow")
 
 proc setDpiAwareness(ctx: pointer): BOOL
@@ -45,6 +51,9 @@ proc rawWindowDpi(h: HWND): uint32
   {.stdcall, dynlib: "user32", importc: "GetDpiForWindow".}
 proc legacyDpiAware(): BOOL
   {.stdcall, dynlib: "user32", importc: "SetProcessDPIAware".}
+
+proc metricsForDpi(index: int32, dpi: uint32): int32
+  {.stdcall, dynlib: "user32", importc: "GetSystemMetricsForDpi".}
 
 proc windowDpi(h: HWND): uint32 =
   ## DPI des Fensters; 96, falls die API fehlt oder 0 liefert (Absicherung).
@@ -63,6 +72,13 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
       input.widthPx = loWordSigned(lParam) and 0xFFFF
       input.heightPx = hiWordSigned(lParam) and 0xFFFF
       input.resized = true
+      # Abgerundete Ecken per Fensterregion; maximiert eckig
+      if wParam == SIZE_MAXIMIZED:
+        SetWindowRgn(hwnd, 0, TRUE)
+      else:
+        let d = int32(2 * CornerRadiusDip * windowDpi(hwnd).float32 / 96)
+        SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, input.widthPx.int32 + 1,
+          input.heightPx.int32 + 1, d, d), TRUE)
     return 0
   of 0x02E0:  # WM_DPICHANGED: vorgeschlagenes Rechteck uebernehmen
     input.dpi = windowDpi(hwnd).float32
@@ -126,6 +142,41 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     mm.ptMinTrackSize.x = int32(640.0 * scale)
     mm.ptMinTrackSize.y = int32(400.0 * scale)
     return 0
+  of 0x0083:  # WM_NCCALCSIZE: Client = ganzes Fenster (rahmenlos); maximiert den Rahmenueberstand abziehen
+    if wParam != 0:
+      if IsZoomed(hwnd) != 0:
+        let dpi = windowDpi(hwnd)
+        let frame = metricsForDpi(SM_CXSIZEFRAME, dpi) + metricsForDpi(92, dpi)  # + SM_CXPADDEDBORDER
+        let r = cast[ptr NCCALCSIZE_PARAMS](lParam)
+        r.rgrc[0].left += frame
+        r.rgrc[0].right -= frame
+        r.rgrc[0].top += frame
+        r.rgrc[0].bottom -= frame
+      return 0
+    return DefWindowProcW(hwnd, msg, wParam, lParam)
+  of WM_NCHITTEST:
+    var pt = POINT(x: loWordSigned(lParam).int32, y: hiWordSigned(lParam).int32)
+    ScreenToClient(hwnd, addr pt)
+    let scale = windowDpi(hwnd).float / 96.0
+    let b = int32(ResizeBorderDip * scale)
+    let w = input.widthPx.int32
+    let h = input.heightPx.int32
+    if IsZoomed(hwnd) == 0:
+      let left = pt.x < b
+      let right = pt.x >= w - b
+      let top = pt.y < b
+      let bottom = pt.y >= h - b
+      if top and left: return HTTOPLEFT
+      if top and right: return HTTOPRIGHT
+      if bottom and left: return HTBOTTOMLEFT
+      if bottom and right: return HTBOTTOMRIGHT
+      if left: return HTLEFT
+      if right: return HTRIGHT
+      if top: return HTTOP
+      if bottom: return HTBOTTOM
+    let buttonsLeft = w - int32(3 * CaptionButtonDip * scale)
+    if pt.y < int32(TitleBarDip * scale) and pt.x < buttonsLeft: return HTCAPTION
+    return HTCLIENT
   of WM_ERASEBKGND:
     return 1
   of WM_PAINT:
@@ -153,7 +204,8 @@ proc createMainWindow*(title: string, widthDip, heightDip: int): HWND =
   if RegisterClassExW(addr wc) == 0:
     raise newException(OSError, "RegisterClassExW fehlgeschlagen")
   let wtitle = newWideCString(title)
-  result = CreateWindowExW(0, windowClassName, wtitle, WS_OVERLAPPEDWINDOW,
+  # NOREDIRECTIONBITMAP: kein GDI-Hintergrundpuffer unter dem Glas (sonst scheint er grau/weiss durch)
+  result = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, windowClassName, wtitle, WS_POPUP or WS_THICKFRAME or WS_MINIMIZEBOX or WS_MAXIMIZEBOX or WS_SYSMENU,
     CW_USEDEFAULT, CW_USEDEFAULT, widthDip.int32, heightDip.int32, 0, 0, inst, nil)
   if result == 0:
     raise newException(OSError, "CreateWindowExW fehlgeschlagen")
@@ -162,8 +214,12 @@ proc createMainWindow*(title: string, widthDip, heightDip: int): HWND =
   updateDragThreshold()
   # Fenstergroesse an die DPI des Zielmonitors anpassen
   let scale = input.dpi / 96.0
-  SetWindowPos(result, 0, 0, 0, int32(widthDip.float32 * scale),
-    int32(heightDip.float32 * scale), SWP_NOMOVE or SWP_NOZORDER)
+  var work: RECT
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, addr work, 0)
+  let winW = min(int32(widthDip.float32 * scale), work.right - work.left)
+  let winH = min(int32(heightDip.float32 * scale), work.bottom - work.top)
+  SetWindowPos(result, 0, work.left + (work.right - work.left - winW) div 2,
+    work.top + (work.bottom - work.top - winH) div 2, winW, winH, SWP_NOZORDER)
   var rc: RECT
   GetClientRect(result, addr rc)
   input.widthPx = rc.right - rc.left

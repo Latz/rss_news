@@ -5,7 +5,7 @@
 ## Netz nur fuer die Treffer neu waechst (Subnetz-Modus).
 import std/[algorithm, math, monotimes, os, sequtils, strformat, strutils, tables, times, unicode]
 import winim/lean
-import anim, config, db, defaults, graph, layout, log, poller, scene, synth, textfield, textutil
+import anim, config, db, defaults, glass, graph, layout, log, poller, scene, synth, textfield, textutil
 import aging
 import render/[fruitbody, hypha, node, uipanel]
 import win32/[com, d2d, dwrite, window]
@@ -46,7 +46,7 @@ type
     haveSnapshot: bool
     status: string
     feedSource: string          # Quelle der Artikel (Daemon oder eigener Abruf)
-    feedsOk, feedsFailed, newArticles: int
+    newArticles: int
     recentNew: seq[(float, int)]  # (Unix-Zeit, neue Artikel) je Abruf, fuer die Stundenanzeige
     lastError: string
     showDebug: bool
@@ -97,7 +97,12 @@ proc newLastHour(app: var AppState): int =
   for e in app.recentNew: result += e[1]
 
 proc updateStatus(app: var AppState) =
-  app.status = &"Feeds: {app.feedsOk} ok, {app.feedsFailed} Fehler | " &
+  var active, failing = 0
+  for f in app.feeds:
+    if f.enabled:
+      inc active
+      if f.lastError.len > 0: inc failing
+  app.status = &"Feeds: {active} aktiv, {failing} Fehler | " &
     &"neue Artikel: {app.newArticles} (letzte Stunde: {app.newLastHour()}) | Knoten: {app.base.nodes.len}"
   if app.feedSource.len > 0: app.status.add " | " & app.feedSource
 
@@ -126,6 +131,16 @@ proc focusNode(app: var AppState, idx: int, viewW, viewH: float32) =
   goal.offsetX = viewW / 2 - px * goal.zoom
   goal.offsetY = viewH / 2 - py * goal.zoom
   app.moveCamera(goal)
+
+proc setGlass(app: var AppState, on: bool, hwnd: HWND) =
+  app.cfg.glass = on
+  discard enableBlurBehind(hwnd, on)
+  saveConfig(app.cfg)
+
+proc stepGlass(app: var AppState, notches: float32, hwnd: HWND) =
+  ## Strg+Rad: ein Schritt = 0.05; bei ausgeschaltetem Glas schaltet es ein.
+  app.cfg.glassAlpha = clamp(round((app.cfg.glassAlpha + notches * 0.05) * 20) / 20, 0.25, 1.0)
+  if not app.cfg.glass: app.setGlass(true, hwnd) else: saveConfig(app.cfg)
 
 proc recreateGfx(app: var AppState, gfx: Gfx) =
   ## Baut das Grafikgeraet neu auf; bei Fehlschlag bleibt `gfx.ready` false und die
@@ -288,11 +303,9 @@ proc applySnapshot(app: var AppState, gfx: Gfx, g: Graph) =
 proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
   case msg.kind
   of pmFeedDone:
-    inc app.feedsOk
     app.newArticles += msg.newCount
     if msg.newCount > 0: app.recentNew.add (epochTime(), msg.newCount)
   of pmFeedError:
-    inc app.feedsFailed
     app.showError(msg.error)
   of pmCycleDone:
     discard
@@ -456,6 +469,14 @@ proc handleTextInput(app: var AppState, gfx: Gfx, worker: Poller) =
     else: discard
   if changed and isSearch: app.searchDirtyAt = app.time
 
+type CaptionButton = enum cbNone, cbMinimize, cbMaximize, cbClose
+
+proc captionButtonAt(x, y, viewW: float32): CaptionButton =
+  ## Welcher Fensterknopf liegt unter dem DIP-Punkt (x, y)?
+  if y < 0 or y >= TitleBarDip: return cbNone
+  let i = int((x - (viewW - 3 * CaptionButtonDip)) / CaptionButtonDip)
+  if x < viewW - 3 * CaptionButtonDip or i > 2: cbNone else: [cbMinimize, cbMaximize, cbClose][i]
+
 proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
   let toDip = 96.0'f32 / input.dpi
   let mx = input.mouseX.float32 * toDip
@@ -468,6 +489,8 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
     let wy = input.wheelY.float32 * toDip
     if app.ui.panel != pkNone and app.ui.overUi(wx, wy):
       app.ui.scrollBy(input.wheelNotches)
+    elif GetKeyState(VK_CONTROL) < 0:
+      app.stepGlass(input.wheelNotches, input.hwnd)   # Strg+Rad: Glasstaerke
     else:
       app.cam = app.cam.zoomAt(pow(ZoomPerNotch, input.wheelNotches), wx, wy)
       app.camMoving = false
@@ -485,6 +508,7 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
     for k in input.keys:
       case k.vk
       of VK_F12: app.showDebug = not app.showDebug
+      of ord('G'): app.setGlass(not app.cfg.glass, input.hwnd)
       of VK_SPACE:
         # Auto-Zoom auf den aktivsten Cluster; weiteres Leertaste-Druecken wandert
         # durch die Rangliste, nach dem letzten Cluster zurueck zur Uebersicht
@@ -532,6 +556,14 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
   if input.clicked:
     let cx = input.clickX.float32 * toDip
     let cy = input.clickY.float32 * toDip
+    let cap = captionButtonAt(cx, cy, gfx.dipWidth)
+    if cap != cbNone:
+      case cap
+      of cbMinimize: ShowWindow(input.hwnd, SW_MINIMIZE)
+      of cbMaximize: ShowWindow(input.hwnd, if IsZoomed(input.hwnd) != 0: SW_RESTORE else: SW_MAXIMIZE)
+      of cbClose: PostMessageW(input.hwnd, WM_CLOSE, 0, 0)
+      of cbNone: discard
+      return
     let act = app.ui.hit(cx, cy)
     let nearest = nearestNode(app.graph, app.cam, cx, cy, 100000)
     var nearestDist = -1.0
@@ -576,11 +608,70 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
 
 # --- Zeichnen ------------------------------------------------------------------------
 
+proc drawTitleBar(app: AppState, gfx: Gfx, small: Com, w: float32, hover: CaptionButton) =
+  ## Eigene Titelleiste im Glas: Name links, Minimieren/Maximieren/Schliessen rechts.
+  gfx.setColor(rgba(1, 1, 1, 0.05))
+  gfx.fillRect(RectF(left: 0, top: 0, right: w, bottom: TitleBarDip))
+  gfx.setColor(rgba(0.82, 0.74, 0.58, 0.9))
+  gfx.drawText("Myzel-Reader", small, RectF(left: 14, top: 6, right: 300, bottom: TitleBarDip))
+  let maximized = IsZoomed(input.hwnd) != 0
+  for b in [cbMinimize, cbMaximize, cbClose]:
+    let x0 = w - (4 - b.ord).float32 * CaptionButtonDip
+    let r = RectF(left: x0, top: 0, right: x0 + CaptionButtonDip, bottom: TitleBarDip)
+    if hover == b:
+      gfx.setColor(if b == cbClose: rgba(0.90, 0.25, 0.22, 0.85) else: rgba(1, 1, 1, 0.12))
+      gfx.fillRect(r)
+    gfx.setColor(rgba(0.92, 0.88, 0.76, 0.95))
+    let cx = x0 + CaptionButtonDip / 2
+    let cy = TitleBarDip / 2
+    case b
+    of cbMinimize:
+      gfx.fillRect(RectF(left: cx - 5, top: cy, right: cx + 5, bottom: cy + 1))
+    of cbMaximize:
+      if maximized:
+        gfx.strokeRect(RectF(left: cx - 5, top: cy - 3, right: cx + 3, bottom: cy + 5))
+        gfx.strokeRect(RectF(left: cx - 3, top: cy - 5, right: cx + 5, bottom: cy + 3))
+      else:
+        gfx.strokeRect(RectF(left: cx - 5, top: cy - 5, right: cx + 5, bottom: cy + 5))
+    of cbClose:
+      for sign in [1'f32, -1'f32]:
+        let c = 0.70710678'f32   # 45 Grad
+        gfx.setTransform(Matrix3x2(m11: c, m12: sign * c, m21: -sign * c, m22: c, dx: cx, dy: cy))
+        gfx.fillRect(RectF(left: -7, top: -0.6, right: 7, bottom: 0.6))
+      gfx.setTransform(IdentityMatrix)
+    of cbNone: discard
+  # Glasrand und Glanzkante des Fensters
+  gfx.setColor(rgba(1, 1, 1, 0.16))
+  let r = if maximized: 0'f32 else: CornerRadiusDip
+  let h = gfx.dipHeight
+  if r == 0:
+    gfx.strokeRect(RectF(left: 0.5, top: 0.5, right: w - 0.5, bottom: h - 0.5))
+  else:
+    # Rundrum-Kontur aus Geraden und Viertelkreis-Beziers
+    let k = r * 0.5523'f32
+    let (x0, y0, x1, y1) = (0.5'f32, 0.5'f32, w - 0.5'f32, h - 0.5'f32)
+    var path = gfx.newPath()
+    path.beginFigure(x0 + r, y0)
+    path.bezierTo(x0 + r, y0, x1 - r, y0, x1 - r, y0)
+    path.bezierTo(x1 - r + k, y0, x1, y0 + r - k, x1, y0 + r)
+    path.bezierTo(x1, y0 + r, x1, y1 - r, x1, y1 - r)
+    path.bezierTo(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1)
+    path.bezierTo(x1 - r, y1, x0 + r, y1, x0 + r, y1)
+    path.bezierTo(x0 + r - k, y1, x0, y1 - r + k, x0, y1 - r)
+    path.bezierTo(x0, y1 - r, x0, y0 + r, x0, y0 + r)
+    path.bezierTo(x0, y0 + r - k, x0 + r - k, y0, x0 + r, y0)
+    path.endFigure()
+    var geo = path.finish()
+    gfx.drawGeometry(geo, 1.0)
+    comRelease(geo)
+
 proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
     fonts: LabelFonts) =
   app.hyphaCache.updateCache(app.hyphae, gfx, app.cam, app.sproutT)
   gfx.beginDraw()
-  gfx.clear(Soil)
+  # Glas: Toenung mit Alpha (vormultipliziert), das DWM blurt dahinter; ohne Glas deckend
+  let a = if app.cfg.glass: app.cfg.glassAlpha.float32 else: 1.0'f32
+  gfx.clear(rgba(Soil.r * a, Soil.g * a, Soil.b * a, a))
   let w = gfx.dipWidth
   let h = gfx.dipHeight
 
@@ -611,11 +702,15 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
   # Bildschirm-Overlay
   gfx.setTransform(IdentityMatrix)
   gfx.setColor(rgba(0, 0, 0, 0.35))
-  gfx.fillRect(RectF(left: 12, top: 12, right: 628, bottom: 76))
+  gfx.fillRect(RectF(left: 12, top: TitleBarDip + 8, right: 628, bottom: TitleBarDip + 72))
   gfx.setColor(rgba(0.82, 0.74, 0.58))
-  gfx.drawText("Myzel-Reader", hud, RectF(left: 20, top: 16, right: 380, bottom: 44))
+  gfx.drawText("Myzel-Reader", hud, RectF(left: 20, top: TitleBarDip + 12, right: 380, bottom: TitleBarDip + 40))
   gfx.setColor(rgba(0.70, 0.66, 0.55))
-  gfx.drawText(app.status, small, RectF(left: 20, top: 46, right: 620, bottom: 70))
+  gfx.drawText(app.status, small, RectF(left: 20, top: TitleBarDip + 42, right: 620, bottom: TitleBarDip + 66))
+
+  # Titelleiste mit Fensterknoepfen
+  app.drawTitleBar(gfx, small, w,
+    captionButtonAt(input.mouseX.float32 * 96 / input.dpi, input.mouseY.float32 * 96 / input.dpi, w))
 
   # UI: Toolbar und Panel
   var info = ""
@@ -647,20 +742,20 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
 
   if app.showDebug:
     gfx.setColor(rgba(0, 0, 0, 0.45))
-    gfx.fillRect(RectF(left: 12, top: 84, right: 392, bottom: 252))
+    gfx.fillRect(RectF(left: 12, top: TitleBarDip + 80, right: 392, bottom: TitleBarDip + 248))
     gfx.setColor(rgba(0.60, 0.85, 0.60))
     gfx.drawText(&"{app.fps.int} FPS | CPU {app.cpuMs:.1f} ms | Draw-Calls: {gfx.drawCalls}",
-      small, RectF(left: 20, top: 88, right: 384, bottom: 110))
+      small, RectF(left: 20, top: TitleBarDip + 84, right: 384, bottom: TitleBarDip + 106))
     gfx.drawText(&"Faeden {app.stageMs[0]:.1f} Frucht {app.stageMs[1]:.1f} Knoten {app.stageMs[2]:.1f} " &
       &"Labels {app.stageMs[3]:.1f} UI {app.stageMs[4]:.1f} End {app.stageMs[5]:.1f} ms | " &
       &"{app.visibleNodes}/{app.graph.nodes.len} sichtbar | Zoom {app.cam.zoom:.2f} | DPI {input.dpi.int}", small,
-      RectF(left: 20, top: 110, right: 384, bottom: 132))
+      RectF(left: 20, top: TitleBarDip + 106, right: 384, bottom: TitleBarDip + 128))
     if app.lastClick.len > 0:
-      gfx.drawText(app.lastClick, small, RectF(left: 20, top: 156, right: 384, bottom: 196))
+      gfx.drawText(app.lastClick, small, RectF(left: 20, top: TitleBarDip + 152, right: 384, bottom: TitleBarDip + 192))
     if app.lastError.len > 0:
       gfx.setColor(rgba(0.90, 0.55, 0.50))
       gfx.drawText("Fehler: " & app.lastError, small,
-        RectF(left: 20, top: 198, right: 384, bottom: 248))
+        RectF(left: 20, top: TitleBarDip + 194, right: 384, bottom: TitleBarDip + 244))
 
   # Hinweis oder Fehler (auch ohne Debug-Overlay sichtbar)
   if app.time < app.toastUntil and app.toast.len > 0:
@@ -711,6 +806,8 @@ proc run() =
     comRelease(fonts.node)
     comRelease(fonts.fruit)
 
+  useDarkTitleBar(hwnd)
+  discard enableBlurBehind(hwnd, cfg.glass)
   let gfx = newGfx(cast[pointer](hwnd), input.widthPx, input.heightPx, input.dpi)
   defer: gfx.destroy()
 

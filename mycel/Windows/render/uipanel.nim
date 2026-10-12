@@ -7,7 +7,7 @@
 ## Textlayouts werden gecacht statt pro Frame neu erstellt.
 import std/[strformat, strutils, tables, unicode]
 import ../[poller, textfield, textutil]
-import ../win32/[com, d2d, dwrite]
+import ../win32/[com, d2d, dwrite, window]
 
 type
   UiFont* = enum
@@ -68,7 +68,7 @@ const
   TextMuted = rgba(0.62, 0.58, 0.48)
   TextAccent = rgba(0.98, 0.90, 0.66)
   TextDanger = rgba(0.92, 0.56, 0.50)
-  PanelBg = rgba(0.045, 0.055, 0.035, 0.96)
+  PanelBg = rgba(0.045, 0.055, 0.035, 0.74)   # Glas: Hintergrund scheint durch
   Border = rgba(0.80, 0.72, 0.56, 0.35)
   ButtonBg = rgba(0.80, 0.72, 0.56, 0.14)
   ButtonHover = rgba(0.80, 0.72, 0.56, 0.30)
@@ -201,13 +201,13 @@ proc textInput(ui: Ui, r: RectF, field: TextField, focused: bool,
 proc drawToolbar*(ui: Ui, viewW: float32, searchInfo: string) =
   ## Suchfeld und Panel-Schalter oben rechts.
   let right = viewW - 12
-  let btnSettings = RectF(left: right - 112, top: 12, right: right, bottom: 42)
-  let btnFeeds = RectF(left: btnSettings.left - 70, top: 12, right: btnSettings.left - 8, bottom: 42)
-  let field = RectF(left: btnFeeds.left - 8 - 300, top: 12, right: btnFeeds.left - 8, bottom: 42)
+  let btnSettings = RectF(left: right - 112, top: TitleBarDip + 8, right: right, bottom: TitleBarDip + 38)
+  let btnFeeds = RectF(left: btnSettings.left - 70, top: TitleBarDip + 8, right: btnSettings.left - 8, bottom: TitleBarDip + 38)
+  let field = RectF(left: btnFeeds.left - 8 - 300, top: TitleBarDip + 8, right: btnFeeds.left - 8, bottom: TitleBarDip + 38)
   ui.textInput(field, ui.search, ui.focus == fcSearch, "Suche (S) ...",
     Action(kind: akFocusSearch))
   if ui.search.text.len > 0:
-    ui.button(RectF(left: field.right - 26, top: 16, right: field.right - 4, bottom: 38),
+    ui.button(RectF(left: field.right - 26, top: TitleBarDip + 12, right: field.right - 4, bottom: TitleBarDip + 34),
       "x", Action(kind: akClearSearch), ufSmall)
   ui.button(btnFeeds, "Feeds", Action(kind: akToolFeeds))
   ui.button(btnSettings, "Einstellungen", Action(kind: akToolSettings))
@@ -220,14 +220,16 @@ proc drawToolbar*(ui: Ui, viewW: float32, searchInfo: string) =
 
 proc panelRect*(viewW, viewH: float32, collapsed: bool): RectF =
   ## Rechteck des rechten Panels (eingeklappt: nur die Kopfzeile).
-  RectF(left: viewW - 12 - PanelWidth, top: 66, right: viewW - 12,
-    bottom: if collapsed: 66 + HeaderH else: viewH - 12)
+  RectF(left: viewW - 12 - PanelWidth, top: TitleBarDip + 54, right: viewW - 12,
+    bottom: if collapsed: TitleBarDip + 54 + HeaderH else: viewH - 12)
 
 proc beginPanel(ui: Ui, r: RectF, title: string) =
   ui.gfx.setColor(PanelBg)
   ui.gfx.fillRect(r)
   ui.gfx.setColor(Border)
   ui.gfx.strokeRect(r)
+  ui.gfx.setColor(rgba(1, 1, 1, 0.07))   # Glanzkante oben
+  ui.gfx.fillRect(RectF(left: r.left, top: r.top, right: r.right, bottom: r.top + 34))
   ui.areas.add r
   discard ui.drawText(r.left + 12, r.top + 7, r.right - r.left - 90, title, ufTitle, TextAccent)
   ui.button(RectF(left: r.right - 56, top: r.top + 5, right: r.right - 32, bottom: r.top + 29),

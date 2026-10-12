@@ -11,10 +11,12 @@ type
     feedDaemon*: string        ## "auto" (lokalen Daemon nutzen, wenn er laeuft), "remote" (externer) oder "never"
     daemonUrl*, daemonToken*: string  ## feedDaemon = "remote": Basis-URL und Bearer-Token des externen Daemons
     daemonInsecure*: bool      ## ... dessen nicht vertrauenswuerdiges TLS-Zertifikat akzeptieren
+    glass*: bool               ## Milchglas-Fenster (Blur hinter dem Fenster plus transparente Toenung)
+    glassAlpha*: float         ## Deckkraft der Fensterflaeche 0.25 .. 1
 
 func defaultConfig*(): Config =
   Config(pollIntervalMin: 15, rotDays: 7, simThreshold: 0.30, windowHours: 72,
-    feedDaemon: "auto")
+    feedDaemon: "auto", glass: true, glassAlpha: 0.72)
 
 proc appDataDir*(): string =
   ## Datenverzeichnis der Anwendung (%APPDATA%\MyzelReader).
@@ -37,6 +39,8 @@ proc loadConfigFrom*(path: string): Config =
     result.daemonUrl = j{"daemonUrl"}.getStr(result.daemonUrl)
     result.daemonToken = j{"daemonToken"}.getStr(result.daemonToken)
     result.daemonInsecure = j{"daemonInsecure"}.getBool(result.daemonInsecure)
+    result.glass = j{"glass"}.getBool(result.glass)
+    result.glassAlpha = clamp(j{"glassAlpha"}.getFloat(result.glassAlpha), 0.25, 1.0)
   except CatchableError:
     result = defaultConfig()
   result.pollIntervalMin = max(result.pollIntervalMin, 1)
@@ -52,7 +56,9 @@ proc saveConfigTo*(c: Config, path: string) =
     "feedDaemon": c.feedDaemon,
     "daemonUrl": c.daemonUrl,
     "daemonToken": c.daemonToken,
-    "daemonInsecure": c.daemonInsecure}))
+    "daemonInsecure": c.daemonInsecure,
+    "glass": c.glass,
+    "glassAlpha": c.glassAlpha}))
 
 proc loadConfig*(): Config = loadConfigFrom(configPath())
 proc saveConfig*(c: Config) = saveConfigTo(c, configPath())
