@@ -297,3 +297,9 @@ suite "standalone parser":
     check parsed.ok and parsed.items.len == 1
     check parsed.items[0].title == "München" and parsed.items[0].feedUrl == "http://x/feed"
     check not parseFeed("<html/>").ok
+
+suite "computeErrorBackoffSec: transport failures":
+  test "the first retry waits the plain interval, doubling starts with the second":
+    check computeErrorBackoffSec(FeedState(consecutiveErrorCount: 1), 600, firstRetryAtBase = true) == 600
+    check computeErrorBackoffSec(FeedState(consecutiveErrorCount: 2), 600, firstRetryAtBase = true) == 1200
+    check computeErrorBackoffSec(FeedState(consecutiveErrorCount: 1), 600) == 1200

@@ -7,13 +7,14 @@
 ## feedcore's fetcher keeps its state in process globals (one fetch in flight at a time), which is why
 ## everything runs here. Idle cost is zero: with nothing due the thread sleeps in
 ## WaitForMultipleObjects(INFINITE), otherwise exactly until the next feed or delivery is due.
-import std/[tables, os]
+import std/[tables, os, json, strutils, sequtils]
 import winim/lean
 import feedcore/[fetcher, types, statestore]
 import ./[common, registry, feedstore, sinks]
 
 const
-  UserAgent = "FeedDaemon/0.1"
+  UserAgentBase = "FeedDaemon/0.1"
+  FallbackIntervalSec = 900 # only for a feed without its own interval; every subscribed feed has one
   FetchTimeoutSec = 15
   DeliverBatch = 2000
   # fetchAllAsync's own deadline is per request; this bounds the whole cycle and the shutdown wait
@@ -43,12 +44,23 @@ proc waitFetch(): tuple[ok: bool, results: seq[FeedResult]] =
 
 # -- Fetch ------------------------------------------------------------------------------
 
+proc userAgent(): string =
+  ## "FeedDaemon/0.1", plus "(+contact)" when config.json has a "contact" (a URL or e-mail address) so
+  ## the operator of a feed host can reach whoever is behind the traffic.
+  result = UserAgentBase
+  try:
+    let cfg = parseJson(readFile(dataDir() / "config.json"))
+    let contact = cfg{"contact"}.getStr().strip()
+    if contact.len > 0 and contact.len <= 200 and not contact.anyIt(it < ' '):
+      result.add " (+" & contact & ")"
+  except CatchableError: discard
+
 proc fetchPhase() =
   let (due, _) = storeDueFeeds()
   if due.len == 0: return
   var urls: seq[string]
   var policy = FetchPolicy(timeoutSec: FetchTimeoutSec, maxItemsPerFeed: 60, maxAgeSeconds: maxAgeSeconds(),
-                           notFoundThreshold: 8, baseIntervalSec: 900, userAgent: UserAgent, maxWorkers: 6,
+                           notFoundThreshold: 8, baseIntervalSec: FallbackIntervalSec, userAgent: userAgent(), maxWorkers: 6,
                            jitterPercent: 10)
   for d in due:
     urls.add d.url

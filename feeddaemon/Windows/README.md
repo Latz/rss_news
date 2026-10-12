@@ -12,10 +12,11 @@ See `usage.md` for the design and how an app uses it.
 `feeddaemonctl.exe` is the control window: service state, Start/Stop/Install/Uninstall (UAC prompt; keep it next to
 `feeddaemon.exe`), the programs registered at the daemon with their delivery status, the feeds of the selected one,
 "Refresh now", and shortcuts to the log and data folder. It shows the apps of the user it runs as (`status` is per user).
+One tab per daemon: "Local" plus one per external daemon (the Linux feeddaemon over HTTP; "Add daemon..." asks for name, URL, token, optional untrusted-certificate flag; stored in `%APPDATA%/FeedDaemon/feeddaemonctl.json`). An external tab shows the program of its token, its feeds and "Refresh now"; the retention field is read-only there.
 
 Build: `nimble build`. Test: `nimble test` (starts the daemon in console mode on a private pipe, restarts it twice).
 Everything the daemon owns lives in `%ProgramData%\FeedDaemon`: `store.db`, `registry.json`, `feedstate.json`,
-`feeddaemon.log`, optional `config.json` (`{"retention_days": 30}`, 1..60). The value can be changed in feeddaemonctl ("Keep headlines for (days)") or over the pipe with `get_config` / `set_config` (`{"action":"set_config","retention_days":N}`).
+`feeddaemon.log`, optional `config.json` (`{"retention_days": 30, "contact": "https://example.org/you"}`; retention 1..60; `contact` is appended to the User-Agent as `(+contact)` so feed hosts can reach you). The value can be changed in feeddaemonctl ("Keep headlines for (days)") or over the pipe with `get_config` / `set_config` (`{"action":"set_config","retention_days":N}`).
 
 ## Pipe protocol
 

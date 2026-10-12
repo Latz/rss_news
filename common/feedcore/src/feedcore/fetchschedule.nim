@@ -39,14 +39,17 @@ proc withJitter*(next, now: Time, percent: int, seed: int64): Time =
   let factor = (rng.rand(2.0) - 1.0) * percent.float / 100.0
   now + initDuration(seconds = int64(wait.float * (1.0 + factor)))
 
-proc computeErrorBackoffSec*(state: FeedState, baseIntervalSec: int): int =
+proc computeErrorBackoffSec*(state: FeedState, baseIntervalSec: int, firstRetryAtBase = false): int =
   ## Doubles per consecutive error, capped at MaxErrorBackoffSec -- but never
   ## below the feed's own interval, so a long per-feed interval is not retried
   ## sooner after an error than after a success. The cap is applied in float
   ## space: a long outage makes pow() huge, and converting that to int first
   ## overflows (negative result = "check again right now").
+  ## `firstRetryAtBase`: the first failure is retried after the plain interval and doubling starts with
+  ## the second -- for transient transport failures (DNS, connect, timeout), which are not the
+  ## server's doing.
   let floor = max(baseIntervalSec, 0)
-  let grown = min(baseIntervalSec.float * pow(ErrorGrowthFactor, state.consecutiveErrorCount.float),
+  let grown = min(baseIntervalSec.float * pow(ErrorGrowthFactor, max(state.consecutiveErrorCount - (if firstRetryAtBase: 1 else: 0), 0).float),
                   MaxErrorBackoffSec.float)
   max(int(grown), floor)
 

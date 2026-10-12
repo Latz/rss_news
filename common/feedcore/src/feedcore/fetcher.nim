@@ -154,7 +154,7 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
   except CatchableError as err:
     newState.consecutiveErrorCount.inc
     newState.nextEligibleCheck = args.now + initDuration(
-      seconds = computeErrorBackoffSec(newState, intervalSec))
+      seconds = computeErrorBackoffSec(newState, intervalSec, firstRetryAtBase = err of TransportError))
     result = FeedResult(url: url, ok: false, error: err.msg.splitLines()[0], newState: newState)
 
 proc fetchWorker(args: FetchArgs) {.thread.} =
