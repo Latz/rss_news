@@ -114,6 +114,19 @@ proc queryRawHeaders(hRequest: HINTERNET): string =
     return ""
   $wideBuf
 
+proc buildHeaderBlock*(extraHeaders: seq[string], etag = "", lastModified = ""): string =
+  ## The CRLF-terminated request header block. Raises WinHttpError if any header contains CR, LF or NUL,
+  ## which would split the request or inject headers (etag/lastModified come from server responses,
+  ## extraHeaders may carry a caller-supplied token).
+  var lines: seq[string] = @["Accept-Encoding: gzip, deflate, br"]
+  lines.add(extraHeaders)
+  if etag.len > 0: lines.add("If-None-Match: " & etag)
+  if lastModified.len > 0: lines.add("If-Modified-Since: " & lastModified)
+  for line in lines:
+    if line.find({'\r', '\n', '\0'}) >= 0:
+      raise newException(WinHttpError, "invalid control character in request header")
+  lines.join("\r\n") & "\r\n"
+
 proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: string = "",
                   lastModified: string = "", extraHeaders: seq[string] = @[],
                   reqBody: string = "", ignoreCertErrors = false,
@@ -182,17 +195,14 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
   # Accept-Encoding is sent explicitly below, the response body comes back
   # exactly as the server sent it, and compression.decompressBody handles
   # all three encodings uniformly (see there).
-  var headerLines: seq[string] = @["Accept-Encoding: gzip, deflate, br"]
-  headerLines.add(extraHeaders)
-  if etag.len > 0: headerLines.add("If-None-Match: " & etag)
-  if lastModified.len > 0: headerLines.add("If-Modified-Since: " & lastModified)
-  let headerBlock = if headerLines.len > 0: headerLines.join("\r\n") & "\r\n" else: ""
+  let headerBlock = buildHeaderBlock(extraHeaders, etag, lastModified)
   let wHeaders = newWideCString(headerBlock)
 
   let bodyPtr: pointer = if reqBody.len > 0: unsafeAddr reqBody[0] else: nil
   let bodyLen = DWORD(reqBody.len)
   proc send(): bool =
-    WinHttpSendRequest(hRequest, wHeaders, DWORD(headerBlock.len),
+    # Length -1: wHeaders is null-terminated UTF-16 (headerBlock.len counts UTF-8 bytes, not wide chars).
+    WinHttpSendRequest(hRequest, wHeaders, DWORD(-1),
                        bodyPtr, bodyLen, bodyLen, DWORD_PTR(0)) != 0
   var sent = send()
   if not sent and GetLastError() == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED:

@@ -1,4 +1,4 @@
-import std/tables
+import std/[tables, strutils]
 import unittest2
 import winhttp_backend
 
@@ -83,3 +83,28 @@ suite "winhttp.httpRequest URL validation":
 
   test "missing host raises WinHttpError":
     check rejects("http:///feed")
+
+suite "winhttp.buildHeaderBlock":
+  test "always asks for compressed encodings and ends with CRLF":
+    check buildHeaderBlock(@[]) == "Accept-Encoding: gzip, deflate, br\r\n"
+
+  test "adds conditional headers only when non-empty":
+    check buildHeaderBlock(@[], "\"abc\"", "") ==
+      "Accept-Encoding: gzip, deflate, br\r\nIf-None-Match: \"abc\"\r\n"
+    check "If-Modified-Since: x" in buildHeaderBlock(@[], "", "x")
+
+  test "keeps extra headers in order":
+    check buildHeaderBlock(@["A: 1", "B: 2"]) ==
+      "Accept-Encoding: gzip, deflate, br\r\nA: 1\r\nB: 2\r\n"
+
+  test "CR/LF/NUL in an extra header raises WinHttpError":
+    expect WinHttpError: discard buildHeaderBlock(@["Authorization: Bearer x\r\nX-Evil: 1"])
+    expect WinHttpError: discard buildHeaderBlock(@["A: b\nC: d"])
+    expect WinHttpError: discard buildHeaderBlock(@["A: b\0c"])
+
+  test "CR/LF in etag or lastModified raises WinHttpError":
+    expect WinHttpError: discard buildHeaderBlock(@[], "\"a\"\r\nX: 1")
+    expect WinHttpError: discard buildHeaderBlock(@[], "", "x\ny")
+
+  test "non-ASCII values are accepted":
+    check "Ünï" in buildHeaderBlock(@["X-Name: Ünï"])
