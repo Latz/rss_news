@@ -14,22 +14,10 @@ export httptypes
 export winhttp
 
 const
-  WINHTTP_ACCESS_TYPE_DEFAULT_PROXY = DWORD(0)
-  WINHTTP_FLAG_SECURE               = DWORD(0x00800000)
-  WINHTTP_OPTION_CONNECT_TIMEOUT    = DWORD(3)
-  WINHTTP_OPTION_SEND_TIMEOUT       = DWORD(5)
-  WINHTTP_OPTION_RECEIVE_TIMEOUT    = DWORD(6)
-  WINHTTP_OPTION_REDIRECT_POLICY    = DWORD(88)
-  WINHTTP_OPTION_REDIRECT_POLICY_NEVER = DWORD(0)
-  WINHTTP_OPTION_SECURITY_FLAGS     = DWORD(31)
-  MaxRedirectHops                   = 8
-  WINHTTP_OPTION_CLIENT_CERT_CONTEXT = DWORD(47)
-  ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED = DWORD(12044)
-  # SECURITY_FLAG_IGNORE_UNKNOWN_CA | _WRONG_USAGE | _CERT_CN_INVALID | _CERT_DATE_INVALID
-  IgnoreCertErrors                  = DWORD(0x100 or 0x200 or 0x1000 or 0x2000)
-  WINHTTP_QUERY_STATUS_CODE         = DWORD(19)
-  WINHTTP_QUERY_RAW_HEADERS_CRLF    = DWORD(22)
-  WINHTTP_QUERY_FLAG_NUMBER         = DWORD(0x20000000)
+  MaxRedirectHops = 8
+  # Accept an unknown CA, wrong usage, a mismatching name and an expired certificate.
+  IgnoreCertErrors = DWORD(SECURITY_FLAG_IGNORE_UNKNOWN_CA or SECURITY_FLAG_IGNORE_CERT_WRONG_USAGE or
+                           SECURITY_FLAG_IGNORE_CERT_CN_INVALID or SECURITY_FLAG_IGNORE_CERT_DATE_INVALID)
 
 ## App name/version/contact sent as the User-Agent to every feed host, per
 ## RSS/HTTP best practice so a host operator can identify and contact the
@@ -189,7 +177,7 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
 
   let wVerb    = newWideCString(verb)
   let wPath    = newWideCString(path)
-  let flags    = if isHttps: WINHTTP_FLAG_SECURE else: DWORD(0)
+  let flags    = if isHttps: DWORD(WINHTTP_FLAG_SECURE) else: DWORD(0)
   let hRequest = WinHttpOpenRequest(hConnect, wVerb, wPath,
                                      LPCWSTR(nil), LPCWSTR(nil),
                                      nil, flags)
@@ -204,7 +192,7 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
     raise newException(WinHttpError, "WinHttpSetTimeouts failed (error " & $GetLastError() & ")")
   if manualRedirects:
     # Must not fail silently: httpGet relies on seeing each 3xx to detect permanent redirects.
-    var policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+    var policy = DWORD(WINHTTP_OPTION_REDIRECT_POLICY_NEVER) # a DWORD: the option checks the size
     if WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, addr policy, DWORD(sizeof(policy))) == 0:
       raise newException(WinHttpError, "setting the redirect policy failed (error " & $GetLastError() & ")")
   if ignoreCertErrors and isHttps:
