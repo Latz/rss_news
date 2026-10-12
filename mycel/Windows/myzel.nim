@@ -623,8 +623,10 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
 
 proc drawTitleBar(app: AppState, gfx: Gfx, small: Com, w: float32, hover: CaptionButton) =
   ## Eigene Titelleiste im Glas: Name links, Minimieren/Maximieren/Schliessen rechts.
-  gfx.setColor(rgba(1, 1, 1, 0.05))
+  gfx.setColor(rgba(0.075, 0.085, 0.060))   # deckend, kein Glas in der Titelleiste
   gfx.fillRect(RectF(left: 0, top: 0, right: w, bottom: TitleBarDip))
+  gfx.setColor(rgba(1, 1, 1, 0.08))
+  gfx.fillRect(RectF(left: 0, top: TitleBarDip - 1, right: w, bottom: TitleBarDip))
   gfx.setColor(rgba(0.82, 0.74, 0.58, 0.9))
   gfx.drawText("Myzel-Reader", small, RectF(left: 14, top: 6, right: 300, bottom: TitleBarDip))
   let maximized = IsZoomed(input.hwnd) != 0
