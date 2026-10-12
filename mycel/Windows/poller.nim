@@ -3,8 +3,8 @@
 ##
 ## Der Worker besitzt eine eigene DB-Verbindung und kommuniziert mit der UI
 ## ausschliesslich ueber die `SafeQueue`s (keine geteilten Graph-Daten).
-import std/[atomics, monotimes, os, strutils, tables, times]
-import aging, config, db, feeds, graph, ingest, layout, queues, remotedaemon
+import std/[atomics, monotimes, os, strformat, strutils, tables, times]
+import aging, config, db, feeds, graph, ingest, layout, log, queues, remotedaemon
 import feedlink, feedadapter
 import feedbackend except FeedInfo
 
@@ -107,16 +107,19 @@ proc pushFeeds(db: Db, ctx: PollerCtx) =
       enabled: r[3] == "1", lastError: r[4], articles: parseInt(r[5]))
   ctx.msgs.push PollMsg(kind: pmFeeds, feeds: list)
 
-proc pushSnapshot(db: Db, ctx: PollerCtx, prev: var PosMap, incremental: bool) =
+proc pushSnapshot(db: Db, ctx: PollerCtx, prev: var PosMap, incremental: bool,
+    limit = 2000) =
   ## Laedt die juengsten Artikel, baut Graph, Alterung und Layout und schickt
   ## den Snapshot. Inkrementell (Positionen bekannt) bleibt das Layout ruhig.
+  let t0 = getMonoTime()
   var recs: seq[ArticleRec]
   for r in db.query("""SELECT id, feed_id, title, COALESCE(summary, ''),
       COALESCE(link, ''), COALESCE(published, 0) FROM articles
-      ORDER BY published DESC LIMIT 2000"""):
+      ORDER BY published DESC LIMIT ?""", $limit):
     recs.add ArticleRec(id: parseBiggestInt(r[0]), feedId: parseInt(r[1]),
       title: r[2], summary: r[3], link: r[4], published: parseBiggestInt(r[5]))
   var g = buildGraph(recs, ctx.params, loadAttention(db))
+  let tBuild = (getMonoTime() - t0).inMilliseconds
   g.applyAging(nowUnix(), ctx.rotDays)
   let known = prev
   if incremental and prev.len > 0:
@@ -126,6 +129,7 @@ proc pushSnapshot(db: Db, ctx: PollerCtx, prev: var PosMap, incremental: bool) =
   g.markSprouts(known)
   prev = g.positions()
   ctx.msgs.push PollMsg(kind: pmGraph, graph: g)
+  logLine(&"Snapshot: {g.nodes.len} Knoten, Graph {tBuild} ms, gesamt {(getMonoTime() - t0).inMilliseconds} ms")
 
 proc reportError(ctx: PollerCtx, text: string) =
   ctx.msgs.push PollMsg(kind: pmFeedError, error: text)
@@ -176,7 +180,10 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
     return
   var prev: PosMap
   try:
-    pushSnapshot(db, ctx, prev, false)  # vorhandene Artikel sofort anzeigen
+    # Erst ein kleiner Graph (Aehnlichkeit/Layout wachsen quadratisch), damit sofort etwas
+    # zu sehen ist; danach der volle Bestand.
+    pushSnapshot(db, ctx, prev, false, limit = 300)
+    pushSnapshot(db, ctx, prev, true)
     pushFeeds(db, ctx)
   except CatchableError as e:
     ctx.reportError "Graph: " & e.msg

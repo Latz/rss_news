@@ -3,7 +3,7 @@
 ## Fenster + Direct2D-Rendering des Pilznetzes, Zoom/Pan, SQLite und Feed-Abruf
 ## im Worker-Thread, UI-Panels (Feeds, Einstellungen, Story) und Suche, die das
 ## Netz nur fuer die Treffer neu waechst (Subnetz-Modus).
-import std/[algorithm, math, monotimes, os, strformat, strutils, tables, times, unicode]
+import std/[algorithm, math, monotimes, os, sequtils, strformat, strutils, tables, times, unicode]
 import winim/lean
 import anim, config, db, defaults, graph, layout, log, poller, scene, synth, textfield, textutil
 import aging
@@ -25,6 +25,7 @@ const
   CamRate = 5.0'f32           # Geschwindigkeit der Kamerafahrt
   SearchMaxRot = 0.45'f32     # Suchtreffer "erwachen": nie staerker verrottet
   FruitHitScale = 0.9'f32
+  FocusZoom = 1.6'f32  ## Mindest-Zoom nach Klick auf einen Knoten
   ToastSeconds = 6.0'f32
 
 type
@@ -46,6 +47,7 @@ type
     status: string
     feedSource: string          # Quelle der Artikel (Daemon oder eigener Abruf)
     feedsOk, feedsFailed, newArticles: int
+    recentNew: seq[(float, int)]  # (Unix-Zeit, neue Artikel) je Abruf, fuer die Stundenanzeige
     lastError: string
     showDebug: bool
     visibleNodes: int
@@ -89,9 +91,14 @@ proc sourceName(app: AppState, feedId: int): string =
       return if f.title.len > 0: f.title else: hostOf(f.url)
   "Feed " & $feedId
 
+proc newLastHour(app: var AppState): int =
+  let cutoff = epochTime() - 3600
+  app.recentNew.keepItIf(it[0] >= cutoff)
+  for e in app.recentNew: result += e[1]
+
 proc updateStatus(app: var AppState) =
   app.status = &"Feeds: {app.feedsOk} ok, {app.feedsFailed} Fehler | " &
-    &"neue Artikel: {app.newArticles} | Knoten: {app.base.nodes.len}"
+    &"neue Artikel: {app.newArticles} (letzte Stunde: {app.newLastHour()}) | Knoten: {app.base.nodes.len}"
   if app.feedSource.len > 0: app.status.add " | " & app.feedSource
 
 proc rebuildHyphae(app: var AppState, gfx: Gfx) =
@@ -109,6 +116,16 @@ proc showError(app: var AppState, text: string) =
 proc moveCamera(app: var AppState, goal: Camera) =
   app.camGoal = goal
   app.camMoving = true
+
+proc focusNode(app: var AppState, idx: int, viewW, viewH: float32) =
+  ## Faehrt die Kamera sanft auf den Knoten und zoomt mindestens auf `FocusZoom`
+  ## (damit die Labels lesbar sind); staerkeres Heranzoomen bleibt erhalten.
+  let (px, py) = app.graph.nodes[idx].shownPos
+  var goal = app.cam
+  goal.zoom = clamp(max(app.cam.zoom, FocusZoom), MinZoom, MaxZoom)
+  goal.offsetX = viewW / 2 - px * goal.zoom
+  goal.offsetY = viewH / 2 - py * goal.zoom
+  app.moveCamera(goal)
 
 proc recreateGfx(app: var AppState, gfx: Gfx) =
   ## Baut das Grafikgeraet neu auf; bei Fehlschlag bleibt `gfx.ready` false und die
@@ -273,6 +290,7 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
   of pmFeedDone:
     inc app.feedsOk
     app.newArticles += msg.newCount
+    if msg.newCount > 0: app.recentNew.add (epochTime(), msg.newCount)
   of pmFeedError:
     inc app.feedsFailed
     app.showError(msg.error)
@@ -534,6 +552,7 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
         app.lastClick &= " -> Knoten"
         app.selectNode(worker, hit)
         app.openStory(hit)
+        app.focusNode(hit, gfx.dipWidth, gfx.dipHeight)
       else:
         # Fruchtkoerper unter dem Klick?
         let (wx, wy) = app.cam.screenToWorld(cx, cy)
@@ -549,6 +568,7 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
           let newest = app.graph.clusters[fruit].newest.int
           app.selectNode(worker, newest)
           app.openStory(newest)
+          app.focusNode(newest, gfx.dipWidth, gfx.dipHeight)
         else:
           app.lastClick &= &" -> leer (kein Knoten im Radius {HoverRadiusDip.int} DIP)"
           app.endSelection(worker)
@@ -694,7 +714,7 @@ proc run() =
   let gfx = newGfx(cast[pointer](hwnd), input.widthPx, input.heightPx, input.dpi)
   defer: gfx.destroy()
 
-  var app = AppState(cfg: cfg, status: "Feeds werden abgerufen ...", showDebug: true,
+  var app = AppState(cfg: cfg, status: "Graph wird aufgebaut ...", showDebug: true,
     labels: newLabelCache(), hover: -1, selectedIdx: -1, searchDirtyAt: -1,
     ui: newUi(gfx, dw))
   app.cam = initCamera(gfx.dipWidth, gfx.dipHeight)
