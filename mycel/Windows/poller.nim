@@ -123,7 +123,7 @@ proc pushSnapshot(db: Db, ctx: PollerCtx, prev: var PosMap, incremental: bool,
   g.applyAging(nowUnix(), ctx.rotDays)
   let known = prev
   if incremental and prev.len > 0:
-    layoutGraph(g, prev, 50, 3.0'f32)
+    layoutGraph(g, prev, 50, 3.0'f32, freezeKnown = true)
   else:
     layoutGraph(g, prev, 220)
   g.markSprouts(known)

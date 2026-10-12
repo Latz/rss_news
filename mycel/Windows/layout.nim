@@ -64,8 +64,9 @@ proc updateCentroids*(g: var Graph) =
     c.cx = sx / k
     c.cy = sy / k
 
-proc relax*(g: var Graph, iterations: int, startTemp = 14.0'f32) =
+proc relax*(g: var Graph, iterations: int, startTemp = 14.0'f32, frozen: seq[bool] = @[]) =
   ## Fuehrt `iterations` Schritte der Kraftsimulation aus (abkuehlende Schrittweite).
+  ## Knoten mit `frozen[i]` wirken auf andere, bewegen sich aber nicht.
   let n = g.nodes.len
   if n == 0: return
   var fx = newSeq[float32](n)
@@ -128,7 +129,7 @@ proc relax*(g: var Graph, iterations: int, startTemp = 14.0'f32) =
 
     for i in 0 ..< n:
       let mag = sqrt(fx[i] * fx[i] + fy[i] * fy[i])
-      if mag < 1e-6'f32: continue
+      if mag < 1e-6'f32 or (frozen.len > 0 and frozen[i]): continue
       let step = min(mag, temp)
       g.nodes[i].x += fx[i] / mag * step
       g.nodes[i].y += fy[i] / mag * step
@@ -139,10 +140,15 @@ proc positions*(g: Graph): PosMap =
   for n in g.nodes: result[n.id] = (x: n.x, y: n.y)
 
 proc layoutGraph*(g: var Graph, prev: PosMap, iterations: int,
-    startTemp = 14.0'f32) =
-  ## Komplettes Layout: Startpositionen setzen und relaxieren.
+    startTemp = 14.0'f32, freezeKnown = false) =
+  ## Komplettes Layout: Startpositionen setzen und relaxieren. Mit `freezeKnown`
+  ## bleiben Knoten aus `prev` exakt an ihrem Platz, nur neue Knoten finden ihren.
   seedPositions(g, prev)
-  relax(g, iterations, startTemp)
+  var frozen: seq[bool]
+  if freezeKnown:
+    frozen = newSeq[bool](g.nodes.len)
+    for i, n in g.nodes: frozen[i] = n.id in prev
+  relax(g, iterations, startTemp, frozen)
 
 proc markSprouts*(g: var Graph, known: PosMap) =
   ## Markiert Knoten, die im vorigen Snapshot fehlten, als sprossend: sie starten

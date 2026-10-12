@@ -25,7 +25,7 @@ const
   CamRate = 5.0'f32           # Geschwindigkeit der Kamerafahrt
   SearchMaxRot = 0.45'f32     # Suchtreffer "erwachen": nie staerker verrottet
   FruitHitScale = 0.9'f32
-  FocusZoom = 1.6'f32  ## Mindest-Zoom nach Klick auf einen Knoten
+  FocusZoom = 3.0'f32  ## Mindest-Zoom nach Klick auf einen Knoten
   ToastSeconds = 6.0'f32
 
 type
@@ -714,7 +714,7 @@ proc run() =
   let gfx = newGfx(cast[pointer](hwnd), input.widthPx, input.heightPx, input.dpi)
   defer: gfx.destroy()
 
-  var app = AppState(cfg: cfg, status: "Graph wird aufgebaut ...", showDebug: true,
+  var app = AppState(cfg: cfg, status: "Graph wird aufgebaut ...",
     labels: newLabelCache(), hover: -1, selectedIdx: -1, searchDirtyAt: -1,
     ui: newUi(gfx, dw))
   app.cam = initCamera(gfx.dipWidth, gfx.dipHeight)
