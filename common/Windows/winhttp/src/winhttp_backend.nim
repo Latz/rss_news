@@ -130,11 +130,20 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
   ## non-empty `etag`/`lastModified` (values previously received from this
   ## same host) -- never synthesizes either locally.
   let parsed   = parseUri(url)
-  let isHttps  = parsed.scheme.toLowerAscii() == "https"
+  let scheme   = parsed.scheme.toLowerAscii()
+  if scheme notin ["http", "https"]:
+    raise newException(WinHttpError, "unsupported URL scheme in '" & url & "'")
+  let isHttps  = scheme == "https"
   let host     = parsed.hostname
-  let port     = if parsed.port.len > 0: parsed.port.parseInt().uint16
-                 elif isHttps: 443'u16
-                 else: 80'u16
+  if host.len == 0:
+    raise newException(WinHttpError, "missing host in URL '" & url & "'")
+  var portNum  = if isHttps: 443 else: 80
+  if parsed.port.len > 0:
+    try: portNum = parseInt(parsed.port)
+    except ValueError: portNum = -1
+    if portNum < 1 or portNum > 65535:
+      raise newException(WinHttpError, "invalid port '" & parsed.port & "' in URL '" & url & "'")
+  let port     = portNum.uint16
   var path     = parsed.path
   if path.len == 0: path = "/"
   if parsed.query.len > 0: path &= "?" & parsed.query
@@ -214,16 +223,23 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
       raise newException(WinHttpError, "response too large (" & $declared & " bytes)")
     while true:
       var avail: DWORD = 0
-      if WinHttpQueryDataAvailable(hRequest, addr avail) == 0 or avail == 0:
+      if WinHttpQueryDataAvailable(hRequest, addr avail) == 0:
+        raise newException(WinHttpError, "WinHttpQueryDataAvailable failed (error " & $GetLastError() & ")")
+      if avail == 0:
         break
       var chunk = newString(avail.int)
       var read: DWORD = 0
-      if WinHttpReadData(hRequest, addr chunk[0], avail, addr read) != 0 and read > 0:
-        body.add(chunk.substr(0, read.int - 1))
-        if body.len > MaxResponseBytes:
-          raise newException(WinHttpError, "response too large (over " & $MaxResponseBytes & " bytes)")
-      else:
+      if WinHttpReadData(hRequest, addr chunk[0], avail, addr read) == 0:
+        raise newException(WinHttpError, "WinHttpReadData failed (error " & $GetLastError() & ")")
+      if read == 0:
         break
+      chunk.setLen(read.int)
+      body.add(chunk)
+      if body.len > MaxResponseBytes:
+        raise newException(WinHttpError, "response too large (over " & $MaxResponseBytes & " bytes)")
+    # Content-Length counts the bytes on the wire (before decompression), like `body` here.
+    if declared >= 0 and body.len < declared:
+      raise newException(WinHttpError, "truncated response (" & $body.len & " of " & $declared & " bytes)")
     body = decompressBody(body, headers.getOrDefault("content-encoding", ""))
 
   HttpResponse(statusCode: statusCode, headers: headers, body: body)

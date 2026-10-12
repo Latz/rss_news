@@ -1,4 +1,5 @@
-import std/[unittest, tables]
+import std/tables
+import unittest2
 import winhttp_backend
 
 suite "winhttp.parseRawHeaders":
@@ -43,3 +44,42 @@ suite "winhttp.proxyForWinHttp":
 
   test "blank input means no proxy":
     check proxyForWinHttp("   ") == ""
+
+suite "winhttp.httpRequest URL validation":
+  # All of these are rejected before any network access.
+  var session: HINTERNET
+
+  setup:
+    session = openSession()
+
+  teardown:
+    closeSession(session)
+
+  proc rejects(url: string): bool =
+    try:
+      discard httpRequest(session, "GET", url, 1000)
+      false
+    except WinHttpError:
+      true
+
+  test "non-numeric port raises WinHttpError":
+    check rejects("http://example.com:abc/feed")
+
+  test "port above 65535 raises WinHttpError instead of RangeDefect":
+    check rejects("http://example.com:70000/feed")
+
+  test "port 0 raises WinHttpError":
+    check rejects("http://example.com:0/feed")
+
+  test "unsupported scheme raises WinHttpError":
+    check rejects("ftp://example.com/feed")
+    check rejects("file:///c:/feed.xml")
+
+  test "scheme-less URL raises WinHttpError":
+    check rejects("example.com/feed")
+
+  test "typo'd scheme raises WinHttpError":
+    check rejects("htps://example.com/feed")
+
+  test "missing host raises WinHttpError":
+    check rejects("http:///feed")
