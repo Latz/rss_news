@@ -395,3 +395,29 @@ suite "parsePublished tolerance":
     check parsePublished("2025-06-03T08:30:00").toUnix == 1748939400
     check parsePublished("2025-06-03").toUnix == 1748908800
     check parsePublished("not a date").toUnix == 0
+
+suite "feedparse: article links (a headline without a link cannot be opened)":
+  proc linksOf(itemLinkXml: string): seq[string] =
+    let doc = parse("<rss version=\"2.0\"><channel><title>T</title><link>https://t/</link>" &
+                    "<item><title>A</title>" & itemLinkXml & "</item></channel></rss>")
+    for item in parseRssHeadlines(doc.child("channel")): result.add(item.link)
+
+  test "plain <link>":
+    check linksOf("<link>https://t/a</link>") == @["https://t/a"]
+
+  test "<link> in CDATA (taz, Handelsblatt) is not lost":
+    check linksOf("<link><![CDATA[https://taz.de/a/!1/]]></link>") == @["https://taz.de/a/!1/"]
+
+  test "surrounding whitespace is trimmed, also around CDATA":
+    check linksOf("<link>\n  https://t/a  \n</link>") == @["https://t/a"]
+    check linksOf("<link>\n <![CDATA[https://t/a]]>\n</link>") == @["https://t/a"]
+
+  test "entities in the link are decoded":
+    check linksOf("<link>https://t/a?x=1&amp;y=2</link>") == @["https://t/a?x=1&y=2"]
+
+  test "an item without <link> gets an empty link, no crash":
+    check linksOf("") == @[""]
+
+  test "Atom: link comes from href":
+    let doc = parse("<feed><title>T</title><entry><title>A</title><link href=\"https://t/a\"/></entry></feed>")
+    check parseAtomHeadlines(doc)[0].link == "https://t/a"

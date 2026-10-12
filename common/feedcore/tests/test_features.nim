@@ -114,6 +114,13 @@ suite "feed parsing":
       <pubDate>Sat, 03 Oct 2026 10:00:00 GMT</pubDate><guid>g1</guid></item>
     <item><title>Neuer</title><link>http://t/2</link><pubDate>Sat, 03 Oct 2026 12:00:00 GMT</pubDate></item>
     <item><title>Ohne Datum & mit bare ampersand</title><link>http://t/3</link></item></channel></rss>"""
+  test "parseFeedBody: every item keeps its link, whether plain or in CDATA (a link-less headline is unclickable)":
+    let cdataRss = "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>T</title><link>http://t</link><description>d</description>" &
+      "<item><title>Eins</title><link><![CDATA[https://t/eins]]></link><guid>1</guid></item>" &
+      "<item><title>Zwei</title><link>https://t/zwei</link><guid>2</guid></item></channel></rss>"
+    let parsed = parseFeedBody(cdataRss, 10, 0)
+    check parsed.ok and parsed.items.len == 2
+    for item in parsed.items: check item.link.startsWith("https://t/")
   test "RSS: items parsed, newest first, markup stripped, bare ampersand repaired, cap honoured":
     let parsed = parseFeedBody(goodRss, 10, 0)
     check parsed.ok and parsed.items.len == 3

@@ -113,7 +113,7 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil): seq[FeedIte
     result.add(FeedItem(
       hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(item),
       title: sanitizeToPlainText(item.child("title").textOf),
-      link: (if item.child("link") != nil: item.child("link").innerText else: ""),
+      link: item.child("link").textOf.strip(),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
       summary: sanitizeToPlainText(item.child("description").textOf),
       body: fullContentOf(item.child("content:encoded")),
       imageUrl: imageUrlOf(item, [item.child("content:encoded").textOf, item.child("description").textOf]),
