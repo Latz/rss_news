@@ -5,7 +5,7 @@
 ## (`hot`); im naechsten Frame wertet `hit` Klicks gegen die Liste des
 ## vorherigen Frames aus (die zuletzt gezeichnete Position ist die sichtbare).
 ## Textlayouts werden gecacht statt pro Frame neu erstellt.
-import std/[strformat, tables]
+import std/[strformat, strutils, tables, unicode]
 import ../[poller, textfield, textutil]
 import ../win32/[com, d2d, dwrite]
 
@@ -15,7 +15,7 @@ type
 
   ActionKind* = enum
     akNone, akToolFeeds, akToolSettings, akFocusSearch, akClearSearch,
-    akFocusFeedUrl, akAddFeed, akFeedToggle, akFeedDelete, akSetting,
+    akFocusFeedUrl, akFocusDaemonUrl, akFocusDaemonToken, akApplyDaemon, akAddFeed, akFeedToggle, akFeedDelete, akSetting,
     akStorySelect, akStoryOpen, akClosePanel, akCollapse
 
   Action* = object
@@ -26,7 +26,7 @@ type
     pkNone, pkFeeds, pkSettings, pkStory
 
   Focus* = enum
-    fcNone, fcSearch, fcFeedUrl
+    fcNone, fcSearch, fcFeedUrl, fcDaemonUrl, fcDaemonToken
 
   StoryItem* = object
     ## Ein Artikel in der Story-Timeline.
@@ -38,6 +38,9 @@ type
   SettingsView* = object
     threshold*: float
     windowHours*, rotDays*, intervalMin*: int
+    daemonMode*: int         ## 0 automatisch (lokal), 1 extern (HTTP), 2 aus
+    daemonInsecure*: bool    ## Zertifikatsfehler des externen Daemons ignorieren
+    daemonSource*: string    ## aktive Quelle laut feeddaemon-Link (Statuszeile)
 
   Cached = tuple[layout: Com, w, h: float32]
 
@@ -52,7 +55,7 @@ type
     panel*: PanelKind
     collapsed*: bool
     focus*: Focus
-    search*, feedUrl*: TextField
+    search*, feedUrl*, daemonUrl*, daemonToken*: TextField
     scroll*: array[PanelKind, float32]
     contentH: array[PanelKind, float32]
     bodyClip: RectF   # sichtbarer Bereich des scrollbaren Panel-Inhalts
@@ -168,7 +171,7 @@ proc button(ui: Ui, r: RectF, label: string, a: Action, font = ufBody,
   ui.register(r, a)
 
 proc textInput(ui: Ui, r: RectF, field: TextField, focused: bool,
-    placeholder: string, focusAction: Action) =
+    placeholder: string, focusAction: Action, mask = false) =
   ui.gfx.setColor(rgba(0, 0, 0, 0.35))
   ui.gfx.fillRect(r)
   ui.gfx.setColor(if focused: rgba(0.98, 0.90, 0.66, 0.8) else: Border)
@@ -177,13 +180,14 @@ proc textInput(ui: Ui, r: RectF, field: TextField, focused: bool,
   let h = ui.layoutFor("Ag", ufBody, 4000).h
   let ty = r.top + (r.bottom - r.top - h) / 2
   # horizontal scrollen, damit der Caret sichtbar bleibt
-  let caretX = ui.textWidth(field.beforeCaret, ufBody)
+  let shown = if mask: "*".repeat(field.runeCount) else: field.text
+  let caretX = ui.textWidth(if mask: "*".repeat(field.beforeCaret.runeLen) else: field.beforeCaret, ufBody)
   let avail = r.right - r.left - 30
   let shift = if caretX > avail: caretX - avail else: 0.0'f32
   if field.text.len == 0 and not focused:
     discard ui.drawText(r.left + 8, ty, 2000, placeholder, ufBody, TextMuted)
   else:
-    discard ui.drawText(r.left + 8 - shift, ty, 4000, field.text, ufBody, TextMain)
+    discard ui.drawText(r.left + 8 - shift, ty, 4000, shown, ufBody, TextMain)
   if focused and (int(ui.time * 2) mod 2 == 0):
     ui.gfx.setColor(TextAccent)
     ui.gfx.fillRect(RectF(left: r.left + 8 + caretX - shift, top: ty,
@@ -307,12 +311,18 @@ proc drawFeedsPanel*(ui: Ui, r: RectF, feeds: seq[FeedInfo]) =
   ui.button(RectF(left: r.right - 104, top: r.bottom - addH + 26, right: r.right - 10,
     bottom: r.bottom - 12), "Hinzufuegen", Action(kind: akAddFeed), ufBody)
 
+const DaemonModeNames = ["Automatisch (lokal)", "Extern (HTTP)", "Aus"]
+
 proc drawSettingsPanel*(ui: Ui, r: RectF, s: SettingsView) =
-  ## Einstellungen: Schwelle, Zeitfenster, Verrottung, Polling-Intervall.
+  ## Einstellungen: Schwelle, Zeitfenster, Verrottung, Polling-Intervall und feeddaemon
+  ## (lokal, extern per URL und Token, aus). Der Inhalt scrollt.
   ui.beginPanel(r, "Einstellungen")
   if ui.collapsed: return
+  let body = RectF(left: r.left + 1, top: r.top + HeaderH, right: r.right - 1, bottom: r.bottom - 1)
+  ui.clampScroll(body)
+  ui.beginBody(body)
   type Row = tuple[label, value, hint: string]
-  let rows: array[4, Row] = [
+  let rows: array[5, Row] = [
     (label: "Aehnlichkeits-Schwelle", value: &"{s.threshold:.2f}",
      hint: "hoeher = nur engere Verwandtschaft (empfohlen 0.30)"),
     (label: "Zeitfenster", value: &"{s.windowHours} h",
@@ -320,8 +330,11 @@ proc drawSettingsPanel*(ui: Ui, r: RectF, s: SettingsView) =
     (label: "Verrottung nach", value: &"{s.rotDays} Tagen",
      hint: "Frist ohne Nachfolger, bevor ein Thema verblasst"),
     (label: "Abruf-Intervall", value: &"{s.intervalMin} min",
-     hint: "Abstand der Feed-Abrufe")]
-  var y = r.top + HeaderH + 16
+     hint: "Abstand der Feed-Abrufe"),
+    (label: "Feeddaemon", value: DaemonModeNames[clamp(s.daemonMode, 0, 2)],
+     hint: if s.daemonSource.len > 0: s.daemonSource else: "Quelle der Artikel")]
+  var y = body.top + 16 - ui.scroll[pkSettings]
+  let startY = y
   for i, row in rows:
     discard ui.drawText(r.left + 14, y, 260, row.label, ufBody, TextMain)
     discard ui.drawText(r.left + 14, y + 22, 300, row.hint, ufSmall, TextMuted)
@@ -333,8 +346,27 @@ proc drawSettingsPanel*(ui: Ui, r: RectF, s: SettingsView) =
     ui.button(RectF(left: r.right - 14 - 28, top: y + 2, right: r.right - 14,
       bottom: y + 30), "+", Action(kind: akSetting, arg: i, arg2: 1))
     y += 66
+  if s.daemonMode == 1:
+    discard ui.drawText(r.left + 14, y - 6, 400, "Adresse des externen Daemons", ufSmall, TextMuted)
+    ui.textInput(RectF(left: r.left + 14, top: y + 14, right: r.right - 14, bottom: y + 42),
+      ui.daemonUrl, ui.focus == fcDaemonUrl, "https://host:8765", Action(kind: akFocusDaemonUrl))
+    y += 52
+    discard ui.drawText(r.left + 14, y - 2, 400, "Token (gilt nur fuer die App myzel)", ufSmall, TextMuted)
+    ui.textInput(RectF(left: r.left + 14, top: y + 18, right: r.right - 14, bottom: y + 46),
+      ui.daemonToken, ui.focus == fcDaemonToken, "Token", Action(kind: akFocusDaemonToken),
+      mask = true)
+    y += 58
+    ui.button(RectF(left: r.left + 14, top: y, right: r.right - 14, bottom: y + 28),
+      (if s.daemonInsecure: "Zertifikatsfehler ignorieren: ja" else: "Zertifikatsfehler ignorieren: nein"),
+      Action(kind: akSetting, arg: 5, arg2: 1), ufSmall)
+    y += 38
+    ui.button(RectF(left: r.left + 14, top: y, right: r.right - 14, bottom: y + 30),
+      "Uebernehmen und verbinden", Action(kind: akApplyDaemon), ufBody, TextAccent)
+    y += 42
   discard ui.drawText(r.left + 14, y + 6, r.right - r.left - 28,
     "Aenderungen wirken sofort und werden gespeichert.", ufSmall, TextMuted)
+  y += 30
+  ui.endBody(body, y - startY + 32)
 
 proc drawStoryPanel*(ui: Ui, r: RectF, items: seq[StoryItem], selectedId: int64,
     hue: float32, headline: string) =

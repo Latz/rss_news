@@ -16,6 +16,7 @@ type
     pcDeleteFeed    ## Feed samt Artikeln loeschen
     pcToggleFeed    ## Feed aktivieren/deaktivieren
     pcSetSettings   ## Schwellen, Verrottung, Polling-Intervall aendern
+    pcSetDaemon     ## feeddaemon-Modus (lokal/extern/aus) samt URL und Token aendern
 
   PollCmd* = object
     kind*: PollCmdKind
@@ -27,6 +28,8 @@ type
     params*: GraphParams   ## pcSetSettings
     rotDays*: int          ## pcSetSettings
     intervalMin*: int      ## pcSetSettings
+    never*, insecure*: bool  ## pcSetDaemon: Daemon aus; Zertifikatsfehler ignorieren
+    token*: string         ## pcSetDaemon (die URL steht in `url`, leer = lokaler Daemon)
 
   FeedInfo* = object
     ## Feed-Zeile fuer den Feed-Manager.
@@ -216,6 +219,14 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
           db.exec("UPDATE feeds SET enabled = ? WHERE id = ?", cmd.flag, cmd.feedId)
           feedsDirty = true
           feedListChanged = true
+        of pcSetDaemon:
+          ctx.daemonNever = cmd.never
+          ctx.remoteUrl = cmd.url
+          ctx.remoteToken = cmd.token
+          ctx.remoteInsecure = cmd.insecure
+          {.cast(gcsafe).}:
+            restartLink(linkConfig(db, ctx))
+          next = getMonoTime()        # Link entscheidet neu; danach holt der passende Weg die Artikel
         of pcSetSettings:
           ctx.params = cmd.params
           ctx.rotDays = cmd.rotDays
@@ -300,6 +311,10 @@ proc applySettings*(p: Poller, params: GraphParams, rotDays, intervalMin: int) =
   ## Uebernimmt geaenderte Einstellungen im Worker und baut den Graphen neu.
   p.send PollCmd(kind: pcSetSettings, params: params, rotDays: rotDays,
     intervalMin: intervalMin)
+
+proc setDaemon*(p: Poller, never: bool, url, token: string, insecure: bool) =
+  ## Wechselt den feeddaemon-Modus im Link (lokal: `url` leer, extern: URL und Token, aus: `never`).
+  p.send PollCmd(kind: pcSetDaemon, never: never, url: url, token: token, insecure: insecure)
 
 proc nextMessage*(p: Poller, msg: var PollMsg): bool =
   ## Holt die naechste Nachricht des Workers (nicht blockierend).

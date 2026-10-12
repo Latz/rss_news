@@ -314,14 +314,43 @@ proc advanceAnimation(app: var AppState, gfx: Gfx, dt: float32) =
 
 # --- Eingabe -------------------------------------------------------------------------
 
+func daemonMode(cfg: Config): int =
+  case cfg.feedDaemon
+  of "remote": 1
+  of "never": 2
+  else: 0
+
+proc applyDaemon(app: var AppState, worker: Poller, warn = true) =
+  ## Speichert die Daemon-Einstellungen und teilt sie dem Worker mit.
+  app.cfg.daemonUrl = app.ui.daemonUrl.text.strip()
+  app.cfg.daemonToken = app.ui.daemonToken.text.strip()
+  if warn and app.cfg.feedDaemon == "remote" and app.cfg.daemonUrl.len == 0:
+    app.showError("Externer Daemon: Adresse fehlt, es wird der lokale Daemon genutzt")
+  try:
+    saveConfig(app.cfg)
+  except CatchableError as e:
+    app.showError("Einstellungen nicht gespeichert: " & e.msg)
+  let remote = app.cfg.feedDaemon == "remote"
+  worker.setDaemon(app.cfg.feedDaemon == "never", (if remote: app.cfg.daemonUrl else: ""),
+    app.cfg.daemonToken, app.cfg.daemonInsecure)
+
 proc changeSetting(app: var AppState, worker: Poller, which, dir: int) =
+  if which >= 4:
+    if which == 4:
+      let mode = (app.cfg.daemonMode + dir + 3) mod 3
+      app.cfg.feedDaemon = ["auto", "remote", "never"][mode]
+    else:
+      app.cfg.daemonInsecure = not app.cfg.daemonInsecure
+    app.applyDaemon(worker, warn = false)   # die Adresse wird erst bei "Uebernehmen" verlangt
+    return
   case which
   of 0: app.cfg.simThreshold = clamp(round((app.cfg.simThreshold + dir.float * 0.05) * 100) / 100, 0.10, 0.60)
   of 1: app.cfg.windowHours = clamp(app.cfg.windowHours + dir * 12, 12, 336)
   of 2: app.cfg.rotDays = clamp(app.cfg.rotDays + dir, 1, 60)
-  else:
+  of 3:
     let step = if app.cfg.pollIntervalMin < 30 or (dir < 0 and app.cfg.pollIntervalMin <= 30): 5 else: 15
     app.cfg.pollIntervalMin = clamp(app.cfg.pollIntervalMin + dir * step, 5, 240)
+  else: discard
   try:
     saveConfig(app.cfg)
   except CatchableError as e:
@@ -343,6 +372,11 @@ proc perform(app: var AppState, gfx: Gfx, worker: Poller, a: Action) =
   of akFocusSearch: app.ui.focus = fcSearch
   of akClearSearch: app.clearSearch(gfx)
   of akFocusFeedUrl: app.ui.focus = fcFeedUrl
+  of akFocusDaemonUrl: app.ui.focus = fcDaemonUrl
+  of akFocusDaemonToken: app.ui.focus = fcDaemonToken
+  of akApplyDaemon:
+    app.ui.focus = fcNone
+    app.applyDaemon(worker)
   of akAddFeed:
     if app.ui.feedUrl.text.strip().len > 0:
       worker.addFeed(app.ui.feedUrl.text)
@@ -366,7 +400,12 @@ proc perform(app: var AppState, gfx: Gfx, worker: Poller, a: Action) =
 proc handleTextInput(app: var AppState, gfx: Gfx, worker: Poller) =
   ## Tastatureingabe fuer das fokussierte Textfeld (Suche oder Feed-URL).
   let isSearch = app.ui.focus == fcSearch
-  let fieldPtr = if isSearch: addr app.ui.search else: addr app.ui.feedUrl
+  let isDaemon = app.ui.focus in {fcDaemonUrl, fcDaemonToken}
+  let fieldPtr = case app.ui.focus
+    of fcSearch: addr app.ui.search
+    of fcDaemonUrl: addr app.ui.daemonUrl
+    of fcDaemonToken: addr app.ui.daemonToken
+    else: addr app.ui.feedUrl
   template field: untyped = fieldPtr[]
   var changed = false
   if input.text.len > 0:
@@ -387,6 +426,8 @@ proc handleTextInput(app: var AppState, gfx: Gfx, worker: Poller) =
     of VK_RETURN:
       if isSearch:
         app.searchDirtyAt = 0  # sofort suchen
+      elif isDaemon:
+        app.perform(gfx, worker, Action(kind: akApplyDaemon))
       else:
         app.perform(gfx, worker, Action(kind: akAddFeed))
     of VK_ESCAPE:
@@ -565,7 +606,8 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
     of pkSettings:
       app.ui.drawSettingsPanel(r, SettingsView(threshold: app.cfg.simThreshold,
         windowHours: app.cfg.windowHours, rotDays: app.cfg.rotDays,
-        intervalMin: app.cfg.pollIntervalMin))
+        intervalMin: app.cfg.pollIntervalMin, daemonMode: app.cfg.daemonMode,
+        daemonInsecure: app.cfg.daemonInsecure, daemonSource: app.feedSource))
     of pkStory:
       app.ui.drawStoryPanel(r, app.storyItems, app.selectedId, app.storyHue,
         app.storyHeadline)
@@ -652,6 +694,8 @@ proc run() =
     labels: newLabelCache(), hover: -1, selectedIdx: -1, searchDirtyAt: -1,
     ui: newUi(gfx, dw))
   app.cam = initCamera(gfx.dipWidth, gfx.dipHeight)
+  app.ui.daemonUrl.setText(cfg.daemonUrl)
+  app.ui.daemonToken.setText(cfg.daemonToken)
   defer:
     app.ui.destroy()
     app.labels.clear()
