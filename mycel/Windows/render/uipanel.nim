@@ -6,7 +6,7 @@
 ## vorherigen Frames aus (die zuletzt gezeichnete Position ist die sichtbare).
 ## Textlayouts werden gecacht statt pro Frame neu erstellt.
 import std/[strformat, strutils, tables, unicode]
-import ../[poller, textfield, textutil]
+import ../[eventlog, poller, textfield, textutil]
 import ../win32/[com, d2d, dwrite, window]
 
 type
@@ -16,14 +16,14 @@ type
   ActionKind* = enum
     akNone, akToolFeeds, akToolSettings, akFocusSearch, akClearSearch,
     akFocusFeedUrl, akFocusDaemonUrl, akFocusDaemonToken, akApplyDaemon, akAddFeed, akFeedToggle, akFeedDelete, akSetting,
-    akStorySelect, akStoryOpen, akClosePanel, akCollapse
+    akStorySelect, akStoryOpen, akClosePanel, akCollapse, akOpenDebug
 
   Action* = object
     kind*: ActionKind
     arg*, arg2*: int
 
   PanelKind* = enum
-    pkNone, pkFeeds, pkSettings, pkStory
+    pkNone, pkFeeds, pkSettings, pkStory, pkDebug
 
   Focus* = enum
     fcNone, fcSearch, fcFeedUrl, fcDaemonUrl, fcDaemonToken
@@ -367,8 +367,48 @@ proc drawSettingsPanel*(ui: Ui, r: RectF, s: SettingsView) =
     y += 42
   discard ui.drawText(r.left + 14, y + 6, r.right - r.left - 28,
     "Aenderungen wirken sofort und werden gespeichert.", ufSmall, TextMuted)
-  y += 30
+  y += 36
+  ui.button(RectF(left: r.left + 14, top: y, right: r.right - 14, bottom: y + 30),
+    "Debug-Protokoll oeffnen", Action(kind: akOpenDebug), ufBody)
+  y += 40
   ui.endBody(body, y - startY + 32)
+
+proc kindColor(k: EventKind): ColorF =
+  case k
+  of evNew: rgba(0.62, 0.88, 0.58)
+  of evRot: rgba(0.92, 0.66, 0.40)
+  of evInfo: TextMuted
+  of evError: TextDanger
+
+proc kindTag(k: EventKind): string =
+  case k
+  of evNew: "NEU"
+  of evRot: "ROT"
+  of evInfo: "INFO"
+  of evError: "FEHLER"
+
+proc drawDebugPanel*(ui: Ui, r: RectF, log: EventLog) =
+  ## Debug-Protokoll: neue Schlagzeilen, verrottende Themen und anderes Wichtiges,
+  ## neueste Eintraege oben.
+  ui.beginPanel(r, "Debug-Protokoll")
+  if ui.collapsed: return
+  let body = RectF(left: r.left + 1, top: r.top + HeaderH, right: r.right - 1, bottom: r.bottom - 1)
+  ui.clampScroll(body)
+  ui.beginBody(body)
+  var y = body.top + 8 - ui.scroll[pkDebug]
+  let startY = y
+  if log.entries.len == 0:
+    y += ui.drawText(r.left + 14, y, r.right - r.left - 28, "Noch keine Ereignisse.",
+      ufBody, TextMuted)
+  for i in countdown(log.entries.high, 0):
+    let e = log.entries[i]
+    let top = y
+    if top - startY > 20000: break   # sehr alte Eintraege nicht zeichnen
+    discard ui.drawText(r.left + 14, y, 70, e.stamp, ufSmall, TextMuted)
+    discard ui.drawText(r.left + 76, y, 52, kindTag(e.kind), ufSmall, kindColor(e.kind))
+    let h = ui.drawText(r.left + 130, y, r.right - r.left - 146, e.text, ufSmall, TextMain)
+    y += max(h, 16) + 6
+  ui.endBody(body, y - startY + 16)
 
 proc drawStoryPanel*(ui: Ui, r: RectF, items: seq[StoryItem], selectedId: int64,
     hue: float32, headline: string) =

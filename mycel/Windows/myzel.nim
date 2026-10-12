@@ -5,7 +5,7 @@
 ## Netz nur fuer die Treffer neu waechst (Subnetz-Modus).
 import std/[algorithm, math, monotimes, os, sequtils, strformat, strutils, tables, times, unicode]
 import winim/lean
-import anim, config, db, defaults, glass, graph, layout, log, poller, scene, searchwork, synth, textfield, textutil
+import anim, config, db, defaults, eventlog, glass, graph, layout, log, poller, scene, searchwork, synth, textfield, textutil
 import aging
 import render/[fruitbody, hypha, node, uipanel]
 import win32/[com, d2d, dwrite, window]
@@ -39,6 +39,7 @@ type
     graph: Graph                # angezeigter Graph (base oder Such-Subnetz)
     ghosts: seq[tuple[x, y: float32]]  # Nicht-Treffer im Suchmodus
     searchApplied: string
+    events: EventLog            # Debug-Protokoll (Schlagzeilen, Verrottung, Sonstiges)
     searcher: Searcher          # Hintergrund-Thread fuer das Treffer-Netz
     searchGen: int              # neueste Auftrags-Generation; aeltere Ergebnisse verfallen
     searchOld: Table[int64, tuple[x, y: float32]]  # Positionen der Treffer vor der Suche
@@ -126,6 +127,10 @@ proc showError(app: var AppState, text: string) =
   app.toastIsError = true
   app.toastUntil = app.time + ToastSeconds
   logLine(text)
+
+proc logEvent(app: var AppState, kind: EventKind, text: string) =
+  ## Schreibt einen Eintrag ins Debug-Protokoll (Uhrzeit = jetzt).
+  app.events.add(now().format("HH:mm:ss"), kind, text)
 
 proc moveCamera(app: var AppState, goal: Camera) =
   app.camGoal = goal
@@ -261,6 +266,7 @@ proc applySearchResult(app: var AppState, gfx: Gfx, sub: sink Graph) =
   app.refreshSelection()
   if app.searchFit: app.moveCamera(fitCamera(sub, gfx.dipWidth, gfx.dipHeight))
   app.searchFit = false
+  app.logEvent(evInfo, &"Suche \"{app.searchApplied}\": {sub.nodes.len} Treffer")
 
 proc clearSearch(app: var AppState, gfx: Gfx) =
   ## Zurueck zum vollen Netz: die Knoten gleiten von ihren Suchpositionen zurueck.
@@ -297,6 +303,10 @@ proc applySnapshot(app: var AppState, gfx: Gfx, g: Graph) =
   ## auf dem neuen Graphen wiederholt.
   var shown: Table[int64, float32]
   for n in app.graph.nodes: shown[n.id] = n.rotShown
+  # Die ersten beiden Snapshots (Vorschau, voller Bestand) sind keine "Neuigkeiten"
+  if app.snapshots >= 2:
+    for e in diffSnapshots(app.base, g): app.logEvent(e.kind, e.text)
+  app.logEvent(evInfo, &"Snapshot {app.snapshots + 1}: {g.nodes.len} Artikel, {g.clusters.len} Themen")
   app.base = g
   if app.searchApplied.len > 0:
     app.runSearch(gfx, false)
@@ -323,8 +333,10 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
   case msg.kind
   of pmFeedDone:
     app.newArticles += msg.newCount
+    if msg.newCount > 0: app.logEvent(evInfo, &"{msg.feedUrl}: {msg.newCount} neue Artikel")
     if msg.newCount > 0: app.recentNew.add (epochTime(), msg.newCount)
   of pmFeedError:
+    app.logEvent(evError, msg.error)
     app.showError(msg.error)
   of pmCycleDone:
     discard
@@ -336,6 +348,7 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
       app.toast = msg.notice
       app.toastIsError = false
       app.toastUntil = app.time + ToastSeconds
+      app.logEvent(evInfo, msg.notice)
       logLine(msg.notice)
   of pmGraph:
     if not app.synthetic: app.applySnapshot(gfx, msg.graph)
@@ -451,6 +464,9 @@ proc perform(app: var AppState, gfx: Gfx, worker: Poller, a: Action) =
     if app.ui.panel == pkStory: app.endSelection(worker)
     app.ui.panel = pkNone
   of akCollapse: app.ui.collapsed = not app.ui.collapsed
+  of akOpenDebug:
+    app.ui.panel = pkDebug
+    app.ui.collapsed = false
 
 proc handleTextInput(app: var AppState, gfx: Gfx, worker: Poller) =
   ## Tastatureingabe fuer das fokussierte Textfeld (Suche oder Feed-URL).
@@ -769,6 +785,7 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
     of pkStory:
       app.ui.drawStoryPanel(r, app.storyItems, app.selectedId, app.storyHue,
         app.storyHeadline)
+    of pkDebug: app.ui.drawDebugPanel(r, app.events)
     of pkNone: discard
 
   let shown = if app.selectedIdx >= 0: app.selectedIdx else: app.hover
@@ -862,6 +879,7 @@ proc run() =
     app.hyphaCache.destroy()
     app.hyphae.destroy()
 
+  app.logEvent(evInfo, "Protokoll gestartet")
   app.searcher.startSearcher()
   defer: app.searcher.stopSearcher()
 
