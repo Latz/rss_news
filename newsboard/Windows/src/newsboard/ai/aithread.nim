@@ -2,7 +2,7 @@
 ## outcome is in aiChannel (same pattern as fetcher.fetchAllAsync).
 
 import ./aiservice, ./embeddings, ./topics
-import ../config, ../model, ../i18n
+import ../config, ../model
 from winim/lean import HWND, UINT, PostMessageW
 
 type AiArgs = object

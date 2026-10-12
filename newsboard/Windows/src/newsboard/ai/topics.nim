@@ -5,7 +5,7 @@
 ## parsing are pure and unit-tested; only `distillTopics` touches the network.
 
 import std/[json, strutils, sequtils, times]
-import ../model, ../config, ../i18n
+import ../model, ../config
 import winhttp_backend
 import ./aiservice
 

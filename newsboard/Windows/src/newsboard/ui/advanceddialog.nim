@@ -7,7 +7,7 @@
 import std/strutils
 import winim/lean
 import ../config, ../model, ../i18n
-import ./dialogkit, ./glassdialog, ./imguilite, ./palette
+import ./glassdialog, ./imguilite, ./palette
 
 const
   ClientWidth = 540'i32

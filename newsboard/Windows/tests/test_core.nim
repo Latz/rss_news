@@ -7,7 +7,7 @@ import newsboard/ai/topics
 import newsboard/categories
 import newsboard/localrank
 import newsboard/ui/layout
-import feedcore/[feedbody, htmlsanitize]
+import feedcore/[feedbody]
 import newsboard/fetcher/imagefetch
 
 initLanguages("de")   # the German texts below are pinned; the English ones are checked in "i18n" with inLang

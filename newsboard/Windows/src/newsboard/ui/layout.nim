@@ -1,7 +1,7 @@
 ## Pure view logic (no Win32): which article is the hero, which fill the
 ## compact rows, the window regions, hit-testing and relative timestamps.
 
-import std/[times, algorithm, strutils, unicode, tables, sets, math, sequtils]
+import std/[times, algorithm, unicode, tables, sets, math, sequtils]
 import ../model, ../config, ../dedup, ../localrank, ../i18n
 
 type
@@ -235,6 +235,19 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   perTopic.inc(board[result.hero].category)
   var taken = initHashSet[int]()
   taken.incl(result.hero)
+  # A story already on screen (hero or row) hides further stories that are copies or rewordings of it,
+  # so one event never shows twice in a tab even when clustering did not fold them together.
+  var shownPrints: seq[Fingerprint]
+  var shownStems: seq[HashSet[string]]
+  proc repeatsShown(boardIndex: int): bool =
+    let print = fingerprint(board[boardIndex])
+    let stems = titleStems(board[boardIndex].title)
+    for shown in 0 ..< shownPrints.len:
+      if nearDuplicate(print, shownPrints[shown]) or sameEvent(stems, shownStems[shown]): return true
+  proc markShown(boardIndex: int) =
+    shownPrints.add(fingerprint(board[boardIndex]))
+    shownStems.add(titleStems(board[boardIndex].title))
+  markShown(result.hero)
   proc rank(boardIndex: int): float =
     let score = clusterInfo[boardIndex].effScore.float
     let ageDays = max(0.0, (now - clusterInfo[boardIndex].latest).inSeconds.float / 86400.0)
@@ -244,12 +257,13 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       var best = -1
       var bestRank = 0.0
       for candidate in candidates:
-        if candidate in taken: continue
+        if candidate in taken or repeatsShown(candidate): continue
         if capped and perSource.getOrDefault(board[candidate].feedUrl) >= MaxPerSource: continue
         let candidateRank = rank(candidate)
         if best < 0 or candidateRank > bestRank: best = candidate; bestRank = candidateRank
       if best < 0: break
       taken.incl(best)
+      markShown(best)
       perSource.inc(board[best].feedUrl)
       perTopic.inc(board[best].category)
       result.rows.add(best)
