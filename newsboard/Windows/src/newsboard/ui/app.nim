@@ -96,6 +96,7 @@ type
     # input
     hoverTab, hoverRow, hoverSource: int   # -1 = none
     hoverHero, hoverClose, hoverGear, hoverPill, tracking: bool
+    dragMoved: bool           # the window really moved during the drag (a long press without movement still counts as a click)
     pressing, dragging: bool  # left button down (waiting for the long press) / long press turned into a window drag
     pressScreen: POINT        # screen position of the press
     dragOrigin: POINT         # window top-left at the start of the drag
@@ -889,7 +890,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       else:
         result = HTCLIENT
   of WM_LBUTTONDOWN:
-    gApp.pressing = true; gApp.dragging = false
+    gApp.pressing = true; gApp.dragging = false; gApp.dragMoved = false
     discard GetCursorPos(addr gApp.pressScreen)
     discard SetCapture(hwnd)
     discard SetTimer(hwnd, TimerHold, UINT(HoldMs), nil)
@@ -907,6 +908,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       discard GetCursorPos(addr cursor)
       let dx = cursor.x - gApp.pressScreen.x; let dy = cursor.y - gApp.pressScreen.y
       if gApp.dragging:
+        if abs(dx) > HoldSlop or abs(dy) > HoldSlop: gApp.dragMoved = true
         discard SetWindowPos(hwnd, HWND(0), gApp.dragOrigin.x + dx, gApp.dragOrigin.y + dy, 0, 0,
                              SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
         return 0
@@ -933,7 +935,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       result = DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_LBUTTONUP:
     gApp.tipVisible = false
-    let wasDragging = gApp.dragging
+    let wasDragging = gApp.dragging and gApp.dragMoved
     discard KillTimer(hwnd, TimerHold)
     if gApp.pressing: discard ReleaseCapture()   # WM_CAPTURECHANGED ends the drag and reports the new geometry
     if wasDragging: return 0                     # a long press that moved the window is no click
