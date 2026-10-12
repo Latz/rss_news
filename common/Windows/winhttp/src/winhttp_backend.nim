@@ -57,9 +57,14 @@ proc parseRawHeaders*(raw: string): Table[string, string] =
     if key.len > 0:
       result[key] = val
 
-proc setTimeoutOpt(requestHandle: HINTERNET, option: DWORD, milliseconds: int32) =
-  var value = milliseconds
-  discard WinHttpSetOption(requestHandle, option, addr value, DWORD(sizeof(value)))
+const DefaultTimeoutMs* = 30_000 ## used when a caller passes a non-positive timeout
+
+proc effectiveTimeoutMs*(timeoutMs: int): int32 =
+  ## WinHTTP treats 0 and negative timeouts as "wait forever", which would hang a feed fetch on a
+  ## stalled server: those fall back to DefaultTimeoutMs. Values beyond int32 are clamped.
+  if timeoutMs <= 0: DefaultTimeoutMs.int32
+  elif timeoutMs > int32.high.int: int32.high
+  else: timeoutMs.int32
 
 proc proxyForWinHttp*(proxy: string): string =
   ## WinHTTP wants "host:port" (or "http=host:port;https=..."), not a URL:
@@ -178,16 +183,19 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
   defer: discard WinHttpCloseHandle(hRequest)
 
   # Per request, since the session is shared by callers with different timeouts.
-  let timeoutMillis = timeoutMs.int32
-  setTimeoutOpt(hRequest, WINHTTP_OPTION_CONNECT_TIMEOUT, timeoutMillis)
-  setTimeoutOpt(hRequest, WINHTTP_OPTION_SEND_TIMEOUT,    timeoutMillis)
-  setTimeoutOpt(hRequest, WINHTTP_OPTION_RECEIVE_TIMEOUT, timeoutMillis)
+  let timeoutMillis = effectiveTimeoutMs(timeoutMs)
+  # resolve, connect, send, receive
+  if WinHttpSetTimeouts(hRequest, timeoutMillis, timeoutMillis, timeoutMillis, timeoutMillis) == 0:
+    raise newException(WinHttpError, "WinHttpSetTimeouts failed (error " & $GetLastError() & ")")
   if manualRedirects:
+    # Must not fail silently: httpGet relies on seeing each 3xx to detect permanent redirects.
     var policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER
-    discard WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, addr policy, DWORD(sizeof(policy)))
+    if WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, addr policy, DWORD(sizeof(policy))) == 0:
+      raise newException(WinHttpError, "setting the redirect policy failed (error " & $GetLastError() & ")")
   if ignoreCertErrors and isHttps:
     var secFlags = IgnoreCertErrors
-    discard WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, addr secFlags, DWORD(sizeof(secFlags)))
+    if WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, addr secFlags, DWORD(sizeof(secFlags))) == 0:
+      raise newException(WinHttpError, "ignoring certificate errors failed (error " & $GetLastError() & ")")
 
   # WinHTTP's own built-in decompression (WINHTTP_OPTION_DECOMPRESSION) only
   # understands gzip/deflate, not Brotli, and ties our Accept-Encoding header

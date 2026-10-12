@@ -108,3 +108,17 @@ suite "winhttp.buildHeaderBlock":
 
   test "non-ASCII values are accepted":
     check "Ünï" in buildHeaderBlock(@["X-Name: Ünï"])
+
+suite "winhttp.effectiveTimeoutMs":
+  test "positive timeouts are kept":
+    check effectiveTimeoutMs(1) == 1'i32
+    check effectiveTimeoutMs(15_000) == 15_000'i32
+
+  test "zero and negative timeouts fall back to the default instead of meaning infinite":
+    check effectiveTimeoutMs(0) == DefaultTimeoutMs.int32
+    check effectiveTimeoutMs(-1) == DefaultTimeoutMs.int32
+
+  test "values beyond int32 are clamped instead of wrapping":
+    check effectiveTimeoutMs(int32.high.int + 1) == int32.high
+    check effectiveTimeoutMs(1 shl 40) == int32.high
+
