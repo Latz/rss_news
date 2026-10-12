@@ -4,20 +4,28 @@ import winim/lean
 
 proc systemUsesDark*(): bool =
   ## Windows Settings > Personalization > Colors > "Choose your default app
-  ## mode": true when apps should use the dark theme.
-  var flag, size: DWORD = 4
-  RegGetValueW(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
-               "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr flag, addr size) == 0 and flag == 0
+  ## mode": true when apps should use the dark theme. Light when the value
+  ## cannot be read (e.g. a Windows version without the setting).
+  var flag: DWORD = 4
+  var size: DWORD = 4
+  let status = RegGetValueW(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                            "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr flag, addr size)
+  status == ERROR_SUCCESS and flag == 0
 
 const
-  WmFetchDone* = 0x8001   # WM_APP + 1 (a literal, so it also works as a `case` label on a UINT message)
-    ## Posted to a program's main window when a background feed fetch has results.
+  ## Posted to a program's main window when a background feed fetch has results.
+  ## A literal (WM_APP + 1, asserted below) so it also works as a `case` label
+  ## on a UINT message.
+  WmFetchDone* = 0x8001
+
+static: doAssert WmFetchDone == WM_APP + 1
 
 proc wakeWindow*(context: int) {.nimcall, gcsafe.} =
   ## Tells the window whose handle is `context` that a fetch has finished
   ## (posts WmFetchDone). Has the shape of feedcore's NotifyProc, so it is
   ## passed to `fetchAllAsync(.., wakeWindow, int(hwnd))` directly; it runs on
-  ## the fetch thread, which is why it only posts a message.
+  ## the fetch thread, which is why it only posts a message. A failed post
+  ## (window already destroyed) is ignored: nobody is left to refresh.
   discard PostMessageW(HWND(context), UINT(WmFetchDone), 0, 0)
 
 proc setWindowTopmost*(hwnd: HWND, on: bool) =
@@ -43,17 +51,23 @@ proc workAreaOf*(hwnd: HWND, area: var RECT): bool =
 proc registerWindowClass*(name: string, wndProc: WNDPROC, style: UINT = 0,
                           background: HBRUSH = 0, icon = false): bool =
   ## Registers a window class with the arrow cursor. `style` is e.g.
-  ## CS_HREDRAW or CS_VREDRAW; `icon` gives it the default application icon.
-  ## False when registration fails (e.g. the class already exists, which
-  ## callers that open several windows of one class can ignore).
+  ## CS_HREDRAW or CS_VREDRAW; `icon` gives it the default application icon
+  ## (large and small). With the default `background` of 0 Windows does not
+  ## erase the client area, so the window procedure must paint all of it.
+  ## True when the class is usable: newly registered, or already registered
+  ## (callers that open several windows of one class need no special case).
+  ## False on a real failure; see GetLastError.
   var windowClass: WNDCLASSEXW
   windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
   windowClass.style = style
   windowClass.lpfnWndProc = wndProc
-  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.hInstance = GetModuleHandleW(nil)   # the EXE; not for use from a DLL
   windowClass.hbrBackground = background
   windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
-  if icon: windowClass.hIcon = LoadIconW(0, IDI_APPLICATION)
-  let className = +$name
+  if icon:
+    windowClass.hIcon = LoadIconW(0, IDI_APPLICATION)
+    windowClass.hIconSm = windowClass.hIcon
+  let className = +$name   # Windows copies the name during registration
   windowClass.lpszClassName = className
-  RegisterClassExW(addr windowClass) != 0
+  if RegisterClassExW(addr windowClass) != 0: return true
+  GetLastError() == ERROR_CLASS_ALREADY_EXISTS

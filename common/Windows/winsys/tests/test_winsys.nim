@@ -1,21 +1,48 @@
-import std/unittest
+import unittest2
 import winim/lean
 import winsys
 
+var lastMessage {.threadvar.}: UINT
+
+proc recordProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  if msg == UINT(WmFetchDone): lastMessage = msg
+  DefWindowProcW(hwnd, msg, wParam, lParam)
+
+proc readDarkFromRegistry(): bool =
+  var flag: DWORD = 1
+  var size: DWORD = 4
+  RegGetValueW(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+               "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr flag, addr size) == 0 and flag == 0
+
 suite "winsys":
-  test "systemUsesDark answers without raising":
-    discard systemUsesDark()
+  test "systemUsesDark matches the registry value":
+    check systemUsesDark() == readDarkFromRegistry()
 
   test "workAreaOf finds a work area for the desktop window":
     var area: RECT
     check workAreaOf(GetDesktopWindow(), area)
     check area.right > area.left and area.bottom > area.top
 
-  test "registerWindowClass registers once, then reports the duplicate":
-    proc proc1(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
-      DefWindowProcW(hwnd, msg, wParam, lParam)
-    check registerWindowClass("WinsysTestClass", proc1, UINT(CS_HREDRAW or CS_VREDRAW), icon = true)
-    check not registerWindowClass("WinsysTestClass", proc1)
+  test "registerWindowClass accepts a duplicate registration":
+    check registerWindowClass("WinsysTestClass", recordProc, UINT(CS_HREDRAW or CS_VREDRAW), icon = true)
+    check registerWindowClass("WinsysTestClass", recordProc)
+    discard UnregisterClassW("WinsysTestClass", GetModuleHandleW(nil))
+
+  test "registerWindowClass reports a real failure":
+    check not registerWindowClass("", recordProc)   # an empty class name is invalid
+
+  test "wakeWindow posts WmFetchDone to the window":
+    check registerWindowClass("WinsysWakeClass", recordProc)
+    let hwnd = CreateWindowExW(0, "WinsysWakeClass", "winsys-wake", 0, 0, 0, 0, 0, HWND_MESSAGE, 0, GetModuleHandleW(nil), nil)
+    check hwnd != 0
+    lastMessage = 0
+    wakeWindow(int(hwnd))
+    var msg: MSG
+    check PeekMessageW(addr msg, hwnd, 0, 0, PM_REMOVE) != 0
+    check msg.message == UINT(WmFetchDone)
+    discard DestroyWindow(hwnd)
+    wakeWindow(int(hwnd))   # a dead handle must not raise
+    discard UnregisterClassW("WinsysWakeClass", GetModuleHandleW(nil))
 
   test "setWindowTopmost toggles the topmost style of a window":
     let hwnd = CreateWindowExW(DWORD(WS_EX_TOOLWINDOW or WS_EX_NOACTIVATE), "STATIC", "winsys-test", DWORD(WS_POPUP or WS_VISIBLE), -32000, -32000, 10, 10, 0, 0, GetModuleHandleW(nil), nil)
