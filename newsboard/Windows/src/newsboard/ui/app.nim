@@ -771,6 +771,11 @@ proc openUrl(url: string) =
   if url.len > 0:
     discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
 
+proc openArticle(article: Headline) =
+  ## Opens first: the click callback re-ranks the board, so indices into it are stale afterwards.
+  openUrl(article.link)
+  if not gApp.onArticleClick.isNil: gApp.onArticleClick(article)
+
 proc xOf(lParam: LPARAM): float32 = int16(lParam and 0xFFFF).float32
 proc yOf(lParam: LPARAM): float32 = int16((lParam shr 16) and 0xFFFF).float32
 
@@ -952,15 +957,11 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       gApp.expandedHeroKey = if gApp.expandedHeroKey == gApp.view.heroKey: "" else: gApp.view.heroKey
       requestRender()
     elif hit.source >= 0 and hit.source < gApp.sourceTargets.len:
-      let target = gApp.board[gApp.sourceTargets[hit.source]]
-      if not gApp.onArticleClick.isNil: gApp.onArticleClick(target)
-      openUrl(target.link)
+      openArticle(gApp.board[gApp.sourceTargets[hit.source]])
     elif hit.hero and gApp.view.hero >= 0:
-      if not gApp.onArticleClick.isNil: gApp.onArticleClick(gApp.board[gApp.view.hero])
-      openUrl(gApp.board[gApp.view.hero].link)
+      openArticle(gApp.board[gApp.view.hero])
     elif hit.row >= 0:
-      if not gApp.onArticleClick.isNil: gApp.onArticleClick(gApp.board[gApp.view.rows[hit.row]])
-      openUrl(gApp.board[gApp.view.rows[hit.row]].link)
+      openArticle(gApp.board[gApp.view.rows[hit.row]])
     result = 0
   of WM_CONTEXTMENU:
     gApp.tipVisible = false
