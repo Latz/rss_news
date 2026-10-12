@@ -3,7 +3,7 @@
 ## Der Graph ist ein reiner Wert (keine Referenzen); er wird im Worker gebaut und
 ## als Snapshot an die UI gereicht.
 import std/[algorithm, math, strutils, tables, unicode]
-import anim, cluster, edgetypes, similarity
+import anim, cluster, edgetypes, par, similarity
 export edgetypes
 
 type
@@ -98,6 +98,30 @@ func defaultParams*(): GraphParams =
 
 func isFruit*(c: Cluster): bool = c.members.len >= FruitMinSize
 
+type
+  TokenCtx = object
+    ## Nur gelesene Eingaben plus je Artikel i eigene Ausgabeplaetze tokens[i]/grams[i].
+    recs: ptr UncheckedArray[ArticleRec]
+    titleCount, prefixCount: ptr Table[(int, string), int]
+    tokens, grams: ptr UncheckedArray[seq[string]]
+
+proc tokenChunk(p: pointer, lo, hi: int) {.nimcall, gcsafe.} =
+  let c = cast[ptr TokenCtx](p)
+  for i in lo ..< hi:
+    let r = c.recs[i]
+    var title = r.title
+    let pre = titlePrefix(title)
+    if pre.len > 0 and c.prefixCount[][(r.feedId, unicode.toLower(pre))] >= MinSeriesRepeats:
+      title = dropPrefix(title, pre)
+    # Ein Titel ohne Thema ("tagesschau 20:00 Uhr") hat nur eine Uebersichts-Beschreibung,
+    # die mehrere Themen auf einmal nennt und sie zu Unrecht verbindet (Bruecken-Artikel).
+    # Ebenso Sammelbeitraege ("Freitag: ...", "News: ...").
+    if c.titleCount[][(r.feedId, unicode.toLower(r.title).strip)] < 2 and
+        not isRoundup(r.title) and tokenize(title).len >= MinTitleTerms:
+      let text = title & " " & title & " " & r.summary
+      c.tokens[i] = tokenize(text)
+      c.grams[i] = charGrams(text)
+
 proc buildGraph*(articles: seq[ArticleRec], p: GraphParams,
     attention: Table[int64, float32] = initTable[int64, float32]()): Graph =
   ## Baut den Graphen; Knoten sind nach Veroeffentlichung (dann ID) sortiert.
@@ -120,19 +144,13 @@ proc buildGraph*(articles: seq[ArticleRec], p: GraphParams,
     if pre.len > 0: prefixCount.mgetOrPut((r.feedId, unicode.toLower(pre)), 0) += 1
   var tokens = newSeq[seq[string]](recs.len)
   var grams = newSeq[seq[string]](recs.len)
-  for i, r in recs:
-    var title = r.title
-    let pre = titlePrefix(title)
-    if pre.len > 0 and prefixCount[(r.feedId, unicode.toLower(pre))] >= MinSeriesRepeats:
-      title = dropPrefix(title, pre)
-    # Ein Titel ohne Thema ("tagesschau 20:00 Uhr") hat nur eine Uebersichts-Beschreibung,
-    # die mehrere Themen auf einmal nennt und sie zu Unrecht verbindet (Bruecken-Artikel).
-    # Ebenso Sammelbeitraege ("Freitag: ...", "News: ...").
-    if titleCount[(r.feedId, unicode.toLower(r.title).strip)] < 2 and
-        not isRoundup(r.title) and tokenize(title).len >= MinTitleTerms:
-      let text = title & " " & title & " " & r.summary
-      tokens[i] = tokenize(text)
-      grams[i] = charGrams(text)
+  if recs.len > 0:
+    var tctx = TokenCtx(
+      recs: cast[ptr UncheckedArray[ArticleRec]](addr recs[0]),
+      titleCount: addr titleCount, prefixCount: addr prefixCount,
+      tokens: cast[ptr UncheckedArray[seq[string]]](addr tokens[0]),
+      grams: cast[ptr UncheckedArray[seq[string]]](addr grams[0]))
+    parallelFor(recs.len, 64, tokenChunk, addr tctx)
   let idf = buildIdf(tokens)
   let gramIdf = buildIdf(grams)
   var vecs = newSeq[SparseVec](recs.len)

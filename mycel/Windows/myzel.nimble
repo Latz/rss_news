@@ -13,7 +13,7 @@ requires "zippy >= 0.10.0"   # feedcore: gzip/deflate
 requires "brotli >= 0.1.0"   # feedcore: Brotli
 
 task test, "Alle Tests ausfuehren":
-  for f in ["t_feeds", "t_ingest", "t_remote", "t_daemon", "t_switch", "t_nodaemon", "t_db", "t_similarity", "t_cluster", "t_layout", "t_aging", "t_text", "t_edges", "t_scale", "t_dpi", "t_pointer", "t_quality"]:
+  for f in ["t_feeds", "t_ingest", "t_remote", "t_daemon", "t_switch", "t_nodaemon", "t_db", "t_similarity", "t_cluster", "t_layout", "t_searchwork", "t_aging", "t_text", "t_edges", "t_scale", "t_dpi", "t_pointer", "t_quality"]:
     # Lasttest mit Optimierung (Debug-Build waere um Faktor ~20 langsamer)
     let flags = if f == "t_scale": " -d:danger --app:console" else: ""
     exec "nim c -r --hints:off" & flags & " tests/" & f & ".nim"

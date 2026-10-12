@@ -1,6 +1,6 @@
 ## Clustering ueber Vektor-Naehe und Zeitfenster (Average-Linkage). Rein, deterministisch.
 import std/[algorithm, heapqueue, sequtils, tables]
-import similarity
+import par, similarity
 
 type
   Link* = tuple[a, b: int32, sim: float32]
@@ -25,23 +25,48 @@ func isMeaningfulLink*(st: tuple[sim: float32, shared: int, strongest: float32],
   st.shared == 1 and st.strongest >= DominantTermWeight and
     st.sim >= threshold + SingleTermExtraSim
 
+type
+  LinkCtx = object
+    ## Nur gelesene Eingaben plus je Position `oi` ein eigener Ausgabepuffer.
+    vecs: ptr UncheckedArray[SparseVec]
+    times: ptr UncheckedArray[int64]
+    order: ptr UncheckedArray[int32]
+    outs: ptr UncheckedArray[seq[Link]]
+    n: int
+    threshold: float32
+    windowSec: int64
+
+proc linkChunk(p: pointer, lo, hi: int) {.nimcall, gcsafe.} =
+  let c = cast[ptr LinkCtx](p)
+  for oi in lo ..< hi:
+    let i = c.order[oi]
+    for oj in oi + 1 ..< c.n:
+      let j = c.order[oj]
+      if c.times[j] - c.times[i] > c.windowSec: break
+      let st = similarityStats(c.vecs[i], c.vecs[j])
+      if isMeaningfulLink(st, c.threshold):
+        c.outs[oi].add (a: min(i, j), b: max(i, j), sim: st.sim)
+
 proc similarLinks*(vecs: seq[SparseVec], times: seq[int64],
     threshold: float32, windowSec: int64): seq[Link] =
   ## Alle sinnvollen Paare (siehe `isMeaningfulLink`), deren Zeitabstand <= `windowSec` ist.
-  ## Ueber die Zeit sortiert, damit die innere Schleife frueh abbrechen kann.
+  ## Ueber die Zeit sortiert, damit die innere Schleife frueh abbrechen kann; die
+  ## Positionen werden parallel abgearbeitet, das Ergebnis ist nach (a, b) sortiert.
+  if vecs.len == 0: return
   var order = newSeq[int32](vecs.len)
   for i in 0 ..< order.len: order[i] = i.int32
   order.sort(proc(x, y: int32): int =
     result = cmp(times[x], times[y])
     if result == 0: result = cmp(x, y))
-  for oi in 0 ..< order.len:
-    let i = order[oi]
-    for oj in oi + 1 ..< order.len:
-      let j = order[oj]
-      if times[j] - times[i] > windowSec: break
-      let st = similarityStats(vecs[i], vecs[j])
-      if isMeaningfulLink(st, threshold):
-        result.add (a: min(i, j), b: max(i, j), sim: st.sim)
+  var outs = newSeq[seq[Link]](order.len)
+  var ctx = LinkCtx(
+    vecs: cast[ptr UncheckedArray[SparseVec]](unsafeAddr vecs[0]),
+    times: cast[ptr UncheckedArray[int64]](unsafeAddr times[0]),
+    order: cast[ptr UncheckedArray[int32]](addr order[0]),
+    outs: cast[ptr UncheckedArray[seq[Link]]](addr outs[0]),
+    n: order.len, threshold: threshold, windowSec: windowSec)
+  parallelFor(order.len, 64, linkChunk, addr ctx)
+  for o in outs: result.add o
   result.sort(proc(x, y: Link): int =
     result = cmp(x.a, y.a)
     if result == 0: result = cmp(x.b, y.b))

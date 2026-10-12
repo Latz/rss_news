@@ -1,5 +1,5 @@
 import std/[monotimes, tables, times, unittest]
-import ../[graph, layout, scene, synth]
+import ../[graph, layout, par, scene, synth]
 
 suite "Skalierung (2000 Artikel)":
   let arts = syntheticArticles(2000)
@@ -22,6 +22,22 @@ suite "Skalierung (2000 Artikel)":
     check (t2 - t1).inMilliseconds < 8000
     for n in g.nodes:
       check n.x == n.x and n.y == n.y  # keine NaNs
+
+  test "Layout ist unabhaengig von der Thread-Zahl":
+    let g0 = buildGraph(arts, defaultParams())
+    var a = g0
+    var b = g0
+    setWorkerLimit(1)
+    let t0 = getMonoTime()
+    layoutGraph(a, initTable[int64, tuple[x, y: float32]](), 220)
+    let t1 = getMonoTime()
+    setWorkerLimit(0)
+    layoutGraph(b, initTable[int64, tuple[x, y: float32]](), 220)
+    let t2 = getMonoTime()
+    echo "  layout 1 Thread ", (t1 - t0).inMilliseconds, " ms, ", workerCount(), " Threads ",
+      (t2 - t1).inMilliseconds, " ms"
+    for i in 0 ..< a.nodes.len:
+      check a.nodes[i].x == b.nodes[i].x and a.nodes[i].y == b.nodes[i].y
 
   test "Cluster-Ranking fuer Auto-Zoom":
     var g = buildGraph(arts, defaultParams())

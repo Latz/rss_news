@@ -2,7 +2,7 @@
 ##
 ## Terme werden per FNV-1a auf 32-Bit-IDs gehasht; Vektoren sind duenn besetzt,
 ## nach ID sortiert und L2-normalisiert, sodass der Kosinus ein Skalarprodukt ist.
-import std/[algorithm, math, strutils, tables, unicode]
+import std/[algorithm, math, sets, strutils, tables, unicode]
 
 type
   SparseVec* = seq[tuple[id: uint32, w: float32]]
@@ -44,9 +44,11 @@ const
     "ern", "er", "en", "es", "em", "e", "n", "s"]  # laengste zuerst
   MinStemLen = 4
 
+let stopSet = StopWords.toHashSet  ## nur gelesen, daher auch aus Worker-Threads nutzbar
+
 proc isStopWord(w: string): bool =
-  for s in StopWords:
-    if s == w: return true
+  {.cast(gcsafe).}:
+    w in stopSet
 
 func isNoiseNumber(w: string): bool =
   ## Reine Zahlen ohne Aussagekraft: Uhrzeiten und Datumsteile (1-2 Ziffern) sowie

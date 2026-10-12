@@ -5,7 +5,7 @@
 ## Netz nur fuer die Treffer neu waechst (Subnetz-Modus).
 import std/[algorithm, math, monotimes, os, sequtils, strformat, strutils, tables, times, unicode]
 import winim/lean
-import anim, config, db, defaults, glass, graph, layout, log, poller, scene, synth, textfield, textutil
+import anim, config, db, defaults, glass, graph, layout, log, poller, scene, searchwork, synth, textfield, textutil
 import aging
 import render/[fruitbody, hypha, node, uipanel]
 import win32/[com, d2d, dwrite, window]
@@ -39,6 +39,11 @@ type
     graph: Graph                # angezeigter Graph (base oder Such-Subnetz)
     ghosts: seq[tuple[x, y: float32]]  # Nicht-Treffer im Suchmodus
     searchApplied: string
+    searcher: Searcher          # Hintergrund-Thread fuer das Treffer-Netz
+    searchGen: int              # neueste Auftrags-Generation; aeltere Ergebnisse verfallen
+    searchOld: Table[int64, tuple[x, y: float32]]  # Positionen der Treffer vor der Suche
+    searchGhosts: seq[tuple[x, y: float32]]        # Nicht-Treffer, gilt fuer den Auftrag
+    searchFit: bool             # Kamera nach der Suche auf das Ergebnis fahren
     searchDirtyAt: float32      # <0: keine Eingabe ausstehend
     hyphae: Hyphae
     hyphaCache: HyphaCache
@@ -217,32 +222,36 @@ proc runSearch(app: var AppState, gfx: Gfx, fitCam: bool) =
   ## Das Netz waechst nur fuer die Treffer neu: Teilgraph aus den passenden
   ## Artikeln, frisch gelayoutet; die Treffer gleiten von ihren alten Positionen
   ## an die neuen, alle anderen bleiben als blasse Sporen im Hintergrund.
+  ## Der Aufbau laeuft im Such-Thread; `applySearchResult` uebernimmt das Ergebnis.
   let tokens = queryTokens(app.ui.search.text)
   if tokens.len == 0: return
   app.searchApplied = app.ui.search.text
-  var attention: Table[int64, float32]
+  var job = SearchJob(params: graphParams(app.cfg), now: getTime().toUnix,
+    rotDays: app.cfg.rotDays, maxRot: SearchMaxRot)
   for n in app.base.nodes:
-    if n.attention > 0: attention[n.id] = n.attention
-  let old = positionsOf(app.base)
-  let recs = app.base.toRecs(proc(n: Node): bool =
+    if n.attention > 0: job.attention[n.id] = n.attention
+  job.recs = app.base.toRecs(proc(n: Node): bool =
     matchesQuery((n.title & " " & n.summary).toLower, tokens))
   var matched: Table[int64, bool]
-  for r in recs: matched[r.id] = true
-  var sub = buildGraph(recs, graphParams(app.cfg), attention)
-  sub.applyAging(getTime().toUnix, app.cfg.rotDays)
+  for r in job.recs: matched[r.id] = true
+  app.searchOld = positionsOf(app.base)
+  app.searchGhosts.setLen(0)
+  for n in app.base.nodes:
+    if n.id notin matched: app.searchGhosts.add (x: n.x, y: n.y)
+  app.searchFit = app.searchFit or fitCam
+  inc app.searchGen
+  job.gen = app.searchGen
+  app.searcher.submit job
+
+proc applySearchResult(app: var AppState, gfx: Gfx, sub: sink Graph) =
+  ## Zeigt das fertige Treffer-Netz (nur fuer die neueste Suche aufgerufen).
+  var sub = sub
   for n in sub.nodes.mitems:
-    n.rot = min(n.rot, SearchMaxRot)   # Treffer erwachen, auch alte (Kompost)
-    n.rotShown = n.rot
-  for c in sub.clusters.mitems: c.rot = min(c.rot, SearchMaxRot)
-  layoutGraph(sub, initTable[int64, tuple[x, y: float32]](), 200)
-  for n in sub.nodes.mitems:
-    let (ox, oy) = old.getOrDefault(n.id, (x: n.x, y: n.y))
+    let (ox, oy) = app.searchOld.getOrDefault(n.id, (x: n.x, y: n.y))
     n.originX = ox
     n.originY = oy
     n.sprout = 0
-  app.ghosts.setLen(0)
-  for n in app.base.nodes:
-    if n.id notin matched: app.ghosts.add (x: n.x, y: n.y)
+  app.ghosts = app.searchGhosts
   app.graph = sub
   app.sprouting = sub.nodes.len > 0
   app.sproutT = 0
@@ -250,13 +259,16 @@ proc runSearch(app: var AppState, gfx: Gfx, fitCam: bool) =
   app.labels.clear()
   app.hover = -1
   app.refreshSelection()
-  if fitCam: app.moveCamera(fitCamera(sub, gfx.dipWidth, gfx.dipHeight))
+  if app.searchFit: app.moveCamera(fitCamera(sub, gfx.dipWidth, gfx.dipHeight))
+  app.searchFit = false
 
 proc clearSearch(app: var AppState, gfx: Gfx) =
   ## Zurueck zum vollen Netz: die Knoten gleiten von ihren Suchpositionen zurueck.
   let current = positionsOf(app.graph)
   let wasSearching = app.searchApplied.len > 0
   app.searchApplied = ""
+  inc app.searchGen        # noch laufende Suche verwerfen
+  app.searchFit = false
   app.ui.search.clear()
   app.searchDirtyAt = -1
   app.ghosts.setLen(0)
@@ -856,6 +868,9 @@ proc run() =
     app.hyphaCache.destroy()
     app.hyphae.destroy()
 
+  app.searcher.startSearcher()
+  defer: app.searcher.stopSearcher()
+
   var worker: Poller
   worker.startPoller(dbPath(), cfg.pollIntervalMin, cfg.rotDays, graphParams(cfg),
     daemonNever = cfg.feedDaemon == "never",
@@ -903,6 +918,10 @@ proc run() =
       sleep(250)
       app.recreateGfx(gfx)
       continue
+    var found: SearchDone
+    while app.searcher.nextDone(found):
+      if found.gen == app.searchGen and app.searchApplied.len > 0:
+        app.applySearchResult(gfx, found.graph)
     var msg: PollMsg
     while worker.nextMessage(msg):
       app.applyPollMessage(gfx, msg)
