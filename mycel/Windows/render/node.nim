@@ -16,6 +16,7 @@ const
   NodeLabelMinZoom = 1.0'f32    ## Knoten-Labels erst ab diesem Zoom
   FruitLabelMinZoom = 0.35'f32  ## Fruchtkoerper-Labels ab diesem Zoom
   MaxLabelsPerFrame = 120
+  HaloPx = 1.2'f32  ## Versatz des dunklen Textrands in Pixeln
   MaxNewLayoutsPerFrame = 24
   MaxCachedLayouts = 600
   MaxLabelChars = 52
@@ -109,6 +110,10 @@ proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
       inc created
     taken.add RectF(left: rect.left, top: rect.top,
       right: rect.left + min(LabelWidth, text.len.float32 * 6.5'f32), bottom: rect.bottom)
+    # Dunkler Rand: das helle Label bleibt auch ueber hellem Glow oder Faeden lesbar.
+    gfx.setColor(rgba(0.03, 0.04, 0.02, min(0.9'f32, color.a * 0.95'f32)))
+    for (dx, dy) in [(-HaloPx, 0.0'f32), (HaloPx, 0.0'f32), (0.0'f32, -HaloPx), (0.0'f32, HaloPx)]:
+      gfx.drawLayout(sx + dx, sy + dy, layout)
     gfx.setColor(color)
     gfx.drawLayout(sx, sy, layout)
     inc drawn

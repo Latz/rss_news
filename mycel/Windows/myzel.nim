@@ -279,7 +279,7 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
   of pmFeeds:
     app.feeds = msg.feeds
   of pmFeedSource:
-    app.feedSource = msg.status
+    app.feedSource = msg.status.split(" · ")[0]   # nur die Quelle, der Rest sprengt die Zeile
     if msg.notice.len > 0:
       app.toast = msg.notice
       app.toastUntil = app.time + ToastSeconds
@@ -546,11 +546,11 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
   # Bildschirm-Overlay
   gfx.setTransform(IdentityMatrix)
   gfx.setColor(rgba(0, 0, 0, 0.35))
-  gfx.fillRect(RectF(left: 12, top: 12, right: 392, bottom: 76))
+  gfx.fillRect(RectF(left: 12, top: 12, right: 628, bottom: 76))
   gfx.setColor(rgba(0.82, 0.74, 0.58))
   gfx.drawText("Myzel-Reader", hud, RectF(left: 20, top: 16, right: 380, bottom: 44))
   gfx.setColor(rgba(0.70, 0.66, 0.55))
-  gfx.drawText(app.status, small, RectF(left: 20, top: 46, right: 384, bottom: 70))
+  gfx.drawText(app.status, small, RectF(left: 20, top: 46, right: 620, bottom: 70))
 
   # UI: Toolbar und Panel
   var info = ""
