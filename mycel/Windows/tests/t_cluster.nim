@@ -1,4 +1,4 @@
-import std/unittest
+import unittest2
 import ../[cluster, similarity]
 
 proc build(texts: seq[string]): seq[SparseVec] =

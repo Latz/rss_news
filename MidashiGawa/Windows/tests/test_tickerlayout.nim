@@ -1,4 +1,5 @@
-import std/[unittest, times, strutils]
+import std/[times, strutils]
+import unittest2
 import midashigawa/model
 import midashigawa/tickerlayout
 

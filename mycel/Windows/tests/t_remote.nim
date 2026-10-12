@@ -1,6 +1,7 @@
 ## Externer Daemon: ohne Server heisst ein Transportfehler "daemon not reachable" (der Link faellt dann auf den
 ## eigenen Abruf zurueck); die Konfiguration fuer den externen Daemon wird gelesen und geschrieben.
-import std/[json, os, unittest]
+import std/[json, os]
+import unittest2
 import daemonclient
 import ../[config, remotedaemon]
 

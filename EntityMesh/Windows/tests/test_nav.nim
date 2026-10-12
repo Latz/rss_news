@@ -1,4 +1,4 @@
-import std/unittest
+import unittest2
 import entitymesh/nav
 
 proc st(id: int64, zoom = 1'f32): NavState = NavState(id: id, zoom: zoom)

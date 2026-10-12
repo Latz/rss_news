@@ -1,4 +1,5 @@
-import std/[unittest, strutils, times]
+import std/[strutils, times]
+import unittest2
 import feedcore/parser as core
 import ../src/[geo, feed]
 

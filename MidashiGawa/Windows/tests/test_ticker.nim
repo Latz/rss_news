@@ -3,7 +3,8 @@
 ## tooltip, hamburger, menu commands, session lock) driven through window
 ## messages. The window is created far off-screen and never activated.
 
-import std/[unittest, times, locks, os, monotimes, sequtils, tables]
+import std/[times, locks, os, monotimes, sequtils, tables]
+import unittest2
 import winim/lean
 import winsys
 import midashigawa/[model, tickerlayout, theme, config]
@@ -116,7 +117,7 @@ suite "ticker: the live window":
     if hwnd == 0:
       registerClasses()
       hwnd = createTickerWindow(-32000, -32000, 420, "Segoe UI", 12, 60, true, 1.0,
-                                resolvePalette(tkDarkMinimal, 0, 0, 0, true))
+                                resolvePalette(tkDarkMinimal, 0, 0, 0, 0, true))
       gState.onHamburger    = proc(x, y: int32) = calls.add("hamburger")
       gState.onGeomChanged  = proc() = calls.add("geom")
       gState.onRefreshTimer = proc() = calls.add("timer")
@@ -218,10 +219,10 @@ suite "ticker: the live window":
     check not gRenderPaused
 
   test "the setters change the state the render thread reads":
-    setTheme(resolvePalette(tkCyberpunk, 0, 0, 0, true))
+    setTheme(resolvePalette(tkCyberpunk, 0, 0, 0, 0, true))
     check gState.palette.bg == 0x0D0B18
     let gen = gState.themeGen
-    setTheme(resolvePalette(tkPaperInk, 0, 0, 0, true))
+    setTheme(resolvePalette(tkPaperInk, 0, 0, 0, 0, true))
     check gState.themeGen == gen + 1
     setOpacity(0.5)
     check gState.opacity == 128

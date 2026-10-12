@@ -1,6 +1,7 @@
 ## Artikel aus dem eigenen Abruf und aus dem Daemon landen ohne Duplikate in derselben DB;
 ## die Feed-Liste des Daemons wird uebernommen.
-import std/[os, unittest]
+import std/[os]
+import unittest2
 import feedsdb, feedbackend
 import ../[db, feeds, ingest]
 

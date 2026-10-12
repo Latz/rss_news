@@ -10,6 +10,7 @@ requires "winim >= 3.0.0"
 # feedcore (../../common/feedcore) is found via --path in the .nim.cfg files; it brings in winim, zippy and brotli
 requires "zippy >= 0.10.0"  # pure-Nim gzip/deflate decompression
 requires "brotli >= 0.1.0"  # vendors and statically compiles Brotli's C
+requires "unittest2 >= 0.3.0"  # test runner (tests only)
                             # decoder -- no external DLL needed
 
 task build, "Release build (smallest binary)":

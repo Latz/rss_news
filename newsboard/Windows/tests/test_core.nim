@@ -1,4 +1,5 @@
-import std/[unittest, json, times, tables, os, strutils, sequtils, sets, algorithm]
+import std/[json, times, tables, os, strutils, sequtils, sets, algorithm]
+import unittest2
 import newsboard/[model, dedup, store, config, junk, trend, i18n, daemonfeed]
 import ../tools/i18nextract
 import newsboard/ai/aiservice

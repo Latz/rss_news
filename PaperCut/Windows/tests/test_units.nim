@@ -1,6 +1,7 @@
 ## Unit tests for the pure logic (no window, no DirectWrite, no network):
 ##   nim c -r -p:src tests/test_units.nim
-import std/[unittest, times, tables, strutils, sets]
+import std/[times, tables, strutils, sets]
+import unittest2
 import model, feed, typo, hyphen, editor, scheduler, store
 
 const Rss = """<?xml version="1.0"?>

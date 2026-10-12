@@ -1,4 +1,5 @@
-import std/[algorithm, monotimes, tables, times, unittest]
+import std/[algorithm, monotimes, tables, times]
+import unittest2
 import ../[cluster, graph, layout, par, scene, similarity, synth]
 
 suite "Skalierung (2000 Artikel)":

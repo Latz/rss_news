@@ -1,4 +1,5 @@
-import std/[unittest, times]
+import std/[times]
+import unittest2
 import midashigawa_common/model
 
 suite "model":

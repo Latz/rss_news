@@ -1,4 +1,5 @@
-import std/[strutils, unittest]
+import std/[strutils]
+import unittest2
 import ../[textfield, textutil]
 
 suite "Textwerkzeuge":

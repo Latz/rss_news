@@ -3,7 +3,8 @@
 ## what they say, and Cancel must discard. Modal dialogs are scripted by a helper
 ## thread (robot.nim).
 
-import std/[unittest, os, tables, strutils, sequtils, times]
+import std/[os, tables, strutils, sequtils, times]
+import unittest2
 import winim/lean
 import midashigawa/[config, theme, model, opml]
 import midashigawa/dialogs/wincontrols

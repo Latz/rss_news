@@ -1,4 +1,5 @@
-import std/[unittest, times, strutils]
+import std/[times, strutils]
+import unittest2
 import midashigawa_common/[model, tickerlayout, ageconfig]
 
 type Segment = object

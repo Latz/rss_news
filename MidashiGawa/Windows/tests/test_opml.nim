@@ -1,4 +1,5 @@
-import std/[unittest, os, strformat]
+import std/[os, strformat]
+import unittest2
 import midashigawa/config
 import midashigawa/opml
 

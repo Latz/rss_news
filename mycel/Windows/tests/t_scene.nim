@@ -1,4 +1,5 @@
-import std/[tables, unittest]
+import std/[tables]
+import unittest2
 import ../[graph, layout, scene]
 
 proc sample(): Graph =

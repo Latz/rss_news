@@ -1,4 +1,5 @@
-import std/[unittest, os, json]
+import std/[os, json]
+import unittest2
 import entitymesh/config
 
 let dir = getTempDir() / "entitymesh_test_config"

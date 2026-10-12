@@ -2,7 +2,8 @@
 ## Uses temp files, never the real ~/.config/desktopticker paths -- see
 ## config.nim's `path` default-argument overrides.
 
-import std/[unittest, os, json, tables, times]
+import std/[os, json, tables, times]
+import unittest2
 import desktopticker/config
 
 proc tempPath(name: string): string =

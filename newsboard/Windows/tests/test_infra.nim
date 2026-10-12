@@ -1,7 +1,8 @@
 ## Tests for the plumbing around the board: config / storage details, editorial placement and the window
 ## geometry. (Feed loading is tested in feedcore; ranking, AI and signal logic is covered by test_core.nim.)
 
-import std/[unittest, json, times, tables, os, strutils, sequtils]
+import std/[json, times, tables, os, strutils, sequtils]
+import unittest2
 
 import newsboard/[model, store, config, i18n]
 import feedcore/atomicwrite

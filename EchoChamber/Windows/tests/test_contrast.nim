@@ -1,4 +1,5 @@
-import std/[unittest, strutils]
+import std/[strutils]
+import unittest2
 import ../src/echochamber/[contrast, model]
 
 proc d(id, title, teaser, dom: string, x: float32): Dot =

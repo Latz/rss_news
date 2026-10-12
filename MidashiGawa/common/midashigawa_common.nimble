@@ -5,6 +5,7 @@ license = "MIT"
 srcDir  = "src"
 
 requires "nim >= 2.0.0"
+requires "unittest2 >= 0.3.0"  # test runner (tests only)
 # feedcore (../../common/feedcore) is found via --path in the apps' .nim.cfg files.
 
 task test, "Run the test suites":

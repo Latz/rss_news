@@ -1,4 +1,5 @@
-import std/[unittest, json, strutils]
+import std/[json, strutils]
+import unittest2
 import ../src/echochamber/[aiclient, config]
 
 suite "ai chat dialects":

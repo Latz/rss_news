@@ -1,7 +1,8 @@
 ## Translation system: the .po parser, plural rules, language matching, and the shipped catalogues
 ## (every text of the program has a German translation, the template is current).
 
-import std/[unittest, os, strutils, sequtils]
+import std/[os, strutils, sequtils]
+import unittest2
 import ../src/midashigawa/i18n
 import ../tools/i18nextract
 

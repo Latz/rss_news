@@ -1,4 +1,5 @@
-import std/[unittest, strutils, sequtils]
+import std/[strutils, sequtils]
+import unittest2
 import entitymesh/[extract, model]
 
 proc has(e: Extracted, name: string, kind: EntityType): bool =

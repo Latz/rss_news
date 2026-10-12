@@ -37,7 +37,7 @@ Sobald das Fenster in der Praxis benutzt wurde, tauchten die klassischen Win32-F
 
 Das war die Phase, in der aus einem Prototyp ein robustes Programm wurde.
 
-**Test-Infrastruktur (`021296a`)**: Eine Unit-Test-Suite mit `std/unittest` für alle reinen Logikmodule (model, feedparse, config, tickerlayout, sowie das Datumsparsen/Sortieren/Feed-Body-Parsing des Fetchers). Dafür mussten `parsePublished`/`newestFirst`/`parseFeedBody` aus dem Fetcher exportiert werden. Ausführung über `nimble test`. Dieses Muster — Logik testbar machen, indem private Hilfsfunktionen exportiert und von der UI getrennt werden — zieht sich durch das ganze Projekt.
+**Test-Infrastruktur (`021296a`)**: Eine Unit-Test-Suite mit `unittest2` für alle reinen Logikmodule (model, feedparse, config, tickerlayout, sowie das Datumsparsen/Sortieren/Feed-Body-Parsing des Fetchers). Dafür mussten `parsePublished`/`newestFirst`/`parseFeedBody` aus dem Fetcher exportiert werden. Ausführung über `nimble test`. Dieses Muster — Logik testbar machen, indem private Hilfsfunktionen exportiert und von der UI getrennt werden — zieht sich durch das ganze Projekt.
 
 **Fetcher-Robustheit (`f2d71f9`)**: Der bis dahin naive Fetcher bekam:
 - ETag/Last-Modified-basierte Conditional Requests mit 304-Kurzschluss

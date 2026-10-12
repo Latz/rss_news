@@ -1,4 +1,5 @@
-import std/[unittest, strutils]
+import std/[strutils]
+import unittest2
 import ../src/net/[xml, feedparse]
 import ../src/model/types
 

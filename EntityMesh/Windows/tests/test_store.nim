@@ -1,4 +1,5 @@
-import std/[unittest, sequtils, os, tables, sets]
+import std/[sequtils, os, tables, sets]
+import unittest2
 import entitymesh/[store, sqlite, model]
 
 let now = 1_800_000_000'i64

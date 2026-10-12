@@ -1,4 +1,5 @@
-import std/[unittest, os, times, tables, sets, strformat]
+import std/[os, times, tables, sets, strformat]
+import unittest2
 import midashigawa/config
 import midashigawa/model
 

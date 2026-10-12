@@ -1,7 +1,8 @@
 ## Qualitaet der Verbindungen: echte Schlagzeilen aus verschiedenen Quellen mit Soll-Gruppen.
 ## Kein Cluster darf Artikel verschiedener Gruppen mischen; gleiche Meldungen
 ## verschiedener Quellen sollen zusammenfinden.
-import std/[sets, strutils, tables, unittest]
+import std/[sets, strutils, tables]
+import unittest2
 import ../graph
 
 type Item = tuple[group: string, feed: int, title: string, summary: string]

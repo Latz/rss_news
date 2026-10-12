@@ -1,4 +1,4 @@
-import std/unittest
+import unittest2
 import ../[edgetypes, graph]
 
 suite "Kantentypen":

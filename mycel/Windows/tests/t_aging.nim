@@ -1,4 +1,5 @@
-import std/[tables, unittest]
+import std/[tables]
+import unittest2
 import ../[aging, anim, graph, layout]
 
 const Day = 86400'i64

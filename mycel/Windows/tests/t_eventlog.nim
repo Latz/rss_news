@@ -1,4 +1,5 @@
-import std/[sequtils, strutils, unittest]
+import std/[sequtils, strutils]
+import unittest2
 import ../[eventlog, graph]
 
 proc node(id: int64, title: string, rot = 0.0'f32, cluster = -1'i32): Node =

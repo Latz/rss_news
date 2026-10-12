@@ -1,4 +1,5 @@
-import std/[unittest, os]
+import std/[os]
+import unittest2
 import ../src/echochamber/[store, model]
 
 suite "store":

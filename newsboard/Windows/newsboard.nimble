@@ -10,6 +10,7 @@ requires "winim >= 3.0.0"
 # feedcore (../../common/feedcore) is found via --path (newsboard.nim.cfg); it brings in winim, zippy and brotli
 requires "zippy >= 0.10.0"  # gzip/deflate
 requires "brotli >= 0.1.0"  # Brotli decoder, statically compiled
+requires "unittest2 >= 0.3.0"  # test runner (tests only)
 
 task build, "Release build (smallest binary: size opts, LTO, section GC, no unwind tables)":
   exec "nim c -d:release --opt:size --app:gui --passL:-s -d:noSignalHandler --stackTrace:off --lineTrace:off --passC:-flto --passC:-ffunction-sections --passC:-fdata-sections --passC:-fno-asynchronous-unwind-tables --passC:-fno-unwind-tables --passL:-flto --passL:-Wl,--gc-sections -o:newsboard.exe src/newsboard.nim"

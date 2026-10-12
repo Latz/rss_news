@@ -1,4 +1,5 @@
-import std/[os, times, unittest]
+import std/[os, times]
+import unittest2
 import ../[graph, searchwork, synth]
 
 suite "Such-Worker":

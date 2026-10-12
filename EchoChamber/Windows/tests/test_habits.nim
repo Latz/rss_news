@@ -1,4 +1,5 @@
-import std/[unittest, sequtils]
+import std/[sequtils]
+import unittest2
 import ../src/echochamber/[habits, model]
 
 proc d(id, dom: string, x, y: float32, read = false): Dot =

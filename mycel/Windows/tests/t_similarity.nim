@@ -1,4 +1,4 @@
-import std/unittest
+import unittest2
 import ../similarity
 
 proc vecs(texts: seq[string]): seq[SparseVec] =

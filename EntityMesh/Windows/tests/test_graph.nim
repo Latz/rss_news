@@ -1,4 +1,5 @@
-import std/[unittest, math, times, random, sequtils]
+import std/[math, times, random, sequtils]
+import unittest2
 import entitymesh/[graph, quadtree, model]
 
 proc snap(n: int, edges: seq[(int, int, float32)], now = 1_800_000_000'i64): Snapshot =

@@ -4,7 +4,8 @@
 ## needs it from a separate module too), and the module is Qt-free by
 ## design, so no Qt toolchain is needed to compile or run this.
 
-import std/[unittest, times]
+import std/[times]
+import unittest2
 import desktopticker/model
 import desktopticker/tickerlayout
 

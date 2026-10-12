@@ -1,7 +1,8 @@
 ## Win32 helpers shared by the dialogs (wincontrols) and the autostart registry
 ## entry, tested on hidden windows and in-memory bitmaps.
 
-import std/[unittest, strutils]
+import std/[strutils]
+import unittest2
 import winim/lean
 import winim/inc/commctrl
 import midashigawa/autostart

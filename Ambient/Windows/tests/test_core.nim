@@ -1,4 +1,5 @@
-import std/[unittest, strutils]
+import std/[strutils]
+import unittest2
 import ../src/[types, anim, selection, feeds, config]
 
 const Rss = """<?xml version="1.0" encoding="UTF-8"?>

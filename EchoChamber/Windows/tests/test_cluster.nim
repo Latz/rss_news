@@ -1,4 +1,5 @@
-import std/[unittest, sequtils, strutils]
+import std/[sequtils, strutils]
+import unittest2
 import ../src/echochamber/[cluster, model]
 
 proc d(id, title, teaser, dom: string, ts: int64, x = 0.0'f32): Dot =

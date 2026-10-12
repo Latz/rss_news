@@ -1,4 +1,4 @@
-import std/unittest
+import unittest2
 import ../[db, defaults, scene]
 
 const AllFeeds = DefaultFeeds.len + NewspaperFeeds.len + SectionFeeds.len
