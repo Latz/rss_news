@@ -80,9 +80,16 @@ proc transcodeToUtf8*(raw: string, charset: string): string =
   if raw.len == 0:
     return raw
   if normalized in ["utf-16", "utf-16le", "utf-16be"]:
-    let decoded = utf16ToUtf8(raw, littleEndian = normalized != "utf-16be")
+    # a BOM states the byte order authoritatively, whatever the label says
+    var littleEndian = normalized != "utf-16be"
+    if raw.len >= 2 and raw[0] == '\xFF' and raw[1] == '\xFE': littleEndian = true
+    elif raw.len >= 2 and raw[0] == '\xFE' and raw[1] == '\xFF': littleEndian = false
+    let decoded = utf16ToUtf8(raw, littleEndian)
     return if decoded.len == 0: raw else: decoded
-  if normalized notin ["iso-8859-1", "latin1", "latin-1", "windows-1252", "cp1252", "us-ascii", "ascii"]:
+  let known = normalized in ["iso-8859-1", "latin1", "latin-1", "us-ascii", "ascii", "latin9", "latin2"] or
+              normalized.startsWith("iso-8859-") or normalized.startsWith("windows-125") or
+              normalized.startsWith("cp125") or normalized in ["koi8-r", "koi8-u"]
+  if not known:
     return raw
   try:
     let converted = convert(raw, "UTF-8", normalized)

@@ -63,11 +63,7 @@ proc imageUrlOf(node: XmlNode, htmlCandidates: openArray[string]): string =
 proc fullContentOf(node: XmlNode): string =
   ## Plain text of an item's full content element, cut to MaxBodyBytes on a UTF-8 boundary.
   if node == nil: return ""
-  result = sanitizeToPlainText(node.textOf)
-  if result.len > MaxBodyBytes:
-    var cut = MaxBodyBytes
-    while cut > 0 and (result[cut].ord and 0xC0) == 0x80: dec cut
-    result = result[0 ..< cut]
+  cutUtf8(sanitizeToPlainText(node.textOf), MaxBodyBytes)
 
 proc geoOf(node: XmlNode): tuple[ok: bool, lat, lon: float] =
   ## Explicit coordinates of an item: <georss:point>lat lon</georss:point> or <geo:lat>/<geo:long|geo:lon>.
@@ -91,7 +87,7 @@ proc geoOf(node: XmlNode): tuple[ok: bool, lat, lon: float] =
         result.ok = true
   except ValueError:
     result.ok = false
-  if result.ok and (lat < -90.0 or lat > 90.0 or lon < -180.0 or lon > 180.0): result.ok = false
+  if result.ok and (lat != lat or lon != lon or lat < -90.0 or lat > 90.0 or lon < -180.0 or lon > 180.0): result.ok = false
   if result.ok: (result.lat, result.lon) = (lat, lon)
 
 proc categoriesOf(node: XmlNode): seq[string] =
@@ -100,6 +96,17 @@ proc categoriesOf(node: XmlNode): seq[string] =
     var text = sanitizeToPlainText(category.textOf)
     if text.len == 0: text = category.attr("term").strip()
     if text.len > 0: result.add text
+
+proc atomLinkOf(entry: XmlNode): XmlNode =
+  ## The entry's article link: rel="alternate" (or no rel) with an href, not
+  ## the first <link> of whatever kind (self / replies / enclosure come first in some feeds).
+  var fallback: XmlNode = nil
+  for link in entry.findAll("link"):
+    if link.attr("href").len == 0: continue
+    let rel = link.attr("rel")
+    if rel.len == 0 or rel == "alternate": return link
+    if fallback == nil and rel notin ["self", "replies", "enclosure", "edit", "related"]: fallback = link
+  fallback
 
 proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil): seq[FeedItem] =
   ## Flattens an RSS <channel>'s <item>s into our FeedItem type, tagging
@@ -118,32 +125,35 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil): seq[FeedIte
       body: fullContentOf(item.child("content:encoded")),
       imageUrl: imageUrlOf(item, [item.child("content:encoded").textOf, item.child("description").textOf]),
       feedTitle: feedTitle,
-      published: (if item.child("pubDate") != nil: item.child("pubDate").innerText
-                  elif item.child("dc:date") != nil: item.child("dc:date").innerText else: ""),
+      published: (if item.child("pubDate") != nil: item.child("pubDate").textOf.strip()
+                  elif item.child("dc:date") != nil: item.child("dc:date").textOf.strip() else: ""),
       guid: (if item.child("guid") != nil: item.child("guid").textOf else: "")
     ))
+
+proc firstText(node: XmlNode, names: openArray[string]): string =
+  ## Stripped text of the first of the child elements `names` that has any ("" if none).
+  for name in names:
+    let text = node.child(name).textOf.strip()
+    if text.len > 0: return text
 
 proc parseAtomHeadlines*(root: XmlNode): seq[FeedItem] =
   ## Same as parseRssHeadlines but for an Atom <feed>'s <entry>s. Atom
   ## entries aren't required to have <published>, so fall back to <updated>
-  ## (which is required) when it's missing.
+  ## and then to the Atom 0.3 names <issued>, <modified>, <created>.
   result = @[]
   let feedTitle = root.child("title").textOf
   for entry in root.findAll("entry"):
-    let link = entry.child("link")
-    let published = entry.child("published")
-    let updated = entry.child("updated")
+    let link = atomLinkOf(entry)
     let id = entry.child("id")
     let geo = geoOf(entry)
     result.add(FeedItem(
       hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(entry),
       title: sanitizeToPlainText(entry.child("title").textOf),
-      link: (if link != nil: link.attr("href") else: ""),
+      link: (if link != nil: link.attr("href").strip() else: ""),
       summary: sanitizeToPlainText(entry.child("summary").textOf),
       body: fullContentOf(entry.child("content")),
       imageUrl: imageUrlOf(entry, [entry.child("content").textOf, entry.child("summary").textOf]),
       feedTitle: feedTitle,
-      published: (if published != nil and published.innerText.len > 0: published.innerText
-                  elif updated != nil: updated.innerText else: ""),
+      published: firstText(entry, ["published", "updated", "issued", "modified", "created"]),
       guid: (if id != nil: id.textOf else: "")
     ))

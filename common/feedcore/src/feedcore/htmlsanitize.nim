@@ -13,7 +13,26 @@
 
 import std/[strutils, unicode, uri]
 
-const SkippedBodyTags = ["script", "style"]
+const
+  SkippedBodyTags = ["script", "style"]
+  BlockTags = ["br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "h1", "h2", "h3", "h4",
+               "h5", "h6", "blockquote", "hr", "section", "article", "pre", "figure", "figcaption",
+               "header", "footer", "dd", "dt", "dl"]  ## tags that separate words (a space replaces them)
+  NamedEntities = [("auml", "ä"), ("ouml", "ö"), ("uuml", "ü"), ("Auml", "Ä"), ("Ouml", "Ö"), ("Uuml", "Ü"),
+                   ("szlig", "ß"), ("eacute", "é"), ("egrave", "è"), ("ecirc", "ê"), ("euml", "ë"),
+                   ("aacute", "á"), ("agrave", "à"), ("acirc", "â"), ("atilde", "ã"), ("aring", "å"),
+                   ("iacute", "í"), ("icirc", "î"), ("iuml", "ï"), ("oacute", "ó"), ("ocirc", "ô"),
+                   ("otilde", "õ"), ("oslash", "ø"), ("uacute", "ú"), ("ugrave", "ù"), ("ucirc", "û"),
+                   ("ccedil", "ç"), ("ntilde", "ñ"), ("Eacute", "É"), ("Aacute", "Á"), ("Ccedil", "Ç"),
+                   ("aelig", "æ"), ("AElig", "Æ"), ("yuml", "ÿ"),
+                   ("ndash", "–"), ("mdash", "—"), ("hellip", "…"), ("lsquo", "‘"), ("rsquo", "’"),
+                   ("sbquo", "‚"), ("ldquo", "“"), ("rdquo", "”"), ("bdquo", "„"), ("laquo", "«"),
+                   ("raquo", "»"), ("lsaquo", "‹"), ("rsaquo", "›"), ("bull", "•"), ("middot", "·"),
+                   ("euro", "€"), ("pound", "£"), ("yen", "¥"), ("cent", "¢"), ("copy", "©"),
+                   ("reg", "®"), ("trade", "™"), ("deg", "°"), ("plusmn", "±"), ("times", "×"),
+                   ("divide", "÷"), ("sect", "§"), ("para", "¶"), ("frac12", "½"), ("frac14", "¼"),
+                   ("frac34", "¾"), ("sup2", "²"), ("sup3", "³"), ("micro", "µ"), ("shy", ""),
+                   ("zwnj", ""), ("zwj", ""), ("thinsp", " "), ("ensp", " "), ("emsp", " ")]
 
 proc tagNameAt(text: string, start: int): string =
   ## Reads an ASCII tag name (letters/digits/-) starting at `start` (just
@@ -39,6 +58,15 @@ proc decodeEntities(text: string): string =
         of "apos": result.add('\''); pos = semiIdx + 1; continue
         of "nbsp": result.add(' '); pos = semiIdx + 1; continue
         else:
+          var named = false
+          for (entity, replacement) in NamedEntities:
+            if name == entity:
+              result.add(replacement)
+              named = true
+              break
+          if named:
+            pos = semiIdx + 1
+            continue
           if name.len > 1 and name[0] == '#':
             try:
               let codepoint = if name.len > 2 and (name[1] == 'x' or name[1] == 'X'):
@@ -77,6 +105,13 @@ proc collapseWhitespace(text: string): string =
       lastWasSpace = false
   result = result.strip()
 
+proc cutUtf8*(text: string, maxBytes: int): string =
+  ## `text` cut to at most `maxBytes` bytes without splitting a UTF-8 character.
+  if text.len <= maxBytes: return text
+  var cut = maxBytes
+  while cut > 0 and (text[cut].ord and 0xC0) == 0x80: dec cut
+  text[0 ..< cut]
+
 proc cleanImageUrl*(url: string): string =
   ## Accepts plain http(s) URLs (protocol-relative ones get https:), not SVG, not absurdly long.
   let trimmed = url.strip()
@@ -94,7 +129,9 @@ proc firstImageSrc*(html: string): string =
   while tagStart >= 0:
     let tagEnd = lowered.find('>', tagStart)
     if tagEnd < 0: return ""
-    let srcAt = lowered.find("src=", tagStart)
+    var srcAt = lowered.find("src=", tagStart)
+    while srcAt > 0 and srcAt < tagEnd and lowered[srcAt - 1] notin Whitespace:
+      srcAt = lowered.find("src=", srcAt + 1)  # data-src= and the like are not the src attribute
     if srcAt >= 0 and srcAt < tagEnd and srcAt + 5 < html.len:
       let quote = html[srcAt + 4]
       if quote in {'"', '\''}:
@@ -113,6 +150,7 @@ proc sanitizeToPlainText*(raw: string): string =
   ## as literal text from that point on rather than silently swallowed, so
   ## one malformed snippet can't eat the rest of a feed item's content.
   var stripped = newStringOfCap(raw.len)
+  var loweredRaw = ""  # computed once, on the first <script>/<style>
   var pos = 0
   while pos < raw.len:
     if raw[pos] == '<':
@@ -126,6 +164,11 @@ proc sanitizeToPlainText*(raw: string): string =
       let isClosing = pos + 1 < raw.len and raw[pos+1] == '/'
       let nameStart = if isClosing: pos + 2 else: pos + 1
       let name = tagNameAt(raw, nameStart)
+      if name.len == 0 and not (pos + 1 < raw.len and raw[pos+1] in {'!', '?'}):
+        # "a < b": no tag name follows, so this is text, not markup
+        stripped.add('<')
+        inc pos
+        continue
       let gtIdx = raw.find('>', pos + 1)
       if gtIdx < 0:
         # No closing '>' anywhere ahead -- treat the rest as literal text.
@@ -134,13 +177,15 @@ proc sanitizeToPlainText*(raw: string): string =
 
       if name in SkippedBodyTags and not isClosing:
         let closeTag = "</" & name
-        let closeIdx = raw.toLowerAscii().find(closeTag, gtIdx + 1)
+        if loweredRaw.len != raw.len: loweredRaw = raw.toLowerAscii()
+        let closeIdx = loweredRaw.find(closeTag, gtIdx + 1)
         if closeIdx < 0:
           break # unterminated <script>/<style>: drop the rest
         let afterClose = raw.find('>', closeIdx)
         pos = if afterClose >= 0: afterClose + 1 else: raw.len
         continue
 
+      if name in BlockTags: stripped.add(' ')
       pos = gtIdx + 1
     else:
       stripped.add(raw[pos])
@@ -211,5 +256,22 @@ proc findPageImage*(html, pageUrl: string): string =
     if attrValue(tag, "rel").toLowerAscii() == "image_src":
       let url = resolveImageUrl(attrValue(tag, "href"), pageUrl)
       if url.len > 0: return url
+    pos = lowered.find("<link", tagEnd)
+  ""
+
+proc findFeedLink*(html: string): string =
+  ## Feed autodiscovery: the href of the first <link rel="alternate" type="application/rss+xml |
+  ## atom+xml | feed+json"> of an HTML page, as written (may be relative). "" if the page advertises none.
+  let lowered = html.toLowerAscii()
+  var pos = lowered.find("<link")
+  while pos >= 0:
+    let tagEnd = lowered.find('>', pos)
+    if tagEnd < 0: break
+    let tag = html[pos .. tagEnd]
+    let kind = attrValue(tag, "type").toLowerAscii()
+    if "alternate" in attrValue(tag, "rel").toLowerAscii() and
+       kind in ["application/rss+xml", "application/atom+xml", "application/feed+json"]:
+      let href = attrValue(tag, "href")
+      if href.len > 0: return href
     pos = lowered.find("<link", tagEnd)
   ""

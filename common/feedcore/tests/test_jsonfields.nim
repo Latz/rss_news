@@ -1,4 +1,5 @@
-import std/[unittest, json, times]
+import unittest2
+import std/[json, times]
 import feedcore/jsonfields
 
 suite "jsonfields":

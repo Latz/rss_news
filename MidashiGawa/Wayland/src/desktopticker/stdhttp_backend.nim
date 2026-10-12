@@ -47,6 +47,8 @@ proc httpGet*(session: HttpSession, url: string, timeoutMs: int, etag: string = 
     for key, value in response.headers.table:
       table[key.toLowerAscii()] = value[^1]
     let code = response.code.int
+    if response.body.len > MaxResponseBytes:
+      raise newException(TransportError, "response too large")
     var body = ""
     if code != 304:
       body = decompressBody(response.body, table.getOrDefault("content-encoding", ""))

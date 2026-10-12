@@ -1,7 +1,7 @@
 ## Standalone entry point for parsing a feed you already have in memory --
 ## no network, no threads, no platform dependencies beyond charset.nim.
 ## Handles what the fetcher does between "bytes arrived" and "items": charset
-## detection/transcoding, XML repair, RSS 2.0/1.0 and Atom parsing, plain-text
+## detection/transcoding, XML repair, RSS 2.0/1.0, Atom and JSON Feed parsing, plain-text
 ## sanitising, newest-first ordering and capping.
 ##
 ##   let parsed = parseFeed(rawBytes, contentType = "application/rss+xml; charset=iso-8859-1")

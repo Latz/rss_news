@@ -1,4 +1,5 @@
-import std/[unittest, times, sequtils, strutils, tables, sets]
+import unittest2
+import std/[times, sequtils, strutils, tables, sets]
 import feedcore/types
 import feedcore/fetcher
 import feedcore/identity

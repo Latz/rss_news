@@ -8,7 +8,7 @@
 ## (fetchschedule.nim) live in their own modules; this file is just the
 ## thread orchestration around them.
 
-import std/[tables, sets, monotimes, uri, os, times, strutils, httpcore]
+import std/[tables, sets, monotimes, uri, os, times, strutils, httpcore, hashes]
 import ./types, ./http, ./feedbody, ./fetchschedule, ./charset
 
 export types, feedbody, fetchschedule, http
@@ -36,6 +36,8 @@ type
     userAgent*: string
     proxy*: string         # "" = system default (Windows) / none, else "host:port"
     maxWorkers*: int       # parallel fetch threads (1..MaxFetchWorkers)
+    jitterPercent*: int    # +-% randomly added to the next-check delay after a successful poll or 304
+                           # (0 = exact), so feeds due together do not stay in lock-step
 
   FetchArgs = object
     urls:     seq[string]
@@ -67,26 +69,33 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
   ## One feed's fetch/parse and its FeedState transition. Never raises.
   var newState = state
   newState.lastCheckedAt = args.now
+  let jitterSeed = int64(hash(url)) xor args.now.toUnix()
   let intervalSec = args.policy.feedIntervalSec.getOrDefault(url, args.policy.baseIntervalSec)
   try:
     if hSession == nil:
       raise newException(TransportError, "HTTP session could not be opened")
     let (etag, lastMod) = buildConditionalHeaders(state)
-    let resp = httpGet(hSession, url, args.policy.timeoutSec * 1000, etag, lastMod)
+    # a permanent redirect seen earlier is asked for directly: one request instead of two per poll
+    let target = if state.redirectUrl.len > 0: state.redirectUrl else: url
+    let resp = httpGet(hSession, target, args.policy.timeoutSec * 1000, etag, lastMod)
+    if resp.permanentUrl.len > 0: newState.redirectUrl = resp.permanentUrl
     newState.lastStatus = resp.statusCode
+    let headerHint = serverIntervalHint(resp.headers, 0, args.now)
 
     case resp.statusCode
     of 304:
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount = 0
       newState.consecutiveNoChangeCount.inc
-      newState.nextEligibleCheck = computeNextCheck(newState, intervalSec, args.now)
+      # a 304 has no body to carry <ttl>: the last 200's hint stays unless the headers say more
+      newState.serverHintSec = max(headerHint, state.serverHintSec)
+      newState.nextEligibleCheck = withJitter(
+        computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
+        args.now, args.policy.jitterPercent, jitterSeed)
       result = FeedResult(url: url, ok: true, notModified: true, items: @[], newState: newState)
       # -- abort immediately, skip parsing entirely, per spec
 
     of 200:
-      newState.etag = resp.headers.getOrDefault("etag", "")
-      newState.lastModified = resp.headers.getOrDefault("last-modified", "")
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount = 0
       let prefixLen = min(1024, resp.body.len)
@@ -94,11 +103,18 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
       let utf8Body = transcodeToUtf8(resp.body, charset)
       let parsed = parseFeedBody(utf8Body, args.policy.maxItemsPerFeed, args.policy.maxAgeSeconds)
       if parsed.ok:
+        # Validators only for a body that parsed: remembering the ETag of a
+        # broken body would turn the next request into a 304 and hide the error.
+        newState.etag = resp.headers.getOrDefault("etag", "")
+        newState.lastModified = resp.headers.getOrDefault("last-modified", "")
         let items = stampFeedUrl(parsed.items, url)
         newState.lastSuccessAt = args.now
+        newState.serverHintSec = serverIntervalHint(resp.headers, feedTtlMinutes(utf8Body), args.now)
         newState.consecutiveNoChangeCount = if feedHasNewItems(items, args.seenKeys): 0
                                              else: newState.consecutiveNoChangeCount + 1
-        newState.nextEligibleCheck = computeNextCheck(newState, intervalSec, args.now)
+        newState.nextEligibleCheck = withJitter(
+          computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
+          args.now, args.policy.jitterPercent, jitterSeed)
         result = FeedResult(url: url, ok: true, items: items, newState: newState)
       else:
         newState.consecutiveErrorCount.inc
@@ -107,18 +123,24 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
         result = FeedResult(url: url, ok: false, error: parsed.error, newState: newState)
 
     of 404, 410:
-      newState.consecutive404Count.inc
+      if state.redirectUrl.len > 0:
+        # the remembered redirect target is gone: start over from the subscribed URL next time
+        newState.redirectUrl = ""
+        newState.etag = ""
+        newState.lastModified = ""
+      else:
+        newState.consecutive404Count.inc
       if newState.consecutive404Count >= args.policy.notFoundThreshold:
         newState.disabled = true
       newState.nextEligibleCheck = args.now + initDuration(seconds = intervalSec)
       result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
 
-    of 429, 500..599:
+    of 401, 403, 429, 500..599: # 401/403 (blocked/paywalled) back off like server errors, not at the base rate
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount.inc
       let retryAfterSec = parseRetryAfter(resp.headers.getOrDefault("retry-after", ""), args.now)
       let delaySec = if retryAfterSec > 0:
-                       clamp(retryAfterSec, intervalSec, MaxErrorBackoffSec)
+                       clamp(retryAfterSec, min(intervalSec, MaxErrorBackoffSec), MaxErrorBackoffSec)
                      else:
                        computeErrorBackoffSec(newState, intervalSec)
       newState.nextEligibleCheck = args.now + initDuration(seconds = delaySec)
@@ -247,7 +269,8 @@ proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[s
       result.status = if parsed.ok: "OK" else: "Not a valid feed"
       if parsed.ok and parsed.items.len > 0: result.title = parsed.items[0].feedTitle
     else:
-      result.status = $HttpCode(resp.statusCode)
+      result.status = if resp.statusCode in 100 .. 599: $HttpCode(resp.statusCode)
+                      else: "HTTP " & $resp.statusCode
   except TransportError:
     result.status = "Connection failed"
   except CatchableError as err:

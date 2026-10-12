@@ -36,7 +36,7 @@ const
 </feed>"""
 
 proc defaultRoutes*(): Table[string, Route] =
-  ## /ok.rss /atom.xml /latin1.rss /gz.rss /etag.rss /redirect /bad.xml /500 /429 /empty.rss; anything else is 404.
+  ## /ok.rss /atom.xml /latin1.rss /gz.rss /etag.rss /redirect /bad.xml /500 /429 /empty.rss /ttl.rss /cc.rss /nocache.rss /huge.rss /moved /moved-twice; anything else is 404.
   result["/ok.rss"]   = Route(status: 200, body: Rss, contentType: "application/rss+xml")
   result["/atom.xml"] = Route(status: 200, body: Atom, contentType: "application/atom+xml")
   result["/latin1.rss"] = Route(status: 200, contentType: "application/rss+xml; charset=iso-8859-1",
@@ -49,12 +49,30 @@ proc defaultRoutes*(): Table[string, Route] =
   result["/bad.xml"]  = Route(status: 200, body: "<html><body>Not a feed</body></html>", contentType: "text/html")
   result["/500"]      = Route(status: 500, body: "boom")
   result["/429"]      = Route(status: 429, body: "slow down", headers: @[("Retry-After", "120")])
+  result["/feed.json"] = Route(status: 200, contentType: "application/feed+json; charset=utf-8",
+    body: "{\"version\":\"https://jsonfeed.org/version/1.1\",\"title\":\"JSON Channel\",\"items\":[" &
+          "{\"id\":\"1\",\"url\":\"http://x.example/1\",\"title\":\"Sch\u00f6n\",\"content_text\":\"Text\",\"date_published\":\"2026-10-06T08:15:00Z\"}]}")
+  result["/ttl.rss"]  = Route(status: 200, contentType: "application/rss+xml",
+    body: Rss.replace("<link>http://x.example/</link>", "<link>http://x.example/</link><ttl>120</ttl>"))
+  result["/cc.rss"]   = Route(status: 200, body: Rss, contentType: "application/rss+xml", etag: "\"cc\"",
+                              headers: @[("Cache-Control", "public, max-age=3600")])
+  result["/nocache.rss"] = Route(status: 200, body: Rss, contentType: "application/rss+xml",
+                                 headers: @[("Cache-Control", "no-cache, max-age=3600")])
+  result["/huge.rss"] = Route(status: 200, contentType: "application/rss+xml", body: repeat('a', 17 * 1024 * 1024))
+  result["/moved"]    = Route(status: 301, body: "", headers: @[("Location", "/ok.rss")])
+  result["/moved-twice"] = Route(status: 301, body: "", headers: @[("Location", "/redirect")])
+  result["/403"]      = Route(status: 403, body: "no")
+  result["/418"]      = Route(status: 418, body: "teapot")
+  result["/410"]      = Route(status: 410, body: "gone")
+  result["/retrydate"] = Route(status: 503, body: "later", headers: @[("Retry-After", "Wed, 21 Oct 2037 07:28:00 GMT")])
+  result["/badetag.xml"] = Route(status: 200, body: "<html>broken</html>", contentType: "text/html", etag: "\"bad\"")
   result["/empty.rss"] = Route(status: 200, contentType: "application/rss+xml",
     body: "<?xml version=\"1.0\"?><rss version=\"2.0\"><channel><title>Empty Channel</title><link>http://x.example/</link><description>d</description></channel></rss>")
 
 proc reason(code: int): string =
   case code
   of 200: "OK"
+  of 301: "Moved Permanently"
   of 302: "Found"
   of 304: "Not Modified"
   of 404: "Not Found"

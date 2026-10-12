@@ -1,13 +1,13 @@
 # feedcore
 
-Shared RSS/Atom loader for MidashiGawa (Windows, Wayland) and Newsboard.
+Shared RSS/Atom/JSON Feed loader for MidashiGawa (Windows, Wayland) and Newsboard.
 
 | Module | Role |
 |---|---|
 | `types` | `FeedItem`, `FeedState`, `FeedResult` |
 | `identity` | de-dup keys (`headlineKey` for any article type, `contentKey`, `itemKey`) |
 | `parser` | one-call `parseFeed(raw, contentType)`: charset + parse, no network |
-| `feedparse`, `feedbody` | RSS 2.0/1.0/Atom parsing, dates, XML repair, editorial order, lead images |
+| `feedparse`, `feedbody`, `jsonfeed` | RSS 2.0/1.0/Atom (also 0.3) and JSON Feed 1/1.1 parsing, dates, XML repair, editorial order, lead images, diagnosis of non-feed responses |
 | `htmlsanitize` | tags to plain text, image URL helpers, `findPageImage` |
 | `fetchschedule` | pure backoff/due/merge logic |
 | `compression`, `charset` | gzip/deflate/brotli, charset detection and transcoding |

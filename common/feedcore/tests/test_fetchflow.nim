@@ -2,7 +2,8 @@
 ## compression, charsets, conditional requests, error statuses, the worker
 ## threads of fetchAllAsync, and the feed manager's checkFeed.
 
-import std/[unittest, tables, sets, os, times, monotimes, strutils]
+import unittest2
+import std/[tables, sets, os, times, monotimes, strutils]
 import feedcore/[types, fetcher]
 import testserver
 
@@ -179,5 +180,106 @@ suite "fetch: checkFeed (feed manager test button)":
     let url = "http://feeds.test.invalid/ok.rss"
     let r = fetchAll(@[url], p = policy(proxy = "127.0.0.1:" & $port))[url]
     check r.ok and r.items.len == 2
+
+
+suite "fetch: server-requested poll interval and response size":
+  proc waitSec(r: FeedResult): int = int((r.newState.nextEligibleCheck - r.newState.lastCheckedAt).inSeconds)
+
+  test "an RSS <ttl> lengthens the interval":
+    let r = fetchAll(@[base & "/ttl.rss"])[base & "/ttl.rss"]
+    check r.ok and r.newState.serverHintSec == 7200
+    check waitSec(r) == 7200
+
+  test "Cache-Control max-age lengthens the interval and survives a 304":
+    let url = base & "/cc.rss"
+    let first = fetchAll(@[url])[url]
+    check first.newState.serverHintSec == 3600 and waitSec(first) == 3600
+    var states = initTable[string, FeedState]()
+    states[url] = first.newState
+    let second = fetchAll(@[url], states)[url]
+    check second.notModified and second.newState.serverHintSec == 3600
+    check waitSec(second) >= 3600
+
+  test "no-cache ignores max-age; a feed without hints keeps the base interval":
+    let nc = fetchAll(@[base & "/nocache.rss"])[base & "/nocache.rss"]
+    check nc.newState.serverHintSec == 0 and waitSec(nc) == 900
+
+  test "a response over the size cap is an error, not buffered":
+    let url = base & "/huge.rss"
+    let r = fetchAll(@[url])[url]
+    check not r.ok
+    check "too large" in r.error
+    check r.newState.consecutiveErrorCount == 1
+
+suite "fetchschedule: serverIntervalHint / feedTtlMinutes":
+  test "header and ttl parsing":
+    let now = getTime()
+    var h = initTable[string, string]()
+    check serverIntervalHint(h, 0, now) == 0
+    check serverIntervalHint(h, 30, now) == 1800
+    h["cache-control"] = "max-age=600"
+    check serverIntervalHint(h, 5, now) == 600
+    h["cache-control"] = "max-age=999999"
+    check serverIntervalHint(h, 0, now) == MaxServerHintSec
+    h["cache-control"] = "max-age=abc"
+    check serverIntervalHint(h, 0, now) == 0
+    h.del("cache-control")
+    h["expires"] = (now + initDuration(hours = 1)).utc.format("ddd, dd MMM yyyy HH:mm:ss 'GMT'")
+    check serverIntervalHint(h, 0, now) in 3590 .. 3600
+    h["expires"] = "0"
+    check serverIntervalHint(h, 0, now) == 0
+  test "feedTtlMinutes only reads the channel's ttl":
+    check feedTtlMinutes("<rss><channel><title>t</title><ttl> 90 </ttl><item/></channel></rss>") == 90
+    check feedTtlMinutes("<rss><channel><item><ttl>5</ttl></item></channel></rss>") == 0
+    check feedTtlMinutes("<rss><channel><ttl>x</ttl></channel></rss>") == 0
+    check feedTtlMinutes("<rss><channel><ttl>-3</ttl></channel></rss>") == 0
+    check feedTtlMinutes("") == 0
+
+suite "fetch: permanent redirects and jitter":
+  test "a 301 is remembered and asked for directly next time":
+    let url = base & "/moved"
+    let first = fetchAll(@[url])[url]
+    check first.ok and first.items.len == 2
+    check first.items[0].feedUrl == url
+    check first.newState.redirectUrl == base & "/ok.rss"
+    var states = initTable[string, FeedState]()
+    states[url] = first.newState
+    let before = hits("/moved")
+    let second = fetchAll(@[url], states)[url]
+    check second.ok
+    check hits("/moved") == before          # the old URL was not asked again
+    check second.newState.redirectUrl == base & "/ok.rss"
+
+  test "a temporary redirect (302) is not remembered, nor is a chain that turns temporary first":
+    let temp = fetchAll(@[base & "/redirect"])[base & "/redirect"]
+    check temp.ok and temp.newState.redirectUrl == ""
+    let url = base & "/moved-twice"
+    let chain = fetchAll(@[url])[url]
+    check chain.ok and chain.newState.redirectUrl == base & "/redirect"
+
+  test "withJitter stays within the percentage and is reproducible":
+    let now = getTime()
+    let next = now + initDuration(seconds = 1000)
+    check withJitter(next, now, 0, 1) == next
+    for seed in 1'i64 .. 50:
+      let moved = withJitter(next, now, 10, seed)
+      check (moved - now).inSeconds in 900 .. 1100
+      check moved == withJitter(next, now, 10, seed)
+    var spread = initHashSet[int64]()
+    for seed in 1'i64 .. 50: spread.incl (withJitter(next, now, 10, seed) - now).inSeconds
+    check spread.len > 10
+
+  test "the fetcher applies policy.jitterPercent to the next check":
+    let url = base & "/ok.rss"
+    var p = policy()
+    p.jitterPercent = 10
+    var waits = initHashSet[int]()
+    for i in 1 .. 6:
+      let r = fetchAll(@[url], p = p)[url]
+      let wait = int((r.newState.nextEligibleCheck - r.newState.lastCheckedAt).inSeconds)
+      check wait in 810 .. 990
+      waits.incl wait
+      sleep(1100)                           # the seed includes the cycle's second
+    check waits.len > 1
 
 stopServer()

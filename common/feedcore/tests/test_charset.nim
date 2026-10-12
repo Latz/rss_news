@@ -1,4 +1,4 @@
-import std/unittest
+import unittest2
 import feedcore/charset
 
 suite "charset.detectCharset":

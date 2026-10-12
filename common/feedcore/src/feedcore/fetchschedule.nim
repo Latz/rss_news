@@ -1,7 +1,7 @@
 ## Pure scheduling/backoff logic and per-cycle result merging: no I/O, driven
 ## entirely by FeedState (see model.nim) and FeedResult data.
 
-import std/[times, strutils, tables, sets, math]
+import std/[times, strutils, tables, sets, math, random]
 import ./types
 import ./feedbody
 import ./identity
@@ -28,8 +28,27 @@ proc computeNextCheck*(state: FeedState, baseIntervalSec: int, now: Time): Time 
   let multiplier = min(pow(NoChangeGrowthFactor, state.consecutiveNoChangeCount.float), MaxBackoffMultiplier)
   now + initDuration(seconds = int(baseIntervalSec.float * multiplier))
 
+proc withJitter*(next, now: Time, percent: int, seed: int64): Time =
+  ## Moves `next` by a random share of its distance from `now`, within +-percent (0 = unchanged), so
+  ## feeds that became due together (startup, refresh-all, one shared interval) drift apart instead
+  ## of being fetched in lock-step every cycle. `seed` makes it reproducible (the caller passes e.g.
+  ## a hash of the feed URL and the cycle time).
+  let wait = (next - now).inSeconds
+  if percent <= 0 or wait <= 0: return next
+  var rng = initRand(seed)
+  let factor = (rng.rand(2.0) - 1.0) * percent.float / 100.0
+  now + initDuration(seconds = int64(wait.float * (1.0 + factor)))
+
 proc computeErrorBackoffSec*(state: FeedState, baseIntervalSec: int): int =
-  min(int(baseIntervalSec.float * pow(ErrorGrowthFactor, state.consecutiveErrorCount.float)), MaxErrorBackoffSec)
+  ## Doubles per consecutive error, capped at MaxErrorBackoffSec -- but never
+  ## below the feed's own interval, so a long per-feed interval is not retried
+  ## sooner after an error than after a success. The cap is applied in float
+  ## space: a long outage makes pow() huge, and converting that to int first
+  ## overflows (negative result = "check again right now").
+  let floor = max(baseIntervalSec, 0)
+  let grown = min(baseIntervalSec.float * pow(ErrorGrowthFactor, state.consecutiveErrorCount.float),
+                  MaxErrorBackoffSec.float)
+  max(int(grown), floor)
 
 proc parseRetryAfter*(headerVal: string, now: Time = getTime()): int =
   ## Returns delay in seconds, or -1 if unparseable/absent. Handles both the
@@ -50,6 +69,26 @@ proc parseRetryAfter*(headerVal: string, now: Time = getTime()): int =
     except CatchableError:
       discard
   -1
+
+proc serverIntervalHint*(headers: Table[string, string], ttlMinutes: int, now: Time): int =
+  ## The poll interval (seconds, at most MaxServerHintSec) the server asks for: the larger of the
+  ## channel's <ttl> and the response's Cache-Control max-age / Expires. 0 = no request. A response
+  ## marked no-cache/no-store carries no freshness lifetime, so only <ttl> counts then.
+  var hint = max(ttlMinutes, 0) * 60
+  var cacheable = true
+  var maxAge = -1
+  for directive in headers.getOrDefault("cache-control", "").toLowerAscii().split(','):
+    let dir = directive.strip()
+    if dir in ["no-cache", "no-store"]: cacheable = false
+    elif dir.startsWith("max-age="):
+      try: maxAge = parseInt(dir[8 .. ^1].strip(chars = {'"', ' '}))
+      except ValueError: discard
+  if cacheable:
+    if maxAge >= 0: hint = max(hint, maxAge)
+    elif headers.getOrDefault("expires", "").len > 0:
+      let expires = parsePublished(headers["expires"])
+      if expires.toUnix() > 0: hint = max(hint, int(min((expires - now).inSeconds, int64(MaxServerHintSec))))
+  clamp(hint, 0, MaxServerHintSec)
 
 proc buildConditionalHeaders*(state: FeedState): tuple[etag, lastModified: string] =
   (state.etag, state.lastModified)

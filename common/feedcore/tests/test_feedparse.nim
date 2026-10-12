@@ -1,4 +1,5 @@
-import std/[unittest, xmlparser, xmltree, streams, times]
+import unittest2
+import std/[xmlparser, xmltree, streams, times]
 import feedcore/feedparse
 
 proc parse(xml: string): XmlNode =

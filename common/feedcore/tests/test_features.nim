@@ -1,7 +1,8 @@
 ## Feed-loader tests ported from Newsboard: scheduling, parsing, sanitising, charsets/compression,
 ## editorial feed order, lead-image extraction and page-image lookup.
 
-import std/[unittest, times, tables, strutils, sequtils, sets]
+import unittest2
+import std/[times, tables, strutils, sequtils, sets]
 import zippy
 import feedcore
 
@@ -142,7 +143,7 @@ suite "feed parsing":
     check "invalid XML" in parseFeedBody("not xml at all <<<", 10, 0).error
     check "malformed RSS" in parseFeedBody("<rss><channel><title>x</title></channel></rss>", 10, 0).error
     check "malformed Atom" in parseFeedBody("<feed><title>x</title></feed>", 10, 0).error
-    check "unrecognized feed format" in parseFeedBody("<html><body/></html>", 10, 0).error
+    check "unrecognized feed format" in parseFeedBody("<opml><body/></opml>", 10, 0).error
     check not parseFeedBody("", 10, 0).ok
 
 suite "text sanitising":

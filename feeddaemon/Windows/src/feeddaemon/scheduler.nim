@@ -48,7 +48,8 @@ proc fetchPhase() =
   if due.len == 0: return
   var urls: seq[string]
   var policy = FetchPolicy(timeoutSec: FetchTimeoutSec, maxItemsPerFeed: 60, maxAgeSeconds: maxAgeSeconds(),
-                           notFoundThreshold: 8, baseIntervalSec: 900, userAgent: UserAgent, maxWorkers: 6)
+                           notFoundThreshold: 8, baseIntervalSec: 900, userAgent: UserAgent, maxWorkers: 6,
+                           jitterPercent: 10)
   for d in due:
     urls.add d.url
     policy.feedIntervalSec[d.url] = d.intervalSec

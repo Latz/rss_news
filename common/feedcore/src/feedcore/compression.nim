@@ -50,6 +50,15 @@ proc decompressBrotliSafe(src: string): string =
     bufSize *= BrotliBufferGrowthFactor
   raise newException(BrotliDecodeError, "brotli decompression failed or exceeded the output size cap")
 
+const MaxDecompressedBytes* = 64 * 1024 * 1024 ## output cap against decompression bombs
+
+proc gzipDeclaredSize(body: string): int64 =
+  ## The ISIZE trailer of a gzip stream (uncompressed size mod 2^32), -1 if too short to have one.
+  if body.len < 18: return -1
+  let n = body.len
+  int64(body[n - 4].uint8) or (int64(body[n - 3].uint8) shl 8) or
+    (int64(body[n - 2].uint8) shl 16) or (int64(body[n - 1].uint8) shl 24)
+
 proc decompressBody*(body: string, contentEncoding: string): string =
   ## Never raises: if decompression fails for any reason (truncated
   ## transfer, unexpected format, ...), returns `body` unchanged rather than
@@ -61,7 +70,11 @@ proc decompressBody*(body: string, contentEncoding: string): string =
   case contentEncoding.strip().toLowerAscii()
   of "gzip", "x-gzip":
     try:
-      zippy.uncompress(body, dfGzip)
+      # zippy sizes its output buffer from this trailer, so a lying or huge
+      # value is refused up front (the body then fails as invalid XML).
+      if gzipDeclaredSize(body) > MaxDecompressedBytes: return body
+      let plain = zippy.uncompress(body, dfGzip)
+      if plain.len > MaxDecompressedBytes: body else: plain
     except CatchableError:
       body
   of "deflate":

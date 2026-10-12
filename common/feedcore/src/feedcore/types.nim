@@ -5,6 +5,7 @@
 
 import std/times
 
+const MaxServerHintSec* = 6 * 3600 ## cap of FeedState.serverHintSec: a server cannot park a feed for longer
 const MaxBodyBytes* = 1200 ## cap of FeedItem.body (plain text, cut on a UTF-8 boundary)
 
 type
@@ -36,6 +37,8 @@ type
     nextEligibleCheck*: Time
     disabled*: bool
     lastStatus*: int       # last HTTP status, 0 = no response
+    redirectUrl*: string   # target of a permanent redirect (301/308) learned from this feed URL: requested instead of it, "" = none
+    serverHintSec*: int    # minimum poll interval the server asked for (RSS <ttl>, Cache-Control max-age, Expires), 0 = none
 
   FeedResult* = object
     url*: string

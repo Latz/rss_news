@@ -19,7 +19,10 @@ const
   WINHTTP_OPTION_CONNECT_TIMEOUT    = DWORD(3)
   WINHTTP_OPTION_SEND_TIMEOUT       = DWORD(5)
   WINHTTP_OPTION_RECEIVE_TIMEOUT    = DWORD(6)
+  WINHTTP_OPTION_REDIRECT_POLICY    = DWORD(88)
+  WINHTTP_OPTION_REDIRECT_POLICY_NEVER = DWORD(0)
   WINHTTP_OPTION_SECURITY_FLAGS     = DWORD(31)
+  MaxRedirectHops                   = 8
   WINHTTP_OPTION_CLIENT_CERT_CONTEXT = DWORD(47)
   ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED = DWORD(12044)
   # SECURITY_FLAG_IGNORE_UNKNOWN_CA | _WRONG_USAGE | _CERT_CN_INVALID | _CERT_DATE_INVALID
@@ -113,7 +116,8 @@ proc queryRawHeaders(hRequest: HINTERNET): string =
 
 proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: string = "",
                   lastModified: string = "", extraHeaders: seq[string] = @[],
-                  reqBody: string = "", ignoreCertErrors = false): HttpResponse =
+                  reqBody: string = "", ignoreCertErrors = false,
+                  manualRedirects = false): HttpResponse =
   ## `ignoreCertErrors` accepts an untrusted, expired or mismatching TLS certificate (self-signed servers on a LAN).
   ## Fetches `url` on `hSession` (see openSession) and returns its status
   ## code, response headers, and body.
@@ -121,6 +125,7 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
   ## timeout/handle-open failure) -- an HTTP-level outcome (200, 304, 404,
   ## 429, 5xx, ...) is a normal return via .statusCode, not an exception.
   ##
+  ## `manualRedirects` turns WinHTTP's own redirect following off, so the caller sees each 3xx (httpGet).
   ## Sends If-None-Match/If-Modified-Since only when the caller supplies a
   ## non-empty `etag`/`lastModified` (values previously received from this
   ## same host) -- never synthesizes either locally.
@@ -155,6 +160,9 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
   setTimeoutOpt(hRequest, WINHTTP_OPTION_CONNECT_TIMEOUT, timeoutMillis)
   setTimeoutOpt(hRequest, WINHTTP_OPTION_SEND_TIMEOUT,    timeoutMillis)
   setTimeoutOpt(hRequest, WINHTTP_OPTION_RECEIVE_TIMEOUT, timeoutMillis)
+  if manualRedirects:
+    var policy = WINHTTP_OPTION_REDIRECT_POLICY_NEVER
+    discard WinHttpSetOption(hRequest, WINHTTP_OPTION_REDIRECT_POLICY, addr policy, DWORD(sizeof(policy)))
   if ignoreCertErrors and isHttps:
     var secFlags = IgnoreCertErrors
     discard WinHttpSetOption(hRequest, WINHTTP_OPTION_SECURITY_FLAGS, addr secFlags, DWORD(sizeof(secFlags)))
@@ -197,6 +205,13 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
   # (avoids blocking on WinHttpQueryDataAvailable for a response that will
   # never deliver bytes on some servers) and abort immediately, per spec.
   if statusCode != 304:
+    # A feed is small: refuse a response that announces, or turns out to be, far more than that
+    # instead of buffering it until the timeout.
+    var declared = -1
+    try: declared = parseInt(headers.getOrDefault("content-length", "-1").strip())
+    except ValueError: discard
+    if declared > MaxResponseBytes:
+      raise newException(WinHttpError, "response too large (" & $declared & " bytes)")
     while true:
       var avail: DWORD = 0
       if WinHttpQueryDataAvailable(hRequest, addr avail) == 0 or avail == 0:
@@ -205,6 +220,8 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
       var read: DWORD = 0
       if WinHttpReadData(hRequest, addr chunk[0], avail, addr read) != 0 and read > 0:
         body.add(chunk.substr(0, read.int - 1))
+        if body.len > MaxResponseBytes:
+          raise newException(WinHttpError, "response too large (over " & $MaxResponseBytes & " bytes)")
       else:
         break
     body = decompressBody(body, headers.getOrDefault("content-encoding", ""))
@@ -213,7 +230,26 @@ proc httpRequest*(hSession: HINTERNET, verb, url: string, timeoutMs: int, etag: 
 
 proc httpGet*(hSession: HINTERNET, url: string, timeoutMs: int, etag: string = "",
               lastModified: string = ""): HttpResponse =
-  httpRequest(hSession, "GET", url, timeoutMs, etag, lastModified)
+  ## Follows redirects itself (up to MaxRedirectHops) to learn which ones are permanent: when the
+  ## chain starts with 301/308 hops (never https -> http), the response's `permanentUrl` is the target
+  ## of the last of them. A 3xx without a usable Location, or past the hop limit, is returned as is.
+  var current = url
+  var permanent = ""
+  var stillPermanent = true
+  for hop in 0 .. MaxRedirectHops:
+    result = httpRequest(hSession, "GET", current, timeoutMs, etag, lastModified, manualRedirects = true)
+    if result.statusCode notin [301, 302, 303, 307, 308]: break
+    let location = result.headers.getOrDefault("location", "").strip()
+    if location.len == 0 or hop == MaxRedirectHops: break
+    var next = ""
+    try: next = $combine(parseUri(current), parseUri(location))
+    except CatchableError: break
+    if not next.toLowerAscii().startsWith("http"): break
+    let downgrade = current.toLowerAscii().startsWith("https") and not next.toLowerAscii().startsWith("https")
+    if stillPermanent and result.statusCode in [301, 308] and not downgrade: permanent = next
+    else: stillPermanent = false
+    current = next
+  if result.statusCode in [200, 304]: result.permanentUrl = permanent
 
 proc httpPostJson*(hSession: HINTERNET, url: string, timeoutMs: int, jsonBody: string,
                    bearerToken: string = "", ignoreCertErrors = false): HttpResponse =

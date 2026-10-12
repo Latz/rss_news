@@ -10,6 +10,8 @@
 import std/[json, os, tables, times, sets]
 import ./[types, atomicwrite, jsonfields]
 
+const MaxStoredCount = 10_000 ## sanity bound for the counters of a hand-edited file
+
 proc loadFeedStates*(path: string): Table[string, FeedState] =
   result = initTable[string, FeedState]()
   if not fileExists(path): return
@@ -21,13 +23,15 @@ proc loadFeedStates*(path: string): Table[string, FeedState] =
       var state = defaultFeedState()
       value.strField("etag", state.etag)
       value.strField("lastModified", state.lastModified)
+      value.strField("redirectUrl", state.redirectUrl)
       value.timeField(["lastCheckedAt", "checked"], state.lastCheckedAt)
       value.timeField(["lastSuccessAt", "success"], state.lastSuccessAt)
       value.timeField(["nextEligibleCheck", "next"], state.nextEligibleCheck)
-      value.intField(["consecutiveNoChangeCount", "noChange"], state.consecutiveNoChangeCount)
-      value.intField(["consecutiveErrorCount", "errors"], state.consecutiveErrorCount)
-      value.intField(["consecutive404Count", "notFound"], state.consecutive404Count)
+      value.intField(["consecutiveNoChangeCount", "noChange"], state.consecutiveNoChangeCount, 0, MaxStoredCount)
+      value.intField(["consecutiveErrorCount", "errors"], state.consecutiveErrorCount, 0, MaxStoredCount)
+      value.intField(["consecutive404Count", "notFound"], state.consecutive404Count, 0, MaxStoredCount)
       value.intField(["lastStatus", "status"], state.lastStatus)
+      value.intField("serverHintSec", state.serverHintSec, 0, MaxServerHintSec)
       value.boolField("disabled", state.disabled)
       result[url] = state
   except CatchableError:
@@ -40,6 +44,7 @@ proc saveFeedStates*(states: Table[string, FeedState], path: string) =
     root[url] = %*{
       "etag": state.etag,
       "lastModified": state.lastModified,
+      "redirectUrl": state.redirectUrl,
       "lastCheckedAt": state.lastCheckedAt.toUnix(),
       "lastSuccessAt": state.lastSuccessAt.toUnix(),
       "consecutiveNoChangeCount": state.consecutiveNoChangeCount,
@@ -48,6 +53,7 @@ proc saveFeedStates*(states: Table[string, FeedState], path: string) =
       "nextEligibleCheck": state.nextEligibleCheck.toUnix(),
       "disabled": state.disabled,
       "lastStatus": state.lastStatus,
+      "serverHintSec": state.serverHintSec,
     }
   writeFileAtomic(path, root.pretty)
 

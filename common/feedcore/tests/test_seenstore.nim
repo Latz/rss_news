@@ -1,4 +1,5 @@
-import std/[unittest, os, times, tables, sets, strformat, json]
+import unittest2
+import std/[os, times, tables, sets, strformat, json]
 import feedcore/seenstore
 
 var counter = 0

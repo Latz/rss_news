@@ -1,4 +1,4 @@
-import std/unittest
+import unittest2
 import feedcore/htmlsanitize
 
 suite "htmlsanitize.sanitizeToPlainText":

@@ -1,4 +1,5 @@
-import std/[unittest, os, times, tables, strformat]
+import unittest2
+import std/[os, times, tables, strformat]
 import feedcore/[types, statestore, atomicwrite]
 
 var counter = 0
@@ -102,3 +103,16 @@ suite "atomicwrite":
       writeFileAtomic(path, "two")
       check readFile(path) == "two"
       check not fileExists(path & ".tmp")
+
+suite "statestore: server hints and learned redirects":
+  test "serverHintSec and redirectUrl survive a save/load":
+    withTempFile(path, "hints"):
+      var states = initTable[string, FeedState]()
+      var st = defaultFeedState()
+      st.serverHintSec = 3600
+      st.redirectUrl = "https://new.example/feed"
+      states["https://old.example/feed"] = st
+      saveFeedStates(states, path)
+      let loaded = loadFeedStates(path)["https://old.example/feed"]
+      check loaded.serverHintSec == 3600
+      check loaded.redirectUrl == "https://new.example/feed"

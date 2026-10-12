@@ -4,6 +4,8 @@
 import std/[strutils, xmlparser, xmltree, streams, times, sequtils, algorithm]
 import ./types
 import ./feedparse
+import ./htmlsanitize
+import ./jsonfeed
 
 const PublishedDateFormats* = [
   "ddd, dd MMM yyyy HH:mm:ss ZZZ",
@@ -43,13 +45,20 @@ proc normalizeDate(s: string): string =
     while stop < result.len and result[stop].isDigit: inc stop
     result = result[0 ..< dot] & result[stop .. ^1]
 
+var lastDateFormat {.threadvar.}: int ## index of the format that matched last: a feed uses one format throughout
+
 proc parsePublished*(s: string): Time =
   let trimmed = s.strip()
   if trimmed.len > 0:
     for candidate in [trimmed, normalizeDate(trimmed)]:
-      for fmt in PublishedDateFormats:
+      # the last matching format first -- parse() raises on every miss, which is slow per item
+      for attempt in -1 ..< PublishedDateFormats.len:
+        let index = if attempt < 0: lastDateFormat else: attempt
+        if attempt >= 0 and index == lastDateFormat: continue
         try:
-          return candidate.parse(fmt, utc()).toTime()
+          let parsed = candidate.parse(PublishedDateFormats[index], utc()).toTime()
+          lastDateFormat = index
+          return parsed
         except CatchableError:
           discard
   fromUnix(0)
@@ -95,7 +104,8 @@ proc newestFirst*(headlines: seq[FeedItem], maxItems, maxAgeSecs: int): seq[Feed
     cmp(right.publishedTime.toUnix(), left.publishedTime.toUnix())
   if maxAgeSecs > 0:
     let cutoff = getTime() - initDuration(seconds = maxAgeSecs)
-    result = result.filterIt(it.publishedTime >= cutoff)
+    # An item without a (parsable) date cannot be judged old, so it stays.
+    result = result.filterIt(it.publishedTime.toUnix() <= 0 or it.publishedTime >= cutoff)
   if maxItems > 0 and result.len > maxItems:
     result.setLen(maxItems)
 
@@ -113,7 +123,13 @@ proc preRepairXml*(body: string): string =
   result = newStringOfCap(text.len)
   var pos = 0
   while pos < text.len:
-    if text[pos] == '&':
+    if text[pos] == '<' and text.continuesWith("<![CDATA[", pos):
+      # CDATA is literal text: a bare '&' in it must stay as it is
+      let cdataEnd = text.find("]]>", pos + 9)
+      let stop = if cdataEnd < 0: text.len else: cdataEnd + 3
+      result.add(text[pos ..< stop])
+      pos = stop
+    elif text[pos] == '&':
       let lookaheadEnd = min(pos + 11, text.len)
       var isEntity = false
       let entityStart = pos + 1
@@ -148,8 +164,74 @@ proc preRepairXml*(body: string): string =
       result.add(text[pos])
       inc pos
 
+proc notAFeedReason*(body: string): string =
+  ## "" if `body` may be a feed; otherwise why it is certainly none: empty, JSON, or an HTML page
+  ## (the usual outcome of a dead feed URL -- redirected to the site or an error page). For HTML the
+  ## feed the page advertises is named, so the user can fix the subscription.
+  var start = 0
+  if body.len >= 3 and body.startsWith("\xEF\xBB\xBF"): start = 3
+  while start < body.len and body[start] in Whitespace: inc start
+  if start >= body.len: return "empty response"
+  if body[start] in {'{', '['}: return "not a feed: JSON"
+  # Walk the prolog (XML declaration, comments, DOCTYPE) to the first real element: an HTML page
+  # is a document whose doctype or root element is "html". Looking only there keeps a feed whose
+  # comment or description merely mentions <html> from being rejected.
+  let lowered = body.toLowerAscii()
+  var pos = start
+  var isHtml = false
+  while pos < lowered.len:
+    while pos < lowered.len and lowered[pos] in Whitespace: inc pos
+    if pos >= lowered.len or lowered[pos] != '<': break
+    if lowered.continuesWith("<?", pos):
+      let finish = lowered.find("?>", pos + 2)
+      if finish < 0: break
+      pos = finish + 2
+    elif lowered.continuesWith("<!--", pos):
+      let finish = lowered.find("-->", pos + 4)
+      if finish < 0: break
+      pos = finish + 3
+    elif lowered.continuesWith("<!doctype", pos):
+      var nameAt = pos + 9
+      while nameAt < lowered.len and lowered[nameAt] in Whitespace: inc nameAt
+      if lowered.continuesWith("html", nameAt):
+        isHtml = true
+        break
+      let finish = lowered.find('>', pos)
+      if finish < 0: break
+      pos = finish + 1
+    else:
+      isHtml = lowered.continuesWith("<html", pos) and
+               (pos + 5 >= lowered.len or lowered[pos + 5] in Whitespace + {'>', '/'})
+      break
+  if not isHtml: return ""
+  result = "not a feed: HTML page"
+  let advertised = findFeedLink(body)
+  if advertised.len > 0: result.add " (advertises feed: " & advertised & ")"
+
+proc feedTtlMinutes*(body: string): int =
+  ## The channel's RSS <ttl> (minutes between refreshes), 0 if absent or not a positive number. Only
+  ## the head of the document is searched, and only before the first <item>, so no tree is needed.
+  let head = body[0 ..< min(body.len, 32 * 1024)]
+  let open = head.find("<ttl>")
+  if open < 0: return 0
+  let firstItem = head.find("<item")
+  if firstItem >= 0 and firstItem < open: return 0
+  let close = head.find("</ttl>", open)
+  if close < 0: return 0
+  try: max(parseInt(head[open + 5 ..< close].strip()), 0)
+  except ValueError: 0
+
 proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[FeedItem], ok: bool, error: string] =
   var root: XmlNode
+  let jsonText = (if body.startsWith("ï»¿"): body[3 .. ^1] else: body).strip(trailing = false)
+  if jsonText.startsWith("{"):   # JSON Feed
+    let json = parseJsonFeedItems(jsonText)
+    if not json.ok: return (@[], false, json.error)
+    let items = json.items.withPublishedTime().withFeedPositions()
+    return (newestFirst(items, maxItems, maxAgeSecs), true, "")
+  let notFeed = notAFeedReason(body)
+  if notFeed.len > 0:
+    return (@[], false, notFeed)
   try:
     root = parseXML(newStringStream(preRepairXml(body)))
   except CatchableError as err:
@@ -157,9 +239,10 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[F
 
   let channel = root.child("channel")
   if channel != nil:
-    if channel.child("title") == nil or channel.child("link") == nil or
-       channel.child("description") == nil:
-      return (@[], false, "malformed RSS: missing title/link/description")
+    # <description> is required by the RSS spec but left out by many real feeds (OBS, WinFuture,
+    # AvaxNews, ...); title and link are what identify a channel.
+    if channel.child("title") == nil or channel.child("link") == nil:
+      return (@[], false, "malformed RSS: missing title/link")
     try:
       let items = parseRssHeadlines(channel, (if root.tag == "rdf:RDF": root else: nil)).withPublishedTime().withFeedPositions()
       return (newestFirst(items, maxItems, maxAgeSecs), true, "")
@@ -167,8 +250,10 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[F
       return (@[], false, "RSS parse error: " & err.msg.splitLines()[0])
 
   if root.tag == "feed":
-    if root.child("id") == nil or root.child("title") == nil or root.child("updated") == nil:
-      return (@[], false, "malformed Atom: missing id/title/updated")
+    # Atom 0.3 feeds (still around, e.g. Movable Type) say <modified> where Atom 1.0 says <updated>
+    if root.child("title") == nil or
+       (root.child("id") == nil and root.child("updated") == nil and root.child("modified") == nil):
+      return (@[], false, "malformed Atom: missing title or id/updated")
     try:
       let items = parseAtomHeadlines(root).withPublishedTime().withFeedPositions()
       return (newestFirst(items, maxItems, maxAgeSecs), true, "")
