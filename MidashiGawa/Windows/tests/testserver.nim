@@ -19,10 +19,23 @@ var
   gLock: Lock
   gListen: Socket
   gStop: Atomic[bool]
+  gEvents: Channel[(string, string)]   # (path, user agent) per request, server thread -> test thread
   gThread: Thread[void]
   gRunning: bool
 
 initLock(gLock)
+gEvents.open()
+
+proc drainEvents() =
+  ## Folds the requests the server thread reported into gHits/gLastUA. The server thread must not
+  ## store strings in those globals itself: they would live in its heap, which is gone once the
+  ## thread has exited, and the next write (gHits.clear(), a new gLastUA) would free them there.
+  ## Call with gLock held.
+  while true:
+    let ev = gEvents.tryRecv()
+    if not ev.dataAvailable: break
+    gHits[ev.msg[0]] = gHits.getOrDefault(ev.msg[0], 0) + 1
+    gLastUA = ev.msg[1]
 
 const
   Rss = """<?xml version="1.0" encoding="UTF-8"?>
@@ -83,9 +96,8 @@ proc handle(client: Socket) =
     path = if slash >= 0: afterScheme[slash .. ^1] else: "/"
   path = path.split('?')[0]
   var route = Route(status: 404, body: "not found")
+  gEvents.send((path, ua))
   withLock gLock:
-    gHits[path] = gHits.getOrDefault(path, 0) + 1
-    gLastUA = ua
     if gRoutes.hasKey(path): route = gRoutes[path]
   var status = route.status
   var body = route.body
@@ -114,8 +126,10 @@ proc serve() {.thread.} =
 proc startServer*(routes = defaultRoutes()): int =
   ## Starts the server thread; returns the port.
   if gRunning: return -1
+  withLock gLock:
+    drainEvents()
+    gHits.clear()
   gRoutes = routes
-  gHits.clear()
   gStop.store(false)
   gListen = newSocket()
   gListen.setSockOpt(OptReuseAddr, true)
@@ -137,7 +151,11 @@ proc stopServer*() =
   gRunning = false
 
 proc hits*(path: string): int =
-  withLock gLock: result = gHits.getOrDefault(path, 0)
+  withLock gLock:
+    drainEvents()
+    result = gHits.getOrDefault(path, 0)
 
 proc lastUserAgent*(): string =
-  withLock gLock: result = gLastUA
+  withLock gLock:
+    drainEvents()
+    result = gLastUA

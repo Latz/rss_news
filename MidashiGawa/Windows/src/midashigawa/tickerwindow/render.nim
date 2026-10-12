@@ -217,3 +217,4 @@ proc renderLoop*(hwnd: HWND) {.thread.} =
         lastTick = getMonoTime()
     releaseGpu(gpu)
     dropLayouts()
+    reset(gLayPfx); reset(gLayTit)   # free these buffers on this thread; they would dangle after it exits
