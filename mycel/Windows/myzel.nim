@@ -63,7 +63,8 @@ type
     dragOnUi: bool
     lastClick: string           # Diagnose (F12): was der letzte Klick getroffen hat
     spaceRank: int              # Auto-Zoom: Index in der Cluster-Rangliste
-    toast: string               # kurzer Hinweis am unteren Rand (Fehler)
+    toast: string               # kurzer Hinweis am unteren Rand
+    toastIsError: bool          # Fehler: rot; Hinweis (z. B. Quellenwechsel): neutral
     toastUntil: float32
     synthetic: bool             # Lasttest-Modus (--synthetic=N), ignoriert Worker-Graphen
     cpuMs: float                # CPU-Zeit je Frame ohne VSync-Wartezeit
@@ -101,6 +102,7 @@ proc showError(app: var AppState, text: string) =
   ## Zeigt einen Fehler kurz am unteren Rand und schreibt ihn ins Log.
   app.lastError = text
   app.toast = text
+  app.toastIsError = true
   app.toastUntil = app.time + ToastSeconds
   logLine(text)
 
@@ -282,6 +284,7 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
     app.feedSource = msg.status.split(" · ")[0]   # nur die Quelle, der Rest sprengt die Zeile
     if msg.notice.len > 0:
       app.toast = msg.notice
+      app.toastIsError = false
       app.toastUntil = app.time + ToastSeconds
       logLine(msg.notice)
   of pmGraph:
@@ -483,6 +486,7 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
           logLine("Debug: Grafikgeraet wird neu aufgebaut")
           app.recreateGfx(gfx)
           app.toast = "Grafikgeraet neu aufgebaut"
+          app.toastIsError = false
           app.toastUntil = app.time + 2
       of ord('F'): app.togglePanel(pkFeeds)
       of ord('S'): app.ui.focus = fcSearch
@@ -638,12 +642,12 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
       gfx.drawText("Fehler: " & app.lastError, small,
         RectF(left: 20, top: 198, right: 384, bottom: 248))
 
-  # Fehlerhinweis (auch ohne Debug-Overlay sichtbar)
+  # Hinweis oder Fehler (auch ohne Debug-Overlay sichtbar)
   if app.time < app.toastUntil and app.toast.len > 0:
     let tw = min(w - 40, 720'f32)
-    gfx.setColor(rgba(0.20, 0.07, 0.05, 0.88))
+    gfx.setColor(if app.toastIsError: rgba(0.20, 0.07, 0.05, 0.88) else: rgba(0.06, 0.08, 0.07, 0.88))
     gfx.fillRect(RectF(left: (w - tw) / 2, top: h - 92, right: (w + tw) / 2, bottom: h - 56))
-    gfx.setColor(rgba(0.98, 0.76, 0.70))
+    gfx.setColor(if app.toastIsError: rgba(0.98, 0.76, 0.70) else: rgba(0.88, 0.84, 0.72))
     gfx.drawText(app.toast, small, RectF(left: (w - tw) / 2 + 10, top: h - 86,
       right: (w + tw) / 2 - 10, bottom: h - 58))
 
