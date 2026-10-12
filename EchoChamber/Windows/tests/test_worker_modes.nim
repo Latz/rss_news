@@ -77,9 +77,12 @@ proc scenario(name: string) =
       check not fileExists(own), "daemon: no own fetch (no feedstate.json)"
       check hits("/a.rss") == 1, "daemon: fetched once, by the daemon"
       var unacked = -1
-      for a in daemonCall(%*{"action": "status", "app_id": "echochamber"}){"apps"}:
-        unacked = a{"unacked"}.getInt()
-      check unacked == 0, "daemon: status says unacked 0 after ack (" & $unacked & ")"
+      # the ack reaches the daemon asynchronously: poll its status instead of reading it once
+      check waitFor("daemon unacked 0", 5, proc(): bool =
+              for a in daemonCall(%*{"action": "status", "app_id": "echochamber"}){"apps"}:
+                unacked = a{"unacked"}.getInt()
+              unacked == 0),
+            "daemon: status says unacked 0 after ack (" & $unacked & ")"
 
       # daemon vanishes: the refresh fails, the follow-up status polls fail twice -> builtin fetch
       check stopDaemon(daemon), "daemon stops"
