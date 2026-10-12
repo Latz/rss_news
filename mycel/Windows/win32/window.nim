@@ -52,9 +52,6 @@ proc rawWindowDpi(h: HWND): uint32
 proc legacyDpiAware(): BOOL
   {.stdcall, dynlib: "user32", importc: "SetProcessDPIAware".}
 
-proc metricsForDpi(index: int32, dpi: uint32): int32
-  {.stdcall, dynlib: "user32", importc: "GetSystemMetricsForDpi".}
-
 proc windowDpi(h: HWND): uint32 =
   ## DPI des Fensters; 96, falls die API fehlt oder 0 liefert (Absicherung).
   let d = try: rawWindowDpi(h) except Exception: 96
@@ -141,18 +138,16 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     let scale = windowDpi(hwnd).float / 96.0
     mm.ptMinTrackSize.x = int32(640.0 * scale)
     mm.ptMinTrackSize.y = int32(400.0 * scale)
+    # Maximiert: genau der Arbeitsbereich des Monitors (ohne Taskleiste), nicht der ganze Monitor
+    var mi = MONITORINFO(cbSize: sizeof(MONITORINFO).DWORD)
+    if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), addr mi) != 0:
+      mm.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left
+      mm.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top
+      mm.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left
+      mm.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top
     return 0
-  of 0x0083:  # WM_NCCALCSIZE: Client = ganzes Fenster (rahmenlos); maximiert den Rahmenueberstand abziehen
-    if wParam != 0:
-      if IsZoomed(hwnd) != 0:
-        let dpi = windowDpi(hwnd)
-        let frame = metricsForDpi(SM_CXSIZEFRAME, dpi) + metricsForDpi(92, dpi)  # + SM_CXPADDEDBORDER
-        let r = cast[ptr NCCALCSIZE_PARAMS](lParam)
-        r.rgrc[0].left += frame
-        r.rgrc[0].right -= frame
-        r.rgrc[0].top += frame
-        r.rgrc[0].bottom -= frame
-      return 0
+  of 0x0083:  # WM_NCCALCSIZE: Client = ganzes Fenster (rahmenlos)
+    if wParam != 0: return 0
     return DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_NCHITTEST:
     var pt = POINT(x: loWordSigned(lParam).int32, y: hiWordSigned(lParam).int32)

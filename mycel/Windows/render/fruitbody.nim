@@ -11,7 +11,7 @@ const
   BaseFreqHz = 0.20'f32
   ExtraFreqHz = 0.55'f32     ## zusaetzliche Frequenz bei voller Aktualitaet
   Amplitude = 0.07'f32
-  GlowScale = 2.6'f32        ## Glow-Radius relativ zum Fruchtkoerper
+  GlowScale = 1.9'f32        ## Glow-Radius relativ zum Fruchtkoerper
   CompostedAt = 0.85'f32
 
 proc drawFruitBodies*(gfx: Gfx, g: Graph, cam: Camera, viewW, viewH, time: float32) =
@@ -29,7 +29,7 @@ proc drawFruitBodies*(gfx: Gfx, g: Graph, cam: Camera, viewW, viewH, time: float
       # verrottend: gedaempfter, braeunlicher Glow (Bucket um Orange)
       gfx.fillGlow(1, c.cx, c.cy, r * GlowScale, 0.55'f32 * alive)
     else:
-      gfx.fillGlow(int(hue * GlowBuckets.float32), c.cx, c.cy, r * GlowScale, 1.0'f32)
+      gfx.fillGlow(int(hue * GlowBuckets.float32), c.cx, c.cy, r * GlowScale, 0.7'f32)
     var core = hsv(hue, 0.30'f32 * alive, 1.0'f32 - 0.45'f32 * c.rot, 0.9'f32 * alive)
     if c.rot > 0.05'f32: core = hsv(0.08'f32, 0.45'f32, 0.7'f32 - 0.3'f32 * c.rot, 0.8'f32 * alive)
     gfx.setColor(core)

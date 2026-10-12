@@ -1,5 +1,5 @@
 ## Artikel-Knoten und Headline-Labels (DirectWrite, gecachte Layouts, LOD).
-import std/tables
+import std/[algorithm, tables]
 import ../[anim, graph]
 import ../scene
 import ../win32/[com, d2d, dwrite]
@@ -13,7 +13,9 @@ type
     node*, fruit*: Com   ## Textformate (Knoten- und Fruchtkoerper-Labels)
 
 const
-  NodeLabelMinZoom = 1.0'f32    ## Knoten-Labels erst ab diesem Zoom
+  NodeLabelMinZoom = 1.3'f32    ## Knoten-Labels erst ab diesem Zoom
+  LabelPad = 4.0'f32            ## Abstand zwischen Labels / Polster der Textplatte
+  FocusLabelMax = 8             ## Labels der staerksten Nachbarn des fokussierten Knotens
   FruitLabelMinZoom = 0.35'f32  ## Fruchtkoerper-Labels ab diesem Zoom
   MaxLabelsPerFrame = 120
   HaloPx = 1.2'f32  ## Versatz des dunklen Textrands in Pixeln
@@ -81,62 +83,114 @@ proc drawNodes*(gfx: Gfx, g: Graph, cam: Camera, viewW, viewH: float32,
     if n.cluster < 0: drawOne(i)
   count
 
+proc drawFocusNodes*(gfx: Gfx, g: Graph, focus: int, neighbors: seq[int]) =
+  ## Hebt den fokussierten Knoten und seine Nachbarn ueber der Abdunklung hervor
+  ## (Welt-Transform gesetzt).
+  for i in neighbors:
+    let (x, y) = g.nodes[i].shownPos
+    gfx.setColor(rgba(1.0, 0.95, 0.78, 0.95))
+    gfx.fillEllipse(x, y, NodeRadius * 1.15'f32, NodeRadius * 1.15'f32)
+  let (fx, fy) = g.nodes[focus].shownPos
+  gfx.setColor(rgba(1.0, 0.95, 0.75, 0.30))
+  gfx.fillEllipse(fx, fy, NodeRadius * 3.4'f32, NodeRadius * 3.4'f32)
+  gfx.setColor(rgba(1.0, 0.98, 0.88, 1.0))
+  gfx.fillEllipse(fx, fy, NodeRadius * 1.5'f32, NodeRadius * 1.5'f32)
+
 proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
-    g: Graph, cam: Camera, viewW, viewH: float32) =
-  ## Zeichnet Headline-Labels im Bildschirmraum (konstante Schriftgroesse), mit
-  ## Zoom-LOD und einfacher Ueberlappungsvermeidung. Transform wird zurueckgesetzt.
+    g: Graph, cam: Camera, viewW, viewH: float32, focus: int = -1,
+    neighbors: seq[int] = @[]) =
+  ## Zeichnet Headline-Labels im Bildschirmraum (konstante Schriftgroesse).
+  ## Reihenfolge nach Wichtigkeit (Fokus und Nachbarn, Cluster nach Groesse, dann
+  ## Knoten nach Frische/Aufmerksamkeit); ein Label, das ein bereits gesetztes
+  ## ueberdecken wuerde, entfaellt. Die Anzahl waechst mit dem Zoom: ganz heraus
+  ## nur die Themen (Fruchtkoerper mit Artikelzahl), hinein dann die Einzeltitel.
+  ## Dahinter liegt eine dunkle Platte fuer Lesbarkeit. Transform wird zurueckgesetzt.
   if cache.layouts.len > MaxCachedLayouts: cache.clear()
   gfx.setTransform(IdentityMatrix)
   var taken: seq[RectF]
-  var drawn, created = 0
+  var created = 0
 
   proc overlaps(r: RectF): bool =
     for t in taken:
       if r.left < t.right and r.right > t.left and r.top < t.bottom and r.bottom > t.top:
         return true
 
-  proc place(id: int64, text: string, fmt: Com, sx, sy: float32, color: ColorF) =
-    if drawn >= MaxLabelsPerFrame: return
-    let rect = RectF(left: sx, top: sy, right: sx + LabelWidth, bottom: sy + 30)
-    if rect.right < 0 or rect.left > viewW or rect.bottom < 0 or rect.top > viewH: return
-    if overlaps(RectF(left: rect.left, top: rect.top,
-        right: rect.left + min(LabelWidth, text.len.float32 * 6.5'f32), bottom: rect.bottom)):
-      return
+  proc place(id: int64, text: string, fmt: Com, sx, sy: float32, color: ColorF,
+      plate = 0.50'f32): bool =
     var layout = cache.layouts.getOrDefault(id)
     if layout.isNil:
-      if created >= MaxNewLayoutsPerFrame: return
-      layout = dw.textLayout(shorten(text), fmt, LabelWidth, LabelHeight)
+      if created >= MaxNewLayoutsPerFrame: return false
+      layout = dw.textLayout(text, fmt, LabelWidth, LabelHeight)
       cache.layouts[id] = layout
       inc created
-    taken.add RectF(left: rect.left, top: rect.top,
-      right: rect.left + min(LabelWidth, text.len.float32 * 6.5'f32), bottom: rect.bottom)
-    # Dunkler Rand: das helle Label bleibt auch ueber hellem Glow oder Faeden lesbar.
-    gfx.setColor(rgba(0.03, 0.04, 0.02, min(0.9'f32, color.a * 0.95'f32)))
-    for (dx, dy) in [(-HaloPx, 0.0'f32), (HaloPx, 0.0'f32), (0.0'f32, -HaloPx), (0.0'f32, HaloPx)]:
-      gfx.drawLayout(sx + dx, sy + dy, layout)
+    let (tw, th) = measure(layout)
+    let rect = RectF(left: sx - LabelPad, top: sy - LabelPad / 2,
+      right: sx + min(tw, LabelWidth) + LabelPad, bottom: sy + th + LabelPad / 2)
+    if rect.right < 0 or rect.left > viewW or rect.bottom < 0 or rect.top > viewH: return false
+    if overlaps(rect): return false
+    taken.add rect
+    gfx.setColor(rgba(0.03, 0.04, 0.025, plate * color.a))
+    gfx.fillRect(rect)
     gfx.setColor(color)
     gfx.drawLayout(sx, sy, layout)
-    inc drawn
+    true
 
+  # 1. Fokus: der Knoten selbst und seine staerksten Nachbarn haben Vorrang
+  if focus >= 0:
+    var ids = @[focus]
+    for i in neighbors[0 ..< min(neighbors.len, FocusLabelMax)]: ids.add i
+    for i in ids:
+      let n = g.nodes[i]
+      let (sx, sy) = cam.worldToScreen(n.shownPos[0], n.shownPos[1])
+      discard place(n.id, shorten(n.title), fonts.node, sx + 9, sy - 8,
+        rgba(1.0, 0.97, 0.86, 1.0), 0.75'f32)
+
+  # 2. Themen (Fruchtkoerper): groesste zuerst, Anzahl waechst mit dem Zoom
   if cam.zoom >= FruitLabelMinZoom:
-    for c in g.clusters:
-      if not c.isFruit or c.rot >= 0.85'f32: continue
+    var fruits: seq[int]
+    for ci, c in g.clusters:
+      if c.isFruit and c.rot < 0.85'f32: fruits.add ci
+    fruits.sort(proc(a, b: int): int = cmp(g.clusters[b].members.len, g.clusters[a].members.len))
+    let cap = clamp(int(16 * cam.zoom), 6, 60)
+    var shown = 0
+    for ci in fruits:
+      if shown >= cap: break
+      let c = g.clusters[ci]
       let (sx, sy) = cam.worldToScreen(c.cx, c.cy)
       let n = g.nodes[c.newest]
-      place(-n.id - 1, n.title, fonts.fruit, sx + c.fruitRadius * cam.zoom * 0.7'f32,
-        sy - 8, hsv(c.clusterHue, 0.25'f32, 1.0'f32, 0.95'f32 * (1.0'f32 - 0.8'f32 * c.rot)))
+      let text = shorten(n.title) & "  ·  " & $c.members.len
+      if place(-n.id - 1, text, fonts.fruit, sx + c.fruitRadius * cam.zoom * 0.7'f32,
+          sy - 8, hsv(c.clusterHue, 0.10'f32, 1.0'f32, 0.97'f32 * (1.0'f32 - 0.8'f32 * c.rot)),
+          0.62'f32):
+        inc shown
+
+  # 3. Einzeltitel erst im Detail, wichtigste zuerst
   if cam.zoom >= NodeLabelMinZoom:
-    # Beschriftung nur fuer verbundene Knoten (mit Faden oder in einem Cluster);
-    # Einzelartikel bleiben stumme Punkte (Titel erscheint beim Ueberfahren/Auswaehlen)
+    # nur verbundene Knoten (mit Faden oder in einem Cluster); Einzelartikel bleiben
+    # stumme Punkte (Titel beim Ueberfahren/Auswaehlen)
     var connected = newSeq[bool](g.nodes.len)
     for e in g.edges:
       connected[e.a] = true
       connected[e.b] = true
+    var newest = 0'i64
+    for n in g.nodes: newest = max(newest, n.published)
+    var cands: seq[(float32, int)]
     for i, n in g.nodes:
       if not (connected[i] or n.cluster >= 0): continue
-      if n.rotShown >= 0.85'f32 or n.sprout < 1.0'f32: continue
+      if i == focus or n.rotShown >= 0.85'f32 or n.sprout < 1.0'f32: continue
       let (px, py) = n.shownPos
       if not cam.visibleAt(px, py, NodeRadius, viewW, viewH): continue
-      let (sx, sy) = cam.worldToScreen(px, py)
-      place(n.id, n.title, fonts.node, sx + 7, sy - 7,
-        rgba(0.86, 0.82, 0.70, 0.85 * (1.0'f32 - 0.8'f32 * n.rotShown)))
+      let recency = clamp(1.0'f32 - float32(newest - n.published) / 259200.0'f32, 0.0'f32, 1.0'f32)
+      let prio = (1.0'f32 - n.rotShown) * (0.6'f32 + 0.25'f32 * min(n.attention, 5.0'f32)) +
+        0.5'f32 * recency
+      cands.add (prio, i)
+    cands.sort(proc(a, b: (float32, int)): int = cmp(b[0], a[0]))
+    let cap = min(MaxLabelsPerFrame, int(20 * cam.zoom * cam.zoom))
+    var shown = 0
+    for (_, i) in cands:
+      if shown >= cap: break
+      let n = g.nodes[i]
+      let (sx, sy) = cam.worldToScreen(n.shownPos[0], n.shownPos[1])
+      if place(n.id, shorten(n.title), fonts.node, sx + 7, sy - 7,
+          rgba(0.90, 0.87, 0.76, 0.92 * (1.0'f32 - 0.8'f32 * n.rotShown))):
+        inc shown

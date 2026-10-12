@@ -20,6 +20,8 @@ const
   HoverRadiusDip = 14.0'f32
   SproutSeconds = 1.4'f32
   RotRate = 0.9'f32           # Annaeherungsrate der angezeigten Verrottung
+  FocusDimAlpha = 0.38'f32    # Staerke der Abdunklung bei Hover/Auswahl
+  FocusDimRate = 7.0'f32      # Ein-/Ausblendgeschwindigkeit der Abdunklung
   MinDwellSeconds = 2.0       # kuerzere Verweildauer zaehlt nicht als Lesezeit
   SearchDebounce = 0.3'f32    # Sekunden nach der letzten Eingabe bis zur Suche
   CamRate = 5.0'f32           # Geschwindigkeit der Kamerafahrt
@@ -44,6 +46,8 @@ type
     ui: Ui
     feeds: seq[FeedInfo]
     haveSnapshot: bool
+    focusDim: float32           # 0..1, blendet die Abdunklung sanft ein und aus
+    snapshots: int              # Anzahl empfangener Snapshots (der erste ist die kleine Vorschau)
     status: string
     feedSource: string          # Quelle der Artikel (Daemon oder eigener Abruf)
     newArticles: int
@@ -299,6 +303,9 @@ proc applySnapshot(app: var AppState, gfx: Gfx, g: Graph) =
     app.cam = fitCamera(g, gfx.dipWidth, gfx.dipHeight)
     app.camMoving = false
     app.haveSnapshot = true
+  inc app.snapshots
+  if app.snapshots == 2 and g.nodes.len > 0 and app.searchApplied.len == 0:
+    app.moveCamera(fitCamera(g, gfx.dipWidth, gfx.dipHeight))   # voller Bestand statt Vorschau
 
 proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
   case msg.kind
@@ -325,6 +332,8 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
 proc advanceAnimation(app: var AppState, gfx: Gfx, dt: float32) =
   ## Schreitet Spross-, Verrottungs-, Puls- und Kameraanimation voran.
   app.time += dt
+  app.focusDim = approach(app.focusDim,
+    if app.selectedIdx >= 0 or app.hover >= 0: 1.0'f32 else: 0.0'f32, FocusDimRate, dt)
   if app.sprouting:
     app.sproutT = min(app.sproutT + dt / SproutSeconds, 1.0'f32)
     for n in app.graph.nodes.mitems:
@@ -559,8 +568,12 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
     let cap = captionButtonAt(cx, cy, gfx.dipWidth)
     if cap != cbNone:
       case cap
-      of cbMinimize: ShowWindow(input.hwnd, SW_MINIMIZE)
-      of cbMaximize: ShowWindow(input.hwnd, if IsZoomed(input.hwnd) != 0: SW_RESTORE else: SW_MAXIMIZE)
+      # Per Nachricht statt ShowWindow: dessen WM_SIZE kaeme mitten im Frame und das
+      # Resize-Flag ginge in `beginFrame` verloren (Grafik bliebe auf alter Groesse)
+      of cbMinimize: PostMessageW(input.hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)
+      of cbMaximize:
+        PostMessageW(input.hwnd, WM_SYSCOMMAND,
+          if IsZoomed(input.hwnd) != 0: SC_RESTORE else: SC_MAXIMIZE, 0)
       of cbClose: PostMessageW(input.hwnd, WM_CLOSE, 0, 0)
       of cbNone: discard
       return
@@ -696,7 +709,25 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
   app.lap(1, stamp)
   app.visibleNodes = drawNodes(gfx, app.graph, app.cam, w, h, app.selectedIdx)
   app.lap(2, stamp)
-  drawLabels(gfx, dw, fonts, app.labels, app.graph, app.cam, w, h)
+  # Fokus (Auswahl, sonst Hover): Rest abdunkeln, Faeden und Nachbarn hell darueber
+  let focus = if app.selectedIdx >= 0: app.selectedIdx else: app.hover
+  var nbrs: seq[int]
+  if focus >= 0 and focus < app.graph.nodes.len:
+    var ws: seq[(float32, int)]
+    for e in app.graph.edges:
+      if e.a == focus.int32: ws.add (e.weight, e.b.int)
+      elif e.b == focus.int32: ws.add (e.weight, e.a.int)
+    ws.sort(proc(a, b: (float32, int)): int = cmp(b[0], a[0]))
+    for (_, i) in ws: nbrs.add i
+    gfx.setTransform(IdentityMatrix)
+    gfx.setColor(rgba(0.03, 0.035, 0.02, FocusDimAlpha * app.focusDim))
+    gfx.fillRect(RectF(left: 0, top: 0, right: w, bottom: h))
+    gfx.setTransform(Matrix3x2(m11: app.cam.zoom, m22: app.cam.zoom,
+      dx: app.cam.offsetX, dy: app.cam.offsetY))
+    drawFocusEdges(gfx, app.graph, focus, app.cam.zoom)
+    drawFocusNodes(gfx, app.graph, focus, nbrs)
+  drawLabels(gfx, dw, fonts, app.labels, app.graph, app.cam, w, h,
+    if focus < app.graph.nodes.len: focus else: -1, nbrs)
   app.lap(3, stamp)
 
   # Bildschirm-Overlay

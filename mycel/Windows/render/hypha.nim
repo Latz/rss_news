@@ -31,10 +31,10 @@ const
   ConfirmColor = (r: 0.96'f32, g: 0.74'f32, b: 0.34'f32)      # waermer
   ContradictColor = (r: 0.74'f32, g: 0.50'f32, b: 0.80'f32)   # kuehl, leicht roetlich
   ContradictKink = 0.22'f32   # seitlicher Knick der Widerspruchs-Faeden
-  LodWeakBelow = 0.55'f32     # unter diesem Zoom entfallen die schwaechsten Faeden
-  LodMediumBelow = 0.25'f32   # unter diesem Zoom auch die mittleren
-  Widths = [0.9'f32, 1.5'f32, 2.4'f32]
-  Alphas = [0.30'f32, 0.45'f32, 0.62'f32]
+  LodWeakBelow = 1.3'f32      # unter diesem Zoom entfallen die schwaechsten Faeden
+  LodMediumBelow = 0.6'f32    # unter diesem Zoom auch die mittleren
+  Widths = [0.7'f32, 1.2'f32, 2.2'f32]
+  Alphas = [0.16'f32, 0.30'f32, 0.55'f32]
   Bend = 0.14'f32
   FrayPieces = 6
   AliveColor = (r: 0.80'f32, g: 0.72'f32, b: 0.56'f32)
@@ -188,3 +188,30 @@ proc drawCached*(c: HyphaCache, gfx: Gfx) =
 
 proc destroy*(c: var HyphaCache) =
   comRelease(c.bitmap)
+
+proc drawFocusEdges*(gfx: Gfx, g: Graph, focus: int, zoom: float32) =
+  ## Zeichnet die Faeden des fokussierten Knotens hell ueber der Abdunklung
+  ## (Welt-Transform gesetzt); gleiche Kruemmung wie in `buildHyphae`.
+  var path = gfx.newPath()
+  var any = false
+  for e in g.edges:
+    if e.a != focus.int32 and e.b != focus.int32: continue
+    let a = g.nodes[e.a]
+    let b = g.nodes[e.b]
+    let dx = b.x - a.x
+    let dy = b.y - a.y
+    let len = sqrt(dx * dx + dy * dy)
+    if len < 0.5'f32: continue
+    let side = if hash01(a.id xor (b.id shl 1)) < 0.5'f32: -1.0'f32 else: 1.0'f32
+    let nx = -dy / len * len * Bend * side
+    let ny = dx / len * len * Bend * side
+    path.beginFigure(a.x, a.y)
+    path.bezierTo(a.x + dx * 0.33'f32 + nx, a.y + dy * 0.33'f32 + ny,
+      a.x + dx * 0.66'f32 + nx, a.y + dy * 0.66'f32 + ny, b.x, b.y)
+    path.endFigure()
+    any = true
+  var geo = path.finish()
+  if any:
+    gfx.setColor(rgba(0.98, 0.92, 0.70, 0.85))
+    gfx.drawGeometry(geo, max(1.6'f32, 1.5'f32 / zoom))
+  comRelease(geo)
