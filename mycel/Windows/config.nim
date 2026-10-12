@@ -8,7 +8,9 @@ type
     rotDays*: int              ## Tage ohne Nachfolger bis zur Verrottung
     simThreshold*: float       ## Kosinus-Schwelle fuer Kanten/Cluster
     windowHours*: int          ## Zeitfenster fuer Clustering
-    feedDaemon*: string        ## "auto" (Daemon nutzen, wenn er laeuft) oder "never"
+    feedDaemon*: string        ## "auto" (lokalen Daemon nutzen, wenn er laeuft), "remote" (externer) oder "never"
+    daemonUrl*, daemonToken*: string  ## feedDaemon = "remote": Basis-URL und Bearer-Token des externen Daemons
+    daemonInsecure*: bool      ## ... dessen nicht vertrauenswuerdiges TLS-Zertifikat akzeptieren
 
 func defaultConfig*(): Config =
   Config(pollIntervalMin: 15, rotDays: 7, simThreshold: 0.30, windowHours: 72,
@@ -32,6 +34,9 @@ proc loadConfigFrom*(path: string): Config =
     result.simThreshold = j{"simThreshold"}.getFloat(result.simThreshold)
     result.windowHours = j{"windowHours"}.getInt(result.windowHours)
     result.feedDaemon = j{"feedDaemon"}.getStr(result.feedDaemon)
+    result.daemonUrl = j{"daemonUrl"}.getStr(result.daemonUrl)
+    result.daemonToken = j{"daemonToken"}.getStr(result.daemonToken)
+    result.daemonInsecure = j{"daemonInsecure"}.getBool(result.daemonInsecure)
   except CatchableError:
     result = defaultConfig()
   result.pollIntervalMin = max(result.pollIntervalMin, 1)
@@ -44,7 +49,10 @@ proc saveConfigTo*(c: Config, path: string) =
     "rotDays": c.rotDays,
     "simThreshold": c.simThreshold,
     "windowHours": c.windowHours,
-    "feedDaemon": c.feedDaemon}))
+    "feedDaemon": c.feedDaemon,
+    "daemonUrl": c.daemonUrl,
+    "daemonToken": c.daemonToken,
+    "daemonInsecure": c.daemonInsecure}))
 
 proc loadConfig*(): Config = loadConfigFrom(configPath())
 proc saveConfig*(c: Config) = saveConfigTo(c, configPath())

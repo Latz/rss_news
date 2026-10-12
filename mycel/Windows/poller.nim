@@ -4,7 +4,7 @@
 ## Der Worker besitzt eine eigene DB-Verbindung und kommuniziert mit der UI
 ## ausschliesslich ueber die `SafeQueue`s (keine geteilten Graph-Daten).
 import std/[atomics, monotimes, os, strutils, tables, times]
-import aging, config, db, feeds, graph, ingest, layout, queues
+import aging, config, db, feeds, graph, ingest, layout, queues, remotedaemon
 import feedlink, feedadapter
 import feedbackend except FeedInfo
 
@@ -54,6 +54,8 @@ type
     rotDays*: int
     params*: GraphParams
     daemonNever*: bool     ## feedDaemon = "never": den feeddaemon nie ansprechen
+    remoteUrl*, remoteToken*: string  ## externer Daemon (HTTP); leer = lokaler Daemon ueber die Pipe
+    remoteInsecure*: bool  ## dessen nicht vertrauenswuerdiges TLS-Zertifikat akzeptieren
     cmds*: ptr SafeQueue[PollCmd]
     msgs*: ptr SafeQueue[PollMsg]
     stop*: ptr Atomic[bool]
@@ -130,8 +132,12 @@ proc daemonDbPath(): string = appDataDir() / "feeds.db"
 proc linkConfig(db: Db, ctx: PollerCtx): LinkConfig =
   ## Der feeddaemon-Link laeuft in einem eigenen Thread; Ereignisse holt der Worker per `linkPoll`
   ## (kein Fenster-Handle: Myzel hat keine Nachrichtenschleife, die darauf wartet).
+  let remote = ctx.remoteUrl.len > 0 and not ctx.daemonNever
   LinkConfig(appId: DaemonAppId, workDir: appDataDir(), intervalMinutes: ctx.intervalMin,
-    maxAgeDays: 0, setting: if ctx.daemonNever: dsNever else: dsAuto, feeds: feedEntries(db))
+    maxAgeDays: 0, feeds: feedEntries(db),
+    setting: (if ctx.daemonNever: dsNever elif remote: dsRemote else: dsAuto),
+    remoteUrl: ctx.remoteUrl, remoteToken: ctx.remoteToken, remoteInsecure: ctx.remoteInsecure,
+    remoteCall: (if remote: remotedaemon.remoteCall else: nil))
 
 proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var MonoTime,
     snapshotDirty, feedsDirty: var bool) =
@@ -146,9 +152,12 @@ proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var 
     if ev.modeChanged and ev.mode == fmBuiltin:
       next = getMonoTime()          # Daemon weg: der eigene Abruf uebernimmt sofort
     if ev.newData:
-      let (rows, last) = drainDaemonRows(daemonDbPath(), daemonRowid)
+      var rows = ev.articles        # externer Daemon: die Artikel kommen mit dem Ereignis
+      if ctx.remoteUrl.len == 0 or ctx.daemonNever:
+        let (local, last) = drainDaemonRows(daemonDbPath(), daemonRowid)
+        rows = local
+        daemonRowid = last
       let added = ingestDaemonRows(db, rows)
-      daemonRowid = last
       linkAck(ev.upTo)              # erst nach dem Commit: sonst gingen Zeilen verloren
       ctx.msgs.push PollMsg(kind: pmFeedDone, newCount: added)
       snapshotDirty = true
@@ -253,10 +262,12 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
   db.close()
 
 proc startPoller*(p: var Poller, dbPath: string, intervalMin, rotDays: int,
-    params: GraphParams, daemonNever = false) =
+    params: GraphParams, daemonNever = false, remoteUrl = "", remoteToken = "",
+    remoteInsecure = false) =
   ## Startet den Worker-Thread; `p` muss bis `stopPoller` am Leben bleiben.
   p.ctx = PollerCtx(dbPath: dbPath, intervalMin: intervalMin, rotDays: rotDays,
-    params: params, daemonNever: daemonNever,
+    params: params, daemonNever: daemonNever, remoteUrl: remoteUrl,
+    remoteToken: remoteToken, remoteInsecure: remoteInsecure,
     cmds: newSharedQueue[PollCmd](), msgs: newSharedQueue[PollMsg](),
     stop: createShared(Atomic[bool]))
   p.ctx.stop[].store(false)

@@ -660,7 +660,9 @@ proc run() =
 
   var worker: Poller
   worker.startPoller(dbPath(), cfg.pollIntervalMin, cfg.rotDays, graphParams(cfg),
-    daemonNever = cfg.feedDaemon == "never")
+    daemonNever = cfg.feedDaemon == "never",
+    remoteUrl = if cfg.feedDaemon == "remote": cfg.daemonUrl else: "",
+    remoteToken = cfg.daemonToken, remoteInsecure = cfg.daemonInsecure)
   defer: worker.stopPoller()
 
   # Lasttest: `myzel.exe --synthetic=2000` ersetzt die Daten durch synthetische Artikel

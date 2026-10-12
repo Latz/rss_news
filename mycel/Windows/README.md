@@ -96,6 +96,10 @@ win32/               com, d3d, d2d, dwrite, window
   Paket `common/Windows/feeddaemonclient` (Link-Thread, `poller.nim` verarbeitet die Ereignisse) und schreibt die Artikel
   in `myzel.db` (`ingest.nim`). Ohne Daemon ruft Myzel selbst ab. Die Statuszeile nennt die aktive Quelle.
 - **Eigener Abruf:** `feeds.nim` ist ein dünner Adapter auf `common/feedcore` (Charset, XML-Reparatur, RSS/Atom, WinHTTP).
+- **Externer Daemon (HTTP, z. B. Linux):** in `config.json` `"feedDaemon": "remote"`, `"daemonUrl": "https://host:8765"`,
+  `"daemonToken": "<Token>"` (Token auf dem Daemon mit `feeddaemon token create myzel` erzeugen: er gilt nur für die App `myzel`),
+  bei selbstsigniertem Zertifikat zusätzlich `"daemonInsecure": true`. Die Artikel kommen mit dem Ereignis (`remotedaemon.nim`
+  stellt den HTTP-Aufruf), ohne Verbindung fällt Myzel auf den eigenen Abruf zurück. Statuszeile: „External feed daemon active".
 - **Kein Duplikat beim Wechsel:** beide Wege speichern dieselbe GUID (Feed-GUID, sonst Link, sonst Titel).
-- **Abschalten:** `"feedDaemon": "never"` in `%APPDATA%\MyzelReader\config.json` (Standard `"auto"`).
-- **Tests:** `t_ingest` (ohne Daemon), `t_daemon` (privater `feeddaemon.exe`, muss gebaut sein), `t_nodaemon`.
+- **Abschalten:** `"feedDaemon": "never"` in `%APPDATA%\MyzelReader\config.json` (Standard `"auto"`; `"remote"` siehe oben).
+- **Tests:** `t_ingest` (ohne Daemon), `t_remote` (Config und Transportfehler), `t_daemon` (privater `feeddaemon.exe`, muss gebaut sein), `t_nodaemon`.
