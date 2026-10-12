@@ -75,16 +75,25 @@ proc proxyForWinHttp*(proxy: string): string =
       result = result[scheme.len .. ^1]
   result = result.strip(chars = {'/'})
 
+const WinHttpAccessTypeAutomaticProxy = DWORD(4) ## WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY (Windows 8.1+), not in winim
+
 proc openSession*(userAgent: string = DefaultUserAgent, proxy: string = ""): HINTERNET =
   ## A WinHTTP session to reuse across requests: WinHTTP pools keep-alive
-  ## connections and TLS sessions per session handle. `proxy` "" uses the
-  ## Windows default proxy settings, otherwise the named proxy.
+  ## connections and TLS sessions per session handle. `proxy` "" follows the Windows proxy
+  ## configuration (system/user proxy settings, WPAD and PAC auto-detection; the machine-wide
+  ## WinHTTP proxy on systems older than 8.1), otherwise the named proxy.
   let wAgent   = newWideCString(if userAgent.len > 0: userAgent else: DefaultUserAgent)
   let proxyHostPort = proxyForWinHttp(proxy)
   let hSession =
     if proxyHostPort.len == 0:
-      WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
-                  LPCWSTR(nil), LPCWSTR(nil), DWORD(0))
+      # The plain default mode reads only the machine-wide `netsh winhttp` proxy and would go
+      # direct on networks that rely on a PAC file or the user's proxy settings.
+      let automatic = WinHttpOpen(wAgent, WinHttpAccessTypeAutomaticProxy,
+                                  LPCWSTR(nil), LPCWSTR(nil), DWORD(0))
+      if automatic != nil: automatic
+      else: # automatic mode unsupported (before Windows 8.1)
+        WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_DEFAULT_PROXY,
+                    LPCWSTR(nil), LPCWSTR(nil), DWORD(0))
     else:
       let wProxy = newWideCString(proxyHostPort)
       WinHttpOpen(wAgent, WINHTTP_ACCESS_TYPE_NAMED_PROXY,
