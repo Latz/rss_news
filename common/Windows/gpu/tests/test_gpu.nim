@@ -3,7 +3,7 @@
 ## hidden window (falls back to the WARP software device without a GPU).
 ## Needs a Windows desktop session, not a GUI you look at.
 
-import std/unittest
+import unittest2
 import winim/lean
 import wingpu
 
