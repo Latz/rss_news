@@ -29,7 +29,7 @@ const
   SqliteDone = 101.cint
   SchemaVersionTable = "schema_version"
 
-  Migrations*: array[1, string] = [
+  Migrations*: array[2, string] = [
     """
     CREATE TABLE feeds (
       id INTEGER PRIMARY KEY,
@@ -65,7 +65,9 @@ const
       ts INTEGER NOT NULL,
       seconds REAL NOT NULL DEFAULT 0
     );
-    """
+    """,
+    # Link-Index: derselbe Artikel aus zwei Feeds (Haupt- und Rubrik-Feed) wird erkannt
+    "CREATE INDEX articles_link ON articles(link);"
   ]  ## Index i hebt das Schema auf Version i+1 an.
 
 proc sqlite3_open_v2(filename: cstring, db: ptr pointer, flags: cint,

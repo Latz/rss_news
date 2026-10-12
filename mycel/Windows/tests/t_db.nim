@@ -1,6 +1,8 @@
 import std/unittest
 import ../[db, defaults, scene]
 
+const AllFeeds = DefaultFeeds.len + NewspaperFeeds.len + SectionFeeds.len
+
 suite "Datenbank":
   test "Migration ist idempotent":
     let d = openDb(":memory:")
@@ -15,10 +17,10 @@ suite "Datenbank":
     let d = openDb(":memory:")
     d.migrate()
     seedDefaultFeeds(d)
-    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == AllFeeds
     d.exec("DELETE FROM feeds WHERE title = 'FAZ'")
     seedDefaultFeeds(d)  # zweiter Aufruf aendert nichts, ein geloeschter Feed bleibt weg
-    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len - 1
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == AllFeeds - 1
 
   test "Bestehende Datenbank bekommt die Zeitungs-Feeds einmalig":
     let d = openDb(":memory:")
@@ -26,10 +28,21 @@ suite "Datenbank":
     for f in DefaultFeeds:   # Stand vor den Zeitungen: nur die fuenf Standard-Feeds
       d.exec("INSERT INTO feeds (url, title) VALUES (?, ?)", f.url, f.title)
     seedDefaultFeeds(d)
-    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == AllFeeds
     d.exec("DELETE FROM feeds WHERE title = 'taz'")
     seedDefaultFeeds(d)
-    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len - 1
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == AllFeeds - 1
+    d.close()
+
+  test "Datenbank mit Zeitungen (Version 1) bekommt nur die Rubrik-Feeds":
+    let d = openDb(":memory:")
+    d.migrate()
+    for f in DefaultFeeds: d.exec("INSERT INTO feeds (url, title) VALUES (?, ?)", f.url, f.title)
+    for f in NewspaperFeeds: d.exec("INSERT INTO feeds (url, title) VALUES (?, ?)", f.url, f.title)
+    d.execScript("PRAGMA user_version = 1;")
+    seedDefaultFeeds(d)
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == AllFeeds
+    check d.scalarInt("PRAGMA user_version") == 2
     d.close()
 
   test "Artikel: Duplikate per GUID, Umlaute und Anfuehrungszeichen":

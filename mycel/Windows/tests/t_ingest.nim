@@ -42,4 +42,15 @@ suite "Ingest":
     check d.scalarInt("SELECT COUNT(*) FROM feeds") == 3                       # c neu
     check d.scalarInt("SELECT enabled FROM feeds WHERE url = 'http://b/feed'") == 0  # b abgeschaltet
     check d.scalarInt("SELECT COUNT(*) FROM articles WHERE title = 'Bee'") == 1      # Artikel bleiben
+
+  test "Derselbe Link aus Haupt- und Rubrik-Feed wird nur einmal gespeichert":
+    d.exec("INSERT INTO feeds (url, title) VALUES ('http://z/main', 'Z'), ('http://z/politik', 'Z Politik')")
+    let main = d.query("SELECT id FROM feeds WHERE url = 'http://z/main'")[0][0]
+    let sect = d.query("SELECT id FROM feeds WHERE url = 'http://z/politik'")[0][0]
+    check storeItems(d, main, @[FeedItem(guid: "m1", title: "Eins", link: "http://z/a1", published: 1)]) == 1
+    check storeItems(d, sect, @[FeedItem(guid: "p1", title: "Eins (Politik)", link: "http://z/a1", published: 1),
+      FeedItem(guid: "p2", title: "Zwei", link: "http://z/a2", published: 2)]) == 1   # nur a2 ist neu
+    check d.scalarInt("SELECT COUNT(*) FROM articles WHERE link = 'http://z/a1'") == 1
+    check storeItems(d, sect, @[FeedItem(guid: "x1", title: "Ohne Link", link: "", published: 3),
+      FeedItem(guid: "x2", title: "Auch ohne Link", link: "", published: 3)]) == 2  # leere Links zaehlen nicht als gleich
   close(d)

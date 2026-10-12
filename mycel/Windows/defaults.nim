@@ -10,7 +10,7 @@ const
     (title: "SPIEGEL", url: "https://www.spiegel.de/schlagzeilen/index.rss")]
 
   ## Ueberregionale Tageszeitungen (je ein Haupt-Feed). Wer Feeds geloescht hat, bekommt sie
-  ## nicht erneut: sie werden einmal je Datenbank nachgetragen (`PRAGMA user_version`).
+  ## nicht erneut: sie werden einmal je Datenbank nachgetragen (`PRAGMA user_version`), ebenso die Rubrik-Feeds.
   NewspaperFeeds* = [
     (title: "FAZ", url: "https://www.faz.net/rss/aktuell/"),
     (title: "Süddeutsche Zeitung", url: "https://rss.sueddeutsche.de/rss/Topthemen"),
@@ -26,17 +26,41 @@ const
     (title: "der Freitag", url: "https://www.freitag.de/@@RSS"),
     (title: "Jüdische Allgemeine", url: "https://www.juedische-allgemeine.de/feed/")]
 
+  ## Rubrik-Feeds der grossen Titel (Politik, Wirtschaft, Kultur, Sport). Ein Artikel, der schon ueber den
+  ## Haupt-Feed kam, wird nicht doppelt gespeichert (gleicher Link, siehe `ingest.storeItems`).
+  SectionFeeds* = [
+    (title: "FAZ Politik", url: "https://www.faz.net/rss/aktuell/politik/"),
+    (title: "FAZ Wirtschaft", url: "https://www.faz.net/rss/aktuell/wirtschaft/"),
+    (title: "FAZ Feuilleton", url: "https://www.faz.net/rss/aktuell/feuilleton/"),
+    (title: "FAZ Sport", url: "https://www.faz.net/rss/aktuell/sport/"),
+    (title: "SZ Politik", url: "https://rss.sueddeutsche.de/rss/Politik"),
+    (title: "SZ Wirtschaft", url: "https://rss.sueddeutsche.de/rss/Wirtschaft"),
+    (title: "SZ Kultur", url: "https://rss.sueddeutsche.de/rss/Kultur"),
+    (title: "SZ Sport", url: "https://rss.sueddeutsche.de/rss/Sport"),
+    (title: "WELT Politik", url: "https://www.welt.de/politik/?service=Rss"),
+    (title: "WELT Wirtschaft", url: "https://www.welt.de/wirtschaft/?service=Rss"),
+    (title: "WELT Kultur", url: "https://www.welt.de/kultur/?service=Rss"),
+    (title: "WELT Sport", url: "https://www.welt.de/sport/?service=Rss"),
+    (title: "Tagesspiegel Politik", url: "https://www.tagesspiegel.de/contentexport/feed/politik"),
+    (title: "Tagesspiegel Wirtschaft", url: "https://www.tagesspiegel.de/contentexport/feed/wirtschaft"),
+    (title: "Handelsblatt Politik", url: "https://www.handelsblatt.com/contentexport/feed/politik"),
+    (title: "Handelsblatt Unternehmen", url: "https://www.handelsblatt.com/contentexport/feed/unternehmen"),
+    (title: "Frankfurter Rundschau Politik", url: "https://www.fr.de/politik/rssfeed.rdf")]
+
   NewspapersAdded = 1  ## `user_version`, ab der die Zeitungs-Feeds eingetragen sind
+  SectionsAdded = 2    ## `user_version`, ab der auch die Rubrik-Feeds eingetragen sind
 
 proc addFeeds(db: Db, feeds: openArray[tuple[title, url: string]]) =
   for f in feeds:
     db.exec("INSERT OR IGNORE INTO feeds (url, title) VALUES (?, ?)", f.url, f.title)
 
 proc seedDefaultFeeds*(db: Db) =
-  ## Neue Datenbank: alle Standard-Feeds. Bestehende Datenbank: die Zeitungs-Feeds einmalig
-  ## nachtragen, sonst nichts aendern (geloeschte Feeds kommen nicht zurueck).
+  ## Neue Datenbank: alle Standard-Feeds. Bestehende Datenbank: Zeitungs- und Rubrik-Feeds je
+  ## einmalig nachtragen, sonst nichts aendern (geloeschte Feeds kommen nicht zurueck).
   if db.scalarInt("SELECT COUNT(*) FROM feeds") == 0:
     db.addFeeds(DefaultFeeds)
-  if db.scalarInt("PRAGMA user_version") < NewspapersAdded:
-    db.addFeeds(NewspaperFeeds)
-    db.execScript("PRAGMA user_version = " & $NewspapersAdded & ";")
+  let version = db.scalarInt("PRAGMA user_version")
+  if version < NewspapersAdded: db.addFeeds(NewspaperFeeds)
+  if version < SectionsAdded:
+    db.addFeeds(SectionFeeds)
+    db.execScript("PRAGMA user_version = " & $SectionsAdded & ";")

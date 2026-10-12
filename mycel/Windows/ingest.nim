@@ -15,14 +15,18 @@ type
 proc nowUnix*(): int64 = getTime().toUnix
 
 proc storeItems*(db: Db, feedId: string, items: seq[FeedItem]): int =
-  ## Speichert Artikel (Duplikate per GUID ignoriert); liefert die Zahl neuer.
+  ## Speichert Artikel (Duplikate per GUID ignoriert); liefert die Zahl neuer. Ein Artikel mit
+  ## schon bekanntem Link (z. B. aus dem Haupt- und dem Rubrik-Feed derselben Zeitung) wird
+  ## nicht noch einmal gespeichert.
   db.execScript("BEGIN;")
   try:
     for it in items:
       db.exec("""INSERT OR IGNORE INTO articles
         (feed_id, guid, title, link, summary, published, fetched)
-        VALUES (?, ?, ?, ?, ?, ?, ?)""", feedId, it.guid, it.title, it.link,
-        it.summary, (if it.published > 0: it.published else: nowUnix()), nowUnix())
+        SELECT ?, ?, ?, ?, ?, ?, ?
+        WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM articles WHERE link = ?)""",
+        feedId, it.guid, it.title, it.link, it.summary,
+        (if it.published > 0: it.published else: nowUnix()), nowUnix(), it.link, it.link)
       result += db.changes()
     db.execScript("COMMIT;")
   except DbError:
