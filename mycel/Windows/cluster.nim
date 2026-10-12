@@ -28,21 +28,44 @@ func isMeaningfulLink*(st: tuple[sim: float32, shared: int, strongest: float32],
 type
   LinkCtx = object
     ## Nur gelesene Eingaben plus je Position `oi` ein eigener Ausgabepuffer.
+    ## Positionen `oi` zaehlen in zeitlicher Reihenfolge (`order`). Der invertierte
+    ## Index (CSR) liefert je Wort-Term die Positionen aller Artikel, die ihn enthalten.
     vecs: ptr UncheckedArray[SparseVec]
     times: ptr UncheckedArray[int64]
     order: ptr UncheckedArray[int32]
     outs: ptr UncheckedArray[seq[Link]]
+    docStart, docTerms: ptr UncheckedArray[int32]   ## Wort-Terme je Position
+    postStart, postItems: ptr UncheckedArray[int32] ## Positionen je Term (aufsteigend)
     n: int
     threshold: float32
     windowSec: int64
 
 proc linkChunk(p: pointer, lo, hi: int) {.nimcall, gcsafe.} =
+  ## Prueft nur Paare, die mindestens ein Wort gemeinsam haben (ohne gemeinsames Wort
+  ## ist `isMeaningfulLink` nie wahr) und im Zeitfenster liegen.
   let c = cast[ptr LinkCtx](p)
+  var seen = newSeq[int32](c.n)   # Stempel oi + 1 = Kandidat schon vorgemerkt
+  var cand: seq[int32]
   for oi in lo ..< hi:
     let i = c.order[oi]
-    for oj in oi + 1 ..< c.n:
+    let tEnd = c.times[i] + c.windowSec
+    cand.setLen(0)
+    for k in c.docStart[oi] ..< c.docStart[oi + 1]:
+      let t = c.docTerms[k]
+      # erster Eintrag mit Position > oi (binaere Suche)
+      var l = c.postStart[t]
+      var h = c.postStart[t + 1]
+      while l < h:
+        let m = (l + h) div 2
+        if c.postItems[m] <= oi.int32: l = m + 1 else: h = m
+      for q in l ..< c.postStart[t + 1]:
+        let oj = c.postItems[q]
+        if c.times[c.order[oj]] > tEnd: break
+        if seen[oj] != oi.int32 + 1:
+          seen[oj] = oi.int32 + 1
+          cand.add oj
+    for oj in cand:
       let j = c.order[oj]
-      if c.times[j] - c.times[i] > c.windowSec: break
       let st = similarityStats(c.vecs[i], c.vecs[j])
       if isMeaningfulLink(st, c.threshold):
         c.outs[oi].add (a: min(i, j), b: max(i, j), sim: st.sim)
@@ -50,20 +73,47 @@ proc linkChunk(p: pointer, lo, hi: int) {.nimcall, gcsafe.} =
 proc similarLinks*(vecs: seq[SparseVec], times: seq[int64],
     threshold: float32, windowSec: int64): seq[Link] =
   ## Alle sinnvollen Paare (siehe `isMeaningfulLink`), deren Zeitabstand <= `windowSec` ist.
-  ## Ueber die Zeit sortiert, damit die innere Schleife frueh abbrechen kann; die
-  ## Positionen werden parallel abgearbeitet, das Ergebnis ist nach (a, b) sortiert.
+  ## Kandidaten kommen aus einem invertierten Wort-Index statt aus allen Paaren im
+  ## Zeitfenster; die Positionen werden parallel abgearbeitet, das Ergebnis ist nach
+  ## (a, b) sortiert.
   if vecs.len == 0: return
   var order = newSeq[int32](vecs.len)
   for i in 0 ..< order.len: order[i] = i.int32
   order.sort(proc(x, y: int32): int =
     result = cmp(times[x], times[y])
     if result == 0: result = cmp(x, y))
+  # Index aufbauen: Terme dicht durchnummerieren, dann CSR je Dokument und je Term
+  var termIdx = initTable[uint32, int32]()
+  var docStart = newSeq[int32](order.len + 1)
+  var docTerms: seq[int32]
+  for oi in 0 ..< order.len:
+    for e in vecs[order[oi]]:
+      if (e.id and GramFlag) == 0:
+        let nextIdx = termIdx.len.int32
+        docTerms.add termIdx.mgetOrPut(e.id, nextIdx)
+    docStart[oi + 1] = docTerms.len.int32
+  var postStart = newSeq[int32](termIdx.len + 1)
+  for t in docTerms: inc postStart[t + 1]
+  for t in 0 ..< termIdx.len: postStart[t + 1] += postStart[t]
+  var postItems = newSeq[int32](docTerms.len)
+  var fill = postStart
+  for oi in 0 ..< order.len:
+    for k in docStart[oi] ..< docStart[oi + 1]:
+      let t = docTerms[k]
+      postItems[fill[t]] = oi.int32
+      inc fill[t]
   var outs = newSeq[seq[Link]](order.len)
+  # Zeiger auf evtl. leere Arrays vermeiden (dann gibt es keine Kandidaten)
+  if docTerms.len == 0: return
   var ctx = LinkCtx(
     vecs: cast[ptr UncheckedArray[SparseVec]](unsafeAddr vecs[0]),
     times: cast[ptr UncheckedArray[int64]](unsafeAddr times[0]),
     order: cast[ptr UncheckedArray[int32]](addr order[0]),
     outs: cast[ptr UncheckedArray[seq[Link]]](addr outs[0]),
+    docStart: cast[ptr UncheckedArray[int32]](addr docStart[0]),
+    docTerms: cast[ptr UncheckedArray[int32]](addr docTerms[0]),
+    postStart: cast[ptr UncheckedArray[int32]](addr postStart[0]),
+    postItems: cast[ptr UncheckedArray[int32]](addr postItems[0]),
     n: order.len, threshold: threshold, windowSec: windowSec)
   parallelFor(order.len, 64, linkChunk, addr ctx)
   for o in outs: result.add o

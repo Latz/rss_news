@@ -1,5 +1,5 @@
-import std/[monotimes, tables, times, unittest]
-import ../[graph, layout, par, scene, synth]
+import std/[algorithm, monotimes, tables, times, unittest]
+import ../[cluster, graph, layout, par, scene, similarity, synth]
 
 suite "Skalierung (2000 Artikel)":
   let arts = syntheticArticles(2000)
@@ -22,6 +22,28 @@ suite "Skalierung (2000 Artikel)":
     check (t2 - t1).inMilliseconds < 8000
     for n in g.nodes:
       check n.x == n.x and n.y == n.y  # keine NaNs
+
+  test "Invertierter Index liefert dieselben Links wie der Paarvergleich":
+    var vecs: seq[SparseVec]
+    var times: seq[int64]
+    for a in arts:
+      let text = a.title & " " & a.summary
+      vecs.add blend(vectorize(tokenize(text), buildIdf([tokenize(text)])),
+        vectorize(charGrams(text), buildIdf([charGrams(text)])), 0.5'f32)
+      times.add a.published
+    let fast = similarLinks(vecs, times, 0.25'f32, 72 * 3600)
+    var slow: seq[Link]
+    for i in 0 ..< vecs.len:
+      for j in i + 1 ..< vecs.len:
+        if abs(times[i] - times[j]) > 72 * 3600: continue
+        let (x, y) = if times[i] < times[j] or (times[i] == times[j]): (i, j) else: (j, i)
+        let st = similarityStats(vecs[x], vecs[y])
+        if isMeaningfulLink(st, 0.25'f32): slow.add (a: min(x, y).int32, b: max(x, y).int32, sim: st.sim)
+    slow.sort(proc(p, q: Link): int =
+      result = cmp(p.a, q.a)
+      if result == 0: result = cmp(p.b, q.b))
+    check fast.len > 0
+    check fast == slow
 
   test "Layout ist unabhaengig von der Thread-Zahl":
     let g0 = buildGraph(arts, defaultParams())
