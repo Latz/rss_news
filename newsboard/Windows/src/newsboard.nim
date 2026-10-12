@@ -366,26 +366,38 @@ proc debugReport(): string =
 proc main() =
   settings = loadSettings()
   if not fileExists(settingsFile()): saveSettings(settings) # gives the user a file to put the API key in
-  feedsCfg = loadFeeds()
-  board = newestFirst(loadArticles())
-  seen = loadSeen()
-  clicks = loadClicks()
-  signals = loadSignals()
-  autoTabOrder = loadTabs()
-  topicHints = loadTopics()
-  usageDay = loadUsage()
-  feedStates = loadFeedStates()
-  gApp.trend = loadTrend()
-  pruneImageCache()
-  for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
-
   initLanguages(settings.language, @[getAppDir() / "lang", dataDir() / "lang"])   # before the window: every text follows the reader's choice
   gThemeMode = themeModeOf(settings.theme)   # before the window: its palette follows the reader's choice
   let hwnd = createMainWindow(settings.windowX.int32, settings.windowY.int32,
                               settings.windowW.int32, settings.windowH.int32, settings.alwaysOnTop, settings.windowOpacity)
+  discard UpdateWindow(hwnd)   # first paint now (loading placeholders); the data below is read while the window is already up
+  feedsCfg = loadFeeds()
+  pumpFrame()
+  board = newestFirst(loadArticles())
+  pumpFrame()
+  seen = loadSeen()
+  pumpFrame()
+  clicks = loadClicks()
+  pumpFrame()
+  signals = loadSignals()
+  pumpFrame()
+  autoTabOrder = loadTabs()
+  pumpFrame()
+  topicHints = loadTopics()
+  pumpFrame()
+  usageDay = loadUsage()
+  pumpFrame()
+  feedStates = loadFeedStates()
+  pumpFrame()
+  gApp.trend = loadTrend()
+  pruneImageCache()
+  pumpFrame()
+  for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
+
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
                  settings.ai.excludedTerms, settings.heroAgePenaltyPct)
+  pumpFrame()
   refreshTabs()
   setDismissed(dismissedKeys(signals))
   setStatus(aiStatus())

@@ -239,14 +239,21 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   # so one event never shows twice in a tab even when clustering did not fold them together.
   var shownPrints: seq[Fingerprint]
   var shownStems: seq[HashSet[string]]
+  var printOf = initTable[int, Fingerprint]()   # computed on demand: most candidates are never compared
+  var stemsOf = initTable[int, HashSet[string]]()
+  proc printAndStems(boardIndex: int): (Fingerprint, HashSet[string]) =
+    if boardIndex notin printOf:
+      printOf[boardIndex] = fingerprint(board[boardIndex])
+      stemsOf[boardIndex] = titleStems(board[boardIndex].title)
+    (printOf[boardIndex], stemsOf[boardIndex])
   proc repeatsShown(boardIndex: int): bool =
-    let print = fingerprint(board[boardIndex])
-    let stems = titleStems(board[boardIndex].title)
+    let (print, stems) = printAndStems(boardIndex)
     for shown in 0 ..< shownPrints.len:
       if nearDuplicate(print, shownPrints[shown]) or sameEvent(stems, shownStems[shown]): return true
   proc markShown(boardIndex: int) =
-    shownPrints.add(fingerprint(board[boardIndex]))
-    shownStems.add(titleStems(board[boardIndex].title))
+    let (print, stems) = printAndStems(boardIndex)
+    shownPrints.add(print)
+    shownStems.add(stems)
   markShown(result.hero)
   proc rank(boardIndex: int): float =
     let score = clusterInfo[boardIndex].effScore.float

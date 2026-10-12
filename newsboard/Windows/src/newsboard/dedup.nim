@@ -56,11 +56,16 @@ const
   MinShingles*      = 4      # shorter texts are only compared by their title hash
   MinTitleWords*    = 3
   FingerprintTeaserWords = 30
-  Stopwords = ["der", "die", "das", "den", "dem", "des", "ein", "eine", "einer", "eines", "einem", "einen",
-               "und", "oder", "aber", "mit", "von", "zu", "zum", "zur", "im", "in", "am", "an", "auf", "aus",
-               "bei", "fuer", "für", "nach", "ueber", "über", "um", "wie", "wird", "werden", "ist", "sind",
-               "war", "hat", "haben", "nicht", "auch", "es", "sich", "als", "dass", "the", "a", "an", "of",
-               "to", "on", "for", "and", "or", "at", "by", "is", "are", "was", "with", "from"]
+
+const StopwordsText = staticRead("stopwords.txt")   # one word per line, '#' starts a comment line
+
+proc loadStopwords(text: string): HashSet[string] =
+  result = initHashSet[string]()
+  for line in text.splitLines():
+    let word = line.strip().toLowerAscii()
+    if word.len > 0 and not word.startsWith('#'): result.incl(word)
+
+let Stopwords = loadStopwords(StopwordsText)
 
 type Fingerprint* = object
   titleHash*: string                # "" when the title is too short to be meaningful
@@ -95,6 +100,34 @@ proc nearDuplicate*(first, second: Fingerprint): bool =
   if first.titleHash.len > 0 and first.titleHash == second.titleHash: return true
   first.shingles.len >= MinShingles and second.shingles.len >= MinShingles and
     jaccard(first.shingles, second.shingles) >= NearDupThreshold
+
+type NearDuplicateIndex* = object
+  ## All fingerprints seen so far, indexed by title hash and by bigram, so a new article is compared
+  ## only with the ones that share something instead of with every article (thousands on a first
+  ## daemon import). Answers exactly what a scan with `nearDuplicate` would: the first match.
+  prints: seq[Fingerprint]
+  byTitle: Table[string, int]
+  byShingle: Table[string, seq[int32]]
+
+proc add*(index: var NearDuplicateIndex, print: Fingerprint) =
+  let position = index.prints.len
+  index.prints.add(print)
+  if print.titleHash.len > 0 and not index.byTitle.hasKey(print.titleHash): index.byTitle[print.titleHash] = position
+  if print.shingles.len >= MinShingles:
+    for shingle in print.shingles: index.byShingle.mgetOrPut(shingle, @[]).add(int32(position))
+
+proc firstNearDuplicate*(index: NearDuplicateIndex, print: Fingerprint): int =
+  ## Position of the first indexed fingerprint that is a near-duplicate of `print`, or -1.
+  result = -1
+  if print.titleHash.len > 0 and index.byTitle.hasKey(print.titleHash): result = index.byTitle[print.titleHash]
+  if print.shingles.len < MinShingles: return
+  var shared = initTable[int32, int]()
+  for shingle in print.shingles:
+    for position in index.byShingle.getOrDefault(shingle): shared.mgetOrPut(position, 0).inc
+  for position, count in shared:
+    if result >= 0 and position.int >= result: continue
+    let other = index.prints[position].shingles.len   # indexed only when >= MinShingles
+    if count.float / (print.shingles.len + other - count).float >= NearDupThreshold: result = position.int
 
 # -- same-event detection on titles (local, no AI) -------------------------------
 ## Reworded headlines of one event ("Trump kündigt Dieselimport aus Russland an" / "... große
@@ -175,19 +208,29 @@ proc countMentions*(board: var seq[Headline]) =
   let wordSets = board.mapIt(contentWordSet(it))
   let publishers = board.mapIt(publisherOf(it))
   let displayTimes = board.mapIt(it.displayTime().toUnix())
+  # inverted index word -> articles, so only articles that share a word are compared and the shared
+  # words are counted on the way (no set intersection per pair)
+  var postings = initTable[string, seq[int32]]()
   for i in 0 ..< board.len:
+    for word in wordSets[i]: postings.mgetOrPut(word, @[]).add(int32(i))
+  var sharedWith = newSeq[int32](board.len)
+  var touched: seq[int32]
+  for i in 0 ..< board.len:
+    touched.setLen(0)
+    for word in wordSets[i]:
+      for j in postings[word]:
+        if j.int == i: continue
+        if sharedWith[j] == 0: touched.add(j)
+        inc sharedWith[j]
     var covering = toHashSet([publishers[i]])
     var burstCovering = toHashSet([publishers[i]])   # the same, but only within BurstWindowSeconds
-    for j in 0 ..< board.len:
-      if j == i: continue
+    for j in touched:
+      let shared = sharedWith[j].int
+      sharedWith[j] = 0
       let distance = abs(displayTimes[i] - displayTimes[j])
-      if distance > MentionWindowSeconds: continue
-      let inBurst = distance <= BurstWindowSeconds
-      if publishers[j] in covering and (not inBurst or publishers[j] in burstCovering): continue
-      let shared = card(wordSets[i] * wordSets[j])
-      if shared >= MentionMinSharedWords and
-         shared.float / (wordSets[i].len + wordSets[j].len - shared).float >= MentionMinOverlap:
+      if distance > MentionWindowSeconds or shared < MentionMinSharedWords: continue
+      if shared.float / (wordSets[i].len + wordSets[j].len - shared).float >= MentionMinOverlap:
         covering.incl(publishers[j])
-        if inBurst: burstCovering.incl(publishers[j])
+        if distance <= BurstWindowSeconds: burstCovering.incl(publishers[j])
     board[i].mentions = covering.len
     board[i].burst = burstCovering.len

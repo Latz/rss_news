@@ -302,10 +302,13 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
   ## are added already clustered (`clusterOf` set) and are never sent to the AI;
   ## advertising and description-less podcast episodes are classified locally (junk.nim).
   var have = initHashSet[string]()
-  var boardFingerprints: seq[Fingerprint]
-  for existing in board:
-    have.incl headlineKey(existing)
-    boardFingerprints.add(fingerprint(existing))
+  var boardPrints: NearDuplicateIndex
+  var byKey = initTable[string, int]()   # headlineKey -> board index, kept current while articles are added
+  for index, existing in board:
+    let key = headlineKey(existing)
+    have.incl key
+    if not byKey.hasKey(key): byKey[key] = index
+    boardPrints.add(fingerprint(existing))
   for item in fetched:
     let key = headlineKey(item)
     if key in have or item.title.len == 0: continue
@@ -333,10 +336,9 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
     # near-duplicate of an article already on the board (agency copy)? Fold it into
     # that story right away: no AI call needed, it also works with the AI off.
     let newFingerprint = fingerprint(headline)
-    for boardIndex in 0 ..< boardFingerprints.len:
-      if nearDuplicate(newFingerprint, boardFingerprints[boardIndex]):
-        headline.clusterOf = headlineKey(board[leadIndex(board, keyIndex(board), boardIndex)])
-        break
-    boardFingerprints.add(newFingerprint)
+    let duplicateOf = boardPrints.firstNearDuplicate(newFingerprint)
+    if duplicateOf >= 0: headline.clusterOf = headlineKey(board[leadIndex(board, byKey, duplicateOf)])
+    boardPrints.add(newFingerprint)
+    if not byKey.hasKey(key): byKey[key] = board.len
     board.add(headline)
     result.add(board.high)

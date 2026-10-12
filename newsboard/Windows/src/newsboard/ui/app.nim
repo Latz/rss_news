@@ -31,6 +31,9 @@ const
   TimerTick     = 1
   TimerTip      = 2
   TimerSkeleton = 3
+  TimerHold     = 4
+  HoldMs        = 500      # a press held this long (without moving) turns into a window drag
+  HoldSlop      = 4        # pixels the pointer may wander during that time
   SkeletonMs    = 50       # shimmer frame interval while the first feeds load
   TipDelayMs    = 450      # hover time before a row's tooltip appears
   TooltipMaxWidth = 380'f32
@@ -93,6 +96,9 @@ type
     # input
     hoverTab, hoverRow, hoverSource: int   # -1 = none
     hoverHero, hoverClose, hoverGear, hoverPill, tracking: bool
+    pressing, dragging: bool  # left button down (waiting for the long press) / long press turned into a window drag
+    pressScreen: POINT        # screen position of the press
+    dragOrigin: POINT         # window top-left at the start of the drag
     tipVisible: bool          # the hovered row's (or arrow's) tooltip is showing
     hoverTrend: int           # -1 = pointer not on a rising arrow, 0 = the hero's, 1 + n = row n's
     heroTrendRect: Box        # where the hero's rising arrow was last drawn (zero-sized: none)
@@ -274,6 +280,13 @@ proc recompute(app: var App) =
 
 proc requestRender*() =
   if gApp.hwnd != 0: discard InvalidateRect(gApp.hwnd, nil, FALSE)
+
+proc pumpFrame*() =
+  ## Draws one frame right now. The start-up code calls it between its blocking load steps so the
+  ## placeholder animation keeps moving although the message loop is not running yet.
+  if gApp.hwnd != 0:
+    discard InvalidateRect(gApp.hwnd, nil, FALSE)
+    discard UpdateWindow(gApp.hwnd)
 
 proc setBoard*(board: seq[Headline]) =
   gApp.board = board
@@ -875,7 +888,30 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
         result = HTCAPTION
       else:
         result = HTCLIENT
+  of WM_LBUTTONDOWN:
+    gApp.pressing = true; gApp.dragging = false
+    discard GetCursorPos(addr gApp.pressScreen)
+    discard SetCapture(hwnd)
+    discard SetTimer(hwnd, TimerHold, UINT(HoldMs), nil)
+    result = 0
+  of WM_CAPTURECHANGED:
+    discard KillTimer(hwnd, TimerHold)
+    gApp.pressing = false
+    if gApp.dragging:
+      gApp.dragging = false
+      if not gApp.onGeom.isNil: gApp.onGeom()
+    result = 0
   of WM_MOUSEMOVE:
+    if gApp.pressing:
+      var cursor: POINT
+      discard GetCursorPos(addr cursor)
+      let dx = cursor.x - gApp.pressScreen.x; let dy = cursor.y - gApp.pressScreen.y
+      if gApp.dragging:
+        discard SetWindowPos(hwnd, HWND(0), gApp.dragOrigin.x + dx, gApp.dragOrigin.y + dy, 0, 0,
+                             SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
+        return 0
+      elif abs(dx) > HoldSlop or abs(dy) > HoldSlop:
+        discard KillTimer(hwnd, TimerHold)   # moved too soon: an ordinary click or a scroll gesture, not a long press
     if not gApp.tracking:
       trackMouseLeave(hwnd)
       gApp.tracking = true
@@ -887,6 +923,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     result = 0
   of WM_SETCURSOR:
     if LOWORD(lParam).int == HTCLIENT:
+      if gApp.dragging:
+        discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
+        return 1
       let isHot = gApp.hoverTab >= 0 or gApp.hoverRow >= 0 or gApp.hoverHero or gApp.hoverClose or gApp.hoverGear or gApp.hoverPill or gApp.hoverSource >= 0
       discard SetCursor(LoadCursorW(HINSTANCE(0), if isHot: IDC_HAND else: IDC_ARROW))
       result = 1
@@ -894,6 +933,10 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       result = DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_LBUTTONUP:
     gApp.tipVisible = false
+    let wasDragging = gApp.dragging
+    discard KillTimer(hwnd, TimerHold)
+    if gApp.pressing: discard ReleaseCapture()   # WM_CAPTURECHANGED ends the drag and reports the new geometry
+    if wasDragging: return 0                     # a long press that moved the window is no click
     let hit = hitTest(gApp, xOf(lParam), yOf(lParam))
     if hit.gear:
       if not gApp.onGear.isNil: gApp.onGear()
@@ -942,6 +985,16 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     elif wParam.int == TimerSkeleton:
       if gApp.loaded: discard KillTimer(hwnd, TimerSkeleton)
       else: requestRender()
+    elif wParam.int == TimerHold:   # the button stayed down: switch to moving the window
+      discard KillTimer(hwnd, TimerHold)
+      if gApp.pressing:
+        var bounds: RECT
+        discard GetWindowRect(hwnd, addr bounds)
+        gApp.dragOrigin = POINT(x: bounds.left, y: bounds.top)
+        gApp.dragging = true
+        gApp.tipVisible = false
+        discard SetCursor(LoadCursorW(HINSTANCE(0), IDC_SIZEALL))
+        requestRender()
     elif wParam.int == TimerTip:   # hovered long enough: show the row's tooltip
       discard KillTimer(hwnd, TimerTip)
       if gApp.hoverRow >= 0 or gApp.hoverTrend >= 0:
