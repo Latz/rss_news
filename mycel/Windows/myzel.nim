@@ -1,0 +1,713 @@
+## Myzel-Reader: Einstiegspunkt.
+##
+## Fenster + Direct2D-Rendering des Pilznetzes, Zoom/Pan, SQLite und Feed-Abruf
+## im Worker-Thread, UI-Panels (Feeds, Einstellungen, Story) und Suche, die das
+## Netz nur fuer die Treffer neu waechst (Subnetz-Modus).
+import std/[algorithm, math, monotimes, os, strformat, strutils, tables, times, unicode]
+import winim/lean
+import anim, config, db, defaults, graph, layout, log, poller, scene, synth, textfield, textutil
+import aging
+import render/[fruitbody, hypha, node, uipanel]
+import win32/[com, d2d, dwrite, window]
+
+proc coInitializeEx(reserved: pointer, flags: uint32): int32
+  {.stdcall, dynlib: "ole32.dll", importc: "CoInitializeEx".}
+proc coUninitialize() {.stdcall, dynlib: "ole32.dll", importc: "CoUninitialize".}
+
+const
+  Soil = rgba(0.078, 0.090, 0.059)          # Waldboden
+  ZoomPerNotch = 1.15'f32
+  HoverRadiusDip = 14.0'f32
+  SproutSeconds = 1.4'f32
+  RotRate = 0.9'f32           # Annaeherungsrate der angezeigten Verrottung
+  MinDwellSeconds = 2.0       # kuerzere Verweildauer zaehlt nicht als Lesezeit
+  SearchDebounce = 0.3'f32    # Sekunden nach der letzten Eingabe bis zur Suche
+  CamRate = 5.0'f32           # Geschwindigkeit der Kamerafahrt
+  SearchMaxRot = 0.45'f32     # Suchtreffer "erwachen": nie staerker verrottet
+  FruitHitScale = 0.9'f32
+  ToastSeconds = 6.0'f32
+
+type
+  AppState = object
+    cfg: Config
+    cam, camGoal: Camera
+    camMoving: bool
+    base: Graph                 # voller Graph (Worker-Snapshot)
+    graph: Graph                # angezeigter Graph (base oder Such-Subnetz)
+    ghosts: seq[tuple[x, y: float32]]  # Nicht-Treffer im Suchmodus
+    searchApplied: string
+    searchDirtyAt: float32      # <0: keine Eingabe ausstehend
+    hyphae: Hyphae
+    hyphaCache: HyphaCache
+    labels: LabelCache
+    ui: Ui
+    feeds: seq[FeedInfo]
+    haveSnapshot: bool
+    status: string
+    feedsOk, feedsFailed, newArticles: int
+    lastError: string
+    showDebug: bool
+    visibleNodes: int
+    hover: int
+    fps: float
+    time: float32               # Animationszeit in Sekunden
+    sproutT: float32            # gemeinsamer Spross-Fortschritt 0..1
+    sprouting: bool
+    selectedId: int64           # ausgewaehlter Artikel (0 = keiner)
+    selectedIdx: int
+    selectedAt: float32
+    storyIds: seq[int64]        # Artikel der offenen Story (chronologisch)
+    storyHeadline: string
+    storyHue: float32
+    dragOnUi: bool
+    lastClick: string           # Diagnose (F12): was der letzte Klick getroffen hat
+    spaceRank: int              # Auto-Zoom: Index in der Cluster-Rangliste
+    toast: string               # kurzer Hinweis am unteren Rand (Fehler)
+    toastUntil: float32
+    synthetic: bool             # Lasttest-Modus (--synthetic=N), ignoriert Worker-Graphen
+    cpuMs: float                # CPU-Zeit je Frame ohne VSync-Wartezeit
+    stageMs: array[6, float]    # Zeit je Stufe: Faeden, Fruchtkoerper, Knoten, Labels, UI, EndDraw
+    presentMs: float
+
+# --- Hilfen ---------------------------------------------------------------------
+
+proc findNode(g: Graph, id: int64): int =
+  for i, n in g.nodes:
+    if n.id == id: return i
+  -1
+
+proc graphParams(cfg: Config): GraphParams =
+  result = defaultParams()
+  result.threshold = cfg.simThreshold.float32
+  result.windowSec = cfg.windowHours.int64 * 3600
+
+proc sourceName(app: AppState, feedId: int): string =
+  for f in app.feeds:
+    if f.id == feedId.int64:
+      return if f.title.len > 0: f.title else: hostOf(f.url)
+  "Feed " & $feedId
+
+proc updateStatus(app: var AppState) =
+  app.status = &"Feeds: {app.feedsOk} ok, {app.feedsFailed} Fehler | " &
+    &"neue Artikel: {app.newArticles} | Knoten: {app.base.nodes.len}"
+
+proc rebuildHyphae(app: var AppState, gfx: Gfx) =
+  app.hyphae.destroy()
+  app.hyphae = buildHyphae(gfx, app.graph)
+
+proc showError(app: var AppState, text: string) =
+  ## Zeigt einen Fehler kurz am unteren Rand und schreibt ihn ins Log.
+  app.lastError = text
+  app.toast = text
+  app.toastUntil = app.time + ToastSeconds
+  logLine(text)
+
+proc moveCamera(app: var AppState, goal: Camera) =
+  app.camGoal = goal
+  app.camMoving = true
+
+proc recreateGfx(app: var AppState, gfx: Gfx) =
+  ## Baut das Grafikgeraet neu auf; bei Fehlschlag bleibt `gfx.ready` false und die
+  ## Hauptschleife versucht es erneut (kein Absturz).
+  app.hyphaCache.destroy()   # Offscreen-Bitmap haengt am alten Geraet
+  try:
+    gfx.recreate()
+    logLine("Grafikgeraet neu aufgebaut")
+  except GfxError as e:
+    app.showError("Grafikgeraet nicht verfuegbar: " & e.msg)
+
+proc refreshSelection(app: var AppState) =
+  app.selectedIdx = if app.selectedId != 0: findNode(app.graph, app.selectedId) else: -1
+
+# --- Auswahl, Story ---------------------------------------------------------------
+
+proc endSelection(app: var AppState, worker: Poller) =
+  ## Beendet die Auswahl; laengere Verweildauer zaehlt als Lesezeit (Duenger).
+  if app.selectedId != 0:
+    let dwell = app.time - app.selectedAt
+    if dwell >= MinDwellSeconds: worker.recordRead(app.selectedId, dwell.float)
+  app.selectedId = 0
+  app.selectedIdx = -1
+
+proc selectNode(app: var AppState, worker: Poller, idx: int) =
+  app.endSelection(worker)
+  app.selectedIdx = idx
+  app.selectedId = app.graph.nodes[idx].id
+  app.selectedAt = app.time
+  worker.recordRead(app.selectedId, 0.0)  # Klick = Duenger
+
+proc openStory(app: var AppState, idx: int) =
+  ## Oeffnet das Story-Overlay fuer den Cluster des Knotens (oder den Einzelartikel).
+  let n = app.graph.nodes[idx]
+  app.storyIds.setLen(0)
+  if n.cluster >= 0:
+    let c = app.graph.clusters[n.cluster]
+    var ordered: seq[(int64, int64)]  # (Zeit, Artikel-ID): chronologisch, dann nach ID
+    for m in c.members: ordered.add (app.graph.nodes[m].published, app.graph.nodes[m].id)
+    ordered.sort()
+    for (_, id) in ordered: app.storyIds.add id
+    app.storyHeadline = app.graph.nodes[c.newest].title
+    app.storyHue = c.clusterHue
+  else:
+    app.storyIds.add n.id
+    app.storyHeadline = n.title
+    app.storyHue = 0.1
+  app.ui.panel = pkStory
+  app.ui.collapsed = false
+  app.ui.scroll[pkStory] = 0
+
+proc storyItems(app: AppState): seq[StoryItem] =
+  for id in app.storyIds:
+    let idx = findNode(app.graph, id)
+    if idx < 0: continue
+    let n = app.graph.nodes[idx]
+    result.add StoryItem(id: n.id, stamp: formatStamp(n.published),
+      source: app.sourceName(n.feedId), title: n.title, summary: n.summary,
+      link: n.link, rot: n.rotShown)
+  if result.len > 0:
+    result[0].isFirst = true
+    result[^1].isLast = true
+
+# --- Suche (Zuchtkriterium) ---------------------------------------------------------
+
+proc positionsOf(g: Graph): Table[int64, tuple[x, y: float32]] =
+  for n in g.nodes: result[n.id] = (x: n.x, y: n.y)
+
+proc runSearch(app: var AppState, gfx: Gfx, fitCam: bool) =
+  ## Das Netz waechst nur fuer die Treffer neu: Teilgraph aus den passenden
+  ## Artikeln, frisch gelayoutet; die Treffer gleiten von ihren alten Positionen
+  ## an die neuen, alle anderen bleiben als blasse Sporen im Hintergrund.
+  let tokens = queryTokens(app.ui.search.text)
+  if tokens.len == 0: return
+  app.searchApplied = app.ui.search.text
+  var attention: Table[int64, float32]
+  for n in app.base.nodes:
+    if n.attention > 0: attention[n.id] = n.attention
+  let old = positionsOf(app.base)
+  let recs = app.base.toRecs(proc(n: Node): bool =
+    matchesQuery((n.title & " " & n.summary).toLower, tokens))
+  var matched: Table[int64, bool]
+  for r in recs: matched[r.id] = true
+  var sub = buildGraph(recs, graphParams(app.cfg), attention)
+  sub.applyAging(getTime().toUnix, app.cfg.rotDays)
+  for n in sub.nodes.mitems:
+    n.rot = min(n.rot, SearchMaxRot)   # Treffer erwachen, auch alte (Kompost)
+    n.rotShown = n.rot
+  for c in sub.clusters.mitems: c.rot = min(c.rot, SearchMaxRot)
+  layoutGraph(sub, initTable[int64, tuple[x, y: float32]](), 200)
+  for n in sub.nodes.mitems:
+    let (ox, oy) = old.getOrDefault(n.id, (x: n.x, y: n.y))
+    n.originX = ox
+    n.originY = oy
+    n.sprout = 0
+  app.ghosts.setLen(0)
+  for n in app.base.nodes:
+    if n.id notin matched: app.ghosts.add (x: n.x, y: n.y)
+  app.graph = sub
+  app.sprouting = sub.nodes.len > 0
+  app.sproutT = 0
+  app.rebuildHyphae(gfx)
+  app.labels.clear()
+  app.hover = -1
+  app.refreshSelection()
+  if fitCam: app.moveCamera(fitCamera(sub, gfx.dipWidth, gfx.dipHeight))
+
+proc clearSearch(app: var AppState, gfx: Gfx) =
+  ## Zurueck zum vollen Netz: die Knoten gleiten von ihren Suchpositionen zurueck.
+  let current = positionsOf(app.graph)
+  let wasSearching = app.searchApplied.len > 0
+  app.searchApplied = ""
+  app.ui.search.clear()
+  app.searchDirtyAt = -1
+  app.ghosts.setLen(0)
+  if not wasSearching: return
+  app.graph = app.base
+  app.sprouting = false
+  for n in app.graph.nodes.mitems:
+    if n.id in current:
+      let p = current[n.id]
+      n.originX = p.x
+      n.originY = p.y
+      n.sprout = 0
+      app.sprouting = true
+  app.sproutT = 0
+  app.rebuildHyphae(gfx)
+  app.labels.clear()
+  app.hover = -1
+  app.refreshSelection()
+  app.moveCamera(fitCamera(app.graph, gfx.dipWidth, gfx.dipHeight))
+
+# --- Snapshots / Worker-Nachrichten ---------------------------------------------------
+
+proc applySnapshot(app: var AppState, gfx: Gfx, g: Graph) =
+  ## Uebernimmt einen neuen Graph-Snapshot: angezeigte Verrottung bleibt fuer
+  ## bekannte Knoten erhalten, neue Knoten sprossen. Laeuft eine Suche, wird sie
+  ## auf dem neuen Graphen wiederholt.
+  var shown: Table[int64, float32]
+  for n in app.graph.nodes: shown[n.id] = n.rotShown
+  app.base = g
+  if app.searchApplied.len > 0:
+    app.runSearch(gfx, false)
+  else:
+    app.graph = g
+    app.sprouting = false
+    for n in app.graph.nodes.mitems:
+      if n.id in shown: n.rotShown = shown[n.id]
+      if n.sprout < 1.0'f32: app.sprouting = true
+    if app.sprouting: app.sproutT = 0
+    app.rebuildHyphae(gfx)
+    app.labels.clear()
+    app.hover = -1
+    app.refreshSelection()
+  if not app.haveSnapshot and g.nodes.len > 0:
+    app.cam = fitCamera(g, gfx.dipWidth, gfx.dipHeight)
+    app.camMoving = false
+    app.haveSnapshot = true
+
+proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
+  case msg.kind
+  of pmFeedDone:
+    inc app.feedsOk
+    app.newArticles += msg.newCount
+  of pmFeedError:
+    inc app.feedsFailed
+    app.showError(msg.error)
+  of pmCycleDone:
+    discard
+  of pmFeeds:
+    app.feeds = msg.feeds
+  of pmGraph:
+    if not app.synthetic: app.applySnapshot(gfx, msg.graph)
+  app.updateStatus()
+
+proc advanceAnimation(app: var AppState, gfx: Gfx, dt: float32) =
+  ## Schreitet Spross-, Verrottungs-, Puls- und Kameraanimation voran.
+  app.time += dt
+  if app.sprouting:
+    app.sproutT = min(app.sproutT + dt / SproutSeconds, 1.0'f32)
+    for n in app.graph.nodes.mitems:
+      if n.sprout < 1.0'f32: n.sprout = app.sproutT
+    if app.sproutT >= 1.0'f32:
+      app.sprouting = false
+      app.rebuildHyphae(gfx)  # Faeden wandern aus der Spross- in ihre Stufen-Geometrie
+  for n in app.graph.nodes.mitems:
+    if n.rotShown != n.rot:
+      n.rotShown = approach(n.rotShown, n.rot, RotRate, dt)
+      if abs(n.rotShown - n.rot) < 0.002'f32: n.rotShown = n.rot
+  if app.camMoving:
+    app.cam.zoom = approach(app.cam.zoom, app.camGoal.zoom, CamRate, dt)
+    app.cam.offsetX = approach(app.cam.offsetX, app.camGoal.offsetX, CamRate, dt)
+    app.cam.offsetY = approach(app.cam.offsetY, app.camGoal.offsetY, CamRate, dt)
+    if abs(app.cam.zoom - app.camGoal.zoom) < 0.001'f32 and
+        abs(app.cam.offsetX - app.camGoal.offsetX) < 0.3'f32 and
+        abs(app.cam.offsetY - app.camGoal.offsetY) < 0.3'f32:
+      app.cam = app.camGoal
+      app.camMoving = false
+
+# --- Eingabe -------------------------------------------------------------------------
+
+proc changeSetting(app: var AppState, worker: Poller, which, dir: int) =
+  case which
+  of 0: app.cfg.simThreshold = clamp(round((app.cfg.simThreshold + dir.float * 0.05) * 100) / 100, 0.10, 0.60)
+  of 1: app.cfg.windowHours = clamp(app.cfg.windowHours + dir * 12, 12, 336)
+  of 2: app.cfg.rotDays = clamp(app.cfg.rotDays + dir, 1, 60)
+  else:
+    let step = if app.cfg.pollIntervalMin < 30 or (dir < 0 and app.cfg.pollIntervalMin <= 30): 5 else: 15
+    app.cfg.pollIntervalMin = clamp(app.cfg.pollIntervalMin + dir * step, 5, 240)
+  try:
+    saveConfig(app.cfg)
+  except CatchableError as e:
+    app.showError("Einstellungen nicht gespeichert: " & e.msg)
+  worker.applySettings(graphParams(app.cfg), app.cfg.rotDays, app.cfg.pollIntervalMin)
+
+proc togglePanel(app: var AppState, kind: PanelKind) =
+  if app.ui.panel == kind:
+    app.ui.panel = pkNone
+  else:
+    app.ui.panel = kind
+    app.ui.collapsed = false
+
+proc perform(app: var AppState, gfx: Gfx, worker: Poller, a: Action) =
+  case a.kind
+  of akNone: discard
+  of akToolFeeds: app.togglePanel(pkFeeds)
+  of akToolSettings: app.togglePanel(pkSettings)
+  of akFocusSearch: app.ui.focus = fcSearch
+  of akClearSearch: app.clearSearch(gfx)
+  of akFocusFeedUrl: app.ui.focus = fcFeedUrl
+  of akAddFeed:
+    if app.ui.feedUrl.text.strip().len > 0:
+      worker.addFeed(app.ui.feedUrl.text)
+      app.ui.feedUrl.clear()
+  of akFeedToggle: worker.setFeedEnabled(a.arg.int64, a.arg2 != 0)
+  of akFeedDelete: worker.deleteFeed(a.arg.int64)
+  of akSetting: app.changeSetting(worker, a.arg, a.arg2)
+  of akStorySelect:
+    let idx = findNode(app.graph, app.storyIds[a.arg])
+    if idx >= 0: app.selectNode(worker, idx)
+  of akStoryOpen:
+    let idx = findNode(app.graph, app.storyIds[a.arg])
+    if idx >= 0:
+      openUrl(app.graph.nodes[idx].link)
+      worker.recordRead(app.graph.nodes[idx].id, 0.0)
+  of akClosePanel:
+    if app.ui.panel == pkStory: app.endSelection(worker)
+    app.ui.panel = pkNone
+  of akCollapse: app.ui.collapsed = not app.ui.collapsed
+
+proc handleTextInput(app: var AppState, gfx: Gfx, worker: Poller) =
+  ## Tastatureingabe fuer das fokussierte Textfeld (Suche oder Feed-URL).
+  let isSearch = app.ui.focus == fcSearch
+  let fieldPtr = if isSearch: addr app.ui.search else: addr app.ui.feedUrl
+  template field: untyped = fieldPtr[]
+  var changed = false
+  if input.text.len > 0:
+    field.insert(input.text)
+    changed = true
+  for k in input.keys:
+    case k.vk
+    of VK_BACK: field.backspace(); changed = true
+    of VK_DELETE: field.deleteForward(); changed = true
+    of VK_LEFT: field.moveLeft()
+    of VK_RIGHT: field.moveRight()
+    of VK_HOME: field.home()
+    of VK_END: field.endOfLine()
+    of ord('V'):
+      if k.ctrl:
+        field.insert(clipboardText())
+        changed = true
+    of VK_RETURN:
+      if isSearch:
+        app.searchDirtyAt = 0  # sofort suchen
+      else:
+        app.perform(gfx, worker, Action(kind: akAddFeed))
+    of VK_ESCAPE:
+      app.ui.focus = fcNone
+    else: discard
+  if changed and isSearch: app.searchDirtyAt = app.time
+
+proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
+  let toDip = 96.0'f32 / input.dpi
+  let mx = input.mouseX.float32 * toDip
+  let my = input.mouseY.float32 * toDip
+  app.ui.beginFrame(mx, my, app.time)
+
+  # Mausrad: ueber UI scrollen, sonst zoomen
+  if input.wheelNotches != 0:
+    let wx = input.wheelX.float32 * toDip
+    let wy = input.wheelY.float32 * toDip
+    if app.ui.panel != pkNone and app.ui.overUi(wx, wy):
+      app.ui.scrollBy(input.wheelNotches)
+    else:
+      app.cam = app.cam.zoomAt(pow(ZoomPerNotch, input.wheelNotches), wx, wy)
+      app.camMoving = false
+  if input.pressed:
+    app.dragOnUi = app.ui.overUi(input.pressX.float32 * toDip, input.pressY.float32 * toDip)
+  if (input.dragDx != 0 or input.dragDy != 0) and not app.dragOnUi:
+    app.cam = app.cam.pan(input.dragDx.float32 * toDip, input.dragDy.float32 * toDip)
+    app.camMoving = false
+
+  # Tastatur: fokussiertes Textfeld hat Vorrang vor Shortcuts
+  let typing = app.ui.focus != fcNone
+  if typing:
+    app.handleTextInput(gfx, worker)
+  else:
+    for k in input.keys:
+      case k.vk
+      of VK_F12: app.showDebug = not app.showDebug
+      of VK_SPACE:
+        # Auto-Zoom auf den aktivsten Cluster; weiteres Leertaste-Druecken wandert
+        # durch die Rangliste, nach dem letzten Cluster zurueck zur Uebersicht
+        let ranked = rankedClusters(app.graph)
+        if ranked.len == 0 or app.spaceRank >= ranked.len:
+          app.spaceRank = 0
+          app.moveCamera(fitCamera(app.graph, gfx.dipWidth, gfx.dipHeight))
+        else:
+          app.moveCamera(fitCluster(app.graph, ranked[app.spaceRank], gfx.dipWidth,
+            gfx.dipHeight))
+          inc app.spaceRank
+      of VK_HOME:
+        app.spaceRank = 0
+        app.moveCamera(fitCamera(app.graph, gfx.dipWidth, gfx.dipHeight))
+      of VK_F11:
+        if app.showDebug:  # Debug: Geraeteverlust simulieren (D2DERR_RECREATE_TARGET-Pfad)
+          logLine("Debug: Grafikgeraet wird neu aufgebaut")
+          app.recreateGfx(gfx)
+          app.toast = "Grafikgeraet neu aufgebaut"
+          app.toastUntil = app.time + 2
+      of ord('F'): app.togglePanel(pkFeeds)
+      of ord('S'): app.ui.focus = fcSearch
+      of VK_ESCAPE:
+        if app.ui.panel != pkNone:
+          if app.ui.panel == pkStory: app.endSelection(worker)
+          app.ui.panel = pkNone
+        elif app.searchApplied.len > 0: app.clearSearch(gfx)
+        else: app.endSelection(worker)
+      else: discard
+
+  # Suche nach kurzer Eingabepause
+  if app.searchDirtyAt >= 0 and app.time - app.searchDirtyAt >= SearchDebounce:
+    app.searchDirtyAt = -1
+    if queryTokens(app.ui.search.text).len == 0:
+      app.clearSearch(gfx)
+    elif app.ui.search.text != app.searchApplied:
+      app.runSearch(gfx, true)
+
+  # Hover (nicht ueber UI)
+  app.hover = if app.ui.overUi(mx, my): -1
+    else: nearestNode(app.graph, app.cam, mx, my, HoverRadiusDip)
+
+  # Klicks: UI zuerst, dann Welt
+  if input.clicked:
+    let cx = input.clickX.float32 * toDip
+    let cy = input.clickY.float32 * toDip
+    let act = app.ui.hit(cx, cy)
+    let nearest = nearestNode(app.graph, app.cam, cx, cy, 100000)
+    var nearestDist = -1.0
+    if nearest >= 0:
+      let (px, py) = app.graph.nodes[nearest].shownPos
+      let (sx, sy) = app.cam.worldToScreen(px, py)
+      nearestDist = sqrt((sx - cx) * (sx - cx) + (sy - cy) * (sy - cy))
+    app.lastClick = &"Klick ({cx.int},{cy.int}) DIP, naechster Knoten {nearestDist:.0f} DIP"
+    if act.kind != akNone:
+      app.lastClick &= " -> UI-Aktion"
+      app.perform(gfx, worker, act)
+    elif app.ui.overUi(cx, cy):
+      app.lastClick &= " -> Panel/Toolbar (leer)"
+    else:
+      app.ui.focus = fcNone
+      let hit = nearestNode(app.graph, app.cam, cx, cy, HoverRadiusDip)
+      if hit >= 0:
+        app.lastClick &= " -> Knoten"
+        app.selectNode(worker, hit)
+        app.openStory(hit)
+      else:
+        # Fruchtkoerper unter dem Klick?
+        let (wx, wy) = app.cam.screenToWorld(cx, cy)
+        var fruit = -1
+        for i, c in app.graph.clusters:
+          if c.isFruit and c.rot < 0.85'f32:
+            let r = c.fruitRadius * FruitHitScale
+            if (c.cx - wx) * (c.cx - wx) + (c.cy - wy) * (c.cy - wy) <= r * r:
+              fruit = i
+              break
+        if fruit >= 0:
+          app.lastClick &= " -> Fruchtkoerper"
+          let newest = app.graph.clusters[fruit].newest.int
+          app.selectNode(worker, newest)
+          app.openStory(newest)
+        else:
+          app.lastClick &= &" -> leer (kein Knoten im Radius {HoverRadiusDip.int} DIP)"
+          app.endSelection(worker)
+          if app.ui.panel == pkStory: app.ui.panel = pkNone
+
+# --- Zeichnen ------------------------------------------------------------------------
+
+proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
+    fonts: LabelFonts) =
+  app.hyphaCache.updateCache(app.hyphae, gfx, app.cam, app.sproutT)
+  gfx.beginDraw()
+  gfx.clear(Soil)
+  let w = gfx.dipWidth
+  let h = gfx.dipHeight
+
+  gfx.setTransform(Matrix3x2(m11: app.cam.zoom, m22: app.cam.zoom,
+    dx: app.cam.offsetX, dy: app.cam.offsetY))
+  # Nicht-Treffer der Suche: blasse Sporen
+  if app.ghosts.len > 0:
+    gfx.setColor(rgba(0.70, 0.62, 0.48, 0.14))
+    for g in app.ghosts:
+      if app.cam.visibleAt(g.x, g.y, 2, w, h):
+        gfx.fillEllipse(g.x, g.y, 1.6'f32, 1.6'f32)
+  var stamp = getMonoTime()
+  proc lap(app: var AppState, stage: int, stamp: var MonoTime) =
+    let t = getMonoTime()
+    app.stageMs[stage] = app.stageMs[stage] * 0.9 + (t - stamp).inNanoseconds.float / 1e6 * 0.1
+    stamp = t
+  app.hyphaCache.drawCached(gfx)
+  gfx.setTransform(Matrix3x2(m11: app.cam.zoom, m22: app.cam.zoom,
+    dx: app.cam.offsetX, dy: app.cam.offsetY))
+  app.lap(0, stamp)
+  drawFruitBodies(gfx, app.graph, app.cam, w, h, app.time)
+  app.lap(1, stamp)
+  app.visibleNodes = drawNodes(gfx, app.graph, app.cam, w, h, app.selectedIdx)
+  app.lap(2, stamp)
+  drawLabels(gfx, dw, fonts, app.labels, app.graph, app.cam, w, h)
+  app.lap(3, stamp)
+
+  # Bildschirm-Overlay
+  gfx.setTransform(IdentityMatrix)
+  gfx.setColor(rgba(0, 0, 0, 0.35))
+  gfx.fillRect(RectF(left: 12, top: 12, right: 392, bottom: 76))
+  gfx.setColor(rgba(0.82, 0.74, 0.58))
+  gfx.drawText("Myzel-Reader", hud, RectF(left: 20, top: 16, right: 380, bottom: 44))
+  gfx.setColor(rgba(0.70, 0.66, 0.55))
+  gfx.drawText(app.status, small, RectF(left: 20, top: 46, right: 384, bottom: 70))
+
+  # UI: Toolbar und Panel
+  var info = ""
+  if app.searchApplied.len > 0:
+    info = &"{app.graph.nodes.len} Treffer von {app.base.nodes.len} Artikeln"
+    if app.graph.nodes.len == 0: info = "Keine Treffer"
+  app.ui.drawToolbar(w, info)
+  if app.ui.panel != pkNone:
+    let r = panelRect(w, h, app.ui.collapsed)
+    case app.ui.panel
+    of pkFeeds: app.ui.drawFeedsPanel(r, app.feeds)
+    of pkSettings:
+      app.ui.drawSettingsPanel(r, SettingsView(threshold: app.cfg.simThreshold,
+        windowHours: app.cfg.windowHours, rotDays: app.cfg.rotDays,
+        intervalMin: app.cfg.pollIntervalMin))
+    of pkStory:
+      app.ui.drawStoryPanel(r, app.storyItems, app.selectedId, app.storyHue,
+        app.storyHeadline)
+    of pkNone: discard
+
+  let shown = if app.selectedIdx >= 0: app.selectedIdx else: app.hover
+  if shown >= 0 and app.ui.panel != pkStory:
+    let n = app.graph.nodes[shown]
+    gfx.setColor(rgba(0, 0, 0, 0.55))
+    gfx.fillRect(RectF(left: 12, top: h - 42, right: w - 12, bottom: h - 12))
+    gfx.setColor(rgba(0.95, 0.90, 0.78))
+    gfx.drawText(n.title, small, RectF(left: 20, top: h - 38, right: w - 20, bottom: h - 14))
+
+  if app.showDebug:
+    gfx.setColor(rgba(0, 0, 0, 0.45))
+    gfx.fillRect(RectF(left: 12, top: 84, right: 392, bottom: 252))
+    gfx.setColor(rgba(0.60, 0.85, 0.60))
+    gfx.drawText(&"{app.fps.int} FPS | CPU {app.cpuMs:.1f} ms | Draw-Calls: {gfx.drawCalls}",
+      small, RectF(left: 20, top: 88, right: 384, bottom: 110))
+    gfx.drawText(&"Faeden {app.stageMs[0]:.1f} Frucht {app.stageMs[1]:.1f} Knoten {app.stageMs[2]:.1f} " &
+      &"Labels {app.stageMs[3]:.1f} UI {app.stageMs[4]:.1f} End {app.stageMs[5]:.1f} ms | " &
+      &"{app.visibleNodes}/{app.graph.nodes.len} sichtbar | Zoom {app.cam.zoom:.2f} | DPI {input.dpi.int}", small,
+      RectF(left: 20, top: 110, right: 384, bottom: 132))
+    if app.lastClick.len > 0:
+      gfx.drawText(app.lastClick, small, RectF(left: 20, top: 156, right: 384, bottom: 196))
+    if app.lastError.len > 0:
+      gfx.setColor(rgba(0.90, 0.55, 0.50))
+      gfx.drawText("Fehler: " & app.lastError, small,
+        RectF(left: 20, top: 198, right: 384, bottom: 248))
+
+  # Fehlerhinweis (auch ohne Debug-Overlay sichtbar)
+  if app.time < app.toastUntil and app.toast.len > 0:
+    let tw = min(w - 40, 720'f32)
+    gfx.setColor(rgba(0.20, 0.07, 0.05, 0.88))
+    gfx.fillRect(RectF(left: (w - tw) / 2, top: h - 92, right: (w + tw) / 2, bottom: h - 56))
+    gfx.setColor(rgba(0.98, 0.76, 0.70))
+    gfx.drawText(app.toast, small, RectF(left: (w - tw) / 2 + 10, top: h - 86,
+      right: (w + tw) / 2 - 10, bottom: h - 58))
+
+  app.lap(4, stamp)
+  let hr = gfx.endDraw()
+  app.lap(5, stamp)
+  if hr == RecreateTarget:
+    logLine("D2DERR_RECREATE_TARGET: Geraeteressourcen werden neu aufgebaut")
+    app.recreateGfx(gfx)
+    return
+  check(hr, "EndDraw")
+  let presentStart = getMonoTime()
+  let phr = gfx.present()
+  app.presentMs = (getMonoTime() - presentStart).inNanoseconds.float / 1e6
+  if phr == DeviceRemoved or phr == DeviceReset:
+    logLine("DXGI Geraet verloren (HRESULT " & toHex(phr.int, 8) & "): neu aufbauen")
+    app.recreateGfx(gfx)
+  else:
+    check(phr, "Present")
+
+proc run() =
+  discard coInitializeEx(nil, 2'u32)  # COINIT_APARTMENTTHREADED
+  defer: coUninitialize()
+
+  let cfg = loadConfig()
+  let database = openDb(dbPath())
+  database.migrate()
+  seedDefaultFeeds(database)
+  database.close()
+
+  let hwnd = createMainWindow("Myzel-Reader", 1280, 800)
+  var dw = newDWrite()
+  defer: destroy(dw)
+  var hudFmt = dw.textFormat("Segoe UI", 18, WeightSemiBold)
+  var smallFmt = dw.textFormat("Segoe UI", 14)
+  var fonts = LabelFonts(node: dw.textFormat("Segoe UI", 12),
+    fruit: dw.textFormat("Segoe UI", 15, WeightSemiBold))
+  defer:
+    comRelease(hudFmt)
+    comRelease(smallFmt)
+    comRelease(fonts.node)
+    comRelease(fonts.fruit)
+
+  let gfx = newGfx(cast[pointer](hwnd), input.widthPx, input.heightPx, input.dpi)
+  defer: gfx.destroy()
+
+  var app = AppState(cfg: cfg, status: "Feeds werden abgerufen ...", showDebug: true,
+    labels: newLabelCache(), hover: -1, selectedIdx: -1, searchDirtyAt: -1,
+    ui: newUi(gfx, dw))
+  app.cam = initCamera(gfx.dipWidth, gfx.dipHeight)
+  defer:
+    app.ui.destroy()
+    app.labels.clear()
+    app.hyphaCache.destroy()
+    app.hyphae.destroy()
+
+  var worker: Poller
+  worker.startPoller(dbPath(), cfg.pollIntervalMin, cfg.rotDays, graphParams(cfg))
+  defer: worker.stopPoller()
+
+  # Lasttest: `myzel.exe --synthetic=2000` ersetzt die Daten durch synthetische Artikel
+  for arg in commandLineParams():
+    if arg.startsWith("--synthetic="):
+      let n = try: parseInt(arg.split('=')[1]) except ValueError: 2000
+      app.synthetic = true
+      let t0 = getMonoTime()
+      var g = buildGraph(syntheticArticles(n, nowUnix = getTime().toUnix), graphParams(cfg))
+      g.applyAging(getTime().toUnix, cfg.rotDays)
+      layoutGraph(g, initTable[int64, tuple[x, y: float32]](), 220)
+      logLine(&"Synthetisch: {g.nodes.len} Knoten, {g.edges.len} Kanten, " &
+        &"{g.clusters.len} Cluster in {(getMonoTime() - t0).inMilliseconds} ms")
+      app.applySnapshot(gfx, g)
+
+  var last = getMonoTime()
+  var fpsFrames = 0
+  var fpsClock = 0.0
+  while not input.quit:
+    pumpMessages()
+    if input.quit: break
+    if input.minimized:
+      sleep(50)
+      continue
+
+    let now = getMonoTime()
+    let dt = (now - last).inNanoseconds.float / 1e9
+    last = now
+    fpsFrames.inc
+    fpsClock += dt
+    if fpsClock >= 0.5:
+      app.fps = fpsFrames.float / fpsClock
+      fpsFrames = 0
+      fpsClock = 0
+
+    if input.resized:
+      gfx.resize(input.widthPx, input.heightPx, input.dpi)
+    if not gfx.ready:
+      # Geraet verloren: nach kurzer Pause erneut versuchen, statt abzustuerzen
+      sleep(250)
+      app.recreateGfx(gfx)
+      continue
+    var msg: PollMsg
+    while worker.nextMessage(msg):
+      app.applyPollMessage(gfx, msg)
+    let frameStart = getMonoTime()
+    app.advanceAnimation(gfx, dt.float32)
+    app.updateInput(gfx, worker)
+    beginFrame()
+    render(app, gfx, dw, hudFmt, smallFmt, fonts)
+    let busy = (getMonoTime() - frameStart).inNanoseconds.float / 1e6 - app.presentMs
+    app.cpuMs = app.cpuMs * 0.9 + max(busy, 0.0) * 0.1  # geglaettet
+
+try:
+  run()
+except CatchableError as e:
+  MessageBoxW(0, newWideCString("Fehler: " & e.msg), newWideCString("Myzel-Reader"),
+    MB_OK or MB_ICONERROR)
+  quit(1)

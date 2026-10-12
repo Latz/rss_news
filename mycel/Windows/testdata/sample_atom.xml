@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+  <title>Beispiel-Atom</title>
+  <updated>2024-05-01T12:00:00Z</updated>
+  <entry>
+    <title>Neuer Prozessor vorgestellt</title>
+    <link rel="alternate" href="https://example.org/atom/1"/>
+    <link rel="replies" href="https://example.org/atom/1/comments"/>
+    <id>tag:example.org,2024:1</id>
+    <published>2024-05-01T10:30:00+02:00</published>
+    <updated>2024-05-01T11:00:00Z</updated>
+    <summary>Ein &lt;i&gt;schneller&lt;/i&gt; Chip.</summary>
+  </entry>
+  <entry>
+    <title type="html"><![CDATA[Update ohne ID]]></title>
+    <link href="https://example.org/atom/2"/>
+    <updated>2024-05-02T09:15:30.123Z</updated>
+    <content type="html">Inhalt</content>
+  </entry>
+</feed>

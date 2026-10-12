@@ -1,0 +1,20 @@
+# Package
+version       = "0.1.0"
+author        = "Latz"
+description   = "Myzel-Reader: RSS-Reader als lebendiges Pilznetz (Nim + Direct2D)"
+license       = "MIT"
+srcDir        = "."
+bin           = @["myzel"]
+
+# Dependencies
+requires "nim >= 2.0.0"
+requires "winim >= 3.9.0"
+
+task test, "Alle Tests ausfuehren":
+  for f in ["t_feeds", "t_db", "t_similarity", "t_cluster", "t_layout", "t_aging", "t_text", "t_edges", "t_scale", "t_dpi", "t_pointer", "t_quality"]:
+    # Lasttest mit Optimierung (Debug-Build waere um Faktor ~20 langsamer)
+    let flags = if f == "t_scale": " -d:danger --app:console" else: ""
+    exec "nim c -r --hints:off" & flags & " tests/" & f & ".nim"
+
+task run, "Debug-Build starten":
+  exec "nim c -r -d:debug myzel.nim"

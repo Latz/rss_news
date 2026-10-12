@@ -1,0 +1,99 @@
+## Szene: Kamera (Zoom/Pan), Viewport-Culling, Hit-Testing. Reine Logik ohne Win32/D2D.
+import std/[algorithm, math]
+import graph
+
+type
+  Camera* = object
+    ## Bildschirmposition = (Welt * zoom) + offset (alles in DIPs).
+    zoom*: float32
+    offsetX*, offsetY*: float32
+
+const
+  MinZoom* = 0.05'f32
+  MaxZoom* = 40.0'f32
+
+func initCamera*(viewW, viewH: float32): Camera =
+  ## Kamera mit Weltursprung in der Fenstermitte.
+  Camera(zoom: 1, offsetX: viewW / 2, offsetY: viewH / 2)
+
+func worldToScreen*(c: Camera, wx, wy: float32): (float32, float32) =
+  (wx * c.zoom + c.offsetX, wy * c.zoom + c.offsetY)
+
+func screenToWorld*(c: Camera, sx, sy: float32): (float32, float32) =
+  ((sx - c.offsetX) / c.zoom, (sy - c.offsetY) / c.zoom)
+
+func zoomAt*(c: Camera, factor, anchorX, anchorY: float32): Camera =
+  ## Zoomt um `factor`, sodass der Weltpunkt unter dem Anker stehen bleibt.
+  result = c
+  result.zoom = clamp(c.zoom * factor, MinZoom, MaxZoom)
+  let k = result.zoom / c.zoom
+  result.offsetX = anchorX - (anchorX - c.offsetX) * k
+  result.offsetY = anchorY - (anchorY - c.offsetY) * k
+
+func pan*(c: Camera, dx, dy: float32): Camera =
+  result = c
+  result.offsetX += dx
+  result.offsetY += dy
+
+func visibleAt*(c: Camera, x, y, radius, viewW, viewH: float32): bool =
+  ## Viewport-Culling: ist ein Kreis (Weltkoordinaten) im sichtbaren Bereich?
+  let (sx, sy) = c.worldToScreen(x, y)
+  let r = radius * c.zoom
+  sx + r >= 0 and sx - r <= viewW and sy + r >= 0 and sy - r <= viewH
+
+func fitCamera*(g: Graph, viewW, viewH: float32): Camera =
+  ## Kamera, die den gesamten Graphen (mit Rand) ins Fenster einpasst.
+  if g.nodes.len == 0: return initCamera(viewW, viewH)
+  var minX, minY = high(float32)
+  var maxX, maxY = low(float32)
+  for n in g.nodes:
+    minX = min(minX, n.x)
+    maxX = max(maxX, n.x)
+    minY = min(minY, n.y)
+    maxY = max(maxY, n.y)
+  let w = max(maxX - minX, 1.0'f32) * 1.15'f32
+  let h = max(maxY - minY, 1.0'f32) * 1.15'f32
+  result.zoom = clamp(min(viewW / w, viewH / h), MinZoom, 2.0'f32)
+  result.offsetX = viewW / 2 - (minX + maxX) / 2 * result.zoom
+  result.offsetY = viewH / 2 - (minY + maxY) / 2 * result.zoom
+
+func nearestNode*(g: Graph, c: Camera, sx, sy, maxDist: float32): int =
+  ## Index des Knotens, der dem Bildschirmpunkt am naechsten liegt (Hit-Test
+  ## gegen Knotenpositionen, nicht gegen Pixel); -1 wenn keiner innerhalb `maxDist`.
+  result = -1
+  var best = maxDist * maxDist
+  for i, n in g.nodes:
+    let (px, py) = n.shownPos
+    let (x, y) = c.worldToScreen(px, py)
+    let d2 = (x - sx) * (x - sx) + (y - sy) * (y - sy)
+    if d2 <= best:
+      best = d2
+      result = i
+
+proc rankedClusters*(g: Graph): seq[int] =
+  ## Cluster-Indizes (Fruchtkoerper, nicht verrottet) nach "Aktivitaet" absteigend:
+  ## aktuelle, grosse und beachtete Themen zuerst. Basis fuer den Auto-Zoom.
+  var scored: seq[(float32, int)]
+  for i, c in g.clusters:
+    if not c.isFruit or c.rot >= 0.85'f32: continue
+    let score = (c.activity + 0.05'f32) * sqrt(c.members.len.float32) + 0.1'f32 * c.attention
+    scored.add (-score, i)  # negativ: aufsteigend sortieren = absteigend nach Score
+  scored.sort()
+  for (_, i) in scored: result.add i
+
+func fitCluster*(g: Graph, ci: int, viewW, viewH: float32, minZoom = 0.9'f32): Camera =
+  ## Kamera, die einen Cluster samt Rand einpasst (mindestens `minZoom`, damit
+  ## die Labels lesbar sind).
+  let c = g.clusters[ci]
+  var minX, minY = high(float32)
+  var maxX, maxY = low(float32)
+  for m in c.members:
+    minX = min(minX, g.nodes[m].x)
+    maxX = max(maxX, g.nodes[m].x)
+    minY = min(minY, g.nodes[m].y)
+    maxY = max(maxY, g.nodes[m].y)
+  let w = max(maxX - minX, 60.0'f32) * 1.8'f32
+  let h = max(maxY - minY, 60.0'f32) * 1.8'f32
+  result.zoom = clamp(min(viewW / w, viewH / h), minZoom, 4.0'f32)
+  result.offsetX = viewW / 2 - (minX + maxX) / 2 * result.zoom
+  result.offsetY = viewH / 2 - (minY + maxY) / 2 * result.zoom

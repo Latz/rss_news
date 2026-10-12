@@ -1,0 +1,133 @@
+## Clustering ueber Vektor-Naehe und Zeitfenster (Average-Linkage). Rein, deterministisch.
+import std/[algorithm, heapqueue, sequtils, tables]
+import similarity
+
+type
+  Link* = tuple[a, b: int32, sim: float32]
+    ## Aehnlichkeitskante zwischen den Eintraegen `a` < `b` (Indizes).
+
+const
+  SolidSharedTerms = 3           ## ab so vielen gemeinsamen Begriffen genuegt die Schwelle
+  TwoTermExtraSim = 0.10'f32      ## bei genau 2 Begriffen (z. B. "Donald Trump") ...
+  DominantTermWeight = 0.45'f32   ## bei genau 1 Begriff muss dieser den Vektor dominieren ...
+  SingleTermExtraSim = 0.20'f32   ## ... und die Aehnlichkeit noch deutlicher ueber der Schwelle liegen
+
+func isMeaningfulLink*(st: tuple[sim: float32, shared: int, strongest: float32],
+    threshold: float32): bool =
+  ## Ein Link braucht Kosinus >= Schwelle und genug *gemeinsame* Begriffe: ab 3 genuegt
+  ## die Schwelle; bei 2 muss die Aehnlichkeit deutlich darueber liegen (zwei haeufige
+  ## Namen wie "Donald Trump" verbinden sonst verschiedene Geschichten); ein einzelner
+  ## gemeinsamer Begriff zaehlt nur, wenn er beide Vektoren dominiert und die
+  ## Aehnlichkeit noch hoeher ist.
+  if st.sim < threshold: return false
+  if st.shared >= SolidSharedTerms: return true
+  if st.shared == 2: return st.sim >= threshold + TwoTermExtraSim
+  st.shared == 1 and st.strongest >= DominantTermWeight and
+    st.sim >= threshold + SingleTermExtraSim
+
+proc similarLinks*(vecs: seq[SparseVec], times: seq[int64],
+    threshold: float32, windowSec: int64): seq[Link] =
+  ## Alle sinnvollen Paare (siehe `isMeaningfulLink`), deren Zeitabstand <= `windowSec` ist.
+  ## Ueber die Zeit sortiert, damit die innere Schleife frueh abbrechen kann.
+  var order = newSeq[int32](vecs.len)
+  for i in 0 ..< order.len: order[i] = i.int32
+  order.sort(proc(x, y: int32): int =
+    result = cmp(times[x], times[y])
+    if result == 0: result = cmp(x, y))
+  for oi in 0 ..< order.len:
+    let i = order[oi]
+    for oj in oi + 1 ..< order.len:
+      let j = order[oj]
+      if times[j] - times[i] > windowSec: break
+      let st = similarityStats(vecs[i], vecs[j])
+      if isMeaningfulLink(st, threshold):
+        result.add (a: min(i, j), b: max(i, j), sim: st.sim)
+  result.sort(proc(x, y: Link): int =
+    result = cmp(x.a, y.a)
+    if result == 0: result = cmp(x.b, y.b))
+
+proc pruneTopK*(links: seq[Link], n: int, ks: openArray[int]): seq[Link] =
+  ## Behaelt je Knoten hoechstens `ks[i]` seiner staerksten Kanten (eine Kante
+  ## bleibt, wenn sie fuer mindestens einen Endpunkt zu dessen Top-k gehoert).
+  var per = newSeq[seq[int]](n)
+  for idx, l in links:
+    per[l.a].add idx
+    per[l.b].add idx
+  var keep = newSeq[bool](links.len)
+  for i, list in per.mpairs:
+    list.sort(proc(x, y: int): int =
+      result = cmp(links[y].sim, links[x].sim)
+      if result == 0: result = cmp(x, y))
+    for idx in list[0 ..< min(ks[i], list.len)]: keep[idx] = true
+  for idx, l in links:
+    if keep[idx]: result.add l
+
+proc pruneTopK*(links: seq[Link], n, k: int): seq[Link] =
+  ## Wie oben mit gleichem `k` fuer alle Knoten.
+  pruneTopK(links, n, newSeqWith(n, k))
+
+proc averageLinkage*(n: int, links: seq[Link], minAvg: float32, minSize = 3): seq[int] =
+  ## Hierarchisches Clustering mit Durchschnittsverbindung (UPGMA) auf dem duennen
+  ## Link-Graphen. Der Abstand zweier Cluster ist der Mittelwert **aller**
+  ## Paarahnlichkeiten; nicht verlinkte Paare zaehlen 0. Cluster werden in absteigender
+  ## Durchschnittsaehnlichkeit verschmolzen, solange diese >= `minAvg` ist. Anders als
+  ## Single-Link (DBSCAN) bilden Ketten A-B-C-D deshalb keinen Cluster: Ein neuer
+  ## Artikel muss zu *vielen* Mitgliedern passen.
+  ## Liefert je Eintrag die Cluster-Nummer (0.., nach kleinstem Mitglied geordnet) oder
+  ## -1, wenn der Cluster kleiner als `minSize` ist.
+  type Entry = tuple[negAvg: float32, a, b: int32, verA, verB: int32]
+  var members = newSeq[seq[int32]](n)
+  var alive = newSeq[bool](n)
+  var version = newSeq[int32](n)
+  var sums = newSeq[Table[int32, float32]](n)   # Summe der Paarahnlichkeiten zu anderen Clustern
+  for i in 0 ..< n:
+    members[i] = @[i.int32]
+    alive[i] = true
+  var heap = initHeapQueue[Entry]()
+  for l in links:
+    sums[l.a][l.b] = l.sim
+    sums[l.b][l.a] = l.sim
+    heap.push (negAvg: -l.sim, a: l.a, b: l.b, verA: 0'i32, verB: 0'i32)
+
+  proc avg(a, b: int32, sum: float32): float32 =
+    sum / (members[a].len * members[b].len).float32
+
+  while heap.len > 0:
+    let top = heap.pop()
+    let a = top.a
+    let b = top.b
+    if not (alive[a] and alive[b]) or version[a] != top.verA or version[b] != top.verB:
+      continue   # veralteter Eintrag
+    if -top.negAvg < minAvg: break
+    # b in a verschmelzen
+    for x, s in sums[b]:
+      if x == a: continue
+      sums[a][x] = sums[a].getOrDefault(x) + s
+    members[a].add members[b]
+    members[b].setLen(0)
+    alive[b] = false
+    sums[a].del b
+    for x in sums[b].keys:
+      if x == a: continue
+      sums[x].del b
+      sums[x][a] = sums[a][x]
+    sums[b].clear()
+    inc version[a]
+    for x, s in sums[a]:
+      let v = avg(a, x, s)
+      if v >= minAvg:
+        heap.push (negAvg: -v, a: min(a, x), b: max(a, x),
+          verA: (if a < x: version[a] else: version[x]),
+          verB: (if a < x: version[x] else: version[a]))
+
+  result = newSeq[int](n)
+  for i in 0 ..< n: result[i] = -1
+  var next = 0
+  var rootsByMin: seq[(int32, int32)]   # (kleinstes Mitglied, Cluster-Index)
+  for i in 0 ..< n:
+    if alive[i] and members[i].len >= minSize:
+      rootsByMin.add (members[i].min, i.int32)
+  rootsByMin.sort()
+  for (_, root) in rootsByMin:
+    for m in members[root]: result[m] = next
+    inc next
