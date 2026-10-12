@@ -13,9 +13,15 @@ suite "winhttp.parseRawHeaders":
     check headers["etag"] == "\"abc123\""
     check headers["last-modified"] == "Wed, 01 Jan 2025 00:00:00 GMT"
 
-  test "duplicate headers: last one wins":
-    let headers = parseRawHeaders("X-Custom: first\r\nX-Custom: second\r\n")
-    check headers["x-custom"] == "second"
+  test "repeated headers are joined with commas, in order":
+    let headers = parseRawHeaders("Link: <a>; rel=next\r\nX-Custom: first\r\nlink: <b>; rel=prev\r\nX-Custom: second\r\n")
+    check headers["x-custom"] == "first, second"
+    check headers["link"] == "<a>; rel=next, <b>; rel=prev"
+
+  test "a repeated identical value is not duplicated":
+    let headers = parseRawHeaders("Content-Type: text/xml\r\nContent-Type: text/xml\r\n")
+    check headers["content-type"] == "text/xml"
+    check headers.len == 1
 
   test "a malformed line without ': ' is skipped, not crashed on":
     let headers = parseRawHeaders("Content-Type: text/xml\r\ngarbageline\r\nX-Ok: yes\r\n")

@@ -44,7 +44,9 @@ type
 proc parseRawHeaders*(raw: string): Table[string, string] =
   ## Parses a WINHTTP_QUERY_RAW_HEADERS_CRLF-style blob (CRLF-joined
   ## "Name: value" lines, no trailing status line) into a lowercased-key
-  ## table. A pure function so it's unit-testable without a live request.
+  ## table. A repeated header is folded into one comma-separated value (RFC 9110 5.3), in order;
+  ## a line repeating an identical value is dropped, so a server that sends e.g. Content-Type twice
+  ## doesn't turn it into "x, x". A pure function so it's unit-testable without a live request.
   result = initTable[string, string]()
   for line in raw.split("\r\n"):
     if line.len == 0:
@@ -54,8 +56,12 @@ proc parseRawHeaders*(raw: string): Table[string, string] =
       continue
     let key = line[0 ..< idx].strip().toLowerAscii()
     let val = line[idx + 2 .. ^1].strip()
-    if key.len > 0:
+    if key.len == 0:
+      continue
+    if key notin result:
       result[key] = val
+    elif val notin result[key].split(", "):
+      result[key] = result[key] & ", " & val
 
 const DefaultTimeoutMs* = 30_000 ## used when a caller passes a non-positive timeout
 
