@@ -297,6 +297,13 @@ proc rowAt*(regions: Regions, px, py: float32): int =
     if box.contains(px, py): return row
   -1
 
+proc activateArticle*(article: Headline, open: proc (url: string), onClick: proc (headline: Headline)) =
+  ## A click on a headline: open its link first, then report the click. `article` is a copy taken
+  ## before anything runs -- `onClick` re-ranks the board, so board indices are stale afterwards.
+  ## A headline without a link opens nothing (the click is still reported).
+  if article.link.len > 0 and not open.isNil: open(article.link)
+  if not onClick.isNil: onClick(article)
+
 proc relativeTime*(articleTime, now: Time): string =
   ## Short relative stamp: "gerade eben", "vor 5 Min", "vor 3 Std", "gestern", "12.03." (English: "just now",
   ## "5 min ago", "3 h ago", "yesterday", "Mar 12").

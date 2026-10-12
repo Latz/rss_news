@@ -1,4 +1,4 @@
-import std/[unittest, json, times, tables, os, strutils, sequtils, sets]
+import std/[unittest, json, times, tables, os, strutils, sequtils, sets, algorithm]
 import newsboard/[model, dedup, store, config, junk, trend, i18n, daemonfeed]
 import ../tools/i18nextract
 import newsboard/ai/aiservice
@@ -1584,3 +1584,31 @@ suite "title event matching":
     check board[1].clusterOf == headlineKey(board[2])
     check board[0].clusterOf == headlineKey(board[2])   # its follower was moved to the new lead
     check board[2].clusterOf == ""
+
+suite "clicking a headline":
+  test "the link is opened, and before the click callback runs":
+    var events: seq[string]
+    activateArticle(hl("A", "https://t/a"), proc (url: string) = events.add("open " & url),
+                    proc (headline: Headline) = events.add("click " & headline.title))
+    check events == @["open https://t/a", "click A"]
+
+  test "re-ranking the board in the callback does not change what was opened":
+    var board = @[hl("A", "https://t/a"), hl("B", "https://t/b")]
+    var opened: seq[string]
+    activateArticle(board[0], proc (url: string) = opened.add(url),
+                    proc (headline: Headline) = board.reverse())   # what refreshLocalRanking effectively does
+    check opened == @["https://t/a"]
+
+  test "a headline without a link opens nothing, but the click is still reported":
+    var opened, clicked: seq[string]
+    activateArticle(hl("A", ""), proc (url: string) = opened.add(url),
+                    proc (headline: Headline) = clicked.add(headline.title))
+    check opened.len == 0 and clicked == @["A"]
+
+  test "missing callbacks are tolerated":
+    activateArticle(hl("A", "https://t/a"), nil, nil)
+
+  test "a click inside a row's box finds that row":
+    var regions: Regions
+    regions.rows = @[Box(x: 0, y: 100, w: 300, h: 40), Box(x: 0, y: 140, w: 300, h: 40)]
+    check rowAt(regions, 10, 120) == 0 and rowAt(regions, 10, 150) == 1 and rowAt(regions, 10, 50) == -1

@@ -772,9 +772,7 @@ proc openUrl(url: string) =
     discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
 
 proc openArticle(article: Headline) =
-  ## Opens first: the click callback re-ranks the board, so indices into it are stale afterwards.
-  openUrl(article.link)
-  if not gApp.onArticleClick.isNil: gApp.onArticleClick(article)
+  activateArticle(article, openUrl, gApp.onArticleClick)
 
 proc xOf(lParam: LPARAM): float32 = int16(lParam and 0xFFFF).float32
 proc yOf(lParam: LPARAM): float32 = int16((lParam shr 16) and 0xFFFF).float32
