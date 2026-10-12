@@ -15,9 +15,27 @@ suite "Datenbank":
     let d = openDb(":memory:")
     d.migrate()
     seedDefaultFeeds(d)
-    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len
-    seedDefaultFeeds(d)  # zweiter Aufruf aendert nichts
-    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len
+    d.exec("DELETE FROM feeds WHERE title = 'FAZ'")
+    seedDefaultFeeds(d)  # zweiter Aufruf aendert nichts, ein geloeschter Feed bleibt weg
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len - 1
+
+  test "Bestehende Datenbank bekommt die Zeitungs-Feeds einmalig":
+    let d = openDb(":memory:")
+    d.migrate()
+    for f in DefaultFeeds:   # Stand vor den Zeitungen: nur die fuenf Standard-Feeds
+      d.exec("INSERT INTO feeds (url, title) VALUES (?, ?)", f.url, f.title)
+    seedDefaultFeeds(d)
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len
+    d.exec("DELETE FROM feeds WHERE title = 'taz'")
+    seedDefaultFeeds(d)
+    check d.scalarInt("SELECT COUNT(*) FROM feeds") == DefaultFeeds.len + NewspaperFeeds.len - 1
+    d.close()
+
+  test "Artikel: Duplikate per GUID, Umlaute und Anfuehrungszeichen":
+    let d = openDb(":memory:")
+    d.migrate()
+    d.exec("INSERT INTO feeds (url, title) VALUES ('http://x/f', 'X')")
     d.exec("INSERT INTO articles (feed_id, guid, title) VALUES (?, ?, ?)",
       1, "g1", "Überschrift mit 'Anführungszeichen'")
     d.exec("INSERT OR IGNORE INTO articles (feed_id, guid, title) VALUES (?, ?, ?)",
