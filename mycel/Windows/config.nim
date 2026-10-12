@@ -8,9 +8,11 @@ type
     rotDays*: int              ## Tage ohne Nachfolger bis zur Verrottung
     simThreshold*: float       ## Kosinus-Schwelle fuer Kanten/Cluster
     windowHours*: int          ## Zeitfenster fuer Clustering
+    feedDaemon*: string        ## "auto" (Daemon nutzen, wenn er laeuft) oder "never"
 
 func defaultConfig*(): Config =
-  Config(pollIntervalMin: 15, rotDays: 7, simThreshold: 0.30, windowHours: 72)
+  Config(pollIntervalMin: 15, rotDays: 7, simThreshold: 0.30, windowHours: 72,
+    feedDaemon: "auto")
 
 proc appDataDir*(): string =
   ## Datenverzeichnis der Anwendung (%APPDATA%\MyzelReader).
@@ -29,6 +31,7 @@ proc loadConfigFrom*(path: string): Config =
     result.rotDays = j{"rotDays"}.getInt(result.rotDays)
     result.simThreshold = j{"simThreshold"}.getFloat(result.simThreshold)
     result.windowHours = j{"windowHours"}.getInt(result.windowHours)
+    result.feedDaemon = j{"feedDaemon"}.getStr(result.feedDaemon)
   except CatchableError:
     result = defaultConfig()
   result.pollIntervalMin = max(result.pollIntervalMin, 1)
@@ -40,7 +43,8 @@ proc saveConfigTo*(c: Config, path: string) =
     "pollIntervalMin": c.pollIntervalMin,
     "rotDays": c.rotDays,
     "simThreshold": c.simThreshold,
-    "windowHours": c.windowHours}))
+    "windowHours": c.windowHours,
+    "feedDaemon": c.feedDaemon}))
 
 proc loadConfig*(): Config = loadConfigFrom(configPath())
 proc saveConfig*(c: Config) = saveConfigTo(c, configPath())

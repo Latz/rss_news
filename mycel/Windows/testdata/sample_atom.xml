@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>Beispiel-Atom</title>
+  <id>tag:example.org,2024:feed</id>
   <updated>2024-05-01T12:00:00Z</updated>
   <entry>
     <title>Neuer Prozessor vorgestellt</title>

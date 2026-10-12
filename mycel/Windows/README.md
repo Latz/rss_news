@@ -90,3 +90,12 @@ win32/               com, d3d, d2d, dwrite, window
   markiert nur die „Ur-Meldung“).
 * Beim Beenden geht die Verweildauer des gerade geöffneten Artikels verloren.
 * Beim Verschieben und Zoomen wird die Fadenebene pro Frame neu gezeichnet (kein Cache).
+
+## Feeddaemon und feedcore
+- **Quelle der Artikel:** Läuft der `feeddaemon`, holt er die Feeds; Myzel liest seine `feeds.db` über das gemeinsame
+  Paket `common/Windows/feeddaemonclient` (Link-Thread, `poller.nim` verarbeitet die Ereignisse) und schreibt die Artikel
+  in `myzel.db` (`ingest.nim`). Ohne Daemon ruft Myzel selbst ab. Die Statuszeile nennt die aktive Quelle.
+- **Eigener Abruf:** `feeds.nim` ist ein dünner Adapter auf `common/feedcore` (Charset, XML-Reparatur, RSS/Atom, WinHTTP).
+- **Kein Duplikat beim Wechsel:** beide Wege speichern dieselbe GUID (Feed-GUID, sonst Link, sonst Titel).
+- **Abschalten:** `"feedDaemon": "never"` in `%APPDATA%\MyzelReader\config.json` (Standard `"auto"`).
+- **Tests:** `t_ingest` (ohne Daemon), `t_daemon` (privater `feeddaemon.exe`, muss gebaut sein), `t_nodaemon`.

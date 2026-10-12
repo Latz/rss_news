@@ -3,6 +3,7 @@
   <channel>
     <title>Beispiel-Nachrichten</title>
     <link>https://example.org/</link>
+    <description>Testfeed</description>
     <item>
       <title>Bundestag beschließt Haushalt</title>
       <link>https://example.org/a/1</link>

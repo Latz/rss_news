@@ -4,7 +4,9 @@
 ## Der Worker besitzt eine eigene DB-Verbindung und kommuniziert mit der UI
 ## ausschliesslich ueber die `SafeQueue`s (keine geteilten Graph-Daten).
 import std/[atomics, monotimes, os, strutils, tables, times]
-import aging, db, feeds, graph, layout, queues
+import aging, config, db, feeds, graph, ingest, layout, queues
+import feedlink, feedadapter
+import feedbackend except FeedInfo
 
 type
   PollCmdKind* = enum
@@ -34,7 +36,7 @@ type
     articles*: int
 
   PollMsgKind* = enum
-    pmFeedDone, pmFeedError, pmCycleDone, pmGraph, pmFeeds
+    pmFeedDone, pmFeedError, pmCycleDone, pmGraph, pmFeeds, pmFeedSource
 
   PollMsg* = object
     kind*: PollMsgKind
@@ -43,12 +45,15 @@ type
     error*: string         ## Fehlertext (pmFeedError)
     graph*: Graph          ## neuer Snapshot samt Layout (pmGraph)
     feeds*: seq[FeedInfo]  ## aktuelle Feed-Liste (pmFeeds)
+    status*: string        ## Quelle der Artikel samt Zustand, z. B. "Daemon: ..." (pmFeedSource)
+    notice*: string        ## einmaliger Hinweis, z. B. Wechsel Daemon/eigener Abruf (pmFeedSource)
 
   PollerCtx* = object
     dbPath*: string
     intervalMin*: int
     rotDays*: int
     params*: GraphParams
+    daemonNever*: bool     ## feedDaemon = "never": den feeddaemon nie ansprechen
     cmds*: ptr SafeQueue[PollCmd]
     msgs*: ptr SafeQueue[PollMsg]
     stop*: ptr Atomic[bool]
@@ -57,27 +62,10 @@ type
     thread: Thread[PollerCtx]
     ctx: PollerCtx
 
-proc nowUnix(): int64 = getTime().toUnix
-
-proc storeItems(db: Db, feedId: string, items: seq[FeedItem]): int =
-  ## Speichert Artikel (Duplikate per GUID ignoriert); liefert die Zahl neuer.
-  db.execScript("BEGIN;")
-  try:
-    for it in items:
-      db.exec("""INSERT OR IGNORE INTO articles
-        (feed_id, guid, title, link, summary, published, fetched)
-        VALUES (?, ?, ?, ?, ?, ?, ?)""", feedId, it.guid, it.title, it.link,
-        it.summary, (if it.published > 0: it.published else: nowUnix()), nowUnix())
-      result += db.changes()
-    db.execScript("COMMIT;")
-  except DbError:
-    db.execScript("ROLLBACK;")
-    raise
-
 proc pollFeed(db: Db, ctx: PollerCtx, id, url: string) =
   var msg = PollMsg(feedUrl: url)
   try:
-    let parsed = parseFeed(fetchUrl(url))
+    let parsed = fetchFeed(url)
     msg.kind = pmFeedDone
     msg.newCount = storeItems(db, id, parsed.items)
     db.exec("UPDATE feeds SET last_fetch = ?, last_error = NULL, title = COALESCE(NULLIF(title, ''), ?) WHERE id = ?",
@@ -137,6 +125,35 @@ proc pushSnapshot(db: Db, ctx: PollerCtx, prev: var PosMap, incremental: bool) =
 proc reportError(ctx: PollerCtx, text: string) =
   ctx.msgs.push PollMsg(kind: pmFeedError, error: text)
 
+proc daemonDbPath(): string = appDataDir() / "feeds.db"
+
+proc linkConfig(db: Db, ctx: PollerCtx): LinkConfig =
+  ## Der feeddaemon-Link laeuft in einem eigenen Thread; Ereignisse holt der Worker per `linkPoll`
+  ## (kein Fenster-Handle: Myzel hat keine Nachrichtenschleife, die darauf wartet).
+  LinkConfig(appId: DaemonAppId, workDir: appDataDir(), intervalMinutes: ctx.intervalMin,
+    maxAgeDays: 0, setting: if ctx.daemonNever: dsNever else: dsAuto, feeds: feedEntries(db))
+
+proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var MonoTime,
+    snapshotDirty, feedsDirty: var bool) =
+  ## Verarbeitet die Ereignisse des feeddaemon-Links: Status, Feed-Liste, Moduswechsel, neue Artikel.
+  while true:
+    let (ok, ev) = linkPoll()
+    if not ok: break
+    if ev.status.len > 0 or ev.notice.len > 0:
+      ctx.msgs.push PollMsg(kind: pmFeedSource, status: ev.status, notice: ev.notice)
+    if ev.feedsChanged and adoptDaemonFeeds(db, ev.feeds):
+      feedsDirty = true
+    if ev.modeChanged and ev.mode == fmBuiltin:
+      next = getMonoTime()          # Daemon weg: der eigene Abruf uebernimmt sofort
+    if ev.newData:
+      let (rows, last) = drainDaemonRows(daemonDbPath(), daemonRowid)
+      let added = ingestDaemonRows(db, rows)
+      daemonRowid = last
+      linkAck(ev.upTo)              # erst nach dem Commit: sonst gingen Zeilen verloren
+      ctx.msgs.push PollMsg(kind: pmFeedDone, newCount: added)
+      snapshotDirty = true
+      feedsDirty = true
+
 proc pollerMain(ctx: PollerCtx) {.thread.} =
   var ctx = ctx  # Einstellungen sind zur Laufzeit aenderbar
   var db: Db
@@ -152,14 +169,21 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
   except CatchableError as e:
     ctx.reportError "Graph: " & e.msg
   var next = getMonoTime()
+  var daemonRowid = 0'i64
+  {.cast(gcsafe).}:
+    startLink(linkConfig(db, ctx))
   while not ctx.stop[].load:
     var cmd: PollCmd
     var snapshotDirty = false
     var feedsDirty = false
+    var feedListChanged = false     # Feed-Liste per Befehl geaendert: dem Daemon mitteilen
     while ctx.cmds.tryPop(cmd):
       try:
         case cmd.kind
-        of pcPollNow: next = getMonoTime()
+        of pcPollNow:
+          next = getMonoTime()
+          {.cast(gcsafe).}:
+            if not linkBuiltinActive(): linkRefresh()
         of pcReadEvent:
           db.exec("INSERT INTO read_events (article_id, ts, seconds) VALUES (?, ?, ?)",
             cmd.articleId, nowUnix(), $cmd.seconds)
@@ -172,19 +196,32 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
           else:
             db.exec("INSERT OR IGNORE INTO feeds (url, title) VALUES (?, '')", url)
             feedsDirty = true
+            feedListChanged = true
             next = getMonoTime()  # neuen Feed sofort abrufen
         of pcDeleteFeed:
           db.exec("DELETE FROM feeds WHERE id = ?", cmd.feedId)  # Artikel per CASCADE
           feedsDirty = true
+          feedListChanged = true
           snapshotDirty = true
         of pcToggleFeed:
           db.exec("UPDATE feeds SET enabled = ? WHERE id = ?", cmd.flag, cmd.feedId)
           feedsDirty = true
+          feedListChanged = true
         of pcSetSettings:
           ctx.params = cmd.params
           ctx.rotDays = cmd.rotDays
-          ctx.intervalMin = max(cmd.intervalMin, 1)
+          let interval = max(cmd.intervalMin, 1)
+          if interval != ctx.intervalMin:
+            ctx.intervalMin = interval
+            {.cast(gcsafe).}:
+              restartLink(linkConfig(db, ctx))   # der Daemon bekommt das neue Intervall
           snapshotDirty = true
+      except CatchableError as e:
+        ctx.reportError e.msg
+    {.cast(gcsafe).}:
+      try:
+        if feedListChanged: linkSetFeeds(feedEntries(db))
+        handleLinkEvents(db, ctx, daemonRowid, next, snapshotDirty, feedsDirty)
       except CatchableError as e:
         ctx.reportError e.msg
     if snapshotDirty:
@@ -196,21 +233,30 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
       try: pushFeeds(db, ctx)
       except CatchableError as e: ctx.reportError e.msg
     if getMonoTime() >= next:
-      try:
-        pollAll(db, ctx)
-        pushSnapshot(db, ctx, prev, true)
-        pushFeeds(db, ctx)
-      except CatchableError as e:
-        ctx.reportError e.msg
-      next = getMonoTime() + initDuration(minutes = ctx.intervalMin)
+      # Eigener Abruf nur, wenn kein Daemon liefert (oder der Link noch nicht entschieden hat).
+      var own = false
+      {.cast(gcsafe).}:
+        own = linkBuiltinActive()
+      if own:
+        try:
+          pollAll(db, ctx)
+          pushSnapshot(db, ctx, prev, true)
+          pushFeeds(db, ctx)
+        except CatchableError as e:
+          ctx.reportError e.msg
+        next = getMonoTime() + initDuration(minutes = ctx.intervalMin)
+      else:
+        next = getMonoTime() + initDuration(milliseconds = 500)  # Link entscheidet beim Start
     sleep(100)
+  {.cast(gcsafe).}:
+    stopLink()
   db.close()
 
 proc startPoller*(p: var Poller, dbPath: string, intervalMin, rotDays: int,
-    params: GraphParams) =
+    params: GraphParams, daemonNever = false) =
   ## Startet den Worker-Thread; `p` muss bis `stopPoller` am Leben bleiben.
   p.ctx = PollerCtx(dbPath: dbPath, intervalMin: intervalMin, rotDays: rotDays,
-    params: params,
+    params: params, daemonNever: daemonNever,
     cmds: newSharedQueue[PollCmd](), msgs: newSharedQueue[PollMsg](),
     stop: createShared(Atomic[bool]))
   p.ctx.stop[].store(false)

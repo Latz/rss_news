@@ -31,7 +31,6 @@ type
     highSurrogate: int
 
 var input*: InputState
-let ClassName = newWideCString("MyzelReaderWindow")
 var tracker = initTracker(8)   # Schwelle wird mit der DPI neu gesetzt (siehe `updateDragThreshold`)
 
 proc updateDragThreshold() =

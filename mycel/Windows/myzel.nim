@@ -44,6 +44,7 @@ type
     feeds: seq[FeedInfo]
     haveSnapshot: bool
     status: string
+    feedSource: string          # Quelle der Artikel (Daemon oder eigener Abruf)
     feedsOk, feedsFailed, newArticles: int
     lastError: string
     showDebug: bool
@@ -90,6 +91,7 @@ proc sourceName(app: AppState, feedId: int): string =
 proc updateStatus(app: var AppState) =
   app.status = &"Feeds: {app.feedsOk} ok, {app.feedsFailed} Fehler | " &
     &"neue Artikel: {app.newArticles} | Knoten: {app.base.nodes.len}"
+  if app.feedSource.len > 0: app.status.add " | " & app.feedSource
 
 proc rebuildHyphae(app: var AppState, gfx: Gfx) =
   app.hyphae.destroy()
@@ -276,6 +278,12 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
     discard
   of pmFeeds:
     app.feeds = msg.feeds
+  of pmFeedSource:
+    app.feedSource = msg.status
+    if msg.notice.len > 0:
+      app.toast = msg.notice
+      app.toastUntil = app.time + ToastSeconds
+      logLine(msg.notice)
   of pmGraph:
     if not app.synthetic: app.applySnapshot(gfx, msg.graph)
   app.updateStatus()
@@ -651,7 +659,8 @@ proc run() =
     app.hyphae.destroy()
 
   var worker: Poller
-  worker.startPoller(dbPath(), cfg.pollIntervalMin, cfg.rotDays, graphParams(cfg))
+  worker.startPoller(dbPath(), cfg.pollIntervalMin, cfg.rotDays, graphParams(cfg),
+    daemonNever = cfg.feedDaemon == "never")
   defer: worker.stopPoller()
 
   # Lasttest: `myzel.exe --synthetic=2000` ersetzt die Daten durch synthetische Artikel
