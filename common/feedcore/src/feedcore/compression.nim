@@ -8,7 +8,8 @@
 ## unit-test directly with known compressed byte sequences.
 
 import std/strutils
-import zippy
+import zippy/common
+import ./boundedinflate
 import brotli/decode # the raw one-shot BrotliDecoderDecompress only -- NOT
                       # the `brotli` package's own higher-level
                       # `decompressBrotli` streaming wrapper (and not its
@@ -52,13 +53,6 @@ proc decompressBrotliSafe(src: string): string =
 
 const MaxDecompressedBytes* = 64 * 1024 * 1024 ## output cap against decompression bombs
 
-proc gzipDeclaredSize(body: string): int64 =
-  ## The ISIZE trailer of a gzip stream (uncompressed size mod 2^32), -1 if too short to have one.
-  if body.len < 18: return -1
-  let n = body.len
-  int64(body[n - 4].uint8) or (int64(body[n - 3].uint8) shl 8) or
-    (int64(body[n - 2].uint8) shl 16) or (int64(body[n - 1].uint8) shl 24)
-
 proc decompressBody*(body: string, contentEncoding: string): string =
   ## Never raises: if decompression fails for any reason (truncated
   ## transfer, unexpected format, ...), returns `body` unchanged rather than
@@ -70,11 +64,9 @@ proc decompressBody*(body: string, contentEncoding: string): string =
   case contentEncoding.strip().toLowerAscii()
   of "gzip", "x-gzip":
     try:
-      # zippy sizes its output buffer from this trailer, so a lying or huge
-      # value is refused up front (the body then fails as invalid XML).
-      if gzipDeclaredSize(body) > MaxDecompressedBytes: return body
-      let plain = zippy.uncompress(body, dfGzip)
-      if plain.len > MaxDecompressedBytes: body else: plain
+      # Bounded while decoding (a forged ISIZE or a deflate bomb can't allocate past the cap);
+      # over the cap fails like any bad stream and the body then fails as invalid XML.
+      uncompressBounded(body, dfGzip, MaxDecompressedBytes)
     except CatchableError:
       body
   of "deflate":
@@ -83,10 +75,10 @@ proc decompressBody*(body: string, contentEncoding: string): string =
     # spec-correct form first, then fall back, mirroring how browsers cope
     # with this same real-world ambiguity.
     try:
-      zippy.uncompress(body, dfZlib)
+      uncompressBounded(body, dfZlib, MaxDecompressedBytes)
     except CatchableError:
       try:
-        zippy.uncompress(body, dfDeflate)
+        uncompressBounded(body, dfDeflate, MaxDecompressedBytes)
       except CatchableError:
         body
   of "br":

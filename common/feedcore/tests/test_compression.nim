@@ -1,6 +1,8 @@
+import std/strutils
 import unittest2
 import zippy
 import feedcore/compression
+import feedcore/boundedinflate
 
 suite "compression.decompressBody":
   test "no Content-Encoding is a passthrough":
@@ -64,3 +66,35 @@ suite "compression.decompressBody":
     let valid = "\x1b2\x00\xf8\xc5\xf2\x96\xea\x85\xaei\xed\xe6\xbc\x80\x09g\x0c\xd8\x80\x13I\xc2\x01y\xb0\x81\xf0B \x9d\x0d\xfe\x17S\x11\x9b\x81-O\xb4\x1f\xea\xc6\xac\xeb\"\xa7\x02"
     let truncated = valid[0 ..< 10]
     check decompressBody(truncated, "br") == truncated
+
+suite "compression: output cap":
+  const zeros = 1_000_000
+  let plain = newString(zeros) # 1 MB of NULs: compresses ~1000:1
+
+  test "uncompressBounded round-trips every format within the limit":
+    for fmt in [dfGzip, dfZlib, dfDeflate]:
+      check uncompressBounded(zippy.compress(plain, dataFormat = fmt), fmt, zeros) == plain
+
+  test "uncompressBounded refuses output over the limit in every format":
+    for fmt in [dfGzip, dfZlib, dfDeflate]:
+      expect ZippyError:
+        discard uncompressBounded(zippy.compress(plain, dataFormat = fmt), fmt, zeros - 1)
+
+  test "the limit applies to stored (uncompressed) deflate blocks too":
+    let text = "x".repeat(100_000)
+    let stored = zippy.compress(text, level = NoCompression, dataFormat = dfDeflate)
+    check uncompressBounded(stored, dfDeflate, text.len) == text
+    expect ZippyError:
+      discard uncompressBounded(stored, dfDeflate, text.len - 1)
+
+  test "a gzip body with a forged small ISIZE is refused, not fully inflated":
+    var forged = zippy.compress(plain, dataFormat = dfGzip)
+    for offset in 1 .. 4: forged[forged.len - offset] = '\x00'
+    expect ZippyError:
+      discard uncompressBounded(forged, dfGzip, 1000)
+
+  test "decompressBody falls back to the raw body for a deflate bomb over the cap":
+    # One format only: compressing 64 MB is slow in a debug build; the others are covered above.
+    let bomb = zippy.compress(newString(MaxDecompressedBytes + 1), dataFormat = dfZlib)
+    check bomb.len < 200_000
+    check decompressBody(bomb, "deflate") == bomb
