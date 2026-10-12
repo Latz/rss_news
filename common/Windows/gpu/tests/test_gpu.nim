@@ -149,6 +149,13 @@ suite "gpu: device, swapchain and composition":
     other[ord brNormal] = color(0, 0, 0)
     check setBrushColors(g, other)
     check g.brushes[brNormal] != nil
+    let before = g.brushes[brNormal]
+    other[ord brNormal] = color(9, 9, 9)
+    check setBrushColors(g, other)
+    check g.brushes[brNormal] == before     # same count: recoloured in place
+    g.beginFrame()
+    fillRect(g.deviceContext, 0, 0, 10, 10, g.brushes[brNormal])
+    check g.endDrawFrame() >= 0
     releaseGpu(g)
 
   test "setBrushColors on an uninitialized Gpu fails cleanly":

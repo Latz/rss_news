@@ -16,4 +16,14 @@ makes `gpu.brushes[brNew]` work with one overload:
 image decoder does). Vtable slot numbers were checked against the mingw-w64 headers; every
 `slot(...)` call is commented with the method it invokes.
 
+Performance notes for apps:
+
+- `createLayout` (text shaping) is by far the most expensive call here; the draw calls are
+  nearly free. Cache layouts (and their `metrics`/`baseline`) per text+format+width and rebuild
+  only when the text, width or font changes, not every frame.
+- `resizeGpu` recreates the swapchain buffers: coalesce resizes during a window drag.
+- `presentFrame` returns `Occluded` when the window is hidden; stop or slow rendering then.
+- `setBrushColors` recolours in place when the count is unchanged (theme switch).
+- Render-thread only; `waitFrame` before drawing paces to the display at one frame of latency.
+
 Apps find it via `--path:"../../../common/Windows/gpu/src"`. Tests need a Windows desktop session.

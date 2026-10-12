@@ -9,7 +9,7 @@
 ## The DirectWrite factory/formats/layouts are free-threaded and shared.
 
 import winim/lean
-from std/math import ceil
+from std/sequtils import allIt
 
 type
   ComObj* = object
@@ -524,9 +524,19 @@ proc setBrushColors*(gpu: var Gpu, colors: openArray[ColorF]): bool =
   ## Returns: true if every brush was created successfully; false if the Gpu
   ## is uninitialized or any single one failed -- then `gpu.brushes` is left
   ## empty (never half-filled with nils) and `gpuFail` holds the HRESULT.
+  if gpu.deviceContext == nil:
+    for brush in gpu.brushes.mitems: release(brush)
+    gpu.brushes.setLen(0)
+    gpuFail = (-3, Hr(-1)); return false
+  if gpu.brushes.len == colors.len and colors.len > 0 and gpu.brushes.allIt(it != nil):
+    # same brush count (a theme change): recolour in place, no allocation, never
+    # a moment without brushes. ID2D1SolidColorBrush::SetColor (slot 8).
+    for index in 0 ..< colors.len:
+      var colorCopy = colors[index]
+      slot(gpu.brushes[index], 8, proc(self: ComP, color: ptr ColorF) {.stdcall.})(
+        gpu.brushes[index], addr colorCopy)
+    return true
   for brush in gpu.brushes.mitems: release(brush)
-  gpu.brushes.setLen(0)
-  if gpu.deviceContext == nil: gpuFail = (-3, Hr(-1)); return false
   gpu.brushes.setLen(colors.len)
   for index in 0 ..< colors.len:
     let hr = createBrush(gpu.deviceContext, colors[index], addr gpu.brushes[index])
