@@ -74,6 +74,11 @@ suite "gpu: DirectWrite":
     check abs(width(left, "Loading") - width(mid, "Loading")) < 0.5
     release(left); release(mid)
 
+  test "an empty text yields nil instead of crashing":
+    var fmt = createFormat("Segoe UI", false, 16, false)
+    check createLayout(fmt, newSeq[uint16](), 100, 20) == nil
+    release(fmt)
+
   test "release is safe on a nil pointer":
     var p: ComP = nil
     release(p)
@@ -144,6 +149,18 @@ suite "gpu: device, swapchain and composition":
     other[ord brNormal] = color(0, 0, 0)
     check setBrushColors(g, other)
     check g.brushes[brNormal] != nil
+    releaseGpu(g)
+
+  test "setBrushColors on an uninitialized Gpu fails cleanly":
+    var g: Gpu
+    check not setBrushColors(g, palette)
+    check g.brushes.len == 0
+
+  test "initGpu on a live Gpu re-initializes without leaking":
+    var g: Gpu
+    check initGpu(g, hwnd, 240, 60, palette)
+    check initGpu(g, hwnd, 300, 70, palette)
+    check g.width == 300 and g.brushes.len == palette.len
     releaseGpu(g)
 
   test "the GPU can be rebuilt after a release (device-lost recovery path)":

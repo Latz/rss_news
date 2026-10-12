@@ -379,18 +379,24 @@ proc dwriteFactory*(): ComP =
     discard DWriteCreateFactory(0, addr iid, addr gDWriteFactory)   # DWRITE_FACTORY_TYPE_SHARED
   gDWriteFactory
 
+# Created eagerly at module init (single-threaded), so the lazy check above
+# can never race when render and worker threads measure text concurrently.
+discard dwriteFactory()
+
 proc createFormat*(family: string, bold: bool, sizePx: float32,
                    centered: bool, wrap: bool = false): ComP =
-  ## Creates a single-line, vertically centred IDWriteTextFormat; horizontally
-  ## centred too if `centered` is set.
+  ## Creates an IDWriteTextFormat: by default single-line (no wrapping) and
+  ## vertically centred; with `wrap` it is word-wrapped and top-aligned.
   ##   family   -- font family name (e.g. "Segoe UI")
   ##   bold     -- true for weight 700 (bold), false for 400 (regular)
   ##   sizePx   -- font size, in DIPs
   ##   centered -- true to centre text horizontally; false to left-align it
+  ##   wrap     -- true for word-wrapped, top-aligned multi-line text
   ## Returns: the created IDWriteTextFormat, or nil on failure.
   let familyName = newWideCString(family)
   let localeName = newWideCString("en-us")
   let factory = dwriteFactory()
+  if factory == nil: return nil
   ## IDWriteFactory::CreateTextFormat (slot 15).
   ## weight 700=bold/400=regular, style 0=normal, stretch 5=normal.
   let hr = slot(factory, 15, proc(self: ComP, familyName, fontCollection: pointer,
@@ -420,8 +426,12 @@ proc createLayout*(format: ComP, text: openArray[uint16], maxWidth, maxHeight: f
   ##                trailing NUL is excluded from the length passed to DirectWrite
   ##   maxWidth  -- layout box width, in DIPs (text is clipped/wrapped to this)
   ##   maxHeight -- layout box height, in DIPs
-  ## Returns: the created IDWriteTextLayout, or nil on failure.
+  ## Returns: the created IDWriteTextLayout, or nil on failure (including
+  ## empty `text`, which has no terminator to strip).
+  if text.len == 0: return nil
+  doAssert text[text.high] == 0, "createLayout: text must be NUL-terminated"
   let factory = dwriteFactory()
+  if factory == nil: return nil
   let hr = slot(factory, 18, proc(self: ComP, text: pointer, textLength: uint32, format: ComP,
       maxWidth, maxHeight: float32, outLayout: ptr ComP): Hr {.stdcall.})(
     factory, unsafeAddr text[0], uint32(text.len - 1), format, maxWidth, maxHeight, addr result)
@@ -511,12 +521,20 @@ proc setBrushColors*(gpu: var Gpu, colors: openArray[ColorF]): bool =
   ## palette (theme) changes.
   ##   gpu    -- (in/out) `gpu.brushes` is released and recreated in place
   ##   colors -- the new colour of each brush
-  ## Returns: true if every brush was created successfully; false (leaving
-  ## some brushes possibly nil) if any single one failed.
+  ## Returns: true if every brush was created successfully; false if the Gpu
+  ## is uninitialized or any single one failed -- then `gpu.brushes` is left
+  ## empty (never half-filled with nils) and `gpuFail` holds the HRESULT.
   for brush in gpu.brushes.mitems: release(brush)
+  gpu.brushes.setLen(0)
+  if gpu.deviceContext == nil: gpuFail = (-3, Hr(-1)); return false
   gpu.brushes.setLen(colors.len)
   for index in 0 ..< colors.len:
-    if createBrush(gpu.deviceContext, colors[index], addr gpu.brushes[index]) < 0: return false
+    let hr = createBrush(gpu.deviceContext, colors[index], addr gpu.brushes[index])
+    if hr < 0:
+      gpuFail = (-3, hr)
+      for brush in gpu.brushes.mitems: release(brush)
+      gpu.brushes.setLen(0)
+      return false
   true
 
 proc initGpu*(gpu: var Gpu, hwnd: HWND, width, height: int32, colors: openArray[ColorF]): bool =
@@ -528,6 +546,9 @@ proc initGpu*(gpu: var Gpu, hwnd: HWND, width, height: int32, colors: openArray[
   ##   width, height -- initial back-buffer size, in pixels (clamped to >= 1)
   ##   colors -- initial colour of each brush (see `setBrushColors`)
   ## Returns: true on success; false (with `gpuFail` set) on any failure.
+  ## (`gpuFail.line` is a source line, or -1 bindTarget/GetBuffer, -2 bindTarget/
+  ## CreateBitmap, -3 setBrushColors.)
+  releaseGpu(gpu)   # re-initializing a live Gpu must not leak its old objects
   gpu.width = max(width, 1); gpu.height = max(height, 1)
 
   ## D3D_DRIVER_TYPE_HARDWARE (1); D3D11_CREATE_DEVICE_BGRA_SUPPORT (0x20) so
@@ -615,16 +636,19 @@ proc resizeGpu*(gpu: var Gpu, width, height: int32): bool =
   ##   gpu    -- (in/out) must already be initialized (`initGpu` succeeded)
   ##   width, height -- new back-buffer size, in pixels (clamped to >= 1)
   ## Returns: true on success (including the no-op case); false if
-  ## ResizeBuffers or the target rebuild failed (`gpu` is left released of
-  ## its target bitmap, but otherwise still initialized).
+  ## ResizeBuffers or the target rebuild failed. After a failure there is no
+  ## render target and `gpu.width`/`height` are 0, so a retry always does real
+  ## work; if retries keep failing the caller should `releaseGpu` + `initGpu`.
   let newWidth = max(width, 1)
   let newHeight = max(height, 1)
-  if newWidth == gpu.width and newHeight == gpu.height: return true
+  if gpu.targetBitmap != nil and newWidth == gpu.width and newHeight == gpu.height: return true
   setTarget(gpu.deviceContext, nil)   # drop the reference to the old back buffer first
   release(gpu.targetBitmap)
+  gpu.width = 0; gpu.height = 0       # "no valid target" until everything below succeeds
   if resizeBuffers(gpu.swapChain, newWidth.uint32, newHeight.uint32) < 0: return false
+  if not bindTarget(gpu): return false
   gpu.width = newWidth; gpu.height = newHeight
-  bindTarget(gpu)
+  true
 
 proc beginFrame*(gpu: Gpu) =
   ## Starts a new frame's drawing commands on `gpu`'s device context.
