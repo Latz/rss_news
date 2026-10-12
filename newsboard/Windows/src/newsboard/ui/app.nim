@@ -141,23 +141,51 @@ proc toU16Z(text: string): seq[uint16] =
   result = newSeq[uint16](wide.len + 1)
   for pos in 0 ..< wide.len: result[pos] = cast[uint16](wide[pos])
 
-proc measure(textFormat: ComP, text: string): float32 =
+type TextKey = tuple[format: int, text: string, width: float32, height: float32]
+  ## A text-measuring question; `format` is the IDWriteTextFormat's address, so the cache is
+  ## cleared whenever the fonts are rebuilt (see `freeFonts`).
+
+var
+  gMeasureCache: Table[TextKey, float32]   ## width / wrapped height of a text
+  gFitCache: Table[TextKey, string]        ## ellipsize / fitText results
+const TextCacheLimit = 4096
+
+proc clearTextCache() =
+  gMeasureCache.clear(); gFitCache.clear()
+
+proc measureRaw(textFormat: ComP, text: string): float32 =
   var layout = createLayout(textFormat, toU16Z(text), 100000, 1000)
   if layout == nil: return 0
   result = metrics(layout).widthIncludingTrailingWhitespace
   release(layout)
 
-proc ellipsize(textFormat: ComP, text: string, maxWidth: float32): string =
-  ## Longest prefix (on rune boundaries) that fits maxWidth with a trailing "…".
+proc measure(textFormat: ComP, text: string): float32 =
+  ## Width of `text` on one line. Memoized: building a DirectWrite layout is the costly part of a paint.
+  let key: TextKey = (cast[int](textFormat), text, 0'f32, 0'f32)
+  gMeasureCache.withValue(key, hit): return hit[]
+  if gMeasureCache.len >= TextCacheLimit: gMeasureCache.clear()
+  result = measureRaw(textFormat, text)
+  gMeasureCache[key] = result
+
+proc ellipsizeRaw(textFormat: ComP, text: string, maxWidth: float32): string =
   if maxWidth <= 0: return ""
-  if measure(textFormat, text) <= maxWidth: return text
+  if measureRaw(textFormat, text) <= maxWidth: return text
   let runes = text.toRunes()
   var fitting = 0   # binary search for the longest rune prefix that still fits
   var upperBound = runes.len
   while fitting < upperBound:
     let middle = (fitting + upperBound + 1) div 2
-    if measure(textFormat, $runes[0 ..< middle] & "…") <= maxWidth: fitting = middle else: upperBound = middle - 1
+    if measureRaw(textFormat, $runes[0 ..< middle] & "…") <= maxWidth: fitting = middle else: upperBound = middle - 1
   if fitting == 0: "…" else: $runes[0 ..< fitting] & "…"
+
+proc ellipsize(textFormat: ComP, text: string, maxWidth: float32): string =
+  ## Longest prefix (on rune boundaries) that fits maxWidth with a trailing "…". Memoized: the binary
+  ## search builds a layout per probe, and the same row titles are re-ellipsized on every repaint.
+  let key: TextKey = (cast[int](textFormat), text, maxWidth, -1'f32)
+  gFitCache.withValue(key, hit): return hit[]
+  if gFitCache.len >= TextCacheLimit: gFitCache.clear()
+  result = ellipsizeRaw(textFormat, text, maxWidth)
+  gFitCache[key] = result
 
 proc drawText(deviceContext: ComP, textFormat: ComP, text: string, bounds: Box, brush: ComP) =
   if text.len == 0 or bounds.w <= 0 or bounds.h <= 0: return
@@ -168,18 +196,25 @@ proc drawText(deviceContext: ComP, textFormat: ComP, text: string, bounds: Box, 
   popClip(deviceContext)
   release(layout)
 
-proc textHeightOf(textFormat: ComP, text: string, width: float32): float32 =
-  ## Height of `text` wrapped to `width` (0 if it cannot be laid out).
+proc textHeightRaw(textFormat: ComP, text: string, width: float32): float32 =
   var layout = createLayout(textFormat, toU16Z(text), width, 10000)
   if layout == nil: return 0
   result = metrics(layout).height
   release(layout)
 
-proc fitText(textFormat: ComP, text: string, width, maxHeight: float32): string =
+proc textHeightOf(textFormat: ComP, text: string, width: float32): float32 =
+  ## Height of `text` wrapped to `width` (0 if it cannot be laid out). Memoized like `measure`.
+  let key: TextKey = (cast[int](textFormat), text, width, 0'f32)
+  gMeasureCache.withValue(key, hit): return hit[]
+  if gMeasureCache.len >= TextCacheLimit: gMeasureCache.clear()
+  result = textHeightRaw(textFormat, text, width)
+  gMeasureCache[key] = result
+
+proc fitTextRaw(textFormat: ComP, text: string, width, maxHeight: float32): string =
   ## Longest rune prefix of `text` (with a trailing "…" when cut) whose wrapped layout fits maxHeight,
   ## so a long text never ends in a half-visible line.
   if maxHeight <= 0 or width <= 0: return ""
-  template heightOf(candidate: string): float32 = textHeightOf(textFormat, candidate, width)
+  template heightOf(candidate: string): float32 = textHeightRaw(textFormat, candidate, width)
   if heightOf(text) <= maxHeight: return text
   let runes = text.toRunes()
   var fitting = 0
@@ -188,6 +223,14 @@ proc fitText(textFormat: ComP, text: string, width, maxHeight: float32): string 
     let middle = (fitting + upperBound + 1) div 2
     if heightOf($runes[0 ..< middle] & "…") <= maxHeight: fitting = middle else: upperBound = middle - 1
   if fitting == 0: "" else: $runes[0 ..< fitting] & "…"
+
+proc fitText(textFormat: ComP, text: string, width, maxHeight: float32): string =
+  ## Memoized `fitTextRaw` (same reasoning as `ellipsize`).
+  let key: TextKey = (cast[int](textFormat), text, width, maxHeight)
+  gFitCache.withValue(key, hit): return hit[]
+  if gFitCache.len >= TextCacheLimit: gFitCache.clear()
+  result = fitTextRaw(textFormat, text, width, maxHeight)
+  gFitCache[key] = result
 
 proc breakingLabel(): string = tr("Breaking")
 
@@ -351,6 +394,7 @@ proc windowRect*(): tuple[x, y, w, h: int] =
 # ---------------------------------------------------------------- fonts
 
 proc freeFonts(app: var App) =
+  clearTextCache()   # keys hold the old formats' addresses
   for font in [addr app.tabFont, addr app.titleFont, addr app.bodyFont, addr app.smallFont, addr app.rowFont, addr app.badgeFont, addr app.statusFont]:
     release(font[])
   releaseHeroImageGpu(app)   # GPU objects die with the device; the decoded pixels stay
