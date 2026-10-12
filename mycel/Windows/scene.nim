@@ -70,6 +70,19 @@ func nearestNode*(g: Graph, c: Camera, sx, sy, maxDist: float32): int =
       best = d2
       result = i
 
+const FruitHitScale* = 0.9'f32  ## Trefferradius relativ zum Fruchtkoerper
+
+func fruitAt*(g: Graph, c: Camera, sx, sy: float32): int =
+  ## Index des Fruchtkoerpers unter dem Bildschirmpunkt, sonst -1. Klickbar ist nur,
+  ## was auch gezeichnet wird (Fruchtkoerper, nicht kompostiert).
+  let (wx, wy) = c.screenToWorld(sx, sy)
+  for i, cl in g.clusters:
+    if cl.isFruit and cl.rot < 0.85'f32:
+      let r = cl.fruitRadius * FruitHitScale
+      if (cl.cx - wx) * (cl.cx - wx) + (cl.cy - wy) * (cl.cy - wy) <= r * r:
+        return i
+  -1
+
 proc rankedClusters*(g: Graph): seq[int] =
   ## Cluster-Indizes (Fruchtkoerper, nicht verrottet) nach "Aktivitaet" absteigend:
   ## aktuelle, grosse und beachtete Themen zuerst. Basis fuer den Auto-Zoom.

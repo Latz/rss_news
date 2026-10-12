@@ -26,7 +26,7 @@ const
   SearchDebounce = 0.3'f32    # Sekunden nach der letzten Eingabe bis zur Suche
   CamRate = 5.0'f32           # Geschwindigkeit der Kamerafahrt
   SearchMaxRot = 0.45'f32     # Suchtreffer "erwachen": nie staerker verrottet
-  FruitHitScale = 0.9'f32
+  FruitFitMinZoom = 1.5'f32   ## Klick auf einen Fruchtkoerper: Cluster mindestens so stark einpassen
   FocusZoom = 3.0'f32  ## Mindest-Zoom nach Klick auf einen Knoten
   ToastSeconds = 6.0'f32
 
@@ -612,20 +612,14 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
         app.focusNode(hit, gfx.dipWidth, gfx.dipHeight)
       else:
         # Fruchtkoerper unter dem Klick?
-        let (wx, wy) = app.cam.screenToWorld(cx, cy)
-        var fruit = -1
-        for i, c in app.graph.clusters:
-          if c.isFruit and c.rot < 0.85'f32:
-            let r = c.fruitRadius * FruitHitScale
-            if (c.cx - wx) * (c.cx - wx) + (c.cy - wy) * (c.cy - wy) <= r * r:
-              fruit = i
-              break
+        let fruit = fruitAt(app.graph, app.cam, cx, cy)
         if fruit >= 0:
           app.lastClick &= " -> Fruchtkoerper"
           let newest = app.graph.clusters[fruit].newest.int
           app.selectNode(worker, newest)
           app.openStory(newest)
-          app.focusNode(newest, gfx.dipWidth, gfx.dipHeight)
+          app.moveCamera(fitCluster(app.graph, fruit, gfx.dipWidth, gfx.dipHeight,
+            FruitFitMinZoom))   # ganzen Cluster zentrieren und heranzoomen
         else:
           app.lastClick &= &" -> leer (kein Knoten im Radius {HoverRadiusDip.int} DIP)"
           app.endSelection(worker)
