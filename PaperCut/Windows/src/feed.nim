@@ -1,8 +1,10 @@
-## WinHTTP client + tolerant RSS 2.0 / Atom parser + HTML-to-text + light readability extraction.
+## Feeds through feedcore (fetch + parse), WinHTTP GET for article pages and pictures, HTML-to-text and light readability extraction.
 ## Pure functions only (no globals): safe to run on the worker thread.
-import std/[strutils, times, unicode]
+import std/[strutils, times, unicode, tables]
 import winim/lean
 import winim/inc/winhttp
+import feedcore/http
+from feedcore/parser import nil
 
 type
   HttpResult* = object
@@ -191,71 +193,6 @@ proc htmlToText*(html: string): string =
 
 proc oneLine*(s: string): string = s.replace("\n\n", " ").replace('\n', ' ').strip()
 
-# ------------------------------------------------------------------ dates
-proc monthNum(m: string): int =
-  const names = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"]
-  let l = m.toLowerAscii
-  for i, n in names:
-    if l.startsWith(n): return i + 1
-  0
-
-proc tzOffsetSecs(tz: string): int =
-  let t = tz.strip()
-  if t.len == 0 or t in ["Z", "z", "GMT", "UTC", "UT"]: return 0
-  case t
-  of "EST": return -5 * 3600
-  of "EDT": return -4 * 3600
-  of "CST": return -6 * 3600
-  of "CDT": return -5 * 3600
-  of "PST": return -8 * 3600
-  of "PDT": return -7 * 3600
-  of "CET": return 3600
-  of "CEST": return 7200
-  else: discard
-  if t[0] in {'+', '-'}:
-    let sign = if t[0] == '-': -1 else: 1
-    let digits = t[1 .. ^1].replace(":", "")
-    if digits.len >= 4 and digits.allCharsInSet(Digits):
-      return sign * (parseInt(digits[0 .. 1]) * 3600 + parseInt(digits[2 .. 3]) * 60)
-  0
-
-proc parseFeedDate*(raw: string): int64 =
-  ## RFC 822 ("Mon, 05 Oct 2026 07:12:00 +0200") and ISO 8601 ("2026-10-05T07:12:00+02:00"). 0 = unknown.
-  let s = raw.strip()
-  if s.len < 8: return 0
-  try:
-    var y, mo, d, h, mi, sec, off: int
-    if s.len >= 10 and s[4] == '-' and s[7] == '-':
-      y = parseInt(s[0 .. 3]); mo = parseInt(s[5 .. 6]); d = parseInt(s[8 .. 9])
-      if s.len >= 16 and s[10] in {'T', ' '}:
-        h = parseInt(s[11 .. 12]); mi = parseInt(s[14 .. 15])
-        var p = 16
-        if s.len >= 19 and s[16] == ':':
-          sec = parseInt(s[17 .. 18]); p = 19
-        if p < s.len and s[p] == '.':
-          inc p
-          while p < s.len and s[p] in Digits: inc p
-        off = tzOffsetSecs(s[p .. ^1])
-    else:
-      var t = s
-      let comma = t.find(',')
-      if comma >= 0: t = t[comma + 1 .. ^1].strip()
-      let parts = strutils.splitWhitespace(t)
-      if parts.len < 4: return 0
-      d = parseInt(parts[0]); mo = monthNum(parts[1]); y = parseInt(parts[2])
-      if y < 100: y += 2000
-      let hms = parts[3].split(':')
-      if hms.len >= 2:
-        h = parseInt(hms[0]); mi = parseInt(hms[1])
-        if hms.len > 2: sec = parseInt(hms[2])
-      if parts.len > 4: off = tzOffsetSecs(parts[4])
-    if mo < 1 or mo > 12: return 0
-    let dt = dateTime(y, Month(mo), d, h, mi, sec, zone = utc())
-    return dt.toTime.toUnix - off
-  except CatchableError:
-    return 0
-
-# ------------------------------------------------------------------ tiny XML scanner
 proc findTagStart(s, low, name: string, start: int): int =
   ## Index of '<name' followed by whitespace, '>' or '/'; -1 if none.
   let pat = "<" & name
@@ -283,19 +220,6 @@ proc elemInner(s, low, name: string, start = 0): tuple[inner: string, openStart,
   if b < 0: return
   result.inner = s[gt + 1 ..< b]
   result.closeEnd = b + close.len
-
-proc cdataOrText(inner: string): tuple[text: string, wasCdata: bool] =
-  let t = inner.strip()
-  if t.startsWith("<![CDATA["):
-    let e = t.rfind("]]>")
-    return (t[9 ..< (if e < 0: t.len else: e)], true)
-  (t, false)
-
-proc getText(blk, low, name: string): string =
-  let e = elemInner(blk, low, name)
-  if e.openStart < 0: return ""
-  let (t, cd) = cdataOrText(e.inner)
-  if cd: t else: decodeEntities(t)
 
 proc attrOf(tag, attr: string): string =
   let low = tag.toLowerAscii
@@ -327,10 +251,6 @@ iterator tags(s, low, name: string): string =
     yield s[a .. gt]
     i = gt + 1
 
-proc looksLikeImage(url, mime: string): bool =
-  let u = url.toLowerAscii.split('?')[0]
-  mime.startsWith("image") or u.endsWith(".jpg") or u.endsWith(".jpeg") or u.endsWith(".png") or u.endsWith(".gif")
-
 proc resolveUrl*(base, rel: string): string =
   let r = rel.strip()
   if r.len == 0: return ""
@@ -344,80 +264,39 @@ proc resolveUrl*(base, rel: string): string =
   let dir = path[0 .. path.rfind('/')]
   origin & dir & r
 
-proc firstImgInHtml(html: string, base: string): string =
-  let low = html.toLowerAscii
-  for t in tags(html, low, "img"):
-    var src = attrOf(t, "src")
-    if src.len == 0: src = attrOf(t, "data-src")
-    let w = attrOf(t, "width")
-    if src.len == 0 or src.startsWith("data:"): continue
-    if w.len > 0 and w.allCharsInSet(Digits) and parseInt(w) < 100: continue
-    if "pixel" in src or "tracking" in src or "spacer" in src: continue
-    return resolveUrl(base, src)
-
-# ------------------------------------------------------------------ feed parsing
-proc parseFeed*(xml: string, publisher: string, maxItems = 40): seq[RawItem] =
-  let low = xml.toLowerAscii
-  let isAtom = findTagStart(xml, low, "entry", 0) >= 0 and findTagStart(xml, low, "item", 0) < 0
-  let itemTag = if isAtom: "entry" else: "item"
-  var pos = 0
-  var rank = 0
-  while result.len < maxItems:
-    let e = elemInner(xml, low, itemTag, pos)
-    if e.openStart < 0 or e.closeEnd < 0: break
-    pos = e.closeEnd
-    let blk = e.inner
-    let bl = blk.toLowerAscii
-    var it = RawItem(publisher: publisher, feedRank: rank)
-    inc rank
-    it.title = htmlToText(getText(blk, bl, "title")).oneLine
-    # link: <link>url</link> (RSS) or <link href=... rel=alternate/> (Atom)
-    it.link = getText(blk, bl, "link").strip()
-    if not it.link.startsWith("http"):
-      it.link = ""
-      for t in tags(blk, bl, "link"):
-        let rel = attrOf(t, "rel")
-        if rel.len == 0 or rel == "alternate":
-          it.link = attrOf(t, "href")
-          break
-    if it.link.len == 0: it.link = getText(blk, bl, "guid").strip()
+# ------------------------------------------------------------------ feed parsing (feedcore)
+proc parseFeed*(xml: string, publisher: string, maxItems = 40, contentType = ""): seq[RawItem] =
+  ## feedcore parses (charset, XML repair, RSS/Atom/JSON Feed); items without an http(s) link or title are dropped.
+  let parsed = parser.parseFeed(xml, contentType, keepHtml = true)
+  if not parsed.ok: return
+  for fi in parsed.items:
+    if result.len >= maxItems: break
+    var it = RawItem(publisher: publisher)
+    it.title = fi.title.oneLine
+    it.link = fi.link.strip
     if not it.link.startsWith("http") or it.title.len == 0: continue
-    var contentHtml = getText(blk, bl, "content:encoded")
-    if contentHtml.len == 0: contentHtml = getText(blk, bl, "content")
-    let descHtml = block:
-      let d = getText(blk, bl, "description")
-      if d.len > 0: d else: getText(blk, bl, "summary")
-    it.teaser = htmlToText(descHtml).oneLine
-    if contentHtml.len > 0: it.content = htmlToText(contentHtml)
-    it.author = htmlToText(getText(blk, bl, "dc:creator")).oneLine
-    if it.author.len == 0:
-      let a = elemInner(blk, bl, "author")
-      if a.openStart >= 0:
-        let nm = getText(a.inner, a.inner.toLowerAscii, "name")
-        it.author = htmlToText(if nm.len > 0: nm else: decodeEntities(cdataOrText(a.inner).text)).oneLine
-    it.category = htmlToText(getText(blk, bl, "category")).oneLine
-    for key in ["pubdate", "published", "updated", "dc:date"]:
-      let d = getText(blk, bl, key)
-      if d.len > 0:
-        it.published = parseFeedDate d
-        if it.published > 0: break
-    # image: media:content / media:thumbnail / enclosure / first <img>
-    for t in tags(blk, bl, "media:content"):
-      let u = attrOf(t, "url")
-      if u.len > 0 and (attrOf(t, "medium") == "image" or looksLikeImage(u, attrOf(t, "type"))):
-        it.imageUrl = u; break
-    if it.imageUrl.len == 0:
-      for t in tags(blk, bl, "media:thumbnail"):
-        it.imageUrl = attrOf(t, "url"); break
-    if it.imageUrl.len == 0:
-      for t in tags(blk, bl, "enclosure"):
-        let u = attrOf(t, "url")
-        if looksLikeImage(u, attrOf(t, "type")): it.imageUrl = u; break
-    if it.imageUrl.len == 0:
-      it.imageUrl = firstImgInHtml(if contentHtml.len > 0: contentHtml else: descHtml, it.link)
-    if it.imageUrl.len > 0: it.imageUrl = resolveUrl(it.link, it.imageUrl)
+    it.teaser = fi.summary.oneLine
+    if fi.body.len > 0: it.content = htmlToText(fi.html)   # body is only set for a full-content element (content:encoded / Atom content)
+    it.author = fi.author.oneLine
+    if fi.categories.len > 0: it.category = fi.categories[0].oneLine
+    it.published = max(0'i64, fi.publishedTime.toUnix)
+    if fi.imageUrl.len > 0: it.imageUrl = resolveUrl(it.link, fi.imageUrl)
+    it.feedRank = if fi.feedPos > 0: fi.feedPos - 1 else: result.len   # editorial position, else newest first
     result.add it
   for i in 0 ..< result.len: result[i].feedSize = result.len
+
+var feedSession {.threadvar.}: HttpSession
+
+proc fetchFeed*(url, publisher: string, maxItems = 40): tuple[status: int, items: seq[RawItem], err: string] =
+  ## Downloads (feedcore transport) and parses one feed. status 0 = network failure.
+  try:
+    if feedSession == nil: feedSession = openSession(UserAgent)
+    let r = httpGet(feedSession, url, 12000)
+    result.status = r.statusCode
+    if r.statusCode == 200 and r.body.len > 0:
+      result.items = parseFeed(r.body, publisher, maxItems, r.headers.getOrDefault("content-type"))
+  except CatchableError as e:
+    result.err = e.msg.splitLines()[0]
 
 # ------------------------------------------------------------------ article page extraction
 proc metaContent(html, low: string, keys: openArray[string]): string =

@@ -1,7 +1,8 @@
 ## Small worker pool: fetch + parse feeds off the UI thread, hand results back
 ## through a locked queue and wake the UI with a window message.
-import std/locks
-import http, feedparse
+import std/[locks, tables, times, strutils]
+import feedcore/[http, types as fc]
+import feedparse
 
 type
   FeedJob* = object
@@ -17,6 +18,8 @@ const
   workerCount = 4
 
 proc PostMessageW(h: pointer, msg: uint32, wp, lp: uint): int32 {.stdcall, dynlib: "user32.dll", importc.}
+
+var session {.threadvar.}: HttpSession
 
 var
   jobLock, resLock: Lock
@@ -38,20 +41,24 @@ proc workerMain(id: int) {.thread.} =
       release(jobLock)
 
       var res = FeedResult(url: job.url)
-      let r = httpGet(job.url, job.etag, job.lastMod)
-      res.status = r.status
-      res.ms = r.ms
-      res.bytes = r.body.len
-      res.err = r.err
-      res.etag = r.etag
-      res.lastMod = r.lastModified
-      if r.err.len == 0 and r.status == 200:
-        try:
-          res.parsed = parseFeed(r.body)
-        except CatchableError as e:
-          res.err = "parse error: " & e.msg
-      elif r.err.len == 0 and r.status != 304:
-        res.err = "HTTP " & $r.status
+      let t0 = epochTime()
+      try:
+        if session == nil: session = openSession()
+        let r = httpGet(session, job.url, 15000, job.etag, job.lastMod)
+        res.status = r.statusCode
+        res.bytes = r.body.len
+        res.etag = r.headers.getOrDefault("etag")
+        res.lastMod = r.headers.getOrDefault("last-modified")
+        if r.statusCode == 200:
+          try:
+            res.parsed = parseFeed(r.body, r.headers.getOrDefault("content-type"), job.url)
+          except CatchableError as e:
+            res.err = "parse error: " & e.msg
+        elif r.statusCode != 304:
+          res.err = "HTTP " & $r.statusCode
+      except CatchableError as e:
+        res.err = e.msg.splitLines()[0]
+      res.ms = int((epochTime() - t0) * 1000)
       acquire(resLock)
       resQ.add move(res)
       release(resLock)

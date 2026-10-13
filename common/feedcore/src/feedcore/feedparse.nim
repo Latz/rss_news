@@ -65,6 +65,22 @@ proc fullContentOf(node: XmlNode): string =
   if node == nil: return ""
   cutUtf8(sanitizeToPlainText(node.textOf), MaxBodyBytes)
 
+proc authorOf(node: XmlNode): string =
+  ## RSS: dc:creator, then author; Atom: author/name (then author text). Plain text.
+  for name in ["dc:creator", "author", "itunes:author"]:
+    let a = node.child(name)
+    if a == nil: continue
+    let nameNode = a.child("name")
+    let text = sanitizeToPlainText((if nameNode != nil: nameNode else: a).textOf).strip()
+    if text.len > 0: return text
+
+proc htmlOf(nodes: openArray[XmlNode]): string =
+  ## Raw markup of the first of `nodes` that has any, cut to MaxHtmlBytes on a UTF-8 boundary.
+  for n in nodes:
+    if n == nil: continue
+    let text = n.textOf
+    if text.strip.len > 0: return cutUtf8(text, MaxHtmlBytes)
+
 proc geoOf(node: XmlNode): tuple[ok: bool, lat, lon: float] =
   ## Explicit coordinates of an item: <georss:point>lat lon</georss:point> or <geo:lat>/<geo:long|geo:lon>.
   ## Anything unparsable or outside the valid range counts as "none".
@@ -108,7 +124,7 @@ proc atomLinkOf(entry: XmlNode): XmlNode =
     if fallback == nil and rel notin ["self", "replies", "enclosure", "edit", "related"]: fallback = link
   fallback
 
-proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil): seq[FeedItem] =
+proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = false): seq[FeedItem] =
   ## Flattens an RSS <channel>'s <item>s into our FeedItem type, tagging
   ## every item with the channel's title (used for the bold prefix and for
   ## grouping in the ticker).
@@ -123,6 +139,8 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil): seq[FeedIte
       link: item.child("link").textOf.strip(),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
       summary: sanitizeToPlainText(item.child("description").textOf),
       body: fullContentOf(item.child("content:encoded")),
+      author: authorOf(item),
+      html: (if keepHtml: htmlOf([item.child("content:encoded"), item.child("description")]) else: ""),
       imageUrl: imageUrlOf(item, [item.child("content:encoded").textOf, item.child("description").textOf]),
       feedTitle: feedTitle,
       published: (if item.child("pubDate") != nil: item.child("pubDate").textOf.strip()
@@ -136,7 +154,7 @@ proc firstText(node: XmlNode, names: openArray[string]): string =
     let text = node.child(name).textOf.strip()
     if text.len > 0: return text
 
-proc parseAtomHeadlines*(root: XmlNode): seq[FeedItem] =
+proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
   ## Same as parseRssHeadlines but for an Atom <feed>'s <entry>s. Atom
   ## entries aren't required to have <published>, so fall back to <updated>
   ## and then to the Atom 0.3 names <issued>, <modified>, <created>.
@@ -152,6 +170,8 @@ proc parseAtomHeadlines*(root: XmlNode): seq[FeedItem] =
       link: (if link != nil: link.attr("href").strip() else: ""),
       summary: sanitizeToPlainText(entry.child("summary").textOf),
       body: fullContentOf(entry.child("content")),
+      author: authorOf(entry),
+      html: (if keepHtml: htmlOf([entry.child("content"), entry.child("summary")]) else: ""),
       imageUrl: imageUrlOf(entry, [entry.child("content").textOf, entry.child("summary").textOf]),
       feedTitle: feedTitle,
       published: firstText(entry, ["published", "updated", "issued", "modified", "created"]),

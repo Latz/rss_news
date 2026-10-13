@@ -1,9 +1,13 @@
 import std/[strutils]
 import unittest2
+import std/[times, algorithm]
+from feedcore/parser import parsePublished
 import ../src/[types, anim, selection, feeds, config]
 
+proc parseDate(s: string): int64 = parsePublished(s).toUnix
+
 const Rss = """<?xml version="1.0" encoding="UTF-8"?>
-<rss version="2.0"><channel><title>T</title>
+<rss version="2.0"><channel><title>T</title><link>https://a.example</link>
 <item><title>Eilmeldung: Gro&amp;szlig;er Test</title><link>https://a.example/1</link>
 <description><![CDATA[<p>Erster Satz hier ist lang genug. Zweiter Satz folgt hier. Dritter Satz.</p>]]></description>
 <pubDate>Mon, 05 Oct 2026 10:00:00 +0200</pubDate></item>
@@ -11,7 +15,7 @@ const Rss = """<?xml version="1.0" encoding="UTF-8"?>
 <pubDate>Mon, 05 Oct 2026 09:00:00 GMT</pubDate></item>
 </channel></rss>"""
 
-const AtomX = """<feed xmlns="http://www.w3.org/2005/Atom"><entry>
+const AtomX = """<feed xmlns="http://www.w3.org/2005/Atom"><title>B</title><id>tag:b.example,2026:f</id><updated>2026-10-05T08:30:00+02:00</updated><entry>
 <title>Bundestag beschliesst neues Gesetz</title><link rel="alternate" href="https://b.example/x"/>
 <published>2026-10-05T08:30:00+02:00</published><summary>Kurz.</summary></entry></feed>"""
 
@@ -31,7 +35,8 @@ suite "dates":
 
 suite "parsing":
   test "rss":
-    let it = parseFeed(Rss, "A", 1_800_000_000'i64 * 10)
+    var it = parseFeed(Rss, "A", 1_800_000_000'i64 * 10)
+    it.sort(proc (a, b: HeadlineItem): int = cmp(a.url, b.url))   # feedcore returns newest first
     check it.len == 2
     check it[0].title == "Eilmeldung: Gro&szlig;er Test".replace("&szlig;", "ß") or it[0].title.startsWith("Eilmeldung")
     check it[0].priority == plBreaking
@@ -42,7 +47,7 @@ suite "parsing":
     check it.len == 1
     check it[0].url == "https://b.example/x"
   test "rejects non-http links":
-    check parseFeed("<rss><item><title>x</title><link>javascript:alert(1)</link></item></rss>", "A", 0).len == 0
+    check parseFeed("<rss><channel><title>T</title><link>https://a.example</link><item><title>x</title><link>javascript:alert(1)</link></item></channel></rss>", "A", 0).len == 0
 
 suite "clustering and selection":
   test "cluster merges across publishers":

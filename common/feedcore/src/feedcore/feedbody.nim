@@ -221,7 +221,7 @@ proc feedTtlMinutes*(body: string): int =
   try: max(parseInt(head[open + 5 ..< close].strip()), 0)
   except ValueError: 0
 
-proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[FeedItem], ok: bool, error: string] =
+proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
   var root: XmlNode
   let jsonText = (if body.startsWith("ï»¿"): body[3 .. ^1] else: body).strip(trailing = false)
   if jsonText.startsWith("{"):   # JSON Feed
@@ -244,7 +244,7 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[F
     if channel.child("title") == nil or channel.child("link") == nil:
       return (@[], false, "malformed RSS: missing title/link")
     try:
-      let items = parseRssHeadlines(channel, (if root.tag == "rdf:RDF": root else: nil)).withPublishedTime().withFeedPositions()
+      let items = parseRssHeadlines(channel, (if root.tag == "rdf:RDF": root else: nil), keepHtml).withPublishedTime().withFeedPositions()
       return (newestFirst(items, maxItems, maxAgeSecs), true, "")
     except CatchableError as err:
       return (@[], false, "RSS parse error: " & err.msg.splitLines()[0])
@@ -255,7 +255,7 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int): tuple[items: seq[F
        (root.child("id") == nil and root.child("updated") == nil and root.child("modified") == nil):
       return (@[], false, "malformed Atom: missing title or id/updated")
     try:
-      let items = parseAtomHeadlines(root).withPublishedTime().withFeedPositions()
+      let items = parseAtomHeadlines(root, keepHtml).withPublishedTime().withFeedPositions()
       return (newestFirst(items, maxItems, maxAgeSecs), true, "")
     except CatchableError as err:
       return (@[], false, "Atom parse error: " & err.msg.splitLines()[0])

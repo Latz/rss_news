@@ -422,3 +422,20 @@ suite "feedparse: article links (a headline without a link cannot be opened)":
   test "Atom: link comes from href":
     let doc = parse("<feed><title>T</title><entry><title>A</title><link href=\"https://t/a\"/></entry></feed>")
     check parseAtomHeadlines(doc)[0].link == "https://t/a"
+
+suite "feedparse author and html":
+  test "RSS: dc:creator and raw content:encoded only with keepHtml":
+    let doc = parse("""<rss><channel><title>T</title><link>https://t</link><item><title>A</title>
+      <dc:creator>Jane</dc:creator><description>short</description>
+      <content:encoded><![CDATA[<p>Hello <b>world</b></p>]]></content:encoded></item></channel></rss>""")
+    let channel = doc.child("channel")
+    check parseRssHeadlines(channel)[0].author == "Jane"
+    check parseRssHeadlines(channel)[0].html == ""
+    check parseRssHeadlines(channel, keepHtml = true)[0].html == "<p>Hello <b>world</b></p>"
+
+  test "Atom: author/name, html falls back to summary":
+    let doc = parse("""<feed><title>T</title><entry><title>A</title><author><name>Bob</name></author>
+      <summary type="html">&lt;i&gt;x&lt;/i&gt;</summary></entry></feed>""")
+    let item = parseAtomHeadlines(doc, keepHtml = true)[0]
+    check item.author == "Bob"
+    check item.html == "<i>x</i>"

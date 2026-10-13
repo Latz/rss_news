@@ -1,11 +1,11 @@
 import std/[strutils]
 import unittest2
-import ../src/net/[xml, feedparse]
+import ../src/net/feedparse
 import ../src/model/types
 
 const rss = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">
-<channel><title>Example &amp; Co</title>
+<channel><title>Example &amp; Co</title><link>https://example.org</link>
 <item>
   <title>Release v2.2.8 &amp; fixes</title>
   <link>https://example.org/releases/2.2.8</link>
@@ -20,22 +20,13 @@ let x = 1</code></pre><ul><li>one</li><li>two</li></ul>]]></description>
 </channel></rss>"""
 
 const atom = """<?xml version="1.0"?>
-<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Blog</title>
+<feed xmlns="http://www.w3.org/2005/Atom"><title>Atom Blog</title><id>tag:a.org,2026:feed</id><updated>2026-10-06T08:46:00+02:00</updated>
 <entry><title>Hello Atom</title>
  <link rel="self" href="https://a.org/self"/><link rel="alternate" href="https://a.org/post/1"/>
  <id>tag:a.org,2026:1</id><updated>2026-10-06T08:46:00+02:00</updated>
  <author><name>Bob</name></author>
  <content type="html">&lt;h2&gt;Title&lt;/h2&gt;&lt;p&gt;Body &amp;amp; more&lt;/p&gt;</content>
  <category term="dev"/></entry></feed>"""
-
-suite "xml":
-  test "entities and cdata":
-    let r = parseXml("<a x='1&amp;2'>t&lt;<![CDATA[<raw>]]></a>")
-    check r.kids[0].attr("x") == "1&2"
-    check r.kids[0].text == "t<<raw>"
-  test "tolerates unclosed tags":
-    let r = parseXml("<a><b>one<c>two</a>")
-    check r.kids[0].name == "a"
 
 suite "feeds":
   test "rss":
@@ -65,7 +56,3 @@ suite "feeds":
     check it.content.startsWith("## Title")
     check "Body & more" in it.content
     check it.category == "dev"
-  test "dates":
-    check parseDate("2026-10-06T08:46:00Z") == 1791276360
-    check parseDate("Mon, 02 Jan 2006 15:04:05 GMT") == 1136214245
-    check parseDate("garbage") == 0

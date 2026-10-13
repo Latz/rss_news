@@ -10,3 +10,5 @@ switch("nimcache", "build/cache")
 # feeddaemon client; fetch threads exit before their Channel results are freed, hence useMalloc
 switch("path", "../../common/Windows/feeddaemonclient/src")
 switch("define", "useMalloc")
+switch("path", "../../common/feedcore/src")
+switch("path", "../../common/Windows/winhttp/src")

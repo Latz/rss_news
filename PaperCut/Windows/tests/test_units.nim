@@ -2,12 +2,13 @@
 ##   nim c -r -p:src tests/test_units.nim
 import std/[times, tables, strutils, sets]
 import unittest2
+from feedcore/parser import parsePublished
 import model, feed, typo, hyphen, editor, scheduler, store
 
 const Rss = """<?xml version="1.0"?>
 <rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/"
      xmlns:media="http://search.yahoo.com/mrss/">
-<channel><title>Demo</title>
+<channel><title>Demo</title><link>https://example.org</link>
 <item>
   <title><![CDATA[Erster &amp; Zweiter: "Kompromiss"]]></title>
   <link>https://example.org/a?utm_source=x#frag</link>
@@ -21,7 +22,7 @@ const Rss = """<?xml version="1.0"?>
 <item><title>Ohne Link</title></item>
 </channel></rss>"""
 
-const Atom = """<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
+const Atom = """<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><id>tag:example.org,2026:feed</id><updated>2026-10-05T07:12:00+02:00</updated>
 <entry>
   <title>Atom Titel</title>
   <link rel="self" href="https://example.org/self"/>
@@ -30,6 +31,8 @@ const Atom = """<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title>
   <author><name>Max</name></author>
   <summary>Zusammenfassung</summary>
 </entry></feed>"""
+
+proc dateOf(s: string): int64 = parsePublished(s).toUnix
 
 suite "feed parsing":
   test "rss item fields":
@@ -51,10 +54,10 @@ suite "feed parsing":
     check items[0].author == "Max"
     check items[0].published == dateTime(2026, mOct, 5, 5, 12, 0, zone = utc()).toTime.toUnix
   test "dates":
-    check parseFeedDate("Tue, 06 Oct 2026 00:00:00 GMT") == dateTime(2026, mOct, 6, zone = utc()).toTime.toUnix
-    check parseFeedDate("2026-10-05T23:30:00Z") == dateTime(2026, mOct, 5, 23, 30, zone = utc()).toTime.toUnix
-    check parseFeedDate("2026-10-05T23:30:00.123-05:00") == dateTime(2026, mOct, 6, 4, 30, zone = utc()).toTime.toUnix
-    check parseFeedDate("garbage") == 0
+    check dateOf("Tue, 06 Oct 2026 00:00:00 GMT") == dateTime(2026, mOct, 6, zone = utc()).toTime.toUnix
+    check dateOf("2026-10-05T23:30:00Z") == dateTime(2026, mOct, 5, 23, 30, zone = utc()).toTime.toUnix
+    check dateOf("2026-10-05T23:30:00.123-05:00") == dateTime(2026, mOct, 6, 4, 30, zone = utc()).toTime.toUnix
+    check dateOf("garbage") == 0
   test "html to text":
     check htmlToText("<p>Eins &amp; zwei</p><p>Drei<br>vier</p>") == "Eins & zwei\n\nDrei vier"
     check htmlToText("<script>x()</script><style>p{}</style>Nur Text") == "Nur Text"

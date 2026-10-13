@@ -36,14 +36,13 @@ proc generate*(s: Settings, st: var State, id: string, typ: EditionType): bool =
       st.lastSource = BuiltinLabel
       logLine "  feed source: own fetch (" & viaDaemon.reason & ")"
       for f in s.feeds:
-        let r = httpGet(f.url, 12000, 3_000_000)
-        if r.status == 200 and r.body.len > 0:
-          let parsed = parseFeed(r.body, f.name, 30)
-          logLine "  " & f.name & ": " & $parsed.len & " items"
-          if parsed.len > 0: inc okFeeds
-          items.add parsed
+        let r = fetchFeed(f.url, f.name, 30)
+        if r.status == 200 and r.items.len > 0:
+          logLine "  " & f.name & ": " & $r.items.len & " items"
+          inc okFeeds
+          items.add r.items
         else:
-          logLine "  " & f.name & ": FAILED (status " & $r.status & ")"
+          logLine "  " & f.name & ": FAILED (status " & $r.status & (if r.err.len > 0: ", " & r.err else: "") & ")"
     if okFeeds == 0: return false
 
     # 2. editor

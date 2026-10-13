@@ -411,7 +411,7 @@ proc ingest(job: ptr Job) =
   dec pending
   var added = 0
   if job.status == 200 and job.bodyLen > 0 and idx < st.feeds.len:
-    let parsed = parseFeed(normalizeEncoding(bodyString(job)), nowTs)
+    let parsed = parseFeed(bodyString(job), nowTs)
     if st.feeds[idx].name.len == 0 and parsed.title.len > 0:
       st.feeds[idx].name = parsed.title
       saveConfig(st)

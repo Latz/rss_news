@@ -81,14 +81,10 @@ proc workerMain(id: int) {.thread.} =
       release(gLock)
       if kind == 1:
         var res = FeedResult(feed: fj)
-        let r = httpGet(fj.url, 5_000_000, 15000,
-                        "application/rss+xml, application/atom+xml, application/xml, text/xml, */*")
-        if r.ok:
-          res.items = parseFeed(r.body)
-          res.ok = res.items.len > 0
-          if not res.ok: res.err = "no items"
-        else:
-          res.err = r.err
+        let r = fetchFeed(fj.url)
+        res.ok = r.ok
+        res.items = r.items
+        res.err = r.err
         push(gFeedRes, res, WmFeedDone)
       else:
         var res = ImageResult(id: ij.id)

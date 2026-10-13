@@ -6,7 +6,7 @@ Shared RSS/Atom/JSON Feed loader for MidashiGawa (Windows, Wayland) and Newsboar
 |---|---|
 | `types` | `FeedItem`, `FeedState`, `FeedResult` |
 | `identity` | de-dup keys (`headlineKey` for any article type, `contentKey`, `itemKey`) |
-| `parser` | one-call `parseFeed(raw, contentType)`: charset + parse, no network |
+| `parser` | one-call `parseFeed(raw, contentType, keepHtml = false)`: charset + parse, no network. `FeedItem.author` is always filled; `keepHtml = true` also fills `FeedItem.html` with the raw markup of the full content (for programs that render Markdown/rich text) |
 | `feedparse`, `feedbody`, `jsonfeed` | RSS 2.0/1.0/Atom (also 0.3) and JSON Feed 1/1.1 parsing, dates, XML repair, editorial order, lead images, diagnosis of non-feed responses |
 | `htmlsanitize` | tags to plain text, image URL helpers, `findPageImage` |
 | `fetchschedule` | pure backoff/due/merge logic |

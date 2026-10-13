@@ -7,7 +7,7 @@ from std/unicode import runeLen, toLower, toUpper
 import feedlink
 from feedbackend import FeedMode, DaemonSetting, FeedInfo, fmBuiltin, fmDaemon, dsAuto, dsNever, dsRemote
 from feedsdb import DbArticle
-import types, feedparse, http, gfx, analytics, daemonfeed, ai, uitypes, platform
+import types, feedload, http, gfx, analytics, daemonfeed, ai, uitypes, platform
 
 # ---------------------------------------------------------------- constants
 const
@@ -130,18 +130,13 @@ proc mark*(name: string) =
 proc doFetch(job: Job): FetchResult =
   let t0 = epochTime()
   result.url = job.url
-  let r = httpGet(job.url, job.etag, job.lastMod)
+  let r = loadFeed(job.url, job.etag, job.lastMod, nowUnix())
+  result.ok = r.ok
+  result.notModified = r.notModified
+  result.err = r.err
   result.etag = r.etag
   result.lastMod = r.lastMod
-  if r.status == 304:
-    result.ok = true
-    result.notModified = true
-  elif r.err.len > 0:
-    result.err = r.err
-  else:
-    result.items = parseFeed(r.body, job.url, nowUnix())
-    result.ok = result.items.len > 0
-    if not result.ok: result.err = "no entries"
+  result.items = r.items
   result.ms = int((epochTime() - t0) * 1000)
 
 proc workerMain(id: int) {.thread.} =

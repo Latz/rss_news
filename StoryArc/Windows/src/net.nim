@@ -1,8 +1,10 @@
-## Background feed fetching over WinHTTP (system TLS/proxy, transparent gzip/deflate).
+## Background feed fetching through feedcore (WinHTTP backend: system TLS/proxy, gzip/deflate/brotli).
 ## Workers parse the feed themselves and hand the main thread a plain-text
 ## payload (store line format) through a shared-heap buffer, so no Nim heap
 ## objects cross threads.
-import winim/lean, winim/inc/winhttp
+import std/tables
+import winim/lean
+import feedcore/http
 import rss
 
 const WM_FEED* = WM_APP + 1
@@ -14,46 +16,6 @@ type
     url*: array[600, char]
     pending*: ptr int
 
-proc httpGet(url: string): string =
-  let wurl: LPWSTR = url
-  var hostBuf: array[256, WCHAR]
-  var pathBuf: array[2048, WCHAR]
-  var extraBuf: array[2048, WCHAR]
-  var uc: URL_COMPONENTS
-  uc.dwStructSize = DWORD(sizeof(uc))
-  uc.lpszHostName = addr hostBuf[0]
-  uc.dwHostNameLength = 255
-  uc.lpszUrlPath = addr pathBuf[0]
-  uc.dwUrlPathLength = 2047
-  uc.lpszExtraInfo = addr extraBuf[0]
-  uc.dwExtraInfoLength = 2047
-  if WinHttpCrackUrl(wurl, 0, 0, addr uc) == 0: return ""
-  let session = WinHttpOpen(L"StoryArc/1.0", 4, nil, nil, 0)
-  if session == nil: return ""
-  defer: discard WinHttpCloseHandle(session)
-  discard WinHttpSetTimeouts(session, 5000, 5000, 10000, 20000)
-  let conn = WinHttpConnect(session, addr hostBuf[0], uc.nPort, 0)
-  if conn == nil: return ""
-  defer: discard WinHttpCloseHandle(conn)
-  let path = $cast[LPWSTR](addr pathBuf[0]) & $cast[LPWSTR](addr extraBuf[0])
-  let wpath: LPWSTR = (if path.len == 0: "/" else: path)
-  let flags = if uc.nScheme == 2: DWORD(0x00800000) else: 0 # WINHTTP_FLAG_SECURE
-  let req = WinHttpOpenRequest(conn, L"GET", wpath, nil, nil, nil, flags)
-  if req == nil: return ""
-  defer: discard WinHttpCloseHandle(req)
-  var decomp = DWORD(3) # gzip | deflate
-  discard WinHttpSetOption(req, 118, addr decomp, DWORD(sizeof(decomp)))
-  let hdr: LPWSTR = "Accept: application/rss+xml, application/atom+xml, application/xml, text/xml, */*"
-  if WinHttpSendRequest(req, hdr, DWORD(-1), nil, 0, 0, 0) == 0: return ""
-  if WinHttpReceiveResponse(req, nil) == 0: return ""
-  var buf: array[32768, char]
-  while result.len < 8_000_000:
-    var got: DWORD
-    if WinHttpReadData(req, addr buf[0], DWORD(buf.len), addr got) == 0 or got == 0: break
-    let old = result.len
-    result.setLen(old + int(got))
-    copyMem(addr result[old], addr buf[0], int(got))
-
 proc scrub(s: string): string =
   result = s
   for c in result.mitems:
@@ -62,8 +24,11 @@ proc scrub(s: string): string =
 proc worker(job: ptr FetchJob) {.thread.} =
   var payload = ""
   try:
-    let xml = httpGet($cast[cstring](addr job.url[0]))
-    for it in parseFeed(xml):
+    let session = openSession("StoryArc/1.0")
+    defer: closeSession(session)
+    let resp = httpGet(session, $cast[cstring](addr job.url[0]), 20000)
+    let items = if resp.statusCode == 200: parseFeed(resp.body, resp.headers.getOrDefault("content-type")) else: @[]
+    for it in items:
       payload.add $it.ts & '\t' & $job.feed & '\t' & scrub(it.link) & '\t' & scrub(it.title) &
                   '\t' & scrub(it.summary) & '\n'
   except CatchableError:

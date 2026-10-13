@@ -12,12 +12,13 @@ import ./[types, charset, feedbody]
 export types, feedbody.PublishedDateFormats, feedbody.parsePublished
 
 proc parseFeed*(raw: string, contentType = "", maxItems = 0, maxAgeSecs = 0,
-                feedUrl = ""): tuple[items: seq[FeedItem], ok: bool, error: string] =
+                feedUrl = "", keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
   ## `raw` is the response body as received (decompressed, not yet in UTF-8).
   ## `contentType` is the Content-Type header if known (its charset= wins).
   ## maxItems/maxAgeSecs of 0 mean "no limit". `feedUrl` is stamped on every
-  ## item (needed for de-dup keys). Never raises.
+  ## item (needed for de-dup keys). `keepHtml`: also fill FeedItem.html with the raw markup of the full
+  ## content (off by default: it can be large). Never raises.
   let prefix = raw[0 ..< min(1024, raw.len)]
-  result = parseFeedBody(transcodeToUtf8(raw, detectCharset(contentType, prefix)), maxItems, maxAgeSecs)
+  result = parseFeedBody(transcodeToUtf8(raw, detectCharset(contentType, prefix)), maxItems, maxAgeSecs, keepHtml)
   if result.ok and feedUrl.len > 0:
     for item in result.items.mitems: item.feedUrl = feedUrl

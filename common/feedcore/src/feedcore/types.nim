@@ -7,6 +7,7 @@ import std/times
 
 const MaxServerHintSec* = 6 * 3600 ## cap of FeedState.serverHintSec: a server cannot park a feed for longer
 const MaxBodyBytes* = 1200 ## cap of FeedItem.body (plain text, cut on a UTF-8 boundary)
+const MaxHtmlBytes* = 400_000 ## cap of FeedItem.html
 
 type
   FeedItem* = object
@@ -24,6 +25,8 @@ type
     hasGeo*: bool         # the item carries explicit coordinates (georss:point / geo:lat+geo:long)
     geoLat*, geoLon*: float  # valid only when hasGeo (always inside -90..90 / -180..180)
     categories*: seq[string]  # <category> text (RSS) / term (Atom), plain text, empty ones dropped
+    author*: string       # dc:creator / author (RSS), author/name (Atom), plain text, "" if none
+    html*: string         # raw markup of the full content (content:encoded / Atom content, else description/summary); only filled when the caller asks for it (parseFeed keepHtml = true)
 
   FeedState* = object
     ## Per-feed HTTP-caching/backoff state; apps persist it keyed by feed URL.
