@@ -2,7 +2,7 @@ import std/[strutils]
 import unittest2
 import std/[times, algorithm]
 from feedcore/parser import parsePublished
-import ../src/[types, anim, selection, feeds, config]
+import ../src/[types, anim, selection, feeds, config, theme, layout]
 
 proc parseDate(s: string): int64 = parsePublished(s).toUnix
 
@@ -83,3 +83,159 @@ suite "config":
     check f.len == 2
     check f[0].name == "Heise"
     check f[1].name == "example.com"
+
+suite "text":
+  test "decodeEntities":
+    check decodeEntities("a &amp; b &lt;c&gt; &quot;d&quot; &#65;&#x42;") == "a & b <c> \"d\" AB"
+    check decodeEntities("x &unknown; y &") == "x &unknown; y &"
+    check decodeEntities("plain") == "plain"
+  test "stripTags keeps a lone <":
+    check collapseWs(stripTags("<p>one</p><br/>two")) == "one two"
+    check stripTags("3 < 4") == "3 < 4"
+  test "cleanText unwraps CDATA, tags and entities":
+    check cleanText("<![CDATA[<b>Gro&amp;szlig;</b>  Test]]>") == "Gro&szlig; Test"
+    check cleanText("  a \n\t b \xA0 c ") == "a b c"
+  test "summarize":
+    check summarize("") == ""
+    check summarize("Erster Satz hier ist lang genug. Zweiter Satz folgt hier. Dritter Satz.") ==
+      "Erster Satz hier ist lang genug. Zweiter Satz folgt hier."
+    check summarize("Titel: Der Rest des Textes.", "Titel") == "Der Rest des Textes."
+    let long = summarize(repeat("wort ", 100))
+    check long.len <= 175
+    check long.endsWith("…")
+  test "priorityFromTitle":
+    check priorityFromTitle("EILMELDUNG: x") == plBreaking
+    check priorityFromTitle("+++ x +++") == plBreaking
+    check priorityFromTitle("Live: Debatte") == plBreaking
+    check priorityFromTitle("Ruhiger Tag") == plNormal
+
+suite "scoring":
+  let now = 1_000_000'i64
+  test "newer scores higher, priority weighs more":
+    let fresh = HeadlineItem(pubTime: now, priority: plNormal)
+    let old = HeadlineItem(pubTime: now - 24 * 3600, priority: plNormal)
+    check scoreOf(fresh, now) > scoreOf(old, now)
+    check scoreOf(HeadlineItem(pubTime: now, priority: plBreaking), now) >
+          scoreOf(HeadlineItem(pubTime: now, priority: plHigh), now)
+    check scoreOf(HeadlineItem(pubTime: now, priority: plLow), now) <
+          scoreOf(fresh, now)
+  test "more publishers add up to a cap":
+    let one = scoreOf(HeadlineItem(pubTime: now, publishers: @["a"]), now)
+    let two = scoreOf(HeadlineItem(pubTime: now, publishers: @["a", "b"]), now)
+    let ten = scoreOf(HeadlineItem(pubTime: now, publishers: @["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]), now)
+    check two > one
+    check ten - one <= 0.9'f32 + 0.001'f32
+  test "impressions and cooldown lower the score":
+    let base = HeadlineItem(pubTime: now, priority: plNormal)
+    var seen = base
+    seen.impressionCount = 2
+    check scoreOf(seen, now) < scoreOf(base, now)
+    var recent = base
+    recent.lastShownTimestamp = now - 10
+    var earlier = base
+    earlier.lastShownTimestamp = now - 3600
+    check scoreOf(recent, now) < scoreOf(earlier, now)
+  test "a tie goes to the one shown longest ago":
+    var items = @[
+      HeadlineItem(id: "a", pubTime: now, lastShownTimestamp: now - 3600),
+      HeadlineItem(id: "b", pubTime: now, lastShownTimestamp: now - 7200),
+      HeadlineItem(id: "c", pubTime: now, lastShownTimestamp: now - 3600)]
+    check pickNext(items, 2, now) == 1
+
+suite "clustering edge cases":
+  let now = 2_000_000'i64
+  proc item(id, title, pub: string, age: int64, prio = plNormal): HeadlineItem =
+    HeadlineItem(id: id, title: title, publisher: pub, publishers: @[pub], url: id, pubTime: now - age, priority: prio)
+  test "duplicate URLs are dropped":
+    let m = mergeClusters(@[item("u1", "Erste Meldung heute morgen", "A", 100),
+                            item("u1", "Erste Meldung heute morgen", "B", 200)], now)
+    check m.len == 1
+  test "older than 48 hours is dropped":
+    let m = mergeClusters(@[item("u1", "Alte Meldung ganz alt", "A", 49 * 3600)], now)
+    check m.len == 0
+  test "older than 24 hours becomes low priority":
+    let m = mergeClusters(@[item("u1", "Gestrige Meldung von gestern", "A", 25 * 3600)], now)
+    check m.len == 1
+    check m[0].priority == plLow
+  test "similar titles of one publisher are merged without listing it twice":
+    let m = mergeClusters(@[item("u1", "Bundestag beschliesst neues Gesetz heute", "A", 100),
+                            item("u2", "Bundestag beschliesst neues Gesetz heute morgen", "A", 200)], now)
+    check m.len == 1
+    check m[0].publishers == @["A"]
+  test "unrelated titles stay apart, newest first":
+    let m = mergeClusters(@[item("u1", "Wetter morgen sonnig warm", "A", 500),
+                            item("u2", "Börse schliesst deutlich höher", "B", 100)], now)
+    check m.len == 2
+    check m[0].id == "u2"
+  test "at most 200 items":
+    var many: seq[HeadlineItem]
+    for i in 0 ..< 300:
+      many.add item("u" & $i, "Meldung " & $i & " " & $(i * 7919) & " einzigartig" & repeat("x", i), "A", int64(i))
+    check mergeClusters(many, now).len == 200
+
+suite "theme":
+  proc lum(c: Color): float = 0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b
+  test "palettes follow the flag":
+    check paletteFor(true).dark
+    check not paletteFor(false).dark
+  test "text contrasts with the glass in both palettes":
+    for p in [DarkPalette, LightPalette]:
+      for text in [p.ink, p.summary, p.pillText]:
+        check abs(lum(text) - lum(p.tint)) > 0.6
+  test "dark is dark, light is light":
+    check lum(DarkPalette.tint) < 0.2
+    check lum(LightPalette.tint) > 0.8
+    check lum(DarkPalette.ink) > lum(DarkPalette.tint)
+    check lum(LightPalette.ink) < lum(LightPalette.tint)
+
+suite "layout":
+  test "heightAt runs from the collapsed to the expanded height":
+    check heightAt(0) == H0.float
+    check heightAt(1) == H1.float
+    check heightAt(0.5) > H0.float and heightAt(0.5) < H1.float
+    check heightAt(0.3) < heightAt(0.6)
+  test "flipsUp: only near the bottom, and only with room above":
+    # work area 27 .. 1080
+    check not flipsUp(100, 158, 66, 27, 1080)            # plenty of room below
+    check not flipsUp(922, 158, 66, 27, 1080)            # exactly fits
+    check flipsUp(923, 158, 66, 27, 1080)                # one pixel too low
+    check flipsUp(1014, 158, 66, 27, 1080)               # collapsed widget at the very bottom
+    check not flipsUp(50, 158, 66, 100, 150)             # no room above either: stay put
+    check not flipsUp(60, 158, 66, 27, 100)              # small screen: header would leave the top
+  test "popover and button move above the header when flipped":
+    check popoverOffset(false) == 0
+    check popoverOffset(true) == -H0.float
+    let down = buttonBox(false)
+    let up = buttonBox(true)
+    check up.top == down.top - H0.float
+    check up.bottom - up.top == down.bottom - down.top
+    check up.bottom <= H1.float - H0.float           # inside the popover area above the header
+  test "the header stays at one place in the tall window while the content grows":
+    for step in 0 .. 20:
+      let h = heightAt(step / 20)
+      for flip in [false, true]:
+        check abs(contentTop(flip, h) + headerOffset(flip, h) - (H1 - H0).float) < 1e-9
+  test "the content fits into the tall window":
+    for step in 0 .. 20:
+      let h = heightAt(step / 20)
+      for flip in [false, true]:
+        check contentTop(flip, h) >= 0
+        check contentTop(flip, h) + h <= (2 * H1 - H0).float + 1e-9
+  test "tall window round trip":
+    for scale in 1 .. 3:
+      let t = tallWindow(500, scale)
+      check t.height == (2 * H1 - H0) * scale
+      check baseFromTall(t.y, scale) == 500
+  test "windowTop grows upwards when flipped and keeps the bottom edge":
+    let bottom = 1000 + 66
+    for hpx in [66, 100, 158]:
+      check windowTop(1000, hpx, 66, true, 27, 1080) + hpx == bottom
+  test "windowTop pushes a window that does not fit up, and not above the work area":
+    check windowTop(100, 158, 66, false, 27, 1080) == 100
+    check windowTop(990, 158, 66, false, 27, 1080) == 1080 - 158
+    check windowTop(10, 158, 66, false, 27, 100) == 27
+  test "baseFromWindow undoes windowTop":
+    for flip in [false, true]:
+      for hpx in [66, 120, 158]:
+        let y = windowTop(600, hpx, 66, flip, 27, 1080)
+        check baseFromWindow(y, hpx, 66, flip) == 600

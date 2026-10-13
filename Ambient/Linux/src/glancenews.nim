@@ -4,7 +4,7 @@
 import std/[strutils, locks, monotimes, times, tables, os]
 import gtk4, pangoextra, x11win
 import feedlink, feedbackend
-import types, anim, selection, feeds, config, daemonfeed, theme, sysdark
+import types, anim, selection, feeds, config, daemonfeed, theme, sysdark, layout
 
 const
   TIMER_ANIM = 1
@@ -14,9 +14,6 @@ const
   TIMER_PLACE = 5
   TIMER_THEME = 6
   RefreshMs = 10 * 60 * 1000
-  WinW = 380.0
-  H0 = 66.0
-  H1 = 158.0
   Radius = 8.0
   AppId = "de.latz.glancenews"
   CssText = """
@@ -97,19 +94,17 @@ proc accentColor(p: PriorityLevel): Rgba =
   of plHigh: col(0.25, 0.55, 1.0, 1)
   else: col(0.60, 0.60, 0.64, 1)
 
-proc heightDip(): float = H0 + (H1 - H0) * easeOutCubic(expandP.float32).float
+proc heightDip(): float = heightAt(expandP)
 
 proc winOff(): float =
   ## Compositing: the window is tall enough for both directions and never changes its geometry (a resize would
   ## show the old picture for a frame). The header slot is always at the same place (H1 - H0 from the window top);
   ## the content grows down from it, or up from it when flipped.
-  if fullWin: (if flipUp: H1 - heightDip() else: H1 - H0) else: 0.0
+  if fullWin: contentTop(flipUp, heightDip()) else: 0.0
 
-proc popOff(): float = (if flipUp: -H0 else: 0.0)   ## flipped: the popover sits above the header
+proc popOff(): float = popoverOffset(flipUp)
 
-proc btnRect(): Rect =
-  let o = popOff()
-  (WinW - 96, 122.0 + o, WinW - 12, 146.0 + o)
+proc btnRect(): Rect = buttonBox(flipUp)
 
 proc syncBase(): float =
   ## X11: picks up where the window manager left the window (after a drag); returns the monitor scale.
@@ -120,8 +115,8 @@ proc syncBase(): float =
   let p = x11Pos(window)
   if p.ok and placed and lastH > 0:
     baseX = p.x
-    baseY = if fullWin: p.y + int((H1 - H0) * sf.float + 0.5)
-            elif flipUp: p.y + lastH - int(H0 * sf.float + 0.5) else: p.y
+    baseY = if fullWin: baseFromTall(p.y, sf)
+            else: baseFromWindow(p.y, lastH, H0 * sf, flipUp)
     lastY = p.y
   sf.float
 
@@ -306,20 +301,18 @@ proc applyLayout() =
     # there is room; the window manager only ever keeps the top-left corner, so the window is moved with it
     let wa = x11WorkArea(window)
     if wa.ok:
-      let sf = wa.scale.float
-      let h0 = int(H0 * sf + 0.5)
-      let full = int(H1 * sf + 0.5)
-      flipUp = baseY + full > wa.area.bottom and baseY + h0 - full >= wa.area.top
-      let hpx = if fullWin: int((2 * H1 - H0) * sf + 0.5) else: int(h * sf + 0.5)
-      var y = if fullWin: baseY - int((H1 - H0) * sf + 0.5) else: (if flipUp: baseY + h0 - hpx else: baseY)
-      if not fullWin and not flipUp and y + hpx > wa.area.bottom: y = max(wa.area.top, wa.area.bottom - hpx)
+      let sf = wa.scale
+      flipUp = flipsUp(baseY, H1 * sf, H0 * sf, wa.area.top, wa.area.bottom)
+      let tall = tallWindow(baseY, sf)
+      let hpx = if fullWin: tall.height else: int(h * sf.float + 0.5)
+      let y = if fullWin: tall.y else: windowTop(baseY, hpx, H0 * sf, flipUp, wa.area.top, wa.area.bottom)
       # one request for position and size; with the tall compositing window it is only sent once
       if hpx != lastH or y != lastY:
         lastH = hpx
         lastY = y
-        x11MoveResize(window, baseX, y, int(WinW * sf + 0.5), hpx)
+        x11MoveResize(window, baseX, y, WinW * sf, hpx)
       if fullWin:   # the transparent rest of the window must not catch the pointer
-        x11SetInputRect(window, 0, int(winOff() * sf), int(WinW * sf + 0.5), int(h * sf + 0.5), wa.scale)
+        x11SetInputRect(window, 0, int(winOff() * sf.float), WinW * sf, int(h * sf.float + 0.5), sf)
   if not placed:   # under X11 the window is sized by Xlib above (one request with the position), not by GTK
     gtk_widget_set_size_request(area, WinW.cint, cint(h + 0.5))
   gtk_widget_queue_draw(area)

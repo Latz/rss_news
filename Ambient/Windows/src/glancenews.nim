@@ -9,7 +9,7 @@ import winim/inc/uxtheme
 import winim/inc/shellapi
 import wingpu
 import feedlink, feedbackend
-import types, anim, selection, feeds, config, wstr, daemonfeed, theme
+import types, anim, selection, feeds, config, wstr, daemonfeed, theme, layout
 
 const
   WM_FETCHED = WM_APP + 1
@@ -20,9 +20,9 @@ const
   TIMER_REFRESH = 4
   TIMER_THEME = 5
   RefreshMs = 10 * 60 * 1000
-  WinW = 380'f32
-  H0 = 66'f32
-  H1 = 158'f32
+  WinW = float32(layout.WinW)   # the geometry is shared with Linux (layout.nim), here as float32
+  H0 = float32(layout.H0)
+  H1 = float32(layout.H1)
   Radius = 8'f32
   IDM_PIN = 101
   IDM_NEXT = 102
@@ -106,13 +106,13 @@ proc accentColor(p: PriorityLevel): ColorF =
   of plHigh: col(0.25, 0.55, 1.0, 1)
   else: col(0.60, 0.60, 0.64, 1)
 
-proc heightDip(): float32 = H0 + (H1 - H0) * easeOutCubic(expandP)
+proc heightDip(): float32 = float32(heightAt(expandP.float))
 
-proc popOff(): float32 = (if flipUp: -H0 else: 0'f32)   ## flipped: the popover sits above the header
+proc popOff(): float32 = float32(popoverOffset(flipUp))   ## flipped: the popover sits above the header
 
 proc btnRect(): RectF =
-  let o = popOff()
-  RectF(left: WinW - 96, top: 122 + o, right: WinW - 12, bottom: 146 + o)
+  let b = buttonBox(flipUp)
+  RectF(left: float32(b.left), top: float32(b.top), right: float32(b.right), bottom: float32(b.bottom))
 
 proc openUrl(u: string) =
   if not (u.startsWith("http://") or u.startsWith("https://")): return
@@ -198,7 +198,7 @@ proc draw() =
   fillRect(ctx, 0, 10, 3, h - 10, accent)
 
   # header with morph
-  let hy = if flipUp: h - H0 else: 0'f32   # header offset: at the bottom edge when flipped
+  let hy = float32(headerOffset(flipUp, h.float))   # header offset: at the bottom edge when flipped
   pushClip(ctx, 4, hy, WinW, hy + H0)
   if morphing:
     let t = clamp01(float32(tick() - morphStart) / float32(MorphMs))
@@ -251,9 +251,8 @@ proc applyLayout() =
   let h0px = int32(H0 * scale + 0.5)
   let fullPx = int32(H1 * scale + 0.5)
   # expanded, the widget would leave the work area at the bottom: grow upwards (header stays put) if there is room
-  flipUp = baseY + fullPx > wa.bottom and baseY + h0px - fullPx >= wa.top
-  var y = if flipUp: baseY + h0px - hpx else: baseY
-  if not flipUp and y + hpx > wa.bottom: y = max(wa.top, wa.bottom - hpx)
+  flipUp = flipsUp(baseY, fullPx, h0px, wa.top, wa.bottom)
+  let y = int32(windowTop(baseY, hpx, h0px, flipUp, wa.top, wa.bottom))
   if r.bottom - r.top != hpx or r.top != y:
     SetWindowPos(hwnd, 0, r.left, y, wpx, hpx, SWP_NOZORDER or SWP_NOACTIVATE)
     if not win11Backdrop:
@@ -488,7 +487,7 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
       if dragMoved:
         var r: RECT
         GetWindowRect(h, addr r)
-        baseY = if flipUp: r.bottom - int32(H0 * scale + 0.5) else: r.top
+        baseY = int32(baseFromWindow(r.top, r.bottom - r.top, int32(H0 * scale + 0.5), flipUp))
         applyLayout()
         saveWindowState()
       elif st.currentIndex in 0 ..< st.headlines.len:

@@ -11,5 +11,7 @@ requires "unittest2 >= 0.3.0"  # test runner (tests only)
 task release, "Build the optimized GUI binary":
   exec "nim c -d:release -d:danger --opt:size --mm:arc --threads:on --app:gui -d:strip -d:useMalloc --passL:-s -o:glancenews.exe src/glancenews.nim"
 
-task test, "Run core logic tests":
-  exec "nim c -r --mm:arc --threads:on --path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src -o:tests/test_core.exe ../common/tests/test_core.nim"
+task test, "Run the shared core tests (../common/tests)":
+  let paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/feeddaemonclient/src"
+  for t in ["test_core", "test_daemonfeed"]:
+    exec "nim c -r --mm:arc --threads:on " & paths & " -o:tests/" & t & ".exe ../common/tests/" & t & ".nim"
