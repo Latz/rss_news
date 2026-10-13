@@ -202,11 +202,11 @@ proc rebuildShown() =
   shown.setLen(g.n)
   for i in 0 ..< g.n: shown[i] = typeOn[g.info[i].kind]
 
-proc startSim() =
+proc startSim(heat = 0'f32) =
   ## The simulation advances inside WM_PAINT: EndDraw waits for the display, so frames are paced by it, and while
   ## the layout sleeps nothing is invalidated (the message loop idles).
   if frozen or g.n == 0: return
-  g.kick()
+  if heat > 0: g.kick(heat)                               # a snapshot has already kicked with its own heat
   simRunning = true
   invalidate()
 
@@ -808,7 +808,7 @@ proc onKey(vk: int) =
     invalidate()
   of VK_SPACE:
     frozen = not frozen
-    if frozen: stopSim() else: startSim()
+    if frozen: stopSim() else: startSim(0.08)
     status = if frozen: "Layout frozen (Space to continue)" else: status
     invalidate()
   of 0x52, VK_F5:                                         # R
