@@ -4,32 +4,8 @@
 import winim/lean
 from std/math import ceil
 import wingpu
-export wingpu
-
-type
-  Brush* = enum
-    ## Every solid-colour brush the window draws with, recreated whenever the
-    ## colour palette (light/dark theme) changes; see `setBrushColors`. The
-    ## order is the order of the colours passed to initGpu (palette.brushColors).
-    brNew,       ## a headline marked as new/unread
-    brOld,       ## a headline older than the "fresh" cutoff (faded)
-    brNormal,    ## a regular (not new, not old, not highlighted) headline
-    brAccent,    ## the window's border accent stripe
-    brHamBg,     ## background of the hamburger-menu icon button
-    brHamIcon,   ## the hamburger icon's bars
-    brLoad,      ## the "loading..." placeholder text shown before any feed data arrives
-    brHighlight, ## a headline matching one of the user's highlight keywords
-    ## newsboard glass look (all carry an alpha channel):
-    brTint,       ## window surface, translucent so the blur shows through
-    brGlass,      ## card / pill fill
-    brGlassHover, ## hovered card / pill fill
-    brGlassBorder, ## 1px rim of cards and of the window
-    brSpecular,   ## light edge along the top of a card
-    brShadow,     ## soft drop shadow layer under cards
-    brAccentSoft, ## translucent accent: the active tab pill
-    brSkeleton,   ## placeholder bars while the first feeds load (stacked 1..4 times for the shimmer)
-    brIconDim,    ## resting settings icon: the muted text colour, dimmed further
-    brPanel       ## nearly opaque window colour: tooltips stay readable however transparent the window is
+import newsboard/ui/boardtypes
+export wingpu, boardtypes
 
 proc `[]`*(brushes: seq[ComP], role: Brush): ComP =
   ## `gpu.brushes[brNew]`: the brush of a role.
@@ -60,10 +36,6 @@ type
   Matrix3x2 = object
     ## D2D1_MATRIX_3X2_F
     m11, m12, m21, m22, dx, dy: float32
-
-  DecodedImage* = object
-    width*, height*: int32   ## 0 = nothing decoded
-    pixels*: seq[byte]       ## premultiplied BGRA, width * height * 4 bytes
 
 let
   ClsidWicImagingFactory = ComGuid(data1: 0xcacaf262'u32, data2: 0x9370, data3: 0x4615,

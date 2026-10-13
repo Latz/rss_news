@@ -1,0 +1,768 @@
+# German translation of Newsboard.
+msgid ""
+msgstr ""
+"Project-Id-Version: Newsboard\n"
+"Language: de\n"
+"X-Language-Name: Deutsch\n"
+"X-Decimal-Separator: ,\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+#: newsboard.nim
+msgid "AI off – local ranking"
+msgstr "KI aus – lokale Sortierung"
+
+#: newsboard.nim
+msgid "AI unreachable – local ranking"
+msgstr "KI nicht erreichbar – lokale Sortierung"
+
+#: newsboard.nim
+msgid "AI active · {0}"
+msgstr "KI aktiv · {0}"
+
+#: newsboard.nim
+msgid "AI active"
+msgstr "KI aktiv"
+
+#: newsboard.nim
+msgid "AI is rating {0} new story…"
+msgid_plural "AI is rating {0} new stories…"
+msgstr[0] "KI bewertet {0} neue Meldung…"
+msgstr[1] "KI bewertet {0} neue Meldungen…"
+
+#: newsboard.nim
+msgid "Embeddings for {0} story…"
+msgid_plural "Embeddings for {0} stories…"
+msgstr[0] "Embeddings für {0} Meldung…"
+msgstr[1] "Embeddings für {0} Meldungen…"
+
+#: newsboard.nim
+msgid "{0} grouped by embedding"
+msgstr "{0} per Embedding gebündelt"
+
+#: newsboard.nim
+msgid "Embeddings failed ({0}) – the AI groups on its own"
+msgstr "Embeddings fehlgeschlagen ({0}) – KI clustert allein"
+
+#: newsboard.nim
+msgid "AI error ({0}) – local ranking"
+msgstr "KI-Fehler ({0}) – lokale Sortierung"
+
+#: newsboard.nim
+msgid "feeds.json could not be saved"
+msgstr "feeds.json konnte nicht gespeichert werden"
+
+#: newsboard.nim
+msgid "AI PROMPT (next request, {0} open stories)"
+msgstr "KI-PROMPT (nächste Anfrage, {0} offene Meldungen)"
+
+#: newsboard.nim
+msgid "AI PROMPT (example with the {0} newest stories – nothing open)"
+msgstr "KI-PROMPT (Beispiel mit den {0} neuesten Meldungen – nichts offen)"
+
+#: newsboard.nim
+msgid "AI PROMPT: no stories yet."
+msgstr "KI-PROMPT: noch keine Meldungen vorhanden."
+
+#: newsboard.nim
+msgid "{0} · model {1}, temperature 0"
+msgstr "{0} · Modell {1}, temperature 0"
+
+#: newsboard.nim
+msgid "({0} characters of request JSON incl. answer schema)"
+msgstr "({0} Zeichen Anfrage-JSON inkl. Antwort-Schema)"
+
+#: newsboard.nim
+msgid "never"
+msgstr "nie"
+
+#. Date and time format of the debug report (Nim date pattern, see the other date format)
+#: newsboard.nim
+msgid "MMM d HH:mm:ss"
+msgstr "dd.MM. HH:mm:ss"
+
+#: newsboard.nim
+msgid "DATA"
+msgstr "DATEN"
+
+#: newsboard.nim
+msgid "folder:   {0}"
+msgstr "Ordner:   {0}"
+
+#: newsboard.nim
+msgid "(missing)"
+msgstr "(fehlt)"
+
+#: newsboard.nim
+msgid "STORIES"
+msgstr "MELDUNGEN"
+
+#: newsboard.nim
+msgid "{0} stored, {1} rated, {2} unrated"
+msgstr "{0} gespeichert, {1} bewertet, {2} unbewertet"
+
+#: newsboard.nim
+msgid "Clicks: {0}, saved/hidden: {1}"
+msgstr "Klicks: {0}, Merken/Ausblenden: {1}"
+
+#: newsboard.nim
+msgid "Last refresh: {0}"
+msgstr "Letzte Aktualisierung: {0}"
+
+#: newsboard.nim
+msgid "AI"
+msgstr "KI"
+
+#: newsboard.nim
+msgid "Enabled: {0}, key present: {1}"
+msgstr "Aktiviert: {0}, Key vorhanden: {1}"
+
+#: newsboard.nim
+msgid "Model: {0}, endpoint: {1}"
+msgstr "Modell: {0}, Endpunkt: {1}"
+
+#: newsboard.nim
+msgid "Min score: {0}, batch: {1}"
+msgstr "Min-Score: {0}, Batch: {1}"
+
+#: newsboard.nim
+msgid "Usage today: {0}"
+msgstr "Nutzung heute: {0}"
+
+#: newsboard.nim
+msgid "Learned: {0} more of this, {1} less of this"
+msgstr "Gelernt: {0} mehr davon, {1} weniger davon"
+
+#: newsboard.nim
+msgid "FEED SOURCE"
+msgstr "FEED-QUELLE"
+
+#: newsboard.nim
+msgid "being determined…"
+msgstr "wird ermittelt…"
+
+#: newsboard.nim
+msgid "FEEDS ({0}, interval {1} min)"
+msgstr "FEEDS ({0}, Intervall {1} min)"
+
+#: newsboard.nim
+msgid "HTTP {0}, consecutive errors: {1}, last success: {2}"
+msgstr "HTTP {0}, Fehler in Folge: {1}, letzter Erfolg: {2}"
+
+#: newsboard.nim daemonfeed.nim
+msgid "DISABLED AUTOMATICALLY"
+msgstr "AUTOMATISCH DEAKTIVIERT"
+
+#: config.nim
+msgid "All"
+msgstr "Alle"
+
+#: config.nim
+msgid "Other"
+msgstr "Sonstiges"
+
+#: daemonfeed.nim
+msgid "Feed daemon no longer reachable – built-in fetching active"
+msgstr "Feed-Daemon nicht mehr erreichbar – Eingebauter Abruf aktiv"
+
+#: daemonfeed.nim
+msgid "Feed daemon found – switching to the feed daemon"
+msgstr "Feed-Daemon gefunden – wechsle zum Feed-Daemon"
+
+#: daemonfeed.nim
+msgid "Built-in fetching"
+msgstr "Eingebauter Abruf"
+
+#: daemonfeed.nim
+msgid "Feed daemon active"
+msgstr "Feed-Daemon aktiv"
+
+#: daemonfeed.nim
+msgid "waiting for sign-in"
+msgstr "wartet auf Anmeldung"
+
+#: daemonfeed.nim
+msgid "last fetch"
+msgstr "letzter Abruf"
+
+#: daemonfeed.nim
+msgid "feeds"
+msgstr "Feeds"
+
+#: daemonfeed.nim
+msgid "unacknowledged"
+msgstr "unquittiert"
+
+#: daemonfeed.nim
+msgid "none yet"
+msgstr "noch keiner"
+
+#: daemonfeed.nim
+msgid "daemon switched off"
+msgstr "Daemon abgeschaltet"
+
+#: daemonfeed.nim
+msgid "daemon not found"
+msgstr "Daemon nicht gefunden"
+
+#: daemonfeed.nim
+msgid "last fetch: {0}, articles at the daemon: {1}"
+msgstr "letzter Abruf: {0}, Artikel beim Daemon: {1}"
+
+#: daemonfeed.nim
+msgid "HTTP {0}, consecutive errors: {1}"
+msgstr "HTTP {0}, Fehler in Folge: {1}"
+
+#: store.nim
+msgid "today {0} tokens ({1} % cached)"
+msgstr "heute {0} Tokens ({1} % gecacht)"
+
+#: store.nim
+msgid "today {0} tokens"
+msgstr "heute {0} Tokens"
+
+#: trend.nim
+msgid "for a few minutes"
+msgstr "seit wenigen Minuten"
+
+#: trend.nim
+msgid "for about {0} min"
+msgstr "seit ca. {0} Min"
+
+#: trend.nim
+msgid "for about {0} h"
+msgstr "seit ca. {0} Std"
+
+#: trend.nim
+msgid "Rising: relevance up from {0} to {1} ({2})."
+msgstr "Aufsteigend: Relevanz von {0} auf {1} gestiegen ({2})."
+
+#: advanceddialog.nim
+msgid "Automatic"
+msgstr "Automatisch"
+
+#: advanceddialog.nim
+msgid "(nothing learned yet)"
+msgstr "(noch nichts gelernt)"
+
+#: advanceddialog.nim
+msgid "Analysis & behaviour"
+msgstr "Analyse & Verhalten"
+
+#: advanceddialog.nim
+msgid "Request a reason for each score"
+msgstr "Begründung zum Score anfordern"
+
+#: advanceddialog.nim
+msgid ""
+"Shown with the main story as “Why: …” and costs additional output tokens."
+msgstr ""
+"Erscheint im Hero als „Warum: …“ und kostet zusätzliche Ausgabe-Tokens."
+
+#: advanceddialog.nim
+msgid "Re-rate all stories"
+msgstr "Alle Meldungen neu bewerten"
+
+#: advanceddialog.nim
+msgid "Nothing to rate (or AI off / no key)."
+msgstr "Nichts zu bewerten (oder KI aus / kein Key)."
+
+#: advanceddialog.nim
+msgid "Re-rating started: {0} story."
+msgid_plural "Re-rating started: {0} stories."
+msgstr[0] "Neubewertung gestartet: {0} Meldung."
+msgstr[1] "Neubewertung gestartet: {0} Meldungen."
+
+#: advanceddialog.nim
+msgid "Uses the current settings and rates the newest stories again."
+msgstr ""
+"Übernimmt dafür die aktuellen Einstellungen und bewertet die neuesten Meldungen erneut."
+
+#: advanceddialog.nim
+msgid "Learned behaviour & history"
+msgstr "Gelerntes Verhalten & Historie"
+
+#: advanceddialog.nim
+msgid "More of this:"
+msgstr "Mehr davon:"
+
+#: advanceddialog.nim
+msgid "Less of this:"
+msgstr "Weniger davon:"
+
+#: advanceddialog.nim
+msgid "Clear click history"
+msgstr "Klick-Verlauf löschen"
+
+#: advanceddialog.nim
+msgid "Click history cleared ({0} entry)."
+msgid_plural "Click history cleared ({0} entries)."
+msgstr[0] "Klick-Verlauf gelöscht ({0} Eintrag)."
+msgstr[1] "Klick-Verlauf gelöscht ({0} Einträge)."
+
+#: advanceddialog.nim
+msgid "Reset learned topics"
+msgstr "Gelernte Themen zurücksetzen"
+
+#: advanceddialog.nim
+msgid "Learned topics reset."
+msgstr "Gelernte Themen zurückgesetzt."
+
+#: advanceddialog.nim
+msgid "Colour scheme"
+msgstr "Farbschema"
+
+#: advanceddialog.nim
+msgid "Dark"
+msgstr "Dunkel"
+
+#: advanceddialog.nim
+msgid "Light"
+msgstr "Hell"
+
+#: advanceddialog.nim
+msgid ""
+"New AI ratings appear in the new language; “Re-rate all stories” updates the existing ones."
+msgstr ""
+"Neue KI-Bewertungen erscheinen in der neuen Sprache; „Alle Meldungen neu bewerten“ aktualisiert die bestehenden."
+
+#: advanceddialog.nim
+msgid "Main window"
+msgstr "Hauptfenster"
+
+#: advanceddialog.nim
+msgid "Opacity"
+msgstr "Deckkraft"
+
+#: advanceddialog.nim
+msgid ""
+"How much of the desktop shows through the main window (100 % = opaque)."
+msgstr ""
+"Wie stark das Hauptfenster den Hintergrund durchscheinen lässt (100 % = undurchsichtig)."
+
+#: advanceddialog.nim
+msgid "Analysis"
+msgstr "Analyse"
+
+#: advanceddialog.nim
+msgid "Learned"
+msgstr "Gelerntes"
+
+#: advanceddialog.nim
+msgid "Appearance"
+msgstr "Darstellung"
+
+#: advanceddialog.nim
+msgid "Tuning"
+msgstr "Stellschrauben"
+
+#: advanceddialog.nim
+msgid "Main story & rows"
+msgstr "Hauptmeldung & Zeilen"
+
+#: advanceddialog.nim
+msgid "Main story at most (hours old)"
+msgstr "Hauptmeldung höchstens (Std. alt)"
+
+#: advanceddialog.nim
+msgid "Main story stays at least (hours)"
+msgstr "Hauptmeldung bleibt mindestens (Std.)"
+
+#: advanceddialog.nim
+msgid "Breaking score that replaces it"
+msgstr "Eilmeldungs-Wertung, die sie ablöst"
+
+#: advanceddialog.nim
+msgid "Age penalty per hour (1/100 point)"
+msgstr "Altersabzug pro Stunde (1/100 Punkt)"
+
+#: advanceddialog.nim
+msgid "Rows below the main story"
+msgstr "Zeilen unter der Hauptmeldung"
+
+#: advanceddialog.nim
+msgid "Do not rate stories older than (hours)"
+msgstr "Meldungen älter als (Std.) nicht bewerten"
+
+#: advanceddialog.nim
+msgid "Stories per request"
+msgstr "Meldungen pro Anfrage"
+
+#: advanceddialog.nim
+msgid "Teaser characters per story"
+msgstr "Teaser-Zeichen pro Meldung"
+
+#: advanceddialog.nim settingsdialog.nim
+msgid "Cancel"
+msgstr "Abbrechen"
+
+#: advanceddialog.nim
+msgid "Advanced settings"
+msgstr "Erweiterte Einstellungen"
+
+#: app.nim
+msgid "Breaking"
+msgstr "Eilmeldung"
+
+#: app.nim
+msgid "Loading feeds…"
+msgstr "Lade Feeds…"
+
+#: app.nim
+msgid "No stories in this category."
+msgstr "Keine Meldungen in dieser Kategorie."
+
+#: app.nim
+msgid "{0} sources"
+msgstr "{0} Quellen"
+
+#: app.nim
+msgid "+ {0} more"
+msgstr "+ {0} weitere"
+
+#: app.nim
+msgid "Why: {0}"
+msgstr "Warum: {0}"
+
+#: app.nim
+msgid "{0} story"
+msgid_plural "{0} stories"
+msgstr[0] "{0} Meldung"
+msgstr[1] "{0} Meldungen"
+
+#: app.nim
+msgid "{0} hidden"
+msgstr "{0} ausgeblendet"
+
+#: app.nim
+msgid "{0} excluded"
+msgstr "{0} ausgeschlossen"
+
+#: app.nim
+msgid "updated {0}"
+msgstr "aktualisiert {0}"
+
+#: app.nim
+msgid "Save – more like this"
+msgstr "Merken – mehr davon"
+
+#: app.nim
+msgid "Hide – less like this"
+msgstr "Ausblenden – weniger davon"
+
+#: app.nim
+msgid "Refresh now"
+msgstr "Jetzt aktualisieren"
+
+#: app.nim
+msgid "Always on top"
+msgstr "Immer im Vordergrund"
+
+#: app.nim
+msgid "Settings…"
+msgstr "Einstellungen…"
+
+#: app.nim
+msgid "Open feeds.json"
+msgstr "feeds.json öffnen"
+
+#: app.nim
+msgid "Open settings.json"
+msgstr "settings.json öffnen"
+
+#: app.nim
+msgid "Quit"
+msgstr "Beenden"
+
+#: debugdialog.nim
+msgid "Close"
+msgstr "Schließen"
+
+#: dialogkit.nim
+msgid "OpenAI-compatible (own URL)"
+msgstr "OpenAI-kompatibel (eigene URL)"
+
+#: dialogkit.nim
+msgid "No valid RSS/Atom feed at this address."
+msgstr "Kein gültiger RSS-/Atom-Feed an dieser Adresse."
+
+#: dialogkit.nim
+msgid "No connection – check the address or the network."
+msgstr "Keine Verbindung – Adresse oder Netzwerk prüfen."
+
+#: dialogkit.nim
+msgid "Not found (404)."
+msgstr "Nicht gefunden (404)."
+
+#: dialogkit.nim
+msgid "The server answers with {0}."
+msgstr "Der Server antwortet mit {0}."
+
+#: dialogkit.nim
+msgid "The feed could not be checked."
+msgstr "Der Feed konnte nicht geprüft werden."
+
+#: dialogkit.nim settingsdialog.nim
+msgid "Error: "
+msgstr "Fehler: "
+
+#: layout.nim
+msgid "just now"
+msgstr "gerade eben"
+
+#. Age of a story in the AI request; {0} = number
+#: layout.nim
+msgid "{0} min ago"
+msgstr "vor {0} Min"
+
+#: layout.nim
+msgid "{0} h ago"
+msgstr "vor {0} Std"
+
+#: layout.nim
+msgid "yesterday"
+msgstr "gestern"
+
+#. Date format of the stories older than two days (Nim date pattern: d = day, M = month number, MMM = English month name)
+#: layout.nim
+msgid "MMM d"
+msgstr "dd.MM."
+
+#: messagedialog.nim
+msgid "Address"
+msgstr "Adresse"
+
+#: settingsdialog.nim
+msgid "No API key given."
+msgstr "Kein API-Key angegeben."
+
+#: settingsdialog.nim
+msgid "New law on the energy transition passed"
+msgstr "Neues Gesetz zur Energiewende beschlossen"
+
+#: settingsdialog.nim
+msgid "Parliament passed a comprehensive package today."
+msgstr "Der Bundestag hat heute ein umfassendes Paket verabschiedet."
+
+#: settingsdialog.nim
+msgid "Local club celebrates anniversary"
+msgstr "Lokaler Verein feiert Jubiläum"
+
+#: settingsdialog.nim
+msgid "Connection OK – the model answers."
+msgstr "Verbindung OK – Modell antwortet."
+
+#: settingsdialog.nim
+msgid "Feed not added"
+msgstr "Feed nicht hinzugefügt"
+
+#: settingsdialog.nim
+msgid "Not a valid http(s) address – or the feed is already in the list."
+msgstr "Keine gültige http(s)-Adresse – oder der Feed ist schon in der Liste."
+
+#: settingsdialog.nim
+msgid "Feed found (“{0}”) – applies with OK."
+msgstr "Feed gefunden („{0}“) – gilt mit OK."
+
+#: settingsdialog.nim
+msgid "Checking feed …"
+msgstr "Prüfe Feed …"
+
+#: settingsdialog.nim
+msgid "Provider"
+msgstr "Anbieter"
+
+#: settingsdialog.nim
+msgid "Enable AI rating"
+msgstr "KI-Bewertung aktivieren"
+
+#: settingsdialog.nim
+msgid "API key"
+msgstr "API-Key"
+
+#: settingsdialog.nim
+msgid "Leave empty to use the environment variable OPENAI_API_KEY"
+msgstr "Leer lassen für Umgebungsvariable OPENAI_API_KEY"
+
+#: settingsdialog.nim
+msgid "Model"
+msgstr "Modell"
+
+#: settingsdialog.nim
+msgid "Interests"
+msgstr "Interessen"
+
+#: settingsdialog.nim
+msgid ""
+"e.g. energy transition, public transport. Matching stories are rated higher."
+msgstr "z. B. Energiewende, ÖPNV. Passende Meldungen werden höher bewertet."
+
+#: settingsdialog.nim
+msgid "Minimum score"
+msgstr "Mindest-Score"
+
+#: settingsdialog.nim
+msgid "0 = show all"
+msgstr "0 = alle anzeigen"
+
+#: settingsdialog.nim
+msgid "Options"
+msgstr "Optionen"
+
+#: settingsdialog.nim
+msgid "Take my clicks into account"
+msgstr "Meine Klicks berücksichtigen"
+
+#: settingsdialog.nim
+msgid "Test connection"
+msgstr "Verbindung testen"
+
+#: settingsdialog.nim
+msgid "Testing …"
+msgstr "Teste …"
+
+#: settingsdialog.nim
+msgid "Preferred categories"
+msgstr "Bevorzugte Kategorien"
+
+#: settingsdialog.nim
+msgid ""
+"one per line · always first, +1 score · the AI fills the free tab places (at most 8)"
+msgstr ""
+"eine pro Zeile · immer vorn, +1 Score · freie Tab-Plätze (höchstens 8) füllt die KI"
+
+#: settingsdialog.nim
+msgid "Show less often"
+msgstr "Seltener anzeigen"
+
+#: settingsdialog.nim
+msgid "one per line · the opposite: -1 score"
+msgstr "eine pro Zeile · das Gegenteil: -1 Score"
+
+#: settingsdialog.nim
+msgid "Exclude"
+msgstr "Ausschließen"
+
+#: settingsdialog.nim
+msgid ""
+"one per line · category or keyword in the title (e.g. Sport, Football): hidden, not sent to the AI"
+msgstr ""
+"eine pro Zeile · Kategorie oder Stichwort im Titel (z. B. Sport, Fußball): ausgeblendet, nicht an die KI gesendet"
+
+#: settingsdialog.nim
+msgid "No feeds – at least one is needed."
+msgstr "Keine Feeds – mindestens einer wird gebraucht."
+
+#: settingsdialog.nim
+msgid "Add"
+msgstr "Hinzufügen"
+
+#: settingsdialog.nim
+msgid ""
+"Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."
+msgstr ""
+"Adresse eines RSS-/Atom-Feeds, wird beim Hinzufügen geprüft. Änderungen an der Liste gelten mit OK."
+
+#: settingsdialog.nim
+msgid "AI & rating"
+msgstr "KI & Bewertung"
+
+#: settingsdialog.nim
+msgid "Categories"
+msgstr "Kategorien"
+
+#: settingsdialog.nim
+msgid "Advanced settings…"
+msgstr "Erweiterte Einstellungen…"
+
+#: settingsdialog.nim
+msgid "At least one valid feed is needed (tab “Feeds”)."
+msgstr "Mindestens ein gültiger Feed wird gebraucht (Reiter „Feeds“)."
+
+#: settingsdialog.nim
+msgid "Settings"
+msgstr "Einstellungen"
+
+#: settingsdialog.nim
+msgid "FeedDaemon"
+msgstr "FeedDaemon"
+
+#: settingsdialog.nim
+msgid "A local FeedDaemon was found."
+msgstr "Ein lokaler FeedDaemon wurde gefunden."
+
+#: settingsdialog.nim
+msgid "No local FeedDaemon found."
+msgstr "Kein lokaler FeedDaemon gefunden."
+
+#: settingsdialog.nim
+msgid "Search again"
+msgstr "Erneut suchen"
+
+#: settingsdialog.nim
+msgid "Use the local FeedDaemon"
+msgstr "Lokalen FeedDaemon verwenden"
+
+#: settingsdialog.nim
+msgid "The daemon fetches the feeds for all programs; the board only reads the result."
+msgstr "Der Daemon lädt die Feeds für alle Programme; das Board liest nur das Ergebnis."
+
+#: settingsdialog.nim
+msgid "Connect to an external FeedDaemon"
+msgstr "Mit externem FeedDaemon verbinden"
+
+#: settingsdialog.nim
+msgid "e.g. http://server:8765 – over the internet use https or a VPN/SSH tunnel."
+msgstr "z. B. http://server:8765 – über das Internet https oder VPN/SSH-Tunnel verwenden."
+
+#: settingsdialog.nim
+msgid "Token"
+msgstr "Token"
+
+#: settingsdialog.nim
+msgid "Created on the server with: feeddaemon token create newsboard"
+msgstr "Auf dem Server erzeugt mit: feeddaemon token create newsboard"
+
+#: settingsdialog.nim
+msgid "Enter the address of the external FeedDaemon."
+msgstr "Adresse des externen FeedDaemon eingeben."
+
+#: settingsdialog.nim
+msgid "Connection ok."
+msgstr "Verbindung in Ordnung."
+
+#: settingsdialog.nim
+msgid "Connection failed: {0}"
+msgstr "Verbindung fehlgeschlagen: {0}"
+
+#: daemonfeed.nim
+msgid "External feed daemon active"
+msgstr "Externer Feed-Daemon aktiv"
+
+
+
+#: settingsdialog.nim
+msgid "Ignore certificate errors (self-signed https)"
+msgstr "Zertifikatsfehler ignorieren (selbstsigniertes https)"
+
+#: newsboard.nim
+msgid "LOG"
+msgstr "PROTOKOLL"
+
+#: newsboard.nim
+msgid "Fetched {0} articles"
+msgstr "{0} Artikel abgerufen"
+
+#: newsboard.nim
+msgid "{0} grouped by title"
+msgstr "{0} nach Titel gruppiert"
+
+#: dialogs_gtk.nim
+msgid "Show"
+msgstr "Anzeigen"
+
+#: dialogs_gtk.nim
+msgid "Hide"
+msgstr "Verbergen"

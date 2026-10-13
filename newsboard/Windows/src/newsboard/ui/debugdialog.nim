@@ -2,7 +2,7 @@
 ## The text is built by the caller when the window opens. Drawn in the glass style of the main window (glassdialog.nim).
 
 import winim/lean
-import ../i18n
+import newsboard/i18n
 import ./glassdialog, ./imguilite
 
 const

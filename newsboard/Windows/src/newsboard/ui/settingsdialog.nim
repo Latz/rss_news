@@ -7,11 +7,12 @@
 
 import std/strutils
 import winim/lean
-import ../config, ../model, ../i18n
-import ../ai/aiservice
-from ../fetcher import checkFeed
-from ../fetcher import DefaultUserAgent
-import ./dialogkit, ./advanceddialog, ./debugdialog, ./messagedialog, ./glassdialog, ./imguilite
+import newsboard/config, newsboard/model, newsboard/i18n
+import newsboard/ai/aiservice
+from newsboard/fetcher import checkFeed
+from newsboard/fetcher import DefaultUserAgent
+import newsboard/ui/dialogkit
+import ./advanceddialog, ./debugdialog, ./messagedialog, ./glassdialog, ./imguilite
 
 const
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
@@ -29,18 +30,6 @@ const
   ShowIcon = "\xEE\x9E\xB3"   # Segoe MDL2 Assets U+E7B3 (eye): click to show the token
   HideIcon = "\xEE\xB4\x9A"   # U+ED1A (eye crossed out): click to hide it
   FeedFieldCapacity = 512    # bytes of a feed row's name / URL field
-
-type
-  DaemonChoice* = object
-    ## The "FeedDaemon" tab's result: none (own fetching only), the local daemon, or an external one over HTTP.
-    useLocal*, useRemote*, insecure*: bool
-    url*, token*: string
-
-  DaemonHooks* = object
-    initial*: DaemonChoice
-    localFound*: proc (): bool                        ## pings the local daemon (blocks briefly)
-    testRemote*: proc (url, token: string, insecure: bool): string    ## "" = connection ok, else the reason (blocks)
-    onSave*: proc (choice: DaemonChoice)              ## applied with OK
 
 type FeedRow = object
   enabled: bool
@@ -363,7 +352,7 @@ proc drawContents(dialog: GlassDialog) =
   if button("Debug", 80, 32) and not gGetDebug.isNil:
     showDebugDialog(gDialog.hwnd, gGetDebug())
 
-proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
+proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
                          onSave: proc (ai: AiSettings), onRerate: proc (ai: AiSettings): int,
                          onClearClicks: proc (): int, getTopics: proc (): TopicHints,
                          onResetTopics: proc (),
@@ -422,3 +411,10 @@ proc showSettingsDialog*(owner: HWND, ai: AiSettings, categories: seq[string],
   gStatus = ""
   gDialog = openGlassDialog(owner, tr("Settings"), ClientWidth, ClientHeight, 40, false,
                             drawContents, onClosed = proc () = gOpen = false)
+
+proc showSettingsDialog*(owner: HWND, services: SettingsServices) =
+  openSettingsDialog(owner, services.ai, services.categories, services.onSave, services.onRerate,
+                     services.onClearClicks, services.getTopics, services.onResetTopics,
+                     services.feeds, services.onSaveFeeds, services.getDebug, services.getOpacity,
+                     services.onOpacity, services.getTheme, services.onTheme, services.getLanguage,
+                     services.onLanguage, services.getTuning, services.onTuning, services.daemon)

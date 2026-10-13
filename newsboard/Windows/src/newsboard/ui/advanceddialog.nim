@@ -6,7 +6,7 @@
 
 import std/strutils
 import winim/lean
-import ../config, ../model, ../i18n
+import newsboard/config, newsboard/model, newsboard/i18n
 import ./glassdialog, ./imguilite, ./palette
 
 const

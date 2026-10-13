@@ -18,6 +18,7 @@ type
     feeds*: seq[FeedEntry]         ## the program's own list at start (handed over once, never re-read from here)
     hwnd*: int                     ## receives `msg` whenever events are waiting
     msg*: uint32
+    notify*: proc (target: int, msg: uint32) {.nimcall, gcsafe.}   ## wakes the UI thread instead of posting `msg` to `hwnd` (nil = post it)
     pingEveryMs*, statusEveryMs*: int64   ## 0 = defaults (5 min / 60 s); tests shorten them
 
   LinkEvent* = object
@@ -72,7 +73,8 @@ proc body(cfg: LinkConfig) =
   var lastFeeds = cfg.feeds
   proc post(e: sink LinkEvent) =
     events.send(e)
-    if cfg.hwnd != 0: discard PostMessageW(cast[HWND](cfg.hwnd), UINT(cfg.msg), 0, 0)
+    if cfg.notify != nil: cfg.notify(cfg.hwnd, cfg.msg)
+    elif cfg.hwnd != 0: discard PostMessageW(cast[HWND](cfg.hwnd), UINT(cfg.msg), 0, 0)
 
   var hooks: BuiltinHooks
   hooks.begin = proc() = builtinOn.store(true)

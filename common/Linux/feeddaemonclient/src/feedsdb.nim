@@ -1,0 +1,12 @@
+## The article record a program receives from the daemon. The Linux daemon has no feeds.db: every client pulls
+## its articles with the `articles` action (feedbackend.pullArticles), so there is nothing to read from disk here.
+
+type
+  DbArticle* = object
+    rowid*: int64
+    feedUrl*, feedTitle*, title*, url*, guid*, summary*, content*, imageUrl*: string
+    publishedAt*, fetchedAt*: int64
+
+proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArticle] =
+  ## Pull model: no local database, so never any rows.
+  discard

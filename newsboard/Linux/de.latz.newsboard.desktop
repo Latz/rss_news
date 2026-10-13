@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=Newsboard
+GenericName=News board
+GenericName[de]=Nachrichtentafel
+Comment=Calm RSS/Atom news board with optional AI prioritisation
+Comment[de]=Ruhige RSS/Atom-Nachrichtentafel mit optionaler KI-Priorisierung
+Exec=newsboard
+Icon=de.latz.newsboard
+Terminal=false
+Categories=Network;News;GTK;
+Keywords=RSS;Atom;News;Feed;Nachrichten;
+StartupNotify=false
+StartupWMClass=de.latz.newsboard

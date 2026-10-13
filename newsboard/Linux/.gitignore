@@ -1,0 +1,5 @@
+newsboard
+newsboard-debug
+nimcache/
+test_*
+*.tmp
