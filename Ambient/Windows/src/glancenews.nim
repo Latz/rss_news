@@ -55,7 +55,8 @@ var
   dragging = false
   dragMoved = false
   dragCursor, dragWin: POINT
-  baseY = 0'i32
+  baseY = 0'i32                    ## top edge of the collapsed widget
+  flipUp = false                   ## near the bottom of the work area the widget expands upwards
   btnHot = false
   feedList: seq[FeedSource]
   fetchThread: Thread[void]
@@ -101,7 +102,11 @@ proc accentColor(p: PriorityLevel): ColorF =
 
 proc heightDip(): float32 = H0 + (H1 - H0) * easeOutCubic(expandP)
 
-proc btnRect(): RectF = RectF(left: WinW - 96, top: 122, right: WinW - 12, bottom: 146)
+proc popOff(): float32 = (if flipUp: -H0 else: 0'f32)   ## flipped: the popover sits above the header
+
+proc btnRect(): RectF =
+  let o = popOff()
+  RectF(left: WinW - 96, top: 122 + o, right: WinW - 12, bottom: 146 + o)
 
 proc openUrl(u: string) =
   if not (u.startsWith("http://") or u.startsWith("https://")): return
@@ -163,9 +168,9 @@ proc drawHeader(it: HeadlineItem, dy, alpha: float32) =
   if alpha <= 0.001: return
   let ink = gpu.brushes[brInk]
   setColor(ink, col(0.97, 0.97, 0.98, alpha))
-  drawText(it.title, fHeadline, 16, 8 + dy, WinW - 28, 38, ink)
+  drawText(it.title, fHeadline, 16, 7 + dy, WinW - 28, 40, ink)   # two lines
   setColor(ink, col(0.80, 0.82, 0.88, alpha * 0.58))
-  drawText(metaOf(it), fMeta, 16, 47 + dy, WinW - 28, 16, ink)
+  drawText(metaOf(it), fMeta, 16, 49 + dy, WinW - 28, 16, ink)
 
 proc draw() =
   if not ensureGpu(): return
@@ -184,35 +189,37 @@ proc draw() =
   fillRect(ctx, 0, 10, 3, h - 10, accent)
 
   # header with morph
-  pushClip(ctx, 4, 0, WinW, H0)
+  let hy = if flipUp: h - H0 else: 0'f32   # header offset: at the bottom edge when flipped
+  pushClip(ctx, 4, hy, WinW, hy + H0)
   if morphing:
     let t = clamp01(float32(tick() - morphStart) / float32(MorphMs))
     let e = easeOutCubic(t)
-    drawHeader(prevItem, -SlidePx * e, 1 - e)
-    drawHeader(shown, SlidePx * (1 - e), e)
+    drawHeader(prevItem, hy - SlidePx * e, 1 - e)
+    drawHeader(shown, hy + SlidePx * (1 - e), e)
   else:
-    drawHeader(shown, 0, 1)
+    drawHeader(shown, hy, 1)
   popClip(ctx)
 
   # popover content
   if expandP > 0.02:
     let a = clamp01((expandP - 0.1) / 0.9)
-    pushClip(ctx, 4, H0 - 2, WinW, h)
+    let o = popOff()
+    pushClip(ctx, 4, H0 - 2 + o, WinW, h + o)
     # summary card
-    fillRoundedRect(ctx, 10, 66, WinW - 10, 118, 10, gpu.brushes[brGlass])
-    strokeRoundedRect(ctx, 10.5, 66.5, WinW - 10.5, 117.5, 10, gpu.brushes[brRim])
+    fillRoundedRect(ctx, 10, 66 + o, WinW - 10, 118 + o, 10, gpu.brushes[brGlass])
+    strokeRoundedRect(ctx, 10.5, 66.5 + o, WinW - 10.5, 117.5 + o, 10, gpu.brushes[brRim])
     setColor(ink, col(0.92, 0.93, 0.96, a * 0.88))
-    drawText(shown.summary, fSummary, 18, 71, WinW - 36, 44, ink)
+    drawText(shown.summary, fSummary, 18, 71 + o, WinW - 36, 44, ink)
     var x = 16'f32
     let b = btnRect()
     for i, p in shown.publishers:
       if i >= 3: break
       let w = textWidth(p, fPill) + 18
       if x + w > b.left - 6: break
-      fillRoundedRect(ctx, x, 124, x + w, 144, 10, gpu.brushes[brGlass])
-      strokeRoundedRect(ctx, x + 0.5, 124.5, x + w - 0.5, 143.5, 10, gpu.brushes[brRim])
+      fillRoundedRect(ctx, x, 124 + o, x + w, 144 + o, 10, gpu.brushes[brGlass])
+      strokeRoundedRect(ctx, x + 0.5, 124.5 + o, x + w - 0.5, 143.5 + o, 10, gpu.brushes[brRim])
       setColor(ink, col(0.95, 0.95, 0.98, a * 0.85))
-      drawText(p, fPill, x, 124, w, 20, ink)
+      drawText(p, fPill, x, 124 + o, w, 20, ink)
       x += w + 6
     let ac = accentColor(plHigh)
     setColor(accent, col(ac.r, ac.g, ac.b, a * (if btnHot: 1.0 else: 0.82)))
@@ -232,8 +239,12 @@ proc applyLayout() =
   var r: RECT
   GetWindowRect(hwnd, addr r)
   let wa = workArea()
-  var y = baseY
-  if y + hpx > wa.bottom: y = max(wa.top, wa.bottom - hpx)
+  let h0px = int32(H0 * scale + 0.5)
+  let fullPx = int32(H1 * scale + 0.5)
+  # expanded, the widget would leave the work area at the bottom: grow upwards (header stays put) if there is room
+  flipUp = baseY + fullPx > wa.bottom and baseY + h0px - fullPx >= wa.top
+  var y = if flipUp: baseY + h0px - hpx else: baseY
+  if not flipUp and y + hpx > wa.bottom: y = max(wa.top, wa.bottom - hpx)
   if r.bottom - r.top != hpx or r.top != y:
     SetWindowPos(hwnd, 0, r.left, y, wpx, hpx, SWP_NOZORDER or SWP_NOACTIVATE)
     if not win11Backdrop:
@@ -241,6 +252,7 @@ proc applyLayout() =
       SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, wpx + 1, hpx + 1, int32(Radius * 2 * scale), int32(Radius * 2 * scale)), TRUE)
 
 proc ensureAnim() =
+  applyLayout()   # also decides whether the widget expands upwards
   draw()
   if not animOn:
     animOn = true
@@ -447,7 +459,8 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
       if dragMoved:
         var r: RECT
         GetWindowRect(h, addr r)
-        baseY = r.top
+        baseY = if flipUp: r.bottom - int32(H0 * scale + 0.5) else: r.top
+        applyLayout()
         saveWindowState()
       elif st.currentIndex in 0 ..< st.headlines.len:
         openUrl(st.headlines[st.currentIndex].url)

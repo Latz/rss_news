@@ -2,7 +2,7 @@
 ## The window is a borderless, transparent toplevel; the translucent dark tint, the rim and the content are drawn
 ## with Cairo. The headline logic (cluster, selection, animation timing) is shared with Windows (../../common).
 import std/[strutils, locks, monotimes, times, tables, os]
-import gtk4, pangoextra
+import gtk4, pangoextra, x11win
 import feedlink, feedbackend
 import types, anim, selection, feeds, config, daemonfeed
 
@@ -11,6 +11,7 @@ const
   TIMER_ROTATE = 2
   TIMER_RESUME = 3
   TIMER_REFRESH = 4
+  TIMER_PLACE = 5
   RefreshMs = 10 * 60 * 1000
   WinW = 380.0
   H0 = 66.0
@@ -39,6 +40,10 @@ var
   lastTick: int64
   animOn = false
   btnHot = false
+  baseX, baseY = 0              ## X11: top-left of the collapsed widget (X pixels)
+  flipUp = false                ## near the bottom of the work area the widget expands upwards
+  lastH = 0                     ## window height (X pixels) the layout last asked for
+  placed = false                ## the saved/default position was applied (X11)
   pressed = false
   dragMoved = false
   pressX, pressY = 0.0
@@ -90,11 +95,32 @@ proc accentColor(p: PriorityLevel): Rgba =
 
 proc heightDip(): float = H0 + (H1 - H0) * easeOutCubic(expandP.float32).float
 
-proc btnRect(): Rect = (WinW - 96, 122.0, WinW - 12, 146.0)
+proc popOff(): float = (if flipUp: -H0 else: 0.0)   ## flipped: the popover sits above the header
+
+proc btnRect(): Rect =
+  let o = popOff()
+  (WinW - 96, 122.0 + o, WinW - 12, 146.0 + o)
+
+proc syncBase(): float =
+  ## X11: picks up where the window manager left the window (after a drag); returns the monitor scale.
+  ## Only valid while no move is pending (the window manager applies our moves asynchronously): call it when
+  ## hovering starts or ends, not during the animation.
+  let wa = x11WorkArea(window)
+  let sf = if wa.ok: wa.scale else: 1
+  let p = x11Pos(window)
+  if p.ok and placed and lastH > 0:
+    baseX = p.x
+    baseY = if flipUp: p.y + lastH - int(H0 * sf.float + 0.5) else: p.y
+  sf.float
 
 proc saveWindowState() =
-  # GTK 4 gives a client no window position (Wayland); only the pin choice is remembered.
-  saveState(SavedState(x: 0, y: 0, pinned: st.isPinnedTop, valid: false))
+  # GTK 4 gives a client no window position (Wayland); only the pin choice is remembered there.
+  if placed: saveState(SavedState(x: baseX, y: baseY, pinned: st.isPinnedTop, valid: true))
+  else: saveState(SavedState(x: 0, y: 0, pinned: st.isPinnedTop, valid: false))
+
+proc setPinned(on: bool) =
+  st.isPinnedTop = on
+  x11SetAbove(window, on)
 
 # ------------------------------------------------------------------ timers and UI-thread messages
 
@@ -160,7 +186,7 @@ proc fillRect(cr: pointer, l, t, r, b: float, c: Rgba) =
   setSource(cr, c)
   cairo_fill(cr)
 
-proc makeLayout(cr: pointer, s: string, px: float, bold: bool, w, h: float, center = false): pointer =
+proc makeLayout(cr: pointer, s: string, px: float, bold: bool, w, h: float, center = false, lines = 0): pointer =
   result = pango_cairo_create_layout(cr)
   let fd = pango_font_description_new()
   pango_font_description_set_family(fd, "Sans")
@@ -173,13 +199,14 @@ proc makeLayout(cr: pointer, s: string, px: float, bold: bool, w, h: float, cent
     pango_layout_set_width(result, cint(w * PangoScale))
     pango_layout_set_wrap(result, PangoWrapWordChar)
     pango_layout_set_ellipsize(result, PangoEllipsizeEnd)
-    if h > 0: pango_layout_set_height(result, cint(h * PangoScale))
+    if lines > 0: pango_layout_set_height(result, cint(-lines))   # negative = at most that many lines
+    elif h > 0: pango_layout_set_height(result, cint(h * PangoScale))
     if center: pango_layout_set_alignment(result, PangoAlignCenter)
 
 proc drawText(cr: pointer, s: string, px: float, bold: bool, x, y, w, h: float, c: Rgba, alpha: float,
-              vcenter = false, center = false) =
+              vcenter = false, center = false, lines = 0) =
   if s.len == 0: return
-  let lay = makeLayout(cr, s, px, bold, w, h, center)
+  let lay = makeLayout(cr, s, px, bold, w, h, center, lines)
   var pw, ph: cint
   pango_layout_get_pixel_size(lay, addr pw, addr ph)
   setSource(cr, c, alpha)
@@ -196,8 +223,8 @@ proc textWidth(cr: pointer, s: string, px: float, bold: bool): float =
 
 proc drawHeader(cr: pointer, it: HeadlineItem, dy, alpha: float) =
   if alpha <= 0.001: return
-  drawText(cr, it.title, 14, true, 16, 8 + dy, WinW - 28, 38, col(0.97, 0.97, 0.98, 1), alpha)
-  drawText(cr, metaOf(it), 10.5, false, 16, 47 + dy, WinW - 28, 16, col(0.80, 0.82, 0.88, 1), alpha * 0.58)
+  drawText(cr, it.title, 14, true, 16, 7 + dy, WinW - 28, 40, col(0.97, 0.97, 0.98, 1), alpha, lines = 2)
+  drawText(cr, metaOf(it), 10.5, false, 16, 49 + dy, WinW - 28, 16, col(0.80, 0.82, 0.88, 1), alpha * 0.58)
 
 proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointer) {.cdecl.} =
   let h = heightDip()
@@ -217,36 +244,38 @@ proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointe
   fillRect(cr, 0, 10, 3, h - 10, accentColor(shown.priority))
 
   # header with morph
+  let hy = if flipUp: h - H0 else: 0.0   # header offset: at the bottom edge when flipped
   cairo_save(cr)
-  cairo_rectangle(cr, 4, 0, WinW - 4, H0)
+  cairo_rectangle(cr, 4, hy, WinW - 4, H0)
   cairo_clip(cr)
   if morphing:
     let t = clamp01(float32(tick() - morphStart) / float32(MorphMs))
     let e = easeOutCubic(t).float
-    drawHeader(cr, prevItem, -SlidePx.float * e, 1 - e)
-    drawHeader(cr, shown, SlidePx.float * (1 - e), e)
+    drawHeader(cr, prevItem, hy - SlidePx.float * e, 1 - e)
+    drawHeader(cr, shown, hy + SlidePx.float * (1 - e), e)
   else:
-    drawHeader(cr, shown, 0, 1)
+    drawHeader(cr, shown, hy, 1)
   cairo_restore(cr)
 
   # popover content
   if expandP > 0.02:
     let a = clamp01(float32((expandP - 0.1) / 0.9)).float
     cairo_save(cr)
-    cairo_rectangle(cr, 4, H0 - 2, WinW - 4, h - H0 + 2)
+    let o = popOff()
+    cairo_rectangle(cr, 4, H0 - 2 + o, WinW - 4, h - H0 + 2)
     cairo_clip(cr)
-    fillRounded(cr, 10, 66, WinW - 10, 118, 10, col(1, 1, 1, 0.09))
-    strokeRounded(cr, 10.5, 66.5, WinW - 10.5, 117.5, 10, col(1, 1, 1, 0.14))
-    drawText(cr, shown.summary, 11.5, false, 18, 71, WinW - 36, 44, col(0.92, 0.93, 0.96, 1), a * 0.88)
+    fillRounded(cr, 10, 66 + o, WinW - 10, 118 + o, 10, col(1, 1, 1, 0.09))
+    strokeRounded(cr, 10.5, 66.5 + o, WinW - 10.5, 117.5 + o, 10, col(1, 1, 1, 0.14))
+    drawText(cr, shown.summary, 11.5, false, 18, 71 + o, WinW - 36, 44, col(0.92, 0.93, 0.96, 1), a * 0.88)
     var x = 16.0
     let b = btnRect()
     for i, p in shown.publishers:
       if i >= 3: break
       let w = textWidth(cr, p, 10, false) + 18
       if x + w > b.left - 6: break
-      fillRounded(cr, x, 124, x + w, 144, 10, col(1, 1, 1, 0.09))
-      strokeRounded(cr, x + 0.5, 124.5, x + w - 0.5, 143.5, 10, col(1, 1, 1, 0.14))
-      drawText(cr, p, 10, false, x, 124, w, 20, col(0.95, 0.95, 0.98, 1), a * 0.85, vcenter = true, center = true)
+      fillRounded(cr, x, 124 + o, x + w, 144 + o, 10, col(1, 1, 1, 0.09))
+      strokeRounded(cr, x + 0.5, 124.5 + o, x + w - 0.5, 143.5 + o, 10, col(1, 1, 1, 0.14))
+      drawText(cr, p, 10, false, x, 124 + o, w, 20, col(0.95, 0.95, 0.98, 1), a * 0.85, vcenter = true, center = true)
       x += w + 6
     fillRounded(cr, b.left, b.top, b.right, b.bottom, 12, accentColor(plHigh), a * (if btnHot: 1.0 else: 0.82))
     drawText(cr, "Read More", 10.5, true, b.left, b.top, b.right - b.left, b.bottom - b.top, white, a,
@@ -256,7 +285,22 @@ proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointe
   strokeRounded(cr, 0.5, 0.5, WinW - 0.5, h - 0.5, Radius, col(1, 1, 1, 0.14))
 
 proc applyLayout() =
-  gtk_widget_set_size_request(area, WinW.cint, cint(heightDip() + 0.5))
+  let h = heightDip()
+  if placed:
+    # X11: expanded, the widget would leave the work area at the bottom: grow upwards (header stays put) if
+    # there is room; the window manager only ever keeps the top-left corner, so the window is moved with it
+    let wa = x11WorkArea(window)
+    if wa.ok:
+      let sf = wa.scale.float
+      let h0 = int(H0 * sf + 0.5)
+      let full = int(H1 * sf + 0.5)
+      let hpx = int(h * sf + 0.5)
+      flipUp = baseY + full > wa.area.bottom and baseY + h0 - full >= wa.area.top
+      var y = if flipUp: baseY + h0 - hpx else: baseY
+      if not flipUp and y + hpx > wa.area.bottom: y = max(wa.area.top, wa.area.bottom - hpx)
+      lastH = hpx
+      x11Move(window, baseX, y)
+  gtk_widget_set_size_request(area, WinW.cint, cint(h + 0.5))
   gtk_widget_queue_draw(area)
 
 proc ensureAnim() =
@@ -385,7 +429,7 @@ proc menuClicked(btn: pointer, data: pointer) {.cdecl.} =
   gtk_popover_popdown(menu)
   case Menu(cast[int](data))
   of mnPin:
-    st.isPinnedTop = not st.isPinnedTop
+    setPinned(not st.isPinnedTop)
     saveWindowState()
   of mnNext: nextHeadline()
   of mnOpen:
@@ -399,6 +443,7 @@ proc onMove(x, y: float, controller: pointer) =
     st.isHovered = true
     killTimer(TIMER_ROTATE)
     killTimer(TIMER_RESUME)
+    if placed and not animOn: discard syncBase()
     expandDir = 1
     ensureAnim()
   let b = btnRect()
@@ -424,6 +469,9 @@ proc leaveCb(c: pointer, data: pointer) {.cdecl.} =
   gtk_widget_set_cursor_from_name(area, nil)
   expandDir = -1
   setTimer(TIMER_RESUME, 2000)
+  if placed and not animOn:
+    discard syncBase()
+    saveWindowState()
   ensureAnim()
 
 proc pressedCb(g: pointer, nPress: cint, x, y: cdouble, data: pointer) {.cdecl.} =
@@ -446,13 +494,36 @@ proc closeRequested(w: pointer, data: pointer): gboolean {.cdecl.} =
   killTimer(TIMER_ROTATE)
   killTimer(TIMER_RESUME)
   killTimer(TIMER_REFRESH)
+  killTimer(TIMER_PLACE)
+  if placed and not animOn: discard syncBase()
   stopLink()   # the thread only; the daemon keeps serving GlanceNews
   saveWindowState()
   quit = true
   FalseC
 
+proc placeWindow() =
+  ## X11, once the window is mapped: saved position (if it is still on the screen) or the top-right corner.
+  let wa = x11WorkArea(window)
+  if not wa.ok:
+    if x11Unavailable(): killTimer(TIMER_PLACE)   # Wayland: the compositor places the window
+    return
+  killTimer(TIMER_PLACE)
+  let sf = wa.scale
+  let saved = loadState()
+  let a = wa.area
+  baseX = a.right - int(WinW * sf.float) - 24 * sf
+  baseY = a.top + 24 * sf
+  if saved.valid and saved.x >= a.left and saved.x < a.right - 40 and saved.y >= a.top and saved.y < a.bottom - 40:
+    baseX = saved.x
+    baseY = saved.y
+  placed = true
+  lastH = int(H0 * sf.float + 0.5)
+  x11Move(window, baseX, baseY)
+  x11SetAbove(window, st.isPinnedTop)
+
 proc onTimer(id: int) =
   case id
+  of TIMER_PLACE: placeWindow()
   of TIMER_ANIM: onAnimTick()
   of TIMER_ROTATE:
     if not st.isHovered: nextHeadline()
@@ -537,6 +608,7 @@ proc main() =
                        setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
                        hwnd: 0, msg: uint32(ord(umFeedLink)), notify: uiNotify))
   startRotation()
+  setTimer(TIMER_PLACE, 100)
   setTimer(TIMER_REFRESH, RefreshMs)
   while not quit:
     discard g_main_context_iteration(nil, TrueC)
