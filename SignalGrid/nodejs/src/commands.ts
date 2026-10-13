@@ -3,7 +3,7 @@ import { type Store, type SortCol } from './store.js';
 import { type Engine } from './engine.js';
 import { newFeed, hostOf, nowUnix } from './types.js';
 import { MAX_FEEDS, cfgPath, importAiConfig } from './config.js';
-import { aiProblem, eligibleForAi } from './ai.js';
+import { aiProblem, eligibleForAi, validIgnore } from './ai.js';
 import { RemoteDaemon } from './daemon.js';
 
 const SORT_COLS: Record<string, SortCol> = {
@@ -194,6 +194,24 @@ export function runCmd(s: Store, e: Engine, line: string): void {
         s.emit();
       } else aiCmd(s, e, p);
       break;
+    case 'ignore': case 'unignore': {
+      const list = (): string => 'ignored words: ' + (s.cfg.ai.excluded.length ? s.cfg.ai.excluded.join(' ') : 'none');
+      if (p.length < 2) { s.msg = list() + '   usage: :ignore <word...> | :unignore <word...>'; return; }
+      const rest = line.trim().slice(p[0]!.length).trim();
+      const entries = rest.startsWith('/') ? [rest] : p.slice(1).map((w) => w.toLowerCase()); // a /regex/ is one entry, spaces included
+      for (const t of entries) {
+        if (p[0] === 'ignore') {
+          const bad = validIgnore(t);
+          if (bad) { s.msg = 'bad regex: ' + bad; return; }
+          if (!s.cfg.ai.excluded.includes(t)) s.cfg.ai.excluded.push(t);
+        } else s.cfg.ai.excluded = s.cfg.ai.excluded.filter((x) => x !== t);
+      }
+      s.cfg.aiTouched = true;
+      s.hooks.saveConfig();
+      s.rebuildView(s.currentId());
+      s.msg = list();
+      break;
+    }
     case 'watch':
       s.cfg.watch = p.slice(1).map((w) => w.toLowerCase());
       s.hooks.saveConfig();

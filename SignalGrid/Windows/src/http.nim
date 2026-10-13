@@ -1,5 +1,5 @@
 ## Minimal WinHTTP GET client (system proxy aware, gzip/deflate transparent).
-import std/strutils
+import std/[strutils, random, times, hashes]
 import types
 
 type HttpRes* = object
@@ -68,12 +68,24 @@ proc splitUrl(url: string): tuple[ok, secure: bool, host, path: string, port: in
   result.host = hostport
   result.ok = true
 
+const browserUas = [
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36 Edg/125.0.0.0",
+  "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:126.0) Gecko/20100101 Firefox/126.0",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.4 Safari/605.1.15",
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
+  "Mozilla/5.0 (X11; Linux x86_64; rv:125.0) Gecko/20100101 Firefox/125.0"]
+const browserLangs = ["en-US,en;q=0.9", "en-GB,en;q=0.9", "de-DE,de;q=0.9,en;q=0.8", "ja,en-US;q=0.8,en;q=0.6", "en-US,en;q=0.5"]
+
 proc httpGet*(url, etag, lastMod: string, maxBytes = 6_000_000): HttpRes =
   let (okUrl, secure, hostport, path, port) = splitUrl(url)
   if not okUrl:
     result.err = "unsupported scheme"
     return
-  var ua = toW("SignalGrid/0.1 (RSS terminal)")
+  # Random browser identity per request (some sites answer 403 to unknown agents). Local Rand: safe across fetch threads.
+  var rng = initRand(int64(epochTime() * 1000) xor int64(hash(url)))
+  var ua = toW(rng.sample(browserUas))
   var sess = api.open(addr ua[0], 4, nil, nil, 0)   # automatic proxy (Win8.1+)
   if sess == nil: sess = api.open(addr ua[0], 0, nil, nil, 0)
   if sess == nil:

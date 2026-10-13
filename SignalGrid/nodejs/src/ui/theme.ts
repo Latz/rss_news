@@ -3,7 +3,7 @@ import { fit } from '../types.js';
 
 export const C = {
   bg: '#0d0e11', panel: '#101216', bar: '#0a0b0d', row: '#14171c', line: '#1f232b', text: '#c9d1d9',
-  bright: '#f0f6fc', dim: '#6e7681', dimmer: '#3d434c', accent: '#58a6ff', sel: '#16273d', selDim: '#151a22',
+  bright: '#f0f6fc', dim: '#6e7681', dimmer: '#3d434c', accent: '#58a6ff', sel: '#254a78', selDim: '#2a3441',
   zebra: '#14161b', hot: '#ff7b3a', good: '#3fb950', bad: '#f85149', warn: '#d29922', star: '#f2cc60',
 };
 

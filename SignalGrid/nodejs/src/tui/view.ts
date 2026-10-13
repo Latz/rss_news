@@ -133,7 +133,7 @@ function drawStories(sc: Screen, s: Store, x0: number, w: number, y0: number, h:
       [cellText(f?.name ?? '?', SRC_W), f?.color ?? C.dim],
       [cellText(st.cover > 1 ? '×' + st.cover : '·', COV_W), st.cover > 1 ? C.warn : C.dimmer],
       ...(ai ? [[cellText(String(effInt(st, now)), AI_W), st.aiDone || st.cover > 0 ? C.hot : C.dimmer] as Seg] : []),
-      [cellText(title, titleW), sel ? C.bright : hit ? C.hot : st.read ? C.dim : C.text, sel || !!hit],
+      [cellText(title, titleW), hit ? C.hot : sel ? C.bright : st.read ? C.dim : C.text, sel || !!hit],
     ], bg, x0 + w);
   }
 }
@@ -257,7 +257,7 @@ const HELP: [string, string][] = [
   ['?  F1', 'this help'],
 ];
 const CMDS = [
-  ':add <url> [CAT] [name]  :del  :watch kw...  :sort [hot|time|age|source|cover|ai|title]  :interval S  :read  :refresh',
+  ':add <url> [CAT] [name]  :del  :watch kw...  :ignore word|/regex/  :unignore ...  :sort [hot|time|age|source|cover|ai|title]  :interval S  :read  :refresh',
   ':daemon remote <url> <token> [insecure]|local|never|test  :ai [on|off|key k|model m|url u|api openai|anthropic|rerate|status]  :q',
 ];
 

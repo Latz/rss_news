@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { type AiCfg, defaultAiCfg } from './ai.js';
+import { type AiCfg, defaultAiCfg, isRegexEntry } from './ai.js';
 import { type Feed, type Story, newFeed, newStory } from './types.js';
 
 export const MAX_FEEDS = 64;
@@ -108,7 +108,8 @@ export function parseConfig(text: string): Config {
           if (k > 0) ai.headers.push([arg.slice(0, k).trim(), arg.slice(k + 1).trim()]);
           break;
         }
-        case '@aiexclude': c.aiTouched = true; ai.excluded = p.slice(1).map((w) => w.toLowerCase()); break;
+        case '@aiexclude': c.aiTouched = true; ai.excluded.push(...p.slice(1).map((w) => w.toLowerCase())); break;
+        case '@ignore': c.aiTouched = true; if (arg) ai.excluded.push(isRegexEntry(arg) ? arg : arg.toLowerCase()); break; // one entry per line: a /regex/ may hold spaces
       }
       continue;
     }
@@ -138,7 +139,7 @@ export function serializeConfig(c: Config): string {
     s += `@aisnippet ${a.snippetChars}\n@aitimeout ${a.timeoutSec}\n@aiminscore ${a.minScore}\n`;
     if (a.apiKey) s += '@aikey ' + a.apiKey + '\n';
     if (a.interests) s += '@aiinterests ' + a.interests.replace(/\n/g, ' ') + '\n';
-    if (a.excluded.length) s += '@aiexclude ' + a.excluded.join(' ') + '\n';
+    for (const e of a.excluded) s += '@ignore ' + e + '\n';
   }
   for (const f of c.feeds) s += `${f.cat} | ${f.name} | ${f.url}\n`;
   return s;

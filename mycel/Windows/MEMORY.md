@@ -1,0 +1,4 @@
+- [Tooling gotchas](tooling-backslashes-and-git.md) — Bash collapses `\\`, git safe.directory, orphan test daemons, Nim closure crash
+- [Feeddaemon integration status](feeddaemon-integration-status.md) — all 11 programs wired (shared helpers, per-program pattern, exceptions)
+- [EntityMesh project](entitymesh-project.md) — knowledge-graph viewer: data flow, measured limits vs spec, test-DB rule
+- [Myzel-Reader project](myzel-reader-project.md) — Nim/D2D RSS-Pilznetz: KI-Experiment-Ergebnis (n-Gramme statt Modelle), naechste Schritte ab 2026-10-13, Gotchas

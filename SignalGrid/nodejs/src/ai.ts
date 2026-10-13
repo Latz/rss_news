@@ -137,17 +137,42 @@ export function isAdvertising(title: string, summary: string): boolean {
   return AD_MARKERS.some((m) => lowered.includes('[' + m + ']') || lowered.includes('(' + m + ')'));
 }
 
+/** An ignore entry in slashes is a case-insensitive regular expression: `/^show hn/`. */
+export const isRegexEntry = (e: string): boolean => e.length >= 3 && e[0] === '/' && e.endsWith('/');
+
+const ignoreRx = new Map<string, RegExp | null>(); // compiled `/regex/` entries; a bad one is null (never matches)
+
+function entryRegex(e: string): RegExp | null {
+  let rx = ignoreRx.get(e);
+  if (rx === undefined) {
+    try { rx = new RegExp(e.slice(1, -1), 'i'); } catch { rx = null; }
+    ignoreRx.set(e, rx);
+  }
+  return rx;
+}
+
+/** '' = fine, else why the `/regex/` entry does not compile (plain words are always fine). */
+export function validIgnore(e: string): string {
+  if (!isRegexEntry(e)) return '';
+  try { new RegExp(e.slice(1, -1), 'i'); return ''; } catch (x) { return (x as Error).message; }
+}
+
+/** Entries are lowercase words (substring of the lowercased title) or `/regex/` (case-insensitive, on the title). */
+function matchExcluded(title: string, low: string, excluded: string[]): boolean {
+  for (const e of excluded) {
+    if (e.length === 0) continue;
+    if (isRegexEntry(e)) { if (entryRegex(e)?.test(title)) return true; } else if (low.includes(e)) return true;
+  }
+  return false;
+}
+
 export function isExcluded(title: string, excluded: string[]): boolean {
-  if (excluded.length === 0) return false;
-  const t = title.toLowerCase();
-  return excluded.some((e) => e.length > 0 && t.includes(e));
+  return excluded.length > 0 && matchExcluded(title, title.toLowerCase(), excluded);
 }
 
 /** Same as isExcluded for a story, with its lowercase title computed once. */
 export function storyExcluded(s: Story, excluded: string[]): boolean {
-  if (excluded.length === 0) return false;
-  const t = lowTitle(s);
-  return excluded.some((e) => e.length > 0 && t.includes(e));
+  return excluded.length > 0 && matchExcluded(s.title, lowTitle(s), excluded);
 }
 
 // ---------------------------------------------------------------- prompt
@@ -574,13 +599,20 @@ function heuristicScore(mentions: number, age: number): number {
 
 export const aiScore = (s: Story): number => s.score / 100;
 
-/** Fine-grained ranking value 1..10: AI score + cross-source bonus (max +2) + freshness + breaking/analysis bonus. */
+/** Cap on the summed positive ranking bonuses. */
+const MAX_BONUS = 2;
+
+/**
+ * Fine-grained ranking value (at least 1, no upper clamp so top stories keep their order): AI score + bonuses
+ * (cross-source up to +2, freshness up to +1, breaking/analysis +1; together at most +2) + the full staleness penalty.
+ */
 export function effScore(s: Story, now: number): number {
   const age = Math.max(0, now - s.t);
   if (!s.aiDone || s.score === 0) return heuristicScore(s.cover, age);
-  let e = aiScore(s) + Math.min(Math.max(1, s.cover) - 1, 2) + timeAdjust(age, s.timeless);
-  if (s.ctype === CT_BREAKING || s.ctype === CT_ANALYSIS) e += 1;
-  e = Math.min(10, Math.max(1, e));
+  const fresh = timeAdjust(age, s.timeless);
+  let bonus = Math.min(Math.max(1, s.cover) - 1, 2) + Math.max(0, fresh);
+  if (s.ctype === CT_BREAKING || s.ctype === CT_ANALYSIS) bonus += 1;
+  let e = Math.max(1, aiScore(s) + Math.min(bonus, MAX_BONUS) + Math.min(0, fresh));
   if (s.ctype === CT_ROUNDUP) e = Math.min(e, 5);
   return e;
 }
@@ -591,6 +623,7 @@ export const effInt = (s: Story, now: number): number => Math.min(10, Math.max(1
 export function hiddenByAi(s: Story, c: AiCfg, now: number): boolean {
   if (storyExcluded(s, c.excluded)) return true;
   if (!s.aiDone) return false;
+  if (s.cat !== '' && isExcluded(s.cat, c.excluded)) return true; // ignore also matches the AI category
   if (s.ctype === CT_SPONSORED) return true;
   return c.minScore > 0 && effInt(s, now) < c.minScore;
 }

@@ -15,6 +15,7 @@ const
   RottingBelow = 0.85'f32   ## rot < 0.85  -> ROTTING, danach COMPOSTED
   ActiveWindowHours = 48.0  ## so lange gilt ein Cluster als "aktiv" (Puls)
   MaxBonusDays = 10.0
+  TestRotHours = 4.0        ## TESTWEISE: Frist in Stunden statt `rotDays` Tagen; 0 = normal
 
 func attentionScore*(clicks: int, seconds: float): float32 =
   ## Duenger-Wert aus Klicks und Lesezeit (60 s Lesen = 1 Klick).
@@ -23,7 +24,7 @@ func attentionScore*(clicks: int, seconds: float): float32 =
 func rotLevel*(idleSec: int64, attention: float32, rotDays: int): float32 =
   ## Verrottungsgrad 0..1: 0 bis zum Ablauf der Frist, danach linear ueber
   ## weitere `2 * rotDays` Tage. Aufmerksamkeit verschiebt den Beginn.
-  let r = max(rotDays, 1).float
+  let r = if TestRotHours > 0: TestRotHours / 24.0 else: max(rotDays, 1).float
   let bonus = min(attention.float, MaxBonusDays)
   let idleDays = max(idleSec, 0).float / SecondsPerDay - bonus
   clamp(float32((idleDays - r) / (2.0 * r)), 0.0'f32, 1.0'f32)

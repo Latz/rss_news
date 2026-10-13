@@ -43,9 +43,12 @@ Commands: `:add <url> [CAT] [name]` (without a category a picker opens), `:del` 
 
 Identical to the Windows version: all unrated stories of a refresh go out in one request; the model returns category, importance 1-10,
 a one-line summary, a neutral headline, a `story_ref` that folds reports of the same event together, a timeless flag and a content type.
-Ranking = AI score + up to +2 cross-source coverage + freshness + 1 for breaking/analysis (roundups capped at 5). Advertising is hidden locally.
+Ranking = AI score + bonuses (up to +2 cross-source coverage, up to +1 freshness, +1 breaking/analysis; together capped at +2) minus the staleness penalty (roundups capped at 5, no upper clamp; the UI shows 1-10). Advertising is hidden locally.
 Configure in `feeds.txt` (`@ai on`, `@aiapi openai|anthropic`, `@aiurl`, `@aimodel`, `@aikeyenv VAR` or `@aikey`, `@aijson`, `@aimaxtokens`,
-`@aiheader`, `@ailang`, `@aibatch`, `@aiage`, `@aisnippet`, `@aitimeout`, `@aiminscore`, `@aiinterests`, `@aiexclude`); see the examples in `feeds.txt`.
+`@aiheader`, `@ailang`, `@aibatch`, `@aiage`, `@aisnippet`, `@aitimeout`, `@aiminscore`, `@aiinterests`, `@ignore`, `@aiexclude`); see the examples in `feeds.txt`.
+Ignore list: `:ignore <word...>` / `:unignore <word...>` hide headlines (or AI categories) containing a word, `:ignore` alone shows the list.
+An entry in slashes is a case-insensitive regular expression and may contain spaces: `:ignore /^show hn/`. A bad expression is refused
+(`bad regex: ...`). Saved as one `@ignore <entry>` line per entry; the older `@aiexclude <words...>` is still read.
 Headlines, snippets and your interests leave the machine for the configured endpoint. Daily token counters are kept in `ai-usage.txt`.
 
 ## External feeddaemon

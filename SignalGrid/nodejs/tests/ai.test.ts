@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyRatings, buildRequestBody, clip, defaultAiCfg, effInt, effScore, endpointUrl, hiddenByAi, isAdvertising, markJunk,
+  applyRatings, buildRequestBody, clip, defaultAiCfg, effInt, effScore, endpointUrl, hiddenByAi, isAdvertising, isExcluded, markJunk, validIgnore,
   parseAiResponse, pendingForAi, requestHeaders, salvageItems, toAiItems, unwrapJson, usageLine, CT_SPONSORED,
 } from '../src/ai.js';
 import { newStory } from '../src/types.js';
@@ -111,10 +111,21 @@ describe('local rules and ranking', () => {
     expect(effScore(base, NOW)).toBeCloseTo(5, 5);
     expect(effScore({ ...base, cover: 3 }, NOW)).toBeCloseTo(7, 5);
     expect(effScore({ ...base, ctype: 1 }, NOW)).toBeCloseTo(6, 5);
+    expect(effScore({ ...base, cover: 5, ctype: 1 }, NOW)).toBeCloseTo(7, 5); // bonuses together capped at +2
+    expect(effScore({ ...base, cover: 5, ctype: 1, t: NOW - 600 }, NOW)).toBeCloseTo(7, 5);
+    expect(effScore({ ...base, score: 1000, ctype: 1, cover: 3 }, NOW)).toBeCloseTo(12, 5); // no clamp at 10
     expect(effScore({ ...base, ctype: 3, score: 900 }, NOW)).toBe(5);
     expect(effScore({ ...base, t: NOW - 36 * 3600 }, NOW)).toBeCloseTo(4, 5);
     expect(effScore(st('u', 't', { cover: 9 }), NOW)).toBeLessThanOrEqual(7);
     expect(effInt({ ...base, score: 1000, cover: 5, ctype: 1 }, NOW)).toBe(10);
     expect(hiddenByAi(base, { ...defaultAiCfg(), minScore: 6 }, NOW)).toBe(true);
+    const rx = { ...defaultAiCfg(), excluded: ['/^show hn|\\bcrypto\\b/'] };
+    expect(isExcluded('Show HN: my tool', rx.excluded)).toBe(true);
+    expect(isExcluded('All about Crypto today', rx.excluded)).toBe(true);
+    expect(isExcluded('Cryptography news', rx.excluded)).toBe(false);
+    expect(isExcluded('anything', ['/(/'])).toBe(false);
+    expect(validIgnore('/(/')).not.toBe('');
+    expect(validIgnore('word')).toBe('');
+    expect(hiddenByAi({ ...base, cat: 'Sport' }, { ...defaultAiCfg(), excluded: ['sport'] }, NOW)).toBe(true);
   });
 });
