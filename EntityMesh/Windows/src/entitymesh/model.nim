@@ -48,6 +48,7 @@ type
     nodes*: seq[NodeInfo]
     edges*: seq[EdgeInfo]
     totalEntities*, totalEdges*, articles*: int
+    pending*: bool             ## articles are still waiting for their analysis
 
   Headline* = object
     title*, url*, domain*: string

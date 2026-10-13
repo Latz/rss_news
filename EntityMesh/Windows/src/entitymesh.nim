@@ -90,6 +90,8 @@ var
   detail: UiMsg                      # umDetail of the selected entity (kind umStatus while there is none)
   hits: seq[Hit]
   lastSnapshotAt = 0'i64
+  snapArticles = 0                   # articles the last snapshot is based on ...
+  snapPending = false                # ... and whether more are still waiting for their analysis
   nodeLimit = 500
   glassOn = true                     # frosted glass: blur behind the window plus a translucent tint
   glassAlpha = -1'f32                # opacity of the window surface 0.25 .. 1, < 0 = the theme's default
@@ -681,6 +683,10 @@ proc paint() =
   # header
   drawT("EntityMesh", fTitle, 18, 12, 300, 24, theme.text)
   drawT(status, fSmall, 18, 36, max(100'f32, winW - 36), 16, theme.faint)
+  if snapArticles > 0:                                    # green = every article analysed, red = still working
+    let working = snapPending or status.startsWith("Analysing")
+    drawT($snapArticles & " articles analysed", fSmall, 124, 17, 260, 16,
+          if working: rgb(0xE5534B) else: rgb(0x3FB950))
   if g.n == 0:
     drawT(if status.startsWith("Starting"): "Loading…" else: "Nothing to show yet", fTitle, 0, winH / 2 - 14, plotRight(), 28, theme.faint)
     setC(theme.faint)
@@ -730,6 +736,8 @@ proc drainWorker() =
     of umSnapshot:
       g.setSnapshot(m.snap)
       lastSnapshotAt = getTime().toUnix
+      snapArticles = m.snap.articles
+      snapPending = m.snap.pending
       hover = -1
       selected = -1
       if selectedId >= 0:

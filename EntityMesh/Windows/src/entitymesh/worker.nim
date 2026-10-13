@@ -106,13 +106,13 @@ proc postStatus(c: Ctx, notice = "") =
     c.post(UiMsg(kind: umStatus, text: text))
 
 proc publish(c: Ctx) =
-  let snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive)
+  var snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive)
+  snap.pending = c.st.hasUnprocessed(getTime().toUnix)
   c.snap = snap
   if snap.articles == 0 and snap.totalEntities == 0:
     c.stats = "no articles analysed yet"
   else:
-    c.stats = $snap.nodes.len & " of " & $snap.totalEntities & " entities · " & $snap.edges.len & " relations · " &
-              $snap.articles & " articles analysed"
+    c.stats = $snap.nodes.len & " of " & $snap.totalEntities & " entities · " & $snap.edges.len & " relations"
   c.post(UiMsg(kind: umSnapshot, snap: snap))
   c.postStatus()
 
