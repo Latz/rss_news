@@ -1,0 +1,544 @@
+## GlanceNews - ambient single-headline RSS widget (Linux, GTK 4 + Cairo/Pango).
+## The window is a borderless, transparent toplevel; the translucent dark tint, the rim and the content are drawn
+## with Cairo. The headline logic (cluster, selection, animation timing) is shared with Windows (../../common).
+import std/[strutils, locks, monotimes, times, tables, os]
+import gtk4, pangoextra
+import feedlink, feedbackend
+import types, anim, selection, feeds, config, daemonfeed
+
+const
+  TIMER_ANIM = 1
+  TIMER_ROTATE = 2
+  TIMER_RESUME = 3
+  TIMER_REFRESH = 4
+  RefreshMs = 10 * 60 * 1000
+  WinW = 380.0
+  H0 = 66.0
+  H1 = 158.0
+  Radius = 8.0
+  AppId = "de.latz.glancenews"
+  CssText = """
+window.glance { background: transparent; }
+popover.glance contents { padding: 4px; }
+popover.glance button { padding: 3px 10px; min-height: 0; }
+"""
+
+type
+  UiMsg = enum umFetched, umFeedLink
+  Menu = enum mnPin, mnNext, mnOpen, mnRefresh, mnQuit
+
+var
+  window, area, menu, pinBtn, statusLbl: pointer
+  quit = false
+  st = WidgetState(isPinnedTop: true, rotationIntervalSec: 30, currentIndex: -1)
+  prevItem, curItem: HeadlineItem
+  morphStart: int64
+  morphing = false
+  expandP = 0.0
+  expandDir = 0
+  lastTick: int64
+  animOn = false
+  btnHot = false
+  pressed = false
+  dragMoved = false
+  pressX, pressY = 0.0
+  feedList: seq[FeedSource]
+  fetchThread: Thread[seq[FeedSource]]
+  fetching = false
+  gLock: Lock
+  gPending: seq[HeadlineItem]
+  gPendingReady = false
+  daemonRowid = 0'i64
+  daemonItems: seq[HeadlineItem]   ## everything read from feeds.db so far (merged and aged by mergeClusters)
+  feedStatus = ""                  ## which way fetches, from the feedlink thread
+  timers: Table[int, cuint]
+
+let startTime = getMonoTime()
+
+proc malloc_trim(pad: csize_t): cint {.importc, header: "<malloc.h>".}
+
+proc nowUnix(): int64 = getTime().toUnix
+proc tick(): int64 = (getMonoTime() - startTime).inMilliseconds
+
+# ------------------------------------------------------------------ helpers
+
+proc placeholder(): HeadlineItem =
+  HeadlineItem(title: (if fetching: "Lade Nachrichten …" else: "Keine Nachrichten (feeds.txt prüfen)"),
+               publisher: "GlanceNews", pubTime: 0, priority: plLow, publishers: @["GlanceNews"])
+
+proc ageText(t: int64): string =
+  if t <= 0: return ""
+  let m = (nowUnix() - t) div 60
+  if m < 1: " • gerade eben"
+  elif m < 60: " • vor " & $m & "m"
+  elif m < 48 * 60: " • vor " & $(m div 60) & "h"
+  else: " • vor " & $(m div 1440) & "d"
+
+proc metaOf(it: HeadlineItem): string = it.publisher & ageText(it.pubTime)
+
+type
+  Rgba = tuple[r, g, b, a: float]
+  Rect = tuple[left, top, right, bottom: float]
+
+proc col(r, g, b, a: float): Rgba = (r, g, b, a)
+
+proc accentColor(p: PriorityLevel): Rgba =
+  case p
+  of plBreaking: col(1.0, 0.40, 0.15, 1)
+  of plHigh: col(0.25, 0.55, 1.0, 1)
+  else: col(0.60, 0.60, 0.64, 1)
+
+proc heightDip(): float = H0 + (H1 - H0) * easeOutCubic(expandP.float32).float
+
+proc btnRect(): Rect = (WinW - 96, 122.0, WinW - 12, 146.0)
+
+proc saveWindowState() =
+  # GTK 4 gives a client no window position (Wayland); only the pin choice is remembered.
+  saveState(SavedState(x: 0, y: 0, pinned: st.isPinnedTop, valid: false))
+
+# ------------------------------------------------------------------ timers and UI-thread messages
+
+proc killTimer(id: int) =
+  if id in timers:
+    discard g_source_remove(timers[id])
+    timers.del id
+
+var timerHandler: proc (id: int) {.nimcall.}
+
+proc timerCallback(data: pointer): gboolean {.cdecl.} =
+  timerHandler(cast[int](data))
+  TrueC     # killTimer removes the one-shot ones
+
+proc setTimer(id, ms: int) =
+  killTimer(id)
+  timers[id] = g_timeout_add(ms.cuint, timerCallback, cast[pointer](id))
+
+var uiHandler: proc (m: UiMsg) {.nimcall.}
+
+proc uiCallback(data: pointer): gboolean {.cdecl.} =
+  let m = cast[int](data) - 1
+  if m >= ord(UiMsg.low) and m <= ord(UiMsg.high): uiHandler(UiMsg(m))
+  FalseC
+
+proc postUi(m: UiMsg) =
+  ## Callable from any thread.
+  discard g_idle_add(uiCallback, cast[pointer](ord(m) + 1))
+
+proc uiNotify(target: int, msg: uint32) {.nimcall, gcsafe.} = postUi(UiMsg(msg))
+
+proc openUrl(u: string) =
+  if u.startsWith("http://") or u.startsWith("https://"):
+    discard g_app_info_launch_default_for_uri(u.cstring, nil, nil)
+
+# ------------------------------------------------------------------ rendering
+
+proc setSource(cr: pointer, c: Rgba, alpha = 1.0) =
+  cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a * alpha)
+
+proc roundedPath(cr: pointer, l, t, r, b, rad: float) =
+  const Pi = 3.14159265358979
+  cairo_new_sub_path(cr)
+  cairo_arc(cr, r - rad, t + rad, rad, -Pi / 2, 0)
+  cairo_arc(cr, r - rad, b - rad, rad, 0, Pi / 2)
+  cairo_arc(cr, l + rad, b - rad, rad, Pi / 2, Pi)
+  cairo_arc(cr, l + rad, t + rad, rad, Pi, 3 * Pi / 2)
+  cairo_close_path(cr)
+
+proc fillRounded(cr: pointer, l, t, r, b, rad: float, c: Rgba, alpha = 1.0) =
+  roundedPath(cr, l, t, r, b, rad)
+  setSource(cr, c, alpha)
+  cairo_fill(cr)
+
+proc strokeRounded(cr: pointer, l, t, r, b, rad: float, c: Rgba) =
+  roundedPath(cr, l, t, r, b, rad)
+  setSource(cr, c)
+  cairo_set_line_width(cr, 1)
+  cairo_stroke(cr)
+
+proc fillRect(cr: pointer, l, t, r, b: float, c: Rgba) =
+  cairo_rectangle(cr, l, t, r - l, b - t)
+  setSource(cr, c)
+  cairo_fill(cr)
+
+proc makeLayout(cr: pointer, s: string, px: float, bold: bool, w, h: float, center = false): pointer =
+  result = pango_cairo_create_layout(cr)
+  let fd = pango_font_description_new()
+  pango_font_description_set_family(fd, "Sans")
+  pango_font_description_set_weight(fd, if bold: PangoWeightBold else: PangoWeightNormal)
+  pango_font_description_set_absolute_size(fd, px * PangoScale)
+  pango_layout_set_font_description(result, fd)
+  pango_font_description_free(fd)
+  pango_layout_set_text(result, s.cstring, s.len.cint)
+  if w > 0:
+    pango_layout_set_width(result, cint(w * PangoScale))
+    pango_layout_set_wrap(result, PangoWrapWordChar)
+    pango_layout_set_ellipsize(result, PangoEllipsizeEnd)
+    if h > 0: pango_layout_set_height(result, cint(h * PangoScale))
+    if center: pango_layout_set_alignment(result, PangoAlignCenter)
+
+proc drawText(cr: pointer, s: string, px: float, bold: bool, x, y, w, h: float, c: Rgba, alpha: float,
+              vcenter = false, center = false) =
+  if s.len == 0: return
+  let lay = makeLayout(cr, s, px, bold, w, h, center)
+  var pw, ph: cint
+  pango_layout_get_pixel_size(lay, addr pw, addr ph)
+  setSource(cr, c, alpha)
+  cairo_move_to(cr, x, if vcenter: y + (h - ph.float) / 2 else: y)
+  pango_cairo_show_layout(cr, lay)
+  g_object_unref(lay)
+
+proc textWidth(cr: pointer, s: string, px: float, bold: bool): float =
+  let lay = makeLayout(cr, s, px, bold, 0, 0)
+  var pw, ph: cint
+  pango_layout_get_pixel_size(lay, addr pw, addr ph)
+  g_object_unref(lay)
+  pw.float
+
+proc drawHeader(cr: pointer, it: HeadlineItem, dy, alpha: float) =
+  if alpha <= 0.001: return
+  drawText(cr, it.title, 14, true, 16, 8 + dy, WinW - 28, 38, col(0.97, 0.97, 0.98, 1), alpha)
+  drawText(cr, metaOf(it), 10.5, false, 16, 47 + dy, WinW - 28, 16, col(0.80, 0.82, 0.88, 1), alpha * 0.58)
+
+proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  let h = heightDip()
+  let white = col(1, 1, 1, 1)
+  # clear to transparent, then the tint: the compositor shows the desktop through it
+  cairo_set_operator(cr, CairoOperatorSource)
+  cairo_set_source_rgba(cr, 0, 0, 0, 0)
+  cairo_paint(cr)
+  cairo_set_operator(cr, CairoOperatorOver)
+  fillRounded(cr, 0, 0, WinW, h, Radius, col(0.05, 0.05, 0.07, 0.88))
+  cairo_save(cr)
+  roundedPath(cr, 0, 0, WinW, h, Radius)
+  cairo_clip(cr)
+  fillRect(cr, Radius, 1, WinW - Radius, 2, col(1, 1, 1, 0.22))
+
+  let shown = if st.currentIndex in 0 ..< st.headlines.len: curItem else: placeholder()
+  fillRect(cr, 0, 10, 3, h - 10, accentColor(shown.priority))
+
+  # header with morph
+  cairo_save(cr)
+  cairo_rectangle(cr, 4, 0, WinW - 4, H0)
+  cairo_clip(cr)
+  if morphing:
+    let t = clamp01(float32(tick() - morphStart) / float32(MorphMs))
+    let e = easeOutCubic(t).float
+    drawHeader(cr, prevItem, -SlidePx.float * e, 1 - e)
+    drawHeader(cr, shown, SlidePx.float * (1 - e), e)
+  else:
+    drawHeader(cr, shown, 0, 1)
+  cairo_restore(cr)
+
+  # popover content
+  if expandP > 0.02:
+    let a = clamp01(float32((expandP - 0.1) / 0.9)).float
+    cairo_save(cr)
+    cairo_rectangle(cr, 4, H0 - 2, WinW - 4, h - H0 + 2)
+    cairo_clip(cr)
+    fillRounded(cr, 10, 66, WinW - 10, 118, 10, col(1, 1, 1, 0.09))
+    strokeRounded(cr, 10.5, 66.5, WinW - 10.5, 117.5, 10, col(1, 1, 1, 0.14))
+    drawText(cr, shown.summary, 11.5, false, 18, 71, WinW - 36, 44, col(0.92, 0.93, 0.96, 1), a * 0.88)
+    var x = 16.0
+    let b = btnRect()
+    for i, p in shown.publishers:
+      if i >= 3: break
+      let w = textWidth(cr, p, 10, false) + 18
+      if x + w > b.left - 6: break
+      fillRounded(cr, x, 124, x + w, 144, 10, col(1, 1, 1, 0.09))
+      strokeRounded(cr, x + 0.5, 124.5, x + w - 0.5, 143.5, 10, col(1, 1, 1, 0.14))
+      drawText(cr, p, 10, false, x, 124, w, 20, col(0.95, 0.95, 0.98, 1), a * 0.85, vcenter = true, center = true)
+      x += w + 6
+    fillRounded(cr, b.left, b.top, b.right, b.bottom, 12, accentColor(plHigh), a * (if btnHot: 1.0 else: 0.82))
+    drawText(cr, "Read More", 10.5, true, b.left, b.top, b.right - b.left, b.bottom - b.top, white, a,
+             vcenter = true, center = true)
+    cairo_restore(cr)
+  cairo_restore(cr)
+  strokeRounded(cr, 0.5, 0.5, WinW - 0.5, h - 0.5, Radius, col(1, 1, 1, 0.14))
+
+proc applyLayout() =
+  gtk_widget_set_size_request(area, WinW.cint, cint(heightDip() + 0.5))
+  gtk_widget_queue_draw(area)
+
+proc ensureAnim() =
+  applyLayout()
+  if not animOn:
+    animOn = true
+    lastTick = tick()
+    setTimer(TIMER_ANIM, 16)
+
+proc onAnimTick() =
+  let now = tick()
+  let dt = float32(now - lastTick)
+  lastTick = now
+  var active = false
+  if morphing:
+    if now - morphStart >= MorphMs: morphing = false else: active = true
+  if expandDir != 0:
+    expandP = clamp01(float32(expandP) + float32(expandDir) * dt / float32(ExpandMs)).float
+    if (expandDir > 0 and expandP >= 1) or (expandDir < 0 and expandP <= 0): expandDir = 0
+    else: active = true
+  applyLayout()
+  if not active:
+    killTimer(TIMER_ANIM)
+    animOn = false
+
+# ------------------------------------------------------------------ headline logic
+
+proc showIndex(idx: int, animate: bool) =
+  if idx < 0 or idx >= st.headlines.len: return
+  prevItem = if st.currentIndex in 0 ..< st.headlines.len: curItem else: placeholder()
+  st.currentIndex = idx
+  inc st.headlines[idx].impressionCount
+  st.headlines[idx].lastShownTimestamp = nowUnix()
+  curItem = st.headlines[idx]
+  morphing = animate
+  morphStart = tick()
+  ensureAnim()
+
+proc nextHeadline() =
+  if st.headlines.len == 0: return
+  let n = pickNext(st.headlines, st.currentIndex, nowUnix())
+  if n != st.currentIndex or st.headlines.len == 1: showIndex(n, n != st.currentIndex)
+
+proc startRotation() =
+  setTimer(TIMER_ROTATE, st.rotationIntervalSec * 1000)
+
+proc fetchWorker(feeds: seq[FeedSource]) {.thread.} =
+  {.cast(gcsafe).}:
+    let items = loadAll(feeds, nowUnix())
+    acquire(gLock)
+    gPending = items
+    gPendingReady = true
+    release(gLock)
+    postUi(umFetched)
+
+proc startFetch() =
+  if fetching: return
+  fetching = true
+  createThread(fetchThread, fetchWorker, feedList)
+
+proc applyItems(fresh: seq[HeadlineItem]) =
+  ## Replaces the shown set (keeping impression counts and the current headline where it survives).
+  var fresh = fresh
+  if fresh.len > 0:
+    let curId = if st.currentIndex in 0 ..< st.headlines.len: st.headlines[st.currentIndex].id else: ""
+    for it in fresh.mitems:
+      for old in st.headlines:
+        if old.id == it.id:
+          it.impressionCount = old.impressionCount
+          it.lastShownTimestamp = old.lastShownTimestamp
+          break
+    st.headlines = fresh
+    st.currentIndex = -1
+    for i, it in st.headlines:
+      if it.id == curId: st.currentIndex = i
+    if st.currentIndex < 0:
+      showIndex(pickNext(st.headlines, -1, nowUnix()), true)
+    else:
+      curItem = st.headlines[st.currentIndex]
+      gtk_widget_queue_draw(area)
+  else:
+    gtk_widget_queue_draw(area)
+  discard malloc_trim(0)
+
+proc applyFetched() =
+  var fresh: seq[HeadlineItem]
+  acquire(gLock)
+  if gPendingReady:
+    fresh = move(gPending)
+    gPendingReady = false
+  release(gLock)
+  joinThread(fetchThread)
+  fetching = false
+  applyItems(fresh)
+
+proc onFeedLink() =
+  ## Events of the feedlink thread: which way is active, new articles from the daemon, feed-list changes.
+  while true:
+    let (ok, ev) = linkPoll()
+    if not ok: break
+    feedStatus = ev.status
+    if ev.feedsChanged and adoptDaemonFeeds(feedList, ev.feeds): saveFeeds(feedList, feedDaemonNever())
+    if ev.modeChanged and ev.mode == fmBuiltin: startFetch()   # the own fetching takes over
+    # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
+    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+      let (items, last) = readDaemonItems(daemonRowid, nowUnix())
+      daemonRowid = last
+      daemonItems.add items
+      applyItems(mergeClusters(daemonItems, nowUnix()))
+      if ev.newData: linkAck(ev.upTo)   # the items are in memory: acknowledge exactly that far
+
+# ------------------------------------------------------------------ window
+
+proc updateMenu() =
+  gtk_button_set_label(pinBtn, if st.isPinnedTop: "✓ Pin on top".cstring else: "Pin on top".cstring)
+  gtk_label_set_text(statusLbl, feedStatus.cstring)
+  gtk_widget_set_visible(statusLbl, if feedStatus.len > 0: TrueC else: FalseC)
+
+proc showMenu(x, y: float) =
+  updateMenu()
+  var r = GdkRectangle(x: x.cint, y: y.cint, width: 1, height: 1)
+  gtk_popover_set_pointing_to(menu, addr r)
+  gtk_popover_popup(menu)
+
+proc menuClicked(btn: pointer, data: pointer) {.cdecl.} =
+  gtk_popover_popdown(menu)
+  case Menu(cast[int](data))
+  of mnPin:
+    st.isPinnedTop = not st.isPinnedTop
+    saveWindowState()
+  of mnNext: nextHeadline()
+  of mnOpen:
+    if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
+  of mnRefresh:
+    if linkBuiltinActive(): startFetch() else: linkRefresh()
+  of mnQuit: gtk_window_close(window)
+
+proc onMove(x, y: float, controller: pointer) =
+  if not st.isHovered:
+    st.isHovered = true
+    killTimer(TIMER_ROTATE)
+    killTimer(TIMER_RESUME)
+    expandDir = 1
+    ensureAnim()
+  let b = btnRect()
+  let hot = expandP > 0.5 and x >= b.left and x <= b.right and y >= b.top and y <= b.bottom
+  if hot != btnHot:
+    btnHot = hot
+    gtk_widget_set_cursor_from_name(area, if hot: "pointer".cstring else: nil)
+    gtk_widget_queue_draw(area)
+  if pressed and not dragMoved and (abs(x - pressX) > 3 or abs(y - pressY) > 3):
+    dragMoved = true
+    pressed = false
+    let surface = gtk_native_get_surface(gtk_widget_get_native(area))
+    gdk_toplevel_begin_move(surface, gtk_event_controller_get_current_event_device(controller), 1, x, y,
+                            gtk_event_controller_get_current_event_time(controller))
+
+proc motionCb(c: pointer, x, y: cdouble, data: pointer) {.cdecl.} = onMove(x, y, c)
+proc enterCb(c: pointer, x, y: cdouble, data: pointer) {.cdecl.} = onMove(x, y, c)
+
+proc leaveCb(c: pointer, data: pointer) {.cdecl.} =
+  if not st.isHovered: return
+  st.isHovered = false
+  btnHot = false
+  gtk_widget_set_cursor_from_name(area, nil)
+  expandDir = -1
+  setTimer(TIMER_RESUME, 2000)
+  ensureAnim()
+
+proc pressedCb(g: pointer, nPress: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  case gtk_gesture_single_get_current_button(g)
+  of 1:
+    pressed = true
+    dragMoved = false
+    pressX = x
+    pressY = y
+  of 3: showMenu(x, y)
+  else: discard
+
+proc releasedCb(g: pointer, nPress: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  if gtk_gesture_single_get_current_button(g) == 1 and pressed:
+    pressed = false
+    if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
+
+proc closeRequested(w: pointer, data: pointer): gboolean {.cdecl.} =
+  killTimer(TIMER_ANIM)
+  killTimer(TIMER_ROTATE)
+  killTimer(TIMER_RESUME)
+  killTimer(TIMER_REFRESH)
+  stopLink()   # the thread only; the daemon keeps serving GlanceNews
+  saveWindowState()
+  quit = true
+  FalseC
+
+proc onTimer(id: int) =
+  case id
+  of TIMER_ANIM: onAnimTick()
+  of TIMER_ROTATE:
+    if not st.isHovered: nextHeadline()
+  of TIMER_RESUME:
+    killTimer(TIMER_RESUME)
+    if not st.isHovered: startRotation()
+  of TIMER_REFRESH:
+    if linkBuiltinActive(): startFetch()   # in daemon mode the daemon fetches
+  else: discard
+
+proc onUi(m: UiMsg) =
+  case m
+  of umFetched: applyFetched()
+  of umFeedLink: onFeedLink()
+
+proc buildMenu() =
+  menu = gtk_popover_new()
+  gtk_widget_add_css_class(menu, "glance")
+  gtk_popover_set_has_arrow(menu, FalseC)
+  let box = gtk_box_new(GtkOrientationVertical, 0)
+  let labels = ["Pin on top", "Next headline", "Open article", "Refresh now", "Quit"]
+  for m in Menu:
+    let b = gtk_button_new_with_label(labels[ord m].cstring)
+    gtk_widget_add_css_class(b, "flat")
+    connect(b, "clicked", menuClicked, cast[pointer](ord m))
+    gtk_box_append(box, b)
+    if m == mnPin: pinBtn = b
+  statusLbl = gtk_label_new("")
+  gtk_widget_add_css_class(statusLbl, "dim-label")
+  gtk_box_append(box, statusLbl)
+  gtk_popover_set_child(menu, box)
+  gtk_widget_set_parent(menu, area)
+
+proc main() =
+  g_set_prgname(AppId)
+  g_set_application_name("GlanceNews")
+  # Cairo does all drawing: the built-in Adwaita theme and the software renderer are enough (and keep the
+  # window transparency simple). An explicit setting of the user wins.
+  if getEnv("GTK_THEME").len == 0: putEnv("GTK_THEME", "Adwaita:dark")
+  if getEnv("GSK_RENDERER").len == 0: putEnv("GSK_RENDERER", "cairo")
+  if getEnv("GDK_DISABLE").len == 0: putEnv("GDK_DISABLE", "gl")
+  gtk_init()
+  initLock(gLock)
+  timerHandler = onTimer
+  uiHandler = onUi
+  feedList = loadFeeds()
+  st.isPinnedTop = loadState().pinned
+
+  let css = gtk_css_provider_new()
+  gtk_css_provider_load_from_string(css, CssText)
+  gtk_style_context_add_provider_for_display(gdk_display_get_default(), css, GtkStyleProviderPriorityApplication)
+
+  window = gtk_window_new()
+  gtk_window_set_title(window, "GlanceNews")
+  gtk_window_set_icon_name(window, AppId)
+  gtk_window_set_decorated(window, FalseC)
+  gtk_window_set_resizable(window, FalseC)
+  gtk_widget_add_css_class(window, "glance")
+  area = gtk_drawing_area_new()
+  gtk_widget_set_size_request(area, WinW.cint, H0.cint)
+  gtk_drawing_area_set_draw_func(area, cast[pointer](drawCallback), nil, nil)
+  gtk_window_set_child(window, area)
+
+  let mouse = gtk_event_controller_motion_new()
+  connect(mouse, "motion", motionCb)
+  connect(mouse, "enter", enterCb)
+  connect(mouse, "leave", leaveCb)
+  gtk_widget_add_controller(area, mouse)
+  let click = gtk_gesture_click_new()
+  gtk_gesture_single_set_button(click, 0)
+  connect(click, "pressed", pressedCb)
+  connect(click, "released", releasedCb)
+  gtk_widget_add_controller(area, click)
+  connect(window, "close-request", closeRequested)
+  buildMenu()
+
+  curItem = placeholder()
+  gtk_window_present(window)
+  # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
+  # when there is no daemon
+  startLink(LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: 10, maxAgeDays: 0,
+                       setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
+                       hwnd: 0, msg: uint32(ord(umFeedLink)), notify: uiNotify))
+  startRotation()
+  setTimer(TIMER_REFRESH, RefreshMs)
+  while not quit:
+    discard g_main_context_iteration(nil, TrueC)
+
+main()

@@ -12,4 +12,4 @@ task release, "Build the optimized GUI binary":
   exec "nim c -d:release -d:danger --opt:size --mm:arc --threads:on --app:gui -d:strip -d:useMalloc --passL:-s -o:glancenews.exe src/glancenews.nim"
 
 task test, "Run core logic tests":
-  exec "nim c -r --mm:arc --threads:on tests/test_core.nim"
+  exec "nim c -r --mm:arc --threads:on --path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src -o:tests/test_core.exe ../common/tests/test_core.nim"

@@ -1,5 +1,6 @@
 import std/[os, strutils]
-import types
+import types, appdir
+export appdir   ## appDir(): the platform's folder for feeds.txt, the state file and feeds.db
 
 const DefaultFeeds = """# GlanceNews feeds: one per line, "Name | URL". Lines starting with # are ignored.
 Heise | https://www.heise.de/rss/heise-atom.xml
@@ -8,8 +9,6 @@ Spiegel | https://www.spiegel.de/schlagzeilen/index.rss
 Zeit | https://newsfeed.zeit.de/index
 Golem | https://rss.golem.de/rss.php?feed=RSS2.0
 """
-
-proc appDir*(): string = getAppFilename().parentDir
 
 proc hostOf(url: string): string =
   var r = url

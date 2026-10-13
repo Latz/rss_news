@@ -2,7 +2,7 @@
 
 Tiny ambient desktop widget that shows one RSS headline at a time (Nim, Direct2D, DirectWrite, DWM backdrop).
 
-Build: `nimble release` (or `nim c -o:glancenews.exe src/glancenews.nim`). Tests: `nimble test`.
+Build: `nimble release` (or `nim c -o:glancenews.exe src/glancenews.nim`). Tests (shared, in `../common/tests`): `nimble test`. Shared code lives in `../common/src`.
 
 - `feeds.txt` next to the exe (created on first run): one `Name | URL` per line.
 - Hover: pause + expand to 140px (summary, publisher pills, Read More). Leave: collapse, rotation resumes after 2s.
