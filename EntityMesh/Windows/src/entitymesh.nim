@@ -192,11 +192,13 @@ proc stepAnim(): bool =
       animView = false
     updateRadii()
     result = animView
-  let want = if (if selected >= 0: selected else: hover) >= 0: 1'f32 else: 0'f32
   let cur = if selected >= 0: selected else: hover
-  if cur >= 0: fadeFocus = cur
+  # moving on to another node: the old neighbourhood fades out first, then the new one fades in
+  let switching = cur >= 0 and cur != fadeFocus and fade > 0.02
+  let want = if cur >= 0 and not switching: 1'f32 else: 0'f32
+  if cur >= 0 and not switching: fadeFocus = cur
   if abs(want - fade) > 0.01:
-    fade += (want - fade) * 0.22'f32
+    fade += (want - fade) * 0.12'f32
     result = true
   else: fade = want
 
@@ -479,7 +481,7 @@ proc drawGraph(now: int64) =
     let x = sx(g.x[i])
     let y = sy(g.y[i])
     if not inView(x, y): continue
-    place(i, false, not (focus >= 0 and fade > 0.6))   # with a focus only its neighbourhood is named
+    place(i, false, true)                              # with a focus the other labels fade out, see below
     dec budget
 
   # edges: the strongest first up to the budget, then the ones of the focused node on top
@@ -540,9 +542,11 @@ proc drawGraph(now: int64) =
 
   lap(2)
   for t in toDraw:
-    setC(withAlpha(theme.bg, 0.72))
+    let a = if focus < 0: 1'f32 elif near[t.i]: fade else: 1 - fade   # the neighbourhood fades in, the rest out
+    if a < 0.03: continue
+    setC(withAlpha(theme.bg, 0.72'f32 * a))
     fillRound(rt, t.r, 4, br)
-    setC(theme.text)
+    setC(withAlpha(theme.text, a))
     drawText(rt, clip(g.info[t.i].name, 34), if t.big: fLabelB else: fLabel, t.r, br)
 
 proc drawTooltip() =
