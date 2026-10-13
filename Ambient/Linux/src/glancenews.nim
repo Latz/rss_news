@@ -42,7 +42,10 @@ var
   btnHot = false
   baseX, baseY = 0              ## X11: top-left of the collapsed widget (X pixels)
   flipUp = false                ## near the bottom of the work area the widget expands upwards
+  lastY = 0                     ## window top (X pixels) the layout last asked for
   lastH = 0                     ## window height (X pixels) the layout last asked for
+  placedAt = 0'i64              ## tick of the first placement (the window manager needs a moment to apply it)
+  fullWin = false               ## X11 + compositor: the window keeps its full height, only the drawing grows
   placed = false                ## the saved/default position was applied (X11)
   pressed = false
   dragMoved = false
@@ -95,6 +98,12 @@ proc accentColor(p: PriorityLevel): Rgba =
 
 proc heightDip(): float = H0 + (H1 - H0) * easeOutCubic(expandP.float32).float
 
+proc winOff(): float =
+  ## Compositing: the window is tall enough for both directions and never changes its geometry (a resize would
+  ## show the old picture for a frame). The header slot is always at the same place (H1 - H0 from the window top);
+  ## the content grows down from it, or up from it when flipped.
+  if fullWin: (if flipUp: H1 - heightDip() else: H1 - H0) else: 0.0
+
 proc popOff(): float = (if flipUp: -H0 else: 0.0)   ## flipped: the popover sits above the header
 
 proc btnRect(): Rect =
@@ -110,7 +119,9 @@ proc syncBase(): float =
   let p = x11Pos(window)
   if p.ok and placed and lastH > 0:
     baseX = p.x
-    baseY = if flipUp: p.y + lastH - int(H0 * sf.float + 0.5) else: p.y
+    baseY = if fullWin: p.y + int((H1 - H0) * sf.float + 0.5)
+            elif flipUp: p.y + lastH - int(H0 * sf.float + 0.5) else: p.y
+    lastY = p.y
   sf.float
 
 proc saveWindowState() =
@@ -234,6 +245,7 @@ proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointe
   cairo_set_source_rgba(cr, 0, 0, 0, 0)
   cairo_paint(cr)
   cairo_set_operator(cr, CairoOperatorOver)
+  cairo_translate(cr, 0, winOff())
   fillRounded(cr, 0, 0, WinW, h, Radius, col(0.05, 0.05, 0.07, 0.88))
   cairo_save(cr)
   roundedPath(cr, 0, 0, WinW, h, Radius)
@@ -287,6 +299,8 @@ proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointe
 proc applyLayout() =
   let h = heightDip()
   if placed:
+    # a dragged window is tracked at once; its geometry never changes by our hand, so there is no pending move
+    if fullWin and tick() - placedAt > 500: discard syncBase()
     # X11: expanded, the widget would leave the work area at the bottom: grow upwards (header stays put) if
     # there is room; the window manager only ever keeps the top-left corner, so the window is moved with it
     let wa = x11WorkArea(window)
@@ -294,13 +308,19 @@ proc applyLayout() =
       let sf = wa.scale.float
       let h0 = int(H0 * sf + 0.5)
       let full = int(H1 * sf + 0.5)
-      let hpx = int(h * sf + 0.5)
       flipUp = baseY + full > wa.area.bottom and baseY + h0 - full >= wa.area.top
-      var y = if flipUp: baseY + h0 - hpx else: baseY
-      if not flipUp and y + hpx > wa.area.bottom: y = max(wa.area.top, wa.area.bottom - hpx)
-      lastH = hpx
-      x11Move(window, baseX, y)
-  gtk_widget_set_size_request(area, WinW.cint, cint(h + 0.5))
+      let hpx = if fullWin: int((2 * H1 - H0) * sf + 0.5) else: int(h * sf + 0.5)
+      var y = if fullWin: baseY - int((H1 - H0) * sf + 0.5) else: (if flipUp: baseY + h0 - hpx else: baseY)
+      if not fullWin and not flipUp and y + hpx > wa.area.bottom: y = max(wa.area.top, wa.area.bottom - hpx)
+      # one request for position and size; with the tall compositing window it is only sent once
+      if hpx != lastH or y != lastY:
+        lastH = hpx
+        lastY = y
+        x11MoveResize(window, baseX, y, int(WinW * sf + 0.5), hpx)
+      if fullWin:   # the transparent rest of the window must not catch the pointer
+        x11SetInputRect(window, 0, int(winOff() * sf), int(WinW * sf + 0.5), int(h * sf + 0.5), wa.scale)
+  if not placed:   # under X11 the window is sized by Xlib above (one request with the position), not by GTK
+    gtk_widget_set_size_request(area, WinW.cint, cint(h + 0.5))
   gtk_widget_queue_draw(area)
 
 proc ensureAnim() =
@@ -438,7 +458,8 @@ proc menuClicked(btn: pointer, data: pointer) {.cdecl.} =
     if linkBuiltinActive(): startFetch() else: linkRefresh()
   of mnQuit: gtk_window_close(window)
 
-proc onMove(x, y: float, controller: pointer) =
+proc onMove(x, wy: float, controller: pointer) =
+  let y = wy - winOff()   # content coordinates (the window may be taller than the content)
   if not st.isHovered:
     st.isHovered = true
     killTimer(TIMER_ROTATE)
@@ -456,7 +477,7 @@ proc onMove(x, y: float, controller: pointer) =
     dragMoved = true
     pressed = false
     let surface = gtk_native_get_surface(gtk_widget_get_native(area))
-    gdk_toplevel_begin_move(surface, gtk_event_controller_get_current_event_device(controller), 1, x, y,
+    gdk_toplevel_begin_move(surface, gtk_event_controller_get_current_event_device(controller), 1, x, wy,
                             gtk_event_controller_get_current_event_time(controller))
 
 proc motionCb(c: pointer, x, y: cdouble, data: pointer) {.cdecl.} = onMove(x, y, c)
@@ -517,8 +538,15 @@ proc placeWindow() =
     baseX = saved.x
     baseY = saved.y
   placed = true
+  placedAt = tick()
+  fullWin = gdk_display_is_composited(gdk_display_get_default()) != 0   # transparent window parts need a compositor
   lastH = int(H0 * sf.float + 0.5)
-  x11Move(window, baseX, baseY)
+  lastY = baseY
+  if fullWin:
+    lastH = 0   # the first layout resizes the window to its full height
+    applyLayout()
+  else:
+    x11Move(window, baseX, baseY)
   x11SetAbove(window, st.isPinnedTop)
 
 proc onTimer(id: int) =
@@ -580,7 +608,8 @@ proc main() =
   gtk_window_set_title(window, "GlanceNews")
   gtk_window_set_icon_name(window, AppId)
   gtk_window_set_decorated(window, FalseC)
-  gtk_window_set_resizable(window, FalseC)
+  # resizable: under X11 the program resizes the window itself; a fixed-size hint would make the window manager refuse
+  gtk_window_set_resizable(window, TrueC)
   gtk_widget_add_css_class(window, "glance")
   area = gtk_drawing_area_new()
   gtk_widget_set_size_request(area, WinW.cint, H0.cint)

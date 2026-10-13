@@ -33,6 +33,7 @@ var
 
   pXTranslate: proc (d: pointer, src, dst: culong, sx, sy: cint, dx, dy: ptr cint, child: ptr culong): cint {.cdecl.}
   pXMove: proc (d: pointer, w: culong, x, y: cint): cint {.cdecl.}
+  pXMoveResize: proc (d: pointer, w: culong, x, y: cint, width, height: cuint): cint {.cdecl.}
   pXIntern: proc (d: pointer, name: cstring, onlyIfExists: cint): culong {.cdecl.}
   pXSend: proc (d: pointer, w: culong, propagate: cint, mask: clong, ev: pointer): cint {.cdecl.}
   pXFlush: proc (d: pointer): cint {.cdecl.}
@@ -61,7 +62,7 @@ proc x11Setup(win: pointer): bool =
     gtkLib = loadLib("libgtk-4.so.1")
     gobjLib = loadLib("libgobject-2.0.so.0")
     if xlib == nil or gtkLib == nil or gobjLib == nil or
-       not (sym(xlib, "XTranslateCoordinates", pXTranslate) and sym(xlib, "XMoveWindow", pXMove) and
+       not (sym(xlib, "XTranslateCoordinates", pXTranslate) and sym(xlib, "XMoveWindow", pXMove) and sym(xlib, "XMoveResizeWindow", pXMoveResize) and
             sym(xlib, "XInternAtom", pXIntern) and sym(xlib, "XSendEvent", pXSend) and
             sym(xlib, "XFlush", pXFlush) and sym(xlib, "XDefaultRootWindow", pXRoot) and
             sym(xlib, "XGetWindowProperty", pXGetProp) and sym(xlib, "XFree", pXFree) and
@@ -95,6 +96,26 @@ proc x11Move*(win: pointer, x, y: int) =
   if x11Setup(win):
     discard pXMove(xDisplay, xWindow, x.cint, y.cint)
     discard pXFlush(xDisplay)
+
+proc x11MoveResize*(win: pointer, x, y, width, height: int) =
+  ## Position and size in one request, so a window that grows upwards never shows the two steps apart.
+  if x11Setup(win):
+    discard pXMoveResize(xDisplay, xWindow, x.cint, y.cint, width.cuint, height.cuint)
+    discard pXFlush(xDisplay)
+
+proc cairo_region_create_rectangle(rect: ptr GdkRectangle): pointer {.importc, cdecl, header: "<cairo.h>".}
+proc cairo_region_destroy(region: pointer) {.importc, cdecl, header: "<cairo.h>".}
+proc gdk_surface_set_input_region(surface, region: pointer) {.gtkc.}
+
+proc x11SetInputRect*(win: pointer, x, y, w, h, scale: int) =
+  ## Only this rectangle (window pixels / scale = logical units) takes pointer input; the rest passes through.
+  let surface = gtk_native_get_surface(gtk_widget_get_native(win))
+  if surface == nil: return
+  var r = GdkRectangle(x: cint(x div scale), y: cint(y div scale), width: cint((w + scale - 1) div scale),
+                       height: cint((h + scale - 1) div scale))
+  let region = cairo_region_create_rectangle(addr r)
+  gdk_surface_set_input_region(surface, region)
+  cairo_region_destroy(region)
 
 proc x11SetAbove*(win: pointer, on: bool) =
   ## _NET_WM_STATE_ABOVE through the window manager (EWMH), the way every toolkit does it.
