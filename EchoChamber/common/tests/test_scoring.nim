@@ -1,5 +1,5 @@
 import unittest2
-import ../src/echochamber/[scoring, lexicon]
+import ../src/[scoring, lexicon]
 
 suite "tone (X)":
   test "alarmist German headline is more negative than a constructive one":

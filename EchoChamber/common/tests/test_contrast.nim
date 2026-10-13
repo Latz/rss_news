@@ -1,6 +1,6 @@
 import std/[strutils]
 import unittest2
-import ../src/echochamber/[contrast, model]
+import ../src/[contrast, model]
 
 proc d(id, title, teaser, dom: string, x: float32): Dot =
   Dot(id: id, title: title, teaser: teaser, domain: dom, x: x, y: 0.5, publishedAt: 100)

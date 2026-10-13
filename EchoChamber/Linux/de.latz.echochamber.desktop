@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=EchoChamber
+GenericName=Story comparison
+GenericName[de]=Berichterstattung im Vergleich
+Comment=How differently do publishers cover the same story?
+Comment[de]=Wie unterschiedlich berichten Medien über dieselbe Geschichte?
+Exec=echochamber
+Icon=de.latz.echochamber
+Terminal=false
+Categories=Network;News;GTK;
+Keywords=RSS;Atom;News;Feed;Nachrichten;Bias;
+StartupNotify=true
+StartupWMClass=de.latz.echochamber

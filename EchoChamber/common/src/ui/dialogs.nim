@@ -1,6 +1,7 @@
 ## Hamburger button (top left) with its dropdown (Settings, About, Quit) and the two modal windows
-## (settings: AI provider and model; about). `include`d into echochamber.nim after panels.nim.
-## Choices in the settings window are written to settings.json ("ai") at once.
+## (settings: feeds, AI provider and model, FeedDaemon; about) plus the debug window. `include`d into app.nim after panels.nim.
+## With `nativeSettings` (Linux) the settings window is the platform's own dialog; it works on the same state through the
+## `native*` procs at the end of this file. Changes are applied with OK only.
 
 const menuBtn = 28'f32
 
@@ -56,7 +57,7 @@ proc drawUsage() =
   if titleMsg.len > 0:
     text(titleMsg, fAxisR, rect(winW - marginX - 520, 54, 520, 16), if titleFailed: theme.sceptic else: theme.faint)
 
-proc menuRect(): D2DRect = rect(10, 10, menuBtn, menuBtn)
+proc menuRect(): Box = rect(10, 10, menuBtn, menuBtn)
 
 const
   dropRows = 7                ## visible rows of the model dropdown
@@ -132,15 +133,8 @@ proc backspaceField() =
   if v.len == 0: return
   setField(focusField, v[0 ..< v.runeOffset(v.runeLen - 1)])
 
-proc pasteField() =
-  if OpenClipboard(hwnd) == 0: return
-  defer: CloseClipboard()
-  let h = GetClipboardData(CF_UNICODETEXT)
-  if h == 0: return
-  let p = cast[PWCHAR](GlobalLock(h))
-  if p == nil: return
-  let t = $p
-  GlobalUnlock(h)
+proc pasteText(t: string) =
+  ## Ctrl+V into the focused field: line breaks and runs of blanks are dropped (names keep single blanks).
   typeText(strutils.splitWhitespace(t).join(if focusField >= fNameBase and focusField < fUrlBase: " " else: ""))
 
 proc startTest() =
@@ -154,7 +148,7 @@ proc startTest() =
     return
   testing = true
   testMsg = "Testing…"
-  startModelTest(hwnd, ai.provider, token)
+  startModelTest(ai.provider, token)
 
 proc testFinished() =
   let r = finishModelTest()
@@ -166,6 +160,7 @@ proc testFinished() =
     dropScroll = 0
     if dialog == dlgSettings and r.provider in ai.picks and ai.picks[r.provider] notin r.models:
       ai.picks.del r.provider           # the chosen model no longer exists at the provider
+  if nativeOnModels != nil: nativeOnModels(r)
 
 # ---- story titles by the AI ---------------------------------------------------------------------------------
 const
@@ -198,7 +193,7 @@ proc maybeStartTitles() =
   if jobs.len == 0: return
   titleBusy = true
   titleMsg = "Naming " & $jobs.len & " stories…"
-  startTitles(hwnd, ai.provider, model, token, jobs)
+  startTitles(ai.provider, model, token, jobs)
 
 proc onTitlesReady() =
   var changed = false
@@ -221,35 +216,62 @@ proc onTitlesReady() =
     rebuildRows()
   if not titleBusy: maybeStartTitles()
 
+proc openSettingsDraft() =
+  ## The state a settings window edits (the drawn one and the platform's own): copies of what is stored.
+  aiSaved = ai
+  let cfg = loadSettings()
+  daemonDraft = DaemonDraft(useLocal: cfg.useDaemon and not cfg.daemonRemote, useRemote: cfg.daemonRemote,
+                            insecure: cfg.daemonInsecure, url: cfg.daemonUrl, token: cfg.daemonToken)
+  daemonOrig = daemonDraft
+  daemonFound = localDaemonFound()
+  daemonTokenShown = false
+  daemonMsg = ""
+  feedRows = loadFeeds()
+  feedsSaved = feedRows
+  feedScroll = 0
+  feedMsg = ""
+  newUrl = ""
+  settingsTab = 0
+  focusField = -1
+  dropOpen = false
+
 proc pickMenuItem(i: int) =
   menuOpen = false
   case i
   of 0:
-    dialog = dlgSettings
-    aiSaved = ai
-    let cfg = loadSettings()
-    daemonDraft = DaemonDraft(useLocal: cfg.useDaemon and not cfg.daemonRemote, useRemote: cfg.daemonRemote,
-                              insecure: cfg.daemonInsecure, url: cfg.daemonUrl, token: cfg.daemonToken)
-    daemonOrig = daemonDraft
-    daemonFound = localDaemonFound()
-    daemonTokenShown = false
-    daemonMsg = ""
-    feedRows = loadFeeds()
-    feedsSaved = feedRows
-    feedScroll = 0
-    feedMsg = ""
-    newUrl = ""
-    settingsTab = 0
-    focusField = -1
-    dropOpen = false
+    if nativeSettings:
+      openSettings()
+    else:
+      dialog = dlgSettings
+      openSettingsDraft()
   of 1: dialog = dlgAbout
   of 2:
     dialog = dlgDebug
     debugScroll = 0
-  else: PostMessageW(hwnd, WM_CLOSE, 0, 0)
+  else: requestQuit()
+
+proc commitSettings(feeds: seq[FeedCfg], draft: DaemonDraft) =
+  ## OK: store what was changed in the settings window (`ai` already holds the AI part) and tell the worker.
+  saveAi(ai)
+  if feeds != feedsSaved:
+    saveFeeds(feeds)
+    sendCmd(Cmd(kind: ckApplyFeeds))
+  block daemon:                          # the FeedDaemon tab
+    let url = normalizeDaemonUrl(draft.url)
+    let token = draft.token.strip()
+    let useRemote = draft.useRemote and url.len > 0
+    let useLocal = draft.useLocal and not useRemote
+    saveDaemon(useLocal, useRemote, url, token, draft.insecure)
+    let changed = useRemote != daemonOrig.useRemote or useLocal != daemonOrig.useLocal or
+                  (useRemote and (url != daemonOrig.url or token != daemonOrig.token or
+                                  draft.insecure != daemonOrig.insecure))
+    if changed: sendCmd(Cmd(kind: ckApplyDaemon))
+  titleFailed = false
+  titleMsg = ""
+  maybeStartTitles()
 
 proc applySettings() =
-  ## OK: keep and store what was changed in the settings window.
+  ## OK of the drawn window.
   if dialog == dlgSettings:
     let feeds = cleanFeeds(feedRows)
     if feeds.len == 0:
@@ -257,23 +279,7 @@ proc applySettings() =
       feedMsg = "At least one valid feed is needed."
       feedMsgErr = true
       return
-    saveAi(ai)
-    if feeds != feedsSaved:
-      saveFeeds(feeds)
-      sendCmd(Cmd(kind: ckApplyFeeds))
-    block daemon:                          # the FeedDaemon tab
-      let url = normalizeDaemonUrl(daemonDraft.url)
-      let token = daemonDraft.token.strip()
-      let useRemote = daemonDraft.useRemote and url.len > 0
-      let useLocal = daemonDraft.useLocal and not useRemote
-      saveDaemon(useLocal, useRemote, url, token, daemonDraft.insecure)
-      let changed = useRemote != daemonOrig.useRemote or useLocal != daemonOrig.useLocal or
-                    (useRemote and (url != daemonOrig.url or token != daemonOrig.token or
-                                    daemonDraft.insecure != daemonOrig.insecure))
-      if changed: sendCmd(Cmd(kind: ckApplyDaemon))
-    titleFailed = false
-    titleMsg = ""
-    maybeStartTitles()
+    commitSettings(feeds, daemonDraft)
   dialog = dlgNone
   focusField = -1
   dropOpen = false
@@ -294,7 +300,7 @@ proc startDaemonCheck() =
   daemonTesting = true
   daemonOk = false
   daemonMsg = "Testing…"
-  startDaemonTest(hwnd, daemonDraft.url, daemonDraft.token.strip(), daemonDraft.insecure)
+  startDaemonTest(daemonDraft.url, daemonDraft.token.strip(), daemonDraft.insecure)
 
 proc daemonTestFinished() =
   let reason = finishDaemonTest()
@@ -329,7 +335,7 @@ proc addFeed() =
   feedBusy = true
   feedMsg = "Checking feed…"
   feedMsgErr = false
-  startFeedCheck(hwnd, url)
+  startFeedCheck(url)
 
 proc feedCheckFinished() =
   let r = finishFeedCheck()
@@ -357,52 +363,48 @@ proc feedCheckFinished() =
 proc drawMenuButton() =
   let r = menuRect()
   let hot = hotIn(r) or menuOpen
-  if hot: fillRound(rt, r, 6, (setColor(br, theme.grid); br))
+  if hot: fill(r, 6, theme.grid)
   for k in 0 .. 2:
     fillC(rect(r.left + 6, r.top + 8 + float32(k) * 5, menuBtn - 12, 2), if hot: theme.text else: theme.dim)
   addHit(r, rect(0, 0, winW, winH), hkMenu, 0)
 
 proc drawMenuPopup() =
   let pr = menuPopupRect()
-  fillRound(rt, pr, 8, (setColor(br, theme.tipBg); br))
-  setColor(br, theme.tipBorder)
-  strokeRound(rt, pr, 8, 1, br)
+  fill(pr, 8, theme.tipBg)
+  stroke(pr, 8, 1, theme.tipBorder)
   for i, name in menuItems:
     let r = rect(pr.left + 5, pr.top + 5 + float32(i) * 30, pr.right - pr.left - 10, 30)
-    if hotIn(r, true): fillRound(rt, r, 6, (setColor(br, theme.grid); br))
+    if hotIn(r, true): fill(r, 6, theme.grid)
     text(name, fTitle, rect(r.left + 12, r.top + 6, r.right - r.left - 24, 20), theme.text)
     hits.add Hit(r: r, kind: hkMenuItem, idx: i)
 
 proc radioRow(y: float32, label: string, on: bool, kind: HitKind, idx: int, x0, w: float32) =
   let r = rect(x0 - 6, y, w + 12, 26)
-  if hotIn(r, true): fillRound(rt, r, 6, (setColor(br, theme.grid); br))
-  setColor(br, if on: theme.accent else: theme.faint)
-  strokeEllipse(rt, x0 + 7, y + 13, 6, 1.5, br)
-  if on: fillEllipse(rt, x0 + 7, y + 13, 3, br)
+  if hotIn(r, true): fill(r, 6, theme.grid)
+  strokeCircle(x0 + 7, y + 13, 6, 1.5, if on: theme.accent else: theme.faint)
+  if on: fillCircle(x0 + 7, y + 13, 3, if on: theme.accent else: theme.faint)
   text(label, fSmall, rect(x0 + 22, y + 5, w - 22, 16), if on: theme.text else: theme.dim)
   hits.add Hit(r: r, kind: kind, idx: idx)
 
-proc drawDialogFrame(title: string, closeX = true): D2DRect =
+proc drawDialogFrame(title: string, closeX = true): Box =
   ## Dimmed backdrop, the window with its title and close button; returns the window rectangle.
   fillC(rect(0, 0, winW, winH), rgb(0x000000, 0.45))
   let dr = dialogRect()
-  fillRound(rt, dr, 12, (setColor(br, theme.tipBg); br))
-  setColor(br, theme.tipBorder)
-  strokeRound(rt, dr, 12, 1, br)
+  fill(dr, 12, theme.tipBg)
+  stroke(dr, 12, 1, theme.tipBorder)
   text(title, fTitle, rect(dr.left + 20, dr.top + 14, dr.right - dr.left - 70, 22), theme.text)
   if closeX:
     let cr = rect(dr.right - 40, dr.top + 8, 30, 30)
-    if hotIn(cr, true): fillRound(rt, cr, 6, (setColor(br, theme.grid); br))
+    if hotIn(cr, true): fill(cr, 6, theme.grid)
     let cx = cr.left + 15
     let cy = cr.top + 15
-    setColor(br, theme.dim)
-    drawLine(rt, cx - 5, cy - 5, cx + 5, cy + 5, 1.4, br)
-    drawLine(rt, cx - 5, cy + 5, cx + 5, cy - 5, 1.4, br)
+    line(cx - 5, cy - 5, cx + 5, cy + 5, 1.4, theme.dim)
+    line(cx - 5, cy + 5, cx + 5, cy - 5, 1.4, theme.dim)
     hits.add Hit(r: cr, kind: hkClose)
   fillC(rect(dr.left, dr.top + 46, dr.right - dr.left, 1), theme.tipBorder)
   dr
 
-proc drawTabs(dr: D2DRect): float32 =
+proc drawTabs(dr: Box): float32 =
   ## Tab strip under the title; returns the y where the tab's content starts.
   var x = dr.left + 24
   let y = dr.top + 56
@@ -410,7 +412,7 @@ proc drawTabs(dr: D2DRect): float32 =
     let tw = 24 + float32(name.len) * 8
     let r = rect(x, y, tw, 28)
     let on = i == settingsTab
-    if hotIn(r, true) and not on: fillRound(rt, r, 6, (setColor(br, theme.grid); br))
+    if hotIn(r, true) and not on: fill(r, 6, theme.grid)
     text(name, fTitle, rect(x + 12, y + 5, tw - 24, 20), if on: theme.text else: theme.dim)
     if on: fillC(rect(x + 6, y + 27, tw - 12, 2), theme.accent)
     hits.add Hit(r: r, kind: hkTab, idx: i)
@@ -418,12 +420,11 @@ proc drawTabs(dr: D2DRect): float32 =
   fillC(rect(dr.left + 20, y + 29, dr.right - dr.left - 40, 1), theme.tipBorder)
   y + 44
 
-proc fieldBox(r: D2DRect, focused: bool) =
-  fillRound(rt, r, 6, (setColor(br, theme.bg); br))
-  setColor(br, if focused: theme.accent else: theme.tipBorder)
-  strokeRound(rt, r, 6, 1, br)
+proc fieldBox(r: Box, focused: bool) =
+  fill(r, 6, theme.bg)
+  stroke(r, 6, 1, if focused: theme.accent else: theme.tipBorder)
 
-proc drawTabKi(dr: D2DRect, top: float32) =
+proc drawTabKi(dr: Box, top: float32) =
   let x0 = dr.left + 24
   let w = dr.right - dr.left - 48
   var y = top
@@ -437,7 +438,7 @@ proc drawTabKi(dr: D2DRect, top: float32) =
   if cur.modelsUrl.len == 0:
     if cur.note.len > 0: text(cur.note, fAxisL, rect(x0, y, w, 32), theme.faint)
   else:
-    var dropBox: D2DRect
+    var dropBox: Box
     if cur.keyEnv.len > 0:
       text("API token", fQuad, rect(x0, y, w, 16), theme.dim)
       y += 22
@@ -470,7 +471,7 @@ proc drawTabKi(dr: D2DRect, top: float32) =
     y += 42
     let br0 = rect(x0, y, 150, 30)
     let enabled = not testing
-    fillRound(rt, br0, 6, (setColor(br, if enabled and hotIn(br0, true): theme.accent else: theme.grid); br))
+    fill(br0, 6, if enabled and hotIn(br0, true): theme.accent else: theme.grid)
     text(if testing: "Testing…" else: "Test connection", fTitleC, rect(br0.left, y + 5, 150, 20),
          if enabled and hotIn(br0, true): theme.pillText else: theme.text)
     if enabled: hits.add Hit(r: br0, kind: hkTest)
@@ -484,16 +485,15 @@ proc drawTabKi(dr: D2DRect, top: float32) =
       let shownRows = max(1, min(dropRows, ms.len))
       dropScroll = clamp(dropScroll, 0, max(0, ms.len - shownRows))
       let lr = rect(dropBox.left, dropBox.bottom + 2, w, float32(shownRows) * 26 + 8)
-      fillRound(rt, lr, 6, (setColor(br, theme.tipBg); br))
-      setColor(br, theme.tipBorder)
-      strokeRound(rt, lr, 6, 1, br)
+      fill(lr, 6, theme.tipBg)
+      stroke(lr, 6, 1, theme.tipBorder)
       if ms.len == 0:
         text("No models yet: press Test connection", fAxisL, rect(lr.left + 10, lr.top + 8, w - 20, 16), theme.faint)
       for k in 0 ..< shownRows:
         let mi = dropScroll + k
         if mi >= ms.len: break
         let rr = rect(lr.left + 4, lr.top + 4 + float32(k) * 26, w - 8 - 8, 26)
-        if hotIn(rr, true): fillRound(rt, rr, 4, (setColor(br, theme.grid); br))
+        if hotIn(rr, true): fill(rr, 4, theme.grid)
         text(ms[mi], fSmall, rect(rr.left + 8, rr.top + 5, rr.right - rr.left - 12, 16),
              if ms[mi] == cm: theme.accent else: theme.text)
         hits.add Hit(r: rr, kind: hkModel, idx: mi)
@@ -502,7 +502,7 @@ proc drawTabKi(dr: D2DRect, top: float32) =
         let ty = lr.top + 4 + (lr.bottom - lr.top - 8 - th) * float32(dropScroll) / float32(ms.len - shownRows)
         fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)
 
-proc fieldLabel(v: string, r: D2DRect, focused: bool): string =
+proc fieldLabel(v: string, r: Box, focused: bool): string =
   ## What fits into a field: the end of the text while typing, otherwise its beginning.
   let maxChars = max(4, int((r.right - r.left - 18) / 6.3))
   result = v
@@ -510,21 +510,20 @@ proc fieldLabel(v: string, r: D2DRect, focused: bool): string =
     result = if focused: "…" & v.runeSubStr(v.runeLen - maxChars + 1) else: v.runeSubStr(0, maxChars - 1) & "…"
   if focused: result.add "|"
 
-proc drawTabFeeds(dr: D2DRect, top: float32) =
+proc drawTabFeeds(dr: Box, top: float32) =
   const rowH = 34'f32
   let x0 = dr.left + 24
   let w = dr.right - dr.left - 48
   let addTop = dr.bottom - 120
   let lr = rect(x0, top, w, addTop - 10 - top)
-  fillRound(rt, lr, 8, (setColor(br, theme.bg); br))
-  setColor(br, theme.tipBorder)
-  strokeRound(rt, lr, 8, 1, br)
+  fill(lr, 8, theme.bg)
+  stroke(lr, 8, 1, theme.tipBorder)
   let listH = lr.bottom - lr.top
   let contentH = float32(max(1, feedRows.len)) * rowH + 8
   feedMax = max(0'f32, contentH - listH)
   feedScroll = clamp(feedScroll, 0'f32, feedMax)
   let clip = rect(lr.left + 1, lr.top + 1, w - 2, listH - 2)
-  pushClip(rt, clip)
+  pushClip(clip)
   if feedRows.len == 0:
     text("No feeds: at least one is needed.", fSmall, rect(lr.left + 14, lr.top + 12, w - 28, 16), theme.faint)
   let nameW = 160'f32
@@ -535,11 +534,10 @@ proc drawTabFeeds(dr: D2DRect, top: float32) =
     if y + 30 < lr.top or y > lr.bottom: continue
     # enabled checkbox
     let cb = rect(x0 + 12, y + 5, 18, 18)
-    setColor(br, if feedRows[i].enabled: theme.accent else: theme.faint)
-    strokeRound(rt, cb, 4, 1.5, br)
+    stroke(cb, 4, 1.5, if feedRows[i].enabled: theme.accent else: theme.faint)
     if feedRows[i].enabled:
-      drawLine(rt, cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, br)
-      drawLine(rt, cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, br)
+      line(cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, if feedRows[i].enabled: theme.accent else: theme.faint)
+      line(cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, if feedRows[i].enabled: theme.accent else: theme.faint)
     addHit(rect(x0 + 6, y, 30, 28), clip, hkFeedOn, i)
     # name and address
     for (id, fr) in [(fNameBase + i, rect(x0 + 40, y, nameW, 28)), (fUrlBase + i, rect(urlX, y, urlW, 28))]:
@@ -550,12 +548,11 @@ proc drawTabFeeds(dr: D2DRect, top: float32) =
     # delete
     let dl = rect(urlX + urlW + 8, y, 28, 28)
     let hotDel = hotIn(dl, true)
-    if hotDel: fillRound(rt, dl, 6, (setColor(br, theme.grid); br))
-    setColor(br, if hotDel: theme.sceptic else: theme.dim)
-    drawLine(rt, dl.left + 9, dl.top + 9, dl.left + 19, dl.top + 19, 1.4, br)
-    drawLine(rt, dl.left + 9, dl.top + 19, dl.left + 19, dl.top + 9, 1.4, br)
+    if hotDel: fill(dl, 6, theme.grid)
+    line(dl.left + 9, dl.top + 9, dl.left + 19, dl.top + 19, 1.4, if hotDel: theme.sceptic else: theme.dim)
+    line(dl.left + 9, dl.top + 19, dl.left + 19, dl.top + 9, 1.4, if hotDel: theme.sceptic else: theme.dim)
     addHit(dl, clip, hkFeedDel, i)
-  popClip(rt)
+  popClip()
   if feedMax > 0:
     let th = max(20'f32, (listH - 8) * listH / contentH)
     let ty = lr.top + 4 + (listH - 8 - th) * feedScroll / feedMax
@@ -570,7 +567,7 @@ proc drawTabFeeds(dr: D2DRect, top: float32) =
   hits.add Hit(r: ur, kind: hkField, idx: fNewUrl)
   let ab = rect(x0 + w - 120, addTop, 120, 30)
   let hotAdd = hotIn(ab, true) and not feedBusy
-  fillRound(rt, ab, 6, (setColor(br, if hotAdd: theme.accent else: theme.grid); br))
+  fill(ab, 6, if hotAdd: theme.accent else: theme.grid)
   text(if feedBusy: "Checking…" else: "Add", fTitleC, rect(ab.left, addTop + 5, 120, 20), if hotAdd: theme.pillText else: theme.text)
   if not feedBusy: hits.add Hit(r: ab, kind: hkFeedAdd)
   text("Checked when added. Enter adds too. Changes apply with OK.", fAxisL, rect(x0, addTop + 38, w, 16), theme.faint)
@@ -578,21 +575,20 @@ proc drawTabFeeds(dr: D2DRect, top: float32) =
 proc checkBox(x, y: float32, label: string, on: bool, idx: int, w: float32) =
   let cb = rect(x, y + 3, 18, 18)
   let hot = hotIn(rect(x - 4, y, w, 26), true)
-  setColor(br, if on: theme.accent elif hot: theme.dim else: theme.faint)
-  strokeRound(rt, cb, 4, 1.5, br)
+  stroke(cb, 4, 1.5, if on: theme.accent elif hot: theme.dim else: theme.faint)
   if on:
-    drawLine(rt, cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, br)
-    drawLine(rt, cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, br)
+    line(cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, if on: theme.accent elif hot: theme.dim else: theme.faint)
+    line(cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, if on: theme.accent elif hot: theme.dim else: theme.faint)
   text(label, fSmall, rect(x + 28, y + 5, w - 32, 16), theme.text)
   hits.add Hit(r: rect(x - 4, y, w, 26), kind: hkDaemon, idx: idx)
 
-proc smallButton(r: D2DRect, label: string, idx: int, enabled = true) =
+proc smallButton(r: Box, label: string, idx: int, enabled = true) =
   let hot = hotIn(r, true) and enabled
-  fillRound(rt, r, 6, (setColor(br, if hot: theme.accent else: theme.grid); br))
+  fill(r, 6, if hot: theme.accent else: theme.grid)
   text(label, fTitleC, rect(r.left, r.top + 5, r.right - r.left, 20), if hot: theme.pillText else: theme.text)
   if enabled: hits.add Hit(r: r, kind: hkDaemon, idx: idx)
 
-proc drawTabDaemon(dr: D2DRect, top: float32) =
+proc drawTabDaemon(dr: Box, top: float32) =
   let x0 = dr.left + 24
   let w = dr.right - dr.left - 48
   var y = top
@@ -659,7 +655,7 @@ proc drawSettings() =
     let r = rect(bx, dr.bottom - 52, 80, 32)
     let hot = hotIn(r, true)
     let primary = k == hkOk
-    fillRound(rt, r, 6, (setColor(br, if primary: (if hot: theme.text else: theme.accent) elif hot: theme.gridStrong else: theme.grid); br))
+    fill(r, 6, if primary: (if hot: theme.text else: theme.accent) elif hot: theme.gridStrong else: theme.grid)
     text(label, fTitleC, rect(r.left, r.top + 6, 80, 20), if primary: theme.pillText else: theme.text)
     hits.add Hit(r: r, kind: k)
 
@@ -667,13 +663,13 @@ proc drawAbout() =
   let dr = drawDialogFrame("About EchoChamber")
   let x0 = dr.left + 24
   let w = dr.right - dr.left - 48
-  if aboutIcon != nil: drawBitmap(rt, aboutIcon, rect(x0, dr.top + 62, 128, 128))
+  drawBgra(aboutIconData, aboutIconSize, rect(x0, dr.top + 62, 128, 128))
   let tx = x0 + 144
   text("Shows how differently publishers cover the same story.", fSmall, rect(tx, dr.top + 62, w - 144, 52), theme.text)
   text("Tone and fact density are scored offline from title and teaser, stories are grouped by shared keywords.",
        fSmall, rect(tx, dr.top + 118, w - 144, 72), theme.dim)
   text("Data folder", fQuad, rect(x0, dr.top + 206, w, 16), theme.dim)
-  text(dataFile("x").parentDir, fAxisL, rect(x0, dr.top + 226, w, 32), theme.faint)
+  text(dataFolder(), fAxisL, rect(x0, dr.top + 226, w, 32), theme.faint)
 
 proc stampStr(ts: int64): string =
   fromUnix(ts).local.format("yyyy-MM-dd HH:mm:ss") & "  (" & ago(ts) & ")"
@@ -722,21 +718,45 @@ proc drawDebug() =
   doms.sort(proc (a, b: (string, Span)): int = cmp(b[1].newest, a[1].newest))
   const rowH = 44'f32
   let lr = rect(x0, y, w, dr.bottom - 20 - y)
-  fillRound(rt, lr, 8, (setColor(br, theme.bg); br))
-  setColor(br, theme.tipBorder)
-  strokeRound(rt, lr, 8, 1, br)
+  fill(lr, 8, theme.bg)
+  stroke(lr, 8, 1, theme.tipBorder)
   let listH = lr.bottom - lr.top
   let contentH = float32(doms.len) * rowH + 8
   debugMax = max(0'f32, contentH - listH)
   debugScroll = clamp(debugScroll, 0'f32, debugMax)
-  pushClip(rt, rect(lr.left + 1, lr.top + 1, w - 2, listH - 2))
+  pushClip(rect(lr.left + 1, lr.top + 1, w - 2, listH - 2))
   for i, (d, s) in doms:
     let ry = lr.top + 4 + float32(i) * rowH - debugScroll
     if ry + rowH < lr.top or ry > lr.bottom: continue
     text(d & "  ·  " & $s.n & " articles", fSmall, rect(lr.left + 12, ry + 2, w - 24, 16), theme.text)
     text("newest " & stampStr(s.newest) & "   oldest " & stampStr(s.oldest), fAxisL, rect(lr.left + 12, ry + 21, w - 24, 16), theme.faint)
-  popClip(rt)
+  popClip()
   if debugMax > 0:
     let th = max(20'f32, (listH - 8) * listH / contentH)
     let ty = lr.top + 4 + (listH - 8 - th) * debugScroll / debugMax
     fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)
+
+# ---- the platform's own settings window (nativeSettings) -----------------------------------------------------
+type NativeSettings* = object
+  ## What the platform's settings window edits and hands back with OK.
+  ai*: AiSettings
+  feeds*: seq[FeedCfg]
+  useLocal*, useRemote*, insecure*, localFound*: bool
+  url*, token*: string
+
+proc nativeSettingsLoad*(): NativeSettings =
+  openSettingsDraft()
+  NativeSettings(ai: ai, feeds: feedRows, useLocal: daemonDraft.useLocal, useRemote: daemonDraft.useRemote,
+                 insecure: daemonDraft.insecure, localFound: daemonFound, url: daemonDraft.url, token: daemonDraft.token)
+
+proc nativeModels*(provider: string): seq[string] = modelLists.getOrDefault(provider)
+
+proc nativeSettingsApply*(n: NativeSettings) =
+  ## OK of the platform's window. The caller has checked that `n.feeds` holds at least one valid feed.
+  ai = n.ai
+  commitSettings(cleanFeeds(n.feeds), DaemonDraft(useLocal: n.useLocal, useRemote: n.useRemote, insecure: n.insecure,
+                                                   url: n.url, token: n.token))
+  requestRedraw()
+
+proc nativeSettingsCancelled*() =
+  ai = aiSaved

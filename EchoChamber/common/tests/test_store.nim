@@ -1,6 +1,6 @@
 import std/[os]
 import unittest2
-import ../src/echochamber/[store, model]
+import ../src/[store, model]
 
 suite "store":
   test "insert dedups by url, loads and updates flags":

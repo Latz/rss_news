@@ -35,9 +35,9 @@ var
   contrastIdx: seq[int]       ## pts index of every article of the selected story (parallel to the compared input)
 
 # ---- geometry -----------------------------------------------------------------------------------
-proc listRect(): D2DRect = rect(marginX, headerH, listW, max(60'f32, winH - headerH - footerH))
+proc listRect(): Box = rect(marginX, headerH, listW, max(60'f32, winH - headerH - footerH))
 
-proc detailRect(): D2DRect =
+proc detailRect(): Box =
   let x = marginX + listW + 16
   rect(x, headerH, max(240'f32, winW - x - marginX), max(60'f32, winH - headerH - footerH))
 
@@ -62,7 +62,7 @@ proc toneWord(x: float32): string =
 proc kindWord(y: float32): string =
   if y > 0.6: "data-driven" elif y < 0.2: "opinion-like" else: "mixed"
 
-proc toneColor(x: float32): D2DColor =
+proc toneColor(x: float32): Color =
   if x < -0.2: theme.sceptic elif x > 0.2: theme.optimist else: theme.faint
 
 # ---- selection ----------------------------------------------------------------------------------
@@ -175,11 +175,11 @@ proc toggleBookmark(i: int) =
 proc pill(label: string, x, y: float32, hot: bool): float32 =
   ## Small rounded tag; returns its width.
   let w = 16 + 6.0'f32 * float32(label.runeLen)
-  fillRound(rt, rect(x, y, w, 16), 8, (setColor(br, if hot: theme.sceptic else: withA(theme.dim, 0.22)); br))
+  fill(rect(x, y, w, 16), 8, if hot: theme.sceptic else: withA(theme.dim, 0.22))
   text(label, fAxisC, rect(x, y + 1, w, 14), if hot: theme.pillText else: theme.dim)
   w
 
-proc drawScale(r: Row, ri: int, x0, x1, cy: float32, clip: D2DRect) =
+proc drawScale(r: Row, ri: int, x0, x1, cy: float32, clip: Box) =
   ## One dot per article on the sceptical..optimistic line; the bar behind them spans the story's tone range.
   let mid = (x0 + x1) / 2
   fillC(rect(x0, cy - 1, x1 - x0, 2), theme.gridStrong)
@@ -190,14 +190,12 @@ proc drawScale(r: Row, ri: int, x0, x1, cy: float32, clip: D2DRect) =
   for m in r.members:
     let p = pts[m]
     let sx = toneX(p.x, x0, x1)
-    setColor(br, withA(toneColor(p.x), if p.read: 0.55'f32 else: 1.0'f32))
-    fillEllipse(rt, sx, cy, 5, br)
+    fillCircle(sx, cy, 5, withA(toneColor(p.x), if p.read: 0.55'f32 else: 1.0'f32))
     if int(m) == selArt:
-      setColor(br, theme.text)
-      strokeEllipse(rt, sx, cy, 8, 1.5, br)
+      strokeCircle(sx, cy, 8, 1.5, theme.text)
     if r.ci >= 0: addHit(rect(sx - 8, cy - 9, 16, 18), clip, hkDot, int(m), ri)
 
-proc drawRow(i: int, y: float32, lr: D2DRect) =
+proc drawRow(i: int, y: float32, lr: Box) =
   let r = rows[i]
   let x = lr.left
   let w = lr.right - lr.left
@@ -210,8 +208,7 @@ proc drawRow(i: int, y: float32, lr: D2DRect) =
   fillC(rect(x + 12, y + rowH - 1, w - 24, 1), theme.grid)
   addHit(box, lr, hkRow, i)
   if r.unread > 0:
-    setColor(br, theme.accent)
-    fillEllipse(rt, x + 13, y + 18, 3.5, br)
+    fillCircle(x + 13, y + 18, 3.5, theme.accent)
   text(r.name, fRow, rect(x + 24, y + 9, w - 24 - 134, 18), theme.text)
   text(if r.ci >= 0: $r.publishers & " sources · " & ago(r.newest) else: ago(r.newest),
        fAxisR, rect(x + w - 12 - 124, y + 11, 124, 16), theme.dim)
@@ -227,7 +224,7 @@ proc drawRow(i: int, y: float32, lr: D2DRect) =
 proc drawList() =
   let lr = listRect()
   glassCard(lr, 10)
-  pushClip(rt, lr)
+  pushClip(lr)
   let viewH = lr.bottom - lr.top
   let maxS = listMaxScroll()
   listScroll = clamp(listScroll, 0'f32, maxS)
@@ -244,14 +241,14 @@ proc drawList() =
     let content = viewH + maxS
     let th = max(24'f32, (viewH - 8) * viewH / content)
     let ty = lr.top + 4 + (viewH - 8 - th) * listScroll / maxS
-    fillRound(rt, rect(lr.right - 6, ty, 3, th), 1.5, (setColor(br, theme.gridStrong); br))
-  popClip(rt)
+    fill(rect(lr.right - 6, ty, 3, th), 1.5, theme.gridStrong)
+  popClip()
 
 # ---- drawing: detail ----------------------------------------------------------------------------
-proc termLine(label: string, words: seq[string], x, y, w: float32, c: D2DColor) =
+proc termLine(label: string, words: seq[string], x, y, w: float32, c: Color) =
   text(label & (if words.len == 0: "–" else: words.join(", ")), fSmall, rect(x, y, w, 16), c)
 
-proc card(side: int, x, y, w: float32, pi: int, terms, only: seq[string], clip: D2DRect) =
+proc card(side: int, x, y, w: float32, pi: int, terms, only: seq[string], clip: Box) =
   ## side 0: most sceptical article, 1: most optimistic, 2: a lone article.
   let p = pts[pi]
   let col = if side == 0: theme.sceptic elif side == 1: theme.optimist else: theme.accent
@@ -259,8 +256,7 @@ proc card(side: int, x, y, w: float32, pi: int, terms, only: seq[string], clip: 
   let hot = hotIn(box) and inRect(clip, mouseX, mouseY)
   glassCard(box, 10, hot)
   if hot:
-    setColor(br, theme.accent)
-    strokeRound(rt, box, 10, 1.6, br)
+    stroke(box, 10, 1.6, theme.accent)
   fillC(rect(x + 10, y, w - 20, 3), col)
   let head = if side == 0: (if p.x <= -0.15: "◀ MOST SCEPTICAL" else: "◀ LOWEST TONE")
              elif side == 1: (if p.x >= 0.15: "MOST OPTIMISTIC ▶" else: "HIGHEST TONE ▶")
@@ -281,18 +277,16 @@ proc card(side: int, x, y, w: float32, pi: int, terms, only: seq[string], clip: 
   text(f2(p.y), fAxisR, rect(x + w - 62, y + cardH - 29, 48, 14), theme.text)
   addHit(box, clip, hkArticle, pi)
 
-proc drawArticleRow(pi: int, x, y, w: float32, clip: D2DRect) =
+proc drawArticleRow(pi: int, x, y, w: float32, clip: Box) =
   if y + artH < clip.top or y > clip.bottom: return
   let p = pts[pi]
   let box = rect(x, y, w, artH)
-  if pi == selArt: fillRound(rt, box, 8, (setColor(br, theme.accentSoft); br))
-  elif hotIn(box) and inRect(clip, mouseX, mouseY): fillRound(rt, box, 8, (setColor(br, theme.glassHover); br))
+  if pi == selArt: fill(box, 8, theme.accentSoft)
+  elif hotIn(box) and inRect(clip, mouseX, mouseY): fill(box, 8, theme.glassHover)
   else: fillC(rect(x + 8, y + artH - 1, w - 16, 1), theme.grid)
-  setColor(br, toneColor(p.x))
-  fillEllipse(rt, x + 18, y + 20, 5, br)
+  fillCircle(x + 18, y + 20, 5, toneColor(p.x))
   if p.bookmarked:
-    setColor(br, theme.accent)
-    strokeEllipse(rt, x + 18, y + 20, 9, 1.6, br)
+    strokeCircle(x + 18, y + 20, 9, 1.6, theme.accent)
   let textW = max(60'f32, w - 36 - 126)
   text(p.title, if p.read: fRowN else: fRow, rect(x + 36, y + 7, textW, 18), if p.read: theme.dim else: theme.text)
   text(p.domain & "  ·  " & ago(p.publishedAt) & "  ·  tone " & f2(p.x), fAxisL, rect(x + 36, y + 28, textW, 14), theme.faint)
@@ -303,7 +297,7 @@ proc drawArticleRow(pi: int, x, y, w: float32, clip: D2DRect) =
 proc drawDetail() =
   let dr = detailRect()
   detailScroll = clamp(detailScroll, 0'f32, detailMax)
-  pushClip(rt, dr)
+  pushClip(dr)
   let x0 = dr.left
   let w = dr.right - dr.left
   var y = dr.top - detailScroll
@@ -312,7 +306,7 @@ proc drawDetail() =
     text(if rows.len == 0: "Waiting for articles…  (F5 refreshes the feeds)" else: "Select a story on the left.",
          fBody, rect(x0 + 8, dr.top + 8, w - 16, 20), theme.dim)
     detailMax = 0
-    popClip(rt)
+    popClip()
     return
   let r = rows[selRow]
   if r.ci < 0:
@@ -350,8 +344,8 @@ proc drawDetail() =
     let viewH = dr.bottom - dr.top
     let th = max(24'f32, (viewH - 8) * viewH / (viewH + detailMax))
     let ty = dr.top + 4 + (viewH - 8 - th) * detailScroll / detailMax
-    fillRound(rt, rect(dr.right - 4, ty, 3, th), 1.5, (setColor(br, theme.gridStrong); br))
-  popClip(rt)
+    fill(rect(dr.right - 4, ty, 3, th), 1.5, theme.gridStrong)
+  popClip()
 
 proc drawDotTip(pi: int) =
   let p = pts[pi]
@@ -363,8 +357,7 @@ proc drawDotTip(pi: int) =
   if y + th > winH - 8: y = mouseY - th - 10
   x = max(8'f32, x); y = max(8'f32, y)
   let box = rect(x, y, tw, th)
-  fillRound(rt, box, 8, (setColor(br, theme.tipBg); br))
-  setColor(br, theme.tipBorder)
-  strokeRound(rt, box, 8, 1, br)
+  fill(box, 8, theme.tipBg)
+  stroke(box, 8, 1, theme.tipBorder)
   text(p.title, fSmall, rect(x + 12, y + 8, tw - 24, 32), theme.text)
   text(p.domain & "  ·  " & ago(p.publishedAt) & "  ·  tone " & f2(p.x), fAxisL, rect(x + 12, y + 42, tw - 24, 14), theme.faint)

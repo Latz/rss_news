@@ -77,3 +77,22 @@ proc httpPostJson*(session: HttpSession, url: string, timeoutMs: int, jsonBody: 
     let key = name.strip
     if key.len > 0: headers[key] = value.strip
   send(session, HttpPost, url, timeoutMs, headers, jsonBody, ignoreCertErrors)
+
+proc httpRequest*(session: HttpSession, verb, url: string, timeoutMs: int, etag: string = "",
+                  lastModified: string = "", extraHeaders: seq[string] = @[], reqBody: string = "",
+                  ignoreCertErrors = false, manualRedirects = false): HttpResponse =
+  ## The general request of the WinHTTP backend (same name and parameters): any verb, "Name: value" header lines, a body.
+  ## `manualRedirects` is ignored (std/httpclient follows up to 5 redirects).
+  var headers = newHttpHeaders({"Accept-Encoding": "gzip, deflate, br"})
+  if etag.len > 0: headers["If-None-Match"] = etag
+  if lastModified.len > 0: headers["If-Modified-Since"] = lastModified
+  for line in extraHeaders:
+    let colon = line.find(':')
+    if colon > 0: headers[line[0 ..< colon].strip] = line[colon + 1 .. ^1].strip
+  let m = case verb.toUpperAscii
+    of "POST": HttpPost
+    of "PUT": HttpPut
+    of "DELETE": HttpDelete
+    of "HEAD": HttpHead
+    else: HttpGet
+  send(session, m, url, timeoutMs, headers, reqBody, ignoreCertErrors)

@@ -1,6 +1,7 @@
 ## SQLite persistence (schema from the spec). Owned by the ingest thread; the UI never touches it.
 import std/[os, strutils]
-import ./[sqlite, model]
+import ./model
+import sqlite   # platform file: vendored amalgamation (Windows) / libsqlite3.so.0 (Linux)
 
 const Schema = """
 CREATE TABLE IF NOT EXISTS articles (

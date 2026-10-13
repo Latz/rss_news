@@ -1,11 +1,9 @@
 ## Talks to the AI providers. For now: "Test connection" = fetch the provider's model list on a helper thread
-## (the UI thread never waits for the network), answer through `modelsChan` + WM_MODELS_READY.
+## (the UI thread never waits for the network), answer through `modelsChan` + ueModels.
 import std/[json, algorithm, strutils, sequtils]
-import winim/lean
 import feedcore/http
-import ./config
-
-const WM_MODELS_READY* = WM_APP + 2
+import ./[config, uitypes]
+import platform
 
 type
   ModelsResult* = object
@@ -14,7 +12,6 @@ type
     msg*: string              ## shown under the button
     models*: seq[string]      ## sorted alphabetically, no duplicates
   TestArgs = object
-    hwnd: int
     provider, url: string
     headers: seq[string]
 
@@ -52,25 +49,23 @@ proc runTest(a: TestArgs) {.thread.} =
     except CatchableError as e:
       res.msg = "Connection failed: " & e.msg
     modelsChan.send res
-    discard PostMessageW(HWND(a.hwnd), WM_MODELS_READY, 0, 0)
+    postUi(ueModels)
 
-proc startModelTest*(hwnd: HWND, providerId, token: string) =
+proc startModelTest*(providerId, token: string) =
   ## One test at a time: the caller must `finishModelTest` the previous one first.
   let p = aiProviders[providerIndex(providerId)]
   var headers: seq[string]
   if token.len > 0:
     headers.add (if p.xApiKey: "x-api-key: " & token else: "Authorization: Bearer " & token)
   if p.xApiKey: headers.add "anthropic-version: 2023-06-01"
-  createThread(testThread, runTest, TestArgs(hwnd: int(hwnd), provider: providerId, url: p.modelsUrl, headers: headers))
+  createThread(testThread, runTest, TestArgs(provider: providerId, url: p.modelsUrl, headers: headers))
 
 proc finishModelTest*(): ModelsResult =
-  ## Called on WM_MODELS_READY: the thread has sent its result and is about to exit.
+  ## Called on ueModels: the thread has sent its result and is about to exit.
   result = modelsChan.recv()
   joinThread(testThread)
 
 # ---- story titles --------------------------------------------------------------------------------------------
-const WM_TITLES_READY* = WM_APP + 3
-
 type
   TitleJob* = object
     key*: string              ## cluster id
@@ -148,7 +143,7 @@ proc runTitles(a: TitleArgs) {.thread.} =
   {.cast(gcsafe).}:
     proc post(r: TitleResult) =
       titleChan.send r
-      discard PostMessageW(HWND(a.hwnd), WM_TITLES_READY, 0, 0)
+      postUi(ueTitles)
     let p = aiProviders[providerIndex(a.provider)]
     var failure = ""
     try:
@@ -169,9 +164,9 @@ proc runTitles(a: TitleArgs) {.thread.} =
       failure = "Titles failed: " & e.msg
     post TitleResult(ok: failure.len == 0, err: failure, last: true)
 
-proc startTitles*(hwnd: HWND, providerId, model, token: string, jobs: seq[TitleJob]) =
+proc startTitles*(providerId, model, token: string, jobs: seq[TitleJob]) =
   ## One run at a time: the caller waits for the `last` message and then calls `finishTitles`.
-  createThread(titleThread, runTitles, TitleArgs(hwnd: int(hwnd), provider: providerId, model: model, token: token, jobs: jobs))
+  createThread(titleThread, runTitles, TitleArgs(provider: providerId, model: model, token: token, jobs: jobs))
 
 proc pollTitle*(): tuple[dataAvailable: bool, msg: TitleResult] =
   titleChan.tryRecv()

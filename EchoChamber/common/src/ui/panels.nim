@@ -7,7 +7,7 @@ type
   HitKind = enum hkRow, hkDot, hkArticle, hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd, hkDaemon
   Dialog = enum dlgNone, dlgSettings, dlgAbout, dlgDebug
   Hit = object
-    r: D2DRect
+    r: Box
     kind: HitKind
     idx: int                ## hkRow: row index; hkDot / hkArticle: pts index
     aux: int                ## hkDot: row index of the story the dot belongs to
@@ -24,14 +24,14 @@ const
   drawerW = 450'f32
   menuItems = ["Settings", "About", "Debug", "Quit"]
 
-proc inRect(r: D2DRect, x, y: float32): bool = x >= r.left and x <= r.right and y >= r.top and y <= r.bottom
+proc inRect(r: Box, x, y: float32): bool = x >= r.left and x <= r.right and y >= r.top and y <= r.bottom
 
-proc drawerRect(): D2DRect =
+proc drawerRect(): Box =
   rect(winW - drawerW - 12, headerH, drawerW, max(120'f32, winH - headerH - footerH - 8))
 
-proc menuPopupRect(): D2DRect = rect(10, 42, 170, float32(menuItems.len) * 30 + 10)
+proc menuPopupRect(): Box = rect(10, 42, 170, float32(menuItems.len) * 30 + 10)
 
-proc dialogRect(): D2DRect =
+proc dialogRect(): Box =
   ## Centered; the settings window is taller than the about window.
   let w = if dialog == dlgAbout: 460'f32 else: 640'f32
   let h = if dialog == dlgAbout: 285'f32 elif dialog == dlgDebug: min(460'f32, max(200'f32, winH - 60))
@@ -49,20 +49,20 @@ proc panelAt(x, y: float32): int =
     if inRect(hits[i].r, x, y): return i
   -1
 
-proc hotIn(r: D2DRect, inDrawer = false): bool =
+proc hotIn(r: Box, inDrawer = false): bool =
   inRect(r, mouseX, mouseY) and (inDrawer or not panelCaptures(mouseX, mouseY))
 
-proc addHit(r, clip: D2DRect, kind: HitKind, idx: int, aux = 0) =
+proc addHit(r, clip: Box, kind: HitKind, idx: int, aux = 0) =
   ## Registers `r` cut to `clip`, so scrolled-away parts of a row are not clickable.
-  let c = D2DRect(left: max(r.left, clip.left), top: max(r.top, clip.top),
+  let c = Box(left: max(r.left, clip.left), top: max(r.top, clip.top),
                   right: min(r.right, clip.right), bottom: min(r.bottom, clip.bottom))
   if c.right > c.left and c.bottom > c.top: hits.add Hit(r: c, kind: kind, idx: idx, aux: aux)
 
-proc withA(c: D2DColor, a: float32): D2DColor = D2DColor(r: c.r, g: c.g, b: c.b, a: a)
+proc withA(c: Color, a: float32): Color = Color(r: c.r, g: c.g, b: c.b, a: a)
 
 proc f2(x: float32): string = formatFloat(x, ffDecimal, 2)
 
-proc bar(x, y, w, h: float32, frac: float32, c: D2DColor, fromCenter = false) =
+proc bar(x, y, w, h: float32, frac: float32, c: Color, fromCenter = false) =
   ## Track with a filled part; fromCenter: frac in -1..1 grows left or right from the middle.
   fillC(rect(x, y, w, h), theme.grid)
   if fromCenter:
@@ -73,7 +73,7 @@ proc bar(x, y, w, h: float32, frac: float32, c: D2DColor, fromCenter = false) =
   else:
     fillC(rect(x, y, w * clamp(frac, 0'f32, 1'f32), h), c)
 
-proc scoreColor(score: int): D2DColor =
+proc scoreColor(score: int): Color =
   if score < 0: theme.faint
   elif score < 25: theme.optimist
   elif score < 55: rgb(0xE0A800)
@@ -81,9 +81,8 @@ proc scoreColor(score: int): D2DColor =
 
 proc drawHabits() =
   let dr = drawerRect()
-  fillRound(rt, dr, 12, (setColor(br, theme.tipBg); br))
-  setColor(br, theme.tipBorder)
-  strokeRound(rt, dr, 12, 1, br)
+  fill(dr, 12, theme.tipBg)
+  stroke(dr, 12, 1, theme.tipBorder)
   let x0 = dr.left + 18
   let w = drawerW - 36
   var y = dr.top + 14
@@ -156,7 +155,7 @@ proc drawHabits() =
       if not idToIdx.hasKey(s.id): continue
       let pi = int(idToIdx[s.id])
       let r = rect(x0, y, w, 46)
-      if hotIn(r, true): fillRound(rt, r, 8, (setColor(br, theme.grid); br))
+      if hotIn(r, true): fill(r, 8, theme.grid)
       text(cut(s.title, 70), fSmall, rect(x0 + 8, y + 4, w - 16, 16), theme.text)
       text(s.domain & "  ·  tone " & f2(s.x) & "  ·  " & cut(s.reason, 54), fAxisL, rect(x0 + 8, y + 24, w - 16, 14), theme.faint)
       hits.add Hit(r: r, kind: hkArticle, idx: pi)

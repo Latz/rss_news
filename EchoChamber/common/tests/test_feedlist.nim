@@ -1,5 +1,5 @@
 import unittest2
-import ../src/echochamber/[feedlist, config]
+import ../src/[feedlist, config]
 
 proc f(url, name: string, on = true): FeedCfg = FeedCfg(url: url, name: name, enabled: on)
 

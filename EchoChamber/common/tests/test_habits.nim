@@ -1,6 +1,6 @@
 import std/[sequtils]
 import unittest2
-import ../src/echochamber/[habits, model]
+import ../src/[habits, model]
 
 proc d(id, dom: string, x, y: float32, read = false): Dot =
   Dot(id: id, title: "t " & id, url: "https://" & dom & "/" & id, domain: dom, x: x, y: y, read: read, publishedAt: 1)

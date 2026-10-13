@@ -1,6 +1,6 @@
 import std/[os]
 import unittest2
-import ../src/echochamber/usage
+import ../src/usage
 
 suite "usage ledger":
   test "adds per provider+model, persists, formats":

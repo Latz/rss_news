@@ -6,7 +6,7 @@ and a **fact density** (opinion 0 .. data 1), both scored offline from title and
 
 ## Build / test
     nim c -d:release -d:danger --opt:speed --cc:gcc --app:gui --passL:-static --passL:-s -o:echochamber.exe src/echochamber.nim
-    nim r --app:console tests/test_scoring.nim      (also tests/test_store.nim)
+    nim r --app:console ../common/tests/test_scoring.nim      (also the other ../common/tests/test_*.nim; tests/test_worker_modes.nim here)
 `build-release.bat` / `build-dev.bat` hold the same commands (run them from a drive-letter cwd, not a UNC path).
 Parser and fetcher are the shared `../../common/feedcore` (as in MidashiGawa/Newsboard); SQLite is the vendored
 amalgamation compiled into the exe (`vendor/sqlite3.c`, no DLL).
@@ -35,12 +35,14 @@ The first read of an article is stored in `reading_log` (an addition to the spec
 Set `ECHO_TRACE=1` to append startup stage timings to `%TEMP%\echochamber_trace.txt`.
 
 ## Layout
+The platform-neutral code (everything but the Win32 window, Direct2D and the SQLite binding) lives in `../common/src`, shared with the Linux version in `../Linux`; this directory holds `src/echochamber.nim` (window), `gfx.nim` (Direct2D adapter), `platform.nim`, `glass.nim`, `d2d.nim`, `sqlite.nim`.
+The drawing code in `common/src/app.nim` (with `ui/panels.nim`, `ui/storyview.nim`, `ui/dialogs.nim`) draws through `gfx`.
 `scoring.nim` + `lexicon.nim` (DE/EN heuristics), `store.nim` + `sqlite.nim` (schema from the spec),
 `cluster.nim` (offline story clustering: IDF-cosine over title+teaser keywords, >= 2 publishers, persisted in
 `topic_clusters`/`article_clusters`), `contrast.nim` (most sceptical vs. most optimistic article of a story, tone words, wording unique to each half),
-`habits.nim` (reading log -> filter-bubble index, tone/publisher mix vs. offer, suggestions), `storyview.nim` (the two panes: story list and comparison)
-and `panels.nim` (click targets, drawing helpers, reading-habit drawer), both included into `echochamber.nim`, `worker.nim` (ingest thread: feedcore fetch -> score -> SQLite -> `WM_NEW_DATA_READY`),
-`d2d.nim` (hand-written COM vtables; winim has no Direct2D), `echochamber.nim` (window + rendering).
+`habits.nim` (reading log -> filter-bubble index, tone/publisher mix vs. offer, suggestions), `ui/storyview.nim` (the two panes: story list and comparison)
+and `ui/panels.nim` (click targets, drawing helpers, reading-habit drawer), `ui/dialogs.nim` (menu, settings, about, debug), all included into `app.nim`, `worker.nim` (ingest thread: feedcore fetch -> score -> SQLite -> `ueNewData`),
+`d2d.nim` (hand-written COM vtables; winim has no Direct2D).
 
 ## Feed daemon (optional)
 With the feeddaemon running (`feeddaemon/Windows`), EchoChamber lets it fetch, score and write into `matrix.db`

@@ -4,7 +4,7 @@
 ##   daemon   daemon -> "Feed daemon active", articles appear without own fetch, ack brings unacked to 0,
 ##            daemon stops -> fallback to the builtin fetch
 import std/[json, os, strutils, times, tables, osproc]
-import ../src/echochamber/[worker, model]
+import ../../common/src/[worker, model]
 import winim/lean
 import daemonclient
 import testserver, daemonharness
@@ -60,7 +60,7 @@ proc scenario(name: string) =
   var daemon: PROCESS_INFORMATION
   try:
     if name == "builtin":
-      startWorker(0)
+      startWorker()
       check waitFor("builtin articles", 30, proc(): bool = points >= 2), "builtin: articles via own fetch"
       check lastStatus.contains("Built-in fetching (daemon not found)"), "builtin: status names the way: " & lastStatus
       check fileExists(own), "builtin: feedstate.json written by the own fetch"
@@ -70,7 +70,7 @@ proc scenario(name: string) =
       for i in 0 ..< 50:
         if daemonCall(%*{"action": "ping"}).isOk: break
         sleep(100)
-      startWorker(0)
+      startWorker()
       check waitFor("daemon articles", 30, proc(): bool = points >= 2 and lastStatus.contains("0 unacknowledged")),
             "daemon: articles from the DB, acknowledged"
       check lastStatus.contains("Feed daemon active"), "daemon: status names the way: " & lastStatus

@@ -1,7 +1,9 @@
-## %APPDATA%\echochamber\{feeds.json, settings.json, matrix.db, feedstate.json}.
+## The data directory (Windows %APPDATA%\echochamber, Linux ~/.local/share/echochamber) holds
+## {feeds.json, settings.json, matrix.db, feedstate.json}.
 ## Both JSON files are created with defaults on first start; reading is tolerant.
 import std/[json, os, strutils, tables, math]
-import feedcore/[appdata, atomicwrite, jsonfields]
+import feedcore/[atomicwrite, jsonfields]
+import platform   # per platform (Windows/src, Linux/src)
 
 const AppName* = "echochamber"
 
@@ -31,7 +33,9 @@ proc normalizeDaemonUrl*(url: string): string =
 proc dataFile*(name: string): string =
   ## ECHOCHAMBER_DATA overrides the data directory (tests, a second profile).
   let dir = getEnv("ECHOCHAMBER_DATA")
-  if dir.len > 0: dir / name else: appDataFile(AppName, name)
+  if dir.len > 0: dir / name else: appDataDir() / name
+
+proc dataFolder*(): string = dataFile("x").parentDir
 
 const defaultFeeds = [
   # German-language, spanning the editorial spectrum
@@ -105,6 +109,10 @@ let aiProviders* = @[
   AiProvider(id: "mistral", label: "Mistral", keyEnv: "MISTRAL_API_KEY", modelsUrl: "https://api.mistral.ai/v1/models"),
   AiProvider(id: "ollama", label: "Ollama (local)", note: "Talks to http://localhost:11434, no token needed.",
              modelsUrl: "http://localhost:11434/api/tags")]
+
+proc effectiveToken*(p: AiProvider, typed: string): string =
+  ## The typed token, else the one from the provider's environment variable ("" = none; Ollama needs none).
+  if typed.len > 0 or p.keyEnv.len == 0: typed else: getEnv(p.keyEnv)
 
 proc providerIndex*(id: string): int =
   for i, p in aiProviders:

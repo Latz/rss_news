@@ -1,35 +1,28 @@
 ## Ingest thread: owns the SQLite connection and feedcore's fetcher. Per cycle it
-##   fetch (feedcore, own threads) -> score (X,Y) -> write SQLite -> send new points to the UI -> PostMessageW.
+##   fetch (feedcore, own threads) -> score (X,Y) -> write SQLite -> send new points to the UI -> postUi(ueNewData).
 ## The UI thread only talks to it through two Channels and never does I/O itself.
 ## Where the articles come from is the business of `feedbackend`: with the feeddaemon running it fetches and writes them
 ## into matrix.db and this thread only reads (loadPoints, clustering) and acknowledges; without it the cycle above runs.
-## Idle cost is zero: the thread sleeps in WaitForSingleObject until a command, a fetch result or the refresh timer.
-import std/[tables, sets, times, uri, strutils, os]
-import winim/lean
+## Idle cost is zero: the thread sleeps in `workerSleep` until a command, a fetch result or the refresh timer.
+import std/[tables, sets, times, uri, strutils]
 import feedcore/[fetcher, types, statestore]
 import feedbackend, feedsdb
-import ./[model, store, scoring, config, cluster, habits, daemonlink]
+import ./[model, store, scoring, config, cluster, habits, daemonlink, uitypes]
+import platform
 
 const
-  WM_NEW_DATA_READY* = WM_APP + 1
   UserAgent = "EchoChamber/0.1"
   PruneAfterDays = 60
-
-type WorkerArgs = object
-  hwnd: int
-  wake: int
 
 var
   uiChan*: Channel[UiMsg]
   cmdChan: Channel[Cmd]
-  wakeEvent: HANDLE
-  thread: Thread[WorkerArgs]
+  thread: Thread[void]
 
 uiChan.open()
 cmdChan.open()
 
-proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
-  discard SetEvent(cast[HANDLE](ctx))
+proc notifyWake(ctx: int) {.nimcall, gcsafe.} = workerWake()
 
 proc hostOfUrl(url: string): string =
   try:
@@ -97,12 +90,10 @@ proc newBackend(c: FetchCtx, feeds: seq[FeedCfg], workDir: string, settings: Set
   c.auto = newAutoBackend(cfg, hooks)
   result = c.auto
 
-proc workerBody(a: WorkerArgs) =
-  let hwnd = cast[HWND](a.hwnd)
-  let wake = cast[HANDLE](a.wake)
+proc workerBody() =
   proc post(m: sink UiMsg) =
     uiChan.send(m)
-    discard PostMessageW(hwnd, WM_NEW_DATA_READY, 0, 0)
+    postUi(ueNewData)
 
   var settings: Settings
   var feeds: seq[FeedCfg]
@@ -146,7 +137,7 @@ proc workerBody(a: WorkerArgs) =
   var inFlight = false
   var nextRefresh = getTime()
   let interval = initDuration(minutes = settings.refreshMinutes)
-  c.backend = newBackend(c, feeds, dataFile("x").parentDir, settings)
+  c.backend = newBackend(c, feeds, dataFolder(), settings)
 
   proc postStatus(notice = "") =
     ## The status line always names the active way; a mode switch is announced in front of it, once.
@@ -186,7 +177,7 @@ proc workerBody(a: WorkerArgs) =
         postStatus()
       of ckApplyDaemon:              # the FeedDaemon tab changed the way of fetching: start the link anew
         settings = loadSettings()
-        c.backend = newBackend(c, loadFeeds(), dataFile("x").parentDir, settings)
+        c.backend = newBackend(c, loadFeeds(), dataFolder(), settings)
         c.backend.start()
         postStatus(c.backend.takeNotice())
       of ckQuit: quit = true
@@ -227,8 +218,8 @@ proc workerBody(a: WorkerArgs) =
 
     # --- the feeddaemon: new articles are already in the DB, read them, then acknowledge exactly that far
     let polled = c.backend.pollForNew()
-    if c.backend.mode == fmDaemon and c.auto.daemonBackend.isRemote:
-      # external daemon: the articles come over HTTP (the daemon cannot write into this PC's matrix.db)
+    if c.backend.mode == fmDaemon and inboxMode(c.auto):
+      # articles delivered with the call: an external daemon (HTTP), or the Linux daemon, which has no database to share
       if polled.newData:
         let now = getTime().toUnix
         var fresh: seq[Dot]
@@ -254,38 +245,33 @@ proc workerBody(a: WorkerArgs) =
       policy.bypassDisabled = c.refreshWanted
       var seen = initHashSet[string]()
       for u in st.knownKeys(): seen.incl u
-      if fetchAllAsync(c.urls, states, seen, policy, notifyWake, a.wake):
+      if fetchAllAsync(c.urls, states, seen, policy, notifyWake, 0):
         inFlight = true
         c.refreshWanted = false
         c.fetchStatus = "Fetching " & $c.urls.len & " feeds…"
         postStatus()
 
     # --- sleep until something happens
-    var waitMs = DWORD(c.backend.waitMs())
+    var waitMs = c.backend.waitMs()
     if not inFlight and c.ownFetching:
       let left = (nextRefresh - getTime()).inMilliseconds
-      waitMs = min(waitMs, DWORD(max(1000'i64, min(left, 3_600_000'i64))))
-    let push = c.backend.wakeHandle()                 # the daemon's delivery event, 0 = polling only
-    if push == 0:
-      discard WaitForSingleObject(wake, waitMs)
-    else:
-      var hs = [wake, push]
-      if WaitForMultipleObjects(2, addr hs[0], FALSE, waitMs) == WAIT_OBJECT_0 + 1: c.backend.pollSoon()
+      waitMs = min(waitMs, int(max(1000'i64, min(left, 3_600_000'i64))))
+    if workerSleep(waitMs, backendPush(c.backend)): c.backend.pollSoon()   # a push from the daemon: ask right away
 
   st.close()
 
-proc workerMain(a: WorkerArgs) {.thread.} =
+proc workerMain() {.thread.} =
   # feedcore's fetcher keeps its state in globals that only this thread touches
   {.cast(gcsafe).}:
-    workerBody(a)
+    workerBody()
 
-proc startWorker*(hwnd: HWND) =
-  wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
-  createThread(thread, workerMain, WorkerArgs(hwnd: cast[int](hwnd), wake: cast[int](wakeEvent)))
+proc startWorker*() =
+  workerInit()
+  createThread(thread, workerMain)
 
 proc sendCmd*(c: Cmd) =
   cmdChan.send(c)
-  discard SetEvent(wakeEvent)
+  workerWake()
 
 proc pollUi*(): tuple[ok: bool, msg: UiMsg] =
   let r = uiChan.tryRecv()

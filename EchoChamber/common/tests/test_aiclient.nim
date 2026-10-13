@@ -1,6 +1,6 @@
 import std/[json, strutils]
 import unittest2
-import ../src/echochamber/[aiclient, config]
+import ../src/[aiclient, config]
 
 suite "ai chat dialects":
   test "requests carry model, prompt and the right auth":
