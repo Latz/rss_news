@@ -24,7 +24,8 @@ timings to `%TEMP%\newsriver-trace.txt`.
 Topic query: `open source linux | -kernel | "exact phrase"` - space = AND, `|` = OR, `-` = NOT, words match as prefixes.
 
 ## Layout
-- `d2d.nim` hand-written COM vtable bindings (winim has none for D2D/DWrite)
-- `engine.nim` clustering (token overlap + union-find), importance score, query filter, column lists
-- `feeds.nim` tolerant RSS/Atom/RDF scanner · `net.nim` WinHTTP worker pool · `store.nim` SQLite + JSON
-- `newsriver.nim` window, render loop, input
+The platform-neutral application is shared with the Linux version (`../common/src`); this directory holds the Win32 window and the Direct2D backend.
+- `../common/src`: `app.nim` state, layout, input, drawing (through `gfx`) · `engine.nim` clustering, importance score, query filter, column lists ·
+  `feeds.nim` feedcore mapping · `fetchpool.nim` fetch workers · `store.nim` SQLite (winsqlite3.dll) + JSON
+- `d2d.nim` hand-written COM vtable bindings (winim has none for D2D/DWrite) · `gfx.nim` the drawing primitives `app.nim` calls
+- `platform.nim` data dir, UI-thread messages, timers, URLs · `newsriver.nim` window, message loop, DPI/Mica

@@ -1,12 +1,11 @@
-## Fetch workers (feedcore). Workers block on a semaphore (zero CPU when idle), download into
-## shared-heap buffers and PostMessage the finished job to the UI thread; no Nim heap object
-## ever crosses a thread boundary.
-import winim/lean
-import std/typedthreads
+## Fetch workers (feedcore). Workers sleep on a condition variable (zero CPU when idle), download into
+## shared-heap buffers and tell the UI thread through platform.postUi; no Nim heap object ever crosses a thread
+## boundary. The UI thread collects finished jobs with `pollDone`.
+import std/[locks, typedthreads]
 import feedcore/http
+import uitypes, platform
 
 const
-  WM_FEED_DONE* = WM_APP + 1
   numWorkers = 4
   maxBody = 6 * 1024 * 1024
 
@@ -19,18 +18,17 @@ type
     bodyLen*: int
 
 var
-  queue: array[512, ptr Job]
-  qHead, qTail: int
-  qLock: CRITICAL_SECTION
-  qSem: HANDLE
-  targetWnd: HWND
+  queue, doneQ: array[512, ptr Job]
+  qHead, qTail, dHead, dTail: int
+  lock: Lock
+  cond: Cond
   workers: array[numWorkers, Thread[int]]
 
 var session {.threadvar.}: HttpSession
 
 proc download(url: string, job: ptr Job) =
-  ## feedcore fetches (WinHTTP backend: system proxy and certificates, gzip/deflate/brotli); the body is copied to a
-  ## shared-heap buffer so that no Nim heap object crosses to the UI thread. status 0 = network failure.
+  ## feedcore fetches (system proxy/certificates on Windows, std http + OpenSSL on Linux; gzip/deflate/brotli); the body
+  ## is copied to a shared-heap buffer so that no Nim heap object crosses to the UI thread. status 0 = network failure.
   try:
     if session == nil: session = openSession("NewsRiver/1.0")
     let r = httpGet(session, url, 15000)
@@ -47,18 +45,21 @@ proc download(url: string, job: ptr Job) =
 proc workerMain(id: int) {.thread.} =
   {.cast(gcsafe).}:
     while true:
-      discard WaitForSingleObject(qSem, INFINITE)
-      EnterCriticalSection(addr qLock)
+      acquire(lock)
+      while qHead == qTail: wait(cond, lock)
       let job = queue[qHead mod queue.len]
       inc qHead
-      LeaveCriticalSection(addr qLock)
+      release(lock)
       download($job.url, job)
-      PostMessageW(targetWnd, WM_FEED_DONE, 0, cast[LPARAM](job))
+      acquire(lock)
+      doneQ[dTail mod doneQ.len] = job
+      inc dTail
+      release(lock)
+      postUi(umFeedDone)
 
-proc startWorkers*(hwnd: HWND) =
-  targetWnd = hwnd
-  InitializeCriticalSection(addr qLock)
-  qSem = CreateSemaphoreW(nil, 0, 1_000_000, nil)
+proc startWorkers*() =
+  initLock(lock)
+  initCond(cond)
   for i in 0 ..< numWorkers: createThread(workers[i], workerMain, i)
 
 proc enqueue*(feedIdx: int, url: string) =
@@ -66,11 +67,19 @@ proc enqueue*(feedIdx: int, url: string) =
   job.feedIdx = feedIdx
   job.url = cast[cstring](allocShared0(url.len + 1))
   copyMem(job.url, url.cstring, url.len)
-  EnterCriticalSection(addr qLock)
+  acquire(lock)
   queue[qTail mod queue.len] = job
   inc qTail
-  LeaveCriticalSection(addr qLock)
-  discard ReleaseSemaphore(qSem, 1, nil)
+  release(lock)
+  signal(cond)
+
+proc pollDone*(): ptr Job =
+  ## A finished job (the caller `free`s it), or nil.
+  acquire(lock)
+  if dHead != dTail:
+    result = doneQ[dHead mod doneQ.len]
+    inc dHead
+  release(lock)
 
 proc bodyString*(job: ptr Job): string =
   result = newString(job.bodyLen)

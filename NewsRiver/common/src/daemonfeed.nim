@@ -2,8 +2,8 @@
 ## the URL) the own parser gives, so a switch between the ways never duplicates, and the feed list travels both ways
 ## between config.json and the daemon. Which way fetches is decided by feedlink; nothing here talks to the pipe.
 import std/[os, strutils]
-import feedsdb, feedbackend, feedadapter
-import types, feeds, store
+import feedsdb, feedbackend
+import types, feeds, platform
 
 const DaemonAppId* = "newsriver"
 

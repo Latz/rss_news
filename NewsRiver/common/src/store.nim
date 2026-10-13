@@ -1,11 +1,11 @@
-## SQLite persistence through the OS-provided winsqlite3.dll (ships with Windows 10+, so the
-## exe needs no sqlite DLL of its own) + JSON config.
+## SQLite persistence through the OS-provided library (winsqlite3.dll ships with Windows 10+, libsqlite3.so.0 is on
+## every Linux desktop; loaded at run time, so neither the exe nor the build needs sqlite headers) + JSON config.
 import std/[os, json, jsonutils, tables]
-import types
+import types, platform
 
 type Db = pointer
 
-const lib = "winsqlite3.dll"
+const lib = when defined(windows): "winsqlite3.dll" else: "libsqlite3.so.0"
 proc sqlite3_open(f: cstring, db: ptr Db): cint {.cdecl, dynlib: lib, importc.}
 proc sqlite3_exec(db: Db, sql: cstring, cb, arg: pointer, err: ptr cstring): cint {.cdecl, dynlib: lib, importc.}
 proc sqlite3_prepare_v2(db: Db, sql: cstring, n: cint, st: ptr pointer, tail: pointer): cint {.cdecl, dynlib: lib, importc.}
@@ -18,10 +18,6 @@ proc sqlite3_column_text(st: pointer, i: cint): cstring {.cdecl, dynlib: lib, im
 proc sqlite3_column_int64(st: pointer, i: cint): int64 {.cdecl, dynlib: lib, importc.}
 
 var db: Db
-
-proc dataDir*(): string =
-  result = getEnv("NEWSRIVER_DATA", getEnv("APPDATA", getTempDir()) / "NewsRiver")
-  createDir(result)
 
 proc exec(sql: string) = discard sqlite3_exec(db, sql, nil, nil, nil)
 
