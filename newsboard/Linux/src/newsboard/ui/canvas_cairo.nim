@@ -2,7 +2,7 @@
 ## decoding of article pictures with GdkPixbuf. `app_gtk.nim` gives it the cairo context of each frame.
 
 import std/[tables, math]
-import ./gtk4
+import gtk4
 import newsboard/ui/[boardtypes, layout]
 
 type

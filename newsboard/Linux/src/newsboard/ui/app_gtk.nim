@@ -4,7 +4,7 @@
 ## context menu. Works on Wayland and X11 alike: moving and resizing are requested from the compositor.
 
 import std/strutils
-import ./gtk4
+import gtk4
 import ./canvas_cairo
 import newsboard/[config, model, i18n, platform]
 import newsboard/ui/boardview

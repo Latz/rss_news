@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=SignalGrid
+GenericName=RSS terminal
+GenericName[de]=RSS-Terminal
+Comment=Keyboard-first, ultra-dense RSS/Atom news terminal
+Comment[de]=Tastaturgesteuertes, dichtes RSS/Atom-Nachrichtenterminal
+Exec=signalgrid
+Icon=de.latz.signalgrid
+Terminal=false
+Categories=Network;News;GTK;
+Keywords=RSS;Atom;News;Feed;Nachrichten;
+StartupNotify=false
+StartupWMClass=de.latz.signalgrid

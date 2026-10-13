@@ -9,6 +9,8 @@ build\signalgrid.exe
 
 Needs Nim >= 2.0 and `winim` (`nimble install winim`). Output is a ~330 KB exe.
 
+The program is split into `../common` (platform-neutral: `app.nim` with state, commands, keys and drawing, plus `types`, `feedparse`, `analytics`, `ai`, `daemonfeed`), `Windows` (this directory: `src/signalgrid.nim` window procedure, `gfx.nim` Direct2D, `http.nim` WinHTTP, `platform.nim`) and `../Linux` (GTK 4 version).
+
 ## Layout
 
 | Zone | Content |
@@ -101,8 +103,8 @@ remembers what was in step; other programs' feeds at the daemon are never touche
 
 ## Files
 
-`feeds.txt` in the project folder is the default feed list (no feeds are compiled in). On first start it is copied from
-next to the exe or the folder above `build/` to the folder of the exe; without it SignalGrid starts empty (`:add <url>`). Config and state live next to the
+`../common/feeds.txt` is the default feed list (no feeds are compiled in). On first start it is copied from
+next to the exe, the folder above `build/` or `../common/` to the folder of the exe; without it SignalGrid starts empty (`:add <url>`). Config and state live next to the
 exe: `feeds.txt` (feed list, `@watch`, `@interval`, `@font`, `@ai...`, `@ignore`) and the state files `.cache.tsv` (stories + read/star
 state + AI ratings and keywords), `.ai-usage.txt` (today's token counters), `.daemon-feeds.txt` (feeds in step with the daemon),
 plus `feeds.db` (the local daemon's deliveries) and `timing.txt` (only with `--timing`). The program needs write access to that
@@ -126,5 +128,5 @@ Notes: rendering uses a Direct2D HWND target (software rasteriser by default: lo
 DirectComposition / Acrylic / Mica are not implemented: they need a D3D11 swap chain, which costs the memory and startup budget above.
 The window gets a dark title bar (and a matching caption colour on Windows 11).
 
-`tests/fetch_all.nim` fetches and parses every default feed live. `tests/test_ai.nim` tests the AI logic offline
-(`nim c -r tests/test_ai.nim`).
+`../common/tests/fetch_all.nim` fetches and parses every default feed live. `../common/tests/test_ai.nim` tests the AI logic offline
+(`nim c -r --path:src ../common/tests/test_ai.nim`).

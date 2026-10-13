@@ -1,6 +1,7 @@
-## Live check: fetch + parse every default feed.  nim c -r tests/fetch_all.nim
+## Live check: fetch + parse every default feed.  nim c -r --path:../Linux/src tests/fetch_all.nim
 import std/[strutils, times, os]
-import ../src/[http, feedparse, types]
+import http                      # the platform backend: put Windows/src or Linux/src on the path
+import ../src/[feedparse, types]
 
 doAssert httpPreload()
 let now = getTime().toUnix

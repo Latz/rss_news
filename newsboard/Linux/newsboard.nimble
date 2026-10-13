@@ -17,7 +17,7 @@ requires "unittest2 >= 0.3.0"  # test runner (tests only)
 #   Arch            : gtk4 cairo pango gdk-pixbuf2 openssl
 # At run time: libgtk-4, libssl.so.3, and a GdkPixbuf loader for the picture formats you want (JPEG/PNG are built in).
 
-const Paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Linux/stdhttp/src --path:../../common/Linux/feeddaemonclient/src"
+const Paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Linux/stdhttp/src --path:../../common/Linux/feeddaemonclient/src --path:../../common/Linux/gtk4/src"
 
 task build, "Release build (optimised for size, stripped)":
   exec "nim c -d:release --opt:size -d:ssl --threads:on -d:useMalloc --passL:-s -o:newsboard src/newsboard.nim"

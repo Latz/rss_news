@@ -4,7 +4,7 @@
 ## (ui/dialogkit.nim: SettingsServices, mergeDraft, cleanFeeds, ...).
 
 import std/[strutils, sequtils]
-import ./gtk4
+import gtk4
 import newsboard/[config, model, i18n]
 import newsboard/ai/aiservice
 from newsboard/fetcher import checkFeed, DefaultUserAgent

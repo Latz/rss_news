@@ -68,8 +68,12 @@ proc httpGet*(session: HttpSession, url: string, timeoutMs: int, etag: string = 
   send(session, HttpGet, url, timeoutMs, headers, "", false)
 
 proc httpPostJson*(session: HttpSession, url: string, timeoutMs: int, jsonBody: string,
-                   bearerToken: string = "", ignoreCertErrors = false): HttpResponse =
-  ## POSTs `jsonBody` as application/json (optionally with an Authorization: Bearer header).
+                   bearerToken: string = "", ignoreCertErrors = false,
+                   extraHeaders: openArray[(string, string)] = []): HttpResponse =
+  ## POSTs `jsonBody` as application/json (optionally with an Authorization: Bearer header and further headers).
   var headers = newHttpHeaders({"Accept-Encoding": "gzip, deflate, br", "Content-Type": "application/json"})
   if bearerToken.len > 0: headers["Authorization"] = "Bearer " & bearerToken
+  for (name, value) in extraHeaders:
+    let key = name.strip
+    if key.len > 0: headers[key] = value.strip
   send(session, HttpPost, url, timeoutMs, headers, jsonBody, ignoreCertErrors)
