@@ -7,6 +7,7 @@ Build: `nimble release` (or `nim c -o:glancenews.exe src/glancenews.nim`). Tests
 - `feeds.txt` next to the exe (created on first run): one `Name | URL` per line.
 - Hover: pause + expand to 140px (summary, publisher pills, Read More). Leave: collapse, rotation resumes after 2s.
 - Drag anywhere to move; click opens the article; right-click: pin on top, next, open, refresh, quit.
+- Theme: follows the system light/dark choice (Settings > Personalization > Colors; polled every 2 s).
 - Accent bar: grey = standard, blue = multi-source cluster, orange = breaking.
 - Backdrop: Windows 11 22H2+ uses `DWMWA_SYSTEMBACKDROP_TYPE` (acrylic); older Windows uses accent-policy acrylic.
 

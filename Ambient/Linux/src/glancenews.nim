@@ -4,7 +4,7 @@
 import std/[strutils, locks, monotimes, times, tables, os]
 import gtk4, pangoextra, x11win
 import feedlink, feedbackend
-import types, anim, selection, feeds, config, daemonfeed
+import types, anim, selection, feeds, config, daemonfeed, theme, sysdark
 
 const
   TIMER_ANIM = 1
@@ -12,6 +12,7 @@ const
   TIMER_RESUME = 3
   TIMER_REFRESH = 4
   TIMER_PLACE = 5
+  TIMER_THEME = 6
   RefreshMs = 10 * 60 * 1000
   WinW = 380.0
   H0 = 66.0
@@ -29,6 +30,7 @@ type
   Menu = enum mnPin, mnNext, mnOpen, mnRefresh, mnQuit
 
 var
+  pal = DarkPalette                ## colours of the system theme in use (see applyTheme)
   window, area, menu, pinBtn, statusLbl: pointer
   quit = false
   st = WidgetState(isPinnedTop: true, rotationIntervalSec: 30, currentIndex: -1)
@@ -56,7 +58,6 @@ var
   gLock: Lock
   gPending: seq[HeadlineItem]
   gPendingReady = false
-  daemonRowid = 0'i64
   daemonItems: seq[HeadlineItem]   ## everything read from feeds.db so far (merged and aged by mergeClusters)
   feedStatus = ""                  ## which way fetches, from the feedlink thread
   timers: Table[int, cuint]
@@ -234,8 +235,8 @@ proc textWidth(cr: pointer, s: string, px: float, bold: bool): float =
 
 proc drawHeader(cr: pointer, it: HeadlineItem, dy, alpha: float) =
   if alpha <= 0.001: return
-  drawText(cr, it.title, 14, true, 16, 7 + dy, WinW - 28, 40, col(0.97, 0.97, 0.98, 1), alpha, lines = 2)
-  drawText(cr, metaOf(it), 10.5, false, 16, 49 + dy, WinW - 28, 16, col(0.80, 0.82, 0.88, 1), alpha * 0.58)
+  drawText(cr, it.title, 14, true, 16, 7 + dy, WinW - 28, 40, pal.ink, alpha, lines = 2)
+  drawText(cr, metaOf(it), 10.5, false, 16, 49 + dy, WinW - 28, 16, pal.meta, alpha)
 
 proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointer) {.cdecl.} =
   let h = heightDip()
@@ -246,11 +247,11 @@ proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointe
   cairo_paint(cr)
   cairo_set_operator(cr, CairoOperatorOver)
   cairo_translate(cr, 0, winOff())
-  fillRounded(cr, 0, 0, WinW, h, Radius, col(0.05, 0.05, 0.07, 0.88))
+  fillRounded(cr, 0, 0, WinW, h, Radius, (pal.tint.r, pal.tint.g, pal.tint.b, 0.88))
   cairo_save(cr)
   roundedPath(cr, 0, 0, WinW, h, Radius)
   cairo_clip(cr)
-  fillRect(cr, Radius, 1, WinW - Radius, 2, col(1, 1, 1, 0.22))
+  fillRect(cr, Radius, 1, WinW - Radius, 2, pal.specular)
 
   let shown = if st.currentIndex in 0 ..< st.headlines.len: curItem else: placeholder()
   fillRect(cr, 0, 10, 3, h - 10, accentColor(shown.priority))
@@ -276,25 +277,25 @@ proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointe
     let o = popOff()
     cairo_rectangle(cr, 4, H0 - 2 + o, WinW - 4, h - H0 + 2)
     cairo_clip(cr)
-    fillRounded(cr, 10, 66 + o, WinW - 10, 118 + o, 10, col(1, 1, 1, 0.09))
-    strokeRounded(cr, 10.5, 66.5 + o, WinW - 10.5, 117.5 + o, 10, col(1, 1, 1, 0.14))
-    drawText(cr, shown.summary, 11.5, false, 18, 71 + o, WinW - 36, 44, col(0.92, 0.93, 0.96, 1), a * 0.88)
+    fillRounded(cr, 10, 66 + o, WinW - 10, 118 + o, 10, pal.glass)
+    strokeRounded(cr, 10.5, 66.5 + o, WinW - 10.5, 117.5 + o, 10, pal.rim)
+    drawText(cr, shown.summary, 11.5, false, 18, 71 + o, WinW - 36, 44, pal.summary, a)
     var x = 16.0
     let b = btnRect()
     for i, p in shown.publishers:
       if i >= 3: break
       let w = textWidth(cr, p, 10, false) + 18
       if x + w > b.left - 6: break
-      fillRounded(cr, x, 124 + o, x + w, 144 + o, 10, col(1, 1, 1, 0.09))
-      strokeRounded(cr, x + 0.5, 124.5 + o, x + w - 0.5, 143.5 + o, 10, col(1, 1, 1, 0.14))
-      drawText(cr, p, 10, false, x, 124 + o, w, 20, col(0.95, 0.95, 0.98, 1), a * 0.85, vcenter = true, center = true)
+      fillRounded(cr, x, 124 + o, x + w, 144 + o, 10, pal.glass)
+      strokeRounded(cr, x + 0.5, 124.5 + o, x + w - 0.5, 143.5 + o, 10, pal.rim)
+      drawText(cr, p, 10, false, x, 124 + o, w, 20, pal.pillText, a, vcenter = true, center = true)
       x += w + 6
     fillRounded(cr, b.left, b.top, b.right, b.bottom, 12, accentColor(plHigh), a * (if btnHot: 1.0 else: 0.82))
     drawText(cr, "Read More", 10.5, true, b.left, b.top, b.right - b.left, b.bottom - b.top, white, a,
              vcenter = true, center = true)
     cairo_restore(cr)
   cairo_restore(cr)
-  strokeRounded(cr, 0.5, 0.5, WinW - 0.5, h - 0.5, Radius, col(1, 1, 1, 0.14))
+  strokeRounded(cr, 0.5, 0.5, WinW - 0.5, h - 0.5, Radius, pal.rim)
 
 proc applyLayout() =
   let h = heightDip()
@@ -424,13 +425,11 @@ proc onFeedLink() =
     feedStatus = ev.status
     if ev.feedsChanged and adoptDaemonFeeds(feedList, ev.feeds): saveFeeds(feedList, feedDaemonNever())
     if ev.modeChanged and ev.mode == fmBuiltin: startFetch()   # the own fetching takes over
-    # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
-    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
-      let (items, last) = readDaemonItems(daemonRowid, nowUnix())
-      daemonRowid = last
-      daemonItems.add items
+    # the Linux daemon writes no feeds.db: the pulled articles come with the event
+    if ev.newData:
+      daemonItems.add toHeadlines(ev.articles, nowUnix(), feedList)
       applyItems(mergeClusters(daemonItems, nowUnix()))
-      if ev.newData: linkAck(ev.upTo)   # the items are in memory: acknowledge exactly that far
+      linkAck(ev.upTo)   # the items are in memory: acknowledge exactly that far
 
 # ------------------------------------------------------------------ window
 
@@ -515,6 +514,7 @@ proc closeRequested(w: pointer, data: pointer): gboolean {.cdecl.} =
   killTimer(TIMER_ROTATE)
   killTimer(TIMER_RESUME)
   killTimer(TIMER_REFRESH)
+  killTimer(TIMER_THEME)
   killTimer(TIMER_PLACE)
   if placed and not animOn: discard syncBase()
   stopLink()   # the thread only; the daemon keeps serving GlanceNews
@@ -549,8 +549,18 @@ proc placeWindow() =
     x11Move(window, baseX, baseY)
   x11SetAbove(window, st.isPinnedTop)
 
+proc applyTheme(force = false) =
+  ## Follows the desktop's light/dark choice (polled: the desktops announce it in different ways).
+  let dark = systemDark()
+  if not force and dark == pal.dark: return
+  pal = paletteFor(dark)
+  let settings = gtk_settings_get_default()
+  if settings != nil: g_object_set(settings, "gtk-application-prefer-dark-theme", dark.cint, nil)
+  if area != nil: gtk_widget_queue_draw(area)
+
 proc onTimer(id: int) =
   case id
+  of TIMER_THEME: applyTheme()
   of TIMER_PLACE: placeWindow()
   of TIMER_ANIM: onAnimTick()
   of TIMER_ROTATE:
@@ -590,10 +600,11 @@ proc main() =
   g_set_application_name("GlanceNews")
   # Cairo does all drawing: the built-in Adwaita theme and the software renderer are enough (and keep the
   # window transparency simple). An explicit setting of the user wins.
-  if getEnv("GTK_THEME").len == 0: putEnv("GTK_THEME", "Adwaita:dark")
+  if getEnv("GTK_THEME").len == 0: putEnv("GTK_THEME", "Adwaita")
   if getEnv("GSK_RENDERER").len == 0: putEnv("GSK_RENDERER", "cairo")
   if getEnv("GDK_DISABLE").len == 0: putEnv("GDK_DISABLE", "gl")
   gtk_init()
+  applyTheme(force = true)
   initLock(gLock)
   timerHandler = onTimer
   uiHandler = onUi
@@ -638,6 +649,7 @@ proc main() =
                        hwnd: 0, msg: uint32(ord(umFeedLink)), notify: uiNotify))
   startRotation()
   setTimer(TIMER_PLACE, 100)
+  setTimer(TIMER_THEME, 2000)
   setTimer(TIMER_REFRESH, RefreshMs)
   while not quit:
     discard g_main_context_iteration(nil, TrueC)

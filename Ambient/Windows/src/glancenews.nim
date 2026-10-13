@@ -9,7 +9,7 @@ import winim/inc/uxtheme
 import winim/inc/shellapi
 import wingpu
 import feedlink, feedbackend
-import types, anim, selection, feeds, config, wstr, daemonfeed
+import types, anim, selection, feeds, config, wstr, daemonfeed, theme
 
 const
   WM_FETCHED = WM_APP + 1
@@ -18,6 +18,7 @@ const
   TIMER_ROTATE = 2
   TIMER_RESUME = 3
   TIMER_REFRESH = 4
+  TIMER_THEME = 5
   RefreshMs = 10 * 60 * 1000
   WinW = 380'f32
   H0 = 66'f32
@@ -39,6 +40,7 @@ type
 
 var
   hwnd: HWND
+  pal = DarkPalette                ## colours of the system theme in use (see applyTheme)
   st = WidgetState(isPinnedTop: true, rotationIntervalSec: 30, currentIndex: -1)
   scale = 1'f32
   win11Backdrop = false
@@ -93,6 +95,10 @@ proc ageText(t: int64): string =
 proc metaOf(it: HeadlineItem): string = it.publisher & ageText(it.pubTime)
 
 proc col(r, g, b, a: float32): ColorF = ColorF(r: r, g: g, b: b, a: a)
+
+proc pc(c: Color, alpha = 1.0): ColorF =
+  ## A palette colour with an extra alpha factor.
+  ColorF(r: c.r.float32, g: c.g.float32, b: c.b.float32, a: float32(c.a * alpha))
 
 proc accentColor(p: PriorityLevel): ColorF =
   case p
@@ -167,9 +173,9 @@ proc ensureGpu(): bool =
 proc drawHeader(it: HeadlineItem, dy, alpha: float32) =
   if alpha <= 0.001: return
   let ink = gpu.brushes[brInk]
-  setColor(ink, col(0.97, 0.97, 0.98, alpha))
+  setColor(ink, pc(pal.ink, alpha))
   drawText(it.title, fHeadline, 16, 7 + dy, WinW - 28, 40, ink)   # two lines
-  setColor(ink, col(0.80, 0.82, 0.88, alpha * 0.58))
+  setColor(ink, pc(pal.meta, alpha))
   drawText(metaOf(it), fMeta, 16, 49 + dy, WinW - 28, 16, ink)
 
 proc draw() =
@@ -180,7 +186,10 @@ proc draw() =
   let accent = gpu.brushes[brAccent]
   gpu.beginFrame()
   # translucent tint: the DWM blurs the desktop behind every non-opaque pixel
-  clear(ctx, col(0.05, 0.05, 0.07, if win11Backdrop: 0.28 else: 0.55))
+  setColor(gpu.brushes[brGlass], pc(pal.glass))
+  setColor(gpu.brushes[brRim], pc(pal.rim))
+  setColor(gpu.brushes[brSpecular], pc(pal.specular))
+  clear(ctx, col(pal.tint.r.float32, pal.tint.g.float32, pal.tint.b.float32, if win11Backdrop: 0.28 else: 0.55))
   strokeRoundedRect(ctx, 0.5, 0.5, WinW - 0.5, h - 0.5, Radius, gpu.brushes[brRim])
   fillRect(ctx, Radius, 1, WinW - Radius, 2, gpu.brushes[brSpecular])
 
@@ -208,7 +217,7 @@ proc draw() =
     # summary card
     fillRoundedRect(ctx, 10, 66 + o, WinW - 10, 118 + o, 10, gpu.brushes[brGlass])
     strokeRoundedRect(ctx, 10.5, 66.5 + o, WinW - 10.5, 117.5 + o, 10, gpu.brushes[brRim])
-    setColor(ink, col(0.92, 0.93, 0.96, a * 0.88))
+    setColor(ink, pc(pal.summary, a))
     drawText(shown.summary, fSummary, 18, 71 + o, WinW - 36, 44, ink)
     var x = 16'f32
     let b = btnRect()
@@ -218,7 +227,7 @@ proc draw() =
       if x + w > b.left - 6: break
       fillRoundedRect(ctx, x, 124 + o, x + w, 144 + o, 10, gpu.brushes[brGlass])
       strokeRoundedRect(ctx, x + 0.5, 124.5 + o, x + w - 0.5, 143.5 + o, 10, gpu.brushes[brRim])
-      setColor(ink, col(0.95, 0.95, 0.98, a * 0.85))
+      setColor(ink, pc(pal.pillText, a))
       drawText(p, fPill, x, 124 + o, w, 20, ink)
       x += w + 6
     let ac = accentColor(plHigh)
@@ -356,11 +365,31 @@ proc onFeedLink() =
     if ev.modeChanged and ev.mode == fmBuiltin: startFetch()   # the own fetching takes over
     # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
     if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
-      let (items, last) = readDaemonItems(daemonRowid, nowUnix())
+      let (items, last) = readDaemonItems(daemonRowid, nowUnix(), feedList)
       daemonRowid = last
       daemonItems.add items
       applyItems(mergeClusters(daemonItems, nowUnix()))
       if ev.newData: linkAck(ev.upTo)   # the items are in memory: acknowledge exactly that far
+
+# ------------------------------------------------------------------ theme
+
+proc systemDark(): bool =
+  ## Windows' "app mode" (Settings > Personalization > Colors); dark when the value is missing (old builds).
+  var v: DWORD = 0
+  var size: DWORD = 4
+  var key = toWz("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
+  var name = toWz("AppsUseLightTheme")
+  if RegGetValueW(HKEY_CURRENT_USER, wp(key), wp(name), RRF_RT_REG_DWORD, nil, addr v, addr size) != 0: return true
+  v == 0
+
+proc applyTheme(force = false) =
+  let dark = systemDark()
+  if not force and dark == pal.dark: return
+  pal = paletteFor(dark)
+  if hwnd != 0:
+    var flag: BOOL = if dark: TRUE else: FALSE
+    DwmSetWindowAttribute(hwnd, 20, addr flag, 4)          # DWMWA_USE_IMMERSIVE_DARK_MODE (the title/backdrop mood)
+    draw()
 
 # ------------------------------------------------------------------ window
 
@@ -500,6 +529,7 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
     of TIMER_RESUME:
       KillTimer(h, TIMER_RESUME)
       if not st.isHovered: startRotation()
+    of TIMER_THEME: applyTheme()   # polled: follows the system's light/dark choice
     of TIMER_REFRESH:
       if linkBuiltinActive(): startFetch()   # in daemon mode the daemon fetches
     else: discard
@@ -542,7 +572,7 @@ proc osBuild(): int =
   int(v.dwBuildNumber)
 
 proc applyBackdrop() =
-  var dark: BOOL = TRUE
+  var dark: BOOL = if pal.dark: TRUE else: FALSE
   DwmSetWindowAttribute(hwnd, 20, addr dark, 4)           # DWMWA_USE_IMMERSIVE_DARK_MODE
   if osBuild() >= 22621:
     win11Backdrop = true
@@ -569,6 +599,7 @@ proc main() =
   scale = float32(GetDeviceCaps(dc, LOGPIXELSX)) / 96'f32
   ReleaseDC(0, dc)
   initLock(gLock)
+  applyTheme(force = true)
   feedList = loadFeeds()
 
   fHeadline = createFormat("Segoe UI", true, 14, false, true)
@@ -621,6 +652,7 @@ proc main() =
                        hwnd: int(hwnd), msg: WM_FEEDLINK))
   startRotation()
   SetTimer(hwnd, TIMER_REFRESH, RefreshMs, nil)
+  SetTimer(hwnd, TIMER_THEME, 2000, nil)
   draw()
 
   var m: MSG

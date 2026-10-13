@@ -9,20 +9,30 @@ const DaemonAppId* = "ambient"
 
 proc daemonDbPath*(): string = appDir() / "feeds.db"
 
-proc toHeadline*(row: DbArticle, nowT: int64): HeadlineItem =
+proc publisherName(row: DbArticle, feeds: seq[FeedSource]): string =
+  ## The name in feeds.txt (as the own fetch shows it), else the feed's own title, else its URL.
+  for f in feeds:
+    if f.url == row.feedUrl and f.name.len > 0: return f.name
+  if row.feedTitle.len > 0: row.feedTitle else: row.feedUrl
+
+proc toHeadline*(row: DbArticle, nowT: int64, feeds: seq[FeedSource] = @[]): HeadlineItem =
   let title = cleanText(row.title)
-  let publisher = if row.feedTitle.len > 0: row.feedTitle else: row.feedUrl
+  let publisher = publisherName(row, feeds)
   let date = if row.publishedAt <= 0 or row.publishedAt > nowT + 3600: nowT else: row.publishedAt
   HeadlineItem(id: row.url, title: title, summary: summarize(if row.summary.len > 0: row.summary else: row.content, title),
                url: row.url, publisher: publisher, pubTime: date, priority: priorityFromTitle(title),
                publishers: @[publisher])
 
-proc readDaemonItems*(afterRowid: int64, nowT: int64, path = daemonDbPath()): tuple[items: seq[HeadlineItem], lastRowid: int64] =
+proc toHeadlines*(rows: seq[DbArticle], nowT: int64, feeds: seq[FeedSource] = @[]): seq[HeadlineItem] =
+  ## Daemon articles as headlines (rows without url or title are dropped).
+  for row in rows:
+    if row.url.len > 0 and row.title.len > 0: result.add row.toHeadline(nowT, feeds)
+
+proc readDaemonItems*(afterRowid: int64, nowT: int64, feeds: seq[FeedSource] = @[], path = daemonDbPath()): tuple[items: seq[HeadlineItem], lastRowid: int64] =
   ## Everything the daemon delivered after `afterRowid`; the caller merges (duplicates are dropped there by id).
   let (rows, last) = drainDaemonRows(path, afterRowid)
   result.lastRowid = last
-  for row in rows:
-    if row.url.len > 0 and row.title.len > 0: result.items.add row.toHeadline(nowT)
+  result.items = toHeadlines(rows, nowT, feeds)
 
 proc toEntries*(list: seq[FeedSource]): seq[FeedEntry] =
   for f in list: result.add FeedEntry(url: f.url, name: f.name, enabled: true)
