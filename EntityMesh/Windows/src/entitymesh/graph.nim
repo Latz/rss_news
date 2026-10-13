@@ -5,7 +5,7 @@
 ## Edge weights decay with time (see model.effectiveWeight): `tick` and the renderer take the current time, edges
 ## below PruneTheta are neither simulated nor drawn. The layout goes to sleep when the kinetic energy has stayed
 ## below a threshold for a while; the UI then stops its timer and the process idles at 0% CPU.
-import std/[math, tables, algorithm, os]
+import std/[math, tables, os]
 import ./[model, quadtree]
 
 const
@@ -40,7 +40,8 @@ type
     temp*: float32               ## px per tick a node may move at most; cools down while the layout settles
     ticks*: int                  ## ticks since the last kick
     tree: QuadTree
-    treeDirty: bool
+    treeDirty: bool              ## the tree does not describe this node set (n changed, node dragged): rebuild before use
+    treeStale: bool              ## the nodes moved by at most `temp` since the tree was built: good enough for picking
     calm: int
     fx, fy, pfx, pfy, mass: seq[float32]       ## forces now / one tick ago, inertia (heavier = more edges)
     adjStart, adjEdge: seq[int32]
@@ -148,9 +149,10 @@ proc edgeWeight*(g: Graph, e: EdgeInfo, now: int64): float32 =
 proc edgeAlive*(g: Graph, e: EdgeInfo, now: int64): bool = g.edgeWeight(e, now) >= PruneTheta
 
 proc ensureTree*(g: var Graph) =
-  if g.treeDirty:
+  if g.treeDirty or g.treeStale:
     g.tree.build(g.x, g.y, g.n)
     g.treeDirty = false
+    g.treeStale = false
 
 proc tick*(g: var Graph, now: int64): bool =
   ## One simulation step. Returns whether the layout is still moving (false = sleeping).
@@ -206,17 +208,19 @@ proc tick*(g: var Graph, now: int64): bool =
     for i in 0 ..< g.n:
       g.vx[i] = 0
       g.vy[i] = 0
-  g.treeDirty = true                                   # positions moved after the tree was built
+  g.treeStale = true                                   # positions moved after the tree was built
   g.active
 
 proc pick*(g: var Graph, wx, wy, slack: float32, shown: openArray[bool] = []): int =
   ## The node under the world point (wx, wy): the nearest centre among those whose disc (radius + slack) contains
   ## it, or -1. Candidates come from the quadtree; `shown` (optional) masks out hidden nodes.
   if g.n == 0: return -1
-  g.ensureTree()
+  if g.treeDirty or (g.treeStale and not g.active): g.ensureTree()
   var maxR = 0'f32
   for r in g.radius: maxR = max(maxR, r)
-  g.tree.query(wx, wy, maxR + slack, g.cand)
+  # while the layout runs the tree is one tick old (a rebuild per mouse move would cost as much as a tick); no node
+  # has moved farther than the temperature since, so widening the query by it still finds every candidate
+  g.tree.query(wx, wy, maxR + slack + (if g.treeStale: g.temp * 2 else: 0'f32), g.cand)
   result = -1
   var best = high(float32)
   for c in g.cand:
@@ -230,6 +234,29 @@ proc pick*(g: var Graph, wx, wy, slack: float32, shown: openArray[bool] = []): i
       best = d2
       result = i
 
+proc selectNth(a: var seq[float32], k: int, first = 0) =
+  ## Quickselect: afterwards a[k] is what a[k] would be in the sorted array (Hoare partition, median-of-three pivot).
+  var lo = first
+  var hi = a.high
+  while lo < hi:
+    let mid = (lo + hi) shr 1
+    if a[mid] < a[lo]: swap(a[mid], a[lo])
+    if a[hi] < a[lo]: swap(a[hi], a[lo])
+    if a[hi] < a[mid]: swap(a[hi], a[mid])
+    let pivot = a[mid]
+    var i = lo
+    var j = hi
+    while i <= j:
+      while a[i] < pivot: inc i
+      while a[j] > pivot: dec j
+      if i <= j:
+        swap(a[i], a[j])
+        inc i
+        dec j
+    if k <= j: hi = j
+    elif k >= i: lo = i
+    else: return
+
 proc bounds*(g: Graph, trim = 0'f32): (float32, float32, float32, float32) =
   ## (minX, minY, maxX, maxY) of the node discs. With trim > 0 the outermost fraction of the nodes on each side is
   ## ignored (a few strays must not shrink the view of the main cluster).
@@ -237,10 +264,10 @@ proc bounds*(g: Graph, trim = 0'f32): (float32, float32, float32, float32) =
   if trim > 0 and g.n >= 20:
     var xs = g.x
     var ys = g.y
-    xs.sort()
-    ys.sort()
     let lo = int(float32(g.n - 1) * trim)
     let hi = g.n - 1 - lo
+    xs.selectNth(lo); xs.selectNth(hi, lo + 1)      # the second pass leaves a[lo] alone: all to its right are >= it
+    ys.selectNth(lo); ys.selectNth(hi, lo + 1)
     var pad = 0'f32
     for r in g.radius: pad = max(pad, r)
     return (xs[lo] - pad, ys[lo] - pad, xs[hi] + pad, ys[hi] + pad)

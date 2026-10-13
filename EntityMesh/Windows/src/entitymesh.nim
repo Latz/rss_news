@@ -101,7 +101,7 @@ var
   ai: AiCfg                          # LLM settings (gear button); empty key / disabled = no AI
   shown: seq[bool]                   # per node: its type is switched on
   vis: seq[bool]                     # per node: shown and carrying a label in the last frame; only these are drawn
-  edgeOrder: seq[int32]              # edge indices, strongest first
+  edgeCand: seq[int32]               # per frame: the edges between two labelled nodes, strongest first
   hot = 2'f32                        # heat from which a node glows: the top tenth only
 
 let traceOn = existsEnv("ENTITYMESH_TRACE")
@@ -511,7 +511,13 @@ proc drawGraph(now: int64) =
     if e.dir != 0 and alpha > 0.2:
       if e.dir == 1: drawArrow(x0, y0, x1, y1, g.radius[b] * zoom + 2, alpha, theme.rel[e.kind])
       else: drawArrow(x1, y1, x0, y0, g.radius[a] * zoom + 2, alpha, theme.rel[e.kind])
-  for ei in edgeOrder:
+  edgeCand.setLen(0)                                      # only edges between labelled nodes are drawn: look at those
+  for i in 0 ..< g.n:
+    if not vis[i]: continue
+    for ei in g.incident(i):
+      if int(g.edges[ei].a) == i and vis[int(g.edges[ei].b)]: edgeCand.add int32(ei)
+  edgeCand.sort(proc(a, b: int32): int = cmp(g.edges[b].w, g.edges[a].w))
+  for ei in edgeCand:
     if drawnEdges >= MaxEdgesDrawn: break
     let e = g.edges[ei]
     if focus >= 0 and (int(e.a) == focus or int(e.b) == focus): continue
@@ -750,9 +756,6 @@ proc drainWorker() =
         if selected < 0: selectedId = -1
       rebuildShown()
       updateRadii()
-      edgeOrder.setLen(g.edges.len)
-      for k in 0 ..< g.edges.len: edgeOrder[k] = int32(k)
-      edgeOrder.sort(proc(a, b: int32): int = cmp(g.edges[b].w, g.edges[a].w))
       var heats: seq[float32]
       for i in 0 ..< g.n: heats.add g.info[i].heat
       heats.sort()

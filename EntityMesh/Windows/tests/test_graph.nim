@@ -1,4 +1,4 @@
-import std/[math, times, random, sequtils]
+import std/[math, times, random, sequtils, algorithm]
 import unittest2
 import entitymesh/[graph, quadtree, model]
 
@@ -122,6 +122,42 @@ suite "graph":
     check g.pick(500, 500, 2, [false, true, true]) == -1
     g.moveTo(1, -200, 30)
     check g.pick(-200, 30, 1) == 1                       # the tree follows moved nodes
+
+  test "bounds with trimming equals the sorted percentiles":
+    var r = initRand(5)
+    for n in [20, 21, 57, 400]:
+      var es: seq[(int, int, float32)]
+      var g: Graph
+      g.setSnapshot(snap(n, es))
+      for i in 0 ..< n:
+        g.x[i] = float32(r.rand(1000.0) - 500)
+        if i mod 7 == 0: g.x[i] = g.x[max(0, i - 1)]            # duplicates
+        g.y[i] = float32(r.rand(600.0) - 300)
+      let (x0, y0, x1, y1) = g.bounds(0.05)
+      var xs = g.x
+      var ys = g.y
+      xs.sort(); ys.sort()
+      let lo = int(float32(n - 1) * 0.05'f32)
+      var pad = 0'f32
+      for rad in g.radius: pad = max(pad, rad)
+      check x0 == xs[lo] - pad
+      check x1 == xs[n - 1 - lo] + pad
+      check y0 == ys[lo] - pad
+      check y1 == ys[n - 1 - lo] + pad
+
+  test "picking with the one-tick-old tree of a running layout finds the node under the cursor":
+    var r = initRand(9)
+    var es: seq[(int, int, float32)]
+    for i in 1 ..< 300: es.add (i, r.rand(i - 1), 2'f32)
+    var g: Graph
+    g.setSnapshot(snap(300, es))
+    var misses = 0
+    for t in 0 ..< 60:
+      discard g.tick(now)
+      for i in 0 ..< g.n:
+        let p = g.pick(g.x[i], g.y[i], 2)
+        if p < 0 or dist(g, p, i) > g.radius[i] + 2: inc misses
+    check misses == 0
 
   test "empty and single-node graphs":
     var g: Graph
