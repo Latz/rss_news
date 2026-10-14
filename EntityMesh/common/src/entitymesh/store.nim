@@ -516,6 +516,19 @@ proc headlines*(s: Store, entityId: int64, limit = 8): seq[Headline] =
     result.add Headline(title: st.colText(0), url: st.colText(1), domain: st.colText(2), publishedAt: st.colInt(3))
   finalize(st)
 
+proc hopArticle*(s: Store, a, b: int64): tuple[article: Headline, count: int] =
+  ## The newest article joining the entities `a` and `b` (either direction; title "" = none) and how many there are.
+  let st = s.db.prepare("SELECT ar.title, ar.url, ar.publisher_domain, ar.published_at FROM articles ar WHERE ar.id IN " &
+    "(SELECT article_id FROM entity_edges WHERE (source_id = ?1 AND target_id = ?2) OR (source_id = ?2 AND target_id = ?1)) " &
+    "ORDER BY ar.published_at DESC")
+  st.bindInt(1, a)
+  st.bindInt(2, b)
+  while st.step():
+    if result.count == 0:
+      result.article = Headline(title: st.colText(0), url: st.colText(1), domain: st.colText(2), publishedAt: st.colInt(3))
+    inc result.count
+  finalize(st)
+
 proc aliasesOf*(s: Store, entityId: int64): seq[string] =
   let st = s.db.prepare("SELECT COALESCE(aliases_json,'') FROM entities WHERE id = ?1")
   st.bindInt(1, entityId)
