@@ -4,7 +4,7 @@
 ## ETag/Last-Modified, per-feed state in feedstate.json); when the cycle is done the fetch thread posts WM_FEED, and the
 ## UI thread collects the outcome with `collect`. StoryArc fetches only on start and on F5, so the schedule is always
 ## bypassed; what stays useful is the conditional GET (an unchanged feed answers 304 and costs nothing).
-import std/[sets, tables]
+import std/[os, sets, tables]
 import winim/lean
 import feedcore/[fetcher, statestore]
 import model, rss, store
