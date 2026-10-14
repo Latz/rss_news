@@ -179,6 +179,41 @@ proc strokeCircle*(g: Gfx, x, y, r: float32, c: Color, sw: float32 = 1) =
   cast[proc(t: pointer, e: ptr Ellipse, b: pointer, w: float32, s: pointer) {.stdcall.}](
     slot(g.rt, 20))(g.rt, addr e, g.brush, sw, nil)
 
+proc curve*(g: Gfx, x0, y0, x1, y1: float32, c: Color, sw: float32 = 1) =
+  ## S-shaped cubic Bezier (horizontal tangents at both ends) drawn as short segments.
+  let dx = (x1 - x0) * 0.5'f32
+  const segs = 16
+  var px = x0
+  var py = y0
+  for i in 1 .. segs:
+    let t = float32(i) / segs
+    let u = 1 - t
+    let b0 = u * u * u
+    let b1 = 3 * u * u * t
+    let b2 = 3 * u * t * t
+    let b3 = t * t * t
+    let x = b0 * x0 + b1 * (x0 + dx) + b2 * (x1 - dx) + b3 * x1
+    let y = b0 * y0 + b1 * y0 + b2 * y1 + b3 * y1
+    g.line(px, py, x, y, c, sw)
+    px = x
+    py = y
+
+proc glow*(g: Gfx, x, y, r: float32, c: Color) =
+  ## Soft halo: concentric discs, alpha fading outwards.
+  const steps = 6
+  for i in countdown(steps, 1):
+    let k = float32(i) / steps
+    g.fillCircle(x, y, r * k, c.withAlpha(c.a * (1 - k) * 0.55'f32 + 0.04'f32))
+
+proc sparkle*(g: Gfx, x, y, r: float32, c: Color) =
+  ## Four-pointed star: two crossed strokes (long) and two diagonals (short) around a core.
+  g.line(x - r, y, x + r, y, c, 2)
+  g.line(x, y - r, x, y + r, c, 2)
+  let d = r * 0.62'f32
+  g.line(x - d, y - d, x + d, y + d, c, 1.4)
+  g.line(x - d, y + d, x + d, y - d, c, 1.4)
+  g.fillCircle(x, y, r * 0.42'f32, c)
+
 proc pushClip*(g: Gfx, x, y, w, h: float32) =
   var r = RectF(left: x, top: y, right: x + w, bottom: y + h)
   cast[proc(t: pointer, r: ptr RectF, aa: int32) {.stdcall.}](slot(g.rt, 45))(g.rt, addr r, 1)

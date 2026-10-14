@@ -8,11 +8,15 @@
 ##      or opens a new story
 ##   4. inside a story each article gets a causal parent (most similar earlier
 ##      article), a novelty score (turning points) and a branch row
-import std/[tables, math, algorithm, strutils]
+import std/[tables, math, algorithm, strutils, unicode, sequtils]
 import model
 
 const
   JoinThreshold = 0.42'f32
+  RareDf {.intdefine.} = 12            ## a shared term this rare is real evidence of the same topic
+  MaxDfDiv {.intdefine.} = 25          ## terms in more than n/MaxDfDiv articles are filler (weight 0)
+  RareMin {.intdefine.} = 2            ## how many rare shared terms count as evidence (a single one may be a filler like "zahl")
+  ManyShared {.intdefine.} = 3         ## ...or this many shared weighted terms of any rarity
   MaxGapSecs = 21 * 86400
   ParentWindow = 80
   MaxRows = 7
@@ -29,7 +33,60 @@ const stopWords = [
   "der", "die", "das", "und", "ist", "für", "mit", "von", "den", "dem", "des", "ein", "eine", "einen",
   "einer", "auf", "sich", "nicht", "auch", "wie", "nach", "bei", "aus", "wird", "wurde", "sind", "hat",
   "haben", "mehr", "oder", "zum", "zur", "über", "als", "um", "nur", "noch", "dass", "sein", "ihre",
+  # editorial furniture: broadcasters and reporter roles say nothing about the topic
+  "ard", "zdf", "swr", "ndr", "wdr", "mdr", "rbb", "dlf", "tagesschau", "tagesthemen", "korrespondent",
+  "korrespondentin", "reporter", "reporterin",
 ]
+
+# --- title preprocessing -------------------------------------------------------------------------------------------
+# Correspondent items read "\"Quote\", Name, ARD Berlin, zum Rücktritt von X": the speaker is noise, the topic starts at
+# "zum/zur/zu/über". Digest titles ("A, B, C") mix several topics and must not pull other articles into a story.
+
+proc segments(t: string): seq[string] =
+  for p in t.split(','): result.add p.strip()
+
+proc wordCount(s: string): int = strutils.splitWhitespace(s).len
+
+proc looksLikePerson(seg: string): bool =
+  var ws = strutils.splitWhitespace(seg)
+  while ws.len > 0 and ws[0] in ["Prof.", "Dr.", "Prof", "Dr"]: ws.delete(0)
+  if ws.len < 2 or ws.len > 4: return false
+  for w in ws:
+    if not isUpper(w.runeAt(0)): return false
+  true
+
+proc leadsTopic(seg: string): bool =
+  let l = seg.toLowerAscii
+  l.startsWith("zu ") or l.startsWith("zum ") or l.startsWith("zur ") or l.startsWith("über ") or
+    l.startsWith("mit informationen")
+
+proc isQuoteStart(t: string): bool =
+  t.startsWith("\"") or t.startsWith("„") or t.startsWith("“") or t.startsWith("»")
+
+proc cleanTitle*(t: string): string =
+  ## Title without the speaker preamble of correspondent items; unchanged for ordinary headlines.
+  var segs = t.segments
+  if segs.len < 2: return t
+  let quoted = isQuoteStart(t)
+  var skip = if quoted: 1 else: 0
+  var k = -1
+  for i in skip + (if quoted: 0 else: 1) ..< segs.len:
+    if leadsTopic(segs[i]): (k = i; break)
+  if k < 0:
+    # `"Quote", ARD-Reporter zur Festnahme ...`: only the quote goes
+    return if quoted: segs[1 .. ^1].join(", ") else: t
+  if not (quoted or looksLikePerson(segs[0])) or k - skip > 4: return t
+  for i in skip ..< k:
+    if segs[i].anyIt(it in Digits): return t     # "Ex-BND-Chef Hanning, 82, zu ..." is a headline, not a speaker
+  segs[k .. ^1].join(", ")
+
+proc isDigest*(t: string): bool =
+  ## "A, B, C" listing of short items: several topics in one title.
+  let segs = t.segments
+  if segs.len < 3: return false
+  for s in segs:
+    if wordCount(s) > 4 or leadsTopic(s): return false
+  true
 
 type Engine = object
   vocab: Table[string, int32]
@@ -80,12 +137,23 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
   let n = arts.len
   if n == 0: return
 
+  # recurring series: one title seen 3+ times over more than a day ("tagesschau in Einfacher Sprache")
+  var seenTitle = initTable[string, tuple[n: int, first, last: int64]]()
+  for a in arts:
+    let k = a.title.toLowerAscii
+    var r = seenTitle.getOrDefault(k, (0, a.ts, a.ts))
+    inc r.n
+    r.last = a.ts
+    seenTitle[k] = r
+
   # 1. terms
   var buf: seq[int32]
   for a in arts.mitems:
     buf.setLen(0)
-    e.tokenize(a.title, buf)
-    e.tokenize(a.snippet, buf)
+    let r = seenTitle[a.title.toLowerAscii]
+    if not ((r.n >= 3 and r.last - r.first > 86400) or isDigest(a.title)):
+      e.tokenize(cleanTitle(a.title), buf)
+      if a.snippet != a.title: e.tokenize(a.snippet, buf)   # tagesschau repeats the title as snippet
     buf.sort()
     a.terms.setLen(0)
     var prev = -1'i32
@@ -95,7 +163,7 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
     for t in a.terms: inc e.df[t]
 
   # 2. weights
-  let maxDf = max(6, n div 25)
+  let maxDf = max(6, n div MaxDfDiv)
   e.w = newSeq[float32](e.df.len)
   for t in 0 ..< e.df.len:
     let d = e.df[t]
@@ -110,6 +178,7 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
   var acc: seq[float32]
   var cnt: seq[int32]
   var touched: seq[int32]
+  var rare: seq[int32]       # per candidate story: shared terms with df <= RareDf
 
   for ai in 0 ..< n:
     template a: untyped = arts[ai]
@@ -124,11 +193,13 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
           let c = prof.getOrDefault((int64(s) shl 32) or int64(t), 0)
           acc[s] += wt * (if c >= 2 or result[s].arts.len <= 2: 1.0'f32 else: 0.75'f32)
           inc cnt[s]
+          if e.df[t] <= RareDf: inc rare[s]
     var best = -1'i32
     var bestScore = 0'f32
     for s in touched:
       let sc = acc[s] / a.wsum
-      if cnt[s] >= 2 and sc >= JoinThreshold and sc > bestScore:
+      if cnt[s] >= 2 and sc >= JoinThreshold and sc > bestScore and
+         (rare[s] >= RareMin or cnt[s] >= ManyShared):
         bestScore = sc
         best = s
     if best < 0:
@@ -136,6 +207,7 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
       result.add Story(first: a.ts, last: a.ts)
       acc.add 0
       cnt.add 0
+      rare.add 0
       a.parent = -1
       a.novelty = 0
     else:
@@ -157,6 +229,7 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
     for s in touched:
       acc[s] = 0
       cnt[s] = 0
+      rare[s] = 0
     result[best].arts.add int32(ai)
     result[best].last = a.ts
     for t in a.terms:

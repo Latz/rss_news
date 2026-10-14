@@ -11,7 +11,8 @@ const
   LabelW = 270'f32
   HeaderH = 44'f32
   StatusH = 24'f32
-  RowH = 34'f32
+  RowH = 50'f32
+  SubH = 30'f32                ## spacing of branch rows inside an expanded story
   TmrAnim = 1
   TmrRebuild = 2
 
@@ -105,7 +106,7 @@ proc relayout() =
   for si in shown:
     template s: untyped = stories[si]
     s.top = y
-    s.h = RowH + s.expand * float32(s.rows - 1) * RowH
+    s.h = RowH + s.expand * float32(s.rows - 1) * SubH
     y += s.h
   contentH = y + scrollY - HeaderH
 
@@ -157,11 +158,22 @@ proc rebuild() =
 
 proc nodePos(si: int32, ai: int32): tuple[x, y: float32] =
   template s: untyped = stories[si]
-  (xOf(arts[ai].ts), s.top + RowH / 2 + s.expand * float32(arts[ai].sub) * RowH)
+  (xOf(arts[ai].ts), s.top + RowH / 2 + s.expand * float32(arts[ai].sub) * SubH)
 
 proc storyColor(si: int32): Color =
   let h = float32((int(si) * 137 + 11) mod 360) / 360'f32
   hsv(h, 0.55, 0.95)
+
+const srcPal = [0x6ec1ff'u32, 0xc79bff'u32, 0x7be0b0'u32, 0xffd166'u32, 0xff8fab'u32, 0x9fb4ff'u32, 0xb8e06b'u32]
+var srcCache: seq[Color]
+
+proc srcColor(feed: int16): Color =
+  ## Ring colour of an article's source: stable per host, a handful of hues.
+  let i = feed.int
+  if i < 0 or i >= feedUrls.len: return cDim
+  while srcCache.len <= i:
+    srcCache.add hex(srcPal[(hash(hostOf(feedUrls[srcCache.len])) and 0x7fffffff) mod srcPal.len])
+  srcCache[i]
 
 proc hitTest() =
   hoverStory = -1
@@ -240,8 +252,19 @@ proc paint() =
     if isSel: g.fillRect(LabelW, s.top, w - LabelW, s.h, cSel)
     elif rowIdx mod 2 == 0: g.fillRect(LabelW, s.top, w - LabelW, s.h, cBand)
     let col = storyColor(si)
-    let edgeCol = col.withAlpha(if isSel: 0.8 else: 0.5)
-    let sw = if isSel: 2'f32 else: 1.3'f32
+    let edgeCol = col.withAlpha(if isSel: 0.85 else: 0.55)
+    let sw = if isSel: 2.4'f32 else: 1.6'f32
+    let isHot = si == hoverStory or (hoverArt >= 0 and arts[hoverArt].story == si)
+    # band along the story's lifetime, strongest at the start, fading towards the latest article
+    block:
+      let bx0 = max(LabelW, xOf(s.first) - 10)
+      let bx1 = min(w, xOf(s.last) + 10)
+      if bx1 > bx0 + 2:
+        const strips = 14
+        let sw1 = (bx1 - bx0) / strips
+        for k in 0 ..< strips:
+          let al = (if isSel: 0.22'f32 else: 0.14'f32) * (1 - 0.8'f32 * float32(k) / strips)
+          g.fillRect(bx0 + sw1 * float32(k), s.top + RowH / 2 - 11, sw1 + 1, 22, col.withAlpha(al))
     var lastLabel: array[8, float32]
     for r in 0 ..< 8: lastLabel[r] = -1e9
     for ai in s.arts:
@@ -250,16 +273,34 @@ proc paint() =
       if a.parent >= 0:
         let q = nodePos(si, a.parent)
         if max(p.x, q.x) >= LabelW - 5 and min(p.x, q.x) <= w + 5:
-          g.line(q.x, q.y, p.x, p.y, edgeCol, sw)
+          g.curve(q.x, q.y, p.x, p.y, edgeCol, sw)
+    for ai in s.arts:
+      let a = arts[ai]
+      let p = nodePos(si, ai)
       if p.x < LabelW - 8 or p.x > w + 8: continue
       let hot = ai == hoverArt
-      let r = (if isSel: 5'f32 else: 3.5'f32) + (if hot: 2'f32 else: 0)
-      g.fillCircle(p.x, p.y, r, col)
+      # size = how much new information the article brings
+      let r = 3'f32 + a.novelty * 3.2'f32 + (if isSel: 1'f32 else: 0) + (if hot: 2'f32 else: 0)
       if a.turning:
-        g.strokeCircle(p.x, p.y, r + 3, cText, 1.5)
+        g.glow(p.x, p.y, r * 5, cAccent)
+        g.sparkle(p.x, p.y, r * 1.9'f32, cAccent)
+      else:
+        if a.ts > now - 86400: g.strokeCircle(p.x, p.y, r + 5, col.withAlpha(0.35), 1.2)
+        g.fillCircle(p.x, p.y, r, col)
+        g.strokeCircle(p.x, p.y, r + 2.2'f32, srcColor(a.feed), 1.5)
       if isSel and s.expand > 0.9 and p.x - lastLabel[a.sub] > 170:
         g.text(a.title, g.fmtSmall, p.x + 9, p.y - 9, 220, 18, cText)
         lastLabel[a.sub] = p.x
+    if not (isSel and s.expand > 0.5):
+      # headline of the latest article next to its dot, or left of the story when there is no room
+      let lp = nodePos(si, s.arts[^1])
+      let room = w - lp.x - 24
+      let tc = if isHot: cText else: cDim
+      if room > 120:
+        g.text(arts[s.arts[^1]].title, g.fmtSmall, lp.x + 12, lp.y - 8, room - 8, 16, tc)
+      else:
+        let fx = nodePos(si, s.arts[0]).x - 14 - 250
+        if fx >= LabelW + 4: g.text(arts[s.arts[^1]].title, g.fmtSmall, fx, lp.y - 8, 250, 16, tc)
   g.popClip()
 
   # --- sticky label column ---
@@ -270,11 +311,42 @@ proc paint() =
     if s.top + s.h < HeaderH or s.top > h - StatusH: continue
     let isSel = si == selected
     if isSel: g.fillRect(0, s.top, LabelW, s.h, cSel)
-    g.fillRect(0, s.top, 4, s.h, storyColor(si))
-    g.text(arts[s.arts[0]].title, g.fmtNorm, 12, s.top + 3, LabelW - 18, 18, cText)
+    let col = storyColor(si)
+    g.fillRect(0, s.top, 4, s.h, col)
+    g.text(arts[s.arts[0]].title, g.fmtNorm, 12, s.top + 5, LabelW - 18, 18, cText)
+    # distribution of the story's articles over its lifetime
+    block:
+      var bins: array[12, int]
+      let spanS = max(1'i64, s.last - s.first)
+      var mx = 1
+      for ai in s.arts:
+        let b = min(11, int((arts[ai].ts - s.first) * 12 div spanS))
+        inc bins[b]
+        mx = max(mx, bins[b])
+      for b in 0 ..< 12:
+        if bins[b] > 0:
+          let bh = max(2'f32, 14'f32 * float32(bins[b]) / float32(mx))
+          g.fillRect(12 + float32(b) * 4.5'f32, s.top + 28 + 14 - bh, 3.5, bh, col.withAlpha(0.85))
     let span = max(1, (s.last - s.first) div 86400)
-    g.text($s.arts.len & " articles Â· " & $span & "d Â· " & ago(s.last, now), g.fmtSmall,
-           12, s.top + 18, LabelW - 18, 14, cDim)
+    g.text($s.arts.len & " art. · " & $span & "d · " & ago(s.last, now), g.fmtSmall,
+           72, s.top + 28, LabelW - 72 - 50, 14, cDim)
+    var fresh = 0
+    var seenFeeds: array[5, int16]
+    var nSeen = 0
+    for ai in s.arts:
+      if arts[ai].ts > now - 86400: inc fresh
+      let f = arts[ai].feed
+      var dup = false
+      for k in 0 ..< nSeen:
+        if seenFeeds[k] == f: dup = true
+      if not dup and nSeen < 5:
+        seenFeeds[nSeen] = f
+        inc nSeen
+    for k in 0 ..< nSeen: g.fillCircle(16 + float32(k) * 9, s.top + RowH - 6, 3, srcColor(seenFeeds[k]))
+    if fresh > 0:
+      let tc = if fresh >= 3: hex(0xff6b5e'u32) else: cAccent
+      g.fillRect(LabelW - 44, s.top + 28, 34, 14, tc)
+      g.text(if fresh >= 3: "HOT" else: "NEW", g.fmtSmall, LabelW - 44 + (if fresh >= 3: 8'f32 else: 7'f32), s.top + 28, 34, 14, cBg)
     g.line(0, s.top + s.h, LabelW, s.top + s.h, cGrid, 1)
   g.popClip()
 
@@ -296,12 +368,12 @@ proc paint() =
 
   # --- status bar ---
   g.fillRect(0, h - StatusH, w, StatusH, cPanel)
-  var st = $arts.len & " articles Â· " & $shown.len & " story arcs"
+  var st = $arts.len & " articles · " & $shown.len & " story arcs"
   if not showSingles and singles > 0: st.add " (" & $singles & " unclustered hidden, S to show)"
-  if pendingCount > 0: st.add " Â· fetching " & $(feedUrls.len - pendingCount) & "/" & $feedUrls.len
+  if pendingCount > 0: st.add " · fetching " & $(feedUrls.len - pendingCount) & "/" & $feedUrls.len
   if feedStatus.len > 0: st.add " · " & feedStatus
   g.text(st, g.fmtSmall, 12, h - StatusH + 4, w * 0.55, 16, cDim)
-  g.text("F5 refresh Â· wheel zoom Â· drag pan Â· click story Â· dbl-click open Â· S singles Â· O sort Â· Home fit",
+  g.text("F5 refresh · wheel zoom · drag pan · click story · dbl-click open · S singles · O sort · Home fit",
          g.fmtSmall, w * 0.55, h - StatusH + 4, w * 0.45 - 12, 16, cDim)
 
   # --- tooltip ---
@@ -317,10 +389,10 @@ proc paint() =
     g.fillRect(bx, by, bw, bh, hex(0x0c0e13'u32, 0.96))
     g.strokeRect(bx, by, bw, bh, storyColor(a.story), 1)
     g.text(a.title, g.fmtBold, bx + 10, by + 6, bw - 20, 20, cText)
-    var meta = fmtDate(a.ts) & " Â· " & (if a.feed.int < feedUrls.len: hostOf(feedUrls[a.feed]) else: "?")
+    var meta = fmtDate(a.ts) & " · " & (if a.feed.int < feedUrls.len: hostOf(feedUrls[a.feed]) else: "?")
     g.text(meta, g.fmtSmall, bx + 10, by + 28, bw - 20, 16, cDim)
     var info = "arc: " & $sto.arts.len & " articles"
-    if a.parent >= 0: info.add " Â· follows \"" & arts[a.parent].title & "\""
+    if a.parent >= 0: info.add " · follows \"" & arts[a.parent].title & "\""
     g.text(info, g.fmtSmall, bx + 10, by + 46, bw - 20, 16, cDim)
     if a.turning:
       g.text("â— narrative turning point", g.fmtSmall, bx + 10, by + 60, bw - 20, 16, cAccent)
