@@ -1,7 +1,7 @@
 ## Fetching and parsing through feedcore (common/feedcore), headline cleanup and clustering.
-import std/[strutils, sets, algorithm, times]
+import std/[strutils, sets, algorithm, times, tables, sequtils]
 from std/unicode import Rune, toUTF8
-import feedcore/[http, parser]
+import feedcore/[http, parser, fetcher, statestore]
 import types
 
 # ---------------------------------------------------------------- text utils
@@ -101,20 +101,26 @@ proc priorityFromTitle*(t: string): PriorityLevel =
   if "eilmeldung" in l or "breaking" in l or "+++" in l or l.startsWith("live:"): plBreaking
   else: plNormal
 
+proc toHeadline*(it: FeedItem, publisher: string, nowT: int64, h: var HeadlineItem): bool =
+  ## One feedcore item -> headline; only items with a title and an http(s) link are kept.
+  let title = cleanText(it.title)
+  let link = it.link.strip
+  if title.len == 0 or not (link.startsWith("http://") or link.startsWith("https://")): return false
+  var date = it.publishedTime.toUnix
+  if date <= 0 or date > nowT + 3600: date = nowT
+  h = HeadlineItem(
+    id: link, title: title, summary: summarize(if it.summary.len > 0: it.summary else: it.body, title), url: link,
+    publisher: publisher, pubTime: date, priority: priorityFromTitle(title),
+    publishers: @[publisher])
+  true
+
 proc parseFeed*(raw: string, publisher: string, nowT: int64): seq[HeadlineItem] =
   ## feedcore parses (charset, XML repair, RSS/Atom/JSON Feed); only items with an http(s) link are kept.
   let parsed = parser.parseFeed(raw)
   if not parsed.ok: return
   for it in parsed.items:
-    let title = cleanText(it.title)
-    let link = it.link.strip
-    if title.len == 0 or not (link.startsWith("http://") or link.startsWith("https://")): continue
-    var date = it.publishedTime.toUnix
-    if date <= 0 or date > nowT + 3600: date = nowT
-    result.add HeadlineItem(
-      id: link, title: title, summary: summarize(if it.summary.len > 0: it.summary else: it.body, title), url: link,
-      publisher: publisher, pubTime: date, priority: priorityFromTitle(title),
-      publishers: @[publisher])
+    var h: HeadlineItem
+    if toHeadline(it, publisher, nowT, h): result.add h
 
 # ---------------------------------------------------------------- clustering
 
@@ -163,6 +169,7 @@ proc fetchUrl*(session: HttpSession, url: string): string =
   except CatchableError: ""
 
 proc loadAll*(feeds: seq[FeedSource], nowT: int64): seq[HeadlineItem] =
+  ## One blocking pass over all feeds on one session (no schedule, no state); the apps use `OwnFetch` below instead.
   var all: seq[HeadlineItem]
   let session = openSession("GlanceNews/1.0")
   defer: closeSession(session)
@@ -170,3 +177,51 @@ proc loadAll*(feeds: seq[FeedSource], nowT: int64): seq[HeadlineItem] =
     let body = fetchUrl(session, f.url)
     if body.len > 0: all.add parseFeed(body, f.name, nowT)
   mergeClusters(all, nowT)
+
+# ---------------------------------------------------------------- own fetching (feedcore fetcher)
+
+type OwnFetch* = object
+  ## The own fetching when no feeddaemon delivers: feedcore's fetcher keeps a schedule, a backoff and the HTTP
+  ## validators per feed (`states`, saved in `statePath`); `lastGood` is what each feed returned last, so a feed that
+  ## is not due, answered 304 or failed this cycle keeps its headlines.
+  statePath*: string
+  states: Table[string, FeedState]
+  lastGood: Table[string, seq[FeedItem]]
+  loaded: bool
+
+proc startOwnFetch*(f: var OwnFetch, feeds: seq[FeedSource], refreshMin: int, bypassSchedule: bool,
+                    notify: NotifyProc, context: int): bool =
+  ## Starts one cycle over all feeds; `notify(context)` is called on the fetch thread when it is done, then the UI
+  ## thread calls `collectOwnFetch`. `bypassSchedule` (manual refresh, mode change): fetch every feed now.
+  ## False while the previous cycle has not been collected.
+  if not f.loaded:
+    f.states = loadFeedStates(f.statePath)
+    f.loaded = true
+  let urls = feeds.mapIt(it.url)
+  let policy = FetchPolicy(timeoutSec: 15, maxItemsPerFeed: 100, maxAgeSeconds: 0, bypassSchedule: bypassSchedule,
+    bypassDisabled: bypassSchedule, notFoundThreshold: DefaultNotFoundThreshold,
+    baseIntervalSec: max(refreshMin, 1) * 60, userAgent: "GlanceNews/1.0", maxWorkers: 6, jitterPercent: 10)
+  fetchAllAsync(urls, withoutConditionalForUncached(f.states, urls, f.lastGood), initHashSet[string](),
+                policy, notify, context)
+
+proc headlinesFromResults*(feeds: seq[FeedSource], results: seq[FeedResult],
+                           lastGood: var Table[string, seq[FeedItem]], nowT: int64): seq[HeadlineItem] =
+  ## All feeds' headlines of this cycle (cached ones for feeds that were not fetched), clustered.
+  let merged = mergeFetchResults(feeds.mapIt(it.url), results, lastGood)
+  var all: seq[HeadlineItem]
+  for i, r in merged:
+    if i >= feeds.len: break
+    for it in r.items:
+      var h: HeadlineItem
+      if toHeadline(it, feeds[i].name, nowT, h): all.add h
+  mergeClusters(all, nowT)
+
+proc collectOwnFetch*(f: var OwnFetch, feeds: seq[FeedSource], nowT: int64): tuple[ready: bool, items: seq[HeadlineItem]] =
+  ## Call when notified. `ready` is false while the cycle still runs.
+  let (ready, results) = pollResults()
+  if not ready: return
+  result.ready = true
+  for r in results: f.states[r.url] = r.newState
+  result.items = headlinesFromResults(feeds, results, f.lastGood, nowT)
+  f.states = pruneFeedStates(f.states, feeds.mapIt(it.url))
+  saveFeedStates(f.states, f.statePath)
