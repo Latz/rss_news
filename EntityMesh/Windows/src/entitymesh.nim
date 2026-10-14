@@ -467,7 +467,6 @@ proc drawGraph(now: int64) =
   vis.setLen(g.n)
   var budget = 36 + int(zoom * 40)
   let reveal = clamp((zoom - RevealZoom) / 0.3'f32, 0'f32, 1'f32)
-  let lim = if reveal > 0: g.n else: g.simN
   # a satellite that is selected or in the neighbourhood of the focus is shown at any zoom (selecting one zooms out to its relations)
   template satFade(i: int): float32 = (if i >= g.simN and not near[i] and i != selected: reveal else: 1'f32)
   proc place(i: int, big, draw: bool) =
@@ -487,7 +486,7 @@ proc drawGraph(now: int64) =
     for ei in g.incident(focus):
       let j = g.edges[ei].other(focus)
       if shown[j]: place(j, false, true)
-  for i in 0 ..< lim:
+  for i in 0 ..< g.simN:
     if budget <= 0: break
     if not shown[i] or vis[i]: continue
     let x = sx(g.x[i])
@@ -495,6 +494,18 @@ proc drawGraph(now: int64) =
     if not inView(x, y): continue
     place(i, false, true)                              # with a focus the other labels fade out, see below
     dec budget
+  # the satellites have a budget of their own (the core would use up a shared one) that grows with the reveal, so that
+  # between RevealZoom and RevealZoom + 0.3 they appear one after the other, each fading in
+  var satBudget = int(reveal * float32(24 + int(zoom * 40)))
+  if reveal > 0:
+    for i in g.simN ..< g.n:
+      if satBudget <= 0: break
+      if not shown[i] or vis[i]: continue
+      let x = sx(g.x[i])
+      let y = sy(g.y[i])
+      if not inView(x, y): continue
+      place(i, false, true)
+      dec satBudget
 
   # edges: the strongest first up to the budget, then the ones of the focused node on top
   var drawnEdges = 0
