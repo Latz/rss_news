@@ -3,9 +3,10 @@
 ##
 ## Der Worker besitzt eine eigene DB-Verbindung und kommuniziert mit der UI
 ## ausschliesslich ueber die `SafeQueue`s (keine geteilten Graph-Daten).
-import std/[atomics, monotimes, os, strformat, strutils, tables, times]
+import std/[atomics, monotimes, os, sets, strformat, strutils, tables, times]
 import aging, config, db, feeds, graph, ingest, layout, log, queues, remotedaemon
 import feedlink, feedadapter
+import feedcore/[fetcher, statestore]
 import feedbackend except FeedInfo
 
 type
@@ -67,27 +68,58 @@ type
     thread: Thread[PollerCtx]
     ctx: PollerCtx
 
-proc pollFeed(db: Db, ctx: PollerCtx, id, url: string) =
-  var msg = PollMsg(feedUrl: url)
-  try:
-    let parsed = fetchFeed(url)
-    msg.kind = pmFeedDone
-    msg.newCount = storeItems(db, id, parsed.items)
-    db.exec("UPDATE feeds SET last_fetch = ?, last_error = NULL, title = COALESCE(NULLIF(title, ''), ?) WHERE id = ?",
-      nowUnix(), parsed.title, id)
-  except CatchableError as e:
-    msg.kind = pmFeedError
-    msg.error = e.msg
-    try:
-      db.exec("UPDATE feeds SET last_error = ? WHERE id = ?", e.msg, id)
-    except DbError:
-      discard  # DB gesperrt: Fehler wird trotzdem an die UI gemeldet
-  ctx.msgs.push msg
+type OwnFetch = object
+  ## Eigener Abruf ueber feedcore/fetcher: Zeitplan, Backoff und Validatoren (ETag/Last-Modified) je Feed liegen in
+  ## `states` (feedstate.json neben der DB). Ein Zyklus ist asynchron: `startOwnFetch`, dann `finishOwnFetch`.
+  states: Table[string, FeedState]
+  ids: Table[string, string]     ## Feed-URL -> feeds.id des laufenden Zyklus
+  running: bool
 
-proc pollAll(db: Db, ctx: PollerCtx) =
+proc statePath(): string = appDataDir() / "feedstate.json"
+
+proc startOwnFetch(db: Db, ctx: PollerCtx, f: var OwnFetch, bypassSchedule: bool) =
+  ## Startet einen Abruf aller aktivierten Feeds; was laut Zeitplan nicht faellig ist, uebergeht der Fetcher selbst.
+  if f.running: return
+  var urls: seq[string]
+  f.ids.clear()
   for row in db.query("SELECT id, url FROM feeds WHERE enabled = 1 ORDER BY id"):
-    if ctx.stop[].load: return
-    pollFeed(db, ctx, row[0], row[1])
+    urls.add row[1]
+    f.ids[row[1]] = row[0]
+  let policy = FetchPolicy(timeoutSec: 15, maxItemsPerFeed: 200, maxAgeSeconds: 0, bypassSchedule: bypassSchedule,
+    bypassDisabled: bypassSchedule, notFoundThreshold: DefaultNotFoundThreshold,
+    baseIntervalSec: max(ctx.intervalMin, 1) * 60, userAgent: "MyzelReader/0.1", maxWorkers: 6, jitterPercent: 10)
+  f.running = fetchAllAsync(urls, f.states, initHashSet[string](), policy)
+
+proc finishOwnFetch(db: Db, ctx: PollerCtx, f: var OwnFetch, results: seq[FeedResult]) =
+  ## Verbucht das Ergebnis eines Zyklus: Artikel speichern (`storeItems`, wie beim Daemon), je Feed Meldung an die UI.
+  f.running = false
+  for r in results:
+    f.states[r.url] = r.newState
+    let id = f.ids.getOrDefault(r.url)
+    if id.len == 0: continue            # Feed inzwischen geloescht
+    var msg = PollMsg(feedUrl: r.url)
+    try:
+      if r.ok:
+        msg.kind = pmFeedDone
+        if r.notModified:
+          db.exec("UPDATE feeds SET last_fetch = ?, last_error = NULL WHERE id = ?", nowUnix(), id)
+        else:
+          let parsed = toParsed(r.items)
+          msg.newCount = storeItems(db, id, parsed.items)
+          db.exec("UPDATE feeds SET last_fetch = ?, last_error = NULL, title = COALESCE(NULLIF(title, ''), ?) WHERE id = ?",
+            nowUnix(), parsed.title, id)
+      else:
+        msg.kind = pmFeedError
+        msg.error = r.error
+        db.exec("UPDATE feeds SET last_error = ? WHERE id = ?", r.error, id)
+    except CatchableError as e:
+      msg.kind = pmFeedError
+      msg.error = e.msg                 # z. B. DB gesperrt: der Fehler geht trotzdem an die UI
+    ctx.msgs.push msg
+  var urls: seq[string]
+  for row in db.query("SELECT url FROM feeds"): urls.add row[0]
+  f.states = pruneFeedStates(f.states, urls)
+  saveFeedStates(f.states, statePath())
   ctx.msgs.push PollMsg(kind: pmCycleDone)
 
 proc loadAttention(db: Db): Table[int64, float32] =
@@ -146,7 +178,7 @@ proc linkConfig(db: Db, ctx: PollerCtx): LinkConfig =
     remoteUrl: ctx.remoteUrl, remoteToken: ctx.remoteToken, remoteInsecure: ctx.remoteInsecure,
     remoteCall: (if remote: remotedaemon.remoteCall else: nil))
 
-proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var MonoTime,
+proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var MonoTime, bypass: var bool,
     snapshotDirty, feedsDirty: var bool) =
   ## Verarbeitet die Ereignisse des feeddaemon-Links: Status, Feed-Liste, Moduswechsel, neue Artikel.
   while true:
@@ -158,6 +190,7 @@ proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var 
       feedsDirty = true
     if ev.modeChanged and ev.mode == fmBuiltin:
       next = getMonoTime()          # Daemon weg: der eigene Abruf uebernimmt sofort
+      bypass = true
     if ev.newData:
       var rows = ev.articles        # externer Daemon: die Artikel kommen mit dem Ereignis
       if ctx.remoteUrl.len == 0 or ctx.daemonNever:
@@ -188,6 +221,8 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
   except CatchableError as e:
     ctx.reportError "Graph: " & e.msg
   var next = getMonoTime()
+  var bypass = true                 # der naechste Abruf ignoriert den Zeitplan (Start, manuell, neuer Feed, Moduswechsel)
+  var own = OwnFetch(states: loadFeedStates(statePath()))
   var daemonRowid = 0'i64
   {.cast(gcsafe).}:
     startLink(linkConfig(db, ctx))
@@ -201,6 +236,7 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
         case cmd.kind
         of pcPollNow:
           next = getMonoTime()
+          bypass = true
           {.cast(gcsafe).}:
             if not linkBuiltinActive(): linkRefresh()
         of pcReadEvent:
@@ -217,6 +253,7 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
             feedsDirty = true
             feedListChanged = true
             next = getMonoTime()  # neuen Feed sofort abrufen
+            bypass = true
         of pcDeleteFeed:
           db.exec("DELETE FROM feeds WHERE id = ?", cmd.feedId)  # Artikel per CASCADE
           feedsDirty = true
@@ -234,6 +271,7 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
           {.cast(gcsafe).}:
             restartLink(linkConfig(db, ctx))
           next = getMonoTime()        # Link entscheidet neu; danach holt der passende Weg die Artikel
+          bypass = true
         of pcSetSettings:
           ctx.params = cmd.params
           ctx.rotDays = cmd.rotDays
@@ -248,7 +286,7 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
     {.cast(gcsafe).}:
       try:
         if feedListChanged: linkSetFeeds(feedEntries(db))
-        handleLinkEvents(db, ctx, daemonRowid, next, snapshotDirty, feedsDirty)
+        handleLinkEvents(db, ctx, daemonRowid, next, bypass, snapshotDirty, feedsDirty)
       except CatchableError as e:
         ctx.reportError e.msg
     if snapshotDirty:
@@ -259,18 +297,29 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
     if feedsDirty or snapshotDirty:
       try: pushFeeds(db, ctx)
       except CatchableError as e: ctx.reportError e.msg
-    if getMonoTime() >= next:
-      # Eigener Abruf nur, wenn kein Daemon liefert (oder der Link noch nicht entschieden hat).
-      var own = false
+    if own.running:
       {.cast(gcsafe).}:
-        own = linkBuiltinActive()
-      if own:
-        try:
-          pollAll(db, ctx)
-          pushSnapshot(db, ctx, prev, true)
-          pushFeeds(db, ctx)
-        except CatchableError as e:
-          ctx.reportError e.msg
+        let (ready, results) = pollResults()
+        if ready:
+          try:
+            finishOwnFetch(db, ctx, own, results)
+            pushSnapshot(db, ctx, prev, true)
+            pushFeeds(db, ctx)
+          except CatchableError as e:
+            own.running = false
+            ctx.reportError e.msg
+    elif getMonoTime() >= next:
+      # Eigener Abruf nur, wenn kein Daemon liefert (oder der Link noch nicht entschieden hat).
+      var ownActive = false
+      {.cast(gcsafe).}:
+        ownActive = linkBuiltinActive()
+      if ownActive:
+        {.cast(gcsafe).}:
+          try:
+            startOwnFetch(db, ctx, own, bypass)
+            bypass = false
+          except CatchableError as e:
+            ctx.reportError e.msg
         next = getMonoTime() + initDuration(minutes = ctx.intervalMin)
       else:
         next = getMonoTime() + initDuration(milliseconds = 500)  # Link entscheidet beim Start

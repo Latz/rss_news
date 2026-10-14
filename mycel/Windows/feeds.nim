@@ -27,14 +27,18 @@ proc toItem*(it: types.FeedItem): FeedItem =
   if result.guid.len == 0: result.guid = result.link
   if result.guid.len == 0: result.guid = result.title
 
+proc toParsed*(items: seq[types.FeedItem]): ParsedFeed =
+  ## feedcore-Eintraege (z. B. aus `FeedResult.items` des Fetchers) -> Myzels Feed; Eintraege ohne Titel entfallen.
+  if items.len > 0: result.title = items[0].feedTitle
+  for it in items:
+    if it.title.len > 0: result.items.add toItem(it)
+
 proc parseFeed*(raw: string, contentType = "", feedUrl = ""): ParsedFeed =
   ## Parst RSS/Atom; wirft `FeedError`, wenn der Inhalt kein Feed ist.
   let parsed = parser.parseFeed(raw, contentType, feedUrl = feedUrl)
   if not parsed.ok:
     raise newException(FeedError, if parsed.error.len > 0: parsed.error else: "Kein gueltiger Feed")
-  if parsed.items.len > 0: result.title = parsed.items[0].feedTitle
-  for it in parsed.items:
-    if it.title.len > 0: result.items.add toItem(it)
+  toParsed(parsed.items)
 
 proc fetchFeed*(url: string, timeoutMs = 15_000): ParsedFeed =
   ## Laedt und parst `url`; wirft `FeedError` bei Netz-, HTTP- oder Formatfehlern.
