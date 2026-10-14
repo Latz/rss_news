@@ -2,6 +2,7 @@
 ## winim does not ship d2d1/dwrite headers, so only the handful of methods the
 ## renderer needs are declared, by vtable slot.
 import winim/lean
+import glass
 
 type
   Color* = object
@@ -35,6 +36,7 @@ type
     factory, dwrite, rt, brush: pointer
     hwnd: HWND
     dpi*: float32
+    glassOn*: bool            ## the target has an alpha channel (blur-behind active)
     fmtSmall*, fmtNorm*, fmtBold*, fmtTitle*, fmtMono*: pointer
 
 proc D2D1CreateFactory(kind: int32, riid: ptr Guid, opts: pointer, outp: ptr pointer): int32
@@ -84,6 +86,7 @@ proc createDevice(g: var Gfx): bool =
   var rc: RECT
   GetClientRect(g.hwnd, addr rc)
   var rp = RtProps(dpiX: g.dpi, dpiY: g.dpi)
+  if g.glassOn: rp.pf = PixelFormat(format: 0, alphaMode: 1)   # premultiplied alpha, fixed at creation
   var hp = HwndRtProps(hwnd: cast[pointer](g.hwnd), w: uint32(max(rc.right, 1)),
                        h: uint32(max(rc.bottom, 1)), present: 0)
   var rt: pointer
@@ -96,6 +99,8 @@ proc createDevice(g: var Gfx): bool =
   discard cast[proc(t: pointer, c: ptr Color, p: pointer, o: ptr pointer): int32 {.stdcall.}](
     slot(g.rt, 8))(g.rt, addr c, nil, addr br)
   g.brush = br
+  if g.glassOn:   # ClearType is unreliable on alpha targets; grayscale text (D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE)
+    cast[proc(t: pointer, m: int32) {.stdcall.}](slot(g.rt, 34))(g.rt, 2)
   true
 
 proc discardDevice*(g: var Gfx) =
@@ -125,6 +130,13 @@ proc initGfx*(g: var Gfx, hwnd: HWND): bool =
 proc ensureDevice*(g: var Gfx): bool =
   if g.rt == nil: return g.createDevice()
   true
+
+proc setGlass*(g: var Gfx, on: bool): bool =
+  ## Blur-behind on/off. The alpha mode of a render target is fixed at creation, so the device is rebuilt by the
+  ## next ensureDevice. True if the DWM accepted blur-behind.
+  g.glassOn = enableBlurBehind(g.hwnd, on) and on
+  g.discardDevice()
+  g.glassOn
 
 proc resize*(g: var Gfx, w, h: int) =
   if g.rt == nil: return

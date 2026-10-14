@@ -5,6 +5,7 @@ import std/[algorithm, strutils, sets, hashes, math]
 import winim/lean, winim/inc/shellapi
 import model, cluster, store, gfx, net
 import feedlink, feedbackend, daemonfeed
+import glass
 
 const
   WM_FEEDLINK = WM_APP + 2
@@ -17,14 +18,14 @@ const
   TmrRebuild = 2
 
 let
-  cBg = hex(0x12141a'u32)
-  cPanel = hex(0x1a1d25'u32)
-  cBand = hex(0x161922'u32)
-  cGrid = hex(0x262b36'u32)
   cText = hex(0xdde1e8'u32)
   cDim = hex(0x7d8696'u32)
   cAccent = hex(0xffb454'u32)
-  cSel = hex(0x252a38'u32)
+  cInk = hex(0x12141a'u32)      # dark text on light chips
+
+var
+  cBg, cPanel, cBand, cGrid, cSel: Color   # surfaces: opaque, or white glass over the tinted window with glass on
+  settings: Settings
 
 var
   g: Gfx
@@ -57,6 +58,24 @@ var
   feedStatus = ""
   daemonRowid = 0'i64
   dirty = false
+
+proc applyTheme() =
+  if g.glassOn:
+    cBg = hex(0x12141a'u32, settings.glassAlpha)   # the tint; the DWM blurs the desktop behind it
+    cPanel = hex(0xffffff'u32, 0.06)
+    cBand = hex(0xffffff'u32, 0.03)
+    cGrid = hex(0xffffff'u32, 0.09)
+    cSel = hex(0xffffff'u32, 0.10)
+  else:
+    cBg = hex(0x12141a'u32)
+    cPanel = hex(0x1a1d25'u32)
+    cBand = hex(0x161922'u32)
+    cGrid = hex(0x262b36'u32)
+    cSel = hex(0x252a38'u32)
+
+proc applyGlass() =
+  discard g.setGlass(settings.glass)
+  applyTheme()
 
 proc w2l(px: int): float32 = float32(px) * 96'f32 / g.dpi
 
@@ -346,7 +365,7 @@ proc paint() =
     if fresh > 0:
       let tc = if fresh >= 3: hex(0xff6b5e'u32) else: cAccent
       g.fillRect(LabelW - 44, s.top + 28, 34, 14, tc)
-      g.text(if fresh >= 3: "HOT" else: "NEW", g.fmtSmall, LabelW - 44 + (if fresh >= 3: 8'f32 else: 7'f32), s.top + 28, 34, 14, cBg)
+      g.text(if fresh >= 3: "HOT" else: "NEW", g.fmtSmall, LabelW - 44 + (if fresh >= 3: 8'f32 else: 7'f32), s.top + 28, 34, 14, cInk)
     g.line(0, s.top + s.h, LabelW, s.top + s.h, cGrid, 1)
   g.popClip()
 
@@ -373,7 +392,7 @@ proc paint() =
   if pendingCount > 0: st.add " · fetching " & $(feedUrls.len - pendingCount) & "/" & $feedUrls.len
   if feedStatus.len > 0: st.add " · " & feedStatus
   g.text(st, g.fmtSmall, 12, h - StatusH + 4, w * 0.55, 16, cDim)
-  g.text("F5 refresh · wheel zoom · drag pan · click story · dbl-click open · S singles · O sort · Home fit",
+  g.text("F5 refresh · wheel zoom · drag pan · click story · dbl-click open · S singles · O sort · G glass · Home fit",
          g.fmtSmall, w * 0.55, h - StatusH + 4, w * 0.45 - 12, 16, cDim)
 
   # --- tooltip ---
@@ -539,7 +558,13 @@ proc wndProc(wnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} 
     let x = w2l(int(pt.x))
     let notches = float32(cast[int16]((wp shr 16) and 0xffff)) / 120'f32
     let keys = int(wp and 0xffff)
-    if x < LabelW or (keys and MK_SHIFT) != 0:
+    if (keys and MK_CONTROL) != 0:
+      # Ctrl+wheel: glass opacity, one notch = 0.05; switches the glass on when it is off
+      settings.glassAlpha = clamp(round((settings.glassAlpha + notches * 0.05'f32) * 20) / 20, 0.25'f32, 1'f32)
+      settings.glass = true
+      applyGlass()
+      saveSettings(settings)
+    elif x < LabelW or (keys and MK_SHIFT) != 0:
       scrollY -= notches * 60
       clampScroll()
     else:
@@ -565,6 +590,11 @@ proc wndProc(wnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} 
     of int('O'):
       sortBySize = not sortBySize
       rebuild()
+    of int('G'):
+      settings.glass = not settings.glass
+      applyGlass()
+      saveSettings(settings)
+      invalidate()
     else: discard
     return 0
   of WM_DESTROY:
@@ -594,6 +624,9 @@ proc main() =
   if not g.initGfx(hwnd):
     MessageBox(0, "Direct2D initialisation failed", "StoryArc", MB_ICONERROR)
     return
+  settings = loadSettings()
+  useDarkTitleBar(hwnd)
+  applyGlass()
 
   feedUrls = loadFeeds()
   arts = loadArticles()

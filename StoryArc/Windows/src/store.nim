@@ -19,6 +19,29 @@ proc appDir*(): string =
   result = getEnv("STORYARC_DIR")
   if result.len == 0: result = getAppDir()
 
+type Settings* = object
+  glass*: bool               ## frosted-glass window (blur behind + translucent tint)
+  glassAlpha*: float32       ## opacity of the window surface 0.25 .. 1
+
+proc loadSettings*(): Settings =
+  ## settings.txt next to the exe: `glass=on|off`, `glassAlpha=0.72`; missing or unreadable -> glass on.
+  result = Settings(glass: true, glassAlpha: 0.72)
+  let p = appDir() / "settings.txt"
+  if not fileExists(p): return
+  for l in lines(p):
+    let kv = l.strip().split('=', 1)
+    if kv.len != 2: continue
+    case kv[0].strip().toLowerAscii
+    of "glass": result.glass = kv[1].strip().toLowerAscii notin ["off", "false", "0", "no"]
+    of "glassalpha":
+      try: result.glassAlpha = clamp(parseFloat(kv[1].strip()).float32, 0.25'f32, 1'f32)
+      except ValueError: discard
+    else: discard
+
+proc saveSettings*(s: Settings) =
+  writeFile(appDir() / "settings.txt", "glass=" & (if s.glass: "on" else: "off") & "\nglassAlpha=" &
+            formatFloat(s.glassAlpha, ffDecimal, 2) & "\n")
+
 proc loadFeeds*(): seq[string] =
   let p = appDir() / "feeds.txt"
   if not fileExists(p): writeFile(p, "# one feed URL per line\n" & defaultFeeds.strip() & "\n")

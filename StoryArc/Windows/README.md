@@ -10,6 +10,10 @@ no CPU use while idle (message-driven; the animation timer only runs while somet
 
 ## What you see
 
+The window is frosted glass like the other programs of this repository: the DWM blurs the desktop behind a translucent
+tint, panels are white glass on it. Without the glass (`G`, or transparency effects switched off in Windows) it is an
+opaque dark window.
+
 * **Left column**: one row per story with its title, a small bar chart of when its articles appeared, "n art. · span · age",
   one dot per source (up to five) and a `NEW` / `HOT` tag (an article within the last 24 hours / three or more).
 * **Right area**: the time axis. Each story is a horizontal band that fades towards its latest article; every article is a
@@ -34,6 +38,8 @@ no CPU use while idle (message-driven; the animation timer only runs while somet
 | `S` | show / hide single-article "stories" |
 | `O` | toggle sorting: by recency / by story size |
 | `Home` | fit the whole time range into the window |
+| `G` | frosted glass on / off |
+| Ctrl + wheel | glass opacity (0.25 .. 1, steps of 0.05; switches the glass on) |
 | `F5` | refresh feeds now |
 
 ## How the clustering works
@@ -65,6 +71,7 @@ the way at start and switches by itself:
 |---|---|
 | `feeds.txt` | one feed URL per line, `#` comments; created with six defaults (BBC, NPR, Tagesschau, heise, Ars Technica, The Verge) |
 | `articles.tsv` | article cache, `ts \t feed \t link \t title \t snippet`, the newest 20 000 are kept |
+| `settings.txt` | `glass=on|off`, `glassAlpha=0.72` (written by `G` / Ctrl+wheel) |
 | `feeds.db` | the feeddaemon's database (daemon mode only) |
 
 ## Source layout
@@ -73,7 +80,8 @@ the way at start and switches by itself:
 |---|---|
 | `src/storyarc.nim` | window, layout, interaction, rendering |
 | `src/cluster.nim` | story clustering, causal parents, turning points, branch rows |
-| `src/gfx.nim` | Direct2D/DirectWrite wrapper |
+| `src/gfx.nim` | Direct2D/DirectWrite wrapper (alpha render target for the glass) |
+| `src/glass.nim` | blur-behind (`SetWindowCompositionAttribute`) and dark title bar, same module as in the other programs |
 | `src/model.nim` | `Article` / `Story` types |
 | `src/store.nim` | `feeds.txt` and `articles.tsv` persistence |
 | `src/net.nim`, `src/rss.nim` | built-in fetching and RSS/Atom parsing |
