@@ -1,7 +1,7 @@
 ## GlanceNews - ambient single-headline RSS widget.
 ## Rendering: shared `wingpu` layer (Direct3D 11 + Direct2D + DirectWrite + DirectComposition),
 ## frosted glass via DWM blur-behind (Windows 10) / system backdrop (Windows 11 22H2+).
-import std/[strutils, locks]
+import std/[strutils, locks, os]
 from std/times import getTime, toUnix
 import winim/lean
 import winim/inc/dwmapi
@@ -61,11 +61,8 @@ var
   flipUp = false                   ## near the bottom of the work area the widget expands upwards
   btnHot = false
   feedList: seq[FeedSource]
-  fetchThread: Thread[void]
   fetching = false
-  gLock: Lock
-  gPending: seq[HeadlineItem]
-  gPendingReady = false
+  own: OwnFetch              # own fetching: feedcore fetcher state (feedstate.json next to the exe)
   daemonRowid = 0'i64
   daemonItems: seq[HeadlineItem]   ## everything read from feeds.db so far (merged and aged by mergeClusters)
   feedStatus = ""                  ## which way fetches, from the feedlink thread
@@ -305,19 +302,14 @@ proc nextHeadline() =
 proc startRotation() =
   SetTimer(hwnd, TIMER_ROTATE, UINT(st.rotationIntervalSec * 1000), nil)
 
-proc fetchWorker() {.thread.} =
-  {.cast(gcsafe).}:
-    let items = loadAll(feedList, nowUnix())
-    acquire(gLock)
-    gPending = items
-    gPendingReady = true
-    release(gLock)
-    discard PostMessage(hwnd, WM_FETCHED, 0, 0)
+proc notifyFetched(context: int) {.nimcall, gcsafe.} =
+  ## Runs on the fetch thread: only wakes the UI thread.
+  discard PostMessage(cast[HWND](context), WM_FETCHED, 0, 0)
 
-proc startFetch() =
+proc startFetch(manual = false) =
+  ## `manual`: refresh now, whatever the per-feed schedule says.
   if fetching: return
-  fetching = true
-  createThread(fetchThread, fetchWorker)
+  fetching = startOwnFetch(own, feedList, 10, manual, notifyFetched, int(hwnd))
 
 proc applyItems(fresh: seq[HeadlineItem]) =
   ## Replaces the shown set (keeping impression counts and the current headline where it survives).
@@ -344,13 +336,8 @@ proc applyItems(fresh: seq[HeadlineItem]) =
   discard SetProcessWorkingSetSize(GetCurrentProcess(), cast[SIZE_T](-1), cast[SIZE_T](-1))
 
 proc applyFetched() =
-  var fresh: seq[HeadlineItem]
-  acquire(gLock)
-  if gPendingReady:
-    fresh = move(gPending)
-    gPendingReady = false
-  release(gLock)
-  joinThread(fetchThread)
+  let (ready, fresh) = collectOwnFetch(own, feedList, nowUnix())
+  if not ready: return
   fetching = false
   applyItems(fresh)
 
@@ -361,7 +348,7 @@ proc onFeedLink() =
     if not ok: break
     feedStatus = ev.status
     if ev.feedsChanged and adoptDaemonFeeds(feedList, ev.feeds): saveFeeds(feedList, feedDaemonNever())
-    if ev.modeChanged and ev.mode == fmBuiltin: startFetch()   # the own fetching takes over
+    if ev.modeChanged and ev.mode == fmBuiltin: startFetch(true)   # the own fetching takes over
     # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
     if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
       let (items, last) = readDaemonItems(daemonRowid, nowUnix(), feedList)
@@ -516,7 +503,7 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
     of IDM_OPEN:
       if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
     of IDM_REFRESH:
-      if linkBuiltinActive(): startFetch() else: linkRefresh()
+      if linkBuiltinActive(): startFetch(true) else: linkRefresh()
     of IDM_QUIT: DestroyWindow(h)
     else: discard
     return 0
@@ -597,8 +584,8 @@ proc main() =
   let dc = GetDC(0)
   scale = float32(GetDeviceCaps(dc, LOGPIXELSX)) / 96'f32
   ReleaseDC(0, dc)
-  initLock(gLock)
   applyTheme(force = true)
+  own.statePath = appDir() / "feedstate.json"
   feedList = loadFeeds()
 
   fHeadline = createFormat("Segoe UI", true, 14, false, true)
