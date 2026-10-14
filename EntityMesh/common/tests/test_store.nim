@@ -123,6 +123,18 @@ suite "store":
     check s.hopArticle(go, me).article.title == ""
     check s.hopArticle(go, me).count == 0
 
+  test "hopArticle: articles with the same timestamp - the choice is stable":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 1)
+    s.addArticle("a2", "Apple and Google sign", "", 1)
+    discard s.analyze(now)
+    let snap = s.loadSnapshot(now, minMentions = 1)
+    let ap = snap.nodes[snap.index("Apple")].id
+    let go = snap.nodes[snap.index("Google")].id
+    let (art, n) = s.hopArticle(ap, go)
+    check art.url == "http://x/a2"                         # larger id wins the tie
+    check n == 2
+
   test "deleting an article cascades to its edges":
     var s = openStore(":memory:")
     s.addArticle("a1", "Apple and Google meet", "", 1)
