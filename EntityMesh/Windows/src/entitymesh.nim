@@ -468,7 +468,8 @@ proc drawGraph(now: int64) =
   var budget = 36 + int(zoom * 40)
   let reveal = clamp((zoom - RevealZoom) / 0.3'f32, 0'f32, 1'f32)
   let lim = if reveal > 0: g.n else: g.simN
-  template satFade(i: int): float32 = (if i >= g.simN: reveal else: 1'f32)
+  # a satellite that is selected or in the neighbourhood of the focus is shown at any zoom (selecting one zooms out to its relations)
+  template satFade(i: int): float32 = (if i >= g.simN and not near[i] and i != selected: reveal else: 1'f32)
   proc place(i: int, big, draw: bool) =
     let name = clip(g.info[i].name, 34)                # clipped once; the draw loop below reuses it
     let size = if big: 12.5'f32 else: 11'f32
