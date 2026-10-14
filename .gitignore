@@ -29,3 +29,8 @@ nimble.lock
 /EchoChamber/*_n.jpg
 *.res
 /MidashiGawa/Windows/his.txt
+
+# EntityMesh: test and benchmark binaries built on Linux (no extension)
+/EntityMesh/common/tests/bench_tick
+/EntityMesh/common/tests/test_*
+!/EntityMesh/common/tests/test_*.nim
