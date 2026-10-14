@@ -37,6 +37,7 @@ proc keyOf(vk: int): Key =
   of VK_F5: kF5
   of 0x4E: kN                                             # N
   of 0x47: kG                                             # G
+  of 0x43: kC                                             # C
   of VK_BACK: kBackspace
   of VK_ESCAPE: kEscape
   of VK_ADD, VK_OEM_PLUS: kPlus
@@ -85,7 +86,7 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
   of WM_LBUTTONUP:
     ReleaseCapture()
     let (x, y) = dip(lp)
-    appMouseUp(x, y)
+    appMouseUp(x, y, (int(uint64(wp)) and 8) != 0)            # MK_CONTROL = 8: Ctrl+click searches a chain
     return 0
   of WM_LBUTTONDBLCLK:
     let (x, y) = dip(lp)

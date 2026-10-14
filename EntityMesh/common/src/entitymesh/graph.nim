@@ -55,6 +55,9 @@ type
     anchor: seq[int32]           ## satellite: the simulated node it hangs on (-1: fixed place, offX/offY are absolute)
     offX, offY: seq[float32]     ## satellite: offset from its anchor
     cand: seq[int32]
+    cluster*: seq[int32]         ## per node: topic cluster (clustering.nim), -1 = none
+    clusterKey*: seq[int64]      ## per cluster: entity id of its strongest member (colour basis)
+    clusterTop*: seq[array[3, int32]]   ## per cluster: its three strongest nodes
     seed*: Table[int64, (float32, float32)]   ## positions of an earlier session, used by the next setSnapshot
 
 proc nodeRadius*(mentions: int32): float32 =
@@ -159,6 +162,12 @@ proc setSnapshot*(g: var Graph, s: Snapshot) =
   g.info = s.nodes
   g.edges = s.edges
   g.asOf = s.asOf
+  if s.cluster.len == g.n:
+    g.cluster = s.cluster; g.clusterKey = s.clusterKey; g.clusterTop = s.clusterTop
+  else:                                                    # a snapshot without clustering (tests): no clusters
+    g.cluster = newSeq[int32](g.n)
+    for c in g.cluster.mitems: c = -1
+    g.clusterKey.setLen(0); g.clusterTop.setLen(0)
   g.k = SpacingC * sqrt(AreaPerNode * float32(max(g.n, 1)) / float32(max(g.n, 1)))
   g.x = newSeq[float32](g.n); g.y = newSeq[float32](g.n)
   g.vx = newSeq[float32](g.n); g.vy = newSeq[float32](g.n)

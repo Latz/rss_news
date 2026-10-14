@@ -60,6 +60,23 @@ Colours: node = type, a halo = among the most mentioned in the last 48 h (mentio
 target). Node size grows with the logarithm of the mention count. The layout of the last session is stored in
 `%APPDATA%\entitymesh\entitymesh.layout` and shown immediately on the next start.
 
+**Bridge search.** Select an entity, then `Ctrl`+click a second one: the strongest short chain of relations between them
+(`common/src/entitymesh/pathfinding.nim`, Dijkstra on the snapshot graph; every link costs 1 to 3 depending on its decayed
+weight, so fewer hops win and stronger links break ties; hubs with > 200 relations cost extra; at most 8 hops, hidden
+types are not crossed) lights up and everything else drops to 15 %. For a few seconds a light pulse runs from the first
+to the last entity. The panel shows one card per hop with the newest article that mentions both entities (and how many
+more there are); a click on a card opens it. `Esc` or a click on the background leaves the chain (the selection stays),
+the next `Esc` is the usual one. The search runs on the UI thread when you click: ~1 ms for 5k entities, ~10 ms (rarely
+30 ms) for 25k; nothing runs while idle.
+
+**Topic clusters** (`C` switches them off/on). The worker groups the entities by label propagation
+(`common/src/entitymesh/clustering.nim`) whenever it builds a snapshot, i.e. on new articles, reload and the hourly
+decay; nothing runs while the window idles. A cluster has at least 3 entities, 25k nodes take ~0.1 s on the worker
+thread. Each cluster gets a colour (leading entity's id mod 12), a soft bubble behind the graph (convex hull of its
+nodes), a coloured rim on its nodes, and its plain co-occurrence edges are tinted; edges between clusters stay grey.
+Selecting a node or clicking a bubble dims the other clusters (`Esc` leaves the focus); hovering a bubble shows the
+three strongest entities of the topic.
+
 The window is frosted glass like Newsboard's: DirectComposition surface (`wingpu`), the DWM blurs the desktop behind it
 (`glass.nim`, blur-behind, not acrylic) and Direct2D paints the tint. Strength and on/off are kept in `settings.json`
 (`glass`, `glassAlpha`). Needs "Transparency effects" in Windows; without them (or over Remote Desktop) it stays a

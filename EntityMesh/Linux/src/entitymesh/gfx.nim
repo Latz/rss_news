@@ -136,6 +136,16 @@ proc lines*(pts: openArray[float32], width: float32, c: Color) =
     cairo_line_to(cr, pts[4 * k + 2], pts[4 * k + 3])
   cairo_stroke(cr)
 
+proc fillPolygon*(pts: openArray[float32], c: Color) =
+  ## Closed polygon of x,y pairs.
+  if pts.len < 6: return
+  setColor(c)
+  cairo_new_path(cr)
+  cairo_move_to(cr, pts[0], pts[1])
+  for k in 1 ..< pts.len div 2: cairo_line_to(cr, pts[2 * k], pts[2 * k + 1])
+  cairo_close_path(cr)
+  cairo_fill(cr)
+
 proc layoutFor(s: string, font: FontId, w, h: float32): Cached =
   let sp = specs[font]
   if not sp.wrap:

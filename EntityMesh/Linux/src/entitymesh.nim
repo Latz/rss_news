@@ -57,7 +57,9 @@ proc pressed(gesture: pointer, presses: cint, x, y: cdouble, data: pointer) {.cd
 
 proc released(gesture: pointer, presses: cint, x, y: cdouble, data: pointer) {.cdecl.} =
   case gtk_gesture_single_get_current_button(gesture)
-  of ButtonPrimary: appMouseUp(x.float32, y.float32)
+  of ButtonPrimary:
+    let ctrl = (gtk_event_controller_get_current_event_state(gesture) and GdkControlMask) != 0
+    appMouseUp(x.float32, y.float32, ctrl)
   of ButtonBack: goBack()
   else: discard
 
@@ -91,6 +93,7 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     of 'r'.ord.cuint, 'R'.ord.cuint: kR
     of 'n'.ord.cuint, 'N'.ord.cuint: kN
     of 'g'.ord.cuint, 'G'.ord.cuint: kG
+    of 'c'.ord.cuint, 'C'.ord.cuint: kC
     of '+'.ord.cuint, '='.ord.cuint, KeyKpAdd: kPlus
     of '-'.ord.cuint, KeyKpSubtract: kMinus
     of '1'.ord.cuint: kType1

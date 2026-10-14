@@ -191,3 +191,24 @@ proc drawLine*(rt: Com, x0, y0, x1, y1, width: float32, b: Com) =
   ## which the MS x64 ABI passes by value in an integer register.
   cast[proc(s: Com, p0, p1: uint64, b: Com, w: float32, st: pointer) {.stdcall.}](rt.vtbl[15])(
     rt, packPt(x0, y0), packPt(x1, y1), b, width, nil)
+
+proc fillPolygon*(rt: Com, pts: openArray[float32], b: Com) =
+  ## Fills the closed polygon of x,y pairs through a short-lived ID2D1PathGeometry (a handful per frame at most).
+  ## Vtable slots: RenderTarget.GetFactory 3, Factory.CreatePathGeometry 10, PathGeometry.Open 17,
+  ## GeometrySink.BeginFigure 5 / AddLines 6 / EndFigure 8 / Close 9, RenderTarget.FillGeometry 23.
+  let n = pts.len div 2
+  if n < 3: return
+  var factory: Com
+  cast[proc(s: Com, o: ptr Com) {.stdcall.}](rt.vtbl[3])(rt, addr factory)
+  if factory == nil: return
+  var geo, sink: Com
+  if cast[proc(s: Com, o: ptr Com): HRESULT {.stdcall.}](factory.vtbl[10])(factory, addr geo) >= 0 and geo != nil:
+    if cast[proc(s: Com, o: ptr Com): HRESULT {.stdcall.}](geo.vtbl[17])(geo, addr sink) >= 0 and sink != nil:
+      cast[proc(s: Com, p: uint64, f: uint32) {.stdcall.}](sink.vtbl[5])(sink, packPt(pts[0], pts[1]), 0)   # FIGURE_BEGIN_FILLED
+      cast[proc(s: Com, p: ptr float32, c: uint32) {.stdcall.}](sink.vtbl[6])(sink, unsafeAddr pts[2], uint32(n - 1))
+      cast[proc(s: Com, f: uint32) {.stdcall.}](sink.vtbl[8])(sink, 1)                                       # FIGURE_END_CLOSED
+      discard cast[proc(s: Com): HRESULT {.stdcall.}](sink.vtbl[9])(sink)
+      release(sink)
+      cast[proc(s: Com, g: Com, b: Com, o: Com) {.stdcall.}](rt.vtbl[23])(rt, geo, b, nil)
+    release(geo)
+  release(factory)

@@ -50,12 +50,15 @@ type
     totalEntities*, totalEdges*, articles*: int
     pending*: bool             ## articles are still waiting for their analysis
     adjStart*, adjEdge*, adjOther*: seq[int32]   ## optional: the adjacency of the edges (see buildAdjacency), built by the worker so that the UI thread need not
+    cluster*: seq[int32]       ## optional: per node its topic cluster (clustering.nim), -1 = none
+    clusterKey*: seq[int64]    ## per cluster: entity id of its strongest member
+    clusterTop*: seq[array[3, int32]]   ## per cluster: node indices of its three strongest members (-1 = none)
 
   Headline* = object
     title*, url*, domain*: string
     publishedAt*: int64
 
-  UiMsgKind* = enum umSnapshot, umStatus, umDetail
+  UiMsgKind* = enum umSnapshot, umStatus, umDetail, umPath
   UiMsg* = object              ## worker -> UI
     case kind*: UiMsgKind
     of umSnapshot: snap*: Snapshot
@@ -64,6 +67,10 @@ type
       entityId*: int64
       headlines*: seq[Headline]
       aliases*: seq[string]
+    of umPath:
+      pathIds*: seq[int64]               ## the entities of the chain, as asked for
+      hops*: seq[Headline]               ## per hop the newest article joining the two (title "" = none found)
+      hopCount*: seq[int32]              ## per hop: how many articles join them
 
   EntRating* = object
     ## The AI's verdict on one entity. importance < 0: not judged (the model left it out); kind "" = type unchanged.
@@ -78,10 +85,11 @@ type
     kind*: RelKind
     dir*: int8
 
-  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckQuit
+  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckPath, ckQuit
   Cmd* = object                ## UI -> worker
     kind*: CmdKind
     entityId*: int64
+    ids*: seq[int64]           ## ckPath: the entities of the chain, source first
     value*: int                ## ckLimit: how many nodes the snapshot may hold
 
 const

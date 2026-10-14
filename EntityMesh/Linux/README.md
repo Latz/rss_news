@@ -21,7 +21,14 @@ Build requirements (pkg-config): `libgtk-4-dev libcairo2-dev libpango1.0-dev lib
   arrive with the call.
 * Mouse: wheel zooms, dragging the background pans, dragging a node moves it, click selects, double click on the
   background fits the view, the mouse's back button goes back. Keys: `1`-`5` entity types, `F`/`Home` fit,
-  `Space` freeze the layout, `R`/`F5` refresh, `N` node count, `Backspace`/`Esc`/`Alt+Left` back / overview, `+`/`-` zoom.
+  `Space` freeze the layout, `R`/`F5` refresh, `N` node count, `C` topic clusters on/off,
+  `Backspace`/`Esc`/`Alt+Left` back / overview, `+`/`-` zoom.
+* Bridge search: select an entity, `Ctrl`+click a second one to see the strongest chain between them with the article
+  behind every hop; `Esc` leaves it (see `../Windows/README.md`).
+* Topic clusters (`common/src/entitymesh/clustering.nim`, label propagation on the worker thread whenever a snapshot is
+  built): a soft bubble behind each cluster, a coloured rim on its nodes, tinted co-occurrence edges inside it. Selecting
+  a node or clicking a bubble dims the other clusters (`Esc` leaves the focus); hovering a bubble lists the topic's three
+  strongest entities. Details in `../Windows/README.md`.
 * Gear button (bottom right): the optional AI rating (provider, endpoint, model, key, "Test connection"). The key is
   stored in plain text in `settings.json`, which is created readable by the user only (Windows seals it with DPAPI).
 * The window is opaque: there is no blur-behind on Wayland/X11 in general (`G` and Ctrl+wheel only exist on Windows).

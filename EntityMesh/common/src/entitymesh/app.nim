@@ -8,7 +8,7 @@
 ## (drawing primitives). The window is event driven: while the layout is moving every frame asks for the next one
 ## (requestRedraw), once it has settled nothing is drawn and the process idles at 0% CPU.
 import std/[math, strutils, unicode, times, os, algorithm]
-import ./[model, graph, worker, config, nav, uitypes, trace]
+import ./[model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
 import entitymesh/[platform, gfx, settingsdlg]        # per platform (Windows/src, Linux/src)
 
 const
@@ -29,12 +29,22 @@ const
   GridX0 = 200'f32                 ## the grid starts left of / above the window: labels reach beyond the edge
   GridY0 = 40'f32
   HoverSlackPx = 9'f32             ## how far (px) beside a node's disc the mouse still counts as on it
+  ClusterColors = 12               ## palette size: cluster c is drawn in colour clusterKey[c] mod ClusterColors
+  ColorSlots = 4                   ## edge batches: one colour per relation kind, then one per cluster colour (plain co-occurrences inside a cluster)
+  OutsideFocus = 0.55'f32         ## nodes and edges of other clusters while a cluster is in focus
+  HullPadOuter = 16'f32            ## the soft bubble behind a cluster: two translucent layers, this much / half as much around the discs
+  HullPadInner = 7'f32
+  PathDim = 0.15'f32               ## nodes, edges, labels and bubbles off the found path
+  PulseMs = 6000'i64               ## light pulses run along a new path for this long, then it stays still (0% CPU again)
 
 type
   Theme = object
     bg, panel, panelBorder, text, dim, faint, accent, tipBg, tipBorder: Color
     node: array[EntityType, Color]
     rel: array[RelKind, Color]
+    cluster: array[ClusterColors, Color]
+    path: Color
+  P2 = tuple[x, y: float32]
 
   HitKind = enum hkNode, hkUrl, hkType, hkBack, hkCrumb, hkGear
   Hit = object
@@ -49,11 +59,17 @@ let
   darkTheme = Theme(bg: rgb(0x14161B), panel: rgb(0x1B1E25, 0.97), panelBorder: rgb(0x2E3340), text: rgb(0xEEF0F5),
     dim: rgb(0x9BA4B5), faint: rgb(0x687083), accent: rgb(0xFFFFFF), tipBg: rgb(0x242831, 0.97), tipBorder: rgb(0x3A4150),
     node: [rgb(0x6EA8FE), rgb(0xF28B82), rgb(0x81C995), rgb(0xFDD663), rgb(0xC58AF9)],
-    rel: [rgb(0x8A94A8), rgb(0x5ED1B8), rgb(0xFFA66B), rgb(0xFF6B6B)])
+    rel: [rgb(0x8A94A8), rgb(0x5ED1B8), rgb(0xFFA66B), rgb(0xFF6B6B)],
+    cluster: [rgb(0x4FC3F7), rgb(0xFF8A65), rgb(0xBA68C8), rgb(0x81C784), rgb(0xFFD54F), rgb(0xF06292), rgb(0x4DB6AC),
+              rgb(0x7986CB), rgb(0xAED581), rgb(0xE57373), rgb(0xA1887F), rgb(0xB0BEC5)],
+    path: rgb(0x22E6FF))
   lightTheme = Theme(bg: rgb(0xF3F4F7), panel: rgb(0xFFFFFF, 0.98), panelBorder: rgb(0xD5D9E2), text: rgb(0x1B1E25),
     dim: rgb(0x4A5163), faint: rgb(0x8A92A3), accent: rgb(0x000000), tipBg: rgb(0xFFFFFF, 0.98), tipBorder: rgb(0xC9CEDA),
     node: [rgb(0x2F6FE0), rgb(0xD93025), rgb(0x188038), rgb(0xB06000), rgb(0x8430CE)],
-    rel: [rgb(0x6B7385), rgb(0x0E8F74), rgb(0xD9600B), rgb(0xD0312D)])
+    rel: [rgb(0x6B7385), rgb(0x0E8F74), rgb(0xD9600B), rgb(0xD0312D)],
+    cluster: [rgb(0x0288D1), rgb(0xE64A19), rgb(0x8E24AA), rgb(0x388E3C), rgb(0xF9A825), rgb(0xD81B60), rgb(0x00897B),
+              rgb(0x3949AB), rgb(0x689F38), rgb(0xC62828), rgb(0x6D4C41), rgb(0x546E7A)],
+    path: rgb(0x00A3BF))
 
 const relLabels: array[RelKind, string] = ["co-occurrence", "cooperation", "acquisition", "criticism"]
 
@@ -107,6 +123,26 @@ var
   edgeUsed: seq[int]
   arrows: seq[tuple[x0, y0, x1, y1, gap, alpha: float32, kind: RelKind]]
   hoverId = -1'i64                   # the hovered entity: survives a new snapshot
+  clustersOn = true                  # topic clusters: bubbles, rims, tinted edges (key C)
+  clusterSel = -1                    # a cluster picked by a click on its bubble: the other clusters are dimmed
+  clusterSelKey = -1'i64             # ... remembered by the key of the cluster, survives a new snapshot
+  hoverCluster = -1                  # the cluster whose bubble is under the mouse (no node there)
+  hullOf: seq[seq[float32]]          # per cluster: the inner bubble polygon of the last frame (x,y pairs; empty = not drawn)
+  hullPts, hullTmp, hullRing: seq[P2]   # scratch for the hulls
+  clusterStart, clusterFill, clusterNodes: seq[int32]   # per frame: the drawn nodes grouped by cluster (counting sort)
+  pf: PathFinder                     # bridge search: Ctrl+click on a second node shows the strongest chain from the selected one
+  pathOn = false
+  pathEndA, pathEndB = -1'i64        # the two entities asked for (they survive a new snapshot)
+  pathIds: seq[int64]                # entities along the chain, source first
+  pathNodes, pathEdgeIdx: seq[int32] # the same as node / edge indices of the current snapshot
+  onPath: seq[bool]                  # per node / per edge: part of the chain (built once per search, read by the frame)
+  pathEdgeMask: seq[bool]
+  pathStart = 0'i64                  # nowMs() of the search: the pulses run PulseMs from here
+  chainHops: seq[Headline]           # the worker's answer: per hop the article joining the two entities
+  chainCounts: seq[int32]
+  chainLoaded = false
+  chainTitle, chainSub = ""          # header of the chain panel, built with the path
+  chain: seq[Card]                  # the story chain laid out (overlay.nim), built once when the answer arrives
   edgeCand: seq[(float32, int32)]               # per frame: the edges between two labelled nodes, strongest first
   hot = 2'f32                        # heat from which a node glows: the top tenth only
   navStack: NavStack
@@ -232,9 +268,35 @@ proc appSetDark*(dark: bool) =
   requestRedraw()
 
 # ---- selection ------------------------------------------------------------------------------------------------------
+proc clearPath() =
+  pathOn = false
+  pathEndA = -1; pathEndB = -1
+  pathIds.setLen(0); pathNodes.setLen(0); pathEdgeIdx.setLen(0)
+  chainHops.setLen(0); chainCounts.setLen(0); chain.setLen(0)
+  chainLoaded = false
+
 proc focusView() =
-  ## Target view: the selected node with its (visible) neighbours, as large as fits beside the panel.
+  ## Target view: the selected node with its (visible) neighbours, as large as fits beside the panel; with a path
+  ## the whole chain.
   if selected < 0 or selected >= g.n: return
+  if pathOn and pathNodes.len > 1:
+    var px0 = g.x[pathNodes[0]]
+    var px1 = px0
+    var py0 = g.y[pathNodes[0]]
+    var py1 = py0
+    var ppad = 0'f32
+    for i32 in pathNodes:
+      let i = int(i32)
+      px0 = min(px0, g.x[i]); px1 = max(px1, g.x[i])
+      py0 = min(py0, g.y[i]); py1 = max(py1, g.y[i])
+      ppad = max(ppad, g.radius[i])
+    let aw = max(100'f32, plotRight() - 120)
+    let ah = max(100'f32, winH - topH - botH - 80)
+    tZoom = clamp(min(aw / max(px1 - px0 + 2 * ppad, 150'f32), ah / max(py1 - py0 + 2 * ppad, 150'f32)), MinZoom, 3'f32)
+    tPanX = 60 + aw / 2 - (px0 + px1) / 2 * tZoom
+    tPanY = topH + 40 + ah / 2 - (py0 + py1) / 2 * tZoom
+    animView = true
+    return
   var x0 = g.x[selected]
   var x1 = x0
   var y0 = g.y[selected]
@@ -258,6 +320,7 @@ proc captureState(): NavState =
            panY: (if animView: tPanY else: panY), autoFit: autoFit, follow: followSel)
 
 proc setSelection(i: int) =
+  clearPath()                                          # any other selection ends the bridge search
   selected = i
   selectedId = if i >= 0: g.info[i].id else: -1
   detail = UiMsg(kind: umStatus)
@@ -292,6 +355,61 @@ proc select(i: int, record = true) =
     autoFit = true                                     # back to the whole graph
     fitView()
   requestRedraw()
+
+proc rebuildChain() =
+  var names: seq[string]
+  var ages: seq[string]
+  for i32 in pathNodes: names.add clip(g.info[i32].name, 22)
+  for h in chainHops: ages.add(if h.title.len > 0: ago(h.publishedAt) else: "")
+  chain = layoutChain(names, chainHops, chainCounts, ages, panelW)
+
+proc computePath(a, b: int, fresh: bool) =
+  ## Bridge search from node a to node b on the current snapshot. fresh: a new search by the user (pulses start, the
+  ## articles are asked for); otherwise the old chain is only re-routed (new snapshot, type filter) and asked for again
+  ## only if it changed.
+  let res = pf.find(g.n, g.adjStart, g.adjEdge, g.adjOther, g.edges,
+                    decay(float64(getTime().toUnix - g.asOf)), a, b, shown)
+  if res.nodes.len == 0:
+    clearPath()
+    status = "No connection between " & g.info[a].name & " and " & g.info[b].name & " in the shown graph"
+    requestRedraw()
+    return
+  var ids: seq[int64]
+  for i32 in res.nodes: ids.add g.info[i32].id
+  let changed = ids != pathIds
+  pathOn = true
+  pathEndA = g.info[a].id; pathEndB = g.info[b].id
+  pathNodes = res.nodes
+  pathEdgeIdx = res.edges
+  onPath.setLen(0); onPath.setLen(g.n)
+  pathEdgeMask.setLen(0); pathEdgeMask.setLen(g.edges.len)
+  for i32 in res.nodes: onPath[i32] = true
+  for e32 in res.edges: pathEdgeMask[e32] = true
+  pathIds = ids
+  chainTitle = clip(g.info[a].name, 16) & "  →  " & clip(g.info[b].name, 16)
+  chainSub = $res.edges.len & (if res.edges.len == 1: " hop" else: " hops") & " · strongest chain · click a card to read"
+  if fresh or changed:
+    chainHops.setLen(0); chainCounts.setLen(0); chain.setLen(0)
+    chainLoaded = false
+    sendCmd(Cmd(kind: ckPath, ids: ids))
+  elif chainLoaded: rebuildChain()
+  if fresh:
+    pathStart = nowMs()
+    status = "Strongest chain from " & g.info[a].name & " to " & g.info[b].name & ": " & $res.edges.len & " hops"
+    autoFit = false
+    followSel = true
+    focusView()
+  requestRedraw()
+
+proc reroutePath() =
+  ## The graph changed under an active path: find it again by its end points.
+  if not pathOn: return
+  var ia, ib = -1
+  for i in 0 ..< g.n:
+    if g.info[i].id == pathEndA: ia = i
+    elif g.info[i].id == pathEndB: ib = i
+  if ia < 0 or ib < 0 or ia != selected or not shown[ib]: clearPath()
+  else: computePath(ia, ib, false)
 
 proc goBack*() =
   ## One step back in the history; entities that are no longer in the graph are skipped.
@@ -385,8 +503,122 @@ proc settingsDone(ok: bool, cfg: AiCfg) =
 proc openSettings() =
   showAiSettings(ai, settingsDone)
 
+proc clusterSlot(c: int): int =
+  ## Palette index of cluster c: its key (the entity id of its strongest member) mod the palette size, so a topic keeps
+  ## its colour from one snapshot to the next as long as its leading entity stays.
+  int(((g.clusterKey[c] mod ClusterColors) + ClusterColors) mod ClusterColors)
+
+proc cmpP(a, b: P2): int =
+  if a.x != b.x: cmp(a.x, b.x) else: cmp(a.y, b.y)
+
+proc convexHull(pts: var seq[P2], hull: var seq[P2]) =
+  ## Andrew's monotone chain; `pts` is sorted in place. The hull has no repeated first point.
+  hull.setLen(0)
+  pts.sort(cmpP)
+  if pts.len < 3:
+    for p in pts: hull.add p
+    return
+  template cross(o, a, b: P2): float32 = (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
+  for p in pts:
+    while hull.len >= 2 and cross(hull[^2], hull[^1], p) <= 0: hull.setLen(hull.len - 1)
+    hull.add p
+  let lower = hull.len + 1
+  for i in countdown(pts.len - 2, 0):
+    let p = pts[i]
+    while hull.len >= lower and cross(hull[^2], hull[^1], p) <= 0: hull.setLen(hull.len - 1)
+    hull.add p
+  hull.setLen(hull.len - 1)
+
+const RingSteps = 12
+
+var
+  hullOuter: seq[float32]            # the outer layer of the bubble being drawn
+  ringCos, ringSin: array[RingSteps, float32]
+
+for k in 0 ..< RingSteps:
+  ringCos[k] = cos(2 * PI * k.float / RingSteps).float32
+  ringSin[k] = sin(2 * PI * k.float / RingSteps).float32
+
+proc paddedHull(hull: seq[P2], pad: float32, outp: var seq[float32]) =
+  ## The outline `pad` px around the hull: a ring of points around each vertex, hulled again. Rounded corners, and a
+  ## group of one or two nodes still gets a capsule.
+  hullRing.setLen(0)
+  for v in hull:
+    for k in 0 ..< RingSteps: hullRing.add (v.x + ringCos[k] * pad, v.y + ringSin[k] * pad)
+  convexHull(hullRing, hullTmp)
+  outp.setLen(0)
+  for p in hullTmp:
+    outp.add p.x
+    outp.add p.y
+
+proc drawClusters(fc: int) =
+  ## The bubbles under the graph: per cluster the convex hull of its drawn nodes, two translucent layers of different
+  ## padding give a soft edge. The inner outline is kept for hit tests (clusterAt).
+  let nc = g.clusterKey.len
+  hullOf.setLen(nc)
+  if nc == 0: return
+  clusterStart.setLen(0); clusterStart.setLen(nc + 1)
+  for i in 0 ..< g.simN:
+    if g.cluster[i] >= 0 and shown[i]: inc clusterStart[g.cluster[i] + 1]
+  for c in 0 ..< nc: clusterStart[c + 1] += clusterStart[c]
+  clusterFill.setLen(0)
+  for c in 0 ..< nc: clusterFill.add clusterStart[c]
+  clusterNodes.setLen(clusterStart[nc])
+  for i in 0 ..< g.simN:
+    let c = g.cluster[i]
+    if c >= 0 and shown[i]:
+      clusterNodes[clusterFill[c]] = int32(i)
+      inc clusterFill[c]
+  for c in 0 ..< nc:
+    hullOf[c].setLen(0)
+    let a = int(clusterStart[c])
+    let b = int(clusterStart[c + 1])
+    if b - a < 3: continue
+    hullPts.setLen(0)
+    for q in a ..< b:
+      let i = int(clusterNodes[q])
+      hullPts.add (sx(g.x[i]), sy(g.y[i]))
+    convexHull(hullPts, hullTmp)
+    hullPts.setLen(0)
+    for p in hullTmp: hullPts.add p                       # paddedHull reuses hullTmp
+    paddedHull(hullPts, HullPadInner, hullOf[c])
+    paddedHull(hullPts, HullPadOuter, hullOuter)
+    let col = theme.cluster[clusterSlot(c)]
+    let k = (if pathOn: PathDim elif fc >= 0 and c != fc: OutsideFocus * 0.6'f32 elif c == hoverCluster: 1.5'f32 else: 1'f32)
+    fillPolygon(hullOuter, withAlpha(col, 0.02'f32 * k))
+    fillPolygon(hullOf[c], withAlpha(col, 0.035'f32 * k))
+
+proc clusterAt(x, y: float32): int =
+  ## The cluster whose bubble contains the point (the smallest outline wins: a small topic inside a big one); -1 = none.
+  result = -1
+  if not clustersOn or x > plotRight() or y < topH or y > winH - botH + 10: return
+  var bestLen = high(int)
+  for c in 0 ..< hullOf.len:
+    let h = hullOf[c]
+    let n = h.len div 2
+    if n < 3 or n >= bestLen: continue
+    var inside = false
+    var j = n - 1
+    for i in 0 ..< n:
+      let xi = h[2 * i]; let yi = h[2 * i + 1]
+      let xj = h[2 * j]; let yj = h[2 * j + 1]
+      if (yi > y) != (yj > y) and x < (xj - xi) * (y - yi) / (yj - yi) + xi: inside = not inside
+      j = i
+    if inside:
+      result = c
+      bestLen = n
+
 proc drawGraph(now: int64) =
-  let focus = if fade > 0.01 and fadeFocus < g.n: fadeFocus else: -1
+  # a found path replaces the other two kinds of focus
+  let pathMode = pathOn and onPath.len == g.n and pathEdgeMask.len == g.edges.len
+  let focus = if fade > 0.01 and fadeFocus < g.n and not pathMode: fadeFocus else: -1
+  # cluster focus: a picked bubble, else the cluster of the selected node; everything outside it is dimmed a little
+  let fc = if not clustersOn or pathMode: -1
+           elif clusterSel >= 0 and clusterSel < g.clusterKey.len: clusterSel
+           elif selected >= 0 and selected < g.n: int(g.cluster[selected])
+           else: -1
+  template outside(i: int): bool = fc >= 0 and int(g.cluster[i]) != fc
+  if clustersOn: drawClusters(fc) else: hullOf.setLen(0)
   nearMask.setLen(0)
   nearMask.setLen(g.n)
   template near: untyped = nearMask
@@ -394,6 +626,8 @@ proc drawGraph(now: int64) =
     near[focus] = true
     for ei in g.incident(focus):
       near[g.edges[ei].other(focus)] = true
+  if pathMode:
+    for i32 in pathNodes: near[i32] = true
   let right = plotRight()
   template inView(x, y: float32): bool = x > -60 and x < right + 60 and y > topH - 60 and y < winH + 60
 
@@ -416,7 +650,7 @@ proc drawGraph(now: int64) =
   g.visSat.setLen(0)
   template cellX(v: float32): int = clamp(int((v + GridX0) / GridW), 0, gridCols - 1)
   template cellY(v: float32): int = clamp(int((v + GridY0) / GridH), 0, gridRows - 1)
-  proc place(i: int, big, draw: bool) =
+  proc place(i: int, big, draw: bool, force = false) =
     let size = if big: 12.5'f32 else: 11'f32
     let w = labelLen[i] * size * 0.56'f32 + 8
     let x = sx(g.x[i])
@@ -431,7 +665,7 @@ proc drawGraph(now: int64) =
         var e = gridHead[cy * gridCols + cx]
         while e >= 0:
           let p = placed[gridRect[e]]
-          if r.left < p.right and r.right > p.left and r.top < p.bottom and r.bottom > p.top: return
+          if not force and r.left < p.right and r.right > p.left and r.top < p.bottom and r.bottom > p.top: return
           e = gridNext[e]
     for cy in cy0 .. cy1:
       for cx in cx0 .. cx1:
@@ -443,6 +677,8 @@ proc drawGraph(now: int64) =
     visList.add int32(i)
     if i >= g.simN: g.visSat.add int32(i)
     if draw: toDraw.add (i, big, r)
+  if pathMode:                                            # the chain is always labelled, whatever it overlaps
+    for i32 in pathNodes: place(int(i32), true, true, true)
   if focus >= 0:
     place(focus, true, true)
     for ei in g.incident(focus):
@@ -497,6 +733,8 @@ proc drawGraph(now: int64) =
     elif focus >= 0: alpha *= 1 - 0.88'f32 * fade
     elif e.kind != rkCo: alpha = max(alpha, 0.35'f32)
     alpha *= fadeSat
+    if fc >= 0 and outside(a) and outside(b): alpha *= OutsideFocus
+    if pathMode: alpha *= PathDim
     if bright:                                            # on top of the batches: straight away
       line(x0, y0, x1, y1, width, withAlpha(theme.rel[e.kind], alpha))
       if e.dir != 0 and alpha > 0.2:
@@ -505,8 +743,13 @@ proc drawGraph(now: int64) =
     else:
       let aq = int(alpha * AlphaSteps + 0.5'f32)
       if aq <= 0: return
-      let key = (ord(e.kind) * (AlphaSteps + 1) + min(aq, AlphaSteps)) * WidthSteps + min(int(width * 4 + 0.5'f32), WidthSteps - 1)
-      if edgeBuf.len == 0: edgeBuf.setLen((ord(high(RelKind)) + 1) * (AlphaSteps + 1) * WidthSteps)
+      # a plain co-occurrence inside one cluster takes a tint of the cluster colour (slot 4 + palette index); the
+      # relation kinds with a meaning keep their colour and the bridges between clusters stay grey
+      var colorSlot = ord(e.kind)
+      if clustersOn and e.kind == rkCo and g.cluster[a] >= 0 and g.cluster[a] == g.cluster[b]:
+        colorSlot = ColorSlots + clusterSlot(g.cluster[a])
+      let key = (colorSlot * (AlphaSteps + 1) + min(aq, AlphaSteps)) * WidthSteps + min(int(width * 4 + 0.5'f32), WidthSteps - 1)
+      if edgeBuf.len == 0: edgeBuf.setLen((ColorSlots + ClusterColors) * (AlphaSteps + 1) * WidthSteps)
       if edgeBuf[key].len == 0: edgeUsed.add key
       edgeBuf[key].add [x0, y0, x1, y1]
       if e.dir != 0 and alpha > 0.2:
@@ -517,8 +760,13 @@ proc drawGraph(now: int64) =
       let wq = key mod WidthSteps
       let rest = key div WidthSteps
       let aq = rest mod (AlphaSteps + 1)
-      let kind = RelKind(rest div (AlphaSteps + 1))
-      lines(edgeBuf[key], float32(wq) / 4, withAlpha(theme.rel[kind], float32(aq) / AlphaSteps))
+      let slot = rest div (AlphaSteps + 1)
+      let base = if slot < ColorSlots: theme.rel[RelKind(slot)]
+                 else:                                    # grey co-occurrence tinted halfway towards the cluster colour
+                   let t = theme.cluster[slot - ColorSlots]
+                   let r = theme.rel[rkCo]
+                   Color(r: (r.r + t.r) / 2, g: (r.g + t.g) / 2, b: (r.b + t.b) / 2, a: 1)
+      lines(edgeBuf[key], float32(wq) / 4, withAlpha(base, float32(aq) / AlphaSteps))
       edgeBuf[key].setLen(0)
     edgeUsed.setLen(0)
     for a in arrows: drawArrow(a.x0, a.y0, a.x1, a.y1, a.gap, a.alpha, theme.rel[a.kind])
@@ -539,10 +787,30 @@ proc drawGraph(now: int64) =
     if drawnEdges >= MaxEdgesDrawn: break
     let e = g.edges[ei]
     if focus >= 0 and (int(e.a) == focus or int(e.b) == focus): continue
+    if pathMode and pathEdgeMask[ei]: continue
     drawEdge(e, false)
   flushEdges()
   if focus >= 0:
     for ei in g.incident(focus): drawEdge(g.edges[ei], true)
+  if pathMode:
+    # the chain: a wide soft glow, a bright core, an arrowhead in the direction source -> target, and for a few seconds
+    # a light pulse travelling along every link
+    let age = nowMs() - pathStart
+    let pulse = if age < PulseMs: 1'f32 - float32(age) / float32(PulseMs) else: 0'f32
+    let pc = theme.path
+    for k in 0 ..< pathEdgeIdx.len:
+      let a = int(pathNodes[k])
+      let b = int(pathNodes[k + 1])
+      let x0 = sx(g.x[a])
+      let y0 = sy(g.y[a])
+      let x1 = sx(g.x[b])
+      let y1 = sy(g.y[b])
+      line(x0, y0, x1, y1, 9, withAlpha(pc, 0.20))
+      line(x0, y0, x1, y1, 3.2, withAlpha(pc, 0.95))
+      drawArrow(x0, y0, x1, y1, g.radius[b] * zoom + 3, 0.95, pc)
+      if pulse > 0:
+        let t = (float32(age) * 0.0006'f32 + float32(k) * 0.25'f32) mod 1'f32
+        fillCircle(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 3.6, withAlpha(rgb(0xFFFFFF), 0.9'f32 * pulse))
   lap(1)
   # nodes
   var drawnNodes = 0
@@ -554,17 +822,25 @@ proc drawGraph(now: int64) =
     if drawnNodes >= MaxNodesDrawn and not near[i]: continue
     inc drawnNodes
     let r = g.radius[i] * zoom
-    let dim = focus >= 0 and not near[i]
+    let offPath = pathMode and not onPath[i]
+    let dim = (focus >= 0 and not near[i]) or offPath
     let c = theme.node[g.info[i].kind]
     if g.info[i].heat >= hot and not dim:                         # mentioned a lot within the last 48 h: a halo
       strokeCircle(x, y, r + 3 + min(5'f32, g.info[i].heat * 0.4'f32), 1.5, withAlpha(c, 0.30'f32))
-    fillCircle(x, y, r, withAlpha(c, (if dim: 0.92'f32 - 0.74'f32 * fade else: 0.92'f32) * satFade(i)))
+    let cf = if offPath: PathDim elif outside(i): OutsideFocus else: 1'f32
+    fillCircle(x, y, r, withAlpha(c, (if dim and not offPath: 0.92'f32 - 0.74'f32 * fade else: 0.92'f32) * satFade(i) * cf))
+    if pathMode and onPath[i]:                                    # the chain's nodes glow
+      strokeCircle(x, y, r + 5, 5, withAlpha(theme.path, 0.22))
+      strokeCircle(x, y, r + 2.5'f32, 2.5, theme.path)
+    if clustersOn and g.cluster[i] >= 0 and not dim:             # rim in the colour of the cluster
+      strokeCircle(x, y, r + 0.9'f32, 1.3, withAlpha(theme.cluster[clusterSlot(g.cluster[i])], 0.75'f32 * satFade(i) * cf))
     if i == selected or i == hover:
       strokeCircle(x, y, r + 1.5, 2, theme.accent)
 
   lap(2)
   for t in toDraw:
-    let a = (if focus < 0: 1'f32 elif near[t.i]: fade else: 1 - fade) * satFade(t.i)   # the neighbourhood fades in, the rest out
+    let a = (if focus < 0: 1'f32 elif near[t.i]: fade else: 1 - fade) * satFade(t.i) *   # the neighbourhood fades in, the rest out
+            (if pathMode and not onPath[t.i]: PathDim elif outside(t.i): 0.7'f32 else: 1'f32)
     if a < 0.03: continue
     fill(t.r, 4, withAlpha(theme.bg, 0.72'f32 * a))
     drawText(labelName[t.i], if t.big: fLabelB else: fLabel, t.r, withAlpha(theme.text, a))
@@ -584,6 +860,59 @@ proc drawTooltip() =
   drawT(clip(n.name, 30), fHead, x + 10, y + 6, w - 20, 18, theme.text)
   drawT(typeNames[n.kind] & " · " & $n.mentions & " mentions · " & $rel & " relations", fSmall, x + 10, y + 26, w - 20, 16, theme.dim)
   drawT("last seen " & ago(n.lastSeen), fSmall, x + 10, y + 40, w - 20, 16, theme.faint)
+
+proc drawClusterTip(c: int) =
+  ## Header of a topic: its three strongest entities.
+  var names: seq[string]
+  for t in g.clusterTop[c]:
+    if t >= 0 and int(t) < g.n: names.add clip(g.info[t].name, 30)
+  var members = 0
+  for i in 0 ..< g.n:
+    if g.cluster[i] == int32(c): inc members
+  let w = 230'f32
+  let h = 28'f32 + 17'f32 * float32(names.len)
+  var x = mouseX + 16
+  var y = mouseY + 16
+  if x + w > winW - 8: x = mouseX - w - 12
+  if y + h > winH - 8: y = mouseY - h - 12
+  let col = theme.cluster[clusterSlot(c)]
+  fill(rect(x, y, w, h), 6, theme.tipBg)
+  stroke(rect(x, y, w, h), 6, 1, theme.tipBorder)
+  fillCircle(x + 14, y + 14, 4.5, col)
+  drawT("Topic · " & $members & " entities", fHead, x + 26, y + 5, w - 36, 18, theme.text)
+  for k, nm in names: drawT(nm, fSmall, x + 14, y + 26 + 17 * float32(k), w - 28, 16, theme.dim)
+
+proc drawChain() =
+  ## The story chain beside the graph: one card per hop with the article that joins the two entities (laid out by
+  ## overlay.nim when the worker's answer arrived; here it is only read).
+  let x0 = winW - panelW
+  fill(rect(x0, topH - 8, panelW, winH - topH + 8), 0, withAlpha(theme.panel, panelAlpha()))
+  fill(rect(x0, topH - 8, 1, winH - topH + 8), 0, theme.panelBorder)
+  let x = x0 + 18
+  let w = panelW - 36
+  var y = topH + 4
+  drawT(chainTitle, fHead, x, y, w, 20, theme.text)
+  y += 22
+  drawT(chainSub, fSmall, x, y, w, 16, theme.faint)
+  y += 28
+  if not chainLoaded:
+    drawT("loading…", fSmall, x, y, w, 16, theme.faint)
+    return
+  for c in chain:
+    if y + c.y + c.h > winH - 70: break                         # the gear sits bottom right
+    let cy = y + c.y
+    let r = rect(x - 8, cy, w + 16, c.h)
+    fill(r, 6, withAlpha(theme.dim, 0.10))
+    fill(rect(x - 8, cy + 6, 3, c.h - 12), 1.5, theme.path)
+    drawT(c.head, fHead, x + 4, cy + CardPad, w - 8, HeadH, theme.text)
+    var ty = cy + CardPad + HeadH
+    for line in c.title:
+      drawT(line, fSmall, x + 4, ty, w - 8, LineH, if c.hasArticle: theme.text else: theme.faint)
+      ty += LineH
+    if c.hasArticle:
+      drawT(c.meta, fSmall, x + 4, ty, w - 8, LineH, theme.faint)
+      hits.add Hit(r: r, kind: hkUrl, url: chainHops[c.hop].url)
+  drawT("Esc: leave the path", fSmall, x, winH - 66, w, 16, theme.faint)
 
 proc drawPanel() =
   let n = g.info[selected]
@@ -709,12 +1038,15 @@ proc paint() =
     fill(rect(lx, ly + 10, 16, 2.5), 0, theme.rel[k])
     drawT(relLabels[k], fSmall, lx + 22, ly + 3, 120, 16, theme.faint)
     lx += 30 + approxW(relLabels[k], 11)
-  let hint = "wheel zoom · drag pan / move node · click select · Backspace back · " &
-             (if glassAvailable: "Ctrl+wheel / G glass · " else: "") & "F fit · N node count · Space freeze · R refresh"
+  let hint = "wheel zoom · drag pan / move node · click select · Ctrl+click 2nd node: chain · Backspace back · " &
+             (if glassAvailable: "Ctrl+wheel / G glass · " else: "") & "F fit · N node count · C clusters · Space freeze · R refresh"
   drawT(hint, fRight, plotRight() - 16 - 700, 14, 700, 16, theme.faint)
-  if selected >= 0: drawPanel()
+  if selected >= 0:
+    if pathOn: drawChain() else: drawPanel()
   elif hover >= 0 and drag == dgNone: drawTooltip()
   if selected >= 0 and hover >= 0 and hover != selected and drag == dgNone and mouseX < winW - panelW: drawTooltip()
+  if hoverCluster >= 0 and hoverCluster < g.clusterTop.len and hover < 0 and drag == dgNone and clustersOn:
+    drawClusterTip(hoverCluster)
   drawGear()
   lap(5)
   if not endFrame(): requestRedraw()                   # the target was lost: draw again on a new one
@@ -738,7 +1070,8 @@ proc appRender*() =
     if not more: stopSim()
   let animating = stepAnim()
   paint()
-  if (simRunning or animating) and not frameOccluded(): requestRedraw()
+  let pulsing = pathOn and nowMs() - pathStart < PulseMs     # the light pulses of a new path; afterwards nothing moves
+  if (simRunning or animating or pulsing) and not frameOccluded(): requestRedraw()
 
 # ---- messages -------------------------------------------------------------------------------------------------------
 proc appUiMsg*() =
@@ -755,7 +1088,13 @@ proc appUiMsg*() =
       snapPending = m.snap.pending
       hover = -1
       selected = -1
-      if hoverId >= 0:                                   # the selection and the hover survive a new snapshot by id
+      hoverCluster = -1
+      clusterSel = -1                                    # the picked topic survives by its key (cluster ids are renumbered)
+      if clusterSelKey >= 0:
+        for c in 0 ..< g.clusterKey.len:
+          if g.clusterKey[c] == clusterSelKey: clusterSel = c
+        if clusterSel < 0: clusterSelKey = -1
+      if hoverId >= 0:                                 # the selection and the hover survive a new snapshot by id
         for i in 0 ..< g.n:
           if g.info[i].id == hoverId: hover = i
         if hover < 0: hoverId = -1
@@ -765,6 +1104,7 @@ proc appUiMsg*() =
         if selected < 0: selectedId = -1
       rebuildShown()
       updateRadii()
+      reroutePath()                                      # an active chain is searched again in the new graph
       labelName.setLen(g.n); labelLen.setLen(g.n)
       for i in 0 ..< g.n:
         labelName[i] = clip(g.info[i].name, 34)
@@ -781,6 +1121,12 @@ proc appUiMsg*() =
     of umStatus: status = m.text
     of umDetail:
       if m.entityId == selectedId: detail = m
+    of umPath:
+      if pathOn and m.pathIds == pathIds:                 # an answer to an older search is dropped
+        chainHops = m.hops
+        chainCounts = m.hopCount
+        chainLoaded = true
+        rebuildChain()
   requestRedraw()
 
 proc hitTest(x, y: float32): int =
@@ -797,6 +1143,7 @@ proc toggleType(t: int) =
   typeOn[EntityType(t)] = not typeOn[EntityType(t)]
   rebuildShown()
   if selected >= 0 and not shown[selected]: select(-1)
+  reroutePath()                                          # the chain may not cross hidden types
   hover = -1
   requestRedraw()
 
@@ -848,8 +1195,21 @@ proc appKey*(k: Key) =
     requestRedraw()
   of kG:
     if glassAvailable: applyGlass(not glassOn)
+  of kC:
+    clustersOn = not clustersOn
+    hoverCluster = -1
+    clusterSel = -1; clusterSelKey = -1
+    requestRedraw()
   of kBackspace: goBack()
-  of kEscape: select(-1)
+  of kEscape:
+    if pathOn:                                            # first Esc: back from the chain to the selected entity
+      clearPath()
+      focusView()
+      requestRedraw()
+    elif clusterSel >= 0:                                 # the first Esc only leaves the cluster focus
+      clusterSel = -1; clusterSelKey = -1
+      requestRedraw()
+    else: select(-1)
   of kPlus: appWheel(1, plotRight() / 2, (winH + topH) / 2, false)
   of kMinus: appWheel(-1, plotRight() / 2, (winH + topH) / 2, false)
   of kNone: discard
@@ -873,15 +1233,18 @@ proc appMouseMove*(x, y: float32, leftDown: bool) =
       requestRedraw()
   else:
     let nh = if hitTest(mouseX, mouseY) >= 0: -1 else: nodeAt(mouseX, mouseY)
-    if nh != hover or nh >= 0:
+    let hc = if nh >= 0 or hitTest(mouseX, mouseY) >= 0: -1 else: clusterAt(mouseX, mouseY)
+    if nh != hover or nh >= 0 or hc != hoverCluster:
       hover = nh
       hoverId = if nh >= 0: g.info[nh].id else: -1
+      hoverCluster = hc
       requestRedraw()
 
 proc appMouseLeave*() =
-  if hover >= 0:
+  if hover >= 0 or hoverCluster >= 0:
     hover = -1
     hoverId = -1
+    hoverCluster = -1
     requestRedraw()
 
 proc appMouseDown*(x, y: float32) =
@@ -899,7 +1262,8 @@ proc appMouseDown*(x, y: float32) =
       g.pinned[n] = true
     else: drag = dgPan
 
-proc appMouseUp*(x, y: float32) =
+proc appMouseUp*(x, y: float32, ctrl = false) =
+  ## ctrl: Ctrl was held. Ctrl+click on a second node searches the strongest chain from the selected one to it.
   mouseX = x
   mouseY = y
   let was = drag
@@ -909,9 +1273,21 @@ proc appMouseUp*(x, y: float32) =
     if moved:
       g.kick(0.25)
       simRunning = not frozen
-    elif dragNode < g.n: select(dragNode)
+    elif dragNode < g.n:
+      if ctrl and selected >= 0 and selected < g.n and dragNode != selected: computePath(selected, dragNode, true)
+      else: select(dragNode)
   elif was == dgPan:
-    if not moved: select(-1)
+    if not moved and pathOn:                              # a click into the empty: leave the chain, keep the selection
+      clearPath()
+      focusView()
+    elif not moved:
+      let c = clusterAt(x, y)
+      if c >= 0:                                        # a click on a bubble: focus the topic (again: leave it)
+        clusterSel = if c == clusterSel: -1 else: c
+        clusterSelKey = if clusterSel >= 0: g.clusterKey[c] else: -1
+      else:
+        clusterSel = -1; clusterSelKey = -1
+        select(-1)
   else:
     let k = hitTest(x, y)
     if k >= 0:

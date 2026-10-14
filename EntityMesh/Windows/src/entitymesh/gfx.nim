@@ -114,6 +114,11 @@ proc lines*(pts: openArray[float32], width: float32, c: Color) =
   br.setColor(toD(c))
   for k in 0 ..< pts.len div 4: drawLine(rt, pts[4 * k], pts[4 * k + 1], pts[4 * k + 2], pts[4 * k + 3], width, br)
 
+proc fillPolygon*(pts: openArray[float32], c: Color) =
+  ## Closed polygon of x,y pairs.
+  br.setColor(toD(c))
+  d2d.fillPolygon(rt, pts, br)
+
 proc drawText*(s: string, font: FontId, r: Box, c: Color) =
   br.setColor(toD(c))
   d2d.drawText(rt, s, fonts[font], toR(r), br)
