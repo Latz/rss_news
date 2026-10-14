@@ -35,3 +35,10 @@ timeit "pick (tree dirty, as during sim)", 40:
 var h = 0'f64
 for i in 0 ..< g.n: h += float64(g.x[i]) * 1.0001 + float64(g.y[i]) * 0.9999
 echo "checksum after ", g.ticks, " ticks: ", h
+for lim in [50, 300, 3000, g.n]:
+  var a, b = high(float32)
+  var c, d = low(float32)
+  for i in 0 ..< min(lim, g.n):
+    a = min(a, g.x[i]); c = max(c, g.x[i]); b = min(b, g.y[i]); d = max(d, g.y[i])
+  echo "extent of the strongest ", lim, ": ", formatFloat(c - a, ffDecimal, 0), " x ", formatFloat(d - b, ffDecimal, 0)
+echo "bounds(0.02): ", g.bounds(0.02), "  k=", g.k

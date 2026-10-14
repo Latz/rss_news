@@ -310,15 +310,17 @@ proc selectNth(a: var seq[float32], k: int, first = 0) =
     elif k >= i: lo = i
     else: return
 
-proc bounds*(g: Graph, trim = 0'f32): (float32, float32, float32, float32) =
+proc bounds*(g: Graph, trim = 0'f32, first = high(int)): (float32, float32, float32, float32) =
   ## (minX, minY, maxX, maxY) of the node discs. With trim > 0 the outermost fraction of the nodes on each side is
-  ## ignored (a few strays must not shrink the view of the main cluster).
+  ## ignored (a few strays must not shrink the view of the main cluster). `first`: only the strongest nodes count
+  ## (the snapshot is sorted by rank).
   if g.n == 0: return (-1, -1, 1, 1)
-  if trim > 0 and g.n >= 20:
-    var xs = g.x
-    var ys = g.y
-    let lo = int(float32(g.n - 1) * trim)
-    let hi = g.n - 1 - lo
+  let m = min(g.n, first)
+  if trim > 0 and m >= 20:
+    var xs = g.x[0 ..< m]
+    var ys = g.y[0 ..< m]
+    let lo = int(float32(m - 1) * trim)
+    let hi = m - 1 - lo
     xs.selectNth(lo); xs.selectNth(hi, lo + 1)      # the second pass leaves a[lo] alone: all to its right are >= it
     ys.selectNth(lo); ys.selectNth(hi, lo + 1)
     var pad = 0'f32
@@ -328,7 +330,7 @@ proc bounds*(g: Graph, trim = 0'f32): (float32, float32, float32, float32) =
   var b = high(float32)
   var c = low(float32)
   var d = low(float32)
-  for i in 0 ..< g.n:
+  for i in 0 ..< m:
     a = min(a, g.x[i] - g.radius[i]); c = max(c, g.x[i] + g.radius[i])
     b = min(b, g.y[i] - g.radius[i]); d = max(d, g.y[i] + g.radius[i])
   (a, b, c, d)

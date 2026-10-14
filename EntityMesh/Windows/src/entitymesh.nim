@@ -24,6 +24,7 @@ const
   botH = 54'f32
   MinZoom = 0.03'f32
   MaxZoom = 12'f32
+  FitNodes = 400                 # F / the first view frame this many of the strongest nodes: all 25k would shrink the hubs to specks
   RevealZoom = 0.9'f32           # the satellites (nodes beyond the simulated core) fade in from this zoom on, fully 0.3 later
   StaleSnapshotSec = 1800
   MaxEdgesDrawn = 3500             ## level of detail: the strongest edges / nodes of a big graph are drawn, not all
@@ -174,7 +175,7 @@ proc fitView(snap = false) =
     panX = winW / 2; panY = (winH + topH - botH) / 2; zoom = 1
     tPanX = panX; tPanY = panY; tZoom = 1
     return
-  let (x0, y0, x1, y1) = g.bounds(0.02)
+  let (x0, y0, x1, y1) = g.bounds(0.02, FitNodes)         # the strongest nodes; the periphery is a zoom-out away
   let availW = max(100'f32, plotRight() - 60)
   let availH = max(100'f32, winH - topH - botH - 20)
   tZoom = clamp(min(availW / max(x1 - x0, 60'f32), availH / max(y1 - y0, 60'f32)), MinZoom, 2.5'f32)
@@ -710,7 +711,7 @@ proc paint() =
     drawT($snapArticles & " articles analysed", fSmall, 124, 17, 260, 16,
           if working: rgb(0xE5534B) else: rgb(0x3FB950))
   if g.simN < g.n:
-    drawT("simulating the strongest " & $g.simN & " of " & $g.n & " · zoom in for the rest", fSmall, 124, 1, 400, 16, theme.faint)
+    drawT("simulating the strongest " & $g.simN & " of " & $g.n & " · zoom " & formatFloat(zoom, ffDecimal, 2) & (if zoom < RevealZoom: " · the rest appears from " & formatFloat(RevealZoom, ffDecimal, 1) else: " · the rest is shown"), fSmall, 124, 1, 700, 16, theme.faint)
   if g.n == 0:
     drawT(if status.startsWith("Starting"): "Loading…" else: "Nothing to show yet", fTitle, 0, winH / 2 - 14, plotRight(), 28, theme.faint)
     setC(theme.faint)
