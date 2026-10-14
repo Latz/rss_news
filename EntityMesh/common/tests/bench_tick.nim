@@ -34,6 +34,9 @@ timeit "pick (tree dirty, as during sim)", 40:
   discard g.pick(10, 10, 4)
 var h = 0'f64
 for i in 0 ..< g.n: h += float64(g.x[i]) * 1.0001 + float64(g.y[i]) * 0.9999
+var snap2: Snapshot
+timeit "loadSnapshot (for the next)", 1: snap2 = s.loadSnapshot(now + 60, maxNodes)
+timeit "setSnapshot (positions known)", 3: g.setSnapshot(snap2)
 echo "checksum after ", g.ticks, " ticks: ", h
 for lim in [50, 300, 3000, g.n]:
   var a, b = high(float32)

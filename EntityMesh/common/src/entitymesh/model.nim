@@ -49,6 +49,7 @@ type
     edges*: seq[EdgeInfo]
     totalEntities*, totalEdges*, articles*: int
     pending*: bool             ## articles are still waiting for their analysis
+    adjStart*, adjEdge*, adjOther*: seq[int32]   ## optional: the adjacency of the edges (see buildAdjacency), built by the worker so that the UI thread need not
 
   Headline* = object
     title*, url*, domain*: string
@@ -110,3 +111,21 @@ proc parseRel*(s: string): RelKind =
   for r in RelKind:
     if relNames[r] == s: return r
   rkCo
+
+proc buildAdjacency*(n: int, edges: seq[EdgeInfo]): tuple[start, edge, other: seq[int32]] =
+  ## CSR adjacency: the edges of node i are edge[start[i] ..< start[i+1]], the node at their other end is in `other`.
+  result.start = newSeq[int32](n + 1)
+  for e in edges:
+    inc result.start[e.a + 1]
+    inc result.start[e.b + 1]
+  for i in 0 ..< n: result.start[i + 1] += result.start[i]
+  result.edge = newSeq[int32](edges.len * 2)
+  result.other = newSeq[int32](edges.len * 2)
+  var fill = result.start
+  for ei, e in edges:
+    result.edge[fill[e.a]] = int32(ei)
+    result.other[fill[e.a]] = e.b
+    inc fill[e.a]
+    result.edge[fill[e.b]] = int32(ei)
+    result.other[fill[e.b]] = e.a
+    inc fill[e.b]

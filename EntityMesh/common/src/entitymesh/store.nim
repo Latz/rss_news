@@ -504,6 +504,7 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
         dir = relVerdict[key].dir
     result.edges.add EdgeInfo(a: ia, b: ib, w: acc.w, kind: kind, dir: dir)
   # the order is that of the pairs' first appearance (rowid order): the same for a cached and a rebuilt cache
+  (result.adjStart, result.adjEdge, result.adjOther) = buildAdjacency(result.nodes.len, result.edges)
 
 proc headlines*(s: Store, entityId: int64, limit = 8): seq[Headline] =
   let st = s.db.prepare("SELECT title, url, publisher_domain, published_at FROM articles WHERE id IN " &

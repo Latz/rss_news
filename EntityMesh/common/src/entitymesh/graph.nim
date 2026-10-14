@@ -84,22 +84,12 @@ proc setRadii*(g: var Graph, zoom: float32) =
     g.radius[i] = r
     g.maxR = max(g.maxR, r)
 
-proc buildAdjacency(g: var Graph) =
-  g.adjStart = newSeq[int32](g.n + 1)
-  for e in g.edges:
-    inc g.adjStart[e.a + 1]
-    inc g.adjStart[e.b + 1]
-  for i in 0 ..< g.n: g.adjStart[i + 1] += g.adjStart[i]
-  g.adjEdge = newSeq[int32](g.edges.len * 2)
-  g.adjOther = newSeq[int32](g.edges.len * 2)
-  var fill = g.adjStart
-  for ei, e in g.edges:
-    g.adjEdge[fill[e.a]] = int32(ei)
-    g.adjOther[fill[e.a]] = int32(e.b)
-    inc fill[e.a]
-    g.adjEdge[fill[e.b]] = int32(ei)
-    g.adjOther[fill[e.b]] = int32(e.a)
-    inc fill[e.b]
+proc buildAdjacency(g: var Graph, s: Snapshot) =
+  ## The worker brings the adjacency along; without it (tests, other callers) it is built here.
+  if s.adjStart.len == g.n + 1 and s.adjEdge.len == g.edges.len * 2:
+    g.adjStart = s.adjStart; g.adjEdge = s.adjEdge; g.adjOther = s.adjOther
+  else:
+    (g.adjStart, g.adjEdge, g.adjOther) = model.buildAdjacency(g.n, g.edges)
 
 iterator incident*(g: Graph, i: int): int =
   ## Indices of the edges of node i.
@@ -133,13 +123,14 @@ proc placeSatellites(g: var Graph) =
   for pass in 0 ..< 3:
     for s in g.simN ..< g.n:
       if pass > 0 and g.anchor[s] >= 0: continue
-      for ei in g.incident(s):
-        let e = g.edges[ei]
-        let j = e.other(s)
+      for q in g.adjStart[s] ..< g.adjStart[s + 1]:
+        let j = int(g.adjOther[q])                   # the weight is only read for the few edges that can be an anchor
         let target = if j < g.simN: int32(j) elif pass > 0: g.anchor[j] else: -1'i32
-        if target >= 0 and (g.anchor[s] < 0 or e.w > best[s]):
-          g.anchor[s] = target
-          best[s] = e.w
+        if target >= 0:
+          let w = g.edges[g.adjEdge[q]].w
+          if g.anchor[s] < 0 or w > best[s]:
+            g.anchor[s] = target
+            best[s] = w
   var count = newSeq[int32](g.simN)
   var lone = 0
   for s in g.simN ..< g.n:
@@ -187,11 +178,17 @@ proc setSnapshot*(g: var Graph, s: Snapshot) =
     if g.info[i].id in old:
       (g.x[i], g.y[i]) = old[g.info[i].id]
       known[i] = true
-  g.buildAdjacency()
+  g.buildAdjacency(s)
   g.mass = newSeq[float32](g.n)
   for i in 0 ..< g.n: g.mass[i] = 1 + MassPerEdge * float32(g.adjStart[i + 1] - g.adjStart[i])
+  var anyKnown = false
+  for k in known:
+    if k: anyKnown = true; break
   for i in 0 ..< g.n:
     if known[i]: continue
+    if not anyKnown:                                       # nothing to hang on: skip the scan over all edges
+      (g.x[i], g.y[i]) = sunflower(i, g.k)
+      continue
     var sx, sy = 0'f32
     var cnt = 0
     for ei in g.incident(i):
