@@ -9,7 +9,7 @@
 import std/[os, strutils, times, tables, sets, uri, algorithm]
 import feedcore/[fetcher, types, statestore]
 import feedbackend, feedadapter, feedsdb
-import ./[model, store, config, aiclient, airate]
+import ./[model, store, config, aiclient, airate, clustering]
 import ./uitypes
 import entitymesh/platform            # per platform (Windows/src, Linux/src)
 
@@ -108,6 +108,10 @@ proc publish(c: Ctx) =
   let t0 = epochTime()
   var snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive)
   snap.pending = c.st.hasUnprocessed(getTime().toUnix)
+  let cl = detectClusters(snap.nodes.len, snap.edges, snap.adjStart, snap.adjEdge, snap.adjOther, snap.nodes)
+  snap.cluster = cl.id
+  snap.clusterKey = cl.key
+  snap.clusterTop = cl.top
   c.snap = snap
   if snap.articles == 0 and snap.totalEntities == 0:
     c.stats = "no articles analysed yet"
@@ -345,6 +349,15 @@ proc workerBody(a: WorkerArgs) =
           try:
             c.post(UiMsg(kind: umDetail, entityId: r.msg.entityId, headlines: c.st.headlines(r.msg.entityId),
                          aliases: c.st.aliasesOf(r.msg.entityId)))
+          except CatchableError: discard
+        of ckPath:
+          try:
+            var m = UiMsg(kind: umPath, pathIds: r.msg.ids)
+            for k in 0 ..< max(0, r.msg.ids.len - 1):
+              let (art, cnt) = c.st.hopArticle(r.msg.ids[k], r.msg.ids[k + 1])
+              m.hops.add art
+              m.hopCount.add int32(cnt)
+            c.post(m)
           except CatchableError: discard
       if quit: break
 

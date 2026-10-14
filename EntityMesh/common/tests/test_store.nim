@@ -105,6 +105,24 @@ suite "store":
     check h[0].title == "Apple and Meta meet"             # newest first
     check h[0].url == "http://x/a2"
 
+  test "hopArticle: the newest article joining two entities, and how many there are":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 3)
+    s.addArticle("a2", "Apple and Google sign", "", 1)
+    s.addArticle("a3", "Apple and Meta meet", "", 0.5)
+    discard s.analyze(now)
+    let snap = s.loadSnapshot(now, minMentions = 1)
+    let ap = snap.nodes[snap.index("Apple")].id
+    let go = snap.nodes[snap.index("Google")].id
+    let me = snap.nodes[snap.index("Meta")].id
+    for (a, b) in [(ap, go), (go, ap)]:                    # either direction
+      let (art, n) = s.hopArticle(a, b)
+      check art.title == "Apple and Google sign"
+      check art.url == "http://x/a2"
+      check n == 2
+    check s.hopArticle(go, me).article.title == ""
+    check s.hopArticle(go, me).count == 0
+
   test "deleting an article cascades to its edges":
     var s = openStore(":memory:")
     s.addArticle("a1", "Apple and Google meet", "", 1)
