@@ -62,14 +62,16 @@ the way at start and switches by itself:
 
 * **Feed daemon running**: StoryArc hands over its feed list, the daemon fetches into `feeds.db`, StoryArc merges
   the new rows (duplicates by link are dropped) and acknowledges them. Feeds the daemon knows are adopted.
-* **No daemon**, or the line `# feedDaemon=never` in `feeds.txt`: StoryArc fetches by itself on worker threads
-  (WinHTTP: system TLS/proxy, gzip/deflate/brotli) and parses RSS/Atom itself.
+* **No daemon**, or the line `# feedDaemon=never` in `feeds.txt`: StoryArc fetches by itself with feedcore's fetcher
+  (worker pool, WinHTTP with system TLS/proxy, gzip/deflate/brotli, conditional GET: an unchanged feed answers 304).
+  Feeds that fail are named in the status line ("2 feeds failed (...)"). It fetches on start and on `F5`.
 
 ## Files (next to the exe, or in `%STORYARC_DIR%` if set)
 
 | file | content |
 |---|---|
 | `feeds.txt` | one feed URL per line, `#` comments; created with six defaults (BBC, NPR, Tagesschau, heise, Ars Technica, The Verge) |
+| `feedstate.json` | per-feed ETag/Last-Modified and backoff state of the own fetching |
 | `articles.tsv` | article cache, `ts \t feed \t link \t title \t snippet`, the newest 20 000 are kept |
 | `settings.txt` | `glass=on|off`, `glassAlpha=0.72` (written by `G` / Ctrl+wheel) |
 | `feeds.db` | the feeddaemon's database (daemon mode only) |
@@ -84,6 +86,6 @@ the way at start and switches by itself:
 | `src/glass.nim` | blur-behind (`SetWindowCompositionAttribute`) and dark title bar, same module as in the other programs |
 | `src/model.nim` | `Article` / `Story` types |
 | `src/store.nim` | `feeds.txt` and `articles.tsv` persistence |
-| `src/net.nim`, `src/rss.nim` | built-in fetching and RSS/Atom parsing |
+| `src/ownfetch.nim`, `src/rss.nim` | built-in fetching (feedcore fetcher) and item conversion |
 | `src/daemonfeed.nim` | feeddaemon `feeds.db` rows → articles |
 | `src/bench.nim` | clustering benchmark |

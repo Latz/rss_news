@@ -3,7 +3,7 @@
 ## animation timer only runs while something is moving).
 import std/[algorithm, strutils, sets, hashes, math]
 import winim/lean, winim/inc/shellapi
-import model, cluster, store, gfx, net
+import model, cluster, store, gfx, ownfetch
 import feedlink, feedbackend, daemonfeed
 import glass
 
@@ -56,6 +56,7 @@ var
   timerOn = false
   received = 0
   feedStatus = ""
+  fetchNote = ""             # outcome of the last own fetch cycle, e.g. "2 feeds failed (...)"
   daemonRowid = 0'i64
   dirty = false
 
@@ -389,7 +390,8 @@ proc paint() =
   g.fillRect(0, h - StatusH, w, StatusH, cPanel)
   var st = $arts.len & " articles · " & $shown.len & " story arcs"
   if not showSingles and singles > 0: st.add " (" & $singles & " unclustered hidden, S to show)"
-  if pendingCount > 0: st.add " · fetching " & $(feedUrls.len - pendingCount) & "/" & $feedUrls.len
+  if fetchRunning: st.add " · fetching " & $feedUrls.len & " feeds"
+  if fetchNote.len > 0: st.add " · " & fetchNote
   if feedStatus.len > 0: st.add " · " & feedStatus
   g.text(st, g.fmtSmall, 12, h - StatusH + 4, w * 0.55, 16, cDim)
   g.text("F5 refresh · wheel zoom · drag pan · click story · dbl-click open · S singles · O sort · G glass · Home fit",
@@ -423,11 +425,10 @@ proc zoomAt(x: float32, factor: float32) =
   pxPerDay = clamp(pxPerDay * factor, 0.02'f32, 2000'f32)
   tLeft = anchor - int64((x - LabelW) / pxPerDay * 86400'f32)
 
-proc ingest(payload: string): int =
-  for l in payload.splitLines:
-    if l.len == 0: continue
-    var a: Article
-    if parseLine(l, a) and not seen.containsOrIncl(hash(a.link)):
+proc ingest(list: seq[Article]): int =
+  ## Adds the articles whose link is not known yet.
+  for a in list:
+    if not seen.containsOrIncl(hash(a.link)):
       arts.add a
       inc result
 
@@ -495,11 +496,13 @@ proc wndProc(wnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} 
   of WM_FEEDLINK:
     onFeedLink()
     return 0
-  of net.WM_FEED:
-    let payload = takePayload(lp)
-    if ingest(payload) > 0:
-      dirty = true
-      SetTimer(wnd, TmrRebuild, 300, nil)
+  of ownfetch.WM_FEED:
+    let cycle = collect(feedUrls)
+    if cycle.ready:
+      fetchNote = if cycle.failed > 0: $cycle.failed & " feeds failed (" & cycle.firstError & ")" else: ""
+      if ingest(cycle.articles) > 0:
+        dirty = true
+        SetTimer(wnd, TmrRebuild, 300, nil)
     invalidate()
     return 0
   of WM_LBUTTONDOWN:
