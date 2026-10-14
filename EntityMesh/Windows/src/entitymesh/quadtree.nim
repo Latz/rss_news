@@ -7,6 +7,8 @@ import std/math
 const
   MaxDepth = 22                  ## points closer together than that share a leaf ("bucket")
   NoChild = -1'i32
+  IdxBits = 20                   ## a packed sort value holds the point index in its low bits ...
+  IdxMask = (1'u64 shl IdxBits) - 1  ## ... so a tree holds fewer than a million points
 
 type
   QNode = object
@@ -20,6 +22,8 @@ type
   QuadTree* = object
     nodes: seq[QNode]
     count: int
+    order, tmp: seq[uint64]      ## build scratch: points sorted by Morton code (key << IdxBits | index)
+    sumX, sumY: seq[float64]     ## prefix sums of the coordinates in that order
 
 proc newNode(t: var QuadTree, cx, cy, half: float32): int32 =
   let n = QNode(cx: cx, cy: cy, half: half, child: [NoChild, NoChild, NoChild, NoChild], leaf: -1)
@@ -28,49 +32,91 @@ proc newNode(t: var QuadTree, cx, cy, half: float32): int32 =
   result = int32(t.count)
   inc t.count
 
-proc quadrant(n: QNode, x, y: float32): int =
-  (if x > n.cx: 1 else: 0) or (if y > n.cy: 2 else: 0)
+proc spread(v: uint64): uint64 =
+  ## Bit i of v moves to bit 2i (v has at most 32 bits).
+  result = v and 0xFFFFFFFF'u64
+  result = (result or (result shl 16)) and 0x0000FFFF0000FFFF'u64
+  result = (result or (result shl 8)) and 0x00FF00FF00FF00FF'u64
+  result = (result or (result shl 4)) and 0x0F0F0F0F0F0F0F0F'u64
+  result = (result or (result shl 2)) and 0x3333333333333333'u64
+  result = (result or (result shl 1)) and 0x5555555555555555'u64
 
-proc insert(t: var QuadTree, node: int32, i: int32, xs, ys: openArray[float32], depth: int)
+proc radixSort(a, tmp: var seq[uint64], n: int) =
+  ## LSD radix sort of the packed (morton key << IdxBits | index) values by their key part: 4 passes of 11 bits.
+  var cnt: array[2048, int32]
+  for pass in 0 ..< 4:
+    let sh = IdxBits + pass * 11
+    for i in 0 ..< 2048: cnt[i] = 0
+    for i in 0 ..< n: inc cnt[int((a[i] shr sh) and 2047)]
+    var sum = 0'i32
+    for i in 0 ..< 2048:
+      let c = cnt[i]
+      cnt[i] = sum
+      sum += c
+    for i in 0 ..< n:
+      let d = int((a[i] shr sh) and 2047)
+      tmp[cnt[d]] = a[i]
+      inc cnt[d]
+    swap(a, tmp)
 
-proc insertChild(t: var QuadTree, node: int32, i: int32, xs, ys: openArray[float32], depth: int) =
-  let q = t.nodes[node].quadrant(xs[i], ys[i])
-  if t.nodes[node].child[q] == NoChild:
-    let h = t.nodes[node].half * 0.5'f32
-    let cx = t.nodes[node].cx + (if (q and 1) != 0: h else: -h)
-    let cy = t.nodes[node].cy + (if (q and 2) != 0: h else: -h)
-    let c = t.newNode(cx, cy, h)               # may reallocate the pool: index again afterwards
-    t.nodes[node].child[q] = c
-  t.insert(t.nodes[node].child[q], i, xs, ys, depth + 1)
-
-proc insert(t: var QuadTree, node: int32, i: int32, xs, ys: openArray[float32], depth: int) =
-  t.nodes[node].mass += 1
-  t.nodes[node].sx += xs[i]
-  t.nodes[node].sy += ys[i]
-  if t.nodes[node].mass == 1:
-    t.nodes[node].leaf = i
+proc buildRange(t: var QuadTree, lo, hi, depth: int, cx, cy, half: float32): int32 =
+  ## The node for the points order[lo ..< hi], which all share the first `depth` quadrant digits of their key.
+  result = t.newNode(cx, cy, half)
+  let nd = int(result)
+  t.nodes[nd].mass = float32(hi - lo)
+  t.nodes[nd].sx = float32(t.sumX[hi] - t.sumX[lo])
+  t.nodes[nd].sy = float32(t.sumY[hi] - t.sumY[lo])
+  t.nodes[nd].leaf = int32(t.order[lo] and IdxMask)
+  if hi - lo == 1: return
+  if depth >= MaxDepth:
+    t.nodes[nd].bucket = true
     return
-  if t.nodes[node].leaf >= 0:                  # a leaf receives a second point: split it
-    if depth >= MaxDepth:
-      t.nodes[node].bucket = true
-      return
-    let old = t.nodes[node].leaf
-    t.nodes[node].leaf = -1
-    t.insertChild(node, old, xs, ys, depth)
-  if not t.nodes[node].bucket:
-    t.insertChild(node, i, xs, ys, depth)
+  t.nodes[nd].leaf = -1
+  let sh = IdxBits + 2 * (MaxDepth - 1 - depth)
+  let h = half * 0.5'f32
+  var j = lo
+  for q in 0 ..< 4:
+    var e = j
+    while e < hi and int((t.order[e] shr sh) and 3) == q: inc e
+    if e > j:
+      let c = t.buildRange(j, e, depth + 1, cx + (if (q and 1) != 0: h else: -h), cy + (if (q and 2) != 0: h else: -h), h)
+      t.nodes[nd].child[q] = c
+      j = e
 
 proc build*(t: var QuadTree, xs, ys: openArray[float32], n: int) =
+  ## Bottom-up: the points are sorted by their Morton code (the quadrant digits down to MaxDepth), then every cell is a
+  ## contiguous range of the sorted order, its mass and centre of mass come from prefix sums. Same cells as inserting
+  ## the points one by one, but no pointer chasing through the tree for each point.
   t.count = 0
   if n == 0: return
+  doAssert n <= int(IdxMask)
   var minX, minY = high(float32)
   var maxX, maxY = low(float32)
   for i in 0 ..< n:
     minX = min(minX, xs[i]); maxX = max(maxX, xs[i])
     minY = min(minY, ys[i]); maxY = max(maxY, ys[i])
   let half = max(max(maxX - minX, maxY - minY) * 0.5'f32, 1'f32) * 1.001'f32
-  let root = t.newNode((minX + maxX) * 0.5'f32, (minY + maxY) * 0.5'f32, half)
-  for i in 0 ..< n: t.insert(root, int32(i), xs, ys, 0)
+  let cx = (minX + maxX) * 0.5'f32
+  let cy = (minY + maxY) * 0.5'f32
+  let scale = float64(1 shl MaxDepth) / (2.0 * float64(half))
+  let x0 = float64(cx) - float64(half)
+  let y0 = float64(cy) - float64(half)
+  let top = (1'u64 shl MaxDepth) - 1
+  if t.order.len < n:
+    t.order.setLen(n); t.tmp.setLen(n)
+    t.sumX.setLen(n + 1); t.sumY.setLen(n + 1)
+  for i in 0 ..< n:
+    let kx = min(top, uint64(max(0.0, (float64(xs[i]) - x0) * scale)))
+    let ky = min(top, uint64(max(0.0, (float64(ys[i]) - y0) * scale)))
+    let key = spread(kx) or (spread(ky) shl 1)        # interleave: x is the low bit of each digit, as in `quadrant`
+    t.order[i] = (key shl IdxBits) or uint64(i)
+  t.order.radixSort(t.tmp, n)
+  t.sumX[0] = 0; t.sumY[0] = 0
+  for k in 0 ..< n:
+    let i = int(t.order[k] and IdxMask)
+    t.sumX[k + 1] = t.sumX[k] + float64(xs[i])
+    t.sumY[k + 1] = t.sumY[k] + float64(ys[i])
+  discard t.buildRange(0, n, 0, cx, cy, half)
 
 proc repulse*(t: QuadTree, i: int, x, y, k2, theta, cutoff: float32, fx, fy: var float32) =
   ## Adds the Coulomb repulsion  F = k^2 / d  (pointing away) of all other points on the point at (x, y).

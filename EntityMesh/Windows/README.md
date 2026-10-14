@@ -81,7 +81,11 @@ frame-time breakdown to `%TEMP%\entitymesh_trace.txt`).
   cooling temperature (the step limit shrinks by 1 % per tick); the layout sleeps when the temperature has cooled
   down or the kinetic energy has stayed low. A drag or a new snapshot reheats only as much as needed (nodes that were
   there keep their position, new ones start next to a neighbour).
-* **QuadTree** (`quadtree.nim`): one pool, rebuilt each tick, serves both the repulsion and the hover/click test.
+* **QuadTree** (`quadtree.nim`): one pool, rebuilt each tick bottom-up (Morton sort + prefix sums: 25k nodes 15 -> 5 ms), serves both the repulsion and the hover/click test.
+* **Parallel repulsion** (`parrepulse.nim`): from 2000 nodes on, the repulsion loop is split into chunks of 256 nodes and worked off by a pool of (cores - 1) sleeping threads plus the caller. The result is bit-identical to the serial loop. Measured on 4 cores, 25k nodes: tick 64 -> 28 ms (the rest - tree build, edges, integration - is serial). `EM_THREADS=n` limits the threads in `tests/bench_tick.nim`.
+* **Satellites**: only the strongest `ENTITYMESH_SIM_NODES` (default 3000) nodes are simulated. The rest (snapshot order = rank) hangs on its strongest simulated neighbour at a fixed offset, is not simulated and fades in between zoom 0.9 and 1.2. Default `ENTITYMESH_MAX_NODES` is 5000; the N key goes up to 25000. 25k nodes: tick 28 -> 2.8 ms (`EM_SIM=n` in `bench_tick`).
+* **Incremental snapshot** (`store.loadSnapshot`): the relation rows are append-only, so their per-pair sums are kept in an `EdgeCache`, decayed to the new time, and only rows added since the last call are read (full rescan every 30 min or when the row count does not match). Names are read only for the nodes that make the cut. Pairs and entities live in dense slots (arrays instead of hash tables), the 48 h heat comes from a cached window of recent rows, the edge list needs no sort. 25k nodes: ~0.9 s -> ~0.09 s per snapshot (first one ~0.7 s).
+* **Throttled progress snapshots** (`worker.publishSoon`): snapshots that only report progress (every ~1000 articles of a backlog, after each AI batch) are skipped while the last one is younger than max(2 s, 5x its build time) and posted at the next quiet moment (`flushPublish`). Final snapshots (end of analysis, commands) are never delayed.
 
 ## Entity extraction (`extract.nim`, `gazetteer.nim`)
 

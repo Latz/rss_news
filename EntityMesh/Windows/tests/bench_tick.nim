@@ -9,6 +9,9 @@ template timeit(label: string, reps: int, body: untyped) =
   for _ in 0 ..< reps: body
   echo label.alignLeft(34), formatFloat((epochTime() - t0) * 1000 / reps.float, ffDecimal, 3), " ms"
 
+import entitymesh/parrepulse
+repulseThreads = (if existsEnv("EM_THREADS"): parseInt(getEnv("EM_THREADS")) else: 0)
+simNodes = (if existsEnv("EM_SIM"): parseInt(getEnv("EM_SIM")) else: simNodes)
 var s = openStore(paramStr(1))
 let maxNodes = if paramCount() >= 2: parseInt(paramStr(2)) else: 30000
 let now = if paramCount() >= 3: parseBiggestInt(paramStr(3)) else: getTime().toUnix
@@ -16,6 +19,7 @@ echo "now ", now
 var snap: Snapshot
 timeit "loadSnapshot", 1: snap = s.loadSnapshot(now, maxNodes)
 var g: Graph
+timeit "loadSnapshot (incremental)", 3: discard s.loadSnapshot(now + 5, maxNodes)
 timeit "setSnapshot", 1: g.setSnapshot(snap)
 echo "nodes ", g.n, "  edges ", g.edges.len
 for _ in 0 ..< 20: discard g.tick(now)

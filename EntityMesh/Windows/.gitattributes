@@ -1,0 +1,5 @@
+*.nim text eol=crlf
+*.nimble text eol=crlf
+*.cfg text eol=crlf
+*.md text eol=crlf
+*.bat text eol=crlf

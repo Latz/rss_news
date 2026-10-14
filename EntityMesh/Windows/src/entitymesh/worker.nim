@@ -44,6 +44,9 @@ type
     aiRetryAt: int64                 ## after a failed request: not before this time
     aiStatus: string
     sessIn, sessOut, sessReq: int    ## tokens / requests spent since the program started
+    lastPublish: float               ## epochTime of the last snapshot and what it cost (seconds): see publishSoon
+    publishCost: float
+    publishPending: bool             ## a progress snapshot was skipped; the next quiet moment posts it
 
 var
   uiChan*: Channel[UiMsg]
@@ -106,6 +109,7 @@ proc postStatus(c: Ctx, notice = "") =
     c.post(UiMsg(kind: umStatus, text: text))
 
 proc publish(c: Ctx) =
+  let t0 = epochTime()
   var snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive)
   snap.pending = c.st.hasUnprocessed(getTime().toUnix)
   c.snap = snap
@@ -115,6 +119,18 @@ proc publish(c: Ctx) =
     c.stats = $snap.nodes.len & " of " & $snap.totalEntities & " entities · " & $snap.edges.len & " relations"
   c.post(UiMsg(kind: umSnapshot, snap: snap))
   c.postStatus()
+  c.publishPending = false
+  c.lastPublish = epochTime()
+  c.publishCost = c.lastPublish - t0
+
+proc publishSoon(c: Ctx) =
+  ## A snapshot for progress only (a batch of a backlog, an AI verdict): skipped while the last one is younger than
+  ## 5x what it cost to build (at least 2 s), so a big graph is not rebuilt back to back; `flushPublish` posts it later.
+  if epochTime() - c.lastPublish < max(2.0, 5 * c.publishCost): c.publishPending = true
+  else: c.publish()
+
+proc flushPublish(c: Ctx) =
+  if c.publishPending: c.publish()
 
 # ---- the AI -----------------------------------------------------------------------------------------------------------
 const
@@ -375,7 +391,7 @@ proc workerBody(a: WorkerArgs) =
           let done = c.st.analyze(now, 250, 1)
           if done == 0: break
           total += done
-          if total mod 1000 < 250: c.publish()           # first pictures while a big backlog is worked off
+          if total mod 1000 < 250: c.publishSoon()       # first pictures while a big backlog is worked off
         dirty = true
       if dirty:
         c.publish()
@@ -385,14 +401,18 @@ proc workerBody(a: WorkerArgs) =
       if c.aiActive and now >= c.aiRetryAt:
         try:
           c.aiMore = c.aiStep(now)
-          if c.aiMore: c.publish()                           # the verdicts change the picture right away
-          elif c.aiStatus.len == 0 or c.aiStatus == "AI rating…":
+          if c.aiMore: c.publishSoon()                       # the verdicts change the picture (at most every few seconds)
+          else:
+            c.flushPublish()
+          if not c.aiMore and (c.aiStatus.len == 0 or c.aiStatus == "AI rating…"):
             c.aiStatus = c.aiLine()                          # idle: show the totals
             c.postStatus()
         except CatchableError as e:
           c.aiRetryAt = now + 300
           c.aiStatus = "AI error: " & e.msg & " (retry in 5 min)"
           c.postStatus()
+      else:
+        c.flushPublish()                                     # no AI work now: post what was held back
     except CatchableError as e:
       c.post(UiMsg(kind: umStatus, text: "Database error: " & e.msg))
       discard WaitForSingleObject(c.wake, 5000)          # busy / locked: try again soon
@@ -429,7 +449,7 @@ proc workerMain(a: WorkerArgs) {.thread.} =
 proc startWorker*(hwnd: HWND) =
   wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
   createThread(thread, workerMain, WorkerArgs(hwnd: cast[int](hwnd), wake: cast[int](wakeEvent),
-    maxNodes: max(10, envInt("ENTITYMESH_MAX_NODES", 500)), minMentions: max(1, envInt("ENTITYMESH_MIN_MENTIONS", 2))))
+    maxNodes: max(10, envInt("ENTITYMESH_MAX_NODES", 5000)), minMentions: max(1, envInt("ENTITYMESH_MIN_MENTIONS", 2))))
 
 proc sendCmd*(c: Cmd) =
   cmdChan.send(c)

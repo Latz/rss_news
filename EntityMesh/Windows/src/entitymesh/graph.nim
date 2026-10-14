@@ -6,7 +6,9 @@
 ## below PruneTheta are neither simulated nor drawn. The layout goes to sleep when the kinetic energy has stayed
 ## below a threshold for a while; the UI then stops its timer and the process idles at 0% CPU.
 import std/[math, tables, os]
-import ./[model, quadtree]
+import ./[model, quadtree, parrepulse]
+
+var simNodes* = 3000             ## only the strongest this-many nodes are simulated; the rest are satellites (see Graph.simN)
 
 const
   AreaPerNode = 18000'f32        ## px^2 of layout area per node
@@ -28,6 +30,7 @@ const
 type
   Graph* = object
     n*: int
+    simN*: int                   ## nodes 0 ..< simN are simulated (the snapshot is sorted by rank); simN ..< n are satellites
     info*: seq[NodeInfo]
     x*, y*, vx*, vy*: seq[float32]
     pinned*: seq[bool]
@@ -45,6 +48,8 @@ type
     calm: int
     fx, fy, pfx, pfy, mass: seq[float32]       ## forces now / one tick ago, inertia (heavier = more edges)
     adjStart, adjEdge: seq[int32]
+    anchor: seq[int32]           ## satellite: the simulated node it hangs on (-1: fixed place, offX/offY are absolute)
+    offX, offY: seq[float32]     ## satellite: offset from its anchor
     cand: seq[int32]
     seed*: Table[int64, (float32, float32)]   ## positions of an earlier session, used by the next setSnapshot
 
@@ -92,6 +97,49 @@ proc sunflower(i: int, k: float32): (float32, float32) =
   let r = k * 0.9'f32 * sqrt(float32(i) + 0.5'f32)
   (r * cos(a), r * sin(a))
 
+proc syncSatellites*(g: var Graph) =
+  ## Satellites are not simulated: they ride along with their anchor.
+  for s in g.simN ..< g.n:
+    let a = g.anchor[s]
+    if a < 0:
+      g.x[s] = g.offX[s]; g.y[s] = g.offY[s]
+    else:
+      g.x[s] = g.x[a] + g.offX[s]; g.y[s] = g.y[a] + g.offY[s]
+
+proc placeSatellites(g: var Graph) =
+  ## Anchor = the simulated neighbour with the strongest edge (else a neighbour's anchor, else a fixed spot); siblings
+  ## are spread on a sunflower spiral around the anchor, in rank order, so that they do not cover each other.
+  let sat = g.n - g.simN
+  g.anchor = newSeq[int32](g.n); g.offX = newSeq[float32](g.n); g.offY = newSeq[float32](g.n)
+  if sat <= 0: return
+  var best = newSeq[float32](g.n)
+  for s in g.simN ..< g.n: g.anchor[s] = -1
+  for pass in 0 ..< 3:
+    for s in g.simN ..< g.n:
+      if pass > 0 and g.anchor[s] >= 0: continue
+      for ei in g.incident(s):
+        let e = g.edges[ei]
+        let j = e.other(s)
+        let target = if j < g.simN: int32(j) elif pass > 0: g.anchor[j] else: -1'i32
+        if target >= 0 and (g.anchor[s] < 0 or e.w > best[s]):
+          g.anchor[s] = target
+          best[s] = e.w
+  var count = newSeq[int32](g.simN)
+  var lone = 0
+  for s in g.simN ..< g.n:
+    let a = g.anchor[s]
+    if a < 0:
+      (g.offX[s], g.offY[s]) = sunflower(g.simN + lone, g.k)
+      inc lone
+      continue
+    let c = float32(count[a])
+    inc count[a]
+    let ang = c * 2.3999632'f32 + float32(a) * 0.7'f32
+    let r = g.k * (0.5'f32 + 0.25'f32 * sqrt(c))
+    g.offX[s] = cos(ang) * r
+    g.offY[s] = sin(ang) * r
+  g.syncSatellites()
+
 proc setSnapshot*(g: var Graph, s: Snapshot) =
   ## Replaces the graph; nodes that were there before keep their position, new ones start next to a neighbour.
   var old = initTable[int64, (float32, float32)]()
@@ -100,6 +148,7 @@ proc setSnapshot*(g: var Graph, s: Snapshot) =
     if id notin old: old[id] = pos
   g.seed.clear()
   g.n = s.nodes.len
+  g.simN = min(g.n, max(simNodes, 1))
   g.info = s.nodes
   g.edges = s.edges
   g.asOf = s.asOf
@@ -135,12 +184,13 @@ proc setSnapshot*(g: var Graph, s: Snapshot) =
       g.y[i] = sy / float32(cnt) + sin(a) * g.k * 0.4'f32
     else:
       (g.x[i], g.y[i]) = sunflower(i, g.k)
+  g.placeSatellites()
   g.treeDirty = true
   g.temp = 0
   var kept = 0
-  for i in 0 ..< g.n:
+  for i in 0 ..< g.simN:
     if known[i]: inc kept
-  g.kick(if kept > 0 and kept * 2 >= g.n: 0.3'f32 else: 1'f32)
+  g.kick(if kept > 0 and kept * 2 >= g.simN: 0.3'f32 else: 1'f32)
 
 proc edgeWeight*(g: Graph, e: EdgeInfo, now: int64): float32 =
   ## W_eff of the edge at `now` (the snapshot holds it at asOf; exponential decay is composable).
@@ -150,7 +200,7 @@ proc edgeAlive*(g: Graph, e: EdgeInfo, now: int64): bool = g.edgeWeight(e, now) 
 
 proc ensureTree*(g: var Graph) =
   if g.treeDirty or g.treeStale:
-    g.tree.build(g.x, g.y, g.n)
+    g.tree.build(g.x, g.y, g.simN)
     g.treeDirty = false
     g.treeStale = false
 
@@ -163,16 +213,13 @@ proc tick*(g: var Graph, now: int64): bool =
   g.treeDirty = true
   g.ensureTree()
   let k2 = g.k * g.k
-  for i in 0 ..< g.n:
-    var fx, fy = 0'f32
-    g.tree.repulse(i, g.x[i], g.y[i], k2, Theta, g.k * Reach, fx, fy)
-    g.fx[i] = fx - g.x[i] * Gravity
-    g.fy[i] = fy - g.y[i] * Gravity
+  repulseAll(g.tree, g.simN, g.x, g.y, g.fx, g.fy, k2, Theta, g.k * Reach, Gravity)
   for e in g.edges:
     let w = e.w * scale
     if w < PruneTheta: continue
     let a = int(e.a)
     let b = int(e.b)
+    if a >= g.simN or b >= g.simN: continue
     let dx = g.x[b] - g.x[a]
     let dy = g.y[b] - g.y[a]
     let d = max(sqrt(dx * dx + dy * dy), 0.01'f32)
@@ -182,7 +229,7 @@ proc tick*(g: var Graph, now: int64): bool =
   let maxV = g.temp
   var ke = 0'f32
   var moving = 0
-  for i in 0 ..< g.n:
+  for i in 0 ..< g.simN:
     if g.pinned[i]:
       g.vx[i] = 0; g.vy[i] = 0
       continue
@@ -205,9 +252,10 @@ proc tick*(g: var Graph, now: int64): bool =
   if g.energy < SleepEnergy: inc g.calm else: g.calm = 0
   if g.calm >= CalmTicks or g.temp <= MinTemp or g.ticks >= MaxTicks:
     g.active = false
-    for i in 0 ..< g.n:
+    for i in 0 ..< g.simN:
       g.vx[i] = 0
       g.vy[i] = 0
+  g.syncSatellites()
   g.treeStale = true                                   # positions moved after the tree was built
   g.active
 
@@ -223,9 +271,7 @@ proc pick*(g: var Graph, wx, wy, slack: float32, shown: openArray[bool] = []): i
   g.tree.query(wx, wy, maxR + slack + (if g.treeStale: g.temp * 2 else: 0'f32), g.cand)
   result = -1
   var best = high(float32)
-  for c in g.cand:
-    let i = int(c)
-    if shown.len > 0 and not shown[i]: continue
+  template test(i: int) =
     let dx = g.x[i] - wx
     let dy = g.y[i] - wy
     let d2 = dx * dx + dy * dy
@@ -233,6 +279,13 @@ proc pick*(g: var Graph, wx, wy, slack: float32, shown: openArray[bool] = []): i
     if d2 <= r * r and d2 < best:
       best = d2
       result = i
+  for c in g.cand:
+    let i = int(c)
+    if shown.len > 0 and not shown[i]: continue
+    test(i)
+  if shown.len > 0:                                    # satellites are not in the tree; only the visible ones count
+    for i in g.simN ..< g.n:
+      if shown[i]: test(i)
 
 proc selectNth(a: var seq[float32], k: int, first = 0) =
   ## Quickselect: afterwards a[k] is what a[k] would be in the sorted array (Hoare partition, median-of-three pivot).
@@ -284,6 +337,7 @@ proc moveTo*(g: var Graph, i: int, x, y: float32) =
   g.x[i] = x
   g.y[i] = y
   g.treeDirty = true
+  if i < g.simN: g.syncSatellites()
 
 # ---- positions between sessions: the next start shows the settled layout at once instead of unfolding it again
 proc saveLayout*(g: Graph, path: string) =

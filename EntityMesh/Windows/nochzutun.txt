@@ -1,0 +1,32 @@
+ Was bleibt (Stand 2026-10-14: erledigt, siehe unten; Zahlen sind die alten)
+
+  - Physik-Tick bei 25k Nodes: 48 ms. Davon sind 10 ms der Baumaufbau, der Rest Abstoßung und Kanten. Das begrenzt das Layout auf etwa 18
+    fps. Mehrere Threads für die Abstoßung wären der nächste große Hebel. Das ist aber ein größerer Umbau, den ich nicht ungefragt mache.
+  - loadSnapshot: Es dauert bei 25k etwa 1 s im Worker-Thread, bei 5k 63 ms. Es blockiert die UI nicht. Es läuft aber bei jedem publish.
+  - Bei 5k: endDraw braucht dort etwa 22 ms. Das ist der Display-Takt der Remote-Desktop-Sitzung, nicht unser Code (siehe README).
+  
+  
+   Was bei großen Graphen mehr bringt, in dieser Reihenfolge:
+  1. [ERLEDIGT 2026-10-14: parrepulse.nim, Tick 25k: 64 -> 28 ms auf 4 Kernen] Die Abstoßung auf mehrere Threads verteilen.
+  2. [ERLEDIGT 2026-10-14: Top-N simulieren, Rest als Satelliten; Tick 25k: 2.8 ms] Große Graphen vergröbern (Multilevel) – nur Satelliten, kein echtes Multilevel.
+  3. loadSnapshot inkrementell machen, statt bei jedem publish neu zu scannen.
+  
+  -------------------------------
+  
+  Performance (große Graphen)
+  1. [ERLEDIGT 2026-10-14] Abstoßung auf mehrere Threads. Der Tick braucht bei 25k Nodes 48 ms, davon etwa 30 ms für die Abstoßung. Die Threads sind schon aktiv
+     (--threads:on), und die Schleife über die Nodes ist unabhängig. Das bringt vermutlich 3- bis 4-mal schnellere Ticks.
+  2. [ERLEDIGT 2026-10-14: Morton-Sort + Aufbau von unten, 25k: ~15 -> ~5 ms] Baumaufbau beschleunigen. Bei 25k sind es 10 ms pro Tick. Sortieren nach Morton-Code oder ein Aufbau von unten würde das deutlich
+     senken.
+  3. [ERLEDIGT 2026-10-14: Kanten-Cache (25k: ~0.9 -> ~0.3 s) + Drosselung der Fortschritts-Snapshots; Slots statt Hash-Tabellen, Heat aus Fenster-Cache: 25k ~0.09 s] loadSnapshot inkrementell machen. Es braucht bei 25k etwa 1 s im Worker und läuft bei jedem publish, auch alle 1000 Artikel im Rückstand
+     und nach jedem KI-Batch. Es reicht, zu drosseln oder nur geänderte Kanten neu zu lesen.
+  4. [ERLEDIGT 2026-10-14: Satelliten] Nur die Top-N-Nodes simulieren. Der Rest erscheint erst beim Heranzoomen.
+
+  Verhalten und Qualität
+  5. [ERLEDIGT 2026-10-14] Snapshot-Reset. Jeder Snapshot setzt hover und selected zurück (drainWorker). Während einer Analyse oder KI-Runde verliert man so die
+  Auswahl. Besser wäre, die Auswahl über die id zu erhalten, wie es für selectedId schon halb geschieht.
+  6. [ERLEDIGT 2026-10-14] Unbenutzter Import. Es gibt noch die Warnung zu strutils in config.nim.
+  7. [ERLEDIGT 2026-10-14] Zeilenenden. Git warnt bei jedem Commit vor LF→CRLF. Eine .gitattributes mit *.nim text eol=crlf würde das beenden.
+  8. [ERLEDIGT 2026-10-14] Pro-Frame-Allokationen (near, clip(), placed). Sie sind klein und messbar nur bei 25k relevant.
+  
+  

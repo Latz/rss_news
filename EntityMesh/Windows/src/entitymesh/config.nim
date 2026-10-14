@@ -1,6 +1,6 @@
 ## %APPDATA%\entitymesh\{entitymesh.db, feeds.json, settings.json, feedstate.json, feeds.db (the daemon's delivery),
 ## layout.bin}. ENTITYMESH_DATA moves the whole folder (tests, a second profile), ENTITYMESH_DB only the database.
-import std/[json, os, strutils]
+import std/[json, os]
 import secret
 
 const AppName* = "entitymesh"

@@ -90,8 +90,34 @@ type
     aliases: seq[string]
     aliasesDirty: bool
 
+  PairAcc = object
+    lo, hi: int64                    ## the entity ids (lo < hi)
+    a, b: int32                      ## their slots in the cache
+    w: float32
+    kindW: array[RelKind, float32]
+    fwd: array[RelKind, float32]     ## weight of the rows that run from the smaller to the larger id
+
+  RecentRow = object
+    ts: int64
+    a, b: int32                      ## slots of source and target
+    w: float32                       ## raw weight
+
+  EdgeCache* = ref object
+    ## The relation rows are only ever appended (INSERT OR IGNORE), so their sum per entity pair can be kept between
+    ## snapshots: weights are decayed to `at`, and a new snapshot only reads the rows added since `lastRow`.
+    pairIdx: Table[int64, int32]     ## (lo shl 32) or hi -> index into `pairs`
+    pairs: seq[PairAcc]              ## in the order the pairs first appeared (deterministic: rows come in rowid order)
+    slotOf: Table[int64, int32]      ## entity id -> dense slot, so that the per-snapshot work indexes arrays, not tables
+    recent: seq[RecentRow]           ## the rows of the last 48 h (the heat); older ones are dropped on every snapshot
+    at: int64                        ## the time the weights in `pairs` are decayed to
+    lastRow: int64                   ## highest rowid of entity_edges that is included
+    fullAt*: int64                    ## when `pairs` was last built from scratch
+    rows: int64                      ## number of rows of entity_edges that are included (a smaller table = rows were deleted)
+    names: Table[int64, string]      ## entity names (canonical_name never changes)
+
   Store* = object
     db: PDb
+    edges*: EdgeCache
     ents: Table[string, EntRec]
     surnames: Table[string, string]     ## lower-case surname -> the one known person with it ("" when ambiguous)
 
@@ -111,6 +137,7 @@ proc registerPerson(s: var Store, name: string) =
 proc openStore*(path: string): Store =
   if path != ":memory:": createDir(path.parentDir)
   result.db = openDb(path)
+  result.edges = EdgeCache()
   result.db.exec(Schema)
   let now = getTime().toUnix
   # housekeeping: forget analysis marks of pruned articles and entities nothing refers to any more
@@ -294,10 +321,7 @@ proc analyze*(s: var Store, now: int64, batch = 400, maxBatches = 1000000): int 
 
 # ---- snapshot for the UI ----------------------------------------------------------------------------------------
 
-type PairAcc = object
-  w: float32
-  kindW: array[RelKind, float32]
-  fwd: array[RelKind, float32]     ## weight of the rows that run from the smaller to the larger id
+const FullRescanSec = 1800         ## the cache is rebuilt from scratch this often (rows deleted behind our back, drift)
 
 proc count(s: Store, sql: string): int =
   let st = s.db.prepare(sql)
@@ -312,39 +336,81 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
   result.asOf = now
   result.totalEntities = s.count("SELECT COUNT(*) FROM entities")
   result.articles = s.count("SELECT COUNT(*) FROM em_processed")
-  var pairs = initTable[int64, PairAcc]()
-  var heat = initTable[int64, float32]()
-  let recent = now - 48 * 3600
-  let st = s.db.prepare("SELECT source_id, target_id, relation_type, weight, last_updated FROM entity_edges " &
-    "WHERE last_updated >= ?1")
-  st.bindInt(1, now - HorizonDays * 86400)
-  while st.step():
-    let src = st.colInt(0)
-    let dst = st.colInt(1)
-    if src == dst: continue
-    let ts = st.colInt(4)
-    let w = effectiveWeight(float32(st.colFloat(3)), ts, now)
-    if w < 1e-4'f32: continue
-    let kind = parseRel(st.colText(2))
-    let lo = min(src, dst)
-    let hi = max(src, dst)
-    let key = (lo shl 32) or hi
-    var acc = pairs.getOrDefault(key)
-    acc.w += w
-    acc.kindW[kind] += w
-    if src == lo: acc.fwd[kind] += w
-    pairs[key] = acc
-    if ts >= recent:
+  let cache = s.edges
+  let mx = s.db.prepare("SELECT COALESCE(MAX(rowid), 0) FROM entity_edges")
+  var maxRow = 0'i64
+  if mx.step(): maxRow = mx.colInt(0)
+  finalize(mx)
+  let cnt = s.db.prepare("SELECT COUNT(*) FROM entity_edges WHERE rowid <= ?1")
+  cnt.bindInt(1, cache.lastRow)
+  var rowsNow = 0'i64
+  if cnt.step(): rowsNow = cnt.colInt(0)
+  finalize(cnt)
+  if cache.fullAt == 0 or now - cache.fullAt >= FullRescanSec or maxRow < cache.lastRow or rowsNow != cache.rows:
+    cache.pairIdx.clear()
+    cache.pairs.setLen(0)
+    cache.recent.setLen(0)
+    cache.lastRow = 0
+    cache.fullAt = now
+  elif now != cache.at:                          # decay what is there to `now`; the new rows come in at `now`, too
+    let f = decay(float64(now - cache.at))
+    for acc in cache.pairs.mitems:
+      acc.w *= f
+      for k in RelKind:
+        acc.kindW[k] *= f
+        acc.fwd[k] *= f
+  cache.at = now
+  proc slot(id: int64): int32 =
+    result = cache.slotOf.getOrDefault(id, -1)
+    if result < 0:
+      result = int32(cache.slotOf.len)
+      cache.slotOf[id] = result
+  let recentFrom = now - 48 * 3600
+  if maxRow > cache.lastRow:
+    let st = s.db.prepare("SELECT source_id, target_id, relation_type, weight, last_updated FROM entity_edges " &
+      "WHERE rowid > ?1 AND rowid <= ?2 AND last_updated >= ?3 ORDER BY rowid")
+    st.bindInt(1, cache.lastRow)
+    st.bindInt(2, maxRow)
+    st.bindInt(3, now - HorizonDays * 86400)
+    while st.step():
+      let src = st.colInt(0)
+      let dst = st.colInt(1)
+      if src == dst: continue
+      let ts = st.colInt(4)
       let raw = float32(st.colFloat(3))
-      heat[src] = heat.getOrDefault(src) + raw
-      heat[dst] = heat.getOrDefault(dst) + raw
-  finalize(st)
+      let w = effectiveWeight(raw, ts, now)
+      if w < 1e-4'f32: continue
+      let kind = parseRel(st.colText(2))
+      let lo = min(src, dst)
+      let hi = max(src, dst)
+      let key = (lo shl 32) or hi
+      var pi = cache.pairIdx.getOrDefault(key, -1)
+      if pi < 0:
+        pi = int32(cache.pairs.len)
+        cache.pairIdx[key] = pi
+        cache.pairs.add PairAcc(lo: lo, hi: hi, a: slot(lo), b: slot(hi))
+      let acc = addr cache.pairs[pi]
+      acc.w += w
+      acc.kindW[kind] += w
+      if src == lo: acc.fwd[kind] += w
+      if ts >= recentFrom: cache.recent.add RecentRow(ts: ts, a: slot(src), b: slot(dst), w: raw)
+    finalize(st)
+    cache.lastRow = maxRow
+    let c2 = s.db.prepare("SELECT COUNT(*) FROM entity_edges")
+    if c2.step(): cache.rows = c2.colInt(0)
+    finalize(c2)
 
-  var live = initTable[int64, float32]()        # node -> sum of its surviving edge weights
-  for key, acc in pairs:
-    if acc.w < PruneTheta: continue
-    inc result.totalEdges
-    for id in [key shr 32, key and 0xFFFFFFFF'i64]: live[id] = live.getOrDefault(id) + acc.w
+  let nSlots = cache.slotOf.len
+  # heat: the raw weight of the rows of the last 48 hours; rows that have left the window are dropped here
+  var heat = newSeq[float32](nSlots)
+  var kept = 0
+  for r in cache.recent:
+    if r.ts < recentFrom: continue
+    cache.recent[kept] = r
+    inc kept
+    heat[r.a] += r.w
+    heat[r.b] += r.w
+  cache.recent.setLen(kept)
 
   var verdict = initTable[int64, EntRating]()
   var relVerdict = initTable[int64, RelRating]()
@@ -360,51 +426,70 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
         RelRating(lo: ar.colInt(0), hi: ar.colInt(1), kind: parseRel(ar.colText(2)), dir: int8(ar.colInt(3)))
     finalize(ar)
 
-  var info = initTable[int64, NodeInfo]()
-  let q = s.db.prepare("SELECT id, canonical_name, entity_type, first_seen, last_seen, mention_count FROM entities")
+  # entities that have relations and qualify, by slot; their names are not read here (25k strings per snapshot),
+  # only the nodes that make the cut get one, see below
+  var info = newSeq[NodeInfo](nSlots)
+  var ok = newSeq[bool](nSlots)
+  let q = s.db.prepare("SELECT id, entity_type, first_seen, last_seen, mention_count FROM entities WHERE mention_count >= ?1")
+  q.bindInt(1, minMentions)
   while q.step():
     let id = q.colInt(0)
-    if id in live and q.colInt(5) >= minMentions:
-      var n = NodeInfo(id: id, name: q.colText(1), kind: parseType(q.colText(2)), firstSeen: q.colInt(3),
-                       lastSeen: q.colInt(4), mentions: int32(q.colInt(5)), heat: heat.getOrDefault(id))
-      if id in verdict:
-        let v = verdict[id]
-        if not v.valid: continue
-        if v.kind.len > 0: n.kind = parseType(v.kind)
-        if v.importance >= 0:
-          n.rated = true
-          n.importance = v.importance
-      info[id] = n
+    let sl = cache.slotOf.getOrDefault(id, -1)
+    if sl < 0: continue
+    var n = NodeInfo(id: id, kind: parseType(q.colText(1)), firstSeen: q.colInt(2),
+                     lastSeen: q.colInt(3), mentions: int32(q.colInt(4)), heat: heat[sl])
+    if verdict.len > 0 and id in verdict:
+      let v = verdict[id]
+      if not v.valid: continue
+      if v.kind.len > 0: n.kind = parseType(v.kind)
+      if v.importance >= 0:
+        n.rated = true
+        n.importance = v.importance
+    info[sl] = n
+    ok[sl] = true
   finalize(q)
 
-  var strength = initTable[int64, float32]()
-  for key, acc in pairs:
+  var strength = newSeq[float32](nSlots)
+  var has = newSeq[bool](nSlots)
+  for acc in cache.pairs:
     if acc.w < PruneTheta: continue
-    let a = key shr 32
-    let b = key and 0xFFFFFFFF'i64
-    if a in info and b in info:
-      strength[a] = strength.getOrDefault(a) + acc.w
-      strength[b] = strength.getOrDefault(b) + acc.w
-  var order: seq[int64]
-  for id in strength.keys: order.add id
-  proc rank(id: int64): float32 =
+    inc result.totalEdges
+    if ok[acc.a] and ok[acc.b]:
+      strength[acc.a] += acc.w
+      strength[acc.b] += acc.w
+      has[acc.a] = true
+      has[acc.b] = true
+  proc rank(sl: int): float32 =
     ## the ranking decides who makes the cut and who is named first: strength, tilted by the AI's importance (0.4 .. 1.6)
-    if info[id].rated: strength[id] * (0.4'f32 + 0.12'f32 * info[id].importance) else: strength[id]
-  order.sort(proc(x, y: int64): int =
-    let c = cmp(rank(y), rank(x))
-    if c != 0: c else: cmp(x, y))
-  if order.len > maxNodes: order.setLen(maxNodes)
-  var index = initTable[int64, int32]()
-  for id in order:
-    var n = info[id]
-    n.strength = strength[id]
-    index[id] = int32(result.nodes.len)
+    if info[sl].rated: strength[sl] * (0.4'f32 + 0.12'f32 * info[sl].importance) else: strength[sl]
+  var ranked: seq[(float32, int64, int32)]               # rank, entity id, slot
+  for sl in 0 ..< nSlots:
+    if has[sl]: ranked.add (rank(sl), info[sl].id, int32(sl))
+  ranked.sort(proc(x, y: (float32, int64, int32)): int =
+    let c = cmp(y[0], x[0])
+    if c != 0: c else: cmp(x[1], y[1]))
+  if ranked.len > maxNodes: ranked.setLen(maxNodes)
+  let nameQ = s.db.prepare("SELECT canonical_name FROM entities WHERE id = ?1")
+  var index = newSeq[int32](nSlots)
+  for i in 0 ..< nSlots: index[i] = -1
+  result.nodes = newSeqOfCap[NodeInfo](ranked.len)
+  for r in ranked:
+    let sl = int(r[2])
+    var n = info[sl]
+    n.strength = strength[sl]
+    if n.id notin cache.names:
+      reset(nameQ)
+      nameQ.bindInt(1, n.id)
+      if nameQ.step(): cache.names[n.id] = nameQ.colText(0)
+    n.name = cache.names.getOrDefault(n.id)
+    index[sl] = int32(result.nodes.len)
     result.nodes.add n
-  for key, acc in pairs:
+  finalize(nameQ)
+  for acc in cache.pairs:
     if acc.w < PruneTheta: continue
-    let a = key shr 32
-    let b = key and 0xFFFFFFFF'i64
-    if a notin index or b notin index: continue
+    let ia = index[acc.a]
+    let ib = index[acc.b]
+    if ia < 0 or ib < 0: continue
     # the dominant relation: a verb relation as soon as there is a real one, else plain co-occurrence
     var kind = rkCo
     var best = 0.99'f32
@@ -415,12 +500,13 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
     var dir = 0'i8
     if kind != rkCo:
       dir = if acc.fwd[kind] * 2 >= acc.kindW[kind]: 1'i8 else: 2'i8
-    if kind == rkCo and key in relVerdict and relVerdict[key].kind != rkCo:
-      kind = relVerdict[key].kind                  # the lo -> hi direction is a -> b (a is the smaller id)
-      dir = relVerdict[key].dir
-    result.edges.add EdgeInfo(a: index[a], b: index[b], w: acc.w, kind: kind, dir: dir)
-  # deterministic order (Table iteration is not)
-  result.edges.sort(proc(x, y: EdgeInfo): int = cmp((x.a, x.b), (y.a, y.b)))
+    if kind == rkCo and relVerdict.len > 0:
+      let key = (acc.lo shl 32) or acc.hi
+      if key in relVerdict and relVerdict[key].kind != rkCo:
+        kind = relVerdict[key].kind                  # the lo -> hi direction is a -> b (a is the smaller id)
+        dir = relVerdict[key].dir
+    result.edges.add EdgeInfo(a: ia, b: ib, w: acc.w, kind: kind, dir: dir)
+  # the order is that of the pairs' first appearance (rowid order): the same for a cached and a rebuilt cache
 
 proc headlines*(s: Store, entityId: int64, limit = 8): seq[Headline] =
   let st = s.db.prepare("SELECT title, url, publisher_domain, published_at FROM articles WHERE id IN " &

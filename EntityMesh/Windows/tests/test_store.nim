@@ -72,6 +72,28 @@ suite "store":
     check capped.index("Apple") >= 0
     check capped.edges.allIt(it.a < 2 and it.b < 2)
 
+  test "incremental snapshots equal a snapshot built from scratch":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 3)
+    s.addArticle("a2", "Apple and Google meet again", "", 3)
+    discard s.analyze(now)
+    discard s.loadSnapshot(now)                              # fills the edge cache
+    s.addArticle("a3", "Apple and Meta meet", "", 1)
+    s.addArticle("a4", "Apple and Meta meet again", "", 1)
+    discard s.analyze(now)
+    for t in [now + 120, now + 3 * 86400]:                   # new rows, then only time passing
+      let inc = s.loadSnapshot(t)
+      s.edges.fullAt = 0                                     # forget the cache: the next call scans everything
+      let full = s.loadSnapshot(t)
+      check inc.nodes.len == full.nodes.len
+      check inc.edges.len == full.edges.len
+      for i in 0 ..< full.nodes.len:
+        check inc.nodes[i].name == full.nodes[i].name
+        check abs(inc.nodes[i].strength - full.nodes[i].strength) < 1e-3
+      for i in 0 ..< full.edges.len:
+        check abs(inc.edges[i].w - full.edges[i].w) < 1e-3
+    s.close()
+
   test "headlines of an entity":
     var s = openStore(":memory:")
     s.addArticle("a1", "Apple and Google meet", "", 3)

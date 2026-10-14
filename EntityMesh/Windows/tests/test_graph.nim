@@ -1,6 +1,6 @@
 import std/[math, times, random, sequtils, algorithm]
 import unittest2
-import entitymesh/[graph, quadtree, model]
+import entitymesh/[graph, quadtree, model, parrepulse]
 
 proc snap(n: int, edges: seq[(int, int, float32)], now = 1_800_000_000'i64): Snapshot =
   result.asOf = now
@@ -68,6 +68,22 @@ suite "quadtree":
     var found: seq[int32]
     t.query(500, 0, 12, found)
     check 50 in found
+
+  test "the bottom-up build finds every point, also with coincident ones":
+    var r = initRand(3)
+    var xs, ys: seq[float32]
+    for i in 0 ..< 2000:
+      xs.add float32(r.rand(500.0)); ys.add float32(r.rand(500.0))
+    for i in 0 ..< 30: (xs.add 123.5'f32; ys.add 77.25'f32)         # a pile of identical positions
+    var t: QuadTree
+    t.build(xs, ys, xs.len)
+    var found: seq[int32]
+    for i in 0 ..< 2000:
+      t.query(xs[i], ys[i], 0.01, found)
+      check int32(i) in found
+    var fx, fy = 0'f32
+    t.repulse(2000, 123.5, 77.25, 100 * 100, 0.7, 1e9, fx, fy)
+    check not (fx.isNaN or fy.isNaN)
 
 suite "graph":
   let now = 1_800_000_000'i64
@@ -180,3 +196,57 @@ suite "graph":
     let ms = (epochTime() - t0) * 1000 / 30
     echo "  ms per tick (5000 nodes, ", es.len, " edges): ", ms
     when defined(release): check ms < 25            # the budget is for optimised builds (nimble test uses -d:release)
+
+suite "parallel repulsion":
+  test "worker threads give the same layout as the serial loop":
+    var r = initRand(11)
+    let n = 3000
+    var edges: seq[(int, int, float32)]
+    for i in 1 ..< n: edges.add (i, r.rand(i - 1), 3'f32)
+    let s = snap(n, edges)
+    proc run(threads: int): Graph =
+      repulseThreads = threads
+      result.setSnapshot(s)
+      for _ in 0 ..< 30: discard result.tick(s.asOf)
+    let serial = run(1)
+    let parallel = run(4)
+    check serial.x == parallel.x
+    check serial.y == parallel.y
+
+suite "satellites":
+  test "nodes beyond simNodes are placed at their anchor and ride along":
+    var r = initRand(5)
+    let n = 1200
+    var edges: seq[(int, int, float32)]
+    for i in 1 ..< n: edges.add (r.rand(i - 1), i, 3'f32)
+    let s = snap(n, edges)
+    let saved = simNodes
+    simNodes = 300
+    var g: Graph
+    g.setSnapshot(s)
+    check g.simN == 300
+    for _ in 0 ..< 30: discard g.tick(s.asOf)
+    var worst = 0'f32
+    for i in 300 ..< n:
+      var a = -1
+      for ei in g.incident(i):
+        let j = g.edges[ei].other(i)
+        if j < 300: a = j
+      if a >= 0: worst = max(worst, g.dist(i, a))
+    check worst < 2 * g.k
+    var anchored = false                                  # a satellite follows its anchor when that node is dragged
+    for i in 300 ..< n:
+      for ei in g.incident(i):
+        let j = g.edges[ei].other(i)
+        if j < 300 and not anchored:
+          let d = g.dist(i, j)
+          g.moveTo(j, g.x[j] + 40, g.y[j])
+          if abs(g.dist(i, j) - d) < 1e-2: anchored = true
+          g.moveTo(j, g.x[j] - 40, g.y[j])
+    check anchored
+    simNodes = saved
+  test "a graph within the limit is unchanged":
+    let s = snap(40, @[(0, 1, 3'f32), (1, 2, 3'f32)])
+    var g: Graph
+    g.setSnapshot(s)
+    check g.simN == g.n

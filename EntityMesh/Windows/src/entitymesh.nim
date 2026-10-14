@@ -24,6 +24,7 @@ const
   botH = 54'f32
   MinZoom = 0.03'f32
   MaxZoom = 12'f32
+  RevealZoom = 0.9'f32           # the satellites (nodes beyond the simulated core) fade in from this zoom on, fully 0.3 later
   StaleSnapshotSec = 1800
   MaxEdgesDrawn = 3500             ## level of detail: the strongest edges / nodes of a big graph are drawn, not all
   MaxNodesDrawn = 3000
@@ -92,7 +93,7 @@ var
   lastSnapshotAt = 0'i64
   snapArticles = 0                   # articles the last snapshot is based on ...
   snapPending = false                # ... and whether more are still waiting for their analysis
-  nodeLimit = 500
+  nodeLimit = 5000
   glassOn = true                     # frosted glass: blur behind the window plus a translucent tint
   glassAlpha = -1'f32                # opacity of the window surface 0.25 .. 1, < 0 = the theme's default
   isDark = true
@@ -101,6 +102,10 @@ var
   ai: AiCfg                          # LLM settings (gear button); empty key / disabled = no AI
   shown: seq[bool]                   # per node: its type is switched on
   vis: seq[bool]                     # per node: shown and carrying a label in the last frame; only these are drawn
+  nearMask: seq[bool]                # per frame: the focused node and its neighbours (reused, not reallocated)
+  placed: seq[D2DRect]               # per frame: the label rectangles already taken
+  toDraw: seq[tuple[i: int, big: bool, r: D2DRect, text: string]]
+  hoverId = -1'i64                   # the hovered entity: survives a new snapshot
   edgeCand: seq[int32]               # per frame: the edges between two labelled nodes, strongest first
   hot = 2'f32                        # heat from which a node glows: the top tenth only
 
@@ -442,7 +447,9 @@ proc openSettings() =
 
 proc drawGraph(now: int64) =
   let focus = if fade > 0.01 and fadeFocus < g.n: fadeFocus else: -1
-  var near = newSeq[bool](g.n)
+  nearMask.setLen(0)
+  nearMask.setLen(g.n)
+  template near: untyped = nearMask
   if focus >= 0:
     near[focus] = true
     for ei in g.incident(focus):
@@ -453,13 +460,16 @@ proc drawGraph(now: int64) =
 
   # labels, decided first because only labelled nodes are shown: focus first, then the strongest nodes; a label is
   # skipped when it would overlap one already placed
-  var placed: seq[D2DRect]
-  var toDraw: seq[tuple[i: int, big: bool, r: D2DRect]]
+  placed.setLen(0)
+  toDraw.setLen(0)
   vis.setLen(0)
   vis.setLen(g.n)
   var budget = 36 + int(zoom * 40)
+  let reveal = clamp((zoom - RevealZoom) / 0.3'f32, 0'f32, 1'f32)
+  let lim = if reveal > 0: g.n else: g.simN
+  template satFade(i: int): float32 = (if i >= g.simN: reveal else: 1'f32)
   proc place(i: int, big, draw: bool) =
-    let name = clip(g.info[i].name, 34)
+    let name = clip(g.info[i].name, 34)                # clipped once; the draw loop below reuses it
     let size = if big: 12.5'f32 else: 11'f32
     let w = approxW(name, size) + 8
     let x = sx(g.x[i])
@@ -469,13 +479,13 @@ proc drawGraph(now: int64) =
       if r.left < p.right and r.right > p.left and r.top < p.bottom and r.bottom > p.top: return
     placed.add r
     vis[i] = true
-    if draw: toDraw.add (i, big, r)
+    if draw: toDraw.add (i, big, r, name)
   if focus >= 0:
     place(focus, true, true)
     for ei in g.incident(focus):
       let j = g.edges[ei].other(focus)
       if shown[j]: place(j, false, true)
-  for i in 0 ..< g.n:
+  for i in 0 ..< lim:
     if budget <= 0: break
     if not shown[i] or vis[i]: continue
     let x = sx(g.x[i])
@@ -499,6 +509,7 @@ proc drawGraph(now: int64) =
     if not (inView(x0, y0) or inView(x1, y1)): return
     inc drawnEdges
     let strength = min(1'f32, w / 6)
+    let fadeSat = min(satFade(a), satFade(b))
     var alpha = 0.10'f32 + 0.42'f32 * strength
     var width = 0.7'f32 + 1.6'f32 * strength
     if bright:
@@ -506,6 +517,7 @@ proc drawGraph(now: int64) =
       width += 0.8 * fade
     elif focus >= 0: alpha *= 1 - 0.88'f32 * fade
     elif e.kind != rkCo: alpha = max(alpha, 0.35'f32)
+    alpha *= fadeSat
     setC(withAlpha(theme.rel[e.kind], alpha))
     drawLine(rt, x0, y0, x1, y1, width, br)
     if e.dir != 0 and alpha > 0.2:
@@ -540,7 +552,7 @@ proc drawGraph(now: int64) =
     if g.info[i].heat >= hot and not dim:                         # mentioned a lot within the last 48 h: a halo
       setC(withAlpha(c, 0.30'f32))
       strokeEllipse(rt, x, y, r + 3 + min(5'f32, g.info[i].heat * 0.4'f32), 1.5, br)
-    setC(withAlpha(c, if dim: 0.92'f32 - 0.74'f32 * fade else: 0.92'f32))
+    setC(withAlpha(c, (if dim: 0.92'f32 - 0.74'f32 * fade else: 0.92'f32) * satFade(i)))
     fillEllipse(rt, x, y, r, br)
     if i == selected or i == hover:
       setC(theme.accent)
@@ -548,12 +560,12 @@ proc drawGraph(now: int64) =
 
   lap(2)
   for t in toDraw:
-    let a = if focus < 0: 1'f32 elif near[t.i]: fade else: 1 - fade   # the neighbourhood fades in, the rest out
+    let a = (if focus < 0: 1'f32 elif near[t.i]: fade else: 1 - fade) * satFade(t.i)   # the neighbourhood fades in, the rest out
     if a < 0.03: continue
     setC(withAlpha(theme.bg, 0.72'f32 * a))
     fillRound(rt, t.r, 4, br)
     setC(withAlpha(theme.text, a))
-    drawText(rt, clip(g.info[t.i].name, 34), if t.big: fLabelB else: fLabel, t.r, br)
+    drawText(rt, t.text, if t.big: fLabelB else: fLabel, t.r, br)
 
 proc drawTooltip() =
   let n = g.info[hover]
@@ -697,6 +709,8 @@ proc paint() =
     let working = snapPending or status.startsWith("Analysing")
     drawT($snapArticles & " articles analysed", fSmall, 124, 17, 260, 16,
           if working: rgb(0xE5534B) else: rgb(0x3FB950))
+  if g.simN < g.n:
+    drawT("simulating the strongest " & $g.simN & " of " & $g.n & " · zoom in for the rest", fSmall, 124, 1, 400, 16, theme.faint)
   if g.n == 0:
     drawT(if status.startsWith("Starting"): "Loading…" else: "Nothing to show yet", fTitle, 0, winH / 2 - 14, plotRight(), 28, theme.faint)
     setC(theme.faint)
@@ -750,6 +764,10 @@ proc drainWorker() =
       snapPending = m.snap.pending
       hover = -1
       selected = -1
+      if hoverId >= 0:                                   # the selection and the hover survive a new snapshot by id
+        for i in 0 ..< g.n:
+          if g.info[i].id == hoverId: hover = i
+        if hover < 0: hoverId = -1
       if selectedId >= 0:
         for i in 0 ..< g.n:
           if g.info[i].id == selectedId: selected = i
@@ -829,7 +847,7 @@ proc onKey(vk: int) =
   of 0x52, VK_F5:                                         # R
     sendCmd(Cmd(kind: ckRefresh))
   of 0x4E:                                                # N: how many nodes
-    let steps = [150, 300, 500, 1000, 2500, 10000]
+    let steps = [150, 300, 500, 1000, 2500, 5000, 10000, 25000]
     var k = 0
     while k < steps.high and steps[k] <= nodeLimit: inc k
     nodeLimit = if steps[k] > nodeLimit: steps[k] else: steps[0]
@@ -895,12 +913,14 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       let nh = if hitTest(mouseX, mouseY) >= 0: -1 else: nodeAt(mouseX, mouseY)
       if nh != hover or nh >= 0:
         hover = nh
+        hoverId = if nh >= 0: g.info[nh].id else: -1
         invalidate()
     return 0
   of WM_MOUSELEAVE:
     tracking = false
     if hover >= 0:
       hover = -1
+      hoverId = -1
       invalidate()
     return 0
   of WM_LBUTTONDOWN:
@@ -1013,6 +1033,9 @@ proc initFonts() =
 
 proc main() =
   stage("main entered")
+  if existsEnv("ENTITYMESH_SIM_NODES"):
+    try: simNodes = parseInt(getEnv("ENTITYMESH_SIM_NODES"))
+    except ValueError: discard
   discard SetProcessDpiAwarenessContext(cast[HANDLE](-4))
   var wc: WNDCLASSEXW
   wc.cbSize = UINT(sizeof(wc))
