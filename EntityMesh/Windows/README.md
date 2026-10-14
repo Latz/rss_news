@@ -82,10 +82,34 @@ frame-time breakdown to `%TEMP%\entitymesh_trace.txt`).
   down or the kinetic energy has stayed low. A drag or a new snapshot reheats only as much as needed (nodes that were
   there keep their position, new ones start next to a neighbour).
 * **QuadTree** (`quadtree.nim`): one pool, rebuilt each tick bottom-up (Morton sort + prefix sums: 25k nodes 15 -> 5 ms), serves both the repulsion and the hover/click test.
-* **Parallel repulsion** (`parrepulse.nim`): from 2000 nodes on, the repulsion loop is split into chunks of 256 nodes and worked off by a pool of (cores - 1) sleeping threads plus the caller. The result is bit-identical to the serial loop. Measured on 4 cores, 25k nodes: tick 64 -> 28 ms (the rest - tree build, edges, integration - is serial). `EM_THREADS=n` limits the threads in `tests/bench_tick.nim`.
-* **Satellites**: only the strongest `ENTITYMESH_SIM_NODES` (default 3000) nodes are simulated. The rest (snapshot order = rank) hangs on its strongest simulated neighbour at a fixed offset, is not simulated and fades in between zoom 0.9 and 1.2. Default `ENTITYMESH_MAX_NODES` is 5000; the N key goes up to 25000. 25k nodes: tick 28 -> 2.8 ms (`EM_SIM=n` in `bench_tick`).
-* **Incremental snapshot** (`store.loadSnapshot`): the relation rows are append-only, so their per-pair sums are kept in an `EdgeCache`, decayed to the new time, and only rows added since the last call are read (full rescan every 30 min or when the row count does not match). Names are read only for the nodes that make the cut. Pairs and entities live in dense slots (arrays instead of hash tables), the 48 h heat comes from a cached window of recent rows, the edge list needs no sort. 25k nodes: ~0.9 s -> ~0.09 s per snapshot (first one ~0.7 s).
-* **Throttled progress snapshots** (`worker.publishSoon`): snapshots that only report progress (every ~1000 articles of a backlog, after each AI batch) are skipped while the last one is younger than max(2 s, 5x its build time) and posted at the next quiet moment (`flushPublish`). Final snapshots (end of analysis, commands) are never delayed.
+
+## Performance for large graphs
+
+Measured on a synthetic database (24 662 nodes, 99 038 edges, 4 cores).
+
+* **Parallel repulsion** (`parrepulse.nim`): from 2000 nodes on, the Barnes-Hut repulsion is split into chunks of 256 nodes and worked off by a pool of (cores - 1) sleeping threads plus the caller. The result is bit-identical to the serial loop. Tick 64 -> 28 ms. `EM_THREADS=n` limits the threads in `../common/tests/bench_tick.nim`.
+* **Bottom-up quadtree** (`quadtree.nim`): built from a Morton-code sort (radix sort) and prefix sums instead of inserting point by point. Build time 15 -> 5 ms; the cells are the same as before.
+* **Simulated core + satellites**: only the strongest `ENTITYMESH_SIM_NODES` nodes (default 3000) are simulated. The snapshot is sorted by rank, so they are a prefix of the node arrays. All other nodes hang on their strongest simulated neighbour at a fixed offset and move with it. Tick for 24 662 nodes: 28 -> 2.8 ms.
+  * Satellites fade in between zoom 0.9 and 1.2 (`RevealZoom`), with a label budget of their own so that they appear one after the other.
+  * A selected satellite and the neighbourhood of the focus are shown at any zoom (selecting one zooms out to its relations).
+  * Hover and click work on visible satellites.
+* **Incremental snapshots** (`store.loadSnapshot`): the relation rows are append-only, so the per-pair sums are cached (`EdgeCache`), decayed to the new time, and only rows added since the last call are read. Entities live in dense slots (arrays instead of hash tables), the 48 h heat comes from a cached window of recent rows, names are read only for the nodes that make the cut. The cache is rebuilt every 30 min or when the row count does not match. Snapshot ~0.9 s -> ~0.09 s (the first one stays at ~0.7 s).
+* **Throttled progress snapshots** (`worker.publishSoon`): snapshots that only report progress (every ~1000 articles of a backlog, after each AI batch) are skipped while the last one is younger than max(2 s, 5x its build time) and posted at the next quiet moment. Final snapshots are never delayed.
+
+## View and limits
+
+* The first view and `F` frame the 400 strongest nodes (`FitNodes`); all 25k would shrink the hubs to specks. The periphery is a zoom-out away.
+* The header shows the zoom level and, while a graph is cut, "simulating the strongest N of M".
+* `ENTITYMESH_MAX_NODES` defaults to 5000 (was 500); the `N` key steps up to 25000.
+* Hover and selection survive a new snapshot (they are kept by entity id).
+* Per-frame allocations in `drawGraph` are gone (`near`, `placed`, `toDraw` are reused; label texts are clipped once).
+
+## Tests and tools
+
+* `../common/tests/test_graph.nim`: threaded vs. serial layout identical, bottom-up tree finds every point (also coincident ones), satellites ride along with their anchor.
+* `../common/tests/test_store.nim`: incremental snapshots equal one built from scratch.
+* `../common/tests/bench_tick.nim`: `EM_THREADS`, `EM_SIM`, an incremental `loadSnapshot` timing and the extent of the strongest nodes.
+* `.gitattributes` keeps `*.nim`, `*.md` etc. at CRLF.
 
 ## Entity extraction (`extract.nim`, `gazetteer.nim`)
 
@@ -104,8 +128,8 @@ article are additionally linked faintly (0.2). Per article at most 14 entities.
 
 Limits to know about: types of unlisted names are guesses (two capitalised English words -> PERSON, otherwise ORG),
 sports teams come out as ORG, German genitives (`Trumps`) are separate entities, and only the teaser/summary
-EchoChamber stores is analysed when an article has no body. `tests/inspect_db.nim <copy of matrix.db>` prints what
-comes out for a real database, `tests/tune_layout.nim` the layout quality numbers.
+EchoChamber stores is analysed when an article has no body. `../common/tests/inspect_db.nim <copy of matrix.db>` prints what
+comes out for a real database, `../common/tests/tune_layout.nim` the layout quality numbers.
 
 ## Measured (this machine: Windows 10, three GPU drivers, session over Remote Desktop)
 
@@ -114,7 +138,7 @@ comes out for a real database, `tests/tune_layout.nim` the layout quality number
 | first paint | < 100 ms | 300-370 ms (process start ~70, D3D11 / Direct2D / DirectComposition set-up ~200; the graph follows ~1 ms later, shown at once with the stored layout) |
 | idle CPU, layout settled | 0.0 % | 0.016 s over 30 s (one scheduler tick) |
 | memory, 500 entities / 212-node real database | < 20 MB | 33 MB private; working set trims to 13-15 MB when the layout sleeps (the D3D11 + Direct2D + DirectComposition runtime is most of it) |
-| memory, 25 000 entities / 100 000 edge rows | < 20 MB | 55 MB private (`tests/make_stress_db.nim`) |
+| memory, 25 000 entities / 100 000 edge rows | < 20 MB | 55 MB private (`../common/tests/make_stress_db.nim`) |
 | frame (draw + physics) at 500 nodes | 60+ fps | 4-8 ms of work; frames are paced by the display (this session: 32 Hz remote adapter) |
 | 5 000 nodes, 15 000 edges | | 8 ms per physics tick |
 | 25 000 nodes | | ~23 ms to draw (strongest 3 000 nodes / 3 500 edges), the layout needs ~40 s to settle |
@@ -125,16 +149,31 @@ default of 500 entities keeps everything interactive, `N` and `ENTITYMESH_MAX_NO
 
 ## Layout of the code
 
-    src/entitymesh.nim            window, input, painting (Direct2D), view
-    src/entitymesh/worker.nim     worker thread: feed backend (daemon / own fetch), database, analysis, snapshots, commands
-    src/entitymesh/config.nim     data folder, feeds.json, settings.json
-    src/entitymesh/store.nim      schema, incremental analysis, decayed snapshot, headlines
-    src/entitymesh/extract.nim    tokenizer, entity classification, relations
-    src/entitymesh/gazetteer.nim  word lists and alias tables
-    src/entitymesh/nav.nim        selection history (back / breadcrumbs), pure logic
-    src/entitymesh/graph.nim      graph in memory, force-directed layout, picking, layout persistence
-    src/entitymesh/quadtree.nim   Barnes-Hut quadtree
-    src/entitymesh/model.nim      shared types, decay
+The program is split three ways: `../common` holds everything both ports share, `Windows/src` only what is Windows
+specific (the Linux port is in `../Linux`). The shared application (`app.nim`) draws through `entitymesh/gfx` and talks
+to the window through `entitymesh/platform`; both exist once per platform.
+
+    ../common/src/entitymesh/app.nim        view, selection, history, painting, input handling (no window code)
+    ../common/src/entitymesh/worker.nim     worker thread: feed backend (daemon / own fetch), database, analysis, snapshots, commands
+    ../common/src/entitymesh/config.nim     data folder, feeds.json, settings.json
+    ../common/src/entitymesh/store.nim      schema, incremental analysis, decayed snapshot, headlines
+    ../common/src/entitymesh/extract.nim    tokenizer, entity classification, relations
+    ../common/src/entitymesh/gazetteer.nim  word lists and alias tables
+    ../common/src/entitymesh/nav.nim        selection history (back / breadcrumbs), pure logic
+    ../common/src/entitymesh/graph.nim      graph in memory, force-directed layout, picking, layout persistence
+    ../common/src/entitymesh/quadtree.nim   Barnes-Hut quadtree
+    ../common/src/entitymesh/parrepulse.nim threaded repulsion
+    ../common/src/entitymesh/model.nim      shared types, decay
+    ../common/src/entitymesh/uitypes.nim    Color, Box, FontId, Key (the vocabulary of app / gfx / platform)
+    ../common/src/entitymesh/aiclient.nim, airate.nim, aitest.nim   the optional LLM rating
+    ../common/src/entitymesh/trace.nim      ENTITYMESH_TRACE
+    ../common/tests/                        unit tests and developer tools (`nimble test`)
+
+    src/entitymesh.nim            Win32 window: message loop, input -> app*, DPI, dark title bar
+    src/entitymesh/platform.nim   UI-thread messages, timers, worker wake-up, folder watch (the Windows half of the interface)
+    src/entitymesh/gfx.nim        Direct2D / DirectWrite primitives on the wingpu swapchain (the Windows half of gfx)
+    src/entitymesh/settingsdlg.nim  the AI settings dialog (native controls)
+    src/entitymesh/secret.nim     DPAPI for the API key
     src/entitymesh/sqlite.nim     winsqlite3.dll binding
     src/entitymesh/glass.nim      blur-behind switch (copy of Newsboard's)
     src/entitymesh/d2d.nim        Direct2D / DirectWrite vtable bindings (winim has none; copy of EchoChamber's)

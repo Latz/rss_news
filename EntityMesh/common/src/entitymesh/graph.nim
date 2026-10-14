@@ -35,6 +35,10 @@ type
     x*, y*, vx*, vy*: seq[float32]
     pinned*: seq[bool]
     radius*: seq[float32]
+    baseR*: seq[float32]         ## radiusOf per node (set by setSnapshot); the UI scales it with the zoom into `radius`
+    maxR*: float32               ## max of `radius`, kept up to date by setRadii
+    visSat*: seq[int32]          ## satellites that carry a label in the last frame; pick only tests these ...
+    visSatOk*: bool              ## ... once the UI has filled the list
     edges*: seq[EdgeInfo]
     asOf*: int64
     k*: float32
@@ -47,7 +51,7 @@ type
     treeStale: bool              ## the nodes moved by at most `temp` since the tree was built: good enough for picking
     calm: int
     fx, fy, pfx, pfy, mass: seq[float32]       ## forces now / one tick ago, inertia (heavier = more edges)
-    adjStart, adjEdge: seq[int32]
+    adjStart*, adjEdge*, adjOther*: seq[int32]   ## edges of node i: adjEdge[adjStart[i] ..< adjStart[i+1]], the node at their other end in adjOther
     anchor: seq[int32]           ## satellite: the simulated node it hangs on (-1: fixed place, offX/offY are absolute)
     offX, offY: seq[float32]     ## satellite: offset from its anchor
     cand: seq[int32]
@@ -71,6 +75,15 @@ proc kick*(g: var Graph, heat = 1'f32) =
   g.ticks = 0
   g.temp = max(g.temp, g.k * StartTemp * heat)
 
+proc setRadii*(g: var Graph, zoom: float32) =
+  ## Node discs have a screen size that grows slower than the zoom; `radius` is in world units for picking.
+  let sq = sqrt(zoom)
+  g.maxR = 0
+  for i in 0 ..< g.n:
+    let r = clamp(g.baseR[i] * sq, 3'f32, 46'f32) / zoom
+    g.radius[i] = r
+    g.maxR = max(g.maxR, r)
+
 proc buildAdjacency(g: var Graph) =
   g.adjStart = newSeq[int32](g.n + 1)
   for e in g.edges:
@@ -78,11 +91,14 @@ proc buildAdjacency(g: var Graph) =
     inc g.adjStart[e.b + 1]
   for i in 0 ..< g.n: g.adjStart[i + 1] += g.adjStart[i]
   g.adjEdge = newSeq[int32](g.edges.len * 2)
+  g.adjOther = newSeq[int32](g.edges.len * 2)
   var fill = g.adjStart
   for ei, e in g.edges:
     g.adjEdge[fill[e.a]] = int32(ei)
+    g.adjOther[fill[e.a]] = int32(e.b)
     inc fill[e.a]
     g.adjEdge[fill[e.b]] = int32(ei)
+    g.adjOther[fill[e.b]] = int32(e.a)
     inc fill[e.b]
 
 iterator incident*(g: Graph, i: int): int =
@@ -159,9 +175,15 @@ proc setSnapshot*(g: var Graph, s: Snapshot) =
   g.pfx = newSeq[float32](g.n); g.pfy = newSeq[float32](g.n)
   g.pinned = newSeq[bool](g.n)
   g.radius = newSeq[float32](g.n)
+  g.baseR = newSeq[float32](g.n)
+  g.maxR = 0
+  g.visSat.setLen(0)
+  g.visSatOk = false
   var known = newSeq[bool](g.n)
   for i in 0 ..< g.n:
     g.radius[i] = radiusOf(g.info[i])
+    g.baseR[i] = g.radius[i]
+    g.maxR = max(g.maxR, g.radius[i])
     if g.info[i].id in old:
       (g.x[i], g.y[i]) = old[g.info[i].id]
       known[i] = true
@@ -264,8 +286,7 @@ proc pick*(g: var Graph, wx, wy, slack: float32, shown: openArray[bool] = []): i
   ## it, or -1. Candidates come from the quadtree; `shown` (optional) masks out hidden nodes.
   if g.n == 0: return -1
   if g.treeDirty or (g.treeStale and not g.active): g.ensureTree()
-  var maxR = 0'f32
-  for r in g.radius: maxR = max(maxR, r)
+  let maxR = g.maxR
   # while the layout runs the tree is one tick old (a rebuild per mouse move would cost as much as a tick); no node
   # has moved farther than the temperature since, so widening the query by it still finds every candidate
   g.tree.query(wx, wy, maxR + slack + (if g.treeStale: g.temp * 2 else: 0'f32), g.cand)
@@ -284,8 +305,11 @@ proc pick*(g: var Graph, wx, wy, slack: float32, shown: openArray[bool] = []): i
     if shown.len > 0 and not shown[i]: continue
     test(i)
   if shown.len > 0:                                    # satellites are not in the tree; only the visible ones count
-    for i in g.simN ..< g.n:
-      if shown[i]: test(i)
+    if g.visSatOk:
+      for c in g.visSat: test(int(c))
+    else:
+      for i in g.simN ..< g.n:
+        if shown[i]: test(i)
 
 proc selectNth(a: var seq[float32], k: int, first = 0) =
   ## Quickselect: afterwards a[k] is what a[k] would be in the sorted array (Hoare partition, median-of-three pivot).
@@ -323,8 +347,7 @@ proc bounds*(g: Graph, trim = 0'f32, first = high(int)): (float32, float32, floa
     let hi = m - 1 - lo
     xs.selectNth(lo); xs.selectNth(hi, lo + 1)      # the second pass leaves a[lo] alone: all to its right are >= it
     ys.selectNth(lo); ys.selectNth(hi, lo + 1)
-    var pad = 0'f32
-    for r in g.radius: pad = max(pad, r)
+    let pad = g.maxR
     return (xs[lo] - pad, ys[lo] - pad, xs[hi] + pad, ys[hi] + pad)
   var a = high(float32)
   var b = high(float32)

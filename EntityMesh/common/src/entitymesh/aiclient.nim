@@ -2,7 +2,7 @@
 ## out. Anthropic (Messages API), Gemini (generateContent) and the OpenAI-style /chat/completions of OpenAI, Mistral and
 ## compatible servers. Run it off the UI thread.
 import std/[strutils, json]
-import winhttp_backend, feedcore/httptypes
+import feedcore/[http, httptypes]
 import config
 
 type

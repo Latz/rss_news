@@ -3,7 +3,7 @@
 import std/strutils
 import winim/lean
 import winim/inc/shellapi
-import config, aitest
+import entitymesh/[config, aitest, platform]
 
 const
   idProv = 101
@@ -182,3 +182,8 @@ proc showAiSettings*(parent: HWND, cur: AiCfg, scale: float32): tuple[ok: bool, 
   DeleteObject(font)
   SetForegroundWindow(parent)
   if dlgOk: (true, dlgCfg) else: (false, cur)
+
+proc showAiSettings*(cur: AiCfg, done: proc (ok: bool, cfg: AiCfg) {.nimcall.}) =
+  ## The interface common/src/entitymesh/app.nim uses: modal, `done` is called when the dialog is closed.
+  let (ok, cfg) = showAiSettings(gHwnd, cur, gScale)
+  done(ok, cfg)

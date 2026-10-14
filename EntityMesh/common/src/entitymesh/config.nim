@@ -1,7 +1,8 @@
-## %APPDATA%\entitymesh\{entitymesh.db, feeds.json, settings.json, feedstate.json, feeds.db (the daemon's delivery),
-## layout.bin}. ENTITYMESH_DATA moves the whole folder (tests, a second profile), ENTITYMESH_DB only the database.
+## The data folder (Windows %APPDATA%\entitymesh, Linux ~/.local/share/entitymesh) holds {entitymesh.db, feeds.json,
+## settings.json, feedstate.json, feeds.db (the Windows daemon's delivery), layout.bin}. ENTITYMESH_DATA moves the whole
+## folder (tests, a second profile), ENTITYMESH_DB only the database.
 import std/[json, os]
-import secret
+import entitymesh/secret          # per platform (Windows/src, Linux/src)
 
 const AppName* = "entitymesh"
 
@@ -16,9 +17,14 @@ type
     glass*: bool              ## frosted-glass window (blur behind + translucent tint)
     glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
 
+proc appDataHome(): string =
+  ## Where the programs of this repository keep their data folders: %APPDATA% / $XDG_DATA_HOME.
+  when defined(windows): getEnv("APPDATA")
+  else: getEnv("XDG_DATA_HOME", getHomeDir() / ".local" / "share")
+
 proc dataDir*(): string =
   let env = getEnv("ENTITYMESH_DATA")
-  if env.len > 0: env else: getEnv("APPDATA") / AppName
+  if env.len > 0: env else: appDataHome() / AppName
 
 proc dataFile*(name: string): string = dataDir() / name
 
@@ -29,7 +35,7 @@ proc dbPath*(): string =
 proc matrixPath*(): string =
   ## EchoChamber's database, read as an additional source of articles. ENTITYMESH_MATRIX="" switches it off.
   if existsEnv("ENTITYMESH_MATRIX"): getEnv("ENTITYMESH_MATRIX")
-  else: getEnv("APPDATA") / "echochamber" / "matrix.db"
+  else: appDataHome() / "echochamber" / "matrix.db"
 
 proc layoutPath*(): string = dbPath().changeFileExt("") & ".layout"
 
@@ -37,6 +43,8 @@ proc writeFileAtomic(path, content: string) =
   createDir(path.parentDir)
   let tmp = path & ".tmp"
   writeFile(tmp, content)
+  when not defined(windows):
+    setFilePermissions(tmp, {fpUserRead, fpUserWrite})        # settings.json holds the API key
   moveFile(tmp, path)
 
 proc parseFeeds(path: string): seq[FeedCfg] =
@@ -72,7 +80,7 @@ proc loadFeeds*(): seq[FeedCfg] =
   if fileExists(own):
     result = parseFeeds(own)
     if result.len > 0: return
-  let echo = getEnv("APPDATA") / "echochamber" / "feeds.json"
+  let echo = appDataHome() / "echochamber" / "feeds.json"
   if not existsEnv("ENTITYMESH_DATA") and fileExists(echo): result = parseFeeds(echo)
   if result.len == 0:
     for (u, n) in defaultFeeds: result.add FeedCfg(url: u, name: n, enabled: true)
@@ -98,7 +106,7 @@ proc loadSettings*(): Settings =
 
 type
   AiCfg* = object
-    ## Optional LLM used to rate entities / relations. The key lives encrypted (DPAPI) under settings.json "ai".
+    ## Optional LLM used to rate entities / relations. The key lives under settings.json "ai" (Windows: encrypted with DPAPI).
     enabled*: bool
     provider*: string         ## "anthropic" | "openai" (any OpenAI-compatible endpoint) | "gemini" | "mistral"
     endpoint*, model*, apiKey*: string

@@ -1,7 +1,7 @@
 ## "Test connection": one cheap authenticated GET (the provider's model list - no tokens are spent) that proves the
 ## endpoint is reachable, the key is accepted and, as a bonus, that the configured model exists.
 import std/[strutils, json, monotimes, times, algorithm]
-import winhttp_backend
+import feedcore/http
 import config
 
 proc apiError(body: string): string =

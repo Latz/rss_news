@@ -2,7 +2,8 @@
 ## EntityMesh adds its own tables next to the `articles` table it reads (the schema of the spec, plus `em_processed`,
 ## which remembers which articles have been analysed). Owned by the worker thread; the UI never touches it.
 import std/[os, tables, json, algorithm, times, strutils, unicode, sets]
-import ./[sqlite, model, extract]
+import ./[model, extract]
+import entitymesh/sqlite                 # per platform (Windows/src, Linux/src)
 
 const Schema = """
 PRAGMA journal_mode = WAL;
@@ -112,7 +113,7 @@ type
     at: int64                        ## the time the weights in `pairs` are decayed to
     lastRow: int64                   ## highest rowid of entity_edges that is included
     fullAt*: int64                    ## when `pairs` was last built from scratch
-    rows: int64                      ## number of rows of entity_edges that are included (a smaller table = rows were deleted)
+    minRow: int64                    ## lowest rowid of entity_edges at the last full scan (a higher one = old rows were deleted)
     names: Table[int64, string]      ## entity names (canonical_name never changes)
 
   Store* = object
@@ -337,16 +338,15 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
   result.totalEntities = s.count("SELECT COUNT(*) FROM entities")
   result.articles = s.count("SELECT COUNT(*) FROM em_processed")
   let cache = s.edges
-  let mx = s.db.prepare("SELECT COALESCE(MAX(rowid), 0) FROM entity_edges")
-  var maxRow = 0'i64
-  if mx.step(): maxRow = mx.colInt(0)
-  finalize(mx)
-  let cnt = s.db.prepare("SELECT COUNT(*) FROM entity_edges WHERE rowid <= ?1")
-  cnt.bindInt(1, cache.lastRow)
-  var rowsNow = 0'i64
-  if cnt.step(): rowsNow = cnt.colInt(0)
-  finalize(cnt)
-  if cache.fullAt == 0 or now - cache.fullAt >= FullRescanSec or maxRow < cache.lastRow or rowsNow != cache.rows:
+  proc rowidEnd(fn: string): int64 =
+    ## MIN / MAX of the rowid are answered from the b-tree's ends (a COUNT(*) would walk all rows: 100+ ms at a million)
+    let st = s.db.prepare("SELECT COALESCE(" & fn & "(rowid), 0) FROM entity_edges")
+    if st.step(): result = st.colInt(0)
+    finalize(st)
+  let maxRow = rowidEnd("MAX")
+  let minRow = rowidEnd("MIN")
+  if cache.fullAt == 0 or now - cache.fullAt >= FullRescanSec or maxRow < cache.lastRow or minRow != cache.minRow:
+    cache.minRow = minRow
     cache.pairIdx.clear()
     cache.pairs.setLen(0)
     cache.recent.setLen(0)
@@ -396,9 +396,6 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
       if ts >= recentFrom: cache.recent.add RecentRow(ts: ts, a: slot(src), b: slot(dst), w: raw)
     finalize(st)
     cache.lastRow = maxRow
-    let c2 = s.db.prepare("SELECT COUNT(*) FROM entity_edges")
-    if c2.step(): cache.rows = c2.colInt(0)
-    finalize(c2)
 
   let nSlots = cache.slotOf.len
   # heat: the raw weight of the rows of the last 48 hours; rows that have left the window are dropped here

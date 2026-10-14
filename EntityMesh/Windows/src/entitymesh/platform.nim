@@ -1,0 +1,74 @@
+## Windows side of the platform interface that common/src/entitymesh (app, worker) imports by name: UI-thread
+## messages (posted to the window), timers, redraw requests, URLs, the worker's wake-up event, the watch on the matrix
+## folder and the switches that differ from Linux (blur-behind glass).
+import std/[os, strutils]
+import winim/lean
+import winim/inc/shellapi
+import feedbackend
+import entitymesh/uitypes
+
+const
+  glassAvailable* = true        ## blur-behind (Windows 10/11), see glass.nim
+  WM_NEW_DATA* = WM_APP + 1     ## the worker has something for the UI (worker.pollUi)
+
+var
+  gHwnd*: HWND
+  gScale* = 1'f32               ## DPI scale of the window (1 = 96 dpi)
+  wakeEvent: HANDLE
+  dirWatch: HANDLE = INVALID_HANDLE_VALUE
+
+proc postUi*() =
+  ## Callable from any thread.
+  discard PostMessageW(gHwnd, WM_NEW_DATA, 0, 0)
+
+proc setTimer*(id, ms: int) = discard SetTimer(gHwnd, UINT_PTR(id), UINT(ms), nil)   ## one shot: the window code kills it when it fires
+proc killTimer*(id: int) = discard KillTimer(gHwnd, UINT_PTR(id))
+
+proc requestRedraw*() = InvalidateRect(gHwnd, nil, FALSE)
+
+proc openUrl*(url: string) =
+  if url.startsWith("http://") or url.startsWith("https://"):   # feed data is untrusted: never ShellExecute other schemes
+    discard ShellExecuteW(0, "open", url, nil, nil, SW_SHOWNORMAL)
+
+proc trimMemory*() =
+  ## The layout sleeps: hand the pages that are not needed while idle back to the system.
+  discard SetProcessWorkingSetSize(GetCurrentProcess(), cast[SIZE_T](-1), cast[SIZE_T](-1))
+
+# ---- ingest worker ------------------------------------------------------------------------------
+proc workerInit*() = wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
+proc workerWake*() = discard SetEvent(wakeEvent)
+
+proc watchDir*(dir: string) =
+  ## Worker thread: from now on a change of a file in `dir` ends workerSleep with wkDir.
+  if dir.len == 0 or not dirExists(dir): return
+  dirWatch = FindFirstChangeNotificationW(newWideCString(dir), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE or FILE_NOTIFY_CHANGE_SIZE)
+
+proc workerSleep*(ms: int, push: int): WakeKind =
+  ## Sleeps until woken, the watched folder changes, the daemon's delivery event (`push` <> 0) signals or `ms` passed.
+  var hs: array[3, HANDLE]
+  var ks: array[3, WakeKind]
+  var n = 1
+  hs[0] = wakeEvent
+  ks[0] = wkOther
+  if dirWatch != INVALID_HANDLE_VALUE:
+    hs[n] = dirWatch
+    ks[n] = wkDir
+    inc n
+  if push != 0:
+    hs[n] = cast[HANDLE](push)
+    ks[n] = wkPush
+    inc n
+  let which = WaitForMultipleObjects(DWORD(n), addr hs[0], FALSE, DWORD(ms))
+  if which >= WAIT_OBJECT_0 and which < WAIT_OBJECT_0 + DWORD(n):
+    result = ks[int(which - WAIT_OBJECT_0)]
+    if result == wkDir: discard FindNextChangeNotification(dirWatch)
+  else: result = wkOther
+
+proc workerSettle*(ms: int) =
+  ## Sleeps `ms` or until a command wakes the worker.
+  discard WaitForSingleObject(wakeEvent, DWORD(ms))
+
+proc backendPush*(b: FeedBackend): int = int(b.wakeHandle())
+
+proc inboxMode*(a: AutoBackend): bool = a.daemonBackend.isRemote
+  ## An external daemon delivers its articles with the call; the local one writes into feeds.db.

@@ -12,5 +12,5 @@ requires "brotli >= 0.1.0"
 requires "unittest2 >= 0.3.0"  # test runner (tests only)
 
 task test, "Runs the unit tests":
-  for t in ["test_extract", "test_graph", "test_store", "test_nav", "test_config"]:
-    exec "nim c -r -d:release --hints:off --app:console --nimcache:build/cache_" & t & " tests/" & t & ".nim"
+  for t in ["extract", "graph", "store", "nav", "config"]:
+    exec "nim c -r -d:release --hints:off --app:console --nimcache:build/cache_test_" & t & " ../common/tests/test_" & t & ".nim"

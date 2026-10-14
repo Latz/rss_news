@@ -4,31 +4,28 @@
 ##              and from EchoChamber's matrix.db as an extra read-only source
 ##   analysis   every new article once: entities and relations into the database
 ##   snapshots  the strongest entities with their decayed edges, posted to the UI
-## Then it sleeps in WaitForMultipleObjects until a command, a fetch result, a change of the data folders or the next
+## Then it sleeps (platform.workerSleep) until a command, a fetch result, a change of the data folders or the next
 ## daemon poll is due. Nothing polls faster than the backend asks for.
 import std/[os, strutils, times, tables, sets, uri, algorithm]
-import winim/lean
 import feedcore/[fetcher, types, statestore]
 import feedbackend, feedadapter, feedsdb
 import ./[model, store, config, aiclient, airate]
+import ./uitypes
+import entitymesh/platform            # per platform (Windows/src, Linux/src)
 
-const
-  WM_NEW_DATA* = WM_APP + 1
-  UserAgent = "EntityMesh/0.1"
+const UserAgent = "EntityMesh/0.1"
 
 type
   WorkerArgs = object
-    hwnd, wake: int
     maxNodes, minMentions: int
 
   Ctx = ref object
-    hwnd: HWND
-    wake: HANDLE
     st: Store
     settings: Settings
     maxNodes, minMentions: int
     stats, shownStatus, fetchStatus: string
-    backend: FeedBackend
+    auto: AutoBackend
+    backend: FeedBackend             ## = auto
     ownFetching, refreshWanted, inFlight: bool
     urls: seq[string]
     names: Table[string, string]
@@ -51,7 +48,6 @@ type
 var
   uiChan*: Channel[UiMsg]
   cmdChan: Channel[Cmd]
-  wakeEvent: HANDLE
   thread: Thread[WorkerArgs]
 
 uiChan.open()
@@ -62,7 +58,7 @@ proc envInt(name: string, default: int): int =
   except ValueError: result = default
 
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
-  discard SetEvent(cast[HANDLE](ctx))
+  workerWake()
 
 proc hostOfUrl(url: string): string =
   try:
@@ -91,7 +87,7 @@ proc toArticle(r: DbArticle): NewArticle =
 # ---- talking to the UI ------------------------------------------------------------------------------------------------
 proc post(c: Ctx, m: sink UiMsg) =
   uiChan.send(m)
-  discard PostMessageW(c.hwnd, WM_NEW_DATA, 0, 0)
+  postUi()
 
 proc aiActive(c: Ctx): bool = c.ai.enabled and c.ai.apiKey.len > 0 and c.ai.model.len > 0
 
@@ -213,7 +209,7 @@ proc aiStep(c: Ctx, now: int64): bool =
   c.aiStatus = c.aiLine()
 
 # ---- the backend ------------------------------------------------------------------------------------------------------
-proc newBackend(c: Ctx, feeds: seq[FeedCfg]): FeedBackend =
+proc newBackend(c: Ctx, feeds: seq[FeedCfg]): AutoBackend =
   ## The own fetch cycle stays in the loop below; the hooks only switch it on and off and hand it the feed list.
   var hooks: BuiltinHooks
   hooks.begin = proc() =
@@ -247,6 +243,12 @@ proc takeDaemonRows(c: Ctx, now: int64): int =
   result = c.st.addArticles(list, now)
   c.lastRowid = last
 
+proc takeInbox(c: Ctx, now: int64): int =
+  ## Articles that arrived with the daemon call itself (the Linux daemon has no feeds.db to share, a remote one neither).
+  var list: seq[NewArticle]
+  for r in c.auto.takeRemoteArticles(): list.add toArticle(r)
+  result = c.st.addArticles(list, now)
+
 proc finishFetch(c: Ctx, results: seq[FeedResult], now: int64): int =
   var ok, failed = 0
   var firstError = ""
@@ -271,7 +273,7 @@ proc startFetch(c: Ctx) =
   c.policy.bypassDisabled = c.refreshWanted
   var seen = initHashSet[string]()
   for u in c.st.knownUrls(): seen.incl u
-  if fetchAllAsync(c.urls, c.states, seen, c.policy, notifyWake, cast[int](c.wake)):
+  if fetchAllAsync(c.urls, c.states, seen, c.policy, notifyWake, 0):
     c.inFlight = true
     c.refreshWanted = false
     c.fetchStatus = "fetching " & $c.urls.len & " feeds…"
@@ -288,13 +290,8 @@ proc fileStamp(path: string): string =
     try: result.add $getFileSize(f) & "@" & $getLastModificationTime(f).toUnix & ";"
     except CatchableError: result.add "-;"
 
-proc watch(dir: string): HANDLE =
-  if dir.len == 0 or not dirExists(dir): return INVALID_HANDLE_VALUE
-  FindFirstChangeNotificationW(newWideCString(dir), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE or FILE_NOTIFY_CHANGE_SIZE)
-
 proc workerBody(a: WorkerArgs) =
-  let c = Ctx(hwnd: cast[HWND](a.hwnd), wake: cast[HANDLE](a.wake), maxNodes: a.maxNodes,
-              minMentions: a.minMentions, names: initTable[string, string](), matrixDirty: true)
+  let c = Ctx(maxNodes: a.maxNodes, minMentions: a.minMentions, names: initTable[string, string](), matrixDirty: true)
   try:
     c.settings = loadSettings()
     c.ai = loadAi()
@@ -302,13 +299,14 @@ proc workerBody(a: WorkerArgs) =
     c.st = openStore(dbPath())
   except CatchableError as e:
     uiChan.send(UiMsg(kind: umStatus, text: "Cannot open the database: " & e.msg))
-    discard PostMessageW(c.hwnd, WM_NEW_DATA, 0, 0)
+    postUi()
     return
   let feeds = loadFeeds()
   c.policy = FetchPolicy(timeoutSec: 15, maxItemsPerFeed: 60, maxAgeSeconds: c.settings.maxAgeDays * 86400,
                          bypassSchedule: true, notFoundThreshold: 8, baseIntervalSec: c.settings.refreshMinutes * 60,
                          userAgent: UserAgent, maxWorkers: 6)
-  c.backend = newBackend(c, feeds)
+  c.auto = newBackend(c, feeds)
+  c.backend = c.auto
 
   # the stored graph first: the first picture must not wait for the daemon probe (which may block for a moment)
   c.publish()
@@ -317,15 +315,7 @@ proc workerBody(a: WorkerArgs) =
   c.nextRefresh = getTime()
 
   let mx = matrixPath()
-  let watchMx = if mx.len > 0: watch(mx.parentDir) else: INVALID_HANDLE_VALUE
-  var handles: array[3, HANDLE]
-  var kinds: array[3, int]                      # 0 command, 2 matrix folder (the daemon's deliveries are found by its status poll)
-  var nHandles = 0
-  for (h, kind) in [(c.wake, 0), (watchMx, 2)]:
-    if h != INVALID_HANDLE_VALUE:
-      handles[nHandles] = h
-      kinds[nHandles] = kind
-      inc nHandles
+  if mx.len > 0: watchDir(mx.parentDir)            # the daemon's deliveries are found by its status poll
 
   var quit = false
   var dirty = false
@@ -368,7 +358,11 @@ proc workerBody(a: WorkerArgs) =
           c.postStatus()
       # --- the feeddaemon: new articles are in feeds.db; take them, then acknowledge exactly that far
       let polled = c.backend.pollForNew()
-      if polled.newData or (polled.modeChanged and c.backend.mode == fmDaemon):
+      if c.backend.mode == fmDaemon and inboxMode(c.auto):
+        if polled.newData:
+          discard c.takeInbox(now)
+          c.backend.acknowledge(polled.upTo)
+      elif polled.newData or (polled.modeChanged and c.backend.mode == fmDaemon):
         discard c.takeDaemonRows(now)
         if polled.newData: c.backend.acknowledge(polled.upTo)
       if c.matrixDirty:
@@ -415,30 +409,19 @@ proc workerBody(a: WorkerArgs) =
         c.flushPublish()                                     # no AI work now: post what was held back
     except CatchableError as e:
       c.post(UiMsg(kind: umStatus, text: "Database error: " & e.msg))
-      discard WaitForSingleObject(c.wake, 5000)          # busy / locked: try again soon
+      workerSettle(5000)                                 # busy / locked: try again soon
 
     # --- sleep until something happens
-    var waitMs = DWORD(c.backend.waitMs())
+    var waitMs = c.backend.waitMs()
     if c.aiMore: waitMs = 200
     if c.ownFetching and not c.inFlight:
-      waitMs = min(waitMs, DWORD(max(1000'i64, min((c.nextRefresh - getTime()).inMilliseconds, 3_600_000'i64))))
-    var hs = handles                                    # + the daemon's delivery event (push), when it offers one
-    var ks = kinds
-    var n = nHandles
-    let push = c.backend.wakeHandle()
-    if push != 0 and n < hs.len:
-      hs[n] = push
-      ks[n] = 3
-      inc n
-    let which = WaitForMultipleObjects(DWORD(n), addr hs[0], FALSE, waitMs)
-    if which >= WAIT_OBJECT_0 and which < WAIT_OBJECT_0 + DWORD(n):
-      let k = ks[int(which - WAIT_OBJECT_0)]
-      if k == 3: c.backend.pollSoon()                   # the daemon delivered: ask for the status right away
-      elif k != 0:
-        discard FindNextChangeNotification(hs[int(which - WAIT_OBJECT_0)])
-        if k == 2: c.matrixDirty = true
-        discard WaitForSingleObject(c.wake, 1500)        # let a burst of writes finish (a command ends the wait early)
-  if watchMx != INVALID_HANDLE_VALUE: discard FindCloseChangeNotification(watchMx)
+      waitMs = min(waitMs, int(max(1000'i64, min((c.nextRefresh - getTime()).inMilliseconds, 3_600_000'i64))))
+    case workerSleep(waitMs, backendPush(c.backend))
+    of wkPush: c.backend.pollSoon()                     # the daemon delivered: ask for the status right away
+    of wkDir:
+      c.matrixDirty = true
+      workerSettle(1500)                                # let a burst of writes finish (a command ends the wait early)
+    of wkOther: discard
   c.st.close()
 
 proc workerMain(a: WorkerArgs) {.thread.} =
@@ -446,14 +429,14 @@ proc workerMain(a: WorkerArgs) {.thread.} =
   {.cast(gcsafe).}:
     workerBody(a)
 
-proc startWorker*(hwnd: HWND) =
-  wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
-  createThread(thread, workerMain, WorkerArgs(hwnd: cast[int](hwnd), wake: cast[int](wakeEvent),
+proc startWorker*() =
+  workerInit()
+  createThread(thread, workerMain, WorkerArgs(
     maxNodes: max(10, envInt("ENTITYMESH_MAX_NODES", 5000)), minMentions: max(1, envInt("ENTITYMESH_MIN_MENTIONS", 2))))
 
 proc sendCmd*(c: Cmd) =
   cmdChan.send(c)
-  discard SetEvent(wakeEvent)
+  workerWake()
 
 proc pollUi*(): tuple[ok: bool, msg: UiMsg] =
   let r = uiChan.tryRecv()
