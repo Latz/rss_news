@@ -5,9 +5,12 @@ import std/[os, times, strutils]
 import entitymesh/[store, model, graph]
 
 template timeit(label: string, reps: int, body: untyped) =
-  let t0 = epochTime()
-  for _ in 0 ..< reps: body
-  echo label.alignLeft(34), formatFloat((epochTime() - t0) * 1000 / reps.float, ffDecimal, 3), " ms"
+  var best = high(float)
+  for _ in 0 ..< reps:
+    let t0 = epochTime()
+    body
+    best = min(best, epochTime() - t0)
+  echo label.alignLeft(34), formatFloat(best * 1000, ffDecimal, 3), " ms"      # the fastest repetition: robust against a busy machine
 
 import entitymesh/parrepulse
 repulseThreads = (if existsEnv("EM_THREADS"): parseInt(getEnv("EM_THREADS")) else: 0)
@@ -19,7 +22,10 @@ echo "now ", now
 var snap: Snapshot
 timeit "loadSnapshot", 1: snap = s.loadSnapshot(now, maxNodes)
 var g: Graph
-timeit "loadSnapshot (incremental)", 3: discard s.loadSnapshot(now + 5, maxNodes)
+var inc = 5
+timeit "loadSnapshot (incremental)", 8:
+  inc += 5                                                 # time passes between the snapshots, as it does in the program
+  discard s.loadSnapshot(now + inc, maxNodes)
 timeit "setSnapshot", 1: g.setSnapshot(snap)
 echo "nodes ", g.n, "  edges ", g.edges.len
 for _ in 0 ..< 20: discard g.tick(now)
