@@ -11,7 +11,7 @@ import feedcore/types as fc
 import feedadapter, feedbackend, feedsdb
 import db/[paper_repo, winsqlite]
 import engine/[scorer, summarizer]
-import types
+import types, topics
 
 const DaemonAppId* = "paperradar"
 
@@ -194,15 +194,19 @@ proc toPaper*(e: RawEntry, cfg: ScoreConfig, nowUnix: int64): tuple[key: string,
 
 # ---- storing ---------------------------------------------------------------------------------------------
 
-proc storeEntries*(db: Db, cfg: ScoreConfig, entries: seq[RawEntry]): int =
-  ## Scores, summarizes and stores the entries in one transaction; returns the number of new papers.
+proc storeEntries*(db: Db, cfg: ScoreConfig, entries: seq[RawEntry], watched: seq[Topic] = @[]): int =
+  ## Scores, summarizes and stores the entries in one transaction; returns the number of new papers. Papers that match
+  ## a watched topic are recorded as unseen matches.
   let now = getTime().toUnix
   db.execScript("BEGIN;")
   try:
     for e in entries:
       if e.title.len == 0 or (e.link.len == 0 and e.guid.len == 0): continue
       let (key, p) = toPaper(e, cfg, now)
-      if upsertPaper(db, key, p, now).isNew: inc result
+      let (id, isNew) = upsertPaper(db, key, p, now)
+      if isNew: inc result
+      let hits = matchTopics(watched, p.title, p.abstractRaw, p.category)
+      if hits.len > 0: db.setWatch(id, hits, false)
     db.execScript("COMMIT;")
   except DbError:
     db.execScript("ROLLBACK;")
@@ -213,10 +217,10 @@ proc toEntry*(row: DbArticle): RawEntry =
            body: if row.content.len > 0: row.content else: row.summary,
            published: if row.publishedAt > 0: row.publishedAt else: row.fetchedAt)
 
-proc ingestDaemonRows*(db: Db, cfg: ScoreConfig, rows: seq[DbArticle]): int =
+proc ingestDaemonRows*(db: Db, cfg: ScoreConfig, rows: seq[DbArticle], watched: seq[Topic] = @[]): int =
   var entries: seq[RawEntry]
   for row in rows: entries.add toEntry(row)
-  storeEntries(db, cfg, entries)
+  storeEntries(db, cfg, entries, watched)
 
 # ---- the feed list: feeds.txt <-> own table <-> daemon ----------------------------------------------------
 
@@ -315,7 +319,7 @@ proc toEntries*(items: seq[fc.FeedItem], feedUrl: string): seq[RawEntry] =
                         categories: it.categories,
                         published: if it.publishedTime.toUnix > 0: it.publishedTime.toUnix else: 0)
 
-proc fetchAll*(db: Db, cfg: ScoreConfig, timeoutMs = 15_000): FetchReport =
+proc fetchAll*(db: Db, cfg: ScoreConfig, watched: seq[Topic] = @[], timeoutMs = 15_000): FetchReport =
   ## Fetches every enabled feed sequentially over one WinHTTP session. Runs on a worker thread with its own `db`.
   var session: HttpSession
   try:
@@ -328,7 +332,7 @@ proc fetchAll*(db: Db, cfg: ScoreConfig, timeoutMs = 15_000): FetchReport =
         if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
         let parsed = parser.parseFeed(resp.body, resp.headers.getOrDefault("content-type", ""), feedUrl = f.url)
         if not parsed.ok: raise newException(IOError, if parsed.error.len > 0: parsed.error else: "not a feed")
-        result.added += storeEntries(db, cfg, toEntries(parsed.items, f.url))
+        result.added += storeEntries(db, cfg, toEntries(parsed.items, f.url), watched)
       except CatchableError as e:
         inc result.failed
         if result.firstError.len == 0:

@@ -18,10 +18,10 @@ the vault. `Enter` opens the PDF, `v` reveals it in Explorer, `a` opens the slid
 
     nim c -d:release -o:paperradar.exe src/paperradar.nim
     paperradar.exe                          # run
-    paperradar.exe --selftest               # 800 sample papers: windowing, search, inspector, Enter/v (shell calls only logged)
+    paperradar.exe --selftest               # 800 sample papers: windowing, search, inspector, Enter/v, watched topics (shell calls only logged)
     paperradar.exe --shot out.bmp           # same + screenshot
     paperradar.exe --download-test 1706.03762   # fetch one arXiv PDF into a temp vault (network)
-    nimble test                             # t_model, t_scorer, t_summarizer, t_repo, t_vault, t_ingest
+    nimble test                             # t_model, t_scorer, t_summarizer, t_repo, t_vault, t_ingest, t_topics
 
 ## Data flow
 
@@ -31,7 +31,9 @@ the vault. `Enter` opens the PDF, `v` reveals it in Explorer, `a` opens the slid
                                                                           └─> downloader ─> PaperVault\<year>\<category>\
 
 * **Daemon:** app id `paperradar`, work dir `%APPDATA%\PaperRadar`, rows read from `feeds.db` after the position kept
-  in the `meta` table. **No daemon** (or `"feedDaemon": "never"`): the program fetches `feeds.txt` itself.
+  in the `meta` table. **No daemon** (or `"feedDaemon": "never"`): the program fetches `feeds.txt` itself. **Empty database** at
+  start (first run, deleted database, or feeds the daemon already delivered to an earlier registration): one own fetch
+  fills it, because the daemon only delivers what it has not delivered before.
 * `%APPDATA%\PaperRadar\feeds.txt` lists the feeds (created with arXiv cs.SE/cs.PL/cs.CR/cs.DB examples; HAL, bioRxiv and PubMed
   lines are in it as comments, see "Feed sources").
 * A paper is identified by arXiv id, else DOI, else HAL id, else guid/link/title; the same paper in two feeds or a new arXiv
@@ -78,7 +80,32 @@ default viewer; if it is not in the vault yet it is downloaded first and opened 
 (no file: opens the paper's vault folder, else the vault). The database follows the disk: a PDF the user deleted makes the
 paper pending again.
 `/` search (FTS5 over title, authors, DOI, arXiv id; words match as prefixes, "10.1145/3600062" as a phrase; Enter keeps
-the filter, Esc drops it), `c` cycles the category filter, `Esc` clears filters, `q` quits.
+the filter, Esc drops it), `c` cycles the category filter, `w`/`s`/`m`/`x` watch topics (see "Watched topics"), `Esc` clears
+filters, `q` quits.
+
+## Watched topics
+
+PaperRadar can watch topics and tell you about new matches.
+
+1. Search with `/` (for example `memory safety`), press `Enter`, then press **`s`**: the search becomes a topic (named like
+   the search; an active category filter is saved with it).
+2. Papers that arrive later and match get an **amber dot** before the title. The status bar shows
+   `watch: 3 new (memory safety 2, fuzzing 1)`, the window title says `PaperRadar — 3 new in watched topics`, and the
+   taskbar button flashes (only while the window is not in front).
+3. **`w`** cycles the topic filter: all watched topics, each topic, off. `Esc` clears it together with the other filters.
+4. The dot goes away when you look at the paper: it is opened in the inspector (`a`), or you press `Enter` or `v` on it. **`m`**
+   marks everything the current view lists as seen.
+5. To add a term to a topic: select it with `w`, search for the term, press `s`. A topic matches when **any** of its terms
+   matches. **`x`** stops watching the selected topic (press twice within 5 s).
+
+**Matching rule.** A term is a few words; it matches a paper when every word starts a word in the **title or abstract**
+(case-insensitive, umlauts included, so `fuzz` finds "Fuzzing" and `speicher` finds "Speichersicherheit"). This is the
+search box's prefix rule, but the search only looks at title, authors and ids, a topic also at the abstract. A saved
+category filter must be among the paper's categories. Up to 30 topics.
+
+Papers that are already stored when a topic is created (or a term is added) are matched too, but count as **seen**: they
+are listed under `w`, they do not light up. Only papers that arrive afterwards produce dots, counters and flashing. Topics
+and matches live in `paperradar.db` (tables `topics`, `watch`).
 
 ## Vault
 

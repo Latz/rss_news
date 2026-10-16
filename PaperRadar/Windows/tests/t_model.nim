@@ -165,3 +165,21 @@ suite "inspector":
     discard s.onChar('a', 1000)
     check s.gridHeight(1000) == 660
     check s.selectedRow >= s.scrollOffset and s.selectedRow < s.scrollOffset + visibleRows(s.gridHeight(1000))
+
+suite "watch keys":
+  test "s, w, x, m":
+    var s = newGridState(5)
+    check s.onChar('w', 1000) == gaCycleTopic
+    check s.onChar('s', 1000) == gaSaveTopic
+    check s.onChar('x', 1000) == gaRemoveTopic
+    check s.onChar('m', 1000) == gaMarkSeen
+  test "they are plain letters while typing a search":
+    var s = newGridState(5)
+    discard s.onChar('/', 1000)
+    for c in "swxm": check s.onChar(c, 1000) == gaQueryChanged
+    check s.searchQuery == "swxm"
+  test "escape clears the topic filter together with the others":
+    var s = newGridState(5)
+    s.activeTopic = "Rust"
+    check s.onKey(VkEscape, 1000) == gaQueryChanged and s.activeTopic == ""
+    check s.onKey(VkEscape, 1000) == gaNone

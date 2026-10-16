@@ -28,6 +28,10 @@ type
     gaToggleAbstract   ## a: inspector shows the gist or the full abstract
     gaQueryChanged     ## the search text changed: reload the rows
     gaCycleCategory    ## c: next category filter
+    gaCycleTopic       ## w: next watched-topic filter
+    gaSaveTopic        ## s: save the search as a watched topic (or add it as a term to the active topic)
+    gaRemoveTopic      ## x: stop watching the active topic (the program asks for a second press)
+    gaMarkSeen         ## m: everything in the view counts as looked at
     gaClose            ## q
 
   Span* = tuple[l, r: float32]
@@ -118,6 +122,10 @@ func onChar*(s: var PaperGridState, c: char, heightDip: float32): GridAction =
       gaToggleAbstract
   of 'v': gaReveal
   of 'c': gaCycleCategory
+  of 'w': gaCycleTopic
+  of 's': gaSaveTopic
+  of 'x': gaRemoveTopic
+  of 'm': gaMarkSeen
   of '/':
     s.searching = true
     gaRedraw
@@ -147,9 +155,10 @@ func onKey*(s: var PaperGridState, vk: int, heightDip: float32): GridAction =
     elif s.inspectorOpen:
       s.inspectorOpen = false
       gaRedraw
-    elif s.searchQuery.len > 0 or s.activeFilterCategory.len > 0:
+    elif s.searchQuery.len > 0 or s.activeFilterCategory.len > 0 or s.activeTopic.len > 0:
       s.searchQuery = ""
       s.activeFilterCategory = ""
+      s.activeTopic = ""
       gaQueryChanged
     else: gaNone
   else: gaNone

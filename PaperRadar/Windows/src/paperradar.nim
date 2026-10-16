@@ -19,7 +19,7 @@ import db/paper_repo
 import engine/[downloader, scorer, vault]
 import ui/[gridmodel, viewport]
 import ui/win32/com
-import types
+import types, topics
 
 const
   WmLink = WM_APP + 2
@@ -52,6 +52,10 @@ var
   openAfter = 0'i64            ## the paper whose PDF is fetched because Enter was pressed: opened on arrival
   dryShell = false             ## self test: shell commands are logged, not run
   shellLog: seq[string]
+  watched: seq[Topic]          ## the watched topics; the fetch thread only reads it
+  removeTopicName = ""         ## topic the user asked to stop watching once (x); the second press confirms
+  removeTopicAt = 0'i64
+  watchBeforeFetch = 0
 
 fetchDone.open()
 
@@ -80,6 +84,13 @@ proc localPdf(p: PaperItem): string =
 
 # ---- rows ------------------------------------------------------------------------------------------------
 
+proc flashIfAway() =
+  ## The taskbar button flashes until the window is in front again (only when it is not in front now).
+  if GetForegroundWindow() == v.hwnd: return
+  var fi = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: v.hwnd, dwFlags: DWORD(FLASHW_TRAY or FLASHW_TIMERNOFG),
+                      uCount: 0, dwTimeout: 0)
+  discard FlashWindowEx(addr fi)
+
 proc refreshInfo() =
   var parts: seq[string]
   if sourceText.len > 0: parts.add sourceText
@@ -87,7 +98,15 @@ proc refreshInfo() =
     parts.add "PDF " & $dlDone & "/" & $dlTotal & (if dlFailed > 0: " (" & $dlFailed & " failed)" else: "")
   if dlLastError.len > 0 and dlFailed > 0: parts.add dlLastError
   if v.state.activeFilterCategory.len > 0: parts.add "cat:" & v.state.activeFilterCategory
+  if v.state.activeTopic.len > 0: parts.add "topic:" & (if v.state.activeTopic == "*": "all watched" else: v.state.activeTopic)
+  let fresh = repo.watchNewTotal()
+  if fresh > 0:
+    var per: seq[string]
+    for s in repo.watchSummary():
+      if s.fresh > 0: per.add s.topic & " " & $s.fresh
+    parts.add "watch: " & $fresh & " new (" & per.join(", ") & ")"
   v.info = parts.join(" · ")
+  discard SetWindowTextW(v.hwnd, if fresh > 0: "PaperRadar — " & $fresh & " new in watched topics" else: "PaperRadar")
   v.invalidate()
 
 proc loadWindow() =
@@ -106,6 +125,7 @@ proc reload() =
 proc resetQuery() =
   query.text = v.state.searchQuery
   query.category = v.state.activeFilterCategory
+  query.topic = v.state.activeTopic
   v.state.selectedRow = 0
   v.state.scrollOffset = 0
   reload()
@@ -151,7 +171,7 @@ proc onDownloads() =
 
 # ---- new data --------------------------------------------------------------------------------------------
 
-proc afterNewData(added: int) =
+proc afterNewData(added: int, watchBefore = -1) =
   if added <= 0: return
   let before = v.state.totalItems
   let wasScrolled = v.state.scrollOffset > 0
@@ -164,6 +184,7 @@ proc afterNewData(added: int) =
     loadWindow()
   queueDownloads(1)
   refreshInfo()
+  if watchBefore >= 0 and repo.watchNewTotal() > watchBefore: flashIfAway()   # new matches of a watched topic
 
 proc rescoreIfStale() =
   ## Recency decays and the user may edit weights: scores are recomputed when the config changed or an hour passed.
@@ -184,7 +205,7 @@ proc fetchMain(path: string) {.thread.} =
     try:
       let db = openRepo(path)
       db.initFeeds()
-      rep = fetchAll(db, scoreCfg)
+      rep = fetchAll(db, scoreCfg, watched)
       db.close()
     except CatchableError as e:
       rep.failed = 1
@@ -194,6 +215,7 @@ proc fetchMain(path: string) {.thread.} =
 
 proc startFetch() =
   if fetchBusy.exchange(true): return
+  watchBeforeFetch = repo.watchNewTotal()
   sourceText = "built-in fetch running ..."
   refreshInfo()
   createThread(fetchThread, fetchMain, repoPath)
@@ -204,7 +226,7 @@ proc onFetched() =
   let rep = fetchDone.tryRecv().msg
   sourceText = if rep.failed > 0 and rep.firstError.len > 0: "built-in fetch · error: " & rep.firstError
                else: "built-in fetch · " & $rep.fetched & " feeds"
-  afterNewData(rep.added)
+  afterNewData(rep.added, watchBeforeFetch)
   refreshInfo()
 
 # ---- feeds and daemon -------------------------------------------------------------------------------------
@@ -230,17 +252,99 @@ proc onLinkEvents() =
     if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
       let (rows, last) = drainDaemonRows(appDataDir() / "feeds.db", daemonRowid)
       daemonRowid = last
-      let added = repo.ingestDaemonRows(scoreCfg, rows)
+      let watchBefore = repo.watchNewTotal()
+      let added = repo.ingestDaemonRows(scoreCfg, rows, watched)
       repo.setMeta("daemon_rowid", $daemonRowid)
       if ev.newData: linkAck(ev.upTo)           # only after the rows are committed
-      afterNewData(added)
+      afterNewData(added, watchBefore)
     refreshInfo()
+
+# ---- watched topics --------------------------------------------------------------------------------------
+
+proc markSeen(id: int64) =
+  ## The paper was looked at: its unseen topic matches count as seen (grid dot, counters and title follow).
+  repo.markWatchSeen(id)
+  for i in 0 ..< v.items.len:
+    if v.items[i].id == id: v.items[i].watchNew = false
+  refreshInfo()
+
+proc cycleTopic(vp: Viewport) =
+  ## w: no filter -> any watched topic -> each topic -> no filter.
+  if watched.len == 0:
+    vp.status = "no watched topics yet: search with /, then press s to watch it"
+    return
+  var names = @["", "*"]
+  for t in watched: names.add t.name
+  let i = names.find(vp.state.activeTopic)        # unknown name (topic gone): -1 -> first entry
+  vp.state.activeTopic = names[(i + 1) mod names.len]
+  resetQuery()
+
+proc hasTopic(name: string): bool =
+  for t in watched:
+    if t.name.toLowerAscii == name.toLowerAscii: return true
+
+proc saveTopic(vp: Viewport) =
+  ## s: the search text becomes a new topic, or another term of the topic that is selected with w.
+  let text = vp.state.searchQuery.splitWhitespace.join(" ")
+  if text.len == 0:
+    vp.status = "type a search first (/), then press s to watch it"
+    return
+  let active = vp.state.activeTopic
+  if active == "*":
+    vp.status = "pick one topic with w to add a term to it, or clear the topic filter (Esc) to create a new topic"
+  elif active.len > 0:
+    if repo.addTermToTopic(active, text):
+      watched = repo.listTopics
+      var n = 0
+      for t in watched:
+        if t.name.toLowerAscii == active.toLowerAscii: n = repo.rematchTopic(t)
+      vp.status = "added '" & text & "' to '" & active & "': " & $n & " papers match the topic (shown as seen)"
+    else:
+      vp.status = "'" & active & "' already has the term '" & text & "'"
+  else:
+    let t = Topic(name: cleanTopicName(text), terms: @[text], category: vp.state.activeFilterCategory)
+    if repo.addTopic(t):
+      watched = repo.listTopics
+      let n = repo.rematchTopic(t)
+      vp.status = "watching '" & t.name & "': " & $n & " papers match so far (shown as seen), new ones get a dot (w filters)"
+    elif hasTopic(t.name):
+      vp.status = "already watching '" & t.name & "' (select it with w, then s adds a term)"
+    else:
+      vp.status = "at most " & $MaxTopics & " watched topics: stop one with w, x"
+  refreshInfo()
+
+proc stopWatching(vp: Viewport) =
+  ## x: a second press within 5 s confirms.
+  let name = vp.state.activeTopic
+  if name.len == 0 or name == "*":
+    vp.status = "select a topic with w first, then press x to stop watching it"
+    return
+  let now = int64(GetTickCount64())
+  if removeTopicName == name and now - removeTopicAt < 5000:
+    repo.removeTopic(name)
+    watched = repo.listTopics
+    removeTopicName = ""
+    vp.state.activeTopic = ""
+    resetQuery()
+    vp.status = "stopped watching '" & name & "'"
+  else:
+    removeTopicName = name
+    removeTopicAt = now
+    vp.status = "press x again within 5 s to stop watching '" & name & "'"
 
 # ---- window ----------------------------------------------------------------------------------------------
 
 proc onAction(vp: Viewport, a: GridAction) =
   case a
   of gaQueryChanged: resetQuery()
+  of gaCycleTopic: cycleTopic(vp)
+  of gaSaveTopic: saveTopic(vp)
+  of gaRemoveTopic: stopWatching(vp)
+  of gaMarkSeen:
+    repo.markAllWatchSeen(query)
+    loadWindow()
+    refreshInfo()
+    vp.status = "marked as seen"
   of gaCycleCategory:
     let cats = @[""] & repo.categories()
     var i = cats.find(vp.state.activeFilterCategory)
@@ -251,6 +355,7 @@ proc onAction(vp: Viewport, a: GridAction) =
     let k = vp.selectedPaper
     if k < 0: return
     let p = repo.loadDetail(vp.items[k].id)       # fresh: the grid rows are a snapshot
+    if p.watchNew: markSeen(p.id)
     let path = localPdf(p)
     if (path.len > 0) != p.isPdfDownloaded: loadWindow()   # the PDF column follows the disk
     if path.len > 0:
@@ -274,6 +379,7 @@ proc onAction(vp: Viewport, a: GridAction) =
     let k = vp.selectedPaper
     if k < 0: return
     let p = repo.loadDetail(vp.items[k].id)
+    if p.watchNew: markSeen(p.id)
     let path = localPdf(p)
     if (path.len > 0) != p.isPdfDownloaded: loadWindow()
     let folder = parentDir(vaultPath(vaultDir, p))
@@ -425,7 +531,79 @@ proc runSelfTest(shotPath: string) =
   v.press('v'); pump(30)
   expect("v without a file opens the folder", shellLog == @[parentDir(file)] and v.status == "no PDF yet: opened the folder")
   removeDir(root)
-  echo (if failures == 0: "inspector / Enter / v: all passed" else: $failures & " check(s) FAILED")
+  # ---- watched topics ----
+  proc windowTitle(): string =
+    var s = newWString(256)
+    let n = GetWindowTextW(v.hwnd, &s, 256)
+    s.setLen(n)
+    $s
+  proc typeSearch(text: string) =
+    v.press('/')
+    for c in text: v.press(c)
+    v.pressKey(gridmodel.VkReturn)
+    pump(30)
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  expect("start: nothing filtered", v.state.activeTopic == "" and v.state.searchQuery == "")
+  v.press('w'); pump(20)
+  expect("w without topics says how to create one", v.status.startsWith("no watched topics"))
+  v.press('s'); pump(20)
+  expect("s without a search asks for one", v.status.startsWith("type a search first"))
+  typeSearch("memory safety")
+  let searchHits = v.state.totalItems
+  expect("the search finds papers", searchHits > 0)
+  v.press('s'); pump(30)
+  expect("s turns the search into a topic", watched.len == 1 and watched[0].terms == @["memory safety"] and
+         v.status.startsWith("watching 'memory safety'"))
+  expect("papers already there are shown as seen: no counter, no dot", repo.watchNewTotal() == 0 and
+         windowTitle() == "PaperRadar")
+  v.press('s'); pump(20)
+  expect("saving the same name again is refused", v.status.startsWith("already watching") and watched.len == 1)
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  v.press('w'); pump(30)
+  expect("w: any watched topic", v.state.activeTopic == "*" and v.state.totalItems >= searchHits)
+  let topicHits = v.state.totalItems
+  v.press('w'); pump(30)
+  expect("w: the topic itself", v.state.activeTopic == "memory safety" and v.state.totalItems == topicHits)
+  v.press('w'); pump(30)
+  expect("w: back to everything", v.state.activeTopic == "" and v.state.totalItems > topicHits)
+  # a new paper that matches arrives
+  let entry = RawEntry(guid: "g-new", title: "A fresh look at memory safety", link: "https://arxiv.org/abs/2699.12345",
+                       feedUrl: "https://rss.arxiv.org/rss/cs.SE", body: "We study memory safety in practice.",
+                       published: now + 500)
+  expect("a new matching paper is stored", repo.storeEntries(scoreCfg, @[entry], watched) == 1)
+  reload(); refreshInfo(); pump(30)
+  expect("it is an unseen hit (dot, counter, window title)", repo.watchNewTotal() == 1 and v.items[0].watchNew and
+         "1 new in watched topics" in windowTitle() and "watch: 1 new" in v.info)
+  if shotPath.len > 0: saveShot(v.hwnd, shotPath.changeFileExt("") & "_watch.bmp")
+  v.press('g'); v.press('a'); pump(300)
+  expect("looking at it in the inspector marks it seen", repo.watchNewTotal() == 0 and not v.items[0].watchNew and
+         windowTitle() == "PaperRadar" and "memory safety" in v.detail.topics)
+  v.pressKey(gridmodel.VkEscape); pump(300)
+  let entry2 = RawEntry(guid: "g-new2", title: "Memory safety again", link: "https://arxiv.org/abs/2699.12346",
+                        feedUrl: "https://rss.arxiv.org/rss/cs.SE", body: "More on memory safety.", published: now + 600)
+  discard repo.storeEntries(scoreCfg, @[entry2], watched)
+  reload(); refreshInfo(); pump(30)
+  expect("a second unseen hit", repo.watchNewTotal() == 1)
+  v.press('m'); pump(30)
+  expect("m marks the view as seen", repo.watchNewTotal() == 0 and v.status == "marked as seen")
+  # add a term to the topic, then stop watching it
+  v.press('w'); v.press('w'); pump(30)
+  expect("the topic is selected", v.state.activeTopic == "memory safety")
+  typeSearch("fuzz")
+  v.press('s'); pump(30)
+  expect("s adds the search as a term of the selected topic", watched[0].terms == @["memory safety", "fuzz"] and
+         v.status.startsWith("added 'fuzz'"))
+  v.press('s'); pump(20)
+  expect("the same term twice is refused", v.status.startsWith("'memory safety' already has the term"))
+  v.press('x'); pump(20)
+  expect("x asks for a second press", v.status.startsWith("press x again") and watched.len == 1)
+  v.press('x'); pump(30)
+  expect("the second x stops watching", watched.len == 0 and v.state.activeTopic == "" and repo.watchSummary().len == 0 and
+         v.status == "stopped watching 'memory safety'")
+  v.press('x'); pump(20)
+  expect("x without a selected topic explains", v.status.startsWith("select a topic with w first"))
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  echo (if failures == 0: "inspector, Enter, v and watched topics: all passed" else: $failures & " check(s) FAILED")
   if failures > 0: quit(1)
 
 
@@ -473,7 +651,11 @@ proc main() =
     return
   v.onWindow = proc (vp: Viewport) = loadWindow()
   v.onMessage = onMessage
-  v.loadDetail = proc (id: int64): PaperItem = repo.loadDetail(id)
+  v.loadDetail = proc (id: int64): PaperItem =
+    result = repo.loadDetail(id)
+    if result.watchNew:                          # looking at it in the inspector counts as seen (no reload here: setWindow would recurse)
+      result.watchNew = false
+      markSeen(id)
   v.vaultNote = proc (p: PaperItem): string =
     if p.isPdfDownloaded: "in vault: " & p.localPdfPath
     elif p.pdfUrl.len > 0: "PDF not downloaded (Enter fetches it)"
@@ -486,6 +668,7 @@ proc main() =
   repoPath = dbPath()
   repo = openRepo(repoPath)
   repo.initFeeds()
+  watched = repo.listTopics
   discard repo.syncFeedsFile(feedsFile())
   feedsStamp = getLastModificationTime(feedsFile()).toUnix
   daemonRowid = try: parseBiggestInt(repo.getMeta("daemon_rowid")) except ValueError: 0'i64
@@ -498,6 +681,9 @@ proc main() =
                        setting: (if cfg.feedDaemon == "never": dsNever else: dsAuto), feeds: feedEntries(repo),
                        hwnd: int(v.hwnd), msg: uint32(WmLink)))
   queueDownloads(MaxDlFailures)
+  # The daemon only delivers what it has not delivered before: with an empty database (first start, deleted
+  # database, feeds the daemon already marked as seen) one own fetch fills it. Duplicates merge by identity.
+  if repo.countPapers(PageQuery()) == 0: startFetch()
   var m: MSG
   while GetMessageW(addr m, 0, 0, 0) > 0:
     discard TranslateMessage(addr m)

@@ -4,7 +4,7 @@
 ##
 ## List queries leave `abstractRaw` and `gistSummary` empty (the grid does not need them); `loadDetail` has them.
 import std/strutils
-import winsqlite, ../types, ../engine/scorer
+import winsqlite, ../types, ../topics, ../engine/scorer
 export winsqlite.Db, winsqlite.DbError, winsqlite.openDb, winsqlite.close, winsqlite.execScript
 
 const
@@ -29,6 +29,18 @@ const
       download_failures INTEGER NOT NULL DEFAULT 0
     );
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS topics (
+      name TEXT PRIMARY KEY COLLATE NOCASE,
+      terms TEXT NOT NULL,
+      category TEXT NOT NULL DEFAULT ''
+    );
+    CREATE TABLE IF NOT EXISTS watch (
+      paper_id INTEGER NOT NULL,
+      topic TEXT NOT NULL COLLATE NOCASE,
+      seen INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY (paper_id, topic)
+    );
+    CREATE INDEX IF NOT EXISTS watch_topic ON watch(topic, seen);
     CREATE INDEX IF NOT EXISTS papers_published ON papers(published_at DESC, id DESC);
     CREATE INDEX IF NOT EXISTS papers_score ON papers(relevance_score);
     CREATE VIRTUAL TABLE IF NOT EXISTS papers_fts USING fts5(
@@ -45,13 +57,15 @@ const
     END;
   """
   ListColumns = "id, doi, arxiv_id, title, authors, category, published_at, pdf_url, local_pdf_path, " &
-                "relevance_score, is_pdf_downloaded"
+                "relevance_score, is_pdf_downloaded, " &
+                "EXISTS(SELECT 1 FROM watch w WHERE w.paper_id = papers.id AND w.seen = 0)"
 
 type
   PageQuery* = object
     minScore*: float32
     text*: string              ## what the user typed after "/" (see `ftsQuery`)
     category*: string          ## "" = every category
+    topic*: string             ## "" = no topic filter, "*" = any watched topic, else a topic name
 
 proc openRepo*(path: string): Db =
   result = openDb(path)
@@ -89,7 +103,7 @@ func mergeTokens(a, b: string): string =
 proc toList(r: Row): PaperItem =
   PaperItem(id: parseBiggestInt(r[0]), doi: r[1], arxivId: r[2], title: r[3], authors: splitAuthors(r[4]),
             category: r[5], publishedAt: parseBiggestInt(r[6]), pdfUrl: r[7], localPdfPath: r[8],
-            relevanceScore: float32(parseFloat(r[9])), isPdfDownloaded: r[10] == "1")
+            relevanceScore: float32(parseFloat(r[9])), isPdfDownloaded: r[10] == "1", watchNew: r[11] == "1")
 
 proc where(q: PageQuery, args: var seq[DbVal]): string =
   result = " WHERE relevance_score >= ?"
@@ -101,6 +115,11 @@ proc where(q: PageQuery, args: var seq[DbVal]): string =
   if q.category.len > 0:
     result.add " AND instr(' ' || category || ' ', ' ' || ? || ' ') > 0"
     args.add dbv(q.category)
+  if q.topic == "*":
+    result.add " AND id IN (SELECT paper_id FROM watch)"
+  elif q.topic.len > 0:
+    result.add " AND id IN (SELECT paper_id FROM watch WHERE topic = ?)"
+    args.add dbv(q.topic)
 
 proc countPapers*(db: Db, q: PageQuery): int =
   var args: seq[DbVal]
@@ -122,8 +141,9 @@ proc loadDetail*(db: Db, id: int64): PaperItem =
   let rows = db.query("SELECT " & ListColumns & ", abstract_raw, gist FROM papers WHERE id = ?", id)
   if rows.len == 0: return
   result = toList(rows[0])
-  result.abstractRaw = rows[0][11]
-  if rows[0][12].len > 0: result.gistSummary = rows[0][12].split('\n')
+  result.abstractRaw = rows[0][12]
+  if rows[0][13].len > 0: result.gistSummary = rows[0][13].split('\n')
+  for r in db.query("SELECT topic FROM watch WHERE paper_id = ? ORDER BY topic", id): result.topics.add r[0]
 
 proc upsertPaper*(db: Db, key: string, p: PaperItem, fetchedAt: int64): tuple[id: int64, isNew: bool] =
   ## Stores a paper under its identity `key` ("arxiv:<id>", "doi:<doi>", ...). A paper seen again (another feed, a
@@ -206,5 +226,83 @@ proc categories*(db: Db): seq[string] =
 proc prune*(db: Db, keepDays: int, nowUnix: int64) =
   ## Papers older than `keepDays` whose PDF is not in the vault are dropped (the vault is the user's library).
   db.exec("DELETE FROM papers WHERE published_at < ? AND is_pdf_downloaded = 0", nowUnix - keepDays.int64 * 86400)
+  db.exec("DELETE FROM watch WHERE paper_id NOT IN (SELECT id FROM papers)")
 
 proc maxId*(db: Db): int64 = db.scalarInt("SELECT COALESCE(MAX(id), 0) FROM papers")
+
+# ---- watched topics ------------------------------------------------------------------------------------------
+
+proc listTopics*(db: Db): seq[Topic] =
+  ## In the order they were created.
+  for r in db.query("SELECT name, terms, category FROM topics ORDER BY rowid"):
+    var t = Topic(name: r[0], category: r[2])
+    for term in r[1].split('\n'):
+      if term.len > 0: t.terms.add term
+    result.add t
+
+proc addTopic*(db: Db, t: Topic): bool =
+  ## False if a topic of that name exists (names compare case-insensitively), the limit is reached or it has no terms.
+  if t.terms.len == 0 or t.name.len == 0: return false
+  if db.scalarInt("SELECT COUNT(*) FROM topics") >= MaxTopics: return false
+  db.exec("INSERT OR IGNORE INTO topics (name, terms, category) VALUES (?, ?, ?)", t.name, t.terms.join("\n"), t.category)
+  db.changes() > 0
+
+proc addTermToTopic*(db: Db, name, term: string): bool =
+  ## False if the topic is unknown or already has that term (compared case-insensitively).
+  let rows = db.query("SELECT terms FROM topics WHERE name = ?", name)
+  if rows.len == 0 or term.len == 0: return false
+  var terms = rows[0][0].split('\n')
+  for t in terms:
+    if t.toLowerAscii == term.toLowerAscii: return false
+  terms.add term
+  db.exec("UPDATE topics SET terms = ? WHERE name = ?", terms.join("\n"), name)
+  true
+
+proc removeTopic*(db: Db, name: string) =
+  db.exec("DELETE FROM topics WHERE name = ?", name)
+  db.exec("DELETE FROM watch WHERE topic = ?", name)
+
+proc setWatch*(db: Db, paperId: int64, names: seq[string], seen: bool) =
+  ## Records that the paper matches these topics. A match that is already recorded keeps its state.
+  for n in names:
+    db.exec("INSERT OR IGNORE INTO watch (paper_id, topic, seen) VALUES (?, ?, ?)", paperId, n, seen)
+
+proc markWatchSeen*(db: Db, paperId: int64) =
+  db.exec("UPDATE watch SET seen = 1 WHERE paper_id = ? AND seen = 0", paperId)
+
+proc markAllWatchSeen*(db: Db, q: PageQuery) =
+  ## Everything the current view lists counts as looked at.
+  var args: seq[DbVal]
+  let w = where(q, args)
+  db.exec("UPDATE watch SET seen = 1 WHERE seen = 0 AND paper_id IN (SELECT id FROM papers" & w & ")", args)
+
+proc watchNewTotal*(db: Db): int =
+  ## Papers with at least one match nobody has looked at yet.
+  int(db.scalarInt("SELECT COUNT(DISTINCT paper_id) FROM watch WHERE seen = 0"))
+
+proc watchSummary*(db: Db): seq[tuple[topic: string, fresh, total: int]] =
+  ## Per topic that has matches: unseen and all matches.
+  for r in db.query("SELECT topic, SUM(CASE WHEN seen = 0 THEN 1 ELSE 0 END), COUNT(*) FROM watch " &
+                    "GROUP BY topic ORDER BY topic"):
+    result.add (r[0], parseInt(r[1]), parseInt(r[2]))
+
+proc rematchTopic*(db: Db, t: Topic): int =
+  ## Matches the papers already stored against one topic (a new topic, a new term). These matches count as seen: they
+  ## are not news, and a new topic must not light up hundreds of rows. Returns the number of matching papers.
+  const Chunk = 1000
+  var lastId = 0'i64
+  db.execScript("BEGIN;")
+  try:
+    while true:
+      let rows = db.query("SELECT id, title, abstract_raw, category FROM papers WHERE id > ? ORDER BY id LIMIT ?",
+                          lastId, Chunk)
+      if rows.len == 0: break
+      for r in rows:
+        lastId = parseBiggestInt(r[0])
+        if matchTopics([t], r[1], r[2], r[3]).len > 0:
+          db.setWatch(lastId, @[t.name], true)
+          inc result
+    db.execScript("COMMIT;")
+  except DbError:
+    db.execScript("ROLLBACK;")
+    raise

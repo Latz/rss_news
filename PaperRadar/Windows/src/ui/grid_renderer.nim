@@ -1,6 +1,7 @@
 ## Paints the paper grid (Bloomberg-terminal look: black, amber, one fixed-pitch row per paper) with Direct2D and
 ## DirectWrite. Only the visible rows are touched, so the cost does not depend on how many papers are loaded.
 import win32/[com, d2d, dwrite]
+import std/strutils
 import ../types
 import gridmodel
 
@@ -74,6 +75,8 @@ proc paintRow(c: Canvas, f: GridFonts, cols: Columns, p: PaperItem, y: float32, 
   c.cell(formatDate(p.publishedAt), f.left, cols.date, y, TextMid)
   c.cell(firstCategory(p), f.left, cols.category, y, Amber)
   c.cell(idLabel(p), f.left, cols.id, y, TextLo)
+  if p.watchNew:                                  # unseen match of a watched topic: amber dot in the gap before the title
+    c.fillRound(rect(cols.title.l - 7, y + 7, cols.title.l - 2, y + 12), 2.5, rgb8(Amber))
   c.cell(p.title, if p.relevanceScore >= 70: f.bold else: f.left, cols.title, y, TextHi)
   c.cell(shortAuthors(p.authors), f.left, cols.authors, y, TextMid)
   let pdf = pdfLabel(p)
@@ -126,7 +129,8 @@ proc paintInspector(c: Canvas, f: GridFonts, s: PaperGridState, ins: var Inspect
              rgb8(TextMid), clip = true)
   y += 19
   var facts = formatDate(p.publishedAt)
-  for part in [p.category, idLabel(p), "score " & $int(p.relevanceScore + 0.5), ins.vaultNote]:
+  let topicsText = if p.topics.len > 0: "watching: " & p.topics.join(", ") else: ""
+  for part in [p.category, idLabel(p), "score " & $int(p.relevanceScore + 0.5), topicsText, ins.vaultNote]:
     if part.len > 0: facts.add "  ·  " & part
   c.drawText(facts, f.status, rect(x, y, x + width, y + 18), rgb8(if p.isPdfDownloaded: Green else: TextLo), clip = true)
   y += 22
@@ -189,7 +193,7 @@ proc paintGrid*(c: Canvas, f: GridFonts, s: PaperGridState, items: seq[PaperItem
     c.paintRow(f, cols, items[k], HeaderH + r.float32 * RowH, idx == s.selectedRow, (idx and 1) == 1, w)
   if s.totalItems == 0:
     let filtered = s.searchQuery.len > 0 or s.activeFilterCategory.len > 0
-    c.drawText(if filtered: "No paper matches the filter (Esc clears it)" else: "No papers yet: waiting for the feed daemon",
+    c.drawText(if filtered: "No paper matches the filter (Esc clears it)" else: "No papers yet: the first fetch is running or waiting for new articles",
                f.left, rect(Pad, HeaderH + 8, w, HeaderH + 8 + RowH), rgb8(TextLo))
   # scroll bar
   if s.totalItems > vis:
@@ -208,7 +212,7 @@ proc paintGrid*(c: Canvas, f: GridFonts, s: PaperGridState, items: seq[PaperItem
   if s.searching:
     c.drawText("/" & s.searchQuery & "_", f.status, left, rgb8(Amber), clip = true)
   else:
-    let hints = "j/k move   Enter PDF   v vault   a abstract   / search   c category   Esc clear   q quit"
+    let hints = "j/k move  Enter PDF  v vault  a abstract  / search  c category  w topic  s watch  m seen  Esc clear  q quit"
     c.drawText(if status.len > 0: status else: hints, f.status, left, rgb8(TextMid), clip = true)
   c.drawText(info, f.right, rect(max(left.right, w - 560), sy, w - 130, h), rgb8(TextLo), clip = true)
   c.drawText(pos, f.right, rect(w - 120, sy, w - Pad, h), rgb8(Amber))

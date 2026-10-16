@@ -1,5 +1,5 @@
 import std/unittest
-import types, db/paper_repo, engine/scorer
+import types, topics, db/paper_repo, engine/scorer
 
 const now = 1_800_000_000'i64
 
@@ -150,3 +150,78 @@ suite "vanished files":
     db.clearDownloaded(a)
     check not db.loadDetail(a).isPdfDownloaded and db.loadDetail(a).localPdfPath == ""
     check db.pendingDownloads(50, 3, 10).len == 1
+
+suite "watched topics":
+  test "create, add a term, list, remove":
+    let db = fresh()
+    check db.addTopic(Topic(name: "Memory safety", terms: @["memory safety"], category: ""))
+    check not db.addTopic(Topic(name: "memory SAFETY", terms: @["x"], category: ""))      # same name, any case
+    check not db.addTopic(Topic(name: "Empty", terms: @[], category: ""))
+    check db.addTermToTopic("memory safety", "use-after-free")                           # name matched case-insensitively
+    check not db.addTermToTopic("Memory safety", "USE-after-free")
+    check not db.addTermToTopic("Unknown", "x")
+    let ts = db.listTopics
+    check ts.len == 1 and ts[0].terms == @["memory safety", "use-after-free"]
+    db.removeTopic("MEMORY SAFETY")
+    check db.listTopics.len == 0
+  test "topic limit":
+    let db = fresh()
+    for i in 1 .. MaxTopics: check db.addTopic(Topic(name: "t" & $i, terms: @["x"], category: ""))
+    check not db.addTopic(Topic(name: "one too many", terms: @["x"], category: ""))
+  test "new matches are unseen, backfilled ones are seen":
+    let db = fresh()
+    let old = db.upsertPaper("old", paper("Memory safety in C"), now).id
+    let t = Topic(name: "Memory", terms: @["memory safety"], category: "")
+    check db.addTopic(t)
+    check db.rematchTopic(t) == 1
+    check db.watchNewTotal == 0                                  # a new topic does not light up old papers
+    check db.loadDetail(old).topics == @["Memory"] and not db.loadDetail(old).watchNew
+    let fresh1 = db.upsertPaper("new", paper("More memory safety", ageDays = 0), now).id
+    db.setWatch(fresh1, @["Memory"], false)
+    check db.watchNewTotal == 1
+    check db.loadPage(PageQuery(), 10, 0)[0].watchNew            # newest first: the new one
+    check db.watchSummary == @[(topic: "Memory", fresh: 1, total: 2)]
+    db.setWatch(fresh1, @["Memory"], true)                       # recording again never changes a state
+    check db.watchNewTotal == 1
+  test "filter by any topic or by name":
+    let db = fresh()
+    let a = db.upsertPaper("a", paper("Alpha"), now).id
+    discard db.upsertPaper("b", paper("Beta"), now)
+    let c = db.upsertPaper("c", paper("Gamma"), now).id
+    db.setWatch(a, @["One"], false)
+    db.setWatch(c, @["Two"], false)
+    check db.countPapers(PageQuery(topic: "*")) == 2
+    check db.countPapers(PageQuery(topic: "one")) == 1           # names compare case-insensitively
+    check db.countPapers(PageQuery(topic: "Two", text: "gamma")) == 1
+    check db.countPapers(PageQuery(topic: "Two", text: "alpha")) == 0
+  test "mark seen: one paper, or everything the view lists":
+    let db = fresh()
+    let a = db.upsertPaper("a", paper("Alpha"), now).id
+    let b = db.upsertPaper("b", paper("Beta"), now).id
+    let c = db.upsertPaper("c", paper("Gamma"), now).id
+    for id in [a, b, c]: db.setWatch(id, @["T"], false)
+    db.markWatchSeen(a)
+    check db.watchNewTotal == 2
+    db.markAllWatchSeen(PageQuery(text: "beta"))
+    check db.watchNewTotal == 1 and db.loadDetail(c).watchNew
+    db.markAllWatchSeen(PageQuery(topic: "*"))
+    check db.watchNewTotal == 0
+  test "removing a topic and pruning clean the watch table":
+    let db = fresh()
+    let a = db.upsertPaper("a", paper("Old", ageDays = 900), now).id
+    let b = db.upsertPaper("b", paper("Young"), now).id
+    check db.addTopic(Topic(name: "T", terms: @["x"], category: ""))
+    db.setWatch(a, @["T"], false)
+    db.setWatch(b, @["T"], false)
+    db.prune(365, now)
+    check db.watchSummary == @[(topic: "T", fresh: 1, total: 1)]
+    db.removeTopic("T")
+    check db.watchSummary.len == 0 and db.watchNewTotal == 0
+  test "rematch is chunked and respects the category":
+    let db = fresh()
+    db.execScript("BEGIN;")
+    for i in 0 ..< 2300:
+      discard db.upsertPaper("k" & $i, paper("rust compiler " & $i, cat = (if i mod 2 == 0: "cs.PL" else: "cs.SE")), now)
+    db.execScript("COMMIT;")
+    check db.rematchTopic(Topic(name: "R", terms: @["rust"], category: "cs.PL")) == 1150
+    check db.countPapers(PageQuery(topic: "R")) == 1150

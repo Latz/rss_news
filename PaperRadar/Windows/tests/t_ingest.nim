@@ -1,6 +1,6 @@
 import std/[json, os, strutils, unittest]
 import feedsdb, feedbackend
-import types, ingest, config, db/paper_repo, engine/scorer
+import types, topics, ingest, config, db/paper_repo, engine/scorer
 
 const now = 1_800_000_000'i64
 
@@ -178,3 +178,25 @@ suite "hal":
     e.title = "[hal-05727825] Statische Analyse zur Speichersicherheit (überarbeitet)"
     check db.storeEntries(defaultScoreConfig(), @[e]) == 0           # version 5 updates, it does not duplicate
     check db.loadPage(PageQuery(), 10, 0).len == 1
+
+suite "topics at ingestion":
+  test "a new matching paper is an unseen hit, an unrelated one is not":
+    let db = openRepo(":memory:")
+    let topicsList = @[Topic(name: "Rust", terms: @["rust"], category: "")]
+    let rows = @[arxivRow]
+    var other = arxivRow
+    other.url = "https://arxiv.org/abs/2410.99999"
+    other.guid = "oai:arXiv.org:2410.99999v1"
+    other.title = "Quantum annealing"
+    other.summary = "arXiv:2410.99999v1 Announce Type: new Abstract: Nothing to do with the topic."
+    check db.ingestDaemonRows(defaultScoreConfig(), rows & @[other], topicsList) == 2
+    check db.watchNewTotal == 1
+    check db.countPapers(PageQuery(topic: "Rust")) == 1
+    check db.loadPage(PageQuery(topic: "Rust"), 5, 0)[0].title == "Fuzzing the Rust compiler"
+  test "a known paper seen again does not turn a seen match into an unseen one":
+    let db = openRepo(":memory:")
+    let topicsList = @[Topic(name: "Rust", terms: @["rust"], category: "")]
+    discard db.ingestDaemonRows(defaultScoreConfig(), @[arxivRow], topicsList)
+    db.markAllWatchSeen(PageQuery(topic: "*"))
+    check db.ingestDaemonRows(defaultScoreConfig(), @[arxivRow], topicsList) == 0
+    check db.watchNewTotal == 0

@@ -15,6 +15,8 @@ type
     localPdfPath*: string
     relevanceScore*: float32     ## 0 .. 100
     isPdfDownloaded*: bool
+    watchNew*: bool              ## matches a watched topic and has not been looked at yet
+    topics*: seq[string]         ## watched topics it matches (filled by loadDetail only)
 
   PaperGridState* = object
     totalItems*: int
@@ -25,3 +27,4 @@ type
     abstractFull*: bool          ## inspector shows the full abstract instead of the 3-sentence gist
     searching*: bool             ## typing into the search box: letters go to `searchQuery`
     activeFilterCategory*: string
+    activeTopic*: string         ## "" = no topic filter, "*" = any watched topic, else a topic name
