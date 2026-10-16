@@ -437,7 +437,10 @@ proc saveShot(hwnd: HWND, path: string) =
   let mem = CreateCompatibleDC(screen)
   let bmp = CreateCompatibleBitmap(screen, w, h)
   discard SelectObject(mem, bmp)
-  discard BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY or CAPTUREBLT)
+  # PrintWindow with PW_RENDERFULLCONTENT (2) renders the window itself, so another window in front of it
+  # (the user's browser) never ends up in the screenshot; BitBlt from the screen is only the fallback
+  if PrintWindow(hwnd, mem, 2) == 0:
+    discard BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY or CAPTUREBLT)
   var bi: BITMAPINFOHEADER
   bi.biSize = DWORD(sizeof(bi)); bi.biWidth = w; bi.biHeight = h; bi.biPlanes = 1; bi.biBitCount = 24
   let stride = ((w * 3 + 3) div 4) * 4
@@ -602,8 +605,29 @@ proc runSelfTest(shotPath: string) =
          v.status == "stopped watching 'memory safety'")
   v.press('x'); pump(20)
   expect("x without a selected topic explains", v.status.startsWith("select a topic with w first"))
+  # ---- help (real window messages: a key sends WM_KEYDOWN and then WM_CHAR) ----
+  proc sendChar(c: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(c)), 0)
+  proc sendKey(vk: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(vk), 0)
   v.pressKey(gridmodel.VkEscape); pump(30)
-  echo (if failures == 0: "inspector, Enter, v and watched topics: all passed" else: $failures & " check(s) FAILED")
+  v.press('g'); pump(20)
+  let rowBefore = v.state.selectedRow
+  sendChar('?'); pump(30)
+  expect("? opens the help", v.state.helpOpen)
+  if shotPath.len > 0: saveShot(v.hwnd, shotPath.changeFileExt("") & "_help.bmp")
+  sendKey(0x4A); sendChar('j'); pump(30)                   # the J key: WM_KEYDOWN, then WM_CHAR 'j'
+  expect("a key closes the help and does not also move the selection", not v.state.helpOpen and
+         v.state.selectedRow == rowBefore)
+  sendChar('?'); pump(20)
+  sendKey(0x1B); sendChar('\x1B'); pump(30)                # Esc
+  expect("Esc closes it too, and the next key works again", not v.state.helpOpen)
+  sendKey(0x4A); sendChar('j'); pump(30)
+  expect("j moves down again afterwards", v.state.selectedRow == rowBefore + 1)
+  sendChar('?'); pump(20)
+  sendKey(0x25); pump(30)                                  # Left arrow: no WM_CHAR follows
+  sendKey(0x4B); sendChar('k'); pump(30)                   # the next real key must not be swallowed
+  expect("a key without a character does not swallow the next one", v.state.selectedRow == rowBefore)
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  echo (if failures == 0: "inspector, Enter, v, watched topics and help: all passed" else: $failures & " check(s) FAILED")
   if failures > 0: quit(1)
 
 

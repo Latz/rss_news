@@ -27,6 +27,7 @@ type
     firstPaintMs*: float                     ## show -> first frame presented
     lastPaintMs*: float
     pendingShow: int64                       ## QueryPerformanceCounter at show, 0 = not measuring
+    skipChar: bool                           ## the next WM_CHAR belongs to a key that already closed the help
     ins: InspectorView                       ## the slide-up drawer: selected paper, animation, scroll
     loadDetail*: proc (id: int64): PaperItem {.closure.}       ## abstract + gist of one paper
     vaultNote*: proc (p: PaperItem): string {.closure.}        ## "in vault: ..." line of the drawer
@@ -184,6 +185,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     v.resizeTarget()
     return 0
   of WM_CHAR:
+    if v.skipChar:
+      v.skipChar = false
+      return 0
     if v.state.searching:
       let t = typedText(wParam)
       if t.len > 0: v.dispatch(v.state.typeText(t))
@@ -192,9 +196,13 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       v.dispatch(v.state.onChar(char(wParam), v.heightDip))
     return 0
   of WM_KEYDOWN:
+    v.skipChar = false                             # a stale flag from a key without a character (arrows)
+    let helpWasOpen = v.state.helpOpen
     v.dispatch(v.state.onKey(int(wParam), v.heightDip))
+    if helpWasOpen: v.skipChar = true              # the key that closed the help must not also act: swallow its WM_CHAR
     return 0
   of WM_MOUSEWHEEL:
+    if v.state.helpOpen: return 0
     let notches = GET_WHEEL_DELTA_WPARAM(wParam) div 120
     var pt = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))     # wheel coordinates are screen coordinates
     discard ScreenToClient(hwnd, addr pt)
@@ -208,6 +216,10 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     v.invalidate()
     return 0
   of WM_LBUTTONDOWN:
+    if v.state.helpOpen:                           # a click closes the help
+      v.state.helpOpen = false
+      v.invalidate()
+      return 0
     let y = float32(GET_Y_LPARAM(lParam)) * 96'f32 / v.dpi
     let row = v.state.rowAt(y, v.heightDip)
     if row >= 0:
@@ -216,6 +228,10 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       v.invalidate()
     return 0
   of WM_LBUTTONDBLCLK:
+    if v.state.helpOpen:
+      v.state.helpOpen = false
+      v.invalidate()
+      return 0
     let y = float32(GET_Y_LPARAM(lParam)) * 96'f32 / v.dpi
     let row = v.state.rowAt(y, v.heightDip)
     if row >= 0:

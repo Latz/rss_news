@@ -98,6 +98,9 @@ func backspace(s: var PaperGridState): GridAction =
 
 func onChar*(s: var PaperGridState, c: char, heightDip: float32): GridAction =
   let page = visibleRows(heightDip)
+  if s.helpOpen:                         # the help consumes the key that closes it
+    s.helpOpen = false
+    return gaRedraw
   if s.searching:
     return case c
       of '\b': s.backspace()
@@ -130,10 +133,16 @@ func onChar*(s: var PaperGridState, c: char, heightDip: float32): GridAction =
     s.searching = true
     gaRedraw
   of 'q': gaClose
+  of '?':
+    s.helpOpen = true
+    gaRedraw
   else: gaNone
 
 func onKey*(s: var PaperGridState, vk: int, heightDip: float32): GridAction =
   let page = visibleRows(heightDip)
+  if s.helpOpen:                         # the help consumes the key that closes it
+    s.helpOpen = false
+    return gaRedraw
   case vk
   of VkDown: s.moveBy(1, heightDip); gaRedraw
   of VkUp: s.moveBy(-1, heightDip); gaRedraw

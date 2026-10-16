@@ -26,5 +26,6 @@ type
     inspectorOpen*: bool
     abstractFull*: bool          ## inspector shows the full abstract instead of the 3-sentence gist
     searching*: bool             ## typing into the search box: letters go to `searchQuery`
+    helpOpen*: bool              ## the key help covers the window; any key or click closes it
     activeFilterCategory*: string
     activeTopic*: string         ## "" = no topic filter, "*" = any watched topic, else a topic name

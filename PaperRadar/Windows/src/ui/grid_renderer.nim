@@ -3,7 +3,7 @@
 import win32/[com, d2d, dwrite]
 import std/strutils
 import ../types
-import gridmodel
+import gridmodel, helptext
 
 type
   GridFonts* = object
@@ -167,6 +167,47 @@ proc paintInspector(c: Canvas, f: GridFonts, s: PaperGridState, ins: var Inspect
   let hint = (if s.abstractFull: "a gist" else: "a full abstract") & "   Enter open PDF   v show in folder   Esc close"
   c.drawText(hint, f.label, rect(x, bottom - 22, x + width, bottom - 2), rgb8(TextLo), clip = true)
 
+proc paintHelp(c: Canvas, f: GridFonts) =
+  ## The key help: a panel over the whole window above the status bar, two columns when the window is wide.
+  let w = c.widthDip
+  let h = c.heightDip
+  let bottom = h - StatusH
+  c.fillRect(rect(0, 0, w, bottom), rgb8(Bg))
+  const pad = 24'f32
+  c.drawText("PaperRadar: Hilfe", f.proseBold, rect(pad, 14, w - pad, 42), rgb8(Amber))
+  c.drawText("Eine beliebige Taste oder ein Mausklick schließt die Hilfe.", f.status, rect(pad, 42, w - pad, 62),
+             rgb8(TextLo))
+  c.fillRect(rect(pad, 66, w - pad, 67), rgb8(Line))
+  let twoCols = w >= 1100
+  let colW = if twoCols: (w - 3 * pad) / 2 else: w - 2 * pad
+  const keyW = 118'f32
+  proc column(lines: openArray[HelpLine], x0, y0: float32): float32 =
+    var y = y0
+    for l in lines:
+      case l.kind
+      of hkHeading:
+        y += 10
+        c.drawText(l.text, f.label, rect(x0, y, x0 + colW, y + 20), rgb8(Amber))
+        y += 22
+      of hkKey:
+        var lay = f.dw.textLayout(l.text, f.prose, colW - keyW, 1000)
+        let lh = max(22'f32, lay.measure.h + 3)
+        c.drawText(l.key, f.bold, rect(x0, y, x0 + keyW - 6, y + 22), rgb8(Green), clip = true)
+        c.drawLayout(x0 + keyW, y, lay, rgb8(TextHi))
+        comRelease(lay)
+        y += lh
+      of hkNote:
+        var lay = f.dw.textLayout(l.text, f.prose, colW, 1000)
+        c.drawLayout(x0, y, lay, rgb8(TextMid))
+        y += lay.measure.h + 5
+        comRelease(lay)
+    y
+  c.pushClip(rect(0, 68, w, bottom))
+  let yEnd = column(HelpLeft, pad, 68)
+  if twoCols: discard column(HelpRight, 2 * pad + colW, 68)
+  else: discard column(HelpRight, pad, yEnd + 6)
+  c.popClip()
+
 proc paintGrid*(c: Canvas, f: GridFonts, s: PaperGridState, items: seq[PaperItem], base: int, status, info: string,
                 ins: var InspectorView) =
   ## One frame. `items` holds the rows [base, base + items.len) of the `s.totalItems` filtered papers.
@@ -203,16 +244,19 @@ proc paintGrid*(c: Canvas, f: GridFonts, s: PaperGridState, items: seq[PaperItem
     let thumbT = trackT + (trackH - thumbH) * s.scrollOffset.float32 / max(1, s.totalItems - vis).float32
     c.fillRect(rect(w - 4, thumbT, w, thumbT + thumbH), rgb8(Amber, 0.45))
   if ins.slide > 0: c.paintInspector(f, s, ins)
+  if s.helpOpen: c.paintHelp(f)
   # status bar: search line or hints on the left, source info, position
   let sy = h - StatusH
   c.fillRect(rect(0, sy, w, h), rgb8(HeadBg))
   c.fillRect(rect(0, sy, w, sy + 1), rgb8(Line))
   let pos = (if s.selectedRow >= 0: $(s.selectedRow + 1) else: "0") & "/" & $s.totalItems
   let left = rect(Pad, sy, max(Pad + 60, w - 560), h)
-  if s.searching:
+  if s.helpOpen:
+    c.drawText("Hilfe: eine beliebige Taste oder ein Klick schließt sie", f.status, left, rgb8(Amber), clip = true)
+  elif s.searching:
     c.drawText("/" & s.searchQuery & "_", f.status, left, rgb8(Amber), clip = true)
   else:
-    let hints = "j/k move  Enter PDF  v vault  a abstract  / search  c category  w topic  s watch  m seen  Esc clear  q quit"
+    let hints = "j/k move   Enter open PDF   a abstract   / search   w topics   ? help   q quit"
     c.drawText(if status.len > 0: status else: hints, f.status, left, rgb8(TextMid), clip = true)
   c.drawText(info, f.right, rect(max(left.right, w - 560), sy, w - 130, h), rgb8(TextLo), clip = true)
   c.drawText(pos, f.right, rect(w - 120, sy, w - Pad, h), rgb8(Amber))

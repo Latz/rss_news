@@ -18,7 +18,7 @@ the vault. `Enter` opens the PDF, `v` reveals it in Explorer, `a` opens the slid
 
     nim c -d:release -o:paperradar.exe src/paperradar.nim
     paperradar.exe                          # run
-    paperradar.exe --selftest               # 800 sample papers: windowing, search, inspector, Enter/v, watched topics (shell calls only logged)
+    paperradar.exe --selftest               # 800 sample papers: windowing, search, inspector, Enter/v, watched topics, help (shell calls only logged)
     paperradar.exe --shot out.bmp           # same + screenshot
     paperradar.exe --download-test 1706.03762   # fetch one arXiv PDF into a temp vault (network)
     nimble test                             # t_model, t_scorer, t_summarizer, t_repo, t_vault, t_ingest, t_topics
@@ -73,6 +73,7 @@ only marker (`hal.de`).
 
 ## Keys
 
+**`?` opens a key help in the window (German); any key or a click closes it.**
 `j`/`k`, Down/Up move; `g`/`G`, Home/End first/last; PgUp/PgDn and Ctrl+D/U page; wheel scrolls, click selects.
 `a` opens the inspector on the 3-sentence gist (PROBLEM / METHOD / RESULT), pressing it again toggles the full abstract; it follows
 the selection, the wheel over it scrolls long abstracts, `Esc` closes it. `Enter` (or double click) opens the paper's PDF in the

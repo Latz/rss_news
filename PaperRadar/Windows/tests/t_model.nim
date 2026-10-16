@@ -183,3 +183,39 @@ suite "watch keys":
     s.activeTopic = "Rust"
     check s.onKey(VkEscape, 1000) == gaQueryChanged and s.activeTopic == ""
     check s.onKey(VkEscape, 1000) == gaNone
+
+import ui/helptext
+
+suite "help":
+  test "? opens it, any key closes it and does nothing else":
+    var s = newGridState(5)
+    check s.onChar('?', 1000) == gaRedraw and s.helpOpen
+    check s.onChar('j', 1000) == gaRedraw and not s.helpOpen and s.selectedRow == 0    # j only closed the help
+    discard s.onChar('?', 1000)
+    check s.onKey(VkEscape, 1000) == gaRedraw and not s.helpOpen
+    discard s.onChar('?', 1000)
+    check s.onKey(VkDown, 1000) == gaRedraw and not s.helpOpen and s.selectedRow == 0
+    discard s.onChar('?', 1000)
+    check s.onChar('q', 1000) == gaRedraw                    # q closes the help, it does not quit
+  test "a question mark typed into the search box is text":
+    var s = newGridState(5)
+    discard s.onChar('/', 1000)
+    check s.onChar('?', 1000) == gaQueryChanged and s.searchQuery == "?" and not s.helpOpen
+  test "every single key the help describes really does something":
+    let keys = helpKeyChars()
+    check keys.len >= 14
+    for c in keys:
+      var s = newGridState(5)
+      check s.onChar(c, 1000) != gaNone
+  test "named keys of the help work too":
+    var s = newGridState(50)
+    check s.onKey(VkReturn, 1000) == gaOpenPdf
+    check s.onKey(VkNext, 1000) == gaRedraw and s.selectedRow > 0
+    check s.onKey(VkPrior, 1000) == gaRedraw
+  test "the help has content in both columns and every key row has text":
+    check HelpLeft.len > 8 and HelpRight.len > 8
+    for l in HelpLeft:
+      check l.text.len > 0
+    for l in HelpRight:
+      check l.text.len > 0
+      if l.kind == hkKey: check l.key.len > 0
