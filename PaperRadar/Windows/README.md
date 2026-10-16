@@ -90,5 +90,13 @@ then picks Result, Method and Problem sentences by cue phrases and position, out
 Idle CPU 0 ms over 30 s; working set 6-7 MB while running with the fetch thread (3 MB trimmed, 29 MB untrimmed); cold
 first frame 94-150 ms (paint 30-65 ms: DirectWrite/D2D warm-up) - the < 30 ms target is **not** met here; scoring +
 gist 91 us/paper, 800 papers into the database in ~230 ms; real arXiv fetch of two category feeds: 140 papers, authors
-and PDF links present; real PDF download (2.2 MB) verified. Not tested live: daemon mode (it would register a
-`paperradar` app with the user's running daemon); covered by unit tests of row conversion and feed-list adoption.
+and PDF links present; real PDF download (2.2 MB) verified.
+
+### Daemon mode (tested live against the running feed daemon, 2026-10-17)
+
+App `paperradar` registered with a scratch work dir and two feeds; the daemon delivered 117 articles (all became papers,
+categories from the feed URL, **no authors**), PaperRadar acked them (`acked_up_to == delivered_up_to`, `unacked 0`).
+A restart read nothing twice (position kept in `meta`: 117 papers, `last_new 0`). With the app running, a feed added
+through the daemon (`cs.LO`) arrived as 11 new papers (128 total), its category showed up in the filter, and the feed
+list was adopted. Afterwards the app was unregistered again. Not exercised: the daemon disappearing while the app runs
+(fallback to the built-in fetch).
