@@ -1,0 +1,94 @@
+# PaperRadar
+
+Scientific literature and patent monitor: a dense Direct2D grid (Bloomberg-terminal look, 40+ papers on a 1080p
+screen) on top of the shared feed daemon. Pipeline: ingestion -> relevance scoring -> deterministic gist -> PDF vault.
+
+**State: all 4 phases.** The program ingests real feeds (daemon or own fetch), scores and summarizes the papers,
+stores them in its own SQLite database, searches them with FTS5 and downloads the PDFs of high-scoring papers into
+the vault. `Enter` opens the PDF, `v` reveals it in Explorer, `a` opens the slide-up inspector.
+
+| Phase | Content | State |
+|---|---|---|
+| 1 | Win32 + Direct2D/DirectWrite window, virtualized rows, vim navigation | done |
+| 2 | `engine/scorer.nim`, `engine/summarizer.nim` | done |
+| 3 | `db/paper_repo.nim` (WAL, FTS5, windows), `ingest.nim`, `engine/vault.nim`, `engine/downloader.nim`, `config.nim`, daemon link | done |
+| 4 | Slide-up inspector (gist / full abstract), Enter (open PDF), v (reveal in Explorer) | done |
+
+## Build / run / test
+
+    nim c -d:release -o:paperradar.exe src/paperradar.nim
+    paperradar.exe                          # run
+    paperradar.exe --selftest               # 800 sample papers: windowing, search, inspector, Enter/v (shell calls only logged)
+    paperradar.exe --shot out.bmp           # same + screenshot
+    paperradar.exe --download-test 1706.03762   # fetch one arXiv PDF into a temp vault (network)
+    nimble test                             # t_model, t_scorer, t_summarizer, t_repo, t_vault, t_ingest
+
+## Data flow
+
+    daemon feeds.db rows ──┐
+                           ├─> ingest.nim ─> scorer ─> summarizer ─> paperradar.db (papers + FTS5) ─> grid
+    own fetch (feedcore) ──┘                                              │
+                                                                          └─> downloader ─> PaperVault\<year>\<category>\
+
+* **Daemon:** app id `paperradar`, work dir `%APPDATA%\PaperRadar`, rows read from `feeds.db` after the position kept
+  in the `meta` table. **No daemon** (or `"feedDaemon": "never"`): the program fetches `feeds.txt` itself.
+* `%APPDATA%\PaperRadar\feeds.txt` lists the feeds (created with arXiv cs.SE/cs.PL/cs.CR/cs.DB examples).
+* A paper is identified by arXiv id, else DOI, else guid/link/title; the same paper in two feeds or a new arXiv
+  version merges (categories are united, empty fields never overwrite known ones, vault state is kept).
+* What a daemon row carries is only title/url/guid/summary/content, so **authors are empty in daemon mode** unless the
+  text has an "Authors:" line, and the category comes from the feed URL (`rss.arxiv.org/rss/cs.SE`). The own fetch also
+  sees the feed's author and category elements (the paper's own categories then win over the feed's).
+
+## Keys
+
+`j`/`k`, Down/Up move; `g`/`G`, Home/End first/last; PgUp/PgDn and Ctrl+D/U page; wheel scrolls, click selects.
+`a` opens the inspector on the 3-sentence gist (PROBLEM / METHOD / RESULT), pressing it again toggles the full abstract; it follows
+the selection, the wheel over it scrolls long abstracts, `Esc` closes it. `Enter` (or double click) opens the paper's PDF in the
+default viewer; if it is not in the vault yet it is downloaded first and opened on arrival. `v` shows the file in Explorer
+(no file: opens the paper's vault folder, else the vault). The database follows the disk: a PDF the user deleted makes the
+paper pending again.
+`/` search (FTS5 over title, authors, DOI, arXiv id; words match as prefixes, "10.1145/3600062" as a phrase; Enter keeps
+the filter, Esc drops it), `c` cycles the category filter, `Esc` clears filters, `q` quits.
+
+## Vault
+
+`%USERPROFILE%\Documents\PaperVault\<year>\<category>\<arxivId|doi>_<title-slug>.pdf` (`vaultDir` in config.json
+overrides the root). Everything from a feed that enters a path is reduced to `[A-Za-z0-9._-]`, reserved device names are
+prefixed. A paper scoring >= `vaultThreshold` (default 50) is queued; one worker downloads sequentially with 3 s between
+requests (arXiv's rule), accepts only HTTP 200 whose body starts with `%PDF-`, writes `<file>.part` and renames. Responses
+over 16 MB are refused by the shared HTTP layer and count as failures. A failed paper is retried hourly, three times at most.
+
+## Config (`%APPDATA%\PaperRadar\config.json`, all optional)
+
+`intervalMin` 30, `feedDaemon` "auto"|"never", `vaultDir`, `autoDownload` true, `vaultThreshold` 50, `minScore` 0 (grid
+hides papers below), `halfLifeDays` 14, `keepDays` 365 (older papers without a vault copy are pruned), and the weight maps
+`keywords`, `categories`, `institutions` merged over the defaults (0 removes a term), e.g.
+`{"keywords": {"fuzzing": 6, "quantum": 0, "zero knowledge": 4}, "categories": {"cs.CR": 5}}`.
+Scores are recomputed at start and hourly (recency decays) and whenever config.json changes.
+
+## Scoring (`engine/scorer.nim`)
+
+0..100 = `100 * (1 - exp(-raw/25))`, raw = keyword weights (title hit x3, abstract hits `1 + ln n`) + category weight
+(primary full, later ones half, `cs.*` wildcard) + institution matches + recency (max 4, half-life 14 d) + 0.5 for a
+PDF link.
+
+## Gist (`engine/summarizer.nim`)
+
+Cleans markup and arXiv boilerplate, splits sentences abbreviation-safely (e.g., et al., Fig., initials, decimals),
+then picks Result, Method and Problem sentences by cue phrases and position, output in reading order.
+
+## Deviations from the spec
+
+* The daemon delivers `matrix.db` only to the `echochamber` app and that database has no `papers` table. PaperRadar
+  reads the generic `feeds.db` (like ReleaseRadar) and keeps its own `papers` table with the spec's columns plus
+  `gist`, an identity `key` and a failure counter. Spec's `p.relevance_score >= ?` / limit / offset query is
+  `PageQuery` + `loadPage`.
+* Bindings for Direct2D/DirectWrite/COM are the small hand-written ones from ReleaseRadar (`src/ui/win32`), not winim's.
+
+## Measured (RDP session, software rendering)
+
+Idle CPU 0 ms over 30 s; working set 6-7 MB while running with the fetch thread (3 MB trimmed, 29 MB untrimmed); cold
+first frame 94-150 ms (paint 30-65 ms: DirectWrite/D2D warm-up) - the < 30 ms target is **not** met here; scoring +
+gist 91 us/paper, 800 papers into the database in ~230 ms; real arXiv fetch of two category feeds: 140 papers, authors
+and PDF links present; real PDF download (2.2 MB) verified. Not tested live: daemon mode (it would register a
+`paperradar` app with the user's running daemon); covered by unit tests of row conversion and feed-list adoption.

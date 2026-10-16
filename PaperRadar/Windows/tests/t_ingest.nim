@@ -1,0 +1,142 @@
+import std/[json, os, strutils, unittest]
+import feedsdb, feedbackend
+import types, ingest, config, db/paper_repo, engine/scorer
+
+const now = 1_800_000_000'i64
+
+suite "identity":
+  test "arxiv ids":
+    check arxivIdOf("https://arxiv.org/abs/2410.01234v2") == "2410.01234"
+    check arxivIdOf("oai:arXiv.org:2410.01234v1") == "2410.01234"
+    check arxivIdOf("arXiv:2410.12345 Announce Type: new") == "2410.12345"
+    check arxivIdOf("https://arxiv.org/pdf/hep-th/9901001v1") == "hep-th/9901001"
+    check arxivIdOf("https://example.org/abs/2410.01234") == ""
+    check arxivIdOf("https://arxiv.org/abs/12.345") == ""
+    check arxivIdOf("arXiv:2410.123456") == ""
+    check arxivIdOf("") == ""
+  test "dois":
+    check doiOf("https://doi.org/10.1145/3600062.") == "10.1145/3600062"
+    check doiOf("see (10.1000/XYZ-123), ok") == "10.1000/xyz-123"
+    check doiOf("version 10.5 / 10.12/short") == ""
+    check doiOf("x110.1145/3600062") == ""
+    check doiOf("nothing") == ""
+  test "categories from the feed":
+    check categoryFromFeed("https://rss.arxiv.org/rss/cs.SE+cs.PL", "") == "cs.SE cs.PL"
+    check categoryFromFeed("https://rss.arxiv.org/rss/cs.SE", "") == "cs.SE"
+    check categoryFromFeed("http://export.arxiv.org/api/query?search_query=cat:cs.CR&max_results=5", "") == "cs.CR"
+    check categoryFromFeed("https://example.org/feed", "cs.DB updates on arXiv.org") == "cs.DB"
+    check categoryFromFeed("https://example.org/feed", "Some Journal") == ""
+  test "authors":
+    check authorsOf("Jane Smith, Bob Lee and C. D. Roe", "") == @["Jane Smith", "Bob Lee", "C. D. Roe"]
+    check authorsOf("", "Title\nAuthors: A B; C D\nAbstract: x") == @["A B", "C D"]
+    check authorsOf("", "no authors here").len == 0
+  test "pdf links":
+    check pdfUrlOf("2410.01234", "", "https://arxiv.org/abs/2410.01234", "") == "https://arxiv.org/pdf/2410.01234"
+    check pdfUrlOf("", "", "https://x.org/paper.pdf", "") == "https://x.org/paper.pdf"
+    check pdfUrlOf("", "", "https://www.biorxiv.org/content/10.1101/2024.01.01.123456v1", "") ==
+      "https://www.biorxiv.org/content/10.1101/2024.01.01.123456v1.full.pdf"
+    check pdfUrlOf("", "", "https://x.org/a", "get <a href=\"https://x.org/f/a.pdf\">it</a>") == "https://x.org/f/a.pdf"
+    check pdfUrlOf("", "", "https://x.org/a", "no pdf") == ""
+  test "identity key prefers arxiv, then doi":
+    check identityKey("2410.01234", "10.1/x", "g", "l", "t") == "arxiv:2410.01234"
+    check identityKey("", "10.1/x", "g", "l", "t") == "doi:10.1/x"
+    check identityKey("", "", "g", "l", "t") == "guid:g"
+    check identityKey("", "", "", "", "T") == "title:t"
+
+const arxivRow = DbArticle(
+  rowid: 1, feedUrl: "https://rss.arxiv.org/rss/cs.SE+cs.PL", feedTitle: "cs.SE updates on arXiv.org",
+  title: "Fuzzing the Rust compiler", url: "https://arxiv.org/abs/2410.01234", guid: "oai:arXiv.org:2410.01234v1",
+  summary: "arXiv:2410.01234v1 Announce Type: new Abstract: Compiler bugs remain a problem for systems software. " &
+           "We propose a fuzzing approach for the Rust compiler. It finds 12 bugs and is 3x faster than prior work.",
+  publishedAt: now - 3600)
+
+suite "entries become papers":
+  test "daemon row":
+    let (key, p) = toPaper(toEntry(arxivRow), defaultScoreConfig(), now)
+    check key == "arxiv:2410.01234"
+    check p.arxivId == "2410.01234" and p.category == "cs.SE cs.PL"
+    check p.pdfUrl == "https://arxiv.org/pdf/2410.01234"
+    check p.abstractRaw.startsWith("Compiler bugs")
+    check p.gistSummary.len == 3
+    check p.relevanceScore > 40
+  test "own fetch brings authors and categories":
+    var e = toEntry(arxivRow)
+    e.author = "Jane Smith, Bob Lee"
+    e.categories = @["cs.SE", "cs.LO"]
+    let (_, p) = toPaper(e, defaultScoreConfig(), now)
+    check p.authors == @["Jane Smith", "Bob Lee"]
+    check p.category == "cs.SE cs.LO"                          # its own categories, not the feed's
+  test "unknown date falls back to now":
+    var e = toEntry(arxivRow)
+    e.published = 0
+    check toPaper(e, defaultScoreConfig(), now).paper.publishedAt == now
+
+suite "storing":
+  test "duplicates merge, junk is skipped":
+    let db = openRepo(":memory:")
+    let cfg = defaultScoreConfig()
+    var other = arxivRow
+    other.feedUrl = "https://rss.arxiv.org/rss/cs.CR"            # the same paper listed in a second category feed
+    other.feedTitle = ""
+    var junk = arxivRow
+    junk.title = ""
+    check db.ingestDaemonRows(cfg, @[arxivRow, other, junk]) == 1
+    check db.ingestDaemonRows(cfg, @[arxivRow]) == 0
+    let rows = db.loadPage(PageQuery(), 10, 0)
+    check rows.len == 1
+    check rows[0].category == "cs.SE cs.PL cs.CR"
+    check db.countPapers(PageQuery(text: "fuzzing")) == 1
+
+suite "feeds":
+  test "feeds file":
+    check parseFeedsFile("# c\n\nhttps://a.org/x  My Feed\nhttps://b.org/y\n").len == 2
+    check parseFeedsFile("https://a.org/x  My Feed")[0] == (url: "https://a.org/x", name: "My Feed")
+  test "sync creates the file with examples and adds each feed once":
+    let dir = getTempDir() / "paperradar_t_ingest"
+    removeDir(dir)
+    let db = openRepo(":memory:")
+    db.initFeeds()
+    let path = feedsFilePath(dir)
+    check db.syncFeedsFile(path) == 2
+    check fileExists(path)
+    check db.syncFeedsFile(path) == 0
+    check db.listFeeds.len == 2 and db.feedEntries[0].enabled
+    removeDir(dir)
+  test "adopting the daemon's list":
+    let db = openRepo(":memory:")
+    db.initFeeds()
+    discard db.addFeed("https://a.org/x", "A")
+    discard db.addFeed("https://b.org/y", "B")
+    # the daemon holds A and a new C; B is gone from its list
+    let changed = db.adoptDaemonFeeds(@[FeedEntry(url: "https://a.org/x", name: "A", enabled: true),
+                                        FeedEntry(url: "https://c.org/z", name: "C", enabled: true)])
+    check changed
+    let feeds = db.listFeeds
+    check feeds.len == 3
+    for f in feeds:
+      case f.url
+      of "https://a.org/x": check f.enabled
+      of "https://b.org/y": check not f.enabled
+      else: check f.enabled and f.name == "C"
+
+suite "config":
+  test "defaults when missing or broken":
+    check loadConfigFrom("Z:\\nonexistent\\c.json") == defaultConfig()
+    let p = getTempDir() / "pr_bad.json"
+    writeFile(p, "{ not json")
+    check loadConfigFrom(p) == defaultConfig()
+    removeFile(p)
+  test "values are clamped, weights merge over the defaults":
+    let p = getTempDir() / "pr_cfg.json"
+    writeFile(p, $ %*{"intervalMin": 0, "vaultThreshold": 250, "keepDays": 1,
+                      "keywords": {"Fuzzing": 9, "quantum": 0, "zero knowledge": 4}, "categories": {"cs.CR": 7}})
+    let c = loadConfigFrom(p)
+    removeFile(p)
+    check c.intervalMin == 1 and c.vaultThreshold == 100 and c.keepDays == 7
+    let sc = scoreConfig(c)
+    check ("fuzzing", 9'f32) in sc.keywords and ("fuzzing", 4'f32) notin sc.keywords
+    check ("zero knowledge", 4'f32) in sc.keywords
+    check ("compiler", 4'f32) in sc.keywords                   # untouched default stays
+    for (t, _) in sc.keywords: check t != "quantum"            # weight 0 drops the default
+    check ("cs.CR", 7'f32) in sc.categories and ("cs.CR", 3'f32) notin sc.categories
+    check sc.vaultThreshold == 100

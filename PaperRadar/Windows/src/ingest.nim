@@ -1,0 +1,297 @@
+## Stage 1: ingestion. A feed entry (a row the feed daemon delivered into feeds.db, or an item of the program's own
+## fetch) becomes a `PaperItem`: arXiv id, DOI, authors, categories and a PDF link are pulled out of the entry, the
+## paper is scored and its gist is made, then it is stored (duplicates and new versions merge by identity).
+##
+## What a daemon row carries is only title, url, guid, summary and content, so for those authors and categories
+## come from the text ("Authors: ..." lines) and from the feed URL / title (`rss.arxiv.org/rss/cs.SE`). The own
+## fetch also sees the feed's author and category elements.
+import std/[os, strutils, tables, times]
+import feedcore/[parser, http]
+import feedcore/types as fc
+import feedadapter, feedbackend, feedsdb
+import db/[paper_repo, winsqlite]
+import engine/[scorer, summarizer]
+import types
+
+const DaemonAppId* = "paperradar"
+
+type
+  RawEntry* = object
+    guid*, title*, link*, body*, feedUrl*, feedTitle*, author*: string
+    categories*: seq[string]
+    published*: int64            ## Unix time, 0 = unknown (the fetch time is used)
+
+  FetchReport* = object
+    added*, failed*, fetched*: int
+    firstError*: string
+
+# ---- identity and metadata (pure) ------------------------------------------------------------------------
+
+func parseArxivAt(s: string, start: int): string =
+  ## The arXiv id that starts at `start` ("2410.01234v2", "hep-th/9901001"), without the version; "" if none.
+  var i = start
+  var digits = 0
+  while i < s.len and s[i].isDigit and digits < 4: inc i; inc digits
+  if digits == 4 and i < s.len and s[i] == '.':                       # new style YYMM.NNNN[N]
+    inc i
+    let numStart = i
+    while i < s.len and s[i].isDigit: inc i
+    if i - numStart in 4 .. 5: return s[start ..< i]
+    return ""
+  i = start                                                           # old style archive[.XX]/YYMMNNN
+  while i < s.len and (s[i].isAlphaAscii or s[i] == '-' or s[i] == '.'): inc i
+  if i > start and i < s.len and s[i] == '/':
+    let slash = i
+    inc i
+    let numStart = i
+    while i < s.len and s[i].isDigit: inc i
+    if i - numStart == 7 and slash > start: return s[start ..< i]
+  ""
+
+func arxivIdOf*(s: string): string =
+  ## Finds an arXiv id in a URL or guid ("https://arxiv.org/abs/2410.01234v2", "oai:arXiv.org:2410.01234v1",
+  ## "arXiv:2410.01234"); the version is dropped. "" if there is none.
+  let low = s.toLowerAscii
+  for marker in ["arxiv.org/abs/", "arxiv.org/pdf/", "arxiv.org:", "arxiv:"]:
+    let p = low.find(marker)
+    if p >= 0:
+      let id = parseArxivAt(s, p + marker.len)
+      if id.len > 0: return id
+
+func doiOf*(s: string): string =
+  ## First DOI ("10.1145/3600062") in `s`, lower-cased, trailing punctuation removed. "" if none.
+  var p = 0
+  while true:
+    p = s.find("10.", p)
+    if p < 0: return ""
+    var i = p + 3
+    while i < s.len and s[i].isDigit: inc i
+    if i - (p + 3) in 4 .. 9 and i < s.len and s[i] == '/' and (p == 0 or not s[p - 1].isAlphaNumeric):
+      var e = i + 1
+      while e < s.len and s[e] notin {' ', '\t', '\n', '"', '\'', '<', '>', '?', '#'}: inc e
+      result = s[p ..< e].strip(leading = false, chars = {'.', ',', ';', ')', ']'}).toLowerAscii
+      if result.len > i - p + 1: return
+    p += 3
+
+func categoryFromFeed*(feedUrl, feedTitle: string): string =
+  ## "https://rss.arxiv.org/rss/cs.SE+cs.PL" -> "cs.SE cs.PL"; "...query?search_query=cat:cs.SE" -> "cs.SE";
+  ## the title "cs.SE updates on arXiv.org" -> "cs.SE". "" if the feed names none.
+  let low = feedUrl.toLowerAscii
+  var tail = ""
+  if "arxiv.org/rss/" in low: tail = feedUrl[low.find("arxiv.org/rss/") + 14 .. ^1]
+  elif "cat:" in low: tail = feedUrl[low.find("cat:") + 4 .. ^1]
+  var cats: seq[string]
+  var cur = ""
+  for c in tail & " ":
+    if c.isAlphaNumeric or c in {'.', '-'}: cur.add c
+    else:
+      if cur.len > 0 and cur.count('.') <= 1 and cur[0].isAlphaAscii: cats.add cur
+      cur = ""
+      if c in {'/', '?', '&'}: break
+  if cats.len == 0 and " updates on arxiv" in feedTitle.toLowerAscii:
+    let t = feedTitle.splitWhitespace
+    if t.len > 0: cats.add t[0]
+  cats.join(" ")
+
+func splitAuthorNames*(s: string): seq[string] =
+  ## "Jane Smith, Bob Lee and C. D. Roe" -> three names; "Smith, Jane" style is not guessed at.
+  var t = s.replace(" and ", ",").replace(" & ", ",").replace(";", ",")
+  for part in t.split(','):
+    let n = part.strip
+    if n.len > 0 and n.len < 80: result.add n
+
+func authorsOf*(author, body: string): seq[string] =
+  ## The feed's author element if there is one, else an "Authors: ..." / "Author(s): ..." line of the text.
+  if author.strip.len > 0: return splitAuthorNames(author)
+  for line in body.splitLines:
+    let l = line.strip
+    for marker in ["Authors:", "Author(s):", "Author:"]:
+      if l.startsWith(marker): return splitAuthorNames(l[marker.len .. ^1])
+
+func pdfUrlOf*(arxivId, doi, link, body: string): string =
+  ## arXiv: the canonical PDF URL; bioRxiv/medRxiv: the article URL + ".full.pdf"; a link that already ends in
+  ## .pdf; else the first .pdf link in the text. "" if nothing is known (the paper then has no vault copy).
+  if arxivId.len > 0: return "https://arxiv.org/pdf/" & arxivId
+  let low = link.toLowerAscii
+  if low.endsWith(".pdf"): return link
+  if ("biorxiv.org/content/" in low or "medrxiv.org/content/" in low) and not low.endsWith(".full.pdf"):
+    return link.split('?')[0].strip(leading = false, chars = {'/'}) & ".full.pdf"
+  var p = 0
+  let bl = body.toLowerAscii
+  while true:
+    let e = bl.find(".pdf", p)
+    if e < 0: return ""
+    var b = e
+    while b > 0 and body[b - 1] notin {' ', '\t', '\n', '"', '\'', '<', '>', '('}: dec b
+    if body[b ..< e + 4].startsWith("http"): return body[b ..< e + 4]
+    p = e + 4
+
+func identityKey*(arxivId, doi, guid, link, title: string): string =
+  ## What makes two entries the same paper: arXiv id, else DOI, else guid / link / title.
+  if arxivId.len > 0: "arxiv:" & arxivId.toLowerAscii
+  elif doi.len > 0: "doi:" & doi
+  elif guid.len > 0: "guid:" & guid
+  elif link.len > 0: "url:" & link
+  else: "title:" & title.toLowerAscii
+
+proc toPaper*(e: RawEntry, cfg: ScoreConfig, nowUnix: int64): tuple[key: string, paper: PaperItem] =
+  let idText = e.guid & " " & e.link
+  let arxivId = arxivIdOf(idText)
+  var doi = doiOf(idText)
+  if doi.len == 0 and arxivId.len == 0: doi = doiOf(e.body)      # a DOI in the text, only for non-arXiv entries
+  # the paper's own categories (primary first) win; the feed it came from is only the fallback (daemon rows carry none)
+  var cats: seq[string]
+  for c in e.categories:
+    if c.len > 0 and c notin cats: cats.add c
+  let category = if cats.len > 0: cats.join(" ") else: categoryFromFeed(e.feedUrl, e.feedTitle)
+  var p = PaperItem(doi: doi, arxivId: arxivId, title: e.title.splitWhitespace.join(" "), category: category,
+                       authors: authorsOf(e.author, e.body),
+                       publishedAt: if e.published > 0: e.published else: nowUnix,
+                       abstractRaw: cleanAbstract(e.body), pdfUrl: pdfUrlOf(arxivId, doi, e.link, e.body))
+  p.gistSummary = gist(p.abstractRaw)
+  p.relevanceScore = scorePaper(cfg, p, nowUnix)
+  (identityKey(arxivId, doi, e.guid, e.link, p.title), p)
+
+# ---- storing ---------------------------------------------------------------------------------------------
+
+proc storeEntries*(db: Db, cfg: ScoreConfig, entries: seq[RawEntry]): int =
+  ## Scores, summarizes and stores the entries in one transaction; returns the number of new papers.
+  let now = getTime().toUnix
+  db.execScript("BEGIN;")
+  try:
+    for e in entries:
+      if e.title.len == 0 or (e.link.len == 0 and e.guid.len == 0): continue
+      let (key, p) = toPaper(e, cfg, now)
+      if upsertPaper(db, key, p, now).isNew: inc result
+    db.execScript("COMMIT;")
+  except DbError:
+    db.execScript("ROLLBACK;")
+    raise
+
+proc toEntry*(row: DbArticle): RawEntry =
+  RawEntry(guid: row.guid, title: row.title, link: row.url, feedUrl: row.feedUrl, feedTitle: row.feedTitle,
+           body: if row.content.len > 0: row.content else: row.summary,
+           published: if row.publishedAt > 0: row.publishedAt else: row.fetchedAt)
+
+proc ingestDaemonRows*(db: Db, cfg: ScoreConfig, rows: seq[DbArticle]): int =
+  var entries: seq[RawEntry]
+  for row in rows: entries.add toEntry(row)
+  storeEntries(db, cfg, entries)
+
+# ---- the feed list: feeds.txt <-> own table <-> daemon ----------------------------------------------------
+
+const
+  FeedsSchema = """
+    CREATE TABLE IF NOT EXISTS feeds (
+      id INTEGER PRIMARY KEY,
+      url TEXT NOT NULL UNIQUE,
+      name TEXT NOT NULL DEFAULT '',
+      enabled INTEGER NOT NULL DEFAULT 1
+    );"""
+  DefaultFeeds* = """# PaperRadar: one feed per line, optionally followed by a name. Lines starting with # are ignored.
+# arXiv:      https://rss.arxiv.org/rss/<category>[+<category>...]      e.g. cs.SE, cs.PL, cs.CR, cs.DB
+# bioRxiv:    https://connect.biorxiv.org/biorxiv_xml.php?subject=<subject>
+# PubMed:     the RSS link of a saved search (PubMed -> Create RSS)
+https://rss.arxiv.org/rss/cs.SE+cs.PL
+https://rss.arxiv.org/rss/cs.CR+cs.DB
+"""
+
+type Feed* = object
+  id*: int64
+  url*, name*: string
+  enabled*: bool
+
+proc initFeeds*(db: Db) = db.execScript(FeedsSchema)
+
+proc addFeed*(db: Db, url, name: string): int64 =
+  db.exec("INSERT OR IGNORE INTO feeds (url, name) VALUES (?, ?)", url, name)
+  db.exec("UPDATE feeds SET name = ? WHERE url = ? AND name = ''", name, url)
+  db.scalarInt("SELECT id FROM feeds WHERE url = ?", url)
+
+proc setFeedEnabled*(db: Db, id: int64, on: bool) = db.exec("UPDATE feeds SET enabled = ? WHERE id = ?", on, id)
+
+proc listFeeds*(db: Db): seq[Feed] =
+  for r in db.query("SELECT id, url, name, enabled FROM feeds ORDER BY id"):
+    result.add Feed(id: parseBiggestInt(r[0]), url: r[1], name: r[2], enabled: r[3] == "1")
+
+proc feedEntries*(db: Db): seq[FeedEntry] =
+  for f in db.listFeeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+
+proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry]): bool =
+  ## In daemon mode the daemon's list is authoritative: feeds it holds are added, enabled feeds it dropped are
+  ## switched off (never deleted: their papers stay). True if anything changed.
+  var local = db.listFeeds
+  let before = local
+  result = adoptFeedList(local, list,
+    urlOf = proc (f: Feed): string = f.url,
+    isEnabled = proc (f: Feed): bool = f.enabled,
+    setEnabled = proc (f: var Feed, on: bool) = f.enabled = on,
+    make = proc (url, name: string): Feed = Feed(url: url, name: name, enabled: true),
+    fillName = proc (f: var Feed, name: string): bool =
+      if f.name.len == 0 and name.len > 0: f.name = name; true else: false)
+  if not result: return
+  for f in local:
+    if f.id == 0:
+      discard db.addFeed(f.url, f.name)
+    else:
+      for b in before:
+        if b.id == f.id and (b.enabled != f.enabled or b.name != f.name):
+          db.setFeedEnabled(f.id, f.enabled)
+          discard db.addFeed(f.url, f.name)
+
+func feedsFilePath*(dir: string): string = dir / "feeds.txt"
+
+func parseFeedsFile*(text: string): seq[tuple[url, name: string]] =
+  for raw in text.splitLines:
+    let line = raw.strip
+    if line.len == 0 or line[0] == '#': continue
+    let sp = line.find({' ', '\t'})
+    if sp < 0: result.add (line, "")
+    else: result.add (line[0 ..< sp], line[sp + 1 .. ^1].strip)
+
+proc syncFeedsFile*(db: Db, path: string): int =
+  ## Adds the feeds of feeds.txt that are not tracked yet (the file is created with examples on first run);
+  ## returns how many were added. Removing a line does not drop a feed.
+  if not fileExists(path):
+    createDir(parentDir(path))
+    writeFile(path, DefaultFeeds)
+  for (url, name) in parseFeedsFile(readFile(path)):
+    if not (url.startsWith("http://") or url.startsWith("https://")): continue
+    let known = db.scalarInt("SELECT COUNT(*) FROM feeds WHERE url = ?", url) > 0
+    discard db.addFeed(url, name)
+    if not known: inc result
+
+# ---- own fetch (when no daemon runs) -----------------------------------------------------------------------
+
+const UserAgent = "PaperRadar/0.1"
+
+proc toEntries*(items: seq[fc.FeedItem], feedUrl: string): seq[RawEntry] =
+  for it in items:
+    result.add RawEntry(guid: it.guid, title: it.title, link: it.link, feedUrl: feedUrl, feedTitle: it.feedTitle,
+                        body: if it.body.len > 0: it.body else: it.summary, author: it.author,
+                        categories: it.categories,
+                        published: if it.publishedTime.toUnix > 0: it.publishedTime.toUnix else: 0)
+
+proc fetchAll*(db: Db, cfg: ScoreConfig, timeoutMs = 15_000): FetchReport =
+  ## Fetches every enabled feed sequentially over one WinHTTP session. Runs on a worker thread with its own `db`.
+  var session: HttpSession
+  try:
+    session = openSession(UserAgent, "")
+    for f in db.listFeeds:
+      if not f.enabled: continue
+      inc result.fetched
+      try:
+        let resp = httpGet(session, f.url, timeoutMs)
+        if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
+        let parsed = parser.parseFeed(resp.body, resp.headers.getOrDefault("content-type", ""), feedUrl = f.url)
+        if not parsed.ok: raise newException(IOError, if parsed.error.len > 0: parsed.error else: "not a feed")
+        result.added += storeEntries(db, cfg, toEntries(parsed.items, f.url))
+      except CatchableError as e:
+        inc result.failed
+        if result.firstError.len == 0:
+          result.firstError = (if f.name.len > 0: f.name else: f.url) & ": " & e.msg.splitLines()[0]
+  except CatchableError as e:
+    result.failed = max(result.failed, 1)
+    if result.firstError.len == 0: result.firstError = e.msg.splitLines()[0]
+  finally:
+    if session != nil: closeSession(session)
