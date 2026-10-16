@@ -31,7 +31,7 @@ const
   DlBatch = 20
   MaxDlFailures = 3
   RescoreEverySec = 3600
-  ScoreVersion = "1"           ## bump when the scorer's formula or defaults change: forces a rescore
+  ScoreVersion = "2"           ## bump when the scorer's formula or defaults change: forces a rescore
 
 var
   cfg: Config

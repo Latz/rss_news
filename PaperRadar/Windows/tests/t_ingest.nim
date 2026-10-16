@@ -140,3 +140,41 @@ suite "config":
     for (t, _) in sc.keywords: check t != "quantum"            # weight 0 drops the default
     check ("cs.CR", 7'f32) in sc.categories and ("cs.CR", 3'f32) notin sc.categories
     check sc.vaultThreshold == 100
+
+suite "hal":
+  test "document ids without the version":
+    check halIdOf("https://hal.science/hal-05727825v4") == "hal-05727825"
+    check halIdOf("https://inria.hal.science/hal-05659242v1") == "hal-05659242"
+    check halIdOf("https://shs.hal.science/halshs-04968381v1") == "halshs-04968381"
+    check halIdOf("https://hal.science/hal-05727825") == "hal-05727825"
+    check halIdOf("https://hal.archives-ouvertes.fr/tel-01234567v2?x=1") == "tel-01234567"
+    check halIdOf("https://hal.science/hal-05727825v4/document") == ""
+    check halIdOf("https://example.org/hal-05727825v4") == ""
+    check halIdOf("https://hal.science/search/index") == ""
+    check halIdOf("https://hal.science/hal-05727825vx") == ""
+  test "title prefix":
+    check stripHalPrefix("[hal-05727825] Eine direkte Beziehung", "https://hal.science/hal-05727825v4") == "Eine direkte Beziehung"
+    check stripHalPrefix("[hal-05727825] x", "https://example.org/a") == "[hal-05727825] x"
+    check stripHalPrefix("[Draft] Titel", "https://hal.science/hal-1v1") == "[Draft] Titel"
+  test "pdf link and category":
+    check pdfUrlOf("", "", "https://hal.science/hal-05727825v4", "") == "https://hal.science/hal-05727825v4/document"
+    check pdfUrlOf("", "", "https://inria.hal.science/hal-05659242v1?lang=en", "") == "https://inria.hal.science/hal-05659242v1/document"
+    check categoryFromFeed("https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&wt=rss", "") == "hal.de"
+    check categoryFromFeed("https://api.archives-ouvertes.fr/search/?q=*:*&wt=rss", "") == "hal"
+  test "new versions are the same paper, a german entry becomes a paper":
+    check identityKey("", "", "g1", "https://hal.science/hal-05727825v1", "t") == "hal:hal-05727825"
+    check identityKey("", "", "g4", "https://hal.science/hal-05727825v4", "t") == "hal:hal-05727825"
+    let feed = "https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&wt=rss"
+    var e = RawEntry(guid: "g", title: "[hal-05727825] Statische Analyse zur Speichersicherheit", link: "https://hal.science/hal-05727825v4",
+                     feedUrl: feed, author: "Michael Stanimirov",
+                     body: "Wir stellen ein Verfahren vor. Es ist schnell. Die Evaluation zeigt gute Ergebnisse.", published: now - 3600)
+    let (key, p) = toPaper(e, defaultScoreConfig(), now)
+    check key == "hal:hal-05727825"
+    check p.title == "Statische Analyse zur Speichersicherheit" and p.category == "hal.de"
+    check p.pdfUrl == "https://hal.science/hal-05727825v4/document" and p.authors == @["Michael Stanimirov"]
+    let db = openRepo(":memory:")
+    check db.storeEntries(defaultScoreConfig(), @[e]) == 1
+    e.link = "https://hal.science/hal-05727825v5"
+    e.title = "[hal-05727825] Statische Analyse zur Speichersicherheit (überarbeitet)"
+    check db.storeEntries(defaultScoreConfig(), @[e]) == 0           # version 5 updates, it does not duplicate
+    check db.loadPage(PageQuery(), 10, 0).len == 1

@@ -7,19 +7,34 @@ const
   MaxSentenceChars* = 240
   Abbreviations = ["al", "fig", "figs", "eq", "eqs", "vs", "cf", "approx", "dr", "prof", "mr", "mrs", "ms", "no",
                    "sec", "secs", "ref", "refs", "ca", "resp", "incl", "inc", "ltd", "co", "st", "vol", "pp",
-                   "eds", "ed", "est", "viz", "e.g", "i.e", "etc.", "ph.d", "u.s", "u.k", "a.m", "p.m"]
+                   "eds", "ed", "est", "viz", "e.g", "i.e", "etc.", "ph.d", "u.s", "u.k", "a.m", "p.m",
+                   # German
+                   "bzw", "usw", "vgl", "ggf", "abb", "tab", "bspw", "sog", "evtl", "inkl", "zzgl", "bzgl", "kap",
+                   "nr", "hrsg"]
+  GermanMonths = ["januar", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober",
+                  "november", "dezember"]
 
   ProblemCues = ["however", "challenge", "problem", "remains", "remain ", "limited", "lack", "despite", "bottleneck",
                  "difficult", "hard to", "unclear", "fail", "suffer", "growing", "increasingly", "critical",
-                 "vulnerab", "costly", "expensive", "open question", "little is known", "important", "needed"]
+                 "vulnerab", "costly", "expensive", "open question", "little is known", "important", "needed",
+                 # German
+                 "jedoch", "allerdings", "herausforderung", "fehlt", "mangel", "begrenzt", "trotz", "schwierig",
+                 "unklar", "zunehmend", "kritisch", "aufwendig", "teuer", "offene frage", "bisher kaum", "nach wie vor"]
   MethodCues = ["we propose", "we present", "we introduce", "we develop", "we design", "we describe", "we study",
                 "we implement", "we build", "this paper", "this work", "this article", "novel", "approach",
                 "framework", "technique", "algorithm", "method", "based on", "we use", "we combine", "we extend",
-                "we formalize", "we show how", "tool"]
+                "we formalize", "we show how", "tool",
+                # German
+                "wir stellen", "wir präsentieren", "wir entwickeln", "wir schlagen", "wir untersuchen", "wir zeigen, wie",
+                "wir beschreiben", "wir verwenden", "wir implementieren", "dieser beitrag", "diese arbeit",
+                "dieser artikel", "neuartig", "ansatz", "verfahren", "methode", "basierend auf", "auf basis"]
   ResultCues = ["result", "we show", "show that", "shows that", "demonstrate", "achieve", "outperform", "improve",
                 "reduce", "evaluat", "experiment", "found that", "find that", "faster", "speedup", "accuracy",
                 "compared to", "compared with", "state-of-the-art", "benchmark", "in practice", "orders of magnitude",
-                "%"]
+                "%",
+                # German
+                "ergebnis", "wir zeigen", "zeigt, dass", "zeigen, dass", "erreicht", "erzielt", "verbessert",
+                "reduziert", "evaluation", "experiment", "schneller", "genauigkeit", "im vergleich", "übertrifft"]
 
 type Role = enum rProblem, rMethod, rResult
 
@@ -81,6 +96,11 @@ func splitSentences*(text: string): seq[string] =
       if split and c == '.':
         let tok = tokenBefore(text, i)
         if tok in Abbreviations or isInitialism(tok): split = false
+        elif tok.len in 1 .. 2 and tok.allCharsInSet({'0' .. '9'}) and spaced:
+          # German ordinal date: "am 3. Mai 2024" is not a sentence end
+          var w = nxt
+          while w < text.len and (text[w].isAlphaAscii or text[w].ord >= 128): inc w
+          if text[nxt ..< w].toLowerAscii in GermanMonths: split = false
       if split:
         let s = text[start ..< e].strip
         if s.len > 0: result.add s

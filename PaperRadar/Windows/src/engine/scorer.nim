@@ -32,17 +32,27 @@ func defaultScoreConfig*(): ScoreConfig =
                 ("program synthesis", 3), ("fuzzing", 4), ("memory safety", 4), ("formal verification", 4),
                 ("refactoring", 3), ("program repair", 3), ("code generation", 2), ("garbage collection", 3),
                 ("rust", 3), ("webassembly", 3), ("sqlite", 3), ("incremental computation", 3),
-                ("symbolic execution", 3), ("data race", 3), ("language model", 1), ("quantum", -1)],
+                ("symbolic execution", 3), ("data race", 3), ("language model", 1), ("quantum", -1),
+                # German (HAL and other German-language sources); "~" matches inside compound words
+                ("statische analyse", 4), ("~typsystem", 4), ("typinferenz", 3), ("programmsynthese", 3),
+                ("speichersicherheit", 4), ("formale verifikation", 4), ("refaktorisierung", 3),
+                ("speicherbereinigung", 3), ("symbolische ausführung", 3), ("datenrennen", 3),
+                ("~sprachmodell", 1), ("~programmiersprache", 3), ("~softwareentwicklung", 2),
+                ("~softwarearchitektur", 2), ("~softwaretest", 3), ("~kompilier", 3), ("inkrementelle berechnung", 3)],
     categories: @[("cs.SE", 5'f32), ("cs.PL", 5), ("cs.CR", 3), ("cs.DB", 3), ("cs.OS", 3), ("cs.DC", 2),
                   ("cs.*", 1)],
-    institutions: @[("mit", 1'f32), ("eth zurich", 1), ("inria", 1), ("microsoft research", 1.5)],
+    institutions: @[("mit", 1'f32), ("eth zurich", 1), ("inria", 1), ("microsoft research", 1.5), ("fraunhofer", 1),
+                    ("max planck", 1), ("rwth", 1), ("helmholtz", 1)],
     halfLifeDays: 14, vaultThreshold: 50)
 
 func isWordChar(c: char): bool = c in {'a'..'z', 'A'..'Z', '0'..'9'}
 
 func countTerm*(hay, term: string): int =
-  ## Occurrences of `term` in `hay` as whole words (a plural "s" is accepted). Both must be lower case.
+  ## Occurrences of `term` in `hay` as whole words (a plural "s" is accepted). A term starting with "~" is a
+  ## stem that also matches inside longer words (German compounds: "~typsystem" finds "Typsysteme"). Both lower case.
   if term.len == 0: return 0
+  if term[0] == '~':
+    return if term.len > 1: hay.count(term[1 .. ^1]) else: 0
   var i = 0
   while true:
     i = hay.find(term, i)

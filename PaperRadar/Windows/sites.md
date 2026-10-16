@@ -1,0 +1,48 @@
+# Weitere Quellen für PaperRadar (ohne nutzbaren Feed)
+
+Stand 2026-10-17. Zusammenfassung einer Recherche, damit später ein Scraper/Adapter dafür gebaut werden kann.
+**Geprüft** heißt: von mir selbst abgerufen. **Laut Quelle** heißt: nur gelesen, nicht nachgeprüft. Abrufe über
+WebFetch (ein kleines Modell fasst die Seite zusammen), Feeds zusätzlich mit PaperRadars eigenem Parser.
+
+## Schon angebunden (Feeds funktionieren, siehe README)
+
+| Quelle | Feed |
+|---|---|
+| arXiv | `https://rss.arxiv.org/rss/<Kategorie>[+<Kategorie>]` |
+| bioRxiv / medRxiv | `https://connect.biorxiv.org/biorxiv_xml.php?subject=<Fach\|all>` bzw. `connect.medrxiv.org/medrxiv_xml.php` |
+| HAL (auch deutsch) | `https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&...&wt=rss` (oder `wt=atom`) |
+
+## Offen: Anbieter ohne belegten Feed
+
+| Anbieter | Fach / Sprache | Schnittstelle (Befund) | Hindernis / Stand |
+|---|---|---|---|
+| **Zenodo** | alle Fächer, gemischt | **Geprüft:** `https://zenodo.org/api/records?type=publication&subtype=preprint&sort=newest&size=3` liefert JSON (Titel, Datum, Sprache `eng`, DOI, `files`). Eine Abfrage mit `q=resource_type.type:...` lieferte 0 Treffer, die mit `type=`/`subtype=` funktioniert. OAI-PMH steht laut Navigation unter Developers. Kein RSS/Atom gefunden. | Kein Moderationsfilter: die Stichprobe enthielt Randtexte, ein Treffer hatte kein PDF angehängt (nur eine ZIP-Datei). Antwort sehr groß (365 000 Zeichen für 3 Records). Score und Filter müssen hart sein. |
+| **SSOAR** (GESIS) | Sozialwissenschaften, deutsch + englisch | **Laut GESIS:** OAI-PMH unter `https://www.ssoar.info/OAIHandler/request`, Metadaten CC0, DSpace. Kein eigenes Preprint-Fach gefunden. | **Geprüft:** Feed- und OAI-Abruf werden vom Bot-Schutz **Anubis** abgewiesen ("Access Denied"). Freigabe vermutlich über admin@ssoar.info. |
+| **PsychArchives** (ZPID, Trier) | Psychologie, deutsch + englisch | Nimmt Preprints an, DOI pro Eintrag, PsyDok ging 2022 darin auf. Laut Quelle DSpace. | **Geprüft:** `https://www.psycharchives.org/server/oai/request?verb=Identify` gab **404**. Die richtige OAI-/Feed-Adresse ist unbekannt (ZPID-Doku oder Seitenquelltext ansehen). |
+| **OSF Preprints**: SocArXiv, PsyArXiv, EdArXiv, LawArXiv u. a. | je Fach, teils deutschsprachige Texte | **Laut Hilfeartikel:** Atom-Feed über die SHARE-Suche (Filter Quelle, dann Atom-Button). Der Artikel `help.osf.io/article/185-subscribe-to-preprint-rss-feeds` lieferte beim Abruf **404**. Die API `https://api.osf.io/v2/preprints/?filter[provider]=socarxiv&page[size]=3` lieferte **503** (zweimal). | Unklar, ob nur vorübergehend. API später erneut versuchen (JSON-API v2, Filter `provider`, `sort=-date_created`). SHARE-Feed-URL fehlt. |
+| **engrXiv** | Ingenieurwissenschaften | **Laut Blog (2022):** nach dem Wechsel von OSF zu OPS ist der RSS-Link wieder auf der Startseite. Die Feed-URL steht nicht im Text. | URL unbekannt. OPS (Open Preprint Systems, PKP) hat meist einen Web-Feed-Gateway wie bei OJS (`/gateway/plugin/WebFeedGatewayPlugin/rss2`): **Vermutung, nicht getestet**. |
+| **SciELO Preprints** | Lateinamerika, mehrsprachig | Läuft laut Quelle auf OPS (PKP), siehe engrXiv. | Nichts geprüft. |
+| **TechRxiv** (IEEE) | Technik, Informatik | Kein Feed gefunden. | Startseite lieferte **403**. Laut Quelle moderierter Server. |
+| **ChemRxiv** | Chemie | Laut Ankündigung (2017): offene API und OAI-PMH. Läuft auf Cambridge Open Engage. | Startseite **403**. Kein RSS belegt. |
+| **Research Square** (Springer Nature) | alle Fächer | Kein Feed gefunden. | Nichts geprüft. |
+| **Preprints.org** (MDPI) | alle Fächer | Offiziell kein Feed gefunden. Ein Drittanbieter (Feeder) listet einen Such-Feed, die Adresse ist nicht bestätigt. | Startseite **403**. |
+| **SSRN** (Elsevier) | Wirtschaft, Recht, Sozialwissenschaften | RSS laut Support nur für Autorenseiten und Rankings, eJournals per E-Mail. Einzelne Institutionen bieten Feeds ihrer Working-Paper-Reihen. | Support-Seite `elsevier.support/ssrn/answer/what-are-rss-and-data-feeds-on-ssrn` lieferte beim Abruf **404** (die Aussage stammt aus der Suchzusammenfassung). Allgemeiner Feed nicht belegt. |
+
+## Weitere Wege (nicht geprüft)
+
+- **ZB MED / LIVIVO:** durchsucht seit September 2025 auch Preprints (Lebenswissenschaften); Projekt PIXLS (mit TH Köln).
+- **GI Digital Library** (`dl.gi.de`, DSpace): deutsche Informatik-Tagungsbände (LNI, Informatik Spektrum), keine Preprints.
+- **Hochschul- und Institutsrepositorien** (z. B. Fraunhofer publica, KITopen, TUprints, RWTH Publications): Namen aus eigener Kenntnis, **nicht recherchiert**.
+- **Verzeichnisse zum Auffinden:** DOAPR (über 90 Preprint-Server), OpenDOAR, ROAR. Deutsche Leitfäden: Helmholtz-Handreichung zu Preprints, Pro OAR DE (Zenodo-DOI 10.5281/zenodo.15603096).
+
+## Für den Scraper
+
+Wo er in PaperRadar ansetzt (alles in `src/`):
+
+- **Eingang:** ein `RawEntry` (`ingest.nim`) pro Fund, dann `storeEntries(db, scoreCfg, entries)`. Dabei werden Score, Gist und Speicherung erledigt. Die Autoren kommen aus `RawEntry.author` oder einer "Authors:"-Zeile im Text, die Kategorien aus `RawEntry.categories`.
+- **Identität:** `identityKey` (arXiv-ID, dann DOI, dann HAL-ID, dann guid/Link/Titel). Eine neue Quelle sollte eine stabile ID liefern, damit Versionen verschmelzen.
+- **PDF-Link:** `pdfUrlOf` leitet ihn ab. Für eine neue Quelle dort eine Regel ergänzen oder den Link im Text mitgeben. Ohne PDF-Link kein Vault-Download.
+- **Kategorie:** `categoryFromFeed` (aus der Feed-URL), sonst leer. Für neue Quellen ein Kürzel wählen wie `hal.de`, sonst landet die Datei in `uncategorized`.
+- **Sprache:** wird nicht gespeichert, der Scorer kennt Deutsch und Englisch (`defaultScoreConfig`, `~` = Stamm innerhalb von Komposita).
+- **Höflichkeit:** der Downloader wartet 3 s zwischen Abrufen (arXivs Regel) und akzeptiert nur Antworten mit `%PDF-` bis 16 MB. Ein Scraper sollte robots.txt, Nutzungsbedingungen und einen erkennbaren User-Agent beachten. Anbieter mit Bot-Schutz (SSOAR) vorher um Freigabe bitten.
+- **Der eigene Abruf** (`fetchAll`) liest nur RSS/Atom über feedcore. Ein Scraper wäre ein zweiter Abrufweg neben `fetchAll`, der ebenfalls `storeEntries` aufruft (auf einem Worker-Thread mit eigener Datenbankverbindung, wie `fetchMain`).

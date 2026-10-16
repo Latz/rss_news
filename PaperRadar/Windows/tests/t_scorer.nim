@@ -40,3 +40,16 @@ suite "scorePaper":
     check scorePaper(cfg, paper("t", "a", "x"), now) > scorePaper(cfg, paper("t", "a", "x", pdf = ""), now)
   test "vault threshold":
     check cfg.shouldVault(50) and not cfg.shouldVault(49.9)
+
+suite "german":
+  test "compound words need the stem marker":
+    check countTerm("die softwarearchitektur und softwarearchitekturen", "~softwarearchitektur") == 2
+    check countTerm("typsysteme fuer rust", "~typsystem") == 1
+    check countTerm("speichersicherheit", "speichersicherheit") == 1
+    check countTerm("anything", "~") == 0
+  test "a german paper on a relevant topic outscores an irrelevant one":
+    let good = paper("Statische Analyse zur Speichersicherheit in Compilern", "Wir untersuchen Typsysteme und die Softwareentwicklung.", "hal.de")
+    let bad = paper("Die rumänische Aufklärung", "Eine Studie über Literatur und Geschichte.", "hal.de")
+    check scorePaper(cfg, good, now) > scorePaper(cfg, bad, now) + 25
+  test "german institutions":
+    check scorePaper(cfg, paper("t", "a", "x", authors = @["A B (Fraunhofer IESE)"]), now) > scorePaper(cfg, paper("t", "a", "x"), now)

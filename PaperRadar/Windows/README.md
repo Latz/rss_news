@@ -32,12 +32,42 @@ the vault. `Enter` opens the PDF, `v` reveals it in Explorer, `a` opens the slid
 
 * **Daemon:** app id `paperradar`, work dir `%APPDATA%\PaperRadar`, rows read from `feeds.db` after the position kept
   in the `meta` table. **No daemon** (or `"feedDaemon": "never"`): the program fetches `feeds.txt` itself.
-* `%APPDATA%\PaperRadar\feeds.txt` lists the feeds (created with arXiv cs.SE/cs.PL/cs.CR/cs.DB examples).
-* A paper is identified by arXiv id, else DOI, else guid/link/title; the same paper in two feeds or a new arXiv
+* `%APPDATA%\PaperRadar\feeds.txt` lists the feeds (created with arXiv cs.SE/cs.PL/cs.CR/cs.DB examples; HAL, bioRxiv and PubMed
+  lines are in it as comments, see "Feed sources").
+* A paper is identified by arXiv id, else DOI, else HAL id, else guid/link/title; the same paper in two feeds or a new arXiv
   version merges (categories are united, empty fields never overwrite known ones, vault state is kept).
 * What a daemon row carries is only title/url/guid/summary/content, so **authors are empty in daemon mode** unless the
   text has an "Authors:" line, and the category comes from the feed URL (`rss.arxiv.org/rss/cs.SE`). The own fetch also
   sees the feed's author and category elements (the paper's own categories then win over the feed's).
+
+## Feed sources
+
+Tested with PaperRadar's own parser (2026-10-17):
+
+| Source | Feed | Notes |
+|---|---|---|
+| arXiv | `https://rss.arxiv.org/rss/<category>[+<category>]` | authors, categories, abstract; PDF derived |
+| bioRxiv / medRxiv | `https://connect.biorxiv.org/biorxiv_xml.php?subject=<subject\|all>` (medRxiv: `connect.medrxiv.org/medrxiv_xml.php`) | RSS 1.0; the 30 newest items only; authors + abstract, no categories; PDF = article URL + `.full.pdf` |
+| HAL | `https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&fq=docType_s:UNDEFINED&rows=30&sort=submittedDate_tdate%20desc&wt=rss` (`wt=atom` works too) | the query is the feed; **German-language** preprints / working papers; authors yes, abstract only for about half of the items |
+
+No usable feed found (or the page could not be fetched): OSF family (SocArXiv, PsyArXiv, ...), engrXiv, SSRN, Zenodo
+(JSON API only), TechRxiv, ChemRxiv, Research Square, Preprints.org, SSOAR (bot protection), PsychArchives.
+
+**HAL specifics.** Spaces in the query must be written `%20` (a feeds.txt line ends at the first space). Add
+`&fq=domain_s:(0.info%20OR%200.spi)` for computer science / engineering; humanities papers carry the `info` tag too.
+The feed has no PDF link: for `hal.science` and portal pages (`inria.hal.science`, ...) it is `<page URL>/document`
+(checked on a `hal.science` and an `inria.hal.science` document). HAL titles start with `[hal-<id>]`, which is removed. The
+paper's identity is the HAL id without the version, so `v1` and `v4` are one paper. The category column shows `hal.de`
+(feed source and language filter), as HAL entries carry no subject category. The `language_s:de` filter also lets some
+French titles through (multilingual documents).
+
+## German-language papers
+
+Scorer and gist know German: `defaultScoreConfig()` has German keywords (a term starting with `~` also matches inside
+compound words: `~softwarearchitektur` finds "Softwarearchitekturen") and German institutions (Fraunhofer, Max Planck,
+RWTH, Helmholtz); the summarizer has German cue phrases, abbreviations (z. B., d. h., bzw., Abb., vgl. ...) and does not
+split after an ordinal date ("am 3. Mai 2024"). PaperRadar does not store a language; the category of HAL papers is the
+only marker (`hal.de`).
 
 ## Keys
 

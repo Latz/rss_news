@@ -51,3 +51,27 @@ suite "gist":
     check g.len == 3
     check g[0].startsWith("Alpha")
     check g[2].startsWith("Mu nu")
+
+const deAbs = "Die Speichersicherheit von Systemsoftware bleibt nach wie vor eine Herausforderung, z. B. bei Treibern. " &
+  "Bisherige Werkzeuge sind zu langsam für die kontinuierliche Integration (vgl. Abb. 3). " &
+  "Wir stellen eine statische Analyse vor, die inkrementell arbeitet und bzw. Regionen ableitet. " &
+  "Das Verfahren wurde am 3. Mai 2024 in den Compiler integriert. " &
+  "Unsere Evaluation an 40 Projekten zeigt, dass 93 % der bekannten Fehler gefunden werden und das Werkzeug 12-mal schneller ist. " &
+  "Der Quelltext ist öffentlich verfügbar."
+
+suite "german":
+  test "abbreviations, ordinal dates, percent signs do not split":
+    let s = splitSentences(deAbs)
+    check s.len == 6
+    check s[0].endsWith("Treibern.")
+    check s[1].endsWith("3).")
+    check s[3].contains("3. Mai 2024")
+  test "problem, method, result":
+    let g = gist(deAbs)
+    check g.len == 3
+    check "Herausforderung" in g[0]
+    check "Wir stellen" in g[1]
+    check "Evaluation" in g[2]
+  test "a sentence starting after a number is still split":
+    check splitSentences("Es gab 12 Fehler. Danach kam Ruhe.").len == 2
+    check splitSentences("Seit 3. Dann kam es.").len == 2

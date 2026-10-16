@@ -77,6 +77,10 @@ func categoryFromFeed*(feedUrl, feedTitle: string): string =
   ## "https://rss.arxiv.org/rss/cs.SE+cs.PL" -> "cs.SE cs.PL"; "...query?search_query=cat:cs.SE" -> "cs.SE";
   ## the title "cs.SE updates on arXiv.org" -> "cs.SE". "" if the feed names none.
   let low = feedUrl.toLowerAscii
+  if "archives-ouvertes.fr/search" in low:         # HAL query feed: "hal", plus the language filter ("hal.de")
+    let k = low.find("language_s:")
+    if k >= 0 and k + 13 <= low.len and low[k + 11 .. k + 12].allCharsInSet({'a' .. 'z'}): return "hal." & low[k + 11 .. k + 12]
+    return "hal"
   var tail = ""
   if "arxiv.org/rss/" in low: tail = feedUrl[low.find("arxiv.org/rss/") + 14 .. ^1]
   elif "cat:" in low: tail = feedUrl[low.find("cat:") + 4 .. ^1]
@@ -108,12 +112,47 @@ func authorsOf*(author, body: string): seq[string] =
     for marker in ["Authors:", "Author(s):", "Author:"]:
       if l.startsWith(marker): return splitAuthorNames(l[marker.len .. ^1])
 
+func isHalLink*(link: string): bool =
+  ## A document page of HAL (hal.science, a portal such as inria.hal.science, or the old archives-ouvertes.fr).
+  let low = link.toLowerAscii
+  let s = low.find("://")
+  if s < 0: return false
+  let e = low.find('/', s + 3)
+  let host = if e < 0: low[s + 3 .. ^1] else: low[s + 3 ..< e]
+  host.endsWith("hal.science") or host.endsWith("archives-ouvertes.fr")
+
+func halIdOf*(link: string): string =
+  ## "https://hal.science/hal-05727825v4" -> "hal-05727825" (the version is dropped, so v1 and v4 are one
+  ## paper); "" for anything that is not a HAL document page.
+  if not isHalLink(link): return ""
+  var seg = link.split('?')[0].strip(leading = false, chars = {'/'})
+  seg = seg[seg.rfind('/') + 1 .. ^1]
+  if seg.endsWith("/document"): return ""
+  let dash = seg.rfind('-')
+  if dash <= 0 or dash == seg.high: return ""
+  var e = dash + 1
+  while e < seg.len and seg[e].isDigit: inc e
+  if e == dash + 1: return ""                      # no digits after the dash
+  if e < seg.len:                                  # an optional version "v<digits>" may follow, nothing else
+    if seg[e] != 'v' or e + 1 >= seg.len: return ""
+    for c in seg[e + 1 .. ^1]:
+      if not c.isDigit: return ""
+  seg[0 ..< e]
+
+func stripHalPrefix*(title, link: string): string =
+  ## HAL feeds put the document id in front of the title: "[hal-05727825] Eine direkte Beziehung ..."
+  if isHalLink(link) and title.startsWith("[") and title.find(']') in 5 .. 40 and title.find('-') in 1 ..< title.find(']'):
+    title[title.find(']') + 1 .. ^1].strip
+  else: title
+
 func pdfUrlOf*(arxivId, doi, link, body: string): string =
-  ## arXiv: the canonical PDF URL; bioRxiv/medRxiv: the article URL + ".full.pdf"; a link that already ends in
-  ## .pdf; else the first .pdf link in the text. "" if nothing is known (the paper then has no vault copy).
+  ## arXiv: the canonical PDF URL; HAL: the document page + "/document"; bioRxiv/medRxiv: the article URL +
+  ## ".full.pdf"; a link that already ends in .pdf; else the first .pdf link in the text. "" if nothing is known
+  ## (the paper then has no vault copy).
   if arxivId.len > 0: return "https://arxiv.org/pdf/" & arxivId
   let low = link.toLowerAscii
   if low.endsWith(".pdf"): return link
+  if halIdOf(link).len > 0: return link.split('?')[0].strip(leading = false, chars = {'/'}) & "/document"
   if ("biorxiv.org/content/" in low or "medrxiv.org/content/" in low) and not low.endsWith(".full.pdf"):
     return link.split('?')[0].strip(leading = false, chars = {'/'}) & ".full.pdf"
   var p = 0
@@ -130,6 +169,7 @@ func identityKey*(arxivId, doi, guid, link, title: string): string =
   ## What makes two entries the same paper: arXiv id, else DOI, else guid / link / title.
   if arxivId.len > 0: "arxiv:" & arxivId.toLowerAscii
   elif doi.len > 0: "doi:" & doi
+  elif halIdOf(link).len > 0: "hal:" & halIdOf(link)       # new HAL versions replace the old one
   elif guid.len > 0: "guid:" & guid
   elif link.len > 0: "url:" & link
   else: "title:" & title.toLowerAscii
@@ -144,7 +184,7 @@ proc toPaper*(e: RawEntry, cfg: ScoreConfig, nowUnix: int64): tuple[key: string,
   for c in e.categories:
     if c.len > 0 and c notin cats: cats.add c
   let category = if cats.len > 0: cats.join(" ") else: categoryFromFeed(e.feedUrl, e.feedTitle)
-  var p = PaperItem(doi: doi, arxivId: arxivId, title: e.title.splitWhitespace.join(" "), category: category,
+  var p = PaperItem(doi: doi, arxivId: arxivId, title: stripHalPrefix(e.title.splitWhitespace.join(" "), e.link), category: category,
                        authors: authorsOf(e.author, e.body),
                        publishedAt: if e.published > 0: e.published else: nowUnix,
                        abstractRaw: cleanAbstract(e.body), pdfUrl: pdfUrlOf(arxivId, doi, e.link, e.body))
@@ -192,6 +232,9 @@ const
 # arXiv:      https://rss.arxiv.org/rss/<category>[+<category>...]      e.g. cs.SE, cs.PL, cs.CR, cs.DB
 # bioRxiv:    https://connect.biorxiv.org/biorxiv_xml.php?subject=<subject>
 # PubMed:     the RSS link of a saved search (PubMed -> Create RSS)
+# HAL (German-language preprints / working papers; spaces in the query must be written as %20):
+#   https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&fq=docType_s:UNDEFINED&rows=30&sort=submittedDate_tdate%20desc&wt=rss
+#   narrow it to computer science / engineering with  &fq=domain_s:(0.info%20OR%200.spi)  (humanities papers carry the tag too)
 https://rss.arxiv.org/rss/cs.SE+cs.PL
 https://rss.arxiv.org/rss/cs.CR+cs.DB
 """
