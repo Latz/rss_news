@@ -260,7 +260,7 @@ const
 # eLife:     https://elifesciences.org/rss/recent.xml
 # Copernicus: https://<journal>.copernicus.org/xml/rss2_0.xml   e.g. acp, gmd, tc, bg
 # Frontiers:  https://www.frontiersin.org/journals/<journal-slug>/rss   e.g. artificial-intelligence (PDF from the DOI)
-# OpenAlex:   https://api.openalex.org/works?search=<words>   (any search; JSON API, fetched by the program itself every 6 hours)
+# OpenAlex:   https://api.openalex.org/works?search=<words>   (any search; JSON API, fetched by the program itself, every 6+ hours)
 # PubMed:     the RSS link of a saved search (PubMed -> Create RSS)
 # HAL (German-language preprints / working papers; spaces in the query must be written as %20):
 #   https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&fq=docType_s:UNDEFINED&rows=30&sort=submittedDate_tdate%20desc&wt=rss
@@ -383,7 +383,7 @@ proc toEntries*(items: seq[fc.FeedItem], feedUrl: string): seq[RawEntry] =
 
 # ---- OpenAlex feeds ------------------------------------------------------------------------------------
 
-const OpenAlexEverySec* = 6 * 3600     ## the free API has a small daily budget: each OpenAlex feed is asked every 6 hours
+## The free API has a small daily budget: each OpenAlex feed rests at least 6 hours, longer when there are many (openalex.everySec).
 
 func toRaw(e: OaEntry, feedUrl: string, nowUnix: int64): RawEntry =
   RawEntry(guid: e.guid, title: e.title, link: e.link, pdfUrl: e.pdfUrl, body: e.body, author: e.author,
@@ -391,12 +391,12 @@ func toRaw(e: OaEntry, feedUrl: string, nowUnix: int64): RawEntry =
            published: if e.published > 0: min(e.published, nowUnix) else: 0)      # future dates (embargoes) count as now
 
 proc fetchOpenAlex(db: Db, session: HttpSession, cfg: ScoreConfig, watched: seq[Topic], f: Feed, apiKey: string,
-                   timeoutMs: int): tuple[asked: bool, added: int] =
-  ## One OpenAlex feed, unless it was asked less than `OpenAlexEverySec` ago.
+                   timeoutMs: int, restSec: int): tuple[asked: bool, added: int] =
+  ## One OpenAlex feed, unless it was asked less than `restSec` ago.
   let now = getTime().toUnix
   let metaKey = "openalex_at:" & f.url
   let last = try: parseBiggestInt(db.getMeta(metaKey)) except ValueError: 0'i64
-  if now - last < OpenAlexEverySec: return
+  if now - last < restSec: return
   let resp = httpGet(session, requestUrl(f.url, apiKey), timeoutMs)
   if resp.statusCode == 429: raise newException(IOError, "OpenAlex: daily limit reached (a free key in config.json lifts it)")
   if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
@@ -445,13 +445,18 @@ proc fetchAll*(db: Db, cfg: ScoreConfig, watched: seq[Topic] = @[], timeoutMs = 
   var session: HttpSession
   try:
     session = openSession(appInfo().userAgent, "")
-    for f in db.listFeeds:
+    let feeds = db.listFeeds
+    var oaCount = 0
+    for f in feeds:
+      if f.enabled and isOpenAlexUrl(f.url): inc oaCount
+    let restSec = openalex.everySec(oaCount, openAlexKey.len > 0)
+    for f in feeds:
       if not f.enabled: continue
       let isOa = isOpenAlexUrl(f.url)
       if onlyOpenAlex and not isOa: continue
       try:
         if isOa:
-          let r = fetchOpenAlex(db, session, cfg, watched, f, openAlexKey, timeoutMs)
+          let r = fetchOpenAlex(db, session, cfg, watched, f, openAlexKey, timeoutMs, restSec)
           if r.asked: inc result.fetched
           result.added += r.added
           continue

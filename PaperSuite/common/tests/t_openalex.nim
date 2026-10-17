@@ -37,6 +37,11 @@ suite "openalex":
     check requestUrl("https://api.openalex.org/works", "", 1).startsWith("https://api.openalex.org/works?sort=")
     check searchTerm("https://api.openalex.org/works?search=open%20data&sort=x") == "open data"
     check feedTitle("https://api.openalex.org/works?search=open%20data") == "OpenAlex: open data"
+  test "the rest between requests grows with the number of feeds when there is no key":
+    check everySec(8, false) == 6 * 3600                          # 8 feeds: 8 * 86400 / 40 = 4.8 h, the 6 h floor
+    check everySec(20, false) == 43200                            # 20 feeds: 12 h
+    check everySec(40, true) == 6 * 3600                          # with a key: always 6 h
+    check everySec(0, false) == 6 * 3600
   test "the abstract is rebuilt from the inverted index":
     let j = parseJson("""{"We": [0], "present": [1], "a": [2, 4], "tool": [3]}""")
     check abstractOf(j) == "We present a tool a"

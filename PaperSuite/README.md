@@ -41,7 +41,8 @@ OpenAlex knows one. The feed daemon is not told about these feeds and cannot swi
 ### OpenAlex API key (optional)
 
 Without a key all requests from one network share a small free daily budget (about 100 requests). So each OpenAlex feed is asked at most
-every 6 hours; when the budget is used up the status line says "OpenAlex: daily limit reached" and the feed is retried later. A free key
+every 6 hours, and with many OpenAlex feeds the pause grows (no key: all feeds of a program together stay within 40 requests a day, e.g.
+12 hours for 20 feeds); when the budget is used up the status line says "OpenAlex: daily limit reached" and the feed is retried later. A free key
 gives your own, larger budget:
 
 1. Create a free key at <https://openalex.org/settings/api> (OpenAlex sends a confirmation link to your e-mail address).
@@ -58,7 +59,7 @@ gives your own, larger budget:
 3. Restart the program. The key is sent as `api_key=...` with every OpenAlex request, also when a new address is checked in the feed
    editor. It is stored as plain text in `config.json` and never written anywhere else; do not share that file.
 
-With a key the 6-hour pause between requests of a feed stays (it keeps the load low); it only lifts the daily limit.
+With a key the pause is always 6 hours (it keeps the load low), however many OpenAlex feeds there are.
 
 ## Theme
 

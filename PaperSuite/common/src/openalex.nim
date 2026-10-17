@@ -16,6 +16,16 @@ const
   Select = "id,doi,title,publication_date,authorships,abstract_inverted_index,primary_location,open_access,primary_topic"
   MaxAuthors = 25
 
+const
+  MinEverySec* = 6 * 3600       ## with a key: every feed at most every 6 hours
+  FreeRequestsPerDay = 40       ## without a key about 100 requests a day are shared by the network; this program uses at most 40
+
+func everySec*(feeds: int, hasKey: bool): int =
+  ## How long a feed rests between two requests: 6 hours, or longer when many feeds would use up the free daily budget
+  ## (no key: all feeds together stay within `FreeRequestsPerDay` requests a day).
+  if hasKey or feeds <= 0: MinEverySec
+  else: max(MinEverySec, (feeds * 86400 + FreeRequestsPerDay - 1) div FreeRequestsPerDay)
+
 func isOpenAlexUrl*(url: string): bool =
   ## An address of the works endpoint of the OpenAlex API.
   let u = parseUri(url)
