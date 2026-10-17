@@ -12,6 +12,11 @@ WebFetch (ein kleines Modell fasst die Seite zusammen), Feeds zusätzlich mit Pa
 | bioRxiv / medRxiv | `https://connect.biorxiv.org/biorxiv_xml.php?subject=<Fach\|all>` bzw. `connect.medrxiv.org/medrxiv_xml.php` |
 | HAL (auch deutsch) | `https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&...&wt=rss` (oder `wt=atom`) |
 
+| PLOS ONE | `http://feeds.plos.org/plosone/PLoSONE` (Atom, 30 Einträge, geprüft); PDF aus der DOI (`journals.plos.org/plosone/article/file?id=<doi>&type=printable`, geprüft) |
+| Frontiers | `https://www.frontiersin.org/journals/<slug>/rss` (geprüft mit `artificial-intelligence`, 20 Einträge); PDF aus der DOI (`frontiersin.org/articles/<doi>/pdf`, geprüft). Als Kategorie erscheint die Artikelart ("Review") |
+
+Aus `sites1.md` (Liste offener Zeitschriften-Feeds) **nicht** nutzbar, Stand 2026-10-17: eLife `elifesciences.org/rss/feed.xml` (404), MDPI `mdpi.com/rss` und `/rss/journal/<slug>` (403, Bot-Schutz), DOAJ `doaj.org/feed` (liefert neu aufgenommene *Zeitschriften*, keine Artikel), Copernicus (Feed je Journal-Seite, Adresse nicht geprüft).
+
 ## Offen: Anbieter ohne belegten Feed
 
 | Anbieter | Fach / Sprache | Schnittstelle (Befund) | Hindernis / Stand |

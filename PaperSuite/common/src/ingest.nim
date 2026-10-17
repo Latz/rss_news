@@ -147,7 +147,7 @@ func stripHalPrefix*(title, link: string): string =
 
 func pdfUrlOf*(arxivId, doi, link, body: string): string =
   ## arXiv: the canonical PDF URL; HAL: the document page + "/document"; bioRxiv/medRxiv: the article URL +
-  ## ".full.pdf"; a link that already ends in .pdf; else the first .pdf link in the text. "" if nothing is known
+  ## ".full.pdf"; Frontiers and PLOS ONE: from the DOI; a link that already ends in .pdf; else the first .pdf link in the text. "" if nothing is known
   ## (the paper then has no vault copy).
   if arxivId.len > 0: return "https://arxiv.org/pdf/" & arxivId
   let low = link.toLowerAscii
@@ -155,6 +155,10 @@ func pdfUrlOf*(arxivId, doi, link, body: string): string =
   if halIdOf(link).len > 0: return link.split('?')[0].strip(leading = false, chars = {'/'}) & "/document"
   if ("biorxiv.org/content/" in low or "medrxiv.org/content/" in low) and not low.endsWith(".full.pdf"):
     return link.split('?')[0].strip(leading = false, chars = {'/'}) & ".full.pdf"
+  if doi.startsWith("10.3389/"):                   # Frontiers
+    return "https://www.frontiersin.org/articles/" & doi & "/pdf"
+  if doi.startsWith("10.1371/journal.pone."):       # PLOS ONE
+    return "https://journals.plos.org/plosone/article/file?id=" & doi & "&type=printable"
   var p = 0
   let bl = body.toLowerAscii
   while true:
@@ -235,6 +239,8 @@ const
   DefaultFeeds* = """# Paper feeds: one feed per line, optionally followed by a name. Lines starting with # are ignored.
 # arXiv:      https://rss.arxiv.org/rss/<category>[+<category>...]      e.g. cs.SE, cs.PL, cs.CR, cs.DB
 # bioRxiv:    https://connect.biorxiv.org/biorxiv_xml.php?subject=<subject>
+# PLOS ONE:  http://feeds.plos.org/plosone/PLoSONE   (all subjects; PDF from the DOI)
+# Frontiers:  https://www.frontiersin.org/journals/<journal-slug>/rss   e.g. artificial-intelligence (PDF from the DOI)
 # PubMed:     the RSS link of a saved search (PubMed -> Create RSS)
 # HAL (German-language preprints / working papers; spaces in the query must be written as %20):
 #   https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&fq=docType_s:UNDEFINED&rows=30&sort=submittedDate_tdate%20desc&wt=rss
