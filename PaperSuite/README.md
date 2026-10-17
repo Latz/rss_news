@@ -27,8 +27,8 @@ each other, so they can run side by side. Side effects to know about:
 
 ## Feeds
 
-Both programs edit their feed list in the feed editor all programs of the repository share (`common/Windows/glassui`, Dear ImGui on DirectX 11):
-PaperDesk with the *Feeds* chip, PaperRadar with `f`. OK writes the list to the database, to `feeds.txt` and to the feed daemon and starts a fetch;
+Both programs have a feed manager window. PaperDesk uses the feed editor all programs of the repository share (`common/Windows/glassui`, Dear ImGui on DirectX 11)
+behind the *Feeds* chip; PaperRadar has its own keyboard window in the look of the grid (`f`). The change is written the list to the database, to `feeds.txt` and to the feed daemon and starts a fetch;
 removing a feed keeps its papers. (`common/src/feedsettings.nim`, `ingest.applyFeedList`, `ingest.rewriteFeedsFile`.)
 
 ## Layout

@@ -15,9 +15,6 @@ var
 proc feedDialogWindow*(): HWND = (if gOpen: gWindow.dialog.hwnd else: HWND(0))
   ## For the self test (screenshot, closing).
 
-proc rowsOf(): seq[FeedRow] =
-  for f in repo.listFeeds: result.add FeedRow(url: f.url, name: f.name, enabled: f.enabled)
-
 proc texts(): FeedTexts =
   result = defaultFeedTexts()
   if not german: return
@@ -41,19 +38,14 @@ proc showFeedSettings*(owner: HWND, onSaved: proc ()) =
   var spec = initSettingsSpec("Feeds", 760, 560)
   spec.blocksOwner = true
   if german: (spec.okText = "OK"; spec.cancelText = "Abbrechen")
-  spec.feeds = rowsOf()
+  spec.feeds = feedRows()
   spec.feedTexts = texts()
   spec.userAgent = appInfo().userAgent
   spec.noFeedsMessage = if german: "Mindestens ein gültiger Feed wird gebraucht." else: "At least one valid feed is needed."
   spec.idleStatus = if german: "Feeds an- oder ausschalten, löschen oder per Adresse hinzufügen."
                     else: "Switch feeds on or off, delete them, or add one by its address."
   spec.onOk = proc (feeds: seq[FeedRow], feedsChanged: bool): string =
-    if feedsChanged and feeds.len > 0:
-      discard repo.applyFeedList(feeds)
-      rewriteFeedsFile(feedsFilePath(appDataDir()), feeds)
-      linkSetFeeds(feedEntries(repo))
-      if linkBuiltinActive(): startFetch()
-      if onSaved != nil: onSaved()
+    if feedsChanged and feeds.len > 0 and applyFeedRows(feeds) and onSaved != nil: onSaved()
     ""
   spec.onClosed = proc (accepted: bool) = gOpen = false
   gWindow = openSettingsWindow(owner, spec)

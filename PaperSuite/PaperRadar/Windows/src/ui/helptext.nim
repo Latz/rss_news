@@ -29,7 +29,7 @@ const
     key("/", "suchen: Wörter tippen, Enter behält den Filter, Esc verwirft ihn"),
     key("c", "Fachgebiet wechseln (cs.SE, cs.CR, ...), nochmal c: weiter, am Ende wieder alle"),
     key("Esc", "alle Filter löschen (Suche, Fachgebiet, Thema)"),
-    key("f", "Feeds verwalten: hinzufügen, an- oder ausschalten, löschen"),
+    key("f", "Feeds verwalten (eigenes Fenster): Leertaste an/aus, d d löschen, a hinzufügen"),
     note("Die Suche prüft Titel, Autoren, DOI und arXiv-Nummer. Ein Wort passt auch als Wortanfang: " &
          "\"fuzz\" findet \"Fuzzing\". Mehrere Wörter müssen alle vorkommen."),
     head("DIE SPALTEN"),

@@ -7,25 +7,25 @@ import gridmodel, helptext
 
 type
   GridFonts* = object
-    left, right, center, bold, head, status: Com
+    left*, right*, center*, bold*, head*, status*: Com
     prose, proseBold, label: Com       # inspector: proportional, wrapping, top-aligned
     dw: DWrite
 
 const
-  Bg = 0x0B0B0B'u32
-  RowAlt = 0x101010'u32
-  RowSel = 0x2B2100'u32
-  HeadBg = 0x1C1500'u32
-  Amber = 0xFFB000'u32
-  TextHi = 0xEDE6D6'u32
-  TextMid = 0xB5AC98'u32
-  TextLo = 0x6F6755'u32
-  Green = 0x3FD07A'u32
-  Line = 0x2A2410'u32
-  Face = "Consolas"
-  FontSize = 12.5'f32
+  Bg* = 0x0B0B0B'u32
+  RowAlt* = 0x101010'u32
+  RowSel* = 0x2B2100'u32
+  HeadBg* = 0x1C1500'u32
+  Amber* = 0xFFB000'u32
+  TextHi* = 0xEDE6D6'u32
+  TextMid* = 0xB5AC98'u32
+  TextLo* = 0x6F6755'u32
+  Green* = 0x3FD07A'u32
+  Line* = 0x2A2410'u32
+  Face* = "Consolas"
+  FontSize* = 12.5'f32
 
-proc align(f: Com, horizontal: uint32, vertical = 2'u32, wrap = false) =
+proc align*(f: Com, horizontal: uint32, vertical = 2'u32, wrap = false) =
   ## IDWriteTextFormat: SetTextAlignment = 3 (0 leading, 1 trailing, 2 center), SetParagraphAlignment = 4,
   ## SetWordWrapping = 5 (1 = no wrap).
   type SetU32 = proc (self: Com, v: uint32): int32 {.stdcall.}

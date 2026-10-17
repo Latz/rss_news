@@ -9,5 +9,5 @@ requires "nim >= 2.0.0"
 requires "winim >= 3.9.0"
 
 task test, "Run all tests":
-  for f in ["t_model"]:
+  for f in ["t_model", "t_feedsmodel"]:
     exec "nim c -r --hint:Conf:off --hint:Link:off tests/" & f & ".nim"

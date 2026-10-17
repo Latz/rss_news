@@ -15,8 +15,9 @@ import winim/lean
 import appinfo, config, ingest, sample
 import db/paper_repo
 import engine/[downloader, vault]
-import host, feedsettings
-import ui/[gridmodel, viewport]
+import host
+import feedcore/feedrules
+import ui/[gridmodel, viewport, feedswin]
 import gfx/com
 import types, topics
 
@@ -141,8 +142,12 @@ proc onAction(vp: Viewport, a: GridAction) =
     refreshInfo()
     vp.status = "marked as seen"
   of gaFeeds:
-    if dryShell: vp.status = "feed dialog (self test: not opened)"
-    else: showFeedSettings(vp.hwnd, proc () = (reload(); refreshInfo()))
+    try:
+      openFeedsWindow(vp.hwnd, appInfo().userAgent, feedRows(),
+                      proc (rows: seq[FeedRow]) =
+                        if applyFeedRows(rows): refreshInfo())
+    except GfxError as e:
+      vp.status = "feed window: " & e.msg
   of gaCycleCategory:
     let cats = @[""] & repo.categories()
     var i = cats.find(vp.state.activeFilterCategory)
@@ -362,18 +367,39 @@ proc runSelfTest(shotPath: string) =
          v.status == "stopped watching 'memory safety'")
   v.press('x'); pump(20)
   expect("x without a selected topic explains", v.status.startsWith("select a topic with w first"))
-  v.press('f'); pump(20)
-  expect("f asks for the feed dialog", v.status.startsWith("feed dialog"))
-  if shotPath.len > 0:                               # the real dialog, only for the screenshot
-    showFeedSettings(v.hwnd, nil)
-    pump(1500)
-    let fw = feedDialogWindow()
-    expect("the feed dialog opens", fw != 0)
-    if fw != 0:
-      saveShot(fw, shotPath.changeFileExt("") & "_feeds.bmp")
-      discard SendMessageW(fw, WM_CLOSE, 0, 0)
-      pump(300)
-      expect("... and closes", feedDialogWindow() == 0)
+  # ---- feed manager window ----
+  discard repo.addFeed("https://a.example.org/rss", "Alpha")
+  discard repo.addFeed("https://b.example.org/rss", "Beta")
+  checkFeedHook = proc (url: string): tuple[status, title: string] =
+    (if "bad" in url: ("Not a valid feed", "") else: ("OK", "Test  Feed"))
+  v.press('f'); pump(300)
+  let fw = feedsWindow()
+  expect("f opens the feed manager window", fw != 0 and IsWindowEnabled(v.hwnd) == 0)
+  if fw != 0:
+    proc fchar(c: char) = discard SendMessageW(fw, WM_CHAR, WPARAM(ord(c)), 0)
+    proc fkey(vk: int) = discard SendMessageW(fw, WM_KEYDOWN, WPARAM(vk), 0)
+    pump(50)
+    if shotPath.len > 0: saveShot(fw, shotPath.changeFileExt("") & "_feeds.bmp")
+    fchar('j'); fchar(' '); pump(30)
+    expect("space switches the selected feed off in the database", not repo.listFeeds[1].enabled and repo.listFeeds[0].enabled)
+    fkey(0x0D); pump(30)
+    expect("Enter switches it on again", repo.listFeeds[1].enabled)
+    fchar('d'); pump(20)
+    expect("d once only asks", repo.listFeeds.len == 2)
+    fchar('d'); pump(30)
+    expect("d twice deletes the feed, the papers stay", repo.listFeeds.len == 1 and repo.countPapers(PageQuery()) > 0)
+    fchar('a')
+    for c in "https://bad.example.org/x": fchar(c)
+    fkey(0x0D); pump(30)
+    expect("an invalid feed is not added", repo.listFeeds.len == 1)
+    for _ in 1 .. 25: fchar(char(8))
+    for c in "https://new.example.org/rss": fchar(c)
+    fkey(0x0D); pump(30)
+    expect("a valid address is added with the feed's own title", repo.listFeeds.len == 2 and repo.listFeeds[1].name == "Test Feed" and
+           repo.listFeeds[1].url == "https://new.example.org/rss")
+    if shotPath.len > 0: saveShot(fw, shotPath.changeFileExt("") & "_feeds2.bmp")
+    fkey(0x1B); pump(200)
+    expect("Esc closes the window and the main window works again", feedsWindow() == 0 and IsWindowEnabled(v.hwnd) != 0)
   # ---- help (real window messages: a key sends WM_KEYDOWN and then WM_CHAR) ----
   proc sendChar(c: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(c)), 0)
   proc sendKey(vk: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(vk), 0)

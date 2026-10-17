@@ -8,6 +8,7 @@ import std/[atomics, hashes, os, strutils, times]
 import winim/lean
 import winim/inc/shellapi
 import feedlink, feedbackend, feedadapter
+import feedcore/feedrules
 import config, ingest
 import db/paper_repo
 import engine/[downloader, scorer, vault]
@@ -291,6 +292,19 @@ proc watchSearch*(text: string, activeTopic, category: string): string =
                   "'" & t.name & "' wird schon beobachtet (Thema wählen, dann ergänzt eine neue Suche einen Begriff)")
     else:
       result = tr("at most " & $MaxTopics & " watched topics: stop one first", "höchstens " & $MaxTopics & " beobachtete Themen: erst eins beenden")
+
+proc feedRows*(): seq[FeedRow] =
+  ## The program's feeds as rows of a feed editor.
+  for f in repo.listFeeds: result.add FeedRow(url: f.url, name: f.name, enabled: f.enabled)
+
+proc applyFeedRows*(rows: seq[FeedRow]): bool =
+  ## The feed list of a feed editor becomes the program's list: database, feeds.txt, daemon, and a fetch for the new
+  ## state. In a self test (`dryShell`) only the database changes. True if the list changed.
+  result = repo.applyFeedList(rows)
+  if not result or dryShell: return
+  rewriteFeedsFile(feedsFilePath(appDataDir()), rows)
+  linkSetFeeds(feedEntries(repo))
+  if linkBuiltinActive(): startFetch()
 
 proc dropTopic*(name: string) =
   repo.removeTopic(name)
