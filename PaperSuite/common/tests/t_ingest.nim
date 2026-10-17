@@ -1,0 +1,206 @@
+import std/[json, os, strutils, unittest]
+import feedsdb, feedbackend
+import appinfo
+import types, topics, ingest, config, db/paper_repo, engine/scorer
+
+setAppInfo(AppInfo(name: "PaperRadar", dataDirName: "PaperRadar", dbFileName: "paperradar.db",
+                    daemonAppId: "paperradar", userAgent: "PaperRadar/0.1"))
+
+const now = 1_800_000_000'i64
+
+suite "identity":
+  test "arxiv ids":
+    check arxivIdOf("https://arxiv.org/abs/2410.01234v2") == "2410.01234"
+    check arxivIdOf("oai:arXiv.org:2410.01234v1") == "2410.01234"
+    check arxivIdOf("arXiv:2410.12345 Announce Type: new") == "2410.12345"
+    check arxivIdOf("https://arxiv.org/pdf/hep-th/9901001v1") == "hep-th/9901001"
+    check arxivIdOf("https://example.org/abs/2410.01234") == ""
+    check arxivIdOf("https://arxiv.org/abs/12.345") == ""
+    check arxivIdOf("arXiv:2410.123456") == ""
+    check arxivIdOf("") == ""
+  test "dois":
+    check doiOf("https://doi.org/10.1145/3600062.") == "10.1145/3600062"
+    check doiOf("see (10.1000/XYZ-123), ok") == "10.1000/xyz-123"
+    check doiOf("version 10.5 / 10.12/short") == ""
+    check doiOf("x110.1145/3600062") == ""
+    check doiOf("nothing") == ""
+  test "categories from the feed":
+    check categoryFromFeed("https://rss.arxiv.org/rss/cs.SE+cs.PL", "") == "cs.SE cs.PL"
+    check categoryFromFeed("https://rss.arxiv.org/rss/cs.SE", "") == "cs.SE"
+    check categoryFromFeed("http://export.arxiv.org/api/query?search_query=cat:cs.CR&max_results=5", "") == "cs.CR"
+    check categoryFromFeed("https://example.org/feed", "cs.DB updates on arXiv.org") == "cs.DB"
+    check categoryFromFeed("https://example.org/feed", "Some Journal") == ""
+  test "authors":
+    check authorsOf("Jane Smith, Bob Lee and C. D. Roe", "") == @["Jane Smith", "Bob Lee", "C. D. Roe"]
+    check authorsOf("", "Title\nAuthors: A B; C D\nAbstract: x") == @["A B", "C D"]
+    check authorsOf("", "no authors here").len == 0
+  test "pdf links":
+    check pdfUrlOf("2410.01234", "", "https://arxiv.org/abs/2410.01234", "") == "https://arxiv.org/pdf/2410.01234"
+    check pdfUrlOf("", "", "https://x.org/paper.pdf", "") == "https://x.org/paper.pdf"
+    check pdfUrlOf("", "", "https://www.biorxiv.org/content/10.1101/2024.01.01.123456v1", "") ==
+      "https://www.biorxiv.org/content/10.1101/2024.01.01.123456v1.full.pdf"
+    check pdfUrlOf("", "", "https://x.org/a", "get <a href=\"https://x.org/f/a.pdf\">it</a>") == "https://x.org/f/a.pdf"
+    check pdfUrlOf("", "", "https://x.org/a", "no pdf") == ""
+  test "identity key prefers arxiv, then doi":
+    check identityKey("2410.01234", "10.1/x", "g", "l", "t") == "arxiv:2410.01234"
+    check identityKey("", "10.1/x", "g", "l", "t") == "doi:10.1/x"
+    check identityKey("", "", "g", "l", "t") == "guid:g"
+    check identityKey("", "", "", "", "T") == "title:t"
+
+const arxivRow = DbArticle(
+  rowid: 1, feedUrl: "https://rss.arxiv.org/rss/cs.SE+cs.PL", feedTitle: "cs.SE updates on arXiv.org",
+  title: "Fuzzing the Rust compiler", url: "https://arxiv.org/abs/2410.01234", guid: "oai:arXiv.org:2410.01234v1",
+  summary: "arXiv:2410.01234v1 Announce Type: new Abstract: Compiler bugs remain a problem for systems software. " &
+           "We propose a fuzzing approach for the Rust compiler. It finds 12 bugs and is 3x faster than prior work.",
+  publishedAt: now - 3600)
+
+suite "entries become papers":
+  test "daemon row":
+    let (key, p) = toPaper(toEntry(arxivRow), defaultScoreConfig(), now)
+    check key == "arxiv:2410.01234"
+    check p.arxivId == "2410.01234" and p.category == "cs.SE cs.PL"
+    check p.pdfUrl == "https://arxiv.org/pdf/2410.01234"
+    check p.abstractRaw.startsWith("Compiler bugs")
+    check p.gistSummary.len == 3
+    check p.relevanceScore > 40
+  test "own fetch brings authors and categories":
+    var e = toEntry(arxivRow)
+    e.author = "Jane Smith, Bob Lee"
+    e.categories = @["cs.SE", "cs.LO"]
+    let (_, p) = toPaper(e, defaultScoreConfig(), now)
+    check p.authors == @["Jane Smith", "Bob Lee"]
+    check p.category == "cs.SE cs.LO"                          # its own categories, not the feed's
+  test "unknown date falls back to now":
+    var e = toEntry(arxivRow)
+    e.published = 0
+    check toPaper(e, defaultScoreConfig(), now).paper.publishedAt == now
+
+suite "storing":
+  test "duplicates merge, junk is skipped":
+    let db = openRepo(":memory:")
+    let cfg = defaultScoreConfig()
+    var other = arxivRow
+    other.feedUrl = "https://rss.arxiv.org/rss/cs.CR"            # the same paper listed in a second category feed
+    other.feedTitle = ""
+    var junk = arxivRow
+    junk.title = ""
+    check db.ingestDaemonRows(cfg, @[arxivRow, other, junk]) == 1
+    check db.ingestDaemonRows(cfg, @[arxivRow]) == 0
+    let rows = db.loadPage(PageQuery(), 10, 0)
+    check rows.len == 1
+    check rows[0].category == "cs.SE cs.PL cs.CR"
+    check db.countPapers(PageQuery(text: "fuzzing")) == 1
+
+suite "feeds":
+  test "feeds file":
+    check parseFeedsFile("# c\n\nhttps://a.org/x  My Feed\nhttps://b.org/y\n").len == 2
+    check parseFeedsFile("https://a.org/x  My Feed")[0] == (url: "https://a.org/x", name: "My Feed")
+  test "sync creates the file with examples and adds each feed once":
+    let dir = getTempDir() / "paperradar_t_ingest"
+    removeDir(dir)
+    let db = openRepo(":memory:")
+    db.initFeeds()
+    let path = feedsFilePath(dir)
+    check db.syncFeedsFile(path) == 2
+    check fileExists(path)
+    check db.syncFeedsFile(path) == 0
+    check db.listFeeds.len == 2 and db.feedEntries[0].enabled
+    removeDir(dir)
+  test "adopting the daemon's list":
+    let db = openRepo(":memory:")
+    db.initFeeds()
+    discard db.addFeed("https://a.org/x", "A")
+    discard db.addFeed("https://b.org/y", "B")
+    # the daemon holds A and a new C; B is gone from its list
+    let changed = db.adoptDaemonFeeds(@[FeedEntry(url: "https://a.org/x", name: "A", enabled: true),
+                                        FeedEntry(url: "https://c.org/z", name: "C", enabled: true)])
+    check changed
+    let feeds = db.listFeeds
+    check feeds.len == 3
+    for f in feeds:
+      case f.url
+      of "https://a.org/x": check f.enabled
+      of "https://b.org/y": check not f.enabled
+      else: check f.enabled and f.name == "C"
+
+suite "config":
+  test "defaults when missing or broken":
+    check loadConfigFrom("Z:\\nonexistent\\c.json") == defaultConfig()
+    let p = getTempDir() / "pr_bad.json"
+    writeFile(p, "{ not json")
+    check loadConfigFrom(p) == defaultConfig()
+    removeFile(p)
+  test "values are clamped, weights merge over the defaults":
+    let p = getTempDir() / "pr_cfg.json"
+    writeFile(p, $ %*{"intervalMin": 0, "vaultThreshold": 250, "keepDays": 1,
+                      "keywords": {"Fuzzing": 9, "quantum": 0, "zero knowledge": 4}, "categories": {"cs.CR": 7}})
+    let c = loadConfigFrom(p)
+    removeFile(p)
+    check c.intervalMin == 1 and c.vaultThreshold == 100 and c.keepDays == 7
+    let sc = scoreConfig(c)
+    check ("fuzzing", 9'f32) in sc.keywords and ("fuzzing", 4'f32) notin sc.keywords
+    check ("zero knowledge", 4'f32) in sc.keywords
+    check ("compiler", 4'f32) in sc.keywords                   # untouched default stays
+    for (t, _) in sc.keywords: check t != "quantum"            # weight 0 drops the default
+    check ("cs.CR", 7'f32) in sc.categories and ("cs.CR", 3'f32) notin sc.categories
+    check sc.vaultThreshold == 100
+
+suite "hal":
+  test "document ids without the version":
+    check halIdOf("https://hal.science/hal-05727825v4") == "hal-05727825"
+    check halIdOf("https://inria.hal.science/hal-05659242v1") == "hal-05659242"
+    check halIdOf("https://shs.hal.science/halshs-04968381v1") == "halshs-04968381"
+    check halIdOf("https://hal.science/hal-05727825") == "hal-05727825"
+    check halIdOf("https://hal.archives-ouvertes.fr/tel-01234567v2?x=1") == "tel-01234567"
+    check halIdOf("https://hal.science/hal-05727825v4/document") == ""
+    check halIdOf("https://example.org/hal-05727825v4") == ""
+    check halIdOf("https://hal.science/search/index") == ""
+    check halIdOf("https://hal.science/hal-05727825vx") == ""
+  test "title prefix":
+    check stripHalPrefix("[hal-05727825] Eine direkte Beziehung", "https://hal.science/hal-05727825v4") == "Eine direkte Beziehung"
+    check stripHalPrefix("[hal-05727825] x", "https://example.org/a") == "[hal-05727825] x"
+    check stripHalPrefix("[Draft] Titel", "https://hal.science/hal-1v1") == "[Draft] Titel"
+  test "pdf link and category":
+    check pdfUrlOf("", "", "https://hal.science/hal-05727825v4", "") == "https://hal.science/hal-05727825v4/document"
+    check pdfUrlOf("", "", "https://inria.hal.science/hal-05659242v1?lang=en", "") == "https://inria.hal.science/hal-05659242v1/document"
+    check categoryFromFeed("https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&wt=rss", "") == "hal.de"
+    check categoryFromFeed("https://api.archives-ouvertes.fr/search/?q=*:*&wt=rss", "") == "hal"
+  test "new versions are the same paper, a german entry becomes a paper":
+    check identityKey("", "", "g1", "https://hal.science/hal-05727825v1", "t") == "hal:hal-05727825"
+    check identityKey("", "", "g4", "https://hal.science/hal-05727825v4", "t") == "hal:hal-05727825"
+    let feed = "https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&wt=rss"
+    var e = RawEntry(guid: "g", title: "[hal-05727825] Statische Analyse zur Speichersicherheit", link: "https://hal.science/hal-05727825v4",
+                     feedUrl: feed, author: "Michael Stanimirov",
+                     body: "Wir stellen ein Verfahren vor. Es ist schnell. Die Evaluation zeigt gute Ergebnisse.", published: now - 3600)
+    let (key, p) = toPaper(e, defaultScoreConfig(), now)
+    check key == "hal:hal-05727825"
+    check p.title == "Statische Analyse zur Speichersicherheit" and p.category == "hal.de"
+    check p.pdfUrl == "https://hal.science/hal-05727825v4/document" and p.authors == @["Michael Stanimirov"]
+    let db = openRepo(":memory:")
+    check db.storeEntries(defaultScoreConfig(), @[e]) == 1
+    e.link = "https://hal.science/hal-05727825v5"
+    e.title = "[hal-05727825] Statische Analyse zur Speichersicherheit (überarbeitet)"
+    check db.storeEntries(defaultScoreConfig(), @[e]) == 0           # version 5 updates, it does not duplicate
+    check db.loadPage(PageQuery(), 10, 0).len == 1
+
+suite "topics at ingestion":
+  test "a new matching paper is an unseen hit, an unrelated one is not":
+    let db = openRepo(":memory:")
+    let topicsList = @[Topic(name: "Rust", terms: @["rust"], category: "")]
+    let rows = @[arxivRow]
+    var other = arxivRow
+    other.url = "https://arxiv.org/abs/2410.99999"
+    other.guid = "oai:arXiv.org:2410.99999v1"
+    other.title = "Quantum annealing"
+    other.summary = "arXiv:2410.99999v1 Announce Type: new Abstract: Nothing to do with the topic."
+    check db.ingestDaemonRows(defaultScoreConfig(), rows & @[other], topicsList) == 2
+    check db.watchNewTotal == 1
+    check db.countPapers(PageQuery(topic: "Rust")) == 1
+    check db.loadPage(PageQuery(topic: "Rust"), 5, 0)[0].title == "Fuzzing the Rust compiler"
+  test "a known paper seen again does not turn a seen match into an unseen one":
+    let db = openRepo(":memory:")
+    let topicsList = @[Topic(name: "Rust", terms: @["rust"], category: "")]
+    discard db.ingestDaemonRows(defaultScoreConfig(), @[arxivRow], topicsList)
+    db.markAllWatchSeen(PageQuery(topic: "*"))
+    check db.ingestDaemonRows(defaultScoreConfig(), @[arxivRow], topicsList) == 0
+    check db.watchNewTotal == 0

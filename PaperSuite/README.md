@@ -1,0 +1,42 @@
+# PaperSuite
+
+Two programs for the same job (monitoring scientific papers from RSS feeds, scoring them, keeping a PDF vault), built for
+two ways of working:
+
+| | PaperRadar | PaperDesk |
+|---|---|---|
+| Input | keyboard (vim-like keys) | mouse |
+| Look | dense Bloomberg-style grid, 40+ rows | sidebar (topics, subjects) + cards with gist |
+| Data folder | `%APPDATA%\PaperRadar` (`paperradar.db`) | `%APPDATA%\PaperDesk` (`paperdesk.db`) |
+| Feed daemon id | `paperradar` | `paperdesk` |
+| Single-instance lock | `Local\PaperRadarSingleton` | `Local\PaperDeskSingleton` |
+
+## What is shared, what is not
+
+**Shared: source code only** (`common/src`: types, topics, scoring, gist, repository, ingest, vault, downloader, config, the
+Direct2D wrappers, `host.nim` with the daemon/fetch/download orchestration, `cells.nim`, `windowing.nim`, `sample.nim`).
+Each program tells the shared code who it is once at startup (`appinfo.nim`: data folder, database name, daemon id, user agent).
+
+**Not shared:** database, watched topics, feed list, settings, daemon registration, running state. The programs never look at
+each other, so they can run side by side. Side effects to know about:
+
+* PaperDesk registers at the feed daemon as a second app (`paperdesk`), so both programs fetch the same feeds separately
+  (the daemon downloads every URL only once).
+* Both use the same PDF folder `Documents\PaperVault` (`vaultDir` in `config.json` separates them). A PDF that is already
+  there is not downloaded again; a download writes `<file>.part<pid>` first, so two programs never clash on one file.
+
+## Layout
+
+    common/                 shared Nim source, tests (nimble test), nim.cfg
+    PaperRadar/Windows/     keyboard program (README there)
+    PaperDesk/Windows/      mouse program (README there)
+    sites.md                research on feed sources (valid for both)
+    PLAN-PaperSuite.md      the plan this was built from
+
+## Build and test
+
+    cd common            && nimble test
+    cd PaperRadar/Windows && nimble test && nim c -d:release -o:paperradar.exe src/paperradar.nim
+    cd PaperDesk/Windows  && nimble test && nim c -d:release -o:paperdesk.exe  src/paperdesk.nim
+
+Both programs have `--selftest` (and `--shot FILE`) that drive the real window on a sample database.

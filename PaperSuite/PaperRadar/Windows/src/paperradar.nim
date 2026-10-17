@@ -1,0 +1,461 @@
+## PaperRadar: scientific literature and patent monitor, a dense Direct2D grid over the feed daemon's papers.
+##
+## Pipeline: ingestion (daemon rows or own fetch) -> relevance score -> deterministic gist -> PDF vault, all stored
+## in %APPDATA%\PaperRadar\paperradar.db and shown through windows of rows (limit/offset) of that database.
+## All four phases are in place: Enter opens the paper's PDF (fetching it first if it is not in the vault yet),
+## v reveals it in Explorer, a opens the slide-up inspector (gist, then full abstract).
+##
+##   paperradar.exe              run
+##   paperradar.exe --selftest   open the window on a sample database, exercise windowing, search, inspector,
+##                               Enter/v (shell commands are only logged, nothing is launched), exit
+##   paperradar.exe --shot FILE  same, and save a screenshot of the window as BMP
+##   paperradar.exe --download-test ARXIV_ID   fetch one PDF into a temporary vault (network), exit
+import std/[os, strutils, times]
+import winim/lean
+import appinfo, config, ingest, sample
+import db/paper_repo
+import engine/[downloader, vault]
+import host
+import ui/[gridmodel, viewport]
+import gfx/com
+import types, topics
+
+const
+  WindowSize = 300             ## rows held in memory
+
+var
+  v: Viewport
+  query: PageQuery
+  removeTopicName = ""         ## topic the user asked to stop watching once (x); the second press confirms
+  removeTopicAt = 0'i64
+
+proc setDpiAwareness(ctx: pointer): BOOL {.stdcall, dynlib: "user32", importc: "SetProcessDpiAwarenessContext".}
+
+proc refreshInfo() =
+  var parts: seq[string]
+  if sourceText.len > 0: parts.add sourceText
+  if downloadsBusy() or dlTotal > 0:
+    parts.add "PDF " & $dlDone & "/" & $dlTotal & (if dlFailed > 0: " (" & $dlFailed & " failed)" else: "")
+  if dlLastError.len > 0 and dlFailed > 0: parts.add dlLastError
+  if v.state.activeFilterCategory.len > 0: parts.add "cat:" & v.state.activeFilterCategory
+  if v.state.activeTopic.len > 0: parts.add "topic:" & (if v.state.activeTopic == "*": "all watched" else: v.state.activeTopic)
+  let fresh = repo.watchNewTotal()
+  if fresh > 0:
+    var per: seq[string]
+    for s in repo.watchSummary():
+      if s.fresh > 0: per.add s.topic & " " & $s.fresh
+    parts.add "watch: " & $fresh & " new (" & per.join(", ") & ")"
+  v.info = parts.join(" · ")
+  discard SetWindowTextW(v.hwnd, if fresh > 0: "PaperRadar — " & $fresh & " new in watched topics" else: "PaperRadar")
+  v.invalidate()
+
+proc loadWindow() =
+  ## Reloads the window of rows around what is on screen; the filtered total stays as it is.
+  let total = v.state.totalItems
+  let base = windowStart(v.state.scrollOffset, v.rowsOnScreen, WindowSize, total)
+  v.setWindow(repo.loadPage(query, WindowSize, base), base, total)
+
+proc reload() =
+  ## Recounts the filtered list (filter or data changed) and reloads the window.
+  let total = repo.countPapers(query)
+  v.state.totalItems = total
+  v.state.scrollOffset = clamp(v.state.scrollOffset, 0, max(0, total - v.rowsOnScreen))
+  loadWindow()
+
+proc resetQuery() =
+  query.text = v.state.searchQuery
+  query.category = v.state.activeFilterCategory
+  query.topic = v.state.activeTopic
+  v.state.selectedRow = 0
+  v.state.scrollOffset = 0
+  reload()
+  refreshInfo()
+
+# ---- new data --------------------------------------------------------------------------------------------
+
+proc afterNewData(added: int) =
+  let before = v.state.totalItems
+  let wasScrolled = v.state.scrollOffset > 0
+  reload()
+  let delta = v.state.totalItems - before
+  if wasScrolled and delta > 0:                 # newest first: keep the user's place instead of the row number
+    v.state.selectedRow += delta
+    v.state.scrollOffset += delta
+    v.state.ensureVisible(v.heightDip)
+    loadWindow()
+
+# ---- watched topics --------------------------------------------------------------------------------------
+
+proc markSeen(id: int64) =
+  ## The paper was looked at: its unseen topic matches count as seen (grid dot, counters and title follow).
+  repo.markWatchSeen(id)
+  for i in 0 ..< v.items.len:
+    if v.items[i].id == id: v.items[i].watchNew = false
+  refreshInfo()
+
+proc cycleTopic(vp: Viewport) =
+  ## w: no filter -> any watched topic -> each topic -> no filter.
+  if watched.len == 0:
+    vp.status = "no watched topics yet: search with /, then press s to watch it"
+    return
+  var names = @["", "*"]
+  for t in watched: names.add t.name
+  let i = names.find(vp.state.activeTopic)        # unknown name (topic gone): -1 -> first entry
+  vp.state.activeTopic = names[(i + 1) mod names.len]
+  resetQuery()
+
+proc saveTopic(vp: Viewport) =
+  ## s: the search text becomes a new topic, or another term of the topic that is selected with w.
+  vp.status = watchSearch(vp.state.searchQuery, vp.state.activeTopic, vp.state.activeFilterCategory)
+  refreshInfo()
+
+proc stopWatching(vp: Viewport) =
+  ## x: a second press within 5 s confirms.
+  let name = vp.state.activeTopic
+  if name.len == 0 or name == "*":
+    vp.status = "select a topic with w first, then press x to stop watching it"
+    return
+  let now = int64(GetTickCount64())
+  if removeTopicName == name and now - removeTopicAt < 5000:
+    dropTopic(name)
+    removeTopicName = ""
+    vp.state.activeTopic = ""
+    resetQuery()
+    vp.status = "stopped watching '" & name & "'"
+  else:
+    removeTopicName = name
+    removeTopicAt = now
+    vp.status = "press x again within 5 s to stop watching '" & name & "'"
+
+# ---- window ----------------------------------------------------------------------------------------------
+
+proc onAction(vp: Viewport, a: GridAction) =
+  case a
+  of gaQueryChanged: resetQuery()
+  of gaCycleTopic: cycleTopic(vp)
+  of gaSaveTopic: saveTopic(vp)
+  of gaRemoveTopic: stopWatching(vp)
+  of gaMarkSeen:
+    repo.markAllWatchSeen(query)
+    loadWindow()
+    refreshInfo()
+    vp.status = "marked as seen"
+  of gaCycleCategory:
+    let cats = @[""] & repo.categories()
+    var i = cats.find(vp.state.activeFilterCategory)
+    i = (i + 1) mod cats.len                    # unknown (category vanished): find = -1 -> first entry
+    vp.state.activeFilterCategory = cats[i]
+    resetQuery()
+  of gaOpenPdf:
+    let k = vp.selectedPaper
+    if k < 0: return
+    let p = repo.loadDetail(vp.items[k].id)       # fresh: the grid rows are a snapshot
+    if p.watchNew: markSeen(p.id)
+    let (msg, disk) = openPdf(p)
+    if disk: loadWindow()                       # the PDF column follows the disk
+    vp.status = msg
+    vp.syncDetail(force = true)
+  of gaReveal:
+    let k = vp.selectedPaper
+    if k < 0: return
+    let p = repo.loadDetail(vp.items[k].id)
+    if p.watchNew: markSeen(p.id)
+    let (msg, disk) = revealPdf(p)
+    if disk: loadWindow()
+    vp.status = msg
+    vp.syncDetail(force = true)
+  else: discard                                  # gaToggleAbstract: the viewport loads the selected paper's detail
+
+proc onMessage(msg: UINT, wParam: WPARAM, lParam: LPARAM): bool = handleMessage(msg, wParam)
+
+# ---- self test -------------------------------------------------------------------------------------------
+
+proc pump(ms: int64) =
+  var m: MSG
+  let t0 = GetTickCount64()
+  while GetTickCount64() - t0 < ms:
+    while PeekMessageW(addr m, 0, 0, 0, PM_REMOVE) != 0:
+      discard TranslateMessage(addr m)
+      discard DispatchMessageW(addr m)
+    Sleep(2)
+
+proc saveShot(hwnd: HWND, path: string) =
+  var r: RECT
+  discard GetWindowRect(hwnd, addr r)
+  let w = r.right - r.left
+  let h = r.bottom - r.top
+  let screen = GetDC(0)
+  let mem = CreateCompatibleDC(screen)
+  let bmp = CreateCompatibleBitmap(screen, w, h)
+  discard SelectObject(mem, bmp)
+  # PrintWindow with PW_RENDERFULLCONTENT (2) renders the window itself, so another window in front of it
+  # (the user's browser) never ends up in the screenshot; BitBlt from the screen is only the fallback
+  if PrintWindow(hwnd, mem, 2) == 0:
+    discard BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY or CAPTUREBLT)
+  var bi: BITMAPINFOHEADER
+  bi.biSize = DWORD(sizeof(bi)); bi.biWidth = w; bi.biHeight = h; bi.biPlanes = 1; bi.biBitCount = 24
+  let stride = ((w * 3 + 3) div 4) * 4
+  var pix = newString(stride * h)
+  discard GetDIBits(mem, bmp, 0, UINT(h), addr pix[0], cast[ptr BITMAPINFO](addr bi), DIB_RGB_COLORS)
+  var fh: BITMAPFILEHEADER
+  fh.bfType = 0x4D42
+  fh.bfOffBits = DWORD(sizeof(fh) + sizeof(bi))
+  fh.bfSize = fh.bfOffBits + DWORD(pix.len)
+  var f = open(path, fmWrite)
+  discard f.writeBuffer(addr fh, sizeof(fh))
+  discard f.writeBuffer(addr bi, sizeof(bi))
+  discard f.writeBuffer(addr pix[0], pix.len)
+  f.close()
+  echo "screenshot: ", path
+
+proc describe(label: string) =
+  let k = v.selectedPaper
+  echo label, ": total ", v.state.totalItems, ", window [", v.base, ", ", v.base + v.items.len, "), selected row ",
+       v.state.selectedRow, " -> ", (if k >= 0: v.items[k].title else: "(not loaded)")
+
+proc runSelfTest(shotPath: string) =
+  repo = openRepo(":memory:")
+  let now = getTime().toUnix
+  let t0 = GetTickCount64()
+  repo.execScript("BEGIN;")
+  for p in sampleCorpus(800, now, scoreCfg):
+    discard repo.upsertPaper("sample:" & $p.id, p, now)
+  repo.execScript("COMMIT;")
+  echo "800 sample papers scored, summarized and stored: ", GetTickCount64() - t0, " ms"
+  reload()
+  v.show()
+  pump(400)
+  echo "first frame after show: ", v.firstPaintMs, " ms (paint ", v.lastPaintMs, " ms), rows on screen: ", v.rowsOnScreen
+  describe("start")
+  v.press('G'); pump(50); describe("after G (window must follow)")
+  v.press('g'); pump(50); describe("after g")
+  for _ in 1 .. 250: v.press('j')
+  pump(50); describe("after 250 x j")
+  v.press('g')
+  for c in "/fuzz": v.press(c)
+  pump(50); describe("search 'fuzz'")
+  v.pressKey(gridmodel.VkReturn); pump(20)
+  v.press('c'); pump(50); describe("category " & v.state.activeFilterCategory)
+  v.pressKey(gridmodel.VkEscape); pump(50); describe("after Esc (filters cleared)")
+  # ---- phase 4: inspector ----
+  var failures = 0
+  proc expect(name: string, ok: bool) =
+    echo (if ok: "PASS  " else: "FAIL  "), name
+    if not ok: inc failures
+  v.press('g'); pump(30)
+  let fullRows = v.rowsOnScreen              # depends on the screen size: compare with it, never with a fixed number
+  v.press('a'); pump(300)
+  expect("a opens the inspector on the gist", v.state.inspectorOpen and not v.state.abstractFull and v.slideProgress == 1)
+  expect("the inspector holds the selected paper's gist", v.detail.gistSummary.len == 3 and v.detail.abstractRaw.len > 0)
+  expect("the grid made room (rows on screen shrank)", v.rowsOnScreen < fullRows and v.state.selectedRow < v.state.scrollOffset + v.rowsOnScreen)
+  if shotPath.len > 0: saveShot(v.hwnd, shotPath)
+  v.press('j'); pump(50)
+  expect("moving the selection loads the next paper", v.detail.id == v.items[v.selectedPaper].id)
+  v.press('a'); pump(100)
+  expect("a again shows the full abstract", v.state.abstractFull)
+  if shotPath.len > 0: saveShot(v.hwnd, shotPath.changeFileExt("") & "_abstract.bmp")
+  v.pressKey(gridmodel.VkEscape); pump(300)
+  expect("Esc closes the drawer and the grid is full height again", not v.state.inspectorOpen and v.slideProgress == 0 and
+         v.rowsOnScreen == fullRows)
+  # ---- phase 4: Enter and v against a temporary vault ----
+  let root = getTempDir() / "paperradar_p4_test"
+  removeDir(root)
+  vaultDir = root
+  var tp = PaperItem(arxivId: "2699.00001", title: "Vault test paper", category: "cs.SE", publishedAt: now + 100,
+                     abstractRaw: "One. Two. Three.")
+  let tid = repo.upsertPaper("arxiv:2699.00001", tp, now).id
+  tp.id = tid
+  let file = vaultPath(root, tp)
+  createDir(parentDir(file))
+  writeFile(file, "%PDF-1.4 test")
+  reload()
+  v.press('g'); pump(30)
+  expect("the new paper is the first row", v.items[v.selectedPaper].id == tid)
+  shellLog.setLen(0)
+  v.pressKey(gridmodel.VkReturn); pump(30)
+  expect("Enter opens the vault file", shellLog == @[file])
+  expect("... and the database learned that the PDF is there", repo.loadDetail(tid).isPdfDownloaded)
+  shellLog.setLen(0)
+  v.press('v'); pump(30)
+  expect("v reveals it in Explorer", shellLog == @["explorer.exe /select,\"" & file & "\""])
+  removeFile(file)
+  shellLog.setLen(0)
+  v.pressKey(gridmodel.VkReturn); pump(30)
+  expect("a deleted file opens nothing and makes the paper pending again",
+         shellLog.len == 0 and not repo.loadDetail(tid).isPdfDownloaded and v.status == "this paper has no PDF link")
+  v.press('v'); pump(30)
+  expect("v without a file opens the folder", shellLog == @[parentDir(file)] and v.status == "no PDF yet: opened the folder")
+  removeDir(root)
+  # ---- watched topics ----
+  proc windowTitle(): string =
+    var s = newWString(256)
+    let n = GetWindowTextW(v.hwnd, &s, 256)
+    s.setLen(n)
+    $s
+  proc typeSearch(text: string) =
+    v.press('/')
+    for c in text: v.press(c)
+    v.pressKey(gridmodel.VkReturn)
+    pump(30)
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  expect("start: nothing filtered", v.state.activeTopic == "" and v.state.searchQuery == "")
+  v.press('w'); pump(20)
+  expect("w without topics says how to create one", v.status.startsWith("no watched topics"))
+  v.press('s'); pump(20)
+  expect("s without a search asks for one", v.status.startsWith("type a search first"))
+  typeSearch("memory safety")
+  let searchHits = v.state.totalItems
+  expect("the search finds papers", searchHits > 0)
+  v.press('s'); pump(30)
+  expect("s turns the search into a topic", watched.len == 1 and watched[0].terms == @["memory safety"] and
+         v.status.startsWith("watching 'memory safety'"))
+  expect("papers already there are shown as seen: no counter, no dot", repo.watchNewTotal() == 0 and
+         windowTitle() == "PaperRadar")
+  v.press('s'); pump(20)
+  expect("saving the same name again is refused", v.status.startsWith("already watching") and watched.len == 1)
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  v.press('w'); pump(30)
+  expect("w: any watched topic", v.state.activeTopic == "*" and v.state.totalItems >= searchHits)
+  let topicHits = v.state.totalItems
+  v.press('w'); pump(30)
+  expect("w: the topic itself", v.state.activeTopic == "memory safety" and v.state.totalItems == topicHits)
+  v.press('w'); pump(30)
+  expect("w: back to everything", v.state.activeTopic == "" and v.state.totalItems > topicHits)
+  # a new paper that matches arrives
+  let entry = RawEntry(guid: "g-new", title: "A fresh look at memory safety", link: "https://arxiv.org/abs/2699.12345",
+                       feedUrl: "https://rss.arxiv.org/rss/cs.SE", body: "We study memory safety in practice.",
+                       published: now + 500)
+  expect("a new matching paper is stored", repo.storeEntries(scoreCfg, @[entry], watched) == 1)
+  reload(); refreshInfo(); pump(30)
+  expect("it is an unseen hit (dot, counter, window title)", repo.watchNewTotal() == 1 and v.items[0].watchNew and
+         "1 new in watched topics" in windowTitle() and "watch: 1 new" in v.info)
+  if shotPath.len > 0: saveShot(v.hwnd, shotPath.changeFileExt("") & "_watch.bmp")
+  v.press('g'); v.press('a'); pump(300)
+  expect("looking at it in the inspector marks it seen", repo.watchNewTotal() == 0 and not v.items[0].watchNew and
+         windowTitle() == "PaperRadar" and "memory safety" in v.detail.topics)
+  v.pressKey(gridmodel.VkEscape); pump(300)
+  let entry2 = RawEntry(guid: "g-new2", title: "Memory safety again", link: "https://arxiv.org/abs/2699.12346",
+                        feedUrl: "https://rss.arxiv.org/rss/cs.SE", body: "More on memory safety.", published: now + 600)
+  discard repo.storeEntries(scoreCfg, @[entry2], watched)
+  reload(); refreshInfo(); pump(30)
+  expect("a second unseen hit", repo.watchNewTotal() == 1)
+  v.press('m'); pump(30)
+  expect("m marks the view as seen", repo.watchNewTotal() == 0 and v.status == "marked as seen")
+  # add a term to the topic, then stop watching it
+  v.press('w'); v.press('w'); pump(30)
+  expect("the topic is selected", v.state.activeTopic == "memory safety")
+  typeSearch("fuzz")
+  v.press('s'); pump(30)
+  expect("s adds the search as a term of the selected topic", watched[0].terms == @["memory safety", "fuzz"] and
+         v.status.startsWith("added 'fuzz'"))
+  v.press('s'); pump(20)
+  expect("the same term twice is refused", v.status.startsWith("'memory safety' already has the term"))
+  v.press('x'); pump(20)
+  expect("x asks for a second press", v.status.startsWith("press x again") and watched.len == 1)
+  v.press('x'); pump(30)
+  expect("the second x stops watching", watched.len == 0 and v.state.activeTopic == "" and repo.watchSummary().len == 0 and
+         v.status == "stopped watching 'memory safety'")
+  v.press('x'); pump(20)
+  expect("x without a selected topic explains", v.status.startsWith("select a topic with w first"))
+  # ---- help (real window messages: a key sends WM_KEYDOWN and then WM_CHAR) ----
+  proc sendChar(c: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(c)), 0)
+  proc sendKey(vk: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(vk), 0)
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  v.press('g'); pump(20)
+  let rowBefore = v.state.selectedRow
+  sendChar('?'); pump(30)
+  expect("? opens the help", v.state.helpOpen)
+  if shotPath.len > 0: saveShot(v.hwnd, shotPath.changeFileExt("") & "_help.bmp")
+  sendKey(0x4A); sendChar('j'); pump(30)                   # the J key: WM_KEYDOWN, then WM_CHAR 'j'
+  expect("a key closes the help and does not also move the selection", not v.state.helpOpen and
+         v.state.selectedRow == rowBefore)
+  sendChar('?'); pump(20)
+  sendKey(0x1B); sendChar('\x1B'); pump(30)                # Esc
+  expect("Esc closes it too, and the next key works again", not v.state.helpOpen)
+  sendKey(0x4A); sendChar('j'); pump(30)
+  expect("j moves down again afterwards", v.state.selectedRow == rowBefore + 1)
+  sendChar('?'); pump(20)
+  sendKey(0x25); pump(30)                                  # Left arrow: no WM_CHAR follows
+  sendKey(0x4B); sendChar('k'); pump(30)                   # the next real key must not be swallowed
+  expect("a key without a character does not swallow the next one", v.state.selectedRow == rowBefore)
+  v.pressKey(gridmodel.VkEscape); pump(30)
+  echo (if failures == 0: "inspector, Enter, v, watched topics and help: all passed" else: $failures & " check(s) FAILED")
+  if failures > 0: quit(1)
+
+
+proc runDownloadTest(arxivId: string) =
+  let root = getTempDir() / "paperradar_dl_test"
+  removeDir(root)
+  let p = PaperItem(arxivId: arxivId, title: "download test", category: "cs.SE", publishedAt: getTime().toUnix,
+                    pdfUrl: "https://arxiv.org/pdf/" & arxivId)
+  let dest = vaultPath(root, p)
+  echo "target: ", dest
+  discard startDownloads(@[DlJob(id: 1, url: p.pdfUrl, dest: dest)], 0, uint32(WM_APP + 9))
+  var waited = 0
+  while waited < 90_000:
+    let (ok, r) = pollDownload()
+    if ok:
+      echo "ok: ", r.ok, ", error: '", r.error, "', size: ", (if fileExists(dest): getFileSize(dest) else: -1'i64)
+      removeDir(root)
+      return
+    Sleep(200)
+    waited += 200
+  echo "timeout"
+
+# ---- start -----------------------------------------------------------------------------------------------
+
+proc main() =
+  setAppInfo(AppInfo(name: "PaperRadar", dataDirName: "PaperRadar", dbFileName: "paperradar.db",
+                      daemonAppId: "paperradar", userAgent: "PaperRadar/0.1"))
+  discard setDpiAwareness(cast[pointer](-4))   # per-monitor v2
+  let args = commandLineParams()
+  let k = args.find("--download-test")
+  if k >= 0 and k + 1 < args.len:
+    runDownloadTest(args[k + 1])
+    return
+  let selftest = "--selftest" in args or "--shot" in args
+  if not selftest:
+    discard CreateMutexW(nil, TRUE, "Local\\PaperRadarSingleton")
+    if GetLastError() == ERROR_ALREADY_EXISTS: return
+  dryShell = selftest
+  initHost(selftest)
+  query.minScore = cfg.minScore
+  try:
+    v = newViewport(onAction)
+  except GfxError as e:
+    discard MessageBoxW(0, newWideCString("Direct2D is not available: " & e.msg), "PaperRadar", MB_ICONERROR)
+    return
+  v.onWindow = proc (vp: Viewport) = loadWindow()
+  hostWnd = v.hwnd
+  onNewData = afterNewData
+  onReload = reload
+  onChanged = refreshInfo
+  onStatus = proc (msg: string) = v.status = msg
+  onDataChanged = proc () =
+    loadWindow()
+    v.syncDetail(force = true)                   # the open inspector shows the new vault state
+  v.onMessage = onMessage
+  v.loadDetail = proc (id: int64): PaperItem =
+    result = repo.loadDetail(id)
+    if result.watchNew:                          # looking at it in the inspector counts as seen (no reload here: setWindow would recurse)
+      result.watchNew = false
+      markSeen(id)
+  v.vaultNote = proc (p: PaperItem): string =
+    if p.isPdfDownloaded: "in vault: " & p.localPdfPath
+    elif p.pdfUrl.len > 0: "PDF not downloaded (Enter fetches it)"
+    else: "no PDF link"
+  if selftest:
+    let s = args.find("--shot")
+    runSelfTest(if s >= 0 and s + 1 < args.len: args[s + 1] else: "")
+    return
+  openHost()
+  reload()
+  v.show()
+  startHost()
+  var m: MSG
+  while GetMessageW(addr m, 0, 0, 0) > 0:
+    discard TranslateMessage(addr m)
+    discard DispatchMessageW(addr m)
+  stopHost()
+
+main()

@@ -1,0 +1,13 @@
+version       = "0.1.0"
+author        = "Latz"
+description   = "PaperDesk: scientific literature monitor for the mouse, sidebar and cards on Direct2D (Nim)"
+license       = "MIT"
+srcDir        = "src"
+bin           = @["paperdesk"]
+
+requires "nim >= 2.0.0"
+requires "winim >= 3.9.0"
+
+task test, "Run all tests":
+  for f in ["t_deskmodel"]:
+    exec "nim c -r --hint:Conf:off --hint:Link:off tests/" & f & ".nim"
