@@ -256,7 +256,7 @@ proc paintGrid*(c: Canvas, f: GridFonts, s: PaperGridState, items: seq[PaperItem
   elif s.searching:
     c.drawText("/" & s.searchQuery & "_", f.status, left, rgb8(Amber), clip = true)
   else:
-    let hints = "j/k move   Enter open PDF   a abstract   / search   w topics   ? help   q quit"
+    let hints = "j/k move   Enter open PDF   a abstract   / search   w topics   f feeds   ? help   q quit"
     c.drawText(if status.len > 0: status else: hints, f.status, left, rgb8(TextMid), clip = true)
   c.drawText(info, f.right, rect(max(left.right, w - 560), sy, w - 130, h), rgb8(TextLo), clip = true)
   c.drawText(pos, f.right, rect(w - 120, sy, w - Pad, h), rgb8(Amber))

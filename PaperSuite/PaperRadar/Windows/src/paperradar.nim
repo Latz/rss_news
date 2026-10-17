@@ -194,7 +194,8 @@ proc saveShot(hwnd: HWND, path: string) =
   # PrintWindow with PW_RENDERFULLCONTENT (2) renders the window itself, so another window in front of it
   # (the user's browser) never ends up in the screenshot; BitBlt from the screen is only the fallback
   if PrintWindow(hwnd, mem, 2) == 0:
-    discard BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY or CAPTUREBLT)
+    echo "PrintWindow failed: no screenshot"           # never fall back to the screen: it may show other windows
+    return
   var bi: BITMAPINFOHEADER
   bi.biSize = DWORD(sizeof(bi)); bi.biWidth = w; bi.biHeight = h; bi.biPlanes = 1; bi.biBitCount = 24
   let stride = ((w * 3 + 3) div 4) * 4
@@ -218,6 +219,7 @@ proc describe(label: string) =
 
 proc runSelfTest(shotPath: string) =
   repo = openRepo(":memory:")
+  repo.initFeeds()
   let now = getTime().toUnix
   let t0 = GetTickCount64()
   repo.execScript("BEGIN;")
@@ -362,6 +364,16 @@ proc runSelfTest(shotPath: string) =
   expect("x without a selected topic explains", v.status.startsWith("select a topic with w first"))
   v.press('f'); pump(20)
   expect("f asks for the feed dialog", v.status.startsWith("feed dialog"))
+  if shotPath.len > 0:                               # the real dialog, only for the screenshot
+    showFeedSettings(v.hwnd, nil)
+    pump(1500)
+    let fw = feedDialogWindow()
+    expect("the feed dialog opens", fw != 0)
+    if fw != 0:
+      saveShot(fw, shotPath.changeFileExt("") & "_feeds.bmp")
+      discard SendMessageW(fw, WM_CLOSE, 0, 0)
+      pump(300)
+      expect("... and closes", feedDialogWindow() == 0)
   # ---- help (real window messages: a key sends WM_KEYDOWN and then WM_CHAR) ----
   proc sendChar(c: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(c)), 0)
   proc sendKey(vk: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(vk), 0)
