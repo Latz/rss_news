@@ -56,7 +56,12 @@ proc titleBar*(hwnd: HWND, dark: bool, captionRgb, textRgb: uint32) =
   var txt = colorRef(textRgb)
   discard dwmSetWindowAttribute(hwnd, DwmaCaptionColor, addr cap, 4)
   discard dwmSetWindowAttribute(hwnd, DwmaTextColor, addr txt, 4)
-  discard RedrawWindow(hwnd, nil, 0, RDW_FRAME or RDW_INVALIDATE)     # the caption is repainted with the new colours
+  # DWM keeps the old caption until the frame is recalculated
+  discard SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE or SWP_FRAMECHANGED)
+  discard RedrawWindow(hwnd, nil, 0, RDW_FRAME or RDW_INVALIDATE or RDW_UPDATENOW)
+  if GetForegroundWindow() == hwnd:                    # an active caption is drawn from cache: deactivate / activate redraws it
+    discard SendMessageW(hwnd, WM_NCACTIVATE, 0, 0)
+    discard SendMessageW(hwnd, WM_NCACTIVATE, 1, 0)
 
 proc isThemeChange*(lParam: LPARAM): bool =
   ## WM_SETTINGCHANGE announces a colour change with the string "ImmersiveColorSet".
