@@ -15,7 +15,10 @@ WebFetch (ein kleines Modell fasst die Seite zusammen), Feeds zusätzlich mit Pa
 | PLOS ONE | `http://feeds.plos.org/plosone/PLoSONE` (Atom, 30 Einträge, geprüft); PDF aus der DOI (`journals.plos.org/plosone/article/file?id=<doi>&type=printable`, geprüft) |
 | Frontiers | `https://www.frontiersin.org/journals/<slug>/rss` (geprüft mit `artificial-intelligence`, 20 Einträge); PDF aus der DOI (`frontiersin.org/articles/<doi>/pdf`, geprüft). Als Kategorie erscheint die Artikelart ("Review") |
 
-Aus `sites1.md` (Liste offener Zeitschriften-Feeds) **nicht** nutzbar, Stand 2026-10-17: eLife `elifesciences.org/rss/feed.xml` (404), MDPI `mdpi.com/rss` und `/rss/journal/<slug>` (403, Bot-Schutz), DOAJ `doaj.org/feed` (liefert neu aufgenommene *Zeitschriften*, keine Artikel), Copernicus (Feed je Journal-Seite, Adresse nicht geprüft).
+| eLife | `https://elifesciences.org/rss/recent.xml` (50 Einträge, geprüft; der Feed aus `sites1.md` war 404); PDF aus der DOI (`cdn.elifesciences.org/articles/<n>/elife-<n>-v1.pdf`, geprüft). Auch Korrekturen stehen im Feed |
+| Copernicus | `https://<journal>.copernicus.org/xml/rss2_0.xml` (geprüft mit acp und gmd, je 20 Einträge); PDF aus der DOI (`<j>.copernicus.org/articles/<band>/<seite>/<jahr>/<j>-<band>-<seite>-<jahr>.pdf`, geprüft) |
+
+Aus `sites1.md` (Liste offener Zeitschriften-Feeds) **nicht** nutzbar, Stand 2026-10-17: eLife `elifesciences.org/rss/feed.xml` (404, aber `rss/recent.xml` geht, s. o.), MDPI `mdpi.com/rss` und `/rss/journal/<slug>` (403, Bot-Schutz), DOAJ `doaj.org/feed` (liefert neu aufgenommene *Zeitschriften*, keine Artikel).
 
 ## Offen: Anbieter ohne belegten Feed
 

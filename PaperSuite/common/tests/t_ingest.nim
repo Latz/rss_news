@@ -43,6 +43,10 @@ suite "identity":
     check pdfUrlOf("", "10.3389/frai.2026.1973907", "https://x.org/a", "") == "https://www.frontiersin.org/articles/10.3389/frai.2026.1973907/pdf"
     check pdfUrlOf("", "10.1371/journal.pone.0361099", "https://x.org/a", "") ==
       "https://journals.plos.org/plosone/article/file?id=10.1371/journal.pone.0361099&type=printable"
+    check pdfUrlOf("", "10.7554/elife.112083", "https://x.org/a", "") == "https://cdn.elifesciences.org/articles/112083/elife-112083-v1.pdf"
+    check pdfUrlOf("", "10.5194/acp-26-14655-2026", "https://x.org/a", "") ==
+      "https://acp.copernicus.org/articles/26/14655/2026/acp-26-14655-2026.pdf"
+    check pdfUrlOf("", "10.5194/other", "https://x.org/a", "") == ""
     check pdfUrlOf("", "", "https://x.org/a", "no pdf") == ""
   test "identity key prefers arxiv, then doi":
     check identityKey("2410.01234", "10.1/x", "g", "l", "t") == "arxiv:2410.01234"

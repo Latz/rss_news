@@ -5,7 +5,7 @@
 ## What a daemon row carries is only title, url, guid, summary and content, so for those authors and categories
 ## come from the text ("Authors: ..." lines) and from the feed URL / title (`rss.arxiv.org/rss/cs.SE`). The own
 ## fetch also sees the feed's author and category elements.
-import std/[os, strutils, tables, times]
+import std/[os, sequtils, strutils, tables, times]
 import feedcore/[parser, http]
 import feedcore/types as fc
 import feedadapter, feedbackend, feedsdb
@@ -147,7 +147,7 @@ func stripHalPrefix*(title, link: string): string =
 
 func pdfUrlOf*(arxivId, doi, link, body: string): string =
   ## arXiv: the canonical PDF URL; HAL: the document page + "/document"; bioRxiv/medRxiv: the article URL +
-  ## ".full.pdf"; Frontiers and PLOS ONE: from the DOI; a link that already ends in .pdf; else the first .pdf link in the text. "" if nothing is known
+  ## ".full.pdf"; Frontiers, PLOS ONE, eLife, Copernicus: from the DOI; a link that already ends in .pdf; else the first .pdf link in the text. "" if nothing is known
   ## (the paper then has no vault copy).
   if arxivId.len > 0: return "https://arxiv.org/pdf/" & arxivId
   let low = link.toLowerAscii
@@ -157,6 +157,14 @@ func pdfUrlOf*(arxivId, doi, link, body: string): string =
     return link.split('?')[0].strip(leading = false, chars = {'/'}) & ".full.pdf"
   if doi.startsWith("10.3389/"):                   # Frontiers
     return "https://www.frontiersin.org/articles/" & doi & "/pdf"
+  if doi.toLowerAscii.startsWith("10.7554/elife."):  # eLife: version 1 of the article (always there)
+    let n = doi[14 .. ^1]
+    if n.len > 0 and n.allCharsInSet(Digits): return "https://cdn.elifesciences.org/articles/" & n & "/elife-" & n & "-v1.pdf"
+  if doi.startsWith("10.5194/"):                    # Copernicus: 10.5194/acp-26-14655-2026
+    let parts = doi[8 .. ^1].split('-')
+    if parts.len == 4 and parts[0].len > 0 and parts[1 .. 3].allIt(it.len > 0 and it.allCharsInSet(Digits)):
+      let j = parts[0]
+      return "https://" & j & ".copernicus.org/articles/" & parts[1] & "/" & parts[2] & "/" & parts[3] & "/" & doi[8 .. ^1] & ".pdf"
   if doi.startsWith("10.1371/journal.pone."):       # PLOS ONE
     return "https://journals.plos.org/plosone/article/file?id=" & doi & "&type=printable"
   var p = 0
@@ -240,6 +248,8 @@ const
 # arXiv:      https://rss.arxiv.org/rss/<category>[+<category>...]      e.g. cs.SE, cs.PL, cs.CR, cs.DB
 # bioRxiv:    https://connect.biorxiv.org/biorxiv_xml.php?subject=<subject>
 # PLOS ONE:  http://feeds.plos.org/plosone/PLoSONE   (all subjects; PDF from the DOI)
+# eLife:     https://elifesciences.org/rss/recent.xml
+# Copernicus: https://<journal>.copernicus.org/xml/rss2_0.xml   e.g. acp, gmd, tc, bg
 # Frontiers:  https://www.frontiersin.org/journals/<journal-slug>/rss   e.g. artificial-intelligence (PDF from the DOI)
 # PubMed:     the RSS link of a saved search (PubMed -> Create RSS)
 # HAL (German-language preprints / working papers; spaces in the query must be written as %20):
