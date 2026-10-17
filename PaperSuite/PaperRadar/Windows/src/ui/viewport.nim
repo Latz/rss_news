@@ -5,7 +5,7 @@
 ## of rows from the repository and is asked (`onWindow`) for another one when the visible rows come near its edge.
 import std/unicode
 import winim/lean
-import gfx/[com, d2d, dwrite]
+import gfx/[com, d2d, dwrite, darktitle]
 import types
 import gridmodel, grid_renderer
 
@@ -260,6 +260,7 @@ proc newViewport*(onAction: proc (v: Viewport, a: GridAction)): Viewport =
   result.hwnd = CreateWindowExW(0, cls, newWideCString("PaperRadar"), WS_OVERLAPPEDWINDOW,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800, 0, 0, wc.hInstance, nil)
   if result.hwnd == 0: raise newException(GfxError, "CreateWindowEx failed")
+  darkTitleBar(result.hwnd, 0x0B0B0B'u32)
   result.dpi = max(getDpiForWindow(result.hwnd), 96'u32).float32
   result.dw = newDWrite()
   result.fonts = makeFonts(result.dw)

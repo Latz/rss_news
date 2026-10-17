@@ -6,7 +6,7 @@
 import std/[strutils, unicode]
 import winim/lean
 import feedcore/[feedrules, fetcher]
-import gfx/[com, d2d, dwrite]
+import gfx/[com, d2d, dwrite, darktitle]
 import feedsmodel, grid_renderer
 
 type
@@ -265,6 +265,7 @@ proc openFeedsWindow*(owner: HWND, userAgent: string, rows: seq[FeedRow], onChan
   if w.hwnd == 0:
     inst = nil
     raise newException(GfxError, "CreateWindowEx failed")
+  darkTitleBar(w.hwnd, 0x0B0B0B'u32)
   w.dpi = max(getDpiForWindow(w.hwnd), 96'u32).float32
   w.dw = newDWrite()
   w.fonts = makeFonts(w.dw)

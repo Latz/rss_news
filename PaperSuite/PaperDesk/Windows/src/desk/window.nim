@@ -3,7 +3,7 @@
 ## Repaints only after input, a resize or new data, so it costs no CPU while idle.
 import std/[strutils, unicode]
 import winim/lean
-import gfx/[com, d2d, dwrite]
+import gfx/[com, d2d, dwrite, darktitle]
 import types, cells, windowing, topics
 import db/paper_repo
 import host, feedsettings
@@ -572,6 +572,7 @@ proc newDeskWindow*(): DeskWindow =
   result.hwnd = CreateWindowExW(0, cls, newWideCString("PaperDesk"), WS_OVERLAPPEDWINDOW,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 1360, 860, 0, 0, wc.hInstance, nil)
   if result.hwnd == 0: raise newException(GfxError, "CreateWindowEx failed")
+  darkTitleBar(result.hwnd, 0x14171C'u32)
   result.dpi = max(getDpiForWindow(result.hwnd), 96'u32).float32
   result.dw = newDWrite()
   result.fonts = makeFonts(result.dw)
