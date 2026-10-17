@@ -423,6 +423,14 @@ proc runSelfTest(shotPath: string) =
   proc sendChar(c: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(c)), 0)
   proc sendKey(vk: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(vk), 0)
   v.pressKey(gridmodel.VkEscape); pump(30)
+  # Ctrl+S in the search box: keeps the filter and watches it as a topic, without Enter first
+  v.press('/')
+  for c in "kernel": v.press(c)
+  discard SendMessageW(v.hwnd, WM_CHAR, 0x13, 0)
+  pump(30)
+  expect("Ctrl+S in the search box watches the search as a topic", not v.state.searching and v.state.searchQuery == "kernel" and
+         watched.len == 1 and watched[0].terms == @["kernel"] and v.status.startsWith("watching 'kernel'"))
+  v.pressKey(gridmodel.VkEscape); pump(30)
   v.press('g'); pump(20)
   let rowBefore = v.state.selectedRow
   sendChar('?'); pump(30)

@@ -245,9 +245,12 @@ proc paintGrid*(c: Canvas, f: GridFonts, s: PaperGridState, items: seq[PaperItem
   if s.helpOpen:
     c.drawText("Hilfe: eine beliebige Taste oder ein Klick schließt sie", f.status, left, rgb8(pal.amberCol), clip = true)
   elif s.searching:
-    c.drawText("/" & s.searchQuery & "_", f.status, left, rgb8(pal.amberCol), clip = true)
+    c.drawText("/" & s.searchQuery & "_    Enter: keep filter   Esc: discard   Ctrl+S: watch as topic", f.status, left,
+               rgb8(pal.amberCol), clip = true)
   else:
-    let hints = "j/k move   Enter open PDF   a abstract   / search   w topics   f feeds   ? help   q quit"
+    let hints = if s.searchQuery.len > 0 and s.activeTopic.len == 0:
+                  "s: watch this search as a topic   Esc: clear filter   j/k move   Enter open PDF   ? help"
+                else: "j/k move   Enter open PDF   a abstract   / search   w topics   f feeds   t theme   ? help   q quit"
     c.drawText(if status.len > 0: status else: hints, f.status, left, rgb8(pal.textMidCol), clip = true)
   c.drawText(info, f.right, rect(max(left.right, w - 560), sy, w - 130, h), rgb8(pal.textLoCol), clip = true)
   c.drawText(pos, f.right, rect(w - 120, sy, w - Pad, h), rgb8(pal.amberCol))

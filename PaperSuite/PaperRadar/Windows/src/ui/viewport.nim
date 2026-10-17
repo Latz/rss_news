@@ -203,6 +203,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       let t = typedText(wParam)
       if t.len > 0: v.dispatch(v.state.typeText(t))
       elif wParam == 8: v.dispatch(v.state.onChar('\b', v.heightDip))
+      elif wParam == 0x13: v.dispatch(v.state.onChar('\x13', v.heightDip))   # Ctrl+S
     elif wParam < 128:
       v.dispatch(v.state.onChar(char(wParam), v.heightDip))
     return 0

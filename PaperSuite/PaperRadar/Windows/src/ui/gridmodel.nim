@@ -105,6 +105,9 @@ func onChar*(s: var PaperGridState, c: char, heightDip: float32): GridAction =
   if s.searching:
     return case c
       of '\b': s.backspace()
+      of '\x13':                         # Ctrl+S: keep the filter and watch it as a topic, without Enter first
+        s.searching = false
+        gaSaveTopic
       of ' ' .. '~': s.typeText($c)
       else: gaNone                       # Enter and Esc arrive through onKey
   case c

@@ -26,7 +26,7 @@ const
     key("v", "PDF im Explorer zeigen"),
     key("q", "Programm beenden"),
     head("SUCHEN UND FILTERN"),
-    key("/", "suchen: Wörter tippen, Enter behält den Filter, Esc verwirft ihn"),
+    key("/", "suchen: Wörter tippen, Enter behält den Filter, Esc verwirft ihn, Strg+S behält ihn und beobachtet ihn gleich als Thema"),
     key("c", "Fachgebiet wechseln (cs.SE, cs.CR, ...), nochmal c: weiter, am Ende wieder alle"),
     key("Esc", "alle Filter löschen (Suche, Fachgebiet, Thema)"),
     key("t", "Darstellung wechseln: automatisch (wie Windows) / hell / dunkel"),
@@ -42,8 +42,8 @@ const
   HelpRight* = [
     head("THEMEN BEOBACHTEN"),
     note("So wirst du auf neue Arbeiten zu einem Thema aufmerksam:"),
-    key("1.", "/ drücken, das Thema tippen (z. B. memory safety), Enter"),
-    key("2. s", "die Suche als Thema speichern. Schon vorhandene Treffer gelten als gesehen."),
+    key("1.", "/ drücken, das Thema tippen (z. B. memory safety), dann Enter (sonst ist s nur Text)"),
+    key("2. s", "die Suche als Thema speichern. Schon vorhandene Treffer gelten als gesehen. Abkürzung: Strg+S gleich in der Eingabe."),
     key("3.", "neue passende Arbeiten bekommen einen gelben Punkt vor dem Titel. Unten steht " &
               "\"watch: 2 new\", der Fenstertitel zeigt es auch, die Taskleiste blinkt."),
     key("w", "Themenfilter: alle beobachteten, dann jedes einzeln, dann aus"),

@@ -4,6 +4,11 @@ import types, ui/gridmodel
 const H = 24'f32 + 22'f32 + 10 * 20'f32      # exactly ten visible rows
 
 suite "geometry":
+  test "Ctrl+S in the search box keeps the filter and saves the topic":
+    var s = newGridState(10)
+    discard s.onChar('/', H)
+    for c in "rust": discard s.typeText($c)
+    check s.onChar('\x13', H) == gaSaveTopic and not s.searching and s.searchQuery == "rust"
   test "visible rows":
     check visibleRows(H) == 10
     check visibleRows(H + 19) == 10
