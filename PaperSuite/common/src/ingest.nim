@@ -148,7 +148,7 @@ func stripHalPrefix*(title, link: string): string =
 
 func pdfUrlOf*(arxivId, doi, link, body: string): string =
   ## arXiv: the canonical PDF URL; HAL: the document page + "/document"; bioRxiv/medRxiv: the article URL +
-  ## ".full.pdf"; Frontiers, PLOS ONE, eLife, Copernicus: from the DOI; a link that already ends in .pdf; else the first .pdf link in the text. "" if nothing is known
+  ## ".full.pdf"; Frontiers, PLOS, eLife, Copernicus: from the DOI; a link that already ends in .pdf; else the first .pdf link in the text. "" if nothing is known
   ## (the paper then has no vault copy).
   if arxivId.len > 0: return "https://arxiv.org/pdf/" & arxivId
   let low = link.toLowerAscii
@@ -166,8 +166,12 @@ func pdfUrlOf*(arxivId, doi, link, body: string): string =
     if parts.len == 4 and parts[0].len > 0 and parts[1 .. 3].allIt(it.len > 0 and it.allCharsInSet(Digits)):
       let j = parts[0]
       return "https://" & j & ".copernicus.org/articles/" & parts[1] & "/" & parts[2] & "/" & parts[3] & "/" & doi[8 .. ^1] & ".pdf"
-  if doi.startsWith("10.1371/journal.pone."):       # PLOS ONE
-    return "https://journals.plos.org/plosone/article/file?id=" & doi & "&type=printable"
+  if doi.startsWith("10.1371/journal.p"):           # PLOS journals: the code in the DOI names the journal
+    const plos = {"pone": "plosone", "pclm": "climate", "pcbi": "ploscompbiol", "pbio": "plosbiology",
+                  "pmed": "plosmedicine", "pgen": "plosgenetics", "ppat": "plospathogens", "pntd": "plosntds"}
+    let code = doi[16 ..< min(doi.len, 20)]
+    for (c, journal) in plos:
+      if code == c: return "https://journals.plos.org/" & journal & "/article/file?id=" & doi & "&type=printable"
   var p = 0
   let bl = body.toLowerAscii
   while true:

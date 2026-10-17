@@ -17,6 +17,9 @@ WebFetch (ein kleines Modell fasst die Seite zusammen), Feeds zusätzlich mit Pa
 
 | eLife | `https://elifesciences.org/rss/recent.xml` (50 Einträge, geprüft; der Feed aus `sites1.md` war 404); PDF aus der DOI (`cdn.elifesciences.org/articles/<n>/elife-<n>-v1.pdf`, geprüft). Auch Korrekturen stehen im Feed |
 | Copernicus | `https://<journal>.copernicus.org/xml/rss2_0.xml` (geprüft mit acp und gmd, je 20 Einträge); PDF aus der DOI (`<j>.copernicus.org/articles/<band>/<seite>/<jahr>/<j>-<band>-<seite>-<jahr>.pdf`, geprüft) |
+| Umwelt / Klima (Liste vom 2026-10-18, geprüft) | Copernicus BG und HESS (`bg.`/`hess.copernicus.org/xml/rss2_0.xml`, je 20), PLOS Climate (`journals.plos.org/climate/feed/atom`, 30; PDF aus der DOI), Frontiers Umweltwissenschaften (`/journals/environmental-science/rss`, 20), PBL Niederlande Klima/Biodiversität/Nachhaltigkeit (`pbl.nl/en/feed/topic/16|7|21/publication/rss.xml`, je 25, Berichte ohne PDF-Regel), arXiv `physics.ao-ph` und `q-bio.PE` (am Wochenende leer) |
+
+Aus der Umweltliste **nicht** nutzbar: die ACP/HESS-Adressen `atmospheric-chemistry-and-physics.net` und `hydrology-and-earth-system-sciences.net` (404, die `*.copernicus.org`-Adressen gehen), `feeds.plos.org/plosclimate/PLOSClimate` (404), MDPI Atmosphere/Climate/Water/Sustainability (403 Bot-Schutz), Wuppertal Institut `wupperinst.org/rss/publikationen` (404), openUMWELT, oekom, EarthArXiv (keine Feed-Adresse genannt).
 
 Aus `sites1.md` (Liste offener Zeitschriften-Feeds) **nicht** nutzbar, Stand 2026-10-17: eLife `elifesciences.org/rss/feed.xml` (404, aber `rss/recent.xml` geht, s. o.), MDPI `mdpi.com/rss` und `/rss/journal/<slug>` (403, Bot-Schutz), DOAJ `doaj.org/feed` (liefert neu aufgenommene *Zeitschriften*, keine Artikel).
 
