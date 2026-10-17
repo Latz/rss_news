@@ -15,6 +15,7 @@ type
     vaultThreshold*: float32
     minScore*: float32         ## the grid hides papers below this score
     halfLifeDays*: float32
+    openAlexKey*: string       ## optional free OpenAlex API key (api_key=...): lifts the daily request limit
     theme*: string             ## "auto" (follow Windows), "light" or "dark"
     keepDays*: int             ## papers older than this are pruned unless their PDF is in the vault
     keywords*, categories*, institutions*: seq[Weighted]   ## user overrides, see above
@@ -57,6 +58,7 @@ proc loadConfigFrom*(path: string): Config =
     result.halfLifeDays = j{"halfLifeDays"}.getFloat(result.halfLifeDays.float).float32
     result.keepDays = j{"keepDays"}.getInt(result.keepDays)
     result.theme = j{"theme"}.getStr(result.theme)
+    result.openAlexKey = j{"openAlexKey"}.getStr(result.openAlexKey)
     result.keywords = readWeights(j, "keywords")
     result.categories = readWeights(j, "categories")
     result.institutions = readWeights(j, "institutions")

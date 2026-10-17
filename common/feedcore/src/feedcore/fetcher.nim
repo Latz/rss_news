@@ -253,11 +253,21 @@ proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
   else:
     (false, @[])
 
+type FeedCheckHook* = proc (url: string): tuple[handled: bool, status, title: string] {.nimcall.}
+
+var customFeedCheck*: FeedCheckHook
+  ## Optional: a program whose feed list holds addresses that are not RSS/Atom (an API that answers JSON) answers the
+  ## check for those itself (`handled`); every other address takes the normal way. nil = no hook.
+
 proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[status, title: string] =
   ## One-off reachability/validity test for the feed manager: status "OK", an
   ## HTTP status such as "404 Not Found", "Not a valid feed", or the error
   ## text, plus the feed's channel title when it has items.
   ## Never raises; safe to call from a worker thread.
+  {.cast(gcsafe).}:
+    if customFeedCheck != nil:
+      let custom = customFeedCheck(url)
+      if custom.handled: return (custom.status, custom.title)
   var hSession: HttpSession = nil
   try:
     hSession = openSession(userAgent, proxy)

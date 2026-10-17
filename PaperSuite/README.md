@@ -31,6 +31,14 @@ Both programs have a feed manager window. PaperDesk uses the feed editor all pro
 behind the *Feeds* chip; PaperRadar has its own keyboard window in the look of the grid (`f`). The change is written the list to the database, to `feeds.txt` and to the feed daemon and starts a fetch;
 removing a feed keeps its papers. (`common/src/feedsettings.nim`, `ingest.applyFeedList`, `ingest.rewriteFeedsFile`.)
 
+## OpenAlex searches as feeds
+
+Any OpenAlex search is a feed: add `https://api.openalex.org/works?search=fuzzing` (or with `&filter=...`, see docs.openalex.org) in the feed
+editor or in `feeds.txt`. It is a JSON API, not RSS, so the program fetches it itself (`common/src/openalex.nim`, `ingest.fetchOpenAlex`):
+newest 50 results, abstract rebuilt from the inverted index, DOI as identity (an arXiv paper merges with the arXiv feeds), PDF link when
+OpenAlex knows one. The free API has a small daily request budget, so each OpenAlex feed is asked at most every 6 hours; a free key in
+`config.json` (`"openAlexKey"`) lifts the limit. The feed daemon is not told about these feeds and cannot switch them off.
+
 ## Theme
 
 Both programs have a dark and a light look. Default `auto` follows the Windows app colour setting (and switches while running when Windows does);

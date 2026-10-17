@@ -9,6 +9,8 @@ import std/[os, sequtils, strutils, tables, times]
 import feedcore/[parser, http]
 import feedcore/types as fc
 import feedcore/feedrules
+from feedcore/fetcher import customFeedCheck, FeedCheckHook
+import openalex
 import feedadapter, feedbackend, feedsdb
 import appinfo, db/[paper_repo, winsqlite]
 import engine/[scorer, summarizer]
@@ -21,6 +23,7 @@ type
     guid*, title*, link*, body*, feedUrl*, feedTitle*, author*: string
     categories*: seq[string]
     published*: int64            ## Unix time, 0 = unknown (the fetch time is used)
+    pdfUrl*: string              ## a PDF link the source gave (used when no rule derives one)
 
   FetchReport* = object
     added*, failed*, fetched*: int
@@ -205,6 +208,7 @@ proc toPaper*(e: RawEntry, cfg: ScoreConfig, nowUnix: int64): tuple[key: string,
                        authors: authorsOf(e.author, e.body),
                        publishedAt: if e.published > 0: e.published else: nowUnix,
                        abstractRaw: cleanAbstract(e.body), pdfUrl: pdfUrlOf(arxivId, doi, e.link, e.body))
+  if p.pdfUrl.len == 0: p.pdfUrl = e.pdfUrl
   p.gistSummary = gist(p.abstractRaw)
   p.relevanceScore = scorePaper(cfg, p, nowUnix)
   (identityKey(arxivId, doi, e.guid, e.link, p.title), p)
@@ -256,6 +260,7 @@ const
 # eLife:     https://elifesciences.org/rss/recent.xml
 # Copernicus: https://<journal>.copernicus.org/xml/rss2_0.xml   e.g. acp, gmd, tc, bg
 # Frontiers:  https://www.frontiersin.org/journals/<journal-slug>/rss   e.g. artificial-intelligence (PDF from the DOI)
+# OpenAlex:   https://api.openalex.org/works?search=<words>   (any search; JSON API, fetched by the program itself every 6 hours)
 # PubMed:     the RSS link of a saved search (PubMed -> Create RSS)
 # HAL (German-language preprints / working papers; spaces in the query must be written as %20):
 #   https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&fq=docType_s:UNDEFINED&rows=30&sort=submittedDate_tdate%20desc&wt=rss
@@ -283,12 +288,16 @@ proc listFeeds*(db: Db): seq[Feed] =
     result.add Feed(id: parseBiggestInt(r[0]), url: r[1], name: r[2], enabled: r[3] == "1")
 
 proc feedEntries*(db: Db): seq[FeedEntry] =
-  for f in db.listFeeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+  ## The feeds the daemon is told about: OpenAlex addresses are not RSS, the program fetches them itself.
+  for f in db.listFeeds:
+    if not isOpenAlexUrl(f.url): result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
 
 proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry]): bool =
   ## In daemon mode the daemon's list is authoritative: feeds it holds are added, enabled feeds it dropped are
   ## switched off (never deleted: their papers stay). True if anything changed.
-  var local = db.listFeeds
+  var local: seq[Feed]                     # OpenAlex feeds are the program's own: the daemon neither holds nor drops them
+  for f in db.listFeeds:
+    if not isOpenAlexUrl(f.url): local.add f
   let before = local
   result = adoptFeedList(local, list,
     urlOf = proc (f: Feed): string = f.url,
@@ -372,15 +381,81 @@ proc toEntries*(items: seq[fc.FeedItem], feedUrl: string): seq[RawEntry] =
                         categories: it.categories,
                         published: if it.publishedTime.toUnix > 0: it.publishedTime.toUnix else: 0)
 
-proc fetchAll*(db: Db, cfg: ScoreConfig, watched: seq[Topic] = @[], timeoutMs = 15_000): FetchReport =
+# ---- OpenAlex feeds ------------------------------------------------------------------------------------
+
+const OpenAlexEverySec* = 6 * 3600     ## the free API has a small daily budget: each OpenAlex feed is asked every 6 hours
+
+func toRaw(e: OaEntry, feedUrl: string, nowUnix: int64): RawEntry =
+  RawEntry(guid: e.guid, title: e.title, link: e.link, pdfUrl: e.pdfUrl, body: e.body, author: e.author,
+           categories: e.categories, feedUrl: feedUrl, feedTitle: openalex.feedTitle(feedUrl),
+           published: if e.published > 0: min(e.published, nowUnix) else: 0)      # future dates (embargoes) count as now
+
+proc fetchOpenAlex(db: Db, session: HttpSession, cfg: ScoreConfig, watched: seq[Topic], f: Feed, apiKey: string,
+                   timeoutMs: int): tuple[asked: bool, added: int] =
+  ## One OpenAlex feed, unless it was asked less than `OpenAlexEverySec` ago.
+  let now = getTime().toUnix
+  let metaKey = "openalex_at:" & f.url
+  let last = try: parseBiggestInt(db.getMeta(metaKey)) except ValueError: 0'i64
+  if now - last < OpenAlexEverySec: return
+  let resp = httpGet(session, requestUrl(f.url, apiKey), timeoutMs)
+  if resp.statusCode == 429: raise newException(IOError, "OpenAlex: daily limit reached (a free key in config.json lifts it)")
+  if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
+  var entries: seq[RawEntry]
+  for e in parseWorks(resp.body): entries.add toRaw(e, f.url, now)
+  result = (true, storeEntries(db, cfg, entries, watched))
+  db.setMeta(metaKey, $now)
+
+var oaKey: string          ## set once by the program (installFeedCheck), read by the check hook
+
+proc checkOpenAlex(url: string): tuple[handled: bool, status, title: string] {.nimcall.} =
+  ## The feed editor's check for an OpenAlex address: one result must come back and parse.
+  if not isOpenAlexUrl(url): return
+  result.handled = true
+  var session: HttpSession
+  try:
+    {.cast(gcsafe).}:
+      session = openSession(appInfo().userAgent, "")
+      let resp = httpGet(session, requestUrl(url, oaKey, perPage = 1), 10_000)
+      if resp.statusCode != 200:
+        result.status = (if resp.statusCode == 429: "429 Too Many Requests" else: "HTTP " & $resp.statusCode)
+      else:
+        discard parseWorks(resp.body)
+        result.status = "OK"
+        result.title = openalex.feedTitle(url)
+  except TransportError:
+    result.status = "Connection failed"
+  except CatchableError:
+    result.status = "Not a valid feed"
+  finally:
+    if session != nil: closeSession(session)
+
+proc installFeedCheck*(openAlexKey: string) =
+  ## Lets the feed editors accept OpenAlex addresses.
+  oaKey = openAlexKey
+  customFeedCheck = checkOpenAlex
+
+func hasOpenAlexFeeds*(feeds: seq[Feed]): bool =
+  for f in feeds:
+    if f.enabled and isOpenAlexUrl(f.url): return true
+
+proc fetchAll*(db: Db, cfg: ScoreConfig, watched: seq[Topic] = @[], timeoutMs = 15_000, openAlexKey = "",
+               onlyOpenAlex = false): FetchReport =
   ## Fetches every enabled feed sequentially over one WinHTTP session. Runs on a worker thread with its own `db`.
+  ## `onlyOpenAlex`: only the OpenAlex feeds (with the feed daemon running it fetches the RSS feeds).
   var session: HttpSession
   try:
     session = openSession(appInfo().userAgent, "")
     for f in db.listFeeds:
       if not f.enabled: continue
-      inc result.fetched
+      let isOa = isOpenAlexUrl(f.url)
+      if onlyOpenAlex and not isOa: continue
       try:
+        if isOa:
+          let r = fetchOpenAlex(db, session, cfg, watched, f, openAlexKey, timeoutMs)
+          if r.asked: inc result.fetched
+          result.added += r.added
+          continue
+        inc result.fetched
         let resp = httpGet(session, f.url, timeoutMs)
         if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
         let parsed = parser.parseFeed(resp.body, resp.headers.getOrDefault("content-type", ""), feedUrl = f.url)

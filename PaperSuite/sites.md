@@ -24,6 +24,8 @@ WebFetch (ein kleines Modell fasst die Seite zusammen), Feeds zusätzlich mit Pa
 
 Suchfeeds: Springer `link.springer.com/search.rss?query=<Begriff>&facet-content-type=Article`, arXiv `export.arxiv.org/api/query?search_query=<Abfrage>&sortBy=submittedDate` (beide gelesen, beliebige Begriffe). Nur JSON, brauchen einen eigenen Abruf: OpenAlex, Crossref, Zenodo, DBLP. Nicht nutzbar: Cell, MDPI (403), BMC, ScienceDirect, OpenReview (404/HTML), PubMed ohne gespeicherte Suche, Papers with Code, Hugging Face, Semantic Scholar.
 
+**OpenAlex** (`api.openalex.org/works?search=...`, JSON, seit 2026-10-18 als Feed-Typ angebunden, siehe README). Ohne Schlüssel gilt ein kleines tägliches Budget je Netzwerk (Antwort 429 bei Überschreitung); jeder Such-Feed wird höchstens alle 6 Stunden gefragt.
+
 Aus der Open-Data-Liste **nicht** nutzbar: Data Science Journal (CODATA) `datascience.codata.org/feed/` (404), MDPI Data (403), GigaScience `academic.oup.com/rss/site_5391/3141.xml` (404), ESSD unter `earth-system-science-data.net` (404, `essd.copernicus.org` geht). Zenodo, Figshare, Dataverse, GRO.data, openUMWELT: keine Feed-Adresse genannt (siehe Tabelle unten für Zenodo).
 
 Aus der Informatikliste **nicht** übernommen: MDPI Algorithms/Computers/Sensors (403), PeerJ Computer Science (Cloudflare-Schutz, der Atom-Feed liefert eine Prüfseite), SciPost `scipost.org/rss/publications/` (lesbar, aber Physikjournale, kein Informatikfeed), TechRxiv, DBLP, Semantic Scholar (keine Feed-Adresse genannt).

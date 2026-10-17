@@ -47,7 +47,7 @@ var
   # private
   daemonRowid = 0'i64
   fetchBusy: Atomic[bool]
-  fetchThread: Thread[string]
+  fetchThread: Thread[tuple[path: string, onlyOpenAlex: bool]]
   fetchDone: Channel[FetchReport]
   feedsStamp = 0'i64
   repoPath = ""
@@ -68,6 +68,7 @@ proc initHost*(selftest: bool) =
   cfg = if selftest: defaultConfig() else: loadConfig()
   scoreCfg = scoreConfig(cfg)
   vaultDir = vaultRoot(cfg.vaultDir, getHomeDir())
+  installFeedCheck(cfg.openAlexKey)            # the feed editors accept OpenAlex addresses
 
 # ---- shell ----------------------------------------------------------------------------------------------------
 
@@ -196,13 +197,13 @@ proc rescoreIfStale*() =
 
 # ---- own fetch ------------------------------------------------------------------------------------------------
 
-proc fetchMain(path: string) {.thread.} =
+proc fetchMain(job: tuple[path: string, onlyOpenAlex: bool]) {.thread.} =
   {.cast(gcsafe).}:
     var rep: FetchReport
     try:
-      let db = openRepo(path)
+      let db = openRepo(job.path)
       db.initFeeds()
-      rep = fetchAll(db, scoreCfg, watched)
+      rep = fetchAll(db, scoreCfg, watched, openAlexKey = cfg.openAlexKey, onlyOpenAlex = job.onlyOpenAlex)
       db.close()
     except CatchableError as e:
       rep.failed = 1
@@ -210,12 +211,13 @@ proc fetchMain(path: string) {.thread.} =
     fetchDone.send(rep)
     discard PostMessageW(hostWnd, UINT(WmFetched), 0, 0)
 
-proc startFetch*() =
+proc startFetch*(onlyOpenAlex = false) =
+  ## The own fetch. `onlyOpenAlex`: with the feed daemon running it fetches the RSS feeds, the OpenAlex ones stay ours.
   if fetchBusy.exchange(true): return
   watchBeforeFetch = repo.watchNewTotal()
   sourceText = "built-in fetch running ..."
   changed()
-  createThread(fetchThread, fetchMain, repoPath)
+  createThread(fetchThread, fetchMain, (repoPath, onlyOpenAlex))
 
 proc onFetched() =
   joinThread(fetchThread)
@@ -305,6 +307,7 @@ proc applyFeedRows*(rows: seq[FeedRow]): bool =
   rewriteFeedsFile(feedsFilePath(appDataDir()), rows)
   linkSetFeeds(feedEntries(repo))
   if linkBuiltinActive(): startFetch()
+  elif repo.listFeeds.hasOpenAlexFeeds: startFetch(onlyOpenAlex = true)
 
 proc dropTopic*(name: string) =
   repo.removeTopic(name)
@@ -325,6 +328,7 @@ proc handleMessage*(msg: UINT, wParam: WPARAM): bool =
       rescoreIfStale()
       if onReload != nil: onReload()
       if linkBuiltinActive(): startFetch()
+      elif repo.listFeeds.hasOpenAlexFeeds: startFetch(onlyOpenAlex = true)     # asks only when 6 hours have passed
       queueDownloads(MaxDlFailures)
     elif wParam == TimerDl:
       discard KillTimer(hostWnd, TimerDl)
