@@ -31,6 +31,7 @@ type
     gaSaveTopic        ## s: save the search as a watched topic (or add it as a term to the active topic)
     gaRemoveTopic      ## x: stop watching the active topic (the program asks for a second press)
     gaMarkSeen         ## m: everything in the view counts as looked at
+    gaFeeds            ## f: the feed list dialog
     gaClose            ## q
 
   Span* = tuple[l, r: float32]
@@ -128,6 +129,7 @@ func onChar*(s: var PaperGridState, c: char, heightDip: float32): GridAction =
   of 's': gaSaveTopic
   of 'x': gaRemoveTopic
   of 'm': gaMarkSeen
+  of 'f': gaFeeds
   of '/':
     s.searching = true
     gaRedraw

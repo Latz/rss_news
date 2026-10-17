@@ -8,6 +8,7 @@
 import std/[os, sequtils, strutils, tables, times]
 import feedcore/[parser, http]
 import feedcore/types as fc
+import feedcore/feedrules
 import feedadapter, feedbackend, feedsdb
 import appinfo, db/[paper_repo, winsqlite]
 import engine/[scorer, summarizer]
@@ -323,6 +324,39 @@ proc syncFeedsFile*(db: Db, path: string): int =
     let known = db.scalarInt("SELECT COUNT(*) FROM feeds WHERE url = ?", url) > 0
     discard db.addFeed(url, name)
     if not known: inc result
+
+proc removeFeed*(db: Db, url: string) =
+  ## The feed is no longer fetched; its papers stay.
+  db.exec("DELETE FROM feeds WHERE url = ?", url)
+
+proc applyFeedList*(db: Db, rows: seq[FeedRow]): bool =
+  ## Makes the feed table equal to the list of the feed editor: new addresses are added, names and the on/off state
+  ## follow the rows, addresses that are not in the list any more are removed. True if anything changed.
+  let before = db.listFeeds
+  var keep: seq[string]
+  for r in rows:
+    keep.add r.url
+    let id = db.addFeed(r.url, r.name)
+    db.exec("UPDATE feeds SET name = ? WHERE id = ?", r.name, id)
+    db.setFeedEnabled(id, r.enabled)
+  for f in before:
+    if f.url notin keep: db.removeFeed(f.url)
+  result = db.listFeeds != before
+
+proc rewriteFeedsFile*(path: string, rows: seq[FeedRow]) =
+  ## feeds.txt follows the list (a removed feed must not come back with the next sync): the comment lines at the top
+  ## stay, the feed lines are replaced.
+  var head: seq[string]
+  if fileExists(path):
+    for line in readFile(path).splitLines:
+      let l = line.strip
+      if l.len > 0 and l[0] != '#': break
+      head.add line
+  var text = head.join("\n")
+  if text.len > 0 and not text.endsWith("\n"): text.add "\n"
+  for r in rows: text.add r.url & (if r.name.len > 0: " " & r.name else: "") & "\n"
+  createDir(parentDir(path))
+  writeFile(path, text)
 
 # ---- own fetch (when no daemon runs) -----------------------------------------------------------------------
 

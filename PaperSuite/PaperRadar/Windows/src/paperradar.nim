@@ -15,7 +15,7 @@ import winim/lean
 import appinfo, config, ingest, sample
 import db/paper_repo
 import engine/[downloader, vault]
-import host
+import host, feedsettings
 import ui/[gridmodel, viewport]
 import gfx/com
 import types, topics
@@ -140,6 +140,9 @@ proc onAction(vp: Viewport, a: GridAction) =
     loadWindow()
     refreshInfo()
     vp.status = "marked as seen"
+  of gaFeeds:
+    if dryShell: vp.status = "feed dialog (self test: not opened)"
+    else: showFeedSettings(vp.hwnd, proc () = (reload(); refreshInfo()))
   of gaCycleCategory:
     let cats = @[""] & repo.categories()
     var i = cats.find(vp.state.activeFilterCategory)
@@ -357,6 +360,8 @@ proc runSelfTest(shotPath: string) =
          v.status == "stopped watching 'memory safety'")
   v.press('x'); pump(20)
   expect("x without a selected topic explains", v.status.startsWith("select a topic with w first"))
+  v.press('f'); pump(20)
+  expect("f asks for the feed dialog", v.status.startsWith("feed dialog"))
   # ---- help (real window messages: a key sends WM_KEYDOWN and then WM_CHAR) ----
   proc sendChar(c: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(c)), 0)
   proc sendKey(vk: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(vk), 0)

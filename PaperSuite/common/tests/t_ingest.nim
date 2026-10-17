@@ -1,6 +1,7 @@
 import std/[json, os, strutils, unittest]
 import feedsdb, feedbackend
 import appinfo
+import feedcore/feedrules
 import types, topics, ingest, config, db/paper_repo, engine/scorer
 
 setAppInfo(AppInfo(name: "PaperRadar", dataDirName: "PaperRadar", dbFileName: "paperradar.db",
@@ -211,3 +212,33 @@ suite "topics at ingestion":
     db.markAllWatchSeen(PageQuery(topic: "*"))
     check db.ingestDaemonRows(defaultScoreConfig(), @[arxivRow], topicsList) == 0
     check db.watchNewTotal == 0
+
+suite "feed list from the editor":
+  test "applyFeedList adds, renames, switches and removes; papers stay":
+    let db = openRepo(":memory:")
+    db.initFeeds()
+    discard db.addFeed("https://a.org/rss", "A")
+    discard db.addFeed("https://b.org/rss", "B")
+    discard db.upsertPaper("k", PaperItem(title: "kept", arxivId: "1"), now)
+    check not db.applyFeedList(@[FeedRow(url: "https://a.org/rss", name: "A", enabled: true),
+                                 FeedRow(url: "https://b.org/rss", name: "B", enabled: true)])
+    check db.applyFeedList(@[FeedRow(url: "https://a.org/rss", name: "Alpha", enabled: false),
+                             FeedRow(url: "https://c.org/rss", name: "C", enabled: true)])
+    let fs = db.listFeeds
+    check fs.len == 2
+    check fs[0].url == "https://a.org/rss" and fs[0].name == "Alpha" and not fs[0].enabled
+    check fs[1].url == "https://c.org/rss" and fs[1].enabled
+    check db.countPapers(PageQuery()) == 1
+  test "rewriteFeedsFile keeps the comment header, so a removed feed does not come back":
+    let dir = getTempDir() / "paper_feedsfile_test"
+    removeDir(dir)
+    createDir(dir)
+    let path = feedsFilePath(dir)
+    writeFile(path, "# header\n# more\nhttps://a.org/rss A\nhttps://b.org/rss\n")
+    rewriteFeedsFile(path, @[FeedRow(url: "https://b.org/rss", name: "", enabled: true)])
+    check readFile(path) == "# header\n# more\nhttps://b.org/rss\n"
+    let db = openRepo(":memory:")
+    db.initFeeds()
+    check db.syncFeedsFile(path) == 1
+    check db.listFeeds.len == 1
+    removeDir(dir)

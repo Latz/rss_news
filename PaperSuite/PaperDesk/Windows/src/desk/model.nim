@@ -24,7 +24,7 @@ type
 
   HitKind* = enum
     hkNone, hkSideAll, hkSideWatched, hkSideTopic, hkSideTopicDel, hkSideCat,
-    hkSearch, hkSearchClear, hkChipPdf, hkChipScore, hkChipNew, hkSortNewest, hkSortBest, hkWatch, hkHelp,
+    hkSearch, hkSearchClear, hkChipPdf, hkChipScore, hkChipNew, hkSortNewest, hkSortBest, hkWatch, hkFeeds, hkHelp,
     hkCard, hkCardOpen, hkCardFolder, hkCardDetails, hkScrollbar,
     hkDetailOpen, hkDetailFolder, hkDetailSource, hkDetailClose, hkDetailBody, hkOverlay
 
@@ -59,7 +59,7 @@ type
     hover*: Hit
 
   ToolbarRects* = object
-    search*, clear*, pdf*, score*, fresh*, newest*, best*, watch*, help*: Box
+    search*, clear*, pdf*, score*, fresh*, newest*, best*, watch*, feeds*, help*: Box
 
 func newDeskState*(): DeskState = DeskState(selected: -1)
 
@@ -141,7 +141,7 @@ func toolbarRects*(w: float32): ToolbarRects =
     let r: Box = (x, y, wd, hh)
     x += wd + 8
     r
-  let fixedW = 120'f32 + 106 + 84 + 8 + 84 + 84 + 120 + 34 + 8 * 7
+  let fixedW = 120'f32 + 106 + 84 + 8 + 84 + 84 + 120 + 80 + 34 + 8 * 8
   let searchW = clamp(w - SidebarW - 2 * Pad - fixedW, 140'f32, 340'f32)
   result.search = chip(searchW)
   result.clear = (result.search.x + result.search.w - 28, y + 4, 24, hh - 8)
@@ -152,6 +152,7 @@ func toolbarRects*(w: float32): ToolbarRects =
   result.newest = chip(84)
   result.best = chip(84)
   result.watch = chip(120)
+  result.feeds = chip(80)
   result.help = chip(34)
 
 # ---- sidebar ----------------------------------------------------------------------------------------------------
@@ -224,6 +225,7 @@ func hitTest*(s: DeskState, px, py, w, h: float32, side: seq[SideItem]): Hit =
     if t.newest.inside(px, py): got hkSortNewest
     if t.best.inside(px, py): got hkSortBest
     if t.watch.inside(px, py): got hkWatch
+    if t.feeds.inside(px, py): got hkFeeds
     if t.help.inside(px, py): got hkHelp
     return
   if px < SidebarW:
@@ -267,6 +269,7 @@ func hintFor*(k: HitKind): string =
   of hkSortNewest: "Neueste zuerst"
   of hkSortBest: "Beste (höchste Relevanz) zuerst"
   of hkWatch: "Die Suche als Thema beobachten; bei gewähltem Thema: weiteren Begriff hinzufügen"
+  of hkFeeds: "Feeds verwalten: hinzufügen, an- oder ausschalten, löschen"
   of hkHelp: "Hilfe anzeigen"
   of hkCard: "Klick wählt, Doppelklick öffnet das PDF, Rechtsklick zeigt weitere Aktionen"
   of hkCardOpen: "PDF öffnen (wird bei Bedarf zuerst geladen)"

@@ -6,7 +6,7 @@ import winim/lean
 import gfx/[com, d2d, dwrite]
 import types, cells, windowing, topics
 import db/paper_repo
-import host
+import host, feedsettings
 import model, render
 
 type
@@ -32,13 +32,14 @@ type
     askAnswer*: bool             ## answer for confirmation questions
     clipLog*: seq[string]
     menuShown*: bool
+    feedsOpened*: bool           ## self test: the feed dialog was asked for
 
 const
   ClassName = "PaperDeskMain"
   WmDpiChanged = 0x02E0
   TimerTrim = 1
   TimerStatus = 7
-  MinWidthPx = 1100
+  MinWidthPx = 1200
   MinHeightPx = 640
   # context menu commands
   CmOpen = 1
@@ -296,6 +297,9 @@ proc click(d: DeskWindow, h: Hit) =
     d.st.sortBest = h.kind == hkSortBest
     d.filtersChanged()
   of hkWatch: d.watchSearchNow()
+  of hkFeeds:
+    if d.dry: d.feedsOpened = true
+    else: showFeedSettings(d.hwnd, proc () = d.reload())
   of hkHelp: d.st.helpOpen = true
   of hkCard: d.st.selected = h.idx
   of hkCardOpen:

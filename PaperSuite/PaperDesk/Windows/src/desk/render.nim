@@ -153,6 +153,7 @@ proc paintToolbar(c: Canvas, f: DeskFonts, s: DeskState, w: float32) =
   button(c, f, t.newest, "Neueste", s.hot(hkSortNewest), not s.sortBest)
   button(c, f, t.best, "Beste", s.hot(hkSortBest), s.sortBest)
   button(c, f, t.watch, "★ Beobachten", s.hot(hkWatch))
+  button(c, f, t.feeds, "Feeds", s.hot(hkFeeds))
   button(c, f, t.help, "?", s.hot(hkHelp))
 
 # ---- cards ------------------------------------------------------------------------------------------------------

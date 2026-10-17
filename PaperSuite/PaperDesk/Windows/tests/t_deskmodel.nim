@@ -57,13 +57,14 @@ suite "hit testing":
     check s.hitTest(t.pdf.x + 3, 20, W, H, side()).kind == hkChipPdf
     check s.hitTest(t.best.x + 3, 20, W, H, side()).kind == hkSortBest
     check s.hitTest(t.help.x + 3, 20, W, H, side()).kind == hkHelp
+    check s.hitTest(t.feeds.x + 3, 20, W, H, side()).kind == hkFeeds
     check s.hitTest(t.search.x + 3, 20, W, H, side()).kind == hkSearch
     s.search = "x"
     check s.hitTest(t.clear.x + 3, 20, W, H, side()).kind == hkSearchClear
-  test "toolbar chips do not overlap and fit a 1100 px window":
-    let t = toolbarRects(1100)
+  test "toolbar chips do not overlap and fit a 1200 px window":
+    let t = toolbarRects(1200)
     check t.search.x + t.search.w <= t.pdf.x
-    check t.help.x + t.help.w <= 1100
+    check t.help.x + t.help.w <= 1200
   test "sidebar":
     var s = newDeskState()
     let sd = side()

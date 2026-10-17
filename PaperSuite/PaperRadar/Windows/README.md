@@ -17,6 +17,8 @@ the vault. `Enter` opens the PDF, `v` reveals it in Explorer, `a` opens the slid
 | 3 | `db/paper_repo.nim` (WAL, FTS5, windows), `ingest.nim`, `engine/vault.nim`, `engine/downloader.nim`, `config.nim`, daemon link | done |
 | 4 | Slide-up inspector (gist / full abstract), Enter (open PDF), v (reveal in Explorer) | done |
 
+`f` opens the feed editor (the one shared with Newsboard and EntityMesh): add, switch on/off, delete feeds.
+
 ## Build / run / test
 
     nim c -d:release -o:paperradar.exe src/paperradar.nim

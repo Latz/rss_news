@@ -6,14 +6,14 @@ The mouse program of **PaperSuite** (see `../../README.md`): same paper pipeline
 * **Sidebar (220):** THEMEN (Alle, ★ Beobachtet, every watched topic with its number of new hits, × stops watching after a
   question) and FACH (subjects with their paper counts; click again lifts the filter).
 * **Toolbar:** search box (click, type, Backspace/Delete, arrows, ×), chips *Nur mit PDF*, *Score ≥ 50*, *Nur Neue*, sort
-  *Neueste | Beste*, *★ Beobachten* (search -> topic; with a topic selected: one more term), *?* (help).
+  *Neueste | Beste*, *★ Beobachten* (search -> topic; with a topic selected: one more term), *Feeds* (feed editor dialog), *?* (help).
 * **Cards** (height 132, virtualized, window of 300): score badge, yellow dot + NEU, title, meta line, two lines of gist,
   buttons *PDF öffnen/laden*, *Ordner*, *Details*.
 * **Details overlay (right, 480):** full abstract (scrolls), authors, topics, vault path; a click outside closes it.
 * **Mouse:** click selects, double click opens the PDF, right click opens a native menu (open PDF, show in folder, details,
   mark seen, copy title, copy ID/DOI, source in browser), wheel, draggable scrollbar, hand cursor, the status bar explains the
   element under the mouse. Keyboard only the minimum: typing starts a search, `Ctrl+F`, `Esc`, arrows, Page up/down, Home/End, `?`.
-* Repaints only after input or data, trims its working set 3 s after the last frame. Minimum window 1100 x 640.
+* Repaints only after input or data, trims its working set 3 s after the last frame. Minimum window 1200 x 640.
 
 ## Build / run / test
 

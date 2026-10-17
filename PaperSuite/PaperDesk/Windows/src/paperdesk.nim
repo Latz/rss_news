@@ -12,7 +12,7 @@ import gfx/com
 import appinfo, sample
 import db/paper_repo
 import engine/vault
-import host
+import host, feedsettings
 import desk/[model, window]
 import types, topics, ingest
 
@@ -65,6 +65,7 @@ proc runSelfTest(d: DeskWindow, shotPath: string) =
   d.dry = true
   dryShell = true
   repo = openRepo(":memory:")
+  repo.initFeeds()
   let now = getTime().toUnix
   repo.execScript("BEGIN;")
   for p in sampleCorpus(800, now, scoreCfg):
@@ -270,6 +271,19 @@ proc runSelfTest(d: DeskWindow, shotPath: string) =
   mouse(WM_LBUTTONDOWN, SidebarW - 20, del.y + 10)
   mouse(WM_LBUTTONUP, SidebarW - 20, del.y + 10)
   expect("'Yes' stops watching it", watched.len == 0 and repo.watchSummary().len == 0)
+  # ---- feeds dialog ----
+  clickRect(toolbarRects(vw).feeds)
+  expect("the Feeds chip asks for the feed dialog", d.feedsOpened)
+  if shotPath.len > 0:                               # the real dialog, only for the screenshot
+    showFeedSettings(d.hwnd, nil)
+    pump(1500)
+    let fw = feedDialogWindow()
+    expect("the feed dialog opens", fw != 0)
+    if fw != 0:
+      saveShot(fw, shotPath.changeFileExt("") & "_feeds.bmp")
+      discard SendMessageW(fw, WM_CLOSE, 0, 0)
+      pump(300)
+      expect("... and closes", feedDialogWindow() == 0)
   # ---- help ----
   clickRect(toolbarRects(vw).help)
   expect("? opens the help", d.st.helpOpen)
