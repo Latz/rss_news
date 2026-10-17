@@ -36,8 +36,29 @@ removing a feed keeps its papers. (`common/src/feedsettings.nim`, `ingest.applyF
 Any OpenAlex search is a feed: add `https://api.openalex.org/works?search=fuzzing` (or with `&filter=...`, see docs.openalex.org) in the feed
 editor or in `feeds.txt`. It is a JSON API, not RSS, so the program fetches it itself (`common/src/openalex.nim`, `ingest.fetchOpenAlex`):
 newest 50 results, abstract rebuilt from the inverted index, DOI as identity (an arXiv paper merges with the arXiv feeds), PDF link when
-OpenAlex knows one. The free API has a small daily request budget, so each OpenAlex feed is asked at most every 6 hours; a free key in
-`config.json` (`"openAlexKey"`) lifts the limit. The feed daemon is not told about these feeds and cannot switch them off.
+OpenAlex knows one. The feed daemon is not told about these feeds and cannot switch them off.
+
+### OpenAlex API key (optional)
+
+Without a key all requests from one network share a small free daily budget (about 100 requests). So each OpenAlex feed is asked at most
+every 6 hours; when the budget is used up the status line says "OpenAlex: daily limit reached" and the feed is retried later. A free key
+gives your own, larger budget:
+
+1. Create a free key at <https://openalex.org/settings/api> (OpenAlex sends a confirmation link to your e-mail address).
+2. Put it in the `config.json` of each program, next to its other settings (the programs have separate files):
+
+   - PaperRadar: `%APPDATA%\PaperRadar\config.json`
+   - PaperDesk: `%APPDATA%\PaperDesk\config.json`
+
+   ```json
+   { "openAlexKey": "your-key-here" }
+   ```
+
+   (If the file already has settings, add the line to them. Other keys stay as they are.)
+3. Restart the program. The key is sent as `api_key=...` with every OpenAlex request, also when a new address is checked in the feed
+   editor. It is stored as plain text in `config.json` and never written anywhere else; do not share that file.
+
+With a key the 6-hour pause between requests of a feed stays (it keeps the load low); it only lifts the daily limit.
 
 ## Theme
 
