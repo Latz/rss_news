@@ -17,8 +17,9 @@ import db/paper_repo
 import engine/[downloader, vault]
 import host
 import feedcore/feedrules
-import ui/[gridmodel, viewport, feedswin]
-import gfx/com
+import ui/[gridmodel, viewport, feedswin, palette]
+import gfx/[com, theme]
+import std/json
 import types, topics
 
 const
@@ -141,6 +142,11 @@ proc onAction(vp: Viewport, a: GridAction) =
     loadWindow()
     refreshInfo()
     vp.status = "marked as seen"
+  of gaTheme:
+    let mode = nextMode(vp.themeMode)
+    vp.applyTheme(mode)
+    if not dryShell: saveSetting(configPath(), "theme", %($mode))
+    vp.status = "theme: " & $mode & (if mode == tmAuto: " (follows Windows, now " & (if paletteDark: "dark" else: "light") & ")" else: "")
   of gaFeeds:
     try:
       openFeedsWindow(vp.hwnd, appInfo().userAgent, feedRows(),
@@ -367,6 +373,19 @@ proc runSelfTest(shotPath: string) =
          v.status == "stopped watching 'memory safety'")
   v.press('x'); pump(20)
   expect("x without a selected topic explains", v.status.startsWith("select a topic with w first"))
+  # ---- theme ----
+  v.applyTheme(tmDark)
+  expect("the dark palette is set", paletteDark and pal.bgCol == DarkPalette.bgCol)
+  v.press('t'); pump(50)
+  expect("t cycles dark -> auto", v.themeMode == tmAuto and paletteDark == systemUsesDark())
+  v.press('t'); pump(50)
+  expect("t cycles auto -> light", v.themeMode == tmLight and not paletteDark and pal.bgCol == LightPalette.bgCol)
+  if shotPath.len > 0: saveShot(v.hwnd, shotPath.changeFileExt("") & "_light.bmp")
+  v.press('t'); pump(50)
+  expect("t cycles light -> dark", v.themeMode == tmDark and paletteDark and v.status.startsWith("theme: dark"))
+  v.press('t'); v.press('t'); pump(30)
+  expect("... and the choice is not written in a self test", not fileExists(configPath()) or loadConfig().theme != "light")
+  v.applyTheme(tmDark)
   # ---- feed manager window ----
   discard repo.addFeed("https://a.example.org/rss", "Alpha")
   discard repo.addFeed("https://b.example.org/rss", "Beta")
@@ -468,6 +487,7 @@ proc main() =
   except GfxError as e:
     discard MessageBoxW(0, newWideCString("Direct2D is not available: " & e.msg), "PaperRadar", MB_ICONERROR)
     return
+  v.applyTheme(parseThemeMode(cfg.theme))
   v.onWindow = proc (vp: Viewport) = loadWindow()
   hostWnd = v.hwnd
   onNewData = afterNewData

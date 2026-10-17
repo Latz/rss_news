@@ -13,6 +13,8 @@ import appinfo, sample
 import db/paper_repo
 import engine/vault
 import host, feedsettings
+import gfx/theme
+import desk/palette
 import desk/[model, window]
 import types, topics, ingest
 
@@ -271,6 +273,19 @@ proc runSelfTest(d: DeskWindow, shotPath: string) =
   mouse(WM_LBUTTONDOWN, SidebarW - 20, del.y + 10)
   mouse(WM_LBUTTONUP, SidebarW - 20, del.y + 10)
   expect("'Yes' stops watching it", watched.len == 0 and repo.watchSummary().len == 0)
+  # ---- theme ----
+  d.applyTheme(tmDark)
+  expect("the dark palette is set", paletteDark and pal.bgCol == DarkPalette.bgCol)
+  clickRect(themeRect(vh))
+  expect("the sidebar row cycles dark -> auto", d.themeMode == tmAuto and paletteDark == systemUsesDark() and
+         d.sc.themeLabel.startsWith("Darstellung: Automatisch"))
+  clickRect(themeRect(vh))
+  expect("auto -> light", d.themeMode == tmLight and not paletteDark and pal.bgCol == LightPalette.bgCol)
+  shot("_light")
+  clickRect(themeRect(vh))
+  expect("light -> dark, and the choice is not written in a self test", d.themeMode == tmDark and paletteDark)
+  clickRect(themeRect(vh)); clickRect(themeRect(vh))
+  d.applyTheme(tmDark)
   # ---- feeds dialog ----
   clickRect(toolbarRects(vw).feeds)
   expect("the Feeds chip asks for the feed dialog", d.feedsOpened)
@@ -320,6 +335,7 @@ proc main() =
     discard MessageBoxW(0, newWideCString("Direct2D is not available: " & e.msg), "PaperDesk", MB_ICONERROR)
     return
   d.wire()
+  d.applyTheme(parseThemeMode(cfg.theme))
   if selftest:
     let s = args.find("--shot")
     runSelfTest(d, if s >= 0 and s + 1 < args.len: args[s + 1] else: "")

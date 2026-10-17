@@ -31,6 +31,12 @@ Both programs have a feed manager window. PaperDesk uses the feed editor all pro
 behind the *Feeds* chip; PaperRadar has its own keyboard window in the look of the grid (`f`). The change is written the list to the database, to `feeds.txt` and to the feed daemon and starts a fetch;
 removing a feed keeps its papers. (`common/src/feedsettings.nim`, `ingest.applyFeedList`, `ingest.rewriteFeedsFile`.)
 
+## Theme
+
+Both programs have a dark and a light look. Default `auto` follows the Windows app colour setting (and switches while running when Windows does);
+the user can force `light` or `dark`. Switch: `t` in PaperRadar, the row *Darstellung* at the bottom of the sidebar in PaperDesk (auto -> light -> dark).
+The choice is saved as `"theme"` in `config.json`; the title bar follows (`common/src/gfx/theme.nim`).
+
 ## Layout
 
     common/                 shared Nim source, tests (nimble test), nim.cfg

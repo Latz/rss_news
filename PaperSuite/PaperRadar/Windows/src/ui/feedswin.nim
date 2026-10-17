@@ -6,7 +6,7 @@
 import std/[strutils, unicode]
 import winim/lean
 import feedcore/[feedrules, fetcher]
-import gfx/[com, d2d, dwrite, darktitle]
+import gfx/[com, d2d, dwrite, theme]
 import feedsmodel, grid_renderer
 
 type
@@ -57,15 +57,15 @@ proc paint(w: FeedsWindow) =
   let width = c.widthDip
   let h = c.heightDip
   c.beginDraw()
-  c.clear(rgb8(Bg))
+  c.clear(rgb8(pal.bgCol))
   # header
-  c.fillRect(rect(0, 0, width, HeaderH), rgb8(HeadBg))
-  c.fillRect(rect(0, HeaderH - 1, width, HeaderH), rgb8(Line))
+  c.fillRect(rect(0, 0, width, HeaderH), rgb8(pal.headBgCol))
+  c.fillRect(rect(0, HeaderH - 1, width, HeaderH), rgb8(pal.lineCol))
   let nameX = 64'f32
   let urlX = nameX + 220
-  c.drawText("ON", f.head, rect(Pad, 0, nameX, HeaderH), rgb8(Amber))
-  c.drawText("NAME", f.head, rect(nameX, 0, urlX, HeaderH), rgb8(Amber))
-  c.drawText("ADDRESS", f.head, rect(urlX, 0, width, HeaderH), rgb8(Amber))
+  c.drawText("ON", f.head, rect(Pad, 0, nameX, HeaderH), rgb8(pal.amberCol))
+  c.drawText("NAME", f.head, rect(nameX, 0, urlX, HeaderH), rgb8(pal.amberCol))
+  c.drawText("ADDRESS", f.head, rect(urlX, 0, width, HeaderH), rgb8(pal.amberCol))
   # rows
   let vis = visibleRows(h)
   for r in 0 ..< vis:
@@ -74,36 +74,36 @@ proc paint(w: FeedsWindow) =
     let y = HeaderH + r.float32 * RowH
     let row = s.rows[i]
     if i == s.selected:
-      c.fillRect(rect(0, y, width, y + RowH), rgb8(RowSel))
-      c.fillRect(rect(0, y, 3, y + RowH), rgb8(Amber))
+      c.fillRect(rect(0, y, width, y + RowH), rgb8(pal.rowSelCol))
+      c.fillRect(rect(0, y, 3, y + RowH), rgb8(pal.amberCol))
     elif (i and 1) == 1:
-      c.fillRect(rect(0, y, width, y + RowH), rgb8(RowAlt))
+      c.fillRect(rect(0, y, width, y + RowH), rgb8(pal.rowAltCol))
     c.drawText(if row.enabled: "[x]" else: "[ ]", f.left, rect(Pad, y, nameX, y + RowH),
-               rgb8(if row.enabled: Green else: TextLo))
+               rgb8(if row.enabled: pal.greenCol else: pal.textLoCol))
     c.drawText(row.name, if row.enabled: f.bold else: f.left, rect(nameX, y, urlX - 8, y + RowH),
-               rgb8(if row.enabled: TextHi else: TextLo), clip = true)
-    c.drawText(row.url, f.left, rect(urlX, y, width - Pad, y + RowH), rgb8(if row.enabled: TextMid else: TextLo), clip = true)
+               rgb8(if row.enabled: pal.textHiCol else: pal.textLoCol), clip = true)
+    c.drawText(row.url, f.left, rect(urlX, y, width - Pad, y + RowH), rgb8(if row.enabled: pal.textMidCol else: pal.textLoCol), clip = true)
   if s.rows.len == 0:
     c.drawText("No feeds: press a to add one by its address", f.left, rect(Pad, HeaderH + 8, width, HeaderH + 8 + RowH),
-               rgb8(TextLo))
+               rgb8(pal.textLoCol))
   if s.rows.len > vis:
     let trackH = vis.float32 * RowH
     let thumbH = max(16'f32, trackH * vis.float32 / s.rows.len.float32)
     let thumbT = HeaderH + (trackH - thumbH) * s.scroll.float32 / max(1, s.rows.len - vis).float32
-    c.fillRect(rect(width - 4, thumbT, width, thumbT + thumbH), rgb8(Amber, 0.45))
+    c.fillRect(rect(width - 4, thumbT, width, thumbT + thumbH), rgb8(pal.amberCol, 0.45))
   # status bar
   let sy = h - StatusH
-  c.fillRect(rect(0, sy, width, h), rgb8(HeadBg))
-  c.fillRect(rect(0, sy, width, sy + 1), rgb8(Line))
+  c.fillRect(rect(0, sy, width, h), rgb8(pal.headBgCol))
+  c.fillRect(rect(0, sy, width, sy + 1), rgb8(pal.lineCol))
   let left = rect(Pad, sy, width - 120, h)
   if s.adding:
-    c.drawText("add> " & s.input & "_", f.status, left, rgb8(Amber), clip = true)
+    c.drawText("add> " & s.input & "_", f.status, left, rgb8(pal.amberCol), clip = true)
   else:
-    c.drawText(if s.status.len > 0: s.status else: Hints, f.status, left, rgb8(TextMid), clip = true)
+    c.drawText(if s.status.len > 0: s.status else: Hints, f.status, left, rgb8(pal.textMidCol), clip = true)
   var on = 0
   for r in s.rows:
     if r.enabled: inc on
-  c.drawText($on & "/" & $s.rows.len & " on", f.right, rect(width - 120, sy, width - Pad, h), rgb8(Amber))
+  c.drawText($on & "/" & $s.rows.len & " on", f.right, rect(width - 120, sy, width - Pad, h), rgb8(pal.amberCol))
   if c.endDraw() == RecreateTarget:
     c.recreate()
     w.invalidate()
@@ -265,7 +265,7 @@ proc openFeedsWindow*(owner: HWND, userAgent: string, rows: seq[FeedRow], onChan
   if w.hwnd == 0:
     inst = nil
     raise newException(GfxError, "CreateWindowEx failed")
-  darkTitleBar(w.hwnd, 0x0B0B0B'u32)
+  titleBar(w.hwnd, paletteDark, pal.headBgCol, pal.textHiCol)
   w.dpi = max(getDpiForWindow(w.hwnd), 96'u32).float32
   w.dw = newDWrite()
   w.fonts = makeFonts(w.dw)

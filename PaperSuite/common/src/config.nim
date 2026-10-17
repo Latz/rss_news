@@ -15,12 +15,13 @@ type
     vaultThreshold*: float32
     minScore*: float32         ## the grid hides papers below this score
     halfLifeDays*: float32
+    theme*: string             ## "auto" (follow Windows), "light" or "dark"
     keepDays*: int             ## papers older than this are pruned unless their PDF is in the vault
     keywords*, categories*, institutions*: seq[Weighted]   ## user overrides, see above
 
 func defaultConfig*(): Config =
   Config(intervalMin: 30, feedDaemon: "auto", autoDownload: true, vaultThreshold: 50, minScore: 0,
-         halfLifeDays: 14, keepDays: 365)
+         halfLifeDays: 14, keepDays: 365, theme: "auto")
 
 proc appDataDir*(): string = getEnv("APPDATA", getHomeDir()) / appInfo().dataDirName
 proc dbPath*(): string = appDataDir() / appInfo().dbFileName
@@ -55,6 +56,7 @@ proc loadConfigFrom*(path: string): Config =
     result.minScore = j{"minScore"}.getFloat(result.minScore.float).float32
     result.halfLifeDays = j{"halfLifeDays"}.getFloat(result.halfLifeDays.float).float32
     result.keepDays = j{"keepDays"}.getInt(result.keepDays)
+    result.theme = j{"theme"}.getStr(result.theme)
     result.keywords = readWeights(j, "keywords")
     result.categories = readWeights(j, "categories")
     result.institutions = readWeights(j, "institutions")
@@ -67,6 +69,17 @@ proc loadConfigFrom*(path: string): Config =
   result.halfLifeDays = clamp(result.halfLifeDays, 1, 3650)
 
 proc loadConfig*(): Config = loadConfigFrom(configPath())
+
+proc saveSetting*(path, key: string, value: JsonNode) =
+  ## Changes one key of config.json and keeps everything else the user wrote (a file that is not valid JSON is left alone).
+  var j = newJObject()
+  if fileExists(path):
+    try: j = parseJson(readFile(path))
+    except CatchableError: return
+    if j.kind != JObject: return
+  j[key] = value
+  createDir(parentDir(path))
+  writeFile(path, pretty(j) & chr(10))
 
 func scoreConfig*(c: Config): ScoreConfig =
   ## The scorer's configuration: defaults with the user's weights merged in.

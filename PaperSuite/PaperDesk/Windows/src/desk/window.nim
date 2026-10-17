@@ -3,10 +3,12 @@
 ## Repaints only after input, a resize or new data, so it costs no CPU while idle.
 import std/[strutils, unicode]
 import winim/lean
-import gfx/[com, d2d, dwrite, darktitle]
+import gfx/[com, d2d, dwrite, theme]
 import types, cells, windowing, topics
 import db/paper_repo
-import host, feedsettings
+import std/json
+import config
+import host, feedsettings, palette
 import model, render
 
 type
@@ -32,6 +34,7 @@ type
     askAnswer*: bool             ## answer for confirmation questions
     clipLog*: seq[string]
     menuShown*: bool
+    themeMode*: ThemeMode
     feedsOpened*: bool           ## self test: the feed dialog was asked for
 
 const
@@ -65,6 +68,20 @@ func wDip(d: DeskWindow): float32 = d.canvas.widthDip
 func hDip(d: DeskWindow): float32 = d.canvas.heightDip
 
 proc invalidate*(d: DeskWindow) = discard InvalidateRect(d.hwnd, nil, FALSE)
+
+proc themeText(d: DeskWindow): string =
+  "Darstellung: " & (case d.themeMode
+                     of tmAuto: "Automatisch (" & (if paletteDark: "dunkel" else: "hell") & ")"
+                     of tmLight: "Hell"
+                     of tmDark: "Dunkel")
+
+proc applyTheme*(d: DeskWindow, mode: ThemeMode) =
+  ## Light or dark palette (auto: whatever Windows uses now), title bar and a repaint.
+  d.themeMode = mode
+  setPalette(isDark(mode))
+  titleBar(d.hwnd, paletteDark, pal.panelCol, pal.textHiCol)
+  d.sc.themeLabel = d.themeText
+  d.invalidate()
 
 proc say*(d: DeskWindow, msg: string) =
   d.status = msg
@@ -301,6 +318,9 @@ proc click(d: DeskWindow, h: Hit) =
     if d.dry: d.feedsOpened = true
     else: showFeedSettings(d.hwnd, proc () = d.reload())
   of hkHelp: d.st.helpOpen = true
+  of hkTheme:
+    d.applyTheme(nextMode(d.themeMode))
+    if not d.dry: saveSetting(configPath(), "theme", %($d.themeMode))
   of hkCard: d.st.selected = h.idx
   of hkCardOpen:
     d.st.selected = h.idx
@@ -430,6 +450,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     discard SetTimer(hwnd, TimerTrim, 3000, nil)   # idle footprint: give the pages back 3 s after the last frame
     return 0
   of WM_ERASEBKGND: return 1
+  of WM_SETTINGCHANGE:
+    if d.themeMode == tmAuto and isThemeChange(lParam): d.applyTheme(tmAuto)   # Windows switched its app colours
+    return 0
   of WM_GETMINMAXINFO:
     let mm = cast[ptr MINMAXINFO](lParam)
     mm.ptMinTrackSize = POINT(x: LONG(MinWidthPx.float32 * d.dpi / 96), y: LONG(MinHeightPx.float32 * d.dpi / 96))
@@ -572,7 +595,6 @@ proc newDeskWindow*(): DeskWindow =
   result.hwnd = CreateWindowExW(0, cls, newWideCString("PaperDesk"), WS_OVERLAPPEDWINDOW,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 1360, 860, 0, 0, wc.hInstance, nil)
   if result.hwnd == 0: raise newException(GfxError, "CreateWindowEx failed")
-  darkTitleBar(result.hwnd, 0x14171C'u32)
   result.dpi = max(getDpiForWindow(result.hwnd), 96'u32).float32
   result.dw = newDWrite()
   result.fonts = makeFonts(result.dw)

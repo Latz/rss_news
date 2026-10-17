@@ -15,6 +15,7 @@ const
   ScrollW* = 12'f32
   SideRowH* = 26'f32
   SideHeadH* = 34'f32
+  ThemeRowH* = 28'f32
   WindowSize* = 300             ## cards held in memory
   WindowMargin* = 40            ## cards of reserve before another window is loaded
   WheelPx* = 90'f32             ## one wheel notch
@@ -24,7 +25,7 @@ type
 
   HitKind* = enum
     hkNone, hkSideAll, hkSideWatched, hkSideTopic, hkSideTopicDel, hkSideCat,
-    hkSearch, hkSearchClear, hkChipPdf, hkChipScore, hkChipNew, hkSortNewest, hkSortBest, hkWatch, hkFeeds, hkHelp,
+    hkSearch, hkSearchClear, hkChipPdf, hkChipScore, hkChipNew, hkSortNewest, hkSortBest, hkWatch, hkFeeds, hkHelp, hkTheme,
     hkCard, hkCardOpen, hkCardFolder, hkCardDetails, hkScrollbar,
     hkDetailOpen, hkDetailFolder, hkDetailSource, hkDetailClose, hkDetailBody, hkOverlay
 
@@ -174,12 +175,15 @@ func buildSidebar*(topics: seq[tuple[name: string, fresh: int]], cats: seq[tuple
   result.add SideItem(kind: skHeader, label: "FACH", y: y)
   y += SideHeadH
   for i, c in cats:
-    if y + SideRowH > h - StatusH: break
+    if y + SideRowH > h - StatusH - ThemeRowH - 6: break
     result.add SideItem(kind: skCat, label: c.category, count: c.count, idx: i, y: y)
     y += SideRowH
 
 func sideRect*(it: SideItem): Box =
   (0'f32, it.y, SidebarW, (if it.kind == skHeader: SideHeadH else: SideRowH))
+
+func themeRect*(h: float32): Box = (0'f32, h - StatusH - ThemeRowH - 4, SidebarW, ThemeRowH)
+  ## The row at the bottom of the sidebar that switches auto / light / dark.
 
 func sideDelRect*(it: SideItem): Box = (SidebarW - 30, it.y + 2, 22, SideRowH - 4)
 
@@ -229,6 +233,7 @@ func hitTest*(s: DeskState, px, py, w, h: float32, side: seq[SideItem]): Hit =
     if t.help.inside(px, py): got hkHelp
     return
   if px < SidebarW:
+    if themeRect(h).inside(px, py): got hkTheme
     for it in side:
       if it.kind == skHeader or not it.sideRect.inside(px, py): continue
       case it.kind
@@ -271,6 +276,7 @@ func hintFor*(k: HitKind): string =
   of hkWatch: "Die Suche als Thema beobachten; bei gewähltem Thema: weiteren Begriff hinzufügen"
   of hkFeeds: "Feeds verwalten: hinzufügen, an- oder ausschalten, löschen"
   of hkHelp: "Hilfe anzeigen"
+  of hkTheme: "Darstellung wechseln: automatisch (wie Windows), hell, dunkel"
   of hkCard: "Klick wählt, Doppelklick öffnet das PDF, Rechtsklick zeigt weitere Aktionen"
   of hkCardOpen: "PDF öffnen (wird bei Bedarf zuerst geladen)"
   of hkCardFolder: "Den Ordner des PDFs im Explorer zeigen"

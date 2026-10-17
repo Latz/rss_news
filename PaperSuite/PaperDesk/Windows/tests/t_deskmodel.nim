@@ -98,6 +98,12 @@ suite "hit testing":
     check s.hitTest(b.close.x + 3, b.close.y + 3, W, H, side()).kind == hkDetailClose
     check s.hitTest(b.source.x + 3, b.source.y + 3, W, H, side()).kind == hkDetailSource
     check s.hitTest(SidebarW + 100, ToolbarH + 40, W, H, side()).kind == hkCard
+  test "the theme row at the bottom of the sidebar":
+    var s = newDeskState()
+    let r = themeRect(H)
+    check s.hitTest(20, r.y + 5, W, H, side()).kind == hkTheme
+    check r.y + r.h <= H - StatusH
+    for it in side(): check it.sideRect.y + it.sideRect.h <= r.y
   test "help covers everything":
     var s = newDeskState()
     s.helpOpen = true

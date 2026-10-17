@@ -13,6 +13,7 @@ The mouse program of **PaperSuite** (see `../../README.md`): same paper pipeline
 * **Mouse:** click selects, double click opens the PDF, right click opens a native menu (open PDF, show in folder, details,
   mark seen, copy title, copy ID/DOI, source in browser), wheel, draggable scrollbar, hand cursor, the status bar explains the
   element under the mouse. Keyboard only the minimum: typing starts a search, `Ctrl+F`, `Esc`, arrows, Page up/down, Home/End, `?`.
+* **Theme:** the row *Darstellung* at the bottom of the sidebar cycles auto (like Windows) / hell / dunkel; saved as `"theme"` in `config.json`.
 * Repaints only after input or data, trims its working set 3 s after the last frame. Minimum window 1200 x 640.
 
 ## Build / run / test

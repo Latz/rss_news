@@ -5,7 +5,7 @@
 ## of rows from the repository and is asked (`onWindow`) for another one when the visible rows come near its edge.
 import std/unicode
 import winim/lean
-import gfx/[com, d2d, dwrite, darktitle]
+import gfx/[com, d2d, dwrite, theme]
 import types
 import gridmodel, grid_renderer
 
@@ -31,6 +31,7 @@ type
     ins: InspectorView                       ## the slide-up drawer: selected paper, animation, scroll
     loadDetail*: proc (id: int64): PaperItem {.closure.}       ## abstract + gist of one paper
     vaultNote*: proc (p: PaperItem): string {.closure.}        ## "in vault: ..." line of the drawer
+    themeMode*: ThemeMode                    ## what the user picked; auto follows Windows
 
 const
   ClassName = "PaperRadarMain"
@@ -51,6 +52,13 @@ proc qpcMs(since: int64): float =
   (now - since).float * 1000.0 / freq.float
 
 proc invalidate*(v: Viewport) = discard InvalidateRect(v.hwnd, nil, FALSE)
+
+proc applyTheme*(v: Viewport, mode: ThemeMode) =
+  ## Light or dark palette (auto: whatever Windows uses now), title bar and a repaint.
+  v.themeMode = mode
+  setPalette(isDark(mode))
+  titleBar(v.hwnd, paletteDark, pal.headBgCol, pal.textHiCol)
+  v.invalidate()
 
 
 proc canvasHeight(v: Viewport): float32 = v.canvas.heightDip
@@ -161,6 +169,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     discard SetTimer(hwnd, TimerTrim, 3000, nil)   # idle footprint: give the pages back 3 s after the last frame
     return 0
   of WM_ERASEBKGND: return 1
+  of WM_SETTINGCHANGE:
+    if v.themeMode == tmAuto and isThemeChange(lParam): v.applyTheme(tmAuto)   # Windows switched its app colours
+    return 0
   of WM_TIMER:
     if wParam == TimerTrim:
       discard KillTimer(hwnd, TimerTrim)
@@ -260,7 +271,6 @@ proc newViewport*(onAction: proc (v: Viewport, a: GridAction)): Viewport =
   result.hwnd = CreateWindowExW(0, cls, newWideCString("PaperRadar"), WS_OVERLAPPEDWINDOW,
                                 CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800, 0, 0, wc.hInstance, nil)
   if result.hwnd == 0: raise newException(GfxError, "CreateWindowEx failed")
-  darkTitleBar(result.hwnd, 0x0B0B0B'u32)
   result.dpi = max(getDpiForWindow(result.hwnd), 96'u32).float32
   result.dw = newDWrite()
   result.fonts = makeFonts(result.dw)

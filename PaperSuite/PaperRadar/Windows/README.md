@@ -17,7 +17,7 @@ the vault. `Enter` opens the PDF, `v` reveals it in Explorer, `a` opens the slid
 | 3 | `db/paper_repo.nim` (WAL, FTS5, windows), `ingest.nim`, `engine/vault.nim`, `engine/downloader.nim`, `config.nim`, daemon link | done |
 | 4 | Slide-up inspector (gist / full abstract), Enter (open PDF), v (reveal in Explorer) | done |
 
-`f` opens the feed manager, a second window in the look of the grid (`src/ui/feedswin.nim`, model `feedsmodel.nim`): `j/k` move, `space` on/off, `d d` delete
+`t` switches the theme (auto = like Windows / light / dark, saved in `config.json`). `f` opens the feed manager, a second window in the look of the grid (`src/ui/feedswin.nim`, model `feedsmodel.nim`): `j/k` move, `space` on/off, `d d` delete
 (the papers stay), `a` add by address (checked before it is accepted, Ctrl+V pastes), `q`/`Esc` close. Every change applies at once: database, `feeds.txt`, daemon, fetch.
 
 ## Build / run / test

@@ -2,6 +2,7 @@ import std/[json, os, strutils, unittest]
 import feedsdb, feedbackend
 import appinfo
 import feedcore/feedrules
+import gfx/theme
 import types, topics, ingest, config, db/paper_repo, engine/scorer
 
 setAppInfo(AppInfo(name: "PaperRadar", dataDirName: "PaperRadar", dbFileName: "paperradar.db",
@@ -242,3 +243,23 @@ suite "feed list from the editor":
     check db.syncFeedsFile(path) == 1
     check db.listFeeds.len == 1
     removeDir(dir)
+
+suite "settings file":
+  test "saveSetting changes one key and keeps the rest":
+    let dir = getTempDir() / "paper_cfg_test"
+    removeDir(dir)
+    let path = dir / "config.json"
+    saveSetting(path, "theme", %"light")
+    check loadConfigFrom(path).theme == "light"
+    writeFile(path, """{"intervalMin": 12, "theme": "auto"}""")
+    saveSetting(path, "theme", %"dark")
+    let c = loadConfigFrom(path)
+    check c.theme == "dark" and c.intervalMin == 12
+    writeFile(path, "not json")
+    saveSetting(path, "theme", %"light")
+    check readFile(path) == "not json"
+    removeDir(dir)
+  test "theme modes cycle and parse":
+    check nextMode(tmAuto) == tmLight and nextMode(tmLight) == tmDark and nextMode(tmDark) == tmAuto
+    check parseThemeMode("dark") == tmDark and parseThemeMode("junk") == tmAuto and $tmLight == "light"
+    check isDark(tmDark) and not isDark(tmLight)
