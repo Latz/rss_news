@@ -1,0 +1,3 @@
+common/tests/test_engine
+common/tests/test_controls
+common/tests/bench
