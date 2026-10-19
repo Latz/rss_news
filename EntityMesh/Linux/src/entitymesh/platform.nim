@@ -22,6 +22,10 @@ proc malloc_trim(pad: csize_t): cint {.importc, header: "<malloc.h>".}
 proc requestRedraw*() =
   if gRedraw != nil: gRedraw()
 
+var gSetHand*: proc (on: bool) {.nimcall.}         ## switches the pointer cursor of the drawing area
+proc setHandCursor*(on: bool) =
+  if gSetHand != nil: gSetHand(on)
+
 # ---- UI thread ----------------------------------------------------------------------------------
 proc uiCallback(data: pointer): gboolean {.cdecl.} =
   ## Runs on the UI thread: the worker has something.

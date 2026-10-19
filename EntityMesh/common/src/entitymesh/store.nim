@@ -507,13 +507,14 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
   (result.adjStart, result.adjEdge, result.adjOther) = buildAdjacency(result.nodes.len, result.edges)
 
 proc headlines*(s: Store, entityId: int64, limit = 8): seq[Headline] =
-  let st = s.db.prepare("SELECT title, url, publisher_domain, published_at FROM articles WHERE id IN " &
+  let st = s.db.prepare("SELECT title, url, publisher_domain, published_at, COALESCE(teaser, '') FROM articles WHERE id IN " &
     "(SELECT article_id FROM entity_edges WHERE source_id = ?1 UNION SELECT article_id FROM entity_edges " &
     "WHERE target_id = ?1) ORDER BY published_at DESC LIMIT ?2")
   st.bindInt(1, entityId)
   st.bindInt(2, limit)
   while st.step():
-    result.add Headline(title: st.colText(0), url: st.colText(1), domain: st.colText(2), publishedAt: st.colInt(3))
+    result.add Headline(title: st.colText(0), url: st.colText(1), domain: st.colText(2), publishedAt: st.colInt(3),
+                        teaser: st.colText(4))
   finalize(st)
 
 proc hopArticle*(s: Store, a, b: int64): tuple[article: Headline, count: int] =

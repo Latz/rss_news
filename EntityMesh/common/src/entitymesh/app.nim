@@ -18,7 +18,12 @@ const
   MinZoom = 0.03'f32
   MaxZoom = 12'f32
   ListW = 270'f32                # the entity list of the default view
-  RowH = 24'f32
+  RowH = 30'f32
+  HlCardW = 330'f32               # the description card beside the panel
+  HlFadeMs = 180'f32
+  PanelOutMs = 180'f32            # the panel content of the old entity fades out ...
+  PanelInMs = 340'f32             # ... then the new one fades in
+  EgoMs = 380'f32               # the neighbourhood glides to its new place in this time
   EgoMax = 14                    # neighbours shown around the selected entity
   FitNodes = 400                 # F / the first view frame this many of the strongest nodes: all 25k would shrink the hubs to specks
   RevealZoom = 0.9'f32           # the satellites (nodes beyond the simulated core) fade in from this zoom on, fully 0.3 later
@@ -49,7 +54,7 @@ type
     path: Color
   P2 = tuple[x, y: float32]
 
-  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkBack, hkCrumb, hkGear
+  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkBack, hkCrumb, hkGear
   Hit = object
     r: Box
     kind: HitKind
@@ -138,6 +143,22 @@ var
   hullOf: seq[seq[float32]]          # per cluster: the inner bubble polygon of the last frame (x,y pairs; empty = not drawn)
   egoMode = true                     # default view: entity list + the neighbourhood of the selected one (key V: the full graph)
   listTop = 0                        # first visible row of the entity list
+  panelE = 0'f32                     # the side panel slides in / out: 0 = hidden, 1 = fully open
+  panelHold = -1                     # the entity the panel shows while it slides out
+  panelFadeStart = 0'i64             # a new selection: the old content fades out (panelOutSel), then the new one fades in
+  panelOutSel = -1
+  panelOutDetail: UiMsg
+  hlUrl = ""                         # the headline of the side panel under the mouse (its description is shown beside the panel)
+  hlStart = 0'i64
+  searchOn = false                   # the search field of the list has the keyboard (click or '/')
+  searchText = ""
+  searchFirst = -1                   # the first entity of the filtered list (Enter selects it)
+  nameLow: seq[string]               # per node: the lower-case name (search)
+  egoSelId = -1'i64                  # the entity the neighbourhood was last laid out for ...
+  egoStart = 0'i64                   # ... when the transition to it began (ms)
+  egoPrev: seq[tuple[id: int64, x, y: float32]]   # where the entities were drawn in the last frame
+  egoFrom: seq[tuple[id: int64, x, y: float32]]   # ... and in the last frame before the transition
+  egoAnimating = false
   listSel = -2                       # the selection the list was last scrolled to
   collapseOn = true                  # zoomed out, a topic is one big node (key K); a click opens it
   fitZoom = 1'f32                    # the zoom of the last fit: the collapsed overview ends a bit beyond it
@@ -191,6 +212,7 @@ proc updateRadii() =
   g.setRadii(zoom)
 
 proc plotRight(): float32 = winW - (if selected >= 0: panelW else: 0'f32)
+proc plotRightNow(): float32 = winW - panelW * panelE   ## follows the sliding panel (for the list view's layout)
 
 proc fitView(snap = false) =
   ## Sets the target view; the frames glide there (snap: at once).
@@ -339,6 +361,12 @@ proc captureState(): NavState =
 
 proc setSelection(i: int) =
   clearPath()                                          # any other selection ends the bridge search
+  if i >= 0:
+    panelFadeStart = nowMs()
+    if selected >= 0 and i != selected and selected < g.n:
+      panelOutSel = selected                           # kept for the fade-out
+      panelOutDetail = detail
+    else: panelOutSel = -1
   selected = i
   selectedId = if i >= 0: g.info[i].id else: -1
   detail = UiMsg(kind: umStatus)
@@ -720,9 +748,19 @@ proc drawCollapsed() =
     fill(r, 4, withAlpha(theme.bg, 0.72'f32))
     drawText(text, fLabelB, r, theme.text)
 
+proc curvePoints(x0, y0, x1, y1, bow: float32, n: int, outp: var seq[P2]) =
+  ## A quadratic curve from (x0,y0) to (x1,y1) that bows sideways by `bow` of its length.
+  let mx = (x0 + x1) / 2 - (y1 - y0) * bow
+  let my = (y0 + y1) / 2 + (x1 - x0) * bow
+  outp.setLen(0)
+  for k in 0 .. n:
+    let t = float32(k) / float32(n)
+    let u = 1 - t
+    outp.add (u * u * x0 + 2 * u * t * mx + t * t * x1, u * u * y0 + 2 * u * t * my + t * t * y1)
+
 proc drawEgo(now: int64) =
   ## Default view: a ranked list of the entities on the left; the selected one in the middle with its strongest relations
-  ## on a ring around it (fixed layout, nothing moves). Clicking a neighbour or a row selects it.
+  ## around it (fixed layout, nothing moves). Clicking a neighbour or a row selects it.
   vis.setLen(0); vis.setLen(g.n)
   visList.setLen(0)
   g.visSat.setLen(0)
@@ -731,43 +769,73 @@ proc drawEgo(now: int64) =
   blobs.setLen(0)
   # ---- list
   let lx = 18'f32
-  let ly = topH + 24
+  let ly = topH + 40
   let lh = max(RowH, winH - botH - ly - 6)
   let rowsFit = max(1, int(lh / RowH))
   var rows: seq[int32]
+  var maxMentions = 1'i32
+  let q = searchText.toLower
   for i in 0 ..< g.n:
-    if shown[i]: rows.add int32(i)
+    if shown[i]: maxMentions = max(maxMentions, g.info[i].mentions)
+  if q.len == 0:
+    for i in 0 ..< g.n:
+      if shown[i]: rows.add int32(i)
+  else:                                                   # names starting with the text first, then the ones containing it
+    for i in 0 ..< g.n:
+      if shown[i] and i < nameLow.len and nameLow[i].startsWith(q): rows.add int32(i)
+    for i in 0 ..< g.n:
+      if shown[i] and i < nameLow.len and not nameLow[i].startsWith(q) and nameLow[i].contains(q): rows.add int32(i)
+  searchFirst = if rows.len > 0: int(rows[0]) else: -1
   if selected != listSel:
     listSel = selected
     if selected >= 0:
       let k = rows.find(int32(selected))
       if k >= 0 and (k < listTop or k >= listTop + rowsFit): listTop = max(0, k - rowsFit div 2)
   listTop = clamp(listTop, 0, max(0, rows.len - rowsFit))
-  drawT("ENTITIES · " & $rows.len, fSmall, lx, topH + 2, ListW, 16, theme.faint)
-  fill(rect(lx - 6, ly - 4, ListW + 12, lh + 8), 8, withAlpha(theme.panel, 0.55'f32))
+  let sb = rect(lx, topH + 2, ListW, 28)
+  fill(sb, 14, withAlpha(theme.dim, if searchOn: 0.16'f32 else: 0.09'f32))
+  if searchOn: stroke(sb, 14, 1.5, withAlpha(theme.accent, 0.55'f32))
+  if searchText.len == 0:
+    drawT(if searchOn: "Type to search…" else: "Search entities   /", fBody, sb.left + 14, sb.top + 4, ListW - 60, 20, theme.faint)
+  else:
+    drawT(searchText, fBody, sb.left + 14, sb.top + 4, ListW - 60, 20, theme.text)
+    if searchOn: fill(rect(sb.left + 14 + approxW(searchText, 12.5) + 1, sb.top + 7, 1.5, 14), 0, theme.accent)
+    drawT("×", fHead, sb.right - 28, sb.top + 3, 20, 22, theme.dim)
+    hits.add Hit(r: rect(sb.right - 32, sb.top, 32, 28), kind: hkClear)
+  drawT($rows.len & (if q.len > 0: " found" else: " entities"), fSmall, lx + 6, topH + 33, 160, 14, theme.faint)
+  hits.add Hit(r: sb, kind: hkSearch)
+  if rows.len == 0 and q.len > 0: drawT("nothing found", fBody, lx + 14, ly + 6, ListW, 20, theme.faint)
   for k in listTop ..< min(rows.len, listTop + rowsFit):
     let i = int(rows[k])
     let y = ly + float32(k - listTop) * RowH
-    let r = rect(lx, y, ListW, RowH)
+    let r = rect(lx, y + 1, ListW, RowH - 2)
     let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY < r.bottom
-    if i == selected: fill(r, 5, withAlpha(theme.accent, 0.16'f32))
-    elif over: fill(r, 5, withAlpha(theme.dim, 0.12'f32))
-    fillCircle(lx + 11, y + RowH / 2, 4.5, theme.node[g.info[i].kind])
-    drawT(clip(g.info[i].name, 30), fBody, lx + 24, y + 2, ListW - 80, 20, if i == selected: theme.text else: theme.dim)
-    drawT($g.info[i].mentions, fRight, lx + ListW - 52, y + 4, 46, 16, theme.faint)
+    let tc = theme.node[g.info[i].kind]
+    if i == selected:
+      fill(r, 9, withAlpha(tc, 0.16'f32))
+      fill(rect(lx + 1, y + 7, 3, RowH - 14), 1.5, tc)
+    elif over: fill(r, 9, withAlpha(theme.dim, 0.10'f32))
+    fillCircle(lx + 16, y + RowH / 2, 3.5, tc)
+    drawT(clip(g.info[i].name, 28), fBody, lx + 30, y + (RowH - 20) / 2, ListW - 100, 20, if i == selected: theme.text else: theme.dim)
+    let bw = 34'f32 * float32(g.info[i].mentions) / float32(maxMentions)
+    fill(rect(lx + ListW - 42, y + RowH / 2 - 2, 34, 4), 2, withAlpha(theme.dim, 0.10'f32))
+    fill(rect(lx + ListW - 42, y + RowH / 2 - 2, max(3'f32, bw), 4), 2, withAlpha(tc, if i == selected: 0.9'f32 else: 0.55'f32))
     hits.add Hit(r: r, kind: hkNode, idx: i)
   if rows.len > rowsFit:
-    let th = max(20'f32, lh * float32(rowsFit) / float32(rows.len))
+    let th = max(24'f32, lh * float32(rowsFit) / float32(rows.len))
     let ty = ly + (lh - th) * float32(listTop) / float32(rows.len - rowsFit)
-    fill(rect(lx + ListW + 1, ty, 3, th), 1.5, withAlpha(theme.dim, 0.4'f32))
+    fill(rect(lx + ListW + 6, ty, 3, th), 1.5, withAlpha(theme.dim, 0.35'f32))
   # ---- the neighbourhood
   let ax0 = lx + ListW + 40
-  let ax1 = plotRight() - 24
+  let ax1 = plotRightNow() - 24
   let ay0 = topH + 8
   let ay1 = winH - botH - 8
   if selected < 0 or selected >= g.n or ax1 - ax0 < 200:
+    egoSelId = -1
+    egoPrev.setLen(0)
+    egoAnimating = false
     if ax1 - ax0 >= 200:
-      drawT("Pick an entity on the left to see what it is connected to", fHead, ax0, (ay0 + ay1) / 2 - 20, ax1 - ax0, 24, theme.faint)
+      drawT("Pick an entity to see what it is connected to", fHead, ax0, (ay0 + ay1) / 2 - 20, ax1 - ax0, 24, theme.faint)
       drawT("V shows the full graph", fSmall, ax0, (ay0 + ay1) / 2 + 8, ax1 - ax0, 16, theme.faint)
     return
   var nb: seq[tuple[w: float32, j: int, ei: int32]]
@@ -783,9 +851,8 @@ proc drawEgo(now: int64) =
     if c != 0: c else: cmp(b[0], a[0]))
   let cx = (ax0 + ax1) / 2
   let cy = (ay0 + ay1) / 2
-  let rx = max(70'f32, (ax1 - ax0) / 2 - 140)
+  let rx = max(70'f32, (ax1 - ax0) / 2 - 150)
   let ry = max(60'f32, (ay1 - ay0) / 2 - 30)
-  let top = if nb.len > 0: nb[0][0] else: 1'f32
   var maxW = 0'f32
   for q in nb: maxW = max(maxW, q.w)
   if maxW <= 0: maxW = 1
@@ -795,44 +862,84 @@ proc drawEgo(now: int64) =
     let a = -PI / 2 + 2 * PI * float32(k) / float32(nb.len)
     px[k] = cx + rx * cos(a)
     py[k] = cy + ry * sin(a)
-  discard top
+  let sel = g.info[selected]
+  let selCol = theme.node[sel.kind]
+  # transition: what was on screen before glides to its new place, new neighbours grow out of the centre
+  if egoSelId != sel.id:
+    egoFrom = egoPrev
+    egoStart = nowMs()
+    egoSelId = sel.id
+  let prog = clamp(float32(nowMs() - egoStart) / EgoMs, 0'f32, 1'f32)
+  let tE = 1 - (1 - prog) * (1 - prog) * (1 - prog)
+  egoAnimating = prog < 1
+  var qx = newSeq[float32](nb.len)                       # where each neighbour is drawn now
+  var qy = newSeq[float32](nb.len)
+  var qa = newSeq[float32](nb.len)                       # its opacity
+  for k in 0 ..< nb.len:
+    var fx = cx
+    var fy = cy
+    var known = false
+    for f in egoFrom:
+      if f.id == g.info[nb[k].j].id:
+        fx = f.x; fy = f.y; known = true
+        break
+    qx[k] = fx + (px[k] - fx) * tE
+    qy[k] = fy + (py[k] - fy) * tE
+    qa[k] = if known: 1'f32 else: tE
+  let ca = 0.35'f32 + 0.65'f32 * tE                      # the card in the middle fades in
+  # soft light behind the centre
+  fillCircle(cx, cy, 120, withAlpha(selCol, 0.04'f32 * ca))
+  fillCircle(cx, cy, 80, withAlpha(selCol, 0.06'f32 * ca))
+  # relations: gently curved, thickness = strength
+  var curve: seq[P2]
   for k, q in nb:
     let e = g.edges[q.ei]
     let s = sqrt(q.w / maxW)
     let col = theme.rel[e.kind]
-    let alpha = 0.30'f32 + 0.55'f32 * s
-    line(cx, cy, px[k], py[k], 1.2'f32 + 4.5'f32 * s, withAlpha(col, alpha))
+    let alpha = (0.28'f32 + 0.5'f32 * s) * qa[k]
+    let width = 1.4'f32 + 3.6'f32 * s
+    curvePoints(cx, cy, qx[k], qy[k], 0.10, 18, curve)
+    for m in 0 ..< curve.high:
+      line(curve[m].x, curve[m].y, curve[m + 1].x, curve[m + 1].y, width, withAlpha(col, alpha))
     if e.dir != 0:
-      if (e.dir == 1) == (int(e.a) == selected): drawArrow(cx, cy, px[k], py[k], 12 + 8, alpha + 0.1, col)
-      else: drawArrow(px[k], py[k], cx, cy, 30, alpha + 0.1, col)
-  fillCircle(cx, cy, 24, withAlpha(theme.node[g.info[selected].kind], 0.95'f32))
-  strokeCircle(cx, cy, 26, 2, theme.accent)
-  let cname = clip(g.info[selected].name, 30)
-  let cw = approxW(cname, 15) + 16
-  fill(rect(cx - cw / 2, cy + 30, cw, 22), 5, withAlpha(theme.bg, 0.75'f32))
-  drawText(cname, fLabelB, rect(cx - cw / 2, cy + 33, cw, 20), theme.text)
+      let n = curve.high
+      if (e.dir == 1) == (int(e.a) == selected): drawArrow(curve[n - 1].x, curve[n - 1].y, curve[n].x, curve[n].y, 12, alpha + 0.15, col)
+      else: drawArrow(curve[1].x, curve[1].y, curve[0].x, curve[0].y, 30, alpha + 0.15, col)
+  # neighbours: a dot on the ring and a rounded label beside it
   for k, q in nb:
     let j = q.j
     let n = g.info[j]
-    let r = 7'f32 + min(9'f32, sqrt(float32(n.mentions)))
-    let x = px[k]
-    let y = py[k]
-    fillCircle(x, y, r, withAlpha(theme.node[n.kind], 0.92))
-    let over = mouseX >= x - r - 150 and mouseX <= x + r + 150 and mouseY >= y - r and mouseY <= y + r
-    if over: strokeCircle(x, y, r + 1.5, 2, theme.accent)
-    let name = clip(n.name, 28)
-    let col = if over: theme.text else: theme.dim
-    let rightSide = x >= cx
-    let w = 220'f32
-    if rightSide:
-      drawT(name, fBody, x + r + 7, y - 10, w, 20, col)
-      hits.add Hit(r: rect(x - r, y - r - 3, r * 2 + 7 + approxW(name, 13) + 6, r * 2 + 6), kind: hkNode, idx: j)
-    else:
-      drawT(name, fRight, x - r - 7 - w, y - 8, w, 20, col)
-      let tw = approxW(name, 13) + 6
-      hits.add Hit(r: rect(x - r - 7 - tw, y - r - 3, r * 2 + 7 + tw, r * 2 + 6), kind: hkNode, idx: j)
+    let tc = theme.node[n.kind]
+    let r = 6'f32 + min(8'f32, sqrt(float32(n.mentions)))
+    let x = qx[k]
+    let y = qy[k]
+    let af = qa[k]
+    let name = clip(n.name, 26)
+    let tw = approxW(name, 13) + 22
+    let h = 26'f32
+    let rightSide = px[k] >= cx
+    let box = if rightSide: rect(x + r + 6, y - h / 2, tw, h) else: rect(x - r - 6 - tw, y - h / 2, tw, h)
+    let over = mouseX >= min(box.left, x - r) - 2 and mouseX <= max(box.right, x + r) + 2 and mouseY >= y - h / 2 and mouseY <= y + h / 2
+    fillCircle(x, y, r + 5, withAlpha(tc, 0.12'f32 * af))
+    fillCircle(x, y, r, withAlpha(tc, 0.95'f32 * af))
+    fill(box, 13, withAlpha(theme.panel, (if over: 0.98'f32 else: 0.80'f32) * af))
+    stroke(box, 13, 1, if over: withAlpha(tc, 0.9'f32 * af) else: withAlpha(theme.panelBorder, 0.9'f32 * af))
+    drawT(name, fLabelB, box.left, y - 9, tw, 20, withAlpha(if over: theme.text else: theme.dim, af))
+    hits.add Hit(r: rect(min(box.left, x - r) - 2, y - h / 2, max(box.right, x + r) - min(box.left, x - r) + 4, h), kind: hkNode, idx: j)
+  # the selected entity: a card in the middle
+  let cname = clip(sel.name, 28)
+  let cw = max(150'f32, approxW(cname, 16) + 40)
+  let card = rect(cx - cw / 2, cy - 30, cw, 60)
+  fill(rect(card.left - 6, card.top - 6, cw + 12, 72), 22, withAlpha(selCol, 0.14'f32 * ca))
+  fill(card, 16, withAlpha(theme.panel, 0.99'f32 * ca))
+  stroke(card, 16, 2, withAlpha(selCol, 0.95'f32 * ca))
+  drawT(cname, fLabelB, card.left, cy - 20, cw, 22, withAlpha(theme.text, ca))
+  drawT(typeNames[sel.kind] & " · " & $sel.mentions & " mentions · " & $nb.len & " shown", fLabel, card.left, cy + 4, cw, 16, withAlpha(theme.dim, ca))
+  egoPrev.setLen(0)
+  egoPrev.add (sel.id, cx, cy)
+  for k in 0 ..< nb.len: egoPrev.add (g.info[nb[k].j].id, qx[k], qy[k])
   if nb.len == 0:
-    drawT("no relations above the threshold", fSmall, cx - 100, cy + 60, 200, 16, theme.faint)
+    drawT("no relations above the threshold", fSmall, cx - 100, cy + 50, 200, 16, theme.faint)
 
 proc drawGraph(now: int64) =
   if egoMode:
@@ -1116,7 +1223,7 @@ proc drawClusterTip(c: int) =
 proc drawChain() =
   ## The story chain beside the graph: one card per hop with the article that joins the two entities (laid out by
   ## overlay.nim when the worker's answer arrived; here it is only read).
-  let x0 = winW - panelW
+  let x0 = winW - panelW * panelE
   fill(rect(x0, topH - 8, panelW, winH - topH + 8), 0, withAlpha(theme.panel, panelAlpha()))
   fill(rect(x0, topH - 8, 1, winH - topH + 8), 0, theme.panelBorder)
   let x = x0 + 18
@@ -1147,7 +1254,7 @@ proc drawChain() =
 
 proc drawPanel() =
   let n = g.info[selected]
-  let x0 = winW - panelW
+  let x0 = winW - panelW * panelE
   fill(rect(x0, topH - 8, panelW, winH - topH + 8), 0, withAlpha(theme.panel, panelAlpha()))
   fill(rect(x0, topH - 8, 1, winH - topH + 8), 0, theme.panelBorder)
   var y = topH + 4
@@ -1239,6 +1346,53 @@ proc drawPanel() =
       hits.add Hit(r: rect(x, y, w, 50), kind: hkUrl, url: hl.url)
       y += 56
 
+proc plainText(s: string): string =
+  ## A feed description as plain text: tags removed, a few entities decoded, white space collapsed.
+  var tag = false
+  var raw = newStringOfCap(s.len)
+  for ch in s:
+    if ch == '<': tag = true; raw.add ' '
+    elif ch == '>': tag = false
+    elif not tag: raw.add ch
+  raw = raw.multiReplace(("&nbsp;", " "), ("&amp;", "&"), ("&quot;", "\""), ("&#39;", "'"), ("&apos;", "'"), ("&lt;", "<"),
+                         ("&gt;", ">"), ("&hellip;", "…"), ("&#8230;", "…"), ("&#8217;", "’"), ("&#8211;", "–"))
+  result = strutils.splitWhitespace(raw).join(" ")
+
+proc drawHeadlineCard() =
+  ## The description of the headline under the mouse, on a card left of the panel; fades in.
+  if hlUrl.len == 0 or selected < 0 or pathOn or panelE < 0.98: return
+  var hl: Headline
+  var found = false
+  for h in detail.headlines:
+    if h.url == hlUrl:
+      hl = h
+      found = true
+      break
+  if not found: return
+  let body = plainText(hl.teaser)
+  if body.len == 0: return
+  var rowTop = topH
+  for h in hits:
+    if h.kind == hkUrl and h.url == hlUrl: rowTop = h.r.top
+  let a = clamp(float32(nowMs() - hlStart) / HlFadeMs, 0'f32, 1'f32)
+  let inner = HlCardW - 28
+  let perLine = max(10, int(inner / (12.5'f32 * 0.52'f32)))
+  let lines = min(9, (body.runeLen + perLine - 1) div perLine)
+  let titleLines = min(2, (hl.title.runeLen + perLine - 1) div perLine)
+  let h = 14 + 18 * float32(titleLines) + 8 + 17 * float32(lines) + 8 + 16 + 12
+  let x = winW - panelW * panelE - HlCardW - 14 + (1 - a) * 10          # slides a little towards the panel
+  let y = clamp(rowTop - 6, topH, max(topH, winH - botH - h))
+  let card = rect(x, y, HlCardW, h)
+  fill(rect(x - 3, y - 3, HlCardW + 6, h + 8), 16, withAlpha(rgb(0x000000), 0.10'f32 * a))
+  fill(card, 12, withAlpha(theme.tipBg, a))
+  stroke(card, 12, 1, withAlpha(theme.tipBorder, a))
+  var cy = y + 14
+  drawT(hl.title, fHead, x + 14, cy, inner, 18.0 * float32(titleLines) + 2, withAlpha(theme.text, a))
+  cy += 18 * float32(titleLines) + 8
+  drawT(clip(body, perLine * lines), fBody, x + 14, cy, inner, 17 * float32(lines) + 2, withAlpha(theme.dim, a))
+  cy += 17 * float32(lines) + 8
+  drawT(hl.domain & " · " & ago(hl.publishedAt), fSmall, x + 14, cy, inner, 16, withAlpha(theme.faint, a))
+
 proc paint() =
   let t0 = nowMs()
   lap(-1)
@@ -1275,11 +1429,32 @@ proc paint() =
              (if glassAvailable: "Ctrl+wheel / G glass · " else: "") & "F fit · N node count · C clusters · V list/graph · K topics · D rest · L density · E edges · M mentions · Space freeze · R refresh"
   drawT(hint, fRight, plotRight() - 16 - 700, 14, 700, 16, theme.faint)
   if selected >= 0:
-    if pathOn: drawChain() else: drawPanel()
+    let tp = float32(nowMs() - panelFadeStart)
+    let leaving = panelOutSel >= 0 and panelOutSel < g.n and tp < PanelOutMs
+    if pathOn: drawChain()
+    elif leaving:                                       # still the old entity, fading out
+      let keep = selected
+      let keepDetail = detail
+      selected = panelOutSel
+      detail = panelOutDetail
+      drawPanel()
+      selected = keep
+      detail = keepDetail
+    else: drawPanel()
+    let cover = if leaving: tp / PanelOutMs
+                else: 1 - clamp((tp - (if panelOutSel >= 0: PanelOutMs else: 0'f32)) / PanelInMs, 0'f32, 1'f32)
+    if cover > 0.01 and panelE > 0.98:                  # the panel colour over the content: 0 = visible, 1 = gone
+      fill(rect(winW - panelW + 1, topH - 8, panelW - 1, winH - topH + 8), 0, withAlpha(theme.panel, panelAlpha() * min(1'f32, cover * cover * (3 - 2 * cover))))
+  elif panelE > 0.004 and panelHold >= 0 and panelHold < g.n:      # sliding out
+    let keep = selected
+    selected = panelHold
+    drawPanel()
+    selected = keep
   elif hover >= 0 and drag == dgNone: drawTooltip()
   if selected >= 0 and hover >= 0 and hover != selected and drag == dgNone and mouseX < winW - panelW: drawTooltip()
   if hoverCluster >= 0 and hoverCluster < g.clusterTop.len and hover < 0 and drag == dgNone and clustersOn:
     drawClusterTip(hoverCluster)
+  drawHeadlineCard()
   drawGear()
   lap(5)
   if not endFrame(): requestRedraw()                   # the target was lost: draw again on a new one
@@ -1291,6 +1466,18 @@ proc paint() =
     for k in 0 .. 7: parts.add " " & lapNames[k] & "=" & formatFloat(lapSum[k] / float(paintCount), ffDecimal, 1)
     stage("paint avg " & formatFloat(paintTicks.float / paintCount.float, ffDecimal, 1) & " ms over " & $paintCount & " frames:" & parts)
 
+proc stepPanel(): bool =
+  ## The panel glides in and out; a different entity fades its content in. True while something still moves.
+  let target = if selected >= 0: 1'f32 else: 0'f32
+  if selected >= 0: panelHold = selected
+  if abs(target - panelE) > 0.004:
+    panelE += (target - panelE) * 0.22'f32
+    result = true
+  else: panelE = target
+  if panelE == 0: panelHold = -1
+  if selected >= 0 and float32(nowMs() - panelFadeStart) < PanelOutMs + PanelInMs: result = true
+  if hlUrl.len > 0 and float32(nowMs() - hlStart) < HlFadeMs: result = true
+
 proc appRender*() =
   ## One frame: the layout advances (when it is moving), the view glides, the window is painted; while something still
   ## moves the next frame is requested.
@@ -1301,10 +1488,11 @@ proc appRender*() =
     if autoFit and (g.ticks mod 6 == 0 or not more): fitView()
     elif followSel and (g.ticks mod 6 == 0 or not more): focusView()
     if not more: stopSim()
-  let animating = stepAnim()
+  let animating = stepAnim() or stepPanel()
   paint()
+  let animating2 = egoMode and egoAnimating
   let pulsing = pathOn and nowMs() - pathStart < PulseMs     # the light pulses of a new path; afterwards nothing moves
-  if (simRunning or animating or pulsing) and not frameOccluded(): requestRedraw()
+  if (simRunning or animating or animating2 or pulsing) and not frameOccluded(): requestRedraw()
 
 # ---- messages -------------------------------------------------------------------------------------------------------
 proc appUiMsg*() =
@@ -1338,8 +1526,9 @@ proc appUiMsg*() =
       rebuildShown()
       updateRadii()
       reroutePath()                                      # an active chain is searched again in the new graph
-      labelName.setLen(g.n); labelLen.setLen(g.n)
+      labelName.setLen(g.n); labelLen.setLen(g.n); nameLow.setLen(g.n)
       for i in 0 ..< g.n:
+        nameLow[i] = g.info[i].name.toLower
         labelName[i] = clip(g.info[i].name, 34)
         labelLen[i] = float32(labelName[i].runeLen)
       var heats: seq[float32]
@@ -1413,7 +1602,39 @@ proc appWheel*(notches, cx, cy: float32, ctrl: bool) =
   updateRadii()
   requestRedraw()
 
+proc appWantsText*(): bool = egoMode and searchOn
+
+proc appChar*(cp: int) =
+  ## A typed character (platform text input). '/' opens the search of the list.
+  if not egoMode: return
+  if searchOn:
+    if cp >= 32 and cp != 127 and not (cp >= 0xD800 and cp <= 0xDFFF):
+      searchText.add Rune(cp).toUTF8
+      listTop = 0
+      requestRedraw()
+  elif cp == int('/'):
+    searchOn = true
+    requestRedraw()
+
 proc appKey*(k: Key) =
+  if egoMode and searchOn:                                # the search field has the keyboard: letters are text
+    case k
+    of kEscape:
+      if searchText.len > 0: searchText = ""
+      else: searchOn = false
+      listTop = 0
+    of kBackspace:
+      if searchText.len > 0:
+        searchText.setLen(searchText.len - 1)
+        while searchText.len > 0 and (searchText[^1].ord and 0xC0) == 0x80: searchText.setLen(searchText.len - 1)   # a whole rune
+        listTop = 0
+      else: searchOn = false
+    of kEnter:
+      searchOn = false
+      if searchFirst >= 0 and searchFirst < g.n: select(searchFirst)
+    else: discard
+    requestRedraw()
+    return
   case k
   of kType1 .. kType5: toggleType(ord(k) - ord(kType1))
   of kF, kHome:
@@ -1491,7 +1712,7 @@ proc appKey*(k: Key) =
     else: select(-1)
   of kPlus: appWheel(1, plotRight() / 2, (winH + topH) / 2, false)
   of kMinus: appWheel(-1, plotRight() / 2, (winH + topH) / 2, false)
-  of kNone: discard
+  of kEnter, kNone: discard
 
 proc appMouseMove*(x, y: float32, leftDown: bool) =
   mouseX = x
@@ -1511,7 +1732,14 @@ proc appMouseMove*(x, y: float32, leftDown: bool) =
         simRunning = not frozen
       requestRedraw()
   else:
+    let hk0 = hitTest(mouseX, mouseY)
+    let nu = if hk0 >= 0 and hits[hk0].kind == hkUrl: hits[hk0].url else: ""
+    if nu != hlUrl:
+      hlUrl = nu
+      hlStart = nowMs()
+      requestRedraw()
     let nh = if hitTest(mouseX, mouseY) >= 0: -1 else: nodeAt(mouseX, mouseY)
+    setHandCursor(hk0 >= 0 or nh >= 0)                     # everything that can be clicked: the pointing hand
     let hc = if nh >= 0 or hitTest(mouseX, mouseY) >= 0: -1 else: clusterAt(mouseX, mouseY)
     if nh != hover or nh >= 0 or hc != hoverCluster:
       hover = nh
@@ -1520,6 +1748,10 @@ proc appMouseMove*(x, y: float32, leftDown: bool) =
       requestRedraw()
 
 proc appMouseLeave*() =
+  setHandCursor(false)
+  if hlUrl.len > 0:
+    hlUrl = ""
+    requestRedraw()
   if hover >= 0 or hoverCluster >= 0:
     hover = -1
     hoverId = -1
@@ -1545,6 +1777,7 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
   ## ctrl: Ctrl was held. Ctrl+click on a second node searches the strongest chain from the selected one to it.
   mouseX = x
   mouseY = y
+  searchOn = false
   let was = drag
   drag = dgNone
   if was == dgNode:
@@ -1576,6 +1809,11 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       case hit.kind
       of hkType: toggleType(hit.idx)
       of hkRel: toggleRel(hit.idx)
+      of hkSearch: searchOn = true
+      of hkClear:
+        searchText = ""
+        searchOn = true
+        listTop = 0
       of hkNode:
         if hit.idx < g.n:
           if not shown[hit.idx]: toggleType(ord(g.info[hit.idx].kind))

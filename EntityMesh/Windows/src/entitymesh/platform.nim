@@ -26,6 +26,11 @@ proc killTimer*(id: int) = discard KillTimer(gHwnd, UINT_PTR(id))
 
 proc requestRedraw*() = InvalidateRect(gHwnd, nil, FALSE)
 
+var gHand*: bool                                   ## the pointing-hand cursor is wanted (WM_SETCURSOR keeps it)
+proc setHandCursor*(on: bool) =
+  gHand = on
+  discard SetCursor(LoadCursorW(0, if on: IDC_HAND else: IDC_ARROW))
+
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):   # feed data is untrusted: never ShellExecute other schemes
     discard ShellExecuteW(0, "open", url, nil, nil, SW_SHOWNORMAL)

@@ -57,6 +57,7 @@ type
   Headline* = object
     title*, url*, domain*: string
     publishedAt*: int64
+    teaser*: string            ## the feed's description (shown when the mouse rests on the headline)
 
   UiMsgKind* = enum umSnapshot, umStatus, umDetail, umPath
   UiMsg* = object              ## worker -> UI

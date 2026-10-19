@@ -45,6 +45,7 @@ proc keyOf(vk: int): Key =
   of 0x45: kE                                             # E
   of 0x4D: kM                                             # M
   of VK_BACK: kBackspace
+  of VK_RETURN: kEnter
   of VK_ESCAPE: kEscape
   of VK_ADD, VK_OEM_PLUS: kPlus
   of VK_SUBTRACT, VK_OEM_MINUS: kMinus
@@ -72,6 +73,10 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     killTimer(int(wp))
     appTimer(int(wp))
     return 0
+  of WM_SETCURSOR:
+    if loInt(cast[uint64](lp)) == HTCLIENT:                 # over the window content: the arrow or the hand
+      discard SetCursor(LoadCursorW(0, if gHand: IDC_HAND else: IDC_ARROW))
+      return 1
   of WM_MOUSEMOVE:
     let (x, y) = dip(lp)
     if not tracking:
@@ -104,6 +109,9 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     let wheelDelta = hiInt(uint64(wp))
     let keyState = int(uint64(wp) and 0xFFFF'u64)            # MK_CONTROL = 8
     appWheel(float32(wheelDelta) / 120, float32(pt.x) / gScale, float32(pt.y) / gScale, (keyState and 8) != 0)
+    return 0
+  of WM_CHAR:
+    appChar(int(wp))
     return 0
   of WM_KEYDOWN:
     appKey(keyOf(int(wp)))

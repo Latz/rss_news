@@ -83,6 +83,14 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     goBack()
     return TrueC
   if (state and (GdkControlMask or GdkAltMask)) != 0: return FalseC     # leave shortcuts to the desktop
+  if appWantsText() or keyval == '/'.ord.cuint:                # text input: the search field of the list
+    if keyval in 0x20'u32 .. 0x7E'u32 or keyval in 0xA0'u32 .. 0xFF'u32: appChar(int(keyval))
+    elif keyval >= 0x01000100'u32: appChar(int(keyval - 0x01000000'u32))
+    elif keyval == 0xff0d'u32 or keyval == 0xff8d'u32: appKey(kEnter)
+    elif keyval == KeyEscape: appKey(kEscape)
+    elif keyval == KeyBackspace: appKey(kBackspace)
+    else: return FalseC
+    return TrueC
   let k = case keyval
     of KeyEscape: kEscape
     of KeyBackspace: kBackspace
@@ -147,6 +155,7 @@ proc main() =
   gUiHandler = appUiMsg
   area = gtk_drawing_area_new()
   gRedraw = requestRedraw
+  gSetHand = proc (on: bool) {.nimcall.} = gtk_widget_set_cursor_from_name(area, if on: "pointer" else: "default")
   appInit()
 
   gtk_window_set_title(window, "EntityMesh")

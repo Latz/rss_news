@@ -11,7 +11,7 @@ type
     fTitle, fHead, fBody, fSmall, fLabel, fLabelB, fRight
 
   Key* = enum
-    kNone, kEscape, kBackspace, kHome, kSpace, kF5, kF, kR, kN, kG, kC, kV, kK, kD, kL, kE, kM, kPlus, kMinus, kType1, kType2, kType3, kType4, kType5
+    kNone, kEscape, kBackspace, kHome, kSpace, kF5, kF, kR, kN, kG, kC, kEnter, kV, kK, kD, kL, kE, kM, kPlus, kMinus, kType1, kType2, kType3, kType4, kType5
 
   WakeKind* = enum            ## why the worker's sleep (platform.workerSleep) ended
     wkOther                   ## a command, the timeout, a spurious wake-up
