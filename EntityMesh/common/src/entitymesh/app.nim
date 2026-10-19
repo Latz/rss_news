@@ -25,6 +25,9 @@ const
   ImgH = 140'f32
   PanelOutMs = 180'f32            # the panel content of the old entity fades out ...
   PanelInMs = 340'f32             # ... then the new one fades in
+  EgoPulseAt = 360'f32            # the light pulses along the edges start this long after the change ...
+  EgoPulseMs = 700'f32            # ... run this long, one after the other (EgoPulseGap apart)
+  EgoPulseGap = 35'f32
   EgoMs = 600'f32               # the neighbourhood glides to its new place in this time
   EgoMax = 14                    # neighbours shown around the selected entity
   FitNodes = 400                 # F / the first view frame this many of the strongest nodes: all 25k would shrink the hubs to specks
@@ -880,7 +883,8 @@ proc drawEgo(now: int64) =
     egoSelId = sel.id
   let prog = clamp(float32(nowMs() - egoStart) / EgoMs, 0'f32, 1'f32)
   let tE = 1 - (1 - prog) * (1 - prog) * (1 - prog)
-  egoAnimating = prog < 1
+  let elapsed = float32(nowMs() - egoStart)
+  egoAnimating = elapsed < max(EgoMs, EgoPulseAt + EgoPulseMs + EgoPulseGap * float32(nb.len))
   template mix(a, b, t: float32): float32 = a + (b - a) * t
   proc fromIx(id: int64): int =
     result = -1
@@ -900,8 +904,26 @@ proc drawEgo(now: int64) =
     let fi = fromIx(id)
     if fi >= 0:
       qk[k] = true
-      qx[k] = mix(egoFrom[fi].x, px[k], tE)
-      qy[k] = mix(egoFrom[fi].y, py[k], tE)
+      # along an arc around the middle (angle and radius of the ring), not on a straight line: the neighbours that
+      # change sides do not cut across each other. From the middle itself (the old card) it is a straight line.
+      let u0 = (egoFrom[fi].x - cx) / rx
+      let v0 = (egoFrom[fi].y - cy) / ry
+      let u1 = (px[k] - cx) / rx
+      let v1 = (py[k] - cy) / ry
+      let r0 = sqrt(u0 * u0 + v0 * v0)
+      let r1 = sqrt(u1 * u1 + v1 * v1)
+      if r0 < 0.15 or r1 < 0.15:
+        qx[k] = mix(egoFrom[fi].x, px[k], tE)
+        qy[k] = mix(egoFrom[fi].y, py[k], tE)
+      else:
+        let a0 = arctan2(v0, u0)
+        var da = arctan2(v1, u1) - a0
+        while da > PI: da -= 2 * PI
+        while da < -PI: da += 2 * PI
+        let ang = a0 + da * tE
+        let rad = mix(r0, r1, tE)
+        qx[k] = cx + rx * rad * cos(ang)
+        qy[k] = cy + ry * rad * sin(ang)
       qa[k] = 1; qf[k] = 1
     else:                                                # a new neighbour rides out on its edge, one after the other
       let d = min(0.30'f32, float32(k) * 0.022'f32)
@@ -971,6 +993,24 @@ proc drawEgo(now: int64) =
       let n = curve.high
       if (e.dir == 1) == (int(e.a) == selected): drawArrow(curve[n - 1].x, curve[n - 1].y, curve[n].x, curve[n].y, 12, alpha + 0.15, col)
       else: drawArrow(curve[1].x, curve[1].y, curve[0].x, curve[0].y, 30, alpha + 0.15, col)
+  # a light pulse runs once along every edge, in the direction of the relation (undirected: out of the middle)
+  for k, q in nb:
+    if qf[k] < 0.999: continue
+    let t0 = (elapsed - EgoPulseAt - EgoPulseGap * float32(k)) / EgoPulseMs
+    if t0 <= 0 or t0 >= 1: continue
+    let e = g.edges[q.ei]
+    let inward = e.dir != 0 and (e.dir == 1) != (int(e.a) == selected)           # neighbour -> middle
+    curvePoints(cx, cy, qx[k], qy[k], 0.10, 18, curve)
+    let fade = sin(t0 * PI)
+    for tail in 0 .. 4:
+      var t = t0 - float32(tail) * 0.035'f32
+      if t < 0: continue
+      let tt = 1 - (1 - t) * (1 - t)                                              # eases out
+      let at = (if inward: 1 - tt else: tt) * 18
+      let i0 = clamp(int(at), 0, 17)
+      let x = mix(curve[i0].x, curve[i0 + 1].x, at - float32(i0))
+      let y = mix(curve[i0].y, curve[i0 + 1].y, at - float32(i0))
+      fillCircle(x, y, 3.6'f32 - float32(tail) * 0.6'f32, withAlpha(rgb(0xFFFFFF), 0.85'f32 * fade * (1 - float32(tail) * 0.2'f32)))
   # ... and their dots shrink after them; the label of the entity that flies in fades out where it was
   for it in egoFrom:
     if it.isCenter: continue
