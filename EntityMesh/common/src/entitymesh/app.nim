@@ -182,6 +182,7 @@ var
   listDirty = true                   # set by rebuildShown (new snapshot or filter)
   listHidden = false                 # nothing found, but a filter hides a match
   listFit = 1                        # rows that fit in the list (PgUp/PgDn step)
+  idIndex: Table[int64, int32]       # entity id -> node index of the current snapshot
   nameLow: seq[string]               # per node: the lower-case name (search)
   egoSelId = -1'i64                  # the entity the neighbourhood was last laid out for ...
   egoStart = 0'i64                   # ... when the transition to it began (ms)
@@ -839,9 +840,14 @@ proc drawClusters(fc: int) =
     let b = int(clusterStart[c + 1])
     if b - a < 3: continue
     hullPts.setLen(0)
+    var x0, y0 = Inf.float32
+    var x1, y1 = -Inf.float32
     for q in a ..< b:
       let i = int(clusterNodes[q])
-      hullPts.add (sx(g.x[i]), sy(g.y[i]))
+      let p = (sx(g.x[i]), sy(g.y[i]))
+      hullPts.add p
+      x0 = min(x0, p[0]); x1 = max(x1, p[0]); y0 = min(y0, p[1]); y1 = max(y1, p[1])
+    if x1 < -HullPadOuter or y1 < -HullPadOuter or x0 > winW + HullPadOuter or y0 > winH + HullPadOuter: continue   # off screen
     convexHull(hullPts, hullTmp)
     hullPts.setLen(0)
     for p in hullTmp: hullPts.add p                       # paddedHull reuses hullTmp
@@ -1637,9 +1643,8 @@ proc drawPanel() =
       let cs = crumbList
       var parts: seq[(string, int)]                              # name, crumb index (-1 = the current one)
       for k, (id, _) in cs:
-        var nm = "?"
-        for j in 0 ..< g.n:
-          if g.info[j].id == id: nm = clip(g.info[j].name, 14)
+        let j = int(idIndex.getOrDefault(id, -1))
+        let nm = if j >= 0: clip(g.info[j].name, 14) else: "?"
         parts.add (nm, k)
       parts.add (clip(n.name, 14), -1)
       var first = 0
@@ -2007,13 +2012,13 @@ proc appUiMsg*() =
         for c in 0 ..< g.clusterKey.len:
           if g.clusterKey[c] == clusterSelKey: clusterSel = c
         if clusterSel < 0: clusterSelKey = -1
+      idIndex = initTable[int64, int32](g.n)
+      for i in 0 ..< g.n: idIndex[g.info[i].id] = int32(i)
       if hoverId >= 0:                                 # the selection and the hover survive a new snapshot by id
-        for i in 0 ..< g.n:
-          if g.info[i].id == hoverId: hover = i
+        hover = int(idIndex.getOrDefault(hoverId, -1))
         if hover < 0: hoverId = -1
       if selectedId >= 0:
-        for i in 0 ..< g.n:
-          if g.info[i].id == selectedId: selected = i
+        selected = int(idIndex.getOrDefault(selectedId, -1))
         if selected < 0: selectedId = -1
       rebuildShown()
       updateRadii()

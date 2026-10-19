@@ -155,7 +155,7 @@ proc tokenize(text: string, sentBase: int, toks: var seq[Tok]): int =
     let c = text[i]
     case c
     of '.', '!', '?':
-      let nextOk = j >= n or text[j] in {' ', '\t', '\n', '\r', '"', '\''} or text[j..^1].startsWith("\xE2\x80")
+      let nextOk = j >= n or text[j] in {' ', '\t', '\n', '\r', '"', '\''} or (j + 1 < n and text[j] == '\xE2' and text[j + 1] == '\x80')
       var abbrev = false
       if toks.len > 0 and toks[^1].hi == i and sawToken:
         let t = toks[^1]
