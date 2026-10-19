@@ -26,12 +26,17 @@ suite "store":
     check s.analyze(now) == 2
     check not s.hasUnprocessed(now)
     check s.analyze(now) == 0
+    check not s.hasUnprocessed(now)           # answered without the scan: no article was added
+    s.addArticle("a3", "Siemens opens a plant", "", 0.5)
+    check s.hasUnprocessed(now)               # a new article ends the shortcut
+    check s.analyze(now) == 1
+    check not s.hasUnprocessed(now)
     let snap = s.loadSnapshot(now)
-    check snap.articles == 2
+    check snap.articles == 3
     let a = snap.index("Siemens")
     let b = snap.index("Rheinmetall")
     check a >= 0 and b >= 0
-    check snap.nodes[a].mentions == 2
+    check snap.nodes[a].mentions == 3
     check snap.nodes[a].lastSeen > snap.nodes[a].firstSeen
     let e = snap.edges.filterIt((it.a == int32(a) and it.b == int32(b)) or (it.a == int32(b) and it.b == int32(a)))
     check e.len == 1

@@ -122,6 +122,7 @@ type
     edges*: EdgeCache
     ents: Table[string, EntRec]
     surnames: Table[string, string]     ## lower-case surname -> the one known person with it ("" when ambiguous)
+    doneAtRow: int64                    ## MAX(rowid) of articles when everything was found analysed (0: unknown)
 
 proc loadAliases(raw: string): seq[string] =
   if raw.len == 0: return
@@ -251,12 +252,19 @@ proc nextArticles(s: Store, since: int64, limit: int): seq[Article] =
     result.add Article(id: st.colText(0), title: st.colText(1), text: st.colText(2), publishedAt: st.colInt(3))
   finalize(st)
 
-proc hasUnprocessed*(s: Store, now: int64): bool =
+proc hasUnprocessed*(s: var Store, now: int64): bool =
+  ## The scan over the window costs ~50 ms; while no article was added since it found nothing, the answer stays no
+  ## (an analysed article stays analysed and the window only moves on).
+  let top = s.db.prepare("SELECT COALESCE(MAX(rowid), 0) FROM articles")
+  let maxRow = if top.step(): top.colInt(0) else: 0'i64
+  finalize(top)
+  if s.doneAtRow != 0 and maxRow == s.doneAtRow: return false
   let st = s.db.prepare("SELECT 1 FROM articles a LEFT JOIN em_processed p ON p.article_id = a.id " &
     "WHERE p.article_id IS NULL AND a.published_at >= ?1 LIMIT 1")
   st.bindInt(1, now - ProcessWindowDays * 86400)
   result = st.step()
   finalize(st)
+  s.doneAtRow = if result: 0'i64 else: maxRow
 
 proc entityId(s: var Store, m: Mention, ts: int64, ins, upd, alias: PStmt): int64 =
   ## Finds or creates the entity; counts one mention and widens first/last seen.

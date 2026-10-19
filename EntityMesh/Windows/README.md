@@ -163,7 +163,7 @@ comes out for a real database, `../common/tests/tune_layout.nim` the layout qual
 
 | | target | measured |
 |---|---|---|
-| first paint | < 100 ms | 240-300 ms (window ~40, app init ~15, D3D11 / Direct2D / DirectComposition set-up ~95, first frame ~100; the graph follows ~1 ms later, shown at once with the stored layout) |
+| first paint | < 100 ms | 240-300 ms (window ~40, app init ~15, D3D11 / Direct2D / DirectComposition set-up ~95, first frame ~100; the graph follows ~300 ms later: the worker builds the first snapshot in 250-350 ms, shown at once with the stored layout) |
 | idle CPU, layout settled | 0.0 % | 0.016 s over 30 s (one scheduler tick) |
 | memory, 500 entities / 212-node real database | < 20 MB | 33 MB private; working set trims to 13-15 MB when the layout sleeps (the D3D11 + Direct2D + DirectComposition runtime is most of it) |
 | memory, 25 000 entities / 100 000 edge rows | < 20 MB | 55 MB private (`../common/tests/make_stress_db.nim`) |
@@ -171,6 +171,12 @@ comes out for a real database, `../common/tests/tune_layout.nim` the layout qual
 | 5 000 nodes, 15 000 edges | | 8 ms per physics tick |
 | 25 000 nodes | | ~23 ms to draw (strongest 3 000 nodes / 3 500 edges), the layout needs ~40 s to settle |
 | analysis | | 744 real articles in 0.4 s |
+| real database, 5 000 of 22 570 entities, 24 700 edges | | 5-9 ms of work per frame in every view (physics tick ~3 ms); snapshot hand-over on the UI thread ~25 ms; worker builds a snapshot in 250-350 ms |
+| real database, `ENTITYMESH_MIN_MENTIONS=1`: 21 000 entities, 64 400 edges | | topic overview ~13 ms of work per frame (24 ms before the text layout cache), full graph 4-8 ms; snapshot hand-over ~20 ms (130 ms before the one-pass `foldName`); worker 550-800 ms per snapshot |
+
+`ENTITYMESH_TRACE=1` writes these numbers: per 60 frames the average of each part of a frame (`present` is the wait for
+the display, not work), the physics tick, and per snapshot what the worker spent on loading, the backlog check and the
+topics.
 
 The memory and start-up targets of the task are not reachable with Direct2D on this machine (see the table); the
 default of 5000 entities keeps everything interactive, `N` and `ENTITYMESH_MAX_NODES` go up to 25 000.

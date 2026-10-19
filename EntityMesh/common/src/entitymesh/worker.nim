@@ -109,11 +109,14 @@ proc postStatus(c: Ctx, notice = "") =
 proc publish(c: Ctx) =
   let t0 = epochTime()
   var snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive)
+  let t1 = epochTime()
   snap.pending = c.st.hasUnprocessed(getTime().toUnix)
+  let t2 = epochTime()
   let cl = detectClusters(snap.nodes.len, snap.edges, snap.adjStart, snap.adjEdge, snap.adjOther, snap.nodes)
   snap.cluster = cl.id
   snap.clusterKey = cl.key
   snap.clusterTop = cl.top
+  let t3 = epochTime()
   c.snap = snap
   if snap.articles == 0 and snap.totalEntities == 0:
     c.stats = "no articles analysed yet"
@@ -125,7 +128,9 @@ proc publish(c: Ctx) =
   c.lastPublish = epochTime()
   c.publishCost = c.lastPublish - t0
   if traceOn: stage("worker publish " & $snap.nodes.len & " nodes, " & $snap.edges.len & " edges: " &
-                    formatFloat(c.publishCost * 1000, ffDecimal, 1) & " ms")
+                    formatFloat(c.publishCost * 1000, ffDecimal, 1) & " ms (load " &
+                    formatFloat((t1 - t0) * 1000, ffDecimal, 1) & ", pending " & formatFloat((t2 - t1) * 1000, ffDecimal, 1) &
+                    ", clusters " & formatFloat((t3 - t2) * 1000, ffDecimal, 1) & ")")
 
 proc publishSoon(c: Ctx) =
   ## A snapshot for progress only (a batch of a backlog, an AI verdict): skipped while the last one is younger than
