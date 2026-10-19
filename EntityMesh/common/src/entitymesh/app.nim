@@ -288,6 +288,13 @@ proc stepAnim(): bool =
     result = true
   else: fade = want
 
+proc foldName(s: string): string =
+  ## Search key: lower case, umlauts and accents without their marks ("Müller" is found by "muller" and "mueller").
+  result = s.toLower
+  for (a, b) in [("ä", "a"), ("ö", "o"), ("ü", "u"), ("ß", "ss"), ("é", "e"), ("è", "e"), ("á", "a"), ("ó", "o"), ("ç", "c")]:
+    result = result.replace(a, b)
+  result = result.replace("ae", "a").replace("oe", "o").replace("ue", "u")
+
 proc rebuildShown() =
   linksDirty = true
   listDirty = true
@@ -952,7 +959,7 @@ proc drawEgo(now: int64) =
   let ly = topH + 40
   let lh = max(RowH, winH - botH - ly - 6)
   let rowsFit = max(1, int(lh / RowH))
-  let q = searchText.toLower
+  let q = foldName(searchText)
   if listDirty or q != listQ:                             # O(n) work only when the filters, the graph or the search change
     listDirty = false
     listQ = q
@@ -2016,7 +2023,7 @@ proc appUiMsg*() =
       reroutePath()                                      # an active chain is searched again in the new graph
       labelName.setLen(g.n); labelLen.setLen(g.n); nameLow.setLen(g.n)
       for i in 0 ..< g.n:
-        nameLow[i] = g.info[i].name.toLower
+        nameLow[i] = foldName(g.info[i].name)
         labelName[i] = clip(g.info[i].name, 34)
         labelLen[i] = float32(labelName[i].runeLen)
       var heats: seq[float32]

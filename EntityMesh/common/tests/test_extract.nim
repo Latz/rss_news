@@ -111,3 +111,12 @@ suite "model":
     check abs(effectiveWeight(1.0, 0, 14 * 86400) - 0.5'f32) < 1e-4
     check abs(effectiveWeight(2.0, 100, 100) - 2.0'f32) < 1e-6
     check effectiveWeight(1.0, 200, 100) == 1.0'f32          # events in the future do not grow
+
+suite "genitive":
+  test "a name with a genitive s is the same entity":
+    let e = extract("Trumps Zölle treffen Europa", "Donald Trump kündigte an, Trumps Berater hätten die Zölle geplant. Trump bleibt hart.")
+    check not e.mentions.anyIt(it.name == "Trumps")
+    check e.mentions.anyIt(it.name == "Trump" or it.name == "Donald Trump")
+  test "names that end in s stay as they are":
+    let e = extract("Paris und Texas", "Paris liegt in Frankreich. Texas ist ein Bundesstaat der USA.")
+    check e.mentions.anyIt(it.name == "Paris")

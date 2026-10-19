@@ -334,6 +334,22 @@ proc relWeight(title: bool, verb: bool): float32 =
   if verb: (if title: 1.5'f32 else: 1.0'f32)
   else: (if title: 1.0'f32 else: 0.6'f32)
 
+proc stripGenitives(toks: var seq[Tok]) =
+  ## German genitive "Trumps Politik": a capitalised word ending in "s" whose stem is a known name or appears
+  ## on its own in the same article is the stem (marked `poss`, so it ends a multi-word name).
+  var stems = initHashSet[string]()
+  for t in toks:
+    if t.cap and not t.acro and not t.num and not t.s.endsWith("s"): stems.incl t.lower
+  for t in toks.mitems:
+    if not t.cap or t.acro or t.num or t.mixed or t.s.len < 4 or t.s[^1] != 's' or t.s.find({'-', '.', ' '}) >= 0: continue
+    let stem = t.lower[0 ..< t.lower.len - 1]
+    if lookupAlias(t.s, false)[0]: continue                       # "Paris", "Texas": already a name
+    if stem in stems or lookupAlias(t.s[0 ..< t.s.len - 1], false)[0]:
+      t.s.setLen(t.s.len - 1)
+      t.lower = stem
+      t.hi -= 1
+      t.poss = true
+
 proc extract*(title, text: string): Extracted =
   ## Entities and relations of one article (`title` is weighted higher than `text`).
   var body = text
@@ -346,6 +362,7 @@ proc extract*(title, text: string): Extracted =
   let titleToks = c.toks.len
   discard tokenize(body, titleEnd, c.toks)
   for k in 0 ..< titleToks: c.titleSents.incl c.toks[k].sent
+  stripGenitives(c.toks)
   c.lang = detectLang(c.toks)
   let ranges = findSentenceRanges(c.toks)
   for (a, b, s) in ranges:
