@@ -46,6 +46,7 @@ var
   usageDay: UsageDay                 # today's API token consumption (usage.json)
   feedStatus: string                 # where the articles come from, as the feedlink thread reports it
   daemonRowid: int64                 # highest feeds.db rowid already merged into the board (daemon mode)
+  daemonCaughtUp: bool               # feeds.db was read once since the link started (articles acknowledged earlier are not re-announced)
   daemonInfo: seq[FeedInfo]          # the daemon's per-feed state, for the debug report
 
 proc refreshTabs() =
@@ -270,6 +271,7 @@ proc applyDaemonChoice(choice: DaemonChoice) =
   saveSettings(settings)
   if changed:
     daemonRowid = 0                  # a different daemon, a different feeds.db position
+    daemonCaughtUp = false
     restartLink(linkConfig())
 
 proc onFeedLink() =
@@ -287,7 +289,9 @@ proc onFeedLink() =
       if event.notice.len > 0: setFeedState(localizeFeedText(event.notice & " – " & event.status))   # shown once, the next update replaces it
       if event.mode == fmBuiltin: doRefresh(manual = true)   # the own fetching takes over now
       else: linkRequestInfo()
-    if event.newData:
+    let catchUp = not daemonCaughtUp and event.mode == fmDaemon and not settings.daemonRemote
+    if catchUp: daemonCaughtUp = true
+    if event.newData or catchUp:
       var fresh: seq[Headline]
       if event.articles.len > 0:         # external daemon: the articles came over HTTP
         fresh = event.articles.map(toHeadline)
@@ -296,7 +300,7 @@ proc onFeedLink() =
         daemonRowid = lastRowid
         fresh = rows
       takeFetched(fresh, ranks = false)
-      linkAck(event.upTo)   # the articles are on the board and saved: acknowledge exactly that far
+      if event.newData: linkAck(event.upTo)   # the articles are on the board and saved: acknowledge exactly that far
       linkRequestInfo()
 
 proc savePosition() =

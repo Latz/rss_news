@@ -7,7 +7,8 @@
 import std/strutils
 import winim/lean
 import newsboard/config, newsboard/model, newsboard/i18n
-import ./glassdialog, ./imguilite, ./palette
+import glassui/[glassdialog, imguilite]
+import ./palette
 
 const
   ClientWidth = 540'i32

@@ -2,6 +2,7 @@
 ## draft) -- no UI, so they are unit-tested (tests/test_infra.nim).
 
 import std/[strutils, uri, sequtils]
+import feedcore/feedrules
 import ../config, ../i18n, ../model
 
 const
@@ -73,40 +74,25 @@ proc mergeDraft*(draft: AiSettings, main: MainValues): AiSettings =
   result.avoidedCategories = main.avoidedCategories
   result.excludedTerms = main.excludedTerms
 
-proc feedNameFromUrl*(url: string): string =
-  ## A readable source name for a feed without one: the host without "www." / "feeds.".
-  result = parseUri(url).hostname.toLowerAscii()
-  for prefix in ["www.", "feeds.", "rss."]:
-    if result.startsWith(prefix): result = result[prefix.len .. ^1]
-  if result.len == 0: result = url
+# The feed list rules live in glassui/feedrules (one source for every program); these keep the FeedDef/tr() view.
+proc feedNameFromUrl*(url: string): string = feedrules.feedNameFromUrl(url)
 
 proc cleanFeeds*(rows: seq[FeedDef]): seq[FeedDef] =
   ## The feed list to save from the editor's rows: trimmed, only http(s) URLs, no duplicates (same URL
   ## ignoring case and a trailing slash), a missing name filled in from the host. `category` and `enabled`
   ## stay as they are.
-  var seenUrls: seq[string]
-  for row in rows:
-    var feed = row
-    feed.url = row.url.strip()
-    feed.name = row.name.strip()
-    let lowerUrl = feed.url.toLowerAscii()
-    if not (lowerUrl.startsWith("http://") or lowerUrl.startsWith("https://")) or parseUri(feed.url).hostname.len == 0:
-      continue
-    let key = lowerUrl.strip(chars = {'/'})
-    if key in seenUrls: continue
-    seenUrls.add(key)
-    if feed.name.len == 0: feed.name = feedNameFromUrl(feed.url)
-    result.add(feed)
+  var input: seq[FeedRow]
+  for f in rows: input.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled)
+  for r in cleanFeedRows(input):
+    result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled)
 
 proc feedCheckMessage*(status: string): string =
   ## The reader's message for the status `fetcher.checkFeed` reports when a feed is added ("" = fine).
-  let text = status.strip()
-  if text == "OK": return ""
-  if text == "Not a valid feed": return tr("No valid RSS/Atom feed at this address.")
-  if text == "Connection failed": return tr("No connection – check the address or the network.")
-  if text.len >= 3 and text[0 .. 2].allIt(it.isDigit):   # an HTTP status such as "404 Not Found"
-    let code = text[0 .. 2]
-    return if code == "404": tr("Not found (404).")
-           else: trf("The server answers with {0}.", code)
-  if text.len == 0: tr("The feed could not be checked.")
-  else: tr("Error: ") & text
+  var texts = defaultFeedTexts()
+  texts.noValidFeed = tr("No valid RSS/Atom feed at this address.")
+  texts.noConnection = tr("No connection – check the address or the network.")
+  texts.notFound = tr("Not found (404).")
+  texts.serverAnswers = tr("The server answers with {0}.")
+  texts.couldNotCheck = tr("The feed could not be checked.")
+  texts.errorPrefix = tr("Error: ")
+  feedCheckMessage(status, texts)

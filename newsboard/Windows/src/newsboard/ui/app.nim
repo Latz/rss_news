@@ -7,7 +7,8 @@ import winim/lean
 import winim/shell
 import winsys
 import newsboard/[model, config, i18n, platform]
-import ./[gpu, glass, palette, canvas_d2d]
+import glassui/glass
+import ./[gpu, palette, canvas_d2d]
 import newsboard/ui/boardview
 export boardview
 

@@ -9,32 +9,23 @@ import std/strutils
 import winim/lean
 import newsboard/config, newsboard/model, newsboard/i18n
 import newsboard/ai/aiservice
-from newsboard/fetcher import checkFeed
 from newsboard/fetcher import DefaultUserAgent
 import newsboard/ui/dialogkit
-import ./advanceddialog, ./debugdialog, ./messagedialog, ./glassdialog, ./imguilite
+import glassui/settingswindow
+import ./advanceddialog, ./debugdialog, ./messagedialog
 
 const
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
   ClientWidth = 640'i32
   ClientHeight = 530'i32
-  TabBarY = 50'f32
-  ContentY = 88'f32          # the card under the tab bar
-  ContentWidth = ClientWidth.float32 - 28
+  ContentWidth = ClientWidth.float32 - 28    # the frame (glassui/settingswindow) gives ContentY and the tab bar
   ContentHeight = 364'f32
-  StatusY = ContentY + ContentHeight + 8
   FieldX = 130'f32           # fields inside a card (card-local), labels at 14
   FieldWidth = ContentWidth - FieldX - 14
   CheckIcon = "\xEE\x9C\xBE"   # U+E73E (check mark)
   CrossIcon = "\xEE\x9C\x91"   # U+E711 (cancel cross)
   ShowIcon = "\xEE\x9E\xB3"   # Segoe MDL2 Assets U+E7B3 (eye): click to show the token
   HideIcon = "\xEE\xB4\x9A"   # U+ED1A (eye crossed out): click to hide it
-  FeedFieldCapacity = 512    # bytes of a feed row's name / URL field
-
-type FeedRow = object
-  enabled: bool
-  name, url: string          # fixed-size edit buffers
-  category: string           # not shown, kept as it is in feeds.json
 
 var
   gDialog: GlassDialog
@@ -52,10 +43,7 @@ var
   gEnabled, gUseClicks: bool
   gKey, gModel, gInterests, gPreferred, gAvoided, gExcluded: string
   gMinScore: int
-  gStatus: string
-  gRows: seq[FeedRow]        # the feed list being edited
-  gOriginalFeeds: seq[FeedDef]
-  gNewUrl: string
+  gWindow: SettingsWindow    # the frame: tab bar, feed list, status line, OK / Cancel (glassui/settingswindow)
   gSaveFeeds: proc (feeds: seq[FeedDef])
   gGetDebug: proc (): string
   gGetOpacity: proc (): int
@@ -73,6 +61,8 @@ var
   gTokenShown: bool          # the daemon token in plain text (display only)
   gTestResult: string        # outcome of "Test connection", shown in colour next to the button ("" = none yet)
   gTestOk: bool
+
+template gStatus(): var string = gWindow.status
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
@@ -140,51 +130,22 @@ proc label(text: string, y: float32) =
   cursor(14, y + 5)
   imguilite.text(text)
 
-proc feedDefs(): seq[FeedDef] =
-  for row in gRows:
-    result.add(FeedDef(url: fromBuffer(row.url), name: fromBuffer(row.name), category: row.category, enabled: row.enabled))
+proc feedTexts(): FeedTexts =
+  FeedTexts(noValidFeed: tr("No valid RSS/Atom feed at this address."),
+            noConnection: tr("No connection – check the address or the network."),
+            notFound: tr("Not found (404)."), serverAnswers: tr("The server answers with {0}."),
+            couldNotCheck: tr("The feed could not be checked."), errorPrefix: tr("Error: "),
+            notAdded: tr("Feed not added"),
+            invalidOrDuplicate: tr("Not a valid http(s) address – or the feed is already in the list."),
+            checking: tr("Checking feed …"), found: tr("Feed found (“{0}”) – applies with OK."),
+            noFeeds: tr("No feeds – at least one is needed."), add: tr("Add"),
+            addHelp: tr("Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."))
 
-const FeedCheckTimeoutSec = 10
+proc feedRows(feeds: seq[FeedDef]): seq[FeedRow] =
+  for f in feeds: result.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled)
 
-proc addableUrl(url: string): bool =
-  ## Form and duplicate check (no network): a valid http(s) address that is not in the list yet.
-  let before = cleanFeeds(feedDefs()).len
-  var candidate = feedDefs()
-  candidate.add(FeedDef(url: url, enabled: true))
-  cleanFeeds(candidate).len > before
-
-proc finishAddFeed(url: string) =
-  ## Runs after the "Prüfe Feed …" frame is on screen: the request blocks (like the connection test of the AI tab).
-  ## Only a feed that answers and parses is added, named after the feed's own title when it has one.
-  let previousCursor = SetCursor(LoadCursorW(HINSTANCE(0), IDC_WAIT))
-  let outcome = checkFeed(url, FeedCheckTimeoutSec, DefaultUserAgent, "")
-  discard SetCursor(previousCursor)
-  let problem = feedCheckMessage(outcome.status)
-  if problem.len > 0:
-    gStatus = ""
-    showMessageDialog(gDialog.hwnd, tr("Feed not added"), problem, url)   # not just the status line: it must not be overlooked
-    return
-  let before = cleanFeeds(feedDefs()).len
-  var candidate = feedDefs()
-  candidate.add(FeedDef(url: url, name: outcome.title.splitWhitespace().join(" "), enabled: true))
-  let cleaned = cleanFeeds(candidate)
-  if cleaned.len <= before:   # not addable after all (e.g. a duplicate)
-    gStatus = tr("Not a valid http(s) address – or the feed is already in the list.")
-    return
-  let added = cleaned[^1]
-  gRows.insert(FeedRow(enabled: true, name: toBuffer(added.name, FeedFieldCapacity),
-                       url: toBuffer(added.url, FeedFieldCapacity)), 0)   # on top: visible at once
-  gNewUrl = toBuffer("", FeedFieldCapacity)
-  gStatus = trf("Feed found (“{0}”) – applies with OK.", added.name)
-
-proc addFeed(dialog: GlassDialog) =
-  let url = fromBuffer(gNewUrl).strip()
-  if url.len == 0: return
-  if not addableUrl(url):
-    gStatus = tr("Not a valid http(s) address – or the feed is already in the list.")
-    return
-  gStatus = tr("Checking feed …")
-  dialog.runAfterFrame(proc () = finishAddFeed(url))   # show the status text before the request blocks
+proc feedDefs(rows: seq[FeedRow]): seq[FeedDef] =
+  for r in rows: result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled)
 
 proc drawAiTab(dialog: GlassDialog) =
   if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):
@@ -288,67 +249,17 @@ proc drawCategoriesTab() =
     cursor(14, 278); discard inputMultiline("##excluded", gExcluded, innerWidth, 60)
   endCard()
 
-proc drawFeedsTab(dialog: GlassDialog) =
-  const
-    AddCardHeight = 74'f32
-    ListHeight = ContentHeight - AddCardHeight - 8
-    ScrollbarRoom = 18'f32
-    NameWidth = 150'f32
-    UrlX = 46 + NameWidth + 8
-    DeleteWidth = 32'f32
-  let urlWidth = ContentWidth - 12 - ScrollbarRoom - UrlX - DeleteWidth - 8
-  if beginList("##feedlist", 14, ContentY, ContentWidth, ListHeight):
-    var removeIndex = -1
-    for index in 0 ..< gRows.len:
-      let rowY = 6'f32 + index.float32 * 34
-      cursor(8, rowY); discard checkbox("##on" & $index, gRows[index].enabled)
-      cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, gRows[index].name)
-      cursor(UrlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, gRows[index].url)
-      cursor(UrlX + urlWidth + 8, rowY)
-      if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
-    if gRows.len == 0:
-      cursor(10, 10); textMuted(tr("No feeds – at least one is needed."))
-    if removeIndex >= 0: gRows.delete(removeIndex)   # after the loop: the rows were still being drawn
-  endCard()
-  if beginCard("##addfeed", 14, ContentY + ListHeight + 8, ContentWidth, AddCardHeight):
-    cursor(14, 12); itemWidth(ContentWidth - 28 - 8 - 120); discard input("##newurl", gNewUrl)
-    cursor(ContentWidth - 14 - 120, 12)
-    if button(tr("Add"), 120, 0): addFeed(dialog)
-    cursor(14, 44); help(tr("Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."), ContentWidth - 28)
-  endCard()
+proc okPressed(feeds: seq[FeedRow], feedsChanged: bool): string =
+  if not gSave.isNil: gSave(currentSettings())
+  if not gDaemon.onSave.isNil: gDaemon.onSave(daemonChoice())
+  if feedsChanged and not gSaveFeeds.isNil: gSaveFeeds(feedDefs(feeds))
+  ""
 
-proc drawContents(dialog: GlassDialog) =
-  if beginTabBar("##tabs", 16, TabBarY):
-    if beginTab("Feeds##feeds"):   # fixed ids: the selected tab survives a language switch
-      drawFeedsTab(dialog); endTab()
-    if beginTab(tr("AI & rating") & "##ai"):
-      drawAiTab(dialog); endTab()
-    if beginTab(tr("Categories") & "##categories"):
-      drawCategoriesTab(); endTab()
-    if beginTab(tr("FeedDaemon") & "##daemon"):
-      drawDaemonTab(dialog); endTab()
-    endTabBar()
-
-  # -- status line and footer --------------------------------------------------------------------
-  cursor(18, StatusY); help(gStatus, ClientWidth.float32 - 36)
-
-  let footerY = ClientHeight.float32 - 14 - 32
-  cursor(14, footerY)
+proc footerButtons(dialog: GlassDialog, y: float32) =
+  cursor(14, y)
   if button(tr("Advanced settings…"), 210, 32):
     dialog.runAfterFrame(openAdvanced)   # creating a window inside a frame would paint it re-entrantly
-  cursor(ClientWidth.float32 - 14 - 90 - 8 - 84, footerY)
-  if button("OK", 84, 32):
-    let feeds = cleanFeeds(feedDefs())
-    if feeds.len == 0:
-      gStatus = tr("At least one valid feed is needed (tab “Feeds”).")
-    else:
-      if not gSave.isNil: gSave(currentSettings())
-      if not gDaemon.onSave.isNil: gDaemon.onSave(daemonChoice())
-      if feeds != gOriginalFeeds and not gSaveFeeds.isNil: gSaveFeeds(feeds)
-      dialog.requestClose()
-  sameLine()
-  if button(tr("Cancel"), 90, 32): dialog.requestClose()
-  cursor(14 + 210 + 8, footerY)
+  cursor(14 + 210 + 8, y)
   if button("Debug", 80, 32) and not gGetDebug.isNil:
     showDebugDialog(gDialog.hwnd, gGetDebug())
 
@@ -389,12 +300,6 @@ proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
   gTokenShown = false
   gTestResult = ""
   probeLocal()
-  gOriginalFeeds = feeds
-  gRows = @[]
-  for feed in feeds:
-    gRows.add(FeedRow(enabled: feed.enabled, name: toBuffer(feed.name, FeedFieldCapacity),
-                      url: toBuffer(feed.url, FeedFieldCapacity), category: feed.category))
-  gNewUrl = toBuffer("", FeedFieldCapacity)
   gCategories = categories
   gDraft = ai
   gKeyShown = false
@@ -408,9 +313,25 @@ proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
   gAvoided = toBuffer(ai.avoidedCategories.join("\n"))
   gExcluded = toBuffer(ai.excludedTerms.join("\n"))
   gMinScore = clamp(ai.minScore, 0, 10)
-  gStatus = ""
-  gDialog = openGlassDialog(owner, tr("Settings"), ClientWidth, ClientHeight, 40, false,
-                            drawContents, onClosed = proc () = gOpen = false)
+  var spec = initSettingsSpec(tr("Settings"), ClientWidth, ClientHeight)
+  spec.feedsTitle = tr("Feeds")
+  spec.feeds = feedRows(feeds)
+  spec.feedTexts = feedTexts()
+  spec.userAgent = DefaultUserAgent
+  spec.feedsProblem = proc (title, message, url: string) = showMessageDialog(gDialog.hwnd, title, message, url)
+  spec.noFeedsMessage = tr("At least one valid feed is needed (tab “Feeds”).")
+  spec.okText = "OK"
+  spec.cancelText = tr("Cancel")
+  spec.tabs = @[
+    SettingsTab(id: "ai", title: tr("AI & rating"), draw: drawAiTab),
+    SettingsTab(id: "categories", title: tr("Categories"), draw: proc (dialog: GlassDialog) = drawCategoriesTab()),
+    SettingsTab(id: "daemon", title: tr("FeedDaemon"), draw: drawDaemonTab)]
+  spec.footerLeft = footerButtons
+  spec.onOk = okPressed
+  spec.blocksOwner = false
+  spec.onClosed = proc (accepted: bool) = gOpen = false
+  gWindow = openSettingsWindow(owner, spec)
+  gDialog = gWindow.dialog
 
 proc showSettingsDialog*(owner: HWND, services: SettingsServices) =
   openSettingsDialog(owner, services.ai, services.categories, services.onSave, services.onRerate,

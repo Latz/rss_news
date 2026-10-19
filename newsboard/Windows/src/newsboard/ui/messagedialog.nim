@@ -4,7 +4,7 @@
 
 import winim/lean
 import newsboard/i18n
-import ./glassdialog, ./imguilite
+import glassui/[glassdialog, imguilite]
 
 const
   ClientWidth = 480'i32
