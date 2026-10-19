@@ -51,6 +51,11 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | `Ctrl` + wheel | strength of the glass (opacity of the window surface, 0.25 … 1, steps of 0.05) |
 | `G` | glass on / off (off = opaque window) |
 | `Space` | freeze / continue the layout |
+| `K` | topics collapse into one node each when zoomed out (click opens a topic, `Esc` closes it) |
+| `D` | show / hide the rest (nodes beyond the simulated core) |
+| `L` | label density (cycles) |
+| `E` | minimum edge weight (cycles 0.08 / 0.15 / 0.3 / 0.6) |
+| `M` | minimum mentions per entity (cycles 1 / 2 / 3 / 5) |
 | `R` / `F5` | reload (also happens by itself when the window is activated after 30 min) |
 | `Esc` / click on the background | back to the overview: the view you had before the first click comes back |
 | `Backspace`, `Alt+Left`, mouse back button, **‹ Zurück** | one step back in the history of selections (the view of that moment glides back); the breadcrumb row under the button (`Berlin › AfD › CDU`) jumps to any earlier entity |

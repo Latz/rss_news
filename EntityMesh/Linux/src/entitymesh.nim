@@ -94,6 +94,12 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     of 'n'.ord.cuint, 'N'.ord.cuint: kN
     of 'g'.ord.cuint, 'G'.ord.cuint: kG
     of 'c'.ord.cuint, 'C'.ord.cuint: kC
+    of 'v'.ord.cuint, 'V'.ord.cuint: kV
+    of 'k'.ord.cuint, 'K'.ord.cuint: kK
+    of 'd'.ord.cuint, 'D'.ord.cuint: kD
+    of 'l'.ord.cuint, 'L'.ord.cuint: kL
+    of 'e'.ord.cuint, 'E'.ord.cuint: kE
+    of 'm'.ord.cuint, 'M'.ord.cuint: kM
     of '+'.ord.cuint, '='.ord.cuint, KeyKpAdd: kPlus
     of '-'.ord.cuint, KeyKpSubtract: kMinus
     of '1'.ord.cuint: kType1

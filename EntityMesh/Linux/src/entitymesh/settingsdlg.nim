@@ -1,17 +1,18 @@
 ## The settings window (opened by the gear button): a small modal GTK 4 dialog for the AI integration, the counterpart of
-## Windows/src/entitymesh/settingsdlg.nim. `showAiSettings` returns at once; OK / Cancel / closing the window call `done`.
+## Windows/src/entitymesh/settingsdlg.nim. `showSettings` returns at once; OK / Cancel / closing the window call `done`.
 import std/strutils
 import gtk4, gtkextra
 import entitymesh/[config, aitest, platform]
 
 const InvalidPosition = 0xFFFFFFFF'u32           # GTK_INVALID_LIST_POSITION: nothing selected in a GtkDropDown
 
-type Done = proc (ok: bool, cfg: AiCfg) {.nimcall.}
+type Done = proc (ok: bool, cfg: AiCfg, feeds: seq[FeedCfg]) {.nimcall.}
 
 var
   settingsParent*: pointer                       ## the main window: the dialog is transient for it
   dlg, providerDrop, endpointEntry, modelEntry, modelDrop, keyEntry, onCheck, testButton, resultLabel: pointer
   finished: Done
+  keptFeeds: seq[FeedCfg]                        # the feed list is not editable in this window yet: handed back unchanged
   modelNames: seq[string]
   switching = false                              # widgets are being filled: ignore their change signals
   testThread: Thread[AiCfg]
@@ -113,7 +114,7 @@ proc closeDialog(ok: bool) =
   dlg = nil
   finished = nil
   gtk_window_destroy(d)
-  if cb != nil: cb(ok, cfg)
+  if cb != nil: cb(ok, cfg, keptFeeds)
 
 proc okClicked(button, data: pointer) {.cdecl.} = closeDialog(true)
 proc cancelClicked(button, data: pointer) {.cdecl.} = closeDialog(false)
@@ -122,12 +123,13 @@ proc closeRequested(win, data: pointer): gboolean {.cdecl.} =
   closeDialog(false)
   TrueC                                                      # the window is destroyed by closeDialog
 
-proc showAiSettings*(cur: AiCfg, done: Done) =
-  ## Non-blocking. `done(true, cfg)` after OK, `done(false, cur)` otherwise.
+proc showSettings*(cur: AiCfg, feeds: seq[FeedCfg], done: Done) =
+  ## Non-blocking. `done(true, cfg, feeds)` after OK, `done(false, cur, feeds)` otherwise.
   if dlg != nil:
     gtk_window_present(dlg)
     return
   finished = done
+  keptFeeds = feeds
   dlg = gtk_window_new()
   gtk_window_set_title(dlg, "EntityMesh – Settings: AI")
   gtk_window_set_icon_name(dlg, "de.latz.entitymesh")

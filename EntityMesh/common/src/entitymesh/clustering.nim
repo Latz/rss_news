@@ -3,6 +3,7 @@
 ## its neighbourhood; densely connected groups end up sharing one label. The edge weights are the effective weights of the
 ## snapshot, so decayed relations count less. Runs on the worker thread when a snapshot is built (new articles, reload,
 ## hourly decay) and never in the UI loop. O(iterations * edges), no allocations in the sweeps.
+import std/[tables, algorithm]
 import ./model
 
 const
@@ -102,3 +103,29 @@ proc detectClusters*(n: int, edges: seq[EdgeInfo], adjStart, adjEdge, adjOther: 
   for c in 0 ..< int(k):
     let t = result.top[c][0]
     result.key[c] = if t >= 0 and int(t) < infos.len: infos[t].id else: int64(c)
+
+type
+  ClusterLink* = object        ## the summed weight of the edges between two different clusters
+    a*, b*: int32              ## cluster ids, a < b
+    w*: float32
+
+proc clusterLinks*(edges: seq[EdgeInfo], cluster: seq[int32], shown: seq[bool], relOn: array[RelKind, bool],
+                   minW: float32): seq[ClusterLink] =
+  ## Edges between two shown nodes of different clusters, of a relation kind that is switched on and at least `minW`
+  ## strong, summed per cluster pair; strongest first (ties: smaller ids). Used for the collapsed overview.
+  var sums = initTable[int64, float32]()
+  for e in edges:
+    let a = int(e.a)
+    let b = int(e.b)
+    if a >= cluster.len or b >= cluster.len or e.w < minW or not relOn[e.kind]: continue
+    if (shown.len > 0 and (not shown[a] or not shown[b])): continue
+    var ca = cluster[a]
+    var cb = cluster[b]
+    if ca < 0 or cb < 0 or ca == cb: continue
+    if ca > cb: swap(ca, cb)
+    sums.mgetOrPut((int64(ca) shl 32) or int64(cb), 0'f32) += e.w
+  for k, w in sums:
+    result.add ClusterLink(a: int32(k shr 32), b: int32(k and 0xFFFFFFFF'i64), w: w)
+  result.sort(proc (x, y: ClusterLink): int =
+    let c = cmp(y.w, x.w)
+    if c != 0: c elif x.a != y.a: cmp(x.a, y.a) else: cmp(x.b, y.b))

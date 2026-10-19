@@ -38,6 +38,12 @@ proc keyOf(vk: int): Key =
   of 0x4E: kN                                             # N
   of 0x47: kG                                             # G
   of 0x43: kC                                             # C
+  of 0x56: kV                                             # V
+  of 0x4B: kK                                             # K
+  of 0x44: kD                                             # D
+  of 0x4C: kL                                             # L
+  of 0x45: kE                                             # E
+  of 0x4D: kM                                             # M
   of VK_BACK: kBackspace
   of VK_ESCAPE: kEscape
   of VK_ADD, VK_OEM_PLUS: kPlus

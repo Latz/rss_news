@@ -85,7 +85,7 @@ type
     kind*: RelKind
     dir*: int8
 
-  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckPath, ckQuit
+  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckFeedsReload, ckPath, ckQuit
   Cmd* = object                ## UI -> worker
     kind*: CmdKind
     entityId*: int64

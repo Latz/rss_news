@@ -1,189 +1,199 @@
-## The settings window (opened by the gear button): a small modal dialog of native controls for the AI integration.
-## showAiSettings blocks in its own message loop until the dialog is closed.
-import std/strutils
+## The settings window (opened by the gear button): a glass dialog (glassui, Dear ImGui over a DX11 swapchain) with the
+## tabs Feed, AI and About, in the style of Newsboard's settings. The Feed tab is the feed list editor shared by all
+## programs (glassui/feededitor). `showSettings` returns at once; OK / Cancel / closing the window call `done`.
+import std/[strutils, atomics]
 import winim/lean
-import winim/inc/shellapi
+import glassui/settingswindow
 import entitymesh/[config, aitest, platform]
 
 const
-  idProv = 101
-  idEndpoint = 102
-  idModel = 103
-  idKey = 104
-  idOn = 105
-  idTest = 106
-  idPrice = 107
-  wmTestDone = WM_APP + 1
-  cls = L"EntityMeshSettings"
+  ClientWidth = 640'i32
+  ClientHeight = 530'i32
+  ContentWidth = ClientWidth.float32 - 28    # the frame (glassui/settingswindow) gives ContentY, tab bar, footer
+  ContentHeight = 364'f32
+  FieldX = 130'f32             # fields inside a card (card-local), labels at 14
+  FieldWidth = ContentWidth - FieldX - 14
+  ShowIcon = "\xEE\x9E\xB3"    # Segoe MDL2 Assets U+E7B3 (eye): click to show the key
+  HideIcon = "\xEE\xB4\x9A"    # U+ED1A (eye crossed out)
+  UserAgent = "EntityMesh/0.1"
+  ProviderLabels = ["Anthropic (Claude)", "OpenAI-compatible", "Google Gemini", "Mistral"]
+  aboutVersion = block:
+    var v = "?"
+    for l in staticRead("../../entitymesh.nimble").splitLines:
+      if l.startsWith("version"): v = l.split('"')[1]
+    v
+
+type Done = proc (ok: bool, cfg: AiCfg, feeds: seq[FeedCfg]) {.nimcall.}
 
 var
-  dlgDone, dlgOk: bool
-  owner: HWND
-  cProv, cEndpoint, cModel, cKey, cOn, cTest, cResult, dlgWnd: HWND
-  dlgCfg: AiCfg
-  testThread: Thread[AiCfg]
-  testBusy: bool
-  testMsg: string                                # written by the test thread before it posts wmTestDone
-  testModels: seq[string]
-  testProvider: string
+  gWindow: SettingsWindow      # the frame: tab bar, feed list, status line, OK / Cancel
+  gOpen: bool
+  gDone: Done
+  gCur: AiCfg                  # what the window was opened with (handed back on Cancel)
+  gCurFeeds: seq[FeedCfg]
+  gResult: tuple[ok: bool, cfg: AiCfg, feeds: seq[FeedCfg]]
+  gProvider: int
+  gEnabled: bool
+  gEndpoint, gModel, gKey: string        # fixed-size edit buffers (imguilite.toBuffer)
+  gKeyShown: bool
+  gModels: seq[string]                   # the model list of the provider (from the last successful test)
+  gTestThread: Thread[AiCfg]
+  gTestState: Atomic[int]                # 0 idle, 1 running, 2 finished (result in gTestMsg / gTestModels)
+  gTestMsg: string                       # written by the test thread before it sets gTestState to 2
+  gTestModels: seq[string]
+  gTestProvider: string
+  gTestResult: string                    # the verdict shown next to the button ("" = none yet)
+  gTestOk: bool
 
-proc getText(h: HWND): string =
-  let n = int(GetWindowTextLengthW(h))
-  if n == 0: return ""
-  var buf = newSeq[uint16](n + 1)
-  GetWindowTextW(h, cast[LPWSTR](addr buf[0]), int32(n + 1))
-  $cast[LPWSTR](addr buf[0])
-
-proc providerOf(): string = AiProviders[max(0, int(SendMessageW(cProv, CB_GETCURSEL, 0, 0)))]
+proc providerName(): string = AiProviders[clamp(gProvider, 0, AiProviders.high)]
 
 proc currentCfg(): AiCfg =
-  AiCfg(enabled: SendMessageW(cOn, BM_GETCHECK, 0, 0) == BST_CHECKED, provider: providerOf(),
-        endpoint: getText(cEndpoint).strip(), model: getText(cModel).strip(), apiKey: getText(cKey).strip())
+  AiCfg(enabled: gEnabled, provider: providerName(), endpoint: fromBuffer(gEndpoint).strip(),
+        model: fromBuffer(gModel).strip(), apiKey: fromBuffer(gKey).strip())
+
+proc rowsOf(feeds: seq[FeedCfg]): seq[FeedRow] =
+  for f in feeds: result.add FeedRow(url: f.url, name: f.name, enabled: f.enabled)
+
+proc feedsOf(rows: seq[FeedRow]): seq[FeedCfg] =
+  for r in rows: result.add FeedCfg(url: r.url, name: r.name, enabled: r.enabled)
 
 proc testMain(c: AiCfg) {.thread.} =
   {.cast(gcsafe).}:
-    (testMsg, testModels) = testConnection(c)
-    discard PostMessageW(dlgWnd, wmTestDone, 0, 0)
-
-proc fillModels(models: seq[string], keep: string) =
-  SendMessageW(cModel, CB_RESETCONTENT, 0, 0)
-  for m in models: SendMessageW(cModel, CB_ADDSTRING, 0, cast[LPARAM](winstrConverterStringToLPWSTR(m)))
-  SetWindowTextW(cModel, keep)
+    (gTestMsg, gTestModels) = testConnection(c)
+    gTestState.store(2)
 
 proc startTest() =
-  if testBusy: return
-  testBusy = true
-  testProvider = providerOf()
-  EnableWindow(cTest, FALSE)
-  SetWindowTextW(cTest, "Testing…")
-  SetWindowTextW(cResult, "")
-  createThread(testThread, testMain, currentCfg())
+  if gTestState.load() != 0: return
+  gTestResult = ""
+  gTestProvider = providerName()
+  gTestState.store(1)
+  createThread(gTestThread, testMain, currentCfg())
 
-proc finish(h: HWND, ok: bool) =
-  if ok:
-    dlgCfg = currentCfg()
-    if dlgCfg.endpoint.len == 0: dlgCfg.endpoint = aiDefaultEndpoint(dlgCfg.provider)
-  dlgOk = ok
-  EnableWindow(owner, TRUE)                      # before the destroy, so the owner gets the focus back
-  DestroyWindow(h)
+proc collectTest() =
+  ## Draw thread: takes over the verdict of a finished test.
+  joinThread(gTestThread)
+  gTestResult = gTestMsg
+  gTestOk = gTestMsg.startsWith("OK")
+  if gTestModels.len > 0:
+    saveAiModels(gTestProvider, gTestModels)          # remembered for the next time the window opens
+    if providerName() == gTestProvider: gModels = gTestModels
+  gTestState.store(0)
 
-proc dlgProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
-  case msg
-  of WM_COMMAND:
-    let id = int(LOWORD(wp))
-    let code = int(HIWORD(wp))
-    if id == IDOK: finish(h, true)
-    elif id == IDCANCEL: finish(h, false)
-    elif id == idTest: startTest()
-    elif id == idPrice: discard ShellExecuteW(0, "open", aiPricingUrl(providerOf()), nil, nil, SW_SHOWNORMAL)
-    elif id == idProv and code == CBN_SELCHANGE:
-      # a provider switch swaps the endpoint / model only while they still hold the other one's defaults
-      let p = providerOf()
-      let ep = getText(cEndpoint).strip()
-      var epDefault = ep.len == 0
-      for q in AiProviders:
-        if ep == aiDefaultEndpoint(q): epDefault = true
-      if epDefault: SetWindowTextW(cEndpoint, aiDefaultEndpoint(p))
-      fillModels(loadAiModels(p), "")                     # a model of the other provider is of no use
-      SetWindowTextW(cResult, "")
-    return 0
-  of wmTestDone:
-    joinThread(testThread)
-    testBusy = false
-    SetWindowTextW(cResult, testMsg)
-    if testModels.len > 0:
-      saveAiModels(testProvider, testModels)               # remembered for the next time the dialog opens
-      if providerOf() == testProvider: fillModels(testModels, getText(cModel))
-    SetWindowTextW(cTest, "Test connection")
-    EnableWindow(cTest, TRUE)
-    return 0
-  of WM_CLOSE:
-    finish(h, false)
-    return 0
-  of WM_DESTROY:
-    dlgDone = true
-    return 0
-  else: discard
-  DefWindowProcW(h, msg, wp, lp)
+proc providerChanged() =
+  ## A provider switch swaps the endpoint only while it still holds a provider's default; the model of the other provider
+  ## is of no use.
+  let p = providerName()
+  let ep = fromBuffer(gEndpoint).strip()
+  var epDefault = ep.len == 0
+  for q in AiProviders:
+    if ep == aiDefaultEndpoint(q): epDefault = true
+  if epDefault: gEndpoint = toBuffer(aiDefaultEndpoint(p), 512)
+  gModels = loadAiModels(p)
+  gModel = toBuffer("", 512)
+  gTestResult = ""
 
-proc showAiSettings*(parent: HWND, cur: AiCfg, scale: float32): tuple[ok: bool, cfg: AiCfg] =
-  ## Modal. ok = the user pressed OK (cfg is then the new configuration).
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(wc))
-  wc.lpfnWndProc = dlgProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
-  wc.lpszClassName = cls
-  RegisterClassExW(addr wc)                      # fails harmlessly with "already exists" on later calls
+proc label(t: string, y: float32) =
+  cursor(14, y + 5)
+  imguilite.text(t)
 
-  proc s(v: int): int32 = int32(float32(v) * scale)
-  var rc = RECT(left: 0, top: 0, right: s(450), bottom: s(330))
-  AdjustWindowRectEx(addr rc, WS_CAPTION or WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME)
-  var pr: RECT
-  GetWindowRect(parent, addr pr)
-  let w = rc.right - rc.left
-  let h = rc.bottom - rc.top
-  let x = pr.left + ((pr.right - pr.left) - w) div 2
-  let y = pr.top + ((pr.bottom - pr.top) - h) div 2
-  owner = parent
-  testBusy = false
-  dlgDone = false
-  dlgOk = false
-  let dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, cls, "Settings – AI", WS_CAPTION or WS_SYSMENU or WS_POPUP or WS_VISIBLE,
-    x, y, w, h, parent, 0, wc.hInstance, nil)
-  if dlg == 0: return (false, cur)
-  dlgWnd = dlg
-  let font = CreateFontW(-s(15), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, "Segoe UI")
+proc drawAiTab(dialog: GlassDialog) =
+  if gTestState.load() == 2: collectTest()
+  if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):
+    label("Provider", 14)
+    cursor(FieldX, 14); itemWidth(FieldWidth)
+    var chosen = gProvider
+    if combo("##provider", ProviderLabels, chosen) and chosen != gProvider:
+      gProvider = chosen
+      providerChanged()
 
-  proc mk(cn, text: string, style: DWORD, id, x, y, w, hh: int, ex: DWORD = 0): HWND =
-    result = CreateWindowExW(ex, cn, text, WS_CHILD or WS_VISIBLE or style, s(x), s(y), s(w), s(hh), dlg, HMENU(id),
-                             wc.hInstance, nil)
-    SendMessageW(result, WM_SETFONT, cast[WPARAM](font), 1)
-  discard mk("STATIC", "Provider", 0, 0, 16, 24, 110, 20)
-  discard mk("STATIC", "Endpoint", 0, 0, 16, 62, 110, 20)
-  discard mk("STATIC", "Model", 0, 0, 16, 100, 110, 20)
-  discard mk("STATIC", "API key", 0, 0, 16, 138, 110, 20)
-  cProv = mk("COMBOBOX", "", WS_TABSTOP or CBS_DROPDOWNLIST, idProv, 130, 20, 300, 120)
-  SendMessageW(cProv, CB_ADDSTRING, 0, cast[LPARAM](winstrConverterStringToLPWSTR("Anthropic (Claude)")))
-  SendMessageW(cProv, CB_ADDSTRING, 0, cast[LPARAM](winstrConverterStringToLPWSTR("OpenAI-compatible")))
-  SendMessageW(cProv, CB_ADDSTRING, 0, cast[LPARAM](winstrConverterStringToLPWSTR("Google Gemini")))
-  SendMessageW(cProv, CB_ADDSTRING, 0, cast[LPARAM](winstrConverterStringToLPWSTR("Mistral")))
-  SendMessageW(cProv, CB_SETCURSEL, WPARAM(max(0, AiProviders.find(cur.provider))), 0)
-  cEndpoint = mk("EDIT", cur.endpoint, WS_TABSTOP or ES_AUTOHSCROLL, idEndpoint, 130, 58, 300, 24, WS_EX_CLIENTEDGE)
-  cModel = mk("COMBOBOX", cur.model, WS_TABSTOP or CBS_DROPDOWN or CBS_AUTOHSCROLL or WS_VSCROLL, idModel, 130, 96, 266, 220)
-  discard mk("BUTTON", "i", WS_TABSTOP or BS_PUSHBUTTON, idPrice, 404, 96, 26, 24)   # opens the provider's price list
-  cKey = mk("EDIT", cur.apiKey, WS_TABSTOP or ES_AUTOHSCROLL or ES_PASSWORD, idKey, 130, 134, 300, 24, WS_EX_CLIENTEDGE)
-  fillModels(loadAiModels(cur.provider), cur.model)
-  cOn = mk("BUTTON", "Use AI to rate entities", WS_TABSTOP or BS_AUTOCHECKBOX, idOn, 130, 174, 300, 22)
-  SendMessageW(cOn, BM_SETCHECK, WPARAM(if cur.enabled: BST_CHECKED else: BST_UNCHECKED), 0)
-  cResult = mk("STATIC", "", 0, 0, 130, 206, 310, 36)
-  discard mk("STATIC", "The key is stored encrypted for this Windows user (DPAPI) in settings.json.", 0, 0, 16, 252, 420, 18)
-  cTest = mk("BUTTON", "Test connection", WS_TABSTOP or BS_PUSHBUTTON, idTest, 16, 282, 130, 28)
-  discard mk("BUTTON", "OK", WS_TABSTOP or BS_DEFPUSHBUTTON, IDOK, 262, 282, 84, 28)
-  discard mk("BUTTON", "Cancel", WS_TABSTOP or BS_PUSHBUTTON, IDCANCEL, 352, 282, 84, 28)
+    label("Endpoint", 52)
+    cursor(FieldX, 52); itemWidth(FieldWidth); discard input("##endpoint", gEndpoint)
 
-  EnableWindow(parent, FALSE)
-  SetFocus(cEndpoint)
-  var m: MSG
-  while not dlgDone:
-    let r = GetMessageW(addr m, 0, 0, 0)
-    if r <= 0:
-      if r == 0: PostQuitMessage(int32(m.wParam))   # WM_QUIT: pass it on to the main loop
-      if not dlgDone:
-        EnableWindow(parent, TRUE)
-        DestroyWindow(dlg)
-      break
-    if IsDialogMessageW(dlg, addr m) == 0:
-      TranslateMessage(addr m)
-      DispatchMessageW(addr m)
-  if testBusy: joinThread(testThread)             # a test still in flight (at most its 10 s timeout)
-  testBusy = false
-  DeleteObject(font)
-  SetForegroundWindow(parent)
-  if dlgOk: (true, dlgCfg) else: (false, cur)
+    label("Model", 90)
+    cursor(FieldX, 90)
+    if gModels.len > 0: discard inputCombo("##model", gModel, gModels, FieldWidth - 104)
+    else:
+      itemWidth(FieldWidth - 104); discard input("##model", gModel)
+    cursor(FieldX + FieldWidth - 96, 90)
+    if button("Prices", 96, 0): openUrl(aiPricingUrl(providerName()))
 
-proc showAiSettings*(cur: AiCfg, done: proc (ok: bool, cfg: AiCfg) {.nimcall.}) =
-  ## The interface common/src/entitymesh/app.nim uses: modal, `done` is called when the dialog is closed.
-  let (ok, cfg) = showAiSettings(gHwnd, cur, gScale)
-  done(ok, cfg)
+    label("API key", 128)
+    cursor(FieldX, 128); itemWidth(FieldWidth - 48); discard input("##key", gKey, password = not gKeyShown)
+    cursor(FieldX + FieldWidth - 40, 128)
+    if button((if gKeyShown: HideIcon else: ShowIcon) & "##keyeye", 40, 0): gKeyShown = not gKeyShown
+    cursor(FieldX, 158); help("Stored encrypted for this Windows user (DPAPI) in settings.json.", FieldWidth)
+
+    cursor(FieldX, 196); discard checkbox("Use AI to rate entities", gEnabled)
+
+    cursor(ContentWidth - 14 - 150, 240)
+    if gTestState.load() == 1:
+      discard button("Testing …##test", 150, 32)
+      requestFrames(gWindow.dialog, 1)
+    elif button("Test connection##test", 150, 32):
+      startTest()
+    if gTestResult.len > 0:
+      cursor(14, 245); textStatus(gTestResult, gTestOk, ContentWidth - 14 - 150 - 14 - 14)
+  endCard()
+
+proc drawAboutTab(dialog: GlassDialog) =
+  if beginCard("##about", 14, ContentY, ContentWidth, ContentHeight):
+    cursor(14, 16); imguilite.text("EntityMesh")
+    cursor(14, 42); textMuted("Version " & aboutVersion)
+    cursor(14, 80)
+    textWrapped("A knowledge-graph viewer for the entities in your news feeds: who and what appears together, and how strongly.",
+                ContentWidth - 28)
+    cursor(14, 150); imguilite.text("Data folder")
+    cursor(14, 174); textWrapped(dataDir(), ContentWidth - 28)
+    cursor(14, 222)
+    if button("Open data folder", 170, 32): openUrl(dataDir())
+  endCard()
+
+proc okPressed(feeds: seq[FeedRow], feedsChanged: bool): string =
+  var cfg = currentCfg()
+  if cfg.endpoint.len == 0: cfg.endpoint = aiDefaultEndpoint(cfg.provider)
+  gResult = (true, cfg, feedsOf(feeds))
+  ""
+
+proc closed() =
+  if gTestState.load() != 0:
+    joinThread(gTestThread)                      # a test still in flight (at most its 10 s timeout)
+    gTestState.store(0)
+  gOpen = false
+  let done = gDone
+  gDone = nil
+  if done != nil:
+    if gResult.ok: done(true, gResult.cfg, gResult.feeds)
+    else: done(false, gCur, gCurFeeds)
+
+proc showSettings*(cur: AiCfg, feeds: seq[FeedCfg], done: Done) =
+  ## Non-blocking (modal for the main window). `done(true, cfg, feeds)` after OK, `done(false, cur, feeds)` otherwise.
+  if gOpen:
+    discard SetForegroundWindow(gWindow.dialog.hwnd)
+    return
+  gOpen = true
+  gDone = done
+  gCur = cur
+  gCurFeeds = feeds
+  gResult = (false, cur, feeds)
+  gProvider = max(0, AiProviders.find(cur.provider))
+  gEnabled = cur.enabled
+  gEndpoint = toBuffer(cur.endpoint, 512)
+  gModel = toBuffer(cur.model, 512)
+  gKey = toBuffer(cur.apiKey, 512)
+  gKeyShown = false
+  gModels = loadAiModels(cur.provider)
+  gTestResult = ""
+  gTestState.store(0)
+  let st = loadSettings()
+  var spec = initSettingsSpec("Settings", ClientWidth, ClientHeight)
+  spec.blocksOwner = true
+  spec.feeds = rowsOf(feeds)
+  spec.userAgent = UserAgent
+  spec.noFeedsMessage = "At least one valid feed is needed (tab “Feeds”)."
+  spec.tabs = @[SettingsTab(id: "ai", title: "AI", draw: drawAiTab),
+                SettingsTab(id: "about", title: "About", draw: drawAboutTab)]
+  spec.idleStatus = (if st.useDaemon: "Fetching: feed daemon when running, else built-in" else: "Fetching: built-in only") &
+                    " · every " & $st.refreshMinutes & " min · articles up to " & $st.maxAgeDays & " days old"
+  spec.onOk = okPressed
+  spec.onClosed = proc (accepted: bool) = closed()
+  gWindow = openSettingsWindow(gHwnd, spec)

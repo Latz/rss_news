@@ -8,7 +8,7 @@
 ## (drawing primitives). The window is event driven: while the layout is moving every frame asks for the next one
 ## (requestRedraw), once it has settled nothing is drawn and the process idles at 0% CPU.
 import std/[math, strutils, unicode, times, os, algorithm]
-import ./[model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
+import ./[clustering, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
 import entitymesh/[platform, gfx, settingsdlg]        # per platform (Windows/src, Linux/src)
 
 const
@@ -17,6 +17,9 @@ const
   botH = 54'f32
   MinZoom = 0.03'f32
   MaxZoom = 12'f32
+  ListW = 270'f32                # the entity list of the default view
+  RowH = 24'f32
+  EgoMax = 14                    # neighbours shown around the selected entity
   FitNodes = 400                 # F / the first view frame this many of the strongest nodes: all 25k would shrink the hubs to specks
   RevealZoom = 0.9'f32           # the satellites (nodes beyond the simulated core) fade in from this zoom on, fully 0.3 later
   StaleSnapshotSec = 1800
@@ -46,7 +49,7 @@ type
     path: Color
   P2 = tuple[x, y: float32]
 
-  HitKind = enum hkNode, hkUrl, hkType, hkBack, hkCrumb, hkGear
+  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkBack, hkCrumb, hkGear
   Hit = object
     r: Box
     kind: HitKind
@@ -92,7 +95,12 @@ var
   hover = -1
   selected = -1
   selectedId = -1'i64
-  typeOn: array[EntityType, bool] = [true, true, true, true, true]
+  typeOn: array[EntityType, bool] = [true, true, false, false, false]   # default: only ORG + PERSON (keys 1-5)
+  relOn: array[RelKind, bool] = [false, true, true, true]              # default: only the relations that say something
+  density = 0.6'f32                  # label budget factor (key L)
+  showDetail = false                 # the satellites (nodes beyond the simulated core) are shown (key D)
+  edgeTheta = PruneTheta             # edges below this weight are not drawn (key E)
+  minMentions = 2'i32                # entities mentioned fewer times are hidden (key M)
   mouseX, mouseY = 0'f32
   drag = dgNone
   dragNode = -1
@@ -128,6 +136,14 @@ var
   clusterSelKey = -1'i64             # ... remembered by the key of the cluster, survives a new snapshot
   hoverCluster = -1                  # the cluster whose bubble is under the mouse (no node there)
   hullOf: seq[seq[float32]]          # per cluster: the inner bubble polygon of the last frame (x,y pairs; empty = not drawn)
+  egoMode = true                     # default view: entity list + the neighbourhood of the selected one (key V: the full graph)
+  listTop = 0                        # first visible row of the entity list
+  listSel = -2                       # the selection the list was last scrolled to
+  collapseOn = true                  # zoomed out, a topic is one big node (key K); a click opens it
+  fitZoom = 1'f32                    # the zoom of the last fit: the collapsed overview ends a bit beyond it
+  blobs: seq[tuple[c: int, x, y, r: float32, n: int]]   # the collapsed topics of the last frame (screen coordinates)
+  links: seq[ClusterLink]            # the edges between topics, summed (cached until the nodes or filters change)
+  linksDirty = true
   hullPts, hullTmp, hullRing: seq[P2]   # scratch for the hulls
   clusterStart, clusterFill, clusterNodes: seq[int32]   # per frame: the drawn nodes grouped by cluster (counting sort)
   pf: PathFinder                     # bridge search: Ctrl+click on a second node shows the strongest chain from the selected one
@@ -186,6 +202,7 @@ proc fitView(snap = false) =
   let availW = max(100'f32, plotRight() - 60)
   let availH = max(100'f32, winH - topH - botH - 20)
   tZoom = clamp(min(availW / max(x1 - x0, 60'f32), availH / max(y1 - y0, 60'f32)), MinZoom, 2.5'f32)
+  fitZoom = tZoom
   tPanX = 30 + availW / 2 - (x0 + x1) / 2 * tZoom
   tPanY = topH + 10 + availH / 2 - (y0 + y1) / 2 * tZoom
   if snap:
@@ -216,13 +233,14 @@ proc stepAnim(): bool =
   else: fade = want
 
 proc rebuildShown() =
+  linksDirty = true
   shown.setLen(g.n)
-  for i in 0 ..< g.n: shown[i] = typeOn[g.info[i].kind]
+  for i in 0 ..< g.n: shown[i] = typeOn[g.info[i].kind] and g.info[i].mentions >= minMentions
 
 proc startSim(heat = 0'f32) =
   ## The simulation advances inside appRender: a frame is paced by the display, and while the layout sleeps no frame
   ## is requested (the window idles).
-  if frozen or g.n == 0: return
+  if frozen or g.n == 0 or egoMode: return
   if heat > 0: g.kick(heat)                               # a snapshot has already kicked with its own heat
   simRunning = true
   requestRedraw()
@@ -335,6 +353,29 @@ proc applyState(e: NavState) =
   else:
     tZoom = e.zoom; tPanX = e.panX; tPanY = e.panY
     animView = true
+
+proc overviewMode(): bool =
+  ## Zoomed out without a selection, chain or topic focus: every topic is drawn as one node (see drawCollapsed).
+  collapseOn and clustersOn and g.clusterKey.len > 0 and selected < 0 and not pathOn and clusterSel < 0 and
+    zoom < fitZoom * 1.7'f32
+
+proc zoomToCluster(c: int) =
+  ## Target view: the members of topic c, as large as fits.
+  var x0, y0 = 1e30'f32
+  var x1, y1 = -1e30'f32
+  for i in 0 ..< g.n:
+    if g.cluster[i] == int32(c) and shown[i]:
+      x0 = min(x0, g.x[i]); x1 = max(x1, g.x[i])
+      y0 = min(y0, g.y[i]); y1 = max(y1, g.y[i])
+  if x1 < x0: return
+  let availW = max(100'f32, plotRight() - 80)
+  let availH = max(100'f32, winH - topH - botH - 40)
+  tZoom = clamp(min(availW / max(x1 - x0, 60'f32), availH / max(y1 - y0, 60'f32)), MinZoom, 2.5'f32)
+  tPanX = 40 + availW / 2 - (x0 + x1) / 2 * tZoom
+  tPanY = topH + 20 + availH / 2 - (y0 + y1) / 2 * tZoom
+  autoFit = false
+  followSel = false
+  animView = true
 
 proc select(i: int, record = true) =
   ## record: the state that is left goes on the history ("back"). i < 0 = overview.
@@ -492,16 +533,19 @@ proc drawGear() =
   strokeCircle(cx, cy, 6.5, 2.4, c)
   hits.add Hit(r: rect(x, y, sz, sz), kind: hkGear)
 
-proc settingsDone(ok: bool, cfg: AiCfg) =
+proc settingsDone(ok: bool, cfg: AiCfg, feeds: seq[FeedCfg]) =
   if ok:
     ai = cfg
     saveAi(ai)
     sendCmd(Cmd(kind: ckAiReload))
+    if feeds != loadFeeds():
+      saveFeeds(feeds)
+      sendCmd(Cmd(kind: ckFeedsReload))
     status = if ai.enabled and ai.apiKey.len > 0: "AI: " & ai.model & " – rating…" else: "AI off"
   requestRedraw()
 
 proc openSettings() =
-  showAiSettings(ai, settingsDone)
+  showSettings(ai, loadFeeds(), settingsDone)
 
 proc clusterSlot(c: int): int =
   ## Palette index of cluster c: its key (the entity id of its strongest member) mod the palette size, so a topic keeps
@@ -591,7 +635,11 @@ proc drawClusters(fc: int) =
 proc clusterAt(x, y: float32): int =
   ## The cluster whose bubble contains the point (the smallest outline wins: a small topic inside a big one); -1 = none.
   result = -1
-  if not clustersOn or x > plotRight() or y < topH or y > winH - botH + 10: return
+  if egoMode or not clustersOn or x > plotRight() or y < topH or y > winH - botH + 10: return
+  if overviewMode():
+    for b in blobs:
+      if (x - b.x) * (x - b.x) + (y - b.y) * (y - b.y) <= (b.r + 4) * (b.r + 4): return b.c
+    return
   var bestLen = high(int)
   for c in 0 ..< hullOf.len:
     let h = hullOf[c]
@@ -608,7 +656,191 @@ proc clusterAt(x, y: float32): int =
       result = c
       bestLen = n
 
+proc drawCollapsed() =
+  ## Overview: one node per topic (size = entities, position = their centre of mass) with its strongest entity and
+  ## count, and the summed relations between the topics as lines. Nodes outside any topic are left out.
+  let nc = g.clusterKey.len
+  blobs.setLen(0)
+  hullOf.setLen(0)
+  vis.setLen(0); vis.setLen(g.n)                            # nothing to pick among the single nodes
+  visList.setLen(0)
+  g.visSat.setLen(0)
+  g.visSatOk = true
+  var sumX, sumY, sumW = newSeq[float32](nc)
+  var cnt = newSeq[int](nc)
+  for i in 0 ..< g.n:
+    let c = int(g.cluster[i])
+    if c < 0 or c >= nc or not shown[i]: continue
+    let wt = float32(max(1'i32, g.info[i].mentions))
+    sumX[c] += g.x[i] * wt; sumY[c] += g.y[i] * wt; sumW[c] += wt
+    inc cnt[c]
+  for c in 0 ..< nc:
+    if cnt[c] == 0: continue
+    blobs.add (c, sx(sumX[c] / sumW[c]), sy(sumY[c] / sumW[c]), clamp(9'f32 + 5.5'f32 * sqrt(float32(cnt[c])), 12'f32, 58'f32), cnt[c])
+  var slotOf = newSeq[int](nc)
+  for c in 0 ..< nc: slotOf[c] = -1
+  for k, b in blobs: slotOf[b.c] = k
+  if linksDirty:
+    links = clusterLinks(g.edges, g.cluster, shown, relOn, edgeTheta)
+    linksDirty = false
+  if links.len > 0:
+    let top = links[0].w
+    var drawn = 0
+    for l in links:
+      if drawn >= 150: break
+      let ka = slotOf[int(l.a)]
+      let kb = slotOf[int(l.b)]
+      if ka < 0 or kb < 0: continue
+      let s = sqrt(l.w / top)
+      line(blobs[ka].x, blobs[ka].y, blobs[kb].x, blobs[kb].y, 0.6'f32 + 3.4'f32 * s, withAlpha(theme.dim, 0.12'f32 + 0.35'f32 * s))
+      inc drawn
+  for b in blobs:
+    let col = theme.cluster[clusterSlot(b.c)]
+    fillCircle(b.x, b.y, b.r + 7, withAlpha(col, 0.14))
+    fillCircle(b.x, b.y, b.r, withAlpha(col, if b.c == hoverCluster: 0.95'f32 else: 0.78'f32))
+    if b.c == hoverCluster: strokeCircle(b.x, b.y, b.r + 1.5, 2, theme.accent)
+  placed.setLen(0)
+  var order: seq[int]
+  for k in 0 ..< blobs.len: order.add k
+  order.sort(proc (a, b: int): int = cmp(blobs[b].n, blobs[a].n))
+  for k in order:
+    let b = blobs[k]
+    let top = g.clusterTop[b.c][0]
+    if top < 0 or int(top) >= g.n: continue
+    let text = clip(g.info[top].name, 22) & " · " & $b.n
+    let w = approxW(text, 12) + 10
+    let r = rect(b.x - w / 2, b.y + b.r + 4, w, 17)
+    var free = true
+    for p in placed:
+      if r.left < p.right and r.right > p.left and r.top < p.bottom and r.bottom > p.top:
+        free = false
+        break
+    if not free: continue
+    placed.add r
+    fill(r, 4, withAlpha(theme.bg, 0.72'f32))
+    drawText(text, fLabelB, r, theme.text)
+
+proc drawEgo(now: int64) =
+  ## Default view: a ranked list of the entities on the left; the selected one in the middle with its strongest relations
+  ## on a ring around it (fixed layout, nothing moves). Clicking a neighbour or a row selects it.
+  vis.setLen(0); vis.setLen(g.n)
+  visList.setLen(0)
+  g.visSat.setLen(0)
+  g.visSatOk = true
+  hullOf.setLen(0)
+  blobs.setLen(0)
+  # ---- list
+  let lx = 18'f32
+  let ly = topH + 24
+  let lh = max(RowH, winH - botH - ly - 6)
+  let rowsFit = max(1, int(lh / RowH))
+  var rows: seq[int32]
+  for i in 0 ..< g.n:
+    if shown[i]: rows.add int32(i)
+  if selected != listSel:
+    listSel = selected
+    if selected >= 0:
+      let k = rows.find(int32(selected))
+      if k >= 0 and (k < listTop or k >= listTop + rowsFit): listTop = max(0, k - rowsFit div 2)
+  listTop = clamp(listTop, 0, max(0, rows.len - rowsFit))
+  drawT("ENTITIES · " & $rows.len, fSmall, lx, topH + 2, ListW, 16, theme.faint)
+  fill(rect(lx - 6, ly - 4, ListW + 12, lh + 8), 8, withAlpha(theme.panel, 0.55'f32))
+  for k in listTop ..< min(rows.len, listTop + rowsFit):
+    let i = int(rows[k])
+    let y = ly + float32(k - listTop) * RowH
+    let r = rect(lx, y, ListW, RowH)
+    let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY < r.bottom
+    if i == selected: fill(r, 5, withAlpha(theme.accent, 0.16'f32))
+    elif over: fill(r, 5, withAlpha(theme.dim, 0.12'f32))
+    fillCircle(lx + 11, y + RowH / 2, 4.5, theme.node[g.info[i].kind])
+    drawT(clip(g.info[i].name, 30), fBody, lx + 24, y + 2, ListW - 80, 20, if i == selected: theme.text else: theme.dim)
+    drawT($g.info[i].mentions, fRight, lx + ListW - 52, y + 4, 46, 16, theme.faint)
+    hits.add Hit(r: r, kind: hkNode, idx: i)
+  if rows.len > rowsFit:
+    let th = max(20'f32, lh * float32(rowsFit) / float32(rows.len))
+    let ty = ly + (lh - th) * float32(listTop) / float32(rows.len - rowsFit)
+    fill(rect(lx + ListW + 1, ty, 3, th), 1.5, withAlpha(theme.dim, 0.4'f32))
+  # ---- the neighbourhood
+  let ax0 = lx + ListW + 40
+  let ax1 = plotRight() - 24
+  let ay0 = topH + 8
+  let ay1 = winH - botH - 8
+  if selected < 0 or selected >= g.n or ax1 - ax0 < 200:
+    if ax1 - ax0 >= 200:
+      drawT("Pick an entity on the left to see what it is connected to", fHead, ax0, (ay0 + ay1) / 2 - 20, ax1 - ax0, 24, theme.faint)
+      drawT("V shows the full graph", fSmall, ax0, (ay0 + ay1) / 2 + 8, ax1 - ax0, 16, theme.faint)
+    return
+  var nb: seq[tuple[w: float32, j: int, ei: int32]]
+  for ei in g.incident(selected):
+    let e = g.edges[ei]
+    let j = e.other(selected)
+    let w = g.edgeWeight(e, now)
+    if w >= PruneTheta and shown[j]: nb.add (w, j, int32(ei))
+  nb.sort(proc (a, b: (float32, int, int32)): int = cmp(b[0], a[0]))
+  if nb.len > EgoMax: nb.setLen(EgoMax)
+  nb.sort(proc (a, b: (float32, int, int32)): int =                  # neighbours of one relation kind sit together
+    let c = cmp(ord(g.edges[a[2]].kind), ord(g.edges[b[2]].kind))
+    if c != 0: c else: cmp(b[0], a[0]))
+  let cx = (ax0 + ax1) / 2
+  let cy = (ay0 + ay1) / 2
+  let rx = max(70'f32, (ax1 - ax0) / 2 - 140)
+  let ry = max(60'f32, (ay1 - ay0) / 2 - 30)
+  let top = if nb.len > 0: nb[0][0] else: 1'f32
+  var maxW = 0'f32
+  for q in nb: maxW = max(maxW, q.w)
+  if maxW <= 0: maxW = 1
+  var px = newSeq[float32](nb.len)
+  var py = newSeq[float32](nb.len)
+  for k in 0 ..< nb.len:
+    let a = -PI / 2 + 2 * PI * float32(k) / float32(nb.len)
+    px[k] = cx + rx * cos(a)
+    py[k] = cy + ry * sin(a)
+  discard top
+  for k, q in nb:
+    let e = g.edges[q.ei]
+    let s = sqrt(q.w / maxW)
+    let col = theme.rel[e.kind]
+    let alpha = 0.30'f32 + 0.55'f32 * s
+    line(cx, cy, px[k], py[k], 1.2'f32 + 4.5'f32 * s, withAlpha(col, alpha))
+    if e.dir != 0:
+      if (e.dir == 1) == (int(e.a) == selected): drawArrow(cx, cy, px[k], py[k], 12 + 8, alpha + 0.1, col)
+      else: drawArrow(px[k], py[k], cx, cy, 30, alpha + 0.1, col)
+  fillCircle(cx, cy, 24, withAlpha(theme.node[g.info[selected].kind], 0.95'f32))
+  strokeCircle(cx, cy, 26, 2, theme.accent)
+  let cname = clip(g.info[selected].name, 30)
+  let cw = approxW(cname, 15) + 16
+  fill(rect(cx - cw / 2, cy + 30, cw, 22), 5, withAlpha(theme.bg, 0.75'f32))
+  drawText(cname, fLabelB, rect(cx - cw / 2, cy + 33, cw, 20), theme.text)
+  for k, q in nb:
+    let j = q.j
+    let n = g.info[j]
+    let r = 7'f32 + min(9'f32, sqrt(float32(n.mentions)))
+    let x = px[k]
+    let y = py[k]
+    fillCircle(x, y, r, withAlpha(theme.node[n.kind], 0.92))
+    let over = mouseX >= x - r - 150 and mouseX <= x + r + 150 and mouseY >= y - r and mouseY <= y + r
+    if over: strokeCircle(x, y, r + 1.5, 2, theme.accent)
+    let name = clip(n.name, 28)
+    let col = if over: theme.text else: theme.dim
+    let rightSide = x >= cx
+    let w = 220'f32
+    if rightSide:
+      drawT(name, fBody, x + r + 7, y - 10, w, 20, col)
+      hits.add Hit(r: rect(x - r, y - r - 3, r * 2 + 7 + approxW(name, 13) + 6, r * 2 + 6), kind: hkNode, idx: j)
+    else:
+      drawT(name, fRight, x - r - 7 - w, y - 8, w, 20, col)
+      let tw = approxW(name, 13) + 6
+      hits.add Hit(r: rect(x - r - 7 - tw, y - r - 3, r * 2 + 7 + tw, r * 2 + 6), kind: hkNode, idx: j)
+  if nb.len == 0:
+    drawT("no relations above the threshold", fSmall, cx - 100, cy + 60, 200, 16, theme.faint)
+
 proc drawGraph(now: int64) =
+  if egoMode:
+    drawEgo(now)
+    return
+  if overviewMode():
+    drawCollapsed()
+    return
   # a found path replaces the other two kinds of focus
   let pathMode = pathOn and onPath.len == g.n and pathEdgeMask.len == g.edges.len
   let focus = if fade > 0.01 and fadeFocus < g.n and not pathMode: fadeFocus else: -1
@@ -637,10 +869,12 @@ proc drawGraph(now: int64) =
   toDraw.setLen(0)
   vis.setLen(0)
   vis.setLen(g.n)
-  var budget = 36 + int(zoom * 40)
-  let reveal = clamp((zoom - RevealZoom) / 0.3'f32, 0'f32, 1'f32)
+  var budget = int(density * float32(36 + int(zoom * 40)))
+  let reveal = if showDetail: 1'f32 else: 0'f32
   # a satellite that is selected or in the neighbourhood of the focus is shown at any zoom (selecting one zooms out to its relations)
   template satFade(i: int): float32 = (if i >= g.simN and not near[i] and i != selected: reveal else: 1'f32)
+  # a selected node: everything outside its neighbourhood is left out once the fade is nearly through (before: dimmed)
+  let hideRest = focus >= 0 and selected >= 0 and fadeFocus == selected and fade > 0.85'f32
   gridCols = int((right + GridX0 + 200) / GridW) + 1
   gridRows = int((winH + GridY0 + 100) / GridH) + 1
   gridHead.setLen(0); gridHead.setLen(gridCols * gridRows)
@@ -686,7 +920,7 @@ proc drawGraph(now: int64) =
       if shown[j]: place(j, false, true)
   for i in 0 ..< g.simN:
     if budget <= 0: break
-    if not shown[i] or vis[i]: continue
+    if not shown[i] or vis[i] or (hideRest and not near[i]): continue
     let x = sx(g.x[i])
     let y = sy(g.y[i])
     if not inView(x, y): continue
@@ -694,11 +928,11 @@ proc drawGraph(now: int64) =
     dec budget
   # the satellites have a budget of their own (the core would use up a shared one) that grows with the reveal, so that
   # between RevealZoom and RevealZoom + 0.3 they appear one after the other, each fading in
-  var satBudget = int(reveal * float32(24 + int(zoom * 40)))
+  var satBudget = int(reveal * density * float32(24 + int(zoom * 40)))
   if reveal > 0:
     for i in g.simN ..< g.n:
       if satBudget <= 0: break
-      if not shown[i] or vis[i]: continue
+      if not shown[i] or vis[i] or (hideRest and not near[i]): continue
       let x = sx(g.x[i])
       let y = sy(g.y[i])
       if not inView(x, y): continue
@@ -716,7 +950,7 @@ proc drawGraph(now: int64) =
     let b = int(e.b)
     if not (vis[a] and vis[b]): return
     let w = g.edgeWeight(e, now)
-    if w < PruneTheta: return
+    if w < edgeTheta or not relOn[e.kind]: return
     let x0 = sx(g.x[a])
     let y0 = sy(g.y[a])
     let x1 = sx(g.x[b])
@@ -725,13 +959,13 @@ proc drawGraph(now: int64) =
     inc drawnEdges
     let strength = min(1'f32, w / 6)
     let fadeSat = min(satFade(a), satFade(b))
-    var alpha = 0.10'f32 + 0.42'f32 * strength
-    var width = 0.7'f32 + 1.6'f32 * strength
+    var alpha = 0.06'f32 + 0.30'f32 * strength
+    var width = 0.5'f32 + 1.0'f32 * strength
     if bright:
       alpha += (0.9'f32 - alpha) * fade
       width += 0.8 * fade
     elif focus >= 0: alpha *= 1 - 0.88'f32 * fade
-    elif e.kind != rkCo: alpha = max(alpha, 0.35'f32)
+    elif e.kind != rkCo: alpha = max(alpha, 0.25'f32)
     alpha *= fadeSat
     if fc >= 0 and outside(a) and outside(b): alpha *= OutsideFocus
     if pathMode: alpha *= PathDim
@@ -751,10 +985,7 @@ proc drawGraph(now: int64) =
       let key = (colorSlot * (AlphaSteps + 1) + min(aq, AlphaSteps)) * WidthSteps + min(int(width * 4 + 0.5'f32), WidthSteps - 1)
       if edgeBuf.len == 0: edgeBuf.setLen((ColorSlots + ClusterColors) * (AlphaSteps + 1) * WidthSteps)
       if edgeBuf[key].len == 0: edgeUsed.add key
-      edgeBuf[key].add [x0, y0, x1, y1]
-      if e.dir != 0 and alpha > 0.2:
-        if e.dir == 1: arrows.add (x0, y0, x1, y1, g.radius[b] * zoom + 2, alpha, e.kind)
-        else: arrows.add (x1, y1, x0, y0, g.radius[a] * zoom + 2, alpha, e.kind)
+      edgeBuf[key].add [x0, y0, x1, y1]                   # arrows only on the focused node's edges and on the chain
   proc flushEdges() =
     for key in edgeUsed:
       let wq = key mod WidthSteps
@@ -1024,8 +1255,8 @@ proc paint() =
     let working = snapPending or status.startsWith("Analysing")
     drawT($snapArticles & " articles analysed", fSmall, 124, 17, 260, 16,
           if working: rgb(0xE5534B) else: rgb(0x3FB950))
-  if g.simN < g.n:
-    drawT("simulating the strongest " & $g.simN & " of " & $g.n & " · zoom " & formatFloat(zoom, ffDecimal, 2) & (if zoom < RevealZoom: " · the rest appears from " & formatFloat(RevealZoom, ffDecimal, 1) else: " · the rest is shown"), fSmall, 124, 1, 700, 16, theme.faint)
+  if g.simN < g.n and not egoMode:
+    drawT("simulating the strongest " & $g.simN & " of " & $g.n & " · zoom " & formatFloat(zoom, ffDecimal, 2) & (if showDetail: " · the rest is shown (D)" else: " · D: show the rest"), fSmall, 124, 1, 700, 16, theme.faint)
   if g.n == 0:
     drawT(if status.startsWith("Starting"): "Loading…" else: "Nothing to show yet", fTitle, 0, winH / 2 - 14, plotRight(), 28, theme.faint)
   # legend
@@ -1035,11 +1266,13 @@ proc paint() =
     lx += chip(lx, ly, $(ord(t) + 1) & " " & typeNames[t], theme.node[t], typeOn[t], hkType, ord(t)) + 6
   lx += 14
   for k in RelKind:
-    fill(rect(lx, ly + 10, 16, 2.5), 0, theme.rel[k])
-    drawT(relLabels[k], fSmall, lx + 22, ly + 3, 120, 16, theme.faint)
-    lx += 30 + approxW(relLabels[k], 11)
+    if egoMode:                                           # the list view shows every kind: a plain key, no filter
+      fill(rect(lx, ly + 10, 16, 2.5), 0, theme.rel[k])
+      drawT(relLabels[k], fSmall, lx + 22, ly + 3, 120, 16, theme.faint)
+      lx += 30 + approxW(relLabels[k], 11)
+    else: lx += chip(lx, ly, relLabels[k], theme.rel[k], relOn[k], hkRel, ord(k)) + 6
   let hint = "wheel zoom · drag pan / move node · click select · Ctrl+click 2nd node: chain · Backspace back · " &
-             (if glassAvailable: "Ctrl+wheel / G glass · " else: "") & "F fit · N node count · C clusters · Space freeze · R refresh"
+             (if glassAvailable: "Ctrl+wheel / G glass · " else: "") & "F fit · N node count · C clusters · V list/graph · K topics · D rest · L density · E edges · M mentions · Space freeze · R refresh"
   drawT(hint, fRight, plotRight() - 16 - 700, 14, 700, 16, theme.faint)
   if selected >= 0:
     if pathOn: drawChain() else: drawPanel()
@@ -1136,6 +1369,7 @@ proc hitTest(x, y: float32): int =
   -1
 
 proc nodeAt(x, y: float32): int =
+  if egoMode: return -1
   if g.n == 0 or (selected >= 0 and x > winW - panelW) or y > winH - botH + 10 or y < topH - 20: return -1
   g.pick(wxOf(x), wyOf(y), HoverSlackPx / zoom, if vis.len == g.n: vis else: shown)   # only labelled nodes are drawn
 
@@ -1145,6 +1379,11 @@ proc toggleType(t: int) =
   if selected >= 0 and not shown[selected]: select(-1)
   reroutePath()                                          # the chain may not cross hidden types
   hover = -1
+  requestRedraw()
+
+proc toggleRel(k: int) =
+  relOn[RelKind(k)] = not relOn[RelKind(k)]
+  linksDirty = true
   requestRedraw()
 
 proc appResize*(w, h: float32) =
@@ -1159,6 +1398,10 @@ proc appWheel*(notches, cx, cy: float32, ctrl: bool) =
   ## One notch of the wheel = 1; positive zooms in. Ctrl+wheel changes the glass.
   if ctrl and glassAvailable:
     stepGlass(if notches > 0: 1 else: -1)
+    return
+  if egoMode:
+    if cx < ListW + 40: listTop = max(0, listTop - int(notches) * 3)
+    requestRedraw()
     return
   let nz = clamp(zoom * pow(1.18'f32, notches), MinZoom, MaxZoom)
   panX = cx - (cx - panX) * nz / zoom
@@ -1193,6 +1436,40 @@ proc appKey*(k: Key) =
     status = "Showing up to " & $nodeLimit & " entities…"
     sendCmd(Cmd(kind: ckLimit, value: nodeLimit))
     requestRedraw()
+  of kV:
+    egoMode = not egoMode
+    hover = -1; hoverCluster = -1
+    status = if egoMode: "List and neighbourhood (V: full graph)" else: "Full graph (V: list)"
+    if not egoMode:
+      vis.setLen(0)
+      startSim(0.08)
+    else: stopSim()
+    requestRedraw()
+  of kK:
+    collapseOn = not collapseOn
+    hover = -1; hoverCluster = -1
+    status = if collapseOn: "Topics collapse when zoomed out (K)" else: "Topics stay open (K)"
+    requestRedraw()
+  of kD:
+    showDetail = not showDetail
+    requestRedraw()
+  of kL:
+    density = (if density < 0.5: 0.6'f32 elif density < 0.8: 1'f32 elif density < 1.2: 1.6'f32 elif density < 1.9: 2.4'f32 else: 0.35'f32)
+    status = "Label density " & formatFloat(density, ffDecimal, 2) & " (L)"
+    requestRedraw()
+  of kE:
+    edgeTheta = (if edgeTheta < 0.1: 0.15'f32 elif edgeTheta < 0.2: 0.3'f32 elif edgeTheta < 0.4: 0.6'f32 else: PruneTheta)
+    status = "Edges from weight " & formatFloat(edgeTheta, ffDecimal, 2) & " (E)"
+    linksDirty = true
+    requestRedraw()
+  of kM:
+    minMentions = (if minMentions < 2: 2'i32 elif minMentions < 3: 3'i32 elif minMentions < 5: 5'i32 else: 1'i32)
+    status = "Entities with at least " & $minMentions & " mentions (M)"
+    rebuildShown()
+    if selected >= 0 and not shown[selected]: select(-1)
+    reroutePath()
+    hover = -1
+    requestRedraw()
   of kG:
     if glassAvailable: applyGlass(not glassOn)
   of kC:
@@ -1206,8 +1483,10 @@ proc appKey*(k: Key) =
       clearPath()
       focusView()
       requestRedraw()
-    elif clusterSel >= 0:                                 # the first Esc only leaves the cluster focus
+    elif clusterSel >= 0:                                 # the first Esc only leaves the cluster focus (and fits the view)
       clusterSel = -1; clusterSelKey = -1
+      autoFit = true
+      fitView()
       requestRedraw()
     else: select(-1)
   of kPlus: appWheel(1, plotRight() / 2, (winH + topH) / 2, false)
@@ -1281,10 +1560,12 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       clearPath()
       focusView()
     elif not moved:
+      let wasOverview = overviewMode()
       let c = clusterAt(x, y)
       if c >= 0:                                        # a click on a bubble: focus the topic (again: leave it)
         clusterSel = if c == clusterSel: -1 else: c
         clusterSelKey = if clusterSel >= 0: g.clusterKey[c] else: -1
+        if wasOverview and clusterSel >= 0: zoomToCluster(c)
       else:
         clusterSel = -1; clusterSelKey = -1
         select(-1)
@@ -1294,6 +1575,7 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       let hit = hits[k]
       case hit.kind
       of hkType: toggleType(hit.idx)
+      of hkRel: toggleRel(hit.idx)
       of hkNode:
         if hit.idx < g.n:
           if not shown[hit.idx]: toggleType(ord(g.info[hit.idx].kind))

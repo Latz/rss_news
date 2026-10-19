@@ -232,7 +232,7 @@ proc newBackend(c: Ctx, feeds: seq[FeedCfg]): AutoBackend =
                        maxAgeDays: c.settings.maxAgeDays,
                        setting: (if c.settings.useDaemon: dsAuto else: dsNever))
   cfg.loadFeeds = proc(): seq[FeedEntry] =
-    for f in feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+    for f in loadFeeds(): result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)   # fresh: the settings may have edited them
   cfg.saveFeeds = proc(list: seq[FeedEntry]) =
     var cs: seq[FeedCfg]
     for f in list: cs.add FeedCfg(url: f.url, name: f.name, enabled: f.enabled)
@@ -345,6 +345,11 @@ proc workerBody(a: WorkerArgs) =
           c.aiRetryAt = 0
           c.aiStatus = ""
           dirty = true
+        of ckFeedsReload:                              # the settings window changed feeds.json
+          var list: seq[FeedEntry]
+          for f in loadFeeds(): list.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+          c.backend.setFeeds(list)
+          c.refreshWanted = true
         of ckDetail:
           try:
             c.post(UiMsg(kind: umDetail, entityId: r.msg.entityId, headlines: c.st.headlines(r.msg.entityId),

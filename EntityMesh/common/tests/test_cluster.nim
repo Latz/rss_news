@@ -42,3 +42,19 @@ suite "clustering":
     check build(0, @[]).id.len == 0
     check build(1, @[]).id == @[-1'i32]
     check build(2, @[(0, 1, 5'f32)]).key.len == 0
+
+  test "cluster links sum the edges between clusters, honour the relation filter and the shown nodes":
+    let ids = @[0'i32, 0, 1, 1, 2, -1]
+    let edges = @[EdgeInfo(a: 0, b: 2, w: 1, kind: rkCoop), EdgeInfo(a: 1, b: 3, w: 2, kind: rkAcq),
+                  EdgeInfo(a: 0, b: 1, w: 9, kind: rkCoop),                 # inside one cluster
+                  EdgeInfo(a: 2, b: 4, w: 5, kind: rkCo),                   # co-occurrence: filtered
+                  EdgeInfo(a: 3, b: 5, w: 5, kind: rkCoop),                 # a node without a cluster
+                  EdgeInfo(a: 3, b: 4, w: 0.5, kind: rkCoop)]
+    let on = [false, true, true, true]
+    let l = clusterLinks(edges, ids, @[], on, 0.08)
+    check l.len == 2
+    check l[0].a == 0 and l[0].b == 1 and l[0].w == 3
+    check l[1].a == 1 and l[1].b == 2 and l[1].w == 0.5
+    let hidden = clusterLinks(edges, ids, @[true, false, true, true, true, true], on, 0.08)
+    check hidden.len == 2 and hidden[0].a == 0 and hidden[0].b == 1 and hidden[0].w == 1
+    check clusterLinks(edges, ids, @[], on, 1).len == 1
