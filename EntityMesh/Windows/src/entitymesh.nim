@@ -6,8 +6,6 @@ import winim/lean
 import winsys
 import entitymesh/[uitypes, platform, gfx, app, trace]
 
-proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
-  {.stdcall, dynlib: "dwmapi.dll", importc.}
 proc SetProcessDpiAwarenessContext(c: HANDLE): WINBOOL {.stdcall, dynlib: "user32.dll", importc.}
 proc GetDpiForWindow(h: HWND): UINT {.stdcall, dynlib: "user32.dll", importc.}
 
@@ -19,10 +17,7 @@ proc loInt(v: uint64): int = int(cast[int16](uint16(v and 0xFFFF'u64)))
 proc hiInt(v: uint64): int = int(cast[int16](uint16((v shr 16) and 0xFFFF'u64)))
 
 proc refreshTheme() =
-  let dark = systemUsesDark()
-  appSetDark(dark)
-  var flag: DWORD = if dark: 1 else: 0
-  discard DwmSetWindowAttribute(gHwnd, 20, addr flag, 4)
+  appSetDark(systemUsesDark())                            # the system's choice; app.nim decides what is in effect
 
 proc dip(lp: LPARAM): (float32, float32) =
   (float32(loInt(cast[uint64](lp))) / gScale, float32(hiInt(cast[uint64](lp))) / gScale)
@@ -38,6 +33,8 @@ proc keyOf(vk: int): Key =
   of 0x4E: kN                                             # N
   of 0x47: kG                                             # G
   of 0x43: kC                                             # C
+  of VK_F1, 0x48: kHelp                                   # F1, H
+  of 0x54: kT                                             # T
   of 0x56: kV                                             # V
   of 0x4B: kK                                             # K
   of 0x44: kD                                             # D

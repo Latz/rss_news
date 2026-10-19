@@ -69,6 +69,7 @@ type
       entityId*: int64
       headlines*: seq[Headline]
       aliases*: seq[string]
+      perDay*: seq[int32]                ## articles of the entity by age in days (0 = the last 24 h), for the timeline
     of umPath:
       pathIds*: seq[int64]               ## the entities of the chain, as asked for
       hops*: seq[Headline]               ## per hop the newest article joining the two (title "" = none found)

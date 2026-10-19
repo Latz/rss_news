@@ -51,6 +51,7 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | `Ctrl` + wheel | strength of the glass (opacity of the window surface, 0.25 … 1, steps of 0.05) |
 | `G` | glass on / off (off = opaque window) |
 | `Space` | freeze / continue the layout |
+| timeline (bottom of the middle) | drag the ends, the band or a new period over the day bars (articles of the selected entity per day) to set the period of the headlines; chips `24 h` `7 d` `30 d` `All`; double-click = all days |
 | `/` | search the entity list (type, `Enter` selects the first hit, `Esc` clears / leaves) |
 | `V` | list + neighbourhood view / full graph |
 | `K` | topics collapse into one node each when zoomed out (click opens a topic, `Esc` closes it) |

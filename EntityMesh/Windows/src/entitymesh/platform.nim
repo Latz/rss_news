@@ -26,6 +26,18 @@ proc killTimer*(id: int) = discard KillTimer(gHwnd, UINT_PTR(id))
 
 proc requestRedraw*() = InvalidateRect(gHwnd, nil, FALSE)
 
+var
+  gGetTheme*: proc (): int {.nimcall.}               ## the theme choice: 0 automatic, 1 light, 2 dark (set by app.nim)
+  gSetTheme*: proc (mode: int) {.nimcall.}           ## changes and saves it
+  gIsDark*: proc (): bool {.nimcall.}                ## the theme in effect
+
+proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
+  {.stdcall, dynlib: "dwmapi.dll", importc.}
+proc setTitleDark*(dark: bool) =
+  ## The caption bar of the window follows the theme in effect (DWMWA_USE_IMMERSIVE_DARK_MODE).
+  var flag: DWORD = if dark: 1 else: 0
+  discard DwmSetWindowAttribute(gHwnd, 20, addr flag, 4)
+
 var gHand*: bool                                   ## the pointing-hand cursor is wanted (WM_SETCURSOR keeps it)
 proc setHandCursor*(on: bool) =
   gHand = on

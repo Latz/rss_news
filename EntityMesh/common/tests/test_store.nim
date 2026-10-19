@@ -105,6 +105,22 @@ suite "store":
     check h[0].title == "Apple and Meta meet"             # newest first
     check h[0].url == "http://x/a2"
 
+  test "articlesPerDay counts by age in whole days":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 0.2)
+    s.addArticle("a2", "Apple and Meta meet", "", 0.5)
+    s.addArticle("a3", "Apple and Intel meet", "", 3.5)
+    s.addArticle("a4", "Apple and Nvidia meet", "", 90)
+    discard s.analyze(now)
+    let snap = s.loadSnapshot(now, minMentions = 1)
+    let d = s.articlesPerDay(snap.nodes[snap.index("Apple")].id, now, 60)
+    check d.len == 60
+    check d[0] == 2 and d[3] == 1
+    check d[1] == 0 and d[2] == 0
+    var total = 0
+    for v in d: total += int(v)
+    check total == 3                                       # the 90-day-old article is outside the 60 days
+
   test "hopArticle: the newest article joining two entities, and how many there are":
     var s = openStore(":memory:")
     s.addArticle("a1", "Apple and Google meet", "", 3)

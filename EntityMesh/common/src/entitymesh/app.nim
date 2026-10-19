@@ -8,7 +8,7 @@
 ## (drawing primitives). The window is event driven: while the layout is moving every frame asks for the next one
 ## (requestRedraw), once it has settled nothing is drawn and the process idles at 0% CPU.
 import std/[math, strutils, unicode, times, os, algorithm, tables]
-import ./[clustering, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
+import ./[timeline, clustering, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
 import entitymesh/[platform, gfx, settingsdlg]        # per platform (Windows/src, Linux/src)
 
 const
@@ -17,6 +17,7 @@ const
   botH = 54'f32
   MinZoom = 0.03'f32
   MaxZoom = 12'f32
+  TlReserve = 96'f32             # height the timeline strip takes at the bottom of the middle
   ListW = 270'f32                # the entity list of the default view
   RowH = 30'f32
   HlCardW = 330'f32               # the description card beside the panel
@@ -59,14 +60,14 @@ type
     path: Color
   P2 = tuple[x, y: float32]
 
-  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkBack, hkCrumb, hkGear
+  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkBack, hkCrumb, hkGear
   Hit = object
     r: Box
     kind: HitKind
     idx: int
     url: string
 
-  Drag = enum dgNone, dgPan, dgNode
+  Drag = enum dgNone, dgPan, dgNode, dgTime
 
   EgoItem = tuple[id: int64, x, y, r: float32, kind: EntityType, name: string, right: bool, rk: RelKind, s: float32,
                   isCenter: bool]    ## one thing of the neighbourhood as it was drawn (for the transition to the next one)
@@ -128,7 +129,9 @@ var
   nodeLimit = 5000
   glassOn = false                    # frosted glass: blur behind the window plus a translucent tint (glassAvailable only)
   glassAlpha = -1'f32                # opacity of the window surface 0.25 .. 1, < 0 = the theme's default
-  isDark = true
+  isDark = true                      # the theme in effect
+  sysDark = true                     # what the system prefers
+  themeMode = 0                      # the user's choice: 0 automatic (follow the system), 1 light, 2 dark (key T, settings)
   ai: AiCfg                          # LLM settings (gear button); empty key / disabled = no AI
   shown: seq[bool]                   # per node: its type is switched on
   vis: seq[bool]                     # per node: shown and carrying a label in the last frame; only these are drawn
@@ -161,6 +164,14 @@ var
   imgFading = false                  # an image is fading in: the next frame is wanted
   hlUrl = ""                         # the headline of the side panel under the mouse (its description is shown beside the panel)
   hlStart = 0'i64
+  tlDays = 30                        # day columns of the timeline (the feeds' age limit, at most 60)
+  tlRange = TimeRange(ageMin: 0, ageMax: 29)   # the period of the headlines shown (set to everything at start)
+  tlShMin, tlShMax = 0'f32           # the range ends as drawn (they glide to tlRange)
+  tlMode = dmNew                     # what the mouse is dragging on the timeline ...
+  tlAnchor = 0                       # ... the age under the press ...
+  tlR0: TimeRange                    # ... and the range at that moment
+  helpOn = false                     # the help window (F1, H or the ? button)
+  helpE = 0'f32                      # its fade: 0 hidden, 1 shown
   searchOn = false                   # the search field of the list has the keyboard (click or '/')
   searchText = ""
   searchFirst = -1                   # the first entity of the filtered list (Enter selects it)
@@ -211,6 +222,11 @@ proc approxW(s: string, size: float32): float32 = float32(s.runeLen) * size * 0.
 
 proc clip(s: string, maxRunes: int): string =
   if s.runeLen <= maxRunes: s else: s.runeSubStr(0, maxRunes - 1) & "…"
+
+proc headlinesInRange(now: int64): int =
+  ## How many of the selected entity's headlines fall into the period of the timeline.
+  for hl in detail.headlines:
+    if inRange(hl.publishedAt, now, tlRange): inc result
 
 # ---- view -----------------------------------------------------------------------------------------------------------
 proc sx(wx: float32): float32 = panX + wx * zoom
@@ -313,10 +329,25 @@ proc stepGlass(delta: int) =
   if not glassOn: applyGlass(true) else: saveGlassSoon()
   requestRedraw()
 
-proc appSetDark*(dark: bool) =
-  isDark = dark
-  theme = if dark: darkTheme else: lightTheme
+proc applyTheme() =
+  isDark = themeMode == 2 or (themeMode == 0 and sysDark)
+  theme = if isDark: darkTheme else: lightTheme
+  setTitleDark(isDark)
   requestRedraw()
+
+proc appSetDark*(dark: bool) =
+  ## The platform reports what the system prefers; with the choice "automatic" the window follows it.
+  sysDark = dark
+  applyTheme()
+
+proc setThemeMode(mode: int) =
+  themeMode = ((mode mod 3) + 3) mod 3
+  applyTheme()
+  saveTheme(themeMode)
+  status = (case themeMode
+            of 1: "Theme: light"
+            of 2: "Theme: dark"
+            else: "Theme: automatic (system: " & (if sysDark: "dark" else: "light") & ")") & "  (T)"
 
 # ---- selection ------------------------------------------------------------------------------------------------------
 proc clearPath() =
@@ -571,6 +602,64 @@ proc drawGear() =
     line(cx + cos(a) * 6.5, cy + sin(a) * 6.5, cx + cos(a) * 10, cy + sin(a) * 10, 3, c)
   strokeCircle(cx, cy, 6.5, 2.4, c)
   hits.add Hit(r: rect(x, y, sz, sz), kind: hkGear)
+
+proc drawHelpButton() =
+  ## The round ? button left of the settings cog.
+  const sz = 32'f32
+  let x = winW - 16 - sz - 6 - sz
+  let y = winH - 44
+  let over = mouseX >= x and mouseX <= x + sz and mouseY >= y and mouseY <= y + sz
+  if over: fill(rect(x, y, sz, sz), 8, withAlpha(theme.dim, 0.18))
+  strokeCircle(x + sz / 2, y + sz / 2, 10, 1.8, if over: theme.text else: theme.dim)
+  drawText("?", fLabelB, rect(x, y + 6, sz, 20), if over: theme.text else: theme.dim)
+  hits.add Hit(r: rect(x, y, sz, sz), kind: hkHelp)
+
+const helpSections: array[3, tuple[title: string, rows: seq[(string, string)]]] = [
+  ("Entity list", @[("click", "select an entity or a neighbour"), ("wheel", "scroll the list"),
+                    ("/", "search the list"), ("Enter", "select the first hit"), ("Esc", "clear the search, then leave it"),
+                    ("Backspace", "back to the previous entity"), ("hover", "a headline shows its description"),
+                    ("drag", "timeline: ends, band, or a new period"), ("dbl-click", "timeline: all days")]),
+  ("General", @[("F1  H", "this window"), ("T", "theme: automatic / light / dark"), ("G", "frosted glass on / off"),
+                ("Ctrl+wheel", "strength of the glass"), ("R  F5", "fetch the feeds again"), ("N", "how many entities are loaded"),
+                ("V", "switch between the list and the full graph"), ("Esc", "leave a selection")]),
+  ("Full graph (V)", @[("wheel", "zoom"), ("drag", "pan, or move a node"), ("click", "select"),
+                       ("Ctrl+click", "chain to a second node"), ("F  Home", "fit the view"), ("Space", "freeze the layout"),
+                       ("C", "topic bubbles on / off"), ("K", "collapse topics when zoomed out"), ("D", "show the rest"),
+                       ("L", "label density"), ("E", "minimum edge weight"), ("M", "minimum mentions"), ("1-5", "entity types")])]
+
+proc drawHelp() =
+  ## The help window: a card over a dimmed window; fades and rises in. A click or Esc closes it.
+  if helpE < 0.01: return
+  let e = helpE
+  fill(rect(0, 0, winW, winH), 0, withAlpha(rgb(0x000000), 0.38'f32 * e))
+  let cw = min(winW - 40, 760'f32)
+  let colW = (cw - 60) / 2
+  var heights: array[3, float32]
+  for i, sec in helpSections: heights[i] = 34 + 24 * float32(sec.rows.len)
+  let leftH = heights[0] + 14 + heights[1]
+  let bodyH = max(leftH, heights[2])
+  let ch = 64 + bodyH + 40
+  let x = (winW - cw) / 2
+  let y = max(10'f32, (winH - ch) / 2) + (1 - e) * 14
+  let card = rect(x, y, cw, ch)
+  fill(rect(x - 4, y - 4, cw + 8, ch + 10), 20, withAlpha(rgb(0x000000), 0.12'f32 * e))
+  fill(card, 16, withAlpha(theme.panel, 0.99'f32 * e))
+  stroke(card, 16, 1, withAlpha(theme.panelBorder, e))
+  drawText("Keyboard and mouse", fTitle, rect(x + 24, y + 18, cw - 48, 24), withAlpha(theme.text, e))
+  drawText("F1, H or a click closes this window", fSmall, rect(x + 24, y + 42, cw - 48, 16), withAlpha(theme.faint, e))
+  proc section(k: int, sx0, sy0: float32) =
+    let sec = helpSections[k]
+    drawText(sec.title.toUpperAscii, fSmall, rect(sx0, sy0, colW, 16), withAlpha(theme.faint, e))
+    var ry = sy0 + 24
+    for (key, what) in sec.rows:
+      let kw = approxW(key, 11) + 16
+      fill(rect(sx0, ry, kw, 20), 6, withAlpha(theme.dim, 0.16'f32 * e))
+      drawText(key, fLabel, rect(sx0, ry + 2, kw, 16), withAlpha(theme.text, e))
+      drawText(what, fBody, rect(sx0 + 118, ry, colW - 118, 20), withAlpha(theme.dim, e))
+      ry += 24
+  section(0, x + 24, y + 76)
+  section(1, x + 24, y + 76 + heights[0] + 14)
+  section(2, x + 36 + colW, y + 76)
 
 proc settingsDone(ok: bool, cfg: AiCfg, feeds: seq[FeedCfg]) =
   if ok:
@@ -840,7 +929,7 @@ proc drawEgo(now: int64) =
   let ax0 = lx + ListW + 40
   let ax1 = plotRightNow() - 24
   let ay0 = topH + 8
-  let ay1 = winH - botH - 8
+  let ay1 = winH - botH - 8 - (if selected >= 0 and not pathOn: TlReserve else: 0'f32)   # the timeline strip sits below
   if selected < 0 or selected >= g.n or ax1 - ax0 < 200:
     egoSelId = -1
     egoPrev.setLen(0)
@@ -937,7 +1026,7 @@ proc drawEgo(now: int64) =
       qa[k] = f; qf[k] = f
   let ca = if heroIx >= 0: tE else: 0.35'f32 + 0.65'f32 * tE
   var cname = clip(sel.name, 28)
-  var cw = max(150'f32, approxW(cname, 16) + 40)
+  var cw = max(200'f32, approxW(cname, 16) + 40)
   let card = rect(cx - cw / 2, cy - 30, cw, 60)
   var cr = card                                          # the card as drawn now (a hero starts as its dot)
   var crad = 16'f32
@@ -1010,7 +1099,7 @@ proc drawEgo(now: int64) =
       let i0 = clamp(int(at), 0, 17)
       let x = mix(curve[i0].x, curve[i0 + 1].x, at - float32(i0))
       let y = mix(curve[i0].y, curve[i0 + 1].y, at - float32(i0))
-      fillCircle(x, y, 3.6'f32 - float32(tail) * 0.6'f32, withAlpha(rgb(0xFFFFFF), 0.85'f32 * fade * (1 - float32(tail) * 0.2'f32)))
+      fillCircle(x, y, 3.6'f32 - float32(tail) * 0.6'f32, withAlpha(if isDark: rgb(0xFFFFFF) else: theme.path, 0.85'f32 * fade * (1 - float32(tail) * 0.2'f32)))
   # ... and their dots shrink after them; the label of the entity that flies in fades out where it was
   for it in egoFrom:
     if it.isCenter: continue
@@ -1036,7 +1125,7 @@ proc drawEgo(now: int64) =
   # the old middle, if it is not a neighbour now: its card shrinks away
   for it in egoFrom:
     if not it.isCenter or it.id == sel.id or it.id in nbIds: continue
-    let ow = max(150'f32, approxW(it.name, 16) + 40)
+    let ow = max(200'f32, approxW(it.name, 16) + 40)
     let sc = 1 - 0.5'f32 * tE
     let oc = rect(cx - ow * sc / 2, cy - 30 * sc, ow * sc, 60 * sc)
     fill(oc, 16, withAlpha(theme.panel, 0.99'f32 * (1 - tE)))
@@ -1450,12 +1539,17 @@ proc drawPanel() =
     drawT("+ " & $(rows.len - 9) & " more", fSmall, x, y, w, 16, theme.faint)
     y += 18
   y += 10
-  drawT("RECENT HEADLINES", fSmall, x, y, w, 16, theme.faint)
+  let nowT = getTime().toUnix
+  let inside = if detail.kind == umDetail: headlinesInRange(nowT) else: 0
+  drawT("HEADLINES" & (if detail.kind == umDetail and inside != detail.headlines.len: " · " & $inside & " of " & $detail.headlines.len else: ""),
+        fSmall, x, y, w, 16, theme.faint)
   y += 20
   if detail.kind != umDetail: drawT("loading…", fSmall, x, y, w, 16, theme.faint)
   elif detail.headlines.len == 0: drawT("no articles", fSmall, x, y, w, 16, theme.faint)
+  elif inside == 0: drawT("no headlines in this period (timeline below)", fSmall, x, y, w, 16, theme.faint)
   else:
     for hl in detail.headlines:
+      if not inRange(hl.publishedAt, nowT, tlRange): continue
       if y + 52 > winH - 52: break                    # the gear sits bottom right
       drawT(hl.title, fBody, x, y, w, 34, theme.text)
       drawT(hl.domain & " · " & ago(hl.publishedAt), fSmall, x, y + 34, w, 16, theme.faint)
@@ -1530,6 +1624,96 @@ proc drawHeadlineCard() =
     cy += 17 * float32(lines) + 8
   drawT(hl.domain & " · " & ago(hl.publishedAt), fSmall, x + 14, cy, inner, 16, withAlpha(theme.faint, a))
 
+const tlPresets = ["24 h", "7 d", "30 d", "All"]
+
+proc tlGeometry(): tuple[x0, y0, x1, y1, bx0, bw, by0, bh: float32] =
+  ## The strip (card) and its bar area, bottom of the middle.
+  let x0 = 18 + ListW + 40
+  let x1 = plotRightNow() - 24
+  let y1 = winH - botH - 8
+  let y0 = y1 - 84
+  (x0, y0, x1, y1, x0 + 14, x1 - x0 - 28, y0 + 30, 28'f32)
+
+proc timelineVisible(): bool =
+  let t = tlGeometry()
+  selected >= 0 and selected < g.n and not pathOn and not helpOn and t.x1 - t.x0 >= 260
+
+proc inTimelineBars(x, y: float32): bool =
+  if not timelineVisible(): return false
+  let t = tlGeometry()
+  x >= t.bx0 - 10 and x <= t.bx0 + t.bw + 10 and y >= t.by0 - 8 and y <= t.by0 + t.bh + 10
+
+proc stepTimeline(): bool =
+  ## The ends of the range glide to their targets (at once while the mouse drags them).
+  let tmin = float32(tlRange.ageMin)
+  let tmax = float32(tlRange.ageMax)
+  if drag == dgTime:
+    tlShMin = tmin; tlShMax = tmax
+    return false
+  if abs(tlShMin - tmin) > 0.01 or abs(tlShMax - tmax) > 0.01:
+    tlShMin += (tmin - tlShMin) * 0.32'f32
+    tlShMax += (tmax - tlShMax) * 0.32'f32
+    return true
+  tlShMin = tmin; tlShMax = tmax
+
+proc drawTimeline() =
+  ## The strip with the articles per day of the selected entity: the period of the headlines is set by dragging the
+  ## ends, moving the band, drawing a new one, or by a preset chip. Everything outside the band is dimmed.
+  if not timelineVisible(): return
+  let t = tlGeometry()
+  let n = tlDays
+  let now = getTime().toUnix
+  let tc = theme.node[g.info[selected].kind]
+  let card = rect(t.x0, t.y0, t.x1 - t.x0, t.y1 - t.y0)
+  fill(card, 12, withAlpha(theme.panel, 0.82'f32))
+  stroke(card, 12, 1, withAlpha(theme.panelBorder, 0.9'f32))
+  let loaded = detail.kind == umDetail and detail.perDay.len >= n
+  # header: the period and how many headlines it holds, the presets on the right
+  let full = tlRange.isFull(n)
+  var head = "TIMELINE  ·  " & rangeLabel(tlRange, n, now)
+  let hoverAge0 = if mouseX >= t.bx0 and mouseX <= t.bx0 + t.bw and mouseY >= t.by0 - 8 and mouseY <= t.by0 + t.bh + 10 and drag != dgTime:
+                    dayAt(mouseX, t.bx0, t.bw, n) else: -1
+  if loaded and hoverAge0 >= 0:                           # the day under the mouse replaces the count
+    let c = detail.perDay[hoverAge0]
+    head = dayLabel(hoverAge0, now) & "  ·  " & $c & (if c == 1: " article" else: " articles")
+  elif loaded:
+    let inside = headlinesInRange(now)
+    head.add "  ·  " & $inside & (if inside != detail.headlines.len: " of " & $detail.headlines.len else: "") & " headlines"
+  else: head.add "  ·  loading…"
+  drawT(head, fSmall, t.x0 + 14, t.y0 + 9, t.x1 - t.x0 - 260, 16, theme.faint)
+  var cw = 0'f32
+  for lbl in tlPresets: cw += approxW(lbl, 11) + 36
+  var cx = t.x1 - 12 - cw
+  for k, lbl in tlPresets:
+    let on = if full: k == 3 else: k < 3 and tlRange == presetRange(k, n)        # a full range lights All only
+    cx += chip(cx, t.y0 + 6, lbl, tc, on, hkPreset, k) + 6
+  # bars: the oldest day on the left, today on the right
+  var maxC = 1'i32
+  if loaded:
+    for a in 0 ..< n: maxC = max(maxC, detail.perDay[a])
+  let colW = t.bw / float32(n)
+  let hover = mouseX >= t.bx0 and mouseX <= t.bx0 + t.bw and mouseY >= t.by0 - 8 and mouseY <= t.by0 + t.bh + 10
+  let hoverAge = if hover: dayAt(mouseX, t.bx0, t.bw, n) else: -1
+  let left = t.bx0 + (float32(n - 1) - tlShMax) * colW
+  let right = t.bx0 + (float32(n) - tlShMin) * colW
+  fill(rect(left, t.by0 - 4, right - left, t.bh + 8), 6, withAlpha(tc, 0.12'f32))
+  for i in 0 ..< n:
+    let age = n - 1 - i
+    let inside = inRange(now - int64(age) * 86400, now, tlRange)
+    let c = if loaded: detail.perDay[age] else: 0'i32
+    let bh = if not loaded: 4 + float32((i * 7 + 3) mod 9) * 2
+             elif c == 0: 2'f32
+             else: max(4'f32, t.bh * sqrt(float32(c) / float32(maxC)))
+    let a = if not loaded: 0.10'f32 elif c == 0: (if inside: 0.35'f32 else: 0.12'f32) elif inside: 0.9'f32 else: 0.28'f32
+    fill(rect(t.bx0 + float32(i) * colW + 1, t.by0 + t.bh - bh, max(1.5'f32, colW - 2), bh), 1.5,
+         withAlpha(if loaded and c > 0: tc else: theme.dim, if age == hoverAge: min(1'f32, a + 0.25'f32) else: a))
+  # the two ends of the band
+  for xe in [left, right]:
+    fill(rect(xe - 2, t.by0 - 6, 4, t.bh + 12), 2, withAlpha(tc, 0.95'f32))
+    fill(rect(xe - 0.75, t.by0 + t.bh / 2 - 5, 1.5, 10), 0, withAlpha(theme.panel, 0.9'f32))
+  drawT(dayLabel(n - 1, now), fSmall, t.bx0, t.y1 - 22, 120, 14, theme.faint)
+  drawT("today", fRight, t.bx0 + t.bw - 120, t.y1 - 22, 120, 14, theme.faint)
+
 proc paint() =
   let t0 = nowMs()
   lap(-1)
@@ -1562,9 +1746,6 @@ proc paint() =
       drawT(relLabels[k], fSmall, lx + 22, ly + 3, 120, 16, theme.faint)
       lx += 30 + approxW(relLabels[k], 11)
     else: lx += chip(lx, ly, relLabels[k], theme.rel[k], relOn[k], hkRel, ord(k)) + 6
-  let hint = "wheel zoom · drag pan / move node · click select · Ctrl+click 2nd node: chain · Backspace back · " &
-             (if glassAvailable: "Ctrl+wheel / G glass · " else: "") & "F fit · N node count · C clusters · V list/graph · K topics · D rest · L density · E edges · M mentions · Space freeze · R refresh"
-  drawT(hint, fRight, plotRight() - 16 - 700, 14, 700, 16, theme.faint)
   if selected >= 0:
     let tp = float32(nowMs() - panelFadeStart)
     let leaving = panelOutSel >= 0 and panelOutSel < g.n and tp < PanelOutMs
@@ -1591,8 +1772,11 @@ proc paint() =
   if selected >= 0 and hover >= 0 and hover != selected and drag == dgNone and mouseX < winW - panelW: drawTooltip()
   if hoverCluster >= 0 and hoverCluster < g.clusterTop.len and hover < 0 and drag == dgNone and clustersOn:
     drawClusterTip(hoverCluster)
+  drawTimeline()
   drawHeadlineCard()
   drawGear()
+  drawHelpButton()
+  drawHelp()
   lap(5)
   if not endFrame(): requestRedraw()                   # the target was lost: draw again on a new one
   lap(6)
@@ -1627,7 +1811,13 @@ proc appRender*() =
     if not more: stopSim()
   let animating = stepAnim() or stepPanel()
   paint()
-  let animating2 = (egoMode and egoAnimating) or imgFading
+  let helpTarget = if helpOn: 1'f32 else: 0'f32
+  var helpMoving = false
+  if abs(helpTarget - helpE) > 0.01:
+    helpE += (helpTarget - helpE) * 0.28'f32
+    helpMoving = true
+  else: helpE = helpTarget
+  let animating2 = (egoMode and egoAnimating) or imgFading or helpMoving or stepTimeline()
   let pulsing = pathOn and nowMs() - pathStart < PulseMs     # the light pulses of a new path; afterwards nothing moves
   if (simRunning or animating or animating2 or pulsing) and not frameOccluded(): requestRedraw()
 
@@ -1757,6 +1947,15 @@ proc appChar*(cp: int) =
     requestRedraw()
 
 proc appKey*(k: Key) =
+  if helpOn:                                              # the help window: any of its keys closes it
+    if k in [kEscape, kHelp, kEnter, kBackspace]:
+      helpOn = false
+      requestRedraw()
+    return
+  if k == kHelp and not (egoMode and searchOn):
+    helpOn = true
+    requestRedraw()
+    return
   if egoMode and searchOn:                                # the search field has the keyboard: letters are text
     case k
     of kEscape:
@@ -1797,6 +1996,8 @@ proc appKey*(k: Key) =
     status = "Showing up to " & $nodeLimit & " entities…"
     sendCmd(Cmd(kind: ckLimit, value: nodeLimit))
     requestRedraw()
+  of kT: setThemeMode(themeMode + 1)
+  of kHelp: discard
   of kV:
     egoMode = not egoMode
     hover = -1; hoverCluster = -1
@@ -1857,7 +2058,11 @@ proc appKey*(k: Key) =
 proc appMouseMove*(x, y: float32, leftDown: bool) =
   mouseX = x
   mouseY = y
-  if leftDown and drag != dgNone:
+  if leftDown and drag == dgTime:
+    let t = tlGeometry()
+    tlRange = dragRange(tlMode, tlAnchor, dayAt(x, t.bx0, t.bw, tlDays), tlR0, tlDays)
+    requestRedraw()
+  elif leftDown and drag != dgNone:
     if abs(mouseX - downX) + abs(mouseY - downY) > 4: moved = true
     if moved:
       if drag == dgPan:
@@ -1879,7 +2084,11 @@ proc appMouseMove*(x, y: float32, leftDown: bool) =
       hlStart = nowMs()
       requestRedraw()
     let nh = if hitTest(mouseX, mouseY) >= 0: -1 else: nodeAt(mouseX, mouseY)
-    setHandCursor(hk0 >= 0 or nh >= 0)                     # everything that can be clicked: the pointing hand
+    var onEnd = false
+    if inTimelineBars(mouseX, mouseY):
+      let t = tlGeometry()
+      onEnd = grabMode(mouseX, t.bx0, t.bw, tlDays, tlRange) in [dmLeft, dmRight]
+    setHandCursor(hk0 >= 0 or nh >= 0 or onEnd)                     # everything that can be clicked: the pointing hand
     let hc = if nh >= 0 or hitTest(mouseX, mouseY) >= 0: -1 else: clusterAt(mouseX, mouseY)
     if nh != hover or nh >= 0 or hc != hoverCluster:
       hover = nh
@@ -1903,8 +2112,19 @@ proc appMouseDown*(x, y: float32) =
   mouseY = y
   downX = x; downY = y
   moved = false
+  if helpOn:
+    drag = dgNone
+    return
   let hk = hitTest(x, y)
   if hk >= 0 or (selected >= 0 and x > winW - panelW): drag = dgNone      # the panel is not the background
+  elif inTimelineBars(x, y):
+    let t = tlGeometry()
+    drag = dgTime
+    tlMode = grabMode(x, t.bx0, t.bw, tlDays, tlRange)
+    tlAnchor = dayAt(x, t.bx0, t.bw, tlDays)
+    tlR0 = tlRange
+    if tlMode == dmNew: tlRange = TimeRange(ageMin: tlAnchor, ageMax: tlAnchor)        # a click on a day: just that day
+    requestRedraw()
   else:
     let n = nodeAt(x, y)
     if n >= 0:
@@ -1917,6 +2137,11 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
   ## ctrl: Ctrl was held. Ctrl+click on a second node searches the strongest chain from the selected one to it.
   mouseX = x
   mouseY = y
+  if helpOn:                                              # a click anywhere closes the help window
+    helpOn = false
+    drag = dgNone
+    requestRedraw()
+    return
   searchOn = false
   let was = drag
   drag = dgNone
@@ -1962,9 +2187,17 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       of hkBack: goBack()
       of hkCrumb: gotoCrumb(hit.idx)
       of hkGear: openSettings()
+      of hkHelp:
+        helpOn = true
+      of hkPreset:
+        tlRange = presetRange(hit.idx, tlDays)
   requestRedraw()
 
 proc appDblClick*(x, y: float32) =
+  if inTimelineBars(x, y):                                # a double click on the timeline: all days
+    tlRange = fullRange(tlDays)
+    requestRedraw()
+    return
   if nodeAt(x, y) < 0:
     autoFit = true
     followSel = false
@@ -1992,6 +2225,14 @@ proc appInit*() =
   let settings = loadSettings()
   glassOn = settings.glass and glassAvailable
   glassAlpha = float32(settings.glassAlpha)
+  tlDays = clamp(settings.maxAgeDays, 7, 60)
+  tlRange = fullRange(tlDays)
+  tlShMin = 0; tlShMax = float32(tlDays - 1)
+  themeMode = settings.theme
+  gGetTheme = proc (): int {.nimcall.} = themeMode
+  gSetTheme = proc (mode: int) {.nimcall.} = setThemeMode(mode)
+  gIsDark = proc (): bool {.nimcall.} = isDark
+  applyTheme()
   ai = loadAi()
   discard setGlass(glassOn)
   g.seed = loadLayout(layoutPath())

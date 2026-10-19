@@ -3,7 +3,7 @@
 ## programs (glassui/feededitor). `showSettings` returns at once; OK / Cancel / closing the window call `done`.
 import std/[strutils, atomics]
 import winim/lean
-import glassui/settingswindow
+import glassui/[settingswindow, palette]
 import entitymesh/[config, aitest, platform]
 
 const
@@ -135,6 +135,20 @@ proc drawAiTab(dialog: GlassDialog) =
       cursor(14, 245); textStatus(gTestResult, gTestOk, ContentWidth - 14 - 150 - 14 - 14)
   endCard()
 
+proc drawThemeTab(dialog: GlassDialog) =
+  if beginCard("##theme", 14, ContentY, ContentWidth, ContentHeight):
+    cursor(14, 16); imguilite.text("Theme")
+    cursor(14, 52)
+    var mode = if gGetTheme != nil: gGetTheme() else: 0
+    var changed = radio("Automatic (follow Windows)", mode, 0)
+    cursor(14, 84); changed = radio("Light", mode, 1) or changed
+    cursor(14, 116); changed = radio("Dark", mode, 2) or changed
+    if changed and gSetTheme != nil: gSetTheme(mode)
+    cursor(14, 170)
+    textWrapped("The main window changes at once. This window takes the new colours the next time it is opened. The key T in the main window cycles the choice too.",
+                ContentWidth - 28)
+  endCard()
+
 proc drawAboutTab(dialog: GlassDialog) =
   if beginCard("##about", 14, ContentY, ContentWidth, ContentHeight):
     cursor(14, 16); imguilite.text("EntityMesh")
@@ -165,12 +179,21 @@ proc closed() =
     if gResult.ok: done(true, gResult.cfg, gResult.feeds)
     else: done(false, gCur, gCurFeeds)
 
+proc themePalette(): GlassPalette =
+  ## The dialog follows the theme chosen in the main window (not only the system's).
+  let dark = if gIsDark != nil: gIsDark() else: systemUsesDark()
+  if dark:
+    GlassPalette(bg: 0x14181E, text: 0xECEDEF, muted: 0x9298A2, accent: 0x5B9BFF, hot: 0xFFA552, dark: true, tintAlpha: 0.74)
+  else:
+    GlassPalette(bg: 0xF3F5F9, text: 0x1E2025, muted: 0x636872, accent: 0x2F6FDE, hot: 0xD9480F, dark: false, tintAlpha: 0.72)
+
 proc showSettings*(cur: AiCfg, feeds: seq[FeedCfg], done: Done) =
   ## Non-blocking (modal for the main window). `done(true, cfg, feeds)` after OK, `done(false, cur, feeds)` otherwise.
   if gOpen:
     discard SetForegroundWindow(gWindow.dialog.hwnd)
     return
   gOpen = true
+  setPaletteProvider(themePalette)
   gDone = done
   gCur = cur
   gCurFeeds = feeds
@@ -191,6 +214,7 @@ proc showSettings*(cur: AiCfg, feeds: seq[FeedCfg], done: Done) =
   spec.userAgent = UserAgent
   spec.noFeedsMessage = "At least one valid feed is needed (tab “Feeds”)."
   spec.tabs = @[SettingsTab(id: "ai", title: "AI", draw: drawAiTab),
+                SettingsTab(id: "theme", title: "Theme", draw: drawThemeTab),
                 SettingsTab(id: "about", title: "About", draw: drawAboutTab)]
   spec.idleStatus = (if st.useDaemon: "Fetching: feed daemon when running, else built-in" else: "Fetching: built-in only") &
                     " · every " & $st.refreshMinutes & " min · articles up to " & $st.maxAgeDays & " days old"

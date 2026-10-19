@@ -22,6 +22,13 @@ proc malloc_trim(pad: csize_t): cint {.importc, header: "<malloc.h>".}
 proc requestRedraw*() =
   if gRedraw != nil: gRedraw()
 
+var
+  gGetTheme*: proc (): int {.nimcall.}               ## the theme choice: 0 automatic, 1 light, 2 dark (set by app.nim)
+  gSetTheme*: proc (mode: int) {.nimcall.}           ## changes and saves it
+  gIsDark*: proc (): bool {.nimcall.}                ## the theme in effect
+
+proc setTitleDark*(dark: bool) = discard           ## GTK draws no caption of its own here
+
 var gSetHand*: proc (on: bool) {.nimcall.}         ## switches the pointer cursor of the drawing area
 proc setHandCursor*(on: bool) =
   if gSetHand != nil: gSetHand(on)

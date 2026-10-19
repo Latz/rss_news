@@ -390,8 +390,8 @@ proc workerBody(a: WorkerArgs) =
           c.refreshWanted = true
         of ckDetail:
           try:
-            c.post(UiMsg(kind: umDetail, entityId: r.msg.entityId, headlines: c.st.headlines(r.msg.entityId),
-                         aliases: c.st.aliasesOf(r.msg.entityId)))
+            c.post(UiMsg(kind: umDetail, entityId: r.msg.entityId, headlines: c.st.headlines(r.msg.entityId, 100),
+                         aliases: c.st.aliasesOf(r.msg.entityId), perDay: c.st.articlesPerDay(r.msg.entityId, now)))
           except CatchableError: discard
         of ckPath:
           try:

@@ -11,6 +11,7 @@ const
   KeyHome = 0xff50'u32
   KeyLeft = 0xff51'u32
   KeyF5 = 0xffc2'u32
+  KeyF1 = 0xffbe'u32
   KeyKpAdd = 0xffab'u32
   KeyKpSubtract = 0xffad'u32
   ButtonPrimary = 1'u32
@@ -102,6 +103,8 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     of 'n'.ord.cuint, 'N'.ord.cuint: kN
     of 'g'.ord.cuint, 'G'.ord.cuint: kG
     of 'c'.ord.cuint, 'C'.ord.cuint: kC
+    of KeyF1, 'h'.ord.cuint, 'H'.ord.cuint: kHelp
+    of 't'.ord.cuint, 'T'.ord.cuint: kT
     of 'v'.ord.cuint, 'V'.ord.cuint: kV
     of 'k'.ord.cuint, 'K'.ord.cuint: kK
     of 'd'.ord.cuint, 'D'.ord.cuint: kD

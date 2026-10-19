@@ -16,6 +16,7 @@ type
     useDaemon*: bool          ## "feedDaemon": "auto" (default) looks for the feeddaemon, "never" does not
     glass*: bool              ## frosted-glass window (blur behind + translucent tint)
     glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
+    theme*: int               ## 0 follows the system (automatic), 1 light, 2 dark
 
 proc appDataHome(): string =
   ## Where the programs of this repository keep their data folders: %APPDATA% / $XDG_DATA_HOME.
@@ -88,7 +89,7 @@ proc loadFeeds*(): seq[FeedCfg] =
 
 proc loadSettings*(): Settings =
   result = Settings(refreshMinutes: 15, maxAgeDays: 30, useDaemon: getEnv("ENTITYMESH_FEEDDAEMON") != "never",
-                    glass: true, glassAlpha: -1)
+                    glass: true, glassAlpha: -1, theme: 0)
   try:
     let root = parseJson(readFile(dataFile("settings.json")))
     result.refreshMinutes = clamp(root{"refreshMinutes"}.getInt(result.refreshMinutes), 1, 1440)
@@ -97,6 +98,10 @@ proc loadSettings*(): Settings =
     result.glass = root{"glass"}.getBool(true)
     let ga = root{"glassAlpha"}.getFloat(-1)
     result.glassAlpha = if ga < 0: -1.0 else: clamp(ga, 0.25, 1.0)
+    result.theme = case root{"theme"}.getStr()
+                   of "light": 1
+                   of "dark": 2
+                   else: 0
     return
   except CatchableError: discard
   try:
@@ -184,5 +189,19 @@ proc saveGlass*(glass: bool, alpha: float) =
   except CatchableError: discard
   root["glass"] = %glass
   root["glassAlpha"] = %(clamp(alpha, 0.25, 1.0))
+  try: writeFileAtomic(dataFile("settings.json"), root.pretty)
+  except CatchableError: discard
+
+proc saveTheme*(mode: int) =
+  ## Writes only the "theme" key into settings.json ("auto" / "light" / "dark"), whatever else it holds.
+  var root = newJObject()
+  try:
+    let old = parseJson(readFile(dataFile("settings.json")))
+    if old.kind == JObject: root = old
+  except CatchableError: discard
+  root["theme"] = %(case mode
+                    of 1: "light"
+                    of 2: "dark"
+                    else: "auto")
   try: writeFileAtomic(dataFile("settings.json"), root.pretty)
   except CatchableError: discard

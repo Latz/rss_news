@@ -527,6 +527,21 @@ proc headlines*(s: Store, entityId: int64, limit = 8): seq[Headline] =
                         teaser: st.colText(4), imageUrl: st.colText(5))
   finalize(st)
 
+proc articlesPerDay*(s: Store, entityId: int64, now: int64, days = 60): seq[int32] =
+  ## How many articles mention the entity, by age in whole days (index 0 = the last 24 h); `days` entries.
+  result = newSeq[int32](days)
+  let st = s.db.prepare("SELECT CAST((?2 - published_at) / 86400 AS INTEGER) AS d, COUNT(*) FROM articles WHERE id IN " &
+    "(SELECT article_id FROM entity_edges WHERE source_id = ?1 UNION SELECT article_id FROM entity_edges " &
+    "WHERE target_id = ?1) AND published_at > ?2 - ?3 * 86400 GROUP BY d")
+  st.bindInt(1, entityId)
+  st.bindInt(2, now)
+  st.bindInt(3, days)
+  while st.step():
+    let d = int(st.colInt(0))
+    if d >= 0 and d < days: result[d] += int32(st.colInt(1))
+    elif d < 0: result[0] += int32(st.colInt(1))             # stamped in the future: today
+  finalize(st)
+
 proc hopArticle*(s: Store, a, b: int64): tuple[article: Headline, count: int] =
   ## The newest article joining the entities `a` and `b` (either direction; title "" = none) and how many there are.
   let st = s.db.prepare("SELECT ar.title, ar.url, ar.publisher_domain, ar.published_at FROM articles ar WHERE ar.id IN " &
