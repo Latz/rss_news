@@ -1941,12 +1941,12 @@ proc paint() =
   drawHelp()
   lap(5)
   if not endFrame(): requestRedraw()                   # the target was lost: draw again on a new one
-  lap(6)
+  lap(9)
   paintTicks += nowMs() - t0
   inc paintCount
   if traceOn and paintCount mod 60 == 0:
     var parts = ""
-    for k in 0 .. 7: parts.add " " & lapNames[k] & "=" & formatFloat(lapSum[k] / float(paintCount), ffDecimal, 1)
+    for k in 0 .. lapNames.high: parts.add " " & lapNames[k] & "=" & formatFloat(lapSum[k] / float(paintCount), ffDecimal, 1)
     stage("paint avg " & formatFloat(paintTicks.float / paintCount.float, ffDecimal, 1) & " ms over " & $paintCount & " frames:" & parts)
 
 proc stepPanel(): bool =
@@ -1966,11 +1966,13 @@ proc appRender*() =
   ## moves the next frame is requested.
   if simRunning:
     let now = getTime().toUnix
+    lap(-1)
     var more = g.tick(now)
     if more and g.n < 600: more = g.tick(now)           # small graphs settle at twice the speed
     if autoFit and (g.ticks mod 6 == 0 or not more): fitView()
     elif followSel and (g.ticks mod 6 == 0 or not more): focusView()
     if not more: stopSim()
+    lap(8)
   let animating = stepAnim() or stepPanel()
   paint()
   let helpTarget = if helpOn: 1'f32 else: 0'f32
@@ -1989,10 +1991,11 @@ proc appUiMsg*() =
   while true:
     let (ok, m) = pollUi()
     if not ok: break
-    stage("worker msg " & $m.kind)
+    if traceOn: stage("worker msg " & $m.kind)
     case m.kind
     of umSnapshot:
       g.setSnapshot(m.snap)
+      if traceOn: stage("setSnapshot done")
       lastSnapshotAt = getTime().toUnix
       snapArticles = m.snap.articles
       snapPending = m.snap.pending
@@ -2028,7 +2031,7 @@ proc appUiMsg*() =
       elif followSel: focusView()
       firstSnapshot = false
       startSim()
-      stage("snapshot " & $g.n & " nodes")
+      if traceOn: stage("snapshot " & $g.n & " nodes")
     of umStatus: status = m.text
     of umDetail:
       if m.entityId == selectedId: detail = m

@@ -40,3 +40,10 @@ suite "list view":
     check stepRow(rows, 3, -1) == 9
     check stepRow(rows, 4, 5) == 9
     check stepRow(newSeq[int32](), 0, 1) == -1
+
+  test "fold keeps umlaut and digraph spellings equal":
+    check foldName("Jürgen") == foldName("Juergen")
+    check foldName("Österreich") == foldName("Oesterreich")
+    check foldName("ÄGYPTEN") == foldName("aegypten")
+    check foldName("Ελλάδα") == "ελλάδα"                  # other scripts: only lower case
+    check foldName("Merz") == "merz"

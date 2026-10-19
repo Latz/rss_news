@@ -8,8 +8,8 @@ let
 
 var
   lapAt: MonoTime
-  lapSum*: array[8, float]
-const lapNames* = ["clear", "edges", "nodes", "labels", "sort", "panel/tip", "endDraw", "place"]
+  lapSum*: array[10, float]
+const lapNames* = ["clear", "edges", "nodes", "labels", "sort", "panel/tip", "endDraw", "place", "tick", "present"]
 
 proc nowMs*(): int64 = (getMonoTime() - startedAt).inMilliseconds
 

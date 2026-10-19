@@ -11,7 +11,7 @@ import feedcore/[fetcher, types, statestore]
 import feedcore/http as fhttp
 import feedbackend, feedadapter, feedsdb
 import ./[model, store, config, aiclient, airate, clustering]
-import ./uitypes
+import ./[uitypes, trace]
 import entitymesh/platform            # per platform (Windows/src, Linux/src)
 
 const UserAgent = "EntityMesh/0.1"
@@ -124,6 +124,8 @@ proc publish(c: Ctx) =
   c.publishPending = false
   c.lastPublish = epochTime()
   c.publishCost = c.lastPublish - t0
+  if traceOn: stage("worker publish " & $snap.nodes.len & " nodes, " & $snap.edges.len & " edges: " &
+                    formatFloat(c.publishCost * 1000, ffDecimal, 1) & " ms")
 
 proc publishSoon(c: Ctx) =
   ## A snapshot for progress only (a batch of a backlog, an AI verdict): skipped while the last one is younger than
@@ -438,8 +440,10 @@ proc workerBody(a: WorkerArgs) =
         c.post(UiMsg(kind: umStatus, text: "Analysing new articles…"))
         var total = 0
         while true:
+          let ta = epochTime()
           let done = c.st.analyze(now, 250, 1)
           if done == 0: break
+          if traceOn: stage("worker analyze " & $done & " articles: " & formatFloat((epochTime() - ta) * 1000, ffDecimal, 1) & " ms")
           total += done
           if total mod 1000 < 250: c.publishSoon()       # first pictures while a big backlog is worked off
         dirty = true

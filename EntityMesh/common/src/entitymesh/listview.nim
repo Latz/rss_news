@@ -12,10 +12,30 @@ type
 
 proc foldName*(s: string): string =
   ## Search key: lower case, umlauts and accents without their marks ("Müller" is found by "muller" and "mueller").
-  result = unicode.toLower(s)
-  for (a, b) in [("ä", "a"), ("ö", "o"), ("ü", "u"), ("ß", "ss"), ("é", "e"), ("è", "e"), ("á", "a"), ("ó", "o"), ("ç", "c")]:
-    result = result.replace(a, b)
-  result = result.replace("ae", "a").replace("oe", "o").replace("ue", "u")
+  ## One pass (it runs for every entity of a snapshot): an "e" right after a, o or u is dropped, so "ue" and "ü" agree.
+  result = newStringOfCap(s.len)
+  template put(c: char) =
+    if c == 'e' and result.len > 0 and result[^1] in {'a', 'o', 'u'}: discard
+    else: result.add c
+  var i = 0
+  while i < s.len:
+    let c = s[i]
+    if ord(c) < 0x80:
+      put(if c in {'A' .. 'Z'}: char(ord(c) + 32) else: c)
+      inc i
+      continue
+    var r: Rune
+    fastRuneAt(s, i, r, true)
+    case int(unicode.toLower(r))
+    of 0xE4: put('a')                          # ä
+    of 0xF6: put('o')                          # ö
+    of 0xFC: put('u')                          # ü
+    of 0xDF: put('s'); put('s')                # ß
+    of 0xE9, 0xE8: put('e')                    # é è
+    of 0xE1: put('a')                          # á
+    of 0xF3: put('o')                          # ó
+    of 0xE7: put('c')                          # ç
+    else: result.add unicode.toLower(r).toUTF8
 
 proc buildRows*(info: openArray[NodeInfo], nameLow: openArray[string], shown: openArray[bool], q: string): ListRows =
   ## `q` is already folded. Without a query every shown node, in the order of `info`; with one, the names that start
