@@ -1,0 +1,118 @@
+## The feed list of a settings window, drawn with imguilite inside a GlassDialog: one row per feed (on/off, name, address,
+## delete) and a card to add a feed by its address, which is checked (feedcore.checkFeed) before it is accepted.
+## One source for every program; the program owns the dialog, the tab and the OK button:
+##
+##   let ed = initFeedEditor(rows, userAgent)       # when the dialog opens
+##   ed.draw(dialog, x, y, w, h)                    # in the dialog's draw proc, inside the Feeds tab
+##   let feeds = ed.result()                        # on OK (cleaned; empty = nothing valid)
+import std/strutils
+import winim/lean
+import feedcore/fetcher
+import feedcore/feedrules
+import ./[glassdialog, imguilite]
+export feedrules
+
+const
+  FieldCapacity = 512        # bytes of a row's name / address field
+  CheckTimeoutSec = 10
+  AddCardHeight = 74'f32
+  RowHeight = 34'f32
+  ScrollbarRoom = 18'f32
+  NameWidth = 150'f32
+  DeleteWidth = 32'f32
+
+type
+  EditRow = object
+    enabled: bool
+    name, url: string        # fixed-size edit buffers
+    category: string
+
+  FeedEditor* = ref object
+    rows: seq[EditRow]
+    original: seq[FeedRow]
+    newUrl: string           # edit buffer of the "add" field
+    userAgent: string
+    texts*: FeedTexts
+    status*: string          ## the last message (checking / found / not valid); the host shows it and may clear it
+    onProblem*: proc (title, message, url: string)   ## optional: a feed that could not be added needs more than the status line
+
+proc initFeedEditor*(feeds: seq[FeedRow], userAgent: string, texts = defaultFeedTexts()): FeedEditor =
+  result = FeedEditor(original: feeds, newUrl: toBuffer("", FieldCapacity), userAgent: userAgent, texts: texts)
+  for f in feeds:
+    result.rows.add EditRow(enabled: f.enabled, name: toBuffer(f.name, FieldCapacity),
+                            url: toBuffer(f.url, FieldCapacity), category: f.category)
+
+proc current(ed: FeedEditor): seq[FeedRow] =
+  for r in ed.rows:
+    result.add FeedRow(url: fromBuffer(r.url), name: fromBuffer(r.name), category: r.category, enabled: r.enabled)
+
+proc result*(ed: FeedEditor): seq[FeedRow] = cleanFeedRows(ed.current)
+  ## The list to save.
+
+proc changed*(ed: FeedEditor): bool = ed.result != cleanFeedRows(ed.original)
+
+proc addableUrl(ed: FeedEditor, url: string): bool =
+  ## Form and duplicate check (no network): a valid http(s) address that is not in the list yet.
+  let before = cleanFeedRows(ed.current).len
+  var candidate = ed.current
+  candidate.add FeedRow(url: url, enabled: true)
+  cleanFeedRows(candidate).len > before
+
+proc finishAdd(ed: FeedEditor, url: string) =
+  ## Runs after the "checking" frame is on screen: the request blocks. Only a feed that answers and parses is added,
+  ## named after the feed's own title when it has one.
+  let previousCursor = SetCursor(LoadCursorW(HINSTANCE(0), IDC_WAIT))
+  let outcome = checkFeed(url, CheckTimeoutSec, ed.userAgent, "")
+  discard SetCursor(previousCursor)
+  let problem = feedCheckMessage(outcome.status, ed.texts)
+  if problem.len > 0:
+    ed.status = problem
+    if ed.onProblem != nil:
+      ed.status = ""
+      ed.onProblem(ed.texts.notAdded, problem, url)   # not just the status line: it must not be overlooked
+    return
+  let before = cleanFeedRows(ed.current).len
+  var candidate = ed.current
+  candidate.add FeedRow(url: url, name: outcome.title.splitWhitespace().join(" "), enabled: true)
+  let cleaned = cleanFeedRows(candidate)
+  if cleaned.len <= before:   # not addable after all (e.g. a duplicate)
+    ed.status = ed.texts.invalidOrDuplicate
+    return
+  let added = cleaned[^1]
+  ed.rows.insert(EditRow(enabled: true, name: toBuffer(added.name, FieldCapacity), url: toBuffer(added.url, FieldCapacity)), 0)
+  ed.newUrl = toBuffer("", FieldCapacity)
+  ed.status = ed.texts.found.replace("{0}", added.name)
+
+proc addFeed(ed: FeedEditor, dialog: GlassDialog) =
+  let url = fromBuffer(ed.newUrl).strip()
+  if url.len == 0: return
+  if not ed.addableUrl(url):
+    ed.status = ed.texts.invalidOrDuplicate
+    return
+  ed.status = ed.texts.checking
+  dialog.runAfterFrame(proc () = ed.finishAdd(url))   # show the status text before the request blocks
+
+proc draw*(ed: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
+  ## The list and the add card inside the rectangle (dialog coordinates).
+  let listHeight = h - AddCardHeight - 8
+  let urlX = 46 + NameWidth + 8
+  let urlWidth = w - 12 - ScrollbarRoom - urlX - DeleteWidth - 8
+  if beginList("##feedlist", x, y, w, listHeight):
+    var removeIndex = -1
+    for index in 0 ..< ed.rows.len:
+      let rowY = 6'f32 + index.float32 * RowHeight
+      cursor(8, rowY); discard checkbox("##on" & $index, ed.rows[index].enabled)
+      cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, ed.rows[index].name)
+      cursor(urlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, ed.rows[index].url)
+      cursor(urlX + urlWidth + 8, rowY)
+      if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
+    if ed.rows.len == 0:
+      cursor(10, 10); textMuted(ed.texts.noFeeds)
+    if removeIndex >= 0: ed.rows.delete(removeIndex)   # after the loop: the rows were still being drawn
+  endCard()
+  if beginCard("##addfeed", x, y + listHeight + 8, w, AddCardHeight):
+    cursor(14, 12); itemWidth(w - 28 - 8 - 120); discard input("##newurl", ed.newUrl)
+    cursor(w - 14 - 120, 12)
+    if button(ed.texts.add, 120, 0): ed.addFeed(dialog)
+    cursor(14, 44); help(ed.texts.addHelp, w - 28)
+  endCard()

@@ -2,8 +2,8 @@
 
 `imgui/` – Dear ImGui 1.92.9b (https://github.com/ocornut/imgui), MIT licence (`imgui/LICENSE.txt`).
 Only the files the settings windows need: the core (`imgui*.cpp`, headers) and the Win32 / DirectX 11 backends,
-copied unmodified from the GitHub release. Compiled statically into newsboard.exe by
-`src/newsboard/ui/imguilite.nim`; `bridge.cpp` is the small `extern "C"` layer newsboard talks to.
+copied unmodified from the GitHub release. Compiled statically into the programs by
+`src/glassui/imguilite.nim`; `bridge.cpp` is the small `extern "C"` layer the glass dialogs talk to.
 
 Since 1.92 Dear ImGui rasterises glyphs on demand, so `bridge.cpp` needs no list of character ranges: it loads Segoe UI and
 merges Microsoft YaHei, Malgun Gothic and Yu Gothic from the same Windows folder as fall-backs (skipped when a file is missing).

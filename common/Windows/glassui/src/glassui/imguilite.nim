@@ -7,7 +7,7 @@
 import std/os
 
 const
-  vendorDir = currentSourcePath().parentDir() / ".." / ".." / ".." / "vendor"
+  vendorDir = currentSourcePath().parentDir() / ".." / ".." / "vendor"
   imguiDir = vendorDir / "imgui"
 
 {.passC: "-I" & imguiDir & " -I" & imguiDir / "backends" & " -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -fno-exceptions -fno-rtti".}

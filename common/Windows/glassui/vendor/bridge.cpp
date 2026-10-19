@@ -1,6 +1,6 @@
-// Thin extern "C" layer over Dear ImGui (Win32 + DirectX 11 backends) for newsboard's glass dialogs.
+// Thin extern "C" layer over Dear ImGui (Win32 + DirectX 11 backends) for the glass dialogs (glassui).
 // One Bridge per dialog window: its own ImGui context, own backends, drawing into the window's
-// DirectComposition swapchain (created in Nim by ui/gpu.nim). All widget functions act on the
+// DirectComposition swapchain (created in Nim by wingpu). All widget functions act on the
 // *current* context, selected by br_begin.
 #include <string>
 #include "imgui.h"

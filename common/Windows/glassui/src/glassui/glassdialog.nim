@@ -1,4 +1,4 @@
-## A dialog window in the main window's glass style: borderless rounded popup, blurred desktop behind a
+## A dialog window in the glass style of the programs' main windows: borderless rounded popup, blurred desktop behind a
 ## tinted surface, palette from the system theme. Dear ImGui (imguilite.nim) draws the widgets into the
 ## window's DirectComposition swapchain -- native Win32 controls cannot sit on such an alpha surface.
 ##
@@ -7,7 +7,8 @@
 
 import winim/lean
 import winsys
-import ./gpu, ./glass, ./palette, ./imguilite
+import wingpu
+import ./glass, ./palette, ./imguilite
 
 const
   CornerRadius = 18'i32
@@ -17,7 +18,7 @@ const
   FramesAfterInput = 4           # ImGui needs a few frames to settle (hover, popups opening)
   CaretTimerMs = 250
   FontPath = r"C:\Windows\Fonts\segoeui.ttf"
-  ClassName = "NewsboardGlassDialog"
+  ClassName = "GlassUiDialog"
 
 type
   GlassDialog* = ref object
@@ -26,7 +27,7 @@ type
     blocksOwner: bool            # the owner is disabled while the dialog is open (modal)
     title: string
     width, height: int32
-    palette: Palette
+    palette: GlassPalette
     gpu: Gpu
     bridge: Bridge
     ready: bool                  # GPU and ImGui are created lazily at the first paint
@@ -64,7 +65,7 @@ proc closeNow(dialog: GlassDialog) =
 
 proc renderFrame(dialog: GlassDialog) =
   if not dialog.ready:
-    var colors = brushColors(dialog.palette)
+    let colors = [rgbColor(dialog.palette.bg)]   # ImGui draws through D3D11; the D2D brush set is not used here
     if not initGpu(dialog.gpu, dialog.hwnd, dialog.width, dialog.height, colors):
       dialog.closing = true; return
     dialog.bridge = createBridge(cast[pointer](dialog.hwnd), cast[pointer](d3dDeviceOf(dialog.gpu)),
@@ -148,7 +149,7 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
   discard registerWindowClass(ClassName, glassProc)   # fails harmlessly when already registered
 
   result = GlassDialog(owner: owner, blocksOwner: blocksOwner, title: title, width: width, height: height,
-                       palette: resolvePalette(), draw: draw, onClosed: onClosed)
+                       palette: currentPalette(), draw: draw, onClosed: onClosed)
   gDialogs.add(result)
   var ownerRect: RECT
   discard GetWindowRect(owner, addr ownerRect)
