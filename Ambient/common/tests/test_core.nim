@@ -2,7 +2,7 @@ import std/[strutils]
 import unittest2
 import std/[times, algorithm]
 from feedcore/parser import parsePublished
-import ../src/[types, anim, selection, feeds, config, theme, layout]
+import ../src/[types, anim, selection, feeds, config, theme, layout, settings]
 
 proc parseDate(s: string): int64 = parsePublished(s).toUnix
 
@@ -239,3 +239,22 @@ suite "layout":
       for hpx in [66, 120, 158]:
         let y = windowTop(600, hpx, 66, flip, 27, 1080)
         check baseFromWindow(y, hpx, 66, flip) == 600
+
+suite "settings":
+  test "defaults for an empty or unknown file":
+    check parseSettings("") == DefaultSettings
+    check parseSettings("# nur ein Kommentar\nfoo = bar\n") == DefaultSettings
+  test "values, case and spaces":
+    let s = parseSettings("rotate_seconds=45\n Refresh_Minutes =  20 \nTHEME = Light\n")
+    check s == Settings(rotateSec: 45, refreshMin: 20, theme: tmLight)
+  test "bad values keep the default, out of range values are clamped":
+    check parseSettings("rotate_seconds = abc\ntheme = pink").rotateSec == DefaultSettings.rotateSec
+    check parseSettings("theme = pink").theme == tmSystem
+    check parseSettings("rotate_seconds = 1").rotateSec == MinRotateSec
+    check parseSettings("rotate_seconds = 99999").rotateSec == MaxRotateSec
+    check parseSettings("refresh_minutes = 0").refreshMin == MinRefreshMin
+    check parseSettings("refresh_minutes = 9999").refreshMin == MaxRefreshMin
+  test "serialize round trip":
+    for t in ThemeMode:
+      let s = Settings(rotateSec: 12, refreshMin: 3, theme: t)
+      check parseSettings(serialize(s)) == s

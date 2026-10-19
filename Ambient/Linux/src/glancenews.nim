@@ -4,7 +4,7 @@
 import std/[strutils, locks, monotimes, times, tables, os]
 import gtk4, pangoextra, x11win
 import feedlink, feedbackend
-import types, anim, selection, feeds, config, daemonfeed, theme, sysdark, layout
+import types, anim, selection, feeds, config, daemonfeed, theme, sysdark, layout, settings, settingsdlg
 
 const
   TIMER_ANIM = 1
@@ -13,7 +13,6 @@ const
   TIMER_REFRESH = 4
   TIMER_PLACE = 5
   TIMER_THEME = 6
-  RefreshMs = 10 * 60 * 1000
   Radius = 8.0
   AppId = "de.latz.glancenews"
   CssText = """
@@ -24,9 +23,10 @@ popover.glance button { padding: 3px 10px; min-height: 0; }
 
 type
   UiMsg = enum umFetched, umFeedLink
-  Menu = enum mnPin, mnNext, mnOpen, mnRefresh, mnQuit
+  Menu = enum mnPin, mnNext, mnOpen, mnRefresh, mnSettings, mnQuit
 
 var
+  cfg = DefaultSettings            ## settings of glancenews.conf
   pal = DarkPalette                ## colours of the system theme in use (see applyTheme)
   window, area, menu, pinBtn, statusLbl: pointer
   quit = false
@@ -437,6 +437,60 @@ proc showMenu(x, y: float) =
   gtk_popover_set_pointing_to(menu, addr r)
   gtk_popover_popup(menu)
 
+proc applyTheme(force = false) =
+  ## Follows the desktop's light/dark choice (polled: the desktops announce it in different ways).
+  let dark = case cfg.theme
+             of tmSystem: systemDark()
+             of tmDark: true
+             of tmLight: false
+  if not force and dark == pal.dark: return
+  pal = paletteFor(dark)
+  let settings = gtk_settings_get_default()
+  if settings != nil:
+    # GTK 4.20+ takes the scheme from gtk-interface-color-scheme (which then wins over the older flag): set both so
+    # the menu and the settings window follow the choice, also when it differs from the desktop's
+    g_object_set(settings, "gtk-application-prefer-dark-theme", dark.cint, nil)
+    g_object_set(settings, "gtk-interface-color-scheme", (if dark: GtkInterfaceColorSchemeDark else: 3.cint), nil)
+  if area != nil: gtk_widget_queue_draw(area)
+
+proc linkConfig(): LinkConfig =
+  LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: cfg.refreshMin, maxAgeDays: 0,
+             setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
+             hwnd: 0, msg: uint32(ord(umFeedLink)), notify: uiNotify)
+
+proc settingsSaved(s: Settings, feedsText: string, never: bool) =
+  let newList = parseFeedLines(feedsText)
+  let listChanged = newList != feedList
+  let relink = listChanged or never != feedDaemonNever() or s.refreshMin != cfg.refreshMin
+  cfg = s
+  saveSettings(s)
+  st.rotationIntervalSec = s.rotateSec
+  if not st.isHovered: startRotation()
+  setTimer(TIMER_REFRESH, s.refreshMin * 60_000)
+  applyTheme(force = true)
+  if listChanged:
+    feedList = newList
+    var kept: seq[HeadlineItem]    # stories of removed feeds go (daemon mode keeps them in memory)
+    for it in daemonItems:
+      for f in feedList:
+        if f.name == it.publisher: kept.add it; break
+    daemonItems = kept
+    applyItems(mergeClusters(daemonItems, nowUnix()))
+    if feedList.len == 0:           # nothing left to show
+      st.headlines = @[]
+      st.currentIndex = -1
+      curItem = placeholder()
+      gtk_widget_queue_draw(area)
+  if listChanged or never != feedDaemonNever(): saveFeeds(feedList, never)
+  if relink:
+    restartLink(linkConfig())
+    if listChanged: linkSetFeeds(toEntries(feedList))
+
+proc showSettings() =
+  var text = ""
+  for f in feedList: text.add f.name & " | " & f.url & "\n"
+  openSettings(window, cfg, text, feedDaemonNever(), settingsSaved)
+
 proc menuClicked(btn: pointer, data: pointer) {.cdecl.} =
   gtk_popover_popdown(menu)
   case Menu(cast[int](data))
@@ -448,6 +502,7 @@ proc menuClicked(btn: pointer, data: pointer) {.cdecl.} =
     if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
   of mnRefresh:
     if linkBuiltinActive(): startFetch() else: linkRefresh()
+  of mnSettings: showSettings()
   of mnQuit: gtk_window_close(window)
 
 proc onMove(x, wy: float, controller: pointer) =
@@ -542,15 +597,6 @@ proc placeWindow() =
     x11Move(window, baseX, baseY)
   x11SetAbove(window, st.isPinnedTop)
 
-proc applyTheme(force = false) =
-  ## Follows the desktop's light/dark choice (polled: the desktops announce it in different ways).
-  let dark = systemDark()
-  if not force and dark == pal.dark: return
-  pal = paletteFor(dark)
-  let settings = gtk_settings_get_default()
-  if settings != nil: g_object_set(settings, "gtk-application-prefer-dark-theme", dark.cint, nil)
-  if area != nil: gtk_widget_queue_draw(area)
-
 proc onTimer(id: int) =
   case id
   of TIMER_THEME: applyTheme()
@@ -575,7 +621,7 @@ proc buildMenu() =
   gtk_widget_add_css_class(menu, "glance")
   gtk_popover_set_has_arrow(menu, FalseC)
   let box = gtk_box_new(GtkOrientationVertical, 0)
-  let labels = ["Pin on top", "Next headline", "Open article", "Refresh now", "Quit"]
+  let labels = ["Pin on top", "Next headline", "Open article", "Refresh now", "Settings…", "Quit"]
   for m in Menu:
     let b = gtk_button_new_with_label(labels[ord m].cstring)
     gtk_widget_add_css_class(b, "flat")
@@ -601,6 +647,8 @@ proc main() =
   initLock(gLock)
   timerHandler = onTimer
   uiHandler = onUi
+  cfg = loadSettings()
+  st.rotationIntervalSec = cfg.rotateSec
   feedList = loadFeeds()
   st.isPinnedTop = loadState().pinned
 
@@ -637,13 +685,11 @@ proc main() =
   gtk_window_present(window)
   # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
   # when there is no daemon
-  startLink(LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: 10, maxAgeDays: 0,
-                       setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
-                       hwnd: 0, msg: uint32(ord(umFeedLink)), notify: uiNotify))
+  startLink(linkConfig())
   startRotation()
   setTimer(TIMER_PLACE, 100)
   setTimer(TIMER_THEME, 2000)
-  setTimer(TIMER_REFRESH, RefreshMs)
+  setTimer(TIMER_REFRESH, cfg.refreshMin * 60_000)
   while not quit:
     discard g_main_context_iteration(nil, TrueC)
 

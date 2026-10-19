@@ -6,6 +6,7 @@ Build: `nimble build_release` (or `nim c -o:build/glancenews src/glancenews.nim`
 Build requirements (pkg-config): `libgtk-4-dev libcairo2-dev libpango1.0-dev libssl-dev`.
 
 - `~/.config/glancenews/feeds.txt` (`$XDG_CONFIG_HOME`, created on first run): one `Name | URL` per line.
+- Right-click > Settings: how often the headline changes and the feeds are fetched, theme (system/dark/light), feeddaemon on/off and the feed list. Saved in `glancenews.conf` (intervals, theme) and `feeds.txt` (feeds, `# feedDaemon=never`) in `~/.config/glancenews/`.
 - Hover: pause + expand (summary, publisher pills, Read More). Leave: collapse, rotation resumes after 2s.
 - Drag anywhere to move (compositor-driven); click opens the article; right-click: pin, next, open, refresh, quit.
 - Accent bar: grey = standard, blue = multi-source cluster, orange = breaking.
