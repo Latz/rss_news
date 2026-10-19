@@ -1,7 +1,7 @@
 ## Minimal hand-written COM bindings for Direct2D 1.0 + DirectWrite (adapted from NewsRiver/Windows/src/d2d.nim).
 ## winim ships no bindings for these, so we call through the vtables directly.
 ## Every struct-by-value parameter larger than 8 bytes is passed by pointer (MS x64 ABI),
-## and the few 8-byte by-value APIs (DrawLine, DrawTextLayout) are deliberately not used.
+## and the 8-byte by-value points (DrawLine, DrawTextLayout) are packed into one integer register (packPt).
 import winim/lean
 
 type
@@ -185,6 +185,17 @@ proc drawText*(rt: Com, s: string, fmt: Com, r: D2DRect, b: Com) =
 
 proc packPt(x, y: float32): uint64 =
   uint64(cast[uint32](x)) or (uint64(cast[uint32](y)) shl 32)
+
+proc createTextLayout*(dw: Com, s: string, fmt: Com, w, h: float32): Com =
+  ## IDWriteFactory::CreateTextLayout (slot 18): the text shaped once, drawn many times by drawTextLayout.
+  let ws = wideStr(s)
+  if ws.len == 0: return nil
+  let fn = cast[proc(f: Com, str: ptr uint16, n: uint32, fmt: Com, mw, mh: float32, o: ptr Com): HRESULT {.stdcall.}](dw.vtbl[18])
+  if fn(dw, unsafeAddr ws[0], uint32(ws.len), fmt, w, h, addr result) < 0: result = nil
+
+proc drawTextLayout*(rt: Com, x, y: float32, layout: Com, b: Com) =
+  ## ID2D1RenderTarget::DrawTextLayout (slot 28), clipped to the layout box like drawText.
+  cast[proc(s: Com, origin: uint64, l: Com, b: Com, o: uint32) {.stdcall.}](rt.vtbl[28])(rt, packPt(x, y), layout, b, 2)
 
 proc drawLine*(rt: Com, x0, y0, x1, y1, width: float32, b: Com) =
   ## ID2D1RenderTarget::DrawLine(D2D1_POINT_2F, D2D1_POINT_2F, brush, width, style): each point is 8 bytes,

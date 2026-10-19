@@ -5,7 +5,7 @@ import std/[tables, math]
 import winim/lean
 import d2d except rgb, rect
 from wingpu import nil
-import entitymesh/[uitypes, platform, glass]
+import entitymesh/[uitypes, platform, glass, trace]
 
 var
   gpu: wingpu.Gpu
@@ -14,6 +14,8 @@ var
   fonts: array[FontId, Com]
   pxW, pxH = 1'i32                   # client size in pixels
   occluded = false                   # the last Present found the window hidden: do not spin the paint loop
+  layouts: Table[(string, FontId, int32, int32), (Com, int)]   # shaped texts by (text, font, box size): layout, last frame
+  frameNo = 0
 
 proc toD(c: Color): D2DColor = D2DColor(r: c.r, g: c.g, b: c.b, a: c.a)
 proc toR(r: Box): D2DRect = D2DRect(left: r.left, top: r.top, right: r.right, bottom: r.bottom)
@@ -76,6 +78,14 @@ proc beginFrame*(bg: Color): bool =
     requestRedraw()
     return false
   setDpi(rt, 96 * gScale)
+  inc frameNo
+  if frameNo mod 120 == 0:                            # text layouts nobody drew for 120 frames are given back
+    var old: seq[(string, FontId, int32, int32)]
+    for k, v in layouts:
+      if v[1] < frameNo - 120: old.add k
+    for k in old:
+      release(layouts[k][0])
+      layouts.del k
   wingpu.beginFrame(gpu)
   clear(rt, toD(bg))
   true
@@ -86,6 +96,7 @@ proc endFrame*(): bool =
   if hr < 0:
     releaseTarget()
     return false
+  lap(6)                                              # ENTITYMESH_TRACE: the Direct2D flush apart from the vsync wait
   let ph = wingpu.presentFrame(gpu)                   # paced to the display
   occluded = ph == wingpu.Occluded
   if ph < 0:
@@ -124,8 +135,28 @@ proc fillPolygon*(pts: openArray[float32], c: Color) =
   d2d.fillPolygon(rt, pts, br)
 
 proc drawText*(s: string, font: FontId, r: Box, c: Color) =
+  ## A text is shaped once (IDWriteTextLayout) and drawn from the cache while it stays on screen: DrawText would let
+  ## DirectWrite lay it out again on every call, about 50 us per label.
+  if s.len == 0: return
   br.setColor(toD(c))
-  d2d.drawText(rt, s, fonts[font], toR(r), br)
+  let w = r.right - r.left
+  let h = r.bottom - r.top
+  if w <= 0 or h <= 0: return
+  let key = (s, font, int32(w * 4), int32(h * 4))
+  var lay: Com
+  layouts.withValue(key, v):
+    v[1] = frameNo
+    lay = v[0]
+  do:
+    if layouts.len >= 8000:                           # a burst of one-off texts: start over
+      for v in layouts.values: release(v[0])
+      layouts.clear()
+    lay = createTextLayout(dwF, s, fonts[font], float32(key[2]) / 4, float32(key[3]) / 4)
+    if lay == nil:
+      d2d.drawText(rt, s, fonts[font], toR(r), br)
+      return
+    layouts[key] = (lay, frameNo)
+  drawTextLayout(rt, r.left, r.top, lay, br)
 
 # ---- lead images: Windows Imaging Component decodes the cached file, a Direct2D bitmap brush paints it (rounded) --------
 const ImagesSupported* = true
