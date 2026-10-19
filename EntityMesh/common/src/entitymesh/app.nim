@@ -8,7 +8,7 @@
 ## (drawing primitives). The window is event driven: while the layout is moving every frame asks for the next one
 ## (requestRedraw), once it has settled nothing is drawn and the process idles at 0% CPU.
 import std/[math, strutils, unicode, times, os, algorithm, tables]
-import ./[timeline, clustering, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
+import ./[timeline, clustering, listview, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
 import entitymesh/[platform, gfx, settingsdlg]        # per platform (Windows/src, Linux/src)
 
 const
@@ -287,13 +287,6 @@ proc stepAnim(): bool =
     fade += (want - fade) * 0.12'f32
     result = true
   else: fade = want
-
-proc foldName(s: string): string =
-  ## Search key: lower case, umlauts and accents without their marks ("Müller" is found by "muller" and "mueller").
-  result = s.toLower
-  for (a, b) in [("ä", "a"), ("ö", "o"), ("ü", "u"), ("ß", "ss"), ("é", "e"), ("è", "e"), ("á", "a"), ("ó", "o"), ("ç", "c")]:
-    result = result.replace(a, b)
-  result = result.replace("ae", "a").replace("oe", "o").replace("ue", "u")
 
 proc rebuildShown() =
   linksDirty = true
@@ -975,22 +968,10 @@ proc drawEgo(now: int64) =
   if listDirty or q != listQ:                             # O(n) work only when the filters, the graph or the search change
     listDirty = false
     listQ = q
-    listRows.setLen(0)
-    listMax = 1
-    listHidden = false
-    for i in 0 ..< g.n:
-      if shown[i]: listMax = max(listMax, g.info[i].mentions)
-    if q.len == 0:
-      for i in 0 ..< g.n:
-        if shown[i]: listRows.add int32(i)
-    else:                                                 # names starting with the text first, then the ones containing it
-      for i in 0 ..< g.n:
-        if shown[i] and i < nameLow.len and nameLow[i].startsWith(q): listRows.add int32(i)
-      for i in 0 ..< g.n:
-        if shown[i] and i < nameLow.len and not nameLow[i].startsWith(q) and nameLow[i].contains(q): listRows.add int32(i)
-      if listRows.len == 0:                               # a match that the filters (M, 1-5, N) keep out of the list
-        for i in 0 ..< min(g.n, nameLow.len):
-          if not shown[i] and nameLow[i].contains(q): listHidden = true; break
+    let built = buildRows(g.info, nameLow, shown, q)
+    listRows = built.rows
+    listMax = built.maxMentions
+    listHidden = built.hidden
   template rows: untyped = listRows
   let maxMentions = listMax
   listFit = rowsFit
@@ -2148,9 +2129,8 @@ proc appKey*(k: Key) =
         of kDown: 1
         of kPgUp: -max(1, listFit - 1)
         else: max(1, listFit - 1)
-      let cur = if selected >= 0: listRows.find(int32(selected)) else: -1
-      let nxt = if cur < 0: (if step > 0: 0 else: listRows.high) else: clamp(cur + step, 0, listRows.high)
-      if int(listRows[nxt]) != selected: select(int(listRows[nxt]))
+      let nxt = stepRow(listRows, selected, step)
+      if nxt >= 0 and nxt != selected: select(nxt)
     requestRedraw()
     return
   if egoMode and searchOn:                                # the search field has the keyboard: letters are text
