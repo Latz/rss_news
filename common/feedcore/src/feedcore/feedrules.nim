@@ -1,0 +1,61 @@
+## The rules of the feed list editor (no UI, so they are unit-tested): what may be saved, and what to tell the
+## reader about a feed that could not be added. Shared by every program with a feed list in its settings.
+import std/[strutils, uri, sequtils]
+
+type
+  FeedRow* = object
+    url*, name*, category*: string   ## category is not shown, it is carried through unchanged
+    enabled*: bool
+
+  FeedTexts* = object
+    ## Everything the editor says; the defaults are English, a program with translations fills in its own.
+    noValidFeed*, noConnection*, notFound*, serverAnswers*, couldNotCheck*, errorPrefix*: string
+    notAdded*, invalidOrDuplicate*, checking*, found*: string
+    noFeeds*, add*, addHelp*: string
+
+proc defaultFeedTexts*(): FeedTexts =
+  FeedTexts(noValidFeed: "No valid RSS/Atom feed at this address.",
+            noConnection: "No connection – check the address or the network.",
+            notFound: "Not found (404).", serverAnswers: "The server answers with {0}.",
+            couldNotCheck: "The feed could not be checked.", errorPrefix: "Error: ",
+            notAdded: "Feed not added",
+            invalidOrDuplicate: "Not a valid http(s) address – or the feed is already in the list.",
+            checking: "Checking feed …", found: "Feed found (“{0}”) – applies with OK.",
+            noFeeds: "No feeds – at least one is needed.", add: "Add",
+            addHelp: "Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK.")
+
+proc feedNameFromUrl*(url: string): string =
+  ## A readable source name for a feed without one: the host without "www." / "feeds." / "rss.".
+  result = parseUri(url).hostname.toLowerAscii()
+  for prefix in ["www.", "feeds.", "rss."]:
+    if result.startsWith(prefix): result = result[prefix.len .. ^1]
+  if result.len == 0: result = url
+
+proc cleanFeedRows*(rows: seq[FeedRow]): seq[FeedRow] =
+  ## The list to save from the editor's rows: trimmed, only http(s) URLs with a host, no duplicates (same URL ignoring
+  ## case and a trailing slash), a missing name filled in from the host. `category` and `enabled` stay as they are.
+  var seen: seq[string]
+  for row in rows:
+    var feed = row
+    feed.url = row.url.strip()
+    feed.name = row.name.strip()
+    let lower = feed.url.toLowerAscii()
+    if not (lower.startsWith("http://") or lower.startsWith("https://")) or parseUri(feed.url).hostname.len == 0:
+      continue
+    let key = lower.strip(chars = {'/'})
+    if key in seen: continue
+    seen.add key
+    if feed.name.len == 0: feed.name = feedNameFromUrl(feed.url)
+    result.add feed
+
+proc feedCheckMessage*(status: string, texts = defaultFeedTexts()): string =
+  ## The reader's message for the status `feedcore.checkFeed` reports when a feed is added ("" = fine).
+  let text = status.strip()
+  if text == "OK": return ""
+  if text == "Not a valid feed": return texts.noValidFeed
+  if text == "Connection failed": return texts.noConnection
+  if text.len >= 3 and text[0 .. 2].allIt(it.isDigit):     # an HTTP status such as "404 Not Found"
+    let code = text[0 .. 2]
+    return if code == "404": texts.notFound else: texts.serverAnswers.replace("{0}", code)
+  if text.len == 0: texts.couldNotCheck
+  else: texts.errorPrefix & text
