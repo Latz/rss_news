@@ -4,7 +4,8 @@ import std/[json, os]
 type
   Config* = object
     intervalMin*: int        ## minutes between fetches of the own cycle and the daemon's feed interval
-    feedDaemon*: string      ## "auto" (use the local feed daemon when it runs) or "never"
+    feedDaemon*: string      ## "never" (own fetch, default: the daemon keeps articles only 30-60 days and drops releases of
+                             ## slow projects) or "auto" (use the local feed daemon when it runs)
     hotkeyMod*, hotkeyVk*: int  ## global hotkey that summons the drawer (MOD_* flags, virtual key); vk 0 = none
     keepDays*: int           ## seen releases older than this are pruned
     notify*: bool            ## balloon notification for new SECURITY / BREAKING releases
@@ -14,7 +15,7 @@ const
   ModControl = 0x2
 
 func defaultConfig*(): Config =
-  Config(intervalMin: 30, feedDaemon: "auto", hotkeyMod: ModControl or ModAlt, hotkeyVk: 0x52,  # Ctrl+Alt+R
+  Config(intervalMin: 30, feedDaemon: "never", hotkeyMod: ModControl or ModAlt, hotkeyVk: 0x52,  # Ctrl+Alt+R
          keepDays: 120, notify: true)
 
 proc appDataDir*(): string = getEnv("APPDATA", getHomeDir()) / "ReleaseRadar"
