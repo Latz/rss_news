@@ -46,7 +46,7 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | click a node | select (the view zooms to it and its neighbours): its relations, aliases and the latest headlines open at the right; click a headline to open the article, click a relation to jump to that entity |
 | hover | tooltip (also for the small nodes without a label: the pointer may be up to 9 px beside the dot), the neighbourhood is highlighted |
 | `1`-`5` or the chips | show/hide ORG, PERSON, LOC, TECH, LAW |
-| `F` / double click | fit the view (ignores the outermost 2 % of the nodes) |
+| `Home` / double click | fit the view (ignores the outermost 2 % of the nodes) |
 | `N` | how many entities to show: 150, 300, **500**, 1000, 2500, 10000 |
 | `Ctrl` + wheel | strength of the glass (opacity of the window surface, 0.25 … 1, steps of 0.05) |
 | `G` | glass on / off (off = opaque window) |
@@ -123,7 +123,7 @@ Measured on a synthetic database (24 662 nodes, 99 038 edges, 4 cores).
 
 ## View and limits
 
-* The first view and `F` frame the 400 strongest nodes (`FitNodes`); all 25k would shrink the hubs to specks. The periphery is a zoom-out away.
+* The first view and `Home` frame the 400 strongest nodes (`FitNodes`); all 25k would shrink the hubs to specks. The periphery is a zoom-out away.
 * The header shows the zoom level and, while a graph is cut, "simulating the strongest N of M".
 * `ENTITYMESH_MAX_NODES` defaults to 5000 (was 500); the `N` key steps up to 25000.
 * Hover and selection survive a new snapshot (they are kept by entity id).

@@ -25,7 +25,6 @@ proc dip(lp: LPARAM): (float32, float32) =
 proc keyOf(vk: int): Key =
   case vk
   of 0x31 .. 0x35: Key(ord(kType1) + vk - 0x31)
-  of 0x46: kF                                             # F
   of VK_HOME: kHome
   of VK_SPACE: kSpace
   of 0x52: kR                                             # R

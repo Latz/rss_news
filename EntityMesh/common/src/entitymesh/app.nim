@@ -30,8 +30,7 @@ const
   EgoPulseMs = 700'f32            # ... run this long, one after the other (EgoPulseGap apart)
   EgoPulseGap = 35'f32
   EgoMs = 600'f32               # the neighbourhood glides to its new place in this time
-  EgoMax = 14                    # neighbours shown around the selected entity
-  FitNodes = 400                 # F / the first view frame this many of the strongest nodes: all 25k would shrink the hubs to specks
+  FitNodes = 400                 # Home / the first view frame this many of the strongest nodes: all 25k would shrink the hubs to specks
   RevealZoom = 0.9'f32           # the satellites (nodes beyond the simulated core) fade in from this zoom on, fully 0.3 later
   StaleSnapshotSec = 1800
   AlphaSteps = 16                  ## edges are drawn in batches: alpha and width are rounded to this many / 0.25 px steps
@@ -60,7 +59,7 @@ type
     path: Color
   P2 = tuple[x, y: float32]
 
-  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkBack, hkCrumb, hkGear
+  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkLimit, hkBack, hkCrumb, hkGear
   Hit = object
     r: Box
     kind: HitKind
@@ -70,7 +69,7 @@ type
   Drag = enum dgNone, dgPan, dgNode, dgTime
 
   EgoItem = tuple[id: int64, x, y, r: float32, kind: EntityType, name: string, right: bool, rk: RelKind, s: float32,
-                  isCenter: bool]    ## one thing of the neighbourhood as it was drawn (for the transition to the next one)
+                  isCenter: bool, dy: float32]    ## one thing of the neighbourhood as it was drawn (for the transition to the next one)
 
 let
   darkTheme = Theme(bg: rgb(0x14161B), panel: rgb(0x1B1E25, 0.97), panelBorder: rgb(0x2E3340), text: rgb(0xEEF0F5),
@@ -111,6 +110,7 @@ var
   selectedId = -1'i64
   typeOn: array[EntityType, bool] = [true, true, false, false, false]   # default: only ORG + PERSON (keys 1-5)
   relOn: array[RelKind, bool] = [false, true, true, true]              # default: only the relations that say something
+  egoMax = 14                        # neighbours shown around the selected entity (the stepper top right)
   density = 0.6'f32                  # label budget factor (key L)
   showDetail = false                 # the satellites (nodes beyond the simulated core) are shown (key D)
   edgeTheta = PruneTheta             # edges below this weight are not drawn (key E)
@@ -162,6 +162,7 @@ var
   imgPath: Table[string, string]     # lead images by url: "?" asked for, "" not available, else the file in the cache
   imgFadeStart: Table[string, int64] # when a loaded image was first drawn (it fades in)
   imgFading = false                  # an image is fading in: the next frame is wanted
+  hoverHit = -1                      # what is under the mouse (kind and index): a change repaints (hover highlights)
   hlUrl = ""                         # the headline of the side panel under the mouse (its description is shown beside the panel)
   hlStart = 0'i64
   tlDays = 30                        # day columns of the timeline (the feeds' age limit, at most 60)
@@ -603,6 +604,78 @@ proc drawGear() =
   strokeCircle(cx, cy, 6.5, 2.4, c)
   hits.add Hit(r: rect(x, y, sz, sz), kind: hkGear)
 
+const nodeSteps = [150, 300, 500, 1000, 2500, 5000, 10000, 25000]
+
+proc setNodeLimit(v: int) =
+  ## How many entities the worker puts into a snapshot (the list and the graph show these).
+  if v == nodeLimit: return
+  nodeLimit = v
+  status = "Showing up to " & $nodeLimit & " entities…"
+  sendCmd(Cmd(kind: ckLimit, value: nodeLimit))
+  requestRedraw()
+
+proc stepNodeLimit(dir: int) =
+  ## One step more (dir > 0) or fewer (dir < 0) from the steps 150 .. 25000; stops at the ends.
+  var i = 0
+  if dir > 0:
+    while i < nodeSteps.high and nodeSteps[i] <= nodeLimit: inc i
+  else:
+    i = nodeSteps.high
+    while i > 0 and nodeSteps[i] >= nodeLimit: dec i
+  setNodeLimit(nodeSteps[i])
+
+const
+  egoSteps = [4, 6, 8, 10, 14, 20, 26, 32]
+  densitySteps = [0.2'f32, 0.35, 0.6, 1.0, 1.6, 2.4, 4.0]
+
+proc shownNodes(): int =
+  ## The number the stepper shows: the neighbours around the selected entity; in the full graph the labelled nodes (at this zoom).
+  if egoMode: egoMax else: int(density * float32(36 + int(zoom * 40)))
+
+proc stepShown(dir: int) =
+  ## Fewer (dir < 0) or more (dir > 0) nodes on screen. The list view takes another step of neighbours, the full graph another
+  ## label density. The neighbourhood glides to its new set (new ones ride out, old ones retract).
+  if egoMode:
+    var i = 0
+    if dir > 0:
+      while i < egoSteps.high and egoSteps[i] <= egoMax: inc i
+    else:
+      i = egoSteps.high
+      while i > 0 and egoSteps[i] >= egoMax: dec i
+    if egoSteps[i] != egoMax:
+      egoMax = egoSteps[i]
+      egoFrom = egoPrev
+      egoStart = nowMs()
+      status = "Showing up to " & $egoMax & " neighbours"
+  else:
+    var i = 0
+    if dir > 0:
+      while i < densitySteps.high and densitySteps[i] <= density + 0.001: inc i
+    else:
+      i = densitySteps.high
+      while i > 0 and densitySteps[i] >= density - 0.001: dec i
+    density = densitySteps[i]
+    status = "Label density " & formatFloat(density, ffDecimal, 2)
+  requestRedraw()
+
+proc limitGeometry(): Box =
+  rect(winW - 214 - (if selected >= 0: panelW else: 0'f32), 12, 196, 26)
+
+proc drawLimitStepper() =
+  ## Top right: "nodes  -  14  +": how many nodes are on screen; click the buttons or turn the wheel over it.
+  let r = limitGeometry()
+  fill(r, 13, withAlpha(theme.dim, 0.09'f32))
+  drawT("nodes", fSmall, r.left + 12, r.top + 5, 56, 16, theme.faint)
+  for k in 0 .. 1:
+    let bx = if k == 0: r.left + 72 else: r.right - 28
+    let ok = if egoMode: (if k == 0: egoMax > egoSteps[0] else: egoMax < egoSteps[egoSteps.high])
+             else: (if k == 0: density > densitySteps[0] + 0.001 else: density < densitySteps[densitySteps.high] - 0.001)
+    let over = ok and mouseX >= bx and mouseX <= bx + 24 and mouseY >= r.top and mouseY <= r.bottom
+    if over: fill(rect(bx, r.top + 2, 24, 22), 11, withAlpha(theme.dim, 0.22'f32))
+    drawText(if k == 0: "−" else: "+", fLabelB, rect(bx, r.top + 4, 24, 18), if ok: theme.text else: withAlpha(theme.faint, 0.5'f32))
+    if ok: hits.add Hit(r: rect(bx, r.top, 24, r.bottom - r.top), kind: hkLimit, idx: k)
+  drawText($shownNodes(), fLabelB, rect(r.left + 96, r.top + 4, 72, 18), theme.text)
+
 proc drawHelpButton() =
   ## The round ? button left of the settings cog.
   const sz = 32'f32
@@ -620,10 +693,10 @@ const helpSections: array[3, tuple[title: string, rows: seq[(string, string)]]] 
                     ("Backspace", "back to the previous entity"), ("hover", "a headline shows its description"),
                     ("drag", "timeline: ends, band, or a new period"), ("dbl-click", "timeline: all days")]),
   ("General", @[("F1  H", "this window"), ("T", "theme: automatic / light / dark"), ("G", "frosted glass on / off"),
-                ("Ctrl+wheel", "strength of the glass"), ("R  F5", "fetch the feeds again"), ("N", "how many entities are loaded"),
+                ("Ctrl+wheel", "strength of the glass"), ("R  F5", "fetch the feeds again"), ("N", "load more entities (wraps round)"), ("- +", "fewer / more nodes (top right, or wheel)"),
                 ("V", "switch between the list and the full graph"), ("Esc", "leave a selection")]),
   ("Full graph (V)", @[("wheel", "zoom"), ("drag", "pan, or move a node"), ("click", "select"),
-                       ("Ctrl+click", "chain to a second node"), ("F  Home", "fit the view"), ("Space", "freeze the layout"),
+                       ("Ctrl+click", "chain to a second node"), ("Home", "fit the view (or double-click)"), ("Space", "freeze the layout"),
                        ("C", "topic bubbles on / off"), ("K", "collapse topics when zoomed out"), ("D", "show the rest"),
                        ("L", "label density"), ("E", "minimum edge weight"), ("M", "minimum mentions"), ("1-5", "entity types")])]
 
@@ -945,7 +1018,7 @@ proc drawEgo(now: int64) =
     let w = g.edgeWeight(e, now)
     if w >= PruneTheta and shown[j]: nb.add (w, j, int32(ei))
   nb.sort(proc (a, b: (float32, int, int32)): int = cmp(b[0], a[0]))
-  if nb.len > EgoMax: nb.setLen(EgoMax)
+  if nb.len > egoMax: nb.setLen(egoMax)
   nb.sort(proc (a, b: (float32, int, int32)): int =                  # neighbours of one relation kind sit together
     let c = cmp(ord(g.edges[a[2]].kind), ord(g.edges[b[2]].kind))
     if c != 0: c else: cmp(b[0], a[0]))
@@ -962,6 +1035,31 @@ proc drawEgo(now: int64) =
     let a = -PI / 2 + 2 * PI * float32(k) / float32(nb.len)
     px[k] = cx + rx * cos(a)
     py[k] = cy + ry * sin(a)
+  # the labels of each side are spread apart vertically (a label may sit above or below its dot): no overlaps however many
+  var dyOf = newSeq[float32](nb.len)
+  for side in [false, true]:
+    var idx: seq[int]
+    for k in 0 ..< nb.len:
+      if (px[k] >= cx) == side: idx.add k
+    idx.sort(proc (a, b: int): int = cmp(py[a], py[b]))
+    if idx.len == 0: continue
+    let top = ay0 + 14
+    let bottom = ay1 - 14
+    let gap = min(28'f32, (bottom - top) / float32(max(1, idx.len - 1)))
+    var ly = newSeq[float32](idx.len)
+    for i in 0 ..< idx.len:
+      ly[i] = py[idx[i]]
+      if i > 0: ly[i] = max(ly[i], ly[i - 1] + gap)
+    if ly[^1] > bottom:
+      ly[^1] = bottom
+      for i in countdown(idx.len - 2, 0): ly[i] = min(ly[i], ly[i + 1] - gap)
+      if ly[0] < top:
+        ly[0] = top
+        for i in 1 ..< idx.len: ly[i] = max(ly[i], ly[i - 1] + gap)
+    elif ly[0] < top:
+      ly[0] = top
+      for i in 1 ..< idx.len: ly[i] = max(ly[i], ly[i - 1] + gap)
+    for i in 0 ..< idx.len: dyOf[idx[i]] = ly[i] - py[idx[i]]
   let sel = g.info[selected]
   let selCol = theme.node[sel.kind]
   # ---- transition to a new entity: the chosen neighbour flies to the middle and grows into the card, the old middle
@@ -979,7 +1077,9 @@ proc drawEgo(now: int64) =
     result = -1
     for i, f in egoFrom:
       if f.id == id: return i
-  let heroIx = fromIx(sel.id)                            # the new middle was a neighbour: it flies in
+  var heroIx = -1                                        # the new middle was a neighbour: it flies in
+  for i, f in egoFrom:
+    if f.id == sel.id and not f.isCenter: heroIx = i
   var qx = newSeq[float32](nb.len)                       # where each neighbour is drawn now
   var qy = newSeq[float32](nb.len)
   var qa = newSeq[float32](nb.len)                       # its opacity
@@ -1038,16 +1138,23 @@ proc drawEgo(now: int64) =
     crad = mix(h.r, 16, tE)
     ta = clamp((tE - 0.5'f32) * 2, 0'f32, 1'f32)
 
-  proc pillBox(x, y, r: float32, name: string, right: bool): Box =
+  proc pillBox(x, y, dy, r: float32, name: string, right: bool): Box =
+    ## The label beside the dot at (x, y); dy moves it up or down (the dot stays).
     let tw = approxW(name, 13) + 22
-    if right: rect(x + r + 6, y - 13, tw, 26) else: rect(x - r - 6 - tw, y - 13, tw, 26)
-  proc pill(x, y, r: float32, tc: Color, name: string, right, over: bool, af: float32) =
-    let box = pillBox(x, y, r, name, right)
+    if right: rect(x + r + 6, y + dy - 13, tw, 26) else: rect(x - r - 6 - tw, y + dy - 13, tw, 26)
+  proc pill(x, y, dy, r: float32, tc: Color, name: string, right, over: bool, af: float32) =
+    let box = pillBox(x, y, dy, r, name, right)
+    if abs(dy) > 2:                                      # a short line from the dot to its displaced label
+      line(x, y, if right: box.left else: box.right, y + dy, 1.2, withAlpha(tc, 0.45'f32 * af))
     fillCircle(x, y, r + 5, withAlpha(tc, 0.12'f32 * af))
     fillCircle(x, y, r, withAlpha(tc, 0.95'f32 * af))
-    fill(box, 13, withAlpha(theme.panel, (if over: 0.98'f32 else: 0.80'f32) * af))
-    stroke(box, 13, 1, if over: withAlpha(tc, 0.9'f32 * af) else: withAlpha(theme.panelBorder, 0.9'f32 * af))
-    drawText(name, fLabelB, rect(box.left, y - 9, box.right - box.left, 20), withAlpha(if over: theme.text else: theme.dim, af))
+    fill(box, 13, withAlpha(theme.panel, (if over: 0.99'f32 else: 0.80'f32) * af))
+    if over:                                             # under the mouse: tinted, a strong rim, a ring round the dot
+      fill(box, 13, withAlpha(tc, 0.20'f32 * af))
+      stroke(box, 13, 2, withAlpha(tc, af))
+      strokeCircle(x, y, r + 4, 2, withAlpha(tc, af))
+    else: stroke(box, 13, 1, withAlpha(theme.panelBorder, 0.9'f32 * af))
+    drawText(name, fLabelB, rect(box.left, y + dy - 9, box.right - box.left, 20), withAlpha(if over: theme.text else: theme.dim, af))
   proc edgeUpTo(x0, y0, x1, y1, bow, frac, width: float32, col: Color, alpha: float32) =
     ## The curve from (x0,y0) towards (x1,y1), drawn up to `frac` of its length.
     curvePoints(x0, y0, x1, y1, bow, 18, curve)
@@ -1105,9 +1212,9 @@ proc drawEgo(now: int64) =
     if it.isCenter: continue
     if it.id == sel.id:
       let la = 1 - clamp(prog * 3, 0'f32, 1'f32)
-      if la > 0.01: pill(it.x, it.y, it.r, theme.node[it.kind], it.name, it.right, false, la)
+      if la > 0.01: pill(it.x, it.y, it.dy, it.r, theme.node[it.kind], it.name, it.right, false, la)
     elif it.id notin nbIds:
-      pill(mix(it.x, cx, tE), mix(it.y, cy, tE), it.r * (1 - 0.6'f32 * tE), theme.node[it.kind], it.name, it.right, false, 1 - tE)
+      pill(mix(it.x, cx, tE), mix(it.y, cy, tE), it.dy * (1 - tE), it.r * (1 - 0.6'f32 * tE), theme.node[it.kind], it.name, it.right, false, 1 - tE)
   # neighbours: a dot on the ring and a rounded label beside it
   for k, q in nb:
     let j = q.j
@@ -1118,10 +1225,15 @@ proc drawEgo(now: int64) =
     let y = qy[k]
     let name = clip(n.name, 26)
     let rightSide = px[k] >= cx
-    let box = pillBox(x, y, r, name, rightSide)
-    let over = mouseX >= min(box.left, x - r) - 2 and mouseX <= max(box.right, x + r) + 2 and mouseY >= y - 13 and mouseY <= y + 13
-    pill(x, y, r, tc, name, rightSide, over, qa[k])
-    hits.add Hit(r: rect(min(box.left, x - r) - 2, y - 13, max(box.right, x + r) - min(box.left, x - r) + 4, 26), kind: hkNode, idx: j)
+    let box = pillBox(x, y, dyOf[k], r, name, rightSide)
+    let hl = min(box.left, x - r) - 2
+    let hr = max(box.right, x + r) + 2
+    let overBox = mouseX >= box.left and mouseX <= box.right and mouseY >= box.top and mouseY <= box.bottom
+    let over = overBox or (mouseX >= x - r - 2 and mouseX <= x + r + 2 and mouseY >= y - r - 2 and mouseY <= y + r + 2)
+    pill(x, y, dyOf[k], r, tc, name, rightSide, over, qa[k])
+    hits.add Hit(r: rect(box.left, box.top, box.right - box.left, box.bottom - box.top), kind: hkNode, idx: j)
+    hits.add Hit(r: rect(x - r - 2, y - r - 2, 2 * r + 4, 2 * r + 4), kind: hkNode, idx: j)
+    discard hl; discard hr
   # the old middle, if it is not a neighbour now: its card shrinks away
   for it in egoFrom:
     if not it.isCenter or it.id == sel.id or it.id in nbIds: continue
@@ -1138,11 +1250,11 @@ proc drawEgo(now: int64) =
   drawText(cname, fLabelB, rect(card.left, cy - 20, cw, 22), withAlpha(theme.text, ta))
   drawText(typeNames[sel.kind] & " · " & $sel.mentions & " mentions · " & $nb.len & " shown", fLabel, rect(card.left, cy + 4, cw, 16), withAlpha(theme.dim, ta))
   egoPrev.setLen(0)
-  egoPrev.add (sel.id, cx, cy, 30'f32, sel.kind, cname, false, rkCo, 1'f32, true)
+  egoPrev.add (sel.id, cx, cy, 30'f32, sel.kind, cname, false, rkCo, 1'f32, true, 0'f32)
   for k in 0 ..< nb.len:
     let n = g.info[nb[k].j]
     egoPrev.add (n.id, qx[k], qy[k], 6'f32 + min(8'f32, sqrt(float32(n.mentions))), n.kind, clip(n.name, 26), px[k] >= cx,
-                 g.edges[nb[k].ei].kind, sqrt(nb[k].w / maxW), false)
+                 g.edges[nb[k].ei].kind, sqrt(nb[k].w / maxW), false, dyOf[k])
   if nb.len == 0:
     drawT("no relations above the threshold", fSmall, cx - 100, cy + 50, 200, 16, theme.faint)
 
@@ -1776,6 +1888,7 @@ proc paint() =
   drawHeadlineCard()
   drawGear()
   drawHelpButton()
+  drawLimitStepper()
   drawHelp()
   lap(5)
   if not endFrame(): requestRedraw()                   # the target was lost: draw again on a new one
@@ -1918,6 +2031,10 @@ proc appWheel*(notches, cx, cy: float32, ctrl: bool) =
   if ctrl and glassAvailable:
     stepGlass(if notches > 0: 1 else: -1)
     return
+  let lg = limitGeometry()
+  if cx >= lg.left and cx <= lg.right and cy >= lg.top and cy <= lg.bottom:      # the wheel over the entity count
+    stepShown(if notches > 0: 1 else: -1)
+    return
   if egoMode:
     if cx < ListW + 40: listTop = max(0, listTop - int(notches) * 3)
     requestRedraw()
@@ -1976,7 +2093,7 @@ proc appKey*(k: Key) =
     return
   case k
   of kType1 .. kType5: toggleType(ord(k) - ord(kType1))
-  of kF, kHome:
+  of kHome:
     autoFit = true
     followSel = false
     fitView()
@@ -1989,13 +2106,8 @@ proc appKey*(k: Key) =
   of kR, kF5:
     sendCmd(Cmd(kind: ckRefresh))
   of kN:                                                  # how many nodes
-    let steps = [150, 300, 500, 1000, 2500, 5000, 10000, 25000]
-    var i = 0
-    while i < steps.high and steps[i] <= nodeLimit: inc i
-    nodeLimit = if steps[i] > nodeLimit: steps[i] else: steps[0]
-    status = "Showing up to " & $nodeLimit & " entities…"
-    sendCmd(Cmd(kind: ckLimit, value: nodeLimit))
-    requestRedraw()
+    if nodeLimit >= nodeSteps[nodeSteps.high]: setNodeLimit(nodeSteps[0])             # one step more, round to the smallest
+    else: stepNodeLimit(1)
   of kT: setThemeMode(themeMode + 1)
   of kHelp: discard
   of kV:
@@ -2078,6 +2190,10 @@ proc appMouseMove*(x, y: float32, leftDown: bool) =
       requestRedraw()
   else:
     let hk0 = hitTest(mouseX, mouseY)
+    let hh = if hk0 >= 0: ord(hits[hk0].kind) * 1_000_000 + hits[hk0].idx else: -1
+    if hh != hoverHit:                                     # the thing under the mouse changed: repaint its highlight
+      hoverHit = hh
+      requestRedraw()
     let nu = if hk0 >= 0 and hits[hk0].kind == hkUrl: hits[hk0].url else: ""
     if nu != hlUrl:
       hlUrl = nu
@@ -2189,6 +2305,7 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       of hkGear: openSettings()
       of hkHelp:
         helpOn = true
+      of hkLimit: stepShown(if hit.idx == 0: -1 else: 1)
       of hkPreset:
         tlRange = presetRange(hit.idx, tlDays)
   requestRedraw()

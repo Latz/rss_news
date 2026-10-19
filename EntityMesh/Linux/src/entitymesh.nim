@@ -98,7 +98,6 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     of KeyHome: kHome
     of KeyF5: kF5
     of ' '.ord.cuint: kSpace
-    of 'f'.ord.cuint, 'F'.ord.cuint: kF
     of 'r'.ord.cuint, 'R'.ord.cuint: kR
     of 'n'.ord.cuint, 'N'.ord.cuint: kN
     of 'g'.ord.cuint, 'G'.ord.cuint: kG
