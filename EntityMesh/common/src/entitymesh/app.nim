@@ -1142,12 +1142,15 @@ proc drawEgo(now: int64) =
     ## The label beside the dot at (x, y); dy moves it up or down (the dot stays).
     let tw = approxW(name, 13) + 22
     if right: rect(x + r + 6, y + dy - 13, tw, 26) else: rect(x - r - 6 - tw, y + dy - 13, tw, 26)
-  proc pill(x, y, dy, r: float32, tc: Color, name: string, right, over: bool, af: float32) =
+  proc pill(x, y, dy, r: float32, tc: Color, name: string, right, over: bool, af: float32, part = 0) =
+    ## part 0: dot and label; 1: the dot only; 2: the label only (so that no dot covers the label of another)
     let box = pillBox(x, y, dy, r, name, right)
-    if abs(dy) > 2:                                      # a short line from the dot to its displaced label
-      line(x, y, if right: box.left else: box.right, y + dy, 1.2, withAlpha(tc, 0.45'f32 * af))
-    fillCircle(x, y, r + 5, withAlpha(tc, 0.12'f32 * af))
-    fillCircle(x, y, r, withAlpha(tc, 0.95'f32 * af))
+    if part != 2:
+      if abs(dy) > 2:                                    # a short line from the dot to its displaced label
+        line(x, y, if right: box.left else: box.right, y + dy, 1.2, withAlpha(tc, 0.45'f32 * af))
+      fillCircle(x, y, r + 5, withAlpha(tc, 0.12'f32 * af))
+      fillCircle(x, y, r, withAlpha(tc, 0.95'f32 * af))
+    if part == 1: return
     fill(box, 13, withAlpha(theme.panel, (if over: 0.99'f32 else: 0.80'f32) * af))
     if over:                                             # under the mouse: tinted, a strong rim, a ring round the dot
       fill(box, 13, withAlpha(tc, 0.20'f32 * af))
@@ -1216,24 +1219,24 @@ proc drawEgo(now: int64) =
     elif it.id notin nbIds:
       pill(mix(it.x, cx, tE), mix(it.y, cy, tE), it.dy * (1 - tE), it.r * (1 - 0.6'f32 * tE), theme.node[it.kind], it.name, it.right, false, 1 - tE)
   # neighbours: a dot on the ring and a rounded label beside it
-  for k, q in nb:
-    let j = q.j
-    let n = g.info[j]
-    let tc = theme.node[n.kind]
-    let r = 6'f32 + min(8'f32, sqrt(float32(n.mentions)))
-    let x = qx[k]
-    let y = qy[k]
-    let name = clip(n.name, 26)
-    let rightSide = px[k] >= cx
-    let box = pillBox(x, y, dyOf[k], r, name, rightSide)
-    let hl = min(box.left, x - r) - 2
-    let hr = max(box.right, x + r) + 2
-    let overBox = mouseX >= box.left and mouseX <= box.right and mouseY >= box.top and mouseY <= box.bottom
-    let over = overBox or (mouseX >= x - r - 2 and mouseX <= x + r + 2 and mouseY >= y - r - 2 and mouseY <= y + r + 2)
-    pill(x, y, dyOf[k], r, tc, name, rightSide, over, qa[k])
-    hits.add Hit(r: rect(box.left, box.top, box.right - box.left, box.bottom - box.top), kind: hkNode, idx: j)
-    hits.add Hit(r: rect(x - r - 2, y - r - 2, 2 * r + 4, 2 * r + 4), kind: hkNode, idx: j)
-    discard hl; discard hr
+  # two passes: all dots first, then all labels, so a dot never covers the label of its neighbour
+  for pass in 1 .. 2:
+    for k, q in nb:
+      let j = q.j
+      let n = g.info[j]
+      let tc = theme.node[n.kind]
+      let r = 6'f32 + min(8'f32, sqrt(float32(n.mentions)))
+      let x = qx[k]
+      let y = qy[k]
+      let name = clip(n.name, 26)
+      let rightSide = px[k] >= cx
+      let box = pillBox(x, y, dyOf[k], r, name, rightSide)
+      let overBox = mouseX >= box.left and mouseX <= box.right and mouseY >= box.top and mouseY <= box.bottom
+      let over = overBox or (mouseX >= x - r - 2 and mouseX <= x + r + 2 and mouseY >= y - r - 2 and mouseY <= y + r + 2)
+      pill(x, y, dyOf[k], r, tc, name, rightSide, over, qa[k], pass)
+      if pass == 2:
+        hits.add Hit(r: rect(box.left, box.top, box.right - box.left, box.bottom - box.top), kind: hkNode, idx: j)
+        hits.add Hit(r: rect(x - r - 2, y - r - 2, 2 * r + 4, 2 * r + 4), kind: hkNode, idx: j)
   # the old middle, if it is not a neighbour now: its card shrinks away
   for it in egoFrom:
     if not it.isCenter or it.id == sel.id or it.id in nbIds: continue
