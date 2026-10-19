@@ -8,6 +8,7 @@
 ## daemon poll is due. Nothing polls faster than the backend asks for.
 import std/[os, strutils, times, tables, sets, uri, algorithm]
 import feedcore/[fetcher, types, statestore]
+import feedcore/http as fhttp
 import feedbackend, feedadapter, feedsdb
 import ./[model, store, config, aiclient, airate, clustering]
 import ./uitypes
@@ -76,13 +77,14 @@ proc cutUtf8(s: string, n: int): string =
 proc toArticle(item: FeedItem, now: int64): NewArticle =
   let ts = item.publishedTime.toUnix
   NewArticle(id: articleId(item.link), title: item.title, teaser: cutUtf8(item.summary, 300),
-             content: cutUtf8(item.body, 8000), url: item.link, domain: hostOfUrl(item.link),
+             content: cutUtf8(item.body, 8000), url: item.link, domain: hostOfUrl(item.link), imageUrl: item.imageUrl,
              publishedAt: if ts > 0: min(ts, now) else: now)
 
 proc toArticle(r: DbArticle): NewArticle =
   NewArticle(id: articleId(r.url), title: r.title, teaser: cutUtf8(r.summary, 300),
              content: cutUtf8(if r.content.len > 0: r.content else: r.summary, 8000), url: r.url,
-             domain: hostOfUrl(r.url), publishedAt: if r.publishedAt > 0: r.publishedAt else: r.fetchedAt)
+             domain: hostOfUrl(r.url), publishedAt: if r.publishedAt > 0: r.publishedAt else: r.fetchedAt,
+             imageUrl: r.imageUrl)
 
 # ---- talking to the UI ------------------------------------------------------------------------------------------------
 proc post(c: Ctx, m: sink UiMsg) =
@@ -294,6 +296,38 @@ proc fileStamp(path: string): string =
     try: result.add $getFileSize(f) & "@" & $getLastModificationTime(f).toUnix & ";"
     except CatchableError: result.add "-;"
 
+# ---- lead images: fetched on a thread of their own (the worker must not wait for a slow server) ---------------------
+when defined(windows):
+  var
+    imgReq: Channel[string]
+    imgThread: Thread[void]
+  imgReq.open()
+
+  proc imageMain() {.thread.} =
+    {.cast(gcsafe).}:
+      let dir = dataDir() / "imgcache"
+      try:
+        createDir(dir)
+        for f in walkFiles(dir / "*"):                     # housekeeping: a month is long enough
+          if getLastModificationTime(f) < getTime() - initDuration(days = 30): removeFile(f)
+      except CatchableError: discard
+      let session = fhttp.openSession(UserAgent)
+      while true:
+        let url = imgReq.recv()
+        if url.len == 0: break
+        let path = dir / articleId(url)
+        var ok = false
+        try:
+          ok = fileExists(path) and getFileSize(path) > 0
+          if not ok and (url.startsWith("http://") or url.startsWith("https://")):
+            let r = fhttp.httpGet(session, url, 15_000)
+            if r.statusCode == 200 and r.body.len > 200 and r.body.len <= 6_000_000:
+              writeFile(path, r.body)
+              ok = true
+        except CatchableError: ok = false
+        uiChan.send(UiMsg(kind: umImage, imageUrl: url, imagePath: if ok: path else: ""))
+        postUi()
+
 proc workerBody(a: WorkerArgs) =
   let c = Ctx(maxNodes: a.maxNodes, minMentions: a.minMentions, names: initTable[string, string](), matrixDirty: true)
   try:
@@ -331,7 +365,11 @@ proc workerBody(a: WorkerArgs) =
         let r = cmdChan.tryRecv()
         if not r.dataAvailable: break
         case r.msg.kind
-        of ckQuit: quit = true
+        of ckImage:
+          when defined(windows): imgReq.send(r.msg.url)
+        of ckQuit:
+          quit = true
+          when defined(windows): imgReq.send("")
         of ckRefresh:
           c.backend.refreshNow()
           c.matrixDirty = true
@@ -449,6 +487,7 @@ proc workerMain(a: WorkerArgs) {.thread.} =
 
 proc startWorker*() =
   workerInit()
+  when defined(windows): createThread(imgThread, imageMain)
   createThread(thread, workerMain, WorkerArgs(
     maxNodes: max(10, envInt("ENTITYMESH_MAX_NODES", 5000)), minMentions: max(1, envInt("ENTITYMESH_MIN_MENTIONS", 2))))
 

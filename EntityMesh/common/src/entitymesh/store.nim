@@ -15,6 +15,7 @@ CREATE TABLE IF NOT EXISTS articles (
     id TEXT PRIMARY KEY,
     title TEXT NOT NULL,
     teaser TEXT,
+    image_url TEXT,
     content_clean TEXT,
     url TEXT UNIQUE NOT NULL,
     publisher_domain TEXT NOT NULL,
@@ -140,6 +141,8 @@ proc openStore*(path: string): Store =
   result.db = openDb(path)
   result.edges = EdgeCache()
   result.db.exec(Schema)
+  try: result.db.exec("ALTER TABLE articles ADD COLUMN image_url TEXT")   # a database made before the lead images
+  except CatchableError: discard                                           # ... or one that has the column already
   let now = getTime().toUnix
   # housekeeping: forget analysis marks of pruned articles and entities nothing refers to any more
   let old = result.db.prepare("DELETE FROM articles WHERE published_at < ?1")
@@ -162,7 +165,7 @@ proc close*(s: var Store) = close(s.db)
 
 # ---- articles: where they come from -------------------------------------------------------------------------------
 type NewArticle* = object
-  id*, title*, teaser*, content*, url*, domain*: string
+  id*, title*, teaser*, content*, url*, domain*, imageUrl*: string
   publishedAt*: int64
 
 proc articleId*(url: string): string =
@@ -175,7 +178,8 @@ proc addArticles*(s: Store, list: seq[NewArticle], now: int64): int =
   ## Inserts the articles that are not known yet (the url is unique). Returns how many were new.
   if list.len == 0: return
   let st = s.db.prepare("INSERT OR IGNORE INTO articles (id, title, teaser, content_clean, url, publisher_domain, " &
-    "published_at, pos_x, pos_y, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, ?8)")
+    "published_at, pos_x, pos_y, created_at, image_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, ?8, ?9)")
+  let upd = s.db.prepare("UPDATE articles SET image_url = ?1 WHERE url = ?2 AND COALESCE(image_url, '') = ''")
   s.db.exec("BEGIN")
   try:
     for a in list:
@@ -183,15 +187,21 @@ proc addArticles*(s: Store, list: seq[NewArticle], now: int64): int =
       reset(st)
       st.bindText(1, if a.id.len > 0: a.id else: articleId(a.url))
       st.bindText(2, a.title); st.bindText(3, a.teaser); st.bindText(4, a.content); st.bindText(5, a.url)
-      st.bindText(6, a.domain); st.bindInt(7, min(a.publishedAt, now)); st.bindInt(8, now)
+      st.bindText(6, a.domain); st.bindInt(7, min(a.publishedAt, now)); st.bindInt(8, now); st.bindText(9, a.imageUrl)
       discard st.step()
-      result += s.db.changes()
+      let added = s.db.changes()
+      result += added
+      if added == 0 and a.imageUrl.len > 0:                # a known article that did not have its image yet
+        reset(upd)
+        upd.bindText(1, a.imageUrl); upd.bindText(2, a.url)
+        discard upd.step()
     s.db.exec("COMMIT")
   except CatchableError:
     s.db.exec("ROLLBACK")
     raise
   finally:
     finalize(st)
+    finalize(upd)
 
 proc importFrom*(s: Store, otherDb: string, now: int64): int =
   ## Copies the recent articles of another database with EchoChamber's `articles` table (read only there).
@@ -507,14 +517,14 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
   (result.adjStart, result.adjEdge, result.adjOther) = buildAdjacency(result.nodes.len, result.edges)
 
 proc headlines*(s: Store, entityId: int64, limit = 8): seq[Headline] =
-  let st = s.db.prepare("SELECT title, url, publisher_domain, published_at, COALESCE(teaser, '') FROM articles WHERE id IN " &
+  let st = s.db.prepare("SELECT title, url, publisher_domain, published_at, COALESCE(teaser, ''), COALESCE(image_url, '') FROM articles WHERE id IN " &
     "(SELECT article_id FROM entity_edges WHERE source_id = ?1 UNION SELECT article_id FROM entity_edges " &
     "WHERE target_id = ?1) ORDER BY published_at DESC LIMIT ?2")
   st.bindInt(1, entityId)
   st.bindInt(2, limit)
   while st.step():
     result.add Headline(title: st.colText(0), url: st.colText(1), domain: st.colText(2), publishedAt: st.colInt(3),
-                        teaser: st.colText(4))
+                        teaser: st.colText(4), imageUrl: st.colText(5))
   finalize(st)
 
 proc hopArticle*(s: Store, a, b: int64): tuple[article: Headline, count: int] =

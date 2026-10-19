@@ -1,6 +1,7 @@
 ## Direct2D/DirectWrite drawing for common/src/entitymesh/app.nim: the immediate-mode primitives it calls, the fonts and
 ## the render target of the window (wingpu: D3D11 + Direct2D device context + DirectComposition swapchain). The window
 ## code calls `gfxInit` once and `gfxResize` / `gfxResume` / `gfxSetDpi` when the window changes.
+import std/[tables, math]
 import winim/lean
 import d2d except rgb, rect
 from wingpu import nil
@@ -30,7 +31,10 @@ proc gfxInit*(): bool =
   fonts[fRight] = createTextFormat(dwF, "Segoe UI", 11, weightRegular, alignTrailing, false)
   true
 
+proc releaseImages()
+
 proc releaseTarget() =
+  releaseImages()
   wingpu.releaseGpu(gpu)
   rt = nil
   br = nil
@@ -122,3 +126,107 @@ proc fillPolygon*(pts: openArray[float32], c: Color) =
 proc drawText*(s: string, font: FontId, r: Box, c: Color) =
   br.setColor(toD(c))
   d2d.drawText(rt, s, fonts[font], toR(r), br)
+
+# ---- lead images: Windows Imaging Component decodes the cached file, a Direct2D bitmap brush paints it (rounded) --------
+const ImagesSupported* = true
+const MaxImages = 24
+
+type
+  ImgEntry = object
+    bmp, brush: Com
+    cropX, cropY: float32            ## DIPs of the scaled picture that lie outside the box (centre crop)
+  WicSizeU = object
+    w, h: uint32
+  WicBitmapProps = object
+    format, alphaMode: uint32
+    dpiX, dpiY: float32
+  WicBrushProps = object
+    extendX, extendY, interp: uint32
+
+var images: Table[string, ImgEntry]
+
+proc comInit(reserved: pointer, coInit: uint32): HRESULT {.stdcall, dynlib: "ole32.dll", importc: "CoInitializeEx".}
+proc comCreate(clsid: ptr GUID, outer: pointer, ctx: uint32, iid: ptr GUID, o: ptr Com): HRESULT
+  {.stdcall, dynlib: "ole32.dll", importc: "CoCreateInstance".}
+
+proc releaseImages() =
+  for e in images.values:
+    release(e.brush); release(e.bmp)
+  images.clear()
+
+proc imageHas*(key: string): bool = key in images
+
+proc decodeFile(path: string, pw, ph: int): tuple[w, h: int, px: seq[byte]] =
+  ## Decodes and scales (Fant) so that the picture covers pw x ph pixels, as premultiplied BGRA; w == 0 on any failure.
+  discard comInit(nil, 2'u32)
+  var factory, decoder, frame, scaler, conv: Com
+  defer:
+    release(conv); release(scaler); release(frame); release(decoder); release(factory)
+  var clsid = GUID(Data1: 0xcacaf262'i32, Data2: 0x9370, Data3: 0x4615, Data4: [0xa1'u8, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a])
+  var iid = GUID(Data1: 0xec5ec8a9'i32, Data2: 0xc395, Data3: 0x4314, Data4: [0x9c'u8, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70])
+  var fmt = GUID(Data1: 0x6fddc324'i32, Data2: 0x4e03, Data3: 0x4bfe, Data4: [0xb1'u8, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10])
+  if comCreate(addr clsid, nil, 1'u32, addr iid, addr factory) < 0: return
+  let wide = newWideCString(path)
+  # IWICImagingFactory::CreateDecoderFromFilename (3): GENERIC_READ, metadata on demand
+  if cast[proc(s: Com, f: pointer, v: pointer, acc: uint32, opt: uint32, o: ptr Com): HRESULT {.stdcall.}](factory.vtbl[3])(
+      factory, cast[pointer](addr wide[0]), nil, 0x80000000'u32, 0, addr decoder) < 0: return
+  # IWICBitmapDecoder::GetFrame (13)
+  if cast[proc(s: Com, i: uint32, o: ptr Com): HRESULT {.stdcall.}](decoder.vtbl[13])(decoder, 0, addr frame) < 0: return
+  var sw, sh: uint32
+  # IWICBitmapSource::GetSize (3)
+  if cast[proc(s: Com, w, h: ptr uint32): HRESULT {.stdcall.}](frame.vtbl[3])(frame, addr sw, addr sh) < 0 or sw == 0 or sh == 0: return
+  let scale = max(pw.float / sw.float, ph.float / sh.float)
+  let dw = max(int(ceil(sw.float * scale)), pw)
+  let dh = max(int(ceil(sh.float * scale)), ph)
+  # IWICImagingFactory::CreateBitmapScaler (11), IWICBitmapScaler::Initialize (8; 3 = Fant)
+  if cast[proc(s: Com, o: ptr Com): HRESULT {.stdcall.}](factory.vtbl[11])(factory, addr scaler) < 0: return
+  if cast[proc(s: Com, src: Com, w, h: uint32, mode: uint32): HRESULT {.stdcall.}](scaler.vtbl[8])(
+      scaler, frame, dw.uint32, dh.uint32, 3) < 0: return
+  # IWICImagingFactory::CreateFormatConverter (10), IWICFormatConverter::Initialize (8)
+  if cast[proc(s: Com, o: ptr Com): HRESULT {.stdcall.}](factory.vtbl[10])(factory, addr conv) < 0: return
+  if cast[proc(s: Com, src: Com, f: ptr GUID, dither: uint32, pal: pointer, alpha: float64, ptype: uint32): HRESULT {.stdcall.}](
+      conv.vtbl[8])(conv, scaler, addr fmt, 0, nil, 0.0, 0) < 0: return
+  var px = newSeq[byte](dw * dh * 4)
+  # IWICBitmapSource::CopyPixels (7)
+  if cast[proc(s: Com, r: pointer, stride, size: uint32, buf: pointer): HRESULT {.stdcall.}](conv.vtbl[7])(
+      conv, nil, (dw * 4).uint32, px.len.uint32, addr px[0]) < 0: return
+  (dw, dh, px)
+
+proc imageLoad*(key, path: string, boxW, boxH: float32): bool =
+  ## Decodes the file for a box of boxW x boxH DIPs and uploads it. False when the file is no picture.
+  if rt == nil: return false
+  if images.len >= MaxImages:
+    var drop = ""
+    for k in images.keys:
+      drop = k
+      break
+    release(images[drop].brush); release(images[drop].bmp)
+    images.del(drop)
+  let pw = max(1, int(boxW * gScale + 0.5))
+  let ph = max(1, int(boxH * gScale + 0.5))
+  let d = decodeFile(path, pw, ph)
+  if d.w == 0: return false
+  var props = WicBitmapProps(format: 87, alphaMode: 1, dpiX: 96 * gScale, dpiY: 96 * gScale)   # one pixel = 1 / gScale DIP
+  var e: ImgEntry
+  # ID2D1RenderTarget::CreateBitmap (4)
+  if cast[proc(s: Com, size: WicSizeU, data: pointer, pitch: uint32, p: ptr WicBitmapProps, o: ptr Com): HRESULT {.stdcall.}](
+      rt.vtbl[4])(rt, WicSizeU(w: d.w.uint32, h: d.h.uint32), unsafeAddr d.px[0], (d.w * 4).uint32, addr props, addr e.bmp) < 0: return false
+  var bp = WicBrushProps(extendX: 0, extendY: 0, interp: 1)
+  # ID2D1RenderTarget::CreateBitmapBrush (7)
+  if cast[proc(s: Com, bmp: Com, p: ptr WicBrushProps, bp2: pointer, o: ptr Com): HRESULT {.stdcall.}](rt.vtbl[7])(
+      rt, e.bmp, addr bp, nil, addr e.brush) < 0:
+    release(e.bmp)
+    return false
+  e.cropX = float32(d.w - pw) / 2 / gScale
+  e.cropY = float32(d.h - ph) / 2 / gScale
+  images[key] = e
+  true
+
+proc imageDraw*(key: string, x, y, w, h, rad, alpha: float32) =
+  ## The picture centre-cropped into the rounded box (x, y, w, h).
+  if key notin images: return
+  let e = images[key]
+  setBrushOpacity(e.brush, alpha)
+  setTransform(rt, x - e.cropX, y - e.cropY)               # the brush starts at the origin of the transformed space
+  fillRound(rt, D2DRect(left: e.cropX, top: e.cropY, right: e.cropX + w, bottom: e.cropY + h), rad, e.brush)
+  setTransform(rt, 0, 0)

@@ -6,7 +6,7 @@ import winim/lean
 
 type
   Obj = object
-    vtbl: ptr UncheckedArray[pointer]
+    vtbl*: ptr UncheckedArray[pointer]
   Com* = ptr Obj
 
   D2DColor* = object

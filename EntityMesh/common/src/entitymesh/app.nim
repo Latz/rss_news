@@ -7,7 +7,7 @@
 ## below and provides `entitymesh/platform` (timers, redraw requests, the worker's wake-up) and `entitymesh/gfx`
 ## (drawing primitives). The window is event driven: while the layout is moving every frame asks for the next one
 ## (requestRedraw), once it has settled nothing is drawn and the process idles at 0% CPU.
-import std/[math, strutils, unicode, times, os, algorithm]
+import std/[math, strutils, unicode, times, os, algorithm, tables]
 import ./[clustering, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
 import entitymesh/[platform, gfx, settingsdlg]        # per platform (Windows/src, Linux/src)
 
@@ -21,9 +21,11 @@ const
   RowH = 30'f32
   HlCardW = 330'f32               # the description card beside the panel
   HlFadeMs = 180'f32
+  ImgW = HlCardW - 16            # the picture on the card
+  ImgH = 140'f32
   PanelOutMs = 180'f32            # the panel content of the old entity fades out ...
   PanelInMs = 340'f32             # ... then the new one fades in
-  EgoMs = 380'f32               # the neighbourhood glides to its new place in this time
+  EgoMs = 600'f32               # the neighbourhood glides to its new place in this time
   EgoMax = 14                    # neighbours shown around the selected entity
   FitNodes = 400                 # F / the first view frame this many of the strongest nodes: all 25k would shrink the hubs to specks
   RevealZoom = 0.9'f32           # the satellites (nodes beyond the simulated core) fade in from this zoom on, fully 0.3 later
@@ -62,6 +64,9 @@ type
     url: string
 
   Drag = enum dgNone, dgPan, dgNode
+
+  EgoItem = tuple[id: int64, x, y, r: float32, kind: EntityType, name: string, right: bool, rk: RelKind, s: float32,
+                  isCenter: bool]    ## one thing of the neighbourhood as it was drawn (for the transition to the next one)
 
 let
   darkTheme = Theme(bg: rgb(0x14161B), panel: rgb(0x1B1E25, 0.97), panelBorder: rgb(0x2E3340), text: rgb(0xEEF0F5),
@@ -148,6 +153,9 @@ var
   panelFadeStart = 0'i64             # a new selection: the old content fades out (panelOutSel), then the new one fades in
   panelOutSel = -1
   panelOutDetail: UiMsg
+  imgPath: Table[string, string]     # lead images by url: "?" asked for, "" not available, else the file in the cache
+  imgFadeStart: Table[string, int64] # when a loaded image was first drawn (it fades in)
+  imgFading = false                  # an image is fading in: the next frame is wanted
   hlUrl = ""                         # the headline of the side panel under the mouse (its description is shown beside the panel)
   hlStart = 0'i64
   searchOn = false                   # the search field of the list has the keyboard (click or '/')
@@ -156,8 +164,8 @@ var
   nameLow: seq[string]               # per node: the lower-case name (search)
   egoSelId = -1'i64                  # the entity the neighbourhood was last laid out for ...
   egoStart = 0'i64                   # ... when the transition to it began (ms)
-  egoPrev: seq[tuple[id: int64, x, y: float32]]   # where the entities were drawn in the last frame
-  egoFrom: seq[tuple[id: int64, x, y: float32]]   # ... and in the last frame before the transition
+  egoPrev: seq[EgoItem]              # what was drawn in the last frame ...
+  egoFrom: seq[EgoItem]              # ... and in the last frame before the transition
   egoAnimating = false
   listSel = -2                       # the selection the list was last scrolled to
   collapseOn = true                  # zoomed out, a topic is one big node (key K); a click opens it
@@ -864,7 +872,8 @@ proc drawEgo(now: int64) =
     py[k] = cy + ry * sin(a)
   let sel = g.info[selected]
   let selCol = theme.node[sel.kind]
-  # transition: what was on screen before glides to its new place, new neighbours grow out of the centre
+  # ---- transition to a new entity: the chosen neighbour flies to the middle and grows into the card, the old middle
+  # becomes a neighbour or shrinks away, neighbours that stay glide, new ones ride out on their edges, old ones retract
   if egoSelId != sel.id:
     egoFrom = egoPrev
     egoStart = nowMs()
@@ -872,39 +881,104 @@ proc drawEgo(now: int64) =
   let prog = clamp(float32(nowMs() - egoStart) / EgoMs, 0'f32, 1'f32)
   let tE = 1 - (1 - prog) * (1 - prog) * (1 - prog)
   egoAnimating = prog < 1
+  template mix(a, b, t: float32): float32 = a + (b - a) * t
+  proc fromIx(id: int64): int =
+    result = -1
+    for i, f in egoFrom:
+      if f.id == id: return i
+  let heroIx = fromIx(sel.id)                            # the new middle was a neighbour: it flies in
   var qx = newSeq[float32](nb.len)                       # where each neighbour is drawn now
   var qy = newSeq[float32](nb.len)
   var qa = newSeq[float32](nb.len)                       # its opacity
+  var qf = newSeq[float32](nb.len)                       # how much of its edge is drawn (0..1)
+  var qk = newSeq[bool](nb.len)                          # it was on screen before
+  var curve: seq[P2]
+  var nbIds: seq[int64]
   for k in 0 ..< nb.len:
-    var fx = cx
-    var fy = cy
-    var known = false
-    for f in egoFrom:
-      if f.id == g.info[nb[k].j].id:
-        fx = f.x; fy = f.y; known = true
-        break
-    qx[k] = fx + (px[k] - fx) * tE
-    qy[k] = fy + (py[k] - fy) * tE
-    qa[k] = if known: 1'f32 else: tE
-  let ca = 0.35'f32 + 0.65'f32 * tE                      # the card in the middle fades in
+    let id = g.info[nb[k].j].id
+    nbIds.add id
+    let fi = fromIx(id)
+    if fi >= 0:
+      qk[k] = true
+      qx[k] = mix(egoFrom[fi].x, px[k], tE)
+      qy[k] = mix(egoFrom[fi].y, py[k], tE)
+      qa[k] = 1; qf[k] = 1
+    else:                                                # a new neighbour rides out on its edge, one after the other
+      let d = min(0.30'f32, float32(k) * 0.022'f32)
+      let local = clamp((prog - d) / (1 - d), 0'f32, 1'f32)
+      let f = 1 - (1 - local) * (1 - local) * (1 - local)
+      curvePoints(cx, cy, px[k], py[k], 0.10, 18, curve)
+      let at = f * 18
+      let i0 = min(17, int(at))
+      qx[k] = mix(curve[i0].x, curve[i0 + 1].x, at - float32(i0))
+      qy[k] = mix(curve[i0].y, curve[i0 + 1].y, at - float32(i0))
+      qa[k] = f; qf[k] = f
+  let ca = if heroIx >= 0: tE else: 0.35'f32 + 0.65'f32 * tE
+  var cname = clip(sel.name, 28)
+  var cw = max(150'f32, approxW(cname, 16) + 40)
+  let card = rect(cx - cw / 2, cy - 30, cw, 60)
+  var cr = card                                          # the card as drawn now (a hero starts as its dot)
+  var crad = 16'f32
+  var ta = ca
+  if heroIx >= 0:
+    let h = egoFrom[heroIx]
+    cr = Box(left: mix(h.x - h.r, card.left, tE), top: mix(h.y - h.r, card.top, tE),
+             right: mix(h.x + h.r, card.right, tE), bottom: mix(h.y + h.r, card.bottom, tE))
+    crad = mix(h.r, 16, tE)
+    ta = clamp((tE - 0.5'f32) * 2, 0'f32, 1'f32)
+
+  proc pillBox(x, y, r: float32, name: string, right: bool): Box =
+    let tw = approxW(name, 13) + 22
+    if right: rect(x + r + 6, y - 13, tw, 26) else: rect(x - r - 6 - tw, y - 13, tw, 26)
+  proc pill(x, y, r: float32, tc: Color, name: string, right, over: bool, af: float32) =
+    let box = pillBox(x, y, r, name, right)
+    fillCircle(x, y, r + 5, withAlpha(tc, 0.12'f32 * af))
+    fillCircle(x, y, r, withAlpha(tc, 0.95'f32 * af))
+    fill(box, 13, withAlpha(theme.panel, (if over: 0.98'f32 else: 0.80'f32) * af))
+    stroke(box, 13, 1, if over: withAlpha(tc, 0.9'f32 * af) else: withAlpha(theme.panelBorder, 0.9'f32 * af))
+    drawText(name, fLabelB, rect(box.left, y - 9, box.right - box.left, 20), withAlpha(if over: theme.text else: theme.dim, af))
+  proc edgeUpTo(x0, y0, x1, y1, bow, frac, width: float32, col: Color, alpha: float32) =
+    ## The curve from (x0,y0) towards (x1,y1), drawn up to `frac` of its length.
+    curvePoints(x0, y0, x1, y1, bow, 18, curve)
+    let upTo = frac * 18
+    for m in 0 ..< 18:
+      if float32(m) >= upTo: break
+      let t = min(1'f32, upTo - float32(m))
+      line(curve[m].x, curve[m].y, mix(curve[m].x, curve[m + 1].x, t), mix(curve[m].y, curve[m + 1].y, t), width, withAlpha(col, alpha))
+
   # soft light behind the centre
   fillCircle(cx, cy, 120, withAlpha(selCol, 0.04'f32 * ca))
   fillCircle(cx, cy, 80, withAlpha(selCol, 0.06'f32 * ca))
+  # what is going away: the edges retract into the middle ...
+  for it in egoFrom:
+    if it.isCenter or it.id == sel.id or it.id in nbIds: continue
+    let gx = mix(it.x, cx, tE)
+    let gy = mix(it.y, cy, tE)
+    edgeUpTo(cx, cy, gx, gy, 0.10, 1, (1.4'f32 + 3.6'f32 * it.s) * (1 - tE), theme.rel[it.rk], (0.28'f32 + 0.5'f32 * it.s) * (1 - tE))
   # relations: gently curved, thickness = strength
-  var curve: seq[P2]
   for k, q in nb:
     let e = g.edges[q.ei]
     let s = sqrt(q.w / maxW)
     let col = theme.rel[e.kind]
-    let alpha = (0.28'f32 + 0.5'f32 * s) * qa[k]
-    let width = 1.4'f32 + 3.6'f32 * s
-    curvePoints(cx, cy, qx[k], qy[k], 0.10, 18, curve)
-    for m in 0 ..< curve.high:
-      line(curve[m].x, curve[m].y, curve[m + 1].x, curve[m + 1].y, width, withAlpha(col, alpha))
-    if e.dir != 0:
+    let alpha = (0.28'f32 + 0.5'f32 * s) * (if qk[k]: 1'f32 else: 0.4'f32 + 0.6'f32 * qf[k])
+    let width = (1.4'f32 + 3.6'f32 * s) * (if qk[k]: 1'f32 else: 0.3'f32 + 0.7'f32 * qf[k])
+    if qk[k]:
+      edgeUpTo(cx, cy, qx[k], qy[k], 0.10, 1, width, col, alpha)
+    else:
+      edgeUpTo(cx, cy, px[k], py[k], 0.10, qf[k], width, col, alpha)
+    if e.dir != 0 and qf[k] > 0.999:
+      curvePoints(cx, cy, qx[k], qy[k], 0.10, 18, curve)
       let n = curve.high
       if (e.dir == 1) == (int(e.a) == selected): drawArrow(curve[n - 1].x, curve[n - 1].y, curve[n].x, curve[n].y, 12, alpha + 0.15, col)
       else: drawArrow(curve[1].x, curve[1].y, curve[0].x, curve[0].y, 30, alpha + 0.15, col)
+  # ... and their dots shrink after them; the label of the entity that flies in fades out where it was
+  for it in egoFrom:
+    if it.isCenter: continue
+    if it.id == sel.id:
+      let la = 1 - clamp(prog * 3, 0'f32, 1'f32)
+      if la > 0.01: pill(it.x, it.y, it.r, theme.node[it.kind], it.name, it.right, false, la)
+    elif it.id notin nbIds:
+      pill(mix(it.x, cx, tE), mix(it.y, cy, tE), it.r * (1 - 0.6'f32 * tE), theme.node[it.kind], it.name, it.right, false, 1 - tE)
   # neighbours: a dot on the ring and a rounded label beside it
   for k, q in nb:
     let j = q.j
@@ -913,31 +987,33 @@ proc drawEgo(now: int64) =
     let r = 6'f32 + min(8'f32, sqrt(float32(n.mentions)))
     let x = qx[k]
     let y = qy[k]
-    let af = qa[k]
     let name = clip(n.name, 26)
-    let tw = approxW(name, 13) + 22
-    let h = 26'f32
     let rightSide = px[k] >= cx
-    let box = if rightSide: rect(x + r + 6, y - h / 2, tw, h) else: rect(x - r - 6 - tw, y - h / 2, tw, h)
-    let over = mouseX >= min(box.left, x - r) - 2 and mouseX <= max(box.right, x + r) + 2 and mouseY >= y - h / 2 and mouseY <= y + h / 2
-    fillCircle(x, y, r + 5, withAlpha(tc, 0.12'f32 * af))
-    fillCircle(x, y, r, withAlpha(tc, 0.95'f32 * af))
-    fill(box, 13, withAlpha(theme.panel, (if over: 0.98'f32 else: 0.80'f32) * af))
-    stroke(box, 13, 1, if over: withAlpha(tc, 0.9'f32 * af) else: withAlpha(theme.panelBorder, 0.9'f32 * af))
-    drawT(name, fLabelB, box.left, y - 9, tw, 20, withAlpha(if over: theme.text else: theme.dim, af))
-    hits.add Hit(r: rect(min(box.left, x - r) - 2, y - h / 2, max(box.right, x + r) - min(box.left, x - r) + 4, h), kind: hkNode, idx: j)
+    let box = pillBox(x, y, r, name, rightSide)
+    let over = mouseX >= min(box.left, x - r) - 2 and mouseX <= max(box.right, x + r) + 2 and mouseY >= y - 13 and mouseY <= y + 13
+    pill(x, y, r, tc, name, rightSide, over, qa[k])
+    hits.add Hit(r: rect(min(box.left, x - r) - 2, y - 13, max(box.right, x + r) - min(box.left, x - r) + 4, 26), kind: hkNode, idx: j)
+  # the old middle, if it is not a neighbour now: its card shrinks away
+  for it in egoFrom:
+    if not it.isCenter or it.id == sel.id or it.id in nbIds: continue
+    let ow = max(150'f32, approxW(it.name, 16) + 40)
+    let sc = 1 - 0.5'f32 * tE
+    let oc = rect(cx - ow * sc / 2, cy - 30 * sc, ow * sc, 60 * sc)
+    fill(oc, 16, withAlpha(theme.panel, 0.99'f32 * (1 - tE)))
+    stroke(oc, 16, 2, withAlpha(theme.node[it.kind], 0.95'f32 * (1 - tE)))
+    drawText(it.name, fLabelB, rect(oc.left, cy - 20 * sc, ow * sc, 22), withAlpha(theme.text, 1 - tE))
   # the selected entity: a card in the middle
-  let cname = clip(sel.name, 28)
-  let cw = max(150'f32, approxW(cname, 16) + 40)
-  let card = rect(cx - cw / 2, cy - 30, cw, 60)
-  fill(rect(card.left - 6, card.top - 6, cw + 12, 72), 22, withAlpha(selCol, 0.14'f32 * ca))
-  fill(card, 16, withAlpha(theme.panel, 0.99'f32 * ca))
-  stroke(card, 16, 2, withAlpha(selCol, 0.95'f32 * ca))
-  drawT(cname, fLabelB, card.left, cy - 20, cw, 22, withAlpha(theme.text, ca))
-  drawT(typeNames[sel.kind] & " · " & $sel.mentions & " mentions · " & $nb.len & " shown", fLabel, card.left, cy + 4, cw, 16, withAlpha(theme.dim, ca))
+  fill(rect(cr.left - 6, cr.top - 6, cr.right - cr.left + 12, cr.bottom - cr.top + 12), crad + 6, withAlpha(selCol, 0.14'f32 * ca))
+  fill(cr, crad, withAlpha(theme.panel, 0.99'f32 * (if heroIx >= 0: 1'f32 else: ca)))
+  stroke(cr, crad, 2, withAlpha(selCol, 0.95'f32 * (if heroIx >= 0: 1'f32 else: ca)))
+  drawText(cname, fLabelB, rect(card.left, cy - 20, cw, 22), withAlpha(theme.text, ta))
+  drawText(typeNames[sel.kind] & " · " & $sel.mentions & " mentions · " & $nb.len & " shown", fLabel, rect(card.left, cy + 4, cw, 16), withAlpha(theme.dim, ta))
   egoPrev.setLen(0)
-  egoPrev.add (sel.id, cx, cy)
-  for k in 0 ..< nb.len: egoPrev.add (g.info[nb[k].j].id, qx[k], qy[k])
+  egoPrev.add (sel.id, cx, cy, 30'f32, sel.kind, cname, false, rkCo, 1'f32, true)
+  for k in 0 ..< nb.len:
+    let n = g.info[nb[k].j]
+    egoPrev.add (n.id, qx[k], qy[k], 6'f32 + min(8'f32, sqrt(float32(n.mentions))), n.kind, clip(n.name, 26), px[k] >= cx,
+                 g.edges[nb[k].ei].kind, sqrt(nb[k].w / maxW), false)
   if nb.len == 0:
     drawT("no relations above the threshold", fSmall, cx - 100, cy + 50, 200, 16, theme.faint)
 
@@ -1359,7 +1435,8 @@ proc plainText(s: string): string =
   result = strutils.splitWhitespace(raw).join(" ")
 
 proc drawHeadlineCard() =
-  ## The description of the headline under the mouse, on a card left of the panel; fades in.
+  ## The description (and lead image) of the headline under the mouse, on a card left of the panel; fades in.
+  imgFading = false
   if hlUrl.len == 0 or selected < 0 or pathOn or panelE < 0.98: return
   var hl: Headline
   var found = false
@@ -1370,27 +1447,47 @@ proc drawHeadlineCard() =
       break
   if not found: return
   let body = plainText(hl.teaser)
-  if body.len == 0: return
+  var imgState = 0                                        # 0 none, 1 on its way, 2 loaded
+  if ImagesSupported and hl.imageUrl.len > 0:
+    let st = imgPath.getOrDefault(hl.imageUrl, "-")
+    if st == "-":
+      imgPath[hl.imageUrl] = "?"
+      sendCmd(Cmd(kind: ckImage, url: hl.imageUrl))
+      imgState = 1
+    elif st == "?": imgState = 1
+    elif st.len > 0:
+      if imageHas(hl.imageUrl) or imageLoad(hl.imageUrl, st, ImgW, ImgH): imgState = 2
+      else: imgPath[hl.imageUrl] = ""
+  if body.len == 0 and imgState == 0: return
   var rowTop = topH
   for h in hits:
     if h.kind == hkUrl and h.url == hlUrl: rowTop = h.r.top
   let a = clamp(float32(nowMs() - hlStart) / HlFadeMs, 0'f32, 1'f32)
   let inner = HlCardW - 28
   let perLine = max(10, int(inner / (12.5'f32 * 0.52'f32)))
-  let lines = min(9, (body.runeLen + perLine - 1) div perLine)
+  let lines = if body.len > 0: min(9, (body.runeLen + perLine - 1) div perLine) else: 0
   let titleLines = min(2, (hl.title.runeLen + perLine - 1) div perLine)
-  let h = 14 + 18 * float32(titleLines) + 8 + 17 * float32(lines) + 8 + 16 + 12
+  let topPad = if imgState > 0: 8 + ImgH + 12 else: 14'f32
+  let h = topPad + 18 * float32(titleLines) + 8 + (if lines > 0: 17 * float32(lines) + 8 else: 0'f32) + 16 + 12
   let x = winW - panelW * panelE - HlCardW - 14 + (1 - a) * 10          # slides a little towards the panel
   let y = clamp(rowTop - 6, topH, max(topH, winH - botH - h))
   let card = rect(x, y, HlCardW, h)
   fill(rect(x - 3, y - 3, HlCardW + 6, h + 8), 16, withAlpha(rgb(0x000000), 0.10'f32 * a))
   fill(card, 12, withAlpha(theme.tipBg, a))
   stroke(card, 12, 1, withAlpha(theme.tipBorder, a))
-  var cy = y + 14
+  if imgState > 0:
+    fill(rect(x + 8, y + 8, ImgW, ImgH), 8, withAlpha(theme.dim, 0.10'f32 * a))      # the place of the picture while it loads
+    if imgState == 2:
+      if hl.imageUrl notin imgFadeStart: imgFadeStart[hl.imageUrl] = nowMs()
+      let fa = clamp(float32(nowMs() - imgFadeStart[hl.imageUrl]) / 240, 0'f32, 1'f32)
+      if fa < 1: imgFading = true
+      imageDraw(hl.imageUrl, x + 8, y + 8, ImgW, ImgH, 8, a * fa)
+  var cy = y + topPad
   drawT(hl.title, fHead, x + 14, cy, inner, 18.0 * float32(titleLines) + 2, withAlpha(theme.text, a))
   cy += 18 * float32(titleLines) + 8
-  drawT(clip(body, perLine * lines), fBody, x + 14, cy, inner, 17 * float32(lines) + 2, withAlpha(theme.dim, a))
-  cy += 17 * float32(lines) + 8
+  if lines > 0:
+    drawT(clip(body, perLine * lines), fBody, x + 14, cy, inner, 17 * float32(lines) + 2, withAlpha(theme.dim, a))
+    cy += 17 * float32(lines) + 8
   drawT(hl.domain & " · " & ago(hl.publishedAt), fSmall, x + 14, cy, inner, 16, withAlpha(theme.faint, a))
 
 proc paint() =
@@ -1490,7 +1587,7 @@ proc appRender*() =
     if not more: stopSim()
   let animating = stepAnim() or stepPanel()
   paint()
-  let animating2 = egoMode and egoAnimating
+  let animating2 = (egoMode and egoAnimating) or imgFading
   let pulsing = pathOn and nowMs() - pathStart < PulseMs     # the light pulses of a new path; afterwards nothing moves
   if (simRunning or animating or animating2 or pulsing) and not frameOccluded(): requestRedraw()
 
@@ -1543,6 +1640,9 @@ proc appUiMsg*() =
     of umStatus: status = m.text
     of umDetail:
       if m.entityId == selectedId: detail = m
+    of umImage:
+      imgPath[m.imageUrl] = m.imagePath
+      requestRedraw()
     of umPath:
       if pathOn and m.pathIds == pathIds:                 # an answer to an older search is dropped
         chainHops = m.hops

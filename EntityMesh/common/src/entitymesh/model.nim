@@ -58,8 +58,9 @@ type
     title*, url*, domain*: string
     publishedAt*: int64
     teaser*: string            ## the feed's description (shown when the mouse rests on the headline)
+    imageUrl*: string          ## the article's lead image ("" = none)
 
-  UiMsgKind* = enum umSnapshot, umStatus, umDetail, umPath
+  UiMsgKind* = enum umSnapshot, umStatus, umDetail, umPath, umImage
   UiMsg* = object              ## worker -> UI
     case kind*: UiMsgKind
     of umSnapshot: snap*: Snapshot
@@ -72,6 +73,9 @@ type
       pathIds*: seq[int64]               ## the entities of the chain, as asked for
       hops*: seq[Headline]               ## per hop the newest article joining the two (title "" = none found)
       hopCount*: seq[int32]              ## per hop: how many articles join them
+    of umImage:
+      imageUrl*: string                  ## the image asked for (ckImage) ...
+      imagePath*: string                 ## ... and the file it was saved to ("" = it could not be fetched)
 
   EntRating* = object
     ## The AI's verdict on one entity. importance < 0: not judged (the model left it out); kind "" = type unchanged.
@@ -86,12 +90,13 @@ type
     kind*: RelKind
     dir*: int8
 
-  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckFeedsReload, ckPath, ckQuit
+  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckFeedsReload, ckPath, ckImage, ckQuit
   Cmd* = object                ## UI -> worker
     kind*: CmdKind
     entityId*: int64
     ids*: seq[int64]           ## ckPath: the entities of the chain, source first
     value*: int                ## ckLimit: how many nodes the snapshot may hold
+    url*: string               ## ckImage: the image to fetch
 
 const
   HalfLifeDays* = 14.0

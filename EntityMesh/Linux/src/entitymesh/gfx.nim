@@ -202,3 +202,9 @@ proc drawText*(s: string, font: FontId, r: Box, c: Color) =
   pango_cairo_update_layout(cr, cached.layout)
   pango_cairo_show_layout(cr, cached.layout)
   if not fits: cairo_restore(cr)
+
+# ---- lead images: not on Linux yet (the card shows the description only)
+const ImagesSupported* = false
+proc imageHas*(key: string): bool = false
+proc imageLoad*(key, path: string, boxW, boxH: float32): bool = false
+proc imageDraw*(key: string, x, y, w, h, rad, alpha: float32) = discard
