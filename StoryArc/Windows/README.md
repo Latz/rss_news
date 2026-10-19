@@ -26,6 +26,51 @@ opaque dark window.
 * The headline of a story's latest article is written next to its last dot. Selecting a story expands it (animated) and
   labels all its articles; hovering a dot shows title, source, date and snippet.
 
+## Stream view and chronicle
+
+* **Stream view** (`V`, or the "view: ..." label in the header): the timeline turns into a streamgraph. Every one of the 36 biggest
+  stories is a band whose thickness is its article rate (6 hour buckets, smoothed); the bands are stacked around a centre line,
+  ordered by the time of their thickest part. Time zoom and pan work as in the timeline. Hover shows title, size and span, a click
+  selects the story (the others fade), a double-click returns to the timeline on that story. Bands that are thick enough carry
+  their title.
+* **Chronicle** (`C`): while a story is selected, a panel on the right lists its articles in order: time, source, headline, turning
+  points as stars. Hovering an entry highlights its dot in the timeline, a click opens the article, the wheel scrolls the panel.
+
+## NEW and HOT
+
+The tag in the story column counts the articles of a story that were published in the **last 24 hours**:
+
+| tag | colour | condition |
+|---|---|---|
+| `NEW` | amber | 1 or 2 articles in the last 24 hours: the story has just got something new |
+| `HOT` | red | 3 or more articles in the last 24 hours: the story is moving fast right now |
+| none | | no article in the last 24 hours |
+
+`HOT` replaces `NEW` (a story never shows both). The same 24-hour window draws the faint halo around the newest dots in the
+timeline. The tag depends only on the age of the articles, not on the story's size: a big old story has no tag.
+
+## What the colours mean
+
+| element | colour | meaning |
+|---|---|---|
+| dot (fill), curves, band, bar on the left edge, mini bar chart | one hue per story | identifies the story; picked from the story's index (golden-angle steps around the colour wheel), so neighbouring stories differ clearly. Stable while the list stays the same, but not tied to a topic – it can change when stories are added or re-clustered |
+| ring around a dot, small dots in the story column | one of 7 hues per source | the feed's host (blue, violet, green, yellow, pink, periwinkle, lime); the same host always gets the same colour, different hosts may share one. Grey = source unknown |
+| faint halo around a dot | story colour, transparent | article from the last 24 hours |
+| glowing four-pointed star | amber | turning point (article with a lot of new information) |
+| `NEW` tag | amber | the story has an article from the last 24 hours |
+| `HOT` tag | red | three or more articles in the last 24 hours |
+| thin vertical line on the time axis | amber, transparent | now |
+| band behind a story | story colour, fading to the right | lifetime of the story, strongest at the start; selected stories are brighter |
+
+The size of a dot (not its colour) shows the novelty of the article; see above.
+
+## Removing a feed
+
+Menu → Settings → *Remove feed...* lists all feeds with their article counts; select one and press *Remove* (Enter / double-click).
+The feed is deleted from `feeds.txt` and StoryArc unsubscribes it at the feed daemon. That cancels only StoryArc's own subscription: the
+daemon keeps fetching the feed as long as another program is subscribed to it, and drops it only when nobody is left. Articles that
+are already loaded stay in the timeline; they just lose their source ring colour.
+
 ## Controls
 
 | input | action |
@@ -36,11 +81,14 @@ opaque dark window.
 | click a story / a dot | select (expand) the story; Esc deselects |
 | double-click a dot | open the article in the default browser |
 | `S` | show / hide single-article "stories" |
-| `O` | toggle sorting: by recency / by story size |
+| `V`, click on "view: ..." in the header | toggle timeline / stream view (remembered) |
+| `C` | show / hide the chronicle panel of the selected story (remembered) |
+| `O`, click on "sort: ..." in the header | toggle sorting: by recency / by story size (remembered) |
 | `Home` | fit the whole time range into the window |
 | `G` | frosted glass on / off |
 | Ctrl + wheel | glass opacity (0.25 .. 1, steps of 0.05; switches the glass on) |
 | `F5` | refresh feeds now |
+| hamburger button (top right) | menu: **Settings** (frosted glass, show unclustered, sort by size, remove a feed, edit `feeds.txt`, open data folder), **Statistics** (articles, stories, turning points; the *More...* button opens extended statistics: time windows, biggest stories and every feed with its article count and newest article), **About**, **Exit** |
 
 ## How the clustering works
 
@@ -73,7 +121,7 @@ the way at start and switches by itself:
 | `feeds.txt` | one feed URL per line, `#` comments; created with six defaults (BBC, NPR, Tagesschau, heise, Ars Technica, The Verge) |
 | `feedstate.json` | per-feed ETag/Last-Modified and backoff state of the own fetching |
 | `articles.tsv` | article cache, `ts \t feed \t link \t title \t snippet`, the newest 20 000 are kept |
-| `settings.txt` | `glass=on|off`, `glassAlpha=0.72` (written by `G` / Ctrl+wheel) |
+| `settings.txt` | `glass=on|off`, `glassAlpha=0.72`, `sort=recency|size`, `view=time|stream`, `panel=on|off` (written by `G` / Ctrl+wheel / the toggles) |
 | `feeds.db` | the feeddaemon's database (daemon mode only) |
 
 ## Source layout
@@ -82,6 +130,7 @@ the way at start and switches by itself:
 |---|---|
 | `src/storyarc.nim` | window, layout, interaction, rendering |
 | `src/cluster.nim` | story clustering, causal parents, turning points, branch rows |
+| `src/stream.nim` | streamgraph data: 6 h buckets, smoothing, stacking of the bands |
 | `src/gfx.nim` | Direct2D/DirectWrite wrapper (alpha render target for the glass) |
 | `src/glass.nim` | blur-behind (`SetWindowCompositionAttribute`) and dark title bar, same module as in the other programs |
 | `src/model.nim` | `Article` / `Story` types |

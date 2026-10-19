@@ -1,7 +1,7 @@
 ## Title preprocessing and series handling of the clustering engine (no daemon, no network).
 ## Run: nim c -r tests/test_cluster.nim   (from StoryArc/Windows)
 import std/[strutils]
-import model, cluster
+import model, cluster, stream
 
 var failures = 0
 template check(cond: bool, msg: string) =
@@ -119,6 +119,23 @@ block:
     a.add art(2000 + int64(i) * 60, t)
   let st = cluster(a)
   check st[a.findBy("Reaktionen")].arts.len >= 2, "three shared terms still join"
+
+# --- streamgraph: bands stack without gaps around a centre line
+block:
+  check buildStream(@[], @[], @[]).order.len == 0, "empty input gives an empty stream"
+  var a = @[art(Bucket * 100, "eins"), art(Bucket * 100 + 10, "zwei"), art(Bucket * 110, "drei"), art(Bucket * 120, "vier")]
+  let st = @[Story(arts: @[0'i32, 1, 2], first: a[0].ts, last: a[2].ts), Story(arts: @[3'i32], first: a[3].ts, last: a[3].ts)]
+  let s = buildStream(a, st, @[0'i32, 1])
+  check s.order.len == 2, "one layer per shown story"
+  check s.peak[0] <= s.peak[1], "layers ordered by their peak"
+  var ok = true
+  for b in 0 ..< s.nb:
+    if abs((s.y0[0][b] + s.y1[^1][b])) > 0.001: ok = false          # centred: bottom edge of the first = -top edge of the last
+    if abs(s.y1[0][b] - s.y0[1][b]) > 0.001: ok = false              # no gap between the layers
+  check ok, "bands are stacked and centred"
+  check s.total > 0, "thickest column measured"
+  check sampleAt(s.y0[0], 0.5) == s.y0[0][0], "sampling at a bucket centre gives the bucket value"
+  check sampleAt(s.y0[0], -3) == s.y0[0][0], "sampling clamps on the left"
 
 if failures == 0: echo "test_cluster: all ok"
 quit(if failures == 0: 0 else: 1)

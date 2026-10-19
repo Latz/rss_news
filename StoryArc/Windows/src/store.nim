@@ -22,10 +22,14 @@ proc appDir*(): string =
 type Settings* = object
   glass*: bool               ## frosted-glass window (blur behind + translucent tint)
   glassAlpha*: float32       ## opacity of the window surface 0.25 .. 1
+  sortBySize*: bool          ## story order: false = by recency, true = by number of articles
+  streamView*: bool          ## false = timeline, true = streamgraph
+  panel*: bool               ## chronicle panel of the selected story on the right
 
 proc loadSettings*(): Settings =
-  ## settings.txt next to the exe: `glass=on|off`, `glassAlpha=0.72`; missing or unreadable -> glass on.
-  result = Settings(glass: true, glassAlpha: 0.72)
+  ## settings.txt next to the exe: `glass=on|off`, `glassAlpha=0.72`, `sort=recency|size`, `view=time|stream`,
+  ## `panel=on|off`; missing or unreadable -> glass on, timeline, panel on.
+  result = Settings(glass: true, glassAlpha: 0.72, panel: true)
   let p = appDir() / "settings.txt"
   if not fileExists(p): return
   for l in lines(p):
@@ -36,11 +40,16 @@ proc loadSettings*(): Settings =
     of "glassalpha":
       try: result.glassAlpha = clamp(parseFloat(kv[1].strip()).float32, 0.25'f32, 1'f32)
       except ValueError: discard
+    of "sort": result.sortBySize = kv[1].strip().toLowerAscii == "size"
+    of "view": result.streamView = kv[1].strip().toLowerAscii == "stream"
+    of "panel": result.panel = kv[1].strip().toLowerAscii notin ["off", "false", "0", "no"]
     else: discard
 
 proc saveSettings*(s: Settings) =
   writeFile(appDir() / "settings.txt", "glass=" & (if s.glass: "on" else: "off") & "\nglassAlpha=" &
-            formatFloat(s.glassAlpha, ffDecimal, 2) & "\n")
+            formatFloat(s.glassAlpha, ffDecimal, 2) & "\nsort=" &
+            (if s.sortBySize: "size" else: "recency") & "\nview=" & (if s.streamView: "stream" else: "time") &
+            "\npanel=" & (if s.panel: "on" else: "off") & "\n")
 
 proc loadFeeds*(): seq[string] =
   let p = appDir() / "feeds.txt"

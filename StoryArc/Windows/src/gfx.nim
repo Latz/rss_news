@@ -226,6 +226,24 @@ proc sparkle*(g: Gfx, x, y, r: float32, c: Color) =
   g.line(x - d, y + d, x + d, y - d, c, 1.4)
   g.fillCircle(x, y, r * 0.42'f32, c)
 
+proc fillPoly*(g: Gfx, pts: openArray[PtF], c: Color) =
+  ## Filled closed polygon (a path geometry with straight segments).
+  if pts.len < 3: return
+  var geo, sink: pointer
+  if cast[proc(t: pointer, o: ptr pointer): int32 {.stdcall.}](slot(g.factory, 10))(g.factory, addr geo) < 0: return
+  if cast[proc(t: pointer, o: ptr pointer): int32 {.stdcall.}](slot(geo, 17))(geo, addr sink) < 0:
+    release(geo)
+    return
+  cast[proc(t: pointer, p: PtF, kind: int32) {.stdcall.}](slot(sink, 5))(sink, pts[0], 0)   # BeginFigure, filled
+  for i in 1 ..< pts.len:
+    cast[proc(t: pointer, p: PtF) {.stdcall.}](slot(sink, 10))(sink, pts[i])                 # AddLine
+  cast[proc(t: pointer, kind: int32) {.stdcall.}](slot(sink, 8))(sink, 1)                    # EndFigure, closed
+  discard cast[proc(t: pointer): int32 {.stdcall.}](slot(sink, 9))(sink)                     # Close
+  g.setColor c
+  cast[proc(t: pointer, geo: pointer, b: pointer, ob: pointer) {.stdcall.}](slot(g.rt, 23))(g.rt, geo, g.brush, nil)
+  release(sink)
+  release(geo)
+
 proc pushClip*(g: Gfx, x, y, w, h: float32) =
   var r = RectF(left: x, top: y, right: x + w, bottom: y + h)
   cast[proc(t: pointer, r: ptr RectF, aa: int32) {.stdcall.}](slot(g.rt, 45))(g.rt, addr r, 1)
