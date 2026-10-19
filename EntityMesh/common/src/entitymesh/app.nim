@@ -59,7 +59,7 @@ type
     path: Color
   P2 = tuple[x, y: float32]
 
-  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkLimit, hkBack, hkCrumb, hkGear
+  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkLimit, hkBack, hkCrumb, hkGear, hkTheme
   Hit = object
     r: Box
     kind: HitKind
@@ -700,6 +700,18 @@ proc drawHelpButton() =
   strokeCircle(x + sz / 2, y + sz / 2, 10, 1.8, if over: theme.text else: theme.dim)
   drawText("?", fLabelB, rect(x, y + 6, sz, 20), if over: theme.text else: theme.dim)
   hits.add Hit(r: rect(x, y, sz, sz), kind: hkHelp)
+
+proc drawThemeButton() =
+  ## The theme button left of the ? button (T does the same): automatic / light / dark.
+  const sz = 32'f32
+  let x = winW - 16 - sz - 6 - sz - 6 - sz
+  let y = winH - 44
+  let over = mouseX >= x and mouseX <= x + sz and mouseY >= y and mouseY <= y + sz
+  let col = if over: theme.text else: theme.dim
+  if over: fill(rect(x, y, sz, sz), 8, withAlpha(theme.dim, 0.18))
+  strokeCircle(x + sz / 2, y + sz / 2, 10, 1.8, col)
+  fillCircle(x + sz / 2, y + sz / 2, 4.5, col)
+  hits.add Hit(r: rect(x, y, sz, sz), kind: hkTheme)
 
 const helpSections: array[3, tuple[title: string, rows: seq[(string, string)]]] = [
   ("Entity list", @[("click", "select an entity or a neighbour"), ("wheel", "scroll the list"), ("Up  Down", "previous / next entity (PgUp, PgDn: a page)"),
@@ -1943,6 +1955,7 @@ proc paint() =
   drawHeadlineCard()
   drawGear()
   drawHelpButton()
+  drawThemeButton()
   drawLimitStepper()
   drawHelp()
   lap(5)
@@ -2373,6 +2386,7 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       of hkGear: openSettings()
       of hkHelp:
         helpOn = true
+      of hkTheme: setThemeMode(themeMode + 1)
       of hkLimit: stepShown(if hit.idx == 0: -1 else: 1)
       of hkPreset:
         tlRange = presetRange(hit.idx, tlDays)
