@@ -176,6 +176,12 @@ var
   searchOn = false                   # the search field of the list has the keyboard (click or '/')
   searchText = ""
   searchFirst = -1                   # the first entity of the filtered list (Enter selects it)
+  listRows: seq[int32]               # cache of the list: the rows (filters + search), rebuilt only when they change
+  listMax = 1'i32                    # the most mentions among the shown entities (bar scale)
+  listQ = ""                         # the search text listRows was built for
+  listDirty = true                   # set by rebuildShown (new snapshot or filter)
+  listHidden = false                 # nothing found, but a filter hides a match
+  listFit = 1                        # rows that fit in the list (PgUp/PgDn step)
   nameLow: seq[string]               # per node: the lower-case name (search)
   egoSelId = -1'i64                  # the entity the neighbourhood was last laid out for ...
   egoStart = 0'i64                   # ... when the transition to it began (ms)
@@ -284,6 +290,7 @@ proc stepAnim(): bool =
 
 proc rebuildShown() =
   linksDirty = true
+  listDirty = true
   shown.setLen(g.n)
   for i in 0 ..< g.n: shown[i] = typeOn[g.info[i].kind] and g.info[i].mentions >= minMentions
 
@@ -688,7 +695,7 @@ proc drawHelpButton() =
   hits.add Hit(r: rect(x, y, sz, sz), kind: hkHelp)
 
 const helpSections: array[3, tuple[title: string, rows: seq[(string, string)]]] = [
-  ("Entity list", @[("click", "select an entity or a neighbour"), ("wheel", "scroll the list"),
+  ("Entity list", @[("click", "select an entity or a neighbour"), ("wheel", "scroll the list"), ("Up  Down", "previous / next entity (PgUp, PgDn: a page)"),
                     ("/", "search the list"), ("Enter", "select the first hit"), ("Esc", "clear the search, then leave it"),
                     ("Backspace", "back to the previous entity"), ("hover", "a headline shows its description"),
                     ("drag", "timeline: ends, band, or a new period"), ("dbl-click", "timeline: all days")]),
@@ -719,7 +726,7 @@ proc drawHelp() =
   fill(card, 16, withAlpha(theme.panel, 0.99'f32 * e))
   stroke(card, 16, 1, withAlpha(theme.panelBorder, e))
   drawText("Keyboard and mouse", fTitle, rect(x + 24, y + 18, cw - 48, 24), withAlpha(theme.text, e))
-  drawText("F1, H or a click closes this window", fSmall, rect(x + 24, y + 42, cw - 48, 16), withAlpha(theme.faint, e))
+  drawText("F1, H, Esc or a click closes this window", fSmall, rect(x + 24, y + 42, cw - 48, 16), withAlpha(theme.faint, e))
   proc section(k: int, sx0, sy0: float32) =
     let sec = helpSections[k]
     drawText(sec.title.toUpperAscii, fSmall, rect(sx0, sy0, colW, 16), withAlpha(theme.faint, e))
@@ -945,19 +952,29 @@ proc drawEgo(now: int64) =
   let ly = topH + 40
   let lh = max(RowH, winH - botH - ly - 6)
   let rowsFit = max(1, int(lh / RowH))
-  var rows: seq[int32]
-  var maxMentions = 1'i32
   let q = searchText.toLower
-  for i in 0 ..< g.n:
-    if shown[i]: maxMentions = max(maxMentions, g.info[i].mentions)
-  if q.len == 0:
+  if listDirty or q != listQ:                             # O(n) work only when the filters, the graph or the search change
+    listDirty = false
+    listQ = q
+    listRows.setLen(0)
+    listMax = 1
+    listHidden = false
     for i in 0 ..< g.n:
-      if shown[i]: rows.add int32(i)
-  else:                                                   # names starting with the text first, then the ones containing it
-    for i in 0 ..< g.n:
-      if shown[i] and i < nameLow.len and nameLow[i].startsWith(q): rows.add int32(i)
-    for i in 0 ..< g.n:
-      if shown[i] and i < nameLow.len and not nameLow[i].startsWith(q) and nameLow[i].contains(q): rows.add int32(i)
+      if shown[i]: listMax = max(listMax, g.info[i].mentions)
+    if q.len == 0:
+      for i in 0 ..< g.n:
+        if shown[i]: listRows.add int32(i)
+    else:                                                 # names starting with the text first, then the ones containing it
+      for i in 0 ..< g.n:
+        if shown[i] and i < nameLow.len and nameLow[i].startsWith(q): listRows.add int32(i)
+      for i in 0 ..< g.n:
+        if shown[i] and i < nameLow.len and not nameLow[i].startsWith(q) and nameLow[i].contains(q): listRows.add int32(i)
+      if listRows.len == 0:                               # a match that the filters (M, 1-5, N) keep out of the list
+        for i in 0 ..< min(g.n, nameLow.len):
+          if not shown[i] and nameLow[i].contains(q): listHidden = true; break
+  template rows: untyped = listRows
+  let maxMentions = listMax
+  listFit = rowsFit
   searchFirst = if rows.len > 0: int(rows[0]) else: -1
   if selected != listSel:
     listSel = selected
@@ -977,7 +994,8 @@ proc drawEgo(now: int64) =
     hits.add Hit(r: rect(sb.right - 32, sb.top, 32, 28), kind: hkClear)
   drawT($rows.len & (if q.len > 0: " found" else: " entities"), fSmall, lx + 6, topH + 33, 160, 14, theme.faint)
   hits.add Hit(r: sb, kind: hkSearch)
-  if rows.len == 0 and q.len > 0: drawT("nothing found", fBody, lx + 14, ly + 6, ListW, 20, theme.faint)
+  if rows.len == 0 and q.len > 0:
+    drawT(if listHidden: "nothing found - matches are hidden by a filter" else: "nothing found", fBody, lx + 14, ly + 6, ListW, 20, theme.faint)
   for k in listTop ..< min(rows.len, listTop + rowsFit):
     let i = int(rows[k])
     let y = ly + float32(k - listTop) * RowH
@@ -1506,18 +1524,45 @@ proc drawGraph(now: int64) =
 proc drawTooltip() =
   let n = g.info[hover]
   var rel = 0
-  for ei in g.incident(hover): inc rel
-  let w = 230'f32
-  let h = 56'f32
+  var tie = -1                                                        # the edge that ties it to the middle
+  for ei in g.incident(hover):
+    inc rel
+    if tie < 0 and selected >= 0 and selected < g.n and hover != selected and g.edges[ei].other(hover) == selected: tie = int(ei)
+  var lines: seq[(string, Color)]
+  lines.add (typeNames[n.kind] & " · " & $n.mentions & " mentions · " & $rel & " relations", theme.dim)
+  if tie >= 0:
+    block:
+      let e = g.edges[tie]
+      var s = relNames[e.kind].toLowerAscii.replace('_', '-')
+      if e.dir != 0:
+        let fromMid = (e.dir == 1) == (int(e.a) == selected)
+        s.add (if fromMid:" · " & clip(g.info[selected].name, 14) & " -> this" else: " · this -> " & clip(g.info[selected].name, 14))
+      lines.add (s & " · weight " & formatFloat(e.w, ffDecimal, 2), theme.text)
+  var trend = ""
+  if n.heat >= hot: trend = "rising · "
+  if n.rated: trend.add "AI " & $int(n.importance) & "/10 · "
+  lines.add (trend & "first seen " & ago(n.firstSeen), theme.faint)
+  lines.add ("last seen " & ago(n.lastSeen), theme.faint)
+  let c = if clustersOn and hover < g.cluster.len: int(g.cluster[hover]) else: -1
+  let hasTopic = c >= 0 and c < g.clusterTop.len and g.clusterTop[c][0] >= 0 and int(g.clusterTop[c][0]) < g.n
+  let w = 250'f32
+  let h = 32'f32 + 16'f32 * float32(lines.len) + (if hasTopic: 16'f32 else: 0'f32)
   var x = mouseX + 16
   var y = mouseY + 16
   if x + w > winW - 8: x = mouseX - w - 12
   if y + h > winH - 8: y = mouseY - h - 12
+  x = max(8'f32, min(x, winW - w - 8))                                # small window: stay inside it
+  y = max(8'f32, min(y, winH - h - 8))
   fill(rect(x, y, w, h), 6, theme.tipBg)
   stroke(rect(x, y, w, h), 6, 1, theme.tipBorder)
-  drawT(clip(n.name, 30), fHead, x + 10, y + 6, w - 20, 18, theme.text)
-  drawT(typeNames[n.kind] & " · " & $n.mentions & " mentions · " & $rel & " relations", fSmall, x + 10, y + 26, w - 20, 16, theme.dim)
-  drawT("last seen " & ago(n.lastSeen), fSmall, x + 10, y + 40, w - 20, 16, theme.faint)
+  drawT(clip(n.name, 32), fHead, x + 10, y + 6, w - 20, 18, theme.text)
+  var ly = y + 26
+  for (s, col) in lines:
+    drawT(clip(s, 44), fSmall, x + 10, ly, w - 20, 16, col)
+    ly += 16
+  if hasTopic:
+    fillCircle(x + 14, ly + 8, 4, theme.cluster[clusterSlot(c)])
+    drawT("topic " & clip(g.info[g.clusterTop[c][0]].name, 28), fSmall, x + 24, ly, w - 34, 16, theme.faint)
 
 proc drawClusterTip(c: int) =
   ## Header of a topic: its three strongest entities.
@@ -2076,6 +2121,18 @@ proc appKey*(k: Key) =
     helpOn = true
     requestRedraw()
     return
+  if egoMode and k in [kUp, kDown, kPgUp, kPgDn]:           # walk through the list: the selection follows
+    if listRows.len > 0:
+      let step = case k
+        of kUp: -1
+        of kDown: 1
+        of kPgUp: -max(1, listFit - 1)
+        else: max(1, listFit - 1)
+      let cur = if selected >= 0: listRows.find(int32(selected)) else: -1
+      let nxt = if cur < 0: (if step > 0: 0 else: listRows.high) else: clamp(cur + step, 0, listRows.high)
+      if int(listRows[nxt]) != selected: select(int(listRows[nxt]))
+    requestRedraw()
+    return
   if egoMode and searchOn:                                # the search field has the keyboard: letters are text
     case k
     of kEscape:
@@ -2149,6 +2206,7 @@ proc appKey*(k: Key) =
     requestRedraw()
   of kG:
     if glassAvailable: applyGlass(not glassOn)
+    else: status = "Frosted glass is not available (needs Windows transparency effects)"; requestRedraw()
   of kC:
     clustersOn = not clustersOn
     hoverCluster = -1
@@ -2168,7 +2226,7 @@ proc appKey*(k: Key) =
     else: select(-1)
   of kPlus: appWheel(1, plotRight() / 2, (winH + topH) / 2, false)
   of kMinus: appWheel(-1, plotRight() / 2, (winH + topH) / 2, false)
-  of kEnter, kNone: discard
+  of kEnter, kNone, kUp, kDown, kPgUp, kPgDn: discard
 
 proc appMouseMove*(x, y: float32, leftDown: bool) =
   mouseX = x

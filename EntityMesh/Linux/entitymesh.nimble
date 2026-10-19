@@ -23,7 +23,7 @@ task build_release, "Release build (optimised for size, stripped)":
   exec "nim c -d:release --opt:size --passL:-s -o:build/entitymesh src/entitymesh.nim"
 
 task test, "Run the unit tests of the shared code (../common/tests)":
-  for t in ["extract", "graph", "store", "nav", "config", "cluster", "path", "overlay"]:
+  for t in ["extract", "graph", "store", "nav", "config", "cluster", "path", "overlay", "timeline"]:
     exec "nim c -r -d:release --hints:off --warnings:off -o:build/test_" & t & " ../common/tests/test_" & t & ".nim"
 
 task install_user, "Install into ~/.local (program, .desktop file, icon)":

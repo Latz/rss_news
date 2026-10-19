@@ -10,6 +10,10 @@ const
   KeyEscape = 0xff1b'u32
   KeyHome = 0xff50'u32
   KeyLeft = 0xff51'u32
+  KeyUp = 0xff52'u32
+  KeyDown = 0xff54'u32
+  KeyPgUp = 0xff55'u32
+  KeyPgDn = 0xff56'u32
   KeyF5 = 0xffc2'u32
   KeyF1 = 0xffbe'u32
   KeyKpAdd = 0xffab'u32
@@ -90,12 +94,20 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     elif keyval == 0xff0d'u32 or keyval == 0xff8d'u32: appKey(kEnter)
     elif keyval == KeyEscape: appKey(kEscape)
     elif keyval == KeyBackspace: appKey(kBackspace)
+    elif keyval == KeyUp: appKey(kUp)
+    elif keyval == KeyDown: appKey(kDown)
+    elif keyval == KeyPgUp: appKey(kPgUp)
+    elif keyval == KeyPgDn: appKey(kPgDn)
     else: return FalseC
     return TrueC
   let k = case keyval
     of KeyEscape: kEscape
     of KeyBackspace: kBackspace
     of KeyHome: kHome
+    of KeyUp: kUp
+    of KeyDown: kDown
+    of KeyPgUp: kPgUp
+    of KeyPgDn: kPgDn
     of KeyF5: kF5
     of ' '.ord.cuint: kSpace
     of 'r'.ord.cuint, 'R'.ord.cuint: kR

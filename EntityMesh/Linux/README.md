@@ -22,7 +22,7 @@ Build requirements (pkg-config): `libgtk-4-dev libcairo2-dev libpango1.0-dev lib
 * Mouse: wheel zooms, dragging the background pans, dragging a node moves it, click selects, double click on the
   background fits the view, the mouse's back button goes back. Keys: `1`-`5` entity types, `Home` fit,
   `Space` freeze the layout, `R`/`F5` refresh, `N` node count, `C` topic clusters on/off, `K` collapse topics when zoomed out, `D` show the rest, `L` label density, `E` minimum edge weight, `M` minimum mentions,
-  `Backspace`/`Esc`/`Alt+Left` back / overview, `+`/`-` zoom.
+  `Backspace`/`Esc`/`Alt+Left` back / overview, `+`/`-` zoom, `/` search the list, `Up`/`Down`/`PgUp`/`PgDn` walk through it, `V` list view / full graph, `T` theme (auto/light/dark), `F1`/`H` help.
 * Bridge search: select an entity, `Ctrl`+click a second one to see the strongest chain between them with the article
   behind every hop; `Esc` leaves it (see `../Windows/README.md`).
 * Topic clusters (`common/src/entitymesh/clustering.nim`, label propagation on the worker thread whenever a snapshot is

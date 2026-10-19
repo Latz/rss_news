@@ -47,13 +47,16 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | hover | tooltip (also for the small nodes without a label: the pointer may be up to 9 px beside the dot), the neighbourhood is highlighted |
 | `1`-`5` or the chips | show/hide ORG, PERSON, LOC, TECH, LAW |
 | `Home` / double click | fit the view (ignores the outermost 2 % of the nodes) |
-| `N` | how many entities to show: 150, 300, **500**, 1000, 2500, 10000 |
+| `N` | how many entities to show: 150, 300, 500, 1000, 2500, **5000**, 10000, 25000 |
 | `Ctrl` + wheel | strength of the glass (opacity of the window surface, 0.25 … 1, steps of 0.05) |
 | `G` | glass on / off (off = opaque window) |
 | `Space` | freeze / continue the layout |
 | timeline (bottom of the middle) | drag the ends, the band or a new period over the day bars (articles of the selected entity per day) to set the period of the headlines; chips `24 h` `7 d` `30 d` `All`; double-click = all days |
 | `/` | search the entity list (type, `Enter` selects the first hit, `Esc` clears / leaves) |
-| `V` | list + neighbourhood view / full graph |
+| `Up` / `Down` / `PgUp` / `PgDn` | walk through the entity list (list view; the selection follows, also while searching) |
+| `V` | list + neighbourhood view (the default) / full graph |
+| `T` | theme: automatic / light / dark |
+| `F1`, `H` or the `?` button | help window (`Esc`, `Enter`, `Backspace` or a click closes it) |
 | `K` | topics collapse into one node each when zoomed out (click opens a topic, `Esc` closes it) |
 | `D` | show / hide the rest (nodes beyond the simulated core) |
 | `L` | label density (cycles) |
@@ -90,7 +93,7 @@ The window is frosted glass like Newsboard's: DirectComposition surface (`wingpu
 (`glass`, `glassAlpha`). Needs "Transparency effects" in Windows; without them (or over Remote Desktop) it stays a
 translucent tint. The side panel and tooltips are nearly opaque so they stay readable at any strength.
 
-Environment: `ENTITYMESH_DATA` (other data folder), `ENTITYMESH_DB` (other database file), `ENTITYMESH_MATRIX`, `ENTITYMESH_FEEDDAEMON=never`, `ENTITYMESH_MAX_NODES` (default 500),
+Environment: `ENTITYMESH_DATA` (other data folder), `ENTITYMESH_DB` (other database file), `ENTITYMESH_MATRIX`, `ENTITYMESH_FEEDDAEMON=never`, `ENTITYMESH_MAX_NODES` (default 5000),
 `ENTITYMESH_MIN_MENTIONS` (default 2: an entity seen once is noise), `ENTITYMESH_TRACE=1` (startup stages and
 frame-time breakdown to `%TEMP%\entitymesh_trace.txt`).
 
@@ -170,7 +173,7 @@ comes out for a real database, `../common/tests/tune_layout.nim` the layout qual
 | analysis | | 744 real articles in 0.4 s |
 
 The memory and start-up targets of the task are not reachable with Direct2D on this machine (see the table); the
-default of 500 entities keeps everything interactive, `N` and `ENTITYMESH_MAX_NODES` go up to 25 000.
+default of 5000 entities keeps everything interactive, `N` and `ENTITYMESH_MAX_NODES` go up to 25 000.
 
 ## Layout of the code
 
