@@ -1,0 +1,25 @@
+# one feed URL per line
+https://feeds.bbci.co.uk/news/world/rss.xml
+https://feeds.npr.org/1001/rss.xml
+https://www.tagesschau.de/index~rss2.xml
+https://www.heise.de/rss/heise-atom.xml
+https://feeds.arstechnica.com/arstechnica/index
+https://www.theverge.com/rss/index.xml
+https://feeds.bbci.co.uk/news/business/rss.xml
+https://feeds.bbci.co.uk/news/technology/rss.xml
+https://netzpolitik.org/feed/
+https://newsfeed.zeit.de/index
+https://rss.dw.com/rdf/rss-en-top
+https://rss.golem.de/rss.php?feed=RSS2.0
+https://rss.nytimes.com/services/xml/rss/nyt/World.xml
+https://rss.sueddeutsche.de/rss/Topthemen
+https://techcrunch.com/feed/
+https://www.aljazeera.com/xml/rss/all.xml
+https://www.cnbc.com/id/100003114/device/rss/rss.html
+https://www.computerbase.de/rss/news.xml
+https://www.deutschlandfunk.de/nachrichten-100.rss
+https://www.faz.net/rss/aktuell/
+https://www.france24.com/en/rss
+https://www.handelsblatt.com/contentexport/feed/top-themen
+https://www.heise.de/security/rss/news-atom.xml
+https://www.spiegel.de/schlagzeilen/index.rss
