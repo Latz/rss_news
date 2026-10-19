@@ -146,6 +146,8 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
   else: discard
   DefWindowProcW(h, msg, wp, lp)
 
+proc GetDpiForSystem(): UINT {.stdcall, dynlib: "user32", importc.}
+
 proc main() =
   stage("main entered")
   discard SetProcessDpiAwarenessContext(cast[HANDLE](-4))
@@ -157,13 +159,16 @@ proc main() =
   wc.hCursor = LoadCursorW(0, IDC_ARROW)
   wc.lpszClassName = L"EntityMeshWnd"
   RegisterClassExW(addr wc)
+  let sysScale = float32(GetDpiForSystem()) / 96              # created at the final size: a SetWindowPos afterwards costs ~45 ms
   gHwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, wc.lpszClassName, L"EntityMesh", WS_OVERLAPPEDWINDOW,
-    CW_USEDEFAULT, CW_USEDEFAULT, 1360, 860, 0, 0, wc.hInstance, nil)
+    CW_USEDEFAULT, CW_USEDEFAULT, int32(1360 * sysScale), int32(860 * sysScale), 0, 0, wc.hInstance, nil)
   stage("window created")
   gScale = float32(GetDpiForWindow(gHwnd)) / 96
-  SetWindowPos(gHwnd, 0, 0, 0, int32(1360 * gScale), int32(860 * gScale), SWP_NOMOVE or SWP_NOZORDER)
+  if gScale != sysScale:                                    # the monitor has another scale than the system
+    SetWindowPos(gHwnd, 0, 0, 0, int32(1360 * gScale), int32(860 * gScale), SWP_NOMOVE or SWP_NOZORDER)
   refreshTheme()
   appInit()                                                 # opening the database overlaps with the graphics setup
+  stage("app init")
   if not gfxInit():
     MessageBoxW(0, "DirectWrite is not available.", "EntityMesh", MB_ICONERROR)
     return

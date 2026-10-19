@@ -163,7 +163,7 @@ comes out for a real database, `../common/tests/tune_layout.nim` the layout qual
 
 | | target | measured |
 |---|---|---|
-| first paint | < 100 ms | 300-370 ms (process start ~70, D3D11 / Direct2D / DirectComposition set-up ~200; the graph follows ~1 ms later, shown at once with the stored layout) |
+| first paint | < 100 ms | 240-300 ms (window ~40, app init ~15, D3D11 / Direct2D / DirectComposition set-up ~95, first frame ~100; the graph follows ~1 ms later, shown at once with the stored layout) |
 | idle CPU, layout settled | 0.0 % | 0.016 s over 30 s (one scheduler tick) |
 | memory, 500 entities / 212-node real database | < 20 MB | 33 MB private; working set trims to 13-15 MB when the layout sleeps (the D3D11 + Direct2D + DirectComposition runtime is most of it) |
 | memory, 25 000 entities / 100 000 edge rows | < 20 MB | 55 MB private (`../common/tests/make_stress_db.nim`) |
