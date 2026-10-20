@@ -5,7 +5,7 @@
 ##   any other app_id     -> <work_dir>/feeds.db, a plain `articles` table (see GenericSchema)
 import std/[uri, strutils, times, os]
 import feedcore/types
-import echochamber/[sqlite, store, scoring, model]
+import sqlite, store, scoring, model
 
 const
   PruneAfterDays = 60

@@ -1,5 +1,5 @@
 ## Process-wide constants, the two kernel events every thread waits on, paths and the log.
-import std/[os, times]
+import std/[os, times, locks]
 import winim/lean
 import feedproto
 export feedproto.pipeName
@@ -23,16 +23,36 @@ proc dataDir*(): string =
   let d = getEnv("FEEDDAEMON_DATA")
   if d.len > 0: d else: getEnv("ProgramData", r"C:\ProgramData") / "FeedDaemon"
 
+var
+  logLock: Lock
+  logFile: File
+  logBytes: int64
+logLock.initLock()
+
 proc logLine*(msg: string) =
-  ## Best-effort append to feeddaemon.log (rotated to .old past 512 KB). Never raises.
+  ## Best-effort append to feeddaemon.log (rotated to .old past 512 KB). Never raises. The file stays
+  ## open between lines; lines from different threads do not interleave.
   let line = now().format("yyyy-MM-dd HH:mm:ss") & "  " & msg
   if consoleMode: echo line
-  try:
-    createDir(dataDir())
-    let path = dataDir() / "feeddaemon.log"
-    if fileExists(path) and getFileSize(path) > MaxLogBytes:
-      moveFile(path, path & ".old")
-    let f = open(path, fmAppend)
-    f.writeLine(line)
-    f.close()
-  except CatchableError: discard
+  {.cast(gcsafe).}:
+    withLock logLock:
+      try:
+        let path = dataDir() / "feeddaemon.log"
+        if logFile != nil and logBytes > MaxLogBytes:
+          logFile.close()
+          logFile = nil
+          moveFile(path, path & ".old")
+        if logFile == nil:
+          createDir(dataDir())
+          if fileExists(path) and getFileSize(path) > MaxLogBytes:
+            moveFile(path, path & ".old")
+          logFile = open(path, fmAppend)
+          logBytes = getFileSize(path)
+        logFile.writeLine(line)
+        logFile.flushFile()
+        logBytes += line.len + 2
+      except CatchableError:
+        if logFile != nil:
+          try: logFile.close()
+          except CatchableError: discard
+          logFile = nil

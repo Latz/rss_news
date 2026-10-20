@@ -68,8 +68,8 @@ proc finishIo(pipe: HANDLE, ov: var OVERLAPPED, started: bool, timeoutMs: DWORD)
   discard GetOverlappedResult(pipe, addr ov, addr n, TRUE)
   -1
 
-proc readRequest(pipe: HANDLE, ev: HANDLE, err: var string): string =
-  var buf = newString(MaxRequestBytes)
+proc readRequest(pipe: HANDLE, ev: HANDLE, buf: var string, err: var string): string =
+  ## `buf` is the worker's own MaxRequestBytes buffer, reused for every request.
   var ov = OVERLAPPED(hEvent: ev)
   discard ResetEvent(ev)
   var got: DWORD
@@ -78,8 +78,7 @@ proc readRequest(pipe: HANDLE, ev: HANDLE, err: var string): string =
   if n < 0:
     err = "no request received"
     return ""
-  buf.setLen(n)
-  buf
+  buf[0 ..< n]
 
 proc writeResponse(pipe: HANDLE, ev: HANDLE, msg: string) =
   var ov = OVERLAPPED(hEvent: ev)
@@ -240,7 +239,7 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   of "ack":
     if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
     let c = storeAck(appId, req["up_to_id"].getBiggestInt())
-    storePrune()
+    storePruneAcked()
     %*{"ok": true, "acked_up_to": c.acked, "delivered_up_to": c.delivered}
   of "refresh":
     if requestRefresh(appId) > 0: %*{"ok": true} else: fail("no matching registered app")
@@ -251,6 +250,7 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
 proc serveLoop(idx: int) =
   let ev = CreateEventW(nil, TRUE, FALSE, nil)
   defer: discard CloseHandle(ev)
+  var reqBuf = newStringUninit(MaxRequestBytes) # never zeroed, so its untouched pages stay free
   var pipe = firstInstance # worker 0 starts on the instance created (and verified) synchronously
   if idx != 0 or pipe == INVALID_HANDLE_VALUE: pipe = createInstance(false)
   while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0:
@@ -273,7 +273,7 @@ proc serveLoop(idx: int) =
           discard CancelIoEx(pipe, addr ov)
     if connected:
       var e = ""
-      let raw = readRequest(pipe, ev, e)
+      let raw = readRequest(pipe, ev, reqBuf, e)
       var resp: JsonNode
       if raw.len == 0: resp = fail(e)
       else:

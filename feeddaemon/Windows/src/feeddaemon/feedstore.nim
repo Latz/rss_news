@@ -7,11 +7,12 @@
 ## current subscriber of its feed has `ack`ed it. `retention_days` (config.json, default 30, max 60)
 ## is the safety net for apps that never ack, so the file cannot grow without bound.
 ##
-## Every proc opens its own short-lived connection under one lock: simple, thread-safe, and nothing
-## stays resident while the daemon is idle.
+## Every proc runs under one lock on one connection that stays open: closing a WAL database after a
+## write checkpoints and syncs it (measured: ~100x the cost of the write itself), and that happened
+## once per ingest batch / ack / status. Idle cost is the open file handle and SQLite's small page cache.
 import std/[json, sets, locks, times, os]
 import feedcore/types
-import echochamber/sqlite
+import sqlite
 import ./common
 
 const
@@ -54,6 +55,7 @@ CREATE TABLE IF NOT EXISTS seen (
     url TEXT PRIMARY KEY,
     seen_at INTEGER NOT NULL
 );
+CREATE INDEX IF NOT EXISTS idx_seen_at ON seen(seen_at);
 CREATE TABLE IF NOT EXISTS cursors (
     app_id TEXT PRIMARY KEY,
     delivered_id INTEGER NOT NULL DEFAULT 0,
@@ -104,6 +106,14 @@ proc run(db: PDb, sql: string, args: varargs[Arg]): int =
   discard st.step()
   db.changes()
 
+proc runPrepared(db: PDb, st: PStmt, args: varargs[Arg]): int =
+  ## Like run, on a statement prepared once by the caller (bulk loops).
+  st.reset()
+  for n, v in args:
+    if v.isText: st.bindText(n + 1, v.s) else: st.bindInt(n + 1, v.i)
+  discard st.step()
+  db.changes()
+
 proc scalar(db: PDb, sql: string, args: varargs[Arg]): int64 =
   let st = db.prep(sql, args)
   defer: finalize(st)
@@ -116,18 +126,27 @@ template eachRow(db: PDb, sql: string, args: openArray[Arg], st, body: untyped) 
   finally:
     finalize(st)
 
+var storeDb: PDb   # guarded by storeLock; opened on first use and kept for the life of the process
+
+proc prepareStore(db: PDb) =
+  ## One-time file setup: journal mode and schema persist in the file, synchronous is per connection.
+  # auto_vacuum only takes effect on a new file; it lets prune() give disk space back
+  db.exec("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+  db.exec(Schema)
+
 template withStore(db, body: untyped) =
   {.cast(gcsafe).}:
     withLock storeLock:
-      createDir(dataDir())
-      let db = openDb(dataDir() / "store.db")
-      try:
-        # auto_vacuum only takes effect on a new file; it lets prune() give disk space back
-        db.exec("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
-        db.exec(Schema)
-        body
-      finally:
-        close(db)
+      if storeDb.isNil:
+        createDir(dataDir())
+        let opened = openDb(dataDir() / "store.db")
+        try: prepareStore(opened)
+        except CatchableError:
+          close(opened)
+          raise
+        storeDb = opened
+      let db = storeDb
+      body
 
 proc nowSec(): int64 = getTime().toUnix
 
@@ -266,8 +285,20 @@ proc storeTouch*(urls: seq[string]) =
   ## Marks fetch attempts (also failed ones) so a broken feed is retried after its interval, not in a loop.
   withStore(db):
     db.exec("BEGIN")
-    for u in urls: discard db.run("UPDATE feeds SET last_fetch=?2 WHERE url=?1", a(u), a(nowSec()))
+    let upd = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
+    try:
+      let now = nowSec()
+      for u in urls: discard db.runPrepared(upd, a(u), a(now))
+    finally:
+      finalize(upd)
     db.exec("COMMIT")
+
+proc merge*(total: var FetchStats, part: FetchStats) =
+  ## Adds the stats of one ingest batch to the cycle's totals.
+  total.feedsOk += part.feedsOk
+  total.feedsFailed += part.feedsFailed
+  total.fresh += part.fresh
+  if total.firstError.len == 0: total.firstError = part.firstError
 
 proc storeActiveUrls*(): seq[string] =
   withStore(db):
@@ -282,24 +313,29 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
   withStore(db):
     let now = nowSec()
     db.exec("BEGIN")
-    for r in results:
-      discard db.run("UPDATE feeds SET last_fetch=?2 WHERE url=?1", a(r.url), a(now))
-      if not r.ok:
-        inc result.feedsFailed
-        if result.firstError.len == 0: result.firstError = r.url & ": " & r.error
-        continue
-      inc result.feedsOk
-      for item in r.items:
-        if item.link.len == 0 or item.title.len == 0: continue
-        # `seen` outlives the article, so an article deleted after its acks is not fetched back in
-        if db.run("INSERT OR IGNORE INTO seen (url,seen_at) VALUES (?1,?2)", a(item.link), a(now)) == 0: continue
-        let ts = item.publishedTime.toUnix
-        discard db.run("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
-                       "published_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)",
-                       a(item.link), a(r.url), a(item.feedTitle), a(item.title), a(item.guid), a(item.summary),
-                       a(cutUtf8(item.body, MaxContentBytes)), a(item.imageUrl),
-                       a(if ts > 0: min(ts, now) else: now), a(now))
-        inc result.fresh
+    let touch = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
+    let addSeen = db.prepare("INSERT OR IGNORE INTO seen (url,seen_at) VALUES (?1,?2)")
+    let addArticle = db.prepare("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
+                                "published_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")
+    try:
+      for r in results:
+        discard db.runPrepared(touch, a(r.url), a(now))
+        if not r.ok:
+          inc result.feedsFailed
+          if result.firstError.len == 0: result.firstError = r.url & ": " & r.error
+          continue
+        inc result.feedsOk
+        for item in r.items:
+          if item.link.len == 0 or item.title.len == 0: continue
+          # `seen` outlives the article, so an article deleted after its acks is not fetched back in
+          if db.runPrepared(addSeen, a(item.link), a(now)) == 0: continue
+          let ts = item.publishedTime.toUnix
+          discard db.runPrepared(addArticle, a(item.link), a(r.url), a(item.feedTitle), a(item.title), a(item.guid),
+                                 a(item.summary), a(cutUtf8(item.body, MaxContentBytes)), a(item.imageUrl),
+                                 a(if ts > 0: min(ts, now) else: now), a(now))
+          inc result.fresh
+    finally:
+      for st in [touch, addSeen, addArticle]: finalize(st)
     db.exec("COMMIT")
 
 # -- Delivery side -----------------------------------------------------------------
@@ -341,20 +377,38 @@ proc storeAck*(appId: string, upTo: int64): CursorInfo =
 
 # -- Retention ---------------------------------------------------------------------
 
+proc pruneAcked(db: PDb): int =
+  ## Deletes what every current subscriber of the article's feed has acked. The lowest acked id is
+  ## worked out once per feed, the delete itself runs on idx_articles_feed.
+  var limits: seq[(string, int64)]
+  eachRow(db, "SELECT s.url, MIN(c.acked_id) FROM subscriptions s JOIN cursors c ON c.app_id=s.app_id GROUP BY s.url",
+          [], st):
+    if st.colInt(1) > 0: limits.add (st.colText(0), st.colInt(1))
+  for (url, upTo) in limits:
+    result += db.run("DELETE FROM articles WHERE feed_url=?1 AND id<=?2", a(url), a(upTo))
+
+proc storePruneAcked*() =
+  ## The cheap part of storePrune, run after every ack so acked articles leave the store at once.
+  withStore(db):
+    db.exec("BEGIN")
+    let acked = pruneAcked(db)
+    db.exec("COMMIT")
+    if acked > 0: db.exec("PRAGMA incremental_vacuum;")
+
 proc storePrune*() =
   ## Deletes what every subscriber has acked, then (safety net) whatever outlived retention_days.
+  ## The scheduler runs it about once an hour; set_config runs it at once.
   withStore(db):
     let now = nowSec()
+    let days = retentionDays()
     db.exec("BEGIN")
-    let acked = db.run("DELETE FROM articles WHERE EXISTS (SELECT 1 FROM subscriptions s WHERE s.url=articles.feed_url) " &
-                       "AND id <= (SELECT MIN(c.acked_id) FROM subscriptions s JOIN cursors c ON c.app_id=s.app_id " &
-                       "WHERE s.url=articles.feed_url)")
+    let acked = pruneAcked(db)
     let cutoff = now - OrphanGraceSec
     var orphans = db.run("DELETE FROM articles WHERE feed_url IN " &
                          "(SELECT url FROM feeds WHERE orphan_since>0 AND orphan_since<?1)", a(cutoff))
     discard db.run("DELETE FROM feeds WHERE orphan_since>0 AND orphan_since<?1", a(cutoff))
     # after the two rules above, what is left here was never acked by some subscriber
-    let expired = db.run("DELETE FROM articles WHERE fetched_at < ?1", a(now - int64(retentionDays()) * 86400))
+    let expired = db.run("DELETE FROM articles WHERE fetched_at < ?1", a(now - int64(days) * 86400))
     discard db.run("DELETE FROM seen WHERE seen_at < ?1", a(now - SeenKeepSec))
     db.exec("COMMIT")
     if expired > 0: logLine("retention: dropped " & $expired & " article(s) that were never acked by every subscriber")

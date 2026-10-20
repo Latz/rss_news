@@ -5,7 +5,7 @@
 ##   C  restart with articles nobody acked: retention_days removes them
 import std/[json, os, times, tables]
 import winim/lean
-import echochamber/sqlite
+import sqlite
 import testserver
 
 proc call(pipe: string, req: JsonNode): JsonNode =
