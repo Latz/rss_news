@@ -16,58 +16,94 @@ const
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
   signalWake()
 
-proc waitFetch(): tuple[ok: bool, results: seq[FeedResult]] =
-  ## Blocks until feedcore delivers (or the deadline / a stop request).
+type BatchProc = proc (batch: seq[FeedResult]) {.closure.}
+
+var lastPrune: MonoTime   # scheduler thread only
+var pruned = false
+
+proc waitFetch(onBatch: BatchProc): bool =
+  ## Blocks until feedcore has delivered every feed (true) or the deadline / a stop request hits (false).
+  ## Results are handed to `onBatch` as they come in, so a slow host does not hold back the others.
   let started = getMonoTime()
   var stopSeen: MonoTime
   var stopped = false
   while true:
-    let (ready, res) = pollResults()
-    if ready: return (true, res)
+    let batch = pollPartialResults()
+    if batch.len > 0: onBatch(batch)
+    let (ready, _) = pollResults()
+    if ready:
+      let rest = pollPartialResults() # sent before the final list, so nothing is left behind
+      if rest.len > 0: onBatch(rest)
+      return true
     let now = getMonoTime()
     if not stopped and stopping():
       stopped = true
       stopSeen = now
-    if stopped and (now - stopSeen).inMilliseconds > StopGraceMs: return (false, @[])
-    if (now - started).inMilliseconds > CycleDeadlineMs: return (false, @[])
-    sleepUnlessWoken(1000, wake = false)
+    if stopped and (now - stopSeen).inMilliseconds > StopGraceMs: return false
+    if (now - started).inMilliseconds > CycleDeadlineMs: return false
+    sleepUnlessWoken(250)
     if stopped: sleep(200)
+
+proc ms(since: MonoTime): int64 = (getMonoTime() - since).inMilliseconds
 
 proc fetchPhase() =
   let (due, _) = storeDueFeeds()
   if due.len == 0: return
   var urls: seq[string]
-  var policy = FetchPolicy(timeoutSec: FetchTimeoutSec, maxItemsPerFeed: 60, maxAgeSeconds: maxAgeSeconds(),
-                           notFoundThreshold: 8, baseIntervalSec: 900, userAgent: UserAgent, maxWorkers: 6)
+  let days = retentionDays()
+  var policy = FetchPolicy(timeoutSec: FetchTimeoutSec, maxItemsPerFeed: 60, maxAgeSeconds: int(maxAgeSeconds(days)),
+                           notFoundThreshold: 8, baseIntervalSec: 900, userAgent: UserAgent, maxWorkers: 6,
+                           streamResults: true)
   var forced = 0
+  let statePath = dataDir() / "feedstate.json"
+  var t = getMonoTime()
+  var states = loadFeedStates(statePath)
   for d in due:
     urls.add d.url
     policy.feedIntervalSec[d.url] = d.intervalSec
-    # a new subscription or an explicit refresh ignores per-feed backoff
+    # a new subscription or an explicit refresh ignores that feed's backoff (and its disabled flag),
+    # not the backoff of the other feeds in this cycle
     if d.forced:
       inc forced
-      policy.bypassSchedule = true
-      policy.bypassDisabled = true
+      var st = states.getOrDefault(d.url, defaultFeedState())
+      st.nextEligibleCheck = fromUnix(0)
+      st.disabled = false
+      states[d.url] = st
   logLine("fetching " & $urls.len & " feed(s)" & (if forced > 0: " (" & $forced & " forced)" else: ""))
-  let statePath = dataDir() / "feedstate.json"
-  var states = loadFeedStates(statePath)
   let seen = storeKnownKeys()
+  let loadMs = ms(t)
   discard pollResults() # drop the leftovers of a cycle that was abandoned at its deadline
+  discard pollPartialResults()
   if not fetchAllAsync(urls, states, seen, policy, notifyWake, 0):
     logLine("fetcher busy, retrying after the feed interval")
     storeTouch(urls)
     return
-  let (ok, results) = waitFetch()
-  if not ok:
-    logLine("fetch timed out or interrupted")
-    storeTouch(urls)
-    return
-  for r in results: states[r.url] = r.newState
-  let stats = storeIngest(results)
+  var stats: FetchStats
+  var done: seq[FeedResult]
+  var ingestMs = 0'i64
+  t = getMonoTime()
+  let complete = waitFetch(proc (batch: seq[FeedResult]) =
+    let ti = getMonoTime()
+    for r in batch: states[r.url] = r.newState
+    let part = storeIngest(batch)
+    done.add batch
+    stats.merge part
+    if part.fresh > 0: bumpData()
+    ingestMs += ms(ti))
+  let fetchMs = ms(t) - ingestMs
+  if not complete: logLine("fetch timed out or interrupted after " & $done.len & " of " & $urls.len & " feed(s)")
+  t = getMonoTime()
   storeTouch(urls) # feeds feedcore skipped (backoff) are also "done" for this interval
   saveFeedStates(pruneFeedStates(states, storeActiveUrls()), statePath)
-  storePrune()
-  for r in results:
+  let saveMs = ms(t)
+  t = getMonoTime()
+  # retention is in days: once an hour is plenty (the daemon also prunes at start)
+  if not pruned or ms(lastPrune) > 3_600_000:
+    storePrune()
+    lastPrune = getMonoTime()
+    pruned = true
+  let pruneMs = ms(t)
+  for r in done:
     var line = "feed " & r.url & ": "
     if not r.ok:
       line.add "FAILED: " & r.error & " (http " & $r.newState.lastStatus & ", errors in a row: " &
@@ -81,12 +117,15 @@ proc fetchPhase() =
     logLine(line)
   var msg = "fetched " & $urls.len & " feed(s): " & $stats.feedsOk & " ok"
   if stats.feedsFailed > 0: msg.add ", " & $stats.feedsFailed & " failed (" & stats.firstError & ")"
-  if results.len < urls.len: msg.add ", " & $(urls.len - results.len) & " skipped (backoff)"
-  logLine(msg & ", " & $stats.fresh & " new article(s)")
-  if stats.fresh > 0: bumpData()
+  if done.len < urls.len: msg.add ", " & $(urls.len - done.len) & " skipped (backoff)"
+  logLine(msg & ", " & $stats.fresh & " new article(s); ms: load " & $loadMs & ", fetch " & $fetchMs &
+          ", ingest " & $ingestMs & ", save " & $saveMs & ", prune " & $pruneMs)
 
 proc schedulerBody() =
-  try: storePrune() # e.g. articles that outlived retention_days while the daemon was stopped
+  try:
+    storePrune() # e.g. articles that outlived retention_days while the daemon was stopped
+    lastPrune = getMonoTime()
+    pruned = true
   except CatchableError as e: logLine("prune failed: " & e.msg)
   while not stopping():
     var failed = false

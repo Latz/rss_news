@@ -117,43 +117,41 @@ proc preRepairXml*(body: string): string =
   ## therefore never double-escaped). Also strips a leading UTF-8 BOM as a
   ## defensive second pass (charset.transcodeToUtf8 should already have
   ## handled this, but this keeps preRepairXml safe to call standalone).
-  var text = body
-  if text.len >= 3 and text[0] == '\xEF' and text[1] == '\xBB' and text[2] == '\xBF':
-    text = text[3 .. ^1]
-  result = newStringOfCap(text.len)
-  var pos = 0
-  while pos < text.len:
-    if text[pos] == '<' and text.continuesWith("<![CDATA[", pos):
+  let hasBom = body.len >= 3 and body[0] == '\xEF' and body[1] == '\xBB' and body[2] == '\xBF'
+  result = newStringOfCap(body.len)
+  var pos = if hasBom: 3 else: 0
+  while pos < body.len:
+    if body[pos] == '<' and body.continuesWith("<![CDATA[", pos):
       # CDATA is literal text: a bare '&' in it must stay as it is
-      let cdataEnd = text.find("]]>", pos + 9)
-      let stop = if cdataEnd < 0: text.len else: cdataEnd + 3
-      result.add(text[pos ..< stop])
+      let cdataEnd = body.find("]]>", pos + 9)
+      let stop = if cdataEnd < 0: body.len else: cdataEnd + 3
+      result.add(body[pos ..< stop])
       pos = stop
-    elif text[pos] == '&':
-      let lookaheadEnd = min(pos + 11, text.len)
+    elif body[pos] == '&':
+      let lookaheadEnd = min(pos + 11, body.len)
       var isEntity = false
       let entityStart = pos + 1
-      if entityStart < text.len and text[entityStart] == '#':
+      if entityStart < body.len and body[entityStart] == '#':
         var scanPos = entityStart + 1
-        if scanPos < text.len and (text[scanPos] == 'x' or text[scanPos] == 'X'):
+        if scanPos < body.len and (body[scanPos] == 'x' or body[scanPos] == 'X'):
           inc scanPos
           let hexStart = scanPos
-          while scanPos < lookaheadEnd and text[scanPos] in HexDigits:
+          while scanPos < lookaheadEnd and body[scanPos] in HexDigits:
             inc scanPos
-          if scanPos > hexStart and scanPos < text.len and text[scanPos] == ';':
+          if scanPos > hexStart and scanPos < body.len and body[scanPos] == ';':
             isEntity = true
         else:
           let decStart = scanPos
-          while scanPos < lookaheadEnd and text[scanPos].isDigit():
+          while scanPos < lookaheadEnd and body[scanPos].isDigit():
             inc scanPos
-          if scanPos > decStart and scanPos < text.len and text[scanPos] == ';':
+          if scanPos > decStart and scanPos < body.len and body[scanPos] == ';':
             isEntity = true
-      elif entityStart < text.len:
+      elif entityStart < body.len:
         var scanPos = entityStart
-        while scanPos < lookaheadEnd and text[scanPos].isAlphaAscii():
+        while scanPos < lookaheadEnd and body[scanPos].isAlphaAscii():
           inc scanPos
-        if scanPos > entityStart and scanPos < text.len and text[scanPos] == ';' and
-           text[entityStart ..< scanPos] in ["amp", "lt", "gt", "quot", "apos"]:
+        if scanPos > entityStart and scanPos < body.len and body[scanPos] == ';' and
+           body[entityStart ..< scanPos] in ["amp", "lt", "gt", "quot", "apos"]:
           isEntity = true
       if isEntity:
         result.add('&')
@@ -161,8 +159,11 @@ proc preRepairXml*(body: string): string =
         result.add("&amp;")
       inc pos
     else:
-      result.add(text[pos])
-      inc pos
+      # plain text up to the next '<' or '&' goes over in one piece
+      var stop = pos + 1
+      while stop < body.len and body[stop] notin {'<', '&'}: inc stop
+      result.add(body[pos ..< stop])
+      pos = stop
 
 proc notAFeedReason*(body: string): string =
   ## "" if `body` may be a feed; otherwise why it is certainly none: empty, JSON, or an HTML page

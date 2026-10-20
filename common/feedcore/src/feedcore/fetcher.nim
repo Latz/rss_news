@@ -38,11 +38,14 @@ type
     maxWorkers*: int       # parallel fetch threads (1..MaxFetchWorkers)
     jitterPercent*: int    # +-% randomly added to the next-check delay after a successful poll or 304
                            # (0 = exact), so feeds due together do not stay in lock-step
+    streamResults*: bool   # also hand each result over as soon as it is in (pollPartialResults), not only
+                           # with the whole cycle's pollResults; the caller must then drain the partial ones
 
   FetchArgs = object
     urls:     seq[string]
     states:   Table[string, FeedState]
-    seenKeys: HashSet[string]
+    seenKeys: HashSet[string]     # the coordinator thread's copy (the workers get seenShared instead)
+    seenShared: ptr HashSet[string] # read-only view of it for the workers, which the coordinator outlives
     policy:   FetchPolicy
     now:      Time # captured once at kickoff (main thread) for deterministic
                    # scheduling math -- separate from the real-time
@@ -52,6 +55,9 @@ type
 
 var resultChannel*: Channel[seq[FeedResult]]
 resultChannel.open()
+
+var partialChannel: Channel[FeedResult]
+partialChannel.open()
 
 # -- Fetch thread ---------------------------------------------------------
 
@@ -110,7 +116,7 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
         let items = stampFeedUrl(parsed.items, url)
         newState.lastSuccessAt = args.now
         newState.serverHintSec = serverIntervalHint(resp.headers, feedTtlMinutes(utf8Body), args.now)
-        newState.consecutiveNoChangeCount = if feedHasNewItems(items, args.seenKeys): 0
+        newState.consecutiveNoChangeCount = if feedHasNewItems(items, args.seenShared[]): 0
                                              else: newState.consecutiveNoChangeCount + 1
         newState.nextEligibleCheck = withJitter(
           computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
@@ -195,11 +201,13 @@ proc fetchThreadProc(args: FetchArgs) {.thread.} =
   let workerCount = min(clamp(args.policy.maxWorkers, 1, MaxFetchWorkers), groups.len)
   var workerArgs = newSeq[FetchArgs](workerCount)
   for i in 0 ..< workerCount:
-    workerArgs[i] = args
-    workerArgs[i].urls = @[]
+    # a worker needs only its own feeds' states; the (large) seen set is shared, not copied
+    workerArgs[i] = FetchArgs(seenShared: unsafeAddr args.seenKeys, policy: args.policy, now: args.now)
   var groupIdx = 0
   for _, urls in groups:
-    workerArgs[groupIdx mod workerCount].urls.add(urls)
+    let w = groupIdx mod workerCount
+    workerArgs[w].urls.add(urls)
+    for u in urls: workerArgs[w].states[u] = args.states.getOrDefault(u, defaultFeedState())
     inc groupIdx
 
   var workers: array[MaxFetchWorkers, Thread[FetchArgs]]
@@ -207,7 +215,9 @@ proc fetchThreadProc(args: FetchArgs) {.thread.} =
     createThread(workers[i], fetchWorker, workerArgs[i])
   var results = newSeqOfCap[FeedResult](dueCount)
   for _ in 0 ..< dueCount:
-    results.add(workerChannel.recv())
+    let r = workerChannel.recv()
+    results.add(r)
+    if args.policy.streamResults: partialChannel.send(r)
   for i in 0 ..< workerCount:
     joinThread(workers[i])
 
@@ -242,6 +252,14 @@ proc fetchAllAsync*(urls: seq[string], states: Table[string, FeedState],
     notifyContext: notifyContext,
   ))
   true
+
+proc pollPartialResults*(): seq[FeedResult] =
+  ## Non-blocking: the results that came in since the last call, one per feed, while a fetch started with
+  ## policy.streamResults is still running (they are also part of the final pollResults list).
+  while true:
+    let r = partialChannel.tryRecv()
+    if not r.dataAvailable: break
+    result.add r.msg
 
 proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
   ## Non-blocking: returns (true, results) if a fetch completed since the
