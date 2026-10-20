@@ -10,7 +10,7 @@
 ## stays resident while the daemon is idle.
 import std/[json, sets, locks, times, os, tables]
 import feedcore/[types, identity]
-import echochamber/sqlite
+import sqlite
 import ./common
 
 const
