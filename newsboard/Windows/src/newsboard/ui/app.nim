@@ -6,10 +6,10 @@
 import winim/lean
 import winim/shell
 import winsys
-import newsboard/[model, config, i18n, platform]
+import model, config, i18n, platform
 import glassui/glass
 import ./[gpu, palette, canvas_d2d]
-import newsboard/ui/boardview
+import ui/boardview
 export boardview
 
 const
@@ -244,7 +244,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     refreshSystemLanguage()   # "auto" follows the Windows display language
     refreshPalette(gBoard)
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
-  of WM_APP + 1 .. WM_APP + 6:    # worker results (fetch, AI, embeddings, picture, topics, feed link)
+  of WM_APP + 1 .. WM_APP + ord(high(UiEvent)):    # worker results (fetch, AI, embeddings, picture, topics, feed link, daemon read, merge step)
     discard handleUiEvent(gBoard, UiEvent(msg - WM_APP))
     result = 0
   of WM_CLOSE:

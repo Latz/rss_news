@@ -1,15 +1,15 @@
 import std/[json, times, tables, os, strutils, sequtils, sets, algorithm]
 import unittest2
-import newsboard/[model, dedup, store, config, junk, trend, i18n, daemonfeed]
+import model, dedup, store, config, junk, trend, i18n, daemonfeed, prepare
 import ../tools/i18nextract
-import newsboard/ai/aiservice
-import newsboard/ai/embeddings
-import newsboard/ai/topics
-import newsboard/categories
-import newsboard/localrank
-import newsboard/ui/layout
+import ai/aiservice
+import ai/embeddings
+import ai/topics
+import categories
+import localrank
+import ui/layout
 import feedcore/[feedbody]
-import newsboard/fetcher/imagefetch
+import fetcher/imagefetch
 
 initLanguages("de")   # the German texts below are pinned; the English ones are checked in "i18n" with inLang
 
@@ -1613,3 +1613,59 @@ suite "clicking a headline":
     var regions: Regions
     regions.rows = @[Box(x: 0, y: 100, w: 300, h: 40), Box(x: 0, y: 140, w: 300, h: 40)]
     check rowAt(regions, 10, 120) == 0 and rowAt(regions, 10, 150) == 1 and rowAt(regions, 10, 50) == -1
+
+suite "sliced merge of the daemon articles":
+  const words = ["Energie", "Wahl", "Bahn", "Klima", "Börse", "Impfung", "Streik", "Gipfel", "Wetter", "Rente", "Zinsen", "Brücke"]
+  proc many(count: int): seq[Headline] =
+    for i in 0 ..< count:
+      result.add Headline(title: words[i mod 12] & " " & words[(i div 12) mod 12] & " Meldung " & $i & " " & words[(i * 7) mod 12],
+                          link: "http://m/" & $i, feedUrl: "m", feedTitle: "M", summary: "Text " & $i,
+                          publishedTime: fromUnix(1_800_000_000 - i.int64 * 600))
+
+  test "slices of 100 give the same board as one merge":
+    let feeds = FeedsConfig(feeds: @[FeedDef(url: "m", name: "Quelle M", enabled: true)])
+    let stamp = fromUnix(1_800_000_000)
+    let fetched = many(250)
+    var whole: seq[Headline]
+    var seenWhole = initTable[string, int64]()
+    discard mergeNew(whole, fetched, seenWhole, feeds, now = stamp)
+    var sliced: seq[Headline]
+    var seenSliced = initTable[string, int64]()
+    var offset = 0
+    while offset < fetched.len:
+      let upTo = min(offset + 100, fetched.len)
+      discard mergeNew(sliced, fetched[offset ..< upTo], seenSliced, feeds, now = stamp)
+      offset = upTo
+    check sliced.len == whole.len and whole.len > 0
+    check sliced.mapIt(headlineKey(it)) == whole.mapIt(headlineKey(it))
+    check sliced.mapIt(it.clusterOf) == whole.mapIt(it.clusterOf)
+    check seenSliced == seenWhole
+
+  test "an article offered again in a later slice is not added twice":
+    let feeds = FeedsConfig()
+    var board: seq[Headline]
+    var seen = initTable[string, int64]()
+    let fetched = many(10)
+    check mergeNew(board, fetched[0 ..< 6], seen, feeds).len > 0
+    let before = board.len
+    discard mergeNew(board, fetched[3 ..< 10], seen, feeds)
+    check board.mapIt(headlineKey(it)).toHashSet.len == board.len and board.len >= before
+
+  test "title clustering is stable: a second pass finds nothing new":
+    var board = many(40)
+    board[1].title = board[0].title & " Zusatz"      # reworded copy of the first
+    board[1].publishedTime = board[0].publishedTime - initDuration(minutes = 5)
+    discard clusterSimilarTitles(board)
+    let clusters = board.mapIt(it.clusterOf)
+    check clusterSimilarTitles(board) == 0
+    check board.mapIt(it.clusterOf) == clusters
+
+suite "worker helpers":
+  test "wakeLater can be called repeatedly without a window":
+    wakeLater(0, 1, 1)
+    wakeLater(0, 1, 1)
+    sleep(30)
+
+  test "no read in flight at the start":
+    check not prepBusy()
+    check not pollPrepared().ready

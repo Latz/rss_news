@@ -4,10 +4,10 @@
 import std/[json, times, tables, os, strutils, sequtils]
 import unittest2
 
-import newsboard/[model, store, config, i18n, platform]
+import model, store, config, i18n, platform
 import feedcore/atomicwrite
 import feedcore/types
-import newsboard/ui/[layout, dialogkit, themecolors]
+import ui/[layout, dialogkit, themecolors]
 
 initLanguages("de")   # the German texts below are pinned
 

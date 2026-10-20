@@ -3,8 +3,10 @@
 import std/os
 import winim/lean
 import winim/shell
-import newsboard/[controller, platform_win]
-import newsboard/ui/[app, settingsdialog, dialogkit]
+import controller
+import newsboard/platform_win
+import ui/dialogkit
+import newsboard/ui/[app, settingsdialog]
 
 proc openInEditor(path: string) =
   discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString("notepad.exe"),

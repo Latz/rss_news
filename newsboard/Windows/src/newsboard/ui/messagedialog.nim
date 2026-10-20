@@ -3,7 +3,7 @@
 ## until it is closed (OK button, Escape or the title bar button).
 
 import winim/lean
-import newsboard/i18n
+import i18n
 import glassui/[glassdialog, imguilite]
 
 const

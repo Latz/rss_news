@@ -1,7 +1,7 @@
 ## Fills the hooks of the shared code (newsboard/platform) with the Win32 implementations. Call installPlatform() first.
 import winim/lean
 import winsys
-import newsboard/platform
+import platform
 
 proc windowsLocale(): string {.nimcall, gcsafe.} =
   ## The Windows display language as a locale name ("de-DE", "en-US"); "" = unknown.

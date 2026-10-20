@@ -165,9 +165,9 @@ proc clusterSimilarTitles*(board: var seq[Headline]): int =
   let times = board.mapIt(it.displayTime().toUnix())
   var oldestFirst = toSeq(0 ..< board.len)
   oldestFirst.sort(proc (a, b: int): int = cmp((times[a], b), (times[b], a)))
+  let byKey = keyIndex(board)   # keys do not change while clusterOf is rewritten
   for position, articleIndex in oldestFirst:
     if board[articleIndex].clusterOf.len > 0 or board[articleIndex].contentType == "sponsored": continue
-    let byKey = keyIndex(board)
     var bestLead = -1
     var bestOverlap = 0.0
     for olderPosition in 0 ..< position:

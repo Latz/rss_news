@@ -559,6 +559,10 @@ msgid "Feed not added"
 msgstr "Feed nicht hinzugefügt"
 
 #: settingsdialog.nim
+msgid "Feeds"
+msgstr "Feeds"
+
+#: settingsdialog.nim
 msgid "Not a valid http(s) address – or the feed is already in the list."
 msgstr "Keine gültige http(s)-Adresse – oder der Feed ist schon in der Liste."
 

@@ -1,0 +1,116 @@
+## The state record of the Newsboard window (data, hover, tooltips, pictures), the sizes shared by drawing and input and
+## the single `gBoard`. The behaviour lives in boardview.nim (state changes, input) and boarddraw.nim (a frame).
+
+import std/[times, monotimes, tables, sets]
+import ../model, ../trend, ../localrank
+import ./layout, ./themecolors, ./boardtypes
+
+export layout, themecolors, boardtypes
+
+const
+  HeroImageWidth* = 160'i32      # hero picture box (pixels); the picture is cover-cropped into it
+  HeroImageHeight* = 120'i32
+  HeroImageGap* = 14'f32
+  HeroImageMinCardWidth* = 460'f32   # narrower hero cards show no picture
+  TipDelayMs* = 450      # hover time before a row's tooltip appears
+  TooltipMaxWidth* = 380'f32
+  TooltipPad* = 12'f32
+  MaxTooltipPills* = 5
+  TipImageWidth* = 112'i32       # the feed picture in a row's tooltip (cover-cropped)
+  TipImageHeight* = 76'i32
+  MaxTipImages* = 12
+  ScoreDotSize* = 7'f32        # the hero's score bar: ten dots, filled = score
+  ScoreDotGap* = 4'f32
+  ScoreDotsWidth* = 10 * ScoreDotSize + 9 * ScoreDotGap
+  StrongScore* = 8             # from this score on the dots and the top bar use the highlight colour
+  TrendArrow* = "▲"
+  CardRadius* = 16'f32
+  WindowRadius* = 18'f32
+  MinWindowWidth* = 420'i32
+  MinWindowHeight* = 360'i32
+  ResizeBorder* = 6'i32
+  SkeletonMs* = 50       # shimmer frame interval while the first feeds load
+  TickMs* = 60_000       # relative timestamps age
+
+type
+  Hit* = tuple[tab, row, source: int, hero, close, gear, pill: bool, trend: int]
+
+  MenuCommand* = enum
+    mcSave, mcDismiss, mcRefresh, mcToggleTop, mcSettings, mcOpenFeeds, mcOpenSettings, mcQuit
+
+  MenuEntry* = object
+    separator*: bool
+    command*: MenuCommand
+    label*: string
+    checked*: bool
+
+  BoardState* = object
+    ready*: bool             ## the platform window exists (pictures may be requested)
+    wakeTarget*: int         ## what the image worker passes to `wakeUi`
+    imageMsg*: uint32        ## the message the image worker posts
+    width*, height*: int32
+    palette*: Palette
+    opacityPct*: int         ## the reader's window opacity (settings.windowOpacity), applied over the theme's palette
+    themeGen*: int           ## grows whenever the palette changes: the backend rebuilds its brushes
+    # data
+    board*: seq[Headline]
+    tabs*: seq[string]
+    activeTab*: string
+    subRows*: int
+    heroMaxAgeSecs*: int
+    heroHoldSeconds*: int    # sticky hero: minimum time a hero stays (0 = off)
+    heroBreakScore*: int     # effective score that overrides the hold
+    heroAgePenalty*: float   # hero choice: rank points lost per hour beyond FreshHours
+    heroLocks*: Table[string, HeroLock]   # per tab: the pinned hero
+    minScore*: int
+    view*: View
+    regions*: Regions
+    tabRects*: seq[Box]
+    # status line
+    lastUpdate*: Time
+    feedState*: string    # where the articles come from: "Feed daemon active · ..." / "Built-in fetching (...)"
+    aiState*: string      # e.g. "KI aktiv", "KI aus - Rohdaten"
+    loaded*: bool
+    # input
+    hoverTab*, hoverRow*, hoverSource*: int   # -1 = none
+    hoverHero*, hoverClose*, hoverGear*, hoverPill*: bool
+    tipVisible*: bool         # the hovered row's (or arrow's) tooltip is showing
+    hoverTrend*: int          # -1 = pointer not on a rising arrow, 0 = the hero's, 1 + n = row n's
+    heroTrendRect*: Box        # where the hero's rising arrow was last drawn (zero-sized: none)
+    rowTrendRects*: seq[Box]   # the same for the rows, parallel to view.rows
+    # hero: expandable source list (rectangles of the last drawn frame, like tabRects)
+    expandedHeroKey*: string   # heroKey whose sources are unfolded ("" = none)
+    heroPill*: Box             # the "N Quellen" pill, zero-sized when the hero has a single source
+    sourceRects*: seq[Box]
+    sourceTargets*: seq[int]   # board index per sourceRects entry
+    trend*: ScoreHistory      # persisted by newsboard.nim (trend.json)
+    # pictures: the decoded pixels live here, the backend keeps its own copy per url
+    heroImageUrl*: string
+    heroImage*: DecodedImage
+    failedImages*: HashSet[string]
+    tipImages*: Table[string, DecodedImage]   # decoded feed pictures of recently hovered rows (url -> pixels)
+    pagesWithoutImage*: HashSet[string]   # article links whose page gave no image (this session)
+    dismissed*: HashSet[string]   # headlineKeys the reader hid (signals.json)
+    preferredCategories*: seq[string]   # the reader's preferred categories (score bonus)
+    avoidedCategories*: seq[string]     # the categories to see less of (score penalty)
+    excludedTerms*: seq[string]         # categories / title words that hide a story completely
+    interest*: InterestProfile          # local prioritisation of unrated stories (localrank.nim)
+    ratingModel*: RatingModel
+    alwaysOnTop*: bool
+    noAlwaysOnTop*: bool      ## the platform cannot keep a window on top (Wayland): the menu entry is left out
+    # hooks of the platform window
+    invalidate*: proc ()                      ## schedule a repaint
+    setTipTimer*: proc (start: bool)          ## (re)start / cancel the tooltip delay timer
+    stopSkeleton*: proc ()                    ## the first data arrived: stop the shimmer timer
+    openUrl*: proc (url: string)
+    decodeImage*: proc (path: string, boxWidth, boxHeight: int32): DecodedImage
+    # callbacks wired by newsboard.nim
+    onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
+    onFetchDone*, onAiDone*, onEmbedDone*, onTopicsDone*, onFeedLink*, onDaemonRead*, onMergeStep*: proc ()
+    onPageImage*: proc (link, imageUrl: string)   # an article page named a lead image: remember it
+    onSignal*: proc (headline: Headline, kind: SignalKind)   # context-menu feedback on an article
+    onArticleClick*: proc (headline: Headline)   # called before the article opens in the browser
+
+var gBoard*: BoardState
+
+proc nowTicks*(): int64 = getMonoTime().ticks div 1_000_000   # milliseconds, for the animations

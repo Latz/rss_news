@@ -5,7 +5,7 @@ import std/tables
 import winim/lean
 import ./gpu
 import ./palette
-import newsboard/ui/[boardtypes, layout]
+import ui/[boardtypes, layout]
 
 type
   ImageGpu = object

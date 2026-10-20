@@ -6,7 +6,7 @@
 
 import std/strutils
 import winim/lean
-import newsboard/config, newsboard/model, newsboard/i18n
+import config, model, i18n
 import glassui/[glassdialog, imguilite]
 import ./palette
 

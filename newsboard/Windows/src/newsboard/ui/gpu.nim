@@ -4,7 +4,7 @@
 import winim/lean
 from std/math import ceil
 import wingpu
-import newsboard/ui/boardtypes
+import ui/boardtypes
 export wingpu, boardtypes
 
 proc `[]`*(brushes: seq[ComP], role: Brush): ComP =

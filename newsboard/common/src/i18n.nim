@@ -27,7 +27,7 @@ const
   ContextSeparator* = ""   # msgctxt and msgid are joined by this byte in the lookup key (as in gettext .mo files)
   EnglishCode* = "en"
   AutoSetting* = "auto"
-  BuiltInLanguages = [("de", staticRead("../../lang/de.po"))]
+  BuiltInLanguages = [("de", staticRead("../lang/de.po"))]
 
 var
   gCatalogs: seq[Catalog]       # the loaded translations (English is the source text and has none)

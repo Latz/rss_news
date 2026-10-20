@@ -2,8 +2,8 @@
 
 import std/[times, strutils, tables]
 import unittest2
-import newsboard/[model, i18n]
-import newsboard/ui/boardview
+import model, i18n
+import ui/boardview
 
 type RecordingCanvas = object
   calls: seq[string]
@@ -110,3 +110,18 @@ suite "board view":
     drawFrame(c, s)
     check s.isDragZone(s.regions.status.x + 5, s.regions.status.y + 5)
     check not s.isDragZone(s.regions.gearBtn.x + 2, 10)
+
+suite "view recompute during startup":
+  test "held back while the startup sets its options, one recompute afterwards":
+    var s = freshBoard()
+    let heroBefore = s.board[s.view.hero].title
+    recomputeHeld = true
+    try:
+      s.board.add(article("Brand new top story", "Feed D", 10, 1))
+      recompute(s)
+      check s.board[s.view.hero].title == heroBefore    # the view was not touched
+    finally:
+      recomputeHeld = false
+    recompute(s)
+    check s.board[s.view.hero].title == "Brand new top story"
+    check not recomputeHeld

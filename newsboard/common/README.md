@@ -10,7 +10,7 @@ One code base, three folders:
 | `Linux/` | the Linux program: GTK 4 window, Cairo/Pango canvas, GTK dialogs, std/httpclient, Unix-socket feeddaemon client, `.desktop` file |
 
 The platform folders only hold what cannot be shared: a window, a canvas that implements the drawing primitives named in
-`common/src/newsboard/ui/boardview.nim`, the settings dialogs, and the `AppOps` / hooks (`platform.nim`) the controller calls.
+`common/src/ui/boardview.nim`, the settings dialogs, and the `AppOps` / hooks (`platform.nim`) the controller calls.
 Build instructions: `Windows/newsboard.nimble` (`nimble build` -> `newsboard.exe`) and `Linux/README.md` (`nimble build` -> `newsboard`).
 Unit tests: `nimble test` in either folder runs the tests of `common/tests` on that platform's libraries.
 
@@ -103,7 +103,7 @@ A story counts as covered by several sources only when they come from different 
 Near-identical copies of an article (agency reprints) are folded into the existing story before the AI is asked:
 same normalised title, or >= 85 % word-bigram overlap of title + teaser. They are never sent to the AI and work with the AI off.
 
-Junk handling (src/newsboard/junk.nim): advertising markers at the start of a title/teaser ("Anzeige:", "[Werbung]", ...) are
+Junk handling (src/junk.nim): advertising markers at the start of a title/teaser ("Anzeige:", "[Werbung]", ...) are
 classified locally as sponsored, podcast episodes without a description as low-value roundups (neither goes to the AI),
 paywall calls ("Lesen Sie weiter mit Abo") are cut out of teasers. `minTeaserChars` in settings.json (default 0 = off)
 drops items with a shorter description; careful, headline-only feeds exist.
@@ -132,7 +132,7 @@ no rebuild. `language` in `settings.json` is `auto` (default: the Windows displa
 choice in *Erweiterte Einstellungen / Advanced settings -> Darstellung / Appearance* (live preview, kept with OK).
 
 In code: `tr("English text")`, `trf("... {0} ...", x)`, `trn("{0} story", "{0} stories", n)`, `trc(context, text)`
-(`src/newsboard/i18n.nim`); the text must be a string literal. `nim r tools/mkpot.nim` regenerates `lang/newsboard.pot` from the source
+(`src/i18n.nim`); the text must be a string literal. `nim r tools/mkpot.nim` regenerates `lang/newsboard.pot` from the source
 (`--check` only verifies it), and the tests fail when the template is stale or `de.po` has gaps or leftovers. Worker threads never
 call `tr`: the AI request gets its prompts as a value (`aiservice.PromptTexts` from `promptTexts()`). The prompts are always English and
 are not part of the catalogues; only the answer language is named in them (`languageName()`, the `X-Language-Name` of the catalogue), so
@@ -147,7 +147,7 @@ keep their old-language texts until re-rated. The feed-source line of the shared
 Network code, feed parsing and the Direct2D plumbing are adapted from the sibling MidashiGawa project.
 
 The settings windows are drawn with [Dear ImGui](https://github.com/ocornut/imgui) (MIT; sources in `vendor/imgui`, see `vendor/README.md`),
-compiled statically into the exe through a small C++ bridge (`vendor/bridge.cpp`, `src/newsboard/ui/imguilite.nim`). The build needs the
+compiled statically into the exe through a small C++ bridge (`vendor/bridge.cpp`, `src/ui/imguilite.nim`). The build needs the
 C++ half of the mingw toolchain that ships with Nim; at run time the exe uses the system's `d3dcompiler_47.dll` (DirectX shader compiler).
 
 ## Feed daemon (optional)

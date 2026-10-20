@@ -4,7 +4,7 @@
 import std/[json, os, times, strutils, tables]
 import feedlink, feedbackend, daemonclient
 import testserver, daemonharness
-import newsboard/[model, config, store, daemonfeed]
+import model, config, store, daemonfeed, prepare
 
 var failures = 0
 template check(cond: bool, msg: string) =
@@ -84,6 +84,23 @@ try:
         fresh[0].publishedTime.toUnix > 0 and fresh[0].summary == "One", "row -> Headline"
   check mergeNew(board, fresh, seen, cfg).len == 2 and board[0].feedTitle == "Quelle A", "merged, named after feeds.json"
   check readDaemonArticles(lastRowid).headlines.len == 0, "nothing new after the watermark"
+  # the same read on the worker thread (prepare.nim)
+  proc prepared(after: int64, keep: int, path = daemonDbPath()): PrepOutcome =
+    check prepareDaemonAsync(after, path, keep, 0, 0), "worker started"
+    for i in 0 ..< 100:
+      let r = pollPrepared()
+      if r.ready: return r.outcome
+      sleep(50)
+    check false, "worker result did not arrive"
+  let all = prepared(0, 0)
+  check all.ok and all.headlines.len == 2 and all.lastRowid == lastRowid, "worker: all rows, same watermark"
+  check all.headlines[0].publishedTime >= all.headlines[1].publishedTime, "worker: newest first"
+  let kept = prepared(0, 1)
+  check kept.ok and kept.headlines.len == 1 and kept.lastRowid == lastRowid, "worker: cut to the newest, watermark of everything read"
+  let none = prepared(lastRowid, 10)
+  check none.ok and none.headlines.len == 0 and none.lastRowid == lastRowid, "worker: nothing after the watermark"
+  check not prepBusy(), "worker: idle again"
+
   linkAck(upTo)
   check waitEvent("ack", 20, proc(e: LinkEvent): bool = e.status.contains("0 unacknowledged")), "ack -> 0 unacknowledged"
   check hits("/a.rss") == 1, "only the daemon fetched"

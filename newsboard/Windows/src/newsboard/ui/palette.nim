@@ -2,7 +2,7 @@
 
 import winsys
 import ./gpu
-import newsboard/ui/themecolors
+import ui/themecolors
 export themecolors, winsys # systemUsesDark
 
 proc brushColors*(palette: Palette): array[Brush, ColorF] =

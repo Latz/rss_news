@@ -8,7 +8,7 @@
 import std/[tables, sets, sequtils, times, os, strutils, json]
 import feedlink, feedbackend
 from daemonclient import daemonCall, isOk
-import ./[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n, eventlog, platform]
+import ./[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n, eventlog, platform, prepare]
 import ./fetcher/imagefetch
 import ./ai/[aiservice, aithread, embeddings, topics]
 import ./ui/[boardview, dialogkit, themecolors]
@@ -48,6 +48,16 @@ var
   daemonRowid: int64                 # highest feeds.db rowid already merged into the board (daemon mode)
   daemonCaughtUp: bool               # feeds.db was read once since the link started (articles acknowledged earlier are not re-announced)
   daemonInfo: seq[FeedInfo]          # the daemon's per-feed state, for the debug report
+  pendingMerge: seq[Headline]        # daemon articles read by the worker, merged into the board slice by slice
+  mergeActive: bool                  # a ueMergeStep is on its way
+  mergedCount: int                   # articles merged since the last finishFetched
+  prepWanted: bool                   # a read was asked for while another one ran
+  prepEpoch, prepEpochRun: int       # bumped when the daemon changes: a read of the old one is dropped
+  ackPending, ackRun, mergeAck: int64   # daemon position to acknowledge: asked for / belonging to the running read / waiting for the merge
+
+const
+  MergeSlice = 100     # articles per slice of the UI thread
+  MergePauseMs = 25    # pause between two slices
 
 proc refreshTabs() =
   ## Recomputes the tabs from the preferred categories and the AI's categories of the recent articles.
@@ -219,20 +229,85 @@ proc doRefresh(manual = false) =
   let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
   discard fetchAllAsync(urls, states, seenKeys, policy, wakeFetch, gBoard.wakeTarget)
 
-proc takeFetched(fetched: seq[Headline], ranks: bool) =
-  ## Merges freshly fetched articles (own fetch or daemon DB) into the board and runs the rest of the pipeline.
-  discard mergeNew(board, fetched, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
-  if ranks: updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
+proc finishFetched(count: int) =
+  ## What follows a merge into the board: order, cluster, save, show, hand the new articles to the AI.
+  let started = epochTime()
   board = newestFirst(board)
   if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
-  logEvent(trf("Fetched {0} articles", fetched.len))
+  logEvent(trf("Fetched {0} articles", count))
   let grouped = clusterSimilarTitles(board)   # reworded reports of one event become one story, before any AI tokens are spent
   if grouped > 0: logEvent(trf("{0} grouped by title", grouped))
+  let clustered = epochTime()
   gBoard.lastUpdate = getTime()
   saveState()
+  let saved = epochTime()
   refreshUi()
   setStatus(aiStatus())
   startPipeline()
+  logEvent("timing ms: sort+cluster " & $int((clustered - started) * 1000) & ", save " & $int((saved - clustered) * 1000) &
+           ", view+pipeline " & $int((epochTime() - saved) * 1000))
+
+proc takeFetched(fetched: seq[Headline], ranks: bool) =
+  ## Merges freshly fetched articles (own fetch or daemon DB) into the board and runs the rest of the pipeline.
+  # The board keeps only MaxStoredArticles anyway: judging and fingerprinting thousands of older rows
+  # from a big feeds.db would freeze the UI thread for nothing. The margin covers duplicates and junk.
+  var candidates = fetched
+  if not ranks and candidates.len > MaxStoredArticles * 2:
+    candidates = newestFirst(candidates)
+    candidates.setLen(MaxStoredArticles * 2)
+  discard mergeNew(board, candidates, seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
+  if ranks: updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds
+  finishFetched(fetched.len)
+
+proc startDaemonRead() =
+  ## Reads feeds.db on a worker thread (prepare.nim); onDaemonRead takes the result. One read at a time: a request
+  ## that arrives meanwhile is served by the next read, which starts from the then current position.
+  if prepBusy():
+    prepWanted = true
+    return
+  prepWanted = false
+  ackRun = ackPending; ackPending = 0
+  prepEpochRun = prepEpoch
+  if not prepareDaemonAsync(daemonRowid, daemonDbPath(), MaxStoredArticles * 2, gBoard.wakeTarget, uint32(ord(ueDaemonRead))):
+    prepWanted = true
+
+proc acknowledgeDaemon() =
+  if mergeAck > 0:
+    linkAck(mergeAck)   # the articles are on the board and saved: acknowledge exactly that far
+    mergeAck = 0
+  linkRequestInfo()
+
+proc onDaemonRead() =
+  let (ready, outcome) = pollPrepared()
+  if not ready: return
+  if prepEpochRun == prepEpoch and outcome.ok:    # a read of a daemon that has been switched away from is dropped
+    daemonRowid = outcome.lastRowid
+    mergeAck = max(mergeAck, ackRun)
+    if outcome.headlines.len > 0:
+      pendingMerge.add outcome.headlines
+      if not mergeActive:
+        mergeActive = true
+        wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), 1)
+    elif not mergeActive:
+      acknowledgeDaemon()
+  if prepWanted: startDaemonRead()
+
+proc onMergeStep() =
+  ## One slice of the daemon articles into the board; the pause before the next lets the window handle its input.
+  if pendingMerge.len == 0 and not mergeActive: return
+  let count = min(MergeSlice, pendingMerge.len)
+  if count > 0:
+    discard mergeNew(board, pendingMerge[0 ..< count], seen, feedsCfg, minTeaserChars = settings.minTeaserChars)
+    pendingMerge.delete(0 ..< count)
+    mergedCount += count
+  if pendingMerge.len > 0:
+    wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), MergePauseMs)
+    return
+  mergeActive = false
+  let merged = mergedCount
+  mergedCount = 0
+  finishFetched(merged)
+  acknowledgeDaemon()
 
 proc onFetchDone() =
   let (ready, results) = pollResults()
@@ -272,6 +347,8 @@ proc applyDaemonChoice(choice: DaemonChoice) =
   if changed:
     daemonRowid = 0                  # a different daemon, a different feeds.db position
     daemonCaughtUp = false
+    inc prepEpoch
+    ackPending = 0; mergeAck = 0
     restartLink(linkConfig())
 
 proc onFeedLink() =
@@ -292,16 +369,13 @@ proc onFeedLink() =
     let catchUp = not daemonCaughtUp and event.mode == fmDaemon and not settings.daemonRemote
     if catchUp: daemonCaughtUp = true
     if event.newData or catchUp:
-      var fresh: seq[Headline]
       if event.articles.len > 0:         # external daemon: the articles came over HTTP
-        fresh = event.articles.map(toHeadline)
-      else:
-        let (rows, lastRowid) = readDaemonArticles(daemonRowid)
-        daemonRowid = lastRowid
-        fresh = rows
-      takeFetched(fresh, ranks = false)
-      if event.newData: linkAck(event.upTo)   # the articles are on the board and saved: acknowledge exactly that far
-      linkRequestInfo()
+        takeFetched(event.articles.map(toHeadline), ranks = false)
+        if event.newData: linkAck(event.upTo)   # the articles are on the board and saved: acknowledge exactly that far
+        linkRequestInfo()
+      else:                              # local daemon: feeds.db is read on a worker thread, merged in slices, then acknowledged
+        if event.newData: ackPending = max(ackPending, event.upTo)
+        startDaemonRead()
 
 proc savePosition() =
   let rect = gOps.windowRect()
@@ -415,15 +489,21 @@ proc runApp*(ops: AppOps) =
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
                  settings.ai.excludedTerms, settings.heroAgePenaltyPct)
   ops.pumpFrame()
+  recomputeHeld = true
   refreshTabs()
   setDismissed(dismissedKeys(signals))
   setStatus(aiStatus())
   if board.len > 0:
     gBoard.lastUpdate = getTime()
     refreshUi()
+  recomputeHeld = false
+  recompute(gBoard)
+  requestRender()
 
   gBoard.onFetchDone = onFetchDone
   gBoard.onFeedLink = onFeedLink
+  gBoard.onDaemonRead = onDaemonRead
+  gBoard.onMergeStep = onMergeStep
   gBoard.onAiDone = onAiDone
   gBoard.onEmbedDone = onEmbedDone
   gBoard.onTopicsDone = onTopicsDone

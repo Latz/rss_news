@@ -10,7 +10,7 @@ type
 type
   UiEvent* = enum
     ## What a worker thread reports to the UI thread via `wakeUi`; `ord` is the message number (Windows: WM_APP + ord).
-    ueNone, ueFetchDone, ueAiDone, ueEmbedDone, ueImageDone, ueTopicsDone, ueFeedLink
+    ueNone, ueFetchDone, ueAiDone, ueEmbedDone, ueImageDone, ueTopicsDone, ueFeedLink, ueDaemonRead, ueMergeStep
 
 var
   wakeHook*: WakeProc          ## Windows: PostMessageW; Linux: g_idle_add

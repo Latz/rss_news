@@ -3,7 +3,7 @@
 
 import std/[tables, math]
 import gtk4
-import newsboard/ui/[boardtypes, layout]
+import ui/[boardtypes, layout]
 
 type
   FontSpec = object

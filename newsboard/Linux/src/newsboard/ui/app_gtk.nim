@@ -6,8 +6,8 @@
 import std/strutils
 import gtk4
 import ./canvas_cairo
-import newsboard/[config, model, i18n, platform]
-import newsboard/ui/boardview
+import config, model, i18n, platform
+import ui/boardview
 export boardview
 
 const

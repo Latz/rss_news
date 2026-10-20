@@ -1,7 +1,9 @@
 ## Newsboard (Linux) entry point: the GTK 4 window and the desktop actions, around the shared controller.
 
-import newsboard/[controller, platform_linux]
-import newsboard/ui/[app_gtk, dialogkit, dialogs_gtk]
+import controller
+import newsboard/platform_linux
+import ui/dialogkit
+import newsboard/ui/[app_gtk, dialogs_gtk]
 proc main() =
   installLoopHooks()
   let ops = AppOps(

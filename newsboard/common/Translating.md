@@ -118,7 +118,7 @@ When the program changes, the maintainer regenerates the template (`nim r tools/
 
 ## 10. For developers
 
-- **Texts in code** are English and written in place: `tr("Settings…")`, `trf("Found {0} of {1}", found, total)`, `trn("{0} story", "{0} stories", count)` (`src/newsboard/i18n.nim`). The text must be a **string literal** (several literals may be joined with `&`), so the tool can find it. Never build a sentence from pieces: translators need the whole sentence with placeholders.
+- **Texts in code** are English and written in place: `tr("Settings…")`, `trf("Found {0} of {1}", found, total)`, `trn("{0} story", "{0} stories", count)` (`src/i18n.nim`). The text must be a **string literal** (several literals may be joined with `&`), so the tool can find it. Never build a sentence from pieces: translators need the whole sentence with placeholders.
 - **After changing a text**, run `nim r tools/mkpot.nim` and update `lang/de.po`. The tests (`tests/test_core.nim`, suite "translation files") fail when the template is out of date, when a text has no German translation, or when `de.po` still has a text that no longer exists.
 - **Worker threads must not call `tr`.** The AI request gets its texts (English, plus the name of the answer language) as a plain value (`aiservice.PromptTexts`, built on the main thread by `promptTexts()`).
 - **Stored data stays language-neutral**: `AllTab` ("Alle") is the id of the first tab and `FallbackCategory` ("Sonstiges") the stored fallback category; only the display (`allTabLabel()`, `displayCategory()`) is translated.

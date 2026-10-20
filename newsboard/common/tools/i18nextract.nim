@@ -1,4 +1,4 @@
-## Finds every translatable text of the program: the string literals passed to tr / trf / trn / trc (src/newsboard/i18n.nim)
+## Finds every translatable text of the program: the string literals passed to tr / trf / trn / trc (src/i18n.nim)
 ## and writes them as a gettext template (lang/newsboard.pot). Used by tools/mkpot.nim and by the tests, which check
 ## that the template is current and that the German catalogue has no gaps and no leftovers.
 

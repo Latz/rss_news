@@ -7,10 +7,10 @@
 
 import std/strutils
 import winim/lean
-import newsboard/config, newsboard/model, newsboard/i18n
-import newsboard/ai/aiservice
-from newsboard/fetcher import DefaultUserAgent
-import newsboard/ui/dialogkit
+import config, model, i18n
+import ai/aiservice
+from fetcher import DefaultUserAgent
+import ui/dialogkit
 import glassui/settingswindow
 import ./advanceddialog, ./debugdialog, ./messagedialog
 
