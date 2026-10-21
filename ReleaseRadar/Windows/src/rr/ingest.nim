@@ -70,6 +70,21 @@ const DefaultFeeds* = """# ReleaseRadar: one release feed per line, optionally f
 https://github.com/nim-lang/Nim/releases.atom
 https://github.com/microsoft/terminal/releases.atom
 https://github.com/git-for-windows/git/releases.atom
+https://github.com/rust-lang/rust/releases.atom
+https://github.com/golang/go/tags.atom
+https://github.com/python/cpython/tags.atom
+https://github.com/nodejs/node/releases.atom
+https://github.com/microsoft/vscode/releases.atom
+https://github.com/VSCodium/vscodium/releases.atom
+https://github.com/neovim/neovim/releases.atom
+https://github.com/docker/compose/releases.atom
+https://github.com/PowerShell/PowerShell/releases.atom
+https://github.com/microsoft/winget-cli/releases.atom
+https://github.com/notepad-plus-plus/notepad-plus-plus/releases.atom
+https://github.com/torvalds/linux/tags.atom
+https://github.com/ggerganov/llama.cpp/releases.atom
+https://github.com/ollama/ollama/releases.atom
+https://github.com/obsidianmd/obsidian-releases/releases.atom
 """
 
 proc parseFeedsFile*(text: string): seq[tuple[url, name: string]] =

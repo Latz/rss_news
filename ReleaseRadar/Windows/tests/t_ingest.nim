@@ -12,7 +12,7 @@ suite "ingest":
     let dir = getTempDir() / "rr_test_feeds"
     removeDir(dir)
     let db = openStore(":memory:")
-    check db.syncFeedsFile(feedsFilePath(dir)) == 3
+    check db.syncFeedsFile(feedsFilePath(dir)) == 18
     check db.syncFeedsFile(feedsFilePath(dir)) == 0
     removeDir(dir)
 
