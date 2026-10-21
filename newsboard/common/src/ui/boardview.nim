@@ -96,7 +96,7 @@ proc setBoard*(board: seq[Headline]) =
   requestRender()
 
 proc setCategories*(categories: seq[string]) =
-  gBoard.tabs = tabNames(categories)
+  gBoard.tabs = tabNames(categories, gBoard.activeTab)
   if gBoard.activeTab notin gBoard.tabs: gBoard.activeTab = AllTab
   recompute(gBoard)
   requestRender()
@@ -164,7 +164,7 @@ proc initBoard*(s: var BoardState, width, height: int32, onTop: bool, opacityPct
   ## Start values before the platform creates its window.
   s.opacityPct = clamp(opacityPct, MinWindowOpacity, 100)
   s.palette = resolvePalette().withOpacity(s.opacityPct)
-  s.hoverTab = -1; s.hoverRow = -1; s.hoverSource = -1; s.hoverTrend = -1
+  s.hoverTab = -1; s.hoverRow = -1; s.hoverSource = -1; s.hoverTrend = -1; s.hoverAuthor = -1
   s.activeTab = AllTab
   s.tabs = @[AllTab]
   s.subRows = 6
@@ -176,7 +176,7 @@ proc initBoard*(s: var BoardState, width, height: int32, onTop: bool, opacityPct
 # ---------------------------------------------------------------- input
 
 proc hitTest*(s: BoardState, x, y: float32): Hit =
-  result = (-1, -1, -1, false, false, false, false, -1)
+  result = (-1, -1, -1, false, false, false, false, -1, -1)
   if s.regions.gearBtn.contains(x, y): result.gear = true; return
   if s.regions.closeBtn.contains(x, y): result.close = true; return
   if y < TabBarH:
@@ -186,6 +186,8 @@ proc hitTest*(s: BoardState, x, y: float32): Hit =
   if s.view.hero >= 0 and s.regions.hero.contains(x, y):
     result.hero = true
     if s.heroTrendRect.contains(x, y): result.trend = 0
+    for authorPos, authorRect in s.authorRects:
+      if authorRect.contains(x, y): result.author = authorPos; return
     if s.heroPill.contains(x, y): result.pill = true
     else:
       for sourcePos, sourceRect in s.sourceRects:
@@ -203,7 +205,8 @@ proc isDragZone*(s: BoardState, x, y: float32): bool =
 
 proc isHot*(s: BoardState): bool =
   ## The pointer is on something clickable (hand cursor).
-  s.hoverTab >= 0 or s.hoverRow >= 0 or s.hoverHero or s.hoverClose or s.hoverGear or s.hoverPill or s.hoverSource >= 0
+  s.hoverTab >= 0 or s.hoverRow >= 0 or s.hoverHero or s.hoverClose or s.hoverGear or s.hoverPill or s.hoverSource >= 0 or
+    s.hoverAuthor >= 0
 
 proc updateHover*(s: var BoardState, x, y: float32) =
   let hit = hitTest(s, x, y)
@@ -213,9 +216,11 @@ proc updateHover*(s: var BoardState, x, y: float32) =
       s.setTipTimer(false)
       if hit.row >= 0 or hit.trend >= 0: s.setTipTimer(true)
   if hit.tab != s.hoverTab or hit.row != s.hoverRow or hit.hero != s.hoverHero or hit.close != s.hoverClose or
-     hit.gear != s.hoverGear or hit.pill != s.hoverPill or hit.source != s.hoverSource or hit.trend != s.hoverTrend:
+     hit.gear != s.hoverGear or hit.pill != s.hoverPill or hit.source != s.hoverSource or hit.trend != s.hoverTrend or
+     hit.author != s.hoverAuthor:
     s.hoverTab = hit.tab; s.hoverRow = hit.row; s.hoverHero = hit.hero; s.hoverClose = hit.close
     s.hoverGear = hit.gear; s.hoverPill = hit.pill; s.hoverSource = hit.source; s.hoverTrend = hit.trend
+    s.hoverAuthor = hit.author
     syncTipImage(s)   # a hovered row's picture starts downloading during the tooltip delay
     requestRender()
 
@@ -228,6 +233,22 @@ proc showTip*(s: var BoardState) =
 proc openArticle(s: BoardState, article: Headline) =
   if s.openUrl != nil: activateArticle(article, s.openUrl, s.onArticleClick)
 
+proc showTab(s: var BoardState, tab: string) =
+  ## Switches tabs. An author page lives only while it is the active tab: leaving it removes its tab.
+  var tabs: seq[string]
+  for existing in s.tabs:
+    if not existing.isAuthorTab or existing == tab: tabs.add(existing)
+    else: s.heroLocks.del(existing)
+  if tab.isAuthorTab and tab notin tabs: tabs.insert(tab, 1)   # right after "Alle", as tabNames places it
+  s.tabs = tabs
+  s.activeTab = tab
+  recompute(s)
+  requestRender()
+
+proc openAuthor*(s: var BoardState, name: string) =
+  ## Opens the author page of `name`: a tab with every article of that person on the board.
+  if name.len > 0: showTab(s, authorTab(name))
+
 proc clickAt*(s: var BoardState, x, y: float32) =
   ## A completed left click (button released without dragging the window).
   s.tipVisible = false
@@ -237,9 +258,11 @@ proc clickAt*(s: var BoardState, x, y: float32) =
   elif hit.close:
     if s.onQuit != nil: s.onQuit()
   elif hit.tab >= 0 and hit.tab < s.tabs.len:
-    s.activeTab = s.tabs[hit.tab]
-    recompute(s)
-    requestRender()
+    let tab = s.tabs[hit.tab]
+    # a click on the open author page closes it (its label carries the "×")
+    showTab(s, if tab.isAuthorTab and tab == s.activeTab: AllTab else: tab)
+  elif hit.author >= 0 and hit.author < s.authorTargets.len:
+    openAuthor(s, s.authorTargets[hit.author])
   elif hit.pill:   # fold the hero's other sources in or out
     s.expandedHeroKey = if s.expandedHeroKey == s.view.heroKey: "" else: s.view.heroKey
     requestRender()
@@ -262,6 +285,10 @@ proc menuEntries*(s: BoardState, target: int): seq[MenuEntry] =
   if target >= 0:
     result.add MenuEntry(command: mcSave, label: tr("Save – more like this"))
     result.add MenuEntry(command: mcDismiss, label: tr("Hide – less like this"))
+    let names = authorNames(s.board[target].author)
+    for namePos in 0 ..< min(names.len, MaxMenuAuthors):
+      if authorTab(names[namePos]) != s.activeTab:
+        result.add MenuEntry(command: MenuCommand(ord(mcAuthor1) + namePos), label: trf("Articles by {0}", names[namePos]))
     result.add MenuEntry(separator: true)
   result.add MenuEntry(command: mcRefresh, label: tr("Refresh now"))
   if not s.noAlwaysOnTop:
@@ -283,6 +310,11 @@ proc runMenuCommand*(s: var BoardState, command: MenuCommand, target: int) =
   of mcSave, mcDismiss:
     if target >= 0 and target < s.board.len and not s.onSignal.isNil:
       s.onSignal(s.board[target], if command == mcSave: skSave else: skDismiss)
+  of mcAuthor1, mcAuthor2, mcAuthor3:
+    if target >= 0 and target < s.board.len:
+      let names = authorNames(s.board[target].author)
+      let namePos = ord(command) - ord(mcAuthor1)
+      if namePos < names.len: openAuthor(s, names[namePos])
   of mcOpenFeeds: call(s.onOpenFeeds)
   of mcOpenSettings: call(s.onOpenSettings)
   of mcQuit: call(s.onQuit)

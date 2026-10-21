@@ -12,7 +12,7 @@ proc daemonDbPath*(): string = dataDir() / "feeds.db"
 
 proc toHeadline*(a: DbArticle): Headline =
   Headline(title: a.title, link: a.url, summary: a.summary, imageUrl: a.imageUrl, body: a.content,
-           feedTitle: a.feedTitle, published: a.publishedRfc822,
+           feedTitle: a.feedTitle, author: a.author, published: a.publishedRfc822,
            publishedTime: fromUnix(a.publishedAt), guid: a.guid, feedUrl: a.feedUrl)
 
 proc readDaemonArticles*(afterRowid: int64, path = daemonDbPath()): tuple[headlines: seq[Headline], lastRowid: int64] =

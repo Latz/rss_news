@@ -40,7 +40,7 @@ proc saveSeen*(seen: Table[string, int64], path: string = seenFile()) =
 
 proc toJson*(headline: Headline): JsonNode =
   %*{"title": headline.title, "link": headline.link, "summary": headline.summary, "body": headline.body, "imageUrl": headline.imageUrl, "feedPos": headline.feedPos, "topSince": headline.topSince,
-     "feedTitle": headline.feedTitle,
+     "feedTitle": headline.feedTitle, "author": headline.author,
      "published": headline.published, "publishedTime": headline.publishedTime.toUnix(), "guid": headline.guid,
      "feedUrl": headline.feedUrl, "category": headline.category, "firstSeen": headline.firstSeenTime.toUnix(),
      "aiDone": headline.aiDone, "aiTries": headline.aiTries, "score": headline.score, "aiSummary": headline.aiSummary,
@@ -53,7 +53,7 @@ proc headlineFromJson*(node: JsonNode): Headline =
   proc intOf(key: string): int =
     if node.hasKey(key) and node[key].kind == JInt: node[key].getInt() else: 0
   result = Headline(title: stringOf("title"), link: stringOf("link"), summary: stripPlaceholder(stringOf("summary")), body: stripPlaceholder(stringOf("body")), imageUrl: stringOf("imageUrl"),
-                    feedTitle: stringOf("feedTitle"), published: stringOf("published"), guid: stringOf("guid"),
+                    feedTitle: stringOf("feedTitle"), author: stringOf("author"), published: stringOf("published"), guid: stringOf("guid"),
                     feedUrl: stringOf("feedUrl"), category: stringOf("category"), aiSummary: stringOf("aiSummary"),
                     heroTitle: stringOf("heroTitle"), reasoning: stringOf("reasoning"), clusterOf: stringOf("clusterOf"), contentType: stringOf("contentType"),
                     publishedTime: fromUnix(intOf("publishedTime")), firstSeenTime: fromUnix(intOf("firstSeen")),
@@ -327,7 +327,12 @@ proc mergeNew*(board: var seq[Headline], index: var MergeIndex, fetched: seq[Hea
   ## `index` must cover `board` (initMergeIndex) and is kept current.
   for item in fetched:
     let key = headlineKey(item)
-    if key in index.have or item.title.len == 0: continue
+    if key in index.have:
+      # an article cached before bylines were kept gets its author on the next delivery
+      let known = index.byKey.getOrDefault(key, -1)
+      if known >= 0 and item.author.len > 0 and board[known].author.len == 0: board[known].author = item.author
+      continue
+    if item.title.len == 0: continue
     if seen.hasKey(key):
       continue # seen before but aged out of the cache: don't resurrect it
     var headline = item

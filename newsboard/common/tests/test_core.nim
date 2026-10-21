@@ -1706,3 +1706,55 @@ suite "worker helpers":
   test "no read in flight at the start":
     check not prepBusy()
     check not pollPrepared().ready
+
+suite "author pages":
+  test "the byline is split into names, mail addresses and repeats dropped":
+    check authorNames("") == newSeq[string]()
+    check authorNames("Jane Doe") == @["Jane Doe"]
+    check authorNames("jane@example.org (Jane Doe)") == @["Jane Doe"]
+    check authorNames("Von Anna Meier und Ben Kurz") == @["Anna Meier", "Ben Kurz"]
+    check authorNames("A. One, B. Two & C. Three") == @["A. One", "B. Two", "C. Three"]
+    check authorNames("news@example.org") == newSeq[string]()
+    check authorNames("Jane Doe, jane doe") == @["Jane Doe"]
+    check authorNames("DIE ZEIT: News -") == @["DIE ZEIT: News"]
+    check Headline(author: "Anna Meier and Ben Kurz").hasAuthor("ben kurz")
+    check not Headline(author: "Anna Meier").hasAuthor("Anna")
+  test "the author survives the article cache":
+    var h = hl("T", "http://t")
+    h.author = "Jane Doe"
+    check headlineFromJson(toJson(h)).author == "Jane Doe"
+    check headlineFromJson(%*{"title": "old"}).author == ""
+  test "an article cached without a byline gets it from the next delivery":
+    var board: seq[Headline]
+    var seen = initTable[string, int64]()
+    let feeds = FeedsConfig()
+    discard mergeNew(board, @[hl("A", "http://a")], seen, feeds)
+    var again = hl("A", "http://a")
+    again.author = "Jane Doe"
+    check mergeNew(board, @[again], seen, feeds).len == 0
+    check board.len == 1 and board[0].author == "Jane Doe"
+    var other = hl("A", "http://a")
+    other.author = "Someone Else"
+    discard mergeNew(board, @[other], seen, feeds)
+    check board[0].author == "Jane Doe"   # a known byline is never replaced
+  test "the author page shows all of the person's articles, folded and low-rated ones too":
+    var board = @[hl("Lead story of the day", "1", 9, 1), hl("Copy of the lead", "2", 2, 2),
+                  hl("Something unrelated entirely", "3", 1, 3), hl("Another piece", "4", 5, 4, "Umwelt")]
+    board[1].clusterOf = headlineKey(board[0])
+    for i in 0 .. 3: board[i].aiDone = true
+    board[1].author = "Jane Doe"
+    board[2].author = "Jane Doe, Ben Kurz"
+    board[3].author = "Ben Kurz"
+    let page = selectView(board, authorTab("jane doe"), 24 * 3600, 6, minScore = 5)
+    var shown = page.rows
+    if page.hero >= 0: shown.add(page.hero)
+    check shown.sorted == @[1, 2]
+    let normal = selectView(board, AllTab, 24 * 3600, 6, minScore = 5)
+    check 1 notin normal.rows and normal.hero != 1 and 2 notin normal.rows
+    check selectView(board, authorTab("Nobody"), 24 * 3600, 6).hero == -1
+  test "author tabs: id, name and their place in the tab bar":
+    check authorTab("Jane Doe").isAuthorTab and authorTab("Jane Doe").tabAuthor == "Jane Doe"
+    check not AllTab.isAuthorTab and not "Politik".isAuthorTab and "Politik".tabAuthor == ""
+    check tabNames(@["Politik"]) == @[AllTab, "Politik"]
+    check tabNames(@["Politik"], authorTab("X")) == @[AllTab, authorTab("X"), "Politik"]
+    check tabNames(@["Politik"], "Politik") == @[AllTab, "Politik"]

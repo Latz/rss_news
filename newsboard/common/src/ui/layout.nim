@@ -64,8 +64,19 @@ const
 proc contains*(box: Box, px, py: float32): bool =
   px >= box.x and px < box.x + box.w and py >= box.y and py < box.y + box.h
 
+const AuthorTabPrefix* = "author:"   # tab id of an author page: the prefix plus the name (never a category name)
+
+proc authorTab*(name: string): string = AuthorTabPrefix & name
+
+proc isAuthorTab*(tab: string): bool = tab.len > AuthorTabPrefix.len and tab[0 ..< AuthorTabPrefix.len] == AuthorTabPrefix
+
+proc tabAuthor*(tab: string): string =
+  ## The name of an author page's tab, "" for any other tab.
+  if tab.isAuthorTab: tab[AuthorTabPrefix.len .. ^1] else: ""
+
 proc inTab(headline: Headline, tab: string): bool =
-  tab == AllTab or sameCategory(headline.category, tab)
+  if tab.isAuthorTab: headline.hasAuthor(tab.tabAuthor)
+  else: tab == AllTab or sameCategory(headline.category, tab)
 
 const HeroTextMaxChars* = 500   # most characters of article text the hero shows
 
@@ -148,6 +159,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   ## Stories whose lead key is in `dismissed` (reader feedback) are left out entirely.
   ## Sticky hero: while `lock` (the previous hero) is younger than `holdSeconds` and still
   ## eligible, it stays hero unless another story reaches `breakScore` and outscores it.
+  ## An author page (authorTab) shows every article of that author: folded ones too, whatever the minimum score.
   result.hero = -1
   let byKey = keyIndex(board)
   template leadOf(boardIndex: int): int = leadIndex(board, byKey, boardIndex)
@@ -185,9 +197,10 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
                                  1, HeuristicMaxScore)   # learned base + the reader's own interests
     clusterInfo[boardIndex] = storyInfo
 
+  let authorPage = tab.isAuthorTab
   var candidates: seq[int]   # board indices of the story leads shown in this tab
   for boardIndex, headline in board:
-    if leadOf(boardIndex) != boardIndex or not inTab(headline, tab): continue
+    if (leadOf(boardIndex) != boardIndex and not authorPage) or not inTab(headline, tab): continue
     if dismissed.len > 0 and headlineKey(headline) in dismissed: continue   # hidden by the reader
     if excluded.len > 0 and isExcluded(headline, excluded):   # the reader's exclusion list (category or title word)
       inc result.excluded
@@ -195,7 +208,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     if headline.contentType == "sponsored":   # advertising never shows, whatever the minimum score
       inc result.hidden
       continue
-    if minScore > 0 and headline.aiDone and clusterInfo[boardIndex].effScore < minScore:
+    if minScore > 0 and headline.aiDone and clusterInfo[boardIndex].effScore < minScore and not authorPage:
       inc result.hidden
       continue
     candidates.add(boardIndex)
@@ -319,8 +332,11 @@ proc relativeTime*(articleTime, now: Time): string =
   elif ageSeconds < 2 * 86400: tr("yesterday")
   else: articleTime.local().format(tr("MMM d"))
 
-proc tabNames*(categories: seq[string]): seq[string] =
-  @[AllTab] & categories
+proc tabNames*(categories: seq[string], activeTab: string = ""): seq[string] =
+  ## "Alle", an open author page (right after it, so it never falls off a full tab bar), then the categories.
+  result = @[AllTab]
+  if activeTab.isAuthorTab: result.add(activeTab)
+  result.add(categories)
 
 proc clipTitle*(title: string, maxRunes: int): string =
   ## Cuts to `maxRunes` characters (on a rune boundary) with a trailing "…".

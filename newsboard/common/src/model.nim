@@ -25,6 +25,7 @@ type
     imageUrl*: string       # lead image of the article from the feed (enclosure / media:* / first <img>), "" if none
     body*: string           # plain text of the feed's full content (content:encoded / Atom content), "" if none
     feedTitle*: string      # source name shown in the badge (overridden by feeds.json "name")
+    author*: string         # the feed's byline (dc:creator / author / itunes:author) as delivered, "" if none
     published*: string
     publishedTime*: Time    # parsed from `published` (epoch 0 if unparseable)
     guid*: string
@@ -73,6 +74,32 @@ proc isExcluded*(headline: Headline, terms: seq[string]): bool =
         boundary = not (before.isAlpha or (before.int < 128 and char(before.int) in Digits))
       if boundary: return true
       start = title.find(needle, start + 1)
+
+const MaxAuthorChars* = 60   # longer "names" are sentences or tag lists, not a byline
+
+proc authorNames*(author: string): seq[string] =
+  ## The people in a feed's byline: "jane@example.org (Jane Doe)" -> Jane Doe, "Von A und B" -> A, B.
+  ## Bare e-mail addresses are dropped; names repeat at most once (case-insensitive).
+  var text = author.strip()
+  let open = text.find('(')
+  if open > 0 and text.endsWith(")") and '@' in text[0 ..< open]: text = text[open + 1 .. ^2]
+  for prefix in ["By ", "by ", "Von ", "von "]:
+    if text.startsWith(prefix): text = text[prefix.len .. ^1]
+  for separator in [" and ", " und ", " & ", " / ", ";", "|"]:
+    text = text.replace(separator, ",")
+  var lowered: seq[string]
+  for part in text.split(','):
+    let name = part.strip(chars = Whitespace + {'-', ':'})   # "DIE ZEIT: News -"
+    if name.len == 0 or '@' in name or name.runeLen > MaxAuthorChars: continue
+    if name.toLower() in lowered: continue
+    lowered.add(name.toLower())
+    result.add(name)
+
+proc hasAuthor*(headline: Headline, name: string): bool =
+  ## `name` is one of the people in the article's byline (case-insensitive).
+  let wanted = name.toLower()
+  for candidate in authorNames(headline.author):
+    if candidate.toLower() == wanted: return true
 
 proc displayTime*(h: Headline): Time =
   ## The time an article is sorted/shown by: its publish time, else when we first saw it.

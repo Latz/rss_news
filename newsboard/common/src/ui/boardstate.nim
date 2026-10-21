@@ -16,6 +16,7 @@ const
   TooltipMaxWidth* = 380'f32
   TooltipPad* = 12'f32
   MaxTooltipPills* = 5
+  MaxMenuAuthors* = 3            # byline names offered in the context menu (mcAuthor1 .. mcAuthor3)
   TipImageWidth* = 112'i32       # the feed picture in a row's tooltip (cover-cropped)
   TipImageHeight* = 76'i32
   MaxTipImages* = 12
@@ -33,10 +34,12 @@ const
   TickMs* = 60_000       # relative timestamps age
 
 type
-  Hit* = tuple[tab, row, source: int, hero, close, gear, pill: bool, trend: int]
+  Hit* = tuple[tab, row, source: int, hero, close, gear, pill: bool, trend, author: int]
 
   MenuCommand* = enum
-    mcSave, mcDismiss, mcRefresh, mcToggleTop, mcSettings, mcOpenFeeds, mcOpenSettings, mcQuit
+    mcSave, mcDismiss,
+    mcAuthor1, mcAuthor2, mcAuthor3,   ## open the page of the 1st / 2nd / 3rd person in the article's byline
+    mcRefresh, mcToggleTop, mcSettings, mcOpenFeeds, mcOpenSettings, mcQuit
 
   MenuEntry* = object
     separator*: bool
@@ -83,6 +86,9 @@ type
     heroPill*: Box             # the "N Quellen" pill, zero-sized when the hero has a single source
     sourceRects*: seq[Box]
     sourceTargets*: seq[int]   # board index per sourceRects entry
+    authorRects*: seq[Box]     # the hero's byline names (last drawn frame); a click opens that author's page
+    authorTargets*: seq[string]   # name per authorRects entry
+    hoverAuthor*: int          # -1 = none, else the authorRects entry under the pointer
     trend*: ScoreHistory      # persisted by newsboard.nim (trend.json)
     # pictures: the decoded pixels live here, the backend keeps its own copy per url
     heroImageUrl*: string

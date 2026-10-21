@@ -82,8 +82,11 @@ proc drawText*[C](c: var C, font: FontRole, text: string, bounds: Box, brush: Br
 proc breakingLabel*(): string = tr("Breaking")
 
 proc tabLabel*(tab: string): string =
-  ## What a tab shows: the first tab's id and the fallback name are translated, the AI's category names stay.
-  if tab == AllTab: allTabLabel() else: displayCategory(tab)
+  ## What a tab shows: the first tab's id and the fallback name are translated, the AI's category names stay;
+  ## an author page shows the name and the "×" that closes it.
+  if tab == AllTab: allTabLabel()
+  elif tab.isAuthorTab: trf("by {0}", clipTitle(tab.tabAuthor, 28)) & "  ×"
+  else: displayCategory(tab)
 
 proc pillWidthOf*[C](c: var C, font: FontRole, text: string): float32 = measure(c, font, text) + 16
 

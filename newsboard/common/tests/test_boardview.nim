@@ -2,7 +2,7 @@
 
 import std/[times, strutils, tables]
 import unittest2
-import model, i18n
+import model, i18n, config
 import ui/boardview
 
 type RecordingCanvas = object
@@ -125,3 +125,43 @@ suite "view recompute during startup":
     recompute(s)
     check s.board[s.view.hero].title == "Brand new top story"
     check not recomputeHeld
+
+suite "author pages":
+  proc bylineBoard(): BoardState =
+    var s = freshBoard()
+    s.board[0].author = "Jane Doe and Ben Kurz"
+    s.board[2].author = "Jane Doe"
+    s.onSize(640, 520)
+    s
+  test "the hero shows the byline; a click on a name opens that author's page":
+    var s = bylineBoard()
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check s.authorTargets == @["Jane Doe", "Ben Kurz"]
+    let name = s.authorRects[0]
+    s.clickAt(name.x + 2, name.y + 5)
+    check s.activeTab == authorTab("Jane Doe")
+    check s.tabs[1] == authorTab("Jane Doe")
+    var shown = s.view.rows
+    shown.add(s.view.hero)
+    check shown.len == 2 and 0 in shown and 2 in shown
+  test "a click on the open author tab closes it, another tab removes it":
+    var s = bylineBoard()
+    s.openAuthor("Jane Doe")
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    let tab = s.tabRects[1]
+    s.clickAt(tab.x + 2, tab.y + 5)
+    check s.activeTab == AllTab and s.tabs.len == 1
+    s.openAuthor("Jane Doe")
+    s.openAuthor("Ben Kurz")
+    check s.tabs.len == 2 and s.tabs[1] == authorTab("Ben Kurz")
+  test "the context menu offers the byline's names, the menu command opens the page":
+    var s = bylineBoard()
+    let entries = s.menuEntries(0)
+    check entries[2].command == mcAuthor1 and entries[2].label == "Articles by Jane Doe"
+    check entries[3].command == mcAuthor2 and entries[3].label == "Articles by Ben Kurz"
+    check s.menuEntries(1).len == s.menuEntries(-1).len + 3   # no byline, no entry
+    s.runMenuCommand(mcAuthor2, 0)
+    check s.activeTab == authorTab("Ben Kurz")
+    check s.menuEntries(0).len == entries.len - 1   # the open page is not offered again

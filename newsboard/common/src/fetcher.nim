@@ -16,5 +16,5 @@ const DefaultUserAgent* = "Newsboard/1.0"
 
 proc toHeadline*(item: FeedItem): Headline =
   Headline(title: item.title, link: item.link, summary: item.summary, imageUrl: item.imageUrl,
-           body: item.body, feedTitle: item.feedTitle, published: item.published,
+           body: item.body, feedTitle: item.feedTitle, author: item.author, published: item.published,
            publishedTime: item.publishedTime, guid: item.guid, feedUrl: item.feedUrl, feedPos: item.feedPos)

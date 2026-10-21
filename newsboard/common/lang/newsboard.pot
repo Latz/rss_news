@@ -675,6 +675,10 @@ msgid "No stories in this category."
 msgstr ""
 
 #: boarddraw.nim
+msgid "by"
+msgstr ""
+
+#: boarddraw.nim
 msgid "{0} sources"
 msgstr ""
 
@@ -708,12 +712,20 @@ msgstr ""
 msgid "Breaking"
 msgstr ""
 
+#: boardtext.nim
+msgid "by {0}"
+msgstr ""
+
 #: boardview.nim
 msgid "Save – more like this"
 msgstr ""
 
 #: boardview.nim
 msgid "Hide – less like this"
+msgstr ""
+
+#: boardview.nim
+msgid "Articles by {0}"
 msgstr ""
 
 #: boardview.nim

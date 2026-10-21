@@ -69,6 +69,8 @@ proc drawHero[C](c: var C, s: var BoardState) =
   mixin fillRoundedRect, strokeRoundedRect, drawImage
   let card = s.regions.hero
   s.heroTrendRect = Box()
+  s.authorRects.setLen(0)
+  s.authorTargets.setLen(0)
   if s.view.hero < 0:
     if not s.loaded:
       drawSkeleton(c, s)
@@ -101,7 +103,28 @@ proc drawHero[C](c: var C, s: var BoardState) =
     s.heroTrendRect = Box(x: rightEdge - 16, y: cursorY, w: 16, h: 18)
     drawText(c, frSmall, TrendArrow, s.heroTrendRect, brHighlight)
     rightEdge -= 20
-  drawText(c, frSmall, metaText, Box(x: innerX + badgeW + 10, y: cursorY, w: rightEdge - (innerX + badgeW + 10) - 8, h: 18), brOld)
+  # category · time · by <names>: each name opens that author's page
+  let metaX = innerX + badgeW + 10
+  let metaRight = rightEdge - 8
+  let names = authorNames(article.author)
+  if names.len > 0: metaText.add((if metaText.len > 0: "  ·  " else: "") & tr("by"))
+  drawText(c, frSmall, metaText, Box(x: metaX, y: cursorY, w: metaRight - metaX, h: 18), brOld)
+  var nameX = metaX + measure(c, frSmall, metaText) + 5
+  for namePos, name in names:
+    let room = metaRight - nameX
+    if room < 24: break
+    let shown = ellipsize(c, frSmall, name, room)
+    let nameWidth = min(measure(c, frSmall, shown), room)
+    let nameRect = Box(x: nameX, y: cursorY, w: nameWidth, h: 18)
+    if namePos == s.hoverAuthor:
+      fillRoundedRect(c, nameRect.x - 4, nameRect.y, nameRect.x + nameRect.w + 4, nameRect.y + nameRect.h, 8, brGlassHover)
+    drawText(c, frSmall, shown, Box(x: nameX, y: cursorY, w: nameWidth + 2, h: 18), brNormal)
+    s.authorRects.add(nameRect)
+    s.authorTargets.add(name)
+    nameX += nameWidth
+    if namePos < names.high:
+      drawText(c, frSmall, ",", Box(x: nameX, y: cursorY, w: 8, h: 18), brOld)
+      nameX += measure(c, frSmall, ",") + 6
   cursorY += 28
   var showImage = s.heroImage.width > 0 and innerWidth + 32 >= HeroImageMinCardWidth
   var textWidth = innerWidth

@@ -452,6 +452,18 @@ msgstr "Merken – mehr davon"
 msgid "Hide – less like this"
 msgstr "Ausblenden – weniger davon"
 
+#: boardview.nim
+msgid "Articles by {0}"
+msgstr "Artikel von {0}"
+
+#: boardtext.nim
+msgid "by {0}"
+msgstr "von {0}"
+
+#: boarddraw.nim
+msgid "by"
+msgstr "von"
+
 #: app.nim
 msgid "Refresh now"
 msgstr "Jetzt aktualisieren"
