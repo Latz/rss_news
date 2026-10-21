@@ -1,10 +1,38 @@
 [Unit]
 Description=Feed Daemon (fetches and stores RSS feeds for local and remote news apps)
+After=network-online.target
+Wants=network-online.target
 
 [Service]
+Type=notify
+NotifyAccess=main
 ExecStart=%h/.local/bin/feeddaemon run
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=20
+
+# Low priority: a fetch round must not disturb the desktop.
+Nice=10
+IOSchedulingClass=idle
+CPUSchedulingPolicy=idle
+
+# Sandbox. The daemon only writes its data directory (db, log, tokens, tls) and the socket in
+# $XDG_RUNTIME_DIR; it talks to unix sockets and the network.
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=%h/.local/share/feeddaemon
+PrivateTmp=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+MemoryMax=512M
 
 [Install]
 WantedBy=default.target

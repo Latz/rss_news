@@ -61,6 +61,7 @@ proc cmdRun(args: seq[string]) =
   signal(SIGINT, onSignal)
   signal(SIGTERM, onSignal)
   signal(SIGPIPE, SIG_IGN)
+  limitArenas()
   createDir(dataDir())
   discard chmod(dataDir().cstring, 0o700)
   logLine("feeddaemon starting, data in " & dataDir())
@@ -71,6 +72,7 @@ proc cmdRun(args: seq[string]) =
   if port > 0 and cert.len == 0 and not isLoopback(host) and not insecure:
     quit "refusing plain HTTP on " & host & ": run `feeddaemon cert create` first (or pass --insecure-http)"
   runServers(socketPath(), host, port, cert, key)
+  sdNotify("STOPPING=1")
   logLine("stopping")
   joinScheduler()
 

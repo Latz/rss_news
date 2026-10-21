@@ -44,11 +44,25 @@ proc waitFetch(onBatch: BatchProc): bool =
     sleepUnlessWoken(250)
     if stopped: sleep(200)
 
+when defined(linux) and not defined(musl):
+  proc malloc_trim(pad: csize_t): cint {.importc, header: "<malloc.h>".}
+  proc mallopt(param, value: cint): cint {.importc, header: "<malloc.h>".}
+  var M_ARENA_MAX {.importc, header: "<malloc.h>".}: cint
+
+proc limitArenas*() =
+  ## glibc gives every thread its own malloc arena; the fetch workers would leave up to 8 of them behind.
+  when declared(M_ARENA_MAX): discard mallopt(M_ARENA_MAX, 2)
+
+proc trimHeap() =
+  ## Hands freed heap pages (TLS and parser buffers of a fetch round) back to the OS while idle.
+  when declared(malloc_trim): discard malloc_trim(0)
+
 proc ms(since: MonoTime): int64 = (getMonoTime() - since).inMilliseconds
 
-proc fetchPhase() =
+proc fetchPhase(): bool =
+  ## true if feeds were fetched (the idle round can then skip the heap trim).
   let (due, _) = storeDueFeeds()
-  if due.len == 0: return
+  if due.len == 0: return false
   var urls: seq[string]
   let days = retentionDays()
   var policy = FetchPolicy(timeoutSec: FetchTimeoutSec, maxItemsPerFeed: 60, maxAgeSeconds: int(maxAgeSeconds(days)),
@@ -77,7 +91,7 @@ proc fetchPhase() =
   if not fetchAllAsync(urls, states, seen, policy, notifyWake, 0):
     logLine("fetcher busy, retrying after the feed interval")
     storeTouch(urls)
-    return
+    return false
   var stats: FetchStats
   var done: seq[FeedResult]
   var ingestMs = 0'i64
@@ -120,6 +134,7 @@ proc fetchPhase() =
   if done.len < urls.len: msg.add ", " & $(urls.len - done.len) & " skipped (backoff)"
   logLine(msg & ", " & $stats.fresh & " new article(s); ms: load " & $loadMs & ", fetch " & $fetchMs &
           ", ingest " & $ingestMs & ", save " & $saveMs & ", prune " & $pruneMs)
+  true
 
 proc schedulerBody() =
   try:
@@ -129,10 +144,12 @@ proc schedulerBody() =
   except CatchableError as e: logLine("prune failed: " & e.msg)
   while not stopping():
     var failed = false
-    try: fetchPhase()
+    var worked = false
+    try: worked = fetchPhase()
     except CatchableError as e:
       failed = true
       logLine("fetch phase failed: " & e.msg)
+    if worked: trimHeap()
     var ms = -1'i64
     try:
       let (due, feedMs) = storeDueFeeds()

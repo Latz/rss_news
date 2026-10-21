@@ -6,7 +6,7 @@
 ##                GET  /events  Server-Sent Events push, `?after_id=N` or Last-Event-ID resumes
 ##                GET  /health  unauthenticated liveness
 ## HTTP is plain on loopback; with a cert + key (feeddaemon cert create) it serves HTTPS and may bind to the LAN.
-import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times, tables]
+import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times, tables, monotimes]
 import ./[common, registry, feedstore, api]
 
 const
@@ -14,7 +14,6 @@ const
   MaxHeaderLines = 64
   ReadTimeoutMs = 10_000
   HeartbeatMs = 30_000
-  PollMs = 500
   FailLogEveryS = 60.0
 
 var lastFailLog: Table[string, float] # client ip -> time of its last logged connection failure
@@ -34,10 +33,22 @@ type Streamer = proc(event: JsonNode): Future[void] {.closure, gcsafe.}
 
 # -- Push stream (shared by the socket and SSE) --------------------------------------------
 
+var dataWaiters {.threadvar.}: seq[Future[void]] # push streams waiting for news; completed by the dataFd callback
+
+proc startDataPump() =
+  ## Completes the waiting push streams when the scheduler rings dataFd (bumpData), so an idle stream costs no polling.
+  register(AsyncFD(dataFd))
+  addRead(AsyncFD(dataFd), proc (fd: AsyncFD): bool {.closure, gcsafe.} =
+    drainFd(dataFd)
+    let ws = move dataWaiters
+    for f in ws:
+      if not f.finished: f.complete()
+    false)
+
 proc watchLoop(label: string, appId: string, afterId: int64, send: Streamer, heartbeat: proc(): Future[void] {.closure, gcsafe.}) {.async.} =
   var last = afterId
   var gen = -1
-  var idleMs = 0
+  var lastBeat = getMonoTime()
   while not stopping():
     let g = dataGeneration()
     if g != gen:
@@ -47,11 +58,18 @@ proc watchLoop(label: string, appId: string, afterId: int64, send: Streamer, hea
         await send(%*{"event": "new_articles", "count": count, "latest_id": maxId, "after_id": last})
         logLine(label & ": push new_articles count=" & $count & " latest_id=" & $maxId)
         last = maxId
-        idleMs = 0
-    await sleepAsync(PollMs)
-    idleMs += PollMs
-    if idleMs >= HeartbeatMs:
-      idleMs = 0
+        lastBeat = getMonoTime()
+    # nothing between this check and the registration can run the dataFd callback, so no bump is lost
+    if dataGeneration() != gen: continue
+    let left = HeartbeatMs - int((getMonoTime() - lastBeat).inMilliseconds)
+    if left > 0:
+      let waiter = newFuture[void]("watchLoop")
+      dataWaiters.add waiter
+      if not await withTimeout(waiter, left):
+        let i = dataWaiters.find(waiter)
+        if i >= 0: dataWaiters.delete(i)
+    if (getMonoTime() - lastBeat).inMilliseconds >= HeartbeatMs:
+      lastBeat = getMonoTime()
       await heartbeat()
 
 # -- Unix socket ---------------------------------------------------------------------------------
@@ -212,8 +230,13 @@ proc runHttp(host: string, port: int, certFile, keyFile: string) {.async.} =
 
 proc runServers*(unixPath, httpHost: string, httpPort: int, certFile = "", keyFile = "") =
   ## Blocks until a stop is requested.
+  startDataPump()
   asyncCheck runUnix(unixPath)
   if httpPort > 0: asyncCheck runHttp(httpHost, httpPort, certFile, keyFile)
+  sdNotify("READY=1") # both listeners are bound here: a failed bind would already have raised from asyncCheck
+  # wake on stop through its eventfd instead of polling for the flag
+  register(AsyncFD(stopFdValue()))
+  addRead(AsyncFD(stopFdValue()), proc (fd: AsyncFD): bool {.closure, gcsafe.} = true)
   while not stopping():
-    poll(200)
+    poll(-1)
   removeFile(unixPath)
