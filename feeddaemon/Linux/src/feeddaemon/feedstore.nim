@@ -6,8 +6,9 @@
 ## subscriber through `articles` (pull by id cursor). `ack` only advances the app's read cursor;
 ## it never deletes anything. Local apps and remote clients both use the same cursors.
 ##
-## Every proc opens its own short-lived connection under one lock: simple, thread-safe, and nothing
-## stays resident while the daemon is idle. Pragmas and the schema are applied once per process.
+## Every proc runs under one lock on one connection that stays open: closing a WAL database after a
+## write checkpoints and syncs it (~100x the cost of the write itself), and that happened once per
+## ingest batch / status / cursor update. Idle cost is the open file handle and SQLite's small page cache.
 import std/[json, sets, locks, times, os, tables]
 import feedcore/[types, identity]
 import sqlite
@@ -125,12 +126,13 @@ template eachRow(db: PDb, sql: string, args: openArray[Arg], st, body: untyped) 
   finally:
     finalize(st)
 
-var schemaReady = false   # guarded by storeLock; the file setup below runs once per process
+var storeDb: PDb   # guarded by storeLock; opened on first use and kept for the life of the process
 
 proc prepareStore(db: PDb) =
-  ## One-time file setup (journal mode and the schema persist in the file; synchronous is per connection).
+  ## One-time setup of the connection and the file (journal mode and the schema persist in the file,
+  ## synchronous is per connection).
   # auto_vacuum only takes effect on a new file; it lets prune() give disk space back
-  db.exec("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL;")
+  db.exec("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
   db.exec(Schema)
   if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='ckey'") == 0:
     db.exec("ALTER TABLE seen ADD COLUMN ckey TEXT NOT NULL DEFAULT ''") # filled as the feeds are fetched again
@@ -138,16 +140,16 @@ proc prepareStore(db: PDb) =
 template withStore(db, body: untyped) =
   {.cast(gcsafe).}:
     withLock storeLock:
-      createDir(dataDir())
-      let db = openDb(dataDir() / "store.db")
-      try:
-        db.exec("PRAGMA synchronous=NORMAL;")
-        if not schemaReady:
-          prepareStore(db)
-          schemaReady = true
-        body
-      finally:
-        close(db)
+      if storeDb.isNil:
+        createDir(dataDir())
+        let opened = openDb(dataDir() / "store.db")
+        try: prepareStore(opened)
+        except CatchableError:
+          close(opened)
+          raise
+        storeDb = opened
+      let db = storeDb
+      body
 
 proc nowSec(): int64 = getTime().toUnix
 
