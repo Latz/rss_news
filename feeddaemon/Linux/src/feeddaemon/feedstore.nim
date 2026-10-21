@@ -290,6 +290,17 @@ proc storeForce*(appId: string): int =
       if appId.len == 0: db.run("UPDATE feeds SET last_fetch=0 WHERE orphan_since=0")
       else: db.run("UPDATE feeds SET last_fetch=0 WHERE url IN (SELECT url FROM subscriptions WHERE app_id=?1)", a(appId))
 
+proc storeForceUrls*(urls: seq[string]): int =
+  ## Makes just these feeds due now (like storeForce, but by URL); returns how many exist.
+  withStore(db):
+    db.exec("BEGIN")
+    let upd = db.prepare("UPDATE feeds SET last_fetch=0 WHERE url=?1 AND orphan_since=0")
+    try:
+      for u in urls: result += db.runPrepared(upd, a(u))
+    finally:
+      finalize(upd)
+    db.exec("COMMIT")
+
 proc storeTouch*(urls: seq[string]) =
   ## Marks fetch attempts (also failed ones) so a broken feed is retried after its interval, not in a loop.
   withStore(db):

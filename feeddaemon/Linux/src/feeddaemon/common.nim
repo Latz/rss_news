@@ -49,13 +49,100 @@ proc dataGeneration*(): int = dataGen.load()
 
 proc drainFd*(fd: cint) = discard drain(fd)
 
+# Long sleeps run on a CLOCK_BOOTTIME timerfd: poll(2)'s timeout counts CLOCK_MONOTONIC, which stands
+# still while the machine is suspended, so after a resume the scheduler would oversleep by the time
+# it was asleep. A boottime timer has expired by then and fires right at the resume.
+type ItimerSpec {.importc: "struct itimerspec", header: "<sys/timerfd.h>".} = object
+  it_interval, it_value: Timespec
+proc timerfd_create(clockid, flags: cint): cint {.importc, header: "<sys/timerfd.h>".}
+proc timerfd_settime(fd, flags: cint, newValue: ptr ItimerSpec, oldValue: pointer): cint {.importc, header: "<sys/timerfd.h>".}
+var
+  CLOCK_BOOTTIME {.importc, header: "<time.h>".}: cint
+  TFD_NONBLOCK {.importc, header: "<sys/timerfd.h>".}: cint
+  TFD_CLOEXEC {.importc, header: "<sys/timerfd.h>".}: cint
+const BoottimeSleepMs {.intdefine.} = 60_000 # shorter sleeps are not worth a timer; their suspend skew is below the sleep itself
+
+var
+  sleepTimer {.threadvar.}: cint   # created on first use by the scheduler thread, the only sleeper
+  sleepTimerReady {.threadvar.}: bool
+
+# Network changes: a netlink route socket told about new addresses (DHCP lease, Wi-Fi/VPN up, resume),
+# which is when feeds that failed while offline are worth retrying at once.
+const
+  NetlinkRoute = 0.cint
+  RtmgrpIpv4Ifaddr = 0x10'u32
+  RtmgrpIpv6Ifaddr = 0x100'u32
+  RtmNewAddr = 20'u16
+type SockaddrNl = object
+  family: uint16
+  pad: uint16
+  pid: uint32
+  groups: uint32
+type NlMsgHdr = object
+  len: uint32
+  mtype: uint16
+  flags: uint16
+  seq: uint32
+  pid: uint32
+
+proc openNetlink(): cint =
+  result = cint(socket(cint(16), SOCK_RAW or SOCK_CLOEXEC or O_NONBLOCK, NetlinkRoute)) # AF_NETLINK
+  if result < 0: return -1
+  var sa = SockaddrNl(family: 16, groups: RtmgrpIpv4Ifaddr or RtmgrpIpv6Ifaddr)
+  if bindSocket(SocketHandle(result), cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) != 0:
+    discard close(result)
+    return -1
+
+let netFd = openNetlink() # -1 if unavailable: the daemon then simply does not react to network changes
+var netUp: Atomic[bool]
+
+proc drainNetlink*() =
+  ## Reads every queued address message; sets the "network up" flag if one announced a new address.
+  if netFd < 0: return
+  var buf: array[8192, byte]
+  while true:
+    let n = read(netFd, addr buf[0], buf.len)
+    if n <= 0: return
+    var off = 0
+    while off + sizeof(NlMsgHdr) <= n:
+      let h = cast[ptr NlMsgHdr](addr buf[off])
+      if h.mtype == RtmNewAddr: netUp.store(true)
+      if h.len < sizeof(NlMsgHdr).uint32: break
+      off += int((h.len + 3) and not 3'u32)
+
+proc takeNetUp*(): bool = netUp.exchange(false)
+
 proc sleepUnlessWoken*(ms: int64, wake = true) =
-  ## Sleeps up to `ms` (-1 = indefinitely); returns early on stop or, if `wake`, on signalWake.
+  ## Sleeps up to `ms` (-1 = indefinitely); returns early on stop or, if `wake`, on signalWake or a
+  ## new network address (see takeNetUp).
   if stopping(): return
-  var fds = [TPollfd(fd: stopFd, events: POLLIN), TPollfd(fd: wakeFd, events: POLLIN)]
-  let n = if wake: 2 else: 1
-  discard poll(addr fds[0], Tnfds(n), cint(min(ms, int64(high(cint)))))
-  if wake: discard drain(wakeFd)
+  var fds: array[4, TPollfd]
+  fds[0] = TPollfd(fd: stopFd, events: POLLIN)
+  var n = 1
+  if wake:
+    fds[n] = TPollfd(fd: wakeFd, events: POLLIN)
+    inc n
+    if netFd >= 0:
+      fds[n] = TPollfd(fd: netFd, events: POLLIN)
+      inc n
+  var timeout = cint(min(ms, int64(high(cint))))
+  var timerIdx = -1
+  if ms >= BoottimeSleepMs:
+    if not sleepTimerReady:
+      sleepTimer = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK or TFD_CLOEXEC)
+      sleepTimerReady = true
+    if sleepTimer >= 0:
+      var spec = ItimerSpec(it_value: Timespec(tv_sec: posix.Time(ms div 1000), tv_nsec: clong((ms mod 1000) * 1_000_000)))
+      if timerfd_settime(sleepTimer, 0, addr spec, nil) == 0:
+        timerIdx = n
+        fds[n] = TPollfd(fd: sleepTimer, events: POLLIN)
+        inc n
+        timeout = -1
+  discard poll(addr fds[0], Tnfds(n), timeout)
+  if timerIdx >= 0: discard drain(sleepTimer)
+  if wake:
+    discard drain(wakeFd)
+    drainNetlink()
 
 proc sdNotify*(state: string) =
   ## systemd readiness protocol: one datagram to $NOTIFY_SOCKET (a path, or "@name" for the abstract namespace).

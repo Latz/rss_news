@@ -136,6 +136,16 @@ proc fetchPhase(): bool =
           ", ingest " & $ingestMs & ", save " & $saveMs & ", prune " & $pruneMs)
   true
 
+proc retryFailed() =
+  ## The network just came (back): feeds that failed while it was down are retried now instead of
+  ## after their interval and the growing error backoff. Disabled feeds (repeated 404) stay as they are.
+  var urls: seq[string]
+  for url, st in loadFeedStates(dataDir() / "feedstate.json"):
+    if st.consecutiveErrorCount > 0 and not st.disabled: urls.add url
+  if urls.len == 0: return
+  let n = storeForceUrls(urls)
+  if n > 0: logLine("network is up: retrying " & $n & " failed feed(s)")
+
 proc schedulerBody() =
   try:
     storePrune() # e.g. articles that outlived retention_days while the daemon was stopped
@@ -145,6 +155,12 @@ proc schedulerBody() =
   while not stopping():
     var failed = false
     var worked = false
+    if takeNetUp():
+      sleepUnlessWoken(2000, wake = false) # let the address/route/DNS settle, then forget the burst of events
+      drainNetlink()
+      discard takeNetUp()
+      try: retryFailed()
+      except CatchableError as e: logLine("retry after network change failed: " & e.msg)
     try: worked = fetchPhase()
     except CatchableError as e:
       failed = true
