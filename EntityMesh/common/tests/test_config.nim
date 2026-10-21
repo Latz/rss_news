@@ -36,6 +36,18 @@ suite "settings":
     let s = loadSettings()
     check s.seenUntil == 1_800_000_000 and s.theme == 2
 
+  test "the view (types, relations, list order) round-trips; without it the defaults apply":
+    reset()
+    check not loadSettings().viewSaved
+    saveView(@["ORG", "AUTHOR"], @["COOPERATION"], true)
+    saveSeenUntil(5)
+    let s = loadSettings()
+    check s.viewSaved and s.types == @["ORG", "AUTHOR"] and s.rels == @["COOPERATION"] and s.listRise
+    check s.seenUntil == 5
+    saveView(@[], @[], false)
+    let e = loadSettings()
+    check e.viewSaved and e.types.len == 0 and not e.listRise   # everything switched off is a choice, too
+
   test "out-of-range or odd values are clamped / ignored":
     reset()
     saveGlass(true, 7.0)

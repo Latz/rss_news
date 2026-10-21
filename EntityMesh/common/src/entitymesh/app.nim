@@ -8,7 +8,7 @@
 ## (drawing primitives). The window is event driven: while the layout is moving every frame asks for the next one
 ## (requestRedraw), once it has settled nothing is drawn and the process idles at 0% CPU.
 import std/[math, strutils, unicode, times, os, algorithm, tables, sets]
-import ./[timeline, clustering, listview, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
+import ./[timeline, clustering, listview, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay, hints]
 import entitymesh/[platform, gfx, settingsdlg]        # per platform (Windows/src, Linux/src)
 
 const
@@ -61,7 +61,7 @@ type
   P2 = tuple[x, y: float32]
 
   HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkLimit, hkBack, hkCrumb, hkGear, hkTheme, hkOrder, hkNew,
-             hkStar, hkWatch, hkWatchItem
+             hkStar, hkWatch, hkWatchItem, hkLinks, hkLinkItem, hkMerges, hkMergeYes, hkMergeNo
   Hit = object
     r: Box
     kind: HitKind
@@ -196,6 +196,10 @@ var
   watchSeenRow = 0'i64               # events above this row have not been looked at
   watchKnown = false                 # the first umWatch has come (later ones may call for attention)
   watchOn = false                    # the list of watch events is open (the star top right)
+  novel: seq[int32]                  # edges between big entities that are new in the last 48 h (hints.novelLinks)
+  linksOn = false                    # their list is open (✦)
+  merges: seq[MergeHint]             # probable duplicates of the snapshot (worker: hints.mergeHints)
+  mergesOn = false                   # their list is open (⇄)
   egoSelId = -1'i64                  # the entity the neighbourhood was last laid out for ...
   egoStart = 0'i64                   # ... when the transition to it began (ms)
   egoPrev: seq[EgoItem]              # what was drawn in the last frame ...
@@ -603,12 +607,22 @@ proc gotoCrumb(k: int) =
   requestRedraw()
 
 # ---- painting -------------------------------------------------------------------------------------------------------
+proc saveViewNow() =
+  ## The chips and the list order are kept in settings.json and come back on the next start.
+  var types, rels: seq[string]
+  for t in EntityType:
+    if typeOn[t]: types.add typeNames[t]
+  for k in RelKind:
+    if relOn[k]: rels.add relNames[k]
+  saveView(types, rels, listOrder == loRise)
+
 proc setListOrder(o: ListOrder) =
   ## The entity list by strength or by how much the entities are rising (only in the list view; a search ranks by name).
   if o == listOrder: return
   listOrder = o
   listDirty = true
   listTop = 0
+  saveViewNow()
   status = if o == loRise: "List: rising in the last 48 h (A)" else: "List: strongest entities (A)"
   requestRedraw()
 
@@ -728,44 +742,112 @@ proc drawLimitStepper() =
     if ok: hits.add Hit(r: rect(bx, r.top, 24, r.bottom - r.top), kind: hkLimit, idx: k)
   drawText($shownNodes(), fLabelB, rect(r.left + 96, r.top + 4, 72, 18), theme.text)
 
-proc watchBadgeBox(): Box =
-  let r = limitGeometry()
-  let label = if unseenEvents() > 0: "★ " & $unseenEvents() else: "★"
-  let w = approxW(label, 12) + 24
-  rect(r.left - 8 - w, r.top, w, r.bottom - r.top)
+proc closeDrops() =
+  watchOn = false; linksOn = false; mergesOn = false
 
-proc drawWatch() =
-  ## Top right, left of the node stepper: a star with the number of unseen events of the watched entities; a click
-  ## opens their list (a click on an event opens the article).
-  if watched.len == 0 and watchEvents.len == 0: return
-  let b = watchBadgeBox()
-  let unseen = unseenEvents()
-  fill(b, 13, if unseen > 0: withAlpha(theme.fresh, 0.22'f32) else: withAlpha(theme.dim, 0.09'f32))
-  drawText(if unseen > 0: "★ " & $unseen else: "★", fLabelB, rect(b.left, b.top + 4, b.right - b.left, 18),
-           if unseen > 0: theme.text else: theme.faint)
-  hits.add Hit(r: b, kind: hkWatch)
-  if not watchOn: return
-  const rowH = 44'f32
-  let w = 380'f32
-  let x = max(8'f32, b.right - w)
-  let y = b.bottom + 6
-  let rows = min(watchEvents.len, 10)
+proc dropBox(anchor: Box, w: float32, rows: int, rowH: float32): Box =
+  ## The open list under a badge of the header (right-aligned to it, inside the window).
   let h = 34'f32 + (if rows == 0: 24'f32 else: rowH * float32(rows))
-  fill(rect(x, y, w, h), 12, theme.tipBg)
-  stroke(rect(x, y, w, h), 12, 1, theme.tipBorder)
-  drawT("WATCHED · " & $watched.len & (if watched.len == 1: " entity" else: " entities"), fSmall, x + 14, y + 10, w - 28, 16, theme.faint)
-  if rows == 0:
-    drawT("nothing new yet: cooperations, takeovers and criticism show up here", fSmall, x + 14, y + 30, w - 28, 16, theme.dim)
-  for k in 0 ..< rows:
-    let e = watchEvents[k]
-    let ry = y + 30 + rowH * float32(k)
-    let r = rect(x + 4, ry, w - 8, rowH - 2)
-    let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
-    if over: fill(r, 8, withAlpha(theme.dim, 0.12'f32))
-    fillCircle(x + 16, ry + 11, 3.5, theme.rel[e.kind])
-    drawT(clip(eventText(e), 46), fBody, x + 26, ry + 2, w - 40, 18, if e.row > watchSeenRow: theme.text else: theme.dim)
-    drawT(clip(e.title, 52) & " · " & ago(e.publishedAt), fSmall, x + 26, ry + 21, w - 40, 16, theme.faint)
-    hits.add Hit(r: r, kind: hkWatchItem, url: e.url)
+  let x = max(8'f32, anchor.right - w)
+  rect(x, anchor.bottom + 6, w, h)
+
+proc drawDropFrame(d: Box, title, empty: string, rows: int) =
+  fill(d, 12, theme.tipBg)
+  stroke(d, 12, 1, theme.tipBorder)
+  drawT(title, fSmall, d.left + 14, d.top + 10, d.right - d.left - 28, 16, theme.faint)
+  if rows == 0: drawT(empty, fSmall, d.left + 14, d.top + 30, d.right - d.left - 28, 16, theme.dim)
+
+proc shownLinks(): seq[int32] =
+  ## The new links between big entities whose both ends are shown (type chips).
+  for ei in novel:
+    let e = g.edges[ei]
+    if int(e.a) < shown.len and int(e.b) < shown.len and shown[e.a] and shown[e.b]: result.add ei
+
+proc drawBadges() =
+  ## Top right, left of the node stepper, right to left: the watch list (a star with the number of unseen events),
+  ## new links between big entities (✦), probable duplicates (⇄). A click opens the list below the badge.
+  var right = limitGeometry().left - 8
+  let r0 = limitGeometry()
+  proc badge(label: string, hot, open: bool, kind: HitKind): Box =
+    let w = approxW(label, 12) + 24
+    result = rect(right - w, r0.top, w, r0.bottom - r0.top)
+    right = result.left - 8
+    fill(result, 13, if hot: withAlpha(theme.fresh, 0.22'f32) elif open: withAlpha(theme.dim, 0.20'f32)
+                     else: withAlpha(theme.dim, 0.09'f32))
+    drawText(label, fLabelB, rect(result.left, result.top + 4, result.right - result.left, 18),
+             if hot or open: theme.text else: theme.faint)
+    hits.add Hit(r: result, kind: kind)
+  var watchB, linksB, mergesB: Box
+  let unseen = unseenEvents()
+  let hasWatch = watched.len > 0 or watchEvents.len > 0
+  if hasWatch: watchB = badge(if unseen > 0: "★ " & $unseen else: "★", unseen > 0, watchOn, hkWatch)
+  let links = shownLinks()
+  if links.len > 0: linksB = badge("✦ " & $links.len, false, linksOn, hkLinks)
+  if merges.len > 0: mergesB = badge("⇄ " & $merges.len, false, mergesOn, hkMerges)
+  const rowH = 44'f32
+  if watchOn and hasWatch:
+    let rows = min(watchEvents.len, 10)
+    let d = dropBox(watchB, 380, rows, rowH)
+    drawDropFrame(d, "WATCHED · " & $watched.len & (if watched.len == 1: " entity" else: " entities"),
+                  "nothing new yet: cooperations, takeovers and criticism show up here", rows)
+    for k in 0 ..< rows:
+      let e = watchEvents[k]
+      let ry = d.top + 30 + rowH * float32(k)
+      let r = rect(d.left + 4, ry, d.right - d.left - 8, rowH - 2)
+      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
+      if over: fill(r, 8, withAlpha(theme.dim, 0.12'f32))
+      fillCircle(d.left + 16, ry + 11, 3.5, theme.rel[e.kind])
+      drawT(clip(eventText(e), 46), fBody, d.left + 26, ry + 2, 340, 18, if e.row > watchSeenRow: theme.text else: theme.dim)
+      drawT(clip(e.title, 52) & " · " & ago(e.publishedAt), fSmall, d.left + 26, ry + 21, 340, 16, theme.faint)
+      hits.add Hit(r: r, kind: hkWatchItem, url: e.url)
+  if linksOn and links.len > 0:
+    let rows = min(links.len, 10)
+    let d = dropBox(linksB, 380, rows, rowH)
+    drawDropFrame(d, "NEW LINKS · named together for the first time in 48 h", "", rows)
+    for k in 0 ..< rows:
+      let e = g.edges[links[k]]
+      let ry = d.top + 30 + rowH * float32(k)
+      let r = rect(d.left + 4, ry, d.right - d.left - 8, rowH - 2)
+      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
+      if over: fill(r, 8, withAlpha(theme.dim, 0.12'f32))
+      fillCircle(d.left + 16, ry + 11, 3.5, theme.node[g.info[e.a].kind])
+      let na = clip(g.info[e.a].name, 20)
+      drawT(na, fBody, d.left + 26, ry + 2, 170, 18, theme.text)
+      let ax = d.left + 26 + approxW(na, 13) + 8
+      drawT("–", fBody, ax, ry + 2, 14, 18, theme.faint)
+      fillCircle(ax + 20, ry + 11, 3.5, theme.node[g.info[e.b].kind])
+      drawT(clip(g.info[e.b].name, 20), fBody, ax + 28, ry + 2, 170, 18, theme.text)
+      drawT(relLabels[e.kind] & " · first " & ago(e.first), fSmall, d.left + 26, ry + 21, 340, 16, theme.faint)
+      hits.add Hit(r: r, kind: hkLinkItem, idx: int(links[k]))
+  if mergesOn and merges.len > 0:
+    let rows = min(merges.len, 10)
+    let d = dropBox(mergesB, 400, rows, rowH)
+    drawDropFrame(d, "PROBABLY THE SAME · merging cannot be undone", "", rows)
+    for k in 0 ..< rows:
+      let m = merges[k]
+      let ry = d.top + 30 + rowH * float32(k)
+      drawT(clip(m.dropName, 20) & "  →  " & clip(m.keepName, 22), fBody, d.left + 14, ry + 2, 270, 18, theme.text)
+      let why = case m.reason
+        of "surname": "a lone surname of this person"
+        of "genitive": "an -s form of this name (genitive or plural)"
+        else: "the same name, spelt differently"
+      drawT(why, fSmall, d.left + 14, ry + 21, 260, 16, theme.faint)
+      for (label, kind, bx) in [("merge", hkMergeYes, d.right - 118), ("no", hkMergeNo, d.right - 52)]:
+        let br = rect(bx, ry + 6, (if kind == hkMergeYes: 58'f32 else: 40'f32), 24)
+        let over = mouseX >= br.left and mouseX <= br.right and mouseY >= br.top and mouseY <= br.bottom
+        fill(br, 12, withAlpha(if kind == hkMergeYes: theme.fresh else: theme.dim, if over: 0.35'f32 else: 0.16'f32))
+        drawText(label, fLabel, rect(br.left, br.top + 5, br.right - br.left, 16), theme.text)
+        hits.add Hit(r: br, kind: kind, idx: k)
+
+proc answerMerge(k: int, yes: bool) =
+  ## The user's verdict on merge hint k (the list in the ⇄ badge, or the line in the panel).
+  if k < 0 or k >= merges.len: return
+  let m = merges[k]
+  sendCmd(Cmd(kind: if yes: ckMerge else: ckMergeNo, ids: @[m.keep, m.drop]))
+  status = if yes: "Merging " & m.dropName & " into " & m.keepName & "…" else: m.dropName & " and " & m.keepName & " stay apart"
+  merges.delete(k)                                        # gone at once; the next snapshot agrees
+  if merges.len == 0: mergesOn = false
+  requestRedraw()
 
 proc toggleWatch(i: int) =
   if i < 0 or i >= g.n: return
@@ -777,6 +859,7 @@ proc toggleWatch(i: int) =
   requestRedraw()
 
 proc openWatch(on: bool) =
+  closeDrops()
   watchOn = on
   if on and watchEvents.len > 0 and watchEvents[0].row > watchSeenRow:
     watchSeenRow = watchEvents[0].row                      # the row marks stay until the list is closed
@@ -811,7 +894,7 @@ const helpSections: array[3, tuple[title: string, rows: seq[(string, string)]]] 
                     ("/", "search the list"), ("A", "order: strongest / rising in the last 48 h"), ("new n", "only what is new since you last closed the window"), ("Enter", "select the first hit"), ("Esc", "clear the search, then leave it"),
                     ("Backspace", "back to the previous entity"), ("hover", "a headline shows its description"),
                     ("drag", "timeline: ends, band, or a new period"), ("dbl-click", "timeline: all days")]),
-  ("General", @[("F1  H", "this window"), ("W", "watch the selected entity (★ top right: news of it)"), ("T", "theme: automatic / light / dark"), ("G", "frosted glass on / off"),
+  ("General", @[("F1  H", "this window"), ("W", "watch the selected entity (★ top right: news of it)"), ("✦ ⇄", "top right: new links between big entities / duplicates to merge"), ("T", "theme: automatic / light / dark"), ("G", "frosted glass on / off"),
                 ("Ctrl+wheel", "strength of the glass"), ("R  F5", "fetch the feeds again"), ("N", "load more entities (wraps round)"), ("- +", "fewer / more nodes (top right, or wheel)"),
                 ("V", "switch between the list and the full graph"), ("Esc", "leave a selection")]),
   ("Full graph (V)", @[("wheel", "zoom"), ("drag", "pan, or move a node"), ("click", "select"),
@@ -1811,6 +1894,19 @@ proc drawPanel() =
   if detail.kind == umDetail and detail.aliases.len > 0:
     drawT("also: " & clip(detail.aliases.join(", "), 44), fSmall, x, y, w, 16, theme.faint)
     y += 20
+  for k, m in merges:                                     # a probable duplicate of this entity: merge it here
+    if m.keep != n.id and m.drop != n.id: continue
+    let other = if m.keep == n.id: m.dropName else: m.keepName
+    let q = "Same as " & clip(other, 22) & "?"
+    drawT(q, fSmall, x, y + 3, w - 110, 16, theme.fresh)
+    for (label, kind, bx) in [("merge", hkMergeYes, x + w - 100), ("no", hkMergeNo, x + w - 36)]:
+      let br = rect(bx, y, (if kind == hkMergeYes: 56'f32 else: 36'f32), 22)
+      let over = mouseX >= br.left and mouseX <= br.right and mouseY >= br.top and mouseY <= br.bottom
+      fill(br, 11, withAlpha(if kind == hkMergeYes: theme.fresh else: theme.dim, if over: 0.35'f32 else: 0.16'f32))
+      drawText(label, fLabel, rect(br.left, br.top + 4, br.right - br.left, 16), theme.text)
+      hits.add Hit(r: br, kind: kind, idx: k)
+    y += 28
+    break
   y += 6
   drawT("RELATIONS", fSmall, x, y, w, 16, theme.faint)
   y += 20
@@ -1836,6 +1932,31 @@ proc drawPanel() =
     drawT("+ " & $(rows.len - 9) & " more", fSmall, x, y, w, 16, theme.faint)
     y += 18
   y += 10
+  if detail.kind == umDetail and detail.srcTotal > 0:
+    # the media spectrum: who reports on it, one stacked bar and the biggest outlets below it
+    drawT("SOURCES · " & $detail.srcTotal & " articles", fSmall, x, y, w, 16, theme.faint)
+    y += 20
+    var bx = x
+    for k, n in detail.srcCounts:
+      let sw = w * float32(n) / float32(detail.srcTotal)
+      fill(rect(bx, y, max(1'f32, sw - 1.5'f32), 6), 2, theme.cluster[k mod theme.cluster.len])
+      bx += sw
+    if bx < x + w - 1: fill(rect(bx, y, x + w - bx, 6), 2, withAlpha(theme.dim, 0.18'f32))
+    y += 12
+    var lx = x
+    var lines = 1
+    for k, d in detail.srcDomains:
+      let label = clip(d, 22) & " " & $detail.srcCounts[k]
+      let lw = approxW(label, 11) + 18
+      if lx + lw > x + w and lx > x:
+        if lines == 2: break
+        inc lines
+        lx = x
+        y += 17
+      fillCircle(lx + 4, y + 8, 3.5, theme.cluster[k mod theme.cluster.len])
+      drawT(label, fSmall, lx + 11, y, lw, 16, theme.dim)
+      lx += lw
+    y += 26
   let nowT = getTime().toUnix
   let inside = if detail.kind == umDetail: headlinesInRange(nowT) else: 0
   drawT("HEADLINES" & (if detail.kind == umDetail and inside != detail.headlines.len: " · " & $inside & " of " & $detail.headlines.len else: ""),
@@ -2076,7 +2197,7 @@ proc paint() =
   drawHelpButton()
   drawThemeButton()
   drawLimitStepper()
-  drawWatch()
+  drawBadges()
   drawHelp()
   lap(5)
   if not endFrame(): requestRedraw()                   # the target was lost: draw again on a new one
@@ -2162,6 +2283,9 @@ proc appUiMsg*() =
         nameLow[i] = foldName(g.info[i].name)
         labelName[i] = clip(g.info[i].name, 34)
         labelLen[i] = float32(labelName[i].runeLen)
+      novel = novelLinks(g.info, g.edges, getTime().toUnix - 48 * 3600)
+      merges = m.snap.merges
+      if merges.len == 0: mergesOn = false
       var heats: seq[float32]
       for i in 0 ..< g.n: heats.add g.info[i].heat
       heats.sort()
@@ -2210,6 +2334,7 @@ proc toggleType(t: int) =
   if EntityType(t) == etAuthor:                           # the authors are only in the snapshot while they are shown
     sendCmd(Cmd(kind: ckAuthors, value: ord(typeOn[etAuthor])))
     status = if typeOn[etAuthor]: "Loading the authors of the articles…" else: "Authors hidden (6)"
+  saveViewNow()
   rebuildShown()
   if selected >= 0 and not shown[selected]: select(-1)
   reroutePath()                                          # the chain may not cross hidden types
@@ -2219,6 +2344,7 @@ proc toggleType(t: int) =
 proc toggleRel(k: int) =
   relOn[RelKind(k)] = not relOn[RelKind(k)]
   linksDirty = true
+  saveViewNow()
   requestRedraw()
 
 proc appResize*(w, h: float32) =
@@ -2372,7 +2498,7 @@ proc appKey*(k: Key) =
     requestRedraw()
   of kBackspace: goBack()
   of kEscape:
-    if watchOn: openWatch(false)
+    if watchOn or linksOn or mergesOn: closeDrops()
     elif pathOn:                                            # first Esc: back from the chain to the selected entity
       clearPath()
       focusView()
@@ -2479,10 +2605,10 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
     requestRedraw()
     return
   searchOn = false
-  if watchOn and drag in [dgNone, dgPan] and not moved:     # the open watch list takes the click
+  if (watchOn or linksOn or mergesOn) and drag in [dgNone, dgPan] and not moved:   # an open list takes the click
     let k = hitTest(x, y)
-    if k < 0 or hits[k].kind notin [hkWatch, hkWatchItem]:
-      watchOn = false
+    if k < 0 or hits[k].kind notin [hkWatch, hkWatchItem, hkLinks, hkLinkItem, hkMerges, hkMergeYes, hkMergeNo]:
+      closeDrops()
       drag = dgNone
       requestRedraw()
       return
@@ -2537,6 +2663,22 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       of hkStar: toggleWatch(hit.idx)
       of hkWatch: openWatch(not watchOn)
       of hkWatchItem: openUrl(hit.url)
+      of hkLinks:
+        let was = linksOn
+        closeDrops()
+        linksOn = not was
+      of hkLinkItem:                                     # the pair as a chain: both, the link and its article
+        closeDrops()
+        if hit.idx < g.edges.len:
+          let e = g.edges[hit.idx]
+          select(int(e.a))
+          computePath(int(e.a), int(e.b), true)
+      of hkMerges:
+        let was = mergesOn
+        closeDrops()
+        mergesOn = not was
+      of hkMergeYes: answerMerge(hit.idx, true)
+      of hkMergeNo: answerMerge(hit.idx, false)
       of hkNew:
         newOnly = not newOnly
         listDirty = true
@@ -2584,6 +2726,10 @@ proc appInit*() =
   tlShMin = 0; tlShMax = float32(tlDays - 1)
   themeMode = settings.theme
   newSince = settings.seenUntil
+  if settings.viewSaved:                                  # the chips and the list order of the last session
+    for t in EntityType: typeOn[t] = typeNames[t] in settings.types
+    for k in RelKind: relOn[k] = relNames[k] in settings.rels
+    listOrder = if settings.listRise: loRise else: loRank
   gGetTheme = proc (): int {.nimcall.} = themeMode
   gSetTheme = proc (mode: int) {.nimcall.} = setThemeMode(mode)
   gIsDark = proc (): bool {.nimcall.} = isDark
@@ -2591,7 +2737,7 @@ proc appInit*() =
   ai = loadAi()
   discard setGlass(glassOn)
   g.seed = loadLayout(layoutPath())
-  startWorker()
+  startWorker(typeOn[etAuthor])
   setTimer(TimerHour, 3_600_000)
 
 proc appShutdown*() =

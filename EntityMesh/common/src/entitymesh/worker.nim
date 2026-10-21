@@ -10,7 +10,7 @@ import std/[os, strutils, times, tables, sets, uri, algorithm]
 import feedcore/[fetcher, types, statestore]
 import feedcore/http as fhttp
 import feedbackend, feedadapter, feedsdb
-import ./[model, store, config, aiclient, airate, clustering]
+import ./[model, store, config, aiclient, airate, clustering, hints]
 import ./[uitypes, trace]
 import entitymesh/platform            # per platform (Windows/src, Linux/src)
 
@@ -19,6 +19,7 @@ const UserAgent = "EntityMesh/0.1"
 type
   WorkerArgs = object
     maxNodes, minMentions: int
+    withAuthors: bool
 
   Ctx = ref object
     st: Store
@@ -126,6 +127,7 @@ proc publish(c: Ctx) =
   snap.cluster = cl.id
   snap.clusterKey = cl.key
   snap.clusterTop = cl.top
+  snap.merges = mergeHints(snap.nodes, snap.adjStart, snap.adjOther, c.st.mergeDismissed())
   let t3 = epochTime()
   c.snap = snap
   if snap.articles == 0 and snap.totalEntities == 0:
@@ -141,7 +143,7 @@ proc publish(c: Ctx) =
   if traceOn: stage("worker publish " & $snap.nodes.len & " nodes, " & $snap.edges.len & " edges: " &
                     formatFloat(c.publishCost * 1000, ffDecimal, 1) & " ms (load " &
                     formatFloat((t1 - t0) * 1000, ffDecimal, 1) & ", pending " & formatFloat((t2 - t1) * 1000, ffDecimal, 1) &
-                    ", clusters " & formatFloat((t3 - t2) * 1000, ffDecimal, 1) & ")")
+                    ", clusters + merge hints " & formatFloat((t3 - t2) * 1000, ffDecimal, 1) & ")")
 
 proc publishSoon(c: Ctx) =
   ## A snapshot for progress only (a batch of a backlog, an AI verdict): skipped while the last one is younger than
@@ -348,7 +350,7 @@ when defined(windows):
 
 proc workerBody(a: WorkerArgs) =
   let c = Ctx(maxNodes: a.maxNodes, minMentions: a.minMentions, names: initTable[string, string](), matrixDirty: true,
-               watchTop: -1)
+               watchTop: -1, withAuthors: a.withAuthors)
   try:
     c.settings = loadSettings()
     c.ai = loadAi()
@@ -401,6 +403,14 @@ proc workerBody(a: WorkerArgs) =
         of ckLimit:
           c.maxNodes = r.msg.value
           dirty = true
+        of ckMerge:
+          try:
+            if r.msg.ids.len == 2 and c.st.mergeEntities(r.msg.ids[0], r.msg.ids[1]): dirty = true
+          except CatchableError as e: c.post(UiMsg(kind: umStatus, text: "Merging failed: " & e.msg))
+        of ckMergeNo:
+          try:
+            if r.msg.ids.len == 2: c.st.dismissMerge(r.msg.ids[0], r.msg.ids[1])
+          except CatchableError: discard
         of ckAuthors:
           c.withAuthors = r.msg.value != 0
           dirty = true
@@ -426,8 +436,10 @@ proc workerBody(a: WorkerArgs) =
           c.refreshWanted = true
         of ckDetail:
           try:
+            let src = c.st.sourcesOf(r.msg.entityId)
             c.post(UiMsg(kind: umDetail, entityId: r.msg.entityId, headlines: c.st.headlines(r.msg.entityId, 100),
-                         aliases: c.st.aliasesOf(r.msg.entityId), perDay: c.st.articlesPerDay(r.msg.entityId, now)))
+                         aliases: c.st.aliasesOf(r.msg.entityId), perDay: c.st.articlesPerDay(r.msg.entityId, now),
+                         srcDomains: src.domains, srcCounts: src.counts, srcTotal: src.total))
           except CatchableError: discard
         of ckPath:
           try:
@@ -524,11 +536,13 @@ proc workerMain(a: WorkerArgs) {.thread.} =
   {.cast(gcsafe).}:
     workerBody(a)
 
-proc startWorker*() =
+proc startWorker*(withAuthors = false) =
+  ## withAuthors: the first snapshot already holds the authors (the AUTHOR chip was on when the window was closed).
   workerInit()
   when defined(windows): createThread(imgThread, imageMain)
   createThread(thread, workerMain, WorkerArgs(
-    maxNodes: max(10, envInt("ENTITYMESH_MAX_NODES", 5000)), minMentions: max(1, envInt("ENTITYMESH_MIN_MENTIONS", 2))))
+    maxNodes: max(10, envInt("ENTITYMESH_MAX_NODES", 5000)), minMentions: max(1, envInt("ENTITYMESH_MIN_MENTIONS", 2)),
+    withAuthors: withAuthors))
 
 proc sendCmd*(c: Cmd) =
   cmdChan.send(c)

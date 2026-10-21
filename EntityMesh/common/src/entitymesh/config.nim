@@ -18,6 +18,9 @@ type
     glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
     theme*: int               ## 0 follows the system (automatic), 1 light, 2 dark
     seenUntil*: int64         ## when the window was last closed (unix time, 0 = never): what came later counts as new
+    viewSaved*: bool          ## the keys below were found ("types" present); else the defaults of app.nim apply
+    types*, rels*: seq[string] ## the entity types / relation kinds switched on (typeNames / relNames)
+    listRise*: bool           ## the list is ordered by rise (A)
 
 proc appDataHome(): string =
   ## Where the programs of this repository keep their data folders: %APPDATA% / $XDG_DATA_HOME.
@@ -104,6 +107,12 @@ proc loadSettings*(): Settings =
                    of "dark": 2
                    else: 0
     result.seenUntil = max(0'i64, int64(root{"seenUntil"}.getBiggestInt(0)))
+    if root{"types"} != nil and root{"types"}.kind == JArray:
+      result.viewSaved = true
+      for t in root{"types"}: result.types.add t.getStr()
+      if root{"relations"} != nil and root{"relations"}.kind == JArray:
+        for r in root{"relations"}: result.rels.add r.getStr()
+      result.listRise = root{"listOrder"}.getStr() == "rise"
     return
   except CatchableError: discard
   try:
@@ -191,6 +200,19 @@ proc saveGlass*(glass: bool, alpha: float) =
   except CatchableError: discard
   root["glass"] = %glass
   root["glassAlpha"] = %(clamp(alpha, 0.25, 1.0))
+  try: writeFileAtomic(dataFile("settings.json"), root.pretty)
+  except CatchableError: discard
+
+proc saveView*(types, rels: seq[string], rise: bool) =
+  ## Writes only the view keys ("types", "relations", "listOrder") into settings.json, whatever else it holds.
+  var root = newJObject()
+  try:
+    let old = parseJson(readFile(dataFile("settings.json")))
+    if old.kind == JObject: root = old
+  except CatchableError: discard
+  root["types"] = %types
+  root["relations"] = %rels
+  root["listOrder"] = %(if rise: "rise" else: "rank")
   try: writeFileAtomic(dataFile("settings.json"), root.pretty)
   except CatchableError: discard
 

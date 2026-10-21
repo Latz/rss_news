@@ -44,6 +44,12 @@ type
     dir*: int8                 ## 0 undirected, 1 a -> b, 2 b -> a
     first*: int64              ## the date of the oldest article behind the edge (within HorizonDays): new since then
 
+  MergeHint* = object
+    ## Two entities that are probably one (hints.mergeHints): `drop` would be merged into `keep`.
+    keep*, drop*: int64
+    keepName*, dropName*: string
+    reason*: string            ## "spelling", "surname" or "genitive"
+
   Snapshot* = object
     ## What the UI shows: the strongest nodes of the graph and the edges between them.
     asOf*: int64
@@ -55,6 +61,7 @@ type
     cluster*: seq[int32]       ## optional: per node its topic cluster (clustering.nim), -1 = none
     clusterKey*: seq[int64]    ## per cluster: entity id of its strongest member
     clusterTop*: seq[array[3, int32]]   ## per cluster: node indices of its three strongest members (-1 = none)
+    merges*: seq[MergeHint]    ## probable duplicates among the nodes (worker: hints.mergeHints)
 
   Headline* = object
     title*, url*, domain*: string
@@ -81,6 +88,9 @@ type
       headlines*: seq[Headline]
       aliases*: seq[string]
       perDay*: seq[int32]                ## articles of the entity by age in days (0 = the last 24 h), for the timeline
+      srcDomains*: seq[string]           ## the outlets that report on it most, most first ...
+      srcCounts*: seq[int32]             ## ... and how many of its articles each has
+      srcTotal*: int32                   ## all its articles (the rest of the bar is "others")
     of umPath:
       pathIds*: seq[int64]               ## the entities of the chain, as asked for
       hops*: seq[Headline]               ## per hop the newest article joining the two (title "" = none found)
@@ -107,11 +117,11 @@ type
     dir*: int8
 
   CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckFeedsReload, ckPath, ckImage, ckQuit,
-                  ckWatch, ckWatchSeen, ckAuthors
+                  ckWatch, ckWatchSeen, ckAuthors, ckMerge, ckMergeNo
   Cmd* = object                ## UI -> worker
     kind*: CmdKind
     entityId*: int64
-    ids*: seq[int64]           ## ckPath: the entities of the chain, source first
+    ids*: seq[int64]           ## ckPath: the entities of the chain, source first; ckMerge / ckMergeNo: keep, drop
     value*: int                ## ckLimit: how many nodes the snapshot may hold; ckWatch: 1 star, 0 unstar;
                                ## ckAuthors: 1 = the snapshot holds the authors
     url*: string               ## ckImage: the image to fetch

@@ -23,7 +23,8 @@ Build requirements (pkg-config): `libgtk-4-dev libcairo2-dev libpango1.0-dev lib
   background fits the view, the mouse's back button goes back. Keys: `1`-`6` entity types (`6` authors), `Home` fit,
   `Space` freeze the layout, `R`/`F5` refresh, `N` node count, `C` topic clusters on/off, `K` collapse topics when zoomed out, `D` show the rest, `L` label density, `E` minimum edge weight, `M` minimum mentions,
   `Backspace`/`Esc`/`Alt+Left` back / overview, `+`/`-` zoom, `/` search the list, `Up`/`Down`/`PgUp`/`PgDn` walk through it, `V` list view / full graph, `T` theme (auto/light/dark), `A` list order strongest / rising, `W` watch the selected entity, `F1`/`H` help.
-* Watch list, "new since last time", the rising order and the author layer work as on Windows (`../Windows/README.md`);
+* Watch list, "new since last time", the rising order, the author layer, new links (✦), duplicates (⇄), the media
+  spectrum and the kept chips work as on Windows (`../Windows/README.md`);
   GTK 4 has no urgency hint, so a new event of a watched entity only shows in the header badge.
 * Bridge search: select an entity, `Ctrl`+click a second one to see the strongest chain between them with the article
   behind every hop; `Esc` leaves it (see `../Windows/README.md`).

@@ -63,6 +63,14 @@ CREATE TABLE IF NOT EXISTS em_watch (
 );
 CREATE TABLE IF NOT EXISTS em_watch_seen (id INTEGER PRIMARY KEY CHECK (id = 1), row INTEGER NOT NULL);
 
+-- duplicates the user merged: a name found later goes straight to the entity it was merged into; and pairs the user
+-- said are not the same (no merge hint for them again)
+CREATE TABLE IF NOT EXISTS em_merged (
+    name TEXT PRIMARY KEY,
+    into_id INTEGER NOT NULL REFERENCES entities(id) ON DELETE CASCADE
+);
+CREATE TABLE IF NOT EXISTS em_merge_no (lo INTEGER NOT NULL, hi INTEGER NOT NULL, PRIMARY KEY (lo, hi));
+
 -- the AI's judgement of entities and of pairs (cache: a verdict is asked for once and then reused)
 CREATE TABLE IF NOT EXISTS em_ai (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
@@ -131,6 +139,7 @@ type
     edges*: EdgeCache
     ents: Table[string, EntRec]
     surnames: Table[string, string]     ## lower-case surname -> the one known person with it ("" when ambiguous)
+    merged: Table[string, string]       ## canonical name merged away -> the canonical name it lives on in (em_merged)
     doneAtRow: int64                    ## MAX(rowid) of articles when everything was found analysed (0: unknown)
 
 proc loadAliases(raw: string): seq[string] =
@@ -173,6 +182,9 @@ proc openStore*(path: string): Store =
     result.ents[q.colText(1)] = EntRec(id: q.colInt(0), kind: parseType(q.colText(2)), aliases: loadAliases(q.colText(3)))
     if result.ents[q.colText(1)].kind == etPerson: result.registerPerson(q.colText(1))
   finalize(q)
+  let mq = result.db.prepare("SELECT m.name, e.canonical_name FROM em_merged m JOIN entities e ON e.id = m.into_id")
+  while mq.step(): result.merged[mq.colText(0)] = mq.colText(1)
+  finalize(mq)
 
 proc close*(s: var Store) = close(s.db)
 
@@ -327,6 +339,10 @@ proc analyze*(s: var Store, now: int64, batch = 400, maxBatches = 1000000): int 
         var counted = initHashSet[int64]()
         for m0 in ex.mentions:
           var m = m0
+          let into = s.merged.getOrDefault(m.name)           # a name the user merged into another entity
+          if into.len > 0:
+            m.alias = m.name
+            m.name = into
           # a lone surname is the full name of the one person with that surname seen before ("Trump")
           if ' ' notin m.name and (m.kind == etPerson or m.guess):
             let full = s.surnames.getOrDefault(unicode.toLower(m.name))
@@ -670,6 +686,20 @@ proc hopArticle*(s: Store, a, b: int64): tuple[article: Headline, count: int] =
     inc result.count
   finalize(st)
 
+proc sourcesOf*(s: Store, entityId: int64, limit = 6): tuple[domains: seq[string], counts: seq[int32], total: int32] =
+  ## Which outlets report on the entity: its articles per publisher domain (the `limit` biggest) and their total.
+  let st = s.db.prepare("SELECT publisher_domain, COUNT(*) AS n FROM articles WHERE id IN " &
+    "(SELECT article_id FROM entity_edges WHERE source_id = ?1 UNION SELECT article_id FROM entity_edges " &
+    "WHERE target_id = ?1) GROUP BY publisher_domain ORDER BY n DESC, publisher_domain")
+  st.bindInt(1, entityId)
+  while st.step():
+    let n = int32(st.colInt(1))
+    result.total += n
+    if result.domains.len < limit:
+      result.domains.add st.colText(0)
+      result.counts.add n
+  finalize(st)
+
 proc aliasesOf*(s: Store, entityId: int64): seq[string] =
   let st = s.db.prepare("SELECT COALESCE(aliases_json,'') FROM entities WHERE id = ?1")
   st.bindInt(1, entityId)
@@ -723,6 +753,80 @@ proc setWatchSeen*(s: Store, row: int64) =
   let st = s.db.prepare("INSERT INTO em_watch_seen (id, row) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET row = MAX(row, ?1)")
   st.bindInt(1, row)
   discard st.step()
+  finalize(st)
+
+# ---- merging duplicates -----------------------------------------------------------------------------------------
+
+proc mergeEntities*(s: var Store, keep, drop: int64): bool =
+  ## Merges the entity `drop` into `keep`: its relation rows, mentions, first/last seen, its name as an alias, a star
+  ## on the watch list. Later articles that name it go to `keep` directly (em_merged). False if one of them is gone.
+  if keep == drop: return false
+  let db = s.db                                    # the helpers below may not capture the var Store
+  type Row = tuple[name: string, aliases: seq[string], first, last, mentions: int64]
+  proc row(id: int64): (bool, Row) =
+    let st = db.prepare("SELECT canonical_name, COALESCE(aliases_json, ''), first_seen, last_seen, mention_count " &
+      "FROM entities WHERE id = ?1")
+    st.bindInt(1, id)
+    if st.step():
+      result = (true, (st.colText(0), loadAliases(st.colText(1)), st.colInt(2), st.colInt(3), st.colInt(4)))
+    finalize(st)
+  let (okK, k) = row(keep)
+  let (okD, d) = row(drop)
+  if not okK or not okD: return false
+  var aliases = @[d.name]
+  for a in k.aliases & d.aliases:
+    if a != k.name and a notin aliases: aliases.add a
+  if aliases.len > MaxAliases: aliases.setLen(MaxAliases)
+  proc run(sql: string, ints: openArray[int64], text = "") =
+    let st = db.prepare(sql)
+    for i, v in ints: st.bindInt(i + 1, v)
+    if text.len > 0: st.bindText(ints.len + 1, text)
+    discard st.step()
+    finalize(st)
+  s.db.exec("BEGIN")
+  try:
+    # the rows of `drop` again with `keep` in its place (a pair of the two would point at itself: dropped)
+    run("INSERT OR IGNORE INTO entity_edges (source_id, target_id, relation_type, weight, last_updated, article_id) " &
+        "SELECT CASE WHEN source_id = ?2 THEN ?1 ELSE source_id END, CASE WHEN target_id = ?2 THEN ?1 ELSE target_id END, " &
+        "relation_type, weight, last_updated, article_id FROM entity_edges WHERE (source_id = ?2 OR target_id = ?2) " &
+        "AND NOT (source_id IN (?1, ?2) AND target_id IN (?1, ?2))", [keep, drop])
+    run("DELETE FROM entity_edges WHERE source_id = ?1 OR target_id = ?1", [drop])
+    run("UPDATE entities SET first_seen = MIN(first_seen, ?2), last_seen = MAX(last_seen, ?3), " &
+        "mention_count = mention_count + ?4, aliases_json = ?5 WHERE id = ?1", [keep, d.first, d.last, d.mentions],
+        $(%aliases))
+    run("INSERT OR IGNORE INTO em_watch (entity_id, since_row) SELECT ?1, since_row FROM em_watch WHERE entity_id = ?2",
+        [keep, drop])
+    run("UPDATE em_merged SET into_id = ?1 WHERE into_id = ?2", [keep, drop])
+    run("INSERT OR REPLACE INTO em_merged (name, into_id) VALUES (?2, ?1)", [keep], d.name)
+    run("DELETE FROM em_ai_rel WHERE lo = ?1 OR hi = ?1", [drop])
+    run("DELETE FROM entities WHERE id = ?1", [drop])
+    s.db.exec("COMMIT")
+  except CatchableError:
+    s.db.exec("ROLLBACK")
+    raise
+  # the memory follows: names, surnames, the merge table, and the edge cache is built anew on the next snapshot
+  s.ents.del(d.name)
+  if k.name in s.ents: s.ents[k.name].aliases = aliases
+  s.merged[d.name] = k.name
+  for name, into in s.merged.mpairs:
+    if into == d.name: into = k.name
+  for key, person in s.surnames.mpairs:
+    if person == d.name: person = k.name
+  s.edges.names.del(drop)
+  s.edges.fullAt = 0
+  true
+
+proc dismissMerge*(s: Store, a, b: int64) =
+  ## The user says `a` and `b` are not the same: no merge hint for them again.
+  let st = s.db.prepare("INSERT OR IGNORE INTO em_merge_no (lo, hi) VALUES (?1, ?2)")
+  st.bindInt(1, min(a, b)); st.bindInt(2, max(a, b))
+  discard st.step()
+  finalize(st)
+
+proc mergeDismissed*(s: Store): HashSet[int64] =
+  ## The pairs of dismissMerge as (lo shl 32) or hi (hints.pairKey).
+  let st = s.db.prepare("SELECT lo, hi FROM em_merge_no")
+  while st.step(): result.incl (st.colInt(0) shl 32) or st.colInt(1)
   finalize(st)
 
 # ---- AI verdicts ------------------------------------------------------------------------------------------------

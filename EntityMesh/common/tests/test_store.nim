@@ -131,6 +131,20 @@ suite "store":
     check h[0].title == "Apple and Meta meet"             # newest first
     check h[0].url == "http://x/a2"
 
+  test "sourcesOf counts the articles of an entity per outlet, biggest first":
+    var s = openStore(":memory:")
+    discard s.addArticles(@[
+      NewArticle(title: "Apple and Google meet", url: "http://a.org/1", domain: "a.org", publishedAt: now - 3600),
+      NewArticle(title: "Apple and Meta meet", url: "http://b.org/1", domain: "b.org", publishedAt: now - 3600),
+      NewArticle(title: "Apple and Intel meet", url: "http://b.org/2", domain: "b.org", publishedAt: now - 3600),
+      NewArticle(title: "Apple and Nvidia meet", url: "http://c.org/1", domain: "c.org", publishedAt: now - 3600)], now)
+    discard s.analyze(now)
+    let snap = s.loadSnapshot(now, minMentions = 1)
+    let src = s.sourcesOf(snap.nodes[snap.index("Apple")].id, limit = 2)
+    check src.domains == @["b.org", "a.org"]                 # ties by name
+    check src.counts == @[2'i32, 1]
+    check src.total == 4
+
   test "articlesPerDay counts by age in whole days":
     var s = openStore(":memory:")
     s.addArticle("a1", "Apple and Google meet", "", 0.2)
@@ -282,6 +296,48 @@ suite "authors":
     check s.backfillAuthors(fd) == 0
     check s.backfillAuthors(getTempDir() / "no_such.db") == 0
     removeFile(fd)
+    s.close()
+
+suite "merging duplicates":
+  test "edges, mentions, alias and star move over; later articles go to the kept entity":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Siemens acquires Rheinmetall", "", 2)
+    s.addArticle("a2", "Siemens AG meets Bosch", "", 2)          # the legal form is stripped: both are "Siemens"
+    s.addArticle("a3", "Rheinmetall and Bosch meet", "", 2)
+    s.addArticle("a4", "Rheinmetall and Bosch meet again", "", 2)
+    discard s.analyze(now)
+    var snap = s.loadSnapshot(now, minMentions = 1)
+    let rh = snap.nodes[snap.index("Rheinmetall")].id
+    let bo = snap.nodes[snap.index("Bosch")].id
+    let rhMentions = snap.nodes[snap.index("Rheinmetall")].mentions
+    let boMentions = snap.nodes[snap.index("Bosch")].mentions
+    s.setWatch(bo, true)
+    check s.mergeEntities(rh, bo)                               # Bosch into Rheinmetall (a test, not a claim)
+    check not s.mergeEntities(rh, bo)                           # gone
+    snap = s.loadSnapshot(now, minMentions = 1)
+    check snap.index("Bosch") < 0
+    let r = snap.index("Rheinmetall")
+    check snap.nodes[r].mentions == rhMentions + boMentions
+    check s.aliasesOf(rh)[0] == "Bosch"
+    check s.watchedIds() == @[rh]
+    for e in snap.edges: check e.a != e.b                       # the pair of the two did not become a loop
+    var siemensLinks = 0
+    for e in snap.edges:
+      if (e.a == int32(r) or e.b == int32(r)) and snap.nodes[if e.a == int32(r): e.b else: e.a].name == "Siemens":
+        inc siemensLinks
+    check siemensLinks == 1                                     # Siemens-Bosch is now Siemens-Rheinmetall
+    s.addArticle("a5", "Bosch opens a plant with Siemens", "", 1)
+    discard s.analyze(now)
+    snap = s.loadSnapshot(now, minMentions = 1)
+    check snap.index("Bosch") < 0                               # the old name lands on the kept entity
+    check snap.nodes[snap.index("Rheinmetall")].mentions == rhMentions + boMentions + 1
+    s.close()
+
+  test "a dismissed pair is remembered":
+    var s = openStore(":memory:")
+    s.dismissMerge(7, 3)
+    s.dismissMerge(3, 7)
+    check s.mergeDismissed() == toHashSet([(3'i64 shl 32) or 7])
     s.close()
 
 suite "article sources":

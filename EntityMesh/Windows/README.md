@@ -34,6 +34,7 @@ are deleted when the database is opened, `ON DELETE CASCADE` takes their relatio
 | `em_processed(article_id)` | which articles were analysed |
 | `em_authored(article_id)` | which articles' bylines were linked (see *Authors*) |
 | `em_watch(entity_id, since_row)`, `em_watch_seen` | the watch list and how far its events were looked at |
+| `em_merged(name, into_id)`, `em_merge_no(lo, hi)` | merged duplicates (later mentions of the name go to `into_id`) and pairs the user kept apart |
 
 A worker thread analyses every article once (extraction below) and then sleeps in `WaitForMultipleObjects` until a
 command, an own fetch result, a change of the data folder (`FindFirstChangeNotification`) or the next daemon poll
@@ -51,6 +52,8 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | `A` or `strongest · rising` over the list | order the list by strength or by how much an entity is rising (see *Rising*) |
 | `new n` over the list | only the entities that are new since the window was last closed |
 | `W` or the star in the panel | watch the selected entity; the `★` top right opens the list of its news (see *Watch list*) |
+| `✦ n` top right | new links: two of the 300 strongest entities named together for the first time in 48 h; a click on one shows the pair as a chain with its article |
+| `⇄ n` top right | probable duplicates (see *Duplicates*): `merge` / `no` per pair, also in the panel of a selected entity |
 | `Home` / double click | fit the view (ignores the outermost 2 % of the nodes) |
 | `N` | how many entities to show: 150, 300, 500, 1000, 2500, **5000**, 10000, 25000 |
 | `Ctrl` + wheel | strength of the glass (opacity of the window surface, 0.25 … 1, steps of 0.05) |
@@ -90,6 +93,29 @@ the next `Esc` is the usual one. The search runs on the UI thread when you click
 entity first seen after it gets an amber ring (list, full graph), an edge whose oldest article is younger than it marks its
 neighbour in the neighbourhood view, and `new n` over the list narrows the list to these entities. The edge's age comes
 from the edge cache (`EdgeInfo.first`), no extra query.
+
+**Kept between sessions.** The type chips, the relation chips and the list order are written to `settings.json`
+(`types`, `relations`, `listOrder`) whenever they change and come back on the next start; with the AUTHOR chip on, the
+first snapshot already holds the authors.
+
+**Media spectrum.** The panel of a selected entity shows under its relations which outlets report on it: one stacked
+bar of its articles per publisher domain (the six biggest, the rest grey) and the biggest names with their counts
+(`store.sourcesOf`, asked for with the headlines).
+
+**New links** (`✦`). `hints.novelLinks` looks, on the UI thread when a snapshot arrives, for edges between two of the
+300 strongest nodes whose oldest article (`EdgeInfo.first`) is younger than 48 h, bylines left out, strongest pair
+first. "For the first time" means within what the database keeps (articles of the last 60 days). News tickers that name
+many topics in one article produce such links, too.
+
+**Duplicates** (`⇄`). `hints.mergeHints` runs on the worker with every snapshot (~60 ms at 5 000 nodes) over the 3 000
+strongest nodes: the same name spelt differently (`normKey`: folded, w/v, z/s, k/c, j/y, ph/f, doubled letters single;
+"Wladimir Putin" / "Vladimir Putin", "Selenskyj" / "Zelenskyy"), sharing a neighbour; a lone surname and the one person
+it belongs to ("Trump" -> "Donald Trump"; the person's name has to start with a known first name, so "Champions League"
+is no person here; most shared neighbours, at least 2 and twice the runner-up); an -s form and its base ("Houthis" ->
+"Houthi"). `merge` moves the relation rows, mentions, first/last seen, the star and the name (as an alias) to the kept
+entity and deletes the other (`store.mergeEntities`); `em_merged` sends the name to the kept entity in later articles.
+Merging cannot be undone. `no` stores the pair in `em_merge_no` and it is not suggested again. The hints stay
+suggestions: "Black" -> "Wayne County Black" passes the rules.
 
 **Rising** (`A`). Per entity the raw relation weight of the last 48 h is compared with an average 48 h of the 14 days
 before: `rise = (heat + 3) / (base + 3)` (`store.riseOf`; the 3 keeps a name out of nowhere from topping the list with a
@@ -229,6 +255,7 @@ to the window through `entitymesh/platform`; both exist once per platform.
     ../common/src/entitymesh/extract.nim    tokenizer, entity classification, relations
     ../common/src/entitymesh/gazetteer.nim  word lists and alias tables
     ../common/src/entitymesh/byline.nim     feed bylines -> people (the AUTHOR layer)
+    ../common/src/entitymesh/hints.nim      new links between big entities, probable duplicates (pure)
     ../common/src/entitymesh/nav.nim        selection history (back / breadcrumbs), pure logic
     ../common/src/entitymesh/graph.nim      graph in memory, force-directed layout, picking, layout persistence
     ../common/src/entitymesh/quadtree.nim   Barnes-Hut quadtree
