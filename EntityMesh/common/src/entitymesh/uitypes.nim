@@ -12,7 +12,7 @@ type
 
   Key* = enum
     kNone, kEscape, kBackspace, kHome, kSpace, kF5, kR, kN, kG, kC, kHelp, kT, kEnter, kV, kK, kD, kL, kE, kM, kPlus, kMinus, kType1, kType2, kType3, kType4, kType5,
-    kUp, kDown, kPgUp, kPgDn
+    kType6, kUp, kDown, kPgUp, kPgDn, kA, kW
 
   WakeKind* = enum            ## why the worker's sleep (platform.workerSleep) ended
     wkOther                   ## a command, the timeout, a spurious wake-up

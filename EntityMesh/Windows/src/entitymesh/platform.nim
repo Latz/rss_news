@@ -47,6 +47,11 @@ proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):   # feed data is untrusted: never ShellExecute other schemes
     discard ShellExecuteW(0, "open", url, nil, nil, SW_SHOWNORMAL)
 
+proc requestAttention*() =
+  ## The taskbar button flashes until the window comes to the front (nothing while it is in front).
+  var fi = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: gHwnd, dwFlags: FLASHW_TRAY or FLASHW_TIMERNOFG)
+  discard FlashWindowEx(addr fi)
+
 proc trimMemory*() =
   ## The layout sleeps: hand the pages that are not needed while idle back to the system.
   discard SetProcessWorkingSetSize(GetCurrentProcess(), cast[SIZE_T](-1), cast[SIZE_T](-1))

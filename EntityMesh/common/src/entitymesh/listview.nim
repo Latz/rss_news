@@ -1,10 +1,14 @@
 ## The entity list of the default view without any drawing: search key, filtered and ranked rows, keyboard stepping.
 ## Kept apart from app.nim so that it can be tested.
 
-import std/[strutils, unicode]
+import std/[algorithm, strutils, unicode]
 import ./model
 
+const RiseListed* = 1.5'f32          ## loRise lists the entities at least this much above their usual level
+
 type
+  ListOrder* = enum loRank, loRise   ## by the snapshot's ranking / by how much an entity is rising (NodeInfo.rise)
+
   ListRows* = object
     rows*: seq[int32]          ## node indexes in list order
     maxMentions*: int32        ## the most mentions among the shown nodes (bar scale)
@@ -37,16 +41,24 @@ proc foldName*(s: string): string =
     of 0xE7: put('c')                          # ç
     else: result.add unicode.toLower(r).toUTF8
 
-proc buildRows*(info: openArray[NodeInfo], nameLow: openArray[string], shown: openArray[bool], q: string): ListRows =
-  ## `q` is already folded. Without a query every shown node, in the order of `info`; with one, the names that start
-  ## with it first, then the ones that contain it.
+proc buildRows*(info: openArray[NodeInfo], nameLow: openArray[string], shown: openArray[bool], q: string,
+                order = loRank): ListRows =
+  ## `q` is already folded. Without a query every shown node, in the order of `info` (loRise: only the ones rising by
+  ## RiseListed or more, the steepest first); with one, the names that start with it first, then the ones that contain it.
   result.maxMentions = 1
   let n = min(info.len, min(shown.len, nameLow.len))
   for i in 0 ..< n:
     if shown[i]: result.maxMentions = max(result.maxMentions, info[i].mentions)
   if q.len == 0:
-    for i in 0 ..< n:
-      if shown[i]: result.rows.add int32(i)
+    if order == loRank:
+      for i in 0 ..< n:
+        if shown[i]: result.rows.add int32(i)
+    else:
+      var rising: seq[(float32, int32)]
+      for i in 0 ..< n:
+        if shown[i] and info[i].rise >= RiseListed: rising.add (info[i].rise, int32(i))
+      rising.sort(proc (a, b: (float32, int32)): int = cmp(b[0], a[0]))   # stable: ties keep the ranking
+      for r in rising: result.rows.add r[1]
     return
   for i in 0 ..< n:
     if shown[i] and nameLow[i].startsWith(q): result.rows.add int32(i)

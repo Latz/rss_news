@@ -7,7 +7,7 @@
 ## below and provides `entitymesh/platform` (timers, redraw requests, the worker's wake-up) and `entitymesh/gfx`
 ## (drawing primitives). The window is event driven: while the layout is moving every frame asks for the next one
 ## (requestRedraw), once it has settled nothing is drawn and the process idles at 0% CPU.
-import std/[math, strutils, unicode, times, os, algorithm, tables]
+import std/[math, strutils, unicode, times, os, algorithm, tables, sets]
 import ./[timeline, clustering, listview, model, graph, worker, config, nav, uitypes, trace, pathfinding, overlay]
 import entitymesh/[platform, gfx, settingsdlg]        # per platform (Windows/src, Linux/src)
 
@@ -57,9 +57,11 @@ type
     rel: array[RelKind, Color]
     cluster: array[ClusterColors, Color]
     path: Color
+    fresh: Color                   ## the mark of what is new since the window was last closed
   P2 = tuple[x, y: float32]
 
-  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkLimit, hkBack, hkCrumb, hkGear, hkTheme
+  HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkLimit, hkBack, hkCrumb, hkGear, hkTheme, hkOrder, hkNew,
+             hkStar, hkWatch, hkWatchItem
   Hit = object
     r: Box
     kind: HitKind
@@ -74,20 +76,20 @@ type
 let
   darkTheme = Theme(bg: rgb(0x14161B), panel: rgb(0x1B1E25, 0.97), panelBorder: rgb(0x2E3340), text: rgb(0xEEF0F5),
     dim: rgb(0x9BA4B5), faint: rgb(0x687083), accent: rgb(0xFFFFFF), tipBg: rgb(0x242831, 0.97), tipBorder: rgb(0x3A4150),
-    node: [rgb(0x6EA8FE), rgb(0xF28B82), rgb(0x81C995), rgb(0xFDD663), rgb(0xC58AF9)],
-    rel: [rgb(0x8A94A8), rgb(0x5ED1B8), rgb(0xFFA66B), rgb(0xFF6B6B)],
+    node: [rgb(0x6EA8FE), rgb(0xF28B82), rgb(0x81C995), rgb(0xFDD663), rgb(0xC58AF9), rgb(0xB8C4D6)],
+    rel: [rgb(0x8A94A8), rgb(0x5ED1B8), rgb(0xFFA66B), rgb(0xFF6B6B), rgb(0x7F9BC4)],
     cluster: [rgb(0x4FC3F7), rgb(0xFF8A65), rgb(0xBA68C8), rgb(0x81C784), rgb(0xFFD54F), rgb(0xF06292), rgb(0x4DB6AC),
               rgb(0x7986CB), rgb(0xAED581), rgb(0xE57373), rgb(0xA1887F), rgb(0xB0BEC5)],
-    path: rgb(0x22E6FF))
+    path: rgb(0x22E6FF), fresh: rgb(0xF2C14E))
   lightTheme = Theme(bg: rgb(0xF3F4F7), panel: rgb(0xFFFFFF, 0.98), panelBorder: rgb(0xD5D9E2), text: rgb(0x1B1E25),
     dim: rgb(0x4A5163), faint: rgb(0x8A92A3), accent: rgb(0x000000), tipBg: rgb(0xFFFFFF, 0.98), tipBorder: rgb(0xC9CEDA),
-    node: [rgb(0x2F6FE0), rgb(0xD93025), rgb(0x188038), rgb(0xB06000), rgb(0x8430CE)],
-    rel: [rgb(0x6B7385), rgb(0x0E8F74), rgb(0xD9600B), rgb(0xD0312D)],
+    node: [rgb(0x2F6FE0), rgb(0xD93025), rgb(0x188038), rgb(0xB06000), rgb(0x8430CE), rgb(0x5B6B82)],
+    rel: [rgb(0x6B7385), rgb(0x0E8F74), rgb(0xD9600B), rgb(0xD0312D), rgb(0x4F6E9C)],
     cluster: [rgb(0x0288D1), rgb(0xE64A19), rgb(0x8E24AA), rgb(0x388E3C), rgb(0xF9A825), rgb(0xD81B60), rgb(0x00897B),
               rgb(0x3949AB), rgb(0x689F38), rgb(0xC62828), rgb(0x6D4C41), rgb(0x546E7A)],
-    path: rgb(0x00A3BF))
+    path: rgb(0x00A3BF), fresh: rgb(0xC98A00))
 
-const relLabels: array[RelKind, string] = ["co-occurrence", "cooperation", "acquisition", "criticism"]
+const relLabels: array[RelKind, string] = ["co-occurrence", "cooperation", "acquisition", "criticism", "writes about"]
 
 var
   theme = darkTheme
@@ -108,8 +110,8 @@ var
   hover = -1
   selected = -1
   selectedId = -1'i64
-  typeOn: array[EntityType, bool] = [true, true, false, false, false]   # default: only ORG + PERSON (keys 1-5)
-  relOn: array[RelKind, bool] = [false, true, true, true]              # default: only the relations that say something
+  typeOn: array[EntityType, bool] = [true, true, false, false, false, false]   # default: only ORG + PERSON (keys 1-6)
+  relOn: array[RelKind, bool] = [false, true, true, true, true]              # default: only the relations that say something
   egoMax = 14                        # neighbours shown around the selected entity (the stepper top right)
   density = 0.6'f32                  # label budget factor (key L)
   showDetail = false                 # the satellites (nodes beyond the simulated core) are shown (key D)
@@ -184,6 +186,16 @@ var
   listFit = 1                        # rows that fit in the list (PgUp/PgDn step)
   idIndex: Table[int64, int32]       # entity id -> node index of the current snapshot
   nameLow: seq[string]               # per node: the lower-case name (search)
+  listOrder = loRank                 # the list by strength or by rise (A)
+  newSince = 0'i64                   # settings.seenUntil: entities / edges seen first after it are new (0 = none)
+  newOnly = false                    # the list shows only the new entities
+  newCount = 0                       # how many shown entities are new
+  listShown: seq[bool]               # shown, narrowed to the new ones while newOnly
+  watched: HashSet[int64]            # the starred entities (W, the star in the panel)
+  watchEvents: seq[WatchEvent]       # their newest typed relations, newest first (umWatch)
+  watchSeenRow = 0'i64               # events above this row have not been looked at
+  watchKnown = false                 # the first umWatch has come (later ones may call for attention)
+  watchOn = false                    # the list of watch events is open (the star top right)
   egoSelId = -1'i64                  # the entity the neighbourhood was last laid out for ...
   egoStart = 0'i64                   # ... when the transition to it began (ms)
   egoPrev: seq[EgoItem]              # what was drawn in the last frame ...
@@ -225,6 +237,19 @@ proc ago(ts: int64): string =
   elif s < 3600: $(s div 60) & " min ago"
   elif s < 86400: $(s div 3600) & " h ago"
   else: $(s div 86400) & " d ago"
+
+proc eventText(e: WatchEvent): string =
+  let verb = case e.kind
+    of rkCoop: " cooperates with "
+    of rkAcq: " acquires "
+    of rkCrit: " criticises "
+    of rkWrote: " writes about "
+    else: " – "
+  e.aName & verb & e.bName
+
+proc unseenEvents(): int =
+  for e in watchEvents:
+    if e.row > watchSeenRow: inc result
 
 proc approxW(s: string, size: float32): float32 = float32(s.runeLen) * size * 0.56'f32
 
@@ -289,11 +314,21 @@ proc stepAnim(): bool =
     result = true
   else: fade = want
 
+proc isNew(i: int): bool =
+  ## First seen after the window was last closed.
+  newSince > 0 and g.info[i].firstSeen > newSince
+
+proc edgeIsNew(e: EdgeInfo): bool = newSince > 0 and e.first > newSince
+
 proc rebuildShown() =
   linksDirty = true
   listDirty = true
   shown.setLen(g.n)
-  for i in 0 ..< g.n: shown[i] = typeOn[g.info[i].kind] and g.info[i].mentions >= minMentions
+  newCount = 0
+  for i in 0 ..< g.n:
+    shown[i] = typeOn[g.info[i].kind] and g.info[i].mentions >= minMentions
+    if shown[i] and isNew(i): inc newCount
+  if newCount == 0: newOnly = false
 
 proc startSim(heat = 0'f32) =
   ## The simulation advances inside appRender: a frame is paced by the display, and while the layout sleeps no frame
@@ -568,6 +603,15 @@ proc gotoCrumb(k: int) =
   requestRedraw()
 
 # ---- painting -------------------------------------------------------------------------------------------------------
+proc setListOrder(o: ListOrder) =
+  ## The entity list by strength or by how much the entities are rising (only in the list view; a search ranks by name).
+  if o == listOrder: return
+  listOrder = o
+  listDirty = true
+  listTop = 0
+  status = if o == loRise: "List: rising in the last 48 h (A)" else: "List: strongest entities (A)"
+  requestRedraw()
+
 proc drawT(s: string, font: FontId, x, y, w, h: float32, c: Color) =
   drawText(s, font, rect(x, y, w, h), c)
 
@@ -684,6 +728,61 @@ proc drawLimitStepper() =
     if ok: hits.add Hit(r: rect(bx, r.top, 24, r.bottom - r.top), kind: hkLimit, idx: k)
   drawText($shownNodes(), fLabelB, rect(r.left + 96, r.top + 4, 72, 18), theme.text)
 
+proc watchBadgeBox(): Box =
+  let r = limitGeometry()
+  let label = if unseenEvents() > 0: "★ " & $unseenEvents() else: "★"
+  let w = approxW(label, 12) + 24
+  rect(r.left - 8 - w, r.top, w, r.bottom - r.top)
+
+proc drawWatch() =
+  ## Top right, left of the node stepper: a star with the number of unseen events of the watched entities; a click
+  ## opens their list (a click on an event opens the article).
+  if watched.len == 0 and watchEvents.len == 0: return
+  let b = watchBadgeBox()
+  let unseen = unseenEvents()
+  fill(b, 13, if unseen > 0: withAlpha(theme.fresh, 0.22'f32) else: withAlpha(theme.dim, 0.09'f32))
+  drawText(if unseen > 0: "★ " & $unseen else: "★", fLabelB, rect(b.left, b.top + 4, b.right - b.left, 18),
+           if unseen > 0: theme.text else: theme.faint)
+  hits.add Hit(r: b, kind: hkWatch)
+  if not watchOn: return
+  const rowH = 44'f32
+  let w = 380'f32
+  let x = max(8'f32, b.right - w)
+  let y = b.bottom + 6
+  let rows = min(watchEvents.len, 10)
+  let h = 34'f32 + (if rows == 0: 24'f32 else: rowH * float32(rows))
+  fill(rect(x, y, w, h), 12, theme.tipBg)
+  stroke(rect(x, y, w, h), 12, 1, theme.tipBorder)
+  drawT("WATCHED · " & $watched.len & (if watched.len == 1: " entity" else: " entities"), fSmall, x + 14, y + 10, w - 28, 16, theme.faint)
+  if rows == 0:
+    drawT("nothing new yet: cooperations, takeovers and criticism show up here", fSmall, x + 14, y + 30, w - 28, 16, theme.dim)
+  for k in 0 ..< rows:
+    let e = watchEvents[k]
+    let ry = y + 30 + rowH * float32(k)
+    let r = rect(x + 4, ry, w - 8, rowH - 2)
+    let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
+    if over: fill(r, 8, withAlpha(theme.dim, 0.12'f32))
+    fillCircle(x + 16, ry + 11, 3.5, theme.rel[e.kind])
+    drawT(clip(eventText(e), 46), fBody, x + 26, ry + 2, w - 40, 18, if e.row > watchSeenRow: theme.text else: theme.dim)
+    drawT(clip(e.title, 52) & " · " & ago(e.publishedAt), fSmall, x + 26, ry + 21, w - 40, 16, theme.faint)
+    hits.add Hit(r: r, kind: hkWatchItem, url: e.url)
+
+proc toggleWatch(i: int) =
+  if i < 0 or i >= g.n: return
+  let id = g.info[i].id
+  let on = id notin watched
+  if on: watched.incl id else: watched.excl id
+  sendCmd(Cmd(kind: ckWatch, entityId: id, value: ord(on)))
+  status = (if on: "Watching " else: "No longer watching ") & g.info[i].name & " (W)"
+  requestRedraw()
+
+proc openWatch(on: bool) =
+  watchOn = on
+  if on and watchEvents.len > 0 and watchEvents[0].row > watchSeenRow:
+    watchSeenRow = watchEvents[0].row                      # the row marks stay until the list is closed
+    sendCmd(Cmd(kind: ckWatchSeen))
+  requestRedraw()
+
 proc drawHelpButton() =
   ## The round ? button left of the settings cog.
   const sz = 32'f32
@@ -709,16 +808,16 @@ proc drawThemeButton() =
 
 const helpSections: array[3, tuple[title: string, rows: seq[(string, string)]]] = [
   ("Entity list", @[("click", "select an entity or a neighbour"), ("wheel", "scroll the list"), ("Up  Down", "previous / next entity (PgUp, PgDn: a page)"),
-                    ("/", "search the list"), ("Enter", "select the first hit"), ("Esc", "clear the search, then leave it"),
+                    ("/", "search the list"), ("A", "order: strongest / rising in the last 48 h"), ("new n", "only what is new since you last closed the window"), ("Enter", "select the first hit"), ("Esc", "clear the search, then leave it"),
                     ("Backspace", "back to the previous entity"), ("hover", "a headline shows its description"),
                     ("drag", "timeline: ends, band, or a new period"), ("dbl-click", "timeline: all days")]),
-  ("General", @[("F1  H", "this window"), ("T", "theme: automatic / light / dark"), ("G", "frosted glass on / off"),
+  ("General", @[("F1  H", "this window"), ("W", "watch the selected entity (★ top right: news of it)"), ("T", "theme: automatic / light / dark"), ("G", "frosted glass on / off"),
                 ("Ctrl+wheel", "strength of the glass"), ("R  F5", "fetch the feeds again"), ("N", "load more entities (wraps round)"), ("- +", "fewer / more nodes (top right, or wheel)"),
                 ("V", "switch between the list and the full graph"), ("Esc", "leave a selection")]),
   ("Full graph (V)", @[("wheel", "zoom"), ("drag", "pan, or move a node"), ("click", "select"),
                        ("Ctrl+click", "chain to a second node"), ("Home", "fit the view (or double-click)"), ("Space", "freeze the layout"),
                        ("C", "topic bubbles on / off"), ("K", "collapse topics when zoomed out"), ("D", "show the rest"),
-                       ("L", "label density"), ("E", "minimum edge weight"), ("M", "minimum mentions"), ("1-5", "entity types")])]
+                       ("L", "label density"), ("E", "minimum edge weight"), ("M", "minimum mentions"), ("1-6", "entity types (6: authors)")])]
 
 proc drawHelp() =
   ## The help window: a card over a dimmed window; fades and rises in. A click or Esc closes it.
@@ -974,7 +1073,9 @@ proc drawEgo(now: int64) =
   if listDirty or q != listQ:                             # O(n) work only when the filters, the graph or the search change
     listDirty = false
     listQ = q
-    let built = buildRows(g.info, nameLow, shown, q)
+    listShown.setLen(shown.len)
+    for i in 0 ..< shown.len: listShown[i] = shown[i] and (not newOnly or isNew(i))
+    let built = buildRows(g.info, nameLow, listShown, q, if q.len > 0: loRank else: listOrder)
     listRows = built.rows
     listMax = built.maxMentions
     listHidden = built.hidden
@@ -998,7 +1099,25 @@ proc drawEgo(now: int64) =
     if searchOn: fill(rect(sb.left + 14 + approxW(searchText, 12.5) + 1, sb.top + 7, 1.5, 14), 0, theme.accent)
     drawT("×", fHead, sb.right - 28, sb.top + 3, 20, 22, theme.dim)
     hits.add Hit(r: rect(sb.right - 32, sb.top, 32, 28), kind: hkClear)
-  drawT($rows.len & (if q.len > 0: " found" else: " entities"), fSmall, lx + 6, topH + 33, 160, 14, theme.faint)
+  drawT($rows.len & (if q.len > 0: " found" elif listOrder == loRise: " rising" else: " entities"), fSmall, lx + 6, topH + 33, 160, 14, theme.faint)
+  if q.len == 0:                                          # the order: by strength / rising (A)
+    var ox = lx + ListW - 4
+    for o in [loRise, loRank]:
+      let label = if o == loRise: "rising" else: "strongest"
+      let w = approxW(label, 10) + 6
+      ox -= w
+      drawT(label, fSmall, ox, topH + 33, w, 14, if o == listOrder: theme.text else: theme.faint)
+      hits.add Hit(r: rect(ox - 2, topH + 31, w + 4, 18), kind: hkOrder, idx: ord(o))
+      if o == loRise or newCount > 0:
+        ox -= 10
+        drawT("·", fSmall, ox, topH + 33, 10, 14, theme.faint)
+    if newCount > 0:                                      # only the new ones (since the window was last closed)
+      let label = "new " & $newCount
+      let w = approxW(label, 10) + 6
+      ox -= w
+      drawT(label, fSmall, ox, topH + 33, w, 14, if newOnly: theme.fresh else: withAlpha(theme.fresh, 0.7'f32))
+      if newOnly: fill(rect(ox, topH + 47, w - 6, 1.5), 0, theme.fresh)
+      hits.add Hit(r: rect(ox - 2, topH + 31, w + 4, 18), kind: hkNew)
   hits.add Hit(r: sb, kind: hkSearch)
   if rows.len == 0 and q.len > 0:
     drawT(if listHidden: "nothing found - matches are hidden by a filter" else: "nothing found", fBody, lx + 14, ly + 6, ListW, 20, theme.faint)
@@ -1013,10 +1132,14 @@ proc drawEgo(now: int64) =
       fill(rect(lx + 1, y + 7, 3, RowH - 14), 1.5, tc)
     elif over: fill(r, 9, withAlpha(theme.dim, 0.10'f32))
     fillCircle(lx + 16, y + RowH / 2, 3.5, tc)
+    if isNew(i): strokeCircle(lx + 16, y + RowH / 2, 6.5, 1.5, theme.fresh)
     drawT(clip(g.info[i].name, 28), fBody, lx + 30, y + (RowH - 20) / 2, ListW - 100, 20, if i == selected: theme.text else: theme.dim)
-    let bw = 34'f32 * float32(g.info[i].mentions) / float32(maxMentions)
-    fill(rect(lx + ListW - 42, y + RowH / 2 - 2, 34, 4), 2, withAlpha(theme.dim, 0.10'f32))
-    fill(rect(lx + ListW - 42, y + RowH / 2 - 2, max(3'f32, bw), 4), 2, withAlpha(tc, if i == selected: 0.9'f32 else: 0.55'f32))
+    if listOrder == loRise and q.len == 0:                # rising: the factor instead of the mention bar
+      drawT("×" & formatFloat(g.info[i].rise, ffDecimal, 1), fSmall, lx + ListW - 52, y + (RowH - 16) / 2, 48, 16, theme.dim)
+    else:
+      let bw = 34'f32 * float32(g.info[i].mentions) / float32(maxMentions)
+      fill(rect(lx + ListW - 42, y + RowH / 2 - 2, 34, 4), 2, withAlpha(theme.dim, 0.10'f32))
+      fill(rect(lx + ListW - 42, y + RowH / 2 - 2, max(3'f32, bw), 4), 2, withAlpha(tc, if i == selected: 0.9'f32 else: 0.55'f32))
     hits.add Hit(r: r, kind: hkNode, idx: i)
   if rows.len > rowsFit:
     let th = max(24'f32, lh * float32(rowsFit) / float32(rows.len))
@@ -1258,6 +1381,7 @@ proc drawEgo(now: int64) =
       let overBox = mouseX >= box.left and mouseX <= box.right and mouseY >= box.top and mouseY <= box.bottom
       let over = overBox or (mouseX >= x - r - 2 and mouseX <= x + r + 2 and mouseY >= y - r - 2 and mouseY <= y + r + 2)
       pill(x, y, dyOf[k], r, tc, name, rightSide, over, qa[k], pass)
+      if pass == 1 and edgeIsNew(g.edges[q.ei]): strokeCircle(x, y, r + 7, 1.5, withAlpha(theme.fresh, 0.9'f32 * qa[k]))   # a new relation
       if pass == 2:
         hits.add Hit(r: rect(box.left, box.top, box.right - box.left, box.bottom - box.top), kind: hkNode, idx: j)
         hits.add Hit(r: rect(x - r - 2, y - r - 2, 2 * r + 4, 2 * r + 4), kind: hkNode, idx: j)
@@ -1509,6 +1633,7 @@ proc drawGraph(now: int64) =
     let c = theme.node[g.info[i].kind]
     if g.info[i].heat >= hot and not dim:                         # mentioned a lot within the last 48 h: a halo
       strokeCircle(x, y, r + 3 + min(5'f32, g.info[i].heat * 0.4'f32), 1.5, withAlpha(c, 0.30'f32))
+    if not dim and isNew(i): strokeCircle(x, y, r + 2, 1.5, theme.fresh)
     let cf = if offPath: PathDim elif outside(i): OutsideFocus else: 1'f32
     fillCircle(x, y, r, withAlpha(c, (if dim and not offPath: 0.92'f32 - 0.74'f32 * fade else: 0.92'f32) * satFade(i) * cf))
     if pathMode and onPath[i]:                                    # the chain's nodes glow
@@ -1545,7 +1670,8 @@ proc drawTooltip() =
         s.add (if fromMid:" · " & clip(g.info[selected].name, 14) & " -> this" else: " · this -> " & clip(g.info[selected].name, 14))
       lines.add (s & " · weight " & formatFloat(e.w, ffDecimal, 2), theme.text)
   var trend = ""
-  if n.heat >= hot: trend = "rising · "
+  if n.rise > 1.5: trend = "rising ×" & formatFloat(n.rise, ffDecimal, 1) & " · "
+  elif n.heat >= hot: trend = "much mentioned · "
   if n.rated: trend.add "AI " & $int(n.importance) & "/10 · "
   lines.add (trend & "first seen " & ago(n.firstSeen), theme.faint)
   lines.add ("last seen " & ago(n.lastSeen), theme.faint)
@@ -1669,7 +1795,13 @@ proc drawPanel() =
           cx += 16
       y += 24
   fillCircle(x + 5, y + 11, 5, theme.node[n.kind])
-  drawT(clip(n.name, 30), fTitle, x + 18, y, w - 18, 24, theme.text)
+  drawT(clip(n.name, 28), fTitle, x + 18, y, w - 44, 24, theme.text)
+  block:                                                          # the star: watch this entity (W)
+    let on = n.id in watched
+    let sr = rect(x + w - 24, y, 24, 24)
+    let over = mouseX >= sr.left and mouseX <= sr.right and mouseY >= sr.top and mouseY <= sr.bottom
+    drawText(if on: "★" else: "☆", fTitle, sr, if on: theme.fresh elif over: theme.text else: theme.faint)
+    hits.add Hit(r: sr, kind: hkStar, idx: selected)
   y += 28
   drawT(typeNames[n.kind] & " · " & $n.mentions & " mentions" & (if n.rated: " · AI " & $int(n.importance) & "/10" else: ""),
         fBody, x, y, w, 18, theme.dim)
@@ -1906,6 +2038,7 @@ proc paint() =
     lx += chip(lx, ly, $(ord(t) + 1) & " " & typeNames[t], theme.node[t], typeOn[t], hkType, ord(t)) + 6
   lx += 14
   for k in RelKind:
+    if k == rkWrote and not typeOn[etAuthor]: continue    # only with the authors (6)
     if egoMode:                                           # the list view shows every kind: a plain key, no filter
       fill(rect(lx, ly + 10, 16, 2.5), 0, theme.rel[k])
       drawT(relLabels[k], fSmall, lx + 22, ly + 3, 120, 16, theme.faint)
@@ -1943,6 +2076,7 @@ proc paint() =
   drawHelpButton()
   drawThemeButton()
   drawLimitStepper()
+  drawWatch()
   drawHelp()
   lap(5)
   if not endFrame(): requestRedraw()                   # the target was lost: draw again on a new one
@@ -2043,6 +2177,15 @@ proc appUiMsg*() =
     of umImage:
       imgPath[m.imageUrl] = m.imagePath
       requestRedraw()
+    of umWatch:
+      let oldTop = if watchEvents.len > 0: watchEvents[0].row else: 0'i64
+      watched = toHashSet(m.watched)
+      watchEvents = m.events
+      if not watchOn: watchSeenRow = m.seenRow
+      if watchKnown and watchEvents.len > 0 and watchEvents[0].row > oldTop and watchEvents[0].row > watchSeenRow:
+        status = "★ " & eventText(watchEvents[0])
+        requestAttention()
+      watchKnown = true
     of umPath:
       if pathOn and m.pathIds == pathIds:                 # an answer to an older search is dropped
         chainHops = m.hops
@@ -2064,6 +2207,9 @@ proc nodeAt(x, y: float32): int =
 
 proc toggleType(t: int) =
   typeOn[EntityType(t)] = not typeOn[EntityType(t)]
+  if EntityType(t) == etAuthor:                           # the authors are only in the snapshot while they are shown
+    sendCmd(Cmd(kind: ckAuthors, value: ord(typeOn[etAuthor])))
+    status = if typeOn[etAuthor]: "Loading the authors of the articles…" else: "Authors hidden (6)"
   rebuildShown()
   if selected >= 0 and not shown[selected]: select(-1)
   reroutePath()                                          # the chain may not cross hidden types
@@ -2160,7 +2306,7 @@ proc appKey*(k: Key) =
     requestRedraw()
     return
   case k
-  of kType1 .. kType5: toggleType(ord(k) - ord(kType1))
+  of kType1 .. kType6: toggleType(ord(k) - ord(kType1))
   of kHome:
     autoFit = true
     followSel = false
@@ -2177,6 +2323,10 @@ proc appKey*(k: Key) =
     if nodeLimit >= nodeSteps[nodeSteps.high]: setNodeLimit(nodeSteps[0])             # one step more, round to the smallest
     else: stepNodeLimit(1)
   of kT: setThemeMode(themeMode + 1)
+  of kA: setListOrder(if listOrder == loRank: loRise else: loRank)
+  of kW:
+    if selected >= 0: toggleWatch(selected)
+    else: status = "Select an entity to watch it (W)"; requestRedraw()
   of kHelp: discard
   of kV:
     egoMode = not egoMode
@@ -2222,7 +2372,8 @@ proc appKey*(k: Key) =
     requestRedraw()
   of kBackspace: goBack()
   of kEscape:
-    if pathOn:                                            # first Esc: back from the chain to the selected entity
+    if watchOn: openWatch(false)
+    elif pathOn:                                            # first Esc: back from the chain to the selected entity
       clearPath()
       focusView()
       requestRedraw()
@@ -2328,6 +2479,13 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
     requestRedraw()
     return
   searchOn = false
+  if watchOn and drag in [dgNone, dgPan] and not moved:     # the open watch list takes the click
+    let k = hitTest(x, y)
+    if k < 0 or hits[k].kind notin [hkWatch, hkWatchItem]:
+      watchOn = false
+      drag = dgNone
+      requestRedraw()
+      return
   let was = drag
   drag = dgNone
   if was == dgNode:
@@ -2375,6 +2533,15 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       of hkHelp:
         helpOn = true
       of hkTheme: setThemeMode(themeMode + 1)
+      of hkOrder: setListOrder(ListOrder(hit.idx))
+      of hkStar: toggleWatch(hit.idx)
+      of hkWatch: openWatch(not watchOn)
+      of hkWatchItem: openUrl(hit.url)
+      of hkNew:
+        newOnly = not newOnly
+        listDirty = true
+        listTop = 0
+        status = if newOnly: "List: only what is new since the window was last closed" else: "List: all entities"
       of hkLimit: stepShown(if hit.idx == 0: -1 else: 1)
       of hkPreset:
         tlRange = presetRange(hit.idx, tlDays)
@@ -2416,6 +2583,7 @@ proc appInit*() =
   tlRange = fullRange(tlDays)
   tlShMin = 0; tlShMax = float32(tlDays - 1)
   themeMode = settings.theme
+  newSince = settings.seenUntil
   gGetTheme = proc (): int {.nimcall.} = themeMode
   gSetTheme = proc (mode: int) {.nimcall.} = setThemeMode(mode)
   gIsDark = proc (): bool {.nimcall.} = isDark
@@ -2429,4 +2597,5 @@ proc appInit*() =
 proc appShutdown*() =
   saveGlass(glassOn, userAlpha().float)
   g.saveLayout(layoutPath())
+  saveSeenUntil(getTime().toUnix)
   stopWorker()

@@ -45,6 +45,8 @@ type
     lastPublish: float               ## epochTime of the last snapshot and what it cost (seconds): see publishSoon
     publishCost: float
     publishPending: bool             ## a progress snapshot was skipped; the next quiet moment posts it
+    watchTop: int64                  ## the newest watch event posted (-1: nothing posted yet)
+    withAuthors: bool                ## the snapshot holds the people of the bylines (the AUTHOR chip is on)
 
 var
   uiChan*: Channel[UiMsg]
@@ -78,13 +80,13 @@ proc toArticle(item: FeedItem, now: int64): NewArticle =
   let ts = item.publishedTime.toUnix
   NewArticle(id: articleId(item.link), title: item.title, teaser: cutUtf8(item.summary, 300),
              content: cutUtf8(item.body, 8000), url: item.link, domain: hostOfUrl(item.link), imageUrl: item.imageUrl,
-             publishedAt: if ts > 0: min(ts, now) else: now)
+             author: item.author, publishedAt: if ts > 0: min(ts, now) else: now)
 
 proc toArticle(r: DbArticle): NewArticle =
   NewArticle(id: articleId(r.url), title: r.title, teaser: cutUtf8(r.summary, 300),
              content: cutUtf8(if r.content.len > 0: r.content else: r.summary, 8000), url: r.url,
              domain: hostOfUrl(r.url), publishedAt: if r.publishedAt > 0: r.publishedAt else: r.fetchedAt,
-             imageUrl: r.imageUrl)
+             imageUrl: r.imageUrl, author: r.author)
 
 # ---- talking to the UI ------------------------------------------------------------------------------------------------
 proc post(c: Ctx, m: sink UiMsg) =
@@ -106,9 +108,17 @@ proc postStatus(c: Ctx, notice = "") =
     c.shownStatus = text
     c.post(UiMsg(kind: umStatus, text: text))
 
+proc postWatch(c: Ctx, force = false) =
+  ## The watch list and its events, when something changed (asked for when a snapshot is built: no polling of its own).
+  let events = c.st.watchEvents()
+  let top = if events.len > 0: events[0].row else: 0'i64
+  if not force and top == c.watchTop: return
+  c.watchTop = top
+  c.post(UiMsg(kind: umWatch, watched: c.st.watchedIds(), events: events, seenRow: c.st.watchSeen()))
+
 proc publish(c: Ctx) =
   let t0 = epochTime()
-  var snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive)
+  var snap = c.st.loadSnapshot(getTime().toUnix, c.maxNodes, c.minMentions, c.aiActive, c.withAuthors)
   let t1 = epochTime()
   snap.pending = c.st.hasUnprocessed(getTime().toUnix)
   let t2 = epochTime()
@@ -124,6 +134,7 @@ proc publish(c: Ctx) =
     c.stats = $snap.nodes.len & " of " & $snap.totalEntities & " entities · " & $snap.edges.len & " relations"
   c.post(UiMsg(kind: umSnapshot, snap: snap))
   c.postStatus()
+  c.postWatch(c.watchTop < 0)
   c.publishPending = false
   c.lastPublish = epochTime()
   c.publishCost = c.lastPublish - t0
@@ -177,10 +188,10 @@ proc aiStep(c: Ctx, now: int64): bool =
   let rated = c.st.ratedAt()
   var todo: seq[int]
   for i in 0 ..< top:
-    if nodes[i].id notin rated: todo.add i
+    if nodes[i].id notin rated and nodes[i].kind != etAuthor: todo.add i     # a byline needs no judgement
   if todo.len == 0:
     for i in 0 ..< top:
-      if rated[nodes[i].id] < now - StaleSec: todo.add i
+      if nodes[i].id in rated and rated[nodes[i].id] < now - StaleSec: todo.add i
   if todo.len > 0:
     todo.setLen(min(todo.len, EntBatch))
     var items: seq[EntItem]
@@ -336,7 +347,8 @@ when defined(windows):
         postUi()
 
 proc workerBody(a: WorkerArgs) =
-  let c = Ctx(maxNodes: a.maxNodes, minMentions: a.minMentions, names: initTable[string, string](), matrixDirty: true)
+  let c = Ctx(maxNodes: a.maxNodes, minMentions: a.minMentions, names: initTable[string, string](), matrixDirty: true,
+               watchTop: -1)
   try:
     c.settings = loadSettings()
     c.ai = loadAi()
@@ -355,6 +367,10 @@ proc workerBody(a: WorkerArgs) =
 
   # the stored graph first: the first picture must not wait for the daemon probe (which may block for a moment)
   c.publish()
+  try:                                             # bylines of articles from before EntityMesh kept them
+    discard c.st.backfillAuthors(dataFile("feeds.db"))
+    while c.st.analyzeAuthors(getTime().toUnix) > 0: discard
+  except CatchableError: discard
   c.backend.start()
   c.postStatus(c.backend.takeNotice())
   c.nextRefresh = getTime()
@@ -385,6 +401,19 @@ proc workerBody(a: WorkerArgs) =
         of ckLimit:
           c.maxNodes = r.msg.value
           dirty = true
+        of ckAuthors:
+          c.withAuthors = r.msg.value != 0
+          dirty = true
+        of ckWatch:
+          try:
+            c.st.setWatch(r.msg.entityId, r.msg.value != 0)
+            c.postWatch(true)
+          except CatchableError: discard
+        of ckWatchSeen:
+          try:
+            c.st.setWatchSeen(c.watchTop)
+            c.postWatch(true)
+          except CatchableError: discard
         of ckAiReload:
           c.ai = loadAi()
           c.aiRetryAt = 0
@@ -451,6 +480,7 @@ proc workerBody(a: WorkerArgs) =
           if traceOn: stage("worker analyze " & $done & " articles: " & formatFloat((epochTime() - ta) * 1000, ffDecimal, 1) & " ms")
           total += done
           if total mod 1000 < 250: c.publishSoon()       # first pictures while a big backlog is worked off
+        while c.st.analyzeAuthors(now) > 0: discard      # the bylines of what was just analysed
         dirty = true
       if dirty:
         c.publish()

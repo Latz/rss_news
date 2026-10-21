@@ -122,6 +122,8 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     of 'l'.ord.cuint, 'L'.ord.cuint: kL
     of 'e'.ord.cuint, 'E'.ord.cuint: kE
     of 'm'.ord.cuint, 'M'.ord.cuint: kM
+    of 'a'.ord.cuint, 'A'.ord.cuint: kA
+    of 'w'.ord.cuint, 'W'.ord.cuint: kW
     of '+'.ord.cuint, '='.ord.cuint, KeyKpAdd: kPlus
     of '-'.ord.cuint, KeyKpSubtract: kMinus
     of '1'.ord.cuint: kType1
@@ -129,6 +131,7 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
     of '3'.ord.cuint: kType3
     of '4'.ord.cuint: kType4
     of '5'.ord.cuint: kType5
+    of '6'.ord.cuint: kType6
     else: kNone
   if k == kNone: return FalseC
   appKey(k)

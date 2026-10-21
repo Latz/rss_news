@@ -3,8 +3,8 @@
 import std/math
 
 type
-  EntityType* = enum etOrg, etPerson, etLoc, etTech, etLaw
-  RelKind* = enum rkCo, rkCoop, rkAcq, rkCrit
+  EntityType* = enum etOrg, etPerson, etLoc, etTech, etLaw, etAuthor   ## etAuthor: from the feed's byline (byline.nim)
+  RelKind* = enum rkCo, rkCoop, rkAcq, rkCrit, rkWrote                 ## rkWrote: author -> what the article is about
 
   Mention* = object
     ## One entity found in one article.
@@ -32,6 +32,7 @@ type
     mentions*: int32
     firstSeen*, lastSeen*: int64
     heat*: float32             ## weight of the incident relations of the last 48 h (mention velocity)
+    rise*: float32             ## heat against an average 48 h of the 14 days before (store.riseOf; 0 = too little)
     strength*: float32         ## sum of the effective weights of the incident edges at `asOf`
     rated*: bool               ## the AI has judged this entity (importance is then valid)
     importance*: float32       ## AI rating 0 .. 10 of how prominent the entity is in the news right now
@@ -41,6 +42,7 @@ type
     w*: float32                ## effective weight at Snapshot.asOf
     kind*: RelKind             ## dominant relation
     dir*: int8                 ## 0 undirected, 1 a -> b, 2 b -> a
+    first*: int64              ## the date of the oldest article behind the edge (within HorizonDays): new since then
 
   Snapshot* = object
     ## What the UI shows: the strongest nodes of the graph and the edges between them.
@@ -60,7 +62,16 @@ type
     teaser*: string            ## the feed's description (shown when the mouse rests on the headline)
     imageUrl*: string          ## the article's lead image ("" = none)
 
-  UiMsgKind* = enum umSnapshot, umStatus, umDetail, umPath, umImage
+  WatchEvent* = object
+    ## A typed relation (cooperation, acquisition, criticism) of a watched entity that came in after it was starred.
+    row*: int64                ## rowid of the entity_edges row (newer = higher)
+    a*, b*: int64              ## source -> target
+    aName*, bName*: string
+    kind*: RelKind
+    title*, url*: string       ## the article it is from
+    publishedAt*: int64
+
+  UiMsgKind* = enum umSnapshot, umStatus, umDetail, umPath, umImage, umWatch
   UiMsg* = object              ## worker -> UI
     case kind*: UiMsgKind
     of umSnapshot: snap*: Snapshot
@@ -77,6 +88,10 @@ type
     of umImage:
       imageUrl*: string                  ## the image asked for (ckImage) ...
       imagePath*: string                 ## ... and the file it was saved to ("" = it could not be fetched)
+    of umWatch:
+      watched*: seq[int64]               ## the starred entities
+      events*: seq[WatchEvent]           ## their newest typed relations, newest first
+      seenRow*: int64                    ## events with a higher row have not been looked at yet
 
   EntRating* = object
     ## The AI's verdict on one entity. importance < 0: not judged (the model left it out); kind "" = type unchanged.
@@ -91,12 +106,14 @@ type
     kind*: RelKind
     dir*: int8
 
-  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckFeedsReload, ckPath, ckImage, ckQuit
+  CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckFeedsReload, ckPath, ckImage, ckQuit,
+                  ckWatch, ckWatchSeen, ckAuthors
   Cmd* = object                ## UI -> worker
     kind*: CmdKind
     entityId*: int64
     ids*: seq[int64]           ## ckPath: the entities of the chain, source first
-    value*: int                ## ckLimit: how many nodes the snapshot may hold
+    value*: int                ## ckLimit: how many nodes the snapshot may hold; ckWatch: 1 star, 0 unstar;
+                               ## ckAuthors: 1 = the snapshot holds the authors
     url*: string               ## ckImage: the image to fetch
 
 const
@@ -114,8 +131,8 @@ proc effectiveWeight*(wBase: float32, tEvent, tNow: int64): float32 =
   wBase * decay(float64(tNow - tEvent))
 
 const
-  typeNames*: array[EntityType, string] = ["ORG", "PERSON", "LOC", "TECH", "LAW"]
-  relNames*: array[RelKind, string] = ["CO_OCCURRENCE", "COOPERATION", "ACQUISITION", "CRITICIZES"]
+  typeNames*: array[EntityType, string] = ["ORG", "PERSON", "LOC", "TECH", "LAW", "AUTHOR"]
+  relNames*: array[RelKind, string] = ["CO_OCCURRENCE", "COOPERATION", "ACQUISITION", "CRITICIZES", "WRITES_ABOUT"]
 
 proc parseType*(s: string): EntityType =
   for t in EntityType:

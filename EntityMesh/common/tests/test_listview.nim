@@ -31,6 +31,13 @@ suite "list view":
     check r.hidden
     check not buildRows(info, low, [true, false], "xyz").hidden
 
+  test "rising order: only entities rising by RiseListed, steepest first, ties keep the ranking":
+    var (info, low) = mk(@["A", "B", "C", "D"], @[9'i32, 5, 3, 1])
+    for i, r in [1.5'f32, 1.2, 4, 1.5]: info[i].rise = r
+    check buildRows(info, low, [true, true, true, true], "", loRise).rows == @[2'i32, 0, 3]
+    check buildRows(info, low, [true, true, false, true], "", loRise).rows == @[0'i32, 3]
+    check buildRows(info, low, [true, true, true, true], "", loRank).rows == @[0'i32, 1, 2, 3]
+
   test "stepping through the rows":
     let rows = @[4'i32, 7, 9]
     check stepRow(rows, 7, 1) == 9

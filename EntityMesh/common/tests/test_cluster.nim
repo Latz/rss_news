@@ -50,7 +50,7 @@ suite "clustering":
                   EdgeInfo(a: 2, b: 4, w: 5, kind: rkCo),                   # co-occurrence: filtered
                   EdgeInfo(a: 3, b: 5, w: 5, kind: rkCoop),                 # a node without a cluster
                   EdgeInfo(a: 3, b: 4, w: 0.5, kind: rkCoop)]
-    let on = [false, true, true, true]
+    let on = [false, true, true, true, true]
     let l = clusterLinks(edges, ids, @[], on, 0.08)
     check l.len == 2
     check l[0].a == 0 and l[0].b == 1 and l[0].w == 3

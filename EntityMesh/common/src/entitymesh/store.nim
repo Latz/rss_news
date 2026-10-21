@@ -2,7 +2,7 @@
 ## EntityMesh adds its own tables next to the `articles` table it reads (the schema of the spec, plus `em_processed`,
 ## which remembers which articles have been analysed). Owned by the worker thread; the UI never touches it.
 import std/[os, tables, json, algorithm, times, strutils, unicode, sets]
-import ./[model, extract]
+import ./[model, extract, byline]
 import entitymesh/sqlite                 # per platform (Windows/src, Linux/src)
 
 const Schema = """
@@ -54,6 +54,14 @@ CREATE INDEX IF NOT EXISTS idx_edges_target ON entity_edges(target_id);
 CREATE INDEX IF NOT EXISTS idx_edges_article ON entity_edges(article_id);
 
 CREATE TABLE IF NOT EXISTS em_processed (article_id TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS em_authored (article_id TEXT PRIMARY KEY);   -- the byline of these articles is linked
+
+-- the watch list: starred entities (since_row: rows up to it were there before the star) and how far the user has looked
+CREATE TABLE IF NOT EXISTS em_watch (
+    entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
+    since_row INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS em_watch_seen (id INTEGER PRIMARY KEY CHECK (id = 1), row INTEGER NOT NULL);
 
 -- the AI's judgement of entities and of pairs (cache: a verdict is asked for once and then reused)
 CREATE TABLE IF NOT EXISTS em_ai (
@@ -96,6 +104,7 @@ type
     lo, hi: int64                    ## the entity ids (lo < hi)
     a, b: int32                      ## their slots in the cache
     w: float32
+    first: int64                     ## timestamp of the oldest row of the pair
     kindW: array[RelKind, float32]
     fwd: array[RelKind, float32]     ## weight of the rows that run from the smaller to the larger id
 
@@ -110,7 +119,7 @@ type
     pairIdx: Table[int64, int32]     ## (lo shl 32) or hi -> index into `pairs`
     pairs: seq[PairAcc]              ## in the order the pairs first appeared (deterministic: rows come in rowid order)
     slotOf: Table[int64, int32]      ## entity id -> dense slot, so that the per-snapshot work indexes arrays, not tables
-    recent: seq[RecentRow]           ## the rows of the last 48 h (the heat); older ones are dropped on every snapshot
+    recent: seq[RecentRow]           ## the rows of the last RiseDays (heat and rise); older ones are dropped on every snapshot
     at: int64                        ## the time the weights in `pairs` are decayed to
     lastRow: int64                   ## highest rowid of entity_edges that is included
     fullAt*: int64                    ## when `pairs` was last built from scratch
@@ -144,6 +153,8 @@ proc openStore*(path: string): Store =
   result.db.exec(Schema)
   try: result.db.exec("ALTER TABLE articles ADD COLUMN image_url TEXT")   # a database made before the lead images
   except CatchableError: discard                                           # ... or one that has the column already
+  try: result.db.exec("ALTER TABLE articles ADD COLUMN author TEXT")      # the same for the bylines
+  except CatchableError: discard
   let now = getTime().toUnix
   # housekeeping: forget analysis marks of pruned articles and entities nothing refers to any more
   let old = result.db.prepare("DELETE FROM articles WHERE published_at < ?1")
@@ -151,6 +162,7 @@ proc openStore*(path: string): Store =
   discard old.step()
   finalize(old)
   result.db.exec("DELETE FROM em_processed WHERE article_id NOT IN (SELECT id FROM articles)")
+  result.db.exec("DELETE FROM em_authored WHERE article_id NOT IN (SELECT id FROM articles)")
   let st = result.db.prepare("DELETE FROM entities WHERE last_seen < ?1 AND id NOT IN " &
     "(SELECT source_id FROM entity_edges UNION SELECT target_id FROM entity_edges)")
   st.bindInt(1, now - KeepEntityDays * 86400)
@@ -167,6 +179,7 @@ proc close*(s: var Store) = close(s.db)
 # ---- articles: where they come from -------------------------------------------------------------------------------
 type NewArticle* = object
   id*, title*, teaser*, content*, url*, domain*, imageUrl*: string
+  author*: string               ## the feed's byline ("" = none)
   publishedAt*: int64
 
 proc articleId*(url: string): string =
@@ -179,8 +192,10 @@ proc addArticles*(s: Store, list: seq[NewArticle], now: int64): int =
   ## Inserts the articles that are not known yet (the url is unique). Returns how many were new.
   if list.len == 0: return
   let st = s.db.prepare("INSERT OR IGNORE INTO articles (id, title, teaser, content_clean, url, publisher_domain, " &
-    "published_at, pos_x, pos_y, created_at, image_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, ?8, ?9)")
-  let upd = s.db.prepare("UPDATE articles SET image_url = ?1 WHERE url = ?2 AND COALESCE(image_url, '') = ''")
+    "published_at, pos_x, pos_y, created_at, image_url, author) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, 0, ?8, ?9, ?10)")
+  let upd = s.db.prepare("UPDATE articles SET " &
+    "image_url = CASE WHEN COALESCE(image_url, '') = '' THEN ?1 ELSE image_url END, " &
+    "author = CASE WHEN COALESCE(author, '') = '' THEN ?3 ELSE author END WHERE url = ?2")
   s.db.exec("BEGIN")
   try:
     for a in list:
@@ -189,12 +204,13 @@ proc addArticles*(s: Store, list: seq[NewArticle], now: int64): int =
       st.bindText(1, if a.id.len > 0: a.id else: articleId(a.url))
       st.bindText(2, a.title); st.bindText(3, a.teaser); st.bindText(4, a.content); st.bindText(5, a.url)
       st.bindText(6, a.domain); st.bindInt(7, min(a.publishedAt, now)); st.bindInt(8, now); st.bindText(9, a.imageUrl)
+      st.bindText(10, a.author)
       discard st.step()
       let added = s.db.changes()
       result += added
-      if added == 0 and a.imageUrl.len > 0:                # a known article that did not have its image yet
+      if added == 0 and (a.imageUrl.len > 0 or a.author.len > 0):   # a known article: its image or byline may be missing
         reset(upd)
-        upd.bindText(1, a.imageUrl); upd.bindText(2, a.url)
+        upd.bindText(1, a.imageUrl); upd.bindText(2, a.url); upd.bindText(3, a.author)
         discard upd.step()
     s.db.exec("COMMIT")
   except CatchableError:
@@ -338,22 +354,102 @@ proc analyze*(s: var Store, now: int64, batch = 400, maxBatches = 1000000): int 
       s.db.exec("ROLLBACK")
       raise
 
+proc analyzeAuthors*(s: var Store, now: int64, batch = 500): int =
+  ## Links the people of each analysed article's byline to what the article is about: its (at most 5) entities with
+  ## the most relation weight in it. Kept apart from `analyze`, so a byline that arrives later is linked, too.
+  ## Returns how many articles were done.
+  let arts = s.db.prepare("SELECT a.id, a.author, a.published_at FROM articles a JOIN em_processed p ON p.article_id = a.id " &
+    "LEFT JOIN em_authored d ON d.article_id = a.id WHERE d.article_id IS NULL AND COALESCE(a.author, '') <> '' LIMIT ?1")
+  let main = s.db.prepare("SELECT x, SUM(w) AS sw FROM (SELECT source_id AS x, weight AS w FROM entity_edges " &
+    "WHERE article_id = ?1 AND relation_type <> 'WRITES_ABOUT' UNION ALL SELECT target_id, weight FROM entity_edges " &
+    "WHERE article_id = ?1 AND relation_type <> 'WRITES_ABOUT') GROUP BY x ORDER BY sw DESC, x LIMIT 5")
+  let ins = s.db.prepare("INSERT INTO entities (canonical_name, entity_type, aliases_json, first_seen, last_seen, " &
+    "mention_count) VALUES (?1, ?2, ?3, ?4, ?5, 1)")
+  let upd = s.db.prepare("UPDATE entities SET first_seen = MIN(first_seen, ?1), last_seen = MAX(last_seen, ?2), " &
+    "mention_count = mention_count + 1 WHERE id = ?3")
+  let alias = s.db.prepare("UPDATE entities SET aliases_json = ?1 WHERE id = ?2")
+  let edge = s.db.prepare("INSERT OR IGNORE INTO entity_edges (source_id, target_id, relation_type, weight, " &
+    "last_updated, article_id) VALUES (?1, ?2, 'WRITES_ABOUT', 0.3, ?3, ?4)")
+  let mark = s.db.prepare("INSERT OR IGNORE INTO em_authored (article_id) VALUES (?1)")
+  defer:
+    for st in [arts, main, ins, upd, alias, edge, mark]: finalize(st)
+  arts.bindInt(1, batch)
+  var todo: seq[(string, string, int64)]
+  while arts.step(): todo.add (arts.colText(0), arts.colText(1), arts.colInt(2))
+  if todo.len == 0: return
+  s.db.exec("BEGIN")
+  try:
+    for (id, author, ts0) in todo:
+      let ts = min(ts0, now)
+      let people = splitByline(author)
+      var about: seq[int64]
+      if people.len > 0:
+        reset(main)
+        main.bindText(1, id)
+        while main.step(): about.add main.colInt(0)
+      for p in people:
+        let same = s.ents.getOrDefault(p).id                # the journalist named in the own article is no topic
+        let aid = s.entityId(Mention(name: AuthorPrefix & p, kind: etAuthor), ts, ins, upd, alias)
+        for x in about:
+          if x == same or x == aid: continue
+          reset(edge)
+          edge.bindInt(1, aid); edge.bindInt(2, x); edge.bindInt(3, ts); edge.bindText(4, id)
+          discard edge.step()
+      reset(mark)
+      mark.bindText(1, id)
+      discard mark.step()
+      inc result
+    s.db.exec("COMMIT")
+  except CatchableError:
+    s.db.exec("ROLLBACK")
+    raise
+
+proc backfillAuthors*(s: Store, feedsDb: string): int =
+  ## Bylines of articles that came in before EntityMesh kept them, from the daemon's feeds.db (read only there; one
+  ## without an author column is skipped). Returns how many articles got one.
+  if feedsDb.len == 0 or not fileExists(feedsDb): return
+  let att = s.db.prepare("ATTACH DATABASE ?1 AS fd")
+  att.bindText(1, feedsDb)
+  try:
+    discard att.step()
+  finally:
+    finalize(att)
+  try:
+    s.db.exec("UPDATE articles SET author = (SELECT f.author FROM fd.articles f WHERE f.url = articles.url AND " &
+      "COALESCE(f.author, '') <> '' LIMIT 1) WHERE COALESCE(author, '') = '' AND url IN " &
+      "(SELECT url FROM fd.articles WHERE COALESCE(author, '') <> '')")
+    result = s.db.changes()
+  except SqliteError:
+    discard                                   # no such table / column (an older daemon)
+  finally:
+    s.db.exec("DETACH DATABASE fd")
+
 # ---- snapshot for the UI ----------------------------------------------------------------------------------------
 
-const FullRescanSec = 1800         ## the cache is rebuilt from scratch this often (rows deleted behind our back, drift)
+const
+  FullRescanSec = 1800             ## the cache is rebuilt from scratch this often (rows deleted behind our back, drift)
+  RiseDays = 16                    ## the rise compares the last 48 h with the 14 days before them
+  RiseMinHeat = 2'f32              ## below this 48 h weight an entity does not count as rising (one mention is no trend)
+  RiseSmooth = 3'f32               ## added to both sides: an entity out of nowhere must be loud to rank high
 
 proc count(s: Store, sql: string): int =
   let st = s.db.prepare(sql)
   if st.step(): result = int(st.colInt(0))
   finalize(st)
 
-proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi = false): Snapshot =
+proc riseOf*(heat, base: float32): float32 =
+  ## How much more an entity is mentioned in the last 48 h than in an average 48 h of the 14 days before (0 = too
+  ## little to tell). RiseSmooth keeps an entity that was never seen before from rising without bound.
+  if heat < RiseMinHeat: 0'f32 else: (heat + RiseSmooth) / (base / float32((RiseDays - 2) div 2) + RiseSmooth)
+
+proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi = false, withAuthors = false): Snapshot =
   ## The strongest `maxNodes` entities with the edges between them, weights decayed to `now`.
   ## Entities mentioned fewer than `minMentions` times and edges below PruneTheta are left out.
   ## useAi: the stored AI verdicts apply - entities judged invalid vanish, types are corrected, the importance
   ## weighs into the ranking and plain co-occurrence edges take the relation the AI found.
+  ## withAuthors: the people of the bylines are in it, too (else they take neither a slot nor a part in the layout).
   result.asOf = now
-  result.totalEntities = s.count("SELECT COUNT(*) FROM entities")
+  result.totalEntities = s.count("SELECT COUNT(*) FROM entities WHERE entity_type <> 'AUTHOR'")
   result.articles = s.count("SELECT COUNT(*) FROM em_processed")
   let cache = s.edges
   proc rowidEnd(fn: string): int64 =
@@ -383,7 +479,8 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
     if result < 0:
       result = int32(cache.slotOf.len)
       cache.slotOf[id] = result
-  let recentFrom = now - 48 * 3600
+  let heatFrom = now - 48 * 3600
+  let recentFrom = now - RiseDays * 86400
   if maxRow > cache.lastRow:
     let st = s.db.prepare("SELECT source_id, target_id, relation_type, weight, last_updated FROM entity_edges " &
       "WHERE rowid > ?1 AND rowid <= ?2 AND last_updated >= ?3 ORDER BY rowid")
@@ -406,9 +503,10 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
       if pi < 0:
         pi = int32(cache.pairs.len)
         cache.pairIdx[key] = pi
-        cache.pairs.add PairAcc(lo: lo, hi: hi, a: slot(lo), b: slot(hi))
+        cache.pairs.add PairAcc(lo: lo, hi: hi, a: slot(lo), b: slot(hi), first: ts)
       let acc = addr cache.pairs[pi]
       acc.w += w
+      acc.first = min(acc.first, ts)
       acc.kindW[kind] += w
       if src == lo: acc.fwd[kind] += w
       if ts >= recentFrom: cache.recent.add RecentRow(ts: ts, a: slot(src), b: slot(dst), w: raw)
@@ -416,15 +514,21 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
     cache.lastRow = maxRow
 
   let nSlots = cache.slotOf.len
-  # heat: the raw weight of the rows of the last 48 hours; rows that have left the window are dropped here
+  # heat: the raw weight of the rows of the last 48 hours; base: the same for the 14 days before them (the rise
+  # compares the two); rows that have left the window are dropped here
   var heat = newSeq[float32](nSlots)
+  var base = newSeq[float32](nSlots)
   var kept = 0
   for r in cache.recent:
     if r.ts < recentFrom: continue
     cache.recent[kept] = r
     inc kept
-    heat[r.a] += r.w
-    heat[r.b] += r.w
+    if r.ts >= heatFrom:
+      heat[r.a] += r.w
+      heat[r.b] += r.w
+    else:
+      base[r.a] += r.w
+      base[r.b] += r.w
   cache.recent.setLen(kept)
 
   var verdict = initTable[int64, EntRating]()
@@ -452,7 +556,9 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
     let sl = cache.slotOf.getOrDefault(id, -1)
     if sl < 0: continue
     var n = NodeInfo(id: id, kind: parseType(q.colText(1)), firstSeen: q.colInt(2),
-                     lastSeen: q.colInt(3), mentions: int32(q.colInt(4)), heat: heat[sl])
+                     lastSeen: q.colInt(3), mentions: int32(q.colInt(4)), heat: heat[sl],
+                     rise: riseOf(heat[sl], base[sl]))
+    if n.kind == etAuthor and not withAuthors: continue
     if verdict.len > 0 and id in verdict:
       let v = verdict[id]
       if not v.valid: continue
@@ -496,7 +602,7 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
       reset(nameQ)
       nameQ.bindInt(1, n.id)
       if nameQ.step(): cache.names[n.id] = nameQ.colText(0)
-    n.name = cache.names.getOrDefault(n.id)
+    n.name = displayName(cache.names.getOrDefault(n.id))
     index[sl] = int32(result.nodes.len)
     result.nodes.add n
   finalize(nameQ)
@@ -512,6 +618,7 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
       if acc.kindW[k] > best:
         best = acc.kindW[k]
         kind = k
+    if kind == rkCo and acc.kindW[rkWrote] > acc.kindW[rkCo]: kind = rkWrote   # a byline pair (it has no other rows)
     var dir = 0'i8
     if kind != rkCo:
       dir = if acc.fwd[kind] * 2 >= acc.kindW[kind]: 1'i8 else: 2'i8
@@ -520,7 +627,7 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
       if key in relVerdict and relVerdict[key].kind != rkCo:
         kind = relVerdict[key].kind                  # the lo -> hi direction is a -> b (a is the smaller id)
         dir = relVerdict[key].dir
-    result.edges.add EdgeInfo(a: ia, b: ib, w: acc.w, kind: kind, dir: dir)
+    result.edges.add EdgeInfo(a: ia, b: ib, w: acc.w, kind: kind, dir: dir, first: acc.first)
   # the order is that of the pairs' first appearance (rowid order): the same for a cached and a rebuilt cache
   (result.adjStart, result.adjEdge, result.adjOther) = buildAdjacency(result.nodes.len, result.edges)
 
@@ -567,6 +674,55 @@ proc aliasesOf*(s: Store, entityId: int64): seq[string] =
   let st = s.db.prepare("SELECT COALESCE(aliases_json,'') FROM entities WHERE id = ?1")
   st.bindInt(1, entityId)
   if st.step(): result = loadAliases(st.colText(0))
+  finalize(st)
+
+# ---- watch list --------------------------------------------------------------------------------------------------
+
+proc maxEdgeRow(s: Store): int64 =
+  let st = s.db.prepare("SELECT COALESCE(MAX(rowid), 0) FROM entity_edges")
+  if st.step(): result = st.colInt(0)
+  finalize(st)
+
+proc setWatch*(s: Store, entityId: int64, on: bool) =
+  ## Stars / unstars an entity. Only relations that arrive after the star are reported.
+  let st = if on: s.db.prepare("INSERT OR IGNORE INTO em_watch (entity_id, since_row) VALUES (?1, ?2)")
+           else: s.db.prepare("DELETE FROM em_watch WHERE entity_id = ?1")
+  st.bindInt(1, entityId)
+  if on: st.bindInt(2, s.maxEdgeRow())
+  discard st.step()
+  finalize(st)
+
+proc watchedIds*(s: Store): seq[int64] =
+  let st = s.db.prepare("SELECT entity_id FROM em_watch ORDER BY entity_id")
+  while st.step(): result.add st.colInt(0)
+  finalize(st)
+
+proc watchEvents*(s: Store, limit = 50): seq[WatchEvent] =
+  ## The newest typed relations of the watched entities that came in after they were starred (one per row, even
+  ## when both ends are watched), newest first.
+  let st = s.db.prepare("SELECT e.rowid, e.source_id, e.target_id, e.relation_type, a.title, a.url, a.published_at, " &
+    "sa.canonical_name, ta.canonical_name FROM entity_edges e JOIN articles a ON a.id = e.article_id " &
+    "JOIN entities sa ON sa.id = e.source_id JOIN entities ta ON ta.id = e.target_id " &
+    "WHERE e.relation_type NOT IN ('CO_OCCURRENCE', 'WRITES_ABOUT') AND e.rowid > (SELECT COALESCE(MIN(since_row), 1 << 62) FROM em_watch) " &
+    "AND EXISTS (SELECT 1 FROM em_watch w WHERE (w.entity_id = e.source_id OR w.entity_id = e.target_id) " &
+    "AND e.rowid > w.since_row) ORDER BY e.rowid DESC LIMIT ?1")
+  st.bindInt(1, limit)
+  while st.step():
+    result.add WatchEvent(row: st.colInt(0), a: st.colInt(1), b: st.colInt(2), kind: parseRel(st.colText(3)),
+                          title: st.colText(4), url: st.colText(5), publishedAt: st.colInt(6),
+                          aName: displayName(st.colText(7)), bName: displayName(st.colText(8)))
+  finalize(st)
+
+proc watchSeen*(s: Store): int64 =
+  ## The highest event row the user has looked at.
+  let st = s.db.prepare("SELECT row FROM em_watch_seen WHERE id = 1")
+  if st.step(): result = st.colInt(0)
+  finalize(st)
+
+proc setWatchSeen*(s: Store, row: int64) =
+  let st = s.db.prepare("INSERT INTO em_watch_seen (id, row) VALUES (1, ?1) ON CONFLICT(id) DO UPDATE SET row = MAX(row, ?1)")
+  st.bindInt(1, row)
+  discard st.step()
   finalize(st)
 
 # ---- AI verdicts ------------------------------------------------------------------------------------------------

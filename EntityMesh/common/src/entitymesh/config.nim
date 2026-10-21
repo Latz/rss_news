@@ -17,6 +17,7 @@ type
     glass*: bool              ## frosted-glass window (blur behind + translucent tint)
     glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
     theme*: int               ## 0 follows the system (automatic), 1 light, 2 dark
+    seenUntil*: int64         ## when the window was last closed (unix time, 0 = never): what came later counts as new
 
 proc appDataHome(): string =
   ## Where the programs of this repository keep their data folders: %APPDATA% / $XDG_DATA_HOME.
@@ -102,6 +103,7 @@ proc loadSettings*(): Settings =
                    of "light": 1
                    of "dark": 2
                    else: 0
+    result.seenUntil = max(0'i64, int64(root{"seenUntil"}.getBiggestInt(0)))
     return
   except CatchableError: discard
   try:
@@ -189,6 +191,17 @@ proc saveGlass*(glass: bool, alpha: float) =
   except CatchableError: discard
   root["glass"] = %glass
   root["glassAlpha"] = %(clamp(alpha, 0.25, 1.0))
+  try: writeFileAtomic(dataFile("settings.json"), root.pretty)
+  except CatchableError: discard
+
+proc saveSeenUntil*(t: int64) =
+  ## Writes only the "seenUntil" key into settings.json, whatever else it holds.
+  var root = newJObject()
+  try:
+    let old = parseJson(readFile(dataFile("settings.json")))
+    if old.kind == JObject: root = old
+  except CatchableError: discard
+  root["seenUntil"] = %t
   try: writeFileAtomic(dataFile("settings.json"), root.pretty)
   except CatchableError: discard
 

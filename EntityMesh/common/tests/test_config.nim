@@ -28,6 +28,14 @@ suite "settings":
     check not s.glass and abs(s.glassAlpha - 0.5) < 1e-9
     check not s.useDaemon and s.refreshMinutes == 5
 
+  test "seenUntil round-trips and leaves the other keys alone":
+    reset()
+    check loadSettings().seenUntil == 0
+    saveTheme(2)
+    saveSeenUntil(1_800_000_000)
+    let s = loadSettings()
+    check s.seenUntil == 1_800_000_000 and s.theme == 2
+
   test "out-of-range or odd values are clamped / ignored":
     reset()
     saveGlass(true, 7.0)

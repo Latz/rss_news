@@ -77,6 +77,19 @@ suite "store":
     check capped.index("Apple") >= 0
     check capped.edges.allIt(it.a < 2 and it.b < 2)
 
+  test "rise: the last 48 h against the 14 days before":
+    var s = openStore(":memory:")
+    for k in 0 ..< 4: s.addArticle("n" & $k, "Tesla meets Nvidia " & $k, "", 0.5)      # Tesla: new and loud
+    for k in 0 ..< 4: s.addArticle("o" & $k, "Google meets Amazon " & $k, "", 5 + k.float)  # Google: steady before
+    s.addArticle("g", "Google meets Amazon today", "", 0.5)
+    discard s.analyze(now)
+    let snap = s.loadSnapshot(now)
+    check snap.nodes[snap.index("Tesla")].rise > 2
+    check snap.nodes[snap.index("Google")].rise == 0         # one row in 48 h is below the minimum
+    check riseOf(6, 0) == 3                                  # (6+3) / (0+3)
+    check riseOf(11, 28) == 2                                # 28 over 14 days = 4 per 48 h: (11+3) / (4+3)
+    check riseOf(1, 0) == 0
+
   test "incremental snapshots equal a snapshot built from scratch":
     var s = openStore(":memory:")
     s.addArticle("a1", "Apple and Google meet", "", 3)
@@ -97,6 +110,14 @@ suite "store":
         check abs(inc.nodes[i].strength - full.nodes[i].strength) < 1e-3
       for i in 0 ..< full.edges.len:
         check abs(inc.edges[i].w - full.edges[i].w) < 1e-3
+        check inc.edges[i].first == full.edges[i].first
+    let snap = s.loadSnapshot(now)
+    let apple = int32(snap.index("Apple"))
+    for e in snap.edges:                                     # the date of the oldest article of the pair
+      if e.a == apple or e.b == apple:
+        let other = snap.nodes[if e.a == apple: e.b else: e.a].name
+        if other == "Google": check e.first == now - 3 * 86400
+        if other == "Meta": check e.first == now - 86400
     s.close()
 
   test "headlines of an entity":
@@ -180,6 +201,88 @@ suite "store":
     check snap.nodes[snap.index("Apple")].mentions == 3
     s.close()
     for suffix in ["", "-wal", "-shm"]: removeFile(path & suffix)
+
+suite "watch list":
+  test "only typed relations after the star, once per row, seen moves on":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Siemens acquires Rheinmetall", "", 2)
+    discard s.analyze(now)
+    let snap = s.loadSnapshot(now, minMentions = 1)
+    let siemens = snap.nodes[snap.index("Siemens")].id
+    let rhein = snap.nodes[snap.index("Rheinmetall")].id
+    s.setWatch(siemens, true)
+    s.setWatch(rhein, true)
+    check s.watchedIds().len == 2
+    check s.watchEvents().len == 0                       # the takeover was there before the star
+    s.addArticle("a2", "Siemens acquires Rheinmetall again", "", 1)
+    s.addArticle("a3", "Siemens meets Rheinmetall", "", 1)   # plain co-occurrence: no event
+    discard s.analyze(now)
+    let ev = s.watchEvents()
+    check ev.len == 1                                    # both ends watched: still one event
+    check ev[0].kind == rkAcq and ev[0].aName == "Siemens" and ev[0].title == "Siemens acquires Rheinmetall again"
+    check s.watchSeen() == 0
+    s.setWatchSeen(ev[0].row)
+    s.setWatchSeen(1)                                    # never moves back
+    check s.watchSeen() == ev[0].row
+    s.setWatch(siemens, false)
+    s.setWatch(rhein, false)
+    check s.watchEvents().len == 0
+    s.close()
+
+suite "authors":
+  proc setAuthor(s: Store, id, author: string) =
+    let st = s.rawDb.prepare("UPDATE articles SET author = ?2 WHERE id = ?1")
+    st.bindText(1, id); st.bindText(2, author)
+    discard st.step()
+    finalize(st)
+
+  test "the people of a byline write about the article's main entities, once per article":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Siemens acquires Rheinmetall", "Berlin approves.", 1)
+    s.addArticle("a2", "Siemens and Rheinmetall meet", "", 1)
+    s.setAuthor("a1", "Jane Doe and dpa")
+    s.setAuthor("a2", "Jane Doe")
+    discard s.analyze(now)
+    check s.analyzeAuthors(now) == 2
+    check s.analyzeAuthors(now) == 0                       # done once
+    let without = s.loadSnapshot(now, minMentions = 1)
+    check without.index("Jane Doe") < 0                     # authors stay out unless asked for
+    let snap = s.loadSnapshot(now, minMentions = 1, withAuthors = true)
+    let j = snap.index("Jane Doe")
+    check j >= 0
+    check snap.nodes[j].kind == etAuthor and snap.nodes[j].mentions == 2
+    check snap.totalEntities == without.totalEntities       # authors are not counted as entities of the news
+    var about: seq[string]
+    for e in snap.edges:
+      if e.a == int32(j) or e.b == int32(j):
+        check e.kind == rkWrote
+        check (e.dir == 1) == (e.a == int32(j))             # author -> topic
+        about.add snap.nodes[if e.a == int32(j): e.b else: e.a].name
+    check "Siemens" in about and "Rheinmetall" in about
+    s.close()
+
+  test "a byline that arrives later is stored and linked; backfill from feeds.db":
+    var s = openStore(":memory:")
+    discard s.addArticles(@[NewArticle(title: "Siemens and Rheinmetall meet", url: "http://x/b1", domain: "x",
+                                       publishedAt: now - 3600)], now)
+    discard s.analyze(now)
+    check s.analyzeAuthors(now) == 0
+    discard s.addArticles(@[NewArticle(title: "Siemens and Rheinmetall meet", url: "http://x/b1", domain: "x",
+                                       author: "Anna Muster", publishedAt: now - 3600)], now)
+    check s.analyzeAuthors(now) == 1
+    let fd = getTempDir() / "em_test_feeds.db"
+    removeFile(fd)
+    var other = openDb(fd)
+    other.exec("CREATE TABLE articles (url TEXT, author TEXT)")
+    other.exec("INSERT INTO articles VALUES ('http://x/b2', 'Bernd Beispiel')")
+    close(other)
+    discard s.addArticles(@[NewArticle(title: "Apple and Google meet", url: "http://x/b2", domain: "x",
+                                       publishedAt: now - 3600)], now)
+    check s.backfillAuthors(fd) == 1
+    check s.backfillAuthors(fd) == 0
+    check s.backfillAuthors(getTempDir() / "no_such.db") == 0
+    removeFile(fd)
+    s.close()
 
 suite "article sources":
   test "addArticles ignores known urls; the id is EchoChamber's":

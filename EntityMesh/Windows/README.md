@@ -32,6 +32,8 @@ are deleted when the database is opened, `ON DELETE CASCADE` takes their relatio
 | `entities`, `entity_edges` | the schema of the task; one `entity_edges` row per (pair, relation, article) |
 | `articles` | the article store the relations refer to (same definition as EchoChamber's) |
 | `em_processed(article_id)` | which articles were analysed |
+| `em_authored(article_id)` | which articles' bylines were linked (see *Authors*) |
+| `em_watch(entity_id, since_row)`, `em_watch_seen` | the watch list and how far its events were looked at |
 
 A worker thread analyses every article once (extraction below) and then sleeps in `WaitForMultipleObjects` until a
 command, an own fetch result, a change of the data folder (`FindFirstChangeNotification`) or the next daemon poll
@@ -45,7 +47,10 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | drag background / drag a node | pan / move the node (it springs back into the layout when released) |
 | click a node | select (the view zooms to it and its neighbours): its relations, aliases and the latest headlines open at the right; click a headline to open the article, click a relation to jump to that entity |
 | hover | tooltip (also for the small nodes without a label: the pointer may be up to 9 px beside the dot), the neighbourhood is highlighted |
-| `1`-`5` or the chips | show/hide ORG, PERSON, LOC, TECH, LAW |
+| `1`-`6` or the chips | show/hide ORG, PERSON, LOC, TECH, LAW, AUTHOR (off by default, see *Authors*) |
+| `A` or `strongest · rising` over the list | order the list by strength or by how much an entity is rising (see *Rising*) |
+| `new n` over the list | only the entities that are new since the window was last closed |
+| `W` or the star in the panel | watch the selected entity; the `★` top right opens the list of its news (see *Watch list*) |
 | `Home` / double click | fit the view (ignores the outermost 2 % of the nodes) |
 | `N` | how many entities to show: 150, 300, 500, 1000, 2500, **5000**, 10000, 25000 |
 | `Ctrl` + wheel | strength of the glass (opacity of the window surface, 0.25 … 1, steps of 0.05) |
@@ -66,8 +71,9 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | `Esc` / click on the background | back to the overview: the view you had before the first click comes back |
 | `Backspace`, `Alt+Left`, mouse back button, **‹ Zurück** | one step back in the history of selections (the view of that moment glides back); the breadcrumb row under the button (`Berlin › AfD › CDU`) jumps to any earlier entity |
 
-Colours: node = type, a halo = among the most mentioned in the last 48 h (mention velocity), line colour = relation
-(grey co-occurrence, green cooperation, orange acquisition, red criticism; verb relations carry an arrow from actor to
+Colours: node = type, a halo = among the most mentioned in the last 48 h (mention velocity), an amber ring = new since
+the window was last closed (around a neighbour: the relation is new), line colour = relation (grey co-occurrence, green
+cooperation, orange acquisition, red criticism, blue-grey writes about; verb relations carry an arrow from actor to
 target). Node size grows with the logarithm of the mention count. The layout of the last session is stored in
 `%APPDATA%\entitymesh\entitymesh.layout` and shown immediately on the next start.
 
@@ -79,6 +85,34 @@ to the last entity. The panel shows one card per hop with the newest article tha
 more there are); a click on a card opens it. `Esc` or a click on the background leaves the chain (the selection stays),
 the next `Esc` is the usual one. The search runs on the UI thread when you click: ~1 ms for 5k entities, ~10 ms (rarely
 30 ms) for 25k; nothing runs while idle.
+
+**New since last time.** Closing the window stores the time in `settings.json` (`seenUntil`). On the next start an
+entity first seen after it gets an amber ring (list, full graph), an edge whose oldest article is younger than it marks its
+neighbour in the neighbourhood view, and `new n` over the list narrows the list to these entities. The edge's age comes
+from the edge cache (`EdgeInfo.first`), no extra query.
+
+**Rising** (`A`). Per entity the raw relation weight of the last 48 h is compared with an average 48 h of the 14 days
+before: `rise = (heat + 3) / (base + 3)` (`store.riseOf`; the 3 keeps a name out of nowhere from topping the list with a
+single article, below a 48 h weight of 2 there is no rise). The list then shows the entities with a rise of 1.5 or more,
+steepest first, with the factor (`×4.3`) instead of the mention bar; the tooltip says "rising ×4.3". The window of rows
+the edge cache keeps for this is 16 days (was 48 h for the halo).
+
+**Watch list** (`W`). A starred entity is kept in `em_watch` with the highest relation row at that moment. Whenever the
+worker builds a snapshot anyway (new articles, reload, the hourly decay) it also reads the typed relations (cooperation,
+acquisition, criticism) of the watched entities that came in after their star; nothing polls for them. A new one shows
+as `★ n` top right, its sentence goes into the status line and the taskbar button flashes while the window is in the
+background (`FlashWindowEx`). A click on the star lists the newest ten (a click opens the article); opening the list
+marks them as seen (`em_watch_seen`).
+
+**Authors** (`6`). The byline of an article (`dc:creator` / `author` of the feed, `feeds.db`'s `author` column in daemon
+mode) is kept in `articles.author`. `byline.nim` splits it into people (`,` `;` `&` `and` `und`; agencies such as dpa,
+Reuters, desks, e-mail addresses and anything longer than four words are dropped), and `store.analyzeAuthors` links each
+person to the at most five entities with the most relation weight in the article (`WRITES_ABOUT`, weight 0.3, author ->
+topic). Authors are entities of type `AUTHOR` whose `canonical_name` carries the prefix `✍ ` so that a journalist and a
+PERSON of the same name stay apart; the UI shows the name without it. They are only put into the snapshot while the
+`6` chip is on (`ckAuthors`), so hidden they take no slot, no part in the layout and no AI rating; clustering ignores
+`WRITES_ABOUT` edges. At start the worker copies the bylines of older articles from `feeds.db` (read only) and links
+them. EchoChamber's `matrix.db` has no bylines.
 
 **Topic clusters** (`C` switches them off/on). The worker groups the entities by label propagation
 (`common/src/entitymesh/clustering.nim`) whenever it builds a snapshot, i.e. on new articles, reload and the hourly
@@ -172,6 +206,7 @@ comes out for a real database, `../common/tests/tune_layout.nim` the layout qual
 | 25 000 nodes | | ~23 ms to draw (strongest 3 000 nodes / 3 500 edges), the layout needs ~40 s to settle |
 | analysis | | 744 real articles in 0.4 s |
 | real database, 5 000 of 22 570 entities, 24 700 edges | | 5-9 ms of work per frame in every view (physics tick ~3 ms); snapshot hand-over on the UI thread ~25 ms; worker builds a snapshot in 250-350 ms |
+| real database 2026-10-21 (19 000 articles, 25 000 entities), 5 000 nodes, debug build | | first snapshot 1.35 s before the rise window, 1.45-1.65 s with it (the 16-day row window of the edge cache); incremental snapshots ~250 ms; idle 0-0.016 s CPU over 30 s |
 | real database, `ENTITYMESH_MIN_MENTIONS=1`: 21 000 entities, 64 400 edges | | topic overview ~13 ms of work per frame (24 ms before the text layout cache), full graph 4-8 ms; snapshot hand-over ~20 ms (130 ms before the one-pass `foldName`); worker 550-800 ms per snapshot |
 
 `ENTITYMESH_TRACE=1` writes these numbers: per 60 frames the average of each part of a frame (`present` is the wait for
@@ -193,6 +228,7 @@ to the window through `entitymesh/platform`; both exist once per platform.
     ../common/src/entitymesh/store.nim      schema, incremental analysis, decayed snapshot, headlines
     ../common/src/entitymesh/extract.nim    tokenizer, entity classification, relations
     ../common/src/entitymesh/gazetteer.nim  word lists and alias tables
+    ../common/src/entitymesh/byline.nim     feed bylines -> people (the AUTHOR layer)
     ../common/src/entitymesh/nav.nim        selection history (back / breadcrumbs), pure logic
     ../common/src/entitymesh/graph.nim      graph in memory, force-directed layout, picking, layout persistence
     ../common/src/entitymesh/quadtree.nim   Barnes-Hut quadtree

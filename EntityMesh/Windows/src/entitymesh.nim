@@ -24,7 +24,7 @@ proc dip(lp: LPARAM): (float32, float32) =
 
 proc keyOf(vk: int): Key =
   case vk
-  of 0x31 .. 0x35: Key(ord(kType1) + vk - 0x31)
+  of 0x31 .. 0x36: Key(ord(kType1) + vk - 0x31)
   of VK_HOME: kHome
   of VK_SPACE: kSpace
   of 0x52: kR                                             # R
@@ -40,6 +40,8 @@ proc keyOf(vk: int): Key =
   of 0x4C: kL                                             # L
   of 0x45: kE                                             # E
   of 0x4D: kM                                             # M
+  of 0x41: kA                                             # A
+  of 0x57: kW                                             # W
   of VK_UP: kUp
   of VK_DOWN: kDown
   of VK_PRIOR: kPgUp

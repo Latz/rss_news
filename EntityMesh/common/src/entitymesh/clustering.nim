@@ -45,7 +45,7 @@ proc detectClusters*(n: int, edges: seq[EdgeInfo], adjStart, adjEdge, adjOther: 
       touched.setLen(0)
       for q in adjStart[i] ..< adjStart[i + 1]:
         let w = edges[adjEdge[q]].w
-        if w < PruneTheta: continue
+        if w < PruneTheta or edges[adjEdge[q]].kind == rkWrote: continue   # a byline is no topic
         let l = int(label[adjOther[q]])
         if sum[l] == 0: touched.add int32(l)
         sum[l] += w

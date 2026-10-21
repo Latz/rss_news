@@ -63,6 +63,8 @@ proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):   # feed data is untrusted: never launch other schemes
     discard g_app_info_launch_default_for_uri(url.cstring, nil, nil)
 
+proc requestAttention*() = discard                  ## GTK 4 has no urgency hint any more: the badge in the header says it
+
 proc trimMemory*() =
   ## The layout sleeps: give the freed heap back to the system.
   discard malloc_trim(0)
