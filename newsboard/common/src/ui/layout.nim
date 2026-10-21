@@ -237,23 +237,26 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   taken.incl(result.hero)
   # A story already on screen (hero or row) hides further stories that are copies or rewordings of it,
   # so one event never shows twice in a tab even when clustering did not fold them together.
-  var shownPrints: seq[Fingerprint]
-  var shownStems: seq[HashSet[string]]
-  var printOf = initTable[int, Fingerprint]()   # computed on demand: most candidates are never compared
-  var stemsOf = initTable[int, HashSet[string]]()
-  proc printAndStems(boardIndex: int): (Fingerprint, HashSet[string]) =
-    if boardIndex notin printOf:
-      printOf[boardIndex] = fingerprint(board[boardIndex])
-      stemsOf[boardIndex] = titleStems(board[boardIndex].title)
-    (printOf[boardIndex], stemsOf[boardIndex])
+  var shownPrints: seq[ref Fingerprint]
+  var shownStems: seq[ref HashSet[string]]
+  # The shown list only grows: a candidate is compared with each shown story once (every row pick scans all
+  # candidates again), and one that repeats a shown story keeps doing so.
+  var comparedUpTo = initTable[int, int]()   # board index -> shown stories already compared without a match
+  var repeating = initHashSet[int]()
   proc repeatsShown(boardIndex: int): bool =
-    let (print, stems) = printAndStems(boardIndex)
-    for shown in 0 ..< shownPrints.len:
-      if nearDuplicate(print, shownPrints[shown]) or sameEvent(stems, shownStems[shown]): return true
+    if boardIndex in repeating: return true
+    let firstNew = comparedUpTo.getOrDefault(boardIndex)
+    if firstNew == shownPrints.len: return false
+    let print = fingerprintOf(board[boardIndex])
+    let stems = titleStemsOf(board[boardIndex].title)
+    for shown in firstNew ..< shownPrints.len:
+      if nearDuplicate(print[], shownPrints[shown][]) or sameEvent(stems[], shownStems[shown][]):
+        repeating.incl(boardIndex)
+        return true
+    comparedUpTo[boardIndex] = shownPrints.len
   proc markShown(boardIndex: int) =
-    let (print, stems) = printAndStems(boardIndex)
-    shownPrints.add(print)
-    shownStems.add(stems)
+    shownPrints.add(fingerprintOf(board[boardIndex]))
+    shownStems.add(titleStemsOf(board[boardIndex].title))
   markShown(result.hero)
   proc rank(boardIndex: int): float =
     let score = clusterInfo[boardIndex].effScore.float

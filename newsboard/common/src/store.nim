@@ -294,24 +294,40 @@ proc updateFeedRanks*(board: var seq[Headline], fetched: seq[Headline], now: Tim
     else:
       headline.topSince = 0
 
-proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table[string, int64],
+type MergeIndex* = object
+  ## What `mergeNew` compares new articles with: the board's keys and fingerprints. Built once and kept
+  ## current while articles are added, so a merge in slices does not fingerprint the whole board per slice.
+  ## Valid while the board is only appended to (re-sorting or cutting it needs a new one).
+  have: HashSet[string]
+  prints: NearDuplicateIndex
+  byKey: Table[string, int]   # headlineKey -> board index
+  size: int                   # board length the index covers
+
+proc initMergeIndex*(board: seq[Headline]): MergeIndex =
+  result.have = initHashSet[string]()
+  result.byKey = initTable[string, int]()
+  for index, existing in board:
+    let key = headlineKey(existing)
+    result.have.incl key
+    if not result.byKey.hasKey(key): result.byKey[key] = index
+    result.prints.add(fingerprintOf(existing)[])
+  result.size = board.len
+
+proc covers*(index: MergeIndex, board: seq[Headline]): bool =
+  ## Cheap guard: the board has not grown or shrunk behind the index's back.
+  index.size == board.len
+
+proc mergeNew*(board: var seq[Headline], index: var MergeIndex, fetched: seq[Headline], seen: var Table[string, int64],
                feeds: FeedsConfig, now: Time = getTime(), minTeaserChars: int = 0): seq[int] =
   ## Adds only articles whose key isn't in `seen` (or already on the board),
   ## stamping source name/category from feeds.json and firstSeenTime. Returns
   ## the board indices of the new articles. Near-duplicates of existing articles
   ## are added already clustered (`clusterOf` set) and are never sent to the AI;
   ## advertising and description-less podcast episodes are classified locally (junk.nim).
-  var have = initHashSet[string]()
-  var boardPrints: NearDuplicateIndex
-  var byKey = initTable[string, int]()   # headlineKey -> board index, kept current while articles are added
-  for index, existing in board:
-    let key = headlineKey(existing)
-    have.incl key
-    if not byKey.hasKey(key): byKey[key] = index
-    boardPrints.add(fingerprint(existing))
+  ## `index` must cover `board` (initMergeIndex) and is kept current.
   for item in fetched:
     let key = headlineKey(item)
-    if key in have or item.title.len == 0: continue
+    if key in index.have or item.title.len == 0: continue
     if seen.hasKey(key):
       continue # seen before but aged out of the cache: don't resurrect it
     var headline = item
@@ -326,7 +342,7 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
     headline.firstSeenTime = now
     if headline.feedPos in 1 .. EditorialKeepSlots: headline.topSince = now.toUnix()
     seen[key] = now.toUnix()
-    have.incl key
+    index.have.incl key
     case judge(headline)   # locally decided: never sent to the AI
     of jkAdvertising:       # hidden by the view (content type "sponsored")
       headline.contentType = "sponsored"; headline.aiDone = true; headline.score = 1
@@ -335,10 +351,18 @@ proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table
     of jkKeep: discard
     # near-duplicate of an article already on the board (agency copy)? Fold it into
     # that story right away: no AI call needed, it also works with the AI off.
-    let newFingerprint = fingerprint(headline)
-    let duplicateOf = boardPrints.firstNearDuplicate(newFingerprint)
-    if duplicateOf >= 0: headline.clusterOf = headlineKey(board[leadIndex(board, byKey, duplicateOf)])
-    boardPrints.add(newFingerprint)
-    if not byKey.hasKey(key): byKey[key] = board.len
+    let newFingerprint = fingerprintOf(headline)
+    let duplicateOf = index.prints.firstNearDuplicate(newFingerprint[])
+    if duplicateOf >= 0: headline.clusterOf = headlineKey(board[leadIndex(board, index.byKey, duplicateOf)])
+    index.prints.add(newFingerprint[])
+    if not index.byKey.hasKey(key): index.byKey[key] = board.len
+    rememberTexts(headline)
     board.add(headline)
     result.add(board.high)
+  index.size = board.len
+
+proc mergeNew*(board: var seq[Headline], fetched: seq[Headline], seen: var Table[string, int64],
+               feeds: FeedsConfig, now: Time = getTime(), minTeaserChars: int = 0): seq[int] =
+  ## mergeNew in one go (builds the index for this call).
+  var index = initMergeIndex(board)
+  mergeNew(board, index, fetched, seen, feeds, now, minTeaserChars)

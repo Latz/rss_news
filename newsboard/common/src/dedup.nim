@@ -90,9 +90,35 @@ proc fingerprint*(h: Headline): Fingerprint =
   result.shingles = initHashSet[string]()
   for pos in 0 ..< words.len - 1: result.shingles.incl(words[pos] & " " & words[pos + 1])
 
+# Fingerprints and title stems are asked for again and again (every view recompute, every merge, every
+# clustering) for the same few hundred articles: remembered per text, which is all they depend on.
+# Refs, so a lookup copies nothing. Per thread; emptied when it outgrows MemoSize.
+const MemoSize = 4000
+
+var fingerprintMemo {.threadvar.}: Table[string, ref Fingerprint]
+
+proc fingerprintOf*(h: Headline): ref Fingerprint =
+  ## `fingerprint(h)`, remembered.
+  let memoKey = h.title & "\x00" & h.summary
+  result = fingerprintMemo.getOrDefault(memoKey)
+  if result.isNil:
+    if fingerprintMemo.len >= MemoSize: fingerprintMemo.clear()
+    result = new Fingerprint
+    result[] = fingerprint(h)
+    fingerprintMemo[memoKey] = result
+
+proc sharedCount*(first, second: HashSet[string]): int =
+  ## card(first * second) without building the intersection set (these run pairwise over the board).
+  if first.len <= second.len:
+    for item in first:
+      if item in second: inc result
+  else:
+    for item in second:
+      if item in first: inc result
+
 proc jaccard*(first, second: HashSet[string]): float =
   if first.len == 0 or second.len == 0: return 0.0
-  let intersection = card(first * second)
+  let intersection = sharedCount(first, second)
   intersection.float / (first.len + second.len - intersection).float
 
 proc nearDuplicate*(first, second: Fingerprint): bool =
@@ -105,13 +131,13 @@ type NearDuplicateIndex* = object
   ## All fingerprints seen so far, indexed by title hash and by bigram, so a new article is compared
   ## only with the ones that share something instead of with every article (thousands on a first
   ## daemon import). Answers exactly what a scan with `nearDuplicate` would: the first match.
-  prints: seq[Fingerprint]
+  shingleCounts: seq[int32]   # per indexed fingerprint
   byTitle: Table[string, int]
   byShingle: Table[string, seq[int32]]
 
 proc add*(index: var NearDuplicateIndex, print: Fingerprint) =
-  let position = index.prints.len
-  index.prints.add(print)
+  let position = index.shingleCounts.len
+  index.shingleCounts.add(int32(print.shingles.len))
   if print.titleHash.len > 0 and not index.byTitle.hasKey(print.titleHash): index.byTitle[print.titleHash] = position
   if print.shingles.len >= MinShingles:
     for shingle in print.shingles: index.byShingle.mgetOrPut(shingle, @[]).add(int32(position))
@@ -123,10 +149,11 @@ proc firstNearDuplicate*(index: NearDuplicateIndex, print: Fingerprint): int =
   if print.shingles.len < MinShingles: return
   var shared = initTable[int32, int]()
   for shingle in print.shingles:
-    for position in index.byShingle.getOrDefault(shingle): shared.mgetOrPut(position, 0).inc
+    if shingle in index.byShingle:
+      for position in index.byShingle[shingle]: shared.mgetOrPut(position, 0).inc
   for position, count in shared:
     if result >= 0 and position.int >= result: continue
-    let other = index.prints[position].shingles.len   # indexed only when >= MinShingles
+    let other = index.shingleCounts[position].int   # indexed only when >= MinShingles
     if count.float / (print.shingles.len + other - count).float >= NearDupThreshold: result = position.int
 
 # -- same-event detection on titles (local, no AI) -------------------------------
@@ -150,43 +177,72 @@ proc titleStems*(title: string): HashSet[string] =
     let runes = word.toRunes()
     result.incl($runes[0 ..< min(runes.len, StemLength)])
 
-proc sameEvent*(first, second: HashSet[string]): bool =
-  let shared = card(first * second)
+var stemsMemo {.threadvar.}: Table[string, ref HashSet[string]]
+
+proc titleStemsOf*(title: string): ref HashSet[string] =
+  ## `titleStems(title)`, remembered (see fingerprintOf).
+  result = stemsMemo.getOrDefault(title)
+  if result.isNil:
+    if stemsMemo.len >= MemoSize: stemsMemo.clear()
+    result = new HashSet[string]
+    result[] = titleStems(title)
+    stemsMemo[title] = result
+
+proc sameEventShared(shared, firstLen, secondLen: int): bool =
+  ## sameEvent's rule, from the number of shared stems.
   if shared < EventMinShared: return false
-  let overlap = shared.float / (first.len + second.len - shared).float
+  let overlap = shared.float / (firstLen + secondLen - shared).float
   if shared >= EventManyShared: overlap >= EventOverlapManyShared else: overlap >= EventOverlapFewShared
+
+proc sameEvent*(first, second: HashSet[string]): bool =
+  sameEventShared(sharedCount(first, second), first.len, second.len)
 
 proc clusterSimilarTitles*(board: var seq[Headline]): int =
   ## Folds reworded reports of one event (within EventWindowSeconds) into the story of the oldest one.
   ## Articles that already belong to a story, and advertising, are left alone; a lead that itself
-  ## joins an older story takes its followers with it. Pairwise on the whole board (<= ~300 articles),
-  ## call it once per refresh. Returns the number of articles newly attached.
-  let stems = board.mapIt(titleStems(it.title))
+  ## joins an older story takes its followers with it. Compares every article with all older ones in the
+  ## window that share a stem (inverted index), call it once per refresh. Returns the number of articles newly attached.
+  let stems = board.mapIt(titleStemsOf(it.title))
   let times = board.mapIt(it.displayTime().toUnix())
   var oldestFirst = toSeq(0 ..< board.len)
   oldestFirst.sort(proc (a, b: int): int = cmp((times[a], b), (times[b], a)))
   let byKey = keyIndex(board)   # keys do not change while clusterOf is rewritten
+  var windowStart = 0           # oldestFirst is sorted by time: the older articles within the window start here
+  var postings = initTable[string, seq[int32]]()   # stem -> positions in oldestFirst that have it, ascending
+  var sharedWith = newSeq[int32](board.len)        # by position: stems shared with the current article
+  var touched: seq[int32]
   for position, articleIndex in oldestFirst:
-    if board[articleIndex].clusterOf.len > 0 or board[articleIndex].contentType == "sponsored": continue
-    var bestLead = -1
-    var bestOverlap = 0.0
-    for olderPosition in 0 ..< position:
-      let olderIndex = oldestFirst[olderPosition]
-      if board[olderIndex].contentType == "sponsored": continue
-      if times[articleIndex] - times[olderIndex] > EventWindowSeconds: continue
-      if not sameEvent(stems[articleIndex], stems[olderIndex]): continue
-      let leadBoardIndex = leadIndex(board, byKey, olderIndex)
-      if leadBoardIndex == articleIndex: continue
-      let shared = card(stems[articleIndex] * stems[olderIndex])
-      let overlap = shared.float / (stems[articleIndex].len + stems[olderIndex].len - shared).float
-      if overlap > bestOverlap: (bestOverlap = overlap; bestLead = leadBoardIndex)
-    if bestLead < 0: continue
-    let leadKey = headlineKey(board[bestLead])
-    let articleKey = headlineKey(board[articleIndex])
-    for other in 0 ..< board.len:
-      if other != articleIndex and board[other].clusterOf == articleKey: board[other].clusterOf = leadKey
-    board[articleIndex].clusterOf = leadKey
-    inc result
+    while times[articleIndex] - times[oldestFirst[windowStart]] > EventWindowSeconds: inc windowStart
+    let articleStems = stems[articleIndex]
+    if board[articleIndex].clusterOf.len == 0 and board[articleIndex].contentType != "sponsored":
+      touched.setLen(0)
+      for stem in articleStems[]:
+        if stem notin postings: continue
+        for olderPosition in postings[stem]:
+          if olderPosition < windowStart: continue
+          if sharedWith[olderPosition] == 0: touched.add(olderPosition)
+          inc sharedWith[olderPosition]
+      touched.sort()   # oldest first, as a scan of the window would meet them (ties keep the older story)
+      var bestLead = -1
+      var bestOverlap = 0.0
+      for olderPosition in touched:
+        let shared = sharedWith[olderPosition].int
+        sharedWith[olderPosition] = 0
+        let olderIndex = oldestFirst[olderPosition]
+        if board[olderIndex].contentType == "sponsored": continue
+        if not sameEventShared(shared, articleStems[].len, stems[olderIndex][].len): continue
+        let leadBoardIndex = leadIndex(board, byKey, olderIndex)
+        if leadBoardIndex == articleIndex: continue
+        let overlap = shared.float / (articleStems[].len + stems[olderIndex][].len - shared).float
+        if overlap > bestOverlap: (bestOverlap = overlap; bestLead = leadBoardIndex)
+      if bestLead >= 0:
+        let leadKey = headlineKey(board[bestLead])
+        let articleKey = headlineKey(board[articleIndex])
+        for other in 0 ..< board.len:
+          if other != articleIndex and board[other].clusterOf == articleKey: board[other].clusterOf = leadKey
+        board[articleIndex].clusterOf = leadKey
+        inc result
+    for stem in articleStems[]: postings.mgetOrPut(stem, @[]).add(int32(position))
 
 # -- mentions (fallback ranking when the AI has not rated a story) --------------
 
@@ -200,24 +256,42 @@ proc contentWordSet(headline: Headline): HashSet[string] =
   let teaserWords = normalizedWords(headline.summary)
   toHashSet(normalizedWords(headline.title) & teaserWords[0 ..< min(teaserWords.len, FingerprintTeaserWords)])
 
+var contentWordsMemo {.threadvar.}: Table[string, ref HashSet[string]]
+
+proc contentWordsOf(headline: Headline): ref HashSet[string] =
+  ## `contentWordSet(headline)`, remembered (see fingerprintOf).
+  let memoKey = headline.title & "\x00" & headline.summary
+  result = contentWordsMemo.getOrDefault(memoKey)
+  if result.isNil:
+    if contentWordsMemo.len >= MemoSize: contentWordsMemo.clear()
+    result = new HashSet[string]
+    result[] = contentWordSet(headline)
+    contentWordsMemo[memoKey] = result
+
+proc rememberTexts*(headline: Headline) =
+  ## Fills the memos clustering and mention counting will ask for, so that work happens where it is
+  ## spread out (the merge slices) instead of all at once after the merge.
+  discard titleStemsOf(headline.title)
+  discard contentWordsOf(headline)
+
 proc countMentions*(board: var seq[Headline]) =
   ## Sets `mentions` of every article to the number of distinct publishers (its own included) that
   ## report the same story within +-MentionWindowSeconds: >= 3 shared content words and >= 25 %
   ## word overlap; `burst` counts the same within +-BurstWindowSeconds (a story breaking everywhere at once).
   ## Pairwise on the whole board, so call it once per refresh, not per frame.
-  let wordSets = board.mapIt(contentWordSet(it))
+  let wordSets = board.mapIt(contentWordsOf(it))
   let publishers = board.mapIt(publisherOf(it))
   let displayTimes = board.mapIt(it.displayTime().toUnix())
   # inverted index word -> articles, so only articles that share a word are compared and the shared
   # words are counted on the way (no set intersection per pair)
   var postings = initTable[string, seq[int32]]()
   for i in 0 ..< board.len:
-    for word in wordSets[i]: postings.mgetOrPut(word, @[]).add(int32(i))
+    for word in wordSets[i][]: postings.mgetOrPut(word, @[]).add(int32(i))
   var sharedWith = newSeq[int32](board.len)
   var touched: seq[int32]
   for i in 0 ..< board.len:
     touched.setLen(0)
-    for word in wordSets[i]:
+    for word in wordSets[i][]:
       for j in postings[word]:
         if j.int == i: continue
         if sharedWith[j] == 0: touched.add(j)
@@ -229,7 +303,7 @@ proc countMentions*(board: var seq[Headline]) =
       sharedWith[j] = 0
       let distance = abs(displayTimes[i] - displayTimes[j])
       if distance > MentionWindowSeconds or shared < MentionMinSharedWords: continue
-      if shared.float / (wordSets[i].len + wordSets[j].len - shared).float >= MentionMinOverlap:
+      if shared.float / (wordSets[i][].len + wordSets[j][].len - shared).float >= MentionMinOverlap:
         covering.incl(publishers[j])
         if distance <= BurstWindowSeconds: burstCovering.incl(publishers[j])
     board[i].mentions = covering.len

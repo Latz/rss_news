@@ -512,6 +512,34 @@ suite "near-duplicate detection":
     let v = selectView(board, AllTab, 7 * 24 * 3600, 6)
     check v.info[0].members == 3 and v.info[0].others.len == 2
 
+  test "mergeNew in slices with one MergeIndex gives the same board as one call":
+    let feeds = FeedsConfig(feeds: @[FeedDef(url: "a", name: "A", enabled: true), FeedDef(url: "b", name: "B", enabled: true)])
+    let start = @[item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "http://a/1", "a")]
+    let now = fromUnix(1_800_000_000)
+    let incoming = @[item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor!", wire, "http://b/9", "b"),
+                     item("Handball: Berlin siegt knapp", "Die Fuechse Berlin gewannen am Mittwoch gegen Kiel.", "http://b/10", "b"),
+                     item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "http://a/1", "a"),   # already on the board
+                     item("Handball: Berlin siegt knapp", "Die Fuechse Berlin gewannen am Mittwoch gegen Kiel.", "http://a/7", "a"),
+                     item("Stromnetze: Eckpunkte der Bundesregierung", wire, "http://a/8", "a")]
+    var whole = start
+    var wholeSeen = initTable[string, int64]()
+    discard mergeNew(whole, incoming, wholeSeen, feeds, now = now)
+    var sliced = start
+    var slicedSeen = initTable[string, int64]()
+    var index = initMergeIndex(sliced)
+    for first in countup(0, incoming.high, 2):
+      check index.covers(sliced)
+      discard mergeNew(sliced, index, incoming[first .. min(first + 1, incoming.high)], slicedSeen, feeds, now = now)
+    check sliced == whole and slicedSeen == wholeSeen
+    check whole[3].clusterOf == headlineKey(whole[2])   # the copy from the second slice found the first slice's article
+    check not index.covers(start)
+
+  test "sharedCount counts the common items either way round":
+    let small = toHashSet(["a", "b"])
+    let large = toHashSet(["b", "c", "a", "d"])
+    check sharedCount(small, large) == 2 and sharedCount(large, small) == 2
+    check sharedCount(small, initHashSet[string]()) == 0
+
 suite "junk filter":
   test "advertising markers count only as a prefix or a bracketed tag":
     check isAdvertising("Anzeige: Neue Matratze im Test", "")
@@ -1569,6 +1597,15 @@ suite "title event matching":
     var board = @[diesel[1], diesel[0]]
     board[0].publishedTime = board[1].publishedTime + initDuration(days = 3)
     check clusterSimilarTitles(board) == 0
+
+  test "an older report outside the window is skipped, the ones inside still fold":
+    var old = diesel[2]
+    old.link = "http://c/0"
+    old.publishedTime = diesel[0].publishedTime - initDuration(days = 3)
+    var board = @[diesel[1], old, diesel[0]]
+    check clusterSimilarTitles(board) == 1
+    check board[0].clusterOf == headlineKey(board[2])   # joins the oldest report within the day, not the one 3 days back
+    check board[1].clusterOf == "" and board[2].clusterOf == ""
 
   test "advertising is left alone, existing stories are not reassigned":
     var board = @[diesel[1], diesel[0]]
