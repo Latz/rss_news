@@ -53,6 +53,8 @@ var
   mergeIndexValid: bool              # false once the board was re-sorted or cut
   mergeActive: bool                  # a ueMergeStep is on its way (slices, then the two finishing steps)
   viewStepDue: bool                  # the merged board is sorted and saved: the next ueMergeStep shows it
+  settleSince: float                 # epochTime since when the finishing steps wait for more daemon deliveries (0 = not waiting)
+  lastDaemonData: float              # epochTime of the local daemon's last "new data" event
   mergedCount: int                   # articles merged since the last finishStore
   prepWanted: bool                   # a read was asked for while another one ran
   prepEpoch, prepEpochRun: int       # bumped when the daemon changes: a read of the old one is dropped
@@ -62,6 +64,9 @@ const
   MergeSlice = 100     # articles per slice of the UI thread
   MergePauseMs = 25    # pause between two slices
   StartFrameGap = 0.05 # seconds between two placeholder frames while the start-up data is read
+  SettleSec = 1.5      # the daemon delivers feed by feed: sort+save+view wait this long after its last delivery ...
+  MaxSettleSec = 4.0   # ... but never longer than this, so new articles still show up while deliveries keep coming
+  SettlePollMs = 200
 
 proc refreshTabs() =
   ## Recomputes the tabs from the preferred categories and the AI's categories of the recent articles.
@@ -331,6 +336,14 @@ proc onMergeStep() =
   if pendingMerge.len > 0:
     wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), MergePauseMs)
     return
+  # One finishing pass for a burst of daemon deliveries instead of one per feed.
+  let moreComing = prepBusy() or prepWanted or epochTime() - lastDaemonData < SettleSec
+  if moreComing and not linkBuiltinActive():
+    if settleSince == 0: settleSince = epochTime()
+    if epochTime() - settleSince < MaxSettleSec:
+      wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), SettlePollMs)   # new rows are queued meanwhile and merged first
+      return
+  settleSince = 0
   let merged = mergedCount
   mergedCount = 0
   finishStore(merged)
@@ -401,7 +414,9 @@ proc onFeedLink() =
         if event.newData: mergeAck = max(mergeAck, event.upTo)   # acknowledged once they are on the board and saved
         takeFetched(event.articles.map(toHeadline), ranks = false)
       else:                              # local daemon: feeds.db is read on a worker thread, merged in slices, then acknowledged
-        if event.newData: ackPending = max(ackPending, event.upTo)
+        if event.newData:
+          ackPending = max(ackPending, event.upTo)
+          lastDaemonData = epochTime()
         startDaemonRead()
 
 proc savePosition() =
