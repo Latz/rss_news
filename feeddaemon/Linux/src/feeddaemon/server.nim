@@ -27,7 +27,7 @@ proc logConnFailure(ip, msg: string) =
   if t - lastFailLog.getOrDefault(ip, 0.0) < FailLogEveryS: return
   lastFailLog[ip] = t
   if lastFailLog.len > 1000: lastFailLog.clear()
-  logLine("connection from " & ip & " failed: " & msg)
+  logLine("connection from " & ip & " failed: " & msg, lvWarn)
 
 type Streamer = proc(event: JsonNode): Future[void] {.closure, gcsafe.}
 
@@ -101,7 +101,7 @@ proc serveUnix(c: AsyncSocket) {.async.} =
       resp = handle(req, req{"app_id"}.getStr(), remote = false)
     except JsonParsingError, ValueError: resp = fail("request is not valid JSON")
     except CatchableError as e:
-      logLine("request failed: " & e.msg)
+      logLine("request failed: " & e.msg, lvError)
       resp = fail("internal error")
     await c.send($resp & "\n")
   except CatchableError: discard # client went away
@@ -177,7 +177,7 @@ proc serveHttp(c: AsyncSocket) {.async.} =
       return
     let appId = r.bearerApp()
     if appId.len == 0:
-      logLine("rejected request from " & ip & ": missing or invalid token (" & r.meth & " " & r.path & ")")
+      logLine("rejected request from " & ip & ": missing or invalid token (" & r.meth & " " & r.path & ")", lvWarn)
       await c.reply(401, "Unauthorized", $fail("missing or invalid bearer token"))
       return
     if r.meth == "POST" and r.path == "/rpc":
@@ -185,7 +185,7 @@ proc serveHttp(c: AsyncSocket) {.async.} =
       try: resp = handle(parseJson(r.body), appId, remote = true)
       except JsonParsingError, ValueError: resp = fail("request is not valid JSON")
       except CatchableError as e:
-        logLine("request failed: " & e.msg)
+        logLine("request failed: " & e.msg, lvError)
         resp = fail("internal error")
       await c.reply(200, "OK", $resp)
     elif r.meth == "GET" and r.path == "/events":
@@ -238,7 +238,7 @@ proc runServers*(unixPath, httpHost: string, httpPort: int, certFile = "", keyFi
   if beatMs > 0:
     addTimer(beatMs, false, proc (fd: AsyncFD): bool {.closure, gcsafe.} =
       if schedulerHealthy(): sdNotify("WATCHDOG=1")
-      else: logLine("watchdog: scheduler has been busy too long, withholding the ping")
+      else: logLine("watchdog: scheduler has been busy too long, withholding the ping", lvError)
       false)
   # wake on stop through its eventfd instead of polling for the flag
   register(AsyncFD(stopFdValue()))

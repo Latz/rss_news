@@ -89,7 +89,7 @@ proc fetchPhase(): bool =
   discard pollResults() # drop the leftovers of a cycle that was abandoned at its deadline
   discard pollPartialResults()
   if not fetchAllAsync(urls, states, seen, policy, notifyWake, 0):
-    logLine("fetcher busy, retrying after the feed interval")
+    logLine("fetcher busy, retrying after the feed interval", lvWarn)
     storeTouch(urls)
     return false
   var stats: FetchStats
@@ -105,7 +105,7 @@ proc fetchPhase(): bool =
     if part.fresh > 0: bumpData()
     ingestMs += ms(ti))
   let fetchMs = ms(t) - ingestMs
-  if not complete: logLine("fetch timed out or interrupted after " & $done.len & " of " & $urls.len & " feed(s)")
+  if not complete: logLine("fetch timed out or interrupted after " & $done.len & " of " & $urls.len & " feed(s)", lvWarn)
   t = getMonoTime()
   storeTouch(urls) # feeds feedcore skipped (backoff) are also "done" for this interval
   saveFeedStates(pruneFeedStates(states, storeActiveUrls()), statePath)
@@ -128,7 +128,7 @@ proc fetchPhase(): bool =
     if r.ok:
       let waitMin = max(0, int((r.newState.nextEligibleCheck - getTime()).inSeconds) div 60)
       line.add ", next check in ~" & $waitMin & " min (quiet polls: " & $r.newState.consecutiveNoChangeCount & ")"
-    logLine(line)
+    logLine(line, if r.ok: lvInfo else: lvWarn)
   var msg = "fetched " & $urls.len & " feed(s): " & $stats.feedsOk & " ok"
   if stats.feedsFailed > 0: msg.add ", " & $stats.feedsFailed & " failed (" & stats.firstError & ")"
   if done.len < urls.len: msg.add ", " & $(urls.len - done.len) & " skipped (backoff)"
@@ -151,7 +151,7 @@ proc schedulerBody() =
     storePrune() # e.g. articles that outlived retention_days while the daemon was stopped
     lastPrune = getMonoTime()
     pruned = true
-  except CatchableError as e: logLine("prune failed: " & e.msg)
+  except CatchableError as e: logLine("prune failed: " & e.msg, lvError)
   while not stopping():
     var failed = false
     var worked = false
@@ -161,11 +161,11 @@ proc schedulerBody() =
       drainNetlink()
       discard takeNetUp()
       try: retryFailed()
-      except CatchableError as e: logLine("retry after network change failed: " & e.msg)
+      except CatchableError as e: logLine("retry after network change failed: " & e.msg, lvError)
     try: worked = fetchPhase()
     except CatchableError as e:
       failed = true
-      logLine("fetch phase failed: " & e.msg)
+      logLine("fetch phase failed: " & e.msg, lvError)
     if worked: trimHeap()
     var ms = -1'i64
     try:
@@ -173,7 +173,7 @@ proc schedulerBody() =
       ms = if due.len > 0: 0'i64 else: feedMs
     except CatchableError as e:
       failed = true
-      logLine("schedule failed: " & e.msg)
+      logLine("schedule failed: " & e.msg, lvError)
     if failed: ms = max(ms, ErrorBackoffMs.int64)
     markIdle()
     if ms != 0: sleepUnlessWoken(if ms < 0: -1 else: min(ms, 24'i64 * 3600 * 1000))

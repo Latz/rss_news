@@ -12,6 +12,7 @@ import shutil
 import socket
 import subprocess
 import sys
+import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -247,7 +248,7 @@ def run_gui() -> int:
             self.refresh_btn = Gtk.Button(label="Refresh now")
             self.refresh_btn.connect("clicked", lambda _b: self.selected_app and self.start_poll(self.selected_app))
             log_btn = Gtk.Button(label="Open log")
-            log_btn.connect("clicked", lambda _b: self.open_path(data_dir() / "feeddaemon.log"))
+            log_btn.connect("clicked", lambda _b: self.open_log())
             folder_btn = Gtk.Button(label="Open data folder")
             folder_btn.connect("clicked", lambda _b: self.open_path(data_dir()))
             self.token_btn = Gtk.Button(label="Create token...")
@@ -396,6 +397,21 @@ def run_gui() -> int:
                 self.message(err)
             GLib.timeout_add(1000, lambda: self.start_poll() or False)
             return False
+
+        def open_log(self):
+            # under systemd the daemon logs to the journal only; outside it the log file is the log
+            out = ""
+            try:
+                out = subprocess.run(["journalctl", "--user", "-u", "feeddaemon", "-n", "2000", "--no-pager", "-o", "short-iso"],
+                                     capture_output=True, text=True, timeout=10).stdout
+            except (OSError, subprocess.SubprocessError):
+                pass
+            if out.strip() and "-- No entries --" not in out:
+                tmp = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "feeddaemon-journal.log"
+                tmp.write_text(out)
+                self.open_path(tmp)
+            else:
+                self.open_path(data_dir() / "feeddaemon.log")
 
         def open_path(self, p):
             try:

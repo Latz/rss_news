@@ -195,19 +195,36 @@ proc socketPath*(): string =
   let r = getEnv("XDG_RUNTIME_DIR")
   (if r.len > 0: r else: getTempDir()) / "feeddaemon.sock"
 
+type LogLevel* = enum lvInfo, lvWarn, lvError
+
 var
   logLock: Lock
   logFile: File
   logBytes: int64
 logLock.initLock()
 
-proc logLine*(msg: string) =
-  ## Best-effort append to feeddaemon.log (rotated to .old past 2 MB). Never raises. The file stays
-  ## open between lines; lines from different threads do not interleave.
+# Under systemd stderr is the journal ($JOURNAL_STREAM names it): journald stamps, stores, rotates and
+# filters the lines, so there the daemon writes only "<priority>message" lines to stderr and no file.
+let toJournal = getEnv("JOURNAL_STREAM").len > 0
+
+proc logLine*(msg: string, level = lvInfo) =
+  ## Under journald: one priority-prefixed line on stderr. Otherwise a best-effort append to feeddaemon.log
+  ## (rotated to .old past 2 MB). Never raises. The file stays open between lines; lines from different
+  ## threads do not interleave.
   let line = now().format("yyyy-MM-dd HH:mm:ss") & "  " & msg
   if consoleMode: echo line
   {.cast(gcsafe).}:
     withLock logLock:
+      if toJournal:
+        try:
+          let prio = case level
+            of lvInfo: "<6>"
+            of lvWarn: "<4>"
+            of lvError: "<3>"
+          stderr.write(prio & msg.replace('\n', ' ') & "\n")
+          stderr.flushFile()
+        except CatchableError: discard
+        return
       try:
         let path = dataDir() / "feeddaemon.log"
         if logFile != nil and logBytes > MaxLogBytes:
