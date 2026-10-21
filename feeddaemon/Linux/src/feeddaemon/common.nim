@@ -1,6 +1,6 @@
 ## Process-wide state: data/runtime paths, the log, and the three signals every thread watches
 ## (stop, scheduler wake-up, "new data" generation for the push streams), each backed by an eventfd.
-import std/[os, times, atomics, locks, posix]
+import std/[os, times, atomics, locks, posix, monotimes, strutils]
 
 const
   ServiceName* = "FeedDaemon"
@@ -157,6 +157,29 @@ proc sdNotify*(state: string) =
   if path[0] == '@': sa.sun_path[0] = '\0'
   discard sendto(fd, cast[pointer](state.cstring), state.len, 0, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa.sun_family) + path.len))
   discard close(cint(fd))
+
+# Watchdog (WatchdogSec= in the unit). The async loop pings; it withholds the ping when the scheduler
+# has been inside one round of work for longer than any round can legitimately take, so a stuck fetch
+# gets the daemon restarted. A hung event loop pings nothing at all. Sleeping is not "busy".
+const MaxBusyMs = 15 * 60 * 1000 # fetch cycle deadline (10 min) + stop grace + delivery, with slack
+var busySince: Atomic[int64]     # monotonic ms at the start of the current round, 0 while idle
+
+proc monoMs(): int64 = int64(getMonoTime().ticks div 1_000_000) + 1 # +1: never 0
+
+proc markBusy*() = busySince.store(monoMs())
+proc markIdle*() = busySince.store(0)
+proc schedulerHealthy*(): bool =
+  let b = busySince.load()
+  b == 0 or monoMs() - b < MaxBusyMs
+
+proc watchdogIntervalMs*(): int =
+  ## Half of $WATCHDOG_USEC (the usual ping rate), 0 if systemd's watchdog is not enabled for this process.
+  let usec = getEnv("WATCHDOG_USEC")
+  if usec.len == 0: return 0
+  let pid = getEnv("WATCHDOG_PID")
+  if pid.len > 0 and pid != $getpid(): return 0
+  try: max(1, parseInt(usec) div 2000)
+  except ValueError: 0
 
 proc dataDir*(): string =
   ## ~/.local/share/feeddaemon (FEEDDAEMON_DATA overrides, then XDG_DATA_HOME).

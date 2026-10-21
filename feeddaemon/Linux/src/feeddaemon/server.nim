@@ -234,6 +234,12 @@ proc runServers*(unixPath, httpHost: string, httpPort: int, certFile = "", keyFi
   asyncCheck runUnix(unixPath)
   if httpPort > 0: asyncCheck runHttp(httpHost, httpPort, certFile, keyFile)
   sdNotify("READY=1") # both listeners are bound here: a failed bind would already have raised from asyncCheck
+  let beatMs = watchdogIntervalMs()
+  if beatMs > 0:
+    addTimer(beatMs, false, proc (fd: AsyncFD): bool {.closure, gcsafe.} =
+      if schedulerHealthy(): sdNotify("WATCHDOG=1")
+      else: logLine("watchdog: scheduler has been busy too long, withholding the ping")
+      false)
   # wake on stop through its eventfd instead of polling for the flag
   register(AsyncFD(stopFdValue()))
   addRead(AsyncFD(stopFdValue()), proc (fd: AsyncFD): bool {.closure, gcsafe.} = true)

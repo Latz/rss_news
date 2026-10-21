@@ -10,6 +10,7 @@ ExecStart=%h/.local/bin/feeddaemon run
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=20
+WatchdogSec=60
 
 # Low priority: a fetch round must not disturb the desktop.
 Nice=10

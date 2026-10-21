@@ -155,6 +155,7 @@ proc schedulerBody() =
   while not stopping():
     var failed = false
     var worked = false
+    markBusy()
     if takeNetUp():
       sleepUnlessWoken(2000, wake = false) # let the address/route/DNS settle, then forget the burst of events
       drainNetlink()
@@ -174,6 +175,7 @@ proc schedulerBody() =
       failed = true
       logLine("schedule failed: " & e.msg)
     if failed: ms = max(ms, ErrorBackoffMs.int64)
+    markIdle()
     if ms != 0: sleepUnlessWoken(if ms < 0: -1 else: min(ms, 24'i64 * 3600 * 1000))
 
 proc schedulerMain(unused: int) {.thread.} =
