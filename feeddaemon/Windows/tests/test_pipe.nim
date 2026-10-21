@@ -52,7 +52,7 @@ proc freshRss(tag: string): string =
   ## Two items dated "now" (feedcore drops anything older than the app's maxAgeDays).
   let stamp = now().utc.format("ddd, dd MMM yyyy HH:mm:ss") & " GMT"
   """<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><link>http://x.example/</link><description>d</description>""" &
-  "<item><title>First " & tag & "</title><link>http://x.example/" & tag & "/1</link><guid>" & tag & "1</guid><pubDate>" & stamp & "</pubDate><description>One</description></item>" &
+  "<item><title>First " & tag & "</title><link>http://x.example/" & tag & "/1</link><guid>" & tag & "1</guid><pubDate>" & stamp & "</pubDate><author>jane@example.org (Jane Doe)</author><description>One</description></item>" &
   "<item><title>Second " & tag & "</title><link>http://x.example/" & tag & "/2</link><guid>" & tag & "2</guid><pubDate>" & stamp & "</pubDate><description>Two</description></item>" &
   "</channel></rss>"
 
@@ -127,6 +127,8 @@ try:
     scalar(echoDir / "matrix.db", "SELECT COUNT(*) FROM articles") == 2 and
     scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2), "delivery"
   check hits("/ok.rss") == 1, "one fetch serves both apps (hits " & $hits("/ok.rss") & ")"
+  check scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles WHERE author='jane@example.org (Jane Doe)'") == 1,
+        "the byline reaches the app database"
   check scalar(storeDb, storeRows) == 2, "store holds the 2 articles until acked"
   check fileExists(dataDir / "registry.json"), "registry.json written on register"
 

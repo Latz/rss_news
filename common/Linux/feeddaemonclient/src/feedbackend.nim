@@ -211,7 +211,8 @@ proc pullArticles(d: DaemonBackend): PollResult =
       d.inbox.add DbArticle(rowid: a{"id"}.getBiggestInt(), feedUrl: a{"feed_url"}.getStr(),
                             feedTitle: a{"feed_title"}.getStr(), title: a{"title"}.getStr(), url: a{"url"}.getStr(),
                             guid: a{"guid"}.getStr(), summary: a{"summary"}.getStr(), content: a{"content"}.getStr(),
-                            imageUrl: a{"image_url"}.getStr(), publishedAt: a{"published_at"}.getBiggestInt())
+                            imageUrl: a{"image_url"}.getStr(), publishedAt: a{"published_at"}.getBiggestInt(),
+                            author: a{"author"}.getStr())
     let last = r{"last_id"}.getBiggestInt()
     if last > d.lastSeen:
       d.lastSeen = last

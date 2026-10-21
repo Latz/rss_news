@@ -21,10 +21,16 @@ CREATE TABLE IF NOT EXISTS articles (
     content TEXT,
     image_url TEXT,
     published_at INTEGER NOT NULL,
-    fetched_at INTEGER NOT NULL
+    fetched_at INTEGER NOT NULL,
+    author TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at);
 """
+
+proc hasColumn(db: PDb, table, column: string): bool =
+  let st = db.prepare("SELECT 1 FROM pragma_table_info('" & table & "') WHERE name='" & column & "'")
+  defer: finalize(st)
+  st.step()
 
 type
   SinkKind = enum skMatrix, skGeneric
@@ -42,9 +48,11 @@ proc openSink*(appId, workDir: string): Sink =
     result = Sink(kind: skGeneric, db: openDb(workDir / "feeds.db"))
     result.db.exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
     result.db.exec(GenericSchema)
+    if not result.db.hasColumn("articles", "author"):   # a feeds.db from before bylines were kept
+      result.db.exec("ALTER TABLE articles ADD COLUMN author TEXT")
     result.insert = result.db.prepare(
       "INSERT OR IGNORE INTO articles (id,feed_url,feed_title,title,url,guid,summary,content,image_url," &
-      "published_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")
+      "published_at,fetched_at,author) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")
     let st = result.db.prepare("DELETE FROM articles WHERE published_at < ?1")
     st.bindInt(1, getTime().toUnix - PruneAfterDays * 86400)
     discard st.step()
@@ -85,7 +93,7 @@ proc storeItem(s: Sink, item: FeedItem, now: int64): bool =
     st.bindText(1, articleId(item.link)); st.bindText(2, item.feedUrl); st.bindText(3, item.feedTitle)
     st.bindText(4, item.title); st.bindText(5, item.link); st.bindText(6, item.guid)
     st.bindText(7, item.summary); st.bindText(8, item.body); st.bindText(9, item.imageUrl)
-    st.bindInt(10, published); st.bindInt(11, now)
+    st.bindInt(10, published); st.bindInt(11, now); st.bindText(12, item.author)
     discard st.step()
     s.db.changes() > 0
 

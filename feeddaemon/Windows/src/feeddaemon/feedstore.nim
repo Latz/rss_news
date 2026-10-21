@@ -47,7 +47,8 @@ CREATE TABLE IF NOT EXISTS articles (
     content TEXT NOT NULL DEFAULT '',
     image_url TEXT NOT NULL DEFAULT '',
     published_at INTEGER NOT NULL,
-    fetched_at INTEGER NOT NULL
+    fetched_at INTEGER NOT NULL,
+    author TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_articles_feed ON articles(feed_url, id);
 CREATE INDEX IF NOT EXISTS idx_articles_fetched ON articles(fetched_at);
@@ -133,6 +134,8 @@ proc prepareStore(db: PDb) =
   # auto_vacuum only takes effect on a new file; it lets prune() give disk space back
   db.exec("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
   db.exec(Schema)
+  if db.scalar("SELECT COUNT(*) FROM pragma_table_info('articles') WHERE name='author'") == 0:
+    db.exec("ALTER TABLE articles ADD COLUMN author TEXT NOT NULL DEFAULT ''")   # stores from before bylines were kept
 
 template withStore(db, body: untyped) =
   {.cast(gcsafe).}:
@@ -316,7 +319,7 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
     let touch = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
     let addSeen = db.prepare("INSERT OR IGNORE INTO seen (url,seen_at) VALUES (?1,?2)")
     let addArticle = db.prepare("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
-                                "published_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")
+                                "published_at,fetched_at,author) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")
     try:
       for r in results:
         discard db.runPrepared(touch, a(r.url), a(now))
@@ -332,7 +335,7 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
           let ts = item.publishedTime.toUnix
           discard db.runPrepared(addArticle, a(item.link), a(r.url), a(item.feedTitle), a(item.title), a(item.guid),
                                  a(item.summary), a(cutUtf8(item.body, MaxContentBytes)), a(item.imageUrl),
-                                 a(if ts > 0: min(ts, now) else: now), a(now))
+                                 a(if ts > 0: min(ts, now) else: now), a(now), a(item.author))
           inc result.fresh
     finally:
       for st in [touch, addSeen, addArticle]: finalize(st)
@@ -343,7 +346,7 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
 proc storePending*(appId: string, limit: int): tuple[items: seq[FeedItem], maxId: int64] =
   ## The next batch of articles of the app's feeds that it has not been given yet.
   withStore(db):
-    eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at FROM articles " &
+    eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at,author FROM articles " &
                 "WHERE id > COALESCE((SELECT delivered_id FROM cursors WHERE app_id=?1),0) " &
                 "AND feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1) ORDER BY id LIMIT ?2",
             [a(appId), a(limit)], st):
@@ -351,7 +354,7 @@ proc storePending*(appId: string, limit: int): tuple[items: seq[FeedItem], maxId
       result.items.add FeedItem(link: st.colText(1), feedUrl: st.colText(2), feedTitle: st.colText(3),
                                 title: st.colText(4), guid: st.colText(5), summary: st.colText(6),
                                 body: st.colText(7), imageUrl: st.colText(8),
-                                publishedTime: fromUnix(st.colInt(9)))
+                                publishedTime: fromUnix(st.colInt(9)), author: st.colText(10))
 
 proc storeMarkDelivered*(appId: string, id: int64) =
   withStore(db):

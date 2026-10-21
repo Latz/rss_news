@@ -7,6 +7,7 @@ type
   DbArticle* = object
     rowid*: int64
     feedUrl*, feedTitle*, title*, url*, guid*, summary*, content*, imageUrl*: string
+    author*: string   ## the feed's byline, "" if none (or from a daemon that does not keep it yet)
     publishedAt*, fetchedAt*: int64
 
   PDb = pointer
@@ -61,9 +62,13 @@ proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArtic
   defer: discard a.close(db)
   discard a.busyTimeout(db, 5000)
   var st: PStmt
-  let sql = "SELECT rowid,feed_url,feed_title,title,url,guid,summary,content,image_url,published_at,fetched_at " &
-            "FROM articles WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
-  if a.prepare(db, sql.cstring, cint(sql.len), addr st, nil) != SqliteOk: return   # no such table yet
+  const Columns = "rowid,feed_url,feed_title,title,url,guid,summary,content,image_url,published_at,fetched_at"
+  const Rest = " FROM articles WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
+  var sql = "SELECT " & Columns & ",author" & Rest
+  let hasAuthor = a.prepare(db, sql.cstring, cint(sql.len), addr st, nil) == SqliteOk
+  if not hasAuthor:   # a feeds.db written by a daemon that does not keep bylines yet
+    sql = "SELECT " & Columns & Rest
+    if a.prepare(db, sql.cstring, cint(sql.len), addr st, nil) != SqliteOk: return   # no such table yet
   defer: discard a.finalize(st)
   discard a.bindInt64(st, 1, afterRowid)
   discard a.bindInt64(st, 2, int64(limit))
@@ -71,4 +76,5 @@ proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArtic
     result.add DbArticle(rowid: a.colInt64(st, 0), feedUrl: a.text(st, 1), feedTitle: a.text(st, 2),
                          title: a.text(st, 3), url: a.text(st, 4), guid: a.text(st, 5), summary: a.text(st, 6),
                          content: a.text(st, 7), imageUrl: a.text(st, 8),
-                         publishedAt: a.colInt64(st, 9), fetchedAt: a.colInt64(st, 10))
+                         publishedAt: a.colInt64(st, 9), fetchedAt: a.colInt64(st, 10),
+                         author: (if hasAuthor: a.text(st, 11) else: ""))

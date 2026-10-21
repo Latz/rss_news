@@ -5,6 +5,7 @@ type
   DbArticle* = object
     rowid*: int64
     feedUrl*, feedTitle*, title*, url*, guid*, summary*, content*, imageUrl*: string
+    author*: string   ## the feed's byline, "" if none (or from a daemon that does not keep it yet)
     publishedAt*, fetchedAt*: int64
 
 proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArticle] =
