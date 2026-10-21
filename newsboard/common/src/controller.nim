@@ -51,8 +51,9 @@ var
   pendingMerge: seq[Headline]        # fetched articles (own fetch or daemon), merged into the board slice by slice
   mergeIndex: MergeIndex             # the board's keys and fingerprints for those slices (store.nim)
   mergeIndexValid: bool              # false once the board was re-sorted or cut
-  mergeActive: bool                  # a ueMergeStep is on its way
-  mergedCount: int                   # articles merged since the last finishFetched
+  mergeActive: bool                  # a ueMergeStep is on its way (slices, then the two finishing steps)
+  viewStepDue: bool                  # the merged board is sorted and saved: the next ueMergeStep shows it
+  mergedCount: int                   # articles merged since the last finishStore
   prepWanted: bool                   # a read was asked for while another one ran
   prepEpoch, prepEpochRun: int       # bumped when the daemon changes: a read of the old one is dropped
   ackPending, ackRun, mergeAck: int64   # daemon position to acknowledge: asked for / belonging to the running read / waiting for the merge
@@ -235,8 +236,8 @@ proc doRefresh(manual = false) =
   let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
   discard fetchAllAsync(urls, states, seenKeys, policy, wakeFetch, gBoard.wakeTarget)
 
-proc finishFetched(count: int) =
-  ## What follows a merge into the board: order, cluster, save, show, hand the new articles to the AI.
+proc finishStore(count: int) =
+  ## First step after a merge into the board: order, cut, cluster, save.
   let started = epochTime()
   board = newestFirst(board)
   if board.len > MaxStoredArticles: board.setLen(MaxStoredArticles)
@@ -247,16 +248,19 @@ proc finishFetched(count: int) =
   let clustered = epochTime()
   gBoard.lastUpdate = getTime()
   saveState()
-  let saved = epochTime()
+  logEvent("timing ms: sort+cluster " & $int((clustered - started) * 1000) & ", save " & $int((epochTime() - clustered) * 1000))
+
+proc finishView() =
+  ## Second step: show the board and hand the new articles to the AI.
+  let started = epochTime()
   refreshUi()
   setStatus(aiStatus())
   startPipeline()
-  logEvent("timing ms: sort+cluster " & $int((clustered - started) * 1000) & ", save " & $int((saved - clustered) * 1000) &
-           ", view+pipeline " & $int((epochTime() - saved) * 1000))
+  logEvent("timing ms: view+pipeline " & $int((epochTime() - started) * 1000))
 
 proc queueMerge(headlines: seq[Headline]) =
-  ## Hands articles to the sliced merge (onMergeStep); finishFetched runs once the queue is empty.
-  if headlines.len == 0: return
+  ## Hands articles to the sliced merge (onMergeStep); the two finishing steps follow once the queue is empty.
+  ## With no articles only the finishing steps run (a refresh that brought nothing new still saves and re-ranks).
   pendingMerge.add headlines
   if not mergeActive:
     mergeActive = true
@@ -271,8 +275,7 @@ proc takeFetched(fetched: seq[Headline], ranks: bool) =
     candidates = newestFirst(candidates)
     candidates.setLen(MaxStoredArticles * 2)
   if ranks: updateFeedRanks(board, fetched)   # known articles: their place in editorially sorted feeds (new ones bring theirs)
-  if candidates.len > 0: queueMerge(candidates)
-  elif not mergeActive: finishFetched(0)
+  queueMerge(candidates)
 
 proc startDaemonRead() =
   ## Reads feeds.db on a worker thread (prepare.nim); onDaemonRead takes the result. One read at a time: a request
@@ -305,8 +308,18 @@ proc onDaemonRead() =
   if prepWanted: startDaemonRead()
 
 proc onMergeStep() =
-  ## One slice of the daemon articles into the board; the pause before the next lets the window handle its input.
-  if pendingMerge.len == 0 and not mergeActive: return
+  ## One slice of the fetched articles into the board, then sort+save, then the view: the pause before each next
+  ## step lets the window handle its input.
+  if not mergeActive: return
+  if viewStepDue:
+    viewStepDue = false
+    finishView()
+    if pendingMerge.len > 0:   # arrived meanwhile: merged in the next run, which also acknowledges (mergeAck covers them)
+      wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), MergePauseMs)
+    else:
+      mergeActive = false
+      if not linkBuiltinActive(): acknowledgeDaemon()
+    return
   let count = min(MergeSlice, pendingMerge.len)
   if count > 0:
     if not mergeIndexValid or not mergeIndex.covers(board):
@@ -318,11 +331,11 @@ proc onMergeStep() =
   if pendingMerge.len > 0:
     wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), MergePauseMs)
     return
-  mergeActive = false
   let merged = mergedCount
   mergedCount = 0
-  finishFetched(merged)
-  if not linkBuiltinActive(): acknowledgeDaemon()
+  finishStore(merged)
+  viewStepDue = true
+  wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), MergePauseMs)
 
 proc onFetchDone() =
   let (ready, results) = pollResults()
