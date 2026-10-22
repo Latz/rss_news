@@ -1,7 +1,7 @@
 ## The pure parts of the settings dialogs' state handling (provider choice, merging the edited values into a
 ## draft) -- no UI, so they are unit-tested (tests/test_infra.nim).
 
-import std/[strutils, uri, sequtils]
+import std/strutils
 import feedcore/feedrules
 import ../config, ../i18n, ../model
 

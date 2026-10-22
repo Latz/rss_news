@@ -38,11 +38,11 @@ type
     m11, m12, m21, m22, dx, dy: float32
 
 let
-  ClsidWicImagingFactory = ComGuid(data1: 0xcacaf262'u32, data2: 0x9370, data3: 0x4615,
+  clsidWicImagingFactory = ComGuid(data1: 0xcacaf262'u32, data2: 0x9370, data3: 0x4615,
     data4: [0xa1'u8, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a])          ## CLSID_WICImagingFactory
-  IidWicImagingFactory = ComGuid(data1: 0xec5ec8a9'u32, data2: 0xc395, data3: 0x4314,
+  iidWicImagingFactory = ComGuid(data1: 0xec5ec8a9'u32, data2: 0xc395, data3: 0x4314,
     data4: [0x9c'u8, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70])          ## IID_IWICImagingFactory
-  GuidWicPixelFormat32bppPBGRA = ComGuid(data1: 0x6fddc324'u32, data2: 0x4e03, data3: 0x4bfe,
+  guidWicPixelFormat32bppPBGRA = ComGuid(data1: 0x6fddc324'u32, data2: 0x4e03, data3: 0x4bfe,
     data4: [0xb1'u8, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x10])          ## GUID_WICPixelFormat32bppPBGRA
 
 proc comInitializeEx(reserved: pointer, coInit: uint32): Hr {.stdcall, dynlib: "ole32.dll", importc: "CoInitializeEx".}
@@ -56,8 +56,8 @@ proc decodeImageFile*(path: string, boxWidth, boxHeight: int32): DecodedImage =
   var factory, decoder, frame, scaler, formatConverter: ComP
   defer:
     release(formatConverter); release(scaler); release(frame); release(decoder); release(factory)
-  var clsid = ClsidWicImagingFactory
-  var iid = IidWicImagingFactory
+  var clsid = clsidWicImagingFactory
+  var iid = iidWicImagingFactory
   if comCreateInstance(addr clsid, nil, 1'u32, addr iid, addr factory) < 0: return   # CLSCTX_INPROC_SERVER
   let widePath = newWideCString(path)
   # IWICImagingFactory::CreateDecoderFromFilename (slot 3): GENERIC_READ, metadata on demand
@@ -81,7 +81,7 @@ proc decodeImageFile*(path: string, boxWidth, boxHeight: int32): DecodedImage =
   # IWICImagingFactory::CreateFormatConverter (slot 10), IWICFormatConverter::Initialize (slot 8):
   # to premultiplied BGRA, no dithering, no palette
   if slot(factory, 10, proc(self: ComP, outFormatConverter: ptr ComP): Hr {.stdcall.})(factory, addr formatConverter) < 0: return
-  var pixelFormat = GuidWicPixelFormat32bppPBGRA
+  var pixelFormat = guidWicPixelFormat32bppPBGRA
   if slot(formatConverter, 8, proc(self: ComP, source: ComP, format: ptr ComGuid, dither: uint32, palette: pointer,
       alphaThresholdPercent: float64, paletteType: uint32): Hr {.stdcall.})(
       formatConverter, scaler, addr pixelFormat, 0, nil, 0.0, 0) < 0: return
