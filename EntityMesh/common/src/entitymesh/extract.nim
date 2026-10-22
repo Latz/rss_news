@@ -215,6 +215,13 @@ proc isPlainName(t: Tok): bool =
 
 type RunKind = enum crNone, crOcc, crSingle
 
+const NewPlaces = ["york", "england", "zealand", "jersey", "mexico", "orleans", "delhi", "hampshire", "south",
+                   "guinea", "haven", "brunswick", "caledonia"]   ## "New" before these is part of the name
+
+proc newPlace(toks: seq[Tok], a, b: int): bool =
+  ## toks[a] is "New" and starts a place name ("New York Knicks", "New England Patriots"): it is no stop word there.
+  toks[a].lower == "new" and a + 1 < b and toks[a + 1].cap and toks[a + 1].lower in NewPlaces
+
 proc classifyRun(c: Ctx, a0, b0: int, field: int, occ: var Occ, keepAdjectives: bool): RunKind =
   ## Classifies the capitalised run toks[a0 ..< b0]. With keepAdjectives, a leading "German"/"Europäische" stays
   ## part of the name (so that "European Commission" and "Deutsche Bahn" are found).
@@ -231,11 +238,11 @@ proc classifyRun(c: Ctx, a0, b0: int, field: int, occ: var Occ, keepAdjectives: 
       return crOcc
   # leading stop words and titles ("The", "Chancellor", "U.S. President")
   while a < b and (toks[a].lower in stopWords or (not keepAdjectives and toks[a].lower in nonEntity)) and
-        not toks[a].acro and not isTitleToken(toks[a].lower): inc a
+        not toks[a].acro and not isTitleToken(toks[a].lower) and not newPlace(toks, a, b): inc a
   var lastTitle = -1
   for k in a ..< min(b, a + 4):
     if isTitleToken(toks[k].lower) and not toks[k].acro: lastTitle = k
-  if lastTitle >= 0:
+  if lastTitle >= 0 and toks[b - 1].lower notin orgWords:   # "Premier League" is no title + name
     a = lastTitle + 1
     titleCue = true
   while b > a and (toks[b - 1].lower in stopWords or toks[b - 1].lower in nonEntity) and not toks[b - 1].acro: dec b
@@ -349,6 +356,27 @@ proc stripGenitives(toks: var seq[Tok]) =
       t.lower = stem
       t.hi -= 1
       t.poss = true
+
+const
+  TickerFactor* = 0.25'f32     ## the weight a relation keeps in a news ticker / live blog / digest (tickerFactor)
+  TickerMinEntities = 12       ## an article naming this many entities is a digest, whatever its title says
+  TickerStarts = ["news:", "news -", "news –", "liveblog", "live-blog", "newsblog", "live:", "liveticker", "live-ticker",
+                  "newsticker", "ticker:", "live updates", "morning briefing", "evening briefing", "die lage",
+                  "nachrichten kompakt", "news kompakt", "the latest:", "today's headlines", "kurz und knapp"]
+  TickerParts = [" - live", " – live", " — live", "(live)", "live updates", "as it happened", "liveblog",
+                 "newsblog", "liveticker", "live-ticker", "newsticker", "im liveblog", "im ticker", "der überblick",
+                 "news des tages", "nachrichten des tages", "what we know so far"]
+
+proc tickerFactor*(title: string, entities: int): float32 =
+  ## A news ticker, live blog or digest names many unrelated things side by side ("News: Ukraine talks, US President
+  ## Trump, AfD data leak"): its relations count TickerFactor instead of fully. 1 for an ordinary article.
+  let t = title.toLowerAscii.strip
+  if entities >= TickerMinEntities: return TickerFactor
+  for p in TickerStarts:
+    if t.startsWith(p): return TickerFactor
+  for p in TickerParts:
+    if p in t: return TickerFactor
+  1'f32
 
 proc extract*(title, text: string): Extracted =
   ## Entities and relations of one article (`title` is weighted higher than `text`).

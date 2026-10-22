@@ -375,6 +375,7 @@ october november december montag dienstag mittwoch donnerstag freitag samstag so
 juli oktober dezember
 """
   nonEntityData = """
+liveblog newsblog liveticker newsticker
 german american chinese british european russian ukrainian french italian spanish japanese indian israeli iranian
 turkish polish dutch swiss austrian canadian australian korean african asian arab muslim jewish christian english
 deutsche deutscher deutsches deutschen amerikanische chinesische britische europäische russische ukrainische
@@ -396,6 +397,8 @@ technologies labs pharma energy capital partners ventures authority behörde cou
 senate army armee police polizei fund trust association organization organisation forum network media times post
 news journal magazine zeitung rundschau bahn versicherung werke stadtwerke bundesamt amt kommando ausschuss
 consortium alliance bureau administration regierung government cabinet kabinett
+league liga bundesliga cup pokal series championship championships club baseball football basketball hockey
+wrestling bowl
 """
   orgFirstData = "bank ministry ministerium department university universität federal bundes european europäische"
   locWordsData = """

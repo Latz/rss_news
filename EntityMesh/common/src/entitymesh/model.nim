@@ -62,6 +62,8 @@ type
     clusterKey*: seq[int64]    ## per cluster: entity id of its strongest member
     clusterTop*: seq[array[3, int32]]   ## per cluster: node indices of its three strongest members (-1 = none)
     merges*: seq[MergeHint]    ## probable duplicates among the nodes (worker: hints.mergeHints)
+    blockedIds*: seq[int64]    ## entities the user said are none (left out of the snapshot) ...
+    blockedNames*: seq[string] ## ... and their names (the search offers to show them again)
 
   Headline* = object
     title*, url*, domain*: string
@@ -117,13 +119,14 @@ type
     dir*: int8
 
   CmdKind* = enum ckRefresh, ckDetail, ckLimit, ckAiReload, ckFeedsReload, ckPath, ckImage, ckQuit,
-                  ckWatch, ckWatchSeen, ckAuthors, ckMerge, ckMergeNo
+                  ckWatch, ckWatchSeen, ckAuthors, ckMerge, ckMergeNo, ckBlock, ckSetType
   Cmd* = object                ## UI -> worker
     kind*: CmdKind
     entityId*: int64
     ids*: seq[int64]           ## ckPath: the entities of the chain, source first; ckMerge / ckMergeNo: keep, drop
     value*: int                ## ckLimit: how many nodes the snapshot may hold; ckWatch: 1 star, 0 unstar;
-                               ## ckAuthors: 1 = the snapshot holds the authors
+                               ## ckAuthors: 1 = the snapshot holds the authors; ckBlock: 1 hide, 0 show again;
+                               ## ckSetType: ord(EntityType)
     url*: string               ## ckImage: the image to fetch
 
 const

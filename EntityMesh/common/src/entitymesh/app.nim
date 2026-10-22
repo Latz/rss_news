@@ -61,7 +61,8 @@ type
   P2 = tuple[x, y: float32]
 
   HitKind = enum hkNode, hkUrl, hkType, hkRel, hkSearch, hkClear, hkHelp, hkPreset, hkLimit, hkBack, hkCrumb, hkGear, hkTheme, hkOrder, hkNew,
-             hkStar, hkWatch, hkWatchItem, hkLinks, hkLinkItem, hkMerges, hkMergeYes, hkMergeNo
+             hkStar, hkWatch, hkWatchItem, hkLinks, hkLinkItem, hkMerges, hkMergeYes, hkMergeNo,
+             hkTypeEdit, hkSetType, hkBlock, hkUnblock
   Hit = object
     r: Box
     kind: HitKind
@@ -200,6 +201,10 @@ var
   linksOn = false                    # their list is open (✦)
   merges: seq[MergeHint]             # probable duplicates of the snapshot (worker: hints.mergeHints)
   mergesOn = false                   # their list is open (⇄)
+  typeEditOn = false                 # the panel shows the type chips to correct the selected entity's type
+  blockedIds: seq[int64]             # entities the user said are none (snapshot) ...
+  blockedNames: seq[string]          # ... and their names: the search offers to show them again
+  hiddenNow: HashSet[int64]          # hidden in this session before the next snapshot confirms it
   egoSelId = -1'i64                  # the entity the neighbourhood was last laid out for ...
   egoStart = 0'i64                   # ... when the transition to it began (ms)
   egoPrev: seq[EgoItem]              # what was drawn in the last frame ...
@@ -330,7 +335,7 @@ proc rebuildShown() =
   shown.setLen(g.n)
   newCount = 0
   for i in 0 ..< g.n:
-    shown[i] = typeOn[g.info[i].kind] and g.info[i].mentions >= minMentions
+    shown[i] = typeOn[g.info[i].kind] and g.info[i].mentions >= minMentions and g.info[i].id notin hiddenNow
     if shown[i] and isNew(i): inc newCount
   if newCount == 0: newOnly = false
 
@@ -451,6 +456,7 @@ proc captureState(): NavState =
 
 proc setSelection(i: int) =
   clearPath()                                          # any other selection ends the bridge search
+  typeEditOn = false
   if i >= 0:
     panelFadeStart = nowMs()
     if selected >= 0 and i != selected and selected < g.n:
@@ -891,7 +897,7 @@ proc drawThemeButton() =
 
 const helpSections: array[3, tuple[title: string, rows: seq[(string, string)]]] = [
   ("Entity list", @[("click", "select an entity or a neighbour"), ("wheel", "scroll the list"), ("Up  Down", "previous / next entity (PgUp, PgDn: a page)"),
-                    ("/", "search the list"), ("A", "order: strongest / rising in the last 48 h"), ("new n", "only what is new since you last closed the window"), ("Enter", "select the first hit"), ("Esc", "clear the search, then leave it"),
+                    ("/", "search the list"), ("A", "order: strongest / rising in the last 48 h"), ("panel", "change type / not an entity (search: show again)"), ("new n", "only what is new since you last closed the window"), ("Enter", "select the first hit"), ("Esc", "clear the search, then leave it"),
                     ("Backspace", "back to the previous entity"), ("hover", "a headline shows its description"),
                     ("drag", "timeline: ends, band, or a new period"), ("dbl-click", "timeline: all days")]),
   ("General", @[("F1  H", "this window"), ("W", "watch the selected entity (★ top right: news of it)"), ("✦ ⇄", "top right: new links between big entities / duplicates to merge"), ("T", "theme: automatic / light / dark"), ("G", "frosted glass on / off"),
@@ -1202,8 +1208,23 @@ proc drawEgo(now: int64) =
       if newOnly: fill(rect(ox, topH + 47, w - 6, 1.5), 0, theme.fresh)
       hits.add Hit(r: rect(ox - 2, topH + 31, w + 4, 18), kind: hkNew)
   hits.add Hit(r: sb, kind: hkSearch)
-  if rows.len == 0 and q.len > 0:
+  var hiddenHits: seq[int]                                # entities the user hid that match the search
+  if q.len > 0:
+    for k, nm in blockedNames:
+      if foldName(nm).contains(q) and hiddenHits.len < 5: hiddenHits.add k
+  if rows.len == 0 and q.len > 0 and hiddenHits.len == 0:
     drawT(if listHidden: "nothing found - matches are hidden by a filter" else: "nothing found", fBody, lx + 14, ly + 6, ListW, 20, theme.faint)
+  if hiddenHits.len > 0 and rows.len - listTop < rowsFit:
+    var hy = ly + float32(max(0, rows.len - listTop)) * RowH + 6
+    for k in hiddenHits:
+      if hy + RowH > ly + lh: break
+      let r = rect(lx, hy, ListW, RowH - 2)
+      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY < r.bottom
+      if over: fill(r, 9, withAlpha(theme.dim, 0.10'f32))
+      drawT(clip(blockedNames[k], 22), fBody, lx + 30, hy + (RowH - 20) / 2, ListW - 130, 20, theme.faint)
+      drawT("hidden · show again", fSmall, lx + ListW - 118, hy + (RowH - 16) / 2, 116, 16, if over: theme.text else: theme.faint)
+      hits.add Hit(r: r, kind: hkUnblock, idx: k)
+      hy += RowH
   for k in listTop ..< min(rows.len, listTop + rowsFit):
     let i = int(rows[k])
     let y = ly + float32(k - listTop) * RowH
@@ -1891,6 +1912,22 @@ proc drawPanel() =
   y += 18
   drawT("first seen " & ago(n.firstSeen) & " · last seen " & ago(n.lastSeen), fSmall, x, y, w, 16, theme.faint)
   y += 20
+  if n.kind != etAuthor:                                  # the user's corrections: type, "not an entity"
+    var lx = x
+    for (label, kind) in [("change type", hkTypeEdit), ("not an entity", hkBlock)]:
+      let lw = approxW(label, 11) + 4
+      let r = rect(lx, y, lw, 16)
+      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
+      drawT(label, fSmall, lx, y, lw + 4, 16, if over or (kind == hkTypeEdit and typeEditOn): theme.text else: theme.faint)
+      fill(rect(lx, y + 15, lw - 4, 1), 0, withAlpha(theme.faint, 0.5'f32))
+      hits.add Hit(r: r, kind: kind, idx: selected)
+      lx += lw + 14
+    y += 20
+    if typeEditOn:
+      var cx = x
+      for t in etOrg .. etLaw:
+        cx += chip(cx, y, typeNames[t], theme.node[t], t == n.kind, hkSetType, ord(t)) + 4
+      y += 28
   if detail.kind == umDetail and detail.aliases.len > 0:
     drawT("also: " & clip(detail.aliases.join(", "), 44), fSmall, x, y, w, 16, theme.faint)
     y += 20
@@ -2285,6 +2322,9 @@ proc appUiMsg*() =
         labelLen[i] = float32(labelName[i].runeLen)
       novel = novelLinks(g.info, g.edges, getTime().toUnix - 48 * 3600)
       merges = m.snap.merges
+      blockedIds = m.snap.blockedIds
+      blockedNames = m.snap.blockedNames
+      hiddenNow.clear()
       if merges.len == 0: mergesOn = false
       var heats: seq[float32]
       for i in 0 ..< g.n: heats.add g.info[i].heat
@@ -2678,6 +2718,30 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
         closeDrops()
         mergesOn = not was
       of hkMergeYes: answerMerge(hit.idx, true)
+      of hkTypeEdit: typeEditOn = not typeEditOn
+      of hkSetType:
+        if selected >= 0 and selected < g.n and EntityType(hit.idx) != g.info[selected].kind:
+          g.info[selected].kind = EntityType(hit.idx)        # at once; the next snapshot agrees
+          sendCmd(Cmd(kind: ckSetType, entityId: g.info[selected].id, value: hit.idx))
+          status = g.info[selected].name & " is now " & typeNames[EntityType(hit.idx)]
+          if not typeOn[EntityType(hit.idx)]: status.add " (switched off: " & $(hit.idx + 1) & ")"
+          typeEditOn = false
+          rebuildShown()
+      of hkBlock:
+        if hit.idx >= 0 and hit.idx < g.n:
+          let nm = g.info[hit.idx].name
+          hiddenNow.incl g.info[hit.idx].id
+          sendCmd(Cmd(kind: ckBlock, entityId: g.info[hit.idx].id, value: 1))
+          typeEditOn = false
+          select(-1)
+          rebuildShown()
+          status = nm & " is hidden - type its name into the search to show it again"
+      of hkUnblock:
+        if hit.idx < blockedIds.len:
+          sendCmd(Cmd(kind: ckBlock, entityId: blockedIds[hit.idx], value: 0))
+          status = blockedNames[hit.idx] & " is shown again"
+          blockedIds.delete(hit.idx)
+          blockedNames.delete(hit.idx)
       of hkMergeNo: answerMerge(hit.idx, false)
       of hkNew:
         newOnly = not newOnly

@@ -411,6 +411,16 @@ proc workerBody(a: WorkerArgs) =
           try:
             if r.msg.ids.len == 2: c.st.dismissMerge(r.msg.ids[0], r.msg.ids[1])
           except CatchableError: discard
+        of ckBlock:
+          try:
+            c.st.setBlocked(r.msg.entityId, r.msg.value != 0)
+            dirty = true
+          except CatchableError: discard
+        of ckSetType:
+          try:
+            c.st.setType(r.msg.entityId, EntityType(clamp(r.msg.value, 0, ord(EntityType.high))))
+            dirty = true
+          except CatchableError: discard
         of ckAuthors:
           c.withAuthors = r.msg.value != 0
           dirty = true
@@ -483,16 +493,18 @@ proc workerBody(a: WorkerArgs) =
       # --- analysis
       if c.st.hasUnprocessed(now):
         c.shownStatus = ""
-        c.post(UiMsg(kind: umStatus, text: "Analysing new articles…"))
+        c.post(UiMsg(kind: umStatus, text: if c.st.reanalysing: "Analysing all articles again (improved extraction)…"
+                                           else: "Analysing new articles…"))
         var total = 0
         while true:
           let ta = epochTime()
-          let done = c.st.analyze(now, 250, 1)
+          let done = c.st.analyze(now, if c.st.reanalysing: 2000 else: 250, 1)   # big batches: fewer commits
           if done == 0: break
           if traceOn: stage("worker analyze " & $done & " articles: " & formatFloat((epochTime() - ta) * 1000, ffDecimal, 1) & " ms")
           total += done
           if total mod 1000 < 250: c.publishSoon()       # first pictures while a big backlog is worked off
         while c.st.analyzeAuthors(now) > 0: discard      # the bylines of what was just analysed
+        c.st.rebaseWatchIfDone(now)
         dirty = true
       if dirty:
         c.publish()

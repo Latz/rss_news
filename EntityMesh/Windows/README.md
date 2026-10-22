@@ -35,6 +35,8 @@ are deleted when the database is opened, `ON DELETE CASCADE` takes their relatio
 | `em_authored(article_id)` | which articles' bylines were linked (see *Authors*) |
 | `em_watch(entity_id, since_row)`, `em_watch_seen` | the watch list and how far its events were looked at |
 | `em_merged(name, into_id)`, `em_merge_no(lo, hi)` | merged duplicates (later mentions of the name go to `into_id`) and pairs the user kept apart |
+| `em_blocked(entity_id)`, `em_user_type(entity_id)` | entities the user hid ("not an entity") and those whose type the user set |
+| `em_meta(key, value)` | `analysis` = the extraction version the relations come from, `rebase_watch` while a new analysis runs |
 
 A worker thread analyses every article once (extraction below) and then sleeps in `WaitForMultipleObjects` until a
 command, an own fetch result, a change of the data folder (`FindFirstChangeNotification`) or the next daemon poll
@@ -54,6 +56,7 @@ command, an own fetch result, a change of the data folder (`FindFirstChangeNotif
 | `W` or the star in the panel | watch the selected entity; the `★` top right opens the list of its news (see *Watch list*) |
 | `✦ n` top right | new links: two of the 300 strongest entities named together for the first time in 48 h; a click on one shows the pair as a chain with its article |
 | `⇄ n` top right | probable duplicates (see *Duplicates*): `merge` / `no` per pair, also in the panel of a selected entity |
+| `change type` / `not an entity` in the panel | correct the type of the selected entity / hide it; a hidden one is offered in the search ("hidden · show again") |
 | `Home` / double click | fit the view (ignores the outermost 2 % of the nodes) |
 | `N` | how many entities to show: 150, 300, 500, 1000, 2500, **5000**, 10000, 25000 |
 | `Ctrl` + wheel | strength of the glass (opacity of the window surface, 0.25 … 1, steps of 0.05) |
@@ -93,6 +96,26 @@ the next `Esc` is the usual one. The search runs on the UI thread when you click
 entity first seen after it gets an amber ring (list, full graph), an edge whose oldest article is younger than it marks its
 neighbour in the neighbourhood view, and `new n` over the list narrows the list to these entities. The edge's age comes
 from the edge cache (`EdgeInfo.first`), no extra query.
+
+**News tickers.** A live blog, news ticker or digest names many unrelated things side by side ("News: Ukraine talks, US
+President Trump, AfD data leak"). `extract.tickerFactor` recognises them by the title ("News:", "Liveblog", "– live",
+"Liveticker", "Morning Briefing", "what we know so far" ...) or by naming 12 or more entities, and their relation rows
+are stored with a quarter of the weight. On the real database this took 22 % of the total relation weight away.
+
+**Corrections.** `change type` in the panel shows the type chips; the choice is kept in `entities` and in
+`em_user_type`, so later mentions and a new analysis keep it, and an AI verdict on the type no longer applies.
+`not an entity` hides the entity (`em_blocked`): it leaves every snapshot, nothing is deleted, and a search for its name
+lists it with "hidden · show again".
+
+**New analysis.** When the extraction changes, `store.AnalysisVersion` goes up; on the next start all relation rows are
+built again from the articles (`em_meta`). Entities stay, and with them merges, stars, hidden ones and the user's types;
+mention counts are counted anew and every other type is decided again by the entity's next mention in the new analysis
+(not by a merged-away name or a lone surname). The secondary indexes of `entity_edges` are dropped for it and built
+again at the end, the batches are 2 000 articles, and the watch list does not report the rebuilt rows. Measured on the
+real database (19 000 articles, release build): ~35 s on the worker thread (with the indexes and batches of 250 it was
+past two minutes: each commit rewrote most index pages). Version 2 (2026-10-21) brought the ticker weight, "New York
+Knicks" / "New England Patriots" (a leading "New" before a place stays), "Premier League" (a title word before an
+organisation word stays: no "League" person) and sports words as organisation words.
 
 **Kept between sessions.** The type chips, the relation chips and the list order are written to `settings.json`
 (`types`, `relations`, `listOrder`) whenever they change and come back on the next start; with the AUTHOR chip on, the

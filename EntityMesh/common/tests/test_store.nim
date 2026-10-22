@@ -340,6 +340,77 @@ suite "merging duplicates":
     check s.mergeDismissed() == toHashSet([(3'i64 shl 32) or 7])
     s.close()
 
+suite "corrections and tickers":
+  test "a ticker's relations count a quarter":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Siemens meets Bosch", "", 1)
+    s.addArticle("a2", "Liveblog: Siemens meets Bosch", "", 1)
+    discard s.analyze(now)
+    let st = s.rawDb.prepare("SELECT article_id, SUM(weight) FROM entity_edges GROUP BY article_id ORDER BY article_id")
+    var w: seq[float]
+    while st.step(): w.add st.colFloat(1)
+    finalize(st)
+    check w.len == 2 and abs(w[1] - w[0] * 0.25) < 1e-6
+    s.close()
+
+  test "hidden entities leave the snapshot and come back":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 1)
+    discard s.analyze(now)
+    var snap = s.loadSnapshot(now, minMentions = 1)
+    let g = snap.nodes[snap.index("Google")].id
+    s.setBlocked(g, true)
+    snap = s.loadSnapshot(now, minMentions = 1)
+    check snap.index("Google") < 0
+    check snap.blockedIds == @[g] and snap.blockedNames == @["Google"]
+    s.setBlocked(g, false)
+    snap = s.loadSnapshot(now, minMentions = 1)
+    check snap.index("Google") >= 0 and snap.blockedIds.len == 0
+    s.close()
+
+  test "a corrected type stays for later mentions":
+    var s = openStore(":memory:")
+    s.addArticle("a1", "Apple and Google meet", "", 1)
+    discard s.analyze(now)
+    var snap = s.loadSnapshot(now, minMentions = 1)
+    s.setType(snap.nodes[snap.index("Google")].id, etTech)
+    s.addArticle("a2", "Google and Apple meet again", "", 0.5)
+    discard s.analyze(now)
+    snap = s.loadSnapshot(now, minMentions = 1)
+    check snap.nodes[snap.index("Google")].kind == etTech
+    s.close()
+
+  test "relations of an older extraction are built again; stars do not report them as news":
+    let path = getTempDir() / "em_test_reanalyse.db"
+    for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
+    var s = openStore(path)
+    s.addArticle("a1", "Siemens acquires Rheinmetall", "", 1)
+    discard s.analyze(now)
+    var snap = s.loadSnapshot(now, minMentions = 1)
+    let siemens = snap.nodes[snap.index("Siemens")].id
+    let rheinmetall = snap.nodes[snap.index("Rheinmetall")].id
+    s.setWatch(siemens, true)
+    s.setType(rheinmetall, etTech)                           # the user's type: stays
+    s.rawDb.exec("UPDATE entities SET entity_type = 'LAW' WHERE canonical_name = 'Siemens'")   # an old extraction's mistake
+    s.rawDb.exec("UPDATE em_meta SET value = 1 WHERE key = 'analysis'")   # as if made by the previous extraction
+    s.close()
+    s = openStore(path)
+    check s.hasUnprocessed(now)                              # everything is analysed again
+    check s.analyze(now) == 1
+    s.rebaseWatchIfDone(now)
+    check s.watchEvents().len == 0                           # the rebuilt takeover is no news
+    snap = s.loadSnapshot(now, minMentions = 1)
+    check snap.nodes[snap.index("Siemens")].id == siemens    # same entity, counted once again
+    check snap.nodes[snap.index("Siemens")].mentions == 1
+    check snap.nodes[snap.index("Siemens")].kind == etOrg    # decided again by the extraction
+    check snap.nodes[snap.index("Rheinmetall")].kind == etTech
+    check s.watchedIds() == @[siemens]
+    s.close()
+    s = openStore(path)
+    check not s.hasUnprocessed(now)                          # only once
+    s.close()
+    for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
+
 suite "article sources":
   test "addArticles ignores known urls; the id is EchoChamber's":
     var s = openStore(":memory:")

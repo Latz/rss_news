@@ -71,6 +71,14 @@ CREATE TABLE IF NOT EXISTS em_merged (
 );
 CREATE TABLE IF NOT EXISTS em_merge_no (lo INTEGER NOT NULL, hi INTEGER NOT NULL, PRIMARY KEY (lo, hi));
 
+-- entities the user said are none (left out of every snapshot until shown again)
+CREATE TABLE IF NOT EXISTS em_blocked (entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE);
+-- entities whose type the user set (a new analysis keeps it; every other type is decided again)
+CREATE TABLE IF NOT EXISTS em_user_type (entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE);
+-- "analysis": the version of the extraction the relation rows come from (AnalysisVersion); "rebase_watch": 1 while a
+-- new analysis runs (the watch list must not take its rows for news)
+CREATE TABLE IF NOT EXISTS em_meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL);
+
 -- the AI's judgement of entities and of pairs (cache: a verdict is asked for once and then reused)
 CREATE TABLE IF NOT EXISTS em_ai (
     entity_id INTEGER PRIMARY KEY REFERENCES entities(id) ON DELETE CASCADE,
@@ -96,6 +104,7 @@ CREATE TABLE IF NOT EXISTS em_ai_rel (
 """
 
 const
+  AnalysisVersion* = 2           ## raised when the extraction changes: the relations are then built again (2: tickers, "New York ...")
   ProcessWindowDays* = 45        ## older articles are not analysed
   KeepArticleDays* = 60          ## articles (and with them their relations) older than this are deleted
   KeepEntityDays = 120           ## entities without any edge and not seen for this long are removed
@@ -140,6 +149,8 @@ type
     ents: Table[string, EntRec]
     surnames: Table[string, string]     ## lower-case surname -> the one known person with it ("" when ambiguous)
     merged: Table[string, string]       ## canonical name merged away -> the canonical name it lives on in (em_merged)
+    rebaseDue: bool                     ## a new analysis runs: when it is done the watch list starts from its end
+    retype: HashSet[string]             ## during a new analysis: entities whose type the next direct mention decides
     doneAtRow: int64                    ## MAX(rowid) of articles when everything was found analysed (0: unknown)
 
 proc loadAliases(raw: string): seq[string] =
@@ -177,14 +188,55 @@ proc openStore*(path: string): Store =
   st.bindInt(1, now - KeepEntityDays * 86400)
   discard st.step()
   finalize(st)
-  let q = result.db.prepare("SELECT id, canonical_name, entity_type, COALESCE(aliases_json,'') FROM entities")
+  let q = result.db.prepare("SELECT id, canonical_name, entity_type, COALESCE(aliases_json,''), mention_count FROM entities")
   while q.step():
     result.ents[q.colText(1)] = EntRec(id: q.colInt(0), kind: parseType(q.colText(2)), aliases: loadAliases(q.colText(3)))
-    if result.ents[q.colText(1)].kind == etPerson: result.registerPerson(q.colText(1))
+    # a person nobody mentions (left over from an older analysis, e.g. "York Knicks") must not take lone surnames
+    if result.ents[q.colText(1)].kind == etPerson and q.colInt(4) > 0: result.registerPerson(q.colText(1))
   finalize(q)
   let mq = result.db.prepare("SELECT m.name, e.canonical_name FROM em_merged m JOIN entities e ON e.id = m.into_id")
   while mq.step(): result.merged[mq.colText(0)] = mq.colText(1)
   finalize(mq)
+  # relations from an older extraction are built again from the articles; entities (and what hangs on them: merges,
+  # stars, hidden ones, corrected types) stay, their mention counts are counted anew
+  proc meta(db: PDb, key: string): int64 =
+    let st = db.prepare("SELECT value FROM em_meta WHERE key = ?1")
+    st.bindText(1, key)
+    if st.step(): result = st.colInt(0)
+    finalize(st)
+  let analysed = block:
+    let st = result.db.prepare("SELECT EXISTS (SELECT 1 FROM em_processed)")
+    let any = st.step() and st.colInt(0) != 0
+    finalize(st)
+    any
+  if meta(result.db, "analysis") < AnalysisVersion and not analysed:        # a new database: nothing to redo
+    result.db.exec("INSERT OR REPLACE INTO em_meta (key, value) VALUES ('analysis', " & $AnalysisVersion & ")")
+  elif meta(result.db, "analysis") < AnalysisVersion:
+    result.db.exec("PRAGMA foreign_keys = OFF")                 # lets SQLite empty the tables in one step
+    result.db.exec("BEGIN")
+    for ix in ["idx_edges_nodes", "idx_edges_updated", "idx_edges_target", "idx_edges_article"]:
+      result.db.exec("DROP INDEX IF EXISTS " & ix)              # first: deleting without them is much cheaper
+    result.db.exec("DELETE FROM entity_edges")
+    result.db.exec("DELETE FROM em_processed")
+    result.db.exec("DELETE FROM em_authored")
+    result.db.exec("UPDATE entities SET mention_count = 0")
+    result.surnames.clear()                                    # filled again by the persons the new analysis finds
+    result.db.exec("INSERT OR REPLACE INTO em_meta (key, value) VALUES ('analysis', " & $AnalysisVersion & ")")
+    result.db.exec("INSERT OR REPLACE INTO em_meta (key, value) VALUES ('rebase_watch', 1)")
+    result.db.exec("COMMIT")
+    result.db.exec("PRAGMA foreign_keys = ON")
+  result.rebaseDue = meta(result.db, "rebase_watch") != 0
+  if result.rebaseDue:
+    # the types come from the extraction again (unless the user set them): an entity not counted yet in this analysis
+    # takes the type of its next mention
+    let rt = result.db.prepare("SELECT canonical_name FROM entities WHERE mention_count = 0 AND " &
+      "id NOT IN (SELECT entity_id FROM em_user_type)")
+    while rt.step(): result.retype.incl rt.colText(0)
+    finalize(rt)
+    # every batch would touch most pages of these indexes (rows in random order): without them a new analysis takes
+    # a fraction of the time; rebaseWatchIfDone builds them again in one go
+    for ix in ["idx_edges_nodes", "idx_edges_updated", "idx_edges_target", "idx_edges_article"]:
+      result.db.exec("DROP INDEX IF EXISTS " & ix)
 
 proc close*(s: var Store) = close(s.db)
 
@@ -294,10 +346,19 @@ proc hasUnprocessed*(s: var Store, now: int64): bool =
   finalize(st)
   s.doneAtRow = if result: 0'i64 else: maxRow
 
-proc entityId(s: var Store, m: Mention, ts: int64, ins, upd, alias: PStmt): int64 =
-  ## Finds or creates the entity; counts one mention and widens first/last seen.
+proc entityId(s: var Store, m: Mention, ts: int64, ins, upd, alias: PStmt, direct = true): int64 =
+  ## Finds or creates the entity; counts one mention and widens first/last seen. direct: the name was found as such
+  ## (not a merged-away name or a lone surname): during a new analysis it may decide the entity's type (retype).
   var rec = s.ents.getOrDefault(m.name)
   if m.name in s.ents:
+    if direct and m.name in s.retype:
+      s.retype.excl m.name
+      if rec.kind != m.kind:
+        let st = s.db.prepare("UPDATE entities SET entity_type = ?2 WHERE id = ?1")
+        st.bindInt(1, rec.id); st.bindText(2, typeNames[m.kind])
+        discard st.step()
+        finalize(st)
+        rec.kind = m.kind
     reset(upd)
     upd.bindInt(1, ts); upd.bindInt(2, ts); upd.bindInt(3, rec.id)
     discard upd.step()
@@ -335,12 +396,15 @@ proc analyze*(s: var Store, now: int64, batch = 400, maxBatches = 1000000): int 
     try:
       for a in arts:
         let ex = extract(a.title, a.text)
+        let damp = tickerFactor(a.title, ex.mentions.len)   # a ticker / live blog / digest links everything weakly
         var ids = initTable[string, int64]()          # name as extracted -> entity id
         var counted = initHashSet[int64]()
         for m0 in ex.mentions:
           var m = m0
+          var direct = true                                  # found as such: may decide the type in a new analysis
           let into = s.merged.getOrDefault(m.name)           # a name the user merged into another entity
           if into.len > 0:
+            direct = false
             m.alias = m.name
             m.name = into
           # a lone surname is the full name of the one person with that surname seen before ("Trump")
@@ -350,16 +414,17 @@ proc analyze*(s: var Store, now: int64, batch = 400, maxBatches = 1000000): int 
               m.alias = m.name
               m.name = full
               m.kind = etPerson
+              direct = false
           if m.name in s.ents and s.ents[m.name].id in counted:
             ids[m0.name] = s.ents[m.name].id               # the same entity twice in one article counts once
           else:
-            ids[m0.name] = s.entityId(m, min(a.publishedAt, now), ins, upd, alias)
+            ids[m0.name] = s.entityId(m, min(a.publishedAt, now), ins, upd, alias, direct)
             counted.incl ids[m0.name]
         for r in ex.relations:
           if r.a notin ids or r.b notin ids or ids[r.a] == ids[r.b]: continue
           reset(edge)
           edge.bindInt(1, ids[r.a]); edge.bindInt(2, ids[r.b]); edge.bindText(3, relNames[r.kind])
-          edge.bindFloat(4, r.weight); edge.bindInt(5, min(a.publishedAt, now)); edge.bindText(6, a.id)
+          edge.bindFloat(4, r.weight * damp); edge.bindInt(5, min(a.publishedAt, now)); edge.bindText(6, a.id)
           discard edge.step()
         reset(mark)
         mark.bindText(1, a.id)
@@ -439,6 +504,14 @@ proc backfillAuthors*(s: Store, feedsDb: string): int =
     discard                                   # no such table / column (an older daemon)
   finally:
     s.db.exec("DETACH DATABASE fd")
+
+proc blocked*(s: Store): tuple[ids: seq[int64], names: seq[string]] =
+  let st = s.db.prepare("SELECT b.entity_id, e.canonical_name FROM em_blocked b JOIN entities e ON e.id = b.entity_id " &
+    "ORDER BY e.canonical_name")
+  while st.step():
+    result.ids.add st.colInt(0)
+    result.names.add displayName(st.colText(1))
+  finalize(st)
 
 # ---- snapshot for the UI ----------------------------------------------------------------------------------------
 
@@ -563,6 +636,10 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
 
   # entities that have relations and qualify, by slot; their names are not read here (25k strings per snapshot),
   # only the nodes that make the cut get one, see below
+  let bl = s.blocked()
+  result.blockedIds = bl.ids
+  result.blockedNames = bl.names
+  let hidden = toHashSet(bl.ids)
   var info = newSeq[NodeInfo](nSlots)
   var ok = newSeq[bool](nSlots)
   let q = s.db.prepare("SELECT id, entity_type, first_seen, last_seen, mention_count FROM entities WHERE mention_count >= ?1")
@@ -575,6 +652,7 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
                      lastSeen: q.colInt(3), mentions: int32(q.colInt(4)), heat: heat[sl],
                      rise: riseOf(heat[sl], base[sl]))
     if n.kind == etAuthor and not withAuthors: continue
+    if id in hidden: continue                                  # the user said it is none
     if verdict.len > 0 and id in verdict:
       let v = verdict[id]
       if not v.valid: continue
@@ -729,7 +807,8 @@ proc watchedIds*(s: Store): seq[int64] =
 
 proc watchEvents*(s: Store, limit = 50): seq[WatchEvent] =
   ## The newest typed relations of the watched entities that came in after they were starred (one per row, even
-  ## when both ends are watched), newest first.
+  ## when both ends are watched), newest first. None while a new analysis rebuilds the rows (they are no news).
+  if s.rebaseDue: return
   let st = s.db.prepare("SELECT e.rowid, e.source_id, e.target_id, e.relation_type, a.title, a.url, a.published_at, " &
     "sa.canonical_name, ta.canonical_name FROM entity_edges e JOIN articles a ON a.id = e.article_id " &
     "JOIN entities sa ON sa.id = e.source_id JOIN entities ta ON ta.id = e.target_id " &
@@ -754,6 +833,53 @@ proc setWatchSeen*(s: Store, row: int64) =
   st.bindInt(1, row)
   discard st.step()
   finalize(st)
+
+proc reanalysing*(s: Store): bool = s.rebaseDue   ## a new analysis (AnalysisVersion) is under way
+
+proc rebaseWatchIfDone*(s: var Store, now: int64) =
+  ## After a new analysis (AnalysisVersion) all relation rows are new: the watch list starts from their end, so that
+  ## they are not reported as news. Call when nothing is left to analyse.
+  if not s.rebaseDue or s.hasUnprocessed(now): return
+  s.db.exec("UPDATE em_watch SET since_row = (SELECT COALESCE(MAX(rowid), 0) FROM entity_edges)")
+  s.db.exec("INSERT INTO em_watch_seen (id, row) VALUES (1, (SELECT COALESCE(MAX(rowid), 0) FROM entity_edges)) " &
+            "ON CONFLICT(id) DO UPDATE SET row = excluded.row")
+  s.db.exec("DELETE FROM em_meta WHERE key = 'rebase_watch'")
+  s.db.exec(Schema)                                           # the indexes dropped for the new analysis
+  s.rebaseDue = false
+
+# ---- the user's corrections -------------------------------------------------------------------------------------
+
+proc setBlocked*(s: Store, entityId: int64, on: bool) =
+  ## "Not an entity": left out of every snapshot (on), or shown again. Nothing is deleted.
+  let st = if on: s.db.prepare("INSERT OR IGNORE INTO em_blocked (entity_id) VALUES (?1)")
+           else: s.db.prepare("DELETE FROM em_blocked WHERE entity_id = ?1")
+  st.bindInt(1, entityId)
+  discard st.step()
+  finalize(st)
+
+proc setType*(s: var Store, entityId: int64, kind: EntityType) =
+  ## The user's type for an entity. It stays: later mentions keep the type of the entity, and an AI verdict on the
+  ## type of this entity no longer applies.
+  let q = s.db.prepare("SELECT canonical_name FROM entities WHERE id = ?1")
+  q.bindInt(1, entityId)
+  let name = if q.step(): q.colText(0) else: ""
+  finalize(q)
+  if name.len == 0: return
+  let st = s.db.prepare("UPDATE entities SET entity_type = ?2 WHERE id = ?1")
+  st.bindInt(1, entityId); st.bindText(2, typeNames[kind])
+  discard st.step()
+  finalize(st)
+  let ut = s.db.prepare("INSERT OR IGNORE INTO em_user_type (entity_id) VALUES (?1)")
+  ut.bindInt(1, entityId)
+  discard ut.step()
+  finalize(ut)
+  s.retype.excl name
+  let ai = s.db.prepare("UPDATE em_ai SET kind = '' WHERE entity_id = ?1")
+  ai.bindInt(1, entityId)
+  discard ai.step()
+  finalize(ai)
+  if name in s.ents: s.ents[name].kind = kind
+  if kind == etPerson: s.registerPerson(name)
 
 # ---- merging duplicates -----------------------------------------------------------------------------------------
 

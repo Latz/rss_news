@@ -11,6 +11,26 @@ proc names(e: Extracted): seq[string] =
 proc rel(e: Extracted, a, b: string, kind: RelKind): bool =
   e.relations.anyIt(it.kind == kind and ((it.a == a and it.b == b) or (kind == rkCo and it.a == b and it.b == a)))
 
+suite "news tickers":
+  test "titles and entity counts of tickers, live blogs and digests":
+    check tickerFactor("News: Ukrainegespräche, US-Präsident Trump, AfD-Datenleak", 4) == TickerFactor
+    check tickerFactor("Liveblog Ukrainekrieg: Selenskyj in Berlin", 3) == TickerFactor
+    check tickerFactor("Thousands march in Greece over public education – live", 3) == TickerFactor
+    check tickerFactor("Trump hails Russia's release of US teacher amid Witkoff's visit – live", 4) == TickerFactor
+    check tickerFactor("Nahost-Konflikt im Liveticker", 2) == TickerFactor
+    check tickerFactor("Siemens acquires Rheinmetall", 13) == TickerFactor      # names too many things
+    check tickerFactor("Siemens acquires Rheinmetall", 3) == 1
+    check tickerFactor("Live Nation sells more tickets", 2) == 1               # "Live" alone is no ticker
+
+  test "New before a place belongs to the name; a live blog is no entity":
+    check extract("The New York Knicks beat the Celtics", "").has("New York Knicks", etOrg)
+    check extract("Fans of the New England Patriots", "").has("New England Patriots", etOrg)
+    check extract("New Zealand votes", "").has("New Zealand", etLoc)
+    check extract("Arsenal top the Premier League again", "").has("Premier League", etOrg)
+    check extract("Bayern win the Champions League", "").has("Champions League", etOrg)
+    check extract("Major League Baseball opens the season", "").has("Major League Baseball", etOrg)
+    check not extract("Liveblog Ukrainekrieg: Selenskyj in Berlin", "").mentions.anyIt(it.name.startsWith("Liveblog"))
+
 suite "entities (English)":
   test "types and canonical names":
     let e = extract("Rheinmetall AG wins order from Bundeswehr",
