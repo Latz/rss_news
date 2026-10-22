@@ -146,6 +146,15 @@ proc setWindowOpacity*(percent: int) =
   inc gBoard.themeGen
   requestRender()
 
+const OpacityStep* = 5   ## percent per wheel notch
+
+proc stepOpacity*(s: var BoardState, notches: int) =
+  ## Ctrl + mouse wheel: up = more opaque, down = more transparent; the result is handed on for saving.
+  let percent = clamp(s.opacityPct + notches * OpacityStep, MinWindowOpacity, 100)
+  if percent == s.opacityPct: return
+  setWindowOpacity(percent)
+  if not s.onOpacity.isNil: s.onOpacity(percent)
+
 proc setThemeMode*(mode: ThemeMode) =
   ## Live change of the colour scheme (dark / light / follow the system) of the main window; dialogs opened
   ## afterwards pick it up through `resolvePalette`.

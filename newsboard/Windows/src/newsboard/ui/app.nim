@@ -38,6 +38,7 @@ type
     pressing, dragging: bool  # left button down (waiting for the long press) / long press turned into a window drag
     pressScreen: POINT        # screen position of the press
     dragOrigin: POINT         # window top-left at the start of the drag
+    wheelAcc: int             # Ctrl + wheel: delta not yet worth a notch (precision wheels send small steps)
 
 var gWin: WinWindow
 
@@ -45,8 +46,8 @@ template gApp*: untyped = gBoard   ## the board state newsboard.nim talks to
 
 proc windowHandle*(): HWND = gWin.hwnd
 
-proc xOf(lParam: LPARAM): float32 = int16(lParam and 0xFFFF).float32
-proc yOf(lParam: LPARAM): float32 = int16((lParam shr 16) and 0xFFFF).float32
+proc xOf(lParam: LPARAM): float32 = cast[int16](uint16(lParam and 0xFFFF)).float32   # signed: negative on a monitor left of the primary
+proc yOf(lParam: LPARAM): float32 = cast[int16](uint16((lParam shr 16) and 0xFFFF)).float32
 
 proc pumpFrame*() =
   ## Draws one frame right now. The start-up code calls it between its blocking load steps so the
@@ -188,6 +189,15 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     gWin.tracking = false
     updateHover(gBoard, -1, -1)
     result = 0
+  of WM_MOUSEWHEEL:
+    if (LOWORD(wParam).int and MK_CONTROL) != 0:   # Ctrl + wheel: window opacity
+      gWin.wheelAcc += int(cast[int16](uint16((wParam shr 16) and 0xFFFF)))   # signed high word: up > 0, down < 0
+      let notches = gWin.wheelAcc div WHEEL_DELTA
+      gWin.wheelAcc -= notches * WHEEL_DELTA
+      if notches != 0: stepOpacity(gBoard, notches)
+      result = 0
+    else:
+      result = DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_SETCURSOR:
     if LOWORD(lParam).int == HTCLIENT:
       if gWin.dragging:

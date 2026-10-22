@@ -122,6 +122,7 @@ type
     # callbacks wired by newsboard.nim
     onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
     onFetchDone*, onAiDone*, onEmbedDone*, onTopicsDone*, onFeedLink*, onDaemonRead*, onMergeStep*: proc ()
+    onOpacity*: proc (percent: int)               # Ctrl + mouse wheel changed the window opacity: remember it
     onPageImage*: proc (link, imageUrl: string)   # an article page named a lead image: remember it
     onSignal*: proc (headline: Headline, kind: SignalKind)   # context-menu feedback on an article
     onArticleClick*: proc (headline: Headline)   # called before the article opens in the browser

@@ -667,6 +667,9 @@ proc runApp*(ops: AppOps) =
   gBoard.onOpenFeeds = proc () = ops.openFile(feedsFile())
   gBoard.onOpenSettings = proc () = ops.openFile(settingsFile())
   gBoard.onGeom = savePosition
+  gBoard.onOpacity = proc (percent: int) =
+    settings.windowOpacity = percent
+    saveSettings(settings)
   gBoard.onQuit = proc () =
     stopLink()   # the thread only; the daemon keeps serving the board
     savePosition()
