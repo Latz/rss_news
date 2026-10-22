@@ -67,7 +67,7 @@ proc makeTok(text: string, lo, hiIn, sent: int, atStart: bool, prevEnd: int): To
   result.hi = hi
   result.sent = sent
   result.sentStart = atStart
-  result.lower = unicode.toLower(s)
+  result.lower = unicode.toLower(s).replace("\xE2\x80\x99", "'")
   var upper, lowerN, letters = 0
   var firstUpper, innerUpper = false
   var first = true
@@ -207,6 +207,27 @@ proc joinToks(toks: seq[Tok], a, b: int): string =
   for k in a ..< b:
     if k > a: result.add ' '
     result.add toks[k].s
+
+const nameParticles = ["von", "zu", "zur", "van", "de", "da", "du", "di", "del", "bin", "al", "el"]
+  ## connectors of personal names ("Ursula von der Leyen"); "of", "der", "la" ... also join organisations and titles
+
+proc isFirstName(t: Tok): bool =
+  ## "Ursula", "Karl-Theodor"
+  t.lower in firstNames or (t.lower.find('-') > 0 and t.lower.split('-').allIt(it in firstNames))
+
+proc particleBridges(c: Ctx, k, e: int): bool =
+  ## toks[e] is a connector inside the run that starts at k. A name particle joins only a noble / foreign personal name
+  ## ("Ursula von der Leyen", "Friedrich Karl von Hohenzollern", a listed name): "Rücktritt von Bärbel Bas",
+  ## "Sieg von Bayern München" and "Ulrich Siegmund von Sachsen-Anhalt" are two things.
+  let toks = c.toks
+  if toks[e].lower notin nameParticles: return true
+  var allFirst = true
+  for q in k ..< e:
+    if not (isFirstName(toks[q]) or isConnector(toks[q])): allFirst = false
+  if allFirst: return true
+  var last = e + 1
+  while last + 1 < toks.len and isConnector(toks[last]): inc last      # "von der Leyen"
+  lookupAlias(joinToks(toks, k, last + 1), false)[0]
 
 proc isPlainName(t: Tok): bool =
   ## a capitalised word that can be part of a person name
@@ -408,10 +429,11 @@ proc extract*(title, text: string): Extracted =
       var e = k + 1
       while e < b and not c.toks[e - 1].poss:
         if capish(c.toks[e]) and c.toks[e].gapOk and not c.toks[e].num: inc e
-        elif e + 1 < b and isConnector(c.toks[e]) and c.toks[e].gapOk and capish(c.toks[e + 1]) and c.toks[e + 1].gapOk:
+        elif e + 1 < b and isConnector(c.toks[e]) and c.toks[e].gapOk and capish(c.toks[e + 1]) and c.toks[e + 1].gapOk and
+             c.particleBridges(k, e):
           e += 2
         elif e + 2 < b and isConnector(c.toks[e]) and isConnector(c.toks[e + 1]) and capish(c.toks[e + 2]) and
-             c.toks[e].gapOk and c.toks[e + 1].gapOk and c.toks[e + 2].gapOk:
+             c.toks[e].gapOk and c.toks[e + 1].gapOk and c.toks[e + 2].gapOk and c.particleBridges(k, e):
           e += 3
         else: break
       # "Apple CEO Tim Cook": a known name in front of a title is its own run

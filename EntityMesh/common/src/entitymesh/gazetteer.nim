@@ -340,7 +340,7 @@ catherine debra rachel carolyn janet virginia maria heather diane julie joyce vi
 joan evelyn olivia judith megan cheryl andrea hannah martha jacqueline frances gloria ann teresa kathryn sara
 janice jean alice madison doris abigail julia judy grace denise amber marilyn beverly danielle theresa sophia
 marie diana brittany natalie isabella charlotte rose alexis kayla kamala hillary angela ursula christine
-olaf friedrich annalena robert christian markus boris wolfgang hans peter klaus jürgen karl heinz horst
+olaf bärbel friedrich annalena robert christian markus boris wolfgang hans peter klaus jürgen karl heinz horst
 stefan thomas michael andreas frank uwe dieter bernd helmut gerhard angela sahra alice sarah saskia lars
 jens kai tobias florian sebastian matthias oliver martin lukas jan felix max moritz leon niklas philipp
 vladimir volodymyr wladimir emmanuel giorgia viktor xi narendra benjamin binyamin recep mohammed muhammad
@@ -373,6 +373,12 @@ immer wieder mehr weniger viele alle beide jede jeder jedes kein keine keinen ne
 monday tuesday wednesday thursday friday saturday sunday january february march april may june july august september
 october november december montag dienstag mittwoch donnerstag freitag samstag sonntag januar februar märz mai juni
 juli oktober dezember
+i'm i've i'll i'd it's that's there's here's he's she's we're we've we'll we'd you're you've you'll you'd
+they're they've they'll they'd don't doesn't didn't isn't aren't wasn't weren't won't wouldn't can't couldn't
+shouldn't haven't hasn't hadn't let's what's who's
+can could would shall should might must do does did has have had be been being am
+everything something nothing anything everyone someone anyone nobody everybody anybody
+see get make take go know say
 """
   nonEntityData = """
 liveblog newsblog liveticker newsticker

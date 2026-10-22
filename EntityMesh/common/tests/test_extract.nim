@@ -31,6 +31,26 @@ suite "news tickers":
     check extract("Major League Baseball opens the season", "").has("Major League Baseball", etOrg)
     check not extract("Liveblog Ukrainekrieg: Selenskyj in Berlin", "").mentions.anyIt(it.name.startsWith("Liveblog"))
 
+suite "contractions":
+  test "I'm, Don't and We’re are no entities":
+    for text in ["I'm sure Scholz agrees.", "Yesterday I’m told Scholz agrees.", "Don't ask Scholz.", "We’re with Scholz."]:
+      let e = extract(text, "")
+      check not e.mentions.anyIt("'" in it.name or "\xE2\x80\x99" in it.name)
+
+  test "headline function words are no entities":
+    check extract("Who Can See Everything?", "").mentions.len == 0
+    check extract("Will Smith can see everything", "").names.anyIt(it.startsWith("Will Smith"))
+    check not extract("Meta AI Can See Everything You Do", "").mentions.anyIt("See" in it.name)
+
+suite "name particles":
+  test "von joins a noble name, not a noun and a name":
+    check extract("Ursula von der Leyen und Friedrich von Hohenzollern", "").has("Ursula von der Leyen", etPerson)
+    check extract("Rücktritt von Bärbel Bas gefordert", "").has("Bärbel Bas", etPerson)
+    check not extract("Rücktritt von Bärbel Bas gefordert", "").mentions.anyIt("Rücktritt" in it.name)
+    check not extract("Sieg von Bayern München", "").mentions.anyIt(it.name.startsWith("Sieg"))
+    check not extract("Ulrich Siegmund von Sachsen-Anhalt spricht", "").mentions.anyIt("von" in it.name)
+    check extract("Bank of America reports", "").has("Bank of America", etOrg)
+
 suite "entities (English)":
   test "types and canonical names":
     let e = extract("Rheinmetall AG wins order from Bundeswehr",

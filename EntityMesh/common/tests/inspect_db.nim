@@ -22,4 +22,6 @@ for e in snap.edges:
   if e.kind != rkCo and shown < 25:
     echo snap.nodes[e.a].name, (if e.dir == 2: " <- " else: " -> "), snap.nodes[e.b].name, "  ", relNames[e.kind], " ", formatFloat(e.w, ffDecimal, 1)
     inc shown
+echo "--- AI deny list (names the AI found to be no entity)"
+for (name, reason) in s.rejectedNames(): echo alignLeft(name, 40), reason
 s.close()

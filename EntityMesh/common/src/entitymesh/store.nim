@@ -87,6 +87,13 @@ CREATE TABLE IF NOT EXISTS em_ai (
     importance REAL NOT NULL,
     rated_at INTEGER NOT NULL
 );
+-- names the AI (or the user) found to be no entity: the extraction leaves them out, so they do not come back after a new
+-- analysis
+CREATE TABLE IF NOT EXISTS em_ai_reject (
+    name TEXT PRIMARY KEY,
+    reason TEXT NOT NULL,
+    rated_at INTEGER NOT NULL
+);
 CREATE TABLE IF NOT EXISTS em_ai_usage (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     requests INTEGER NOT NULL,
@@ -104,8 +111,9 @@ CREATE TABLE IF NOT EXISTS em_ai_rel (
 """
 
 const
-  AnalysisVersion* = 2           ## raised when the extraction changes: the relations are then built again (2: tickers, "New York ...")
-  ProcessWindowDays* = 45        ## older articles are not analysed
+  AnalysisVersion* = 5          ## raised when the extraction changes: the relations are then built again (2: tickers, "New York ...", 3: contractions, 4: function words, 5: name particles)
+  AiPromptVersion = 2            ## raised when the entity prompt changes: the verdicts "invalid" of the old one are asked again
+  ProcessWindowDays* = 45       ## older articles are not analysed
   KeepArticleDays* = 60          ## articles (and with them their relations) older than this are deleted
   KeepEntityDays = 120           ## entities without any edge and not seen for this long are removed
   MaxAliases = 8
@@ -149,6 +157,7 @@ type
     ents: Table[string, EntRec]
     surnames: Table[string, string]     ## lower-case surname -> the one known person with it ("" when ambiguous)
     merged: Table[string, string]       ## canonical name merged away -> the canonical name it lives on in (em_merged)
+    rejected: HashSet[string]           ## names that are no entity (em_ai_reject): analyze skips them
     rebaseDue: bool                     ## a new analysis runs: when it is done the watch list starts from its end
     retype: HashSet[string]             ## during a new analysis: entities whose type the next direct mention decides
     doneAtRow: int64                    ## MAX(rowid) of articles when everything was found analysed (0: unknown)
@@ -197,13 +206,20 @@ proc openStore*(path: string): Store =
   let mq = result.db.prepare("SELECT m.name, e.canonical_name FROM em_merged m JOIN entities e ON e.id = m.into_id")
   while mq.step(): result.merged[mq.colText(0)] = mq.colText(1)
   finalize(mq)
-  # relations from an older extraction are built again from the articles; entities (and what hangs on them: merges,
-  # stars, hidden ones, corrected types) stay, their mention counts are counted anew
   proc meta(db: PDb, key: string): int64 =
     let st = db.prepare("SELECT value FROM em_meta WHERE key = ?1")
     st.bindText(1, key)
     if st.step(): result = st.colInt(0)
     finalize(st)
+  if meta(result.db, "ai_prompt") < AiPromptVersion:
+    # the verdicts "invalid" of an older prompt were often wrong (real places and clubs): ask again
+    result.db.exec("DELETE FROM em_ai WHERE valid = 0")
+    result.db.exec("INSERT OR REPLACE INTO em_meta (key, value) VALUES ('ai_prompt', " & $AiPromptVersion & ")")
+  let rq = result.db.prepare("SELECT name FROM em_ai_reject")
+  while rq.step(): result.rejected.incl rq.colText(0)
+  finalize(rq)
+  # relations from an older extraction are built again from the articles; entities (and what hangs on them: merges,
+  # stars, hidden ones, corrected types) stay, their mention counts are counted anew
   let analysed = block:
     let st = result.db.prepare("SELECT EXISTS (SELECT 1 FROM em_processed)")
     let any = st.step() and st.colInt(0) != 0
@@ -400,8 +416,9 @@ proc analyze*(s: var Store, now: int64, batch = 400, maxBatches = 1000000): int 
         var ids = initTable[string, int64]()          # name as extracted -> entity id
         var counted = initHashSet[int64]()
         for m0 in ex.mentions:
+          if m0.name in s.rejected and m0.name notin s.merged: continue   # the AI said: no entity
           var m = m0
-          var direct = true                                  # found as such: may decide the type in a new analysis
+          var direct = true                                 # found as such: may decide the type in a new analysis
           let into = s.merged.getOrDefault(m.name)           # a name the user merged into another entity
           if into.len > 0:
             direct = false
@@ -849,13 +866,29 @@ proc rebaseWatchIfDone*(s: var Store, now: int64) =
 
 # ---- the user's corrections -------------------------------------------------------------------------------------
 
-proc setBlocked*(s: Store, entityId: int64, on: bool) =
-  ## "Not an entity": left out of every snapshot (on), or shown again. Nothing is deleted.
+proc setBlocked*(s: var Store, entityId: int64, on: bool) =
+  ## "Not an entity": left out of every snapshot (on), or shown again. Nothing is deleted. Shown again also overrides
+  ## the AI: its verdict becomes valid and the name leaves the deny list.
   let st = if on: s.db.prepare("INSERT OR IGNORE INTO em_blocked (entity_id) VALUES (?1)")
            else: s.db.prepare("DELETE FROM em_blocked WHERE entity_id = ?1")
   st.bindInt(1, entityId)
   discard st.step()
   finalize(st)
+  if on: return
+  let ai = s.db.prepare("UPDATE em_ai SET valid = 1 WHERE entity_id = ?1")
+  ai.bindInt(1, entityId)
+  discard ai.step()
+  finalize(ai)
+  let q = s.db.prepare("SELECT canonical_name FROM entities WHERE id = ?1")
+  q.bindInt(1, entityId)
+  let name = if q.step(): q.colText(0) else: ""
+  finalize(q)
+  if name.len == 0: return
+  let rm = s.db.prepare("DELETE FROM em_ai_reject WHERE name = ?1")
+  rm.bindText(1, name)
+  discard rm.step()
+  finalize(rm)
+  s.rejected.excl name
 
 proc setType*(s: var Store, entityId: int64, kind: EntityType) =
   ## The user's type for an entity. It stays: later mentions keep the type of the entity, and an AI verdict on the
@@ -989,11 +1022,18 @@ proc aiUsage*(s: Store): tuple[requests, inTok, outTok: int] =
   if st.step(): result = (int(st.colInt(0)), int(st.colInt(1)), int(st.colInt(2)))
   finalize(st)
 
-proc saveRatings*(s: Store, list: seq[EntRating], now: int64) =
+proc saveRatings*(s: var Store, list: seq[EntRating], now: int64) =
+  ## An entity judged invalid also goes on the deny list (em_ai_reject) so that a new analysis does not create it again -
+  ## unless the user set its type, starred it or showed it again; a valid verdict takes the name off the list.
+  var added, removed: seq[string]
   s.db.exec("BEGIN")
   try:
     let st = s.db.prepare("INSERT OR REPLACE INTO em_ai (entity_id, valid, kind, importance, rated_at) " &
       "SELECT ?1, ?2, ?3, ?4, ?5 WHERE EXISTS (SELECT 1 FROM entities WHERE id = ?1)")
+    let nm = s.db.prepare("SELECT canonical_name, entity_type = 'AUTHOR' OR id IN (SELECT entity_id FROM em_user_type) " &
+      "OR id IN (SELECT entity_id FROM em_watch) FROM entities WHERE id = ?1")
+    let rej = s.db.prepare("INSERT OR REPLACE INTO em_ai_reject (name, reason, rated_at) VALUES (?1, ?2, ?3)")
+    let unrej = s.db.prepare("DELETE FROM em_ai_reject WHERE name = ?1")
     for r in list:
       st.bindInt(1, r.id)
       st.bindInt(2, if r.valid: 1 else: 0)
@@ -1002,11 +1042,45 @@ proc saveRatings*(s: Store, list: seq[EntRating], now: int64) =
       st.bindInt(5, now)
       discard st.step()
       reset(st)
-    finalize(st)
+      if r.importance < 0 and r.valid: continue              # not judged: nothing to learn
+      nm.bindInt(1, r.id)
+      var name = ""
+      var keep = false
+      if nm.step(): (name = nm.colText(0); keep = nm.colInt(1) != 0)
+      reset(nm)
+      if name.len == 0: continue
+      if not r.valid and not keep:
+        rej.bindText(1, name); rej.bindText(2, r.reason); rej.bindInt(3, now)
+        discard rej.step()
+        reset(rej)
+        added.add name
+      elif r.valid:
+        unrej.bindText(1, name)
+        discard unrej.step()
+        reset(unrej)
+        removed.add name
+    for p in [st, nm, rej, unrej]: finalize(p)
     s.db.exec("COMMIT")
   except CatchableError:
     s.db.exec("ROLLBACK")
     raise
+  for n in added: s.rejected.incl n
+  for n in removed: s.rejected.excl n
+
+proc rejectedNames*(s: Store): seq[tuple[name, reason: string]] =
+  ## The deny list, newest first (for inspect_db).
+  let st = s.db.prepare("SELECT name, reason FROM em_ai_reject ORDER BY rated_at DESC, name")
+  while st.step(): result.add (st.colText(0), st.colText(1))
+  finalize(st)
+
+proc unratedCandidates*(s: Store, minMentions, limit: int): seq[tuple[id: int64, name: string, kind: EntityType, mentions: int]] =
+  ## Entities nobody judged yet (the most mentioned first): the AI sweeps beyond the strongest nodes with them.
+  let st = s.db.prepare("SELECT id, canonical_name, entity_type, mention_count FROM entities WHERE mention_count >= ?1 " &
+    "AND entity_type <> 'AUTHOR' AND id NOT IN (SELECT entity_id FROM em_ai) AND id NOT IN (SELECT entity_id FROM em_blocked) " &
+    "ORDER BY mention_count DESC, id LIMIT ?2")
+  st.bindInt(1, minMentions); st.bindInt(2, limit)
+  while st.step(): result.add (st.colInt(0), st.colText(1), parseType(st.colText(2)), int(st.colInt(3)))
+  finalize(st)
 
 proc saveRelRatings*(s: Store, list: seq[RelRating], now: int64) =
   s.db.exec("BEGIN")

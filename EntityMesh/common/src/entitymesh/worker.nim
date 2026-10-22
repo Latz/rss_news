@@ -42,6 +42,8 @@ type
     aiMore: bool                     ## the last AI step did work, so another may follow right away
     aiRetryAt: int64                 ## after a failed request: not before this time
     aiStatus: string
+    sweepDay: int64                  ## the day (unix / 86400) sweepN counts for
+    sweepN: int                      ## requests the AI sweep over weaker entities made that day
     sessIn, sessOut, sessReq: int    ## tokens / requests spent since the program started
     lastPublish: float               ## epochTime of the last snapshot and what it cost (seconds): see publishSoon
     publishCost: float
@@ -161,6 +163,14 @@ const
   PairBatch = 25
   PairsTotal = 200             ## upper bound of judged pairs
   StaleSec = 3 * 86400         ## a verdict on an entity is renewed after this long (the news move on)
+  AiSweepMentions = 3          ## entities below the top nodes are judged from this many mentions on ...
+  AiSweepPerDay = 10           ## ... at most this many requests a day (~33k tokens in)
+
+proc sweepToday(c: Ctx, now: int64): int =
+  ## Requests of the sweep so far today (UTC day); the counter starts anew with each day.
+  let day = now div 86400
+  if c.sweepDay != day: (c.sweepDay = day; c.sweepN = 0)
+  c.sweepN
 
 proc tokens(n: int): string =
   if n < 1000: $n
@@ -204,6 +214,18 @@ proc aiStep(c: Ctx, now: int64): bool =
     c.aiStatus = "AI rating…"
     c.st.saveRatings(rateEntities(c.ai, items), now)
     c.countUsage()
+    result = true
+  elif c.sweepToday(now) < AiSweepPerDay and (let cand = c.st.unratedCandidates(AiSweepMentions, EntBatch); cand.len > 0):
+    # beyond the strongest nodes: junk the extraction made with a few mentions only; capped per day to bound the cost
+    var items: seq[EntItem]
+    for e in cand:
+      var it = EntItem(id: e.id, name: e.name, kind: e.kind, mentions: e.mentions)
+      for h in c.st.headlines(e.id, 3): it.headlines.add h.title
+      items.add it
+    c.aiStatus = "AI rating…"
+    c.st.saveRatings(rateEntities(c.ai, items), now)
+    c.countUsage()
+    inc c.sweepN
     result = true
   else:
     let done = c.st.ratedPairs()

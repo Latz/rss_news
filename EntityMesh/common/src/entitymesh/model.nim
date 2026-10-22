@@ -111,6 +111,7 @@ type
     valid*: bool               ## a specific real-world named entity rather than an extraction artefact
     kind*: string
     importance*: float32
+    reason*: string            ## why it is no entity (valid = false); "" otherwise
 
   RelRating* = object
     ## The AI's verdict on one pair (lo < hi by entity id). dir: 0 undirected, 1 lo -> hi, 2 hi -> lo.

@@ -489,6 +489,42 @@ suite "ai verdicts":
     check s.loadSnapshot(now).edges[0].kind == rkCo
     s.close()
 
+  test "an invalid verdict goes on the deny list: a new analysis does not create the entity again":
+    var s = fixture()
+    let plain = s.loadSnapshot(now)
+    let nvidia = plain.nodes[plain.index("Nvidia")].id
+    s.saveRatings(@[EntRating(id: nvidia, valid: false, importance: 0, reason: "test")], now)
+    check s.rejectedNames() == @[("Nvidia", "test")]
+    s.addArticle("a3", "Tesla meets Nvidia once more", "", 0.5)
+    discard s.analyze(now)
+    check s.loadSnapshot(now).nodes[s.loadSnapshot(now).index("Tesla")].mentions == 3
+    var again = s.loadSnapshot(now).index("Nvidia")
+    check again < 0 or s.loadSnapshot(now).nodes[again].mentions == 2   # not counted for a3
+    s.saveRatings(@[EntRating(id: nvidia, valid: true, importance: 5)], now)   # judged valid later: off the list
+    check s.rejectedNames().len == 0
+    s.close()
+
+  test "showing an entity again overrides the AI verdict and the deny list":
+    var s = fixture()
+    let nvidia = s.loadSnapshot(now).nodes[s.loadSnapshot(now).index("Nvidia")].id
+    s.saveRatings(@[EntRating(id: nvidia, valid: false, importance: 0, reason: "test")], now)
+    s.setBlocked(nvidia, true)
+    s.setBlocked(nvidia, false)
+    check s.rejectedNames().len == 0
+    check s.loadSnapshot(now, useAi = true).index("Nvidia") >= 0
+    s.close()
+
+  test "the sweep offers unrated entities with enough mentions, the most mentioned first":
+    var s = fixture()
+    s.addArticle("a3", "Tesla opens a plant", "", 0.5)
+    discard s.analyze(now)
+    let c = s.unratedCandidates(2, 10)
+    check c.len == 2 and c[0].name == "Tesla" and c[0].mentions == 3
+    check s.unratedCandidates(3, 10).len == 1
+    s.saveRatings(@[EntRating(id: c[0].id, valid: true, importance: 5)], now)
+    check s.unratedCandidates(2, 10).len == 1
+    s.close()
+
   test "token usage accumulates":
     var s = openStore(":memory:")
     check s.aiUsage() == (0, 0, 0)
