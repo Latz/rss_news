@@ -8,6 +8,7 @@ import ui/boardview
 type RecordingCanvas = object
   calls: seq[string]
   texts: seq[string]
+  alphas: seq[float32]   # the opacity of each pushOpacity layer, in call order
   images: int
 
 proc fillRect(c: var RecordingCanvas, l, t, r, b: float32, brush: Brush) = c.calls.add "fillRect"
@@ -20,7 +21,8 @@ proc measureRaw(c: var RecordingCanvas, font: FontRole, text: string): float32 =
 proc textHeightRaw(c: var RecordingCanvas, font: FontRole, text: string, width: float32): float32 =
   18 * (1 + int(text.len.float32 * 7 / max(width, 1))).float32
 proc clearSurface(c: var RecordingCanvas, rgb: int, alpha: float32) = c.calls.add "clear"
-proc pushOpacity(c: var RecordingCanvas, alpha: float32) = c.calls.add "pushOpacity"
+proc pushOpacity(c: var RecordingCanvas, alpha: float32) =
+  c.calls.add "pushOpacity"; c.alphas.add alpha
 proc popOpacity(c: var RecordingCanvas) = c.calls.add "popOpacity"
 proc drawImage(c: var RecordingCanvas, key: string, image: DecodedImage, x, y, w, h, radius: float32, border: Brush): bool =
   inc c.images; true
@@ -156,6 +158,125 @@ suite "tab fade":
     setCategories(@["Politik"])
     setBoard(gBoard.board)
     check gBoard.fadeStart == 0
+  test "fadeAlpha stays within 0..1, never decreases and is exactly 1 outside the fade":
+    var s = freshBoard()
+    check s.fadeAlpha(123456) == 1                      # no fade started
+    s.fadeStart = 5000
+    var previous = -1'f32
+    for elapsed in countup(0, TabFadeMs + 50, 8):
+      let alpha = s.fadeAlpha(5000 + elapsed)
+      check alpha >= 0 and alpha <= 1 and alpha >= previous
+      previous = alpha
+    check s.fadeAlpha(4000) >= 0                          # a clock reading before the start does not go negative
+    check s.fadeAlpha(5000 + TabFadeMs - 1) < 1 and s.fadeAlpha(5000 + TabFadeMs + 1) == 1
+  test "the two layers of the crossfade add up to full opacity":
+    var s = freshBoard()
+    s.openAuthor("Jane Doe")
+    s.fadeStart = nowTicks() - TabFadeMs div 2           # half way
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check c.alphas.len == 2
+    check c.alphas[0] > 0 and c.alphas[0] < 1 and abs(c.alphas[0] + c.alphas[1] - 1) < 0.01'f32   # old fades out, new in
+    check c.calls.find("pushOpacity") < c.calls.find("popOpacity")   # each layer is closed again
+  test "the old content is drawn first, the new one on top, both with their own texts":
+    var s = freshBoard()
+    s.board[1].author = "Ben Kurz"
+    s.onSize(640, 520)
+    s.openAuthor("Ben Kurz")                              # the author page shows only "Second story"
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check "Hero story" in c.texts and "Second story" in c.texts
+    check c.texts.find("Hero story") < c.texts.find("Second story")
+    check s.board[s.view.hero].title == "Second story"   # the swap of the old view is undone after the frame
+  test "after the fade only the new content is drawn, without any layer":
+    var s = freshBoard()
+    s.board[1].author = "Ben Kurz"
+    s.onSize(640, 520)
+    s.openAuthor("Ben Kurz")
+    s.fadeStart = nowTicks() - TabFadeMs - 10
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check "pushOpacity" notin c.calls and "Hero story" notin c.texts and "Second story" in c.texts
+  test "a switch away from an empty view fades in only (no layer for the old content)":
+    var s = freshBoard()
+    s.board = @[]
+    s.onSize(640, 520)
+    s.openAuthor("Jane Doe")
+    check not s.fadeOldValid
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check c.calls.count("pushOpacity") == 1 and c.alphas[0] < 1
+  test "a second switch during the fade restarts it from the page that was just shown":
+    var s = freshBoard()
+    s.board[1].author = "Ben Kurz"
+    s.onSize(640, 520)
+    var started = 0
+    s.startFade = proc () = inc started
+    s.openAuthor("Jane Doe")
+    s.openAuthor("Ben Kurz")
+    check started == 2 and s.fadeOldValid == false      # "Jane Doe" has no articles: nothing to fade out
+    s.openAuthor("Jane Doe")
+    check s.fadeOldValid                                  # leaving the Ben Kurz page: his hero fades out
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check "Second story" in c.texts
+  test "new data or a resize during the fade cancels it (the old indices may not fit the board)":
+    var s = freshBoard()
+    s.openAuthor("Jane Doe")
+    check s.fadeStart > 0 and s.fadeOldValid
+    s.onSize(700, 540)
+    check s.fadeStart == 0 and not s.fadeOldValid and s.fadeAlpha() == 1
+    s.openAuthor("Ben Kurz")
+    s.board.setLen(1)                                     # the board shrinks below the old view's indices
+    recompute(s)
+    var c: RecordingCanvas
+    drawFrame(c, s)                                       # must not index past the board
+    check "pushOpacity" notin c.calls
+  test "the hit rectangles belong to the new content during the crossfade":
+    var s = freshBoard()
+    s.board[0].author = "Jane Doe"
+    s.onSize(640, 520)
+    s.openAuthor("Ben Kurz")                              # old hero has an author byline, the new page is empty
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check s.authorRects.len == 0 and s.sourceRects.len == 0 and s.heroPill == Box()
+
+suite "window opacity":
+  setup:
+    gBoard = freshBoard()
+  test "Ctrl + wheel steps by OpacityStep per notch, up = more opaque":
+    var reported: seq[int]
+    gBoard.onOpacity = proc (percent: int) = reported.add percent
+    gBoard.opacityPct = 70
+    stepOpacity(gBoard, 1)
+    check gBoard.opacityPct == 70 + OpacityStep and reported == @[70 + OpacityStep]
+    stepOpacity(gBoard, -3)
+    check gBoard.opacityPct == 70 + OpacityStep - 3 * OpacityStep and reported.len == 2
+  test "the palette follows the opacity (live), clamped to MinWindowOpacity..100":
+    gBoard.opacityPct = 60
+    stepOpacity(gBoard, -100)
+    check gBoard.opacityPct == MinWindowOpacity and gBoard.palette.tintAlpha == MinWindowOpacity.float32 / 100
+    stepOpacity(gBoard, 100)
+    check gBoard.opacityPct == 100 and gBoard.palette.tintAlpha == 1.0'f32
+  test "a step that changes nothing is not reported (no settings write)":
+    var reported = 0
+    gBoard.onOpacity = proc (percent: int) = inc reported
+    gBoard.opacityPct = 100
+    stepOpacity(gBoard, 1)
+    check reported == 0 and gBoard.opacityPct == 100
+    gBoard.opacityPct = MinWindowOpacity
+    stepOpacity(gBoard, -1)
+    check reported == 0 and gBoard.opacityPct == MinWindowOpacity
+  test "without a callback the step still works":
+    gBoard.onOpacity = nil
+    gBoard.opacityPct = 50
+    stepOpacity(gBoard, 2)
+    check gBoard.opacityPct == 50 + 2 * OpacityStep
+  test "setWindowOpacity clamps and rebuilds the palette":
+    setWindowOpacity(1)
+    check gBoard.opacityPct == MinWindowOpacity
+    setWindowOpacity(250)
+    check gBoard.opacityPct == 100 and gBoard.palette.tintAlpha == 1.0'f32
 
 suite "author pages":
   proc bylineBoard(): BoardState =
