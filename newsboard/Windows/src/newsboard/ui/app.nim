@@ -1,6 +1,7 @@
 ## The Newsboard window on Windows: a frameless Win32 popup composited with Direct2D / DirectWrite.
-## Nothing animates, so there is no render thread: a frame is drawn on WM_PAINT only (hover, tab change,
-## new data, resize all just invalidate the window). What the window shows and how it reacts is the shared
+## Almost nothing animates, so there is no render thread: a frame is drawn on WM_PAINT only (hover, tab change,
+## new data, resize all just invalidate the window). The one animation, the fade-in after a tab switch, runs on a
+## 16 ms timer for 320 ms and then stops. What the window shows and how it reacts is the shared
 ## board view (common/ui/boardview.nim); this file is the window, its timers and the mouse plumbing.
 
 import winim/lean
@@ -22,6 +23,7 @@ const
   TimerTip      = 2
   TimerSkeleton = 3
   TimerHold     = 4
+  TimerFade     = 5
   HoldMs        = 500      # a press held this long (without moving) turns into a window drag
   HoldSlop      = 4        # pixels the pointer may wander during that time
   MenuBase      = 1000
@@ -226,6 +228,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     elif wParam.int == TimerSkeleton:
       if gBoard.loaded: discard KillTimer(hwnd, TimerSkeleton)
       else: requestRender()
+    elif wParam.int == TimerFade:   # tab switch: redraw until the headlines are fully faded in
+      if gBoard.fadeAlpha() >= 1: discard KillTimer(hwnd, TimerFade)
+      requestRender()
     elif wParam.int == TimerHold:   # the button stayed down: switch to moving the window
       discard KillTimer(hwnd, TimerHold)
       if gWin.pressing:
@@ -268,6 +273,7 @@ proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int 
       if start: discard SetTimer(gWin.hwnd, TimerTip, UINT(TipDelayMs), nil)
       else: discard KillTimer(gWin.hwnd, TimerTip)
   gBoard.stopSkeleton = proc () = (if gWin.hwnd != 0: discard KillTimer(gWin.hwnd, TimerSkeleton))
+  gBoard.startFade = proc () = (if gWin.hwnd != 0: discard SetTimer(gWin.hwnd, TimerFade, UINT(TabFadeFrameMs), nil))
   gBoard.openUrl = openUrl
   gBoard.decodeImage = decodeImageFile
 

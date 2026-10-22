@@ -14,6 +14,7 @@
 ##       measureRaw(c, font, text): float32                                  width of one line
 ##       textHeightRaw(c, font, text, width): float32                        height when wrapped to `width`
 ##       clearSurface(c, rgb, alpha)
+##       pushOpacity(c, alpha) / popOpacity(c)                               everything drawn in between is blended at `alpha` (tab fade)
 ##       drawImage(c, key, image, x, y, width, height, radius, border): bool  cover-cropped, rounded; false = failed
 ##   The text measuring is memoized here (call `clearTextCache()` whenever the fonts are rebuilt).
 ## Layout geometry (regions, rows, pure ranking) is in layout.nim.
@@ -68,6 +69,7 @@ var recomputeHeld* = false   ## startup sets several view options in a row: one 
 
 proc recompute*(s: var BoardState) =
   if recomputeHeld: return
+  s.fadeStart = 0; s.fadeOldValid = false   # the old content's indices may not fit the new board: no crossfade across a recompute
   let lock = s.heroLocks.getOrDefault(s.activeTab)
   s.view = selectView(s.board, s.activeTab, s.heroMaxAgeSecs, s.subRows, minScore = s.minScore,
                       lock = lock, holdSeconds = s.heroHoldSeconds, breakScore = s.heroBreakScore,
@@ -242,7 +244,14 @@ proc showTab(s: var BoardState, tab: string) =
   if tab.isAuthorTab and tab notin tabs: tabs.insert(tab, 1)   # right after "Alle", as tabNames places it
   s.tabs = tabs
   s.activeTab = tab
+  let previousView = s.view   # crossfade: the old content stays drawn (fading out) while the new one fades in
+  let previousImage = s.heroImage
+  let previousImageUrl = s.heroImageUrl
   recompute(s)
+  s.fadeOld = previousView; s.fadeOldImage = previousImage; s.fadeOldImageUrl = previousImageUrl
+  s.fadeOldValid = previousView.hero >= 0 or previousView.rows.len > 0
+  s.fadeStart = nowTicks()
+  if s.startFade != nil: s.startFade()
   requestRender()
 
 proc openAuthor*(s: var BoardState, name: string) =

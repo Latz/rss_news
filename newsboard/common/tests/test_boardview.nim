@@ -1,6 +1,6 @@
 ## The shared board view drawn on a recording canvas: no window, no fonts, just the calls a backend receives.
 
-import std/[times, strutils, tables]
+import std/[times, strutils, tables, sequtils]
 import unittest2
 import model, i18n, config
 import ui/boardview
@@ -20,6 +20,8 @@ proc measureRaw(c: var RecordingCanvas, font: FontRole, text: string): float32 =
 proc textHeightRaw(c: var RecordingCanvas, font: FontRole, text: string, width: float32): float32 =
   18 * (1 + int(text.len.float32 * 7 / max(width, 1))).float32
 proc clearSurface(c: var RecordingCanvas, rgb: int, alpha: float32) = c.calls.add "clear"
+proc pushOpacity(c: var RecordingCanvas, alpha: float32) = c.calls.add "pushOpacity"
+proc popOpacity(c: var RecordingCanvas) = c.calls.add "popOpacity"
 proc drawImage(c: var RecordingCanvas, key: string, image: DecodedImage, x, y, w, h, radius: float32, border: Brush): bool =
   inc c.images; true
 
@@ -125,6 +127,35 @@ suite "view recompute during startup":
     recompute(s)
     check s.board[s.view.hero].title == "Brand new top story"
     check not recomputeHeld
+
+suite "tab fade":
+  test "a tab switch starts the fade, the frame wraps hero and rows in an opacity layer":
+    var s = freshBoard()
+    var started = 0
+    s.startFade = proc () = inc started
+    var c: RecordingCanvas
+    drawFrame(c, s)
+    check "pushOpacity" notin c.calls and s.fadeAlpha() == 1   # no fade before the first switch
+    s.openAuthor("Jane Doe")
+    check started == 1 and s.fadeStart > 0
+    c = RecordingCanvas()
+    drawFrame(c, s)
+    # crossfade: the previous content (fading out) and the new one (fading in), each in its own layer
+    check c.calls.count("pushOpacity") == 2 and c.calls.count("popOpacity") == 2
+    check "Hero story" in c.texts   # the old tab's hero is still drawn at the start of the fade
+    check s.heroPill == Box() and s.view.hero < 0   # hit rectangles / view belong to the new tab
+  test "fadeAlpha eases from the start alpha to 1 within TabFadeMs":
+    var s = freshBoard()
+    s.fadeStart = 1000
+    check s.fadeAlpha(1000) == TabFadeStartAlpha
+    let middle = s.fadeAlpha(1000 + TabFadeMs div 2)
+    check middle > TabFadeStartAlpha and middle < 1
+    check s.fadeAlpha(1000 + TabFadeMs) == 1
+  test "new data and a changed tab list do not fade":
+    gBoard = freshBoard()
+    setCategories(@["Politik"])
+    setBoard(gBoard.board)
+    check gBoard.fadeStart == 0
 
 suite "author pages":
   proc bylineBoard(): BoardState =

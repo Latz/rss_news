@@ -367,11 +367,23 @@ proc drawStatus[C](c: var C, s: var BoardState) =
 
 proc drawFrame*[C](c: var C, s: var BoardState) =
   ## One complete frame. The surface is cleared translucent so the desktop (blurred, where the platform can) shows through.
-  mixin clearSurface, strokeRoundedRect, fillRect
+  mixin clearSurface, strokeRoundedRect, fillRect, pushOpacity, popOpacity
   clearSurface(c, s.palette.bg, s.palette.tintAlpha)
   drawTabs(c, s)
+  let fade = fadeAlpha(s)   # < 1 only for a moment after a tab switch
+  if fade < 1 and s.fadeOldValid:   # crossfade: the previous tab's content fades out under the new one
+    pushOpacity(c, 1 - fade)
+    swap(s.view, s.fadeOld); swap(s.heroImage, s.fadeOldImage); swap(s.heroImageUrl, s.fadeOldImageUrl)
+    drawHero(c, s)
+    drawRows(c, s)
+    swap(s.view, s.fadeOld); swap(s.heroImage, s.fadeOldImage); swap(s.heroImageUrl, s.fadeOldImageUrl)
+    popOpacity(c)
+    s.heroPill = Box()   # the hit rectangles belong to the new content only
+    s.sourceRects.setLen(0); s.sourceTargets.setLen(0)
+  if fade < 1: pushOpacity(c, fade)
   drawHero(c, s)
   drawRows(c, s)
+  if fade < 1: popOpacity(c)
   drawStatus(c, s)
   drawTooltip(c, s)
   drawTrendTooltip(c, s)

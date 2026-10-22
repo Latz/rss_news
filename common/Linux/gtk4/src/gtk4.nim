@@ -226,6 +226,9 @@ proc cairo_fill*(cr: pointer) {.cairoc.}
 proc cairo_stroke*(cr: pointer) {.cairoc.}
 proc cairo_clip*(cr: pointer) {.cairoc.}
 proc cairo_paint*(cr: pointer) {.cairoc.}
+proc cairo_paint_with_alpha*(cr: pointer, alpha: cdouble) {.cairoc.}
+proc cairo_push_group*(cr: pointer) {.cairoc.}
+proc cairo_pop_group_to_source*(cr: pointer) {.cairoc.}
 proc cairo_set_source_rgba*(cr: pointer, r, g, b, a: cdouble) {.cairoc.}
 proc cairo_set_line_width*(cr: pointer, width: cdouble) {.cairoc.}
 proc cairo_set_operator*(cr: pointer, op: cint) {.cairoc.}

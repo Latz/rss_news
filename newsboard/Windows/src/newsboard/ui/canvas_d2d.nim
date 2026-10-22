@@ -47,6 +47,12 @@ proc strokeEllipse*(c: var WinCanvas, centerX, centerY, radiusX, radiusY: float3
 proc clearSurface*(c: var WinCanvas, rgb: int, alpha: float32) =
   clear(c.dc, rgbColor(rgb, alpha))   # translucent: the blurred desktop shows through
 
+proc pushOpacity*(c: var WinCanvas, alpha: float32) =
+  pushOpacity(c.dc, alpha)
+
+proc popOpacity*(c: var WinCanvas) =
+  popOpacity(c.dc)
+
 proc measureRaw*(c: var WinCanvas, font: FontRole, text: string): float32 =
   var layout = createLayout(c.fonts[font], toU16Z(text), 100000, 1000)
   if layout == nil: return 0

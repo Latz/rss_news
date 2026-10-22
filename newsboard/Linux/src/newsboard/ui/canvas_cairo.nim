@@ -14,6 +14,7 @@ type
     cr*: pointer                          ## the context of the frame being drawn
     colors*: array[Brush, BrushSpec]      ## set from the palette (themecolors.brushSpecs)
     opaque*: bool                         ## no compositor: the surface cannot be translucent
+    groupAlpha: float32                   ## the opacity `popOpacity` paints the group with
     images: Table[string, pointer]        ## cairo surfaces by url and size
 
 const
@@ -91,6 +92,15 @@ proc clearSurface*(c: var CairoCanvas, rgb: int, alpha: float32) =
                         (rgb and 0xFF).float / 255, if c.opaque: 1.0 else: alpha.float)
   cairo_paint(c.cr)
   cairo_set_operator(c.cr, CairoOperatorOver)
+
+proc pushOpacity*(c: var CairoCanvas, alpha: float32) =
+  ## Draws into a group until `popOpacity`, which blends the group onto the frame at `alpha`.
+  cairo_push_group(c.cr)
+  c.groupAlpha = alpha
+
+proc popOpacity*(c: var CairoCanvas) =
+  cairo_pop_group_to_source(c.cr)
+  cairo_paint_with_alpha(c.cr, c.groupAlpha)
 
 proc layoutFor(c: CairoCanvas, font: FontRole, text: string, width: float32): pointer =
   ## A Pango layout in the font role; wrapping fonts wrap at `width`, the others stay on one line.

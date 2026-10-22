@@ -32,6 +32,9 @@ const
   ResizeBorder* = 6'i32
   SkeletonMs* = 50       # shimmer frame interval while the first feeds load
   TickMs* = 60_000       # relative timestamps age
+  TabFadeMs* = 320       # the headlines fade in this long after a tab switch
+  TabFadeFrameMs* = 16   # frame interval of that fade
+  TabFadeStartAlpha* = 0'f32   # the new content starts invisible: the old one is still fully there (crossfade)
 
 type
   Hit* = tuple[tab, row, source: int, hero, close, gear, pill: bool, trend, author: int]
@@ -59,6 +62,11 @@ type
     board*: seq[Headline]
     tabs*: seq[string]
     activeTab*: string
+    fadeStart*: int64        ## nowTicks() of the last tab switch (0 = no fade): the new hero and rows fade in from there ...
+    fadeOldValid*: bool      ## ... while the previous tab's content (the three fields below) fades out
+    fadeOld*: View
+    fadeOldImage*: DecodedImage
+    fadeOldImageUrl*: string
     subRows*: int
     heroMaxAgeSecs*: int
     heroHoldSeconds*: int    # sticky hero: minimum time a hero stays (0 = off)
@@ -108,6 +116,7 @@ type
     invalidate*: proc ()                      ## schedule a repaint
     setTipTimer*: proc (start: bool)          ## (re)start / cancel the tooltip delay timer
     stopSkeleton*: proc ()                    ## the first data arrived: stop the shimmer timer
+    startFade*: proc ()                       ## a tab switch began a fade: (re)start the frame timer until `fadeAlpha` is 1
     openUrl*: proc (url: string)
     decodeImage*: proc (path: string, boxWidth, boxHeight: int32): DecodedImage
     # callbacks wired by newsboard.nim
@@ -120,3 +129,9 @@ type
 var gBoard*: BoardState
 
 proc nowTicks*(): int64 = getMonoTime().ticks div 1_000_000   # milliseconds, for the animations
+
+proc fadeAlpha*(s: BoardState, now: int64 = nowTicks()): float32 =
+  ## Opacity of hero and rows after a tab switch: eases (smoothstep) from TabFadeStartAlpha to 1 within TabFadeMs.
+  if s.fadeStart == 0 or now - s.fadeStart >= TabFadeMs: return 1
+  let progress = max(0'f32, (now - s.fadeStart).float32 / TabFadeMs.float32)
+  TabFadeStartAlpha + (1 - TabFadeStartAlpha) * (progress * progress * (3 - 2 * progress))   # smoothstep: soft start and end

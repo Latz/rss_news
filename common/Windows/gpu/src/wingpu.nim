@@ -325,6 +325,39 @@ proc popClip*(deviceContext: ComP) =
   ## No return value.
   slot(deviceContext, 46, proc(self: ComP) {.stdcall.})(deviceContext)
 
+type
+  LayerParams = object
+    ## D2D1_LAYER_PARAMETERS (the field order and types give the native 72-byte layout).
+    contentBounds: RectF
+    geometricMask: pointer
+    maskAntialiasMode: uint32
+    maskTransform: array[6, float32]   ## D2D1_MATRIX_3X2_F
+    opacity: float32
+    opacityBrush: pointer
+    layerOptions: uint32
+
+var gOpacityLayer: ComP   ## the layer of the open `pushOpacity` (one level; released by `popOpacity`)
+
+proc pushOpacity*(deviceContext: ComP, alpha: float32) =
+  ## Everything drawn until `popOpacity` is composited onto the target with opacity `alpha`.
+  ## ID2D1RenderTarget::CreateLayer (slot 13, size nil = as big as the target) and
+  ## ::PushLayer (slot 40). One level only: a second push before the pop is ignored.
+  if gOpacityLayer != nil: return
+  if slot(deviceContext, 13, proc(self: ComP, size: pointer, outLayer: ptr ComP): Hr {.stdcall.})(
+      deviceContext, nil, addr gOpacityLayer) < 0: gOpacityLayer = nil; return
+  ## Finite content bounds on purpose: with the "infinite" rect (+-FLT_MAX) Direct2D treats the layer as empty
+  ## and nothing drawn inside it shows up.
+  var params = LayerParams(contentBounds: RectF(left: 0, top: 0, right: 16384, bottom: 16384),
+                           maskAntialiasMode: 1, maskTransform: [1'f32, 0, 0, 1, 0, 0], opacity: alpha)
+  slot(deviceContext, 40, proc(self: ComP, params: ptr LayerParams, layer: ComP) {.stdcall.})(
+    deviceContext, addr params, gOpacityLayer)
+
+proc popOpacity*(deviceContext: ComP) =
+  ## ID2D1RenderTarget::PopLayer (slot 41): ends the layer of `pushOpacity` and releases it.
+  if gOpacityLayer == nil: return
+  slot(deviceContext, 41, proc(self: ComP) {.stdcall.})(deviceContext)
+  release(gOpacityLayer)
+
 proc clear*(deviceContext: ComP, color: ColorF) =
   ## ID2D1RenderTarget::Clear (slot 47). Fills the entire render target with
   ## one colour, discarding whatever was drawn before.
