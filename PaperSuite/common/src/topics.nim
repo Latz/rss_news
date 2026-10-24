@@ -1,5 +1,5 @@
 ## Watched topics: what the user wants to be told about. A topic is a name, one or more terms and an optional category;
-## it is created in the program from a search (see `paperradar.nim`).
+## it is created in the program from a search (see `paperradar.nim`) or typed into PaperDesk's topic dialog.
 ##
 ## A term is a few words. It matches a paper when EVERY word occurs as the beginning of a word in the title or the
 ## abstract (case-insensitive, umlauts included), the same prefix rule the search box uses: "fuzz" finds "Fuzzing".
@@ -51,11 +51,25 @@ func matchTopics*(topics: openArray[Topic], title, abstractText, category: strin
         result.add t.name
         break
 
-func cleanTopicName*(text: string): string =
-  ## A search text as a topic name: single spaces, at most MaxNameLen characters (not cutting a UTF-8 sequence).
+func cleanText(text: string, maxLen: int): string =
+  ## Single spaces, at most `maxLen` bytes (not cutting a UTF-8 sequence).
   result = text.splitWhitespace.join(" ")
-  if result.len > MaxNameLen:
-    var n = MaxNameLen
+  if result.len > maxLen:
+    var n = maxLen
     while n > 0 and (result[n].ord and 0xC0) == 0x80: dec n
     result.setLen(n)
     result = result.strip
+
+func cleanTopicName*(text: string): string =
+  ## A search text as a topic name: single spaces, at most MaxNameLen characters (not cutting a UTF-8 sequence).
+  cleanText(text, MaxNameLen)
+
+func parseTerms*(text: string): seq[string] =
+  ## The terms typed into the topic dialog: one per line or separated by commas, single spaces, at most MaxTermLen
+  ## each; empty ones and repeats (any case) are dropped, the order is kept.
+  var seen: seq[string]
+  for line in text.split({'\n', '\r', ','}):
+    let term = cleanText(line, MaxTermLen)
+    if term.len == 0 or term.toLower in seen: continue
+    seen.add term.toLower
+    result.add term

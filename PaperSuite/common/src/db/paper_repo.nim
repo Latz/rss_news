@@ -325,3 +325,20 @@ proc rematchTopic*(db: Db, t: Topic): int =
   except DbError:
     db.execScript("ROLLBACK;")
     raise
+
+proc replaceTopic*(db: Db, t: Topic): int =
+  ## The topic of that name gets these terms and this category, and its matches are worked out again: papers that no
+  ## longer match drop out, new matches count as seen (as in `rematchTopic`), unseen ones that still match stay
+  ## unseen. Returns the number of matching papers, -1 if there is no such topic or `t` has no terms.
+  let rows = db.query("SELECT name FROM topics WHERE name = ?", t.name)
+  if rows.len == 0 or t.terms.len == 0: return -1
+  var t = t
+  t.name = rows[0][0]                             # the stored spelling: the watch rows carry it
+  var unseen: seq[int64]
+  for r in db.query("SELECT paper_id FROM watch WHERE topic = ? AND seen = 0", t.name):
+    unseen.add parseBiggestInt(r[0])
+  db.exec("UPDATE topics SET terms = ?, category = ? WHERE name = ?", t.terms.join("\n"), t.category, t.name)
+  db.exec("DELETE FROM watch WHERE topic = ?", t.name)
+  result = db.rematchTopic(t)
+  for id in unseen:
+    db.exec("UPDATE watch SET seen = 0 WHERE paper_id = ? AND topic = ?", id, t.name)

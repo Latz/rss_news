@@ -68,10 +68,13 @@ suite "hit testing":
   test "sidebar":
     var s = newDeskState()
     let sd = side()
-    var topicRow, catRow: SideItem
+    var topicRow, newRow, catRow: SideItem
     for it in sd:
       if it.kind == skTopic and it.idx == 1: topicRow = it
+      if it.kind == skNewTopic: newRow = it
       if it.kind == skCat and it.idx == 0: catRow = it
+    check newRow.y == topicRow.y + SideRowH and newRow.y + SideRowH <= catRow.y   # after the topics, before FACH
+    check s.hitTest(20, newRow.y + 5, W, H, sd).kind == hkSideNewTopic
     check s.hitTest(20, topicRow.y + 5, W, H, sd) == Hit(kind: hkSideTopic, idx: 1)
     check s.hitTest(SidebarW - 20, topicRow.y + 5, W, H, sd) == Hit(kind: hkSideTopicDel, idx: 1)
     check s.hitTest(20, catRow.y + 5, W, H, sd).kind == hkSideCat

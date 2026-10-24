@@ -24,7 +24,7 @@ type
   Box* = tuple[x, y, w, h: float32]
 
   HitKind* = enum
-    hkNone, hkSideAll, hkSideWatched, hkSideTopic, hkSideTopicDel, hkSideCat,
+    hkNone, hkSideAll, hkSideWatched, hkSideTopic, hkSideTopicDel, hkSideNewTopic, hkSideCat,
     hkSearch, hkSearchClear, hkChipPdf, hkChipScore, hkChipNew, hkSortNewest, hkSortBest, hkWatch, hkFeeds, hkHelp, hkTheme,
     hkCard, hkCardOpen, hkCardFolder, hkCardDetails, hkScrollbar,
     hkDetailOpen, hkDetailFolder, hkDetailSource, hkDetailClose, hkDetailBody, hkOverlay
@@ -33,7 +33,7 @@ type
     kind*: HitKind
     idx*: int                   ## topic / category index in the sidebar data, or the card row
 
-  SideKind* = enum skHeader, skAll, skWatched, skTopic, skCat
+  SideKind* = enum skHeader, skAll, skWatched, skTopic, skNewTopic, skCat
 
   SideItem* = object
     kind*: SideKind
@@ -160,7 +160,7 @@ func toolbarRects*(w: float32): ToolbarRects =
 
 func buildSidebar*(topics: seq[tuple[name: string, fresh: int]], cats: seq[tuple[category: string, count: int]],
                    h: float32): seq[SideItem] =
-  ## THEMEN: all, watched, one row per topic. FACH: as many categories as fit above the status bar.
+  ## THEMEN: all, watched, one row per topic, "+ Neues Thema". FACH: as many categories as fit above the status bar.
   var y = ToolbarH
   result.add SideItem(kind: skHeader, label: "THEMEN", y: y)
   y += SideHeadH
@@ -171,6 +171,8 @@ func buildSidebar*(topics: seq[tuple[name: string, fresh: int]], cats: seq[tuple
   for i, t in topics:
     result.add SideItem(kind: skTopic, label: t.name, count: t.fresh, idx: i, y: y)
     y += SideRowH
+  result.add SideItem(kind: skNewTopic, label: "+ Neues Thema", y: y)
+  y += SideRowH
   y += 8
   result.add SideItem(kind: skHeader, label: "FACH", y: y)
   y += SideHeadH
@@ -242,6 +244,7 @@ func hitTest*(s: DeskState, px, py, w, h: float32, side: seq[SideItem]): Hit =
       of skTopic:
         if it.sideDelRect.inside(px, py): got hkSideTopicDel, it.idx
         got hkSideTopic, it.idx
+      of skNewTopic: got hkSideNewTopic
       of skCat: got hkSideCat, it.idx
       else: discard
     return
@@ -263,7 +266,8 @@ func hintFor*(k: HitKind): string =
   of hkNone: ""
   of hkSideAll: "Alle Papers anzeigen"
   of hkSideWatched: "Nur Papers, die zu einem beobachteten Thema passen"
-  of hkSideTopic: "Papers dieses beobachteten Themas anzeigen"
+  of hkSideTopic: "Papers dieses beobachteten Themas anzeigen; Doppelklick bearbeitet die Keywords"
+  of hkSideNewTopic: "Ein neues Thema anlegen und seine Keywords eingeben"
   of hkSideTopicDel: "Thema nicht mehr beobachten (mit Rückfrage)"
   of hkSideCat: "Nach Fachgebiet filtern (erneut klicken hebt den Filter auf)"
   of hkSearch: "Suchen in Titel, Autoren, DOI und arXiv-Nummer (Strg+F)"
@@ -273,7 +277,7 @@ func hintFor*(k: HitKind): string =
   of hkChipNew: "Nur neue Treffer beobachteter Themen"
   of hkSortNewest: "Neueste zuerst"
   of hkSortBest: "Beste (höchste Relevanz) zuerst"
-  of hkWatch: "Die Suche als Thema beobachten; bei gewähltem Thema: weiteren Begriff hinzufügen"
+  of hkWatch: "Keywords eingeben und beobachten (übernimmt die Suche; bei gewähltem Thema: dieses bearbeiten)"
   of hkFeeds: "Feeds verwalten: hinzufügen, an- oder ausschalten, löschen"
   of hkHelp: "Hilfe anzeigen"
   of hkTheme: "Darstellung wechseln: automatisch (wie Windows), hell, dunkel"

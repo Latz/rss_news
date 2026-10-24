@@ -98,11 +98,12 @@ proc paintSidebar(c: Canvas, f: DeskFonts, s: DeskState, sc: Scene, w, h: float3
         of skAll: s.hover.kind == hkSideAll
         of skWatched: s.hover.kind == hkSideWatched
         of skTopic: s.hover.kind in {hkSideTopic, hkSideTopicDel} and s.hover.idx == it.idx
+        of skNewTopic: s.hover.kind == hkSideNewTopic
         of skCat: s.hover.kind == hkSideCat and s.hover.idx == it.idx
         else: false
       if active: c.fillRound(shrink(r, 3).toRectF, 5, col(pal.accentDimCol))
       elif hovered: c.fillRound(shrink(r, 3).toRectF, 5, col(pal.sideHoverCol))
-      c.drawText(it.label, if active: f.uiBold else: f.ui, rect(Pad + 8, r.y, SidebarW - 56, r.y + r.h), col(if active: pal.textHiCol else: pal.textMidCol), clip = true)
+      c.drawText(it.label, if active: f.uiBold else: f.ui, rect(Pad + 8, r.y, SidebarW - 56, r.y + r.h), col(if active: pal.textHiCol elif it.kind == skNewTopic: pal.textLoCol else: pal.textMidCol), clip = true)
       if it.kind == skTopic and hovered:
         let d = it.sideDelRect
         c.drawText("×", f.badge, d.toRectF, col(if s.hover.kind == hkSideTopicDel: pal.redCol else: pal.textMidCol))
@@ -251,12 +252,13 @@ const HelpLines = [
   "  Rechtsklick öffnet ein Menü mit weiteren Aktionen",
   "  Mausrad blättert, der Balken rechts lässt sich ziehen",
   "  Seitenleiste: Thema oder Fachgebiet wählen, erneut klicken hebt auf",
+  "  + Neues Thema: Name und Keywords eingeben, Doppelklick auf ein Thema bearbeitet es",
   "  × neben einem Thema beendet das Beobachten (mit Rückfrage)",
   "",
   "Werkzeugleiste",
   "  Chips filtern (nur PDF, Score ab 50, nur neue Treffer)",
   "  Neueste / Beste ändert die Sortierung",
-  "  ★ Beobachten macht aus der Suche ein Thema oder ergänzt das gewählte",
+  "  ★ Beobachten öffnet die Keyword-Eingabe (mit der Suche als erstem Keyword)",
   "",
   "Tastatur (nur das Nötigste)",
   "  Strg+F  Suche      Esc  schließen / Suche verlassen",

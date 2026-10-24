@@ -295,6 +295,29 @@ proc watchSearch*(text: string, activeTopic, category: string): string =
     else:
       result = tr("at most " & $MaxTopics & " watched topics: stop one first", "höchstens " & $MaxTopics & " beobachtete Themen: erst eins beenden")
 
+proc saveTopic*(t: Topic, isNew: bool): tuple[ok: bool, msg: string] =
+  ## A topic from the topic dialog: a new one, or new terms / category for the topic of that name. The terms are
+  ## cleaned like typed text (`parseTerms`). `ok` false: nothing changed and `msg` says why; otherwise `msg` is the
+  ## message for the status bar.
+  var t = Topic(name: cleanTopicName(t.name), terms: parseTerms(t.terms.join("\n")), category: t.category.strip)
+  if t.name.len == 0: return (false, tr("the topic needs a name", "das Thema braucht einen Namen"))
+  if t.terms.len == 0: return (false, tr("enter at least one keyword", "mindestens ein Keyword eingeben"))
+  if isNew:
+    if hasTopic(t.name):
+      return (false, tr("'" & t.name & "' is already watched: pick another name", "'" & t.name & "' wird schon beobachtet: anderen Namen wählen"))
+    if not repo.addTopic(t):
+      return (false, tr("at most " & $MaxTopics & " watched topics: stop one first", "höchstens " & $MaxTopics & " beobachtete Themen: erst eins beenden"))
+    watched = repo.listTopics
+    let n = repo.rematchTopic(t)
+    (true, tr("watching '" & t.name & "': " & $n & " papers match so far (shown as seen), new ones get a dot",
+              "'" & t.name & "' wird beobachtet: bisher " & $n & " Papers (als gesehen), neue bekommen einen Punkt"))
+  else:
+    let n = repo.replaceTopic(t)
+    if n < 0: return (false, tr("'" & t.name & "' is no longer watched", "'" & t.name & "' wird nicht mehr beobachtet"))
+    watched = repo.listTopics
+    (true, tr("'" & t.name & "' changed: " & $t.terms.len & " keywords, " & $n & " papers match",
+              "'" & t.name & "' geändert: " & $t.terms.len & " Keywords, " & $n & " Papers passen"))
+
 proc feedRows*(): seq[FeedRow] =
   ## The program's feeds as rows of a feed editor.
   for f in repo.listFeeds: result.add FeedRow(url: f.url, name: f.name, enabled: f.enabled)

@@ -12,7 +12,7 @@ import gfx/com
 import appinfo, sample
 import db/paper_repo
 import engine/vault
-import host, feedsettings
+import host, feedsettings, topicdialog
 import gfx/theme
 import desk/palette
 import desk/[model, window]
@@ -168,13 +168,18 @@ proc runSelfTest(d: DeskWindow, shotPath: string) =
   expect("Esc leaves the box", not d.st.searchFocus)
   # ---- watched topics ----
   clickRect(toolbarRects(vw).watch)
-  expect("watching without a search explains", d.status.startsWith("erst etwas suchen"))
+  expect("★ without a search asks for a new topic", d.topicAsked.count == 1 and d.topicAsked.isNew and
+         d.topicAsked.topic.terms.len == 0)
   click(toolbarRects(vw).search.x + 40, toolbarRects(vw).search.y + 10)
   typeText("memory safety")
   let hits = d.st.total
   expect("the search finds papers", hits > 0)
   clickRect(toolbarRects(vw).watch)
-  expect("the search became a topic", watched.len == 1 and watched[0].terms == @["memory safety"])
+  expect("★ with a search fills it in", d.topicAsked.count == 2 and d.topicAsked.isNew and
+         d.topicAsked.topic.name == "memory safety" and d.topicAsked.topic.terms == @["memory safety"])
+  expect("OK without keywords is refused", d.saveTopicFromDialog(Topic(name: "x"), true).len > 0 and watched.len == 0)
+  expect("OK saves the topic", d.saveTopicFromDialog(d.topicAsked.topic, true) == "" and
+         watched.len == 1 and watched[0].terms == @["memory safety"])
   expect("the topic is in the sidebar", side(skTopic).h > 0)
   clickRect(toolbarRects(vw).clear)
   clickRect(side(skTopic))
@@ -183,6 +188,41 @@ proc runSelfTest(d: DeskWindow, shotPath: string) =
   expect("any watched topic", d.st.topic == "*" and d.st.total >= hits)
   clickRect(side(skAll))
   expect("Alle lifts the topic filter", d.st.topic == "" and d.st.total == total0)
+  # keywords typed in the dialog
+  clickRect(side(skNewTopic))
+  expect("+ Neues Thema asks for an empty new topic", d.topicAsked.count == 3 and d.topicAsked.isNew and
+         d.topicAsked.topic.name == "" and d.topicAsked.topic.terms.len == 0)
+  expect("keywords one per line or separated by commas",
+         d.saveTopicFromDialog(Topic(name: " Fuzzing ", terms: @["fuzz, Fuzz\nsymbolic   execution\n"]), true) == "" and
+         watched.len == 2 and watched[1].name == "Fuzzing" and watched[1].terms == @["fuzz", "symbolic execution"])
+  expect("a name in use is refused", d.saveTopicFromDialog(Topic(name: "fuzzing", terms: @["x"]), true).len > 0 and
+         watched.len == 2)
+  let fz = side(skTopic, "Fuzzing")
+  click(40, fz.y + 10)
+  mouse(WM_LBUTTONDBLCLK, 40, fz.y + 10)
+  mouse(WM_LBUTTONUP, 40, fz.y + 10)
+  expect("a double click on a topic edits it and keeps it chosen", d.topicAsked.count == 4 and
+         not d.topicAsked.isNew and d.topicAsked.topic.name == "Fuzzing" and d.st.topic == "Fuzzing")
+  clickRect(toolbarRects(vw).watch)
+  expect("★ with a chosen topic edits it", d.topicAsked.count == 5 and not d.topicAsked.isNew and
+         d.topicAsked.topic.terms == @["fuzz", "symbolic execution"])
+  var ft = d.topicAsked.topic
+  ft.terms = @["symbolic execution"]
+  expect("a keyword can be removed", d.saveTopicFromDialog(ft, false) == "" and
+         watched[1].terms == @["symbolic execution"] and d.status.startsWith("'Fuzzing' geändert"))
+  if shotPath.len > 0:                               # the real dialog, only for the screenshot
+    showTopicDialog(d.hwnd, ft, false, @["cs.SE", "cs.PL"], proc (t: Topic): string = "")
+    pump(1500)
+    let tw = topicDialogWindow()
+    expect("the topic dialog opens", tw != 0)
+    if tw != 0:
+      saveShot(tw, shotPath.changeFileExt("") & "_topic.bmp")
+      discard SendMessageW(tw, WM_CLOSE, 0, 0)
+      pump(300)
+      expect("... and closes", topicDialogWindow() == 0)
+  dropTopic("Fuzzing")
+  clickRect(side(skAll))
+  expect("back to one topic", watched.len == 1 and d.st.topic == "")
   # a new matching paper arrives
   let entry = RawEntry(guid: "g-new", title: "A fresh look at memory safety", link: "https://arxiv.org/abs/2699.12345",
                        feedUrl: "https://rss.arxiv.org/rss/cs.SE", body: "We study memory safety in practice.",

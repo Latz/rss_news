@@ -229,6 +229,22 @@ suite "watched topics":
     db.execScript("COMMIT;")
     check db.rematchTopic(Topic(name: "R", terms: @["rust"], category: "cs.PL")) == 1150
     check db.countPapers(PageQuery(topic: "R")) == 1150
+  test "replacing the terms: matches follow, unseen ones that still match stay unseen":
+    let db = fresh()
+    let a = db.upsertPaper("a", paper("Rust borrow checker"), now).id
+    let b = db.upsertPaper("b", paper("Fuzzing with AFL"), now).id
+    let c = db.upsertPaper("c", paper("Rust fuzzing harness"), now).id
+    check db.addTopic(Topic(name: "Lang", terms: @["rust"], category: ""))
+    db.setWatch(a, @["Lang"], false)
+    db.setWatch(c, @["Lang"], false)
+    check db.replaceTopic(Topic(name: "LANG", terms: @["fuzz"], category: "")) == 2       # any case of the name
+    check db.listTopics[0].name == "Lang" and db.listTopics[0].terms == @["fuzz"]
+    check db.loadDetail(a).topics.len == 0                       # no longer matches
+    check not db.loadDetail(b).watchNew and db.loadDetail(b).topics == @["Lang"]   # new match: seen
+    check db.loadDetail(c).watchNew                              # still matches: still unseen
+    check db.replaceTopic(Topic(name: "Unknown", terms: @["x"], category: "")) == -1
+    check db.replaceTopic(Topic(name: "Lang", terms: @[], category: "")) == -1
+    check db.listTopics[0].terms == @["fuzz"]
 
 suite "filters, sort, counts":
   test "onlyPdf, onlyNew and sort":

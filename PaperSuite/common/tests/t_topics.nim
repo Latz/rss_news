@@ -47,3 +47,12 @@ suite "names":
     let n = cleanTopicName("a" & "ü".repeat(30))
     check n.len <= 40
     check validateUtf8(n) == -1
+
+suite "typed terms":
+  test "one per line or by comma, cleaned, repeats dropped":
+    check parseTerms("fuzz, Fuzz\n  symbolic   execution \r\n\n,") == @["fuzz", "symbolic execution"]
+    check parseTerms("Größe\ngröße") == @["Größe"]
+    check parseTerms("").len == 0
+  test "long terms are cut at a character boundary":
+    let t = parseTerms("ü".repeat(80))
+    check t.len == 1 and t[0].len <= MaxTermLen and validateUtf8(t[0]) == -1

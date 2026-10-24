@@ -8,7 +8,7 @@ import types, cells, windowing, topics
 import db/paper_repo
 import std/json
 import config
-import host, feedsettings, palette
+import host, feedsettings, topicdialog, palette
 import model, render
 
 type
@@ -36,6 +36,7 @@ type
     menuShown*: bool
     themeMode*: ThemeMode
     feedsOpened*: bool           ## self test: the feed dialog was asked for
+    topicAsked*: tuple[topic: Topic, isNew: bool, count: int]   ## self test: what the topic dialog would show
 
 const
   ClassName = "PaperDeskMain"
@@ -263,14 +264,38 @@ proc askYesNo(d: DeskWindow, text: string): bool =
   if d.dry: return d.askAnswer
   MessageBoxW(d.hwnd, text, "PaperDesk", MB_YESNO or MB_ICONQUESTION) == IDYES
 
-proc watchSearchNow(d: DeskWindow) =
-  if d.st.search.strip.len == 0:
-    d.say "erst etwas suchen, dann ★ Beobachten"
-    return
-  let msg = watchSearch(d.st.search, d.st.topic, d.st.category)
-  d.refreshSide()
+proc saveTopicFromDialog*(d: DeskWindow, t: Topic, isNew: bool): string =
+  ## OK in the topic dialog: "" when the topic was saved (the dialog closes), else the reason (shown in the dialog).
+  let (ok, msg) = saveTopic(t, isNew)
+  if not ok: return msg
+  d.filtersChanged()                              # the matches of the shown topic may have changed
   d.refreshInfo()
   d.say msg
+
+proc openTopicDialog(d: DeskWindow, t: Topic, isNew: bool) =
+  if d.dry:
+    d.topicAsked = (t, isNew, d.topicAsked.count + 1)
+    return
+  var cats: seq[string]
+  for c in d.catInfo: cats.add c.category
+  showTopicDialog(d.hwnd, t, isNew, cats, proc (t: Topic): string = d.saveTopicFromDialog(t, isNew))
+
+proc editTopic(d: DeskWindow, name: string, extraTerm = "") =
+  for t in watched:
+    if t.name.toLowerAscii == name.toLowerAscii:
+      var t = t
+      if extraTerm.len > 0: t.terms = parseTerms((t.terms & extraTerm).join("\n"))
+      d.openTopicDialog(t, isNew = false)
+      return
+
+proc watchClicked(d: DeskWindow) =
+  ## ★ Beobachten: the chosen topic opens for editing, otherwise a new one; the search is the first / another keyword.
+  let search = strutils.splitWhitespace(d.st.search).join(" ")
+  if d.st.topic.len > 0 and d.st.topic != "*":
+    d.editTopic(d.st.topic, search)
+  else:
+    d.openTopicDialog(Topic(name: cleanTopicName(search), terms: (if search.len > 0: @[search] else: @[]),
+                            category: d.st.category), isNew = true)
 
 proc dropTopicAsk(d: DeskWindow, idx: int) =
   if idx notin 0 ..< d.topicInfo.len: return
@@ -294,6 +319,7 @@ proc click(d: DeskWindow, h: Hit) =
   of hkSideWatched: d.setTopic("*")
   of hkSideTopic: d.setTopic(d.topicInfo[h.idx].name)
   of hkSideTopicDel: d.dropTopicAsk(h.idx)
+  of hkSideNewTopic: d.openTopicDialog(Topic(), isNew = true)
   of hkSideCat:
     let c = d.catInfo[h.idx].category
     d.st.category = if d.st.category == c: "" else: c
@@ -313,7 +339,7 @@ proc click(d: DeskWindow, h: Hit) =
   of hkSortNewest, hkSortBest:
     d.st.sortBest = h.kind == hkSortBest
     d.filtersChanged()
-  of hkWatch: d.watchSearchNow()
+  of hkWatch: d.watchClicked()
   of hkFeeds:
     if d.dry: d.feedsOpened = true
     else: showFeedSettings(d.hwnd, proc () = d.reload())
@@ -537,6 +563,12 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     if dbl and h.kind in {hkCardOpen, hkCardFolder, hkCardDetails, hkSideTopicDel, hkDetailOpen, hkDetailFolder,
                           hkDetailSource, hkDetailClose, hkWatch}:
       return 0                                    # the first click of the pair already did it
+    if dbl and h.kind == hkSideTopic:              # the first click chose it (or toggled it off): edit it
+      let name = d.topicInfo[h.idx].name
+      if d.st.topic != name: d.setTopic(name)
+      d.editTopic(name)
+      d.invalidate()
+      return 0
     if dbl and h.kind == hkCard:
       d.st.selected = h.idx
       d.openPdfOf(h.idx)
