@@ -50,6 +50,7 @@ var
   fetchThread: Thread[tuple[path: string, onlyOpenAlex: bool]]
   fetchDone: Channel[FetchReport]
   feedsStamp = 0'i64
+  unsentFeeds: seq[string]     ## new lines of feeds.txt the daemon may not hold yet: kept on, then handed over
   repoPath = ""
   openAfter = 0'i64            ## the paper whose PDF is fetched because it was asked for: opened on arrival
   watchBeforeFetch = 0
@@ -238,15 +239,24 @@ proc syncFeeds(): bool =
   let stamp = if fileExists(path): getLastModificationTime(path).toUnix else: 0'i64
   if stamp == feedsStamp: return false
   feedsStamp = stamp
-  result = repo.syncFeedsFile(path) > 0
-  if result: linkSetFeeds(feedEntries(repo))
+  let added = repo.syncFeedsFile(path)
+  result = added.len > 0
+  if result:
+    unsentFeeds.add added
+    linkSetFeeds(feedEntries(repo))
 
 proc onLinkEvents() =
   while true:
     let (ok, ev) = linkPoll()
     if not ok: break
     if ev.status.len > 0: sourceText = ev.status
-    if ev.feedsChanged: discard repo.adoptDaemonFeeds(ev.feeds)
+    if ev.feedsChanged:
+      # the daemon's list wins, except for feeds added to feeds.txt it has not been told about (it only takes the
+      # program's list when it holds none for it): they stay on and the daemon gets the full list
+      discard repo.adoptDaemonFeeds(ev.feeds, unsentFeeds)
+      if unsentFeeds.len > 0:
+        unsentFeeds.setLen(0)
+        linkSetFeeds(feedEntries(repo))
     if ev.modeChanged and ev.mode == fmBuiltin: startFetch()
     if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
       let (rows, last) = drainDaemonRows(appDataDir() / "feeds.db", daemonRowid)
@@ -367,7 +377,7 @@ proc openHost*() =
   repo = openRepo(repoPath)
   repo.initFeeds()
   watched = repo.listTopics
-  discard repo.syncFeedsFile(feedsFile())
+  unsentFeeds = repo.syncFeedsFile(feedsFile())
   feedsStamp = getLastModificationTime(feedsFile()).toUnix
   daemonRowid = try: parseBiggestInt(repo.getMeta("daemon_rowid")) except ValueError: 0'i64
   repo.prune(cfg.keepDays, getTime().toUnix)

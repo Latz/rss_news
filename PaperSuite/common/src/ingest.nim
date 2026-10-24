@@ -292,13 +292,17 @@ proc feedEntries*(db: Db): seq[FeedEntry] =
   for f in db.listFeeds:
     if not isOpenAlexUrl(f.url): result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
 
-proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry]): bool =
+proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry], keepOn: seq[string] = @[]): bool =
   ## In daemon mode the daemon's list is authoritative: feeds it holds are added, enabled feeds it dropped are
-  ## switched off (never deleted: their papers stay). True if anything changed.
+  ## switched off (never deleted: their papers stay). `keepOn`: feeds the daemon has not been told about yet (new
+  ## lines of feeds.txt); they stay on, the caller hands the daemon the full list. True if anything changed.
   var local: seq[Feed]                     # OpenAlex feeds are the program's own: the daemon neither holds nor drops them
   for f in db.listFeeds:
     if not isOpenAlexUrl(f.url): local.add f
   let before = local
+  var list = list
+  for f in local:
+    if f.enabled and f.url in keepOn: list.add FeedEntry(url: f.url, name: f.name, enabled: true)
   result = adoptFeedList(local, list,
     urlOf = proc (f: Feed): string = f.url,
     isEnabled = proc (f: Feed): bool = f.enabled,
@@ -326,9 +330,9 @@ func parseFeedsFile*(text: string): seq[tuple[url, name: string]] =
     if sp < 0: result.add (line, "")
     else: result.add (line[0 ..< sp], line[sp + 1 .. ^1].strip)
 
-proc syncFeedsFile*(db: Db, path: string): int =
+proc syncFeedsFile*(db: Db, path: string): seq[string] =
   ## Adds the feeds of feeds.txt that are not tracked yet (the file is created with examples on first run);
-  ## returns how many were added. Removing a line does not drop a feed.
+  ## returns their addresses. Removing a line does not drop a feed.
   if not fileExists(path):
     createDir(parentDir(path))
     writeFile(path, DefaultFeeds)
@@ -336,7 +340,7 @@ proc syncFeedsFile*(db: Db, path: string): int =
     if not (url.startsWith("http://") or url.startsWith("https://")): continue
     let known = db.scalarInt("SELECT COUNT(*) FROM feeds WHERE url = ?", url) > 0
     discard db.addFeed(url, name)
-    if not known: inc result
+    if not known: result.add url
 
 proc removeFeed*(db: Db, url: string) =
   ## The feed is no longer fetched; its papers stay.

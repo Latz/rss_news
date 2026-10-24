@@ -113,9 +113,9 @@ suite "feeds":
     let db = openRepo(":memory:")
     db.initFeeds()
     let path = feedsFilePath(dir)
-    check db.syncFeedsFile(path) == 2
+    check db.syncFeedsFile(path).len == 2
     check fileExists(path)
-    check db.syncFeedsFile(path) == 0
+    check db.syncFeedsFile(path).len == 0
     check db.listFeeds.len == 2 and db.feedEntries[0].enabled
     removeDir(dir)
   test "adopting the daemon's list":
@@ -134,6 +134,17 @@ suite "feeds":
       of "https://a.org/x": check f.enabled
       of "https://b.org/y": check not f.enabled
       else: check f.enabled and f.name == "C"
+  test "feeds new in feeds.txt stay on although the daemon does not hold them yet":
+    let db = openRepo(":memory:")
+    db.initFeeds()
+    discard db.addFeed("https://a.org/x", "A")                  # the daemon knows A
+    discard db.addFeed("https://n.org/new", "New")              # just added to feeds.txt
+    discard db.addFeed("https://b.org/y", "B")                  # dropped by the daemon
+    discard db.adoptDaemonFeeds(@[FeedEntry(url: "https://a.org/x", name: "A", enabled: true)],
+                                keepOn = @["https://n.org/new"])
+    for f in db.listFeeds:
+      check f.enabled == (f.url != "https://b.org/y")
+    check db.feedEntries.len == 3                               # what the daemon is handed next
 
 suite "config":
   test "defaults when missing or broken":
@@ -243,7 +254,7 @@ suite "feed list from the editor":
     check readFile(path) == "# header\n# more\nhttps://b.org/rss\n"
     let db = openRepo(":memory:")
     db.initFeeds()
-    check db.syncFeedsFile(path) == 1
+    check db.syncFeedsFile(path) == @["https://b.org/rss"]
     check db.listFeeds.len == 1
     removeDir(dir)
 
