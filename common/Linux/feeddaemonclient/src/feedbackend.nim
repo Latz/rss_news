@@ -423,6 +423,7 @@ method refreshNow*(a: AutoBackend) =
     a.scheduleFollowUps()
     a.checkFallback()
   else:
+    if a.cfg.setting != dsNever: a.nextPing = 0   # a manual refresh looks for the daemon again right away
     a.builtin.refreshNow()
 
 method pollForNew*(a: AutoBackend): PollResult =

@@ -77,5 +77,19 @@ block server_gone:
   serverUp = false
   for _ in 1 .. 3: discard b.pollForNew()
   check b.mode == fmBuiltin, "falls back to built-in fetching when the server is gone"
+  serverUp = true
+
+block refresh_reconnects:
+  let b = newBackend("good")
+  b.pingEveryMs = 3_600_000            # the timed retry must not be what reconnects here
+  serverUp = false
+  b.start()
+  check b.mode == fmBuiltin, "server down at start: built-in fetching"
+  serverUp = true
+  discard b.pollForNew()
+  check b.mode == fmBuiltin, "no retry before the ping interval"
+  b.refreshNow()
+  discard b.pollForNew()
+  check b.mode == fmDaemon, "a manual refresh looks for the daemon right away"
 
 if failures == 0: echo "all ok" else: quit(1)

@@ -559,7 +559,9 @@ proc runApp*(ops: AppOps) =
     doRefresh()
     startTopics()
     startAi() # retries articles whose last AI attempt failed (capped by MaxAiTries)
-  gBoard.onRefresh = proc () = doRefresh(manual = true)
+  gBoard.onRefresh = proc () =
+    if linkBuiltinActive(): linkRefresh()   # the link looks for the daemon again now instead of at its next ping
+    doRefresh(manual = true)
   gBoard.onToggleTop = proc () =
     settings.alwaysOnTop = not settings.alwaysOnTop
     ops.setAlwaysOnTop(settings.alwaysOnTop)
