@@ -21,6 +21,7 @@ const
   CycleDeadlineMs = 10 * 60 * 1000
   StopGraceMs = 20_000
   ErrorBackoffMs = 30_000
+  BusyRetryMs = 5_000
   PruneEveryMs = 60 * 60 * 1000   # retention is in days: the full prune once an hour is plenty
 
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
@@ -30,6 +31,7 @@ type BatchProc = proc (batch: seq[FeedResult]) {.closure.}
 
 var lastPruneTick: uint64   # scheduler thread only
 var pruned = false
+var busyRetry = false       # scheduler thread only: set by fetchPhase when feedcore still had a fetch in flight
 
 proc waitFetch(onBatch: BatchProc): bool =
   ## Blocks until feedcore has delivered every feed (true) or the deadline / a service stop hits (false).
@@ -112,8 +114,8 @@ proc fetchPhase(): bool =
   discard pollResults() # drop the leftovers of a cycle that was abandoned at its deadline
   discard pollPartialResults()
   if not fetchAllAsync(urls, cycle.states, seen, policy, notifyWake, cast[int](wakeEvent)):
-    logLine("fetcher busy, retrying after the feed interval")
-    storeTouch(urls)
+    logLine("fetcher busy, retrying in " & $(BusyRetryMs div 1000) & " s")
+    busyRetry = true   # not touched: the feeds stay due, the main loop waits BusyRetryMs instead of spinning
     return false
   let tFetch = uint64(GetTickCount64())
   let complete = waitFetch(batchHandler(cycle))
@@ -175,6 +177,7 @@ proc schedulerBody() =
   while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0:
     var failed = false
     var worked = false
+    busyRetry = false
     try: worked = fetchPhase()
     except CatchableError as e:
       failed = true
@@ -199,6 +202,7 @@ proc schedulerBody() =
     except CatchableError as e:
       failed = true
       logLine("schedule failed: " & e.msg)
+    if busyRetry: ms = BusyRetryMs.int64   # the feeds are still due, which would otherwise make this a busy loop
     if failed: ms = max(ms, ErrorBackoffMs.int64)
     let timeout = if ms < 0: INFINITE else: DWORD(min(ms, 24'i64 * 3600 * 1000))
     discard WaitForMultipleObjects(2, cast[ptr HANDLE](unsafeAddr handles[0]), FALSE, timeout)

@@ -10,7 +10,7 @@
 ## write checkpoints and syncs it (~100x the cost of the write itself), and that happened once per
 ## ingest batch / status / cursor update. Idle cost is the open file handle and SQLite's small page cache.
 import std/[json, sets, locks, times, os, tables]
-import feedcore/[types, identity]
+import feedcore/[types, identity, atomicwrite]
 import sqlite
 import ./common
 
@@ -133,6 +133,9 @@ proc prepareStore(db: PDb) =
   ## synchronous is per connection).
   # auto_vacuum only takes effect on a new file; it lets prune() give disk space back
   db.exec("PRAGMA auto_vacuum=INCREMENTAL; PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL;")
+  if db.scalar("PRAGMA auto_vacuum") != 2:   # a store from before auto_vacuum: one VACUUM rebuilds it in that mode
+    logLine("store.db: one-time VACUUM to enable incremental auto_vacuum")
+    db.exec("VACUUM")
   db.exec(Schema)
   if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='ckey'") == 0:
     db.exec("ALTER TABLE seen ADD COLUMN ckey TEXT NOT NULL DEFAULT ''") # filled as the feeds are fetched again
@@ -181,9 +184,7 @@ proc setRetentionDays*(days: int) =
     if n.kind == JObject: cfg = n
   except CatchableError: discard
   cfg["retention_days"] = %clamp(days, 0, MaxRetentionDays)
-  let tmp = path & ".tmp"
-  writeFile(tmp, pretty(cfg))
-  moveFile(tmp, path)
+  writeFileAtomic(path, pretty(cfg))
 
 # -- Subscriptions ---------------------------------------------------------------
 
@@ -397,9 +398,12 @@ type Article* = object
 
 proc storeArticles*(appId: string, afterId: int64, limit: int): seq[Article] =
   ## Articles of the app's feeds with id > afterId, oldest first.
+  ## The ids are picked and sorted first (covering idx_articles_feed), then the full rows are read by
+  ## primary key: sorting the rows themselves put every content column through a temp B-tree (~5x slower).
   withStore(db):
     eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at FROM articles " &
-                "WHERE id > ?2 AND feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1) ORDER BY id LIMIT ?3",
+                "WHERE id IN (SELECT id FROM articles WHERE id > ?2 AND " &
+                "feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1) ORDER BY id LIMIT ?3) ORDER BY id",
             [a(appId), a(afterId), a(limit)], st):
       result.add Article(id: st.colInt(0), item: FeedItem(link: st.colText(1), feedUrl: st.colText(2),
                          feedTitle: st.colText(3), title: st.colText(4), guid: st.colText(5),

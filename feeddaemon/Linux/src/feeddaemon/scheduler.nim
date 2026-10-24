@@ -12,6 +12,7 @@ const
   CycleDeadlineMs = 10 * 60 * 1000
   StopGraceMs = 20_000
   ErrorBackoffMs = 30_000
+  BusyRetryMs = 5_000
 
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
   signalWake()
@@ -20,6 +21,7 @@ type BatchProc = proc (batch: seq[FeedResult]) {.closure.}
 
 var lastPrune: MonoTime   # scheduler thread only
 var pruned = false
+var busyRetry = false     # scheduler thread only: set by fetchPhase when feedcore still had a fetch in flight
 
 proc waitFetch(onBatch: BatchProc): bool =
   ## Blocks until feedcore has delivered every feed (true) or the deadline / a stop request hits (false).
@@ -89,8 +91,8 @@ proc fetchPhase(): bool =
   discard pollResults() # drop the leftovers of a cycle that was abandoned at its deadline
   discard pollPartialResults()
   if not fetchAllAsync(urls, states, seen, policy, notifyWake, 0):
-    logLine("fetcher busy, retrying after the feed interval", lvWarn)
-    storeTouch(urls)
+    logLine("fetcher busy, retrying in " & $(BusyRetryMs div 1000) & " s", lvWarn)
+    busyRetry = true   # not touched: the feeds stay due, the main loop waits BusyRetryMs instead of spinning
     return false
   var stats: FetchStats
   var done: seq[FeedResult]
@@ -155,6 +157,7 @@ proc schedulerBody() =
   while not stopping():
     var failed = false
     var worked = false
+    busyRetry = false
     markBusy()
     if takeNetUp():
       sleepUnlessWoken(2000, wake = false) # let the address/route/DNS settle, then forget the burst of events
@@ -174,6 +177,7 @@ proc schedulerBody() =
     except CatchableError as e:
       failed = true
       logLine("schedule failed: " & e.msg, lvError)
+    if busyRetry: ms = BusyRetryMs.int64   # the feeds are still due, which would otherwise make this a busy loop
     if failed: ms = max(ms, ErrorBackoffMs.int64)
     markIdle()
     if ms != 0: sleepUnlessWoken(if ms < 0: -1 else: min(ms, 24'i64 * 3600 * 1000))
