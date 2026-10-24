@@ -24,6 +24,7 @@ const
   TimerSkeleton = 3
   TimerHold     = 4
   TimerFade     = 5
+  TimerRowAnim  = 6
   HoldMs        = 500      # a press held this long (without moving) turns into a window drag
   HoldSlop      = 4        # pixels the pointer may wander during that time
   MenuBase      = 1000
@@ -241,6 +242,9 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     elif wParam.int == TimerFade:   # tab switch: redraw until the headlines are fully faded in
       if gBoard.fadeAlpha() >= 1: discard KillTimer(hwnd, TimerFade)
       requestRender()
+    elif wParam.int == TimerRowAnim:   # new articles: redraw until the rows have settled
+      if gBoard.rowAnimProgress() >= 1: discard KillTimer(hwnd, TimerRowAnim)
+      requestRender()
     elif wParam.int == TimerHold:   # the button stayed down: switch to moving the window
       discard KillTimer(hwnd, TimerHold)
       if gWin.pressing:
@@ -284,6 +288,7 @@ proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int 
       else: discard KillTimer(gWin.hwnd, TimerTip)
   gBoard.stopSkeleton = proc () = (if gWin.hwnd != 0: discard KillTimer(gWin.hwnd, TimerSkeleton))
   gBoard.startFade = proc () = (if gWin.hwnd != 0: discard SetTimer(gWin.hwnd, TimerFade, UINT(TabFadeFrameMs), nil))
+  gBoard.startRowAnim = proc () = (if gWin.hwnd != 0: discard SetTimer(gWin.hwnd, TimerRowAnim, UINT(TabFadeFrameMs), nil))
   gBoard.openUrl = openUrl
   gBoard.decodeImage = decodeImageFile
 

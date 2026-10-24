@@ -29,7 +29,7 @@ type
     pressX, pressY: float
     pressDevice: pointer
     pressTime: uint32
-    tickTimer, skeletonTimer, tipTimer, holdTimer, fadeTimer: cuint
+    tickTimer, skeletonTimer, tipTimer, holdTimer, fadeTimer, rowAnimTimer: cuint
     quit: bool
     menuTarget: int
 
@@ -233,6 +233,13 @@ proc skeletonCallback(data: pointer): gboolean {.cdecl.} =
   requestRender()
   TrueC
 
+proc rowAnimCallback(data: pointer): gboolean {.cdecl.} =
+  requestRender()
+  if gBoard.rowAnimProgress() >= 1:
+    gWin.rowAnimTimer = 0
+    return FalseC
+  TrueC
+
 proc fadeCallback(data: pointer): gboolean {.cdecl.} =
   requestRender()
   if gBoard.fadeAlpha() >= 1:
@@ -327,6 +334,8 @@ proc createMainWindow*(x, y, width, height: int, onTop: bool, opacityPct: int) =
       gWin.skeletonTimer = 0
   gBoard.startFade = proc () =
     if gWin.fadeTimer == 0: gWin.fadeTimer = g_timeout_add(TabFadeFrameMs, fadeCallback, nil)
+  gBoard.startRowAnim = proc () =
+    if gWin.rowAnimTimer == 0: gWin.rowAnimTimer = g_timeout_add(TabFadeFrameMs, rowAnimCallback, nil)
   gBoard.openUrl = openUrl
   gBoard.decodeImage = decodeImageFile
 

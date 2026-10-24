@@ -130,6 +130,35 @@ suite "view recompute during startup":
     check s.board[s.view.hero].title == "Brand new top story"
     check not recomputeHeld
 
+suite "row insert":
+  test "a new article slides the rows and fades itself in":
+    gBoard = freshBoard()
+    var started = 0
+    gBoard.startRowAnim = proc () = inc started
+    check gBoard.rowAnimStart == 0 and gBoard.rowAnimProgress() == 1
+    setBoard(gBoard.board & article("Fresh story", "Feed D", 4, 1))
+    check started == 1 and gBoard.rowAnimStart > 0
+    check gBoard.rowFrom.len == gBoard.view.rows.len and -1 in gBoard.rowFrom
+    var c: RecordingCanvas
+    drawFrame(c, gBoard)
+    check c.calls.count("pushOpacity") == 1 and c.calls.count("popOpacity") == 1   # only the new row is layered
+    check "Fresh story" in c.texts
+  test "the first data, a resize and an unchanged board do not animate":
+    var s = freshBoard()
+    check s.rowAnimStart == 0
+    s.onSize(500, 480)
+    check s.rowAnimStart == 0
+    gBoard = freshBoard()
+    setBoard(gBoard.board)
+    check gBoard.rowAnimStart == 0 and gBoard.rowFrom.len == 0
+  test "rowAnimProgress eases from 0 to 1 within RowSlideMs":
+    var s = freshBoard()
+    s.rowAnimStart = 1000
+    check s.rowAnimProgress(1000) == 0
+    let middle = s.rowAnimProgress(1000 + RowSlideMs div 2)
+    check middle > 0 and middle < 1
+    check s.rowAnimProgress(1000 + RowSlideMs) == 1
+
 suite "tab fade":
   test "a tab switch starts the fade, the frame wraps hero and rows in an opacity layer":
     var s = freshBoard()

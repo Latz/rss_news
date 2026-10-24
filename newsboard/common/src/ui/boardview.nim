@@ -19,7 +19,7 @@
 ##   The text measuring is memoized here (call `clearTextCache()` whenever the fonts are rebuilt).
 ## Layout geometry (regions, rows, pure ranking) is in layout.nim.
 
-import std/[times, strutils, tables, sets]
+import std/[times, strutils, tables, sets, sequtils]
 import ../model, ../config, ../trend, ../i18n, ../eventlog, ../localrank, ../platform
 import ../fetcher/imagefetch
 import ./[layout, themecolors, boardtypes, boardstate, boardtext, boarddraw]
@@ -67,9 +67,13 @@ proc syncTipImage(s: var BoardState) =
 
 var recomputeHeld* = false   ## startup sets several view options in a row: one recompute at the end instead of one each
 
-proc recompute*(s: var BoardState) =
+proc recompute*(s: var BoardState, animate = false) =
+  ## `animate`: new articles arrived - rows that moved glide to their slot, a new one fades in.
   if recomputeHeld: return
+  let wasFading = s.fadeStart != 0 and fadeAlpha(s) < 1
+  let oldKeys = s.rowKeys   # the shown stories' keys (the view's board indices belong to the previous board)
   s.fadeStart = 0; s.fadeOldValid = false   # the old content's indices may not fit the new board: no crossfade across a recompute
+  s.rowAnimStart = 0; s.rowFrom.setLen(0)
   let lock = s.heroLocks.getOrDefault(s.activeTab)
   s.view = selectView(s.board, s.activeTab, s.heroMaxAgeSecs, s.subRows, minScore = s.minScore,
                       lock = lock, holdSeconds = s.heroHoldSeconds, breakScore = s.heroBreakScore,
@@ -83,6 +87,17 @@ proc recompute*(s: var BoardState) =
   elif s.view.heroKey != lock.key:   # a new hero: its hold time starts now
     s.heroLocks[s.activeTab] = HeroLock(key: s.view.heroKey, since: getTime())
   s.regions = computeRegions(s.width.float32, s.height.float32, s.subRows)
+  s.rowKeys = s.view.rows.mapIt(trendKey(s.board[it]))
+  if animate and not wasFading and oldKeys.len > 0 and s.rowKeys.len > 0:
+    var changed = false
+    for rowPos, key in s.rowKeys:
+      let was = oldKeys.find(key)
+      s.rowFrom.add(was)
+      if was != rowPos: changed = true
+    if changed:
+      s.rowAnimStart = nowTicks()
+      if s.startRowAnim != nil: s.startRowAnim()
+    else: s.rowFrom.setLen(0)
   syncHeroImage(s)
 
 proc onSize*(s: var BoardState, width, height: int32) =
@@ -94,7 +109,7 @@ proc setBoard*(board: seq[Headline]) =
   gBoard.board = board
   gBoard.loaded = true
   if gBoard.stopSkeleton != nil: gBoard.stopSkeleton()
-  recompute(gBoard)
+  recompute(gBoard, animate = true)
   requestRender()
 
 proc setCategories*(categories: seq[string]) =

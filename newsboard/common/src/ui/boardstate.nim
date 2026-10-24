@@ -35,6 +35,7 @@ const
   TabFadeMs* = 320       # the headlines fade in this long after a tab switch
   TabFadeFrameMs* = 16   # frame interval of that fade
   TabFadeStartAlpha* = 0'f32   # the new content starts invisible: the old one is still fully there (crossfade)
+  RowSlideMs* = 320      # rows glide to their new slot (and a new one fades in) this long after new articles arrived
 
 type
   Hit* = tuple[tab, row, source: int, hero, close, gear, pill: bool, trend, author: int]
@@ -67,6 +68,9 @@ type
     fadeOld*: View
     fadeOldImage*: DecodedImage
     fadeOldImageUrl*: string
+    rowAnimStart*: int64     ## nowTicks() when new articles moved the rows (0 = no slide)
+    rowKeys*: seq[string]    ## trendKey of each shown row, to find where a story was before the next recompute
+    rowFrom*: seq[int]      ## parallel to view.rows: the row position the story came from (-1 = new)
     subRows*: int
     heroMaxAgeSecs*: int
     heroHoldSeconds*: int    # sticky hero: minimum time a hero stays (0 = off)
@@ -117,6 +121,7 @@ type
     setTipTimer*: proc (start: bool)          ## (re)start / cancel the tooltip delay timer
     stopSkeleton*: proc ()                    ## the first data arrived: stop the shimmer timer
     startFade*: proc ()                       ## a tab switch began a fade: (re)start the frame timer until `fadeAlpha` is 1
+    startRowAnim*: proc ()                    ## new articles moved the rows: (re)start the frame timer until `rowAnimProgress` is 1
     openUrl*: proc (url: string)
     decodeImage*: proc (path: string, boxWidth, boxHeight: int32): DecodedImage
     # callbacks wired by newsboard.nim
@@ -131,8 +136,15 @@ var gBoard*: BoardState
 
 proc nowTicks*(): int64 = getMonoTime().ticks div 1_000_000   # milliseconds, for the animations
 
+proc smoothstep(progress: float32): float32 = progress * progress * (3 - 2 * progress)   # soft start and end
+
 proc fadeAlpha*(s: BoardState, now: int64 = nowTicks()): float32 =
   ## Opacity of hero and rows after a tab switch: eases (smoothstep) from TabFadeStartAlpha to 1 within TabFadeMs.
   if s.fadeStart == 0 or now - s.fadeStart >= TabFadeMs: return 1
   let progress = max(0'f32, (now - s.fadeStart).float32 / TabFadeMs.float32)
-  TabFadeStartAlpha + (1 - TabFadeStartAlpha) * (progress * progress * (3 - 2 * progress))   # smoothstep: soft start and end
+  TabFadeStartAlpha + (1 - TabFadeStartAlpha) * smoothstep(progress)
+
+proc rowAnimProgress*(s: BoardState, now: int64 = nowTicks()): float32 =
+  ## 0 -> 1 (eased) while the rows slide after new articles arrived; 1 when idle.
+  if s.rowAnimStart == 0 or now - s.rowAnimStart >= RowSlideMs: return 1
+  smoothstep(max(0'f32, (now - s.rowAnimStart).float32 / RowSlideMs.float32))

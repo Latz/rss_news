@@ -183,11 +183,20 @@ proc drawHero[C](c: var C, s: var BoardState) =
       drawText(c, frSmall, trf("Why: {0}", article.reasoning), Box(x: innerX, y: card.y + card.h - 28, w: textWidth, h: 20), brOld)
 
 proc drawRows[C](c: var C, s: var BoardState) =
-  mixin fillRoundedRect, strokeRoundedRect
+  mixin fillRoundedRect, strokeRoundedRect, pushOpacity, popOpacity
   let now = getTime()
   s.rowTrendRects.setLen(0)
+  let slide = rowAnimProgress(s)   # < 1 for a moment after new articles arrived
   for rowPos, boardIndex in s.view.rows:
-    let row = s.regions.rows[rowPos]
+    var row = s.regions.rows[rowPos]
+    var fadeIn = false
+    if slide < 1 and rowPos < s.rowFrom.len:
+      let oldPos = s.rowFrom[rowPos]
+      if oldPos < 0: fadeIn = true   # a new story: it appears in place
+      elif oldPos < s.regions.rows.len: row.y += (s.regions.rows[oldPos].y - row.y) * (1 - slide)   # glide from the old slot
+    if fadeIn: pushOpacity(c, slide)
+    defer:
+      if fadeIn: popOpacity(c)
     s.rowTrendRects.add(Box())
     let article = s.board[boardIndex]
     if rowPos == s.hoverRow:
