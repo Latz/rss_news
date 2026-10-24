@@ -2,7 +2,8 @@ import std/[strutils]
 import unittest2
 import std/[times, algorithm]
 from feedcore/parser import parsePublished
-import ../src/[types, anim, selection, feeds, config, theme, layout, settings]
+import std/tables
+import ../src/[types, anim, selection, feeds, config, theme, layout, settings, impressions]
 
 proc parseDate(s: string): int64 = parsePublished(s).toUnix
 
@@ -258,3 +259,29 @@ suite "settings":
     for t in ThemeMode:
       let s = Settings(rotateSec: 12, refreshMin: 3, theme: t)
       check parseSettings(serialize(s)) == s
+
+suite "impressions":
+  const Now = 1_800_000_000'i64
+  test "remember and recall":
+    var s: SeenStore
+    s.remember(HeadlineItem(id: "https://a.example/1", impressionCount: 2, lastShownTimestamp: Now - 60))
+    s.remember(HeadlineItem(id: "https://a.example/2"))            # never shown: not stored
+    check s.len == 1
+    var fresh = HeadlineItem(id: "https://a.example/1")
+    s.recall(fresh)
+    check fresh.impressionCount == 2
+    check fresh.lastShownTimestamp == Now - 60
+    var other = HeadlineItem(id: "https://a.example/3")
+    s.recall(other)
+    check other.impressionCount == 0
+  test "round trip drops expired stories":
+    var s: SeenStore
+    s["https://a.example/new"] = Seen(count: 3, last: Now - 3600)
+    s["https://a.example/old"] = Seen(count: 1, last: Now - (KeepDays + 1) * 86_400)
+    let back = parseSeen(serializeSeen(s, Now), Now)
+    check back.len == 1
+    check back["https://a.example/new"] == Seen(count: 3, last: Now - 3600)
+  test "garbage lines are skipped":
+    let s = parseSeen("x\ty\tz\n\n" & $Now & "\t0\tzero\n" & $Now & "\t2\t\n" & $Now & "\t1\ta b\tc\n", Now)
+    check s.len == 1
+    check s["a b\tc"] == Seen(count: 1, last: Now)

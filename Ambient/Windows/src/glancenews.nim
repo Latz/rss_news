@@ -9,7 +9,7 @@ import winim/inc/uxtheme
 import winim/inc/shellapi
 import wingpu
 import feedlink, feedbackend
-import types, anim, selection, feeds, config, wstr, daemonfeed, theme, layout
+import types, anim, selection, feeds, config, wstr, daemonfeed, theme, layout, settings, settingsdlg, impressions
 
 const
   WM_FETCHED = WM_APP + 1
@@ -19,7 +19,6 @@ const
   TIMER_RESUME = 3
   TIMER_REFRESH = 4
   TIMER_THEME = 5
-  RefreshMs = 10 * 60 * 1000
   WinW = float32(layout.WinW)   # the geometry is shared with Linux (layout.nim), here as float32
   H0 = float32(layout.H0)
   H1 = float32(layout.H1)
@@ -29,6 +28,7 @@ const
   IDM_REFRESH = 103
   IDM_OPEN = 104
   IDM_QUIT = 105
+  IDM_SETTINGS = 106
 
 type
   Brush = enum
@@ -40,7 +40,10 @@ type
 
 var
   hwnd: HWND
-  pal = DarkPalette                ## colours of the system theme in use (see applyTheme)
+  cfg = DefaultSettings            ## settings of glancenews.conf
+  pal = DarkPalette                ## colours of the theme in use (see applyTheme)
+  seen: SeenStore                  ## shown headlines, kept across restarts (glancenews.seen)
+  seenDirty = false
   st = WidgetState(isPinnedTop: true, rotationIntervalSec: 30, currentIndex: -1)
   scale = 1'f32
   win11Backdrop = false
@@ -290,6 +293,8 @@ proc showIndex(idx: int, animate: bool) =
   inc st.headlines[idx].impressionCount
   st.headlines[idx].lastShownTimestamp = nowUnix()
   curItem = st.headlines[idx]
+  seen.remember(curItem)
+  seenDirty = true
   morphing = animate
   morphStart = tick()
   ensureAnim()
@@ -316,12 +321,7 @@ proc applyItems(fresh: seq[HeadlineItem]) =
   var fresh = fresh
   if fresh.len > 0:
     let curId = if st.currentIndex in 0 ..< st.headlines.len: st.headlines[st.currentIndex].id else: ""
-    for it in fresh.mitems:
-      for old in st.headlines:
-        if old.id == it.id:
-          it.impressionCount = old.impressionCount
-          it.lastShownTimestamp = old.lastShownTimestamp
-          break
+    for it in fresh.mitems: seen.recall(it)
     st.headlines = fresh
     st.currentIndex = -1
     for i, it in st.headlines:
@@ -369,7 +369,10 @@ proc systemDark(): bool =
   v == 0
 
 proc applyTheme(force = false) =
-  let dark = systemDark()
+  let dark = case cfg.theme
+             of tmSystem: systemDark()
+             of tmDark: true
+             of tmLight: false
   if not force and dark == pal.dark: return
   pal = paletteFor(dark)
   if hwnd != 0:
@@ -384,10 +387,53 @@ proc setPinned(on: bool) =
   SetWindowPos(hwnd, if on: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
                SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
 
+proc saveSeenIfDirty() =
+  if seenDirty:
+    saveSeen(seen, nowUnix())
+    seenDirty = false
+
+proc linkConfig(): LinkConfig =
+  LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: cfg.refreshMin, maxAgeDays: 0,
+             setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
+             hwnd: int(hwnd), msg: WM_FEEDLINK)
+
+proc settingsSaved(s: Settings, feedsText: string, never: bool) =
+  let newList = parseFeedLines(feedsText)
+  let listChanged = newList != feedList
+  let relink = listChanged or never != feedDaemonNever() or s.refreshMin != cfg.refreshMin
+  cfg = s
+  saveSettings(s)
+  st.rotationIntervalSec = s.rotateSec
+  if not st.isHovered: startRotation()
+  SetTimer(hwnd, TIMER_REFRESH, UINT(s.refreshMin * 60_000), nil)
+  applyTheme(force = true)
+  if listChanged:
+    feedList = newList
+    var kept: seq[HeadlineItem]    # stories of removed feeds go (daemon mode keeps them in memory)
+    for it in daemonItems:
+      for f in feedList:
+        if f.name == it.publisher: kept.add it; break
+    daemonItems = kept
+    applyItems(mergeClusters(daemonItems, nowUnix()))
+    if feedList.len == 0:           # nothing left to show
+      st.headlines = @[]
+      st.currentIndex = -1
+      curItem = placeholder()
+      draw()
+  if listChanged or never != feedDaemonNever(): saveFeeds(feedList, never)
+  if relink:
+    restartLink(linkConfig())
+    if listChanged: linkSetFeeds(toEntries(feedList))
+
+proc showSettings() =
+  var text = ""
+  for f in feedList: text.add f.name & " | " & f.url & "\n"
+  openSettings(hwnd, scale, cfg, text, feedDaemonNever(), settingsSaved)
+
 proc showMenu() =
   let m = CreatePopupMenu()
   let items = [("Pin on top", IDM_PIN), ("Next headline", IDM_NEXT), ("Open article", IDM_OPEN),
-               ("Refresh now", IDM_REFRESH), ("Quit", IDM_QUIT)]
+               ("Refresh now", IDM_REFRESH), ("Settings…", IDM_SETTINGS), ("Quit", IDM_QUIT)]
   for (label, id) in items:
     var w = toWz(label)
     var flags: UINT = MF_STRING
@@ -504,6 +550,7 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
       if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
     of IDM_REFRESH:
       if linkBuiltinActive(): startFetch(true) else: linkRefresh()
+    of IDM_SETTINGS: showSettings()
     of IDM_QUIT: DestroyWindow(h)
     else: discard
     return 0
@@ -517,6 +564,7 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
       if not st.isHovered: startRotation()
     of TIMER_THEME: applyTheme()   # polled: follows the system's light/dark choice
     of TIMER_REFRESH:
+      saveSeenIfDirty()
       if linkBuiltinActive(): startFetch()   # in daemon mode the daemon fetches
     else: discard
     return 0
@@ -526,9 +574,15 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
   of WM_FEEDLINK:
     onFeedLink()
     return 0
+  of WM_ENDSESSION:
+    if wParam != 0:   # logoff / shutdown: the process ends without WM_DESTROY
+      saveSeenIfDirty()
+      saveWindowState()
+    return 0
   of WM_DESTROY:
     stopLink()   # the thread only; the daemon keeps serving GlanceNews
     saveWindowState()
+    saveSeenIfDirty()
     PostQuitMessage(0)
     return 0
   else: discard
@@ -584,6 +638,9 @@ proc main() =
   let dc = GetDC(0)
   scale = float32(GetDeviceCaps(dc, LOGPIXELSX)) / 96'f32
   ReleaseDC(0, dc)
+  cfg = loadSettings()
+  st.rotationIntervalSec = cfg.rotateSec
+  seen = loadSeen(nowUnix())
   applyTheme(force = true)
   own.statePath = appDir() / "feedstate.json"
   feedList = loadFeeds()
@@ -633,16 +690,15 @@ proc main() =
   curItem = placeholder()
   # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
   # when there is no daemon
-  startLink(LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: 10, maxAgeDays: 0,
-                       setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
-                       hwnd: int(hwnd), msg: WM_FEEDLINK))
+  startLink(linkConfig())
   startRotation()
-  SetTimer(hwnd, TIMER_REFRESH, RefreshMs, nil)
+  SetTimer(hwnd, TIMER_REFRESH, UINT(cfg.refreshMin * 60_000), nil)
   SetTimer(hwnd, TIMER_THEME, 2000, nil)
   draw()
 
   var m: MSG
   while GetMessage(addr m, 0, 0, 0) > 0:
+    if settingsMessage(m): continue
     TranslateMessage(addr m)
     DispatchMessage(addr m)
 

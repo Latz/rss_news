@@ -2,3 +2,6 @@ nimcache/
 *.exe
 glancenews.state
 feeds.txt
+glancenews.conf
+glancenews.seen
+feeds.db*

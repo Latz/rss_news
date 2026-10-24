@@ -4,7 +4,7 @@
 import std/[strutils, locks, monotimes, times, tables, os]
 import gtk4, pangoextra, x11win
 import feedlink, feedbackend
-import types, anim, selection, feeds, config, daemonfeed, theme, sysdark, layout, settings, settingsdlg
+import types, anim, selection, feeds, config, daemonfeed, theme, sysdark, layout, settings, settingsdlg, impressions
 
 const
   TIMER_ANIM = 1
@@ -27,6 +27,8 @@ type
 
 var
   cfg = DefaultSettings            ## settings of glancenews.conf
+  seen: SeenStore                  ## shown headlines, kept across restarts (glancenews.seen)
+  seenDirty = false
   pal = DarkPalette                ## colours of the system theme in use (see applyTheme)
   window, area, menu, pinBtn, statusLbl: pointer
   quit = false
@@ -349,6 +351,8 @@ proc showIndex(idx: int, animate: bool) =
   inc st.headlines[idx].impressionCount
   st.headlines[idx].lastShownTimestamp = nowUnix()
   curItem = st.headlines[idx]
+  seen.remember(curItem)
+  seenDirty = true
   morphing = animate
   morphStart = tick()
   ensureAnim()
@@ -357,6 +361,11 @@ proc nextHeadline() =
   if st.headlines.len == 0: return
   let n = pickNext(st.headlines, st.currentIndex, nowUnix())
   if n != st.currentIndex or st.headlines.len == 1: showIndex(n, n != st.currentIndex)
+
+proc saveSeenIfDirty() =
+  if seenDirty:
+    saveSeen(seen, nowUnix())
+    seenDirty = false
 
 proc startRotation() =
   setTimer(TIMER_ROTATE, st.rotationIntervalSec * 1000)
@@ -380,12 +389,7 @@ proc applyItems(fresh: seq[HeadlineItem]) =
   var fresh = fresh
   if fresh.len > 0:
     let curId = if st.currentIndex in 0 ..< st.headlines.len: st.headlines[st.currentIndex].id else: ""
-    for it in fresh.mitems:
-      for old in st.headlines:
-        if old.id == it.id:
-          it.impressionCount = old.impressionCount
-          it.lastShownTimestamp = old.lastShownTimestamp
-          break
+    for it in fresh.mitems: seen.recall(it)
     st.headlines = fresh
     st.currentIndex = -1
     for i, it in st.headlines:
@@ -567,6 +571,7 @@ proc closeRequested(w: pointer, data: pointer): gboolean {.cdecl.} =
   if placed and not animOn: discard syncBase()
   stopLink()   # the thread only; the daemon keeps serving GlanceNews
   saveWindowState()
+  saveSeenIfDirty()
   quit = true
   FalseC
 
@@ -608,6 +613,7 @@ proc onTimer(id: int) =
     killTimer(TIMER_RESUME)
     if not st.isHovered: startRotation()
   of TIMER_REFRESH:
+    saveSeenIfDirty()
     if linkBuiltinActive(): startFetch()   # in daemon mode the daemon fetches
   else: discard
 
@@ -649,6 +655,7 @@ proc main() =
   uiHandler = onUi
   cfg = loadSettings()
   st.rotationIntervalSec = cfg.rotateSec
+  seen = loadSeen(nowUnix())
   feedList = loadFeeds()
   st.isPinnedTop = loadState().pinned
 
