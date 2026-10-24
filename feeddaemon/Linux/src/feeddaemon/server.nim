@@ -15,19 +15,21 @@ const
   ReadTimeoutMs = 10_000
   HeartbeatMs = 30_000
   FailLogEveryS = 60.0
+  MaxHttpConns = 256   # open HTTP connections, push streams included; more are answered 503
 
 var lastFailLog: Table[string, float] # client ip -> time of its last logged connection failure
+var activeHttp = 0                    # open HTTP connections (single-threaded async loop, no lock needed)
 
 proc peerIp(c: AsyncSocket): string =
   try: c.getPeerAddr()[0] except CatchableError: "?"
 
-proc logConnFailure(ip, msg: string) =
+proc logConnFailure(ip, msg: string, rejected = false) =
   ## One line per client per minute, so a scanner cannot flood the log.
   let t = epochTime()
   if t - lastFailLog.getOrDefault(ip, 0.0) < FailLogEveryS: return
   lastFailLog[ip] = t
   if lastFailLog.len > 1000: lastFailLog.clear()
-  logLine("connection from " & ip & " failed: " & msg, lvWarn)
+  logLine((if rejected: "rejected request from " & ip & ": " else: "connection from " & ip & " failed: ") & msg, lvWarn)
 
 type Streamer = proc(event: JsonNode): Future[void] {.closure, gcsafe.}
 
@@ -164,6 +166,13 @@ proc bearerApp(r: Request): string =
 
 proc serveHttp(c: AsyncSocket) {.async.} =
   let ip = peerIp(c)
+  if activeHttp >= MaxHttpConns:
+    logConnFailure(ip, "too many open connections (" & $MaxHttpConns & ")", rejected = true)
+    try: await c.reply(503, "Service Unavailable", $fail("too many connections"))
+    except CatchableError: discard
+    c.close()
+    return
+  inc activeHttp
   var label = ""
   var started = 0.0
   try:
@@ -177,7 +186,7 @@ proc serveHttp(c: AsyncSocket) {.async.} =
       return
     let appId = r.bearerApp()
     if appId.len == 0:
-      logLine("rejected request from " & ip & ": missing or invalid token (" & r.meth & " " & r.path & ")", lvWarn)
+      logConnFailure(ip, "missing or invalid token (" & r.meth & " " & r.path & ")", rejected = true)
       await c.reply(401, "Unauthorized", $fail("missing or invalid bearer token"))
       return
     if r.meth == "POST" and r.path == "/rpc":
@@ -211,6 +220,7 @@ proc serveHttp(c: AsyncSocket) {.async.} =
     try: await c.reply(400, "Bad Request", $fail(e.msg))
     except CatchableError: discard
   finally:
+    dec activeHttp
     if label.len > 0: logLine(label & ": push stream closed after " & $int(epochTime() - started) & " s")
     c.close()
 

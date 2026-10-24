@@ -55,6 +55,7 @@ It records every fetch cycle with one line per feed (ok / unchanged / FAILED), p
 (`app@ip: push new_articles ...`, stream opened/closed), deliveries and acks, subscription changes, token
 create/revoke (never the token itself), rejected tokens and failed TLS connections (once per client IP per minute).
 A closed push stream is noticed on the next heartbeat (up to 30 s later).
+At most 256 HTTP connections (push streams included) are open at once; further ones get `503` (logged once per client IP per minute).
 
 ## Polling interval
 Each app sets a base interval. Per feed, a poll without anything new stretches the next check by 1.5x per poll, up to 8x the
