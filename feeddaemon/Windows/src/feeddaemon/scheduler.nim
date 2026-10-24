@@ -109,7 +109,7 @@ proc fetchPhase(): bool =
       st.disabled = false
       cycle.states[d.url] = st
   let t0 = uint64(GetTickCount64())
-  let seen = storeKnownUrls()
+  let seen = storeKnownKeys()
   let loadMs = int64(uint64(GetTickCount64()) - t0)
   discard pollResults() # drop the leftovers of a cycle that was abandoned at its deadline
   discard pollPartialResults()

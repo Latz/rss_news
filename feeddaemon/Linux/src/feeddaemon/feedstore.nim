@@ -51,8 +51,11 @@ CREATE TABLE IF NOT EXISTS articles (
 CREATE INDEX IF NOT EXISTS idx_articles_feed ON articles(feed_url, id);
 CREATE INDEX IF NOT EXISTS idx_articles_fetched ON articles(fetched_at);
 CREATE TABLE IF NOT EXISTS seen (
-    url TEXT PRIMARY KEY,
-    seen_at INTEGER NOT NULL
+    feed_url TEXT NOT NULL,     -- '' = remembered before dedup was per feed: blocks the url in every feed until it expires
+    url TEXT NOT NULL,
+    seen_at INTEGER NOT NULL,
+    ckey TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (feed_url, url)
 );
 CREATE INDEX IF NOT EXISTS idx_seen_at ON seen(seen_at);
 CREATE TABLE IF NOT EXISTS cursors (
@@ -128,6 +131,24 @@ template eachRow(db: PDb, sql: string, args: openArray[Arg], st, body: untyped) 
 
 var storeDb: PDb   # guarded by storeLock; opened on first use and kept for the life of the process
 
+proc migrateSeenPerFeed(db: PDb) =
+  ## Stores from before per-feed dedup: `seen` was keyed by the article url alone, so a second feed carrying the
+  ## same articles (another url of the same site, subscribed by another app) never got any of them. Rows whose
+  ## article is still stored take its feed; the others keep '' and go on blocking that url until they expire.
+  if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='feed_url'") > 0: return
+  logLine("store.db: one-time rebuild of the dedup memory (per feed)")
+  db.exec("BEGIN")
+  try:
+    db.exec("ALTER TABLE seen RENAME TO seen_old; DROP INDEX IF EXISTS idx_seen_at;")
+    db.exec(Schema)   # the new seen table and its index; everything else exists already
+    db.exec("INSERT INTO seen (feed_url,url,seen_at,ckey) SELECT COALESCE(a.feed_url,''), s.url, s.seen_at, s.ckey FROM seen_old s " &
+            "LEFT JOIN (SELECT url, MIN(feed_url) AS feed_url FROM articles GROUP BY url) a ON a.url=s.url; " &
+            "DROP TABLE seen_old;")
+    db.exec("COMMIT")
+  except CatchableError:
+    db.exec("ROLLBACK")
+    raise
+
 proc prepareStore(db: PDb) =
   ## One-time setup of the connection and the file (journal mode and the schema persist in the file,
   ## synchronous is per connection).
@@ -139,6 +160,7 @@ proc prepareStore(db: PDb) =
   db.exec(Schema)
   if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='ckey'") == 0:
     db.exec("ALTER TABLE seen ADD COLUMN ckey TEXT NOT NULL DEFAULT ''") # filled as the feeds are fetched again
+  migrateSeenPerFeed(db)
 
 template withStore(db, body: untyped) =
   {.cast(gcsafe).}:
@@ -329,8 +351,10 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
     let now = nowSec()
     db.exec("BEGIN")
     let touch = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
-    let addSeen = db.prepare("INSERT OR IGNORE INTO seen (url,seen_at,ckey) VALUES (?1,?2,?3)")
-    let fixKey = db.prepare("UPDATE seen SET ckey=?2 WHERE url=?1 AND ckey=''")
+    # per feed: the same article in another feed (another url of the same site) is new there
+    let addSeen = db.prepare("INSERT OR IGNORE INTO seen (feed_url,url,seen_at,ckey) SELECT ?1,?2,?3,?4 " &
+                             "WHERE NOT EXISTS (SELECT 1 FROM seen WHERE feed_url='' AND url=?2)")
+    let fixKey = db.prepare("UPDATE seen SET ckey=?3 WHERE feed_url IN (?1,'') AND url=?2 AND ckey=''")
     let addArticle = db.prepare("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
                                 "published_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")
     try:
@@ -345,9 +369,9 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
           if item.link.len == 0 or item.title.len == 0: continue
           # `seen` outlives the article, so an article deleted after its acks is not fetched back in
           let key = itemKey(item)
-          if db.runPrepared(addSeen, a(item.link), a(now), a(key)) == 0:
+          if db.runPrepared(addSeen, a(r.url), a(item.link), a(now), a(key)) == 0:
             # already known; rows from before the ckey column get their key now
-            discard db.runPrepared(fixKey, a(item.link), a(key))
+            discard db.runPrepared(fixKey, a(r.url), a(item.link), a(key))
             continue
           let ts = item.publishedTime.toUnix
           discard db.runPrepared(addArticle,

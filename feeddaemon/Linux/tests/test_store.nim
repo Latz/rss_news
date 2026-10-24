@@ -29,6 +29,25 @@ proc dbExec(sql: string) =
   db.exec(sql)
   close(db)
 
+# A store from before per-feed dedup (`seen` keyed by the url alone), written before the first store call opens
+# and migrates it: one remembered url whose article is still stored, one whose article is gone.
+const OldFeed = "http://old.invalid/feed"
+createDir(dir)
+block:
+  let db = openDb(dir / "store.db")
+  db.exec("""
+CREATE TABLE articles (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, feed_url TEXT NOT NULL,
+  feed_title TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, guid TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', published_at INTEGER NOT NULL, fetched_at INTEGER NOT NULL);
+CREATE TABLE seen (url TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
+CREATE INDEX idx_seen_at ON seen(seen_at);
+""")
+  let now = $getTime().toUnix
+  db.exec("INSERT INTO articles (url,feed_url,title,published_at,fetched_at) VALUES ('" & OldFeed & "/kept','" &
+          OldFeed & "','kept'," & now & "," & now & ")")
+  db.exec("INSERT INTO seen (url,seen_at) VALUES ('" & OldFeed & "/kept'," & now & "), ('" & OldFeed & "/gone'," & now & ")")
+  close(db)
+
 proc articlesOf(feed: string): int = dbScalar("SELECT COUNT(*) FROM articles WHERE feed_url='" & feed & "'")
 
 proc ingest(feed: string, n: int) =
@@ -36,6 +55,12 @@ proc ingest(feed: string, n: int) =
   for i in 1 .. n:
     r.items.add FeedItem(link: feed & "/item" & $i, title: "item " & $i, feedUrl: feed)
   discard storeIngest(@[r])
+
+proc ingestLinks(feed: string, links: openArray[string]): int =
+  ## Ingests one fetch of `feed` with these article urls; returns how many were new.
+  var r = FeedResult(url: feed, ok: true)
+  for link in links: r.items.add FeedItem(link: link, title: link, feedUrl: feed)
+  storeIngest(@[r]).fresh
 
 proc subscribe(app, feed: string) =
   discard storeAddSub(app, SubSpec(url: feed), 15)
@@ -152,6 +177,26 @@ suite "subscribe: backlog":
     subscribe("app_k", old)
     check storeCursor("app_k").acked < top
     check storeCursor("app_k").unacked == 4
+
+suite "dedup per feed":
+  test "an old store is rebuilt: a stored article keeps its feed, a gone one still blocks every feed":
+    check dbScalar("SELECT COUNT(*) FROM seen WHERE feed_url='" & OldFeed & "' AND url='" & OldFeed & "/kept'") == 1
+    check dbScalar("SELECT COUNT(*) FROM seen WHERE feed_url='' AND url='" & OldFeed & "/gone'") == 1
+    check ingestLinks("http://other.invalid/feed", [OldFeed & "/gone"]) == 0
+    check ingestLinks(OldFeed, [OldFeed & "/kept"]) == 0
+    check ingestLinks("http://other.invalid/feed", [OldFeed & "/kept"]) == 1
+
+  test "the same article in a second feed (another url of the same site) is new there, once per feed":
+    let a = "http://site.invalid/rss.xml"
+    let b = "http://site.invalid/rss.rdf"
+    subscribe("app_x", a)
+    subscribe("app_y", b)
+    let links = ["http://site.invalid/story1", "http://site.invalid/story2"]
+    check ingestLinks(a, links) == 2
+    check ingestLinks(b, links) == 2
+    check ingestLinks(a, links) == 0
+    check ingestLinks(b, links) == 0
+    check storeArticles("app_y", 0, 1000).len == 2
 
 try: removeDir(dir)
 except CatchableError: discard

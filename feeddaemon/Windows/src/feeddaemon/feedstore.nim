@@ -11,7 +11,7 @@
 ## write checkpoints and syncs it (measured: ~100x the cost of the write itself), and that happened
 ## once per ingest batch / ack / status. Idle cost is the open file handle and SQLite's small page cache.
 import std/[json, sets, locks, times, os]
-import feedcore/[types, atomicwrite]
+import feedcore/[types, identity, atomicwrite]
 import sqlite
 import ./common
 
@@ -53,8 +53,11 @@ CREATE TABLE IF NOT EXISTS articles (
 CREATE INDEX IF NOT EXISTS idx_articles_feed ON articles(feed_url, id);
 CREATE INDEX IF NOT EXISTS idx_articles_fetched ON articles(fetched_at);
 CREATE TABLE IF NOT EXISTS seen (
-    url TEXT PRIMARY KEY,
-    seen_at INTEGER NOT NULL
+    feed_url TEXT NOT NULL,     -- '' = remembered before dedup was per feed: blocks the url in every feed until it expires
+    url TEXT NOT NULL,
+    seen_at INTEGER NOT NULL,
+    ckey TEXT NOT NULL DEFAULT '',  -- feedcore's itemKey (feed#guid, else the link)
+    PRIMARY KEY (feed_url, url)
 );
 CREATE INDEX IF NOT EXISTS idx_seen_at ON seen(seen_at);
 CREATE TABLE IF NOT EXISTS cursors (
@@ -129,6 +132,24 @@ template eachRow(db: PDb, sql: string, args: openArray[Arg], st, body: untyped) 
 
 var storeDb: PDb   # guarded by storeLock; opened on first use and kept for the life of the process
 
+proc migrateSeenPerFeed(db: PDb) =
+  ## Stores from before per-feed dedup: `seen` was keyed by the article url alone, so a second feed carrying the
+  ## same articles (another url of the same site, subscribed by another app) never got any of them. Rows whose
+  ## article is still stored take its feed; the others keep '' and go on blocking that url until they expire.
+  if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='feed_url'") > 0: return
+  logLine("store.db: one-time rebuild of the dedup memory (per feed)")
+  db.exec("BEGIN")
+  try:
+    db.exec("ALTER TABLE seen RENAME TO seen_old; DROP INDEX IF EXISTS idx_seen_at;")
+    db.exec(Schema)   # the new seen table and its index; everything else exists already
+    db.exec("INSERT INTO seen (feed_url,url,seen_at,ckey) SELECT COALESCE(a.feed_url,''), s.url, s.seen_at, s.ckey FROM seen_old s " &
+            "LEFT JOIN (SELECT url, MIN(feed_url) AS feed_url FROM articles GROUP BY url) a ON a.url=s.url; " &
+            "DROP TABLE seen_old;")
+    db.exec("COMMIT")
+  except CatchableError:
+    db.exec("ROLLBACK")
+    raise
+
 proc prepareStore(db: PDb) =
   ## One-time file setup: journal mode and schema persist in the file, synchronous is per connection.
   # auto_vacuum only takes effect on a new file; it lets prune() give disk space back
@@ -139,6 +160,9 @@ proc prepareStore(db: PDb) =
   db.exec(Schema)
   if db.scalar("SELECT COUNT(*) FROM pragma_table_info('articles') WHERE name='author'") == 0:
     db.exec("ALTER TABLE articles ADD COLUMN author TEXT NOT NULL DEFAULT ''")   # stores from before bylines were kept
+  if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='ckey'") == 0:
+    db.exec("ALTER TABLE seen ADD COLUMN ckey TEXT NOT NULL DEFAULT ''") # filled as the feeds are fetched again
+  migrateSeenPerFeed(db)
 
 template withStore(db, body: untyped) =
   {.cast(gcsafe).}:
@@ -308,17 +332,21 @@ proc storeActiveUrls*(): seq[string] =
   withStore(db):
     eachRow(db, "SELECT url FROM feeds WHERE orphan_since=0", [], st): result.add st.colText(0)
 
-proc storeKnownUrls*(): HashSet[string] =
-  ## Article urls seen before (feedcore: "does this fetch bring anything new?").
+proc storeKnownKeys*(): HashSet[string] =
+  ## feedcore item keys (itemKey: feed#guid, else the link) of articles seen before; feedcore compares its
+  ## own keys with these to decide "does this fetch bring anything new?" (drives the quiet-feed backoff).
   withStore(db):
-    eachRow(db, "SELECT url FROM seen ORDER BY seen_at DESC LIMIT 50000", [], st): result.incl st.colText(0)
+    eachRow(db, "SELECT ckey FROM seen WHERE ckey != '' ORDER BY seen_at DESC LIMIT 50000", [], st): result.incl st.colText(0)
 
 proc storeIngest*(results: seq[FeedResult]): FetchStats =
   withStore(db):
     let now = nowSec()
     db.exec("BEGIN")
     let touch = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
-    let addSeen = db.prepare("INSERT OR IGNORE INTO seen (url,seen_at) VALUES (?1,?2)")
+    # per feed: the same article in another feed (another url of the same site) is new there
+    let addSeen = db.prepare("INSERT OR IGNORE INTO seen (feed_url,url,seen_at,ckey) SELECT ?1,?2,?3,?4 " &
+                             "WHERE NOT EXISTS (SELECT 1 FROM seen WHERE feed_url='' AND url=?2)")
+    let fixKey = db.prepare("UPDATE seen SET ckey=?3 WHERE feed_url IN (?1,'') AND url=?2 AND ckey=''")
     let addArticle = db.prepare("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
                                 "published_at,fetched_at,author) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11)")
     try:
@@ -332,14 +360,18 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
         for item in r.items:
           if item.link.len == 0 or item.title.len == 0: continue
           # `seen` outlives the article, so an article deleted after its acks is not fetched back in
-          if db.runPrepared(addSeen, a(item.link), a(now)) == 0: continue
+          let key = itemKey(item)
+          if db.runPrepared(addSeen, a(r.url), a(item.link), a(now), a(key)) == 0:
+            # already known; rows from before the ckey column get their key now
+            discard db.runPrepared(fixKey, a(r.url), a(item.link), a(key))
+            continue
           let ts = item.publishedTime.toUnix
           discard db.runPrepared(addArticle, a(item.link), a(r.url), a(item.feedTitle), a(item.title), a(item.guid),
                                  a(item.summary), a(cutUtf8(item.body, MaxContentBytes)), a(item.imageUrl),
                                  a(if ts > 0: min(ts, now) else: now), a(now), a(item.author))
           inc result.fresh
     finally:
-      for st in [touch, addSeen, addArticle]: finalize(st)
+      for st in [touch, addSeen, fixKey, addArticle]: finalize(st)
     db.exec("COMMIT")
 
 # -- Delivery side -----------------------------------------------------------------

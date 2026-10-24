@@ -4,9 +4,9 @@
 ##   nim c -r tests/test_store.nim
 ## (The fetch backoff arithmetic is feedcore's and is tested in common/feedcore/tests/test_features.nim.)
 import unittest2
-import std/[os, times]
+import std/[os, times, sets]
 import sqlite
-import feedcore/types
+import feedcore/[types, identity, fetchschedule]
 import feeddaemon/[common, feedstore]
 
 let dir = getTempDir() / ("feeddaemon_unit_" & $getCurrentProcessId())
@@ -28,6 +28,25 @@ proc dbExec(sql: string) =
   db.exec(sql)
   close(db)
 
+# A store from before per-feed dedup (`seen` keyed by the url alone), written before the first store call opens
+# and migrates it: one remembered url whose article is still stored, one whose article is gone.
+const OldFeed = "http://old.invalid/feed"
+createDir(dir)
+block:
+  let db = openDb(dir / "store.db")
+  db.exec("""
+CREATE TABLE articles (id INTEGER PRIMARY KEY AUTOINCREMENT, url TEXT NOT NULL, feed_url TEXT NOT NULL,
+  feed_title TEXT NOT NULL DEFAULT '', title TEXT NOT NULL, guid TEXT NOT NULL DEFAULT '', summary TEXT NOT NULL DEFAULT '',
+  content TEXT NOT NULL DEFAULT '', image_url TEXT NOT NULL DEFAULT '', published_at INTEGER NOT NULL, fetched_at INTEGER NOT NULL);
+CREATE TABLE seen (url TEXT PRIMARY KEY, seen_at INTEGER NOT NULL);
+CREATE INDEX idx_seen_at ON seen(seen_at);
+""")
+  let now = $getTime().toUnix
+  db.exec("INSERT INTO articles (url,feed_url,title,published_at,fetched_at) VALUES ('" & OldFeed & "/kept','" &
+          OldFeed & "','kept'," & now & "," & now & ")")
+  db.exec("INSERT INTO seen (url,seen_at) VALUES ('" & OldFeed & "/kept'," & now & "), ('" & OldFeed & "/gone'," & now & ")")
+  close(db)
+
 proc articlesOf(feed: string): int = dbScalar("SELECT COUNT(*) FROM articles WHERE feed_url='" & feed & "'")
 
 proc ingest(feed: string, n: int) =
@@ -35,6 +54,12 @@ proc ingest(feed: string, n: int) =
   for i in 1 .. n:
     r.items.add FeedItem(link: feed & "/item" & $i, title: "item " & $i, feedUrl: feed)
   discard storeIngest(@[r])
+
+proc ingestLinks(feed: string, links: openArray[string]): int =
+  ## Ingests one fetch of `feed` with these article urls; returns how many were new.
+  var r = FeedResult(url: feed, ok: true)
+  for link in links: r.items.add FeedItem(link: link, title: link, feedUrl: feed)
+  storeIngest(@[r]).fresh
 
 proc subscribe(app, feed: string) =
   storeEnsureApp(app)
@@ -137,6 +162,42 @@ suite "prune: orphans and retention":
     dbExec("UPDATE seen SET seen_at=" & $(getTime().toUnix - 61 * Day) & " WHERE url='" & feed & "/item1'")
     storePrune()
     check dbScalar("SELECT COUNT(*) FROM seen WHERE url='" & feed & "/item1'") == 0
+
+suite "dedup per feed":
+  test "an old store is rebuilt: a stored article keeps its feed, a gone one still blocks every feed":
+    check dbScalar("SELECT COUNT(*) FROM seen WHERE feed_url='" & OldFeed & "' AND url='" & OldFeed & "/kept'") == 1
+    check dbScalar("SELECT COUNT(*) FROM seen WHERE feed_url='' AND url='" & OldFeed & "/gone'") == 1
+    check ingestLinks("http://other.invalid/feed", [OldFeed & "/gone"]) == 0
+    check ingestLinks(OldFeed, [OldFeed & "/kept"]) == 0
+    check ingestLinks("http://other.invalid/feed", [OldFeed & "/kept"]) == 1
+    # rows from before the item keys get theirs when the feed brings the article again
+    check dbScalar("SELECT COUNT(*) FROM seen WHERE url='" & OldFeed & "/kept' AND ckey=''") == 0
+    check dbScalar("SELECT COUNT(*) FROM seen WHERE feed_url='' AND url='" & OldFeed & "/gone' AND ckey!=''") == 1
+
+  test "the same article in a second feed (another url of the same site) is new there, once per feed":
+    let a = "http://site.invalid/rss.xml"
+    let b = "http://site.invalid/rss.rdf"
+    subscribe("app_x", a)
+    subscribe("app_y", b)
+    let links = ["http://site.invalid/story1", "http://site.invalid/story2"]
+    check ingestLinks(a, links) == 2
+    check ingestLinks(b, links) == 2
+    check ingestLinks(a, links) == 0
+    check ingestLinks(b, links) == 0
+    check storePending("app_y", 1000).items.len == 2
+
+suite "known keys":
+  test "feedcore gets its own item keys, so a fetch of known items counts as quiet":
+    let feed = "http://guid.invalid/feed"
+    subscribe("app_g", feed)
+    var r = FeedResult(url: feed, ok: true)
+    r.items.add FeedItem(link: feed & "/a", title: "a", guid: "guid-a", feedUrl: feed)
+    r.items.add FeedItem(link: feed & "/b", title: "b", feedUrl: feed)
+    discard storeIngest(@[r])
+    let known = storeKnownKeys()
+    for item in r.items: check itemKey(item) in known
+    check not feedHasNewItems(r.items, known)
+    check feedHasNewItems(@[FeedItem(link: feed & "/c", title: "c", guid: "guid-c", feedUrl: feed)], known)
 
 try: removeDir(dir)
 except CatchableError: discard
