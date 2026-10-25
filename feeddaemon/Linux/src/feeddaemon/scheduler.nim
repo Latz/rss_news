@@ -13,6 +13,7 @@ const
   StopGraceMs = 20_000
   ErrorBackoffMs = 30_000
   BusyRetryMs = 5_000
+  MinRefreshGapSec = 60   # a refresh asks one feed at most this often
 
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
   signalWake()
@@ -69,7 +70,7 @@ proc fetchPhase(): bool =
   let days = retentionDays()
   var policy = FetchPolicy(timeoutSec: FetchTimeoutSec, maxItemsPerFeed: 60, maxAgeSeconds: int(maxAgeSeconds(days)),
                            notFoundThreshold: 8, baseIntervalSec: 900, userAgent: UserAgent, maxWorkers: 6,
-                           streamResults: true)
+                           jitterPercent: 10, streamResults: true)
   var forced = 0
   let statePath = dataDir() / "feedstate.json"
   var t = getMonoTime()
@@ -78,12 +79,19 @@ proc fetchPhase(): bool =
     urls.add d.url
     policy.feedIntervalSec[d.url] = d.intervalSec
     # a new subscription or an explicit refresh ignores that feed's backoff (and its disabled flag),
-    # not the backoff of the other feeds in this cycle
+    # not the backoff of the other feeds in this cycle. It never overrides a server's 429/503 (Retry-After)
+    # and asks a feed at most once per MinRefreshGapSec, however often clients refresh.
     if d.forced:
-      inc forced
       var st = states.getOrDefault(d.url, defaultFeedState())
-      st.nextEligibleCheck = fromUnix(0)
-      st.disabled = false
+      let now = getTime()
+      let hold = if st.lastStatus in [429, 503]: st.nextEligibleCheck else: fromUnix(0)
+      let earliest = max(hold, st.lastCheckedAt + initDuration(seconds = MinRefreshGapSec))
+      if earliest > now:
+        st.nextEligibleCheck = max(st.nextEligibleCheck, earliest)
+      else:
+        inc forced
+        st.nextEligibleCheck = fromUnix(0)
+        st.disabled = false
       states[d.url] = st
   logLine("fetching " & $urls.len & " feed(s)" & (if forced > 0: " (" & $forced & " forced)" else: ""))
   let seen = storeKnownKeys()
@@ -143,7 +151,8 @@ proc retryFailed() =
   ## after their interval and the growing error backoff. Disabled feeds (repeated 404) stay as they are.
   var urls: seq[string]
   for url, st in loadFeedStates(dataDir() / "feedstate.json"):
-    if st.consecutiveErrorCount > 0 and not st.disabled: urls.add url
+    if st.consecutiveErrorCount > 0 and not st.disabled and
+       not (st.lastStatus in [429, 503] and st.nextEligibleCheck > getTime()): urls.add url
   if urls.len == 0: return
   let n = storeForceUrls(urls)
   if n > 0: logLine("network is up: retrying " & $n & " failed feed(s)")
