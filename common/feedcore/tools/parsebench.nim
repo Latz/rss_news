@@ -3,12 +3,13 @@
 ##   nim c -d:release tools/parsebench.nim
 ##   tools/parsebench fetch <corpusDir> [feeds.opml] [timeoutSec]   # download the bodies once
 ##   tools/parsebench bench <corpusDir> [iterations]                 # time the stages per feed
+##   tools/parsebench par   <corpusDir> [maxThreads]                 # parse the corpus on 1..n threads, wall time and speedup
 ##   tools/parsebench dump  <corpusDir> <out.txt>                    # every parsed item, for diffing two builds
 ##
 ## (see tools/nim.cfg for the path settings). The corpus holds one <n>.body per
 ## feed (decompressed, not transcoded) and index.tsv (n, url, content-type).
 
-import std/[os, strutils, times, monotimes, xmlparser, xmltree, streams, algorithm, sets, tables]
+import std/[os, strutils, times, monotimes, xmlparser, xmltree, streams, algorithm, sets, tables, atomics]
 import feedcore
 import feedcore/fastxml
 
@@ -138,6 +139,44 @@ proc bench(dir: string, iterations: int) =
     let (ms, url, size, n) = perFeed[i]
     echo "  ", align(formatFloat(ms, ffDecimal, 2), 8), align($(size div 1024), 7), align($n, 6), "  ", url
 
+# -- parallel parse ----------------------------------------------------------
+
+type ParJob = object
+  entries: ptr seq[Entry]
+  next: ptr Atomic[int]
+  items: ptr Atomic[int]
+
+proc parWorker(job: ParJob) {.thread.} =
+  ## Takes the next unparsed feed until none is left (like fetcher's workers, which parse what they fetch).
+  var count = 0
+  while true:
+    let index = job.next[].fetchAdd(1)
+    if index >= job.entries[].len: break
+    let entry = job.entries[][index]
+    count += parseFeed(entry.body, entry.contentType, feedUrl = entry.url).items.len
+  discard job.items[].fetchAdd(count)
+
+proc parBench(dir: string, maxThreads: int) =
+  var corpus = loadCorpus(dir)
+  echo "feeds ", corpus.len, "; wall ms for one pass over the corpus (best of 3) by thread count"
+  var single = 0.0
+  for threads in 1 .. maxThreads:
+    var best = float.high
+    var items = 0
+    for round in 1 .. 3:
+      var next, total: Atomic[int]
+      next.store(0)
+      total.store(0)
+      let job = ParJob(entries: addr corpus, next: addr next, items: addr total)
+      let t = getMonoTime()
+      var workers = newSeq[Thread[ParJob]](threads)
+      for i in 0 ..< threads: createThread(workers[i], parWorker, job)
+      joinThreads(workers)
+      best = min(best, (getMonoTime() - t).inNanoseconds.float / 1e6)
+      items = total.load()
+    if threads == 1: single = best
+    echo "  ", threads, " thread(s): ", align(formatFloat(best, ffDecimal, 0), 6), " ms  x", formatFloat(single / best, ffDecimal, 2), "  (", items, " items)"
+
 # -- dump -------------------------------------------------------------------
 
 proc dump(dir, outPath: string) =
@@ -155,12 +194,13 @@ proc dump(dir, outPath: string) =
   echo "wrote ", outPath
 
 proc main() =
-  if paramCount() < 2: quit "usage: parsebench fetch|bench|dump <corpusDir> ..."
+  if paramCount() < 2: quit "usage: parsebench fetch|bench|par|dump <corpusDir> ..."
   let dir = paramStr(2)
   case paramStr(1)
   of "fetch": fetchCorpus(dir, (if paramCount() >= 3: paramStr(3) else: "feeds.opml"),
                           (if paramCount() >= 4: parseInt(paramStr(4)) else: 20))
   of "bench": bench(dir, if paramCount() >= 3: parseInt(paramStr(3)) else: 10)
+  of "par": parBench(dir, if paramCount() >= 3: parseInt(paramStr(3)) else: 4)
   of "dump": dump(dir, paramStr(3))
   else: quit "unknown mode " & paramStr(1)
 
