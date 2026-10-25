@@ -14,7 +14,7 @@ requires "unittest2 >= 0.3.0"  # test runner (tests only)
                             # decoder -- no external DLL needed
 
 task build, "Release build (smallest binary)":
-  exec "nim c -d:release --opt:size --app:gui --passL:-s -o:midashigawa.exe src/midashigawa.nim"
+  exec "nim c -d:release --opt:speed --app:gui --passL:-s -o:midashigawa.exe src/midashigawa.nim"
 
 task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:midashigawa-debug.exe src/midashigawa.nim"

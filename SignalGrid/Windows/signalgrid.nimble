@@ -11,4 +11,4 @@ requires "winim >= 3.9.0"
 requires "regex >= 0.24.0"
 
 task release, "optimised GUI build":
-  exec "nim c -d:release --app:gui -d:strip --opt:size src/signalgrid.nim"
+  exec "nim c -d:release --app:gui -d:strip --opt:speed src/signalgrid.nim"

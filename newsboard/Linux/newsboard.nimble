@@ -20,7 +20,7 @@ requires "unittest2 >= 0.3.0"  # test runner (tests only)
 const Paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Linux/stdhttp/src --path:../../common/Linux/feeddaemonclient/src --path:../../common/Linux/gtk4/src"
 
 task build, "Release build (optimised for size, stripped)":
-  exec "nim c -d:release --opt:size -d:ssl --threads:on -d:useMalloc --passL:-s -o:newsboard src/newsboard.nim"
+  exec "nim c -d:release --opt:speed -d:ssl --threads:on -d:useMalloc --passL:-s -o:newsboard src/newsboard.nim"
 
 task debug, "Debug build":
   exec "nim c -d:debug -d:ssl --threads:on -d:useMalloc -o:newsboard-debug src/newsboard.nim"

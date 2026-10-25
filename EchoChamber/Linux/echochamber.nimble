@@ -20,7 +20,7 @@ requires "unittest2 >= 0.3.0"  # test runner (tests only)
 # At run time: libgtk-4, libssl.so.3 (HTTPS) and libsqlite3.so.0 (loaded dynamically, no headers needed).
 
 task build_release, "Release build (optimised for size, stripped)":
-  exec "nim c -d:release --opt:size --passL:-s -o:build/echochamber src/echochamber.nim"
+  exec "nim c -d:release --opt:speed --passL:-s -o:build/echochamber src/echochamber.nim"
 
 task test, "Run the unit tests of the shared code (../common/tests)":
   for t in ["scoring", "cluster", "contrast", "habits", "feedlist", "usage", "store", "aiclient"]:

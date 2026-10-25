@@ -19,7 +19,7 @@ requires "brotli >= 0.1.0"     # Brotli bodies
 # At run time: libgtk-4 and libssl.so.3 (HTTPS).
 
 task build_release, "Release build (optimised for size, stripped)":
-  exec "nim c -d:release --opt:size --passL:-s -o:build/signalgrid src/signalgrid.nim"
+  exec "nim c -d:release --opt:speed --passL:-s -o:build/signalgrid src/signalgrid.nim"
 
 task test, "Run the unit tests of the shared code (../common/tests)":
   exec "nim c -r -d:ssl --threads:on -d:useMalloc --hints:off --path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Linux/stdhttp/src -o:build/test_ai ../common/tests/test_ai.nim"

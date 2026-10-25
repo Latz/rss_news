@@ -24,7 +24,7 @@ NIMQT_DIR=$(nimble path nimqt)
 # visually checked, not just "it compiled") before keeping them -- LTO in
 # particular is exactly the kind of change that can silently miscompile
 # C++/Qt interop. 792K -> 784K -> 695K across the two.
-nim cpp -d:release -d:danger -d:ssl --opt:size --panics:on \
+nim cpp -d:release -d:danger -d:ssl --opt:speed --panics:on \
   --passC:"-ffunction-sections -fdata-sections -flto" \
   --passL:"-Wl,--gc-sections -flto -s" \
   --path:"$NIMQT_DIR" -o:desktopticker-release src/desktopticker.nim

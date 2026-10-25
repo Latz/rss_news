@@ -9,7 +9,7 @@ requires "nim >= 2.0.0", "winim >= 3.9.0"
 requires "unittest2 >= 0.3.0"  # test runner (tests only)
 
 task release, "Build the optimized GUI binary":
-  exec "nim c -d:release -d:danger --opt:size --mm:arc --threads:on --app:gui -d:strip -d:useMalloc --passL:-s -o:glancenews.exe src/glancenews.nim"
+  exec "nim c -d:release -d:danger --opt:speed --mm:arc --threads:on --app:gui -d:strip -d:useMalloc --passL:-s -o:glancenews.exe src/glancenews.nim"
 
 task test, "Run the shared core tests (../common/tests)":
   let paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/feeddaemonclient/src"
