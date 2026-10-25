@@ -1,7 +1,7 @@
 ## GlanceNews - ambient single-headline RSS widget (Linux, GTK 4 + Cairo/Pango).
 ## The window is a borderless, transparent toplevel; the translucent dark tint, the rim and the content are drawn
 ## with Cairo. The headline logic (cluster, selection, animation timing) is shared with Windows (../../common).
-import std/[strutils, locks, monotimes, times, tables, os]
+import std/[strutils, monotimes, times, tables, os]
 import gtk4, pangoextra, x11win
 import feedlink, feedbackend
 import types, anim, selection, feeds, config, daemonfeed, theme, sysdark, layout, settings, settingsdlg, impressions
@@ -52,11 +52,8 @@ var
   dragMoved = false
   pressX, pressY = 0.0
   feedList: seq[FeedSource]
-  fetchThread: Thread[seq[FeedSource]]
+  own: OwnFetch                    ## own fetching: feedcore fetcher state (feedstate.json in the app dir)
   fetching = false
-  gLock: Lock
-  gPending: seq[HeadlineItem]
-  gPendingReady = false
   daemonItems: seq[HeadlineItem]   ## everything read from feeds.db so far (merged and aged by mergeClusters)
   feedStatus = ""                  ## which way fetches, from the feedlink thread
   timers: Table[int, cuint]
@@ -370,19 +367,15 @@ proc saveSeenIfDirty() =
 proc startRotation() =
   setTimer(TIMER_ROTATE, st.rotationIntervalSec * 1000)
 
-proc fetchWorker(feeds: seq[FeedSource]) {.thread.} =
+proc notifyFetched(context: int) {.nimcall, gcsafe.} =
+  ## Runs on the fetch thread: only wakes the UI thread.
   {.cast(gcsafe).}:
-    let items = loadAll(feeds, nowUnix())
-    acquire(gLock)
-    gPending = items
-    gPendingReady = true
-    release(gLock)
     postUi(umFetched)
 
-proc startFetch() =
+proc startFetch(manual = false) =
+  ## `manual`: refresh now, whatever the per-feed schedule says.
   if fetching: return
-  fetching = true
-  createThread(fetchThread, fetchWorker, feedList)
+  fetching = startOwnFetch(own, feedList, cfg.refreshMin, manual, notifyFetched, 0)
 
 proc applyItems(fresh: seq[HeadlineItem]) =
   ## Replaces the shown set (keeping impression counts and the current headline where it survives).
@@ -404,13 +397,8 @@ proc applyItems(fresh: seq[HeadlineItem]) =
   discard malloc_trim(0)
 
 proc applyFetched() =
-  var fresh: seq[HeadlineItem]
-  acquire(gLock)
-  if gPendingReady:
-    fresh = move(gPending)
-    gPendingReady = false
-  release(gLock)
-  joinThread(fetchThread)
+  let (ready, fresh) = collectOwnFetch(own, feedList, nowUnix())
+  if not ready: return
   fetching = false
   applyItems(fresh)
 
@@ -421,7 +409,7 @@ proc onFeedLink() =
     if not ok: break
     feedStatus = ev.status
     if ev.feedsChanged and adoptDaemonFeeds(feedList, ev.feeds): saveFeeds(feedList, feedDaemonNever())
-    if ev.modeChanged and ev.mode == fmBuiltin: startFetch()   # the own fetching takes over
+    if ev.modeChanged and ev.mode == fmBuiltin: startFetch(manual = true)   # the own fetching takes over
     # the Linux daemon writes no feeds.db: the pulled articles come with the event
     if ev.newData:
       daemonItems.add toHeadlines(ev.articles, nowUnix(), feedList)
@@ -505,7 +493,7 @@ proc menuClicked(btn: pointer, data: pointer) {.cdecl.} =
   of mnOpen:
     if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
   of mnRefresh:
-    if linkBuiltinActive(): startFetch() else: linkRefresh()
+    if linkBuiltinActive(): startFetch(manual = true) else: linkRefresh()
   of mnSettings: showSettings()
   of mnQuit: gtk_window_close(window)
 
@@ -650,7 +638,7 @@ proc main() =
   if getEnv("GDK_DISABLE").len == 0: putEnv("GDK_DISABLE", "gl")
   gtk_init()
   applyTheme(force = true)
-  initLock(gLock)
+  own.statePath = appDir() / "feedstate.json"
   timerHandler = onTimer
   uiHandler = onUi
   cfg = loadSettings()
