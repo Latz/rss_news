@@ -264,6 +264,25 @@ proc feedTtlMinutes*(body: string): int =
   try: max(parseInt(head[open + 5 ..< close].strip()), 0)
   except ValueError: 0
 
+const MaxXmlDepth = 400   # same bound as fastxml; the stdlib parser recurses per level and a stack overflow kills the process
+
+proc xmlTooDeep(xml: string): bool =
+  ## Cheap scan of the element nesting (comments/CDATA are not skipped, which only over-counts).
+  var depth = 0
+  var i = 0
+  while i < xml.len:
+    if xml[i] == '<' and i + 1 < xml.len:
+      let c = xml[i + 1]
+      if c == '/': dec depth
+      elif c in {'a'..'z', 'A'..'Z', '_', ':'}:
+        inc depth
+        if depth > MaxXmlDepth: return true
+        let e = xml.find('>', i)
+        if e < 0: return false
+        if xml[e - 1] == '/': dec depth
+        i = e
+    inc i
+
 proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
   var root: XmlNode
   var jsonStart = if body.startsWith("\xEF\xBB\xBF"): 3 else: 0
@@ -282,6 +301,7 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): 
     when not defined(stdxml):
       root = parseXmlFast(xml)   # nil: not plain well-formed XML, the stdlib parser decides (and words the error)
     if root == nil:
+      if xmlTooDeep(xml): return (@[], false, "invalid XML: nested too deeply")
       root = parseXML(newStringStream(xml))
   except CatchableError as err:
     return (@[], false, "invalid XML: " & err.msg.splitLines()[0])
