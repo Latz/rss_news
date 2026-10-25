@@ -2,7 +2,7 @@
 
 import unittest2
 import std/[xmltree, xmlparser, strutils]
-import feedcore/fastxml
+import feedcore/[fastxml, feedbody]
 
 proc same(doc: string) =
   let fast = parseXmlFast(doc)
@@ -54,3 +54,20 @@ suite "fastxml hands the rest to the stdlib parser":
       check parseXmlFast(doc) == nil
   test "very deep nesting gives nil instead of overflowing the stack":
     check parseXmlFast("<a>".repeat(5000) & "</a>".repeat(5000)) == nil
+
+suite "parseFeedBody bounds the nesting before the stdlib parser":
+  const Feed = "<rss><channel><title>T</title><link>http://x/</link><item><title>Eins</title><link>http://x/1</link></item>$1</channel></rss>"
+  test "nesting beyond 400 levels is rejected, not parsed recursively":
+    for depth in [401, 5000, 100000]:
+      let r = parseFeedBody(Feed % ["<a>".repeat(depth) & "</a>".repeat(depth)], 10, 0)
+      check not r.ok
+      check r.error == "invalid XML: nested too deeply"
+  test "unclosed and self-closing elements count correctly":
+    check parseFeedBody(Feed % ["<a>".repeat(100000)], 10, 0).error == "invalid XML: nested too deeply"
+    check parseFeedBody(Feed % ["<a/>".repeat(100000)], 10, 0).ok
+    check parseFeedBody(Feed % ["<a b=\"1\"/>".repeat(100000)], 10, 0).ok
+    check parseFeedBody(Feed % ["<a></a>".repeat(100000)], 10, 0).ok
+  test "a normal feed is not affected":
+    let r = parseFeedBody(Feed % [""], 10, 0)
+    check r.ok
+    check r.items.len == 1
