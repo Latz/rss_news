@@ -282,4 +282,35 @@ suite "fetch: permanent redirects and jitter":
       sleep(1100)                           # the seed includes the cycle's second
     check waits.len > 1
 
+suite "fetch: body hash":
+  test "an identical 200 body is answered like a 304 without parsing":
+    let url = base & "/ok.rss"          # no ETag: every poll is a full 200
+    let first = fetchAll(@[url])[url]
+    check first.ok and not first.notModified and first.items.len == 2
+    check first.newState.bodyHash != 0
+    var st = initTable[string, FeedState]()
+    st[url] = first.newState
+    let second = fetchAll(@[url], st)[url]
+    check second.ok and second.notModified and second.items.len == 0
+    check second.newState.consecutiveNoChangeCount == 1
+    check second.newState.bodyHash == first.newState.bodyHash
+    check second.newState.lastStatus == 200
+    check second.newState.lastSuccessAt >= first.newState.lastSuccessAt
+  test "a different body, or a changed item cap, is parsed again":
+    let url = base & "/ok.rss"
+    let first = fetchAll(@[url])[url]
+    var st = initTable[string, FeedState]()
+    st[url] = first.newState
+    var other = st
+    other[url].bodyHash = first.newState.bodyHash xor 1
+    check not fetchAll(@[url], other)[url].notModified
+    var capped = policy()
+    capped.maxItemsPerFeed = 1
+    let again = fetchAll(@[url], st, capped)[url]
+    check not again.notModified and again.items.len == 1
+  test "a feed that failed to parse keeps no hash":
+    let url = base & "/bad.xml"
+    let r = fetchAll(@[url])[url]
+    check not r.ok and r.newState.bodyHash == 0
+
 stopServer()

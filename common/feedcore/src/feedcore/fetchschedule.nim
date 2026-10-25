@@ -93,6 +93,25 @@ proc serverIntervalHint*(headers: Table[string, string], ttlMinutes: int, now: T
       if expires.toUnix() > 0: hint = max(hint, int(min((expires - now).inSeconds, int64(MaxServerHintSec))))
   clamp(hint, 0, MaxServerHintSec)
 
+proc bodyHashOf*(body: string, salt: int): uint64 =
+  ## 64-bit hash of a response body, eight bytes per step (a byte-wise hash costs as much as parsing
+  ## the feed). `salt` goes in too: what a body parses to depends on the item cap, so a changed cap
+  ## must not be answered "unchanged". Never 0 (that means "no hash").
+  const mul = 0x9E3779B97F4A7C15'u64
+  var h = (uint64(body.len) + uint64(salt) * 0xFF51AFD7ED558CCD'u64) * mul
+  var pos = 0
+  while pos + 8 <= body.len:
+    var word: uint64
+    copyMem(addr word, unsafeAddr body[pos], 8)
+    h = (h xor word) * mul
+    h = h xor (h shr 29)
+    pos += 8
+  var tail = 0'u64
+  for index in pos ..< body.len: tail = (tail shl 8) or uint64(ord(body[index]))
+  h = (h xor tail) * mul
+  h = h xor (h shr 32)
+  if h == 0: 1'u64 else: h
+
 proc buildConditionalHeaders*(state: FeedState): tuple[etag, lastModified: string] =
   (state.etag, state.lastModified)
 
@@ -136,7 +155,7 @@ proc mergeFetchResults*(allUrls: seq[string], fresh: seq[FeedResult],
 
 proc withoutConditionalForUncached*(states: Table[string, FeedState], urls: seq[string],
                                     cached: Table[string, seq[FeedItem]]): Table[string, FeedState] =
-  ## Clears ETag/Last-Modified for feeds with no items in memory yet (e.g.
+  ## Clears ETag/Last-Modified/body hash for feeds with no items in memory yet (e.g.
   ## right after a restart): a 304 there would leave the feed blank until it
   ## next changes, so its first fetch must return the full body.
   result = states
@@ -144,3 +163,4 @@ proc withoutConditionalForUncached*(states: Table[string, FeedState], urls: seq[
     if not cached.hasKey(url) and result.hasKey(url):
       result[url].etag = ""
       result[url].lastModified = ""
+      result[url].bodyHash = 0   # an identical body would be answered "unchanged" just like a 304

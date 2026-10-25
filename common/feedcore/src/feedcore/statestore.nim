@@ -7,7 +7,7 @@
 ## Written with the long key names. The short names Newsboard used before
 ## (noChange, errors, notFound, status, checked, success, next) are still read.
 
-import std/[json, os, tables, times, sets]
+import std/[json, os, tables, times, sets, strutils, parseutils]
 import ./[types, atomicwrite, jsonfields]
 
 const MaxStoredCount = 10_000 ## sanity bound for the counters of a hand-edited file
@@ -24,6 +24,10 @@ proc loadFeedStates*(path: string): Table[string, FeedState] =
       value.strField("etag", state.etag)
       value.strField("lastModified", state.lastModified)
       value.strField("redirectUrl", state.redirectUrl)
+      var hashText = ""
+      value.strField("bodyHash", hashText)
+      var hash = 0'u64
+      if hashText.len in 1 .. 16 and parseHex(hashText, hash) == hashText.len: state.bodyHash = hash   # damaged: no hash
       value.timeField(["lastCheckedAt", "checked"], state.lastCheckedAt)
       value.timeField(["lastSuccessAt", "success"], state.lastSuccessAt)
       value.timeField(["nextEligibleCheck", "next"], state.nextEligibleCheck)
@@ -45,6 +49,7 @@ proc saveFeedStates*(states: Table[string, FeedState], path: string) =
       "etag": state.etag,
       "lastModified": state.lastModified,
       "redirectUrl": state.redirectUrl,
+      "bodyHash": (if state.bodyHash == 0: "" else: toHex(state.bodyHash)),
       "lastCheckedAt": state.lastCheckedAt.toUnix(),
       "lastSuccessAt": state.lastSuccessAt.toUnix(),
       "consecutiveNoChangeCount": state.consecutiveNoChangeCount,

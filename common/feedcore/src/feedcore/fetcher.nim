@@ -104,11 +104,25 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
     of 200:
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount = 0
+      let hash = bodyHashOf(resp.body, args.policy.maxItemsPerFeed)
+      if state.bodyHash == hash:
+        # the same bytes that parsed last time (servers without ETag/Last-Modified answer every poll with
+        # a full 200): nothing to parse, the answer is the same as for a 304
+        newState.etag = resp.headers.getOrDefault("etag", "")
+        newState.lastModified = resp.headers.getOrDefault("last-modified", "")
+        newState.lastSuccessAt = args.now
+        newState.consecutiveNoChangeCount.inc
+        newState.serverHintSec = max(headerHint, state.serverHintSec)
+        newState.nextEligibleCheck = withJitter(
+          computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
+          args.now, args.policy.jitterPercent, jitterSeed)
+        return FeedResult(url: url, ok: true, notModified: true, items: @[], newState: newState)
       let prefixLen = min(1024, resp.body.len)
       let charset = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
       let utf8Body = transcodeToUtf8(resp.body, charset)
       let parsed = parseFeedBody(utf8Body, args.policy.maxItemsPerFeed, args.policy.maxAgeSeconds)
       if parsed.ok:
+        newState.bodyHash = hash
         # Validators only for a body that parsed: remembering the ETag of a
         # broken body would turn the next request into a 304 and hide the error.
         newState.etag = resp.headers.getOrDefault("etag", "")

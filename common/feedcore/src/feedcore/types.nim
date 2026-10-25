@@ -42,6 +42,7 @@ type
     lastStatus*: int       # last HTTP status, 0 = no response
     redirectUrl*: string   # target of a permanent redirect (301/308) learned from this feed URL: requested instead of it, "" = none
     serverHintSec*: int    # minimum poll interval the server asked for (RSS <ttl>, Cache-Control max-age, Expires), 0 = none
+    bodyHash*: uint64      # hash of the last 200 body that parsed (see bodyHashOf): an identical body is answered like a 304, 0 = none
 
   FeedResult* = object
     url*: string

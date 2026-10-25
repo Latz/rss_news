@@ -1,6 +1,6 @@
 import unittest2
 import std/[os, times, tables, strformat]
-import feedcore/[types, statestore, atomicwrite]
+import feedcore/[types, statestore, atomicwrite, fetchschedule]
 
 var counter = 0
 proc tempPath(name: string): string =
@@ -116,3 +116,24 @@ suite "statestore: server hints and learned redirects":
       let loaded = loadFeedStates(path)["https://old.example/feed"]
       check loaded.serverHintSec == 3600
       check loaded.redirectUrl == "https://new.example/feed"
+
+suite "statestore body hash":
+  test "the body hash survives a save and load; a damaged one is dropped":
+    let path = getTempDir() / "feedcore_bodyhash_test.json"
+    defer: removeFile(path)
+    var states = initTable[string, FeedState]()
+    states["a"] = defaultFeedState()
+    states["a"].bodyHash = 0xFEDCBA9876543210'u64
+    states["b"] = defaultFeedState()
+    saveFeedStates(states, path)
+    let loaded = loadFeedStates(path)
+    check loaded["a"].bodyHash == 0xFEDCBA9876543210'u64
+    check loaded["b"].bodyHash == 0
+    writeFile(path, """{"a": {"bodyHash": "zz"}, "b": {"bodyHash": 5}, "c": {"bodyHash": "11112222333344445"}}""")
+    let damaged = loadFeedStates(path)
+    check damaged["a"].bodyHash == 0 and damaged["b"].bodyHash == 0 and damaged["c"].bodyHash == 0
+  test "withoutConditionalForUncached clears the hash too":
+    var states = initTable[string, FeedState]()
+    states["a"] = FeedState(etag: "x", bodyHash: 7)
+    let cleared = withoutConditionalForUncached(states, @["a"], initTable[string, seq[FeedItem]]())
+    check cleared["a"].bodyHash == 0 and cleared["a"].etag == ""
