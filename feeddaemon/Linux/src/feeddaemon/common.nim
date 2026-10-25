@@ -15,14 +15,14 @@ var
 
 proc newEventFd(): cint = eventfd(0, EFD_NONBLOCK or EFD_CLOEXEC)
 
-proc kick(fd: cint) =
-  var one = 1'u64
-  discard write(fd, addr one, 8)
+proc kick(eventFileDescriptor: cint) =
+  var increment = 1'u64
+  discard write(eventFileDescriptor, addr increment, 8)
 
-proc drain(fd: cint): bool =
+proc drain(eventFileDescriptor: cint): bool =
   ## true if the eventfd was signalled since the last drain.
-  var n: uint64
-  read(fd, addr n, 8) == 8
+  var counter: uint64
+  read(eventFileDescriptor, addr counter, 8) == 8
 
 let
   stopFd = newEventFd()   # signalled once, never drained: stays readable
@@ -47,7 +47,7 @@ proc bumpData*() =
   kick(dataFd)
 proc dataGeneration*(): int = dataGen.load()
 
-proc drainFd*(fd: cint) = discard drain(fd)
+proc drainFd*(eventFileDescriptor: cint) = discard drain(eventFileDescriptor)
 
 # Long sleeps run on a CLOCK_BOOTTIME timerfd: poll(2)'s timeout counts CLOCK_MONOTONIC, which stands
 # still while the machine is suspended, so after a resume the scheduler would oversleep by the time
@@ -88,8 +88,8 @@ type NlMsgHdr = object
 proc openNetlink(): cint =
   result = cint(socket(cint(16), SOCK_RAW or SOCK_CLOEXEC or O_NONBLOCK, NetlinkRoute)) # AF_NETLINK
   if result < 0: return -1
-  var sa = SockaddrNl(family: 16, groups: RtmgrpIpv4Ifaddr or RtmgrpIpv6Ifaddr)
-  if bindSocket(SocketHandle(result), cast[ptr SockAddr](addr sa), SockLen(sizeof(sa))) != 0:
+  var netlinkAddress = SockaddrNl(family: 16, groups: RtmgrpIpv4Ifaddr or RtmgrpIpv6Ifaddr)
+  if bindSocket(SocketHandle(result), cast[ptr SockAddr](addr netlinkAddress), SockLen(sizeof(netlinkAddress))) != 0:
     discard close(result)
     return -1
 
@@ -99,16 +99,16 @@ var netUp: Atomic[bool]
 proc drainNetlink*() =
   ## Reads every queued address message; sets the "network up" flag if one announced a new address.
   if netFd < 0: return
-  var buf: array[8192, byte]
+  var messageBuffer: array[8192, byte]
   while true:
-    let n = read(netFd, addr buf[0], buf.len)
-    if n <= 0: return
-    var off = 0
-    while off + sizeof(NlMsgHdr) <= n:
-      let h = cast[ptr NlMsgHdr](addr buf[off])
-      if h.mtype == RtmNewAddr: netUp.store(true)
-      if h.len < sizeof(NlMsgHdr).uint32: break
-      off += int((h.len + 3) and not 3'u32)
+    let bytesRead = read(netFd, addr messageBuffer[0], messageBuffer.len)
+    if bytesRead <= 0: return
+    var messageOffset = 0
+    while messageOffset + sizeof(NlMsgHdr) <= bytesRead:
+      let header = cast[ptr NlMsgHdr](addr messageBuffer[messageOffset])
+      if header.mtype == RtmNewAddr: netUp.store(true)
+      if header.len < sizeof(NlMsgHdr).uint32: break
+      messageOffset += int((header.len + 3) and not 3'u32)
 
 proc takeNetUp*(): bool = netUp.exchange(false)
 
@@ -116,30 +116,30 @@ proc sleepUnlessWoken*(ms: int64, wake = true) =
   ## Sleeps up to `ms` (-1 = indefinitely); returns early on stop or, if `wake`, on signalWake or a
   ## new network address (see takeNetUp).
   if stopping(): return
-  var fds: array[4, TPollfd]
-  fds[0] = TPollfd(fd: stopFd, events: POLLIN)
-  var n = 1
+  var pollFds: array[4, TPollfd]
+  pollFds[0] = TPollfd(fd: stopFd, events: POLLIN)
+  var pollFdCount = 1
   if wake:
-    fds[n] = TPollfd(fd: wakeFd, events: POLLIN)
-    inc n
+    pollFds[pollFdCount] = TPollfd(fd: wakeFd, events: POLLIN)
+    inc pollFdCount
     if netFd >= 0:
-      fds[n] = TPollfd(fd: netFd, events: POLLIN)
-      inc n
-  var timeout = cint(min(ms, int64(high(cint))))
-  var timerIdx = -1
+      pollFds[pollFdCount] = TPollfd(fd: netFd, events: POLLIN)
+      inc pollFdCount
+  var pollTimeoutMs = cint(min(ms, int64(high(cint))))
+  var timerPollIndex = -1
   if ms >= BoottimeSleepMs:
     if not sleepTimerReady:
       sleepTimer = timerfd_create(CLOCK_BOOTTIME, TFD_NONBLOCK or TFD_CLOEXEC)
       sleepTimerReady = true
     if sleepTimer >= 0:
-      var spec = ItimerSpec(it_value: Timespec(tv_sec: posix.Time(ms div 1000), tv_nsec: clong((ms mod 1000) * 1_000_000)))
-      if timerfd_settime(sleepTimer, 0, addr spec, nil) == 0:
-        timerIdx = n
-        fds[n] = TPollfd(fd: sleepTimer, events: POLLIN)
-        inc n
-        timeout = -1
-  discard poll(addr fds[0], Tnfds(n), timeout)
-  if timerIdx >= 0: discard drain(sleepTimer)
+      var timerSpec = ItimerSpec(it_value: Timespec(tv_sec: posix.Time(ms div 1000), tv_nsec: clong((ms mod 1000) * 1_000_000)))
+      if timerfd_settime(sleepTimer, 0, addr timerSpec, nil) == 0:
+        timerPollIndex = pollFdCount
+        pollFds[pollFdCount] = TPollfd(fd: sleepTimer, events: POLLIN)
+        inc pollFdCount
+        pollTimeoutMs = -1
+  discard poll(addr pollFds[0], Tnfds(pollFdCount), pollTimeoutMs)
+  if timerPollIndex >= 0: discard drain(sleepTimer)
   if wake:
     discard drain(wakeFd)
     drainNetlink()
@@ -147,16 +147,16 @@ proc sleepUnlessWoken*(ms: int64, wake = true) =
 proc sdNotify*(state: string) =
   ## systemd readiness protocol: one datagram to $NOTIFY_SOCKET (a path, or "@name" for the abstract namespace).
   ## No-op outside systemd; never raises.
-  let path = getEnv("NOTIFY_SOCKET")
-  if path.len == 0 or path.len >= 108: return
-  let fd = socket(AF_UNIX, SOCK_DGRAM or SOCK_CLOEXEC, 0)
-  if fd == SocketHandle(-1): return
-  var sa: Sockaddr_un
-  sa.sun_family = TSa_Family(AF_UNIX)
-  for i, c in path: sa.sun_path[i] = c
-  if path[0] == '@': sa.sun_path[0] = '\0'
-  discard sendto(fd, cast[pointer](state.cstring), state.len, 0, cast[ptr SockAddr](addr sa), SockLen(sizeof(sa.sun_family) + path.len))
-  discard close(cint(fd))
+  let notifySocketPath = getEnv("NOTIFY_SOCKET")
+  if notifySocketPath.len == 0 or notifySocketPath.len >= 108: return
+  let notifySocket = socket(AF_UNIX, SOCK_DGRAM or SOCK_CLOEXEC, 0)
+  if notifySocket == SocketHandle(-1): return
+  var socketAddress: Sockaddr_un
+  socketAddress.sun_family = TSa_Family(AF_UNIX)
+  for index, character in notifySocketPath: socketAddress.sun_path[index] = character
+  if notifySocketPath[0] == '@': socketAddress.sun_path[0] = '\0'
+  discard sendto(notifySocket, cast[pointer](state.cstring), state.len, 0, cast[ptr SockAddr](addr socketAddress), SockLen(sizeof(socketAddress.sun_family) + notifySocketPath.len))
+  discard close(cint(notifySocket))
 
 # Watchdog (WatchdogSec= in the unit). The async loop pings; it withholds the ping when the scheduler
 # has been inside one round of work for longer than any round can legitimately take, so a stuck fetch
@@ -169,31 +169,31 @@ proc monoMs(): int64 = int64(getMonoTime().ticks div 1_000_000) + 1 # +1: never 
 proc markBusy*() = busySince.store(monoMs())
 proc markIdle*() = busySince.store(0)
 proc schedulerHealthy*(): bool =
-  let b = busySince.load()
-  b == 0 or monoMs() - b < MaxBusyMs
+  let busySinceMs = busySince.load()
+  busySinceMs == 0 or monoMs() - busySinceMs < MaxBusyMs
 
 proc watchdogIntervalMs*(): int =
   ## Half of $WATCHDOG_USEC (the usual ping rate), 0 if systemd's watchdog is not enabled for this process.
-  let usec = getEnv("WATCHDOG_USEC")
-  if usec.len == 0: return 0
-  let pid = getEnv("WATCHDOG_PID")
-  if pid.len > 0 and pid != $getpid(): return 0
-  try: max(1, parseInt(usec) div 2000)
+  let watchdogUsec = getEnv("WATCHDOG_USEC")
+  if watchdogUsec.len == 0: return 0
+  let watchdogPid = getEnv("WATCHDOG_PID")
+  if watchdogPid.len > 0 and watchdogPid != $getpid(): return 0
+  try: max(1, parseInt(watchdogUsec) div 2000)
   except ValueError: 0
 
 proc dataDir*(): string =
   ## ~/.local/share/feeddaemon (FEEDDAEMON_DATA overrides, then XDG_DATA_HOME).
-  let d = getEnv("FEEDDAEMON_DATA")
-  if d.len > 0: return d
-  let x = getEnv("XDG_DATA_HOME")
-  (if x.len > 0: x else: getHomeDir() / ".local" / "share") / "feeddaemon"
+  let overrideDir = getEnv("FEEDDAEMON_DATA")
+  if overrideDir.len > 0: return overrideDir
+  let xdgDataHome = getEnv("XDG_DATA_HOME")
+  (if xdgDataHome.len > 0: xdgDataHome else: getHomeDir() / ".local" / "share") / "feeddaemon"
 
 proc socketPath*(): string =
   ## $XDG_RUNTIME_DIR/feeddaemon.sock (FEEDDAEMON_SOCKET overrides).
-  let s = getEnv("FEEDDAEMON_SOCKET")
-  if s.len > 0: return s
-  let r = getEnv("XDG_RUNTIME_DIR")
-  (if r.len > 0: r else: getTempDir()) / "feeddaemon.sock"
+  let overridePath = getEnv("FEEDDAEMON_SOCKET")
+  if overridePath.len > 0: return overridePath
+  let runtimeDir = getEnv("XDG_RUNTIME_DIR")
+  (if runtimeDir.len > 0: runtimeDir else: getTempDir()) / "feeddaemon.sock"
 
 type LogLevel* = enum lvInfo, lvWarn, lvError
 
@@ -217,26 +217,26 @@ proc logLine*(msg: string, level = lvInfo) =
     withLock logLock:
       if toJournal:
         try:
-          let prio = case level
+          let journalPriority = case level
             of lvInfo: "<6>"
             of lvWarn: "<4>"
             of lvError: "<3>"
-          stderr.write(prio & msg.replace('\n', ' ') & "\n")
+          stderr.write(journalPriority & msg.replace('\n', ' ') & "\n")
           stderr.flushFile()
         except CatchableError: discard
         return
       try:
-        let path = dataDir() / "feeddaemon.log"
+        let logPath = dataDir() / "feeddaemon.log"
         if logFile != nil and logBytes > MaxLogBytes:
           logFile.close()
           logFile = nil
-          moveFile(path, path & ".old")
+          moveFile(logPath, logPath & ".old")
         if logFile == nil:
           createDir(dataDir())
-          if fileExists(path) and getFileSize(path) > MaxLogBytes:
-            moveFile(path, path & ".old")
-          logFile = open(path, fmAppend)
-          logBytes = getFileSize(path)
+          if fileExists(logPath) and getFileSize(logPath) > MaxLogBytes:
+            moveFile(logPath, logPath & ".old")
+          logFile = open(logPath, fmAppend)
+          logBytes = getFileSize(logPath)
         logFile.writeLine(line)
         logFile.flushFile()
         logBytes += line.len + 1

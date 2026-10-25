@@ -10,7 +10,7 @@ const
   MaxArticlesPerCall = 1000
   DefaultArticlesPerCall = 200
 
-proc fail*(msg: string): JsonNode = %*{"ok": false, "error": msg}
+proc fail*(errorMessage: string): JsonNode = %*{"ok": false, "error": errorMessage}
 
 proc badFeedInterval(spec: SubSpec): string =
   ## "" if the per-feed interval is fine (0 = the app's default), else the error for the client.
@@ -18,65 +18,65 @@ proc badFeedInterval(spec: SubSpec): string =
     "interval_minutes of " & spec.url & " must be " & $MinInterval & ".." & $MaxInterval
   else: ""
 
-proc kindOf*(n: JsonNode): JsonNodeKind =
+proc kindOf*(node: JsonNode): JsonNodeKind =
   ## req{"x"}.kind raises a nil dereference for an absent key; this answers JNull instead.
-  if n == nil: JNull else: n.kind
+  if node == nil: JNull else: node.kind
 
-proc iso(t: int64): string =
-  if t > 0: fromUnix(t).utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: ""
+proc iso(unixSeconds: int64): string =
+  if unixSeconds > 0: fromUnix(unixSeconds).utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: ""
 
 proc feedStatus(): Table[string, FeedState] =
   try: loadFeedStates(dataDir() / "feedstate.json")
   except CatchableError: initTable[string, FeedState]()
 
 proc listFeeds(appId: string): JsonNode =
-  let states = feedStatus()
-  var arr = newJArray()
-  for s in storeListSubs(appId):
-    var n = %*{"url": s.url, "name": s.name, "interval_minutes": s.intervalMin, "articles": s.articles,
-               "last_fetch": iso(s.lastFetch)}
-    if s.url in states:
-      let st = states[s.url]
-      n["http_status"] = %st.lastStatus
-      n["consecutive_errors"] = %st.consecutiveErrorCount
-      n["disabled"] = %st.disabled
-      n["next_check"] = %iso(st.nextEligibleCheck.toUnix)
-      n["quiet_polls"] = %st.consecutiveNoChangeCount
-    arr.add n
-  %*{"ok": true, "feeds": arr}
+  let feedStates = feedStatus()
+  var feedsJson = newJArray()
+  for sub in storeListSubs(appId):
+    var feedJson = %*{"url": sub.url, "name": sub.name, "interval_minutes": sub.intervalMin, "articles": sub.articles,
+               "last_fetch": iso(sub.lastFetch)}
+    if sub.url in feedStates:
+      let feedState = feedStates[sub.url]
+      feedJson["http_status"] = %feedState.lastStatus
+      feedJson["consecutive_errors"] = %feedState.consecutiveErrorCount
+      feedJson["disabled"] = %feedState.disabled
+      feedJson["next_check"] = %iso(feedState.nextEligibleCheck.toUnix)
+      feedJson["quiet_polls"] = %feedState.consecutiveNoChangeCount
+    feedsJson.add feedJson
+  %*{"ok": true, "feeds": feedsJson}
 
 proc statusJson(only: string): JsonNode =
   result = newJArray()
-  for id in appIds():
-    if only.len > 0 and id != only: continue
-    let c = storeCursor(id)
-    result.add %*{"app_id": id, "interval_minutes": appInterval(id), "feeds": storeSubCount(id),
-                  "delivered_up_to": c.delivered, "acked_up_to": c.acked, "unacked": c.unacked}
+  for registeredAppId in appIds():
+    if only.len > 0 and registeredAppId != only: continue
+    let cursor = storeCursor(registeredAppId)
+    result.add %*{"app_id": registeredAppId, "interval_minutes": appInterval(registeredAppId), "feeds": storeSubCount(registeredAppId),
+                  "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked, "unacked": cursor.unacked}
 
-proc articleJson(a: Article): JsonNode =
-  %*{"id": a.id, "url": a.item.link, "feed_url": a.item.feedUrl, "feed_title": a.item.feedTitle,
-     "title": a.item.title, "guid": a.item.guid, "summary": a.item.summary, "content": a.item.body,
-     "image_url": a.item.imageUrl, "published_at": a.item.publishedTime.toUnix}
+proc articleJson(article: Article): JsonNode =
+  %*{"id": article.id, "url": article.item.link, "feed_url": article.item.feedUrl, "feed_title": article.item.feedTitle,
+     "title": article.item.title, "guid": article.item.guid, "summary": article.item.summary, "content": article.item.body,
+     "image_url": article.item.imageUrl, "published_at": article.item.publishedTime.toUnix}
 
-proc doArticles(appId: string, req: JsonNode): JsonNode =
+proc doArticles(appId: string, request: JsonNode): JsonNode =
   ## Pull: articles of the app's feeds after `after_id` (default: the app's acked cursor), oldest first.
-  let limit = clamp(req{"limit"}.getInt(DefaultArticlesPerCall), 1, MaxArticlesPerCall)
-  let after =
-    if kindOf(req{"after_id"}) == JInt: req["after_id"].getBiggestInt()
+  let limit = clamp(request{"limit"}.getInt(DefaultArticlesPerCall), 1, MaxArticlesPerCall)
+  let afterId =
+    if kindOf(request{"after_id"}) == JInt: request["after_id"].getBiggestInt()
     else: storeCursor(appId).acked
-  let rows = storeArticles(appId, after, limit + 1)
-  var arr = newJArray()
-  for i in 0 ..< min(rows.len, limit): arr.add articleJson(rows[i])
-  let last = if arr.len > 0: rows[arr.len - 1].id else: after
-  if arr.len > 0:
-    storeMarkDelivered(appId, last)
-    logLine(appId & ": delivered " & $arr.len & " article(s) (id " & $rows[0].id & ".." & $last & ")")
-  %*{"ok": true, "articles": arr, "last_id": last, "more": rows.len > limit}
+  let rows = storeArticles(appId, afterId, limit + 1)
+  var articlesJson = newJArray()
+  for i in 0 ..< min(rows.len, limit): articlesJson.add articleJson(rows[i])
+  let lastId = if articlesJson.len > 0: rows[articlesJson.len - 1].id else: afterId
+  if articlesJson.len > 0:
+    storeMarkDelivered(appId, lastId)
+    logLine(appId & ": delivered " & $articlesJson.len & " article(s) (id " & $rows[0].id & ".." & $lastId & ")")
+  %*{"ok": true, "articles": articlesJson, "last_id": lastId, "more": rows.len > limit}
 
-proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
+proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   ## remote = the caller came over the network: it may only act as its own app and not change daemon config.
-  if req.kind != JObject: return fail("request must be a JSON object")
-  let action = req{"action"}.getStr()
+  if request.kind != JObject: return fail("request must be a JSON object")
+  let action = request{"action"}.getStr()
   case action
   of "": return fail("missing action")
   of "ping": return %*{"ok": true, "service": ServiceName}
@@ -84,55 +84,55 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
     return %*{"ok": true, "retention_days": retentionDays(), "max_retention_days": MaxRetentionDays}
   of "set_config":
     if remote: return fail("set_config is only available on the local socket")
-    let v = req{"retention_days"}
-    if v == nil or v.kind != JInt or v.getInt() < 0 or v.getInt() > MaxRetentionDays:
+    let retentionValue = request{"retention_days"}
+    if retentionValue == nil or retentionValue.kind != JInt or retentionValue.getInt() < 0 or retentionValue.getInt() > MaxRetentionDays:
       return fail("retention_days must be an integer between 0 (keep forever) and " & $MaxRetentionDays)
-    try: setRetentionDays(v.getInt())
-    except CatchableError as e: return fail("could not write config.json: " & e.msg)
+    try: setRetentionDays(retentionValue.getInt())
+    except CatchableError as error: return fail("could not write config.json: " & error.msg)
     storePrune()
     return %*{"ok": true, "retention_days": retentionDays()}
   of "create_token", "revoke_token":
     ## The local socket is the trust boundary (private to the user), so tokens can be managed from feeddaemonctl.
     if remote: return fail(action & " is only available on the local socket")
-    let id = req{"app_id"}.getStr()
-    if not validAppId(id): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
+    let targetAppId = request{"app_id"}.getStr()
+    if not validAppId(targetAppId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
     if action == "revoke_token":
-      let n = revokeTokens(id)
-      logLine("token revoked for " & id & " (" & $n & ")")
-      return %*{"ok": true, "app_id": id, "revoked": n}
-    let interval = req{"interval_minutes"}.getInt(DefaultInterval)
-    if interval < MinInterval or interval > MaxInterval:
+      let revokedCount = revokeTokens(targetAppId)
+      logLine("token revoked for " & targetAppId & " (" & $revokedCount & ")")
+      return %*{"ok": true, "app_id": targetAppId, "revoked": revokedCount}
+    let intervalMinutes = request{"interval_minutes"}.getInt(DefaultInterval)
+    if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
       return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
-    let tok = createToken(id, interval)
-    logLine("token created for " & id & " (every " & $interval & " min)")
-    return %*{"ok": true, "app_id": id, "token": tok}
-  of "status": return %*{"ok": true, "apps": statusJson(if remote: appId else: req{"app_id"}.getStr())}
+    let token = createToken(targetAppId, intervalMinutes)
+    logLine("token created for " & targetAppId & " (every " & $intervalMinutes & " min)")
+    return %*{"ok": true, "app_id": targetAppId, "token": token}
+  of "status": return %*{"ok": true, "apps": statusJson(if remote: appId else: request{"app_id"}.getStr())}
   else: discard
   if appId.len == 0: return fail("app_id required")
   if action == "register":
     if not validAppId(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
-    let interval = req{"interval_minutes"}.getInt(DefaultInterval)
-    if interval < MinInterval or interval > MaxInterval:
+    let intervalMinutes = request{"interval_minutes"}.getInt(DefaultInterval)
+    if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
       return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
-    registerApp(appId, interval)
+    registerApp(appId, intervalMinutes)
     storeEnsureApp(appId)
-    if kindOf(req{"feeds"}) == JArray:
+    if kindOf(request{"feeds"}) == JArray:
       var specs: seq[SubSpec]
-      for f in req["feeds"]:
-        var s: SubSpec
-        if specFromJson(f, s):
-          let bad = badFeedInterval(s)
-          if bad.len > 0: return fail(bad)
-          specs.add s
+      for feedEntry in request["feeds"]:
+        var spec: SubSpec
+        if specFromJson(feedEntry, spec):
+          let intervalError = badFeedInterval(spec)
+          if intervalError.len > 0: return fail(intervalError)
+          specs.add spec
       if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-      discard storeSetSubs(appId, specs, interval)
+      discard storeSetSubs(appId, specs, intervalMinutes)
       signalWake()
-    logLine("registered " & appId & " (every " & $interval & " min, " & $storeSubCount(appId) & " feed(s))")
-    let c = storeCursor(appId)
-    return %*{"ok": true, "app_id": appId, "interval_minutes": interval, "feeds": storeSubCount(appId),
-              "delivered_up_to": c.delivered, "acked_up_to": c.acked}
-  let interval = appInterval(appId)
-  if interval < 0: return fail("unknown app_id (register first)")
+    logLine("registered " & appId & " (every " & $intervalMinutes & " min, " & $storeSubCount(appId) & " feed(s))")
+    let cursor = storeCursor(appId)
+    return %*{"ok": true, "app_id": appId, "interval_minutes": intervalMinutes, "feeds": storeSubCount(appId),
+              "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked}
+  let intervalMinutes = appInterval(appId)
+  if intervalMinutes < 0: return fail("unknown app_id (register first)")
   case action
   of "unregister":
     storeRemoveApp(appId)
@@ -142,39 +142,39 @@ proc handle*(req: JsonNode, appId: string, remote: bool): JsonNode =
     else: fail("unknown app_id")
   of "subscribe":
     var spec: SubSpec
-    if not specFromJson(req, spec): return fail("url must be a valid http(s) URL")
-    let bad = badFeedInterval(spec)
-    if bad.len > 0: return fail(bad)
+    if not specFromJson(request, spec): return fail("url must be a valid http(s) URL")
+    let intervalError = badFeedInterval(spec)
+    if intervalError.len > 0: return fail(intervalError)
     if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-    let isNew = storeAddSub(appId, spec, interval)
+    let isNew = storeAddSub(appId, spec, intervalMinutes)
     logLine(appId & ": subscribe " & spec.url & (if isNew: " (new)" else: " (already subscribed)"))
     signalWake()
     %*{"ok": true, "new": isNew}
   of "unsubscribe":
-    let removed = storeRemoveSub(appId, req{"url"}.getStr())
-    logLine(appId & ": unsubscribe " & req{"url"}.getStr() & " (removed " & $removed & ")")
+    let removed = storeRemoveSub(appId, request{"url"}.getStr())
+    logLine(appId & ": unsubscribe " & request{"url"}.getStr() & " (removed " & $removed & ")")
     %*{"ok": true, "removed": removed}
   of "set_feeds":
-    if kindOf(req{"feeds"}) != JArray: return fail("feeds must be an array")
+    if kindOf(request{"feeds"}) != JArray: return fail("feeds must be an array")
     var specs: seq[SubSpec]
-    for f in req["feeds"]:
-      var s: SubSpec
-      if specFromJson(f, s):
-        let bad = badFeedInterval(s)
-        if bad.len > 0: return fail(bad)
-        specs.add s
+    for feedEntry in request["feeds"]:
+      var spec: SubSpec
+      if specFromJson(feedEntry, spec):
+        let intervalError = badFeedInterval(spec)
+        if intervalError.len > 0: return fail(intervalError)
+        specs.add spec
     if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-    let r = storeSetSubs(appId, specs, interval)
-    logLine(appId & ": set_feeds +" & $r.added & " -" & $r.removed & ", now " & $specs.len)
+    let changes = storeSetSubs(appId, specs, intervalMinutes)
+    logLine(appId & ": set_feeds +" & $changes.added & " -" & $changes.removed & ", now " & $specs.len)
     signalWake()
-    %*{"ok": true, "added": r.added, "removed": r.removed, "feeds": specs.len}
+    %*{"ok": true, "added": changes.added, "removed": changes.removed, "feeds": specs.len}
   of "list_feeds": listFeeds(appId)
-  of "articles": doArticles(appId, req)
+  of "articles": doArticles(appId, request)
   of "ack":
-    if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
-    let c = storeAck(appId, req["up_to_id"].getBiggestInt())
-    logLine(appId & ": ack up to " & $req["up_to_id"].getBiggestInt() & " (acked_up_to " & $c.acked & ")")
-    %*{"ok": true, "acked_up_to": c.acked, "delivered_up_to": c.delivered}
+    if kindOf(request{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
+    let cursor = storeAck(appId, request["up_to_id"].getBiggestInt())
+    logLine(appId & ": ack up to " & $request["up_to_id"].getBiggestInt() & " (acked_up_to " & $cursor.acked & ")")
+    %*{"ok": true, "acked_up_to": cursor.acked, "delivered_up_to": cursor.delivered}
   of "refresh":
     discard storeForce(appId)
     logLine(appId & ": refresh requested")

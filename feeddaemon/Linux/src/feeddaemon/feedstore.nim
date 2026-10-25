@@ -83,51 +83,51 @@ type
   CursorInfo* = object
     delivered*, acked*, unacked*: int64
 
-  Arg = object
+  SqlArg = object
     isText: bool
-    s: string
-    i: int64
+    text: string
+    number: int64
 
 var storeLock: Lock
 storeLock.initLock()
 
 # -- Tiny query helpers ----------------------------------------------------------
 
-proc a(s: string): Arg = Arg(isText: true, s: s)
-proc a(i: int): Arg = Arg(i: int64(i))
-proc a(i: int64): Arg = Arg(i: i)
+proc sqlArg(text: string): SqlArg = SqlArg(isText: true, text: text)
+proc sqlArg(number: int): SqlArg = SqlArg(number: int64(number))
+proc sqlArg(number: int64): SqlArg = SqlArg(number: number)
 
-proc prep(db: PDb, sql: string, args: openArray[Arg]): PStmt =
+proc prep(db: PDb, sql: string, args: openArray[SqlArg]): PStmt =
   result = db.prepare(sql)
-  for n, v in args:
-    if v.isText: result.bindText(n + 1, v.s) else: result.bindInt(n + 1, v.i)
+  for index, arg in args:
+    if arg.isText: result.bindText(index + 1, arg.text) else: result.bindInt(index + 1, arg.number)
 
-proc run(db: PDb, sql: string, args: varargs[Arg]): int =
+proc run(db: PDb, sql: string, args: varargs[SqlArg]): int =
   ## Executes one DML statement; returns the rows it changed.
-  let st = db.prep(sql, args)
-  defer: finalize(st)
-  discard st.step()
+  let statement = db.prep(sql, args)
+  defer: finalize(statement)
+  discard statement.step()
   db.changes()
 
-proc runPrepared(db: PDb, st: PStmt, args: varargs[Arg]): int =
+proc runPrepared(db: PDb, statement: PStmt, args: varargs[SqlArg]): int =
   ## Like run, on a statement prepared once by the caller (bulk loops).
-  st.reset()
-  for n, v in args:
-    if v.isText: st.bindText(n + 1, v.s) else: st.bindInt(n + 1, v.i)
-  discard st.step()
+  statement.reset()
+  for index, arg in args:
+    if arg.isText: statement.bindText(index + 1, arg.text) else: statement.bindInt(index + 1, arg.number)
+  discard statement.step()
   db.changes()
 
-proc scalar(db: PDb, sql: string, args: varargs[Arg]): int64 =
-  let st = db.prep(sql, args)
-  defer: finalize(st)
-  if st.step(): result = st.colInt(0)
+proc scalar(db: PDb, sql: string, args: varargs[SqlArg]): int64 =
+  let statement = db.prep(sql, args)
+  defer: finalize(statement)
+  if statement.step(): result = statement.colInt(0)
 
-template eachRow(db: PDb, sql: string, args: openArray[Arg], st, body: untyped) =
-  let st = db.prep(sql, args)
+template eachRow(db: PDb, sql: string, args: openArray[SqlArg], row, body: untyped) =
+  let row = db.prep(sql, args)
   try:
-    while st.step(): body
+    while row.step(): body
   finally:
-    finalize(st)
+    finalize(row)
 
 var storeDb: PDb   # guarded by storeLock; opened on first use and kept for the life of the process
 
@@ -178,17 +178,17 @@ template withStore(db, body: untyped) =
 
 proc nowSec(): int64 = getTime().toUnix
 
-proc cutUtf8(s: string, n: int): string =
-  if s.len <= n: return s
-  var cut = n
-  while cut > 0 and (ord(s[cut]) and 0xC0) == 0x80: dec cut
-  s[0 ..< cut]
+proc cutUtf8(text: string, maxBytes: int): string =
+  if text.len <= maxBytes: return text
+  var cutPos = maxBytes
+  while cutPos > 0 and (ord(text[cutPos]) and 0xC0) == 0x80: dec cutPos
+  text[0 ..< cutPos]
 
 proc retentionDays*(): int =
   result = DefaultRetentionDays
   try:
-    let n = parseJson(readFile(dataDir() / "config.json"))
-    if n.kind == JObject: result = clamp(n{"retention_days"}.getInt(result), 0, MaxRetentionDays)
+    let configJson = parseJson(readFile(dataDir() / "config.json"))
+    if configJson.kind == JObject: result = clamp(configJson{"retention_days"}.getInt(result), 0, MaxRetentionDays)
   except CatchableError: discard
 
 proc maxAgeSeconds*(days: int): int64 =
@@ -199,44 +199,44 @@ proc maxAgeSeconds*(): int64 = maxAgeSeconds(retentionDays())
 
 proc setRetentionDays*(days: int) =
   ## Writes retention_days into config.json (other keys are kept); raises IOError/OSError on failure.
-  let path = dataDir() / "config.json"
-  var cfg = newJObject()
+  let configPath = dataDir() / "config.json"
+  var config = newJObject()
   try:
-    let n = parseJson(readFile(path))
-    if n.kind == JObject: cfg = n
+    let existingConfig = parseJson(readFile(configPath))
+    if existingConfig.kind == JObject: config = existingConfig
   except CatchableError: discard
-  cfg["retention_days"] = %clamp(days, 0, MaxRetentionDays)
-  writeFileAtomic(path, pretty(cfg))
+  config["retention_days"] = %clamp(days, 0, MaxRetentionDays)
+  writeFileAtomic(configPath, pretty(config))
 
 # -- Subscriptions ---------------------------------------------------------------
 
 proc addSubDb(db: PDb, appId: string, spec: SubSpec, defaultInterval: int): bool =
   ## true if the subscription is new.
-  let iv = if spec.intervalMin > 0: spec.intervalMin else: defaultInterval
-  let existed = db.scalar("SELECT COUNT(*) FROM subscriptions WHERE app_id=?1 AND url=?2", a(appId), a(spec.url)) > 0
-  discard db.run("INSERT OR IGNORE INTO feeds (url) VALUES (?1)", a(spec.url))
-  discard db.run("UPDATE feeds SET orphan_since=0 WHERE url=?1", a(spec.url))
+  let intervalMinutes = if spec.intervalMin > 0: spec.intervalMin else: defaultInterval
+  let alreadySubscribed = db.scalar("SELECT COUNT(*) FROM subscriptions WHERE app_id=?1 AND url=?2", sqlArg(appId), sqlArg(spec.url)) > 0
+  discard db.run("INSERT OR IGNORE INTO feeds (url) VALUES (?1)", sqlArg(spec.url))
+  discard db.run("UPDATE feeds SET orphan_since=0 WHERE url=?1", sqlArg(spec.url))
   discard db.run("INSERT OR REPLACE INTO subscriptions (app_id,url,name,interval_min) VALUES (?1,?2,?3,?4)",
-                 a(appId), a(spec.url), a(spec.name), a(iv))
-  discard db.run("INSERT OR IGNORE INTO cursors (app_id) VALUES (?1)", a(appId))
-  if not existed:
+                 sqlArg(appId), sqlArg(spec.url), sqlArg(spec.name), sqlArg(intervalMinutes))
+  discard db.run("INSERT OR IGNORE INTO cursors (app_id) VALUES (?1)", sqlArg(appId))
+  if not alreadySubscribed:
     # the feed may already hold articles from earlier fetches: rewind so the app receives that backlog
     # (re-delivery of anything else is harmless, the app's own database ignores duplicates)
-    let minId = db.scalar("SELECT COALESCE(MIN(id),0) FROM articles WHERE feed_url=?1", a(spec.url))
-    if minId > 0:
+    let oldestArticleId = db.scalar("SELECT COALESCE(MIN(id),0) FROM articles WHERE feed_url=?1", sqlArg(spec.url))
+    if oldestArticleId > 0:
       discard db.run("UPDATE cursors SET delivered_id=MIN(delivered_id,?1), acked_id=MIN(acked_id,?1) WHERE app_id=?2",
-                     a(minId - 1), a(appId))
-  not existed
+                     sqlArg(oldestArticleId - 1), sqlArg(appId))
+  not alreadySubscribed
 
 proc removeSubDb(db: PDb, appId, url: string): bool =
-  if db.run("DELETE FROM subscriptions WHERE app_id=?1 AND url=?2", a(appId), a(url)) == 0: return false
-  if db.scalar("SELECT COUNT(*) FROM subscriptions WHERE url=?1", a(url)) == 0:
-    discard db.run("UPDATE feeds SET orphan_since=?2 WHERE url=?1", a(url), a(nowSec()))
+  if db.run("DELETE FROM subscriptions WHERE app_id=?1 AND url=?2", sqlArg(appId), sqlArg(url)) == 0: return false
+  if db.scalar("SELECT COUNT(*) FROM subscriptions WHERE url=?1", sqlArg(url)) == 0:
+    discard db.run("UPDATE feeds SET orphan_since=?2 WHERE url=?1", sqlArg(url), sqlArg(nowSec()))
   true
 
 proc storeEnsureApp*(appId: string) =
   withStore(db):
-    discard db.run("INSERT OR IGNORE INTO cursors (app_id) VALUES (?1)", a(appId))
+    discard db.run("INSERT OR IGNORE INTO cursors (app_id) VALUES (?1)", sqlArg(appId))
 
 proc storeAddSub*(appId: string, spec: SubSpec, defaultInterval: int): bool =
   withStore(db):
@@ -252,31 +252,31 @@ proc storeRemoveSub*(appId, url: string): bool =
 
 proc storeSubCount*(appId: string): int =
   withStore(db):
-    result = int(db.scalar("SELECT COUNT(*) FROM subscriptions WHERE app_id=?1", a(appId)))
+    result = int(db.scalar("SELECT COUNT(*) FROM subscriptions WHERE app_id=?1", sqlArg(appId)))
 
 proc storeSetSubs*(appId: string, specs: seq[SubSpec], defaultInterval: int): tuple[added, removed: int] =
   ## Makes the app's subscriptions exactly `specs`, in one transaction.
   withStore(db):
     db.exec("BEGIN")
-    var keep = initHashSet[string]()
-    for s in specs:
-      keep.incl s.url
-      if addSubDb(db, appId, s, defaultInterval): inc result.added
-    var existing: seq[string]
-    eachRow(db, "SELECT url FROM subscriptions WHERE app_id=?1", [a(appId)], st):
-      existing.add st.colText(0)
-    for u in existing:
-      if u notin keep and removeSubDb(db, appId, u): inc result.removed
+    var subscribedUrls = initHashSet[string]()
+    for spec in specs:
+      subscribedUrls.incl spec.url
+      if addSubDb(db, appId, spec, defaultInterval): inc result.added
+    var existingUrls: seq[string]
+    eachRow(db, "SELECT url FROM subscriptions WHERE app_id=?1", [sqlArg(appId)], row):
+      existingUrls.add row.colText(0)
+    for existingUrl in existingUrls:
+      if existingUrl notin subscribedUrls and removeSubDb(db, appId, existingUrl): inc result.removed
     db.exec("COMMIT")
 
 proc storeRemoveApp*(appId: string) =
   withStore(db):
     db.exec("BEGIN")
-    var existing: seq[string]
-    eachRow(db, "SELECT url FROM subscriptions WHERE app_id=?1", [a(appId)], st):
-      existing.add st.colText(0)
-    for u in existing: discard removeSubDb(db, appId, u)
-    discard db.run("DELETE FROM cursors WHERE app_id=?1", a(appId))
+    var existingUrls: seq[string]
+    eachRow(db, "SELECT url FROM subscriptions WHERE app_id=?1", [sqlArg(appId)], row):
+      existingUrls.add row.colText(0)
+    for existingUrl in existingUrls: discard removeSubDb(db, appId, existingUrl)
+    discard db.run("DELETE FROM cursors WHERE app_id=?1", sqlArg(appId))
     db.exec("COMMIT")
 
 proc storeListSubs*(appId: string): seq[tuple[url, name: string, intervalMin: int, lastFetch: int64, articles: int64]] =
@@ -284,8 +284,8 @@ proc storeListSubs*(appId: string): seq[tuple[url, name: string, intervalMin: in
     eachRow(db, "SELECT s.url, s.name, s.interval_min, f.last_fetch, " &
                 "(SELECT COUNT(*) FROM articles x WHERE x.feed_url=s.url) " &
                 "FROM subscriptions s JOIN feeds f ON f.url=s.url WHERE s.app_id=?1 ORDER BY s.url",
-            [a(appId)], st):
-      result.add (st.colText(0), st.colText(1), int(st.colInt(2)), st.colInt(3), st.colInt(4))
+            [sqlArg(appId)], row):
+      result.add (row.colText(0), row.colText(1), int(row.colInt(2)), row.colInt(3), row.colInt(4))
 
 # -- Fetch side --------------------------------------------------------------------
 
@@ -296,123 +296,123 @@ proc storeDueFeeds*(): tuple[due: seq[DueFeed], nextMs: int64] =
   withStore(db):
     let now = nowSec()
     eachRow(db, "SELECT f.url, f.last_fetch, (SELECT MIN(s.interval_min) FROM subscriptions s WHERE s.url=f.url) AS iv " &
-                "FROM feeds f WHERE iv IS NOT NULL", [], st):
-      let last = st.colInt(1)
-      let iv = st.colInt(2) * 60
-      let dueAt = last + iv
-      if last == 0 or dueAt <= now:
-        result.due.add DueFeed(url: st.colText(0), intervalSec: int(iv), forced: last == 0)
+                "FROM feeds f WHERE iv IS NOT NULL", [], row):
+      let lastFetch = row.colInt(1)
+      let intervalSec = row.colInt(2) * 60
+      let dueAtSec = lastFetch + intervalSec
+      if lastFetch == 0 or dueAtSec <= now:
+        result.due.add DueFeed(url: row.colText(0), intervalSec: int(intervalSec), forced: lastFetch == 0)
       else:
-        let ms = (dueAt - now) * 1000
-        if result.nextMs < 0 or ms < result.nextMs: result.nextMs = ms
+        let msUntilDue = (dueAtSec - now) * 1000
+        if result.nextMs < 0 or msUntilDue < result.nextMs: result.nextMs = msUntilDue
 
 proc storeForce*(appId: string): int =
   ## Makes the app's feeds (all feeds for "") due now, ignoring backoff; returns how many.
   withStore(db):
     result =
       if appId.len == 0: db.run("UPDATE feeds SET last_fetch=0 WHERE orphan_since=0")
-      else: db.run("UPDATE feeds SET last_fetch=0 WHERE url IN (SELECT url FROM subscriptions WHERE app_id=?1)", a(appId))
+      else: db.run("UPDATE feeds SET last_fetch=0 WHERE url IN (SELECT url FROM subscriptions WHERE app_id=?1)", sqlArg(appId))
 
 proc storeForceUrls*(urls: seq[string]): int =
   ## Makes just these feeds due now (like storeForce, but by URL); returns how many exist.
   withStore(db):
     db.exec("BEGIN")
-    let upd = db.prepare("UPDATE feeds SET last_fetch=0 WHERE url=?1 AND orphan_since=0")
+    let updateStatement = db.prepare("UPDATE feeds SET last_fetch=0 WHERE url=?1 AND orphan_since=0")
     try:
-      for u in urls: result += db.runPrepared(upd, a(u))
+      for feedUrl in urls: result += db.runPrepared(updateStatement, sqlArg(feedUrl))
     finally:
-      finalize(upd)
+      finalize(updateStatement)
     db.exec("COMMIT")
 
 proc storeTouch*(urls: seq[string]) =
   ## Marks fetch attempts (also failed ones) so a broken feed is retried after its interval, not in a loop.
   withStore(db):
     db.exec("BEGIN")
-    let upd = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
+    let updateStatement = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
     try:
       let now = nowSec()
-      for u in urls: discard db.runPrepared(upd, a(u), a(now))
+      for feedUrl in urls: discard db.runPrepared(updateStatement, sqlArg(feedUrl), sqlArg(now))
     finally:
-      finalize(upd)
+      finalize(updateStatement)
     db.exec("COMMIT")
 
 proc storeActiveUrls*(): seq[string] =
   withStore(db):
-    eachRow(db, "SELECT url FROM feeds WHERE orphan_since=0", [], st): result.add st.colText(0)
+    eachRow(db, "SELECT url FROM feeds WHERE orphan_since=0", [], row): result.add row.colText(0)
 
 proc storeKnownKeys*(): HashSet[string] =
   ## feedcore item keys (itemKey: feed#guid, else the link) of articles seen before; feedcore compares its
   ## own keys with these to decide "does this fetch bring anything new?" (drives the quiet-feed backoff).
   withStore(db):
-    eachRow(db, "SELECT ckey FROM seen WHERE ckey != '' ORDER BY seen_at DESC LIMIT 50000", [], st): result.incl st.colText(0)
+    eachRow(db, "SELECT ckey FROM seen WHERE ckey != '' ORDER BY seen_at DESC LIMIT 50000", [], row): result.incl row.colText(0)
 
 proc storeIngest*(results: seq[FeedResult]): FetchStats =
   withStore(db):
     let now = nowSec()
     db.exec("BEGIN")
-    let touch = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
+    let touchStatement = db.prepare("UPDATE feeds SET last_fetch=?2 WHERE url=?1")
     # per feed: the same article in another feed (another url of the same site) is new there
-    let addSeen = db.prepare("INSERT OR IGNORE INTO seen (feed_url,url,seen_at,ckey) SELECT ?1,?2,?3,?4 " &
+    let addSeenStatement = db.prepare("INSERT OR IGNORE INTO seen (feed_url,url,seen_at,ckey) SELECT ?1,?2,?3,?4 " &
                              "WHERE NOT EXISTS (SELECT 1 FROM seen WHERE feed_url='' AND url=?2)")
-    let fixKey = db.prepare("UPDATE seen SET ckey=?3 WHERE feed_url IN (?1,'') AND url=?2 AND ckey=''")
-    let addArticle = db.prepare("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
+    let fixKeyStatement = db.prepare("UPDATE seen SET ckey=?3 WHERE feed_url IN (?1,'') AND url=?2 AND ckey=''")
+    let addArticleStatement = db.prepare("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
                                 "published_at,fetched_at) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)")
     try:
-      for r in results:
-        discard db.runPrepared(touch, a(r.url), a(now))
-        if not r.ok:
+      for feedResult in results:
+        discard db.runPrepared(touchStatement, sqlArg(feedResult.url), sqlArg(now))
+        if not feedResult.ok:
           inc result.feedsFailed
-          if result.firstError.len == 0: result.firstError = r.url & ": " & r.error
+          if result.firstError.len == 0: result.firstError = feedResult.url & ": " & feedResult.error
           continue
         inc result.feedsOk
-        for item in r.items:
+        for item in feedResult.items:
           if item.link.len == 0 or item.title.len == 0: continue
           # `seen` outlives the article, so an article deleted after its acks is not fetched back in
-          let key = itemKey(item)
-          if db.runPrepared(addSeen, a(r.url), a(item.link), a(now), a(key)) == 0:
+          let contentKey = itemKey(item)
+          if db.runPrepared(addSeenStatement, sqlArg(feedResult.url), sqlArg(item.link), sqlArg(now), sqlArg(contentKey)) == 0:
             # already known; rows from before the ckey column get their key now
-            discard db.runPrepared(fixKey, a(r.url), a(item.link), a(key))
+            discard db.runPrepared(fixKeyStatement, sqlArg(feedResult.url), sqlArg(item.link), sqlArg(contentKey))
             continue
-          let ts = item.publishedTime.toUnix
-          discard db.runPrepared(addArticle,
-                                 a(item.link), a(r.url), a(item.feedTitle), a(item.title), a(item.guid), a(item.summary),
-                                 a(cutUtf8(item.body, MaxContentBytes)), a(item.imageUrl),
-                                 a(if ts > 0: min(ts, now) else: now), a(now))
+          let publishedUnix = item.publishedTime.toUnix
+          discard db.runPrepared(addArticleStatement,
+                                 sqlArg(item.link), sqlArg(feedResult.url), sqlArg(item.feedTitle), sqlArg(item.title), sqlArg(item.guid), sqlArg(item.summary),
+                                 sqlArg(cutUtf8(item.body, MaxContentBytes)), sqlArg(item.imageUrl),
+                                 sqlArg(if publishedUnix > 0: min(publishedUnix, now) else: now), sqlArg(now))
           inc result.fresh
-          inc result.freshByUrl.mgetOrPut(r.url, 0)
+          inc result.freshByUrl.mgetOrPut(feedResult.url, 0)
     finally:
-      for st in [touch, addSeen, fixKey, addArticle]: finalize(st)
+      for statement in [touchStatement, addSeenStatement, fixKeyStatement, addArticleStatement]: finalize(statement)
     db.exec("COMMIT")
 
-proc merge*(total: var FetchStats, part: FetchStats) =
+proc merge*(total: var FetchStats, batchStats: FetchStats) =
   ## Adds the stats of one ingest batch to the cycle's totals.
-  total.feedsOk += part.feedsOk
-  total.feedsFailed += part.feedsFailed
-  total.fresh += part.fresh
-  if total.firstError.len == 0: total.firstError = part.firstError
-  for url, n in part.freshByUrl: total.freshByUrl[url] = total.freshByUrl.getOrDefault(url, 0) + n
+  total.feedsOk += batchStats.feedsOk
+  total.feedsFailed += batchStats.feedsFailed
+  total.fresh += batchStats.fresh
+  if total.firstError.len == 0: total.firstError = batchStats.firstError
+  for url, newCount in batchStats.freshByUrl: total.freshByUrl[url] = total.freshByUrl.getOrDefault(url, 0) + newCount
 
 proc storeMarkDelivered*(appId: string, id: int64) =
   withStore(db):
-    discard db.run("UPDATE cursors SET delivered_id=MAX(delivered_id,?2) WHERE app_id=?1", a(appId), a(id))
+    discard db.run("UPDATE cursors SET delivered_id=MAX(delivered_id,?2) WHERE app_id=?1", sqlArg(appId), sqlArg(id))
 
 proc storeCursor*(appId: string): CursorInfo =
   withStore(db):
-    eachRow(db, "SELECT delivered_id, acked_id FROM cursors WHERE app_id=?1", [a(appId)], st):
-      result.delivered = st.colInt(0)
-      result.acked = st.colInt(1)
+    eachRow(db, "SELECT delivered_id, acked_id FROM cursors WHERE app_id=?1", [sqlArg(appId)], row):
+      result.delivered = row.colInt(0)
+      result.acked = row.colInt(1)
     result.unacked = db.scalar("SELECT COUNT(*) FROM articles WHERE id > ?2 AND " &
                                "feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1)",
-                               a(appId), a(result.acked))
+                               sqlArg(appId), sqlArg(result.acked))
 
 proc storeAck*(appId: string, upTo: int64): CursorInfo =
   ## Raises the app's acked_id to `upTo`, but never past what was delivered and never backwards.
   withStore(db):
     discard db.run("UPDATE cursors SET acked_id=MAX(acked_id,MIN(?2,delivered_id)) WHERE app_id=?1",
-                   a(appId), a(upTo))
-    eachRow(db, "SELECT delivered_id, acked_id FROM cursors WHERE app_id=?1", [a(appId)], st):
-      result.delivered = st.colInt(0)
-      result.acked = st.colInt(1)
+                   sqlArg(appId), sqlArg(upTo))
+    eachRow(db, "SELECT delivered_id, acked_id FROM cursors WHERE app_id=?1", [sqlArg(appId)], row):
+      result.delivered = row.colInt(0)
+      result.acked = row.colInt(1)
 
 # -- Pull side (local and remote clients) ---------------------------------------------------
 
@@ -428,18 +428,18 @@ proc storeArticles*(appId: string, afterId: int64, limit: int): seq[Article] =
     eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at FROM articles " &
                 "WHERE id IN (SELECT id FROM articles WHERE id > ?2 AND " &
                 "feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1) ORDER BY id LIMIT ?3) ORDER BY id",
-            [a(appId), a(afterId), a(limit)], st):
-      result.add Article(id: st.colInt(0), item: FeedItem(link: st.colText(1), feedUrl: st.colText(2),
-                         feedTitle: st.colText(3), title: st.colText(4), guid: st.colText(5),
-                         summary: st.colText(6), body: st.colText(7), imageUrl: st.colText(8),
-                         publishedTime: fromUnix(st.colInt(9))))
+            [sqlArg(appId), sqlArg(afterId), sqlArg(limit)], row):
+      result.add Article(id: row.colInt(0), item: FeedItem(link: row.colText(1), feedUrl: row.colText(2),
+                         feedTitle: row.colText(3), title: row.colText(4), guid: row.colText(5),
+                         summary: row.colText(6), body: row.colText(7), imageUrl: row.colText(8),
+                         publishedTime: fromUnix(row.colInt(9))))
 
 proc storeNewSince*(appId: string, afterId: int64): tuple[count, maxId: int64] =
   ## How many articles of the app's feeds are newer than `afterId`, and the newest id (push streams).
   withStore(db):
     eachRow(db, "SELECT COUNT(*), COALESCE(MAX(id),0) FROM articles WHERE id > ?2 AND " &
-                "feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1)", [a(appId), a(afterId)], st):
-      result = (st.colInt(0), st.colInt(1))
+                "feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1)", [sqlArg(appId), sqlArg(afterId)], row):
+      result = (row.colInt(0), row.colInt(1))
 
 # -- Retention ---------------------------------------------------------------------
 
@@ -450,17 +450,17 @@ proc storePrune*() =
     let now = nowSec()
     db.exec("BEGIN")
     let cutoff = now - OrphanGraceSec
-    let orphans = db.run("DELETE FROM articles WHERE feed_url IN " &
-                         "(SELECT url FROM feeds WHERE orphan_since>0 AND orphan_since<?1)", a(cutoff))
-    discard db.run("DELETE FROM feeds WHERE orphan_since>0 AND orphan_since<?1", a(cutoff))
-    var expired = 0
+    let orphanArticlesDeleted = db.run("DELETE FROM articles WHERE feed_url IN " &
+                         "(SELECT url FROM feeds WHERE orphan_since>0 AND orphan_since<?1)", sqlArg(cutoff))
+    discard db.run("DELETE FROM feeds WHERE orphan_since>0 AND orphan_since<?1", sqlArg(cutoff))
+    var expiredArticlesDeleted = 0
     let days = retentionDays()
     if days > 0:
-      expired = db.run("DELETE FROM articles WHERE fetched_at < ?1", a(now - int64(days) * 86400))
+      expiredArticlesDeleted = db.run("DELETE FROM articles WHERE fetched_at < ?1", sqlArg(now - int64(days) * 86400))
     # dedup memory must outlive the fetch age window, otherwise pruned items would be fetched back in
-    discard db.run("DELETE FROM seen WHERE seen_at < ?1", a(now - maxAgeSeconds(days) - 30 * 86400))
+    discard db.run("DELETE FROM seen WHERE seen_at < ?1", sqlArg(now - maxAgeSeconds(days) - 30 * 86400))
     db.exec("COMMIT")
-    if expired > 0: logLine("retention: dropped " & $expired & " article(s) older than " & $days & " day(s)")
-    if expired + orphans > 0:
+    if expiredArticlesDeleted > 0: logLine("retention: dropped " & $expiredArticlesDeleted & " article(s) older than " & $days & " day(s)")
+    if expiredArticlesDeleted + orphanArticlesDeleted > 0:
       db.exec("PRAGMA incremental_vacuum;")
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);")

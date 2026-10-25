@@ -10,100 +10,100 @@ const
   DefaultInterval* = 15
 
 var
-  lock: Lock
+  registryLock: Lock
   loaded = false
   apps: Table[string, int]       # app_id -> default interval (minutes)
   tokens: Table[string, string]  # token -> app_id
-lock.initLock()
+registryLock.initLock()
 
-proc validAppId*(s: string): bool =
-  if s.len < 1 or s.len > 32 or s[0] notin {'a'..'z'}: return false
-  for c in s:
-    if c notin {'a'..'z', '0'..'9', '_', '-'}: return false
+proc validAppId*(candidate: string): bool =
+  if candidate.len < 1 or candidate.len > 32 or candidate[0] notin {'a'..'z'}: return false
+  for character in candidate:
+    if character notin {'a'..'z', '0'..'9', '_', '-'}: return false
   true
 
-proc path(): string = dataDir() / "registry.json"
+proc registryPath(): string = dataDir() / "registry.json"
 
 proc save() =
   {.cast(gcsafe).}:
-    var a = newJObject()
-    var t = newJObject()
-    for k, v in apps: a[k] = %*{"interval_minutes": v}
-    for k, v in tokens: t[k] = %v
+    var appsJson = newJObject()
+    var tokensJson = newJObject()
+    for appId, intervalMinutes in apps: appsJson[appId] = %*{"interval_minutes": intervalMinutes}
+    for token, tokenAppId in tokens: tokensJson[token] = %tokenAppId
     createDir(dataDir())
-    let tmp = path() & ".tmp"
-    writeFile(tmp, pretty(%*{"apps": a, "tokens": t}))
-    discard chmod(tmp.cstring, 0o600)
-    moveFile(tmp, path())
+    let tempPath = registryPath() & ".tmp"
+    writeFile(tempPath, pretty(%*{"apps": appsJson, "tokens": tokensJson}))
+    discard chmod(tempPath.cstring, 0o600)
+    moveFile(tempPath, registryPath())
 
 proc load() =
   {.cast(gcsafe).}:
     if loaded: return
     loaded = true
     try:
-      let n = parseJson(readFile(path()))
-      for k, v in n{"apps"}.pairs: apps[k] = v{"interval_minutes"}.getInt(DefaultInterval)
-      for k, v in n{"tokens"}.pairs: tokens[k] = v.getStr()
+      let registryJson = parseJson(readFile(registryPath()))
+      for entryKey, entryValue in registryJson{"apps"}.pairs: apps[entryKey] = entryValue{"interval_minutes"}.getInt(DefaultInterval)
+      for entryKey, entryValue in registryJson{"tokens"}.pairs: tokens[entryKey] = entryValue.getStr()
     except CatchableError: discard
 
-proc registerApp*(appId: string, interval: int) =
-  withLock lock:
+proc registerApp*(appId: string, intervalMinutes: int) =
+  withLock registryLock:
     load()
-    apps[appId] = interval
+    apps[appId] = intervalMinutes
     save()
 
 proc unregisterApp*(appId: string): bool =
   ## Also revokes the app's tokens.
-  withLock lock:
+  withLock registryLock:
     load()
     result = appId in apps
     if result:
       apps.del appId
-      var dead: seq[string]
-      for t, id in tokens:
-        if id == appId: dead.add t
-      for t in dead: tokens.del t
+      var revokedTokens: seq[string]
+      for token, tokenAppId in tokens:
+        if tokenAppId == appId: revokedTokens.add token
+      for token in revokedTokens: tokens.del token
       save()
 
 proc appInterval*(appId: string): int =
   ## Default interval in minutes, -1 for an unknown app.
-  withLock lock:
+  withLock registryLock:
     load()
     result = apps.getOrDefault(appId, -1)
 
 proc appIds*(): seq[string] =
-  withLock lock:
+  withLock registryLock:
     load()
-    for k in apps.keys: result.add k
+    for appId in apps.keys: result.add appId
 
 proc newToken(): string =
-  var buf: array[24, byte]
-  let f = open("/dev/urandom")
-  defer: f.close()
-  if f.readBytes(buf, 0, buf.len) != buf.len: raise newException(IOError, "no randomness")
-  for b in buf: result.add toHex(int(b), 2).toLowerAscii()
+  var randomBytes: array[24, byte]
+  let randomFile = open("/dev/urandom")
+  defer: randomFile.close()
+  if randomFile.readBytes(randomBytes, 0, randomBytes.len) != randomBytes.len: raise newException(IOError, "no randomness")
+  for randomByte in randomBytes: result.add toHex(int(randomByte), 2).toLowerAscii()
 
-proc createToken*(appId: string, interval = DefaultInterval): string =
+proc createToken*(appId: string, intervalMinutes = DefaultInterval): string =
   ## Registers the app if needed and returns a fresh token for it.
   result = newToken()
-  withLock lock:
+  withLock registryLock:
     load()
-    if appId notin apps: apps[appId] = interval
+    if appId notin apps: apps[appId] = intervalMinutes
     tokens[result] = appId
     save()
 
 proc revokeTokens*(appId: string): int =
-  withLock lock:
+  withLock registryLock:
     load()
-    var dead: seq[string]
-    for t, id in tokens:
-      if id == appId: dead.add t
-    for t in dead: tokens.del t
-    if dead.len > 0: save()
-    result = dead.len
+    var revokedTokens: seq[string]
+    for token, tokenAppId in tokens:
+      if tokenAppId == appId: revokedTokens.add token
+    for token in revokedTokens: tokens.del token
+    if revokedTokens.len > 0: save()
+    result = revokedTokens.len
 
 proc appForToken*(token: string): string =
   ## "" for an unknown token.
-  withLock lock:
+  withLock registryLock:
     load()
     result = tokens.getOrDefault(token, "")

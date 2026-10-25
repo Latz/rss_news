@@ -20,16 +20,16 @@ const
 var lastFailLog: Table[string, float] # client ip -> time of its last logged connection failure
 var activeHttp = 0                    # open HTTP connections (single-threaded async loop, no lock needed)
 
-proc peerIp(c: AsyncSocket): string =
-  try: c.getPeerAddr()[0] except CatchableError: "?"
+proc peerIp(client: AsyncSocket): string =
+  try: client.getPeerAddr()[0] except CatchableError: "?"
 
-proc logConnFailure(ip, msg: string, rejected = false) =
+proc logConnFailure(clientIp, message: string, rejected = false) =
   ## One line per client per minute, so a scanner cannot flood the log.
-  let t = epochTime()
-  if t - lastFailLog.getOrDefault(ip, 0.0) < FailLogEveryS: return
-  lastFailLog[ip] = t
+  let nowSeconds = epochTime()
+  if nowSeconds - lastFailLog.getOrDefault(clientIp, 0.0) < FailLogEveryS: return
+  lastFailLog[clientIp] = nowSeconds
   if lastFailLog.len > 1000: lastFailLog.clear()
-  logLine((if rejected: "rejected request from " & ip & ": " else: "connection from " & ip & " failed: ") & msg, lvWarn)
+  logLine((if rejected: "rejected request from " & clientIp & ": " else: "connection from " & clientIp & " failed: ") & message, lvWarn)
 
 type Streamer = proc(event: JsonNode): Future[void] {.closure, gcsafe.}
 
@@ -40,201 +40,201 @@ var dataWaiters {.threadvar.}: seq[Future[void]] # push streams waiting for news
 proc startDataPump() =
   ## Completes the waiting push streams when the scheduler rings dataFd (bumpData), so an idle stream costs no polling.
   register(AsyncFD(dataFd))
-  addRead(AsyncFD(dataFd), proc (fd: AsyncFD): bool {.closure, gcsafe.} =
+  addRead(AsyncFD(dataFd), proc (asyncFd: AsyncFD): bool {.closure, gcsafe.} =
     drainFd(dataFd)
-    let ws = move dataWaiters
-    for f in ws:
-      if not f.finished: f.complete()
+    let waitingFutures = move dataWaiters
+    for waiter in waitingFutures:
+      if not waiter.finished: waiter.complete()
     false)
 
 proc watchLoop(label: string, appId: string, afterId: int64, send: Streamer, heartbeat: proc(): Future[void] {.closure, gcsafe.}) {.async.} =
-  var last = afterId
-  var gen = -1
-  var lastBeat = getMonoTime()
+  var lastSeenId = afterId
+  var knownGeneration = -1
+  var lastBeatAt = getMonoTime()
   while not stopping():
-    let g = dataGeneration()
-    if g != gen:
-      gen = g
-      let (count, maxId) = storeNewSince(appId, last)
+    let currentGeneration = dataGeneration()
+    if currentGeneration != knownGeneration:
+      knownGeneration = currentGeneration
+      let (count, maxId) = storeNewSince(appId, lastSeenId)
       if count > 0:
-        await send(%*{"event": "new_articles", "count": count, "latest_id": maxId, "after_id": last})
+        await send(%*{"event": "new_articles", "count": count, "latest_id": maxId, "after_id": lastSeenId})
         logLine(label & ": push new_articles count=" & $count & " latest_id=" & $maxId)
-        last = maxId
-        lastBeat = getMonoTime()
+        lastSeenId = maxId
+        lastBeatAt = getMonoTime()
     # nothing between this check and the registration can run the dataFd callback, so no bump is lost
-    if dataGeneration() != gen: continue
-    let left = HeartbeatMs - int((getMonoTime() - lastBeat).inMilliseconds)
-    if left > 0:
+    if dataGeneration() != knownGeneration: continue
+    let msUntilHeartbeat = HeartbeatMs - int((getMonoTime() - lastBeatAt).inMilliseconds)
+    if msUntilHeartbeat > 0:
       let waiter = newFuture[void]("watchLoop")
       dataWaiters.add waiter
-      if not await withTimeout(waiter, left):
-        let i = dataWaiters.find(waiter)
-        if i >= 0: dataWaiters.delete(i)
-    if (getMonoTime() - lastBeat).inMilliseconds >= HeartbeatMs:
-      lastBeat = getMonoTime()
+      if not await withTimeout(waiter, msUntilHeartbeat):
+        let waiterIndex = dataWaiters.find(waiter)
+        if waiterIndex >= 0: dataWaiters.delete(waiterIndex)
+    if (getMonoTime() - lastBeatAt).inMilliseconds >= HeartbeatMs:
+      lastBeatAt = getMonoTime()
       await heartbeat()
 
 # -- Unix socket ---------------------------------------------------------------------------------
 
-proc serveUnix(c: AsyncSocket) {.async.} =
+proc serveUnix(connection: AsyncSocket) {.async.} =
   var label = ""
-  var started = 0.0
+  var streamStartedAt = 0.0
   try:
-    let lineFut = c.recvLine(maxLength = MaxRequestBytes)
-    if not await withTimeout(lineFut, ReadTimeoutMs): return
-    let line = lineFut.read()
-    var resp: JsonNode
+    let requestLineFuture = connection.recvLine(maxLength = MaxRequestBytes)
+    if not await withTimeout(requestLineFuture, ReadTimeoutMs): return
+    let line = requestLineFuture.read()
+    var response: JsonNode
     try:
-      let req = parseJson(line)
-      if req.kind == JObject and req{"action"}.getStr() == "watch":
-        let appId = req{"app_id"}.getStr()
+      let request = parseJson(line)
+      if request.kind == JObject and request{"action"}.getStr() == "watch":
+        let appId = request{"app_id"}.getStr()
         if appInterval(appId) < 0:
-          await c.send($fail("unknown app_id (register first)") & "\n")
+          await connection.send($fail("unknown app_id (register first)") & "\n")
           return
-        await c.send($(%*{"ok": true}) & "\n")
+        await connection.send($(%*{"ok": true}) & "\n")
         label = appId & "@unix"
-        started = epochTime()
+        streamStartedAt = epochTime()
         logLine(label & ": push stream opened")
-        let after = if kindOf(req{"after_id"}) == JInt: req["after_id"].getBiggestInt() else: storeCursor(appId).acked
-        await watchLoop(label, appId, after,
-                        proc(e: JsonNode): Future[void] = c.send($e & "\n"),
-                        proc(): Future[void] = c.send("\n"))
+        let afterId = if kindOf(request{"after_id"}) == JInt: request["after_id"].getBiggestInt() else: storeCursor(appId).acked
+        await watchLoop(label, appId, afterId,
+                        proc(event: JsonNode): Future[void] = connection.send($event & "\n"),
+                        proc(): Future[void] = connection.send("\n"))
         return
-      resp = handle(req, req{"app_id"}.getStr(), remote = false)
-    except JsonParsingError, ValueError: resp = fail("request is not valid JSON")
-    except CatchableError as e:
-      logLine("request failed: " & e.msg, lvError)
-      resp = fail("internal error")
-    await c.send($resp & "\n")
+      response = handle(request, request{"app_id"}.getStr(), remote = false)
+    except JsonParsingError, ValueError: response = fail("request is not valid JSON")
+    except CatchableError as error:
+      logLine("request failed: " & error.msg, lvError)
+      response = fail("internal error")
+    await connection.send($response & "\n")
   except CatchableError: discard # client went away
   finally:
-    if label.len > 0: logLine(label & ": push stream closed after " & $int(epochTime() - started) & " s")
-    c.close()
+    if label.len > 0: logLine(label & ": push stream closed after " & $int(epochTime() - streamStartedAt) & " s")
+    connection.close()
 
 proc runUnix(path: string) {.async.} =
   removeFile(path)
-  let s = newAsyncSocket(Domain.AF_UNIX, SockType.SOCK_STREAM, Protocol.IPPROTO_IP)
-  s.bindUnix(path)
+  let listener = newAsyncSocket(Domain.AF_UNIX, SockType.SOCK_STREAM, Protocol.IPPROTO_IP)
+  listener.bindUnix(path)
   discard chmod(path.cstring, 0o600)
-  s.listen()
+  listener.listen()
   logLine("listening on unix:" & path)
-  while true: asyncCheck serveUnix(await s.accept())
+  while true: asyncCheck serveUnix(await listener.accept())
 
 # -- HTTP -----------------------------------------------------------------------------------------
 
 type Request = object
-  meth, target, path, query: string
+  httpMethod, target, path, query: string
   headers: seq[(string, string)]
   body: string
 
-proc header(r: Request, name: string): string =
-  for (k, v) in r.headers:
-    if cmpIgnoreCase(k, name) == 0: return v
+proc header(request: Request, name: string): string =
+  for (headerName, headerValue) in request.headers:
+    if cmpIgnoreCase(headerName, name) == 0: return headerValue
 
-proc reply(c: AsyncSocket, code: int, reason: string, body: string, ctype = "application/json") {.async.} =
-  await c.send("HTTP/1.1 " & $code & " " & reason & "\r\nContent-Type: " & ctype &
+proc reply(connection: AsyncSocket, statusCode: int, reason: string, body: string, contentType = "application/json") {.async.} =
+  await connection.send("HTTP/1.1 " & $statusCode & " " & reason & "\r\nContent-Type: " & contentType &
                "\r\nContent-Length: " & $body.len & "\r\nConnection: close\r\n\r\n" & body)
 
-proc readRequest(c: AsyncSocket): Future[Request] {.async.} =
-  let first = await c.recvLine(maxLength = 8192)
-  let parts = first.split(' ')
-  if first.len == 0:
+proc readRequest(connection: AsyncSocket): Future[Request] {.async.} =
+  let requestLine = await connection.recvLine(maxLength = 8192)
+  let parts = requestLine.split(' ')
+  if requestLine.len == 0:
     raise newException(ValueError, "closed without sending a request (a TLS client that rejects the certificate does this after the handshake)")
   if parts.len != 3:
-    raise newException(ValueError, "bad request line: " & escape(first[0 ..< min(first.len, 40)]))
-  result.meth = parts[0]
+    raise newException(ValueError, "bad request line: " & escape(requestLine[0 ..< min(requestLine.len, 40)]))
+  result.httpMethod = parts[0]
   result.target = parts[1]
-  let u = parseUri(result.target)
-  result.path = u.path
-  result.query = u.query
-  var contentLen = 0
+  let requestUri = parseUri(result.target)
+  result.path = requestUri.path
+  result.query = requestUri.query
+  var contentLength = 0
   for _ in 0 ..< MaxHeaderLines:
-    let l = await c.recvLine(maxLength = 8192)
-    if l.len == 0 or l == "\r\L": break
-    let i = l.find(':')
-    if i <= 0: continue
-    result.headers.add (l[0 ..< i].strip(), l[i + 1 .. ^1].strip())
-  let cl = result.header("Content-Length")
-  if cl.len > 0: contentLen = parseInt(cl)
-  if contentLen < 0 or contentLen > MaxRequestBytes: raise newException(ValueError, "body too large")
-  if contentLen > 0: result.body = await c.recv(contentLen)
+    let headerLine = await connection.recvLine(maxLength = 8192)
+    if headerLine.len == 0 or headerLine == "\r\L": break
+    let colonPos = headerLine.find(':')
+    if colonPos <= 0: continue
+    result.headers.add (headerLine[0 ..< colonPos].strip(), headerLine[colonPos + 1 .. ^1].strip())
+  let contentLengthHeader = result.header("Content-Length")
+  if contentLengthHeader.len > 0: contentLength = parseInt(contentLengthHeader)
+  if contentLength < 0 or contentLength > MaxRequestBytes: raise newException(ValueError, "body too large")
+  if contentLength > 0: result.body = await connection.recv(contentLength)
 
-proc bearerApp(r: Request): string =
-  let h = r.header("Authorization")
-  if h.len > 7 and h[0 ..< 7].toLowerAscii == "bearer ": appForToken(h[7 .. ^1].strip())
+proc bearerApp(request: Request): string =
+  let authorization = request.header("Authorization")
+  if authorization.len > 7 and authorization[0 ..< 7].toLowerAscii == "bearer ": appForToken(authorization[7 .. ^1].strip())
   else: ""
 
-proc serveHttp(c: AsyncSocket) {.async.} =
-  let ip = peerIp(c)
+proc serveHttp(connection: AsyncSocket) {.async.} =
+  let clientIp = peerIp(connection)
   if activeHttp >= MaxHttpConns:
-    logConnFailure(ip, "too many open connections (" & $MaxHttpConns & ")", rejected = true)
-    try: await c.reply(503, "Service Unavailable", $fail("too many connections"))
+    logConnFailure(clientIp, "too many open connections (" & $MaxHttpConns & ")", rejected = true)
+    try: await connection.reply(503, "Service Unavailable", $fail("too many connections"))
     except CatchableError: discard
-    c.close()
+    connection.close()
     return
   inc activeHttp
   var label = ""
-  var started = 0.0
+  var streamStartedAt = 0.0
   try:
-    let rf = readRequest(c)
-    if not await withTimeout(rf, ReadTimeoutMs):
-      logConnFailure(ip, "no request within " & $(ReadTimeoutMs div 1000) & " s")
+    let requestFuture = readRequest(connection)
+    if not await withTimeout(requestFuture, ReadTimeoutMs):
+      logConnFailure(clientIp, "no request within " & $(ReadTimeoutMs div 1000) & " s")
       return
-    let r = rf.read()
-    if r.meth == "GET" and r.path == "/health":
-      await c.reply(200, "OK", $(%*{"ok": true, "service": ServiceName}))
+    let request = requestFuture.read()
+    if request.httpMethod == "GET" and request.path == "/health":
+      await connection.reply(200, "OK", $(%*{"ok": true, "service": ServiceName}))
       return
-    let appId = r.bearerApp()
+    let appId = request.bearerApp()
     if appId.len == 0:
-      logConnFailure(ip, "missing or invalid token (" & r.meth & " " & r.path & ")", rejected = true)
-      await c.reply(401, "Unauthorized", $fail("missing or invalid bearer token"))
+      logConnFailure(clientIp, "missing or invalid token (" & request.httpMethod & " " & request.path & ")", rejected = true)
+      await connection.reply(401, "Unauthorized", $fail("missing or invalid bearer token"))
       return
-    if r.meth == "POST" and r.path == "/rpc":
-      var resp: JsonNode
-      try: resp = handle(parseJson(r.body), appId, remote = true)
-      except JsonParsingError, ValueError: resp = fail("request is not valid JSON")
-      except CatchableError as e:
-        logLine("request failed: " & e.msg, lvError)
-        resp = fail("internal error")
-      await c.reply(200, "OK", $resp)
-    elif r.meth == "GET" and r.path == "/events":
-      var after = storeCursor(appId).acked
-      for (k, v) in decodeQuery(r.query):
-        if k == "after_id": after = parseBiggestInt(v)
-      let lastId = r.header("Last-Event-ID")
-      if lastId.len > 0: after = max(after, parseBiggestInt(lastId))
-      await c.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n" &
+    if request.httpMethod == "POST" and request.path == "/rpc":
+      var response: JsonNode
+      try: response = handle(parseJson(request.body), appId, remote = true)
+      except JsonParsingError, ValueError: response = fail("request is not valid JSON")
+      except CatchableError as error:
+        logLine("request failed: " & error.msg, lvError)
+        response = fail("internal error")
+      await connection.reply(200, "OK", $response)
+    elif request.httpMethod == "GET" and request.path == "/events":
+      var afterId = storeCursor(appId).acked
+      for (paramName, paramValue) in decodeQuery(request.query):
+        if paramName == "after_id": afterId = parseBiggestInt(paramValue)
+      let lastEventId = request.header("Last-Event-ID")
+      if lastEventId.len > 0: afterId = max(afterId, parseBiggestInt(lastEventId))
+      await connection.send("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nCache-Control: no-cache\r\n" &
                    "Connection: close\r\nX-Accel-Buffering: no\r\n\r\nretry: 5000\n\n")
-      label = appId & "@" & ip
-      started = epochTime()
+      label = appId & "@" & clientIp
+      streamStartedAt = epochTime()
       logLine(label & ": push stream opened")
-      await watchLoop(label, appId, after,
-                      proc(e: JsonNode): Future[void] =
-                        c.send("event: new_articles\nid: " & $e["latest_id"].getBiggestInt() & "\ndata: " & $e & "\n\n"),
-                      proc(): Future[void] = c.send(": ping\n\n"))
+      await watchLoop(label, appId, afterId,
+                      proc(event: JsonNode): Future[void] =
+                        connection.send("event: new_articles\nid: " & $event["latest_id"].getBiggestInt() & "\ndata: " & $event & "\n\n"),
+                      proc(): Future[void] = connection.send(": ping\n\n"))
     else:
-      await c.reply(404, "Not Found", $fail("not found"))
-  except CatchableError as e:
+      await connection.reply(404, "Not Found", $fail("not found"))
+  except CatchableError as error:
     # client went away (also the normal end of a push stream), or sent garbage
-    if label.len == 0: logConnFailure(ip, e.msg)
-    try: await c.reply(400, "Bad Request", $fail(e.msg))
+    if label.len == 0: logConnFailure(clientIp, error.msg)
+    try: await connection.reply(400, "Bad Request", $fail(error.msg))
     except CatchableError: discard
   finally:
     dec activeHttp
-    if label.len > 0: logLine(label & ": push stream closed after " & $int(epochTime() - started) & " s")
-    c.close()
+    if label.len > 0: logLine(label & ": push stream closed after " & $int(epochTime() - streamStartedAt) & " s")
+    connection.close()
 
 proc runHttp(host: string, port: int, certFile, keyFile: string) {.async.} =
-  let ctx = if certFile.len > 0: newContext(certFile = certFile, keyFile = keyFile) else: nil
-  let s = newAsyncSocket()
-  s.setSockOpt(OptReuseAddr, true)
-  s.bindAddr(Port(port), host)
-  s.listen()
-  logLine("listening on " & (if ctx != nil: "https://" else: "http://") & host & ":" & $port)
+  let tlsContext = if certFile.len > 0: newContext(certFile = certFile, keyFile = keyFile) else: nil
+  let listener = newAsyncSocket()
+  listener.setSockOpt(OptReuseAddr, true)
+  listener.bindAddr(Port(port), host)
+  listener.listen()
+  logLine("listening on " & (if tlsContext != nil: "https://" else: "http://") & host & ":" & $port)
   while true:
-    let c = await s.accept()
-    if ctx != nil: ctx.wrapConnectedSocket(c, handshakeAsServer) # handshake happens on first read; failures end in serveHttp's except
-    asyncCheck serveHttp(c)
+    let connection = await listener.accept()
+    if tlsContext != nil: tlsContext.wrapConnectedSocket(connection, handshakeAsServer) # handshake happens on first read; failures end in serveHttp's except
+    asyncCheck serveHttp(connection)
 
 # -- Entry ---------------------------------------------------------------------------------------
 
@@ -244,15 +244,15 @@ proc runServers*(unixPath, httpHost: string, httpPort: int, certFile = "", keyFi
   asyncCheck runUnix(unixPath)
   if httpPort > 0: asyncCheck runHttp(httpHost, httpPort, certFile, keyFile)
   sdNotify("READY=1") # both listeners are bound here: a failed bind would already have raised from asyncCheck
-  let beatMs = watchdogIntervalMs()
-  if beatMs > 0:
-    addTimer(beatMs, false, proc (fd: AsyncFD): bool {.closure, gcsafe.} =
+  let watchdogBeatMs = watchdogIntervalMs()
+  if watchdogBeatMs > 0:
+    addTimer(watchdogBeatMs, false, proc (asyncFd: AsyncFD): bool {.closure, gcsafe.} =
       if schedulerHealthy(): sdNotify("WATCHDOG=1")
       else: logLine("watchdog: scheduler has been busy too long, withholding the ping", lvError)
       false)
   # wake on stop through its eventfd instead of polling for the flag
   register(AsyncFD(stopFdValue()))
-  addRead(AsyncFD(stopFdValue()), proc (fd: AsyncFD): bool {.closure, gcsafe.} = true)
+  addRead(AsyncFD(stopFdValue()), proc (asyncFd: AsyncFD): bool {.closure, gcsafe.} = true)
   while not stopping():
     poll(-1)
   removeFile(unixPath)
