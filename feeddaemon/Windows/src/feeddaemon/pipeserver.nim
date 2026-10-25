@@ -40,76 +40,76 @@ var
   threads: array[PoolSize, Thread[int]]
 
 proc createInstance(first: bool): HANDLE =
-  var sd: PSECURITY_DESCRIPTOR
-  var sa = SECURITY_ATTRIBUTES(nLength: DWORD(sizeof(SECURITY_ATTRIBUTES)), bInheritHandle: FALSE)
-  if ConvertStringSecurityDescriptorToSecurityDescriptorW(PipeSddl, SDDL_REVISION_1, addr sd, nil) != 0:
-    sa.lpSecurityDescriptor = sd
+  var securityDescriptor: PSECURITY_DESCRIPTOR
+  var securityAttributes = SECURITY_ATTRIBUTES(nLength: DWORD(sizeof(SECURITY_ATTRIBUTES)), bInheritHandle: FALSE)
+  if ConvertStringSecurityDescriptorToSecurityDescriptorW(PipeSddl, SDDL_REVISION_1, addr securityDescriptor, nil) != 0:
+    securityAttributes.lpSecurityDescriptor = securityDescriptor
   defer:
-    if sd != nil: discard LocalFree(cast[HLOCAL](sd))
+    if securityDescriptor != nil: discard LocalFree(cast[HLOCAL](securityDescriptor))
   var openMode = DWORD(PIPE_ACCESS_DUPLEX or FILE_FLAG_OVERLAPPED)
   if first: openMode = openMode or DWORD(FILE_FLAG_FIRST_PIPE_INSTANCE)
   CreateNamedPipeW(pipeName(), openMode,
                    PIPE_TYPE_MESSAGE or PIPE_READMODE_MESSAGE or PIPE_WAIT or PIPE_REJECT_REMOTE_CLIENTS,
                    PIPE_UNLIMITED_INSTANCES, MaxRequestBytes, MaxRequestBytes, 0,
-                   (if sa.lpSecurityDescriptor != nil: addr sa else: nil))
+                   (if securityAttributes.lpSecurityDescriptor != nil: addr securityAttributes else: nil))
 
 # -- Overlapped I/O with a timeout and a stop check -----------------------------
 
-proc finishIo(pipe: HANDLE, ov: var OVERLAPPED, started: bool, timeoutMs: DWORD): int =
+proc finishIo(pipe: HANDLE, overlapped: var OVERLAPPED, started: bool, timeoutMs: DWORD): int =
   ## Bytes transferred, or -1 on timeout / stop / error (the pending I/O is cancelled first).
   if not started and GetLastError() != ERROR_IO_PENDING: return -1
-  let handles = [stopEvent, ov.hEvent]
-  let rc = WaitForMultipleObjects(2, cast[ptr HANDLE](unsafeAddr handles[0]), FALSE, timeoutMs)
-  var n: DWORD
-  if rc == WAIT_OBJECT_0 + 1:
-    if GetOverlappedResult(pipe, addr ov, addr n, FALSE) != 0: return int(n)
+  let handles = [stopEvent, overlapped.hEvent]
+  let waitResult = WaitForMultipleObjects(2, cast[ptr HANDLE](unsafeAddr handles[0]), FALSE, timeoutMs)
+  var bytesTransferred: DWORD
+  if waitResult == WAIT_OBJECT_0 + 1:
+    if GetOverlappedResult(pipe, addr overlapped, addr bytesTransferred, FALSE) != 0: return int(bytesTransferred)
     return -1
-  discard CancelIoEx(pipe, addr ov)
-  discard GetOverlappedResult(pipe, addr ov, addr n, TRUE)
+  discard CancelIoEx(pipe, addr overlapped)
+  discard GetOverlappedResult(pipe, addr overlapped, addr bytesTransferred, TRUE)
   -1
 
-proc readRequest(pipe: HANDLE, ev: HANDLE, buf: var string, err: var string): string =
+proc readRequest(pipe: HANDLE, completionEvent: HANDLE, requestBuffer: var string, errorMessage: var string): string =
   ## `buf` is the worker's own MaxRequestBytes buffer, reused for every request.
-  var ov = OVERLAPPED(hEvent: ev)
-  discard ResetEvent(ev)
-  var got: DWORD
-  let started = ReadFile(pipe, addr buf[0], DWORD(buf.len), addr got, addr ov) != 0
-  let n = if started: int(got) else: finishIo(pipe, ov, false, IoTimeoutMs)
-  if n < 0:
-    err = "no request received"
+  var overlapped = OVERLAPPED(hEvent: completionEvent)
+  discard ResetEvent(completionEvent)
+  var bytesRead: DWORD
+  let started = ReadFile(pipe, addr requestBuffer[0], DWORD(requestBuffer.len), addr bytesRead, addr overlapped) != 0
+  let byteCount = if started: int(bytesRead) else: finishIo(pipe, overlapped, false, IoTimeoutMs)
+  if byteCount < 0:
+    errorMessage = "no request received"
     return ""
-  buf[0 ..< n]
+  requestBuffer[0 ..< byteCount]
 
-proc writeResponse(pipe: HANDLE, ev: HANDLE, msg: string) =
-  var ov = OVERLAPPED(hEvent: ev)
-  discard ResetEvent(ev)
-  var put: DWORD
-  let started = WriteFile(pipe, unsafeAddr msg[0], DWORD(msg.len), addr put, addr ov) != 0
-  if not started: discard finishIo(pipe, ov, false, IoTimeoutMs)
+proc writeResponse(pipe: HANDLE, completionEvent: HANDLE, msg: string) =
+  var overlapped = OVERLAPPED(hEvent: completionEvent)
+  discard ResetEvent(completionEvent)
+  var bytesWritten: DWORD
+  let started = WriteFile(pipe, unsafeAddr msg[0], DWORD(msg.len), addr bytesWritten, addr overlapped) != 0
+  if not started: discard finishIo(pipe, overlapped, false, IoTimeoutMs)
   discard FlushFileBuffers(pipe)
 
 # -- Request handling ---------------------------------------------------------------
 
 proc fail(msg: string): JsonNode = %*{"ok": false, "error": msg}
 
-proc validAppId(s: string): bool =
-  if s.len < 1 or s.len > 32 or s[0] notin {'a'..'z'}: return false
-  for c in s:
-    if c notin {'a'..'z', '0'..'9', '_', '-'}: return false
+proc validAppId(appId: string): bool =
+  if appId.len < 1 or appId.len > 32 or appId[0] notin {'a'..'z'}: return false
+  for character in appId:
+    if character notin {'a'..'z', '0'..'9', '_', '-'}: return false
   true
 
-proc validLocalPath(p: string): bool =
+proc validLocalPath(path: string): bool =
   ## Absolute path on a local drive ("C:\..."); no UNC / device paths, no ".." steps.
-  p.len >= 4 and p[0] in {'A'..'Z', 'a'..'z'} and p[1] == ':' and p[2] in {'\\', '/'} and
-    not p.contains("..") and '\0' notin p
+  path.len >= 4 and path[0] in {'A'..'Z', 'a'..'z'} and path[1] == ':' and path[2] in {'\\', '/'} and
+    not path.contains("..") and '\0' notin path
 
 proc canWriteDir(dir: string): bool =
   ## Under the caller's impersonation: can it create a file in `dir`?
   let probe = dir / ".feeddaemon.probe"
-  let h = CreateFileW(probe, GENERIC_WRITE, 0, nil, CREATE_ALWAYS,
+  let probeHandle = CreateFileW(probe, GENERIC_WRITE, 0, nil, CREATE_ALWAYS,
                       FILE_ATTRIBUTE_NORMAL or FILE_FLAG_DELETE_ON_CLOSE, 0)
-  if h == INVALID_HANDLE_VALUE: return false
-  discard CloseHandle(h)
+  if probeHandle == INVALID_HANDLE_VALUE: return false
+  discard CloseHandle(probeHandle)
   true
 
 proc callerSid(pipe: HANDLE): string =
@@ -145,7 +145,7 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
       if maxAge < 1: maxAge = readMaxAgeDays(workDir)
       if feedsFile.len > 0 and storeSubCount(appId) == 0:
         try: imported = loadFeedList(feedsFile)
-        except CatchableError as e: problem = "feeds_file unreadable: " & e.msg
+        except CatchableError as failure: problem = "feeds_file unreadable: " & failure.msg
   if problem.len > 0:
     discard CloseHandle(token)
     return fail(problem)
@@ -155,9 +155,9 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
   if imported.len > 0:
     discard storeSetSubs(appId, imported[0 ..< min(imported.len, MaxFeedsPerApp)], interval)
   logLine("registered " & appId & " (" & workDir & ", every " & $interval & " min, " & $storeSubCount(appId) & " feed(s))")
-  let c = storeCursor(appId)
+  let cursor = storeCursor(appId)
   result = %*{"ok": true, "app_id": appId, "interval_minutes": interval, "feeds": storeSubCount(appId),
-              "delivered_up_to": c.delivered, "acked_up_to": c.acked}
+              "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked}
   if notifyName.len > 0: result["notify_event"] = %notifyName
 
 proc feedStatus(): Table[string, FeedState] =
@@ -166,32 +166,32 @@ proc feedStatus(): Table[string, FeedState] =
 
 proc listFeeds(appId: string): JsonNode =
   let states = feedStatus()
-  var arr = newJArray()
-  for s in storeListSubs(appId):
-    var n = %*{"url": s.url, "name": s.name, "interval_minutes": s.intervalMin, "articles": s.articles,
-               "last_fetch": (if s.lastFetch > 0: fromUnix(s.lastFetch).utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: "")}
-    if s.url in states:
-      let st = states[s.url]
-      n["http_status"] = %st.lastStatus
-      n["consecutive_errors"] = %st.consecutiveErrorCount
-      n["disabled"] = %st.disabled
-    arr.add n
-  %*{"ok": true, "feeds": arr}
+  var feedsJson = newJArray()
+  for subscription in storeListSubs(appId):
+    var feedJson = %*{"url": subscription.url, "name": subscription.name, "interval_minutes": subscription.intervalMin, "articles": subscription.articles,
+                       "last_fetch": (if subscription.lastFetch > 0: fromUnix(subscription.lastFetch).utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: "")}
+    if subscription.url in states:
+      let feedState = states[subscription.url]
+      feedJson["http_status"] = %feedState.lastStatus
+      feedJson["consecutive_errors"] = %feedState.consecutiveErrorCount
+      feedJson["disabled"] = %feedState.disabled
+    feedsJson.add feedJson
+  %*{"ok": true, "feeds": feedsJson}
 
-proc kindOf(n: JsonNode): JsonNodeKind =
+proc kindOf(node: JsonNode): JsonNodeKind =
   ## req{"x"}.kind dereferences nil (SIGSEGV) when the key is absent; this answers JNull instead.
-  if n == nil: JNull else: n.kind
+  if node == nil: JNull else: node.kind
 
 proc doSetFeeds(appId: string, req: JsonNode, interval: int): JsonNode =
   if kindOf(req{"feeds"}) != JArray: return fail("feeds must be an array")
   var specs: seq[SubSpec]
-  for f in req["feeds"]:
-    var s: SubSpec
-    if specFromJson(f, s): specs.add s
+  for feedJson in req["feeds"]:
+    var spec: SubSpec
+    if specFromJson(feedJson, spec): specs.add spec
   if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-  let r = storeSetSubs(appId, specs, interval)
+  let changes = storeSetSubs(appId, specs, interval)
   scheduleDeliver(appId)
-  %*{"ok": true, "added": r.added, "removed": r.removed, "feeds": specs.len}
+  %*{"ok": true, "added": changes.added, "removed": changes.removed, "feeds": specs.len}
 
 proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   var req: JsonNode
@@ -208,11 +208,11 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   if action == "get_config":
     return %*{"ok": true, "retention_days": retentionDays(), "max_retention_days": MaxRetentionDays}
   if action == "set_config":
-    let v = req{"retention_days"}
-    if v == nil or v.kind != JInt or v.getInt() < 1 or v.getInt() > MaxRetentionDays:
+    let retentionJson = req{"retention_days"}
+    if retentionJson == nil or retentionJson.kind != JInt or retentionJson.getInt() < 1 or retentionJson.getInt() > MaxRetentionDays:
       return fail("retention_days must be an integer between 1 and " & $MaxRetentionDays)
-    try: setRetentionDays(v.getInt())
-    except CatchableError as e: return fail("could not write config.json: " & e.msg)
+    try: setRetentionDays(retentionJson.getInt())
+    except CatchableError as failure: return fail("could not write config.json: " & failure.msg)
     storePrune()
     return %*{"ok": true, "retention_days": retentionDays()}
   if appId.len == 0: return fail("app_id required")
@@ -238,50 +238,50 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   of "list_feeds": listFeeds(appId)
   of "ack":
     if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
-    let c = storeAck(appId, req["up_to_id"].getBiggestInt())
+    let cursor = storeAck(appId, req["up_to_id"].getBiggestInt())
     storePruneAcked()
-    %*{"ok": true, "acked_up_to": c.acked, "delivered_up_to": c.delivered}
+    %*{"ok": true, "acked_up_to": cursor.acked, "delivered_up_to": cursor.delivered}
   of "refresh":
     if requestRefresh(appId) > 0: %*{"ok": true} else: fail("no matching registered app")
   else: fail("unknown action")
 
 # -- Pool ---------------------------------------------------------------------------
 
-proc serveLoop(idx: int) =
-  let ev = CreateEventW(nil, TRUE, FALSE, nil)
-  defer: discard CloseHandle(ev)
+proc serveLoop(workerIndex: int) =
+  let ioEvent = CreateEventW(nil, TRUE, FALSE, nil)
+  defer: discard CloseHandle(ioEvent)
   var reqBuf = newStringUninit(MaxRequestBytes) # never zeroed, so its untouched pages stay free
   var pipe = firstInstance # worker 0 starts on the instance created (and verified) synchronously
-  if idx != 0 or pipe == INVALID_HANDLE_VALUE: pipe = createInstance(false)
+  if workerIndex != 0 or pipe == INVALID_HANDLE_VALUE: pipe = createInstance(false)
   while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0:
     if pipe == INVALID_HANDLE_VALUE:
       logLine("CreateNamedPipe failed, error " & $GetLastError())
       if WaitForSingleObject(stopEvent, 2000) == WAIT_OBJECT_0: break
       pipe = createInstance(false)
       continue
-    var ov = OVERLAPPED(hEvent: ev)
-    discard ResetEvent(ev)
-    var connected = ConnectNamedPipe(pipe, addr ov) != 0
-    let err = GetLastError()
+    var overlapped = OVERLAPPED(hEvent: ioEvent)
+    discard ResetEvent(ioEvent)
+    var connected = ConnectNamedPipe(pipe, addr overlapped) != 0
+    let connectError = GetLastError()
     if not connected:
-      if err == ERROR_PIPE_CONNECTED: connected = true
-      elif err == ERROR_IO_PENDING:
-        let handles = [stopEvent, ev]
+      if connectError == ERROR_PIPE_CONNECTED: connected = true
+      elif connectError == ERROR_IO_PENDING:
+        let handles = [stopEvent, ioEvent]
         if WaitForMultipleObjects(2, cast[ptr HANDLE](unsafeAddr handles[0]), FALSE, INFINITE) == WAIT_OBJECT_0 + 1:
           connected = true
         else:
-          discard CancelIoEx(pipe, addr ov)
+          discard CancelIoEx(pipe, addr overlapped)
     if connected:
-      var e = ""
-      let raw = readRequest(pipe, ev, reqBuf, e)
-      var resp: JsonNode
-      if raw.len == 0: resp = fail(e)
+      var errorMessage = ""
+      let raw = readRequest(pipe, ioEvent, reqBuf, errorMessage)
+      var response: JsonNode
+      if raw.len == 0: response = fail(errorMessage)
       else:
-        try: resp = dispatch(pipe, raw)
-        except CatchableError as ex:
-          logLine("request failed: " & ex.msg)
-          resp = fail("internal error")
-      try: writeResponse(pipe, ev, $resp)
+        try: response = dispatch(pipe, raw)
+        except CatchableError as failure:
+          logLine("request failed: " & failure.msg)
+          response = fail("internal error")
+      try: writeResponse(pipe, ioEvent, $response)
       except CatchableError: discard
     discard DisconnectNamedPipe(pipe)
     discard CloseHandle(pipe)
@@ -289,9 +289,9 @@ proc serveLoop(idx: int) =
     if WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0: pipe = createInstance(false)
   if pipe != INVALID_HANDLE_VALUE: discard CloseHandle(pipe)
 
-proc workerMain(idx: int) {.thread.} =
+proc workerMain(workerIndex: int) {.thread.} =
   {.cast(gcsafe).}:
-    serveLoop(idx)
+    serveLoop(workerIndex)
 
 proc startPipeServer*(): bool =
   ## False if the pipe name is already taken (another instance, or a squatter).
@@ -299,7 +299,7 @@ proc startPipeServer*(): bool =
   if firstInstance == INVALID_HANDLE_VALUE:
     logLine("cannot create " & pipeName() & ", error " & $GetLastError())
     return false
-  for i in 0 ..< PoolSize: createThread(threads[i], workerMain, i)
+  for workerIndex in 0 ..< PoolSize: createThread(threads[workerIndex], workerMain, workerIndex)
   true
 
 proc stopPipeServer*() =

@@ -48,9 +48,9 @@ const
   IdDlgToken = 203
   IdDlgInsecure = 204
   RpcTimeoutMs = 6000
-  TabStripH = 30 # tab strip height incl. gap; everything else sits below it
-  SplitH = 10 # draggable gap between the programs list and the button row
-  MinListH = 60
+  TabStripHeight = 30 # tab strip height incl. gap; everything else sits below it
+  SplitterHeight = 10 # draggable gap between the programs list and the button row
+  MinListHeight = 60
 
 type
   ServiceState = enum ssMissing, ssStopped, ssStarting, ssRunning, ssStopping, ssUnknown
@@ -63,7 +63,7 @@ type
 
 var
   gMain: HWND
-  gAppsH = 0 # user-chosen height of the programs list; 0 = automatic
+  gAppsListHeight = 0 # user-chosen height of the programs list; 0 = automatic
   gDragging = false
   gFont: HFONT
   gThread: Thread[PollArg]
@@ -87,16 +87,16 @@ var
 # -- Service state --------------------------------------------------------------------
 
 proc queryService(): ServiceState =
-  let scm = OpenSCManagerW(nil, nil, SC_MANAGER_CONNECT)
-  if scm == 0: return ssUnknown
-  defer: discard CloseServiceHandle(scm)
-  let svc = OpenServiceW(scm, ServiceName, SERVICE_QUERY_STATUS)
-  if svc == 0:
+  let serviceManager = OpenSCManagerW(nil, nil, SC_MANAGER_CONNECT)
+  if serviceManager == 0: return ssUnknown
+  defer: discard CloseServiceHandle(serviceManager)
+  let serviceHandle = OpenServiceW(serviceManager, ServiceName, SERVICE_QUERY_STATUS)
+  if serviceHandle == 0:
     return if GetLastError() == ERROR_SERVICE_DOES_NOT_EXIST: ssMissing else: ssUnknown
-  defer: discard CloseServiceHandle(svc)
-  var st: SERVICE_STATUS
-  if QueryServiceStatus(svc, addr st) == 0: return ssUnknown
-  case st.dwCurrentState
+  defer: discard CloseServiceHandle(serviceHandle)
+  var serviceStatus: SERVICE_STATUS
+  if QueryServiceStatus(serviceHandle, addr serviceStatus) == 0: return ssUnknown
+  case serviceStatus.dwCurrentState
   of SERVICE_RUNNING: ssRunning
   of SERVICE_STOPPED: ssStopped
   of SERVICE_START_PENDING: ssStarting
@@ -104,28 +104,28 @@ proc queryService(): ServiceState =
   else: ssUnknown
 
 proc dataDir(): string =
-  let d = getEnv("FEEDDAEMON_DATA")
-  if d.len > 0: d else: getEnv("ProgramData", r"C:\ProgramData") / "FeedDaemon"
+  let overrideDir = getEnv("FEEDDAEMON_DATA")
+  if overrideDir.len > 0: overrideDir else: getEnv("ProgramData", r"C:\ProgramData") / "FeedDaemon"
 
 proc daemonExe(): string = getAppDir() / "feeddaemon.exe"
 
 proc elevated(hwnd: HWND, exe, args: string) =
   ## Runs a hidden helper through the UAC prompt; the next poll shows the new service state.
-  let r = ShellExecuteW(hwnd, "runas", exe, args, nil, SW_HIDE)
-  if cast[int](r) <= 32 and cast[int](r) != SE_ERR_ACCESSDENIED: # 5 = the user declined the prompt
+  let shellResult = ShellExecuteW(hwnd, "runas", exe, args, nil, SW_HIDE)
+  if cast[int](shellResult) <= 32 and cast[int](shellResult) != SE_ERR_ACCESSDENIED: # 5 = the user declined the prompt
     discard MessageBoxW(hwnd, "Could not start: " & exe, Title, MB_OK or MB_ICONERROR)
 
 proc doServiceAction(hwnd: HWND, id: int) =
-  let sc = getEnv("SystemRoot", r"C:\Windows") / "System32" / "sc.exe"
+  let scExePath = getEnv("SystemRoot", r"C:\Windows") / "System32" / "sc.exe"
   case id
-  of IdStart: elevated(hwnd, sc, "start " & ServiceName)
-  of IdStop: elevated(hwnd, sc, "stop " & ServiceName)
+  of IdStart: elevated(hwnd, scExePath, "start " & ServiceName)
+  of IdStop: elevated(hwnd, scExePath, "stop " & ServiceName)
   of IdInstall, IdUninstall:
     if not fileExists(daemonExe()):
       discard MessageBoxW(hwnd, "feeddaemon.exe not found next to " & getAppFilename(), Title, MB_OK or MB_ICONERROR)
       return
     if id == IdInstall:
-      elevated(hwnd, "cmd.exe", "/c \"\"" & daemonExe() & "\" install && \"" & sc & "\" start " & ServiceName & "\"")
+      elevated(hwnd, "cmd.exe", "/c \"\"" & daemonExe() & "\" install && \"" & scExePath & "\" start " & ServiceName & "\"")
     else:
       if MessageBoxW(hwnd, "Stop and remove the FeedDaemon service?", Title, MB_YESNO or MB_ICONQUESTION) == IDYES:
         elevated(hwnd, daemonExe(), "uninstall")
@@ -133,13 +133,13 @@ proc doServiceAction(hwnd: HWND, id: int) =
 
 # -- Background polling ----------------------------------------------------------------
 
-proc remoteCall(r: Remote, req: JsonNode): JsonNode {.gcsafe.} =
+proc remoteCall(remote: Remote, req: JsonNode): JsonNode {.gcsafe.} =
   ## POST <url>/rpc with the bearer token; a transport error counts as "daemon not reachable".
   var session: HttpSession
   try:
     session = openSession("FeedDaemonCtl/0.1")
-    let response = httpPostJson(session, r.url.strip(chars = {'/'}, leading = false) & "/rpc",
-      RpcTimeoutMs, $req, r.token, r.insecure)
+    let response = httpPostJson(session, remote.url.strip(chars = {'/'}, leading = false) & "/rpc",
+      RpcTimeoutMs, $req, remote.token, remote.insecure)
     if response.statusCode == 401: return %*{"ok": false, "error": "invalid or missing token"}
     try:
       result = parseJson(response.body)
@@ -151,33 +151,33 @@ proc remoteCall(r: Remote, req: JsonNode): JsonNode {.gcsafe.} =
   finally:
     if session != nil: closeSession(session)
 
-proc rpc(r: Remote, req: JsonNode): JsonNode {.gcsafe.} =
-  if r.url.len > 0: remoteCall(r, req) else: daemonCall(req)
+proc rpc(remote: Remote, req: JsonNode): JsonNode {.gcsafe.} =
+  if remote.url.len > 0: remoteCall(remote, req) else: daemonCall(req)
 
 proc pollMain(arg: PollArg) {.thread.} =
   {.cast(gcsafe).}:
-    let r = arg.remote
-    var res = %*{"reachable": false, "key": r.url}
-    let ping = rpc(r, %*{"action": "ping"})
+    let remote = arg.remote
+    var pollResult = %*{"reachable": false, "key": remote.url}
+    let ping = rpc(remote, %*{"action": "ping"})
     if ping.isOk:
-      res["reachable"] = %true
-      let cfg = rpc(r, %*{"action": "get_config"})
-      if cfg.isOk: res["retention_days"] = cfg["retention_days"]
+      pollResult["reachable"] = %true
+      let config = rpc(remote, %*{"action": "get_config"})
+      if config.isOk: pollResult["retention_days"] = config["retention_days"]
       if arg.refreshApp.len > 0:
-        discard rpc(r, %*{"action": "refresh", "app_id": arg.refreshApp})
-      let st = rpc(r, %*{"action": "status"})
-      var feeds = newJObject()
-      if st.isOk:
-        res["apps"] = st["apps"]
-        for a in st["apps"]:
-          let id = a{"app_id"}.getStr()
-          let lf = rpc(r, %*{"action": "list_feeds", "app_id": id})
-          if lf.isOk: feeds[id] = lf["feeds"]
-      res["feeds"] = feeds
+        discard rpc(remote, %*{"action": "refresh", "app_id": arg.refreshApp})
+      let statusReply = rpc(remote, %*{"action": "status"})
+      var feedsByApp = newJObject()
+      if statusReply.isOk:
+        pollResult["apps"] = statusReply["apps"]
+        for appJson in statusReply["apps"]:
+          let appId = appJson{"app_id"}.getStr()
+          let feedsReply = rpc(remote, %*{"action": "list_feeds", "app_id": appId})
+          if feedsReply.isOk: feedsByApp[appId] = feedsReply["feeds"]
+      pollResult["feeds"] = feedsByApp
     else:
-      res["error"] = %ping{"error"}.getStr()
+      pollResult["error"] = %ping{"error"}.getStr()
     withLock gLock:
-      gResult = $res
+      gResult = $pollResult
     gBusy.store(false)
     discard PostMessageW(gMain, UINT(WmPolled), 0, 0)
 
@@ -200,28 +200,28 @@ proc remotesFile(): string = getConfigDir() / "FeedDaemon" / "feeddaemonctl.json
 proc loadRemotes() =
   gRemotes = @[]
   try:
-    for d in parseFile(remotesFile()){"daemons"}.elems:
-      let r = Remote(name: d{"name"}.getStr(), url: d{"url"}.getStr(), token: d{"token"}.getStr(),
-                     insecure: d{"insecure"}.getBool())
-      if r.url.len > 0: gRemotes.add r
+    for daemonJson in parseFile(remotesFile()){"daemons"}.elems:
+      let remote = Remote(name: daemonJson{"name"}.getStr(), url: daemonJson{"url"}.getStr(), token: daemonJson{"token"}.getStr(),
+                     insecure: daemonJson{"insecure"}.getBool())
+      if remote.url.len > 0: gRemotes.add remote
   except CatchableError: discard
 
 proc saveRemotes(hwnd: HWND) =
-  var arr = newJArray()
-  for r in gRemotes:
-    arr.add %*{"name": r.name, "url": r.url, "token": r.token, "insecure": r.insecure}
+  var daemonsJson = newJArray()
+  for remote in gRemotes:
+    daemonsJson.add %*{"name": remote.name, "url": remote.url, "token": remote.token, "insecure": remote.insecure}
   try:
     createDir(remotesFile().parentDir)
-    writeFile(remotesFile(), pretty(%*{"daemons": arr}))
-  except CatchableError as e:
-    discard MessageBoxW(hwnd, "Could not save the daemon list: " & e.msg, Title, MB_OK or MB_ICONERROR)
+    writeFile(remotesFile(), pretty(%*{"daemons": daemonsJson}))
+  except CatchableError as failure:
+    discard MessageBoxW(hwnd, "Could not save the daemon list: " & failure.msg, Title, MB_OK or MB_ICONERROR)
 
 # -- Controls --------------------------------------------------------------------------
 
 proc ctl(id: int): HWND = GetDlgItem(gMain, int32(id))
 
-proc makeChild(cls, text: string, id: int, style: DWORD, ex: DWORD = 0): HWND =
-  result = CreateWindowExW(ex, cls, text, WS_CHILD or WS_VISIBLE or style, 0, 0, 10, 10, gMain, HMENU(id),
+proc makeChild(className, text: string, id: int, style: DWORD, extendedStyle: DWORD = 0): HWND =
+  result = CreateWindowExW(extendedStyle, className, text, WS_CHILD or WS_VISIBLE or style, 0, 0, 10, 10, gMain, HMENU(id),
                            GetModuleHandleW(nil), nil)
   discard SendMessageW(result, WM_SETFONT, WPARAM(gFont), LPARAM(TRUE))
 
@@ -229,10 +229,10 @@ proc makeList(id: int, cols: openArray[(string, int)]): HWND =
   result = makeChild("SysListView32", "", id, LVS_REPORT or LVS_SINGLESEL or LVS_SHOWSELALWAYS or WS_TABSTOP,
                      WS_EX_CLIENTEDGE)
   discard SendMessageW(result, LVM_SETEXTENDEDLISTVIEWSTYLE, 0, LPARAM(LVS_EX_FULLROWSELECT or LVS_EX_DOUBLEBUFFER))
-  for i, (name, width) in cols:
+  for columnIndex, (name, width) in cols:
     var text = +$name
-    var col = LVCOLUMNW(mask: LVCF_TEXT or LVCF_WIDTH, cx: int32(width), pszText: text)
-    discard SendMessageW(result, LVM_INSERTCOLUMNW, WPARAM(i), cast[LPARAM](addr col))
+    var column = LVCOLUMNW(mask: LVCF_TEXT or LVCF_WIDTH, cx: int32(width), pszText: text)
+    discard SendMessageW(result, LVM_INSERTCOLUMNW, WPARAM(columnIndex), cast[LPARAM](addr column))
 
 proc selectedRow(list: HWND): int =
   SendMessageW(list, LVM_GETNEXTITEM, WPARAM(-1), LPARAM(LVNI_SELECTED)).int
@@ -241,11 +241,11 @@ proc setRows(list: HWND, rows: seq[seq[string]], selectRow = -1) =
   gUpdating = true
   discard SendMessageW(list, WM_SETREDRAW, 0, 0)
   discard SendMessageW(list, LVM_DELETEALLITEMS, 0, 0)
-  for r, row in rows:
-    for c, cell in row:
+  for rowIndex, row in rows:
+    for columnIndex, cell in row:
       var text = +$cell
-      var item = LVITEMW(mask: LVIF_TEXT, iItem: int32(r), iSubItem: int32(c), pszText: text)
-      discard SendMessageW(list, if c == 0: LVM_INSERTITEMW else: LVM_SETITEMW, 0, cast[LPARAM](addr item))
+      var item = LVITEMW(mask: LVIF_TEXT, iItem: int32(rowIndex), iSubItem: int32(columnIndex), pszText: text)
+      discard SendMessageW(list, if columnIndex == 0: LVM_INSERTITEMW else: LVM_SETITEMW, 0, cast[LPARAM](addr item))
   if selectRow in 0 ..< rows.len:
     var item = LVITEMW(mask: LVIF_STATE, state: LVIS_SELECTED or LVIS_FOCUSED, stateMask: LVIS_SELECTED or LVIS_FOCUSED)
     discard SendMessageW(list, LVM_SETITEMSTATE, WPARAM(selectRow), cast[LPARAM](addr item))
@@ -253,9 +253,9 @@ proc setRows(list: HWND, rows: seq[seq[string]], selectRow = -1) =
   discard InvalidateRect(list, nil, TRUE)
   gUpdating = false
 
-proc elems(n: JsonNode): seq[JsonNode] =
+proc elems(node: JsonNode): seq[JsonNode] =
   ## `{}` yields nil for a missing key and iterating nil crashes
-  if n != nil and n.kind == JArray: n.elems else: @[]
+  if node != nil and node.kind == JArray: node.elems else: @[]
 
 proc localTime(iso: string): string =
   if iso.len == 0: return "-"
@@ -264,22 +264,22 @@ proc localTime(iso: string): string =
 
 proc fillFeeds() =
   var rows: seq[seq[string]]
-  for f in elems(gData{"feeds"}{gSelectedApp}):
+  for feedJson in elems(gData{"feeds"}{gSelectedApp}):
     let status =
-      if f{"disabled"}.getBool(): "disabled"
-      elif f{"consecutive_errors"}.getInt() > 0: "errors"
+      if feedJson{"disabled"}.getBool(): "disabled"
+      elif feedJson{"consecutive_errors"}.getInt() > 0: "errors"
       else: "ok"
-    rows.add @[f{"name"}.getStr(), f{"url"}.getStr(), localTime(f{"last_fetch"}.getStr()),
-               $f{"articles"}.getInt(), (if f.hasKey("http_status"): $f["http_status"].getInt() else: "-"),
-               $f{"consecutive_errors"}.getInt(), status]
+    rows.add @[feedJson{"name"}.getStr(), feedJson{"url"}.getStr(), localTime(feedJson{"last_fetch"}.getStr()),
+               $feedJson{"articles"}.getInt(), (if feedJson.hasKey("http_status"): $feedJson["http_status"].getInt() else: "-"),
+               $feedJson{"consecutive_errors"}.getInt(), status]
   setRows(ctl(IdFeeds), rows)
   SetWindowTextW(ctl(IdFeedsLabel), if gSelectedApp.len > 0: "Feeds of " & gSelectedApp else: "Feeds")
 
 proc serviceText(): string =
   let reachable = gData{"reachable"}.getBool()
   if gTab > 0:
-    let r = curRemote()
-    return "External daemon " & r.url & (
+    let remote = curRemote()
+    return "External daemon " & remote.url & (
       if reachable: " - reachable"
       elif gData{"error"}.getStr().len > 0: " - " & gData{"error"}.getStr()
       else: " - connecting...")
@@ -294,8 +294,8 @@ proc serviceText(): string =
   of ssUnknown: "Service state unknown" & (if reachable: " - daemon answers on the pipe" else: "")
 
 proc updateButtons() =
-  proc enable(id: int, on: bool) = discard EnableWindow(ctl(id), if on: TRUE else: FALSE)
-  proc show(id: int, on: bool) = discard ShowWindow(ctl(id), if on: SW_SHOW else: SW_HIDE)
+  proc enable(id: int, enabled: bool) = discard EnableWindow(ctl(id), if enabled: TRUE else: FALSE)
+  proc show(id: int, enabled: bool) = discard ShowWindow(ctl(id), if enabled: SW_SHOW else: SW_HIDE)
   let local = gTab == 0
   for id in [IdStart, IdStop, IdInstall, IdUninstall, IdLog, IdFolder]: show(id, local)
   for id in [IdEditDaemon, IdRemoveDaemon]: show(id, not local)
@@ -322,22 +322,22 @@ proc applyResult() =
     gRetLoaded = true
     SetWindowTextW(ctl(IdRetEdit), $gData["retention_days"].getInt())
   var rows: seq[seq[string]]
-  var sel = -1
-  var first = ""
-  for a in elems(gData{"apps"}):
-    let id = a{"app_id"}.getStr()
-    if first.len == 0: first = id
-    if id == gSelectedApp: sel = rows.len
-    rows.add @[id, (if a{"authorized"}.getBool(): "yes" else: "waiting for register"),
-               (if a{"running"}.getBool(): "fetching" else: a{"last_status"}.getStr()),
-               localTime(a{"last_run"}.getStr()), $a{"last_new"}.getInt(), $a{"feeds"}.getInt(),
-               $a{"delivered_up_to"}.getBiggestInt(), $a{"acked_up_to"}.getBiggestInt(), $a{"unacked"}.getBiggestInt(),
-               a{"work_dir"}.getStr()]
-  if sel < 0 and first.len > 0:
-    gSelectedApp = first
-    sel = 0
-  elif first.len == 0: gSelectedApp = ""
-  setRows(ctl(IdApps), rows, sel)
+  var selectedIndex = -1
+  var firstAppId = ""
+  for appJson in elems(gData{"apps"}):
+    let appId = appJson{"app_id"}.getStr()
+    if firstAppId.len == 0: firstAppId = appId
+    if appId == gSelectedApp: selectedIndex = rows.len
+    rows.add @[appId, (if appJson{"authorized"}.getBool(): "yes" else: "waiting for register"),
+               (if appJson{"running"}.getBool(): "fetching" else: appJson{"last_status"}.getStr()),
+               localTime(appJson{"last_run"}.getStr()), $appJson{"last_new"}.getInt(), $appJson{"feeds"}.getInt(),
+               $appJson{"delivered_up_to"}.getBiggestInt(), $appJson{"acked_up_to"}.getBiggestInt(), $appJson{"unacked"}.getBiggestInt(),
+               appJson{"work_dir"}.getStr()]
+  if selectedIndex < 0 and firstAppId.len > 0:
+    gSelectedApp = firstAppId
+    selectedIndex = 0
+  elif firstAppId.len == 0: gSelectedApp = ""
+  setRows(ctl(IdApps), rows, selectedIndex)
   fillFeeds()
   updateButtons()
   if gPendingRefresh.len > 0 or gPendingPoll:
@@ -348,77 +348,77 @@ proc applyResult() =
 
 var gSplitApps = 0 # actual programs-list height of the last layout
 
-proc layout(w, h: int) =
-  let m = 10
-  let bw = 110
-  let t = TabStripH
+proc layout(width, height: int) =
+  let margin = 10
+  let buttonWidth = 110
+  let tabOffset = TabStripHeight
   # one batched move: all controls are repositioned and repainted together (no flicker)
-  var dwp = BeginDeferWindowPos(24)
+  var deferredPositions = BeginDeferWindowPos(24)
   var moved: seq[HWND]
-  proc place(id, x, y, cw, ch: int) =
-    let hw = ctl(id)
-    var rc: RECT
-    discard GetWindowRect(hw, addr rc)
-    var tl = POINT(x: rc.left, y: rc.top)
-    discard ScreenToClient(gMain, addr tl)
-    if tl.x == int32(x) and tl.y == int32(y) and rc.right - rc.left == int32(cw) and rc.bottom - rc.top == int32(ch):
+  proc place(controlId, x, y, controlWidth, controlHeight: int) =
+    let controlHandle = ctl(controlId)
+    var windowRect: RECT
+    discard GetWindowRect(controlHandle, addr windowRect)
+    var topLeft = POINT(x: windowRect.left, y: windowRect.top)
+    discard ScreenToClient(gMain, addr topLeft)
+    if topLeft.x == int32(x) and topLeft.y == int32(y) and windowRect.right - windowRect.left == int32(controlWidth) and windowRect.bottom - windowRect.top == int32(controlHeight):
       return # unchanged: skip, so it is not repainted
-    moved.add hw
-    dwp = DeferWindowPos(dwp, hw, 0, int32(x), int32(y), int32(cw), int32(ch), SWP_NOZORDER or SWP_NOACTIVATE or SWP_NOCOPYBITS)
-  place(IdTab, m, m, w - 2 * m - 90, 26)
-  place(IdAddDaemon, w - m - 84, m, 84, 26)
-  place(IdService, m, m + t + 4, w - 4 * (bw + 6) - 2 * m, 22)
-  for i, id in [IdStart, IdStop, IdInstall, IdUninstall]:
-    place(id, w - m - (4 - i) * (bw + 6) + 6, m + t, bw, 26)
-  place(IdEditDaemon, w - m - 2 * (bw + 6) + 6, m + t, bw, 26)
-  place(IdRemoveDaemon, w - m - (bw + 6) + 6, m + t, bw, 26)
-  let avail = h - 2 * m - 26 - 22 - 22 - 32 - 8 - t
-  let maxApps = max(h - m - 126 - t - SplitH + 8 - 60, MinListH)
-  let appsH = if gAppsH > 0: clamp(gAppsH, MinListH, maxApps) else: max(avail div 3, 60)
-  place(IdAppsLabel, m, 44 + t, w - 2 * m, 18)
-  place(IdApps, m, 64 + t, w - 2 * m, appsH)
-  gSplitApps = appsH
-  let by = 64 + t + appsH + SplitH
-  place(IdSplit, m, 64 + t + appsH + SplitH div 2 - 1, w - 2 * m, 2)
-  place(IdRefresh, m, by, 150, 26)
-  place(IdLog, m + 156, by, 110, 26)
-  place(IdFolder, m + 272, by, 130, 26)
-  place(IdRetLabel, m + 420, by + 5, 190, 18)
-  place(IdRetEdit, m + 614, by + 2, 50, 22)
-  place(IdRetSave, m + 670, by, 70, 26)
-  place(IdFeedsLabel, m, by + 34, w - 2 * m, 18)
-  place(IdFeeds, m, by + 54, w - 2 * m, max(h - (by + 54) - m, 40))
-  if dwp != 0: discard EndDeferWindowPos(dwp)
-  for hw in moved: # repaint every moved control completely (no stale pixels, no vanished buttons)
-    discard RedrawWindow(hw, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN)
+    moved.add controlHandle
+    deferredPositions = DeferWindowPos(deferredPositions, controlHandle, 0, int32(x), int32(y), int32(controlWidth), int32(controlHeight), SWP_NOZORDER or SWP_NOACTIVATE or SWP_NOCOPYBITS)
+  place(IdTab, margin, margin, width - 2 * margin - 90, 26)
+  place(IdAddDaemon, width - margin - 84, margin, 84, 26)
+  place(IdService, margin, margin + tabOffset + 4, width - 4 * (buttonWidth + 6) - 2 * margin, 22)
+  for buttonIndex, controlId in [IdStart, IdStop, IdInstall, IdUninstall]:
+    place(controlId, width - margin - (4 - buttonIndex) * (buttonWidth + 6) + 6, margin + tabOffset, buttonWidth, 26)
+  place(IdEditDaemon, width - margin - 2 * (buttonWidth + 6) + 6, margin + tabOffset, buttonWidth, 26)
+  place(IdRemoveDaemon, width - margin - (buttonWidth + 6) + 6, margin + tabOffset, buttonWidth, 26)
+  let availableHeight = height - 2 * margin - 26 - 22 - 22 - 32 - 8 - tabOffset
+  let maxAppsHeight = max(height - margin - 126 - tabOffset - SplitterHeight + 8 - 60, MinListHeight)
+  let appsListHeight = if gAppsListHeight > 0: clamp(gAppsListHeight, MinListHeight, maxAppsHeight) else: max(availableHeight div 3, 60)
+  place(IdAppsLabel, margin, 44 + tabOffset, width - 2 * margin, 18)
+  place(IdApps, margin, 64 + tabOffset, width - 2 * margin, appsListHeight)
+  gSplitApps = appsListHeight
+  let buttonRowY = 64 + tabOffset + appsListHeight + SplitterHeight
+  place(IdSplit, margin, 64 + tabOffset + appsListHeight + SplitterHeight div 2 - 1, width - 2 * margin, 2)
+  place(IdRefresh, margin, buttonRowY, 150, 26)
+  place(IdLog, margin + 156, buttonRowY, 110, 26)
+  place(IdFolder, margin + 272, buttonRowY, 130, 26)
+  place(IdRetLabel, margin + 420, buttonRowY + 5, 190, 18)
+  place(IdRetEdit, margin + 614, buttonRowY + 2, 50, 22)
+  place(IdRetSave, margin + 670, buttonRowY, 70, 26)
+  place(IdFeedsLabel, margin, buttonRowY + 34, width - 2 * margin, 18)
+  place(IdFeeds, margin, buttonRowY + 54, width - 2 * margin, max(height - (buttonRowY + 54) - margin, 40))
+  if deferredPositions != 0: discard EndDeferWindowPos(deferredPositions)
+  for controlHandle in moved: # repaint every moved control completely (no stale pixels, no vanished buttons)
+    discard RedrawWindow(controlHandle, nil, 0, RDW_INVALIDATE or RDW_ALLCHILDREN)
 
 proc onSplitter(y: int): bool =
-  let top = 64 + TabStripH + gSplitApps
-  y >= top and y < top + SplitH
+  let top = 64 + TabStripHeight + gSplitApps
+  y >= top and y < top + SplitterHeight
 
-proc openPath(p: string) = discard ShellExecuteW(gMain, "open", p, nil, nil, SW_SHOWNORMAL)
+proc openPath(path: string) = discard ShellExecuteW(gMain, "open", path, nil, nil, SW_SHOWNORMAL)
 
 proc saveRetention(hwnd: HWND) =
-  var buf: array[16, WCHAR]
-  discard GetWindowTextW(ctl(IdRetEdit), addr buf[0], 16)
+  var textBuffer: array[16, WCHAR]
+  discard GetWindowTextW(ctl(IdRetEdit), addr textBuffer[0], 16)
   var days = 0
-  try: days = parseInt($cast[WideCString](addr buf[0]))
+  try: days = parseInt($cast[WideCString](addr textBuffer[0]))
   except ValueError: discard
   if days < 1 or days > 60:
     discard MessageBoxW(hwnd, "Please enter a number of days between 1 and 60.", Title, MB_OK or MB_ICONWARNING)
     return
-  let r = daemonCall(%*{"action": "set_config", "retention_days": days})
-  if r.isOk:
-    SetWindowTextW(ctl(IdRetEdit), $r{"retention_days"}.getInt(days))
+  let reply = daemonCall(%*{"action": "set_config", "retention_days": days})
+  if reply.isOk:
+    SetWindowTextW(ctl(IdRetEdit), $reply{"retention_days"}.getInt(days))
   else:
-    discard MessageBoxW(hwnd, "Could not save: " & r{"error"}.getStr("daemon not reachable"), Title, MB_OK or MB_ICONERROR)
+    discard MessageBoxW(hwnd, "Could not save: " & reply{"error"}.getStr("daemon not reachable"), Title, MB_OK or MB_ICONERROR)
 
-proc windowText(h: HWND): string =
-  let n = int(GetWindowTextLengthW(h))
-  if n == 0: return ""
-  var buf = newSeq[WCHAR](n + 1)
-  discard GetWindowTextW(h, addr buf[0], int32(n + 1))
-  $cast[WideCString](addr buf[0])
+proc windowText(window: HWND): string =
+  let textLength = int(GetWindowTextLengthW(window))
+  if textLength == 0: return ""
+  var textBuffer = newSeq[WCHAR](textLength + 1)
+  discard GetWindowTextW(window, addr textBuffer[0], int32(textLength + 1))
+  $cast[WideCString](addr textBuffer[0])
 
 var gDlgResult: Remote
 
@@ -428,17 +428,17 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     of WM_COMMAND:
       case int(LOWORD(wParam))
       of IDOK:
-        let r = Remote(name: windowText(GetDlgItem(hwnd, int32(IdDlgName))).strip(),
+        let remote = Remote(name: windowText(GetDlgItem(hwnd, int32(IdDlgName))).strip(),
                        url: windowText(GetDlgItem(hwnd, int32(IdDlgUrl))).strip(),
                        token: windowText(GetDlgItem(hwnd, int32(IdDlgToken))).strip(),
                        insecure: SendMessageW(GetDlgItem(hwnd, int32(IdDlgInsecure)), BM_GETCHECK, 0, 0) == BST_CHECKED)
-        if not (r.url.toLowerAscii.startsWith("http://") or r.url.toLowerAscii.startsWith("https://")):
+        if not (remote.url.toLowerAscii.startsWith("http://") or remote.url.toLowerAscii.startsWith("https://")):
           discard MessageBoxW(hwnd, "The URL must start with http:// or https://", Title, MB_OK or MB_ICONWARNING)
-        elif r.token.len == 0:
+        elif remote.token.len == 0:
           discard MessageBoxW(hwnd, "Please enter the token of the external daemon.", Title, MB_OK or MB_ICONWARNING)
         else:
-          gDlgResult = r
-          if gDlgResult.name.len == 0: gDlgResult.name = r.url.split("://")[^1].split('/')[0]
+          gDlgResult = remote
+          if gDlgResult.name.len == 0: gDlgResult.name = remote.url.split("://")[^1].split('/')[0]
           gDlgOk = true
           gDlgDone = true
       of IDCANCEL: gDlgDone = true
@@ -452,24 +452,24 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
 
 proc editDaemon(owner: HWND, initial: Remote, caption: string): bool =
   ## Modal dialog: name, URL, token, "accept untrusted certificate". The result lands in gDlgResult.
-  let inst = GetModuleHandleW(nil)
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
-  wc.lpfnWndProc = dlgProc
-  wc.hInstance = inst
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
-  wc.lpszClassName = "FeedDaemonCtlDlg"
-  discard RegisterClassExW(addr wc) # fails harmlessly when registered by an earlier call
-  var rc = RECT(left: 0, top: 0, right: 470, bottom: 190)
+  let moduleInstance = GetModuleHandleW(nil)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
+  windowClass.lpfnWndProc = dlgProc
+  windowClass.hInstance = moduleInstance
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
+  windowClass.lpszClassName = "FeedDaemonCtlDlg"
+  discard RegisterClassExW(addr windowClass) # fails harmlessly when registered by an earlier call
+  var clientRect = RECT(left: 0, top: 0, right: 470, bottom: 190)
   let style = DWORD(WS_POPUP or WS_CAPTION or WS_SYSMENU)
-  discard AdjustWindowRect(addr rc, style, FALSE)
-  let dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, "FeedDaemonCtlDlg", caption, style, CW_USEDEFAULT, CW_USEDEFAULT,
-                            rc.right - rc.left, rc.bottom - rc.top, owner, 0, inst, nil)
-  if dlg == 0: return false
-  proc child(cls, text: string, id: int, style: DWORD, x, y, w, h: int, ex: DWORD = 0): HWND =
-    result = CreateWindowExW(ex, cls, text, WS_CHILD or WS_VISIBLE or style, int32(x), int32(y), int32(w), int32(h),
-                             dlg, HMENU(id), inst, nil)
+  discard AdjustWindowRect(addr clientRect, style, FALSE)
+  let dialogWindow = CreateWindowExW(WS_EX_DLGMODALFRAME, "FeedDaemonCtlDlg", caption, style, CW_USEDEFAULT, CW_USEDEFAULT,
+                            clientRect.right - clientRect.left, clientRect.bottom - clientRect.top, owner, 0, moduleInstance, nil)
+  if dialogWindow == 0: return false
+  proc child(className, text: string, id: int, style: DWORD, x, y, width, height: int, extendedStyle: DWORD = 0): HWND =
+    result = CreateWindowExW(extendedStyle, className, text, WS_CHILD or WS_VISIBLE or style, int32(x), int32(y), int32(width), int32(height),
+                             dialogWindow, HMENU(id), moduleInstance, nil)
     discard SendMessageW(result, WM_SETFONT, WPARAM(gFont), LPARAM(TRUE))
   discard child("STATIC", "Name:", 0, SS_LEFT, 12, 18, 90, 18)
   discard child("EDIT", initial.name, IdDlgName, ES_AUTOHSCROLL or WS_TABSTOP, 110, 14, 346, 22, WS_EX_CLIENTEDGE)
@@ -477,29 +477,29 @@ proc editDaemon(owner: HWND, initial: Remote, caption: string): bool =
   discard child("EDIT", initial.url, IdDlgUrl, ES_AUTOHSCROLL or WS_TABSTOP, 110, 46, 346, 22, WS_EX_CLIENTEDGE)
   discard child("STATIC", "Token:", 0, SS_LEFT, 12, 82, 90, 18)
   discard child("EDIT", initial.token, IdDlgToken, ES_AUTOHSCROLL or WS_TABSTOP, 110, 78, 346, 22, WS_EX_CLIENTEDGE)
-  let chk = child("BUTTON", "Accept an untrusted / mismatching TLS certificate", IdDlgInsecure,
+  let insecureCheckbox = child("BUTTON", "Accept an untrusted / mismatching TLS certificate", IdDlgInsecure,
                   BS_AUTOCHECKBOX or WS_TABSTOP, 110, 110, 346, 20)
-  if initial.insecure: discard SendMessageW(chk, BM_SETCHECK, BST_CHECKED, 0)
+  if initial.insecure: discard SendMessageW(insecureCheckbox, BM_SETCHECK, BST_CHECKED, 0)
   discard child("BUTTON", "OK", IDOK, BS_DEFPUSHBUTTON or WS_TABSTOP, 290, 148, 80, 26)
   discard child("BUTTON", "Cancel", IDCANCEL, BS_PUSHBUTTON or WS_TABSTOP, 376, 148, 80, 26)
   # centre over the owner
-  var orc, drc: RECT
-  discard GetWindowRect(owner, addr orc)
-  discard GetWindowRect(dlg, addr drc)
-  discard SetWindowPos(dlg, 0, orc.left + ((orc.right - orc.left) - (drc.right - drc.left)) div 2,
-                       orc.top + ((orc.bottom - orc.top) - (drc.bottom - drc.top)) div 2, 0, 0, SWP_NOSIZE or SWP_NOZORDER)
+  var ownerRect, dialogRect: RECT
+  discard GetWindowRect(owner, addr ownerRect)
+  discard GetWindowRect(dialogWindow, addr dialogRect)
+  discard SetWindowPos(dialogWindow, 0, ownerRect.left + ((ownerRect.right - ownerRect.left) - (dialogRect.right - dialogRect.left)) div 2,
+                       ownerRect.top + ((ownerRect.bottom - ownerRect.top) - (dialogRect.bottom - dialogRect.top)) div 2, 0, 0, SWP_NOSIZE or SWP_NOZORDER)
   gDlgDone = false
   gDlgOk = false
   discard EnableWindow(owner, FALSE)
-  discard ShowWindow(dlg, SW_SHOW)
-  discard SetFocus(GetDlgItem(dlg, int32(IdDlgName)))
-  var m: MSG
-  while not gDlgDone and GetMessageW(addr m, 0, 0, 0) > 0:
-    if IsDialogMessageW(dlg, addr m) == 0:
-      discard TranslateMessage(addr m)
-      discard DispatchMessageW(addr m)
+  discard ShowWindow(dialogWindow, SW_SHOW)
+  discard SetFocus(GetDlgItem(dialogWindow, int32(IdDlgName)))
+  var message: MSG
+  while not gDlgDone and GetMessageW(addr message, 0, 0, 0) > 0:
+    if IsDialogMessageW(dialogWindow, addr message) == 0:
+      discard TranslateMessage(addr message)
+      discard DispatchMessageW(addr message)
   discard EnableWindow(owner, TRUE)
-  discard DestroyWindow(dlg)
+  discard DestroyWindow(dialogWindow)
   discard SetForegroundWindow(owner)
   gDlgOk
 
@@ -508,17 +508,17 @@ proc editDaemon(owner: HWND, initial: Remote, caption: string): bool =
 proc fillTabs() =
   let tab = ctl(IdTab)
   discard SendMessageW(tab, TCM_DELETEALLITEMS, 0, 0)
-  proc add(i: int, name: string) =
+  proc add(tabIndex: int, name: string) =
     var text = +$name
     var item = TCITEMW(mask: TCIF_TEXT, pszText: text)
-    discard SendMessageW(tab, TCM_INSERTITEMW, WPARAM(i), cast[LPARAM](addr item))
+    discard SendMessageW(tab, TCM_INSERTITEMW, WPARAM(tabIndex), cast[LPARAM](addr item))
   add(0, "Local")
-  for i, r in gRemotes: add(i + 1, r.name)
+  for tabIndex, remote in gRemotes: add(tabIndex + 1, remote.name)
   discard SendMessageW(tab, TCM_SETCURSEL, WPARAM(gTab), 0)
 
-proc switchTab(n: int) =
+proc switchTab(tabIndex: int) =
   ## Shows another daemon: forget what the previous one reported and poll the new one right away.
-  gTab = clamp(n, 0, gRemotes.len)
+  gTab = clamp(tabIndex, 0, gRemotes.len)
   gData = newJObject()
   gSelectedApp = ""
   gRetLoaded = false
@@ -570,10 +570,10 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       layout(int(LOWORD(lParam)), int(HIWORD(lParam)))
       return 0
     of WM_SETCURSOR:
-      var pt: POINT
-      discard GetCursorPos(addr pt)
-      discard ScreenToClient(hwnd, addr pt)
-      if gDragging or onSplitter(int(pt.y)):
+      var cursorPoint: POINT
+      discard GetCursorPos(addr cursorPoint)
+      discard ScreenToClient(hwnd, addr cursorPoint)
+      if gDragging or onSplitter(int(cursorPoint.y)):
         discard SetCursor(LoadCursorW(0, IDC_SIZENS))
         return TRUE
     of WM_LBUTTONDOWN:
@@ -583,11 +583,11 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       return 0
     of WM_MOUSEMOVE:
       if gDragging:
-        var rc: RECT
-        discard GetClientRect(hwnd, addr rc)
-        gAppsH = max(int(cast[int16](HIWORD(lParam))) - (64 + TabStripH) - SplitH div 2, MinListH)
-        layout(int(rc.right), int(rc.bottom))
-        gAppsH = gSplitApps # keep the clamped value
+        var clientRect: RECT
+        discard GetClientRect(hwnd, addr clientRect)
+        gAppsListHeight = max(int(cast[int16](HIWORD(lParam))) - (64 + TabStripHeight) - SplitterHeight div 2, MinListHeight)
+        layout(int(clientRect.right), int(clientRect.bottom))
+        gAppsListHeight = gSplitApps # keep the clamped value
       return 0
     of WM_LBUTTONUP:
       if gDragging:
@@ -608,10 +608,10 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       applyResult()
       return 0
     of WM_COMMAND:
-      let id = int(LOWORD(wParam))
-      case id
+      let controlId = int(LOWORD(wParam))
+      case controlId
       of IdStart, IdStop, IdInstall, IdUninstall:
-        doServiceAction(hwnd, id)
+        doServiceAction(hwnd, controlId)
         # elevated helpers finish asynchronously: look again a little later
         discard SetTimer(hwnd, TimerId, 1000, nil)
       of IdRefresh:
@@ -643,13 +643,13 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       else: discard
       return 0
     of WM_NOTIFY:
-      let nm = cast[ptr NMLISTVIEW](lParam)
-      if int(nm.hdr.idFrom) == IdTab and int(cast[int32](nm.hdr.code)) == int(TCN_SELCHANGE):
-        let sel = int(SendMessageW(ctl(IdTab), TCM_GETCURSEL, 0, 0))
-        if sel >= 0 and sel != gTab: switchTab(sel)
+      let notification = cast[ptr NMLISTVIEW](lParam)
+      if int(notification.hdr.idFrom) == IdTab and int(cast[int32](notification.hdr.code)) == int(TCN_SELCHANGE):
+        let selectedTab = int(SendMessageW(ctl(IdTab), TCM_GETCURSEL, 0, 0))
+        if selectedTab >= 0 and selectedTab != gTab: switchTab(selectedTab)
         return 0
-      if not gUpdating and int(nm.hdr.idFrom) == IdApps and int(cast[int32](nm.hdr.code)) == int(LVN_ITEMCHANGED) and
-         (nm.uNewState and LVIS_SELECTED) != 0:
+      if not gUpdating and int(notification.hdr.idFrom) == IdApps and int(cast[int32](notification.hdr.code)) == int(LVN_ITEMCHANGED) and
+         (notification.uNewState and LVIS_SELECTED) != 0:
         let row = selectedRow(ctl(IdApps))
         if row >= 0:
           let apps = gData{"apps"}
@@ -668,24 +668,24 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
 proc main() =
   initLock(gLock)
   loadRemotes()
-  var icc = TINITCOMMONCONTROLSEX(dwSize: DWORD(sizeof(TINITCOMMONCONTROLSEX)), dwICC: ICC_LISTVIEW_CLASSES or ICC_TAB_CLASSES)
-  discard InitCommonControlsEx(addr icc)
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.hIcon = LoadIconW(0, IDI_APPLICATION)
-  wc.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
-  wc.lpszClassName = "FeedDaemonCtl"
-  if RegisterClassExW(addr wc) == 0: quit(1)
+  var commonControls = TINITCOMMONCONTROLSEX(dwSize: DWORD(sizeof(TINITCOMMONCONTROLSEX)), dwICC: ICC_LISTVIEW_CLASSES or ICC_TAB_CLASSES)
+  discard InitCommonControlsEx(addr commonControls)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.hIcon = LoadIconW(0, IDI_APPLICATION)
+  windowClass.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
+  windowClass.lpszClassName = "FeedDaemonCtl"
+  if RegisterClassExW(addr windowClass) == 0: quit(1)
   let hwnd = CreateWindowExW(WS_EX_COMPOSITED, "FeedDaemonCtl", Title, WS_OVERLAPPEDWINDOW or WS_CLIPCHILDREN or WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
-                             900, 560, 0, 0, wc.hInstance, nil)
+                             900, 560, 0, 0, windowClass.hInstance, nil)
   if hwnd == 0: quit(1)
-  var m: MSG
-  while GetMessageW(addr m, 0, 0, 0) > 0:
-    if IsDialogMessageW(hwnd, addr m) == 0:
-      discard TranslateMessage(addr m)
-      discard DispatchMessageW(addr m)
+  var message: MSG
+  while GetMessageW(addr message, 0, 0, 0) > 0:
+    if IsDialogMessageW(hwnd, addr message) == 0:
+      discard TranslateMessage(addr message)
+      discard DispatchMessageW(addr message)
 
 main()

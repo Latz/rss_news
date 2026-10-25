@@ -19,9 +19,9 @@ proc dbScalar(sql: string): int =
   ## Reads through a second connection (WAL lets it see the daemon connection's commits).
   let db = openDb(dataDir() / "store.db")
   defer: close(db)
-  let st = db.prepare(sql)
-  defer: finalize(st)
-  if st.step(): int(st.colInt(0)) else: 0
+  let statement = db.prepare(sql)
+  defer: finalize(statement)
+  if statement.step(): int(statement.colInt(0)) else: 0
 
 proc dbExec(sql: string) =
   let db = openDb(dataDir() / "store.db")
@@ -49,17 +49,17 @@ CREATE INDEX idx_seen_at ON seen(seen_at);
 
 proc articlesOf(feed: string): int = dbScalar("SELECT COUNT(*) FROM articles WHERE feed_url='" & feed & "'")
 
-proc ingest(feed: string, n: int) =
-  var r = FeedResult(url: feed, ok: true)
-  for i in 1 .. n:
-    r.items.add FeedItem(link: feed & "/item" & $i, title: "item " & $i, feedUrl: feed)
-  discard storeIngest(@[r])
+proc ingest(feed: string, articleCount: int) =
+  var feedResult = FeedResult(url: feed, ok: true)
+  for index in 1 .. articleCount:
+    feedResult.items.add FeedItem(link: feed & "/item" & $index, title: "item " & $index, feedUrl: feed)
+  discard storeIngest(@[feedResult])
 
 proc ingestLinks(feed: string, links: openArray[string]): int =
   ## Ingests one fetch of `feed` with these article urls; returns how many were new.
-  var r = FeedResult(url: feed, ok: true)
-  for link in links: r.items.add FeedItem(link: link, title: link, feedUrl: feed)
-  storeIngest(@[r]).fresh
+  var feedResult = FeedResult(url: feed, ok: true)
+  for link in links: feedResult.items.add FeedItem(link: link, title: link, feedUrl: feed)
+  storeIngest(@[feedResult]).fresh
 
 proc subscribe(app, feed: string) =
   storeEnsureApp(app)
@@ -138,8 +138,8 @@ suite "prune: orphans and retention":
     let feed = "http://test.invalid/retention"
     subscribe("app_h", feed)
     ingest(feed, 2)
-    let old = getTime().toUnix - 31 * Day   # the default retention is 30 days
-    dbExec("UPDATE articles SET fetched_at=" & $old & " WHERE url='" & feed & "/item1'")
+    let staleUnix = getTime().toUnix - 31 * Day   # the default retention is 30 days
+    dbExec("UPDATE articles SET fetched_at=" & $staleUnix & " WHERE url='" & feed & "/item1'")
     storePrune()
     check articlesOf(feed) == 1
     check dbScalar("SELECT COUNT(*) FROM articles WHERE url='" & feed & "/item2'") == 1
@@ -175,28 +175,28 @@ suite "dedup per feed":
     check dbScalar("SELECT COUNT(*) FROM seen WHERE feed_url='' AND url='" & OldFeed & "/gone' AND ckey!=''") == 1
 
   test "the same article in a second feed (another url of the same site) is new there, once per feed":
-    let a = "http://site.invalid/rss.xml"
-    let b = "http://site.invalid/rss.rdf"
-    subscribe("app_x", a)
-    subscribe("app_y", b)
+    let firstFeed = "http://site.invalid/rss.xml"
+    let secondFeed = "http://site.invalid/rss.rdf"
+    subscribe("app_x", firstFeed)
+    subscribe("app_y", secondFeed)
     let links = ["http://site.invalid/story1", "http://site.invalid/story2"]
-    check ingestLinks(a, links) == 2
-    check ingestLinks(b, links) == 2
-    check ingestLinks(a, links) == 0
-    check ingestLinks(b, links) == 0
+    check ingestLinks(firstFeed, links) == 2
+    check ingestLinks(secondFeed, links) == 2
+    check ingestLinks(firstFeed, links) == 0
+    check ingestLinks(secondFeed, links) == 0
     check storePending("app_y", 1000).items.len == 2
 
 suite "known keys":
   test "feedcore gets its own item keys, so a fetch of known items counts as quiet":
     let feed = "http://guid.invalid/feed"
     subscribe("app_g", feed)
-    var r = FeedResult(url: feed, ok: true)
-    r.items.add FeedItem(link: feed & "/a", title: "a", guid: "guid-a", feedUrl: feed)
-    r.items.add FeedItem(link: feed & "/b", title: "b", feedUrl: feed)
-    discard storeIngest(@[r])
+    var feedResult = FeedResult(url: feed, ok: true)
+    feedResult.items.add FeedItem(link: feed & "/a", title: "a", guid: "guid-a", feedUrl: feed)
+    feedResult.items.add FeedItem(link: feed & "/b", title: "b", feedUrl: feed)
+    discard storeIngest(@[feedResult])
     let known = storeKnownKeys()
-    for item in r.items: check itemKey(item) in known
-    check not feedHasNewItems(r.items, known)
+    for item in feedResult.items: check itemKey(item) in known
+    check not feedHasNewItems(feedResult.items, known)
     check feedHasNewItems(@[FeedItem(link: feed & "/c", title: "c", guid: "guid-c", feedUrl: feed)], known)
 
 try: removeDir(dir)

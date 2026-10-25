@@ -55,33 +55,33 @@ template locked(body: untyped) =
 
 # -- Identity ------------------------------------------------------------------------
 
-proc closeToken(t: HANDLE) =
-  if t != 0: discard CloseHandle(t)
+proc closeToken(handle: HANDLE) =
+  if handle != 0: discard CloseHandle(handle)
 
 proc captureClientToken*(pipe: HANDLE): HANDLE =
   ## The connected pipe client's identity as a reusable impersonation token, 0 on failure.
   if ImpersonateNamedPipeClient(pipe) == 0: return 0
   defer: discard RevertToSelf()
-  var thr: HANDLE
-  if OpenThreadToken(GetCurrentThread(), TOKEN_DUPLICATE or TOKEN_QUERY or TOKEN_IMPERSONATE, TRUE, addr thr) == 0:
+  var threadToken: HANDLE
+  if OpenThreadToken(GetCurrentThread(), TOKEN_DUPLICATE or TOKEN_QUERY or TOKEN_IMPERSONATE, TRUE, addr threadToken) == 0:
     return 0
-  defer: discard CloseHandle(thr)
-  var dup: HANDLE
-  if DuplicateTokenEx(thr, MAXIMUM_ALLOWED, nil, securityImpersonation, tokenImpersonation, addr dup) == 0:
+  defer: discard CloseHandle(threadToken)
+  var duplicatedToken: HANDLE
+  if DuplicateTokenEx(threadToken, MAXIMUM_ALLOWED, nil, securityImpersonation, tokenImpersonation, addr duplicatedToken) == 0:
     return 0
-  dup
+  duplicatedToken
 
 proc tokenSidHex*(token: HANDLE): string =
   ## The token user's SID as hex (stable, comparable, storable); "" on failure.
-  var need: DWORD
-  discard GetTokenInformation(token, tokenUser, nil, 0, addr need)
-  if need == 0: return ""
-  var buf = newString(int(need))
-  if GetTokenInformation(token, tokenUser, addr buf[0], need, addr need) == 0: return ""
-  let sid = cast[ptr TOKEN_USER](addr buf[0]).User.Sid
-  let n = int(GetLengthSid(sid))
-  let bytes = cast[ptr UncheckedArray[byte]](sid)
-  for i in 0 ..< n: result.add toHex(bytes[i], 2)
+  var neededBytes: DWORD
+  discard GetTokenInformation(token, tokenUser, nil, 0, addr neededBytes)
+  if neededBytes == 0: return ""
+  var tokenInfoBuffer = newString(int(neededBytes))
+  if GetTokenInformation(token, tokenUser, addr tokenInfoBuffer[0], neededBytes, addr neededBytes) == 0: return ""
+  let sid = cast[ptr TOKEN_USER](addr tokenInfoBuffer[0]).User.Sid
+  let sidLength = int(GetLengthSid(sid))
+  let sidBytes = cast[ptr UncheckedArray[byte]](sid)
+  for byteIndex in 0 ..< sidLength: result.add toHex(sidBytes[byteIndex], 2)
 
 proc impersonate*(token: HANDLE): bool = SetThreadToken(nil, token) != 0
 proc revert*() = discard SetThreadToken(nil, 0)
@@ -98,16 +98,16 @@ proc registryPath(): string = dataDir() / "registry.json"
 
 proc saveRegistry*() =
   ## Atomic write of every registration (without tokens) to registry.json.
-  var arr = newJArray()
+  var appsJson = newJArray()
   locked:
-    for a in apps.values:
-      arr.add %*{"app_id": a.appId, "work_dir": a.workDir, "feeds_file": a.feedsFile,
-                 "interval_minutes": a.intervalMin, "max_age_days": a.maxAgeDays, "owner_sid": a.ownerSid}
+    for app in apps.values:
+      appsJson.add %*{"app_id": app.appId, "work_dir": app.workDir, "feeds_file": app.feedsFile,
+                      "interval_minutes": app.intervalMin, "max_age_days": app.maxAgeDays, "owner_sid": app.ownerSid}
   try:
     createDir(dataDir())
-    writeFileAtomic(registryPath(), (%*{"apps": arr}).pretty)
-  except CatchableError as e:
-    logLine("registry save failed: " & e.msg)
+    writeFileAtomic(registryPath(), (%*{"apps": appsJson}).pretty)
+  except CatchableError as failure:
+    logLine("registry save failed: " & failure.msg)
 
 proc loadRegistry*() =
   ## Restores registrations as token-less entries (see the module comment).
@@ -117,17 +117,17 @@ proc loadRegistry*() =
     let root = parseJson(readFile(path))
     if root.kind != JObject or not root.hasKey("apps") or root["apps"].kind != JArray: return
     locked:
-      for n in root["apps"]:
-        if n.kind != JObject: continue
-        var e = AppEntry(intervalMin: 15, maxAgeDays: 14, lastStatus: "restored; delivery waits for the app to register again")
-        n.strField("app_id", e.appId); n.strField("work_dir", e.workDir); n.strField("feeds_file", e.feedsFile)
-        n.strField("owner_sid", e.ownerSid)
-        n.intField("interval_minutes", e.intervalMin, MinInterval, MaxInterval)
-        n.intField("max_age_days", e.maxAgeDays, 1, 365)
-        if e.appId.len > 0: apps[e.appId] = e
+      for appJson in root["apps"]:
+        if appJson.kind != JObject: continue
+        var entry = AppEntry(intervalMin: 15, maxAgeDays: 14, lastStatus: "restored; delivery waits for the app to register again")
+        appJson.strField("app_id", entry.appId); appJson.strField("work_dir", entry.workDir); appJson.strField("feeds_file", entry.feedsFile)
+        appJson.strField("owner_sid", entry.ownerSid)
+        appJson.intField("interval_minutes", entry.intervalMin, MinInterval, MaxInterval)
+        appJson.intField("max_age_days", entry.maxAgeDays, 1, 365)
+        if entry.appId.len > 0: apps[entry.appId] = entry
     logLine("restored " & $apps.len & " registration(s)")
-  except CatchableError as e:
-    logLine("registry load failed: " & e.msg)
+  except CatchableError as failure:
+    logLine("registry load failed: " & failure.msg)
 
 # -- Mutations (pipe threads) --------------------------------------------------------------
 
@@ -143,42 +143,42 @@ proc notifyEventName*(appId: string): string =
   (if consoleMode: "Local\\" else: "Global\\") & "FeedDaemon." & pipe[pipe.rfind('\\') + 1 .. ^1] & "." & appId
 
 proc tokenSidString(token: HANDLE): string =
-  var need: DWORD
-  discard GetTokenInformation(token, tokenUser, nil, 0, addr need)
-  if need == 0: return ""
-  var buf = newString(int(need))
-  if GetTokenInformation(token, tokenUser, addr buf[0], need, addr need) == 0: return ""
-  var s: LPWSTR
-  if ConvertSidToStringSidW(cast[ptr TOKEN_USER](addr buf[0]).User.Sid, addr s) == 0: return ""
-  result = $s
-  discard LocalFree(cast[HLOCAL](s))
+  var neededBytes: DWORD
+  discard GetTokenInformation(token, tokenUser, nil, 0, addr neededBytes)
+  if neededBytes == 0: return ""
+  var tokenInfoBuffer = newString(int(neededBytes))
+  if GetTokenInformation(token, tokenUser, addr tokenInfoBuffer[0], neededBytes, addr neededBytes) == 0: return ""
+  var sidString: LPWSTR
+  if ConvertSidToStringSidW(cast[ptr TOKEN_USER](addr tokenInfoBuffer[0]).User.Sid, addr sidString) == 0: return ""
+  result = $sidString
+  discard LocalFree(cast[HLOCAL](sidString))
 
 proc createNotifyEvent(appId: string, token: HANDLE): HANDLE =
   ## Auto-reset event the app may wait on (SYNCHRONIZE only: it can neither set nor reset it). 0 on failure.
   let sid = tokenSidString(token)
   if sid.len == 0: return 0
-  var sd: PSECURITY_DESCRIPTOR
+  var securityDescriptor: PSECURITY_DESCRIPTOR
   let sddl = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x00100000;;;" & sid & ")"
-  if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, addr sd, nil) == 0: return 0
-  defer: discard LocalFree(cast[HLOCAL](sd))
-  var sa = SECURITY_ATTRIBUTES(nLength: DWORD(sizeof(SECURITY_ATTRIBUTES)), lpSecurityDescriptor: sd, bInheritHandle: FALSE)
-  result = CreateEventW(addr sa, FALSE, FALSE, notifyEventName(appId))
+  if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl, 1, addr securityDescriptor, nil) == 0: return 0
+  defer: discard LocalFree(cast[HLOCAL](securityDescriptor))
+  var securityAttributes = SECURITY_ATTRIBUTES(nLength: DWORD(sizeof(SECURITY_ATTRIBUTES)), lpSecurityDescriptor: securityDescriptor, bInheritHandle: FALSE)
+  result = CreateEventW(addr securityAttributes, FALSE, FALSE, notifyEventName(appId))
 
 proc register*(appId, workDir, feedsFile, ownerSid: string, intervalMin, maxAgeDays: int, token: HANDLE,
                notify = false): string =
   ## Takes ownership of `token`. The app is brought up to date as soon as the scheduler gets to it.
   ## Returns the name of the notification event ("" when the app did not ask for one or it could not be created).
-  var ev: HANDLE = 0
+  var createdEvent: HANDLE = 0
   if notify:
-    ev = createNotifyEvent(appId, token)
-    if ev == 0: logLine("cannot create the notification event for " & appId & ", error " & $GetLastError())
+    createdEvent = createNotifyEvent(appId, token)
+    if createdEvent == 0: logLine("cannot create the notification event for " & appId & ", error " & $GetLastError())
     else: result = notifyEventName(appId)
   locked:
     if appId in apps:
       closeToken(apps[appId].token)
       closeToken(apps[appId].notifyEvent)
     apps[appId] = AppEntry(appId: appId, workDir: workDir, feedsFile: feedsFile, ownerSid: ownerSid,
-                           intervalMin: intervalMin, maxAgeDays: maxAgeDays, token: token, notifyEvent: ev,
+                           intervalMin: intervalMin, maxAgeDays: maxAgeDays, token: token, notifyEvent: createdEvent,
                            deliverPending: true, deliverAt: getTime(), lastStatus: "registered")
   saveRegistry()
   discard SetEvent(wakeEvent)
@@ -202,28 +202,28 @@ proc defaults*(appId: string): tuple[intervalMin: int, ok: bool] =
 proc scheduleDeliver*(appId = "") =
   ## Marks the app (all apps for "") as possibly behind the store and wakes the scheduler.
   locked:
-    for a in apps.mvalues:
-      if appId.len == 0 or a.appId == appId:
-        a.deliverPending = true
-        a.deliverAt = getTime()
+    for app in apps.mvalues:
+      if appId.len == 0 or app.appId == appId:
+        app.deliverPending = true
+        app.deliverAt = getTime()
   discard SetEvent(wakeEvent)
 
 proc requestRefresh*(appId: string): int =
   ## Makes the app's feeds (all when empty) due now, ignoring backoff; returns how many apps matched.
   locked:
-    for a in apps.values:
-      if appId.len == 0 or a.appId == appId: inc result
+    for app in apps.values:
+      if appId.len == 0 or app.appId == appId: inc result
   if result > 0:
     discard storeForce(appId)
     scheduleDeliver(appId)
 
 proc closeAllTokens*() =
   locked:
-    for a in apps.mvalues:
-      closeToken(a.token)
-      a.token = 0
-      closeToken(a.notifyEvent)
-      a.notifyEvent = 0
+    for app in apps.mvalues:
+      closeToken(app.token)
+      app.token = 0
+      closeToken(app.notifyEvent)
+      app.notifyEvent = 0
 
 # -- Scheduler side ------------------------------------------------------------------------
 
@@ -231,50 +231,50 @@ proc maxAgeSeconds*(): int =
   ## The loosest age limit of any registered app: nothing an app would still show is dropped at fetch time.
   result = 14 * 86400
   locked:
-    for a in apps.values: result = max(result, a.maxAgeDays * 86400)
+    for app in apps.values: result = max(result, app.maxAgeDays * 86400)
 
 proc nextDeliverMs*(): int64 =
   ## Milliseconds until the earliest pending delivery (0 = now), -1 = none.
   result = -1
   locked:
-    let t = getTime()
-    for a in apps.values:
-      if a.token == 0 or a.running or not a.deliverPending: continue
-      let ms = max(0'i64, (a.deliverAt - t).inMilliseconds)
-      if result < 0 or ms < result: result = ms
+    let nowTime = getTime()
+    for app in apps.values:
+      if app.token == 0 or app.running or not app.deliverPending: continue
+      let msUntilDelivery = max(0'i64, (app.deliverAt - nowTime).inMilliseconds)
+      if result < 0 or msUntilDelivery < result: result = msUntilDelivery
 
-proc takeDeliver*(snap: var AppSnapshot): bool =
+proc takeDeliver*(snapshot: var AppSnapshot): bool =
   ## Claims a due app that has a token.
   locked:
-    let t = getTime()
-    for a in apps.mvalues:
-      if a.token == 0 or a.running or not a.deliverPending or a.deliverAt > t: continue
-      var dup: HANDLE
-      if DuplicateHandle(GetCurrentProcess(), a.token, GetCurrentProcess(), addr dup, 0, FALSE,
+    let nowTime = getTime()
+    for app in apps.mvalues:
+      if app.token == 0 or app.running or not app.deliverPending or app.deliverAt > nowTime: continue
+      var duplicatedToken: HANDLE
+      if DuplicateHandle(GetCurrentProcess(), app.token, GetCurrentProcess(), addr duplicatedToken, 0, FALSE,
                          DUPLICATE_SAME_ACCESS) == 0:
-        a.lastStatus = "token duplication failed"
-        a.deliverAt = t + initDuration(seconds = DeliverRetrySec)
+        app.lastStatus = "token duplication failed"
+        app.deliverAt = nowTime + initDuration(seconds = DeliverRetrySec)
         continue
-      var evDup: HANDLE = 0
-      if a.notifyEvent != 0:
-        if DuplicateHandle(GetCurrentProcess(), a.notifyEvent, GetCurrentProcess(), addr evDup, 0, FALSE,
-                           DUPLICATE_SAME_ACCESS) == 0: evDup = 0
-      a.running = true
-      a.deliverPending = false
-      snap = AppSnapshot(appId: a.appId, workDir: a.workDir, token: dup, notifyEvent: evDup)
+      var duplicatedEvent: HANDLE = 0
+      if app.notifyEvent != 0:
+        if DuplicateHandle(GetCurrentProcess(), app.notifyEvent, GetCurrentProcess(), addr duplicatedEvent, 0, FALSE,
+                           DUPLICATE_SAME_ACCESS) == 0: duplicatedEvent = 0
+      app.running = true
+      app.deliverPending = false
+      snapshot = AppSnapshot(appId: app.appId, workDir: app.workDir, token: duplicatedToken, notifyEvent: duplicatedEvent)
       return true
 
 proc finishDeliver*(appId, status: string, newCount: int, retry: bool) =
   locked:
     if appId in apps:
-      template a: untyped = apps[appId]
-      a.running = false
-      a.lastRun = getTime()
-      a.lastStatus = status
-      a.lastNew = newCount
+      template app: untyped = apps[appId]
+      app.running = false
+      app.lastRun = getTime()
+      app.lastStatus = status
+      app.lastNew = newCount
       if retry:
-        a.deliverPending = true
-        a.deliverAt = a.lastRun + initDuration(seconds = DeliverRetrySec)
+        app.deliverPending = true
+        app.deliverAt = app.lastRun + initDuration(seconds = DeliverRetrySec)
 
 proc expireToken*(appId: string) =
   ## The client's logon session is gone: back to "delivery waits for re-registration".
@@ -288,20 +288,20 @@ proc expireToken*(appId: string) =
 
 proc statusJson*(appId, ownerSid: string): JsonNode =
   ## The caller's own apps (all of them for appId == "").
-  var arr = newJArray()
+  var appsJson = newJArray()
   var rows: seq[tuple[id: string, node: JsonNode]]
   locked:
-    for a in apps.values:
-      if a.ownerSid != ownerSid or (appId.len > 0 and a.appId != appId): continue
-      rows.add (a.appId, %*{"app_id": a.appId, "work_dir": a.workDir, "interval_minutes": a.intervalMin,
-                 "authorized": a.token != 0, "running": a.running,
-                 "last_run": (if a.lastRun.toUnix > 0: a.lastRun.utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: ""),
-                 "last_status": a.lastStatus, "last_new": a.lastNew})
+    for app in apps.values:
+      if app.ownerSid != ownerSid or (appId.len > 0 and app.appId != appId): continue
+      rows.add (app.appId, %*{"app_id": app.appId, "work_dir": app.workDir, "interval_minutes": app.intervalMin,
+                 "authorized": app.token != 0, "running": app.running,
+                 "last_run": (if app.lastRun.toUnix > 0: app.lastRun.utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: ""),
+                 "last_status": app.lastStatus, "last_new": app.lastNew})
   for (id, node) in rows:
-    let c = storeCursor(id)
+    let cursor = storeCursor(id)
     node["feeds"] = %storeSubCount(id)
-    node["delivered_up_to"] = %c.delivered
-    node["acked_up_to"] = %c.acked
-    node["unacked"] = %c.unacked
-    arr.add node
-  arr
+    node["delivered_up_to"] = %cursor.delivered
+    node["acked_up_to"] = %cursor.acked
+    node["unacked"] = %cursor.unacked
+    appsJson.add node
+  appsJson

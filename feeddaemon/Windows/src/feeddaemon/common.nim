@@ -20,8 +20,8 @@ proc initEvents*() =
 
 proc dataDir*(): string =
   ## %ProgramData%\FeedDaemon (FEEDDAEMON_DATA overrides).
-  let d = getEnv("FEEDDAEMON_DATA")
-  if d.len > 0: d else: getEnv("ProgramData", r"C:\ProgramData") / "FeedDaemon"
+  let overrideDir = getEnv("FEEDDAEMON_DATA")
+  if overrideDir.len > 0: overrideDir else: getEnv("ProgramData", r"C:\ProgramData") / "FeedDaemon"
 
 var
   logLock: Lock

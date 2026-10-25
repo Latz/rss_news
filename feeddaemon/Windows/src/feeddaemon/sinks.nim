@@ -28,9 +28,9 @@ CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at);
 """
 
 proc hasColumn(db: PDb, table, column: string): bool =
-  let st = db.prepare("SELECT 1 FROM pragma_table_info('" & table & "') WHERE name='" & column & "'")
-  defer: finalize(st)
-  st.step()
+  let statement = db.prepare("SELECT 1 FROM pragma_table_info('" & table & "') WHERE name='" & column & "'")
+  defer: finalize(statement)
+  statement.step()
 
 type
   SinkKind = enum skMatrix, skGeneric
@@ -53,17 +53,17 @@ proc openSink*(appId, workDir: string): Sink =
     result.insert = result.db.prepare(
       "INSERT OR IGNORE INTO articles (id,feed_url,feed_title,title,url,guid,summary,content,image_url," &
       "published_at,fetched_at,author) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")
-    let st = result.db.prepare("DELETE FROM articles WHERE published_at < ?1")
-    st.bindInt(1, getTime().toUnix - PruneAfterDays * 86400)
-    discard st.step()
-    finalize(st)
+    let pruneStatement = result.db.prepare("DELETE FROM articles WHERE published_at < ?1")
+    pruneStatement.bindInt(1, getTime().toUnix - PruneAfterDays * 86400)
+    discard pruneStatement.step()
+    finalize(pruneStatement)
 
-proc close*(s: var Sink) =
-  case s.kind
-  of skMatrix: s.matrix.close()
+proc close*(sink: var Sink) =
+  case sink.kind
+  of skMatrix: sink.matrix.close()
   of skGeneric:
-    finalize(s.insert)
-    close(s.db)
+    finalize(sink.insert)
+    close(sink.db)
 
 proc hostOfUrl(url: string): string =
   try:
@@ -71,43 +71,43 @@ proc hostOfUrl(url: string): string =
     if result.startsWith("www."): result = result[4 .. ^1]
   except CatchableError: discard
 
-proc cutUtf8(s: string, n: int): string =
-  if s.len <= n: return s
-  var cut = n
-  while cut > 0 and (ord(s[cut]) and 0xC0) == 0x80: dec cut
-  s[0 ..< cut] & "…"
+proc cutUtf8(text: string, maxBytes: int): string =
+  if text.len <= maxBytes: return text
+  var cut = maxBytes
+  while cut > 0 and (ord(text[cut]) and 0xC0) == 0x80: dec cut
+  text[0 ..< cut] & "…"
 
-proc storeItem(s: Sink, item: FeedItem, now: int64): bool =
+proc storeItem(sink: Sink, item: FeedItem, nowUnix: int64): bool =
   ## true if the article was new.
-  let ts = item.publishedTime.toUnix
-  let published = if ts > 0: min(ts, now) else: now
-  case s.kind
+  let publishedUnix = item.publishedTime.toUnix
+  let published = if publishedUnix > 0: min(publishedUnix, nowUnix) else: nowUnix
+  case sink.kind
   of skMatrix:
-    let sc = scoreText(item.title, item.summary, item.body)
-    let p = Dot(id: articleId(item.link), title: item.title, url: item.link, domain: hostOfUrl(item.link),
-                teaser: cutUtf8(item.summary, 300), publishedAt: published, x: sc.x, y: sc.y)
-    s.matrix.insertArticle(p, item.body, now)
+    let score = scoreText(item.title, item.summary, item.body)
+    let dot = Dot(id: articleId(item.link), title: item.title, url: item.link, domain: hostOfUrl(item.link),
+                  teaser: cutUtf8(item.summary, 300), publishedAt: published, x: score.x, y: score.y)
+    sink.matrix.insertArticle(dot, item.body, nowUnix)
   of skGeneric:
-    let st = s.insert
-    reset(st)
-    st.bindText(1, articleId(item.link)); st.bindText(2, item.feedUrl); st.bindText(3, item.feedTitle)
-    st.bindText(4, item.title); st.bindText(5, item.link); st.bindText(6, item.guid)
-    st.bindText(7, item.summary); st.bindText(8, item.body); st.bindText(9, item.imageUrl)
-    st.bindInt(10, published); st.bindInt(11, now); st.bindText(12, item.author)
-    discard st.step()
-    s.db.changes() > 0
+    let insertStatement = sink.insert
+    reset(insertStatement)
+    insertStatement.bindText(1, articleId(item.link)); insertStatement.bindText(2, item.feedUrl); insertStatement.bindText(3, item.feedTitle)
+    insertStatement.bindText(4, item.title); insertStatement.bindText(5, item.link); insertStatement.bindText(6, item.guid)
+    insertStatement.bindText(7, item.summary); insertStatement.bindText(8, item.body); insertStatement.bindText(9, item.imageUrl)
+    insertStatement.bindInt(10, published); insertStatement.bindInt(11, nowUnix); insertStatement.bindText(12, item.author)
+    discard insertStatement.step()
+    sink.db.changes() > 0
 
-proc ingestItems*(s: Sink, items: seq[FeedItem]): int =
+proc ingestItems*(sink: Sink, items: seq[FeedItem]): int =
   ## Copies a delivery batch into the app's database in one transaction; returns how many were new
   ## to it (the app's own UNIQUE url ignores repeats).
-  let now = getTime().toUnix
-  case s.kind
-  of skMatrix: s.matrix.beginTx()
-  of skGeneric: s.db.exec("BEGIN")
+  let nowUnix = getTime().toUnix
+  case sink.kind
+  of skMatrix: sink.matrix.beginTx()
+  of skGeneric: sink.db.exec("BEGIN")
   for item in items:
     if item.link.len == 0 or item.title.len == 0: continue
-    if s.storeItem(item, now): inc result
+    if sink.storeItem(item, nowUnix): inc result
   # on an exception the transaction is never committed; closing the connection rolls it back
-  case s.kind
-  of skMatrix: s.matrix.commitTx()
-  of skGeneric: s.db.exec("COMMIT")
+  case sink.kind
+  of skMatrix: sink.matrix.commitTx()
+  of skGeneric: sink.db.exec("COMMIT")

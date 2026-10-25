@@ -39,8 +39,8 @@ proc waitFetch(onBatch: BatchProc): bool =
   ## feedcore rings `wakeEvent` only at the very end, so the partial results are polled; `wakeEvent` is
   ## shared with register/unregister, whose wake-ups are simply ignored here.
   let handles = [stopEvent, wakeEvent]
-  let started = uint64(GetTickCount64())
-  var stopSeen = 0'u64
+  let startTick = uint64(GetTickCount64())
+  var stopSeenTick = 0'u64
   while true:
     let batch = pollPartialResults()
     if batch.len > 0: onBatch(batch)
@@ -49,12 +49,12 @@ proc waitFetch(onBatch: BatchProc): bool =
       let rest = pollPartialResults() # sent before the final list, so nothing is left behind
       if rest.len > 0: onBatch(rest)
       return true
-    let now = uint64(GetTickCount64())
-    if stopSeen == 0 and WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0: stopSeen = now
-    if stopSeen != 0 and now - stopSeen > StopGraceMs: return false
-    if now - started > CycleDeadlineMs: return false
+    let nowTick = uint64(GetTickCount64())
+    if stopSeenTick == 0 and WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0: stopSeenTick = nowTick
+    if stopSeenTick != 0 and nowTick - stopSeenTick > StopGraceMs: return false
+    if nowTick - startTick > CycleDeadlineMs: return false
     # stopEvent stays signalled once set, so after that only wakeEvent may be waited on
-    if stopSeen != 0: discard WaitForSingleObject(wakeEvent, 200)
+    if stopSeenTick != 0: discard WaitForSingleObject(wakeEvent, 200)
     else: discard WaitForMultipleObjects(2, cast[ptr HANDLE](unsafeAddr handles[0]), FALSE, 250)
 
 # -- Fetch ------------------------------------------------------------------------------
@@ -64,8 +64,8 @@ proc userAgent(): string =
   ## the operator of a feed host can reach whoever is behind the traffic.
   result = UserAgentBase
   try:
-    let cfg = parseJson(readFile(dataDir() / "config.json"))
-    let contact = cfg{"contact"}.getStr().strip()
+    let config = parseJson(readFile(dataDir() / "config.json"))
+    let contact = config{"contact"}.getStr().strip()
     if contact.len > 0 and contact.len <= 200 and not contact.anyIt(it < ' '):
       result.add " (+" & contact & ")"
   except CatchableError: discard
@@ -78,15 +78,15 @@ type Cycle = ref object
   handled: int
   ingestMs: int64
 
-proc batchHandler(c: Cycle): BatchProc =
+proc batchHandler(cycle: Cycle): BatchProc =
   result = proc (batch: seq[FeedResult]) =
-    for r in batch: c.states[r.url] = r.newState
-    let t0 = uint64(GetTickCount64())
-    let part = storeIngest(batch)
-    c.ingestMs += int64(uint64(GetTickCount64()) - t0)
-    c.handled += batch.len
-    c.stats.merge part
-    if part.fresh > 0: scheduleDeliver()
+    for feedResult in batch: cycle.states[feedResult.url] = feedResult.newState
+    let ingestStartTick = uint64(GetTickCount64())
+    let batchStats = storeIngest(batch)
+    cycle.ingestMs += int64(uint64(GetTickCount64()) - ingestStartTick)
+    cycle.handled += batch.len
+    cycle.stats.merge batchStats
+    if batchStats.fresh > 0: scheduleDeliver()
 
 proc fetchPhase(): bool =
   ## true if something was fetched or ingested (the idle round can then skip the working-set trim).
@@ -98,36 +98,36 @@ proc fetchPhase(): bool =
                            jitterPercent: 10, streamResults: true)
   let statePath = dataDir() / "feedstate.json"
   let cycle = Cycle(states: loadFeedStates(statePath))
-  for d in due:
-    urls.add d.url
-    policy.feedIntervalSec[d.url] = d.intervalSec
+  for dueFeed in due:
+    urls.add dueFeed.url
+    policy.feedIntervalSec[dueFeed.url] = dueFeed.intervalSec
     # a new subscription or an explicit refresh ignores that feed's backoff (and its disabled flag),
     # not the backoff of the other feeds in this cycle
-    if d.forced:
-      var st = cycle.states.getOrDefault(d.url, defaultFeedState())
-      st.nextEligibleCheck = fromUnix(0)
-      st.disabled = false
-      cycle.states[d.url] = st
-  let t0 = uint64(GetTickCount64())
+    if dueFeed.forced:
+      var feedState = cycle.states.getOrDefault(dueFeed.url, defaultFeedState())
+      feedState.nextEligibleCheck = fromUnix(0)
+      feedState.disabled = false
+      cycle.states[dueFeed.url] = feedState
+  let loadStartTick = uint64(GetTickCount64())
   let seen = storeKnownKeys()
-  let loadMs = int64(uint64(GetTickCount64()) - t0)
+  let loadMs = int64(uint64(GetTickCount64()) - loadStartTick)
   discard pollResults() # drop the leftovers of a cycle that was abandoned at its deadline
   discard pollPartialResults()
   if not fetchAllAsync(urls, cycle.states, seen, policy, notifyWake, cast[int](wakeEvent)):
     logLine("fetcher busy, retrying in " & $(BusyRetryMs div 1000) & " s")
     busyRetry = true   # not touched: the feeds stay due, the main loop waits BusyRetryMs instead of spinning
     return false
-  let tFetch = uint64(GetTickCount64())
+  let fetchStartTick = uint64(GetTickCount64())
   let complete = waitFetch(batchHandler(cycle))
-  let fetchMs = int64(uint64(GetTickCount64()) - tFetch) - cycle.ingestMs
+  let fetchMs = int64(uint64(GetTickCount64()) - fetchStartTick) - cycle.ingestMs
   if not complete:
     logLine("fetch timed out or interrupted after " & $cycle.handled & " of " & $urls.len & " feed(s)")
   storeTouch(urls) # feeds feedcore skipped (backoff) or never got to are also "done" for this interval
   saveFeedStates(pruneFeedStates(cycle.states, storeActiveUrls()), statePath)
-  let tick = uint64(GetTickCount64())
-  if not pruned or tick - lastPruneTick > PruneEveryMs:
+  let nowTick = uint64(GetTickCount64())
+  if not pruned or nowTick - lastPruneTick > PruneEveryMs:
     storePrune()
-    lastPruneTick = tick
+    lastPruneTick = nowTick
     pruned = true
   let stats = cycle.stats
   var msg = "fetched " & $urls.len & " feed(s): " & $stats.feedsOk & " ok"
@@ -138,31 +138,31 @@ proc fetchPhase(): bool =
 
 # -- Delivery ------------------------------------------------------------------------------
 
-proc deliver(a: AppSnapshot): tuple[status: string, fresh: int, tokenDead, retry: bool] =
+proc deliver(app: AppSnapshot): tuple[status: string, fresh: int, tokenDead, retry: bool] =
   ## Copies everything the app has not been given yet into its database. The store is read as the
   ## service, the app's files are written as the app's user.
   try:
     while true:
-      let (items, maxId) = storePending(a.appId, DeliverBatch)
+      let (items, maxId) = storePending(app.appId, DeliverBatch)
       if items.len == 0: break
-      if not impersonate(a.token):
+      if not impersonate(app.token):
         return ("impersonation failed (client session gone?)", result.fresh, true, false)
       var sink: Sink
       var opened = false
       try:
-        sink = openSink(a.appId, a.workDir)
+        sink = openSink(app.appId, app.workDir)
         opened = true
         result.fresh += sink.ingestItems(items)
       finally:
         if opened: sink.close()
         revert()
-      storeMarkDelivered(a.appId, maxId)
-      if a.notifyEvent != 0: discard SetEvent(a.notifyEvent)   # push: the app need not wait for its next status poll
+      storeMarkDelivered(app.appId, maxId)
+      if app.notifyEvent != 0: discard SetEvent(app.notifyEvent)   # push: the app need not wait for its next status poll
       if WaitForSingleObject(stopEvent, 0) == WAIT_OBJECT_0:
         return ("interrupted by service stop", result.fresh, false, true)
     result.status = $result.fresh & " new"
-  except CatchableError as e:
-    result.status = "error: " & e.msg
+  except CatchableError as failure:
+    result.status = "error: " & failure.msg
     result.retry = true
 
 # -- Main loop --------------------------------------------------------------------------------
@@ -173,45 +173,45 @@ proc schedulerBody() =
     storePrune() # e.g. articles that outlived retention_days while the service was stopped
     lastPruneTick = uint64(GetTickCount64())
     pruned = true
-  except CatchableError as e: logLine("prune failed: " & e.msg)
+  except CatchableError as failure: logLine("prune failed: " & failure.msg)
   while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0:
     var failed = false
     var worked = false
     busyRetry = false
     try: worked = fetchPhase()
-    except CatchableError as e:
+    except CatchableError as failure:
       failed = true
-      logLine("fetch phase failed: " & e.msg)
-    var snap: AppSnapshot
-    while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0 and takeDeliver(snap):
+      logLine("fetch phase failed: " & failure.msg)
+    var snapshot: AppSnapshot
+    while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0 and takeDeliver(snapshot):
       worked = true
-      let r = deliver(snap)
-      discard CloseHandle(snap.token)
-      if snap.notifyEvent != 0: discard CloseHandle(snap.notifyEvent)
-      if r.tokenDead: expireToken(snap.appId)
-      finishDeliver(snap.appId, r.status, r.fresh, r.retry)
-      logLine(snap.appId & ": " & r.status)
+      let deliveryResult = deliver(snapshot)
+      discard CloseHandle(snapshot.token)
+      if snapshot.notifyEvent != 0: discard CloseHandle(snapshot.notifyEvent)
+      if deliveryResult.tokenDead: expireToken(snapshot.appId)
+      finishDeliver(snapshot.appId, deliveryResult.status, deliveryResult.fresh, deliveryResult.retry)
+      logLine(snapshot.appId & ": " & deliveryResult.status)
     # Hand the TLS/parser pages back to the OS while idle (they fault back in on the next round);
     # a round that did nothing has nothing to hand back.
     if worked: discard SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1))
-    var ms = nextDeliverMs()
+    var waitMs = nextDeliverMs()
     try:
-      let (due, feedMs) = storeDueFeeds()
-      let feedWait = if due.len > 0: 0'i64 else: feedMs
-      if feedWait >= 0 and (ms < 0 or feedWait < ms): ms = feedWait
-    except CatchableError as e:
+      let (dueFeeds, feedMs) = storeDueFeeds()
+      let feedWait = if dueFeeds.len > 0: 0'i64 else: feedMs
+      if feedWait >= 0 and (waitMs < 0 or feedWait < waitMs): waitMs = feedWait
+    except CatchableError as failure:
       failed = true
-      logLine("schedule failed: " & e.msg)
-    if busyRetry: ms = BusyRetryMs.int64   # the feeds are still due, which would otherwise make this a busy loop
-    if failed: ms = max(ms, ErrorBackoffMs.int64)
-    let timeout = if ms < 0: INFINITE else: DWORD(min(ms, 24'i64 * 3600 * 1000))
+      logLine("schedule failed: " & failure.msg)
+    if busyRetry: waitMs = BusyRetryMs.int64   # the feeds are still due, which would otherwise make this a busy loop
+    if failed: waitMs = max(waitMs, ErrorBackoffMs.int64)
+    let timeout = if waitMs < 0: INFINITE else: DWORD(min(waitMs, 24'i64 * 3600 * 1000))
     discard WaitForMultipleObjects(2, cast[ptr HANDLE](unsafeAddr handles[0]), FALSE, timeout)
 
 proc schedulerMain(unused: int) {.thread.} =
   {.cast(gcsafe).}:
     schedulerBody()
 
-var thread: Thread[int]
+var schedulerThread: Thread[int]
 
-proc startScheduler*() = createThread(thread, schedulerMain, 0)
-proc joinScheduler*() = joinThread(thread)
+proc startScheduler*() = createThread(schedulerThread, schedulerMain, 0)
+proc joinScheduler*() = joinThread(schedulerThread)

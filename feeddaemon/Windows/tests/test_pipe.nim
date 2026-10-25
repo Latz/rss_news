@@ -10,11 +10,11 @@ import testserver
 
 proc call(pipe: string, req: JsonNode): JsonNode =
   var reply = newString(256 * 1024)
-  var got: DWORD
-  let msg = $req
+  var bytesRead: DWORD
+  let requestText = $req
   for attempt in 0 ..< 50:
-    if CallNamedPipeW(pipe, unsafeAddr msg[0], DWORD(msg.len), addr reply[0], DWORD(reply.len), addr got, 5000) != 0:
-      reply.setLen(got)
+    if CallNamedPipeW(pipe, unsafeAddr requestText[0], DWORD(requestText.len), addr reply[0], DWORD(reply.len), addr bytesRead, 5000) != 0:
+      reply.setLen(bytesRead)
       return parseJson(reply)
     sleep(100)
   raise newException(IOError, "pipe call failed, error " & $GetLastError())
@@ -25,9 +25,9 @@ proc scalar(dbPath, sql: string): int =
   try:
     let db = openDb(dbPath)
     defer: close(db)
-    let st = db.prepare(sql)
-    defer: finalize(st)
-    if st.step(): int(st.colInt(0)) else: 0
+    let statement = db.prepare(sql)
+    defer: finalize(statement)
+    if statement.step(): int(statement.colInt(0)) else: 0
   except CatchableError: -1
 
 proc edit(dbPath, sql: string) =
@@ -84,18 +84,18 @@ putEnv("FEEDDAEMON_DATA", dataDir)
 let exe = getCurrentDir() / "feeddaemon.exe"
 
 proc startDaemon(): PROCESS_INFORMATION =
-  var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
-  var cmd = newWideCString("\"" & exe & "\" run")
-  doAssert CreateProcessW(nil, cast[LPWSTR](addr cmd[0]), nil, nil, FALSE, CREATE_NEW_PROCESS_GROUP, nil, nil,
-                          addr si, addr result) != 0, "cannot start feeddaemon.exe"
+  var startupInfo = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))
+  var commandLine = newWideCString("\"" & exe & "\" run")
+  doAssert CreateProcessW(nil, cast[LPWSTR](addr commandLine[0]), nil, nil, FALSE, CREATE_NEW_PROCESS_GROUP, nil, nil,
+                          addr startupInfo, addr result) != 0, "cannot start feeddaemon.exe"
 
-proc stopDaemon(pi: PROCESS_INFORMATION) =
+proc stopDaemon(processInfo: PROCESS_INFORMATION) =
   # graceful stop: CTRL_BREAK reaches the console handler, which sets the stop event
-  discard GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, pi.dwProcessId)
-  if WaitForSingleObject(pi.hProcess, 15000) != WAIT_OBJECT_0:
+  discard GenerateConsoleCtrlEvent(CTRL_BREAK_EVENT, processInfo.dwProcessId)
+  if WaitForSingleObject(processInfo.hProcess, 15000) != WAIT_OBJECT_0:
     echo "FAIL: daemon did not stop within 15 s"
     inc failures
-    discard TerminateProcess(pi.hProcess, 1)
+    discard TerminateProcess(processInfo.hProcess, 1)
 
 proc reg(id, dir: string, withFeeds: bool): JsonNode =
   var req = %*{"action": "register", "app_id": id, "work_dir": dir, "interval_minutes": 15}
@@ -103,8 +103,8 @@ proc reg(id, dir: string, withFeeds: bool): JsonNode =
   call(pipe, req)
 
 proc app(id: string): JsonNode =
-  for a in call(pipe, %*{"action": "status"})["apps"]:
-    if a["app_id"].getStr() == id: return a
+  for appStatus in call(pipe, %*{"action": "status"})["apps"]:
+    if appStatus["app_id"].getStr() == id: return appStatus
   newJNull()
 
 let storeRows = "SELECT COUNT(*) FROM articles"
@@ -120,8 +120,8 @@ try:
   check not call(pipe, %*{"action": "subscribe", "app_id": "nobody", "url": urlA}){"ok"}.getBool(), "subscribe needs register"
 
   for (id, dir) in [("echochamber", echoDir), ("newsboard", newsDir)]:
-    let r = reg(id, dir, true)
-    check r{"ok"}.getBool() and r{"feeds"}.getInt() == 1, "register " & id & ": " & $r
+    let registration = reg(id, dir, true)
+    check registration{"ok"}.getBool() and registration{"feeds"}.getInt() == 1, "register " & id & ": " & $registration
 
   check waitFor("both apps to get the articles", proc(): bool =
     scalar(echoDir / "matrix.db", "SELECT COUNT(*) FROM articles") == 2 and
@@ -135,8 +135,8 @@ try:
   # --- ack: an article leaves the store once every subscriber of its feed has acked it
   var delivered = app("echochamber")["delivered_up_to"].getBiggestInt()
   check delivered > 0 and app("echochamber")["unacked"].getInt() == 2, "status shows delivered_up_to / unacked"
-  let late = call(pipe, %*{"action": "ack", "app_id": "newsboard", "up_to_id": delivered + 1000})
-  check late["acked_up_to"].getBiggestInt() == delivered, "ack is clamped to what was delivered"
+  let clampedAck = call(pipe, %*{"action": "ack", "app_id": "newsboard", "up_to_id": delivered + 1000})
+  check clampedAck["acked_up_to"].getBiggestInt() == delivered, "ack is clamped to what was delivered"
   check scalar(storeDb, storeRows) == 2, "one ack is not enough"
   check call(pipe, %*{"action": "ack", "app_id": "newsboard", "up_to_id": 0})["acked_up_to"].getBiggestInt() == delivered,
         "ack never goes backwards"
@@ -157,13 +157,13 @@ try:
   check waitFor("feed B delivered", proc(): bool = scalar(readerDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2),
         "subscribing fetches and delivers"
   check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds"
-  let sf = call(pipe, %*{"action": "set_feeds", "app_id": "reader", "feeds": [urlA, {"url": urlB, "name": "B2"}]})
-  check sf{"added"}.getInt() == 1 and sf{"removed"}.getInt() == 0, "set_feeds diff: " & $sf
+  let setFeedsReply = call(pipe, %*{"action": "set_feeds", "app_id": "reader", "feeds": [urlA, {"url": urlB, "name": "B2"}]})
+  check setFeedsReply{"added"}.getInt() == 1 and setFeedsReply{"removed"}.getInt() == 0, "set_feeds diff: " & $setFeedsReply
   check call(pipe, %*{"action": "unsubscribe", "app_id": "reader", "url": urlB}){"removed"}.getBool(), "unsubscribe"
-  let bHits = hits("/b.rss")
+  let feedBHits = hits("/b.rss")
   discard call(pipe, %*{"action": "refresh", "app_id": "reader"})
   sleep(1500)
-  check hits("/b.rss") == bHits, "an unsubscribed feed is no longer fetched"
+  check hits("/b.rss") == feedBHits, "an unsubscribed feed is no longer fetched"
   check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds after unsubscribe"
 
   # reader holds the (unacked) articles of B; its ack must empty the store again
@@ -181,8 +181,8 @@ try:
   writeFile(dataDir / "config.json", $ %*{"retention_days": 30, "other": "keep"})
   check call(pipe, %*{"action": "set_config", "retention_days": 5}){"retention_days"}.getInt() == 5, "set_config"
   check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "get_config returns the new value"
-  let cfgFile = parseJson(readFile(dataDir / "config.json"))
-  check cfgFile{"retention_days"}.getInt() == 5 and cfgFile{"other"}.getStr() == "keep", "config.json updated, other keys kept"
+  let configJson = parseJson(readFile(dataDir / "config.json"))
+  check configJson{"retention_days"}.getInt() == 5 and configJson{"other"}.getStr() == "keep", "config.json updated, other keys kept"
   for bad in [%0, %61, %"x", newJNull()]:
     check not call(pipe, %*{"action": "set_config", "retention_days": bad}){"ok"}.getBool(), "set_config rejects " & $bad
   check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "rejected values change nothing"
@@ -190,18 +190,18 @@ try:
   # --- push: register with notify:true returns an event that is signalled after a delivery
   check not reg("reader", readerDir, false).hasKey("notify_event"), "no notify_event unless asked (old clients unchanged)"
   let pushDir = appDir("pusher", false)
-  let pr = call(pipe, %*{"action": "register", "app_id": "pusher", "work_dir": pushDir, "interval_minutes": 15, "notify": true})
-  check pr{"ok"}.getBool() and pr.hasKey("notify_event"), "register with notify returns notify_event: " & $pr
-  let evName = pr{"notify_event"}.getStr()
-  let ev = OpenEventW(SYNCHRONIZE, FALSE, evName)
-  check ev != 0, "client can open the event, error " & $GetLastError()
-  check OpenEventW(EVENT_MODIFY_STATE, FALSE, evName) == 0, "client cannot get set/reset rights on the event"
-  discard WaitForSingleObject(ev, 1500)              # drain a signal from the initial (empty) delivery, if any
-  check WaitForSingleObject(ev, 300) == WAIT_TIMEOUT, "no signal while nothing is delivered"
+  let pusherReply = call(pipe, %*{"action": "register", "app_id": "pusher", "work_dir": pushDir, "interval_minutes": 15, "notify": true})
+  check pusherReply{"ok"}.getBool() and pusherReply.hasKey("notify_event"), "register with notify returns notify_event: " & $pusherReply
+  let notifyEventName = pusherReply{"notify_event"}.getStr()
+  let notifyEvent = OpenEventW(SYNCHRONIZE, FALSE, notifyEventName)
+  check notifyEvent != 0, "client can open the event, error " & $GetLastError()
+  check OpenEventW(EVENT_MODIFY_STATE, FALSE, notifyEventName) == 0, "client cannot get set/reset rights on the event"
+  discard WaitForSingleObject(notifyEvent, 1500)              # drain a signal from the initial (empty) delivery, if any
+  check WaitForSingleObject(notifyEvent, 300) == WAIT_TIMEOUT, "no signal while nothing is delivered"
   check call(pipe, %*{"action": "subscribe", "app_id": "pusher", "url": urlB, "name": "B"}){"ok"}.getBool(), "pusher subscribes"
-  check WaitForSingleObject(ev, 8000) == WAIT_OBJECT_0, "event is signalled after the delivery"
+  check WaitForSingleObject(notifyEvent, 8000) == WAIT_OBJECT_0, "event is signalled after the delivery"
   check scalar(pushDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "the articles are in the db when the event fires"
-  discard CloseHandle(ev)
+  discard CloseHandle(notifyEvent)
   check call(pipe, %*{"action": "unregister", "app_id": "pusher"}){"ok"}.getBool(), "unregister pusher"
 finally:
   stopDaemon(daemon)
@@ -238,8 +238,8 @@ finally:
   stopDaemon(daemon)
 check getFileSize(storeDb) <= sizeBefore, "store.db did not grow"
 
-let reg2 = parseJson(readFile(dataDir / "registry.json"))
-check reg2["apps"].len == 2, "registry.json holds the two remaining apps"
+let registryJson = parseJson(readFile(dataDir / "registry.json"))
+check registryJson["apps"].len == 2, "registry.json holds the two remaining apps"
 removeDir(root)
 stopServer()
 if failures == 0: echo "ALL OK" else: quit(1)

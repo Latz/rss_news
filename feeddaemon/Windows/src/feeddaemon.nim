@@ -14,18 +14,18 @@ import feeddaemon/[common, registry, pipeserver, scheduler]
 
 var
   statusHandle: SERVICE_STATUS_HANDLE
-  svcStatus = SERVICE_STATUS(dwServiceType: SERVICE_WIN32_OWN_PROCESS)
+  serviceStatus = SERVICE_STATUS(dwServiceType: SERVICE_WIN32_OWN_PROCESS)
   checkpoint: DWORD
 
 proc setState(state: DWORD, waitHintMs: DWORD = 0) =
-  svcStatus.dwCurrentState = state
-  svcStatus.dwWaitHint = waitHintMs
-  svcStatus.dwControlsAccepted =
+  serviceStatus.dwCurrentState = state
+  serviceStatus.dwWaitHint = waitHintMs
+  serviceStatus.dwControlsAccepted =
     if state == SERVICE_START_PENDING or state == SERVICE_STOP_PENDING: 0
     else: SERVICE_ACCEPT_STOP or SERVICE_ACCEPT_SHUTDOWN
-  svcStatus.dwCheckPoint =
+  serviceStatus.dwCheckPoint =
     if state == SERVICE_RUNNING or state == SERVICE_STOPPED: 0 else: (inc checkpoint; checkpoint)
-  discard SetServiceStatus(statusHandle, addr svcStatus)
+  discard SetServiceStatus(statusHandle, addr serviceStatus)
 
 proc runDaemon(): bool =
   ## Starts the pipe pool and the scheduler, blocks until stopEvent, then shuts down in order.
@@ -52,7 +52,7 @@ proc ctrlHandler(ctrl: DWORD) {.stdcall.} =
       setState(SERVICE_STOP_PENDING, 30_000)
       discard SetEvent(stopEvent)
     else:
-      setState(svcStatus.dwCurrentState, svcStatus.dwWaitHint)
+      setState(serviceStatus.dwCurrentState, serviceStatus.dwWaitHint)
 
 proc serviceMain(argc: DWORD, argv: ptr LPWSTR) {.stdcall.} =
   {.cast(gcsafe).}:
@@ -60,8 +60,8 @@ proc serviceMain(argc: DWORD, argv: ptr LPWSTR) {.stdcall.} =
     if statusHandle == 0: return
     setState(SERVICE_START_PENDING, 10_000)
     if not runDaemon():
-      svcStatus.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR
-      svcStatus.dwServiceSpecificExitCode = 1
+      serviceStatus.dwWin32ExitCode = ERROR_SERVICE_SPECIFIC_ERROR
+      serviceStatus.dwServiceSpecificExitCode = 1
       setState(SERVICE_STOPPED)
       return
     setState(SERVICE_RUNNING)
@@ -72,10 +72,10 @@ proc serviceMain(argc: DWORD, argv: ptr LPWSTR) {.stdcall.} =
     setState(SERVICE_STOPPED)
 
 proc runAsService(): bool =
-  var name = newWideCString(ServiceName)
-  var table = [SERVICE_TABLE_ENTRYW(lpServiceName: cast[LPWSTR](addr name[0]), lpServiceProc: serviceMain),
-               SERVICE_TABLE_ENTRYW()]
-  StartServiceCtrlDispatcherW(addr table[0]) != 0
+  var serviceNameWide = newWideCString(ServiceName)
+  var dispatchTable = [SERVICE_TABLE_ENTRYW(lpServiceName: cast[LPWSTR](addr serviceNameWide[0]), lpServiceProc: serviceMain),
+                       SERVICE_TABLE_ENTRYW()]
+  StartServiceCtrlDispatcherW(addr dispatchTable[0]) != 0
 
 # -- Console mode -----------------------------------------------------------------
 
@@ -93,29 +93,29 @@ proc runInConsole() =
 # -- Install / uninstall -------------------------------------------------------------
 
 proc installService() =
-  let scm = OpenSCManagerW(nil, nil, SC_MANAGER_CREATE_SERVICE)
-  if scm == 0: quit("OpenSCManager failed (run from an elevated prompt), error " & $GetLastError())
-  defer: discard CloseServiceHandle(scm)
-  let bin = "\"" & getAppFilename() & "\""
-  let svc = CreateServiceW(scm, ServiceName, ServiceDisplay, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
-                           SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, bin, nil, nil, nil, nil, nil)
-  if svc == 0: quit("CreateService failed, error " & $GetLastError())
-  var desc = newWideCString("Fetches RSS/Atom feeds for the desktop news apps and stores them in their databases.")
-  var d = SERVICE_DESCRIPTIONW(lpDescription: cast[LPWSTR](addr desc[0]))
-  discard ChangeServiceConfig2W(svc, SERVICE_CONFIG_DESCRIPTION, addr d)
-  discard CloseServiceHandle(svc)
+  let serviceManager = OpenSCManagerW(nil, nil, SC_MANAGER_CREATE_SERVICE)
+  if serviceManager == 0: quit("OpenSCManager failed (run from an elevated prompt), error " & $GetLastError())
+  defer: discard CloseServiceHandle(serviceManager)
+  let quotedExePath = "\"" & getAppFilename() & "\""
+  let serviceHandle = CreateServiceW(serviceManager, ServiceName, ServiceDisplay, SERVICE_ALL_ACCESS, SERVICE_WIN32_OWN_PROCESS,
+                                      SERVICE_AUTO_START, SERVICE_ERROR_NORMAL, quotedExePath, nil, nil, nil, nil, nil)
+  if serviceHandle == 0: quit("CreateService failed, error " & $GetLastError())
+  var descriptionText = newWideCString("Fetches RSS/Atom feeds for the desktop news apps and stores them in their databases.")
+  var serviceDescription = SERVICE_DESCRIPTIONW(lpDescription: cast[LPWSTR](addr descriptionText[0]))
+  discard ChangeServiceConfig2W(serviceHandle, SERVICE_CONFIG_DESCRIPTION, addr serviceDescription)
+  discard CloseServiceHandle(serviceHandle)
   echo "installed ", ServiceName, "; start it with: sc start ", ServiceName
 
 proc uninstallService() =
-  let scm = OpenSCManagerW(nil, nil, SC_MANAGER_CONNECT)
-  if scm == 0: quit("OpenSCManager failed, error " & $GetLastError())
-  defer: discard CloseServiceHandle(scm)
-  let svc = OpenServiceW(scm, ServiceName, SERVICE_STOP or DELETE)
-  if svc == 0: quit("OpenService failed (not installed, or not elevated), error " & $GetLastError())
-  var st: SERVICE_STATUS
-  discard ControlService(svc, SERVICE_CONTROL_STOP, addr st)
-  if DeleteService(svc) == 0: quit("DeleteService failed, error " & $GetLastError())
-  discard CloseServiceHandle(svc)
+  let serviceManager = OpenSCManagerW(nil, nil, SC_MANAGER_CONNECT)
+  if serviceManager == 0: quit("OpenSCManager failed, error " & $GetLastError())
+  defer: discard CloseServiceHandle(serviceManager)
+  let serviceHandle = OpenServiceW(serviceManager, ServiceName, SERVICE_STOP or DELETE)
+  if serviceHandle == 0: quit("OpenService failed (not installed, or not elevated), error " & $GetLastError())
+  var stopStatus: SERVICE_STATUS
+  discard ControlService(serviceHandle, SERVICE_CONTROL_STOP, addr stopStatus)
+  if DeleteService(serviceHandle) == 0: quit("DeleteService failed, error " & $GetLastError())
+  discard CloseServiceHandle(serviceHandle)
   echo "removed ", ServiceName
 
 # -- Entry ----------------------------------------------------------------------------
