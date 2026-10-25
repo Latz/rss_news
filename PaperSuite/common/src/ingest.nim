@@ -5,11 +5,11 @@
 ## What a daemon row carries is only title, url, guid, summary and content, so for those authors and categories
 ## come from the text ("Authors: ..." lines) and from the feed URL / title (`rss.arxiv.org/rss/cs.SE`). The own
 ## fetch also sees the feed's author and category elements.
-import std/[os, sequtils, strutils, tables, times]
-import feedcore/[parser, http]
+import std/[os, sequtils, strutils, tables, times, sets]
+import feedcore/[http, statestore]
 import feedcore/types as fc
 import feedcore/feedrules
-from feedcore/fetcher import customFeedCheck, FeedCheckHook
+from feedcore/fetcher import customFeedCheck, FeedCheckHook, FetchPolicy, fetchAllAsync, pollResults
 import openalex
 import feedadapter, feedbackend, feedsdb
 import appinfo, db/[paper_repo, winsqlite]
@@ -442,34 +442,93 @@ func hasOpenAlexFeeds*(feeds: seq[Feed]): bool =
   for f in feeds:
     if f.enabled and isOpenAlexUrl(f.url): return true
 
+const
+  FetchWorkers = 6
+  FeedStateFile* = "feedstate.json"   ## next to the repository: ETag / Last-Modified / body hash per feed, so a poll of an unchanged feed costs no parse
+
+proc fetchRssFeeds(db: Db, cfg: ScoreConfig, watched: seq[Topic], feeds: seq[Feed], timeoutMs: int, stateFile: string,
+                   report: var FetchReport) =
+  ## The enabled RSS/Atom feeds through feedcore's fetchAllAsync (parallel workers, a pause between requests to the
+  ## same host, conditional GET, an unchanged body is not parsed again); stored here, one after the other, with `db`.
+  var byUrl = initTable[string, Feed]()
+  var urls, allUrls: seq[string]
+  for f in feeds:
+    allUrls.add f.url
+    if not f.enabled or isOpenAlexUrl(f.url): continue
+    byUrl[f.url] = f
+    urls.add f.url
+  if urls.len == 0: return
+  report.fetched += urls.len
+  var states = if stateFile.len > 0: loadFeedStates(stateFile) else: initTable[string, fc.FeedState]()
+  if db.scalarInt("SELECT COUNT(*) FROM papers") == 0:
+    for url in urls:                    # an emptied repository must be filled again, not answered "not modified"
+      if states.hasKey(url):
+        states[url].etag = ""
+        states[url].lastModified = ""
+        states[url].bodyHash = 0
+  let timeoutSec = max(1, timeoutMs div 1000)
+  let policy = FetchPolicy(timeoutSec: timeoutSec, maxItemsPerFeed: 0, maxAgeSeconds: 0, bypassSchedule: true,
+                           bypassDisabled: true, notFoundThreshold: 3, baseIntervalSec: 900,
+                           userAgent: appInfo().userAgent, proxy: "", maxWorkers: FetchWorkers, jitterPercent: 0)
+  if not fetchAllAsync(urls, states, initHashSet[string](), policy):
+    report.failed += 1
+    if report.firstError.len == 0: report.firstError = "a fetch is already running"
+    return
+  var got: seq[fc.FeedResult]
+  let deadline = getTime() + initDuration(seconds = max(60, urls.len * timeoutSec))
+  while true:
+    let polled = pollResults()
+    if polled.ready:
+      got = polled.results
+      break
+    if getTime() > deadline:
+      report.failed += urls.len
+      if report.firstError.len == 0: report.firstError = "fetch did not finish in time"
+      return
+    sleep(50)
+  for r in got:
+    if not byUrl.hasKey(r.url): continue
+    let f = byUrl[r.url]
+    states[r.url] = r.newState
+    try:
+      if not r.ok:
+        raise newException(IOError, if r.error.len > 0: r.error else: "not a feed")
+      if r.items.len > 0:       # none: unchanged since the last poll (304 or identical body), the repository has it
+        report.added += storeEntries(db, cfg, toEntries(r.items, f.url), watched)
+    except CatchableError as e:
+      inc report.failed
+      if report.firstError.len == 0:
+        report.firstError = (if f.name.len > 0: f.name else: f.url) & ": " & e.msg.splitLines()[0]
+  if stateFile.len > 0:
+    try: saveFeedStates(pruneFeedStates(states, allUrls), stateFile)
+    except CatchableError: discard   # only a cache
+
 proc fetchAll*(db: Db, cfg: ScoreConfig, watched: seq[Topic] = @[], timeoutMs = 15_000, openAlexKey = "",
-               onlyOpenAlex = false): FetchReport =
-  ## Fetches every enabled feed sequentially over one WinHTTP session. Runs on a worker thread with its own `db`.
+               onlyOpenAlex = false, stateFile = ""): FetchReport =
+  ## Fetches every enabled feed: the RSS/Atom ones in parallel (fetchRssFeeds), then the OpenAlex ones one by one over
+  ## one WinHTTP session (their rate limit is the point). Runs on a worker thread with its own `db`.
   ## `onlyOpenAlex`: only the OpenAlex feeds (with the feed daemon running it fetches the RSS feeds).
+  ## `stateFile` ("" = none): where the RSS feeds' HTTP state is kept between runs.
+  let feeds = db.listFeeds
+  if not onlyOpenAlex:
+    try: fetchRssFeeds(db, cfg, watched, feeds, timeoutMs, stateFile, result)
+    except CatchableError as e:
+      result.failed = max(result.failed, 1)
+      if result.firstError.len == 0: result.firstError = e.msg.splitLines()[0]
   var session: HttpSession
   try:
-    session = openSession(appInfo().userAgent, "")
-    let feeds = db.listFeeds
     var oaCount = 0
     for f in feeds:
       if f.enabled and isOpenAlexUrl(f.url): inc oaCount
+    if oaCount == 0: return
+    session = openSession(appInfo().userAgent, "")
     let restSec = openalex.everySec(oaCount, openAlexKey.len > 0)
     for f in feeds:
-      if not f.enabled: continue
-      let isOa = isOpenAlexUrl(f.url)
-      if onlyOpenAlex and not isOa: continue
+      if not f.enabled or not isOpenAlexUrl(f.url): continue
       try:
-        if isOa:
-          let r = fetchOpenAlex(db, session, cfg, watched, f, openAlexKey, timeoutMs, restSec)
-          if r.asked: inc result.fetched
-          result.added += r.added
-          continue
-        inc result.fetched
-        let resp = httpGet(session, f.url, timeoutMs)
-        if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
-        let parsed = parser.parseFeed(resp.body, resp.headers.getOrDefault("content-type", ""), feedUrl = f.url)
-        if not parsed.ok: raise newException(IOError, if parsed.error.len > 0: parsed.error else: "not a feed")
-        result.added += storeEntries(db, cfg, toEntries(parsed.items, f.url), watched)
+        let r = fetchOpenAlex(db, session, cfg, watched, f, openAlexKey, timeoutMs, restSec)
+        if r.asked: inc result.fetched
+        result.added += r.added
       except CatchableError as e:
         inc result.failed
         if result.firstError.len == 0:

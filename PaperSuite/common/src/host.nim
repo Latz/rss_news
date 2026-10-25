@@ -204,7 +204,8 @@ proc fetchMain(job: tuple[path: string, onlyOpenAlex: bool]) {.thread.} =
     try:
       let db = openRepo(job.path)
       db.initFeeds()
-      rep = fetchAll(db, scoreCfg, watched, openAlexKey = cfg.openAlexKey, onlyOpenAlex = job.onlyOpenAlex)
+      rep = fetchAll(db, scoreCfg, watched, openAlexKey = cfg.openAlexKey, onlyOpenAlex = job.onlyOpenAlex,
+                     stateFile = parentDir(job.path) / FeedStateFile)
       db.close()
     except CatchableError as e:
       rep.failed = 1
