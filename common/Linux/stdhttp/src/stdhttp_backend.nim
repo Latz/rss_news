@@ -26,8 +26,8 @@ proc openSession*(userAgent: string = DefaultUserAgent, proxy: string = ""): Htt
               proxy: proxy.strip())
 
 proc closeSession*(session: HttpSession) =
-  for ctx in [session.verifyContext, session.noVerifyContext]:
-    if ctx != nil: ctx.destroyContext()
+  for tlsContext in [session.verifyContext, session.noVerifyContext]:
+    if tlsContext != nil: tlsContext.destroyContext()
   session.verifyContext = nil
   session.noVerifyContext = nil
 
@@ -47,57 +47,57 @@ proc sslContext(session: HttpSession, ignoreCertErrors: bool): SslContext =
 
 proc send(session: HttpSession, verb: HttpMethod, url: string, timeoutMs: int, headers: HttpHeaders,
           body: string, ignoreCertErrors: bool): HttpResponse =
-  for key, values in headers.table:
-    for value in values:
-      if value.find({'\r', '\n', '\0'}) >= 0:
+  for headerName, headerValues in headers.table:
+    for headerValue in headerValues:
+      if headerValue.find({'\r', '\n', '\0'}) >= 0:
         raise newException(TransportError, "invalid control character in request header")
-  let proxy = if session.proxy.len > 0: newProxy(proxyUrl(session.proxy)) else: nil
+  let clientProxy = if session.proxy.len > 0: newProxy(proxyUrl(session.proxy)) else: nil
   let client = newHttpClient(userAgent = session.userAgent, maxRedirects = 0, sslContext = sslContext(session, ignoreCertErrors),
-                             timeout = timeoutMs, proxy = proxy, headers = headers)
+                             timeout = timeoutMs, proxy = clientProxy, headers = headers)
   defer: client.close()
   # std/httpclient only times single socket operations: the progress callback (called as data arrives)
   # also enforces a total deadline against slow-drip servers and the size cap while the body is read
-  let started = getMonoTime()
-  let totalMs = if timeoutMs > 0: int64(timeoutMs) * 2 else: 0'i64
-  client.onProgressChanged = proc (total, progress, speed: BiggestInt) {.closure, gcsafe.} =
-    if progress > MaxResponseBytes: raise newException(TransportError, "response too large")
-    if totalMs > 0 and (getMonoTime() - started).inMilliseconds > totalMs:
+  let startedAt = getMonoTime()
+  let totalDeadlineMs = if timeoutMs > 0: int64(timeoutMs) * 2 else: 0'i64
+  client.onProgressChanged = proc (totalBytes, receivedBytes, bytesPerSecond: BiggestInt) {.closure, gcsafe.} =
+    if receivedBytes > MaxResponseBytes: raise newException(TransportError, "response too large")
+    if totalDeadlineMs > 0 and (getMonoTime() - startedAt).inMilliseconds > totalDeadlineMs:
       raise newException(TransportError, "request took too long")
   try:
     # redirects are followed here (not by std/httpclient) to learn whether the whole chain was permanent
-    var target = url
-    var verbNow = verb
-    var payload = body
-    var hops = 0
-    var allPermanent = true
-    var permanent = ""   # where the leading run of 301/308 hops ended
+    var currentUrl = url
+    var currentVerb = verb
+    var currentBody = body
+    var redirectCount = 0
+    var allHopsPermanent = true
+    var permanentRedirectUrl = ""   # where the leading run of 301/308 hops ended
     var response: Response
     while true:
-      response = client.request(target, verbNow, payload)
-      let status = response.code.int
-      if status notin [301, 302, 303, 307, 308] or not response.headers.hasKey("location"): break
-      if hops >= MaxRedirects: raise newException(TransportError, "too many redirects")
-      inc hops
-      if status notin [301, 308]: allPermanent = false
-      let next = $combine(parseUri(target), parseUri($response.headers["location"]))
-      if not (next.startsWith("http://") or next.startsWith("https://")):
+      response = client.request(currentUrl, currentVerb, currentBody)
+      let hopStatusCode = response.code.int
+      if hopStatusCode notin [301, 302, 303, 307, 308] or not response.headers.hasKey("location"): break
+      if redirectCount >= MaxRedirects: raise newException(TransportError, "too many redirects")
+      inc redirectCount
+      if hopStatusCode notin [301, 308]: allHopsPermanent = false
+      let nextUrl = $combine(parseUri(currentUrl), parseUri($response.headers["location"]))
+      if not (nextUrl.startsWith("http://") or nextUrl.startsWith("https://")):
         raise newException(TransportError, "redirect to an unsupported address")
-      target = next
-      if allPermanent: permanent = next
-      if status == 303 or (status in [301, 302] and verbNow in [HttpPost, HttpPatch]):
-        verbNow = HttpGet
-        payload = ""
-    var table = initTable[string, string]()
-    for key, value in response.headers.table:
-      table[key.toLowerAscii()] = value[^1]
-    let code = response.code.int
+      currentUrl = nextUrl
+      if allHopsPermanent: permanentRedirectUrl = nextUrl
+      if hopStatusCode == 303 or (hopStatusCode in [301, 302] and currentVerb in [HttpPost, HttpPatch]):
+        currentVerb = HttpGet
+        currentBody = ""
+    var lowercasedHeaders = initTable[string, string]()
+    for headerName, headerValues in response.headers.table:
+      lowercasedHeaders[headerName.toLowerAscii()] = headerValues[^1]
+    let statusCode = response.code.int
     if response.body.len > MaxResponseBytes:
       raise newException(TransportError, "response too large")
-    var text = ""
-    if code != 304:
-      text = decompressBody(response.body, table.getOrDefault("content-encoding", ""))
-    HttpResponse(statusCode: code, headers: table, body: text,
-                 permanentUrl: if code in [200, 304]: permanent else: "")
+    var responseBody = ""
+    if statusCode != 304:
+      responseBody = decompressBody(response.body, lowercasedHeaders.getOrDefault("content-encoding", ""))
+    HttpResponse(statusCode: statusCode, headers: lowercasedHeaders, body: responseBody,
+                 permanentUrl: if statusCode in [200, 304]: permanentRedirectUrl else: "")
   except TransportError as err:
     raise err
   except CatchableError as err:
@@ -119,9 +119,9 @@ proc httpPostJson*(session: HttpSession, url: string, timeoutMs: int, jsonBody: 
   ## POSTs `jsonBody` as application/json (optionally with an Authorization: Bearer header and further headers).
   var headers = newHttpHeaders({"Accept-Encoding": "gzip, deflate, br", "Content-Type": "application/json"})
   if bearerToken.len > 0: headers["Authorization"] = "Bearer " & bearerToken
-  for (name, value) in extraHeaders:
-    let key = name.strip
-    if key.len > 0: headers[key] = value.strip
+  for (headerName, headerValue) in extraHeaders:
+    let trimmedName = headerName.strip
+    if trimmedName.len > 0: headers[trimmedName] = headerValue.strip
   send(session, HttpPost, url, timeoutMs, headers, jsonBody, ignoreCertErrors)
 
 proc httpRequest*(session: HttpSession, verb, url: string, timeoutMs: int, etag: string = "",
@@ -133,12 +133,12 @@ proc httpRequest*(session: HttpSession, verb, url: string, timeoutMs: int, etag:
   if etag.len > 0: headers["If-None-Match"] = etag
   if lastModified.len > 0: headers["If-Modified-Since"] = lastModified
   for line in extraHeaders:
-    let colon = line.find(':')
-    if colon > 0: headers[line[0 ..< colon].strip] = line[colon + 1 .. ^1].strip
-  let m = case verb.toUpperAscii
+    let colonPos = line.find(':')
+    if colonPos > 0: headers[line[0 ..< colonPos].strip] = line[colonPos + 1 .. ^1].strip
+  let httpMethod = case verb.toUpperAscii
     of "POST": HttpPost
     of "PUT": HttpPut
     of "DELETE": HttpDelete
     of "HEAD": HttpHead
     else: HttpGet
-  send(session, m, url, timeoutMs, headers, reqBody, ignoreCertErrors)
+  send(session, httpMethod, url, timeoutMs, headers, reqBody, ignoreCertErrors)
