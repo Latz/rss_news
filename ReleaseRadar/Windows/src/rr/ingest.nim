@@ -1,7 +1,7 @@
 ## Where releases come from: the feed daemon's feeds.db (rows -> store) or ReleaseRadar's own fetch (feedcore).
 ## Both produce the same guid (feed guid, else link, else title), so switching between them never duplicates.
-import std/[os, strutils, tables, times]
-import feedcore/[parser, types, http]
+import std/[os, strutils, tables, times, sets]
+import feedcore/[types, fetcher, statestore]
 import feedadapter, feedbackend, feedsdb
 import store
 
@@ -117,27 +117,63 @@ proc toRawItems*(items: seq[types.FeedItem]): seq[RawItem] =
                        body: if it.body.len > 0: it.body else: it.summary,
                        published: if it.publishedTime.toUnix > 0: it.publishedTime.toUnix else: 0)
 
-proc fetchAll*(db: Db, timeoutMs = 15_000): FetchReport =
-  ## Fetches every enabled app sequentially over one WinHTTP session. Runs on a worker thread with its own `db`.
-  var session: HttpSession
-  try:
-    session = openSession(UserAgent, "")
-    for a in db.listApps:
-      if not a.enabled: continue
-      inc result.fetched
-      try:
-        let resp = httpGet(session, a.url, timeoutMs)
-        if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
-        let parsed = parser.parseFeed(resp.body, resp.headers.getOrDefault("content-type", ""), feedUrl = a.url)
-        if not parsed.ok: raise newException(IOError, if parsed.error.len > 0: parsed.error else: "not a feed")
-        if parsed.items.len > 0 and a.name.len == 0:
-          discard db.addApp(a.url, parsed.items[0].feedTitle)
-        result.added += storeItems(db, a.id, toRawItems(parsed.items))
-      except CatchableError as e:
-        inc result.failed
-        if result.firstError.len == 0: result.firstError = a.appLabel & ": " & e.msg.splitLines()[0]
-  except CatchableError as e:
-    result.failed = max(result.failed, 1)
-    if result.firstError.len == 0: result.firstError = e.msg.splitLines()[0]
-  finally:
-    if session != nil: closeSession(session)
+const
+  FetchWorkers = 6
+  FeedStateFile* = "feedstate.json"   ## next to the store: ETag / Last-Modified / body hash per feed, so a poll of an unchanged feed costs no parse
+
+proc fetchAll*(db: Db, timeoutMs = 15_000, stateFile = ""): FetchReport =
+  ## Fetches every enabled app through feedcore's fetchAllAsync (parallel workers, a pause between requests to the
+  ## same host, conditional GET, an unchanged body is not parsed again) and stores the results here, one after the
+  ## other, on the calling thread with its own `db`. `stateFile` ("" = none) keeps the feeds' HTTP state between runs.
+  var byUrl = initTable[string, App]()
+  var urls, allUrls: seq[string]
+  for a in db.listApps:
+    allUrls.add a.url
+    if not a.enabled: continue
+    byUrl[a.url] = a
+    urls.add a.url
+  result.fetched = urls.len
+  if urls.len == 0: return
+  var states = if stateFile.len > 0: loadFeedStates(stateFile) else: initTable[string, FeedState]()
+  for url in urls:
+    # a feed whose releases are gone from the store must come back in full, not as "not modified"
+    if byUrl[url].releases == 0 and states.hasKey(url):
+      states[url].etag = ""
+      states[url].lastModified = ""
+      states[url].bodyHash = 0
+  let timeoutSec = max(1, timeoutMs div 1000)
+  let policy = FetchPolicy(timeoutSec: timeoutSec, maxItemsPerFeed: 0, maxAgeSeconds: 0, bypassSchedule: true,
+                           bypassDisabled: true, notFoundThreshold: 3, baseIntervalSec: 900, userAgent: UserAgent,
+                           proxy: "", maxWorkers: FetchWorkers, jitterPercent: 0)
+  if not fetchAllAsync(urls, states, initHashSet[string](), policy):
+    result.failed = 1
+    result.firstError = "a fetch is already running"
+    return
+  var got: seq[FeedResult]
+  let deadline = getTime() + initDuration(seconds = max(60, urls.len * timeoutSec))
+  while true:
+    let polled = pollResults()
+    if polled.ready:
+      got = polled.results
+      break
+    if getTime() > deadline:
+      result.failed = urls.len
+      result.firstError = "fetch did not finish in time"
+      return
+    sleep(50)
+  for r in got:
+    if not byUrl.hasKey(r.url): continue
+    let a = byUrl[r.url]
+    states[r.url] = r.newState
+    try:
+      if not r.ok:
+        raise newException(IOError, if r.error.len > 0: r.error else: "not a feed")
+      if r.items.len > 0:       # none: unchanged since the last poll (304 or identical body), the store has it
+        if a.name.len == 0: discard db.addApp(a.url, r.items[0].feedTitle)
+        result.added += storeItems(db, a.id, toRawItems(r.items))
+    except CatchableError as e:
+      inc result.failed
+      if result.firstError.len == 0: result.firstError = a.appLabel & ": " & e.msg.splitLines()[0]
+  if stateFile.len > 0:
+    try: saveFeedStates(pruneFeedStates(states, allUrls), stateFile)
+    except CatchableError: discard   # only a cache

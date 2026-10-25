@@ -80,7 +80,7 @@ proc fetchMain(path: string) {.thread.} =
     var rep: FetchReport
     try:
       let db = openStore(path)
-      rep = fetchAll(db)
+      rep = fetchAll(db, stateFile = parentDir(path) / FeedStateFile)
       db.close()
     except CatchableError as e:
       rep.failed = 1
