@@ -256,6 +256,16 @@ suite "hero image":
     check imageOf("<media:thumbnail url=\"http://h/t.jpg\"/><description>&lt;img src=\"http://h/d.jpg\"&gt;</description>") == "http://h/t.jpg"
     check imageOf("<enclosure url=\"ftp://h/e.jpg\" type=\"image/jpeg\"/>") == ""
     check imageOf("<media:thumbnail url=\"http://h/logo.svg\"/>") == ""
+  test "the kind decides, not the document order; within a kind the first usable one":
+    check imageOf("<media:thumbnail url=\"http://h/t.jpg\"/><media:content url=\"http://h/m.jpg\" medium=\"image\"/>" &
+                  "<enclosure url=\"http://h/e.jpg\" type=\"image/jpeg\"/>") == "http://h/e.jpg"
+    check imageOf("<media:thumbnail url=\"http://h/t.jpg\"/><media:content url=\"http://h/m.jpg\" medium=\"image\"/>") ==
+          "http://h/m.jpg"
+    check imageOf("<enclosure url=\"ftp://h/a.jpg\" type=\"image/jpeg\"/><enclosure url=\"http://h/b.jpg\" type=\"image/jpeg\"/>") ==
+          "http://h/b.jpg"
+    check imageOf("<media:group><media:content url=\"http://h/v.mp4\" medium=\"video\"/>" &
+                  "<media:content url=\"http://h/g.jpg\" medium=\"image\"/><media:thumbnail url=\"http://h/gt.jpg\"/></media:group>") ==
+          "http://h/g.jpg"
   test "Atom: enclosure link and <img> in content":
     let atom = "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\"><id>i</id><title>T</title><updated>2026-01-01T00:00:00Z</updated>" &
                "<entry><id>1</id><title>A</title><link href=\"http://x/a\"/><link rel=\"enclosure\" type=\"image/png\" href=\"http://h/e.png\"/><updated>2026-01-01T00:00:00Z</updated></entry>" &

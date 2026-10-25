@@ -150,6 +150,23 @@ suite "XML repair (preRepairXml)":
   test "an unterminated CDATA section is copied through":
     check preRepairXml("<![CDATA[a & b") == "<![CDATA[a & b"
 
+  test "ampersands inside CDATA stay, the ones between sections are escaped":
+    check preRepairXml("x & <![CDATA[a & b]]> & <![CDATA[&]]>&amp;") ==
+          "x &amp; <![CDATA[a & b]]> &amp; <![CDATA[&]]>&amp;"
+
+  test "a JSON Feed behind a UTF-8 BOM and whitespace is recognised":
+    let parsed = parseFeedBody("\xEF\xBB\xBF \n{\"version\": \"https://jsonfeed.org/version/1.1\", \"title\": \"T\"," &
+                               " \"items\": [{\"id\": \"1\", \"title\": \"A\"}]}", 10, 0)
+    check parsed.ok
+    check parsed.items.len == 1
+
+  test "named zones and fractional seconds parse as before":
+    check parsePublished("2024-01-01T12:00:00.123Z").toUnix() == 1704110400
+    check parsePublished("2024-01-01T12:00:00.5+01:00").toUnix() == 1704106800
+    check parsePublished("Mon, 01 Jan 2024 08:00:00 EDT").toUnix() == 1704110400
+    check parsePublished("Mon, 01 Jan 2024 12:00:00 +0000").toUnix() == 1704110400
+    check parsePublished("not a date").toUnix() == 0
+
   test "parseFeedBody names each failure kind":
     check parseFeedBody("<a><b>", 10, 0).error.startsWith("invalid XML")
     check parseFeedBody("<rss><channel><title>t</title></channel></rss>", 10, 0).error.startsWith("malformed RSS")

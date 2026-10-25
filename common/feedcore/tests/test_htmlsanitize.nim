@@ -1,4 +1,5 @@
 import unittest2
+import std/strutils
 import feedcore/htmlsanitize
 
 suite "htmlsanitize.sanitizeToPlainText":
@@ -64,3 +65,67 @@ suite "htmlsanitize.sanitizeToPlainText":
 
   test "input with only whitespace collapses to empty":
     check sanitizeToPlainText("   \n\t  ") == ""
+
+  test "no-break spaces at either end are trimmed like plain ones":
+    check sanitizeToPlainText("&nbsp;\xC2\xA0 text \xC2\xA0") == "text"
+
+suite "htmlsanitize.sanitizeToPlainText with maxBytes":
+  proc cutFull(raw: string, maxBytes: int): string = cutUtf8(sanitizeToPlainText(raw), maxBytes)
+
+  test "the bounded result equals cutting the full result":
+    var raw = ""
+    for i in 0 ..< 400:
+      raw.add "<p>Para " & $i & " &amp; more&nbsp;text   with\n\nspaces &#x263A; caf\xC3\xA9</p>"
+      if i mod 7 == 0: raw.add "<script>var x = '<p>';</script><!-- note -->"
+    for maxBytes in [1, 50, 333, 1200, 5000, 100_000]:
+      check sanitizeToPlainText(raw, maxBytes) == cutFull(raw, maxBytes)
+
+  test "a head that collapses to little text falls back to the whole input":
+    let raw = "<p>" & repeat("&nbsp; \n", 3000) & "</p><p>" & repeat("word ", 500) & "</p>"
+    check sanitizeToPlainText(raw, 1200) == cutFull(raw, 1200)
+    check sanitizeToPlainText(raw, 1200).len > 1000
+
+  test "an entity cut by the head boundary does not change the result":
+    for pad in 4790 .. 4800:
+      let raw = repeat("x", pad) & "&amp;&eacute;" & repeat("<b>y</b>", 400)
+      check sanitizeToPlainText(raw, 1200) == cutFull(raw, 1200)
+
+  test "short input is handled whole":
+    check sanitizeToPlainText("<p>Hi <b>there</b></p>", 1200) == "Hi there"
+    check sanitizeToPlainText("", 1200) == ""
+
+suite "htmlsanitize.findChar":
+  test "finds the first match at every offset, in the 8-byte steps and in the tail":
+    for size in 0 .. 20:
+      for at in 0 ..< size:
+        var text = repeat("x", size)
+        text[at] = '<'
+        if at + 3 < size: text[at + 3] = '<'
+        check text.findChar('<') == at
+        check text.findChar('<', at) == at
+        check text.findChar('<', at + 1) == (if at + 3 < size: at + 3 else: -1)
+        check text.find('<') == text.findChar('<')
+
+  test "no match, empty text, a start past the end or below zero":
+    check "abcdefghijklmnop".findChar('z') == -1
+    check "".findChar('a') == -1
+    check "abc".findChar('a', 5) == -1
+    check "abc".findChar('a', -2) == 0
+    check "\xFF\x80\x00a".findChar('\x00') == 2
+    check "\xFF\xFF\xFF\xFF\xFF\xFF\xFF\xFF\x80".findChar('\x80') == 8
+
+suite "htmlsanitize case-insensitive search":
+  test "findLower and continuesWithLower ignore ASCII case of the text":
+    check "ab<IMG src=x>".findLower("<img") == 2
+    check "ab<ImG<img".findLower("<img", 3) == 6
+    check "<IMG".findLower("<imgx") == -1
+    check "".findLower("a") == -1
+    check "Doctype".continuesWithLower("doctype", 0)
+    check not "Doc".continuesWithLower("doctype", 0)
+    check not "abc".continuesWithLower("b", -1)
+
+  test "firstImageSrc and the head scans read upper-case markup":
+    check firstImageSrc("<P><IMG SRC=\"https://a.example/x.jpg\"></P>") == "https://a.example/x.jpg"
+    check findFeedLink("<HEAD><LINK REL=\"alternate\" TYPE=\"application/rss+xml\" HREF=\"/feed\"></HEAD>") == "/feed"
+    check findPageImage("<HEAD><META PROPERTY=\"og:image\" CONTENT=\"https://a.example/i.png\"></HEAD>",
+                        "https://a.example/") == "https://a.example/i.png"

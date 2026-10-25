@@ -36,34 +36,49 @@ proc hasImageExtension(url: string): bool =
   let path = url.toLowerAscii().split('?')[0]
   path.endsWith(".jpg") or path.endsWith(".jpeg") or path.endsWith(".png") or path.endsWith(".gif")
 
+type ImageSource = enum isEnclosure, isEnclosureLink, isMediaContent, isMediaThumbnail
+
+proc collectImages(node: XmlNode, found: var array[ImageSource, string]) =
+  ## The first usable URL of each kind among all descendants of `node`, in document order (as
+  ## findAll per kind would find them, in one walk).
+  for child in node.items:
+    if child.kind != xnElement: continue
+    case child.tag
+    of "enclosure":
+      if found[isEnclosure].len == 0 and isImageType(child.attr("type")):
+        found[isEnclosure] = cleanImageUrl(child.attr("url"))
+    of "link":
+      if found[isEnclosureLink].len == 0 and child.attr("rel") == "enclosure" and isImageType(child.attr("type")):
+        found[isEnclosureLink] = cleanImageUrl(child.attr("href"))
+    of "media:content":
+      if found[isMediaContent].len == 0:
+        let url = cleanImageUrl(child.attr("url"))
+        if url.len > 0 and child.attr("medium") != "video" and
+           (child.attr("medium") == "image" or isImageType(child.attr("type")) or hasImageExtension(url)):
+          found[isMediaContent] = url
+    of "media:thumbnail":
+      if found[isMediaThumbnail].len == 0:
+        found[isMediaThumbnail] = cleanImageUrl(child.attr("url"))
+    else: discard
+    if found[isEnclosure].len > 0: return  # the first kind wins anyway
+    collectImages(child, found)
+
 proc imageUrlOf(node: XmlNode, htmlCandidates: openArray[string]): string =
   ## The article's lead image: an image <enclosure> / Atom enclosure link, media:content,
   ## media:thumbnail, else the first <img> of the item's HTML (content, then description).
-  for enclosure in node.findAll("enclosure"):
-    if isImageType(enclosure.attr("type")):
-      let url = cleanImageUrl(enclosure.attr("url"))
-      if url.len > 0: return url
-  for link in node.findAll("link"):
-    if link.attr("rel") == "enclosure" and isImageType(link.attr("type")):
-      let url = cleanImageUrl(link.attr("href"))
-      if url.len > 0: return url
-  for media in node.findAll("media:content"):
-    let url = cleanImageUrl(media.attr("url"))
-    if url.len > 0 and media.attr("medium") != "video" and
-       (media.attr("medium") == "image" or isImageType(media.attr("type")) or hasImageExtension(url)):
-      return url
-  for thumbnail in node.findAll("media:thumbnail"):
-    let url = cleanImageUrl(thumbnail.attr("url"))
+  var found: array[ImageSource, string]
+  collectImages(node, found)
+  for url in found:
     if url.len > 0: return url
   for html in htmlCandidates:
     let url = cleanImageUrl(firstImageSrc(html))
     if url.len > 0: return url
   ""
 
-proc fullContentOf(node: XmlNode): string =
-  ## Plain text of an item's full content element, cut to MaxBodyBytes on a UTF-8 boundary.
-  if node == nil: return ""
-  cutUtf8(sanitizeToPlainText(node.textOf), MaxBodyBytes)
+proc fullContentOf(text: string): string =
+  ## Plain text of an item's full content (the element's text), cut to MaxBodyBytes on a UTF-8 boundary.
+  if text.len == 0: return ""
+  sanitizeToPlainText(text, MaxBodyBytes)
 
 proc authorOf(node: XmlNode): string =
   ## RSS: dc:creator, then author; Atom: author/name (then author text). Plain text.
@@ -74,11 +89,9 @@ proc authorOf(node: XmlNode): string =
     let text = sanitizeToPlainText((if nameNode != nil: nameNode else: a).textOf).strip()
     if text.len > 0: return text
 
-proc htmlOf(nodes: openArray[XmlNode]): string =
-  ## Raw markup of the first of `nodes` that has any, cut to MaxHtmlBytes on a UTF-8 boundary.
-  for n in nodes:
-    if n == nil: continue
-    let text = n.textOf
+proc htmlOf(texts: openArray[string]): string =
+  ## Raw markup of the first of `texts` (element texts) that has any, cut to MaxHtmlBytes on a UTF-8 boundary.
+  for text in texts:
     if text.strip.len > 0: return cutUtf8(text, MaxHtmlBytes)
 
 proc geoOf(node: XmlNode): tuple[ok: bool, lat, lon: float] =
@@ -133,15 +146,18 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = f
   # RSS 1.0 (rdf:RDF) keeps the <item>s next to the <channel>, not inside it
   for item in (if itemsFrom != nil: itemsFrom else: channel).findAll("item"):
     let geo = geoOf(item)
+    # each element's text once: the content is needed for body, html and the lead image
+    let content = item.child("content:encoded").textOf
+    let description = item.child("description").textOf
     result.add(FeedItem(
       hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(item),
       title: sanitizeToPlainText(item.child("title").textOf),
       link: item.child("link").textOf.strip(),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
-      summary: sanitizeToPlainText(item.child("description").textOf),
-      body: fullContentOf(item.child("content:encoded")),
+      summary: sanitizeToPlainText(description),
+      body: fullContentOf(content),
       author: authorOf(item),
-      html: (if keepHtml: htmlOf([item.child("content:encoded"), item.child("description")]) else: ""),
-      imageUrl: imageUrlOf(item, [item.child("content:encoded").textOf, item.child("description").textOf]),
+      html: (if keepHtml: htmlOf([content, description]) else: ""),
+      imageUrl: imageUrlOf(item, [content, description]),
       feedTitle: feedTitle,
       published: (if item.child("pubDate") != nil: item.child("pubDate").textOf.strip()
                   elif item.child("dc:date") != nil: item.child("dc:date").textOf.strip() else: ""),
@@ -164,15 +180,17 @@ proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
     let link = atomLinkOf(entry)
     let id = entry.child("id")
     let geo = geoOf(entry)
+    let content = entry.child("content").textOf
+    let summary = entry.child("summary").textOf
     result.add(FeedItem(
       hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(entry),
       title: sanitizeToPlainText(entry.child("title").textOf),
       link: (if link != nil: link.attr("href").strip() else: ""),
-      summary: sanitizeToPlainText(entry.child("summary").textOf),
-      body: fullContentOf(entry.child("content")),
+      summary: sanitizeToPlainText(summary),
+      body: fullContentOf(content),
       author: authorOf(entry),
-      html: (if keepHtml: htmlOf([entry.child("content"), entry.child("summary")]) else: ""),
-      imageUrl: imageUrlOf(entry, [entry.child("content").textOf, entry.child("summary").textOf]),
+      html: (if keepHtml: htmlOf([content, summary]) else: ""),
+      imageUrl: imageUrlOf(entry, [content, summary]),
       feedTitle: feedTitle,
       published: firstText(entry, ["published", "updated", "issued", "modified", "created"]),
       guid: (if id != nil: id.textOf else: "")

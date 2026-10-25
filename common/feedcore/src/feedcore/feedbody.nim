@@ -47,16 +47,24 @@ proc normalizeDate(s: string): string =
 
 var lastDateFormat {.threadvar.}: int ## index of the format that matched last: a feed uses one format throughout
 
+const DateFormats = (proc (): seq[TimeFormat] =
+  for pattern in PublishedDateFormats: result.add initTimeFormat(pattern))()
+  ## PublishedDateFormats parsed once, at compile time, instead of on every parse() call
+
 proc parsePublished*(s: string): Time =
   let trimmed = s.strip()
   if trimmed.len > 0:
-    for candidate in [trimmed, normalizeDate(trimmed)]:
+    let normalized = normalizeDate(trimmed)
+    # what normalizeDate changed (a named zone, fractional seconds) parses only normalized: the string as
+    # it is would first fail every format, and each miss raises
+    let candidates = if normalized == trimmed: @[trimmed] else: @[normalized, trimmed]
+    for candidate in candidates:
       # the last matching format first -- parse() raises on every miss, which is slow per item
       for attempt in -1 ..< PublishedDateFormats.len:
         let index = if attempt < 0: lastDateFormat else: attempt
         if attempt >= 0 and index == lastDateFormat: continue
         try:
-          let parsed = candidate.parse(PublishedDateFormats[index], utc()).toTime()
+          let parsed = candidate.parse(DateFormats[index], utc()).toTime()
           lastDateFormat = index
           return parsed
         except CatchableError:
@@ -120,14 +128,22 @@ proc preRepairXml*(body: string): string =
   let hasBom = body.len >= 3 and body[0] == '\xEF' and body[1] == '\xBB' and body[2] == '\xBF'
   result = newStringOfCap(body.len)
   var pos = if hasBom: 3 else: 0
+  var cdata = body.find("<![CDATA[", pos)
   while pos < body.len:
-    if body[pos] == '<' and body.continuesWith("<![CDATA[", pos):
+    # the text up to the next '&' (found by memchr) goes over in one piece, unless a CDATA section starts first
+    var amp = body.findChar('&', pos)
+    if amp < 0: amp = body.len
+    if cdata >= 0 and cdata < amp:
       # CDATA is literal text: a bare '&' in it must stay as it is
-      let cdataEnd = body.find("]]>", pos + 9)
+      let cdataEnd = body.find("]]>", cdata + 9)
       let stop = if cdataEnd < 0: body.len else: cdataEnd + 3
-      result.add(body[pos ..< stop])
+      result.addRange(body, pos, stop - 1)
       pos = stop
-    elif body[pos] == '&':
+      cdata = body.find("<![CDATA[", pos)
+      continue
+    result.addRange(body, pos, amp - 1)
+    pos = amp
+    if pos < body.len:
       let lookaheadEnd = min(pos + 11, body.len)
       var isEntity = false
       let entityStart = pos + 1
@@ -158,12 +174,6 @@ proc preRepairXml*(body: string): string =
       else:
         result.add("&amp;")
       inc pos
-    else:
-      # plain text up to the next '<' or '&' goes over in one piece
-      var stop = pos + 1
-      while stop < body.len and body[stop] notin {'<', '&'}: inc stop
-      result.add(body[pos ..< stop])
-      pos = stop
 
 proc notAFeedReason*(body: string): string =
   ## "" if `body` may be a feed; otherwise why it is certainly none: empty, JSON, or an HTML page
@@ -177,32 +187,31 @@ proc notAFeedReason*(body: string): string =
   # Walk the prolog (XML declaration, comments, DOCTYPE) to the first real element: an HTML page
   # is a document whose doctype or root element is "html". Looking only there keeps a feed whose
   # comment or description merely mentions <html> from being rejected.
-  let lowered = body.toLowerAscii()
   var pos = start
   var isHtml = false
-  while pos < lowered.len:
-    while pos < lowered.len and lowered[pos] in Whitespace: inc pos
-    if pos >= lowered.len or lowered[pos] != '<': break
-    if lowered.continuesWith("<?", pos):
-      let finish = lowered.find("?>", pos + 2)
+  while pos < body.len:
+    while pos < body.len and body[pos] in Whitespace: inc pos
+    if pos >= body.len or body[pos] != '<': break
+    if body.continuesWith("<?", pos):
+      let finish = body.find("?>", pos + 2)
       if finish < 0: break
       pos = finish + 2
-    elif lowered.continuesWith("<!--", pos):
-      let finish = lowered.find("-->", pos + 4)
+    elif body.continuesWith("<!--", pos):
+      let finish = body.find("-->", pos + 4)
       if finish < 0: break
       pos = finish + 3
-    elif lowered.continuesWith("<!doctype", pos):
+    elif body.continuesWithLower("<!doctype", pos):
       var nameAt = pos + 9
-      while nameAt < lowered.len and lowered[nameAt] in Whitespace: inc nameAt
-      if lowered.continuesWith("html", nameAt):
+      while nameAt < body.len and body[nameAt] in Whitespace: inc nameAt
+      if body.continuesWithLower("html", nameAt):
         isHtml = true
         break
-      let finish = lowered.find('>', pos)
+      let finish = body.findChar('>', pos)
       if finish < 0: break
       pos = finish + 1
     else:
-      isHtml = lowered.continuesWith("<html", pos) and
-               (pos + 5 >= lowered.len or lowered[pos + 5] in Whitespace + {'>', '/'})
+      isHtml = body.continuesWithLower("<html", pos) and
+               (pos + 5 >= body.len or body[pos + 5] in Whitespace + {'>', '/'})
       break
   if not isHtml: return ""
   result = "not a feed: HTML page"
@@ -224,9 +233,10 @@ proc feedTtlMinutes*(body: string): int =
 
 proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
   var root: XmlNode
-  let jsonText = (if body.startsWith("ï»¿"): body[3 .. ^1] else: body).strip(trailing = false)
-  if jsonText.startsWith("{"):   # JSON Feed
-    let json = parseJsonFeedItems(jsonText)
+  var jsonStart = if body.startsWith("\xEF\xBB\xBF"): 3 else: 0
+  while jsonStart < body.len and body[jsonStart] in Whitespace: inc jsonStart
+  if jsonStart < body.len and body[jsonStart] == '{':   # JSON Feed
+    let json = parseJsonFeedItems(body[jsonStart .. ^1])
     if not json.ok: return (@[], false, json.error)
     let items = json.items.withPublishedTime().withFeedPositions()
     return (newestFirst(items, maxItems, maxAgeSecs), true, "")
