@@ -8,7 +8,7 @@
 ## (fetchschedule.nim) live in their own modules; this file is just the
 ## thread orchestration around them.
 
-import std/[tables, sets, monotimes, uri, os, times, strutils, httpcore, hashes]
+import std/[tables, sets, monotimes, uri, os, times, strutils, httpcore, hashes, locks]
 import ./types, ./http, ./feedbody, ./fetchschedule, ./charset
 
 export types, feedbody, fetchschedule, http
@@ -70,6 +70,28 @@ workerChannel.open()
 
 proc hostOf(url: string): string =
   try: parseUri(url).hostname.toLowerAscii() except CatchableError: ""
+
+# When a host was last asked, for the whole process: a new fetch cycle (and its fresh worker threads)
+# must keep the gap to the previous one too, e.g. feeds added one by one.
+var hostGapLock: Lock
+var lastHostFetch {.guard: hostGapLock.} = initTable[string, MonoTime]()
+initLock(hostGapLock)
+
+proc waitHostGap(host: string) =
+  if host.len == 0: return
+  var waitMs = 0'i64
+  {.cast(gcsafe).}:
+    withLock hostGapLock:
+      if lastHostFetch.hasKey(host):
+        let elapsed = getMonoTime() - lastHostFetch[host]
+        if elapsed < SameHostMinGap: waitMs = (SameHostMinGap - elapsed).inMilliseconds
+  if waitMs > 0: sleep(int(waitMs))
+
+proc noteHostFetch(host: string) =
+  if host.len == 0: return
+  {.cast(gcsafe).}:
+    withLock hostGapLock:
+      lastHostFetch[host] = getMonoTime()
 
 proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchArgs): FeedResult =
   ## One feed's fetch/parse and its FeedState transition. Never raises.
@@ -187,17 +209,12 @@ proc fetchWorker(args: FetchArgs) {.thread.} =
     discard # fetchOne reports it per feed
   defer:
     if hSession != nil: closeSession(hSession)
-  var lastHostFetch = initTable[string, MonoTime]()
   for url in args.urls:
     let host = hostOf(url)
-    if host.len > 0 and lastHostFetch.hasKey(host):
-      let elapsed = getMonoTime() - lastHostFetch[host]
-      if elapsed < SameHostMinGap:
-        sleep(int((SameHostMinGap - elapsed).inMilliseconds))
+    waitHostGap(host)
     let state = args.states.getOrDefault(url, defaultFeedState())
     workerChannel.send(fetchOne(hSession, url, state, args))
-    if host.len > 0:
-      lastHostFetch[host] = getMonoTime()
+    noteHostFetch(host)
 
 proc fetchThreadProc(args: FetchArgs) {.thread.} =
   # Group due feeds by host: one host's feeds stay together on one worker.
