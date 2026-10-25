@@ -30,6 +30,45 @@ proc textOf*(node: XmlNode): string =
     else:
       discard
 
+type ItemFields = object
+  ## The first direct child element of an item/entry for each tag the extraction reads (nil if
+  ## absent), found in one pass: `child` is a scan that copies a ref (reference counting) per child,
+  ## and about fifteen lookups per item made that the main cost.
+  title, link, description, contentEncoded, content, summary, pubDate, dcDate, guid, id: XmlNode
+  published, updated, issued, modified, created: XmlNode
+  georssPoint, geoLat, geoLong, geoLon: XmlNode
+  dcCreator, author, itunesAuthor: XmlNode
+
+proc fieldsOf(item: XmlNode): ItemFields =
+  for child in item.items:
+    if child.kind != xnElement: continue
+    template first(field: untyped) =
+      if result.field == nil: result.field = child
+    case child.tag
+    of "title": first(title)
+    of "link": first(link)
+    of "description": first(description)
+    of "content:encoded": first(contentEncoded)
+    of "content": first(content)
+    of "summary": first(summary)
+    of "pubDate": first(pubDate)
+    of "dc:date": first(dcDate)
+    of "guid": first(guid)
+    of "id": first(id)
+    of "published": first(published)
+    of "updated": first(updated)
+    of "issued": first(issued)
+    of "modified": first(modified)
+    of "created": first(created)
+    of "georss:point": first(georssPoint)
+    of "geo:lat": first(geoLat)
+    of "geo:long": first(geoLong)
+    of "geo:lon": first(geoLon)
+    of "dc:creator": first(dcCreator)
+    of "author": first(author)
+    of "itunes:author": first(itunesAuthor)
+    else: discard
+
 proc isImageType(mime: string): bool = mime.toLowerAscii().startsWith("image/")
 
 proc hasImageExtension(url: string): bool =
@@ -80,10 +119,9 @@ proc fullContentOf(text: string): string =
   if text.len == 0: return ""
   sanitizeToPlainText(text, MaxBodyBytes)
 
-proc authorOf(node: XmlNode): string =
+proc authorOf(fields: ItemFields): string =
   ## RSS: dc:creator, then author; Atom: author/name (then author text). Plain text.
-  for name in ["dc:creator", "author", "itunes:author"]:
-    let a = node.child(name)
+  for a in [fields.dcCreator, fields.author, fields.itunesAuthor]:
     if a == nil: continue
     let nameNode = a.child("name")
     let text = sanitizeToPlainText((if nameNode != nil: nameNode else: a).textOf).strip()
@@ -94,12 +132,12 @@ proc htmlOf(texts: openArray[string]): string =
   for text in texts:
     if text.strip.len > 0: return cutUtf8(text, MaxHtmlBytes)
 
-proc geoOf(node: XmlNode): tuple[ok: bool, lat, lon: float] =
+proc geoOf(fields: ItemFields): tuple[ok: bool, lat, lon: float] =
   ## Explicit coordinates of an item: <georss:point>lat lon</georss:point> or <geo:lat>/<geo:long|geo:lon>.
   ## Anything unparsable or outside the valid range counts as "none".
   var lat, lon: float
   try:
-    let point = node.child("georss:point")
+    let point = fields.georssPoint
     if point != nil:
       let nums = point.textOf.splitWhitespace()
       if nums.len >= 2:
@@ -107,9 +145,9 @@ proc geoOf(node: XmlNode): tuple[ok: bool, lat, lon: float] =
         lon = parseFloat(nums[1].replace(",", "."))
         result.ok = true
     if not result.ok:
-      let la = node.child("geo:lat")
-      var lo = node.child("geo:long")
-      if lo == nil: lo = node.child("geo:lon")
+      let la = fields.geoLat
+      var lo = fields.geoLong
+      if lo == nil: lo = fields.geoLon
       if la != nil and lo != nil:
         lat = parseFloat(la.textOf.strip().replace(",", "."))
         lon = parseFloat(lo.textOf.strip().replace(",", "."))
@@ -145,29 +183,30 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = f
   let feedTitle = channel.child("title").textOf
   # RSS 1.0 (rdf:RDF) keeps the <item>s next to the <channel>, not inside it
   for item in (if itemsFrom != nil: itemsFrom else: channel).findAll("item"):
-    let geo = geoOf(item)
+    let fields = fieldsOf(item)
+    let geo = geoOf(fields)
     # each element's text once: the content is needed for body, html and the lead image
-    let content = item.child("content:encoded").textOf
-    let description = item.child("description").textOf
+    let content = fields.contentEncoded.textOf
+    let description = fields.description.textOf
     result.add(FeedItem(
       hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(item),
-      title: sanitizeToPlainText(item.child("title").textOf),
-      link: item.child("link").textOf.strip(),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
+      title: sanitizeToPlainText(fields.title.textOf),
+      link: fields.link.textOf.strip(),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
       summary: sanitizeToPlainText(description),
       body: fullContentOf(content),
-      author: authorOf(item),
+      author: authorOf(fields),
       html: (if keepHtml: htmlOf([content, description]) else: ""),
       imageUrl: imageUrlOf(item, [content, description]),
       feedTitle: feedTitle,
-      published: (if item.child("pubDate") != nil: item.child("pubDate").textOf.strip()
-                  elif item.child("dc:date") != nil: item.child("dc:date").textOf.strip() else: ""),
-      guid: (if item.child("guid") != nil: item.child("guid").textOf else: "")
+      published: (if fields.pubDate != nil: fields.pubDate.textOf.strip()
+                  elif fields.dcDate != nil: fields.dcDate.textOf.strip() else: ""),
+      guid: (if fields.guid != nil: fields.guid.textOf else: "")
     ))
 
-proc firstText(node: XmlNode, names: openArray[string]): string =
-  ## Stripped text of the first of the child elements `names` that has any ("" if none).
-  for name in names:
-    let text = node.child(name).textOf.strip()
+proc firstText(nodes: openArray[XmlNode]): string =
+  ## Stripped text of the first of `nodes` that has any ("" if none).
+  for node in nodes:
+    let text = node.textOf.strip()
     if text.len > 0: return text
 
 proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
@@ -177,21 +216,21 @@ proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
   result = @[]
   let feedTitle = root.child("title").textOf
   for entry in root.findAll("entry"):
+    let fields = fieldsOf(entry)
     let link = atomLinkOf(entry)
-    let id = entry.child("id")
-    let geo = geoOf(entry)
-    let content = entry.child("content").textOf
-    let summary = entry.child("summary").textOf
+    let geo = geoOf(fields)
+    let content = fields.content.textOf
+    let summary = fields.summary.textOf
     result.add(FeedItem(
       hasGeo: geo.ok, geoLat: geo.lat, geoLon: geo.lon, categories: categoriesOf(entry),
-      title: sanitizeToPlainText(entry.child("title").textOf),
+      title: sanitizeToPlainText(fields.title.textOf),
       link: (if link != nil: link.attr("href").strip() else: ""),
       summary: sanitizeToPlainText(summary),
       body: fullContentOf(content),
-      author: authorOf(entry),
+      author: authorOf(fields),
       html: (if keepHtml: htmlOf([content, summary]) else: ""),
       imageUrl: imageUrlOf(entry, [content, summary]),
       feedTitle: feedTitle,
-      published: firstText(entry, ["published", "updated", "issued", "modified", "created"]),
-      guid: (if id != nil: id.textOf else: "")
+      published: firstText([fields.published, fields.updated, fields.issued, fields.modified, fields.created]),
+      guid: (if fields.id != nil: fields.id.textOf else: "")
     ))

@@ -46,7 +46,20 @@ proc packedNames(names: openArray[string]): seq[uint64] =
 
 const
   SkippedBodyKeys = packedNames(SkippedBodyTags)
-  BlockKeys = packedNames(BlockTags)
+  BlockSlots = 128  ## open-addressing table over BlockTags, indexed by blockSlot(); entry + 1, 0 = free
+
+func blockSlot(key: uint64, nameLen: int): int =
+  int(((key xor (uint64(nameLen) shl 58)) * 0x9E3779B97F4A7C15'u64) shr 57)
+
+func buildBlockTable(): tuple[keys: array[BlockSlots, uint64], names: array[BlockSlots, int8]] =
+  for index, name in BlockTags:
+    let key = packedTagName(name, 0, name.len)
+    var slot = blockSlot(key, name.len)
+    while result.names[slot] != 0: slot = (slot + 1) mod BlockSlots
+    result.keys[slot] = key
+    result.names[slot] = int8(index + 1)
+
+const BlockTable = buildBlockTable()
 
 {.push checks: off.}
 proc findChar*(text: string, ch: char, start = 0): int =
@@ -96,7 +109,9 @@ proc findLower*(text, lowerSub: string, start = 0): int =
   while pos <= text.len - lowerSub.len:
     pos = if first == firstUpper: text.findChar(first, pos) else: text.find({first, firstUpper}, pos)
     if pos < 0 or pos > text.len - lowerSub.len: return -1
-    if text.continuesWithLower(lowerSub, pos): return pos
+    # the second byte rules out most candidates (every '<' of a tag, for "<img") before the full compare
+    if lowerSub.len < 2 or (let second = text[pos + 1]; (if second in {'A' .. 'Z'}: char(ord(second) + 32) else: second) == lowerSub[1]):
+      if text.continuesWithLower(lowerSub, pos): return pos
     inc pos
   -1
 
@@ -106,6 +121,22 @@ proc tagNameEnd(text: string, start: int): int =
   result = start
   while result < text.len and (text[result].isAlphaAscii() or text[result].isDigit() or text[result] == '-'):
     inc result
+
+proc isBlockTag(text: string, start, stop: int): bool =
+  ## Whether the tag name text[start ..< stop] is one of BlockTags, ignoring case: a hash probe
+  ## instead of a pass over all of them (it runs for every tag of every text).
+  let nameLen = stop - start
+  if nameLen < 1 or nameLen > 10: return false
+  let key = packedTagName(text, start, stop)
+  var slot = blockSlot(key, nameLen)
+  while BlockTable.names[slot] != 0:
+    if BlockTable.keys[slot] == key:
+      let name = BlockTags[int(BlockTable.names[slot]) - 1]
+      # the key holds the first 8 bytes: a longer name still has to match in the rest
+      if name.len == nameLen and (nameLen <= 8 or text.continuesWithLower(name, start)):
+        return true
+    slot = (slot + 1) mod BlockSlots
+  false
 
 proc tagNameIn(text: string, start, stop: int, names: openArray[string], keys: openArray[uint64]): string =
   ## The entry of `names` (lowercase; `keys` their packedTagName) that the tag name text[start ..< stop] is,
@@ -168,31 +199,97 @@ proc decodeEntities(text: string): string =
       result.addRange(text, pos, stop - 1)
       pos = stop
 
+const IsWhitespace = block:
+  var table: array[256, uint8]
+  for ch in Whitespace: table[ord(ch)] = 1
+  table
+
+func unicodeSpaceAt(text: string, pos: int): int =
+  ## Byte length of the Unicode space (the runes unicode.strip removes) that starts at `pos`, 0 if none.
+  let rest = text.len - pos
+  let b0 = text[pos]
+  if b0 in {'\t' .. '\r', ' '}: return 1
+  if b0 == '\xC2' and rest >= 2 and text[pos + 1] in {'\x85', '\xA0'}: return 2
+  if rest < 3: return 0
+  let b1 = text[pos + 1]
+  let b2 = text[pos + 2]
+  if (b0 == '\xE1' and b1 == '\x9A' and b2 == '\x80') or            # U+1680
+     (b0 == '\xE2' and b1 == '\x80' and b2 in {'\x80' .. '\x8A', '\xA8', '\xA9', '\xAF'}) or  # U+2000..200A, 2028, 2029, 202F
+     (b0 == '\xE2' and b1 == '\x81' and b2 == '\x9F') or            # U+205F
+     (b0 == '\xE3' and b1 == '\x80' and b2 == '\x80'):              # U+3000
+    return 3
+  0
+
+proc stripUnicodeSpaces(text: string): string =
+  ## What unicode.strip(text) returns, but for any bytes: unicode.strip raises an IndexDefect or
+  ## RangeDefect (not a CatchableError, so nothing downstream catches it) on invalid UTF-8 at either
+  ## end -- a feed with one stray 0xFF byte could end the process. Here such a byte is not a space.
+  var first = 0
+  while first < text.len:
+    let spaceLen = unicodeSpaceAt(text, first)
+    if spaceLen == 0: break
+    first += spaceLen
+  var last = text.len   # one past the last byte kept
+  while last > first:
+    # the spaces are 1 to 3 bytes long; the shortest fitting match ending at `last` wins
+    var spaceLen = 0
+    for length in 1 .. min(3, last - first):
+      if unicodeSpaceAt(text, last - length) == length:
+        spaceLen = length
+        break
+    if spaceLen == 0: break
+    last -= spaceLen
+  text[first ..< last]
+
 proc collapseWhitespace(text: string): string =
   ## Every whitespace run becomes one space, none at either end (as strip() would leave it).
   result = newString(text.len)
   var count = 0
-  var lastWasSpace = true  # true at the start: no leading space
-  # an index loop with checks off: `for ch in text` asserts the length on every step, which (like the
-  # bounds checks) costs ~3 ns per byte in a -d:release build; count never passes index, so all stay in range
+  var pos = 0
+  # Eight bytes per step through the runs of non-whitespace: a byte below 0x21 may be whitespace and is looked at
+  # alone. Checks are off (`for ch in text` asserts the length on every step, which costs ~3 ns per byte in a
+  # -d:release build): count never passes pos, so a word written at count stays inside the string.
+  const ones = 0x0101010101010101'u64
+  const highs = 0x8080808080808080'u64
   {.push checks: off.}
-  for index in 0 ..< text.len:
-    let ch = text[index]
-    if ch in Whitespace:
-      if not lastWasSpace:
+  while pos < text.len:
+    # copy up to the next byte <= 0x20
+    var stop = text.len
+    while pos + 8 <= text.len:
+      var word: uint64
+      copyMem(addr word, unsafeAddr text[pos], 8)
+      let low = (word - ones * 0x21'u64) and not word and highs  # lowest set bit = first byte < 0x21 (little endian)
+      copyMem(addr result[count], addr word, 8)  # the bytes after the first low one are overwritten later
+      if low != 0:
+        let run = countTrailingZeroBits(low) div 8
+        count += run
+        pos += run
+        stop = pos
+        break
+      count += 8
+      pos += 8
+    if stop == text.len and pos + 8 > text.len:
+      while pos < text.len and text[pos].ord > 0x20:
+        result[count] = text[pos]
+        inc count
+        inc pos
+    if pos >= text.len: break
+    let ch = text[pos]
+    if IsWhitespace[ord(ch)] != 0:
+      while pos < text.len and IsWhitespace[ord(text[pos])] != 0: inc pos
+      if count > 0:
         result[count] = ' '
         inc count
-      lastWasSpace = true
-    else:
+    else:   # another control character: kept as it is
       result[count] = ch
       inc count
-      lastWasSpace = false
+      inc pos
   {.pop.}
   if count > 0 and result[count - 1] == ' ': dec count
   result.setLen(count)
   # Unicode spaces (no-break space, ...) at either end go too; each starts with a byte >= 0x80
   if count > 0 and (result[0].ord >= 0x80 or result[count - 1].ord >= 0x80):
-    result = unicode.strip(result)
+    result = stripUnicodeSpaces(result)
 
 proc cutUtf8*(text: string, maxBytes: int): string =
   ## `text` cut to at most `maxBytes` bytes without splitting a UTF-8 character.
@@ -230,6 +327,8 @@ proc firstImageSrc*(html: string): string =
           if url.startsWith("http://") or url.startsWith("https://"): return url
     tagStart = html.findLower("<img", tagEnd)
   ""
+
+const TextSlack = 64   ## how far past `stopAt` stripTags copies a long run of text
 
 proc stripTags(raw: string, stopAt: int): tuple[text: string, complete: bool] =
   ## The tag-stripping pass of sanitizeToPlainText. With `stopAt` > 0 it ends early, between two
@@ -270,12 +369,17 @@ proc stripTags(raw: string, stopAt: int): tuple[text: string, complete: bool] =
         pos = if afterClose >= 0: afterClose + 1 else: raw.len
         continue
 
-      if raw.tagNameIn(nameStart, nameEnd, BlockTags, BlockKeys).len > 0: stripped.add(' ')
+      if raw.isBlockTag(nameStart, nameEnd): stripped.add(' ')
       pos = gtIdx + 1
     else:
       # text up to the next '<' goes over in one piece
       var stop = raw.findChar('<', pos + 1)
       if stop < 0: stop = raw.len
+      if stopAt > 0 and stripped.len + (stop - pos) > stopAt + TextSlack:
+        # a long run of text: only what is wanted (plus some slack) goes over; the caller treats the
+        # head like any other that was cut early, so the rest of the run is not worked through
+        stripped.addRange(raw, pos, pos + stopAt + TextSlack - stripped.len - 1)
+        return (stripped, false)
       stripped.addRange(raw, pos, stop - 1)
       pos = stop
   (stripped, true)

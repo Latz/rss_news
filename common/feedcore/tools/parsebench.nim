@@ -10,6 +10,7 @@
 
 import std/[os, strutils, times, monotimes, xmlparser, xmltree, streams, algorithm, sets, tables]
 import feedcore
+import feedcore/fastxml
 
 type Entry = object
   url, contentType, body: string
@@ -75,7 +76,7 @@ proc bench(dir: string, iterations: int) =
   let corpus = loadCorpus(dir)
   var totals: array[Stages.len, float]
   var perFeed: seq[(float, string, int, int)]  # total ms per iteration, url, bytes, items
-  var bytes, items = 0
+  var bytes, items, fallbacks = 0
   for entry in corpus:
     var feedNs: array[Stages.len, int64]
     var count = 0
@@ -91,10 +92,15 @@ proc bench(dir: string, iterations: int) =
       let reason = notAFeedReason(utf8)
       lap(1)
       if reason.len == 0 and not utf8.strip(trailing = false).startsWith("{"):
-        let repaired = preRepairXml(utf8)
+        let repaired = if xmlNeedsRepair(utf8): preRepairXml(utf8) else: ""
+        template xml: string = (if repaired.len > 0: repaired else: utf8)
         lap(2)
         var root: XmlNode
-        try: root = parseXML(newStringStream(repaired))
+        try:
+          root = parseXmlFast(xml)
+          if root == nil:
+            inc fallbacks
+            root = parseXML(newStringStream(xml))
         except CatchableError: root = nil
         lap(3)
         if root != nil:
@@ -123,7 +129,7 @@ proc bench(dir: string, iterations: int) =
     bytes += entry.body.len
     items += count
   echo "feeds ", corpus.len, ", ", formatFloat(bytes.float / 1e6, ffDecimal, 1), " MB, ", items, " items, ",
-       iterations, " iterations; ms per pass over the corpus:"
+       iterations, " iterations (", fallbacks div iterations, " feeds on the stdlib parser); ms per pass over the corpus:"
   for s, name in Stages:
     echo "  ", alignLeft(name, 16), align(formatFloat(totals[s], ffDecimal, 1), 9)
   perFeed.sort(proc(a, b: (float, string, int, int)): int = cmp(b[0], a[0]))

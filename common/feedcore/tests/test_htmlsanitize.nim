@@ -129,3 +129,40 @@ suite "htmlsanitize case-insensitive search":
     check findFeedLink("<HEAD><LINK REL=\"alternate\" TYPE=\"application/rss+xml\" HREF=\"/feed\"></HEAD>") == "/feed"
     check findPageImage("<HEAD><META PROPERTY=\"og:image\" CONTENT=\"https://a.example/i.png\"></HEAD>",
                         "https://a.example/") == "https://a.example/i.png"
+
+suite "htmlsanitize fast paths":
+  test "white space collapsing: runs, ends, long words, control bytes":
+    check sanitizeToPlainText("  a   b\t\n c  ") == "a b c"
+    check sanitizeToPlainText("abcdefghijklmnopqrstuvwxyz  abcdefghijklmnop \n\n x") == "abcdefghijklmnopqrstuvwxyz abcdefghijklmnop x"
+    check sanitizeToPlainText("abcdefgh") == "abcdefgh"
+    check sanitizeToPlainText("abcdefgh ") == "abcdefgh"
+    check sanitizeToPlainText("a\x01 \x01b") == "a\x01 \x01b"
+    check sanitizeToPlainText("   ") == ""
+    check sanitizeToPlainText("") == ""
+    check sanitizeToPlainText("\xE2\x80\x83a\xE2\x80\x83") == "a"
+  test "all block tags separate words, in any case, inline tags do not":
+    for tag in ["br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "h1", "h6", "blockquote", "hr",
+                "section", "article", "pre", "figure", "figcaption", "header", "footer", "dd", "dt", "dl"]:
+      check sanitizeToPlainText("a<" & tag & ">b") == "a b"
+      check sanitizeToPlainText("a<" & tag.toUpperAscii() & ">b") == "a b"
+    for tag in ["b", "i", "span", "a", "em", "strong", "blockquotes", "figcaptions", "tabl", "p1"]:
+      check sanitizeToPlainText("a<" & tag & ">b") == "ab"
+  test "a long run of text is cut like the whole text would be":
+    let long = "word ".repeat(5000)
+    check sanitizeToPlainText(long, 100) == cutUtf8(sanitizeToPlainText(long), 100)
+    let tagged = "<p>" & "w &amp; v ".repeat(3000) & "</p>"
+    check sanitizeToPlainText(tagged, 200) == cutUtf8(sanitizeToPlainText(tagged), 200)
+
+suite "htmlsanitize invalid UTF-8":
+  test "stray bytes at either end do not raise (unicode.strip did)":
+    check sanitizeToPlainText("a b\xFF") == "a b\xFF"
+    check sanitizeToPlainText("\xFFa b") == "\xFFa b"
+    check sanitizeToPlainText("\xE2\x80") == "\xE2\x80"
+    check sanitizeToPlainText("x \xC2") == "x \xC2"
+    check sanitizeToPlainText("<p>\xFF</p>") == "\xFF"
+    check sanitizeToPlainText("\x80\x80\x80") == "\x80\x80\x80"
+  test "Unicode spaces at the ends still go, in any mix with ASCII ones":
+    check sanitizeToPlainText("\xC2\xA0 a \xE2\x80\x83\xC2\xA0") == "a"
+    check sanitizeToPlainText("a \xC2\xA0") == "a"
+    check sanitizeToPlainText("\xE3\x80\x80\xE1\x9A\x80a\xE2\x81\x9F") == "a"
+    check sanitizeToPlainText("\xC2\xA0\xE2\x80\x8B") == "\xE2\x80\x8B"   # U+200B is no space
