@@ -3,8 +3,8 @@
 
 import std/os
 
-proc appDataDir*(app: string): string =
-  getConfigDir() / app
+proc appDataDir*(appName: string): string =
+  getConfigDir() / appName
 
-proc appDataFile*(app, name: string): string =
-  appDataDir(app) / name
+proc appDataFile*(appName, fileName: string): string =
+  appDataDir(appName) / fileName

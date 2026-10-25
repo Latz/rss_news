@@ -14,358 +14,363 @@
 import std/[xmltree, strtabs, strutils, unicode]
 
 const
-  NameStart = {'A'..'Z', 'a'..'z', '_', ':', '\128'..'\255'}
-  NameCh = NameStart + {'0'..'9', '.', '-'}
-  Ws = {' ', '\t', '\r', '\n'}
-  MaxDepth = 400
+  NameStartChars = {'A'..'Z', 'a'..'z', '_', ':', '\128'..'\255'}
+  NameChars = NameStartChars + {'0'..'9', '.', '-'}
+  WhitespaceChars = {' ', '\t', '\r', '\n'}
+  MaxElementDepth = 400
 
-type EntKind = enum ekError, ekChars, ekNamed
+type EntityResult = enum entityInvalid, entityDecodedText, entityNamed
 
-proc skipWs(s: string, i: var int) {.inline.} =
-  while i < s.len and s[i] in Ws: inc i
+proc skipWhitespace(source: string, pos: var int) {.inline.} =
+  while pos < source.len and source[pos] in WhitespaceChars: inc pos
 
-proc scanName(s: string, i: var int): string =
-  ## "" when no name starts at i
-  let n = s.len
-  var j = i
-  if j >= n or s[j] notin NameStart: return ""
-  inc j
-  while j < n and s[j] in NameCh: inc j
-  result = s[i ..< j]
-  i = j
+proc scanName(source: string, pos: var int): string =
+  ## "" when no name starts at pos
+  let sourceLen = source.len
+  var nameEnd = pos
+  if nameEnd >= sourceLen or source[nameEnd] notin NameStartChars: return ""
+  inc nameEnd
+  while nameEnd < sourceLen and source[nameEnd] in NameChars: inc nameEnd
+  result = source[pos ..< nameEnd]
+  pos = nameEnd
 
-proc findEnd(s: string, c: char, c2: char, c3: char, start: int): int =
-  ## index of the first c c2 c3 (c2 and c3 may repeat c) at or after start, -1 if none; a
-  ## memchr hop per candidate, strutils.find(string) would build a skip table on every call
-  var k = start
+proc findTerminator(source: string, first, second, third: char, startPos: int): int =
+  ## index of the first `first second third` (second and third may repeat first) at or after
+  ## startPos, -1 if none; a memchr hop per candidate, strutils.find(string) would build a
+  ## skip table on every call
+  var candidate = startPos
   while true:
-    k = s.find(c, k)
-    if k < 0 or k + 2 >= s.len: return -1
-    if s[k + 1] == c2 and s[k + 2] == c3: return k
-    inc k
+    candidate = source.find(first, candidate)
+    if candidate < 0 or candidate + 2 >= source.len: return -1
+    if source[candidate + 1] == second and source[candidate + 2] == third: return candidate
+    inc candidate
 
-proc findPiEnd(s: string, start: int): int =
-  var k = start
+proc findProcessingInstructionEnd(source: string, startPos: int): int =
+  ## index of the "?" of the first "?>" at or after startPos, -1 if none
+  var candidate = startPos
   while true:
-    k = s.find('?', k)
-    if k < 0 or k + 1 >= s.len: return -1
-    if s[k + 1] == '>': return k
-    inc k
+    candidate = source.find('?', candidate)
+    if candidate < 0 or candidate + 1 >= source.len: return -1
+    if source[candidate + 1] == '>': return candidate
+    inc candidate
 
-proc addNorm(dest: var string, s: string, a, b: int) =
-  ## appends s[a ..< b], CR LF and lone CR becoming LF
-  if b <= a: return
-  if s.find('\r', a, b - 1) < 0:
-    let at = dest.len
-    dest.setLen(at + b - a)
-    copyMem(addr dest[at], unsafeAddr s[a], b - a)
+proc addWithNormalizedNewlines(target: var string, source: string, fromPos, untilPos: int) =
+  ## appends source[fromPos ..< untilPos], CR LF and lone CR becoming LF
+  if untilPos <= fromPos: return
+  if source.find('\r', fromPos, untilPos - 1) < 0:
+    let oldLen = target.len
+    target.setLen(oldLen + untilPos - fromPos)
+    copyMem(addr target[oldLen], unsafeAddr source[fromPos], untilPos - fromPos)
     return
-  var k = a
-  while k < b:
-    let c = s[k]
-    if c == '\r':
-      dest.add '\n'
-      if k + 1 < b and s[k + 1] == '\n': inc k
+  var pos = fromPos
+  while pos < untilPos:
+    let currentChar = source[pos]
+    if currentChar == '\r':
+      target.add '\n'
+      if pos + 1 < untilPos and source[pos + 1] == '\n': inc pos
     else:
-      dest.add c
-    inc k
+      target.add currentChar
+    inc pos
 
-proc norm(s: string, a, b: int): string =
-  if b <= a: return ""
-  if s.find('\r', a, b - 1) < 0: return s[a ..< b]
-  result = newStringOfCap(b - a)
-  addNorm(result, s, a, b)
+proc sliceWithNormalizedNewlines(source: string, fromPos, untilPos: int): string =
+  if untilPos <= fromPos: return ""
+  if source.find('\r', fromPos, untilPos - 1) < 0: return source[fromPos ..< untilPos]
+  result = newStringOfCap(untilPos - fromPos)
+  addWithNormalizedNewlines(result, source, fromPos, untilPos)
 
-proc parseEntity(s: string, i: var int, dest: var string): EntKind =
-  ## s[i] == '&'. Mirrors parsexml.parseEntity; for ekNamed `dest` only gets the name.
-  let n = s.len
-  template c(k: int): char = (if k < n: s[k] else: '\0')
-  var p = i + 1
-  result = ekChars
-  if c(p) == '#':
-    inc p
-    var r = 0
-    var digits = 0
-    if c(p) == 'x':
-      inc p
+proc parseEntity(source: string, pos: var int, decoded: var string): EntityResult =
+  ## source[pos] == '&'. Mirrors parsexml.parseEntity; for entityNamed `decoded` only gets
+  ## the name.
+  let sourceLen = source.len
+  template charAt(index: int): char = (if index < sourceLen: source[index] else: '\0')
+  var entityPos = pos + 1
+  result = entityDecodedText
+  if charAt(entityPos) == '#':
+    inc entityPos
+    var codePoint = 0
+    var digitCount = 0
+    if charAt(entityPos) == 'x':
+      inc entityPos
       while true:
-        let d = c(p)
-        case d
-        of '0'..'9': r = (r shl 4) or (ord(d) - ord('0'))
-        of 'a'..'f': r = (r shl 4) or (ord(d) - ord('a') + 10)
-        of 'A'..'F': r = (r shl 4) or (ord(d) - ord('A') + 10)
+        let digit = charAt(entityPos)
+        case digit
+        of '0'..'9': codePoint = (codePoint shl 4) or (ord(digit) - ord('0'))
+        of 'a'..'f': codePoint = (codePoint shl 4) or (ord(digit) - ord('a') + 10)
+        of 'A'..'F': codePoint = (codePoint shl 4) or (ord(digit) - ord('A') + 10)
         else: break
-        inc p
-        inc digits
+        inc entityPos
+        inc digitCount
     else:
-      while c(p) in {'0'..'9'}:
-        r = r * 10 + (ord(c(p)) - ord('0'))
-        inc p
-        inc digits
-    if digits == 0 or digits > 8: return ekError
-    dest.add toUTF8(Rune(r))
-  elif c(p) == 'l' and c(p + 1) == 't' and c(p + 2) == ';':
-    dest.add '<'
-    inc p, 2
-  elif c(p) == 'g' and c(p + 1) == 't' and c(p + 2) == ';':
-    dest.add '>'
-    inc p, 2
-  elif c(p) == 'a' and c(p + 1) == 'm' and c(p + 2) == 'p' and c(p + 3) == ';':
-    dest.add '&'
-    inc p, 3
-  elif c(p) == 'a' and c(p + 1) == 'p' and c(p + 2) == 'o' and c(p + 3) == 's' and c(p + 4) == ';':
-    dest.add '\''
-    inc p, 4
-  elif c(p) == 'q' and c(p + 1) == 'u' and c(p + 2) == 'o' and c(p + 3) == 't' and c(p + 4) == ';':
-    dest.add '"'
-    inc p, 4
+      while charAt(entityPos) in {'0'..'9'}:
+        codePoint = codePoint * 10 + (ord(charAt(entityPos)) - ord('0'))
+        inc entityPos
+        inc digitCount
+    if digitCount == 0 or digitCount > 8: return entityInvalid
+    decoded.add toUTF8(Rune(codePoint))
+  elif charAt(entityPos) == 'l' and charAt(entityPos + 1) == 't' and charAt(entityPos + 2) == ';':
+    decoded.add '<'
+    inc entityPos, 2
+  elif charAt(entityPos) == 'g' and charAt(entityPos + 1) == 't' and charAt(entityPos + 2) == ';':
+    decoded.add '>'
+    inc entityPos, 2
+  elif charAt(entityPos) == 'a' and charAt(entityPos + 1) == 'm' and charAt(entityPos + 2) == 'p' and charAt(entityPos + 3) == ';':
+    decoded.add '&'
+    inc entityPos, 3
+  elif charAt(entityPos) == 'a' and charAt(entityPos + 1) == 'p' and charAt(entityPos + 2) == 'o' and charAt(entityPos + 3) == 's' and charAt(entityPos + 4) == ';':
+    decoded.add '\''
+    inc entityPos, 4
+  elif charAt(entityPos) == 'q' and charAt(entityPos + 1) == 'u' and charAt(entityPos + 2) == 'o' and charAt(entityPos + 3) == 't' and charAt(entityPos + 4) == ';':
+    decoded.add '"'
+    inc entityPos, 4
   else:
-    let name = scanName(s, p)
-    if name.len == 0: return ekError
-    if c(p) == ';':
-      result = ekNamed
+    let entityName = scanName(source, entityPos)
+    if entityName.len == 0: return entityInvalid
+    if charAt(entityPos) == ';':
+      result = entityNamed
     else:
-      dest.add '&'
-    dest.add name
-  if c(p) == ';': inc p
-  i = p
+      decoded.add '&'
+    decoded.add entityName
+  if charAt(entityPos) == ';': inc entityPos
+  pos = entityPos
 
-proc parseAttrValue(s: string, i: var int, quote: char, value: var string): bool =
-  ## s[i] is the first character after the opening quote. Same value rules as the stdlib:
-  ## runs of white space collapse to one space and are dropped at both ends.
-  let n = s.len
-  var j = i
-  var simple = true
-  var prev = '\0'
-  while j < n and s[j] != quote:
-    let c = s[j]
-    if c == '&' or c == '\t' or c == '\r' or c == '\n' or (c == ' ' and (prev == ' ' or j == i)) or (c == '/' and prev == ' '):
-      simple = false
+proc parseAttrValue(source: string, pos: var int, quote: char, value: var string): bool =
+  ## source[pos] is the first character after the opening quote. Same value rules as the
+  ## stdlib: runs of white space collapse to one space and are dropped at both ends.
+  let sourceLen = source.len
+  var scanPos = pos
+  var isPlainValue = true
+  var previousChar = '\0'
+  while scanPos < sourceLen and source[scanPos] != quote:
+    let currentChar = source[scanPos]
+    if currentChar == '&' or currentChar == '\t' or currentChar == '\r' or currentChar == '\n' or
+        (currentChar == ' ' and (previousChar == ' ' or scanPos == pos)) or
+        (currentChar == '/' and previousChar == ' '):
+      isPlainValue = false
       break
-    prev = c
-    inc j
-  if simple:
-    if j >= n: return false
-    if prev == ' ': simple = false
+    previousChar = currentChar
+    inc scanPos
+  if isPlainValue:
+    if scanPos >= sourceLen: return false
+    if previousChar == ' ': isPlainValue = false
     else:
-      value = s[i ..< j]
-      i = j + 1
+      value = source[pos ..< scanPos]
+      pos = scanPos + 1
       return true
-  var pendingSpace = false
-  j = i
+  var hasPendingSpace = false
+  scanPos = pos
   while true:
-    if j >= n: return false
-    let c = s[j]
-    case c
+    if scanPos >= sourceLen: return false
+    let currentChar = source[scanPos]
+    case currentChar
     of '&':
-      if pendingSpace:
+      if hasPendingSpace:
         value.add ' '
-        pendingSpace = false
-      if parseEntity(s, j, value) == ekError: return false
+        hasPendingSpace = false
+      if parseEntity(source, scanPos, value) == entityInvalid: return false
     of ' ', '\t', '\r', '\n':
-      pendingSpace = true
-      inc j
+      hasPendingSpace = true
+      inc scanPos
     of '/':
       # parsexml adds a '/' without first writing out a pending space ("a /b" -> "a/ b")
-      value.add c
-      inc j
+      value.add currentChar
+      inc scanPos
     else:
-      if c == quote:
-        inc j
+      if currentChar == quote:
+        inc scanPos
         break
-      if pendingSpace:
+      if hasPendingSpace:
         value.add ' '
-        pendingSpace = false
-      value.add c
-      inc j
-  i = j
+        hasPendingSpace = false
+      value.add currentChar
+      inc scanPos
+  pos = scanPos
   result = true
 
-proc parseXmlFast*(s: string): XmlNode =
+proc parseXmlFast*(document: string): XmlNode =
   ## nil: the caller has to use the stdlib parser for this document
-  let n = s.len
-  if n == 0 or '\0' in s: return nil
-  template ch(k: int): char = (if k < n: s[k] else: '\0')
+  let documentLen = document.len
+  if documentLen == 0 or '\0' in document: return nil
+  template charAt(index: int): char = (if index < documentLen: document[index] else: '\0')
 
-  var i = 0
-  var root: XmlNode = nil
-  var stack: seq[XmlNode] = @[]
-  var text = ""               # text collected since the last non-text token
-  var nextLt = -1
-  var keepWs = false          # last token was text, an entity or a comment: white space after it is kept
+  var pos = 0
+  var rootElement: XmlNode = nil
+  var openElements: seq[XmlNode] = @[]
+  var pendingText = ""        # text collected since the last non-text token
+  var nextTagStart = -1       # position of the next '<' after pos, -1 when not looked up yet
+  var keepWhitespace = false  # last token was text, an entity or a comment: white space after it is kept
 
-  template flushText =
-    if text.len > 0:
-      stack[^1].add newText(move text)
-      text = ""
+  template flushPendingText =
+    if pendingText.len > 0:
+      openElements[^1].add newText(move pendingText)
+      pendingText = ""
 
   # prolog: white space, comments, processing instructions, doctype, then the root start tag
   block prolog:
     while true:
-      let c = ch(i)
-      if c in Ws: inc i
-      elif c == '<':
-        let d = ch(i + 1)
-        if d == '?':
-          let e = findPiEnd(s, i + 2)
-          if e < 0: return nil
-          if ch(i + 2) notin NameStart: return nil
-          i = e + 2
-        elif d == '!':
-          if ch(i + 2) == '-' and ch(i + 3) == '-':
-            let e = findEnd(s, '-', '-', '>', i + 4)
-            if e < 0: return nil
-            i = e + 3
-          elif s.continuesWith("[CDATA[", i + 2): return nil
+      let currentChar = charAt(pos)
+      if currentChar in WhitespaceChars: inc pos
+      elif currentChar == '<':
+        let nextChar = charAt(pos + 1)
+        if nextChar == '?':
+          let instructionEnd = findProcessingInstructionEnd(document, pos + 2)
+          if instructionEnd < 0: return nil
+          if charAt(pos + 2) notin NameStartChars: return nil
+          pos = instructionEnd + 2
+        elif nextChar == '!':
+          if charAt(pos + 2) == '-' and charAt(pos + 3) == '-':
+            let commentEnd = findTerminator(document, '-', '-', '>', pos + 4)
+            if commentEnd < 0: return nil
+            pos = commentEnd + 3
+          elif document.continuesWith("[CDATA[", pos + 2): return nil
           else:
-            var open = 0
-            var j = i + 2
+            var unclosedBrackets = 0
+            var doctypePos = pos + 2
             while true:
-              if j >= n: return nil
-              let x = s[j]
-              if x == '<': inc open
-              elif x == '>':
-                if open <= 0: break
-                dec open
-              inc j
-            i = j + 1
-        elif d == '/': return nil
+              if doctypePos >= documentLen: return nil
+              let doctypeChar = document[doctypePos]
+              if doctypeChar == '<': inc unclosedBrackets
+              elif doctypeChar == '>':
+                if unclosedBrackets <= 0: break
+                dec unclosedBrackets
+              inc doctypePos
+            pos = doctypePos + 1
+        elif nextChar == '/': return nil
         else: break prolog
       else: return nil
 
   while true:
-    let c = ch(i)
-    case c
+    let currentChar = charAt(pos)
+    case currentChar
     of '<':
-      let d = ch(i + 1)
-      if d == '/':
-        flushText()
-        inc i, 2
-        let name = scanName(s, i)
-        if name.len == 0 or stack.len == 0 or name != stack[^1].tag: return nil
-        skipWs(s, i)
-        if ch(i) != '>': return nil
-        inc i
-        discard stack.pop()
-        if stack.len == 0: return root
-        keepWs = false
-      elif d == '!':
-        if s.continuesWith("[CDATA[", i + 2):
-          if stack.len == 0: return nil
-          flushText()
-          let e = findEnd(s, ']', ']', '>', i + 9)
-          if e < 0: return nil
-          stack[^1].add newCData(norm(s, i + 9, e))
-          i = e + 3
-          keepWs = false
-        elif ch(i + 2) == '-' and ch(i + 3) == '-':
-          flushText()
-          let e = findEnd(s, '-', '-', '>', i + 4)
-          if e < 0: return nil
-          stack[^1].add newComment(norm(s, i + 4, e))
-          i = e + 3
-          keepWs = true
+      let nextChar = charAt(pos + 1)
+      if nextChar == '/':
+        flushPendingText()
+        inc pos, 2
+        let closingName = scanName(document, pos)
+        if closingName.len == 0 or openElements.len == 0 or closingName != openElements[^1].tag: return nil
+        skipWhitespace(document, pos)
+        if charAt(pos) != '>': return nil
+        inc pos
+        discard openElements.pop()
+        if openElements.len == 0: return rootElement
+        keepWhitespace = false
+      elif nextChar == '!':
+        if document.continuesWith("[CDATA[", pos + 2):
+          if openElements.len == 0: return nil
+          flushPendingText()
+          let cdataEnd = findTerminator(document, ']', ']', '>', pos + 9)
+          if cdataEnd < 0: return nil
+          openElements[^1].add newCData(sliceWithNormalizedNewlines(document, pos + 9, cdataEnd))
+          pos = cdataEnd + 3
+          keepWhitespace = false
+        elif charAt(pos + 2) == '-' and charAt(pos + 3) == '-':
+          flushPendingText()
+          let commentEnd = findTerminator(document, '-', '-', '>', pos + 4)
+          if commentEnd < 0: return nil
+          openElements[^1].add newComment(sliceWithNormalizedNewlines(document, pos + 4, commentEnd))
+          pos = commentEnd + 3
+          keepWhitespace = true
         else:
-          flushText()
-          var open = 0
-          var j = i + 2
+          flushPendingText()
+          var unclosedBrackets = 0
+          var declarationPos = pos + 2
           while true:
-            if j >= n: return nil
-            let x = s[j]
-            if x == '<': inc open
-            elif x == '>':
-              if open <= 0: break
-              dec open
-            inc j
-          i = j + 1
-          keepWs = false
-      elif d == '?':
-        flushText()
-        inc i, 2
-        if scanName(s, i).len == 0: return nil
-        let e = findPiEnd(s, i)
-        if e < 0: return nil
-        i = e + 2
-        keepWs = false
+            if declarationPos >= documentLen: return nil
+            let declarationChar = document[declarationPos]
+            if declarationChar == '<': inc unclosedBrackets
+            elif declarationChar == '>':
+              if unclosedBrackets <= 0: break
+              dec unclosedBrackets
+            inc declarationPos
+          pos = declarationPos + 1
+          keepWhitespace = false
+      elif nextChar == '?':
+        flushPendingText()
+        inc pos, 2
+        if scanName(document, pos).len == 0: return nil
+        let instructionEnd = findProcessingInstructionEnd(document, pos)
+        if instructionEnd < 0: return nil
+        pos = instructionEnd + 2
+        keepWhitespace = false
       else:
         # start tag
-        if stack.len > 0: flushText()
-        inc i
-        let name = scanName(s, i)
-        if name.len == 0: return nil
-        let node = newElement(name)
-        skipWs(s, i)
-        var empty = false
-        if ch(i) in NameStart:
-          let attrs = newStringTable()
+        if openElements.len > 0: flushPendingText()
+        inc pos
+        let elementName = scanName(document, pos)
+        if elementName.len == 0: return nil
+        let element = newElement(elementName)
+        skipWhitespace(document, pos)
+        var isEmptyElement = false
+        if charAt(pos) in NameStartChars:
+          let attributes = newStringTable()
           while true:
-            let a = ch(i)
-            if a == '>':
-              inc i
+            let tagChar = charAt(pos)
+            if tagChar == '>':
+              inc pos
               break
-            elif a == '/':
-              if ch(i + 1) != '>': return nil
-              inc i, 2
-              empty = true
+            elif tagChar == '/':
+              if charAt(pos + 1) != '>': return nil
+              inc pos, 2
+              isEmptyElement = true
               break
-            let key = scanName(s, i)
-            if key.len == 0: return nil
-            skipWs(s, i)
-            if ch(i) != '=': return nil
-            inc i
-            skipWs(s, i)
-            let q = ch(i)
-            if q != '"' and q != '\'': return nil
-            inc i
-            var value = ""
-            if not parseAttrValue(s, i, q, value): return nil
-            attrs[key] = value
-            skipWs(s, i)
-          node.attrs = attrs
-        elif ch(i) == '/':
-          if ch(i + 1) != '>': return nil
-          inc i, 2
-          empty = true
-        elif ch(i) == '>':
-          inc i
+            let attributeName = scanName(document, pos)
+            if attributeName.len == 0: return nil
+            skipWhitespace(document, pos)
+            if charAt(pos) != '=': return nil
+            inc pos
+            skipWhitespace(document, pos)
+            let quoteChar = charAt(pos)
+            if quoteChar != '"' and quoteChar != '\'': return nil
+            inc pos
+            var attributeValue = ""
+            if not parseAttrValue(document, pos, quoteChar, attributeValue): return nil
+            attributes[attributeName] = attributeValue
+            skipWhitespace(document, pos)
+          element.attrs = attributes
+        elif charAt(pos) == '/':
+          if charAt(pos + 1) != '>': return nil
+          inc pos, 2
+          isEmptyElement = true
+        elif charAt(pos) == '>':
+          inc pos
         else:
           return nil
-        if stack.len > 0: stack[^1].add node
-        else: root = node
-        if empty:
-          if stack.len == 0: return root
+        if openElements.len > 0: openElements[^1].add element
+        else: rootElement = element
+        if isEmptyElement:
+          if openElements.len == 0: return rootElement
         else:
-          if stack.len >= MaxDepth: return nil
-          stack.add node
-        keepWs = false
+          if openElements.len >= MaxElementDepth: return nil
+          openElements.add element
+        keepWhitespace = false
     of ' ', '\t', '\r', '\n':
-      var j = i + 1
-      while j < n and s[j] in Ws: inc j
-      if keepWs: addNorm(text, s, i, j)
-      i = j
+      var whitespaceEnd = pos + 1
+      while whitespaceEnd < documentLen and document[whitespaceEnd] in WhitespaceChars: inc whitespaceEnd
+      if keepWhitespace: addWithNormalizedNewlines(pendingText, document, pos, whitespaceEnd)
+      pos = whitespaceEnd
       # a whitespace token, kept or dropped, is never followed by another one; the token that
       # follows decides again
-      keepWs = false
+      keepWhitespace = false
     of '&':
-      var dest = ""
-      case parseEntity(s, i, dest)
-      of ekError: return nil
-      of ekChars: text.add dest
-      of ekNamed:
-        flushText()
-        stack[^1].add newEntity(dest)
-      keepWs = true
+      var entityText = ""
+      case parseEntity(document, pos, entityText)
+      of entityInvalid: return nil
+      of entityDecodedText: pendingText.add entityText
+      of entityNamed:
+        flushPendingText()
+        openElements[^1].add newEntity(entityText)
+      keepWhitespace = true
     else:
-      if i >= n: return nil
+      if pos >= documentLen: return nil
       # memchr hops: a byte loop here dominates the whole parse. The next '<' is remembered
       # because text with many entities would otherwise rescan up to it after every one.
-      if nextLt <= i:
-        nextLt = s.find('<', i + 1)
-        if nextLt < 0: nextLt = n
-      var j = nextLt
-      if nextLt - i > 1:
-        let amp = s.find('&', i + 1, nextLt - 1)
-        if amp >= 0: j = amp
-      addNorm(text, s, i, j)
-      i = j
-      keepWs = true
+      if nextTagStart <= pos:
+        nextTagStart = document.find('<', pos + 1)
+        if nextTagStart < 0: nextTagStart = documentLen
+      var textEnd = nextTagStart
+      if nextTagStart - pos > 1:
+        let ampersandPos = document.find('&', pos + 1, nextTagStart - 1)
+        if ampersandPos >= 0: textEnd = ampersandPos
+      addWithNormalizedNewlines(pendingText, document, pos, textEnd)
+      pos = textEnd
+      keepWhitespace = true

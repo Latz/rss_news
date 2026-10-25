@@ -34,28 +34,28 @@ proc feedNameFromUrl*(url: string): string =
 proc cleanFeedRows*(rows: seq[FeedRow]): seq[FeedRow] =
   ## The list to save from the editor's rows: trimmed, only http(s) URLs with a host, no duplicates (same URL ignoring
   ## case and a trailing slash), a missing name filled in from the host. `category` and `enabled` stay as they are.
-  var seen: seq[string]
+  var seenKeys: seq[string]
   for row in rows:
-    var feed = row
-    feed.url = row.url.strip()
-    feed.name = row.name.strip()
-    let lower = feed.url.toLowerAscii()
-    if not (lower.startsWith("http://") or lower.startsWith("https://")) or parseUri(feed.url).hostname.len == 0:
+    var cleanedRow = row
+    cleanedRow.url = row.url.strip()
+    cleanedRow.name = row.name.strip()
+    let lowerUrl = cleanedRow.url.toLowerAscii()
+    if not (lowerUrl.startsWith("http://") or lowerUrl.startsWith("https://")) or parseUri(cleanedRow.url).hostname.len == 0:
       continue
-    let key = lower.strip(chars = {'/'})
-    if key in seen: continue
-    seen.add key
-    if feed.name.len == 0: feed.name = feedNameFromUrl(feed.url)
-    result.add feed
+    let duplicateKey = lowerUrl.strip(chars = {'/'})
+    if duplicateKey in seenKeys: continue
+    seenKeys.add duplicateKey
+    if cleanedRow.name.len == 0: cleanedRow.name = feedNameFromUrl(cleanedRow.url)
+    result.add cleanedRow
 
 proc feedCheckMessage*(status: string, texts = defaultFeedTexts()): string =
   ## The reader's message for the status `feedcore.checkFeed` reports when a feed is added ("" = fine).
-  let text = status.strip()
-  if text == "OK": return ""
-  if text == "Not a valid feed": return texts.noValidFeed
-  if text == "Connection failed": return texts.noConnection
-  if text.len >= 3 and text[0 .. 2].allIt(it.isDigit):     # an HTTP status such as "404 Not Found"
-    let code = text[0 .. 2]
-    return if code == "404": texts.notFound else: texts.serverAnswers.replace("{0}", code)
-  if text.len == 0: texts.couldNotCheck
-  else: texts.errorPrefix & text
+  let statusText = status.strip()
+  if statusText == "OK": return ""
+  if statusText == "Not a valid feed": return texts.noValidFeed
+  if statusText == "Connection failed": return texts.noConnection
+  if statusText.len >= 3 and statusText[0 .. 2].allIt(it.isDigit):     # an HTTP status such as "404 Not Found"
+    let httpStatusCode = statusText[0 .. 2]
+    return if httpStatusCode == "404": texts.notFound else: texts.serverAnswers.replace("{0}", httpStatusCode)
+  if statusText.len == 0: texts.couldNotCheck
+  else: texts.errorPrefix & statusText

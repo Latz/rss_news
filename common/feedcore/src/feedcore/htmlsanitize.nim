@@ -34,12 +34,12 @@ const
                    ("frac34", "¾"), ("sup2", "²"), ("sup3", "³"), ("micro", "µ"), ("shy", ""),
                    ("zwnj", ""), ("zwj", ""), ("thinsp", " "), ("ensp", " "), ("emsp", " ")]
 
-proc packedTagName(text: string, start, stop: int): uint64 =
+proc packedTagName(text: string, nameStart, nameEnd: int): uint64 =
   ## The first 8 bytes of a tag name, lowercased and packed into one number: names in the lists below
   ## differ there or in length, so one integer compare rejects a list entry.
-  for index in start ..< min(stop, start + 8):
-    let ch = text[index]
-    result = (result shl 8) or uint64(ord(if ch in {'A' .. 'Z'}: char(ord(ch) + 32) else: ch))
+  for index in nameStart ..< min(nameEnd, nameStart + 8):
+    let character = text[index]
+    result = (result shl 8) or uint64(ord(if character in {'A' .. 'Z'}: char(ord(character) + 32) else: character))
 
 proc packedNames(names: openArray[string]): seq[uint64] =
   for name in names: result.add packedTagName(name, 0, name.len)
@@ -62,88 +62,88 @@ func buildBlockTable(): tuple[keys: array[BlockSlots, uint64], names: array[Bloc
 const BlockTable = buildBlockTable()
 
 {.push checks: off.}
-proc findChar*(text: string, ch: char, start = 0): int =
-  ## Index of the first `ch` in `text` from `start` on, -1 if none. Tests eight bytes per step: strutils.find
+proc findChar*(text: string, searchedChar: char, startPos = 0): int =
+  ## Index of the first `searchedChar` in `text` from `startPos` on, -1 if none. Tests eight bytes per step: strutils.find
   ## goes through msvcrt's memchr, ~1 ns per byte on a long stretch without a match; this ~0.2 ns.
-  const ones = 0x0101010101010101'u64
-  const highs = 0x8080808080808080'u64
-  var pos = max(start, 0)
-  let pattern = ones * uint64(ord(ch))
-  while pos + 8 <= text.len:
-    var word: uint64
-    copyMem(addr word, unsafeAddr text[pos], 8)
-    let diff = word xor pattern
-    let zeroBytes = (diff - ones) and not diff and highs  # lowest set bit = first matching byte (little endian)
-    if zeroBytes != 0: return pos + countTrailingZeroBits(zeroBytes) div 8
-    pos += 8
-  while pos < text.len:
-    if text[pos] == ch: return pos
-    inc pos
+  const lowBitOfEachByte = 0x0101010101010101'u64
+  const highBitOfEachByte = 0x8080808080808080'u64
+  var scanPos = max(startPos, 0)
+  let repeatedChar = lowBitOfEachByte * uint64(ord(searchedChar))
+  while scanPos + 8 <= text.len:
+    var eightBytes: uint64
+    copyMem(addr eightBytes, unsafeAddr text[scanPos], 8)
+    let xorWithChar = eightBytes xor repeatedChar
+    let matchingBytes = (xorWithChar - lowBitOfEachByte) and not xorWithChar and highBitOfEachByte  # lowest set bit = first matching byte (little endian)
+    if matchingBytes != 0: return scanPos + countTrailingZeroBits(matchingBytes) div 8
+    scanPos += 8
+  while scanPos < text.len:
+    if text[scanPos] == searchedChar: return scanPos
+    inc scanPos
   -1
 {.pop.}
 
-proc addRange*(dest: var string, src: string, first, last: int) =
-  ## Appends src[first .. last] in one copy (an empty range appends nothing), without the
+proc addRange*(target: var string, source: string, firstIndex, lastIndex: int) =
+  ## Appends source[firstIndex .. lastIndex] in one copy (an empty range appends nothing), without the
   ## temporary string a slice would allocate.
-  if last < first: return
-  let start = dest.len
-  dest.setLen(start + last - first + 1)
-  copyMem(addr dest[start], unsafeAddr src[first], last - first + 1)
+  if lastIndex < firstIndex: return
+  let oldLen = target.len
+  target.setLen(oldLen + lastIndex - firstIndex + 1)
+  copyMem(addr target[oldLen], unsafeAddr source[firstIndex], lastIndex - firstIndex + 1)
 
-proc continuesWithLower*(text, lowerSub: string, at: int): bool =
-  ## True when `text` continues with `lowerSub` (lowercase ASCII) at `at`, ignoring ASCII case. Used
+proc continuesWithLower*(text, lowerSub: string, startPos: int): bool =
+  ## True when `text` continues with `lowerSub` (lowercase ASCII) at `startPos`, ignoring ASCII case. Used
   ## instead of a lowered copy of the whole text: strutils.toLowerAscii(string) costs ~35 ns per
   ## byte in a -d:release build, more than parsing the XML.
-  if at < 0 or at + lowerSub.len > text.len: return false
-  for index, wanted in lowerSub:
-    let ch = text[at + index]
-    if (if ch in {'A' .. 'Z'}: char(ord(ch) + 32) else: ch) != wanted: return false
+  if startPos < 0 or startPos + lowerSub.len > text.len: return false
+  for index, expectedChar in lowerSub:
+    let actualChar = text[startPos + index]
+    if (if actualChar in {'A' .. 'Z'}: char(ord(actualChar) + 32) else: actualChar) != expectedChar: return false
   true
 
-proc findLower*(text, lowerSub: string, start = 0): int =
-  ## Index of the first `lowerSub` (lowercase ASCII) in `text` from `start` on, ignoring ASCII case; -1 if none.
-  if lowerSub.len == 0: return start
-  let first = lowerSub[0]
-  let firstUpper = first.toUpperAscii()
-  var pos = max(start, 0)
-  while pos <= text.len - lowerSub.len:
-    pos = if first == firstUpper: text.findChar(first, pos) else: text.find({first, firstUpper}, pos)
-    if pos < 0 or pos > text.len - lowerSub.len: return -1
+proc findLower*(text, lowerSub: string, startPos = 0): int =
+  ## Index of the first `lowerSub` (lowercase ASCII) in `text` from `startPos` on, ignoring ASCII case; -1 if none.
+  if lowerSub.len == 0: return startPos
+  let firstChar = lowerSub[0]
+  let firstCharUpper = firstChar.toUpperAscii()
+  var candidatePos = max(startPos, 0)
+  while candidatePos <= text.len - lowerSub.len:
+    candidatePos = if firstChar == firstCharUpper: text.findChar(firstChar, candidatePos) else: text.find({firstChar, firstCharUpper}, candidatePos)
+    if candidatePos < 0 or candidatePos > text.len - lowerSub.len: return -1
     # the second byte rules out most candidates (every '<' of a tag, for "<img") before the full compare
-    if lowerSub.len < 2 or (let second = text[pos + 1]; (if second in {'A' .. 'Z'}: char(ord(second) + 32) else: second) == lowerSub[1]):
-      if text.continuesWithLower(lowerSub, pos): return pos
-    inc pos
+    if lowerSub.len < 2 or (let secondChar = text[candidatePos + 1]; (if secondChar in {'A' .. 'Z'}: char(ord(secondChar) + 32) else: secondChar) == lowerSub[1]):
+      if text.continuesWithLower(lowerSub, candidatePos): return candidatePos
+    inc candidatePos
   -1
 
-proc tagNameEnd(text: string, start: int): int =
-  ## End of the ASCII tag name (letters/digits/-) starting at `start` (just
-  ## after '<' or '</'); `start` itself if there isn't one there.
-  result = start
+proc tagNameEnd(text: string, nameStart: int): int =
+  ## End of the ASCII tag name (letters/digits/-) starting at `nameStart` (just
+  ## after '<' or '</'); `nameStart` itself if there isn't one there.
+  result = nameStart
   while result < text.len and (text[result].isAlphaAscii() or text[result].isDigit() or text[result] == '-'):
     inc result
 
-proc isBlockTag(text: string, start, stop: int): bool =
-  ## Whether the tag name text[start ..< stop] is one of BlockTags, ignoring case: a hash probe
+proc isBlockTag(text: string, nameStart, nameEnd: int): bool =
+  ## Whether the tag name text[nameStart ..< nameEnd] is one of BlockTags, ignoring case: a hash probe
   ## instead of a pass over all of them (it runs for every tag of every text).
-  let nameLen = stop - start
+  let nameLen = nameEnd - nameStart
   if nameLen < 1 or nameLen > 10: return false
-  let key = packedTagName(text, start, stop)
+  let key = packedTagName(text, nameStart, nameEnd)
   var slot = blockSlot(key, nameLen)
   while BlockTable.names[slot] != 0:
     if BlockTable.keys[slot] == key:
       let name = BlockTags[int(BlockTable.names[slot]) - 1]
       # the key holds the first 8 bytes: a longer name still has to match in the rest
-      if name.len == nameLen and (nameLen <= 8 or text.continuesWithLower(name, start)):
+      if name.len == nameLen and (nameLen <= 8 or text.continuesWithLower(name, nameStart)):
         return true
     slot = (slot + 1) mod BlockSlots
   false
 
-proc tagNameIn(text: string, start, stop: int, names: openArray[string], keys: openArray[uint64]): string =
-  ## The entry of `names` (lowercase; `keys` their packedTagName) that the tag name text[start ..< stop] is,
+proc tagNameIn(text: string, nameStart, nameEnd: int, names: openArray[string], keys: openArray[uint64]): string =
+  ## The entry of `names` (lowercase; `keys` their packedTagName) that the tag name text[nameStart ..< nameEnd] is,
   ## ignoring case; "" if none.
-  let key = packedTagName(text, start, stop)
+  let key = packedTagName(text, nameStart, nameEnd)
   for index, name in names:
-    if keys[index] == key and name.len == stop - start and text.continuesWithLower(name, start): return name
+    if keys[index] == key and name.len == nameEnd - nameStart and text.continuesWithLower(name, nameStart): return name
   ""
 
 proc decodeEntities(text: string): string =
@@ -151,42 +151,42 @@ proc decodeEntities(text: string): string =
   var pos = 0
   while pos < text.len:
     if text[pos] == '&':
-      let semiIdx = text.find(';', pos + 1, min(pos + 12, text.len - 1))
-      if semiIdx > pos:
-        let name = text[pos + 1 ..< semiIdx]
-        case name
-        of "amp": result.add('&'); pos = semiIdx + 1; continue
-        of "lt": result.add('<'); pos = semiIdx + 1; continue
-        of "gt": result.add('>'); pos = semiIdx + 1; continue
-        of "quot": result.add('"'); pos = semiIdx + 1; continue
-        of "apos": result.add('\''); pos = semiIdx + 1; continue
-        of "nbsp": result.add(' '); pos = semiIdx + 1; continue
+      let semicolonPos = text.find(';', pos + 1, min(pos + 12, text.len - 1))
+      if semicolonPos > pos:
+        let entityName = text[pos + 1 ..< semicolonPos]
+        case entityName
+        of "amp": result.add('&'); pos = semicolonPos + 1; continue
+        of "lt": result.add('<'); pos = semicolonPos + 1; continue
+        of "gt": result.add('>'); pos = semicolonPos + 1; continue
+        of "quot": result.add('"'); pos = semicolonPos + 1; continue
+        of "apos": result.add('\''); pos = semicolonPos + 1; continue
+        of "nbsp": result.add(' '); pos = semicolonPos + 1; continue
         else:
-          var named = false
-          for (entity, replacement) in NamedEntities:
-            if name == entity:
+          var foundNamedEntity = false
+          for (namedEntity, replacement) in NamedEntities:
+            if entityName == namedEntity:
               result.add(replacement)
-              named = true
+              foundNamedEntity = true
               break
-          if named:
-            pos = semiIdx + 1
+          if foundNamedEntity:
+            pos = semicolonPos + 1
             continue
-          if name.len > 1 and name[0] == '#':
+          if entityName.len > 1 and entityName[0] == '#':
             try:
-              let codepoint = if name.len > 2 and (name[1] == 'x' or name[1] == 'X'):
-                                 parseHexInt(name[2 .. ^1])
+              let codePoint = if entityName.len > 2 and (entityName[1] == 'x' or entityName[1] == 'X'):
+                                 parseHexInt(entityName[2 .. ^1])
                                else:
-                                 parseInt(name[1 .. ^1])
-              # A codepoint outside the valid Unicode scalar range (or a
-              # surrogate half) would make `Rune(codepoint)` raise a
+                                 parseInt(entityName[1 .. ^1])
+              # A codePoint outside the valid Unicode scalar range (or a
+              # surrogate half) would make `Rune(codePoint)` raise a
               # RangeDefect -- a Defect, not a CatchableError, so it can't
               # be caught below and would crash the whole process. Bounds-
               # check first and fall through to literal text instead, same
               # as any other unparseable entity.
-              if codepoint >= 0 and codepoint <= 0x10FFFF and
-                 not (codepoint >= 0xD800 and codepoint <= 0xDFFF):
-                result.add(Rune(codepoint).toUTF8())
-                pos = semiIdx + 1
+              if codePoint >= 0 and codePoint <= 0x10FFFF and
+                 not (codePoint >= 0xD800 and codePoint <= 0xDFFF):
+                result.add(Rune(codePoint).toUTF8())
+                pos = semicolonPos + 1
                 continue
             except ValueError:
               discard
@@ -194,29 +194,29 @@ proc decodeEntities(text: string): string =
       inc pos
     else:
       # text up to the next '&' goes over in one piece
-      var stop = text.findChar('&', pos + 1)
-      if stop < 0: stop = text.len
-      result.addRange(text, pos, stop - 1)
-      pos = stop
+      var nextAmpersandPos = text.findChar('&', pos + 1)
+      if nextAmpersandPos < 0: nextAmpersandPos = text.len
+      result.addRange(text, pos, nextAmpersandPos - 1)
+      pos = nextAmpersandPos
 
 const IsWhitespace = block:
   var table: array[256, uint8]
-  for ch in Whitespace: table[ord(ch)] = 1
+  for character in Whitespace: table[ord(character)] = 1
   table
 
-func unicodeSpaceAt(text: string, pos: int): int =
-  ## Byte length of the Unicode space (the runes unicode.strip removes) that starts at `pos`, 0 if none.
-  let rest = text.len - pos
-  let b0 = text[pos]
-  if b0 in {'\t' .. '\r', ' '}: return 1
-  if b0 == '\xC2' and rest >= 2 and text[pos + 1] in {'\x85', '\xA0'}: return 2
-  if rest < 3: return 0
-  let b1 = text[pos + 1]
-  let b2 = text[pos + 2]
-  if (b0 == '\xE1' and b1 == '\x9A' and b2 == '\x80') or            # U+1680
-     (b0 == '\xE2' and b1 == '\x80' and b2 in {'\x80' .. '\x8A', '\xA8', '\xA9', '\xAF'}) or  # U+2000..200A, 2028, 2029, 202F
-     (b0 == '\xE2' and b1 == '\x81' and b2 == '\x9F') or            # U+205F
-     (b0 == '\xE3' and b1 == '\x80' and b2 == '\x80'):              # U+3000
+func unicodeSpaceAt(text: string, startPos: int): int =
+  ## Byte length of the Unicode space (the runes unicode.strip removes) that starts at `startPos`, 0 if none.
+  let remainingBytes = text.len - startPos
+  let firstByte = text[startPos]
+  if firstByte in {'\t' .. '\r', ' '}: return 1
+  if firstByte == '\xC2' and remainingBytes >= 2 and text[startPos + 1] in {'\x85', '\xA0'}: return 2
+  if remainingBytes < 3: return 0
+  let secondByte = text[startPos + 1]
+  let thirdByte = text[startPos + 2]
+  if (firstByte == '\xE1' and secondByte == '\x9A' and thirdByte == '\x80') or            # U+1680
+     (firstByte == '\xE2' and secondByte == '\x80' and thirdByte in {'\x80' .. '\x8A', '\xA8', '\xA9', '\xAF'}) or  # U+2000..200A, 2028, 2029, 202F
+     (firstByte == '\xE2' and secondByte == '\x81' and thirdByte == '\x9F') or            # U+205F
+     (firstByte == '\xE3' and secondByte == '\x80' and thirdByte == '\x80'):              # U+3000
     return 3
   0
 
@@ -224,79 +224,79 @@ proc stripUnicodeSpaces(text: string): string =
   ## What unicode.strip(text) returns, but for any bytes: unicode.strip raises an IndexDefect or
   ## RangeDefect (not a CatchableError, so nothing downstream catches it) on invalid UTF-8 at either
   ## end -- a feed with one stray 0xFF byte could end the process. Here such a byte is not a space.
-  var first = 0
-  while first < text.len:
-    let spaceLen = unicodeSpaceAt(text, first)
+  var contentStart = 0
+  while contentStart < text.len:
+    let spaceLen = unicodeSpaceAt(text, contentStart)
     if spaceLen == 0: break
-    first += spaceLen
-  var last = text.len   # one past the last byte kept
-  while last > first:
-    # the spaces are 1 to 3 bytes long; the shortest fitting match ending at `last` wins
+    contentStart += spaceLen
+  var contentEnd = text.len   # one past the last byte kept
+  while contentEnd > contentStart:
+    # the spaces are 1 to 3 bytes long; the shortest fitting match ending at `contentEnd` wins
     var spaceLen = 0
-    for length in 1 .. min(3, last - first):
-      if unicodeSpaceAt(text, last - length) == length:
-        spaceLen = length
+    for candidateLen in 1 .. min(3, contentEnd - contentStart):
+      if unicodeSpaceAt(text, contentEnd - candidateLen) == candidateLen:
+        spaceLen = candidateLen
         break
     if spaceLen == 0: break
-    last -= spaceLen
-  text[first ..< last]
+    contentEnd -= spaceLen
+  text[contentStart ..< contentEnd]
 
 proc collapseWhitespace(text: string): string =
   ## Every whitespace run becomes one space, none at either end (as strip() would leave it).
   result = newString(text.len)
-  var count = 0
-  var pos = 0
+  var writeCount = 0
+  var readPos = 0
   # Eight bytes per step through the runs of non-whitespace: a byte below 0x21 may be whitespace and is looked at
-  # alone. Checks are off (`for ch in text` asserts the length on every step, which costs ~3 ns per byte in a
-  # -d:release build): count never passes pos, so a word written at count stays inside the string.
-  const ones = 0x0101010101010101'u64
-  const highs = 0x8080808080808080'u64
+  # alone. Checks are off (`for character in text` asserts the length on every step, which costs ~3 ns per byte in a
+  # -d:release build): writeCount never passes readPos, so a word written at writeCount stays inside the string.
+  const lowBitOfEachByte = 0x0101010101010101'u64
+  const highBitOfEachByte = 0x8080808080808080'u64
   {.push checks: off.}
-  while pos < text.len:
+  while readPos < text.len:
     # copy up to the next byte <= 0x20
-    var stop = text.len
-    while pos + 8 <= text.len:
-      var word: uint64
-      copyMem(addr word, unsafeAddr text[pos], 8)
-      let low = (word - ones * 0x21'u64) and not word and highs  # lowest set bit = first byte < 0x21 (little endian)
-      copyMem(addr result[count], addr word, 8)  # the bytes after the first low one are overwritten later
-      if low != 0:
-        let run = countTrailingZeroBits(low) div 8
-        count += run
-        pos += run
-        stop = pos
+    var runEnd = text.len
+    while readPos + 8 <= text.len:
+      var eightBytes: uint64
+      copyMem(addr eightBytes, unsafeAddr text[readPos], 8)
+      let controlBytes = (eightBytes - lowBitOfEachByte * 0x21'u64) and not eightBytes and highBitOfEachByte  # lowest set bit = first byte < 0x21 (little endian)
+      copyMem(addr result[writeCount], addr eightBytes, 8)  # the bytes after the first low one are overwritten later
+      if controlBytes != 0:
+        let runLen = countTrailingZeroBits(controlBytes) div 8
+        writeCount += runLen
+        readPos += runLen
+        runEnd = readPos
         break
-      count += 8
-      pos += 8
-    if stop == text.len and pos + 8 > text.len:
-      while pos < text.len and text[pos].ord > 0x20:
-        result[count] = text[pos]
-        inc count
-        inc pos
-    if pos >= text.len: break
-    let ch = text[pos]
-    if IsWhitespace[ord(ch)] != 0:
-      while pos < text.len and IsWhitespace[ord(text[pos])] != 0: inc pos
-      if count > 0:
-        result[count] = ' '
-        inc count
+      writeCount += 8
+      readPos += 8
+    if runEnd == text.len and readPos + 8 > text.len:
+      while readPos < text.len and text[readPos].ord > 0x20:
+        result[writeCount] = text[readPos]
+        inc writeCount
+        inc readPos
+    if readPos >= text.len: break
+    let character = text[readPos]
+    if IsWhitespace[ord(character)] != 0:
+      while readPos < text.len and IsWhitespace[ord(text[readPos])] != 0: inc readPos
+      if writeCount > 0:
+        result[writeCount] = ' '
+        inc writeCount
     else:   # another control character: kept as it is
-      result[count] = ch
-      inc count
-      inc pos
+      result[writeCount] = character
+      inc writeCount
+      inc readPos
   {.pop.}
-  if count > 0 and result[count - 1] == ' ': dec count
-  result.setLen(count)
+  if writeCount > 0 and result[writeCount - 1] == ' ': dec writeCount
+  result.setLen(writeCount)
   # Unicode spaces (no-break space, ...) at either end go too; each starts with a byte >= 0x80
-  if count > 0 and (result[0].ord >= 0x80 or result[count - 1].ord >= 0x80):
+  if writeCount > 0 and (result[0].ord >= 0x80 or result[writeCount - 1].ord >= 0x80):
     result = stripUnicodeSpaces(result)
 
 proc cutUtf8*(text: string, maxBytes: int): string =
   ## `text` cut to at most `maxBytes` bytes without splitting a UTF-8 character.
   if text.len <= maxBytes: return text
-  var cut = maxBytes
-  while cut > 0 and (text[cut].ord and 0xC0) == 0x80: dec cut
-  text[0 ..< cut]
+  var cutPos = maxBytes
+  while cutPos > 0 and (text[cutPos].ord and 0xC0) == 0x80: dec cutPos
+  text[0 ..< cutPos]
 
 proc cleanImageUrl*(url: string): string =
   ## Accepts plain http(s) URLs (protocol-relative ones get https:), not SVG, not absurdly long.
@@ -314,15 +314,15 @@ proc firstImageSrc*(html: string): string =
   while tagStart >= 0:
     let tagEnd = html.findChar('>', tagStart)
     if tagEnd < 0: return ""
-    var srcAt = html.findLower("src=", tagStart)
-    while srcAt > 0 and srcAt < tagEnd and html[srcAt - 1] notin Whitespace:
-      srcAt = html.findLower("src=", srcAt + 1)  # data-src= and the like are not the src attribute
-    if srcAt >= 0 and srcAt < tagEnd and srcAt + 5 < html.len:
-      let quote = html[srcAt + 4]
+    var srcAttrPos = html.findLower("src=", tagStart)
+    while srcAttrPos > 0 and srcAttrPos < tagEnd and html[srcAttrPos - 1] notin Whitespace:
+      srcAttrPos = html.findLower("src=", srcAttrPos + 1)  # data-src= and the like are not the src attribute
+    if srcAttrPos >= 0 and srcAttrPos < tagEnd and srcAttrPos + 5 < html.len:
+      let quote = html[srcAttrPos + 4]
       if quote in {'"', '\''}:
-        let valueEnd = html.find(quote, srcAt + 5)
-        if valueEnd > srcAt + 5 and valueEnd <= tagEnd:
-          let url = html[srcAt + 5 ..< valueEnd].strip()
+        let valueEnd = html.find(quote, srcAttrPos + 5)
+        if valueEnd > srcAttrPos + 5 and valueEnd <= tagEnd:
+          let url = html[srcAttrPos + 5 ..< valueEnd].strip()
           if url.startsWith("//"): return "https:" & url
           if url.startsWith("http://") or url.startsWith("https://"): return url
     tagStart = html.findLower("<img", tagEnd)
@@ -340,10 +340,10 @@ proc stripTags(raw: string, stopAt: int): tuple[text: string, complete: bool] =
       return (stripped, false)
     if raw[pos] == '<':
       if raw.len - pos >= 4 and raw[pos+1] == '!' and raw[pos+2] == '-' and raw[pos+3] == '-':
-        let closeIdx = raw.find("-->", pos + 4)
-        if closeIdx < 0:
+        let commentEnd = raw.find("-->", pos + 4)
+        if commentEnd < 0:
           break # unterminated comment: drop the rest rather than guess
-        pos = closeIdx + 3
+        pos = commentEnd + 3
         continue
 
       let isClosing = pos + 1 < raw.len and raw[pos+1] == '/'
@@ -354,34 +354,34 @@ proc stripTags(raw: string, stopAt: int): tuple[text: string, complete: bool] =
         stripped.add('<')
         inc pos
         continue
-      let gtIdx = raw.findChar('>', pos + 1)
-      if gtIdx < 0:
+      let tagClosePos = raw.findChar('>', pos + 1)
+      if tagClosePos < 0:
         # No closing '>' anywhere ahead -- treat the rest as literal text.
         stripped.add(raw[pos .. ^1])
         break
 
-      let skipped = if isClosing: "" else: raw.tagNameIn(nameStart, nameEnd, SkippedBodyTags, SkippedBodyKeys)
-      if skipped.len > 0:
-        let closeIdx = raw.findLower("</" & skipped, gtIdx + 1)
-        if closeIdx < 0:
+      let skippedTagName = if isClosing: "" else: raw.tagNameIn(nameStart, nameEnd, SkippedBodyTags, SkippedBodyKeys)
+      if skippedTagName.len > 0:
+        let closeTagPos = raw.findLower("</" & skippedTagName, tagClosePos + 1)
+        if closeTagPos < 0:
           break # unterminated <script>/<style>: drop the rest
-        let afterClose = raw.findChar('>', closeIdx)
-        pos = if afterClose >= 0: afterClose + 1 else: raw.len
+        let closeTagEnd = raw.findChar('>', closeTagPos)
+        pos = if closeTagEnd >= 0: closeTagEnd + 1 else: raw.len
         continue
 
       if raw.isBlockTag(nameStart, nameEnd): stripped.add(' ')
-      pos = gtIdx + 1
+      pos = tagClosePos + 1
     else:
       # text up to the next '<' goes over in one piece
-      var stop = raw.findChar('<', pos + 1)
-      if stop < 0: stop = raw.len
-      if stopAt > 0 and stripped.len + (stop - pos) > stopAt + TextSlack:
+      var textEnd = raw.findChar('<', pos + 1)
+      if textEnd < 0: textEnd = raw.len
+      if stopAt > 0 and stripped.len + (textEnd - pos) > stopAt + TextSlack:
         # a long run of text: only what is wanted (plus some slack) goes over; the caller treats the
         # head like any other that was cut early, so the rest of the run is not worked through
         stripped.addRange(raw, pos, pos + stopAt + TextSlack - stripped.len - 1)
         return (stripped, false)
-      stripped.addRange(raw, pos, stop - 1)
-      pos = stop
+      stripped.addRange(raw, pos, textEnd - 1)
+      pos = textEnd
   (stripped, true)
 
 proc sanitizeToPlainText*(raw: string, maxBytes = 0): string =
@@ -408,23 +408,23 @@ proc attrValue(tag, name: string): string =
   ## Value of the attribute `name` inside one tag ("" if absent): either quote style, or unquoted;
   ## HTML entities decoded.
   let lowered = tag.toLowerAscii()
-  var pos = 0
+  var searchPos = 0
   while true:
-    let at = lowered.find(name, pos)
-    if at < 0: return ""
-    var after = at + name.len
-    while after < tag.len and tag[after] == ' ': inc after
-    if (at == 0 or tag[at - 1] in Whitespace) and after < tag.len and tag[after] == '=':
-      inc after
-      while after < tag.len and tag[after] == ' ': inc after
-      if after >= tag.len: return ""
-      if tag[after] in {'"', '\''}:
-        let close = tag.find(tag[after], after + 1)
-        return if close > after: decodeEntities(tag[after + 1 ..< close]).strip() else: ""
-      var finish = after
-      while finish < tag.len and tag[finish] notin Whitespace + {'>'}: inc finish
-      return decodeEntities(tag[after ..< finish]).strip()
-    pos = at + 1
+    let namePos = lowered.find(name, searchPos)
+    if namePos < 0: return ""
+    var valuePos = namePos + name.len
+    while valuePos < tag.len and tag[valuePos] == ' ': inc valuePos
+    if (namePos == 0 or tag[namePos - 1] in Whitespace) and valuePos < tag.len and tag[valuePos] == '=':
+      inc valuePos
+      while valuePos < tag.len and tag[valuePos] == ' ': inc valuePos
+      if valuePos >= tag.len: return ""
+      if tag[valuePos] in {'"', '\''}:
+        let closingQuotePos = tag.find(tag[valuePos], valuePos + 1)
+        return if closingQuotePos > valuePos: decodeEntities(tag[valuePos + 1 ..< closingQuotePos]).strip() else: ""
+      var valueEnd = valuePos
+      while valueEnd < tag.len and tag[valueEnd] notin Whitespace + {'>'}: inc valueEnd
+      return decodeEntities(tag[valuePos ..< valueEnd]).strip()
+    searchPos = namePos + 1
 
 proc resolveImageUrl(url, pageUrl: string): string =
   ## Absolute and protocol-relative URLs as they are; relative ones are resolved against the page.
@@ -441,44 +441,44 @@ proc findPageImage*(html, pageUrl: string): string =
   ## <link rel="image_src" href=...>. Only the <head> is looked at. "" if there is none.
   let headEnd = html.findLower("</head>")
   let head = if headEnd >= 0: html[0 ..< headEnd] else: html
-  const wanted = ["og:image", "og:image:secure_url", "og:image:url", "twitter:image", "twitter:image:src"]
-  var found: array[5, string]
-  var pos = head.findLower("<meta")
-  while pos >= 0:
-    let tagEnd = head.findChar('>', pos)
+  const imageKeys = ["og:image", "og:image:secure_url", "og:image:url", "twitter:image", "twitter:image:src"]
+  var contentPerKey: array[5, string]
+  var tagPos = head.findLower("<meta")
+  while tagPos >= 0:
+    let tagEnd = head.findChar('>', tagPos)
     if tagEnd < 0: break
-    let tag = head[pos .. tagEnd]
+    let tag = head[tagPos .. tagEnd]
     var key = attrValue(tag, "property").toLowerAscii()
     if key.len == 0: key = attrValue(tag, "name").toLowerAscii()
-    let index = wanted.find(key)
-    if index >= 0 and found[index].len == 0: found[index] = attrValue(tag, "content")
-    pos = head.findLower("<meta", tagEnd)
-  for candidate in found:
+    let keyIndex = imageKeys.find(key)
+    if keyIndex >= 0 and contentPerKey[keyIndex].len == 0: contentPerKey[keyIndex] = attrValue(tag, "content")
+    tagPos = head.findLower("<meta", tagEnd)
+  for candidate in contentPerKey:
     let url = resolveImageUrl(candidate, pageUrl)
     if url.len > 0: return url
-  pos = head.findLower("<link")
-  while pos >= 0:
-    let tagEnd = head.findChar('>', pos)
+  tagPos = head.findLower("<link")
+  while tagPos >= 0:
+    let tagEnd = head.findChar('>', tagPos)
     if tagEnd < 0: break
-    let tag = head[pos .. tagEnd]
+    let tag = head[tagPos .. tagEnd]
     if attrValue(tag, "rel").toLowerAscii() == "image_src":
       let url = resolveImageUrl(attrValue(tag, "href"), pageUrl)
       if url.len > 0: return url
-    pos = head.findLower("<link", tagEnd)
+    tagPos = head.findLower("<link", tagEnd)
   ""
 
 proc findFeedLink*(html: string): string =
   ## Feed autodiscovery: the href of the first <link rel="alternate" type="application/rss+xml |
   ## atom+xml | feed+json"> of an HTML page, as written (may be relative). "" if the page advertises none.
-  var pos = html.findLower("<link")
-  while pos >= 0:
-    let tagEnd = html.findChar('>', pos)
+  var tagPos = html.findLower("<link")
+  while tagPos >= 0:
+    let tagEnd = html.findChar('>', tagPos)
     if tagEnd < 0: break
-    let tag = html[pos .. tagEnd]
-    let kind = attrValue(tag, "type").toLowerAscii()
+    let tag = html[tagPos .. tagEnd]
+    let typeAttr = attrValue(tag, "type").toLowerAscii()
     if "alternate" in attrValue(tag, "rel").toLowerAscii() and
-       kind in ["application/rss+xml", "application/atom+xml", "application/feed+json"]:
+       typeAttr in ["application/rss+xml", "application/atom+xml", "application/feed+json"]:
       let href = attrValue(tag, "href")
       if href.len > 0: return href
-    pos = html.findLower("<link", tagEnd)
+    tagPos = html.findLower("<link", tagEnd)
   ""

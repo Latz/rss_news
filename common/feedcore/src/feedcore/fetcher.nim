@@ -93,30 +93,30 @@ proc noteHostFetch(host: string) =
     withLock hostGapLock:
       lastHostFetch[host] = getMonoTime()
 
-proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchArgs): FeedResult =
+proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: FetchArgs): FeedResult =
   ## One feed's fetch/parse and its FeedState transition. Never raises.
   var newState = state
   newState.lastCheckedAt = args.now
   let jitterSeed = int64(hash(url)) xor args.now.toUnix()
   let intervalSec = args.policy.feedIntervalSec.getOrDefault(url, args.policy.baseIntervalSec)
   try:
-    if hSession == nil:
+    if httpSession == nil:
       raise newException(TransportError, "HTTP session could not be opened")
-    let (etag, lastMod) = buildConditionalHeaders(state)
+    let (etag, lastModified) = buildConditionalHeaders(state)
     # a permanent redirect seen earlier is asked for directly: one request instead of two per poll
-    let target = if state.redirectUrl.len > 0: state.redirectUrl else: url
-    let resp = httpGet(hSession, target, args.policy.timeoutSec * 1000, etag, lastMod)
-    if resp.permanentUrl.len > 0: newState.redirectUrl = resp.permanentUrl
-    newState.lastStatus = resp.statusCode
-    let headerHint = serverIntervalHint(resp.headers, 0, args.now)
+    let requestUrl = if state.redirectUrl.len > 0: state.redirectUrl else: url
+    let response = httpGet(httpSession, requestUrl, args.policy.timeoutSec * 1000, etag, lastModified)
+    if response.permanentUrl.len > 0: newState.redirectUrl = response.permanentUrl
+    newState.lastStatus = response.statusCode
+    let headerIntervalHintSec = serverIntervalHint(response.headers, 0, args.now)
 
-    case resp.statusCode
+    case response.statusCode
     of 304:
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount = 0
       newState.consecutiveNoChangeCount.inc
       # a 304 has no body to carry <ttl>: the last 200's hint stays unless the headers say more
-      newState.serverHintSec = max(headerHint, state.serverHintSec)
+      newState.serverHintSec = max(headerIntervalHintSec, state.serverHintSec)
       newState.nextEligibleCheck = withJitter(
         computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
         args.now, args.policy.jitterPercent, jitterSeed)
@@ -126,32 +126,32 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
     of 200:
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount = 0
-      let hash = bodyHashOf(resp.body, args.policy.maxItemsPerFeed)
-      if state.bodyHash == hash:
+      let newBodyHash = bodyHashOf(response.body, args.policy.maxItemsPerFeed)
+      if state.bodyHash == newBodyHash:
         # the same bytes that parsed last time (servers without ETag/Last-Modified answer every poll with
         # a full 200): nothing to parse, the answer is the same as for a 304
-        newState.etag = resp.headers.getOrDefault("etag", "")
-        newState.lastModified = resp.headers.getOrDefault("last-modified", "")
+        newState.etag = response.headers.getOrDefault("etag", "")
+        newState.lastModified = response.headers.getOrDefault("last-modified", "")
         newState.lastSuccessAt = args.now
         newState.consecutiveNoChangeCount.inc
-        newState.serverHintSec = max(headerHint, state.serverHintSec)
+        newState.serverHintSec = max(headerIntervalHintSec, state.serverHintSec)
         newState.nextEligibleCheck = withJitter(
           computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
           args.now, args.policy.jitterPercent, jitterSeed)
         return FeedResult(url: url, ok: true, notModified: true, items: @[], newState: newState)
-      let prefixLen = min(1024, resp.body.len)
-      let charset = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
-      let utf8Body = transcodeToUtf8(resp.body, charset)
-      let parsed = parseFeedBody(utf8Body, args.policy.maxItemsPerFeed, args.policy.maxAgeSeconds)
-      if parsed.ok:
-        newState.bodyHash = hash
+      let prefixLen = min(1024, response.body.len)
+      let charset = detectCharset(response.headers.getOrDefault("content-type", ""), response.body[0 ..< prefixLen])
+      let utf8Body = transcodeToUtf8(response.body, charset)
+      let parsedFeed = parseFeedBody(utf8Body, args.policy.maxItemsPerFeed, args.policy.maxAgeSeconds)
+      if parsedFeed.ok:
+        newState.bodyHash = newBodyHash
         # Validators only for a body that parsed: remembering the ETag of a
         # broken body would turn the next request into a 304 and hide the error.
-        newState.etag = resp.headers.getOrDefault("etag", "")
-        newState.lastModified = resp.headers.getOrDefault("last-modified", "")
-        let items = stampFeedUrl(parsed.items, url)
+        newState.etag = response.headers.getOrDefault("etag", "")
+        newState.lastModified = response.headers.getOrDefault("last-modified", "")
+        let items = stampFeedUrl(parsedFeed.items, url)
         newState.lastSuccessAt = args.now
-        newState.serverHintSec = serverIntervalHint(resp.headers, feedTtlMinutes(utf8Body), args.now)
+        newState.serverHintSec = serverIntervalHint(response.headers, feedTtlMinutes(utf8Body), args.now)
         newState.consecutiveNoChangeCount = if feedHasNewItems(items, args.seenShared[]): 0
                                              else: newState.consecutiveNoChangeCount + 1
         newState.nextEligibleCheck = withJitter(
@@ -162,7 +162,7 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
         newState.consecutiveErrorCount.inc
         newState.nextEligibleCheck = args.now + initDuration(
           seconds = computeErrorBackoffSec(newState, intervalSec))
-        result = FeedResult(url: url, ok: false, error: parsed.error, newState: newState)
+        result = FeedResult(url: url, ok: false, error: parsedFeed.error, newState: newState)
 
     of 404, 410:
       if state.redirectUrl.len > 0:
@@ -175,23 +175,23 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
       if newState.consecutive404Count >= args.policy.notFoundThreshold:
         newState.disabled = true
       newState.nextEligibleCheck = args.now + initDuration(seconds = intervalSec)
-      result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
+      result = FeedResult(url: url, ok: false, error: "HTTP " & $response.statusCode, newState: newState)
 
     of 401, 403, 429, 500..599: # 401/403 (blocked/paywalled) back off like server errors, not at the base rate
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount.inc
-      let retryAfterSec = parseRetryAfter(resp.headers.getOrDefault("retry-after", ""), args.now)
+      let retryAfterSec = parseRetryAfter(response.headers.getOrDefault("retry-after", ""), args.now)
       let delaySec = if retryAfterSec > 0:
                        clamp(retryAfterSec, min(intervalSec, MaxErrorBackoffSec), MaxErrorBackoffSec)
                      else:
                        computeErrorBackoffSec(newState, intervalSec)
       newState.nextEligibleCheck = args.now + initDuration(seconds = delaySec)
-      result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
+      result = FeedResult(url: url, ok: false, error: "HTTP " & $response.statusCode, newState: newState)
 
     else: # other status (3xx is already followed by WinHTTP itself)
       newState.consecutiveErrorCount.inc
       newState.nextEligibleCheck = args.now + initDuration(seconds = intervalSec)
-      result = FeedResult(url: url, ok: false, error: "HTTP " & $resp.statusCode, newState: newState)
+      result = FeedResult(url: url, ok: false, error: "HTTP " & $response.statusCode, newState: newState)
 
   except CatchableError as err:
     newState.consecutiveErrorCount.inc
@@ -202,23 +202,23 @@ proc fetchOne(hSession: HttpSession, url: string, state: FeedState, args: FetchA
 proc fetchWorker(args: FetchArgs) {.thread.} =
   ## Fetches args.urls (all already due) in order on one WinHTTP session,
   ## keeping the same-host politeness gap. Sends exactly one result per URL.
-  var hSession: HttpSession = nil
+  var httpSession: HttpSession = nil
   try:
-    hSession = openSession(args.policy.userAgent, args.policy.proxy)
+    httpSession = openSession(args.policy.userAgent, args.policy.proxy)
   except CatchableError:
     discard # fetchOne reports it per feed
   defer:
-    if hSession != nil: closeSession(hSession)
+    if httpSession != nil: closeSession(httpSession)
   for url in args.urls:
     let host = hostOf(url)
     waitHostGap(host)
     let state = args.states.getOrDefault(url, defaultFeedState())
-    workerChannel.send(fetchOne(hSession, url, state, args))
+    workerChannel.send(fetchOne(httpSession, url, state, args))
     noteHostFetch(host)
 
 proc fetchThreadProc(args: FetchArgs) {.thread.} =
   # Group due feeds by host: one host's feeds stay together on one worker.
-  var groups = initOrderedTable[string, seq[string]]()
+  var feedUrlsByHost = initOrderedTable[string, seq[string]]()
   var dueCount = 0
   for url in args.urls:
     let state = args.states.getOrDefault(url, defaultFeedState())
@@ -226,31 +226,31 @@ proc fetchThreadProc(args: FetchArgs) {.thread.} =
       continue # absent from results entirely -- mergeFetchResults (main
                # thread) fills the gap from its own cache
     let host = hostOf(url)
-    groups.mgetOrPut(if host.len > 0: host else: url, @[]).add(url)
+    feedUrlsByHost.mgetOrPut(if host.len > 0: host else: url, @[]).add(url)
     inc dueCount
 
-  let workerCount = min(clamp(args.policy.maxWorkers, 1, MaxFetchWorkers), groups.len)
+  let workerCount = min(clamp(args.policy.maxWorkers, 1, MaxFetchWorkers), feedUrlsByHost.len)
   var workerArgs = newSeq[FetchArgs](workerCount)
-  for i in 0 ..< workerCount:
+  for workerIndex in 0 ..< workerCount:
     # a worker needs only its own feeds' states; the (large) seen set is shared, not copied
-    workerArgs[i] = FetchArgs(seenShared: unsafeAddr args.seenKeys, policy: args.policy, now: args.now)
-  var groupIdx = 0
-  for _, urls in groups:
-    let w = groupIdx mod workerCount
-    workerArgs[w].urls.add(urls)
-    for u in urls: workerArgs[w].states[u] = args.states.getOrDefault(u, defaultFeedState())
-    inc groupIdx
+    workerArgs[workerIndex] = FetchArgs(seenShared: unsafeAddr args.seenKeys, policy: args.policy, now: args.now)
+  var hostGroupIndex = 0
+  for _, hostUrls in feedUrlsByHost:
+    let targetWorker = hostGroupIndex mod workerCount
+    workerArgs[targetWorker].urls.add(hostUrls)
+    for feedUrl in hostUrls: workerArgs[targetWorker].states[feedUrl] = args.states.getOrDefault(feedUrl, defaultFeedState())
+    inc hostGroupIndex
 
   var workers: array[MaxFetchWorkers, Thread[FetchArgs]]
-  for i in 0 ..< workerCount:
-    createThread(workers[i], fetchWorker, workerArgs[i])
+  for workerIndex in 0 ..< workerCount:
+    createThread(workers[workerIndex], fetchWorker, workerArgs[workerIndex])
   var results = newSeqOfCap[FeedResult](dueCount)
   for _ in 0 ..< dueCount:
-    let r = workerChannel.recv()
-    results.add(r)
-    if args.policy.streamResults: partialChannel.send(r)
-  for i in 0 ..< workerCount:
-    joinThread(workers[i])
+    let feedResult = workerChannel.recv()
+    results.add(feedResult)
+    if args.policy.streamResults: partialChannel.send(feedResult)
+  for workerIndex in 0 ..< workerCount:
+    joinThread(workers[workerIndex])
 
   resultChannel.send(results)
   if args.notify != nil:
@@ -288,9 +288,9 @@ proc pollPartialResults*(): seq[FeedResult] =
   ## Non-blocking: the results that came in since the last call, one per feed, while a fetch started with
   ## policy.streamResults is still running (they are also part of the final pollResults list).
   while true:
-    let r = partialChannel.tryRecv()
-    if not r.dataAvailable: break
-    result.add r.msg
+    let received = partialChannel.tryRecv()
+    if not received.dataAvailable: break
+    result.add received.msg
 
 proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
   ## Non-blocking: returns (true, results) if a fetch completed since the
@@ -315,24 +315,24 @@ proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[s
   ## Never raises; safe to call from a worker thread.
   {.cast(gcsafe).}:
     if customFeedCheck != nil:
-      let custom = customFeedCheck(url)
-      if custom.handled: return (custom.status, custom.title)
-  var hSession: HttpSession = nil
+      let customCheck = customFeedCheck(url)
+      if customCheck.handled: return (customCheck.status, customCheck.title)
+  var httpSession: HttpSession = nil
   try:
-    hSession = openSession(userAgent, proxy)
-    let resp = httpGet(hSession, url, timeoutSec * 1000)
-    if resp.statusCode == 200:
-      let prefixLen = min(1024, resp.body.len)
-      let charset = detectCharset(resp.headers.getOrDefault("content-type", ""), resp.body[0 ..< prefixLen])
-      let parsed = parseFeedBody(transcodeToUtf8(resp.body, charset), 10, 0)
-      result.status = if parsed.ok: "OK" else: "Not a valid feed"
-      if parsed.ok and parsed.items.len > 0: result.title = parsed.items[0].feedTitle
+    httpSession = openSession(userAgent, proxy)
+    let response = httpGet(httpSession, url, timeoutSec * 1000)
+    if response.statusCode == 200:
+      let prefixLen = min(1024, response.body.len)
+      let charset = detectCharset(response.headers.getOrDefault("content-type", ""), response.body[0 ..< prefixLen])
+      let parsedFeed = parseFeedBody(transcodeToUtf8(response.body, charset), 10, 0)
+      result.status = if parsedFeed.ok: "OK" else: "Not a valid feed"
+      if parsedFeed.ok and parsedFeed.items.len > 0: result.title = parsedFeed.items[0].feedTitle
     else:
-      result.status = if resp.statusCode in 100 .. 599: $HttpCode(resp.statusCode)
-                      else: "HTTP " & $resp.statusCode
+      result.status = if response.statusCode in 100 .. 599: $HttpCode(response.statusCode)
+                      else: "HTTP " & $response.statusCode
   except TransportError:
     result.status = "Connection failed"
   except CatchableError as err:
     result.status = err.msg.splitLines()[0]
   finally:
-    if hSession != nil: closeSession(hSession)
+    if httpSession != nil: closeSession(httpSession)

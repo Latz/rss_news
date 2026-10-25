@@ -33,11 +33,11 @@ proc withJitter*(next, now: Time, percent: int, seed: int64): Time =
   ## feeds that became due together (startup, refresh-all, one shared interval) drift apart instead
   ## of being fetched in lock-step every cycle. `seed` makes it reproducible (the caller passes e.g.
   ## a hash of the feed URL and the cycle time).
-  let wait = (next - now).inSeconds
-  if percent <= 0 or wait <= 0: return next
-  var rng = initRand(seed)
-  let factor = (rng.rand(2.0) - 1.0) * percent.float / 100.0
-  now + initDuration(seconds = int64(wait.float * (1.0 + factor)))
+  let waitSec = (next - now).inSeconds
+  if percent <= 0 or waitSec <= 0: return next
+  var jitterRandom = initRand(seed)
+  let factor = (jitterRandom.rand(2.0) - 1.0) * percent.float / 100.0
+  now + initDuration(seconds = int64(waitSec.float * (1.0 + factor)))
 
 proc computeErrorBackoffSec*(state: FeedState, baseIntervalSec: int, firstRetryAtBase = false): int =
   ## Doubles per consecutive error, capped at MaxErrorBackoffSec -- but never
@@ -48,27 +48,27 @@ proc computeErrorBackoffSec*(state: FeedState, baseIntervalSec: int, firstRetryA
   ## `firstRetryAtBase`: the first failure is retried after the plain interval and doubling starts with
   ## the second -- for transient transport failures (DNS, connect, timeout), which are not the
   ## server's doing.
-  let floor = max(baseIntervalSec, 0)
-  let grown = min(baseIntervalSec.float * pow(ErrorGrowthFactor, max(state.consecutiveErrorCount - (if firstRetryAtBase: 1 else: 0), 0).float),
+  let minimumSec = max(baseIntervalSec, 0)
+  let grownSec = min(baseIntervalSec.float * pow(ErrorGrowthFactor, max(state.consecutiveErrorCount - (if firstRetryAtBase: 1 else: 0), 0).float),
                   MaxErrorBackoffSec.float)
-  max(int(grown), floor)
+  max(int(grownSec), minimumSec)
 
-proc parseRetryAfter*(headerVal: string, now: Time = getTime()): int =
+proc parseRetryAfter*(retryAfterHeader: string, now: Time = getTime()): int =
   ## Returns delay in seconds, or -1 if unparseable/absent. Handles both the
   ## common delta-seconds form ("120") and the HTTP-date form (reusing
   ## PublishedDateFormats, which already includes an RFC1123-shaped entry).
-  let trimmed = headerVal.strip()
+  let trimmed = retryAfterHeader.strip()
   if trimmed.len == 0:
     return -1
   try:
     return parseInt(trimmed)
   except ValueError:
     discard
-  for fmt in PublishedDateFormats:
+  for dateFormat in PublishedDateFormats:
     try:
-      let parsedTime = trimmed.parse(fmt, utc()).toTime()
-      let delta = (parsedTime - now).inSeconds
-      return (if delta > 0: delta.int else: 0)
+      let retryTime = trimmed.parse(dateFormat, utc()).toTime()
+      let secondsUntil = (retryTime - now).inSeconds
+      return (if secondsUntil > 0: secondsUntil.int else: 0)
     except CatchableError:
       discard
   -1
@@ -77,40 +77,40 @@ proc serverIntervalHint*(headers: Table[string, string], ttlMinutes: int, now: T
   ## The poll interval (seconds, at most MaxServerHintSec) the server asks for: the larger of the
   ## channel's <ttl> and the response's Cache-Control max-age / Expires. 0 = no request. A response
   ## marked no-cache/no-store carries no freshness lifetime, so only <ttl> counts then.
-  var hint = max(ttlMinutes, 0) * 60
-  var cacheable = true
-  var maxAge = -1
-  for directive in headers.getOrDefault("cache-control", "").toLowerAscii().split(','):
-    let dir = directive.strip()
-    if dir in ["no-cache", "no-store"]: cacheable = false
-    elif dir.startsWith("max-age="):
-      try: maxAge = parseInt(dir[8 .. ^1].strip(chars = {'"', ' '}))
+  var intervalHintSec = max(ttlMinutes, 0) * 60
+  var isCacheable = true
+  var maxAgeSec = -1
+  for rawDirective in headers.getOrDefault("cache-control", "").toLowerAscii().split(','):
+    let directive = rawDirective.strip()
+    if directive in ["no-cache", "no-store"]: isCacheable = false
+    elif directive.startsWith("max-age="):
+      try: maxAgeSec = parseInt(directive[8 .. ^1].strip(chars = {'"', ' '}))
       except ValueError: discard
-  if cacheable:
-    if maxAge >= 0: hint = max(hint, maxAge)
+  if isCacheable:
+    if maxAgeSec >= 0: intervalHintSec = max(intervalHintSec, maxAgeSec)
     elif headers.getOrDefault("expires", "").len > 0:
-      let expires = parsePublished(headers["expires"])
-      if expires.toUnix() > 0: hint = max(hint, int(min((expires - now).inSeconds, int64(MaxServerHintSec))))
-  clamp(hint, 0, MaxServerHintSec)
+      let expiresTime = parsePublished(headers["expires"])
+      if expiresTime.toUnix() > 0: intervalHintSec = max(intervalHintSec, int(min((expiresTime - now).inSeconds, int64(MaxServerHintSec))))
+  clamp(intervalHintSec, 0, MaxServerHintSec)
 
 proc bodyHashOf*(body: string, salt: int): uint64 =
   ## 64-bit hash of a response body, eight bytes per step (a byte-wise hash costs as much as parsing
   ## the feed). `salt` goes in too: what a body parses to depends on the item cap, so a changed cap
   ## must not be answered "unchanged". Never 0 (that means "no hash").
-  const mul = 0x9E3779B97F4A7C15'u64
-  var h = (uint64(body.len) + uint64(salt) * 0xFF51AFD7ED558CCD'u64) * mul
-  var pos = 0
-  while pos + 8 <= body.len:
-    var word: uint64
-    copyMem(addr word, unsafeAddr body[pos], 8)
-    h = (h xor word) * mul
-    h = h xor (h shr 29)
-    pos += 8
-  var tail = 0'u64
-  for index in pos ..< body.len: tail = (tail shl 8) or uint64(ord(body[index]))
-  h = (h xor tail) * mul
-  h = h xor (h shr 32)
-  if h == 0: 1'u64 else: h
+  const HashMultiplier = 0x9E3779B97F4A7C15'u64
+  var hashState = (uint64(body.len) + uint64(salt) * 0xFF51AFD7ED558CCD'u64) * HashMultiplier
+  var bytesHashed = 0
+  while bytesHashed + 8 <= body.len:
+    var eightBytes: uint64
+    copyMem(addr eightBytes, unsafeAddr body[bytesHashed], 8)
+    hashState = (hashState xor eightBytes) * HashMultiplier
+    hashState = hashState xor (hashState shr 29)
+    bytesHashed += 8
+  var trailingBytes = 0'u64
+  for index in bytesHashed ..< body.len: trailingBytes = (trailingBytes shl 8) or uint64(ord(body[index]))
+  hashState = (hashState xor trailingBytes) * HashMultiplier
+  hashState = hashState xor (hashState shr 32)
+  if hashState == 0: 1'u64 else: hashState
 
 proc buildConditionalHeaders*(state: FeedState): tuple[etag, lastModified: string] =
   (state.etag, state.lastModified)
@@ -135,13 +135,13 @@ proc mergeFetchResults*(allUrls: seq[string], fresh: seq[FeedResult],
   ## substituted from the cache -- so a single transient failure (or simply
   ## not being due yet) no longer blanks that feed's headlines off the
   ## ticker.
-  var byUrl = initTable[string, FeedResult]()
+  var freshResultByUrl = initTable[string, FeedResult]()
   for freshResult in fresh:
-    byUrl[freshResult.url] = freshResult
+    freshResultByUrl[freshResult.url] = freshResult
   result = @[]
   for url in allUrls:
-    if byUrl.hasKey(url):
-      let freshResult = byUrl[url]
+    if freshResultByUrl.hasKey(url):
+      let freshResult = freshResultByUrl[url]
       if freshResult.ok and not freshResult.notModified:
         lastGoodItems[url] = freshResult.items
         result.add(freshResult)

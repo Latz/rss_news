@@ -2,7 +2,7 @@
 
 import std/[os, strutils]
 
-var tmpCounter {.threadvar.}: int
+var tempFileCounter {.threadvar.}: int
 
 proc writeFileAtomic*(path, content: string) =
   ## Writes to a temporary sibling and renames it over `path` (which replaces
@@ -10,11 +10,11 @@ proc writeFileAtomic*(path, content: string) =
   ## config/seen/feed-state file behind.
   ## The temporary name is unique per process and call, so two writers of the
   ## same file (daemon and app, or two threads) never share one.
-  inc tmpCounter
-  let tmpPath = path & "." & toHex(getCurrentProcessId(), 4) & "." & $tmpCounter & ".tmp"
+  inc tempFileCounter
+  let tempPath = path & "." & toHex(getCurrentProcessId(), 4) & "." & $tempFileCounter & ".tmp"
   try:
-    writeFile(tmpPath, content)
-    moveFile(tmpPath, path)
+    writeFile(tempPath, content)
+    moveFile(tempPath, path)
   except CatchableError:
-    try: removeFile(tmpPath) except CatchableError: discard
+    try: removeFile(tempPath) except CatchableError: discard
     raise

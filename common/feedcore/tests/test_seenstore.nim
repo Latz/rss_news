@@ -40,7 +40,7 @@ suite "seenstore.loadSeen / saveSeen":
     withTempFile(path, "keepold"):
       var items = initOrderedTable[string, int64]()
       for i in 0 ..< 505: items["key" & $i] = i.int64
-      saveSeen(items, path, keep = toHashSet(["key0", "key1"]))
+      saveSeen(items, path, keysToKeep = toHashSet(["key0", "key1"]))
       let loaded = loadSeen(path)
       check loaded.len == 500 and loaded["key0"] == 0 and loaded["key1"] == 1
       for i in 2 ..< 7: check not loaded.hasKey("key" & $i)
@@ -54,7 +54,7 @@ suite "seenstore.loadSeen / saveSeen":
         items["key" & $i] = i.int64
         keep.incl("key" & $i)
       items["unlisted"] = 9999
-      saveSeen(items, path, keep = keep)
+      saveSeen(items, path, keysToKeep = keep)
       let loaded = loadSeen(path)
       check loaded.len == 510 and not loaded.hasKey("unlisted")
 
@@ -66,7 +66,7 @@ suite "seenstore: unix-seconds API and custom cap":
     withTempFile(path, "cap2000"):
       var seen = initTable[string, int64]()
       for i in 0 ..< 2050: seen["k" & $i] = i.int64
-      saveSeen(seen, path, cap = 2000)
+      saveSeen(seen, path, maxKeys = 2000)
       let loaded = loadSeen(path)
       check loaded.len == 2000 and "k2049" in loaded and "k0" notin loaded
   test "trimSeen keeps the newest":

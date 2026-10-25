@@ -29,26 +29,26 @@ const
   MaxBrotliOutputBuffer = 64 * 1024 * 1024
   BrotliBufferGrowthFactor = 8
 
-proc decompressBrotliSafe(src: string): string =
+proc decompressBrotliSafe(compressedBody: string): string =
   ## One-shot decompression, retried with a growing output buffer:
   ## BROTLI_DECODER_RESULT_ERROR doesn't distinguish "buffer too small" from
   ## "genuinely corrupt data", so this keeps growing (capped at
   ## MaxBrotliOutputBuffer -- feed bodies are always small) before finally
   ## raising BrotliDecodeError, which the caller treats as corrupt/
   ## unsupported input and falls back to the original bytes.
-  if src.len == 0:
+  if compressedBody.len == 0:
     return ""
-  var bufSize = max(MinBrotliOutputBuffer, src.len * 20)
-  while bufSize <= MaxBrotliOutputBuffer:
-    var outBuf = newString(bufSize)
-    var outSize = csize_t(bufSize)
-    let srcPtr = cast[ptr UncheckedArray[uint8]](unsafeAddr src[0])
-    let outPtr = cast[ptr UncheckedArray[uint8]](addr outBuf[0])
-    let decodeResult = BrotliDecoderDecompress(csize_t(src.len), srcPtr, addr outSize, outPtr)
+  var outputBufferSize = max(MinBrotliOutputBuffer, compressedBody.len * 20)
+  while outputBufferSize <= MaxBrotliOutputBuffer:
+    var outputBuffer = newString(outputBufferSize)
+    var decodedSize = csize_t(outputBufferSize)
+    let compressedPtr = cast[ptr UncheckedArray[uint8]](unsafeAddr compressedBody[0])
+    let outputPtr = cast[ptr UncheckedArray[uint8]](addr outputBuffer[0])
+    let decodeResult = BrotliDecoderDecompress(csize_t(compressedBody.len), compressedPtr, addr decodedSize, outputPtr)
     if decodeResult == BROTLI_DECODER_RESULT_SUCCESS:
-      outBuf.setLen(outSize.int)
-      return outBuf
-    bufSize *= BrotliBufferGrowthFactor
+      outputBuffer.setLen(decodedSize.int)
+      return outputBuffer
+    outputBufferSize *= BrotliBufferGrowthFactor
   raise newException(BrotliDecodeError, "brotli decompression failed or exceeded the output size cap")
 
 const MaxDecompressedBytes* = 64 * 1024 * 1024 ## output cap against decompression bombs

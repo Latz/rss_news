@@ -17,20 +17,20 @@ proc nestingOk(text: string): bool =
   var depth = 0
   var inString = false
   var escaped = false
-  for ch in text:
+  for character in text:
     if inString:
       if escaped: escaped = false
-      elif ch == '\\': escaped = true
-      elif ch == '"': inString = false
-    elif ch == '"': inString = true
-    elif ch == '{' or ch == '[':
+      elif character == '\\': escaped = true
+      elif character == '"': inString = false
+    elif character == '"': inString = true
+    elif character == '{' or character == '[':
       inc depth
       if depth > MaxJsonDepth: return false
-    elif ch == '}' or ch == ']':
+    elif character == '}' or character == ']':
       dec depth
   true
 
-proc strOf(node: JsonNode, key: string): string =
+proc stringField(node: JsonNode, key: string): string =
   ## The string value of `key`; a number (some feeds use numeric ids) is written out; anything else "".
   let value = node{key}
   if value == nil: return ""
@@ -39,17 +39,17 @@ proc strOf(node: JsonNode, key: string): string =
   of JInt: $value.num
   else: ""
 
-proc imageOf(item: JsonNode, html: string): string =
+proc imageOf(item: JsonNode, contentHtml: string): string =
   for key in ["image", "banner_image"]:
-    let url = cleanImageUrl(item.strOf(key))
+    let url = cleanImageUrl(item.stringField(key))
     if url.len > 0: return url
   let attachments = item{"attachments"}
   if attachments != nil and attachments.kind == JArray:
     for attachment in attachments:
-      if attachment.kind == JObject and attachment.strOf("mime_type").toLowerAscii().startsWith("image/"):
-        let url = cleanImageUrl(attachment.strOf("url"))
+      if attachment.kind == JObject and attachment.stringField("mime_type").toLowerAscii().startsWith("image/"):
+        let url = cleanImageUrl(attachment.stringField("url"))
         if url.len > 0: return url
-  cleanImageUrl(firstImageSrc(html))
+  cleanImageUrl(firstImageSrc(contentHtml))
 
 proc isJsonFeedBody*(body: string): bool =
   ## True for a JSON object that looks like a JSON Feed (cheap check, no full parse).
@@ -66,33 +66,33 @@ proc parseJsonFeedItems*(body: string): JsonFeedResult =
     return (false, "invalid JSON: " & err.msg.splitLines()[0], @[])
   if root.kind != JObject:
     return (false, "not a feed: JSON (not a JSON Feed)", @[])
-  let version = root.strOf("version")
-  let items = root{"items"}
-  if items == nil or items.kind != JArray or
-     (not version.contains("jsonfeed.org") and root.strOf("title").len == 0):
+  let declaredVersion = root.stringField("version")
+  let itemsNode = root{"items"}
+  if itemsNode == nil or itemsNode.kind != JArray or
+     (not declaredVersion.contains("jsonfeed.org") and root.stringField("title").len == 0):
     return (false, "not a feed: JSON (not a JSON Feed)", @[])
 
-  let feedTitle = sanitizeToPlainText(root.strOf("title"))
-  for item in items:
+  let feedTitle = sanitizeToPlainText(root.stringField("title"))
+  for item in itemsNode:
     if item.kind != JObject: continue
-    let html = item.strOf("content_html")
-    let text = item.strOf("content_text")
-    let content = if html.len > 0: sanitizeToPlainText(html) else: sanitizeToPlainText(text)
-    var summary = sanitizeToPlainText(item.strOf("summary"))
+    let contentHtml = item.stringField("content_html")
+    let contentText = item.stringField("content_text")
+    let content = if contentHtml.len > 0: sanitizeToPlainText(contentHtml) else: sanitizeToPlainText(contentText)
+    var summary = sanitizeToPlainText(item.stringField("summary"))
     if summary.len == 0: summary = cutUtf8(content, DerivedSummaryBytes)
-    var link = item.strOf("url")
-    if link.len == 0: link = item.strOf("external_url")
-    var published = item.strOf("date_published")
-    if published.len == 0: published = item.strOf("date_modified")
+    var link = item.stringField("url")
+    if link.len == 0: link = item.stringField("external_url")
+    var published = item.stringField("date_published")
+    if published.len == 0: published = item.stringField("date_modified")
     var feedItem = FeedItem(
-      title: sanitizeToPlainText(item.strOf("title")), link: link, summary: summary,
-      body: cutUtf8(content, MaxBodyBytes), imageUrl: imageOf(item, html), feedTitle: feedTitle,
-      published: published, guid: item.strOf("id"))
-    let tags = item{"tags"}
-    if tags != nil and tags.kind == JArray:
-      for tag in tags:
+      title: sanitizeToPlainText(item.stringField("title")), link: link, summary: summary,
+      body: cutUtf8(content, MaxBodyBytes), imageUrl: imageOf(item, contentHtml), feedTitle: feedTitle,
+      published: published, guid: item.stringField("id"))
+    let tagsNode = item{"tags"}
+    if tagsNode != nil and tagsNode.kind == JArray:
+      for tag in tagsNode:
         if tag.kind == JString:
-          let name = sanitizeToPlainText(tag.str)
-          if name.len > 0: feedItem.categories.add name
+          let categoryName = sanitizeToPlainText(tag.str)
+          if categoryName.len > 0: feedItem.categories.add categoryName
     result.items.add feedItem
   result.ok = true

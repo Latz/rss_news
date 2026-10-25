@@ -18,25 +18,25 @@ proc loadFeedStates*(path: string): Table[string, FeedState] =
   try:
     let root = parseJson(readFile(path))
     if root.kind != JObject: return
-    for url, value in root:
-      if value.kind != JObject: continue
+    for url, feedNode in root:
+      if feedNode.kind != JObject: continue
       var state = defaultFeedState()
-      value.strField("etag", state.etag)
-      value.strField("lastModified", state.lastModified)
-      value.strField("redirectUrl", state.redirectUrl)
-      var hashText = ""
-      value.strField("bodyHash", hashText)
-      var hash = 0'u64
-      if hashText.len in 1 .. 16 and parseHex(hashText, hash) == hashText.len: state.bodyHash = hash   # damaged: no hash
-      value.timeField(["lastCheckedAt", "checked"], state.lastCheckedAt)
-      value.timeField(["lastSuccessAt", "success"], state.lastSuccessAt)
-      value.timeField(["nextEligibleCheck", "next"], state.nextEligibleCheck)
-      value.intField(["consecutiveNoChangeCount", "noChange"], state.consecutiveNoChangeCount, 0, MaxStoredCount)
-      value.intField(["consecutiveErrorCount", "errors"], state.consecutiveErrorCount, 0, MaxStoredCount)
-      value.intField(["consecutive404Count", "notFound"], state.consecutive404Count, 0, MaxStoredCount)
-      value.intField(["lastStatus", "status"], state.lastStatus)
-      value.intField("serverHintSec", state.serverHintSec, 0, MaxServerHintSec)
-      value.boolField("disabled", state.disabled)
+      feedNode.strField("etag", state.etag)
+      feedNode.strField("lastModified", state.lastModified)
+      feedNode.strField("redirectUrl", state.redirectUrl)
+      var bodyHashHex = ""
+      feedNode.strField("bodyHash", bodyHashHex)
+      var parsedBodyHash = 0'u64
+      if bodyHashHex.len in 1 .. 16 and parseHex(bodyHashHex, parsedBodyHash) == bodyHashHex.len: state.bodyHash = parsedBodyHash   # damaged: no hash
+      feedNode.timeField(["lastCheckedAt", "checked"], state.lastCheckedAt)
+      feedNode.timeField(["lastSuccessAt", "success"], state.lastSuccessAt)
+      feedNode.timeField(["nextEligibleCheck", "next"], state.nextEligibleCheck)
+      feedNode.intField(["consecutiveNoChangeCount", "noChange"], state.consecutiveNoChangeCount, 0, MaxStoredCount)
+      feedNode.intField(["consecutiveErrorCount", "errors"], state.consecutiveErrorCount, 0, MaxStoredCount)
+      feedNode.intField(["consecutive404Count", "notFound"], state.consecutive404Count, 0, MaxStoredCount)
+      feedNode.intField(["lastStatus", "status"], state.lastStatus)
+      feedNode.intField("serverHintSec", state.serverHintSec, 0, MaxServerHintSec)
+      feedNode.boolField("disabled", state.disabled)
       result[url] = state
   except CatchableError:
     result.clear()
@@ -65,7 +65,7 @@ proc saveFeedStates*(states: Table[string, FeedState], path: string) =
 proc pruneFeedStates*(states: Table[string, FeedState], validUrls: seq[string]): Table[string, FeedState] =
   ## Drops entries for feed URLs that are no longer configured, so removing a
   ## feed does not leave an orphaned etag/backoff entry behind forever.
-  let valid = validUrls.toHashSet()
+  let validUrlSet = validUrls.toHashSet()
   result = initTable[string, FeedState]()
   for url, state in states:
-    if url in valid: result[url] = state
+    if url in validUrlSet: result[url] = state

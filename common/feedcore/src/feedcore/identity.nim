@@ -9,22 +9,26 @@ proc normalizeLink*(link: string): string =
   ## (utm_*) are deliberately left alone.
   if link.len == 0: return link
   try:
-    var parsed = parseUri(link)
-    parsed.scheme = parsed.scheme.toLowerAscii()
-    parsed.hostname = parsed.hostname.toLowerAscii()
-    parsed.anchor = ""
-    if parsed.path.len > 1 and parsed.path[^1] == '/':
-      parsed.path = parsed.path[0 ..< ^1]
-    $parsed
+    var parsedUri = parseUri(link)
+    parsedUri.scheme = parsedUri.scheme.toLowerAscii()
+    parsedUri.hostname = parsedUri.hostname.toLowerAscii()
+    parsedUri.anchor = ""
+    if parsedUri.path.len > 1 and parsedUri.path[^1] == '/':
+      parsedUri.path = parsedUri.path[0 ..< ^1]
+    $parsedUri
   except ValueError:
     link
+
+const
+  FnvOffsetBasis = 14695981039346656037'u64
+  FnvPrime = 1099511628211'u64
 
 proc stableHash(text: string): uint64 =
   ## FNV-1a: fixed by definition, unlike std/hashes.hash, which may change
   ## between Nim versions -- these keys are persisted in the seen file.
-  result = 14695981039346656037'u64
-  for ch in text:
-    result = (result xor uint64(ch.uint8)) * 1099511628211'u64
+  result = FnvOffsetBasis
+  for character in text:
+    result = (result xor uint64(character.uint8)) * FnvPrime
 
 proc contentKey*(feedUrl, guid, link, title, summary: string): string =
   ## Priority: guid (namespaced by feed -- only unique within one) ->

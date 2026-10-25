@@ -30,21 +30,21 @@ const NamedZones = [("CEST", "+0200"), ("CET", "+0100"), ("EEST", "+0300"), ("EE
                     ("MDT", "-0600"), ("MST", "-0700"), ("PDT", "-0700"), ("PST", "-0800"),
                     ("UTC", "+0000"), ("UT", "+0000"), ("Z", "+0000")]
 
-proc normalizeDate(s: string): string =
+proc normalizeDate(dateText: string): string =
   ## What the strict formats above do not take: a named zone ("CEST") becomes its offset, fractional seconds go.
-  result = s
-  let space = result.rfind(' ')
-  if space > 0:
-    let zone = result[space + 1 .. ^1].toUpperAscii()
+  result = dateText
+  let lastSpacePos = result.rfind(' ')
+  if lastSpacePos > 0:
+    let zoneName = result[lastSpacePos + 1 .. ^1].toUpperAscii()
     for (name, offset) in NamedZones:
-      if zone == name and name != "Z":
-        result = result[0 ..< space + 1] & offset
+      if zoneName == name and name != "Z":
+        result = result[0 ..< lastSpacePos + 1] & offset
         break
-  let dot = result.find('.')
-  if dot > 0 and result.find('T') in 0 ..< dot:
-    var stop = dot + 1
-    while stop < result.len and result[stop].isDigit: inc stop
-    result = result[0 ..< dot] & result[stop .. ^1]
+  let fractionDotPos = result.find('.')
+  if fractionDotPos > 0 and result.find('T') in 0 ..< fractionDotPos:
+    var fractionEnd = fractionDotPos + 1
+    while fractionEnd < result.len and result[fractionEnd].isDigit: inc fractionEnd
+    result = result[0 ..< fractionDotPos] & result[fractionEnd .. ^1]
 
 var lastDateFormat {.threadvar.}: int ## index of the format that matched last: a feed uses one format throughout
 
@@ -52,8 +52,8 @@ const DateFormats = (proc (): seq[TimeFormat] =
   for pattern in PublishedDateFormats: result.add initTimeFormat(pattern))()
   ## PublishedDateFormats parsed once, at compile time, instead of on every parse() call
 
-proc parsePublished*(s: string): Time =
-  let trimmed = s.strip()
+proc parsePublished*(dateText: string): Time =
+  let trimmed = dateText.strip()
   if trimmed.len > 0:
     let normalized = normalizeDate(trimmed)
     # what normalizeDate changed (a named zone, fractional seconds) parses only normalized: the string as
@@ -87,18 +87,18 @@ proc isEditorialOrder*(items: seq[FeedItem]): bool =
   ## neither "newer first" nor "older first" holds for at least ChronologicalConcordance of them. A
   ## newest-first feed with a few updated (re-dated) items stays chronological (Tagesschau ~93 %), a
   ## curated section feed is editorial (Guardian environment ~71 %).
-  var times: seq[int64]
+  var publishedUnixTimes: seq[int64]
   for headline in items:
-    if headline.publishedTime.toUnix() > 0: times.add(headline.publishedTime.toUnix())
-  if times.len < EditorialMinItems: return false
-  var newerFirst, olderFirst = 0
-  for first in 0 ..< times.len:
-    for second in first + 1 ..< times.len:
-      if times[first] > times[second]: inc newerFirst
-      elif times[first] < times[second]: inc olderFirst
-  let ordered = newerFirst + olderFirst
-  if ordered == 0: return false
-  max(newerFirst, olderFirst).float / ordered.float < ChronologicalConcordance
+    if headline.publishedTime.toUnix() > 0: publishedUnixTimes.add(headline.publishedTime.toUnix())
+  if publishedUnixTimes.len < EditorialMinItems: return false
+  var newerFirstPairs, olderFirstPairs = 0
+  for earlierIndex in 0 ..< publishedUnixTimes.len:
+    for laterIndex in earlierIndex + 1 ..< publishedUnixTimes.len:
+      if publishedUnixTimes[earlierIndex] > publishedUnixTimes[laterIndex]: inc newerFirstPairs
+      elif publishedUnixTimes[earlierIndex] < publishedUnixTimes[laterIndex]: inc olderFirstPairs
+  let orderedPairs = newerFirstPairs + olderFirstPairs
+  if orderedPairs == 0: return false
+  max(newerFirstPairs, olderFirstPairs).float / orderedPairs.float < ChronologicalConcordance
 
 proc withFeedPositions(headlines: seq[FeedItem]): seq[FeedItem] =
   ## Stamps the 1-based document position on every item of an editorially sorted feed (before the
@@ -118,11 +118,11 @@ proc newestFirst*(headlines: seq[FeedItem], maxItems, maxAgeSecs: int): seq[Feed
   if maxItems > 0 and result.len > maxItems:
     result.setLen(maxItems)
 
-proc isEntityAt(body: string, amp: int): bool =
-  ## True when body[amp] ('&') starts amp/lt/gt/quot/apos or a numeric reference with its ';'
+proc isEntityAt(body: string, ampersandPos: int): bool =
+  ## True when body[ampersandPos] ('&') starts amp/lt/gt/quot/apos or a numeric reference with its ';'
   ## (looking at most 11 bytes ahead), without allocating.
-  let lookaheadEnd = min(amp + 11, body.len)
-  let entityStart = amp + 1
+  let lookaheadEnd = min(ampersandPos + 11, body.len)
+  let entityStart = ampersandPos + 1
   if entityStart >= body.len: return false
   var scanPos = entityStart
   if body[entityStart] == '#':
@@ -141,50 +141,50 @@ proc isEntityAt(body: string, amp: int): bool =
     scanPos - entityStart == word.len and body.continuesWith(word, entityStart)
   named("amp") or named("lt") or named("gt") or named("quot") or named("apos")
 
-proc findCdataStart(body: string, start: int): int =
-  var k = start
+proc findCdataStart(body: string, startPos: int): int =
+  var pos = startPos
   while true:
-    k = body.findChar('<', k)
-    if k < 0 or body.continuesWith("![CDATA[", k + 1): return k
-    inc k
+    pos = body.findChar('<', pos)
+    if pos < 0 or body.continuesWith("![CDATA[", pos + 1): return pos
+    inc pos
 
-proc repairScan(body: string, start: int, dest: var string, dry: bool): bool =
-  ## One left-to-right scan for a bare '&'. Returns true when there is one; unless `dry`, the
-  ## repaired text from `start` on is appended to `dest`. Text between two changes goes over in
+proc repairScan(body: string, startPos: int, repaired: var string, dryRun: bool): bool =
+  ## One left-to-right scan for a bare '&'. Returns true when there is one; unless `dryRun`, the
+  ## repaired text from `startPos` on is appended to `repaired`. Text between two changes goes over in
   ## one piece, genuine entities are left in place.
-  var pos = start
-  var mark = start       # body[mark ..] has not been copied yet
+  var pos = startPos
+  var mark = startPos       # body[mark ..] has not been copied yet
   # CDATA is literal text: a bare '&' in it must stay as it is. Only a bare '&' needs to know
   # whether it sits in CDATA, so the sections are looked for lazily, never ahead of the scan.
-  var cdataFrom = start  # no CDATA section start is missed from here on
-  var cdataNext = -2     # first CDATA start at or after cdataFrom, -2 not looked up yet
+  var cdataFrom = startPos  # no CDATA section start is missed from here on
+  var cdataNext = -2        # first CDATA start at or after cdataFrom, -2 not looked up yet
   while pos < body.len:
-    let amp = body.findChar('&', pos)
-    if amp < 0: break
-    if isEntityAt(body, amp):
-      pos = amp + 1
+    let ampersandPos = body.findChar('&', pos)
+    if ampersandPos < 0: break
+    if isEntityAt(body, ampersandPos):
+      pos = ampersandPos + 1
       continue
-    var stop = -1        # end of the CDATA section holding amp, if there is one
+    var cdataSectionEnd = -1  # end of the CDATA section holding ampersandPos, if there is one
     while true:
       if cdataNext == -2: cdataNext = findCdataStart(body, cdataFrom)
-      if cdataNext < 0 or cdataNext > amp: break
+      if cdataNext < 0 or cdataNext > ampersandPos: break
       let cdataEnd = body.find("]]>", cdataNext + 9)
       let sectionEnd = if cdataEnd < 0: body.len else: cdataEnd + 3
       cdataFrom = sectionEnd
       cdataNext = -2
-      if amp < sectionEnd:
-        stop = sectionEnd
+      if ampersandPos < sectionEnd:
+        cdataSectionEnd = sectionEnd
         break
-    if stop >= 0:
-      pos = stop
+    if cdataSectionEnd >= 0:
+      pos = cdataSectionEnd
       continue
     result = true
-    if dry: return
-    dest.addRange(body, mark, amp - 1)
-    dest.add("&amp;")
-    mark = amp + 1
-    pos = amp + 1
-  if result and not dry: dest.addRange(body, mark, body.len - 1)
+    if dryRun: return
+    repaired.addRange(body, mark, ampersandPos - 1)
+    repaired.add("&amp;")
+    mark = ampersandPos + 1
+    pos = ampersandPos + 1
+  if result and not dryRun: repaired.addRange(body, mark, body.len - 1)
 
 proc hasBom(body: string): bool =
   body.len >= 3 and body[0] == '\xEF' and body[1] == '\xBB' and body[2] == '\xBF'
@@ -192,8 +192,8 @@ proc hasBom(body: string): bool =
 proc xmlNeedsRepair*(body: string): bool =
   ## Whether preRepairXml would change `body`; when not, the caller can parse `body` itself and
   ## save the copy.
-  var none = ""
-  hasBom(body) or repairScan(body, 0, none, dry = true)
+  var unusedOutput = ""
+  hasBom(body) or repairScan(body, 0, unusedOutput, dryRun = true)
 
 proc preRepairXml*(body: string): string =
   ## Escapes a bare '&' that isn't part of a recognized entity reference
@@ -203,65 +203,65 @@ proc preRepairXml*(body: string): string =
   ## therefore never double-escaped). Also strips a leading UTF-8 BOM as a
   ## defensive second pass (charset.transcodeToUtf8 should already have
   ## handled this, but this keeps preRepairXml safe to call standalone).
-  let start = if hasBom(body): 3 else: 0
+  let contentStart = if hasBom(body): 3 else: 0
   result = newStringOfCap(body.len)
-  if not repairScan(body, start, result, dry = false):
-    result.addRange(body, start, body.len - 1)
+  if not repairScan(body, contentStart, result, dryRun = false):
+    result.addRange(body, contentStart, body.len - 1)
 
 proc notAFeedReason*(body: string): string =
   ## "" if `body` may be a feed; otherwise why it is certainly none: empty, JSON, or an HTML page
   ## (the usual outcome of a dead feed URL -- redirected to the site or an error page). For HTML the
   ## feed the page advertises is named, so the user can fix the subscription.
-  var start = 0
-  if body.len >= 3 and body.startsWith("\xEF\xBB\xBF"): start = 3
-  while start < body.len and body[start] in Whitespace: inc start
-  if start >= body.len: return "empty response"
-  if body[start] in {'{', '['}: return "not a feed: JSON"
+  var contentStart = 0
+  if body.len >= 3 and body.startsWith("\xEF\xBB\xBF"): contentStart = 3
+  while contentStart < body.len and body[contentStart] in Whitespace: inc contentStart
+  if contentStart >= body.len: return "empty response"
+  if body[contentStart] in {'{', '['}: return "not a feed: JSON"
   # Walk the prolog (XML declaration, comments, DOCTYPE) to the first real element: an HTML page
   # is a document whose doctype or root element is "html". Looking only there keeps a feed whose
   # comment or description merely mentions <html> from being rejected.
-  var pos = start
+  var pos = contentStart
   var isHtml = false
   while pos < body.len:
     while pos < body.len and body[pos] in Whitespace: inc pos
     if pos >= body.len or body[pos] != '<': break
     if body.continuesWith("<?", pos):
-      let finish = body.find("?>", pos + 2)
-      if finish < 0: break
-      pos = finish + 2
+      let closingPos = body.find("?>", pos + 2)
+      if closingPos < 0: break
+      pos = closingPos + 2
     elif body.continuesWith("<!--", pos):
-      let finish = body.find("-->", pos + 4)
-      if finish < 0: break
-      pos = finish + 3
+      let closingPos = body.find("-->", pos + 4)
+      if closingPos < 0: break
+      pos = closingPos + 3
     elif body.continuesWithLower("<!doctype", pos):
-      var nameAt = pos + 9
-      while nameAt < body.len and body[nameAt] in Whitespace: inc nameAt
-      if body.continuesWithLower("html", nameAt):
+      var doctypeNamePos = pos + 9
+      while doctypeNamePos < body.len and body[doctypeNamePos] in Whitespace: inc doctypeNamePos
+      if body.continuesWithLower("html", doctypeNamePos):
         isHtml = true
         break
-      let finish = body.findChar('>', pos)
-      if finish < 0: break
-      pos = finish + 1
+      let closingPos = body.findChar('>', pos)
+      if closingPos < 0: break
+      pos = closingPos + 1
     else:
       isHtml = body.continuesWithLower("<html", pos) and
                (pos + 5 >= body.len or body[pos + 5] in Whitespace + {'>', '/'})
       break
   if not isHtml: return ""
   result = "not a feed: HTML page"
-  let advertised = findFeedLink(body)
-  if advertised.len > 0: result.add " (advertises feed: " & advertised & ")"
+  let advertisedFeedUrl = findFeedLink(body)
+  if advertisedFeedUrl.len > 0: result.add " (advertises feed: " & advertisedFeedUrl & ")"
 
 proc feedTtlMinutes*(body: string): int =
   ## The channel's RSS <ttl> (minutes between refreshes), 0 if absent or not a positive number. Only
   ## the head of the document is searched, and only before the first <item>, so no tree is needed.
   let head = body[0 ..< min(body.len, 32 * 1024)]
-  let open = head.find("<ttl>")
-  if open < 0: return 0
-  let firstItem = head.find("<item")
-  if firstItem >= 0 and firstItem < open: return 0
-  let close = head.find("</ttl>", open)
-  if close < 0: return 0
-  try: max(parseInt(head[open + 5 ..< close].strip()), 0)
+  let ttlOpenPos = head.find("<ttl>")
+  if ttlOpenPos < 0: return 0
+  let firstItemPos = head.find("<item")
+  if firstItemPos >= 0 and firstItemPos < ttlOpenPos: return 0
+  let ttlClosePos = head.find("</ttl>", ttlOpenPos)
+  if ttlClosePos < 0: return 0
+  try: max(parseInt(head[ttlOpenPos + 5 ..< ttlClosePos].strip()), 0)
   except ValueError: 0
 
 const MaxXmlDepth = 400   # same bound as fastxml; the stdlib parser recurses per level and a stack overflow kills the process
@@ -269,28 +269,28 @@ const MaxXmlDepth = 400   # same bound as fastxml; the stdlib parser recurses pe
 proc xmlTooDeep(xml: string): bool =
   ## Cheap scan of the element nesting (comments/CDATA are not skipped, which only over-counts).
   var depth = 0
-  var i = 0
-  while i < xml.len:
-    if xml[i] == '<' and i + 1 < xml.len:
-      let c = xml[i + 1]
-      if c == '/': dec depth
-      elif c in {'a'..'z', 'A'..'Z', '_', ':'}:
+  var pos = 0
+  while pos < xml.len:
+    if xml[pos] == '<' and pos + 1 < xml.len:
+      let tagFirstChar = xml[pos + 1]
+      if tagFirstChar == '/': dec depth
+      elif tagFirstChar in {'a'..'z', 'A'..'Z', '_', ':'}:
         inc depth
         if depth > MaxXmlDepth: return true
-        let e = xml.find('>', i)
-        if e < 0: return false
-        if xml[e - 1] == '/': dec depth
-        i = e
-    inc i
+        let tagEnd = xml.find('>', pos)
+        if tagEnd < 0: return false
+        if xml[tagEnd - 1] == '/': dec depth
+        pos = tagEnd
+    inc pos
 
 proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
   var root: XmlNode
   var jsonStart = if body.startsWith("\xEF\xBB\xBF"): 3 else: 0
   while jsonStart < body.len and body[jsonStart] in Whitespace: inc jsonStart
   if jsonStart < body.len and body[jsonStart] == '{':   # JSON Feed
-    let json = parseJsonFeedItems(body[jsonStart .. ^1])
-    if not json.ok: return (@[], false, json.error)
-    let items = json.items.withPublishedTime().withFeedPositions()
+    let jsonFeed = parseJsonFeedItems(body[jsonStart .. ^1])
+    if not jsonFeed.ok: return (@[], false, jsonFeed.error)
+    let items = jsonFeed.items.withPublishedTime().withFeedPositions()
     return (newestFirst(items, maxItems, maxAgeSecs), true, "")
   let notFeed = notAFeedReason(body)
   if notFeed.len > 0:

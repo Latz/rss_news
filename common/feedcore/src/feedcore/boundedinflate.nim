@@ -1,7 +1,7 @@
 ## zippy 0.10.20's inflate (MIT, Ryan Oldenburg) with an output limit: zippy grows its result buffer
 ## without bound while decoding, so a small deflate/zlib/gzip body (up to ~1000:1) can exhaust memory.
-## `inflate` here raises ZippyError the moment the output would exceed `maxOut` bytes, and never
-## allocates more than maxOut + 32. Everything else is unchanged from upstream.
+## `inflate` here raises ZippyError the moment the output would exceed `maxOutputBytes` bytes, and never
+## allocates more than maxOutputBytes + 32. Everything else is unchanged from upstream.
 
 import zippy/[bitstreams, common, internal]
 
@@ -114,7 +114,7 @@ proc inflateBlock(
   b: var BitStreamReader,
   op: var int,
   fixedCodes: bool,
-  maxOut: int
+  maxOutputBytes: int
 ) =
   var literalsHuffman, distancesHuffman: Huffman
   if fixedCodes:
@@ -187,8 +187,8 @@ proc inflateBlock(
         symbol = decodeSymbol(b, literalsHuffman)
         if symbol <= 255 and b.bitsBuffered >= 15:
           if op >= dst.len:
-            if op >= maxOut: failTooBig()
-            dst.setLen(min(max(op * 2, 2), maxOut + 32))
+            if op >= maxOutputBytes: failTooBig()
+            dst.setLen(min(max(op * 2, 2), maxOutputBytes + 32))
           dst[op] = symbol.char
           inc op
         else:
@@ -201,8 +201,8 @@ proc inflateBlock(
       failEndOfBuffer()
     if symbol <= 255:
       if op >= dst.len:
-        if op >= maxOut: failTooBig()
-        dst.setLen(min(max(op * 2, 2), maxOut + 32))
+        if op >= maxOutputBytes: failTooBig()
+        dst.setLen(min(max(op * 2, 2), maxOutputBytes + 32))
       dst[op] = symbol.char
       inc op
     elif symbol == 256:
@@ -236,9 +236,9 @@ proc inflateBlock(
         failUncompress()
 
       # Min match is 3 so leave room to overwrite by 13
-      if op + copyLength > maxOut: failTooBig()
+      if op + copyLength > maxOutputBytes: failTooBig()
       if op + copyLength + 13 > dst.len:
-        dst.setLen(min((op + copyLength) * 2 + 10, maxOut + 32)) # At least 16
+        dst.setLen(min((op + copyLength) * 2 + 10, maxOutputBytes + 32)) # At least 16
 
       let dst = cast[ptr UncheckedArray[uint8]](dst[0].addr)
 
@@ -265,7 +265,7 @@ proc inflateNoCompression(
   dst: var string,
   b: var BitStreamReader,
   op: var int,
-  maxOut: int
+  maxOutputBytes: int
 ) =
   b.skipRemainingBitsInCurrentByte()
   let
@@ -274,13 +274,13 @@ proc inflateNoCompression(
   if len + nlen != 65535:
     failUncompress()
   if len > 0:
-    if op + len > maxOut: failTooBig()
+    if op + len > maxOutputBytes: failTooBig()
     dst.setLen(op + len) # Make room for the bytes to be copied to
     b.readBytes(dst[op].addr, len)
   op += len
 
-proc inflate*(dst: var string, src: ptr UncheckedArray[uint8], len, pos, maxOut: int) =
-  ## Raises ZippyError if the decoded data would be longer than `maxOut` bytes.
+proc inflate*(dst: var string, src: ptr UncheckedArray[uint8], len, pos, maxOutputBytes: int) =
+  ## Raises ZippyError if the decoded data would be longer than `maxOutputBytes` bytes.
   var
     b = BitStreamReader(src: src, len: len, pos: pos)
     op: int
@@ -295,11 +295,11 @@ proc inflate*(dst: var string, src: ptr UncheckedArray[uint8], len, pos, maxOut:
 
     case btype:
     of 0: # No compression
-      inflateNoCompression(dst, b, op, maxOut)
+      inflateNoCompression(dst, b, op, maxOutputBytes)
     of 1: # Compressed with fixed Huffman codes
-      inflateBlock(dst, b, op, true, maxOut)
+      inflateBlock(dst, b, op, true, maxOutputBytes)
     of 2: # Compressed with dynamic Huffman codes
-      inflateBlock(dst, b, op, false, maxOut)
+      inflateBlock(dst, b, op, false, maxOutputBytes)
     else:
       raise newException(ZippyError, "Invalid block header")
 
@@ -310,45 +310,45 @@ when defined(release):
 
 import zippy/[adler32, crc]
 
-proc uncompressBounded*(src: string, format: CompressedDataFormat, maxOut: int): string =
-  ## zippy.uncompress for dfGzip/dfZlib/dfDeflate with the output limit `maxOut`; same header
+proc uncompressBounded*(compressed: string, format: CompressedDataFormat, maxOutputBytes: int): string =
+  ## zippy.uncompress for dfGzip/dfZlib/dfDeflate with the output limit `maxOutputBytes`; same header
   ## and checksum checks as zippy, raises ZippyError on bad data or when the limit is exceeded.
-  let len = src.len
-  if len == 0: failUncompress()
-  let p = cast[ptr UncheckedArray[uint8]](unsafeAddr src[0])
+  let compressedLen = compressed.len
+  if compressedLen == 0: failUncompress()
+  let bytes = cast[ptr UncheckedArray[uint8]](unsafeAddr compressed[0])
   case format
   of dfGzip:
-    if len < 18: failUncompress()
-    if p[0] != 31 or p[1] != 139: raise newException(ZippyError, "Failed gzip identification values check")
-    if p[2] != 8: raise newException(ZippyError, "Unsupported compression method")
-    let flg = p[3]
-    if (flg and 0b11100000'u8) != 0: raise newException(ZippyError, "Reserved flag bits set")
-    var pos = 10
-    proc skipZeroTerminated(pos: int): int =
-      for i in pos ..< len:
-        if p[i] == 0: return i + 1
+    if compressedLen < 18: failUncompress()
+    if bytes[0] != 31 or bytes[1] != 139: raise newException(ZippyError, "Failed gzip identification values check")
+    if bytes[2] != 8: raise newException(ZippyError, "Unsupported compression method")
+    let flags = bytes[3]
+    if (flags and 0b11100000'u8) != 0: raise newException(ZippyError, "Reserved flag bits set")
+    var dataStart = 10
+    proc skipZeroTerminated(startPos: int): int =
+      for index in startPos ..< compressedLen:
+        if bytes[index] == 0: return index + 1
       failUncompress()
-    if (flg and 0b100'u8) != 0:
+    if (flags and 0b100'u8) != 0:
       raise newException(ZippyError, "Currently unsupported flags are set")
-    if (flg and 0b1000'u8) != 0: pos = skipZeroTerminated(pos)
-    if (flg and 0b10000'u8) != 0: pos = skipZeroTerminated(pos)
-    if (flg and 0b10'u8) != 0: pos += 2
-    if pos + 8 >= len: failUncompress()
-    inflate(result, p, len, pos, maxOut)
-    if read32(p, len - 8) != crc32(result): raise newException(ZippyError, "Checksum verification failed")
-    if read32(p, len - 4) != (result.len mod (1 shl 32)).uint32:
+    if (flags and 0b1000'u8) != 0: dataStart = skipZeroTerminated(dataStart)
+    if (flags and 0b10000'u8) != 0: dataStart = skipZeroTerminated(dataStart)
+    if (flags and 0b10'u8) != 0: dataStart += 2
+    if dataStart + 8 >= compressedLen: failUncompress()
+    inflate(result, bytes, compressedLen, dataStart, maxOutputBytes)
+    if read32(bytes, compressedLen - 8) != crc32(result): raise newException(ZippyError, "Checksum verification failed")
+    if read32(bytes, compressedLen - 4) != (result.len mod (1 shl 32)).uint32:
       raise newException(ZippyError, "Size verification failed")
   of dfZlib:
-    if len < 6: failUncompress()
-    let cmf = p[0]
-    let flg = p[1]
-    if (cmf and 0b1111'u8) != 8: raise newException(ZippyError, "Unsupported compression method")
-    if (cmf shr 4) > 7: raise newException(ZippyError, "Invalid compression info")
-    if ((cmf.uint16 * 256) + flg.uint16) mod 31 != 0: raise newException(ZippyError, "Invalid header")
-    if (flg and 0b00100000'u8) != 0: raise newException(ZippyError, "Preset dictionary is not yet supported")
-    inflate(result, p, len, 2, maxOut)
-    let checksum = p[len - 4].uint32 shl 24 or p[len - 3].uint32 shl 16 or
-                   p[len - 2].uint32 shl 8 or p[len - 1].uint32
+    if compressedLen < 6: failUncompress()
+    let methodAndInfo = bytes[0]
+    let flags = bytes[1]
+    if (methodAndInfo and 0b1111'u8) != 8: raise newException(ZippyError, "Unsupported compression method")
+    if (methodAndInfo shr 4) > 7: raise newException(ZippyError, "Invalid compression info")
+    if ((methodAndInfo.uint16 * 256) + flags.uint16) mod 31 != 0: raise newException(ZippyError, "Invalid header")
+    if (flags and 0b00100000'u8) != 0: raise newException(ZippyError, "Preset dictionary is not yet supported")
+    inflate(result, bytes, compressedLen, 2, maxOutputBytes)
+    let checksum = bytes[compressedLen - 4].uint32 shl 24 or bytes[compressedLen - 3].uint32 shl 16 or
+                   bytes[compressedLen - 2].uint32 shl 8 or bytes[compressedLen - 1].uint32
     if checksum != adler32(result): raise newException(ZippyError, "Checksum verification failed")
   else:
-    inflate(result, p, len, 0, maxOut)
+    inflate(result, bytes, compressedLen, 0, maxOutputBytes)
