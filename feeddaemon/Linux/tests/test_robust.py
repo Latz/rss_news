@@ -161,6 +161,7 @@ def main():
     try: proc.wait(timeout=60)
     except subprocess.TimeoutExpired: proc.kill(); proc.wait()
     took = time.time() - t0
+    print(f"     (SIGTERM exit took {took:.1f}s)")
     check("SIGTERM: clean exit within 30 s (systemd kills after 90 s)", proc.returncode in (0, -15) and took < 30, f"rc={proc.returncode} after {took:.0f}s")
     db = f"{TMP}/data/store.db"
     if os.path.exists(db):
