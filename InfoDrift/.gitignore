@@ -14,3 +14,12 @@ nimble.lock
 .idea/
 *.swp
 *~
+
+# Compiled binaries (Linux)
+/Wayland/desktopticker
+/Wayland/desktopticker-debugage
+/Wayland/desktopticker-release
+/Wayland/tests/test_config
+/Wayland/tests/test_fetcher
+/Wayland/tests/test_tickerlayout
+/Windows/tests/test_config
