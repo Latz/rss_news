@@ -83,6 +83,17 @@ def main():
     gaps = [b - a for a, b in zip(times, times[1:])]
     check("feeds of the same host keep >= 0.45 s apart", all(g >= 0.45 for g in gaps), f"min gap {min(gaps, default=9):.2f}s")
 
+    # 1b. feeds added one by one (each add starts its own fetch cycle) still keep the gap on the host
+    mark = time.monotonic()
+    for i in range(5):
+        sock({"action": "subscribe", "app_id": "pol", "url": f"{BASE}/solo{i}.xml"})
+    time.sleep(5)
+    with lock: solo = sorted(t for p, t, _ in log if p.startswith("/solo"))
+    gaps = [b - a for a, b in zip(solo, solo[1:])]
+    check("all 5 single subscriptions fetched", len(solo) == 5, str(len(solo)))
+    check("single subscriptions keep >= 0.45 s apart across cycles", all(g >= 0.45 for g in gaps),
+          "gaps " + ", ".join(f"{g:.2f}" for g in gaps))
+
     # 2. refresh spam
     mark = time.monotonic()
     for _ in range(20):
