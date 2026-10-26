@@ -101,10 +101,10 @@ proc announce(fresh: seq[Release]) =
   ## Balloon for new SECURITY / BREAKING releases.
   if not cfg.notify: return
   var lines: seq[string]
-  for r in fresh:
-    let urgent = r.tags * {tgSecurity, tgBreaking}
+  for release in fresh:
+    let urgent = release.tags * {tgSecurity, tgBreaking}
     if urgent.card == 0: continue
-    lines.add r.appName & (if r.version.len > 0: " " & r.version else: "") & "  " & labels(urgent)
+    lines.add release.appName & (if release.version.len > 0: " " & release.version else: "") & "  " & labels(urgent)
     if lines.len == 3: break
   if lines.len > 0: trayBalloon(mainWnd, "New important releases", lines.join("\n"))
 
@@ -124,17 +124,17 @@ proc onFetched() =
 
 proc onLinkEvents() =
   while true:
-    let (ok, ev) = linkPoll()
+    let (ok, event) = linkPoll()
     if not ok: break
-    if ev.status.len > 0: statusText = ev.status
-    if ev.feedsChanged and ui.adoptDaemonFeeds(ev.feeds): refreshDrawer()
-    if ev.modeChanged and ev.mode == fmBuiltin: startFetch()
-    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+    if event.status.len > 0: statusText = event.status
+    if event.feedsChanged and ui.adoptDaemonFeeds(event.feeds): refreshDrawer()
+    if event.modeChanged and event.mode == fmBuiltin: startFetch()
+    if event.newData or (event.modeChanged and event.mode == fmDaemon):
       let before = ui.maxReleaseId()
       let (rows, last) = drainDaemonRows(config.appDataDir() / "feeds.db", daemonRowid)
       daemonRowid = last
       let added = ui.ingestDaemonRows(rows)
-      if ev.newData: linkAck(ev.upTo)         # only after the rows are committed
+      if event.newData: linkAck(event.upTo)         # only after the rows are committed
       afterNewData(before, added)
     updateTray()
 
@@ -143,24 +143,24 @@ proc checkNow() =
   linkRefresh()
   if linkBuiltinActive(): startFetch()
 
-proc applyAction(a: Action) =
+proc applyAction(action: Action) =
   let i = block:
     var k = -1
-    for j, r in dr.v.all:
-      if r.id == a.id: k = j
+    for j, release in dr.v.all:
+      if release.id == action.id: k = j
     k
-  case a.kind
+  case action.kind
   of akOpen, akDiff:
     if i < 0: return
     let rel = dr.v.all[i]
-    openUrl(if a.kind == akOpen: rel.link else: diffUrl(rel.link, ui.previousLink(rel)))
+    openUrl(if action.kind == akOpen: rel.link else: diffUrl(rel.link, ui.previousLink(rel)))
     if not rel.seen:
       ui.markSeen(rel.id)
       if dr.v.selectedId == rel.id: dr.v.removeSelected()
   of akMarkSeen:
     if i < 0 or dr.v.all[i].seen: return
-    ui.markSeen(a.id)
-    if dr.v.selectedId == a.id: dr.v.removeSelected()
+    ui.markSeen(action.id)
+    if dr.v.selectedId == action.id: dr.v.removeSelected()
   of akMarkAll:
     ui.markAllSeen()
     refreshDrawer()
@@ -261,15 +261,15 @@ proc sampleReleases(): seq[Release] =
     mk(5, "valve/steam", "Patch", "Counter-Strike 2 update", "", {}, 200)]
 
 proc runSelfTest(shotPath: string, detail: bool) =
-  dr = newDrawer(proc (a: Action) = discard)
+  dr = newDrawer(proc (action: Action) = discard)
   dr.v.setReleases(sampleReleases())
   dr.show()
-  var m: MSG
+  var message: MSG
   let t0 = GetTickCount64()
   while GetTickCount64() - t0 < 400:
-    while PeekMessageW(addr m, 0, 0, 0, PM_REMOVE) != 0:
-      discard TranslateMessage(addr m)
-      discard DispatchMessageW(addr m)
+    while PeekMessageW(addr message, 0, 0, 0, PM_REMOVE) != 0:
+      discard TranslateMessage(addr message)
+      discard DispatchMessageW(addr message)
     Sleep(5)
   echo "drawer first open (cold, includes DirectWrite/font warm-up): ", dr.lastOpenMs, " ms"
   for round in 1 .. 3:                  # warm opens: what a tray click or the hotkey costs
@@ -278,45 +278,45 @@ proc runSelfTest(shotPath: string, detail: bool) =
     dr.show()
     let t1 = GetTickCount64()
     while GetTickCount64() - t1 < 150:
-      while PeekMessageW(addr m, 0, 0, 0, PM_REMOVE) != 0:
-        discard TranslateMessage(addr m)
-        discard DispatchMessageW(addr m)
+      while PeekMessageW(addr message, 0, 0, 0, PM_REMOVE) != 0:
+        discard TranslateMessage(addr message)
+        discard DispatchMessageW(addr message)
       Sleep(1)
     echo "drawer warm open #", round, ": ", dr.lastOpenMs, " ms (paint ", dr.lastPaintMs, " ms)"
   if detail:
     discard dr.v.key(0x27)              # Right: detail view of the selected release
     discard InvalidateRect(dr.hwnd, nil, FALSE)
-    var mm: MSG
-    let t2 = GetTickCount64()
-    while GetTickCount64() - t2 < 300:
-      while PeekMessageW(addr mm, 0, 0, 0, PM_REMOVE) != 0:
-        discard TranslateMessage(addr mm)
-        discard DispatchMessageW(addr mm)
+    var msg: MSG
+    let tick = GetTickCount64()
+    while GetTickCount64() - tick < 300:
+      while PeekMessageW(addr msg, 0, 0, 0, PM_REMOVE) != 0:
+        discard TranslateMessage(addr msg)
+        discard DispatchMessageW(addr msg)
       Sleep(5)
   if shotPath.len > 0:
-    var r: RECT
-    discard GetWindowRect(dr.hwnd, addr r)
-    let w = r.right - r.left
-    let h = r.bottom - r.top
+    var rect: RECT
+    discard GetWindowRect(dr.hwnd, addr rect)
+    let w = rect.right - rect.left
+    let h = rect.bottom - rect.top
     let screen = GetDC(0)
     let mem = CreateCompatibleDC(screen)
     let bmp = CreateCompatibleBitmap(screen, w, h)
     discard SelectObject(mem, bmp)
-    discard BitBlt(mem, 0, 0, w, h, screen, r.left, r.top, SRCCOPY or CAPTUREBLT)
-    var bi: BITMAPINFOHEADER
-    bi.biSize = DWORD(sizeof(bi)); bi.biWidth = w; bi.biHeight = h; bi.biPlanes = 1; bi.biBitCount = 24
+    discard BitBlt(mem, 0, 0, w, h, screen, rect.left, rect.top, SRCCOPY or CAPTUREBLT)
+    var bitmapInfo: BITMAPINFOHEADER
+    bitmapInfo.biSize = DWORD(sizeof(bitmapInfo)); bitmapInfo.biWidth = w; bitmapInfo.biHeight = h; bitmapInfo.biPlanes = 1; bitmapInfo.biBitCount = 24
     let stride = ((w * 3 + 3) div 4) * 4
     var pix = newString(stride * h)
-    discard GetDIBits(mem, bmp, 0, UINT(h), addr pix[0], cast[ptr BITMAPINFO](addr bi), DIB_RGB_COLORS)
-    var fh: BITMAPFILEHEADER
-    fh.bfType = 0x4D42
-    fh.bfOffBits = DWORD(sizeof(fh) + sizeof(bi))
-    fh.bfSize = fh.bfOffBits + DWORD(pix.len)
-    var f = open(shotPath, fmWrite)
-    discard f.writeBuffer(addr fh, sizeof(fh))
-    discard f.writeBuffer(addr bi, sizeof(bi))
-    discard f.writeBuffer(addr pix[0], pix.len)
-    f.close()
+    discard GetDIBits(mem, bmp, 0, UINT(h), addr pix[0], cast[ptr BITMAPINFO](addr bitmapInfo), DIB_RGB_COLORS)
+    var fileHeader: BITMAPFILEHEADER
+    fileHeader.bfType = 0x4D42
+    fileHeader.bfOffBits = DWORD(sizeof(fileHeader) + sizeof(bitmapInfo))
+    fileHeader.bfSize = fileHeader.bfOffBits + DWORD(pix.len)
+    var file = open(shotPath, fmWrite)
+    discard file.writeBuffer(addr fileHeader, sizeof(fileHeader))
+    discard file.writeBuffer(addr bitmapInfo, sizeof(bitmapInfo))
+    discard file.writeBuffer(addr pix[0], pix.len)
+    file.close()
     echo "screenshot: ", shotPath
 
 # ---- start ------------------------------------------------------------------------------------------------
@@ -339,14 +339,14 @@ proc main() =
   ui.prune(cfg.keepDays)
 
   let cls = newWideCString(MainClass)
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
-  wc.lpfnWndProc = mainProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.lpszClassName = cls
-  discard RegisterClassExW(addr wc)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
+  windowClass.lpfnWndProc = mainProc
+  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.lpszClassName = cls
+  discard RegisterClassExW(addr windowClass)
   mainWnd = CreateWindowExW(WS_EX_TOOLWINDOW, cls, newWideCString("ReleaseRadar"), WS_POPUP, 0, 0, 0, 0, 0, 0,
-                            wc.hInstance, nil)
+                            windowClass.hInstance, nil)
   taskbarCreated = RegisterWindowMessageW("TaskbarCreated")
   icons = makeIcons()
   try:
@@ -365,10 +365,10 @@ proc main() =
   startLink(LinkConfig(appId: DaemonAppId, workDir: appDataDir(), intervalMinutes: cfg.intervalMin, maxAgeDays: 0,
                        setting: (if cfg.feedDaemon == "never": dsNever else: dsAuto), feeds: feedEntries(ui),
                        hwnd: int(mainWnd), msg: uint32(WmLink)))
-  var m: MSG
-  while GetMessageW(addr m, 0, 0, 0) > 0:
-    discard TranslateMessage(addr m)
-    discard DispatchMessageW(addr m)
+  var message: MSG
+  while GetMessageW(addr message, 0, 0, 0) > 0:
+    discard TranslateMessage(addr message)
+    discard DispatchMessageW(addr message)
   ui.close()
   discard ReleaseMutex(mutex)
 

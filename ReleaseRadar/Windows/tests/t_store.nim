@@ -34,24 +34,24 @@ suite "store":
     let db = openStore(":memory:")
     let app = db.addApp("u", "n")
     discard db.storeItems(app, @[item("g", "v2.0.0", 10, "<p>Fixes <b>CVE-2025-1</b> and adds a feature</p>")])
-    let r = db.pendingReleases[0]
-    check r.tags == {tgSecurity, tgFeature, tgBugfix}
-    check r.body == "Fixes CVE-2025-1 and adds a feature"
-    check r.version == "v2.0.0"
+    let release = db.pendingReleases[0]
+    check release.tags == {tgSecurity, tgFeature, tgBugfix}
+    check release.body == "Fixes CVE-2025-1 and adds a feature"
+    check release.version == "v2.0.0"
 
   test "disabled apps are hidden; markSeen; prune keeps pending":
     let db = openStore(":memory:")
-    let a = db.addApp("u1", "one")
-    let b = db.addApp("u2", "two")
-    discard db.storeItems(a, @[item("x", "v1", 10)])
-    discard db.storeItems(b, @[item("y", "v1", 10)])
+    let first = db.addApp("u1", "one")
+    let second = db.addApp("u2", "two")
+    discard db.storeItems(first, @[item("x", "v1", 10)])
+    discard db.storeItems(second, @[item("y", "v1", 10)])
     check db.pendingCount == 2
-    db.setAppEnabled(b, false)
+    db.setAppEnabled(second, false)
     check db.pendingCount == 1
     db.markSeen(db.pendingReleases[0].id)
     check db.pendingCount == 0
     db.prune(30)                        # the seen one is older than 30 days (published = 1970)
     check db.recentReleases.len == 0
-    db.setAppEnabled(b, true)
+    db.setAppEnabled(second, true)
     db.prune(30)
     check db.pendingCount == 1          # pending releases survive pruning

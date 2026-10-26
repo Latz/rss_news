@@ -38,10 +38,10 @@ proc loadConfigFrom*(path: string): Config =
   result.intervalMin = clamp(result.intervalMin, 1, 1440)
   result.keepDays = max(result.keepDays, 7)
 
-proc saveConfigTo*(c: Config, path: string) =
+proc saveConfigTo*(config: Config, path: string) =
   createDir(parentDir(path))
   writeFile(path, pretty(%*{
-    "intervalMin": c.intervalMin, "feedDaemon": c.feedDaemon, "hotkeyMod": c.hotkeyMod,
-    "hotkeyVk": c.hotkeyVk, "keepDays": c.keepDays, "notify": c.notify}))
+    "intervalMin": config.intervalMin, "feedDaemon": config.feedDaemon, "hotkeyMod": config.hotkeyMod,
+    "hotkeyVk": config.hotkeyVk, "keepDays": config.keepDays, "notify": config.notify}))
 
 proc loadConfig*(): Config = loadConfigFrom(configPath())

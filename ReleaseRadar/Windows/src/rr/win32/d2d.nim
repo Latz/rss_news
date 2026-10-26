@@ -68,24 +68,24 @@ type
   ResizeProc = proc(self: Com, size: ptr array[2, uint32]): int32 {.stdcall.}
   SetColorProc = proc(self: Com, color: ptr ColorF) {.stdcall.}
 
-func rgba*(r, g, b: float32, a: float32 = 1.0): ColorF = ColorF(r: r, g: g, b: b, a: a)
+func rgba*(red, green, blue: float32, alpha: float32 = 1.0): ColorF = ColorF(r: red, g: green, b: blue, a: alpha)
 
-func rgb8*(hex: uint32, a: float32 = 1.0): ColorF =
+func rgb8*(hex: uint32, alpha: float32 = 1.0): ColorF =
   ## 0xRRGGBB -> ColorF.
   ColorF(r: float32((hex shr 16) and 0xFF) / 255, g: float32((hex shr 8) and 0xFF) / 255,
-         b: float32(hex and 0xFF) / 255, a: a)
+         b: float32(hex and 0xFF) / 255, a: alpha)
 
-func rect*(l, t, r, b: float32): RectF = RectF(left: l, top: t, right: r, bottom: b)
+func rect*(left, top, right, bottom: float32): RectF = RectF(left: left, top: top, right: right, bottom: bottom)
 
-proc createTarget(c: Canvas) =
-  var props = RenderTargetProps(dpiX: c.dpi, dpiY: c.dpi)
-  var hp = HwndRenderTargetProps(hwnd: c.hwnd, width: uint32(max(c.widthPx, 1)), height: uint32(max(c.heightPx, 1)),
+proc createTarget(canvas: Canvas) =
+  var props = RenderTargetProps(dpiX: canvas.dpi, dpiY: canvas.dpi)
+  var targetProps = HwndRenderTargetProps(hwnd: canvas.hwnd, width: uint32(max(canvas.widthPx, 1)), height: uint32(max(canvas.heightPx, 1)),
                                  presentOptions: PresentRetainContents)
-  check(cast[CreateHwndRtProc](c.factory.vtbl[14])(c.factory, addr props, addr hp, addr c.rt),
+  check(cast[CreateHwndRtProc](canvas.factory.vtbl[14])(canvas.factory, addr props, addr targetProps, addr canvas.rt),
         "CreateHwndRenderTarget")
   var white = rgba(1, 1, 1)
-  check(cast[CreateBrushProc](c.rt.vtbl[8])(c.rt, addr white, nil, addr c.brush), "CreateSolidColorBrush")
-  c.ready = true
+  check(cast[CreateBrushProc](canvas.rt.vtbl[8])(canvas.rt, addr white, nil, addr canvas.brush), "CreateSolidColorBrush")
+  canvas.ready = true
 
 proc newCanvas*(hwnd: pointer, widthPx, heightPx: int, dpi: float32): Canvas =
   result = Canvas(hwnd: hwnd, widthPx: widthPx, heightPx: heightPx, dpi: dpi)
@@ -97,75 +97,75 @@ proc newCanvas*(hwnd: pointer, widthPx, heightPx: int, dpi: float32): Canvas =
     comRelease(result.factory)
     raise
 
-proc releaseTarget(c: Canvas) =
-  c.ready = false
-  comRelease(c.brush)
-  comRelease(c.rt)
+proc releaseTarget(canvas: Canvas) =
+  canvas.ready = false
+  comRelease(canvas.brush)
+  comRelease(canvas.rt)
 
-proc destroy*(c: Canvas) =
-  releaseTarget(c)
-  comRelease(c.factory)
+proc destroy*(canvas: Canvas) =
+  releaseTarget(canvas)
+  comRelease(canvas.factory)
 
-proc recreate*(c: Canvas) =
+proc recreate*(canvas: Canvas) =
   ## After D2DERR_RECREATE_TARGET (display change, remote session switch): rebuild the target.
-  releaseTarget(c)
-  createTarget(c)
+  releaseTarget(canvas)
+  createTarget(canvas)
 
-proc resize*(c: Canvas, widthPx, heightPx: int, dpi: float32) =
-  c.widthPx = widthPx
-  c.heightPx = heightPx
-  if dpi != c.dpi:
-    c.dpi = dpi
-    recreate(c)                    # the DPI is part of the target properties
-  elif c.ready:
+proc resize*(canvas: Canvas, widthPx, heightPx: int, dpi: float32) =
+  canvas.widthPx = widthPx
+  canvas.heightPx = heightPx
+  if dpi != canvas.dpi:
+    canvas.dpi = dpi
+    recreate(canvas)                    # the DPI is part of the target properties
+  elif canvas.ready:
     var size = [uint32(max(widthPx, 1)), uint32(max(heightPx, 1))]
-    check(cast[ResizeProc](c.rt.vtbl[58])(c.rt, addr size), "Resize")
+    check(cast[ResizeProc](canvas.rt.vtbl[58])(canvas.rt, addr size), "Resize")
 
-func widthDip*(c: Canvas): float32 = c.widthPx.float32 * 96'f32 / c.dpi
-func heightDip*(c: Canvas): float32 = c.heightPx.float32 * 96'f32 / c.dpi
+func widthDip*(canvas: Canvas): float32 = canvas.widthPx.float32 * 96'f32 / canvas.dpi
+func heightDip*(canvas: Canvas): float32 = canvas.heightPx.float32 * 96'f32 / canvas.dpi
 
-proc beginDraw*(c: Canvas) = cast[BeginDrawProc](c.rt.vtbl[48])(c.rt)
+proc beginDraw*(canvas: Canvas) = cast[BeginDrawProc](canvas.rt.vtbl[48])(canvas.rt)
 
-proc endDraw*(c: Canvas): int32 =
+proc endDraw*(canvas: Canvas): int32 =
   ## 0 or a HRESULT; `RecreateTarget` means: call `recreate` and draw again.
-  cast[EndDrawProc](c.rt.vtbl[49])(c.rt, nil, nil)
+  cast[EndDrawProc](canvas.rt.vtbl[49])(canvas.rt, nil, nil)
 
-proc clear*(c: Canvas, col: ColorF) =
-  var cc = col
-  cast[ClearProc](c.rt.vtbl[47])(c.rt, addr cc)
+proc clear*(canvas: Canvas, col: ColorF) =
+  var color = col
+  cast[ClearProc](canvas.rt.vtbl[47])(canvas.rt, addr color)
 
-proc setColor(c: Canvas, col: ColorF) =
-  var cc = col
-  cast[SetColorProc](c.brush.vtbl[8])(c.brush, addr cc)
+proc setColor(canvas: Canvas, col: ColorF) =
+  var color = col
+  cast[SetColorProc](canvas.brush.vtbl[8])(canvas.brush, addr color)
 
-proc fillRect*(c: Canvas, r: RectF, col: ColorF) =
-  c.setColor(col)
-  var rr = r
-  cast[FillRectProc](c.rt.vtbl[17])(c.rt, addr rr, c.brush)
+proc fillRect*(canvas: Canvas, rect: RectF, col: ColorF) =
+  canvas.setColor(col)
+  var roundedRect = rect
+  cast[FillRectProc](canvas.rt.vtbl[17])(canvas.rt, addr roundedRect, canvas.brush)
 
-proc fillRound*(c: Canvas, r: RectF, radius: float32, col: ColorF) =
-  c.setColor(col)
-  var rr = RoundedRectF(rect: r, radiusX: radius, radiusY: radius)
-  cast[FillRoundedProc](c.rt.vtbl[19])(c.rt, addr rr, c.brush)
+proc fillRound*(canvas: Canvas, rect: RectF, radius: float32, col: ColorF) =
+  canvas.setColor(col)
+  var roundedRect = RoundedRectF(rect: rect, radiusX: radius, radiusY: radius)
+  cast[FillRoundedProc](canvas.rt.vtbl[19])(canvas.rt, addr roundedRect, canvas.brush)
 
-proc strokeRect*(c: Canvas, r: RectF, width: float32, col: ColorF) =
-  c.setColor(col)
-  var rr = r
-  cast[DrawRectProc](c.rt.vtbl[16])(c.rt, addr rr, c.brush, width, nil)
+proc strokeRect*(canvas: Canvas, rect: RectF, width: float32, col: ColorF) =
+  canvas.setColor(col)
+  var roundedRect = rect
+  cast[DrawRectProc](canvas.rt.vtbl[16])(canvas.rt, addr roundedRect, canvas.brush, width, nil)
 
-proc drawText*(c: Canvas, text: string, format: Com, r: RectF, col: ColorF) =
+proc drawText*(canvas: Canvas, text: string, format: Com, rect: RectF, col: ColorF) =
   if text.len == 0: return
-  c.setColor(col)
+  canvas.setColor(col)
   let w = newWideCString(text)
-  var rr = r
-  cast[DrawTextProc](c.rt.vtbl[27])(c.rt, wptr(w), wlen(w).uint32, format, addr rr, c.brush, 0, 0)
+  var roundedRect = rect
+  cast[DrawTextProc](canvas.rt.vtbl[27])(canvas.rt, wptr(w), wlen(w).uint32, format, addr roundedRect, canvas.brush, 0, 0)
 
-proc drawLayout*(c: Canvas, x, y: float32, layout: Com, col: ColorF) =
-  c.setColor(col)
-  cast[DrawLayoutProc](c.rt.vtbl[28])(c.rt, Point2F(x: x, y: y), layout, c.brush, 0)
+proc drawLayout*(canvas: Canvas, x, y: float32, layout: Com, col: ColorF) =
+  canvas.setColor(col)
+  cast[DrawLayoutProc](canvas.rt.vtbl[28])(canvas.rt, Point2F(x: x, y: y), layout, canvas.brush, 0)
 
-proc pushClip*(c: Canvas, r: RectF) =
-  var rr = r
-  cast[PushClipProc](c.rt.vtbl[45])(c.rt, addr rr, 1)
+proc pushClip*(canvas: Canvas, rect: RectF) =
+  var roundedRect = rect
+  cast[PushClipProc](canvas.rt.vtbl[45])(canvas.rt, addr roundedRect, 1)
 
-proc popClip*(c: Canvas) = cast[PopClipProc](c.rt.vtbl[46])(c.rt)
+proc popClip*(canvas: Canvas) = cast[PopClipProc](canvas.rt.vtbl[46])(canvas.rt)

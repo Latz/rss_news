@@ -23,53 +23,53 @@ proc makeIcon(alert: bool): HICON =
   ## Radar: dark disc, ring, inner ring, sweep wedge and a blip; the alert variant is amber with a red dot.
   const n = 32
   var px: array[n * n, uint32]
-  let (cr, cg, cb) = if alert: (0xF5, 0xA5, 0x24) else: (0x3D, 0xD6, 0xB5)
-  let c = (n - 1) / 2
+  let (colorRed, colorGreen, colorBlue) = if alert: (0xF5, 0xA5, 0x24) else: (0x3D, 0xD6, 0xB5)
+  let centre = (n - 1) / 2
   for y in 0 ..< n:
     for x in 0 ..< n:
-      let dx = x.float - c
-      let dy = y.float - c
-      let r = sqrt(dx * dx + dy * dy)
-      var a = 0.0                   # coverage of the colour layer
+      let dx = x.float - centre
+      let dy = y.float - centre
+      let radius = sqrt(dx * dx + dy * dy)
+      var coverage = 0.0                   # coverage of the colour layer
       var bgA = 0.0
-      if r <= 15.0: bgA = clamp(15.5 - r, 0.0, 1.0)
-      if r >= 12.8 and r <= 15.0: a = max(a, clamp(min(r - 12.8, 15.0 - r) * 2.5, 0.0, 1.0))
-      if r >= 6.2 and r <= 7.6: a = max(a, 0.55 * clamp(min(r - 6.2, 7.6 - r) * 2.5, 0.0, 1.0))
+      if radius <= 15.0: bgA = clamp(15.5 - radius, 0.0, 1.0)
+      if radius >= 12.8 and radius <= 15.0: coverage = max(coverage, clamp(min(radius - 12.8, 15.0 - radius) * 2.5, 0.0, 1.0))
+      if radius >= 6.2 and radius <= 7.6: coverage = max(coverage, 0.55 * clamp(min(radius - 6.2, 7.6 - radius) * 2.5, 0.0, 1.0))
       let ang = arctan2(dy, dx)     # sweep: from straight up, 70 degrees clockwise
       let rel = ang + PI / 2
-      if r < 13 and rel > 0 and rel < 1.22: a = max(a, 0.65 * (1 - rel / 1.22))
-      if abs(rel) < 0.09 and r < 13 and r > 1: a = max(a, 0.95)
-      let bx = x.float - 22.0
-      let by = y.float - 9.5
-      if bx * bx + by * by < 5.0: a = 1.0
+      if radius < 13 and rel > 0 and rel < 1.22: coverage = max(coverage, 0.65 * (1 - rel / 1.22))
+      if abs(rel) < 0.09 and radius < 13 and radius > 1: coverage = max(coverage, 0.95)
+      let boxX = x.float - 22.0
+      let boxY = y.float - 9.5
+      if boxX * boxX + boxY * boxY < 5.0: coverage = 1.0
       if alert:
         let ax = x.float - 25.0
         let ay = y.float - 6.0
-        let ar = sqrt(ax * ax + ay * ay)
-        if ar < 5.2: bgA = 1.0; a = 0.0
-      let alphaT = max(bgA, a)
+        let angularRadius = sqrt(ax * ax + ay * ay)
+        if angularRadius < 5.2: bgA = 1.0; coverage = 0.0
+      let alphaT = max(bgA, coverage)
       if alphaT <= 0: continue
       # layers: dark disc, then the coloured layer on top, premultiplied
-      var rr = 0x0B.float * (1 - a) * bgA + cr.float * a
-      var gg = 0x16.float * (1 - a) * bgA + cg.float * a
-      var bb = 0x1C.float * (1 - a) * bgA + cb.float * a
-      var al = max(bgA, a)
+      var redValue = 0x0B.float * (1 - coverage) * bgA + colorRed.float * coverage
+      var greenValue = 0x16.float * (1 - coverage) * bgA + colorGreen.float * coverage
+      var blueValue = 0x1C.float * (1 - coverage) * bgA + colorBlue.float * coverage
+      var alpha = max(bgA, coverage)
       if alert:
         let ax = x.float - 25.0
         let ay = y.float - 6.0
-        let ar = sqrt(ax * ax + ay * ay)
-        if ar < 5.2:
-          rr = 0xE5.float; gg = 0x48.float; bb = 0x4D.float; al = clamp(5.7 - ar, 0.0, 1.0)
-          rr *= al; gg *= al; bb *= al
-      px[y * n + x] = (uint32(al * 255) shl 24) or (uint32(clamp(rr, 0, 255)) shl 16) or
-                      (uint32(clamp(gg, 0, 255)) shl 8) or uint32(clamp(bb, 0, 255))
+        let angularRadius = sqrt(ax * ax + ay * ay)
+        if angularRadius < 5.2:
+          redValue = 0xE5.float; greenValue = 0x48.float; blueValue = 0x4D.float; alpha = clamp(5.7 - angularRadius, 0.0, 1.0)
+          redValue *= alpha; greenValue *= alpha; blueValue *= alpha
+      px[y * n + x] = (uint32(alpha * 255) shl 24) or (uint32(clamp(redValue, 0, 255)) shl 16) or
+                      (uint32(clamp(greenValue, 0, 255)) shl 8) or uint32(clamp(blueValue, 0, 255))
   let color = CreateBitmap(n, n, 1, 32, addr px[0])
   let mask = CreateBitmap(n, n, 1, 1, nil)
-  var ii: ICONINFO
-  ii.fIcon = TRUE
-  ii.hbmMask = mask
-  ii.hbmColor = color
-  result = CreateIconIndirect(addr ii)
+  var iconInfo: ICONINFO
+  iconInfo.fIcon = TRUE
+  iconInfo.hbmMask = mask
+  iconInfo.hbmColor = color
+  result = CreateIconIndirect(addr iconInfo)
   DeleteObject(color)
   DeleteObject(mask)
 
@@ -108,10 +108,10 @@ proc trayBalloon*(hwnd: HWND, title, text: string) =
   nid.fill(hwnd)
   nid.uFlags = NIF_INFO
   nid.dwInfoFlags = NIIF_INFO
-  let t = newWideCString(title)
-  for i in 0 ..< min(t.len, 63): nid.szInfoTitle[i] = cast[uint16](t[i])
-  let b = newWideCString(text)
-  for i in 0 ..< min(b.len, 255): nid.szInfo[i] = cast[uint16](b[i])
+  let wideTitle = newWideCString(title)
+  for i in 0 ..< min(wideTitle.len, 63): nid.szInfoTitle[i] = cast[uint16](wideTitle[i])
+  let wide = newWideCString(text)
+  for i in 0 ..< min(wide.len, 255): nid.szInfo[i] = cast[uint16](wide[i])
   discard Shell_NotifyIconW(NIM_MODIFY, addr nid)
 
 proc trayRemove*(hwnd: HWND) =
@@ -126,13 +126,13 @@ proc showMenu*(hwnd: HWND, apps: seq[App], pending: int): int =
   defer:
     DestroyMenu(sub)
     DestroyMenu(menu)
-  proc add(m: HMENU, flags: int, id: int, text: string) =
-    discard AppendMenuW(m, UINT(flags), UINT_PTR(id), newWideCString(text))
+  proc add(popupMenu: HMENU, flags: int, id: int, text: string) =
+    discard AppendMenuW(popupMenu, UINT(flags), UINT_PTR(id), newWideCString(text))
   menu.add(MF_STRING, MenuOpen, if pending > 0: "Open drawer (" & $pending & " pending)" else: "Open drawer")
-  for i, a in apps:
+  for i, app in apps:
     if i >= 60: break
-    let label = a.appLabel.replace("&", "&&") & (if a.pending > 0: "  (" & $a.pending & ")" else: "")
-    sub.add(MF_STRING or (if a.enabled: MF_CHECKED else: MF_UNCHECKED), MenuAppBase + i, label)
+    let label = app.appLabel.replace("&", "&&") & (if app.pending > 0: "  (" & $app.pending & ")" else: "")
+    sub.add(MF_STRING or (if app.enabled: MF_CHECKED else: MF_UNCHECKED), MenuAppBase + i, label)
   if apps.len == 0: sub.add(MF_STRING or MF_GRAYED, 0, "(none yet)")
   discard AppendMenuW(sub, MF_SEPARATOR, 0, nil)
   sub.add(MF_STRING, MenuEditFeeds, "Edit feeds.txt…")
@@ -141,8 +141,8 @@ proc showMenu*(hwnd: HWND, apps: seq[App], pending: int): int =
   menu.add(MF_STRING, MenuMarkAll, "Mark all as seen")
   discard AppendMenuW(menu, MF_SEPARATOR, 0, nil)
   menu.add(MF_STRING, MenuQuit, "Quit")
-  var pt: POINT
-  discard GetCursorPos(addr pt)
+  var point: POINT
+  discard GetCursorPos(addr point)
   discard SetForegroundWindow(hwnd)     # without it the menu does not close when clicking elsewhere
-  result = int(TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON or TPM_BOTTOMALIGN, pt.x, pt.y, 0, hwnd, nil))
+  result = int(TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON or TPM_BOTTOMALIGN, point.x, point.y, 0, hwnd, nil))
   discard PostMessageW(hwnd, WM_NULL, 0, 0)

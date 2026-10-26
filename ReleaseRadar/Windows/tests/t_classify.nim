@@ -3,12 +3,12 @@ import classify
 
 suite "classify":
   test "the spec example":
-    let t = classify("Nim v2.2.0 Released", "Fixes critical memory leak in asyncnet. Added new D2D bindings...")
-    check tgSecurity in t
-    check tgFeature in t
-    check tgBugfix in t
-    check tgBreaking notin t
-    check primary(t) == tgSecurity
+    let tags = classify("Nim v2.2.0 Released", "Fixes critical memory leak in asyncnet. Added new D2D bindings...")
+    check tgSecurity in tags
+    check tgFeature in tags
+    check tgBugfix in tags
+    check tgBreaking notin tags
+    check primary(tags) == tgSecurity
 
   test "word boundaries":
     check classify("prefix handling", "").card == 0           # "fix" inside a word
@@ -25,9 +25,9 @@ suite "classify":
     check tgSecurity notin classify("Release", "an unprivileged user")
 
   test "labels and masks":
-    let t = {tgBreaking, tgSecurity}
-    check labels(t) == "[SECURITY] [BREAKING]"
-    check fromMask(toMask(t)) == t
+    let tags = {tgBreaking, tgSecurity}
+    check labels(tags) == "[SECURITY] [BREAKING]"
+    check fromMask(toMask(tags)) == tags
     check fromMask(0).card == 0
     check labels({}) == ""
 

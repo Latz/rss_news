@@ -3,10 +3,10 @@ import store, ingest, feedsdb, feedbackend
 
 suite "ingest":
   test "feeds.txt parsing":
-    let l = parseFeedsFile("# c\n\nhttps://a/feed  My App\nhttps://b/feed\n")
-    check l.len == 2
-    check l[0] == ("https://a/feed", "My App")
-    check l[1] == ("https://b/feed", "")
+    let feeds = parseFeedsFile("# c\n\nhttps://a/feed  My App\nhttps://b/feed\n")
+    check feeds.len == 2
+    check feeds[0] == ("https://a/feed", "My App")
+    check feeds[1] == ("https://b/feed", "")
 
   test "feeds.txt sync adds only unknown feeds, creates the file":
     let dir = getTempDir() / "rr_test_feeds"
@@ -33,6 +33,6 @@ suite "ingest":
     check db.adoptDaemonFeeds(@[FeedEntry(url: "https://new", name: "new", enabled: true)])
     let apps = db.listApps
     check apps.len == 2
-    for a in apps:
-      check a.enabled == (a.url == "https://new")
+    for app in apps:
+      check app.enabled == (app.url == "https://new")
     check not db.adoptDaemonFeeds(@[FeedEntry(url: "https://new", name: "new", enabled: true)])

@@ -23,17 +23,17 @@ proc ingestDaemonRows*(db: Db, rows: seq[DbArticle]): int =
   var byFeed = initOrderedTable[string, tuple[title: string, items: seq[RawItem]]]()
   for row in rows:
     if row.url.len == 0 or row.title.len == 0 or row.feedUrl.len == 0: continue
-    var e = byFeed.getOrDefault(row.feedUrl)
-    if e.title.len == 0: e.title = row.feedTitle
-    e.items.add toRaw(row)
-    byFeed[row.feedUrl] = e
-  for url, e in byFeed:
-    result += storeItems(db, addApp(db, url, e.title), e.items)
+    var entry = byFeed.getOrDefault(row.feedUrl)
+    if entry.title.len == 0: entry.title = row.feedTitle
+    entry.items.add toRaw(row)
+    byFeed[row.feedUrl] = entry
+  for url, entry in byFeed:
+    result += storeItems(db, addApp(db, url, entry.title), entry.items)
 
 proc feedEntries*(db: Db): seq[FeedEntry] =
   ## The tracked apps in the form the daemon link expects.
-  for a in db.listApps:
-    result.add FeedEntry(url: a.url, name: a.name, enabled: a.enabled)
+  for app in db.listApps:
+    result.add FeedEntry(url: app.url, name: app.name, enabled: app.enabled)
 
 proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry]): bool =
   ## In daemon mode the daemon's list is authoritative: feeds it holds are added, enabled feeds it dropped are
@@ -41,21 +41,21 @@ proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry]): bool =
   var local = db.listApps
   let before = local
   result = adoptFeedList(local, list,
-    urlOf = proc (a: App): string = a.url,
-    isEnabled = proc (a: App): bool = a.enabled,
-    setEnabled = proc (a: var App, on: bool) = a.enabled = on,
+    urlOf = proc (app: App): string = app.url,
+    isEnabled = proc (app: App): bool = app.enabled,
+    setEnabled = proc (app: var App, enabled: bool) = app.enabled = enabled,
     make = proc (url, name: string): App = App(url: url, name: name, enabled: true),
-    fillName = proc (a: var App, name: string): bool =
-      if a.name.len == 0: a.name = displayName(a.url, name); true else: false)
+    fillName = proc (app: var App, name: string): bool =
+      if app.name.len == 0: app.name = displayName(app.url, name); true else: false)
   if not result: return
-  for a in local:
-    if a.id == 0:
-      discard db.addApp(a.url, a.name)
+  for app in local:
+    if app.id == 0:
+      discard db.addApp(app.url, app.name)
     else:
-      for b in before:
-        if b.id == a.id and (b.enabled != a.enabled or b.name != a.name):
-          db.setAppEnabled(a.id, a.enabled)
-          discard db.addApp(a.url, a.name)
+      for oldApp in before:
+        if oldApp.id == app.id and (oldApp.enabled != app.enabled or oldApp.name != app.name):
+          db.setAppEnabled(app.id, app.enabled)
+          discard db.addApp(app.url, app.name)
 
 # ---- feeds.txt ------------------------------------------------------------------------------------------
 
@@ -91,9 +91,9 @@ proc parseFeedsFile*(text: string): seq[tuple[url, name: string]] =
   for raw in text.splitLines:
     let line = raw.strip
     if line.len == 0 or line[0] == '#': continue
-    let sp = line.find({' ', '\t'})
-    if sp < 0: result.add (line, "")
-    else: result.add (line[0 ..< sp], line[sp + 1 .. ^1].strip)
+    let space = line.find({' ', '\t'})
+    if space < 0: result.add (line, "")
+    else: result.add (line[0 ..< space], line[space + 1 .. ^1].strip)
 
 proc syncFeedsFile*(db: Db, path: string): int =
   ## Adds the feeds of feeds.txt that are not tracked yet (the file is created with examples on first run);
@@ -112,10 +112,10 @@ proc syncFeedsFile*(db: Db, path: string): int =
 const UserAgent = "ReleaseRadar/0.1"
 
 proc toRawItems*(items: seq[types.FeedItem]): seq[RawItem] =
-  for it in items:
-    result.add RawItem(guid: it.guid, title: it.title, link: it.link,
-                       body: if it.body.len > 0: it.body else: it.summary,
-                       published: if it.publishedTime.toUnix > 0: it.publishedTime.toUnix else: 0)
+  for item in items:
+    result.add RawItem(guid: item.guid, title: item.title, link: item.link,
+                       body: if item.body.len > 0: item.body else: item.summary,
+                       published: if item.publishedTime.toUnix > 0: item.publishedTime.toUnix else: 0)
 
 const
   FetchWorkers = 6
@@ -127,11 +127,11 @@ proc fetchAll*(db: Db, timeoutMs = 15_000, stateFile = ""): FetchReport =
   ## other, on the calling thread with its own `db`. `stateFile` ("" = none) keeps the feeds' HTTP state between runs.
   var byUrl = initTable[string, App]()
   var urls, allUrls: seq[string]
-  for a in db.listApps:
-    allUrls.add a.url
-    if not a.enabled: continue
-    byUrl[a.url] = a
-    urls.add a.url
+  for app in db.listApps:
+    allUrls.add app.url
+    if not app.enabled: continue
+    byUrl[app.url] = app
+    urls.add app.url
   result.fetched = urls.len
   if urls.len == 0: return
   var states = if stateFile.len > 0: loadFeedStates(stateFile) else: initTable[string, FeedState]()
@@ -161,19 +161,19 @@ proc fetchAll*(db: Db, timeoutMs = 15_000, stateFile = ""): FetchReport =
       result.firstError = "fetch did not finish in time"
       return
     sleep(50)
-  for r in got:
-    if not byUrl.hasKey(r.url): continue
-    let a = byUrl[r.url]
-    states[r.url] = r.newState
+  for item in got:
+    if not byUrl.hasKey(item.url): continue
+    let app = byUrl[item.url]
+    states[item.url] = item.newState
     try:
-      if not r.ok:
-        raise newException(IOError, if r.error.len > 0: r.error else: "not a feed")
-      if r.items.len > 0:       # none: unchanged since the last poll (304 or identical body), the store has it
-        if a.name.len == 0: discard db.addApp(a.url, r.items[0].feedTitle)
-        result.added += storeItems(db, a.id, toRawItems(r.items))
+      if not item.ok:
+        raise newException(IOError, if item.error.len > 0: item.error else: "not a feed")
+      if item.items.len > 0:       # none: unchanged since the last poll (304 or identical body), the store has it
+        if app.name.len == 0: discard db.addApp(app.url, item.items[0].feedTitle)
+        result.added += storeItems(db, app.id, toRawItems(item.items))
     except CatchableError as e:
       inc result.failed
-      if result.firstError.len == 0: result.firstError = a.appLabel & ": " & e.msg.splitLines()[0]
+      if result.firstError.len == 0: result.firstError = app.appLabel & ": " & e.msg.splitLines()[0]
   if stateFile.len > 0:
     try: saveFeedStates(pruneFeedStates(states, allUrls), stateFile)
     except CatchableError: discard   # only a cache

@@ -60,8 +60,8 @@ proc openStore*(path: string): Db =
 func cleanAppName*(title: string): string =
   ## "Release notes from nim-lang/Nim" (GitHub) -> "nim-lang/Nim"; "Tags from x" likewise.
   result = title.strip
-  for p in ["Release notes from ", "Tags from ", "Recent Commits to "]:
-    if result.startsWith(p): return result[p.len .. ^1].strip
+  for prefix in ["Release notes from ", "Tags from ", "Recent Commits to "]:
+    if result.startsWith(prefix): return result[prefix.len .. ^1].strip
 
 func displayName*(url, name: string): string =
   ## A name the user gave stays as it is. A feed title with boilerplate ("Release notes from terminal") or no
@@ -77,21 +77,21 @@ proc addApp*(db: Db, url, name: string): int64 =
   db.exec("UPDATE apps SET name = ? WHERE url = ? AND name = ''", shown, url)
   db.scalarInt("SELECT id FROM apps WHERE url = ?", url)
 
-proc setAppEnabled*(db: Db, id: int64, on: bool) =
-  db.exec("UPDATE apps SET enabled = ? WHERE id = ?", on, id)
+proc setAppEnabled*(db: Db, id: int64, enabled: bool) =
+  db.exec("UPDATE apps SET enabled = ? WHERE id = ?", enabled, id)
 
 proc removeApp*(db: Db, id: int64) =
   db.exec("DELETE FROM apps WHERE id = ?", id)
 
 proc listApps*(db: Db): seq[App] =
-  for r in db.query("""SELECT a.id, a.url, a.name, a.enabled, COUNT(r.id),
+  for row in db.query("""SELECT a.id, a.url, a.name, a.enabled, COUNT(r.id),
                          COALESCE(SUM(CASE WHEN r.seen = 0 THEN 1 ELSE 0 END), 0)
                        FROM apps a LEFT JOIN releases r ON r.app_id = a.id
                        GROUP BY a.id ORDER BY lower(CASE WHEN a.name = '' THEN a.url ELSE a.name END)"""):
-    result.add App(id: parseBiggestInt(r[0]), url: r[1], name: r[2], enabled: r[3] == "1",
-                   releases: parseInt(r[4]), pending: parseInt(r[5]))
+    result.add App(id: parseBiggestInt(row[0]), url: row[1], name: row[2], enabled: row[3] == "1",
+                   releases: parseInt(row[4]), pending: parseInt(row[5]))
 
-func appLabel*(a: App): string = (if a.name.len > 0: a.name else: a.url)
+func appLabel*(app: App): string = (if app.name.len > 0: app.name else: app.url)
 
 proc appId*(db: Db, url: string): int64 = db.scalarInt("SELECT id FROM apps WHERE url = ?", url)
 
@@ -101,23 +101,23 @@ proc storeItems*(db: Db, appId: int64, items: seq[RawItem]): int =
   ## a long history does not flood the drawer.
   let first = db.scalarInt("SELECT COUNT(*) FROM releases WHERE app_id = ?", appId) == 0
   var order = items
-  order.sort(proc (a, b: RawItem): int = cmp(b.published, a.published))
+  order.sort(proc (left, right: RawItem): int = cmp(right.published, left.published))
   let now = nowUnix()
   db.execScript("BEGIN;")
   try:
     var rank = 0
-    for it in order:
-      if it.title.len == 0: continue
-      let guid = if it.guid.len > 0: it.guid elif it.link.len > 0: it.link else: it.title
-      let body = stripHtml(it.body)
+    for item in order:
+      if item.title.len == 0: continue
+      let guid = if item.guid.len > 0: item.guid elif item.link.len > 0: item.link else: item.title
+      let body = stripHtml(item.body)
       let body2 = if body.len > MaxBodyChars: body[0 ..< MaxBodyChars] else: body
       let seen = first and rank >= FirstImportPending
       db.exec("""INSERT OR IGNORE INTO releases (app_id, guid, title, link, body, version, tags, published, fetched, seen)
                  SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
                  WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM releases WHERE app_id = ? AND link = ?)""",
-              appId, guid, it.title, it.link, body2, versionOf(it.title), toMask(classify(it.title, body2)),
-              (if it.published > 0: it.published else: now), now, seen,
-              it.link, appId, it.link)
+              appId, guid, item.title, item.link, body2, versionOf(item.title), toMask(classify(item.title, body2)),
+              (if item.published > 0: item.published else: now), now, seen,
+              item.link, appId, item.link)
       if db.changes() > 0:
         inc result
         inc rank
@@ -126,31 +126,31 @@ proc storeItems*(db: Db, appId: int64, items: seq[RawItem]): int =
     db.execScript("ROLLBACK;")
     raise
 
-proc toRelease(r: Row): Release =
-  Release(id: parseBiggestInt(r[0]), appId: parseBiggestInt(r[1]), appName: r[2], title: r[3], link: r[4],
-          body: r[5], version: r[6], tags: fromMask(parseInt(r[7])), published: parseBiggestInt(r[8]), seen: r[9] == "1")
+proc toRelease(row: Row): Release =
+  Release(id: parseBiggestInt(row[0]), appId: parseBiggestInt(row[1]), appName: row[2], title: row[3], link: row[4],
+          body: row[5], version: row[6], tags: fromMask(parseInt(row[7])), published: parseBiggestInt(row[8]), seen: row[9] == "1")
 
 const SelectRelease = """SELECT r.id, r.app_id, CASE WHEN a.name = '' THEN a.url ELSE a.name END, r.title, r.link,
   r.body, r.version, r.tags, r.published, r.seen FROM releases r JOIN apps a ON a.id = r.app_id """
 
 proc pendingReleases*(db: Db, limit = 200): seq[Release] =
   ## Unseen releases of enabled apps, newest first.
-  for r in db.query(SelectRelease & "WHERE r.seen = 0 AND a.enabled = 1 ORDER BY r.published DESC, r.id DESC LIMIT ?",
+  for row in db.query(SelectRelease & "WHERE r.seen = 0 AND a.enabled = 1 ORDER BY r.published DESC, r.id DESC LIMIT ?",
                     limit):
-    result.add toRelease(r)
+    result.add toRelease(row)
 
 proc recentReleases*(db: Db, limit = 200): seq[Release] =
   ## Newest releases, seen or not.
-  for r in db.query(SelectRelease & "WHERE a.enabled = 1 ORDER BY r.published DESC, r.id DESC LIMIT ?", limit):
-    result.add toRelease(r)
+  for row in db.query(SelectRelease & "WHERE a.enabled = 1 ORDER BY r.published DESC, r.id DESC LIMIT ?", limit):
+    result.add toRelease(row)
 
 proc pendingCount*(db: Db): int =
   int(db.scalarInt("SELECT COUNT(*) FROM releases r JOIN apps a ON a.id = r.app_id WHERE r.seen = 0 AND a.enabled = 1"))
 
 proc pendingSince*(db: Db, id: int64): seq[Release] =
   ## Unseen releases with an id above `id` (what arrived since a fetch began).
-  for r in db.query(SelectRelease & "WHERE r.seen = 0 AND a.enabled = 1 AND r.id > ? ORDER BY r.id", id):
-    result.add toRelease(r)
+  for row in db.query(SelectRelease & "WHERE r.seen = 0 AND a.enabled = 1 AND r.id > ? ORDER BY r.id", id):
+    result.add toRelease(row)
 
 proc maxReleaseId*(db: Db): int64 = db.scalarInt("SELECT COALESCE(MAX(id), 0) FROM releases")
 
@@ -161,8 +161,8 @@ proc prune*(db: Db, keepDays: int) =
   ## Seen releases older than `keepDays` go; pending ones stay until looked at.
   db.exec("DELETE FROM releases WHERE seen = 1 AND published < ?", nowUnix() - keepDays.int64 * 86400)
 
-proc previousLink*(db: Db, r: Release): string =
+proc previousLink*(db: Db, row: Release): string =
   ## Link of the release of the same app published right before `r` ("" if none): the base for a diff.
   let rows = db.query("SELECT link FROM releases WHERE app_id = ? AND (published < ? OR (published = ? AND id < ?)) " &
-                      "ORDER BY published DESC, id DESC LIMIT 1", r.appId, r.published, r.published, r.id)
+                      "ORDER BY published DESC, id DESC LIMIT 1", row.appId, row.published, row.published, row.id)
   if rows.len > 0: rows[0][0] else: ""

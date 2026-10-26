@@ -43,35 +43,35 @@ type
     mode*: Mode
     hover*: int                   ## card under the mouse, -1 = none
 
-func contains*(r: Box, x, y: float32): bool = x >= r.l and x < r.r and y >= r.t and y < r.b
+func contains*(box: Box, x, y: float32): bool = x >= box.l and x < box.r and y >= box.t and y < box.b
 
 func newView*(): View = View(sel: -1, hover: -1)
 
-func selected*(v: View): int =
+func selected*(view: View): int =
   ## Index into `all` of the selected release, -1 if none.
-  if v.sel in 0 ..< v.shown.len: v.shown[v.sel] else: -1
+  if view.sel in 0 ..< view.shown.len: view.shown[view.sel] else: -1
 
-func selectedId*(v: View): int64 =
-  let i = v.selected
-  if i >= 0: v.all[i].id else: 0
+func selectedId*(view: View): int64 =
+  let i = view.selected
+  if i >= 0: view.all[i].id else: 0
 
 func listTop*(): float32 = HeaderH + FilterH
 func listBottom*(): float32 = DrawerH - FooterH
 func viewportH*(): float32 = listBottom() - listTop()
 
-func contentH*(v: View): float32 =
-  if v.shown.len == 0: 0 else: CardGap + v.shown.len.float32 * (CardH + CardGap)
+func contentH*(view: View): float32 =
+  if view.shown.len == 0: 0 else: CardGap + view.shown.len.float32 * (CardH + CardGap)
 
-func maxScroll*(v: View): float32 = max(0, v.contentH - viewportH())
+func maxScroll*(view: View): float32 = max(0, view.contentH - viewportH())
 
-func cardRect*(v: View, i: int): Box =
-  let t = listTop() + CardGap + i.float32 * (CardH + CardGap) - v.scroll
-  (Pad, t, DrawerW - Pad, t + CardH)
+func cardRect*(view: View, i: int): Box =
+  let top = listTop() + CardGap + i.float32 * (CardH + CardGap) - view.scroll
+  (Pad, top, DrawerW - Pad, top + CardH)
 
-func chipRect*(t: Tag): Box =
+func chipRect*(tag: Tag): Box =
   const w = (DrawerW - 2 * Pad - 3 * 8) / 4
-  let l = Pad + ord(t).float32 * (w + 8)
-  (l, HeaderH + (FilterH - ChipH) / 2, l + w, HeaderH + (FilterH - ChipH) / 2 + ChipH)
+  let left = Pad + ord(tag).float32 * (w + 8)
+  (left, HeaderH + (FilterH - ChipH) / 2, left + w, HeaderH + (FilterH - ChipH) / 2 + ChipH)
 
 func markAllRect*(): Box = (DrawerW - Pad - 110, 16, DrawerW - Pad, 40)
 func historyRect*(): Box = (DrawerW - Pad - 110 - 8 - 90, 16, DrawerW - Pad - 110 - 8, 40)
@@ -80,111 +80,111 @@ func backRect*(): Box = (Pad, 16, Pad + 70, 40)
 func detailButtons*(): array[3, Box] =
   ## Open / Diff / Mark seen, laid out along the bottom of the detail view.
   const w = (DrawerW - 2 * Pad - 2 * 8) / 3
-  let t = listBottom() - ButtonH - 6
+  let buttonTop = listBottom() - ButtonH - 6
   for i in 0 .. 2:
-    let l = Pad + i.float32 * (w + 8)
-    result[i] = (l, t, l + w, t + ButtonH)
+    let left = Pad + i.float32 * (w + 8)
+    result[i] = (left, buttonTop, left + w, buttonTop + ButtonH)
 
 func detailViewport*(): Box = (Pad, listTop(), DrawerW - Pad, listBottom() - ButtonH - 14)
 
-func ensureVisible*(v: var View) =
+func ensureVisible*(view: var View) =
   ## Scrolls the list so the selected card is fully inside the viewport.
-  if v.sel < 0: return
-  let top = CardGap + v.sel.float32 * (CardH + CardGap)
-  if top - CardGap < v.scroll: v.scroll = top - CardGap
-  elif top + CardH + CardGap > v.scroll + viewportH(): v.scroll = top + CardH + CardGap - viewportH()
-  v.scroll = clamp(v.scroll, 0, v.maxScroll)
+  if view.sel < 0: return
+  let top = CardGap + view.sel.float32 * (CardH + CardGap)
+  if top - CardGap < view.scroll: view.scroll = top - CardGap
+  elif top + CardH + CardGap > view.scroll + viewportH(): view.scroll = top + CardH + CardGap - viewportH()
+  view.scroll = clamp(view.scroll, 0, view.maxScroll)
 
-func refilter*(v: var View) =
+func refilter*(view: var View) =
   ## Recomputes `shown` after the data or the filter changed; keeps the selection on the same release when possible.
-  let keep = v.selectedId
-  v.shown.setLen(0)
-  for i, r in v.all:
-    if (v.filter.card == 0 or (v.filter * r.tags).card > 0): v.shown.add i
-  v.sel = -1
+  let keep = view.selectedId
+  view.shown.setLen(0)
+  for i, release in view.all:
+    if (view.filter.card == 0 or (view.filter * release.tags).card > 0): view.shown.add i
+  view.sel = -1
   if keep != 0:
-    for k, i in v.shown:
-      if v.all[i].id == keep: v.sel = k
-  if v.sel < 0 and v.shown.len > 0: v.sel = 0
-  if v.shown.len == 0: v.mode = vmList
-  v.scroll = clamp(v.scroll, 0, v.maxScroll)
-  v.ensureVisible()
+    for k, i in view.shown:
+      if view.all[i].id == keep: view.sel = k
+  if view.sel < 0 and view.shown.len > 0: view.sel = 0
+  if view.shown.len == 0: view.mode = vmList
+  view.scroll = clamp(view.scroll, 0, view.maxScroll)
+  view.ensureVisible()
 
-func setReleases*(v: var View, rels: seq[Release]) =
-  v.all = rels
-  v.refilter()
+func setReleases*(view: var View, rels: seq[Release]) =
+  view.all = rels
+  view.refilter()
 
-func toggleFilter*(v: var View, t: Tag) =
-  if t in v.filter: v.filter.excl t else: v.filter.incl t
-  v.refilter()
+func toggleFilter*(view: var View, tag: Tag) =
+  if tag in view.filter: view.filter.excl tag else: view.filter.incl tag
+  view.refilter()
 
-func countWith*(v: View, t: Tag): int =
-  for r in v.all:
-    if t in r.tags: inc result
+func countWith*(view: View, tag: Tag): int =
+  for release in view.all:
+    if tag in release.tags: inc result
 
-func move*(v: var View, delta: int) =
-  if v.shown.len == 0: return
-  v.sel = clamp((if v.sel < 0: 0 else: v.sel + delta), 0, v.shown.high)
-  v.detailScroll = 0
-  v.ensureVisible()
+func move*(view: var View, delta: int) =
+  if view.shown.len == 0: return
+  view.sel = clamp((if view.sel < 0: 0 else: view.sel + delta), 0, view.shown.high)
+  view.detailScroll = 0
+  view.ensureVisible()
 
-func removeSelected*(v: var View) =
+func removeSelected*(view: var View) =
   ## After the selected release was marked seen: it leaves the list (unless history is shown).
-  let i = v.selected
+  let i = view.selected
   if i < 0: return
-  if v.showHistory:
-    v.all[i].seen = true
+  if view.showHistory:
+    view.all[i].seen = true
   else:
-    let k = v.sel
-    v.all.delete(i)
-    v.shown.setLen(0)               # indices into `all` are stale now
-    v.sel = -1
-    v.refilter()
-    v.sel = if v.shown.len == 0: -1 else: min(k, v.shown.high)
-    if v.shown.len == 0: v.mode = vmList
-    v.ensureVisible()
+    let k = view.sel
+    view.all.delete(i)
+    view.shown.setLen(0)               # indices into `all` are stale now
+    view.sel = -1
+    view.refilter()
+    view.sel = if view.shown.len == 0: -1 else: min(k, view.shown.high)
+    if view.shown.len == 0: view.mode = vmList
+    view.ensureVisible()
 
-func scrollBy*(v: var View, dy: float32) =
-  if v.mode == vmList:
-    v.scroll = clamp(v.scroll + dy, 0, v.maxScroll)
+func scrollBy*(view: var View, dy: float32) =
+  if view.mode == vmList:
+    view.scroll = clamp(view.scroll + dy, 0, view.maxScroll)
   else:
-    v.detailScroll = max(0, v.detailScroll + dy)     # upper bound is known only to the painter (text height)
+    view.detailScroll = max(0, view.detailScroll + dy)     # upper bound is known only to the painter (text height)
 
-func hit*(v: View, x, y: float32): Hit =
-  if v.mode == vmDetail:
+func hit*(view: View, x, y: float32): Hit =
+  if view.mode == vmDetail:
     if backRect().contains(x, y): return Hit(kind: hkBack)
-    let b = detailButtons()
+    let buttons = detailButtons()
     for i, k in [hkOpen, hkDiff, hkSeen]:
-      if b[i].contains(x, y): return Hit(kind: k)
+      if buttons[i].contains(x, y): return Hit(kind: k)
     return
   if markAllRect().contains(x, y): return Hit(kind: hkMarkAll)
   if historyRect().contains(x, y): return Hit(kind: hkHistory)
-  for t in Tag:
-    if chipRect(t).contains(x, y): return Hit(kind: hkChip, index: ord(t))
+  for tag in Tag:
+    if chipRect(tag).contains(x, y): return Hit(kind: hkChip, index: ord(tag))
   if y >= listTop() and y < listBottom():
-    for k in 0 ..< v.shown.len:
-      if v.cardRect(k).contains(x, y): return Hit(kind: hkCard, index: k)
+    for k in 0 ..< view.shown.len:
+      if view.cardRect(k).contains(x, y): return Hit(kind: hkCard, index: k)
 
-func click*(v: var View, h: Hit): Action =
+func click*(view: var View, h: Hit): Action =
   ## A mouse click on `h`. A click on a card selects it and opens the detail view.
   case h.kind
   of hkNone: Action()
   of hkCard:
-    v.sel = h.index
-    v.mode = vmDetail
-    v.detailScroll = 0
+    view.sel = h.index
+    view.mode = vmDetail
+    view.detailScroll = 0
     Action(kind: akRedraw)
   of hkChip:
-    v.toggleFilter(Tag(h.index))
+    view.toggleFilter(Tag(h.index))
     Action(kind: akRedraw)
   of hkMarkAll: Action(kind: akMarkAll)
   of hkHistory: Action(kind: akToggleHistory)
   of hkBack:
-    v.mode = vmList
+    view.mode = vmList
     Action(kind: akRedraw)
-  of hkOpen: Action(kind: akOpen, id: v.selectedId)
-  of hkDiff: Action(kind: akDiff, id: v.selectedId)
-  of hkSeen: Action(kind: akMarkSeen, id: v.selectedId)
+  of hkOpen: Action(kind: akOpen, id: view.selectedId)
+  of hkDiff: Action(kind: akDiff, id: view.selectedId)
+  of hkSeen: Action(kind: akMarkSeen, id: view.selectedId)
 
 const
   VkBack = 0x08
@@ -202,42 +202,42 @@ const
   VkDown = 0x28
   VkDelete = 0x2E
 
-func key*(v: var View, vk: int): Action =
+func key*(view: var View, virtualKey: int): Action =
   ## Keyboard: arrows/PgUp/PgDn/Home/End move, Enter opens the release page, D the diff, Space/Delete marks seen,
   ## A marks all seen, H toggles the history, 1-4 toggle the SECURITY/BREAKING/FEATURE/BUGFIX filters,
   ## Right/Tab shows the detail view, Left/Backspace goes back, Esc goes back or closes.
   let redraw = Action(kind: akRedraw)
-  case vk
+  case virtualKey
   of VkEscape:
-    if v.mode == vmDetail:
-      v.mode = vmList
+    if view.mode == vmDetail:
+      view.mode = vmList
       return redraw
     return Action(kind: akClose)
-  of VkUp: v.move(-1); return redraw
-  of VkDown: v.move(1); return redraw
-  of VkPrior: v.move(-4); return redraw
-  of VkNext: v.move(4); return redraw
-  of VkHome: v.sel = -1; v.move(0); return redraw
-  of VkEnd: v.move(v.shown.len); return redraw
+  of VkUp: view.move(-1); return redraw
+  of VkDown: view.move(1); return redraw
+  of VkPrior: view.move(-4); return redraw
+  of VkNext: view.move(4); return redraw
+  of VkHome: view.sel = -1; view.move(0); return redraw
+  of VkEnd: view.move(view.shown.len); return redraw
   of VkRight, VkTab:
-    if v.selected >= 0:
-      v.mode = vmDetail
-      v.detailScroll = 0
+    if view.selected >= 0:
+      view.mode = vmDetail
+      view.detailScroll = 0
       return redraw
   of VkLeft, VkBack:
-    if v.mode == vmDetail:
-      v.mode = vmList
+    if view.mode == vmDetail:
+      view.mode = vmList
       return redraw
   of VkReturn:
-    if v.selected >= 0: return Action(kind: akOpen, id: v.selectedId)
+    if view.selected >= 0: return Action(kind: akOpen, id: view.selectedId)
   of VkSpace, VkDelete:
-    if v.selected >= 0: return Action(kind: akMarkSeen, id: v.selectedId)
+    if view.selected >= 0: return Action(kind: akMarkSeen, id: view.selectedId)
   of ord('D'):
-    if v.selected >= 0: return Action(kind: akDiff, id: v.selectedId)
+    if view.selected >= 0: return Action(kind: akDiff, id: view.selectedId)
   of ord('A'): return Action(kind: akMarkAll)
   of ord('H'): return Action(kind: akToggleHistory)
   of ord('1') .. ord('4'):
-    v.toggleFilter(Tag(vk - ord('1')))
+    view.toggleFilter(Tag(virtualKey - ord('1')))
     return redraw
   else: discard
 
@@ -245,14 +245,14 @@ func preview*(body: string, maxChars: int): string =
   ## One-line teaser of a changelog: whitespace flattened, cut at a word boundary with an ellipsis.
   var flat = newStringOfCap(min(body.len, maxChars + 16))
   var space = false
-  for c in body:
-    if c in {' ', '\n', '\r', '\t'}:
+  for character in body:
+    if character in {' ', '\n', '\r', '\t'}:
       space = flat.len > 0
     else:
       if space:
         flat.add ' '
         space = false
-      flat.add c
+      flat.add character
     if flat.len > maxChars + 12: break
   if flat.len <= maxChars: return flat
   var cut = maxChars
@@ -262,10 +262,10 @@ func preview*(body: string, maxChars: int): string =
   flat[0 ..< cut] & "…"
 
 func ageText*(published, now: int64): string =
-  let d = max(0'i64, now - published)
-  if d < 60: "now"
-  elif d < 3600: $(d div 60) & " min ago"
-  elif d < 86400: $(d div 3600) & " h ago"
-  elif d < 86400 * 30: $(d div 86400) & " d ago"
-  elif d < 86400 * 365: $(d div (86400 * 30)) & " mo ago"
-  else: $(d div (86400 * 365)) & " y ago"
+  let age = max(0'i64, now - published)
+  if age < 60: "now"
+  elif age < 3600: $(age div 60) & " min ago"
+  elif age < 86400: $(age div 3600) & " h ago"
+  elif age < 86400 * 30: $(age div 86400) & " d ago"
+  elif age < 86400 * 365: $(age div (86400 * 30)) & " mo ago"
+  else: $(age div (86400 * 365)) & " y ago"

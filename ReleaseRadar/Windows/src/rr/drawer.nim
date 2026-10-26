@@ -47,8 +47,8 @@ proc dwmSetAttr(h: HWND, attr: DWORD, value: pointer, size: DWORD): int32
 type
   SetU32Proc = proc(self: Com, v: uint32): int32 {.stdcall.}
 
-func tagColor(t: Tag): uint32 =
-  case t
+func tagColor(tag: Tag): uint32 =
+  case tag
   of tgSecurity: 0xE5484D'u32
   of tgBreaking: 0xF5A524'u32
   of tgFeature: 0x30A46C'u32
@@ -56,23 +56,23 @@ func tagColor(t: Tag): uint32 =
 
 func primaryColor(tags: TagSet): uint32 = (if tags.card == 0: NoTag else: tagColor(primary(tags)))
 
-proc align(f: Com, horizontal, vertical: uint32, wrap: bool) =
+proc align(format: Com, horizontal, vertical: uint32, wrap: bool) =
   ## IDWriteTextFormat: SetTextAlignment = 3, SetParagraphAlignment = 4, SetWordWrapping = 5.
-  discard cast[SetU32Proc](f.vtbl[3])(f, horizontal)
-  discard cast[SetU32Proc](f.vtbl[4])(f, vertical)
-  discard cast[SetU32Proc](f.vtbl[5])(f, if wrap: 0 else: 1)
+  discard cast[SetU32Proc](format.vtbl[3])(format, horizontal)
+  discard cast[SetU32Proc](format.vtbl[4])(format, vertical)
+  discard cast[SetU32Proc](format.vtbl[5])(format, if wrap: 0 else: 1)
 
-proc makeFonts(dw: DWrite): Fonts =
+proc makeFonts(dwrite: DWrite): Fonts =
   const face = "Segoe UI"
-  result.header = dw.textFormat(face, 18, WeightSemiBold)
-  result.app = dw.textFormat(face, 13, WeightSemiBold)
-  result.title = dw.textFormat(face, 13)
-  result.body = dw.textFormat(face, 11.5)
-  result.small = dw.textFormat(face, 10.5)
-  result.chip = dw.textFormat(face, 9.5, WeightSemiBold)
-  result.button = dw.textFormat(face, 12, WeightSemiBold)
-  result.hint = dw.textFormat(face, 10)
-  result.detailTitle = dw.textFormat(face, 17, WeightSemiBold)
+  result.header = dwrite.textFormat(face, 18, WeightSemiBold)
+  result.app = dwrite.textFormat(face, 13, WeightSemiBold)
+  result.title = dwrite.textFormat(face, 13)
+  result.body = dwrite.textFormat(face, 11.5)
+  result.small = dwrite.textFormat(face, 10.5)
+  result.chip = dwrite.textFormat(face, 9.5, WeightSemiBold)
+  result.button = dwrite.textFormat(face, 12, WeightSemiBold)
+  result.hint = dwrite.textFormat(face, 10)
+  result.detailTitle = dwrite.textFormat(face, 17, WeightSemiBold)
   result.header.align(0, 0, false)
   result.app.align(0, 0, false)
   result.title.align(0, 0, false)
@@ -83,134 +83,134 @@ proc makeFonts(dw: DWrite): Fonts =
   result.hint.align(0, 0, false)
   result.detailTitle.align(0, 0, true)
 
-proc invalidate(d: Drawer) = discard InvalidateRect(d.hwnd, nil, FALSE)
+proc invalidate(drawer: Drawer) = discard InvalidateRect(drawer.hwnd, nil, FALSE)
 
-proc toDip(d: Drawer, px: int): float32 = px.float32 * 96'f32 / d.dpi
+proc toDip(drawer: Drawer, px: int): float32 = px.float32 * 96'f32 / drawer.dpi
 
 # ---- painting -------------------------------------------------------------------------------------------
 
-proc chip(c: Canvas, f: Fonts, x, y: float32, text: string, col: uint32, filled: bool): float32 =
+proc chip(canvas: Canvas, fonts: Fonts, x, y: float32, text: string, col: uint32, filled: bool): float32 =
   ## A tag chip; returns its width.
   let w = 16 + 6.4'f32 * text.len.float32
-  let r = rect(x, y, x + w, y + 18)
+  let bounds = rect(x, y, x + w, y + 18)
   if filled:
-    c.fillRound(r, 9, rgb8(col))
-    c.drawText(text, f.chip, r, rgb8(0x0E1014'u32))
+    canvas.fillRound(bounds, 9, rgb8(col))
+    canvas.drawText(text, fonts.chip, bounds, rgb8(0x0E1014'u32))
   else:
-    c.fillRound(r, 9, rgb8(col, 0.22))
-    c.drawText(text, f.chip, r, rgb8(col))
+    canvas.fillRound(bounds, 9, rgb8(col, 0.22))
+    canvas.drawText(text, fonts.chip, bounds, rgb8(col))
   w
 
-proc button(c: Canvas, f: Fonts, r: Box, text: string, hot: bool) =
-  let rr = rect(r.l, r.t, r.r, r.b)
-  c.fillRound(rr, 6, if hot: rgb8(Accent) else: rgb8(CardSel))
-  c.drawText(text, f.button, rr, if hot: rgb8(0x0E1014'u32) else: rgb8(TextHi))
+proc button(canvas: Canvas, fonts: Fonts, bounds: Box, text: string, hot: bool) =
+  let boxRect = rect(bounds.l, bounds.t, bounds.r, bounds.b)
+  canvas.fillRound(boxRect, 6, if hot: rgb8(Accent) else: rgb8(CardSel))
+  canvas.drawText(text, fonts.button, boxRect, if hot: rgb8(0x0E1014'u32) else: rgb8(TextHi))
 
-proc paintHeader(d: Drawer) =
-  let c = d.canvas
-  let f = d.fonts
-  c.fillRect(rect(0, 0, DrawerW, HeaderH), rgb8(Bg))
-  if d.v.mode == vmDetail:
-    let b = backRect()
-    c.button(f, b, "‹ Back", false)
+proc paintHeader(drawer: Drawer) =
+  let canvas = drawer.canvas
+  let f = drawer.fonts
+  canvas.fillRect(rect(0, 0, DrawerW, HeaderH), rgb8(Bg))
+  if drawer.v.mode == vmDetail:
+    let buttons = backRect()
+    canvas.button(f, buttons, "‹ Back", false)
     return
-  c.drawText("ReleaseRadar", f.header, rect(Pad, 8, 240, 34), rgb8(TextHi))
-  let n = d.v.shown.len
-  let sub = if d.v.showHistory: $n & " releases (history)" elif n == 1: "1 pending update" else: $n & " pending updates"
-  c.drawText(sub, f.body, rect(Pad, 32, 240, 50), rgb8(TextLo))
+  canvas.drawText("ReleaseRadar", f.header, rect(Pad, 8, 240, 34), rgb8(TextHi))
+  let n = drawer.v.shown.len
+  let sub = if drawer.v.showHistory: $n & " releases (history)" elif n == 1: "1 pending update" else: $n & " pending updates"
+  canvas.drawText(sub, f.body, rect(Pad, 32, 240, 50), rgb8(TextLo))
   let h = historyRect()
-  c.button(f, h, if d.v.showHistory: "Pending" else: "History", false)
-  let m = markAllRect()
-  c.button(f, m, "Mark all seen", false)
+  canvas.button(f, h, if drawer.v.showHistory: "Pending" else: "History", false)
+  let markAll = markAllRect()
+  canvas.button(f, markAll, "Mark all seen", false)
 
-proc paintFilters(d: Drawer) =
-  let c = d.canvas
-  for t in Tag:
-    let r = chipRect(t)
-    let on = t in d.v.filter
-    let col = tagColor(t)
-    let rr = rect(r.l, r.t, r.r, r.b)
-    c.fillRound(rr, 12, if on: rgb8(col) else: rgb8(col, 0.16))
-    let label = $t & "  " & $d.v.countWith(t)
-    c.drawText(label, d.fonts.chip, rr, if on: rgb8(0x0E1014'u32) else: rgb8(col))
+proc paintFilters(drawer: Drawer) =
+  let canvas = drawer.canvas
+  for tag in Tag:
+    let bounds = chipRect(tag)
+    let active = tag in drawer.v.filter
+    let col = tagColor(tag)
+    let boxRect = rect(bounds.l, bounds.t, bounds.r, bounds.b)
+    canvas.fillRound(boxRect, 12, if active: rgb8(col) else: rgb8(col, 0.16))
+    let label = $tag & "  " & $drawer.v.countWith(tag)
+    canvas.drawText(label, drawer.fonts.chip, boxRect, if active: rgb8(0x0E1014'u32) else: rgb8(col))
 
-proc paintCard(d: Drawer, k: int, now: int64) =
-  let c = d.canvas
-  let f = d.fonts
-  let rel = d.v.all[d.v.shown[k]]
-  let r = d.v.cardRect(k)
-  let bg = if k == d.v.sel: CardSel elif k == d.v.hover: CardHover else: CardBg
-  c.fillRound(rect(r.l, r.t, r.r, r.b), 8, rgb8(bg))
-  if k == d.v.sel: c.strokeRect(rect(r.l + 0.5, r.t + 0.5, r.r - 0.5, r.b - 0.5), 1, rgb8(Accent, 0.6))
-  c.fillRect(rect(r.l, r.t + 10, r.l + 4, r.b - 10), rgb8(primaryColor(rel.tags), if rel.seen: 0.4 else: 1.0))
-  let x = r.l + 16
+proc paintCard(drawer: Drawer, k: int, now: int64) =
+  let canvas = drawer.canvas
+  let f = drawer.fonts
+  let rel = drawer.v.all[drawer.v.shown[k]]
+  let bounds = drawer.v.cardRect(k)
+  let background = if k == drawer.v.sel: CardSel elif k == drawer.v.hover: CardHover else: CardBg
+  canvas.fillRound(rect(bounds.l, bounds.t, bounds.r, bounds.b), 8, rgb8(background))
+  if k == drawer.v.sel: canvas.strokeRect(rect(bounds.l + 0.5, bounds.t + 0.5, bounds.r - 0.5, bounds.b - 0.5), 1, rgb8(Accent, 0.6))
+  canvas.fillRect(rect(bounds.l, bounds.t + 10, bounds.l + 4, bounds.b - 10), rgb8(primaryColor(rel.tags), if rel.seen: 0.4 else: 1.0))
+  let x = bounds.l + 16
   let head = if rel.version.len > 0 and rel.version notin rel.title: rel.appName & "  " & rel.version else: rel.appName
-  c.drawText(head, f.app, rect(x, r.t + 9, r.r - 86, r.t + 29), rgb8(TextHi))
-  c.drawText(ageText(rel.published, now), f.small, rect(r.r - 86, r.t + 11, r.r - 12, r.t + 29), rgb8(TextLo))
+  canvas.drawText(head, f.app, rect(x, bounds.t + 9, bounds.r - 86, bounds.t + 29), rgb8(TextHi))
+  canvas.drawText(ageText(rel.published, now), f.small, rect(bounds.r - 86, bounds.t + 11, bounds.r - 12, bounds.t + 29), rgb8(TextLo))
   var cx = x
-  for t in Tag:
-    if t in rel.tags: cx += c.chip(f, cx, r.t + 33, $t, tagColor(t), true) + 5
-  c.drawText(rel.title, f.title, rect(x, r.t + 57, r.r - 12, r.t + 77), rgb8(if rel.seen: TextLo else: TextHi))
-  c.pushClip(rect(x, r.t + 80, r.r - 12, r.b - 6))
-  c.drawText(preview(rel.body, 190), f.body, rect(x, r.t + 80, r.r - 12, r.b - 6), rgb8(TextLo))
-  c.popClip()
+  for tag in Tag:
+    if tag in rel.tags: cx += canvas.chip(f, cx, bounds.t + 33, $tag, tagColor(tag), true) + 5
+  canvas.drawText(rel.title, f.title, rect(x, bounds.t + 57, bounds.r - 12, bounds.t + 77), rgb8(if rel.seen: TextLo else: TextHi))
+  canvas.pushClip(rect(x, bounds.t + 80, bounds.r - 12, bounds.b - 6))
+  canvas.drawText(preview(rel.body, 190), f.body, rect(x, bounds.t + 80, bounds.r - 12, bounds.b - 6), rgb8(TextLo))
+  canvas.popClip()
 
-proc paintList(d: Drawer) =
-  let c = d.canvas
+proc paintList(drawer: Drawer) =
+  let canvas = drawer.canvas
   let now = nowUnix()
-  c.pushClip(rect(0, listTop(), DrawerW, listBottom()))
-  for k in 0 ..< d.v.shown.len:
-    let r = d.v.cardRect(k)
-    if r.b < listTop() or r.t > listBottom(): continue
-    d.paintCard(k, now)
-  if d.v.shown.len == 0:
-    let msg = if d.v.all.len == 0: "All caught up" else: "No release matches the filter"
-    c.drawText(msg, d.fonts.title, rect(0, listTop() + 120, DrawerW, listTop() + 150), rgb8(TextLo))
-  c.popClip()
+  canvas.pushClip(rect(0, listTop(), DrawerW, listBottom()))
+  for k in 0 ..< drawer.v.shown.len:
+    let bounds = drawer.v.cardRect(k)
+    if bounds.b < listTop() or bounds.t > listBottom(): continue
+    drawer.paintCard(k, now)
+  if drawer.v.shown.len == 0:
+    let msg = if drawer.v.all.len == 0: "All caught up" else: "No release matches the filter"
+    canvas.drawText(msg, drawer.fonts.title, rect(0, listTop() + 120, DrawerW, listTop() + 150), rgb8(TextLo))
+  canvas.popClip()
 
-proc paintDetail(d: Drawer) =
-  let c = d.canvas
-  let f = d.fonts
-  let i = d.v.selected
+proc paintDetail(drawer: Drawer) =
+  let canvas = drawer.canvas
+  let f = drawer.fonts
+  let i = drawer.v.selected
   if i < 0: return
-  let rel = d.v.all[i]
-  let vp = detailViewport()
-  let w = vp.r - vp.l
-  c.pushClip(rect(vp.l, vp.t, vp.r, vp.b))
-  var y = vp.t + 4 - d.v.detailScroll
+  let rel = drawer.v.all[i]
+  let viewport = detailViewport()
+  let w = viewport.r - viewport.l
+  canvas.pushClip(rect(viewport.l, viewport.t, viewport.r, viewport.b))
+  var y = viewport.t + 4 - drawer.v.detailScroll
   let head = rel.appName & (if rel.version.len > 0: "  ·  " & rel.version else: "")
-  c.drawText(head, f.app, rect(vp.l, y, vp.r, y + 20), rgb8(TextLo))
+  canvas.drawText(head, f.app, rect(viewport.l, y, viewport.r, y + 20), rgb8(TextLo))
   y += 26
-  var tl = d.dw.textLayout(rel.title, f.detailTitle, w, 1000)
-  c.drawLayout(vp.l, y, tl, rgb8(TextHi))
-  y += tl.measure.h + 8
-  comRelease(tl)
-  var cx = vp.l
-  for t in Tag:
-    if t in rel.tags: cx += c.chip(f, cx, y, $t, tagColor(t), true) + 5
+  var titleLayout = drawer.dw.textLayout(rel.title, f.detailTitle, w, 1000)
+  canvas.drawLayout(viewport.l, y, titleLayout, rgb8(TextHi))
+  y += titleLayout.measure.h + 8
+  comRelease(titleLayout)
+  var cx = viewport.l
+  for tag in Tag:
+    if tag in rel.tags: cx += canvas.chip(f, cx, y, $tag, tagColor(tag), true) + 5
   let stamp = fromUnix(rel.published).local.format("yyyy-MM-dd HH:mm") & "  ·  " & ageText(rel.published, nowUnix())
-  c.drawText(stamp, f.small, rect(vp.r - 200, y, vp.r, y + 18), rgb8(TextLo))
+  canvas.drawText(stamp, f.small, rect(viewport.r - 200, y, viewport.r, y + 18), rgb8(TextLo))
   y += 30
-  c.fillRect(rect(vp.l, y, vp.r, y + 1), rgb8(Line))
+  canvas.fillRect(rect(viewport.l, y, viewport.r, y + 1), rgb8(Line))
   y += 10
   let text = if rel.body.len > 0: rel.body else: "(the feed carries no changelog text — use Open release)"
-  var bl = d.dw.textLayout(text, f.body, w, 100000)
-  c.drawLayout(vp.l, y, bl, rgb8(if rel.body.len > 0: TextHi else: TextLo))
-  let total = (y + d.v.detailScroll - vp.t) + bl.measure.h + 12
-  comRelease(bl)
-  d.maxDetail = max(0, total - (vp.b - vp.t))
-  c.popClip()
-  let b = detailButtons()
-  c.button(f, b[0], "Open (Enter)", true)
-  c.button(f, b[1], "Diff (D)", false)
-  c.button(f, b[2], "Seen (Space)", false)
+  var bodyLayout = drawer.dw.textLayout(text, f.body, w, 100000)
+  canvas.drawLayout(viewport.l, y, bodyLayout, rgb8(if rel.body.len > 0: TextHi else: TextLo))
+  let total = (y + drawer.v.detailScroll - viewport.t) + bodyLayout.measure.h + 12
+  comRelease(bodyLayout)
+  drawer.maxDetail = max(0, total - (viewport.b - viewport.t))
+  canvas.popClip()
+  let buttons = detailButtons()
+  canvas.button(f, buttons[0], "Open (Enter)", true)
+  canvas.button(f, buttons[1], "Diff (D)", false)
+  canvas.button(f, buttons[2], "Seen (Space)", false)
 
-proc paintFooter(d: Drawer) =
-  let c = d.canvas
-  c.fillRect(rect(0, listBottom(), DrawerW, DrawerH), rgb8(Bg))
-  let hint = if d.v.mode == vmList: "↑↓ select   Enter open   → details   D diff   Space seen   A all   1–4 filter"
+proc paintFooter(drawer: Drawer) =
+  let canvas = drawer.canvas
+  canvas.fillRect(rect(0, listBottom(), DrawerW, DrawerH), rgb8(Bg))
+  let hint = if drawer.v.mode == vmList: "↑↓ select   Enter open   → details   D diff   Space seen   A all   1–4 filter"
              else: "Enter open   D diff   Space mark seen   ← back   Esc"
-  c.drawText(hint, d.fonts.hint, rect(Pad, listBottom() + 8, DrawerW - Pad, DrawerH), rgb8(TextLo))
+  canvas.drawText(hint, drawer.fonts.hint, rect(Pad, listBottom() + 8, DrawerW - Pad, DrawerH), rgb8(TextLo))
 
 proc qpcMs(since: int64): float =
   var now, freq: LARGE_INTEGER
@@ -218,105 +218,105 @@ proc qpcMs(since: int64): float =
   QueryPerformanceFrequency(addr freq)
   float(now.QuadPart - since) * 1000.0 / float(freq.QuadPart)
 
-proc paint(d: Drawer) =
+proc paint(drawer: Drawer) =
   trace("paint begin")
-  let c = d.canvas
+  let canvas = drawer.canvas
   var t0: int64
   QueryPerformanceCounter(cast[ptr LARGE_INTEGER](addr t0))
-  c.beginDraw()
-  c.clear(rgb8(Bg))
-  if d.v.mode == vmList:
-    d.paintFilters()
-    d.paintList()
+  canvas.beginDraw()
+  canvas.clear(rgb8(Bg))
+  if drawer.v.mode == vmList:
+    drawer.paintFilters()
+    drawer.paintList()
   else:
-    d.paintDetail()
-  d.paintHeader()
-  d.paintFooter()
-  c.strokeRect(rect(0.5, 0.5, DrawerW - 0.5, DrawerH - 0.5), 1, rgb8(Line))   # the window has no frame or shadow
-  let hr = c.endDraw()
-  if hr == RecreateTarget:
-    c.recreate()
-    d.invalidate()
-  d.lastPaintMs = qpcMs(t0)
+    drawer.paintDetail()
+  drawer.paintHeader()
+  drawer.paintFooter()
+  canvas.strokeRect(rect(0.5, 0.5, DrawerW - 0.5, DrawerH - 0.5), 1, rgb8(Line))   # the window has no frame or shadow
+  let drawResult = canvas.endDraw()
+  if drawResult == RecreateTarget:
+    canvas.recreate()
+    drawer.invalidate()
+  drawer.lastPaintMs = qpcMs(t0)
   trace("paint end")
-  if d.pendingOpen != 0:
-    d.lastOpenMs = qpcMs(d.pendingOpen)
-    d.pendingOpen = 0
+  if drawer.pendingOpen != 0:
+    drawer.lastOpenMs = qpcMs(drawer.pendingOpen)
+    drawer.pendingOpen = 0
 
 # ---- window ---------------------------------------------------------------------------------------------
 
-proc dispatch(d: Drawer, a: Action) =
-  case a.kind
+proc dispatch(drawer: Drawer, action: Action) =
+  case action.kind
   of akNone: discard
-  of akRedraw: d.invalidate()
-  of akClose: ShowWindow(d.hwnd, SW_HIDE)
+  of akRedraw: drawer.invalidate()
+  of akClose: ShowWindow(drawer.hwnd, SW_HIDE)
   else:
-    if d.onAction != nil: d.onAction(a)
-    d.invalidate()
+    if drawer.onAction != nil: drawer.onAction(action)
+    drawer.invalidate()
 
-proc isVisible*(d: Drawer): bool = IsWindowVisible(d.hwnd) != 0
+proc isVisible*(drawer: Drawer): bool = IsWindowVisible(drawer.hwnd) != 0
 
-proc hide*(d: Drawer) =
-  if d.isVisible:
-    ShowWindow(d.hwnd, SW_HIDE)
-    d.hiddenAt = uint64(GetTickCount64())
-    if d.onHidden != nil: d.onHidden()
+proc hide*(drawer: Drawer) =
+  if drawer.isVisible:
+    ShowWindow(drawer.hwnd, SW_HIDE)
+    drawer.hiddenAt = uint64(GetTickCount64())
+    if drawer.onHidden != nil: drawer.onHidden()
 
 proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
-  let d = inst
-  if d == nil: return DefWindowProcW(hwnd, msg, wParam, lParam)
+  let drawer = inst
+  if drawer == nil: return DefWindowProcW(hwnd, msg, wParam, lParam)
   case msg
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    discard BeginPaint(hwnd, addr ps)
-    if d.canvas != nil and d.canvas.ready: d.paint()
-    discard EndPaint(hwnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    discard BeginPaint(hwnd, addr paintStruct)
+    if drawer.canvas != nil and drawer.canvas.ready: drawer.paint()
+    discard EndPaint(hwnd, addr paintStruct)
     return 0
   of WM_ERASEBKGND: return 1
   of WM_ACTIVATE:
-    if LOWORD(wParam) == WA_INACTIVE: d.hide()
+    if LOWORD(wParam) == WA_INACTIVE: drawer.hide()
     return 0
   of WM_KEYDOWN:
-    d.dispatch(d.v.key(int(wParam)))
+    drawer.dispatch(drawer.v.key(int(wParam)))
     return 0
   of WM_MOUSEMOVE:
-    let k = d.v.hit(d.toDip(GET_X_LPARAM(lParam)), d.toDip(GET_Y_LPARAM(lParam)))
-    let hover = if k.kind == hkCard and d.v.mode == vmList: k.index else: -1
-    if hover != d.v.hover:
-      d.v.hover = hover
-      d.invalidate()
+    let k = drawer.v.hit(drawer.toDip(GET_X_LPARAM(lParam)), drawer.toDip(GET_Y_LPARAM(lParam)))
+    let hover = if k.kind == hkCard and drawer.v.mode == vmList: k.index else: -1
+    if hover != drawer.v.hover:
+      drawer.v.hover = hover
+      drawer.invalidate()
     return 0
   of WM_LBUTTONDOWN:
-    let h = d.v.hit(d.toDip(GET_X_LPARAM(lParam)), d.toDip(GET_Y_LPARAM(lParam)))
-    d.dispatch(d.v.click(h))
+    let h = drawer.v.hit(drawer.toDip(GET_X_LPARAM(lParam)), drawer.toDip(GET_Y_LPARAM(lParam)))
+    drawer.dispatch(drawer.v.click(h))
     return 0
   of WM_MOUSEWHEEL:
     let notches = float32(GET_WHEEL_DELTA_WPARAM(wParam)) / 120'f32
-    d.v.scrollBy(-notches * 64)
-    d.v.detailScroll = min(d.v.detailScroll, d.maxDetail)
-    d.v.hover = -1
-    d.invalidate()
+    drawer.v.scrollBy(-notches * 64)
+    drawer.v.detailScroll = min(drawer.v.detailScroll, drawer.maxDetail)
+    drawer.v.hover = -1
+    drawer.invalidate()
     return 0
   of WM_DESTROY:
     return 0
   else: discard
   DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc newDrawer*(onAction: proc (a: Action)): Drawer =
+proc newDrawer*(onAction: proc (action: Action)): Drawer =
   ## Creates the hidden window and the Direct2D/DirectWrite resources. Raises GfxError if Direct2D is missing.
   result = Drawer(v: newView(), dpi: 96, onAction: onAction)
   inst = result
   let cls = newWideCString(ClassName)
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
-  wc.style = 0
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.lpszClassName = cls
-  discard RegisterClassExW(addr wc)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
+  windowClass.style = 0
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.lpszClassName = cls
+  discard RegisterClassExW(addr windowClass)
   result.hwnd = CreateWindowExW(WS_EX_TOOLWINDOW or WS_EX_TOPMOST, cls, newWideCString("ReleaseRadar"), WS_POPUP,
-                                0, 0, 100, 100, 0, 0, wc.hInstance, nil)
+                                0, 0, 100, 100, 0, 0, windowClass.hInstance, nil)
   if result.hwnd == 0: raise newException(GfxError, "CreateWindowEx failed")
   var corner = 2'i32                    # DWMWCP_ROUND (Windows 11; ignored elsewhere)
   discard dwmSetAttr(result.hwnd, 33, addr corner, 4)
@@ -324,52 +324,52 @@ proc newDrawer*(onAction: proc (a: Action)): Drawer =
   result.fonts = makeFonts(result.dw)
   result.canvas = newCanvas(cast[pointer](result.hwnd), 100, 100, 96)
 
-proc setReleases*(d: Drawer, rels: seq[Release]) =
-  d.v.setReleases(rels)
-  if d.isVisible: d.invalidate()
+proc setReleases*(drawer: Drawer, rels: seq[Release]) =
+  drawer.v.setReleases(rels)
+  if drawer.isVisible: drawer.invalidate()
 
-proc show*(d: Drawer) =
+proc show*(drawer: Drawer) =
   trace("show begin")
   ## Places the drawer in the bottom-right corner of the work area of the monitor under the cursor.
-  QueryPerformanceCounter(cast[ptr LARGE_INTEGER](addr d.pendingOpen))
-  var pt: POINT
-  discard GetCursorPos(addr pt)
-  let mon = MonitorFromPoint(pt, MONITOR_DEFAULTTONEAREST)
-  var mi: MONITORINFO
-  mi.cbSize = DWORD(sizeof(MONITORINFO))
-  discard GetMonitorInfoW(mon, addr mi)
-  let wa = mi.rcWork
-  let moved = mon != d.shownOn          # first show, or another monitor (maybe another DPI)
+  QueryPerformanceCounter(cast[ptr LARGE_INTEGER](addr drawer.pendingOpen))
+  var point: POINT
+  discard GetCursorPos(addr point)
+  let mon = MonitorFromPoint(point, MONITOR_DEFAULTTONEAREST)
+  var monitorInfo: MONITORINFO
+  monitorInfo.cbSize = DWORD(sizeof(MONITORINFO))
+  discard GetMonitorInfoW(mon, addr monitorInfo)
+  let workArea = monitorInfo.rcWork
+  let moved = mon != drawer.shownOn          # first show, or another monitor (maybe another DPI)
   if moved:
     # park the window on that monitor first: its DPI is only known once it lives there
-    discard SetWindowPos(d.hwnd, HWND_TOPMOST, wa.right - 100, wa.bottom - 100, 100, 100, SWP_NOACTIVATE)
-    d.dpi = max(getDpiForWindow(d.hwnd), 96'u32).float32
-    d.shownOn = mon
-  let dpi = d.dpi
+    discard SetWindowPos(drawer.hwnd, HWND_TOPMOST, workArea.right - 100, workArea.bottom - 100, 100, 100, SWP_NOACTIVATE)
+    drawer.dpi = max(getDpiForWindow(drawer.hwnd), 96'u32).float32
+    drawer.shownOn = mon
+  let dpi = drawer.dpi
   let w = int32(DrawerW * dpi / 96 + 0.5)
   let h = int32(DrawerH * dpi / 96 + 0.5)
   let margin = int32(12 * dpi / 96)
-  if moved: d.canvas.resize(w.int, h.int, dpi)
-  d.v.mode = vmList
-  d.v.detailScroll = 0
-  discard SetWindowPos(d.hwnd, HWND_TOPMOST, wa.right - w - margin, wa.bottom - h - margin, w, h, SWP_SHOWWINDOW)
+  if moved: drawer.canvas.resize(w.int, h.int, dpi)
+  drawer.v.mode = vmList
+  drawer.v.detailScroll = 0
+  discard SetWindowPos(drawer.hwnd, HWND_TOPMOST, workArea.right - w - margin, workArea.bottom - h - margin, w, h, SWP_SHOWWINDOW)
   trace("SetWindowPos done")
-  discard SetForegroundWindow(d.hwnd)
+  discard SetForegroundWindow(drawer.hwnd)
   trace("SetForegroundWindow done")
-  d.invalidate()
-  discard UpdateWindow(d.hwnd)
+  drawer.invalidate()
+  discard UpdateWindow(drawer.hwnd)
   trace("show end")
 
-proc toggle*(d: Drawer) =
+proc toggle*(drawer: Drawer) =
   ## Tray click / hotkey. A click on the tray icon deactivates (hides) the drawer just before this runs;
   ## treat that as "close" instead of reopening.
-  if d.isVisible:
-    d.hide()
-  elif uint64(GetTickCount64()) - d.hiddenAt > 400:
-    d.show()
+  if drawer.isVisible:
+    drawer.hide()
+  elif uint64(GetTickCount64()) - drawer.hiddenAt > 400:
+    drawer.show()
   else:
-    d.hiddenAt = 0
+    drawer.hiddenAt = 0
 
-proc destroy*(d: Drawer) =
-  d.canvas.destroy()
-  DestroyWindow(d.hwnd)
+proc destroy*(drawer: Drawer) =
+  drawer.canvas.destroy()
+  DestroyWindow(drawer.hwnd)

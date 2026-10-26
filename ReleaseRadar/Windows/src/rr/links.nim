@@ -17,7 +17,7 @@ func diffUrl*(link, prevLink: string): string =
       return cur.base & cmp & prev.tag & "..." & cur.tag
   link
 
-func isWebUrl*(s: string): bool = s.startsWith("https://") or s.startsWith("http://")
+func isWebUrl*(text: string): bool = text.startsWith("https://") or text.startsWith("http://")
 
 func repoName*(feedUrl: string): string =
   ## "owner/repo" for GitHub release/tag feeds and GitLab tag feeds, "" for anything else. GitHub's feed titles

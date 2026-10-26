@@ -9,65 +9,65 @@ func sample(n: int): seq[Release] =
 
 suite "view":
   test "selection, scrolling and visibility":
-    var v = newView()
-    v.setReleases(sample(20))
-    check v.sel == 0
-    for _ in 1 .. 12: discard v.key(0x28)
-    check v.sel == 12
-    check v.cardRect(12).t >= listTop() - 0.01
-    check v.cardRect(12).b <= listBottom() + 0.01
-    discard v.key(0x23)                   # End
-    check v.sel == 19
-    check v.scroll == v.maxScroll
-    discard v.key(0x24)                   # Home
-    check v.sel == 0 and v.scroll == 0
+    var view = newView()
+    view.setReleases(sample(20))
+    check view.sel == 0
+    for _ in 1 .. 12: discard view.key(0x28)
+    check view.sel == 12
+    check view.cardRect(12).t >= listTop() - 0.01
+    check view.cardRect(12).b <= listBottom() + 0.01
+    discard view.key(0x23)                   # End
+    check view.sel == 19
+    check view.scroll == view.maxScroll
+    discard view.key(0x24)                   # Home
+    check view.sel == 0 and view.scroll == 0
 
   test "filters via keys and chips":
-    var v = newView()
-    v.setReleases(sample(10))
-    discard v.key(ord('1'))               # SECURITY
-    check v.shown.len == 5
-    check v.countWith(tgSecurity) == 5
-    discard v.click(Hit(kind: hkChip, index: ord(tgFeature)))
-    check v.shown.len == 10               # both filters on: union
-    discard v.key(ord('1')); discard v.key(ord('3'))
-    check v.shown.len == 10               # none on = everything
+    var view = newView()
+    view.setReleases(sample(10))
+    discard view.key(ord('1'))               # SECURITY
+    check view.shown.len == 5
+    check view.countWith(tgSecurity) == 5
+    discard view.click(Hit(kind: hkChip, index: ord(tgFeature)))
+    check view.shown.len == 10               # both filters on: union
+    discard view.key(ord('1')); discard view.key(ord('3'))
+    check view.shown.len == 10               # none on = everything
 
   test "mark seen removes the card and keeps a sensible selection":
-    var v = newView()
-    v.setReleases(sample(3))
-    discard v.key(0x28)
-    check v.selectedId == 2
-    let a = v.key(0x20)
-    check a.kind == akMarkSeen and a.id == 2
-    v.removeSelected()
-    check v.shown.len == 2
-    check v.selectedId == 3
-    v.removeSelected(); v.removeSelected()
-    check v.sel == -1
-    check v.key(0x20).kind == akNone
+    var view = newView()
+    view.setReleases(sample(3))
+    discard view.key(0x28)
+    check view.selectedId == 2
+    let action = view.key(0x20)
+    check action.kind == akMarkSeen and action.id == 2
+    view.removeSelected()
+    check view.shown.len == 2
+    check view.selectedId == 3
+    view.removeSelected(); view.removeSelected()
+    check view.sel == -1
+    check view.key(0x20).kind == akNone
 
   test "detail mode and escape":
-    var v = newView()
-    v.setReleases(sample(3))
-    check v.key(0x27).kind == akRedraw and v.mode == vmDetail
-    check v.key(0x1B).kind == akRedraw and v.mode == vmList
-    check v.key(0x1B).kind == akClose
-    check v.key(0x0D).kind == akOpen
-    check v.key(ord('D')).kind == akDiff
+    var view = newView()
+    view.setReleases(sample(3))
+    check view.key(0x27).kind == akRedraw and view.mode == vmDetail
+    check view.key(0x1B).kind == akRedraw and view.mode == vmList
+    check view.key(0x1B).kind == akClose
+    check view.key(0x0D).kind == akOpen
+    check view.key(ord('D')).kind == akDiff
 
   test "hit testing":
-    var v = newView()
-    v.setReleases(sample(3))
-    let c = v.cardRect(1)
-    check v.hit((c.l + c.r) / 2, (c.t + c.b) / 2) == Hit(kind: hkCard, index: 1)
+    var view = newView()
+    view.setReleases(sample(3))
+    let card = view.cardRect(1)
+    check view.hit((card.l + card.r) / 2, (card.t + card.b) / 2) == Hit(kind: hkCard, index: 1)
     let ch = chipRect(tgBreaking)
-    check v.hit((ch.l + ch.r) / 2, (ch.t + ch.b) / 2) == Hit(kind: hkChip, index: ord(tgBreaking))
-    check v.hit(1, DrawerH - 1).kind == hkNone
-    discard v.click(v.hit((c.l + c.r) / 2, (c.t + c.b) / 2))
-    check v.mode == vmDetail
-    let b = detailButtons()[1]
-    check v.hit((b.l + b.r) / 2, (b.t + b.b) / 2).kind == hkDiff
+    check view.hit((ch.l + ch.r) / 2, (ch.t + ch.b) / 2) == Hit(kind: hkChip, index: ord(tgBreaking))
+    check view.hit(1, DrawerH - 1).kind == hkNone
+    discard view.click(view.hit((card.l + card.r) / 2, (card.t + card.b) / 2))
+    check view.mode == vmDetail
+    let buttons = detailButtons()[1]
+    check view.hit((buttons.l + buttons.r) / 2, (buttons.t + buttons.b) / 2).kind == hkDiff
 
 suite "links":
   test "diff urls":
@@ -95,10 +95,10 @@ suite "names":
 suite "text helpers":
   test "preview flattens, cuts at a word and keeps UTF-8 intact":
     check preview("a  b\n\nc", 50) == "a b c"
-    let p = preview("alpha beta gamma delta epsilon", 14)
-    check p == "alpha beta…"
-    let u = preview("ääääääääääääääääääää ääää", 7)
-    check u.len > 0 and u.endsWith("…")
+    let shortText = preview("alpha beta gamma delta epsilon", 14)
+    check shortText == "alpha beta…"
+    let umlautText = preview("ääääääääääääääääääää ääää", 7)
+    check umlautText.len > 0 and umlautText.endsWith("…")
     check preview("", 10) == ""
 
   test "ageText":
