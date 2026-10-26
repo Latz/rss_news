@@ -17,121 +17,121 @@ const Stop = ["der", "die", "das", "und", "ein", "eine", "einer", "eines", "eine
               "the", "and", "for", "with", "that", "this", "from", "have", "will", "about", "after", "into",
               "über", "wie", "was", "wer", "wegen", "mehr", "noch", "auch", "oder", "aber", "nicht", "gegen"]
 
-proc normUrl*(u: string): string =
+proc normUrl*(url: string): string =
   ## Canonical form for dedupe: no fragment, no tracking parameters, no trailing slash on the path.
-  var s = u.strip()
-  let h = s.find('#')
-  if h >= 0: s = s[0 ..< h]
-  var path = s
+  var cleaned = url.strip()
+  let h = cleaned.find('#')
+  if h >= 0: cleaned = cleaned[0 ..< h]
+  var path = cleaned
   var query = ""
-  let q = s.find('?')
-  if q >= 0:
-    path = s[0 ..< q]
+  let queryStart = cleaned.find('?')
+  if queryStart >= 0:
+    path = cleaned[0 ..< queryStart]
     var keep: seq[string]
-    for kv in s[q + 1 .. ^1].split('&'):
-      let k = kv.split('=')[0].toLowerAscii
-      if kv.len > 0 and not (k.startsWith("utm_") or k in ["wt_mc", "at_medium", "at_campaign", "ref", "cmp", "xtor", "fbclid", "gclid"]):
-        keep.add kv
+    for pair in cleaned[queryStart + 1 .. ^1].split('&'):
+      let k = pair.split('=')[0].toLowerAscii
+      if pair.len > 0 and not (k.startsWith("utm_") or k in ["wt_mc", "at_medium", "at_campaign", "ref", "cmp", "xtor", "fbclid", "gclid"]):
+        keep.add pair
     if keep.len > 0: query = "?" & keep.join("&")
   path.strip(chars = {'/'}, leading = false) & query
 
 proc tokenize(title: string): HashSet[string] =
   var cur = ""
-  for r in title.toLower.runes:
-    if r.isAlpha or (int(r) >= 0x30 and int(r) <= 0x39): cur.add r.toUTF8
+  for rune in title.toLower.runes:
+    if rune.isAlpha or (int(rune) >= 0x30 and int(rune) <= 0x39): cur.add rune.toUTF8
     else:
       if cur.len >= 4 and cur notin Stop: result.incl cur
       cur.setLen 0
   if cur.len >= 4 and cur notin Stop: result.incl cur
 
-proc jaccard(a, b: HashSet[string]): float =
-  if a.len == 0 or b.len == 0: return 0
-  let inter = (a * b).len
-  float(inter) / float(a.len + b.len - inter)
+proc jaccard(first, second: HashSet[string]): float =
+  if first.len == 0 or second.len == 0: return 0
+  let inter = (first * second).len
+  float(inter) / float(first.len + second.len - inter)
 
-proc substance(it: RawItem): int = max(it.content.len, it.teaser.len)
+proc substance(item: RawItem): int = max(item.content.len, item.teaser.len)
 
 proc cluster*(items: seq[RawItem], seen: Table[string, int64], now: int64): seq[Candidate] =
   ## Merges the same story reported by several feeds; drops stale and already-printed items.
-  for it in items:
-    let id = articleId normUrl it.link
+  for item in items:
+    let id = articleId normUrl item.link
     if id in seen: continue
-    if it.published > 0 and now - it.published > 48 * 3600: continue
-    if substance(it) < 40: continue                              # headline-only noise
-    let tl = it.title.toLowerAscii
-    if (tl.startsWith("tagesschau ") or tl.startsWith("tagesthemen ")) and " uhr" in tl: continue   # video bulletins
-    let toks = tokenize it.title
+    if item.published > 0 and now - item.published > 48 * 3600: continue
+    if substance(item) < 40: continue                              # headline-only noise
+    let lowerTitle = item.title.toLowerAscii
+    if (lowerTitle.startsWith("tagesschau ") or lowerTitle.startsWith("tagesthemen ")) and " uhr" in lowerTitle: continue   # video bulletins
+    let toks = tokenize item.title
     var merged = false
-    for c in result.mitems:
-      if c.id == id or jaccard(c.tokens, toks) >= 0.5:
-        inc c.size
-        c.publishers.incl it.publisher
-        if substance(it) > substance(c.item):       # keep the more substantial telling
-          c.item = it
-          c.id = id
-          c.tokens = toks
+    for candidate in result.mitems:
+      if candidate.id == id or jaccard(candidate.tokens, toks) >= 0.5:
+        inc candidate.size
+        candidate.publishers.incl item.publisher
+        if substance(item) > substance(candidate.item):       # keep the more substantial telling
+          candidate.item = item
+          candidate.id = id
+          candidate.tokens = toks
         merged = true
         break
     if not merged:
-      result.add Candidate(item: it, id: id, tokens: toks, size: 1, publishers: [it.publisher].toHashSet)
+      result.add Candidate(item: item, id: id, tokens: toks, size: 1, publishers: [item.publisher].toHashSet)
 
-proc scoreOf(c: Candidate, now: int64): float32 =
-  let it = c.item
-  let ageH = if it.published > 0: max(0.0, float(now - it.published) / 3600.0) else: 12.0
+proc scoreOf(candidate: Candidate, now: int64): float32 =
+  let item = candidate.item
+  let ageH = if item.published > 0: max(0.0, float(now - item.published) / 3600.0) else: 12.0
   let recency = exp(-ageH / 10.0)
-  let coverage = min(1.0, float(c.size - 1) / 3.0)
-  let rank = 1.0 - float(it.feedRank) / float(max(it.feedSize, 1))
-  let body = min(1.0, float(substance it) / 2500.0)
-  let image = if it.imageUrl.len > 0: 1.0 else: 0.0
+  let coverage = min(1.0, float(candidate.size - 1) / 3.0)
+  let rank = 1.0 - float(item.feedRank) / float(max(item.feedSize, 1))
+  let body = min(1.0, float(substance item) / 2500.0)
+  let image = if item.imageUrl.len > 0: 1.0 else: 0.0
   float32(0.30 * recency + 0.28 * coverage + 0.17 * rank + 0.15 * body + 0.10 * image)
 
 proc select*(cands: var seq[Candidate], n: int, now: int64): seq[Candidate] =
   ## Greedy pick with a mild publisher-diversity penalty so one feed cannot own the front page.
-  for c in cands.mitems: c.score = scoreOf(c, now)
+  for candidate in cands.mitems: candidate.score = scoreOf(candidate, now)
   var pool = cands
   var perPub = initCountTable[string]()
   while result.len < n and pool.len > 0:
     var best = 0
     var bestV = -1e9'f32
-    for i, c in pool:
-      let v = c.score - 0.07'f32 * float32(perPub.getOrDefault(c.item.publisher))
-      if v > bestV: bestV = v; best = i
+    for i, candidate in pool:
+      let value = candidate.score - 0.07'f32 * float32(perPub.getOrDefault(candidate.item.publisher))
+      if value > bestV: bestV = value; best = i
     let pick = pool[best]
     pool.delete best
     perPub.inc pick.item.publisher
     result.add pick
 
-proc toArticle*(c: Candidate): Article =
-  let it = c.item
-  var teaser = cleanText it.teaser
-  var full = cleanText it.content
+proc toArticle*(candidate: Candidate): Article =
+  let item = candidate.item
+  var teaser = cleanText item.teaser
+  var full = cleanText item.content
   if full.len == 0 and teaser.len > 500: full = teaser          # long description doubles as body
   if teaser.len == 0 and full.len > 0: teaser = full.split("\n\n")[0]
   if teaser.len > 360:
     let cut = teaser.rfind(' ', 0, 340)
     teaser = teaser[0 ..< max(cut, 1)] & "…"
-  let de = looksGerman(it.title & " " & teaser & " " & full)
-  Article(id: c.id, title: typography(it.title, de), author: it.author, teaser: typography(teaser, de),
-          fullContent: typography(full, de), url: normUrl it.link, publisher: it.publisher,
-          imageUrl: it.imageUrl, publishedAt: it.published, score: c.score, category: it.category)
+  let german = looksGerman(item.title & " " & teaser & " " & full)
+  Article(id: candidate.id, title: typography(item.title, german), author: item.author, teaser: typography(teaser, german),
+          fullContent: typography(full, german), url: normUrl item.link, publisher: item.publisher,
+          imageUrl: item.imageUrl, publishedAt: item.published, score: candidate.score, category: item.category)
 
 proc dropSharedParagraphs*(arts: var seq[Article]) =
   ## Page extraction sometimes grabs site-wide boxes (news tickers, footers). A paragraph that shows up
   ## in two or more different articles is boilerplate by definition: remove it everywhere.
-  proc key(p: string): string = p.toLowerAscii[0 ..< min(p.len, 70)]
+  proc key(text: string): string = text.toLowerAscii[0 ..< min(text.len, 70)]
   var count = initCountTable[string]()
-  for a in arts:
+  for article in arts:
     var seenHere: seq[string]
-    for p in a.fullContent.split("\n\n"):
-      let k = key p
-      if p.len > 30 and k notin seenHere:
+    for text in article.fullContent.split("\n\n"):
+      let k = key text
+      if text.len > 30 and k notin seenHere:
         seenHere.add k
         count.inc k
-  for a in arts.mitems:
+  for article in arts.mitems:
     var keep: seq[string]
-    for p in a.fullContent.split("\n\n"):
-      if p.len <= 30 or count.getOrDefault(key p) < 2: keep.add p
-    a.fullContent = keep.join("\n\n")
+    for text in article.fullContent.split("\n\n"):
+      if text.len <= 30 or count.getOrDefault(key text) < 2: keep.add text
+    article.fullContent = keep.join("\n\n")
 
 proc assignRoles*(picks: seq[Article], maxItems: int): tuple[order: seq[string], arts: Table[string, Article]] =
   ## Lead = best story (preferring one with a picture among the top three), features = the two most
@@ -153,31 +153,31 @@ proc assignRoles*(picks: seq[Article], maxItems: int): tuple[order: seq[string],
   if lead < 0 and left.len > 0: lead = 0
   var leadA: seq[Article]
   if lead >= 0:
-    var a = left[lead]
-    a.role = roleLeadStory
-    leadA.add a
+    var article = left[lead]
+    article.role = roleLeadStory
+    leadA.add article
     left.delete lead
   # features: longest bodies among the remaining top 12
   var featIdx: seq[int]
   var lenIdx: seq[(int, int)]
   for i in 0 ..< min(12, left.len): lenIdx.add (left[i].fullContent.len, i)
-  lenIdx.sort(proc(a, b: (int, int)): int = cmp(b[0], a[0]))
+  lenIdx.sort(proc(article, right: (int, int)): int = cmp(right[0], article[0]))
   for (l, i) in lenIdx:
     if l >= 2200 and featIdx.len < 2: featIdx.add i
   var features, secondary, briefs: seq[Article]
   let secMax = if maxItems >= 20: 8 else: 6
   for i, a0 in left:
-    var a = a0
+    var article = a0
     if i in featIdx:
-      a.role = roleFeature
-      features.add a
-    elif secondary.len < secMax and (a.fullContent.len >= 500 or a.teaser.len >= 200):
-      a.role = roleSecondary
-      secondary.add a
+      article.role = roleFeature
+      features.add article
+    elif secondary.len < secMax and (article.fullContent.len >= 500 or article.teaser.len >= 200):
+      article.role = roleSecondary
+      secondary.add article
     else:
-      a.role = roleBrief
-      briefs.add a
+      article.role = roleBrief
+      briefs.add article
   for grp in [leadA, secondary, features, briefs]:
-    for a in grp:
-      result.order.add a.id
-      result.arts[a.id] = a
+    for article in grp:
+      result.order.add article.id
+      result.arts[article.id] = article

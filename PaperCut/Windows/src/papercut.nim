@@ -53,8 +53,8 @@ type
     trimPending: bool           # trim the working set once the next paint has finished
 
 proc cMalloc(n: csize_t): pointer {.importc: "malloc", header: "<stdlib.h>".}
-proc cCalloc(n, sz: csize_t): pointer {.importc: "calloc", header: "<stdlib.h>".}
-proc cFree(p: pointer) {.importc: "free", header: "<stdlib.h>".}
+proc cCalloc(n, size: csize_t): pointer {.importc: "calloc", header: "<stdlib.h>".}
+proc cFree(memory: pointer) {.importc: "free", header: "<stdlib.h>".}
 
 type
   ## Nim's allocator is thread-local: anything a thread allocates with it is released when that thread
@@ -78,13 +78,13 @@ var perfLines: seq[string]
 
 proc procAgeMs(): float =
   ## Milliseconds since this process was created (includes loader time before main()).
-  var c, e, k, u: FILETIME
+  var c, eased, k, u: FILETIME
   var n: FILETIME
-  GetProcessTimes(GetCurrentProcess(), addr c, addr e, addr k, addr u)
+  GetProcessTimes(GetCurrentProcess(), addr c, addr eased, addr k, addr u)
   GetSystemTimeAsFileTime(addr n)
-  let cc = (int64(c.dwHighDateTime) shl 32) or int64(c.dwLowDateTime)
-  let nn = (int64(n.dwHighDateTime) shl 32) or int64(n.dwLowDateTime)
-  float(nn - cc) / 10000.0
+  let ticks = (int64(c.dwHighDateTime) shl 32) or int64(c.dwLowDateTime)
+  let nowTicks = (int64(n.dwHighDateTime) shl 32) or int64(n.dwLowDateTime)
+  float(nowTicks - ticks) / 10000.0
 
 proc workingSetKb(): int =
   var pmc: PROCESS_MEMORY_COUNTERS
@@ -98,27 +98,27 @@ proc mark(name: string) =
 proc ms(since: MonoTime): float = float((getMonoTime() - since).inNanoseconds) / 1e6
 proc nowUnix(): int64 = getTime().toUnix
 
-proc pickFont(dw: Com, cands: openArray[string]): string =
-  for c in cands:
-    if hasFont(dw, c): return c
+proc pickFont(dwrite: Com, cands: openArray[string]): string =
+  for cand in cands:
+    if hasFont(dwrite, cand): return cand
   cands[^1]
 
 proc doneIndex(): int = app.pages.len
 proc invalidate() = InvalidateRect(app.hwnd, nil, FALSE)
 
 # ------------------------------------------------------------------ worker thread
-proc workerMain(a: JobArg) {.thread.} =
+proc workerMain(args: JobArg) {.thread.} =
   discard CoInitializeEx(nil, COINIT_MULTITHREADED)
   var ok = false
   try:
-    let s = loadSettings()
-    var st = loadState()
-    ok = generate(s, st, a.id, EditionType(a.typ))
-    saveState st
+    let settings = loadSettings()
+    var state = loadState()
+    ok = generate(settings, state, args.id, EditionType(args.typ))
+    saveState state
   except CatchableError:
     ok = false
   CoUninitialize()
-  PostMessageW(HWND(a.hwnd), WM_APP_DONE, WPARAM(if ok: 1 else: 0), 0)
+  PostMessageW(HWND(args.hwnd), WM_APP_DONE, WPARAM(if ok: 1 else: 0), 0)
 
 proc startWorker(id: string, typ: EditionType) =
   if app.workerBusy or app.demoMode: return
@@ -127,22 +127,22 @@ proc startWorker(id: string, typ: EditionType) =
   invalidate()
 
 # ------------------------------------------------------------------ background image decoding
-proc decodeMain(a: DecodeArg) {.thread.} =
+proc decodeMain(args: DecodeArg) {.thread.} =
   discard CoInitializeEx(nil, COINIT_MULTITHREADED)
-  let res = cast[ptr DecodeRes](a.res)
+  let res = cast[ptr DecodeRes](args.res)
   var ok = false
   try:
-    let d = decodePixels(readFile(imagePath(a.edId, a.artId)), a.maxW)
-    if d.w > 0:
-      res.pix = cMalloc(csize_t d.pix.len)
-      copyMem(res.pix, unsafeAddr d.pix[0], d.pix.len)
-      res.w = d.w
-      res.h = d.h
+    let decoded = decodePixels(readFile(imagePath(args.edId, args.artId)), args.maxW)
+    if decoded.w > 0:
+      res.pix = cMalloc(csize_t decoded.pix.len)
+      copyMem(res.pix, unsafeAddr decoded.pix[0], decoded.pix.len)
+      res.w = decoded.w
+      res.h = decoded.h
       ok = true
   except CatchableError: discard
   res.state.store(if ok: 1'i32 else: 2'i32, moRelease)
   CoUninitialize()
-  PostMessageW(HWND(a.hwnd), WM_APP_IMG, 0, 0)
+  PostMessageW(HWND(args.hwnd), WM_APP_IMG, 0, 0)
 
 proc prefetchImage(artId: string, maxW: int) =
   if app.demoMode or app.ed.id.len == 0 or app.r.hasImage(artId): return
@@ -151,9 +151,9 @@ proc prefetchImage(artId: string, maxW: int) =
   let res = cast[ptr DecodeRes](cCalloc(1, csize_t sizeof(DecodeRes)))
   res.state.store(0'i32)
   decodeRes[key] = res
-  let t = create(Thread[DecodeArg])
-  createThread(t[], decodeMain, (app.ed.id, artId, maxW, int(app.hwnd), cast[int](res)))
-  decodeThreads.add t
+  let thread = create(Thread[DecodeArg])
+  createThread(thread[], decodeMain, (app.ed.id, artId, maxW, int(app.hwnd), cast[int](res)))
+  decodeThreads.add thread
 
 proc freeDecoded(res: ptr DecodeRes) =
   if res.pix != nil: cFree res.pix
@@ -162,45 +162,45 @@ proc freeDecoded(res: ptr DecodeRes) =
 proc dropDecoded() =
   ## Free finished-but-unused results (edition changed). Still-running ones are left to finish.
   var gone: seq[string]
-  for k, r in decodeRes:
-    if r.state.load(moAcquire) != 0:
-      freeDecoded r
+  for k, entry in decodeRes:
+    if entry.state.load(moAcquire) != 0:
+      freeDecoded entry
       gone.add k
   for k in gone: decodeRes.del k
 
 proc prefetchPage(i: int) =
   if i < 0 or i >= app.pages.len: return
-  for sl in app.pages[i].slots:
-    if sl.kind == skImage: prefetchImage(sl.articleId, int(sl.rect[2] * 1.5'f32))
+  for slot in app.pages[i].slots:
+    if slot.kind == skImage: prefetchImage(slot.articleId, int(slot.rect[2] * 1.5'f32))
 
 proc reapDecodeThreads() =
   var keep: seq[ptr Thread[DecodeArg]]
-  for t in decodeThreads:
-    if running(t[]): keep.add t
+  for thread in decodeThreads:
+    if running(thread[]): keep.add thread
     else:
-      joinThread(t[])
-      dealloc t
+      joinThread(thread[])
+      dealloc thread
   decodeThreads = keep
 
 # ------------------------------------------------------------------ images
-proc demoImage(rt: Com, id: string, maxW: int): ImageEntry =
+proc demoImage(renderTarget: Com, id: string, maxW: int): ImageEntry =
   ## Procedural "photograph": diagonal gradient + soft bands, hue derived from the article id.
   const W = 640
   const H = 360
   var h = 0
-  for c in id: h = (h * 31 + ord(c)) and 0xFFFF
+  for character in id: h = (h * 31 + ord(character)) and 0xFFFF
   var px = newSeq[uint32](W * H)
   for y in 0 ..< H:
     for x in 0 ..< W:
-      let t = (float(x) / W + float(y) / H) / 2
+      let blend = (float(x) / W + float(y) / H) / 2
       let band = 0.5 + 0.5 * sin(float(x + y * 2) / 38.0 + float(h mod 7))
-      let r = uint32(clamp(60 + 120 * t + 40 * band + float(h mod 50), 0, 255))
-      let g = uint32(clamp(80 + 90 * (1 - t) + 30 * band + float((h div 3) mod 40), 0, 255))
-      let b = uint32(clamp(100 + 80 * t * (1 - t) * 4 + float((h div 7) mod 60), 0, 255))
-      px[y * W + x] = 0xFF000000'u32 or (r shl 16) or (g shl 8) or b
-  (rawBitmap(rt, W, H, addr px[0]), W, H)
+      let red = uint32(clamp(60 + 120 * blend + 40 * band + float(h mod 50), 0, 255))
+      let green = uint32(clamp(80 + 90 * (1 - blend) + 30 * band + float((h div 3) mod 40), 0, 255))
+      let blue = uint32(clamp(100 + 80 * blend * (1 - blend) * 4 + float((h div 7) mod 60), 0, 255))
+      px[y * W + x] = 0xFF000000'u32 or (red shl 16) or (green shl 8) or blue
+  (rawBitmap(renderTarget, W, H, addr px[0]), W, H)
 
-proc diskImage(rt: Com, aid: string, maxW: int): ImageEntry =
+proc diskImage(renderTarget: Com, aid: string, maxW: int): ImageEntry =
   ## Uses a finished (or in-flight) background decode when there is one; otherwise decodes right here.
   let key = app.ed.id & "/" & aid
   if key in decodeRes:
@@ -209,14 +209,14 @@ proc diskImage(rt: Com, aid: string, maxW: int): ImageEntry =
     while res.state.load(moAcquire) == 0 and spins < 3000:
       Sleep(1)
       inc spins
-    let st = res.state.load(moAcquire)
-    if st != 0:
+    let state = res.state.load(moAcquire)
+    if state != 0:
       decodeRes.del key
       var r: ImageEntry = (nil, 0, 0)
-      if st == 1: r = (rawBitmap(rt, res.w, res.h, res.pix), res.w, res.h)
+      if state == 1: r = (rawBitmap(renderTarget, res.w, res.h, res.pix), res.w, res.h)
       freeDecoded res
       return r
-  try: decodeBitmap(rt, readFile(imagePath(app.ed.id, aid)), maxW)
+  try: decodeBitmap(renderTarget, readFile(imagePath(app.ed.id, aid)), maxW)
   except CatchableError: (nil, 0, 0)
 
 # ------------------------------------------------------------------ view / edition handling
@@ -306,18 +306,18 @@ proc schedTick() =
   KillTimer(app.hwnd, TimerSched)
   let now = nowUnix()
   refreshArchive()
-  let p = plan(now, app.settings, listEditionIds())
+  let currentPlan = plan(now, app.settings, listEditionIds())
   # delivery: a newer published edition than the one on screen
-  if p.currentId.len > 0 and p.currentId != app.ed.id:
-    let newer = app.ed.id.len == 0 or app.archive.find(p.currentId) < app.archive.find(app.ed.id)
-    if app.ed.id.len == 0: loadView p.currentId
-    elif newer and p.currentId != app.pending:
-      app.pending = p.currentId
+  if currentPlan.currentId.len > 0 and currentPlan.currentId != app.ed.id:
+    let newer = app.ed.id.len == 0 or app.archive.find(currentPlan.currentId) < app.archive.find(app.ed.id)
+    if app.ed.id.len == 0: loadView currentPlan.currentId
+    elif newer and currentPlan.currentId != app.pending:
+      app.pending = currentPlan.currentId
       invalidate()
   # generation
-  if not app.workerBusy and p.generate.len > 0 and now >= app.retryAt:
-    startWorker(p.generate[0].id, p.generate[0].typ)
-  armTimer(if app.retryAt > now and p.generate.len > 0: min(p.nextWake, app.retryAt) else: p.nextWake)
+  if not app.workerBusy and currentPlan.generate.len > 0 and now >= app.retryAt:
+    startWorker(currentPlan.generate[0].id, currentPlan.generate[0].typ)
+  armTimer(if app.retryAt > now and currentPlan.generate.len > 0: min(currentPlan.nextWake, app.retryAt) else: currentPlan.nextWake)
 
 proc requestSpecial() =
   if app.demoMode: return
@@ -325,13 +325,13 @@ proc requestSpecial() =
     app.note = "Die Presse läuft bereits …"
     invalidate()
     return
-  let st = loadState()
-  let waitUntil = st.lastManualAt + int64(app.settings.manualCooldownMinutes) * 60
+  let state = loadState()
+  let waitUntil = state.lastManualAt + int64(app.settings.manualCooldownMinutes) * 60
   if nowUnix() < waitUntil:
     app.note = "Nächste Sonderausgabe möglich ab " & fromUnix(waitUntil).local.format("HH:mm") & " Uhr"
     invalidate()
     return
-  var st2 = st
+  var st2 = state
   st2.lastManualAt = nowUnix()
   saveState st2
   app.note = "Sonderausgabe wird gedruckt …"
@@ -354,53 +354,53 @@ proc goTo(n: int) =
   SetTimer(app.hwnd, TimerAnim, 15, nil)
   invalidate()
 
-proc drawIdx(i: int, ox: float32) =
-  if i < app.pages.len: app.r.drawPage(i, app.pages[i], ox, float32 app.W, float32 app.H)
+proc drawIdx(i: int, offsetX: float32) =
+  if i < app.pages.len: app.r.drawPage(i, app.pages[i], offsetX, float32 app.W, float32 app.H)
   else:
-    let d = doneTexts()
-    app.r.drawDone(ox, float32 app.W, float32 app.H, d.title, d.sub, d.hint)
+    let texts = doneTexts()
+    app.r.drawDone(offsetX, float32 app.W, float32 app.H, texts.title, texts.sub, texts.hint)
 
 proc ease(t: float): float = t * t * (3 - 2 * t)
 
 var animFrames: seq[float]
 
 proc paint() =
-  let rt = app.r.rt
-  if rt == nil: return
-  let tp = getMonoTime()
+  let renderTarget = app.r.rt
+  if renderTarget == nil: return
+  let started = getMonoTime()
   defer:
-    if perfOn and app.animating: animFrames.add ms(tp)
-  rt.beginDraw()
+    if perfOn and app.animating: animFrames.add ms(started)
+  renderTarget.beginDraw()
   let W = float32 app.W
   if app.animating:
     let t = min(1.0, float(int64(GetTickCount64()) - app.animStart) / FlipMs)
-    let e = float32 ease(t)
+    let eased = float32 ease(t)
     let dir = if app.animTo > app.animFrom: 1 else: -1
-    drawIdx(app.animFrom, -float32(dir) * e * W)
-    drawIdx(app.animTo, float32(dir) * (1 - e) * W)
+    drawIdx(app.animFrom, -float32(dir) * eased * W)
+    drawIdx(app.animTo, float32(dir) * (1 - eased) * W)
     if t < 1.0:
-      if dir > 0: app.r.drawShadow(W * (1 - e), -1, float32 app.H)
-      else: app.r.drawShadow(W * e, 1, float32 app.H)
+      if dir > 0: app.r.drawShadow(W * (1 - eased), -1, float32 app.H)
+      else: app.r.drawShadow(W * eased, 1, float32 app.H)
   else:
     drawIdx(app.cur, 0)
   app.r.bannerRect = [0'f32, 0, 0, 0]
-  let bt = bannerText()
-  if bt.len > 0: app.r.drawBanner(bt, W)
-  let hr = rt.endDraw()
-  if hr == HRESULT(0x8899000C'i32):       # D2DERR_RECREATE_TARGET
-    release rt
+  let text = bannerText()
+  if text.len > 0: app.r.drawBanner(text, W)
+  let drawResult = renderTarget.endDraw()
+  if drawResult == HRESULT(0x8899000C'i32):       # D2DERR_RECREATE_TARGET
+    release renderTarget
     app.r.rt = nil
 
 proc finishAnim() =
   if perfOn and animFrames.len > 0:
     var sum = 0.0
     var mx = 0.0
-    for f in animFrames:
-      sum += f
-      mx = max(mx, f)
-    var f = open(getAppDir() / "perf-anim.txt", fmAppend)
-    f.writeLine "flip: ", animFrames.len, " frames, avg paint ", sum / float(animFrames.len), " ms, max ", mx, " ms"
-    f.close()
+    for frame in animFrames:
+      sum += frame
+      mx = max(mx, frame)
+    var frame = open(getAppDir() / "perf-anim.txt", fmAppend)
+    frame.writeLine "flip: ", animFrames.len, " frames, avg paint ", sum / float(animFrames.len), " ms, max ", mx, " ms"
+    frame.close()
     animFrames.setLen 0
   KillTimer(app.hwnd, TimerAnim)
   app.animating = false
@@ -422,8 +422,8 @@ proc articleAt(x, y: int): string =
   app.r.hit(app.pages[app.cur], float32 x, float32 y)
 
 proc inBanner(x, y: int): bool =
-  let b = app.r.bannerRect
-  b[2] > 0 and float32(x) >= b[0] and float32(x) <= b[0] + b[2] and float32(y) >= b[1] and float32(y) <= b[1] + b[3]
+  let banner = app.r.bannerRect
+  banner[2] > 0 and float32(x) >= banner[0] and float32(x) <= banner[0] + banner[2] and float32(y) >= banner[1] and float32(y) <= banner[1] + banner[3]
 
 proc stepArchive(older: bool) =
   ## Ctrl+Left / Ctrl+Right: move through past editions.
@@ -434,35 +434,35 @@ proc stepArchive(older: bool) =
 
 proc saveShot(path: string) =
   ## Client-area screen grab to a 24-bit BMP (verification aid for `--shot`).
-  var rc: RECT
-  GetClientRect(app.hwnd, addr rc)
-  var pt = POINT(x: 0, y: 0)
-  ClientToScreen(app.hwnd, addr pt)
-  let w = int(rc.right)
-  let h = int(rc.bottom)
+  var rect: RECT
+  GetClientRect(app.hwnd, addr rect)
+  var point = POINT(x: 0, y: 0)
+  ClientToScreen(app.hwnd, addr point)
+  let w = int(rect.right)
+  let h = int(rect.bottom)
   let sdc = GetDC(0)
   let mdc = CreateCompatibleDC(sdc)
-  var bi: BITMAPINFO
-  bi.bmiHeader.biSize = DWORD sizeof(BITMAPINFOHEADER)
-  bi.bmiHeader.biWidth = LONG w
-  bi.bmiHeader.biHeight = LONG(-h)
-  bi.bmiHeader.biPlanes = 1
-  bi.bmiHeader.biBitCount = 24
+  var bitmapInfo: BITMAPINFO
+  bitmapInfo.bmiHeader.biSize = DWORD sizeof(BITMAPINFOHEADER)
+  bitmapInfo.bmiHeader.biWidth = LONG w
+  bitmapInfo.bmiHeader.biHeight = LONG(-h)
+  bitmapInfo.bmiHeader.biPlanes = 1
+  bitmapInfo.bmiHeader.biBitCount = 24
   var bits: pointer
-  let dib = CreateDIBSection(mdc, addr bi, DIB_RGB_COLORS, addr bits, 0, 0)
+  let dib = CreateDIBSection(mdc, addr bitmapInfo, DIB_RGB_COLORS, addr bits, 0, 0)
   let old = SelectObject(mdc, dib)
-  BitBlt(mdc, 0, 0, int32 w, int32 h, sdc, pt.x, pt.y, SRCCOPY or CAPTUREBLT)
+  BitBlt(mdc, 0, 0, int32 w, int32 h, sdc, point.x, point.y, SRCCOPY or CAPTUREBLT)
   let stride = ((w * 3 + 3) div 4) * 4
-  var f = open(path, fmWrite)
-  var fh: array[14, byte]
+  var file = open(path, fmWrite)
+  var fileHeader: array[14, byte]
   let size = 54 + stride * h
-  fh[0] = byte 'B'; fh[1] = byte 'M'
-  for i in 0 .. 3: fh[2 + i] = byte((size shr (8 * i)) and 0xFF)
-  fh[10] = 54
-  discard f.writeBuffer(addr fh[0], 14)
-  discard f.writeBuffer(addr bi.bmiHeader, sizeof(BITMAPINFOHEADER))
-  discard f.writeBuffer(bits, stride * h)
-  f.close()
+  fileHeader[0] = byte 'B'; fileHeader[1] = byte 'M'
+  for i in 0 .. 3: fileHeader[2 + i] = byte((size shr (8 * i)) and 0xFF)
+  fileHeader[10] = 54
+  discard file.writeBuffer(addr fileHeader[0], 14)
+  discard file.writeBuffer(addr bitmapInfo.bmiHeader, sizeof(BITMAPINFOHEADER))
+  discard file.writeBuffer(bits, stride * h)
+  file.close()
   SelectObject(mdc, old)
   DeleteObject(dib)
   DeleteDC(mdc)
@@ -470,21 +470,21 @@ proc saveShot(path: string) =
 
 var msgLog: File
 
-proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
+proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   if perfOn and perfDone and msg != 0x0020 and msg != 0x0084:      # skip SETCURSOR / NCHITTEST noise
     if msgLog.isNil: msgLog = open(getAppDir() / "perf-msgs.txt", fmAppend)
-    msgLog.writeLine int(procAgeMs()), " msg=0x", toHex(int(msg), 4), " wp=", int(wp)
+    msgLog.writeLine int(procAgeMs()), " msg=0x", toHex(int(msg), 4), " wp=", int(wParam)
     msgLog.flushFile()
   case msg
   of WM_PAINT:
-    var ps: PAINTSTRUCT
+    var paintStruct: PAINTSTRUCT
     if not perfDone: mark "paint-start"
-    BeginPaint(hwnd, addr ps)
+    BeginPaint(hwnd, addr paintStruct)
     if app.r.rt == nil:
       app.r.rt = createHwndTarget(app.r.factory, hwnd, app.W, app.H)     # device lost: rebuild
     paint()
     if not perfDone: mark "paint-drawn"
-    EndPaint(hwnd, addr ps)
+    EndPaint(hwnd, addr paintStruct)
     if app.trimPending and not app.animating:
       # idle between page turns: hand untouched pages back to the OS (they fault back in on demand)
       app.trimPending = false
@@ -496,12 +496,12 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     return 0
   of WM_ERASEBKGND: return 1
   of WM_SIZE:
-    if wp != SIZE_MINIMIZED:
-      let nw = int(LOWORD(lp))
-      let nh = int(HIWORD(lp))
-      if nw == app.W and nh == app.H: return 0           # ShowWindow & co. repeat the size: nothing to do
-      app.W = nw
-      app.H = nh
+    if wParam != SIZE_MINIMIZED:
+      let newWidth = int(LOWORD(lParam))
+      let newHeight = int(HIWORD(lParam))
+      if newWidth == app.W and newHeight == app.H: return 0           # ShowWindow & co. repeat the size: nothing to do
+      app.W = newWidth
+      app.H = newHeight
       if app.r.rt != nil: app.r.rt.resize(app.W, app.H)
       if not app.inSizeMove and app.pages.len > 0: relayout()
       else: invalidate()
@@ -512,20 +512,20 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     if app.laidW != app.W or app.laidH != app.H: relayout()
     return 0
   of WM_DPICHANGED:
-    let rc = cast[ptr RECT](lp)
-    SetWindowPos(hwnd, 0, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER or SWP_NOACTIVATE)
+    let rect = cast[ptr RECT](lParam)
+    SetWindowPos(hwnd, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
     applyScale()
     relayout()
     return 0
   of WM_TIMER:
-    if wp == TimerAnim:
+    if wParam == TimerAnim:
       if int64(GetTickCount64()) - app.animStart >= FlipMs:
         paint()
         finishAnim()
       else: invalidate()
-    elif wp == TimerSched:
+    elif wParam == TimerSched:
       schedTick()
-    elif wp == TimerShot:
+    elif wParam == TimerShot:
       KillTimer(hwnd, TimerShot)
       saveShot(app.shotPath)
       PostQuitMessage(0)
@@ -534,7 +534,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     if app.workerBusy:
       joinThread(workerThread)
       app.workerBusy = false
-    app.lastFail = wp == 0
+    app.lastFail = wParam == 0
     app.source = loadState().lastSource
     if app.lastFail: app.retryAt = nowUnix() + RetrySecs
     if app.note.startsWith("Sonderausgabe"):
@@ -550,11 +550,11 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     schedTick()
     return 0
   of WM_POWERBROADCAST:
-    if int(wp) == PBT_APMRESUMEAUTOMATIC: PostMessageW(hwnd, WM_APP_TICK, 0, 0)
+    if int(wParam) == PBT_APMRESUMEAUTOMATIC: PostMessageW(hwnd, WM_APP_TICK, 0, 0)
     return 1
   of WM_KEYDOWN:
     let ctrl = (GetKeyState(VK_CONTROL) and 0x8000) != 0
-    case int(wp)
+    case int(wParam)
     of VK_SPACE, VK_NEXT, VK_DOWN: goTo(app.cur + 1)
     of VK_RIGHT:
       if ctrl: stepArchive(false) else: goTo(app.cur + 1)
@@ -577,17 +577,17 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     else: discard
     return 0
   of WM_CHAR:
-    if wp == ord('['): stepArchive(true)
-    elif wp == ord(']'): stepArchive(false)
+    if wParam == ord('['): stepArchive(true)
+    elif wParam == ord(']'): stepArchive(false)
     return 0
   of WM_MOUSEWHEEL:
     # anti-scroll: one notch = one page turn
-    let d = int16(HIWORD(wp))
-    if d < 0: goTo(app.cur + 1) elif d > 0: goTo(app.cur - 1)
+    let delta = int16(HIWORD(wParam))
+    if delta < 0: goTo(app.cur + 1) elif delta > 0: goTo(app.cur - 1)
     return 0
   of WM_LBUTTONUP:
-    let x = int(GET_X_LPARAM(lp))
-    let y = int(GET_Y_LPARAM(lp))
+    let x = int(GET_X_LPARAM(lParam))
+    let y = int(GET_Y_LPARAM(lParam))
     if inBanner(x, y):
       if app.pending.len > 0: loadView app.pending
       else:
@@ -599,31 +599,31 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     else: goTo(app.cur + 1)
     return 0
   of WM_SETCURSOR:
-    var p: POINT
-    GetCursorPos(addr p)
-    ScreenToClient(hwnd, addr p)
-    if LOWORD(lp) == HTCLIENT and (articleAt(int p.x, int p.y).len > 0 or inBanner(int p.x, int p.y)):
+    var point: POINT
+    GetCursorPos(addr point)
+    ScreenToClient(hwnd, addr point)
+    if LOWORD(lParam) == HTCLIENT and (articleAt(int point.x, int point.y).len > 0 or inBanner(int point.x, int point.y)):
       SetCursor(LoadCursor(0, IDC_HAND))
       return 1
   of WM_DESTROY:
     PostQuitMessage(0)
     return 0
   else: discard
-  DefWindowProcW(hwnd, msg, wp, lp)
+  DefWindowProcW(hwnd, msg, wParam, lParam)
 
 proc installTasks() =
   ## Registers two daily Windows tasks that run `papercut.exe --generate` shortly before each edition,
   ## so editions are ready even when the reader window is not open.
-  let s = loadSettings()
+  let settings = loadSettings()
   let exe = getAppFilename()
-  for (name, hm) in [("Papercut Morgen", s.morningTime), ("Papercut Abend", s.eveningTime)]:
+  for (name, hm) in [("Papercut Morgen", settings.morningTime), ("Papercut Abend", settings.eveningTime)]:
     let p = hm.split(':')
-    var mins = parseInt(p[0]) * 60 + parseInt(p[1]) - s.leadMinutes
+    var mins = parseInt(p[0]) * 60 + parseInt(p[1]) - settings.leadMinutes
     mins = (mins + 1440) mod 1440
-    let at = align($(mins div 60), 2, '0') & ":" & align($(mins mod 60), 2, '0')
-    let cmd = "schtasks /Create /F /SC DAILY /ST " & at & " /TN \"" & name & "\" /TR \"\\\"" & exe & "\\\" --generate\""
-    let (o, code) = execCmdEx(cmd)
-    logLine "install-task " & name & " @" & at & " -> " & $code & " " & o.strip()
+    let timeText = align($(mins div 60), 2, '0') & ":" & align($(mins mod 60), 2, '0')
+    let cmd = "schtasks /Create /F /SC DAILY /ST " & timeText & " /TN \"" & name & "\" /TR \"\\\"" & exe & "\\\" --generate\""
+    let (output, code) = execCmdEx(cmd)
+    logLine "install-task " & name & " @" & timeText & " -> " & $code & " " & output.strip()
 
 proc main() =
   var w = 1360
@@ -659,10 +659,10 @@ proc main() =
     of "--generate":
       # headless: build whatever the calendar says is missing, then exit (used by the scheduled tasks)
       discard CoInitializeEx(nil, COINIT_MULTITHREADED)
-      let s = loadSettings()
-      var st = loadState()
-      for sl in plan(nowUnix(), s, listEditionIds()).generate: discard generate(s, st, sl.id, sl.typ)
-      saveState st
+      let settings = loadSettings()
+      var state = loadState()
+      for slot in plan(nowUnix(), settings, listEditionIds()).generate: discard generate(settings, state, slot.id, slot.typ)
+      saveState state
       return
     of "--install-task":
       installTasks()
@@ -681,27 +681,27 @@ proc main() =
                     sans: pickFont(app.dw, ["Segoe UI", "Arial"]))
 
   mark "fonts-ready"
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT sizeof(WNDCLASSEXW)
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursor(0, IDC_ARROW)
-  wc.lpszClassName = newWideCString("PapercutWnd")
-  RegisterClassExW(addr wc)
-  var rc = RECT(left: 0, top: 0, right: LONG w, bottom: LONG h)
-  AdjustWindowRect(addr rc, WS_OVERLAPPEDWINDOW, FALSE)
-  var wa: RECT
-  SystemParametersInfoW(SPI_GETWORKAREA, 0, addr wa, 0)
-  let ww = min(rc.right - rc.left, wa.right - wa.left)
-  let wh = min(rc.bottom - rc.top, wa.bottom - wa.top)
-  app.hwnd = CreateWindowExW(0, wc.lpszClassName, newWideCString("Papercut"), WS_OVERLAPPEDWINDOW,
-    wa.left + (wa.right - wa.left - ww) div 2, wa.top + (wa.bottom - wa.top - wh) div 2, ww, wh,
-    0, 0, wc.hInstance, nil)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT sizeof(WNDCLASSEXW)
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.lpszClassName = newWideCString("PapercutWnd")
+  RegisterClassExW(addr windowClass)
+  var rect = RECT(left: 0, top: 0, right: LONG w, bottom: LONG h)
+  AdjustWindowRect(addr rect, WS_OVERLAPPEDWINDOW, FALSE)
+  var workArea: RECT
+  SystemParametersInfoW(SPI_GETWORKAREA, 0, addr workArea, 0)
+  let windowWidth = min(rect.right - rect.left, workArea.right - workArea.left)
+  let windowHeight = min(rect.bottom - rect.top, workArea.bottom - workArea.top)
+  app.hwnd = CreateWindowExW(0, windowClass.lpszClassName, newWideCString("Papercut"), WS_OVERLAPPEDWINDOW,
+    workArea.left + (workArea.right - workArea.left - windowWidth) div 2, workArea.top + (workArea.bottom - workArea.top - windowHeight) div 2, windowWidth, windowHeight,
+    0, 0, windowClass.hInstance, nil)
   mark "window-created"
-  var cr: RECT
-  GetClientRect(app.hwnd, addr cr)
-  app.W = int cr.right
-  app.H = int cr.bottom
+  var clientRect: RECT
+  GetClientRect(app.hwnd, addr clientRect)
+  app.W = int clientRect.right
+  app.H = int clientRect.bottom
   app.scale = float32(getDpiForWnd(app.hwnd)) / 96
   app.r = newRenderer(app.hwnd, app.W, app.H, app.dw, app.scale, app.fonts, app.settings.dark)
 
@@ -723,15 +723,15 @@ proc main() =
   prefetchPage(app.cur)
   updateTitle()
   if wantDump:
-    var f = open(getAppDir() / "papercut-layout.txt", fmWrite)
-    f.writeLine "client ", app.W, "x", app.H, " scale ", app.scale
-    f.writeLine "pages ", app.pages.len, " layout(first) ", app.layoutMs, " ms cached=", app.layoutCached
+    var file = open(getAppDir() / "papercut-layout.txt", fmWrite)
+    file.writeLine "client ", app.W, "x", app.H, " scale ", app.scale
+    file.writeLine "pages ", app.pages.len, " layout(first) ", app.layoutMs, " ms cached=", app.layoutCached
     relayout()
-    f.writeLine "layout(second) ", app.layoutMs, " ms"
+    file.writeLine "layout(second) ", app.layoutMs, " ms"
     relayout()
-    f.writeLine "layout(third) ", app.layoutMs, " ms"
-    for p in app.pages: f.writeLine "page ", p.pageNumber, " slots ", p.slots.len
-    f.close()
+    file.writeLine "layout(third) ", app.layoutMs, " ms"
+    for p in app.pages: file.writeLine "page ", p.pageNumber, " slots ", p.slots.len
+    file.close()
   mark "pre-show"
   app.trimPending = true
   ShowWindow(app.hwnd, SW_SHOW)
@@ -740,9 +740,9 @@ proc main() =
   mark "post-update"
   if app.shotPath.len > 0: SetTimer(app.hwnd, TimerShot, UINT shotDelay, nil)
   PostMessageW(app.hwnd, WM_APP_TICK, 0, 0)      # first scheduler pass after the first paint
-  var m: MSG
-  while GetMessageW(addr m, 0, 0, 0) > 0:
-    TranslateMessage(addr m)
-    DispatchMessageW(addr m)
+  var message: MSG
+  while GetMessageW(addr message, 0, 0, 0) > 0:
+    TranslateMessage(addr message)
+    DispatchMessageW(addr message)
 
 main()

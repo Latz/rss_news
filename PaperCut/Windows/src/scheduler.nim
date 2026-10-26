@@ -14,46 +14,46 @@ type
     currentId*: string        # newest stored edition that is already published ("" = none)
     nextWake*: int64          # unix time of the next interesting moment (0 = none)
 
-proc parseHM(s: string, defH, defM: int): (int, int) =
-  let p = s.split(':')
-  try: result = (clamp(parseInt(p[0]), 0, 23), clamp(parseInt(p[1]), 0, 59))
+proc parseHM(text: string, defH, defM: int): (int, int) =
+  let parts = text.split(':')
+  try: result = (clamp(parseInt(parts[0]), 0, 23), clamp(parseInt(parts[1]), 0, 59))
   except CatchableError: result = (defH, defM)
 
-proc slotAt(day: DateTime, hm: string, def: (int, int)): int64 =
-  let (h, m) = parseHM(hm, def[0], def[1])
-  dateTime(day.year, day.month, day.monthday, h, m, 0, zone = local()).toTime.toUnix
+proc slotAt(day: DateTime, hourMinute: string, def: (int, int)): int64 =
+  let (h, minute) = parseHM(hourMinute, def[0], def[1])
+  dateTime(day.year, day.month, day.monthday, h, minute, 0, zone = local()).toTime.toUnix
 
-proc slotsAround(now: int64, s: Settings): seq[Slot] =
+proc slotsAround(now: int64, settings: Settings): seq[Slot] =
   let today = fromUnix(now).local
   for off in -1 .. 1:
-    let d = today + days(off)
-    let ds = d.format("yyyy-MM-dd")
-    result.add Slot(id: ds & "-morning", typ: etMorning, publishAt: slotAt(d, s.morningTime, (7, 0)))
-    result.add Slot(id: ds & "-evening", typ: etEvening, publishAt: slotAt(d, s.eveningTime, (18, 0)))
-  result.sort(proc(a, b: Slot): int = cmp(a.publishAt, b.publishAt))
+    let day = today + days(off)
+    let dayText = day.format("yyyy-MM-dd")
+    result.add Slot(id: dayText & "-morning", typ: etMorning, publishAt: slotAt(day, settings.morningTime, (7, 0)))
+    result.add Slot(id: dayText & "-evening", typ: etEvening, publishAt: slotAt(day, settings.eveningTime, (18, 0)))
+  result.sort(proc(left, right: Slot): int = cmp(left.publishAt, right.publishAt))
 
-proc publishAtOf*(id: string, s: Settings): int64 =
+proc publishAtOf*(id: string, settings: Settings): int64 =
   ## Publication time of a stored edition id. Special editions are published when printed.
   if id.len < 12: return 0
   try:
-    let d = parse(id[0 .. 9], "yyyy-MM-dd", zone = local())
+    let day = parse(id[0 .. 9], "yyyy-MM-dd", zone = local())
     let rest = id[11 .. ^1]
-    if rest == "morning": return slotAt(d, s.morningTime, (7, 0))
-    if rest == "evening": return slotAt(d, s.eveningTime, (18, 0))
+    if rest == "morning": return slotAt(day, settings.morningTime, (7, 0))
+    if rest == "evening": return slotAt(day, settings.eveningTime, (18, 0))
     if rest.len >= 4:
-      return dateTime(d.year, d.month, d.monthday, parseInt(rest[0 .. 1]), parseInt(rest[2 .. 3]), 0,
+      return dateTime(day.year, day.month, day.monthday, parseInt(rest[0 .. 1]), parseInt(rest[2 .. 3]), 0,
                       zone = local()).toTime.toUnix
   except CatchableError: discard
   0
 
-proc plan*(now: int64, s: Settings, ids: seq[string]): Plan =
+proc plan*(now: int64, settings: Settings, ids: seq[string]): Plan =
   ## `ids` = stored editions, newest first.
   let have = ids.toHashSet
-  let slots = slotsAround(now, s)
-  let lead = int64(s.leadMinutes) * 60
+  let slots = slotsAround(now, settings)
+  let lead = int64(settings.leadMinutes) * 60
   var latest = -1
-  for i, sl in slots:
-    if sl.publishAt <= now: latest = i
+  for i, slot in slots:
+    if slot.publishAt <= now: latest = i
   if latest >= 0 and slots[latest].id notin have:
     result.generate.add slots[latest]                       # catch up on the edition that should exist
   for i in latest + 1 ..< slots.len:
@@ -61,24 +61,24 @@ proc plan*(now: int64, s: Settings, ids: seq[string]): Plan =
       if slots[i].id notin have: result.generate.add slots[i]   # pre-print inside the lead window
     else: break
   for id in ids:
-    let p = publishAtOf(id, s)
-    if p > 0 and p <= now:
+    let publishAt = publishAtOf(id, settings)
+    if publishAt > 0 and publishAt <= now:
       result.currentId = id
       break
   var wake = int64.high
   for i in latest + 1 ..< slots.len:
-    let sl = slots[i]
-    let t = if sl.id in have: sl.publishAt else: sl.publishAt - lead
-    if t > now: wake = min(wake, t)
+    let slot = slots[i]
+    let due = if slot.id in have: slot.publishAt else: slot.publishAt - lead
+    if due > now: wake = min(wake, due)
   result.nextWake = if wake == int64.high: 0 else: wake
 
-proc nextPublishText*(now: int64, s: Settings): string =
+proc nextPublishText*(now: int64, settings: Settings): string =
   ## "heute um 18:00 Uhr" / "morgen um 07:00 Uhr"
-  for sl in slotsAround(now, s):
-    if sl.publishAt > now:
-      let d = fromUnix(sl.publishAt).local
+  for slot in slotsAround(now, settings):
+    if slot.publishAt > now:
+      let date = fromUnix(slot.publishAt).local
       let today = fromUnix(now).local
-      let day = if d.yearday == today.yearday and d.year == today.year: "heute"
-                 elif d.yearday == (today + days(1)).yearday: "morgen" else: d.format("dd.MM.")
-      return day & " um " & d.format("HH:mm") & " Uhr"
+      let day = if date.yearday == today.yearday and date.year == today.year: "heute"
+                 elif date.yearday == (today + days(1)).yearday: "morgen" else: date.format("dd.MM.")
+      return day & " um " & date.format("HH:mm") & " Uhr"
   ""

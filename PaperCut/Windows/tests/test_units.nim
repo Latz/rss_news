@@ -32,21 +32,21 @@ const Atom = """<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><id>ta
   <summary>Zusammenfassung</summary>
 </entry></feed>"""
 
-proc dateOf(s: string): int64 = parsePublished(s).toUnix
+proc dateOf(text: string): int64 = parsePublished(text).toUnix
 
 suite "feed parsing":
   test "rss item fields":
     let items = parseFeed(Rss, "Demo")
     check items.len == 1                                   # item without link is dropped
-    let it = items[0]
-    check it.title == "Erster & Zweiter: \"Kompromiss\""
-    check it.link == "https://example.org/a?utm_source=x#frag"
-    check it.author == "Erika Muster"
-    check it.category == "Politik"
-    check it.teaser == "Kurzfassung mit Link, wie gesagt."  # inline <a> must not add a space before the comma
-    check it.content == "Absatz eins.\n\nAbsatz zwei mit fett."
-    check it.imageUrl == "https://example.org/media/hero.jpg"
-    check it.published == dateTime(2026, mOct, 5, 5, 12, 0, zone = utc()).toTime.toUnix
+    let item = items[0]
+    check item.title == "Erster & Zweiter: \"Kompromiss\""
+    check item.link == "https://example.org/a?utm_source=x#frag"
+    check item.author == "Erika Muster"
+    check item.category == "Politik"
+    check item.teaser == "Kurzfassung mit Link, wie gesagt."  # inline <a> must not add a space before the comma
+    check item.content == "Absatz eins.\n\nAbsatz zwei mit fett."
+    check item.imageUrl == "https://example.org/media/hero.jpg"
+    check item.published == dateTime(2026, mOct, 5, 5, 12, 0, zone = utc()).toTime.toUnix
   test "atom prefers rel=alternate":
     let items = parseFeed(Atom, "A")
     check items.len == 1
@@ -70,9 +70,9 @@ suite "feed parsing":
     let html = "<html><head><meta property=\"og:image\" content=\"/p.jpg\"></head><body><article>" &
                "<p>" & "Dies ist ein ausreichend langer Absatz im Artikel. ".repeat(3) & "</p>" &
                "<p>Kurz.</p><p>" & "Noch ein langer Absatz mit Inhalt für den Test. ".repeat(3) & "</p></article></body></html>"
-    let pg = extractPage(html, "https://a.org/n/1")
-    check pg.ogImage == "https://a.org/p.jpg"
-    check pg.text.count("\n\n") == 1
+    let page = extractPage(html, "https://a.org/n/1")
+    check page.ogImage == "https://a.org/p.jpg"
+    check page.text.count("\n\n") == 1
 
 suite "typography":
   test "german quotes":
@@ -95,8 +95,8 @@ suite "hyphenation":
     check hyphenate("kurz") == "kurz"                       # short words untouched
     check hyphenate("Krankheitsbildern").contains("Krank­heits")
   test "punctuation and umlauts survive":
-    let s = "Über „Größenwahn“, Äpfel & Bücher: 42%!"
-    check hyphenate(s).replace("­", "") == s
+    let sample = "Über „Größenwahn“, Äpfel & Bücher: 42%!"
+    check hyphenate(sample).replace("­", "") == sample
 
 suite "editor":
   test "url normalisation":
@@ -114,10 +114,10 @@ suite "editor":
                       teaser: "Noch ein Text, der lang genug ist, um nicht gefiltert zu werden.", publisher: "A",
                       published: now - 100 * 3600, feedRank: 2, feedSize: 5)        # > 48 h old
     items.add RawItem(title: "Nur Überschrift", link: "https://a.org/3", teaser: "x", publisher: "A", published: now - 60)
-    let c = cluster(items, initTable[string, int64](), now)
-    check c.len == 1
-    check c[0].size == 2
-    check c[0].item.publisher == "B"                          # the more substantial telling wins
+    let clusters = cluster(items, initTable[string, int64](), now)
+    check clusters.len == 1
+    check clusters[0].size == 2
+    check clusters[0].item.publisher == "B"                          # the more substantial telling wins
   test "roles: one lead, long reads become features, the rest briefs":
     var arts: seq[Article]
     for i in 0 ..< 14:
@@ -140,10 +140,10 @@ suite "scheduler":
   var s = defaultSettings()
   proc at(h, m: int): int64 = dateTime(2026, mOct, 5, h, m, 0, zone = local()).toTime.toUnix
   test "catch up on the missing morning edition":
-    let p = plan(at(9, 0), s, @[])
-    check p.generate.len >= 1
-    check p.generate[0].id == "2026-10-05-morning"
-    check p.currentId == ""
+    let editionPlan = plan(at(9, 0), s, @[])
+    check editionPlan.generate.len >= 1
+    check editionPlan.generate[0].id == "2026-10-05-morning"
+    check editionPlan.currentId == ""
   test "pre-print inside the lead window, deliver at publication time":
     let have = @["2026-10-05-morning"]
     let early = plan(at(17, 50), s, have)                      # 10 min before 18:00, lead is 15
@@ -156,9 +156,9 @@ suite "scheduler":
     check after.currentId == "2026-10-05-evening"
     check after.generate.len == 0
   test "stored but unpublished edition wakes at publication":
-    let p = plan(at(17, 50), s, @["2026-10-05-evening", "2026-10-05-morning"])
-    check p.generate.len == 0
-    check p.nextWake == at(18, 0)
+    let editionPlan = plan(at(17, 50), s, @["2026-10-05-evening", "2026-10-05-morning"])
+    check editionPlan.generate.len == 0
+    check editionPlan.nextWake == at(18, 0)
   test "publish times, specials and next-edition text":
     check publishAtOf("2026-10-05-morning", s) == at(7, 0)
     check publishAtOf("2026-10-05-1432-special", s) == at(14, 32)

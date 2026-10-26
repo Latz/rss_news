@@ -3,9 +3,9 @@ import winim/lean
 import std/[monotimes, times]
 let t0 = getMonoTime()
 
-proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
+proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   if msg == WM_DESTROY: PostQuitMessage(0)
-  DefWindowProcW(hwnd, msg, wp, lp)
+  DefWindowProcW(hwnd, msg, wParam, lParam)
 
 var wc: WNDCLASSEXW
 wc.cbSize = UINT sizeof(WNDCLASSEXW)

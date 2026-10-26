@@ -16,12 +16,12 @@ const
 proc daemonDbPath*(): string = dataDir() / "feeds.db"
 
 proc toEntries*(feeds: seq[FeedSource]): seq[FeedEntry] =
-  for f in feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: true)
+  for feed in feeds: result.add FeedEntry(url: feed.url, name: feed.name, enabled: true)
 
 proc hostName(url: string): string =
   var h = url
-  let p = h.find("://")
-  if p >= 0: h = h[p + 3 .. ^1]
+  let schemeEnd = h.find("://")
+  if schemeEnd >= 0: h = h[schemeEnd + 3 .. ^1]
   h = h.split({'/', '?', ':'})[0]
   if h.startsWith("www."): h = h[4 .. ^1]
   h
@@ -32,7 +32,7 @@ proc toRawItems*(rows: seq[DbArticle], names: Table[string, string]): seq[RawIte
   for row in rows:
     if row.url.len > 0 and row.title.len > 0: byFeed.mgetOrPut(row.feedUrl, @[]).add row
   for url, list in byFeed.mpairs:
-    list.sort(proc (a, b: DbArticle): int = cmp(b.publishedAt, a.publishedAt))
+    list.sort(proc (left, right: DbArticle): int = cmp(right.publishedAt, left.publishedAt))
     if list.len > PerFeedMax: list.setLen(PerFeedMax)
     let name = if names.getOrDefault(url).len > 0: names[url]
                elif list[0].feedTitle.len > 0: list[0].feedTitle
@@ -42,18 +42,18 @@ proc toRawItems*(rows: seq[DbArticle], names: Table[string, string]): seq[RawIte
                          imageUrl: row.imageUrl, publisher: name, published: row.publishedAt,
                          feedRank: i, feedSize: list.len)
 
-proc daemonItems*(s: Settings): tuple[items: seq[RawItem], reason: string] =
+proc daemonItems*(settings: Settings): tuple[items: seq[RawItem], reason: string] =
   ## Articles from the daemon, or no items and the reason why not (the press then fetches itself).
-  if s.feedDaemon.toLowerAscii == "never": return (@[], "Daemon abgeschaltet")
-  let d = newDaemonBackend(DaemonAppId, dataDir(), 60, 0)
-  var why = d.ping()
-  if why.len == 0: why = d.engage(toEntries(s.feeds))   # register; hands the feed list over once
+  if settings.feedDaemon.toLowerAscii == "never": return (@[], "Daemon abgeschaltet")
+  let backend = newDaemonBackend(DaemonAppId, dataDir(), 60, 0)
+  var why = backend.ping()
+  if why.len == 0: why = backend.engage(toEntries(settings.feeds))   # register; hands the feed list over once
   if why.len > 0: return (@[], why)
   var names = initTable[string, string]()
-  for i in d.listFeeds():
+  for i in backend.listFeeds():
     if i.name.len > 0: names[i.url] = i.name
   let (rows, last) = drainDaemonRows(daemonDbPath(), 0)
   if rows.len == 0: return (@[], "Daemon hat noch nichts geliefert")
   result.items = toRawItems(rows, names)
   # the rows are in PaperCut's own feeds.db, so the daemon may drop its copy
-  d.acknowledge(last)
+  backend.acknowledge(last)

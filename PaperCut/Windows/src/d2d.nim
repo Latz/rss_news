@@ -76,70 +76,70 @@ proc rectf*(x, y, w, h: float32): RectF = RectF(left: x, top: y, right: x + w, b
 
 # ---------------------------------------------------------------- Direct2D
 proc d2dFactory*(): Com =
-  var g = IID_ID2D1Factory
-  if D2D1CreateFactory(0, addr g, nil, addr result) < 0: result = nil
+  var iid = IID_ID2D1Factory
+  if D2D1CreateFactory(0, addr iid, nil, addr result) < 0: result = nil
 
 var softwareTarget* = false      # D2D1_RENDER_TARGET_TYPE_SOFTWARE: no GPU driver, far less memory/start-up work
 
 proc createHwndTarget*(f: Com, wnd: HWND, w, h: int): Com =
   # type 1 = SOFTWARE, 0 = DEFAULT (hardware when available)
-  var rp = RTProps(kind: (if softwareTarget: 1 else: 0), dpiX: 96, dpiY: 96)   # 96 dpi => 1 DIP == 1 px
-  var hp = HwndRTProps(hwnd: wnd, size: SizeU(w: uint32 w, h: uint32 h), present: 0)
+  var targetProps2 = RTProps(kind: (if softwareTarget: 1 else: 0), dpiX: 96, dpiY: 96)   # 96 dpi => 1 DIP == 1 px
+  var targetProps = HwndRTProps(hwnd: wnd, size: SizeU(w: uint32 w, h: uint32 h), present: 0)
   if cast[proc(t: Com, a: ptr RTProps, b: ptr HwndRTProps, o: ptr Com): HRESULT {.stdcall.}](vt(f, 14))(
-      f, addr rp, addr hp, addr result) < 0: result = nil
+      f, addr targetProps2, addr targetProps, addr result) < 0: result = nil
 
-proc resize*(rt: Com, w, h: int): HRESULT {.discardable.} =
+proc resize*(renderTarget: Com, w, h: int): HRESULT {.discardable.} =
   var s = SizeU(w: uint32 max(w, 1), h: uint32 max(h, 1))
-  cast[proc(t: Com, s: ptr SizeU): HRESULT {.stdcall.}](vt(rt, 58))(rt, addr s)
+  cast[proc(t: Com, s: ptr SizeU): HRESULT {.stdcall.}](vt(renderTarget, 58))(renderTarget, addr s)
 
-proc beginDraw*(rt: Com) = cast[proc(t: Com) {.stdcall.}](vt(rt, 48))(rt)
-proc endDraw*(rt: Com): HRESULT =
-  cast[proc(t: Com, a, b: pointer): HRESULT {.stdcall.}](vt(rt, 49))(rt, nil, nil)
-proc clear*(rt: Com, c: Color) =
-  var cc = c
-  cast[proc(t: Com, c: ptr Color) {.stdcall.}](vt(rt, 47))(rt, addr cc)
+proc beginDraw*(renderTarget: Com) = cast[proc(t: Com) {.stdcall.}](vt(renderTarget, 48))(renderTarget)
+proc endDraw*(renderTarget: Com): HRESULT =
+  cast[proc(t: Com, a, b: pointer): HRESULT {.stdcall.}](vt(renderTarget, 49))(renderTarget, nil, nil)
+proc clear*(renderTarget: Com, c: Color) =
+  var color = c
+  cast[proc(t: Com, c: ptr Color) {.stdcall.}](vt(renderTarget, 47))(renderTarget, addr color)
 
-proc solidBrush*(rt: Com, c: Color): Com =
-  var cc = c
-  if cast[proc(t: Com, c: ptr Color, p: pointer, o: ptr Com): HRESULT {.stdcall.}](vt(rt, 8))(
-      rt, addr cc, nil, addr result) < 0: result = nil
+proc solidBrush*(renderTarget: Com, c: Color): Com =
+  var color = c
+  if cast[proc(t: Com, c: ptr Color, p: pointer, o: ptr Com): HRESULT {.stdcall.}](vt(renderTarget, 8))(
+      renderTarget, addr color, nil, addr result) < 0: result = nil
 
 proc setBrushColor*(b: Com, c: Color) =
-  var cc = c
-  cast[proc(t: Com, c: ptr Color) {.stdcall.}](vt(b, 8))(b, addr cc)
+  var color = c
+  cast[proc(t: Com, c: ptr Color) {.stdcall.}](vt(b, 8))(b, addr color)
 
 proc setBrushOpacity*(b: Com, o: float32) =
   cast[proc(t: Com, o: float32) {.stdcall.}](vt(b, 4))(b, o)
 
-proc fillRect*(rt: Com, r: RectF, brush: Com) =
-  var rr = r
-  cast[proc(t: Com, r: ptr RectF, b: Com) {.stdcall.}](vt(rt, 17))(rt, addr rr, brush)
+proc fillRect*(renderTarget: Com, r: RectF, brush: Com) =
+  var roundedRect = r
+  cast[proc(t: Com, r: ptr RectF, b: Com) {.stdcall.}](vt(renderTarget, 17))(renderTarget, addr roundedRect, brush)
 
-proc drawLine*(rt: Com, x0, y0, x1, y1: float32, brush: Com, width: float32 = 1) =
-  cast[proc(t: Com, a, b: Pt, br: Com, w: float32, s: pointer) {.stdcall.}](vt(rt, 15))(
-    rt, Pt(x: x0, y: y0), Pt(x: x1, y: y1), brush, width, nil)
+proc drawLine*(renderTarget: Com, x0, y0, x1, y1: float32, brush: Com, width: float32 = 1) =
+  cast[proc(t: Com, a, b: Pt, br: Com, w: float32, s: pointer) {.stdcall.}](vt(renderTarget, 15))(
+    renderTarget, Pt(x: x0, y: y0), Pt(x: x1, y: y1), brush, width, nil)
 
-proc drawLayout*(rt: Com, x, y: float32, layout, brush: Com) =
+proc drawLayout*(renderTarget: Com, x, y: float32, layout, brush: Com) =
   # options = D2D1_DRAW_TEXT_OPTIONS_NONE (0): no snapping, no clip, keeps the typeset geometry exact
-  cast[proc(t: Com, o: Pt, l: Com, b: Com, opt: uint32) {.stdcall.}](vt(rt, 28))(
-    rt, Pt(x: x, y: y), layout, brush, 0)
+  cast[proc(t: Com, o: Pt, l: Com, b: Com, opt: uint32) {.stdcall.}](vt(renderTarget, 28))(
+    renderTarget, Pt(x: x, y: y), layout, brush, 0)
 
-proc drawBitmap*(rt: Com, bmp: Com, dest, src: RectF, opacity: float32 = 1) =
+proc drawBitmap*(renderTarget: Com, bmp: Com, dest, src: RectF, opacity: float32 = 1) =
   var d = dest
   var s = src
   # interpolation mode 1 = linear
-  cast[proc(t: Com, b: Com, d: ptr RectF, o: float32, i: uint32, s: ptr RectF) {.stdcall.}](vt(rt, 26))(
-    rt, bmp, addr d, opacity, 1, addr s)
+  cast[proc(t: Com, b: Com, d: ptr RectF, o: float32, i: uint32, s: ptr RectF) {.stdcall.}](vt(renderTarget, 26))(
+    renderTarget, bmp, addr d, opacity, 1, addr s)
 
-proc pushClip*(rt: Com, r: RectF) =
-  var rr = r
-  cast[proc(t: Com, r: ptr RectF, aa: uint32) {.stdcall.}](vt(rt, 45))(rt, addr rr, 1)  # aliased
-proc popClip*(rt: Com) = cast[proc(t: Com) {.stdcall.}](vt(rt, 46))(rt)
+proc pushClip*(renderTarget: Com, r: RectF) =
+  var roundedRect = r
+  cast[proc(t: Com, r: ptr RectF, aa: uint32) {.stdcall.}](vt(renderTarget, 45))(renderTarget, addr roundedRect, 1)  # aliased
+proc popClip*(renderTarget: Com) = cast[proc(t: Com) {.stdcall.}](vt(renderTarget, 46))(renderTarget)
 
 # ---------------------------------------------------------------- DirectWrite
 proc dwFactory*(): Com =
-  var g = IID_IDWriteFactory
-  if DWriteCreateFactory(0, addr g, addr result) < 0: result = nil
+  var iid = IID_IDWriteFactory
+  if DWriteCreateFactory(0, addr iid, addr result) < 0: result = nil
 
 proc hasFont*(f: Com, family: string): bool =
   var col: Com
@@ -199,46 +199,46 @@ var wicFactory: Com
 
 proc wic(): Com =
   if wicFactory == nil:
-    var g1 = CLSID_WICImagingFactory
-    var g2 = IID_IWICImagingFactory
-    if CoCreateInstance(addr g1, nil, CLSCTX_INPROC_SERVER, addr g2, cast[ptr pointer](addr wicFactory)) < 0:
+    var classId = CLSID_WICImagingFactory
+    var interfaceId = IID_IWICImagingFactory
+    if CoCreateInstance(addr classId, nil, CLSCTX_INPROC_SERVER, addr interfaceId, cast[ptr pointer](addr wicFactory)) < 0:
       wicFactory = nil
   wicFactory
 
-proc decodeBitmap*(rt: Com, data: string, maxW: int): tuple[bmp: Com, w, h: int] =
+proc decodeBitmap*(renderTarget: Com, data: string, maxW: int): tuple[bmp: Com, w, h: int] =
   ## JPEG/PNG/GIF bytes -> D2D bitmap, downscaled to <= maxW wide (keeps memory low).
   result = (nil, 0, 0)
-  let wf = wic()
-  if wf == nil or data.len == 0: return
+  let wicFactory = wic()
+  if wicFactory == nil or data.len == 0: return
   let strm = SHCreateMemStream(unsafeAddr data[0], uint32 data.len)
   if strm == nil: return
   var dec, frame, scaler, conv: Com
   defer:
     release conv; release scaler; release frame; release dec; release strm
-  if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wf, 4))(
-      wf, strm, nil, 0, addr dec) < 0: return
+  if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 4))(
+      wicFactory, strm, nil, 0, addr dec) < 0: return
   if cast[proc(t: Com, i: uint32, f: ptr Com): HRESULT {.stdcall.}](vt(dec, 13))(dec, 0, addr frame) < 0: return
   var w, h: uint32
   discard cast[proc(t: Com, w, h: ptr uint32): HRESULT {.stdcall.}](vt(frame, 3))(frame, addr w, addr h)
   if w == 0 or h == 0: return
   var src = frame
-  var ow = int w
-  var oh = int h
-  if ow > maxW:
-    oh = max(1, int(float(h) * float(maxW) / float(w)))
-    ow = maxW
-    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wf, 11))(wf, addr scaler) < 0: return
+  var sourceWidth = int w
+  var sourceHeight = int h
+  if sourceWidth > maxW:
+    sourceHeight = max(1, int(float(h) * float(maxW) / float(w)))
+    sourceWidth = maxW
+    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 11))(wicFactory, addr scaler) < 0: return
     if cast[proc(t: Com, s: Com, w, h: uint32, m: uint32): HRESULT {.stdcall.}](vt(scaler, 8))(
-        scaler, frame, uint32 ow, uint32 oh, 3) < 0: return   # Fant
+        scaler, frame, uint32 sourceWidth, uint32 sourceHeight, 3) < 0: return   # Fant
     src = scaler
-  if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wf, 10))(wf, addr conv) < 0: return
-  var pf = GUID_WICPixelFormat32bppPBGRA
+  if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 10))(wicFactory, addr conv) < 0: return
+  var pixelFormat = GUID_WICPixelFormat32bppPBGRA
   if cast[proc(t: Com, s: Com, f: ptr GUID, d: uint32, p: pointer, a: float64, tr: uint32): HRESULT {.stdcall.}](vt(conv, 8))(
-      conv, src, addr pf, 0, nil, 0.0, 0) < 0: return
+      conv, src, addr pixelFormat, 0, nil, 0.0, 0) < 0: return
   var bmp: Com
-  if cast[proc(t: Com, s: Com, p: pointer, o: ptr Com): HRESULT {.stdcall.}](vt(rt, 5))(
-      rt, conv, nil, addr bmp) < 0: return
-  result = (bmp, ow, oh)
+  if cast[proc(t: Com, s: Com, p: pointer, o: ptr Com): HRESULT {.stdcall.}](vt(renderTarget, 5))(
+      renderTarget, conv, nil, addr bmp) < 0: return
+  result = (bmp, sourceWidth, sourceHeight)
 
 # ---------------------------------------------------------------- raw bitmaps / paper grain
 type
@@ -248,16 +248,16 @@ type
   BitmapBrushProps = object
     extX, extY, interp: uint32
 
-proc rawBitmap*(rt: Com, w, h: int, bgraPremul: pointer): Com =
+proc rawBitmap*(renderTarget: Com, w, h: int, bgraPremul: pointer): Com =
   ## 32bpp premultiplied BGRA pixels -> D2D bitmap.
   var bp = BitmapProps(format: 87, alphaMode: 1, dpiX: 96, dpiY: 96)   # B8G8R8A8_UNORM, premultiplied
-  if cast[proc(t: Com, s: SizeU, d: pointer, pitch: uint32, p: ptr BitmapProps, o: ptr Com): HRESULT {.stdcall.}](vt(rt, 4))(
-      rt, SizeU(w: uint32 w, h: uint32 h), bgraPremul, uint32(w * 4), addr bp, addr result) < 0: result = nil
+  if cast[proc(t: Com, s: SizeU, d: pointer, pitch: uint32, p: ptr BitmapProps, o: ptr Com): HRESULT {.stdcall.}](vt(renderTarget, 4))(
+      renderTarget, SizeU(w: uint32 w, h: uint32 h), bgraPremul, uint32(w * 4), addr bp, addr result) < 0: result = nil
 
-proc tiledBrush*(rt: Com, bmp: Com): Com =
+proc tiledBrush*(renderTarget: Com, bmp: Com): Com =
   var p = BitmapBrushProps(extX: 1, extY: 1, interp: 0)    # WRAP, nearest
-  if cast[proc(t: Com, b: Com, p: ptr BitmapBrushProps, bp: pointer, o: ptr Com): HRESULT {.stdcall.}](vt(rt, 7))(
-      rt, bmp, addr p, nil, addr result) < 0: result = nil
+  if cast[proc(t: Com, b: Com, p: ptr BitmapBrushProps, bp: pointer, o: ptr Com): HRESULT {.stdcall.}](vt(renderTarget, 7))(
+      renderTarget, bmp, addr p, nil, addr result) < 0: result = nil
 
 # ---------------------------------------------------------------- hit testing (hyphen placement)
 type HitMetrics = object
@@ -268,10 +268,10 @@ type HitMetrics = object
 
 proc caretPos*(l: Com, textPos: int, trailing: bool): Pt =
   ## Layout-relative position of a character edge (used to hang hyphens at line ends).
-  var hm: HitMetrics
+  var hitMetrics: HitMetrics
   discard cast[proc(t: Com, p: uint32, tr: int32, x, y: ptr float32, m: ptr HitMetrics): HRESULT {.stdcall.}](vt(l, 65))(
-    l, uint32 textPos, (if trailing: 1 else: 0), addr result.x, addr result.y, addr hm)
-  result.y = hm.top
+    l, uint32 textPos, (if trailing: 1 else: 0), addr result.x, addr result.y, addr hitMetrics)
+  result.y = hitMetrics.top
 
 # ---------------------------------------------------------------- image size (thread-safe, no globals)
 proc imageSize*(data: string): tuple[w, h: int] =
@@ -279,17 +279,17 @@ proc imageSize*(data: string): tuple[w, h: int] =
   result = (0, 0)
   {.cast(gcsafe).}:
     if data.len == 0: return
-    var g1 = CLSID_WICImagingFactory
-    var g2 = IID_IWICImagingFactory
-    var wf: Com
-    if CoCreateInstance(addr g1, nil, CLSCTX_INPROC_SERVER, addr g2, cast[ptr pointer](addr wf)) < 0: return
+    var classId = CLSID_WICImagingFactory
+    var interfaceId = IID_IWICImagingFactory
+    var wicFactory: Com
+    if CoCreateInstance(addr classId, nil, CLSCTX_INPROC_SERVER, addr interfaceId, cast[ptr pointer](addr wicFactory)) < 0: return
     let strm = SHCreateMemStream(unsafeAddr data[0], uint32 data.len)
     var dec, frame: Com
     defer:
-      release frame; release dec; release strm; release wf
+      release frame; release dec; release strm; release wicFactory
     if strm == nil: return
-    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wf, 4))(
-        wf, strm, nil, 0, addr dec) < 0: return
+    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 4))(
+        wicFactory, strm, nil, 0, addr dec) < 0: return
     if cast[proc(t: Com, i: uint32, f: ptr Com): HRESULT {.stdcall.}](vt(dec, 13))(dec, 0, addr frame) < 0: return
     var w, h: uint32
     discard cast[proc(t: Com, w, h: ptr uint32): HRESULT {.stdcall.}](vt(frame, 3))(frame, addr w, addr h)
@@ -302,37 +302,37 @@ proc decodePixels*(data: string, maxW: int): tuple[pix: string, w, h: int] =
   result = ("", 0, 0)
   if data.len == 0: return
   {.cast(gcsafe).}:
-    var g1 = CLSID_WICImagingFactory
-    var g2 = IID_IWICImagingFactory
-    var wf: Com
-    if CoCreateInstance(addr g1, nil, CLSCTX_INPROC_SERVER, addr g2, cast[ptr pointer](addr wf)) < 0: return
+    var classId = CLSID_WICImagingFactory
+    var interfaceId = IID_IWICImagingFactory
+    var wicFactory: Com
+    if CoCreateInstance(addr classId, nil, CLSCTX_INPROC_SERVER, addr interfaceId, cast[ptr pointer](addr wicFactory)) < 0: return
     let strm = SHCreateMemStream(unsafeAddr data[0], uint32 data.len)
     var dec, frame, scaler, conv: Com
     defer:
-      release conv; release scaler; release frame; release dec; release strm; release wf
+      release conv; release scaler; release frame; release dec; release strm; release wicFactory
     if strm == nil: return
-    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wf, 4))(
-        wf, strm, nil, 0, addr dec) < 0: return
+    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 4))(
+        wicFactory, strm, nil, 0, addr dec) < 0: return
     if cast[proc(t: Com, i: uint32, f: ptr Com): HRESULT {.stdcall.}](vt(dec, 13))(dec, 0, addr frame) < 0: return
     var w, h: uint32
     discard cast[proc(t: Com, w, h: ptr uint32): HRESULT {.stdcall.}](vt(frame, 3))(frame, addr w, addr h)
     if w == 0 or h == 0: return
     var src = frame
-    var ow = int w
-    var oh = int h
-    if ow > maxW:
-      oh = max(1, int(float(h) * float(maxW) / float(w)))
-      ow = maxW
-      if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wf, 11))(wf, addr scaler) < 0: return
+    var sourceWidth = int w
+    var sourceHeight = int h
+    if sourceWidth > maxW:
+      sourceHeight = max(1, int(float(h) * float(maxW) / float(w)))
+      sourceWidth = maxW
+      if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 11))(wicFactory, addr scaler) < 0: return
       if cast[proc(t: Com, s: Com, w, h: uint32, m: uint32): HRESULT {.stdcall.}](vt(scaler, 8))(
-          scaler, frame, uint32 ow, uint32 oh, 3) < 0: return
+          scaler, frame, uint32 sourceWidth, uint32 sourceHeight, 3) < 0: return
       src = scaler
-    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wf, 10))(wf, addr conv) < 0: return
-    var pf = GUID_WICPixelFormat32bppPBGRA
+    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 10))(wicFactory, addr conv) < 0: return
+    var pixelFormat = GUID_WICPixelFormat32bppPBGRA
     if cast[proc(t: Com, s: Com, f: ptr GUID, d: uint32, p: pointer, a: float64, tr: uint32): HRESULT {.stdcall.}](vt(conv, 8))(
-        conv, src, addr pf, 0, nil, 0.0, 0) < 0: return
-    var buf = newString(ow * oh * 4)
+        conv, src, addr pixelFormat, 0, nil, 0.0, 0) < 0: return
+    var buf = newString(sourceWidth * sourceHeight * 4)
     # IWICBitmapSource::CopyPixels(prc, stride, size, buffer)
     if cast[proc(t: Com, rc: pointer, stride: uint32, size: uint32, b: pointer): HRESULT {.stdcall.}](vt(conv, 7))(
-        conv, nil, uint32(ow * 4), uint32(buf.len), addr buf[0]) < 0: return
-    result = (buf, ow, oh)
+        conv, nil, uint32(sourceWidth * 4), uint32(buf.len), addr buf[0]) < 0: return
+    result = (buf, sourceWidth, sourceHeight)

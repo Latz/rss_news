@@ -46,27 +46,27 @@ proc editionsDir*(): string =
 proc editionDir*(id: string): string = editionsDir() / id
 
 proc loadSettings*(): Settings =
-  let p = dataDir() / "settings.json"
+  let path = dataDir() / "settings.json"
   result = defaultSettings()
-  if fileExists(p):
+  if fileExists(path):
     try:
-      result = parseJson(readFile p).jsonTo(Settings, Joptions(allowMissingKeys: true, allowExtraKeys: true))
+      result = parseJson(readFile path).jsonTo(Settings, Joptions(allowMissingKeys: true, allowExtraKeys: true))
       if result.feeds.len == 0: result.feeds = defaultSettings().feeds
     except CatchableError: discard
   else:
-    writeFile p, pretty(toJson(result))
+    writeFile path, pretty(toJson(result))
   result.maxArticles = clamp(result.maxArticles, 15, 25)
 
-proc saveSettings*(s: Settings) =
-  try: writeFile dataDir() / "settings.json", pretty(toJson(s))
+proc saveSettings*(settings: Settings) =
+  try: writeFile dataDir() / "settings.json", pretty(toJson(settings))
   except CatchableError: discard
 
 proc loadState*(): State =
   try: result = parseJson(readFile dataDir() / "state.json").jsonTo(State, Joptions(allowMissingKeys: true, allowExtraKeys: true))
   except CatchableError: discard
 
-proc saveState*(s: State) =
-  try: writeFile dataDir() / "state.json", $toJson(s)
+proc saveState*(state: State) =
+  try: writeFile dataDir() / "state.json", $toJson(state)
   except CatchableError: discard
 
 proc articleId*(url: string): string =
@@ -75,27 +75,27 @@ proc articleId*(url: string): string =
 
 proc imagePath*(edId, artId: string): string = editionDir(edId) / (artId & ".img")
 
-proc saveEdition*(ed: Edition) =
-  let dir = editionDir ed.id
+proc saveEdition*(edition: Edition) =
+  let dir = editionDir edition.id
   createDir dir
   var arts = newJArray()
-  for id in ed.order:
-    if id in ed.articles: arts.add toJson(ed.articles[id])
-  let j = %*{"id": ed.id, "editionType": $ed.editionType, "createdAt": ed.createdAt,
-             "order": ed.order, "articles": arts}
+  for id in edition.order:
+    if id in edition.articles: arts.add toJson(edition.articles[id])
+  let j = %*{"id": edition.id, "editionType": $edition.editionType, "createdAt": edition.createdAt,
+             "order": edition.order, "articles": arts}
   let tmp = dir / "edition.json.tmp"
   writeFile tmp, $j
   moveFile tmp, dir / "edition.json"          # atomic publish: readers never see a half-written edition
 
 proc loadEdition*(id: string): Edition =
-  let p = editionDir(id) / "edition.json"
-  let j = parseJson(readFile p)
+  let path = editionDir(id) / "edition.json"
+  let j = parseJson(readFile path)
   result.id = j["id"].getStr
   result.editionType = parseEnum[EditionType](j["editionType"].getStr, etMorning)
   result.createdAt = j["createdAt"].getBiggestInt
-  for o in j["order"]: result.order.add o.getStr
-  for a in j["articles"]:
-    let art = a.jsonTo(Article, Joptions(allowMissingKeys: true, allowExtraKeys: true))
+  for orderId in j["order"]: result.order.add orderId.getStr
+  for article in j["articles"]:
+    let art = article.jsonTo(Article, Joptions(allowMissingKeys: true, allowExtraKeys: true))
     result.articles[art.id] = art
   result.isRead = fileExists(editionDir(id) / "read")
 
@@ -106,8 +106,8 @@ proc markRead*(id: string) =
 proc listEditionIds*(): seq[string] =
   ## Newest first. Ids sort chronologically within a day only via the slot suffix, so sort by
   ## the stored createdAt-independent key: date, then slot rank.
-  for kind, p in walkDir(editionsDir()):
-    if kind == pcDir and fileExists(p / "edition.json"): result.add p.extractFilename
+  for kind, path in walkDir(editionsDir()):
+    if kind == pcDir and fileExists(path / "edition.json"): result.add path.extractFilename
   proc rank(id: string): string =
     # yyyy-MM-dd-morning < yyyy-MM-dd-evening ; specials (yyyy-MM-dd-HHmm-special) by time
     let date = id[0 .. 9]
@@ -115,7 +115,7 @@ proc listEditionIds*(): seq[string] =
     if rest == "morning": date & "-0700"
     elif rest == "evening": date & "-1800"
     else: date & "-" & rest[0 .. 3]
-  result.sort(proc(a, b: string): int = cmp(rank(b), rank(a)))
+  result.sort(proc(left, right: string): int = cmp(rank(right), rank(left)))
 
 proc pruneEditions*(keep: int) =
   let ids = listEditionIds()

@@ -67,25 +67,25 @@ type
     archive*: seq[string]     # Historic edition IDs
     isDarkMode*: bool
 
-proc toUtf16*(s: string): seq[uint16] =
+proc toUtf16*(text: string): seq[uint16] =
   ## UTF-8 -> UTF-16 (invalid bytes become U+FFFD).
-  result = newSeqOfCap[uint16](s.len)
+  result = newSeqOfCap[uint16](text.len)
   var i = 0
-  while i < s.len:
-    let c = ord(s[i])
-    var cp = 0xFFFD
+  while i < text.len:
+    let character = ord(text[i])
+    var codepoint = 0xFFFD
     var n = 1
-    if c < 0x80: cp = c
-    elif c >= 0xC2 and c < 0xE0 and i + 1 < s.len: cp = ((c and 0x1F) shl 6) or (ord(s[i+1]) and 0x3F); n = 2
-    elif c >= 0xE0 and c < 0xF0 and i + 2 < s.len:
-      cp = ((c and 0x0F) shl 12) or ((ord(s[i+1]) and 0x3F) shl 6) or (ord(s[i+2]) and 0x3F); n = 3
-    elif c >= 0xF0 and c < 0xF5 and i + 3 < s.len:
-      cp = ((c and 0x07) shl 18) or ((ord(s[i+1]) and 0x3F) shl 12) or
-           ((ord(s[i+2]) and 0x3F) shl 6) or (ord(s[i+3]) and 0x3F); n = 4
+    if character < 0x80: codepoint = character
+    elif character >= 0xC2 and character < 0xE0 and i + 1 < text.len: codepoint = ((character and 0x1F) shl 6) or (ord(text[i+1]) and 0x3F); n = 2
+    elif character >= 0xE0 and character < 0xF0 and i + 2 < text.len:
+      codepoint = ((character and 0x0F) shl 12) or ((ord(text[i+1]) and 0x3F) shl 6) or (ord(text[i+2]) and 0x3F); n = 3
+    elif character >= 0xF0 and character < 0xF5 and i + 3 < text.len:
+      codepoint = ((character and 0x07) shl 18) or ((ord(text[i+1]) and 0x3F) shl 12) or
+           ((ord(text[i+2]) and 0x3F) shl 6) or (ord(text[i+3]) and 0x3F); n = 4
     i += n
-    if cp >= 0x10000:
-      let v = cp - 0x10000
-      result.add uint16(0xD800 + (v shr 10))
-      result.add uint16(0xDC00 + (v and 0x3FF))
+    if codepoint >= 0x10000:
+      let offset = codepoint - 0x10000
+      result.add uint16(0xD800 + (offset shr 10))
+      result.add uint16(0xDC00 + (offset and 0x3FF))
     else:
-      result.add uint16(cp)
+      result.add uint16(codepoint)
