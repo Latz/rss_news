@@ -51,8 +51,8 @@ const
   SectionsAdded = 2    ## `user_version`, ab der auch die Rubrik-Feeds eingetragen sind
 
 proc addFeeds(db: Db, feeds: openArray[tuple[title, url: string]]) =
-  for f in feeds:
-    db.exec("INSERT OR IGNORE INTO feeds (url, title) VALUES (?, ?)", f.url, f.title)
+  for feed in feeds:
+    db.exec("INSERT OR IGNORE INTO feeds (url, title) VALUES (?, ?)", feed.url, feed.title)
 
 proc seedDefaultFeeds*(db: Db) =
   ## Neue Datenbank: alle Standard-Feeds. Bestehende Datenbank: Zeitungs- und Rubrik-Feeds je

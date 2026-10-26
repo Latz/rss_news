@@ -27,34 +27,34 @@ func dragThreshold*(systemDragPx: int, dpi: float): int =
 func initTracker*(threshold: int): PointerTracker =
   PointerTracker(threshold: threshold)
 
-func isDown*(t: PointerTracker): bool = t.down
-func isDragging*(t: PointerTracker): bool = t.dragging
+func isDown*(tracker: PointerTracker): bool = tracker.down
+func isDragging*(tracker: PointerTracker): bool = tracker.dragging
 
-func press*(t: var PointerTracker, x, y: int) =
+func press*(tracker: var PointerTracker, x, y: int) =
   ## Maustaste gedrueckt.
-  t.down = true
-  t.dragging = false
-  t.downX = x
-  t.downY = y
-  t.lastX = x
-  t.lastY = y
+  tracker.down = true
+  tracker.dragging = false
+  tracker.downX = x
+  tracker.downY = y
+  tracker.lastX = x
+  tracker.lastY = y
 
-func move*(t: var PointerTracker, x, y: int): tuple[dx, dy: int] =
+func move*(tracker: var PointerTracker, x, y: int): tuple[dx, dy: int] =
   ## Mausbewegung; liefert die Verschiebung, die die Karte mitmachen soll
   ## ((0, 0) solange die Schwelle nicht ueberschritten ist).
-  if not t.down: return (0, 0)
-  if not t.dragging:
-    if max(abs(x - t.downX), abs(y - t.downY)) <= t.threshold: return (0, 0)
-    t.dragging = true
-    result = (x - t.downX, y - t.downY)   # bisherige Bewegung nachliefern
+  if not tracker.down: return (0, 0)
+  if not tracker.dragging:
+    if max(abs(x - tracker.downX), abs(y - tracker.downY)) <= tracker.threshold: return (0, 0)
+    tracker.dragging = true
+    result = (x - tracker.downX, y - tracker.downY)   # bisherige Bewegung nachliefern
   else:
-    result = (x - t.lastX, y - t.lastY)
-  t.lastX = x
-  t.lastY = y
+    result = (x - tracker.lastX, y - tracker.lastY)
+  tracker.lastX = x
+  tracker.lastY = y
 
-func release*(t: var PointerTracker): PointerEvent =
+func release*(tracker: var PointerTracker): PointerEvent =
   ## Maustaste losgelassen.
-  if not t.down: return peNone
-  t.down = false
-  result = if t.dragging: peDragEnd else: peClick
-  t.dragging = false
+  if not tracker.down: return peNone
+  tracker.down = false
+  result = if tracker.dragging: peDragEnd else: peClick
+  tracker.dragging = false

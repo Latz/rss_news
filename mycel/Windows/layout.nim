@@ -19,50 +19,50 @@ const
   GoldenAngle = 2.399963'f32
 
 
-proc seedPositions*(g: var Graph, prev: PosMap) =
+proc seedPositions*(graph: var Graph, prev: PosMap) =
   ## Setzt Startpositionen: bekannte Knoten behalten ihren Platz, neue wachsen
   ## aus ihrem staerksten bereits platzierten Nachbarn; Waise auf einer Spirale
   ## (aeltere innen, juengere aussen).
-  var placed = newSeq[bool](g.nodes.len)
-  for i, n in g.nodes:
+  var placed = newSeq[bool](graph.nodes.len)
+  for i, n in graph.nodes:
     if n.id in prev:
-      let p = prev[n.id]
-      g.nodes[i].x = p.x
-      g.nodes[i].y = p.y
+      let previous = prev[n.id]
+      graph.nodes[i].x = previous.x
+      graph.nodes[i].y = previous.y
       placed[i] = true
   var rank = 0
-  for i in 0 ..< g.nodes.len:
+  for i in 0 ..< graph.nodes.len:
     if placed[i]: continue
     # bester platzierter Nachbar
-    var bw = -1.0'f32
-    var bn = -1
-    for e in g.edges:
-      let other = if e.a == i.int32: e.b elif e.b == i.int32: e.a else: -1'i32
-      if other >= 0 and placed[other] and e.weight > bw:
-        bw = e.weight
-        bn = other
-    let ang = hash01(g.nodes[i].id) * 2 * PI.float32
-    if bn >= 0:
-      let r = RestLength * (1.6'f32 - bw) * 0.8'f32
-      g.nodes[i].x = g.nodes[bn].x + cos(ang) * r
-      g.nodes[i].y = g.nodes[bn].y + sin(ang) * r
+    var bestWeight = -1.0'f32
+    var bestNeighbour = -1
+    for edge in graph.edges:
+      let other = if edge.a == i.int32: edge.b elif edge.b == i.int32: edge.a else: -1'i32
+      if other >= 0 and placed[other] and edge.weight > bestWeight:
+        bestWeight = edge.weight
+        bestNeighbour = other
+    let ang = hash01(graph.nodes[i].id) * 2 * PI.float32
+    if bestNeighbour >= 0:
+      let restLength = RestLength * (1.6'f32 - bestWeight) * 0.8'f32
+      graph.nodes[i].x = graph.nodes[bestNeighbour].x + cos(ang) * restLength
+      graph.nodes[i].y = graph.nodes[bestNeighbour].y + sin(ang) * restLength
     else:
-      let r = RingStep * sqrt(float32(rank + 1))
-      g.nodes[i].x = cos(GoldenAngle * rank.float32) * r
-      g.nodes[i].y = sin(GoldenAngle * rank.float32) * r
+      let restLength = RingStep * sqrt(float32(rank + 1))
+      graph.nodes[i].x = cos(GoldenAngle * rank.float32) * restLength
+      graph.nodes[i].y = sin(GoldenAngle * rank.float32) * restLength
       inc rank
     placed[i] = true
 
-proc updateCentroids*(g: var Graph) =
+proc updateCentroids*(graph: var Graph) =
   ## Berechnet die Cluster-Schwerpunkte aus den Knotenpositionen.
-  for c in g.clusters.mitems:
+  for cluster in graph.clusters.mitems:
     var sx, sy = 0.0'f32
-    for m in c.members:
-      sx += g.nodes[m].x
-      sy += g.nodes[m].y
-    let k = max(c.members.len, 1).float32
-    c.cx = sx / k
-    c.cy = sy / k
+    for member in cluster.members:
+      sx += graph.nodes[member].x
+      sy += graph.nodes[member].y
+    let k = max(cluster.members.len, 1).float32
+    cluster.cx = sx / k
+    cluster.cy = sy / k
 
 type
   RepelCtx = object
@@ -80,50 +80,50 @@ proc cellBucket(cx, cy, mask: int): int {.inline.} =
   h = h xor (h shr 31)
   int(h and mask.uint64)
 
-proc repelChunk(p: pointer, lo, hi: int) {.nimcall, gcsafe.} =
+proc repelChunk(rawContext: pointer, lo, hi: int) {.nimcall, gcsafe.} =
   ## Abstossung fuer die Knoten lo ..< hi. Reihenfolge der Summanden wie im
   ## sequentiellen Ablauf (Zellen gx, gy aufsteigend; je Zelle aufsteigende Indizes).
-  let c = cast[ptr RepelCtx](p)
+  let context = cast[ptr RepelCtx](rawContext)
   for i in lo ..< hi:
-    let cx = c.cxs[i]
-    let cy = c.cys[i]
-    var sx = -c.xs[i] * Gravity
-    var sy = -c.ys[i] * Gravity
-    for gx in cx - 1 .. cx + 1:
-      for gy in cy - 1 .. cy + 1:
-        let b = cellBucket(gx, gy, c.mask)
-        for k in c.start[b] ..< c.start[b + 1]:
-          let j = c.items[k].int
-          if j == i or c.cxs[j] != gx or c.cys[j] != gy: continue
-          var dx = c.xs[i] - c.xs[j]
-          var dy = c.ys[i] - c.ys[j]
+    let cx = context.cxs[i]
+    let cy = context.cys[i]
+    var sx = -context.xs[i] * Gravity
+    var sy = -context.ys[i] * Gravity
+    for cellX in cx - 1 .. cx + 1:
+      for cellY in cy - 1 .. cy + 1:
+        let bucket = cellBucket(cellX, cellY, context.mask)
+        for k in context.start[bucket] ..< context.start[bucket + 1]:
+          let j = context.items[k].int
+          if j == i or context.cxs[j] != cellX or context.cys[j] != cellY: continue
+          var dx = context.xs[i] - context.xs[j]
+          var dy = context.ys[i] - context.ys[j]
           var d2 = dx * dx + dy * dy
           if d2 >= RepelRadius * RepelRadius: continue
           if d2 < 0.01'f32:  # deckungsgleich: deterministisch trennen
-            let a = hash01(c.ids[i] + c.ids[j]) * 2 * PI.float32
-            dx = cos(a)
-            dy = sin(a)
+            let angle = hash01(context.ids[i] + context.ids[j]) * 2 * PI.float32
+            dx = cos(angle)
+            dy = sin(angle)
             d2 = 1.0'f32
-          let d = sqrt(d2)
-          let f = RepelForce * (1.0'f32 / d - 1.0'f32 / RepelRadius)
-          sx += dx / d * f
-          sy += dy / d * f
-    c.fx[i] = sx
-    c.fy[i] = sy
+          let distance = sqrt(d2)
+          let force = RepelForce * (1.0'f32 / distance - 1.0'f32 / RepelRadius)
+          sx += dx / distance * force
+          sy += dy / distance * force
+    context.fx[i] = sx
+    context.fy[i] = sy
 
-proc relax*(g: var Graph, iterations: int, startTemp = 14.0'f32, frozen: seq[bool] = @[]) =
+proc relax*(graph: var Graph, iterations: int, startTemp = 14.0'f32, frozen: seq[bool] = @[]) =
   ## Fuehrt `iterations` Schritte der Kraftsimulation aus (abkuehlende Schrittweite).
   ## Knoten mit `frozen[i]` wirken auf andere, bewegen sich aber nicht.
-  let n = g.nodes.len
+  let n = graph.nodes.len
   if n == 0: return
   # Flache Arrays statt Node-Objekten (cache-freundlich, thread-sicher lesbar)
   var xs = newSeq[float32](n)
   var ys = newSeq[float32](n)
   var ids = newSeq[int64](n)
   for i in 0 ..< n:
-    xs[i] = g.nodes[i].x
-    ys[i] = g.nodes[i].y
-    ids[i] = g.nodes[i].id
+    xs[i] = graph.nodes[i].x
+    ys[i] = graph.nodes[i].y
+    ids[i] = graph.nodes[i].id
   var fx = newSeq[float32](n)
   var fy = newSeq[float32](n)
   var cxs = newSeq[int](n)
@@ -132,8 +132,8 @@ proc relax*(g: var Graph, iterations: int, startTemp = 14.0'f32, frozen: seq[boo
   var buckets = 16
   while buckets < n * 2: buckets *= 2
   var start = newSeq[int32](buckets + 1)
-  var ccx = newSeq[float32](g.clusters.len)
-  var ccy = newSeq[float32](g.clusters.len)
+  var ccx = newSeq[float32](graph.clusters.len)
+  var ccy = newSeq[float32](graph.clusters.len)
   var ctx = RepelCtx(
     xs: cast[ptr UncheckedArray[float32]](addr xs[0]),
     ys: cast[ptr UncheckedArray[float32]](addr ys[0]),
@@ -145,55 +145,55 @@ proc relax*(g: var Graph, iterations: int, startTemp = 14.0'f32, frozen: seq[boo
     start: cast[ptr UncheckedArray[int32]](addr start[0]),
     items: cast[ptr UncheckedArray[int32]](addr items[0]),
     mask: buckets - 1)
-  for it in 0 ..< iterations:
-    let temp = startTemp * (1.0'f32 - it.float32 / iterations.float32) + 0.5'f32
+  for iteration in 0 ..< iterations:
+    let temp = startTemp * (1.0'f32 - iteration.float32 / iterations.float32) + 0.5'f32
 
     # Raster (Zellgroesse = Reichweite) als Counting Sort ueber gehashte Eimer;
     # innerhalb eines Eimers bleiben die Knoten nach Index sortiert.
-    for b in 0 .. buckets: start[b] = 0
+    for bucket in 0 .. buckets: start[bucket] = 0
     for i in 0 ..< n:
       cxs[i] = floor(xs[i] / RepelRadius).int
       cys[i] = floor(ys[i] / RepelRadius).int
       inc start[cellBucket(cxs[i], cys[i], buckets - 1) + 1]
-    for b in 0 ..< buckets: start[b + 1] += start[b]
+    for bucket in 0 ..< buckets: start[bucket + 1] += start[bucket]
     var fill = start  # Schreibposition je Eimer
     for i in 0 ..< n:
-      let b = cellBucket(cxs[i], cys[i], buckets - 1)
-      items[fill[b]] = i.int32
-      inc fill[b]
+      let bucket = cellBucket(cxs[i], cys[i], buckets - 1)
+      items[fill[bucket]] = i.int32
+      inc fill[bucket]
 
     # Schwerkraft + Abstossung (parallel, je Knoten unabhaengig)
     parallelFor(n, 256, repelChunk, addr ctx)
 
     # Federn entlang der Kanten
-    for e in g.edges:
-      let a = e.a
-      let b = e.b
-      let dx = xs[b] - xs[a]
-      let dy = ys[b] - ys[a]
-      let d = max(sqrt(dx * dx + dy * dy), 0.01'f32)
+    for edge in graph.edges:
+      let fromNode = edge.a
+      let bucket = edge.b
+      let dx = xs[bucket] - xs[fromNode]
+      let dy = ys[bucket] - ys[fromNode]
+      let distance = max(sqrt(dx * dx + dy * dy), 0.01'f32)
       # Widerspruch: Faeden weiter auseinander, das Netz verzweigt sich sichtbar
-      let contradict = e.kind == ekContradicts
-      let rest = RestLength * (1.6'f32 - e.weight) * (if contradict: 1.9'f32 else: 1.0'f32)
-      let f = SpringForce * (d - rest) * (0.5'f32 + e.weight) * (if contradict: 0.6'f32 else: 1.0'f32)
-      fx[a] += dx / d * f
-      fy[a] += dy / d * f
-      fx[b] -= dx / d * f
-      fy[b] -= dy / d * f
+      let contradict = edge.kind == ekContradicts
+      let rest = RestLength * (1.6'f32 - edge.weight) * (if contradict: 1.9'f32 else: 1.0'f32)
+      let force = SpringForce * (distance - rest) * (0.5'f32 + edge.weight) * (if contradict: 0.6'f32 else: 1.0'f32)
+      fx[fromNode] += dx / distance * force
+      fy[fromNode] += dy / distance * force
+      fx[bucket] -= dx / distance * force
+      fy[bucket] -= dy / distance * force
 
     # Cluster-Sog (verdichtet Fruchtkoerper): Schwerpunkte aus den aktuellen Positionen
-    for ci, c in g.clusters:
+    for clusterIndex, cluster in graph.clusters:
       var sx, sy = 0.0'f32
-      for m in c.members:
-        sx += xs[m]
-        sy += ys[m]
-      let k = max(c.members.len, 1).float32
-      ccx[ci] = sx / k
-      ccy[ci] = sy / k
-    for ci, c in g.clusters:
-      for m in c.members:
-        fx[m] += (ccx[ci] - xs[m]) * ClusterPull
-        fy[m] += (ccy[ci] - ys[m]) * ClusterPull
+      for member in cluster.members:
+        sx += xs[member]
+        sy += ys[member]
+      let k = max(cluster.members.len, 1).float32
+      ccx[clusterIndex] = sx / k
+      ccy[clusterIndex] = sy / k
+    for clusterIndex, cluster in graph.clusters:
+      for member in cluster.members:
+        fx[member] += (ccx[clusterIndex] - xs[member]) * ClusterPull
+        fy[member] += (ccy[clusterIndex] - ys[member]) * ClusterPull
 
     for i in 0 ..< n:
       let mag = sqrt(fx[i] * fx[i] + fy[i] * fy[i])
@@ -202,39 +202,39 @@ proc relax*(g: var Graph, iterations: int, startTemp = 14.0'f32, frozen: seq[boo
       xs[i] += fx[i] / mag * step
       ys[i] += fy[i] / mag * step
   for i in 0 ..< n:
-    g.nodes[i].x = xs[i]
-    g.nodes[i].y = ys[i]
-  updateCentroids(g)
+    graph.nodes[i].x = xs[i]
+    graph.nodes[i].y = ys[i]
+  updateCentroids(graph)
 
-proc positions*(g: Graph): PosMap =
+proc positions*(graph: Graph): PosMap =
   ## Extrahiert die Positionen fuer den naechsten Snapshot.
-  for n in g.nodes: result[n.id] = (x: n.x, y: n.y)
+  for n in graph.nodes: result[n.id] = (x: n.x, y: n.y)
 
-proc layoutGraph*(g: var Graph, prev: PosMap, iterations: int,
+proc layoutGraph*(graph: var Graph, prev: PosMap, iterations: int,
     startTemp = 14.0'f32, freezeKnown = false) =
   ## Komplettes Layout: Startpositionen setzen und relaxieren. Mit `freezeKnown`
   ## bleiben Knoten aus `prev` exakt an ihrem Platz, nur neue Knoten finden ihren.
-  seedPositions(g, prev)
+  seedPositions(graph, prev)
   var frozen: seq[bool]
   if freezeKnown:
-    frozen = newSeq[bool](g.nodes.len)
-    for i, n in g.nodes: frozen[i] = n.id in prev
-  relax(g, iterations, startTemp, frozen)
+    frozen = newSeq[bool](graph.nodes.len)
+    for i, n in graph.nodes: frozen[i] = n.id in prev
+  relax(graph, iterations, startTemp, frozen)
 
-proc markSprouts*(g: var Graph, known: PosMap) =
+proc markSprouts*(graph: var Graph, known: PosMap) =
   ## Markiert Knoten, die im vorigen Snapshot fehlten, als sprossend: sie starten
   ## am staerksten bereits bekannten Nachbarn (dem naechsten Faden) und wachsen
   ## von dort an ihren Platz. Ohne `known` (erster Snapshot) bleibt alles ausgewachsen.
   if known.len == 0: return
-  var bestW = newSeq[float32](g.nodes.len)
+  var bestW = newSeq[float32](graph.nodes.len)
   for i in 0 ..< bestW.len: bestW[i] = -1.0'f32
-  for i in 0 ..< g.nodes.len:
-    g.nodes[i].originX = g.nodes[i].x
-    g.nodes[i].originY = g.nodes[i].y
-    if g.nodes[i].id notin known: g.nodes[i].sprout = 0.0'f32
-  for e in g.edges:
-    for (n, o) in [(e.a, e.b), (e.b, e.a)]:
-      if g.nodes[n].sprout < 1.0'f32 and g.nodes[o].id in known and e.weight > bestW[n]:
-        bestW[n] = e.weight
-        g.nodes[n].originX = g.nodes[o].x
-        g.nodes[n].originY = g.nodes[o].y
+  for i in 0 ..< graph.nodes.len:
+    graph.nodes[i].originX = graph.nodes[i].x
+    graph.nodes[i].originY = graph.nodes[i].y
+    if graph.nodes[i].id notin known: graph.nodes[i].sprout = 0.0'f32
+  for edge in graph.edges:
+    for (n, o) in [(edge.a, edge.b), (edge.b, edge.a)]:
+      if graph.nodes[n].sprout < 1.0'f32 and graph.nodes[o].id in known and edge.weight > bestW[n]:
+        bestW[n] = edge.weight
+        graph.nodes[n].originX = graph.nodes[o].x
+        graph.nodes[n].originY = graph.nodes[o].y

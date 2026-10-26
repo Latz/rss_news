@@ -74,18 +74,18 @@ proc sqlite3_open_v2(filename: cstring, db: ptr pointer, flags: cint,
   vfs: cstring): cint {.stdcall, dynlib: SqliteLib, importc.}
 proc sqlite3_close_v2(db: pointer): cint {.stdcall, dynlib: SqliteLib, importc.}
 proc sqlite3_errmsg(db: pointer): cstring {.stdcall, dynlib: SqliteLib, importc.}
-proc sqlite3_busy_timeout(db: pointer, ms: cint): cint
+proc sqlite3_busy_timeout(db: pointer, milliseconds: cint): cint
   {.stdcall, dynlib: SqliteLib, importc.}
-proc sqlite3_exec(db: pointer, sql: cstring, cb: pointer, arg: pointer,
+proc sqlite3_exec(db: pointer, sql: cstring, callback: pointer, arg: pointer,
   err: ptr cstring): cint {.stdcall, dynlib: SqliteLib, importc.}
-proc sqlite3_free(p: pointer) {.stdcall, dynlib: SqliteLib, importc.}
+proc sqlite3_free(memory: pointer) {.stdcall, dynlib: SqliteLib, importc.}
 proc sqlite3_prepare_v2(db: pointer, sql: cstring, n: cint, stmt: ptr pointer,
   tail: ptr cstring): cint {.stdcall, dynlib: SqliteLib, importc.}
 proc sqlite3_step(stmt: pointer): cint {.stdcall, dynlib: SqliteLib, importc.}
 proc sqlite3_finalize(stmt: pointer): cint {.stdcall, dynlib: SqliteLib, importc.}
-proc sqlite3_bind_int64(stmt: pointer, i: cint, v: int64): cint
+proc sqlite3_bind_int64(stmt: pointer, i: cint, value: int64): cint
   {.stdcall, dynlib: SqliteLib, importc.}
-proc sqlite3_bind_text(stmt: pointer, i: cint, v: cstring, n: cint,
+proc sqlite3_bind_text(stmt: pointer, i: cint, value: cstring, n: cint,
   destructor: pointer): cint {.stdcall, dynlib: SqliteLib, importc.}
 proc sqlite3_bind_null(stmt: pointer, i: cint): cint
   {.stdcall, dynlib: SqliteLib, importc.}
@@ -97,10 +97,10 @@ proc sqlite3_changes(db: pointer): cint {.stdcall, dynlib: SqliteLib, importc.}
 proc sqlite3_last_insert_rowid(db: pointer): int64
   {.stdcall, dynlib: SqliteLib, importc.}
 
-func dbv*(v: int): DbVal = DbVal(kind: dvInt, i: v.int64)
-func dbv*(v: int64): DbVal = DbVal(kind: dvInt, i: v)
-func dbv*(v: bool): DbVal = DbVal(kind: dvInt, i: ord(v).int64)
-func dbv*(v: string): DbVal = DbVal(kind: dvText, s: v)
+func dbv*(value: int): DbVal = DbVal(kind: dvInt, i: value.int64)
+func dbv*(value: int64): DbVal = DbVal(kind: dvInt, i: value)
+func dbv*(value: bool): DbVal = DbVal(kind: dvInt, i: ord(value).int64)
+func dbv*(value: string): DbVal = DbVal(kind: dvText, s: value)
 func dbvNull*(): DbVal = DbVal(kind: dvNull)
 
 proc fail(db: Db, what: string) {.noreturn.} =
@@ -139,24 +139,24 @@ proc run(db: Db, sql: string, args: openArray[DbVal],
   if sqlite3_prepare_v2(db.h, sql, -1, addr stmt, nil) != SqliteOk:
     db.fail("prepare")
   defer: discard sqlite3_finalize(stmt)
-  for idx, a in args:
+  for idx, arg in args:
     let col = (idx + 1).cint
-    let rc =
-      case a.kind
+    let resultCode =
+      case arg.kind
       of dvNull: sqlite3_bind_null(stmt, col)
-      of dvInt: sqlite3_bind_int64(stmt, col, a.i)
+      of dvInt: sqlite3_bind_int64(stmt, col, arg.i)
       of dvText:  # SQLITE_TRANSIENT: SQLite kopiert den Text
-        sqlite3_bind_text(stmt, col, cstring(a.s), a.s.len.cint, cast[pointer](-1))
-    if rc != SqliteOk: db.fail("bind")
+        sqlite3_bind_text(stmt, col, cstring(arg.s), arg.s.len.cint, cast[pointer](-1))
+    if resultCode != SqliteOk: db.fail("bind")
   while true:
-    let rc = sqlite3_step(stmt)
-    if rc == SqliteDone: break
-    if rc != SqliteRow: db.fail("step")
+    let resultCode = sqlite3_step(stmt)
+    if resultCode == SqliteDone: break
+    if resultCode != SqliteRow: db.fail("step")
     if collect:
       var row = newSeq[string](sqlite3_column_count(stmt))
-      for c in 0 ..< row.len:
-        let t = sqlite3_column_text(stmt, c.cint)
-        row[c] = if t.isNil: "" else: $t
+      for column in 0 ..< row.len:
+        let text = sqlite3_column_text(stmt, column.cint)
+        row[column] = if text.isNil: "" else: $text
       rows.add row
 
 proc exec*(db: Db, sql: string, args: varargs[DbVal, dbv]) =
@@ -188,11 +188,11 @@ proc schemaVersion*(db: Db): int =
 proc migrate*(db: Db) =
   ## Bringt das Schema auf die neueste Version; jede Stufe in einer Transaktion.
   let current = db.schemaVersion()
-  for v in current ..< Migrations.len:
+  for value in current ..< Migrations.len:
     db.execScript("BEGIN;")
     try:
-      db.execScript(Migrations[v])
-      db.exec("INSERT INTO " & SchemaVersionTable & " (version) VALUES (?)", v + 1)
+      db.execScript(Migrations[value])
+      db.exec("INSERT INTO " & SchemaVersionTable & " (version) VALUES (?)", value + 1)
       db.execScript("COMMIT;")
     except DbError:
       db.execScript("ROLLBACK;")

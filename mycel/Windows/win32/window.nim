@@ -54,11 +54,11 @@ proc legacyDpiAware(): BOOL
 
 proc windowDpi(h: HWND): uint32 =
   ## DPI des Fensters; 96, falls die API fehlt oder 0 liefert (Absicherung).
-  let d = try: rawWindowDpi(h) except Exception: 96
-  if d == 0: 96 else: d
+  let dpi = try: rawWindowDpi(h) except Exception: 96
+  if dpi == 0: 96 else: dpi
 
-proc loWordSigned(v: LPARAM): int = cast[int16](v and 0xFFFF).int
-proc hiWordSigned(v: LPARAM): int = cast[int16]((v shr 16) and 0xFFFF).int
+proc loWordSigned(value: LPARAM): int = cast[int16](value and 0xFFFF).int
+proc hiWordSigned(value: LPARAM): int = cast[int16]((value shr 16) and 0xFFFF).int
 
 proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     {.stdcall.} =
@@ -73,15 +73,15 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
       if wParam == SIZE_MAXIMIZED:
         SetWindowRgn(hwnd, 0, TRUE)
       else:
-        let d = int32(2 * CornerRadiusDip * windowDpi(hwnd).float32 / 96)
+        let dpi = int32(2 * CornerRadiusDip * windowDpi(hwnd).float32 / 96)
         SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, input.widthPx.int32 + 1,
-          input.heightPx.int32 + 1, d, d), TRUE)
+          input.heightPx.int32 + 1, dpi, dpi), TRUE)
     return 0
   of 0x02E0:  # WM_DPICHANGED: vorgeschlagenes Rechteck uebernehmen
     input.dpi = windowDpi(hwnd).float32
     updateDragThreshold()
-    let r = cast[ptr RECT](lParam)
-    SetWindowPos(hwnd, 0, r.left, r.top, r.right - r.left, r.bottom - r.top,
+    let rect = cast[ptr RECT](lParam)
+    SetWindowPos(hwnd, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top,
       SWP_NOZORDER or SWP_NOACTIVATE)
     input.resized = true
     return 0
@@ -110,10 +110,10 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
         input.clickY = hiWordSigned(lParam)
     return 0
   of WM_MOUSEWHEEL:
-    var pt = POINT(x: loWordSigned(lParam).int32, y: hiWordSigned(lParam).int32)
-    ScreenToClient(hwnd, addr pt)
-    input.wheelX = pt.x
-    input.wheelY = pt.y
+    var point = POINT(x: loWordSigned(lParam).int32, y: hiWordSigned(lParam).int32)
+    ScreenToClient(hwnd, addr point)
+    input.wheelX = point.x
+    input.wheelY = point.y
     input.wheelNotches += cast[int16]((wParam shr 16) and 0xFFFF).float32 / 120.0
     return 0
   of WM_KEYDOWN:
@@ -122,45 +122,45 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     return 0
   of WM_CHAR:
     # UTF-16-Code-Unit nach UTF-8; Steuerzeichen (Backspace, Enter, Ctrl+X) ignorieren
-    let u = wParam.int
-    if u >= 0xD800 and u <= 0xDBFF:
-      input.highSurrogate = u
-    elif u >= 0xDC00 and u <= 0xDFFF:
+    let unit = wParam.int
+    if unit >= 0xD800 and unit <= 0xDBFF:
+      input.highSurrogate = unit
+    elif unit >= 0xDC00 and unit <= 0xDFFF:
       if input.highSurrogate != 0:
-        let cp = 0x10000 + ((input.highSurrogate - 0xD800) shl 10) + (u - 0xDC00)
-        input.text.add Rune(cp).toUTF8
+        let codepoint = 0x10000 + ((input.highSurrogate - 0xD800) shl 10) + (unit - 0xDC00)
+        input.text.add Rune(codepoint).toUTF8
       input.highSurrogate = 0
-    elif u >= 32 and u != 127:
-      input.text.add Rune(u).toUTF8
+    elif unit >= 32 and unit != 127:
+      input.text.add Rune(unit).toUTF8
     return 0
   of 0x0024:  # WM_GETMINMAXINFO: Mindestgroesse 640x400 DIP, DPI-skaliert
-    let mm = cast[ptr MINMAXINFO](lParam)
+    let minMaxInfo = cast[ptr MINMAXINFO](lParam)
     let scale = windowDpi(hwnd).float / 96.0
-    mm.ptMinTrackSize.x = int32(640.0 * scale)
-    mm.ptMinTrackSize.y = int32(400.0 * scale)
+    minMaxInfo.ptMinTrackSize.x = int32(640.0 * scale)
+    minMaxInfo.ptMinTrackSize.y = int32(400.0 * scale)
     # Maximiert: genau der Arbeitsbereich des Monitors (ohne Taskleiste), nicht der ganze Monitor
-    var mi = MONITORINFO(cbSize: sizeof(MONITORINFO).DWORD)
-    if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), addr mi) != 0:
-      mm.ptMaxPosition.x = mi.rcWork.left - mi.rcMonitor.left
-      mm.ptMaxPosition.y = mi.rcWork.top - mi.rcMonitor.top
-      mm.ptMaxSize.x = mi.rcWork.right - mi.rcWork.left
-      mm.ptMaxSize.y = mi.rcWork.bottom - mi.rcWork.top
+    var monitorInfo = MONITORINFO(cbSize: sizeof(MONITORINFO).DWORD)
+    if GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), addr monitorInfo) != 0:
+      minMaxInfo.ptMaxPosition.x = monitorInfo.rcWork.left - monitorInfo.rcMonitor.left
+      minMaxInfo.ptMaxPosition.y = monitorInfo.rcWork.top - monitorInfo.rcMonitor.top
+      minMaxInfo.ptMaxSize.x = monitorInfo.rcWork.right - monitorInfo.rcWork.left
+      minMaxInfo.ptMaxSize.y = monitorInfo.rcWork.bottom - monitorInfo.rcWork.top
     return 0
   of 0x0083:  # WM_NCCALCSIZE: Client = ganzes Fenster (rahmenlos)
     if wParam != 0: return 0
     return DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_NCHITTEST:
-    var pt = POINT(x: loWordSigned(lParam).int32, y: hiWordSigned(lParam).int32)
-    ScreenToClient(hwnd, addr pt)
+    var point = POINT(x: loWordSigned(lParam).int32, y: hiWordSigned(lParam).int32)
+    ScreenToClient(hwnd, addr point)
     let scale = windowDpi(hwnd).float / 96.0
-    let b = int32(ResizeBorderDip * scale)
+    let border = int32(ResizeBorderDip * scale)
     let w = input.widthPx.int32
     let h = input.heightPx.int32
     if IsZoomed(hwnd) == 0:
-      let left = pt.x < b
-      let right = pt.x >= w - b
-      let top = pt.y < b
-      let bottom = pt.y >= h - b
+      let left = point.x < border
+      let right = point.x >= w - border
+      let top = point.y < border
+      let bottom = point.y >= h - border
       if top and left: return HTTOPLEFT
       if top and right: return HTTOPRIGHT
       if bottom and left: return HTBOTTOMLEFT
@@ -170,7 +170,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
       if top: return HTTOP
       if bottom: return HTBOTTOM
     let buttonsLeft = w - int32(3 * CaptionButtonDip * scale)
-    if pt.y < int32(TitleBarDip * scale) and pt.x < buttonsLeft: return HTCAPTION
+    if point.y < int32(TitleBarDip * scale) and point.x < buttonsLeft: return HTCAPTION
     return HTCLIENT
   of WM_ERASEBKGND:
     return 1
@@ -189,14 +189,14 @@ proc createMainWindow*(title: string, widthDip, heightDip: int): HWND =
   # Per-Monitor-v2; auf aelteren Windows-Versionen System-DPI-Awareness als Rueckfall
   if setDpiAwareness(cast[pointer](-4)) == 0: discard legacyDpiAware()
   let inst = GetModuleHandleW(nil)
-  var wc = WNDCLASSEXW(
+  var windowClass = WNDCLASSEXW(
     cbSize: sizeof(WNDCLASSEXW).UINT,
     style: CS_HREDRAW or CS_VREDRAW,
     lpfnWndProc: wndProc,
     hInstance: inst,
     hCursor: LoadCursorW(0, IDC_ARROW),
     lpszClassName: windowClassName)
-  if RegisterClassExW(addr wc) == 0:
+  if RegisterClassExW(addr windowClass) == 0:
     raise newException(OSError, "RegisterClassExW fehlgeschlagen")
   let wtitle = newWideCString(title)
   # NOREDIRECTIONBITMAP: kein GDI-Hintergrundpuffer unter dem Glas (sonst scheint er grau/weiss durch)
@@ -215,10 +215,10 @@ proc createMainWindow*(title: string, widthDip, heightDip: int): HWND =
   let winH = min(int32(heightDip.float32 * scale), work.bottom - work.top)
   SetWindowPos(result, 0, work.left + (work.right - work.left - winW) div 2,
     work.top + (work.bottom - work.top - winH) div 2, winW, winH, SWP_NOZORDER)
-  var rc: RECT
-  GetClientRect(result, addr rc)
-  input.widthPx = rc.right - rc.left
-  input.heightPx = rc.bottom - rc.top
+  var rect: RECT
+  GetClientRect(result, addr rect)
+  input.widthPx = rect.right - rect.left
+  input.heightPx = rect.bottom - rect.top
   ShowWindow(result, SW_SHOW)
   UpdateWindow(result)
 
@@ -249,10 +249,10 @@ proc clipboardText*(): string =
   defer: CloseClipboard()
   let h = GetClipboardData(13)  # CF_UNICODETEXT
   if h == 0: return ""
-  let p = GlobalLock(h)
-  if p.isNil: return ""
+  let locked = GlobalLock(h)
+  if locked.isNil: return ""
   defer: GlobalUnlock(h)
-  let w = cast[ptr UncheckedArray[uint16]](p)
+  let w = cast[ptr UncheckedArray[uint16]](locked)
   var units: seq[uint16]
   var i = 0
   while w[i] != 0 and i < 4096:
@@ -261,11 +261,11 @@ proc clipboardText*(): string =
   result = ""
   var k = 0
   while k < units.len:
-    var cp = units[k].int
-    if cp >= 0xD800 and cp <= 0xDBFF and k + 1 < units.len:
-      cp = 0x10000 + ((cp - 0xD800) shl 10) + (units[k + 1].int - 0xDC00)
+    var codepoint = units[k].int
+    if codepoint >= 0xD800 and codepoint <= 0xDBFF and k + 1 < units.len:
+      codepoint = 0x10000 + ((codepoint - 0xD800) shl 10) + (units[k + 1].int - 0xDC00)
       inc k
-    result.add Rune(cp).toUTF8
+    result.add Rune(codepoint).toUTF8
     inc k
 
 proc shellExecuteW(hwnd: HWND, verb, file: WideCString, params, dir: pointer, show: int32): int

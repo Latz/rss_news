@@ -26,15 +26,15 @@ proc add*(log: var EventLog, stamp: string, kind: EventKind, text: string) =
   if log.entries.len > MaxLogEntries:
     log.entries = log.entries[log.entries.len - MaxLogEntries .. ^1]
 
-func stateName(s: AgeState): string =
-  case s
+func stateName(state: AgeState): string =
+  case state
   of asAlive: "lebendig"
   of asFading: "verblasst"
   of asRotting: "verrottet"
   of asComposted: "kompostiert"
 
-func topic(g: Graph, c: Cluster): string =
-  g.nodes[c.newest].title & " (" & $c.members.len & " Artikel)"
+func topic(graph: Graph, cluster: Cluster): string =
+  graph.nodes[cluster.newest].title & " (" & $cluster.members.len & " Artikel)"
 
 proc diffSnapshots*(old, cur: Graph, maxNew = 15): seq[tuple[kind: EventKind, text: string]] =
   ## Ereignisse zwischen zwei Snapshots: neue Schlagzeilen (hoechstens `maxNew`, neueste
@@ -45,7 +45,7 @@ proc diffSnapshots*(old, cur: Graph, maxNew = 15): seq[tuple[kind: EventKind, te
   for n in old.nodes:
     oldIds.incl n.id
     if n.cluster < 0: oldSingle[n.id] = ageState(n.rot)
-  for c in old.clusters: oldCluster[c.key] = ageState(c.rot)
+  for cluster in old.clusters: oldCluster[cluster.key] = ageState(cluster.rot)
 
   var fresh: seq[int]
   for i in countdown(cur.nodes.high, 0):   # Knoten sind nach Zeit aufsteigend sortiert
@@ -63,9 +63,9 @@ proc diffSnapshots*(old, cur: Graph, maxNew = 15): seq[tuple[kind: EventKind, te
     elif after < before:
       result.add (kind: evInfo, text: "Belebt: " & what & " ist wieder " & stateName(after))
 
-  for c in cur.clusters:
-    if c.key in oldCluster:
-      result.report(oldCluster[c.key], ageState(c.rot), topic(cur, c))
+  for cluster in cur.clusters:
+    if cluster.key in oldCluster:
+      result.report(oldCluster[cluster.key], ageState(cluster.rot), topic(cur, cluster))
   for n in cur.nodes:
     if n.cluster < 0 and n.id in oldSingle:
       result.report(oldSingle[n.id], ageState(n.rot), n.title)

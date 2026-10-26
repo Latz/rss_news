@@ -23,16 +23,16 @@ proc workerCount*(): int =
 proc runJob(j: Job) {.thread, nimcall.} =
   j.fn(j.ctx, j.lo, j.hi)
 
-proc parallelFor*(n, minChunk: int, fn: ChunkProc, ctx: pointer) =
+proc parallelFor*(n, minChunk: int, chunkProc: ChunkProc, ctx: pointer) =
   ## Ruft `fn` fuer disjunkte Bereiche von 0 ..< n auf. Unterhalb von `minChunk`
   ## je Thread laeuft alles auf dem aufrufenden Thread.
   if n <= 0: return
   let k = min(workerCount(), max(n div max(minChunk, 1), 1))
   if k <= 1:
-    fn(ctx, 0, n)
+    chunkProc(ctx, 0, n)
     return
   var threads: array[MaxWorkers, Thread[Job]]
-  for t in 1 ..< k:
-    createThread(threads[t], runJob, (fn: fn, ctx: ctx, lo: n * t div k, hi: n * (t + 1) div k))
-  fn(ctx, 0, n div k)
-  for t in 1 ..< k: joinThread(threads[t])
+  for worker in 1 ..< k:
+    createThread(threads[worker], runJob, (fn: chunkProc, ctx: ctx, lo: n * worker div k, hi: n * (worker + 1) div k))
+  chunkProc(ctx, 0, n div k)
+  for worker in 1 ..< k: joinThread(threads[worker])

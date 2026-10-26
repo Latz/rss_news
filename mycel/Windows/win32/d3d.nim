@@ -73,12 +73,12 @@ type
 
 proc createD3d*(hwnd: pointer, width, height: int): D3d =
   ## Erzeugt Device (Hardware, sonst WARP) und Swapchain fuer `hwnd`.
-  var hr = d3d11CreateDevice(nil, DriverHardware, nil, CreateBgraSupport, nil, 0,
+  var status = d3d11CreateDevice(nil, DriverHardware, nil, CreateBgraSupport, nil, 0,
     SdkVersion, addr result.device, nil, addr result.context)
-  if hr < 0:
-    hr = d3d11CreateDevice(nil, DriverWarp, nil, CreateBgraSupport, nil, 0,
+  if status < 0:
+    status = d3d11CreateDevice(nil, DriverWarp, nil, CreateBgraSupport, nil, 0,
       SdkVersion, addr result.device, nil, addr result.context)
-  check(hr, "D3D11CreateDevice")
+  check(status, "D3D11CreateDevice")
 
   result.dxgiDevice = queryInterface(result.device, IidDxgiDevice)
   if result.dxgiDevice.isNil:
@@ -88,9 +88,9 @@ proc createD3d*(hwnd: pointer, width, height: int): D3d =
   check(cast[GetAdapterProc](result.dxgiDevice.vtbl[7])(result.dxgiDevice,
     addr adapter), "IDXGIDevice::GetAdapter")
   var iidFactory = IidDxgiFactory2
-  hr = cast[GetParentProc](adapter.vtbl[6])(adapter, addr iidFactory, addr factory)
+  status = cast[GetParentProc](adapter.vtbl[6])(adapter, addr iidFactory, addr factory)
   comRelease(adapter)
-  check(hr, "IDXGIAdapter::GetParent")
+  check(status, "IDXGIAdapter::GetParent")
 
   var desc = SwapChainDesc1(
     width: max(width, 1).uint32, height: max(height, 1).uint32,
@@ -100,9 +100,9 @@ proc createD3d*(hwnd: pointer, width, height: int): D3d =
   # Swapchain fuer DirectComposition: nur sie traegt Pixel-Alpha (Glas). Faellt
   # DirectComposition aus, bleibt der deckende HWND-Swapchain.
   desc.alphaMode = AlphaPremultiplied
-  hr = cast[CreateCompSwapChainProc](factory.vtbl[24])(factory, result.device,
+  status = cast[CreateCompSwapChainProc](factory.vtbl[24])(factory, result.device,
     addr desc, nil, addr result.swapChain)
-  if hr >= 0:
+  if status >= 0:
     var iid = IidDcompDevice
     if dcompCreateDevice(result.dxgiDevice, addr iid, addr result.dcomp) >= 0 and
         cast[CreateTargetProc](result.dcomp.vtbl[6])(result.dcomp, hwnd, 1,
@@ -121,37 +121,37 @@ proc createD3d*(hwnd: pointer, width, height: int): D3d =
     comRelease(result.dcomp)
     comRelease(result.swapChain)
   desc.alphaMode = 0
-  hr = cast[CreateSwapChainProc](factory.vtbl[15])(factory, result.device, hwnd,
+  status = cast[CreateSwapChainProc](factory.vtbl[15])(factory, result.device, hwnd,
     addr desc, nil, nil, addr result.swapChain)
   comRelease(factory)
-  check(hr, "CreateSwapChainForHwnd")
+  check(status, "CreateSwapChainForHwnd")
 
-proc destroy*(d: var D3d) =
+proc destroy*(d3d: var D3d) =
   ## Gibt Swapchain und Device frei. Erst ClearState + Flush (ID3D11DeviceContext
   ## vtable 110/111), sonst lebt die alte Swapchain weiter und eine neue fuer dasselbe
   ## Fenster scheitert mit E_ACCESSDENIED.
-  if not d.context.isNil:
-    cast[proc(self: Com) {.stdcall.}](d.context.vtbl[110])(d.context)
-    cast[proc(self: Com) {.stdcall.}](d.context.vtbl[111])(d.context)
-  comRelease(d.dcompVisual)
-  comRelease(d.dcompTarget)
-  comRelease(d.dcomp)
-  comRelease(d.swapChain)
-  comRelease(d.context)
-  comRelease(d.dxgiDevice)
-  comRelease(d.device)
+  if not d3d.context.isNil:
+    cast[proc(self: Com) {.stdcall.}](d3d.context.vtbl[110])(d3d.context)
+    cast[proc(self: Com) {.stdcall.}](d3d.context.vtbl[111])(d3d.context)
+  comRelease(d3d.dcompVisual)
+  comRelease(d3d.dcompTarget)
+  comRelease(d3d.dcomp)
+  comRelease(d3d.swapChain)
+  comRelease(d3d.context)
+  comRelease(d3d.dxgiDevice)
+  comRelease(d3d.device)
 
-proc present*(d: D3d, syncInterval: uint32 = 1): int32 =
+proc present*(d3d: D3d, syncInterval: uint32 = 1): int32 =
   ## Praesentiert den Backbuffer; liefert das HRESULT.
-  cast[PresentProc](d.swapChain.vtbl[8])(d.swapChain, syncInterval, 0)
+  cast[PresentProc](d3d.swapChain.vtbl[8])(d3d.swapChain, syncInterval, 0)
 
-proc backBufferSurface*(d: D3d): Com =
+proc backBufferSurface*(d3d: D3d): Com =
   ## Liefert den Backbuffer als IDXGISurface (Aufrufer gibt frei).
   var iid = IidDxgiSurface
-  check(cast[GetBufferProc](d.swapChain.vtbl[9])(d.swapChain, 0, addr iid,
+  check(cast[GetBufferProc](d3d.swapChain.vtbl[9])(d3d.swapChain, 0, addr iid,
     addr result), "IDXGISwapChain::GetBuffer")
 
-proc resizeBuffers*(d: D3d, width, height: int): int32 =
+proc resizeBuffers*(d3d: D3d, width, height: int): int32 =
   ## Aendert die Backbuffer-Groesse (alle Referenzen darauf muessen frei sein).
-  cast[ResizeBuffersProc](d.swapChain.vtbl[13])(d.swapChain, 0,
+  cast[ResizeBuffersProc](d3d.swapChain.vtbl[13])(d3d.swapChain, 0,
     max(width, 1).uint32, max(height, 1).uint32, 0, 0)

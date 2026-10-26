@@ -45,20 +45,20 @@ proc loadConfigFrom*(path: string): Config =
     result = defaultConfig()
   result.pollIntervalMin = max(result.pollIntervalMin, 1)
 
-proc saveConfigTo*(c: Config, path: string) =
+proc saveConfigTo*(config: Config, path: string) =
   ## Schreibt die Konfiguration als JSON.
   createDir(parentDir(path))
   writeFile(path, pretty(%*{
-    "pollIntervalMin": c.pollIntervalMin,
-    "rotDays": c.rotDays,
-    "simThreshold": c.simThreshold,
-    "windowHours": c.windowHours,
-    "feedDaemon": c.feedDaemon,
-    "daemonUrl": c.daemonUrl,
-    "daemonToken": c.daemonToken,
-    "daemonInsecure": c.daemonInsecure,
-    "glass": c.glass,
-    "glassAlpha": c.glassAlpha}))
+    "pollIntervalMin": config.pollIntervalMin,
+    "rotDays": config.rotDays,
+    "simThreshold": config.simThreshold,
+    "windowHours": config.windowHours,
+    "feedDaemon": config.feedDaemon,
+    "daemonUrl": config.daemonUrl,
+    "daemonToken": config.daemonToken,
+    "daemonInsecure": config.daemonInsecure,
+    "glass": config.glass,
+    "glassAlpha": config.glassAlpha}))
 
 proc loadConfig*(): Config = loadConfigFrom(configPath())
-proc saveConfig*(c: Config) = saveConfigTo(c, configPath())
+proc saveConfig*(config: Config) = saveConfigTo(config, configPath())

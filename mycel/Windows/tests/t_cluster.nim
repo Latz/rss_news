@@ -3,9 +3,9 @@ import ../[cluster, similarity]
 
 proc build(texts: seq[string]): seq[SparseVec] =
   var toks: seq[seq[string]]
-  for t in texts: toks.add tokenize(t)
+  for text in texts: toks.add tokenize(text)
   let idf = buildIdf(toks)
-  for t in toks: result.add vectorize(t, idf)
+  for text in toks: result.add vectorize(text, idf)
 
 const
   Hour = 3600'i64
@@ -24,9 +24,9 @@ suite "Clustering":
 
   test "Links respektieren Schwelle und Zeitfenster":
     let links = similarLinks(v, t, 0.3, 72 * Hour)
-    for l in links:
-      check l.a < l.b
-      check l.sim >= 0.3'f32
+    for link in links:
+      check link.a < link.b
+      check link.sim >= 0.3'f32
     # Zeitfenster 30 Minuten: nur gleichzeitige Paare (3 und 0 etc. sind nie aehnlich)
     check similarLinks(v, t, 0.3, Hour div 2).len == 0
 
@@ -76,9 +76,9 @@ suite "Average-Linkage":
     let labels = averageLinkage(6, links, 0.15, 3)
     # Single-Link (DBSCAN) haette alle 6 verbunden; hier darf kein Cluster 6 Mitglieder haben
     var counts: array[8, int]
-    for l in labels:
-      if l >= 0: inc counts[l]
-    for c in counts: check c < 6
+    for label in labels:
+      if label >= 0: inc counts[label]
+    for count in counts: check count < 6
 
   test "Kleine Cluster unter der Mindestgroesse werden -1":
     let links = @[(a: 0'i32, b: 1'i32, sim: 0.8'f32)]
@@ -89,24 +89,24 @@ suite "Average-Linkage":
     let links = @[(a: 3'i32, b: 4'i32, sim: 0.7'f32), (a: 3'i32, b: 5'i32, sim: 0.6'f32),
       (a: 4'i32, b: 5'i32, sim: 0.65'f32), (a: 0'i32, b: 1'i32, sim: 0.7'f32),
       (a: 0'i32, b: 2'i32, sim: 0.6'f32), (a: 1'i32, b: 2'i32, sim: 0.65'f32)]
-    let a = averageLinkage(6, links, 0.15, 3)
-    check a == averageLinkage(6, links, 0.15, 3)
-    check a == @[0, 0, 0, 1, 1, 1]
+    let linkage = averageLinkage(6, links, 0.15, 3)
+    check linkage == averageLinkage(6, links, 0.15, 3)
+    check linkage == @[0, 0, 0, 1, 1, 1]
 
 suite "Link-Test":
   test "Ein gemeinsamer Zufallsbegriff reicht nicht":
-    let v = build(@["Trump besucht Fabrik in Ohio", "Trump kuendigt Zoelle fuer Stahl an"])
-    let st = similarityStats(v[0], v[1])
-    check st.shared == 1
-    check not isMeaningfulLink(st, 0.1)
+    let vectors = build(@["Trump besucht Fabrik in Ohio", "Trump kuendigt Zoelle fuer Stahl an"])
+    let stats = similarityStats(vectors[0], vectors[1])
+    check stats.shared == 1
+    check not isMeaningfulLink(stats, 0.1)
 
   test "Drei gemeinsame Begriffe genuegen":
-    let v = build(@["Trump meldet Energie Waffenruhe", "Trump verkuendet Energie Waffenruhe Ukraine"])
-    check similarityStats(v[0], v[1]).shared >= 3
-    check isMeaningfulLink(similarityStats(v[0], v[1]), 0.3)
+    let vectors = build(@["Trump meldet Energie Waffenruhe", "Trump verkuendet Energie Waffenruhe Ukraine"])
+    check similarityStats(vectors[0], vectors[1]).shared >= 3
+    check isMeaningfulLink(similarityStats(vectors[0], vectors[1]), 0.3)
 
   test "Zwei gemeinsame Namen brauchen deutlich hoehere Aehnlichkeit":
-    let st = (sim: 0.32'f32, shared: 2, strongest: 0.39'f32)
-    check not isMeaningfulLink(st, 0.30)                 # "Donald Trump" in zwei Geschichten
+    let stats = (sim: 0.32'f32, shared: 2, strongest: 0.39'f32)
+    check not isMeaningfulLink(stats, 0.30)                 # "Donald Trump" in zwei Geschichten
     check isMeaningfulLink((sim: 0.42'f32, shared: 2, strongest: 0.39'f32), 0.30)
     check not isMeaningfulLink((sim: 0.45'f32, shared: 1, strongest: 0.40'f32), 0.30)

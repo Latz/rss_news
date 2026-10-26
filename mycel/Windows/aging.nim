@@ -24,10 +24,10 @@ func attentionScore*(clicks: int, seconds: float): float32 =
 func rotLevel*(idleSec: int64, attention: float32, rotDays: int): float32 =
   ## Verrottungsgrad 0..1: 0 bis zum Ablauf der Frist, danach linear ueber
   ## weitere `2 * rotDays` Tage. Aufmerksamkeit verschiebt den Beginn.
-  let r = if TestRotHours > 0: TestRotHours / 24.0 else: max(rotDays, 1).float
+  let rotAfterDays = if TestRotHours > 0: TestRotHours / 24.0 else: max(rotDays, 1).float
   let bonus = min(attention.float, MaxBonusDays)
   let idleDays = max(idleSec, 0).float / SecondsPerDay - bonus
-  clamp(float32((idleDays - r) / (2.0 * r)), 0.0'f32, 1.0'f32)
+  clamp(float32((idleDays - rotAfterDays) / (2.0 * rotAfterDays)), 0.0'f32, 1.0'f32)
 
 func ageState*(rot: float32): AgeState =
   ## Diskreter Zustand zu einem Verrottungsgrad.
@@ -41,15 +41,15 @@ func activityLevel*(idleSec: int64): float32 =
   clamp(1.0'f32 - float32(max(idleSec, 0).float / 3600.0 / ActiveWindowHours),
     0.0'f32, 1.0'f32)
 
-proc applyAging*(g: var Graph, now: int64, rotDays: int) =
+proc applyAging*(graph: var Graph, now: int64, rotDays: int) =
   ## Setzt `rot` aller Knoten und Cluster; `rotShown` startet gleich `rot`.
-  for c in g.clusters.mitems:
-    let idle = now - c.latest
-    c.rot = rotLevel(idle, c.attention, rotDays)
-    c.activity = activityLevel(idle)
-  for n in g.nodes.mitems:
+  for cluster in graph.clusters.mitems:
+    let idle = now - cluster.latest
+    cluster.rot = rotLevel(idle, cluster.attention, rotDays)
+    cluster.activity = activityLevel(idle)
+  for n in graph.nodes.mitems:
     if n.cluster >= 0:
-      n.rot = g.clusters[n.cluster].rot
+      n.rot = graph.clusters[n.cluster].rot
     else:
       n.rot = rotLevel(now - n.published, n.attention, rotDays)
     n.rotShown = n.rot

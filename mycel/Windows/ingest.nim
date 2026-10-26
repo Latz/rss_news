@@ -20,13 +20,13 @@ proc storeItems*(db: Db, feedId: string, items: seq[FeedItem]): int =
   ## nicht noch einmal gespeichert.
   db.execScript("BEGIN;")
   try:
-    for it in items:
+    for item in items:
       db.exec("""INSERT OR IGNORE INTO articles
         (feed_id, guid, title, link, summary, published, fetched)
         SELECT ?, ?, ?, ?, ?, ?, ?
         WHERE ? = '' OR NOT EXISTS (SELECT 1 FROM articles WHERE link = ?)""",
-        feedId, it.guid, it.title, it.link, it.summary,
-        (if it.published > 0: it.published else: nowUnix()), nowUnix(), it.link, it.link)
+        feedId, item.guid, item.title, item.link, item.summary,
+        (if item.published > 0: item.published else: nowUnix()), nowUnix(), item.link, item.link)
       result += db.changes()
     db.execScript("COMMIT;")
   except DbError:
@@ -61,29 +61,29 @@ proc ingestDaemonRows*(db: Db, rows: seq[DbArticle]): int =
 
 proc feedEntries*(db: Db): seq[FeedEntry] =
   ## Die Feed-Liste der DB in der Form, die der feeddaemon-Link erwartet.
-  for r in db.query("SELECT url, COALESCE(title, ''), enabled FROM feeds ORDER BY id"):
-    result.add FeedEntry(url: r[0], name: r[1], enabled: r[2] == "1")
+  for row in db.query("SELECT url, COALESCE(title, ''), enabled FROM feeds ORDER BY id"):
+    result.add FeedEntry(url: row[0], name: row[1], enabled: row[2] == "1")
 
 proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry]): bool =
   ## Die Liste des Daemons ist im Daemonmodus massgeblich: unbekannte aktive Feeds werden
   ## angelegt, nicht mehr gefuehrte Feeds deaktiviert (nie geloescht: Artikel bleiben).
   ## True, wenn sich etwas geaendert hat.
   var local: seq[LocalFeed]
-  for r in db.query("SELECT id, url, COALESCE(title, ''), enabled FROM feeds ORDER BY id"):
-    local.add LocalFeed(id: parseBiggestInt(r[0]), url: r[1], title: r[2], enabled: r[3] == "1")
+  for row in db.query("SELECT id, url, COALESCE(title, ''), enabled FROM feeds ORDER BY id"):
+    local.add LocalFeed(id: parseBiggestInt(row[0]), url: row[1], title: row[2], enabled: row[3] == "1")
   let before = local
   result = adoptFeedList(local, list,
-    urlOf = proc (f: LocalFeed): string = f.url,
-    isEnabled = proc (f: LocalFeed): bool = f.enabled,
-    setEnabled = proc (f: var LocalFeed, on: bool) = f.enabled = on,
+    urlOf = proc (localFeed: LocalFeed): string = localFeed.url,
+    isEnabled = proc (localFeed: LocalFeed): bool = localFeed.enabled,
+    setEnabled = proc (localFeed: var LocalFeed, enabled: bool) = localFeed.enabled = enabled,
     make = proc (url, name: string): LocalFeed = LocalFeed(url: url, title: name, enabled: true),
-    fillName = proc (f: var LocalFeed, name: string): bool =
-      if f.title.len == 0: f.title = name; true else: false)
+    fillName = proc (localFeed: var LocalFeed, name: string): bool =
+      if localFeed.title.len == 0: localFeed.title = name; true else: false)
   if not result: return
-  for f in local:
-    if f.id == 0:
-      db.exec("INSERT OR IGNORE INTO feeds (url, title) VALUES (?, ?)", f.url, f.title)
+  for localFeed in local:
+    if localFeed.id == 0:
+      db.exec("INSERT OR IGNORE INTO feeds (url, title) VALUES (?, ?)", localFeed.url, localFeed.title)
     else:
-      for b in before:
-        if b.id == f.id and (b.enabled != f.enabled or b.title != f.title):
-          db.exec("UPDATE feeds SET enabled = ?, title = ? WHERE id = ?", f.enabled, f.title, f.id)
+      for feed in before:
+        if feed.id == localFeed.id and (feed.enabled != localFeed.enabled or feed.title != localFeed.title):
+          db.exec("UPDATE feeds SET enabled = ?, title = ? WHERE id = ?", localFeed.enabled, localFeed.title, localFeed.id)

@@ -4,10 +4,10 @@ import ../[textfield, textutil]
 
 suite "Textwerkzeuge":
   test "Erste Saetze":
-    let t = "Der Bundestag hat den Haushalt beschlossen. Dr. Meier sagte z. B. nichts dazu. Es gab 3 Gegenstimmen! Danach ging man auseinander."
-    check firstSentences(t, 1) == "Der Bundestag hat den Haushalt beschlossen."
-    check firstSentences(t, 2) == "Der Bundestag hat den Haushalt beschlossen. Dr. Meier sagte z. B. nichts dazu."
-    check firstSentences(t, 3).endsWith("Gegenstimmen!")
+    let sample = "Der Bundestag hat den Haushalt beschlossen. Dr. Meier sagte z. B. nichts dazu. Es gab 3 Gegenstimmen! Danach ging man auseinander."
+    check firstSentences(sample, 1) == "Der Bundestag hat den Haushalt beschlossen."
+    check firstSentences(sample, 2) == "Der Bundestag hat den Haushalt beschlossen. Dr. Meier sagte z. B. nichts dazu."
+    check firstSentences(sample, 3).endsWith("Gegenstimmen!")
     check firstSentences("Nur ein Satz ohne Punkt", 3) == "Nur ein Satz ohne Punkt"
     check firstSentences("", 3) == ""
     check firstSentences("Frage? Antwort.", 1) == "Frage?"
@@ -30,32 +30,32 @@ suite "Textwerkzeuge":
 
 suite "Texteingabefeld":
   test "Einfuegen, Caret und Loeschen mit Umlauten":
-    var f: TextField
-    f.insert("Größe")
-    check f.text == "Größe" and f.caret == f.text.len
-    f.moveLeft()
-    f.backspace()          # loescht das 'ß'
-    check f.text == "Grõe".replace("õ", "ö") or f.text == "Gröe"
-    f.home()
-    f.deleteForward()
-    check f.text == "röe"
-    f.endOfLine()
-    f.insert("!")
-    check f.text == "röe!"
+    var field: TextField
+    field.insert("Größe")
+    check field.text == "Größe" and field.caret == field.text.len
+    field.moveLeft()
+    field.backspace()          # loescht das 'ß'
+    check field.text == "Grõe".replace("õ", "ö") or field.text == "Gröe"
+    field.home()
+    field.deleteForward()
+    check field.text == "röe"
+    field.endOfLine()
+    field.insert("!")
+    check field.text == "röe!"
 
   test "Steuerzeichen werden bereinigt":
-    var f: TextField
-    f.insert("a\tb\r\nc\x01")
-    check f.text == "a b  c"
+    var field: TextField
+    field.insert("a\tb\r\nc\x01")
+    check field.text == "a b  c"
 
   test "Grenzen":
-    var f: TextField
-    f.backspace()
-    f.deleteForward()
-    f.moveLeft()
-    f.moveRight()
-    check f.text == "" and f.caret == 0
-    f.setText("äb")
-    f.home(); f.moveRight()
-    check f.caret == 2
-    check f.beforeCaret == "ä"
+    var field: TextField
+    field.backspace()
+    field.deleteForward()
+    field.moveLeft()
+    field.moveRight()
+    check field.text == "" and field.caret == 0
+    field.setText("äb")
+    field.home(); field.moveRight()
+    check field.caret == 2
+    check field.beforeCaret == "ä"

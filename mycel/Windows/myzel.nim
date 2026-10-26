@@ -85,8 +85,8 @@ type
 
 # --- Hilfen ---------------------------------------------------------------------
 
-proc findNode(g: Graph, id: int64): int =
-  for i, n in g.nodes:
+proc findNode(graph: Graph, id: int64): int =
+  for i, n in graph.nodes:
     if n.id == id: return i
   -1
 
@@ -96,22 +96,22 @@ proc graphParams(cfg: Config): GraphParams =
   result.windowSec = cfg.windowHours.int64 * 3600
 
 proc sourceName(app: AppState, feedId: int): string =
-  for f in app.feeds:
-    if f.id == feedId.int64:
-      return if f.title.len > 0: f.title else: hostOf(f.url)
+  for feed in app.feeds:
+    if feed.id == feedId.int64:
+      return if feed.title.len > 0: feed.title else: hostOf(feed.url)
   "Feed " & $feedId
 
 proc newLastHour(app: var AppState): int =
   let cutoff = epochTime() - 3600
   app.recentNew.keepItIf(it[0] >= cutoff)
-  for e in app.recentNew: result += e[1]
+  for entry in app.recentNew: result += entry[1]
 
 proc updateStatus(app: var AppState) =
   var active, failing = 0
-  for f in app.feeds:
-    if f.enabled:
+  for feed in app.feeds:
+    if feed.enabled:
       inc active
-      if f.lastError.len > 0: inc failing
+      if feed.lastError.len > 0: inc failing
   app.status = &"Feeds: {active} aktiv, {failing} Fehler | " &
     &"neue Artikel: {app.newArticles} (letzte Stunde: {app.newLastHour()}) | Knoten: {app.base.nodes.len}"
   if app.feedSource.len > 0: app.status.add " | " & app.feedSource
@@ -146,9 +146,9 @@ proc focusNode(app: var AppState, idx: int, viewW, viewH: float32) =
   goal.offsetY = viewH / 2 - py * goal.zoom
   app.moveCamera(goal)
 
-proc setGlass(app: var AppState, on: bool, hwnd: HWND) =
-  app.cfg.glass = on
-  discard enableBlurBehind(hwnd, on)
+proc setGlass(app: var AppState, enabled: bool, hwnd: HWND) =
+  app.cfg.glass = enabled
+  discard enableBlurBehind(hwnd, enabled)
   saveConfig(app.cfg)
 
 proc stepGlass(app: var AppState, notches: float32, hwnd: HWND) =
@@ -191,13 +191,13 @@ proc openStory(app: var AppState, idx: int) =
   let n = app.graph.nodes[idx]
   app.storyIds.setLen(0)
   if n.cluster >= 0:
-    let c = app.graph.clusters[n.cluster]
+    let cluster = app.graph.clusters[n.cluster]
     var ordered: seq[(int64, int64)]  # (Zeit, Artikel-ID): chronologisch, dann nach ID
-    for m in c.members: ordered.add (app.graph.nodes[m].published, app.graph.nodes[m].id)
+    for member in cluster.members: ordered.add (app.graph.nodes[member].published, app.graph.nodes[member].id)
     ordered.sort()
     for (_, id) in ordered: app.storyIds.add id
-    app.storyHeadline = app.graph.nodes[c.newest].title
-    app.storyHue = c.clusterHue
+    app.storyHeadline = app.graph.nodes[cluster.newest].title
+    app.storyHue = cluster.clusterHue
   else:
     app.storyIds.add n.id
     app.storyHeadline = n.title
@@ -220,8 +220,8 @@ proc storyItems(app: AppState): seq[StoryItem] =
 
 # --- Suche (Zuchtkriterium) ---------------------------------------------------------
 
-proc positionsOf(g: Graph): Table[int64, tuple[x, y: float32]] =
-  for n in g.nodes: result[n.id] = (x: n.x, y: n.y)
+proc positionsOf(graph: Graph): Table[int64, tuple[x, y: float32]] =
+  for n in graph.nodes: result[n.id] = (x: n.x, y: n.y)
 
 proc runSearch(app: var AppState, gfx: Gfx, fitCam: bool) =
   ## Das Netz waechst nur fuer die Treffer neu: Teilgraph aus den passenden
@@ -238,7 +238,7 @@ proc runSearch(app: var AppState, gfx: Gfx, fitCam: bool) =
   job.recs = app.base.toRecs(proc(n: Node): bool =
     matchesQuery((n.title & " " & n.summary).toLower, tokens))
   var matched: Table[int64, bool]
-  for r in job.recs: matched[r.id] = true
+  for record in job.recs: matched[record.id] = true
   app.searchOld = positionsOf(app.base)
   app.searchGhosts.setLen(0)
   for n in app.base.nodes:
@@ -252,9 +252,9 @@ proc applySearchResult(app: var AppState, gfx: Gfx, sub: sink Graph) =
   ## Zeigt das fertige Treffer-Netz (nur fuer die neueste Suche aufgerufen).
   var sub = sub
   for n in sub.nodes.mitems:
-    let (ox, oy) = app.searchOld.getOrDefault(n.id, (x: n.x, y: n.y))
-    n.originX = ox
-    n.originY = oy
+    let (oldX, oldY) = app.searchOld.getOrDefault(n.id, (x: n.x, y: n.y))
+    n.originX = oldX
+    n.originY = oldY
     n.sprout = 0
   app.ghosts = app.searchGhosts
   app.graph = sub
@@ -283,9 +283,9 @@ proc clearSearch(app: var AppState, gfx: Gfx) =
   app.sprouting = false
   for n in app.graph.nodes.mitems:
     if n.id in current:
-      let p = current[n.id]
-      n.originX = p.x
-      n.originY = p.y
+      let position = current[n.id]
+      n.originX = position.x
+      n.originY = position.y
       n.sprout = 0
       app.sprouting = true
   app.sproutT = 0
@@ -297,7 +297,7 @@ proc clearSearch(app: var AppState, gfx: Gfx) =
 
 # --- Snapshots / Worker-Nachrichten ---------------------------------------------------
 
-proc applySnapshot(app: var AppState, gfx: Gfx, g: Graph) =
+proc applySnapshot(app: var AppState, gfx: Gfx, graph: Graph) =
   ## Uebernimmt einen neuen Graph-Snapshot: angezeigte Verrottung bleibt fuer
   ## bekannte Knoten erhalten, neue Knoten sprossen. Laeuft eine Suche, wird sie
   ## auf dem neuen Graphen wiederholt.
@@ -305,13 +305,13 @@ proc applySnapshot(app: var AppState, gfx: Gfx, g: Graph) =
   for n in app.graph.nodes: shown[n.id] = n.rotShown
   # Die ersten beiden Snapshots (Vorschau, voller Bestand) sind keine "Neuigkeiten"
   if app.snapshots >= 2:
-    for e in diffSnapshots(app.base, g): app.logEvent(e.kind, e.text)
-  app.logEvent(evInfo, &"Snapshot {app.snapshots + 1}: {g.nodes.len} Artikel, {g.clusters.len} Themen")
-  app.base = g
+    for event in diffSnapshots(app.base, graph): app.logEvent(event.kind, event.text)
+  app.logEvent(evInfo, &"Snapshot {app.snapshots + 1}: {graph.nodes.len} Artikel, {graph.clusters.len} Themen")
+  app.base = graph
   if app.searchApplied.len > 0:
     app.runSearch(gfx, false)
   else:
-    app.graph = g
+    app.graph = graph
     app.sprouting = false
     for n in app.graph.nodes.mitems:
       if n.id in shown: n.rotShown = shown[n.id]
@@ -321,13 +321,13 @@ proc applySnapshot(app: var AppState, gfx: Gfx, g: Graph) =
     app.labels.clear()
     app.hover = -1
     app.refreshSelection()
-  if not app.haveSnapshot and g.nodes.len > 0:
-    app.cam = fitCamera(g, gfx.dipWidth, gfx.dipHeight)
+  if not app.haveSnapshot and graph.nodes.len > 0:
+    app.cam = fitCamera(graph, gfx.dipWidth, gfx.dipHeight)
     app.camMoving = false
     app.haveSnapshot = true
   inc app.snapshots
-  if app.snapshots == 2 and g.nodes.len > 0 and app.searchApplied.len == 0:
-    app.moveCamera(fitCamera(g, gfx.dipWidth, gfx.dipHeight))   # voller Bestand statt Vorschau
+  if app.snapshots == 2 and graph.nodes.len > 0 and app.searchApplied.len == 0:
+    app.moveCamera(fitCamera(graph, gfx.dipWidth, gfx.dipHeight))   # voller Bestand statt Vorschau
 
 proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
   case msg.kind
@@ -354,13 +354,13 @@ proc applyPollMessage(app: var AppState, gfx: Gfx, msg: PollMsg) =
     if not app.synthetic: app.applySnapshot(gfx, msg.graph)
   app.updateStatus()
 
-proc advanceAnimation(app: var AppState, gfx: Gfx, dt: float32) =
+proc advanceAnimation(app: var AppState, gfx: Gfx, deltaSeconds: float32) =
   ## Schreitet Spross-, Verrottungs-, Puls- und Kameraanimation voran.
-  app.time += dt
+  app.time += deltaSeconds
   app.focusDim = approach(app.focusDim,
-    if app.selectedIdx >= 0 or app.hover >= 0: 1.0'f32 else: 0.0'f32, FocusDimRate, dt)
+    if app.selectedIdx >= 0 or app.hover >= 0: 1.0'f32 else: 0.0'f32, FocusDimRate, deltaSeconds)
   if app.sprouting:
-    app.sproutT = min(app.sproutT + dt / SproutSeconds, 1.0'f32)
+    app.sproutT = min(app.sproutT + deltaSeconds / SproutSeconds, 1.0'f32)
     for n in app.graph.nodes.mitems:
       if n.sprout < 1.0'f32: n.sprout = app.sproutT
     if app.sproutT >= 1.0'f32:
@@ -368,12 +368,12 @@ proc advanceAnimation(app: var AppState, gfx: Gfx, dt: float32) =
       app.rebuildHyphae(gfx)  # Faeden wandern aus der Spross- in ihre Stufen-Geometrie
   for n in app.graph.nodes.mitems:
     if n.rotShown != n.rot:
-      n.rotShown = approach(n.rotShown, n.rot, RotRate, dt)
+      n.rotShown = approach(n.rotShown, n.rot, RotRate, deltaSeconds)
       if abs(n.rotShown - n.rot) < 0.002'f32: n.rotShown = n.rot
   if app.camMoving:
-    app.cam.zoom = approach(app.cam.zoom, app.camGoal.zoom, CamRate, dt)
-    app.cam.offsetX = approach(app.cam.offsetX, app.camGoal.offsetX, CamRate, dt)
-    app.cam.offsetY = approach(app.cam.offsetY, app.camGoal.offsetY, CamRate, dt)
+    app.cam.zoom = approach(app.cam.zoom, app.camGoal.zoom, CamRate, deltaSeconds)
+    app.cam.offsetX = approach(app.cam.offsetX, app.camGoal.offsetX, CamRate, deltaSeconds)
+    app.cam.offsetY = approach(app.cam.offsetY, app.camGoal.offsetY, CamRate, deltaSeconds)
     if abs(app.cam.zoom - app.camGoal.zoom) < 0.001'f32 and
         abs(app.cam.offsetX - app.camGoal.offsetX) < 0.3'f32 and
         abs(app.cam.offsetY - app.camGoal.offsetY) < 0.3'f32:
@@ -432,8 +432,8 @@ proc togglePanel(app: var AppState, kind: PanelKind) =
     app.ui.panel = kind
     app.ui.collapsed = false
 
-proc perform(app: var AppState, gfx: Gfx, worker: Poller, a: Action) =
-  case a.kind
+proc perform(app: var AppState, gfx: Gfx, worker: Poller, action: Action) =
+  case action.kind
   of akNone: discard
   of akToolFeeds: app.togglePanel(pkFeeds)
   of akToolSettings: app.togglePanel(pkSettings)
@@ -449,14 +449,14 @@ proc perform(app: var AppState, gfx: Gfx, worker: Poller, a: Action) =
     if app.ui.feedUrl.text.strip().len > 0:
       worker.addFeed(app.ui.feedUrl.text)
       app.ui.feedUrl.clear()
-  of akFeedToggle: worker.setFeedEnabled(a.arg.int64, a.arg2 != 0)
-  of akFeedDelete: worker.deleteFeed(a.arg.int64)
-  of akSetting: app.changeSetting(worker, a.arg, a.arg2)
+  of akFeedToggle: worker.setFeedEnabled(action.arg.int64, action.arg2 != 0)
+  of akFeedDelete: worker.deleteFeed(action.arg.int64)
+  of akSetting: app.changeSetting(worker, action.arg, action.arg2)
   of akStorySelect:
-    let idx = findNode(app.graph, app.storyIds[a.arg])
+    let idx = findNode(app.graph, app.storyIds[action.arg])
     if idx >= 0: app.selectNode(worker, idx)
   of akStoryOpen:
-    let idx = findNode(app.graph, app.storyIds[a.arg])
+    let idx = findNode(app.graph, app.storyIds[action.arg])
     if idx >= 0:
       openUrl(app.graph.nodes[idx].link)
       worker.recordRead(app.graph.nodes[idx].id, 0.0)
@@ -652,16 +652,16 @@ proc drawTitleBar(app: AppState, gfx: Gfx, small: Com, w: float32, hover: Captio
   gfx.setColor(rgba(0.82, 0.74, 0.58, 0.9))
   gfx.drawText("Myzel-Reader", small, RectF(left: 14, top: 6, right: 300, bottom: TitleBarDip))
   let maximized = IsZoomed(input.hwnd) != 0
-  for b in [cbMinimize, cbMaximize, cbClose]:
-    let x0 = w - (4 - b.ord).float32 * CaptionButtonDip
-    let r = RectF(left: x0, top: 0, right: x0 + CaptionButtonDip, bottom: TitleBarDip)
-    if hover == b:
-      gfx.setColor(if b == cbClose: rgba(0.90, 0.25, 0.22, 0.85) else: rgba(1, 1, 1, 0.12))
-      gfx.fillRect(r)
+  for button in [cbMinimize, cbMaximize, cbClose]:
+    let x0 = w - (4 - button.ord).float32 * CaptionButtonDip
+    let caption = RectF(left: x0, top: 0, right: x0 + CaptionButtonDip, bottom: TitleBarDip)
+    if hover == button:
+      gfx.setColor(if button == cbClose: rgba(0.90, 0.25, 0.22, 0.85) else: rgba(1, 1, 1, 0.12))
+      gfx.fillRect(caption)
     gfx.setColor(rgba(0.92, 0.88, 0.76, 0.95))
     let cx = x0 + CaptionButtonDip / 2
     let cy = TitleBarDip / 2
-    case b
+    case button
     of cbMinimize:
       gfx.fillRect(RectF(left: cx - 5, top: cy, right: cx + 5, bottom: cy + 1))
     of cbMaximize:
@@ -672,43 +672,43 @@ proc drawTitleBar(app: AppState, gfx: Gfx, small: Com, w: float32, hover: Captio
         gfx.strokeRect(RectF(left: cx - 5, top: cy - 5, right: cx + 5, bottom: cy + 5))
     of cbClose:
       for sign in [1'f32, -1'f32]:
-        let c = 0.70710678'f32   # 45 Grad
-        gfx.setTransform(Matrix3x2(m11: c, m12: sign * c, m21: -sign * c, m22: c, dx: cx, dy: cy))
+        let diagonal = 0.70710678'f32   # 45 Grad
+        gfx.setTransform(Matrix3x2(m11: diagonal, m12: sign * diagonal, m21: -sign * diagonal, m22: diagonal, dx: cx, dy: cy))
         gfx.fillRect(RectF(left: -7, top: -0.6, right: 7, bottom: 0.6))
       gfx.setTransform(IdentityMatrix)
     of cbNone: discard
   # Glasrand und Glanzkante des Fensters
   gfx.setColor(rgba(1, 1, 1, 0.16))
-  let r = if maximized: 0'f32 else: CornerRadiusDip
+  let caption = if maximized: 0'f32 else: CornerRadiusDip
   let h = gfx.dipHeight
-  if r == 0:
+  if caption == 0:
     gfx.strokeRect(RectF(left: 0.5, top: 0.5, right: w - 0.5, bottom: h - 0.5))
   else:
     # Rundrum-Kontur aus Geraden und Viertelkreis-Beziers
-    let k = r * 0.5523'f32
+    let k = caption * 0.5523'f32
     let (x0, y0, x1, y1) = (0.5'f32, 0.5'f32, w - 0.5'f32, h - 0.5'f32)
     var path = gfx.newPath()
-    path.beginFigure(x0 + r, y0)
-    path.bezierTo(x0 + r, y0, x1 - r, y0, x1 - r, y0)
-    path.bezierTo(x1 - r + k, y0, x1, y0 + r - k, x1, y0 + r)
-    path.bezierTo(x1, y0 + r, x1, y1 - r, x1, y1 - r)
-    path.bezierTo(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1)
-    path.bezierTo(x1 - r, y1, x0 + r, y1, x0 + r, y1)
-    path.bezierTo(x0 + r - k, y1, x0, y1 - r + k, x0, y1 - r)
-    path.bezierTo(x0, y1 - r, x0, y0 + r, x0, y0 + r)
-    path.bezierTo(x0, y0 + r - k, x0 + r - k, y0, x0 + r, y0)
+    path.beginFigure(x0 + caption, y0)
+    path.bezierTo(x0 + caption, y0, x1 - caption, y0, x1 - caption, y0)
+    path.bezierTo(x1 - caption + k, y0, x1, y0 + caption - k, x1, y0 + caption)
+    path.bezierTo(x1, y0 + caption, x1, y1 - caption, x1, y1 - caption)
+    path.bezierTo(x1, y1 - caption + k, x1 - caption + k, y1, x1 - caption, y1)
+    path.bezierTo(x1 - caption, y1, x0 + caption, y1, x0 + caption, y1)
+    path.bezierTo(x0 + caption - k, y1, x0, y1 - caption + k, x0, y1 - caption)
+    path.bezierTo(x0, y1 - caption, x0, y0 + caption, x0, y0 + caption)
+    path.bezierTo(x0, y0 + caption - k, x0 + caption - k, y0, x0 + caption, y0)
     path.endFigure()
     var geo = path.finish()
     gfx.drawGeometry(geo, 1.0)
     comRelease(geo)
 
-proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
+proc render(app: var AppState, gfx: Gfx, dwrite: DWrite, hud, small: Com,
     fonts: LabelFonts) =
   app.hyphaCache.updateCache(app.hyphae, gfx, app.cam, app.sproutT)
   gfx.beginDraw()
   # Glas: Toenung mit Alpha (vormultipliziert), das DWM blurt dahinter; ohne Glas deckend
-  let a = if app.cfg.glass: app.cfg.glassAlpha.float32 else: 1.0'f32
-  gfx.clear(rgba(Soil.r * a, Soil.g * a, Soil.b * a, a))
+  let alpha = if app.cfg.glass: app.cfg.glassAlpha.float32 else: 1.0'f32
+  gfx.clear(rgba(Soil.r * alpha, Soil.g * alpha, Soil.b * alpha, alpha))
   let w = gfx.dipWidth
   let h = gfx.dipHeight
 
@@ -717,14 +717,14 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
   # Nicht-Treffer der Suche: blasse Sporen
   if app.ghosts.len > 0:
     gfx.setColor(rgba(0.70, 0.62, 0.48, 0.14))
-    for g in app.ghosts:
-      if app.cam.visibleAt(g.x, g.y, 2, w, h):
-        gfx.fillEllipse(g.x, g.y, 1.6'f32, 1.6'f32)
+    for graph in app.ghosts:
+      if app.cam.visibleAt(graph.x, graph.y, 2, w, h):
+        gfx.fillEllipse(graph.x, graph.y, 1.6'f32, 1.6'f32)
   var stamp = getMonoTime()
   proc lap(app: var AppState, stage: int, stamp: var MonoTime) =
-    let t = getMonoTime()
-    app.stageMs[stage] = app.stageMs[stage] * 0.9 + (t - stamp).inNanoseconds.float / 1e6 * 0.1
-    stamp = t
+    let now = getMonoTime()
+    app.stageMs[stage] = app.stageMs[stage] * 0.9 + (now - stamp).inNanoseconds.float / 1e6 * 0.1
+    stamp = now
   app.hyphaCache.drawCached(gfx)
   gfx.setTransform(Matrix3x2(m11: app.cam.zoom, m22: app.cam.zoom,
     dx: app.cam.offsetX, dy: app.cam.offsetY))
@@ -737,12 +737,12 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
   let focus = if app.selectedIdx >= 0: app.selectedIdx else: app.hover
   var nbrs: seq[int]
   if focus >= 0 and focus < app.graph.nodes.len:
-    var ws: seq[(float32, int)]
-    for e in app.graph.edges:
-      if e.a == focus.int32: ws.add (e.weight, e.b.int)
-      elif e.b == focus.int32: ws.add (e.weight, e.a.int)
-    ws.sort(proc(a, b: (float32, int)): int = cmp(b[0], a[0]))
-    for (_, i) in ws: nbrs.add i
+    var weights: seq[(float32, int)]
+    for edge in app.graph.edges:
+      if edge.a == focus.int32: weights.add (edge.weight, edge.b.int)
+      elif edge.b == focus.int32: weights.add (edge.weight, edge.a.int)
+    weights.sort(proc(alpha, b: (float32, int)): int = cmp(b[0], alpha[0]))
+    for (_, i) in weights: nbrs.add i
     gfx.setTransform(IdentityMatrix)
     gfx.setColor(rgba(0.03, 0.035, 0.02, FocusDimAlpha * app.focusDim))
     gfx.fillRect(RectF(left: 0, top: 0, right: w, bottom: h))
@@ -750,7 +750,7 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
       dx: app.cam.offsetX, dy: app.cam.offsetY))
     drawFocusEdges(gfx, app.graph, focus, app.cam.zoom)
     drawFocusNodes(gfx, app.graph, focus, nbrs)
-  drawLabels(gfx, dw, fonts, app.labels, app.graph, app.cam, w, h,
+  drawLabels(gfx, dwrite, fonts, app.labels, app.graph, app.cam, w, h,
     if focus < app.graph.nodes.len: focus else: -1, nbrs)
   app.lap(3, stamp)
 
@@ -774,18 +774,18 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
     if app.graph.nodes.len == 0: info = "Keine Treffer"
   app.ui.drawToolbar(w, info)
   if app.ui.panel != pkNone:
-    let r = panelRect(w, h, app.ui.collapsed)
+    let panel = panelRect(w, h, app.ui.collapsed)
     case app.ui.panel
-    of pkFeeds: app.ui.drawFeedsPanel(r, app.feeds)
+    of pkFeeds: app.ui.drawFeedsPanel(panel, app.feeds)
     of pkSettings:
-      app.ui.drawSettingsPanel(r, SettingsView(threshold: app.cfg.simThreshold,
+      app.ui.drawSettingsPanel(panel, SettingsView(threshold: app.cfg.simThreshold,
         windowHours: app.cfg.windowHours, rotDays: app.cfg.rotDays,
         intervalMin: app.cfg.pollIntervalMin, daemonMode: app.cfg.daemonMode,
         daemonInsecure: app.cfg.daemonInsecure, daemonSource: app.feedSource))
     of pkStory:
-      app.ui.drawStoryPanel(r, app.storyItems, app.selectedId, app.storyHue,
+      app.ui.drawStoryPanel(panel, app.storyItems, app.selectedId, app.storyHue,
         app.storyHeadline)
-    of pkDebug: app.ui.drawDebugPanel(r, app.events)
+    of pkDebug: app.ui.drawDebugPanel(panel, app.events)
     of pkNone: discard
 
   let shown = if app.selectedIdx >= 0: app.selectedIdx else: app.hover
@@ -815,21 +815,21 @@ proc render(app: var AppState, gfx: Gfx, dw: DWrite, hud, small: Com,
 
   # Hinweis oder Fehler (auch ohne Debug-Overlay sichtbar)
   if app.time < app.toastUntil and app.toast.len > 0:
-    let tw = min(w - 40, 720'f32)
+    let textWidth = min(w - 40, 720'f32)
     gfx.setColor(if app.toastIsError: rgba(0.20, 0.07, 0.05, 0.88) else: rgba(0.06, 0.08, 0.07, 0.88))
-    gfx.fillRect(RectF(left: (w - tw) / 2, top: h - 92, right: (w + tw) / 2, bottom: h - 56))
+    gfx.fillRect(RectF(left: (w - textWidth) / 2, top: h - 92, right: (w + textWidth) / 2, bottom: h - 56))
     gfx.setColor(if app.toastIsError: rgba(0.98, 0.76, 0.70) else: rgba(0.88, 0.84, 0.72))
-    gfx.drawText(app.toast, small, RectF(left: (w - tw) / 2 + 10, top: h - 86,
-      right: (w + tw) / 2 - 10, bottom: h - 58))
+    gfx.drawText(app.toast, small, RectF(left: (w - textWidth) / 2 + 10, top: h - 86,
+      right: (w + textWidth) / 2 - 10, bottom: h - 58))
 
   app.lap(4, stamp)
-  let hr = gfx.endDraw()
+  let drawResult = gfx.endDraw()
   app.lap(5, stamp)
-  if hr == RecreateTarget:
+  if drawResult == RecreateTarget:
     logLine("D2DERR_RECREATE_TARGET: Geraeteressourcen werden neu aufgebaut")
     app.recreateGfx(gfx)
     return
-  check(hr, "EndDraw")
+  check(drawResult, "EndDraw")
   let presentStart = getMonoTime()
   let phr = gfx.present()
   app.presentMs = (getMonoTime() - presentStart).inNanoseconds.float / 1e6
@@ -850,12 +850,12 @@ proc run() =
   database.close()
 
   let hwnd = createMainWindow("Myzel-Reader", 1280, 800)
-  var dw = newDWrite()
-  defer: destroy(dw)
-  var hudFmt = dw.textFormat("Segoe UI", 18, WeightSemiBold)
-  var smallFmt = dw.textFormat("Segoe UI", 14)
-  var fonts = LabelFonts(node: dw.textFormat("Segoe UI", 12),
-    fruit: dw.textFormat("Segoe UI", 15, WeightSemiBold))
+  var dwrite = newDWrite()
+  defer: destroy(dwrite)
+  var hudFmt = dwrite.textFormat("Segoe UI", 18, WeightSemiBold)
+  var smallFmt = dwrite.textFormat("Segoe UI", 14)
+  var fonts = LabelFonts(node: dwrite.textFormat("Segoe UI", 12),
+    fruit: dwrite.textFormat("Segoe UI", 15, WeightSemiBold))
   defer:
     comRelease(hudFmt)
     comRelease(smallFmt)
@@ -869,7 +869,7 @@ proc run() =
 
   var app = AppState(cfg: cfg, status: "Graph wird aufgebaut ...",
     labels: newLabelCache(), hover: -1, selectedIdx: -1, searchDirtyAt: -1,
-    ui: newUi(gfx, dw))
+    ui: newUi(gfx, dwrite))
   app.cam = initCamera(gfx.dipWidth, gfx.dipHeight)
   app.ui.daemonUrl.setText(cfg.daemonUrl)
   app.ui.daemonToken.setText(cfg.daemonToken)
@@ -896,12 +896,12 @@ proc run() =
       let n = try: parseInt(arg.split('=')[1]) except ValueError: 2000
       app.synthetic = true
       let t0 = getMonoTime()
-      var g = buildGraph(syntheticArticles(n, nowUnix = getTime().toUnix), graphParams(cfg))
-      g.applyAging(getTime().toUnix, cfg.rotDays)
-      layoutGraph(g, initTable[int64, tuple[x, y: float32]](), 220)
-      logLine(&"Synthetisch: {g.nodes.len} Knoten, {g.edges.len} Kanten, " &
-        &"{g.clusters.len} Cluster in {(getMonoTime() - t0).inMilliseconds} ms")
-      app.applySnapshot(gfx, g)
+      var graph = buildGraph(syntheticArticles(n, nowUnix = getTime().toUnix), graphParams(cfg))
+      graph.applyAging(getTime().toUnix, cfg.rotDays)
+      layoutGraph(graph, initTable[int64, tuple[x, y: float32]](), 220)
+      logLine(&"Synthetisch: {graph.nodes.len} Knoten, {graph.edges.len} Kanten, " &
+        &"{graph.clusters.len} Cluster in {(getMonoTime() - t0).inMilliseconds} ms")
+      app.applySnapshot(gfx, graph)
 
   var last = getMonoTime()
   var fpsFrames = 0
@@ -914,10 +914,10 @@ proc run() =
       continue
 
     let now = getMonoTime()
-    let dt = (now - last).inNanoseconds.float / 1e9
+    let deltaSeconds = (now - last).inNanoseconds.float / 1e9
     last = now
     fpsFrames.inc
-    fpsClock += dt
+    fpsClock += deltaSeconds
     if fpsClock >= 0.5:
       app.fps = fpsFrames.float / fpsClock
       fpsFrames = 0
@@ -938,10 +938,10 @@ proc run() =
     while worker.nextMessage(msg):
       app.applyPollMessage(gfx, msg)
     let frameStart = getMonoTime()
-    app.advanceAnimation(gfx, dt.float32)
+    app.advanceAnimation(gfx, deltaSeconds.float32)
     app.updateInput(gfx, worker)
     beginFrame()
-    render(app, gfx, dw, hudFmt, smallFmt, fonts)
+    render(app, gfx, dwrite, hudFmt, smallFmt, fonts)
     let busy = (getMonoTime() - frameStart).inNanoseconds.float / 1e6 - app.presentMs
     app.cpuMs = app.cpuMs * 0.9 + max(busy, 0.0) * 0.1  # geglaettet
 

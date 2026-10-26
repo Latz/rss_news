@@ -35,9 +35,9 @@ suite "Kantentypen":
     for i in 0 ..< 3:
       arts.add ArticleRec(id: 10 + i, feedId: 1 + i, title: "Bundestag Haushalt Debatte Koalition " & $i,
         summary: "Bundestag Haushalt Debatte Koalition", published: 1_000_000 + i * 600)
-    let g = buildGraph(arts, defaultParams())
-    check g.edges.len >= 2
-    for e in g.edges: check e.kind == ekConfirms
+    let graph = buildGraph(arts, defaultParams())
+    check graph.edges.len >= 2
+    for edge in graph.edges: check edge.kind == ekConfirms
 
 suite "Negation nur bei gemeinsamem Bezugswort":
   test "Negation in einem Zitat ist kein Widerspruch":

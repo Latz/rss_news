@@ -28,17 +28,17 @@ const
 func words(text: string): seq[string] =
   ## Kleingeschriebene Woerter (Buchstaben/Ziffern).
   var cur = ""
-  for r in text.runes:
-    if r.isAlpha or (r.int < 128 and char(r.int) in {'0' .. '9'}):
-      cur.add r.toUTF8
+  for rune in text.runes:
+    if rune.isAlpha or (rune.int < 128 and char(rune.int) in {'0' .. '9'}):
+      cur.add rune.toUTF8
     elif cur.len > 0:
       result.add cur.toLower
       cur.setLen(0)
   if cur.len > 0: result.add cur.toLower
 
 func hasDenialCue(textLower: string): bool =
-  for c in DenialCues:
-    if c in textLower: return true
+  for cue in DenialCues:
+    if cue in textLower: return true
 
 func negatedTargets(title: string): seq[string] =
   ## Woerter, die im Titel unmittelbar (bis zu zwei Woerter) hinter einer Negation
@@ -52,24 +52,24 @@ func negatedTargets(title: string): seq[string] =
 
 func contradictsByNegation(titleA, titleB: string): bool =
   ## Ein Titel verneint ein Wort, das der andere ohne Verneinung enthaelt.
-  let wa = words(titleA)
-  let wb = words(titleB)
-  let na = negatedTargets(titleA)
-  let nb = negatedTargets(titleB)
-  for t in na:
-    if t in wb and t notin nb: return true
-  for t in nb:
-    if t in wa and t notin na: return true
+  let wordsA = words(titleA)
+  let wordsB = words(titleB)
+  let negatedA = negatedTargets(titleA)
+  let negatedB = negatedTargets(titleB)
+  for target in negatedA:
+    if target in wordsB and target notin negatedB: return true
+  for target in negatedB:
+    if target in wordsA and target notin negatedA: return true
 
 func classifyEdge*(feedA, feedB: int, titleA, titleB, summaryA, summaryB: string,
     sim: float32): EdgeKind =
   ## Bestimmt den Kantentyp fuer ein verwandtes Artikelpaar.
   if feedA == feedB: return ekRelated   # gleiche Quelle: keine unabhaengige Aussage
-  let ta = titleA.toLower
-  let tb = titleB.toLower
-  let ca = hasDenialCue(ta & " " & summaryA.toLower[0 ..< min(200, summaryA.len)])
-  let cb = hasDenialCue(tb & " " & summaryB.toLower[0 ..< min(200, summaryB.len)])
-  if sim >= ContradictMinSim and ca != cb: return ekContradicts
+  let lowerTitleA = titleA.toLower
+  let lowerTitleB = titleB.toLower
+  let denialA = hasDenialCue(lowerTitleA & " " & summaryA.toLower[0 ..< min(200, summaryA.len)])
+  let denialB = hasDenialCue(lowerTitleB & " " & summaryB.toLower[0 ..< min(200, summaryB.len)])
+  if sim >= ContradictMinSim and denialA != denialB: return ekContradicts
   if sim >= NegationMinSim and contradictsByNegation(titleA, titleB):
     return ekContradicts
   if sim >= ConfirmMinSim: return ekConfirms

@@ -7,19 +7,19 @@ import ../[config, remotedaemon]
 
 suite "Externer feeddaemon":
   test "Kein Server: daemon not reachable":
-    let r = remoteCall("http://127.0.0.1:1", "tok", false, %*{"action": "ping"})
-    check not r.isOk
-    check r.errorText == NotReachable
+    let reply = remoteCall("http://127.0.0.1:1", "tok", false, %*{"action": "ping"})
+    check not reply.isOk
+    check reply.errorText == NotReachable
 
   test "Config: Remote-Felder round-trippen":
     let path = getTempDir() / ("myzel_cfg_" & $getCurrentProcessId() & ".json")
-    var c = defaultConfig()
-    check c.feedDaemon == "auto" and c.daemonUrl == "" and not c.daemonInsecure
-    c.feedDaemon = "remote"
-    c.daemonUrl = "https://feeds.example:8443"
-    c.daemonToken = "geheim"
-    c.daemonInsecure = true
-    saveConfigTo(c, path)
-    let d = loadConfigFrom(path)
-    check d.feedDaemon == "remote" and d.daemonUrl == c.daemonUrl and d.daemonToken == "geheim" and d.daemonInsecure
+    var config = defaultConfig()
+    check config.feedDaemon == "auto" and config.daemonUrl == "" and not config.daemonInsecure
+    config.feedDaemon = "remote"
+    config.daemonUrl = "https://feeds.example:8443"
+    config.daemonToken = "geheim"
+    config.daemonInsecure = true
+    saveConfigTo(config, path)
+    let loaded = loadConfigFrom(path)
+    check loaded.feedDaemon == "remote" and loaded.daemonUrl == config.daemonUrl and loaded.daemonToken == "geheim" and loaded.daemonInsecure
     removeFile(path)

@@ -14,15 +14,15 @@ proc setupApp*(root: string, feedUrl: string) =
   removeDir(root)
   putEnv("APPDATA", root)
   createDir(appDataDir())
-  let d = openDb(dbPath())
-  d.migrate()
-  d.exec("INSERT INTO feeds (url, title) VALUES (?, '')", feedUrl)
-  d.close()
+  let db = openDb(dbPath())
+  db.migrate()
+  db.exec("INSERT INTO feeds (url, title) VALUES (?, '')", feedUrl)
+  db.close()
 
 proc articleCount*(): int =
-  let d = openDb(dbPath())
-  defer: d.close()
-  d.scalarInt("SELECT COUNT(*) FROM articles").int
+  let db = openDb(dbPath())
+  defer: db.close()
+  db.scalarInt("SELECT COUNT(*) FROM articles").int
 
 proc waitFor*(w: var Poller, seconds: int, sources: var seq[string], cond: proc(): bool): bool =
   ## Liest Poller-Nachrichten (Quellen-Status wird gesammelt), bis `cond` gilt.

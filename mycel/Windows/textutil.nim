@@ -13,66 +13,66 @@ func firstSentences*(text: string, n: int): string =
   ## Die ersten `n` Saetze (einfache extraktive Zusammenfassung). Ein Satz endet
   ## an . ! ? gefolgt von Leerraum und einem Grossbuchstaben/einer Ziffer/einem
   ## Anfuehrungszeichen; gaengige Abkuerzungen ("z. B.", "Dr.") trennen nicht.
-  let s = text.strip()
+  let input = text.strip()
   var count = 0
   var wordStart = 0
   var i = 0
-  while i < s.len:
-    let c = s[i]
-    if c in {' ', '\t', '\n'}: wordStart = i + 1
-    if c in {'.', '!', '?'}:
+  while i < input.len:
+    let character = input[i]
+    if character in {' ', '\t', '\n'}: wordStart = i + 1
+    if character in {'.', '!', '?'}:
       var j = i + 1
-      while j < s.len and s[j] in {'"', '\'', ')'}: inc j  # schliessende Zeichen
-      let atEnd = j >= s.len
-      if atEnd or s[j] in {' ', '\n'}:
+      while j < input.len and input[j] in {'"', '\'', ')'}: inc j  # schliessende Zeichen
+      let atEnd = j >= input.len
+      if atEnd or input[j] in {' ', '\n'}:
         var k = j
-        while k < s.len and s[k] in {' ', '\n'}: inc k
-        let startsSentence = k >= s.len or s[k].isUpperAscii or s[k] in Digits or
-          s[k] in {'"', '\''} or ord(s[k]) >= 0x80
-        let abbr = c == '.' and isAbbreviation(s[wordStart ..< i])
+        while k < input.len and input[k] in {' ', '\n'}: inc k
+        let startsSentence = k >= input.len or input[k].isUpperAscii or input[k] in Digits or
+          input[k] in {'"', '\''} or ord(input[k]) >= 0x80
+        let abbr = character == '.' and isAbbreviation(input[wordStart ..< i])
         if startsSentence and not abbr:
           inc count
-          if count >= n or atEnd: return s[0 ..< j]
+          if count >= n or atEnd: return input[0 ..< j]
           i = k - 1
           wordStart = k
     inc i
-  s
+  input
 
 func queryTokens*(query: string): seq[string] =
   ## Kleingeschriebene Suchbegriffe (durch Leerraum getrennt).
-  for t in strutils.splitWhitespace(query.toLower):
-    if t.len > 0: result.add t
+  for token in strutils.splitWhitespace(query.toLower):
+    if token.len > 0: result.add token
 
 func matchesQuery*(haystackLower: string, tokens: seq[string]): bool =
   ## Alle Begriffe muessen als Teilstring vorkommen (UND-Verknuepfung);
   ## `haystackLower` muss bereits kleingeschrieben sein. Leere Suche trifft nichts.
   if tokens.len == 0: return false
-  for t in tokens:
-    if t notin haystackLower: return false
+  for token in tokens:
+    if token notin haystackLower: return false
   true
 
-func truncateChars*(s: string, maxChars: int): string =
+func truncateChars*(text: string, maxChars: int): string =
   ## Kuerzt auf `maxChars` Zeichen (Unicode-sicher) und haengt "..." an.
-  if s.runeLen <= maxChars: return s
+  if text.runeLen <= maxChars: return text
   var count = 0
   var cut = 0
-  for r in s.runes:
+  for rune in text.runes:
     if count >= maxChars: break
-    cut += r.size
+    cut += rune.size
     inc count
-  s[0 ..< cut] & "..."
+  text[0 ..< cut] & "..."
 
 proc formatStamp*(unix: int64, useUtc = false): string =
   ## "dd.MM. HH:mm" in lokaler Zeit (bzw. UTC fuer Tests).
-  let t = fromUnix(unix)
-  (if useUtc: t.utc else: t.local).format("dd.MM. HH:mm")
+  let time = fromUnix(unix)
+  (if useUtc: time.utc else: time.local).format("dd.MM. HH:mm")
 
 func hostOf*(url: string): string =
   ## Hostname einer URL ("https://www.heise.de/rss" -> "heise.de").
-  var s = url
-  let p = s.find("://")
-  if p >= 0: s = s[p + 3 .. ^1]
-  let e = s.find({'/', '?', '#'})
-  if e >= 0: s = s[0 ..< e]
-  if s.startsWith("www."): s = s[4 .. ^1]
-  s
+  var text = url
+  let schemeEnd = text.find("://")
+  if schemeEnd >= 0: text = text[schemeEnd + 3 .. ^1]
+  let pathStart = text.find({'/', '?', '#'})
+  if pathStart >= 0: text = text[0 ..< pathStart]
+  if text.startsWith("www."): text = text[4 .. ^1]
+  text

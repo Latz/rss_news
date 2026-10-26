@@ -29,21 +29,21 @@ const
 
 proc newLabelCache*(): LabelCache = LabelCache()
 
-proc clear*(c: LabelCache) =
+proc clear*(cache: LabelCache) =
   ## Gibt alle gecachten Layouts frei.
-  for _, l in c.layouts.mpairs:
-    var layout = l
+  for _, cachedLayout in cache.layouts.mpairs:
+    var layout = cachedLayout
     comRelease(layout)
-  c.layouts.clear()
+  cache.layouts.clear()
 
-func shorten(s: string): string =
+func shorten(text: string): string =
   ## Kuerzt auf `MaxLabelChars` Zeichen (UTF-8-sicher an Zeichengrenzen).
-  if s.len <= MaxLabelChars: return s
+  if text.len <= MaxLabelChars: return text
   var cut = MaxLabelChars
-  while cut > 0 and (s[cut].ord and 0xC0) == 0x80: dec cut
-  s[0 ..< cut] & "…"
+  while cut > 0 and (text[cut].ord and 0xC0) == 0x80: dec cut
+  text[0 ..< cut] & "…"
 
-proc drawNodes*(gfx: Gfx, g: Graph, cam: Camera, viewW, viewH: float32,
+proc drawNodes*(gfx: Gfx, graph: Graph, cam: Camera, viewW, viewH: float32,
     selected: int): int =
   ## Zeichnet sichtbare Knoten (Welt-Transform gesetzt); liefert die Anzahl.
   ## Verrottung faerbt braun und blendet aus (Kompost = kaum sichtbare Spore),
@@ -55,14 +55,14 @@ proc drawNodes*(gfx: Gfx, g: Graph, cam: Camera, viewW, viewH: float32,
   var count = 0
 
   proc drawOne(i: int) =
-    let n = g.nodes[i]
+    let n = graph.nodes[i]
     let (x, y) = n.shownPos
     if not cam.visibleAt(x, y, NodeRadius * 2, viewW, viewH): return
     inc count
     let rot = n.rotShown
     var base = Unclustered
     if n.cluster >= 0:
-      base = hsv(g.clusters[n.cluster].clusterHue, 0.45'f32, 0.95'f32)
+      base = hsv(graph.clusters[n.cluster].clusterHue, 0.45'f32, 0.95'f32)
     let col = ColorF(r: lerp(base.r, brown.r, rot), g: lerp(base.g, brown.g, rot),
       b: lerp(base.b, brown.b, rot), a: 0.9'f32 * (1.0'f32 - 0.88'f32 * rot))
     let grow = if n.sprout < 1.0'f32: max(easeOutBack(n.sprout), 0.0'f32) else: 1.0'f32
@@ -77,26 +77,26 @@ proc drawNodes*(gfx: Gfx, g: Graph, cam: Camera, viewW, viewH: float32,
       lastCol = col
     gfx.fillEllipse(x, y, radius, radius)
 
-  for c in g.clusters:
-    for m in c.members: drawOne(m)
-  for i, n in g.nodes:
+  for cluster in graph.clusters:
+    for member in cluster.members: drawOne(member)
+  for i, n in graph.nodes:
     if n.cluster < 0: drawOne(i)
   count
 
-proc drawFocusNodes*(gfx: Gfx, g: Graph, focus: int, neighbors: seq[int]) =
+proc drawFocusNodes*(gfx: Gfx, graph: Graph, focus: int, neighbors: seq[int]) =
   ## Hebt den fokussierten Knoten und seine Nachbarn ueber der Abdunklung hervor
   ## (Welt-Transform gesetzt).
   for i in neighbors:
-    let (x, y) = g.nodes[i].shownPos
+    let (x, y) = graph.nodes[i].shownPos
     gfx.setColor(rgba(1.0, 0.95, 0.78, 0.95))
     gfx.fillEllipse(x, y, NodeRadius * 1.15'f32, NodeRadius * 1.15'f32)
-  let (fx, fy) = g.nodes[focus].shownPos
+  let (fx, fy) = graph.nodes[focus].shownPos
   gfx.setColor(rgba(1.0, 0.95, 0.75, 0.30))
   gfx.fillEllipse(fx, fy, NodeRadius * 3.4'f32, NodeRadius * 3.4'f32)
   gfx.setColor(rgba(1.0, 0.98, 0.88, 1.0))
   gfx.fillEllipse(fx, fy, NodeRadius * 1.5'f32, NodeRadius * 1.5'f32)
 
-proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
+proc drawLabels*(gfx: Gfx, dwrite: DWrite, fonts: LabelFonts, cache: LabelCache,
     g: Graph, cam: Camera, viewW, viewH: float32, focus: int = -1,
     neighbors: seq[int] = @[]) =
   ## Zeichnet Headline-Labels im Bildschirmraum (konstante Schriftgroesse).
@@ -110,9 +110,9 @@ proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
   var taken: seq[RectF]
   var created = 0
 
-  proc overlaps(r: RectF): bool =
-    for t in taken:
-      if r.left < t.right and r.right > t.left and r.top < t.bottom and r.bottom > t.top:
+  proc overlaps(area: RectF): bool =
+    for takenRect in taken:
+      if area.left < takenRect.right and area.right > takenRect.left and area.top < takenRect.bottom and area.bottom > takenRect.top:
         return true
 
   proc place(id: int64, text: string, fmt: Com, sx, sy: float32, color: ColorF,
@@ -120,12 +120,12 @@ proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
     var layout = cache.layouts.getOrDefault(id)
     if layout.isNil:
       if created >= MaxNewLayoutsPerFrame: return false
-      layout = dw.textLayout(text, fmt, LabelWidth, LabelHeight)
+      layout = dwrite.textLayout(text, fmt, LabelWidth, LabelHeight)
       cache.layouts[id] = layout
       inc created
-    let (tw, th) = measure(layout)
+    let (textWidth, textHeight) = measure(layout)
     let rect = RectF(left: sx - LabelPad, top: sy - LabelPad / 2,
-      right: sx + min(tw, LabelWidth) + LabelPad, bottom: sy + th + LabelPad / 2)
+      right: sx + min(textWidth, LabelWidth) + LabelPad, bottom: sy + textHeight + LabelPad / 2)
     if rect.right < 0 or rect.left > viewW or rect.bottom < 0 or rect.top > viewH: return false
     if overlaps(rect): return false
     taken.add rect
@@ -148,19 +148,19 @@ proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
   # 2. Themen (Fruchtkoerper): groesste zuerst, Anzahl waechst mit dem Zoom
   if cam.zoom >= FruitLabelMinZoom:
     var fruits: seq[int]
-    for ci, c in g.clusters:
-      if c.isFruit and c.rot < 0.85'f32: fruits.add ci
-    fruits.sort(proc(a, b: int): int = cmp(g.clusters[b].members.len, g.clusters[a].members.len))
+    for clusterIndex, cluster in g.clusters:
+      if cluster.isFruit and cluster.rot < 0.85'f32: fruits.add clusterIndex
+    fruits.sort(proc(left, second: int): int = cmp(g.clusters[second].members.len, g.clusters[left].members.len))
     let cap = clamp(int(16 * cam.zoom), 6, 60)
     var shown = 0
-    for ci in fruits:
+    for clusterIndex in fruits:
       if shown >= cap: break
-      let c = g.clusters[ci]
-      let (sx, sy) = cam.worldToScreen(c.cx, c.cy)
-      let n = g.nodes[c.newest]
-      let text = shorten(n.title) & "  ·  " & $c.members.len
-      if place(-n.id - 1, text, fonts.fruit, sx + c.fruitRadius * cam.zoom * 0.7'f32,
-          sy - 8, hsv(c.clusterHue, 0.10'f32, 1.0'f32, 0.97'f32 * (1.0'f32 - 0.8'f32 * c.rot)),
+      let cluster = g.clusters[clusterIndex]
+      let (sx, sy) = cam.worldToScreen(cluster.cx, cluster.cy)
+      let n = g.nodes[cluster.newest]
+      let text = shorten(n.title) & "  ·  " & $cluster.members.len
+      if place(-n.id - 1, text, fonts.fruit, sx + cluster.fruitRadius * cam.zoom * 0.7'f32,
+          sy - 8, hsv(cluster.clusterHue, 0.10'f32, 1.0'f32, 0.97'f32 * (1.0'f32 - 0.8'f32 * cluster.rot)),
           0.62'f32):
         inc shown
 
@@ -169,9 +169,9 @@ proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
     # nur verbundene Knoten (mit Faden oder in einem Cluster); Einzelartikel bleiben
     # stumme Punkte (Titel beim Ueberfahren/Auswaehlen)
     var connected = newSeq[bool](g.nodes.len)
-    for e in g.edges:
-      connected[e.a] = true
-      connected[e.b] = true
+    for edge in g.edges:
+      connected[edge.a] = true
+      connected[edge.b] = true
     var newest = 0'i64
     for n in g.nodes: newest = max(newest, n.published)
     var cands: seq[(float32, int)]
@@ -184,7 +184,7 @@ proc drawLabels*(gfx: Gfx, dw: DWrite, fonts: LabelFonts, cache: LabelCache,
       let prio = (1.0'f32 - n.rotShown) * (0.6'f32 + 0.25'f32 * min(n.attention, 5.0'f32)) +
         0.5'f32 * recency
       cands.add (prio, i)
-    cands.sort(proc(a, b: (float32, int)): int = cmp(b[0], a[0]))
+    cands.sort(proc(left, second: (float32, int)): int = cmp(second[0], left[0]))
     let cap = min(MaxLabelsPerFrame, int(20 * cam.zoom * cam.zoom))
     var shown = 0
     for (_, i) in cands:

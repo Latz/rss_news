@@ -10,68 +10,68 @@ type
     text*: string
     caret*: int   ## Byte-Offset, immer auf einer Zeichengrenze
 
-func clampCaret(f: var TextField) =
-  f.caret = clamp(f.caret, 0, f.text.len)
-  while f.caret > 0 and f.caret < f.text.len and (f.text[f.caret].ord and 0xC0) == 0x80:
-    dec f.caret
+func clampCaret(field: var TextField) =
+  field.caret = clamp(field.caret, 0, field.text.len)
+  while field.caret > 0 and field.caret < field.text.len and (field.text[field.caret].ord and 0xC0) == 0x80:
+    dec field.caret
 
-func setText*(f: var TextField, s: string) =
-  f.text = s
-  f.caret = s.len
+func setText*(field: var TextField, text: string) =
+  field.text = text
+  field.caret = text.len
 
-func clear*(f: var TextField) =
-  f.text = ""
-  f.caret = 0
+func clear*(field: var TextField) =
+  field.text = ""
+  field.caret = 0
 
-func insert*(f: var TextField, s: string) =
+func insert*(field: var TextField, text: string) =
   ## Fuegt Text an der Caret-Position ein (Steuerzeichen und Zeilenumbrueche
   ## werden zu Leerzeichen bzw. verworfen).
   var clean = ""
-  for c in s:
-    if c in {'\n', '\r', '\t'}: clean.add ' '
-    elif ord(c) >= 32 or ord(c) >= 0x80: clean.add c
-  f.clampCaret()
-  f.text.insert(clean, f.caret)
-  f.caret += clean.len
+  for character in text:
+    if character in {'\n', '\r', '\t'}: clean.add ' '
+    elif ord(character) >= 32 or ord(character) >= 0x80: clean.add character
+  field.clampCaret()
+  field.text.insert(clean, field.caret)
+  field.caret += clean.len
 
-func prevBoundary(s: string, pos: int): int =
+func prevBoundary(text: string, pos: int): int =
   result = pos
   if result > 0:
     dec result
-    while result > 0 and (s[result].ord and 0xC0) == 0x80: dec result
+    while result > 0 and (text[result].ord and 0xC0) == 0x80: dec result
 
-func nextBoundary(s: string, pos: int): int =
+func nextBoundary(text: string, pos: int): int =
   result = pos
-  if result < s.len:
+  if result < text.len:
     inc result
-    while result < s.len and (s[result].ord and 0xC0) == 0x80: inc result
+    while result < text.len and (text[result].ord and 0xC0) == 0x80: inc result
 
-func backspace*(f: var TextField) =
-  f.clampCaret()
-  if f.caret == 0: return
-  let start = prevBoundary(f.text, f.caret)
-  f.text.delete(start .. f.caret - 1)
-  f.caret = start
+func backspace*(field: var TextField) =
+  field.clampCaret()
+  if field.caret == 0: return
+  let start = prevBoundary(field.text, field.caret)
+  field.text.delete(start .. field.caret - 1)
+  field.caret = start
 
-func deleteForward*(f: var TextField) =
-  f.clampCaret()
-  if f.caret >= f.text.len: return
-  let stop = nextBoundary(f.text, f.caret)
-  f.text.delete(f.caret .. stop - 1)
+func deleteForward*(field: var TextField) =
+  field.clampCaret()
+  if field.caret >= field.text.len: return
+  let stop = nextBoundary(field.text, field.caret)
+  field.text.delete(field.caret .. stop - 1)
 
-func moveLeft*(f: var TextField) =
-  f.clampCaret()
-  f.caret = prevBoundary(f.text, f.caret)
+func moveLeft*(field: var TextField) =
+  field.clampCaret()
+  field.caret = prevBoundary(field.text, field.caret)
 
-func moveRight*(f: var TextField) =
-  f.clampCaret()
-  f.caret = nextBoundary(f.text, f.caret)
+func moveRight*(field: var TextField) =
+  field.clampCaret()
+  field.caret = nextBoundary(field.text, field.caret)
 
-func home*(f: var TextField) = f.caret = 0
-func endOfLine*(f: var TextField) = f.caret = f.text.len
+func home*(field: var TextField) = field.caret = 0
+func endOfLine*(field: var TextField) = field.caret = field.text.len
 
-func beforeCaret*(f: TextField): string =
+func beforeCaret*(field: TextField): string =
   ## Text links vom Caret (zum Vermessen der Caret-Position).
-  f.text[0 ..< clamp(f.caret, 0, f.text.len)]
+  field.text[0 ..< clamp(field.caret, 0, field.text.len)]
 
-func runeCount*(f: TextField): int = f.text.runeLen
+func runeCount*(field: TextField): int = field.text.runeLen

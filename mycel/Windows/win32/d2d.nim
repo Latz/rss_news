@@ -77,54 +77,54 @@ type
   EndDrawProc = proc(self: Com, tag1, tag2: pointer): int32 {.stdcall.}
   SetColorProc = proc(self: Com, color: ptr ColorF) {.stdcall.}
 
-func rgba*(r, g, b: float32, a: float32 = 1.0): ColorF =
-  ColorF(r: r, g: g, b: b, a: a)
+func rgba*(red, gfx, blue: float32, alpha: float32 = 1.0): ColorF =
+  ColorF(r: red, g: gfx, b: blue, a: alpha)
 
 const IdentityMatrix* = Matrix3x2(m11: 1, m22: 1)
 
-func dipWidth*(g: Gfx): float32 = g.widthPx.float32 * 96.0'f32 / g.dpi
+func dipWidth*(gfx: Gfx): float32 = gfx.widthPx.float32 * 96.0'f32 / gfx.dpi
   ## Breite des Zeichenbereichs in DIPs.
 
-func dipHeight*(g: Gfx): float32 = g.heightPx.float32 * 96.0'f32 / g.dpi
+func dipHeight*(gfx: Gfx): float32 = gfx.heightPx.float32 * 96.0'f32 / gfx.dpi
   ## Hoehe des Zeichenbereichs in DIPs.
 
-proc createTarget(g: Gfx) =
+proc createTarget(gfx: Gfx) =
   ## (Neu-)Aufbau der Ziel-Bitmap aus dem Backbuffer.
-  var surface = backBufferSurface(g.d3d)
+  var surface = backBufferSurface(gfx.d3d)
   var props = BitmapProps1(format: FormatB8G8R8A8, alphaMode: AlphaPremultiplied,
-    dpiX: g.dpi, dpiY: g.dpi, options: BitmapTargetNoDraw)
-  let hr = cast[CreateBitmapFromSurfaceProc](g.dc.vtbl[62])(g.dc, surface,
-    addr props, addr g.target)
+    dpiX: gfx.dpi, dpiY: gfx.dpi, options: BitmapTargetNoDraw)
+  let status = cast[CreateBitmapFromSurfaceProc](gfx.dc.vtbl[62])(gfx.dc, surface,
+    addr props, addr gfx.target)
   comRelease(surface)
-  check(hr, "CreateBitmapFromDxgiSurface")
-  cast[SetTargetProc](g.dc.vtbl[74])(g.dc, g.target)
-  cast[SetUintProc](g.dc.vtbl[34])(g.dc, TextAaGrayscale)
+  check(status, "CreateBitmapFromDxgiSurface")
+  cast[SetTargetProc](gfx.dc.vtbl[74])(gfx.dc, gfx.target)
+  cast[SetUintProc](gfx.dc.vtbl[34])(gfx.dc, TextAaGrayscale)
 
-proc releaseDeviceResources(g: Gfx) =
-  g.ready = false
-  if not g.dc.isNil:
-    cast[SetTargetProc](g.dc.vtbl[74])(g.dc, nil)
-  comRelease(g.target)
-  for i in 0 ..< g.glow.len: comRelease(g.glow[i])
-  comRelease(g.brush)
-  comRelease(g.dc)
-  comRelease(g.d2dDevice)
-  destroy(g.d3d)
+proc releaseDeviceResources(gfx: Gfx) =
+  gfx.ready = false
+  if not gfx.dc.isNil:
+    cast[SetTargetProc](gfx.dc.vtbl[74])(gfx.dc, nil)
+  comRelease(gfx.target)
+  for i in 0 ..< gfx.glow.len: comRelease(gfx.glow[i])
+  comRelease(gfx.brush)
+  comRelease(gfx.dc)
+  comRelease(gfx.d2dDevice)
+  destroy(gfx.d3d)
 
-proc createGlowBrushes(g: Gfx)
+proc createGlowBrushes(gfx: Gfx)
 
-proc createDeviceResources(g: Gfx) =
-  g.d3d = createD3d(g.hwnd, g.widthPx, g.heightPx)
-  check(cast[CreateDeviceProc](g.factory.vtbl[17])(g.factory, g.d3d.dxgiDevice,
-    addr g.d2dDevice), "ID2D1Factory1::CreateDevice")
-  check(cast[CreateDcProc](g.d2dDevice.vtbl[4])(g.d2dDevice, 0, addr g.dc),
+proc createDeviceResources(gfx: Gfx) =
+  gfx.d3d = createD3d(gfx.hwnd, gfx.widthPx, gfx.heightPx)
+  check(cast[CreateDeviceProc](gfx.factory.vtbl[17])(gfx.factory, gfx.d3d.dxgiDevice,
+    addr gfx.d2dDevice), "ID2D1Factory1::CreateDevice")
+  check(cast[CreateDcProc](gfx.d2dDevice.vtbl[4])(gfx.d2dDevice, 0, addr gfx.dc),
     "CreateDeviceContext")
   var white = rgba(1, 1, 1)
-  check(cast[CreateBrushProc](g.dc.vtbl[8])(g.dc, addr white, nil, addr g.brush),
+  check(cast[CreateBrushProc](gfx.dc.vtbl[8])(gfx.dc, addr white, nil, addr gfx.brush),
     "CreateSolidColorBrush")
-  createGlowBrushes(g)
-  createTarget(g)
-  g.ready = true
+  createGlowBrushes(gfx)
+  createTarget(gfx)
+  gfx.ready = true
 
 proc newGfx*(hwnd: pointer, widthPx, heightPx: int, dpi: float32): Gfx =
   ## Initialisiert Direct2D samt D3D-Swapchain fuer das Fenster `hwnd`.
@@ -138,82 +138,82 @@ proc newGfx*(hwnd: pointer, widthPx, heightPx: int, dpi: float32): Gfx =
     comRelease(result.factory)
     raise
 
-proc destroy*(g: Gfx) =
+proc destroy*(gfx: Gfx) =
   ## Gibt alle Direct2D/D3D-Ressourcen frei.
-  releaseDeviceResources(g)
-  comRelease(g.factory)
+  releaseDeviceResources(gfx)
+  comRelease(gfx.factory)
 
-proc recreate*(g: Gfx) =
+proc recreate*(gfx: Gfx) =
   ## Baut nach Geraeteverlust (D2DERR_RECREATE_TARGET, DXGI_ERROR_DEVICE_REMOVED)
   ## alle geraeteabhaengigen Ressourcen neu auf.
-  inc g.epochCounter
-  releaseDeviceResources(g)
-  createDeviceResources(g)
+  inc gfx.epochCounter
+  releaseDeviceResources(gfx)
+  createDeviceResources(gfx)
 
-proc resize*(g: Gfx, widthPx, heightPx: int, dpi: float32) =
+proc resize*(gfx: Gfx, widthPx, heightPx: int, dpi: float32) =
   ## Passt Swapchain und Ziel-Bitmap an eine neue Groesse/DPI an.
   if widthPx <= 0 or heightPx <= 0: return
-  g.widthPx = widthPx
-  g.heightPx = heightPx
-  g.dpi = dpi
-  inc g.epochCounter
-  if not g.ready: return  # Geraet verloren: Groesse merken, Neuaufbau nutzt sie
-  cast[SetTargetProc](g.dc.vtbl[74])(g.dc, nil)
-  comRelease(g.target)
-  let hr = resizeBuffers(g.d3d, widthPx, heightPx)
-  if hr < 0:
-    recreate(g)
+  gfx.widthPx = widthPx
+  gfx.heightPx = heightPx
+  gfx.dpi = dpi
+  inc gfx.epochCounter
+  if not gfx.ready: return  # Geraet verloren: Groesse merken, Neuaufbau nutzt sie
+  cast[SetTargetProc](gfx.dc.vtbl[74])(gfx.dc, nil)
+  comRelease(gfx.target)
+  let status = resizeBuffers(gfx.d3d, widthPx, heightPx)
+  if status < 0:
+    recreate(gfx)
     return
-  createTarget(g)
+  createTarget(gfx)
 
-proc beginDraw*(g: Gfx) =
-  g.drawCalls = 0
-  cast[BeginDrawProc](g.dc.vtbl[48])(g.dc)
+proc beginDraw*(gfx: Gfx) =
+  gfx.drawCalls = 0
+  cast[BeginDrawProc](gfx.dc.vtbl[48])(gfx.dc)
 
-proc endDraw*(g: Gfx): int32 =
+proc endDraw*(gfx: Gfx): int32 =
   ## Beendet das Zeichnen; liefert das HRESULT (RecreateTarget beachten).
-  cast[EndDrawProc](g.dc.vtbl[49])(g.dc, nil, nil)
+  cast[EndDrawProc](gfx.dc.vtbl[49])(gfx.dc, nil, nil)
 
-proc present*(g: Gfx): int32 =
+proc present*(gfx: Gfx): int32 =
   ## Zeigt den Frame an (VSync); liefert das HRESULT.
-  present(g.d3d, 1)
+  present(gfx.d3d, 1)
 
-proc clear*(g: Gfx, c: ColorF) =
-  var col = c
-  cast[ClearProc](g.dc.vtbl[47])(g.dc, addr col)
+proc clear*(gfx: Gfx, color: ColorF) =
+  var col = color
+  cast[ClearProc](gfx.dc.vtbl[47])(gfx.dc, addr col)
 
-proc setColor*(g: Gfx, c: ColorF) =
+proc setColor*(gfx: Gfx, color: ColorF) =
   ## Setzt Farbe (inkl. Alpha) des gemeinsamen Brushes.
-  var col = c
-  cast[SetColorProc](g.brush.vtbl[8])(g.brush, addr col)
+  var col = color
+  cast[SetColorProc](gfx.brush.vtbl[8])(gfx.brush, addr col)
 
-proc setTransform*(g: Gfx, m: Matrix3x2) =
-  var mm = m
-  cast[SetTransformProc](g.dc.vtbl[30])(g.dc, addr mm)
+proc setTransform*(gfx: Gfx, matrix: Matrix3x2) =
+  var matrixCopy = matrix
+  cast[SetTransformProc](gfx.dc.vtbl[30])(gfx.dc, addr matrixCopy)
 
-proc fillRect*(g: Gfx, r: RectF) =
-  var rr = r
-  cast[FillRectProc](g.dc.vtbl[17])(g.dc, addr rr, g.brush)
-  inc g.drawCalls
+proc fillRect*(gfx: Gfx, rect: RectF) =
+  var rounded = rect
+  cast[FillRectProc](gfx.dc.vtbl[17])(gfx.dc, addr rounded, gfx.brush)
+  inc gfx.drawCalls
 
-proc fillEllipse*(g: Gfx, x, y, rx, ry: float32) =
-  var e = EllipseF(x: x, y: y, rx: rx, ry: ry)
-  cast[FillEllipseProc](g.dc.vtbl[21])(g.dc, addr e, g.brush)
-  inc g.drawCalls
+proc fillEllipse*(gfx: Gfx, x, y, radiusX, radiusY: float32) =
+  var ellipse = EllipseF(x: x, y: y, rx: radiusX, ry: radiusY)
+  cast[FillEllipseProc](gfx.dc.vtbl[21])(gfx.dc, addr ellipse, gfx.brush)
+  inc gfx.drawCalls
 
-proc drawText*(g: Gfx, text: string, format: Com, r: RectF) =
+proc drawText*(gfx: Gfx, text: string, format: Com, rect: RectF) =
   ## Zeichnet Text ohne Cache (nur fuer HUD/Debug; Labels nutzen `drawLayout`).
   let w = newWideCString(text)
-  var rr = r
-  cast[DrawTextProc](g.dc.vtbl[27])(g.dc, wptr(w), wlen(w).uint32, format,
-    addr rr, g.brush, 0, 0)
-  inc g.drawCalls
+  var rounded = rect
+  cast[DrawTextProc](gfx.dc.vtbl[27])(gfx.dc, wptr(w), wlen(w).uint32, format,
+    addr rounded, gfx.brush, 0, 0)
+  inc gfx.drawCalls
 
-proc drawLayout*(g: Gfx, x, y: float32, layout: Com) =
+proc drawLayout*(gfx: Gfx, x, y: float32, layout: Com) =
   ## Zeichnet ein gecachtes `IDWriteTextLayout`.
-  cast[DrawLayoutProc](g.dc.vtbl[28])(g.dc, Point2F(x: x, y: y), layout,
-    g.brush, 0)
-  inc g.drawCalls
+  cast[DrawLayoutProc](gfx.dc.vtbl[28])(gfx.dc, Point2F(x: x, y: y), layout,
+    gfx.brush, 0)
+  inc gfx.drawCalls
 
 # --- Pfad-Geometrien (Faeden) und Hilfsfunktionen -----------------------------
 
@@ -235,58 +235,58 @@ type
   DrawGeometryProc = proc(self: Com, geometry: Com, brush: Com, width: float32,
     style: pointer) {.stdcall.}
 
-proc newPath*(g: Gfx): PathBuilder =
+proc newPath*(gfx: Gfx): PathBuilder =
   ## Beginnt eine neue Pfadgeometrie (ID2D1Factory::CreatePathGeometry = 10,
   ## ID2D1PathGeometry::Open = 17).
-  check(cast[CreatePathProc](g.factory.vtbl[10])(g.factory, addr result.geometry),
+  check(cast[CreatePathProc](gfx.factory.vtbl[10])(gfx.factory, addr result.geometry),
     "CreatePathGeometry")
   check(cast[OpenProc](result.geometry.vtbl[17])(result.geometry, addr result.sink),
     "ID2D1PathGeometry::Open")
 
-proc beginFigure*(p: PathBuilder, x, y: float32) =
+proc beginFigure*(path: PathBuilder, x, y: float32) =
   ## Startet eine offene Figur (ID2D1GeometrySink::BeginFigure = 5).
-  cast[BeginFigureProc](p.sink.vtbl[5])(p.sink, Point2F(x: x, y: y), 1)
+  cast[BeginFigureProc](path.sink.vtbl[5])(path.sink, Point2F(x: x, y: y), 1)
 
-proc bezierTo*(p: PathBuilder, c1x, c1y, c2x, c2y, x, y: float32) =
+proc bezierTo*(path: PathBuilder, c1x, c1y, c2x, c2y, x, y: float32) =
   ## Kubische Bezier-Kurve (ID2D1GeometrySink::AddBezier = 11).
   var seg = BezierSegment(p1: Point2F(x: c1x, y: c1y), p2: Point2F(x: c2x, y: c2y),
     p3: Point2F(x: x, y: y))
-  cast[AddBezierProc](p.sink.vtbl[11])(p.sink, addr seg)
+  cast[AddBezierProc](path.sink.vtbl[11])(path.sink, addr seg)
 
-proc endFigure*(p: PathBuilder) =
+proc endFigure*(path: PathBuilder) =
   ## Beendet die Figur offen (EndFigure = 8).
-  cast[EndFigureProc](p.sink.vtbl[8])(p.sink, 0)
+  cast[EndFigureProc](path.sink.vtbl[8])(path.sink, 0)
 
-proc finish*(p: var PathBuilder): Com =
+proc finish*(path: var PathBuilder): Com =
   ## Schliesst den Sink (Close = 9) und liefert die Geometrie (Aufrufer gibt frei).
-  let hr = cast[CloseProc](p.sink.vtbl[9])(p.sink)
-  comRelease(p.sink)
-  if hr < 0:
-    comRelease(p.geometry)
-    check(hr, "GeometrySink::Close")
-  result = p.geometry
-  p.geometry = nil
+  let status = cast[CloseProc](path.sink.vtbl[9])(path.sink)
+  comRelease(path.sink)
+  if status < 0:
+    comRelease(path.geometry)
+    check(status, "GeometrySink::Close")
+  result = path.geometry
+  path.geometry = nil
 
-proc drawGeometry*(g: Gfx, geometry: Com, width: float32) =
+proc drawGeometry*(gfx: Gfx, geometry: Com, width: float32) =
   ## Zeichnet die Kontur einer Geometrie (ID2D1RenderTarget::DrawGeometry = 22).
-  cast[DrawGeometryProc](g.dc.vtbl[22])(g.dc, geometry, g.brush, width, nil)
-  inc g.drawCalls
+  cast[DrawGeometryProc](gfx.dc.vtbl[22])(gfx.dc, geometry, gfx.brush, width, nil)
+  inc gfx.drawCalls
 
-func hsv*(h, s, v: float32, a: float32 = 1.0): ColorF =
+func hsv*(h, saturation, value: float32, alpha: float32 = 1.0): ColorF =
   ## HSV (h in 0..1) nach RGB.
-  let hh = (h - floor(h)) * 6.0'f32
-  let i = hh.int
-  let f = hh - i.float32
-  let p = v * (1 - s)
-  let q = v * (1 - s * f)
-  let t = v * (1 - s * (1 - f))
+  let sector = (h - floor(h)) * 6.0'f32
+  let i = sector.int
+  let fraction = sector - i.float32
+  let path = value * (1 - saturation)
+  let second = value * (1 - saturation * fraction)
+  let third = value * (1 - saturation * (1 - fraction))
   case i mod 6
-  of 0: rgba(v, t, p, a)
-  of 1: rgba(q, v, p, a)
-  of 2: rgba(p, v, t, a)
-  of 3: rgba(p, q, v, a)
-  of 4: rgba(t, p, v, a)
-  else: rgba(v, p, q, a)
+  of 0: rgba(value, third, path, alpha)
+  of 1: rgba(second, value, path, alpha)
+  of 2: rgba(path, value, third, alpha)
+  of 3: rgba(path, second, value, alpha)
+  of 4: rgba(third, path, value, alpha)
+  else: rgba(value, path, second, alpha)
 
 # --- Radial-Gradient-Glow fuer Fruchtkoerper ---------------------------------
 
@@ -307,7 +307,7 @@ type
 
 const GlowBuckets* = 12  ## Anzahl vorberechneter Glow-Farbtoene
 
-proc createGlowBrushes(g: Gfx) =
+proc createGlowBrushes(gfx: Gfx) =
   ## Je Farbton-Bucket ein Radial-Gradient-Brush (Mitte hell, aussen transparent).
   ## RenderTarget::CreateGradientStopCollection = 9, CreateRadialGradientBrush = 11;
   ## Brush: SetOpacity = 4, RadialGradientBrush: SetCenter = 8, SetRadiusX/Y = 10/11.
@@ -319,24 +319,24 @@ proc createGlowBrushes(g: Gfx) =
       GradientStop(position: 0.65'f32, color: hsv(h, 0.65'f32, 0.95'f32, 0.09'f32)),
       GradientStop(position: 1.0'f32, color: hsv(h, 0.70'f32, 0.90'f32, 0.0'f32))]
     var collection: Com
-    check(cast[CreateStopsProc](g.dc.vtbl[9])(g.dc, addr stops[0], 4, 0, 0,
+    check(cast[CreateStopsProc](gfx.dc.vtbl[9])(gfx.dc, addr stops[0], 4, 0, 0,
       addr collection), "CreateGradientStopCollection")
     var props = RadialBrushProps(radiusX: 1, radiusY: 1)
-    let hr = cast[CreateRadialBrushProc](g.dc.vtbl[11])(g.dc, addr props, nil,
-      collection, addr g.glow[i])
+    let status = cast[CreateRadialBrushProc](gfx.dc.vtbl[11])(gfx.dc, addr props, nil,
+      collection, addr gfx.glow[i])
     comRelease(collection)
-    check(hr, "CreateRadialGradientBrush")
+    check(status, "CreateRadialGradientBrush")
 
-proc fillGlow*(g: Gfx, bucket: int, cx, cy, radius, opacity: float32) =
+proc fillGlow*(gfx: Gfx, bucket: int, cx, cy, radius, opacity: float32) =
   ## Zeichnet einen weichen Glow (Radial-Gradient) um (cx, cy).
-  let b = g.glow[bucket mod GlowBuckets]
-  cast[SetCenterProc](b.vtbl[8])(b, Point2F(x: cx, y: cy))
-  cast[SetRadiusProc](b.vtbl[10])(b, radius)
-  cast[SetRadiusProc](b.vtbl[11])(b, radius)
-  cast[SetOpacityProc](b.vtbl[4])(b, opacity)
-  var e = EllipseF(x: cx, y: cy, rx: radius, ry: radius)
-  cast[FillEllipseProc](g.dc.vtbl[21])(g.dc, addr e, b)
-  inc g.drawCalls
+  let bucketColor = gfx.glow[bucket mod GlowBuckets]
+  cast[SetCenterProc](bucketColor.vtbl[8])(bucketColor, Point2F(x: cx, y: cy))
+  cast[SetRadiusProc](bucketColor.vtbl[10])(bucketColor, radius)
+  cast[SetRadiusProc](bucketColor.vtbl[11])(bucketColor, radius)
+  cast[SetOpacityProc](bucketColor.vtbl[4])(bucketColor, opacity)
+  var ellipse = EllipseF(x: cx, y: cy, rx: radius, ry: radius)
+  cast[FillEllipseProc](gfx.dc.vtbl[21])(gfx.dc, addr ellipse, bucketColor)
+  inc gfx.drawCalls
 
 # --- Clipping und Rahmen (UI-Panels) ------------------------------------------
 
@@ -346,20 +346,20 @@ type
   DrawRectProc = proc(self: Com, rect: ptr RectF, brush: Com, width: float32,
     style: pointer) {.stdcall.}
 
-proc pushClip*(g: Gfx, r: RectF) =
+proc pushClip*(gfx: Gfx, rect: RectF) =
   ## Begrenzt das Zeichnen auf `r` (PushAxisAlignedClip = 45, aliased).
-  var rr = r
-  cast[PushClipProc](g.dc.vtbl[45])(g.dc, addr rr, 1)
+  var rounded = rect
+  cast[PushClipProc](gfx.dc.vtbl[45])(gfx.dc, addr rounded, 1)
 
-proc popClip*(g: Gfx) =
+proc popClip*(gfx: Gfx) =
   ## Hebt das letzte `pushClip` auf (PopAxisAlignedClip = 46).
-  cast[PopClipProc](g.dc.vtbl[46])(g.dc)
+  cast[PopClipProc](gfx.dc.vtbl[46])(gfx.dc)
 
-proc strokeRect*(g: Gfx, r: RectF, width: float32 = 1.0) =
+proc strokeRect*(gfx: Gfx, rect: RectF, width: float32 = 1.0) =
   ## Zeichnet einen Rechteckrahmen (DrawRectangle = 16).
-  var rr = r
-  cast[DrawRectProc](g.dc.vtbl[16])(g.dc, addr rr, g.brush, width, nil)
-  inc g.drawCalls
+  var rounded = rect
+  cast[DrawRectProc](gfx.dc.vtbl[16])(gfx.dc, addr rounded, gfx.brush, width, nil)
+  inc gfx.drawCalls
 
 # --- Offscreen-Bitmaps (Cache fuer statische Ebenen) ---------------------------
 
@@ -371,32 +371,32 @@ type
   DrawBitmapProc = proc(self: Com, bitmap: Com, dest: ptr RectF, opacity: float32,
     mode: uint32, source: pointer) {.stdcall.}
 
-proc epoch*(g: Gfx): int = g.epochCounter
+proc epoch*(gfx: Gfx): int = gfx.epochCounter
   ## Zaehler, der bei Resize/Geraetewechsel steigt: gecachte Bitmaps sind dann ungueltig.
 
-proc createOffscreen*(g: Gfx): Com =
+proc createOffscreen*(gfx: Gfx): Com =
   ## Legt eine Render-Target-Bitmap in Fenstergroesse an
   ## (ID2D1DeviceContext::CreateBitmap = 57). Aufrufer gibt frei.
   var props = BitmapProps1(format: FormatB8G8R8A8, alphaMode: AlphaPremultiplied,
-    dpiX: g.dpi, dpiY: g.dpi, options: 1)  # D2D1_BITMAP_OPTIONS_TARGET
-  check(cast[CreateBitmapProc](g.dc.vtbl[57])(g.dc,
-    SizeU(width: g.widthPx.uint32, height: g.heightPx.uint32), nil, 0, addr props,
+    dpiX: gfx.dpi, dpiY: gfx.dpi, options: 1)  # D2D1_BITMAP_OPTIONS_TARGET
+  check(cast[CreateBitmapProc](gfx.dc.vtbl[57])(gfx.dc,
+    SizeU(width: gfx.widthPx.uint32, height: gfx.heightPx.uint32), nil, 0, addr props,
     addr result), "CreateBitmap (Offscreen)")
 
-proc beginOffscreen*(g: Gfx, bitmap: Com) =
+proc beginOffscreen*(gfx: Gfx, bitmap: Com) =
   ## Leitet das Zeichnen in `bitmap` um (eigenes BeginDraw/EndDraw-Paar; darf nicht
   ## innerhalb des Haupt-Frames stehen).
-  cast[SetTargetProc](g.dc.vtbl[74])(g.dc, bitmap)
-  beginDraw(g)
+  cast[SetTargetProc](gfx.dc.vtbl[74])(gfx.dc, bitmap)
+  beginDraw(gfx)
 
-proc endOffscreen*(g: Gfx): int32 =
+proc endOffscreen*(gfx: Gfx): int32 =
   ## Beendet das Offscreen-Zeichnen und stellt den Backbuffer als Ziel wieder her.
-  result = endDraw(g)
-  cast[SetTargetProc](g.dc.vtbl[74])(g.dc, g.target)
+  result = endDraw(gfx)
+  cast[SetTargetProc](gfx.dc.vtbl[74])(gfx.dc, gfx.target)
 
-proc drawOffscreen*(g: Gfx, bitmap: Com) =
+proc drawOffscreen*(gfx: Gfx, bitmap: Com) =
   ## Blittet eine Offscreen-Bitmap deckungsgleich ueber den ganzen Bereich
   ## (ID2D1RenderTarget::DrawBitmap = 26, lineare Interpolation).
-  var dest = RectF(left: 0, top: 0, right: g.dipWidth, bottom: g.dipHeight)
-  cast[DrawBitmapProc](g.dc.vtbl[26])(g.dc, bitmap, addr dest, 1.0, 1, nil)
-  inc g.drawCalls
+  var dest = RectF(left: 0, top: 0, right: gfx.dipWidth, bottom: gfx.dipHeight)
+  cast[DrawBitmapProc](gfx.dc.vtbl[26])(gfx.dc, bitmap, addr dest, 1.0, 1, nil)
+  inc gfx.drawCalls

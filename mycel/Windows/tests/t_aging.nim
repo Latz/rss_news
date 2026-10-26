@@ -26,8 +26,8 @@ suite "Verrottung":
   test "Zustandsuebergaenge bei simulierter Zeit":
     var seen: seq[AgeState]
     for day in [0, 6, 8, 11, 15, 18, 25]:
-      let s = ageState(rotLevel(day * Day, 0, 7))
-      if seen.len == 0 or seen[^1] != s: seen.add s
+      let state = ageState(rotLevel(day * Day, 0, 7))
+      if seen.len == 0 or seen[^1] != state: seen.add state
     check seen == @[asAlive, asFading, asRotting, asComposted]
 
   test "Duenger verlaengert die Frist (gedeckelt)":
@@ -38,16 +38,16 @@ suite "Verrottung":
 
   test "Cluster altert gemeinsam, Aktivitaet sinkt":
     let t0 = 5_000_000'i64
-    var g = topicGraph(t0)
-    g.applyAging(t0 + Day, 7)
-    check g.clusters.len == 1
-    check g.clusters[0].rot == 0
-    check g.clusters[0].activity < 1.0'f32 and g.clusters[0].activity > 0
-    g.applyAging(t0 + 16 * Day, 7)
-    check g.clusters[0].rot > 0.4'f32
-    for n in g.nodes: check n.rot == g.clusters[0].rot and n.rotShown == n.rot
-    g.applyAging(t0 + 3 * Day, 7)
-    check g.clusters[0].activity == 0
+    var graph = topicGraph(t0)
+    graph.applyAging(t0 + Day, 7)
+    check graph.clusters.len == 1
+    check graph.clusters[0].rot == 0
+    check graph.clusters[0].activity < 1.0'f32 and graph.clusters[0].activity > 0
+    graph.applyAging(t0 + 16 * Day, 7)
+    check graph.clusters[0].rot > 0.4'f32
+    for n in graph.nodes: check n.rot == graph.clusters[0].rot and n.rotShown == n.rot
+    graph.applyAging(t0 + 3 * Day, 7)
+    check graph.clusters[0].activity == 0
 
   test "Aufmerksamkeit haelt das Thema am Leben und verdichtet das Netz":
     let t0 = 5_000_000'i64
@@ -73,15 +73,15 @@ suite "Animation":
     check easeOutCubic(2) == 1  # geklemmt
 
   test "Annaeherung ist framerate-unabhaengig":
-    var a = 0.0'f32
-    for _ in 0 ..< 60: a = approach(a, 1, 2, 1.0'f32 / 60)
-    let b = approach(0, 1, 2, 1)
-    check abs(a - b) < 1e-4
+    var total = 0.0'f32
+    for _ in 0 ..< 60: total = approach(total, 1, 2, 1.0'f32 / 60)
+    let approached = approach(0, 1, 2, 1)
+    check abs(total - approached) < 1e-4
 
   test "Puls bleibt in der Amplitude":
     for i in 0 ..< 100:
-      let p = pulse(i.float32 * 0.1'f32, 0.5, 0.07)
-      check p >= 0.93'f32 - 1e-4 and p <= 1.07'f32 + 1e-4
+      let pulsed = pulse(i.float32 * 0.1'f32, 0.5, 0.07)
+      check pulsed >= 0.93'f32 - 1e-4 and pulsed <= 1.07'f32 + 1e-4
 
 suite "Spross":
   test "Neue Knoten sprossen aus ihrem staerksten bekannten Nachbarn":
@@ -92,11 +92,11 @@ suite "Spross":
     var arts: seq[ArticleRec]
     for i in 0 ..< 5: arts.add article(100 + i, "Bundestag Haushalt Debatte Koalition", t0 - i * 600)
     arts.add article(999, "Bundestag Haushalt Debatte Koalition", t0 + 3600)
-    var g = buildGraph(arts, defaultParams())
-    layoutGraph(g, known, 20, 3.0'f32)
-    g.markSprouts(known)
+    var graph = buildGraph(arts, defaultParams())
+    layoutGraph(graph, known, 20, 3.0'f32)
+    graph.markSprouts(known)
     var sprouting = 0
-    for n in g.nodes:
+    for n in graph.nodes:
       if n.id == 999:
         inc sprouting
         check n.sprout == 0
@@ -108,6 +108,6 @@ suite "Spross":
     check sprouting == 1
 
   test "Erster Snapshot sprosst nicht":
-    var g = topicGraph(5_000_000)
-    g.markSprouts(initTable[int64, tuple[x, y: float32]]())
-    for n in g.nodes: check n.sprout == 1
+    var graph = topicGraph(5_000_000)
+    graph.markSprouts(initTable[int64, tuple[x, y: float32]]())
+    for n in graph.nodes: check n.sprout == 1

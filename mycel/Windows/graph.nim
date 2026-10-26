@@ -96,7 +96,7 @@ func defaultParams*(): GraphParams =
   GraphParams(threshold: 0.25, windowSec: 72 * 3600, edgesPerNode: 4, minPts: 3,
     wordShare: 0.5)
 
-func isFruit*(c: Cluster): bool = c.members.len >= FruitMinSize
+func isFruit*(cluster: Cluster): bool = cluster.members.len >= FruitMinSize
 
 type
   TokenCtx = object
@@ -105,24 +105,24 @@ type
     titleCount, prefixCount: ptr Table[(int, string), int]
     tokens, grams: ptr UncheckedArray[seq[string]]
 
-proc tokenChunk(p: pointer, lo, hi: int) {.nimcall, gcsafe.} =
-  let c = cast[ptr TokenCtx](p)
+proc tokenChunk(context: pointer, lo, hi: int) {.nimcall, gcsafe.} =
+  let cluster = cast[ptr TokenCtx](context)
   for i in lo ..< hi:
-    let r = c.recs[i]
-    var title = r.title
+    let article = cluster.recs[i]
+    var title = article.title
     let pre = titlePrefix(title)
-    if pre.len > 0 and c.prefixCount[][(r.feedId, unicode.toLower(pre))] >= MinSeriesRepeats:
+    if pre.len > 0 and cluster.prefixCount[][(article.feedId, unicode.toLower(pre))] >= MinSeriesRepeats:
       title = dropPrefix(title, pre)
     # Ein Titel ohne Thema ("tagesschau 20:00 Uhr") hat nur eine Uebersichts-Beschreibung,
     # die mehrere Themen auf einmal nennt und sie zu Unrecht verbindet (Bruecken-Artikel).
     # Ebenso Sammelbeitraege ("Freitag: ...", "News: ...").
-    if c.titleCount[][(r.feedId, unicode.toLower(r.title).strip)] < 2 and
-        not isRoundup(r.title) and tokenize(title).len >= MinTitleTerms:
-      let text = title & " " & title & " " & r.summary
-      c.tokens[i] = tokenize(text)
-      c.grams[i] = charGrams(text)
+    if cluster.titleCount[][(article.feedId, unicode.toLower(article.title).strip)] < 2 and
+        not isRoundup(article.title) and tokenize(title).len >= MinTitleTerms:
+      let text = title & " " & title & " " & article.summary
+      cluster.tokens[i] = tokenize(text)
+      cluster.grams[i] = charGrams(text)
 
-proc buildGraph*(articles: seq[ArticleRec], p: GraphParams,
+proc buildGraph*(articles: seq[ArticleRec], params: GraphParams,
     attention: Table[int64, float32] = initTable[int64, float32]()): Graph =
   ## Baut den Graphen; Knoten sind nach Veroeffentlichung (dann ID) sortiert.
   ## `attention` (Artikel-ID -> Duenger) verdichtet das Netz um beachtete Themen:
@@ -135,13 +135,13 @@ proc buildGraph*(articles: seq[ArticleRec], p: GraphParams,
   # Wiederkehrende identische Titel einer Quelle (Sendungen wie "tagesthemen") sind keine
   # Geschichten: sie nehmen nicht an Verwandtschaft teil.
   var titleCount = initTable[(int, string), int]()
-  for r in recs: titleCount.mgetOrPut((r.feedId, unicode.toLower(r.title).strip), 0) += 1
+  for article in recs: titleCount.mgetOrPut((article.feedId, unicode.toLower(article.title).strip), 0) += 1
   # Serienkoepfe ("heise-Angebot: iX-Workshop: ...") kommen in einer Quelle immer wieder vor
   # und wuerden die Folgen der Serie untereinander verbinden: der Kopf zaehlt nicht mit.
   var prefixCount = initTable[(int, string), int]()
-  for r in recs:
-    let pre = titlePrefix(r.title)
-    if pre.len > 0: prefixCount.mgetOrPut((r.feedId, unicode.toLower(pre)), 0) += 1
+  for article in recs:
+    let pre = titlePrefix(article.title)
+    if pre.len > 0: prefixCount.mgetOrPut((article.feedId, unicode.toLower(pre)), 0) += 1
   var tokens = newSeq[seq[string]](recs.len)
   var grams = newSeq[seq[string]](recs.len)
   if recs.len > 0:
@@ -155,58 +155,58 @@ proc buildGraph*(articles: seq[ArticleRec], p: GraphParams,
   let gramIdf = buildIdf(grams)
   var vecs = newSeq[SparseVec](recs.len)
   var times = newSeq[int64](recs.len)
-  for i, r in recs:
-    vecs[i] = blend(vectorize(tokens[i], idf), vectorize(grams[i], gramIdf), p.wordShare)
-    times[i] = r.published
-    result.nodes.add Node(id: r.id, feedId: r.feedId, title: r.title, link: r.link, summary: r.summary,
-      published: r.published, cluster: -1, attention: attention.getOrDefault(r.id),
+  for i, article in recs:
+    vecs[i] = blend(vectorize(tokens[i], idf), vectorize(grams[i], gramIdf), params.wordShare)
+    times[i] = article.published
+    result.nodes.add Node(id: article.id, feedId: article.feedId, title: article.title, link: article.link, summary: article.summary,
+      published: article.published, cluster: -1, attention: attention.getOrDefault(article.id),
       sprout: 1.0'f32)
 
-  let links = similarLinks(vecs, times, p.threshold, p.windowSec)
-  let labels = averageLinkage(recs.len, links, p.threshold * p.cohesion, p.minPts)
+  let links = similarLinks(vecs, times, params.threshold, params.windowSec)
+  let labels = averageLinkage(recs.len, links, params.threshold * params.cohesion, params.minPts)
   var count = 0
-  for l in labels: count = max(count, l + 1)
+  for label in labels: count = max(count, label + 1)
   var raw = newSeq[Cluster](count)
-  for i, l in labels:
-    if l < 0: continue
-    raw[l].members.add i.int32
+  for i, label in labels:
+    if label < 0: continue
+    raw[label].members.add i.int32
   # Cluster nach Schluessel ordnen, damit Indizes zwischen Snapshots stabil bleiben
-  for c in raw.mitems:
-    c.key = high(int64)
-    for m in c.members:
-      c.key = min(c.key, result.nodes[m].id)
-      if result.nodes[m].published >= c.latest:
-        c.latest = result.nodes[m].published
-        c.newest = m
+  for cluster in raw.mitems:
+    cluster.key = high(int64)
+    for member in cluster.members:
+      cluster.key = min(cluster.key, result.nodes[member].id)
+      if result.nodes[member].published >= cluster.latest:
+        cluster.latest = result.nodes[member].published
+        cluster.newest = member
   raw.sort(proc(x, y: Cluster): int = cmp(x.key, y.key))
   result.clusters = raw
-  for ci, c in result.clusters.mpairs:
-    for m in c.members:
-      result.nodes[m].cluster = ci.int32
-      c.attention += result.nodes[m].attention
+  for clusterIndex, cluster in result.clusters.mpairs:
+    for member in cluster.members:
+      result.nodes[member].cluster = clusterIndex.int32
+      cluster.attention += result.nodes[member].attention
 
   # Duengung: beachtete Cluster behalten mehr Kanten je Knoten (hoechstens +4)
-  var ks = newSeq[int](recs.len)
+  var sizes = newSeq[int](recs.len)
   # grosse Graphen: weniger Kanten je Knoten (Zeichenkosten wachsen mit der Kantenzahl)
-  let baseK = if recs.len > LargeGraphNodes: min(p.edgesPerNode, 2) else: p.edgesPerNode
+  let baseK = if recs.len > LargeGraphNodes: min(params.edgesPerNode, 2) else: params.edgesPerNode
   for i, n in result.nodes:
-    ks[i] = baseK
+    sizes[i] = baseK
     if n.cluster >= 0:
-      ks[i] += min(int(result.clusters[n.cluster].attention), MaxEdgeBonus)
+      sizes[i] += min(int(result.clusters[n.cluster].attention), MaxEdgeBonus)
   # Nur sinnvolle Kanten zeichnen: innerhalb eines Clusters, zwischen zwei Einzelartikeln
   # oder bei sehr hoher Aehnlichkeit; schwache Bruecken zwischen Clustern entfallen.
   var kept: seq[Link]
-  for l in links:
-    let ca = result.nodes[l.a].cluster
-    let cb = result.nodes[l.b].cluster
-    if (ca >= 0 and ca == cb) or (ca < 0 and cb < 0) or l.sim >= CrossClusterMinSim:
-      kept.add l
-  for l in pruneTopK(kept, recs.len, ks):
-    let na = result.nodes[l.a]
-    let nb = result.nodes[l.b]
-    result.edges.add Edge(a: l.a, b: l.b, weight: l.sim,
-      kind: classifyEdge(na.feedId, nb.feedId, na.title, nb.title, na.summary,
-        nb.summary, l.sim))
+  for label in links:
+    let clusterA = result.nodes[label.a].cluster
+    let clusterB = result.nodes[label.b].cluster
+    if (clusterA >= 0 and clusterA == clusterB) or (clusterA < 0 and clusterB < 0) or label.sim >= CrossClusterMinSim:
+      kept.add label
+  for label in pruneTopK(kept, recs.len, sizes):
+    let nodeA = result.nodes[label.a]
+    let nodeB = result.nodes[label.b]
+    result.edges.add Edge(a: label.a, b: label.b, weight: label.sim,
+      kind: classifyEdge(nodeA.feedId, nodeB.feedId, nodeA.title, nodeB.title, nodeA.summary,
+        nodeB.summary, label.sim))
 
 func hash01*(id: int64): float32 =
   ## Deterministischer Pseudozufall in [0, 1) aus einer ID.
@@ -216,25 +216,25 @@ func hash01*(id: int64): float32 =
   x = x xor (x shr 32)
   float32(x and 0xFFFFFF'u64) / float32(0x1000000)
 
-func clusterHue*(c: Cluster): float32 =
+func clusterHue*(cluster: Cluster): float32 =
   ## Stabile Farbe (Farbton 0..1) eines Clusters aus seinem Schluessel.
-  hash01(c.key)
+  hash01(cluster.key)
 
-func fruitRadius*(c: Cluster): float32 =
+func fruitRadius*(cluster: Cluster): float32 =
   ## Welt-Radius des Fruchtkoerpers (waechst mit Clustergroesse und Aufmerksamkeit).
-  16.0'f32 + 5.0'f32 * sqrt(c.members.len.float32) + 2.0'f32 * min(c.attention, 8.0'f32)
+  16.0'f32 + 5.0'f32 * sqrt(cluster.members.len.float32) + 2.0'f32 * min(cluster.attention, 8.0'f32)
 
 func shownPos*(n: Node): (float32, float32) =
   ## Angezeigte Position: sprossende Knoten gleiten (mit leichtem Ueberschwingen)
   ## vom Ursprung an ihren Platz.
   if n.sprout >= 1.0'f32: return (n.x, n.y)
-  let t = easeOutBack(n.sprout)
-  (lerp(n.originX, n.x, t), lerp(n.originY, n.y, t))
+  let sprout = easeOutBack(n.sprout)
+  (lerp(n.originX, n.x, sprout), lerp(n.originY, n.y, sprout))
 
-proc toRecs*(g: Graph, keep: proc(n: Node): bool): seq[ArticleRec] =
+proc toRecs*(graph: Graph, keep: proc(n: Node): bool): seq[ArticleRec] =
   ## Artikeldatensaetze der Knoten, die `keep` erfuellen (z. B. Suchtreffer),
   ## als Eingabe fuer einen neuen Teilgraphen.
-  for n in g.nodes:
+  for n in graph.nodes:
     if keep(n):
       result.add ArticleRec(id: n.id, feedId: n.feedId, title: n.title,
         summary: n.summary, link: n.link, published: n.published)

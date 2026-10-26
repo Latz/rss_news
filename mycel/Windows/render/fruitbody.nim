@@ -14,23 +14,23 @@ const
   GlowScale = 1.9'f32        ## Glow-Radius relativ zum Fruchtkoerper
   CompostedAt = 0.85'f32
 
-proc drawFruitBodies*(gfx: Gfx, g: Graph, cam: Camera, viewW, viewH, time: float32) =
+proc drawFruitBodies*(gfx: Gfx, graph: Graph, cam: Camera, viewW, viewH, time: float32) =
   ## Zeichnet alle sichtbaren Fruchtkoerper (Welt-Transform muss gesetzt sein).
-  for c in g.clusters:
-    if not c.isFruit or c.rot >= CompostedAt: continue
-    let alive = 1.0'f32 - c.rot
-    let freq = BaseFreqHz + ExtraFreqHz * c.activity
-    let phase = hash01(c.key) * 6.2831853'f32
-    let breathe = pulse(time, freq, Amplitude * (0.4'f32 + 0.6'f32 * c.activity) * alive, phase)
-    let r = c.fruitRadius * breathe
-    if not cam.visibleAt(c.cx, c.cy, r * GlowScale, viewW, viewH): continue
-    let hue = c.clusterHue
-    if c.rot > 0.05'f32:
+  for cluster in graph.clusters:
+    if not cluster.isFruit or cluster.rot >= CompostedAt: continue
+    let alive = 1.0'f32 - cluster.rot
+    let freq = BaseFreqHz + ExtraFreqHz * cluster.activity
+    let phase = hash01(cluster.key) * 6.2831853'f32
+    let breathe = pulse(time, freq, Amplitude * (0.4'f32 + 0.6'f32 * cluster.activity) * alive, phase)
+    let radius = cluster.fruitRadius * breathe
+    if not cam.visibleAt(cluster.cx, cluster.cy, radius * GlowScale, viewW, viewH): continue
+    let hue = cluster.clusterHue
+    if cluster.rot > 0.05'f32:
       # verrottend: gedaempfter, braeunlicher Glow (Bucket um Orange)
-      gfx.fillGlow(1, c.cx, c.cy, r * GlowScale, 0.55'f32 * alive)
+      gfx.fillGlow(1, cluster.cx, cluster.cy, radius * GlowScale, 0.55'f32 * alive)
     else:
-      gfx.fillGlow(int(hue * GlowBuckets.float32), c.cx, c.cy, r * GlowScale, 0.7'f32)
-    var core = hsv(hue, 0.30'f32 * alive, 1.0'f32 - 0.45'f32 * c.rot, 0.9'f32 * alive)
-    if c.rot > 0.05'f32: core = hsv(0.08'f32, 0.45'f32, 0.7'f32 - 0.3'f32 * c.rot, 0.8'f32 * alive)
+      gfx.fillGlow(int(hue * GlowBuckets.float32), cluster.cx, cluster.cy, radius * GlowScale, 0.7'f32)
+    var core = hsv(hue, 0.30'f32 * alive, 1.0'f32 - 0.45'f32 * cluster.rot, 0.9'f32 * alive)
+    if cluster.rot > 0.05'f32: core = hsv(0.08'f32, 0.45'f32, 0.7'f32 - 0.3'f32 * cluster.rot, 0.8'f32 * alive)
     gfx.setColor(core)
-    gfx.fillEllipse(c.cx, c.cy, r * 0.42'f32, r * 0.42'f32)
+    gfx.fillEllipse(cluster.cx, cluster.cy, radius * 0.42'f32, radius * 0.42'f32)

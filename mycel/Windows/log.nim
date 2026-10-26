@@ -12,8 +12,8 @@ proc logLine*(msg: string) =
     createDir(appDataDir())
     if fileExists(path) and getFileSize(path) > MaxLogBytes:
       moveFile(path, path & ".old")
-    let f = open(path, fmAppend)
-    defer: f.close()
-    f.writeLine(now().format("yyyy-MM-dd HH:mm:ss") & "  " & msg)
+    let file = open(path, fmAppend)
+    defer: file.close()
+    file.writeLine(now().format("yyyy-MM-dd HH:mm:ss") & "  " & msg)
   except CatchableError:
     discard

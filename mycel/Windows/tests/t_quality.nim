@@ -62,11 +62,11 @@ const Corpus: seq[Item] = @[
 
 proc buildCorpus(): tuple[g: Graph, group: Table[int64, string]] =
   var arts: seq[ArticleRec]
-  for i, it in Corpus:
+  for i, item in Corpus:
     let id = 100 + i.int64
-    arts.add ArticleRec(id: id, feedId: it.feed, title: it.title, summary: it.summary,
+    arts.add ArticleRec(id: id, feedId: item.feed, title: item.title, summary: item.summary,
       published: T0 + i.int64 * 600)
-    result.group[id] = it.group
+    result.group[id] = item.group
   result.g = buildGraph(arts, defaultParams())
 
 suite "Qualitaet der Verbindungen":
@@ -74,9 +74,9 @@ suite "Qualitaet der Verbindungen":
 
   test "Kein Cluster mischt verschiedene Themen":
     check g.clusters.len >= 4
-    for c in g.clusters:
+    for cluster in g.clusters:
       var groups = initHashSet[string]()
-      for m in c.members: groups.incl group[g.nodes[m].id]
+      for member in cluster.members: groups.incl group[g.nodes[member].id]
       check groups.len == 1
 
   test "Gleiche Meldungen verschiedener Quellen finden zusammen":
@@ -94,23 +94,23 @@ suite "Qualitaet der Verbindungen":
     for i, n in g.nodes:
       if group[n.id] in ["roundup", "show", "solo1", "solo2", "tag"]:
         check n.cluster < 0
-        for e in g.edges:
-          check e.a.int != i and e.b.int != i
+        for edge in g.edges:
+          check edge.a.int != i and edge.b.int != i
 
   test "Keine Kante verbindet verschiedene Themen":
-    for e in g.edges:
-      check group[g.nodes[e.a].id] == group[g.nodes[e.b].id]
+    for edge in g.edges:
+      check group[g.nodes[edge.a].id] == group[g.nodes[edge.b].id]
 
   test "Folgen einer Serie verbinden sich nicht durch den gemeinsamen Kopf":
-    for e in g.edges:
-      check not group[g.nodes[e.a].id].startsWith("serie")
+    for edge in g.edges:
+      check not group[g.nodes[edge.a].id].startsWith("serie")
 
   test "Netz ist schlank: hoechstens 3 Kanten je Knoten im Schnitt":
     check g.edges.len * 2 <= g.nodes.len * 3
 
   test "Eng verwandte Paare sind verbunden, auch wenn sie keinen Cluster bilden":
-    proc linked(g: Graph, group: Table[int64, string], name: string): bool =
-      for e in g.edges:
-        if group[g.nodes[e.a].id] == name and group[g.nodes[e.b].id] == name: return true
+    proc linked(graph: Graph, group: Table[int64, string], name: string): bool =
+      for edge in graph.edges:
+        if group[graph.nodes[edge.a].id] == name and group[graph.nodes[edge.b].id] == name: return true
     check linked(g, group, "sands")   # "Philippe Sands erhaelt Friedenspreis" (zwei Quellen)
     check linked(g, group, "hosen")   # Toten Hosen in Buenos Aires (zwei Quellen)

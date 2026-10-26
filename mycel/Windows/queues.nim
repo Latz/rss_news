@@ -16,19 +16,19 @@ proc newSharedQueue*[T](): ptr SafeQueue[T] =
   initLock(result.lock)
   result.items = initDeque[T]()
 
-proc freeSharedQueue*[T](q: ptr SafeQueue[T]) =
-  deinitLock(q.lock)
-  `=destroy`(q.items)
-  freeShared(q)
+proc freeSharedQueue*[T](queue: ptr SafeQueue[T]) =
+  deinitLock(queue.lock)
+  `=destroy`(queue.items)
+  freeShared(queue)
 
-proc push*[T](q: ptr SafeQueue[T], v: sink T) =
+proc push*[T](queue: ptr SafeQueue[T], value: sink T) =
   ## Haengt ein Element hinten an.
-  withLock q.lock:
-    q.items.addLast v
+  withLock queue.lock:
+    queue.items.addLast value
 
-proc tryPop*[T](q: ptr SafeQueue[T], v: var T): bool =
+proc tryPop*[T](queue: ptr SafeQueue[T], value: var T): bool =
   ## Entnimmt das aelteste Element, falls vorhanden.
-  withLock q.lock:
-    if q.items.len > 0:
-      v = q.items.popFirst()
+  withLock queue.lock:
+    if queue.items.len > 0:
+      value = queue.items.popFirst()
       result = true

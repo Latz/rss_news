@@ -34,7 +34,7 @@ proc buildSearchGraph*(job: SearchJob): Graph =
   for n in result.nodes.mitems:
     n.rot = min(n.rot, job.maxRot)
     n.rotShown = n.rot
-  for c in result.clusters.mitems: c.rot = min(c.rot, job.maxRot)
+  for cluster in result.clusters.mitems: cluster.rot = min(cluster.rot, job.maxRot)
   layoutGraph(result, initTable[int64, tuple[x, y: float32]](), 200)
 
 proc searchMain(ctx: SearchCtx) {.thread.} =
@@ -48,19 +48,19 @@ proc searchMain(ctx: SearchCtx) {.thread.} =
     while ctx.jobs.tryPop(newer): job = newer
     ctx.done.push SearchDone(gen: job.gen, graph: buildSearchGraph(job))
 
-proc startSearcher*(s: var Searcher) =
-  s.ctx = SearchCtx(jobs: newSharedQueue[SearchJob](), done: newSharedQueue[SearchDone](),
+proc startSearcher*(searcher: var Searcher) =
+  searcher.ctx = SearchCtx(jobs: newSharedQueue[SearchJob](), done: newSharedQueue[SearchDone](),
     stop: createShared(Atomic[bool]))
-  s.ctx.stop[].store(false)
-  createThread(s.thread, searchMain, s.ctx)
+  searcher.ctx.stop[].store(false)
+  createThread(searcher.thread, searchMain, searcher.ctx)
 
-proc stopSearcher*(s: var Searcher) =
-  s.ctx.stop[].store(true)
-  joinThread(s.thread)
-  freeSharedQueue(s.ctx.jobs)
-  freeSharedQueue(s.ctx.done)
-  freeShared(s.ctx.stop)
+proc stopSearcher*(searcher: var Searcher) =
+  searcher.ctx.stop[].store(true)
+  joinThread(searcher.thread)
+  freeSharedQueue(searcher.ctx.jobs)
+  freeSharedQueue(searcher.ctx.done)
+  freeShared(searcher.ctx.stop)
 
-proc submit*(s: Searcher, job: sink SearchJob) = s.ctx.jobs.push job
+proc submit*(searcher: Searcher, job: sink SearchJob) = searcher.ctx.jobs.push job
 
-proc nextDone*(s: Searcher, res: var SearchDone): bool = s.ctx.done.tryPop(res)
+proc nextDone*(searcher: Searcher, res: var SearchDone): bool = searcher.ctx.done.tryPop(res)

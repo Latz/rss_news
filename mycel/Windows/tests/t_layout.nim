@@ -12,39 +12,39 @@ proc sample(): Graph =
 
 suite "Graph und Layout":
   test "Graph bildet zwei Cluster":
-    let g = sample()
-    check g.nodes.len == 12
-    check g.clusters.len == 2
-    check g.clusters[0].isFruit and g.clusters[1].isFruit
-    check g.nodes[0].cluster != g.nodes[11].cluster
+    let graph = sample()
+    check graph.nodes.len == 12
+    check graph.clusters.len == 2
+    check graph.clusters[0].isFruit and graph.clusters[1].isFruit
+    check graph.nodes[0].cluster != graph.nodes[11].cluster
 
   test "Layout ist deterministisch":
-    var a = sample()
-    var b = sample()
-    layoutGraph(a, initTable[int64, tuple[x, y: float32]](), 80)
-    layoutGraph(b, initTable[int64, tuple[x, y: float32]](), 80)
-    for i in 0 ..< a.nodes.len:
-      check a.nodes[i].x == b.nodes[i].x
-      check a.nodes[i].y == b.nodes[i].y
+    var first = sample()
+    var second = sample()
+    layoutGraph(first, initTable[int64, tuple[x, y: float32]](), 80)
+    layoutGraph(second, initTable[int64, tuple[x, y: float32]](), 80)
+    for i in 0 ..< first.nodes.len:
+      check first.nodes[i].x == second.nodes[i].x
+      check first.nodes[i].y == second.nodes[i].y
 
   test "Positionen bleiben stabil und sind endlich":
-    var g = sample()
-    layoutGraph(g, initTable[int64, tuple[x, y: float32]](), 120)
-    for n in g.nodes:
+    var graph = sample()
+    layoutGraph(graph, initTable[int64, tuple[x, y: float32]](), 120)
+    for n in graph.nodes:
       check n.x.classify in {fcNormal, fcZero}
       check n.y.classify in {fcNormal, fcZero}
-    let prev = g.positions()
-    var g2 = sample()
-    seedPositions(g2, prev)
-    for i in 0 ..< g.nodes.len:
-      check g2.nodes[i].x == g.nodes[i].x
+    let prev = graph.positions()
+    var otherGraph = sample()
+    seedPositions(otherGraph, prev)
+    for i in 0 ..< graph.nodes.len:
+      check otherGraph.nodes[i].x == graph.nodes[i].x
 
   test "Knoten desselben Clusters liegen naeher beieinander als Fremde":
-    var g = sample()
-    layoutGraph(g, initTable[int64, tuple[x, y: float32]](), 200)
-    proc dist(a, b: Node): float32 = sqrt((a.x - b.x) ^ 2 + (a.y - b.y) ^ 2)
+    var graph = sample()
+    layoutGraph(graph, initTable[int64, tuple[x, y: float32]](), 200)
+    proc dist(first, second: Node): float32 = sqrt((first.x - second.x) ^ 2 + (first.y - second.y) ^ 2)
     var inner, outer = 0.0'f32
     for i in 0 ..< 6:
-      for j in i + 1 ..< 6: inner += dist(g.nodes[i], g.nodes[j])
-      for j in 6 ..< 12: outer += dist(g.nodes[i], g.nodes[j])
+      for j in i + 1 ..< 6: inner += dist(graph.nodes[i], graph.nodes[j])
+      for j in 6 ..< 12: outer += dist(graph.nodes[i], graph.nodes[j])
     check inner / 15 < outer / 36
