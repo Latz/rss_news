@@ -9,8 +9,8 @@ var
   mouseTracked = false           # WM_MOUSELEAVE is requested
   preloader: Thread[void]
 
-proc keyOf(vk: int): Key =
-  case vk
+proc keyOf(virtualKey: int): Key =
+  case virtualKey
   of VK_DOWN.int: kDown
   of VK_UP.int: kUp
   of VK_NEXT.int: kPageDown
@@ -27,52 +27,52 @@ proc keyOf(vk: int): Key =
   of 'A'.ord .. 'Z'.ord: kLetter
   else: kNone
 
-proc wndProc(h: HWND, m: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
-  case m
+proc wndProc(h: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  case message
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    BeginPaint(h, addr ps)
+    var paintStruct: PAINTSTRUCT
+    BeginPaint(h, addr paintStruct)
     appRender()
-    EndPaint(h, addr ps)
+    EndPaint(h, addr paintStruct)
     return 0
   of WM_ERASEBKGND: return 1
   of WM_SIZE:
-    gfxResize(uint32(lp and 0xFFFF), uint32((lp shr 16) and 0xFFFF))
+    gfxResize(uint32(lParam and 0xFFFF), uint32((lParam shr 16) and 0xFFFF))
     invalidate()
     return 0
   of WM_KEYDOWN:
-    let k = keyOf(wp.int)
-    if k != kNone and appKey(k, if k == kLetter: char(wp.int) else: '\0'): return 0
+    let k = keyOf(wParam.int)
+    if k != kNone and appKey(k, if k == kLetter: char(wParam.int) else: '\0'): return 0
   of WM_CHAR:
-    appChar(wp.int)
+    appChar(wParam.int)
     return 0
   of WM_TIMER:
-    appTimer(wp.int)
+    appTimer(wParam.int)
     return 0
   of WM_MOUSEWHEEL:
-    let delta = int(cast[int16]((wp shr 16) and 0xFFFF))
-    var pt: POINT
-    GetCursorPos(addr pt)
-    ScreenToClient(h, addr pt)
-    appWheel(delta div 120, (wp and 0x8) != 0, pt.x.float32)
+    let delta = int(cast[int16]((wParam shr 16) and 0xFFFF))
+    var point: POINT
+    GetCursorPos(addr point)
+    ScreenToClient(h, addr point)
+    appWheel(delta div 120, (wParam and 0x8) != 0, point.x.float32)
     return 0
   of WM_MOUSEMOVE:
     if not mouseTracked:
       var tme = TTRACKMOUSEEVENT(cbSize: DWORD(sizeof(TTRACKMOUSEEVENT)), dwFlags: TME_LEAVE, hwndTrack: h)
       mouseTracked = TrackMouseEvent(addr tme) != 0
-    appMouseMove(float32(cast[int16](lp and 0xFFFF)), float32(cast[int16]((lp shr 16) and 0xFFFF)))
+    appMouseMove(float32(cast[int16](lParam and 0xFFFF)), float32(cast[int16]((lParam shr 16) and 0xFFFF)))
     return 0
   of WM_MOUSELEAVE:
     mouseTracked = false
     appMouseLeave()
     return 0
   of WM_LBUTTONDOWN, WM_LBUTTONDBLCLK:
-    appClick(float32(cast[int16](lp and 0xFFFF)), float32(cast[int16]((lp shr 16) and 0xFFFF)), m == WM_LBUTTONDBLCLK)
+    appClick(float32(cast[int16](lParam and 0xFFFF)), float32(cast[int16]((lParam shr 16) and 0xFFFF)), message == WM_LBUTTONDBLCLK)
     return 0
   of WM_DPICHANGED:
-    appSetDpi(float32(wp and 0xFFFF) / 96)
-    let r = cast[ptr RECT](lp)
-    SetWindowPos(h, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER or SWP_NOACTIVATE)
+    appSetDpi(float32(wParam and 0xFFFF) / 96)
+    let rect = cast[ptr RECT](lParam)
+    SetWindowPos(h, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
     invalidate()
     return 0
   of WM_DESTROY:
@@ -80,11 +80,11 @@ proc wndProc(h: HWND, m: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     PostQuitMessage(0)
     return 0
   else:
-    let k = uiMsgOf(m)
+    let k = uiMsgOf(message)
     if k >= ord(UiMsg.low) and k <= ord(UiMsg.high):
       appUiMsg(UiMsg(k))
       return 0
-  DefWindowProc(h, m, wp, lp)
+  DefWindowProc(h, message, wParam, lParam)
 
 proc preloadMain() {.thread.} =
   discard d2dPreload()
@@ -101,15 +101,15 @@ proc main() =
 
   mark("pre-class")
   let inst = GetModuleHandle(nil)
-  var wc: WNDCLASSEX
-  wc.cbSize = UINT(sizeof(WNDCLASSEX))
-  wc.style = CS_HREDRAW or CS_VREDRAW or CS_DBLCLKS
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = inst
-  wc.hCursor = LoadCursor(0, IDC_ARROW)
-  wc.hbrBackground = CreateSolidBrush(RGB(13, 14, 17))
-  wc.lpszClassName = L"SignalGridWnd"
-  RegisterClassEx(addr wc)
+  var windowClass: WNDCLASSEX
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEX))
+  windowClass.style = CS_HREDRAW or CS_VREDRAW or CS_DBLCLKS
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = inst
+  windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.hbrBackground = CreateSolidBrush(RGB(13, 14, 17))
+  windowClass.lpszClassName = L"SignalGridWnd"
+  RegisterClassEx(addr windowClass)
   mark("class-registered")
   hwnd = CreateWindowEx(0, L"SignalGridWnd", L"SignalGrid", WS_OVERLAPPEDWINDOW,
                         CW_USEDEFAULT, CW_USEDEFAULT, 1600, 900, 0, 0, inst, nil)
@@ -122,8 +122,8 @@ proc main() =
       discard setAttr(hwnd, 20, addr dark, 4)           # dark title bar
       var cap = 0x00110e0d'i32                         # caption colour (Win11): #0d0e11 as BGR
       discard setAttr(hwnd, 35, addr cap, 4)
-  let gd = cast[proc(h: HWND): UINT {.stdcall.}](GetProcAddress(u32, "GetDpiForWindow"))
-  if gd != nil: dpi = float32(gd(hwnd)) / 96
+  let getDpi = cast[proc(h: HWND): UINT {.stdcall.}](GetProcAddress(u32, "GetDpiForWindow"))
+  if getDpi != nil: dpi = float32(getDpi(hwnd)) / 96
   joinThread(preloader)
   mark("libs-ready")
   let (fontName, fontPx) = appFont(dpi)
@@ -132,19 +132,19 @@ proc main() =
     return
   mark("d2d-ready")
   # window was created at default DPI scaling; resize to the physical-pixel size we want
-  var wa: RECT
-  SystemParametersInfo(SPI_GETWORKAREA, 0, addr wa, 0)
-  let ww = min(int32(1500 * dpi), wa.right - wa.left)
-  let wh = min(int32(900 * dpi), wa.bottom - wa.top)
-  SetWindowPos(hwnd, 0, wa.left + (wa.right - wa.left - ww) div 2, wa.top + (wa.bottom - wa.top - wh) div 2,
-               ww, wh, SWP_NOZORDER)
+  var workArea: RECT
+  SystemParametersInfo(SPI_GETWORKAREA, 0, addr workArea, 0)
+  let windowWidth = min(int32(1500 * dpi), workArea.right - workArea.left)
+  let windowHeight = min(int32(900 * dpi), workArea.bottom - workArea.top)
+  SetWindowPos(hwnd, 0, workArea.left + (workArea.right - workArea.left - windowWidth) div 2, workArea.top + (workArea.bottom - workArea.top - windowHeight) div 2,
+               windowWidth, windowHeight, SWP_NOZORDER)
   appRender()                    # first frame is drawn while the window is still hidden
   ShowWindow(hwnd, SW_SHOW)
   appShown()
 
-  var mm: MSG
-  while GetMessage(addr mm, 0, 0, 0) > 0:
-    TranslateMessage(addr mm)
-    DispatchMessage(addr mm)
+  var msg: MSG
+  while GetMessage(addr msg, 0, 0, 0) > 0:
+    TranslateMessage(addr msg)
+    DispatchMessage(addr msg)
 
 main()

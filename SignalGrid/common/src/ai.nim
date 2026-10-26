@@ -70,19 +70,19 @@ proc defaultAiCfg*(): AiCfg =
         maxBatch: 40, timeoutSec: 60, snippetChars: 200, maxAgeHours: 36, minScore: 0,
         excluded: @[], keywords: true)
 
-proc effectiveKey*(c: AiCfg): string =
-  if c.apiKey.len > 0: c.apiKey
-  elif c.keyEnv.len > 0: getEnv(c.keyEnv)
+proc effectiveKey*(config: AiCfg): string =
+  if config.apiKey.len > 0: config.apiKey
+  elif config.keyEnv.len > 0: getEnv(config.keyEnv)
   else: ""
 
-proc aiProblem*(c: AiCfg): string =
+proc aiProblem*(config: AiCfg): string =
   ## What is missing before a request can go out ("" = nothing).
-  if c.baseUrl.strip.len == 0: "no url"
-  elif c.model.strip.len == 0: "no model"
-  elif effectiveKey(c).len == 0: "no key"
+  if config.baseUrl.strip.len == 0: "no url"
+  elif config.model.strip.len == 0: "no model"
+  elif effectiveKey(config).len == 0: "no key"
   else: ""
 
-proc aiAvailable*(c: AiCfg): bool = c.enabled and aiProblem(c).len == 0
+proc aiAvailable*(config: AiCfg): bool = config.enabled and aiProblem(config).len == 0
 
 proc fmtTok*(n: int): string =
   ## 999 -> "999", 1234 -> "1.2k", 1500000 -> "1.5M"
@@ -139,26 +139,26 @@ proc isAdvertising*(title, summary: string): bool =
 
 var ignoreRx {.threadvar.}: Table[string, Regex2]   # compiled `/regex/` entries; a bad one is simply absent
 
-proc isRegexEntry*(e: string): bool = e.len >= 3 and e[0] == '/' and e[^1] == '/'
+proc isRegexEntry*(entry: string): bool = entry.len >= 3 and entry[0] == '/' and entry[^1] == '/'
 
-proc validIgnore*(e: string): string =
+proc validIgnore*(entry: string): string =
   ## "" = fine, else why the `/regex/` entry does not compile (plain words are always fine).
-  if not e.isRegexEntry: return ""
-  try: discard re2("(?i)" & e[1 .. ^2])
+  if not entry.isRegexEntry: return ""
+  try: discard re2("(?i)" & entry[1 .. ^2])
   except RegexError as x: return x.msg
 
 proc isExcluded*(title: string, excluded: openArray[string]): bool =
   ## Entries are lowercase words (substring of the lowercased title) or `/regex/` (case-insensitive, on the title).
   if excluded.len == 0: return false
-  let t = title.toLower
-  for e in excluded:
-    if e.len == 0: continue
-    if e.isRegexEntry:
-      if e notin ignoreRx:
-        try: ignoreRx[e] = re2("(?i)" & e[1 .. ^2])
+  let lowered = title.toLower
+  for entry in excluded:
+    if entry.len == 0: continue
+    if entry.isRegexEntry:
+      if entry notin ignoreRx:
+        try: ignoreRx[entry] = re2("(?i)" & entry[1 .. ^2])
         except RegexError: continue
-      if title.contains(ignoreRx[e]): return true
-    elif e in t: return true
+      if title.contains(ignoreRx[entry]): return true
+    elif entry in lowered: return true
 
 # ---------------------------------------------------------------- prompt
 proc ageLabel*(secs: int64): string =
@@ -166,65 +166,65 @@ proc ageLabel*(secs: int64): string =
   elif secs < 3600: $max(secs div 60, 1) & " min ago"
   elif secs < 86400: $(secs div 3600) & " h ago"
   else:
-    let d = secs div 86400
-    $d & (if d == 1: " day ago" else: " days ago")
+    let days = secs div 86400
+    $days & (if days == 1: " day ago" else: " days ago")
 
 proc toAiItems*(stories: seq[Story], idx: seq[int], feedNames: seq[string], now: int64,
                 snippetChars: int): seq[AiItem] =
   ## `feedNames[f]` is the name of feed `f`.
-  for pos, si in idx:
-    let s = stories[si]
-    result.add AiItem(id: pos + 1, source: feedNames[s.feed].replace("|", "/"),
-                      age: ageLabel(now - s.t),
-                      title: clip(s.title, MaxTitleChars).replace("|", "/"),
-                      snippet: (if snippetChars > 0: clip(s.summary, snippetChars).replace("|", "/") else: ""))
+  for pos, storyIndex in idx:
+    let story = stories[storyIndex]
+    result.add AiItem(id: pos + 1, source: feedNames[story.feed].replace("|", "/"),
+                      age: ageLabel(now - story.t),
+                      title: clip(story.title, MaxTitleChars).replace("|", "/"),
+                      snippet: (if snippetChars > 0: clip(story.summary, snippetChars).replace("|", "/") else: ""))
 
-proc words(s: string): HashSet[string] =
+proc words(text: string): HashSet[string] =
   var cur = ""
-  for ch in s.toLowerAscii:
+  for ch in text.toLowerAscii:
     if ch in {'a' .. 'z', '0' .. '9'} or ch.ord > 127: cur.add ch
     else:
       if cur.len >= 4: result.incl cur
       cur.setLen 0
   if cur.len >= 4: result.incl cur
 
-proc contentWords(s: Story): HashSet[string] =
-  let sw = words(s.summary)
-  result = words(s.title)
+proc contentWords(story: Story): HashSet[string] =
+  let summaryWords = words(story.summary)
+  result = words(story.title)
   var n = 0
-  for w in sw:
+  for w in summaryWords:
     if n >= 30: break
     result.incl w
     inc n
-  for w in words(s.kw): result.incl w
+  for w in words(story.kw): result.incl w
 
-proc plausiblySameStory*(a, b: HashSet[string]): bool =
+proc plausiblySameStory*(first, second: HashSet[string]): bool =
   ## At least 3 shared words or 12 % overlap -- generous on purpose, the model makes the real call.
-  if a.len == 0 or b.len == 0: return false
-  let shared = card(a * b)
-  shared >= 3 or shared.float / (a.len + b.len - shared).float >= 0.12
+  if first.len == 0 or second.len == 0: return false
+  let shared = card(first * second)
+  shared >= 3 or shared.float / (first.len + second.len - shared).float >= 0.12
 
-proc eligibleForAi*(s: Story, c: AiCfg, now: int64): bool =
-  c.maxAgeHours <= 0 or now - s.t <= c.maxAgeHours.int64 * 3600
+proc eligibleForAi*(s: Story, config: AiCfg, now: int64): bool =
+  config.maxAgeHours <= 0 or now - s.t <= config.maxAgeHours.int64 * 3600
 
-proc pendingForAi*(stories: seq[Story], c: AiCfg, now: int64): seq[int] =
+proc pendingForAi*(stories: seq[Story], config: AiCfg, now: int64): seq[int] =
   ## Indices still worth sending (stories are kept newest-first): unrated, not out of retries, not folded,
   ## not too old, not excluded; advertising is rated locally by `markJunk` first. Capped at maxBatch.
-  for i, s in stories:
-    if result.len >= c.maxBatch: break
-    if c.maxAgeHours > 0 and now - s.t > c.maxAgeHours.int64 * 3600: break   # newest-first: the rest is older
-    if not s.aiDone and s.aiTries < MaxAiTries.uint8 and s.lead == 0 and eligibleForAi(s, c, now) and
-       not isExcluded(s.title, c.excluded):
+  for i, story in stories:
+    if result.len >= config.maxBatch: break
+    if config.maxAgeHours > 0 and now - story.t > config.maxAgeHours.int64 * 3600: break   # newest-first: the rest is older
+    if not story.aiDone and story.aiTries < MaxAiTries.uint8 and story.lead == 0 and eligibleForAi(story, config, now) and
+       not isExcluded(story.title, config.excluded):
       result.add i
 
-proc markJunk*(stories: var seq[Story], c: AiCfg, now: int64): int =
+proc markJunk*(stories: var seq[Story], config: AiCfg, now: int64): int =
   ## Advertising never costs a token: rated sponsored / score 1 locally. Returns how many were marked.
-  for s in stories.mitems:
-    if c.maxAgeHours > 0 and now - s.t > c.maxAgeHours.int64 * 3600: break
-    if not s.aiDone and isAdvertising(s.title, s.summary):
-      s.aiDone = true
-      s.score = 100
-      s.ctype = CtSponsored
+  for story in stories.mitems:
+    if config.maxAgeHours > 0 and now - story.t > config.maxAgeHours.int64 * 3600: break
+    if not story.aiDone and isAdvertising(story.title, story.summary):
+      story.aiDone = true
+      story.score = 100
+      story.ctype = CtSponsored
       inc result
 
 proc knownContext*(stories: seq[Story], feedNames: seq[string], exclude: seq[int], newIdx: seq[int],
@@ -238,8 +238,8 @@ proc knownContext*(stories: seq[Story], feedNames: seq[string], exclude: seq[int
     if now - cand.t > KnownMaxAgeSecs: break
     if i in exclude or not cand.aiDone or cand.lead != 0 or cand.ctype == CtSponsored: continue
     if newWords.len > 0:
-      let cw = contentWords(cand)
-      if not newWords.anyIt(plausiblySameStory(cw, it)): continue
+      let candidateWords = contentWords(cand)
+      if not newWords.anyIt(plausiblySameStory(candidateWords, it)): continue
     result.items.add AiItem(id: KnownIdBase + 1 + result.items.len, source: feedNames[cand.feed].replace("|", "/"),
                             age: ageLabel(now - cand.t), title: clip(cand.title, MaxKnownTitleChars).replace("|", "/"))
     result.indices.add i
@@ -257,8 +257,8 @@ proc sourceCodes*(items, known: seq[AiItem]): tuple[codes: Table[string, string]
 proc cleanKeywords*(raw: string): string =
   ## At most 4 lowercase keywords of at most 24 characters, joined by ", ".
   var parts: seq[string]
-  for p in raw.split({',', ';'}):
-    let w = p.strip.toLowerAscii
+  for part in raw.split({',', ';'}):
+    let w = part.strip.toLowerAscii
     if w.len > 0 and w.len <= 24 and w notin parts: parts.add w
     if parts.len >= 4: break
   parts.join(", ")
@@ -266,7 +266,7 @@ proc cleanKeywords*(raw: string): string =
 proc systemPrompt*(lang: string, textLang = "", keywords = true): string =
   ## Static text (languages and the keywords switch are the only variables) so the provider can cache the longest prefix.
   ## Category in `lang`; summary and headline in `textLang`, or in the language of each story's title when empty.
-  let tl = if textLang.len > 0: textLang else: "the language of the story's title (German title: German, English title: English, ...)"
+  let languageLine = if textLang.len > 0: textLang else: "the language of the story's title (German title: German, English title: English, ...)"
   let wExample = if keywords: ",\"w\":\"merz, budget, germany\"" else: ""
   let wDef = if keywords:
     "\"w\":\"keywords: 2-4 specific names (people, places, organisations, products) of the story as lowercase English words, comma-separated, translated to English if needed; no generic words such as news, government, market\",\n"
@@ -292,12 +292,12 @@ Calibration examples [title,age,s]:
 ["Study: industry expects slightly rising sales","5 h",5.15],
 ["Manufacturer releases software update","2 h",3.30],
 ["Local club celebrates 50th anniversary","4 h",1.20]]""".replace("@@WEX@@", wExample).replace("@@WDEF@@", wDef)
-  .replace("{tlang}", tl).replace("{lang}", lang)
+  .replace("{tlang}", languageLine).replace("{lang}", lang)
 
-proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
+proc buildRequestBody*(items: seq[AiItem], categories: seq[string], config: AiCfg,
                        known: seq[AiItem] = @[], timeLine = ""): string =
   let cats = categories.filterIt(it.len > 0)
-  let interest = clip(c.interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
+  let interest = clip(config.interests.replace('\n', ' ').replace('\r', ' '), MaxInterestChars)
   let (codes, legend) = sourceCodes(items, known)
   template code(source: string): string = codes.getOrDefault(source, "S0")
   var lines = ""
@@ -315,7 +315,7 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
     "r": {"type": "integer"}, "h": {"type": "string"}, "t": {"type": "boolean"},
     "k": {"type": "string", "enum": ContentTypes}}
   var required = @["i", "c", "s", "u", "r", "h", "t", "k"]
-  if c.keywords:
+  if config.keywords:
     itemProps["w"] = %*{"type": "string"}
     required.add "w"
   let schema = %*{
@@ -330,20 +330,20 @@ proc buildRequestBody*(items: seq[AiItem], categories: seq[string], c: AiCfg,
              (if interest.len > 0: "Interests: " & interest & "\n" else: "") &
              (if timeLine.len > 0: "Time: " & timeLine & "\n" else: "") &
              legend & knownBlock & "New:\n" & lines
-  if c.api == "anthropic":
+  if config.api == "anthropic":
     return $(%*{
-      "model": c.model,
-      "max_tokens": c.maxTokens,
+      "model": config.model,
+      "max_tokens": config.maxTokens,
       "temperature": 0,
-      "system": systemPrompt(c.lang, c.textLang, c.keywords),
+      "system": systemPrompt(config.lang, config.textLang, config.keywords),
       "messages": [{"role": "user", "content": user}]})
   var body = %*{
-    "model": c.model,
+    "model": config.model,
     "temperature": 0,
     "messages": [
-      {"role": "system", "content": systemPrompt(c.lang, c.textLang, c.keywords)},
+      {"role": "system", "content": systemPrompt(config.lang, config.textLang, config.keywords)},
       {"role": "user", "content": user}]}
-  case c.jsonMode
+  case config.jsonMode
   of "object": body["response_format"] = %*{"type": "json_object"}
   of "none": discard
   else:
@@ -408,9 +408,9 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
   try:
     let root = parseJson(body)
     if root.hasKey("error"):
-      let m = if root["error"].kind == JObject and root["error"].hasKey("message"): root["error"]["message"].getStr()
+      let errorMessage = if root["error"].kind == JObject and root["error"].hasKey("message"): root["error"]["message"].getStr()
               else: "API error"
-      return AiOutcome(ok: false, error: m.splitLines()[0])
+      return AiOutcome(ok: false, error: errorMessage.splitLines()[0])
     var rawText = ""
     if root.hasKey("content") and root["content"].kind == JArray:    # anthropic messages
       for part in root["content"].elems:
@@ -430,34 +430,34 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
         entries = content["items"].elems
     except JsonParsingError:
       entries = salvageItems(contentText)
-    for e in entries:
-      if e.kind != JObject or not e.hasKey("i") or e["i"].kind != JInt: continue
-      if not e.hasKey("s") or e["s"].kind notin {JInt, JFloat}: continue
-      let id = e["i"].getInt()
+    for entry in entries:
+      if entry.kind != JObject or not entry.hasKey("i") or entry["i"].kind != JInt: continue
+      if not entry.hasKey("s") or entry["s"].kind notin {JInt, JFloat}: continue
+      let id = entry["i"].getInt()
       if id notin validIds: continue
-      var storyRef = e{"r"}.getInt(0)
+      var storyRef = entry{"r"}.getInt(0)
       if storyRef != id and storyRef notin validIds and storyRef notin knownIds: storyRef = 0
-      let rawType = e{"k"}.getStr()
-      let ct = ContentTypes.find(rawType)
-      result.ratings.add AiRating(id: id, category: cleanCategory(e{"c"}.getStr(), known),
-                                  score: round(clamp(e["s"].getFloat(), 1.0, 10.0) * 100.0) / 100.0,   # two decimals
-                                  summary: e{"u"}.getStr().strip(), storyRef: storyRef,
-                                  headline: clip(e{"h"}.getStr(), MaxHeadlineChars),
-                                  keywords: cleanKeywords(e{"w"}.getStr()),
-                                  timeless: e{"t"}.getBool(false),
-                                  contentType: (if ct >= 0: ct.uint8 else: CtStandard))
+      let rawType = entry{"k"}.getStr()
+      let contentTypeIndex = ContentTypes.find(rawType)
+      result.ratings.add AiRating(id: id, category: cleanCategory(entry{"c"}.getStr(), known),
+                                  score: round(clamp(entry["s"].getFloat(), 1.0, 10.0) * 100.0) / 100.0,   # two decimals
+                                  summary: entry{"u"}.getStr().strip(), storyRef: storyRef,
+                                  headline: clip(entry{"h"}.getStr(), MaxHeadlineChars),
+                                  keywords: cleanKeywords(entry{"w"}.getStr()),
+                                  timeless: entry{"t"}.getBool(false),
+                                  contentType: (if contentTypeIndex >= 0: contentTypeIndex.uint8 else: CtStandard))
     result.ok = result.ratings.len > 0
     if not result.ok: result.error = "no usable ratings"
     if root.hasKey("usage") and root["usage"].kind == JObject:
-      let u = root["usage"]
-      if u.hasKey("input_tokens"):                  # anthropic: cached reads / writes are reported separately
-        result.cachedTokens = u{"cache_read_input_tokens"}.getInt(0)
-        result.promptTokens = u["input_tokens"].getInt(0) + result.cachedTokens + u{"cache_creation_input_tokens"}.getInt(0)
-        result.completionTokens = u{"output_tokens"}.getInt(0)
+      let usage = root["usage"]
+      if usage.hasKey("input_tokens"):                  # anthropic: cached reads / writes are reported separately
+        result.cachedTokens = usage{"cache_read_input_tokens"}.getInt(0)
+        result.promptTokens = usage["input_tokens"].getInt(0) + result.cachedTokens + usage{"cache_creation_input_tokens"}.getInt(0)
+        result.completionTokens = usage{"output_tokens"}.getInt(0)
       else:
-        result.promptTokens = u{"prompt_tokens"}.getInt(0)
-        result.completionTokens = u{"completion_tokens"}.getInt(0)
-        result.cachedTokens = u{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
+        result.promptTokens = usage{"prompt_tokens"}.getInt(0)
+        result.completionTokens = usage{"completion_tokens"}.getInt(0)
+        result.cachedTokens = usage{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
   except CatchableError as err:
     result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 
@@ -471,69 +471,69 @@ proc applyRatings*(stories: var seq[Story], indices: seq[int], outcome: AiOutcom
       (if id >= 1 and id <= indices.len: indices[id - 1]
        elif id > KnownIdBase and id - KnownIdBase - 1 < knownIdx.len: knownIdx[id - KnownIdBase - 1]
        else: -1)
-    for r in outcome.ratings:
-      let si = storyIdx(r.id)
-      if si < 0 or r.id > indices.len: continue
-      let s = addr stories[si]
-      s.aiDone = true
-      s.score = uint16(round(r.score * 100.0))
-      s.aiSum = r.summary
-      s.cat = r.category
-      s.hero = r.headline
-      s.kw = r.keywords
-      s.timeless = r.timeless
-      s.ctype = r.contentType
-      rated[r.id - 1] = true
-    for r in outcome.ratings:
-      let si = storyIdx(r.id)
-      if si < 0 or r.id > indices.len or r.storyRef == 0 or r.storyRef == r.id: continue
-      let ti = storyIdx(r.storyRef)
-      if ti < 0 or ti == si: continue
-      var lead = ti                                   # a lead that was itself folded: use its lead
+    for rating in outcome.ratings:
+      let storyIndex = storyIdx(rating.id)
+      if storyIndex < 0 or rating.id > indices.len: continue
+      let story = addr stories[storyIndex]
+      story.aiDone = true
+      story.score = uint16(round(rating.score * 100.0))
+      story.aiSum = rating.summary
+      story.cat = rating.category
+      story.hero = rating.headline
+      story.kw = rating.keywords
+      story.timeless = rating.timeless
+      story.ctype = rating.contentType
+      rated[rating.id - 1] = true
+    for rating in outcome.ratings:
+      let storyIndex = storyIdx(rating.id)
+      if storyIndex < 0 or rating.id > indices.len or rating.storyRef == 0 or rating.storyRef == rating.id: continue
+      let targetIndex = storyIdx(rating.storyRef)
+      if targetIndex < 0 or targetIndex == storyIndex: continue
+      var lead = targetIndex                                   # a lead that was itself folded: use its lead
       if stories[lead].lead != 0:
         for k in 0 ..< stories.len:
           if stories[k].id == stories[lead].lead:
             lead = k
             break
-      if lead == si: continue
+      if lead == storyIndex: continue
       let leadId = stories[lead].id
       for k in 0 ..< stories.len:                     # the story's own followers follow it to the new lead
-        if k != si and stories[k].lead == stories[si].id: stories[k].lead = leadId
-      stories[si].lead = leadId
+        if k != storyIndex and stories[k].lead == stories[storyIndex].id: stories[k].lead = leadId
+      stories[storyIndex].lead = leadId
   for slot, idx in indices:
     if idx >= 0 and not rated[slot]: inc stories[idx].aiTries
 
-proc endpointUrl*(c: AiCfg): string =
+proc endpointUrl*(config: AiCfg): string =
   ## The request URL: the base URL plus /chat/completions (openai style) or /messages (anthropic style);
   ## a base URL that already ends with that path is used as it is.
-  let base = c.baseUrl.strip().strip(chars = {'/'})
-  let path = if c.api == "anthropic": "/messages" else: "/chat/completions"
+  let base = config.baseUrl.strip().strip(chars = {'/'})
+  let path = if config.api == "anthropic": "/messages" else: "/chat/completions"
   if base.endsWith(path): base else: base & path
 
-proc requestHeaders*(c: AiCfg, key: string): tuple[bearer: string, headers: seq[(string, string)]] =
+proc requestHeaders*(config: AiCfg, key: string): tuple[bearer: string, headers: seq[(string, string)]] =
   ## Authentication per API style. The key "none" sends no credentials (local servers).
   let useKey = key.toLowerAscii != "none"
-  if c.api == "anthropic":
+  if config.api == "anthropic":
     if useKey: result.headers.add ("x-api-key", key)
     result.headers.add ("anthropic-version", "2023-06-01")
   elif useKey:
     result.bearer = key
-  result.headers.add c.headers
+  result.headers.add config.headers
 
-proc rateBatch*(c: AiCfg, items: seq[AiItem], categories: seq[string], known: seq[AiItem] = @[],
+proc rateBatch*(config: AiCfg, items: seq[AiItem], categories: seq[string], known: seq[AiItem] = @[],
                 timeLine = ""): AiOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread (everything comes in by value).
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
-  let key = effectiveKey(c)
-  if not c.enabled or aiProblem(c).len > 0: return AiOutcome(ok: false, error: aiProblem(c))
+  let key = effectiveKey(config)
+  if not config.enabled or aiProblem(config).len > 0: return AiOutcome(ok: false, error: aiProblem(config))
   try:
-    let (bearer, headers) = requestHeaders(c, key)
-    let r = httpPostJson(endpointUrl(c), bearer, buildRequestBody(items, categories, c, known, timeLine),
-                         false, c.timeoutSec * 1000, headers)
-    if r.err.len > 0: return AiOutcome(ok: false, error: r.err)
-    if r.status != 200 and r.body.len == 0: return AiOutcome(ok: false, error: "HTTP " & $r.status)
-    result = parseAiResponse(r.body, items.mapIt(it.id), categories, known.mapIt(it.id))
-    if not result.ok and result.error.len == 0: result.error = "HTTP " & $r.status
+    let (bearer, headers) = requestHeaders(config, key)
+    let response = httpPostJson(endpointUrl(config), bearer, buildRequestBody(items, categories, config, known, timeLine),
+                         false, config.timeoutSec * 1000, headers)
+    if response.err.len > 0: return AiOutcome(ok: false, error: response.err)
+    if response.status != 200 and response.body.len == 0: return AiOutcome(ok: false, error: "HTTP " & $response.status)
+    result = parseAiResponse(response.body, items.mapIt(it.id), categories, known.mapIt(it.id))
+    if not result.ok and result.error.len == 0: result.error = "HTTP " & $response.status
   except CatchableError as err:
     result = AiOutcome(ok: false, error: err.msg.splitLines()[0])
 
@@ -564,18 +564,18 @@ proc effScore*(s: Story, now: int64): float =
   let fresh = timeAdjust(age, s.timeless)
   var bonus = float(min(max(1, s.cover.int) - 1, 2)) + max(0.0, fresh)
   if s.ctype in {CtBreaking, CtAnalysis}: bonus += 1.0
-  var e = max(1.0, aiScore(s) + min(bonus, MaxBonus) + min(0.0, fresh))
-  if s.ctype == CtRoundup: e = min(e, 5.0)
-  e
+  var entry = max(1.0, aiScore(s) + min(bonus, MaxBonus) + min(0.0, fresh))
+  if s.ctype == CtRoundup: entry = min(entry, 5.0)
+  entry
 
 proc effInt*(s: Story, now: int64): int =
   ## What the interface shows: the ranking value as a whole number 1..10.
   clamp(int(round(effScore(s, now))), 1, 10)
 
-proc hiddenByAi*(s: Story, c: AiCfg, now: int64): bool =
+proc hiddenByAi*(s: Story, config: AiCfg, now: int64): bool =
   ## Sponsored and excluded stories, and rated stories below the minimum score, drop out of the list.
-  if isExcluded(s.title, c.excluded): return true
+  if isExcluded(s.title, config.excluded): return true
   if not s.aiDone: return false
-  if s.cat.len > 0 and isExcluded(s.cat, c.excluded): return true   # ignore also matches the AI category
+  if s.cat.len > 0 and isExcluded(s.cat, config.excluded): return true   # ignore also matches the AI category
   if s.ctype == CtSponsored: return true
-  c.minScore > 0 and effInt(s, now) < c.minScore
+  config.minScore > 0 and effInt(s, now) < config.minScore

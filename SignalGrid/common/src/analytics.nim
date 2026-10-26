@@ -20,19 +20,19 @@ proc tokens*(title: string): seq[string] =
     else: flush()
   flush()
 
-proc storyTokens*(s: Story): seq[string] =
+proc storyTokens*(story: Story): seq[string] =
   ## Title tokens plus the AI keywords: English names make the same event meet across languages.
-  result = tokens(s.title)
-  if s.kw.len > 0:
-    for t in tokens(s.kw):
-      if t notin result: result.add t
+  result = tokens(story.title)
+  if story.kw.len > 0:
+    for token in tokens(story.kw):
+      if token notin result: result.add token
 
 const SigWindow* = 1500    ## only the newest stories get signatures / cover
 
 proc sigOf(toks: seq[string]): array[4, uint64] =
-  for t in toks:
-    let b = int(fnv64(t) mod 256)
-    result[b shr 6] = result[b shr 6] or (1'u64 shl (b and 63))
+  for token in toks:
+    let bucket = int(fnv64(token) mod 256)
+    result[bucket shr 6] = result[bucket shr 6] or (1'u64 shl (bucket and 63))
 
 proc recomputeCover*(stories: var seq[Story], now: int64) =
   ## cover = number of distinct feeds with a story that shares >= 2 meaningful
@@ -44,19 +44,19 @@ proc recomputeCover*(stories: var seq[Story], now: int64) =
     if now - stories[i].t > 48 * 3600 or i >= SigWindow: break   # newest-first; bound the O(n) work
     toks.add storyTokens(stories[i])
     stories[i].sig = sigOf(toks[i])
-    for t in toks[i]:
-      post.mgetOrPut(t, @[]).add int32(i)
+    for token in toks[i]:
+      post.mgetOrPut(token, @[]).add int32(i)
   for i in 0 ..< toks.len:
     var overlap = initTable[int32, int]()
-    for t in toks[i]:
-      let l = post[t]
-      if l.len > 60: continue                          # too generic to be a signal
-      for j in l:
+    for token in toks[i]:
+      let postings = post[token]
+      if postings.len > 60: continue                          # too generic to be a signal
+      for j in postings:
         if j != int32(i): overlap.mgetOrPut(j, 0).inc
     var mask = 1'u64 shl (stories[i].feed and 63)
     var found = false
-    for j, c in overlap:
-      if c >= 2 and stories[j].feed != stories[i].feed:
+    for j, count in overlap:
+      if count >= 2 and stories[j].feed != stories[i].feed:
         mask = mask or (1'u64 shl (stories[j].feed and 63))
         found = true
     if found: stories[i].cover = uint8(min(countSetBits(mask), 99))
@@ -64,23 +64,23 @@ proc recomputeCover*(stories: var seq[Story], now: int64) =
 proc related*(stories: seq[Story], sel: int, limit = 6): seq[int] =
   let base = storyTokens(stories[sel])
   if base.len == 0: return
-  let bs = sigOf(base)
+  let baseSignature = sigOf(base)
   var scored: seq[(int, int)]
   for i in 0 ..< min(stories.len, SigWindow):
     if i == sel: continue
     if abs(stories[i].t - stories[sel].t) > 72 * 3600: continue
     if stories[i].feed == stories[sel].feed: continue
     var bits = 0
-    for k in 0 ..< 4: bits += countSetBits(bs[k] and stories[i].sig[k])
+    for k in 0 ..< 4: bits += countSetBits(baseSignature[k] and stories[i].sig[k])
     if bits < 2: continue                       # cheap prefilter, then verify exactly
     var shared = 0
-    for t in storyTokens(stories[i]):
-      if t in base: inc shared
+    for token in storyTokens(stories[i]):
+      if token in base: inc shared
     if shared >= 2: scored.add (shared, i)
   for _ in 0 ..< limit:
-    var bi = -1
+    var bestIndex = -1
     for k in 0 ..< scored.len:
-      if scored[k][0] > 0 and (bi < 0 or scored[k][0] > scored[bi][0]): bi = k
-    if bi < 0: break
-    result.add scored[bi][1]
-    scored[bi][0] = 0
+      if scored[k][0] > 0 and (bestIndex < 0 or scored[k][0] > scored[bestIndex][0]): bestIndex = k
+    if bestIndex < 0: break
+    result.add scored[bestIndex][1]
+    scored[bestIndex][0] = 0

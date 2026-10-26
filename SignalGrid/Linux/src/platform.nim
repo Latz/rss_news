@@ -22,13 +22,13 @@ proc invalidate*() =
 
 proc uiCallback(data: pointer): gboolean {.cdecl.} =
   ## Runs on the UI thread: a worker (fetch, AI, link, daemon test) has a result.
-  let m = cast[int](data) - 1
-  if m >= ord(UiMsg.low) and m <= ord(UiMsg.high) and gUiHandler != nil: gUiHandler(UiMsg(m))
+  let index = cast[int](data) - 1
+  if index >= ord(UiMsg.low) and index <= ord(UiMsg.high) and gUiHandler != nil: gUiHandler(UiMsg(index))
   FalseC
 
-proc postUi*(m: UiMsg) =
+proc postUi*(message: UiMsg) =
   ## Callable from any thread.
-  discard g_idle_add(uiCallback, cast[pointer](ord(m) + 1))
+  discard g_idle_add(uiCallback, cast[pointer](ord(message) + 1))
 
 proc uiNotify*(target: int, msg: uint32) {.nimcall, gcsafe.} = postUi(UiMsg(msg))
 
@@ -41,19 +41,19 @@ proc killTimer*(id: int) =
     discard g_source_remove(timers[id])
     timers.del id
 
-proc setTimer*(id, ms: int) =
+proc setTimer*(id, milliseconds: int) =
   killTimer(id)
-  timers[id] = g_timeout_add(ms.cuint, timerCallback, cast[pointer](id))
+  timers[id] = g_timeout_add(milliseconds.cuint, timerCallback, cast[pointer](id))
 
 proc quitApp*() =
   if gWindow != nil: gtk_window_close(gWindow)
 
-proc openUrl*(u: string) =
-  if u.startsWith("http://") or u.startsWith("https://"):
-    discard g_app_info_launch_default_for_uri(u.cstring, nil, nil)
+proc openUrl*(url: string) =
+  if url.startsWith("http://") or url.startsWith("https://"):
+    discard g_app_info_launch_default_for_uri(url.cstring, nil, nil)
 
-proc toClipboard*(s: string) =
-  if gArea != nil: gdk_clipboard_set_text(gtk_widget_get_clipboard(gArea), s.cstring)
+proc toClipboard*(text: string) =
+  if gArea != nil: gdk_clipboard_set_text(gtk_widget_get_clipboard(gArea), text.cstring)
 
 proc ctrlDown*(): bool = (gMods and GdkControlMask) != 0
 proc shiftDown*(): bool = (gMods and GdkShiftMask) != 0

@@ -25,15 +25,15 @@ proc httpGet*(url, etag, lastMod: string, maxBytes = 6_000_000): HttpRes =
   var rng = initRand(int64(epochTime() * 1000) xor int64(hash(url)))
   let session = openSession(rng.sample(browserUas))
   try:
-    let r = httpGet(session, url, 15000, etag, lastMod)
-    result.status = r.statusCode
-    result.etag = r.headers.getOrDefault("etag")
-    result.lastMod = r.headers.getOrDefault("last-modified")
-    if r.statusCode == 304: return
-    if r.statusCode < 200 or r.statusCode >= 300:
-      result.err = "HTTP " & $r.statusCode
+    let response = httpGet(session, url, 15000, etag, lastMod)
+    result.status = response.statusCode
+    result.etag = response.headers.getOrDefault("etag")
+    result.lastMod = response.headers.getOrDefault("last-modified")
+    if response.statusCode == 304: return
+    if response.statusCode < 200 or response.statusCode >= 300:
+      result.err = "HTTP " & $response.statusCode
       return
-    result.body = if r.body.len > maxBytes: r.body[0 ..< maxBytes] else: r.body
+    result.body = if response.body.len > maxBytes: response.body[0 ..< maxBytes] else: response.body
   except CatchableError as e:
     result.err = "network error: " & e.msg
 
@@ -47,8 +47,8 @@ proc httpPostJson*(url, token, body: string, insecure: bool, timeoutMs = 6000,
     return
   let session = openSession("SignalGrid/0.1 (RSS terminal)")
   try:
-    let r = httpPostJson(session, url, timeoutMs, body, token, insecure, headers)
-    result.status = r.statusCode
-    result.body = if r.body.len > 8_000_000: r.body[0 ..< 8_000_000] else: r.body
+    let response = httpPostJson(session, url, timeoutMs, body, token, insecure, headers)
+    result.status = response.statusCode
+    result.body = if response.body.len > 8_000_000: response.body[0 ..< 8_000_000] else: response.body
   except CatchableError as e:
     result.err = "network error: " & e.msg

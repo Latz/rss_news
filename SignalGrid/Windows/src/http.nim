@@ -56,9 +56,9 @@ proc splitUrl(url: string): tuple[ok, secure: bool, host, path: string, port: in
   result.secure = url.startsWith("https://")
   if not (result.secure or url.startsWith("http://")): return
   let rest = url[(if result.secure: 8 else: 7) .. ^1]
-  let sl = rest.find({'/', '?'})
-  var hostport = if sl < 0: rest else: rest[0 ..< sl]
-  result.path = if sl < 0: "/" elif rest[sl] == '?': "/" & rest[sl .. ^1] else: rest[sl .. ^1]
+  let slash = rest.find({'/', '?'})
+  var hostport = if slash < 0: rest else: rest[0 ..< slash]
+  result.path = if slash < 0: "/" elif rest[slash] == '?': "/" & rest[slash .. ^1] else: rest[slash .. ^1]
   result.port = if result.secure: 443 else: 80
   let colon = hostport.rfind(':')
   if colon > 0:
@@ -85,9 +85,9 @@ proc httpGet*(url, etag, lastMod: string, maxBytes = 6_000_000): HttpRes =
     return
   # Random browser identity per request (some sites answer 403 to unknown agents). Local Rand: safe across fetch threads.
   var rng = initRand(int64(epochTime() * 1000) xor int64(hash(url)))
-  var ua = toW(rng.sample(browserUas))
-  var sess = api.open(addr ua[0], 4, nil, nil, 0)   # automatic proxy (Win8.1+)
-  if sess == nil: sess = api.open(addr ua[0], 0, nil, nil, 0)
+  var userAgent = toW(rng.sample(browserUas))
+  var sess = api.open(addr userAgent[0], 4, nil, nil, 0)   # automatic proxy (Win8.1+)
+  if sess == nil: sess = api.open(addr userAgent[0], 0, nil, nil, 0)
   if sess == nil:
     result.err = "WinHttpOpen failed"
     return
@@ -97,14 +97,14 @@ proc httpGet*(url, etag, lastMod: string, maxBytes = 6_000_000): HttpRes =
     if conn != nil: discard api.close(conn)
     discard api.close(sess)
   discard api.timeouts(sess, 5000, 8000, 8000, 15000)
-  var wh = toW(hostport)
-  conn = api.connect(sess, addr wh[0], uint16(port), 0)
+  var wideHost = toW(hostport)
+  conn = api.connect(sess, addr wideHost[0], uint16(port), 0)
   if conn == nil:
     result.err = "connect failed"
     return
   var verb = toW("GET")
-  var wp = toW(path)
-  req = api.openRequest(conn, addr verb[0], addr wp[0], nil, nil, nil, if secure: 0x00800000'u32 else: 0'u32)
+  var widePath = toW(path)
+  req = api.openRequest(conn, addr verb[0], addr widePath[0], nil, nil, nil, if secure: 0x00800000'u32 else: 0'u32)
   if req == nil:
     result.err = "request failed"
     return
@@ -118,15 +118,15 @@ proc httpGet*(url, etag, lastMod: string, maxBytes = 6_000_000): HttpRes =
      api.receive(req, nil) == 0:
     result.err = "network error " & $lastErr()
     return
-  var st = 0'u32
-  var sz = 4'u32
-  discard api.queryHeaders(req, QueryStatus, nil, addr st, addr sz, nil)
-  result.status = int(st)
+  var status = 0'u32
+  var size = 4'u32
+  discard api.queryHeaders(req, QueryStatus, nil, addr status, addr size, nil)
+  result.status = int(status)
   result.etag = hdrStr(req, QueryEtag)
   result.lastMod = hdrStr(req, QueryLastMod)
-  if st == 304: return
-  if st < 200 or st >= 300:
-    result.err = "HTTP " & $st
+  if status == 304: return
+  if status < 200 or status >= 300:
+    result.err = "HTTP " & $status
     return
   var chunk = newString(32768)
   while result.body.len < maxBytes:
@@ -151,9 +151,9 @@ proc httpPostJson*(url, token, body: string, insecure: bool, timeoutMs = 6000,
   if not okUrl:
     result.err = "unsupported scheme"
     return
-  var ua = toW("SignalGrid/0.1 (RSS terminal)")
-  var sess = api.open(addr ua[0], 4, nil, nil, 0)
-  if sess == nil: sess = api.open(addr ua[0], 0, nil, nil, 0)
+  var userAgent = toW("SignalGrid/0.1 (RSS terminal)")
+  var sess = api.open(addr userAgent[0], 4, nil, nil, 0)
+  if sess == nil: sess = api.open(addr userAgent[0], 0, nil, nil, 0)
   if sess == nil:
     result.err = "WinHttpOpen failed"
     return
@@ -163,14 +163,14 @@ proc httpPostJson*(url, token, body: string, insecure: bool, timeoutMs = 6000,
     if conn != nil: discard api.close(conn)
     discard api.close(sess)
   discard api.timeouts(sess, int32(timeoutMs), int32(timeoutMs), int32(timeoutMs), int32(timeoutMs))
-  var wh = toW(hostport)
-  conn = api.connect(sess, addr wh[0], uint16(port), 0)
+  var wideHost = toW(hostport)
+  conn = api.connect(sess, addr wideHost[0], uint16(port), 0)
   if conn == nil:
     result.err = "connect failed"
     return
   var verb = toW("POST")
-  var wp = toW(path)
-  req = api.openRequest(conn, addr verb[0], addr wp[0], nil, nil, nil, if secure: 0x00800000'u32 else: 0'u32)
+  var widePath = toW(path)
+  req = api.openRequest(conn, addr verb[0], addr widePath[0], nil, nil, nil, if secure: 0x00800000'u32 else: 0'u32)
   if req == nil:
     result.err = "request failed"
     return
@@ -188,10 +188,10 @@ proc httpPostJson*(url, token, body: string, insecure: bool, timeoutMs = 6000,
      api.receive(req, nil) == 0:
     result.err = "network error " & $lastErr()
     return
-  var st = 0'u32
-  var sz = 4'u32
-  discard api.queryHeaders(req, QueryStatus, nil, addr st, addr sz, nil)
-  result.status = int(st)
+  var status = 0'u32
+  var size = 4'u32
+  discard api.queryHeaders(req, QueryStatus, nil, addr status, addr size, nil)
+  result.status = int(status)
   var chunk = newString(32768)
   while result.body.len < 8_000_000:
     var avail = 0'u32

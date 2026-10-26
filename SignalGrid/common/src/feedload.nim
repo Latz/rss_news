@@ -12,40 +12,40 @@ type LoadResult* = object
 
 var session {.threadvar.}: HttpSession
 
-proc truncRunes(s: string, n: int): string =
-  if s.runeLen <= n: s else: s[0 ..< s.runeOffset(n)] & "…"
+proc truncRunes(text: string, n: int): string =
+  if text.runeLen <= n: text else: text[0 ..< text.runeOffset(n)] & "…"
 
-proc toStory(it: FeedItem, feedUrl: string, now: int64): Story =
-  let link = it.link.strip
-  var title = it.title.strip
+proc toStory(item: FeedItem, feedUrl: string, now: int64): Story =
+  let link = item.link.strip
+  var title = item.title.strip
   if title.len == 0: title = link
-  var t = it.publishedTime.toUnix
-  if t <= 0 or t > now: t = now
-  let guid = it.guid.strip
-  Story(title: truncRunes(title, 300), link: link, t: t,
-        summary: truncRunes(if it.summary.len > 0: it.summary else: it.body, 500),
+  var published = item.publishedTime.toUnix
+  if published <= 0 or published > now: published = now
+  let guid = item.guid.strip
+  Story(title: truncRunes(title, 300), link: link, t: published,
+        summary: truncRunes(if item.summary.len > 0: item.summary else: item.body, 500),
         id: fnv64(feedUrl & "|" & (if guid.len > 0: guid else: link & title)))
 
 proc loadFeed*(url, etag, lastMod: string, now: int64): LoadResult =
   ## Never raises. 304 = ok + notModified; a body without entries is an error ("no entries").
   if session == nil: session = openSession()
   try:
-    let r = httpGet(session, url, 15000, etag, lastMod)
-    result.etag = r.headers.getOrDefault("etag")
-    result.lastMod = r.headers.getOrDefault("last-modified")
-    if r.statusCode == 304:
+    let response = httpGet(session, url, 15000, etag, lastMod)
+    result.etag = response.headers.getOrDefault("etag")
+    result.lastMod = response.headers.getOrDefault("last-modified")
+    if response.statusCode == 304:
       result.ok = true
       result.notModified = true
-    elif r.statusCode < 200 or r.statusCode >= 300:
-      result.err = "HTTP " & $r.statusCode
+    elif response.statusCode < 200 or response.statusCode >= 300:
+      result.err = "HTTP " & $response.statusCode
     else:
-      let p = parseFeed(r.body, r.headers.getOrDefault("content-type"), feedUrl = url)
-      if not p.ok:
-        result.err = p.error
+      let parsed = parseFeed(response.body, response.headers.getOrDefault("content-type"), feedUrl = url)
+      if not parsed.ok:
+        result.err = parsed.error
         return
-      for it in p.items:
-        let s = toStory(it, url, now)
-        if s.title.len > 0: result.items.add s
+      for item in parsed.items:
+        let story = toStory(item, url, now)
+        if story.title.len > 0: result.items.add story
       result.ok = result.items.len > 0
       if not result.ok: result.err = "no entries"
   except CatchableError as e:

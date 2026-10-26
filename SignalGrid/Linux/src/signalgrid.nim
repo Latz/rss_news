@@ -25,8 +25,8 @@ var
   quit = false
   lastX, lastY = 0.0
 
-proc keyOf(v: uint32): Key =
-  case v
+proc keyOf(keyval: uint32): Key =
+  case keyval
   of KeyDown: kDown
   of KeyUp: kUp
   of KeyPageDown: kPageDown
@@ -42,8 +42,8 @@ proc keyOf(v: uint32): Key =
   of KeySpace: kSpace
   else: kNone
 
-proc drawCallback(area: pointer, cr: pointer, width, height: cint, data: pointer) {.cdecl.} =
-  gfxSetContext(cr)
+proc drawCallback(area: pointer, cairoContext: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  gfxSetContext(cairoContext)
   appRender()
   gfxSetContext(nil)
 
@@ -53,10 +53,10 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
   var letter = '\0'
   let ctrl = ctrlDown()
   if key == kNone and ctrl and keyval < 0x7f:
-    let c = chr(keyval.int)
-    if c in {'a' .. 'z', 'A' .. 'Z'}:
+    let character = chr(keyval.int)
+    if character in {'a' .. 'z', 'A' .. 'Z'}:
       key = kLetter
-      letter = c.toUpperAscii
+      letter = character.toUpperAscii
   if appKey(key, letter): return TrueC     # also with kNone: closes the help screen
   var ch = 0
   case keyval

@@ -26,6 +26,6 @@ proc pango_font_map_create_context*(map: pointer): pointer {.pangoc.}
 proc pango_font_map_list_families*(map: pointer, families: pointer, n: ptr cint) {.pangoc.}
 proc pango_font_family_get_name*(family: pointer): cstring {.pangoc.}
 proc pango_layout_new*(context: pointer): pointer {.pangoc.}
-proc pango_cairo_update_layout*(cr: pointer, layout: pointer) {.pangoc.}
+proc pango_cairo_update_layout*(cairoContext: pointer, layout: pointer) {.pangoc.}
 proc pango_layout_get_extents*(layout: pointer, ink, logical: ptr PangoRectangle) {.pangoc.}
 proc pango_font_description_set_style*(desc: pointer, style: cint) {.pangoc.}

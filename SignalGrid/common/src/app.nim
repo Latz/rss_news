@@ -153,31 +153,31 @@ proc workerMain(id: int) {.thread.} =
       release(resLock)
       postUi(umResults)
 
-proc enqueue(fi: int) =
-  if noNet or feeds[fi].status == fsLoading: return
-  feeds[fi].status = fsLoading
+proc enqueue(feedIndex: int) =
+  if noNet or feeds[feedIndex].status == fsLoading: return
+  feeds[feedIndex].status = fsLoading
   acquire(jobLock)
-  jobQ.add Job(url: feeds[fi].url, etag: feeds[fi].etag, lastMod: feeds[fi].lastMod)
+  jobQ.add Job(url: feeds[feedIndex].url, etag: feeds[feedIndex].etag, lastMod: feeds[feedIndex].lastMod)
   release(jobLock)
   signal(jobCond)
 
 # ---------------------------------------------------------------- helpers
-proc hsl(h, s, l: float32): uint32 =
+proc hsl(h, saturation, lightness: float32): uint32 =
   proc f(n: float32): float32 =
     let k = (n + h / 30) mod 12
-    let a = s * min(l, 1 - l)
-    l - a * max(-1'f32, min(min(k - 3, 9 - k), 1'f32))
+    let chroma = saturation * min(lightness, 1 - lightness)
+    lightness - chroma * max(-1'f32, min(min(k - 3, 9 - k), 1'f32))
   (uint32(f(0) * 255) shl 16) or (uint32(f(8) * 255) shl 8) or uint32(f(4) * 255)
 
 proc feedColor(name: string): uint32 =
   hsl(float32(fnv64(name) mod 360), 0.55, 0.68)
 
-proc ageStr(s: int64): string =
-  if s < 60: "now"
-  elif s < 3600: $(s div 60) & "m"
-  elif s < 86400: $(s div 3600) & "h"
-  elif s < 86400 * 14: $(s div 86400) & "d"
-  else: $(s div 86400 div 7) & "w"
+proc ageStr(seconds: int64): string =
+  if seconds < 60: "now"
+  elif seconds < 3600: $(seconds div 60) & "m"
+  elif seconds < 86400: $(seconds div 3600) & "h"
+  elif seconds < 86400 * 14: $(seconds div 86400) & "d"
+  else: $(seconds div 86400 div 7) & "w"
 
 proc heat(age: int64): Color =
   const stops = [(0'i64, 0xff5722'u32), (900'i64, 0xff9800'u32), (3600'i64, 0xffca28'u32),
@@ -199,8 +199,8 @@ proc cats(): seq[string] =
   for f in feeds:
     if f.cat notin result: result.add f.cat
 
-proc hostOf(u: string): string =
-  var s = u
+proc hostOf(url: string): string =
+  var s = url
   let p = s.find("://")
   if p >= 0: s = s[p + 3 .. ^1]
   let e = s.find({'/', '?', ':'})
@@ -208,9 +208,9 @@ proc hostOf(u: string): string =
   if s.startsWith("www."): s = s[4 .. ^1]
   s
 
-proc feedByUrl(u: string): int =
+proc feedByUrl(url: string): int =
   for i in 0 ..< feeds.len:
-    if feeds[i].url == u: return i
+    if feeds[i].url == url: return i
   -1
 
 # ---------------------------------------------------------------- persistence
@@ -246,8 +246,8 @@ proc loadDroppedFeeds() =
   if not fileExists(pushedPath()): return
   var listed: HashSet[string]
   for f in feeds: listed.incl f.url
-  for ln in readFile(pushedPath()).splitLines:
-    let u = ln.strip
+  for line in readFile(pushedPath()).splitLines:
+    let u = line.strip
     if u.len > 0 and u notin listed: droppedFeeds.incl u
 
 proc savePushedFeeds() =
@@ -337,24 +337,24 @@ proc clean(s: string): string =
 proc saveCache() =
   if synthMode: return                 # benchmark data must never reach the real cache
   var s = newStringOfCap(stories.len * 300)
-  for st in stories:
-    if st.feed < 0 or st.feed >= feeds.len.int32: continue
-    s.add st.id.toHex(16); s.add '\t'
-    s.add feeds[st.feed].url; s.add '\t'
-    s.add $st.t; s.add '\t'
-    s.add (if st.read: "r" else: "") & (if st.star: "s" else: ""); s.add '\t'
-    s.add clean(st.title); s.add '\t'
-    s.add clean(st.link); s.add '\t'
-    s.add clean(st.summary); s.add '\t'
-    s.add formatFloat(st.score.float / 100, ffDecimal, 2); s.add '\t'      # AI score, two decimals
-    s.add (if st.aiDone: "d" else: "") & (if st.timeless: "t" else: ""); s.add '\t'
-    s.add $st.aiTries; s.add '\t'
-    s.add $st.ctype; s.add '\t'
-    s.add (if st.lead != 0: st.lead.toHex(16) else: ""); s.add '\t'
-    s.add clean(st.cat); s.add '\t'
-    s.add clean(st.aiSum); s.add '\t'
-    s.add clean(st.hero); s.add '\t'
-    s.add clean(st.kw); s.add '\n'
+  for story in stories:
+    if story.feed < 0 or story.feed >= feeds.len.int32: continue
+    s.add story.id.toHex(16); s.add '\t'
+    s.add feeds[story.feed].url; s.add '\t'
+    s.add $story.t; s.add '\t'
+    s.add (if story.read: "r" else: "") & (if story.star: "s" else: ""); s.add '\t'
+    s.add clean(story.title); s.add '\t'
+    s.add clean(story.link); s.add '\t'
+    s.add clean(story.summary); s.add '\t'
+    s.add formatFloat(story.score.float / 100, ffDecimal, 2); s.add '\t'      # AI score, two decimals
+    s.add (if story.aiDone: "d" else: "") & (if story.timeless: "t" else: ""); s.add '\t'
+    s.add $story.aiTries; s.add '\t'
+    s.add $story.ctype; s.add '\t'
+    s.add (if story.lead != 0: story.lead.toHex(16) else: ""); s.add '\t'
+    s.add clean(story.cat); s.add '\t'
+    s.add clean(story.aiSum); s.add '\t'
+    s.add clean(story.hero); s.add '\t'
+    s.add clean(story.kw); s.add '\n'
   try:
     writeFile(cachePath & ".tmp", s)
     moveFile(cachePath & ".tmp", cachePath)
@@ -407,11 +407,11 @@ proc recompute() =
     for v in f.spark.mitems: v = 0
   for v in gspark.mitems: v = 0
   for i in 0 ..< stories.len:
-    let fi = stories[i].feed
-    inc feeds[fi].total
-    if not stories[i].read: inc feeds[fi].unread
+    let feedIndex = stories[i].feed
+    inc feeds[feedIndex].total
+    if not stories[i].read: inc feeds[feedIndex].unread
     let h = (now - stories[i].t) div 3600
-    if h < 24: inc feeds[fi].spark[23 - h]
+    if h < 24: inc feeds[feedIndex].spark[23 - h]
     if h < 48: inc gspark[47 - h]
   recomputeCover(stories, now)
 
@@ -431,14 +431,14 @@ proc rebuildView(keep: uint64 = 0) =
   view.setLen 0
   let tnow = nowUnix()
   let words = query.toLowerAscii.splitWhitespace
-  let it = if nav.len > 0: nav[navSel] else: NavItem(kind: nkAll)
-  let catName = if it.kind == nkCat: it.label else: ""
+  let navItem = if nav.len > 0: nav[navSel] else: NavItem(kind: nkAll)
+  let catName = if navItem.kind == nkCat: navItem.label else: ""
   for i in 0 ..< stories.len:
     let s = addr stories[i]
-    case it.kind
+    case navItem.kind
     of nkStar: (if not s.star: continue)
     of nkCat: (if feeds[s.feed].cat != catName: continue)
-    of nkFeed: (if s.feed != it.idx.int32: continue)
+    of nkFeed: (if s.feed != navItem.idx.int32: continue)
     of nkAll: discard
     if unreadOnly and s.read and not s.star: continue
     if words.len > 0 and not storyMatches(i, words): continue
@@ -453,30 +453,30 @@ proc rebuildView(keep: uint64 = 0) =
       eff = newSeq[float](stories.len)
       for v in view: eff[v] = effScore(stories[v], tnow)
     let rev = sortRev
-    view.sort(proc(a, b: int32): int =
+    view.sort(proc(left, right: int32): int =
       var c = case col
-        of scAge: cmp(stories[b].t, stories[a].t)            # youngest first
-        of scSource: cmpIgnoreCase(feeds[stories[a].feed].name, feeds[stories[b].feed].name)
-        of scCover: cmp(stories[b].cover, stories[a].cover)  # most sources first
-        of scAi: cmp(eff[b], eff[a])                         # highest score first
-        of scTitle: cmpIgnoreCase(stories[a].title, stories[b].title)
+        of scAge: cmp(stories[right].t, stories[left].t)            # youngest first
+        of scSource: cmpIgnoreCase(feeds[stories[left].feed].name, feeds[stories[right].feed].name)
+        of scCover: cmp(stories[right].cover, stories[left].cover)  # most sources first
+        of scAi: cmp(eff[right], eff[left])                         # highest score first
+        of scTitle: cmpIgnoreCase(stories[left].title, stories[right].title)
         else: 0
       if rev: c = -c
-      if c != 0: c else: cmp(stories[b].t, stories[a].t))
+      if c != 0: c else: cmp(stories[right].t, stories[left].t))
   elif sortHot and aiActive():
     # AI score first (with the local freshness / coverage adjustments), then coverage, then time
     var eff = newSeq[float](stories.len)
     for v in view: eff[v] = effScore(stories[v], tnow)
-    view.sort(proc(a, b: int32): int =
-      if eff[a] != eff[b]: return cmp(eff[b], eff[a])
-      let ca = stories[a].cover.int
-      let cb = stories[b].cover.int
-      if ca != cb: cmp(cb, ca) else: cmp(stories[b].t, stories[a].t))
+    view.sort(proc(left, right: int32): int =
+      if eff[left] != eff[right]: return cmp(eff[right], eff[left])
+      let coverA = stories[left].cover.int
+      let coverB = stories[right].cover.int
+      if coverA != coverB: cmp(coverB, coverA) else: cmp(stories[right].t, stories[left].t))
   elif sortHot:
-    view.sort(proc(a, b: int32): int =
-      let ca = stories[a].cover.int
-      let cb = stories[b].cover.int
-      if ca != cb: cmp(cb, ca) else: cmp(stories[b].t, stories[a].t))
+    view.sort(proc(left, right: int32): int =
+      let coverA = stories[left].cover.int
+      let coverB = stories[right].cover.int
+      if coverA != coverB: cmp(coverB, coverA) else: cmp(stories[right].t, stories[left].t))
   selPos = 0
   if keep != 0:
     for i, v in view:
@@ -509,11 +509,11 @@ proc sortBy(c: SortCol) =
     sortCol = c
     sortRev = false
   rebuildView(currentId())
-  let up = sortUp(c, sortRev)
+  let ascending = sortUp(c, sortRev)
   msg = "sort: " & sortName(c) & " " & (case c
-    of scAge: (if up: "newest first" else: "oldest first")
-    of scSource, scTitle: (if up: "A-Z" else: "Z-A")
-    else: (if up: "low to high" else: "high to low"))
+    of scAge: (if ascending: "newest first" else: "oldest first")
+    of scSource, scTitle: (if ascending: "A-Z" else: "Z-A")
+    else: (if ascending: "low to high" else: "high to low"))
 
 proc headerCol(px: float32): SortCol =
   ## Column under x (pixels from the left edge of the stories pane); mirrors the layout of drawStories.
@@ -536,7 +536,7 @@ proc buildNav() =
   navSel = clamp(navSel, 0, nav.high)
 
 proc sortAndCap() =
-  stories.sort(proc(a, b: Story): int = cmp(b.t, a.t))
+  stories.sort(proc(left, right: Story): int = cmp(right.t, left.t))
   if stories.len > MaxStories:
     var kept: seq[Story]
     var plain = 0
@@ -547,11 +547,11 @@ proc sortAndCap() =
     stories = kept
 
 proc scopeFeeds(): seq[int] =
-  let it = nav[navSel]
+  let navItem = nav[navSel]
   for i in 0 ..< feeds.len:
-    case it.kind
-    of nkCat: (if feeds[i].cat == it.label: result.add i)
-    of nkFeed: (if i == it.idx: result.add i)
+    case navItem.kind
+    of nkCat: (if feeds[i].cat == navItem.label: result.add i)
+    of nkFeed: (if i == navItem.idx: result.add i)
     else: result.add i
 
 # ---------------------------------------------------------------- AI rating
@@ -614,39 +614,39 @@ proc saveAiUsage() =
   except CatchableError: discard
 
 proc rollAiUsage() =
-  let d = aiToday()
-  if d != aiDay:
-    aiDay = d
+  let today = aiToday()
+  if today != aiDay:
+    aiDay = today
     aiReqs = 0
     aiPrompt = 0
     aiCached = 0
     aiCompl = 0
 
 proc onAiDone() =
-  let (got, o) = aiChan.tryRecv()
+  let (got, outcome) = aiChan.tryRecv()
   if not got: return
   aiBusy = false
   var byId = initTable[uint64, int]()
   for i, s in stories: byId[s.id] = i          # the list may have been re-sorted while the request ran
-  applyRatings(stories, aiKeys.mapIt(byId.getOrDefault(it, -1)), o, aiKnownKeys.mapIt(byId.getOrDefault(it, -1)))
+  applyRatings(stories, aiKeys.mapIt(byId.getOrDefault(it, -1)), outcome, aiKnownKeys.mapIt(byId.getOrDefault(it, -1)))
   aiKeys.setLen 0
   aiKnownKeys.setLen 0
   dirtyCache = true
-  if o.ok:
-    aiRated += o.ratings.len
+  if outcome.ok:
+    aiRated += outcome.ratings.len
     aiLastErr = ""
     rollAiUsage()
     inc aiReqs
-    aiPrompt += o.promptTokens
-    aiCached += o.cachedTokens
-    aiCompl += o.completionTokens
+    aiPrompt += outcome.promptTokens
+    aiCached += outcome.cachedTokens
+    aiCompl += outcome.completionTokens
     saveAiUsage()
   else:
-    aiLastErr = o.error
+    aiLastErr = outcome.error
   recompute()                                  # coverage uses the new keywords
   rebuildView(currentId())
   invalidate()
-  if o.ok: startAi()                           # more than one batch may be pending
+  if outcome.ok: startAi()                           # more than one batch may be pending
 
 proc aiStatus(): tuple[text: string, bad: bool] =
   ## Footer text: state, model and today's tokens in / out.
@@ -667,26 +667,26 @@ proc onResults() =
   var added = 0
   var failed = 0
   for r in batch.mitems:
-    let fi = feedByUrl(r.url)
-    if fi < 0: continue
-    feeds[fi].ms = r.ms
-    feeds[fi].lastFetch = now
+    let feedIndex = feedByUrl(r.url)
+    if feedIndex < 0: continue
+    feeds[feedIndex].ms = r.ms
+    feeds[feedIndex].lastFetch = now
     if r.ok:
-      feeds[fi].status = fsOk
-      feeds[fi].err = ""
-      feeds[fi].nextFetch = now + interval
-      if r.etag.len > 0: feeds[fi].etag = r.etag
-      if r.lastMod.len > 0: feeds[fi].lastMod = r.lastMod
+      feeds[feedIndex].status = fsOk
+      feeds[feedIndex].err = ""
+      feeds[feedIndex].nextFetch = now + interval
+      if r.etag.len > 0: feeds[feedIndex].etag = r.etag
+      if r.lastMod.len > 0: feeds[feedIndex].lastMod = r.lastMod
     else:
-      feeds[fi].status = fsErr
-      feeds[fi].err = r.err
-      feeds[fi].nextFetch = now + min(interval, 180)
+      feeds[feedIndex].status = fsErr
+      feeds[feedIndex].err = r.err
+      feeds[feedIndex].nextFetch = now + min(interval, 180)
       inc failed
-    for it in r.items.mitems:
-      if it.id in seen: continue
-      seen.incl it.id
-      it.feed = int32(fi)
-      stories.add move(it)
+    for item in r.items.mitems:
+      if item.id in seen: continue
+      seen.incl item.id
+      item.feed = int32(feedIndex)
+      stories.add move(item)
       inc added
   let keep = currentId()
   if added > 0:
@@ -717,9 +717,9 @@ proc ingestRows(rows: seq[DbArticle]) =
   for s in stories: links.incl s.link
   var added = 0
   for row in rows:
-    let fi = feedByUrl(row.feedUrl)
-    if fi < 0 or row.url.len == 0 or row.url in links: continue
-    var s = toStory(row, int32(fi), now)
+    let feedIndex = feedByUrl(row.feedUrl)
+    if feedIndex < 0 or row.url.len == 0 or row.url in links: continue
+    var s = toStory(row, int32(feedIndex), now)
     if s.id in seen: continue
     seen.incl s.id
     links.incl s.link
@@ -743,43 +743,43 @@ proc takeDaemonRows() =
 proc onFeedLink() =
   ## Events of the feedlink thread: which way is active, new rows from the daemon, feed-list changes, feed info.
   while true:
-    let (ok, ev) = linkPoll()
+    let (ok, event) = linkPoll()
     if not ok: break
-    feedStatus = ev.status
-    if ev.feedsChanged and adoptDaemonFeeds(feeds, ev.feeds, feedColor, droppedFeeds):
+    feedStatus = event.status
+    if event.feedsChanged and adoptDaemonFeeds(feeds, event.feeds, feedColor, droppedFeeds):
       buildNav()
       saveConfig()
-    if ev.modeChanged and ev.mode == fmBuiltin: refreshAll()   # the own fetching takes over
+    if event.modeChanged and event.mode == fmBuiltin: refreshAll()   # the own fetching takes over
     # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
     if daemonUrl.len > 0 and not feedDaemonOff:
       # external daemon: the pulled articles come with the event, there is no local feeds.db
-      if ev.newData:
-        ingestRows(ev.articles)
+      if event.newData:
+        ingestRows(event.articles)
         saveCache()
-        linkAck(ev.upTo)
+        linkAck(event.upTo)
         linkRequestInfo()
-    elif ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+    elif event.newData or (event.modeChanged and event.mode == fmDaemon):
       takeDaemonRows()
-      if ev.newData:
+      if event.newData:
         saveCache()
-        linkAck(ev.upTo)               # the stories are in memory and saved: acknowledge exactly that far
+        linkAck(event.upTo)               # the stories are in memory and saved: acknowledge exactly that far
       linkRequestInfo()
-    if ev.infoValid:
+    if event.infoValid:
       let now = nowUnix()
-      for i in ev.info:
-        let fi = feedByUrl(i.url)
-        if fi >= 0: feeds[fi].applyInfo(i, now)
-      if ev.mode == fmDaemon and not noNet:
+      for i in event.info:
+        let feedIndex = feedByUrl(i.url)
+        if feedIndex >= 0: feeds[feedIndex].applyInfo(i, now)
+      if event.mode == fmDaemon and not noNet:
         # feeds.txt is only handed over once (empty daemon): subscribe what the daemon lacks, e.g. feeds added by editing the file
         var held: HashSet[string]
-        for i in ev.info: held.incl i.url
+        for i in event.info: held.incl i.url
         var sent = false
         for f in feeds:
           if f.url notin held and f.url notin pushedFeeds:
             pushedFeeds.incl f.url
             linkAddFeed(f.url, f.name)
             sent = true
-        if ev.info.len > 0:                      # an empty answer may be a failed query: decide nothing then
+        if event.info.len > 0:                      # an empty answer may be a failed query: decide nothing then
           for u in droppedFeeds:
             if u in held: linkRemoveFeed(u)      # deleted from feeds.txt by hand: unsubscribe at the daemon too
           if droppedFeeds.len > 0: sent = true
@@ -795,15 +795,15 @@ proc markRead(i: int, v: bool) =
   feeds[f].unread += (if v: -1 else: 1)
   dirtyCache = true
 
-proc deleteFeed(fi: int) =
-  if not noNet: linkRemoveFeed(feeds[fi].url)
+proc deleteFeed(feedIndex: int) =
+  if not noNet: linkRemoveFeed(feeds[feedIndex].url)
   var kept: seq[Story]
   for s in stories.mitems:
-    if s.feed == fi.int32: continue
-    if s.feed > fi.int32: dec s.feed
+    if s.feed == feedIndex.int32: continue
+    if s.feed > feedIndex.int32: dec s.feed
     kept.add move(s)
   stories = kept
-  feeds.delete(fi)
+  feeds.delete(feedIndex)
   buildNav()
   recompute()
   rebuildView()
@@ -1044,25 +1044,25 @@ proc listRows(): int = max(1, lyListRows)
 
 proc ensureVisible() =
   let rows = listRows()
-  let so = min(2, rows div 4)
-  if selPos < topPos + so: topPos = max(0, selPos - so)
-  if selPos > topPos + rows - 1 - so: topPos = max(0, selPos - rows + 1 + so)
+  let sortOffset = min(2, rows div 4)
+  if selPos < topPos + sortOffset: topPos = max(0, selPos - sortOffset)
+  if selPos > topPos + rows - 1 - sortOffset: topPos = max(0, selPos - rows + 1 + sortOffset)
 
 proc ensureNavVisible() =
   let rows = max(1, lyNavRows)
   if navSel < navTop: navTop = navSel
   if navSel >= navTop + rows: navTop = navSel - rows + 1
 
-proc moveSel(d: int) =
+proc moveSel(delta: int) =
   if focus == 0:
-    let n = clamp(navSel + d, 0, nav.high)
+    let n = clamp(navSel + delta, 0, nav.high)
     if n != navSel:
       navSel = n
       ensureNavVisible()
       rebuildView()
       topPos = 0
   elif view.len > 0:
-    selPos = clamp(selPos + d, 0, view.high)
+    selPos = clamp(selPos + delta, 0, view.high)
     ensureVisible()
 
 proc gotoSel(p: int) =
@@ -1176,9 +1176,9 @@ proc pushUtf8(s: var string, ch: int) =
 
 proc popUtf8(s: var string) =
   while s.len > 0:
-    let b = s[^1].ord
+    let blue = s[^1].ord
     s.setLen(s.len - 1)
-    if (b and 0xC0) != 0x80: break
+    if (blue and 0xC0) != 0x80: break
 
 proc inputChar(ch: int) =
   let target = if mode == mSearch: addr query else: addr cmdBuf
@@ -1189,9 +1189,9 @@ proc inputChar(ch: int) =
       rebuildView()
     mode = mNormal
   of 13:
-    let m = mode
+    let currentMode = mode
     mode = mNormal
-    if m == mCmd:
+    if currentMode == mCmd:
       let line = cmdBuf
       cmdBuf = ""
       runCmd(line)
@@ -1263,10 +1263,10 @@ proc panelTitle(x, y, w: float32, title: string, focused: bool) =
 proc sparkBars(x, y, w, h: float32, vals: openArray[uint16], c: Color) =
   var mx = 1'u16
   for v in vals: mx = max(mx, v)
-  let bw = w / vals.len.float32
+  let barWidth = w / vals.len.float32
   for i, v in vals:
-    let bh = if v == 0: 1'f32 else: max(2'f32, h * v.float32 / mx.float32)
-    fillRect(x + i.float32 * bw, y + h - bh, max(1'f32, bw - 1), bh, if v == 0: cDimmer else: c)
+    let barHeight = if v == 0: 1'f32 else: max(2'f32, h * v.float32 / mx.float32)
+    fillRect(x + i.float32 * barWidth, y + h - barHeight, max(1'f32, barWidth - 1), barHeight, if v == 0: cDimmer else: c)
 
 proc drawHeader(w: float32) =
   fillRect(0, 0, w, rh, cBar)
@@ -1305,11 +1305,11 @@ proc drawNav(x, y0, w, h: float32) =
     let i = navTop + r
     if i >= nav.len: break
     let y = y0 + rh * float32(r + 1)
-    let it = nav[i]
+    let navItem = nav[i]
     if i == navSel:
       fillRect(x, y, w, rh, if focus == 0: cSel else: cSelDim)
       fillRect(x, y, 2, rh, cAccent)
-    case it.kind
+    case navItem.kind
     of nkAll:
       var u = 0
       for f in feeds: u += f.unread
@@ -1324,20 +1324,20 @@ proc drawNav(x, y0, w, h: float32) =
     of nkCat:
       var u = 0
       for f in feeds:
-        if f.cat == it.label: u += f.unread
-      text(x + cw, y, it.label, cDim, true)
-      hline(x + cw * float32(it.label.len + 2), y + rh / 2, w - cw * float32(it.label.len + 2) - cw * 6, cLine)
+        if f.cat == navItem.label: u += f.unread
+      text(x + cw, y, navItem.label, cDim, true)
+      hline(x + cw * float32(navItem.label.len + 2), y + rh / 2, w - cw * float32(navItem.label.len + 2) - cw * 6, cLine)
       if u > 0: textR(x + w - cw, y, $u, cText)
     of nkFeed:
-      let f = addr feeds[it.idx]
-      let sc = case f.status
+      let f = addr feeds[navItem.idx]
+      let statusColor = case f.status
         of fsOk: cGood
         of fsErr: cBad
         of fsLoading: cWarn
         else: cDimmer
-      dot(x + cw * 1.5, y + rh / 2, 3, sc)
+      dot(x + cw * 1.5, y + rh / 2, 3, statusColor)
       let nameCols = max(4, cols - 3 - 4 - 9)
-      text(x + cw * 3, y, it.label.fit(nameCols), if f.unread > 0: cText else: cDim)
+      text(x + cw * 3, y, navItem.label.fit(nameCols), if f.unread > 0: cText else: cDim)
       if f.unread > 0: textR(x + w - cw * 9.5, y, $f.unread, cAccent, true)
       sparkBars(x + w - cw * 9, y + 3, cw * 8, rh - 6, f.spark, col(f.color))
 
@@ -1345,36 +1345,36 @@ proc drawStories(x, y0, w, h: float32) =
   fillRect(x, y0, w, h, cBg)
   panelTitle(x, y0, w, "STORIES", focus == 1)
   var info = nav[navSel].label
-  let ac = if sortCol == scAi and not aiActive(): scCover else: sortCol   # AI column hidden: sorted by coverage
+  let activeSort = if sortCol == scAi and not aiActive(): scCover else: sortCol   # AI column hidden: sorted by coverage
   if unreadOnly: info.add "  [unread]"
-  if sortCol != scNone: info.add "  [by " & sortName(ac) & "]"
+  if sortCol != scNone: info.add "  [by " & sortName(activeSort) & "]"
   elif sortHot: info.add (if aiActive(): "  [score]" else: "  [coverage]")
   if query.len > 0: info.add "  /" & query
   text(x + cw * 10, y0, info, cDim)
   textR(x + w - cw, y0, (if view.len == 0: "0" else: $(selPos + 1)) & "/" & $view.len, cDim)
-  let hy = y0 + rh
-  fillRect(x, hy, w, rh, cPanel)
+  let headerY = y0 + rh
+  fillRect(x, headerY, w, rh, cPanel)
   let cols = int(w / cw)
   let aiOn = aiActive()
   proc colTitle(cx: float32, c: SortCol, label: string) =
     ## column title; the active sort column is highlighted with an arrow (up = ascending)
-    let act = ac == c
-    text(x + cw * cx, hy, label, if act: cAccent else: cDimmer, true)
-    if act: text(x + cw * (cx + label.runeLen.float32), hy, if sortUp(sortCol, sortRev): "▲" else: "▼", cAccent, true)
+    let act = activeSort == c
+    text(x + cw * cx, headerY, label, if act: cAccent else: cDimmer, true)
+    if act: text(x + cw * (cx + label.runeLen.float32), headerY, if sortUp(sortCol, sortRev): "▲" else: "▼", cAccent, true)
   colTitle(3, scAge, "AGE")
   colTitle(9, scSource, "SOURCE")
   colTitle(21, scCover, "×")
   if aiOn: colTitle(25, scAi, "AI")
-  let hx = if aiOn: 28 else: 25      # headline column
-  colTitle(hx.float32, scTitle, "HEADLINE")
-  lyListY = hy + rh
+  let headlineColumn = if aiOn: 28 else: 25      # headline column
+  colTitle(headlineColumn.float32, scTitle, "HEADLINE")
+  lyListY = headerY + rh
   lyListRows = int((y0 + h - lyListY) / rh)
   ensureVisible()
   let now = nowUnix()
   for r in 0 ..< lyListRows:
     let p = topPos + r
     if p >= view.len: break
-    let st = addr stories[view[p]]
+    let story = addr stories[view[p]]
     let y = lyListY + rh * float32(r)
     if p == selPos:
       fillRect(x, y, w, rh, if focus == 1: cSel else: cSelDim)
@@ -1387,28 +1387,28 @@ proc drawStories(x, y0, w, h: float32) =
       fillRect(x, y, 2, rh, cDimmer)
     elif p mod 2 == 1:                           # by list position, so rows keep their shade while scrolling
       fillRect(x, y, w, rh, cStripe)
-    let age = max(0'i64, now - st.t)
-    let hc = heat(age)
-    if not st.read: dot(x + cw * 1, y + rh / 2, 3, if st.cover >= 3: cHot else: cAccent)
-    if st.star: text(x + cw * 1.8, y, "★", cStar, true)
-    fillRect(x + cw * 3, y + 1, cw * 5 - 2, rh - 2, hc.withA(if st.read: 0.07 else: 0.2))
-    textR(x + cw * 8 - 3, y, ageStr(age), if st.read: lerp(hc, cDim, 0.6) else: hc, not st.read)
-    let f = addr feeds[st.feed]
-    text(x + cw * 9, y, f.name.fit(11), if st.read: lerp(col(f.color), cDim, 0.6) else: col(f.color))
-    if st.cover >= 2:
-      text(x + cw * 21, y, "×" & $st.cover, if st.cover >= 3: cHot else: cWarn, true)
-    if aiOn and st.aiDone and st.score > 0:
-      let e = effInt(st[], now)                  # whole number; sorting uses the finer effScore
-      text(x + cw * 25, y, $e, if e >= 8: cHot elif e >= 6: cText else: cDim, e >= 8)
-    let hit = watchHit(st.title)
+    let age = max(0'i64, now - story.t)
+    let heatColor = heat(age)
+    if not story.read: dot(x + cw * 1, y + rh / 2, 3, if story.cover >= 3: cHot else: cAccent)
+    if story.star: text(x + cw * 1.8, y, "★", cStar, true)
+    fillRect(x + cw * 3, y + 1, cw * 5 - 2, rh - 2, heatColor.withA(if story.read: 0.07 else: 0.2))
+    textR(x + cw * 8 - 3, y, ageStr(age), if story.read: lerp(heatColor, cDim, 0.6) else: heatColor, not story.read)
+    let f = addr feeds[story.feed]
+    text(x + cw * 9, y, f.name.fit(11), if story.read: lerp(col(f.color), cDim, 0.6) else: col(f.color))
+    if story.cover >= 2:
+      text(x + cw * 21, y, "×" & $story.cover, if story.cover >= 3: cHot else: cWarn, true)
+    if aiOn and story.aiDone and story.score > 0:
+      let effective = effInt(story[], now)                  # whole number; sorting uses the finer effScore
+      text(x + cw * 25, y, $effective, if effective >= 8: cHot elif effective >= 6: cText else: cDim, effective >= 8)
+    let hit = watchHit(story.title)
     let isSel = p == selPos
-    let tc = if hit.len > 0: cHot elif isSel: cBright elif st.read: cDim else: cBright
-    text(x + cw * hx.float32, y, st.title.fit(cols - hx - 1), tc, st.read.not or hit.len > 0 or isSel)
+    let textColor = if hit.len > 0: cHot elif isSel: cBright elif story.read: cDim else: cBright
+    text(x + cw * headlineColumn.float32, y, story.title.fit(cols - headlineColumn - 1), textColor, story.read.not or hit.len > 0 or isSel)
   # scrollbar
   if view.len > lyListRows and lyListRows > 0:
-    let th = max(8'f32, lyH * lyListRows.float32 / view.len.float32)
-    let ty = lyListY + (lyListRows.float32 * rh - th) * topPos.float32 / float32(max(1, view.len - lyListRows))
-    fillRect(x + w - 3, ty, 2, th, cDimmer)
+    let thumbHeight = max(8'f32, lyH * lyListRows.float32 / view.len.float32)
+    let ty = lyListY + (lyListRows.float32 * rh - thumbHeight) * topPos.float32 / float32(max(1, view.len - lyListRows))
+    fillRect(x + w - 3, ty, 2, thumbHeight, cDimmer)
 
 proc drawIntel(x, y0, w, h: float32) =
   fillRect(x, y0, w, h, cPanel)
@@ -1416,16 +1416,16 @@ proc drawIntel(x, y0, w, h: float32) =
   if selPos >= view.len:
     text(x + cw, y0 + rh * 2, "no story selected", cDimmer)
     return
-  let si = view[selPos]
-  let st = addr stories[si]
-  let f = addr feeds[st.feed]
+  let storyIndex = view[selPos]
+  let story = addr stories[storyIndex]
+  let f = addr feeds[story.feed]
   let cols = int(w / cw) - 2
   let bottom = y0 + h
   var y = y0 + rh * 1.5
   let tx = x + cw
-  for ln in wrap(st.title, cols):
+  for line in wrap(story.title, cols):
     if y + rh > bottom: break
-    text(tx, y, ln, cBright, true)
+    text(tx, y, line, cBright, true)
     y += rh
   y += rh * 0.4
   proc kv(k, v: string, c: Color) =
@@ -1433,30 +1433,30 @@ proc drawIntel(x, y0, w, h: float32) =
     text(tx, y, k, cDimmer, true)
     text(tx + cw * 6, y, v.fit(cols - 6), c)
     y += rh
-  let age = max(0'i64, nowUnix() - st.t)
+  let age = max(0'i64, nowUnix() - story.t)
   kv("SRC", f.name & "  [" & f.cat & "]", col(f.color))
-  kv("TIME", fromUnix(st.t).local.format("yyyy-MM-dd HH:mm") & "  (" & ageStr(age) & " ago)", heat(age))
-  kv("LINK", hostOf(st.link) & st.link[min(st.link.len, st.link.find("://") + 3 + hostOf(st.link).len) .. ^1], cDim)
-  if st.cover >= 2: kv("COVER", $st.cover & " sources", if st.cover >= 3: cHot else: cWarn)
-  let hit = watchHit(st.title)
+  kv("TIME", fromUnix(story.t).local.format("yyyy-MM-dd HH:mm") & "  (" & ageStr(age) & " ago)", heat(age))
+  kv("LINK", hostOf(story.link) & story.link[min(story.link.len, story.link.find("://") + 3 + hostOf(story.link).len) .. ^1], cDim)
+  if story.cover >= 2: kv("COVER", $story.cover & " sources", if story.cover >= 3: cHot else: cWarn)
+  let hit = watchHit(story.title)
   if hit.len > 0: kv("WATCH", hit, cHot)
-  if st.aiDone and st.score > 0:
-    let e = effInt(st[], nowUnix())
-    kv("AI", $clamp(int(round(aiScore(st[]))), 1, 10) & "/10  eff " & $e & "  " & st.cat & "  " & ContentTypes[st.ctype] &
-       (if st.timeless: "  timeless" else: ""), if e >= 8: cHot else: cText)
-    if st.hero.len > 0:
+  if story.aiDone and story.score > 0:
+    let effective = effInt(story[], nowUnix())
+    kv("AI", $clamp(int(round(aiScore(story[]))), 1, 10) & "/10  eff " & $effective & "  " & story.cat & "  " & ContentTypes[story.ctype] &
+       (if story.timeless: "  timeless" else: ""), if effective >= 8: cHot else: cText)
+    if story.hero.len > 0:
       var first = true
-      for ln in wrap(st.hero, cols - 6):
-        kv(if first: "HEAD" else: "", ln, cBright)
+      for line in wrap(story.hero, cols - 6):
+        kv(if first: "HEAD" else: "", line, cBright)
         first = false
-    if st.aiSum.len > 0:
+    if story.aiSum.len > 0:
       var first = true
-      for ln in wrap(st.aiSum, cols - 6):
-        kv(if first: "SUM" else: "", ln, cText)
+      for line in wrap(story.aiSum, cols - 6):
+        kv(if first: "SUM" else: "", line, cText)
         first = false
   y += rh * 0.4
   # reserve bottom block: related + activity
-  if relFor != st.id:
+  if relFor != story.id:
     relCache.setLen 0                       # computed once the cursor rests (timer 2)
     setTimer(2, 120)
   let relRows = relCache.len
@@ -1465,27 +1465,27 @@ proc drawIntel(x, y0, w, h: float32) =
   y += rh * 0.3
   text(tx, y, "SUMMARY", cDimmer, true)
   y += rh
-  if st.summary.len == 0:
+  if story.summary.len == 0:
     text(tx, y, "(no summary)", cDimmer)
   else:
-    for ln in wrap(st.summary, cols):
+    for line in wrap(story.summary, cols):
       if y + rh > bottom - reserve: break
-      text(tx, y, ln, cText)
+      text(tx, y, line, cText)
       y += rh
-  var by = bottom - reserve
-  hline(tx, by, w - cw * 2, cLine)
+  var barY = bottom - reserve
+  hline(tx, barY, w - cw * 2, cLine)
   if relRows > 0:
-    by += rh * 0.3
-    text(tx, by, "ALSO COVERED BY", cDimmer, true)
-    by += rh
-    for ri in relCache:
-      let rs = addr stories[ri]
-      text(tx, by, feeds[rs.feed].name.fit(10), col(feeds[rs.feed].color))
-      text(tx + cw * 11, by, rs.title.fit(cols - 11), cDim)
-      by += rh
-    by += rh * 0.3
-  text(tx, by, "24H  " & f.name.fit(cols - 6), cDimmer, true)
-  sparkBars(tx, by + rh + 2, w - cw * 2, rh * 2.2, f.spark, col(f.color))
+    barY += rh * 0.3
+    text(tx, barY, "ALSO COVERED BY", cDimmer, true)
+    barY += rh
+    for relatedIndex in relCache:
+      let related = addr stories[relatedIndex]
+      text(tx, barY, feeds[related.feed].name.fit(10), col(feeds[related.feed].color))
+      text(tx + cw * 11, barY, related.title.fit(cols - 11), cDim)
+      barY += rh
+    barY += rh * 0.3
+  text(tx, barY, "24H  " & f.name.fit(cols - 6), cDimmer, true)
+  sparkBars(tx, barY + rh + 2, w - cw * 2, rh * 2.2, f.spark, col(f.color))
 
 const HelpLines = [
   "NAVIGATION", "  j k / arrows     move          gg G / Home End   first / last",
@@ -1515,18 +1515,18 @@ const HelpLines = [
 
 proc drawHelp(w, h: float32) =
   var cols = 0                                   # as wide as the longest line plus a margin on both sides
-  for l in HelpLines: cols = max(cols, l.runeLen)
+  for line in HelpLines: cols = max(cols, line.runeLen)
   cols = min(cols + 3, max(20, int(w / cw)))
   let rows = HelpLines.len + 2
-  let bw = cw * float32(cols)
-  let bh = rh * float32(rows)
-  let x = max(0'f32, (w - bw) / 2)
-  let y = max(0'f32, (h - bh) / 2)
-  fillRect(x - 2, y - 2, bw + 4, bh + 4, cAccent)
-  fillRect(x, y, bw, bh, cBar)
-  for i, l in HelpLines:
-    let head = l.len > 0 and l[0] != ' '
-    text(x + cw, y + rh * float32(i + 1), l, if head: cAccent else: cText, head)
+  let barWidth = cw * float32(cols)
+  let barHeight = rh * float32(rows)
+  let x = max(0'f32, (w - barWidth) / 2)
+  let y = max(0'f32, (h - barHeight) / 2)
+  fillRect(x - 2, y - 2, barWidth + 4, barHeight + 4, cAccent)
+  fillRect(x, y, barWidth, barHeight, cBar)
+  for i, line in HelpLines:
+    let head = line.len > 0 and line[0] != ' '
+    text(x + cw, y + rh * float32(i + 1), line, if head: cAccent else: cText, head)
 
 proc drawStatus(y, w: float32) =
   fillRect(0, y, w, rh, cBar)
@@ -1550,10 +1550,10 @@ proc drawStatus(y, w: float32) =
     else: text(x, y, "? help   j/k move   Enter open   / search   : command   r refresh", cDimmer)
     if count > 0: textR(w - cw, y, $count, cWarn, true)
     else:
-      let (at, bad) = aiStatus()
+      let (aiText, bad) = aiStatus()
       let leftEnd = x + cw * float32((if msg.len > 0: msg else: "? help   j/k move   Enter open   / search   : command   r refresh").runeLen + 2)
-      if at.len > 0 and leftEnd < w - cw * float32(at.runeLen + 1):     # dropped when the window is too narrow
-        textR(w - cw, y, at, if bad or aiBusy: cWarn else: cDim)
+      if aiText.len > 0 and leftEnd < w - cw * float32(aiText.runeLen + 1):     # dropped when the window is too narrow
+        textR(w - cw, y, aiText, if bad or aiBusy: cWarn else: cDim)
 
 template profile(slot: int, body: untyped) =
   if timing:
@@ -1569,9 +1569,9 @@ proc render() =
   let t0 = epochTime()
   renderInner()
   if timing:
-    let ms = (epochTime() - t0) * 1000
+    let milliseconds = (epochTime() - t0) * 1000
     inc frames
-    frameLog.add ms
+    frameLog.add milliseconds
 
 proc renderInner() =
   if not gfxHasTarget():
@@ -1604,11 +1604,11 @@ proc renderInner() =
   drawStatus(y1, w)
   if timing and not timed: mark("drawn")
   if showHelp: drawHelp(w, h)
-  let tp = epochTime()
+  let started = epochTime()
   if not gfxEnd():
     gfxDropTarget()
     invalidate()
-  if timing: presentMsSum += (epochTime() - tp) * 1000
+  if timing: presentMsSum += (epochTime() - started) * 1000
   if timing and not timed:
     timed = true
     mark("first-paint")
@@ -1623,9 +1623,9 @@ proc onTick() =
   rollAiUsage()                        # midnight: the daily token counters restart
   startAi()                            # retries after a failed request, picks up older leftovers
   if dirtyCache: saveCache()
-  let m = int(now div 60)
-  if m != lastMinute:
-    lastMinute = m
+  let minute = int(now div 60)
+  if minute != lastMinute:
+    lastMinute = minute
     recompute()
     invalidate()
 
@@ -1729,8 +1729,8 @@ proc appChar*(ch: int) =
   if mode != mNormal: inputChar(ch)
   elif ch >= 32 and not ctrlDown(): normalChar(ch)
 
-proc appUiMsg*(m: UiMsg) =
-  case m
+proc appUiMsg*(message: UiMsg) =
+  case message
   of umResults: onResults()
   of umAiDone: onAiDone()
   of umFeedLink: onFeedLink()

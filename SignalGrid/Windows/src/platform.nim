@@ -10,35 +10,35 @@ var hwnd*: HWND
 
 proc invalidate*() = InvalidateRect(hwnd, nil, 0)
 
-proc postUi*(m: UiMsg) =
+proc postUi*(message: UiMsg) =
   ## Callable from any thread.
   {.cast(gcsafe).}:
-    discard PostMessage(hwnd, UINT(WM_APP + 1 + ord(m)), 0, 0)
+    discard PostMessage(hwnd, UINT(WM_APP + 1 + ord(message)), 0, 0)
 
-proc uiMsgOf*(wm: UINT): int = int(wm) - WM_APP - 1     ## index into UiMsg, or out of range
+proc uiMsgOf*(windowMessage: UINT): int = int(windowMessage) - WM_APP - 1     ## index into UiMsg, or out of range
 
 proc uiNotify*(target: int, msg: uint32) {.nimcall, gcsafe.} = postUi(UiMsg(msg))
 
-proc setTimer*(id, ms: int) = SetTimer(hwnd, UINT_PTR(id), UINT(ms), nil)
+proc setTimer*(id, milliseconds: int) = SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)
 proc killTimer*(id: int) = KillTimer(hwnd, UINT_PTR(id))
 proc quitApp*() = DestroyWindow(hwnd)
 
-proc shellExecW(h: HWND, op, file, params, dir: ptr uint16, show: int32): pointer {.stdcall, dynlib: "shell32", importc: "ShellExecuteW".}
+proc shellExecW(h: HWND, operation, file, params, dir: ptr uint16, show: int32): pointer {.stdcall, dynlib: "shell32", importc: "ShellExecuteW".}
 
-proc openUrl*(u: string) =
-  if u.startsWith("http://") or u.startsWith("https://"):
-    var op = toW("open")
-    var f = toW(u)
-    discard shellExecW(0, addr op[0], addr f[0], nil, nil, 1)
+proc openUrl*(url: string) =
+  if url.startsWith("http://") or url.startsWith("https://"):
+    var operation = toW("open")
+    var wide = toW(url)
+    discard shellExecW(0, addr operation[0], addr wide[0], nil, nil, 1)
 
-proc toClipboard*(s: string) =
-  var w = toW(s)
+proc toClipboard*(text: string) =
+  var w = toW(text)
   if OpenClipboard(hwnd) == 0: return
   EmptyClipboard()
   let h = GlobalAlloc(GMEM_MOVEABLE, w.len * 2)
   if h != 0:
-    let p = GlobalLock(h)
-    copyMem(p, addr w[0], w.len * 2)
+    let locked = GlobalLock(h)
+    copyMem(locked, addr w[0], w.len * 2)
     GlobalUnlock(h)
     SetClipboardData(CF_UNICODETEXT, h)
   CloseClipboard()
@@ -52,17 +52,17 @@ proc trimMemory*() =
 
 proc sinceStartMs*(): int64 =
   ## ms since process creation (startup profiling with --timing)
-  var c, e, k, u, n: FILETIME
-  GetProcessTimes(GetCurrentProcess(), addr c, addr e, addr k, addr u)
+  var creation, exited, k, url, n: FILETIME
+  GetProcessTimes(GetCurrentProcess(), addr creation, addr exited, addr k, addr url)
   GetSystemTimeAsFileTime(addr n)
-  let t0 = (uint64(c.dwHighDateTime) shl 32) or uint64(c.dwLowDateTime)
+  let t0 = (uint64(creation.dwHighDateTime) shl 32) or uint64(creation.dwLowDateTime)
   let t1 = (uint64(n.dwHighDateTime) shl 32) or uint64(n.dwLowDateTime)
   int64((t1 - t0) div 10000)
 
 proc clientSize*(): (float32, float32) =
-  var rc: RECT
-  GetClientRect(hwnd, addr rc)
-  (float32(rc.right), float32(rc.bottom))
+  var rect: RECT
+  GetClientRect(hwnd, addr rect)
+  (float32(rect.right), float32(rect.bottom))
 
 proc preferGpu*() = useSoftware = false       ## `--gpu`: hardware Direct2D instead of the CPU rasteriser
 

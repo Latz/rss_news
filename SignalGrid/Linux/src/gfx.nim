@@ -16,7 +16,7 @@ var
   layouts: Table[string, pointer]
 
 proc clearLayouts() =
-  for _, v in layouts.pairs: g_object_unref(v)
+  for _, layout in layouts.pairs: g_object_unref(layout)
   layouts.clear()
 
 proc hasFamily(name: string): bool =
@@ -62,9 +62,9 @@ proc gfxFont*(name: string, px: float32) =
   let w = logical.width.float32 / PangoScale
   let h = logical.height.float32 / PangoScale
   cw = if w > 1: w / 20 else: px * 0.6
-  let lh = if h > 1: h else: px * 1.3
-  rh = ceil(lh) + 3
-  tOff = (rh - lh) / 2
+  let lineHeight = if h > 1: h else: px * 1.3
+  rh = ceil(lineHeight) + 3
+  tOff = (rh - lineHeight) / 2
 
 proc gfxName*(): string = fontName
 
@@ -72,7 +72,7 @@ proc gfxInit*(name: string, px: float32): bool =
   gfxFont(name, px)
   true
 
-proc gfxSetContext*(c: pointer) = cr = c
+proc gfxSetContext*(cairoContext: pointer) = cr = cairoContext
 
 proc gfxHasTarget*(): bool = cr != nil
 proc gfxEnsureTarget*(): bool = cr != nil
@@ -80,61 +80,61 @@ proc gfxDropTarget*() = discard
 proc gfxBegin*() = discard
 proc gfxEnd*(): bool = true
 
-proc setSource(c: Color) = cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a)
+proc setSource(color: Color) = cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a)
 
-proc clear*(c: Color) =
+proc clear*(color: Color) =
   cairo_set_operator(cr, CairoOperatorSource)
-  setSource(c)
+  setSource(color)
   cairo_paint(cr)
   cairo_set_operator(cr, CairoOperatorOver)
 
-proc fillRect*(x, y, w, h: float32, c: Color) =
+proc fillRect*(x, y, w, h: float32, color: Color) =
   if w <= 0 or h <= 0: return
-  setSource(c)
+  setSource(color)
   cairo_rectangle(cr, x, y, w, h)
   cairo_fill(cr)
 
-proc strokeRect*(x, y, w, h: float32, c: Color) =
-  setSource(c)
+proc strokeRect*(x, y, w, h: float32, color: Color) =
+  setSource(color)
   cairo_set_line_width(cr, 1)
   cairo_rectangle(cr, x + 0.5, y + 0.5, w - 1, h - 1)
   cairo_stroke(cr)
 
-proc dot*(cx, cy, r: float32, c: Color) =
-  setSource(c)
+proc dot*(cx, cy, radius: float32, color: Color) =
+  setSource(color)
   cairo_new_path(cr)
-  cairo_arc(cr, cx, cy, r, 0, 2 * PI)
+  cairo_arc(cr, cx, cy, radius, 0, 2 * PI)
   cairo_fill(cr)
 
-proc layoutFor(s: string, bold: bool): pointer =
+proc layoutFor(text: string, bold: bool): pointer =
   ## Pango builds and shapes a layout per string; layouts are cached by (weight, string).
-  let key = (if bold: "B" else: "R") & s
+  let key = (if bold: "B" else: "R") & text
   result = layouts.getOrDefault(key, nil)
   if result == nil:
     if layouts.len >= 800: clearLayouts()
     result = pango_layout_new(ctx)
     pango_layout_set_font_description(result, if bold: descB else: descR)
-    pango_layout_set_text(result, s.cstring, s.len.cint)
+    pango_layout_set_text(result, text.cstring, text.len.cint)
     layouts[key] = result
   pango_cairo_update_layout(cr, result)
 
-proc text*(x, y: float32, s: string, c: Color, bold = false) =
+proc text*(x, y: float32, label: string, color: Color, bold = false) =
   ## `y` is the top of the row; the text is vertically centred inside `rh`.
-  if s.len == 0: return
-  let lay = layoutFor(s, bold)
-  setSource(c)
+  if label.len == 0: return
+  let lay = layoutFor(label, bold)
+  setSource(color)
   cairo_move_to(cr, x, y + tOff)
   pango_cairo_show_layout(cr, lay)
 
-proc textR*(xRight, y: float32, s: string, c: Color, bold = false) =
+proc textR*(xRight, y: float32, label: string, color: Color, bold = false) =
   ## Right-aligned (monospace: width == runes * cw).
   var n = 0
-  for ch in s:
+  for ch in label:
     if (ch.ord and 0xC0) != 0x80: inc n
-  text(xRight - n.float32 * cw, y, s, c, bold)
+  text(xRight - n.float32 * cw, y, label, color, bold)
 
-proc hline*(x, y, w: float32, c: Color) = fillRect(x, y, w, 1, c)
-proc vline*(x, y, h: float32, c: Color) = fillRect(x, y, 1, h, c)
+proc hline*(x, y, w: float32, color: Color) = fillRect(x, y, w, 1, color)
+proc vline*(x, y, h: float32, color: Color) = fillRect(x, y, 1, h, color)
 
 proc clipPush*(x, y, w, h: float32) =
   cairo_save(cr)
