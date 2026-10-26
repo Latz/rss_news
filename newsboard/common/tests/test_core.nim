@@ -6,6 +6,7 @@ import ai/aiservice
 import ai/embeddings
 import ai/topics
 import categories
+import eventlog
 import localrank
 import ui/layout
 import feedcore/[feedbody]
@@ -1758,3 +1759,45 @@ suite "author pages":
     check tabNames(@["Politik"]) == @[AllTab, "Politik"]
     check tabNames(@["Politik"], authorTab("X")) == @[AllTab, authorTab("X"), "Politik"]
     check tabNames(@["Politik"], "Politik") == @[AllTab, "Politik"]
+
+suite "ai response helpers and event log":
+  test "salvageItems keeps the complete objects of a cut-off answer and respects braces inside strings":
+    let cut = """{"items":[{"i":1,"s":5,"u":"a } brace \" quote"},{"i":2,"s":7},{"i":3,"s"""
+    let items = salvageItems(cut)
+    check items.len == 2
+    check items[0]["u"].getStr() == "a } brace \" quote"
+    check items[1]["i"].getInt() == 2
+    check salvageItems("no marker here").len == 0
+    check salvageItems("""{"items": nothing""").len == 0
+    check salvageItems("""{"items":[{"i":1,"s":}, {"i":2,"s":3}]}""").len == 1   # a broken object is skipped
+  test "unwrapJson strips fences and surrounding prose, keeps a cut-off tail":
+    check unwrapJson("```json\n{\"a\":1}\n```") == "{\"a\":1}"
+    check unwrapJson("Here: {\"a\":1} done") == "{\"a\":1}"
+    check unwrapJson("{\"a\":[1,") == "{\"a\":[1,"
+    check unwrapJson("plain") == "plain"
+  test "parseUsage reads the token counts and tolerates a missing or odd usage block":
+    let usage = parseUsage(parseJson("""{"usage":{"prompt_tokens":10,"completion_tokens":4,"prompt_tokens_details":{"cached_tokens":6}}}"""))
+    check (usage.promptTokens, usage.completionTokens, usage.cachedTokens) == (10, 4, 6)
+    check parseUsage(parseJson("{}")).promptTokens == 0
+    check parseUsage(parseJson("""{"usage":5}""")).promptTokens == 0
+    check parseUsage(parseJson("[]")).promptTokens == 0
+  test "sourceCodes numbers sources by first appearance and builds the legend":
+    let items = @[AiItem(id: 1, source: "Zeit"), AiItem(id: 2, source: ""), AiItem(id: 3, source: "Spiegel")]
+    let known = @[AiItem(id: 1001, source: "Zeit"), AiItem(id: 1002, source: "Taz")]
+    let (codes, legend) = sourceCodes(items, known)
+    check codes["Zeit"] == "S1" and codes["Spiegel"] == "S2" and codes["Taz"] == "S3"
+    check legend == "Sources: S1=Zeit, S2=Spiegel, S3=Taz\n"
+    check sourceCodes(@[AiItem(id: 1)], @[]).legend == ""
+  test "plausiblySameStory: three shared words or 12 percent, never with an empty side":
+    check plausiblySameStory(toHashSet(["a", "b", "c", "x"]), toHashSet(["a", "b", "c", "y", "z", "w", "v", "u"]))
+    check plausiblySameStory(toHashSet(["a", "b"]), toHashSet(["a", "b", "c", "d"]))   # 2 of 4 words
+    check not plausiblySameStory(toHashSet(["a", "b"]), toHashSet(["c", "d"]))
+    check not plausiblySameStory(initHashSet[string](), toHashSet(["a"]))
+  test "event log: timestamped lines, newlines flattened, repeats and blanks dropped, capped":
+    logEvent("  first\nline ")
+    logEvent("first line")
+    logEvent("   ")
+    let lines = logLines()
+    check lines.len == 1 and lines[0].endsWith("  first line") and lines[0].len == "HH:mm:ss  ".len + 10
+    for n in 1 .. MaxLogLines + 5: logEvent("event " & $n)
+    check logLines().len == MaxLogLines and logLines()[^1].endsWith("event " & $(MaxLogLines + 5))
