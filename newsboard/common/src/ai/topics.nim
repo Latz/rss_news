@@ -84,16 +84,16 @@ proc parseTopicsResponse*(body: string): TopicsOutcome =
   except CatchableError as err:
     TopicsOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 
-proc distillTopics*(ai: AiSettings, positive, negative: seq[string], current: TopicHints, texts: PromptTexts): TopicsOutcome =
+proc distillTopics*(aiSettings: AiSettings, positive, negative: seq[string], current: TopicHints, texts: PromptTexts): TopicsOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread.
   if positive.len == 0 and negative.len == 0: return TopicsOutcome(ok: false, error: "no signals")
-  let apiKey = effectiveApiKey(ai)
-  if not ai.enabled or apiKey.len == 0: return TopicsOutcome(ok: false, error: "no api key")
+  let apiKey = effectiveApiKey(aiSettings)
+  if not aiSettings.enabled or apiKey.len == 0: return TopicsOutcome(ok: false, error: "no api key")
   var session: HttpSession = nil
   try:
     session = openSession("Newsboard/1.0")
-    let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
-                                buildTopicsRequest(positive, negative, current, ai.model, texts), apiKey)
+    let response = httpPostJson(session, chatUrl(aiSettings.baseUrl), aiSettings.timeoutSec * 1000,
+                                buildTopicsRequest(positive, negative, current, aiSettings.model, texts), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return TopicsOutcome(ok: false, error: "HTTP " & $response.statusCode)
     result = parseTopicsResponse(response.body)

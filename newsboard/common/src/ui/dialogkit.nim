@@ -41,6 +41,8 @@ type
     onLanguage*: proc (code: string, save: bool)
     getTuning*: proc (): Tuning
     onTuning*: proc (tuning: Tuning)
+    getNetwork*: proc (): Network                     ## optional (nil on Linux)
+    onNetwork*: proc (network: Network)
     daemon*: DaemonHooks
 
 proc providers*(): array[2, string] =
@@ -82,9 +84,11 @@ proc cleanFeeds*(rows: seq[FeedDef]): seq[FeedDef] =
   ## ignoring case and a trailing slash), a missing name filled in from the host. `category` and `enabled`
   ## stay as they are.
   var input: seq[FeedRow]
-  for f in rows: input.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled)
+  for f in rows: input.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled,
+                                    refreshMinutes: f.refreshMinutes, weight: f.weight)
   for r in cleanFeedRows(input):
-    result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled)
+    result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled,
+                       refreshMinutes: r.refreshMinutes, weight: r.weight)
 
 proc feedCheckMessage*(status: string): string =
   ## The reader's message for the status `fetcher.checkFeed` reports when a feed is added ("" = fine).

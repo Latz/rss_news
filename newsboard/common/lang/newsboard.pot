@@ -422,6 +422,14 @@ msgid "No feeds – at least one is needed."
 msgstr ""
 
 #: settingsdialog.nim
+msgid "Refresh every (min, 0 = default)"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Weight"
+msgstr ""
+
+#: settingsdialog.nim
 msgid "Config exported."
 msgstr ""
 
@@ -452,6 +460,34 @@ msgstr ""
 #: settingsdialog.nim
 msgid ""
 "Export writes the AI and FeedDaemon settings (keys stay encrypted for this Windows user)."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Network & fetching"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "User agent"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "HTTP proxy"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "host:port, empty = Windows setting"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Parallel requests"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Feed timeout (sec)"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "applies from the next refresh"
 msgstr ""
 
 #: settingsdialog.nim
@@ -517,6 +553,12 @@ msgstr ""
 #: controller.nim
 msgid "Fetched {0} articles"
 msgstr ""
+
+#: controller.nim
+msgid "{0} feed with problems: {1}"
+msgid_plural "{0} feeds with problems: {1}"
+msgstr[0] ""
+msgstr[1] ""
 
 #: controller.nim
 msgid "feeds.json could not be saved"

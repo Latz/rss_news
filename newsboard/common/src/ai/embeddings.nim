@@ -30,7 +30,7 @@ type
     vectors*: seq[seq[int16]]   # one quantised vector per requested text, in order
     tokens*: int                # tokens billed for the request (usage.total_tokens)
 
-proc embeddingsEnabled*(ai: AiSettings): bool = aiAvailable(ai) and ai.embeddings
+proc embeddingsEnabled*(aiSettings: AiSettings): bool = aiAvailable(aiSettings) and aiSettings.embeddings
 
 proc embeddingText*(headline: Headline): string =
   let teaser = clip(headline.summary, EmbedTeaserChars)
@@ -85,16 +85,16 @@ proc parseEmbeddingResponse*(body: string, count: int): EmbedOutcome =
   except CatchableError as err:
     EmbedOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 
-proc embedBatch*(ai: AiSettings, texts: seq[string]): EmbedOutcome =
+proc embedBatch*(aiSettings: AiSettings, texts: seq[string]): EmbedOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread.
   if texts.len == 0: return EmbedOutcome(ok: true)
-  let apiKey = effectiveApiKey(ai)
-  if not embeddingsEnabled(ai): return EmbedOutcome(ok: false, error: "embeddings off")
+  let apiKey = effectiveApiKey(aiSettings)
+  if not embeddingsEnabled(aiSettings): return EmbedOutcome(ok: false, error: "embeddings off")
   var session: HttpSession = nil
   try:
     session = openSession("Newsboard/1.0")
-    let response = httpPostJson(session, embeddingsUrl(ai.baseUrl), ai.timeoutSec * 1000,
-                                buildEmbeddingBody(texts, ai.embeddingModel), apiKey)
+    let response = httpPostJson(session, embeddingsUrl(aiSettings.baseUrl), aiSettings.timeoutSec * 1000,
+                                buildEmbeddingBody(texts, aiSettings.embeddingModel), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return EmbedOutcome(ok: false, error: "HTTP " & $response.statusCode)
     result = parseEmbeddingResponse(response.body, texts.len)

@@ -63,6 +63,10 @@ var
   gTestResult: string        # outcome of "Test connection", shown in colour next to the button ("" = none yet)
   gTestOk: bool
   gAutostart, gAutostartOriginal: bool   # the System tab: the Run-key entry (the registry is the truth)
+  gGetNetwork: proc (): Network
+  gOnNetwork: proc (network: Network)
+  gUserAgent, gProxy: string             # the System tab's network card (fixed-size edit buffers)
+  gFeedTimeout, gParallel: int
 
 template gStatus(): var string = gWindow.status
 
@@ -103,8 +107,8 @@ proc openAdvanced() =
     onShowKey: proc (plain: bool) =
       gKeyShown = plain
       gDialog.requestFrames(),
-    onRerate: proc (ai: AiSettings): int =
-      if gRerate.isNil: 0 else: gRerate(ai),
+    onRerate: proc (aiSettings: AiSettings): int =
+      if gRerate.isNil: 0 else: gRerate(aiSettings),
     onClearClicks: proc (): int =
       if gClearClicks.isNil: 0 else: gClearClicks(),
     getTopics: proc (): TopicHints =
@@ -141,13 +145,18 @@ proc feedTexts(): FeedTexts =
             invalidOrDuplicate: tr("Not a valid http(s) address – or the feed is already in the list."),
             checking: tr("Checking feed …"), found: tr("Feed found (“{0}”) – applies with OK."),
             noFeeds: tr("No feeds – at least one is needed."), add: tr("Add"),
-            addHelp: tr("Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."))
+            addHelp: tr("Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."),
+            minutesLabel: tr("Refresh every (min, 0 = default)"), weightLabel: tr("Weight"))
 
 proc feedRows(feeds: seq[FeedDef]): seq[FeedRow] =
-  for f in feeds: result.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled)
+  for f in feeds:
+    result.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled,
+                       refreshMinutes: f.refreshMinutes, weight: f.weight)
 
 proc feedDefs(rows: seq[FeedRow]): seq[FeedDef] =
-  for r in rows: result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled)
+  for r in rows:
+    result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled,
+                       refreshMinutes: r.refreshMinutes, weight: r.weight)
 
 proc drawAiTab(dialog: GlassDialog) =
   if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):
@@ -315,20 +324,36 @@ proc importConfig() =
   gStatus = tr("Imported – applies with OK (Cancel discards it).")
 
 proc drawSystemTab(dialog: GlassDialog) =
-  if beginCard("##system", 14, ContentY, ContentWidth, 160):
+  if beginCard("##system", 14, ContentY, ContentWidth, 176):
     cursor(14, 14); discard checkbox(tr("Start with Windows"), gAutostart)
     cursor(14, 52)
     if button(tr("Export config…"), 170, 32): dialog.runAfterFrame(exportConfig)
     sameLine()
     if button(tr("Import config…"), 170, 32): dialog.runAfterFrame(importConfig)
-    cursor(14, 90); help(tr("Export writes the AI and FeedDaemon settings (keys stay encrypted for this Windows user)."),
+    cursor(14, 88); help(tr("Export writes the AI and FeedDaemon settings (keys stay encrypted for this Windows user)."),
                          ContentWidth - 28)
-    cursor(14, 116)
+    cursor(14, 130)
     if button("Debug", 80, 32) and not gGetDebug.isNil: showDebugDialog(gDialog.hwnd, gGetDebug())
+  endCard()
+  if not gOnNetwork.isNil and beginCard("##network", 14, ContentY + 184, ContentWidth, 180):
+    cursor(14, 12); textMuted(tr("Network & fetching"))
+    label(tr("User agent"), 38)
+    cursor(FieldX, 38); itemWidth(FieldWidth); discard input("##useragent", gUserAgent)
+    label(tr("HTTP proxy"), 70)
+    cursor(FieldX, 70); itemWidth(FieldWidth); discard input("##proxy", gProxy)
+    cursor(FieldX, 98); help(tr("host:port, empty = Windows setting"), FieldWidth)
+    label(tr("Parallel requests"), 118)
+    cursor(FieldX, 118); itemWidth(110); discard spin("##parallel", gParallel, 1, 16)
+    label(tr("Feed timeout (sec)"), 146)
+    cursor(FieldX, 146); itemWidth(110); discard spin("##timeout", gFeedTimeout, 3, 120)
+    cursor(FieldX + 122, 151); help(tr("applies from the next refresh"))
   endCard()
 
 proc okPressed(feeds: seq[FeedRow], feedsChanged: bool): string =
   if gAutostart != gAutostartOriginal: setAutostart(gAutostart)
+  if not gOnNetwork.isNil:
+    gOnNetwork(Network(feedTimeoutSec: gFeedTimeout, parallelRequests: gParallel,
+                       userAgent: fromBuffer(gUserAgent), proxy: fromBuffer(gProxy)))
   if not gSave.isNil: gSave(currentSettings())
   if not gDaemon.onSave.isNil: gDaemon.onSave(daemonChoice())
   if feedsChanged and not gSaveFeeds.isNil: gSaveFeeds(feedDefs(feeds))
@@ -339,8 +364,8 @@ proc footerButtons(dialog: GlassDialog, y: float32) =
   if button(tr("Advanced settings…"), 210, 32):
     dialog.runAfterFrame(openAdvanced)   # creating a window inside a frame would paint it re-entrantly
 
-proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
-                         onSave: proc (ai: AiSettings), onRerate: proc (ai: AiSettings): int,
+proc openSettingsDialog(owner: HWND, aiSettings: AiSettings, categories: seq[string],
+                         onSave: proc (aiSettings: AiSettings), onRerate: proc (aiSettings: AiSettings): int,
                          onClearClicks: proc (): int, getTopics: proc (): TopicHints,
                          onResetTopics: proc (),
                          feeds: seq[FeedDef], onSaveFeeds: proc (feeds: seq[FeedDef]),
@@ -348,7 +373,8 @@ proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
                          onOpacity: proc (percent: int, save: bool), getTheme: proc (): int,
                          onTheme: proc (mode: int, save: bool), getLanguage: proc (): string,
                          onLanguage: proc (code: string, save: bool),
-                         getTuning: proc (): Tuning, onTuning: proc (tuning: Tuning), daemon: DaemonHooks) =
+                         getTuning: proc (): Tuning, onTuning: proc (tuning: Tuning),
+                         getNetwork: proc (): Network, onNetwork: proc (network: Network), daemon: DaemonHooks) =
   if gOpen:
     discard SetForegroundWindow(gDialog.hwnd); return
   gOpen = true
@@ -367,6 +393,14 @@ proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
   gOnLanguage = onLanguage
   gGetTuning = getTuning
   gOnTuning = onTuning
+  gGetNetwork = getNetwork
+  gOnNetwork = onNetwork
+  if not getNetwork.isNil:
+    let network = getNetwork()
+    gUserAgent = toBuffer(network.userAgent)
+    gProxy = toBuffer(network.proxy)
+    gFeedTimeout = network.feedTimeoutSec
+    gParallel = network.parallelRequests
   gDaemon = daemon
   gUseLocal = daemon.initial.useLocal
   gUseRemote = daemon.initial.useRemote
@@ -379,22 +413,23 @@ proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
   gAutostartOriginal = gAutostart
   probeLocal()
   gCategories = categories
-  gDraft = ai
+  gDraft = aiSettings
   gKeyShown = false
-  gProvider = providerIndexFor(ai.baseUrl)
-  gEnabled = ai.enabled
-  gUseClicks = ai.useClicks
-  gKey = toBuffer(ai.apiKey)
-  gModel = toBuffer(ai.model)
-  gInterests = toBuffer(ai.interests)
-  gPreferred = toBuffer(ai.preferredCategories.join("\n"))
-  gAvoided = toBuffer(ai.avoidedCategories.join("\n"))
-  gExcluded = toBuffer(ai.excludedTerms.join("\n"))
-  gMinScore = clamp(ai.minScore, 0, 10)
+  gProvider = providerIndexFor(aiSettings.baseUrl)
+  gEnabled = aiSettings.enabled
+  gUseClicks = aiSettings.useClicks
+  gKey = toBuffer(aiSettings.apiKey)
+  gModel = toBuffer(aiSettings.model)
+  gInterests = toBuffer(aiSettings.interests)
+  gPreferred = toBuffer(aiSettings.preferredCategories.join("\n"))
+  gAvoided = toBuffer(aiSettings.avoidedCategories.join("\n"))
+  gExcluded = toBuffer(aiSettings.excludedTerms.join("\n"))
+  gMinScore = clamp(aiSettings.minScore, 0, 10)
   var spec = initSettingsSpec(tr("Settings"), ClientWidth, ClientHeight)
   spec.feedsTitle = tr("Feeds")
   spec.feeds = feedRows(feeds)
   spec.feedTexts = feedTexts()
+  spec.feedOptions = true
   spec.userAgent = DefaultUserAgent
   spec.feedsProblem = proc (title, message, url: string) = showMessageDialog(gDialog.hwnd, title, message, url)
   spec.noFeedsMessage = tr("At least one valid feed is needed (tab “Feeds”).")
@@ -417,4 +452,5 @@ proc showSettingsDialog*(owner: HWND, services: SettingsServices) =
                      services.onClearClicks, services.getTopics, services.onResetTopics,
                      services.feeds, services.onSaveFeeds, services.getDebug, services.getOpacity,
                      services.onOpacity, services.getTheme, services.onTheme, services.getLanguage,
-                     services.onLanguage, services.getTuning, services.onTuning, services.daemon)
+                     services.onLanguage, services.getTuning, services.onTuning,
+                     services.getNetwork, services.onNetwork, services.daemon)

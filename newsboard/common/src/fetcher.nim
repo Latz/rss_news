@@ -3,7 +3,7 @@
 ## scheduling and merging all live in feedcore -- this module only converts at
 ## the boundary.
 
-import ./model
+import ./[model, config]
 import feedcore/types
 from feedcore/fetcher import FetchPolicy, NotifyProc, fetchAllAsync, pollResults, checkFeed
 from feedcore/fetchschedule import withoutConditionalForUncached, mergeFetchResults
@@ -11,8 +11,7 @@ from feedcore/fetchschedule import withoutConditionalForUncached, mergeFetchResu
 export FetchPolicy, NotifyProc, fetchAllAsync, pollResults, checkFeed,
        withoutConditionalForUncached, mergeFetchResults, FeedItem, FeedResult
 
-## App name/version sent as the User-Agent to every feed host.
-const DefaultUserAgent* = "Newsboard/1.0"
+export DefaultUserAgent
 
 proc toHeadline*(item: FeedItem): Headline =
   Headline(title: item.title, link: item.link, summary: item.summary, imageUrl: item.imageUrl,

@@ -4,7 +4,7 @@
 ## atomically. Files live in %APPDATA%\newsboard, except that a feeds.json
 ## sitting next to the exe wins (portable use).
 
-import std/[json, os, strutils, sequtils]
+import std/[json, os, strutils, sequtils, tables]
 from std/unicode import toLower, runeLen, runeSubStr
 import feedcore/[atomicwrite, appdata, jsonfields]
 import ./model, ./i18n
@@ -14,6 +14,8 @@ type
   FeedDef* = object
     url*, name*, category*: string
     enabled*: bool
+    refreshMinutes*: int    # own polling interval in minutes (0 = the global one); own fetching only, the daemon keeps its schedule
+    weight*: int            # -2..2: added to the ranking score of this feed's stories (0 = neutral)
 
   AiSettings* = object
     enabled*: bool
@@ -54,16 +56,25 @@ type
     daemonRemote*: bool     # "feedDaemon": "remote" connects to an external feeddaemon over HTTP (daemonUrl + daemonToken)
     daemonUrl*: string      # base URL of the external daemon, e.g. http://host:8765
     daemonInsecure*: bool   # accept a self-signed / mismatching TLS certificate of the external daemon
+    userAgent*: string      # sent to every feed host
+    proxy*: string          # "" = system default, else "host:port"
+    parallelRequests*: int  # parallel fetch threads (1..16, feedcore's MaxFetchWorkers)
     daemonToken*: string    # its bearer token (feeddaemon token create newsboard); encrypted with DPAPI in settings.json on Windows (see saveSettings), like ai.apiKey
     ai*: AiSettings
 
   Tuning* = object          # the "Tuning" tab of the advanced settings: the knobs that shape the board
     heroMaxAgeHours*, heroHoldHours*, heroBreakScore*, heroAgePenaltyPct*, subRows*: int
 
+  Network* = object         # the "Network & fetching" card of the System tab
+    feedTimeoutSec*, parallelRequests*: int
+    userAgent*, proxy*: string
+
   FeedsConfig* = object
     categories*: seq[string]
     feeds*: seq[FeedDef]
 
+const MaxFeedWeight* = 2   # FeedDef.weight is -2..2
+const DefaultUserAgent* = "Newsboard/1.0"   # App name/version sent as the User-Agent to every feed host
 const AllTab* = "Alle"   # internal id of the first tab (what the reader sees is allTabLabel())
 
 proc allTabLabel*(): string = tr("All")
@@ -124,7 +135,7 @@ proc normalizeDaemonUrl*(url: string): string =
   if "://" notin result: result = "http://" & result
 
 proc defaultSettings*(): Settings =
-  Settings(refreshMinutes: 10, feedTimeoutSec: 15, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
+  Settings(refreshMinutes: 10, feedTimeoutSec: 15, userAgent: DefaultUserAgent, proxy: "", parallelRequests: 6, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            heroHoldHours: 3, heroBreakScore: 10, heroAgePenaltyPct: 25,
            subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            windowOpacity: DefaultWindowOpacity, theme: "auto", language: "auto", useDaemon: true,
@@ -145,11 +156,11 @@ proc defaultFeeds*(): FeedsConfig =
       FeedDef(url: "https://newsfeed.zeit.de/index", name: "Zeit", category: "", enabled: true),
     ])
 
-proc effectiveApiKey*(ai: AiSettings): string =
-  if ai.apiKey.strip().len > 0: ai.apiKey.strip() else: getEnv("OPENAI_API_KEY").strip()
+proc effectiveApiKey*(aiSettings: AiSettings): string =
+  if aiSettings.apiKey.strip().len > 0: aiSettings.apiKey.strip() else: getEnv("OPENAI_API_KEY").strip()
 
-proc aiAvailable*(ai: AiSettings): bool =
-  ai.enabled and effectiveApiKey(ai).len > 0
+proc aiAvailable*(aiSettings: AiSettings): bool =
+  aiSettings.enabled and effectiveApiKey(aiSettings).len > 0
 
 proc parseSettings*(text: string): Settings =
   ## Never raises; bad/missing fields keep their defaults.
@@ -159,6 +170,12 @@ proc parseSettings*(text: string): Settings =
     if root.kind != JObject: return
     intField(root, "refreshMinutes", result.refreshMinutes, 1, 1440)
     intField(root, "feedTimeoutSec", result.feedTimeoutSec, 3, 120)
+    strField(root, "userAgent", result.userAgent)
+    result.userAgent = result.userAgent.strip()
+    if result.userAgent.len == 0: result.userAgent = DefaultUserAgent
+    strField(root, "proxy", result.proxy)
+    result.proxy = result.proxy.strip()
+    intField(root, "parallelRequests", result.parallelRequests, 1, 16)
     intField(root, "maxItemsPerFeed", result.maxItemsPerFeed, 5, 200)
     intField(root, "minTeaserChars", result.minTeaserChars, 0, 2000)
     intField(root, "heroMaxAgeHours", result.heroMaxAgeHours, 1, 24 * 14)
@@ -225,6 +242,7 @@ proc parseSettings*(text: string): Settings =
 proc settingsToJson*(settings: Settings): JsonNode =
   %*{
     "refreshMinutes": settings.refreshMinutes, "feedTimeoutSec": settings.feedTimeoutSec,
+    "userAgent": settings.userAgent, "proxy": settings.proxy, "parallelRequests": settings.parallelRequests,
     "maxItemsPerFeed": settings.maxItemsPerFeed, "minTeaserChars": settings.minTeaserChars, "heroMaxAgeHours": settings.heroMaxAgeHours,
     "heroHoldHours": settings.heroHoldHours, "heroBreakScore": settings.heroBreakScore,
     "heroAgePenaltyPct": settings.heroAgePenaltyPct,
@@ -285,6 +303,8 @@ proc parseFeeds*(text: string): FeedsConfig =
           strField(feedNode, "name", feedDef.name)
           strField(feedNode, "category", feedDef.category)
           boolField(feedNode, "enabled", feedDef.enabled)
+          intField(feedNode, "refreshMinutes", feedDef.refreshMinutes, 0, 1440)
+          intField(feedNode, "weight", feedDef.weight, -MaxFeedWeight, MaxFeedWeight)
           result.feeds.add(feedDef)
           if feedDef.category.len > 0 and feedDef.category notin result.categories:
             result.categories.add(feedDef.category)
@@ -292,9 +312,15 @@ proc parseFeeds*(text: string): FeedsConfig =
     discard
   if result.feeds.len == 0: result = defaultFeeds()
 
+proc feedBiasOf*(config: FeedsConfig): Table[string, int] =
+  ## feed URL -> ranking bonus for the feeds with a weight (see FeedDef.weight).
+  for feed in config.feeds:
+    if feed.weight != 0: result[feed.url] = feed.weight
+
 proc feedsToJson*(config: FeedsConfig): JsonNode =
   %*{"categories": config.categories,
-     "feeds": config.feeds.mapIt(%*{"url": it.url, "name": it.name, "category": it.category, "enabled": it.enabled})}
+     "feeds": config.feeds.mapIt(%*{"url": it.url, "name": it.name, "category": it.category, "enabled": it.enabled,
+                           "refreshMinutes": it.refreshMinutes, "weight": it.weight})}
 
 proc loadFeeds*(path: string = feedsFile()): FeedsConfig =
   ## Writes the default feeds.json on first start so the user has something to edit.

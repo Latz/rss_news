@@ -818,3 +818,45 @@ msgstr "Importiert – gilt mit OK (Abbrechen verwirft es)."
 #: settingsdialog.nim
 msgid "Export writes the AI and FeedDaemon settings (keys stay encrypted for this Windows user)."
 msgstr "Der Export enthält die KI- und FeedDaemon-Einstellungen (Schlüssel bleiben für diesen Windows-Benutzer verschlüsselt)."
+
+#: settingsdialog.nim
+msgid "Network & fetching"
+msgstr "Netzwerk & Abruf"
+
+#: settingsdialog.nim
+msgid "User agent"
+msgstr "User-Agent"
+
+#: settingsdialog.nim
+msgid "HTTP proxy"
+msgstr "HTTP-Proxy"
+
+#: settingsdialog.nim
+msgid "host:port, empty = Windows setting"
+msgstr "host:port, leer = Windows-Einstellung"
+
+#: settingsdialog.nim
+msgid "Parallel requests"
+msgstr "Parallele Abrufe"
+
+#: settingsdialog.nim
+msgid "Feed timeout (sec)"
+msgstr "Feed-Timeout (Sek.)"
+
+#: settingsdialog.nim
+msgid "applies from the next refresh"
+msgstr "gilt ab der nächsten Aktualisierung"
+
+#: controller.nim
+msgid "{0} feed with problems: {1}"
+msgid_plural "{0} feeds with problems: {1}"
+msgstr[0] "{0} Feed mit Problemen: {1}"
+msgstr[1] "{0} Feeds mit Problemen: {1}"
+
+#: settingsdialog.nim
+msgid "Refresh every (min, 0 = default)"
+msgstr "Abruf alle (Min., 0 = Standard)"
+
+#: settingsdialog.nim
+msgid "Weight"
+msgstr "Gewichtung"

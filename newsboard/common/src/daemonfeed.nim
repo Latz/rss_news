@@ -66,7 +66,7 @@ proc adoptDaemonFeeds*(cfg: var FeedsConfig, list: seq[FeedEntry]): bool =
   adoptFeedList(cfg.feeds, list,
     urlOf = proc (f: FeedDef): string = f.url,
     isEnabled = proc (f: FeedDef): bool = f.enabled,
-    setEnabled = proc (f: var FeedDef, on: bool) = f.enabled = on,
+    setEnabled = proc (f: var FeedDef, enabled: bool) = f.enabled = enabled,
     make = proc (url, name: string): FeedDef = FeedDef(url: url, name: name, enabled: true),
     fillName = proc (f: var FeedDef, name: string): bool =
       if f.name.len == 0: f.name = name; true else: false)

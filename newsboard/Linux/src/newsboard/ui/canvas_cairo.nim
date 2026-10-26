@@ -29,83 +29,83 @@ const
     frBadge:  FontSpec(sizePx: 11, bold: true),
     frStatus: FontSpec(sizePx: 11.5)]
 
-proc setColor(c: CairoCanvas, brush: Brush) =
-  let spec = c.colors[brush]
-  cairo_set_source_rgba(c.cr, ((spec.rgb shr 16) and 0xFF).float / 255, ((spec.rgb shr 8) and 0xFF).float / 255,
+proc setColor(canvas: CairoCanvas, brush: Brush) =
+  let spec = canvas.colors[brush]
+  cairo_set_source_rgba(canvas.cr, ((spec.rgb shr 16) and 0xFF).float / 255, ((spec.rgb shr 8) and 0xFF).float / 255,
                         (spec.rgb and 0xFF).float / 255, spec.alpha)
 
-proc roundedPath(cr: pointer, left, top, right, bottom, radius: float32) =
+proc roundedPath(cairoContext: pointer, left, top, right, bottom, radius: float32) =
   let r = max(0'f32, min(radius, min((right - left) / 2, (bottom - top) / 2)))
-  cairo_new_sub_path(cr)
-  cairo_arc(cr, right - r, top + r, r, -PI / 2, 0)
-  cairo_arc(cr, right - r, bottom - r, r, 0, PI / 2)
-  cairo_arc(cr, left + r, bottom - r, r, PI / 2, PI)
-  cairo_arc(cr, left + r, top + r, r, PI, 3 * PI / 2)
-  cairo_close_path(cr)
+  cairo_new_sub_path(cairoContext)
+  cairo_arc(cairoContext, right - r, top + r, r, -PI / 2, 0)
+  cairo_arc(cairoContext, right - r, bottom - r, r, 0, PI / 2)
+  cairo_arc(cairoContext, left + r, bottom - r, r, PI / 2, PI)
+  cairo_arc(cairoContext, left + r, top + r, r, PI, 3 * PI / 2)
+  cairo_close_path(cairoContext)
 
 # ---------------------------------------------------------------- primitives of the board view
 
-proc fillRect*(c: var CairoCanvas, left, top, right, bottom: float32, brush: Brush) =
-  setColor(c, brush)
-  cairo_rectangle(c.cr, left, top, right - left, bottom - top)
-  cairo_fill(c.cr)
+proc fillRect*(canvas: var CairoCanvas, left, top, right, bottom: float32, brush: Brush) =
+  setColor(canvas, brush)
+  cairo_rectangle(canvas.cr, left, top, right - left, bottom - top)
+  cairo_fill(canvas.cr)
 
-proc fillRoundedRect*(c: var CairoCanvas, left, top, right, bottom, radius: float32, brush: Brush) =
-  setColor(c, brush)
-  roundedPath(c.cr, left, top, right, bottom, radius)
-  cairo_fill(c.cr)
+proc fillRoundedRect*(canvas: var CairoCanvas, left, top, right, bottom, radius: float32, brush: Brush) =
+  setColor(canvas, brush)
+  roundedPath(canvas.cr, left, top, right, bottom, radius)
+  cairo_fill(canvas.cr)
 
-proc strokeRoundedRect*(c: var CairoCanvas, left, top, right, bottom, radius: float32, brush: Brush) =
-  setColor(c, brush)
-  roundedPath(c.cr, left, top, right, bottom, radius)
-  cairo_set_line_width(c.cr, 1)
-  cairo_stroke(c.cr)
+proc strokeRoundedRect*(canvas: var CairoCanvas, left, top, right, bottom, radius: float32, brush: Brush) =
+  setColor(canvas, brush)
+  roundedPath(canvas.cr, left, top, right, bottom, radius)
+  cairo_set_line_width(canvas.cr, 1)
+  cairo_stroke(canvas.cr)
 
-proc ellipsePath(cr: pointer, centerX, centerY, radiusX, radiusY: float32) =
-  cairo_save(cr)
-  cairo_translate(cr, centerX, centerY)
-  cairo_scale(cr, max(radiusX, 0.01), max(radiusY, 0.01))
-  cairo_new_sub_path(cr)
-  cairo_arc(cr, 0, 0, 1, 0, 2 * PI)
-  cairo_restore(cr)   # the path keeps its shape; the line width below is in plain pixels
+proc ellipsePath(cairoContext: pointer, centerX, centerY, radiusX, radiusY: float32) =
+  cairo_save(cairoContext)
+  cairo_translate(cairoContext, centerX, centerY)
+  cairo_scale(cairoContext, max(radiusX, 0.01), max(radiusY, 0.01))
+  cairo_new_sub_path(cairoContext)
+  cairo_arc(cairoContext, 0, 0, 1, 0, 2 * PI)
+  cairo_restore(cairoContext)   # the path keeps its shape; the line width below is in plain pixels
 
-proc fillEllipse*(c: var CairoCanvas, centerX, centerY, radiusX, radiusY: float32, brush: Brush) =
-  setColor(c, brush)
-  ellipsePath(c.cr, centerX, centerY, radiusX, radiusY)
-  cairo_fill(c.cr)
+proc fillEllipse*(canvas: var CairoCanvas, centerX, centerY, radiusX, radiusY: float32, brush: Brush) =
+  setColor(canvas, brush)
+  ellipsePath(canvas.cr, centerX, centerY, radiusX, radiusY)
+  cairo_fill(canvas.cr)
 
-proc strokeEllipse*(c: var CairoCanvas, centerX, centerY, radiusX, radiusY: float32, brush: Brush, width: float32) =
-  setColor(c, brush)
-  ellipsePath(c.cr, centerX, centerY, radiusX, radiusY)
-  cairo_set_line_width(c.cr, width)
-  cairo_stroke(c.cr)
+proc strokeEllipse*(canvas: var CairoCanvas, centerX, centerY, radiusX, radiusY: float32, brush: Brush, width: float32) =
+  setColor(canvas, brush)
+  ellipsePath(canvas.cr, centerX, centerY, radiusX, radiusY)
+  cairo_set_line_width(canvas.cr, width)
+  cairo_stroke(canvas.cr)
 
-proc clipWindow*(c: var CairoCanvas, width, height, radius: float32) =
+proc clipWindow*(canvas: var CairoCanvas, width, height, radius: float32) =
   ## Rounded window corners: everything outside stays transparent.
-  roundedPath(c.cr, 0, 0, width, height, radius)
-  cairo_clip(c.cr)
+  roundedPath(canvas.cr, 0, 0, width, height, radius)
+  cairo_clip(canvas.cr)
 
-proc clearSurface*(c: var CairoCanvas, rgb: int, alpha: float32) =
+proc clearSurface*(canvas: var CairoCanvas, rgb: int, alpha: float32) =
   ## Translucent: the desktop shows through where a compositor exists (otherwise an opaque surface).
-  cairo_set_operator(c.cr, CairoOperatorSource)
-  cairo_set_source_rgba(c.cr, ((rgb shr 16) and 0xFF).float / 255, ((rgb shr 8) and 0xFF).float / 255,
-                        (rgb and 0xFF).float / 255, if c.opaque: 1.0 else: alpha.float)
-  cairo_paint(c.cr)
-  cairo_set_operator(c.cr, CairoOperatorOver)
+  cairo_set_operator(canvas.cr, CairoOperatorSource)
+  cairo_set_source_rgba(canvas.cr, ((rgb shr 16) and 0xFF).float / 255, ((rgb shr 8) and 0xFF).float / 255,
+                        (rgb and 0xFF).float / 255, if canvas.opaque: 1.0 else: alpha.float)
+  cairo_paint(canvas.cr)
+  cairo_set_operator(canvas.cr, CairoOperatorOver)
 
-proc pushOpacity*(c: var CairoCanvas, alpha: float32) =
+proc pushOpacity*(canvas: var CairoCanvas, alpha: float32) =
   ## Draws into a group until `popOpacity`, which blends the group onto the frame at `alpha`.
-  cairo_push_group(c.cr)
-  c.groupAlpha = alpha
+  cairo_push_group(canvas.cr)
+  canvas.groupAlpha = alpha
 
-proc popOpacity*(c: var CairoCanvas) =
-  cairo_pop_group_to_source(c.cr)
-  cairo_paint_with_alpha(c.cr, c.groupAlpha)
+proc popOpacity*(canvas: var CairoCanvas) =
+  cairo_pop_group_to_source(canvas.cr)
+  cairo_paint_with_alpha(canvas.cr, canvas.groupAlpha)
 
-proc layoutFor(c: CairoCanvas, font: FontRole, text: string, width: float32): pointer =
+proc layoutFor(canvas: CairoCanvas, font: FontRole, text: string, width: float32): pointer =
   ## A Pango layout in the font role; wrapping fonts wrap at `width`, the others stay on one line.
   let spec = Fonts[font]
-  result = pango_cairo_create_layout(c.cr)
+  result = pango_cairo_create_layout(canvas.cr)
   let description = pango_font_description_new()
   pango_font_description_set_family(description, FontFamily)
   pango_font_description_set_weight(description, if spec.bold: PangoWeightBold else: PangoWeightNormal)
@@ -117,49 +117,49 @@ proc layoutFor(c: CairoCanvas, font: FontRole, text: string, width: float32): po
     pango_layout_set_width(result, cint(max(width, 1) * PangoScale))
     pango_layout_set_wrap(result, PangoWrapWordChar)
 
-proc measureRaw*(c: var CairoCanvas, font: FontRole, text: string): float32 =
-  let layout = layoutFor(c, font, text, 100000)
+proc measureRaw*(canvas: var CairoCanvas, font: FontRole, text: string): float32 =
+  let layout = layoutFor(canvas, font, text, 100000)
   var w, h: cint
   pango_layout_get_pixel_size(layout, addr w, addr h)
   g_object_unref(layout)
   w.float32
 
-proc textHeightRaw*(c: var CairoCanvas, font: FontRole, text: string, width: float32): float32 =
-  let layout = layoutFor(c, font, text, width)
+proc textHeightRaw*(canvas: var CairoCanvas, font: FontRole, text: string, width: float32): float32 =
+  let layout = layoutFor(canvas, font, text, width)
   var w, h: cint
   pango_layout_get_pixel_size(layout, addr w, addr h)
   g_object_unref(layout)
   h.float32
 
-proc drawTextRaw*(c: var CairoCanvas, font: FontRole, text: string, bounds: Box, brush: Brush) =
+proc drawTextRaw*(canvas: var CairoCanvas, font: FontRole, text: string, bounds: Box, brush: Brush) =
   ## Clipped to `bounds`. Single-line fonts are centred vertically in the box (like the Windows text formats),
   ## wrapping ones start at the top.
-  let layout = layoutFor(c, font, text, bounds.w)
+  let layout = layoutFor(canvas, font, text, bounds.w)
   var w, h: cint
   pango_layout_get_pixel_size(layout, addr w, addr h)
-  cairo_save(c.cr)
-  cairo_rectangle(c.cr, bounds.x, bounds.y, bounds.w, bounds.h)
-  cairo_clip(c.cr)
-  setColor(c, brush)
+  cairo_save(canvas.cr)
+  cairo_rectangle(canvas.cr, bounds.x, bounds.y, bounds.w, bounds.h)
+  cairo_clip(canvas.cr)
+  setColor(canvas, brush)
   let top = if Fonts[font].wrap: bounds.y else: bounds.y + (bounds.h - h.float32) / 2
-  cairo_move_to(c.cr, bounds.x, top)
-  pango_cairo_show_layout(c.cr, layout)
-  cairo_restore(c.cr)
+  cairo_move_to(canvas.cr, bounds.x, top)
+  pango_cairo_show_layout(canvas.cr, layout)
+  cairo_restore(canvas.cr)
   g_object_unref(layout)
 
 # ---------------------------------------------------------------- pictures
 
-proc releaseImages*(c: var CairoCanvas) =
-  for surface in c.images.values: cairo_surface_destroy(surface)
-  c.images.clear()
+proc releaseImages*(canvas: var CairoCanvas) =
+  for surface in canvas.images.values: cairo_surface_destroy(surface)
+  canvas.images.clear()
 
-proc drawImage*(c: var CairoCanvas, key: string, image: DecodedImage, x, y, width, height, radius: float32,
+proc drawImage*(canvas: var CairoCanvas, key: string, image: DecodedImage, x, y, width, height, radius: float32,
                 border: Brush): bool =
   ## The picture covers the box, centred; the overflow is cropped by the rounded corners.
   if image.width <= 0 or image.pixels.len < image.width * image.height * 4: return false
   let cacheKey = key & "|" & $image.width & "x" & $image.height
-  if not c.images.hasKey(cacheKey):
-    if c.images.len >= MaxCairoImages: releaseImages(c)
+  if not canvas.images.hasKey(cacheKey):
+    if canvas.images.len >= MaxCairoImages: releaseImages(canvas)
     let surface = cairo_image_surface_create(CairoFormatArgb32, image.width, image.height)
     let data = cairo_image_surface_get_data(surface)
     let stride = cairo_image_surface_get_stride(surface)
@@ -168,14 +168,14 @@ proc drawImage*(c: var CairoCanvas, key: string, image: DecodedImage, x, y, widt
     for row in 0 ..< image.height:   # premultiplied BGRA is cairo's ARGB32 on little-endian machines
       copyMem(addr data[row * stride], unsafeAddr image.pixels[row * image.width * 4], image.width * 4)
     cairo_surface_mark_dirty(surface)
-    c.images[cacheKey] = surface
-  cairo_save(c.cr)
-  roundedPath(c.cr, x, y, x + width, y + height, radius)
-  cairo_clip(c.cr)
-  cairo_set_source_surface(c.cr, c.images[cacheKey], x - (image.width.float32 - width) / 2, y - (image.height.float32 - height) / 2)
-  cairo_paint(c.cr)
-  cairo_restore(c.cr)
-  strokeRoundedRect(c, x + 0.5, y + 0.5, x + width - 0.5, y + height - 0.5, radius, border)
+    canvas.images[cacheKey] = surface
+  cairo_save(canvas.cr)
+  roundedPath(canvas.cr, x, y, x + width, y + height, radius)
+  cairo_clip(canvas.cr)
+  cairo_set_source_surface(canvas.cr, canvas.images[cacheKey], x - (image.width.float32 - width) / 2, y - (image.height.float32 - height) / 2)
+  cairo_paint(canvas.cr)
+  cairo_restore(canvas.cr)
+  strokeRoundedRect(canvas, x + 0.5, y + 0.5, x + width - 0.5, y + height - 0.5, radius, border)
   true
 
 proc decodeImageFile*(path: string, boxWidth, boxHeight: int32): DecodedImage =

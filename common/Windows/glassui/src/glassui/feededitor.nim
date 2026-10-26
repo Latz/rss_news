@@ -26,6 +26,7 @@ type
     enabled: bool
     name, url: string        # fixed-size edit buffers
     category: string
+    refreshMinutes, weight: int
 
   FeedEditor* = ref object
     rows: seq[EditRow]
@@ -35,16 +36,20 @@ type
     texts*: FeedTexts
     status*: string          ## the last message (checking / found / not valid); the host shows it and may clear it
     onProblem*: proc (title, message, url: string)   ## optional: a feed that could not be added needs more than the status line
+    showOptions*: bool       ## per row a "..." button that opens a line with the refresh interval and the weight
+    optionsOpen: int         # row whose options line is open (-1 = none)
 
 proc initFeedEditor*(feeds: seq[FeedRow], userAgent: string, texts = defaultFeedTexts()): FeedEditor =
-  result = FeedEditor(original: feeds, newUrl: toBuffer("", FieldCapacity), userAgent: userAgent, texts: texts)
+  result = FeedEditor(original: feeds, newUrl: toBuffer("", FieldCapacity), userAgent: userAgent, texts: texts, optionsOpen: -1)
   for f in feeds:
     result.rows.add EditRow(enabled: f.enabled, name: toBuffer(f.name, FieldCapacity),
-                            url: toBuffer(f.url, FieldCapacity), category: f.category)
+                            url: toBuffer(f.url, FieldCapacity), category: f.category,
+                            refreshMinutes: f.refreshMinutes, weight: f.weight)
 
 proc current(ed: FeedEditor): seq[FeedRow] =
   for r in ed.rows:
-    result.add FeedRow(url: fromBuffer(r.url), name: fromBuffer(r.name), category: r.category, enabled: r.enabled)
+    result.add FeedRow(url: fromBuffer(r.url), name: fromBuffer(r.name), category: r.category, enabled: r.enabled,
+                       refreshMinutes: r.refreshMinutes, weight: r.weight)
 
 proc result*(ed: FeedEditor): seq[FeedRow] = cleanFeedRows(ed.current)
   ## The list to save.
@@ -96,19 +101,32 @@ proc draw*(ed: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
   ## The list and the add card inside the rectangle (dialog coordinates).
   let listHeight = h - AddCardHeight - 8
   let urlX = 46 + NameWidth + 8
-  let urlWidth = w - 12 - ScrollbarRoom - urlX - DeleteWidth - 8
+  let buttons = if ed.showOptions: 2 else: 1
+  let urlWidth = w - 12 - ScrollbarRoom - urlX - buttons.float32 * (DeleteWidth + 8)
   if beginList("##feedlist", x, y, w, listHeight):
     var removeIndex = -1
+    var rowY = 6'f32
     for index in 0 ..< ed.rows.len:
-      let rowY = 6'f32 + index.float32 * RowHeight
       cursor(8, rowY); discard checkbox("##on" & $index, ed.rows[index].enabled)
       cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, ed.rows[index].name)
       cursor(urlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, ed.rows[index].url)
       cursor(urlX + urlWidth + 8, rowY)
       if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
+      if ed.showOptions:
+        cursor(urlX + urlWidth + 8 + DeleteWidth + 8, rowY)
+        if button("...##opt" & $index, DeleteWidth, 0): ed.optionsOpen = if ed.optionsOpen == index: -1 else: index
+      rowY += RowHeight
+      if ed.showOptions and ed.optionsOpen == index:
+        cursor(46, rowY + 5); textMuted(ed.texts.minutesLabel)
+        cursor(46 + 250, rowY); itemWidth(110); discard spin("##min" & $index, ed.rows[index].refreshMinutes, 0, 1440)
+        cursor(46 + 250 + 130, rowY + 5); textMuted(ed.texts.weightLabel)
+        cursor(46 + 250 + 130 + 70, rowY); itemWidth(110); discard spin("##weight" & $index, ed.rows[index].weight, -2, 2)
+        rowY += RowHeight
     if ed.rows.len == 0:
       cursor(10, 10); textMuted(ed.texts.noFeeds)
-    if removeIndex >= 0: ed.rows.delete(removeIndex)   # after the loop: the rows were still being drawn
+    if removeIndex >= 0:   # after the loop: the rows were still being drawn
+      ed.rows.delete(removeIndex)
+      ed.optionsOpen = -1
   endCard()
   if beginCard("##addfeed", x, y + listHeight + 8, w, AddCardHeight):
     cursor(14, 12); itemWidth(w - 28 - 8 - 120); discard input("##newurl", ed.newUrl)

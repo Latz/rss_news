@@ -29,14 +29,14 @@ proc aiProc(args: AiArgs) {.thread.} =
 
 proc aiBusy*(): bool = aiInFlight
 
-proc rateAsync*(ai: AiSettings, items: seq[AiItem], categories: seq[string],
+proc rateAsync*(aiSettings: AiSettings, items: seq[AiItem], categories: seq[string],
                 clicks: ClickStats, known: seq[AiItem], topics: TopicHints, hwnd: int, msg: uint32,
                 texts: PromptTexts): bool =
   ## False (nothing started) while the previous batch is still running.
   if aiInFlight: return false
   if aiStarted: joinThread(aiThread)
   aiInFlight = true; aiStarted = true
-  createThread(aiThread, aiProc, AiArgs(ai: ai, items: items, categories: categories, clicks: clicks, known: known, topics: topics,
+  createThread(aiThread, aiProc, AiArgs(ai: aiSettings, items: items, categories: categories, clicks: clicks, known: known, topics: topics,
                                         texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
   true
 
@@ -70,11 +70,11 @@ proc embedProc(args: EmbedArgs) {.thread.} =
 
 proc embedBusy*(): bool = embedInFlight
 
-proc embedAsync*(ai: AiSettings, texts: seq[string], hwnd: int, msg: uint32): bool =
+proc embedAsync*(aiSettings: AiSettings, texts: seq[string], hwnd: int, msg: uint32): bool =
   if embedInFlight: return false
   if embedStarted: joinThread(embedThread)
   embedInFlight = true; embedStarted = true
-  createThread(embedThread, embedProc, EmbedArgs(ai: ai, texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
+  createThread(embedThread, embedProc, EmbedArgs(ai: aiSettings, texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
   true
 
 proc pollEmbed*(): tuple[ready: bool, outcome: EmbedOutcome] =
@@ -108,12 +108,12 @@ proc topicsProc(args: TopicsArgs) {.thread.} =
 
 proc topicsBusy*(): bool = topicsInFlight
 
-proc topicsAsync*(ai: AiSettings, positive, negative: seq[string], current: TopicHints,
+proc topicsAsync*(aiSettings: AiSettings, positive, negative: seq[string], current: TopicHints,
                   hwnd: int, msg: uint32, texts: PromptTexts): bool =
   if topicsInFlight: return false
   if topicsStarted: joinThread(topicsThread)
   topicsInFlight = true; topicsStarted = true
-  createThread(topicsThread, topicsProc, TopicsArgs(ai: ai, positive: positive, negative: negative,
+  createThread(topicsThread, topicsProc, TopicsArgs(ai: aiSettings, positive: positive, negative: negative,
                                                     current: current, texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
   true
 

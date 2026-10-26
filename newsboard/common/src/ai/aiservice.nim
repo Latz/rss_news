@@ -21,21 +21,21 @@ export aitypes, aiprompt, airesponse
 proc chatUrl*(baseUrl: string): string =
   baseUrl.strip().strip(chars = {'/'}) & "/chat/completions"
 
-proc rateBatch*(ai: AiSettings, items: seq[AiItem], categories: seq[string], texts: PromptTexts,
+proc rateBatch*(aiSettings: AiSettings, items: seq[AiItem], categories: seq[string], texts: PromptTexts,
                 clicks: ClickStats = ClickStats(), known: seq[AiItem] = @[],
                 topics: TopicHints = TopicHints()): AiOutcome =
   ## One HTTPS request. Never raises. Safe to call from a worker thread (the texts come in as a value).
   if items.len == 0: return AiOutcome(ok: false, error: "nothing to rate")
-  let apiKey = effectiveApiKey(ai)
-  if not ai.enabled or apiKey.len == 0: return AiOutcome(ok: false, error: "no api key")
+  let apiKey = effectiveApiKey(aiSettings)
+  if not aiSettings.enabled or apiKey.len == 0: return AiOutcome(ok: false, error: "no api key")
   var session: HttpSession = nil
   try:
     session = openSession("Newsboard/1.0")
-    let response = httpPostJson(session, chatUrl(ai.baseUrl), ai.timeoutSec * 1000,
-                            buildRequestBody(items, categories, ai.model, ai.interests,
-                                             if ai.useClicks: clicks else: ClickStats(),
-                                             known, ai.reasoning, topics = (if ai.useClicks: topics else: TopicHints()),
-                                             preferred = ai.preferredCategories, avoided = ai.avoidedCategories,
+    let response = httpPostJson(session, chatUrl(aiSettings.baseUrl), aiSettings.timeoutSec * 1000,
+                            buildRequestBody(items, categories, aiSettings.model, aiSettings.interests,
+                                             if aiSettings.useClicks: clicks else: ClickStats(),
+                                             known, aiSettings.reasoning, topics = (if aiSettings.useClicks: topics else: TopicHints()),
+                                             preferred = aiSettings.preferredCategories, avoided = aiSettings.avoidedCategories,
                                              texts = texts), apiKey)
     if response.statusCode != 200 and response.body.len == 0:
       return AiOutcome(ok: false, error: "HTTP " & $response.statusCode)

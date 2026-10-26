@@ -354,7 +354,9 @@ int br_input_combo(const char* id, char* buf, int cap, const char** items, int c
 
 int br_checkbox(const char* label, int* value) {
   bool v = *value != 0;
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(10, 2));   // the box is font size + 2 * padding.y: smaller than for fields
   int changed = ImGui::Checkbox(label, &v);
+  ImGui::PopStyleVar();
   *value = v ? 1 : 0;
   return changed;
 }

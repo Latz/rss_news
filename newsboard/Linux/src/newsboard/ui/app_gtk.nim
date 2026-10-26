@@ -81,15 +81,15 @@ proc runLoop*() =
 
 # ---------------------------------------------------------------- drawing
 
-proc drawCallback(area: pointer, cr: pointer, width, height: cint, data: pointer) {.cdecl.} =
-  gWin.canvas.cr = cr
+proc drawCallback(area: pointer, cairoContext: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  gWin.canvas.cr = cairoContext
   if gWin.themeGen != gBoard.themeGen:
     gWin.canvas.colors = brushSpecs(gBoard.palette)
     gWin.themeGen = gBoard.themeGen
-  cairo_save(cr)
+  cairo_save(cairoContext)
   gWin.canvas.clipWindow(width.float32, height.float32, WindowRadius)
   drawFrame(gWin.canvas, gBoard)
-  cairo_restore(cr)
+  cairo_restore(cairoContext)
 
 proc resizeCallback(area: pointer, width, height: cint, data: pointer) {.cdecl.} =
   onSize(gBoard, width, height)

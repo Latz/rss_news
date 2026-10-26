@@ -114,6 +114,7 @@ type
     excludedTerms*: seq[string]         # categories / title words that hide a story completely
     interest*: InterestProfile          # local prioritisation of unrated stories (localrank.nim)
     ratingModel*: RatingModel
+    feedBias*: Table[string, int]       # feed URL -> score bonus (FeedDef.weight)
     alwaysOnTop*: bool
     noAlwaysOnTop*: bool      ## the platform cannot keep a window on top (Wayland): the menu entry is left out
     # hooks of the platform window
@@ -138,13 +139,13 @@ proc nowTicks*(): int64 = getMonoTime().ticks div 1_000_000   # milliseconds, fo
 
 proc smoothstep(progress: float32): float32 = progress * progress * (3 - 2 * progress)   # soft start and end
 
-proc fadeAlpha*(s: BoardState, now: int64 = nowTicks()): float32 =
+proc fadeAlpha*(state: BoardState, now: int64 = nowTicks()): float32 =
   ## Opacity of hero and rows after a tab switch: eases (smoothstep) from TabFadeStartAlpha to 1 within TabFadeMs.
-  if s.fadeStart == 0 or now - s.fadeStart >= TabFadeMs: return 1
-  let progress = max(0'f32, (now - s.fadeStart).float32 / TabFadeMs.float32)
+  if state.fadeStart == 0 or now - state.fadeStart >= TabFadeMs: return 1
+  let progress = max(0'f32, (now - state.fadeStart).float32 / TabFadeMs.float32)
   TabFadeStartAlpha + (1 - TabFadeStartAlpha) * smoothstep(progress)
 
-proc rowAnimProgress*(s: BoardState, now: int64 = nowTicks()): float32 =
+proc rowAnimProgress*(state: BoardState, now: int64 = nowTicks()): float32 =
   ## 0 -> 1 (eased) while the rows slide after new articles arrived; 1 when idle.
-  if s.rowAnimStart == 0 or now - s.rowAnimStart >= RowSlideMs: return 1
-  smoothstep(max(0'f32, (now - s.rowAnimStart).float32 / RowSlideMs.float32))
+  if state.rowAnimStart == 0 or now - state.rowAnimStart >= RowSlideMs: return 1
+  smoothstep(max(0'f32, (now - state.rowAnimStart).float32 / RowSlideMs.float32))

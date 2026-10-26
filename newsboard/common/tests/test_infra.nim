@@ -4,7 +4,7 @@
 import std/[json, times, tables, os, strutils, sequtils]
 import unittest2
 
-import model, store, config, i18n, platform
+import model, store, config, i18n, platform, feedhealth
 import feedcore/atomicwrite
 import feedcore/types
 import ui/[layout, dialogkit, themecolors]
@@ -30,6 +30,16 @@ suite "config details":
   test "feedsToJson and parseFeeds round trip":
     let original = FeedsConfig(categories: @["X"], feeds: @[FeedDef(url: "http://x", name: "Ex", category: "X", enabled: true)])
     check parseFeeds($feedsToJson(original)).feeds == original.feeds
+  test "per-feed options: round trip, clamped, only non-zero weights count as bias":
+    let original = FeedsConfig(feeds: @[FeedDef(url: "http://a", name: "A", enabled: true, refreshMinutes: 45, weight: -1),
+                                        FeedDef(url: "http://b", name: "B", enabled: true)])
+    check parseFeeds($feedsToJson(original)).feeds == original.feeds
+    let odd = parseFeeds("""{"feeds": [{"url": "http://x", "refreshMinutes": 99999, "weight": 7}, {"url": "http://y", "refreshMinutes": -5, "weight": -9}]}""")
+    check odd.feeds[0].refreshMinutes == 1440 and odd.feeds[0].weight == 2
+    check odd.feeds[1].refreshMinutes == 0 and odd.feeds[1].weight == -2
+    check parseFeeds("""{"feeds": [{"url": "http://x"}]}""").feeds[0].weight == 0   # old files have no options
+    check feedBiasOf(original) == {"http://a": -1}.toTable
+    check cleanFeeds(original.feeds) == original.feeds
   test "settings: every field survives a file round trip; missing and broken files give the defaults":
     let path = getTempDir() / "nb_settings_roundtrip.json"
     defer: removeFile(path)
@@ -67,6 +77,15 @@ suite "config details":
     check parsed.subRows == 7 and parsed.feedTimeoutSec == 3                      # clamped to 5..7 and 3..120
     check not parsed.alwaysOnTop
     check parsed.ai.maxBatch == 100 and parsed.ai.clusterThreshold == 0.99 and parsed.ai.model == defaultSettings().ai.model
+  test "settings: network options round trip, are trimmed and clamped, an empty user agent falls back":
+    check defaultSettings().userAgent == DefaultUserAgent and defaultSettings().parallelRequests == 6
+    var custom = defaultSettings()
+    custom.userAgent = "MyBoard/2"; custom.proxy = "proxy:3128"; custom.parallelRequests = 3
+    let back = parseSettings($settingsToJson(custom))
+    check back.userAgent == "MyBoard/2" and back.proxy == "proxy:3128" and back.parallelRequests == 3
+    let odd = parseSettings("""{"userAgent": "  ", "proxy": " h:1 ", "parallelRequests": 99}""")
+    check odd.userAgent == DefaultUserAgent and odd.proxy == "h:1" and odd.parallelRequests == 16
+    check parseSettings("""{"parallelRequests": 0}""").parallelRequests == 1
   test "API key: the settings value wins, the environment variable is the fallback":
     let saved = getEnv("OPENAI_API_KEY")
     defer: putEnv("OPENAI_API_KEY", saved)
@@ -268,3 +287,14 @@ suite "feed check message":
       check providers()[1] == "OpenAI-compatible (own URL)"
     finally:
       setLanguage("de", "en-US")
+
+suite "feed health":
+  let now = fromUnix(10_000_000)
+  proc feed(name: string, errors = 0, disabled = false, enabled = true, lastSuccess = now): FeedHealth =
+    FeedHealth(name: name, enabled: enabled, disabled: disabled, errors: errors, lastSuccess: lastSuccess)
+  test "errors in a row, automatic disabling and a week of silence are problems":
+    check unhealthyFeeds(@[feed("ok"), feed("e2", errors = 2), feed("e3", errors = 3), feed("off", disabled = true),
+                           feed("old", lastSuccess = now - initDuration(days = 8)),
+                           feed("recent", lastSuccess = now - initDuration(days = 6))], now) == @["e3", "off", "old"]
+  test "feeds the reader switched off, and feeds never fetched, are not reported":
+    check unhealthyFeeds(@[feed("x", errors = 9, enabled = false), feed("new", lastSuccess = fromUnix(0))], now).len == 0

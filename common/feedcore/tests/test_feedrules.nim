@@ -14,6 +14,11 @@ suite "cleanFeedRows":
     check c[0].url == "https://www.example.com/rss/" and c[0].name == "example.com" and c[0].enabled
     check c[1].name == "Site" and c[1].category == "News" and not c[1].enabled
 
+suite "per-feed options":
+  test "cleanFeedRows carries refreshMinutes and weight through":
+    let c = cleanFeedRows(@[FeedRow(url: "http://a.org/x", enabled: true, refreshMinutes: 30, weight: -2)])
+    check c[0].refreshMinutes == 30 and c[0].weight == -2
+
 suite "feedCheckMessage":
   test "statuses":
     check feedCheckMessage("OK") == ""

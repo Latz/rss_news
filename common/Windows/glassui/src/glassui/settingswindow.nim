@@ -36,6 +36,7 @@ type
     feeds*: seq[FeedRow]
     feedTexts*: FeedTexts
     userAgent*: string                   ## sent when a new feed is checked
+    feedOptions*: bool                   ## per feed a line with refresh interval and weight (FeedRow.refreshMinutes / weight)
     feedsProblem*: proc (title, message, url: string)   ## optional: a feed that could not be added needs more than the status line
     requireFeed*: bool                   ## OK is refused while the list has no valid feed
     noFeedsMessage*: string
@@ -99,6 +100,7 @@ proc openSettingsWindow*(owner: HWND, spec: SettingsSpec): SettingsWindow =
   result = w
   w.editor = initFeedEditor(spec.feeds, spec.userAgent, spec.feedTexts)
   w.editor.onProblem = spec.feedsProblem
+  w.editor.showOptions = spec.feedOptions
   w.dialog = openGlassDialog(owner, spec.title, spec.width, spec.height, spec.offsetY, spec.blocksOwner,
                              proc (dialog: GlassDialog) = drawContents(w, dialog),
                              onClosed = proc () =

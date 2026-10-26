@@ -8,7 +8,7 @@
 import std/[tables, sets, sequtils, times, os, strutils, json]
 import feedlink, feedbackend
 from daemonclient import daemonCall, isOk
-import ./[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n, eventlog, platform, prepare]
+import ./[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n, eventlog, platform, prepare, feedhealth]
 import ./fetcher/imagefetch
 import ./ai/[aiservice, aithread, embeddings, topics]
 import ./ui/[boardview, dialogkit, themecolors]
@@ -231,12 +231,14 @@ proc doRefresh(manual = false) =
     if manual: linkRefresh()
     return
   var feedIntervalSec: Table[string, int]
+  for feed in feedsCfg.feeds:
+    if feed.refreshMinutes > 0: feedIntervalSec[feed.url] = feed.refreshMinutes * 60   # own interval of a feed
   let urls = enabledUrls(feedsCfg)
   let policy = FetchPolicy(
     timeoutSec: settings.feedTimeoutSec, maxItemsPerFeed: settings.maxItemsPerFeed, maxAgeSeconds: 0,
     bypassSchedule: manual, bypassDisabled: manual, notFoundThreshold: 8,
     baseIntervalSec: settings.refreshMinutes * 60, feedIntervalSec: feedIntervalSec,
-    userAgent: DefaultUserAgent, proxy: "", maxWorkers: 6)
+    userAgent: settings.userAgent, proxy: settings.proxy, maxWorkers: settings.parallelRequests)
   let seenKeys = toHashSet(toSeq(seen.keys))
   let states = withoutConditionalForUncached(feedStates, urls, lastGoodItems)
   discard fetchAllAsync(urls, states, seenKeys, policy, wakeFetch, gBoard.wakeTarget)
@@ -350,11 +352,37 @@ proc onMergeStep() =
   viewStepDue = true
   wakeLater(gBoard.wakeTarget, uint32(ord(ueMergeStep)), MergePauseMs)
 
+var feedStateBase, feedHealthNote: string   # the feed source text and, appended to it, the feeds that look broken
+
+proc publishFeedState(text: string) =
+  feedStateBase = text
+  setFeedState(text & feedHealthNote)
+
+proc feedHealthRows(): seq[FeedHealth] =
+  if not linkBuiltinActive() and daemonInfo.len > 0:   # the daemon reports errors and its own disabling, no last success
+    for info in daemonInfo:
+      let ours = feedsCfg.feeds.filterIt(it.url == info.url)
+      result.add(FeedHealth(name: if info.name.len > 0: info.name else: info.url, enabled: ours.len == 0 or ours[0].enabled,
+                            disabled: info.hasState and info.disabled, errors: info.consecutiveErrors))
+  else:
+    for feed in feedsCfg.feeds:
+      let state = feedStates.getOrDefault(feed.url)
+      result.add(FeedHealth(name: if feed.name.len > 0: feed.name else: feed.url, enabled: feed.enabled,
+                            disabled: state.disabled, errors: state.consecutiveErrorCount, lastSuccess: state.lastSuccessAt))
+
+proc updateFeedHealth() =
+  let broken = unhealthyFeeds(feedHealthRows())
+  let note = if broken.len == 0: "" else: " · " & trn("{0} feed with problems: {1}", "{0} feeds with problems: {1}", broken.len, broken.join(", "))
+  if note == feedHealthNote: return
+  feedHealthNote = note
+  setFeedState(feedStateBase & note)
+
 proc onFetchDone() =
   let (ready, results) = pollResults()
   if not ready: return
   for feedResult in results: feedStates[feedResult.url] = feedResult.newState
   saveFeedStates(feedStates)
+  updateFeedHealth()
   let merged = mergeFetchResults(enabledUrls(feedsCfg), results, lastGoodItems)
   var fetched: seq[Headline]
   for feedResult in merged:
@@ -397,14 +425,16 @@ proc onFeedLink() =
   while true:
     let (ok, event) = linkPoll()
     if not ok: break
-    setFeedState(localizeFeedText(event.status))
+    publishFeedState(localizeFeedText(event.status))
     feedStatus = event.status
     if event.feedsChanged and adoptDaemonFeeds(feedsCfg, event.feeds):
       try: saveFeeds(feedsCfg)
       except CatchableError: setStatus(tr("feeds.json could not be saved"))
-    if event.infoValid: daemonInfo = event.info
+    if event.infoValid:
+      daemonInfo = event.info
+      updateFeedHealth()
     if event.modeChanged:
-      if event.notice.len > 0: setFeedState(localizeFeedText(event.notice & " – " & event.status))   # shown once, the next update replaces it
+      if event.notice.len > 0: publishFeedState(localizeFeedText(event.notice & " – " & event.status))   # shown once, the next update replaces it
       if event.mode == fmBuiltin: doRefresh(manual = true)   # the own fetching takes over now
       else: linkRequestInfo()
     let catchUp = not daemonCaughtUp and event.mode == fmDaemon and not settings.daemonRemote
@@ -477,6 +507,7 @@ proc debugReport(): string =
   lines.add("  " & (if feedStatus.len > 0: localizeFeedText(feedStatus) else: tr("being determined…")))
   lines.add("")
   lines.add(trf("FEEDS ({0}, interval {1} min)", feedsCfg.feeds.len, settings.refreshMinutes))
+  if feedHealthNote.len > 0: lines.add("  " & feedHealthNote[" · ".len .. ^1])
   linkRequestInfo()   # refreshes daemonInfo for the next time the report is opened
   if not linkBuiltinActive() and daemonInfo.len > 0:
     lines.add(feedLines(daemonInfo))
@@ -511,6 +542,7 @@ proc runApp*(ops: AppOps) =
       ops.pumpFrame()
       lastFrame = epochTime()
   feedsCfg = loadFeeds()
+  gBoard.feedBias = feedBiasOf(feedsCfg)
   pumpFrame()
   board = newestFirst(loadArticles())
   pumpFrame()
@@ -601,6 +633,7 @@ proc runApp*(ops: AppOps) =
         saveTopics(topicHints),
       onSaveFeeds: proc (feeds: seq[FeedDef]) =   # the feed list edited in the settings window
         feedsCfg.feeds = feeds
+        setFeedBias(feedBiasOf(feedsCfg))
         for feed in feeds:
           if feed.category.len > 0 and feed.category notin feedsCfg.categories: feedsCfg.categories.add(feed.category)
         try: saveFeeds(feedsCfg)
@@ -626,7 +659,7 @@ proc runApp*(ops: AppOps) =
         setLanguage(language)
         refreshUi()          # tab labels and status texts are built from the current language
         setStatus(aiStatus())
-        if feedStatus.len > 0: setFeedState(localizeFeedText(feedStatus))
+        if feedStatus.len > 0: publishFeedState(localizeFeedText(feedStatus))
         if save:
           settings.language = language
           saveSettings(settings),
@@ -641,6 +674,15 @@ proc runApp*(ops: AppOps) =
         settings.subRows = clamp(tuning.subRows, 5, 7)
         saveSettings(settings)
         adoptAiSettings(settings.ai),   # re-applies the view options
+      getNetwork: proc (): Network =
+        Network(feedTimeoutSec: settings.feedTimeoutSec, parallelRequests: settings.parallelRequests,
+                userAgent: settings.userAgent, proxy: settings.proxy),
+      onNetwork: proc (network: Network) =   # the System tab (OK); applies from the next refresh
+        settings.feedTimeoutSec = clamp(network.feedTimeoutSec, 3, 120)
+        settings.parallelRequests = clamp(network.parallelRequests, 1, 16)
+        settings.userAgent = if network.userAgent.strip().len > 0: network.userAgent.strip() else: DefaultUserAgent
+        settings.proxy = network.proxy.strip()
+        saveSettings(settings),
       daemon: DaemonHooks(
         initial: DaemonChoice(useLocal: settings.useDaemon and not settings.daemonRemote, useRemote: settings.daemonRemote,
                               url: settings.daemonUrl, token: settings.daemonToken, insecure: settings.daemonInsecure),

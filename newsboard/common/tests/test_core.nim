@@ -994,6 +994,37 @@ suite "hero text":
     check heroText(h) == "KI-Zeile"
     h.body = "Teaser und deutlich mehr Inhalt"
     check heroText(h) == h.body
+  test "feedBias: a feed's weight lifts or lowers its stories, within 1..10":
+    var board = @[hl("Story A", "1", 5, 1), hl("Story B", "2", 5, 1)]
+    for index in 0 .. 1: board[index].aiDone = true
+    board[0].feedUrl = "fa"; board[1].feedUrl = "fb"
+    check selectView(board, AllTab, 24 * 3600, 3).hero == 0
+    let lifted = selectView(board, AllTab, 24 * 3600, 3, feedBias = {"fb": 2}.toTable)
+    check lifted.hero == 1 and lifted.info[1].effScore == lifted.info[0].effScore + 2
+    board[0].score = 10
+    check selectView(board, AllTab, 24 * 3600, 3, feedBias = {"fa": 2}.toTable).info[0].effScore == 10   # clamped
+    board[1].score = 1
+    check selectView(board, AllTab, 24 * 3600, 3, feedBias = {"fb": -2}.toTable).info[1].effScore >= 1
+  test "localSummary: first sentence of a long teaser, abbreviations do not end it, short teasers stay as they are":
+    var h = hl("A", "http://a")
+    h.summary = "Kurzer Teaser. Zweiter Satz."
+    check localSummary(h) == ""                                  # fits as it is
+    h.summary = "Dr. Müller sagte z. B. am Montag, die Lage sei ernst. " & "Weitere Details folgen später im Verlauf des Tages, wenn alle Zahlen vorliegen und geprüft wurden, hieß es."
+    check localSummary(h) == "Dr. Müller sagte z. B. am Montag, die Lage sei ernst."
+    h.summary = "Ein sehr langer Satz ohne Ende " & "wort ".repeat(40)
+    let cut = localSummary(h, 60)
+    check cut.len <= 63 and cut.endsWith("...") and cut.startsWith("Ein sehr langer Satz")
+    h.summary = ""; h.body = "Aus dem Volltext. " & "x".repeat(200)
+    check localSummary(h) == "Aus dem Volltext."
+    h.body = ""
+    check localSummary(h) == ""
+  test "heroText and tooltipText shorten a long unrated teaser to its first sentence":
+    var h = hl("A", "http://a")
+    h.summary = "Erster Satz der Meldung. " & "Und danach kommt viel Text. ".repeat(30)
+    check heroText(h) == "Erster Satz der Meldung."
+    check tooltipText(h) == "Erster Satz der Meldung."
+    h.aiSummary = "KI-Zeile"
+    check tooltipText(h) == "KI-Zeile"
 
 suite "hero image":
   test "imageUrl survives the article cache; old cache without it loads":

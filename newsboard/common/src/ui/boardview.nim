@@ -31,78 +31,78 @@ export layout, themecolors, boardtypes, boardstate, boardtext, boarddraw
 proc requestRender*() =
   if gBoard.invalidate != nil: gBoard.invalidate()
 
-proc tipImageUrlOf(s: BoardState): string =
+proc tipImageUrlOf(state: BoardState): string =
   ## The feed picture of the hovered row's article ("" if none).
-  if s.hoverRow >= 0 and s.hoverRow < s.view.rows.len: s.board[s.view.rows[s.hoverRow]].imageUrl else: ""
+  if state.hoverRow >= 0 and state.hoverRow < state.view.rows.len: state.board[state.view.rows[state.hoverRow]].imageUrl else: ""
 
-proc heroImageUrlOf(s: BoardState): string =
+proc heroImageUrlOf(state: BoardState): string =
   ## The hero's picture: its own, else the first one of the story's other publishers.
-  if s.view.hero < 0: return ""
-  if s.board[s.view.hero].imageUrl.len > 0: return s.board[s.view.hero].imageUrl
-  for sourceIndex in s.view.info.getOrDefault(s.view.hero).sourceIdx:
-    if s.board[sourceIndex].imageUrl.len > 0: return s.board[sourceIndex].imageUrl
+  if state.view.hero < 0: return ""
+  if state.board[state.view.hero].imageUrl.len > 0: return state.board[state.view.hero].imageUrl
+  for sourceIndex in state.view.info.getOrDefault(state.view.hero).sourceIdx:
+    if state.board[sourceIndex].imageUrl.len > 0: return state.board[sourceIndex].imageUrl
 
-proc syncHeroImage(s: var BoardState) =
+proc syncHeroImage(state: var BoardState) =
   ## Keeps the picture state in step with the hero: drops the old picture when the hero changed and
   ## starts the download of the new one (one at a time; the image message continues from there).
-  let url = heroImageUrlOf(s)
-  if url != s.heroImageUrl:
-    s.heroImage = DecodedImage()
-    s.heroImageUrl = url
-  if not s.ready or imageBusy(): return
+  let url = heroImageUrlOf(state)
+  if url != state.heroImageUrl:
+    state.heroImage = DecodedImage()
+    state.heroImageUrl = url
+  if not state.ready or imageBusy(): return
   if url.len == 0:   # the feed names no picture: look at the article's own page (once per link)
-    if s.view.hero >= 0:
-      let link = s.board[s.view.hero].link
-      if (link.startsWith("http://") or link.startsWith("https://")) and link notin s.pagesWithoutImage:
-        discard requestPageImage(link, s.wakeTarget, s.imageMsg)
+    if state.view.hero >= 0:
+      let link = state.board[state.view.hero].link
+      if (link.startsWith("http://") or link.startsWith("https://")) and link notin state.pagesWithoutImage:
+        discard requestPageImage(link, state.wakeTarget, state.imageMsg)
     return
-  if s.heroImage.width > 0 or url in s.failedImages: return
-  discard requestImage(url, s.wakeTarget, s.imageMsg)
+  if state.heroImage.width > 0 or url in state.failedImages: return
+  discard requestImage(url, state.wakeTarget, state.imageMsg)
 
-proc syncTipImage(s: var BoardState) =
+proc syncTipImage(state: var BoardState) =
   ## Fetches the hovered row's feed picture for its tooltip (the one image worker is shared with the hero).
-  let url = tipImageUrlOf(s)
-  if url.len == 0 or url in s.tipImages or url in s.failedImages or not s.ready or imageBusy(): return
-  discard requestImage(url, s.wakeTarget, s.imageMsg)
+  let url = tipImageUrlOf(state)
+  if url.len == 0 or url in state.tipImages or url in state.failedImages or not state.ready or imageBusy(): return
+  discard requestImage(url, state.wakeTarget, state.imageMsg)
 
 var recomputeHeld* = false   ## startup sets several view options in a row: one recompute at the end instead of one each
 
-proc recompute*(s: var BoardState, animate = false) =
+proc recompute*(state: var BoardState, animate = false) =
   ## `animate`: new articles arrived - rows that moved glide to their slot, a new one fades in.
   if recomputeHeld: return
-  let wasFading = s.fadeStart != 0 and fadeAlpha(s) < 1
-  let oldKeys = s.rowKeys   # the shown stories' keys (the view's board indices belong to the previous board)
-  s.fadeStart = 0; s.fadeOldValid = false   # the old content's indices may not fit the new board: no crossfade across a recompute
-  s.rowAnimStart = 0; s.rowFrom.setLen(0)
-  let lock = s.heroLocks.getOrDefault(s.activeTab)
-  s.view = selectView(s.board, s.activeTab, s.heroMaxAgeSecs, s.subRows, minScore = s.minScore,
-                      lock = lock, holdSeconds = s.heroHoldSeconds, breakScore = s.heroBreakScore,
-                      heroAgePenalty = s.heroAgePenalty,
-                      dismissed = s.dismissed, preferred = s.preferredCategories, avoided = s.avoidedCategories,
-                      excluded = s.excludedTerms,
-                      interest = s.interest, ratingModel = s.ratingModel)
-  recordScores(s.trend, s.view.leadScores)
-  if s.expandedHeroKey != s.view.heroKey: s.expandedHeroKey = ""
-  if s.view.heroKey.len == 0: s.heroLocks.del(s.activeTab)
-  elif s.view.heroKey != lock.key:   # a new hero: its hold time starts now
-    s.heroLocks[s.activeTab] = HeroLock(key: s.view.heroKey, since: getTime())
-  s.regions = computeRegions(s.width.float32, s.height.float32, s.subRows)
-  s.rowKeys = s.view.rows.mapIt(trendKey(s.board[it]))
-  if animate and not wasFading and oldKeys.len > 0 and s.rowKeys.len > 0:
+  let wasFading = state.fadeStart != 0 and fadeAlpha(state) < 1
+  let oldKeys = state.rowKeys   # the shown stories' keys (the view's board indices belong to the previous board)
+  state.fadeStart = 0; state.fadeOldValid = false   # the old content's indices may not fit the new board: no crossfade across a recompute
+  state.rowAnimStart = 0; state.rowFrom.setLen(0)
+  let lock = state.heroLocks.getOrDefault(state.activeTab)
+  state.view = selectView(state.board, state.activeTab, state.heroMaxAgeSecs, state.subRows, minScore = state.minScore,
+                      lock = lock, holdSeconds = state.heroHoldSeconds, breakScore = state.heroBreakScore,
+                      heroAgePenalty = state.heroAgePenalty,
+                      dismissed = state.dismissed, preferred = state.preferredCategories, avoided = state.avoidedCategories,
+                      excluded = state.excludedTerms,
+                      interest = state.interest, ratingModel = state.ratingModel, feedBias = state.feedBias)
+  recordScores(state.trend, state.view.leadScores)
+  if state.expandedHeroKey != state.view.heroKey: state.expandedHeroKey = ""
+  if state.view.heroKey.len == 0: state.heroLocks.del(state.activeTab)
+  elif state.view.heroKey != lock.key:   # a new hero: its hold time starts now
+    state.heroLocks[state.activeTab] = HeroLock(key: state.view.heroKey, since: getTime())
+  state.regions = computeRegions(state.width.float32, state.height.float32, state.subRows)
+  state.rowKeys = state.view.rows.mapIt(trendKey(state.board[it]))
+  if animate and not wasFading and oldKeys.len > 0 and state.rowKeys.len > 0:
     var changed = false
-    for rowPos, key in s.rowKeys:
+    for rowPos, key in state.rowKeys:
       let was = oldKeys.find(key)
-      s.rowFrom.add(was)
+      state.rowFrom.add(was)
       if was != rowPos: changed = true
     if changed:
-      s.rowAnimStart = nowTicks()
-      if s.startRowAnim != nil: s.startRowAnim()
-    else: s.rowFrom.setLen(0)
-  syncHeroImage(s)
+      state.rowAnimStart = nowTicks()
+      if state.startRowAnim != nil: state.startRowAnim()
+    else: state.rowFrom.setLen(0)
+  syncHeroImage(state)
 
-proc onSize*(s: var BoardState, width, height: int32) =
-  s.width = width; s.height = height
-  recompute(s)
+proc onSize*(state: var BoardState, width, height: int32) =
+  state.width = width; state.height = height
+  recompute(state)
   requestRender()
 
 proc setBoard*(board: seq[Headline]) =
@@ -130,6 +130,11 @@ proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int
   gBoard.heroHoldSeconds = heroHoldHours * 3600
   gBoard.heroBreakScore = heroBreakScore
   gBoard.heroAgePenalty = heroAgePenaltyPct.float / 100.0
+  recompute(gBoard)
+  requestRender()
+
+proc setFeedBias*(bias: Table[string, int]) =
+  gBoard.feedBias = bias
   recompute(gBoard)
   requestRender()
 
@@ -163,12 +168,12 @@ proc setWindowOpacity*(percent: int) =
 
 const OpacityStep* = 5   ## percent per wheel notch
 
-proc stepOpacity*(s: var BoardState, notches: int) =
+proc stepOpacity*(state: var BoardState, notches: int) =
   ## Ctrl + mouse wheel: up = more opaque, down = more transparent; the result is handed on for saving.
-  let percent = clamp(s.opacityPct + notches * OpacityStep, MinWindowOpacity, 100)
-  if percent == s.opacityPct: return
+  let percent = clamp(state.opacityPct + notches * OpacityStep, MinWindowOpacity, 100)
+  if percent == state.opacityPct: return
   setWindowOpacity(percent)
-  if not s.onOpacity.isNil: s.onOpacity(percent)
+  if not state.onOpacity.isNil: state.onOpacity(percent)
 
 proc setThemeMode*(mode: ThemeMode) =
   ## Live change of the colour scheme (dark / light / follow the system) of the main window; dialogs opened
@@ -178,154 +183,154 @@ proc setThemeMode*(mode: ThemeMode) =
   inc gBoard.themeGen
   requestRender()
 
-proc refreshPalette*(s: var BoardState) =
+proc refreshPalette*(state: var BoardState) =
   ## The system theme may have changed ("auto" follows it).
-  let newPalette = resolvePalette().withOpacity(s.opacityPct)
-  if newPalette != s.palette:
-    s.palette = newPalette
-    inc s.themeGen
+  let newPalette = resolvePalette().withOpacity(state.opacityPct)
+  if newPalette != state.palette:
+    state.palette = newPalette
+    inc state.themeGen
     requestRender()
 
-proc initBoard*(s: var BoardState, width, height: int32, onTop: bool, opacityPct: int) =
+proc initBoard*(state: var BoardState, width, height: int32, onTop: bool, opacityPct: int) =
   ## Start values before the platform creates its window.
-  s.opacityPct = clamp(opacityPct, MinWindowOpacity, 100)
-  s.palette = resolvePalette().withOpacity(s.opacityPct)
-  s.hoverTab = -1; s.hoverRow = -1; s.hoverSource = -1; s.hoverTrend = -1; s.hoverAuthor = -1
-  s.activeTab = AllTab
-  s.tabs = @[AllTab]
-  s.subRows = 6
-  s.heroMaxAgeSecs = 24 * 3600
-  s.heroAgePenalty = HeroAgePenaltyPerHour
-  s.alwaysOnTop = onTop
-  s.width = width; s.height = height
+  state.opacityPct = clamp(opacityPct, MinWindowOpacity, 100)
+  state.palette = resolvePalette().withOpacity(state.opacityPct)
+  state.hoverTab = -1; state.hoverRow = -1; state.hoverSource = -1; state.hoverTrend = -1; state.hoverAuthor = -1
+  state.activeTab = AllTab
+  state.tabs = @[AllTab]
+  state.subRows = 6
+  state.heroMaxAgeSecs = 24 * 3600
+  state.heroAgePenalty = HeroAgePenaltyPerHour
+  state.alwaysOnTop = onTop
+  state.width = width; state.height = height
 
 # ---------------------------------------------------------------- input
 
-proc hitTest*(s: BoardState, x, y: float32): Hit =
+proc hitTest*(state: BoardState, x, y: float32): Hit =
   result = (-1, -1, -1, false, false, false, false, -1, -1)
-  if s.regions.gearBtn.contains(x, y): result.gear = true; return
-  if s.regions.closeBtn.contains(x, y): result.close = true; return
+  if state.regions.gearBtn.contains(x, y): result.gear = true; return
+  if state.regions.closeBtn.contains(x, y): result.close = true; return
   if y < TabBarH:
-    for tabPos, tabRect in s.tabRects:
+    for tabPos, tabRect in state.tabRects:
       if tabRect.contains(x, y): result.tab = tabPos; return
     return
-  if s.view.hero >= 0 and s.regions.hero.contains(x, y):
+  if state.view.hero >= 0 and state.regions.hero.contains(x, y):
     result.hero = true
-    if s.heroTrendRect.contains(x, y): result.trend = 0
-    for authorPos, authorRect in s.authorRects:
+    if state.heroTrendRect.contains(x, y): result.trend = 0
+    for authorPos, authorRect in state.authorRects:
       if authorRect.contains(x, y): result.author = authorPos; return
-    if s.heroPill.contains(x, y): result.pill = true
+    if state.heroPill.contains(x, y): result.pill = true
     else:
-      for sourcePos, sourceRect in s.sourceRects:
+      for sourcePos, sourceRect in state.sourceRects:
         if sourceRect.contains(x, y): result.source = sourcePos; break
     return
-  let row = rowAt(s.regions, x, y)
-  if row >= 0 and row < s.view.rows.len:
+  let row = rowAt(state.regions, x, y)
+  if row >= 0 and row < state.view.rows.len:
     result.row = row
-    if row < s.rowTrendRects.len and s.rowTrendRects[row].contains(x, y): result.trend = row + 1
+    if row < state.rowTrendRects.len and state.rowTrendRects[row].contains(x, y): result.trend = row + 1
 
-proc isDragZone*(s: BoardState, x, y: float32): bool =
+proc isDragZone*(state: BoardState, x, y: float32): bool =
   ## Empty tab-bar space and the status bar move the window.
-  let hit = hitTest(s, x, y)
-  (y < TabBarH and hit.tab < 0 and not hit.close and not hit.gear) or y >= s.regions.status.y
+  let hit = hitTest(state, x, y)
+  (y < TabBarH and hit.tab < 0 and not hit.close and not hit.gear) or y >= state.regions.status.y
 
-proc isHot*(s: BoardState): bool =
+proc isHot*(state: BoardState): bool =
   ## The pointer is on something clickable (hand cursor).
-  s.hoverTab >= 0 or s.hoverRow >= 0 or s.hoverHero or s.hoverClose or s.hoverGear or s.hoverPill or s.hoverSource >= 0 or
-    s.hoverAuthor >= 0
+  state.hoverTab >= 0 or state.hoverRow >= 0 or state.hoverHero or state.hoverClose or state.hoverGear or state.hoverPill or state.hoverSource >= 0 or
+    state.hoverAuthor >= 0
 
-proc updateHover*(s: var BoardState, x, y: float32) =
-  let hit = hitTest(s, x, y)
-  if hit.row != s.hoverRow or hit.trend != s.hoverTrend:   # another row or arrow: its tooltip starts over
-    s.tipVisible = false
-    if s.setTipTimer != nil:
-      s.setTipTimer(false)
-      if hit.row >= 0 or hit.trend >= 0: s.setTipTimer(true)
-  if hit.tab != s.hoverTab or hit.row != s.hoverRow or hit.hero != s.hoverHero or hit.close != s.hoverClose or
-     hit.gear != s.hoverGear or hit.pill != s.hoverPill or hit.source != s.hoverSource or hit.trend != s.hoverTrend or
-     hit.author != s.hoverAuthor:
-    s.hoverTab = hit.tab; s.hoverRow = hit.row; s.hoverHero = hit.hero; s.hoverClose = hit.close
-    s.hoverGear = hit.gear; s.hoverPill = hit.pill; s.hoverSource = hit.source; s.hoverTrend = hit.trend
-    s.hoverAuthor = hit.author
-    syncTipImage(s)   # a hovered row's picture starts downloading during the tooltip delay
+proc updateHover*(state: var BoardState, x, y: float32) =
+  let hit = hitTest(state, x, y)
+  if hit.row != state.hoverRow or hit.trend != state.hoverTrend:   # another row or arrow: its tooltip starts over
+    state.tipVisible = false
+    if state.setTipTimer != nil:
+      state.setTipTimer(false)
+      if hit.row >= 0 or hit.trend >= 0: state.setTipTimer(true)
+  if hit.tab != state.hoverTab or hit.row != state.hoverRow or hit.hero != state.hoverHero or hit.close != state.hoverClose or
+     hit.gear != state.hoverGear or hit.pill != state.hoverPill or hit.source != state.hoverSource or hit.trend != state.hoverTrend or
+     hit.author != state.hoverAuthor:
+    state.hoverTab = hit.tab; state.hoverRow = hit.row; state.hoverHero = hit.hero; state.hoverClose = hit.close
+    state.hoverGear = hit.gear; state.hoverPill = hit.pill; state.hoverSource = hit.source; state.hoverTrend = hit.trend
+    state.hoverAuthor = hit.author
+    syncTipImage(state)   # a hovered row's picture starts downloading during the tooltip delay
     requestRender()
 
-proc showTip*(s: var BoardState) =
+proc showTip*(state: var BoardState) =
   ## The tooltip delay timer fired: show the row's (or arrow's) tooltip if the pointer is still on it.
-  if s.hoverRow >= 0 or s.hoverTrend >= 0:
-    s.tipVisible = true
+  if state.hoverRow >= 0 or state.hoverTrend >= 0:
+    state.tipVisible = true
     requestRender()
 
-proc openArticle(s: BoardState, article: Headline) =
-  if s.openUrl != nil: activateArticle(article, s.openUrl, s.onArticleClick)
+proc openArticle(state: BoardState, article: Headline) =
+  if state.openUrl != nil: activateArticle(article, state.openUrl, state.onArticleClick)
 
-proc showTab(s: var BoardState, tab: string) =
+proc showTab(state: var BoardState, tab: string) =
   ## Switches tabs. An author page lives only while it is the active tab: leaving it removes its tab.
   var tabs: seq[string]
-  for existing in s.tabs:
+  for existing in state.tabs:
     if not existing.isAuthorTab or existing == tab: tabs.add(existing)
-    else: s.heroLocks.del(existing)
+    else: state.heroLocks.del(existing)
   if tab.isAuthorTab and tab notin tabs: tabs.insert(tab, 1)   # right after "Alle", as tabNames places it
-  s.tabs = tabs
-  s.activeTab = tab
-  let previousView = s.view   # crossfade: the old content stays drawn (fading out) while the new one fades in
-  let previousImage = s.heroImage
-  let previousImageUrl = s.heroImageUrl
-  recompute(s)
-  s.fadeOld = previousView; s.fadeOldImage = previousImage; s.fadeOldImageUrl = previousImageUrl
-  s.fadeOldValid = previousView.hero >= 0 or previousView.rows.len > 0
-  s.fadeStart = nowTicks()
-  if s.startFade != nil: s.startFade()
+  state.tabs = tabs
+  state.activeTab = tab
+  let previousView = state.view   # crossfade: the old content stays drawn (fading out) while the new one fades in
+  let previousImage = state.heroImage
+  let previousImageUrl = state.heroImageUrl
+  recompute(state)
+  state.fadeOld = previousView; state.fadeOldImage = previousImage; state.fadeOldImageUrl = previousImageUrl
+  state.fadeOldValid = previousView.hero >= 0 or previousView.rows.len > 0
+  state.fadeStart = nowTicks()
+  if state.startFade != nil: state.startFade()
   requestRender()
 
-proc openAuthor*(s: var BoardState, name: string) =
+proc openAuthor*(state: var BoardState, name: string) =
   ## Opens the author page of `name`: a tab with every article of that person on the board.
-  if name.len > 0: showTab(s, authorTab(name))
+  if name.len > 0: showTab(state, authorTab(name))
 
-proc clickAt*(s: var BoardState, x, y: float32) =
+proc clickAt*(state: var BoardState, x, y: float32) =
   ## A completed left click (button released without dragging the window).
-  s.tipVisible = false
-  let hit = hitTest(s, x, y)
+  state.tipVisible = false
+  let hit = hitTest(state, x, y)
   if hit.gear:
-    if s.onGear != nil: s.onGear()
+    if state.onGear != nil: state.onGear()
   elif hit.close:
-    if s.onQuit != nil: s.onQuit()
-  elif hit.tab >= 0 and hit.tab < s.tabs.len:
-    let tab = s.tabs[hit.tab]
+    if state.onQuit != nil: state.onQuit()
+  elif hit.tab >= 0 and hit.tab < state.tabs.len:
+    let tab = state.tabs[hit.tab]
     # a click on the open author page closes it (its label carries the "×")
-    showTab(s, if tab.isAuthorTab and tab == s.activeTab: AllTab else: tab)
-  elif hit.author >= 0 and hit.author < s.authorTargets.len:
-    openAuthor(s, s.authorTargets[hit.author])
+    showTab(state, if tab.isAuthorTab and tab == state.activeTab: AllTab else: tab)
+  elif hit.author >= 0 and hit.author < state.authorTargets.len:
+    openAuthor(state, state.authorTargets[hit.author])
   elif hit.pill:   # fold the hero's other sources in or out
-    s.expandedHeroKey = if s.expandedHeroKey == s.view.heroKey: "" else: s.view.heroKey
+    state.expandedHeroKey = if state.expandedHeroKey == state.view.heroKey: "" else: state.view.heroKey
     requestRender()
-  elif hit.source >= 0 and hit.source < s.sourceTargets.len:
-    openArticle(s, s.board[s.sourceTargets[hit.source]])
-  elif hit.hero and s.view.hero >= 0:
-    openArticle(s, s.board[s.view.hero])
+  elif hit.source >= 0 and hit.source < state.sourceTargets.len:
+    openArticle(state, state.board[state.sourceTargets[hit.source]])
+  elif hit.hero and state.view.hero >= 0:
+    openArticle(state, state.board[state.view.hero])
   elif hit.row >= 0:
-    openArticle(s, s.board[s.view.rows[hit.row]])
+    openArticle(state, state.board[state.view.rows[hit.row]])
 
-proc articleAt*(s: BoardState, x, y: float32): int =
+proc articleAt*(state: BoardState, x, y: float32): int =
   ## Board index of the article under the point (hero or row), -1 if none.
-  let hit = hitTest(s, x, y)
-  if hit.hero and s.view.hero >= 0: s.view.hero
-  elif hit.row >= 0 and hit.row < s.view.rows.len: s.view.rows[hit.row]
+  let hit = hitTest(state, x, y)
+  if hit.hero and state.view.hero >= 0: state.view.hero
+  elif hit.row >= 0 and hit.row < state.view.rows.len: state.view.rows[hit.row]
   else: -1
 
-proc menuEntries*(s: BoardState, target: int): seq[MenuEntry] =
+proc menuEntries*(state: BoardState, target: int): seq[MenuEntry] =
   ## The context menu. `target` = board index of the article under the cursor (-1 = none): adds the feedback entries.
   if target >= 0:
     result.add MenuEntry(command: mcSave, label: tr("Save – more like this"))
     result.add MenuEntry(command: mcDismiss, label: tr("Hide – less like this"))
-    let names = authorNames(s.board[target].author)
+    let names = authorNames(state.board[target].author)
     for namePos in 0 ..< min(names.len, MaxMenuAuthors):
-      if authorTab(names[namePos]) != s.activeTab:
+      if authorTab(names[namePos]) != state.activeTab:
         result.add MenuEntry(command: MenuCommand(ord(mcAuthor1) + namePos), label: trf("Articles by {0}", names[namePos]))
     result.add MenuEntry(separator: true)
   result.add MenuEntry(command: mcRefresh, label: tr("Refresh now"))
-  if not s.noAlwaysOnTop:
-    result.add MenuEntry(command: mcToggleTop, label: tr("Always on top"), checked: s.alwaysOnTop)
+  if not state.noAlwaysOnTop:
+    result.add MenuEntry(command: mcToggleTop, label: tr("Always on top"), checked: state.alwaysOnTop)
   result.add MenuEntry(separator: true)
   result.add MenuEntry(command: mcSettings, label: tr("Settings…"))
   result.add MenuEntry(command: mcOpenFeeds, label: tr("Open feeds.json"))
@@ -333,62 +338,62 @@ proc menuEntries*(s: BoardState, target: int): seq[MenuEntry] =
   result.add MenuEntry(separator: true)
   result.add MenuEntry(command: mcQuit, label: tr("Quit"))
 
-proc runMenuCommand*(s: var BoardState, command: MenuCommand, target: int) =
+proc runMenuCommand*(state: var BoardState, command: MenuCommand, target: int) =
   template call(callback: proc ()) =
     if not callback.isNil: callback()
   case command
-  of mcRefresh: call(s.onRefresh)
-  of mcToggleTop: call(s.onToggleTop)
-  of mcSettings: call(s.onGear)
+  of mcRefresh: call(state.onRefresh)
+  of mcToggleTop: call(state.onToggleTop)
+  of mcSettings: call(state.onGear)
   of mcSave, mcDismiss:
-    if target >= 0 and target < s.board.len and not s.onSignal.isNil:
-      s.onSignal(s.board[target], if command == mcSave: skSave else: skDismiss)
+    if target >= 0 and target < state.board.len and not state.onSignal.isNil:
+      state.onSignal(state.board[target], if command == mcSave: skSave else: skDismiss)
   of mcAuthor1, mcAuthor2, mcAuthor3:
-    if target >= 0 and target < s.board.len:
-      let names = authorNames(s.board[target].author)
+    if target >= 0 and target < state.board.len:
+      let names = authorNames(state.board[target].author)
       let namePos = ord(command) - ord(mcAuthor1)
-      if namePos < names.len: openAuthor(s, names[namePos])
-  of mcOpenFeeds: call(s.onOpenFeeds)
-  of mcOpenSettings: call(s.onOpenSettings)
-  of mcQuit: call(s.onQuit)
+      if namePos < names.len: openAuthor(state, names[namePos])
+  of mcOpenFeeds: call(state.onOpenFeeds)
+  of mcOpenSettings: call(state.onOpenSettings)
+  of mcQuit: call(state.onQuit)
 
-proc handleImageDone*(s: var BoardState) =
+proc handleImageDone*(state: var BoardState) =
   ## The image worker has a result: store the decoded picture (hero or the hovered row's) or note the failure.
   let (ready, outcome) = pollImage()
   if not ready: return
   if outcome.pageUrl.len > 0:   # answer of a page lookup
-    if outcome.pageImageUrl.len > 0 and not s.onPageImage.isNil:
-      s.onPageImage(outcome.pageUrl, outcome.pageImageUrl)   # sets the url on the board; the picture follows
+    if outcome.pageImageUrl.len > 0 and not state.onPageImage.isNil:
+      state.onPageImage(outcome.pageUrl, outcome.pageImageUrl)   # sets the url on the board; the picture follows
     else:
-      s.pagesWithoutImage.incl(outcome.pageUrl)
+      state.pagesWithoutImage.incl(outcome.pageUrl)
   elif outcome.path.len == 0:
-    s.failedImages.incl(outcome.url)
-  elif outcome.url == s.heroImageUrl and s.decodeImage != nil:   # (the hero may have changed while it downloaded)
-    s.heroImage = s.decodeImage(outcome.path, HeroImageWidth, HeroImageHeight)
-    if s.heroImage.width == 0: s.failedImages.incl(outcome.url)
-  if outcome.pageUrl.len == 0 and outcome.path.len > 0 and outcome.url == tipImageUrlOf(s) and
-     outcome.url notin s.tipImages and s.decodeImage != nil:   # the hovered row's picture for its tooltip
-    if s.tipImages.len >= MaxTipImages:
-      s.tipImages.clear()
-    let decoded = s.decodeImage(outcome.path, TipImageWidth, TipImageHeight)
-    if decoded.width > 0: s.tipImages[outcome.url] = decoded
-    else: s.failedImages.incl(outcome.url)
-  syncHeroImage(s)   # next picture, if the hero moved on
-  syncTipImage(s)
+    state.failedImages.incl(outcome.url)
+  elif outcome.url == state.heroImageUrl and state.decodeImage != nil:   # (the hero may have changed while it downloaded)
+    state.heroImage = state.decodeImage(outcome.path, HeroImageWidth, HeroImageHeight)
+    if state.heroImage.width == 0: state.failedImages.incl(outcome.url)
+  if outcome.pageUrl.len == 0 and outcome.path.len > 0 and outcome.url == tipImageUrlOf(state) and
+     outcome.url notin state.tipImages and state.decodeImage != nil:   # the hovered row's picture for its tooltip
+    if state.tipImages.len >= MaxTipImages:
+      state.tipImages.clear()
+    let decoded = state.decodeImage(outcome.path, TipImageWidth, TipImageHeight)
+    if decoded.width > 0: state.tipImages[outcome.url] = decoded
+    else: state.failedImages.incl(outcome.url)
+  syncHeroImage(state)   # next picture, if the hero moved on
+  syncTipImage(state)
   requestRender()
 
-proc handleUiEvent*(s: var BoardState, event: UiEvent): bool =
+proc handleUiEvent*(state: var BoardState, event: UiEvent): bool =
   ## Worker results that only need the matching callback of newsboard.nim. False = not one of these events.
   template call(callback: proc ()) =
     if not callback.isNil: callback()
   result = true
   case event
   of ueNone: result = false
-  of ueFetchDone: call(s.onFetchDone)
-  of ueAiDone: call(s.onAiDone)
-  of ueEmbedDone: call(s.onEmbedDone)
-  of ueImageDone: handleImageDone(s)
-  of ueTopicsDone: call(s.onTopicsDone)
-  of ueFeedLink: call(s.onFeedLink)
-  of ueDaemonRead: call(s.onDaemonRead)
-  of ueMergeStep: call(s.onMergeStep)
+  of ueFetchDone: call(state.onFetchDone)
+  of ueAiDone: call(state.onAiDone)
+  of ueEmbedDone: call(state.onEmbedDone)
+  of ueImageDone: handleImageDone(state)
+  of ueTopicsDone: call(state.onTopicsDone)
+  of ueFeedLink: call(state.onFeedLink)
+  of ueDaemonRead: call(state.onDaemonRead)
+  of ueMergeStep: call(state.onMergeStep)

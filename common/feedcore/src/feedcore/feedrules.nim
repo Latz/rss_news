@@ -6,12 +6,14 @@ type
   FeedRow* = object
     url*, name*, category*: string   ## category is not shown, it is carried through unchanged
     enabled*: bool
+    refreshMinutes*, weight*: int   ## per-feed options of programs that offer them (0 = default); carried through unchanged
 
   FeedTexts* = object
     ## Everything the editor says; the defaults are English, a program with translations fills in its own.
     noValidFeed*, noConnection*, notFound*, serverAnswers*, couldNotCheck*, errorPrefix*: string
     notAdded*, invalidOrDuplicate*, checking*, found*: string
     noFeeds*, add*, addHelp*: string
+    minutesLabel*, weightLabel*: string   ## the per-feed options line (FeedEditor.showOptions)
 
 proc defaultFeedTexts*(): FeedTexts =
   FeedTexts(noValidFeed: "No valid RSS/Atom feed at this address.",
@@ -22,6 +24,7 @@ proc defaultFeedTexts*(): FeedTexts =
             invalidOrDuplicate: "Not a valid http(s) address – or the feed is already in the list.",
             checking: "Checking feed …", found: "Feed found (“{0}”) – applies with OK.",
             noFeeds: "No feeds – at least one is needed.", add: "Add",
+            minutesLabel: "Refresh every (min, 0 = default)", weightLabel: "Weight",
             addHelp: "Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK.")
 
 proc feedNameFromUrl*(url: string): string =

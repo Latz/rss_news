@@ -1,8 +1,9 @@
 ## Pure view logic (no Win32): which article is the hero, which fill the
 ## compact rows, the window regions, hit-testing and relative timestamps.
 
-import std/[times, algorithm, unicode, tables, sets, math, sequtils]
+import std/[times, algorithm, unicode, tables, sets, math, sequtils, strutils]
 import ../model, ../config, ../dedup, ../localrank, ../i18n
+from ../ai/aiprompt import clip
 
 type
   Box* = object
@@ -80,12 +81,29 @@ proc inTab(headline: Headline, tab: string): bool =
 
 const HeroTextMaxChars* = 500   # most characters of article text the hero shows
 
+const Abbreviations = ["z", "b", "d", "h", "u", "a", "dr", "prof", "nr", "bzw", "ca", "usw", "vs", "st", "hr", "fr", "mr", "mrs", "no"]
+
+proc localSummary*(headline: Headline, maxChars = 140): string =
+  ## One-line stand-in for the AI summary: the first sentence of a teaser that is longer than `maxChars`
+  ## (cut on a word boundary when still too long). "" when the teaser is empty or short enough to show as it is.
+  let text = strutils.splitWhitespace(if headline.summary.len > 0: headline.summary else: headline.body).join(" ")
+  if text.len <= maxChars: return ""
+  var firstEnd = text.len
+  for pos in 0 ..< text.len - 1:
+    if text[pos] notin {'.', '!', '?'} or text[pos + 1] != ' ': continue
+    var wordStart = pos
+    while wordStart > 0 and (text[wordStart - 1].isAlphaAscii or text[wordStart - 1] > ''): dec wordStart
+    if text[pos] == '.' and text[wordStart ..< pos].toLowerAscii in Abbreviations: continue   # "z. B.", "Dr. Müller"
+    firstEnd = pos + 1
+    break
+  clip(text[0 ..< firstEnd], maxChars)
+
 proc heroText*(headline: Headline): string =
   ## Text under the hero headline: the feed's full content when it adds something beyond the
   ## teaser, else the AI's one-liner, else the teaser.
   if headline.body.len > headline.summary.len: headline.body
   elif headline.aiSummary.len > 0: headline.aiSummary
-  else: headline.summary
+  else: (let local = localSummary(headline, HeroTextMaxChars); if local.len > 0: local else: headline.summary)
 
 proc tooltipSources*(headline: Headline, info: ClusterInfo): seq[string] =
   ## Source names for the row tooltip: the row's own source first, then the other publishers of the story.
@@ -97,7 +115,7 @@ proc tooltipSources*(headline: Headline, info: ClusterInfo): seq[string] =
 proc tooltipText*(headline: Headline): string =
   ## Short text for the row tooltip: the AI's one-liner, else the feed teaser, else the full content.
   if headline.aiSummary.len > 0: headline.aiSummary
-  elif headline.summary.len > 0: headline.summary
+  elif headline.summary.len > 0: (let local = localSummary(headline); if local.len > 0: local else: headline.summary)
   else: headline.body
 
 const
@@ -150,7 +168,8 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
                  dismissed: HashSet[string] = initHashSet[string](),
                  preferred: seq[string] = @[], avoided: seq[string] = @[], excluded: seq[string] = @[],
                  interest: InterestProfile = InterestProfile(),
-                 ratingModel: RatingModel = RatingModel()): View =
+                 ratingModel: RatingModel = RatingModel(),
+                 feedBias: Table[string, int] = initTable[string, int]()): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
   ## hero = most important story (effective AI score minus an age penalty after FreshHours, then recency) among those
   ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
@@ -195,6 +214,8 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
                                                  predictBase(ratingModel, headline)) + interestBonus(interest, headline) +
                                  editorialBonus(headline, now) + burstBonus(headline, (now - storyInfo.latest).inSeconds),
                                  1, HeuristicMaxScore)   # learned base + the reader's own interests
+    let bias = feedBias.getOrDefault(headline.feedUrl)   # the reader's weight for this feed
+    if bias != 0: storyInfo.effScore = clamp(storyInfo.effScore + bias, 1, if headline.aiDone or headline.score > 0: 10 else: HeuristicMaxScore)
     clusterInfo[boardIndex] = storyInfo
 
   let authorPage = tab.isAuthorTab

@@ -22,6 +22,7 @@ const
 type FeedRowWidgets = ref object
   box, enabled, name, url: pointer
   category: string
+  refreshMinutes, weight: int   # per-feed options: no widgets on Linux, carried through unchanged
 
 var gSettingsOpen: bool
 
@@ -50,9 +51,10 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
   var rows: seq[FeedRowWidgets]
   proc feedDefs(): seq[FeedDef] =
     for row in rows:
-      result.add FeedDef(url: textOf(row.url), name: textOf(row.name), category: row.category, enabled: isActive(row.enabled))
+      result.add FeedDef(url: textOf(row.url), name: textOf(row.name), category: row.category, enabled: isActive(row.enabled),
+                           refreshMinutes: row.refreshMinutes, weight: row.weight)
   proc addRowWidgets(feed: FeedDef, atTop = false) =
-    let row = FeedRowWidgets(category: feed.category)
+    let row = FeedRowWidgets(category: feed.category, refreshMinutes: feed.refreshMinutes, weight: feed.weight)
     row.box = hbox(6)
     row.enabled = newCheck("", feed.enabled)
     row.name = newEntry(feed.name)
