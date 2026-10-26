@@ -2,8 +2,8 @@ import unittest2
 import std/[strutils, sequtils, algorithm]
 import newsgist/[tokenizer, scorer, pruner, gist, htmltext]
 
-proc sents(t: string): seq[string] =
-  for sp in splitSentences(t): result.add t[sp]
+proc sents(text: string): seq[string] =
+  for span in splitSentences(text): result.add text[span]
 
 const Article = """Die Bundesregierung hat am Montag ein neues Klimapaket beschlossen. Das Paket sieht Investitionen von 3.5 Milliarden Euro vor, wie die Redaktion erfuhr. Dr. Müller von der Union kritisierte die Pläne, obwohl er sie zuvor gelobt hatte. Das Klimapaket soll bis 2030 u.a. den Ausbau der Windkraft fördern. Die Opposition spricht von einem Etikettenschwindel.
 
@@ -11,12 +11,12 @@ Am 3. Mai soll der Bundestag über das Klimapaket abstimmen. Laut Berichten rech
 
 suite "tokenizer":
   test "abbreviations, decimals and ordinals do not split":
-    let s = sents(Article)
-    check s.len == 10
-    check s[1].endsWith("erfuhr.")
-    check s[2].startsWith("Dr. Müller")
-    check "u.a." in s[3]
-    check s[5].startsWith("Am 3. Mai")
+    let sentences = sents(Article)
+    check sentences.len == 10
+    check sentences[1].endsWith("erfuhr.")
+    check sentences[2].startsWith("Dr. Müller")
+    check "u.a." in sentences[3]
+    check sentences[5].startsWith("Am 3. Mai")
 
   test "english":
     check sents("Mr. Smith met Dr. Jones. They talked! Was it good? Yes.") ==
@@ -27,9 +27,9 @@ suite "tokenizer":
       @["Schlagzeile ohne Punkt", "Der erste Satz."]
 
   test "spans reproduce source, none empty":
-    for sp in splitSentences(Article):
-      check Article[sp].len > 0
-      check Article[sp] == Article[sp].strip
+    for span in splitSentences(Article):
+      check Article[span].len > 0
+      check Article[span] == Article[span].strip
 
   test "quotes and umlaut capitals":
     check sents("Er sagte: \"Es ist vorbei.\" Österreich gewann.").len == 2
@@ -51,9 +51,9 @@ suite "scorer":
     check a.select(0.1).len == 1
 
   test "half, chronological":
-    let s = a.select(0.5)
-    check s.len == 5
-    check s == s.sorted
+    let selected = a.select(0.5)
+    check selected.len == 5
+    check selected == selected.sorted
 
   test "deterministic":
     check analyze(Article).rank == a.rank
@@ -65,27 +65,27 @@ suite "scorer":
     check a.rank[^1] == weather or a.rank[^2] == weather
 
   test "lead sentence beats an identical later one":
-    let b = analyze("Die Firma baut neue Fabriken in Bayern. " &
+    let otherAnalysis = analyze("Die Firma baut neue Fabriken in Bayern. " &
       "Die Firma baut neue Fabriken in Bayern. Der Himmel ist blau und weit.")
-    check b.scores[0] > b.scores[1]
+    check otherAnalysis.scores[0] > otherAnalysis.scores[1]
 
   test "title overlap lifts a sentence":
-    let t = "Der Hafen wächst schnell im Norden. Die Brücke wurde saniert und neu gestrichen. " &
+    let text = "Der Hafen wächst schnell im Norden. Die Brücke wurde saniert und neu gestrichen. " &
       "Die Werft baut Schiffe für Reedereien aus Asien."
-    let plain = analyze(t)
-    let titled = analyze(t, "Werft baut Schiffe")
+    let plain = analyze(text)
+    let titled = analyze(text, "Werft baut Schiffe")
     check titled.scores[2] > plain.scores[2]
     check titled.scores[0] == plain.scores[0]
-    check analyze(t, "").scores == plain.scores
+    check analyze(text, "").scores == plain.scores
 
   test "paragraph break recorded":
     check a.paraBreak[5]
     check not a.paraBreak[1]
 
   test "empty text":
-    let e = analyze("")
-    check e.select(0.5).len == 0
-    check render(e, 0.5) == ""
+    let empty = analyze("")
+    check empty.select(0.5).len == 0
+    check render(empty, 0.5) == ""
 
 suite "pruner":
   test "attribution clause":
@@ -111,9 +111,9 @@ suite "pruner":
     check pruneSentence("Obwohl es regnete, ja.") == "Obwohl es regnete, ja."
 
   test "extreme slider prunes, mild does not":
-    let a = analyze(Article)
-    check "wie die Redaktion erfuhr" in render(a, 1.0)
-    check "wie die Redaktion erfuhr" notin render(a, 0.3)
+    let analysis = analyze(Article)
+    check "wie die Redaktion erfuhr" in render(analysis, 1.0)
+    check "wie die Redaktion erfuhr" notin render(analysis, 0.3)
 
 suite "htmltext":
   const Page = """<html><head><title>x</title><script>var a = "<p>no</p>";</script></head>

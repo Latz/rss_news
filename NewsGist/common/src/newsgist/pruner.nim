@@ -20,30 +20,30 @@ func startsWithWord(seg, trig: string): bool =
     (seg.len == trig.len or not seg[trig.len].isAlphaAscii)
 
 func isDroppable(segLower: string): bool =
-  for t in Triggers:
-    if segLower.startsWithWord(t):
+  for trigger in Triggers:
+    if segLower.startsWithWord(trigger):
       # attribution openers are only a clause when short ("Laut Berichten, ...")
-      if t in ["laut", "according to"] and wordCount(segLower) > 6: return false
+      if trigger in ["laut", "according to"] and wordCount(segLower) > 6: return false
       return true
   if segLower.startsWithWord("wie") and wordCount(segLower) <= 9:
-    for v in AttributionVerbs:
-      if v in segLower: return true
+    for verb in AttributionVerbs:
+      if verb in segLower: return true
 
-func removeFiller(s: string): string =
-  result = s
-  for f in Fillers:
-    let p = result.toLowerAscii.find(f)   # fillers are ASCII-lowered apart from ä/ö
-    if p >= 0:
-      var e = p + f.len
-      while e < result.len and result[e] in {' ', ','}: inc e
-      var b = p
-      while b > 0 and result[b - 1] in {' ', ','}: dec b
-      result = result[0 ..< b] & (if b > 0: " " else: "") & result[e .. ^1]
+func removeFiller(text: string): string =
+  result = text
+  for filler in Fillers:
+    let position = result.toLowerAscii.find(filler)   # fillers are ASCII-lowered apart from ä/ö
+    if position >= 0:
+      var stop = position + filler.len
+      while stop < result.len and result[stop] in {' ', ','}: inc stop
+      var start = position
+      while start > 0 and result[start - 1] in {' ', ','}: dec start
+      result = result[0 ..< start] & (if start > 0: " " else: "") & result[stop .. ^1]
 
-func capitalizeFirst(s: string): string =
-  if s.len == 0: return s
-  let r = s.runeAt(0)
-  r.toUpper.toUTF8 & s[r.size .. ^1]
+func capitalizeFirst(text: string): string =
+  if text.len == 0: return text
+  let rune = text.runeAt(0)
+  rune.toUpper.toUTF8 & text[rune.size .. ^1]
 
 func pruneSentence*(sent: string): string =
   ## Core backbone of one sentence, or the sentence itself when pruning would
@@ -51,11 +51,11 @@ func pruneSentence*(sent: string): string =
   var body = sent.strip
   let low0 = body.toLowerAscii
   var hit = "wie " in low0
-  for t in Triggers:
-    if t in low0: hit = true; break
+  for trigger in Triggers:
+    if trigger in low0: hit = true; break
   if not hit:
-    for f in Fillers:
-      if f in low0: hit = true; break
+    for filler in Fillers:
+      if filler in low0: hit = true; break
   if not hit: return sent                    # nothing to strip: skip all the work
   var tail = ""                              # terminal punctuation and closers
   while body.len > 0 and body[^1] in {'.', '!', '?', '"', '\'', ')'}:
@@ -75,13 +75,13 @@ func pruneSentence*(sent: string): string =
   segs.add body[cur .. ^1]
 
   var kept: seq[string]
-  for s in segs:
-    if not isDroppable(s.strip.toLowerAscii): kept.add s
+  for segment in segs:
+    if not isDroppable(segment.strip.toLowerAscii): kept.add segment
   if kept.len == 0: return sent              # never drop everything
   var res = removeFiller(kept.join(", ")).strip(chars = {' ', ','})
   # Triggers can also open the sentence without a comma ("Laut Berichten hat ...").
-  for t in ["laut berichten", "according to reports"]:
-    if res.toLowerAscii.startsWithWord(t): res = res[t.len .. ^1].strip(chars = {' ', ','})
+  for trigger in ["laut berichten", "according to reports"]:
+    if res.toLowerAscii.startsWithWord(trigger): res = res[trigger.len .. ^1].strip(chars = {' ', ','})
   if wordCount(res) < 3: return sent
   if res == body: return sent
   capitalizeFirst(res) & tail

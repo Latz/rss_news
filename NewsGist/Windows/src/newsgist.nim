@@ -8,9 +8,9 @@ import winsys
 import newsgist/[repo, gist, scorer, controls]
 import ui/view
 
-proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
+proc DwmSetWindowAttribute(h: HWND, attribute: DWORD, value: pointer, size: DWORD): HRESULT
   {.stdcall, dynlib: "dwmapi.dll", importc.}
-proc SetProcessDpiAwarenessContext(c: HANDLE): WINBOOL {.stdcall, dynlib: "user32.dll", importc.}
+proc SetProcessDpiAwarenessContext(context: HANDLE): WINBOOL {.stdcall, dynlib: "user32.dll", importc.}
 proc GetDpiForWindow(h: HWND): UINT {.stdcall, dynlib: "user32.dll", importc.}
 
 const
@@ -41,13 +41,13 @@ var
 
 initLock(resLock)
 
-proc loInt(v: uint64): int = int(cast[int16](uint16(v and 0xFFFF'u64)))
-proc hiInt(v: uint64): int = int(cast[int16](uint16((v shr 16) and 0xFFFF'u64)))
+proc loInt(value: uint64): int = int(cast[int16](uint16(value and 0xFFFF'u64)))
+proc hiInt(value: uint64): int = int(cast[int16](uint16((value shr 16) and 0xFFFF'u64)))
 
 proc redraw() = InvalidateRect(gHwnd, nil, FALSE)
 
-proc stamp(t: int64): string =
-  if t <= 0: "" else: fromUnix(t).local.format("dd.MM. HH:mm")
+proc stamp(timestamp: int64): string =
+  if timestamp <= 0: "" else: fromUnix(timestamp).local.format("dd.MM. HH:mm")
 
 proc rebuild() =
   ## Refreshes everything the view shows from the current article, text and ratio.
@@ -84,9 +84,9 @@ proc fetchWorker(job: FetchJob) {.thread.} =
 proc startFetch(url: string) =
   if url.len == 0 or url in inflight: return
   inflight.incl url
-  var th = new Thread[FetchJob]
-  createThread(th[], fetchWorker, (url, int(gHwnd)))
-  threads.add th
+  var fetchThread = new Thread[FetchJob]
+  createThread(fetchThread[], fetchWorker, (url, int(gHwnd)))
+  threads.add fetchThread
 
 proc ensureVisible() =
   let visible = rowsVisible()
@@ -121,14 +121,14 @@ proc loadRows() =
     rows = @[]
     loadError = "Cannot read " & matrixPath() & "\n\n" & e.msg
   vm.rows.setLen 0
-  for r in rows:
-    vm.rows.add Row(title: r.title, sub: (if r.domain.len > 0: r.domain & " · " else: "") & stamp(r.publishedAt))
+  for row in rows:
+    vm.rows.add Row(title: row.title, sub: (if row.domain.len > 0: row.domain & " · " else: "") & stamp(row.publishedAt))
   vm.firstRow = 0
   if rows.len > 0: selectArticle(0) else: rebuild()
 
-proc setRatio(r: float) =
-  if r == vm.ratio: return
-  vm.ratio = r
+proc setRatio(ratio: float) =
+  if ratio == vm.ratio: return
+  vm.ratio = ratio
   rebuild()
   redraw()
 
@@ -153,8 +153,8 @@ proc refreshTheme() =
   var flag: DWORD = if darkOn: 1 else: 0
   discard DwmSetWindowAttribute(gHwnd, 20, addr flag, 4)
 
-proc keyOf(vk: int): NavKey =
-  case vk
+proc keyOf(virtualKey: int): NavKey =
+  case virtualKey
   of VK_LEFT: nkLeft
   of VK_RIGHT: nkRight
   of VK_PRIOR: nkPgUp
@@ -166,12 +166,12 @@ proc keyOf(vk: int): NavKey =
   else: nkNone
 
 proc sliderHit(x, y: float32): bool =
-  let g = geom()
-  inBar(y) and x >= g.trackL - 14 * scale and x <= g.trackR + 14 * scale
+  let geometry = geom()
+  inBar(y) and x >= geometry.trackL - 14 * scale and x <= geometry.trackR + 14 * scale
 
 proc ratioFromPointer(x: float32): float =
-  let g = geom()
-  ratioAt(x, g.trackL, g.trackR)
+  let geometry = geom()
+  ratioAt(x, geometry.trackL, geometry.trackR)
 
 proc paint() =
   if not renderView(vm):
@@ -184,7 +184,7 @@ proc paint() =
     vm.bodyScroll = maxScroll
     redraw()
 
-proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
+proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   if gHwnd == 0: gHwnd = h                               # messages arrive during CreateWindowEx already
   case msg
   of WM_PAINT:
@@ -193,10 +193,10 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     return 0
   of WM_ERASEBKGND: return 1
   of WM_SIZE:
-    let w = int(LOWORD(lp))
-    let hh = int(HIWORD(lp))
-    if w > 0 and hh > 0:
-      resizeView(w, hh)
+    let w = int(LOWORD(lParam))
+    let high = int(HIWORD(lParam))
+    if w > 0 and high > 0:
+      resizeView(w, high)
       ensureVisible()
       redraw()
     return 0
@@ -205,19 +205,19 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     return 0
   of WM_LBUTTONDOWN:
     SetFocus(h)
-    let x = float32(loInt(cast[uint64](lp)))
-    let y = float32(hiInt(cast[uint64](lp)))
+    let x = float32(loInt(cast[uint64](lParam)))
+    let y = float32(hiInt(cast[uint64](lParam)))
     if sliderHit(x, y):
       dragging = true
       SetCapture(h)
       setRatio(ratioFromPointer(x))
     elif inList(x, y):
-      let r = rowAt(x, y)
-      if r >= 0 and vm.firstRow + r < rows.len: selectArticle(vm.firstRow + r)
+      let rowIndex = rowAt(x, y)
+      if rowIndex >= 0 and vm.firstRow + rowIndex < rows.len: selectArticle(vm.firstRow + rowIndex)
     return 0
   of WM_MOUSEMOVE:
-    if dragging and (wp and MK_LBUTTON) != 0:
-      setRatio(ratioFromPointer(float32(loInt(cast[uint64](lp)))))
+    if dragging and (wParam and MK_LBUTTON) != 0:
+      setRatio(ratioFromPointer(float32(loInt(cast[uint64](lParam)))))
     return 0
   of WM_LBUTTONUP:
     if dragging:
@@ -225,11 +225,11 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       ReleaseCapture()
     return 0
   of WM_MOUSEWHEEL:
-    var pt = POINT(x: int32(loInt(cast[uint64](lp))), y: int32(hiInt(cast[uint64](lp))))
-    ScreenToClient(h, addr pt)
-    let notches = float(hiInt(uint64(wp))) / 120
-    let x = float32(pt.x)
-    let y = float32(pt.y)
+    var point = POINT(x: int32(loInt(cast[uint64](lParam))), y: int32(hiInt(cast[uint64](lParam))))
+    ScreenToClient(h, addr point)
+    let notches = float(hiInt(uint64(wParam))) / 120
+    let x = float32(point.x)
+    let y = float32(point.y)
     if inBar(y):
       setRatio(ratioForWheel(vm.ratio, notches))
     elif inList(x, y):
@@ -241,21 +241,21 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       redraw()
     return 0
   of WM_KEYDOWN:
-    let key = keyOf(int(wp))
+    let key = keyOf(int(wParam))
     case key
     of nkLeft, nkRight, nkPgUp, nkPgDn, nkHome, nkEnd: setRatio(ratioForKey(vm.ratio, key))
     of nkUp, nkDown: selectArticle(moveSelection(sel, rows.len, key))
     else:
-      if int(wp) == VK_F5: loadRows()
+      if int(wParam) == VK_F5: loadRows()
     return 0
   of WM_SETTINGCHANGE:
     refreshTheme()
     redraw()
     return 0
   of WM_DPICHANGED:
-    setDpiScale(float32(HIWORD(wp)) / 96)
-    let rc = cast[ptr RECT](lp)
-    SetWindowPos(h, 0, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER or SWP_NOACTIVATE)
+    setDpiScale(float32(HIWORD(wParam)) / 96)
+    let rect = cast[ptr RECT](lParam)
+    SetWindowPos(h, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
     redraw()
     return 0
   of WM_DESTROY:
@@ -263,19 +263,19 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     PostQuitMessage(0)
     return 0
   else: discard
-  DefWindowProcW(h, msg, wp, lp)
+  DefWindowProcW(h, msg, wParam, lParam)
 
 proc main() =
   discard SetProcessDpiAwarenessContext(cast[HANDLE](-4))
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(wc))
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.lpszClassName = L"NewsGistWnd"
-  RegisterClassExW(addr wc)
-  gHwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, wc.lpszClassName, L"NewsGist", WS_OVERLAPPEDWINDOW,
-    CW_USEDEFAULT, CW_USEDEFAULT, 1100, 720, 0, 0, wc.hInstance, nil)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(windowClass))
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.lpszClassName = L"NewsGistWnd"
+  RegisterClassExW(addr windowClass)
+  gHwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, windowClass.lpszClassName, L"NewsGist", WS_OVERLAPPEDWINDOW,
+    CW_USEDEFAULT, CW_USEDEFAULT, 1100, 720, 0, 0, windowClass.hInstance, nil)
   let dpiScale = float32(GetDpiForWindow(gHwnd)) / 96
   SetWindowPos(gHwnd, 0, 0, 0, int32(1100 * dpiScale), int32(720 * dpiScale), SWP_NOMOVE or SWP_NOZORDER)
   vm.ratio = 1.0
@@ -286,9 +286,9 @@ proc main() =
   loadRows()
   ShowWindow(gHwnd, SW_SHOWNORMAL)
   UpdateWindow(gHwnd)
-  var m: MSG
-  while GetMessageW(addr m, 0, 0, 0) > 0:
-    TranslateMessage(addr m)
-    DispatchMessageW(addr m)
+  var message: MSG
+  while GetMessageW(addr message, 0, 0, 0) > 0:
+    TranslateMessage(addr message)
+    DispatchMessageW(addr message)
 
 main()

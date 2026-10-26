@@ -9,21 +9,21 @@ const
 type NavKey* = enum
   nkNone, nkLeft, nkRight, nkPgUp, nkPgDn, nkHome, nkEnd, nkUp, nkDown
 
-func snapRatio*(r: float): float =
+func snapRatio*(ratio: float): float =
   ## Whole percents within [MinRatio, MaxRatio].
-  clamp(round(r * 100) / 100, MinRatio, MaxRatio)
+  clamp(round(ratio * 100) / 100, MinRatio, MaxRatio)
 
-func percent*(r: float): int = int(round(r * 100))
+func percent*(ratio: float): int = int(round(ratio * 100))
 
 func ratioAt*(x, left, right: float): float =
   ## Ratio for a pointer at x on a track from left (100%) to right (10%).
   if right <= left: return MaxRatio
-  let t = clamp((x - left) / (right - left), 0.0, 1.0)
-  snapRatio(MaxRatio - t * (MaxRatio - MinRatio))
+  let position = clamp((x - left) / (right - left), 0.0, 1.0)
+  snapRatio(MaxRatio - position * (MaxRatio - MinRatio))
 
 func thumbX*(ratio, left, right: float): float =
-  let t = (MaxRatio - clamp(ratio, MinRatio, MaxRatio)) / (MaxRatio - MinRatio)
-  left + t * (right - left)
+  let position = (MaxRatio - clamp(ratio, MinRatio, MaxRatio)) / (MaxRatio - MinRatio)
+  left + position * (right - left)
 
 func ratioForKey*(ratio: float, key: NavKey): float =
   ## New ratio after a slider key; other keys leave it unchanged.

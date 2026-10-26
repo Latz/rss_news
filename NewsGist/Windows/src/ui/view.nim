@@ -48,49 +48,49 @@ proc palette(dark: bool): array[Brush, ColorF] =
      bMuted: rgbColor(0x6B7280), bAccent: rgbColor(0x1F6FEB), bTrack: rgbColor(0xD2D6DD),
      bSel: rgbColor(0xDDE6F5), bLine: rgbColor(0xE2E5EA), bThumb: rgbColor(0xFFFFFF)]
 
-proc toUtf16Z(s: string): seq[uint16] =
-  for r in s.runes:
-    let c = r.int
-    if c >= 0x10000:
-      let v = c - 0x10000
-      result.add uint16(0xD800 + (v shr 10))
-      result.add uint16(0xDC00 + (v and 0x3FF))
+proc toUtf16Z(text: string): seq[uint16] =
+  for rune in text.runes:
+    let codepoint = rune.int
+    if codepoint >= 0x10000:
+      let offset = codepoint - 0x10000
+      result.add uint16(0xD800 + (offset shr 10))
+      result.add uint16(0xDC00 + (offset and 0x3FF))
     else:
-      result.add uint16(c)
+      result.add uint16(codepoint)
   result.add 0
 
 proc releaseFonts() =
-  for f in fonts.mitems:
-    if f != nil: release(f)
+  for font in fonts.mitems:
+    if font != nil: release(font)
 
 proc makeFonts() =
   releaseFonts()
-  let s = scale
-  fonts[fRowTitle] = createFormat(FontFamily, true, 14 * s, false)
-  fonts[fRowSub] = createFormat(FontFamily, false, 12 * s, false)
-  fonts[fHead] = createFormat(FontFamily, true, 24 * s, false, wrap = true)
-  fonts[fBody] = createFormat(FontFamily, false, 17 * s, false, wrap = true)
-  fonts[fPct] = createFormat(FontFamily, true, 22 * s, false)
-  fonts[fLabel] = createFormat(FontFamily, false, 13 * s, false)
+  let dpiScale = scale
+  fonts[fRowTitle] = createFormat(FontFamily, true, 14 * dpiScale, false)
+  fonts[fRowSub] = createFormat(FontFamily, false, 12 * dpiScale, false)
+  fonts[fHead] = createFormat(FontFamily, true, 24 * dpiScale, false, wrap = true)
+  fonts[fBody] = createFormat(FontFamily, false, 17 * dpiScale, false, wrap = true)
+  fonts[fPct] = createFormat(FontFamily, true, 22 * dpiScale, false)
+  fonts[fLabel] = createFormat(FontFamily, false, 13 * dpiScale, false)
 
 proc geom*(): Geom =
-  let s = scale
+  let dpiScale = scale
   result.width = pxW.float32
   result.height = pxH.float32
-  result.listW = min(300 * s, result.width * 0.4)
-  result.barH = 68 * s
-  result.rowH = 52 * s
-  result.trackL = 150 * s
-  result.trackR = max(result.trackL + 100 * s, result.width - 250 * s)
+  result.listW = min(300 * dpiScale, result.width * 0.4)
+  result.barH = 68 * dpiScale
+  result.rowH = 52 * dpiScale
+  result.trackL = 150 * dpiScale
+  result.trackR = max(result.trackL + 100 * dpiScale, result.width - 250 * dpiScale)
   result.trackY = result.height - result.barH / 2
 
 proc rowsVisible*(): int = max(1, int((geom().height - geom().barH) / geom().rowH))
 
 proc rowAt*(x, y: float32): int =
   ## Row index (relative to the first visible row) under the pointer, or -1.
-  let g = geom()
-  if x < 0 or x >= g.listW or y < 0 or y >= g.height - g.barH: -1
-  else: int(y / g.rowH)
+  let geometry = geom()
+  if x < 0 or x >= geometry.listW or y < 0 or y >= geometry.height - geometry.barH: -1
+  else: int(y / geometry.rowH)
 
 proc inBar*(y: float32): bool = y >= geom().height - geom().barH
 proc inList*(x, y: float32): bool = x < geom().listW and y < geom().height - geom().barH
@@ -100,90 +100,90 @@ proc initView*(hwnd: HWND, dpiScale: float32, useDark: bool): bool =
   scale = dpiScale
   dark = useDark
   makeFonts()
-  var rc: RECT
-  GetClientRect(hwnd, addr rc)
-  pxW = max(1, rc.right)
-  pxH = max(1, rc.bottom)
+  var rect: RECT
+  GetClientRect(hwnd, addr rect)
+  pxW = max(1, rect.right)
+  pxH = max(1, rect.bottom)
   initGpu(gpu, hwnd, pxW, pxH, palette(dark))
 
 proc resizeView*(w, h: int) =
   pxW = int32(max(1, w))
   pxH = int32(max(1, h))
 
-proc setDpiScale*(s: float32) =
-  scale = s
+proc setDpiScale*(dpiScale: float32) =
+  scale = dpiScale
   makeFonts()
 
-proc setDark*(on: bool) =
-  dark = on
+proc setDark*(darkMode: bool) =
+  dark = darkMode
   if gpu.deviceContext != nil: discard setBrushColors(gpu, palette(dark))
 
-proc fillBox(l, t, r, b: float32, br: Brush, radius = 0'f32) =
-  if radius > 0: fillRoundedRect(gpu.deviceContext, l, t, r, b, radius, gpu.brushes[ord br])
-  else: fillRect(gpu.deviceContext, l, t, r, b, gpu.brushes[ord br])
+proc fillBox(left, top, right, bottom: float32, brush: Brush, radius = 0'f32) =
+  if radius > 0: fillRoundedRect(gpu.deviceContext, left, top, right, bottom, radius, gpu.brushes[ord brush])
+  else: fillRect(gpu.deviceContext, left, top, right, bottom, gpu.brushes[ord brush])
 
-proc drawText(f: Font, s: string, x, y, w, h: float32, br: Brush): float32 =
+proc drawText(font: Font, s: string, x, y, w, h: float32, brush: Brush): float32 =
   ## Draws wrapped/clipped text; returns the laid-out height.
-  var layout = createLayout(fonts[f], toUtf16Z(s), w, h)
+  var layout = createLayout(fonts[font], toUtf16Z(s), w, h)
   if layout == nil: return 0
   result = metrics(layout).height
-  drawLayout(gpu.deviceContext, x, y, layout, gpu.brushes[ord br])
+  drawLayout(gpu.deviceContext, x, y, layout, gpu.brushes[ord brush])
   release(layout)
 
-proc drawFrame(vm: var ViewModel) =
-  let g = geom()
-  let s = scale
-  let dc = gpu.deviceContext
-  clear(dc, palette(dark)[bBg])
+proc drawFrame(viewModel: var ViewModel) =
+  let geometry = geom()
+  let dpiScale = scale
+  let deviceContext = gpu.deviceContext
+  clear(deviceContext, palette(dark)[bBg])
 
   # article list
-  fillBox(0, 0, g.listW, g.height - g.barH, bPanel)
-  pushClip(dc, 0, 0, g.listW, g.height - g.barH)
+  fillBox(0, 0, geometry.listW, geometry.height - geometry.barH, bPanel)
+  pushClip(deviceContext, 0, 0, geometry.listW, geometry.height - geometry.barH)
   var y = 0'f32
-  var i = vm.firstRow
-  while i < vm.rows.len and y < g.height - g.barH:
-    if i == vm.selected: fillBox(0, y, g.listW, y + g.rowH, bSel)
-    discard drawText(fRowTitle, vm.rows[i].title, 14 * s, y + 6 * s, g.listW - 28 * s, 22 * s,
-                     if i == vm.selected: bText else: bText)
-    discard drawText(fRowSub, vm.rows[i].sub, 14 * s, y + 28 * s, g.listW - 28 * s, 18 * s, bMuted)
-    fillBox(0, y + g.rowH - 1, g.listW, y + g.rowH, bLine)
-    y += g.rowH
+  var i = viewModel.firstRow
+  while i < viewModel.rows.len and y < geometry.height - geometry.barH:
+    if i == viewModel.selected: fillBox(0, y, geometry.listW, y + geometry.rowH, bSel)
+    discard drawText(fRowTitle, viewModel.rows[i].title, 14 * dpiScale, y + 6 * dpiScale, geometry.listW - 28 * dpiScale, 22 * dpiScale,
+                     if i == viewModel.selected: bText else: bText)
+    discard drawText(fRowSub, viewModel.rows[i].sub, 14 * dpiScale, y + 28 * dpiScale, geometry.listW - 28 * dpiScale, 18 * dpiScale, bMuted)
+    fillBox(0, y + geometry.rowH - 1, geometry.listW, y + geometry.rowH, bLine)
+    y += geometry.rowH
     inc i
-  popClip(dc)
-  fillBox(g.listW - 1, 0, g.listW, g.height - g.barH, bLine)
+  popClip(deviceContext)
+  fillBox(geometry.listW - 1, 0, geometry.listW, geometry.height - geometry.barH, bLine)
 
   # article text
-  let tl = g.listW + 1
-  let pad = 32 * s
-  let tw = max(50 * s, g.width - tl - 2 * pad)
-  vm.viewH = g.height - g.barH
-  pushClip(dc, tl, 0, g.width, g.height - g.barH)
-  var ty = 28 * s - vm.bodyScroll
-  if vm.headline.len > 0:
-    ty += drawText(fHead, vm.headline, tl + pad, ty, tw, 4000, bText) + 6 * s
-  if vm.byline.len > 0:
-    ty += drawText(fLabel, vm.byline, tl + pad, ty, tw, 24 * s, bMuted) + 14 * s
-  ty += drawText(fBody, vm.body, tl + pad, ty, tw, 100000, bText)
-  vm.contentH = ty + vm.bodyScroll + 28 * s
-  popClip(dc)
+  let textLeft = geometry.listW + 1
+  let pad = 32 * dpiScale
+  let textWidth = max(50 * dpiScale, geometry.width - textLeft - 2 * pad)
+  viewModel.viewH = geometry.height - geometry.barH
+  pushClip(deviceContext, textLeft, 0, geometry.width, geometry.height - geometry.barH)
+  var ty = 28 * dpiScale - viewModel.bodyScroll
+  if viewModel.headline.len > 0:
+    ty += drawText(fHead, viewModel.headline, textLeft + pad, ty, textWidth, 4000, bText) + 6 * dpiScale
+  if viewModel.byline.len > 0:
+    ty += drawText(fLabel, viewModel.byline, textLeft + pad, ty, textWidth, 24 * dpiScale, bMuted) + 14 * dpiScale
+  ty += drawText(fBody, viewModel.body, textLeft + pad, ty, textWidth, 100000, bText)
+  viewModel.contentH = ty + viewModel.bodyScroll + 28 * dpiScale
+  popClip(deviceContext)
 
   # slider bar
-  fillBox(0, g.height - g.barH, g.width, g.height, bPanel)
-  fillBox(0, g.height - g.barH, g.width, g.height - g.barH + 1, bLine)
-  discard drawText(fLabel, "Compression", 20 * s, g.trackY - 10 * s, 120 * s, 20 * s, bMuted)
-  let tx = thumbX(vm.ratio, g.trackL, g.trackR)
-  fillBox(g.trackL, g.trackY - 3 * s, g.trackR, g.trackY + 3 * s, bTrack, 3 * s)
-  fillBox(g.trackL, g.trackY - 3 * s, tx, g.trackY + 3 * s, bAccent, 3 * s)
-  let gx = thumbX(PruneThreshold, g.trackL, g.trackR)     # clause stripping starts here
-  fillBox(gx - s, g.trackY - 9 * s, gx + s, g.trackY - 5 * s, bMuted)
-  fillEllipse(dc, tx, g.trackY, 9 * s, 9 * s, gpu.brushes[ord bThumb])
-  strokeEllipse(dc, tx, g.trackY, 9 * s, 9 * s, gpu.brushes[ord bAccent], 2 * s)
-  discard drawText(fLabel, "100%", g.trackL - 4 * s, g.trackY + 12 * s, 60 * s, 18 * s, bMuted)
-  discard drawText(fLabel, "10%", g.trackR - 22 * s, g.trackY + 12 * s, 60 * s, 18 * s, bMuted)
-  discard drawText(fPct, $percent(vm.ratio) & "%", g.trackR + 22 * s, g.trackY - 16 * s, 80 * s, 32 * s, bText)
-  discard drawText(fLabel, vm.barInfo, g.trackR + 100 * s, g.trackY - 10 * s, 140 * s, 20 * s, bMuted)
+  fillBox(0, geometry.height - geometry.barH, geometry.width, geometry.height, bPanel)
+  fillBox(0, geometry.height - geometry.barH, geometry.width, geometry.height - geometry.barH + 1, bLine)
+  discard drawText(fLabel, "Compression", 20 * dpiScale, geometry.trackY - 10 * dpiScale, 120 * dpiScale, 20 * dpiScale, bMuted)
+  let tx = thumbX(viewModel.ratio, geometry.trackL, geometry.trackR)
+  fillBox(geometry.trackL, geometry.trackY - 3 * dpiScale, geometry.trackR, geometry.trackY + 3 * dpiScale, bTrack, 3 * dpiScale)
+  fillBox(geometry.trackL, geometry.trackY - 3 * dpiScale, tx, geometry.trackY + 3 * dpiScale, bAccent, 3 * dpiScale)
+  let thumbStartX = thumbX(PruneThreshold, geometry.trackL, geometry.trackR)     # clause stripping starts here
+  fillBox(thumbStartX - dpiScale, geometry.trackY - 9 * dpiScale, thumbStartX + dpiScale, geometry.trackY - 5 * dpiScale, bMuted)
+  fillEllipse(deviceContext, tx, geometry.trackY, 9 * dpiScale, 9 * dpiScale, gpu.brushes[ord bThumb])
+  strokeEllipse(deviceContext, tx, geometry.trackY, 9 * dpiScale, 9 * dpiScale, gpu.brushes[ord bAccent], 2 * dpiScale)
+  discard drawText(fLabel, "100%", geometry.trackL - 4 * dpiScale, geometry.trackY + 12 * dpiScale, 60 * dpiScale, 18 * dpiScale, bMuted)
+  discard drawText(fLabel, "10%", geometry.trackR - 22 * dpiScale, geometry.trackY + 12 * dpiScale, 60 * dpiScale, 18 * dpiScale, bMuted)
+  discard drawText(fPct, $percent(viewModel.ratio) & "%", geometry.trackR + 22 * dpiScale, geometry.trackY - 16 * dpiScale, 80 * dpiScale, 32 * dpiScale, bText)
+  discard drawText(fLabel, viewModel.barInfo, geometry.trackR + 100 * dpiScale, geometry.trackY - 10 * dpiScale, 140 * dpiScale, 20 * dpiScale, bMuted)
 
-proc renderView*(vm: var ViewModel): bool =
+proc renderView*(viewModel: var ViewModel): bool =
   ## One frame. False when the device was lost; the next call rebuilds it.
   if gpu.deviceContext == nil:
     if not initGpu(gpu, hwndView, pxW, pxH, palette(dark)): return false
@@ -191,7 +191,7 @@ proc renderView*(vm: var ViewModel): bool =
     releaseGpu(gpu)
     return false
   beginFrame(gpu)
-  drawFrame(vm)
+  drawFrame(viewModel)
   if endDrawFrame(gpu) < 0:
     releaseGpu(gpu)
     return false

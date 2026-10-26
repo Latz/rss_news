@@ -11,9 +11,9 @@ suite "controls":
     check ratioAt(5, 10, 10) == 1.0
 
   test "thumb and ratio are inverse":
-    for p in 10 .. 100:
-      let r = p / 100
-      check abs(ratioAt(thumbX(r, 20, 420), 20, 420) - r) < 0.0051
+    for percent in 10 .. 100:
+      let ratio = percent / 100
+      check abs(ratioAt(thumbX(ratio, 20, 420), 20, 420) - ratio) < 0.0051
 
   test "keys":
     check ratioForKey(1.0, nkRight) == 0.95

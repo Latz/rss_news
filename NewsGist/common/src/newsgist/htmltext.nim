@@ -13,14 +13,14 @@ const Entities = {"amp": "&", "lt": "<", "gt": ">", "quot": "\"", "apos": "'",
   "laquo": "«", "raquo": "»", "ldquo": "“", "rdquo": "”", "lsquo": "‘",
   "rsquo": "’", "bdquo": "„", "euro": "€", "shy": ""}
 
-func decodeEntities*(s: string): string =
-  result = newStringOfCap(s.len)
+func decodeEntities*(text: string): string =
+  result = newStringOfCap(text.len)
   var i = 0
-  while i < s.len:
-    if s[i] == '&':
-      let e = s.find(';', i + 1)
-      if e > i and e - i <= 10:
-        let name = s[i + 1 ..< e]
+  while i < text.len:
+    if text[i] == '&':
+      let endPos = text.find(';', i + 1)
+      if endPos > i and endPos - i <= 10:
+        let name = text[i + 1 ..< endPos]
         var done = false
         if name.len > 1 and name[0] == '#':
           try:
@@ -37,9 +37,9 @@ func decodeEntities*(s: string): string =
               done = true
               break
         if done:
-          i = e + 1
+          i = endPos + 1
           continue
-    result.add s[i]
+    result.add text[i]
     inc i
 
 func removeBlocks(html, lower: string, tag: string): string =
@@ -49,76 +49,76 @@ func removeBlocks(html, lower: string, tag: string): string =
   let open = "<" & tag
   let close = "</" & tag & ">"
   while i < html.len:
-    let p = lower.find(open, i)
-    if p < 0:
+    let position = lower.find(open, i)
+    if position < 0:
       result.add html[i .. ^1]
       break
-    let after = p + open.len
+    let after = position + open.len
     if after < lower.len and lower[after] notin {' ', '>', '/', '\t', '\n', '\r'}:
       result.add html[i ..< after]            # e.g. <navigation>, not <nav>
       i = after
       continue
-    result.add html[i ..< p]
-    let e = lower.find(close, after)
-    i = if e < 0: html.len else: e + close.len
+    result.add html[i ..< position]
+    let endPos = lower.find(close, after)
+    i = if endPos < 0: html.len else: endPos + close.len
 
-func stripTags(s: string): string =
+func stripTags(text: string): string =
   var inTag = false
-  for c in s:
-    if c == '<': inTag = true
-    elif c == '>' and inTag:
+  for character in text:
+    if character == '<': inTag = true
+    elif character == '>' and inTag:
       inTag = false
       result.add ' '
-    elif not inTag: result.add c
+    elif not inTag: result.add character
 
-func collapse(s: string): string =
+func collapse(text: string): string =
   var space = false
-  for c in s:
-    if c in Whitespace:
+  for character in text:
+    if character in Whitespace:
       space = true
     else:
       if space and result.len > 0: result.add ' '
       space = false
-      result.add c
+      result.add character
 
-func removeComments(s: string): string =
+func removeComments(text: string): string =
   var i = 0
-  while i < s.len:
-    let p = s.find("<!--", i)
-    if p < 0:
-      result.add s[i .. ^1]
+  while i < text.len:
+    let position = text.find("<!--", i)
+    if position < 0:
+      result.add text[i .. ^1]
       return
-    result.add s[i ..< p]
-    let e = s.find("-->", p + 4)
-    i = if e < 0: s.len else: e + 3
+    result.add text[i ..< position]
+    let endPos = text.find("-->", position + 4)
+    i = if endPos < 0: text.len else: endPos + 3
 
 func extractText*(html: string): string =
   ## Article text, paragraphs separated by "\n\n". Empty when nothing usable.
   var h = removeComments(html)
-  for t in DropTags: h = removeBlocks(h, h.toLowerAscii, t)
+  for tag in DropTags: h = removeBlocks(h, h.toLowerAscii, tag)
   let lower = h.toLowerAscii
   # prefer the <article> element when the page has one
-  let a = lower.find("<article")
-  if a >= 0:
-    let e = lower.find("</article>", a)
-    h = h[a ..< (if e < 0: h.len else: e)]
-  let l2 = h.toLowerAscii
+  let articleStart = lower.find("<article")
+  if articleStart >= 0:
+    let endPos = lower.find("</article>", articleStart)
+    h = h[articleStart ..< (if endPos < 0: h.len else: endPos)]
+  let lowered = h.toLowerAscii
   var paras: seq[string]
   var i = 0
   while true:
-    let p = l2.find("<p", i)
-    if p < 0: break
-    if p + 2 < l2.len and l2[p + 2] notin {' ', '>', '\t', '\n', '\r'}:
-      i = p + 2
+    let position = lowered.find("<p", i)
+    if position < 0: break
+    if position + 2 < lowered.len and lowered[position + 2] notin {' ', '>', '\t', '\n', '\r'}:
+      i = position + 2
       continue
-    let gt = l2.find('>', p)
-    if gt < 0: break
-    let e = l2.find("</p>", gt)
-    let stop = if e < 0: h.len else: e
-    let t = collapse(decodeEntities(stripTags(h[gt + 1 ..< stop])))
-    if t.len >= MinParagraph: paras.add t
-    i = if e < 0: h.len else: e + 4
+    let closeBracket = lowered.find('>', position)
+    if closeBracket < 0: break
+    let endPos = lowered.find("</p>", closeBracket)
+    let stop = if endPos < 0: h.len else: endPos
+    let tag = collapse(decodeEntities(stripTags(h[closeBracket + 1 ..< stop])))
+    if tag.len >= MinParagraph: paras.add tag
+    i = if endPos < 0: h.len else: endPos + 4
   if paras.len == 0:                          # no usable <p>: whole page as text
-    let t = collapse(decodeEntities(stripTags(h)))
-    return if t.len >= MinParagraph: t else: ""
+    let tag = collapse(decodeEntities(stripTags(h)))
+    return if tag.len >= MinParagraph: tag else: ""
   paras.join("\n\n")
