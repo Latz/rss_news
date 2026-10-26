@@ -46,10 +46,10 @@ var
   pGetXid: proc (surface: pointer): culong {.cdecl.}
   pTypeName: proc (instance: pointer): cstring {.cdecl.}
 
-proc sym[T](lib: LibHandle, name: string, p: var T): bool =
-  let a = lib.symAddr(name)
-  if a == nil: return false
-  p = cast[T](a)
+proc sym[T](lib: LibHandle, name: string, target: var T): bool =
+  let address = lib.symAddr(name)
+  if address == nil: return false
+  target = cast[T](address)
   true
 
 proc x11Setup(win: pointer): bool =
@@ -111,22 +111,22 @@ proc x11SetInputRect*(win: pointer, x, y, w, h, scale: int) =
   ## Only this rectangle (window pixels / scale = logical units) takes pointer input; the rest passes through.
   let surface = gtk_native_get_surface(gtk_widget_get_native(win))
   if surface == nil: return
-  var r = GdkRectangle(x: cint(x div scale), y: cint(y div scale), width: cint((w + scale - 1) div scale),
+  var rect = GdkRectangle(x: cint(x div scale), y: cint(y div scale), width: cint((w + scale - 1) div scale),
                        height: cint((h + scale - 1) div scale))
-  let region = cairo_region_create_rectangle(addr r)
+  let region = cairo_region_create_rectangle(addr rect)
   gdk_surface_set_input_region(surface, region)
   cairo_region_destroy(region)
 
-proc x11SetAbove*(win: pointer, on: bool) =
+proc x11SetAbove*(win: pointer, enabled: bool) =
   ## _NET_WM_STATE_ABOVE through the window manager (EWMH), the way every toolkit does it.
   if not x11Setup(win): return
   let root = pXRoot(xDisplay)
-  var ev = XClientMessage(kind: 33, display: xDisplay, window: xWindow, format: 32,   # ClientMessage
+  var event = XClientMessage(kind: 33, display: xDisplay, window: xWindow, format: 32,   # ClientMessage
                           messageType: pXIntern(xDisplay, "_NET_WM_STATE", 0))
-  ev.data[0] = if on: 1 else: 0                                   # _NET_WM_STATE_ADD / _REMOVE
-  ev.data[1] = clong(pXIntern(xDisplay, "_NET_WM_STATE_ABOVE", 0))
-  ev.data[3] = 1                                                  # source: normal application
-  discard pXSend(xDisplay, root, 0, clong((1 shl 20) or (1 shl 19)), addr ev)   # SubstructureRedirect|Notify
+  event.data[0] = if enabled: 1 else: 0                                   # _NET_WM_STATE_ADD / _REMOVE
+  event.data[1] = clong(pXIntern(xDisplay, "_NET_WM_STATE_ABOVE", 0))
+  event.data[3] = 1                                                  # source: normal application
+  discard pXSend(xDisplay, root, 0, clong((1 shl 20) or (1 shl 19)), addr event)   # SubstructureRedirect|Notify
   discard pXFlush(xDisplay)
 
 proc x11WorkArea*(win: pointer): tuple[ok: bool, area: Area, scale: int] =
@@ -135,10 +135,10 @@ proc x11WorkArea*(win: pointer): tuple[ok: bool, area: Area, scale: int] =
   let surface = gtk_native_get_surface(gtk_widget_get_native(win))
   let mon = gdk_display_get_monitor_at_surface(gdk_display_get_default(), surface)
   if mon == nil: return
-  var g: GdkRectangle
-  gdk_monitor_get_geometry(mon, addr g)
-  let sf = max(1, gdk_monitor_get_scale_factor(mon).int)
-  var a: Area = (g.x.int * sf, g.y.int * sf, (g.x.int + g.width.int) * sf, (g.y.int + g.height.int) * sf)
+  var geometry: GdkRectangle
+  gdk_monitor_get_geometry(mon, addr geometry)
+  let scaleFactor = max(1, gdk_monitor_get_scale_factor(mon).int)
+  var area: Area = (geometry.x.int * scaleFactor, geometry.y.int * scaleFactor, (geometry.x.int + geometry.width.int) * scaleFactor, (geometry.y.int + geometry.height.int) * scaleFactor)
   # the window manager's work area (_NET_WORKAREA: x, y, w, h per desktop) removes panels; it spans all monitors
   var actType: culong
   var actFmt: cint
@@ -148,10 +148,10 @@ proc x11WorkArea*(win: pointer): tuple[ok: bool, area: Area, scale: int] =
   if prop != 0 and pXGetProp(xDisplay, pXRoot(xDisplay), prop, 0, 4, 0, 6, addr actType, addr actFmt,
                              addr nItems, addr after, addr data) == 0 and data != nil:
     if actFmt == 32 and nItems >= 4:
-      let v = cast[ptr UncheckedArray[clong]](data)
-      a.left = max(a.left, v[0].int)
-      a.top = max(a.top, v[1].int)
-      a.right = min(a.right, (v[0] + v[2]).int)
-      a.bottom = min(a.bottom, (v[1] + v[3]).int)
+      let values = cast[ptr UncheckedArray[clong]](data)
+      area.left = max(area.left, values[0].int)
+      area.top = max(area.top, values[1].int)
+      area.right = min(area.right, (values[0] + values[2]).int)
+      area.bottom = min(area.bottom, (values[1] + values[3]).int)
     discard pXFree(data)
-  (true, a, sf)
+  (true, area, scaleFactor)

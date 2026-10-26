@@ -11,12 +11,12 @@ Golem | https://rss.golem.de/rss.php?feed=RSS2.0
 """
 
 proc hostOf(url: string): string =
-  var r = url
-  let p = r.find("://")
-  if p >= 0: r = r[p + 3 .. ^1]
-  r = r.split('/')[0]
-  if r.startsWith("www."): r = r[4 .. ^1]
-  r
+  var trimmed = url
+  let schemeEnd = trimmed.find("://")
+  if schemeEnd >= 0: trimmed = trimmed[schemeEnd + 3 .. ^1]
+  trimmed = trimmed.split('/')[0]
+  if trimmed.startsWith("www."): trimmed = trimmed[4 .. ^1]
+  trimmed
 
 proc parseFeedLines*(text: string): seq[FeedSource] =
   for raw in text.splitLines:
@@ -39,15 +39,15 @@ proc loadFeeds*(): seq[FeedSource] =
 proc feedDaemonNever*(): bool =
   ## `feedDaemon=never` anywhere in feeds.txt (e.g. as a comment line) keeps GlanceNews off the feeddaemon.
   try:
-    for l in lines(appDir() / "feeds.txt"):
-      if l.strip.replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
+    for line in lines(appDir() / "feeds.txt"):
+      if line.strip.replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
   except IOError: discard
 
 proc saveFeeds*(feeds: seq[FeedSource], never: bool) =
-  var s = "# GlanceNews feeds: one per line, \"Name | URL\". Lines starting with # are ignored.\n"
-  if never: s.add "# feedDaemon=never\n"
-  for f in feeds: s.add f.name & " | " & f.url & "\n"
-  try: writeFile(appDir() / "feeds.txt", s)
+  var text = "# GlanceNews feeds: one per line, \"Name | URL\". Lines starting with # are ignored.\n"
+  if never: text.add "# feedDaemon=never\n"
+  for feed in feeds: text.add feed.name & " | " & feed.url & "\n"
+  try: writeFile(appDir() / "feeds.txt", text)
   except IOError: discard
 
 type SavedState* = object
@@ -57,12 +57,12 @@ type SavedState* = object
 
 proc loadState*(): SavedState =
   try:
-    let p = readFile(appDir() / "glancenews.state").splitWhitespace
-    if p.len >= 3:
-      return SavedState(x: parseInt(p[0]), y: parseInt(p[1]), pinned: p[2] == "1", valid: true)
+    let parts = readFile(appDir() / "glancenews.state").splitWhitespace
+    if parts.len >= 3:
+      return SavedState(x: parseInt(parts[0]), y: parseInt(parts[1]), pinned: parts[2] == "1", valid: true)
   except CatchableError: discard
   SavedState(pinned: true)
 
-proc saveState*(s: SavedState) =
-  try: writeFile(appDir() / "glancenews.state", $s.x & " " & $s.y & " " & (if s.pinned: "1" else: "0"))
+proc saveState*(state: SavedState) =
+  try: writeFile(appDir() / "glancenews.state", $state.x & " " & $state.y & " " & (if state.pinned: "1" else: "0"))
   except IOError: discard

@@ -11,29 +11,29 @@ var
 
 proc closeDialog() =
   if dlg != nil:
-    let d = dlg
+    let dialog = dlg
     dlg = nil
-    gtk_window_destroy(d)
+    gtk_window_destroy(dialog)
 
 proc closeRequested(w: pointer, data: pointer): gboolean {.cdecl.} =
   dlg = nil
   FalseC
 
-proc cancelClicked(b: pointer, data: pointer) {.cdecl.} = closeDialog()
+proc cancelClicked(button: pointer, data: pointer) {.cdecl.} = closeDialog()
 
-proc saveClicked(b: pointer, data: pointer) {.cdecl.} =
-  var s = Settings(rotateSec: gtk_spin_button_get_value_as_int(rotate).int,
+proc saveClicked(button: pointer, data: pointer) {.cdecl.} =
+  var settings = Settings(rotateSec: gtk_spin_button_get_value_as_int(rotate).int,
                    refreshMin: gtk_spin_button_get_value_as_int(refresh).int,
                    theme: ThemeMode(gtk_drop_down_get_selected(themeDrop).int))
-  var a, z: array[16, pointer]    # GtkTextIter (80 bytes)
+  var start, z: array[16, pointer]    # GtkTextIter (80 bytes)
   let buffer = gtk_text_view_get_buffer(feedsView)
-  gtk_text_buffer_get_start_iter(buffer, addr a)
+  gtk_text_buffer_get_start_iter(buffer, addr start)
   gtk_text_buffer_get_end_iter(buffer, addr z)
-  let text = gtk_text_buffer_get_text(buffer, addr a, addr z, FalseC)
+  let text = gtk_text_buffer_get_text(buffer, addr start, addr z, FalseC)
   let feedsText = if text != nil: $text else: ""
   if text != nil: g_free(text)
   let never = gtk_check_button_get_active(daemonCheck) == 0
-  if handler != nil: handler(s.clamped, feedsText, never)
+  if handler != nil: handler(settings.clamped, feedsText, never)
   closeDialog()
 
 proc label(text: string): pointer =

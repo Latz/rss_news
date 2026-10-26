@@ -84,24 +84,24 @@ proc placeholder(): HeadlineItem =
   HeadlineItem(title: (if fetching: "Lade Nachrichten …" else: "Keine Nachrichten (feeds.txt prüfen)"),
                publisher: "GlanceNews", pubTime: 0, priority: plLow, publishers: @["GlanceNews"])
 
-proc ageText(t: int64): string =
-  if t <= 0: return ""
-  let m = (nowUnix() - t) div 60
-  if m < 1: " • gerade eben"
-  elif m < 60: " • vor " & $m & "m"
-  elif m < 48 * 60: " • vor " & $(m div 60) & "h"
-  else: " • vor " & $(m div 1440) & "d"
+proc ageText(timestamp: int64): string =
+  if timestamp <= 0: return ""
+  let minutes = (nowUnix() - timestamp) div 60
+  if minutes < 1: " • gerade eben"
+  elif minutes < 60: " • vor " & $minutes & "m"
+  elif minutes < 48 * 60: " • vor " & $(minutes div 60) & "h"
+  else: " • vor " & $(minutes div 1440) & "d"
 
-proc metaOf(it: HeadlineItem): string = it.publisher & ageText(it.pubTime)
+proc metaOf(item: HeadlineItem): string = item.publisher & ageText(item.pubTime)
 
-proc col(r, g, b, a: float32): ColorF = ColorF(r: r, g: g, b: b, a: a)
+proc col(red, green, blue, alpha: float32): ColorF = ColorF(r: red, g: green, b: blue, a: alpha)
 
-proc pc(c: Color, alpha = 1.0): ColorF =
+proc pc(color: Color, alpha = 1.0): ColorF =
   ## A palette colour with an extra alpha factor.
-  ColorF(r: c.r.float32, g: c.g.float32, b: c.b.float32, a: float32(c.a * alpha))
+  ColorF(r: color.r.float32, g: color.g.float32, b: color.b.float32, a: float32(color.a * alpha))
 
-proc accentColor(p: PriorityLevel): ColorF =
-  case p
+proc accentColor(priority: PriorityLevel): ColorF =
+  case priority
   of plBreaking: col(1.0, 0.40, 0.15, 1)
   of plHigh: col(0.25, 0.55, 1.0, 1)
   else: col(0.60, 0.60, 0.64, 1)
@@ -111,72 +111,72 @@ proc heightDip(): float32 = float32(heightAt(expandP.float))
 proc popOff(): float32 = float32(popoverOffset(flipUp))   ## flipped: the popover sits above the header
 
 proc btnRect(): RectF =
-  let b = buttonBox(flipUp)
-  RectF(left: float32(b.left), top: float32(b.top), right: float32(b.right), bottom: float32(b.bottom))
+  let box = buttonBox(flipUp)
+  RectF(left: float32(box.left), top: float32(box.top), right: float32(box.right), bottom: float32(box.bottom))
 
-proc openUrl(u: string) =
-  if not (u.startsWith("http://") or u.startsWith("https://")): return
-  var w = toWz(u)
-  var op = toWz("open")
-  discard ShellExecuteW(0, wp(op), wp(w), nil, nil, SW_SHOWNORMAL)
+proc openUrl(url: string) =
+  if not (url.startsWith("http://") or url.startsWith("https://")): return
+  var w = toWz(url)
+  var operation = toWz("open")
+  discard ShellExecuteW(0, wp(operation), wp(w), nil, nil, SW_SHOWNORMAL)
 
 proc saveWindowState() =
-  var r: RECT
-  GetWindowRect(hwnd, addr r)
-  saveState(SavedState(x: r.left, y: baseY, pinned: st.isPinnedTop, valid: true))
+  var rect: RECT
+  GetWindowRect(hwnd, addr rect)
+  saveState(SavedState(x: rect.left, y: baseY, pinned: st.isPinnedTop, valid: true))
 
 # ------------------------------------------------------------------ rendering
 
-proc setColor(b: ComP, c: ColorF) =
+proc setColor(brush: ComP, color: ColorF) =
   ## ID2D1SolidColorBrush::SetColor (slot 8)
-  var cc = c
-  slot(b, 8, proc(self: ComP, c: ptr ColorF) {.stdcall.})(b, addr cc)
+  var colorCopy = color
+  slot(brush, 8, proc(self: ComP, color: ptr ColorF) {.stdcall.})(brush, addr colorCopy)
 
 proc setEllipsis(layout: ComP) =
   ## Trailing "…" when the text overflows its box (IDWriteTextFormat::SetTrimming, slot 9;
   ## IDWriteFactory::CreateEllipsisTrimmingSign, slot 20). A layout is-a text format.
-  let f = dwriteFactory()
+  let factory = dwriteFactory()
   var sign: ComP
-  if slot(f, 20, proc(self: ComP, fmt: ComP, o: ptr ComP): Hr {.stdcall.})(f, layout, addr sign) >= 0:
-    var tr: array[3, uint32] = [1'u32, 0, 0]   # DWRITE_TRIMMING_GRANULARITY_CHARACTER
-    discard slot(layout, 9, proc(self: ComP, t: ptr array[3, uint32], sign: ComP): Hr {.stdcall.})(
-      layout, addr tr, sign)
+  if slot(factory, 20, proc(self: ComP, fmt: ComP, output: ptr ComP): Hr {.stdcall.})(factory, layout, addr sign) >= 0:
+    var trimming: array[3, uint32] = [1'u32, 0, 0]   # DWRITE_TRIMMING_GRANULARITY_CHARACTER
+    discard slot(layout, 9, proc(self: ComP, trimming: ptr array[3, uint32], sign: ComP): Hr {.stdcall.})(
+      layout, addr trimming, sign)
     release(sign)
 
-proc drawText(s: string, fmt: ComP, x, y, w, h: float32, brush: ComP) =
-  if s.len == 0: return
-  var l = createLayout(fmt, toWz(s), w, h)
-  if l == nil: return
-  setEllipsis(l)
-  drawLayout(gpu.deviceContext, x, y, l, brush)
-  release(l)
+proc drawText(text: string, fmt: ComP, x, y, w, h: float32, brush: ComP) =
+  if text.len == 0: return
+  var layout = createLayout(fmt, toWz(text), w, h)
+  if layout == nil: return
+  setEllipsis(layout)
+  drawLayout(gpu.deviceContext, x, y, layout, brush)
+  release(layout)
 
-proc textWidth(s: string, fmt: ComP): float32 =
-  var l = createLayout(fmt, toWz(s), 400, 24)
-  if l == nil: return float32(s.len) * 6
-  result = metrics(l).widthIncludingTrailingWhitespace
-  release(l)
+proc textWidth(text: string, fmt: ComP): float32 =
+  var layout = createLayout(fmt, toWz(text), 400, 24)
+  if layout == nil: return float32(text.len) * 6
+  result = metrics(layout).widthIncludingTrailingWhitespace
+  release(layout)
 
 proc brushColors(): seq[ColorF] =
   @[col(1, 1, 1, 1), col(0.25, 0.55, 1, 1), col(1, 1, 1, 0.09), col(1, 1, 1, 0.14), col(1, 1, 1, 0.22)]
 
 proc ensureGpu(): bool =
   if gpu.deviceContext != nil: return true
-  var r: RECT
-  GetClientRect(hwnd, addr r)
-  if not initGpu(gpu, hwnd, max(1, r.right), max(1, r.bottom), brushColors()): return false
+  var rect: RECT
+  GetClientRect(hwnd, addr rect)
+  if not initGpu(gpu, hwnd, max(1, rect.right), max(1, rect.bottom), brushColors()): return false
   let ctx = gpu.deviceContext
   # ID2D1RenderTarget::SetDpi (slot 51): draw in DIPs, the swapchain is in device pixels
   slot(ctx, 51, proc(self: ComP, dx, dy: float32) {.stdcall.})(ctx, 96'f32 * scale, 96'f32 * scale)
   true
 
-proc drawHeader(it: HeadlineItem, dy, alpha: float32) =
+proc drawHeader(item: HeadlineItem, dy, alpha: float32) =
   if alpha <= 0.001: return
   let ink = gpu.brushes[brInk]
   setColor(ink, pc(pal.ink, alpha))
-  drawText(it.title, fHeadline, 16, 7 + dy, WinW - 28, 40, ink)   # two lines
+  drawText(item.title, fHeadline, 16, 7 + dy, WinW - 28, 40, ink)   # two lines
   setColor(ink, pc(pal.meta, alpha))
-  drawText(metaOf(it), fMeta, 16, 49 + dy, WinW - 28, 16, ink)
+  drawText(metaOf(item), fMeta, 16, 49 + dy, WinW - 28, 16, ink)
 
 proc draw() =
   if not ensureGpu(): return
@@ -198,42 +198,42 @@ proc draw() =
   fillRect(ctx, 0, 10, 3, h - 10, accent)
 
   # header with morph
-  let hy = float32(headerOffset(flipUp, h.float))   # header offset: at the bottom edge when flipped
-  pushClip(ctx, 4, hy, WinW, hy + H0)
+  let headerY = float32(headerOffset(flipUp, h.float))   # header offset: at the bottom edge when flipped
+  pushClip(ctx, 4, headerY, WinW, headerY + H0)
   if morphing:
-    let t = clamp01(float32(tick() - morphStart) / float32(MorphMs))
-    let e = easeOutCubic(t)
-    drawHeader(prevItem, hy - SlidePx * e, 1 - e)
-    drawHeader(shown, hy + SlidePx * (1 - e), e)
+    let progress = clamp01(float32(tick() - morphStart) / float32(MorphMs))
+    let eased = easeOutCubic(progress)
+    drawHeader(prevItem, headerY - SlidePx * eased, 1 - eased)
+    drawHeader(shown, headerY + SlidePx * (1 - eased), eased)
   else:
-    drawHeader(shown, hy, 1)
+    drawHeader(shown, headerY, 1)
   popClip(ctx)
 
   # popover content
   if expandP > 0.02:
-    let a = clamp01((expandP - 0.1) / 0.9)
-    let o = popOff()
-    pushClip(ctx, 4, H0 - 2 + o, WinW, h + o)
+    let alpha = clamp01((expandP - 0.1) / 0.9)
+    let offset = popOff()
+    pushClip(ctx, 4, H0 - 2 + offset, WinW, h + offset)
     # summary card
-    fillRoundedRect(ctx, 10, 66 + o, WinW - 10, 118 + o, 10, gpu.brushes[brGlass])
-    strokeRoundedRect(ctx, 10.5, 66.5 + o, WinW - 10.5, 117.5 + o, 10, gpu.brushes[brRim])
-    setColor(ink, pc(pal.summary, a))
-    drawText(shown.summary, fSummary, 18, 71 + o, WinW - 36, 44, ink)
+    fillRoundedRect(ctx, 10, 66 + offset, WinW - 10, 118 + offset, 10, gpu.brushes[brGlass])
+    strokeRoundedRect(ctx, 10.5, 66.5 + offset, WinW - 10.5, 117.5 + offset, 10, gpu.brushes[brRim])
+    setColor(ink, pc(pal.summary, alpha))
+    drawText(shown.summary, fSummary, 18, 71 + offset, WinW - 36, 44, ink)
     var x = 16'f32
     let b = btnRect()
-    for i, p in shown.publishers:
+    for i, publisher in shown.publishers:
       if i >= 3: break
-      let w = textWidth(p, fPill) + 18
+      let w = textWidth(publisher, fPill) + 18
       if x + w > b.left - 6: break
-      fillRoundedRect(ctx, x, 124 + o, x + w, 144 + o, 10, gpu.brushes[brGlass])
-      strokeRoundedRect(ctx, x + 0.5, 124.5 + o, x + w - 0.5, 143.5 + o, 10, gpu.brushes[brRim])
-      setColor(ink, pc(pal.pillText, a))
-      drawText(p, fPill, x, 124 + o, w, 20, ink)
+      fillRoundedRect(ctx, x, 124 + offset, x + w, 144 + offset, 10, gpu.brushes[brGlass])
+      strokeRoundedRect(ctx, x + 0.5, 124.5 + offset, x + w - 0.5, 143.5 + offset, 10, gpu.brushes[brRim])
+      setColor(ink, pc(pal.pillText, alpha))
+      drawText(publisher, fPill, x, 124 + offset, w, 20, ink)
       x += w + 6
-    let ac = accentColor(plHigh)
-    setColor(accent, col(ac.r, ac.g, ac.b, a * (if btnHot: 1.0 else: 0.82)))
+    let accentValue = accentColor(plHigh)
+    setColor(accent, col(accentValue.r, accentValue.g, accentValue.b, alpha * (if btnHot: 1.0 else: 0.82)))
     fillRoundedRect(ctx, b.left, b.top, b.right, b.bottom, 12, accent)
-    setColor(ink, col(1, 1, 1, a))
+    setColor(ink, col(1, 1, 1, alpha))
     drawText("Read More", fButton, b.left, b.top, b.right - b.left, b.bottom - b.top, ink)
     popClip(ctx)
 
@@ -245,16 +245,16 @@ proc draw() =
 proc applyLayout() =
   let hpx = int32(heightDip() * scale + 0.5)
   let wpx = int32(WinW * scale + 0.5)
-  var r: RECT
-  GetWindowRect(hwnd, addr r)
-  let wa = workArea()
+  var rect: RECT
+  GetWindowRect(hwnd, addr rect)
+  let area = workArea()
   let h0px = int32(H0 * scale + 0.5)
   let fullPx = int32(H1 * scale + 0.5)
   # expanded, the widget would leave the work area at the bottom: grow upwards (header stays put) if there is room
-  flipUp = flipsUp(baseY, fullPx, h0px, wa.top, wa.bottom)
-  let y = int32(windowTop(baseY, hpx, h0px, flipUp, wa.top, wa.bottom))
-  if r.bottom - r.top != hpx or r.top != y:
-    SetWindowPos(hwnd, 0, r.left, y, wpx, hpx, SWP_NOZORDER or SWP_NOACTIVATE)
+  flipUp = flipsUp(baseY, fullPx, h0px, area.top, area.bottom)
+  let y = int32(windowTop(baseY, hpx, h0px, flipUp, area.top, area.bottom))
+  if rect.bottom - rect.top != hpx or rect.top != y:
+    SetWindowPos(hwnd, 0, rect.left, y, wpx, hpx, SWP_NOZORDER or SWP_NOACTIVATE)
     if not win11Backdrop:
       # Windows 10 has no DWM corner preference: clip window and blur to a rounded region.
       SetWindowRgn(hwnd, CreateRoundRectRgn(0, 0, wpx + 1, hpx + 1, int32(Radius * 2 * scale), int32(Radius * 2 * scale)), TRUE)
@@ -269,13 +269,13 @@ proc ensureAnim() =
 
 proc onAnimTick() =
   let now = tick()
-  let dt = float32(now - lastTick)
+  let deltaMs = float32(now - lastTick)
   lastTick = now
   var active = false
   if morphing:
     if now - morphStart >= MorphMs.uint64: morphing = false else: active = true
   if expandDir != 0:
-    expandP = clamp01(expandP + float32(expandDir) * dt / float32(ExpandMs))
+    expandP = clamp01(expandP + float32(expandDir) * deltaMs / float32(ExpandMs))
     if (expandDir > 0 and expandP >= 1) or (expandDir < 0 and expandP <= 0): expandDir = 0
     else: active = true
   applyLayout()
@@ -321,11 +321,11 @@ proc applyItems(fresh: seq[HeadlineItem]) =
   var fresh = fresh
   if fresh.len > 0:
     let curId = if st.currentIndex in 0 ..< st.headlines.len: st.headlines[st.currentIndex].id else: ""
-    for it in fresh.mitems: seen.recall(it)
+    for item in fresh.mitems: seen.recall(item)
     st.headlines = fresh
     st.currentIndex = -1
-    for i, it in st.headlines:
-      if it.id == curId: st.currentIndex = i
+    for i, item in st.headlines:
+      if item.id == curId: st.currentIndex = i
     if st.currentIndex < 0:
       showIndex(pickNext(st.headlines, -1, nowUnix()), true)
     else:
@@ -344,29 +344,29 @@ proc applyFetched() =
 proc onFeedLink() =
   ## Events of the feedlink thread: which way is active, new articles from the daemon, feed-list changes.
   while true:
-    let (ok, ev) = linkPoll()
+    let (ok, event) = linkPoll()
     if not ok: break
-    feedStatus = ev.status
-    if ev.feedsChanged and adoptDaemonFeeds(feedList, ev.feeds): saveFeeds(feedList, feedDaemonNever())
-    if ev.modeChanged and ev.mode == fmBuiltin: startFetch(true)   # the own fetching takes over
+    feedStatus = event.status
+    if event.feedsChanged and adoptDaemonFeeds(feedList, event.feeds): saveFeeds(feedList, feedDaemonNever())
+    if event.modeChanged and event.mode == fmBuiltin: startFetch(true)   # the own fetching takes over
     # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
-    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+    if event.newData or (event.modeChanged and event.mode == fmDaemon):
       let (items, last) = readDaemonItems(daemonRowid, nowUnix(), feedList)
       daemonRowid = last
       daemonItems.add items
       applyItems(mergeClusters(daemonItems, nowUnix()))
-      if ev.newData: linkAck(ev.upTo)   # the items are in memory: acknowledge exactly that far
+      if event.newData: linkAck(event.upTo)   # the items are in memory: acknowledge exactly that far
 
 # ------------------------------------------------------------------ theme
 
 proc systemDark(): bool =
   ## Windows' "app mode" (Settings > Personalization > Colors); dark when the value is missing (old builds).
-  var v: DWORD = 0
+  var value: DWORD = 0
   var size: DWORD = 4
   var key = toWz("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize")
   var name = toWz("AppsUseLightTheme")
-  if RegGetValueW(HKEY_CURRENT_USER, wp(key), wp(name), RRF_RT_REG_DWORD, nil, addr v, addr size) != 0: return true
-  v == 0
+  if RegGetValueW(HKEY_CURRENT_USER, wp(key), wp(name), RRF_RT_REG_DWORD, nil, addr value, addr size) != 0: return true
+  value == 0
 
 proc applyTheme(force = false) =
   let dark = case cfg.theme
@@ -382,9 +382,9 @@ proc applyTheme(force = false) =
 
 # ------------------------------------------------------------------ window
 
-proc setPinned(on: bool) =
-  st.isPinnedTop = on
-  SetWindowPos(hwnd, if on: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
+proc setPinned(pinned: bool) =
+  st.isPinnedTop = pinned
+  SetWindowPos(hwnd, if pinned: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
                SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
 
 proc saveSeenIfDirty() =
@@ -397,22 +397,22 @@ proc linkConfig(): LinkConfig =
              setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
              hwnd: int(hwnd), msg: WM_FEEDLINK)
 
-proc settingsSaved(s: Settings, feedsText: string, never: bool) =
+proc settingsSaved(settings: Settings, feedsText: string, never: bool) =
   let newList = parseFeedLines(feedsText)
   let listChanged = newList != feedList
-  let relink = listChanged or never != feedDaemonNever() or s.refreshMin != cfg.refreshMin
-  cfg = s
-  saveSettings(s)
-  st.rotationIntervalSec = s.rotateSec
+  let relink = listChanged or never != feedDaemonNever() or settings.refreshMin != cfg.refreshMin
+  cfg = settings
+  saveSettings(settings)
+  st.rotationIntervalSec = settings.rotateSec
   if not st.isHovered: startRotation()
-  SetTimer(hwnd, TIMER_REFRESH, UINT(s.refreshMin * 60_000), nil)
+  SetTimer(hwnd, TIMER_REFRESH, UINT(settings.refreshMin * 60_000), nil)
   applyTheme(force = true)
   if listChanged:
     feedList = newList
     var kept: seq[HeadlineItem]    # stories of removed feeds go (daemon mode keeps them in memory)
-    for it in daemonItems:
-      for f in feedList:
-        if f.name == it.publisher: kept.add it; break
+    for item in daemonItems:
+      for feed in feedList:
+        if feed.name == item.publisher: kept.add item; break
     daemonItems = kept
     applyItems(mergeClusters(daemonItems, nowUnix()))
     if feedList.len == 0:           # nothing left to show
@@ -427,27 +427,27 @@ proc settingsSaved(s: Settings, feedsText: string, never: bool) =
 
 proc showSettings() =
   var text = ""
-  for f in feedList: text.add f.name & " | " & f.url & "\n"
+  for feed in feedList: text.add feed.name & " | " & feed.url & "\n"
   openSettings(hwnd, scale, cfg, text, feedDaemonNever(), settingsSaved)
 
 proc showMenu() =
-  let m = CreatePopupMenu()
+  let menu = CreatePopupMenu()
   let items = [("Pin on top", IDM_PIN), ("Next headline", IDM_NEXT), ("Open article", IDM_OPEN),
                ("Refresh now", IDM_REFRESH), ("Settings…", IDM_SETTINGS), ("Quit", IDM_QUIT)]
   for (label, id) in items:
     var w = toWz(label)
     var flags: UINT = MF_STRING
     if id == IDM_PIN and st.isPinnedTop: flags = flags or MF_CHECKED
-    AppendMenuW(m, flags, UINT_PTR(id), wp(w))
+    AppendMenuW(menu, flags, UINT_PTR(id), wp(w))
   if feedStatus.len > 0:
     var label = toWz(feedStatus)
-    AppendMenuW(m, MF_SEPARATOR, 0, nil)
-    AppendMenuW(m, MF_STRING or MF_GRAYED, 0, wp(label))   # which way fetches: daemon or own
-  var p: POINT
-  GetCursorPos(addr p)
+    AppendMenuW(menu, MF_SEPARATOR, 0, nil)
+    AppendMenuW(menu, MF_STRING or MF_GRAYED, 0, wp(label))   # which way fetches: daemon or own
+  var point: POINT
+  GetCursorPos(addr point)
   SetForegroundWindow(hwnd)
-  TrackPopupMenu(m, TPM_RIGHTBUTTON, p.x, p.y, 0, hwnd, nil)
-  DestroyMenu(m)
+  TrackPopupMenu(menu, TPM_RIGHTBUTTON, point.x, point.y, 0, hwnd, nil)
+  DestroyMenu(menu)
 
 proc onMouseMove(x, y: int32) =
   if not st.isHovered:
@@ -473,10 +473,10 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
   of WM_ERASEBKGND:
     return 1
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    BeginPaint(h, addr ps)
+    var paintStruct: PAINTSTRUCT
+    BeginPaint(h, addr paintStruct)
     draw()
-    EndPaint(h, addr ps)
+    EndPaint(h, addr paintStruct)
     return 0
   of WM_SIZE:
     if gpu.deviceContext != nil:
@@ -487,10 +487,10 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
     let y = GET_Y_LPARAM(lParam).int32
     onMouseMove(x, y)
     if dragging:
-      var c: POINT
-      GetCursorPos(addr c)
-      let dx = c.x - dragCursor.x
-      let dy = c.y - dragCursor.y
+      var point: POINT
+      GetCursorPos(addr point)
+      let dx = point.x - dragCursor.x
+      let dy = point.y - dragCursor.y
       if abs(dx) > 3 or abs(dy) > 3: dragMoved = true
       if dragMoved:
         SetWindowPos(h, 0, dragWin.x + dx, dragWin.y + dy, 0, 0, SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
@@ -508,9 +508,9 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
     dragging = true
     dragMoved = false
     GetCursorPos(addr dragCursor)
-    var r: RECT
-    GetWindowRect(h, addr r)
-    dragWin = POINT(x: r.left, y: r.top)
+    var rect: RECT
+    GetWindowRect(h, addr rect)
+    dragWin = POINT(x: rect.left, y: rect.top)
     SetCapture(h)
     return 0
   of WM_LBUTTONUP:
@@ -518,19 +518,19 @@ proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
       dragging = false
       ReleaseCapture()
       if dragMoved:
-        var r: RECT
-        GetWindowRect(h, addr r)
-        baseY = int32(baseFromWindow(r.top, r.bottom - r.top, int32(H0 * scale + 0.5), flipUp))
+        var rect: RECT
+        GetWindowRect(h, addr rect)
+        baseY = int32(baseFromWindow(rect.top, rect.bottom - rect.top, int32(H0 * scale + 0.5), flipUp))
         applyLayout()
         saveWindowState()
       elif st.currentIndex in 0 ..< st.headlines.len:
         openUrl(st.headlines[st.currentIndex].url)
       # pointer may have left the window while captured
-      var p: POINT
-      GetCursorPos(addr p)
-      var wr: RECT
-      GetWindowRect(h, addr wr)
-      if PtInRect(addr wr, p) == 0:
+      var pinPoint: POINT
+      GetCursorPos(addr pinPoint)
+      var windowRect: RECT
+      GetWindowRect(h, addr windowRect)
+      if PtInRect(addr windowRect, pinPoint) == 0:
         SendMessage(h, WM_MOUSELEAVE, 0, 0)
     return 0
   of WM_RBUTTONUP:
@@ -601,15 +601,15 @@ type
     size: csize_t
 
 proc osBuild(): int =
-  type RtlGetVersionT = proc(v: ptr OSVERSIONINFOW): int32 {.stdcall.}
-  var nt = toWz("ntdll.dll")
-  let m = GetModuleHandleW(wp(nt))
-  let f = cast[RtlGetVersionT](GetProcAddress(m, "RtlGetVersion"))
+  type RtlGetVersionT = proc(versionInfo: ptr OSVERSIONINFOW): int32 {.stdcall.}
+  var ntdll = toWz("ntdll.dll")
+  let module = GetModuleHandleW(wp(ntdll))
+  let f = cast[RtlGetVersionT](GetProcAddress(module, "RtlGetVersion"))
   if f == nil: return 0
-  var v: OSVERSIONINFOW
-  v.dwOSVersionInfoSize = sizeof(v).DWORD
-  discard f(addr v)
-  int(v.dwBuildNumber)
+  var versionInfo: OSVERSIONINFOW
+  versionInfo.dwOSVersionInfoSize = sizeof(versionInfo).DWORD
+  discard f(addr versionInfo)
+  int(versionInfo.dwBuildNumber)
 
 proc applyBackdrop() =
   var dark: BOOL = if pal.dark: TRUE else: FALSE
@@ -624,20 +624,20 @@ proc applyBackdrop() =
     DwmSetWindowAttribute(hwnd, 38, addr kind, 4)          # DWMWA_SYSTEMBACKDROP_TYPE
   else:
     # Blur-behind, not acrylic: acrylic turns into a flat colour on an unfocused window.
-    var u = toWz("user32.dll")
-    let u32 = GetModuleHandleW(wp(u))
-    type SetWCA = proc(h: HWND, d: ptr WinCompAttrData): BOOL {.stdcall.}
+    var user32 = toWz("user32.dll")
+    let u32 = GetModuleHandleW(wp(user32))
+    type SetWCA = proc(h: HWND, data: ptr WinCompAttrData): BOOL {.stdcall.}
     let f = cast[SetWCA](GetProcAddress(u32, "SetWindowCompositionAttribute"))
     if f != nil:
       var pol = AccentPolicy(state: 3)                     # ACCENT_ENABLE_BLURBEHIND
-      var d = WinCompAttrData(attr: 19, data: addr pol, size: sizeof(pol).csize_t)
-      discard f(hwnd, addr d)
+      var data = WinCompAttrData(attr: 19, data: addr pol, size: sizeof(pol).csize_t)
+      discard f(hwnd, addr data)
 
 proc main() =
   SetProcessDPIAware()
-  let dc = GetDC(0)
-  scale = float32(GetDeviceCaps(dc, LOGPIXELSX)) / 96'f32
-  ReleaseDC(0, dc)
+  let screenDc = GetDC(0)
+  scale = float32(GetDeviceCaps(screenDc, LOGPIXELSX)) / 96'f32
+  ReleaseDC(0, screenDc)
   cfg = loadSettings()
   st.rotationIntervalSec = cfg.rotateSec
   seen = loadSeen(nowUnix())
@@ -654,19 +654,19 @@ proc main() =
 
   let hInst = GetModuleHandleW(nil)
   var cls = toWz("GlanceNewsWnd")
-  var wc: WNDCLASSEXW
-  wc.cbSize = sizeof(wc).UINT
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = hInst
-  wc.hCursor = LoadCursor(0, IDC_ARROW)
-  wc.lpszClassName = wp(cls)
-  RegisterClassExW(addr wc)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = sizeof(windowClass).UINT
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = hInst
+  windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.lpszClassName = wp(cls)
+  RegisterClassExW(addr windowClass)
 
   let saved = loadState()
   st.isPinnedTop = saved.pinned
-  let wa = workArea()
-  var x = wa.right - int32(WinW * scale) - int32(24 * scale)
-  var y = wa.top + int32(24 * scale)
+  let area = workArea()
+  var x = area.right - int32(WinW * scale) - int32(24 * scale)
+  var y = area.top + int32(24 * scale)
   if saved.valid and saved.x >= GetSystemMetrics(SM_XVIRTUALSCREEN) and
      saved.x < GetSystemMetrics(SM_XVIRTUALSCREEN) + GetSystemMetrics(SM_CXVIRTUALSCREEN) - 40 and
      saved.y >= GetSystemMetrics(SM_YVIRTUALSCREEN) and

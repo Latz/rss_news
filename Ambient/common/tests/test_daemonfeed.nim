@@ -57,10 +57,10 @@ suite "feed list sync":
     check list.len == 1
     check list[0].name == "A"
   test "toEntries":
-    let e = toEntries(@[FeedSource(name: "A", url: "https://a.example/rss")])
-    check e.len == 1
-    check e[0].enabled
-    check e[0].url == "https://a.example/rss"
+    let entries = toEntries(@[FeedSource(name: "A", url: "https://a.example/rss")])
+    check entries.len == 1
+    check entries[0].enabled
+    check entries[0].url == "https://a.example/rss"
 
 when defined(linux):
   # the files live in $XDG_CONFIG_HOME/glancenews on Linux; on Windows next to the exe (not written by a test)

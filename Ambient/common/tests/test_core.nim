@@ -5,7 +5,7 @@ from feedcore/parser import parsePublished
 import std/tables
 import ../src/[types, anim, selection, feeds, config, theme, layout, settings, impressions]
 
-proc parseDate(s: string): int64 = parsePublished(s).toUnix
+proc parseDate(text: string): int64 = parsePublished(text).toUnix
 
 const Rss = """<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0"><channel><title>T</title><link>https://a.example</link>
@@ -36,17 +36,17 @@ suite "dates":
 
 suite "parsing":
   test "rss":
-    var it = parseFeed(Rss, "A", 1_800_000_000'i64 * 10)
-    it.sort(proc (a, b: HeadlineItem): int = cmp(a.url, b.url))   # feedcore returns newest first
-    check it.len == 2
-    check it[0].title == "Eilmeldung: Gro&szlig;er Test".replace("&szlig;", "ß") or it[0].title.startsWith("Eilmeldung")
-    check it[0].priority == plBreaking
-    check it[0].summary == "Erster Satz hier ist lang genug. Zweiter Satz folgt hier."
-    check it[1].priority == plNormal
+    var item = parseFeed(Rss, "A", 1_800_000_000'i64 * 10)
+    item.sort(proc (left, right: HeadlineItem): int = cmp(left.url, right.url))   # feedcore returns newest first
+    check item.len == 2
+    check item[0].title == "Eilmeldung: Gro&szlig;er Test".replace("&szlig;", "ß") or item[0].title.startsWith("Eilmeldung")
+    check item[0].priority == plBreaking
+    check item[0].summary == "Erster Satz hier ist lang genug. Zweiter Satz folgt hier."
+    check item[1].priority == plNormal
   test "atom":
-    let it = parseFeed(AtomX, "B", 1_800_000_000'i64 * 10)
-    check it.len == 1
-    check it[0].url == "https://b.example/x"
+    let item = parseFeed(AtomX, "B", 1_800_000_000'i64 * 10)
+    check item.len == 1
+    check item[0].url == "https://b.example/x"
   test "rejects non-http links":
     check parseFeed("<rss><channel><title>T</title><link>https://a.example</link><item><title>x</title><link>javascript:alert(1)</link></item></channel></rss>", "A", 0).len == 0
 
@@ -54,13 +54,13 @@ suite "clustering and selection":
   test "cluster merges across publishers":
     let now = parseDate("2026-10-05T12:00:00Z")
     let all = parseFeed(Rss, "A", now) & parseFeed(AtomX, "B", now)
-    let m = mergeClusters(all, now)
-    check m.len == 2
+    let merged = mergeClusters(all, now)
+    check merged.len == 2
     var found = false
-    for it in m:
-      if it.publishers.len == 2:
+    for item in merged:
+      if item.publishers.len == 2:
         found = true
-        check it.priority == plHigh
+        check item.priority == plHigh
     check found
   test "pickNext avoids current and prefers breaking":
     let now = 1_000_000'i64
@@ -73,17 +73,17 @@ suite "clustering and selection":
     items[1].impressionCount = 10
     check pickNext(items, 0, now) == 2 or pickNext(items, 0, now) == 1
   test "empty and single":
-    var e: seq[HeadlineItem]
-    check pickNext(e, -1, 0) == -1
+    var empty: seq[HeadlineItem]
+    check pickNext(empty, -1, 0) == -1
     var one = @[HeadlineItem(id: "x")]
     check pickNext(one, 0, 0) == 0
 
 suite "config":
   test "feed lines":
-    let f = parseFeedLines("# c\nHeise | https://h.de/rss\nhttps://www.example.com/feed\n")
-    check f.len == 2
-    check f[0].name == "Heise"
-    check f[1].name == "example.com"
+    let feeds = parseFeedLines("# c\nHeise | https://h.de/rss\nhttps://www.example.com/feed\n")
+    check feeds.len == 2
+    check feeds[0].name == "Heise"
+    check feeds[1].name == "example.com"
 
 suite "text":
   test "decodeEntities":
@@ -148,26 +148,26 @@ suite "clustering edge cases":
   proc item(id, title, pub: string, age: int64, prio = plNormal): HeadlineItem =
     HeadlineItem(id: id, title: title, publisher: pub, publishers: @[pub], url: id, pubTime: now - age, priority: prio)
   test "duplicate URLs are dropped":
-    let m = mergeClusters(@[item("u1", "Erste Meldung heute morgen", "A", 100),
+    let merged = mergeClusters(@[item("u1", "Erste Meldung heute morgen", "A", 100),
                             item("u1", "Erste Meldung heute morgen", "B", 200)], now)
-    check m.len == 1
+    check merged.len == 1
   test "older than 48 hours is dropped":
-    let m = mergeClusters(@[item("u1", "Alte Meldung ganz alt", "A", 49 * 3600)], now)
-    check m.len == 0
+    let merged = mergeClusters(@[item("u1", "Alte Meldung ganz alt", "A", 49 * 3600)], now)
+    check merged.len == 0
   test "older than 24 hours becomes low priority":
-    let m = mergeClusters(@[item("u1", "Gestrige Meldung von gestern", "A", 25 * 3600)], now)
-    check m.len == 1
-    check m[0].priority == plLow
+    let merged = mergeClusters(@[item("u1", "Gestrige Meldung von gestern", "A", 25 * 3600)], now)
+    check merged.len == 1
+    check merged[0].priority == plLow
   test "similar titles of one publisher are merged without listing it twice":
-    let m = mergeClusters(@[item("u1", "Bundestag beschliesst neues Gesetz heute", "A", 100),
+    let merged = mergeClusters(@[item("u1", "Bundestag beschliesst neues Gesetz heute", "A", 100),
                             item("u2", "Bundestag beschliesst neues Gesetz heute morgen", "A", 200)], now)
-    check m.len == 1
-    check m[0].publishers == @["A"]
+    check merged.len == 1
+    check merged[0].publishers == @["A"]
   test "unrelated titles stay apart, newest first":
-    let m = mergeClusters(@[item("u1", "Wetter morgen sonnig warm", "A", 500),
+    let merged = mergeClusters(@[item("u1", "Wetter morgen sonnig warm", "A", 500),
                             item("u2", "Börse schliesst deutlich höher", "B", 100)], now)
-    check m.len == 2
-    check m[0].id == "u2"
+    check merged.len == 2
+    check merged[0].id == "u2"
   test "at most 200 items":
     var many: seq[HeadlineItem]
     for i in 0 ..< 300:
@@ -180,9 +180,9 @@ suite "theme":
     check paletteFor(true).dark
     check not paletteFor(false).dark
   test "text contrasts with the glass in both palettes":
-    for p in [DarkPalette, LightPalette]:
-      for text in [p.ink, p.summary, p.pillText]:
-        check abs(lum(text) - lum(p.tint)) > 0.6
+    for palette in [DarkPalette, LightPalette]:
+      for text in [palette.ink, palette.summary, palette.pillText]:
+        check abs(lum(text) - lum(palette.tint)) > 0.6
   test "dark is dark, light is light":
     check lum(DarkPalette.tint) < 0.2
     check lum(LightPalette.tint) > 0.8
@@ -207,10 +207,10 @@ suite "layout":
     check popoverOffset(false) == 0
     check popoverOffset(true) == -H0.float
     let down = buttonBox(false)
-    let up = buttonBox(true)
-    check up.top == down.top - H0.float
-    check up.bottom - up.top == down.bottom - down.top
-    check up.bottom <= H1.float - H0.float           # inside the popover area above the header
+    let upBox = buttonBox(true)
+    check upBox.top == down.top - H0.float
+    check upBox.bottom - upBox.top == down.bottom - down.top
+    check upBox.bottom <= H1.float - H0.float           # inside the popover area above the header
   test "the header stays at one place in the tall window while the content grows":
     for step in 0 .. 20:
       let h = heightAt(step / 20)
@@ -224,9 +224,9 @@ suite "layout":
         check contentTop(flip, h) + h <= (2 * H1 - H0).float + 1e-9
   test "tall window round trip":
     for scale in 1 .. 3:
-      let t = tallWindow(500, scale)
-      check t.height == (2 * H1 - H0) * scale
-      check baseFromTall(t.y, scale) == 500
+      let window = tallWindow(500, scale)
+      check window.height == (2 * H1 - H0) * scale
+      check baseFromTall(window.y, scale) == 500
   test "windowTop grows upwards when flipped and keeps the bottom edge":
     let bottom = 1000 + 66
     for hpx in [66, 100, 158]:
@@ -246,8 +246,8 @@ suite "settings":
     check parseSettings("") == DefaultSettings
     check parseSettings("# nur ein Kommentar\nfoo = bar\n") == DefaultSettings
   test "values, case and spaces":
-    let s = parseSettings("rotate_seconds=45\n Refresh_Minutes =  20 \nTHEME = Light\n")
-    check s == Settings(rotateSec: 45, refreshMin: 20, theme: tmLight)
+    let parsed = parseSettings("rotate_seconds=45\n Refresh_Minutes =  20 \nTHEME = Light\n")
+    check parsed == Settings(rotateSec: 45, refreshMin: 20, theme: tmLight)
   test "bad values keep the default, out of range values are clamped":
     check parseSettings("rotate_seconds = abc\ntheme = pink").rotateSec == DefaultSettings.rotateSec
     check parseSettings("theme = pink").theme == tmSystem
@@ -256,9 +256,9 @@ suite "settings":
     check parseSettings("refresh_minutes = 0").refreshMin == MinRefreshMin
     check parseSettings("refresh_minutes = 9999").refreshMin == MaxRefreshMin
   test "serialize round trip":
-    for t in ThemeMode:
-      let s = Settings(rotateSec: 12, refreshMin: 3, theme: t)
-      check parseSettings(serialize(s)) == s
+    for theme in ThemeMode:
+      let settings = Settings(rotateSec: 12, refreshMin: 3, theme: theme)
+      check parseSettings(serialize(settings)) == settings
 
 suite "impressions":
   const Now = 1_800_000_000'i64

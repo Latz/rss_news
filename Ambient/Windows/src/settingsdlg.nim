@@ -44,12 +44,12 @@ proc ensureVisualStyles() =
                     dwFlags: ACTCTX_FLAG_RESOURCE_NAME_VALID, lpResourceName: MAKEINTRESOURCEW(124))
   actCtx = CreateActCtxW(addr ctx)
 
-proc px(v: int): int32 = int32(float32(v) * dpi + 0.5)
+proc px(value: int): int32 = int32(float32(value) * dpi + 0.5)
 
 proc child(parent: HWND, cls, text: string, style: DWORD, x, y, w, h: int, id = 0, exStyle: DWORD = 0): HWND =
-  var c = toWz(cls)
-  var t = toWz(text)
-  result = CreateWindowExW(exStyle, wp(c), wp(t), WS_CHILD or WS_VISIBLE or style, px(x), px(y), px(w), px(h),
+  var className = toWz(cls)
+  var wideText = toWz(text)
+  result = CreateWindowExW(exStyle, wp(className), wp(wideText), WS_CHILD or WS_VISIBLE or style, px(x), px(y), px(w), px(h),
                            parent, HMENU(id), GetModuleHandleW(nil), nil)
   SendMessageW(result, WM_SETFONT, WPARAM(font), TRUE)
 
@@ -58,21 +58,21 @@ proc label(parent: HWND, text: string, x, y, w: int) =
 
 proc closeDialog() =
   if dlg != 0:
-    let d = dlg
+    let dialog = dlg
     dlg = 0
-    DestroyWindow(d)
+    DestroyWindow(dialog)
 
 proc save() =
-  var s = DefaultSettings
-  try: s.rotateSec = parseInt(windowText(GetDlgItem(dlg, IDC_ROTATE)).strip)
-  except ValueError: s.rotateSec = init.s.rotateSec
-  try: s.refreshMin = parseInt(windowText(GetDlgItem(dlg, IDC_REFRESH)).strip)
-  except ValueError: s.refreshMin = init.s.refreshMin
-  s.theme = ThemeMode(clamp(SendMessageW(GetDlgItem(dlg, IDC_THEME), CB_GETCURSEL, 0, 0).int, 0, ord(high(ThemeMode))))
+  var settings = DefaultSettings
+  try: settings.rotateSec = parseInt(windowText(GetDlgItem(dlg, IDC_ROTATE)).strip)
+  except ValueError: settings.rotateSec = init.s.rotateSec
+  try: settings.refreshMin = parseInt(windowText(GetDlgItem(dlg, IDC_REFRESH)).strip)
+  except ValueError: settings.refreshMin = init.s.refreshMin
+  settings.theme = ThemeMode(clamp(SendMessageW(GetDlgItem(dlg, IDC_THEME), CB_GETCURSEL, 0, 0).int, 0, ord(high(ThemeMode))))
   let never = SendMessageW(GetDlgItem(dlg, IDC_DAEMON), BM_GETCHECK, 0, 0) != BST_CHECKED
   let feedsText = windowText(GetDlgItem(dlg, IDC_FEEDS)).replace("\r\n", "\n")
   closeDialog()
-  if handler != nil: handler(s.clamped, feedsText, never)
+  if handler != nil: handler(settings.clamped, feedsText, never)
 
 proc build(h: HWND) =
   var cookie: ULONG_PTR
@@ -87,8 +87,8 @@ proc build(h: HWND) =
                 IDC_REFRESH, WS_EX_CLIENTEDGE)
   label(h, "Theme", L, 84, 270)
   let combo = child(h, "COMBOBOX", "", WS_TABSTOP or CBS_DROPDOWNLIST, C, 84, 120, 120, IDC_THEME)
-  for t in ["System", "Dark", "Light"]:
-    var w = toWz(t)
+  for choice in ["System", "Dark", "Light"]:
+    var w = toWz(choice)
     SendMessageW(combo, CB_ADDSTRING, 0, cast[LPARAM](wp(w)))
   SendMessageW(combo, CB_SETCURSEL, WPARAM(ord(init.s.theme)), 0)
   let check = child(h, "BUTTON", "Use the feeddaemon when it runs", WS_TABSTOP or BS_AUTOCHECKBOX, L, 118, 400, 22,
@@ -123,9 +123,9 @@ proc dlgProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdc
   else: discard
   DefWindowProcW(h, msg, wParam, lParam)
 
-proc settingsMessage*(m: var MSG): bool =
+proc settingsMessage*(message: var MSG): bool =
   ## For the message loop: Tab, Enter and Esc inside the settings window. True when the message was handled.
-  dlg != 0 and IsDialogMessageW(dlg, addr m) != 0
+  dlg != 0 and IsDialogMessageW(dlg, addr message) != 0
 
 proc openSettings*(owner: HWND, scale: float32, cur: Settings, feedsText: string, daemonNever: bool,
                    onSave: SaveHandler) =
@@ -141,28 +141,28 @@ proc openSettings*(owner: HWND, scale: float32, cur: Settings, feedsText: string
     font = CreateFontW(-px(12), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                        CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, wp(face))
   var cls = toWz("GlanceNewsSettings")
-  var wc: WNDCLASSEXW
-  if GetClassInfoExW(GetModuleHandleW(nil), wp(cls), addr wc) == 0:
-    wc.cbSize = sizeof(wc).UINT
-    wc.lpfnWndProc = dlgProc
-    wc.hInstance = GetModuleHandleW(nil)
-    wc.hCursor = LoadCursor(0, IDC_ARROW)
-    wc.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
-    wc.lpszClassName = wp(cls)
-    RegisterClassExW(addr wc)
+  var windowClass: WNDCLASSEXW
+  if GetClassInfoExW(GetModuleHandleW(nil), wp(cls), addr windowClass) == 0:
+    windowClass.cbSize = sizeof(windowClass).UINT
+    windowClass.lpfnWndProc = dlgProc
+    windowClass.hInstance = GetModuleHandleW(nil)
+    windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+    windowClass.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
+    windowClass.lpszClassName = wp(cls)
+    RegisterClassExW(addr windowClass)
   let style = DWORD(WS_CAPTION or WS_SYSMENU or WS_POPUP)
-  var r = RECT(left: 0, top: 0, right: px(W), bottom: px(H))
-  AdjustWindowRectEx(addr r, style, FALSE, WS_EX_DLGMODALFRAME)
-  let ww = r.right - r.left
-  let wh = r.bottom - r.top
+  var rect = RECT(left: 0, top: 0, right: px(W), bottom: px(H))
+  AdjustWindowRectEx(addr rect, style, FALSE, WS_EX_DLGMODALFRAME)
+  let windowWidth = rect.right - rect.left
+  let windowHeight = rect.bottom - rect.top
   # centred on the monitor the widget is on
-  var mi = MONITORINFO(cbSize: sizeof(MONITORINFO).DWORD)
-  GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), addr mi)
-  let x = (mi.rcWork.left + mi.rcWork.right - ww) div 2
-  let y = (mi.rcWork.top + mi.rcWork.bottom - wh) div 2
+  var monitorInfo = MONITORINFO(cbSize: sizeof(MONITORINFO).DWORD)
+  GetMonitorInfoW(MonitorFromWindow(owner, MONITOR_DEFAULTTONEAREST), addr monitorInfo)
+  let x = (monitorInfo.rcWork.left + monitorInfo.rcWork.right - windowWidth) div 2
+  let y = (monitorInfo.rcWork.top + monitorInfo.rcWork.bottom - windowHeight) div 2
   var title = toWz("GlanceNews – Settings")
   # no owner: an owned window would sit in the widget's topmost band and could not be put behind other windows
-  dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, wp(cls), wp(title), style, x, y, ww, wh, 0, 0,
+  dlg = CreateWindowExW(WS_EX_DLGMODALFRAME, wp(cls), wp(title), style, x, y, windowWidth, windowHeight, 0, 0,
                         GetModuleHandleW(nil), nil)
   if dlg == 0: return
   ShowWindow(dlg, SW_SHOW)

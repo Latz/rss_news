@@ -11,8 +11,8 @@ proc daemonDbPath*(): string = appDir() / "feeds.db"
 
 proc publisherName(row: DbArticle, feeds: seq[FeedSource]): string =
   ## The name in feeds.txt (as the own fetch shows it), else the feed's own title, else its URL.
-  for f in feeds:
-    if f.url == row.feedUrl and f.name.len > 0: return f.name
+  for feed in feeds:
+    if feed.url == row.feedUrl and feed.name.len > 0: return feed.name
   if row.feedTitle.len > 0: row.feedTitle else: row.feedUrl
 
 proc toHeadline*(row: DbArticle, nowT: int64, feeds: seq[FeedSource] = @[]): HeadlineItem =
@@ -35,15 +35,15 @@ proc readDaemonItems*(afterRowid: int64, nowT: int64, feeds: seq[FeedSource] = @
   result.items = toHeadlines(rows, nowT, feeds)
 
 proc toEntries*(list: seq[FeedSource]): seq[FeedEntry] =
-  for f in list: result.add FeedEntry(url: f.url, name: f.name, enabled: true)
+  for feed in list: result.add FeedEntry(url: feed.url, name: feed.name, enabled: true)
 
 proc adoptDaemonFeeds*(list: var seq[FeedSource], fromDaemon: seq[FeedEntry]): bool =
   ## Enabled feeds the daemon holds and feeds.txt lacks are appended. True if the list grew.
   let before = list.len
-  for e in fromDaemon:
-    if not e.enabled: continue
+  for entry in fromDaemon:
+    if not entry.enabled: continue
     var known = false
-    for f in list:
-      if f.url == e.url: known = true
-    if not known: list.add FeedSource(name: (if e.name.len > 0: e.name else: e.url), url: e.url)
+    for feed in list:
+      if feed.url == entry.url: known = true
+    if not known: list.add FeedSource(name: (if entry.name.len > 0: entry.name else: entry.url), url: entry.url)
   list.len != before

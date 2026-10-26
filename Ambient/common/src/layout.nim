@@ -25,8 +25,8 @@ proc popoverOffset*(flipUp: bool): float =
 
 proc buttonBox*(flipUp: bool): Box =
   ## The "Read More" button in content coordinates.
-  let o = popoverOffset(flipUp)
-  (WinW.float - 96, 122.0 + o, WinW.float - 12, 146.0 + o)
+  let offset = popoverOffset(flipUp)
+  (WinW.float - 96, 122.0 + offset, WinW.float - 12, 146.0 + offset)
 
 proc contentTop*(flipUp: bool, h: float): float =
   ## Tall window (Linux with a compositor: it never changes its geometry): where the content starts inside it.

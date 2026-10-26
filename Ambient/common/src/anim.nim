@@ -1,12 +1,12 @@
 ## Easing + timing helpers (pure, unit-testable).
 
-proc easeOutCubic*(t: float32): float32 =
+proc easeOutCubic*(progress: float32): float32 =
   ## f(t) = 1 - (1 - t)^3
-  let c = max(0'f32, min(1'f32, t))
-  let u = 1'f32 - c
-  1'f32 - u * u * u
+  let clamped = max(0'f32, min(1'f32, progress))
+  let remaining = 1'f32 - clamped
+  1'f32 - remaining * remaining * remaining
 
-proc clamp01*(v: float32): float32 = max(0'f32, min(1'f32, v))
+proc clamp01*(value: float32): float32 = max(0'f32, min(1'f32, value))
 
 const
   MorphMs* = 400
