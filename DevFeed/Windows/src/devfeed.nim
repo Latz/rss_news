@@ -8,7 +8,7 @@ from feedadapter import drainDaemonRows
 from feedbackend import FeedMode, DaemonSetting, fmBuiltin, fmDaemon, dsAuto, dsNever
 import daemonfeed
 
-proc SetProcessDpiAwarenessContext(v: pointer): int32 {.stdcall, dynlib: "user32.dll", importc.}
+proc SetProcessDpiAwarenessContext(context: pointer): int32 {.stdcall, dynlib: "user32.dll", importc.}
 proc GetDpiForWindow(h: HWND): uint32 {.stdcall, dynlib: "user32.dll", importc.}
 
 const
@@ -45,29 +45,29 @@ proc redraw(hwnd: HWND) = InvalidateRect(hwnd, nil, FALSE)
 
 # -------------------------------------------------------------- data model ---
 
-proc insertFeed(fo: var FeedFolder, parts: seq[string], idx: int, url: string) =
+proc insertFeed(folder: var FeedFolder, parts: seq[string], idx: int, url: string) =
   if idx >= parts.len:
-    fo.feedUrls.add url
+    folder.feedUrls.add url
     return
-  for s in fo.subfolders.mitems:
-    if s.name == parts[idx]:
-      insertFeed(s, parts, idx + 1, url)
+  for subfolder in folder.subfolders.mitems:
+    if subfolder.name == parts[idx]:
+      insertFeed(subfolder, parts, idx + 1, url)
       return
-  fo.subfolders.add FeedFolder(name: parts[idx])
-  insertFeed(fo.subfolders[^1], parts, idx + 1, url)
+  folder.subfolders.add FeedFolder(name: parts[idx])
+  insertFeed(folder.subfolders[^1], parts, idx + 1, url)
 
 proc loadModel() =
   ws.st.feeds.clear()
   ws.st.articles.clear()
   feedMeta.clear()
   ws.st.config.rootFolder = FeedFolder(name: "WORKSPACE")
-  for r in database.loadFeeds():
-    ws.st.feeds[r.url] = Feed(url: r.url, fileName: r.fileName, kind: r.kind)
-    feedMeta[r.url] = r
+  for feedRow in database.loadFeeds():
+    ws.st.feeds[feedRow.url] = Feed(url: feedRow.url, fileName: feedRow.fileName, kind: feedRow.kind)
+    feedMeta[feedRow.url] = feedRow
     var parts: seq[string]
-    for p in r.folder.split('/'):
-      if p.len > 0: parts.add p
-    insertFeed(ws.st.config.rootFolder, parts, 0, r.url)
+    for part in feedRow.folder.split('/'):
+      if part.len > 0: parts.add part
+    insertFeed(ws.st.config.rootFolder, parts, 0, feedRow.url)
   database.loadArticles(ws.st.articles, ws.st.feeds)
 
 proc refreshAll() =
@@ -78,8 +78,8 @@ proc refreshAll() =
     ws.logLine(llWarn, "refresh skipped: " & $ws.pendingFetches & " fetches still running")
     return
   var jobs: seq[FeedJob]
-  for url, m in feedMeta:
-    jobs.add FeedJob(url: url, etag: m.etag, lastMod: m.lastMod)
+  for url, meta in feedMeta:
+    jobs.add FeedJob(url: url, etag: meta.etag, lastMod: meta.lastMod)
   if jobs.len == 0: return
   ws.pendingFetches = jobs.len
   ws.logLine(llInfo, "$ devfeed refresh --all   (" & $jobs.len & " feeds)")
@@ -87,28 +87,28 @@ proc refreshAll() =
 
 proc onFetched() =
   let now = getTime().toUnix()
-  for r in drainResults():
+  for fetched in drainResults():
     dec ws.pendingFetches
-    if r.url notin ws.st.feeds: continue
-    let fd = ws.st.feeds[r.url]
-    if r.err.len > 0:
-      ws.logLine(llErr, "GET " & r.url & "  FAILED: " & r.err & "  (" & $r.ms & " ms)")
-    elif r.status == 304:
-      ws.logLine(llInfo, "GET " & r.url & "  304 Not Modified  ETag hit  " & $r.ms & " ms")
-      try: database.setFeedCache(r.url, feedMeta[r.url].etag, feedMeta[r.url].lastMod, now)
+    if fetched.url notin ws.st.feeds: continue
+    let feedState = ws.st.feeds[fetched.url]
+    if fetched.err.len > 0:
+      ws.logLine(llErr, "GET " & fetched.url & "  FAILED: " & fetched.err & "  (" & $fetched.ms & " ms)")
+    elif fetched.status == 304:
+      ws.logLine(llInfo, "GET " & fetched.url & "  304 Not Modified  ETag hit  " & $fetched.ms & " ms")
+      try: database.setFeedCache(fetched.url, feedMeta[fetched.url].etag, feedMeta[fetched.url].lastMod, now)
       except CatchableError: discard
     else:
       try:
-        let fresh = database.storeItems(fd, r.parsed.items)
-        for a in fresh: ws.st.articles[a.id] = a
-        database.setFeedCache(r.url, r.etag, r.lastMod, now, r.parsed.kind)
-        feedMeta[r.url].etag = r.etag
-        feedMeta[r.url].lastMod = r.lastMod
-        ws.logLine(llOk, "GET " & r.url & "  200 OK  " & $r.ms & " ms  " &
-          formatFloat(r.bytes / 1024, ffDecimal, 1) & " KiB  +" & $fresh.len & " new (" &
-          $r.parsed.items.len & " items)" & (if r.etag.len > 0: "  etag=" & r.etag[0 ..< min(r.etag.len, 12)] else: ""))
+        let fresh = database.storeItems(feedState, fetched.parsed.items)
+        for article in fresh: ws.st.articles[article.id] = article
+        database.setFeedCache(fetched.url, fetched.etag, fetched.lastMod, now, fetched.parsed.kind)
+        feedMeta[fetched.url].etag = fetched.etag
+        feedMeta[fetched.url].lastMod = fetched.lastMod
+        ws.logLine(llOk, "GET " & fetched.url & "  200 OK  " & $fetched.ms & " ms  " &
+          formatFloat(fetched.bytes / 1024, ffDecimal, 1) & " KiB  +" & $fresh.len & " new (" &
+          $fetched.parsed.items.len & " items)" & (if fetched.etag.len > 0: "  etag=" & fetched.etag[0 ..< min(fetched.etag.len, 12)] else: ""))
       except CatchableError as e:
-        ws.logLine(llErr, "store failed for " & r.url & ": " & e.msg)
+        ws.logLine(llErr, "store failed for " & fetched.url & ": " & e.msg)
   if ws.pendingFetches <= 0:
     ws.pendingFetches = 0
     ws.logLine(llOk, "refresh complete: " & $ws.st.articles.len & " articles cached")
@@ -118,21 +118,21 @@ proc onFetched() =
 proc onFeedLink() =
   ## Events of the feedlink thread: which way is active, new rows from the daemon, feed-list changes.
   while true:
-    let (ok, ev) = linkPoll()
+    let (ok, event) = linkPoll()
     if not ok: break
-    ws.feedStatus = ev.status
-    if ev.notice.len > 0: ws.logLine(llInfo, ev.notice)
+    ws.feedStatus = event.status
+    if event.notice.len > 0: ws.logLine(llInfo, event.notice)
     var changed = false
-    if ev.feedsChanged:
+    if event.feedsChanged:
       try:
-        for f in newDaemonFeeds(feedMeta, ev.feeds):
-          database.addFeed(f.url, f.fileName, f.kind, f.folder)
+        for feed in newDaemonFeeds(feedMeta, event.feeds):
+          database.addFeed(feed.url, feed.fileName, feed.kind, feed.folder)
           changed = true
       except CatchableError as e: ws.logLine(llErr, "adding daemon feeds failed: " & e.msg)
     if changed: loadModel()
-    if ev.modeChanged and ev.mode == fmBuiltin: refreshAll()   # the own fetching takes over
+    if event.modeChanged and event.mode == fmBuiltin: refreshAll()   # the own fetching takes over
     # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
-    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+    if event.newData or (event.modeChanged and event.mode == fmDaemon):
       let (rows, last) = drainDaemonRows(daemonDbPath(), daemonRowid)
       daemonRowid = last
       var added = 0
@@ -141,13 +141,13 @@ proc onFeedLink() =
         if url notin ws.st.feeds: continue
         try:
           let fresh = database.storeItems(ws.st.feeds[url], items)
-          for a in fresh: ws.st.articles[a.id] = a
+          for article in fresh: ws.st.articles[article.id] = article
           added += fresh.len
         except CatchableError as e:
           stored = false
           ws.logLine(llErr, "store failed for " & url & ": " & e.msg)
       if added > 0: ws.logLine(llOk, "daemon: +" & $added & " new articles (" & $ws.st.articles.len & " cached)")
-      if ev.newData and stored: linkAck(ev.upTo)   # the articles are in the database: acknowledge exactly that far
+      if event.newData and stored: linkAck(event.upTo)   # the articles are in the database: acknowledge exactly that far
       changed = true
     if changed:
       ws.rebuildTree()
@@ -170,8 +170,8 @@ proc loadState() =
   proc num(key: string, default: float32): float32 =
     try: float32(parseFloat(database.kvGet(key))) except ValueError: default
   let theme = database.kvGet("theme")
-  for i, t in themes:
-    if t.name == theme: ws.themeIdx = i
+  for i, themeEntry in themes:
+    if themeEntry.name == theme: ws.themeIdx = i
   ws.st.config.themeName = themes[ws.themeIdx].name
   ws.st.sidebarWidth = num("sideW", ws.st.sidebarWidth)
   ws.st.bottomPanelHeight = num("panelH", ws.st.bottomPanelHeight)
@@ -192,18 +192,18 @@ proc setCursorFor(kind: int) =
     else: IDC_ARROW))
 
 proc clientSize(hwnd: HWND): (uint32, uint32) =
-  var rc: RECT
-  GetClientRect(hwnd, addr rc)
-  (uint32(max(rc.right, 1)), uint32(max(rc.bottom, 1)))
+  var rect: RECT
+  GetClientRect(hwnd, addr rect)
+  (uint32(max(rect.right, 1)), uint32(max(rect.bottom, 1)))
 
 proc modKeys(): (bool, bool) =
   (GetKeyState(VK_CONTROL) < 0, GetKeyState(VK_SHIFT) < 0)
 
-proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
+proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    BeginPaint(hwnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    BeginPaint(hwnd, addr paintStruct)
     if gfxOk:
       let (w, h) = clientSize(hwnd)
       if g.beginDraw(w, h):
@@ -216,27 +216,27 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
         ws.logLine(llInfo, "gfx init: " & gfxTimings)
         if haveDb and autoRefresh: SetTimer(hwnd, timerFirstRefresh, 150, nil)
         redraw(hwnd)
-    EndPaint(hwnd, addr ps)
+    EndPaint(hwnd, addr paintStruct)
     return 0
   of WM_ERASEBKGND:
     return 1
   of WM_SIZE:
-    if gfxOk and wp != SIZE_MINIMIZED:
+    if gfxOk and wParam != SIZE_MINIMIZED:
       let (w, h) = clientSize(hwnd)
       g.resize(w, h)
       ws.resize(float32(w), float32(h))
       redraw(hwnd)
     return 0
   of WM_DPICHANGED:
-    let s = float32(HIWORD(wp)) / 96
-    ws.scale = s
-    g.buildFonts(s, 13)
-    let rc = cast[ptr RECT](lp)
-    SetWindowPos(hwnd, 0, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER or SWP_NOACTIVATE)
+    let scale = float32(HIWORD(wParam)) / 96
+    ws.scale = scale
+    g.buildFonts(scale, 13)
+    let rect = cast[ptr RECT](lParam)
+    SetWindowPos(hwnd, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
     redraw(hwnd)
     return 0
   of WM_TIMER:
-    if wp == timerFirstRefresh:
+    if wParam == timerFirstRefresh:
       KillTimer(hwnd, timerFirstRefresh)
       # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own
       # fetching when there is no daemon
@@ -244,7 +244,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
                            setting: (if database.kvGet("feedDaemon") == "never": dsNever else: dsAuto),
                            feeds: toEntries(feedMeta), hwnd: int(hwnd), msg: WM_FEEDLINK))
       redraw(hwnd)
-    elif wp == timerAutoRefresh:
+    elif wParam == timerAutoRefresh:
       refreshAll()
       redraw(hwnd)
     return 0
@@ -257,24 +257,24 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     redraw(hwnd)
     return 0
   of WM_MOUSEMOVE:
-    let x = float32(GET_X_LPARAM(lp))
-    let y = float32(GET_Y_LPARAM(lp))
+    let x = float32(GET_X_LPARAM(lParam))
+    let y = float32(GET_Y_LPARAM(lParam))
     if ws.mouseMove(x, y): redraw(hwnd)
     return 0
   of WM_SETCURSOR:
-    var pt: POINT
-    GetCursorPos(addr pt)
-    ScreenToClient(hwnd, addr pt)
-    let k = ws.cursorKind(float32(pt.x), float32(pt.y))
-    if LOWORD(lp) == HTCLIENT and k != 0:
+    var point: POINT
+    GetCursorPos(addr point)
+    ScreenToClient(hwnd, addr point)
+    let k = ws.cursorKind(float32(point.x), float32(point.y))
+    if LOWORD(lParam) == HTCLIENT and k != 0:
       setCursorFor(k)
       return 1
-    return DefWindowProc(hwnd, msg, wp, lp)
+    return DefWindowProc(hwnd, msg, wParam, lParam)
   of WM_LBUTTONDOWN, WM_LBUTTONDBLCLK, WM_RBUTTONDOWN, WM_MBUTTONDOWN:
     SetCapture(hwnd)
     SetFocus(hwnd)
     let btn = if msg == WM_LBUTTONDOWN or msg == WM_LBUTTONDBLCLK: 0 elif msg == WM_RBUTTONDOWN: 1 else: 2
-    ws.mouseDown(g, float32(GET_X_LPARAM(lp)), float32(GET_Y_LPARAM(lp)), btn)
+    ws.mouseDown(g, float32(GET_X_LPARAM(lParam)), float32(GET_Y_LPARAM(lParam)), btn)
     redraw(hwnd)
     return 0
   of WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP:
@@ -282,22 +282,22 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     ws.mouseUp()
     return 0
   of WM_MOUSEWHEEL:
-    var pt = POINT(x: int32(GET_X_LPARAM(lp)), y: int32(GET_Y_LPARAM(lp)))
-    ScreenToClient(hwnd, addr pt)
-    ws.wheel(float32(pt.x), float32(pt.y), float32(GET_WHEEL_DELTA_WPARAM(wp)))
+    var point = POINT(x: int32(GET_X_LPARAM(lParam)), y: int32(GET_Y_LPARAM(lParam)))
+    ScreenToClient(hwnd, addr point)
+    ws.wheel(float32(point.x), float32(point.y), float32(GET_WHEEL_DELTA_WPARAM(wParam)))
     redraw(hwnd)
     return 0
   of WM_KEYDOWN, WM_SYSKEYDOWN:
     let (ctrl, shift) = modKeys()
-    let handled = ws.keyDown(int(wp), ctrl, shift)
+    let handled = ws.keyDown(int(wParam), ctrl, shift)
     if ws.wantRefresh:
       ws.wantRefresh = false
       refreshAll()
     if handled: redraw(hwnd)
     return 0
   of WM_GETMINMAXINFO:
-    let mi = cast[ptr MINMAXINFO](lp)
-    mi.ptMinTrackSize = POINT(x: 480, y: 320)
+    let minMaxInfo = cast[ptr MINMAXINFO](lParam)
+    minMaxInfo.ptMinTrackSize = POINT(x: 480, y: 320)
     return 0
   of WM_DESTROY:
     stopLink()   # the thread only; the daemon keeps serving DevFeed
@@ -306,26 +306,26 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
     return 0
   else:
     discard
-  DefWindowProc(hwnd, msg, wp, lp)
+  DefWindowProc(hwnd, msg, wParam, lParam)
 
 proc main() =
   t0 = getMonoTime()
   var demoMode = false
-  for a in commandLineParams():
-    case a
+  for arg in commandLineParams():
+    case arg
     of "--demo": demoMode = true
     of "--no-refresh": autoRefresh = false
     else: discard
   discard SetProcessDpiAwarenessContext(cast[pointer](-4))
   let hInst = GetModuleHandle(nil)
-  var wc: WNDCLASSEX
-  wc.cbSize = UINT(sizeof(WNDCLASSEX))
-  wc.style = CS_HREDRAW or CS_VREDRAW or CS_DBLCLKS
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = hInst
-  wc.hCursor = LoadCursor(0, IDC_ARROW)
-  wc.lpszClassName = "DevFeedWnd"
-  RegisterClassEx(addr wc)
+  var windowClass: WNDCLASSEX
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEX))
+  windowClass.style = CS_HREDRAW or CS_VREDRAW or CS_DBLCLKS
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = hInst
+  windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.lpszClassName = "DevFeedWnd"
+  RegisterClassEx(addr windowClass)
 
   let hwnd = CreateWindowEx(0, "DevFeedWnd", "DevFeed", WS_OVERLAPPEDWINDOW,
     CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800, 0, 0, hInst, nil)
@@ -351,15 +351,15 @@ proc main() =
       database = openDb(path)
       haveDb = true
       if database.countFeeds() == 0:
-        for f in defaultFeeds: database.addFeed(f[0], f[1], f[2], f[3])
+        for feedRow in defaultFeeds: database.addFeed(feedRow[0], feedRow[1], feedRow[2], feedRow[3])
       loadModel()
       lap("db")
       ws.initWorkspace(scale, float32(w), float32(h))
       ws.contentProvider = proc(id: string): string = database.articleContent(id)
       ws.onRead = proc(id: string, read: bool) =
         try: database.setRead(id, read) except CatchableError: discard
-      ws.onBookmark = proc(id: string, on: bool) =
-        try: database.setBookmarked(id, on) except CatchableError: discard
+      ws.onBookmark = proc(id: string, bookmarked: bool) =
+        try: database.setBookmarked(id, bookmarked) except CatchableError: discard
       loadState()
       ws.logLine(llInfo, "db: " & path & "  (" & $ws.st.feeds.len & " feeds, " & $ws.st.articles.len & " articles)")
     except CatchableError as e:
@@ -372,10 +372,10 @@ proc main() =
   ShowWindow(hwnd, SW_SHOW)
   UpdateWindow(hwnd)
 
-  var m: MSG
-  while GetMessage(addr m, 0, 0, 0) > 0:
-    TranslateMessage(addr m)
-    DispatchMessage(addr m)
+  var message: MSG
+  while GetMessage(addr message, 0, 0, 0) > 0:
+    TranslateMessage(addr message)
+    DispatchMessage(addr message)
   g.shutdownGfx()
   if haveDb: database.close()
 

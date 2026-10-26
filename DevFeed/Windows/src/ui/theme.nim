@@ -10,9 +10,9 @@ type
     name*: string
     c*: array[Slot, Color]
 
-proc mk(name: string, v: array[Slot, int]): Theme =
+proc mk(name: string, values: array[Slot, int]): Theme =
   result.name = name
-  for s in Slot: result.c[s] = rgb(v[s])
+  for slot in Slot: result.c[slot] = rgb(values[slot])
 
 let themes* = @[
   mk("One Dark Pro", [

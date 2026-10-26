@@ -30,29 +30,29 @@ const atom = """<?xml version="1.0"?>
 
 suite "feeds":
   test "rss":
-    let f = parseFeed(rss)
-    check f.kind == "rss"
-    check f.title == "Example & Co"
-    check f.items.len == 2
-    let it = f.items[0]
-    check it.title == "Release v2.2.8 & fixes"
-    check it.guid == "abc-123"
-    check it.author == "Jane Doe"
-    check it.published == 1055210400   # 2003-06-10T02:00:00Z
-    check it.itemType == fitReleaseNote
-    check "[this](https://x.y/z)" in it.content
-    check "```\necho \"hi\"\nlet x = 1\n```" in it.content
-    check "- one\n- two" in it.content
-    check f.items[1].itemType == fitCVE
-    check f.items[1].guid == "https://e.org/b"
+    let feed = parseFeed(rss)
+    check feed.kind == "rss"
+    check feed.title == "Example & Co"
+    check feed.items.len == 2
+    let item = feed.items[0]
+    check item.title == "Release v2.2.8 & fixes"
+    check item.guid == "abc-123"
+    check item.author == "Jane Doe"
+    check item.published == 1055210400   # 2003-06-10T02:00:00Z
+    check item.itemType == fitReleaseNote
+    check "[this](https://x.y/z)" in item.content
+    check "```\necho \"hi\"\nlet x = 1\n```" in item.content
+    check "- one\n- two" in item.content
+    check feed.items[1].itemType == fitCVE
+    check feed.items[1].guid == "https://e.org/b"
   test "atom":
-    let f = parseFeed(atom)
-    check f.kind == "atom"
-    check f.items.len == 1
-    let it = f.items[0]
-    check it.link == "https://a.org/post/1"
-    check it.author == "Bob"
-    check it.published == 1791269160   # 2026-10-06T06:46:00Z
-    check it.content.startsWith("## Title")
-    check "Body & more" in it.content
-    check it.category == "dev"
+    let feed = parseFeed(atom)
+    check feed.kind == "atom"
+    check feed.items.len == 1
+    let item = feed.items[0]
+    check item.link == "https://a.org/post/1"
+    check item.author == "Bob"
+    check item.published == 1791269160   # 2026-10-06T06:46:00Z
+    check item.content.startsWith("## Title")
+    check "Body & more" in item.content
+    check item.category == "dev"

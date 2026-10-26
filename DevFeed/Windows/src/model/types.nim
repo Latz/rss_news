@@ -53,11 +53,11 @@ type
     articles*: Table[string, Article]
     feeds*: Table[string, Feed]
 
-proc fnv7*(s: string): string =
+proc fnv7*(text: string): string =
   ## 7-hex-digit git-style short hash.
   var h = 0xcbf29ce484222325'u64
-  for c in s:
-    h = (h xor uint64(ord(c))) * 0x100000001b3'u64
+  for character in text:
+    h = (h xor uint64(ord(character))) * 0x100000001b3'u64
   const hex = "0123456789abcdef"
   result = newString(7)
   for i in 0 ..< 7:

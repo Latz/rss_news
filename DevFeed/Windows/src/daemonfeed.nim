@@ -10,28 +10,28 @@ const DaemonAppId* = "devfeed"
 proc daemonWorkDir*(): string = defaultDbPath().parentDir
 proc daemonDbPath*(): string = daemonWorkDir() / "feeds.db"
 
-proc toParsedItem*(a: DbArticle): ParsedItem =
-  let body = if a.content.len > 0: a.content else: a.summary
-  ParsedItem(guid: (if a.guid.len > 0: a.guid elif a.url.len > 0: a.url else: a.title), title: a.title,
-             link: a.url, content: body, teaser: teaserOf(body), published: max(0'i64, a.publishedAt),
-             itemType: detectType(a.title, a.url))
+proc toParsedItem*(article: DbArticle): ParsedItem =
+  let body = if article.content.len > 0: article.content else: article.summary
+  ParsedItem(guid: (if article.guid.len > 0: article.guid elif article.url.len > 0: article.url else: article.title), title: article.title,
+             link: article.url, content: body, teaser: teaserOf(body), published: max(0'i64, article.publishedAt),
+             itemType: detectType(article.title, article.url))
 
 proc groupByFeed*(rows: seq[DbArticle]): OrderedTable[string, seq[ParsedItem]] =
   for row in rows:
     if row.title.len > 0: result.mgetOrPut(row.feedUrl, @[]).add row.toParsedItem()
 
 proc toEntries*(feeds: Table[string, FeedRow]): seq[FeedEntry] =
-  for url, f in feeds: result.add FeedEntry(url: url, name: f.fileName, enabled: true)
+  for url, feed in feeds: result.add FeedEntry(url: url, name: feed.fileName, enabled: true)
 
 proc hostName(url: string): string =
   var h = url
-  let p = h.find("://")
-  if p >= 0: h = h[p + 3 .. ^1]
+  let schemeEnd = h.find("://")
+  if schemeEnd >= 0: h = h[schemeEnd + 3 .. ^1]
   h.split({'/', '?', ':'})[0]
 
 proc newDaemonFeeds*(known: Table[string, FeedRow], list: seq[FeedEntry]): seq[FeedRow] =
   ## Enabled feeds the daemon holds and the feeds table lacks, filed under the folder "daemon".
-  for e in list:
-    if e.enabled and e.url notin known:
-      result.add FeedRow(url: e.url, kind: "rss", folder: "daemon",
-                         fileName: (if e.name.len > 0: e.name else: hostName(e.url)) & ".rss")
+  for entry in list:
+    if entry.enabled and entry.url notin known:
+      result.add FeedRow(url: entry.url, kind: "rss", folder: "daemon",
+                         fileName: (if entry.name.len > 0: entry.name else: hostName(entry.url)) & ".rss")

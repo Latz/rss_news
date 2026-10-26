@@ -34,64 +34,64 @@ var
   IID_IDWriteFactory = Guid(d1: 0xb859ee5a'u32, d2: 0xd838, d3: 0x4b5b,
     d4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
 
-proc D2D1CreateFactory(t: uint32, riid: ptr Guid, opts: pointer,
+proc D2D1CreateFactory(factoryType: uint32, riid: ptr Guid, opts: pointer,
     ppv: ptr pointer): int32 {.stdcall, dynlib: "d2d1.dll", importc.}
-proc DWriteCreateFactory(t: uint32, riid: ptr Guid,
+proc DWriteCreateFactory(factoryType: uint32, riid: ptr Guid,
     ppv: ptr pointer): int32 {.stdcall, dynlib: "dwrite.dll", importc.}
 
-template vt(o: pointer): ptr UncheckedArray[pointer] =
-  cast[ptr UncheckedArray[pointer]](cast[ptr pointer](o)[])
+template vt(comObject: pointer): ptr UncheckedArray[pointer] =
+  cast[ptr UncheckedArray[pointer]](cast[ptr pointer](comObject)[])
 
 proc release(o: pointer) =
   if o != nil:
     discard cast[proc(s: pointer): uint32 {.stdcall.}](vt(o)[2])(o)
 
-proc rgb*(v: int, a: float32 = 1.0): Color =
-  Color(r: float32((v shr 16) and 255) / 255, g: float32((v shr 8) and 255) / 255,
-        b: float32(v and 255) / 255, a: a)
+proc rgb*(value: int, alpha: float32 = 1.0): Color =
+  Color(r: float32((value shr 16) and 255) / 255, g: float32((value shr 8) and 255) / 255,
+        b: float32(value and 255) / 255, a: alpha)
 
-proc mix*(a, b: Color, t: float32): Color =
-  Color(r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t,
-        b: a.b + (b.b - a.b) * t, a: 1)
+proc mix*(first, second: Color, progress: float32): Color =
+  Color(r: first.r + (second.r - first.r) * progress, g: first.g + (second.g - first.g) * progress,
+        b: first.b + (second.b - first.b) * progress, a: 1)
 
 # ---------------------------------------------------------------- UTF-16 ---
 
-proc toWide(g: var Gfx, s: string): int =
+proc toWide(gfx: var Gfx, text: string): int =
   ## UTF-8 -> reusable UTF-16 buffer. Returns length in code units.
-  g.wbuf.setLen(0)
+  gfx.wbuf.setLen(0)
   var i = 0
-  while i < s.len:
-    var r: Rune
-    fastRuneAt(s, i, r, true)
-    let c = int(r)
-    if c < 0x10000: g.wbuf.add uint16(c)
+  while i < text.len:
+    var rune: Rune
+    fastRuneAt(text, i, rune, true)
+    let codepoint = int(rune)
+    if codepoint < 0x10000: gfx.wbuf.add uint16(codepoint)
     else:
-      let d = c - 0x10000
-      g.wbuf.add uint16(0xD800 + (d shr 10))
-      g.wbuf.add uint16(0xDC00 + (d and 0x3FF))
-  g.wbuf.len
+      let offset = codepoint - 0x10000
+      gfx.wbuf.add uint16(0xD800 + (offset shr 10))
+      gfx.wbuf.add uint16(0xDC00 + (offset and 0x3FF))
+  gfx.wbuf.len
 
 # ----------------------------------------------------------------- fonts ---
 
-proc createFormat(g: Gfx, family: string, weight: int, size: float32): pointer =
+proc createFormat(gfx: Gfx, family: string, weight: int, size: float32): pointer =
   var w = newSeq[uint16]()
-  for r in family.runes: w.add uint16(int(r))
+  for rune in family.runes: w.add uint16(int(rune))
   w.add 0
   var loc = [uint16('e'), uint16('n'), uint16('-'), uint16('u'), uint16('s'), 0]
   discard cast[proc(s: pointer, fam: pointer, coll: pointer, weight, style, stretch: uint32,
-      size: float32, loc: pointer, o: ptr pointer): int32 {.stdcall.}](vt(g.dw)[15])(
-    g.dw, addr w[0], nil, uint32(weight), 0, 5, size, addr loc[0], addr result)
+      size: float32, loc: pointer, o: ptr pointer): int32 {.stdcall.}](vt(gfx.dw)[15])(
+    gfx.dw, addr w[0], nil, uint32(weight), 0, 5, size, addr loc[0], addr result)
   if result != nil:
     # no wrap, vertically centred in the layout rect
-    discard cast[proc(s: pointer, v: uint32): int32 {.stdcall.}](vt(result)[5])(result, 1)
-    discard cast[proc(s: pointer, v: uint32): int32 {.stdcall.}](vt(result)[4])(result, 2)
+    discard cast[proc(s: pointer, flag: uint32): int32 {.stdcall.}](vt(result)[5])(result, 1)
+    discard cast[proc(s: pointer, flag: uint32): int32 {.stdcall.}](vt(result)[4])(result, 2)
 
-proc familyExists(g: Gfx, family: string): bool =
+proc familyExists(gfx: Gfx, family: string): bool =
   var coll: pointer
-  if cast[proc(s: pointer, o: ptr pointer, upd: int32): int32 {.stdcall.}](vt(g.dw)[3])(
-      g.dw, addr coll, 0) < 0: return false
+  if cast[proc(s: pointer, comObject: ptr pointer, upd: int32): int32 {.stdcall.}](vt(gfx.dw)[3])(
+      gfx.dw, addr coll, 0) < 0: return false
   var w: seq[uint16]
-  for r in family.runes: w.add uint16(int(r))
+  for rune in family.runes: w.add uint16(int(rune))
   w.add 0
   var idx: uint32
   var exists: int32
@@ -100,36 +100,36 @@ proc familyExists(g: Gfx, family: string): bool =
   release(coll)
   exists != 0
 
-proc measureWidth(g: Gfx, f: pointer, s: string): float32 =
+proc measureWidth(gfx: Gfx, format: pointer, text: string): float32 =
   var w: seq[uint16]
-  for r in s.runes: w.add uint16(int(r))
+  for rune in text.runes: w.add uint16(int(rune))
   var layout: pointer
   if cast[proc(s: pointer, str: pointer, n: uint32, f: pointer, mw, mh: float32,
-      o: ptr pointer): int32 {.stdcall.}](vt(g.dw)[18])(
-      g.dw, addr w[0], uint32(w.len), f, 10000, 1000, addr layout) < 0: return 8
-  var m: array[9, float32]
-  discard cast[proc(s: pointer, o: pointer): int32 {.stdcall.}](vt(layout)[60])(layout, addr m)
+      o: ptr pointer): int32 {.stdcall.}](vt(gfx.dw)[18])(
+      gfx.dw, addr w[0], uint32(w.len), format, 10000, 1000, addr layout) < 0: return 8
+  var matrix: array[9, float32]
+  discard cast[proc(text: pointer, comObject: pointer): int32 {.stdcall.}](vt(layout)[60])(layout, addr matrix)
   release(layout)
-  m[3]  # widthIncludingTrailingWhitespace
+  matrix[3]  # widthIncludingTrailingWhitespace
 
-proc buildFonts*(g: var Gfx, scale: float32, monoSize: float32) =
-  for f in g.fmts.mitems:
-    release(f); f = nil
+proc buildFonts*(gfx: var Gfx, scale: float32, monoSize: float32) =
+  for format in gfx.fmts.mitems:
+    release(format); format = nil
   let ui = "Segoe UI"
-  g.fmts[fkUI] = g.createFormat(ui, 400, 12.5 * scale)
-  g.fmts[fkUIBold] = g.createFormat(ui, 600, 12.5 * scale)
-  g.fmts[fkMono] = g.createFormat(g.monoFamily, 400, monoSize * scale)
-  g.fmts[fkMonoBold] = g.createFormat(g.monoFamily, 700, monoSize * scale)
-  g.fmts[fkMonoSmall] = g.createFormat(g.monoFamily, 400, (monoSize - 1.5) * scale)
-  g.cw = g.measureWidth(g.fmts[fkMono], "0000000000") / 10
-  g.lineH = float32(int(monoSize * scale * 1.6))
+  gfx.fmts[fkUI] = gfx.createFormat(ui, 400, 12.5 * scale)
+  gfx.fmts[fkUIBold] = gfx.createFormat(ui, 600, 12.5 * scale)
+  gfx.fmts[fkMono] = gfx.createFormat(gfx.monoFamily, 400, monoSize * scale)
+  gfx.fmts[fkMonoBold] = gfx.createFormat(gfx.monoFamily, 700, monoSize * scale)
+  gfx.fmts[fkMonoSmall] = gfx.createFormat(gfx.monoFamily, 400, (monoSize - 1.5) * scale)
+  gfx.cw = gfx.measureWidth(gfx.fmts[fkMono], "0000000000") / 10
+  gfx.lineH = float32(int(monoSize * scale * 1.6))
 
-proc textWidth*(g: Gfx, f: FontKind, s: string): float32 =
-  g.measureWidth(g.fmts[f], s)
+proc textWidth*(gfx: Gfx, font: FontKind, text: string): float32 =
+  gfx.measureWidth(gfx.fmts[font], text)
 
 # ---------------------------------------------------------------- target ---
 
-proc createTarget(g: var Gfx, w, h: uint32): bool =
+proc createTarget(gfx: var Gfx, w, h: uint32): bool =
   var props: array[7, uint32]   # type, format, alpha, dpiX, dpiY, usage, minLevel
   # D2D1_RENDER_TARGET_TYPE_SOFTWARE: skips D3D/GPU driver init (a text UI doesn't need it)
   props[0] = 1
@@ -139,95 +139,95 @@ proc createTarget(g: var Gfx, w, h: uint32): bool =
     hwnd: pointer
     w, h: uint32
     present: uint32
-  var hp = HwndProps(hwnd: g.hwnd, w: w, h: h, present: 0)
+  var targetProps = HwndProps(hwnd: gfx.hwnd, w: w, h: h, present: 0)
   if cast[proc(s: pointer, p1: pointer, p2: pointer, o: ptr pointer): int32 {.stdcall.}](
-      vt(g.d2d)[14])(g.d2d, addr props, addr hp, addr g.rt) < 0: return false
+      vt(gfx.d2d)[14])(gfx.d2d, addr props, addr targetProps, addr gfx.rt) < 0: return false
   var white = Color(r: 1, g: 1, b: 1, a: 1)
   cast[proc(s: pointer, c: pointer, bp: pointer, o: ptr pointer): int32 {.stdcall.}](
-    vt(g.rt)[8])(g.rt, addr white, nil, addr g.brush) >= 0
+    vt(gfx.rt)[8])(gfx.rt, addr white, nil, addr gfx.brush) >= 0
 
 var gfxTimings*: string
 
-proc initGfx*(g: var Gfx, hwnd: pointer, w, h: uint32, scale: float32): bool =
+proc initGfx*(gfx: var Gfx, hwnd: pointer, w, h: uint32, scale: float32): bool =
   let t0 = getMonoTime()
   template lap(n: string) = gfxTimings &= n & "=" & $inMilliseconds(getMonoTime() - t0) & " "
-  g.hwnd = hwnd
-  if D2D1CreateFactory(0, addr IID_ID2D1Factory, nil, addr g.d2d) < 0: return false
+  gfx.hwnd = hwnd
+  if D2D1CreateFactory(0, addr IID_ID2D1Factory, nil, addr gfx.d2d) < 0: return false
   lap "d2d"
-  if DWriteCreateFactory(0, addr IID_IDWriteFactory, addr g.dw) < 0: return false
+  if DWriteCreateFactory(0, addr IID_IDWriteFactory, addr gfx.dw) < 0: return false
   lap "dw"
   for fam in ["JetBrains Mono", "Cascadia Code", "Cascadia Mono", "Fira Code", "Consolas"]:
-    if g.familyExists(fam):
-      g.monoFamily = fam
+    if gfx.familyExists(fam):
+      gfx.monoFamily = fam
       break
-  if g.monoFamily.len == 0: g.monoFamily = "Consolas"
+  if gfx.monoFamily.len == 0: gfx.monoFamily = "Consolas"
   lap "families"
-  g.buildFonts(scale, 13)
+  gfx.buildFonts(scale, 13)
   lap "fonts"
-  result = g.createTarget(w, h)
+  result = gfx.createTarget(w, h)
   lap "target"
 
-proc resize*(g: var Gfx, w, h: uint32) =
-  if g.rt == nil: return
-  var sz = [w, h]
-  discard cast[proc(s: pointer, p: pointer): int32 {.stdcall.}](vt(g.rt)[58])(g.rt, addr sz)
+proc resize*(gfx: var Gfx, w, h: uint32) =
+  if gfx.rt == nil: return
+  var size = [w, h]
+  discard cast[proc(s: pointer, position: pointer): int32 {.stdcall.}](vt(gfx.rt)[58])(gfx.rt, addr size)
 
 # --------------------------------------------------------------- drawing ---
 
-proc beginDraw*(g: var Gfx, w, h: uint32): bool =
-  if g.rt == nil:
-    if not g.createTarget(w, h): return false
-  cast[proc(s: pointer) {.stdcall.}](vt(g.rt)[48])(g.rt)
-  g.clipDepth = 0
+proc beginDraw*(gfx: var Gfx, w, h: uint32): bool =
+  if gfx.rt == nil:
+    if not gfx.createTarget(w, h): return false
+  cast[proc(s: pointer) {.stdcall.}](vt(gfx.rt)[48])(gfx.rt)
+  gfx.clipDepth = 0
   true
 
-proc endDraw*(g: var Gfx) =
-  let hr = cast[proc(s: pointer, a, b: pointer): int32 {.stdcall.}](vt(g.rt)[49])(g.rt, nil, nil)
-  if hr == D2DERR_RECREATE_TARGET:
-    release(g.brush); release(g.rt)
-    g.brush = nil; g.rt = nil
+proc endDraw*(gfx: var Gfx) =
+  let drawResult = cast[proc(s: pointer, a, b: pointer): int32 {.stdcall.}](vt(gfx.rt)[49])(gfx.rt, nil, nil)
+  if drawResult == D2DERR_RECREATE_TARGET:
+    release(gfx.brush); release(gfx.rt)
+    gfx.brush = nil; gfx.rt = nil
 
-proc clear*(g: Gfx, c: Color) =
-  var cc = c
-  cast[proc(s: pointer, c: pointer) {.stdcall.}](vt(g.rt)[47])(g.rt, addr cc)
+proc clear*(gfx: Gfx, color: Color) =
+  var colorCopy = color
+  cast[proc(s: pointer, color: pointer) {.stdcall.}](vt(gfx.rt)[47])(gfx.rt, addr colorCopy)
 
-proc setColor(g: Gfx, c: Color) =
-  var cc = c
-  cast[proc(s: pointer, c: pointer) {.stdcall.}](vt(g.brush)[8])(g.brush, addr cc)
+proc setColor(gfx: Gfx, color: Color) =
+  var colorCopy = color
+  cast[proc(s: pointer, color: pointer) {.stdcall.}](vt(gfx.brush)[8])(gfx.brush, addr colorCopy)
 
-proc fillRect*(g: Gfx, x, y, w, h: float32, c: Color) =
+proc fillRect*(gfx: Gfx, x, y, w, h: float32, color: Color) =
   if w <= 0 or h <= 0: return
-  g.setColor(c)
-  var r = [x, y, x + w, y + h]
-  cast[proc(s: pointer, r: pointer, b: pointer) {.stdcall.}](vt(g.rt)[17])(g.rt, addr r, g.brush)
+  gfx.setColor(color)
+  var rune = [x, y, x + w, y + h]
+  cast[proc(s: pointer, rune: pointer, b: pointer) {.stdcall.}](vt(gfx.rt)[17])(gfx.rt, addr rune, gfx.brush)
 
-proc strokeRect*(g: Gfx, x, y, w, h: float32, c: Color, width: float32 = 1) =
-  g.setColor(c)
-  var r = [x + 0.5, y + 0.5, x + w - 0.5, y + h - 0.5]
-  cast[proc(s: pointer, r: pointer, b: pointer, sw: float32, st: pointer) {.stdcall.}](
-    vt(g.rt)[16])(g.rt, addr r, g.brush, width, nil)
+proc strokeRect*(gfx: Gfx, x, y, w, h: float32, color: Color, width: float32 = 1) =
+  gfx.setColor(color)
+  var rune = [x + 0.5, y + 0.5, x + w - 0.5, y + h - 0.5]
+  cast[proc(s: pointer, rune: pointer, b: pointer, strokeWidth: float32, strokeStyle: pointer) {.stdcall.}](
+    vt(gfx.rt)[16])(gfx.rt, addr rune, gfx.brush, width, nil)
 
-proc pushClip*(g: var Gfx, x, y, w, h: float32) =
-  var r = [x, y, x + max(w, 0), y + max(h, 0)]
-  cast[proc(s: pointer, r: pointer, aa: uint32) {.stdcall.}](vt(g.rt)[45])(g.rt, addr r, 1)
-  inc g.clipDepth
+proc pushClip*(gfx: var Gfx, x, y, w, h: float32) =
+  var rune = [x, y, x + max(w, 0), y + max(h, 0)]
+  cast[proc(s: pointer, rune: pointer, aa: uint32) {.stdcall.}](vt(gfx.rt)[45])(gfx.rt, addr rune, 1)
+  inc gfx.clipDepth
 
-proc popClip*(g: var Gfx) =
-  if g.clipDepth > 0:
-    cast[proc(s: pointer) {.stdcall.}](vt(g.rt)[46])(g.rt)
-    dec g.clipDepth
+proc popClip*(gfx: var Gfx) =
+  if gfx.clipDepth > 0:
+    cast[proc(s: pointer) {.stdcall.}](vt(gfx.rt)[46])(gfx.rt)
+    dec gfx.clipDepth
 
-proc text*(g: var Gfx, f: FontKind, s: string, x, y, h: float32, c: Color,
+proc text*(gfx: var Gfx, font: FontKind, s: string, x, y, h: float32, color: Color,
            maxW: float32 = 100000) =
   ## Draws `s` with its left edge at x, vertically centred inside [y, y+h].
   if s.len == 0: return
-  let n = g.toWide(s)
-  g.setColor(c)
-  var r = [x, y, x + maxW, y + h]
+  let n = gfx.toWide(s)
+  gfx.setColor(color)
+  var rune = [x, y, x + maxW, y + h]
   cast[proc(s: pointer, str: pointer, n: uint32, f: pointer, r: pointer, b: pointer,
-      opt, mm: uint32) {.stdcall.}](vt(g.rt)[27])(
-    g.rt, addr g.wbuf[0], uint32(n), g.fmts[f], addr r, g.brush, 0, 0)
+      opt, mm: uint32) {.stdcall.}](vt(gfx.rt)[27])(
+    gfx.rt, addr gfx.wbuf[0], uint32(n), gfx.fmts[font], addr rune, gfx.brush, 0, 0)
 
-proc shutdownGfx*(g: var Gfx) =
-  for f in g.fmts: release(f)
-  release(g.brush); release(g.rt); release(g.dw); release(g.d2d)
+proc shutdownGfx*(gfx: var Gfx) =
+  for f in gfx.fmts: release(f)
+  release(gfx.brush); release(gfx.rt); release(gfx.dw); release(gfx.d2d)

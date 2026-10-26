@@ -17,7 +17,7 @@ const
   WM_FETCHED* = 0x8001      # WM_APP + 1
   workerCount = 4
 
-proc PostMessageW(h: pointer, msg: uint32, wp, lp: uint): int32 {.stdcall, dynlib: "user32.dll", importc.}
+proc PostMessageW(h: pointer, msg: uint32, wParam, lParam: uint): int32 {.stdcall, dynlib: "user32.dll", importc.}
 
 var session {.threadvar.}: HttpSession
 
@@ -44,18 +44,18 @@ proc workerMain(id: int) {.thread.} =
       let t0 = epochTime()
       try:
         if session == nil: session = openSession()
-        let r = httpGet(session, job.url, 15000, job.etag, job.lastMod)
-        res.status = r.statusCode
-        res.bytes = r.body.len
-        res.etag = r.headers.getOrDefault("etag")
-        res.lastMod = r.headers.getOrDefault("last-modified")
-        if r.statusCode == 200:
+        let response = httpGet(session, job.url, 15000, job.etag, job.lastMod)
+        res.status = response.statusCode
+        res.bytes = response.body.len
+        res.etag = response.headers.getOrDefault("etag")
+        res.lastMod = response.headers.getOrDefault("last-modified")
+        if response.statusCode == 200:
           try:
-            res.parsed = parseFeed(r.body, r.headers.getOrDefault("content-type"), job.url)
+            res.parsed = parseFeed(response.body, response.headers.getOrDefault("content-type"), job.url)
           except CatchableError as e:
             res.err = "parse error: " & e.msg
-        elif r.statusCode != 304:
-          res.err = "HTTP " & $r.statusCode
+        elif response.statusCode != 304:
+          res.err = "HTTP " & $response.statusCode
       except CatchableError as e:
         res.err = e.msg.splitLines()[0]
       res.ms = int((epochTime() - t0) * 1000)

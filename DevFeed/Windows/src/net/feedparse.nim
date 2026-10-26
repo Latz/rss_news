@@ -19,25 +19,25 @@ proc toParsed*(items: seq[fc.FeedItem], isAtom = false): ParsedFeed =
   ## feedcore items (parsed with keepHtml = true) -> DevFeed items.
   result.kind = if isAtom: "atom" else: "rss"
   if items.len > 0: result.title = items[0].feedTitle
-  for it in items:
-    var p: ParsedItem
-    p.title = it.title.replace('\n', ' ')
-    p.link = it.link
-    p.guid = if it.guid.len > 0: it.guid elif it.link.len > 0: it.link else: it.title
-    p.author = it.author
-    p.published = max(0'i64, it.publishedTime.toUnix)
-    p.category = if it.categories.len > 0: it.categories[0] else: ""
-    let raw = if it.html.len > 0: it.html elif it.body.len > 0: it.body else: it.summary
-    p.content = if raw.strip.len == 0: "" elif '<' in raw: htmlToMarkdown(raw) else: raw.strip
-    if p.title.len == 0: p.title = p.link
-    if p.title.len == 0: continue
-    p.teaser = teaserOf(p.content)
-    p.itemType = detectType(p.title, p.link)
-    result.items.add p
+  for item in items:
+    var parsedItem: ParsedItem
+    parsedItem.title = item.title.replace('\n', ' ')
+    parsedItem.link = item.link
+    parsedItem.guid = if item.guid.len > 0: item.guid elif item.link.len > 0: item.link else: item.title
+    parsedItem.author = item.author
+    parsedItem.published = max(0'i64, item.publishedTime.toUnix)
+    parsedItem.category = if item.categories.len > 0: item.categories[0] else: ""
+    let raw = if item.html.len > 0: item.html elif item.body.len > 0: item.body else: item.summary
+    parsedItem.content = if raw.strip.len == 0: "" elif '<' in raw: htmlToMarkdown(raw) else: raw.strip
+    if parsedItem.title.len == 0: parsedItem.title = parsedItem.link
+    if parsedItem.title.len == 0: continue
+    parsedItem.teaser = teaserOf(parsedItem.content)
+    parsedItem.itemType = detectType(parsedItem.title, parsedItem.link)
+    result.items.add parsedItem
 
 proc parseFeed*(body: string, contentType = "", feedUrl = ""): ParsedFeed =
   ## Raises ValueError when `body` is no feed.
-  let r = parser.parseFeed(body, contentType, feedUrl = feedUrl, keepHtml = true)
-  if not r.ok: raise newException(ValueError, r.error)
+  let parsed = parser.parseFeed(body, contentType, feedUrl = feedUrl, keepHtml = true)
+  if not parsed.ok: raise newException(ValueError, parsed.error)
   let head = body[0 ..< min(body.len, 2000)].toLowerAscii
-  toParsed(r.items, "<feed" in head and "<rss" notin head)
+  toParsed(parsed.items, "<feed" in head and "<rss" notin head)
