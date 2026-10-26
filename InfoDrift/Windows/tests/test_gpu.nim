@@ -77,7 +77,8 @@ proc testWindow(w, h: int32): HWND =
 let palette = [brNew: color(255, 100, 100), brOld: color(130, 130, 130),
                brNormal: color(240, 240, 240), brAccent: color(64, 156, 255),
                brHamBg: color(30, 30, 30), brHamIcon: color(220, 220, 220),
-               brLoad: color(200, 200, 200)]
+               brLoad: color(200, 200, 200), brHighlight: color(255, 220, 80),
+               brGlow: color(255, 160, 40)]
 
 suite "gpu: device, swapchain and composition":
   setup:
@@ -89,10 +90,10 @@ suite "gpu: device, swapchain and composition":
     var gpu: Gpu
     check hwnd != 0
     check initGpu(gpu, hwnd, 240, 60, palette)
-    check gpu.dc != nil and gpu.w == 240 and gpu.h == 60
+    check gpu.deviceContext != nil and gpu.width == 240 and gpu.height == 60
     for brush in Brush: check gpu.brushes[brush] != nil
     releaseGpu(gpu)
-    check gpu.dc == nil and gpu.w == 0
+    check gpu.deviceContext == nil and gpu.width == 0
     for brush in Brush: check gpu.brushes[brush] == nil
 
   test "a frame with every drawing call presents":
@@ -101,12 +102,12 @@ suite "gpu: device, swapchain and composition":
     var fmt = createFormat("Segoe UI", false, 16, false)
     var lay = createLayout(fmt, toUtf16Z("Headline text"), 100000, 60)
     gpu.beginFrame()
-    clear(gpu.dc, color(20, 20, 20, 0.5))
-    pushClip(gpu.dc, 12, 0, 228, 60)
-    drawLayout(gpu.dc, 12.5, 0, lay, gpu.brushes[brNormal])
-    fillEllipse(gpu.dc, 100, 30, 4, 4, gpu.brushes[brOld])
-    popClip(gpu.dc)
-    fillRect(gpu.dc, 0, 0, 60, 60, gpu.brushes[brHamBg])
+    clear(gpu.deviceContext, color(20, 20, 20, 0.5))
+    pushClip(gpu.deviceContext, 12, 0, 228, 60)
+    drawLayout(gpu.deviceContext, 12.5, 0, lay, gpu.brushes[brNormal])
+    fillEllipse(gpu.deviceContext, 100, 30, 4, 4, gpu.brushes[brOld])
+    popClip(gpu.deviceContext)
+    fillRect(gpu.deviceContext, 0, 0, 60, 60, gpu.brushes[brHamBg])
     check gpu.endDrawFrame() >= 0
     check gpu.presentFrame() >= 0          # S_OK, or DXGI_STATUS_OCCLUDED for the hidden window
     release(lay); release(fmt)
@@ -117,13 +118,13 @@ suite "gpu: device, swapchain and composition":
     check initGpu(gpu, hwnd, 240, 60, palette)
     check resizeGpu(gpu, 240, 60)                 # same size: nothing to do
     check resizeGpu(gpu, 400, 80)
-    check gpu.w == 400 and gpu.h == 80
+    check gpu.width == 400 and gpu.height == 80
     gpu.beginFrame()
-    clear(gpu.dc, color(0, 0, 0))
+    clear(gpu.deviceContext, color(0, 0, 0))
     check gpu.endDrawFrame() >= 0
     check gpu.presentFrame() >= 0
     check resizeGpu(gpu, 0, 0)                    # clamped to 1x1, never invalid
-    check gpu.w == 1 and gpu.h == 1
+    check gpu.width == 1 and gpu.height == 1
     releaseGpu(gpu)
 
   test "setBrushColors replaces the brushes":
@@ -141,7 +142,7 @@ suite "gpu: device, swapchain and composition":
     releaseGpu(gpu)
     check initGpu(gpu, hwnd, 240, 60, palette)
     gpu.beginFrame()
-    clear(gpu.dc, color(1, 2, 3))
+    clear(gpu.deviceContext, color(1, 2, 3))
     check gpu.endDrawFrame() >= 0
     releaseGpu(gpu)
 

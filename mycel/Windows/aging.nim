@@ -15,7 +15,7 @@ const
   RottingBelow = 0.85'f32   ## rot < 0.85  -> ROTTING, danach COMPOSTED
   ActiveWindowHours = 48.0  ## so lange gilt ein Cluster als "aktiv" (Puls)
   MaxBonusDays = 10.0
-  TestRotHours = 4.0        ## TESTWEISE: Frist in Stunden statt `rotDays` Tagen; 0 = normal
+  TestRotHours = (when defined(normalRot): 0.0 else: 4.0)   ## TESTWEISE: Frist in Stunden statt `rotDays` Tagen; 0 = normal (-d:normalRot, die Tests bauen so)
 
 func attentionScore*(clicks: int, seconds: float): float32 =
   ## Duenger-Wert aus Klicks und Lesezeit (60 s Lesen = 1 Klick).
