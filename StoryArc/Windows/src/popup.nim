@@ -81,478 +81,478 @@ proc palette(glassOn: bool, alpha: float32): Pal =
         text: hex(0xdde1e8'u32), dim: hex(0x7d8696'u32), accent: hex(0xffb454'u32))
 
 proc screenDpi(): float32 =
-  let dc = GetDC(0)
-  result = float32(GetDeviceCaps(dc, LOGPIXELSX)) / 96'f32
-  ReleaseDC(0, dc)
+  let screenDc = GetDC(0)
+  result = float32(GetDeviceCaps(screenDc, LOGPIXELSX)) / 96'f32
+  ReleaseDC(0, screenDc)
 
-proc loword(v: int): int = v and 0xffff
-proc sx(lp: LPARAM): int = int(cast[int16](lp and 0xffff))
-proc sy(lp: LPARAM): int = int(cast[int16]((lp shr 16) and 0xffff))
+proc loword(value: int): int = value and 0xffff
+proc sx(lParam: LPARAM): int = int(cast[int16](lParam and 0xffff))
+proc sy(lParam: LPARAM): int = int(cast[int16]((lParam shr 16) and 0xffff))
 
-proc popupMenu*(owner: HWND, items: seq[MenuItem], th: Theme, right, top: int): int
+proc popupMenu*(owner: HWND, items: seq[MenuItem], theme: Theme, right, top: int): int
 
 # ---------------------------------------------------------------- menu
 
 proc menuHeight(items: seq[MenuItem]): float32 =
   result = Pad * 2
-  for it in items: result += (if it.sep: SepH else: RowH)
+  for item in items: result += (if item.sep: SepH else: RowH)
 
 proc itemTop(items: seq[MenuItem], idx: int): float32 =
   result = Pad
   for i in 0 ..< idx: result += (if items[i].sep: SepH else: RowH)
 
-proc itemAt(st: MenuState, x, y: float32): int =
+proc itemAt(state: MenuState, x, y: float32): int =
   result = -1
-  if x < 0 or x >= st.w: return
-  var yy = Pad
-  for i, it in st.items:
-    let hh = if it.sep: SepH else: RowH
-    if y >= yy and y < yy + hh: return (if it.sep: -1 else: i)
-    yy += hh
+  if x < 0 or x >= state.w: return
+  var rowY = Pad
+  for i, item in state.items:
+    let rowHeight = if item.sep: SepH else: RowH
+    if y >= rowY and y < rowY + rowHeight: return (if item.sep: -1 else: i)
+    rowY += rowHeight
 
-proc paintMenu(st: var MenuState) =
-  if not st.g.ensureDevice(): return
-  let g = st.g
-  let p = st.pal
-  g.beginDraw()
-  g.clear(p.bg)
-  g.strokeRect(0.5, 0.5, st.w - 1, st.h - 1, p.border, 1)
+proc paintMenu(state: var MenuState) =
+  if not state.g.ensureDevice(): return
+  let gfx = state.g
+  let palette = state.pal
+  gfx.beginDraw()
+  gfx.clear(palette.bg)
+  gfx.strokeRect(0.5, 0.5, state.w - 1, state.h - 1, palette.border, 1)
   var y = Pad
-  for i, it in st.items:
-    if it.sep:
-      g.line(10, y + 4.5'f32, st.w - 10, y + 4.5'f32, p.border, 1)
+  for i, item in state.items:
+    if item.sep:
+      gfx.line(10, y + 4.5'f32, state.w - 10, y + 4.5'f32, palette.border, 1)
       y += SepH
       continue
-    if i == st.hot: g.fillRect(4, y, st.w - 8, RowH, p.hot)
-    if it.checked:
-      g.line(12, y + 14, 15.5'f32, y + 18, p.accent, 1.8)
-      g.line(15.5'f32, y + 18, 22, y + 10, p.accent, 1.8)
-    let tab = it.label.find('\t')
-    let name = if tab >= 0: it.label[0 ..< tab] else: it.label
-    g.text(name, g.fmtNorm, 32, y + 5, st.w - 80, 20, p.text)
-    if tab >= 0: g.text(it.label[tab + 1 .. ^1], g.fmtSmall, st.w - 48, y + 7, 40, 16, p.dim)
-    if it.sub.len > 0:
-      g.line(st.w - 18, y + 9, st.w - 13, y + 14, p.dim, 1.6)
-      g.line(st.w - 13, y + 14, st.w - 18, y + 19, p.dim, 1.6)
+    if i == state.hot: gfx.fillRect(4, y, state.w - 8, RowH, palette.hot)
+    if item.checked:
+      gfx.line(12, y + 14, 15.5'f32, y + 18, palette.accent, 1.8)
+      gfx.line(15.5'f32, y + 18, 22, y + 10, palette.accent, 1.8)
+    let tab = item.label.find('\t')
+    let name = if tab >= 0: item.label[0 ..< tab] else: item.label
+    gfx.text(name, gfx.fmtNorm, 32, y + 5, state.w - 80, 20, palette.text)
+    if tab >= 0: gfx.text(item.label[tab + 1 .. ^1], gfx.fmtSmall, state.w - 48, y + 7, 40, 16, palette.dim)
+    if item.sub.len > 0:
+      gfx.line(state.w - 18, y + 9, state.w - 13, y + 14, palette.dim, 1.6)
+      gfx.line(state.w - 13, y + 14, state.w - 18, y + 19, palette.dim, 1.6)
     y += RowH
-  if g.endDraw() < 0: st.g.discardDevice()
+  if gfx.endDraw() < 0: state.g.discardDevice()
 
 proc menuState(h: HWND): ptr MenuState = cast[ptr MenuState](GetWindowLongPtr(h, GWLP_USERDATA))
 
-proc menuProc(wnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
-  let st = menuState(wnd)
-  if st == nil: return DefWindowProc(wnd, msg, wp, lp)
+proc menuProc(wnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  let state = menuState(wnd)
+  if state == nil: return DefWindowProc(wnd, msg, wParam, lParam)
   case msg
   of WM_ERASEBKGND:
     return 1
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    discard BeginPaint(wnd, addr ps)
-    paintMenu(st[])
-    discard EndPaint(wnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    discard BeginPaint(wnd, addr paintStruct)
+    paintMenu(state[])
+    discard EndPaint(wnd, addr paintStruct)
     return 0
   of WM_MOUSEACTIVATE:
     return MA_NOACTIVATE
   of WM_MOUSEMOVE:
-    let h = itemAt(st[], float32(sx(lp)) / st.sc, float32(sy(lp)) / st.sc)
-    if h != st.hot:
-      st.hot = h
+    let h = itemAt(state[], float32(sx(lParam)) / state.sc, float32(sy(lParam)) / state.sc)
+    if h != state.hot:
+      state.hot = h
       InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_LBUTTONDOWN:
-    var rc: RECT
-    GetClientRect(wnd, addr rc)
-    let x = sx(lp)
-    let y = sy(lp)
-    if x < 0 or y < 0 or x >= rc.right or y >= rc.bottom:
-      st.done = true                       # click outside closes the whole menu
+    var rect: RECT
+    GetClientRect(wnd, addr rect)
+    let x = sx(lParam)
+    let y = sy(lParam)
+    if x < 0 or y < 0 or x >= rect.right or y >= rect.bottom:
+      state.done = true                       # click outside closes the whole menu
       return 0
-    let i = itemAt(st[], float32(x) / st.sc, float32(y) / st.sc)
+    let i = itemAt(state[], float32(x) / state.sc, float32(y) / state.sc)
     if i < 0: return 0
-    let it = st.items[i]
-    if it.sub.len > 0:
-      var wr: RECT
-      GetWindowRect(wnd, addr wr)
-      st.inSub = true
-      let r = popupMenu(st.owner, it.sub, st.th, int(wr.left) - 2,
-                        int(wr.top) + int(itemTop(st.items, i) * st.sc))
-      st.inSub = false
-      st.cmd = r
-      st.done = true
-    elif it.cmd > 0:
-      st.cmd = it.cmd
-      st.done = true
+    let item = state.items[i]
+    if item.sub.len > 0:
+      var windowRect: RECT
+      GetWindowRect(wnd, addr windowRect)
+      state.inSub = true
+      let row = popupMenu(state.owner, item.sub, state.th, int(windowRect.left) - 2,
+                        int(windowRect.top) + int(itemTop(state.items, i) * state.sc))
+      state.inSub = false
+      state.cmd = row
+      state.done = true
+    elif item.cmd > 0:
+      state.cmd = item.cmd
+      state.done = true
     return 0
   of WM_TIMER:
-    if (GetAsyncKeyState(VK_ESCAPE) and 0x8000) != 0 and not st.inSub: st.done = true
+    if (GetAsyncKeyState(VK_ESCAPE) and 0x8000) != 0 and not state.inSub: state.done = true
     return 0
   of WM_CAPTURECHANGED:
-    if not st.inSub and not st.done and cast[HWND](lp) != wnd: st.done = true
+    if not state.inSub and not state.done and cast[HWND](lParam) != wnd: state.done = true
     return 0
   else:
     discard
-  DefWindowProc(wnd, msg, wp, lp)
+  DefWindowProc(wnd, msg, wParam, lParam)
 
 # ---------------------------------------------------------------- dialog
 
-proc dlgLineH(s: string): float32 =
-  if s.len == 0: 10'f32
-  elif s.startsWith("# "): 28'f32
+proc dlgLineH(text: string): float32 =
+  if text.len == 0: 10'f32
+  elif text.startsWith("# "): 28'f32
   else: 20'f32
 
 proc dlgHeight(lines: seq[string]): float32 =
   result = DlgMargin + 12 + DlgBtnH + DlgMargin
-  for s in lines: result += dlgLineH(s)
+  for text in lines: result += dlgLineH(text)
 
-proc btnRect(st: DlgState): tuple[x, y, w, h: float32] =
-  (st.w - DlgMargin - DlgBtnW, st.h - DlgMargin - DlgBtnH, DlgBtnW, DlgBtnH)
+proc btnRect(state: DlgState): tuple[x, y, w, h: float32] =
+  (state.w - DlgMargin - DlgBtnW, state.h - DlgMargin - DlgBtnH, DlgBtnW, DlgBtnH)
 
-proc moreRect(st: DlgState): tuple[x, y, w, h: float32] =
-  let b = btnRect(st)
-  (b.x - 10 - DlgBtnW, b.y, DlgBtnW, DlgBtnH)
+proc moreRect(state: DlgState): tuple[x, y, w, h: float32] =
+  let button = btnRect(state)
+  (button.x - 10 - DlgBtnW, button.y, DlgBtnW, DlgBtnH)
 
-proc viewBottom(st: DlgState): float32 = st.h - DlgMargin - DlgBtnH - 12
-proc dlgMaxScroll(st: DlgState): float32 = max(0'f32, st.contentH - (viewBottom(st) - DlgMargin))
+proc viewBottom(state: DlgState): float32 = state.h - DlgMargin - DlgBtnH - 12
+proc dlgMaxScroll(state: DlgState): float32 = max(0'f32, state.contentH - (viewBottom(state) - DlgMargin))
 
-proc paintDlg(st: var DlgState) =
-  if not st.g.ensureDevice(): return
-  let g = st.g
-  let p = st.pal
-  g.beginDraw()
-  g.clear(p.bg)
-  var y = DlgMargin - st.scroll
-  g.pushClip(0, DlgMargin, st.w, viewBottom(st) - DlgMargin)
-  for s in st.lines:
-    if y + dlgLineH(s) < DlgMargin or y > viewBottom(st):
-      y += dlgLineH(s)
+proc paintDlg(state: var DlgState) =
+  if not state.g.ensureDevice(): return
+  let gfx = state.g
+  let palette = state.pal
+  gfx.beginDraw()
+  gfx.clear(palette.bg)
+  var y = DlgMargin - state.scroll
+  gfx.pushClip(0, DlgMargin, state.w, viewBottom(state) - DlgMargin)
+  for text in state.lines:
+    if y + dlgLineH(text) < DlgMargin or y > viewBottom(state):
+      y += dlgLineH(text)
       continue
-    if s.len == 0:
+    if text.len == 0:
       discard
-    elif s.startsWith("# "):
-      g.text(s[2 .. ^1], g.fmtTitle, DlgMargin, y, st.w - 2 * DlgMargin, 24, p.accent)
+    elif text.startsWith("# "):
+      gfx.text(text[2 .. ^1], gfx.fmtTitle, DlgMargin, y, state.w - 2 * DlgMargin, 24, palette.accent)
     else:
-      let tab = s.find('\t')
+      let tab = text.find('\t')
       if tab >= 0:
-        g.text(s[0 ..< tab], g.fmtNorm, DlgMargin, y, st.w - 2 * DlgMargin - 110, 18, p.dim)
-        g.text(s[tab + 1 .. ^1], g.fmtNorm, st.w - DlgMargin - 100, y, 100, 18, p.text)
+        gfx.text(text[0 ..< tab], gfx.fmtNorm, DlgMargin, y, state.w - 2 * DlgMargin - 110, 18, palette.dim)
+        gfx.text(text[tab + 1 .. ^1], gfx.fmtNorm, state.w - DlgMargin - 100, y, 100, 18, palette.text)
       else:
-        g.text(s, g.fmtNorm, DlgMargin, y, st.w - 2 * DlgMargin, 18, p.text)
-    y += dlgLineH(s)
-  g.popClip()
-  if dlgMaxScroll(st) > 0:
-    let area = viewBottom(st) - DlgMargin
-    let th = max(20'f32, area * area / st.contentH)
-    g.fillRect(st.w - 10, DlgMargin + (area - th) * st.scroll / dlgMaxScroll(st), 3, th, p.dim)
-  let b = btnRect(st)
-  g.fillRect(b.x, b.y, b.w, b.h, if st.okHot: p.accent.withAlpha(0.35) else: p.hot)
-  g.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, p.accent, 1)
-  g.text("OK", g.fmtBold, b.x + 34, b.y + 5, 40, 20, p.text)
-  if st.more.len > 0:
-    let m = moreRect(st)
-    g.fillRect(m.x, m.y, m.w, m.h, if st.moreHot: p.accent.withAlpha(0.35) else: p.hot)
-    g.strokeRect(m.x + 0.5, m.y + 0.5, m.w - 1, m.h - 1, p.border, 1)
-    g.text(st.more, g.fmtBold, m.x + 18, m.y + 5, m.w - 20, 20, p.text)
-  if g.endDraw() < 0: st.g.discardDevice()
+        gfx.text(text, gfx.fmtNorm, DlgMargin, y, state.w - 2 * DlgMargin, 18, palette.text)
+    y += dlgLineH(text)
+  gfx.popClip()
+  if dlgMaxScroll(state) > 0:
+    let area = viewBottom(state) - DlgMargin
+    let thumbHeight = max(20'f32, area * area / state.contentH)
+    gfx.fillRect(state.w - 10, DlgMargin + (area - thumbHeight) * state.scroll / dlgMaxScroll(state), 3, thumbHeight, palette.dim)
+  let button = btnRect(state)
+  gfx.fillRect(button.x, button.y, button.w, button.h, if state.okHot: palette.accent.withAlpha(0.35) else: palette.hot)
+  gfx.strokeRect(button.x + 0.5, button.y + 0.5, button.w - 1, button.h - 1, palette.accent, 1)
+  gfx.text("OK", gfx.fmtBold, button.x + 34, button.y + 5, 40, 20, palette.text)
+  if state.more.len > 0:
+    let moreBox = moreRect(state)
+    gfx.fillRect(moreBox.x, moreBox.y, moreBox.w, moreBox.h, if state.moreHot: palette.accent.withAlpha(0.35) else: palette.hot)
+    gfx.strokeRect(moreBox.x + 0.5, moreBox.y + 0.5, moreBox.w - 1, moreBox.h - 1, palette.border, 1)
+    gfx.text(state.more, gfx.fmtBold, moreBox.x + 18, moreBox.y + 5, moreBox.w - 20, 20, palette.text)
+  if gfx.endDraw() < 0: state.g.discardDevice()
 
-proc dlgProc(wnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
-  let st = cast[ptr DlgState](GetWindowLongPtr(wnd, GWLP_USERDATA))
-  if st == nil: return DefWindowProc(wnd, msg, wp, lp)
+proc dlgProc(wnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  let state = cast[ptr DlgState](GetWindowLongPtr(wnd, GWLP_USERDATA))
+  if state == nil: return DefWindowProc(wnd, msg, wParam, lParam)
   case msg
   of WM_ERASEBKGND:
     return 1
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    discard BeginPaint(wnd, addr ps)
-    paintDlg(st[])
-    discard EndPaint(wnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    discard BeginPaint(wnd, addr paintStruct)
+    paintDlg(state[])
+    discard EndPaint(wnd, addr paintStruct)
     return 0
   of WM_SIZE:
-    st.g.resize(loword(int(lp)), int((lp shr 16) and 0xffff))
+    state.g.resize(loword(int(lParam)), int((lParam shr 16) and 0xffff))
     InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_MOUSEMOVE, WM_LBUTTONDOWN:
-    let x = float32(sx(lp)) / st.sc
-    let y = float32(sy(lp)) / st.sc
-    let b = btnRect(st[])
-    let inside = x >= b.x and x < b.x + b.w and y >= b.y and y < b.y + b.h
-    let m = moreRect(st[])
-    let inMore = st.more.len > 0 and x >= m.x and x < m.x + m.w and y >= m.y and y < m.y + m.h
+    let x = float32(sx(lParam)) / state.sc
+    let y = float32(sy(lParam)) / state.sc
+    let button = btnRect(state[])
+    let inside = x >= button.x and x < button.x + button.w and y >= button.y and y < button.y + button.h
+    let moreBox = moreRect(state[])
+    let inMore = state.more.len > 0 and x >= moreBox.x and x < moreBox.x + moreBox.w and y >= moreBox.y and y < moreBox.y + moreBox.h
     if msg == WM_LBUTTONDOWN:
-      if inside: st.done = true
+      if inside: state.done = true
       if inMore:
-        st.wantMore = true
-        st.done = true
-    if inside != st.okHot or inMore != st.moreHot:
-      st.okHot = inside
-      st.moreHot = inMore
+        state.wantMore = true
+        state.done = true
+    if inside != state.okHot or inMore != state.moreHot:
+      state.okHot = inside
+      state.moreHot = inMore
       InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_MOUSEWHEEL:
-    let notches = float32(cast[int16]((wp shr 16) and 0xffff)) / 120'f32
-    st.scroll = clamp(st.scroll - notches * 60, 0'f32, dlgMaxScroll(st[]))
+    let notches = float32(cast[int16]((wParam shr 16) and 0xffff)) / 120'f32
+    state.scroll = clamp(state.scroll - notches * 60, 0'f32, dlgMaxScroll(state[]))
     InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_KEYDOWN:
-    if int(wp) == VK_RETURN or int(wp) == VK_ESCAPE or int(wp) == VK_SPACE: st.done = true
-    elif int(wp) == VK_DOWN or int(wp) == VK_UP:
-      st.scroll = clamp(st.scroll + (if int(wp) == VK_DOWN: 40'f32 else: -40'f32), 0'f32, dlgMaxScroll(st[]))
+    if int(wParam) == VK_RETURN or int(wParam) == VK_ESCAPE or int(wParam) == VK_SPACE: state.done = true
+    elif int(wParam) == VK_DOWN or int(wParam) == VK_UP:
+      state.scroll = clamp(state.scroll + (if int(wParam) == VK_DOWN: 40'f32 else: -40'f32), 0'f32, dlgMaxScroll(state[]))
       InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_CLOSE:
-    st.done = true
+    state.done = true
     return 0
   else:
     discard
-  DefWindowProc(wnd, msg, wp, lp)
+  DefWindowProc(wnd, msg, wParam, lParam)
 
 # ---------------------------------------------------------------- feed picker
 
-proc pickBtns(st: PickState): array[2, tuple[x, y, w, h: float32]] =
-  let y = PickTop + st.listH + 18
-  [(st.w - DlgMargin - 2 * DlgBtnW - 10, y, DlgBtnW, DlgBtnH), (st.w - DlgMargin - DlgBtnW, y, DlgBtnW, DlgBtnH)]
+proc pickBtns(state: PickState): array[2, tuple[x, y, w, h: float32]] =
+  let y = PickTop + state.listH + 18
+  [(state.w - DlgMargin - 2 * DlgBtnW - 10, y, DlgBtnW, DlgBtnH), (state.w - DlgMargin - DlgBtnW, y, DlgBtnW, DlgBtnH)]
 
-proc pickMaxScroll(st: PickState): float32 = max(0'f32, float32(st.rows.len) * PickRowH - st.listH)
+proc pickMaxScroll(state: PickState): float32 = max(0'f32, float32(state.rows.len) * PickRowH - state.listH)
 
-proc pickRowAt(st: PickState, x, y: float32): int =
-  if x < DlgMargin or x >= st.w - DlgMargin or y < PickTop or y >= PickTop + st.listH: return -1
-  let i = int((y - PickTop + st.scroll) / PickRowH)
-  if i >= 0 and i < st.rows.len: i else: -1
+proc pickRowAt(state: PickState, x, y: float32): int =
+  if x < DlgMargin or x >= state.w - DlgMargin or y < PickTop or y >= PickTop + state.listH: return -1
+  let i = int((y - PickTop + state.scroll) / PickRowH)
+  if i >= 0 and i < state.rows.len: i else: -1
 
-proc paintPick(st: var PickState) =
-  if not st.g.ensureDevice(): return
-  let g = st.g
-  let p = st.pal
-  g.beginDraw()
-  g.clear(p.bg)
-  g.text(PickHint, g.fmtSmall, DlgMargin, 20, st.w - 2 * DlgMargin, 16, p.dim)
-  g.pushClip(DlgMargin, PickTop, st.w - 2 * DlgMargin, st.listH)
-  for i, r in st.rows:
-    let y = PickTop + float32(i) * PickRowH - st.scroll
-    if y + PickRowH < PickTop or y > PickTop + st.listH: continue
-    if i == st.sel: g.fillRect(DlgMargin, y, st.w - 2 * DlgMargin, PickRowH, p.accent.withAlpha(0.28))
-    elif i == st.hot: g.fillRect(DlgMargin, y, st.w - 2 * DlgMargin, PickRowH, p.hot)
-    let tab = r.find('\t')
-    let name = if tab >= 0: r[0 ..< tab] else: r
-    g.text(name, g.fmtNorm, DlgMargin + 8, y + 4, st.w - 2 * DlgMargin - 110, 18, p.text)
-    if tab >= 0: g.text(r[tab + 1 .. ^1], g.fmtSmall, st.w - DlgMargin - 90, y + 6, 84, 16, p.dim)
-  g.popClip()
-  if pickMaxScroll(st) > 0:
-    let th = max(20'f32, st.listH * st.listH / (float32(st.rows.len) * PickRowH))
-    let ty = PickTop + (st.listH - th) * st.scroll / pickMaxScroll(st)
-    g.fillRect(st.w - DlgMargin + 6, ty, 3, th, p.dim)
-  let bs = pickBtns(st)
+proc paintPick(state: var PickState) =
+  if not state.g.ensureDevice(): return
+  let gfx = state.g
+  let palette = state.pal
+  gfx.beginDraw()
+  gfx.clear(palette.bg)
+  gfx.text(PickHint, gfx.fmtSmall, DlgMargin, 20, state.w - 2 * DlgMargin, 16, palette.dim)
+  gfx.pushClip(DlgMargin, PickTop, state.w - 2 * DlgMargin, state.listH)
+  for i, row in state.rows:
+    let y = PickTop + float32(i) * PickRowH - state.scroll
+    if y + PickRowH < PickTop or y > PickTop + state.listH: continue
+    if i == state.sel: gfx.fillRect(DlgMargin, y, state.w - 2 * DlgMargin, PickRowH, palette.accent.withAlpha(0.28))
+    elif i == state.hot: gfx.fillRect(DlgMargin, y, state.w - 2 * DlgMargin, PickRowH, palette.hot)
+    let tab = row.find('\t')
+    let name = if tab >= 0: row[0 ..< tab] else: row
+    gfx.text(name, gfx.fmtNorm, DlgMargin + 8, y + 4, state.w - 2 * DlgMargin - 110, 18, palette.text)
+    if tab >= 0: gfx.text(row[tab + 1 .. ^1], gfx.fmtSmall, state.w - DlgMargin - 90, y + 6, 84, 16, palette.dim)
+  gfx.popClip()
+  if pickMaxScroll(state) > 0:
+    let thumbHeight = max(20'f32, state.listH * state.listH / (float32(state.rows.len) * PickRowH))
+    let ty = PickTop + (state.listH - thumbHeight) * state.scroll / pickMaxScroll(state)
+    gfx.fillRect(state.w - DlgMargin + 6, ty, 3, thumbHeight, palette.dim)
+  let buttons = pickBtns(state)
   for k, label in ["Remove", "Cancel"]:
-    let b = bs[k]
-    let enabled = k == 1 or st.sel >= 0
-    g.fillRect(b.x, b.y, b.w, b.h, if enabled: p.hot else: p.bg)
-    g.strokeRect(b.x + 0.5, b.y + 0.5, b.w - 1, b.h - 1, if enabled: p.accent else: p.border, 1)
-    g.text(label, g.fmtBold, b.x + (if k == 0: 22'f32 else: 24'f32), b.y + 5, 60, 20, if enabled: p.text else: p.dim)
-  if g.endDraw() < 0: st.g.discardDevice()
+    let button = buttons[k]
+    let enabled = k == 1 or state.sel >= 0
+    gfx.fillRect(button.x, button.y, button.w, button.h, if enabled: palette.hot else: palette.bg)
+    gfx.strokeRect(button.x + 0.5, button.y + 0.5, button.w - 1, button.h - 1, if enabled: palette.accent else: palette.border, 1)
+    gfx.text(label, gfx.fmtBold, button.x + (if k == 0: 22'f32 else: 24'f32), button.y + 5, 60, 20, if enabled: palette.text else: palette.dim)
+  if gfx.endDraw() < 0: state.g.discardDevice()
 
-proc pickProc(wnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
-  let st = cast[ptr PickState](GetWindowLongPtr(wnd, GWLP_USERDATA))
-  if st == nil: return DefWindowProc(wnd, msg, wp, lp)
+proc pickProc(wnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  let state = cast[ptr PickState](GetWindowLongPtr(wnd, GWLP_USERDATA))
+  if state == nil: return DefWindowProc(wnd, msg, wParam, lParam)
   case msg
   of WM_ERASEBKGND:
     return 1
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    discard BeginPaint(wnd, addr ps)
-    paintPick(st[])
-    discard EndPaint(wnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    discard BeginPaint(wnd, addr paintStruct)
+    paintPick(state[])
+    discard EndPaint(wnd, addr paintStruct)
     return 0
   of WM_SIZE:
-    st.g.resize(loword(int(lp)), int((lp shr 16) and 0xffff))
+    state.g.resize(loword(int(lParam)), int((lParam shr 16) and 0xffff))
     InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_MOUSEMOVE:
-    let h = pickRowAt(st[], float32(sx(lp)) / st.sc, float32(sy(lp)) / st.sc)
-    if h != st.hot:
-      st.hot = h
+    let h = pickRowAt(state[], float32(sx(lParam)) / state.sc, float32(sy(lParam)) / state.sc)
+    if h != state.hot:
+      state.hot = h
       InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_MOUSEWHEEL:
-    let notches = float32(cast[int16]((wp shr 16) and 0xffff)) / 120'f32
-    st.scroll = clamp(st.scroll - notches * PickRowH * 3, 0'f32, pickMaxScroll(st[]))
+    let notches = float32(cast[int16]((wParam shr 16) and 0xffff)) / 120'f32
+    state.scroll = clamp(state.scroll - notches * PickRowH * 3, 0'f32, pickMaxScroll(state[]))
     InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_LBUTTONDOWN, WM_LBUTTONDBLCLK:
-    let x = float32(sx(lp)) / st.sc
-    let y = float32(sy(lp)) / st.sc
-    let r = pickRowAt(st[], x, y)
-    if r >= 0:
-      st.sel = r
-      if msg == WM_LBUTTONDBLCLK: st.done = true
+    let x = float32(sx(lParam)) / state.sc
+    let y = float32(sy(lParam)) / state.sc
+    let row = pickRowAt(state[], x, y)
+    if row >= 0:
+      state.sel = row
+      if msg == WM_LBUTTONDBLCLK: state.done = true
     else:
-      let bs = pickBtns(st[])
+      let buttons = pickBtns(state[])
       for k in 0 .. 1:
-        let b = bs[k]
-        if x >= b.x and x < b.x + b.w and y >= b.y and y < b.y + b.h:
-          if k == 1: st.sel = -1
-          if k == 1 or st.sel >= 0: st.done = true
+        let button = buttons[k]
+        if x >= button.x and x < button.x + button.w and y >= button.y and y < button.y + button.h:
+          if k == 1: state.sel = -1
+          if k == 1 or state.sel >= 0: state.done = true
     InvalidateRect(wnd, nil, FALSE)
     return 0
   of WM_KEYDOWN:
-    case int(wp)
+    case int(wParam)
     of VK_ESCAPE:
-      st.sel = -1
-      st.done = true
+      state.sel = -1
+      state.done = true
     of VK_RETURN:
-      if st.sel >= 0: st.done = true
+      if state.sel >= 0: state.done = true
     of VK_UP:
-      st.sel = max(0, st.sel - 1)
+      state.sel = max(0, state.sel - 1)
       InvalidateRect(wnd, nil, FALSE)
     of VK_DOWN:
-      st.sel = min(st.rows.len - 1, st.sel + 1)
+      state.sel = min(state.rows.len - 1, state.sel + 1)
       InvalidateRect(wnd, nil, FALSE)
     else: discard
     return 0
   of WM_CLOSE:
-    st.sel = -1
-    st.done = true
+    state.sel = -1
+    state.done = true
     return 0
   else:
     discard
-  DefWindowProc(wnd, msg, wp, lp)
+  DefWindowProc(wnd, msg, wParam, lParam)
 
 proc registerClasses() =
   if classesReady: return
   classesReady = true
-  var wc: WNDCLASSEX
-  wc.cbSize = UINT(sizeof(wc))
-  wc.hInstance = GetModuleHandle(nil)
-  wc.hCursor = LoadCursor(0, IDC_ARROW)
-  wc.lpfnWndProc = menuProc
-  wc.lpszClassName = L"StoryArcPopupMenu"
-  RegisterClassEx(addr wc)
-  wc.lpfnWndProc = dlgProc
-  wc.lpszClassName = L"StoryArcDialog"
-  RegisterClassEx(addr wc)
-  wc.style = CS_DBLCLKS
-  wc.lpfnWndProc = pickProc
-  wc.lpszClassName = L"StoryArcPicker"
-  RegisterClassEx(addr wc)
+  var windowClass: WNDCLASSEX
+  windowClass.cbSize = UINT(sizeof(windowClass))
+  windowClass.hInstance = GetModuleHandle(nil)
+  windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.lpfnWndProc = menuProc
+  windowClass.lpszClassName = L"StoryArcPopupMenu"
+  RegisterClassEx(addr windowClass)
+  windowClass.lpfnWndProc = dlgProc
+  windowClass.lpszClassName = L"StoryArcDialog"
+  RegisterClassEx(addr windowClass)
+  windowClass.style = CS_DBLCLKS
+  windowClass.lpfnWndProc = pickProc
+  windowClass.lpszClassName = L"StoryArcPicker"
+  RegisterClassEx(addr windowClass)
 
 proc pump(done: ptr bool) =
-  var m: MSG
+  var message: MSG
   while not done[]:
-    let r = GetMessage(addr m, 0, 0, 0)
-    if r <= 0:
-      if r == 0: PostQuitMessage(int32(m.wParam))   # WM_QUIT arrived while modal: pass it on
+    let row = GetMessage(addr message, 0, 0, 0)
+    if row <= 0:
+      if row == 0: PostQuitMessage(int32(message.wParam))   # WM_QUIT arrived while modal: pass it on
       break
-    TranslateMessage(addr m)
-    DispatchMessage(addr m)
+    TranslateMessage(addr message)
+    DispatchMessage(addr message)
 
 # ---------------------------------------------------------------- public
 
-proc popupMenu*(owner: HWND, items: seq[MenuItem], th: Theme, right, top: int): int =
+proc popupMenu*(owner: HWND, items: seq[MenuItem], theme: Theme, right, top: int): int =
   ## Returns the cmd of the chosen item, 0 if dismissed. (right, top) are screen pixels: right edge and top edge.
   registerClasses()
-  var st = MenuState(items: items, th: th, hot: -1, owner: owner, sc: screenDpi())
-  st.w = MenuW
-  st.h = menuHeight(items)
-  let wpx = int(st.w * st.sc)
-  let hpx = int(st.h * st.sc)
+  var state = MenuState(items: items, th: theme, hot: -1, owner: owner, sc: screenDpi())
+  state.w = MenuW
+  state.h = menuHeight(items)
+  let wpx = int(state.w * state.sc)
+  let hpx = int(state.h * state.sc)
   let x = max(0, right - wpx)
   let y = max(0, min(top, int(GetSystemMetrics(SM_CYSCREEN)) - hpx))
   let h = CreateWindowEx(WS_EX_TOOLWINDOW or WS_EX_TOPMOST or WS_EX_NOACTIVATE, L"StoryArcPopupMenu", L"",
                          WS_POPUP, int32(x), int32(y), int32(wpx), int32(hpx), owner, 0, GetModuleHandle(nil), nil)
   if h == 0: return 0
-  st.hwnd = h
-  if not st.g.initGfx(h):
+  state.hwnd = h
+  if not state.g.initGfx(h):
     DestroyWindow(h)
     return 0
-  discard st.g.setGlass(th.glass)
-  st.pal = palette(st.g.glassOn, th.alpha)
-  SetWindowLongPtr(h, GWLP_USERDATA, cast[LONG_PTR](addr st))
+  discard state.g.setGlass(theme.glass)
+  state.pal = palette(state.g.glassOn, theme.alpha)
+  SetWindowLongPtr(h, GWLP_USERDATA, cast[LONG_PTR](addr state))
   ShowWindow(h, SW_SHOWNOACTIVATE)
   UpdateWindow(h)
   SetCapture(h)
   SetTimer(h, TmrEsc, 40, nil)
-  pump(addr st.done)
+  pump(addr state.done)
   KillTimer(h, TmrEsc)
   ReleaseCapture()
   SetWindowLongPtr(h, GWLP_USERDATA, 0)
   DestroyWindow(h)
-  st.g.dispose()
-  st.cmd
+  state.g.dispose()
+  state.cmd
 
-proc showDialog*(owner: HWND, title: string, lines: seq[string], th: Theme, more = "", width = DlgW): bool =
+proc showDialog*(owner: HWND, title: string, lines: seq[string], theme: Theme, more = "", width = DlgW): bool =
   ## Modal info box (scrolls when taller than 80% of the screen). Lines: "# text" = heading, "" = gap,
   ## "label\tvalue" = two columns, otherwise plain text. With `more` a second button; true if it was pressed.
   registerClasses()
-  var st = DlgState(lines: lines, more: more, th: th, sc: screenDpi())
-  st.w = width
-  st.h = dlgHeight(lines)
-  st.contentH = st.h - (DlgMargin + 12 + DlgBtnH + DlgMargin) + DlgMargin
-  st.h = min(st.h, float32(GetSystemMetrics(SM_CYSCREEN)) * 0.8'f32 / st.sc)
+  var state = DlgState(lines: lines, more: more, th: theme, sc: screenDpi())
+  state.w = width
+  state.h = dlgHeight(lines)
+  state.contentH = state.h - (DlgMargin + 12 + DlgBtnH + DlgMargin) + DlgMargin
+  state.h = min(state.h, float32(GetSystemMetrics(SM_CYSCREEN)) * 0.8'f32 / state.sc)
   let style = DWORD(WS_POPUP or WS_CAPTION or WS_SYSMENU)
-  var rc = RECT(left: 0, top: 0, right: LONG(st.w * st.sc), bottom: LONG(st.h * st.sc))
-  AdjustWindowRectEx(addr rc, style, FALSE, 0)
+  var rect = RECT(left: 0, top: 0, right: LONG(state.w * state.sc), bottom: LONG(state.h * state.sc))
+  AdjustWindowRectEx(addr rect, style, FALSE, 0)
   var orc: RECT
   GetWindowRect(owner, addr orc)
-  let ww = rc.right - rc.left
-  let wh = rc.bottom - rc.top
-  let x = max(0, int(orc.left) + (int(orc.right - orc.left) - int(ww)) div 2)
-  let y = max(0, int(orc.top) + (int(orc.bottom - orc.top) - int(wh)) div 2)
-  let h = CreateWindowEx(0, L"StoryArcDialog", title, style, int32(x), int32(y), ww, wh, owner, 0,
+  let windowWidth = rect.right - rect.left
+  let windowHeight = rect.bottom - rect.top
+  let x = max(0, int(orc.left) + (int(orc.right - orc.left) - int(windowWidth)) div 2)
+  let y = max(0, int(orc.top) + (int(orc.bottom - orc.top) - int(windowHeight)) div 2)
+  let h = CreateWindowEx(0, L"StoryArcDialog", title, style, int32(x), int32(y), windowWidth, windowHeight, owner, 0,
                          GetModuleHandle(nil), nil)
   if h == 0: return false
-  st.hwnd = h
-  if not st.g.initGfx(h):
+  state.hwnd = h
+  if not state.g.initGfx(h):
     DestroyWindow(h)
     return false
   useDarkTitleBar(h)
-  discard st.g.setGlass(th.glass)
-  st.pal = palette(st.g.glassOn, th.alpha)
-  SetWindowLongPtr(h, GWLP_USERDATA, cast[LONG_PTR](addr st))
+  discard state.g.setGlass(theme.glass)
+  state.pal = palette(state.g.glassOn, theme.alpha)
+  SetWindowLongPtr(h, GWLP_USERDATA, cast[LONG_PTR](addr state))
   EnableWindow(owner, FALSE)
   ShowWindow(h, SW_SHOW)
   UpdateWindow(h)
   SetFocus(h)
-  pump(addr st.done)
+  pump(addr state.done)
   EnableWindow(owner, TRUE)
   SetWindowLongPtr(h, GWLP_USERDATA, 0)
   DestroyWindow(h)
   SetForegroundWindow(owner)
-  st.g.dispose()
-  st.wantMore
+  state.g.dispose()
+  state.wantMore
 
-proc pickFeed*(owner: HWND, title: string, rows: seq[string], th: Theme): int =
+proc pickFeed*(owner: HWND, title: string, rows: seq[string], theme: Theme): int =
   ## Modal list; returns the index of the chosen row, -1 if cancelled. Rows: "name\tvalue".
   registerClasses()
-  var st = PickState(rows: rows, th: th, sel: -1, hot: -1, sc: screenDpi())
-  st.listH = float32(min(rows.len, PickMaxRows)) * PickRowH
-  st.w = PickW
-  st.h = PickTop + st.listH + 18 + DlgBtnH + DlgMargin
+  var state = PickState(rows: rows, th: theme, sel: -1, hot: -1, sc: screenDpi())
+  state.listH = float32(min(rows.len, PickMaxRows)) * PickRowH
+  state.w = PickW
+  state.h = PickTop + state.listH + 18 + DlgBtnH + DlgMargin
   let style = DWORD(WS_POPUP or WS_CAPTION or WS_SYSMENU)
-  var rc = RECT(left: 0, top: 0, right: LONG(st.w * st.sc), bottom: LONG(st.h * st.sc))
-  AdjustWindowRectEx(addr rc, style, FALSE, 0)
+  var rect = RECT(left: 0, top: 0, right: LONG(state.w * state.sc), bottom: LONG(state.h * state.sc))
+  AdjustWindowRectEx(addr rect, style, FALSE, 0)
   var orc: RECT
   GetWindowRect(owner, addr orc)
-  let ww = rc.right - rc.left
-  let wh = rc.bottom - rc.top
-  let x = max(0, int(orc.left) + (int(orc.right - orc.left) - int(ww)) div 2)
-  let y = max(0, int(orc.top) + (int(orc.bottom - orc.top) - int(wh)) div 2)
-  let h = CreateWindowEx(0, L"StoryArcPicker", title, style, int32(x), int32(y), ww, wh, owner, 0,
+  let windowWidth = rect.right - rect.left
+  let windowHeight = rect.bottom - rect.top
+  let x = max(0, int(orc.left) + (int(orc.right - orc.left) - int(windowWidth)) div 2)
+  let y = max(0, int(orc.top) + (int(orc.bottom - orc.top) - int(windowHeight)) div 2)
+  let h = CreateWindowEx(0, L"StoryArcPicker", title, style, int32(x), int32(y), windowWidth, windowHeight, owner, 0,
                          GetModuleHandle(nil), nil)
   if h == 0: return -1
-  st.hwnd = h
-  if not st.g.initGfx(h):
+  state.hwnd = h
+  if not state.g.initGfx(h):
     DestroyWindow(h)
     return -1
   useDarkTitleBar(h)
-  discard st.g.setGlass(th.glass)
-  st.pal = palette(st.g.glassOn, th.alpha)
-  SetWindowLongPtr(h, GWLP_USERDATA, cast[LONG_PTR](addr st))
+  discard state.g.setGlass(theme.glass)
+  state.pal = palette(state.g.glassOn, theme.alpha)
+  SetWindowLongPtr(h, GWLP_USERDATA, cast[LONG_PTR](addr state))
   EnableWindow(owner, FALSE)
   ShowWindow(h, SW_SHOW)
   UpdateWindow(h)
   SetFocus(h)
-  pump(addr st.done)
+  pump(addr state.done)
   EnableWindow(owner, TRUE)
   SetWindowLongPtr(h, GWLP_USERDATA, 0)
   DestroyWindow(h)
   SetForegroundWindow(owner)
-  st.g.dispose()
-  st.sel
+  state.g.dispose()
+  state.sel

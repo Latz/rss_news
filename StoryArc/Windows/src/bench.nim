@@ -3,19 +3,19 @@ import std/[monotimes, times, random, strutils, os]
 import model, cluster, rss
 
 proc synth(n: int): seq[Article] =
-  var r = initRand(42)
+  var rng = initRand(42)
   let nTopics = max(10, n div 25)
   var topicWords = newSeq[seq[string]](nTopics)
   var topicStart = newSeq[int64](nTopics)
-  for t in 0 ..< nTopics:
-    for k in 0 ..< 9: topicWords[t].add "w" & $r.rand(6000)
-    topicStart[t] = 1_700_000_000'i64 + int64(r.rand(120 * 86400))
+  for topic in 0 ..< nTopics:
+    for k in 0 ..< 9: topicWords[topic].add "w" & $rng.rand(6000)
+    topicStart[topic] = 1_700_000_000'i64 + int64(rng.rand(120 * 86400))
   for i in 0 ..< n:
-    let t = r.rand(nTopics - 1)
+    let topic = rng.rand(nTopics - 1)
     var title = ""
-    for k in 0 ..< 4: title.add topicWords[t][r.rand(8)] & " "
-    for k in 0 ..< 3: title.add "w" & $r.rand(6000) & " "
-    result.add Article(ts: topicStart[t] + int64(r.rand(20 * 86400)), title: title,
+    for k in 0 ..< 4: title.add topicWords[topic][rng.rand(8)] & " "
+    for k in 0 ..< 3: title.add "w" & $rng.rand(6000) & " "
+    result.add Article(ts: topicStart[topic] + int64(rng.rand(20 * 86400)), title: title,
                        link: "http://x/" & $i, snippet: "", parent: -1)
 
 let n = if paramCount() > 0: parseInt(paramStr(1)) else: 10000

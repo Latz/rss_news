@@ -32,15 +32,15 @@ proc enableBlurBehind*(hwnd: HWND, on = true): bool =
   except CatchableError:
     false
 
-proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
+proc DwmSetWindowAttribute(h: HWND, attribute: DWORD, value: pointer, size: DWORD): HRESULT
   {.stdcall, dynlib: "dwmapi.dll", importc.}
 
 proc useDarkTitleBar*(hwnd: HWND) =
   ## Dunkle Titelleiste (DWMWA_USE_IMMERSIVE_DARK_MODE = 20; 19 vor Windows 10 20H1),
   ## damit sie nicht als weisser Balken aus dem dunklen Glas faellt.
-  var on: DWORD = 1
-  if DwmSetWindowAttribute(hwnd, 20, addr on, 4) != 0:
-    discard DwmSetWindowAttribute(hwnd, 19, addr on, 4)
+  var enabled: DWORD = 1
+  if DwmSetWindowAttribute(hwnd, 20, addr enabled, 4) != 0:
+    discard DwmSetWindowAttribute(hwnd, 19, addr enabled, 4)
   # Nichtclient-Bereich neu zeichnen lassen, sonst bleibt die Leiste bis zum naechsten Wechsel hell
   SetWindowPos(hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or
     SWP_NOACTIVATE or SWP_FRAMECHANGED)

@@ -30,73 +30,73 @@ proc loadSettings*(): Settings =
   ## settings.txt next to the exe: `glass=on|off`, `glassAlpha=0.72`, `sort=recency|size`, `view=time|stream`,
   ## `panel=on|off`; missing or unreadable -> glass on, timeline, panel on.
   result = Settings(glass: true, glassAlpha: 0.72, panel: true)
-  let p = appDir() / "settings.txt"
-  if not fileExists(p): return
-  for l in lines(p):
-    let kv = l.strip().split('=', 1)
-    if kv.len != 2: continue
-    case kv[0].strip().toLowerAscii
-    of "glass": result.glass = kv[1].strip().toLowerAscii notin ["off", "false", "0", "no"]
+  let path = appDir() / "settings.txt"
+  if not fileExists(path): return
+  for line in lines(path):
+    let pair = line.strip().split('=', 1)
+    if pair.len != 2: continue
+    case pair[0].strip().toLowerAscii
+    of "glass": result.glass = pair[1].strip().toLowerAscii notin ["off", "false", "0", "no"]
     of "glassalpha":
-      try: result.glassAlpha = clamp(parseFloat(kv[1].strip()).float32, 0.25'f32, 1'f32)
+      try: result.glassAlpha = clamp(parseFloat(pair[1].strip()).float32, 0.25'f32, 1'f32)
       except ValueError: discard
-    of "sort": result.sortBySize = kv[1].strip().toLowerAscii == "size"
-    of "view": result.streamView = kv[1].strip().toLowerAscii == "stream"
-    of "panel": result.panel = kv[1].strip().toLowerAscii notin ["off", "false", "0", "no"]
+    of "sort": result.sortBySize = pair[1].strip().toLowerAscii == "size"
+    of "view": result.streamView = pair[1].strip().toLowerAscii == "stream"
+    of "panel": result.panel = pair[1].strip().toLowerAscii notin ["off", "false", "0", "no"]
     else: discard
 
-proc saveSettings*(s: Settings) =
-  writeFile(appDir() / "settings.txt", "glass=" & (if s.glass: "on" else: "off") & "\nglassAlpha=" &
-            formatFloat(s.glassAlpha, ffDecimal, 2) & "\nsort=" &
-            (if s.sortBySize: "size" else: "recency") & "\nview=" & (if s.streamView: "stream" else: "time") &
-            "\npanel=" & (if s.panel: "on" else: "off") & "\n")
+proc saveSettings*(settings: Settings) =
+  writeFile(appDir() / "settings.txt", "glass=" & (if settings.glass: "on" else: "off") & "\nglassAlpha=" &
+            formatFloat(settings.glassAlpha, ffDecimal, 2) & "\nsort=" &
+            (if settings.sortBySize: "size" else: "recency") & "\nview=" & (if settings.streamView: "stream" else: "time") &
+            "\npanel=" & (if settings.panel: "on" else: "off") & "\n")
 
 proc loadFeeds*(): seq[string] =
-  let p = appDir() / "feeds.txt"
-  if not fileExists(p): writeFile(p, "# one feed URL per line\n" & defaultFeeds.strip() & "\n")
-  for l in lines(p):
-    let s = l.strip()
-    if s.len > 0 and s[0] != '#': result.add s
+  let path = appDir() / "feeds.txt"
+  if not fileExists(path): writeFile(path, "# one feed URL per line\n" & defaultFeeds.strip() & "\n")
+  for line in lines(path):
+    let trimmed = line.strip()
+    if trimmed.len > 0 and trimmed[0] != '#': result.add trimmed
 
 proc feedDaemonNever*(): bool =
   ## `feedDaemon=never` anywhere in feeds.txt (e.g. as a comment line) keeps StoryArc off the feeddaemon.
-  let p = appDir() / "feeds.txt"
-  if not fileExists(p): return false
-  for l in lines(p):
-    if l.strip().replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
+  let path = appDir() / "feeds.txt"
+  if not fileExists(path): return false
+  for line in lines(path):
+    if line.strip().replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
 
 proc saveFeeds*(urls: seq[string], never: bool) =
-  var s = "# one feed URL per line\n"
-  if never: s.add "# feedDaemon=never\n"
-  for u in urls: s.add u & "\n"
-  writeFile(appDir() / "feeds.txt", s)
+  var text = "# one feed URL per line\n"
+  if never: text.add "# feedDaemon=never\n"
+  for url in urls: text.add url & "\n"
+  writeFile(appDir() / "feeds.txt", text)
 
-proc parseLine*(line: string, a: var Article): bool =
-  let f = line.split('\t')
-  if f.len < 4: return false
+proc parseLine*(line: string, article: var Article): bool =
+  let fields = line.split('\t')
+  if fields.len < 4: return false
   try:
-    a = Article(ts: parseBiggestInt(f[0]), feed: int16(parseInt(f[1])), link: f[2], title: f[3],
-                snippet: if f.len > 4: f[4] else: "", parent: -1)
+    article = Article(ts: parseBiggestInt(fields[0]), feed: int16(parseInt(fields[1])), link: fields[2], title: fields[3],
+                snippet: if fields.len > 4: fields[4] else: "", parent: -1)
     return true
   except ValueError:
     return false
 
 proc loadArticles*(): seq[Article] =
-  let p = appDir() / "articles.tsv"
-  if not fileExists(p): return
-  for l in lines(p):
-    var a: Article
-    if parseLine(l, a): result.add a
+  let path = appDir() / "articles.tsv"
+  if not fileExists(path): return
+  for line in lines(path):
+    var article: Article
+    if parseLine(line, article): result.add article
 
 proc saveArticles*(arts: seq[Article]) =
-  var s = newStringOfCap(arts.len * 200)
+  var text = newStringOfCap(arts.len * 200)
   let start = max(0, arts.len - MaxStored)
   for i in start ..< arts.len:
-    let a = arts[i]
-    s.add $a.ts & '\t' & $a.feed & '\t' & a.link & '\t' & a.title & '\t' & a.snippet & '\n'
+    let article = arts[i]
+    text.add $article.ts & '\t' & $article.feed & '\t' & article.link & '\t' & article.title & '\t' & article.snippet & '\n'
   let tmp = appDir() / "articles.tsv.tmp"
-  writeFile(tmp, s)
+  writeFile(tmp, text)
   moveFile(tmp, appDir() / "articles.tsv")
 
 proc linkSet*(arts: seq[Article]): HashSet[Hash] =
-  for a in arts: result.incl hash(a.link)
+  for article in arts: result.incl hash(article.link)

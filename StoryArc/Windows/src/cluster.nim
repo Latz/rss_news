@@ -42,50 +42,50 @@ const stopWords = [
 # Correspondent items read "\"Quote\", Name, ARD Berlin, zum Rücktritt von X": the speaker is noise, the topic starts at
 # "zum/zur/zu/über". Digest titles ("A, B, C") mix several topics and must not pull other articles into a story.
 
-proc segments(t: string): seq[string] =
-  for p in t.split(','): result.add p.strip()
+proc segments(title: string): seq[string] =
+  for part in title.split(','): result.add part.strip()
 
-proc wordCount(s: string): int = strutils.splitWhitespace(s).len
+proc wordCount(text: string): int = strutils.splitWhitespace(text).len
 
 proc looksLikePerson(seg: string): bool =
-  var ws = strutils.splitWhitespace(seg)
-  while ws.len > 0 and ws[0] in ["Prof.", "Dr.", "Prof", "Dr"]: ws.delete(0)
-  if ws.len < 2 or ws.len > 4: return false
-  for w in ws:
+  var words = strutils.splitWhitespace(seg)
+  while words.len > 0 and words[0] in ["Prof.", "Dr.", "Prof", "Dr"]: words.delete(0)
+  if words.len < 2 or words.len > 4: return false
+  for w in words:
     if not isUpper(w.runeAt(0)): return false
   true
 
 proc leadsTopic(seg: string): bool =
-  let l = seg.toLowerAscii
-  l.startsWith("zu ") or l.startsWith("zum ") or l.startsWith("zur ") or l.startsWith("über ") or
-    l.startsWith("mit informationen")
+  let lowered = seg.toLowerAscii
+  lowered.startsWith("zu ") or lowered.startsWith("zum ") or lowered.startsWith("zur ") or lowered.startsWith("über ") or
+    lowered.startsWith("mit informationen")
 
-proc isQuoteStart(t: string): bool =
-  t.startsWith("\"") or t.startsWith("„") or t.startsWith("“") or t.startsWith("»")
+proc isQuoteStart(title: string): bool =
+  title.startsWith("\"") or title.startsWith("„") or title.startsWith("“") or title.startsWith("»")
 
-proc cleanTitle*(t: string): string =
+proc cleanTitle*(title: string): string =
   ## Title without the speaker preamble of correspondent items; unchanged for ordinary headlines.
-  var segs = t.segments
-  if segs.len < 2: return t
-  let quoted = isQuoteStart(t)
+  var segs = title.segments
+  if segs.len < 2: return title
+  let quoted = isQuoteStart(title)
   var skip = if quoted: 1 else: 0
   var k = -1
   for i in skip + (if quoted: 0 else: 1) ..< segs.len:
     if leadsTopic(segs[i]): (k = i; break)
   if k < 0:
     # `"Quote", ARD-Reporter zur Festnahme ...`: only the quote goes
-    return if quoted: segs[1 .. ^1].join(", ") else: t
-  if not (quoted or looksLikePerson(segs[0])) or k - skip > 4: return t
+    return if quoted: segs[1 .. ^1].join(", ") else: title
+  if not (quoted or looksLikePerson(segs[0])) or k - skip > 4: return title
   for i in skip ..< k:
-    if segs[i].anyIt(it in Digits): return t     # "Ex-BND-Chef Hanning, 82, zu ..." is a headline, not a speaker
+    if segs[i].anyIt(it in Digits): return title     # "Ex-BND-Chef Hanning, 82, zu ..." is a headline, not a speaker
   segs[k .. ^1].join(", ")
 
-proc isDigest*(t: string): bool =
+proc isDigest*(title: string): bool =
   ## "A, B, C" listing of short items: several topics in one title.
-  let segs = t.segments
+  let segs = title.segments
   if segs.len < 3: return false
-  for s in segs:
-    if wordCount(s) > 4 or leadsTopic(s): return false
+  for segment in segs:
+    if wordCount(segment) > 4 or leadsTopic(segment): return false
   true
 
 type Engine = object
@@ -94,14 +94,14 @@ type Engine = object
   df: seq[int32]
   w: seq[float32]
 
-proc intern(e: var Engine, tok: string): int32 =
-  result = e.vocab.getOrDefault(tok, -1)
+proc intern(engine: var Engine, tok: string): int32 =
+  result = engine.vocab.getOrDefault(tok, -1)
   if result < 0:
-    result = int32(e.df.len)
-    e.vocab[tok] = result
-    e.df.add 0
+    result = int32(engine.df.len)
+    engine.vocab[tok] = result
+    engine.df.add 0
 
-proc tokenize(e: var Engine, text: string, outTerms: var seq[int32]) =
+proc tokenize(engine: var Engine, text: string, outTerms: var seq[int32]) =
   var tok = newStringOfCap(24)
   template flush() =
     if tok.len >= 3:
@@ -110,148 +110,148 @@ proc tokenize(e: var Engine, text: string, outTerms: var seq[int32]) =
       elif tok.len > 4 and tok.endsWith("ed"): tok.setLen(tok.len - 2)
       elif tok.len > 4 and tok.endsWith("es"): tok.setLen(tok.len - 2)
       elif tok.len > 3 and tok[^1] == 's' and tok[^2] != 's': tok.setLen(tok.len - 1)
-      if tok.len >= 3 and not e.stop.hasKey(tok): outTerms.add e.intern(tok)
+      if tok.len >= 3 and not engine.stop.hasKey(tok): outTerms.add engine.intern(tok)
     tok.setLen(0)
-  for c in text:
-    if c in {'a'..'z', '0'..'9'} or c.ord >= 128: tok.add c
-    elif c in {'A'..'Z'}: tok.add char(c.ord + 32)
+  for character in text:
+    if character in {'a'..'z', '0'..'9'} or character.ord >= 128: tok.add character
+    elif character in {'A'..'Z'}: tok.add char(character.ord + 32)
     else: flush()
   flush()
 
-proc pairSim(a, b: seq[int32], w: seq[float32], wa, wb: float32): float32 =
+proc pairSim(first, second: seq[int32], w: seq[float32], weightA, weightB: float32): float32 =
   var i, j = 0
   var shared = 0'f32
-  while i < a.len and j < b.len:
-    if a[i] == b[j]:
-      shared += w[a[i]]
+  while i < first.len and j < second.len:
+    if first[i] == second[j]:
+      shared += w[first[i]]
       inc i; inc j
-    elif a[i] < b[j]: inc i
+    elif first[i] < second[j]: inc i
     else: inc j
-  if wa <= 0 or wb <= 0: 0'f32 else: shared / sqrt(wa * wb)
+  if weightA <= 0 or weightB <= 0: 0'f32 else: shared / sqrt(weightA * weightB)
 
 proc cluster*(arts: var seq[Article]): seq[Story] =
   ## Rebuilds story assignment for every article. `arts` is re-sorted by timestamp.
   arts.sort(proc(x, y: Article): int = cmp(x.ts, y.ts))
-  var e: Engine
-  for s in stopWords: e.stop[s] = true
+  var engine: Engine
+  for stopWord in stopWords: engine.stop[stopWord] = true
   let n = arts.len
   if n == 0: return
 
   # recurring series: one title seen 3+ times over more than a day ("tagesschau in Einfacher Sprache")
   var seenTitle = initTable[string, tuple[n: int, first, last: int64]]()
-  for a in arts:
-    let k = a.title.toLowerAscii
-    var r = seenTitle.getOrDefault(k, (0, a.ts, a.ts))
-    inc r.n
-    r.last = a.ts
-    seenTitle[k] = r
+  for article in arts:
+    let k = article.title.toLowerAscii
+    var seen = seenTitle.getOrDefault(k, (0, article.ts, article.ts))
+    inc seen.n
+    seen.last = article.ts
+    seenTitle[k] = seen
 
   # 1. terms
   var buf: seq[int32]
-  for a in arts.mitems:
+  for article in arts.mitems:
     buf.setLen(0)
-    let r = seenTitle[a.title.toLowerAscii]
-    if not ((r.n >= 3 and r.last - r.first > 86400) or isDigest(a.title)):
-      e.tokenize(cleanTitle(a.title), buf)
-      if a.snippet != a.title: e.tokenize(a.snippet, buf)   # tagesschau repeats the title as snippet
+    let seen = seenTitle[article.title.toLowerAscii]
+    if not ((seen.n >= 3 and seen.last - seen.first > 86400) or isDigest(article.title)):
+      engine.tokenize(cleanTitle(article.title), buf)
+      if article.snippet != article.title: engine.tokenize(article.snippet, buf)   # tagesschau repeats the title as snippet
     buf.sort()
-    a.terms.setLen(0)
+    article.terms.setLen(0)
     var prev = -1'i32
-    for t in buf:
-      if t != prev: a.terms.add t
-      prev = t
-    for t in a.terms: inc e.df[t]
+    for title in buf:
+      if title != prev: article.terms.add title
+      prev = title
+    for title in article.terms: inc engine.df[title]
 
   # 2. weights
   let maxDf = max(6, n div MaxDfDiv)
-  e.w = newSeq[float32](e.df.len)
-  for t in 0 ..< e.df.len:
-    let d = e.df[t]
-    e.w[t] = if d < 2 or d > maxDf: 0'f32 else: float32(ln((n + 1).float / (d.float + 0.5)))
-  for a in arts.mitems:
-    a.wsum = 0
-    for t in a.terms: a.wsum += e.w[t]
+  engine.w = newSeq[float32](engine.df.len)
+  for title in 0 ..< engine.df.len:
+    let docFreq = engine.df[title]
+    engine.w[title] = if docFreq < 2 or docFreq > maxDf: 0'f32 else: float32(ln((n + 1).float / (docFreq.float + 0.5)))
+  for article in arts.mitems:
+    article.wsum = 0
+    for title in article.terms: article.wsum += engine.w[title]
 
   # 3. chronological assignment
-  var inv = newSeq[seq[int32]](e.df.len)
+  var inv = newSeq[seq[int32]](engine.df.len)
   var prof = initTable[int64, int32]()
   var acc: seq[float32]
   var cnt: seq[int32]
   var touched: seq[int32]
   var rare: seq[int32]       # per candidate story: shared terms with df <= RareDf
 
-  for ai in 0 ..< n:
-    template a: untyped = arts[ai]
+  for articleIndex in 0 ..< n:
+    template article: untyped = arts[articleIndex]
     touched.setLen(0)
-    if a.wsum > 0:
-      for t in a.terms:
-        let wt = e.w[t]
-        if wt <= 0: continue
-        for s in inv[t]:
-          if a.ts - result[s].last > MaxGapSecs: continue
-          if cnt[s] == 0: touched.add s
-          let c = prof.getOrDefault((int64(s) shl 32) or int64(t), 0)
-          acc[s] += wt * (if c >= 2 or result[s].arts.len <= 2: 1.0'f32 else: 0.75'f32)
-          inc cnt[s]
-          if e.df[t] <= RareDf: inc rare[s]
+    if article.wsum > 0:
+      for title in article.terms:
+        let weight = engine.w[title]
+        if weight <= 0: continue
+        for stopWord in inv[title]:
+          if article.ts - result[stopWord].last > MaxGapSecs: continue
+          if cnt[stopWord] == 0: touched.add stopWord
+          let count = prof.getOrDefault((int64(stopWord) shl 32) or int64(title), 0)
+          acc[stopWord] += weight * (if count >= 2 or result[stopWord].arts.len <= 2: 1.0'f32 else: 0.75'f32)
+          inc cnt[stopWord]
+          if engine.df[title] <= RareDf: inc rare[stopWord]
     var best = -1'i32
     var bestScore = 0'f32
-    for s in touched:
-      let sc = acc[s] / a.wsum
-      if cnt[s] >= 2 and sc >= JoinThreshold and sc > bestScore and
-         (rare[s] >= RareMin or cnt[s] >= ManyShared):
-        bestScore = sc
-        best = s
+    for stopWord in touched:
+      let score = acc[stopWord] / article.wsum
+      if cnt[stopWord] >= 2 and score >= JoinThreshold and score > bestScore and
+         (rare[stopWord] >= RareMin or cnt[stopWord] >= ManyShared):
+        bestScore = score
+        best = stopWord
     if best < 0:
       best = int32(result.len)
-      result.add Story(first: a.ts, last: a.ts)
+      result.add Story(first: article.ts, last: article.ts)
       acc.add 0
       cnt.add 0
       rare.add 0
-      a.parent = -1
-      a.novelty = 0
+      article.parent = -1
+      article.novelty = 0
     else:
-      a.novelty = max(0'f32, 1'f32 - bestScore)
+      article.novelty = max(0'f32, 1'f32 - bestScore)
       # causal parent: most similar among the story's recent articles
       template sa: untyped = result[best].arts
-      var bp = -1'i32
-      var bs = -1'f32
+      var bestParent = -1'i32
+      var bestSim = -1'f32
       for k in countdown(sa.high, max(0, sa.len - ParentWindow)):
         template b: untyped = arts[sa[k]]
-        let sm = pairSim(a.terms, b.terms, e.w, a.wsum, b.wsum)
-        if sm > bs:
-          bs = sm
-          bp = sa[k]
-      a.parent = bp
-      a.sim = max(bs, 0'f32)
-      a.turning = a.novelty >= TurningNovelty and sa.len >= 2
-    a.story = best
-    for s in touched:
-      acc[s] = 0
-      cnt[s] = 0
-      rare[s] = 0
-    result[best].arts.add int32(ai)
-    result[best].last = a.ts
-    for t in a.terms:
-      if e.w[t] <= 0: continue
-      let key = (int64(best) shl 32) or int64(t)
-      let c = prof.getOrDefault(key, 0)
-      if c == 0: inv[t].add best
-      prof[key] = c + 1
+        let similarity = pairSim(article.terms, b.terms, engine.w, article.wsum, b.wsum)
+        if similarity > bestSim:
+          bestSim = similarity
+          bestParent = sa[k]
+      article.parent = bestParent
+      article.sim = max(bestSim, 0'f32)
+      article.turning = article.novelty >= TurningNovelty and sa.len >= 2
+    article.story = best
+    for stopWord in touched:
+      acc[stopWord] = 0
+      cnt[stopWord] = 0
+      rare[stopWord] = 0
+    result[best].arts.add int32(articleIndex)
+    result[best].last = article.ts
+    for title in article.terms:
+      if engine.w[title] <= 0: continue
+      let key = (int64(best) shl 32) or int64(title)
+      let count = prof.getOrDefault(key, 0)
+      if count == 0: inv[title].add best
+      prof[key] = count + 1
 
   # 4. branch rows
-  for st in result.mitems:
+  for story in result.mitems:
     var lastInRow: array[MaxRows, int32]
-    for r in 0 ..< MaxRows: lastInRow[r] = -1
+    for seen in 0 ..< MaxRows: lastInRow[seen] = -1
     var used = 0
-    for ai in st.arts:
-      template a: untyped = arts[ai]
-      var r = 0
-      if a.parent >= 0:
-        let pr = int(arts[a.parent].sub)
-        if lastInRow[pr] == a.parent: r = pr
-        else: r = min(used, MaxRows - 1)
-      a.sub = int16(r)
-      lastInRow[r] = ai
-      used = max(used, r + 1)
-    st.rows = int16(max(used, 1))
+    for articleIndex in story.arts:
+      template article: untyped = arts[articleIndex]
+      var seen = 0
+      if article.parent >= 0:
+        let parentSub = int(arts[article.parent].sub)
+        if lastInRow[parentSub] == article.parent: seen = parentSub
+        else: seen = min(used, MaxRows - 1)
+      article.sub = int16(seen)
+      lastInRow[seen] = articleIndex
+      used = max(used, seen + 1)
+    story.rows = int16(max(used, 1))

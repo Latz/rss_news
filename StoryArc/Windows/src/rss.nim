@@ -7,12 +7,12 @@ type RawItem* = object
   title*, link*, summary*: string
   ts*: int64
 
-proc parseDate*(s: string): int64 = parser.parsePublished(s).toUnix
+proc parseDate*(text: string): int64 = parser.parsePublished(text).toUnix
 
-proc toRaw*(fi: types.FeedItem): RawItem =
+proc toRaw*(feedItem: types.FeedItem): RawItem =
   ## feedcore item -> StoryArc's slim item (summary cut to 300 bytes on a UTF-8 boundary).
-  result = RawItem(title: fi.title, link: fi.link, ts: fi.publishedTime.toUnix,
-                   summary: if fi.summary.len > 0: fi.summary else: fi.body)
+  result = RawItem(title: feedItem.title, link: feedItem.link, ts: feedItem.publishedTime.toUnix,
+                   summary: if feedItem.summary.len > 0: feedItem.summary else: feedItem.body)
   if result.summary.len > 300:
     var cut = 300
     while cut > 0 and (ord(result.summary[cut]) and 0xC0) == 0x80: dec cut
@@ -22,6 +22,6 @@ proc parseFeed*(xml: string, contentType = ""): seq[RawItem] =
   ## Items need a title, a link and a date.
   let parsed = parser.parseFeed(xml, contentType)
   if not parsed.ok: return
-  for fi in parsed.items:
-    let it = toRaw(fi)
-    if it.title.len > 0 and it.link.len > 0 and it.ts > 0: result.add it
+  for feedItem in parsed.items:
+    let item = toRaw(feedItem)
+    if item.title.len > 0 and item.link.len > 0 and item.ts > 0: result.add item

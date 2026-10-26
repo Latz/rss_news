@@ -45,22 +45,22 @@ proc collect*(feedUrls: seq[string]): CycleResult =
   if not ready: return
   fetchRunning = false
   result.ready = true
-  for r in results:
-    states[r.url] = r.newState
-    if not r.ok:
+  for fetched in results:
+    states[fetched.url] = fetched.newState
+    if not fetched.ok:
       inc result.failed
-      if result.firstError.len == 0: result.firstError = r.url & ": " & r.error
+      if result.firstError.len == 0: result.firstError = fetched.url & ": " & fetched.error
       continue
     var idx = -1
-    for i, u in feedUrls:
-      if u == r.url:
+    for i, url in feedUrls:
+      if url == fetched.url:
         idx = i
         break
     if idx < 0: continue
-    for fi in r.items:
-      let it = toRaw(fi)
-      if it.title.len > 0 and it.link.len > 0 and it.ts > 0:
-        result.articles.add Article(ts: it.ts, feed: int16(idx), link: it.link, title: it.title,
-                                    snippet: it.summary, parent: -1)
+    for feedItem in fetched.items:
+      let item = toRaw(feedItem)
+      if item.title.len > 0 and item.link.len > 0 and item.ts > 0:
+        result.articles.add Article(ts: item.ts, feed: int16(idx), link: item.link, title: item.title,
+                                    snippet: item.summary, parent: -1)
   states = pruneFeedStates(states, feedUrls)
   saveFeedStates(states, statePath())

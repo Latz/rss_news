@@ -30,21 +30,21 @@ proc cycle(): CycleResult =
   check false, "the cycle finishes"
 
 block:
-  let c = cycle()
-  check c.ready and not fetchRunning, "first cycle done"
-  check c.articles.len == 2, "both items of the feed arrive, got " & $c.articles.len
-  for a in c.articles:
-    check a.feed == 1 and a.parent == -1 and a.link.startsWith("http://x.example/") and a.ts > 0,
+  let cycleResult = cycle()
+  check cycleResult.ready and not fetchRunning, "first cycle done"
+  check cycleResult.articles.len == 2, "both items of the feed arrive, got " & $cycleResult.articles.len
+  for article in cycleResult.articles:
+    check article.feed == 1 and article.parent == -1 and article.link.startsWith("http://x.example/") and article.ts > 0,
           "article fields: feed index, no parent, link, time"
-  check c.failed == 1 and c.firstError.contains("nothing-here"), "the missing feed is reported: " & c.firstError
+  check cycleResult.failed == 1 and cycleResult.firstError.contains("nothing-here"), "the missing feed is reported: " & cycleResult.firstError
   check hits("/etag.rss") == 1, "one request for the feed"
   check fileExists(root / "feedstate.json"), "per-feed state is saved"
 
 block:
-  let c = cycle()
-  check c.ready, "second cycle done"
-  check c.articles.len == 0, "unchanged feed answers 304: no articles, got " & $c.articles.len
-  check c.failed == 1, "the missing feed still fails"
+  let cycleResult = cycle()
+  check cycleResult.ready, "second cycle done"
+  check cycleResult.articles.len == 0, "unchanged feed answers 304: no articles, got " & $cycleResult.articles.len
+  check cycleResult.failed == 1, "the missing feed still fails"
   check hits("/etag.rss") == 2, "conditional request was made"
 
 stopServer()
