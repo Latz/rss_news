@@ -37,8 +37,8 @@ var
   gThread: Thread[void]
   gLog*: seq[string]
 
-proc step*(cls: string, op: Op, id = 0, text = "", n = 0, n2 = 0): Step =
-  Step(cls: cls, op: op, id: id, text: text, n: n, n2: n2)
+proc step*(cls: string, operation: Op, id = 0, text = "", n = 0, n2 = 0): Step =
+  Step(cls: cls, op: operation, id: id, text: text, n: n, n2: n2)
 
 proc findWindow(cls: string, timeoutMs = 8000): HWND =
   let until = getMonoTime() + initDuration(milliseconds = timeoutMs)
@@ -59,15 +59,15 @@ proc cellText(list: HWND, row: int): string =
 proc runSteps() {.thread.} =
   {.cast(gcsafe).}:
     var last: HWND
-    for s in gSteps:
-      if s.op == opSleep:
-        sleep(s.n); continue
-      let win = findWindow(s.cls)
+    for step in gSteps:
+      if step.op == opSleep:
+        sleep(step.n); continue
+      let win = findWindow(step.cls)
       if win != last:          # a window that just appeared may still be inside its WM_CREATE:
         sleep(200)             # give it time to finish populating before we change anything
         last = win
       if win == 0:
-        gLog.add("window not found: " & s.cls)
+        gLog.add("window not found: " & step.cls)
         # never leave a modal loop hanging: close whatever is open
         for round in 0 .. 3:
           for cls in ["#32770", "DTFeedEdit", "DTFeeds", "DTAdvanced"]:
@@ -75,41 +75,41 @@ proc runSteps() {.thread.} =
             if w != 0: discard SendMessageW(w, WM_CLOSE, 0, 0)
           sleep(100)
         return
-      let child = if s.id != 0: GetDlgItem(win, int32(s.id)) else: HWND(0)
-      case s.op
+      let child = if step.id != 0: GetDlgItem(win, int32(step.id)) else: HWND(0)
+      case step.op
       of opSetText:
-        let w = newWideCString(s.text)
+        let w = newWideCString(step.text)
         discard SendMessageW(child, WM_SETTEXT, 0, cast[LPARAM](unsafeAddr w[0]))
       of opClick:      # posted: the handler may open a modal dialog and would block a SendMessage
-        discard PostMessageW(win, WM_COMMAND, MAKEWPARAM(s.id, BN_CLICKED), cast[LPARAM](child))
+        discard PostMessageW(win, WM_COMMAND, MAKEWPARAM(step.id, BN_CLICKED), cast[LPARAM](child))
         sleep(80)
       of opCommand:
-        discard PostMessageW(win, WM_COMMAND, WPARAM(s.id), 0)
+        discard PostMessageW(win, WM_COMMAND, WPARAM(step.id), 0)
         sleep(80)
       of opCombo:
-        discard SendMessageW(child, CB_SETCURSEL, WPARAM(s.n), 0)
-        discard PostMessageW(win, WM_COMMAND, MAKEWPARAM(s.id, CBN_SELCHANGE), cast[LPARAM](child))
+        discard SendMessageW(child, CB_SETCURSEL, WPARAM(step.n), 0)
+        discard PostMessageW(win, WM_COMMAND, MAKEWPARAM(step.id, CBN_SELCHANGE), cast[LPARAM](child))
         sleep(80)
       of opSelectRow:
-        var it: LVITEMW
-        it.stateMask = 0x3; it.state = 0x3                      # LVIS_FOCUSED or LVIS_SELECTED
-        discard SendMessageW(child, 0x102B, WPARAM(s.n), cast[LPARAM](addr it))   # LVM_SETITEMSTATE
+        var item: LVITEMW
+        item.stateMask = 0x3; item.state = 0x3                      # LVIS_FOCUSED or LVIS_SELECTED
+        discard SendMessageW(child, 0x102B, WPARAM(step.n), cast[LPARAM](addr item))   # LVM_SETITEMSTATE
       of opCheckRow:
-        var it: LVITEMW
-        it.stateMask = 0xF000
-        it.state = UINT((if s.n2 != 0: 2 else: 1) shl 12)
-        discard SendMessageW(child, 0x102B, WPARAM(s.n), cast[LPARAM](addr it))
+        var item: LVITEMW
+        item.stateMask = 0xF000
+        item.state = UINT((if step.n2 != 0: 2 else: 1) shl 12)
+        discard SendMessageW(child, 0x102B, WPARAM(step.n), cast[LPARAM](addr item))
       of opWaitCell:
         let until = getMonoTime() + initDuration(seconds = 15)
         while getMonoTime() < until:
-          let t = cellText(child, s.n)
-          if t != "Testing..." and t != "Untested": break
+          let text = cellText(child, step.n)
+          if text != "Testing..." and text != "Untested": break
           sleep(40)
       of opClose:
         discard PostMessageW(win, WM_CLOSE, 0, 0)
         sleep(80)
       of opKeyDown:
-        discard PostMessageW(child, WM_KEYDOWN, WPARAM(s.n), 0)
+        discard PostMessageW(child, WM_KEYDOWN, WPARAM(step.n), 0)
         sleep(80)
       of opCheckHitTest:
         # otherwise a window from the desktop's other, unrelated apps can
@@ -119,14 +119,14 @@ proc runSteps() {.thread.} =
         sleep(30)
         var rect: RECT
         discard GetWindowRect(child, addr rect)
-        var pt: POINT
-        pt.x = (rect.left + rect.right) div 2
-        pt.y = (rect.top + rect.bottom) div 2
-        let hit = WindowFromPoint(pt)
+        var point: POINT
+        point.x = (rect.left + rect.right) div 2
+        point.y = (rect.top + rect.bottom) div 2
+        let hit = WindowFromPoint(point)
         if hit != child:
           var hitClass: array[64, WCHAR]
           discard GetClassNameW(hit, cast[LPWSTR](addr hitClass[0]), 63)
-          gLog.add("hit-test mismatch for control " & $s.id & ": got " & $hit &
+          gLog.add("hit-test mismatch for control " & $step.id & ": got " & $hit &
                     " class=" & $cast[WideCString](addr hitClass[0]) & ", want " & $child)
       of opSleep: discard
 

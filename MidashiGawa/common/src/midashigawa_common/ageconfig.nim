@@ -12,10 +12,10 @@ proc removeAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
 proc dimOldAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
   if removeOldItems: 0 else: maxAgeSeconds
 
-proc ageSettingsChanged*[T](a, b: T): bool =
+proc ageSettingsChanged*[T](before, after: T): bool =
   ## Whether the age-related fields differ between two configs of any type
   ## that has ageBasis/removeOldItems/oldAfterDays/oldAfterHours -- used to
   ## decide whether a settings save needs an immediate refresh (remove mode
   ## only filters at fetch time).
-  a.ageBasis != b.ageBasis or a.removeOldItems != b.removeOldItems or
-    a.oldAfterDays != b.oldAfterDays or a.oldAfterHours != b.oldAfterHours
+  before.ageBasis != after.ageBasis or before.removeOldItems != after.removeOldItems or
+    before.oldAfterDays != after.oldAfterDays or before.oldAfterHours != after.oldAfterHours

@@ -17,9 +17,9 @@ proc headline(title, feed: string, n = 0): Headline =
            guid: title & $n, feedUrl: "https://" & feed & ".example/rss",
            firstSeenTime: getTime(), publishedTime: getTime())
 
-proc pump(ms: int) =
+proc pump(waitMilliseconds: int) =
   ## The test thread is the UI thread: dispatch window messages for a while.
-  let until = getMonoTime() + initDuration(milliseconds = ms)
+  let until = getMonoTime() + initDuration(milliseconds = waitMilliseconds)
   var msg: MSG
   while getMonoTime() < until:
     while PeekMessageW(addr msg, 0, 0, 0, PM_REMOVE) != 0:
@@ -101,9 +101,9 @@ suite "ticker: fonts and segment layout":
 
 suite "ticker: popup menu":
   test "the hamburger menu lists the actions and reflects Always on Top":
-    let on = buildPopupMenu(true)
-    check GetMenuItemCount(on) == 6
-    check (GetMenuState(on, UINT(IDM_ONTOP), MF_BYCOMMAND) and MF_CHECKED) != 0
+    let menuChecked = buildPopupMenu(true)
+    check GetMenuItemCount(menuChecked) == 6
+    check (GetMenuState(menuChecked, UINT(IDM_ONTOP), MF_BYCOMMAND) and MF_CHECKED) != 0
     let off = buildPopupMenu(false)
     check (GetMenuState(off, UINT(IDM_ONTOP), MF_BYCOMMAND) and MF_CHECKED) == 0
     for id in [IDM_REFRESH, IDM_SETTINGS, IDM_DEBUG, IDM_QUIT]:
@@ -141,9 +141,9 @@ suite "ticker: the live window":
 
   test "the render thread scrolls the text":
     gState.hoverPaused = false; gState.dragging = false
-    let x0 = gState.scrollXf
+    let startX = gState.scrollXf
     pump(400)
-    check gState.scrollXf < x0
+    check gState.scrollXf < startX
     check gState.scrollXf > -gState.totalWidth.float
 
   test "hovering a headline shows the tooltip, pauses, and leaving resets":
@@ -182,14 +182,14 @@ suite "ticker: the live window":
   test "dragging past the threshold moves the window and reports the geometry":
     var before: RECT
     discard GetWindowRect(hwnd, addr before)
-    let cx = 200; let cy = 10
-    discard SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp(cx, cy))
+    let centerX = 200; let centerY = 10
+    discard SendMessageW(hwnd, WM_LBUTTONDOWN, MK_LBUTTON, lp(centerX, centerY))
     check not gState.dragging
-    discard SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, lp(cx + 1, cy))   # under the threshold
+    discard SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, lp(centerX + 1, centerY))   # under the threshold
     check not gState.dragging
-    discard SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, lp(cx + 30, cy))
+    discard SendMessageW(hwnd, WM_MOUSEMOVE, MK_LBUTTON, lp(centerX + 30, centerY))
     check gState.dragging
-    discard SendMessageW(hwnd, WM_LBUTTONUP, 0, lp(cx + 30, cy))
+    discard SendMessageW(hwnd, WM_LBUTTONUP, 0, lp(centerX + 30, centerY))
     check not gState.dragging
     check "geom" in calls
 

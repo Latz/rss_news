@@ -11,8 +11,8 @@ proc tipWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
                 lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    let hdc = BeginPaint(hwnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    let hdc = BeginPaint(hwnd, addr paintStruct)
     var clientRect: RECT
     GetClientRect(hwnd, addr clientRect)
     let bgBrush = CreateSolidBrush(RGB(20, 20, 30))
@@ -33,7 +33,7 @@ proc tipWndProc*(hwnd: HWND, msg: UINT, wParam: WPARAM,
     if tipSummary.len > 0:
       discard DrawTextW(hdc, newWideCString(tipSummary), -1, addr textRect,
                          DT_LEFT or DT_TOP or DT_WORDBREAK)
-    EndPaint(hwnd, addr ps)
+    EndPaint(hwnd, addr paintStruct)
     result = 0
   of WM_NCHITTEST:
     result = HTTRANSPARENT
@@ -53,52 +53,52 @@ proc tooltipPos(state: TickerState, desiredX, tipHeight: int32): tuple[x, y: int
     else: clamp(yBelow, workArea.top, workArea.bottom - tipHeight)  # ponytail: screen too short for either side, clamp as last resort
   result.x = clamp(desiredX + TooltipOffsetX, workArea.left, workArea.right - TooltipW)
 
-proc showTooltip*(s: var TickerState, text: string, x, y: int32) =
+proc showTooltip*(state: var TickerState, text: string, x, y: int32) =
   ## `text` is the headline's summary; the feed source (daemon / own fetch) is appended as a last line.
-  if s.tipHwnd == HWND(0): return
-  let summary = if s.feedSource.len > 0: text & "\r\n\r\n" & s.feedSource else: text
+  if state.tipHwnd == HWND(0): return
+  let summary = if state.feedSource.len > 0: text & "\r\n\r\n" & state.feedSource else: text
   tipSummary = summary
-  let hdc = GetDC(s.tipHwnd)
-  let prevFont = SelectObject(hdc, cast[HGDIOBJ](s.hFont))
+  let hdc = GetDC(state.tipHwnd)
+  let prevFont = SelectObject(hdc, cast[HGDIOBJ](state.hFont))
   var measureRect = RECT(left:0, top:0, right: TooltipW - 12, bottom: 10000)
   let summaryWide = newWideCString(summary)
   discard DrawTextW(hdc, summaryWide, -1, addr measureRect,
                     DT_LEFT or DT_TOP or DT_WORDBREAK or DT_CALCRECT)
   discard SelectObject(hdc, prevFont)
-  discard ReleaseDC(s.tipHwnd, hdc)
+  discard ReleaseDC(state.tipHwnd, hdc)
   let tipHeight = clamp(measureRect.bottom + 12, TooltipMinH, TooltipH)
-  s.tipH = tipHeight.int32
-  let (tooltipX, tooltipY) = tooltipPos(s, x, s.tipH)
-  discard SetWindowPos(s.tipHwnd, HWND_TOPMOST, tooltipX, tooltipY,
+  state.tipH = tipHeight.int32
+  let (tooltipX, tooltipY) = tooltipPos(state, x, state.tipH)
+  discard SetWindowPos(state.tipHwnd, HWND_TOPMOST, tooltipX, tooltipY,
                         TooltipW.int32, tipHeight.int32, SWP_NOACTIVATE or SWP_SHOWWINDOW)
-  discard InvalidateRect(s.tipHwnd, nil, TRUE)
+  discard InvalidateRect(state.tipHwnd, nil, TRUE)
 
-proc showNotice*(s: var TickerState, text: string) =
+proc showNotice*(state: var TickerState, text: string) =
   ## A short, non-modal message (the feed source changed): the tooltip window under the ticker for a few seconds.
-  if s.tipHwnd == HWND(0) or s.hwnd == HWND(0): return
-  let saved = s.feedSource
-  s.feedSource = ""
-  showTooltip(s, text, s.wndX, s.wndY)
-  s.feedSource = saved
-  discard SetTimer(s.hwnd, TIMER_NOTICE, 6000, nil)
+  if state.tipHwnd == HWND(0) or state.hwnd == HWND(0): return
+  let saved = state.feedSource
+  state.feedSource = ""
+  showTooltip(state, text, state.wndX, state.wndY)
+  state.feedSource = saved
+  discard SetTimer(state.hwnd, TIMER_NOTICE, 6000, nil)
 
-proc hideTooltip*(s: var TickerState) =
-  if s.tipHwnd != HWND(0):
-    discard ShowWindow(s.tipHwnd, SW_HIDE)
+proc hideTooltip*(state: var TickerState) =
+  if state.tipHwnd != HWND(0):
+    discard ShowWindow(state.tipHwnd, SW_HIDE)
 
-proc moveTooltip*(s: TickerState, x, y: int32) =
+proc moveTooltip*(state: TickerState, x, y: int32) =
   ## Follows the cursor over the same headline without re-measuring/repainting.
-  if s.tipHwnd != HWND(0):
-    let (tooltipX, tooltipY) = tooltipPos(s, x, s.tipH)
-    discard SetWindowPos(s.tipHwnd, HWND(0), tooltipX, tooltipY,
+  if state.tipHwnd != HWND(0):
+    let (tooltipX, tooltipY) = tooltipPos(state, x, state.tipH)
+    discard SetWindowPos(state.tipHwnd, HWND(0), tooltipX, tooltipY,
                           0, 0, SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE)
 
-proc setHover*(s: var TickerState, key: string) =
+proc setHover*(state: var TickerState, key: string) =
   ## The render thread reads hoveredKey while drawing -- swap it under
   ## gSegLock so the old string buffer is never freed mid-read.
-  if key == s.hoveredKey and s.hoverPaused == (key.len > 0 and s.pauseOnHover): return
+  if key == state.hoveredKey and state.hoverPaused == (key.len > 0 and state.pauseOnHover): return
   acquire(gSegLock)
-  s.hoveredKey  = key
-  s.hoverPaused = key.len > 0 and s.pauseOnHover
+  state.hoveredKey  = key
+  state.hoverPaused = key.len > 0 and state.pauseOnHover
   release(gSegLock)
   requestRender()

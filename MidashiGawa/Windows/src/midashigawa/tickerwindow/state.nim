@@ -40,8 +40,8 @@ const
   WmFeedLink*      = 0x8006   # WM_APP + 6: the feedlink thread has events (a literal, so it is a `case` label)
   HoldMs*          = 300
 
-template GET_X*(lp: LPARAM): int32 = int32(cast[int16](lp and 0xFFFF))   # signed: monitors left of the primary have negative x
-template GET_Y*(lp: LPARAM): int32 = int32(cast[int16]((lp shr 16) and 0xFFFF))
+template GET_X*(lParam: LPARAM): int32 = int32(cast[int16](lParam and 0xFFFF))   # signed: monitors left of the primary have negative x
+template GET_Y*(lParam: LPARAM): int32 = int32(cast[int16]((lParam shr 16) and 0xFFFF))
 
 type SuppressedHeadline* = object
   ## A headline that was fetched but excluded from the ticker because it's

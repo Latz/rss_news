@@ -132,34 +132,34 @@ suite "age settings":
             (dimOldAfterSeconds(removeOldItems, 3600) == 0)
 
   test "ageSettingsChanged is false when nothing differs":
-    let a = defaultConfig()
-    let b = defaultConfig()
-    check not ageSettingsChanged(a, b)
+    let before = defaultConfig()
+    let after = defaultConfig()
+    check not ageSettingsChanged(before, after)
 
   test "ageSettingsChanged is true when ageBasis differs":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    a.ageBasis = "added"
-    b.ageBasis = "published"
-    check ageSettingsChanged(a, b)
+    var before = defaultConfig()
+    var after = defaultConfig()
+    before.ageBasis = "added"
+    after.ageBasis = "published"
+    check ageSettingsChanged(before, after)
 
   test "ageSettingsChanged is true when removeOldItems differs":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    a.removeOldItems = false
-    b.removeOldItems = true
-    check ageSettingsChanged(a, b)
+    var before = defaultConfig()
+    var after = defaultConfig()
+    before.removeOldItems = false
+    after.removeOldItems = true
+    check ageSettingsChanged(before, after)
 
   test "ageSettingsChanged is true when oldAfterDays differs":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    a.oldAfterDays = 1
-    b.oldAfterDays = 2
-    check ageSettingsChanged(a, b)
+    var before = defaultConfig()
+    var after = defaultConfig()
+    before.oldAfterDays = 1
+    after.oldAfterDays = 2
+    check ageSettingsChanged(before, after)
 
   test "ageSettingsChanged is true when oldAfterHours differs":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    a.oldAfterHours = 1
-    b.oldAfterHours = 2
-    check ageSettingsChanged(a, b)
+    var before = defaultConfig()
+    var after = defaultConfig()
+    before.oldAfterHours = 1
+    after.oldAfterHours = 2
+    check ageSettingsChanged(before, after)

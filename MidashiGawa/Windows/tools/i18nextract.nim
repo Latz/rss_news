@@ -14,7 +14,7 @@ const
   Notes = {
     "Status text": "Placeholder; notes for translators are added here (msgid -> hint)"}.toTable
 
-proc isIdentChar(c: char): bool = c in {'a'..'z', 'A'..'Z', '0'..'9', '_'}
+proc isIdentChar(character: char): bool = character in {'a'..'z', 'A'..'Z', '0'..'9', '_'}
 
 type Scanner = object
   text: string
@@ -77,8 +77,8 @@ proc extractMessages*(source: string, file: string): seq[Message] =
   var scanner = Scanner(text: source, pos: 0, file: file)
   let text = source
   while scanner.pos < text.len:
-    let c = text[scanner.pos]
-    if c == '#':
+    let character = text[scanner.pos]
+    if character == '#':
       if scanner.pos + 1 < text.len and text[scanner.pos + 1] == '[':     # block comment, may nest
         var depth = 0
         while scanner.pos < text.len:
@@ -89,7 +89,7 @@ proc extractMessages*(source: string, file: string): seq[Message] =
           else: inc scanner.pos
       else:
         while scanner.pos < text.len and text[scanner.pos] != '\n': inc scanner.pos
-    elif c == '"':
+    elif character == '"':
       if text.continuesWith("\"\"\"", scanner.pos):
         let closing = text.find("\"\"\"", scanner.pos + 3)
         var last = if closing < 0: text.high else: closing
@@ -101,7 +101,7 @@ proc extractMessages*(source: string, file: string): seq[Message] =
           if text[scanner.pos] == '\\': inc scanner.pos
           inc scanner.pos
         inc scanner.pos
-    elif c == '\'':
+    elif character == '\'':
       if scanner.pos > 0 and isIdentChar(text[scanner.pos - 1]):       # a number suffix such as 0'f32
         inc scanner.pos
       else:                                                            # a character literal such as '"' or '\n'
@@ -110,7 +110,7 @@ proc extractMessages*(source: string, file: string): seq[Message] =
         inc scanner.pos
         while scanner.pos < text.len and text[scanner.pos] != '\'' and text[scanner.pos] != '\n': inc scanner.pos
         inc scanner.pos
-    elif c in {'a'..'z', 'A'..'Z', '_'}:
+    elif character in {'a'..'z', 'A'..'Z', '_'}:
       let start = scanner.pos
       while scanner.pos < text.len and isIdentChar(text[scanner.pos]): inc scanner.pos
       let name = text[start ..< scanner.pos]
@@ -154,20 +154,20 @@ proc extractAll*(srcDir: string): seq[Message] =
 proc poQuote(text: string): string =
   ## A PO string, split after each line break the way gettext does.
   proc escape(part: string): string =
-    for c in part:
-      case c
+    for character in part:
+      case character
       of '\n': result.add("\\n")
       of '\t': result.add("\\t")
       of '\r': result.add("\\r")
       of '"': result.add("\\\"")
       of '\\': result.add("\\\\")
-      else: result.add(c)
+      else: result.add(character)
   if '\n' notin text and text.len < 70: return "\"" & escape(text) & "\""
   result = "\"\""
   var line = ""
-  for c in text:
-    line.add(c)
-    if c == '\n':
+  for character in text:
+    line.add(character)
+    if character == '\n':
       result.add("\n\"" & escape(line) & "\""); line = ""
   if line.len > 0: result.add("\n\"" & escape(line) & "\"")
 

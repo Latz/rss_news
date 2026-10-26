@@ -44,22 +44,22 @@ proc enabledUrls*(feeds: seq[FeedConfig]): seq[string] =
 proc allUrls*(feeds: seq[FeedConfig]): seq[string] =
   for feed in feeds: result.add(feed.url)
 
-proc displayName*(f: FeedConfig): string =
+proc displayName*(feed: FeedConfig): string =
   ## What the feed list shows: the custom name, else the feed's own channel
   ## title, else the URL.
-  if f.customName.len > 0: f.customName
-  elif f.title.len > 0: f.title
-  else: f.url
+  if feed.customName.len > 0: feed.customName
+  elif feed.title.len > 0: feed.title
+  else: feed.url
 
-proc isFeedUrl*(s: string): bool =
+proc isFeedUrl*(url: string): bool =
   ## What the feed dialogs accept: an http(s) URL with something after the scheme.
-  let lower = s.strip().toLowerAscii()
+  let lower = url.strip().toLowerAscii()
   (lower.startsWith("http://") and lower.len > 7) or (lower.startsWith("https://") and lower.len > 8)
 
-proc normalizeFeedUrl*(s: string): string =
+proc normalizeFeedUrl*(url: string): string =
   ## A bare pasted domain ("example.com/feed") is as valid a paste as a full
   ## URL, so if there's no scheme at all, assume https:// rather than reject it.
-  let trimmed = s.strip()
+  let trimmed = url.strip()
   if trimmed.len > 0 and not trimmed.toLowerAscii().startsWith("http://") and
      not trimmed.toLowerAscii().startsWith("https://"):
     "https://" & trimmed
@@ -113,19 +113,19 @@ proc learnFeedMeta*(feeds: var seq[FeedConfig], fetched, merged: seq[FeedResult]
           feed.title = feedResult.items[0].feedTitle
           result = true
 
-proc fetchSetChanged*(a, b: seq[FeedConfig]): bool =
+proc fetchSetChanged*(before, after: seq[FeedConfig]): bool =
   ## Whether the list of *enabled* feed URLs differs (order matters: it is the
   ## ticker order) -- names and statuses don't need a refetch.
-  enabledUrls(a) != enabledUrls(b)
+  enabledUrls(before) != enabledUrls(after)
 
-proc feedNamesChanged*(a, b: seq[FeedConfig]): bool =
+proc feedNamesChanged*(before, after: seq[FeedConfig]): bool =
   ## Whether a display-only setting changed that needs a redisplay but not a
   ## refetch: custom name, exclude keywords, or highlight keywords.
-  for feed in b:
-    if customNameFor(a, feed.url) != feed.customName: return true
-    if excludeTitlesFor(a, feed.url) != feed.excludeTitles: return true
-    if highlightTitlesFor(a, feed.url) != feed.highlightTitles: return true
-    for old in a:
+  for feed in after:
+    if customNameFor(before, feed.url) != feed.customName: return true
+    if excludeTitlesFor(before, feed.url) != feed.excludeTitles: return true
+    if highlightTitlesFor(before, feed.url) != feed.highlightTitles: return true
+    for old in before:
       if old.url == feed.url and old.minItemsPerFeed != feed.minItemsPerFeed: return true
 
 proc feedSummary*(feeds: seq[FeedConfig]): string =

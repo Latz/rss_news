@@ -72,7 +72,7 @@ proc unloadKWinScript*(plugin: string) =
     discard runCmd(exe, ["org.kde.KWin", "/Scripting",
                          "org.kde.kwin.Scripting.unloadScript", plugin])
 
-proc loadKWinScript(js, fileName, plugin: string): bool =
+proc loadKWinScript(script, fileName, plugin: string): bool =
   ## Writes `js` to disk and starts it inside KWin. The script stays
   ## loaded (so any signal handlers it installed keep working) until
   ## `unloadKWinScript` is called.
@@ -82,7 +82,7 @@ proc loadKWinScript(js, fileName, plugin: string): bool =
   let path = scriptPath(fileName)
   try:
     createDir(path.parentDir)
-    writeFile(path, js)
+    writeFile(path, script)
   except CatchableError:
     return false
   discard runCmd(exe, ["org.kde.KWin", "/Scripting",
@@ -90,11 +90,11 @@ proc loadKWinScript(js, fileName, plugin: string): bool =
   discard runCmd(exe, ["org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting.start"])
   true
 
-proc runKWinScript(js: string): bool =
+proc runKWinScript(script: string): bool =
   ## Runs `js` once and unloads it again. A fresh plugin name per call
   ## avoids any chance of KWin reusing a previously registered script.
   let plugin = "desktopticker-helper-" & $rand(1_000_000)
-  result = loadKWinScript(js, "kwin-helper", plugin)
+  result = loadKWinScript(script, "kwin-helper", plugin)
   if result:
     unloadKWinScript(plugin)
 
@@ -116,7 +116,7 @@ proc setWindowGeometry*(x, y: int): bool {.discardable.} =
     "    w.frameGeometry = { x: " & $x & ", y: " & $y &
       ", width: g.width, height: g.height };\n"))
 
-proc setKeepAbove*(on: bool): bool {.discardable.} =
+proc setKeepAbove*(keepAbove: bool): bool {.discardable.} =
   ## Keeps our window above others. Same story as position: Qt's own
   ## WindowStaysOnTopHint flag has no effect on this Wayland/KWin setup --
   ## confirmed empirically (queried a running window's real w.keepAbove via
@@ -126,16 +126,16 @@ proc setKeepAbove*(on: bool): bool {.discardable.} =
   ## on the existing mapped window, not something only decided at mapping
   ## time.
   runKWinScript(matchOurWindowJs(
-    "    w.keepAbove = " & (if on: "true" else: "false") & ";\n"))
+    "    w.keepAbove = " & (if keepAbove: "true" else: "false") & ";\n"))
 
-proc setSkipTaskbar*(on: bool): bool {.discardable.} =
+proc setSkipTaskbar*(skipTaskbar: bool): bool {.discardable.} =
   ## Hides our window from the taskbar. Same story as keepAbove: Qt::Tool
   ## (set on the widget at creation) is supposed to imply this on its own,
   ## but confirmed empirically it doesn't on this Wayland/KWin setup
   ## (queried a running window's real w.skipTaskbar: read false despite
   ## the Qt::Tool flag). No remap needed, same as keepAbove.
   runKWinScript(matchOurWindowJs(
-    "    w.skipTaskbar = " & (if on: "true" else: "false") & ";\n"))
+    "    w.skipTaskbar = " & (if skipTaskbar: "true" else: "false") & ";\n"))
 
 const PlacementWatcher* = "desktopticker-placement"
 

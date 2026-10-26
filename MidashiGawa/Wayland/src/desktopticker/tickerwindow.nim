@@ -311,7 +311,7 @@ proc rebuildSegments(this: ptr TickerWidget, resetToStart = false) =
   ## segment widths are font-dependent, so reusing old positions with a
   ## resized font makes headlines overlap.
   var segs: seq[Segment] = @[]
-  let fm = newQFontMetrics(this.font)
+  let fontMetrics = newQFontMetrics(this.font)
   let boldFm = newQFontMetrics(this.boldFont)
   var x = 0
   var prevFeedTitle = ""
@@ -329,7 +329,7 @@ proc rebuildSegments(this: ptr TickerWidget, resetToStart = false) =
       let ageTime = if this.useAddedDate: h.firstSeenTime else: h.publishedTime
       displayTitle = h.title & " (" & formatAge(getTime() - ageTime) & ")"
     let prefixW = (if prefixText.len > 0: boldFm.horizontalAdvance(Q(prefixText), -1.cint).int else: 0)
-    let titleW = fm.horizontalAdvance(Q(displayTitle), -1.cint).int
+    let titleW = fontMetrics.horizontalAdvance(Q(displayTitle), -1.cint).int
     segs.add(Segment(headline: h, prefixText: prefixText, displayTitle: displayTitle, startX: x,
                       prefixEndX: x + prefixW, endX: x + prefixW + titleW))
     x += prefixW + titleW + this.separatorWidth
@@ -348,30 +348,30 @@ proc setHeadlines*(this: ptr TickerWidget, feedResults: seq[FeedResult]) =
   ## was first seen (immutable once set -- a headline keeps the same
   ## firstSeenTime across every refresh it keeps appearing in), and, in
   ## "remove" mode, dropping anything old enough to auto-expire.
-  var hs: seq[Headline] = @[]
+  var headlines: seq[Headline] = @[]
   let now = getTime()
-  for fr in feedResults:
-    if not fr.ok:
+  for feedResult in feedResults:
+    if not feedResult.ok:
       continue
-    for h in fr.items:
-      var hh = h
+    for h in feedResult.items:
+      var headline = h
       let key = headlineKey(h)
       # Nothing is "new" on the very first load -- there's no prior refresh
       # to be new relative to. From the second refresh on, anything not
       # already in seenTimes just appeared since last time.
       if this.seenTimes.hasKey(key):
-        hh.isNew = false
-        hh.firstSeenTime = this.seenTimes[key]
+        headline.isNew = false
+        headline.firstSeenTime = this.seenTimes[key]
       else:
-        hh.isNew = this.hasLoadedOnce
-        hh.firstSeenTime = now
+        headline.isNew = this.hasLoadedOnce
+        headline.firstSeenTime = now
         this.seenTimes[key] = now
       if this.removeAfterSeconds > 0:
-        let ageTime = if this.useAddedDate: hh.firstSeenTime else: hh.publishedTime
+        let ageTime = if this.useAddedDate: headline.firstSeenTime else: headline.publishedTime
         if (now - ageTime) > initDuration(seconds = this.removeAfterSeconds):
           continue
-      hs.add(hh)
-  this.headlines = hs
+      headlines.add(headline)
+  this.headlines = headlines
   this.hasLoadedOnce = true
   this.rebuildSegments()
   this.update()
@@ -442,22 +442,22 @@ proc isPaused*(this: ptr TickerWidget): bool =
 proc setScrollSpeed*(this: ptr TickerWidget, pxPerSec: int) =
   this.pxPerSec = pxPerSec.float
 
-proc setClickThrough*(this: ptr TickerWidget, on: bool) =
-  this.setAttribute(WA_TransparentForMouseEvents, on)
+proc setClickThrough*(this: ptr TickerWidget, clickThrough: bool) =
+  this.setAttribute(WA_TransparentForMouseEvents, clickThrough)
 
-proc setAlwaysOnTop*(this: ptr TickerWidget, on: bool) =
+proc setAlwaysOnTop*(this: ptr TickerWidget, alwaysOnTop: bool) =
   # Changing a window flag on an already-visible widget hides it under Qt
   # until show() is called again -- needed here since this can be toggled
   # live from the menu, not just set once before the initial show().
-  this.setWindowFlag(WindowStaysOnTopHint, on)
+  this.setWindowFlag(WindowStaysOnTopHint, alwaysOnTop)
   this.show()
 
-proc setOnHamburgerClicked*(this: ptr TickerWidget, cb: proc(gx, gy: int) {.closure.}) =
-  this.onHamburgerClick = cb
+proc setOnHamburgerClicked*(this: ptr TickerWidget, callback: proc(globalX, globalY: int) {.closure.}) =
+  this.onHamburgerClick = callback
 
-proc setOnGeometryChanged*(this: ptr TickerWidget, cb: proc() {.closure.}) =
+proc setOnGeometryChanged*(this: ptr TickerWidget, callback: proc() {.closure.}) =
   ## Fires after a drag-move or edge-resize finishes.
-  this.onGeometryChanged = cb
+  this.onGeometryChanged = callback
 
 proc windowX*(this: ptr TickerWidget): int =
   this.pos.x.int
@@ -474,24 +474,24 @@ proc setTickerFont*(this: ptr TickerWidget, family: string, pointSize: int) =
   ## constant), the text baseline, the bold variant used for the feed-name
   ## prefix, and the separator dot's size -- then relays out the current
   ## headlines against the new metrics.
-  var f = newQFont()
+  var font = newQFont()
   if family.len > 0:
-    f.setFamily(Q(family))
-  f.setPointSize(pointSize.cint)
-  this.setFont(f)
-  var bf = newQFont(f)
-  bf.setBold(true)
-  this.boldFont = bf
+    font.setFamily(Q(family))
+  font.setPointSize(pointSize.cint)
+  this.setFont(font)
+  var boldFont = newQFont(font)
+  boldFont.setBold(true)
+  this.boldFont = boldFont
   # Cached here rather than built per-frame in paintEvent's hover path.
-  var fu = newQFont(f)
-  fu.setUnderline(true)
-  this.fontUnderlined = fu
-  var bfu = newQFont(bf)
+  var underlineFont = newQFont(font)
+  underlineFont.setUnderline(true)
+  this.fontUnderlined = underlineFont
+  var bfu = newQFont(boldFont)
   bfu.setUnderline(true)
   this.boldFontUnderlined = bfu
-  let fm = newQFontMetrics(f)
-  let ascent = fm.ascent().int
-  let descent = fm.descent().int
+  let fontMetrics = newQFontMetrics(font)
+  let ascent = fontMetrics.ascent().int
+  let descent = fontMetrics.descent().int
   # Built from ascent/descent (the glyph box) rather than fm.height(),
   # which on Qt includes an extra leading pixel that made the padding
   # split unevenly (e.g. 5px top / 6px bottom) instead of symmetric.

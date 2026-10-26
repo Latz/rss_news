@@ -27,8 +27,8 @@ proc owner(): HWND =
   CreateWindowExW(DWORD(0), "STATIC", "owner", DWORD(WS_POPUP), -32000, -32000, 100, 100,
                   0, 0, GetModuleHandleW(nil), nil)
 
-proc pump(ms: int) =
-  let until = GetTickCount() + DWORD(ms)
+proc pump(waitMilliseconds: int) =
+  let until = GetTickCount() + DWORD(waitMilliseconds)
   var msg: MSG
   while GetTickCount() < until:
     while PeekMessageW(addr msg, 0, 0, 0, PM_REMOVE) != 0:
@@ -71,7 +71,7 @@ var gPicked: string
 
 proc openSettings(cfg: Config): HWND =
   saved.setLen(0); previews.setLen(0)
-  showSettingsDialog(0, cfg, proc(c: Config) = saved.add(c), proc(c: Config) = previews.add(c))
+  showSettingsDialog(0, cfg, proc(config: Config) = saved.add(config), proc(config: Config) = previews.add(config))
   pump(50)
   result = win(sd.DLG_CLASS)
 
@@ -96,11 +96,11 @@ suite "settings dialog":
     edit(h, sd.IDC_OLDDAYS, "-5")
     edit(h, sd.IDC_OLDHOURS, "12")
     discard SendMessageW(h, WM_COMMAND, IDOK, 0)
-    let c = saved[0]
-    check c.refreshIntervalMinutes == 1
-    check c.scrollSpeedPxPerSec == 77
-    check c.maxItemsPerFeed == 1
-    check c.oldAfterDays == 0 and c.oldAfterHours == 12
+    let config = saved[0]
+    check config.refreshIntervalMinutes == 1
+    check config.scrollSpeedPxPerSec == 77
+    check config.maxItemsPerFeed == 1
+    check config.oldAfterDays == 0 and config.oldAfterHours == 12
 
   test "Cancel and closing the window hand back the original configuration":
     let cfg = sample()
@@ -157,7 +157,7 @@ suite "settings dialog":
 
   test "opening it twice only shows one window":
     let h = openSettings(defaultConfig())
-    showSettingsDialog(0, defaultConfig(), proc(c: Config) = saved.add(c))
+    showSettingsDialog(0, defaultConfig(), proc(config: Config) = saved.add(config))
     check win(sd.DLG_CLASS) == h
     discard SendMessageW(h, WM_COMMAND, IDCANCEL, 0)
 
@@ -185,11 +185,11 @@ suite "settings dialog":
 # ── advanced dialog (modal) ──
 
 proc runAdvanced(cfg: var Config, steps: seq[Step]): bool =
-  let o = owner()
+  let ownerWindow = owner()
   startRobot(steps)
-  result = showAdvancedSettingsDialog(o, cfg)
+  result = showAdvancedSettingsDialog(ownerWindow, cfg)
   finishRobot()
-  discard DestroyWindow(o)
+  discard DestroyWindow(ownerWindow)
 
 suite "advanced dialog":
   test "OK without changes keeps every value (autostart mirrors the registry)":
@@ -301,12 +301,12 @@ suite "advanced dialog":
 
 proc runManager(feeds: var seq[FeedConfig], steps: seq[Step], timeout = 5,
                 ua = "x", proxy = ""): bool =
-  let o = owner()
+  let ownerWindow = owner()
   var globalFilters, highlightKeywords: seq[string]
   startRobot(steps)
-  result = showFeedManagerDialog(o, feeds, globalFilters, highlightKeywords, timeout, ua, proxy)
+  result = showFeedManagerDialog(ownerWindow, feeds, globalFilters, highlightKeywords, timeout, ua, proxy)
   finishRobot()
-  discard DestroyWindow(o)
+  discard DestroyWindow(ownerWindow)
 
 proc threeFeeds(): seq[FeedConfig] =
   @[newFeed("https://a.example/rss", "Alpha"), newFeed("https://b.example/rss"),

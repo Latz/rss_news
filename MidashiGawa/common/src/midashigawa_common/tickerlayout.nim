@@ -10,13 +10,13 @@ import ./model
 
 export identity.headlineKey # the dedup key, same for every article type
 
-proc formatAddedTime*(t: Time): string =
+proc formatAddedTime*(time: Time): string =
   ## The local clock time a headline was first seen, e.g. "16:23".
-  t.local().format("HH:mm")
+  time.local().format("HH:mm")
 
-proc formatAge*(d: Duration): string =
+proc formatAge*(age: Duration): string =
   ## A duration as "hh:mm", e.g. an item 2h15m old -> "02:15".
-  let totalMinutes = d.inMinutes
+  let totalMinutes = age.inMinutes
   align($(totalMinutes div 60), 2, '0') & ":" & align($(totalMinutes mod 60), 2, '0')
 
 proc tooltipHeight*(measuredTextHeight, chromePx, minHeight, maxHeight: int): int =

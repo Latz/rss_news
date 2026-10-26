@@ -16,10 +16,10 @@ proc isAutostart*(valueName = ValueName): bool =
   var size: DWORD = 0
   RegGetValueW(HKEY_CURRENT_USER, RunKey, valueName, RRF_RT_REG_SZ, nil, nil, addr size) == 0
 
-proc setAutostart*(on: bool, valueName = ValueName) =
+proc setAutostart*(enabled: bool, valueName = ValueName) =
   var key: HKEY
   if RegOpenKeyExW(HKEY_CURRENT_USER, RunKey, 0, KEY_SET_VALUE, addr key) != 0: return
-  if on:
+  if enabled:
     let cmd = newWideCString("\"" & exePath() & "\"")
     discard RegSetValueExW(key, valueName, 0, REG_SZ, cast[ptr BYTE](unsafeAddr cmd[0]),
                            DWORD((cmd.len + 1) * 2))

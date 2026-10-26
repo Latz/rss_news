@@ -30,9 +30,9 @@ proc monitorNameAt(x, y: int32): string =
   monitorInfo.cbSize = sizeof(MONITORINFOEXW).DWORD
   if GetMonitorInfoW(monitor, cast[ptr MONITORINFO](addr monitorInfo)) != 0:
     result = ""
-    for c in monitorInfo.szDevice:
-      if c == 0: break
-      result.add(char(c.int and 0xFF))
+    for deviceChar in monitorInfo.szDevice:
+      if deviceChar == 0: break
+      result.add(char(deviceChar.int and 0xFF))
   else:
     result = ""
 
@@ -54,20 +54,20 @@ proc isOnScreen(x, y: int32): bool =
   monitor != 0
 
 proc resolveStartPos(): tuple[x, y: int32] =
-  var ax, ay: int32
+  var absoluteX, absoluteY: int32
   if cfg.screenName.len == 0:
-    ax = cfg.windowX.int32
-    ay = cfg.windowY.int32
+    absoluteX = cfg.windowX.int32
+    absoluteY = cfg.windowY.int32
   else:
     let rect = monitorRect(cfg.screenName)
-    ax = (rect.left + cfg.windowX).int32
-    ay = (rect.top + cfg.windowY).int32
-  if not isOnScreen(ax, ay):
+    absoluteX = (rect.left + cfg.windowX).int32
+    absoluteY = (rect.top + cfg.windowY).int32
+  if not isOnScreen(absoluteX, absoluteY):
     # Saved monitor gone — fall back to primary top-left
     let rect = monitorRect("")
-    ax = rect.left.int32 + 200
-    ay = rect.top.int32 + 200
-  (ax, ay)
+    absoluteX = rect.left.int32 + 200
+    absoluteY = rect.top.int32 + 200
+  (absoluteX, absoluteY)
 
 proc savePosition() =
   let (x, y, w) = getWindowPos()
@@ -139,15 +139,15 @@ proc doRefresh(bypassSchedule = false, bypassDisabled = false) =
     pendingBypassSchedule = pendingBypassSchedule or bypassSchedule
     pendingBypassDisabled = pendingBypassDisabled or bypassDisabled
 
-proc themePalette(c: Config): Palette =
-  resolvePalette(c.themeKind, c.customBg, c.customText, c.customAccent, c.customHighlight, systemUsesDark())
+proc themePalette(config: Config): Palette =
+  resolvePalette(config.themeKind, config.customBg, config.customText, config.customAccent, config.customHighlight, systemUsesDark())
 
-proc applyTheme(c: Config) =
+proc applyTheme(config: Config) =
   ## Ticker palette plus the dialogs'/popup menu's light-dark mode. Always
   ## applied (not only on a change) so Cancel undoes a live preview.
-  setTheme(themePalette(c))
-  setDialogTheme(if c.themeKind == tkSystem: -1
-                 elif isDark(c.themeKind, c.customBg, false): 1 else: 0)
+  setTheme(themePalette(config))
+  setDialogTheme(if config.themeKind == tkSystem: -1
+                 elif isDark(config.themeKind, config.customBg, false): 1 else: 0)
 
 proc feedMinItems(): Table[string, int] =
   ## Per feed URL: how many newest headlines survive age removal.
@@ -232,9 +232,9 @@ proc doQuit() =
   if gState.hwnd != 0:
     DestroyWindow(gState.hwnd)
 
-proc formatTime(t: Time): string =
-  if t == fromUnix(0): tr("never")
-  else: t.local().format("yyyy-MM-dd HH:mm:ss")
+proc formatTime(time: Time): string =
+  if time == fromUnix(0): tr("never")
+  else: time.local().format("yyyy-MM-dd HH:mm:ss")
 
 proc formatAge(secs: int64): string =
   let hours = secs div 3600

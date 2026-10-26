@@ -11,10 +11,10 @@ const DaemonAppId* = "midashigawa"
 proc daemonWorkDir*(): string = configFile().parentDir
 proc daemonDbPath*(): string = daemonWorkDir() / "feeds.db"
 
-proc toFeedItem*(a: DbArticle): core.FeedItem =
-  core.FeedItem(title: a.title, link: a.url, summary: a.summary, body: a.content, imageUrl: a.imageUrl,
-                feedTitle: a.feedTitle, published: a.publishedRfc822,
-                publishedTime: fromUnix(a.publishedAt), guid: a.guid, feedUrl: a.feedUrl)
+proc toFeedItem*(article: DbArticle): core.FeedItem =
+  core.FeedItem(title: article.title, link: article.url, summary: article.summary, body: article.content, imageUrl: article.imageUrl,
+                feedTitle: article.feedTitle, published: article.publishedRfc822,
+                publishedTime: fromUnix(article.publishedAt), guid: article.guid, feedUrl: article.feedUrl)
 
 proc readDaemonRows*(afterRowid: int64, path = daemonDbPath()): tuple[rows: seq[DbArticle], lastRowid: int64] =
   drainDaemonRows(path, afterRowid)
@@ -27,8 +27,8 @@ proc mergeDaemonItems*(cache: var Table[string, seq[core.FeedItem]], rows: seq[D
     if row.url.len == 0 or row.title.len == 0: continue
     var items = cache.getOrDefault(row.feedUrl)
     var known = false
-    for it in items:
-      if it.link == row.url: known = true
+    for item in items:
+      if item.link == row.url: known = true
     if known: continue
     items.add row.toFeedItem()
     cache[row.feedUrl] = items
@@ -36,7 +36,7 @@ proc mergeDaemonItems*(cache: var Table[string, seq[core.FeedItem]], rows: seq[D
     inc result
   for url in touched:
     var items = cache[url]
-    items.sort(proc (a, b: core.FeedItem): int = cmp(b.publishedTime, a.publishedTime))
+    items.sort(proc (left, right: core.FeedItem): int = cmp(right.publishedTime, left.publishedTime))
     if maxPerFeed > 0 and items.len > maxPerFeed: items.setLen(maxPerFeed)
     cache[url] = items
 
@@ -55,15 +55,15 @@ proc localizeFeedText*(text: string): string =
     result = result.replace(english, translated)
 
 proc toEntries*(feeds: seq[FeedConfig]): seq[FeedEntry] =
-  for f in feeds: result.add FeedEntry(url: f.url, name: f.customName, enabled: f.enabled)
+  for feed in feeds: result.add FeedEntry(url: feed.url, name: feed.customName, enabled: feed.enabled)
 
 proc adoptDaemonFeeds*(feeds: var seq[FeedConfig], list: seq[FeedEntry]): bool =
   ## The daemon's list is authoritative in daemon mode: feeds it holds that config.json lacks are added, enabled
   ## feeds it no longer holds are switched off. True if anything changed.
   adoptFeedList(feeds, list,
-    urlOf = proc (f: FeedConfig): string = f.url,
-    isEnabled = proc (f: FeedConfig): bool = f.enabled,
-    setEnabled = proc (f: var FeedConfig, on: bool) = f.enabled = on,
+    urlOf = proc (feed: FeedConfig): string = feed.url,
+    isEnabled = proc (feed: FeedConfig): bool = feed.enabled,
+    setEnabled = proc (feed: var FeedConfig, enabled: bool) = feed.enabled = enabled,
     make = proc (url, name: string): FeedConfig = newFeed(url, name))
 
 proc statusText*(i: FeedInfo): string =
@@ -75,9 +75,9 @@ proc statusText*(i: FeedInfo): string =
 
 proc applyInfo*(feeds: var seq[FeedConfig], info: seq[FeedInfo]): bool =
   for i in info:
-    for f in feeds.mitems:
-      if f.url == i.url and f.lastStatus != i.statusText:
-        f.lastStatus = i.statusText
+    for feed in feeds.mitems:
+      if feed.url == i.url and feed.lastStatus != i.statusText:
+        feed.lastStatus = i.statusText
         result = true
 
 proc debugLines*(i: FeedInfo): string =

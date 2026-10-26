@@ -19,10 +19,10 @@ proc setHeadlines*(feedResults: seq[FeedResult],
   var keptHeadlines: seq[Headline] = @[]
   var suppressed: seq[SuppressedHeadline] = @[]
   let now = getTime()
-  for fr in feedResults:
-    if not fr.ok: continue
-    let minKeep = feedMinItems.getOrDefault(fr.url, 0)
-    for idx, item in fr.items:
+  for feedResult in feedResults:
+    if not feedResult.ok: continue
+    let minKeep = feedMinItems.getOrDefault(feedResult.url, 0)
+    for idx, item in feedResult.items:
       var headline = item
       let key = headlineKey(item)
       if gState.seenTimes.hasKey(key):
@@ -36,7 +36,7 @@ proc setHeadlines*(feedResults: seq[FeedResult],
         let ageTime = if gState.useAddedDate: headline.firstSeenTime else: headline.publishedTime
         let age = now - ageTime
         if age > initDuration(seconds = gState.removeAfterSecs):
-          suppressed.add(SuppressedHeadline(feedUrl: fr.url, title: headline.title,
+          suppressed.add(SuppressedHeadline(feedUrl: feedResult.url, title: headline.title,
                                              ageSecs: age.inSeconds))
           continue
       keptHeadlines.add(headline)
@@ -60,17 +60,17 @@ proc getWindowPos*(): tuple[x, y, w: int] =
   discard GetWindowRect(gState.hwnd, addr windowRect)
   (windowRect.left.int, windowRect.top.int, (windowRect.right - windowRect.left).int)
 
-proc setAlwaysOnTop*(on: bool) =
-  gState.alwaysOnTop = on
+proc setAlwaysOnTop*(alwaysOnTop: bool) =
+  gState.alwaysOnTop = alwaysOnTop
   if gState.hwnd == HWND(0): return
-  setWindowTopmost(gState.hwnd, on)
+  setWindowTopmost(gState.hwnd, alwaysOnTop)
 
-proc setOpacity*(v: float) =
-  gState.opacity = uint8(clamp(int(v * 255.0 + 0.5), 0, 255))
+proc setOpacity*(opacity: float) =
+  gState.opacity = uint8(clamp(int(opacity * 255.0 + 0.5), 0, 255))
   requestRender()
 
-proc setTheme*(p: Palette) =
-  gState.palette = p
+proc setTheme*(palette: Palette) =
+  gState.palette = palette
   inc gState.themeGen
   requestRender()
 
@@ -84,9 +84,9 @@ proc setPerformance*(maxFps: int, pauseOnHover, pauseOnFullscreen: bool) =
 proc setScrollSpeed*(pxPerSec: int) =
   gState.pxPerSec = pxPerSec.float
 
-proc setShowAddedTime*(on, published: bool) =
-  if gState.showAddedTime == on and gState.showPublishedTime == published: return
-  gState.showAddedTime = on
+proc setShowAddedTime*(enabled, published: bool) =
+  if gState.showAddedTime == enabled and gState.showPublishedTime == published: return
+  gState.showAddedTime = enabled
   gState.showPublishedTime = published
   rebuildSegments(gState)
 

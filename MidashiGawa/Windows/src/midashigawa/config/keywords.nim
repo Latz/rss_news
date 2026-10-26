@@ -6,10 +6,10 @@ import std/[strutils, sequtils]
 import ./feedconfig
 import ../model
 
-proc parseKeywords*(s: string): seq[string] =
+proc parseKeywords*(text: string): seq[string] =
   ## Turns an edit box's raw text (comma- and/or newline-separated) into a
   ## clean keyword list: trimmed, empties dropped.
-  for line in s.split('\n'):
+  for line in text.split('\n'):
     for piece in line.split(','):
       let keyword = piece.strip()
       if keyword.len > 0: result.add(keyword)

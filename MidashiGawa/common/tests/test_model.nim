@@ -15,40 +15,40 @@ suite "model":
     check h.firstSeenTime == fromUnix(0)
 
   test "Headline holds all fields as constructed":
-    let t = getTime()
+    let now = getTime()
     let h = Headline(
       title: "Title",
       link: "https://example.com/a",
       summary: "Summary text",
       feedTitle: "Feed",
       published: "2024-01-02T03:04:05Z",
-      publishedTime: t,
+      publishedTime: now,
       isNew: true,
-      firstSeenTime: t,
+      firstSeenTime: now,
     )
     check h.title == "Title"
     check h.link == "https://example.com/a"
     check h.summary == "Summary text"
     check h.feedTitle == "Feed"
     check h.published == "2024-01-02T03:04:05Z"
-    check h.publishedTime == t
+    check h.publishedTime == now
     check h.isNew == true
-    check h.firstSeenTime == t
+    check h.firstSeenTime == now
 
   test "FeedResult default values":
-    let r = FeedResult()
-    check r.url == ""
-    check r.ok == false
-    check r.error == ""
-    check r.items.len == 0
+    let feedResult = FeedResult()
+    check feedResult.url == ""
+    check feedResult.ok == false
+    check feedResult.error == ""
+    check feedResult.items.len == 0
 
   test "FeedResult carries multiple items":
-    let r = FeedResult(
+    let feedResult = FeedResult(
       url: "https://example.com/feed.xml",
       ok: true,
       items: @[Headline(title: "One"), Headline(title: "Two")],
     )
-    check r.ok
-    check r.items.len == 2
-    check r.items[0].title == "One"
-    check r.items[1].title == "Two"
+    check feedResult.ok
+    check feedResult.items.len == 2
+    check feedResult.items[0].title == "One"
+    check feedResult.items[1].title == "Two"

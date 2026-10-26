@@ -23,27 +23,27 @@ type
     prefixW*:     seq[uint16] # NUL-terminated UTF-16 of prefixText (see toUtf16Z)
     titleW*:      seq[uint16] # NUL-terminated UTF-16 of displayTitle
 
-proc toUtf16Z*(s: string): seq[uint16] =
+proc toUtf16Z*(text: string): seq[uint16] =
   ## NUL-terminated UTF-16 copy of `s`, built once per layout so drawing
   ## doesn't convert every frame. A plain seq rather than WideCStringObj,
   ## which can't be copied and so can't live in a copyable Segment.
-  let wide = newWideCString(s)
+  let wide = newWideCString(text)
   result = newSeq[uint16](wide.len + 1)
   for i in 0 ..< wide.len:
     result[i] = cast[uint16](wide[i])
 
-proc sameLayout*(a, b: seq[Segment]): bool =
+proc sameLayout*(left, right: seq[Segment]): bool =
   ## True when both layouts draw identically in position/text, so a new
   ## segment list can be swapped in without moving the scroll position or
   ## dropping the render thread's cached text layouts. headline.isNew is
   ## deliberately excluded: it only picks a draw-time brush color (see
   ## render.nim), never geometry, so its near-constant flipping between
   ## refreshes must not count as a layout change.
-  if a.len != b.len: return false
-  for idx in 0 ..< a.len:
-    if a[idx].key != b[idx].key or a[idx].startX != b[idx].startX or
-       a[idx].prefixEndX != b[idx].prefixEndX or a[idx].endX != b[idx].endX or
-       a[idx].prefixText != b[idx].prefixText or a[idx].displayTitle != b[idx].displayTitle:
+  if left.len != right.len: return false
+  for idx in 0 ..< left.len:
+    if left[idx].key != right[idx].key or left[idx].startX != right[idx].startX or
+       left[idx].prefixEndX != right[idx].prefixEndX or left[idx].endX != right[idx].endX or
+       left[idx].prefixText != right[idx].prefixText or left[idx].displayTitle != right[idx].displayTitle:
       return false
   true
 

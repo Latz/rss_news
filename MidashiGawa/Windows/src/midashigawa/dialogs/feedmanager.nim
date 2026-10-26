@@ -110,10 +110,10 @@ proc cellText(row, col: int, text: string, hwnd: HWND) =
   item.pszText  = cast[LPWSTR](unsafeAddr wideText[0])
   discard SendMessageW(listView(hwnd), LVM_SETITEMTEXTW, WPARAM(row), cast[LPARAM](addr item))
 
-proc setChecked(hwnd: HWND, row: int, on: bool) =
+proc setChecked(hwnd: HWND, row: int, checked: bool) =
   var item: LVITEMW
   item.stateMask = LVIS_STATEIMAGEMASK
-  item.state     = UINT((if on: 2 else: 1) shl 12)
+  item.state     = UINT((if checked: 2 else: 1) shl 12)
   discard SendMessageW(listView(hwnd), LVM_SETITEMSTATE, WPARAM(row), cast[LPARAM](addr item))
 
 proc isChecked(hwnd: HWND, row: int): bool =
@@ -497,14 +497,14 @@ proc showRowContextMenu(list: HWND, x, y: int32) =
     if sel < 0: return
     var rect: RECT
     discard ListView_GetItemRect(list, int32(sel), addr rect, LVIR_BOUNDS)
-    var pt = POINT(x: rect.left, y: rect.bottom)
-    discard ClientToScreen(list, addr pt)
-    screenX = pt.x; screenY = pt.y
+    var point = POINT(x: rect.left, y: rect.bottom)
+    discard ClientToScreen(list, addr point)
+    screenX = point.x; screenY = point.y
   else:
-    var pt = POINT(x: x, y: y)
-    discard ScreenToClient(list, addr pt)
+    var point = POINT(x: x, y: y)
+    discard ScreenToClient(list, addr point)
     var hit: LVHITTESTINFO
-    hit.pt = pt
+    hit.pt = point
     let row = ListView_HitTest(list, addr hit)
     if row < 0: return
     var item: LVITEMW

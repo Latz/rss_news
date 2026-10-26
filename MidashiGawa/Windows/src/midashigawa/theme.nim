@@ -11,16 +11,16 @@ type
 
   PresetColors* = tuple[bg, text, accent, muted: int]
 
-proc blend*(a, b: int, weightB: int): int =
+proc blend*(colorA, colorB: int, weightB: int): int =
   ## Per-channel mix of two 0xRRGGBB colours; weightB in 0..100 is b's share.
   for shift in [16, 8, 0]:
-    let channelA = (a shr shift) and 0xFF
-    let channelB = (b shr shift) and 0xFF
+    let channelA = (colorA shr shift) and 0xFF
+    let channelB = (colorB shr shift) and 0xFF
     result = result or (((channelA * (100 - weightB) + channelB * weightB) div 100) shl shift)
 
-proc swapRb*(c: int): int =
+proc swapRb*(color: int): int =
   ## 0xRRGGBB <-> 0xBBGGRR (Win32 COLORREF); its own inverse.
-  ((c and 0xFF) shl 16) or (c and 0xFF00) or ((c shr 16) and 0xFF)
+  ((color and 0xFF) shl 16) or (color and 0xFF00) or ((color shr 16) and 0xFF)
 
 proc luminance*(rgb: int): int =
   ## Perceived brightness 0..255 (Rec. 601 weights).
@@ -55,23 +55,23 @@ proc isDark*(kind: ThemeKind, customBg: int, systemDark: bool): bool =
 
 proc resolvePalette*(kind: ThemeKind, customBg, customText, customAccent, customHighlight: int,
                      systemDark: bool): Palette =
-  var bg, text, accent, newColor, muted: int
+  var background, text, accent, newColor, muted: int
   case kind
   of tkSystem:
     if systemDark:
-      bg = 0x141414; text = 0xF0F0F0; accent = 0x409CFF; newColor = 0xFF6464
+      background = 0x141414; text = 0xF0F0F0; accent = 0x409CFF; newColor = 0xFF6464
     else:
-      bg = 0xF3F3F3; text = 0x1E1E1E; accent = 0x0067C0; newColor = 0xC82828
-    muted = blend(text, bg, 45)
+      background = 0xF3F3F3; text = 0x1E1E1E; accent = 0x0067C0; newColor = 0xC82828
+    muted = blend(text, background, 45)
   of tkCustom:
-    bg = customBg; text = customText; accent = customAccent; newColor = customAccent
-    muted = blend(text, bg, 45)
+    background = customBg; text = customText; accent = customAccent; newColor = customAccent
+    muted = blend(text, background, 45)
   else:
     let preset = presetColors(kind)
-    bg = preset.bg; text = preset.text; accent = preset.accent; newColor = preset.accent; muted = preset.muted
-  Palette(bg: bg, text: text, accent: accent, newColor: newColor,
+    background = preset.bg; text = preset.text; accent = preset.accent; newColor = preset.accent; muted = preset.muted
+  Palette(bg: background, text: text, accent: accent, newColor: newColor,
           oldColor:  muted,               # dimmed (old) headlines
-          hamBg:     blend(bg, text, 8),
+          hamBg:     blend(background, text, 8),
           hamIcon:   text,
-          loadColor: if kind.isPreset: muted else: blend(text, bg, 15),
+          loadColor: if kind.isPreset: muted else: blend(text, background, 15),
           highlightColor: customHighlight)   # independent of theme -- see Advanced Settings

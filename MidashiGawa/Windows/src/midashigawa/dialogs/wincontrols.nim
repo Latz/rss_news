@@ -73,8 +73,8 @@ type
 
 var gSwitchAnims = initTable[HWND, SwitchAnimState]()
 
-proc easeOutCubic(t: float): float =
-  let inv = 1.0 - t
+proc easeOutCubic(progress: float): float =
+  let inv = 1.0 - progress
   1.0 - inv * inv * inv
 
 proc switchProgress(ctrl: HWND): float =
@@ -82,8 +82,8 @@ proc switchProgress(ctrl: HWND): float =
   ## instant logical state from GWLP_USERDATA.
   if gSwitchAnims.hasKey(ctrl):
     let anim = gSwitchAnims[ctrl]
-    let t = easeOutCubic(min(1.0, anim.step.float / SwitchAnimSteps.float))
-    anim.fromProgress + (anim.toProgress - anim.fromProgress) * t
+    let progress = easeOutCubic(min(1.0, anim.step.float / SwitchAnimSteps.float))
+    anim.fromProgress + (anim.toProgress - anim.fromProgress) * progress
   else:
     (if GetWindowLongPtrW(ctrl, GWLP_USERDATA) != 0: 1.0 else: 0.0)
 
@@ -96,16 +96,16 @@ proc getCheckBox*(hwnd: HWND, id: int): bool =
   if isSwitch(ctrl): GetWindowLongPtrW(ctrl, GWLP_USERDATA) != 0
   else: SendMessageW(ctrl, BM_GETCHECK, 0, 0) == BST_CHECKED
 
-proc setCheckBox*(hwnd: HWND, id: int, on: bool) =
+proc setCheckBox*(hwnd: HWND, id: int, checked: bool) =
   let ctrl = GetDlgItem(hwnd, id.int32)
   if isSwitch(ctrl):
-    discard SetWindowLongPtrW(ctrl, GWLP_USERDATA, if on: 1 else: 0)
+    discard SetWindowLongPtrW(ctrl, GWLP_USERDATA, if checked: 1 else: 0)
     # programmatic set: snap instantly, cancel any in-flight animation
     gSwitchAnims.del(ctrl)
     discard KillTimer(hwnd, UINT_PTR(ctrl))
     discard InvalidateRect(ctrl, nil, FALSE)
   else:
-    discard SendMessageW(ctrl, BM_SETCHECK, if on: BST_CHECKED else: BST_UNCHECKED, 0)
+    discard SendMessageW(ctrl, BM_SETCHECK, if checked: BST_CHECKED else: BST_UNCHECKED, 0)
 
 proc getSpinInt*(hwnd: HWND, id: int): int =
   try: parseInt(getEditText(hwnd, id))
@@ -149,7 +149,7 @@ var gUiFont: HFONT
 
 # ── Dark mode (follows the Windows "app mode" setting) ───────────────────────
 
-proc DwmSetWindowAttribute(hwnd: HWND, attr: DWORD, pv: pointer, cb: DWORD): HRESULT
+proc DwmSetWindowAttribute(hwnd: HWND, attr: DWORD, value: pointer, size: DWORD): HRESULT
   {.stdcall, dynlib: "dwmapi.dll", importc.}
 proc SetWindowTheme(hwnd: HWND, subApp, subIdList: LPCWSTR): HRESULT
   {.stdcall, dynlib: "uxtheme.dll", importc.}
@@ -173,7 +173,7 @@ proc dialogThemeForce*(): int = gForceDark
 proc themeIsDark(): bool =
   if gForceDark >= 0: gForceDark == 1 else: systemUsesDark()
 
-proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
+proc setChildTheme(child: HWND, lParam: LPARAM): WINBOOL {.stdcall.} =
   var className: array[8, WCHAR]
   discard GetClassNameW(child, cast[LPWSTR](addr className[0]), 8)
   let btnType = GetWindowLongW(child, GWL_STYLE) and 0xF
@@ -191,21 +191,21 @@ proc setChildTheme(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
   1
 
 proc applyTheme(hwnd: HWND) =
-  var on: DWORD = if gDark: 1 else: 0
+  var darkMode: DWORD = if gDark: 1 else: 0
   # attribute 20 (Win10 20H1+/Win11); 19 on the earlier 1903/1909 builds
-  if DwmSetWindowAttribute(hwnd, 20, addr on, 4) != 0:
-    discard DwmSetWindowAttribute(hwnd, 19, addr on, 4)
+  if DwmSetWindowAttribute(hwnd, 20, addr darkMode, 4) != 0:
+    discard DwmSetWindowAttribute(hwnd, 19, addr darkMode, 4)
   discard EnumChildWindows(hwnd, setChildTheme, 0)
   discard RedrawWindow(hwnd, nil, 0, RDW_INVALIDATE or RDW_ERASE or RDW_ALLCHILDREN or RDW_FRAME)
 
 const SwitchSuperSample = 4'i32  # supersample factor for the offscreen render (fake AA via HALFTONE downscale)
 
-proc lerpColor(fromColor, toColor: COLORREF, t: float): COLORREF =
-  let a = fromColor.int; let b = toColor.int
+proc lerpColor(fromColor, toColor: COLORREF, progress: float): COLORREF =
+  let fromRgb = fromColor.int; let toRgb = toColor.int
   template lerpByte(shift: int): int =
-    let av = (a shr shift) and 0xFF
-    let bv = (b shr shift) and 0xFF
-    int(av.float + (bv.float - av.float) * t)
+    let fromChannel = (fromRgb shr shift) and 0xFF
+    let toChannel = (toRgb shr shift) and 0xFF
+    int(fromChannel.float + (toChannel.float - fromChannel.float) * progress)
   COLORREF(lerpByte(0) or (lerpByte(8) shl 8) or (lerpByte(16) shl 16))
 
 proc drawSwitch(drawItem: ptr DRAWITEMSTRUCT) =
@@ -416,7 +416,7 @@ proc darkListColors*(list: HWND) =
   let header = HWND(SendMessageW(list, 0x101F, 0, 0))         # LVM_GETHEADER
   if header != 0: discard SetWindowTheme(header, "DarkMode_ItemsView", nil)
 
-proc addTabStops*(child: HWND, lp: LPARAM): WINBOOL {.stdcall.} =
+proc addTabStops*(child: HWND, lParam: LPARAM): WINBOOL {.stdcall.} =
   ## EnumChildWindows callback: edits and buttons (not group boxes) become Tab stops.
   var className: array[8, WCHAR]
   discard GetClassNameW(child, cast[LPWSTR](addr className[0]), 8)
