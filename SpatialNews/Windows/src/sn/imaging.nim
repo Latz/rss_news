@@ -34,23 +34,23 @@ proc decodeImage*(body: string, maxW = 360): ImageData =
     var w, h: uint32
     if wicSize(frame, w, h) < 0 or w == 0 or h == 0 or w.int * h.int > 60_000_000: return
     var src = frame
-    var nw = w
-    var nh = h
+    var newWidth = w
+    var newHeight = h
     if w.int > maxW:
-      nw = maxW.uint32
-      nh = max(1, int(h.float * maxW.float / w.float)).uint32
+      newWidth = maxW.uint32
+      newHeight = max(1, int(h.float * maxW.float / w.float)).uint32
       if wicScaler(tlsWic, scaler) >= 0 and scaler != nil and
-         wicScalerInit(scaler, frame, nw, nh) >= 0:
+         wicScalerInit(scaler, frame, newWidth, newHeight) >= 0:
         src = scaler
       else:
-        nw = w
-        nh = h
+        newWidth = w
+        newHeight = h
     if wicConverter(tlsWic, conv) < 0 or conv == nil: return
     if wicConverterInit(conv, src) < 0: return
-    let stride = nw * 4
-    var px = newString(int(stride * nh))
-    if wicCopyPixels(conv, stride, stride * nh, addr px[0]) < 0: return
-    result = ImageData(ok: true, w: nw.int, h: nh.int, px: move px)
+    let stride = newWidth * 4
+    var px = newString(int(stride * newHeight))
+    if wicCopyPixels(conv, stride, stride * newHeight, addr px[0]) < 0: return
+    result = ImageData(ok: true, w: newWidth.int, h: newHeight.int, px: move px)
   finally:
     comRelease(conv)
     comRelease(scaler)

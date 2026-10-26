@@ -33,9 +33,9 @@ Heise|Technology|https://www.heise.de/rss/heise-atom.xml
   CmdCopy = 4
   WmFeedLink = 0x8003'u32      # WM_APP + 3 (WmFeedDone / WmImageDone are + 1 / + 2)
 
-proc ShellExecuteW(h: pointer, op, file, params, dir: pointer, show: int32): pointer
+proc ShellExecuteW(h: pointer, operation, file, params, dir: pointer, show: int32): pointer
   {.stdcall, dynlib: "shell32.dll", importc.}
-proc DwmSetWindowAttribute(h: pointer, attr: uint32, v: pointer, sz: uint32): int32
+proc DwmSetWindowAttribute(h: pointer, attr: uint32, value: pointer, size: uint32): int32
   {.stdcall, dynlib: "dwmapi.dll", importc.}
 
 var
@@ -66,9 +66,9 @@ var
 
 proc log(msg: string) =
   try:
-    let f = open(logFile, fmAppend)
-    f.writeLine(now().format("HH:mm:ss") & " " & msg)
-    f.close()
+    let file = open(logFile, fmAppend)
+    file.writeLine(now().format("HH:mm:ss") & " " & msg)
+    file.close()
   except IOError: discard
 
 proc wallNow(): float = epochTime()
@@ -84,18 +84,18 @@ proc loadFeeds() =
   except IOError: discard
   feeds.setLen(0)
   for line in txt.splitLines:
-    let l = line.strip
-    if l.len == 0 or l[0] == '#': continue
-    let p = l.split('|')
-    if p.len >= 3 and p[2].strip.startsWith("http"):
-      feeds.add FeedDef(name: p[0].strip, category: p[1].strip, url: p[2].strip)
-    elif p.len == 1 and l.startsWith("http"):
-      feeds.add FeedDef(name: domainOf(l), category: "News", url: l)
+    let trimmed = line.strip
+    if trimmed.len == 0 or trimmed[0] == '#': continue
+    let parts = trimmed.split('|')
+    if parts.len >= 3 and parts[2].strip.startsWith("http"):
+      feeds.add FeedDef(name: parts[0].strip, category: parts[1].strip, url: parts[2].strip)
+    elif parts.len == 1 and trimmed.startsWith("http"):
+      feeds.add FeedDef(name: domainOf(trimmed), category: "News", url: trimmed)
 
 proc loadDismissed() =
   try:
-    for l in readFile(getAppDir() / "dismissed.txt").splitLines:
-      if l.strip.len > 0: S.dismissed.incl l.strip
+    for line in readFile(getAppDir() / "dismissed.txt").splitLines:
+      if line.strip.len > 0: S.dismissed.incl line.strip
   except IOError: discard
 
 proc saveDismissed() =
@@ -105,19 +105,19 @@ proc saveDismissed() =
 # ------------------------------------------------------------------ data flow
 proc ingestItems(feed: FeedDef, items: seq[RawItem]) =
   let nowT = wallNow().int64
-  for i, it in items:
-    if it.title.len < 10: continue
-    let dom = domainOf(it.link)
-    let id = fnvId(it.title, dom)
+  for i, item in items:
+    if item.title.len < 10: continue
+    let dom = domainOf(item.link)
+    let id = fnvId(item.title, dom)
     if id in S.dismissed or id in S.articles: continue
-    var pub = it.published
+    var pub = item.published
     if pub <= 0 or pub > nowT + 600: pub = nowT
     if nowT - pub > 4 * 86400: continue
-    var teaser = it.desc
+    var teaser = item.desc
     if teaser.len > 360: teaser = teaser[0 ..< 360]
     S.articles[id] = Article(
-      id: id, title: it.title, teaser: teaser, content: it.content, url: it.link,
-      imageUrl: it.image, publishedAt: pub,
+      id: id, title: item.title, teaser: teaser, content: item.content, url: item.link,
+      imageUrl: item.image, publishedAt: pub,
       publisher: Publisher(name: feed.name, domain: dom, feedUrl: feed.url),
       category: feed.category, feedRank: i.float32 / max(1, items.len).float32,
       width: CardW, height: CardH)
@@ -134,44 +134,44 @@ proc ingest(res: FeedResult) =
 proc fitOverview() =
   var minY, maxY = 0.0
   var first = true
-  for a in S.articles.values:
+  for article in S.articles.values:
     if first:
-      minY = a.targetY
-      maxY = a.targetY
+      minY = article.targetY
+      maxY = article.targetY
       first = false
-    minY = min(minY, a.targetY)
-    maxY = max(maxY, a.targetY)
+    minY = min(minY, article.targetY)
+    maxY = max(maxY, article.targetY)
   if first: return
-  let xr = 16 * XPerHour + 600
-  let yr = max(1.0, maxY - minY + 400)
-  let z = clamp(min(S.viewW.float / xr, S.viewH.float / yr) * 0.92, 0.04, 0.26)
-  flyTo(S.camera, -xr / 2 + 500, (minY + maxY) / 2, z)
+  let xRange = 16 * XPerHour + 600
+  let yRange = max(1.0, maxY - minY + 400)
+  let z = clamp(min(S.viewW.float / xRange, S.viewH.float / yRange) * 0.92, 0.04, 0.26)
+  flyTo(S.camera, -xRange / 2 + 500, (minY + maxY) / 2, z)
 
 proc focusCluster(cid: string, minZoom, maxZoom: float) =
   if cid notin S.clusters: return
-  let cl = S.clusters[cid]
-  let w = max(cl.maxX - cl.minX, 300.0) * 1.35
-  let h = max(cl.maxY - cl.minY, 200.0) * 1.5
+  let cluster = S.clusters[cid]
+  let w = max(cluster.maxX - cluster.minX, 300.0) * 1.35
+  let h = max(cluster.maxY - cluster.minY, 200.0) * 1.5
   let z = clamp(min(S.viewW.float / w, S.viewH.float / h), minZoom, maxZoom)
-  flyTo(S.camera, (cl.minX + cl.maxX) / 2, (cl.minY + cl.maxY) / 2, z)
+  flyTo(S.camera, (cluster.minX + cluster.maxX) / 2, (cluster.minY + cluster.maxY) / 2, z)
 
 proc topCluster(): string =
   var best = -1.0'f32
-  for cid, cl in S.clusters:
-    let sc = cl.importanceScore + cl.articles.len.float32 * 0.3
-    if sc > best:
-      best = sc
+  for cid, cluster in S.clusters:
+    let score = cluster.importanceScore + cluster.articles.len.float32 * 0.3
+    if score > best:
+      best = score
       result = cid
 
 proc rebuild() =
-  let t = wallNow()
-  recluster(S, t.int64)
+  let now = wallNow()
+  recluster(S, now.int64)
   computeTargets(S)
-  lastCluster = t
+  lastCluster = now
   clusterDirty = false
   dirty = true
   log("rebuilt: " & $S.articles.len & " articles, " & $S.clusters.len & " stories, " &
-      $S.islands.len & " islands in " & formatFloat((wallNow() - t) * 1000, ffDecimal, 1) & " ms")
+      $S.islands.len & " islands in " & formatFloat((wallNow() - now) * 1000, ffDecimal, 1) & " ms")
   if not everClustered:
     everClustered = true
     fitOverview()
@@ -187,32 +187,32 @@ proc refreshFeeds() =
 
 proc openUrl(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):
-    let op = toW("open")
-    let u = toW(url)
-    discard ShellExecuteW(nil, unsafeAddr op[0], unsafeAddr u[0], nil, nil, 1)
+    let operation = toW("open")
+    let wideUrl = toW(url)
+    discard ShellExecuteW(nil, unsafeAddr operation[0], unsafeAddr wideUrl[0], nil, nil, 1)
 
 proc copyToClipboard(text: string) =
   let w = toW(text)
   if OpenClipboard(gHwnd) == 0: return
   discard EmptyClipboard()
-  let hm = GlobalAlloc(GMEM_MOVEABLE, w.len * 2)
-  if hm != 0:
-    let p = GlobalLock(hm)
-    copyMem(p, unsafeAddr w[0], w.len * 2)
-    discard GlobalUnlock(hm)
-    discard SetClipboardData(CF_UNICODETEXT, hm)
+  let memory = GlobalAlloc(GMEM_MOVEABLE, w.len * 2)
+  if memory != 0:
+    let locked = GlobalLock(memory)
+    copyMem(locked, unsafeAddr w[0], w.len * 2)
+    discard GlobalUnlock(memory)
+    discard SetClipboardData(CF_UNICODETEXT, memory)
   discard CloseClipboard()
 
 proc likeMoreOf(id: string) =
   if id notin S.articles: return
-  let a = S.articles[id]
-  for (t, w) in a.vec: S.liked[t] = S.liked.getOrDefault(t, 0) + w
-  for b in S.articles.mvalues:
-    if b.id == id:
-      b.likeBoost = min(3.0'f32, b.likeBoost + 1.5)
+  let article = S.articles[id]
+  for (t, w) in article.vec: S.liked[t] = S.liked.getOrDefault(t, 0) + w
+  for other in S.articles.mvalues:
+    if other.id == id:
+      other.likeBoost = min(3.0'f32, other.likeBoost + 1.5)
       continue
-    let sm = dot(a.vec, b.vec)
-    if sm > 0.12: b.likeBoost = min(3.0'f32, b.likeBoost + 3 * sm)
+    let similarity = dot(article.vec, other.vec)
+    if similarity > 0.12: other.likeBoost = min(3.0'f32, other.likeBoost + 3 * similarity)
   rebuild()
 
 proc dismiss(id: string) =
@@ -229,26 +229,26 @@ proc handleDoubleClick(x, y: int) =
   let id = hitTest(S, x.float, y.float)
   let zoom = S.camera.zoom
   if id.len > 0:
-    let a = S.articles[id]
+    let article = S.articles[id]
     if zoom >= 0.8:
-      openUrl(a.url)
+      openUrl(article.url)
     else:
       S.selectedArticleId = id
-      if a.clusterId in S.clusters and S.clusters[a.clusterId].articles.len > 1 and zoom < 0.3:
-        focusCluster(a.clusterId, 0.35, 1.0)
+      if article.clusterId in S.clusters and S.clusters[article.clusterId].articles.len > 1 and zoom < 0.3:
+        focusCluster(article.clusterId, 0.35, 1.0)
       else:
-        flyTo(S.camera, a.worldX, a.worldY, max(1.0, 0.9))
+        flyTo(S.camera, article.worldX, article.worldY, max(1.0, 0.9))
   else:
     # macro view: pick the cluster blob under the cursor
     let (wx, wy) = screenToWorld(S.camera, S.viewW, S.viewH, x.float, y.float)
     let pad = 60 / S.camera.zoom
     var best = ""
     var bestArea = Inf
-    for cid, cl in S.clusters:
-      if wx >= cl.minX - pad and wx <= cl.maxX + pad and wy >= cl.minY - pad and wy <= cl.maxY + pad:
-        let ar = (cl.maxX - cl.minX + 1) * (cl.maxY - cl.minY + 1)
-        if ar < bestArea:
-          bestArea = ar
+    for cid, cluster in S.clusters:
+      if wx >= cluster.minX - pad and wx <= cluster.maxX + pad and wy >= cluster.minY - pad and wy <= cluster.maxY + pad:
+        let area = (cluster.maxX - cluster.minX + 1) * (cluster.maxY - cluster.minY + 1)
+        if area < bestArea:
+          bestArea = area
           best = cid
     if best.len > 0: focusCluster(best, 0.3, 1.2)
   dirty = true
@@ -258,20 +258,20 @@ proc showContextMenu(x, y: int) =
   if id.len == 0 or S.camera.zoom < 0.3: return
   S.selectedArticleId = id
   dirty = true
-  let m = CreatePopupMenu()
+  let menu = CreatePopupMenu()
   let wOpen = toW("Open article")
   let wLike = toW("More like this")
   let wDis = toW("Dismiss")
   let wCopy = toW("Copy link")
-  discard AppendMenuW(m, MF_STRING, CmdOpen, cast[LPCWSTR](unsafeAddr wOpen[0]))
-  discard AppendMenuW(m, MF_STRING, CmdLike, cast[LPCWSTR](unsafeAddr wLike[0]))
-  discard AppendMenuW(m, MF_STRING, CmdDismiss, cast[LPCWSTR](unsafeAddr wDis[0]))
-  discard AppendMenuW(m, MF_STRING, CmdCopy, cast[LPCWSTR](unsafeAddr wCopy[0]))
-  var p = POINT(x: x.LONG, y: y.LONG)
-  ClientToScreen(gHwnd, addr p)
+  discard AppendMenuW(menu, MF_STRING, CmdOpen, cast[LPCWSTR](unsafeAddr wOpen[0]))
+  discard AppendMenuW(menu, MF_STRING, CmdLike, cast[LPCWSTR](unsafeAddr wLike[0]))
+  discard AppendMenuW(menu, MF_STRING, CmdDismiss, cast[LPCWSTR](unsafeAddr wDis[0]))
+  discard AppendMenuW(menu, MF_STRING, CmdCopy, cast[LPCWSTR](unsafeAddr wCopy[0]))
+  var point = POINT(x: x.LONG, y: y.LONG)
+  ClientToScreen(gHwnd, addr point)
   SetForegroundWindow(gHwnd)
-  let cmd = TrackPopupMenu(m, TPM_RETURNCMD or TPM_RIGHTBUTTON, p.x, p.y, 0, gHwnd, nil)
-  DestroyMenu(m)
+  let cmd = TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON, point.x, point.y, 0, gHwnd, nil)
+  DestroyMenu(menu)
   case cmd
   of CmdOpen: openUrl(S.articles[id].url)
   of CmdLike: likeMoreOf(id)
@@ -279,8 +279,8 @@ proc showContextMenu(x, y: int) =
   of CmdCopy: copyToClipboard(S.articles[id].url)
   else: discard
 
-proc lo16(v: int): int = cast[int16](v and 0xFFFF).int
-proc hi16(v: int): int = cast[int16]((v shr 16) and 0xFFFF).int
+proc lo16(value: int): int = cast[int16](value and 0xFFFF).int
+proc hi16(value: int): int = cast[int16]((value shr 16) and 0xFFFF).int
 
 proc beginDrag(btn: int, x, y: int) =
   dragBtn = btn
@@ -314,12 +314,12 @@ proc onMove(x, y: int) =
   if dragBtn != 0:
     if not dragMoved and (abs(x - downX) > 4 or abs(y - downY) > 4): dragMoved = true
     if dragMoved:
-      let t = wallNow()
-      let dt = max(t - lastMoveT, 0.001)
+      let now = wallNow()
+      let deltaSeconds = max(now - lastMoveT, 0.001)
       panBy(S.camera, (x - lastX).float, (y - lastY).float)
-      S.camera.velX = S.camera.velX * 0.55 + ((x - lastX).float / dt) * 0.45
-      S.camera.velY = S.camera.velY * 0.55 + ((y - lastY).float / dt) * 0.45
-      lastMoveT = t
+      S.camera.velX = S.camera.velX * 0.55 + ((x - lastX).float / deltaSeconds) * 0.45
+      S.camera.velY = S.camera.velY * 0.55 + ((y - lastY).float / deltaSeconds) * 0.45
+      lastMoveT = now
       lastX = x
       lastY = y
       dirty = true
@@ -329,65 +329,65 @@ proc onMove(x, y: int) =
       S.hoveredArticleId = id
       dirty = true
 
-proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
+proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_ERASEBKGND: return 1
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    BeginPaint(hwnd, addr ps)
-    EndPaint(hwnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    BeginPaint(hwnd, addr paintStruct)
+    EndPaint(hwnd, addr paintStruct)
     dirty = true
     return 0
   of WM_SIZE:
-    let w = lo16(lp.int) and 0xFFFF
-    let h = (lp.int shr 16) and 0xFFFF
-    if w > 0 and h > 0 and wp != SIZE_MINIMIZED:
+    let w = lo16(lParam.int) and 0xFFFF
+    let h = (lParam.int shr 16) and 0xFFFF
+    if w > 0 and h > 0 and wParam != SIZE_MINIMIZED:
       S.viewW = w
       S.viewH = h
       if G.hwnd != nil: resizeGfx(G, w, h)
       dirty = true
     return 0
   of WM_MOUSEMOVE:
-    onMove(lo16(lp.int), hi16(lp.int))
+    onMove(lo16(lParam.int), hi16(lParam.int))
     return 0
-  of WM_LBUTTONDOWN: beginDrag(1, lo16(lp.int), hi16(lp.int)); return 0
-  of WM_RBUTTONDOWN: beginDrag(2, lo16(lp.int), hi16(lp.int)); return 0
-  of WM_MBUTTONDOWN: beginDrag(3, lo16(lp.int), hi16(lp.int)); return 0
+  of WM_LBUTTONDOWN: beginDrag(1, lo16(lParam.int), hi16(lParam.int)); return 0
+  of WM_RBUTTONDOWN: beginDrag(2, lo16(lParam.int), hi16(lParam.int)); return 0
+  of WM_MBUTTONDOWN: beginDrag(3, lo16(lParam.int), hi16(lParam.int)); return 0
   of WM_LBUTTONUP, WM_RBUTTONUP, WM_MBUTTONUP:
-    if dragBtn != 0: endDrag(lo16(lp.int), hi16(lp.int))
+    if dragBtn != 0: endDrag(lo16(lParam.int), hi16(lParam.int))
     return 0
   of WM_LBUTTONDBLCLK:
     dragBtn = 0
     ReleaseCapture()
-    handleDoubleClick(lo16(lp.int), hi16(lp.int))
+    handleDoubleClick(lo16(lParam.int), hi16(lParam.int))
     return 0
   of WM_MOUSEWHEEL:
-    var p = POINT(x: lo16(lp.int).LONG, y: hi16(lp.int).LONG)
-    ScreenToClient(hwnd, addr p)
-    let delta = hi16(wp.int).float
-    zoomAt(S.camera, S.viewW, S.viewH, p.x.float, p.y.float, exp(delta / 120 * ln(1.22)))
+    var point = POINT(x: lo16(lParam.int).LONG, y: hi16(lParam.int).LONG)
+    ScreenToClient(hwnd, addr point)
+    let delta = hi16(wParam.int).float
+    zoomAt(S.camera, S.viewW, S.viewH, point.x.float, point.y.float, exp(delta / 120 * ln(1.22)))
     dirty = true
     return 0
   of WM_KEYDOWN:
-    case wp.int
+    case wParam.int
     of 0x74: refreshFeeds()                       # F5
     of 0x24: fitOverview()                        # Home
     of 0x1B: S.selectedArticleId = ""             # Esc
     of 0x31: fitOverview()                        # 1
     of 0x32:                                      # 2
-      let c = topCluster()
-      if c.len > 0: focusCluster(c, 0.4, 0.6)
+      let cluster = topCluster()
+      if cluster.len > 0: focusCluster(cluster, 0.4, 0.6)
     of 0x33:                                      # 3
-      let c = topCluster()
-      if c.len > 0: flyTo(S.camera, S.articles[S.clusters[c].leadId].worldX,
-                          S.articles[S.clusters[c].leadId].worldY, 1.1)
+      let cluster = topCluster()
+      if cluster.len > 0: flyTo(S.camera, S.articles[S.clusters[cluster].leadId].worldX,
+                          S.articles[S.clusters[cluster].leadId].worldY, 1.1)
     of 0xBB, 0x6B: zoomAt(S.camera, S.viewW, S.viewH, S.viewW / 2, S.viewH / 2, 1.3)
     of 0xBD, 0x6D: zoomAt(S.camera, S.viewW, S.viewH, S.viewW / 2, S.viewH / 2, 1 / 1.3)
     else: discard
     dirty = true
     return 0
   of WM_TIMER:
-    if wp.int == IdTimer: refreshFeeds()
+    if wParam.int == IdTimer: refreshFeeds()
     return 0
   of WM_DESTROY:
     stopLink()   # the thread only; the daemon keeps serving SpatialNews
@@ -397,43 +397,43 @@ proc wndProc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.}
   else:
     if msg.uint32 == WmFeedDone or msg.uint32 == WmImageDone or msg.uint32 == WmFeedLink:
       return 0   # handled in the main loop
-  DefWindowProcW(hwnd, msg, wp, lp)
+  DefWindowProcW(hwnd, msg, wParam, lParam)
 
 proc onFeedLink() =
   ## Events of the feedlink thread: which way is active, new rows from the daemon, feed-list changes.
   while true:
-    let (ok, ev) = linkPoll()
+    let (ok, event) = linkPoll()
     if not ok: break
-    feedStatus = ev.status
+    feedStatus = event.status
     dirty = true
-    if ev.notice.len > 0: log(ev.notice)
-    if ev.feedsChanged:
-      let added = newDaemonFeeds(feeds, ev.feeds)
+    if event.notice.len > 0: log(event.notice)
+    if event.feedsChanged:
+      let added = newDaemonFeeds(feeds, event.feeds)
       if added.len > 0:
-        for f in added: feeds.add f
+        for feed in added: feeds.add feed
         appendFeeds(added)
-    if ev.modeChanged and ev.mode == fmBuiltin: refreshFeeds()   # the own fetching takes over
+    if event.modeChanged and event.mode == fmBuiltin: refreshFeeds()   # the own fetching takes over
     # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
-    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+    if event.newData or (event.modeChanged and event.mode == fmDaemon):
       let (rows, last) = drainDaemonRows(daemonDbPath(), daemonRowid)
       daemonRowid = last
       var withData = 0
       for url, items in groupRows(rows):
-        for f in feeds:
-          if f.url == url:
-            ingestItems(f, items)
+        for feed in feeds:
+          if feed.url == url:
+            ingestItems(feed, items)
             inc withData
             break
       S.feedsTotal = feeds.len
       S.feedsDone = feeds.len
       S.feedsOk = max(S.feedsOk, withData)
-      if ev.newData: linkAck(ev.upTo)   # the items are in memory: acknowledge exactly that far
+      if event.newData: linkAck(event.upTo)   # the items are in memory: acknowledge exactly that far
 
 # ------------------------------------------------------------------ main
 proc parseArgs() =
-  for a in commandLineParams():
-    if a.startsWith("--demo="): demoMode = parseInt(a[7 .. ^1])
-    elif a.startsWith("--quit="): quitAfter = parseFloat(a[7 .. ^1])
+  for article in commandLineParams():
+    if article.startsWith("--demo="): demoMode = parseInt(article[7 .. ^1])
+    elif article.startsWith("--quit="): quitAfter = parseFloat(article[7 .. ^1])
 
 proc main() =
   logFile = getAppDir() / "spatialnews.log"
@@ -450,14 +450,14 @@ proc main() =
 
   let hInst = GetModuleHandleW(nil)
   let cls = toW("SpatialNewsWnd")
-  var wc: WNDCLASSEXW
-  wc.cbSize = sizeof(WNDCLASSEXW).UINT
-  wc.style = CS_DBLCLKS
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = hInst
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.lpszClassName = cast[LPCWSTR](unsafeAddr cls[0])
-  if RegisterClassExW(addr wc) == 0: quit("RegisterClassEx failed")
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = sizeof(WNDCLASSEXW).UINT
+  windowClass.style = CS_DBLCLKS
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = hInst
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.lpszClassName = cast[LPCWSTR](unsafeAddr cls[0])
+  if RegisterClassExW(addr windowClass) == 0: quit("RegisterClassEx failed")
   let title = toW("SpatialNews")
   gHwnd = CreateWindowExW(0, cast[LPCWSTR](unsafeAddr cls[0]), cast[LPCWSTR](unsafeAddr title[0]),
                           WS_OVERLAPPEDWINDOW or WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT, 1500, 920,
@@ -467,10 +467,10 @@ proc main() =
   var mica = 2'i32
   discard DwmSetWindowAttribute(cast[pointer](gHwnd), 20, addr one, 4)   # dark title bar
   discard DwmSetWindowAttribute(cast[pointer](gHwnd), 38, addr mica, 4)  # Mica backdrop (Win11 only)
-  var rc: RECT
-  GetClientRect(gHwnd, addr rc)
-  S.viewW = rc.right - rc.left
-  S.viewH = rc.bottom - rc.top
+  var rect: RECT
+  GetClientRect(gHwnd, addr rect)
+  S.viewW = rect.right - rect.left
+  S.viewH = rect.bottom - rect.top
   if not initGfx(G, cast[pointer](gHwnd), S.viewW, S.viewH):
     quit("Direct2D initialisation failed")
   initWorkers(cast[pointer](gHwnd))
@@ -495,35 +495,35 @@ proc main() =
     if not running: break
 
     let tNow = getMonoTime()
-    let dt = min((tNow - last).inNanoseconds.float / 1e9, 0.1)
+    let deltaSeconds = min((tNow - last).inNanoseconds.float / 1e9, 0.1)
     last = tNow
     let wall = wallNow()
 
     # worker results
-    for r in drainFeeds(): ingest(r)
+    for fetched in drainFeeds(): ingest(fetched)
     onFeedLink()
-    for r in drainImages(3):
+    for fetched in drainImages(3):
       dec pendingImages
-      if r.img.ok:
-        uploadBitmap(G, r.id, r.img.w, r.img.h, r.img.px)
-        S.imgState[r.id] = 2
+      if fetched.img.ok:
+        uploadBitmap(G, fetched.id, fetched.img.w, fetched.img.h, fetched.img.px)
+        S.imgState[fetched.id] = 2
       else:
-        S.imgState[r.id] = 3
+        S.imgState[fetched.id] = 3
       dirty = true
     if clusterDirty and wall - lastCluster > 0.7: rebuild()
     if G.deviceLost:
       G.deviceLost = false
-      for k, v in S.imgState.mpairs:
-        if v == 2: v = 0
+      for k, value in S.imgState.mpairs:
+        if value == 2: value = 0
       pendingImages = 0
     if demoMode > 0 and not demoDone and everClustered and S.feedsDone >= S.feedsTotal and
        wall - lastCluster > 1.5:
       demoDone = true
-      let c = topCluster()
+      let cluster = topCluster()
       case demoMode
-      of 2: focusCluster(c, 0.4, 0.6)
-      of 3: flyTo(S.camera, S.articles[S.clusters[c].leadId].worldX,
-                  S.articles[S.clusters[c].leadId].worldY, 1.1)
+      of 2: focusCluster(cluster, 0.4, 0.6)
+      of 3: flyTo(S.camera, S.articles[S.clusters[cluster].leadId].worldX,
+                  S.articles[S.clusters[cluster].leadId].worldY, 1.1)
       else: fitOverview()
     if quitAfter > 0 and wall - startT > quitAfter: running = false
 
@@ -534,9 +534,9 @@ proc main() =
         if wall - cl.newestAt.float < 1800:
           anyRecent = true
           break
-    let camMoving = updateCamera(S.camera, dt, S.viewW, S.viewH, dragBtn != 0)
+    let camMoving = updateCamera(S.camera, deltaSeconds, S.viewW, S.viewH, dragBtn != 0)
     var physMoving = false
-    if S.physicsActive: physMoving = updatePositions(S, dt)
+    if S.physicsActive: physMoving = updatePositions(S, deltaSeconds)
 
     let anim = anyRecent and S.camera.zoom < 0.55
     if dirty or camMoving or physMoving or anim or wall - lastRender > 20:
@@ -549,8 +549,8 @@ proc main() =
       discard drawFrame(G, S, wall)
       dirty = false
       lastRender = wall
-      let ft = (getMonoTime() - t0).inNanoseconds.float / 1e9
-      if ft > 0: fpsEma = fpsEma * 0.9 + min(1.0 / max(ft, dt), 240.0) * 0.1
+      let frameSeconds = (getMonoTime() - t0).inNanoseconds.float / 1e9
+      if frameSeconds > 0: fpsEma = fpsEma * 0.9 + min(1.0 / max(frameSeconds, deltaSeconds), 240.0) * 0.1
       G.fps = fpsEma
       # image requests for visible LOD3 cards
       for id in G.wantImages:

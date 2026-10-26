@@ -52,9 +52,9 @@ const
   D2DERR_RECREATE_TARGET* = cast[int32](0x8899000C'u32)
 
 # ---------------------------------------------------------------- imports
-proc D2D1CreateFactory(t: uint32, riid: ptr ComGuid, opts: pointer, pp: ptr ComPtr): HResult
+proc D2D1CreateFactory(t: uint32, riid: ptr ComGuid, opts: pointer, factoryOut: ptr ComPtr): HResult
   {.stdcall, dynlib: "d2d1.dll", importc: "D2D1CreateFactory".}
-proc DWriteCreateFactory(t: uint32, riid: ptr ComGuid, pp: ptr ComPtr): HResult
+proc DWriteCreateFactory(t: uint32, riid: ptr ComGuid, factoryOut: ptr ComPtr): HResult
   {.stdcall, dynlib: "dwrite.dll", importc: "DWriteCreateFactory".}
 proc CoInitializeEx*(res: pointer, flags: uint32): HResult
   {.stdcall, dynlib: "ole32.dll", importc: "CoInitializeEx".}
@@ -79,8 +79,8 @@ proc comRelease*(o: ComPtr) =
   if o != nil:
     discard vcall(o, 2, proc(s: ComPtr): uint32 {.stdcall.})(o)
 
-proc color*(r, g, b: float32, a: float32 = 1): DColor = DColor(r: r, g: g, b: b, a: a)
-proc rect*(l, t, r, b: float32): DRect = DRect(l: l, t: t, r: r, b: b)
+proc color*(red, green, blue: float32, alpha: float32 = 1): DColor = DColor(r: red, g: green, b: blue, a: alpha)
+proc rect*(left, top, right, bottom: float32): DRect = DRect(l: left, t: top, r: right, b: bottom)
 proc pt*(x, y: float32): DPoint = DPoint(x: x, y: y)
 
 const
@@ -97,130 +97,130 @@ const
 
 # ---------------------------------------------------------------- factories
 proc d2dCreateFactory*(): ComPtr =
-  var g = GuidD2DFactory
-  if D2D1CreateFactory(0, addr g, nil, addr result) < 0: result = nil
+  var guid = GuidD2DFactory
+  if D2D1CreateFactory(0, addr guid, nil, addr result) < 0: result = nil
 
 proc dwCreateFactory*(): ComPtr =
-  var g = GuidDWFactory
-  if DWriteCreateFactory(0, addr g, addr result) < 0: result = nil
+  var guid = GuidDWFactory
+  if DWriteCreateFactory(0, addr guid, addr result) < 0: result = nil
 
-proc d2dCreateHwndTarget*(f: ComPtr, hwnd: pointer, w, h: uint32, rt: var ComPtr): HResult =
-  var rp = DRtProps(dpiX: 96, dpiY: 96)
-  var hp = DHwndProps(hwnd: hwnd, size: DSizeU(w: w, h: h), present: 0)
+proc d2dCreateHwndTarget*(f: ComPtr, hwnd: pointer, w, h: uint32, renderTarget: var ComPtr): HResult =
+  var rtProps = DRtProps(dpiX: 96, dpiY: 96)
+  var targetProps = DHwndProps(hwnd: hwnd, size: DSizeU(w: w, h: h), present: 0)
   vcall(f, 14, proc(s: ComPtr, a: ptr DRtProps, b: ptr DHwndProps, o: ptr ComPtr): HResult {.stdcall.})(
-    f, addr rp, addr hp, addr rt)
+    f, addr rtProps, addr targetProps, addr renderTarget)
 
 proc d2dCreatePath*(f: ComPtr, geo: var ComPtr): HResult =
   vcall(f, 10, proc(s: ComPtr, o: ptr ComPtr): HResult {.stdcall.})(f, addr geo)
 
 # ---------------------------------------------------------------- render target
-proc rtBeginDraw*(rt: ComPtr) =
-  vcall(rt, 48, proc(s: ComPtr) {.stdcall.})(rt)
-proc rtEndDraw*(rt: ComPtr): HResult =
-  vcall(rt, 49, proc(s: ComPtr, a, b: pointer): HResult {.stdcall.})(rt, nil, nil)
-proc rtResize*(rt: ComPtr, w, h: uint32) =
-  var sz = DSizeU(w: w, h: h)
-  discard vcall(rt, 58, proc(s: ComPtr, p: ptr DSizeU): HResult {.stdcall.})(rt, addr sz)
-proc rtClear*(rt: ComPtr, c: DColor) =
-  var cc = c
-  vcall(rt, 47, proc(s: ComPtr, p: ptr DColor) {.stdcall.})(rt, addr cc)
-proc rtSetTransform*(rt: ComPtr, m: DMatrix) =
-  var mm = m
-  vcall(rt, 30, proc(s: ComPtr, p: ptr DMatrix) {.stdcall.})(rt, addr mm)
-proc rtIdentity*(rt: ComPtr) = rtSetTransform(rt, DMatrix(m11: 1, m22: 1))
-proc rtSetAA*(rt: ComPtr, mode: uint32) =
-  vcall(rt, 32, proc(s: ComPtr, m: uint32) {.stdcall.})(rt, mode)
-proc rtSetTextAA*(rt: ComPtr, mode: uint32) =
-  vcall(rt, 34, proc(s: ComPtr, m: uint32) {.stdcall.})(rt, mode)
+proc rtBeginDraw*(renderTarget: ComPtr) =
+  vcall(renderTarget, 48, proc(s: ComPtr) {.stdcall.})(renderTarget)
+proc rtEndDraw*(renderTarget: ComPtr): HResult =
+  vcall(renderTarget, 49, proc(s: ComPtr, a, b: pointer): HResult {.stdcall.})(renderTarget, nil, nil)
+proc rtResize*(renderTarget: ComPtr, w, h: uint32) =
+  var size = DSizeU(w: w, h: h)
+  discard vcall(renderTarget, 58, proc(s: ComPtr, p: ptr DSizeU): HResult {.stdcall.})(renderTarget, addr size)
+proc rtClear*(renderTarget: ComPtr, color: DColor) =
+  var colorCopy = color
+  vcall(renderTarget, 47, proc(s: ComPtr, p: ptr DColor) {.stdcall.})(renderTarget, addr colorCopy)
+proc rtSetTransform*(renderTarget: ComPtr, m: DMatrix) =
+  var matrixCopy = m
+  vcall(renderTarget, 30, proc(s: ComPtr, p: ptr DMatrix) {.stdcall.})(renderTarget, addr matrixCopy)
+proc rtIdentity*(renderTarget: ComPtr) = rtSetTransform(renderTarget, DMatrix(m11: 1, m22: 1))
+proc rtSetAA*(renderTarget: ComPtr, mode: uint32) =
+  vcall(renderTarget, 32, proc(s: ComPtr, m: uint32) {.stdcall.})(renderTarget, mode)
+proc rtSetTextAA*(renderTarget: ComPtr, mode: uint32) =
+  vcall(renderTarget, 34, proc(s: ComPtr, m: uint32) {.stdcall.})(renderTarget, mode)
 
-proc rtSolidBrush*(rt: ComPtr, c: DColor, brush: var ComPtr): HResult =
-  var cc = c
-  vcall(rt, 8, proc(s: ComPtr, c: ptr DColor, bp: pointer, o: ptr ComPtr): HResult {.stdcall.})(
-    rt, addr cc, nil, addr brush)
+proc rtSolidBrush*(renderTarget: ComPtr, color: DColor, brush: var ComPtr): HResult =
+  var colorCopy = color
+  vcall(renderTarget, 8, proc(s: ComPtr, color: ptr DColor, bp: pointer, o: ptr ComPtr): HResult {.stdcall.})(
+    renderTarget, addr colorCopy, nil, addr brush)
 
-proc rtGradientStops*(rt: ComPtr, stops: openArray[DStop], coll: var ComPtr): HResult =
-  vcall(rt, 9, proc(s: ComPtr, st: ptr DStop, n: uint32, gamma, ext: uint32,
+proc rtGradientStops*(renderTarget: ComPtr, stops: openArray[DStop], coll: var ComPtr): HResult =
+  vcall(renderTarget, 9, proc(s: ComPtr, st: ptr DStop, n: uint32, gamma, ext: uint32,
                     o: ptr ComPtr): HResult {.stdcall.})(
-    rt, unsafeAddr stops[0], stops.len.uint32, 0, 0, addr coll)
+    renderTarget, unsafeAddr stops[0], stops.len.uint32, 0, 0, addr coll)
 
-proc rtRadialBrush*(rt: ComPtr, props: DRadialProps, stops: ComPtr, brush: var ComPtr): HResult =
+proc rtRadialBrush*(renderTarget: ComPtr, props: DRadialProps, stops: ComPtr, brush: var ComPtr): HResult =
   var p = props
-  vcall(rt, 11, proc(s: ComPtr, p: ptr DRadialProps, bp: pointer, st: ComPtr,
-                     o: ptr ComPtr): HResult {.stdcall.})(rt, addr p, nil, stops, addr brush)
+  vcall(renderTarget, 11, proc(s: ComPtr, p: ptr DRadialProps, bp: pointer, st: ComPtr,
+                     o: ptr ComPtr): HResult {.stdcall.})(renderTarget, addr p, nil, stops, addr brush)
 
-proc rtCreateBitmap*(rt: ComPtr, w, h: uint32, data: pointer, pitch: uint32, bmp: var ComPtr): HResult =
+proc rtCreateBitmap*(renderTarget: ComPtr, w, h: uint32, data: pointer, pitch: uint32, bmp: var ComPtr): HResult =
   var bp = DBitmapProps(fmt: 87, alpha: 1, dpiX: 96, dpiY: 96)
-  vcall(rt, 4, proc(s: ComPtr, sz: DSizeU, d: pointer, pitch: uint32, p: ptr DBitmapProps,
+  vcall(renderTarget, 4, proc(s: ComPtr, sz: DSizeU, d: pointer, pitch: uint32, p: ptr DBitmapProps,
                     o: ptr ComPtr): HResult {.stdcall.})(
-    rt, DSizeU(w: w, h: h), data, pitch, addr bp, addr bmp)
+    renderTarget, DSizeU(w: w, h: h), data, pitch, addr bp, addr bmp)
 
-proc brushSetColor*(b: ComPtr, c: DColor) =
-  var cc = c
-  vcall(b, 8, proc(s: ComPtr, p: ptr DColor) {.stdcall.})(b, addr cc)
+proc brushSetColor*(blue: ComPtr, color: DColor) =
+  var colorCopy = color
+  vcall(blue, 8, proc(s: ComPtr, p: ptr DColor) {.stdcall.})(blue, addr colorCopy)
 proc brushSetOpacity*(b: ComPtr, o: float32) =
   vcall(b, 4, proc(s: ComPtr, o: float32) {.stdcall.})(b, o)
 proc radialSetCenter*(b: ComPtr, p: DPoint) =
   vcall(b, 8, proc(s: ComPtr, p: DPoint) {.stdcall.})(b, p)
-proc radialSetRadii*(b: ComPtr, rx, ry: float32) =
-  vcall(b, 10, proc(s: ComPtr, r: float32) {.stdcall.})(b, rx)
-  vcall(b, 11, proc(s: ComPtr, r: float32) {.stdcall.})(b, ry)
+proc radialSetRadii*(b: ComPtr, radiusX, radiusY: float32) =
+  vcall(b, 10, proc(s: ComPtr, r: float32) {.stdcall.})(b, radiusX)
+  vcall(b, 11, proc(s: ComPtr, r: float32) {.stdcall.})(b, radiusY)
 
-proc rtDrawLine*(rt: ComPtr, a, b: DPoint, brush: ComPtr, w: float32) =
-  vcall(rt, 15, proc(s: ComPtr, a, b: DPoint, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
-    rt, a, b, brush, w, nil)
-proc rtDrawRect*(rt: ComPtr, r: DRect, brush: ComPtr, w: float32) =
-  var rr = r
-  vcall(rt, 16, proc(s: ComPtr, r: ptr DRect, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
-    rt, addr rr, brush, w, nil)
-proc rtFillRect*(rt: ComPtr, r: DRect, brush: ComPtr) =
-  var rr = r
-  vcall(rt, 17, proc(s: ComPtr, r: ptr DRect, br: ComPtr) {.stdcall.})(rt, addr rr, brush)
-proc rtDrawRound*(rt: ComPtr, r: DRect, rad: float32, brush: ComPtr, w: float32) =
-  var rr = DRoundRect(rc: r, rx: rad, ry: rad)
-  vcall(rt, 18, proc(s: ComPtr, r: ptr DRoundRect, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
-    rt, addr rr, brush, w, nil)
-proc rtFillRound*(rt: ComPtr, r: DRect, rad: float32, brush: ComPtr) =
-  var rr = DRoundRect(rc: r, rx: rad, ry: rad)
-  vcall(rt, 19, proc(s: ComPtr, r: ptr DRoundRect, br: ComPtr) {.stdcall.})(rt, addr rr, brush)
-proc rtDrawEllipse*(rt: ComPtr, c: DPoint, rx, ry: float32, brush: ComPtr, w: float32) =
-  var e = DEllipse(c: c, rx: rx, ry: ry)
-  vcall(rt, 20, proc(s: ComPtr, e: ptr DEllipse, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
-    rt, addr e, brush, w, nil)
-proc rtFillEllipse*(rt: ComPtr, c: DPoint, rx, ry: float32, brush: ComPtr) =
-  var e = DEllipse(c: c, rx: rx, ry: ry)
-  vcall(rt, 21, proc(s: ComPtr, e: ptr DEllipse, br: ComPtr) {.stdcall.})(rt, addr e, brush)
-proc rtDrawGeometry*(rt: ComPtr, geo, brush: ComPtr, w: float32) =
-  vcall(rt, 22, proc(s: ComPtr, g, b: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
-    rt, geo, brush, w, nil)
-proc rtDrawBitmap*(rt: ComPtr, bmp: ComPtr, dst: DRect, opacity: float32, src: DRect) =
-  var d = dst
-  var sr = src
-  vcall(rt, 26, proc(s: ComPtr, b: ComPtr, d: ptr DRect, o: float32, mode: uint32,
-                     sr: ptr DRect) {.stdcall.})(rt, bmp, addr d, opacity, 1, addr sr)
-proc rtDrawText*(rt: ComPtr, text: seq[uint16], fmt: ComPtr, r: DRect, brush: ComPtr, clip: bool) =
+proc rtDrawLine*(renderTarget: ComPtr, a, b: DPoint, brush: ComPtr, w: float32) =
+  vcall(renderTarget, 15, proc(s: ComPtr, a, b: DPoint, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
+    renderTarget, a, b, brush, w, nil)
+proc rtDrawRect*(renderTarget: ComPtr, right: DRect, brush: ComPtr, w: float32) =
+  var roundedRect = right
+  vcall(renderTarget, 16, proc(s: ComPtr, right: ptr DRect, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
+    renderTarget, addr roundedRect, brush, w, nil)
+proc rtFillRect*(renderTarget: ComPtr, right: DRect, brush: ComPtr) =
+  var roundedRect = right
+  vcall(renderTarget, 17, proc(s: ComPtr, right: ptr DRect, br: ComPtr) {.stdcall.})(renderTarget, addr roundedRect, brush)
+proc rtDrawRound*(renderTarget: ComPtr, right: DRect, rad: float32, brush: ComPtr, w: float32) =
+  var roundedRect = DRoundRect(rc: right, rx: rad, ry: rad)
+  vcall(renderTarget, 18, proc(s: ComPtr, right: ptr DRoundRect, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
+    renderTarget, addr roundedRect, brush, w, nil)
+proc rtFillRound*(renderTarget: ComPtr, right: DRect, rad: float32, brush: ComPtr) =
+  var roundedRect = DRoundRect(rc: right, rx: rad, ry: rad)
+  vcall(renderTarget, 19, proc(s: ComPtr, right: ptr DRoundRect, br: ComPtr) {.stdcall.})(renderTarget, addr roundedRect, brush)
+proc rtDrawEllipse*(renderTarget: ComPtr, c: DPoint, radiusX, radiusY: float32, brush: ComPtr, w: float32) =
+  var ellipse = DEllipse(c: c, rx: radiusX, ry: radiusY)
+  vcall(renderTarget, 20, proc(s: ComPtr, ellipse: ptr DEllipse, br: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
+    renderTarget, addr ellipse, brush, w, nil)
+proc rtFillEllipse*(renderTarget: ComPtr, c: DPoint, radiusX, radiusY: float32, brush: ComPtr) =
+  var ellipse = DEllipse(c: c, rx: radiusX, ry: radiusY)
+  vcall(renderTarget, 21, proc(s: ComPtr, ellipse: ptr DEllipse, br: ComPtr) {.stdcall.})(renderTarget, addr ellipse, brush)
+proc rtDrawGeometry*(renderTarget: ComPtr, geo, brush: ComPtr, w: float32) =
+  vcall(renderTarget, 22, proc(s: ComPtr, g, b: ComPtr, w: float32, st: ComPtr) {.stdcall.})(
+    renderTarget, geo, brush, w, nil)
+proc rtDrawBitmap*(renderTarget: ComPtr, bmp: ComPtr, dst: DRect, opacity: float32, src: DRect) =
+  var destination = dst
+  var source = src
+  vcall(renderTarget, 26, proc(s: ComPtr, b: ComPtr, d: ptr DRect, o: float32, mode: uint32,
+                     source: ptr DRect) {.stdcall.})(renderTarget, bmp, addr destination, opacity, 1, addr source)
+proc rtDrawText*(renderTarget: ComPtr, text: seq[uint16], fmt: ComPtr, right: DRect, brush: ComPtr, clip: bool) =
   if text.len <= 1: return
-  var rr = r
-  vcall(rt, 27, proc(s: ComPtr, t: pointer, n: uint32, f: ComPtr, r: ptr DRect, b: ComPtr,
+  var roundedRect = right
+  vcall(renderTarget, 27, proc(s: ComPtr, t: pointer, n: uint32, f: ComPtr, r: ptr DRect, b: ComPtr,
                      opt, mm: uint32) {.stdcall.})(
-    rt, unsafeAddr text[0], (text.len - 1).uint32, fmt, addr rr, brush, (if clip: 3'u32 else: 0'u32), 0)
-proc rtPushClip*(rt: ComPtr, r: DRect) =
-  var rr = r
-  vcall(rt, 45, proc(s: ComPtr, r: ptr DRect, aa: uint32) {.stdcall.})(rt, addr rr, 0)
-proc rtPopClip*(rt: ComPtr) =
-  vcall(rt, 46, proc(s: ComPtr) {.stdcall.})(rt)
+    renderTarget, unsafeAddr text[0], (text.len - 1).uint32, fmt, addr roundedRect, brush, (if clip: 3'u32 else: 0'u32), 0)
+proc rtPushClip*(renderTarget: ComPtr, right: DRect) =
+  var roundedRect = right
+  vcall(renderTarget, 45, proc(s: ComPtr, right: ptr DRect, aa: uint32) {.stdcall.})(renderTarget, addr roundedRect, 0)
+proc rtPopClip*(renderTarget: ComPtr) =
+  vcall(renderTarget, 46, proc(s: ComPtr) {.stdcall.})(renderTarget)
 
 # ---------------------------------------------------------------- path geometry
 proc geoOpen*(geo: ComPtr, sink: var ComPtr): HResult =
   vcall(geo, 17, proc(s: ComPtr, o: ptr ComPtr): HResult {.stdcall.})(geo, addr sink)
-proc sinkBegin*(sk: ComPtr, p: DPoint, filled: bool) =
-  vcall(sk, 5, proc(s: ComPtr, p: DPoint, f: uint32) {.stdcall.})(sk, p, (if filled: 0'u32 else: 1'u32))
-proc sinkBezier*(sk: ComPtr, a, b, c: DPoint) =
+proc sinkBegin*(sink: ComPtr, p: DPoint, filled: bool) =
+  vcall(sink, 5, proc(s: ComPtr, p: DPoint, f: uint32) {.stdcall.})(sink, p, (if filled: 0'u32 else: 1'u32))
+proc sinkBezier*(sink: ComPtr, a, b, c: DPoint) =
   var seg = DBezier(p1: a, p2: b, p3: c)
-  vcall(sk, 11, proc(s: ComPtr, p: ptr DBezier) {.stdcall.})(sk, addr seg)
-proc sinkEnd*(sk: ComPtr, closed: bool) =
-  vcall(sk, 8, proc(s: ComPtr, f: uint32) {.stdcall.})(sk, (if closed: 1'u32 else: 0'u32))
-proc sinkClose*(sk: ComPtr) =
-  discard vcall(sk, 9, proc(s: ComPtr): HResult {.stdcall.})(sk)
+  vcall(sink, 11, proc(s: ComPtr, p: ptr DBezier) {.stdcall.})(sink, addr seg)
+proc sinkEnd*(sink: ComPtr, closed: bool) =
+  vcall(sink, 8, proc(s: ComPtr, f: uint32) {.stdcall.})(sink, (if closed: 1'u32 else: 0'u32))
+proc sinkClose*(sink: ComPtr) =
+  discard vcall(sink, 9, proc(s: ComPtr): HResult {.stdcall.})(sink)
 
 # ---------------------------------------------------------------- DirectWrite
 proc dwTextFormat*(f: ComPtr, family: string, weight: uint32, size: float32,
@@ -244,20 +244,20 @@ proc wicDecoderFromFile*(f: ComPtr, path: seq[uint16], dec: var ComPtr): HResult
   vcall(f, 3, proc(s: ComPtr, p: pointer, vendor: pointer, access, opt: uint32,
                    o: ptr ComPtr): HResult {.stdcall.})(
     f, unsafeAddr path[0], nil, 0x80000000'u32, 0, addr dec)
-proc wicFrame*(dec: ComPtr, fr: var ComPtr): HResult =
-  vcall(dec, 13, proc(s: ComPtr, i: uint32, o: ptr ComPtr): HResult {.stdcall.})(dec, 0, addr fr)
+proc wicFrame*(dec: ComPtr, frame: var ComPtr): HResult =
+  vcall(dec, 13, proc(s: ComPtr, i: uint32, o: ptr ComPtr): HResult {.stdcall.})(dec, 0, addr frame)
 proc wicSize*(src: ComPtr, w, h: var uint32): HResult =
   vcall(src, 3, proc(s: ComPtr, w, h: ptr uint32): HResult {.stdcall.})(src, addr w, addr h)
-proc wicScaler*(f: ComPtr, sc: var ComPtr): HResult =
-  vcall(f, 11, proc(s: ComPtr, o: ptr ComPtr): HResult {.stdcall.})(f, addr sc)
-proc wicScalerInit*(sc, src: ComPtr, w, h: uint32): HResult =
-  vcall(sc, 8, proc(s: ComPtr, src: ComPtr, w, h, mode: uint32): HResult {.stdcall.})(sc, src, w, h, 3)
+proc wicScaler*(f: ComPtr, scaler: var ComPtr): HResult =
+  vcall(f, 11, proc(s: ComPtr, o: ptr ComPtr): HResult {.stdcall.})(f, addr scaler)
+proc wicScalerInit*(scaler, src: ComPtr, w, h: uint32): HResult =
+  vcall(scaler, 8, proc(s: ComPtr, src: ComPtr, w, h, mode: uint32): HResult {.stdcall.})(scaler, src, w, h, 3)
 proc wicConverter*(f: ComPtr, cv: var ComPtr): HResult =
   vcall(f, 10, proc(s: ComPtr, o: ptr ComPtr): HResult {.stdcall.})(f, addr cv)
-proc wicConverterInit*(cv, src: ComPtr): HResult =
-  var g = GuidWicPBGRA
-  vcall(cv, 8, proc(s: ComPtr, src: ComPtr, fmt: ptr ComGuid, dither: uint32, pal: pointer,
-                    alpha: float64, pt: uint32): HResult {.stdcall.})(cv, src, addr g, 0, nil, 0.0, 0)
+proc wicConverterInit*(wicConverter, src: ComPtr): HResult =
+  var guid = GuidWicPBGRA
+  vcall(wicConverter, 8, proc(s: ComPtr, src: ComPtr, fmt: ptr ComGuid, dither: uint32, pal: pointer,
+                    alpha: float64, pt: uint32): HResult {.stdcall.})(wicConverter, src, addr guid, 0, nil, 0.0, 0)
 proc wicCopyPixels*(src: ComPtr, stride, size: uint32, buf: pointer): HResult =
   vcall(src, 7, proc(s: ComPtr, r: pointer, stride, size: uint32, b: pointer): HResult {.stdcall.})(
     src, nil, stride, size, buf)

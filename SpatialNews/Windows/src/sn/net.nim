@@ -41,31 +41,31 @@ type UrlParts* = object
   path*: string
 
 proc splitUrl*(url: string): UrlParts =
-  var u = url.strip
-  let h = u.find('#')
-  if h >= 0: u = u[0 ..< h]
-  if u.startsWith("https://"):
+  var address = url.strip
+  let h = address.find('#')
+  if h >= 0: address = address[0 ..< h]
+  if address.startsWith("https://"):
     result.https = true
-    u = u[8 .. ^1]
-  elif u.startsWith("http://"):
-    u = u[7 .. ^1]
+    address = address[8 .. ^1]
+  elif address.startsWith("http://"):
+    address = address[7 .. ^1]
   else:
     return
-  var e = u.len
-  for i, c in u:
-    if c in {'/', '?'}:
-      e = i
+  var urlEnd = address.len
+  for i, character in address:
+    if character in {'/', '?'}:
+      urlEnd = i
       break
-  var hostPort = u[0 ..< e]
-  var rest = u[e .. ^1]
+  var hostPort = address[0 ..< urlEnd]
+  var rest = address[urlEnd .. ^1]
   if rest.len == 0 or rest[0] == '?': rest = "/" & rest
   result.path = rest
   result.port = if result.https: 443 else: 80
-  let c = hostPort.rfind(':')
-  if c > 0:
+  let character = hostPort.rfind(':')
+  if character > 0:
     try:
-      result.port = parseInt(hostPort[c + 1 .. ^1])
-      hostPort = hostPort[0 ..< c]
+      result.port = parseInt(hostPort[character + 1 .. ^1])
+      hostPort = hostPort[0 ..< character]
     except ValueError: discard
   result.host = hostPort
 
@@ -74,27 +74,27 @@ proc domainOf*(url: string): string =
   if result.startsWith("www."): result = result[4 .. ^1]
 
 proc resolveUrl*(base, rel: string): string =
-  let r = rel.strip
-  if r.len == 0: return ""
-  if r.startsWith("http://") or r.startsWith("https://"): return r
-  let b = splitUrl(base)
-  if b.host.len == 0: return ""
-  let scheme = if b.https: "https://" else: "http://"
-  if r.startsWith("//"): return (if b.https: "https:" else: "http:") & r
-  let origin = scheme & b.host &
-    (if (b.https and b.port != 443) or (not b.https and b.port != 80): ":" & $b.port else: "")
-  if r.startsWith("/"): return origin & r
-  var dir = b.path
-  let q = dir.find('?')
-  if q >= 0: dir = dir[0 ..< q]
-  let sl = dir.rfind('/')
-  dir = if sl >= 0: dir[0 .. sl] else: "/"
-  origin & dir & r
+  let relative = rel.strip
+  if relative.len == 0: return ""
+  if relative.startsWith("http://") or relative.startsWith("https://"): return relative
+  let baseParts = splitUrl(base)
+  if baseParts.host.len == 0: return ""
+  let scheme = if baseParts.https: "https://" else: "http://"
+  if relative.startsWith("//"): return (if baseParts.https: "https:" else: "http:") & relative
+  let origin = scheme & baseParts.host &
+    (if (baseParts.https and baseParts.port != 443) or (not baseParts.https and baseParts.port != 80): ":" & $baseParts.port else: "")
+  if relative.startsWith("/"): return origin & relative
+  var dir = baseParts.path
+  let queryStart = dir.find('?')
+  if queryStart >= 0: dir = dir[0 ..< queryStart]
+  let slash = dir.rfind('/')
+  dir = if slash >= 0: dir[0 .. slash] else: "/"
+  origin & dir & relative
 
 proc httpGet*(url: string, maxBytes = 4_000_000, timeoutMs = 15000,
               accept = "*/*"): HttpResp =
-  let u = splitUrl(url)
-  if u.host.len == 0:
+  let address = splitUrl(url)
+  if address.host.len == 0:
     result.err = "bad url"
     return
   let agent = toW(UserAgent)
@@ -104,16 +104,16 @@ proc httpGet*(url: string, maxBytes = 4_000_000, timeoutMs = 15000,
     return
   let tmo = timeoutMs.int32
   discard WinHttpSetTimeouts(sess, tmo, tmo, tmo, tmo)
-  let whost = toW(u.host)
-  let conn = WinHttpConnect(sess, unsafeAddr whost[0], u.port.uint16, 0)
+  let whost = toW(address.host)
+  let conn = WinHttpConnect(sess, unsafeAddr whost[0], address.port.uint16, 0)
   if conn == nil:
     result.err = "connect"
     discard WinHttpCloseHandle(sess)
     return
   let verb = toW("GET")
-  let wpath = toW(u.path)
+  let wpath = toW(address.path)
   let req = WinHttpOpenRequest(conn, unsafeAddr verb[0], unsafeAddr wpath[0], nil, nil, nil,
-                               if u.https: 0x00800000'u32 else: 0'u32)
+                               if address.https: 0x00800000'u32 else: 0'u32)
   if req == nil:
     result.err = "open request"
     discard WinHttpCloseHandle(conn)
@@ -128,16 +128,16 @@ proc httpGet*(url: string, maxBytes = 4_000_000, timeoutMs = 15000,
       result.err = "request failed"
     else:
       var status = 0'u32
-      var sz = 4'u32
-      discard WinHttpQueryHeaders(req, 19'u32 or 0x20000000'u32, nil, addr status, addr sz, nil)
+      var size = 4'u32
+      discard WinHttpQueryHeaders(req, 19'u32 or 0x20000000'u32, nil, addr status, addr size, nil)
       result.status = status.int
       var buf = newString(32768)
       while result.body.len < maxBytes:
         var got = 0'u32
         if WinHttpReadData(req, addr buf[0], buf.len.uint32, addr got) == 0 or got == 0: break
-        let o = result.body.len
-        result.body.setLen(o + got.int)
-        copyMem(addr result.body[o], addr buf[0], got.int)
+        let oldLength = result.body.len
+        result.body.setLen(oldLength + got.int)
+        copyMem(addr result.body[oldLength], addr buf[0], got.int)
       result.ok = status >= 200 and status < 300
       if not result.ok: result.err = "http " & $status
   finally:

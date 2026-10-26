@@ -14,8 +14,8 @@ proc feedsPath(): string = getAppDir() / "feeds.txt"
 proc feedDaemonNever*(): bool =
   ## `feedDaemon=never` anywhere in feeds.txt (e.g. as a comment line) keeps SpatialNews off the feeddaemon.
   try:
-    for l in lines(feedsPath()):
-      if l.strip.replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
+    for line in lines(feedsPath()):
+      if line.strip.replace(" ", "").toLowerAscii.endsWith("feeddaemon=never"): return true
   except IOError: discard
 
 proc groupRows*(rows: seq[DbArticle]): OrderedTable[string, seq[RawItem]] =
@@ -24,35 +24,35 @@ proc groupRows*(rows: seq[DbArticle]): OrderedTable[string, seq[RawItem]] =
   for row in rows:
     if row.title.len > 0 and row.url.len > 0: byFeed.mgetOrPut(row.feedUrl, @[]).add row
   for url, list in byFeed.mpairs:
-    list.sort(proc (a, b: DbArticle): int = cmp(b.publishedAt, a.publishedAt))
+    list.sort(proc (left, right: DbArticle): int = cmp(right.publishedAt, left.publishedAt))
     for row in list:
       result.mgetOrPut(url, @[]).add RawItem(title: row.title, link: row.url, desc: row.summary,
                                              content: row.content, image: row.imageUrl, published: row.publishedAt)
 
 proc toEntries*(feeds: seq[FeedDef]): seq[FeedEntry] =
-  for f in feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: true)
+  for feed in feeds: result.add FeedEntry(url: feed.url, name: feed.name, enabled: true)
 
 proc hostName(url: string): string =
   var h = url
-  let p = h.find("://")
-  if p >= 0: h = h[p + 3 .. ^1]
+  let schemeEnd = h.find("://")
+  if schemeEnd >= 0: h = h[schemeEnd + 3 .. ^1]
   h.split({'/', '?', ':'})[0]
 
 proc newDaemonFeeds*(feeds: seq[FeedDef], list: seq[FeedEntry]): seq[FeedDef] =
   ## Enabled feeds the daemon holds and feeds.txt lacks (category News).
-  for e in list:
-    if not e.enabled: continue
+  for entry in list:
+    if not entry.enabled: continue
     var known = false
-    for f in feeds:
-      if f.url == e.url: known = true
+    for feed in feeds:
+      if feed.url == entry.url: known = true
     if not known:
-      result.add FeedDef(name: (if e.name.len > 0: e.name else: hostName(e.url)), category: "News", url: e.url)
+      result.add FeedDef(name: (if entry.name.len > 0: entry.name else: hostName(entry.url)), category: "News", url: entry.url)
 
 proc appendFeeds*(added: seq[FeedDef]) =
-  var s = ""
-  for f in added: s.add f.name.replace("|", "/") & "|" & f.category & "|" & f.url & "\n"
+  var text = ""
+  for feed in added: text.add feed.name.replace("|", "/") & "|" & feed.category & "|" & feed.url & "\n"
   try:
-    let fh = open(feedsPath(), fmAppend)
-    defer: fh.close()
-    fh.write s
+    let file = open(feedsPath(), fmAppend)
+    defer: file.close()
+    file.write text
   except IOError: discard

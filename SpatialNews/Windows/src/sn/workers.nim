@@ -22,7 +22,7 @@ type
     id*: string
     img*: ImageData
 
-proc PostMessageW(h: pointer, msg: uint32, wp: uint, lp: int): int32
+proc PostMessageW(h: pointer, msg: uint32, wParam: uint, lParam: int): int32
   {.stdcall, dynlib: "user32.dll", importc.}
 
 var
@@ -40,24 +40,24 @@ proc extractOg(html, base: string): string =
   let low = html.toLowerAscii
   var fallback = ""
   while true:
-    let o = low.find("<meta", pos)
-    if o < 0: break
-    let e = html.find('>', o)
-    if e < 0: break
-    let tag = html[o .. e]
-    let lt = low[o .. e]
-    if "og:image" in lt or "twitter:image" in lt:
-      if "og:image:" notin lt and "twitter:image:" notin lt:
-        let c = attrOf(tag, "content")
-        if c.len > 0:
-          if "og:image" in lt: return resolveUrl(base, decodeEntities(c))
-          if fallback.len == 0: fallback = resolveUrl(base, decodeEntities(c))
-    pos = e
+    let metaStart = low.find("<meta", pos)
+    if metaStart < 0: break
+    let tagEnd = html.find('>', metaStart)
+    if tagEnd < 0: break
+    let tag = html[metaStart .. tagEnd]
+    let lowerTag = low[metaStart .. tagEnd]
+    if "og:image" in lowerTag or "twitter:image" in lowerTag:
+      if "og:image:" notin lowerTag and "twitter:image:" notin lowerTag:
+        let content = attrOf(tag, "content")
+        if content.len > 0:
+          if "og:image" in lowerTag: return resolveUrl(base, decodeEntities(content))
+          if fallback.len == 0: fallback = resolveUrl(base, decodeEntities(content))
+    pos = tagEnd
   fallback
 
-proc push[T](q: var seq[T], v: sink T, msg: uint32) =
+proc push[T](queue: var seq[T], value: sink T, msg: uint32) =
   acquire(gLock)
-  q.add v
+  queue.add value
   release(gLock)
   discard PostMessageW(gHwnd, msg, 0, 0)
 
@@ -66,35 +66,35 @@ proc workerMain(id: int) {.thread.} =
     workerComInit()
     while true:
       var kind = 0
-      var fj: FeedDef
-      var ij: ImageJob
+      var feedJob: FeedDef
+      var imageJob: ImageJob
       acquire(gLock)
       while gFeedJobs.len == 0 and gImgJobs.len == 0: wait(gCond, gLock)
       if gFeedJobs.len > 0:
-        fj = gFeedJobs[0]
+        feedJob = gFeedJobs[0]
         gFeedJobs.delete(0)
         kind = 1
       else:
-        ij = gImgJobs[0]
+        imageJob = gImgJobs[0]
         gImgJobs.delete(0)
         kind = 2
       release(gLock)
       if kind == 1:
-        var res = FeedResult(feed: fj)
-        let r = fetchFeed(fj.url)
-        res.ok = r.ok
-        res.items = r.items
-        res.err = r.err
+        var res = FeedResult(feed: feedJob)
+        let fetched = fetchFeed(feedJob.url)
+        res.ok = fetched.ok
+        res.items = fetched.items
+        res.err = fetched.err
         push(gFeedRes, res, WmFeedDone)
       else:
-        var res = ImageResult(id: ij.id)
-        var url = ij.imageUrl
-        if url.len == 0 and ij.pageUrl.len > 0:
-          let h = httpGet(ij.pageUrl, 300_000, 10000, "text/html")
-          if h.body.len > 0: url = extractOg(h.body, ij.pageUrl)
+        var res = ImageResult(id: imageJob.id)
+        var url = imageJob.imageUrl
+        if url.len == 0 and imageJob.pageUrl.len > 0:
+          let h = httpGet(imageJob.pageUrl, 300_000, 10000, "text/html")
+          if h.body.len > 0: url = extractOg(h.body, imageJob.pageUrl)
         if url.len > 0:
-          let r = httpGet(url, 3_000_000, 12000, "image/*")
-          if r.ok: res.img = decodeImage(r.body)
+          let fetched = httpGet(url, 3_000_000, 12000, "image/*")
+          if fetched.ok: res.img = decodeImage(fetched.body)
         push(gImgRes, res, WmImageDone)
 
 proc initWorkers*(hwnd: pointer) =
@@ -106,7 +106,7 @@ proc initWorkers*(hwnd: pointer) =
 
 proc queueFeeds*(feeds: seq[FeedDef]) =
   acquire(gLock)
-  for f in feeds: gFeedJobs.add f
+  for feed in feeds: gFeedJobs.add feed
   release(gLock)
   for _ in feeds: signal(gCond)
 
