@@ -12,7 +12,7 @@ proc brushColors*(palette: Palette): array[Brush, ColorF] =
 import glassui/palette as glassPalette
 
 proc dialogPalette(): GlassPalette =
-  let p = resolvePalette()
-  GlassPalette(bg: p.bg, text: p.text, muted: p.muted, accent: p.accent, hot: p.hot, dark: p.dark, tintAlpha: p.tintAlpha)
+  let currentPalette = resolvePalette()
+  GlassPalette(bg: currentPalette.bg, text: currentPalette.text, muted: currentPalette.muted, accent: currentPalette.accent, hot: currentPalette.hot, dark: currentPalette.dark, tintAlpha: currentPalette.tintAlpha)
 
 setPaletteProvider(dialogPalette)

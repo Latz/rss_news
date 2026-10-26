@@ -35,12 +35,12 @@ proc setColor(canvas: CairoCanvas, brush: Brush) =
                         (spec.rgb and 0xFF).float / 255, spec.alpha)
 
 proc roundedPath(cairoContext: pointer, left, top, right, bottom, radius: float32) =
-  let r = max(0'f32, min(radius, min((right - left) / 2, (bottom - top) / 2)))
+  let cornerRadius = max(0'f32, min(radius, min((right - left) / 2, (bottom - top) / 2)))
   cairo_new_sub_path(cairoContext)
-  cairo_arc(cairoContext, right - r, top + r, r, -PI / 2, 0)
-  cairo_arc(cairoContext, right - r, bottom - r, r, 0, PI / 2)
-  cairo_arc(cairoContext, left + r, bottom - r, r, PI / 2, PI)
-  cairo_arc(cairoContext, left + r, top + r, r, PI, 3 * PI / 2)
+  cairo_arc(cairoContext, right - cornerRadius, top + cornerRadius, cornerRadius, -PI / 2, 0)
+  cairo_arc(cairoContext, right - cornerRadius, bottom - cornerRadius, cornerRadius, 0, PI / 2)
+  cairo_arc(cairoContext, left + cornerRadius, bottom - cornerRadius, cornerRadius, PI / 2, PI)
+  cairo_arc(cairoContext, left + cornerRadius, top + cornerRadius, cornerRadius, PI, 3 * PI / 2)
   cairo_close_path(cairoContext)
 
 # ---------------------------------------------------------------- primitives of the board view
@@ -208,11 +208,11 @@ proc decodeImageFile*(path: string, boxWidth, boxHeight: int32): DecodedImage =
   var pixels = newSeq[byte](scaledWidth * scaledHeight * 4)
   for row in 0 ..< scaledHeight:
     for column in 0 ..< scaledWidth:
-      let at = row * stride + column * channels
-      let alpha = if channels >= 4: source[at + 3].int else: 255
+      let pixelOffset = row * stride + column * channels
+      let alpha = if channels >= 4: source[pixelOffset + 3].int else: 255
       let target = (row * scaledWidth + column) * 4
-      pixels[target] = byte((source[at + 2].int * alpha + 127) div 255)       # B
-      pixels[target + 1] = byte((source[at + 1].int * alpha + 127) div 255)   # G
-      pixels[target + 2] = byte((source[at].int * alpha + 127) div 255)       # R
+      pixels[target] = byte((source[pixelOffset + 2].int * alpha + 127) div 255)       # B
+      pixels[target + 1] = byte((source[pixelOffset + 1].int * alpha + 127) div 255)   # G
+      pixels[target + 2] = byte((source[pixelOffset].int * alpha + 127) div 255)       # R
       pixels[target + 3] = byte(alpha)
   DecodedImage(width: scaledWidth, height: scaledHeight, pixels: pixels)

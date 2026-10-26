@@ -149,14 +149,14 @@ proc feedTexts(): FeedTexts =
             minutesLabel: tr("Refresh every (min, 0 = default)"), weightLabel: tr("Weight"))
 
 proc feedRows(feeds: seq[FeedDef]): seq[FeedRow] =
-  for f in feeds:
-    result.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled,
-                       refreshMinutes: f.refreshMinutes, weight: f.weight)
+  for feed in feeds:
+    result.add FeedRow(url: feed.url, name: feed.name, category: feed.category, enabled: feed.enabled,
+                       refreshMinutes: feed.refreshMinutes, weight: feed.weight)
 
 proc feedDefs(rows: seq[FeedRow]): seq[FeedDef] =
-  for r in rows:
-    result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled,
-                       refreshMinutes: r.refreshMinutes, weight: r.weight)
+  for row in rows:
+    result.add FeedDef(url: row.url, name: row.name, category: row.category, enabled: row.enabled,
+                       refreshMinutes: row.refreshMinutes, weight: row.weight)
 
 proc drawAiTab(dialog: GlassDialog) =
   if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):

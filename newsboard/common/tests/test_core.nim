@@ -33,18 +33,18 @@ suite "store":
     var board: seq[Headline]
     var seen = initTable[string, int64]()
     let feeds = FeedsConfig(feeds: @[FeedDef(url: "f", name: "Name", category: "Umwelt", enabled: true)])
-    let a = hl("A", "http://a")
-    check mergeNew(board, @[a, hl("B", "http://b")], seen, feeds).len == 2
+    let articleA = hl("A", "http://a")
+    check mergeNew(board, @[articleA, hl("B", "http://b")], seen, feeds).len == 2
     check board[0].feedTitle == "Name" and board[0].category == "Energie"   # not overwritten with the feed's category (the AI assigns them)
-    check mergeNew(board, @[a, hl("C", "http://c")], seen, feeds).len == 1
+    check mergeNew(board, @[articleA, hl("C", "http://c")], seen, feeds).len == 1
     # aged out of the cache but still in `seen`: not resurrected
     var small: seq[Headline]
-    check mergeNew(small, @[a], seen, feeds).len == 0
+    check mergeNew(small, @[articleA], seen, feeds).len == 0
   test "seen trimming keeps newest":
-    var s = initTable[string, int64]()
-    for i in 0 ..< 10: s["k" & $i] = i
-    let t = trimSeen(s, 3)
-    check t.len == 3 and "k9" in t and "k0" notin t
+    var seen = initTable[string, int64]()
+    for i in 0 ..< 10: seen["k" & $i] = i
+    let trimmed = trimSeen(seen, 3)
+    check trimmed.len == 3 and "k9" in trimmed and "k0" notin trimmed
   test "article json roundtrip":
     var h = hl("T", "http://t", 7)
     h.aiDone = true; h.aiSummary = "kurz"
@@ -94,11 +94,11 @@ suite "ai":
                           ("d", "Spiegel", "Umwelt"), ("e", "Heise", "")]:
       var h = hl(t, t, cat = cat); h.feedTitle = src
       recordClick(clicks, h)
-    let st = clickStats(clicks)
-    check st.total == 5
-    check st.categories.mapIt(it.name) == @["Energie", "Umwelt"]
-    check st.sources.mapIt(it.name) == @["Heise", "Spiegel"]
-    check abs(st.categories[0].n - 3.0) < 0.01 and abs(st.sources[1].n - 2.0) < 0.01   # all clicks are fresh
+    let stats = clickStats(clicks)
+    check stats.total == 5
+    check stats.categories.mapIt(it.name) == @["Energie", "Umwelt"]
+    check stats.sources.mapIt(it.name) == @["Heise", "Spiegel"]
+    check abs(stats.categories[0].n - 3.0) < 0.01 and abs(stats.sources[1].n - 2.0) < 0.01   # all clicks are fresh
   test "click weight halves every half-life, newer interests win":
     let now = getTime()
     check abs(clickWeight(now.toUnix(), now.toUnix()) - 1.0) < 1e-9
@@ -109,9 +109,9 @@ suite "ai":
                    ClickEntry(title: "o1", source: "B", category: "Alt", time: now.toUnix() - 60 * 86400),
                    ClickEntry(title: "o2", source: "B", category: "Alt", time: now.toUnix() - 60 * 86400),
                    ClickEntry(title: "o3", source: "B", category: "Alt", time: now.toUnix() - 60 * 86400)]
-    let st = clickStats(clicks, now, 14.0)
-    check st.categories[0].name == "Neu"   # 1 fresh click beats 3 clicks from two months ago
-    check st.total == 4
+    let stats = clickStats(clicks, now, 14.0)
+    check stats.categories[0].name == "Neu"   # 1 fresh click beats 3 clicks from two months ago
+    check stats.total == 4
   test "click statistics go into the prompt, only with enough clicks":
     let items = toAiItems(@[hl("Titel", "l")])
     let stats = ClickStats(total: 20, categories: @[(name: "Energie", n: 7.26), (name: "Umwelt", n: 3.0)],
@@ -135,11 +135,11 @@ suite "ai":
     let sys = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))["messages"][0]["content"].getStr()
     check "Penalty" in sys and "s -2" in sys and "clickbait" in sys and "opinion pieces" in sys and "without substance" in sys
   test "source codes: one per distinct name, legend once, long names not repeated":
-    var a = hl("Eins", "1"); a.feedTitle = "Deutschlandfunk"
-    var b = hl("Zwei", "2"); b.feedTitle = "Spiegel"
-    var c = hl("Drei", "3"); c.feedTitle = "Deutschlandfunk"
-    var d = hl("Vier", "4"); d.feedTitle = ""
-    let items = toAiItems(@[a, b, c, d])
+    var articleA = hl("Eins", "1"); articleA.feedTitle = "Deutschlandfunk"
+    var articleB = hl("Zwei", "2"); articleB.feedTitle = "Spiegel"
+    var articleC = hl("Drei", "3"); articleC.feedTitle = "Deutschlandfunk"
+    var articleD = hl("Vier", "4"); articleD.feedTitle = ""
+    let items = toAiItems(@[articleA, articleB, articleC, articleD])
     let user = parseJson(buildRequestBody(items, cats, "m"))["messages"][1]["content"].getStr()
     check "Sources: S1=Deutschlandfunk, S2=Spiegel\n" in user
     check user.count("Deutschlandfunk") == 1 and user.count("Spiegel") == 1
@@ -150,9 +150,9 @@ suite "ai":
       {"i": 2, "c": "Quatsch", "s": 5, "u": "y"},
       {"i": 9, "c": "Energie", "s": 5, "u": "z"}]})
     let resp = $(%*{"choices": [{"message": {"content": content}}]})
-    let o = parseAiResponse(resp, @[1, 2], cats)
-    check o.ok and o.ratings.len == 2
-    check o.ratings[0].score == 10 and o.ratings[0].category == "Energie" and o.ratings[1].category == "Quatsch"
+    let outcome = parseAiResponse(resp, @[1, 2], cats)
+    check outcome.ok and outcome.ratings.len == 2
+    check outcome.ratings[0].score == 10 and outcome.ratings[0].category == "Energie" and outcome.ratings[1].category == "Quatsch"
   test "garbage / error / refusal -> not ok":
     check not parseAiResponse("not json", @[1], cats).ok
     check not parseAiResponse("""{"error":{"message":"bad key"}}""", @[1], cats).ok
@@ -174,9 +174,9 @@ suite "layout":
   let board = @[hl("old important", "1", 9, 30), hl("fresh low", "2", 2, 1), hl("fresh high", "3", 8, 2),
                 hl("other cat", "4", 10, 1, "Umwelt")]
   test "hero = highest score within age window":
-    let v = selectView(board, AllTab, 24 * 3600, 6)
-    check v.hero == 3
-    check v.rows.len == 3
+    let view = selectView(board, AllTab, 24 * 3600, 6)
+    check view.hero == 3
+    check view.rows.len == 3
     check selectView(board, "Energie", 24 * 3600, 6).hero == 2
   test "no ai scores -> newest; stale -> newest anyway":
     let raw = @[hl("a", "1", 0, 5), hl("b", "2", 0, 1)]
@@ -187,12 +187,12 @@ suite "layout":
     var many: seq[Headline]
     for i in 0 ..< 10: many.add(hl("a" & $i, "a" & $i, 0, 1))
     for i in 0 ..< 3:
-      var o = hl("b" & $i, "b" & $i, 0, 5); o.feedUrl = "other"; many.add(o)
-    let v = selectView(many, AllTab, 86400, 6)
+      var other = hl("b" & $i, "b" & $i, 0, 5); other.feedUrl = "other"; many.add(other)
+    let view = selectView(many, AllTab, 86400, 6)
     var fromOther = 0
-    for i in v.rows:
+    for i in view.rows:
       if many[i].feedUrl == "other": inc fromOther
-    check fromOther == 2 and v.rows.len == 6
+    check fromOther == 2 and view.rows.len == 6
   test "rows capped":
     var many: seq[Headline]
     for i in 0 ..< 20: many.add(hl("t" & $i, $i))
@@ -205,20 +205,20 @@ suite "layout":
     var board = @[topic("Hero", "Politik", 9, 1), topic("Tech", "Technik", 5, 1)]
     for i in 0 ..< 4: board.add(topic("Pol" & $i, "Politik", 6, 2))
     board.add(topic("Sport", "Sport", 2, 2))
-    let v = selectView(board, AllTab, 24 * 3600, 3)
-    check v.hero == 0
-    check 1 in v.rows                    # Technik (5) beats a 4th-ranked Politik (6) because the topic is new...
-    check 6 notin v.rows                 # ...but Sport (2) is too much lower than Politik to be preferred
+    let view = selectView(board, AllTab, 24 * 3600, 3)
+    check view.hero == 0
+    check 1 in view.rows                    # Technik (5) beats a 4th-ranked Politik (6) because the topic is new...
+    check 6 notin view.rows                 # ...but Sport (2) is too much lower than Politik to be preferred
     var board2 = board
     board2[1].score = 2                  # Technik now clearly less important: no variety bonus can save it
     check 1 notin selectView(board2, AllTab, 24 * 3600, 3).rows
   test "no AI scores: topics still alternate":
     var board: seq[Headline]
     for i in 0 ..< 4:
-      var a = hl("a" & $i, "a" & $i, 0, 1 + i, "Politik"); a.feedUrl = "fa" & $i; board.add(a)
-    var t = hl("t", "t", 0, 6, "Technik"); t.feedUrl = "ft"; board.add(t)
-    let v = selectView(board, AllTab, 24 * 3600, 2)
-    check 4 in v.rows                    # the older Technik article makes it in next to the newest Politik ones
+      var articleA = hl("a" & $i, "a" & $i, 0, 1 + i, "Politik"); articleA.feedUrl = "fa" & $i; board.add(articleA)
+    var techStory = hl("t", "t", 0, 6, "Technik"); techStory.feedUrl = "ft"; board.add(techStory)
+    let view = selectView(board, AllTab, 24 * 3600, 2)
+    check 4 in view.rows                    # the older Technik article makes it in next to the newest Politik ones
   test "timeAdjust: fresh bonus, stale penalty, timeless exempt":
     check timeAdjust(2 * 3600, false) == FreshBonus
     check timeAdjust(12 * 3600, false) == 0
@@ -236,8 +236,8 @@ suite "layout":
     board[0].timeless = true
     check selectView(board, AllTab, week, 3).hero == 0           # 9 vs 8
     let old4 = @[rated("alt4", 4, 30), rated("frisch5", 5, 3)]
-    let v = selectView(old4, AllTab, week, 3, minScore = 3)      # 4-2=2 < 3 hidden, 5+1=6 shown
-    check v.hidden == 1 and v.hero == 1
+    let view = selectView(old4, AllTab, week, 3, minScore = 3)      # 4-2=2 < 3 hidden, 5+1=6 shown
+    check view.hidden == 1 and view.hero == 1
     check selectView(@[rated("x", 10, 1)], AllTab, week, 3).info[0].effScore == 10   # clamped
   test "hero: hours-old story yields to a fresh one of similar score; clearly higher / timeless stays":
     proc rated(title: string, score, ageH: int): Headline =
@@ -269,15 +269,15 @@ suite "layout":
     let now = getTime()
     let pinned = HeroLock(key: "a", since: now - initDuration(hours = 1))
     let expired = HeroLock(key: "a", since: now - initDuration(hours = 4))
-    let a = rated("a", 6, 2)                                  # effective 7 (fresh bonus)
-    check headlineKey(a) == "a"
-    let slightlyBetter = @[a, rated("b", 7, 1)]               # effective 8
+    let ratedStory = rated("a", 6, 2)                                  # effective 7 (fresh bonus)
+    check headlineKey(ratedStory) == "a"
+    let slightlyBetter = @[ratedStory, rated("b", 7, 1)]               # effective 8
     check selectView(slightlyBetter, AllTab, week, 3, now).hero == 1                       # no lock: flips
     check selectView(slightlyBetter, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).hero == 0
     check selectView(slightlyBetter, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).heroKey == "a"
     check selectView(slightlyBetter, AllTab, week, 3, now, lock = expired, holdSeconds = hold).hero == 1
     check selectView(slightlyBetter, AllTab, week, 3, now, lock = pinned, holdSeconds = 0).hero == 1   # off
-    let breaking = @[a, rated("c", 9, 1)]                     # effective 10 = break score
+    let breaking = @[ratedStory, rated("c", 9, 1)]                     # effective 10 = break score
     check selectView(breaking, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).hero == 1
     let bothTop = @[rated("a", 9, 2), rated("c", 9, 1)]       # 10 vs 10: no flicker
     check selectView(bothTop, AllTab, week, 3, now, lock = pinned, holdSeconds = hold).hero == 0
@@ -301,20 +301,20 @@ suite "story clustering":
   test "schema and prompt: story_ref/headline always, reasoning only on request, known context block":
     let items = toAiItems(@[hl("Titel", "l")])
     let known = @[AiItem(id: 1001, source: "Zeit", age: "2 h ago", title: "Bekannte Meldung")]
-    let off = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), known, false))
-    let props = off["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
+    let reasoningOff = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), known, false))
+    let props = reasoningOff["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
     check props["properties"].hasKey("r") and props["properties"].hasKey("h")
     check not props["properties"].hasKey("w")
     check "w" notin props["required"].getElems().mapIt(it.getStr())
-    let user = off["messages"][1]["content"].getStr()
+    let user = reasoningOff["messages"][1]["content"].getStr()
     check "1001|S2|2 h ago|Bekannte Meldung" in user and "New:" in user
     check "Sources: S1=Src, S2=Zeit" in user
-    check "story_ref" in off["messages"][0]["content"].getStr()
-    check "reasoning" notin off["messages"][0]["content"].getStr()
-    let on = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), @[], true))
-    check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"].hasKey("w")
-    check "reasoning" in on["messages"][0]["content"].getStr()
-    check "Bereits bekannte" notin on["messages"][1]["content"].getStr()
+    check "story_ref" in reasoningOff["messages"][0]["content"].getStr()
+    check "reasoning" notin reasoningOff["messages"][0]["content"].getStr()
+    let reasoningOn = parseJson(buildRequestBody(items, cats, "m", "", ClickStats(), @[], true))
+    check reasoningOn["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["properties"].hasKey("w")
+    check "reasoning" in reasoningOn["messages"][0]["content"].getStr()
+    check "Bereits bekannte" notin reasoningOn["messages"][1]["content"].getStr()
 
   test "parse: headline, reasoning, story_ref validated":
     let content = $(%*{"items": [
@@ -323,10 +323,10 @@ suite "story clustering":
       {"i": 2, "c": "Energie", "s": 5, "u": "b", "r": 77,
        "h": "", "w": ""}]})
     let resp = $(%*{"choices": [{"message": {"content": content}}]})
-    let o = parseAiResponse(resp, @[1, 2], cats, @[1001])
-    check o.ok and o.ratings[0].storyRef == 1001 and o.ratings[0].headline == "Neutrale Ueberschrift"
-    check o.ratings[0].reasoning == "weil"
-    check o.ratings[1].storyRef == 0   # unknown reference is dropped
+    let outcome = parseAiResponse(resp, @[1, 2], cats, @[1001])
+    check outcome.ok and outcome.ratings[0].storyRef == 1001 and outcome.ratings[0].headline == "Neutrale Ueberschrift"
+    check outcome.ratings[0].reasoning == "weil"
+    check outcome.ratings[1].storyRef == 0   # unknown reference is dropped
 
   test "knownContext: rated recent leads only, not the batch":
     var board = @[art("neu", "n", "A"), art("lead", "l1", "B", 7, 2, true), art("alt", "l2", "C", 7, 48, true),
@@ -365,12 +365,12 @@ suite "story clustering":
                   art("Solo", "s", "C", 7, 3, true), art("Rauschen", "r", "D", 2, 1, true),
                   art("Unbewertet", "u", "E", 0, 1, false)]
     board[1].clusterOf = headlineKey(board[0])
-    let v = selectView(board, AllTab, 24 * 3600, 6)
-    check 1 notin v.rows and v.hero != 1                    # the member is folded away
-    check v.info[0].others == @["B"] and v.info[0].members == 2
-    check v.info[0].effScore == 8                           # 6 + one extra source + fresh bonus
-    check v.hero == 2 or v.hero == 0                        # tie between Lead(7) and Solo(7): newer story wins
-    check v.info[v.hero].effScore == 8
+    let view = selectView(board, AllTab, 24 * 3600, 6)
+    check 1 notin view.rows and view.hero != 1                    # the member is folded away
+    check view.info[0].others == @["B"] and view.info[0].members == 2
+    check view.info[0].effScore == 8                           # 6 + one extra source + fresh bonus
+    check view.hero == 2 or view.hero == 0                        # tie between Lead(7) and Solo(7): newer story wins
+    check view.info[view.hero].effScore == 8
     let hidden = selectView(board, AllTab, 24 * 3600, 6, minScore = 5)
     check hidden.hidden == 1 and 3 notin hidden.rows and hidden.hero != 3
     check 4 in hidden.rows or hidden.hero == 4              # unrated is never hidden
@@ -409,32 +409,32 @@ suite "cross-coverage and content types":
   test "independent = different publisher: two feeds of one publisher count once, three publishers give +2":
     var board = @[story("Lead", "a.de"), story("Zweit", "www.a.de"), story("Dritt", "b.de"), story("Viert", "c.de")]
     board[1].clusterOf = headlineKey(board[0])
-    var v = selectView(board, AllTab, 7 * 24 * 3600, 6)
-    check v.info[0].others.len == 0 and v.info[0].members == 2    # same publisher: no cross-coverage
-    check v.info[0].effScore == 6
+    var view = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check view.info[0].others.len == 0 and view.info[0].members == 2    # same publisher: no cross-coverage
+    check view.info[0].effScore == 6
     board[2].clusterOf = headlineKey(board[0])
-    v = selectView(board, AllTab, 7 * 24 * 3600, 6)
-    check v.info[0].others == @["Dritt"] and v.info[0].effScore == 7
+    view = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check view.info[0].others == @["Dritt"] and view.info[0].effScore == 7
     board[3].clusterOf = headlineKey(board[0])
-    v = selectView(board, AllTab, 7 * 24 * 3600, 6)
-    check v.info[0].others.len == 2 and v.info[0].effScore == 8   # 3 independent publishers: +2
+    view = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check view.info[0].others.len == 2 and view.info[0].effScore == 8   # 3 independent publishers: +2
 
   test "content types: sponsored hidden, roundup capped, breaking/analysis preferred":
     let week = 7 * 24 * 3600
     var board = @[story("Werbung", "ad.de", 9, 10, "sponsored"), story("Rueckblick", "r.de", 9, 10, "roundup"),
                   story("Eilmeldung", "e.de", 5, 10, "breaking"), story("Analyse", "t.de", 5, 10, "analysis"),
                   story("Normal", "n.de", 5, 10, "standard"), story("Alt-unklassifiziert", "u.de", 5, 10, "")]
-    let v = selectView(board, AllTab, week, 6)
-    check v.hidden == 1 and v.hero != 0 and 0 notin v.rows         # sponsored is gone even with minScore 0
+    let view = selectView(board, AllTab, week, 6)
+    check view.hidden == 1 and view.hero != 0 and 0 notin view.rows         # sponsored is gone even with minScore 0
     check selectView(board, AllTab, week, 6, minScore = 0).hidden == 1
-    var all = v.rows
-    all.add(v.hero)
+    var all = view.rows
+    all.add(view.hero)
     var eff: seq[int] = @[0, 0, 0, 0, 0, 0]
-    for i in all: eff[i] = v.info[i].effScore
+    for i in all: eff[i] = view.info[i].effScore
     check eff[1] == RoundupCap                                       # 9 capped to 5
     check eff[2] == 5 + PreferredBonus and eff[3] == 5 + PreferredBonus
     check eff[4] == 5 and eff[5] == 5                                # standard / unclassified untouched
-    check v.hero != 1                                                # the capped roundup does not win the hero
+    check view.hero != 1                                                # the capped roundup does not win the hero
 
   test "content_type: parsed, unknown values become standard, schema enum and prompt definitions":
     let content = $(%*{"items": [
@@ -442,8 +442,8 @@ suite "cross-coverage and content types":
        "h": "", "t": false, "k": "roundup"},
       {"i": 2, "c": "Energie", "s": 5, "u": "b", "r": 2,
        "h": "", "t": false, "k": "irgendwas"}]})
-    let o = parseAiResponse($(%*{"choices": [{"message": {"content": content}}]}), @[1, 2], cats)
-    check o.ratings[0].contentType == "roundup" and o.ratings[1].contentType == "standard"
+    let outcome = parseAiResponse($(%*{"choices": [{"message": {"content": content}}]}), @[1, 2], cats)
+    check outcome.ratings[0].contentType == "roundup" and outcome.ratings[1].contentType == "standard"
     let body = parseJson(buildRequestBody(toAiItems(@[hl("T", "l")]), cats, "m"))
     let props = body["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
     check props["properties"]["k"]["enum"].getElems().mapIt(it.getStr()) == @ContentTypes
@@ -476,21 +476,21 @@ suite "near-duplicate detection":
     check normalizedWords("A b the of") == newSeq[string]()
 
   test "same normalised title is a duplicate, different titles are not":
-    let a = fingerprint(item("Der Bundestag beschließt Haushalt 2027!", "", "a"))
-    let b = fingerprint(item("bundestag beschließt: Haushalt 2027", "", "b"))
-    let c = fingerprint(item("Bundestag beschließt Rentenreform", "", "c"))
-    check a.titleHash.len > 0 and nearDuplicate(a, b) and not nearDuplicate(a, c)
+    let fingerprintA = fingerprint(item("Der Bundestag beschließt Haushalt 2027!", "", "a"))
+    let fingerprintB = fingerprint(item("bundestag beschließt: Haushalt 2027", "", "b"))
+    let fingerprintC = fingerprint(item("Bundestag beschließt Rentenreform", "", "c"))
+    check fingerprintA.titleHash.len > 0 and nearDuplicate(fingerprintA, fingerprintB) and not nearDuplicate(fingerprintA, fingerprintC)
     check fingerprint(item("Eilmeldung Rücktritt", "", "d")).titleHash == ""    # 2 words: too short to hash
 
   test "jaccard: one edited word stays above 85 %, a different story stays below":
-    let a = fingerprint(item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "a"))
+    let fingerprintA = fingerprint(item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "a"))
     let edited = fingerprint(item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor",
                                   wire.replace("mehrere tausend", "viele tausend"), "b"))
     let other = fingerprint(item("Handball: Berlin siegt knapp",
                                  "Die Fuechse Berlin haben am Mittwoch ein enges Spiel gegen Kiel gewonnen und die Tabellenspitze erobert.", "c"))
-    check jaccard(a.shingles, edited.shingles) >= NearDupThreshold and nearDuplicate(a, edited)
-    check jaccard(a.shingles, other.shingles) < 0.2 and not nearDuplicate(a, other)
-    check jaccard(initHashSet[string](), a.shingles) == 0.0
+    check jaccard(fingerprintA.shingles, edited.shingles) >= NearDupThreshold and nearDuplicate(fingerprintA, edited)
+    check jaccard(fingerprintA.shingles, other.shingles) < 0.2 and not nearDuplicate(fingerprintA, other)
+    check jaccard(initHashSet[string](), fingerprintA.shingles) == 0.0
 
   test "mergeNew folds near-duplicates into the existing story without sending them to the AI":
     var board = @[item("Bundesregierung stellt Eckpunkte fuer Stromnetze vor", wire, "http://a/1", "a")]
@@ -510,8 +510,8 @@ suite "near-duplicate detection":
     discard mergeNew(board, @[third], seen, FeedsConfig(feeds: @[FeedDef(url: "c", name: "C", enabled: true)]))
     check board[3].clusterOf == headlineKey(board[0])
     # the view shows one story with the other publishers listed
-    let v = selectView(board, AllTab, 7 * 24 * 3600, 6)
-    check v.info[0].members == 3 and v.info[0].others.len == 2
+    let view = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check view.info[0].members == 3 and view.info[0].others.len == 2
 
   test "mergeNew in slices with one MergeIndex gives the same board as one call":
     let feeds = FeedsConfig(feeds: @[FeedDef(url: "a", name: "A", enabled: true), FeedDef(url: "b", name: "B", enabled: true)])
@@ -605,28 +605,28 @@ suite "junk filter":
     var board: seq[Headline]
     var seen = initTable[string, int64]()
     let feeds = FeedsConfig(feeds: @[FeedDef(url: "f", name: "F", enabled: true)])
-    let ad = Headline(title: "Anzeige: Jetzt Vorteil sichern", link: "http://f/1", feedUrl: "f")
+    let advertisement = Headline(title: "Anzeige: Jetzt Vorteil sichern", link: "http://f/1", feedUrl: "f")
     let pod = Headline(title: "Podcast: Folge 3 zur Energiewende", link: "http://f/2", feedUrl: "f", summary: "Kurz.")
     let news = Headline(title: "Kanzler tritt zurück", link: "http://f/3", feedUrl: "f",
                         summary: "Der Kanzler hat seinen Rücktritt erklärt. Lesen Sie weiter mit Abo.")
-    discard mergeNew(board, @[ad, pod, news], seen, feeds)
+    discard mergeNew(board, @[advertisement, pod, news], seen, feeds)
     check board.len == 3
     check board[0].contentType == "sponsored" and board[0].aiDone
     check board[1].contentType == "roundup" and board[1].aiDone
     check board[2].aiDone == false and board[2].summary == "Der Kanzler hat seinen Rücktritt erklärt."
     check pendingForAi(board, 10) == @[2]
-    let v = selectView(board, AllTab, 7 * 24 * 3600, 6)
-    check v.hidden == 1 and 0 notin v.rows and v.hero != 0         # the ad never shows
+    let view = selectView(board, AllTab, 7 * 24 * 3600, 6)
+    check view.hidden == 1 and 0 notin view.rows and view.hero != 0         # the ad never shows
   test "minTeaserChars is off by default and drops short items (remembering them) when set":
     let feeds = FeedsConfig(feeds: @[FeedDef(url: "f", name: "F", enabled: true)])
     let short = Headline(title: "Nur Titel", link: "http://f/1", feedUrl: "f", summary: "Kurz")
     let long = Headline(title: "Mit Teaser", link: "http://f/2", feedUrl: "f", summary: "x".repeat(120))
-    var b0: seq[Headline]; var s0 = initTable[string, int64]()
-    discard mergeNew(b0, @[short, long], s0, feeds)
-    check b0.len == 2
-    var b1: seq[Headline]; var s1 = initTable[string, int64]()
-    discard mergeNew(b1, @[short, long], s1, feeds, minTeaserChars = 100)
-    check b1.len == 1 and b1[0].title == "Mit Teaser" and headlineKey(short) in s1
+    var firstBoard: seq[Headline]; var firstSeen = initTable[string, int64]()
+    discard mergeNew(firstBoard, @[short, long], firstSeen, feeds)
+    check firstBoard.len == 2
+    var secondBoard: seq[Headline]; var secondSeen = initTable[string, int64]()
+    discard mergeNew(secondBoard, @[short, long], secondSeen, feeds, minTeaserChars = 100)
+    check secondBoard.len == 1 and secondBoard[0].title == "Mit Teaser" and headlineKey(short) in secondSeen
     check parseSettings("""{"minTeaserChars": 99999}""").minTeaserChars == 2000 and parseSettings("{}").minTeaserChars == 0
 
 suite "embedding clustering":
@@ -644,8 +644,8 @@ suite "embedding clustering":
     check cosine(@[], quantize(@[1.0])) == 0.0
 
   test "request: dimensions only for text-embedding-3, inputs as array":
-    let b3 = parseJson(buildEmbeddingBody(@["a", "b"], "text-embedding-3-small"))
-    check b3["dimensions"].getInt() == EmbeddingDims and b3["input"].len == 2
+    let embeddingBody = parseJson(buildEmbeddingBody(@["a", "b"], "text-embedding-3-small"))
+    check embeddingBody["dimensions"].getInt() == EmbeddingDims and embeddingBody["input"].len == 2
     check not parseJson(buildEmbeddingBody(@["a"], "text-embedding-ada-002")).hasKey("dimensions")
     check embeddingsUrl("https://api.openai.com/v1/") == "https://api.openai.com/v1/embeddings"
     check embeddingText(Headline(title: "Titel", summary: "")) == "Titel"
@@ -688,8 +688,8 @@ suite "embedding clustering":
 
   test "settings and storage":
     check not parseSettings("{}").ai.embeddings and parseSettings("{}").ai.clusterThreshold == 0.82
-    let s = parseSettings("""{"ai": {"embeddings": true, "embeddingModel": "m", "clusterThreshold": 0.9}}""")
-    check s.ai.embeddings and s.ai.embeddingModel == "m" and s.ai.clusterThreshold == 0.9
+    let settings = parseSettings("""{"ai": {"embeddings": true, "embeddingModel": "m", "clusterThreshold": 0.9}}""")
+    check settings.ai.embeddings and settings.ai.embeddingModel == "m" and settings.ai.clusterThreshold == 0.9
     check parseSettings("""{"ai": {"clusterThreshold": 0.2}}""").ai.clusterThreshold == 0.5
     check parseSettings("""{"ai": {"clusterThreshold": 3}}""").ai.clusterThreshold == 0.99
     check embeddingsEnabled(AiSettings(enabled: true, apiKey: "k", embeddings: true))
@@ -759,14 +759,14 @@ suite "token optimisation":
 
   test "schema: short property names only, w only with reasoning, summary rule in the prompt":
     let items = toAiItems(@[hl("Titel", "l")])
-    let off = parseJson(buildRequestBody(items, cats, "m"))
-    let schemaOff = off["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
+    let reasoningOff = parseJson(buildRequestBody(items, cats, "m"))
+    let schemaOff = reasoningOff["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]
     check schemaOff["properties"].len == 8
     check schemaOff["required"].getElems().mapIt(it.getStr()) == @["i", "c", "s", "u", "r", "h", "t", "k"]
     check not schemaOff["properties"].hasKey("importance_score") and not schemaOff["properties"].hasKey("one_line_summary")
-    let on = parseJson(buildRequestBody(items, cats, "m", reasoning = true))
-    check on["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].getElems().mapIt(it.getStr()).contains("w")
-    let sys = off["messages"][0]["content"].getStr()
+    let reasoningOn = parseJson(buildRequestBody(items, cats, "m", reasoning = true))
+    check reasoningOn["response_format"]["json_schema"]["schema"]["properties"]["items"]["items"]["required"].getElems().mapIt(it.getStr()).contains("w")
+    let sys = reasoningOff["messages"][0]["content"].getStr()
     check """{"items":[{"i":1,"c":"Category","s":7,"u":"","r":0,"h":"","t":false,"k":"standard"}]}""" in sys   # one-line example + field table explain the short names
     check chr(34) & "s" & chr(34) & ":" & chr(34) & "importance_score" in sys and chr(34) & "u" & chr(34) & ":" & chr(34) & "one_line_summary" in sys
     check "ONLY if s >= " & $SummaryMinScore in sys
@@ -777,27 +777,27 @@ suite "token optimisation":
       {"i": 2, "c": "Energie", "s": 3, "u": "", "r": 2, "h": "", "t": false, "k": "standard"}]})
     let resp = $(%*{"choices": [{"message": {"content": content}}],
                     "usage": {"prompt_tokens": 1500, "completion_tokens": 90, "prompt_tokens_details": {"cached_tokens": 1024}}})
-    let o = parseAiResponse(resp, @[1, 2], cats)
-    check o.ok and o.ratings[0].summary == "Nur bei hohem Score." and o.ratings[1].summary == ""
-    check o.usage == TokenUsage(promptTokens: 1500, cachedTokens: 1024, completionTokens: 90)
+    let outcome = parseAiResponse(resp, @[1, 2], cats)
+    check outcome.ok and outcome.ratings[0].summary == "Nur bei hohem Score." and outcome.ratings[1].summary == ""
+    check outcome.usage == TokenUsage(promptTokens: 1500, cachedTokens: 1024, completionTokens: 90)
     let bare = parseAiResponse($(%*{"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 10, "completion_tokens": 5}}), @[1, 2], cats)
     check bare.usage.cachedTokens == 0 and bare.usage.promptTokens == 10
     check parseAiResponse($(%*{"choices": [{"message": {"content": content}}]}), @[1, 2], cats).usage == TokenUsage()
 
   test "cache-friendly request: system prompt, schema and the first user lines do not depend on items or time":
-    let a = parseJson(buildRequestBody(toAiItems(@[hl("Erste Meldung", "a")]), cats, "m", "Energiewende",
+    let articleA = parseJson(buildRequestBody(toAiItems(@[hl("Erste Meldung", "a")]), cats, "m", "Energiewende",
                                        ClickStats(), @[], false, dateTime(2026, mOct, 3, 10, 0, 0, zone = local()).toTime()))
-    let b = parseJson(buildRequestBody(toAiItems(@[hl("Ganz andere Meldung", "b"), hl("Noch eine", "c")]), cats, "m", "Energiewende",
+    let articleB = parseJson(buildRequestBody(toAiItems(@[hl("Ganz andere Meldung", "b"), hl("Noch eine", "c")]), cats, "m", "Energiewende",
                                        ClickStats(total: 9, categories: @[(name: "Energie", n: 4.0)], sources: @[(name: "Q", n: 4.0)]),
                                        @[AiItem(id: 1001, source: "Z", title: "Bekannt")], false,
                                        dateTime(2026, mOct, 4, 18, 45, 0, zone = local()).toTime()))
-    check a["messages"][0]["content"] == b["messages"][0]["content"]
-    check a["response_format"] == b["response_format"]
-    let ua = a["messages"][1]["content"].getStr()
-    let ub = b["messages"][1]["content"].getStr()
+    check articleA["messages"][0]["content"] == articleB["messages"][0]["content"]
+    check articleA["response_format"] == articleB["response_format"]
+    let userMessageA = articleA["messages"][1]["content"].getStr()
+    let userMessageB = articleB["messages"][1]["content"].getStr()
     let stable = "Categories: [Energie, Umwelt]" & chr(10) & "Interests: Energiewende" & chr(10)
-    check ua.startsWith(stable) and ub.startsWith(stable)
-    check ua.find("Time: ") == stable.len                                  # the first changing line follows right after
+    check userMessageA.startsWith(stable) and userMessageB.startsWith(stable)
+    check userMessageA.find("Time: ") == stable.len                                  # the first changing line follows right after
 
   test "known context is pruned to stories related to the new articles":
     let board = @[hl("neu", "n"),
@@ -845,9 +845,9 @@ suite "signals":
   test "breaking only at the top effective score, only for rated stories":
     let week = 7 * 24 * 3600
     let board = @[rated("a", 9, 2, "http://one.de/rss"), rated("b", 5, 12, "http://two.de/rss"), hl("raw", "r", 0, 1), rated("c", 8, 2, "http://three.de/rss")]
-    let v = selectView(board, AllTab, week, 3)
-    check isBreaking(board[0], v.info[0])          # 9 + fresh bonus = 10
-    check not isBreaking(board[3], v.info[3])      # 8 + fresh bonus = 9: strong, but not breaking
+    let view = selectView(board, AllTab, week, 3)
+    check isBreaking(board[0], view.info[0])          # 9 + fresh bonus = 10
+    check not isBreaking(board[3], view.info[3])      # 8 + fresh bonus = 9: strong, but not breaking
     check not isBreaking(board[2], ClusterInfo(effScore: 10))   # unrated
     check not isBreaking(board[1], ClusterInfo(effScore: BreakingScore - 1, members: 1))
   test "sourceIdx lists one article per other publisher, parallel to others":
@@ -855,16 +855,16 @@ suite "signals":
     var board = @[rated("lead", 7, 2, "http://one.de/rss"), rated("copy1", 5, 2, "http://two.de/rss"),
                   rated("copy2", 5, 2, "http://www.two.de/other"), rated("copy3", 5, 2, "http://three.de/rss")]
     for i in 1 .. 3: board[i].clusterOf = headlineKey(board[0])
-    let v = selectView(board, AllTab, week, 3)
-    let info = v.info[v.hero]
+    let view = selectView(board, AllTab, week, 3)
+    let info = view.info[view.hero]
     check info.pubs.len == 3 and info.others.len == 2 and info.sourceIdx.len == 2
     check info.sourceIdx == @[1, 3]                # copy2 shares a publisher with copy1
   test "leadScores holds every shown lead, unrated ones under their own trend key":
     let board = @[rated("a", 6, 2, "f1"), hl("raw", "r", 0, 1), rated("c", 3, 30, "f3")]
-    let v = selectView(board, AllTab, 7 * 24 * 3600, 3)
-    check v.leadScores.len == 3
-    check v.leadScores.anyIt(it.key == "u:" & headlineKey(board[1]))
-    check (key: headlineKey(board[0]), score: v.info[v.hero].effScore) in v.leadScores
+    let view = selectView(board, AllTab, 7 * 24 * 3600, 3)
+    check view.leadScores.len == 3
+    check view.leadScores.anyIt(it.key == "u:" & headlineKey(board[1]))
+    check (key: headlineKey(board[0]), score: view.info[view.hero].effScore) in view.leadScores
   test "trend: rising needs a drop-free climb of MinRise within the window":
     let now = getTime()
     var history: ScoreHistory
@@ -920,9 +920,9 @@ suite "fallback scoring":
                   item("Neues Energiegesetz fuer Haushalte vom Bundestag beschlossen", "http://b.de/rss", 3),
                   item("Energiegesetz Haushalte Bundestag beschliesst Reform heute", "http://c.de/rss", 3)]
     countMentions(board)
-    let v = selectView(board, AllTab, week, 3)
-    check board[v.hero].title.startsWith("Bundestag") or board[v.hero].title.startsWith("Neues") or board[v.hero].title.startsWith("Energie")
-    check v.info[v.hero].effScore > heuristicScore(1, 3600)
+    let view = selectView(board, AllTab, week, 3)
+    check board[view.hero].title.startsWith("Bundestag") or board[view.hero].title.startsWith("Neues") or board[view.hero].title.startsWith("Energie")
+    check view.info[view.hero].effScore > heuristicScore(1, 3600)
     var rated = board
     rated.add(hl("KI top", "top", 8, 1))
     rated[^1].aiDone = true
@@ -939,16 +939,16 @@ suite "json guardrails":
     check unwrapJson("no json here") == "no json here"
   test "truncated answer keeps the complete items":
     let cut = full[0 ..< full.len - 25]            # second item is cut off mid-object
-    let o = parseAiResponse(wrap(cut), @[1, 2], cats)
-    check o.ok and o.ratings.len == 1 and o.ratings[0].id == 1 and o.ratings[0].score == 7
+    let outcome = parseAiResponse(wrap(cut), @[1, 2], cats)
+    check outcome.ok and outcome.ratings.len == 1 and outcome.ratings[0].id == 1 and outcome.ratings[0].score == 7
     check not parseAiResponse(wrap("""{"items":[{"i":1,"c":"Ene"""), @[1], cats).ok   # nothing complete
   test "braces and escaped quotes inside strings do not confuse the salvage":
     let tricky = "{\"items\":[{\"i\":1,\"c\":\"Energie\",\"s\":6,\"u\":\"mit } und \\\"Klammer\\\" {\",\"r\":0,\"h\":\"\",\"t\":false,\"k\":\"standard\"},{\"i\":2,\"c\":\"Ene"
-    let o = parseAiResponse(wrap(tricky), @[1, 2], cats)
-    check o.ratings.len == 1 and o.ratings[0].summary == "mit } und \"Klammer\" {"
+    let outcome = parseAiResponse(wrap(tricky), @[1, 2], cats)
+    check outcome.ratings.len == 1 and outcome.ratings[0].summary == "mit } und \"Klammer\" {"
   test "schema: entries without integer id or numeric score are dropped, float scores rounded":
-    let o = parseAiResponse(wrap("""{"items":[{"i":"1","s":5},{"i":1},{"i":2,"s":7.6,"c":"Energie"}]}"""), @[1, 2], cats)
-    check o.ratings.len == 1 and o.ratings[0].id == 2 and o.ratings[0].score == 8
+    let outcome = parseAiResponse(wrap("""{"items":[{"i":"1","s":5},{"i":1},{"i":2,"s":7.6,"c":"Energie"}]}"""), @[1, 2], cats)
+    check outcome.ratings.len == 1 and outcome.ratings[0].id == 2 and outcome.ratings[0].score == 8
 
 suite "hero text":
   const rss = """<?xml version="1.0"?><rss version="2.0" xmlns:content="http://purl.org/rss/1.0/modules/content/"><channel>
@@ -1042,16 +1042,16 @@ suite "reader feedback":
   proc wrap(content: string): string = $(%*{"choices": [{"message": {"content": content}}], "usage": {"prompt_tokens": 40, "completion_tokens": 9}})
   test "recordSignal: newest first, one signal per story, a later one replaces it":
     var signals: seq[SignalEntry]
-    let a = hl("A", "http://a")
-    let b = hl("B", "http://b")
-    recordSignal(signals, a, skDismiss)
-    recordSignal(signals, b, skSave)
+    let articleA = hl("A", "http://a")
+    let articleB = hl("B", "http://b")
+    recordSignal(signals, articleA, skDismiss)
+    recordSignal(signals, articleB, skSave)
     check signals.len == 2 and signals[0].title == "B"
-    recordSignal(signals, a, skSave)                         # changed his mind
+    recordSignal(signals, articleA, skSave)                         # changed his mind
     check signals.len == 2 and signals[0].kind == skSave and signals[0].title == "A"
     check dismissedKeys(signals).len == 0
-    recordSignal(signals, b, skDismiss)
-    check dismissedKeys(signals) == toHashSet([headlineKey(b)])
+    recordSignal(signals, articleB, skDismiss)
+    check dismissedKeys(signals) == toHashSet([headlineKey(articleB)])
     check signalTitles(signals, skSave, 5) == @["A"] and signalTitles(signals, skDismiss, 5) == @["B"]
   test "signals and topics survive a round trip; garbage tolerated":
     let path = getTempDir() / "nb_signals_test.json"
@@ -1072,8 +1072,8 @@ suite "reader feedback":
     let board = @[hl("Top", "http://t", 9, 1), hl("Zwei", "http://z", 5, 2), hl("Drei", "http://d", 3, 3)]
     let week = 7 * 24 * 3600
     check selectView(board, AllTab, week, 3).hero == 0
-    let v = selectView(board, AllTab, week, 3, dismissed = toHashSet([headlineKey(board[0])]))
-    check v.hero == 1 and 0 notin v.rows
+    let view = selectView(board, AllTab, week, 3, dismissed = toHashSet([headlineKey(board[0])]))
+    check view.hero == 1 and 0 notin view.rows
     check selectView(board, AllTab, week, 3, dismissed = toHashSet([headlineKey(board[0]), headlineKey(board[1]), headlineKey(board[2])])).hero == -1
   test "cleanTopics: single line, trimmed, unique, capped, never in both lists":
     check cleanTopics(@["  Rust ", "rust", "Linux\nKernel", "", "x".repeat(100)]) == @["Rust", "Linux Kernel", "x".repeat(MaxTopicChars)] or
@@ -1374,8 +1374,8 @@ suite "editorial placement and story dynamics":
     let week = 7 * 24 * 3600
     var board = @[unrated("Allgemeine Meldung eins", "x", 30), unrated("Allgemeine Meldung zwei", "y", 30)]
     board[1].feedPos = 1
-    let v = selectView(board, AllTab, week, 3, now)
-    check v.info[1].effScore == v.info[0].effScore + EditorialBonus and v.hero == 1
+    let view = selectView(board, AllTab, week, 3, now)
+    check view.info[1].effScore == view.info[0].effScore + EditorialBonus and view.hero == 1
     for h in board.mitems:
       h.burst = 5
       h.mentions = 10
@@ -1541,25 +1541,25 @@ msgstr[2] "{0} Dateien-xx"
     let now = getTime()
     var enPrompt = ""
     inLang("en"):
-      let en = promptTexts()
-      enPrompt = systemPrompt(false, en)
-      check ageLabel(now - initDuration(hours = 3), now, en) == "3 h ago" and ageLabel(fromUnix(0), now, en) == "unknown"
-      check ageLabel(now - initDuration(days = 1), now, en) == "1 day ago" and ageLabel(now - initDuration(days = 2), now, en) == "2 days ago"
-      check "headline in English" in systemPrompt(false, en) and "{lang}" notin systemPrompt(false, en)
-      check systemPrompt(false, en) == systemPrompt(false, promptTexts())             # the cached prefix stays identical between calls
-      check systemPrompt(true, en).len > systemPrompt(false, en).len                  # the reasoning field is spliced in
-      check "Sonstiges" in systemPrompt(false, en)                                    # the stored fallback keeps its name in every prompt
-      let items = toAiItems(@[hl("Title", "l")], texts = en)
-      let english = parseJson(buildRequestBody(items, @["Politik"], "m", texts = en))["messages"][1]["content"].getStr()
+      let englishTexts = promptTexts()
+      enPrompt = systemPrompt(false, englishTexts)
+      check ageLabel(now - initDuration(hours = 3), now, englishTexts) == "3 h ago" and ageLabel(fromUnix(0), now, englishTexts) == "unknown"
+      check ageLabel(now - initDuration(days = 1), now, englishTexts) == "1 day ago" and ageLabel(now - initDuration(days = 2), now, englishTexts) == "2 days ago"
+      check "headline in English" in systemPrompt(false, englishTexts) and "{lang}" notin systemPrompt(false, englishTexts)
+      check systemPrompt(false, englishTexts) == systemPrompt(false, promptTexts())             # the cached prefix stays identical between calls
+      check systemPrompt(true, englishTexts).len > systemPrompt(false, englishTexts).len                  # the reasoning field is spliced in
+      check "Sonstiges" in systemPrompt(false, englishTexts)                                    # the stored fallback keeps its name in every prompt
+      let items = toAiItems(@[hl("Title", "l")], texts = englishTexts)
+      let english = parseJson(buildRequestBody(items, @["Politik"], "m", texts = englishTexts))["messages"][1]["content"].getStr()
       check english.startsWith("Categories: [Politik]") and "New:\n" in english
-      check buildRequestBody(items, @["Politik"], "m", preferred = @["Energie"], texts = en).contains("Preferred: [Energie]")
-      let topicsEn = parseJson(buildTopicsRequest(@["a"], @["b"], TopicHints(), "m", en))["messages"]
+      check buildRequestBody(items, @["Politik"], "m", preferred = @["Energie"], texts = englishTexts).contains("Preferred: [Energie]")
+      let topicsEn = parseJson(buildTopicsRequest(@["a"], @["b"], TopicHints(), "m", englishTexts))["messages"]
       check "topics in English" in topicsEn[0]["content"].getStr() and topicsEn[1]["content"].getStr().startsWith("So far:")
     # German interface: same English prompt, only the answer language changes; no label or age is translated
-    let de = promptTexts()
-    check ageLabel(now - initDuration(hours = 3), now, de) == "3 h ago" and ageLabel(now - initDuration(days = 2), now, de) == "2 days ago"
-    check "headline in Deutsch" in systemPrompt(false, de) and "English" notin systemPrompt(false, de)
-    check systemPrompt(false, de).replace("Deutsch", "English") == enPrompt
+    let germanTexts = promptTexts()
+    check ageLabel(now - initDuration(hours = 3), now, germanTexts) == "3 h ago" and ageLabel(now - initDuration(days = 2), now, germanTexts) == "2 days ago"
+    check "headline in Deutsch" in systemPrompt(false, germanTexts) and "English" notin systemPrompt(false, germanTexts)
+    check systemPrompt(false, germanTexts).replace("Deutsch", "English") == enPrompt
     let german = parseJson(buildRequestBody(toAiItems(@[hl("Title", "l")]), @["Politik"], "m"))["messages"][1]["content"].getStr()
     check german.startsWith("Categories: [Politik]") and "New:\n" in german
     let topicsDe = parseJson(buildTopicsRequest(@["a"], @["b"], TopicHints(), "m"))["messages"]

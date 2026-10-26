@@ -84,11 +84,11 @@ proc cleanFeeds*(rows: seq[FeedDef]): seq[FeedDef] =
   ## ignoring case and a trailing slash), a missing name filled in from the host. `category` and `enabled`
   ## stay as they are.
   var input: seq[FeedRow]
-  for f in rows: input.add FeedRow(url: f.url, name: f.name, category: f.category, enabled: f.enabled,
-                                    refreshMinutes: f.refreshMinutes, weight: f.weight)
-  for r in cleanFeedRows(input):
-    result.add FeedDef(url: r.url, name: r.name, category: r.category, enabled: r.enabled,
-                       refreshMinutes: r.refreshMinutes, weight: r.weight)
+  for feed in rows: input.add FeedRow(url: feed.url, name: feed.name, category: feed.category, enabled: feed.enabled,
+                                    refreshMinutes: feed.refreshMinutes, weight: feed.weight)
+  for row in cleanFeedRows(input):
+    result.add FeedDef(url: row.url, name: row.name, category: row.category, enabled: row.enabled,
+                       refreshMinutes: row.refreshMinutes, weight: row.weight)
 
 proc feedCheckMessage*(status: string): string =
   ## The reader's message for the status `fetcher.checkFeed` reports when a feed is added ("" = fine).

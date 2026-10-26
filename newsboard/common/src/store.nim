@@ -79,7 +79,7 @@ proc loadArticles*(path: string = articlesFile()): seq[Headline] =
 
 proc newestFirst*(items: seq[Headline]): seq[Headline] =
   result = items
-  result.sort(proc(a, b: Headline): int = cmp(b.displayTime().toUnix(), a.displayTime().toUnix()))
+  result.sort(proc(left, right: Headline): int = cmp(right.displayTime().toUnix(), left.displayTime().toUnix()))
 
 proc saveArticles*(items: seq[Headline], path: string = articlesFile()) =
   createDir(path.parentDir)

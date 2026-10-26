@@ -65,9 +65,9 @@ proc pluralIndex*(expr: string, n: int): int =
     while true:
       skip()
       if pos < expr.len and expr[pos] in {'%', '*', '/'}:
-        let op = expr[pos]; inc pos
+        let operator = expr[pos]; inc pos
         let right = primary()
-        case op
+        case operator
         of '%': result = (if right == 0: 0 else: result mod right)
         of '*': result = result * right
         else: result = (if right == 0: 0 else: result div right)
@@ -77,21 +77,21 @@ proc pluralIndex*(expr: string, n: int): int =
     while true:
       skip()
       if pos < expr.len and expr[pos] in {'+', '-'}:
-        let op = expr[pos]; inc pos
+        let operator = expr[pos]; inc pos
         let right = multiplicative()
-        result = if op == '+': result + right else: result - right
+        result = if operator == '+': result + right else: result - right
       else: break
   proc relational(): int =
     result = additive()
     while true:
       skip()
       if pos < expr.len and expr[pos] in {'<', '>'}:
-        let op = expr[pos]; inc pos
+        let operator = expr[pos]; inc pos
         let orEqual = pos < expr.len and expr[pos] == '='
         if orEqual: inc pos
         let right = additive()
-        result = int((op == '<' and (result < right or (orEqual and result == right))) or
-                     (op == '>' and (result > right or (orEqual and result == right))))
+        result = int((operator == '<' and (result < right or (orEqual and result == right))) or
+                     (operator == '>' and (result > right or (orEqual and result == right))))
       else: break
   proc equality(): int =
     result = relational()

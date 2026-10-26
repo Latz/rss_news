@@ -10,10 +10,10 @@ const DaemonAppId* = "newsboard"
 
 proc daemonDbPath*(): string = dataDir() / "feeds.db"
 
-proc toHeadline*(a: DbArticle): Headline =
-  Headline(title: a.title, link: a.url, summary: a.summary, imageUrl: a.imageUrl, body: a.content,
-           feedTitle: a.feedTitle, author: a.author, published: a.publishedRfc822,
-           publishedTime: fromUnix(a.publishedAt), guid: a.guid, feedUrl: a.feedUrl)
+proc toHeadline*(article: DbArticle): Headline =
+  Headline(title: article.title, link: article.url, summary: article.summary, imageUrl: article.imageUrl, body: article.content,
+           feedTitle: article.feedTitle, author: article.author, published: article.publishedRfc822,
+           publishedTime: fromUnix(article.publishedAt), guid: article.guid, feedUrl: article.feedUrl)
 
 proc readDaemonArticles*(afterRowid: int64, path = daemonDbPath()): tuple[headlines: seq[Headline], lastRowid: int64] =
   ## Everything the daemon delivered after `afterRowid`; the caller merges (duplicates are dropped there by key).
@@ -41,9 +41,9 @@ proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.
 
 proc checkRemote*(url, token: string, insecure: bool): tuple[ok: bool, message: string] =
   ## For the settings dialog's "Test connection": a ping with the token. Background thread only.
-  let r = remoteCall(url, token, insecure, %*{"action": "ping"})
-  if r.isOk: return (true, "")
-  if r.errorText != NotReachable: return (false, r.errorText)
+  let reply = remoteCall(url, token, insecure, %*{"action": "ping"})
+  if reply.isOk: return (true, "")
+  if reply.errorText != NotReachable: return (false, reply.errorText)
   var session: HttpSession
   try:
     session = openSession("Newsboard/1.0")
@@ -58,18 +58,18 @@ proc checkRemote*(url, token: string, insecure: bool): tuple[ok: bool, message: 
     if session != nil: closeSession(session)
 
 proc toEntries*(cfg: FeedsConfig): seq[FeedEntry] =
-  for f in cfg.feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+  for feed in cfg.feeds: result.add FeedEntry(url: feed.url, name: feed.name, enabled: feed.enabled)
 
 proc adoptDaemonFeeds*(cfg: var FeedsConfig, list: seq[FeedEntry]): bool =
   ## The daemon's list is authoritative in daemon mode: feeds it holds that feeds.json lacks are added, enabled
   ## feeds it no longer holds are switched off (a feed the reader disabled stays as it is). True if anything changed.
   adoptFeedList(cfg.feeds, list,
-    urlOf = proc (f: FeedDef): string = f.url,
-    isEnabled = proc (f: FeedDef): bool = f.enabled,
-    setEnabled = proc (f: var FeedDef, enabled: bool) = f.enabled = enabled,
+    urlOf = proc (feed: FeedDef): string = feed.url,
+    isEnabled = proc (feed: FeedDef): bool = feed.enabled,
+    setEnabled = proc (feed: var FeedDef, enabled: bool) = feed.enabled = enabled,
     make = proc (url, name: string): FeedDef = FeedDef(url: url, name: name, enabled: true),
-    fillName = proc (f: var FeedDef, name: string): bool =
-      if f.name.len == 0: f.name = name; true else: false)
+    fillName = proc (feed: var FeedDef, name: string): bool =
+      if feed.name.len == 0: feed.name = name; true else: false)
 
 proc localizeFeedText*(text: string): string =
   ## The feed-source line comes from the shared feeddaemonclient, which writes English. Its known phrases are

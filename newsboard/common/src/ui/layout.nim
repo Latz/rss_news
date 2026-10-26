@@ -62,8 +62,8 @@ const
   FreshnessFloor    = 0.25
   HeroAgePenaltyPerHour* = 0.25   # hero choice only: rank points a story loses per hour beyond FreshHours
 
-proc contains*(box: Box, px, py: float32): bool =
-  px >= box.x and px < box.x + box.w and py >= box.y and py < box.y + box.h
+proc contains*(box: Box, pointX, pointY: float32): bool =
+  pointX >= box.x and pointX < box.x + box.w and pointY >= box.y and pointY < box.y + box.h
 
 const AuthorTabPrefix* = "author:"   # tab id of an author page: the prefix plus the name (never a category name)
 
@@ -328,10 +328,10 @@ proc computeRegions*(width, height: float32, subRows: int): Regions =
   for row in 0 ..< subRows:
     result.rows.add(Box(x: Pad, y: top + row.float32 * rowH, w: width - 2 * Pad, h: rowH))
 
-proc rowAt*(regions: Regions, px, py: float32): int =
+proc rowAt*(regions: Regions, pointX, pointY: float32): int =
   ## Index into `rows` under the point, or -1.
   for row, box in regions.rows:
-    if box.contains(px, py): return row
+    if box.contains(pointX, pointY): return row
   -1
 
 proc activateArticle*(article: Headline, open: proc (url: string), onClick: proc (headline: Headline)) =
