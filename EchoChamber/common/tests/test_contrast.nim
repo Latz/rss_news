@@ -12,14 +12,14 @@ suite "contrast":
       d("b", "Haushalt: Regierung meldet Einigung", "Die Einigung bringt Fortschritt und Hoffnung für den Haushalt.", "b.de", 0.6),
       d("c", "Haushalt der Regierung beschlossen", "Der Haushalt wurde heute beschlossen.", "c.de", 0.0),
       d("e", "Haushalt: Opposition spricht von Desaster", "Das Desaster beim Haushalt sei absehbar gewesen.", "e.de", -0.5)]
-    let c = compareStory(dots)
-    check c.left == 0
-    check c.right == 1
-    check abs(c.spread - 1.3) < 1e-5
-    check c.order == @[0, 3, 2, 1]
-    check "katastrophe" in c.leftTerms or "krise" in c.leftTerms or "desaster" in c.leftTerms
-    check "fortschritt" in c.rightTerms or "einigung" in c.rightTerms or "hoffnung" in c.rightTerms
-    check c.leftOnly.len > 0 and c.rightOnly.len > 0
+    let comparison = compareStory(dots)
+    check comparison.left == 0
+    check comparison.right == 1
+    check abs(comparison.spread - 1.3) < 1e-5
+    check comparison.order == @[0, 3, 2, 1]
+    check "katastrophe" in comparison.leftTerms or "krise" in comparison.leftTerms or "desaster" in comparison.leftTerms
+    check "fortschritt" in comparison.rightTerms or "einigung" in comparison.rightTerms or "hoffnung" in comparison.rightTerms
+    check comparison.leftOnly.len > 0 and comparison.rightOnly.len > 0
   test "single article and empty":
     check compareStory(@[d("a", "x", "y", "a.de", 0.2)]).left == 0
     check compareStory(newSeq[Dot]()).left == -1

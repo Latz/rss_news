@@ -36,15 +36,15 @@ proc openSettings*() =
 # ---- UI thread ----------------------------------------------------------------------------------
 proc uiCallback(data: pointer): gboolean {.cdecl.} =
   ## Runs on the UI thread: a worker has a result.
-  let m = cast[int](data) - 1
-  if m >= ord(UiEvent.low) and m <= ord(UiEvent.high) and gUiHandler != nil:
-    gUiHandler(UiEvent(m))
+  let index = cast[int](data) - 1
+  if index >= ord(UiEvent.low) and index <= ord(UiEvent.high) and gUiHandler != nil:
+    gUiHandler(UiEvent(index))
     if gAfterEvent != nil: gAfterEvent()
   FalseC
 
-proc postUi*(e: UiEvent) =
+proc postUi*(event: UiEvent) =
   ## Callable from any thread.
-  discard g_idle_add(uiCallback, cast[pointer](ord(e) + 1))
+  discard g_idle_add(uiCallback, cast[pointer](ord(event) + 1))
 
 proc killTimer*(id: int) =
   if id in timers:
@@ -58,10 +58,10 @@ proc timerCallback(data: pointer): gboolean {.cdecl.} =
   if gAfterEvent != nil: gAfterEvent()
   FalseC
 
-proc setTimer*(id, ms: int) =
+proc setTimer*(id, milliseconds: int) =
   ## One shot; setting it again restarts it.
   killTimer(id)
-  timers[id] = g_timeout_add(ms.cuint, timerCallback, cast[pointer](id))
+  timers[id] = g_timeout_add(milliseconds.cuint, timerCallback, cast[pointer](id))
 
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):   # feed data is untrusted: never launch other schemes
@@ -70,23 +70,23 @@ proc openUrl*(url: string) =
 # ---- ingest worker ------------------------------------------------------------------------------
 proc workerInit*() =
   if pipe(wakePipe) == 0:
-    for fd in wakePipe:
-      discard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) or O_NONBLOCK)
+    for descriptor in wakePipe:
+      discard fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) or O_NONBLOCK)
 
 proc workerWake*() =
   ## From any thread: the worker has something to do.
-  var b = 1'u8
-  discard write(wakePipe[1], addr b, 1)
+  var flag = 1'u8
+  discard write(wakePipe[1], addr flag, 1)
 
-proc workerSleep*(ms: int, push: int): bool =
+proc workerSleep*(milliseconds: int, push: int): bool =
   ## Sleeps until woken or `ms` passed. The Linux daemon has no delivery event, so the result is always false.
   var fds = [TPollfd(fd: wakePipe[0], events: POLLIN)]
-  discard poll(addr fds[0], 1, ms.cint)
+  discard poll(addr fds[0], 1, milliseconds.cint)
   var buf: array[64, byte]
   while read(wakePipe[0], addr buf[0], buf.len) > 0: discard
   false
 
-proc backendPush*(b: FeedBackend): int = 0
+proc backendPush*(feedBackend: FeedBackend): int = 0
 
-proc inboxMode*(a: AutoBackend): bool = true
+proc inboxMode*(autoBackend: AutoBackend): bool = true
   ## The Linux daemon has no feeds.db: local or remote, its articles arrive with the call (takeRemoteArticles).

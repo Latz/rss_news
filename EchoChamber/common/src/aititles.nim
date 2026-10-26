@@ -9,14 +9,14 @@ proc loadTitles*(): Table[string, string] =
   try:
     let root = parseJson(readFile(path))
     if root.kind == JObject:
-      for k, v in root:
-        if v.kind == JString and v.str.len > 0: result[k] = v.str
+      for k, value in root:
+        if value.kind == JString and value.str.len > 0: result[k] = value.str
   except CatchableError: discard
 
-proc saveTitles*(t: Table[string, string]) =
-  var o = newJObject()
-  for k, v in t: o[k] = %v
+proc saveTitles*(titles: Table[string, string]) =
+  var node = newJObject()
+  for k, value in titles: node[k] = %value
   try:
     createDir(dataFile("x").parentDir)
-    writeFileAtomic(dataFile("titles.json"), o.pretty)
+    writeFileAtomic(dataFile("titles.json"), node.pretty)
   except CatchableError: discard

@@ -51,8 +51,8 @@ type Store* = object
 proc articleId*(url: string): string =
   ## Stable 64-bit FNV-1a of the url as 16 hex digits.
   var h = 0xcbf29ce484222325'u64
-  for c in url:
-    h = (h xor uint64(ord(c))) * 0x100000001b3'u64
+  for clusterIndex in url:
+    h = (h xor uint64(ord(clusterIndex))) * 0x100000001b3'u64
   toHex(h, 16).toLowerAscii
 
 proc openStore*(path: string): Store =
@@ -69,82 +69,82 @@ proc openStore*(path: string): Store =
     "SELECT id,title,url,publisher_domain,COALESCE(teaser,''),published_at,pos_x,pos_y,read_status,bookmarked " &
     "FROM articles WHERE published_at >= ?1 ORDER BY published_at DESC LIMIT ?2")
 
-proc close*(s: var Store) =
-  for st in [s.insertStmt, s.markReadStmt, s.bookmarkStmt, s.loadStmt]: finalize(st)
-  close(s.db)
+proc close*(store: var Store) =
+  for statement in [store.insertStmt, store.markReadStmt, store.bookmarkStmt, store.loadStmt]: finalize(statement)
+  close(store.db)
 
-proc insertArticle*(s: Store, p: Dot, content: string, now: int64): bool =
+proc insertArticle*(store: Store, dot: Dot, content: string, now: int64): bool =
   ## true if the article was new (url is UNIQUE; known urls are ignored).
-  let st = s.insertStmt
-  reset(st)
-  st.bindText(1, p.id); st.bindText(2, p.title); st.bindText(3, p.teaser); st.bindText(4, content)
-  st.bindText(5, p.url); st.bindText(6, p.domain); st.bindInt(7, p.publishedAt)
-  st.bindFloat(8, p.x); st.bindFloat(9, p.y); st.bindInt(10, now)
-  discard st.step()
-  s.db.changes() > 0
+  let statement = store.insertStmt
+  reset(statement)
+  statement.bindText(1, dot.id); statement.bindText(2, dot.title); statement.bindText(3, dot.teaser); statement.bindText(4, content)
+  statement.bindText(5, dot.url); statement.bindText(6, dot.domain); statement.bindInt(7, dot.publishedAt)
+  statement.bindFloat(8, dot.x); statement.bindFloat(9, dot.y); statement.bindInt(10, now)
+  discard statement.step()
+  store.db.changes() > 0
 
-proc beginTx*(s: Store) = s.db.exec("BEGIN")
-proc commitTx*(s: Store) = s.db.exec("COMMIT")
+proc beginTx*(store: Store) = store.db.exec("BEGIN")
+proc commitTx*(store: Store) = store.db.exec("COMMIT")
 
-proc setRead*(s: Store, id: string, v: bool) =
-  reset(s.markReadStmt); s.markReadStmt.bindText(1, id); s.markReadStmt.bindInt(2, int64(v))
-  discard s.markReadStmt.step()
+proc setRead*(store: Store, id: string, value: bool) =
+  reset(store.markReadStmt); store.markReadStmt.bindText(1, id); store.markReadStmt.bindInt(2, int64(value))
+  discard store.markReadStmt.step()
 
-proc setBookmark*(s: Store, id: string, v: bool) =
-  reset(s.bookmarkStmt); s.bookmarkStmt.bindText(1, id); s.bookmarkStmt.bindInt(2, int64(v))
-  discard s.bookmarkStmt.step()
+proc setBookmark*(store: Store, id: string, value: bool) =
+  reset(store.bookmarkStmt); store.bookmarkStmt.bindText(1, id); store.bookmarkStmt.bindInt(2, int64(value))
+  discard store.bookmarkStmt.step()
 
-proc loadPoints*(s: Store, since: int64, limit = 10_000): seq[Dot] =
-  let st = s.loadStmt
-  reset(st); st.bindInt(1, since); st.bindInt(2, limit)
-  while st.step():
-    result.add Dot(id: st.colText(0), title: st.colText(1), url: st.colText(2), domain: st.colText(3),
-      teaser: st.colText(4), publishedAt: st.colInt(5), x: float32(st.colFloat(6)), y: float32(st.colFloat(7)),
-      read: st.colInt(8) != 0, bookmarked: st.colInt(9) != 0)
+proc loadPoints*(store: Store, since: int64, limit = 10_000): seq[Dot] =
+  let statement = store.loadStmt
+  reset(statement); statement.bindInt(1, since); statement.bindInt(2, limit)
+  while statement.step():
+    result.add Dot(id: statement.colText(0), title: statement.colText(1), url: statement.colText(2), domain: statement.colText(3),
+      teaser: statement.colText(4), publishedAt: statement.colInt(5), x: float32(statement.colFloat(6)), y: float32(statement.colFloat(7)),
+      read: statement.colInt(8) != 0, bookmarked: statement.colInt(9) != 0)
 
-proc knownKeys*(s: Store, limit = 20_000): seq[string] =
+proc knownKeys*(store: Store, limit = 20_000): seq[string] =
   ## Article urls, for feedcore's "has this feed new items" backoff logic.
-  let st = s.db.prepare("SELECT url FROM articles ORDER BY published_at DESC LIMIT ?1")
-  st.bindInt(1, limit)
-  while st.step(): result.add st.colText(0)
-  finalize(st)
+  let statement = store.db.prepare("SELECT url FROM articles ORDER BY published_at DESC LIMIT ?1")
+  statement.bindInt(1, limit)
+  while statement.step(): result.add statement.colText(0)
+  finalize(statement)
 
-proc pruneOlderThan*(s: Store, cutoff: int64) =
+proc pruneOlderThan*(store: Store, cutoff: int64) =
   ## Keeps bookmarked articles forever.
-  let st = s.db.prepare("DELETE FROM articles WHERE published_at < ?1 AND bookmarked = 0")
-  st.bindInt(1, cutoff)
-  discard st.step()
-  finalize(st)
+  let statement = store.db.prepare("DELETE FROM articles WHERE published_at < ?1 AND bookmarked = 0")
+  statement.bindInt(1, cutoff)
+  discard statement.step()
+  finalize(statement)
 
-proc saveClusters*(s: Store, clusters: seq[ClusterInfo], now: int64) =
+proc saveClusters*(store: Store, clusters: seq[ClusterInfo], now: int64) =
   ## Replaces the cluster tables with the current clustering (it is recomputed from scratch each cycle).
-  s.beginTx()
-  s.db.exec("DELETE FROM article_clusters; DELETE FROM topic_clusters;")
-  let tc = s.db.prepare("INSERT INTO topic_clusters (id,topic_name,center_x,center_y,updated_at) VALUES (?1,?2,?3,?4,?5)")
-  let ac = s.db.prepare("INSERT OR IGNORE INTO article_clusters (article_id,cluster_id) VALUES (?1,?2)")
-  for c in clusters:
-    reset(tc)
-    tc.bindText(1, c.id); tc.bindText(2, c.name); tc.bindFloat(3, c.cx); tc.bindFloat(4, c.cy); tc.bindInt(5, now)
-    discard tc.step()
-    for m in c.memberIds:
-      reset(ac); ac.bindText(1, m); ac.bindText(2, c.id)
-      discard ac.step()
-  finalize(tc); finalize(ac)
-  s.commitTx()
+  store.beginTx()
+  store.db.exec("DELETE FROM article_clusters; DELETE FROM topic_clusters;")
+  let topicCluster = store.db.prepare("INSERT INTO topic_clusters (id,topic_name,center_x,center_y,updated_at) VALUES (?1,?2,?3,?4,?5)")
+  let articleCluster = store.db.prepare("INSERT OR IGNORE INTO article_clusters (article_id,cluster_id) VALUES (?1,?2)")
+  for clusterIndex in clusters:
+    reset(topicCluster)
+    topicCluster.bindText(1, clusterIndex.id); topicCluster.bindText(2, clusterIndex.name); topicCluster.bindFloat(3, clusterIndex.cx); topicCluster.bindFloat(4, clusterIndex.cy); topicCluster.bindInt(5, now)
+    discard topicCluster.step()
+    for member in clusterIndex.memberIds:
+      reset(articleCluster); articleCluster.bindText(1, member); articleCluster.bindText(2, clusterIndex.id)
+      discard articleCluster.step()
+  finalize(topicCluster); finalize(articleCluster)
+  store.commitTx()
 
-proc logRead*(s: Store, id: string, now: int64) =
+proc logRead*(store: Store, id: string, now: int64) =
   ## Records the first time an article was read (position and publisher are copied, so the log
   ## survives pruning of the article).
-  let st = s.db.prepare("INSERT OR IGNORE INTO reading_log (article_id,domain,pos_x,pos_y,read_at) " &
+  let statement = store.db.prepare("INSERT OR IGNORE INTO reading_log (article_id,domain,pos_x,pos_y,read_at) " &
                         "SELECT id,publisher_domain,pos_x,pos_y,?2 FROM articles WHERE id=?1")
-  st.bindText(1, id); st.bindInt(2, now)
-  discard st.step()
-  finalize(st)
+  statement.bindText(1, id); statement.bindInt(2, now)
+  discard statement.step()
+  finalize(statement)
 
-proc loadReads*(s: Store, since: int64): seq[ReadRec] =
-  let st = s.db.prepare("SELECT article_id,domain,pos_x,pos_y,read_at FROM reading_log WHERE read_at >= ?1 ORDER BY read_at")
-  st.bindInt(1, since)
-  while st.step():
-    result.add ReadRec(id: st.colText(0), domain: st.colText(1), x: float32(st.colFloat(2)),
-                       y: float32(st.colFloat(3)), readAt: st.colInt(4))
-  finalize(st)
+proc loadReads*(store: Store, since: int64): seq[ReadRec] =
+  let statement = store.db.prepare("SELECT article_id,domain,pos_x,pos_y,read_at FROM reading_log WHERE read_at >= ?1 ORDER BY read_at")
+  statement.bindInt(1, since)
+  while statement.step():
+    result.add ReadRec(id: statement.colText(0), domain: statement.colText(1), x: float32(statement.colFloat(2)),
+                       y: float32(statement.colFloat(3)), readAt: statement.colInt(4))
+  finalize(statement)

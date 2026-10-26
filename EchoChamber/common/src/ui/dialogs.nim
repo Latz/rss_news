@@ -49,10 +49,10 @@ proc drawUsage() =
   let line =
     if ai.provider == "off": "AI: off (offline rules)"
     else:
-      let m = ai.picks.getOrDefault(ai.provider)
-      let t = usageLog.totals(ai.provider, m)
-      "AI: " & cur.label.split(" (")[0] & "  ·  " & (if m.len > 0: m else: "no model chosen") &
-        "  ·  in " & fmtTokens(t.inTokens) & "  ·  out " & fmtTokens(t.outTokens) & " tokens"
+      let pick = ai.picks.getOrDefault(ai.provider)
+      let totals = usageLog.totals(ai.provider, pick)
+      "AI: " & cur.label.split(" (")[0] & "  ·  " & (if pick.len > 0: pick else: "no model chosen") &
+        "  ·  in " & fmtTokens(totals.inTokens) & "  ·  out " & fmtTokens(totals.outTokens) & " tokens"
   text(line, fAxisR, rect(winW - marginX - sortW - 20 - 520, 16, 520, 16), theme.dim)
   if titleMsg.len > 0:
     text(titleMsg, fAxisR, rect(winW - marginX - 520, 54, 520, 16), if titleFailed: theme.sceptic else: theme.faint)
@@ -92,14 +92,14 @@ proc getField(id: int): string =
   elif id >= fNameBase and id - fNameBase < feedRows.len: feedRows[id - fNameBase].name
   else: ""
 
-proc setField(id: int, v: string) =
+proc setField(id: int, value: string) =
   if id == fToken:
-    if v.len == 0: ai.keys.del ai.provider else: ai.keys[ai.provider] = v
-  elif id == fNewUrl: newUrl = v
-  elif id == fDaemonUrl: daemonDraft.url = v
-  elif id == fDaemonToken: daemonDraft.token = v
-  elif id >= fUrlBase and id - fUrlBase < feedRows.len: feedRows[id - fUrlBase].url = v
-  elif id >= fNameBase and id - fNameBase < feedRows.len: feedRows[id - fNameBase].name = v
+    if value.len == 0: ai.keys.del ai.provider else: ai.keys[ai.provider] = value
+  elif id == fNewUrl: newUrl = value
+  elif id == fDaemonUrl: daemonDraft.url = value
+  elif id == fDaemonToken: daemonDraft.token = value
+  elif id >= fUrlBase and id - fUrlBase < feedRows.len: feedRows[id - fUrlBase].url = value
+  elif id >= fNameBase and id - fNameBase < feedRows.len: feedRows[id - fNameBase].name = value
 
 proc chooseProvider(i: int) =
   if i < 0 or i >= aiProviders.len or aiProviders[i].id == ai.provider: return
@@ -109,9 +109,9 @@ proc chooseProvider(i: int) =
   testMsg = ""
 
 proc chooseModel(i: int) =
-  let ms = modelChoices()
-  if i < 0 or i >= ms.len: return
-  ai.picks[ai.provider] = ms[i]
+  let models = modelChoices()
+  if i < 0 or i >= models.len: return
+  ai.picks[ai.provider] = models[i]
   dropOpen = false
 
 proc typeText(str: string) =
@@ -120,22 +120,22 @@ proc typeText(str: string) =
   let id = focusField
   if id < 0: return
   var add = ""
-  for rn in str.runes:
-    let c = int(rn)
-    if c < 32 or c == 127: continue
-    if c == 32 and (id < fNameBase or id >= fUrlBase): continue
-    if (id == fToken or id == fDaemonToken) and c > 126: continue
-    add.add rn.toUTF8
+  for rune in str.runes:
+    let count = int(rune)
+    if count < 32 or count == 127: continue
+    if count == 32 and (id < fNameBase or id >= fUrlBase): continue
+    if (id == fToken or id == fDaemonToken) and count > 126: continue
+    add.add rune.toUTF8
   if add.len > 0: setField(id, getField(id) & add)
 
 proc backspaceField() =
-  let v = getField(focusField)
-  if v.len == 0: return
-  setField(focusField, v[0 ..< v.runeOffset(v.runeLen - 1)])
+  let value = getField(focusField)
+  if value.len == 0: return
+  setField(focusField, value[0 ..< value.runeOffset(value.runeLen - 1)])
 
-proc pasteText(t: string) =
+proc pasteText(text: string) =
   ## Ctrl+V into the focused field: line breaks and runs of blanks are dropped (names keep single blanks).
-  typeText(strutils.splitWhitespace(t).join(if focusField >= fNameBase and focusField < fUrlBase: " " else: ""))
+  typeText(strutils.splitWhitespace(text).join(if focusField >= fNameBase and focusField < fUrlBase: " " else: ""))
 
 proc startTest() =
   if testing: return
@@ -151,16 +151,16 @@ proc startTest() =
   startModelTest(ai.provider, token)
 
 proc testFinished() =
-  let r = finishModelTest()
+  let modelResult = finishModelTest()
   testing = false
-  testOk = r.ok
-  testMsg = r.msg
-  if r.ok:
-    modelLists[r.provider] = r.models
+  testOk = modelResult.ok
+  testMsg = modelResult.msg
+  if modelResult.ok:
+    modelLists[modelResult.provider] = modelResult.models
     dropScroll = 0
-    if dialog == dlgSettings and r.provider in ai.picks and ai.picks[r.provider] notin r.models:
-      ai.picks.del r.provider           # the chosen model no longer exists at the provider
-  if nativeOnModels != nil: nativeOnModels(r)
+    if dialog == dlgSettings and modelResult.provider in ai.picks and ai.picks[modelResult.provider] notin modelResult.models:
+      ai.picks.del modelResult.provider           # the chosen model no longer exists at the provider
+  if nativeOnModels != nil: nativeOnModels(modelResult)
 
 # ---- story titles by the AI ---------------------------------------------------------------------------------
 const
@@ -177,19 +177,19 @@ proc maybeStartTitles() =
   if token.len == 0 and env.len > 0: return
   var jobs: seq[TitleJob]
   var seen = 0
-  for r in rows:
-    if r.ci < 0: continue
+  for row in rows:
+    if row.ci < 0: continue
     inc seen
     if seen > titleStories or jobs.len >= titleBatch: break
-    if r.key in storyTitles: continue
-    var hs: seq[string]
-    let n = r.members.len
+    if row.key in storyTitles: continue
+    var headlines: seq[string]
+    let n = row.members.len
     let take = min(n, 8)
     for k in 0 ..< take:                       # members are sorted by tone: spread the pick over the whole range
       let i = if take == 1: 0 else: k * (n - 1) div (take - 1)
-      let m = int(r.members[i])
-      if m < pts.len and pts[m].title notin hs: hs.add pts[m].title
-    if hs.len >= 2: jobs.add TitleJob(key: r.key, headlines: hs)
+      let member = int(row.members[i])
+      if member < pts.len and pts[member].title notin headlines: headlines.add pts[member].title
+    if headlines.len >= 2: jobs.add TitleJob(key: row.key, headlines: headlines)
   if jobs.len == 0: return
   titleBusy = true
   titleMsg = "Naming " & $jobs.len & " stories…"
@@ -198,18 +198,18 @@ proc maybeStartTitles() =
 proc onTitlesReady() =
   var changed = false
   while true:
-    let (ok, r) = pollTitle()
+    let (ok, title) = pollTitle()
     if not ok: break
-    if r.last:
+    if title.last:
       finishTitles()
       titleBusy = false
-      if r.ok: titleMsg = ""
+      if title.ok: titleMsg = ""
       else:
         titleFailed = true
-        titleMsg = r.err
+        titleMsg = title.err
       continue
-    storyTitles[r.key] = r.title
-    usageLog.addUsage(r.provider, r.model, r.inTokens, r.outTokens)
+    storyTitles[title.key] = title.title
+    usageLog.addUsage(title.provider, title.model, title.inTokens, title.outTokens)
     changed = true
   if changed:
     saveTitles(storyTitles)
@@ -369,69 +369,69 @@ proc drawMenuButton() =
   addHit(r, rect(0, 0, winW, winH), hkMenu, 0)
 
 proc drawMenuPopup() =
-  let pr = menuPopupRect()
-  fill(pr, 8, theme.tipBg)
-  stroke(pr, 8, 1, theme.tipBorder)
+  let popupRect = menuPopupRect()
+  fill(popupRect, 8, theme.tipBg)
+  stroke(popupRect, 8, 1, theme.tipBorder)
   for i, name in menuItems:
-    let r = rect(pr.left + 5, pr.top + 5 + float32(i) * 30, pr.right - pr.left - 10, 30)
+    let r = rect(popupRect.left + 5, popupRect.top + 5 + float32(i) * 30, popupRect.right - popupRect.left - 10, 30)
     if hotIn(r, true): fill(r, 6, theme.grid)
     text(name, fTitle, rect(r.left + 12, r.top + 6, r.right - r.left - 24, 20), theme.text)
     hits.add Hit(r: r, kind: hkMenuItem, idx: i)
 
-proc radioRow(y: float32, label: string, on: bool, kind: HitKind, idx: int, x0, w: float32) =
+proc radioRow(y: float32, label: string, active: bool, kind: HitKind, idx: int, x0, w: float32) =
   let r = rect(x0 - 6, y, w + 12, 26)
   if hotIn(r, true): fill(r, 6, theme.grid)
-  strokeCircle(x0 + 7, y + 13, 6, 1.5, if on: theme.accent else: theme.faint)
-  if on: fillCircle(x0 + 7, y + 13, 3, if on: theme.accent else: theme.faint)
-  text(label, fSmall, rect(x0 + 22, y + 5, w - 22, 16), if on: theme.text else: theme.dim)
+  strokeCircle(x0 + 7, y + 13, 6, 1.5, if active: theme.accent else: theme.faint)
+  if active: fillCircle(x0 + 7, y + 13, 3, if active: theme.accent else: theme.faint)
+  text(label, fSmall, rect(x0 + 22, y + 5, w - 22, 16), if active: theme.text else: theme.dim)
   hits.add Hit(r: r, kind: kind, idx: idx)
 
 proc drawDialogFrame(title: string, closeX = true): Box =
   ## Dimmed backdrop, the window with its title and close button; returns the window rectangle.
   fillC(rect(0, 0, winW, winH), rgb(0x000000, 0.45))
-  let dr = dialogRect()
-  fill(dr, 12, theme.tipBg)
-  stroke(dr, 12, 1, theme.tipBorder)
-  text(title, fTitle, rect(dr.left + 20, dr.top + 14, dr.right - dr.left - 70, 22), theme.text)
+  let dialogBox = dialogRect()
+  fill(dialogBox, 12, theme.tipBg)
+  stroke(dialogBox, 12, 1, theme.tipBorder)
+  text(title, fTitle, rect(dialogBox.left + 20, dialogBox.top + 14, dialogBox.right - dialogBox.left - 70, 22), theme.text)
   if closeX:
-    let cr = rect(dr.right - 40, dr.top + 8, 30, 30)
-    if hotIn(cr, true): fill(cr, 6, theme.grid)
-    let cx = cr.left + 15
-    let cy = cr.top + 15
+    let closeRect = rect(dialogBox.right - 40, dialogBox.top + 8, 30, 30)
+    if hotIn(closeRect, true): fill(closeRect, 6, theme.grid)
+    let cx = closeRect.left + 15
+    let cy = closeRect.top + 15
     line(cx - 5, cy - 5, cx + 5, cy + 5, 1.4, theme.dim)
     line(cx - 5, cy + 5, cx + 5, cy - 5, 1.4, theme.dim)
-    hits.add Hit(r: cr, kind: hkClose)
-  fillC(rect(dr.left, dr.top + 46, dr.right - dr.left, 1), theme.tipBorder)
-  dr
+    hits.add Hit(r: closeRect, kind: hkClose)
+  fillC(rect(dialogBox.left, dialogBox.top + 46, dialogBox.right - dialogBox.left, 1), theme.tipBorder)
+  dialogBox
 
-proc drawTabs(dr: Box): float32 =
+proc drawTabs(dialogBox: Box): float32 =
   ## Tab strip under the title; returns the y where the tab's content starts.
-  var x = dr.left + 24
-  let y = dr.top + 56
+  var x = dialogBox.left + 24
+  let y = dialogBox.top + 56
   for i, name in settingsTabs:
-    let tw = 24 + float32(name.len) * 8
-    let r = rect(x, y, tw, 28)
-    let on = i == settingsTab
-    if hotIn(r, true) and not on: fill(r, 6, theme.grid)
-    text(name, fTitle, rect(x + 12, y + 5, tw - 24, 20), if on: theme.text else: theme.dim)
-    if on: fillC(rect(x + 6, y + 27, tw - 12, 2), theme.accent)
+    let textWidth = 24 + float32(name.len) * 8
+    let r = rect(x, y, textWidth, 28)
+    let active = i == settingsTab
+    if hotIn(r, true) and not active: fill(r, 6, theme.grid)
+    text(name, fTitle, rect(x + 12, y + 5, textWidth - 24, 20), if active: theme.text else: theme.dim)
+    if active: fillC(rect(x + 6, y + 27, textWidth - 12, 2), theme.accent)
     hits.add Hit(r: r, kind: hkTab, idx: i)
-    x += tw + 4
-  fillC(rect(dr.left + 20, y + 29, dr.right - dr.left - 40, 1), theme.tipBorder)
+    x += textWidth + 4
+  fillC(rect(dialogBox.left + 20, y + 29, dialogBox.right - dialogBox.left - 40, 1), theme.tipBorder)
   y + 44
 
 proc fieldBox(r: Box, focused: bool) =
   fill(r, 6, theme.bg)
   stroke(r, 6, 1, if focused: theme.accent else: theme.tipBorder)
 
-proc drawTabKi(dr: Box, top: float32) =
-  let x0 = dr.left + 24
-  let w = dr.right - dr.left - 48
+proc drawTabKi(dialogBox: Box, top: float32) =
+  let x0 = dialogBox.left + 24
+  let w = dialogBox.right - dialogBox.left - 48
   var y = top
   text("AI provider", fQuad, rect(x0, y, w, 16), theme.dim)
   y += 22
-  for i, p in aiProviders:
-    radioRow(y, p.label, p.id == ai.provider, hkProvider, i, x0, w)
+  for i, provider in aiProviders:
+    radioRow(y, provider.label, provider.id == ai.provider, hkProvider, i, x0, w)
     y += 27
   y += 10
   let cur = curProvider()
@@ -442,20 +442,20 @@ proc drawTabKi(dr: Box, top: float32) =
     if cur.keyEnv.len > 0:
       text("API token", fQuad, rect(x0, y, w, 16), theme.dim)
       y += 22
-      let kr = rect(x0, y, w, 30)
-      fieldBox(kr, focusField == fToken)
-      hits.add Hit(r: kr, kind: hkField, idx: fToken)
+      let keyRect = rect(x0, y, w, 30)
+      fieldBox(keyRect, focusField == fToken)
+      hits.add Hit(r: keyRect, kind: hkField, idx: fToken)
       let key = curKey()
       let shown = if keyShown: key else: "•".repeat(key.len)
-      let showR = rect(kr.right - 52, y + 4, 46, 22)
-      let tw = w - 70
+      let showR = rect(keyRect.right - 52, y + 4, 46, 22)
+      let textWidth = w - 70
       if key.len == 0 and focusField != fToken:
         let env = getEnv(cur.keyEnv).len > 0
-        text(if env: "using " & cur.keyEnv else: "paste your key here (Ctrl+V)", fSmall, rect(kr.left + 10, y + 7, tw, 16), theme.faint)
+        text(if env: "using " & cur.keyEnv else: "paste your key here (Ctrl+V)", fSmall, rect(keyRect.left + 10, y + 7, textWidth, 16), theme.faint)
       else:
         # show the end of a long token, where the typing happens
         let vis = if shown.runeLen > 44: "…" & shown.runeSubStr(shown.runeLen - 43) else: shown
-        text(vis & (if focusField == fToken: "|" else: ""), fSmall, rect(kr.left + 10, y + 7, tw, 16), theme.text)
+        text(vis & (if focusField == fToken: "|" else: ""), fSmall, rect(keyRect.left + 10, y + 7, textWidth, 16), theme.text)
       text(if keyShown: "hide" else: "show", fAxisR, rect(showR.left, y + 8, showR.right - showR.left, 16),
            if hotIn(showR, true): theme.accent else: theme.dim)
       hits.add Hit(r: showR, kind: hkReveal)
@@ -464,8 +464,8 @@ proc drawTabKi(dr: Box, top: float32) =
     y += 22
     dropBox = rect(x0, y, w, 30)
     fieldBox(dropBox, dropOpen)
-    let cm = curModel()
-    text(if cm.len > 0: cm else: "", fSmall, rect(dropBox.left + 10, y + 7, w - 40, 16), theme.text)
+    let currentModel = curModel()
+    text(if currentModel.len > 0: currentModel else: "", fSmall, rect(dropBox.left + 10, y + 7, w - 40, 16), theme.text)
     text("▾", fSmall, rect(dropBox.right - 28, y + 7, 20, 16), theme.dim)
     hits.add Hit(r: dropBox, kind: hkDropdown)
     y += 42
@@ -481,63 +481,63 @@ proc drawTabKi(dr: Box, top: float32) =
     y += 40
     # the open list is drawn last so it covers what lies below the field
     if dropOpen:
-      let ms = modelChoices()
-      let shownRows = max(1, min(dropRows, ms.len))
-      dropScroll = clamp(dropScroll, 0, max(0, ms.len - shownRows))
-      let lr = rect(dropBox.left, dropBox.bottom + 2, w, float32(shownRows) * 26 + 8)
-      fill(lr, 6, theme.tipBg)
-      stroke(lr, 6, 1, theme.tipBorder)
-      if ms.len == 0:
-        text("No models yet: press Test connection", fAxisL, rect(lr.left + 10, lr.top + 8, w - 20, 16), theme.faint)
+      let models = modelChoices()
+      let shownRows = max(1, min(dropRows, models.len))
+      dropScroll = clamp(dropScroll, 0, max(0, models.len - shownRows))
+      let listRect = rect(dropBox.left, dropBox.bottom + 2, w, float32(shownRows) * 26 + 8)
+      fill(listRect, 6, theme.tipBg)
+      stroke(listRect, 6, 1, theme.tipBorder)
+      if models.len == 0:
+        text("No models yet: press Test connection", fAxisL, rect(listRect.left + 10, listRect.top + 8, w - 20, 16), theme.faint)
       for k in 0 ..< shownRows:
-        let mi = dropScroll + k
-        if mi >= ms.len: break
-        let rr = rect(lr.left + 4, lr.top + 4 + float32(k) * 26, w - 8 - 8, 26)
-        if hotIn(rr, true): fill(rr, 4, theme.grid)
-        text(ms[mi], fSmall, rect(rr.left + 8, rr.top + 5, rr.right - rr.left - 12, 16),
-             if ms[mi] == cm: theme.accent else: theme.text)
-        hits.add Hit(r: rr, kind: hkModel, idx: mi)
-      if ms.len > shownRows:                 # scroll bar
-        let th = (lr.bottom - lr.top - 8) * float32(shownRows) / float32(ms.len)
-        let ty = lr.top + 4 + (lr.bottom - lr.top - 8 - th) * float32(dropScroll) / float32(ms.len - shownRows)
-        fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)
+        let modelIndex = dropScroll + k
+        if modelIndex >= models.len: break
+        let rowRect = rect(listRect.left + 4, listRect.top + 4 + float32(k) * 26, w - 8 - 8, 26)
+        if hotIn(rowRect, true): fill(rowRect, 4, theme.grid)
+        text(models[modelIndex], fSmall, rect(rowRect.left + 8, rowRect.top + 5, rowRect.right - rowRect.left - 12, 16),
+             if models[modelIndex] == currentModel: theme.accent else: theme.text)
+        hits.add Hit(r: rowRect, kind: hkModel, idx: modelIndex)
+      if models.len > shownRows:                 # scroll bar
+        let thumbHeight = (listRect.bottom - listRect.top - 8) * float32(shownRows) / float32(models.len)
+        let ty = listRect.top + 4 + (listRect.bottom - listRect.top - 8 - thumbHeight) * float32(dropScroll) / float32(models.len - shownRows)
+        fillC(rect(listRect.right - 7, ty, 3, thumbHeight), theme.gridStrong)
 
-proc fieldLabel(v: string, r: Box, focused: bool): string =
+proc fieldLabel(value: string, r: Box, focused: bool): string =
   ## What fits into a field: the end of the text while typing, otherwise its beginning.
   let maxChars = max(4, int((r.right - r.left - 18) / 6.3))
-  result = v
-  if v.runeLen > maxChars:
-    result = if focused: "…" & v.runeSubStr(v.runeLen - maxChars + 1) else: v.runeSubStr(0, maxChars - 1) & "…"
+  result = value
+  if value.runeLen > maxChars:
+    result = if focused: "…" & value.runeSubStr(value.runeLen - maxChars + 1) else: value.runeSubStr(0, maxChars - 1) & "…"
   if focused: result.add "|"
 
-proc drawTabFeeds(dr: Box, top: float32) =
+proc drawTabFeeds(dialogBox: Box, top: float32) =
   const rowH = 34'f32
-  let x0 = dr.left + 24
-  let w = dr.right - dr.left - 48
-  let addTop = dr.bottom - 120
-  let lr = rect(x0, top, w, addTop - 10 - top)
-  fill(lr, 8, theme.bg)
-  stroke(lr, 8, 1, theme.tipBorder)
-  let listH = lr.bottom - lr.top
+  let x0 = dialogBox.left + 24
+  let w = dialogBox.right - dialogBox.left - 48
+  let addTop = dialogBox.bottom - 120
+  let listRect = rect(x0, top, w, addTop - 10 - top)
+  fill(listRect, 8, theme.bg)
+  stroke(listRect, 8, 1, theme.tipBorder)
+  let listH = listRect.bottom - listRect.top
   let contentH = float32(max(1, feedRows.len)) * rowH + 8
   feedMax = max(0'f32, contentH - listH)
   feedScroll = clamp(feedScroll, 0'f32, feedMax)
-  let clip = rect(lr.left + 1, lr.top + 1, w - 2, listH - 2)
+  let clip = rect(listRect.left + 1, listRect.top + 1, w - 2, listH - 2)
   pushClip(clip)
   if feedRows.len == 0:
-    text("No feeds: at least one is needed.", fSmall, rect(lr.left + 14, lr.top + 12, w - 28, 16), theme.faint)
+    text("No feeds: at least one is needed.", fSmall, rect(listRect.left + 14, listRect.top + 12, w - 28, 16), theme.faint)
   let nameW = 160'f32
   let urlX = x0 + 40 + nameW + 8
   let urlW = x0 + w - 16 - 28 - 8 - urlX
   for i in 0 ..< feedRows.len:
-    let y = lr.top + 4 + float32(i) * rowH - feedScroll
-    if y + 30 < lr.top or y > lr.bottom: continue
+    let y = listRect.top + 4 + float32(i) * rowH - feedScroll
+    if y + 30 < listRect.top or y > listRect.bottom: continue
     # enabled checkbox
-    let cb = rect(x0 + 12, y + 5, 18, 18)
-    stroke(cb, 4, 1.5, if feedRows[i].enabled: theme.accent else: theme.faint)
+    let checkbox = rect(x0 + 12, y + 5, 18, 18)
+    stroke(checkbox, 4, 1.5, if feedRows[i].enabled: theme.accent else: theme.faint)
     if feedRows[i].enabled:
-      line(cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, if feedRows[i].enabled: theme.accent else: theme.faint)
-      line(cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, if feedRows[i].enabled: theme.accent else: theme.faint)
+      line(checkbox.left + 4, checkbox.top + 9, checkbox.left + 8, checkbox.top + 13, 1.8, if feedRows[i].enabled: theme.accent else: theme.faint)
+      line(checkbox.left + 8, checkbox.top + 13, checkbox.left + 14, checkbox.top + 5, 1.8, if feedRows[i].enabled: theme.accent else: theme.faint)
     addHit(rect(x0 + 6, y, 30, 28), clip, hkFeedOn, i)
     # name and address
     for (id, fr) in [(fNameBase + i, rect(x0 + 40, y, nameW, 28)), (fUrlBase + i, rect(urlX, y, urlW, 28))]:
@@ -546,39 +546,39 @@ proc drawTabFeeds(dr: Box, top: float32) =
            if id >= fUrlBase: theme.dim else: theme.text)
       addHit(fr, clip, hkField, id)
     # delete
-    let dl = rect(urlX + urlW + 8, y, 28, 28)
-    let hotDel = hotIn(dl, true)
-    if hotDel: fill(dl, 6, theme.grid)
-    line(dl.left + 9, dl.top + 9, dl.left + 19, dl.top + 19, 1.4, if hotDel: theme.sceptic else: theme.dim)
-    line(dl.left + 9, dl.top + 19, dl.left + 19, dl.top + 9, 1.4, if hotDel: theme.sceptic else: theme.dim)
-    addHit(dl, clip, hkFeedDel, i)
+    let deleteRect = rect(urlX + urlW + 8, y, 28, 28)
+    let hotDel = hotIn(deleteRect, true)
+    if hotDel: fill(deleteRect, 6, theme.grid)
+    line(deleteRect.left + 9, deleteRect.top + 9, deleteRect.left + 19, deleteRect.top + 19, 1.4, if hotDel: theme.sceptic else: theme.dim)
+    line(deleteRect.left + 9, deleteRect.top + 19, deleteRect.left + 19, deleteRect.top + 9, 1.4, if hotDel: theme.sceptic else: theme.dim)
+    addHit(deleteRect, clip, hkFeedDel, i)
   popClip()
   if feedMax > 0:
-    let th = max(20'f32, (listH - 8) * listH / contentH)
-    let ty = lr.top + 4 + (listH - 8 - th) * feedScroll / feedMax
-    fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)
+    let thumbHeight = max(20'f32, (listH - 8) * listH / contentH)
+    let ty = listRect.top + 4 + (listH - 8 - thumbHeight) * feedScroll / feedMax
+    fillC(rect(listRect.right - 7, ty, 3, thumbHeight), theme.gridStrong)
   # add
-  let ur = rect(x0, addTop, w - 130, 30)
-  fieldBox(ur, focusField == fNewUrl)
+  let urlRect = rect(x0, addTop, w - 130, 30)
+  fieldBox(urlRect, focusField == fNewUrl)
   if newUrl.len == 0 and focusField != fNewUrl:
-    text("https://…  address of an RSS/Atom feed", fSmall, rect(ur.left + 10, addTop + 7, ur.right - ur.left - 20, 16), theme.faint)
+    text("https://…  address of an RSS/Atom feed", fSmall, rect(urlRect.left + 10, addTop + 7, urlRect.right - urlRect.left - 20, 16), theme.faint)
   else:
-    text(fieldLabel(newUrl, ur, focusField == fNewUrl), fSmall, rect(ur.left + 10, addTop + 7, ur.right - ur.left - 20, 16), theme.text)
-  hits.add Hit(r: ur, kind: hkField, idx: fNewUrl)
-  let ab = rect(x0 + w - 120, addTop, 120, 30)
-  let hotAdd = hotIn(ab, true) and not feedBusy
-  fill(ab, 6, if hotAdd: theme.accent else: theme.grid)
-  text(if feedBusy: "Checking…" else: "Add", fTitleC, rect(ab.left, addTop + 5, 120, 20), if hotAdd: theme.pillText else: theme.text)
-  if not feedBusy: hits.add Hit(r: ab, kind: hkFeedAdd)
+    text(fieldLabel(newUrl, urlRect, focusField == fNewUrl), fSmall, rect(urlRect.left + 10, addTop + 7, urlRect.right - urlRect.left - 20, 16), theme.text)
+  hits.add Hit(r: urlRect, kind: hkField, idx: fNewUrl)
+  let addButton = rect(x0 + w - 120, addTop, 120, 30)
+  let hotAdd = hotIn(addButton, true) and not feedBusy
+  fill(addButton, 6, if hotAdd: theme.accent else: theme.grid)
+  text(if feedBusy: "Checking…" else: "Add", fTitleC, rect(addButton.left, addTop + 5, 120, 20), if hotAdd: theme.pillText else: theme.text)
+  if not feedBusy: hits.add Hit(r: addButton, kind: hkFeedAdd)
   text("Checked when added. Enter adds too. Changes apply with OK.", fAxisL, rect(x0, addTop + 38, w, 16), theme.faint)
 
-proc checkBox(x, y: float32, label: string, on: bool, idx: int, w: float32) =
-  let cb = rect(x, y + 3, 18, 18)
+proc checkBox(x, y: float32, label: string, active: bool, idx: int, w: float32) =
+  let checkbox = rect(x, y + 3, 18, 18)
   let hot = hotIn(rect(x - 4, y, w, 26), true)
-  stroke(cb, 4, 1.5, if on: theme.accent elif hot: theme.dim else: theme.faint)
-  if on:
-    line(cb.left + 4, cb.top + 9, cb.left + 8, cb.top + 13, 1.8, if on: theme.accent elif hot: theme.dim else: theme.faint)
-    line(cb.left + 8, cb.top + 13, cb.left + 14, cb.top + 5, 1.8, if on: theme.accent elif hot: theme.dim else: theme.faint)
+  stroke(checkbox, 4, 1.5, if active: theme.accent elif hot: theme.dim else: theme.faint)
+  if active:
+    line(checkbox.left + 4, checkbox.top + 9, checkbox.left + 8, checkbox.top + 13, 1.8, if active: theme.accent elif hot: theme.dim else: theme.faint)
+    line(checkbox.left + 8, checkbox.top + 13, checkbox.left + 14, checkbox.top + 5, 1.8, if active: theme.accent elif hot: theme.dim else: theme.faint)
   text(label, fSmall, rect(x + 28, y + 5, w - 32, 16), theme.text)
   hits.add Hit(r: rect(x - 4, y, w, 26), kind: hkDaemon, idx: idx)
 
@@ -588,9 +588,9 @@ proc smallButton(r: Box, label: string, idx: int, enabled = true) =
   text(label, fTitleC, rect(r.left, r.top + 5, r.right - r.left, 20), if hot: theme.pillText else: theme.text)
   if enabled: hits.add Hit(r: r, kind: hkDaemon, idx: idx)
 
-proc drawTabDaemon(dr: Box, top: float32) =
-  let x0 = dr.left + 24
-  let w = dr.right - dr.left - 48
+proc drawTabDaemon(dialogBox: Box, top: float32) =
+  let x0 = dialogBox.left + 24
+  let w = dialogBox.right - dialogBox.left - 48
   var y = top
   text(if daemonFound: "A local FeedDaemon was found." else: "No local FeedDaemon found.", fSmall,
        rect(x0, y + 6, w - 170, 16), theme.text)
@@ -603,19 +603,19 @@ proc drawTabDaemon(dr: Box, top: float32) =
     y += 58
   checkBox(x0, y, "Connect to an external FeedDaemon", daemonDraft.useRemote, 1, w)
   y += 36
-  let lw = 70'f32
-  text("Address", fSmall, rect(x0, y + 7, lw, 16), theme.dim)
-  let ur = rect(x0 + lw, y, w - lw, 30)
-  fieldBox(ur, focusField == fDaemonUrl)
-  text(fieldLabel(daemonDraft.url, ur, focusField == fDaemonUrl), fSmall,
-       rect(ur.left + 10, y + 7, ur.right - ur.left - 20, 16), theme.text)
-  hits.add Hit(r: ur, kind: hkField, idx: fDaemonUrl)
+  let labelWidth = 70'f32
+  text("Address", fSmall, rect(x0, y + 7, labelWidth, 16), theme.dim)
+  let urlRect = rect(x0 + labelWidth, y, w - labelWidth, 30)
+  fieldBox(urlRect, focusField == fDaemonUrl)
+  text(fieldLabel(daemonDraft.url, urlRect, focusField == fDaemonUrl), fSmall,
+       rect(urlRect.left + 10, y + 7, urlRect.right - urlRect.left - 20, 16), theme.text)
+  hits.add Hit(r: urlRect, kind: hkField, idx: fDaemonUrl)
   y += 34
   text("e.g. http://server:8765, over the internet use https or a VPN/SSH tunnel.", fAxisL,
-       rect(x0 + lw, y, w - lw, 16), theme.faint)
+       rect(x0 + labelWidth, y, w - labelWidth, 16), theme.faint)
   y += 26
-  text("Token", fSmall, rect(x0, y + 7, lw, 16), theme.dim)
-  let tr0 = rect(x0 + lw, y, w - lw - 56, 30)
+  text("Token", fSmall, rect(x0, y + 7, labelWidth, 16), theme.dim)
+  let tr0 = rect(x0 + labelWidth, y, w - labelWidth - 56, 30)
   fieldBox(tr0, focusField == fDaemonToken)
   let tok = if daemonTokenShown: daemonDraft.token else: "•".repeat(daemonDraft.token.len)
   text(fieldLabel(tok, tr0, focusField == fDaemonToken), fSmall,
@@ -627,9 +627,9 @@ proc drawTabDaemon(dr: Box, top: float32) =
   hits.add Hit(r: eye, kind: hkDaemon, idx: 5)
   y += 34
   text("Created on the server with: feeddaemon token create echochamber", fAxisL,
-       rect(x0 + lw, y, w - lw, 16), theme.faint)
+       rect(x0 + labelWidth, y, w - labelWidth, 16), theme.faint)
   y += 26
-  checkBox(x0 + lw, y, "Ignore certificate errors (self-signed https)", daemonDraft.insecure, 2, w - lw)
+  checkBox(x0 + labelWidth, y, "Ignore certificate errors (self-signed https)", daemonDraft.insecure, 2, w - labelWidth)
   y += 40
   smallButton(rect(x0, y, 150, 30), if daemonTesting: "Testing…" else: "Test connection", 4, not daemonTesting)
   if daemonMsg.len > 0:
@@ -637,22 +637,22 @@ proc drawTabDaemon(dr: Box, top: float32) =
          if daemonTesting: theme.dim elif daemonOk: theme.optimist else: theme.sceptic)
 
 proc drawSettings() =
-  let dr = drawDialogFrame("Settings", closeX = false)
-  let top = drawTabs(dr)
+  let dialogBox = drawDialogFrame("Settings", closeX = false)
+  let top = drawTabs(dialogBox)
   case settingsTab
-  of 0: drawTabFeeds(dr, top)
-  of 2: drawTabDaemon(dr, top)
-  else: drawTabKi(dr, top)
+  of 0: drawTabFeeds(dialogBox, top)
+  of 2: drawTabDaemon(dialogBox, top)
+  else: drawTabKi(dialogBox, top)
   # footer: a note or message on the left, Cancel / OK on the right
-  let x0 = dr.left + 24
-  let w = dr.right - dr.left - 48
+  let x0 = dialogBox.left + 24
+  let w = dialogBox.right - dialogBox.left - 48
   if settingsTab == 0 and feedMsg.len > 0:
-    text(feedMsg, fAxisL, rect(x0, dr.bottom - 38, w - 190, 16),
+    text(feedMsg, fAxisL, rect(x0, dialogBox.bottom - 38, w - 190, 16),
          if feedMsgErr: theme.sceptic elif feedBusy: theme.dim else: theme.optimist)
   elif settingsTab == 1:
-    text("The token is stored in plain text.", fAxisL, rect(x0, dr.bottom - 38, w - 190, 16), theme.faint)
-  for (k, label, bx) in [(hkCancel, "Cancel", dr.right - 24 - 172), (hkOk, "OK", dr.right - 24 - 80)]:
-    let r = rect(bx, dr.bottom - 52, 80, 32)
+    text("The token is stored in plain text.", fAxisL, rect(x0, dialogBox.bottom - 38, w - 190, 16), theme.faint)
+  for (k, label, bx) in [(hkCancel, "Cancel", dialogBox.right - 24 - 172), (hkOk, "OK", dialogBox.right - 24 - 80)]:
+    let r = rect(bx, dialogBox.bottom - 52, 80, 32)
     let hot = hotIn(r, true)
     let primary = k == hkOk
     fill(r, 6, if primary: (if hot: theme.text else: theme.accent) elif hot: theme.gridStrong else: theme.grid)
@@ -660,26 +660,26 @@ proc drawSettings() =
     hits.add Hit(r: r, kind: k)
 
 proc drawAbout() =
-  let dr = drawDialogFrame("About EchoChamber")
-  let x0 = dr.left + 24
-  let w = dr.right - dr.left - 48
-  drawBgra(aboutIconData, aboutIconSize, rect(x0, dr.top + 62, 128, 128))
+  let dialogBox = drawDialogFrame("About EchoChamber")
+  let x0 = dialogBox.left + 24
+  let w = dialogBox.right - dialogBox.left - 48
+  drawBgra(aboutIconData, aboutIconSize, rect(x0, dialogBox.top + 62, 128, 128))
   let tx = x0 + 144
-  text("Shows how differently publishers cover the same story.", fSmall, rect(tx, dr.top + 62, w - 144, 52), theme.text)
+  text("Shows how differently publishers cover the same story.", fSmall, rect(tx, dialogBox.top + 62, w - 144, 52), theme.text)
   text("Tone and fact density are scored offline from title and teaser, stories are grouped by shared keywords.",
-       fSmall, rect(tx, dr.top + 118, w - 144, 72), theme.dim)
-  text("Data folder", fQuad, rect(x0, dr.top + 206, w, 16), theme.dim)
-  text(dataFolder(), fAxisL, rect(x0, dr.top + 226, w, 32), theme.faint)
+       fSmall, rect(tx, dialogBox.top + 118, w - 144, 72), theme.dim)
+  text("Data folder", fQuad, rect(x0, dialogBox.top + 206, w, 16), theme.dim)
+  text(dataFolder(), fAxisL, rect(x0, dialogBox.top + 226, w, 32), theme.faint)
 
-proc stampStr(ts: int64): string =
-  fromUnix(ts).local.format("yyyy-MM-dd HH:mm:ss") & "  (" & ago(ts) & ")"
+proc stampStr(timestamp: int64): string =
+  fromUnix(timestamp).local.format("yyyy-MM-dd HH:mm:ss") & "  (" & ago(timestamp) & ")"
 
 proc drawDebug() =
-  let dr = drawDialogFrame("Debug: timestamps")
-  let x0 = dr.left + 24
-  let w = dr.right - dr.left - 48
+  let dialogBox = drawDialogFrame("Debug: timestamps")
+  let x0 = dialogBox.left + 24
+  let w = dialogBox.right - dialogBox.left - 48
   let nowT = getTime()
-  var y = dr.top + 60
+  var y = dialogBox.top + 60
   text("Now (local)   " & nowT.local.format("yyyy-MM-dd HH:mm:ss zzz"), fSmall, rect(x0, y, w, 16), theme.text)
   y += 20
   text("Now (UTC)     " & nowT.utc.format("yyyy-MM-dd HH:mm:ss") & "    unix " & $nowT.toUnix, fSmall, rect(x0, y, w, 16), theme.text)
@@ -691,17 +691,17 @@ proc drawDebug() =
   var all = Span(oldest: high(int64), newest: low(int64))
   var stampedNow = 0
   let nowU = nowT.toUnix
-  for p in pts:
-    let t = p.publishedAt
-    if t >= nowU - 2: inc stampedNow            # the worker uses the fetch time when a feed has no usable date
+  for point in pts:
+    let published = point.publishedAt
+    if published >= nowU - 2: inc stampedNow            # the worker uses the fetch time when a feed has no usable date
     inc all.n
-    all.oldest = min(all.oldest, t)
-    all.newest = max(all.newest, t)
-    var s = perDomain.getOrDefault(p.domain, Span(oldest: high(int64), newest: low(int64)))
-    inc s.n
-    s.oldest = min(s.oldest, t)
-    s.newest = max(s.newest, t)
-    perDomain[p.domain] = s
+    all.oldest = min(all.oldest, published)
+    all.newest = max(all.newest, published)
+    var span = perDomain.getOrDefault(point.domain, Span(oldest: high(int64), newest: low(int64)))
+    inc span.n
+    span.oldest = min(span.oldest, published)
+    span.newest = max(span.newest, published)
+    perDomain[point.domain] = span
   if all.n == 0:
     text("No articles loaded.", fSmall, rect(x0, y, w, 16), theme.faint)
     return
@@ -714,27 +714,27 @@ proc drawDebug() =
   text("By publisher", fQuad, rect(x0, y, w, 16), theme.dim)
   y += 22
   var doms: seq[(string, Span)]
-  for d, s in perDomain: doms.add (d, s)
-  doms.sort(proc (a, b: (string, Span)): int = cmp(b[1].newest, a[1].newest))
+  for domain, span in perDomain: doms.add (domain, span)
+  doms.sort(proc (left, right: (string, Span)): int = cmp(right[1].newest, left[1].newest))
   const rowH = 44'f32
-  let lr = rect(x0, y, w, dr.bottom - 20 - y)
-  fill(lr, 8, theme.bg)
-  stroke(lr, 8, 1, theme.tipBorder)
-  let listH = lr.bottom - lr.top
+  let listRect = rect(x0, y, w, dialogBox.bottom - 20 - y)
+  fill(listRect, 8, theme.bg)
+  stroke(listRect, 8, 1, theme.tipBorder)
+  let listH = listRect.bottom - listRect.top
   let contentH = float32(doms.len) * rowH + 8
   debugMax = max(0'f32, contentH - listH)
   debugScroll = clamp(debugScroll, 0'f32, debugMax)
-  pushClip(rect(lr.left + 1, lr.top + 1, w - 2, listH - 2))
-  for i, (d, s) in doms:
-    let ry = lr.top + 4 + float32(i) * rowH - debugScroll
-    if ry + rowH < lr.top or ry > lr.bottom: continue
-    text(d & "  ·  " & $s.n & " articles", fSmall, rect(lr.left + 12, ry + 2, w - 24, 16), theme.text)
-    text("newest " & stampStr(s.newest) & "   oldest " & stampStr(s.oldest), fAxisL, rect(lr.left + 12, ry + 21, w - 24, 16), theme.faint)
+  pushClip(rect(listRect.left + 1, listRect.top + 1, w - 2, listH - 2))
+  for i, (domain, span) in doms:
+    let rowY = listRect.top + 4 + float32(i) * rowH - debugScroll
+    if rowY + rowH < listRect.top or rowY > listRect.bottom: continue
+    text(domain & "  ·  " & $span.n & " articles", fSmall, rect(listRect.left + 12, rowY + 2, w - 24, 16), theme.text)
+    text("newest " & stampStr(span.newest) & "   oldest " & stampStr(span.oldest), fAxisL, rect(listRect.left + 12, rowY + 21, w - 24, 16), theme.faint)
   popClip()
   if debugMax > 0:
-    let th = max(20'f32, (listH - 8) * listH / contentH)
-    let ty = lr.top + 4 + (listH - 8 - th) * debugScroll / debugMax
-    fillC(rect(lr.right - 7, ty, 3, th), theme.gridStrong)
+    let thumbHeight = max(20'f32, (listH - 8) * listH / contentH)
+    let ty = listRect.top + 4 + (listH - 8 - thumbHeight) * debugScroll / debugMax
+    fillC(rect(listRect.right - 7, ty, 3, thumbHeight), theme.gridStrong)
 
 # ---- the platform's own settings window (nativeSettings) -----------------------------------------------------
 type NativeSettings* = object

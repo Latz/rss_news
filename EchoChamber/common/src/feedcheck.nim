@@ -17,8 +17,8 @@ feedChan.open()
 
 proc runCheck(url: string) {.thread.} =
   {.cast(gcsafe).}:
-    let r = checkFeed(url, CheckTimeoutSec, "EchoChamber/0.1", "")
-    feedChan.send FeedCheckResult(url: url, status: r.status, title: r.title)
+    let checked = checkFeed(url, CheckTimeoutSec, "EchoChamber/0.1", "")
+    feedChan.send FeedCheckResult(url: url, status: checked.status, title: checked.title)
     postUi(ueFeedCheck)
 
 proc startFeedCheck*(url: string) =

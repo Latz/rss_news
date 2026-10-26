@@ -189,9 +189,9 @@ const
 proc build(src: openArray[(string, float32, uint8)]): Lexicon =
   for (w, wt, fl) in src: result[w] = Entry(w: wt, flags: fl)
 
-proc buildMerged(a, b: openArray[(string, float32, uint8)]): Lexicon =
-  result = build(a)
-  for (w, wt, fl) in b:
+proc buildMerged(first, second: openArray[(string, float32, uint8)]): Lexicon =
+  result = build(first)
+  for (w, wt, fl) in second:
     if not result.hasKey(w): result[w] = Entry(w: wt, flags: fl)
 
 let
@@ -210,35 +210,35 @@ proc isStop*(lang: Lang, low: string): bool =
 
 proc isAmountWord*(low: string): bool = stopHits(amountWords, low)
 
-proc lookupIn(lex: Lexicon, suffixes: openArray[string], compound: bool, low: string, e: var Entry): bool =
+proc lookupIn(lex: Lexicon, suffixes: openArray[string], compound: bool, low: string, entry: var Entry): bool =
   if lex.hasKey(low):
-    e = lex[low]; return true
+    entry = lex[low]; return true
   for suf in suffixes:
     if low.len >= suf.len + 3 and low.endsWith(suf):
       let stem = low[0 ..< low.len - suf.len]
       if lex.hasKey(stem):
-        e = lex[stem]; return true
+        entry = lex[stem]; return true
   # prefix hit for entries stored as stems ("katastroph" matches "katastrophal")
   if low.len >= 7:
     for k in 0 ..< 3:
       let cut = low.len - 1 - k
       if cut >= 6 and lex.hasKey(low[0 ..< cut]):
-        e = lex[low[0 ..< cut]]; return true
+        entry = lex[low[0 ..< cut]]; return true
   if compound and low.len >= 9:
     # German compounds: the head is the last element ("Schmerzensgeldklage" -> klage). End-anchored only,
     # so "Brandenburg" does not hit "brand". Weakened because the head is not the whole word.
-    for k, v in lex:
-      if k.len >= 5 and v.w != 0:
+    for k, value in lex:
+      if k.len >= 5 and value.w != 0:
         if low.endsWith(k):
-          e = Entry(w: v.w * 0.8'f32, flags: v.flags and not fEntity); return true
+          entry = Entry(w: value.w * 0.8'f32, flags: value.flags and not fEntity); return true
         for suf in suffixes:
           if low.len > suf.len + k.len and low.endsWith(k & suf):
-            e = Entry(w: v.w * 0.8'f32, flags: v.flags and not fEntity); return true
+            entry = Entry(w: value.w * 0.8'f32, flags: value.flags and not fEntity); return true
   false
 
-proc lookup*(lang: Lang, low: string, e: var Entry): bool =
+proc lookup*(lang: Lang, low: string, entry: var Entry): bool =
   ## Language-specific lookup; with an undetected language both dictionaries are tried.
   case lang
-  of lgDe: lookupIn(deLex, deSuffix, true, low, e)
-  of lgEn: lookupIn(enLex, enSuffix, false, low, e)
-  else: lookupIn(deLex, deSuffix, true, low, e) or lookupIn(enLex, enSuffix, false, low, e)
+  of lgDe: lookupIn(deLex, deSuffix, true, low, entry)
+  of lgEn: lookupIn(enLex, enSuffix, false, low, entry)
+  else: lookupIn(deLex, deSuffix, true, low, entry) or lookupIn(enLex, enSuffix, false, low, entry)

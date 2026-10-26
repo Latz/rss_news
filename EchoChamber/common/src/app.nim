@@ -61,37 +61,37 @@ const
   aboutIconData = staticRead("about_icon.bgra")   # main_app_icon_1024_clean.png scaled to 256x256, premultiplied BGRA
   aboutIconSize = 256
 
-proc addPoint(p: Dot) =
-  idToIdx[p.id] = int32(pts.len)
-  pts.add p
+proc addPoint(dot: Dot) =
+  idToIdx[dot.id] = int32(pts.len)
+  pts.add dot
 
 proc rebuildClusterIndex() =
   clMembers.setLen clusters.len
   clOf.setLen pts.len
   for i in 0 ..< clOf.len: clOf[i] = -1
-  for ci, c in clusters:
-    clMembers[ci].setLen 0
-    for id in c.memberIds:
+  for clusterIndex, cluster in clusters:
+    clMembers[clusterIndex].setLen 0
+    for id in cluster.memberIds:
       if idToIdx.hasKey(id):
         let i = idToIdx[id]
-        clMembers[ci].add i
-        clOf[i] = int32(ci)
+        clMembers[clusterIndex].add i
+        clOf[i] = int32(clusterIndex)
 
-proc ago(ts: int64): string =
-  let s = max(0'i64, getTime().toUnix - ts)
-  if s < 90: "just now"
-  elif s < 3600: $(s div 60) & " min ago"
-  elif s < 86400: $(s div 3600) & " h ago"
-  else: $(s div 86400) & " d ago"
+proc ago(timestamp: int64): string =
+  let seconds = max(0'i64, getTime().toUnix - timestamp)
+  if seconds < 90: "just now"
+  elif seconds < 3600: $(seconds div 60) & " min ago"
+  elif seconds < 86400: $(seconds div 3600) & " h ago"
+  else: $(seconds div 86400) & " d ago"
 
-proc cut(s: string, n: int): string =
-  if s.runeLen <= n: return s
-  s.runeSubStr(0, n - 1) & "…"
+proc cut(text: string, n: int): string =
+  if text.runeLen <= n: return text
+  text.runeSubStr(0, n - 1) & "…"
 
 # ---- drawing ------------------------------------------------------------------------------------
-proc fillC(r: Box, c: Color) = fill(r, 0, c)
+proc fillC(box: Box, color: Color) = fill(box, 0, color)
 
-proc text(s: string, f: FontId, r: Box, c: Color) = drawText(s, f, r, c)
+proc text(label: string, font: FontId, box: Box, color: Color) = drawText(label, font, box, color)
 
 proc userAlpha(): float32 =
   if glassAlpha >= 0: glassAlpha else: theme.tint.a
@@ -114,22 +114,22 @@ proc stepGlass(delta: int) =
   else: requestRedraw()
   saveGlassSoon()
 
-proc glassCard(r: Box, rad: float32, hover = false) =
+proc glassCard(box: Box, rad: float32, hover = false) =
   ## A Newsboard glass card: soft shadow (three growing faint layers), glass fill, rim, light edge along the top.
   for layer in 0 .. 2:
-    let g = float32(layer) * 2.5'f32
-    fill(Box(left: r.left - g, top: r.top + 3 - g, right: r.right + g, bottom: r.bottom + 5 + g), rad + g, theme.shadow)
-  fill(r, rad, if hover: theme.glassHover else: theme.panel)
-  stroke(Box(left: r.left + 0.5, top: r.top + 0.5, right: r.right - 0.5, bottom: r.bottom - 0.5), rad, 1, theme.glassBorder)
-  fillC(Box(left: r.left + rad, top: r.top + 1, right: r.right - rad, bottom: r.top + 2), theme.specular)
+    let layerGap = float32(layer) * 2.5'f32
+    fill(Box(left: box.left - layerGap, top: box.top + 3 - layerGap, right: box.right + layerGap, bottom: box.bottom + 5 + layerGap), rad + layerGap, theme.shadow)
+  fill(box, rad, if hover: theme.glassHover else: theme.panel)
+  stroke(Box(left: box.left + 0.5, top: box.top + 0.5, right: box.right - 0.5, bottom: box.bottom - 0.5), rad, 1, theme.glassBorder)
+  fillC(Box(left: box.left + rad, top: box.top + 1, right: box.right - rad, bottom: box.top + 2), theme.specular)
 
 include ui/panels
 include ui/storyview
 include ui/dialogs
 
 proc render() =
-  let bg = if glassOn: withA(theme.tint, userAlpha()) else: theme.bg   # translucent: the blurred desktop shows through
-  if not beginFrame(bg): return
+  let background = if glassOn: withA(theme.tint, userAlpha()) else: theme.bg   # translucent: the blurred desktop shows through
+  if not beginFrame(background): return
   hits.setLen 0
   let whole = rect(0, 0, winW, winH)
   drawMenuButton()
@@ -154,11 +154,11 @@ proc render() =
     of dlgSettings: drawSettings()
     of dlgDebug: drawDebug()
     else: drawAbout()
-  let ph = panelAt(mouseX, mouseY)
-  if ph >= 0 and hits[ph].kind == hkDot and hits[ph].idx < pts.len: drawDotTip(hits[ph].idx)
+  let panelHit = panelAt(mouseX, mouseY)
+  if panelHit >= 0 and hits[panelHit].kind == hkDot and hits[panelHit].idx < pts.len: drawDotTip(hits[panelHit].idx)
   var nStories = 0
-  for r in rows:
-    if r.ci >= 0: inc nStories
+  for box in rows:
+    if box.ci >= 0: inc nStories
   text(status, fAxisL, rect(marginX, winH - 26, max(100'f32, winW - marginX - 640), 16), theme.faint)
   text($pts.len & " articles · " & $nStories & " stories · ↑↓ select · S sort · H habits · " &
        (if glassAvailable: "G / Ctrl+wheel glass · " else: "") & "F5 refresh · right-click bookmark",
@@ -167,31 +167,31 @@ proc render() =
 
 proc updateHot() =
   ## Repaints when the click target under the mouse changes (hover highlight), or continuously over a dot (tooltip follows).
-  let ph = panelAt(mouseX, mouseY)
-  let k = if ph >= 0: (ord(hits[ph].kind), hits[ph].idx, hits[ph].aux) else: (-1, -1, -1)
-  if k != hotK or (ph >= 0 and hits[ph].kind == hkDot):
+  let panelHit = panelAt(mouseX, mouseY)
+  let k = if panelHit >= 0: (ord(hits[panelHit].kind), hits[panelHit].idx, hits[panelHit].aux) else: (-1, -1, -1)
+  if k != hotK or (panelHit >= 0 and hits[panelHit].kind == hkDot):
     hotK = k
     requestRedraw()
 
 proc drainWorker() =
   while true:
-    let (ok, m) = pollUi()
+    let (ok, message) = pollUi()
     if not ok: break
-    case m.kind
+    case message.kind
     of umPoints:
-      if m.replace:
+      if message.replace:
         pts.setLen 0
         idToIdx.clear()
-      for p in m.points: addPoint p
+      for dot in message.points: addPoint dot
       rebuildClusterIndex()
       rebuildRows()
     of umClusters:
-      clusters = m.clusters
+      clusters = message.clusters
       rebuildClusterIndex()
       rebuildRows()
       maybeStartTitles()
-    of umHabits: habitStats = m.habits
-    of umStatus: status = m.text
+    of umHabits: habitStats = message.habits
+    of umStatus: status = message.text
   requestRedraw()
 
 # ---- entry points for the window code -----------------------------------------------------------
@@ -208,7 +208,7 @@ proc appInit*() =
 proc appGlassWanted*(): bool = glassAvailable and glassWanted
   ## The window code asks once after the window exists, and applies it (`gfx.setGlass`) before the first frame.
 
-proc appGlassApplied*(on: bool) = glassOn = on
+proc appGlassApplied*(applied: bool) = glassOn = applied
 
 proc appResize*(w, h: float32) =
   ## The window code redraws itself (it knows whether the call comes from inside a draw).
@@ -241,9 +241,9 @@ proc appMouseLeave*() =
 proc appMouseDown*(x, y: float32) =
   mouseX = x
   mouseY = y
-  let ph = panelAt(mouseX, mouseY)
-  if ph >= 0:
-    let hit = hits[ph]
+  let panelHit = panelAt(mouseX, mouseY)
+  if panelHit >= 0:
+    let hit = hits[panelHit]
     if hit.kind notin {hkMenu, hkMenuItem}: menuOpen = false
     if hit.kind != hkField: focusField = -1
     if hit.kind notin {hkDropdown, hkModel}: dropOpen = false
@@ -283,17 +283,17 @@ proc appMouseDown*(x, y: float32) =
 
 proc appRightUp*() =
   ## Right click: bookmark the article under the mouse.
-  let ph = panelAt(mouseX, mouseY)
-  if ph < 0: return
-  let hit = hits[ph]
-  var pi = -1
+  let panelHit = panelAt(mouseX, mouseY)
+  if panelHit < 0: return
+  let hit = hits[panelHit]
+  var pointIndex = -1
   case hit.kind
-  of hkArticle, hkDot: pi = hit.idx
+  of hkArticle, hkDot: pointIndex = hit.idx
   of hkRow:
-    if hit.idx < rows.len and rows[hit.idx].ci < 0: pi = int(rows[hit.idx].members[0])
+    if hit.idx < rows.len and rows[hit.idx].ci < 0: pointIndex = int(rows[hit.idx].members[0])
   of hkSort, hkMenu, hkMenuItem, hkClose, hkOk, hkCancel, hkTab, hkProvider, hkModel, hkField, hkReveal, hkDropdown, hkTest, hkFeedOn, hkFeedDel, hkFeedAdd, hkDaemon: discard
-  if pi >= 0:
-    toggleBookmark(pi)
+  if pointIndex >= 0:
+    toggleBookmark(pointIndex)
     requestRedraw()
 
 proc appWheel*(notches: float32, ctrl: bool) =
@@ -321,10 +321,10 @@ proc appWheel*(notches: float32, ctrl: bool) =
   updateHot()
   requestRedraw()
 
-proc appChar*(cp: int) =
+proc appChar*(codepoint: int) =
   ## A typed character for the focused field of the drawn settings window.
-  if dialog == dlgSettings and focusField >= 0 and cp >= 32 and cp != 127:
-    typeText($Rune(cp))
+  if dialog == dlgSettings and focusField >= 0 and codepoint >= 32 and codepoint != 127:
+    typeText($Rune(codepoint))
     requestRedraw()
 
 proc appPaste*(clip: string) =
@@ -374,8 +374,8 @@ proc appKey*(k: Key) =
   of kNone, kBackspace: discard
   requestRedraw()
 
-proc appUiMsg*(e: UiEvent) =
-  case e
+proc appUiMsg*(event: UiEvent) =
+  case event
   of ueNewData: drainWorker()
   of ueTitles: onTitlesReady()
   of ueModels: testFinished()

@@ -11,8 +11,8 @@ var
   gGlass* = false              ## the target has an alpha channel (blur-behind active)
   wbuf: array[2048, uint16]
 
-proc toD(c: Color): D2DColor = D2DColor(r: c.r, g: c.g, b: c.b, a: c.a)
-proc toR(r: Box): D2DRect = D2DRect(left: r.left, top: r.top, right: r.right, bottom: r.bottom)
+proc toD(color: Color): D2DColor = D2DColor(r: color.r, g: color.g, b: color.b, a: color.a)
+proc toR(box: Box): D2DRect = D2DRect(left: box.left, top: box.top, right: box.right, bottom: box.bottom)
 
 proc releaseTarget*() =
   release(iconBmp); iconBmp = nil     # device resources go with the target
@@ -20,9 +20,9 @@ proc releaseTarget*() =
   release(rt); rt = nil
 
 proc createTarget*(): bool =
-  var rc: RECT
-  GetClientRect(gHwnd, addr rc)
-  rt = createHwndRenderTarget(d2dF, gHwnd, uint32(max(1, rc.right)), uint32(max(1, rc.bottom)), 96 * gScale, gGlass)
+  var rect: RECT
+  GetClientRect(gHwnd, addr rect)
+  rt = createHwndRenderTarget(d2dF, gHwnd, uint32(max(1, rect.right)), uint32(max(1, rect.bottom)), 96 * gScale, gGlass)
   if rt == nil: return false
   setTextAA(rt, 1)   # ClearType is unreliable on alpha targets; grayscale text everywhere
   brush = createBrush(rt, d2d.rgb(0xFFFFFF))
@@ -33,17 +33,17 @@ proc gfxResize*(pxW, pxH: int) =
 proc gfxSetDpi*() =
   if rt != nil: rt.setDpi(96 * gScale)
 
-proc setGlass*(on: bool): bool =
+proc setGlass*(enabled: bool): bool =
   ## Blur-behind on/off; the alpha mode of a render target is fixed at creation, so the target is rebuilt.
   ## True if the DWM accepted blur-behind.
-  gGlass = enableBlurBehind(gHwnd, on) and on
+  gGlass = enableBlurBehind(gHwnd, enabled) and enabled
   releaseTarget()
   gGlass
 
-proc beginFrame*(bg: Color): bool =
+proc beginFrame*(background: Color): bool =
   if rt == nil and not createTarget(): return false
   rt.beginDraw()
-  rt.clear(toD(bg))
+  rt.clear(toD(background))
   true
 
 proc endFrame*(): bool =
@@ -53,34 +53,34 @@ proc endFrame*(): bool =
     return false
   true
 
-proc drawText*(s: string, font: FontId, r: Box, c: Color) =
-  if s.len == 0: return
-  let n = MultiByteToWideChar(CP_UTF8, 0, s.cstring, int32(s.len), cast[LPWSTR](addr wbuf[0]), 2047)
+proc drawText*(text: string, font: FontId, box: Box, color: Color) =
+  if text.len == 0: return
+  let n = MultiByteToWideChar(CP_UTF8, 0, text.cstring, int32(text.len), cast[LPWSTR](addr wbuf[0]), 2047)
   if n <= 0: return
-  brush.setColor(toD(c))
-  drawTextW(rt, addr wbuf[0], uint32(n), fonts[font], toR(r), brush)
+  brush.setColor(toD(color))
+  drawTextW(rt, addr wbuf[0], uint32(n), fonts[font], toR(box), brush)
 
-proc fill*(r: Box, rad: float32, c: Color) =
-  brush.setColor(toD(c))
-  if rad > 0: rt.fillRound(toR(r), rad, brush) else: rt.fillRect(toR(r), brush)
+proc fill*(box: Box, rad: float32, color: Color) =
+  brush.setColor(toD(color))
+  if rad > 0: rt.fillRound(toR(box), rad, brush) else: rt.fillRect(toR(box), brush)
 
-proc stroke*(r: Box, rad, width: float32, c: Color) =
-  brush.setColor(toD(c))
-  rt.strokeRound(toR(r), rad, width, brush)
+proc stroke*(box: Box, rad, width: float32, color: Color) =
+  brush.setColor(toD(color))
+  rt.strokeRound(toR(box), rad, width, brush)
 
-proc fillCircle*(cx, cy, r: float32, c: Color) =
-  brush.setColor(toD(c))
-  rt.fillEllipse(cx, cy, r, brush)
+proc fillCircle*(cx, cy, box: float32, color: Color) =
+  brush.setColor(toD(color))
+  rt.fillEllipse(cx, cy, box, brush)
 
-proc strokeCircle*(cx, cy, r, width: float32, c: Color) =
-  brush.setColor(toD(c))
-  rt.strokeEllipse(cx, cy, r, width, brush)
+proc strokeCircle*(cx, cy, box, width: float32, color: Color) =
+  brush.setColor(toD(color))
+  rt.strokeEllipse(cx, cy, box, width, brush)
 
-proc line*(x0, y0, x1, y1, width: float32, c: Color) =
-  brush.setColor(toD(c))
+proc line*(x0, y0, x1, y1, width: float32, color: Color) =
+  brush.setColor(toD(color))
   rt.drawLine(x0, y0, x1, y1, width, brush)
 
-proc pushClip*(r: Box) = rt.pushClip(toR(r))
+proc pushClip*(box: Box) = rt.pushClip(toR(box))
 proc popClip*() = rt.popClip()
 
 proc drawBgra*(data: string, size: int, dest: Box) =

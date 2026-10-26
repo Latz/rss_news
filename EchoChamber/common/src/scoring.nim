@@ -35,40 +35,40 @@ proc tokenize(text: string): seq[Tok] =
   var i = 0
   var sentStart = true
   while i < text.len:
-    var r: Rune
+    var rune: Rune
     let start = i
-    fastRuneAt(text, i, r)
-    if r.isAlpha:
+    fastRuneAt(text, i, rune)
+    if rune.isAlpha:
       var j = i
       while j < text.len:
-        var r2: Rune
+        var nextRune: Rune
         var k = j
-        fastRuneAt(text, k, r2)
-        if r2.isAlpha or (r2 == Rune('-') and k < text.len and text[k].isAlphaAscii):
+        fastRuneAt(text, k, nextRune)
+        if nextRune.isAlpha or (nextRune == Rune('-') and k < text.len and text[k].isAlphaAscii):
           j = k
         else: break
       let w = text[start ..< j]
-      var up = 0
+      var upperCount = 0
       var letters = 0
       var first = true
       var cap = false
-      for rr in w.runes:
-        if rr.isAlpha:
+      for innerRune in w.runes:
+        if innerRune.isAlpha:
           inc letters
-          if rr.isUpper:
-            inc up
+          if innerRune.isUpper:
+            inc upperCount
             if first: cap = true
           first = false
-      result.add Tok(orig: w, low: w.toLower, capitalized: cap, allCaps: letters >= 3 and up == letters,
+      result.add Tok(orig: w, low: w.toLower, capitalized: cap, allCaps: letters >= 3 and upperCount == letters,
                      sentStart: sentStart)
       sentStart = false
       i = j
-    elif r == Rune('.') or r == Rune('!') or r == Rune('?') or r == Rune(':') or r == Rune('\n'):
+    elif rune == Rune('.') or rune == Rune('!') or rune == Rune('?') or rune == Rune(':') or rune == Rune('\n'):
       sentStart = true
-    elif r == Rune('"') or r == Rune(0x201C) or r == Rune(0x201E) or r == Rune(0xBB):
+    elif rune == Rune('"') or rune == Rune(0x201C) or rune == Rune(0x201E) or rune == Rune(0xBB):
       discard # an opening quote does not change sentence-start state
 
-proc isDigit(c: char): bool = c in {'0' .. '9'}
+proc isDigit(character: char): bool = character in {'0' .. '9'}
 
 proc countNumbers(text: string): int =
   ## Digit groups with inner separators (1.234,5  12:30  3/4  2024-05-01) count once.
@@ -90,30 +90,30 @@ proc countQuotes(text: string): int =
   var openAt = 0
   var closers: array[2, Rune]
   while i < text.len:
-    var r: Rune
-    let at = i
-    fastRuneAt(text, i, r)
+    var rune: Rune
+    let position = i
+    fastRuneAt(text, i, rune)
     if opener == Rune(0):
-      if r == Rune('"'): opener = r; closers = [Rune('"'), Rune('"')]; openAt = i
-      elif r == Rune(0x201E): opener = r; closers = [Rune(0x201C), Rune(0x201D)]; openAt = i
-      elif r == Rune(0x201C): opener = r; closers = [Rune(0x201D), Rune(0x201D)]; openAt = i
-      elif r == Rune(0xBB): opener = r; closers = [Rune(0xAB), Rune(0xAB)]; openAt = i
-    elif r == closers[0] or r == closers[1]:
-      let inner = text[openAt ..< at]
+      if rune == Rune('"'): opener = rune; closers = [Rune('"'), Rune('"')]; openAt = i
+      elif rune == Rune(0x201E): opener = rune; closers = [Rune(0x201C), Rune(0x201D)]; openAt = i
+      elif rune == Rune(0x201C): opener = rune; closers = [Rune(0x201D), Rune(0x201D)]; openAt = i
+      elif rune == Rune(0xBB): opener = rune; closers = [Rune(0xAB), Rune(0xAB)]; openAt = i
+    elif rune == closers[0] or rune == closers[1]:
+      let inner = text[openAt ..< position]
       var spaces = 0
-      for c in inner:
-        if c == ' ': inc spaces
+      for character in inner:
+        if character == ' ': inc spaces
       if spaces >= 1 and inner.len <= 600: inc result
       opener = Rune(0)
 
 proc detectLang(toks: seq[Tok]): Lang =
-  var de, en = 0
-  for t in toks:
-    if isStop(lgDe, t.low): inc de
-    if isStop(lgEn, t.low): inc en
-  if de > en: lgDe elif en > de: lgEn else: lgUnknown
+  var german, english = 0
+  for token in toks:
+    if isStop(lgDe, token.low): inc german
+    if isStop(lgEn, token.low): inc english
+  if german > english: lgDe elif english > german: lgEn else: lgUnknown
 
-proc isAcronym(t: Tok): bool = t.allCaps and t.orig.len <= 5
+proc isAcronym(token: Tok): bool = token.allCaps and token.orig.len <= 5
 
 proc scoreText*(title, teaser, body: string): Score =
   let segs = [title, teaser, body]
@@ -131,28 +131,28 @@ proc scoreText*(title, teaser, body: string): Score =
   var prevCap = false
   for i in 0 .. 2:
     prevCap = false
-    for t in toks[i]:
-      var e: Entry
-      let hit = lookup(result.lang, t.low, e)
+    for token in toks[i]:
+      var entry: Entry
+      let hit = lookup(result.lang, token.low, entry)
       if hit:
-        sum += float64(e.w) * (if i == 0: 1.0 + TitleBoost else: 1.0)
-        if (e.flags and fAlarm) != 0: inc result.alarm
-        if (e.flags and fConstr) != 0: inc result.constructive
-        if (e.flags and fOpinion) != 0: inc result.opinion
-      if hit and (e.flags and fEntity) != 0: inc result.entities
-      elif isAcronym(t) and not isStop(result.lang, t.low): inc result.entities
-      elif t.capitalized and not t.sentStart and not hit and
+        sum += float64(entry.w) * (if i == 0: 1.0 + TitleBoost else: 1.0)
+        if (entry.flags and fAlarm) != 0: inc result.alarm
+        if (entry.flags and fConstr) != 0: inc result.constructive
+        if (entry.flags and fOpinion) != 0: inc result.opinion
+      if hit and (entry.flags and fEntity) != 0: inc result.entities
+      elif isAcronym(token) and not isStop(result.lang, token.low): inc result.entities
+      elif token.capitalized and not token.sentStart and not hit and
            (result.lang == lgEn or prevCap): inc result.entities
-      if t.allCaps and t.orig.len >= 4 and not hit and i < 2: inc result.caps
-      if isAmountWord(t.low): inc result.nums
-      prevCap = t.capitalized and not t.sentStart
+      if token.allCaps and token.orig.len >= 4 and not hit and i < 2: inc result.caps
+      if isAmountWord(token.low): inc result.nums
+      prevCap = token.capitalized and not token.sentStart
 
   for i in 0 .. 2:
     result.nums += countNumbers(segs[i])
     result.quotes += countQuotes(segs[i])
-    for c in segs[i]:
-      if c == '?': inc result.rhetorical
-      if c == '!' and i < 2: inc result.excl
+    for character in segs[i]:
+      if character == '?': inc result.rhetorical
+      if character == '!' and i < 2: inc result.excl
 
   # X: tone. FramingModifier amplifies alarmist framing of negative text (and damps alarmist
   # positives); constructive vocabulary does the opposite.

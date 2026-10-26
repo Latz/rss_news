@@ -29,13 +29,13 @@ proc pango_font_map_create_context*(map: pointer): pointer {.pangoc.}
 proc pango_font_map_list_families*(map: pointer, families: pointer, n: ptr cint) {.pangoc.}
 proc pango_font_family_get_name*(family: pointer): cstring {.pangoc.}
 proc pango_layout_new*(context: pointer): pointer {.pangoc.}
-proc pango_cairo_update_layout*(cr: pointer, layout: pointer) {.pangoc.}
+proc pango_cairo_update_layout*(cairoContext: pointer, layout: pointer) {.pangoc.}
 proc pango_layout_set_alignment*(layout: pointer, alignment: cint) {.pangoc.}
 proc pango_layout_set_ellipsize*(layout: pointer, mode: cint) {.pangoc.}
 proc pango_layout_set_height*(layout: pointer, height: cint) {.pangoc.}
 proc pango_layout_set_single_paragraph_mode*(layout: pointer, setting: gboolean) {.pangoc.}
 
-proc cairo_line_to*(cr: pointer, x, y: cdouble) {.cairoc.}
+proc cairo_line_to*(cairoContext: pointer, x, y: cdouble) {.cairoc.}
 const
   GdkAltMask* = 8'u32
   GtkScrollVertical* = 1.cuint

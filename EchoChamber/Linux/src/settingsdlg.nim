@@ -31,15 +31,15 @@ proc setMessage(label: pointer, text: string, kind = "") =
   if kind.len > 0: gtk_widget_add_css_class(label, kind.cstring)
 
 proc text(entry: pointer): string =
-  let t = gtk_editable_get_text(entry)
-  if t != nil: $t else: ""
+  let caption = gtk_editable_get_text(entry)
+  if caption != nil: $caption else: ""
 
-proc label(t: string): pointer =
-  result = gtk_label_new(t.cstring)
+proc label(caption: string): pointer =
+  result = gtk_label_new(caption.cstring)
   gtk_label_set_xalign(result, 0)
 
-proc hint(t: string): pointer =
-  result = label(t)
+proc hint(caption: string): pointer =
+  result = label(caption)
   gtk_label_set_wrap(result, TrueC)
   gtk_widget_add_css_class(result, "dim-label")
 
@@ -52,24 +52,24 @@ proc page(spacing = 10): pointer =
 
 proc rowOf(children: varargs[pointer]): pointer =
   result = gtk_box_new(GtkOrientationHorizontal, 8)
-  for c in children: gtk_box_append(result, c)
+  for child in children: gtk_box_append(result, child)
 
 proc stringList(items: seq[string]): pointer =
   var arr = newSeq[cstring](items.len + 1)
-  for i, s in items: arr[i] = s.cstring
+  for i, item in items: arr[i] = item.cstring
   gtk_string_list_new(addr arr[0])
 
 # ---- Feeds tab ----------------------------------------------------------------------------------
 proc harvest() =
   ## Copies what the entries show back into `rows`.
-  for r in rows:
-    r.cfg.enabled = gtk_check_button_get_active(r.enabled) != 0
-    r.cfg.name = text(r.name)
-    r.cfg.url = text(r.url)
+  for row in rows:
+    row.cfg.enabled = gtk_check_button_get_active(row.enabled) != 0
+    row.cfg.name = text(row.name)
+    row.cfg.url = text(row.url)
 
 proc feedsFromRows(): seq[FeedCfg] =
   harvest()
-  for r in rows: result.add r.cfg
+  for row in rows: result.add row.cfg
 
 proc rebuildFeeds(list: seq[FeedCfg])
 
@@ -77,8 +77,8 @@ proc deleteClicked(button: pointer, data: pointer) {.cdecl.} =
   let doomed = cast[FeedRow](data)
   harvest()
   var kept: seq[FeedCfg]
-  for r in rows:
-    if r != doomed: kept.add r.cfg
+  for row in rows:
+    if row != doomed: kept.add row.cfg
   rebuildFeeds(kept)
 
 proc rebuildFeeds(list: seq[FeedCfg]) =
@@ -87,26 +87,26 @@ proc rebuildFeeds(list: seq[FeedCfg]) =
     let next = gtk_widget_get_next_sibling(child)
     gtk_box_remove(feedBox, child)
     child = next
-  for r in rows: GC_unref(r)
+  for row in rows: GC_unref(row)
   rows.setLen 0
   for cfg in list:
-    let r = FeedRow(cfg: cfg)
-    GC_ref(r)
-    r.enabled = gtk_check_button_new_with_label("")
-    gtk_check_button_set_active(r.enabled, if cfg.enabled: TrueC else: FalseC)
-    r.name = gtk_entry_new()
-    gtk_editable_set_text(r.name, cfg.name.cstring)
-    gtk_entry_set_placeholder_text(r.name, "Name")
-    gtk_widget_set_size_request(r.name, 150, -1)
-    r.url = gtk_entry_new()
-    gtk_editable_set_text(r.url, cfg.url.cstring)
-    gtk_widget_set_hexpand(r.url, TrueC)
-    r.delete = gtk_button_new_with_label("✕")
-    gtk_widget_set_tooltip_text(r.delete, "Remove this feed")
-    connect(r.delete, "clicked", deleteClicked, cast[pointer](r))
-    r.box = rowOf(r.enabled, r.name, r.url, r.delete)
-    gtk_box_append(feedBox, r.box)
-    rows.add r
+    let row = FeedRow(cfg: cfg)
+    GC_ref(row)
+    row.enabled = gtk_check_button_new_with_label("")
+    gtk_check_button_set_active(row.enabled, if cfg.enabled: TrueC else: FalseC)
+    row.name = gtk_entry_new()
+    gtk_editable_set_text(row.name, cfg.name.cstring)
+    gtk_entry_set_placeholder_text(row.name, "Name")
+    gtk_widget_set_size_request(row.name, 150, -1)
+    row.url = gtk_entry_new()
+    gtk_editable_set_text(row.url, cfg.url.cstring)
+    gtk_widget_set_hexpand(row.url, TrueC)
+    row.delete = gtk_button_new_with_label("✕")
+    gtk_widget_set_tooltip_text(row.delete, "Remove this feed")
+    connect(row.delete, "clicked", deleteClicked, cast[pointer](row))
+    row.box = rowOf(row.enabled, row.name, row.url, row.delete)
+    gtk_box_append(feedBox, row.box)
+    rows.add row
   if list.len == 0: gtk_box_append(feedBox, label("No feeds: at least one is needed."))
 
 proc addClicked(button: pointer, data: pointer) {.cdecl.} =
@@ -123,17 +123,17 @@ proc addClicked(button: pointer, data: pointer) {.cdecl.} =
   setMessage(feedMsg, "Checking feed…")
   startFeedCheck(url)
 
-proc feedChecked(r: FeedCheckResult) =
+proc feedChecked(row: FeedCheckResult) =
   checking = false
   if dlg == nil: return
   gtk_widget_set_sensitive(addButton, TrueC)
-  let problem = feedCheckMessage(r.status)
+  let problem = feedCheckMessage(row.status)
   if problem.len > 0:
     setMessage(feedMsg, problem, "error")
     return
   var list = feedsFromRows()
   let before = cleanFeeds(list).len
-  list.add FeedCfg(url: r.url, name: r.title.splitWhitespace().join(" "), enabled: true)
+  list.add FeedCfg(url: row.url, name: row.title.splitWhitespace().join(" "), enabled: true)
   let cleaned = cleanFeeds(list)
   if cleaned.len <= before:
     setMessage(feedMsg, "Not a valid http(s) address, or the feed is already in the list.", "error")
@@ -178,17 +178,17 @@ proc storeKey() =
 proc showProvider() =
   ## Fills the widgets of the AI tab for `cur.ai.provider`.
   switching = true
-  let p = currentProvider()
-  let hasApi = p.modelsUrl.len > 0
-  gtk_widget_set_sensitive(keyEntry, if p.keyEnv.len > 0: TrueC else: FalseC)
-  gtk_widget_set_sensitive(keyShow, if p.keyEnv.len > 0: TrueC else: FalseC)
+  let provider = currentProvider()
+  let hasApi = provider.modelsUrl.len > 0
+  gtk_widget_set_sensitive(keyEntry, if provider.keyEnv.len > 0: TrueC else: FalseC)
+  gtk_widget_set_sensitive(keyShow, if provider.keyEnv.len > 0: TrueC else: FalseC)
   gtk_widget_set_sensitive(modelDrop, if hasApi: TrueC else: FalseC)
   gtk_widget_set_sensitive(aiTest, if hasApi: TrueC else: FalseC)
-  gtk_editable_set_text(keyEntry, cur.ai.keys.getOrDefault(p.id).cstring)
-  gtk_entry_set_placeholder_text(keyEntry, (if p.keyEnv.len > 0: "paste your key here (or set " & p.keyEnv & ")" else: "no token needed").cstring)
-  gtk_label_set_text(aiNote, p.note.cstring)
-  modelNames = nativeModels(p.id)
-  let pick = cur.ai.picks.getOrDefault(p.id)
+  gtk_editable_set_text(keyEntry, cur.ai.keys.getOrDefault(provider.id).cstring)
+  gtk_entry_set_placeholder_text(keyEntry, (if provider.keyEnv.len > 0: "paste your key here (or set " & provider.keyEnv & ")" else: "no token needed").cstring)
+  gtk_label_set_text(aiNote, provider.note.cstring)
+  modelNames = nativeModels(provider.id)
+  let pick = cur.ai.picks.getOrDefault(provider.id)
   if pick.len > 0 and pick notin modelNames: modelNames.insert(pick, 0)
   gtk_drop_down_set_model(modelDrop, stringList(modelNames))
   if pick.len > 0: gtk_drop_down_set_selected(modelDrop, modelNames.find(pick).cuint)
@@ -211,31 +211,31 @@ proc modelChanged(obj, pspec, data: pointer) {.cdecl.} =
 proc keyShowToggled(button, data: pointer) {.cdecl.} =
   gtk_entry_set_visibility(keyEntry, gtk_check_button_get_active(keyShow))
 
-proc modelsArrived(r: ModelsResult) =
+proc modelsArrived(row: ModelsResult) =
   if dlg == nil: return
   gtk_widget_set_sensitive(aiTest, TrueC)
-  setMessage(aiMsg, r.msg, if r.ok: "success" else: "error")
-  if r.ok and r.provider == cur.ai.provider:
-    if r.provider in cur.ai.picks and cur.ai.picks[r.provider] notin r.models:
-      cur.ai.picks.del r.provider           # the chosen model no longer exists at the provider
+  setMessage(aiMsg, row.msg, if row.ok: "success" else: "error")
+  if row.ok and row.provider == cur.ai.provider:
+    if row.provider in cur.ai.picks and cur.ai.picks[row.provider] notin row.models:
+      cur.ai.picks.del row.provider           # the chosen model no longer exists at the provider
     showProvider()
 
 proc aiTestClicked(button, data: pointer) {.cdecl.} =
   storeKey()
-  let p = currentProvider()
-  let token = effectiveToken(p, cur.ai.keys.getOrDefault(p.id))
-  if token.len == 0 and p.keyEnv.len > 0:
+  let provider = currentProvider()
+  let token = effectiveToken(provider, cur.ai.keys.getOrDefault(provider.id))
+  if token.len == 0 and provider.keyEnv.len > 0:
     setMessage(aiMsg, "Enter an API token first", "error")
     return
   gtk_widget_set_sensitive(aiTest, FalseC)
   setMessage(aiMsg, "Testing…")
-  startModelTest(p.id, token)
+  startModelTest(provider.id, token)
 
 proc buildAiTab(): pointer =
   result = page()
   gtk_box_append(result, label("AI provider"))
   var labels: seq[cstring]
-  for p in aiProviders: labels.add p.label.cstring
+  for provider in aiProviders: labels.add provider.label.cstring
   labels.add nil
   providerDrop = gtk_drop_down_new_from_strings(addr labels[0])
   gtk_drop_down_set_selected(providerDrop, providerIndex(cur.ai.provider).cuint)
@@ -343,7 +343,7 @@ proc buildDaemonTab(): pointer =
 # ---- window -------------------------------------------------------------------------------------
 proc detach() =
   ## The window is gone: results of running checks are dropped.
-  for r in rows: GC_unref(r)
+  for row in rows: GC_unref(row)
   rows.setLen 0
   dlg = nil
   nativeOnModels = nil
@@ -352,10 +352,10 @@ proc detach() =
 
 proc closeDialog(cancelled: bool) =
   if dlg == nil: return
-  let d = dlg
+  let dialog = dlg
   if cancelled: nativeSettingsCancelled()
   detach()
-  gtk_window_destroy(d)
+  gtk_window_destroy(dialog)
 
 proc closeRequested(win: pointer, data: pointer): gboolean {.cdecl.} =
   nativeSettingsCancelled()

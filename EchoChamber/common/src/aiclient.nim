@@ -26,26 +26,26 @@ proc parseModels(body: string): seq[string] =
   let j = parseJson(body)
   for (arr, field) in [("data", "id"), ("models", "name")]:
     if j.kind == JObject and j.hasKey(arr) and j[arr].kind == JArray:
-      for m in j[arr]:
-        if m.kind == JObject and m.hasKey(field) and m[field].kind == JString: result.add m[field].str
+      for message in j[arr]:
+        if message.kind == JObject and message.hasKey(field) and message[field].kind == JString: result.add message[field].str
   result = result.deduplicate
-  result.sort(proc (a, b: string): int = cmp(a.toLowerAscii, b.toLowerAscii))
+  result.sort(proc (left, right: string): int = cmp(left.toLowerAscii, right.toLowerAscii))
 
-proc runTest(a: TestArgs) {.thread.} =
+proc runTest(args: TestArgs) {.thread.} =
   {.cast(gcsafe).}:
-    var res = ModelsResult(provider: a.provider)
+    var res = ModelsResult(provider: args.provider)
     try:
       let session = openSession()
       defer: closeSession(session)
-      let r = httpRequest(session, "GET", a.url, 15000, extraHeaders = a.headers)
-      if r.statusCode in 200 .. 299:
-        res.models = parseModels(r.body)
+      let response = httpRequest(session, "GET", args.url, 15000, extraHeaders = args.headers)
+      if response.statusCode in 200 .. 299:
+        res.models = parseModels(response.body)
         res.ok = true
         res.msg = "Connected, " & $res.models.len & " models"
-      elif r.statusCode == 401 or r.statusCode == 403:
-        res.msg = "Rejected (HTTP " & $r.statusCode & "), check the API token"
+      elif response.statusCode == 401 or response.statusCode == 403:
+        res.msg = "Rejected (HTTP " & $response.statusCode & "), check the API token"
       else:
-        res.msg = "Failed: HTTP " & $r.statusCode
+        res.msg = "Failed: HTTP " & $response.statusCode
     except CatchableError as e:
       res.msg = "Connection failed: " & e.msg
     modelsChan.send res
@@ -53,12 +53,12 @@ proc runTest(a: TestArgs) {.thread.} =
 
 proc startModelTest*(providerId, token: string) =
   ## One test at a time: the caller must `finishModelTest` the previous one first.
-  let p = aiProviders[providerIndex(providerId)]
+  let provider = aiProviders[providerIndex(providerId)]
   var headers: seq[string]
   if token.len > 0:
-    headers.add (if p.xApiKey: "x-api-key: " & token else: "Authorization: Bearer " & token)
-  if p.xApiKey: headers.add "anthropic-version: 2023-06-01"
-  createThread(testThread, runTest, TestArgs(provider: providerId, url: p.modelsUrl, headers: headers))
+    headers.add (if provider.xApiKey: "x-api-key: " & token else: "Authorization: Bearer " & token)
+  if provider.xApiKey: headers.add "anthropic-version: 2023-06-01"
+  createThread(testThread, runTest, TestArgs(provider: providerId, url: provider.modelsUrl, headers: headers))
 
 proc finishModelTest*(): ModelsResult =
   ## Called on ueModels: the thread has sent its result and is about to exit.
@@ -92,11 +92,11 @@ proc titlePrompt*(headlines: seq[string]): string =
   result.add "\nWrite one short, neutral headline (at most 8 words) that names the event, in the same language as the " &
              "headlines. No quotes, no explanation. Answer with the headline only."
 
-proc buildChat*(p: AiProvider, model, token, prompt: string): tuple[url: string, headers: seq[string], body: string] =
+proc buildChat*(provider: AiProvider, model, token, prompt: string): tuple[url: string, headers: seq[string], body: string] =
   ## The request that asks `model` one question; each provider speaks its own dialect.
   let msgs = %*[{"role": "user", "content": prompt}]
   result.headers = @["Content-Type: application/json"]
-  case p.id
+  case provider.id
   of "anthropic":
     result.url = "https://api.anthropic.com/v1/messages"
     result.headers.add "x-api-key: " & token
@@ -114,9 +114,9 @@ proc buildChat*(p: AiProvider, model, token, prompt: string): tuple[url: string,
     result.headers.add "Authorization: Bearer " & token
     result.body = $(%*{"model": model, "max_tokens": 60, "messages": msgs})
 
-proc cleanTitle(s: string): string =
+proc cleanTitle(text: string): string =
   ## First line, without quotation marks or markdown emphasis.
-  let line = s.strip.splitLines()[0].multiReplace(("„", ""), ("“", ""), ("”", ""), ("«", ""), ("»", ""), ("\"", ""), ("**", ""))
+  let line = text.strip.splitLines()[0].multiReplace(("„", ""), ("“", ""), ("”", ""), ("«", ""), ("»", ""), ("\"", ""), ("**", ""))
   result = line.strip(chars = {' ', '*', '#', char(39)})
   if result.len > 100: result = result[0 ..< 100]
 
@@ -125,8 +125,8 @@ proc parseChat*(providerId, body: string): tuple[title: string, inTokens, outTok
   let j = parseJson(body)
   case providerId
   of "anthropic":
-    for c in j["content"]:
-      if c{"type"}.getStr == "text": result.title = c["text"].getStr; break
+    for content in j["content"]:
+      if content{"type"}.getStr == "text": result.title = content["text"].getStr; break
     result.inTokens = j{"usage", "input_tokens"}.getBiggestInt(0)
     result.outTokens = j{"usage", "output_tokens"}.getBiggestInt(0)
   of "ollama":
@@ -139,27 +139,27 @@ proc parseChat*(providerId, body: string): tuple[title: string, inTokens, outTok
     result.outTokens = j{"usage", "completion_tokens"}.getBiggestInt(0)
   result.title = cleanTitle(result.title)
 
-proc runTitles(a: TitleArgs) {.thread.} =
+proc runTitles(args: TitleArgs) {.thread.} =
   {.cast(gcsafe).}:
-    proc post(r: TitleResult) =
-      titleChan.send r
+    proc post(response: TitleResult) =
+      titleChan.send response
       postUi(ueTitles)
-    let p = aiProviders[providerIndex(a.provider)]
+    let provider = aiProviders[providerIndex(args.provider)]
     var failure = ""
     try:
       let session = openSession()
       defer: closeSession(session)
-      for job in a.jobs:
-        let rq = buildChat(p, a.model, a.token, titlePrompt(job.headlines))
-        let r = httpRequest(session, "POST", rq.url, 30000, extraHeaders = rq.headers, reqBody = rq.body)
-        if r.statusCode notin 200 .. 299:
-          failure = (if r.statusCode in [401, 403]: "Rejected (HTTP " & $r.statusCode & "), check the API token"
-                     else: "HTTP " & $r.statusCode & " from " & p.label)
+      for job in args.jobs:
+        let request = buildChat(provider, args.model, args.token, titlePrompt(job.headlines))
+        let response = httpRequest(session, "POST", request.url, 30000, extraHeaders = request.headers, reqBody = request.body)
+        if response.statusCode notin 200 .. 299:
+          failure = (if response.statusCode in [401, 403]: "Rejected (HTTP " & $response.statusCode & "), check the API token"
+                     else: "HTTP " & $response.statusCode & " from " & provider.label)
           break
-        let c = parseChat(a.provider, r.body)
-        if c.title.len == 0: continue
-        post TitleResult(key: job.key, title: c.title, provider: a.provider, model: a.model,
-                         inTokens: c.inTokens, outTokens: c.outTokens, ok: true)
+        let chat = parseChat(args.provider, response.body)
+        if chat.title.len == 0: continue
+        post TitleResult(key: job.key, title: chat.title, provider: args.provider, model: args.model,
+                         inTokens: chat.inTokens, outTokens: chat.outTokens, ok: true)
     except CatchableError as e:
       failure = "Titles failed: " & e.msg
     post TitleResult(ok: failure.len == 0, err: failure, last: true)

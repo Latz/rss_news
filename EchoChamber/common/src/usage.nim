@@ -17,40 +17,40 @@ proc loadUsage*(): seq[UsageEntry] =
     if root.kind != JArray: return
     for j in root:
       if j.kind != JObject: continue
-      var e: UsageEntry
-      j.strField("provider", e.provider)
-      j.strField("model", e.model)
-      e.inTokens = j{"in"}.getBiggestInt(0)
-      e.outTokens = j{"out"}.getBiggestInt(0)
-      e.calls = j{"calls"}.getBiggestInt(0)
-      if e.provider.len > 0: result.add e
+      var entry: UsageEntry
+      j.strField("provider", entry.provider)
+      j.strField("model", entry.model)
+      entry.inTokens = j{"in"}.getBiggestInt(0)
+      entry.outTokens = j{"out"}.getBiggestInt(0)
+      entry.calls = j{"calls"}.getBiggestInt(0)
+      if entry.provider.len > 0: result.add entry
   except CatchableError: discard
 
-proc saveUsage*(u: seq[UsageEntry]) =
+proc saveUsage*(usage: seq[UsageEntry]) =
   var arr = newJArray()
-  for e in u:
-    arr.add %*{"provider": e.provider, "model": e.model, "in": e.inTokens, "out": e.outTokens, "calls": e.calls}
+  for entry in usage:
+    arr.add %*{"provider": entry.provider, "model": entry.model, "in": entry.inTokens, "out": entry.outTokens, "calls": entry.calls}
   try:
     createDir(dataFile("x").parentDir)
     writeFileAtomic(dataFile("usage.json"), arr.pretty)
   except CatchableError: discard
 
-proc addUsage*(u: var seq[UsageEntry], provider, model: string, inTokens, outTokens: int64) =
+proc addUsage*(usage: var seq[UsageEntry], provider, model: string, inTokens, outTokens: int64) =
   ## Adds one answer's token counts and stores the ledger.
-  for e in u.mitems:
-    if e.provider == provider and e.model == model:
-      e.inTokens += inTokens; e.outTokens += outTokens; inc e.calls
-      saveUsage(u)
+  for entry in usage.mitems:
+    if entry.provider == provider and entry.model == model:
+      entry.inTokens += inTokens; entry.outTokens += outTokens; inc entry.calls
+      saveUsage(usage)
       return
-  u.add UsageEntry(provider: provider, model: model, inTokens: inTokens, outTokens: outTokens, calls: 1)
-  saveUsage(u)
+  usage.add UsageEntry(provider: provider, model: model, inTokens: inTokens, outTokens: outTokens, calls: 1)
+  saveUsage(usage)
 
-proc totals*(u: seq[UsageEntry], provider, model: string): UsageEntry =
+proc totals*(usage: seq[UsageEntry], provider, model: string): UsageEntry =
   ## Sum for one provider and model.
   result = UsageEntry(provider: provider, model: model)
-  for e in u:
-    if e.provider == provider and e.model == model:
-      result.inTokens += e.inTokens; result.outTokens += e.outTokens; result.calls += e.calls
+  for entry in usage:
+    if entry.provider == provider and entry.model == model:
+      result.inTokens += entry.inTokens; result.outTokens += entry.outTokens; result.calls += entry.calls
 
 proc fmtTokens*(n: int64): string =
   if n < 1000: $n

@@ -51,117 +51,117 @@ proc initFonts() =
     if hasFamily(cand):
       family = cand
       break
-  for f in FontId:
-    let d = pango_font_description_new()
-    pango_font_description_set_family(d, family.cstring)
-    pango_font_description_set_weight(d, specs[f].weight)
-    pango_font_description_set_absolute_size(d, specs[f].size * PangoScale)
-    descs[f] = d
+  for font in FontId:
+    let description = pango_font_description_new()
+    pango_font_description_set_family(description, family.cstring)
+    pango_font_description_set_weight(description, specs[font].weight)
+    pango_font_description_set_absolute_size(description, specs[font].size * PangoScale)
+    descs[font] = description
 
 proc gfxSetContext*(context: pointer) =
   cr = context
   if ctx == nil: initFonts()
 
-proc setGlass*(on: bool): bool = false
+proc setGlass*(enabled: bool): bool = false
   ## No blur-behind window on Linux.
 
-proc beginFrame*(bg: Color): bool =
+proc beginFrame*(background: Color): bool =
   if cr == nil: return false
   cairo_set_operator(cr, CairoOperatorSource)
-  cairo_set_source_rgba(cr, bg.r, bg.g, bg.b, bg.a)
+  cairo_set_source_rgba(cr, background.r, background.g, background.b, background.a)
   cairo_paint(cr)
   cairo_set_operator(cr, CairoOperatorOver)
   true
 
 proc endFrame*(): bool = true
 
-proc setColor(c: Color) = cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a)
+proc setColor(color: Color) = cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a)
 
-proc roundPath(r: Box, rad: float32) =
-  let x = r.left.cdouble
-  let y = r.top.cdouble
-  let w = (r.right - r.left).cdouble
-  let h = (r.bottom - r.top).cdouble
-  let rr = min(rad.cdouble, min(w, h) / 2)
+proc roundPath(box: Box, rad: float32) =
+  let x = box.left.cdouble
+  let y = box.top.cdouble
+  let w = (box.right - box.left).cdouble
+  let h = (box.bottom - box.top).cdouble
+  let cornerRadius = min(rad.cdouble, min(w, h) / 2)
   cairo_new_sub_path(cr)
-  cairo_arc(cr, x + w - rr, y + rr, rr, -PI / 2, 0)
-  cairo_arc(cr, x + w - rr, y + h - rr, rr, 0, PI / 2)
-  cairo_arc(cr, x + rr, y + h - rr, rr, PI / 2, PI)
-  cairo_arc(cr, x + rr, y + rr, rr, PI, 3 * PI / 2)
+  cairo_arc(cr, x + w - cornerRadius, y + cornerRadius, cornerRadius, -PI / 2, 0)
+  cairo_arc(cr, x + w - cornerRadius, y + h - cornerRadius, cornerRadius, 0, PI / 2)
+  cairo_arc(cr, x + cornerRadius, y + h - cornerRadius, cornerRadius, PI / 2, PI)
+  cairo_arc(cr, x + cornerRadius, y + cornerRadius, cornerRadius, PI, 3 * PI / 2)
   cairo_close_path(cr)
 
-proc fill*(r: Box, rad: float32, c: Color) =
-  setColor(c)
-  if rad > 0: roundPath(r, rad) else: cairo_rectangle(cr, r.left, r.top, r.right - r.left, r.bottom - r.top)
+proc fill*(box: Box, rad: float32, color: Color) =
+  setColor(color)
+  if rad > 0: roundPath(box, rad) else: cairo_rectangle(cr, box.left, box.top, box.right - box.left, box.bottom - box.top)
   cairo_fill(cr)
 
-proc stroke*(r: Box, rad, width: float32, c: Color) =
-  setColor(c)
+proc stroke*(box: Box, rad, width: float32, color: Color) =
+  setColor(color)
   cairo_set_line_width(cr, width)
-  roundPath(r, rad)
+  roundPath(box, rad)
   cairo_stroke(cr)
 
-proc circlePath(cx, cy, r: float32) =
+proc circlePath(cx, cy, box: float32) =
   cairo_new_path(cr)
-  cairo_arc(cr, cx, cy, r, 0, 2 * PI)
+  cairo_arc(cr, cx, cy, box, 0, 2 * PI)
 
-proc fillCircle*(cx, cy, r: float32, c: Color) =
-  setColor(c)
-  circlePath(cx, cy, r)
+proc fillCircle*(cx, cy, box: float32, color: Color) =
+  setColor(color)
+  circlePath(cx, cy, box)
   cairo_fill(cr)
 
-proc strokeCircle*(cx, cy, r, width: float32, c: Color) =
-  setColor(c)
+proc strokeCircle*(cx, cy, box, width: float32, color: Color) =
+  setColor(color)
   cairo_set_line_width(cr, width)
-  circlePath(cx, cy, r)
+  circlePath(cx, cy, box)
   cairo_stroke(cr)
 
-proc line*(x0, y0, x1, y1, width: float32, c: Color) =
-  setColor(c)
+proc line*(x0, y0, x1, y1, width: float32, color: Color) =
+  setColor(color)
   cairo_set_line_width(cr, width)
   cairo_new_path(cr)
   cairo_move_to(cr, x0, y0)
   cairo_line_to(cr, x1, y1)
   cairo_stroke(cr)
 
-proc pushClip*(r: Box) =
+proc pushClip*(box: Box) =
   cairo_save(cr)
   cairo_new_path(cr)
-  cairo_rectangle(cr, r.left, r.top, r.right - r.left, r.bottom - r.top)
+  cairo_rectangle(cr, box.left, box.top, box.right - box.left, box.bottom - box.top)
   cairo_clip(cr)
 
 proc popClip*() = cairo_restore(cr)
 
-proc layoutFor(s: string, font: FontId, w, h: float32): pointer =
-  let key = $ord(font) & ":" & $int(w) & "x" & $int(h) & ":" & s
+proc layoutFor(text: string, font: FontId, w, h: float32): pointer =
+  let key = $ord(font) & ":" & $int(w) & "x" & $int(h) & ":" & text
   result = layouts.getOrDefault(key)
   if result != nil: return
   if layouts.len > 3000:
-    for _, v in layouts.pairs: g_object_unref(v)
+    for _, layout in layouts.pairs: g_object_unref(layout)
     layouts.clear()
   result = pango_layout_new(ctx)
-  let sp = specs[font]
+  let spec = specs[font]
   pango_layout_set_font_description(result, descs[font])
-  pango_layout_set_text(result, s.cstring, s.len.cint)
-  pango_layout_set_alignment(result, sp.align)
+  pango_layout_set_text(result, text.cstring, text.len.cint)
+  pango_layout_set_alignment(result, spec.align)
   pango_layout_set_ellipsize(result, PangoEllipsizeEnd)
   pango_layout_set_width(result, cint(w * PangoScale))
-  if sp.wrap:
+  if spec.wrap:
     pango_layout_set_wrap(result, PangoWrapWordChar)
     pango_layout_set_height(result, cint(h * PangoScale))   # ellipsis on the last line that fits
   else:
     pango_layout_set_single_paragraph_mode(result, TrueC)
   layouts[key] = result
 
-proc drawText*(s: string, font: FontId, r: Box, c: Color) =
-  if s.len == 0: return
-  let w = r.right - r.left
-  let h = r.bottom - r.top
+proc drawText*(text: string, font: FontId, box: Box, color: Color) =
+  if text.len == 0: return
+  let w = box.right - box.left
+  let h = box.bottom - box.top
   if w <= 0 or h <= 0: return
-  let layout = layoutFor(s, font, w, h)
-  setColor(c)
-  pushClip(r)                      # like DirectWrite's CLIP option: nothing leaves the box
-  cairo_move_to(cr, r.left, r.top)
+  let layout = layoutFor(text, font, w, h)
+  setColor(color)
+  pushClip(box)                      # like DirectWrite's CLIP option: nothing leaves the box
+  cairo_move_to(cr, box.left, box.top)
   pango_cairo_update_layout(cr, layout)
   pango_cairo_show_layout(cr, layout)
   popClip()

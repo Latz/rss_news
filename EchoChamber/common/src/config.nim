@@ -65,11 +65,11 @@ proc loadFeeds*(): seq[FeedCfg] =
     try:
       let root = parseJson(readFile(path))
       if root.kind == JObject and root.hasKey("feeds") and root["feeds"].kind == JArray:
-        for f in root["feeds"]:
-          if f.kind != JObject: continue
-          var c = FeedCfg(enabled: true)
-          f.strField("url", c.url); f.strField("name", c.name); f.boolField("enabled", c.enabled)
-          if c.url.len > 0: result.add c
+        for feedEntry in root["feeds"]:
+          if feedEntry.kind != JObject: continue
+          var feed = FeedCfg(enabled: true)
+          feedEntry.strField("url", feed.url); feedEntry.strField("name", feed.name); feedEntry.boolField("enabled", feed.enabled)
+          if feed.url.len > 0: result.add feed
         return
     except CatchableError: discard
   # missing or unreadable: write the defaults
@@ -85,7 +85,7 @@ proc loadFeeds*(): seq[FeedCfg] =
 proc saveFeeds*(feeds: seq[FeedCfg]) =
   ## Keeps feeds.json in step with the daemon's list (the cache that survives a mode switch).
   var arr = newJArray()
-  for f in feeds: arr.add %*{"url": f.url, "name": f.name, "enabled": f.enabled}
+  for feed in feeds: arr.add %*{"url": feed.url, "name": feed.name, "enabled": feed.enabled}
   try:
     createDir(dataFile("x").parentDir)
     writeFileAtomic(dataFile("feeds.json"), (%*{"feeds": arr}).pretty)
@@ -110,13 +110,13 @@ let aiProviders* = @[
   AiProvider(id: "ollama", label: "Ollama (local)", note: "Talks to http://localhost:11434, no token needed.",
              modelsUrl: "http://localhost:11434/api/tags")]
 
-proc effectiveToken*(p: AiProvider, typed: string): string =
+proc effectiveToken*(provider: AiProvider, typed: string): string =
   ## The typed token, else the one from the provider's environment variable ("" = none; Ollama needs none).
-  if typed.len > 0 or p.keyEnv.len == 0: typed else: getEnv(p.keyEnv)
+  if typed.len > 0 or provider.keyEnv.len == 0: typed else: getEnv(provider.keyEnv)
 
 proc providerIndex*(id: string): int =
-  for i, p in aiProviders:
-    if p.id == id: return i
+  for i, provider in aiProviders:
+    if provider.id == id: return i
   0
 
 proc loadAi*(): AiSettings =
@@ -134,11 +134,11 @@ proc loadAi*(): AiSettings =
       if legacy.len > 0: result.picks[result.provider] = legacy
       for (field, tbl) in [("keys", addr result.keys), ("models", addr result.picks)]:
         if j.hasKey(field) and j[field].kind == JObject:
-          for k, v in j[field]:
-            if v.kind == JString and v.str.len > 0: tbl[][k] = v.str
+          for k, value in j[field]:
+            if value.kind == JString and value.str.len > 0: tbl[][k] = value.str
   except CatchableError: discard
 
-proc saveAi*(a: AiSettings) =
+proc saveAi*(aiSettings: AiSettings) =
   ## Writes only the "ai" object; every other key of settings.json stays as it is.
   var root = newJObject()
   let path = dataFile("settings.json")
@@ -148,10 +148,10 @@ proc saveAi*(a: AiSettings) =
       if j.kind == JObject: root = j
   except CatchableError: discard
   var keys = newJObject()
-  for k, v in a.keys: keys[k] = %v
+  for k, value in aiSettings.keys: keys[k] = %value
   var picks = newJObject()
-  for k, v in a.picks: picks[k] = %v
-  root["ai"] = %*{"provider": a.provider, "keys": keys, "models": picks}
+  for k, value in aiSettings.picks: picks[k] = %value
+  root["ai"] = %*{"provider": aiSettings.provider, "keys": keys, "models": picks}
   try:
     createDir(dataFile("x").parentDir)
     writeFileAtomic(path, root.pretty)
@@ -177,8 +177,8 @@ proc loadSettings*(): Settings =
         result.daemonToken = result.daemonToken.strip()
         root.boolField("daemonInsecure", result.daemonInsecure)
         root.boolField("glass", result.glass)
-        let ga = root{"glassAlpha"}.getFloat(-1)
-        result.glassAlpha = if ga < 0: -1.0 else: clamp(ga, 0.25, 1.0)
+        let glassAlpha = root{"glassAlpha"}.getFloat(-1)
+        result.glassAlpha = if glassAlpha < 0: -1.0 else: clamp(glassAlpha, 0.25, 1.0)
       return
     except CatchableError: return
   try:

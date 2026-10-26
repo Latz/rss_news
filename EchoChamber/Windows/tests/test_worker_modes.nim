@@ -28,12 +28,12 @@ var
 
 proc pump() =
   while true:
-    let r = pollUi()
-    if not r.ok: break
-    case r.msg.kind
-    of umStatus: lastStatus = r.msg.text
+    let event = pollUi()
+    if not event.ok: break
+    case event.msg.kind
+    of umStatus: lastStatus = event.msg.text
     of umPoints:
-      if r.msg.replace: points = r.msg.points.len else: points += r.msg.points.len
+      if event.msg.replace: points = event.msg.points.len else: points += event.msg.points.len
     else: discard
 
 proc waitFor(what: string, seconds: int, cond: proc(): bool): bool =
@@ -79,8 +79,8 @@ proc scenario(name: string) =
       var unacked = -1
       # the ack reaches the daemon asynchronously: poll its status instead of reading it once
       check waitFor("daemon unacked 0", 5, proc(): bool =
-              for a in daemonCall(%*{"action": "status", "app_id": "echochamber"}){"apps"}:
-                unacked = a{"unacked"}.getInt()
+              for app in daemonCall(%*{"action": "status", "app_id": "echochamber"}){"apps"}:
+                unacked = app{"unacked"}.getInt()
               unacked == 0),
             "daemon: status says unacked 0 after ack (" & $unacked & ")"
 

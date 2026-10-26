@@ -28,9 +28,9 @@ proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.
 
 proc checkRemote*(url, token: string, insecure: bool): string =
   ## "" = the external daemon answers a ping with this token, otherwise the reason.
-  let r = remoteCall(url, token, insecure, %*{"action": "ping"})
-  if r.isOk: return ""
-  if r.errorText != NotReachable: return r.errorText
+  let reply = remoteCall(url, token, insecure, %*{"action": "ping"})
+  if reply.isOk: return ""
+  if reply.errorText != NotReachable: return reply.errorText
   var session: HttpSession
   try:
     session = openSession(UserAgent)
@@ -38,9 +38,9 @@ proc checkRemote*(url, token: string, insecure: bool): string =
     result = "not reachable"
   except CatchableError as e:
     # WinHTTP: 12175 = the TLS certificate was refused (untrusted / wrong name), 12029 = connection refused
-    let m = e.msg.toLowerAscii
-    result = if "12175" in m or "certificate" in m: "certificate not trusted (see \"Ignore certificate errors\")"
-             elif "12029" in m or "refused" in m: "not reachable (connection refused)"
+    let message = e.msg.toLowerAscii
+    result = if "12175" in message or "certificate" in message: "certificate not trusted (see \"Ignore certificate errors\")"
+             elif "12029" in message or "refused" in message: "not reachable (connection refused)"
              else: "not reachable (" & e.msg & ")"
   finally:
     if session != nil: closeSession(session)
@@ -58,9 +58,9 @@ var
 
 testChan.open()
 
-proc runDaemonTest(a: DaemonTestArgs) {.thread.} =
+proc runDaemonTest(args: DaemonTestArgs) {.thread.} =
   {.cast(gcsafe).}:
-    testChan.send checkRemote(a.url, a.token, a.insecure)
+    testChan.send checkRemote(args.url, args.token, args.insecure)
     postUi(ueDaemonTest)
 
 proc startDaemonTest*(url, token: string, insecure: bool) =

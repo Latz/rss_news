@@ -18,9 +18,9 @@ proc computeHabits*(reads: seq[ReadRec], all: seq[Dot], clusters: seq[ClusterInf
   result.score = -1
 
   # what was on offer
-  for d in all:
-    result.meanAllX += d.x; result.meanAllY += d.y
-    inc result.allHist[bin(d.x)]
+  for dot in all:
+    result.meanAllX += dot.x; result.meanAllY += dot.y
+    inc result.allHist[bin(dot.x)]
   if all.len > 0:
     result.meanAllX /= float32(all.len); result.meanAllY /= float32(all.len)
 
@@ -28,45 +28,45 @@ proc computeHabits*(reads: seq[ReadRec], all: seq[Dot], clusters: seq[ClusterInf
   var readIds = initHashSet[string]()
   var readByDomain = initCountTable[string]()
   var availByDomain = initCountTable[string]()
-  for d in all: availByDomain.inc d.domain
-  for r in reads:
-    readIds.incl r.id
-    result.meanReadX += r.x; result.meanReadY += r.y
-    inc result.readHist[bin(r.x)]
-    readByDomain.inc r.domain
+  for dot in all: availByDomain.inc dot.domain
+  for read in reads:
+    readIds.incl read.id
+    result.meanReadX += read.x; result.meanReadY += read.y
+    inc result.readHist[bin(read.x)]
+    readByDomain.inc read.domain
   if reads.len > 0:
     result.meanReadX /= float32(reads.len); result.meanReadY /= float32(reads.len)
-    for r in reads: result.spreadX += (r.x - result.meanReadX) * (r.x - result.meanReadX)
+    for read in reads: result.spreadX += (read.x - result.meanReadX) * (read.x - result.meanReadX)
     result.spreadX = sqrt(result.spreadX / float32(reads.len))
 
   # publisher mix
   var ranked: seq[(int, string)]
   for dom, c in readByDomain: ranked.add (c, dom)
-  ranked.sort(proc (a, b: (int, string)): int =
-    result = cmp(b[0], a[0])
-    if result == 0: result = cmp(a[1], b[1]))
+  ranked.sort(proc (left, right: (int, string)): int =
+    result = cmp(right[0], left[0])
+    if result == 0: result = cmp(left[1], right[1]))
   for k in 0 ..< min(6, ranked.len):
     result.publishers.add HabitPublisher(domain: ranked[k][1], reads: ranked[k][0], avail: availByDomain.getOrDefault(ranked[k][1]))
   var entropy = 0.0
   for c in readByDomain.values:
-    let p = float(c) / float(reads.len)
-    entropy -= p * ln(p)
+    let share = float(c) / float(reads.len)
+    entropy -= share * ln(share)
   let offered = max(2, availByDomain.len)
   result.diversity = if reads.len == 0: 1.0 else: float32(min(1.0, entropy / ln(float(offered))))
 
   # stories: did the reader look at more than one tone of a story they followed?
   var byId = initTable[string, Dot]()
-  for d in all: byId[d.id] = d
+  for dot in all: byId[dot.id] = dot
   var toneOfRead = initTable[string, float32]()
-  for r in reads: toneOfRead[r.id] = r.x
+  for read in reads: toneOfRead[read.id] = read.x
   for c in clusters:
     var lo = 2'f32
     var hi = -2'f32
     var cnt = 0
-    for m in c.memberIds:
-      if m in readIds:
+    for member in c.memberIds:
+      if member in readIds:
         inc cnt
-        lo = min(lo, toneOfRead[m]); hi = max(hi, toneOfRead[m])
+        lo = min(lo, toneOfRead[member]); hi = max(hi, toneOfRead[member])
     if cnt == 0: continue
     inc result.storiesRead
     if cnt >= 2 and hi - lo >= CompareGap: inc result.storiesCompared
@@ -81,24 +81,24 @@ proc computeHabits*(reads: seq[ReadRec], all: seq[Dot], clusters: seq[ClusterInf
   if reads.len == 0: return
   var suggested = initHashSet[string]()
   var usedDomains = initHashSet[string]()
-  template suggest(d: Dot, why: string) =
-    result.suggestions.add Suggestion(id: d.id, title: d.title, domain: d.domain, url: d.url, reason: why, x: d.x, y: d.y)
-    suggested.incl d.id; usedDomains.incl d.domain
+  template suggest(dot: Dot, why: string) =
+    result.suggestions.add Suggestion(id: dot.id, title: dot.title, domain: dot.domain, url: dot.url, reason: why, x: dot.x, y: dot.y)
+    suggested.incl dot.id; usedDomains.incl dot.domain
 
   for c in clusters:
     if result.suggestions.len >= 2: break
     var mean = 0'f32
     var cnt = 0
-    for m in c.memberIds:
-      if m in readIds: mean += toneOfRead[m]; inc cnt
+    for member in c.memberIds:
+      if member in readIds: mean += toneOfRead[member]; inc cnt
     if cnt == 0: continue
     mean /= float32(cnt)
     var best = Dot()
     var bestGap = 0.15'f32
-    for m in c.memberIds:
-      if m in readIds or not byId.hasKey(m): continue
-      let gap = abs(byId[m].x - mean)
-      if gap > bestGap: best = byId[m]; bestGap = gap
+    for member in c.memberIds:
+      if member in readIds or not byId.hasKey(member): continue
+      let gap = abs(byId[member].x - mean)
+      if gap > bestGap: best = byId[member]; bestGap = gap
     if best.id.len > 0 and best.id notin suggested:
       suggest(best, "Same story, other tone: " & c.name)
 
@@ -106,14 +106,14 @@ proc computeHabits*(reads: seq[ReadRec], all: seq[Dot], clusters: seq[ClusterInf
             elif result.meanReadX - result.meanAllX < -0.01: -1'f32
             elif result.meanReadX >= 0: 1'f32 else: -1'f32
   var cand: seq[(float32, int)]
-  for i, d in all:
-    if d.read or d.id in suggested or d.id in readIds or d.y < 0.4: continue
-    let opposite = if dir > 0: result.meanAllX - d.x else: d.x - result.meanAllX
+  for i, dot in all:
+    if dot.read or dot.id in suggested or dot.id in readIds or dot.y < 0.4: continue
+    let opposite = if dir > 0: result.meanAllX - dot.x else: dot.x - result.meanAllX
     if opposite < OppositeMargin: continue
-    cand.add (opposite * (0.5'f32 + d.y), i)
-  cand.sort(proc (a, b: (float32, int)): int =
-    result = cmp(b[0], a[0])
-    if result == 0: result = cmp(all[a[1]].id, all[b[1]].id))
+    cand.add (opposite * (0.5'f32 + dot.y), i)
+  cand.sort(proc (left, right: (float32, int)): int =
+    result = cmp(right[0], left[0])
+    if result == 0: result = cmp(all[left[1]].id, all[right[1]].id))
   for (_, i) in cand:
     if result.suggestions.len >= 3: break
     if all[i].domain in usedDomains: continue

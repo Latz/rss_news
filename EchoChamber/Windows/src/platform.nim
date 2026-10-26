@@ -22,11 +22,11 @@ proc uiMsgOf*(msg: UINT): (bool, UiEvent) =
   let k = int(msg) - uiMsgBase
   if k >= ord(UiEvent.low) and k <= ord(UiEvent.high): (true, UiEvent(k)) else: (false, ueNewData)
 
-proc postUi*(e: UiEvent) =
+proc postUi*(event: UiEvent) =
   ## Callable from any thread.
-  discard PostMessageW(gHwnd, UINT(uiMsgBase + ord(e)), 0, 0)
+  discard PostMessageW(gHwnd, UINT(uiMsgBase + ord(event)), 0, 0)
 
-proc setTimer*(id, ms: int) = discard SetTimer(gHwnd, UINT_PTR(id), UINT(ms), nil)   ## one shot: the window code kills it when it fires
+proc setTimer*(id, milliseconds: int) = discard SetTimer(gHwnd, UINT_PTR(id), UINT(milliseconds), nil)   ## one shot: the window code kills it when it fires
 proc killTimer*(id: int) = discard KillTimer(gHwnd, UINT_PTR(id))
 
 proc requestRedraw*() = InvalidateRect(gHwnd, nil, FALSE)
@@ -41,15 +41,15 @@ proc openUrl*(url: string) =
 proc workerInit*() = wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
 proc workerWake*() = discard SetEvent(wakeEvent)
 
-proc workerSleep*(ms: int, push: int): bool =
+proc workerSleep*(milliseconds: int, push: int): bool =
   ## Sleeps until woken or `ms` passed; with a daemon delivery event (`push` <> 0) also until that signals (true).
   if push == 0:
-    discard WaitForSingleObject(wakeEvent, DWORD(ms))
+    discard WaitForSingleObject(wakeEvent, DWORD(milliseconds))
     return false
-  var hs = [wakeEvent, cast[HANDLE](push)]
-  WaitForMultipleObjects(2, addr hs[0], FALSE, DWORD(ms)) == WAIT_OBJECT_0 + 1
+  var handles = [wakeEvent, cast[HANDLE](push)]
+  WaitForMultipleObjects(2, addr handles[0], FALSE, DWORD(milliseconds)) == WAIT_OBJECT_0 + 1
 
-proc backendPush*(b: FeedBackend): int = int(b.wakeHandle())
+proc backendPush*(feedBackend: FeedBackend): int = int(feedBackend.wakeHandle())
 
-proc inboxMode*(a: AutoBackend): bool = a.daemonBackend.isRemote
+proc inboxMode*(autoBackend: AutoBackend): bool = autoBackend.daemonBackend.isRemote
   ## An external daemon delivers its articles with the call; the local one writes into matrix.db.
