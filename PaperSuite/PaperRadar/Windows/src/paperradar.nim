@@ -44,8 +44,8 @@ proc refreshInfo() =
   let fresh = repo.watchNewTotal()
   if fresh > 0:
     var per: seq[string]
-    for s in repo.watchSummary():
-      if s.fresh > 0: per.add s.topic & " " & $s.fresh
+    for summary in repo.watchSummary():
+      if summary.fresh > 0: per.add summary.topic & " " & $summary.fresh
     parts.add "watch: " & $fresh & " new (" & per.join(", ") & ")"
   v.info = parts.join(" · ")
   discard SetWindowTextW(v.hwnd, if fresh > 0: "PaperRadar — " & $fresh & " new in watched topics" else: "PaperRadar")
@@ -95,109 +95,109 @@ proc markSeen(id: int64) =
     if v.items[i].id == id: v.items[i].watchNew = false
   refreshInfo()
 
-proc cycleTopic(vp: Viewport) =
+proc cycleTopic(viewport: Viewport) =
   ## w: no filter -> any watched topic -> each topic -> no filter.
   if watched.len == 0:
-    vp.status = "no watched topics yet: search with /, then press s to watch it"
+    viewport.status = "no watched topics yet: search with /, then press s to watch it"
     return
   var names = @["", "*"]
-  for t in watched: names.add t.name
-  let i = names.find(vp.state.activeTopic)        # unknown name (topic gone): -1 -> first entry
-  vp.state.activeTopic = names[(i + 1) mod names.len]
+  for topic in watched: names.add topic.name
+  let i = names.find(viewport.state.activeTopic)        # unknown name (topic gone): -1 -> first entry
+  viewport.state.activeTopic = names[(i + 1) mod names.len]
   resetQuery()
 
-proc saveTopic(vp: Viewport) =
+proc saveTopic(viewport: Viewport) =
   ## s: the search text becomes a new topic, or another term of the topic that is selected with w.
-  vp.status = watchSearch(vp.state.searchQuery, vp.state.activeTopic, vp.state.activeFilterCategory)
+  viewport.status = watchSearch(viewport.state.searchQuery, viewport.state.activeTopic, viewport.state.activeFilterCategory)
   refreshInfo()
 
-proc stopWatching(vp: Viewport) =
+proc stopWatching(viewport: Viewport) =
   ## x: a second press within 5 s confirms.
-  let name = vp.state.activeTopic
+  let name = viewport.state.activeTopic
   if name.len == 0 or name == "*":
-    vp.status = "select a topic with w first, then press x to stop watching it"
+    viewport.status = "select a topic with w first, then press x to stop watching it"
     return
   let now = int64(GetTickCount64())
   if removeTopicName == name and now - removeTopicAt < 5000:
     dropTopic(name)
     removeTopicName = ""
-    vp.state.activeTopic = ""
+    viewport.state.activeTopic = ""
     resetQuery()
-    vp.status = "stopped watching '" & name & "'"
+    viewport.status = "stopped watching '" & name & "'"
   else:
     removeTopicName = name
     removeTopicAt = now
-    vp.status = "press x again within 5 s to stop watching '" & name & "'"
+    viewport.status = "press x again within 5 s to stop watching '" & name & "'"
 
 # ---- window ----------------------------------------------------------------------------------------------
 
-proc onAction(vp: Viewport, a: GridAction) =
-  case a
+proc onAction(viewport: Viewport, action: GridAction) =
+  case action
   of gaQueryChanged: resetQuery()
-  of gaCycleTopic: cycleTopic(vp)
-  of gaSaveTopic: saveTopic(vp)
-  of gaRemoveTopic: stopWatching(vp)
+  of gaCycleTopic: cycleTopic(viewport)
+  of gaSaveTopic: saveTopic(viewport)
+  of gaRemoveTopic: stopWatching(viewport)
   of gaMarkSeen:
     repo.markAllWatchSeen(query)
     loadWindow()
     refreshInfo()
-    vp.status = "marked as seen"
+    viewport.status = "marked as seen"
   of gaTheme:
-    let mode = nextMode(vp.themeMode)
-    vp.applyTheme(mode)
+    let mode = nextMode(viewport.themeMode)
+    viewport.applyTheme(mode)
     if not dryShell: saveSetting(configPath(), "theme", %($mode))
-    vp.status = "theme: " & $mode & (if mode == tmAuto: " (follows Windows, now " & (if paletteDark: "dark" else: "light") & ")" else: "")
+    viewport.status = "theme: " & $mode & (if mode == tmAuto: " (follows Windows, now " & (if paletteDark: "dark" else: "light") & ")" else: "")
   of gaFeeds:
     try:
-      openFeedsWindow(vp.hwnd, appInfo().userAgent, feedRows(),
+      openFeedsWindow(viewport.hwnd, appInfo().userAgent, feedRows(),
                       proc (rows: seq[FeedRow]) =
                         if applyFeedRows(rows): refreshInfo())
     except GfxError as e:
-      vp.status = "feed window: " & e.msg
+      viewport.status = "feed window: " & e.msg
   of gaCycleCategory:
     let cats = @[""] & repo.categories()
-    var i = cats.find(vp.state.activeFilterCategory)
+    var i = cats.find(viewport.state.activeFilterCategory)
     i = (i + 1) mod cats.len                    # unknown (category vanished): find = -1 -> first entry
-    vp.state.activeFilterCategory = cats[i]
+    viewport.state.activeFilterCategory = cats[i]
     resetQuery()
   of gaOpenPdf:
-    let k = vp.selectedPaper
+    let k = viewport.selectedPaper
     if k < 0: return
-    let p = repo.loadDetail(vp.items[k].id)       # fresh: the grid rows are a snapshot
-    if p.watchNew: markSeen(p.id)
-    let (msg, disk) = openPdf(p)
+    let detail = repo.loadDetail(viewport.items[k].id)       # fresh: the grid rows are a snapshot
+    if detail.watchNew: markSeen(detail.id)
+    let (msg, disk) = openPdf(detail)
     if disk: loadWindow()                       # the PDF column follows the disk
-    vp.status = msg
-    vp.syncDetail(force = true)
+    viewport.status = msg
+    viewport.syncDetail(force = true)
   of gaReveal:
-    let k = vp.selectedPaper
+    let k = viewport.selectedPaper
     if k < 0: return
-    let p = repo.loadDetail(vp.items[k].id)
-    if p.watchNew: markSeen(p.id)
-    let (msg, disk) = revealPdf(p)
+    let detail = repo.loadDetail(viewport.items[k].id)
+    if detail.watchNew: markSeen(detail.id)
+    let (msg, disk) = revealPdf(detail)
     if disk: loadWindow()
-    vp.status = msg
-    vp.syncDetail(force = true)
+    viewport.status = msg
+    viewport.syncDetail(force = true)
   else: discard                                  # gaToggleAbstract: the viewport loads the selected paper's detail
 
 proc onMessage(msg: UINT, wParam: WPARAM, lParam: LPARAM): bool = handleMessage(msg, wParam)
 
 # ---- self test -------------------------------------------------------------------------------------------
 
-proc pump(ms: int64) =
-  var m: MSG
+proc pump(milliseconds: int64) =
+  var message: MSG
   let t0 = GetTickCount64()
-  while GetTickCount64() - t0 < ms:
-    while PeekMessageW(addr m, 0, 0, 0, PM_REMOVE) != 0:
-      discard TranslateMessage(addr m)
-      discard DispatchMessageW(addr m)
+  while GetTickCount64() - t0 < milliseconds:
+    while PeekMessageW(addr message, 0, 0, 0, PM_REMOVE) != 0:
+      discard TranslateMessage(addr message)
+      discard DispatchMessageW(addr message)
     Sleep(2)
 
 proc saveShot(hwnd: HWND, path: string) =
-  var r: RECT
-  discard GetWindowRect(hwnd, addr r)
-  let w = r.right - r.left
-  let h = r.bottom - r.top
+  var rect: RECT
+  discard GetWindowRect(hwnd, addr rect)
+  let w = rect.right - rect.left
+  let h = rect.bottom - rect.top
   let screen = GetDC(0)
   let mem = CreateCompatibleDC(screen)
   let bmp = CreateCompatibleBitmap(screen, w, h)
@@ -207,20 +207,20 @@ proc saveShot(hwnd: HWND, path: string) =
   if PrintWindow(hwnd, mem, 2) == 0:
     echo "PrintWindow failed: no screenshot"           # never fall back to the screen: it may show other windows
     return
-  var bi: BITMAPINFOHEADER
-  bi.biSize = DWORD(sizeof(bi)); bi.biWidth = w; bi.biHeight = h; bi.biPlanes = 1; bi.biBitCount = 24
+  var bitmapInfo: BITMAPINFOHEADER
+  bitmapInfo.biSize = DWORD(sizeof(bitmapInfo)); bitmapInfo.biWidth = w; bitmapInfo.biHeight = h; bitmapInfo.biPlanes = 1; bitmapInfo.biBitCount = 24
   let stride = ((w * 3 + 3) div 4) * 4
   var pix = newString(stride * h)
-  discard GetDIBits(mem, bmp, 0, UINT(h), addr pix[0], cast[ptr BITMAPINFO](addr bi), DIB_RGB_COLORS)
-  var fh: BITMAPFILEHEADER
-  fh.bfType = 0x4D42
-  fh.bfOffBits = DWORD(sizeof(fh) + sizeof(bi))
-  fh.bfSize = fh.bfOffBits + DWORD(pix.len)
-  var f = open(path, fmWrite)
-  discard f.writeBuffer(addr fh, sizeof(fh))
-  discard f.writeBuffer(addr bi, sizeof(bi))
-  discard f.writeBuffer(addr pix[0], pix.len)
-  f.close()
+  discard GetDIBits(mem, bmp, 0, UINT(h), addr pix[0], cast[ptr BITMAPINFO](addr bitmapInfo), DIB_RGB_COLORS)
+  var fileHeader: BITMAPFILEHEADER
+  fileHeader.bfType = 0x4D42
+  fileHeader.bfOffBits = DWORD(sizeof(fileHeader) + sizeof(bitmapInfo))
+  fileHeader.bfSize = fileHeader.bfOffBits + DWORD(pix.len)
+  var file = open(path, fmWrite)
+  discard file.writeBuffer(addr fileHeader, sizeof(fileHeader))
+  discard file.writeBuffer(addr bitmapInfo, sizeof(bitmapInfo))
+  discard file.writeBuffer(addr pix[0], pix.len)
+  file.close()
   echo "screenshot: ", path
 
 proc describe(label: string) =
@@ -234,8 +234,8 @@ proc runSelfTest(shotPath: string) =
   let now = getTime().toUnix
   let t0 = GetTickCount64()
   repo.execScript("BEGIN;")
-  for p in sampleCorpus(800, now, scoreCfg):
-    discard repo.upsertPaper("sample:" & $p.id, p, now)
+  for paper in sampleCorpus(800, now, scoreCfg):
+    discard repo.upsertPaper("sample:" & $paper.id, paper, now)
   repo.execScript("COMMIT;")
   echo "800 sample papers scored, summarized and stored: ", GetTickCount64() - t0, " ms"
   reload()
@@ -248,7 +248,7 @@ proc runSelfTest(shotPath: string) =
   for _ in 1 .. 250: v.press('j')
   pump(50); describe("after 250 x j")
   v.press('g')
-  for c in "/fuzz": v.press(c)
+  for character in "/fuzz": v.press(character)
   pump(50); describe("search 'fuzz'")
   v.pressKey(gridmodel.VkReturn); pump(20)
   v.press('c'); pump(50); describe("category " & v.state.activeFilterCategory)
@@ -277,11 +277,11 @@ proc runSelfTest(shotPath: string) =
   let root = getTempDir() / "paperradar_p4_test"
   removeDir(root)
   vaultDir = root
-  var tp = PaperItem(arxivId: "2699.00001", title: "Vault test paper", category: "cs.SE", publishedAt: now + 100,
+  var testPaper = PaperItem(arxivId: "2699.00001", title: "Vault test paper", category: "cs.SE", publishedAt: now + 100,
                      abstractRaw: "One. Two. Three.")
-  let tid = repo.upsertPaper("arxiv:2699.00001", tp, now).id
-  tp.id = tid
-  let file = vaultPath(root, tp)
+  let tid = repo.upsertPaper("arxiv:2699.00001", testPaper, now).id
+  testPaper.id = tid
+  let file = vaultPath(root, testPaper)
   createDir(parentDir(file))
   writeFile(file, "%PDF-1.4 test")
   reload()
@@ -304,13 +304,13 @@ proc runSelfTest(shotPath: string) =
   removeDir(root)
   # ---- watched topics ----
   proc windowTitle(): string =
-    var s = newWString(256)
-    let n = GetWindowTextW(v.hwnd, &s, 256)
-    s.setLen(n)
-    $s
+    var buffer = newWString(256)
+    let n = GetWindowTextW(v.hwnd, &buffer, 256)
+    buffer.setLen(n)
+    $buffer
   proc typeSearch(text: string) =
     v.press('/')
-    for c in text: v.press(c)
+    for character in text: v.press(character)
     v.pressKey(gridmodel.VkReturn)
     pump(30)
   v.pressKey(gridmodel.VkEscape); pump(30)
@@ -392,13 +392,13 @@ proc runSelfTest(shotPath: string) =
   checkFeedHook = proc (url: string): tuple[status, title: string] =
     (if "bad" in url: ("Not a valid feed", "") else: ("OK", "Test  Feed"))
   v.press('f'); pump(300)
-  let fw = feedsWindow()
-  expect("f opens the feed manager window", fw != 0 and IsWindowEnabled(v.hwnd) == 0)
-  if fw != 0:
-    proc fchar(c: char) = discard SendMessageW(fw, WM_CHAR, WPARAM(ord(c)), 0)
-    proc fkey(vk: int) = discard SendMessageW(fw, WM_KEYDOWN, WPARAM(vk), 0)
+  let feedsHandle = feedsWindow()
+  expect("f opens the feed manager window", feedsHandle != 0 and IsWindowEnabled(v.hwnd) == 0)
+  if feedsHandle != 0:
+    proc fchar(character: char) = discard SendMessageW(feedsHandle, WM_CHAR, WPARAM(ord(character)), 0)
+    proc fkey(virtualKey: int) = discard SendMessageW(feedsHandle, WM_KEYDOWN, WPARAM(virtualKey), 0)
     pump(50)
-    if shotPath.len > 0: saveShot(fw, shotPath.changeFileExt("") & "_feeds.bmp")
+    if shotPath.len > 0: saveShot(feedsHandle, shotPath.changeFileExt("") & "_feeds.bmp")
     fchar('j'); fchar(' '); pump(30)
     expect("space switches the selected feed off in the database", not repo.listFeeds[1].enabled and repo.listFeeds[0].enabled)
     fkey(0x0D); pump(30)
@@ -408,24 +408,24 @@ proc runSelfTest(shotPath: string) =
     fchar('d'); pump(30)
     expect("d twice deletes the feed, the papers stay", repo.listFeeds.len == 1 and repo.countPapers(PageQuery()) > 0)
     fchar('a')
-    for c in "https://bad.example.org/x": fchar(c)
+    for character in "https://bad.example.org/x": fchar(character)
     fkey(0x0D); pump(30)
     expect("an invalid feed is not added", repo.listFeeds.len == 1)
     for _ in 1 .. 25: fchar(char(8))
-    for c in "https://new.example.org/rss": fchar(c)
+    for character in "https://new.example.org/rss": fchar(character)
     fkey(0x0D); pump(30)
     expect("a valid address is added with the feed's own title", repo.listFeeds.len == 2 and repo.listFeeds[1].name == "Test Feed" and
            repo.listFeeds[1].url == "https://new.example.org/rss")
-    if shotPath.len > 0: saveShot(fw, shotPath.changeFileExt("") & "_feeds2.bmp")
+    if shotPath.len > 0: saveShot(feedsHandle, shotPath.changeFileExt("") & "_feeds2.bmp")
     fkey(0x1B); pump(200)
     expect("Esc closes the window and the main window works again", feedsWindow() == 0 and IsWindowEnabled(v.hwnd) != 0)
   # ---- help (real window messages: a key sends WM_KEYDOWN and then WM_CHAR) ----
-  proc sendChar(c: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(c)), 0)
-  proc sendKey(vk: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(vk), 0)
+  proc sendChar(character: char) = discard SendMessageW(v.hwnd, WM_CHAR, WPARAM(ord(character)), 0)
+  proc sendKey(virtualKey: int) = discard SendMessageW(v.hwnd, WM_KEYDOWN, WPARAM(virtualKey), 0)
   v.pressKey(gridmodel.VkEscape); pump(30)
   # Ctrl+S in the search box: keeps the filter and watches it as a topic, without Enter first
   v.press('/')
-  for c in "kernel": v.press(c)
+  for character in "kernel": v.press(character)
   discard SendMessageW(v.hwnd, WM_CHAR, 0x13, 0)
   pump(30)
   expect("Ctrl+S in the search box watches the search as a topic", not v.state.searching and v.state.searchQuery == "kernel" and
@@ -456,16 +456,16 @@ proc runSelfTest(shotPath: string) =
 proc runDownloadTest(arxivId: string) =
   let root = getTempDir() / "paperradar_dl_test"
   removeDir(root)
-  let p = PaperItem(arxivId: arxivId, title: "download test", category: "cs.SE", publishedAt: getTime().toUnix,
+  let paper = PaperItem(arxivId: arxivId, title: "download test", category: "cs.SE", publishedAt: getTime().toUnix,
                     pdfUrl: "https://arxiv.org/pdf/" & arxivId)
-  let dest = vaultPath(root, p)
+  let dest = vaultPath(root, paper)
   echo "target: ", dest
-  discard startDownloads(@[DlJob(id: 1, url: p.pdfUrl, dest: dest)], 0, uint32(WM_APP + 9))
+  discard startDownloads(@[DlJob(id: 1, url: paper.pdfUrl, dest: dest)], 0, uint32(WM_APP + 9))
   var waited = 0
   while waited < 90_000:
-    let (ok, r) = pollDownload()
+    let (ok, download) = pollDownload()
     if ok:
-      echo "ok: ", r.ok, ", error: '", r.error, "', size: ", (if fileExists(dest): getFileSize(dest) else: -1'i64)
+      echo "ok: ", download.ok, ", error: '", download.error, "', size: ", (if fileExists(dest): getFileSize(dest) else: -1'i64)
       removeDir(root)
       return
     Sleep(200)
@@ -496,7 +496,7 @@ proc main() =
     discard MessageBoxW(0, newWideCString("Direct2D is not available: " & e.msg), "PaperRadar", MB_ICONERROR)
     return
   v.applyTheme(parseThemeMode(cfg.theme))
-  v.onWindow = proc (vp: Viewport) = loadWindow()
+  v.onWindow = proc (viewport: Viewport) = loadWindow()
   hostWnd = v.hwnd
   onNewData = afterNewData
   onReload = reload
@@ -511,22 +511,22 @@ proc main() =
     if result.watchNew:                          # looking at it in the inspector counts as seen (no reload here: setWindow would recurse)
       result.watchNew = false
       markSeen(id)
-  v.vaultNote = proc (p: PaperItem): string =
-    if p.isPdfDownloaded: "in vault: " & p.localPdfPath
-    elif p.pdfUrl.len > 0: "PDF not downloaded (Enter fetches it)"
+  v.vaultNote = proc (paper: PaperItem): string =
+    if paper.isPdfDownloaded: "in vault: " & paper.localPdfPath
+    elif paper.pdfUrl.len > 0: "PDF not downloaded (Enter fetches it)"
     else: "no PDF link"
   if selftest:
-    let s = args.find("--shot")
-    runSelfTest(if s >= 0 and s + 1 < args.len: args[s + 1] else: "")
+    let shotArg = args.find("--shot")
+    runSelfTest(if shotArg >= 0 and shotArg + 1 < args.len: args[shotArg + 1] else: "")
     return
   openHost()
   reload()
   v.show()
   startHost()
-  var m: MSG
-  while GetMessageW(addr m, 0, 0, 0) > 0:
-    discard TranslateMessage(addr m)
-    discard DispatchMessageW(addr m)
+  var message: MSG
+  while GetMessageW(addr message, 0, 0, 0) > 0:
+    discard TranslateMessage(addr message)
+    discard DispatchMessageW(addr message)
   stopHost()
 
 main()

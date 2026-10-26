@@ -29,9 +29,9 @@ proc dbPath*(): string = appDataDir() / appInfo().dbFileName
 proc configPath*(): string = appDataDir() / "config.json"
 
 proc readWeights(j: JsonNode, key: string): seq[Weighted] =
-  let o = j{key}
-  if o == nil or o.kind != JObject: return
-  for term, w in o:
+  let node = j{key}
+  if node == nil or node.kind != JObject: return
+  for term, w in node:
     if w.kind in {JInt, JFloat}: result.add (term, w.getFloat.float32)
 
 func merged(base, user: seq[Weighted], lowerCase: bool): seq[Weighted] =
@@ -83,11 +83,11 @@ proc saveSetting*(path, key: string, value: JsonNode) =
   createDir(parentDir(path))
   writeFile(path, pretty(j) & chr(10))
 
-func scoreConfig*(c: Config): ScoreConfig =
+func scoreConfig*(config: Config): ScoreConfig =
   ## The scorer's configuration: defaults with the user's weights merged in.
   result = defaultScoreConfig()
-  result.keywords = merged(result.keywords, c.keywords, true)
-  result.categories = merged(result.categories, c.categories, false)
-  result.institutions = merged(result.institutions, c.institutions, true)
-  result.halfLifeDays = c.halfLifeDays
-  result.vaultThreshold = c.vaultThreshold
+  result.keywords = merged(result.keywords, config.keywords, true)
+  result.categories = merged(result.categories, config.categories, false)
+  result.institutions = merged(result.institutions, config.institutions, true)
+  result.halfLifeDays = config.halfLifeDays
+  result.vaultThreshold = config.vaultThreshold

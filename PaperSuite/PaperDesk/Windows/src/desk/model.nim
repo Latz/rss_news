@@ -66,8 +66,8 @@ func newDeskState*(): DeskState = DeskState(selected: -1)
 
 func rectOf*(x, y, w, h: float32): Box = (x, y, w, h)
 
-func inside*(r: Box, px, py: float32): bool =
-  px >= r.x and px < r.x + r.w and py >= r.y and py < r.y + r.h
+func inside*(rect: Box, px, py: float32): bool =
+  px >= rect.x and px < rect.x + rect.w and py >= rect.y and py < rect.y + rect.h
 
 # ---- areas ----------------------------------------------------------------------------------------------------
 
@@ -76,61 +76,61 @@ func listArea*(w, h: float32): Box = (SidebarW, ToolbarH, w - SidebarW, h - Tool
 func contentHeight*(total: int): float32 =
   if total <= 0: 0'f32 else: total.float32 * Pitch + CardGap
 
-func maxScroll*(s: DeskState, w, h: float32): float32 =
-  max(0'f32, contentHeight(s.total) - listArea(w, h).h)
+func maxScroll*(state: DeskState, w, h: float32): float32 =
+  max(0'f32, contentHeight(state.total) - listArea(w, h).h)
 
-func clampScroll*(s: var DeskState, w, h: float32) = s.scrollY = clamp(s.scrollY, 0'f32, s.maxScroll(w, h))
+func clampScroll*(state: var DeskState, w, h: float32) = state.scrollY = clamp(state.scrollY, 0'f32, state.maxScroll(w, h))
 
-func scrollBy*(s: var DeskState, dy: float32, w, h: float32) =
-  s.scrollY += dy
-  s.clampScroll(w, h)
+func scrollBy*(state: var DeskState, dy: float32, w, h: float32) =
+  state.scrollY += dy
+  state.clampScroll(w, h)
 
-func visibleRange*(s: DeskState, w, h: float32): tuple[first, last: int] =
+func visibleRange*(state: DeskState, w, h: float32): tuple[first, last: int] =
   ## Cards [first, last) that touch the list area.
-  if s.total <= 0: return (0, 0)
-  let a = listArea(w, h)
-  result.first = clamp(int((s.scrollY - CardGap) / Pitch), 0, s.total - 1)
-  result.last = clamp(int((s.scrollY + a.h) / Pitch) + 1, result.first, s.total)
+  if state.total <= 0: return (0, 0)
+  let area = listArea(w, h)
+  result.first = clamp(int((state.scrollY - CardGap) / Pitch), 0, state.total - 1)
+  result.last = clamp(int((state.scrollY + area.h) / Pitch) + 1, result.first, state.total)
 
-func cardRect*(s: DeskState, row: int, w, h: float32): Box =
-  let a = listArea(w, h)
-  (a.x + Pad, a.y + CardGap + row.float32 * Pitch - s.scrollY, a.w - 2 * Pad - ScrollW, CardH)
+func cardRect*(state: DeskState, row: int, w, h: float32): Box =
+  let area = listArea(w, h)
+  (area.x + Pad, area.y + CardGap + row.float32 * Pitch - state.scrollY, area.w - 2 * Pad - ScrollW, CardH)
 
-func ensureVisible*(s: var DeskState, row: int, w, h: float32) =
+func ensureVisible*(state: var DeskState, row: int, w, h: float32) =
   if row < 0: return
-  let a = listArea(w, h)
+  let area = listArea(w, h)
   let top = CardGap + row.float32 * Pitch
-  if top < s.scrollY: s.scrollY = top - CardGap
-  elif top + CardH > s.scrollY + a.h: s.scrollY = top + CardH + CardGap - a.h
-  s.clampScroll(w, h)
+  if top < state.scrollY: state.scrollY = top - CardGap
+  elif top + CardH > state.scrollY + area.h: state.scrollY = top + CardH + CardGap - area.h
+  state.clampScroll(w, h)
 
-func moveSelection*(s: var DeskState, delta: int, w, h: float32) =
-  if s.total == 0: return
-  s.selected = clamp((if s.selected < 0: 0 else: s.selected + delta), 0, s.total - 1)
-  s.ensureVisible(s.selected, w, h)
+func moveSelection*(state: var DeskState, delta: int, w, h: float32) =
+  if state.total == 0: return
+  state.selected = clamp((if state.selected < 0: 0 else: state.selected + delta), 0, state.total - 1)
+  state.ensureVisible(state.selected, w, h)
 
 # ---- scrollbar --------------------------------------------------------------------------------------------------
 
 func trackRect*(w, h: float32): Box =
-  let a = listArea(w, h)
-  (a.x + a.w - ScrollW - 2, a.y + 2, ScrollW, a.h - 4)
+  let area = listArea(w, h)
+  (area.x + area.w - ScrollW - 2, area.y + 2, ScrollW, area.h - 4)
 
-func thumbRect*(s: DeskState, w, h: float32): Box =
+func thumbRect*(state: DeskState, w, h: float32): Box =
   ## Empty (zero height) when everything fits.
-  let t = trackRect(w, h)
-  let m = s.maxScroll(w, h)
-  if m <= 0: return (t.x, t.y, t.w, 0)
-  let ch = contentHeight(s.total)
-  let th = max(32'f32, t.h * listArea(w, h).h / ch)
-  (t.x, t.y + (t.h - th) * s.scrollY / m, t.w, th)
+  let track = trackRect(w, h)
+  let scrollLimit = state.maxScroll(w, h)
+  if scrollLimit <= 0: return (track.x, track.y, track.w, 0)
+  let ch = contentHeight(state.total)
+  let thumbHeight = max(32'f32, track.h * listArea(w, h).h / ch)
+  (track.x, track.y + (track.h - thumbHeight) * state.scrollY / scrollLimit, track.w, thumbHeight)
 
-func scrollFromThumb*(s: var DeskState, mouseY: float32, w, h: float32) =
+func scrollFromThumb*(state: var DeskState, mouseY: float32, w, h: float32) =
   ## Dragging: the thumb's grab point follows the mouse.
-  let t = trackRect(w, h)
-  let th = s.thumbRect(w, h).h
-  if t.h - th <= 0: return
-  let f = clamp((mouseY - s.dragGrab - t.y) / (t.h - th), 0'f32, 1'f32)
-  s.scrollY = f * s.maxScroll(w, h)
+  let track = trackRect(w, h)
+  let thumb = state.thumbRect(w, h).h
+  if track.h - thumb <= 0: return
+  let fraction = clamp((mouseY - state.dragGrab - track.y) / (track.h - thumb), 0'f32, 1'f32)
+  state.scrollY = fraction * state.maxScroll(w, h)
 
 # ---- toolbar ----------------------------------------------------------------------------------------------------
 
@@ -138,10 +138,10 @@ func toolbarRects*(w: float32): ToolbarRects =
   let y = 10'f32
   let hh = 32'f32
   var x = SidebarW + Pad
-  template chip(wd: float32): Box =
-    let r: Box = (x, y, wd, hh)
-    x += wd + 8
-    r
+  template chip(width: float32): Box =
+    let rect: Box = (x, y, width, hh)
+    x += width + 8
+    rect
   let fixedW = 120'f32 + 106 + 84 + 8 + 84 + 84 + 120 + 80 + 34 + 8 * 8
   let searchW = clamp(w - SidebarW - 2 * Pad - fixedW, 140'f32, 340'f32)
   result.search = chip(searchW)
@@ -168,26 +168,26 @@ func buildSidebar*(topics: seq[tuple[name: string, fresh: int]], cats: seq[tuple
   y += SideRowH
   result.add SideItem(kind: skWatched, label: "★ Beobachtet", y: y)
   y += SideRowH
-  for i, t in topics:
-    result.add SideItem(kind: skTopic, label: t.name, count: t.fresh, idx: i, y: y)
+  for i, topic in topics:
+    result.add SideItem(kind: skTopic, label: topic.name, count: topic.fresh, idx: i, y: y)
     y += SideRowH
   result.add SideItem(kind: skNewTopic, label: "+ Neues Thema", y: y)
   y += SideRowH
   y += 8
   result.add SideItem(kind: skHeader, label: "FACH", y: y)
   y += SideHeadH
-  for i, c in cats:
+  for i, categoryName in cats:
     if y + SideRowH > h - StatusH - ThemeRowH - 6: break
-    result.add SideItem(kind: skCat, label: c.category, count: c.count, idx: i, y: y)
+    result.add SideItem(kind: skCat, label: categoryName.category, count: categoryName.count, idx: i, y: y)
     y += SideRowH
 
-func sideRect*(it: SideItem): Box =
-  (0'f32, it.y, SidebarW, (if it.kind == skHeader: SideHeadH else: SideRowH))
+func sideRect*(item: SideItem): Box =
+  (0'f32, item.y, SidebarW, (if item.kind == skHeader: SideHeadH else: SideRowH))
 
 func themeRect*(h: float32): Box = (0'f32, h - StatusH - ThemeRowH - 4, SidebarW, ThemeRowH)
   ## The row at the bottom of the sidebar that switches auto / light / dark.
 
-func sideDelRect*(it: SideItem): Box = (SidebarW - 30, it.y + 2, 22, SideRowH - 4)
+func sideDelRect*(item: SideItem): Box = (SidebarW - 30, item.y + 2, 22, SideRowH - 4)
 
 # ---- cards and details ------------------------------------------------------------------------------------------
 
@@ -198,67 +198,67 @@ func cardButtons*(card: Box): tuple[open, folder, details: Box] =
 
 func detailsPanel*(w, h: float32): Box = (w - DetailsW, ToolbarH, DetailsW, h - ToolbarH - StatusH)
 
-func detailsButtons*(p: Box): tuple[open, folder, source, close: Box] =
-  (open: (p.x + Pad, p.y + Pad, 104'f32, 28'f32), folder: (p.x + Pad + 112, p.y + Pad, 76'f32, 28'f32),
-   source: (p.x + Pad + 196, p.y + Pad, 76'f32, 28'f32), close: (p.x + p.w - Pad - 28, p.y + Pad, 28'f32, 28'f32))
+func detailsButtons*(panel: Box): tuple[open, folder, source, close: Box] =
+  (open: (panel.x + Pad, panel.y + Pad, 104'f32, 28'f32), folder: (panel.x + Pad + 112, panel.y + Pad, 76'f32, 28'f32),
+   source: (panel.x + Pad + 196, panel.y + Pad, 76'f32, 28'f32), close: (panel.x + panel.w - Pad - 28, panel.y + Pad, 28'f32, 28'f32))
 
-func detailsBody*(p: Box): Box = (p.x + Pad, p.y + 2 * Pad + 28, p.w - 2 * Pad, p.h - 3 * Pad - 28)
+func detailsBody*(panel: Box): Box = (panel.x + Pad, panel.y + 2 * Pad + 28, panel.w - 2 * Pad, panel.h - 3 * Pad - 28)
 
-func maxDetailScroll*(s: DeskState, w, h: float32): float32 =
-  max(0'f32, s.detailContentH - detailsBody(detailsPanel(w, h)).h)
+func maxDetailScroll*(state: DeskState, w, h: float32): float32 =
+  max(0'f32, state.detailContentH - detailsBody(detailsPanel(w, h)).h)
 
 # ---- hit testing ------------------------------------------------------------------------------------------------
 
-func hitTest*(s: DeskState, px, py, w, h: float32, side: seq[SideItem]): Hit =
+func hitTest*(state: DeskState, px, py, w, h: float32, side: seq[SideItem]): Hit =
   template got(k: HitKind, i = 0) = return Hit(kind: k, idx: i)
-  if s.helpOpen: got hkOverlay
-  if s.detailOpen:
-    let p = detailsPanel(w, h)
-    if p.inside(px, py):
-      let b = detailsButtons(p)
-      if b.close.inside(px, py): got hkDetailClose
-      if b.open.inside(px, py): got hkDetailOpen
-      if b.folder.inside(px, py): got hkDetailFolder
-      if b.source.inside(px, py): got hkDetailSource
+  if state.helpOpen: got hkOverlay
+  if state.detailOpen:
+    let panel = detailsPanel(w, h)
+    if panel.inside(px, py):
+      let buttons = detailsButtons(panel)
+      if buttons.close.inside(px, py): got hkDetailClose
+      if buttons.open.inside(px, py): got hkDetailOpen
+      if buttons.folder.inside(px, py): got hkDetailFolder
+      if buttons.source.inside(px, py): got hkDetailSource
       got hkDetailBody
   if py < ToolbarH and px >= SidebarW:
-    let t = toolbarRects(w)
-    if s.search.len > 0 and t.clear.inside(px, py): got hkSearchClear
-    if t.search.inside(px, py): got hkSearch
-    if t.pdf.inside(px, py): got hkChipPdf
-    if t.score.inside(px, py): got hkChipScore
-    if t.fresh.inside(px, py): got hkChipNew
-    if t.newest.inside(px, py): got hkSortNewest
-    if t.best.inside(px, py): got hkSortBest
-    if t.watch.inside(px, py): got hkWatch
-    if t.feeds.inside(px, py): got hkFeeds
-    if t.help.inside(px, py): got hkHelp
+    let toolbar = toolbarRects(w)
+    if state.search.len > 0 and toolbar.clear.inside(px, py): got hkSearchClear
+    if toolbar.search.inside(px, py): got hkSearch
+    if toolbar.pdf.inside(px, py): got hkChipPdf
+    if toolbar.score.inside(px, py): got hkChipScore
+    if toolbar.fresh.inside(px, py): got hkChipNew
+    if toolbar.newest.inside(px, py): got hkSortNewest
+    if toolbar.best.inside(px, py): got hkSortBest
+    if toolbar.watch.inside(px, py): got hkWatch
+    if toolbar.feeds.inside(px, py): got hkFeeds
+    if toolbar.help.inside(px, py): got hkHelp
     return
   if px < SidebarW:
     if themeRect(h).inside(px, py): got hkTheme
-    for it in side:
-      if it.kind == skHeader or not it.sideRect.inside(px, py): continue
-      case it.kind
+    for item in side:
+      if item.kind == skHeader or not item.sideRect.inside(px, py): continue
+      case item.kind
       of skAll: got hkSideAll
       of skWatched: got hkSideWatched
       of skTopic:
-        if it.sideDelRect.inside(px, py): got hkSideTopicDel, it.idx
-        got hkSideTopic, it.idx
+        if item.sideDelRect.inside(px, py): got hkSideTopicDel, item.idx
+        got hkSideTopic, item.idx
       of skNewTopic: got hkSideNewTopic
-      of skCat: got hkSideCat, it.idx
+      of skCat: got hkSideCat, item.idx
       else: discard
     return
-  let a = listArea(w, h)
-  if not a.inside(px, py): return
-  if not s.detailOpen and s.thumbRect(w, h).h > 0 and trackRect(w, h).inside(px, py): got hkScrollbar
-  let (first, last) = s.visibleRange(w, h)
+  let area = listArea(w, h)
+  if not area.inside(px, py): return
+  if not state.detailOpen and state.thumbRect(w, h).h > 0 and trackRect(w, h).inside(px, py): got hkScrollbar
+  let (first, last) = state.visibleRange(w, h)
   for row in first ..< last:
-    let c = s.cardRect(row, w, h)
-    if c.inside(px, py) and py < a.y + a.h:
-      let b = cardButtons(c)
-      if b.open.inside(px, py): got hkCardOpen, row
-      if b.folder.inside(px, py): got hkCardFolder, row
-      if b.details.inside(px, py): got hkCardDetails, row
+    let card = state.cardRect(row, w, h)
+    if card.inside(px, py) and py < area.y + area.h:
+      let buttons = cardButtons(card)
+      if buttons.open.inside(px, py): got hkCardOpen, row
+      if buttons.folder.inside(px, py): got hkCardFolder, row
+      if buttons.details.inside(px, py): got hkCardDetails, row
       got hkCard, row
 
 func hintFor*(k: HitKind): string =
@@ -307,40 +307,40 @@ func nextBoundary(t: string, i: int): int =
   while result < t.len and (t[result].ord and 0xC0) == 0x80: inc result
   result = min(result, t.len)
 
-func insertText*(s: var DeskState, text: string) =
-  s.search.insert(text, s.caret)
-  s.caret += text.len
+func insertText*(state: var DeskState, text: string) =
+  state.search.insert(text, state.caret)
+  state.caret += text.len
 
-func backspace*(s: var DeskState): bool =
+func backspace*(state: var DeskState): bool =
   ## true if the text changed.
-  if s.caret == 0: return false
-  let p = prevBoundary(s.search, s.caret)
-  s.search.delete(p ..< s.caret)
-  s.caret = p
+  if state.caret == 0: return false
+  let panel = prevBoundary(state.search, state.caret)
+  state.search.delete(panel ..< state.caret)
+  state.caret = panel
   true
 
-func deleteForward*(s: var DeskState): bool =
-  if s.caret >= s.search.len: return false
-  s.search.delete(s.caret ..< nextBoundary(s.search, s.caret))
+func deleteForward*(state: var DeskState): bool =
+  if state.caret >= state.search.len: return false
+  state.search.delete(state.caret ..< nextBoundary(state.search, state.caret))
   true
 
-func caretLeft*(s: var DeskState) = s.caret = prevBoundary(s.search, s.caret)
-func caretRight*(s: var DeskState) = s.caret = nextBoundary(s.search, s.caret)
+func caretLeft*(state: var DeskState) = state.caret = prevBoundary(state.search, state.caret)
+func caretRight*(state: var DeskState) = state.caret = nextBoundary(state.search, state.caret)
 
-func clearSearch*(s: var DeskState): bool =
-  result = s.search.len > 0
-  s.search = ""
-  s.caret = 0
+func clearSearch*(state: var DeskState): bool =
+  result = state.search.len > 0
+  state.search = ""
+  state.caret = 0
 
 # ---- sorting out which window of cards to hold -------------------------------------------------------------------
 
-func wanted*(s: DeskState, w, h: float32): tuple[first, last: int] =
+func wanted*(state: DeskState, w, h: float32): tuple[first, last: int] =
   ## The cards that must be loaded: visible ones plus the selected one.
-  result = s.visibleRange(w, h)
-  if s.selected >= 0 and s.total > 0:
-    result.first = min(result.first, s.selected)
-    result.last = max(result.last, s.selected + 1)
+  result = state.visibleRange(w, h)
+  if state.selected >= 0 and state.total > 0:
+    result.first = min(result.first, state.selected)
+    result.last = max(result.last, state.selected + 1)
 
-func loadBase*(s: DeskState, w, h: float32): int =
-  let (f, l) = s.visibleRange(w, h)
-  windowStart(f, l - f, WindowSize, s.total)
+func loadBase*(state: DeskState, w, h: float32): int =
+  let (first, last) = state.visibleRange(w, h)
+  windowStart(first, last - first, WindowSize, state.total)

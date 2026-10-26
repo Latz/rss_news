@@ -35,22 +35,22 @@ proc newDWrite*(): DWrite =
   var iid = IidDWriteFactory
   check(dwriteCreateFactory(0, addr iid, addr result.factory), "DWriteCreateFactory")
 
-proc destroy*(d: var DWrite) =
-  comRelease(d.factory)
+proc destroy*(dwrite: var DWrite) =
+  comRelease(dwrite.factory)
 
-proc textFormat*(d: DWrite, family: string, size: float32,
+proc textFormat*(dwrite: DWrite, family: string, size: float32,
     weight = WeightNormal): Com =
   ## Erzeugt ein Textformat (Aufrufer gibt frei).
   let fam = newWideCString(family)
   let loc = newWideCString("de-DE")
-  check(cast[CreateTextFormatProc](d.factory.vtbl[15])(d.factory, wptr(fam), nil,
+  check(cast[CreateTextFormatProc](dwrite.factory.vtbl[15])(dwrite.factory, wptr(fam), nil,
     weight, 0, 5, size, wptr(loc), addr result), "CreateTextFormat")
 
-proc textLayout*(d: DWrite, text: string, format: Com,
+proc textLayout*(dwrite: DWrite, text: string, format: Com,
     maxWidth, maxHeight: float32): Com =
   ## Erzeugt ein Textlayout, das ueber mehrere Frames gecacht werden kann.
   let w = newWideCString(text)
-  check(cast[CreateTextLayoutProc](d.factory.vtbl[18])(d.factory, wptr(w),
+  check(cast[CreateTextLayoutProc](dwrite.factory.vtbl[18])(dwrite.factory, wptr(w),
     wlen(w).uint32, format, maxWidth, maxHeight, addr result), "CreateTextLayout")
 
 type
@@ -64,6 +64,6 @@ type
 proc measure*(layout: Com): tuple[w, h: float32] =
   ## Breite (inkl. Leerraum am Ende) und Hoehe eines Textlayouts
   ## (IDWriteTextLayout::GetMetrics = vtable 60).
-  var m: TextMetrics
-  check(cast[GetMetricsProc](layout.vtbl[60])(layout, addr m), "GetMetrics")
-  (m.widthIncludingTrailingWhitespace, m.height)
+  var metrics: TextMetrics
+  check(cast[GetMetricsProc](layout.vtbl[60])(layout, addr metrics), "GetMetrics")
+  (metrics.widthIncludingTrailingWhitespace, metrics.height)

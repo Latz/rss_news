@@ -32,25 +32,25 @@ const abs1 = "Memory safety bugs remain the dominant source of vulnerabilities i
 
 suite "gist":
   test "problem, method, result in reading order":
-    let g = gist(abs1)
-    check g.len == 3
-    check "remain the dominant" in g[0]
-    check "We propose" in g[1]
-    check "93%" in g[2]
+    let summary = gist(abs1)
+    check summary.len == 3
+    check "remain the dominant" in summary[0]
+    check "We propose" in summary[1]
+    check "93%" in summary[2]
   test "short abstracts are returned whole":
     check gist("Only one sentence here.") == @["Only one sentence here."]
     check gist("").len == 0
     check gist("A. B c. D e.").len <= 3
   test "deterministic and never longer than the limit":
     check gist(abs1) == gist(abs1)
-    for s in gist(abs1 & " " & "word ".repeat(200) & "."): check s.len <= MaxSentenceChars + 3
+    for sentence in gist(abs1 & " " & "word ".repeat(200) & "."): check sentence.len <= MaxSentenceChars + 3
   test "fallback without cues keeps first, a middle and the last sentence":
-    let g = gist("Alpha beta gamma delta epsilon zeta eta theta. Iota kappa lambda mu nu xi omicron pi rho. " &
+    let summary = gist("Alpha beta gamma delta epsilon zeta eta theta. Iota kappa lambda mu nu xi omicron pi rho. " &
       "Sigma tau upsilon phi chi psi omega alpha beta. Gamma delta epsilon zeta eta theta iota kappa lambda. " &
       "Mu nu xi omicron pi rho sigma tau upsilon.")
-    check g.len == 3
-    check g[0].startsWith("Alpha")
-    check g[2].startsWith("Mu nu")
+    check summary.len == 3
+    check summary[0].startsWith("Alpha")
+    check summary[2].startsWith("Mu nu")
 
 const deAbs = "Die Speichersicherheit von Systemsoftware bleibt nach wie vor eine Herausforderung, z. B. bei Treibern. " &
   "Bisherige Werkzeuge sind zu langsam für die kontinuierliche Integration (vgl. Abb. 3). " &
@@ -61,17 +61,17 @@ const deAbs = "Die Speichersicherheit von Systemsoftware bleibt nach wie vor ein
 
 suite "german":
   test "abbreviations, ordinal dates, percent signs do not split":
-    let s = splitSentences(deAbs)
-    check s.len == 6
-    check s[0].endsWith("Treibern.")
-    check s[1].endsWith("3).")
-    check s[3].contains("3. Mai 2024")
+    let sentences = splitSentences(deAbs)
+    check sentences.len == 6
+    check sentences[0].endsWith("Treibern.")
+    check sentences[1].endsWith("3).")
+    check sentences[3].contains("3. Mai 2024")
   test "problem, method, result":
-    let g = gist(deAbs)
-    check g.len == 3
-    check "Herausforderung" in g[0]
-    check "Wir stellen" in g[1]
-    check "Evaluation" in g[2]
+    let summary = gist(deAbs)
+    check summary.len == 3
+    check "Herausforderung" in summary[0]
+    check "Wir stellen" in summary[1]
+    check "Evaluation" in summary[2]
   test "a sentence starting after a number is still split":
     check splitSentences("Es gab 12 Fehler. Danach kam Ruhe.").len == 2
     check splitSentences("Seit 3. Dann kam es.").len == 2

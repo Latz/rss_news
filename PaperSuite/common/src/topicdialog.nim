@@ -35,18 +35,18 @@ var
 proc topicDialogWindow*(): HWND = (if gOpen: gDlg.dialog.hwnd else: HWND(0))
   ## For the self test (screenshot, closing).
 
-proc draw(d: TopicDialog, dialog: GlassDialog) =
+proc draw(dialogState: TopicDialog, dialog: GlassDialog) =
   let w = Width.float32 - 2 * Margin
   var y = 58'f32
   cursor(Margin, y); text("Name")
   y += 24
   cursor(Margin, y)
-  if d.isNew: (itemWidth(w); discard input("##name", d.name))
-  else: textMuted(d.fixedName)
+  if dialogState.isNew: (itemWidth(w); discard input("##name", dialogState.name))
+  else: textMuted(dialogState.fixedName)
   y += 40
   cursor(Margin, y); text("Keywords – eins pro Zeile")
   y += 24
-  cursor(Margin, y); discard inputMultiline("##terms", d.terms, w, TermsH)
+  cursor(Margin, y); discard inputMultiline("##terms", dialogState.terms, w, TermsH)
   y += TermsH + 8
   cursor(Margin, y)
   help("Ein Keyword trifft, wenn jedes seiner Wörter einen Wortanfang in Titel oder Abstract trifft " &
@@ -54,36 +54,36 @@ proc draw(d: TopicDialog, dialog: GlassDialog) =
   y += 62
   cursor(Margin, y + 4); text("Fach")
   cursor(Margin + 60, y); itemWidth(220)
-  var labels = d.cats
+  var labels = dialogState.cats
   labels[0] = AnySubject
-  discard combo("##cat", labels, d.cat)
+  discard combo("##cat", labels, dialogState.cat)
 
   let footerY = Height.float32 - FooterMargin - FooterH
-  if d.status.len > 0:
-    cursor(Margin, footerY - 30); textStatus(d.status, false, w)
+  if dialogState.status.len > 0:
+    cursor(Margin, footerY - 30); textStatus(dialogState.status, false, w)
   cursor(Width.float32 - FooterMargin - 90 - 8 - 84, footerY)
   if button("OK", 84, FooterH):
-    let t = Topic(name: (if d.isNew: fromBuffer(d.name) else: d.fixedName), terms: @[fromBuffer(d.terms)],
-                  category: d.cats[d.cat])
-    d.status = d.save(t)
-    if d.status.len == 0: dialog.requestClose()
+    let topic = Topic(name: (if dialogState.isNew: fromBuffer(dialogState.name) else: dialogState.fixedName), terms: @[fromBuffer(dialogState.terms)],
+                  category: dialogState.cats[dialogState.cat])
+    dialogState.status = dialogState.save(topic)
+    if dialogState.status.len == 0: dialog.requestClose()
   sameLine()
   if button("Abbrechen", 90, FooterH): dialog.requestClose()
 
-proc showTopicDialog*(owner: HWND, topic: Topic, isNew: bool, categories: seq[string], save: proc (t: Topic): string) =
+proc showTopicDialog*(owner: HWND, topic: Topic, isNew: bool, categories: seq[string], save: proc (edited: Topic): string) =
   ## Non-blocking (modal for the main window). `topic` fills the fields; editing (not `isNew`) keeps its name.
   if gOpen:
     discard SetForegroundWindow(gDlg.dialog.hwnd)
     return
   gOpen = true
-  let d = TopicDialog(isNew: isNew, name: toBuffer(topic.name, 256), terms: toBuffer(topic.terms.join("\n")),
+  let dialogState = TopicDialog(isNew: isNew, name: toBuffer(topic.name, 256), terms: toBuffer(topic.terms.join("\n")),
                       fixedName: topic.name, cats: @[""] & categories, save: save)
   if topic.category.len > 0:
-    d.cat = d.cats.find(topic.category)
-    if d.cat < 0:
-      d.cats.add topic.category
-      d.cat = d.cats.high
-  gDlg = d
-  d.dialog = openGlassDialog(owner, (if isNew: "Neues Thema beobachten" else: "Thema bearbeiten"), Width, Height, 40,
-                             true, proc (dialog: GlassDialog) = draw(d, dialog),
+    dialogState.cat = dialogState.cats.find(topic.category)
+    if dialogState.cat < 0:
+      dialogState.cats.add topic.category
+      dialogState.cat = dialogState.cats.high
+  gDlg = dialogState
+  dialogState.dialog = openGlassDialog(owner, (if isNew: "Neues Thema beobachten" else: "Thema bearbeiten"), Width, Height, 40,
+                             true, proc (dialog: GlassDialog) = draw(dialogState, dialog),
                              onClosed = proc () = gOpen = false)

@@ -28,8 +28,8 @@ func everySec*(feeds: int, hasKey: bool): int =
 
 func isOpenAlexUrl*(url: string): bool =
   ## An address of the works endpoint of the OpenAlex API.
-  let u = parseUri(url)
-  u.hostname.toLowerAscii == OaHost and u.path.startsWith("/works")
+  let uri = parseUri(url)
+  uri.hostname.toLowerAscii == OaHost and uri.path.startsWith("/works")
 
 func queryKeys(query: string): seq[string] =
   for part in query.split('&'):
@@ -39,12 +39,12 @@ func queryKeys(query: string): seq[string] =
 func requestUrl*(url: string, apiKey = "", perPage = 50): string =
   ## The address with what a feed needs added when the user did not give it: newest first, 50 results, only the fields
   ## that are read, the key. Everything the user wrote (search, filter, ...) stays as it is.
-  let u = parseUri(url)
-  let keys = queryKeys(u.query)
+  let uri = parseUri(url)
+  let keys = queryKeys(uri.query)
   result = url
-  var sep = if u.query.len > 0: "&" else: "?"
-  template add(k, v: string) =
-    result.add sep & k & "=" & v
+  var sep = if uri.query.len > 0: "&" else: "?"
+  template add(k, value: string) =
+    result.add sep & k & "=" & value
     sep = "&"
   if "sort" notin keys: add("sort", "publication_date:desc")
   if "per-page" notin keys: add("per-page", $perPage)
@@ -60,8 +60,8 @@ func searchTerm*(url: string): string =
       result = decodeUrl(part[7 .. ^1])
 
 func feedTitle*(url: string): string =
-  let t = searchTerm(url)
-  if t.len > 0: "OpenAlex: " & t else: "OpenAlex"
+  let term = searchTerm(url)
+  if term.len > 0: "OpenAlex: " & term else: "OpenAlex"
 
 func abstractOf*(index: JsonNode): string =
   ## OpenAlex ships abstracts as an inverted index {"word": [positions]}; the text is rebuilt in position order.
@@ -69,7 +69,7 @@ func abstractOf*(index: JsonNode): string =
   var words: seq[(int, string)]
   for word, positions in index:
     if positions.kind != JArray: continue
-    for p in positions: words.add (p.getInt, word)
+    for position in positions: words.add (position.getInt, word)
   if words.len == 0: return
   var ordered = newSeq[string](words.len)
   var top = 0
@@ -80,17 +80,17 @@ func abstractOf*(index: JsonNode): string =
   ordered.setLen(top + 1)
   result = ordered.join(" ").splitWhitespace.join(" ")
 
-proc dateOf(s: string): int64 =
-  try: parse(s, "yyyy-MM-dd", utc()).toTime.toUnix
+proc dateOf(text: string): int64 =
+  try: parse(text, "yyyy-MM-dd", utc()).toTime.toUnix
   except CatchableError: 0
 
 func str(n: JsonNode, key: string): string =
   if n != nil and n.kind == JObject: n{key}.getStr else: ""
 
 proc doiOf(w: JsonNode): string =
-  let d = w.str("doi")
+  let doi = w.str("doi")
   const prefix = "https://doi.org/"
-  if d.startsWith(prefix): d[prefix.len .. ^1].toLowerAscii else: d.toLowerAscii
+  if doi.startsWith(prefix): doi[prefix.len .. ^1].toLowerAscii else: doi.toLowerAscii
 
 func looksLikePdf(url: string): bool =
   let low = url.toLowerAscii
@@ -107,24 +107,24 @@ proc parseWorks*(body: string): seq[OaEntry] =
     if title.len == 0: continue
     let doi = doiOf(w)
     let loc = w{"primary_location"}
-    var e = OaEntry(title: title, published: dateOf(w.str("publication_date")), body: abstractOf(w{"abstract_inverted_index"}))
-    e.guid = if doi.len > 0: "https://doi.org/" & doi else: w.str("id")
-    e.link = loc.str("landing_page_url")
-    if e.link.len == 0: e.link = e.guid
+    var entry = OaEntry(title: title, published: dateOf(w.str("publication_date")), body: abstractOf(w{"abstract_inverted_index"}))
+    entry.guid = if doi.len > 0: "https://doi.org/" & doi else: w.str("id")
+    entry.link = loc.str("landing_page_url")
+    if entry.link.len == 0: entry.link = entry.guid
     # an arXiv paper has a DataCite DOI "10.48550/arxiv.<id>": link it as arXiv so it merges with the arXiv feeds
-    if doi.startsWith("10.48550/arxiv."): e.link = "https://arxiv.org/abs/" & doi[15 .. ^1]
-    e.pdfUrl = loc.str("pdf_url")
-    if not looksLikePdf(e.pdfUrl): e.pdfUrl = ""            # often just the DOI page again
-    if e.pdfUrl.len == 0:
-      let oa = w{"open_access"}.str("oa_url")
-      if looksLikePdf(oa): e.pdfUrl = oa
+    if doi.startsWith("10.48550/arxiv."): entry.link = "https://arxiv.org/abs/" & doi[15 .. ^1]
+    entry.pdfUrl = loc.str("pdf_url")
+    if not looksLikePdf(entry.pdfUrl): entry.pdfUrl = ""            # often just the DOI page again
+    if entry.pdfUrl.len == 0:
+      let openAccessUrl = w{"open_access"}.str("oa_url")
+      if looksLikePdf(openAccessUrl): entry.pdfUrl = openAccessUrl
     var names: seq[string]
     let auth = w{"authorships"}
     if auth != nil and auth.kind == JArray:
-      for a in auth:
-        let n = a{"author"}.str("display_name")
+      for author in auth:
+        let n = author{"author"}.str("display_name")
         if n.len > 0 and names.len < MaxAuthors: names.add n.replace(",", " ").replace(";", " ")
-    e.author = names.join("; ")
+    entry.author = names.join("; ")
     let field = w{"primary_topic"}{"field"}.str("display_name")
-    if field.len > 0: e.categories.add field.replace(" ", "-")      # categories are space separated tokens
-    result.add e
+    if field.len > 0: entry.categories.add field.replace(" ", "-")      # categories are space separated tokens
+    result.add entry

@@ -10,9 +10,9 @@ type AppInfo* = object
 
 var current: AppInfo
 
-proc setAppInfo*(a: AppInfo) =
-  doAssert a.name.len > 0 and a.dataDirName.len > 0 and a.dbFileName.len > 0 and a.daemonAppId.len > 0
-  current = a
+proc setAppInfo*(info: AppInfo) =
+  doAssert info.name.len > 0 and info.dataDirName.len > 0 and info.dbFileName.len > 0 and info.daemonAppId.len > 0
+  current = info
 
 proc appInfo*(): AppInfo =
   {.cast(gcsafe).}:

@@ -45,7 +45,7 @@ func defaultScoreConfig*(): ScoreConfig =
                     ("max planck", 1), ("rwth", 1), ("helmholtz", 1)],
     halfLifeDays: 14, vaultThreshold: 50)
 
-func isWordChar(c: char): bool = c in {'a'..'z', 'A'..'Z', '0'..'9'}
+func isWordChar(character: char): bool = character in {'a'..'z', 'A'..'Z', '0'..'9'}
 
 func countTerm*(hay, term: string): int =
   ## Occurrences of `term` in `hay` as whole words (a plural "s" is accepted). A term starting with "~" is a
@@ -57,10 +57,10 @@ func countTerm*(hay, term: string): int =
   while true:
     i = hay.find(term, i)
     if i < 0: break
-    var e = i + term.len
+    var termEnd = i + term.len
     let startOk = i == 0 or not hay[i - 1].isWordChar
-    if e < hay.len and hay[e] == 's' and (e + 1 >= hay.len or not hay[e + 1].isWordChar): inc e
-    let endOk = e >= hay.len or not hay[e].isWordChar
+    if termEnd < hay.len and hay[termEnd] == 's' and (termEnd + 1 >= hay.len or not hay[termEnd + 1].isWordChar): inc termEnd
+    let endOk = termEnd >= hay.len or not hay[termEnd].isWordChar
     if startOk and endOk: inc result
     i += max(term.len, 1)
 
@@ -70,29 +70,29 @@ func categoryWeight(cfg: ScoreConfig, cat: string): float64 =
       # an exact entry beats a wildcard: keep the largest weight
       result = max(result, w.float64)
 
-func scorePaper*(cfg: ScoreConfig, p: PaperItem, nowUnix: int64): float32 =
-  let title = p.title.toLowerAscii
-  let abs = p.abstractRaw.toLowerAscii
+func scorePaper*(cfg: ScoreConfig, paper: PaperItem, nowUnix: int64): float32 =
+  let title = paper.title.toLowerAscii
+  let abs = paper.abstractRaw.toLowerAscii
   var raw = 0.0
   for (term, w) in cfg.keywords:
-    let t = countTerm(title, term)
-    let a = countTerm(abs, term)
-    if t > 0: raw += w.float64 * TitleFactor
-    if a > 0: raw += w.float64 * (1.0 + ln(a.float64))
+    let titleHits = countTerm(title, term)
+    let abstractHits = countTerm(abs, term)
+    if titleHits > 0: raw += w.float64 * TitleFactor
+    if abstractHits > 0: raw += w.float64 * (1.0 + ln(abstractHits.float64))
   var first = true
-  for cat in p.category.splitWhitespace:
+  for cat in paper.category.splitWhitespace:
     raw += cfg.categoryWeight(cat) * (if first: 1.0 else: 0.5)
     first = false
   if cfg.institutions.len > 0:
-    let who = p.authors.join(" ").toLowerAscii
+    let who = paper.authors.join(" ").toLowerAscii
     var inst = 0.0
     for (term, w) in cfg.institutions:
       if countTerm(who, term) > 0: inst += w.float64
     raw += min(inst, InstitutionCap)
-  if p.publishedAt > 0 and cfg.halfLifeDays > 0:
-    let ageDays = max(0.0, (nowUnix - p.publishedAt).float64 / 86400.0)
+  if paper.publishedAt > 0 and cfg.halfLifeDays > 0:
+    let ageDays = max(0.0, (nowUnix - paper.publishedAt).float64 / 86400.0)
     raw += RecencyMax * pow(0.5, ageDays / cfg.halfLifeDays.float64)
-  if p.pdfUrl.len > 0: raw += PdfBonus
+  if paper.pdfUrl.len > 0: raw += PdfBonus
   result = float32(100.0 * (1.0 - exp(-max(raw, 0.0) / Squash)))
 
 func shouldVault*(cfg: ScoreConfig, score: float32): bool = score >= cfg.vaultThreshold

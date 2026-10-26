@@ -19,7 +19,7 @@ type
     terms*: seq[string]        ## each a few words, kept as typed (trimmed)
     category*: string          ## "" = any
 
-func isWordByte(c: char): bool = c in {'a'..'z', 'A'..'Z', '0'..'9'} or c.ord >= 128
+func isWordByte(character: char): bool = character in {'a'..'z', 'A'..'Z', '0'..'9'} or character.ord >= 128
 
 func hasWordPrefix*(hay, word: string): bool =
   ## `word` occurs at the start of a word of `hay`. Both must already be lower case.
@@ -44,11 +44,11 @@ func matchTopics*(topics: openArray[Topic], title, abstractText, category: strin
   if topics.len == 0: return
   let hay = (title & " " & abstractText).toLower
   let cats = category.splitWhitespace
-  for t in topics:
-    if t.category.len > 0 and t.category notin cats: continue
-    for term in t.terms:
+  for topic in topics:
+    if topic.category.len > 0 and topic.category notin cats: continue
+    for term in topic.terms:
       if hay.termMatches(term):
-        result.add t.name
+        result.add topic.name
         break
 
 func cleanText(text: string, maxLen: int): string =

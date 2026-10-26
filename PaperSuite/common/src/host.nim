@@ -60,7 +60,7 @@ fetchDone.open()
 template changed() =
   if onChanged != nil: onChanged()
 
-proc tr(en, de: string): string = (if german: de else: en)
+proc tr(english, germanText: string): string = (if german: germanText else: english)
 
 template say(msg: string) =
   if onStatus != nil: onStatus(msg)
@@ -88,26 +88,26 @@ proc openUrl*(url: string) = shellRun(url, "")
 proc flashIfAway() =
   ## The taskbar button flashes until the window is in front again (only when it is not in front now).
   if GetForegroundWindow() == hostWnd: return
-  var fi = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: hostWnd, dwFlags: DWORD(FLASHW_TRAY or FLASHW_TIMERNOFG),
+  var flashInfo = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: hostWnd, dwFlags: DWORD(FLASHW_TRAY or FLASHW_TIMERNOFG),
                       uCount: 0, dwTimeout: 0)
-  discard FlashWindowEx(addr fi)
+  discard FlashWindowEx(addr flashInfo)
 
 # ---- the vault ------------------------------------------------------------------------------------------------
 
-proc localPdf*(p: PaperItem): string =
+proc localPdf*(paper: PaperItem): string =
   ## The paper's PDF if the file is really there, else "". The database follows the disk: a file the user deleted
   ## makes the paper pending again, a file that is there (earlier run) is recorded.
-  let path = if p.localPdfPath.len > 0: p.localPdfPath else: vaultPath(vaultDir, p)
+  let path = if paper.localPdfPath.len > 0: paper.localPdfPath else: vaultPath(vaultDir, paper)
   if fileExists(path) and getFileSize(path) > 0:
-    if not p.isPdfDownloaded: repo.markDownloaded(p.id, path)
+    if not paper.isPdfDownloaded: repo.markDownloaded(paper.id, path)
     return path
-  if p.isPdfDownloaded: repo.clearDownloaded(p.id)
+  if paper.isPdfDownloaded: repo.clearDownloaded(paper.id)
 
 proc queueDownloads*(maxFailures: int) =
   if not cfg.autoDownload or downloadsBusy(): return
   var jobs: seq[DlJob]
-  for p in repo.pendingDownloads(scoreCfg.vaultThreshold, maxFailures, DlBatch):
-    jobs.add DlJob(id: p.id, url: p.pdfUrl, dest: vaultPath(vaultDir, p))
+  for paper in repo.pendingDownloads(scoreCfg.vaultThreshold, maxFailures, DlBatch):
+    jobs.add DlJob(id: paper.id, url: paper.pdfUrl, dest: vaultPath(vaultDir, paper))
   if startDownloads(jobs, int(hostWnd), uint32(WmDownload)):
     dlTotal += jobs.len
     changed()
@@ -115,22 +115,22 @@ proc queueDownloads*(maxFailures: int) =
 proc onDownloads() =
   var any = false
   while true:
-    let (ok, r) = pollDownload()
+    let (ok, download) = pollDownload()
     if not ok: break
-    if r.ok:
-      repo.markDownloaded(r.id, r.path)
+    if download.ok:
+      repo.markDownloaded(download.id, download.path)
       inc dlDone
-      if r.id == openAfter:                      # it was asked for
+      if download.id == openAfter:                      # it was asked for
         openAfter = 0
-        shellRun(r.path, "")
-        say tr("opened ", "geöffnet: ") & extractFilename(r.path)
+        shellRun(download.path, "")
+        say tr("opened ", "geöffnet: ") & extractFilename(download.path)
     else:
-      repo.markDownloadFailed(r.id)
+      repo.markDownloadFailed(download.id)
       inc dlFailed
-      dlLastError = r.error
-      if r.id == openAfter:
+      dlLastError = download.error
+      if download.id == openAfter:
         openAfter = 0
-        say tr("PDF download failed: ", "PDF-Download fehlgeschlagen: ") & r.error
+        say tr("PDF download failed: ", "PDF-Download fehlgeschlagen: ") & download.error
     any = true
   if any:
     if onDataChanged != nil: onDataChanged()
@@ -138,32 +138,32 @@ proc onDownloads() =
     discard SetTimer(hostWnd, TimerDl, 2500, nil)
   changed()
 
-proc openPdf*(p: PaperItem): tuple[status: string, diskChanged: bool] =
+proc openPdf*(paper: PaperItem): tuple[status: string, diskChanged: bool] =
   ## Opens the paper's PDF; fetches it first if it is not in the vault (it opens on arrival). `p` must be fresh
   ## (loadDetail), the list rows are a snapshot. `diskChanged`: the "PDF" flag of the paper changed.
-  let path = localPdf(p)
-  result.diskChanged = (path.len > 0) != p.isPdfDownloaded
+  let path = localPdf(paper)
+  result.diskChanged = (path.len > 0) != paper.isPdfDownloaded
   if path.len > 0:
     shellRun(path, "")
     result.status = tr("opened ", "geöffnet: ") & extractFilename(path)
-  elif p.pdfUrl.len == 0:
+  elif paper.pdfUrl.len == 0:
     result.status = tr("this paper has no PDF link", "dieses Paper hat keinen PDF-Link")
   elif downloadsBusy():
     result.status = tr("a download batch is running: try again in a moment", "gerade läuft ein Download-Stapel: gleich noch einmal versuchen")
   else:
-    openAfter = p.id
-    if startDownloads(@[DlJob(id: p.id, url: p.pdfUrl, dest: vaultPath(vaultDir, p))], int(hostWnd),
+    openAfter = paper.id
+    if startDownloads(@[DlJob(id: paper.id, url: paper.pdfUrl, dest: vaultPath(vaultDir, paper))], int(hostWnd),
                       uint32(WmDownload), 0):
       inc dlTotal
       result.status = tr("not in the vault yet: downloading ...", "noch nicht im Vault: wird geladen ...")
     else:
       openAfter = 0
 
-proc revealPdf*(p: PaperItem): tuple[status: string, diskChanged: bool] =
+proc revealPdf*(paper: PaperItem): tuple[status: string, diskChanged: bool] =
   ## Shows the PDF in Explorer; without a PDF the paper's folder, or the vault.
-  let path = localPdf(p)
-  result.diskChanged = (path.len > 0) != p.isPdfDownloaded
-  let folder = parentDir(vaultPath(vaultDir, p))
+  let path = localPdf(paper)
+  result.diskChanged = (path.len > 0) != paper.isPdfDownloaded
+  let folder = parentDir(vaultPath(vaultDir, paper))
   if path.len > 0:
     revealInExplorer(path)
     result.status = tr("shown in Explorer", "im Explorer gezeigt")
@@ -248,32 +248,32 @@ proc syncFeeds(): bool =
 
 proc onLinkEvents() =
   while true:
-    let (ok, ev) = linkPoll()
+    let (ok, event) = linkPoll()
     if not ok: break
-    if ev.status.len > 0: sourceText = ev.status
-    if ev.feedsChanged:
+    if event.status.len > 0: sourceText = event.status
+    if event.feedsChanged:
       # the daemon's list wins, except for feeds added to feeds.txt it has not been told about (it only takes the
       # program's list when it holds none for it): they stay on and the daemon gets the full list
-      discard repo.adoptDaemonFeeds(ev.feeds, unsentFeeds)
+      discard repo.adoptDaemonFeeds(event.feeds, unsentFeeds)
       if unsentFeeds.len > 0:
         unsentFeeds.setLen(0)
         linkSetFeeds(feedEntries(repo))
-    if ev.modeChanged and ev.mode == fmBuiltin: startFetch()
-    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+    if event.modeChanged and event.mode == fmBuiltin: startFetch()
+    if event.newData or (event.modeChanged and event.mode == fmDaemon):
       let (rows, last) = drainDaemonRows(appDataDir() / "feeds.db", daemonRowid)
       daemonRowid = last
       let watchBefore = repo.watchNewTotal()
       let added = repo.ingestDaemonRows(scoreCfg, rows, watched)
       repo.setMeta("daemon_rowid", $daemonRowid)
-      if ev.newData: linkAck(ev.upTo)           # only after the rows are committed
+      if event.newData: linkAck(event.upTo)           # only after the rows are committed
       afterNewData(added, watchBefore)
     changed()
 
 # ---- watched topics -------------------------------------------------------------------------------------------
 
 proc hasTopic(name: string): bool =
-  for t in watched:
-    if t.name.toLowerAscii == name.toLowerAscii: return true
+  for topic in watched:
+    if topic.name.toLowerAscii == name.toLowerAscii: return true
 
 proc watchSearch*(text: string, activeTopic, category: string): string =
   ## The search text becomes a new topic, or another term of the topic `activeTopic` ("" = none, "*" = all
@@ -287,51 +287,51 @@ proc watchSearch*(text: string, activeTopic, category: string): string =
     if repo.addTermToTopic(activeTopic, text):
       watched = repo.listTopics
       var n = 0
-      for t in watched:
-        if t.name.toLowerAscii == activeTopic.toLowerAscii: n = repo.rematchTopic(t)
+      for topic in watched:
+        if topic.name.toLowerAscii == activeTopic.toLowerAscii: n = repo.rematchTopic(topic)
       result = tr("added '" & text & "' to '" & activeTopic & "': " & $n & " papers match the topic (shown as seen)",
                   "'" & text & "' zu '" & activeTopic & "' hinzugefügt: " & $n & " Papers passen zum Thema (als gesehen)")
     else:
       result = tr("'" & activeTopic & "' already has the term '" & text & "'", "'" & activeTopic & "' hat den Begriff '" & text & "' schon")
   else:
-    let t = Topic(name: cleanTopicName(text), terms: @[text], category: category)
-    if repo.addTopic(t):
+    let topic = Topic(name: cleanTopicName(text), terms: @[text], category: category)
+    if repo.addTopic(topic):
       watched = repo.listTopics
-      let n = repo.rematchTopic(t)
-      result = tr("watching '" & t.name & "': " & $n & " papers match so far (shown as seen), new ones get a dot",
-                  "'" & t.name & "' wird beobachtet: bisher " & $n & " Papers (als gesehen), neue bekommen einen Punkt")
-    elif hasTopic(t.name):
-      result = tr("already watching '" & t.name & "' (select it, then a new search adds a term)",
-                  "'" & t.name & "' wird schon beobachtet (Thema wählen, dann ergänzt eine neue Suche einen Begriff)")
+      let n = repo.rematchTopic(topic)
+      result = tr("watching '" & topic.name & "': " & $n & " papers match so far (shown as seen), new ones get a dot",
+                  "'" & topic.name & "' wird beobachtet: bisher " & $n & " Papers (als gesehen), neue bekommen einen Punkt")
+    elif hasTopic(topic.name):
+      result = tr("already watching '" & topic.name & "' (select it, then a new search adds a term)",
+                  "'" & topic.name & "' wird schon beobachtet (Thema wählen, dann ergänzt eine neue Suche einen Begriff)")
     else:
       result = tr("at most " & $MaxTopics & " watched topics: stop one first", "höchstens " & $MaxTopics & " beobachtete Themen: erst eins beenden")
 
-proc saveTopic*(t: Topic, isNew: bool): tuple[ok: bool, msg: string] =
+proc saveTopic*(topic: Topic, isNew: bool): tuple[ok: bool, msg: string] =
   ## A topic from the topic dialog: a new one, or new terms / category for the topic of that name. The terms are
   ## cleaned like typed text (`parseTerms`). `ok` false: nothing changed and `msg` says why; otherwise `msg` is the
   ## message for the status bar.
-  var t = Topic(name: cleanTopicName(t.name), terms: parseTerms(t.terms.join("\n")), category: t.category.strip)
-  if t.name.len == 0: return (false, tr("the topic needs a name", "das Thema braucht einen Namen"))
-  if t.terms.len == 0: return (false, tr("enter at least one keyword", "mindestens ein Keyword eingeben"))
+  var topic = Topic(name: cleanTopicName(topic.name), terms: parseTerms(topic.terms.join("\n")), category: topic.category.strip)
+  if topic.name.len == 0: return (false, tr("the topic needs a name", "das Thema braucht einen Namen"))
+  if topic.terms.len == 0: return (false, tr("enter at least one keyword", "mindestens ein Keyword eingeben"))
   if isNew:
-    if hasTopic(t.name):
-      return (false, tr("'" & t.name & "' is already watched: pick another name", "'" & t.name & "' wird schon beobachtet: anderen Namen wählen"))
-    if not repo.addTopic(t):
+    if hasTopic(topic.name):
+      return (false, tr("'" & topic.name & "' is already watched: pick another name", "'" & topic.name & "' wird schon beobachtet: anderen Namen wählen"))
+    if not repo.addTopic(topic):
       return (false, tr("at most " & $MaxTopics & " watched topics: stop one first", "höchstens " & $MaxTopics & " beobachtete Themen: erst eins beenden"))
     watched = repo.listTopics
-    let n = repo.rematchTopic(t)
-    (true, tr("watching '" & t.name & "': " & $n & " papers match so far (shown as seen), new ones get a dot",
-              "'" & t.name & "' wird beobachtet: bisher " & $n & " Papers (als gesehen), neue bekommen einen Punkt"))
+    let n = repo.rematchTopic(topic)
+    (true, tr("watching '" & topic.name & "': " & $n & " papers match so far (shown as seen), new ones get a dot",
+              "'" & topic.name & "' wird beobachtet: bisher " & $n & " Papers (als gesehen), neue bekommen einen Punkt"))
   else:
-    let n = repo.replaceTopic(t)
-    if n < 0: return (false, tr("'" & t.name & "' is no longer watched", "'" & t.name & "' wird nicht mehr beobachtet"))
+    let n = repo.replaceTopic(topic)
+    if n < 0: return (false, tr("'" & topic.name & "' is no longer watched", "'" & topic.name & "' wird nicht mehr beobachtet"))
     watched = repo.listTopics
-    (true, tr("'" & t.name & "' changed: " & $t.terms.len & " keywords, " & $n & " papers match",
-              "'" & t.name & "' geändert: " & $t.terms.len & " Keywords, " & $n & " Papers passen"))
+    (true, tr("'" & topic.name & "' changed: " & $topic.terms.len & " keywords, " & $n & " papers match",
+              "'" & topic.name & "' geändert: " & $topic.terms.len & " Keywords, " & $n & " Papers passen"))
 
 proc feedRows*(): seq[FeedRow] =
   ## The program's feeds as rows of a feed editor.
-  for f in repo.listFeeds: result.add FeedRow(url: f.url, name: f.name, enabled: f.enabled)
+  for feed in repo.listFeeds: result.add FeedRow(url: feed.url, name: feed.name, enabled: feed.enabled)
 
 proc applyFeedRows*(rows: seq[FeedRow]): bool =
   ## The feed list of a feed editor becomes the program's list: database, feeds.txt, daemon, and a fetch for the new

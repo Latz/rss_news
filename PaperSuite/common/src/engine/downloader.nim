@@ -96,7 +96,7 @@ proc startDownloads*(jobs: seq[DlJob], hwnd: int, msg: uint32, pauseMs = 3000): 
   true
 
 proc pollDownload*(): tuple[ok: bool, res: DlResult] =
-  let (ok, r) = results.tryRecv()
-  (ok, r)
+  let (ok, download) = results.tryRecv()
+  (ok, download)
 
 proc stopDownloads*() = stopFlag.store(true)

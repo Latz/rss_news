@@ -43,111 +43,111 @@ func newFeedsState*(rows: seq[FeedRow]): FeedsState =
 func visibleRows*(heightDip: float32): int =
   max(1, int((heightDip - HeaderH - StatusH) / RowH))
 
-func ensureVisible(s: var FeedsState, heightDip: float32) =
+func ensureVisible(state: var FeedsState, heightDip: float32) =
   let vis = visibleRows(heightDip)
-  if s.selected < s.scroll: s.scroll = s.selected
-  elif s.selected >= s.scroll + vis: s.scroll = s.selected - vis + 1
-  s.scroll = clamp(s.scroll, 0, max(0, s.rows.len - vis))
+  if state.selected < state.scroll: state.scroll = state.selected
+  elif state.selected >= state.scroll + vis: state.scroll = state.selected - vis + 1
+  state.scroll = clamp(state.scroll, 0, max(0, state.rows.len - vis))
 
-func select*(s: var FeedsState, row: int, heightDip: float32) =
-  if s.rows.len == 0:
-    s.selected = -1
+func select*(state: var FeedsState, row: int, heightDip: float32) =
+  if state.rows.len == 0:
+    state.selected = -1
     return
-  s.selected = clamp(row, 0, s.rows.high)
-  s.ensureVisible(heightDip)
+  state.selected = clamp(row, 0, state.rows.high)
+  state.ensureVisible(heightDip)
 
-func rowAt*(s: FeedsState, y, heightDip: float32): int =
+func rowAt*(state: FeedsState, y, heightDip: float32): int =
   ## Index of the feed drawn at `y`, -1 if none.
   if y < HeaderH or y >= heightDip - StatusH: return -1
-  let i = s.scroll + int((y - HeaderH) / RowH)
-  if i < s.rows.len: i else: -1
+  let i = state.scroll + int((y - HeaderH) / RowH)
+  if i < state.rows.len: i else: -1
 
-func addable*(s: FeedsState, url: string): bool =
+func addable*(state: FeedsState, url: string): bool =
   ## Form and duplicate check without the network: a valid http(s) address that is not in the list yet.
-  let before = cleanFeedRows(s.rows).len
-  var candidate = s.rows
+  let before = cleanFeedRows(state.rows).len
+  var candidate = state.rows
   candidate.add FeedRow(url: url, enabled: true)
   cleanFeedRows(candidate).len > before
 
-func addFeedRow*(s: var FeedsState, url, title: string, heightDip: float32) =
+func addFeedRow*(state: var FeedsState, url, title: string, heightDip: float32) =
   ## Adds a checked feed at the end (named after its own title when it has one) and selects it.
-  var candidate = s.rows
+  var candidate = state.rows
   candidate.add FeedRow(url: url, name: title.splitWhitespace.join(" "), enabled: true)
-  s.rows = cleanFeedRows(candidate)
-  s.adding = false
-  s.input = ""
-  s.select(s.rows.high, heightDip)
+  state.rows = cleanFeedRows(candidate)
+  state.adding = false
+  state.input = ""
+  state.select(state.rows.high, heightDip)
 
-func toggle*(s: var FeedsState) =
-  if s.selected in 0 .. s.rows.high: s.rows[s.selected].enabled = not s.rows[s.selected].enabled
+func toggle*(state: var FeedsState) =
+  if state.selected in 0 .. state.rows.high: state.rows[state.selected].enabled = not state.rows[state.selected].enabled
 
-func typeText*(s: var FeedsState, text: string) = s.input.add text
+func typeText*(state: var FeedsState, text: string) = state.input.add text
 
-func toggled(s: var FeedsState): FeedsAction =
-  if s.selected < 0: return faNone
-  s.toggle()
-  s.status = (if s.rows[s.selected].enabled: "switched on: " else: "switched off: ") & s.rows[s.selected].name
+func toggled(state: var FeedsState): FeedsAction =
+  if state.selected < 0: return faNone
+  state.toggle()
+  state.status = (if state.rows[state.selected].enabled: "switched on: " else: "switched off: ") & state.rows[state.selected].name
   faChanged
 
-func onChar*(s: var FeedsState, c: char, nowMs: int64, heightDip: float32): FeedsAction =
-  if s.adding:
-    case c
+func onChar*(state: var FeedsState, character: char, nowMs: int64, heightDip: float32): FeedsAction =
+  if state.adding:
+    case character
     of '\b':
-      if s.input.len > 0: s.input.setLen(s.input.len - 1)
+      if state.input.len > 0: state.input.setLen(state.input.len - 1)
       return faRedraw
     of ' ' .. '~':
-      s.input.add c
+      state.input.add character
       return faRedraw
     else: return faNone                  # Enter and Esc arrive through onKey
-  case c
-  of 'j': s.select(s.selected + 1, heightDip); faRedraw
-  of 'k': s.select(s.selected - 1, heightDip); faRedraw
-  of 'g': s.select(0, heightDip); faRedraw
-  of 'G': s.select(s.rows.high, heightDip); faRedraw
-  of ' ': s.toggled()
+  case character
+  of 'j': state.select(state.selected + 1, heightDip); faRedraw
+  of 'k': state.select(state.selected - 1, heightDip); faRedraw
+  of 'g': state.select(0, heightDip); faRedraw
+  of 'G': state.select(state.rows.high, heightDip); faRedraw
+  of ' ': state.toggled()
   of 'a':
-    s.adding = true
-    s.input = ""
-    s.status = ""
+    state.adding = true
+    state.input = ""
+    state.status = ""
     faRedraw
   of 'd':
-    if s.selected < 0: return faNone
-    let row = s.rows[s.selected]
-    if s.pendingDelete == row.url and nowMs - s.pendingAt < ConfirmMs:
-      s.rows.delete(s.selected)
-      s.pendingDelete = ""
-      s.select(min(s.selected, s.rows.high), heightDip)
-      s.status = "deleted: " & row.name & " (its papers stay)"
+    if state.selected < 0: return faNone
+    let row = state.rows[state.selected]
+    if state.pendingDelete == row.url and nowMs - state.pendingAt < ConfirmMs:
+      state.rows.delete(state.selected)
+      state.pendingDelete = ""
+      state.select(min(state.selected, state.rows.high), heightDip)
+      state.status = "deleted: " & row.name & " (its papers stay)"
       faChanged
     else:
-      s.pendingDelete = row.url
-      s.pendingAt = nowMs
-      s.status = "press d again within 5 s to delete '" & row.name & "'"
+      state.pendingDelete = row.url
+      state.pendingAt = nowMs
+      state.status = "press d again within 5 s to delete '" & row.name & "'"
       faRedraw
   of 'q': faClose
   else: faNone
 
-func onKey*(s: var FeedsState, vk: int, heightDip: float32): FeedsAction =
+func onKey*(state: var FeedsState, virtualKey: int, heightDip: float32): FeedsAction =
   let page = visibleRows(heightDip)
-  if s.adding:
-    case vk
+  if state.adding:
+    case virtualKey
     of VkEscape:
-      s.adding = false
-      s.input = ""
+      state.adding = false
+      state.input = ""
       return faRedraw
     of VkReturn:
-      if s.input.strip.len == 0:
-        s.adding = false
+      if state.input.strip.len == 0:
+        state.adding = false
         return faRedraw
       return faAdd
     else: return faNone
-  case vk
-  of VkDown: s.select(s.selected + 1, heightDip); faRedraw
-  of VkUp: s.select(s.selected - 1, heightDip); faRedraw
-  of VkNext: s.select(s.selected + page, heightDip); faRedraw
-  of VkPrior: s.select(s.selected - page, heightDip); faRedraw
-  of VkHome: s.select(0, heightDip); faRedraw
-  of VkEnd: s.select(s.rows.high, heightDip); faRedraw
-  of VkReturn: s.toggled()
+  case virtualKey
+  of VkDown: state.select(state.selected + 1, heightDip); faRedraw
+  of VkUp: state.select(state.selected - 1, heightDip); faRedraw
+  of VkNext: state.select(state.selected + page, heightDip); faRedraw
+  of VkPrior: state.select(state.selected - page, heightDip); faRedraw
+  of VkHome: state.select(0, heightDip); faRedraw
+  of VkEnd: state.select(state.rows.high, heightDip); faRedraw
+  of VkReturn: state.toggled()
   of VkEscape: faClose
   else: faNone

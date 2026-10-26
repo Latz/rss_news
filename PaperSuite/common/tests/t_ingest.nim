@@ -68,24 +68,24 @@ const arxivRow = DbArticle(
 
 suite "entries become papers":
   test "daemon row":
-    let (key, p) = toPaper(toEntry(arxivRow), defaultScoreConfig(), now)
+    let (key, paper) = toPaper(toEntry(arxivRow), defaultScoreConfig(), now)
     check key == "arxiv:2410.01234"
-    check p.arxivId == "2410.01234" and p.category == "cs.SE cs.PL"
-    check p.pdfUrl == "https://arxiv.org/pdf/2410.01234"
-    check p.abstractRaw.startsWith("Compiler bugs")
-    check p.gistSummary.len == 3
-    check p.relevanceScore > 40
+    check paper.arxivId == "2410.01234" and paper.category == "cs.SE cs.PL"
+    check paper.pdfUrl == "https://arxiv.org/pdf/2410.01234"
+    check paper.abstractRaw.startsWith("Compiler bugs")
+    check paper.gistSummary.len == 3
+    check paper.relevanceScore > 40
   test "own fetch brings authors and categories":
-    var e = toEntry(arxivRow)
-    e.author = "Jane Smith, Bob Lee"
-    e.categories = @["cs.SE", "cs.LO"]
-    let (_, p) = toPaper(e, defaultScoreConfig(), now)
-    check p.authors == @["Jane Smith", "Bob Lee"]
-    check p.category == "cs.SE cs.LO"                          # its own categories, not the feed's
+    var entry = toEntry(arxivRow)
+    entry.author = "Jane Smith, Bob Lee"
+    entry.categories = @["cs.SE", "cs.LO"]
+    let (_, paper) = toPaper(entry, defaultScoreConfig(), now)
+    check paper.authors == @["Jane Smith", "Bob Lee"]
+    check paper.category == "cs.SE cs.LO"                          # its own categories, not the feed's
   test "unknown date falls back to now":
-    var e = toEntry(arxivRow)
-    e.published = 0
-    check toPaper(e, defaultScoreConfig(), now).paper.publishedAt == now
+    var entry = toEntry(arxivRow)
+    entry.published = 0
+    check toPaper(entry, defaultScoreConfig(), now).paper.publishedAt == now
 
 suite "storing":
   test "duplicates merge, junk is skipped":
@@ -129,11 +129,11 @@ suite "feeds":
     check changed
     let feeds = db.listFeeds
     check feeds.len == 3
-    for f in feeds:
-      case f.url
-      of "https://a.org/x": check f.enabled
-      of "https://b.org/y": check not f.enabled
-      else: check f.enabled and f.name == "C"
+    for feed in feeds:
+      case feed.url
+      of "https://a.org/x": check feed.enabled
+      of "https://b.org/y": check not feed.enabled
+      else: check feed.enabled and feed.name == "C"
   test "feeds new in feeds.txt stay on although the daemon does not hold them yet":
     let db = openRepo(":memory:")
     db.initFeeds()
@@ -142,31 +142,31 @@ suite "feeds":
     discard db.addFeed("https://b.org/y", "B")                  # dropped by the daemon
     discard db.adoptDaemonFeeds(@[FeedEntry(url: "https://a.org/x", name: "A", enabled: true)],
                                 keepOn = @["https://n.org/new"])
-    for f in db.listFeeds:
-      check f.enabled == (f.url != "https://b.org/y")
+    for feed in db.listFeeds:
+      check feed.enabled == (feed.url != "https://b.org/y")
     check db.feedEntries.len == 3                               # what the daemon is handed next
 
 suite "config":
   test "defaults when missing or broken":
     check loadConfigFrom("Z:\\nonexistent\\c.json") == defaultConfig()
-    let p = getTempDir() / "pr_bad.json"
-    writeFile(p, "{ not json")
-    check loadConfigFrom(p) == defaultConfig()
-    removeFile(p)
+    let path = getTempDir() / "pr_bad.json"
+    writeFile(path, "{ not json")
+    check loadConfigFrom(path) == defaultConfig()
+    removeFile(path)
   test "values are clamped, weights merge over the defaults":
-    let p = getTempDir() / "pr_cfg.json"
-    writeFile(p, $ %*{"intervalMin": 0, "vaultThreshold": 250, "keepDays": 1,
+    let path = getTempDir() / "pr_cfg.json"
+    writeFile(path, $ %*{"intervalMin": 0, "vaultThreshold": 250, "keepDays": 1,
                       "keywords": {"Fuzzing": 9, "quantum": 0, "zero knowledge": 4}, "categories": {"cs.CR": 7}})
-    let c = loadConfigFrom(p)
-    removeFile(p)
-    check c.intervalMin == 1 and c.vaultThreshold == 100 and c.keepDays == 7
-    let sc = scoreConfig(c)
-    check ("fuzzing", 9'f32) in sc.keywords and ("fuzzing", 4'f32) notin sc.keywords
-    check ("zero knowledge", 4'f32) in sc.keywords
-    check ("compiler", 4'f32) in sc.keywords                   # untouched default stays
-    for (t, _) in sc.keywords: check t != "quantum"            # weight 0 drops the default
-    check ("cs.CR", 7'f32) in sc.categories and ("cs.CR", 3'f32) notin sc.categories
-    check sc.vaultThreshold == 100
+    let config = loadConfigFrom(path)
+    removeFile(path)
+    check config.intervalMin == 1 and config.vaultThreshold == 100 and config.keepDays == 7
+    let scores = scoreConfig(config)
+    check ("fuzzing", 9'f32) in scores.keywords and ("fuzzing", 4'f32) notin scores.keywords
+    check ("zero knowledge", 4'f32) in scores.keywords
+    check ("compiler", 4'f32) in scores.keywords                   # untouched default stays
+    for (t, _) in scores.keywords: check t != "quantum"            # weight 0 drops the default
+    check ("cs.CR", 7'f32) in scores.categories and ("cs.CR", 3'f32) notin scores.categories
+    check scores.vaultThreshold == 100
 
 suite "hal":
   test "document ids without the version":
@@ -192,18 +192,18 @@ suite "hal":
     check identityKey("", "", "g1", "https://hal.science/hal-05727825v1", "t") == "hal:hal-05727825"
     check identityKey("", "", "g4", "https://hal.science/hal-05727825v4", "t") == "hal:hal-05727825"
     let feed = "https://api.archives-ouvertes.fr/search/?q=*:*&fq=language_s:de&wt=rss"
-    var e = RawEntry(guid: "g", title: "[hal-05727825] Statische Analyse zur Speichersicherheit", link: "https://hal.science/hal-05727825v4",
+    var entry = RawEntry(guid: "g", title: "[hal-05727825] Statische Analyse zur Speichersicherheit", link: "https://hal.science/hal-05727825v4",
                      feedUrl: feed, author: "Michael Stanimirov",
                      body: "Wir stellen ein Verfahren vor. Es ist schnell. Die Evaluation zeigt gute Ergebnisse.", published: now - 3600)
-    let (key, p) = toPaper(e, defaultScoreConfig(), now)
+    let (key, paper) = toPaper(entry, defaultScoreConfig(), now)
     check key == "hal:hal-05727825"
-    check p.title == "Statische Analyse zur Speichersicherheit" and p.category == "hal.de"
-    check p.pdfUrl == "https://hal.science/hal-05727825v4/document" and p.authors == @["Michael Stanimirov"]
+    check paper.title == "Statische Analyse zur Speichersicherheit" and paper.category == "hal.de"
+    check paper.pdfUrl == "https://hal.science/hal-05727825v4/document" and paper.authors == @["Michael Stanimirov"]
     let db = openRepo(":memory:")
-    check db.storeEntries(defaultScoreConfig(), @[e]) == 1
-    e.link = "https://hal.science/hal-05727825v5"
-    e.title = "[hal-05727825] Statische Analyse zur Speichersicherheit (überarbeitet)"
-    check db.storeEntries(defaultScoreConfig(), @[e]) == 0           # version 5 updates, it does not duplicate
+    check db.storeEntries(defaultScoreConfig(), @[entry]) == 1
+    entry.link = "https://hal.science/hal-05727825v5"
+    entry.title = "[hal-05727825] Statische Analyse zur Speichersicherheit (überarbeitet)"
+    check db.storeEntries(defaultScoreConfig(), @[entry]) == 0           # version 5 updates, it does not duplicate
     check db.loadPage(PageQuery(), 10, 0).len == 1
 
 suite "topics at ingestion":
@@ -239,10 +239,10 @@ suite "feed list from the editor":
                                  FeedRow(url: "https://b.org/rss", name: "B", enabled: true)])
     check db.applyFeedList(@[FeedRow(url: "https://a.org/rss", name: "Alpha", enabled: false),
                              FeedRow(url: "https://c.org/rss", name: "C", enabled: true)])
-    let fs = db.listFeeds
-    check fs.len == 2
-    check fs[0].url == "https://a.org/rss" and fs[0].name == "Alpha" and not fs[0].enabled
-    check fs[1].url == "https://c.org/rss" and fs[1].enabled
+    let feeds = db.listFeeds
+    check feeds.len == 2
+    check feeds[0].url == "https://a.org/rss" and feeds[0].name == "Alpha" and not feeds[0].enabled
+    check feeds[1].url == "https://c.org/rss" and feeds[1].enabled
     check db.countPapers(PageQuery()) == 1
   test "rewriteFeedsFile keeps the comment header, so a removed feed does not come back":
     let dir = getTempDir() / "paper_feedsfile_test"
@@ -267,8 +267,8 @@ suite "settings file":
     check loadConfigFrom(path).theme == "light"
     writeFile(path, """{"intervalMin": 12, "theme": "auto"}""")
     saveSetting(path, "theme", %"dark")
-    let c = loadConfigFrom(path)
-    check c.theme == "dark" and c.intervalMin == 12
+    let config = loadConfigFrom(path)
+    check config.theme == "dark" and config.intervalMin == 12
     writeFile(path, "not json")
     saveSetting(path, "theme", %"light")
     check readFile(path) == "not json"

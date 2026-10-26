@@ -40,18 +40,18 @@ const seeds: seq[Seed] = @[
 proc sampleCorpus*(count: int, nowUnix: int64, cfg: ScoreConfig): seq[PaperItem] =
   ## `count` papers, newest first. Deterministic.
   for i in 0 ..< count:
-    let sd = seeds[(i * 7 + i div 10) mod seeds.len]
-    var p = PaperItem(id: i + 1, title: sd.title, abstractRaw: sd.abstractText, category: sd.category,
-                      authors: sd.authors)
-    if i >= seeds.len: p.title = p.title & " (" & ["Extended", "Revisited", "Part II", "Case Study"][i mod 4] & ")"
-    p.publishedAt = nowUnix - int64(i) * 3 * 3600 - int64(i div 8) * 86400
-    p.arxivId = "26" & $(10 + i div 25) & "." & $(10000 + i * 137 mod 9000)
+    let seed = seeds[(i * 7 + i div 10) mod seeds.len]
+    var paper = PaperItem(id: i + 1, title: seed.title, abstractRaw: seed.abstractText, category: seed.category,
+                      authors: seed.authors)
+    if i >= seeds.len: paper.title = paper.title & " (" & ["Extended", "Revisited", "Part II", "Case Study"][i mod 4] & ")"
+    paper.publishedAt = nowUnix - int64(i) * 3 * 3600 - int64(i div 8) * 86400
+    paper.arxivId = "26" & $(10 + i div 25) & "." & $(10000 + i * 137 mod 9000)
     if i mod 5 == 2:
-      p.arxivId = ""
-      p.doi = "10.1145/" & $(3_600_000 + i * 31)
-    p.pdfUrl = if i mod 9 == 4: "" else: "https://arxiv.org/pdf/" & p.arxivId
-    p.relevanceScore = scorePaper(cfg, p, nowUnix)
-    p.gistSummary = gist(p.abstractRaw)
-    p.isPdfDownloaded = cfg.shouldVault(p.relevanceScore) and p.pdfUrl.len > 0 and i mod 3 != 0
-    result.add p
+      paper.arxivId = ""
+      paper.doi = "10.1145/" & $(3_600_000 + i * 31)
+    paper.pdfUrl = if i mod 9 == 4: "" else: "https://arxiv.org/pdf/" & paper.arxivId
+    paper.relevanceScore = scorePaper(cfg, paper, nowUnix)
+    paper.gistSummary = gist(paper.abstractRaw)
+    paper.isPdfDownloaded = cfg.shouldVault(paper.relevanceScore) and paper.pdfUrl.len > 0 and i mod 3 != 0
+    result.add paper
 

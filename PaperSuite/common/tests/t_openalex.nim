@@ -29,9 +29,9 @@ suite "openalex":
     check not isOpenAlexUrl("https://rss.arxiv.org/rss/cs.SE")
     check not isOpenAlexUrl("https://api.openalex.org/authors?search=x")
   test "the request gets defaults, the user's own parameters stay":
-    let u = requestUrl("https://api.openalex.org/works?search=fuzzing", "KEY")
-    check u.startsWith("https://api.openalex.org/works?search=fuzzing&sort=publication_date:desc&per-page=50&select=")
-    check u.endsWith("&api_key=KEY")
+    let url = requestUrl("https://api.openalex.org/works?search=fuzzing", "KEY")
+    check url.startsWith("https://api.openalex.org/works?search=fuzzing&sort=publication_date:desc&per-page=50&select=")
+    check url.endsWith("&api_key=KEY")
     let own = requestUrl("https://api.openalex.org/works?search=x&sort=cited_by_count:desc&per_page=10&select=id")
     check own == "https://api.openalex.org/works?search=x&sort=cited_by_count:desc&per_page=10&select=id"
     check requestUrl("https://api.openalex.org/works", "", 1).startsWith("https://api.openalex.org/works?sort=")
@@ -47,19 +47,19 @@ suite "openalex":
     check abstractOf(j) == "We present a tool a"
     check abstractOf(nil) == ""
   test "an answer becomes entries":
-    let es = parseWorks(answer)
-    check es.len == 3
-    check es[0].title == "Grammar-aware fuzzing of SQL engines"
-    check es[0].guid == "https://doi.org/10.1145/3600062"
-    check es[0].link == "https://dl.acm.org/doi/10.1145/3600062"
-    check es[0].pdfUrl == "https://dl.acm.org/doi/pdf/10.1145/3600062"
-    check es[0].author == "Jane Smith; Lee  Bo"
-    check es[0].body == "We present a fuzzer for a database engines."
-    check es[0].categories == @["Computer-Science"]
-    check es[0].published > 1_700_000_000
-    check es[1].link == "https://arxiv.org/abs/2410.01234" and es[1].pdfUrl == "https://example.org/files/p.pdf"
-    check es[2].pdfUrl == ""
-    check es[2].title == "No DOI, display name only" and es[2].guid == "https://openalex.org/W3"
+    let works = parseWorks(answer)
+    check works.len == 3
+    check works[0].title == "Grammar-aware fuzzing of SQL engines"
+    check works[0].guid == "https://doi.org/10.1145/3600062"
+    check works[0].link == "https://dl.acm.org/doi/10.1145/3600062"
+    check works[0].pdfUrl == "https://dl.acm.org/doi/pdf/10.1145/3600062"
+    check works[0].author == "Jane Smith; Lee  Bo"
+    check works[0].body == "We present a fuzzer for a database engines."
+    check works[0].categories == @["Computer-Science"]
+    check works[0].published > 1_700_000_000
+    check works[1].link == "https://arxiv.org/abs/2410.01234" and works[1].pdfUrl == "https://example.org/files/p.pdf"
+    check works[2].pdfUrl == ""
+    check works[2].title == "No DOI, display name only" and works[2].guid == "https://openalex.org/W3"
   test "garbage is refused":
     expect(CatchableError): discard parseWorks("<html>nope</html>")
     expect(CatchableError): discard parseWorks("""{"error": "x"}""")
@@ -69,15 +69,15 @@ suite "openalex in the feed list":
     let db = openRepo(":memory:")
     let cfg = defaultScoreConfig()
     var raws: seq[RawEntry]
-    for e in parseWorks(answer):
-      raws.add RawEntry(guid: e.guid, title: e.title, link: e.link, pdfUrl: e.pdfUrl, body: e.body, author: e.author,
-                        categories: e.categories, feedUrl: "https://api.openalex.org/works?search=x", published: e.published)
+    for work in parseWorks(answer):
+      raws.add RawEntry(guid: work.guid, title: work.title, link: work.link, pdfUrl: work.pdfUrl, body: work.body, author: work.author,
+                        categories: work.categories, feedUrl: "https://api.openalex.org/works?search=x", published: work.published)
     check db.storeEntries(cfg, raws) == 3
     let arx = RawEntry(guid: "oai:arXiv.org:2410.01234", title: "An arXiv paper", link: "https://arxiv.org/abs/2410.01234",
                        feedUrl: "https://rss.arxiv.org/rss/cs.SE", body: "text", published: 1_800_000_000)
     check db.storeEntries(cfg, @[arx]) == 0                    # the same paper
-    let p = db.loadPage(PageQuery(), 10, 0)
-    check p.len == 3
+    let page = db.loadPage(PageQuery(), 10, 0)
+    check page.len == 3
   test "the daemon is not told about OpenAlex feeds and cannot switch them off":
     let db = openRepo(":memory:")
     db.initFeeds()
@@ -86,6 +86,6 @@ suite "openalex in the feed list":
     check db.feedEntries.len == 1 and db.feedEntries[0].url == "https://a.org/rss"
     discard db.adoptDaemonFeeds(@[])                           # the daemon holds nothing
     var oaOn = false
-    for f in db.listFeeds:
-      if isOpenAlexUrl(f.url): oaOn = f.enabled
+    for feed in db.listFeeds:
+      if isOpenAlexUrl(feed.url): oaOn = feed.enabled
     check oaOn and db.listFeeds.hasOpenAlexFeeds

@@ -32,24 +32,24 @@ func guid*(d1: uint32, d2, d3: uint16, d4: array[8, uint8]): ComGuid =
   ## Baut eine GUID aus ihren Bestandteilen.
   ComGuid(d1: d1, d2: d2, d3: d3, d4: d4)
 
-proc check*(hr: int32, what: string) =
+proc check*(hresult: int32, what: string) =
   ## Wirft `GfxError`, falls `hr` ein Fehler-HRESULT ist.
-  if hr < 0:
-    var e = newException(GfxError, what & " fehlgeschlagen (HRESULT 0x" &
-      toHex(cast[uint32](hr).int, 8) & ")")
-    e.hr = hr
-    raise e
+  if hresult < 0:
+    var exception = newException(GfxError, what & " fehlgeschlagen (HRESULT 0x" &
+      toHex(cast[uint32](hresult).int, 8) & ")")
+    exception.hr = hresult
+    raise exception
 
-template comRelease*(o: var Com) =
+template comRelease*(comObject: var Com) =
   ## Gibt `o` frei und setzt den Zeiger auf nil; Gegenstueck zu jedem `Create*`.
-  if not o.isNil:
-    discard cast[ReleaseProc](o.vtbl[2])(o)
-    o = nil
+  if not comObject.isNil:
+    discard cast[ReleaseProc](comObject.vtbl[2])(comObject)
+    comObject = nil
 
-proc queryInterface*(o: Com, iid: ComGuid): Com =
+proc queryInterface*(comObject: Com, iid: ComGuid): Com =
   ## Fragt ein anderes Interface ab; liefert nil bei Fehler.
   var iidCopy = iid
   var res: Com
-  if cast[QueryProc](o.vtbl[0])(o, addr iidCopy, addr res) < 0:
+  if cast[QueryProc](comObject.vtbl[0])(comObject, addr iidCopy, addr res) < 0:
     return nil
   res

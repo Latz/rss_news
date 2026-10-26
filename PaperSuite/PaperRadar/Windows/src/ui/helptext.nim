@@ -58,15 +58,15 @@ const
     key("?", "diese Hilfe. Eine beliebige Taste oder ein Mausklick schließt sie."),
   ]
 
-func addKeyChars(res: var string, l: HelpLine) =
-  if l.kind != hkKey: return
-  if l.key == "/":
+func addKeyChars(res: var string, line: HelpLine) =
+  if line.kind != hkKey: return
+  if line.key == "/":
     res.add '/'
     return
-  for tok in l.key.split({' ', '/'}):
+  for tok in line.key.split({' ', '/'}):
     if tok.len == 1 and tok[0] in {'a' .. 'z', 'A' .. 'Z', '?'}: res.add tok
 
 func helpKeyChars*(): string =
   ## Every single-character key the help describes (checked against the key handling by a test).
-  for l in HelpLeft: result.addKeyChars l
-  for l in HelpRight: result.addKeyChars l
+  for line in HelpLeft: result.addKeyChars line
+  for line in HelpRight: result.addKeyChars line

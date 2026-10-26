@@ -51,204 +51,204 @@ proc qpcMs(since: int64): float =
   QueryPerformanceFrequency(cast[ptr LARGE_INTEGER](addr freq))
   (now - since).float * 1000.0 / freq.float
 
-proc invalidate*(v: Viewport) = discard InvalidateRect(v.hwnd, nil, FALSE)
+proc invalidate*(viewport: Viewport) = discard InvalidateRect(viewport.hwnd, nil, FALSE)
 
-proc applyTheme*(v: Viewport, mode: ThemeMode) =
+proc applyTheme*(viewport: Viewport, mode: ThemeMode) =
   ## Light or dark palette (auto: whatever Windows uses now), title bar and a repaint.
-  v.themeMode = mode
+  viewport.themeMode = mode
   setPalette(isDark(mode))
-  titleBar(v.hwnd, paletteDark, pal.headBgCol, pal.textHiCol)
-  v.invalidate()
+  titleBar(viewport.hwnd, paletteDark, pal.headBgCol, pal.textHiCol)
+  viewport.invalidate()
 
 
-proc canvasHeight(v: Viewport): float32 = v.canvas.heightDip
+proc canvasHeight(viewport: Viewport): float32 = viewport.canvas.heightDip
 
-proc heightDip*(v: Viewport): float32 =
+proc heightDip*(viewport: Viewport): float32 =
   ## The height the grid rows may use (what the model wants): the window minus the inspector while it is open.
-  v.state.gridHeight(v.canvasHeight)
+  viewport.state.gridHeight(viewport.canvasHeight)
 
-proc rowsOnScreen*(v: Viewport): int = visibleRows(v.heightDip)
+proc rowsOnScreen*(viewport: Viewport): int = visibleRows(viewport.heightDip)
 
-proc selectedPaper*(v: Viewport): int =
+proc selectedPaper*(viewport: Viewport): int =
   ## Index into `items` of the selected row, -1 if none or not loaded.
-  let k = v.state.selectedRow - v.base
-  if v.state.selectedRow >= 0 and k in 0 ..< v.items.len: k else: -1
+  let k = viewport.state.selectedRow - viewport.base
+  if viewport.state.selectedRow >= 0 and k in 0 ..< viewport.items.len: k else: -1
 
-proc syncDetail*(v: Viewport, force = false) =
+proc syncDetail*(viewport: Viewport, force = false) =
   ## While the inspector is open it shows the selected paper: loads abstract and gist when the selection changed
   ## (`force` after something about the same paper changed, e.g. its PDF arrived).
-  if not v.state.inspectorOpen: return
-  let k = v.selectedPaper
+  if not viewport.state.inspectorOpen: return
+  let k = viewport.selectedPaper
   if k < 0:
-    v.ins.detail = PaperItem()
+    viewport.ins.detail = PaperItem()
     return
-  let id = v.items[k].id
-  if (force or id != v.ins.detail.id) and v.loadDetail != nil:
-    if id != v.ins.detail.id: v.ins.scrollY = 0
-    v.ins.detail = v.loadDetail(id)
-    v.ins.vaultNote = if v.vaultNote != nil: v.vaultNote(v.ins.detail) else: ""
+  let id = viewport.items[k].id
+  if (force or id != viewport.ins.detail.id) and viewport.loadDetail != nil:
+    if id != viewport.ins.detail.id: viewport.ins.scrollY = 0
+    viewport.ins.detail = viewport.loadDetail(id)
+    viewport.ins.vaultNote = if viewport.vaultNote != nil: viewport.vaultNote(viewport.ins.detail) else: ""
 
-proc checkWindow(v: Viewport) =
+proc checkWindow(viewport: Viewport) =
   ## Asks for other rows when the visible ones, or the selected one, are too close to the edge of the loaded window.
-  if v.onWindow == nil: return
-  let s = v.state
-  var first = s.scrollOffset
-  var last = min(s.totalItems, s.scrollOffset + v.rowsOnScreen)
-  if s.selectedRow >= 0:
-    first = min(first, s.selectedRow)
-    last = max(last, s.selectedRow + 1)
-  if not windowCovers(v.base, v.items.len, s.totalItems, first, last, WindowMargin): v.onWindow(v)
+  if viewport.onWindow == nil: return
+  let state = viewport.state
+  var first = state.scrollOffset
+  var last = min(state.totalItems, state.scrollOffset + viewport.rowsOnScreen)
+  if state.selectedRow >= 0:
+    first = min(first, state.selectedRow)
+    last = max(last, state.selectedRow + 1)
+  if not windowCovers(viewport.base, viewport.items.len, state.totalItems, first, last, WindowMargin): viewport.onWindow(viewport)
 
-proc setWindow*(v: Viewport, items: seq[PaperItem], base, total: int) =
+proc setWindow*(viewport: Viewport, items: seq[PaperItem], base, total: int) =
   ## New rows [base, base + items.len) of a list of `total`; keeps selection and scroll position inside the list.
-  v.items = items
-  v.base = base
-  v.state.totalItems = total
-  if total == 0: v.state.selectedRow = -1
-  elif v.state.selectedRow >= total: v.state.selectedRow = total - 1
-  elif v.state.selectedRow < 0: v.state.selectedRow = 0
-  v.state.ensureVisible(v.heightDip)
-  v.syncDetail()
-  v.invalidate()
+  viewport.items = items
+  viewport.base = base
+  viewport.state.totalItems = total
+  if total == 0: viewport.state.selectedRow = -1
+  elif viewport.state.selectedRow >= total: viewport.state.selectedRow = total - 1
+  elif viewport.state.selectedRow < 0: viewport.state.selectedRow = 0
+  viewport.state.ensureVisible(viewport.heightDip)
+  viewport.syncDetail()
+  viewport.invalidate()
 
-proc animate(v: Viewport) =
+proc animate(viewport: Viewport) =
   ## Starts the slide timer if the drawer is not where it should be; it stops itself on arrival.
-  let target = if v.state.inspectorOpen: 1'f32 else: 0'f32
-  if v.ins.slide != target: discard SetTimer(v.hwnd, TimerSlide, 15, nil)
+  let target = if viewport.state.inspectorOpen: 1'f32 else: 0'f32
+  if viewport.ins.slide != target: discard SetTimer(viewport.hwnd, TimerSlide, 15, nil)
 
-proc paint(v: Viewport) =
+proc paint(viewport: Viewport) =
   var t0: int64
   QueryPerformanceCounter(cast[ptr LARGE_INTEGER](addr t0))
-  let c = v.canvas
-  c.beginDraw()
-  c.paintGrid(v.fonts, v.state, v.items, v.base, v.status, v.info, v.ins)
-  if c.endDraw() == RecreateTarget:
-    c.recreate()
-    v.invalidate()
-  v.lastPaintMs = qpcMs(t0)
-  if v.pendingShow != 0:
-    v.firstPaintMs = qpcMs(v.pendingShow)
-    v.pendingShow = 0
+  let canvas = viewport.canvas
+  canvas.beginDraw()
+  canvas.paintGrid(viewport.fonts, viewport.state, viewport.items, viewport.base, viewport.status, viewport.info, viewport.ins)
+  if canvas.endDraw() == RecreateTarget:
+    canvas.recreate()
+    viewport.invalidate()
+  viewport.lastPaintMs = qpcMs(t0)
+  if viewport.pendingShow != 0:
+    viewport.firstPaintMs = qpcMs(viewport.pendingShow)
+    viewport.pendingShow = 0
 
-proc dispatch*(v: Viewport, a: GridAction) =
-  case a
+proc dispatch*(viewport: Viewport, action: GridAction) =
+  case action
   of gaNone: discard
-  of gaClose: DestroyWindow(v.hwnd)
+  of gaClose: DestroyWindow(viewport.hwnd)
   else:
-    if a != gaRedraw:
-      v.status = ""
-      if v.onAction != nil: v.onAction(v, a)
-    v.checkWindow()
-    v.syncDetail()
-    v.animate()
-    v.invalidate()
+    if action != gaRedraw:
+      viewport.status = ""
+      if viewport.onAction != nil: viewport.onAction(viewport, action)
+    viewport.checkWindow()
+    viewport.syncDetail()
+    viewport.animate()
+    viewport.invalidate()
 
-proc resizeTarget(v: Viewport) =
-  var r: RECT
-  discard GetClientRect(v.hwnd, addr r)
-  v.canvas.resize(r.right.int, r.bottom.int, v.dpi)
-  v.state.ensureVisible(v.heightDip)
-  v.checkWindow()
+proc resizeTarget(viewport: Viewport) =
+  var rect: RECT
+  discard GetClientRect(viewport.hwnd, addr rect)
+  viewport.canvas.resize(rect.right.int, rect.bottom.int, viewport.dpi)
+  viewport.state.ensureVisible(viewport.heightDip)
+  viewport.checkWindow()
 
 proc typedText(wParam: WPARAM): string =
   ## A WM_CHAR code unit as UTF-8 ("" for control characters and lone surrogates).
-  let cp = int(wParam)
-  if cp < 32 or cp == 127 or cp in 0xD800 .. 0xDFFF: "" else: $Rune(cp)
+  let codepoint = int(wParam)
+  if codepoint < 32 or codepoint == 127 or codepoint in 0xD800 .. 0xDFFF: "" else: $Rune(codepoint)
 
 proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
-  let v = inst
-  if v == nil or v.canvas == nil: return DefWindowProcW(hwnd, msg, wParam, lParam)
-  if (msg >= WM_APP or (msg == WM_TIMER and wParam != TimerTrim and wParam != TimerSlide)) and v.onMessage != nil:
-    if v.onMessage(msg, wParam, lParam): return 0
+  let viewport = inst
+  if viewport == nil or viewport.canvas == nil: return DefWindowProcW(hwnd, msg, wParam, lParam)
+  if (msg >= WM_APP or (msg == WM_TIMER and wParam != TimerTrim and wParam != TimerSlide)) and viewport.onMessage != nil:
+    if viewport.onMessage(msg, wParam, lParam): return 0
   case msg
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    discard BeginPaint(hwnd, addr ps)
-    if v.canvas.ready: v.paint()
-    discard EndPaint(hwnd, addr ps)
+    var paintStruct: PAINTSTRUCT
+    discard BeginPaint(hwnd, addr paintStruct)
+    if viewport.canvas.ready: viewport.paint()
+    discard EndPaint(hwnd, addr paintStruct)
     discard SetTimer(hwnd, TimerTrim, 3000, nil)   # idle footprint: give the pages back 3 s after the last frame
     return 0
   of WM_ERASEBKGND: return 1
   of WM_SETTINGCHANGE:
-    if v.themeMode == tmAuto and isThemeChange(lParam): v.applyTheme(tmAuto)   # Windows switched its app colours
+    if viewport.themeMode == tmAuto and isThemeChange(lParam): viewport.applyTheme(tmAuto)   # Windows switched its app colours
     return 0
   of WM_TIMER:
     if wParam == TimerTrim:
       discard KillTimer(hwnd, TimerTrim)
       discard emptyWorkingSet(GetCurrentProcess())
     elif wParam == TimerSlide:
-      let target = if v.state.inspectorOpen: 1'f32 else: 0'f32
+      let target = if viewport.state.inspectorOpen: 1'f32 else: 0'f32
       let step = 0.14'f32                          # ~7 ticks of 15 ms: the drawer is there in about 100 ms
-      if v.ins.slide < target: v.ins.slide = min(target, v.ins.slide + step)
-      else: v.ins.slide = max(target, v.ins.slide - step)
-      if v.ins.slide == target: discard KillTimer(hwnd, TimerSlide)
-      v.invalidate()
+      if viewport.ins.slide < target: viewport.ins.slide = min(target, viewport.ins.slide + step)
+      else: viewport.ins.slide = max(target, viewport.ins.slide - step)
+      if viewport.ins.slide == target: discard KillTimer(hwnd, TimerSlide)
+      viewport.invalidate()
     return 0
   of WM_SIZE:
     if wParam != SIZE_MINIMIZED:
-      v.resizeTarget()
-      v.invalidate()
+      viewport.resizeTarget()
+      viewport.invalidate()
     return 0
   of WmDpiChanged:
-    v.dpi = float32(HIWORD(wParam))
-    let r = cast[ptr RECT](lParam)
-    discard SetWindowPos(hwnd, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER or SWP_NOACTIVATE)
-    v.resizeTarget()
+    viewport.dpi = float32(HIWORD(wParam))
+    let rect = cast[ptr RECT](lParam)
+    discard SetWindowPos(hwnd, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
+    viewport.resizeTarget()
     return 0
   of WM_CHAR:
-    if v.skipChar:
-      v.skipChar = false
+    if viewport.skipChar:
+      viewport.skipChar = false
       return 0
-    if v.state.searching:
-      let t = typedText(wParam)
-      if t.len > 0: v.dispatch(v.state.typeText(t))
-      elif wParam == 8: v.dispatch(v.state.onChar('\b', v.heightDip))
-      elif wParam == 0x13: v.dispatch(v.state.onChar('\x13', v.heightDip))   # Ctrl+S
+    if viewport.state.searching:
+      let text = typedText(wParam)
+      if text.len > 0: viewport.dispatch(viewport.state.typeText(text))
+      elif wParam == 8: viewport.dispatch(viewport.state.onChar('\b', viewport.heightDip))
+      elif wParam == 0x13: viewport.dispatch(viewport.state.onChar('\x13', viewport.heightDip))   # Ctrl+S
     elif wParam < 128:
-      v.dispatch(v.state.onChar(char(wParam), v.heightDip))
+      viewport.dispatch(viewport.state.onChar(char(wParam), viewport.heightDip))
     return 0
   of WM_KEYDOWN:
-    v.skipChar = false                             # a stale flag from a key without a character (arrows)
-    let helpWasOpen = v.state.helpOpen
-    v.dispatch(v.state.onKey(int(wParam), v.heightDip))
-    if helpWasOpen: v.skipChar = true              # the key that closed the help must not also act: swallow its WM_CHAR
+    viewport.skipChar = false                             # a stale flag from a key without a character (arrows)
+    let helpWasOpen = viewport.state.helpOpen
+    viewport.dispatch(viewport.state.onKey(int(wParam), viewport.heightDip))
+    if helpWasOpen: viewport.skipChar = true              # the key that closed the help must not also act: swallow its WM_CHAR
     return 0
   of WM_MOUSEWHEEL:
-    if v.state.helpOpen: return 0
+    if viewport.state.helpOpen: return 0
     let notches = GET_WHEEL_DELTA_WPARAM(wParam) div 120
-    var pt = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))     # wheel coordinates are screen coordinates
-    discard ScreenToClient(hwnd, addr pt)
-    let overDrawer = v.state.inspectorOpen and
-      float32(pt.y) * 96'f32 / v.dpi >= inspectorTop(v.canvasHeight, v.ins.slide)
+    var point = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))     # wheel coordinates are screen coordinates
+    discard ScreenToClient(hwnd, addr point)
+    let overDrawer = viewport.state.inspectorOpen and
+      float32(point.y) * 96'f32 / viewport.dpi >= inspectorTop(viewport.canvasHeight, viewport.ins.slide)
     if overDrawer:                                  # the wheel scrolls the abstract, not the grid
-      v.ins.scrollY = clamp(v.ins.scrollY - notches.float32 * 40, 0, max(0'f32, v.ins.contentH - v.ins.bodyH))
+      viewport.ins.scrollY = clamp(viewport.ins.scrollY - notches.float32 * 40, 0, max(0'f32, viewport.ins.contentH - viewport.ins.bodyH))
     else:
-      v.state.scrollBy(-notches * WheelRows, v.heightDip)
-      v.checkWindow()
-    v.invalidate()
+      viewport.state.scrollBy(-notches * WheelRows, viewport.heightDip)
+      viewport.checkWindow()
+    viewport.invalidate()
     return 0
   of WM_LBUTTONDOWN:
-    if v.state.helpOpen:                           # a click closes the help
-      v.state.helpOpen = false
-      v.invalidate()
+    if viewport.state.helpOpen:                           # a click closes the help
+      viewport.state.helpOpen = false
+      viewport.invalidate()
       return 0
-    let y = float32(GET_Y_LPARAM(lParam)) * 96'f32 / v.dpi
-    let row = v.state.rowAt(y, v.heightDip)
+    let y = float32(GET_Y_LPARAM(lParam)) * 96'f32 / viewport.dpi
+    let row = viewport.state.rowAt(y, viewport.heightDip)
     if row >= 0:
-      v.state.selectedRow = row
-      v.syncDetail()
-      v.invalidate()
+      viewport.state.selectedRow = row
+      viewport.syncDetail()
+      viewport.invalidate()
     return 0
   of WM_LBUTTONDBLCLK:
-    if v.state.helpOpen:
-      v.state.helpOpen = false
-      v.invalidate()
+    if viewport.state.helpOpen:
+      viewport.state.helpOpen = false
+      viewport.invalidate()
       return 0
-    let y = float32(GET_Y_LPARAM(lParam)) * 96'f32 / v.dpi
-    let row = v.state.rowAt(y, v.heightDip)
+    let y = float32(GET_Y_LPARAM(lParam)) * 96'f32 / viewport.dpi
+    let row = viewport.state.rowAt(y, viewport.heightDip)
     if row >= 0:
-      v.state.selectedRow = row
-      v.dispatch(gaOpenPdf)
+      viewport.state.selectedRow = row
+      viewport.dispatch(gaOpenPdf)
     return 0
   of WM_DESTROY:
     PostQuitMessage(0)
@@ -256,44 +256,44 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
   else: discard
   DefWindowProcW(hwnd, msg, wParam, lParam)
 
-proc newViewport*(onAction: proc (v: Viewport, a: GridAction)): Viewport =
+proc newViewport*(onAction: proc (viewport: Viewport, action: GridAction)): Viewport =
   ## Creates the (hidden) window and the Direct2D/DirectWrite resources. Raises GfxError if Direct2D is missing.
   result = Viewport(dpi: 96, onAction: onAction, state: newGridState())
   inst = result
   let cls = newWideCString(ClassName)
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(WNDCLASSEXW))
-  wc.style = CS_DBLCLKS
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.lpszClassName = cls
-  discard RegisterClassExW(addr wc)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
+  windowClass.style = CS_DBLCLKS
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.lpszClassName = cls
+  discard RegisterClassExW(addr windowClass)
   result.hwnd = CreateWindowExW(0, cls, newWideCString("PaperRadar"), WS_OVERLAPPEDWINDOW,
-                                CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800, 0, 0, wc.hInstance, nil)
+                                CW_USEDEFAULT, CW_USEDEFAULT, 1280, 800, 0, 0, windowClass.hInstance, nil)
   if result.hwnd == 0: raise newException(GfxError, "CreateWindowEx failed")
   result.dpi = max(getDpiForWindow(result.hwnd), 96'u32).float32
   result.dw = newDWrite()
   result.fonts = makeFonts(result.dw)
-  var r: RECT
-  discard GetClientRect(result.hwnd, addr r)
-  result.canvas = newCanvas(cast[pointer](result.hwnd), r.right.int, r.bottom.int, result.dpi)
+  var rect: RECT
+  discard GetClientRect(result.hwnd, addr rect)
+  result.canvas = newCanvas(cast[pointer](result.hwnd), rect.right.int, rect.bottom.int, result.dpi)
 
-proc show*(v: Viewport, maximized = true) =
-  QueryPerformanceCounter(cast[ptr LARGE_INTEGER](addr v.pendingShow))
-  discard ShowWindow(v.hwnd, if maximized: SW_SHOWMAXIMIZED else: SW_SHOWNORMAL)
-  discard UpdateWindow(v.hwnd)
+proc show*(viewport: Viewport, maximized = true) =
+  QueryPerformanceCounter(cast[ptr LARGE_INTEGER](addr viewport.pendingShow))
+  discard ShowWindow(viewport.hwnd, if maximized: SW_SHOWMAXIMIZED else: SW_SHOWNORMAL)
+  discard UpdateWindow(viewport.hwnd)
 
-proc press*(v: Viewport, c: char) =
+proc press*(viewport: Viewport, character: char) =
   ## Feeds a typed character to the grid (self test): the same path as a real key press.
-  if v.state.searching: v.dispatch(v.state.typeText($c)) else: v.dispatch(v.state.onChar(c, v.heightDip))
+  if viewport.state.searching: viewport.dispatch(viewport.state.typeText($character)) else: viewport.dispatch(viewport.state.onChar(character, viewport.heightDip))
 
-proc destroy*(v: Viewport) =
-  v.canvas.destroy()
+proc destroy*(viewport: Viewport) =
+  viewport.canvas.destroy()
 
-proc pressKey*(v: Viewport, vk: int) =
+proc pressKey*(viewport: Viewport, virtualKey: int) =
   ## Feeds a virtual key to the grid (self test).
-  v.dispatch(v.state.onKey(vk, v.heightDip))
+  viewport.dispatch(viewport.state.onKey(virtualKey, viewport.heightDip))
 
-proc detail*(v: Viewport): PaperItem = v.ins.detail
-proc slideProgress*(v: Viewport): float32 = v.ins.slide
+proc detail*(viewport: Viewport): PaperItem = viewport.ins.detail
+proc slideProgress*(viewport: Viewport): float32 = viewport.ins.slide

@@ -7,15 +7,15 @@ type ThemeMode* = enum
   tmLight = "light"
   tmDark = "dark"
 
-func parseThemeMode*(s: string): ThemeMode =
-  case s
+func parseThemeMode*(text: string): ThemeMode =
+  case text
   of "light": tmLight
   of "dark": tmDark
   else: tmAuto
 
-func nextMode*(m: ThemeMode): ThemeMode =
+func nextMode*(mode: ThemeMode): ThemeMode =
   ## The manual switch: auto -> light -> dark -> auto.
-  case m
+  case mode
   of tmAuto: tmLight
   of tmLight: tmDark
   of tmDark: tmAuto
@@ -29,8 +29,8 @@ proc systemUsesDark*(): bool =
                             "AppsUseLightTheme", RRF_RT_REG_DWORD, nil, addr data, addr size)
   status == 0 and data == 0
 
-proc isDark*(m: ThemeMode): bool =
-  case m
+proc isDark*(mode: ThemeMode): bool =
+  case mode
   of tmDark: true
   of tmLight: false
   of tmAuto: systemUsesDark()
@@ -49,9 +49,9 @@ func colorRef(rgb: uint32): uint32 = ((rgb and 0xFF) shl 16) or (rgb and 0xFF00)
 proc titleBar*(hwnd: HWND, dark: bool, captionRgb, textRgb: uint32) =
   ## Dark or light system title bar. Windows 10 only knows the dark switch, Windows 11 also takes the colours (as
   ## 0xRRGGBB); what the system does not know is ignored.
-  var on: int32 = if dark: 1 else: 0
-  if dwmSetWindowAttribute(hwnd, DwmaDarkMode, addr on, 4) != 0:
-    discard dwmSetWindowAttribute(hwnd, DwmaDarkModeOld, addr on, 4)
+  var useDark: int32 = if dark: 1 else: 0
+  if dwmSetWindowAttribute(hwnd, DwmaDarkMode, addr useDark, 4) != 0:
+    discard dwmSetWindowAttribute(hwnd, DwmaDarkModeOld, addr useDark, 4)
   var cap = colorRef(captionRgb)
   var txt = colorRef(textRgb)
   discard dwmSetWindowAttribute(hwnd, DwmaCaptionColor, addr cap, 4)

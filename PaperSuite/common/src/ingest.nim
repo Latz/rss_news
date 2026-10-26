@@ -31,51 +31,51 @@ type
 
 # ---- identity and metadata (pure) ------------------------------------------------------------------------
 
-func parseArxivAt(s: string, start: int): string =
+func parseArxivAt(text: string, start: int): string =
   ## The arXiv id that starts at `start` ("2410.01234v2", "hep-th/9901001"), without the version; "" if none.
   var i = start
   var digits = 0
-  while i < s.len and s[i].isDigit and digits < 4: inc i; inc digits
-  if digits == 4 and i < s.len and s[i] == '.':                       # new style YYMM.NNNN[N]
+  while i < text.len and text[i].isDigit and digits < 4: inc i; inc digits
+  if digits == 4 and i < text.len and text[i] == '.':                       # new style YYMM.NNNN[N]
     inc i
     let numStart = i
-    while i < s.len and s[i].isDigit: inc i
-    if i - numStart in 4 .. 5: return s[start ..< i]
+    while i < text.len and text[i].isDigit: inc i
+    if i - numStart in 4 .. 5: return text[start ..< i]
     return ""
   i = start                                                           # old style archive[.XX]/YYMMNNN
-  while i < s.len and (s[i].isAlphaAscii or s[i] == '-' or s[i] == '.'): inc i
-  if i > start and i < s.len and s[i] == '/':
+  while i < text.len and (text[i].isAlphaAscii or text[i] == '-' or text[i] == '.'): inc i
+  if i > start and i < text.len and text[i] == '/':
     let slash = i
     inc i
     let numStart = i
-    while i < s.len and s[i].isDigit: inc i
-    if i - numStart == 7 and slash > start: return s[start ..< i]
+    while i < text.len and text[i].isDigit: inc i
+    if i - numStart == 7 and slash > start: return text[start ..< i]
   ""
 
-func arxivIdOf*(s: string): string =
+func arxivIdOf*(text: string): string =
   ## Finds an arXiv id in a URL or guid ("https://arxiv.org/abs/2410.01234v2", "oai:arXiv.org:2410.01234v1",
   ## "arXiv:2410.01234"); the version is dropped. "" if there is none.
-  let low = s.toLowerAscii
+  let low = text.toLowerAscii
   for marker in ["arxiv.org/abs/", "arxiv.org/pdf/", "arxiv.org:", "arxiv:"]:
-    let p = low.find(marker)
-    if p >= 0:
-      let id = parseArxivAt(s, p + marker.len)
+    let position = low.find(marker)
+    if position >= 0:
+      let id = parseArxivAt(text, position + marker.len)
       if id.len > 0: return id
 
-func doiOf*(s: string): string =
+func doiOf*(text: string): string =
   ## First DOI ("10.1145/3600062") in `s`, lower-cased, trailing punctuation removed. "" if none.
-  var p = 0
+  var position = 0
   while true:
-    p = s.find("10.", p)
-    if p < 0: return ""
-    var i = p + 3
-    while i < s.len and s[i].isDigit: inc i
-    if i - (p + 3) in 4 .. 9 and i < s.len and s[i] == '/' and (p == 0 or not s[p - 1].isAlphaNumeric):
+    position = text.find("10.", position)
+    if position < 0: return ""
+    var i = position + 3
+    while i < text.len and text[i].isDigit: inc i
+    if i - (position + 3) in 4 .. 9 and i < text.len and text[i] == '/' and (position == 0 or not text[position - 1].isAlphaNumeric):
       var e = i + 1
-      while e < s.len and s[e] notin {' ', '\t', '\n', '"', '\'', '<', '>', '?', '#'}: inc e
-      result = s[p ..< e].strip(leading = false, chars = {'.', ',', ';', ')', ']'}).toLowerAscii
-      if result.len > i - p + 1: return
-    p += 3
+      while e < text.len and text[e] notin {' ', '\t', '\n', '"', '\'', '<', '>', '?', '#'}: inc e
+      result = text[position ..< e].strip(leading = false, chars = {'.', ',', ';', ')', ']'}).toLowerAscii
+      if result.len > i - position + 1: return
+    position += 3
 
 func categoryFromFeed*(feedUrl, feedTitle: string): string =
   ## "https://rss.arxiv.org/rss/cs.SE+cs.PL" -> "cs.SE cs.PL"; "...query?search_query=cat:cs.SE" -> "cs.SE";
@@ -90,21 +90,21 @@ func categoryFromFeed*(feedUrl, feedTitle: string): string =
   elif "cat:" in low: tail = feedUrl[low.find("cat:") + 4 .. ^1]
   var cats: seq[string]
   var cur = ""
-  for c in tail & " ":
-    if c.isAlphaNumeric or c in {'.', '-'}: cur.add c
+  for character in tail & " ":
+    if character.isAlphaNumeric or character in {'.', '-'}: cur.add character
     else:
       if cur.len > 0 and cur.count('.') <= 1 and cur[0].isAlphaAscii: cats.add cur
       cur = ""
-      if c in {'/', '?', '&'}: break
+      if character in {'/', '?', '&'}: break
   if cats.len == 0 and " updates on arxiv" in feedTitle.toLowerAscii:
-    let t = feedTitle.splitWhitespace
-    if t.len > 0: cats.add t[0]
+    let titleWords = feedTitle.splitWhitespace
+    if titleWords.len > 0: cats.add titleWords[0]
   cats.join(" ")
 
-func splitAuthorNames*(s: string): seq[string] =
+func splitAuthorNames*(text: string): seq[string] =
   ## "Jane Smith, Bob Lee and C. D. Roe" -> three names; "Smith, Jane" style is not guessed at.
-  var t = s.replace(" and ", ",").replace(" & ", ",").replace(";", ",")
-  for part in t.split(','):
+  var normalized = text.replace(" and ", ",").replace(" & ", ",").replace(";", ",")
+  for part in normalized.split(','):
     let n = part.strip
     if n.len > 0 and n.len < 80: result.add n
 
@@ -112,17 +112,17 @@ func authorsOf*(author, body: string): seq[string] =
   ## The feed's author element if there is one, else an "Authors: ..." / "Author(s): ..." line of the text.
   if author.strip.len > 0: return splitAuthorNames(author)
   for line in body.splitLines:
-    let l = line.strip
+    let trimmed = line.strip
     for marker in ["Authors:", "Author(s):", "Author:"]:
-      if l.startsWith(marker): return splitAuthorNames(l[marker.len .. ^1])
+      if trimmed.startsWith(marker): return splitAuthorNames(trimmed[marker.len .. ^1])
 
 func isHalLink*(link: string): bool =
   ## A document page of HAL (hal.science, a portal such as inria.hal.science, or the old archives-ouvertes.fr).
   let low = link.toLowerAscii
-  let s = low.find("://")
-  if s < 0: return false
-  let e = low.find('/', s + 3)
-  let host = if e < 0: low[s + 3 .. ^1] else: low[s + 3 ..< e]
+  let text = low.find("://")
+  if text < 0: return false
+  let e = low.find('/', text + 3)
+  let host = if e < 0: low[text + 3 .. ^1] else: low[text + 3 ..< e]
   host.endsWith("hal.science") or host.endsWith("archives-ouvertes.fr")
 
 func halIdOf*(link: string): string =
@@ -139,8 +139,8 @@ func halIdOf*(link: string): string =
   if e == dash + 1: return ""                      # no digits after the dash
   if e < seg.len:                                  # an optional version "v<digits>" may follow, nothing else
     if seg[e] != 'v' or e + 1 >= seg.len: return ""
-    for c in seg[e + 1 .. ^1]:
-      if not c.isDigit: return ""
+    for character in seg[e + 1 .. ^1]:
+      if not character.isDigit: return ""
   seg[0 ..< e]
 
 func stripHalPrefix*(title, link: string): string =
@@ -175,15 +175,15 @@ func pdfUrlOf*(arxivId, doi, link, body: string): string =
     let code = doi[16 ..< min(doi.len, 20)]
     for (c, journal) in plos:
       if code == c: return "https://journals.plos.org/" & journal & "/article/file?id=" & doi & "&type=printable"
-  var p = 0
-  let bl = body.toLowerAscii
+  var position = 0
+  let bodyLower = body.toLowerAscii
   while true:
-    let e = bl.find(".pdf", p)
+    let e = bodyLower.find(".pdf", position)
     if e < 0: return ""
     var b = e
     while b > 0 and body[b - 1] notin {' ', '\t', '\n', '"', '\'', '<', '>', '('}: dec b
     if body[b ..< e + 4].startsWith("http"): return body[b ..< e + 4]
-    p = e + 4
+    position = e + 4
 
 func identityKey*(arxivId, doi, guid, link, title: string): string =
   ## What makes two entries the same paper: arXiv id, else DOI, else guid / link / title.
@@ -201,17 +201,17 @@ proc toPaper*(e: RawEntry, cfg: ScoreConfig, nowUnix: int64): tuple[key: string,
   if doi.len == 0 and arxivId.len == 0: doi = doiOf(e.body)      # a DOI in the text, only for non-arXiv entries
   # the paper's own categories (primary first) win; the feed it came from is only the fallback (daemon rows carry none)
   var cats: seq[string]
-  for c in e.categories:
-    if c.len > 0 and c notin cats: cats.add c
+  for character in e.categories:
+    if character.len > 0 and character notin cats: cats.add character
   let category = if cats.len > 0: cats.join(" ") else: categoryFromFeed(e.feedUrl, e.feedTitle)
-  var p = PaperItem(doi: doi, arxivId: arxivId, title: stripHalPrefix(e.title.splitWhitespace.join(" "), e.link), category: category,
+  var paper = PaperItem(doi: doi, arxivId: arxivId, title: stripHalPrefix(e.title.splitWhitespace.join(" "), e.link), category: category,
                        authors: authorsOf(e.author, e.body),
                        publishedAt: if e.published > 0: e.published else: nowUnix,
                        abstractRaw: cleanAbstract(e.body), pdfUrl: pdfUrlOf(arxivId, doi, e.link, e.body))
-  if p.pdfUrl.len == 0: p.pdfUrl = e.pdfUrl
-  p.gistSummary = gist(p.abstractRaw)
-  p.relevanceScore = scorePaper(cfg, p, nowUnix)
-  (identityKey(arxivId, doi, e.guid, e.link, p.title), p)
+  if paper.pdfUrl.len == 0: paper.pdfUrl = e.pdfUrl
+  paper.gistSummary = gist(paper.abstractRaw)
+  paper.relevanceScore = scorePaper(cfg, paper, nowUnix)
+  (identityKey(arxivId, doi, e.guid, e.link, paper.title), paper)
 
 # ---- storing ---------------------------------------------------------------------------------------------
 
@@ -281,44 +281,44 @@ proc addFeed*(db: Db, url, name: string): int64 =
   db.exec("UPDATE feeds SET name = ? WHERE url = ? AND name = ''", name, url)
   db.scalarInt("SELECT id FROM feeds WHERE url = ?", url)
 
-proc setFeedEnabled*(db: Db, id: int64, on: bool) = db.exec("UPDATE feeds SET enabled = ? WHERE id = ?", on, id)
+proc setFeedEnabled*(db: Db, id: int64, enabled: bool) = db.exec("UPDATE feeds SET enabled = ? WHERE id = ?", enabled, id)
 
 proc listFeeds*(db: Db): seq[Feed] =
-  for r in db.query("SELECT id, url, name, enabled FROM feeds ORDER BY id"):
-    result.add Feed(id: parseBiggestInt(r[0]), url: r[1], name: r[2], enabled: r[3] == "1")
+  for row in db.query("SELECT id, url, name, enabled FROM feeds ORDER BY id"):
+    result.add Feed(id: parseBiggestInt(row[0]), url: row[1], name: row[2], enabled: row[3] == "1")
 
 proc feedEntries*(db: Db): seq[FeedEntry] =
   ## The feeds the daemon is told about: OpenAlex addresses are not RSS, the program fetches them itself.
-  for f in db.listFeeds:
-    if not isOpenAlexUrl(f.url): result.add FeedEntry(url: f.url, name: f.name, enabled: f.enabled)
+  for feed in db.listFeeds:
+    if not isOpenAlexUrl(feed.url): result.add FeedEntry(url: feed.url, name: feed.name, enabled: feed.enabled)
 
 proc adoptDaemonFeeds*(db: Db, list: seq[FeedEntry], keepOn: seq[string] = @[]): bool =
   ## In daemon mode the daemon's list is authoritative: feeds it holds are added, enabled feeds it dropped are
   ## switched off (never deleted: their papers stay). `keepOn`: feeds the daemon has not been told about yet (new
   ## lines of feeds.txt); they stay on, the caller hands the daemon the full list. True if anything changed.
   var local: seq[Feed]                     # OpenAlex feeds are the program's own: the daemon neither holds nor drops them
-  for f in db.listFeeds:
-    if not isOpenAlexUrl(f.url): local.add f
+  for feed in db.listFeeds:
+    if not isOpenAlexUrl(feed.url): local.add feed
   let before = local
   var list = list
-  for f in local:
-    if f.enabled and f.url in keepOn: list.add FeedEntry(url: f.url, name: f.name, enabled: true)
+  for feed in local:
+    if feed.enabled and feed.url in keepOn: list.add FeedEntry(url: feed.url, name: feed.name, enabled: true)
   result = adoptFeedList(local, list,
-    urlOf = proc (f: Feed): string = f.url,
-    isEnabled = proc (f: Feed): bool = f.enabled,
-    setEnabled = proc (f: var Feed, on: bool) = f.enabled = on,
+    urlOf = proc (feed: Feed): string = feed.url,
+    isEnabled = proc (feed: Feed): bool = feed.enabled,
+    setEnabled = proc (feed: var Feed, enabled: bool) = feed.enabled = enabled,
     make = proc (url, name: string): Feed = Feed(url: url, name: name, enabled: true),
-    fillName = proc (f: var Feed, name: string): bool =
-      if f.name.len == 0 and name.len > 0: f.name = name; true else: false)
+    fillName = proc (feed: var Feed, name: string): bool =
+      if feed.name.len == 0 and name.len > 0: feed.name = name; true else: false)
   if not result: return
-  for f in local:
-    if f.id == 0:
-      discard db.addFeed(f.url, f.name)
+  for feed in local:
+    if feed.id == 0:
+      discard db.addFeed(feed.url, feed.name)
     else:
       for b in before:
-        if b.id == f.id and (b.enabled != f.enabled or b.name != f.name):
-          db.setFeedEnabled(f.id, f.enabled)
-          discard db.addFeed(f.url, f.name)
+        if b.id == feed.id and (b.enabled != feed.enabled or b.name != feed.name):
+          db.setFeedEnabled(feed.id, feed.enabled)
+          discard db.addFeed(feed.url, feed.name)
 
 func feedsFilePath*(dir: string): string = dir / "feeds.txt"
 
@@ -326,9 +326,9 @@ func parseFeedsFile*(text: string): seq[tuple[url, name: string]] =
   for raw in text.splitLines:
     let line = raw.strip
     if line.len == 0 or line[0] == '#': continue
-    let sp = line.find({' ', '\t'})
-    if sp < 0: result.add (line, "")
-    else: result.add (line[0 ..< sp], line[sp + 1 .. ^1].strip)
+    let space = line.find({' ', '\t'})
+    if space < 0: result.add (line, "")
+    else: result.add (line[0 ..< space], line[space + 1 .. ^1].strip)
 
 proc syncFeedsFile*(db: Db, path: string): seq[string] =
   ## Adds the feeds of feeds.txt that are not tracked yet (the file is created with examples on first run);
@@ -351,13 +351,13 @@ proc applyFeedList*(db: Db, rows: seq[FeedRow]): bool =
   ## follow the rows, addresses that are not in the list any more are removed. True if anything changed.
   let before = db.listFeeds
   var keep: seq[string]
-  for r in rows:
-    keep.add r.url
-    let id = db.addFeed(r.url, r.name)
-    db.exec("UPDATE feeds SET name = ? WHERE id = ?", r.name, id)
-    db.setFeedEnabled(id, r.enabled)
-  for f in before:
-    if f.url notin keep: db.removeFeed(f.url)
+  for row in rows:
+    keep.add row.url
+    let id = db.addFeed(row.url, row.name)
+    db.exec("UPDATE feeds SET name = ? WHERE id = ?", row.name, id)
+    db.setFeedEnabled(id, row.enabled)
+  for feed in before:
+    if feed.url notin keep: db.removeFeed(feed.url)
   result = db.listFeeds != before
 
 proc rewriteFeedsFile*(path: string, rows: seq[FeedRow]) =
@@ -366,12 +366,12 @@ proc rewriteFeedsFile*(path: string, rows: seq[FeedRow]) =
   var head: seq[string]
   if fileExists(path):
     for line in readFile(path).splitLines:
-      let l = line.strip
-      if l.len > 0 and l[0] != '#': break
+      let trimmed = line.strip
+      if trimmed.len > 0 and trimmed[0] != '#': break
       head.add line
   var text = head.join("\n")
   if text.len > 0 and not text.endsWith("\n"): text.add "\n"
-  for r in rows: text.add r.url & (if r.name.len > 0: " " & r.name else: "") & "\n"
+  for row in rows: text.add row.url & (if row.name.len > 0: " " & row.name else: "") & "\n"
   createDir(parentDir(path))
   writeFile(path, text)
 
@@ -379,11 +379,11 @@ proc rewriteFeedsFile*(path: string, rows: seq[FeedRow]) =
 
 
 proc toEntries*(items: seq[fc.FeedItem], feedUrl: string): seq[RawEntry] =
-  for it in items:
-    result.add RawEntry(guid: it.guid, title: it.title, link: it.link, feedUrl: feedUrl, feedTitle: it.feedTitle,
-                        body: if it.body.len > 0: it.body else: it.summary, author: it.author,
-                        categories: it.categories,
-                        published: if it.publishedTime.toUnix > 0: it.publishedTime.toUnix else: 0)
+  for item in items:
+    result.add RawEntry(guid: item.guid, title: item.title, link: item.link, feedUrl: feedUrl, feedTitle: item.feedTitle,
+                        body: if item.body.len > 0: item.body else: item.summary, author: item.author,
+                        categories: item.categories,
+                        published: if item.publishedTime.toUnix > 0: item.publishedTime.toUnix else: 0)
 
 # ---- OpenAlex feeds ------------------------------------------------------------------------------------
 
@@ -394,18 +394,18 @@ func toRaw(e: OaEntry, feedUrl: string, nowUnix: int64): RawEntry =
            categories: e.categories, feedUrl: feedUrl, feedTitle: openalex.feedTitle(feedUrl),
            published: if e.published > 0: min(e.published, nowUnix) else: 0)      # future dates (embargoes) count as now
 
-proc fetchOpenAlex(db: Db, session: HttpSession, cfg: ScoreConfig, watched: seq[Topic], f: Feed, apiKey: string,
+proc fetchOpenAlex(db: Db, session: HttpSession, cfg: ScoreConfig, watched: seq[Topic], feed: Feed, apiKey: string,
                    timeoutMs: int, restSec: int): tuple[asked: bool, added: int] =
   ## One OpenAlex feed, unless it was asked less than `restSec` ago.
   let now = getTime().toUnix
-  let metaKey = "openalex_at:" & f.url
+  let metaKey = "openalex_at:" & feed.url
   let last = try: parseBiggestInt(db.getMeta(metaKey)) except ValueError: 0'i64
   if now - last < restSec: return
-  let resp = httpGet(session, requestUrl(f.url, apiKey), timeoutMs)
+  let resp = httpGet(session, requestUrl(feed.url, apiKey), timeoutMs)
   if resp.statusCode == 429: raise newException(IOError, "OpenAlex: daily limit reached (a free key in config.json lifts it)")
   if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
   var entries: seq[RawEntry]
-  for e in parseWorks(resp.body): entries.add toRaw(e, f.url, now)
+  for e in parseWorks(resp.body): entries.add toRaw(e, feed.url, now)
   result = (true, storeEntries(db, cfg, entries, watched))
   db.setMeta(metaKey, $now)
 
@@ -439,8 +439,8 @@ proc installFeedCheck*(openAlexKey: string) =
   customFeedCheck = checkOpenAlex
 
 func hasOpenAlexFeeds*(feeds: seq[Feed]): bool =
-  for f in feeds:
-    if f.enabled and isOpenAlexUrl(f.url): return true
+  for feed in feeds:
+    if feed.enabled and isOpenAlexUrl(feed.url): return true
 
 const
   FetchWorkers = 6
@@ -452,11 +452,11 @@ proc fetchRssFeeds(db: Db, cfg: ScoreConfig, watched: seq[Topic], feeds: seq[Fee
   ## same host, conditional GET, an unchanged body is not parsed again); stored here, one after the other, with `db`.
   var byUrl = initTable[string, Feed]()
   var urls, allUrls: seq[string]
-  for f in feeds:
-    allUrls.add f.url
-    if not f.enabled or isOpenAlexUrl(f.url): continue
-    byUrl[f.url] = f
-    urls.add f.url
+  for feed in feeds:
+    allUrls.add feed.url
+    if not feed.enabled or isOpenAlexUrl(feed.url): continue
+    byUrl[feed.url] = feed
+    urls.add feed.url
   if urls.len == 0: return
   report.fetched += urls.len
   var states = if stateFile.len > 0: loadFeedStates(stateFile) else: initTable[string, fc.FeedState]()
@@ -486,19 +486,19 @@ proc fetchRssFeeds(db: Db, cfg: ScoreConfig, watched: seq[Topic], feeds: seq[Fee
       if report.firstError.len == 0: report.firstError = "fetch did not finish in time"
       return
     sleep(50)
-  for r in got:
-    if not byUrl.hasKey(r.url): continue
-    let f = byUrl[r.url]
-    states[r.url] = r.newState
+  for row in got:
+    if not byUrl.hasKey(row.url): continue
+    let feed = byUrl[row.url]
+    states[row.url] = row.newState
     try:
-      if not r.ok:
-        raise newException(IOError, if r.error.len > 0: r.error else: "not a feed")
-      if r.items.len > 0:       # none: unchanged since the last poll (304 or identical body), the repository has it
-        report.added += storeEntries(db, cfg, toEntries(r.items, f.url), watched)
+      if not row.ok:
+        raise newException(IOError, if row.error.len > 0: row.error else: "not a feed")
+      if row.items.len > 0:       # none: unchanged since the last poll (304 or identical body), the repository has it
+        report.added += storeEntries(db, cfg, toEntries(row.items, feed.url), watched)
     except CatchableError as e:
       inc report.failed
       if report.firstError.len == 0:
-        report.firstError = (if f.name.len > 0: f.name else: f.url) & ": " & e.msg.splitLines()[0]
+        report.firstError = (if feed.name.len > 0: feed.name else: feed.url) & ": " & e.msg.splitLines()[0]
   if stateFile.len > 0:
     try: saveFeedStates(pruneFeedStates(states, allUrls), stateFile)
     except CatchableError: discard   # only a cache
@@ -518,21 +518,21 @@ proc fetchAll*(db: Db, cfg: ScoreConfig, watched: seq[Topic] = @[], timeoutMs = 
   var session: HttpSession
   try:
     var oaCount = 0
-    for f in feeds:
-      if f.enabled and isOpenAlexUrl(f.url): inc oaCount
+    for feed in feeds:
+      if feed.enabled and isOpenAlexUrl(feed.url): inc oaCount
     if oaCount == 0: return
     session = openSession(appInfo().userAgent, "")
     let restSec = openalex.everySec(oaCount, openAlexKey.len > 0)
-    for f in feeds:
-      if not f.enabled or not isOpenAlexUrl(f.url): continue
+    for feed in feeds:
+      if not feed.enabled or not isOpenAlexUrl(feed.url): continue
       try:
-        let r = fetchOpenAlex(db, session, cfg, watched, f, openAlexKey, timeoutMs, restSec)
-        if r.asked: inc result.fetched
-        result.added += r.added
+        let row = fetchOpenAlex(db, session, cfg, watched, feed, openAlexKey, timeoutMs, restSec)
+        if row.asked: inc result.fetched
+        result.added += row.added
       except CatchableError as e:
         inc result.failed
         if result.firstError.len == 0:
-          result.firstError = (if f.name.len > 0: f.name else: f.url) & ": " & e.msg.splitLines()[0]
+          result.firstError = (if feed.name.len > 0: feed.name else: feed.url) & ": " & e.msg.splitLines()[0]
   except CatchableError as e:
     result.failed = max(result.failed, 1)
     if result.firstError.len == 0: result.firstError = e.msg.splitLines()[0]

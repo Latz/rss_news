@@ -7,19 +7,19 @@ setAppInfo(AppInfo(name: "PaperRadar", dataDirName: "PaperRadar", dbFileName: "p
 
 suite "vault paths":
   test "layout year/category/id_slug.pdf":
-    let p = PaperItem(arxivId: "2410.01234", title: "Incremental Static Analysis: Regions!", category: "cs.SE cs.PL",
+    let paper = PaperItem(arxivId: "2410.01234", title: "Incremental Static Analysis: Regions!", category: "cs.SE cs.PL",
                       publishedAt: 1_800_000_000)
-    check vaultPath("V", p).replace('\\', '/') == "V/2027/cs.SE/2410.01234_incremental-static-analysis-regions.pdf"
+    check vaultPath("V", paper).replace('\\', '/') == "V/2027/cs.SE/2410.01234_incremental-static-analysis-regions.pdf"
   test "doi and fallback names":
     check fileStem(PaperItem(doi: "10.1145/3600062", title: "A B")) == "10.1145_3600062_a-b"
     check fileStem(PaperItem(id: 42, title: "")) == "p42"
     check fileStem(PaperItem(arxivId: "hep-th/9901001", title: "x")) == "hep-th_9901001_x"
   test "no category or date":
-    let p = PaperItem(arxivId: "2410.01234", title: "t")
-    check vaultPath("V", p).replace('\\', '/') == "V/unknown/uncategorized/2410.01234_t.pdf"
+    let paper = PaperItem(arxivId: "2410.01234", title: "t")
+    check vaultPath("V", paper).replace('\\', '/') == "V/unknown/uncategorized/2410.01234_t.pdf"
   test "hostile feed values stay inside the vault":
-    let p = PaperItem(arxivId: "..\\..\\evil", title: "../../x", category: "../../etc", publishedAt: 1_800_000_000)
-    let path = vaultPath("V", p).replace('\\', '/')
+    let paper = PaperItem(arxivId: "..\\..\\evil", title: "../../x", category: "../../etc", publishedAt: 1_800_000_000)
+    let path = vaultPath("V", paper).replace('\\', '/')
     check path.startsWith("V/2027/")
     check ".." notin path.split('/')
     check path.count('/') == 3

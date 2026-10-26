@@ -10,22 +10,22 @@ const
   ReservedNames = ["con", "prn", "aux", "nul", "com1", "com2", "com3", "com4", "com5", "com6", "com7", "com8", "com9",
                    "lpt1", "lpt2", "lpt3", "lpt4", "lpt5", "lpt6", "lpt7", "lpt8", "lpt9"]
 
-func safePart*(s: string): string =
+func safePart*(text: string): string =
   ## Letters, digits, '.', '-', '_' only (everything else becomes '_'); no leading or trailing dots; never
   ## empty, never a reserved device name.
-  for c in s:
-    result.add (if c in {'a'..'z', 'A'..'Z', '0'..'9', '.', '-', '_'}: c else: '_')
+  for character in text:
+    result.add (if character in {'a'..'z', 'A'..'Z', '0'..'9', '.', '-', '_'}: character else: '_')
   result = result.strip(chars = {'.'})
   if result.len == 0 or result.toLowerAscii in ReservedNames: result = "_" & result
 
 func slug*(title: string, maxLen = MaxSlug): string =
   ## "Incremental Static Analysis: Regions!" -> "incremental-static-analysis-regions"
   var pendingDash = false
-  for c in title.toLowerAscii:
-    if c in {'a'..'z', '0'..'9'}:
+  for character in title.toLowerAscii:
+    if character in {'a'..'z', '0'..'9'}:
       if pendingDash and result.len > 0: result.add '-'
       pendingDash = false
-      result.add c
+      result.add character
       if result.len >= maxLen: break
     else:
       pendingDash = true
@@ -34,17 +34,17 @@ func vaultRoot*(configured: string, home: string): string =
   ## The configured folder, else `<home>\Documents\PaperVault`.
   if configured.len > 0: configured else: home / "Documents" / "PaperVault"
 
-func fileStem*(p: PaperItem): string =
+func fileStem*(paper: PaperItem): string =
   let id =
-    if p.arxivId.len > 0: safePart(p.arxivId)
-    elif p.doi.len > 0: safePart(p.doi)
-    else: "p" & $p.id
-  let s = slug(p.title)
-  if s.len > 0: id & "_" & s else: id
+    if paper.arxivId.len > 0: safePart(paper.arxivId)
+    elif paper.doi.len > 0: safePart(paper.doi)
+    else: "p" & $paper.id
+  let slugged = slug(paper.title)
+  if slugged.len > 0: id & "_" & slugged else: id
 
-func vaultPath*(root: string, p: PaperItem): string =
+func vaultPath*(root: string, paper: PaperItem): string =
   ## Target file of `p`'s PDF. Year = publication year (UTC), category = the first one ("uncategorized" if none).
-  let year = if p.publishedAt > 0: $civilFromUnix(p.publishedAt).year else: "unknown"
-  let sp = p.category.find(' ')
-  let cat = if sp < 0: p.category else: p.category[0 ..< sp]
-  root / year / (if cat.len > 0: safePart(cat) else: "uncategorized") / (fileStem(p) & ".pdf")
+  let year = if paper.publishedAt > 0: $civilFromUnix(paper.publishedAt).year else: "unknown"
+  let space = paper.category.find(' ')
+  let cat = if space < 0: paper.category else: paper.category[0 ..< space]
+  root / year / (if cat.len > 0: safePart(cat) else: "uncategorized") / (fileStem(paper) & ".pdf")
