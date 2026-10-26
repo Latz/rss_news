@@ -41,96 +41,96 @@ type
 
 proc initFeedEditor*(feeds: seq[FeedRow], userAgent: string, texts = defaultFeedTexts()): FeedEditor =
   result = FeedEditor(original: feeds, newUrl: toBuffer("", FieldCapacity), userAgent: userAgent, texts: texts, optionsOpen: -1)
-  for f in feeds:
-    result.rows.add EditRow(enabled: f.enabled, name: toBuffer(f.name, FieldCapacity),
-                            url: toBuffer(f.url, FieldCapacity), category: f.category,
-                            refreshMinutes: f.refreshMinutes, weight: f.weight)
+  for feed in feeds:
+    result.rows.add EditRow(enabled: feed.enabled, name: toBuffer(feed.name, FieldCapacity),
+                            url: toBuffer(feed.url, FieldCapacity), category: feed.category,
+                            refreshMinutes: feed.refreshMinutes, weight: feed.weight)
 
-proc current(ed: FeedEditor): seq[FeedRow] =
-  for r in ed.rows:
-    result.add FeedRow(url: fromBuffer(r.url), name: fromBuffer(r.name), category: r.category, enabled: r.enabled,
-                       refreshMinutes: r.refreshMinutes, weight: r.weight)
+proc current(editor: FeedEditor): seq[FeedRow] =
+  for row in editor.rows:
+    result.add FeedRow(url: fromBuffer(row.url), name: fromBuffer(row.name), category: row.category, enabled: row.enabled,
+                       refreshMinutes: row.refreshMinutes, weight: row.weight)
 
-proc result*(ed: FeedEditor): seq[FeedRow] = cleanFeedRows(ed.current)
+proc result*(editor: FeedEditor): seq[FeedRow] = cleanFeedRows(editor.current)
   ## The list to save.
 
-proc changed*(ed: FeedEditor): bool = ed.result != cleanFeedRows(ed.original)
+proc changed*(editor: FeedEditor): bool = editor.result != cleanFeedRows(editor.original)
 
-proc addableUrl(ed: FeedEditor, url: string): bool =
+proc addableUrl(editor: FeedEditor, url: string): bool =
   ## Form and duplicate check (no network): a valid http(s) address that is not in the list yet.
-  let before = cleanFeedRows(ed.current).len
-  var candidate = ed.current
+  let before = cleanFeedRows(editor.current).len
+  var candidate = editor.current
   candidate.add FeedRow(url: url, enabled: true)
   cleanFeedRows(candidate).len > before
 
-proc finishAdd(ed: FeedEditor, url: string) =
+proc finishAdd(editor: FeedEditor, url: string) =
   ## Runs after the "checking" frame is on screen: the request blocks. Only a feed that answers and parses is added,
   ## named after the feed's own title when it has one.
   let previousCursor = SetCursor(LoadCursorW(HINSTANCE(0), IDC_WAIT))
-  let outcome = checkFeed(url, CheckTimeoutSec, ed.userAgent, "")
+  let outcome = checkFeed(url, CheckTimeoutSec, editor.userAgent, "")
   discard SetCursor(previousCursor)
-  let problem = feedCheckMessage(outcome.status, ed.texts)
+  let problem = feedCheckMessage(outcome.status, editor.texts)
   if problem.len > 0:
-    ed.status = problem
-    if ed.onProblem != nil:
-      ed.status = ""
-      ed.onProblem(ed.texts.notAdded, problem, url)   # not just the status line: it must not be overlooked
+    editor.status = problem
+    if editor.onProblem != nil:
+      editor.status = ""
+      editor.onProblem(editor.texts.notAdded, problem, url)   # not just the status line: it must not be overlooked
     return
-  let before = cleanFeedRows(ed.current).len
-  var candidate = ed.current
+  let before = cleanFeedRows(editor.current).len
+  var candidate = editor.current
   candidate.add FeedRow(url: url, name: outcome.title.splitWhitespace().join(" "), enabled: true)
   let cleaned = cleanFeedRows(candidate)
   if cleaned.len <= before:   # not addable after all (e.g. a duplicate)
-    ed.status = ed.texts.invalidOrDuplicate
+    editor.status = editor.texts.invalidOrDuplicate
     return
   let added = cleaned[^1]
-  ed.rows.insert(EditRow(enabled: true, name: toBuffer(added.name, FieldCapacity), url: toBuffer(added.url, FieldCapacity)), 0)
-  ed.newUrl = toBuffer("", FieldCapacity)
-  ed.status = ed.texts.found.replace("{0}", added.name)
+  editor.rows.insert(EditRow(enabled: true, name: toBuffer(added.name, FieldCapacity), url: toBuffer(added.url, FieldCapacity)), 0)
+  editor.newUrl = toBuffer("", FieldCapacity)
+  editor.status = editor.texts.found.replace("{0}", added.name)
 
-proc addFeed(ed: FeedEditor, dialog: GlassDialog) =
-  let url = fromBuffer(ed.newUrl).strip()
+proc addFeed(editor: FeedEditor, dialog: GlassDialog) =
+  let url = fromBuffer(editor.newUrl).strip()
   if url.len == 0: return
-  if not ed.addableUrl(url):
-    ed.status = ed.texts.invalidOrDuplicate
+  if not editor.addableUrl(url):
+    editor.status = editor.texts.invalidOrDuplicate
     return
-  ed.status = ed.texts.checking
-  dialog.runAfterFrame(proc () = ed.finishAdd(url))   # show the status text before the request blocks
+  editor.status = editor.texts.checking
+  dialog.runAfterFrame(proc () = editor.finishAdd(url))   # show the status text before the request blocks
 
-proc draw*(ed: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
+proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
   ## The list and the add card inside the rectangle (dialog coordinates).
   let listHeight = h - AddCardHeight - 8
   let urlX = 46 + NameWidth + 8
-  let buttons = if ed.showOptions: 2 else: 1
+  let buttons = if editor.showOptions: 2 else: 1
   let urlWidth = w - 12 - ScrollbarRoom - urlX - buttons.float32 * (DeleteWidth + 8)
   if beginList("##feedlist", x, y, w, listHeight):
     var removeIndex = -1
     var rowY = 6'f32
-    for index in 0 ..< ed.rows.len:
-      cursor(8, rowY); discard checkbox("##on" & $index, ed.rows[index].enabled)
-      cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, ed.rows[index].name)
-      cursor(urlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, ed.rows[index].url)
+    for index in 0 ..< editor.rows.len:
+      cursor(8, rowY); discard checkbox("##on" & $index, editor.rows[index].enabled)
+      cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, editor.rows[index].name)
+      cursor(urlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, editor.rows[index].url)
       cursor(urlX + urlWidth + 8, rowY)
       if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
-      if ed.showOptions:
+      if editor.showOptions:
         cursor(urlX + urlWidth + 8 + DeleteWidth + 8, rowY)
-        if button("...##opt" & $index, DeleteWidth, 0): ed.optionsOpen = if ed.optionsOpen == index: -1 else: index
+        if button("...##opt" & $index, DeleteWidth, 0): editor.optionsOpen = if editor.optionsOpen == index: -1 else: index
       rowY += RowHeight
-      if ed.showOptions and ed.optionsOpen == index:
-        cursor(46, rowY + 5); textMuted(ed.texts.minutesLabel)
-        cursor(46 + 250, rowY); itemWidth(110); discard spin("##min" & $index, ed.rows[index].refreshMinutes, 0, 1440)
-        cursor(46 + 250 + 130, rowY + 5); textMuted(ed.texts.weightLabel)
-        cursor(46 + 250 + 130 + 70, rowY); itemWidth(110); discard spin("##weight" & $index, ed.rows[index].weight, -2, 2)
+      if editor.showOptions and editor.optionsOpen == index:
+        cursor(46, rowY + 5); textMuted(editor.texts.minutesLabel)
+        cursor(46 + 250, rowY); itemWidth(110); discard spin("##min" & $index, editor.rows[index].refreshMinutes, 0, 1440)
+        cursor(46 + 250 + 130, rowY + 5); textMuted(editor.texts.weightLabel)
+        cursor(46 + 250 + 130 + 70, rowY); itemWidth(110); discard spin("##weight" & $index, editor.rows[index].weight, -2, 2)
         rowY += RowHeight
-    if ed.rows.len == 0:
-      cursor(10, 10); textMuted(ed.texts.noFeeds)
+    if editor.rows.len == 0:
+      cursor(10, 10); textMuted(editor.texts.noFeeds)
     if removeIndex >= 0:   # after the loop: the rows were still being drawn
-      ed.rows.delete(removeIndex)
-      ed.optionsOpen = -1
+      editor.rows.delete(removeIndex)
+      editor.optionsOpen = -1
   endCard()
   if beginCard("##addfeed", x, y + listHeight + 8, w, AddCardHeight):
-    cursor(14, 12); itemWidth(w - 28 - 8 - 120); discard input("##newurl", ed.newUrl)
+    cursor(14, 12); itemWidth(w - 28 - 8 - 120); discard input("##newurl", editor.newUrl)
     cursor(w - 14 - 120, 12)
-    if button(ed.texts.add, 120, 0): ed.addFeed(dialog)
-    cursor(14, 44); help(ed.texts.addHelp, w - 28)
+    if button(editor.texts.add, 120, 0): editor.addFeed(dialog)
+    cursor(14, 44); help(editor.texts.addHelp, w - 28)
   endCard()

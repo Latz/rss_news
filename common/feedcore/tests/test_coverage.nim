@@ -19,9 +19,9 @@ proc collect(notify: NotifyProc = nil, context = 0, urls: seq[string]): Table[st
   check fetchAllAsync(urls, initTable[string, FeedState](), initHashSet[string](), policy(), notify, context)
   let until = getMonoTime() + initDuration(seconds = 15)
   while getMonoTime() < until:
-    let r = pollResults()
-    if r.ready:
-      for fr in r.results: result[fr.url] = fr
+    let polled = pollResults()
+    if polled.ready:
+      for feedResult in polled.results: result[feedResult.url] = feedResult
       return
     sleep(20)
   fail()
@@ -33,20 +33,20 @@ proc rss(items: string): string =
 suite "fetch: remaining status branches":
   test "an unexpected status (418) is an error at the base interval":
     let url = base & "/418"
-    let r = collect(urls = @[url])[url]
-    check not r.ok
-    check r.error == "HTTP 418"
-    check r.newState.consecutiveErrorCount == 1
-    check r.newState.nextEligibleCheck - r.newState.lastCheckedAt == initDuration(seconds = 900)
+    let fetched = collect(urls = @[url])[url]
+    check not fetched.ok
+    check fetched.error == "HTTP 418"
+    check fetched.newState.consecutiveErrorCount == 1
+    check fetched.newState.nextEligibleCheck - fetched.newState.lastCheckedAt == initDuration(seconds = 900)
 
   test "410 counts like 404 and disables the feed at the threshold":
     let url = base & "/410"
-    let r = collect(urls = @[url])[url]
-    check r.error == "HTTP 410"
-    check r.newState.consecutive404Count == 1
-    check not r.newState.disabled
+    let fetched = collect(urls = @[url])[url]
+    check fetched.error == "HTTP 410"
+    check fetched.newState.consecutive404Count == 1
+    check not fetched.newState.disabled
     var states = initTable[string, FeedState]()
-    states[url] = r.newState
+    states[url] = fetched.newState
     check fetchAllAsync(@[url], states, initHashSet[string](), policy())
     let until = getMonoTime() + initDuration(seconds = 15)
     while getMonoTime() < until:
@@ -59,26 +59,26 @@ suite "fetch: remaining status branches":
 
   test "a Retry-After date far in the future is capped at the error maximum":
     let url = base & "/retrydate"
-    let r = collect(urls = @[url])[url]
-    check not r.ok
-    check r.newState.nextEligibleCheck - r.newState.lastCheckedAt == initDuration(seconds = MaxErrorBackoffSec)
+    let fetched = collect(urls = @[url])[url]
+    check not fetched.ok
+    check fetched.newState.nextEligibleCheck - fetched.newState.lastCheckedAt == initDuration(seconds = MaxErrorBackoffSec)
 
   test "a JSON Feed is fetched, parsed and stamped like an RSS feed":
     let url = base & "/feed.json"
-    let r = collect(urls = @[url])[url]
-    check r.ok
-    check r.items.len == 1
-    check r.items[0].title == "Schön"
-    check r.items[0].feedTitle == "JSON Channel"
-    check r.items[0].feedUrl == url
+    let fetched = collect(urls = @[url])[url]
+    check fetched.ok
+    check fetched.items.len == 1
+    check fetched.items[0].title == "Schön"
+    check fetched.items[0].feedTitle == "JSON Channel"
+    check fetched.items[0].feedUrl == url
     check checkFeed(url, 5, "Cov/1.0", "").title == "JSON Channel"
 
   test "a Retry-After in seconds is honoured when above the interval":
     let url = base & "/429"
-    let r = collect(urls = @[url])[url]
-    check not r.ok
+    let fetched = collect(urls = @[url])[url]
+    check not fetched.ok
     # 120 s < the 900 s interval, so the interval is the floor
-    check r.newState.nextEligibleCheck - r.newState.lastCheckedAt == initDuration(seconds = 900)
+    check fetched.newState.nextEligibleCheck - fetched.newState.lastCheckedAt == initDuration(seconds = 900)
 
 var notifiedWith: Atomic[int]
 
@@ -106,24 +106,24 @@ suite "fetch: notification and one-off check":
     let url = base & "/ok.rss"
     states[url] = defaultFeedState()
     states[url].nextEligibleCheck = getTime() + initDuration(hours = 5)
-    var p = policy()
-    p.bypassSchedule = false
-    check fetchAllAsync(@[url], states, initHashSet[string](), p)
+    var fetchPolicy = policy()
+    fetchPolicy.bypassSchedule = false
+    check fetchAllAsync(@[url], states, initHashSet[string](), fetchPolicy)
     let until = getMonoTime() + initDuration(seconds = 15)
     var answered = false
     while getMonoTime() < until:
-      let r = pollResults()
-      if r.ready:
-        check r.results.len == 0
+      let polled = pollResults()
+      if polled.ready:
+        check polled.results.len == 0
         answered = true
         break
       sleep(20)
     check answered
 
   test "checkFeed reports OK with the channel title":
-    let r = checkFeed(base & "/ok.rss", 5, "Cov/1.0", "")
-    check r.status == "OK"
-    check r.title == "Test Channel"
+    let checked = checkFeed(base & "/ok.rss", 5, "Cov/1.0", "")
+    check checked.status == "OK"
+    check checked.title == "Test Channel"
 
   test "checkFeed names an HTTP status, a non-feed and a refused connection":
     check checkFeed(base & "/nothing-here", 5, "Cov/1.0", "").status.startsWith("404")
@@ -176,12 +176,12 @@ suite "XML repair (preRepairXml)":
 suite "full content cut":
   test "an over-long body is cut on a UTF-8 boundary":
     let text = "a" & "ä".repeat(1000)   # byte 1200 falls inside a two-byte character
-    let r = parseFeed(rss("<item><title>x</title><link>http://x/c</link><content:encoded>" & text &
+    let parsed = parseFeed(rss("<item><title>x</title><link>http://x/c</link><content:encoded>" & text &
                           "</content:encoded></item>"))
-    check r.ok
-    check r.items[0].body.len <= MaxBodyBytes
-    check r.items[0].body.len > MaxBodyBytes - 4
-    check validateUtf8(r.items[0].body) == -1
+    check parsed.ok
+    check parsed.items[0].body.len <= MaxBodyBytes
+    check parsed.items[0].body.len > MaxBodyBytes - 4
+    check validateUtf8(parsed.items[0].body) == -1
 
 suite "charset: UTF-16":
   test "a surrogate pair becomes one 4-byte character":

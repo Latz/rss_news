@@ -50,46 +50,46 @@ proc newBackend(token: string): AutoBackend =
   result.pingEveryMs = 0
 
 block bad_token:
-  let b = newBackend("wrong")
-  b.start()
-  check b.mode == fmBuiltin, "a rejected token must not switch to daemon mode"
-  check "token" in b.statusText, "the status names the reason: " & b.statusText
+  let backend = newBackend("wrong")
+  backend.start()
+  check backend.mode == fmBuiltin, "a rejected token must not switch to daemon mode"
+  check "token" in backend.statusText, "the status names the reason: " & backend.statusText
 
 block pull_and_ack:
-  let b = newBackend("good")
-  b.start()
-  check b.mode == fmDaemon, "remote daemon engaged"
-  check b.statusText.startsWith("External feed daemon active"), "status text: " & b.statusText
-  let p = b.pollForNew()
-  check p.newData and p.upTo == 2, "articles pulled up to id 2"
-  let rows = b.takeRemoteArticles()
+  let backend = newBackend("good")
+  backend.start()
+  check backend.mode == fmDaemon, "remote daemon engaged"
+  check backend.statusText.startsWith("External feed daemon active"), "status text: " & backend.statusText
+  let polled = backend.pollForNew()
+  check polled.newData and polled.upTo == 2, "articles pulled up to id 2"
+  let rows = backend.takeRemoteArticles()
   check rows.len == 2 and rows[0].title == "One" and rows[1].rowid == 2 and rows[1].publishedAt == 2000,
         "both articles arrive with their fields"
-  check b.takeRemoteArticles().len == 0, "taken once"
-  b.acknowledge(p.upTo)
+  check backend.takeRemoteArticles().len == 0, "taken once"
+  backend.acknowledge(polled.upTo)
   check acked == 2, "ack reached the server"
-  check not b.pollForNew().newData, "nothing new after the cursor"
+  check not backend.pollForNew().newData, "nothing new after the cursor"
 
 block server_gone:
-  let b = newBackend("good")
-  b.start()
-  check b.mode == fmDaemon, "engaged before the outage"
+  let backend = newBackend("good")
+  backend.start()
+  check backend.mode == fmDaemon, "engaged before the outage"
   serverUp = false
-  for _ in 1 .. 3: discard b.pollForNew()
-  check b.mode == fmBuiltin, "falls back to built-in fetching when the server is gone"
+  for _ in 1 .. 3: discard backend.pollForNew()
+  check backend.mode == fmBuiltin, "falls back to built-in fetching when the server is gone"
   serverUp = true
 
 block refresh_reconnects:
-  let b = newBackend("good")
-  b.pingEveryMs = 3_600_000            # the timed retry must not be what reconnects here
+  let backend = newBackend("good")
+  backend.pingEveryMs = 3_600_000            # the timed retry must not be what reconnects here
   serverUp = false
-  b.start()
-  check b.mode == fmBuiltin, "server down at start: built-in fetching"
+  backend.start()
+  check backend.mode == fmBuiltin, "server down at start: built-in fetching"
   serverUp = true
-  discard b.pollForNew()
-  check b.mode == fmBuiltin, "no retry before the ping interval"
-  b.refreshNow()
-  discard b.pollForNew()
-  check b.mode == fmDaemon, "a manual refresh looks for the daemon right away"
+  discard backend.pollForNew()
+  check backend.mode == fmBuiltin, "no retry before the ping interval"
+  backend.refreshNow()
+  discard backend.pollForNew()
+  check backend.mode == fmDaemon, "a manual refresh looks for the daemon right away"
 
 if failures == 0: echo "all ok" else: quit(1)

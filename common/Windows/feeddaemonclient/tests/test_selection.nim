@@ -40,22 +40,22 @@ type Probe = ref object
   applied: seq[FeedEntry]
   saved: seq[FeedEntry]
 
-proc newAuto(p: Probe, setting: DaemonSetting): AutoBackend =
+proc newAuto(probe: Probe, setting: DaemonSetting): AutoBackend =
   var hooks: BuiltinHooks
-  hooks.begin = proc() = inc p.began
-  hooks.stop = proc() = inc p.stopped
-  hooks.applyFeeds = proc(l: seq[FeedEntry]) = p.applied = l
+  hooks.begin = proc() = inc probe.began
+  hooks.stop = proc() = inc probe.stopped
+  hooks.applyFeeds = proc(feeds: seq[FeedEntry]) = probe.applied = feeds
   let own = @[FeedEntry(url: urlA, name: "A", enabled: true), FeedEntry(url: "http://off.example/x", name: "Off", enabled: false)]
-  p.saved = own
+  probe.saved = own
   var cfg = AutoConfig(appId: "testapp", workDir: workDir, intervalMinutes: 15, maxAgeDays: 14, setting: setting)
-  cfg.loadFeeds = proc(): seq[FeedEntry] = p.saved
-  cfg.saveFeeds = proc(l: seq[FeedEntry]) = p.saved = l
+  cfg.loadFeeds = proc(): seq[FeedEntry] = probe.saved
+  cfg.saveFeeds = proc(feeds: seq[FeedEntry]) = probe.saved = feeds
   result = newAutoBackend(cfg, hooks)
 
-proc pollUntil(a: AutoBackend, what: string, cond: proc(r: PollResult): bool): bool =
+proc pollUntil(autoBackend: AutoBackend, what: string, cond: proc(pollResult: PollResult): bool): bool =
   for i in 0 ..< 150:
-    let r = a.pollForNew()
-    if cond(r): return true
+    let pollResult = autoBackend.pollForNew()
+    if cond(pollResult): return true
     sleep(100)
   echo "TIMEOUT waiting for ", what
   false

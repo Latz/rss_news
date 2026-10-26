@@ -72,8 +72,8 @@ proc renderFrame(dialog: GlassDialog) =
                                  cast[pointer](swapChainOf(dialog.gpu)), FontPath, 17, 14.5)
     if cast[pointer](dialog.bridge) == nil:
       releaseGpu(dialog.gpu); dialog.closing = true; return
-    let p = dialog.palette
-    dialog.bridge.setStyle(p.bg, p.text, p.muted, p.accent, p.hot, p.dark, max(p.tintAlpha, DialogTintAlpha))
+    let currentPalette = dialog.palette
+    dialog.bridge.setStyle(currentPalette.bg, currentPalette.text, currentPalette.muted, currentPalette.accent, currentPalette.hot, currentPalette.dark, max(currentPalette.tintAlpha, DialogTintAlpha))
     dialog.ready = true
   dialog.bridge.beginFrame(dialog.width, dialog.height)
   if titleBar(dialog.title) or escapePressed(): dialog.closing = true

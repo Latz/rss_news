@@ -34,9 +34,9 @@ proc serve(server: Socket) {.thread.} =
       try:
         var request = ""
         while not request.endsWith("\r\n\r\n"):
-          let c = client.recv(1, timeout = 2000)
-          if c.len == 0: break
-          request.add c
+          let received = client.recv(1, timeout = 2000)
+          if received.len == 0: break
+          request.add received
         let target = request.splitLines()[0].splitWhitespace()[1]
         withLock seenLock: seenPaths.add target
         var path = target
@@ -108,24 +108,24 @@ suite "winhttp.httpGet / httpRequest against a local server":
     closeSession(session)
 
   test "a plain 200 returns the body":
-    let r = httpGet(session, baseUrl & "/feed", 5000)
-    check r.statusCode == 200
-    check r.body == "<rss/>"
-    check r.permanentUrl == ""
+    let response = httpGet(session, baseUrl & "/feed", 5000)
+    check response.statusCode == 200
+    check response.body == "<rss/>"
+    check response.permanentUrl == ""
 
   test "a 301 is followed and reported as the permanent URL":
-    let r = httpGet(session, baseUrl & "/moved", 5000)
-    check r.statusCode == 200
-    check r.body == "<rss/>"
-    check r.permanentUrl == baseUrl & "/feed"
+    let response = httpGet(session, baseUrl & "/moved", 5000)
+    check response.statusCode == 200
+    check response.body == "<rss/>"
+    check response.permanentUrl == baseUrl & "/feed"
 
   test "a 308 with an absolute Location is permanent too":
     check httpGet(session, baseUrl & "/permanent", 5000).permanentUrl == baseUrl & "/feed"
 
   test "a 302 is followed but not reported as permanent":
-    let r = httpGet(session, baseUrl & "/found", 5000)
-    check r.statusCode == 200
-    check r.permanentUrl == ""
+    let response = httpGet(session, baseUrl & "/found", 5000)
+    check response.statusCode == 200
+    check response.permanentUrl == ""
 
   test "only the leading run of permanent hops counts":
     # 301 -> 302 -> 200: permanent up to where the temporary hop starts
@@ -140,10 +140,10 @@ suite "winhttp.httpGet / httpRequest against a local server":
     check httpGet(session, baseUrl & "/no-location", 5000).statusCode == 302
 
   test "a 304 comes back without a body":
-    let r = httpGet(session, baseUrl & "/not-modified", 5000, etag = "\"v1\"")
-    check r.statusCode == 304
-    check r.body == ""
-    check r.headers["etag"] == "\"v1\""
+    let response = httpGet(session, baseUrl & "/not-modified", 5000, etag = "\"v1\"")
+    check response.statusCode == 304
+    check response.body == ""
+    check response.headers["etag"] == "\"v1\""
 
   test "a gzip body is decompressed":
     check httpGet(session, baseUrl & "/gzip", 5000).body == "<rss>zipped</rss>"
@@ -166,9 +166,9 @@ suite "winhttp.httpGet / httpRequest against a local server":
     let viaProxy = openSession(proxy = "127.0.0.1:" & $basePort)
     defer: closeSession(viaProxy)
     withLock seenLock: seenPaths.setLen(0)
-    let r = httpGet(viaProxy, "http://feeds.invalid/feed", 5000)
-    check r.statusCode == 200
-    check r.body == "<rss/>"
+    let response = httpGet(viaProxy, "http://feeds.invalid/feed", 5000)
+    check response.statusCode == 200
+    check response.body == "<rss/>"
     withLock seenLock:
       check seenPaths == @["http://feeds.invalid/feed"]
 

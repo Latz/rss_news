@@ -30,13 +30,13 @@ createDir(workDir)
 let pipe = r"\\.\pipe\FeedPushTest" & $getCurrentProcessId()
 
 var last: LinkEvent
-proc waitEvent(what: string, seconds: int, cond: proc(e: LinkEvent): bool): bool =
+proc waitEvent(what: string, seconds: int, cond: proc(event: LinkEvent): bool): bool =
   for i in 0 ..< seconds * 100:
     while true:
-      let r = linkPoll()
-      if not r.ok: break
-      last = r.event
-      if cond(r.event): return true
+      let polled = linkPoll()
+      if not polled.ok: break
+      last = polled.event
+      if cond(polled.event): return true
     sleep(10)
   echo "TIMEOUT waiting for ", what, " (last status: ", last.status, ")"
   false

@@ -69,9 +69,9 @@ proc initHuffman(codeLengths: openArray[uint8]): Huffman =
           k += (1.uint16 shl len)
       inc nextCode[len]
 
-proc decodeSymbolSlow(b: var BitStreamReader, h: Huffman): uint16 =
+proc decodeSymbolSlow(bitReader: var BitStreamReader, h: Huffman): uint16 =
   let
-    k = reverseBits(b.bitBuffer.uint16)
+    k = reverseBits(bitReader.bitBuffer.uint16)
     maxCodeLength = h.maxCodes.len.uint16
   var codeLength = fastBits.uint16 + 1
   while codeLength < maxCodeLength:
@@ -92,19 +92,19 @@ proc decodeSymbolSlow(b: var BitStreamReader, h: Huffman): uint16 =
     h.firstSymbol[codeLength]
 
   result = h.values[symbolId]
-  b.bitBuffer = b.bitBuffer shr codeLength
-  b.bitsBuffered -= codeLength.int
+  bitReader.bitBuffer = bitReader.bitBuffer shr codeLength
+  bitReader.bitsBuffered -= codeLength.int
 
-proc decodeSymbol(b: var BitStreamReader, h: Huffman): uint16 {.inline.} =
+proc decodeSymbol(bitReader: var BitStreamReader, h: Huffman): uint16 {.inline.} =
   ## This function is the most important for inflate performance.
-  let fast = h.fast[b.bitBuffer and fastMask]
+  let fast = h.fast[bitReader.bitBuffer and fastMask]
   if fast > 0.uint16:
     let codeLength = fast shr fastBits
     result = fast and fastMask
-    b.bitBuffer = b.bitBuffer shr codeLength
-    b.bitsBuffered -= codeLength.int
+    bitReader.bitBuffer = bitReader.bitBuffer shr codeLength
+    bitReader.bitsBuffered -= codeLength.int
   else: # Slow path
-    result = b.decodeSymbolSlow(h)
+    result = bitReader.decodeSymbolSlow(h)
 
 template failTooBig() =
   raise newException(ZippyError, "Decompressed data exceeds the size limit")

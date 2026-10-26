@@ -31,13 +31,13 @@ putEnv("FEEDDAEMON_PIPE", pipe)
 putEnv("FEEDDAEMON_DATA", root / "data")
 
 var last: LinkEvent
-proc waitEvent(what: string, seconds: int, cond: proc(e: LinkEvent): bool): bool =
+proc waitEvent(what: string, seconds: int, cond: proc(event: LinkEvent): bool): bool =
   for i in 0 ..< seconds * 10:
     while true:
-      let r = linkPoll()
-      if not r.ok: break
-      last = r.event
-      if cond(r.event): return true
+      let polled = linkPoll()
+      if not polled.ok: break
+      last = polled.event
+      if cond(polled.event): return true
     sleep(100)
   echo "TIMEOUT waiting for ", what, " (last status: ", last.status, ")"
   false
@@ -45,7 +45,7 @@ proc waitEvent(what: string, seconds: int, cond: proc(e: LinkEvent): bool): bool
 startLink(LinkConfig(appId: "linktest", workDir: workDir, intervalMinutes: 15, maxAgeDays: 14, setting: dsAuto,
                      feeds: @[FeedEntry(url: urlA, name: "A", enabled: true)], hwnd: 0, msg: 0,
                      pingEveryMs: 500, statusEveryMs: 500))
-check waitEvent("first event", 10, proc(e: LinkEvent): bool = e.modeChanged), "first event"
+check waitEvent("first event", 10, proc(event: LinkEvent): bool = event.modeChanged), "first event"
 check last.mode == fmBuiltin and last.status == "Built-in fetching (daemon not found)", "builtin text: " & last.status
 check linkBuiltinActive(), "builtin fetching allowed"
 

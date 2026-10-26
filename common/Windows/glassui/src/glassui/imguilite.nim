@@ -27,13 +27,13 @@ type Bridge* = distinct pointer
 proc br_create(hwnd, device, swapchain: pointer, fontPath: cstring, sizeNormal, sizeSmall: cfloat): pointer {.importc, cdecl.}
 proc br_destroy(handle: pointer) {.importc, cdecl.}
 proc br_wndproc(handle, hwnd: pointer, msg: cuint, wParam: culonglong, lParam: clonglong): clonglong {.importc, cdecl.}
-proc br_set_style(handle: pointer, bg, text, muted, accent, hot, dark: cint, tintAlpha: cfloat) {.importc, cdecl.}
+proc br_set_style(handle: pointer, background, text, muted, accent, hot, dark: cint, tintAlpha: cfloat) {.importc, cdecl.}
 proc br_begin(handle: pointer, width, height: cint) {.importc, cdecl.}
 proc br_end(handle: pointer, radius: cfloat) {.importc, cdecl.}
 proc br_cursor(x, y: cfloat) {.importc, cdecl.}
 proc br_same_line(x: cfloat) {.importc, cdecl.}
 proc br_item_width(w: cfloat) {.importc, cdecl.}
-proc br_text_width(s: cstring): cfloat {.importc, cdecl.}
+proc br_text_width(content: cstring): cfloat {.importc, cdecl.}
 proc br_card_begin(id: cstring, x, y, w, h: cfloat): cint {.importc, cdecl.}
 proc br_card_end() {.importc, cdecl.}
 proc br_list_begin(id: cstring, x, y, w, h: cfloat): cint {.importc, cdecl.}
@@ -41,11 +41,11 @@ proc br_tab_bar_begin(id: cstring, x, y: cfloat): cint {.importc, cdecl.}
 proc br_tab_bar_end() {.importc, cdecl.}
 proc br_tab_item_begin(label: cstring): cint {.importc, cdecl.}
 proc br_tab_item_end() {.importc, cdecl.}
-proc br_text(s: cstring) {.importc, cdecl.}
-proc br_text_muted(s: cstring) {.importc, cdecl.}
-proc br_text_status(s: cstring, ok: cint, wrap: cfloat) {.importc, cdecl.}
-proc br_text_wrapped(s: cstring, wrap: cfloat) {.importc, cdecl.}
-proc br_help(s: cstring, wrap: cfloat) {.importc, cdecl.}
+proc br_text(content: cstring) {.importc, cdecl.}
+proc br_text_muted(content: cstring) {.importc, cdecl.}
+proc br_text_status(content: cstring, ok: cint, wrap: cfloat) {.importc, cdecl.}
+proc br_text_wrapped(content: cstring, wrap: cfloat) {.importc, cdecl.}
+proc br_help(content: cstring, wrap: cfloat) {.importc, cdecl.}
 proc br_title_bar(title: cstring): cint {.importc, cdecl.}
 proc br_input(id: cstring, buf: cstring, cap: cint, password: cint): cint {.importc, cdecl.}
 proc br_input_multiline(id: cstring, buf: cstring, cap: cint, w, h: cfloat): cint {.importc, cdecl.}
@@ -64,22 +64,22 @@ const TextCapacity* = 4096   ## bytes of an edit buffer (UTF-8, incl. the termin
 proc createBridge*(hwnd, device, swapchain: pointer, fontPath: string, sizeNormal, sizeSmall: float32): Bridge =
   Bridge(br_create(hwnd, device, swapchain, fontPath.cstring, sizeNormal, sizeSmall))
 
-proc destroy*(b: Bridge) = br_destroy(pointer(b))
+proc destroy*(bridge: Bridge) = br_destroy(pointer(bridge))
 
-proc handleMessage*(b: Bridge, hwnd: pointer, msg: uint32, wParam: uint64, lParam: int64): bool =
+proc handleMessage*(bridge: Bridge, hwnd: pointer, msg: uint32, wParam: uint64, lParam: int64): bool =
   ## Feeds a window message to ImGui; true if ImGui consumed it.
-  br_wndproc(pointer(b), hwnd, msg, wParam, lParam) != 0
+  br_wndproc(pointer(bridge), hwnd, msg, wParam, lParam) != 0
 
-proc setStyle*(b: Bridge, bg, text, muted, accent, hot: int, dark: bool, tintAlpha: float32) =
-  br_set_style(pointer(b), bg.cint, text.cint, muted.cint, accent.cint, hot.cint, cint(dark), tintAlpha)
+proc setStyle*(bridge: Bridge, background, text, muted, accent, hot: int, dark: bool, tintAlpha: float32) =
+  br_set_style(pointer(bridge), background.cint, text.cint, muted.cint, accent.cint, hot.cint, cint(dark), tintAlpha)
 
-proc beginFrame*(b: Bridge, width, height: int) = br_begin(pointer(b), width.cint, height.cint)
-proc endFrame*(b: Bridge, cornerRadius: float32) = br_end(pointer(b), cornerRadius)
+proc beginFrame*(bridge: Bridge, width, height: int) = br_begin(pointer(bridge), width.cint, height.cint)
+proc endFrame*(bridge: Bridge, cornerRadius: float32) = br_end(pointer(bridge), cornerRadius)
 
 proc cursor*(x, y: float32) = br_cursor(x, y)
 proc sameLine*(x: float32 = 0) = br_same_line(x)
 proc itemWidth*(w: float32) = br_item_width(w)
-proc textWidth*(s: string): float32 = br_text_width(s.cstring)
+proc textWidth*(content: string): float32 = br_text_width(content.cstring)
 
 proc beginCard*(id: string, x, y, w, h: float32): bool = br_card_begin(id.cstring, x, y, w, h) != 0
 proc endCard*() = br_card_end()
@@ -92,12 +92,12 @@ proc endTabBar*() = br_tab_bar_end()
 proc beginTab*(label: string): bool = br_tab_item_begin(label.cstring) != 0   ## close with `endTab` when true
 proc endTab*() = br_tab_item_end()
 
-proc text*(s: string) = br_text(s.cstring)
-proc textMuted*(s: string) = br_text_muted(s.cstring)
-proc textStatus*(s: string, ok: bool, wrapWidth: float32) = br_text_status(s.cstring, cint(ok), wrapWidth)
+proc text*(content: string) = br_text(content.cstring)
+proc textMuted*(content: string) = br_text_muted(content.cstring)
+proc textStatus*(content: string, ok: bool, wrapWidth: float32) = br_text_status(content.cstring, cint(ok), wrapWidth)
   ## A result line: green when `ok`, red otherwise.
-proc textWrapped*(s: string, wrapWidth: float32) = br_text_wrapped(s.cstring, wrapWidth)
-proc help*(s: string, wrapWidth: float32 = 0) = br_help(s.cstring, wrapWidth)
+proc textWrapped*(content: string, wrapWidth: float32) = br_text_wrapped(content.cstring, wrapWidth)
+proc help*(content: string, wrapWidth: float32 = 0) = br_help(content.cstring, wrapWidth)
 proc titleBar*(title: string): bool = br_title_bar(title.cstring) != 0   ## true: the close button was clicked
 
 # -- text buffers: a Nim string kept at a fixed capacity, edited in place by ImGui ----------------

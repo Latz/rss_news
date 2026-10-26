@@ -204,7 +204,7 @@ proc gtk_text_buffer_get_text*(buffer: pointer, start, finish: pointer, includeH
 proc gtk_scrolled_window_new*(): GtkWidget {.gtkc.}
 proc gtk_scrolled_window_set_child*(window: GtkWidget, child: GtkWidget) {.gtkc.}
 proc gtk_scrolled_window_set_min_content_height*(window: GtkWidget, height: cint) {.gtkc.}
-proc gtk_scrolled_window_set_policy*(window: GtkWidget, h, v: cint) {.gtkc.}
+proc gtk_scrolled_window_set_policy*(window: GtkWidget, horizontal, vertical: cint) {.gtkc.}
 proc gtk_notebook_new*(): GtkWidget {.gtkc.}
 proc gtk_notebook_append_page*(notebook: GtkWidget, child: GtkWidget, tabLabel: GtkWidget): cint {.gtkc.}
 proc gtk_separator_new*(orientation: cint): GtkWidget {.gtkc.}
@@ -212,27 +212,27 @@ proc gtk_frame_new*(label: cstring): GtkWidget {.gtkc.}
 proc gtk_frame_set_child*(frame: GtkWidget, child: GtkWidget) {.gtkc.}
 
 # ---------------------------------------------------------------- Cairo
-proc cairo_save*(cr: pointer) {.cairoc.}
-proc cairo_restore*(cr: pointer) {.cairoc.}
-proc cairo_new_path*(cr: pointer) {.cairoc.}
-proc cairo_new_sub_path*(cr: pointer) {.cairoc.}
-proc cairo_close_path*(cr: pointer) {.cairoc.}
-proc cairo_arc*(cr: pointer, xc, yc, radius, angle1, angle2: cdouble) {.cairoc.}
-proc cairo_rectangle*(cr: pointer, x, y, width, height: cdouble) {.cairoc.}
-proc cairo_move_to*(cr: pointer, x, y: cdouble) {.cairoc.}
-proc cairo_translate*(cr: pointer, tx, ty: cdouble) {.cairoc.}
-proc cairo_scale*(cr: pointer, sx, sy: cdouble) {.cairoc.}
-proc cairo_fill*(cr: pointer) {.cairoc.}
-proc cairo_stroke*(cr: pointer) {.cairoc.}
-proc cairo_clip*(cr: pointer) {.cairoc.}
-proc cairo_paint*(cr: pointer) {.cairoc.}
-proc cairo_paint_with_alpha*(cr: pointer, alpha: cdouble) {.cairoc.}
-proc cairo_push_group*(cr: pointer) {.cairoc.}
-proc cairo_pop_group_to_source*(cr: pointer) {.cairoc.}
-proc cairo_set_source_rgba*(cr: pointer, r, g, b, a: cdouble) {.cairoc.}
-proc cairo_set_line_width*(cr: pointer, width: cdouble) {.cairoc.}
-proc cairo_set_operator*(cr: pointer, op: cint) {.cairoc.}
-proc cairo_set_source_surface*(cr: pointer, surface: pointer, x, y: cdouble) {.cairoc.}
+proc cairo_save*(cairoContext: pointer) {.cairoc.}
+proc cairo_restore*(cairoContext: pointer) {.cairoc.}
+proc cairo_new_path*(cairoContext: pointer) {.cairoc.}
+proc cairo_new_sub_path*(cairoContext: pointer) {.cairoc.}
+proc cairo_close_path*(cairoContext: pointer) {.cairoc.}
+proc cairo_arc*(cairoContext: pointer, centerX, centerY, radius, angle1, angle2: cdouble) {.cairoc.}
+proc cairo_rectangle*(cairoContext: pointer, x, y, width, height: cdouble) {.cairoc.}
+proc cairo_move_to*(cairoContext: pointer, x, y: cdouble) {.cairoc.}
+proc cairo_translate*(cairoContext: pointer, translateX, translateY: cdouble) {.cairoc.}
+proc cairo_scale*(cairoContext: pointer, scaleX, scaleY: cdouble) {.cairoc.}
+proc cairo_fill*(cairoContext: pointer) {.cairoc.}
+proc cairo_stroke*(cairoContext: pointer) {.cairoc.}
+proc cairo_clip*(cairoContext: pointer) {.cairoc.}
+proc cairo_paint*(cairoContext: pointer) {.cairoc.}
+proc cairo_paint_with_alpha*(cairoContext: pointer, alpha: cdouble) {.cairoc.}
+proc cairo_push_group*(cairoContext: pointer) {.cairoc.}
+proc cairo_pop_group_to_source*(cairoContext: pointer) {.cairoc.}
+proc cairo_set_source_rgba*(cairoContext: pointer, red, green, blue, alpha: cdouble) {.cairoc.}
+proc cairo_set_line_width*(cairoContext: pointer, width: cdouble) {.cairoc.}
+proc cairo_set_operator*(cairoContext: pointer, operation: cint) {.cairoc.}
+proc cairo_set_source_surface*(cairoContext: pointer, surface: pointer, x, y: cdouble) {.cairoc.}
 proc cairo_image_surface_create*(format: cint, width, height: cint): pointer {.cairoc.}
 proc cairo_image_surface_get_data*(surface: pointer): ptr UncheckedArray[byte] {.cairoc.}
 proc cairo_image_surface_get_stride*(surface: pointer): cint {.cairoc.}
@@ -240,11 +240,11 @@ proc cairo_surface_flush*(surface: pointer) {.cairoc.}
 proc cairo_surface_mark_dirty*(surface: pointer) {.cairoc.}
 proc cairo_surface_destroy*(surface: pointer) {.cairoc.}
 proc cairo_create*(target: pointer): pointer {.cairoc.}
-proc cairo_destroy*(cr: pointer) {.cairoc.}
+proc cairo_destroy*(cairoContext: pointer) {.cairoc.}
 
 # ---------------------------------------------------------------- Pango
-proc pango_cairo_create_layout*(cr: pointer): pointer {.pangoc.}
-proc pango_cairo_show_layout*(cr: pointer, layout: pointer) {.pangoc.}
+proc pango_cairo_create_layout*(cairoContext: pointer): pointer {.pangoc.}
+proc pango_cairo_show_layout*(cairoContext: pointer, layout: pointer) {.pangoc.}
 proc pango_layout_set_text*(layout: pointer, text: cstring, length: cint) {.pangoc.}
 proc pango_layout_set_font_description*(layout: pointer, desc: pointer) {.pangoc.}
 proc pango_layout_set_width*(layout: pointer, width: cint) {.pangoc.}
