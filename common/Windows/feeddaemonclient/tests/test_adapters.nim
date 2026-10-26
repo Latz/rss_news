@@ -1,11 +1,11 @@
-## The per-program adapters (feedadapter plus the daemonfeed modules of Ambient, SpatialNews, DevFeed, PaperCut,
-## NewsRiver) against a private feeddaemon.exe: real rows from feeds.db go through each program's conversion.
+## The per-program adapters (feedadapter plus the daemonfeed modules of Ambient, SpatialNews, DevFeed,
+## PaperCut) against a private feeddaemon.exe: real rows from feeds.db go through each program's conversion.
 ## The programs' modules are imported by relative path (they find their own siblings); FEEDDAEMON_EXE must name
 ## feeddaemon.exe when the test binary is built outside the repo.
 import std/[os, times, strutils, tables]
 import feedbackend, feedlink, feedsdb, feedadapter
 import testserver, daemonharness
-import ../../../../Ambient/Windows/src/daemonfeed as ambientFeed
+import ../../../../Ambient/common/src/daemonfeed as ambientFeed
 import ../../../../SpatialNews/Windows/src/sn/daemonfeed as spatialFeed
 import ../../../../SpatialNews/Windows/src/sn/feedparse as spatialParse
 import ../../../../DevFeed/Windows/src/daemonfeed as devFeed
@@ -13,8 +13,6 @@ import ../../../../DevFeed/Windows/src/net/feedparse as devParse
 import ../../../../PaperCut/Windows/src/daemonfeed as paperFeed
 import ../../../../PaperCut/Windows/src/feed as paperParse
 import ../../../../PaperCut/Windows/src/store as paperStore
-import ../../../../NewsRiver/Windows/src/daemonfeed as riverFeed
-import ../../../../NewsRiver/Windows/src/types as riverTypes
 
 var failures = 0
 template check(cond: bool, msg: string) =
@@ -73,7 +71,7 @@ try:
   check rows[0].publishedRfc822.endsWith(" GMT") and rows[0].publishedRfc822.len > 20, "publishedRfc822: " & rows[0].publishedRfc822
 
   # Ambient
-  let (items, lastA) = ambientFeed.readDaemonItems(0, getTime().toUnix, db)
+  let (items, lastA) = ambientFeed.readDaemonItems(0, getTime().toUnix, path = db)
   check items.len == 2 and lastA == lastRow, "Ambient items: " & $items.len
   check items[0].title.startsWith("First story") and items[0].publisher.len > 0 and items[0].url.startsWith("http://x.example/"),
         "Ambient headline fields"
@@ -95,11 +93,6 @@ try:
   let paper = paperFeed.toRawItems(rows, names)
   check paper.len == 2 and paper[0].publisher == "A" and paper[0].feedSize == 2 and paper[1].feedRank == 1,
         "PaperCut toRawItems"
-
-  # NewsRiver: Article with the id of the own parser (hash of the url)
-  let art = riverFeed.toArticle(rows[0], riverTypes.FeedCfg(url: urlA, name: "A", category: "news"), getTime().toUnix)
-  check art.id.len == 16 and art.publisher == "A" and art.category == "news" and art.title.startsWith("First story"),
-        "NewsRiver toArticle"
 
   # PaperCut's direct path (no feedlink): register, hand the list over, read feeds.db, acknowledge
   putEnv("PAPERCUT_HOME", root / "papercut")
