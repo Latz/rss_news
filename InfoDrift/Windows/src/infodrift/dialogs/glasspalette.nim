@@ -14,7 +14,7 @@ proc setGlassTheme*(p: Palette) =
   # the card veil lifts the surface a little (a lot on light); contrast has to hold against both it and the window
   let surface = blend(p.bg, 0xFFFFFF, if dark: 7 else: 55)
   proc legible(color: int, ratio: float): int = ensureContrast(ensureContrast(color, p.bg, ratio), surface, ratio)
-  gCurrent = glass.GlassPalette(bg: p.bg, text: legible(p.text, 7.0), muted: legible(if dark: 0xD0D0D0 else: 0x3A3A3A, 4.5),   # neutral dark white, whatever tint the theme's dimmed colour has
+  gCurrent = glass.GlassPalette(bg: p.bg, text: legible(p.text, 10.0), muted: legible(if dark: 0xD0D0D0 else: 0x3A3A3A, 7.0),   # neutral dark white, whatever tint the theme's dimmed colour has
                                 
                                 accent: legible(p.accent, 3.0), hot: legible(p.highlightColor, 3.0),
                                 dark: dark, tintAlpha: 0.97)   # nearly opaque: the blurred desktop must not eat contrast

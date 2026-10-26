@@ -70,7 +70,7 @@ proc renderFrame(dialog: GlassDialog) =
     if not initGpu(dialog.gpu, dialog.hwnd, dialog.width, dialog.height, colors):
       dialog.closing = true; return
     dialog.bridge = createBridge(cast[pointer](dialog.hwnd), cast[pointer](d3dDeviceOf(dialog.gpu)),
-                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 17, 14.5)
+                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 15, 13)
     if cast[pointer](dialog.bridge) == nil:
       releaseGpu(dialog.gpu); dialog.closing = true; return
     let p = dialog.palette
