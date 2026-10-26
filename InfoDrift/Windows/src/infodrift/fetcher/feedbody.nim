@@ -6,11 +6,11 @@ import ../model
 import ./feedparse
 import ../timefmt
 
-proc parsePublished*(s: string): Time =
+proc parsePublished*(published: string): Time =
   ## Parses a feed date with the first matching format; unix epoch (0) when empty or
   ## unparseable, which callers treat as "no usable date".
   var parsed: Time
-  if parseDate(s, parsed): parsed else: fromUnix(0)
+  if parseDate(published, parsed): parsed else: fromUnix(0)
 
 proc withPublishedTime(headlines: seq[Headline]): seq[Headline] =
   ## Fills publishedTime from the raw published string of each item.

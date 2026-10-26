@@ -8,13 +8,13 @@ import winim/lean
 import infodrift/tickerlayout
 import infodrift/tickerwindow/gpu
 
-proc width(fmt: ComP, s: string): float32 =
-  var lay = createLayout(fmt, toUtf16Z(s), 100000, 200)
+proc width(fmt: ComP, text: string): float32 =
+  var lay = createLayout(fmt, toUtf16Z(text), 100000, 200)
   result = metrics(lay).width
   release(lay)
 
-proc widthWithSpace(fmt: ComP, s: string): float32 =
-  var lay = createLayout(fmt, toUtf16Z(s), 100000, 200)
+proc widthWithSpace(fmt: ComP, text: string): float32 =
+  var lay = createLayout(fmt, toUtf16Z(text), 100000, 200)
   result = metrics(lay).widthIncludingTrailingWhitespace
   release(lay)
 
@@ -24,11 +24,11 @@ suite "gpu: DirectWrite":
     check fmt != nil
     var lay = createLayout(fmt, toUtf16Z("Hello world"), 100000, 200)
     check lay != nil
-    let m = metrics(lay)
-    check m.width > 20 and m.height > 10
-    check m.lineCount == 1
-    let b = baseline(lay)
-    check b > 0 and b < m.height
+    let measured = metrics(lay)
+    check measured.width > 20 and measured.height > 10
+    check measured.lineCount == 1
+    let baselineOffset = baseline(lay)
+    check baselineOffset > 0 and baselineOffset < measured.height
     release(lay); release(fmt)
     check fmt == nil and lay == nil
 
@@ -65,9 +65,9 @@ suite "gpu: DirectWrite":
     release(left); release(mid)
 
   test "release is safe on a nil pointer":
-    var p: ComP = nil
-    release(p)
-    check p == nil
+    var comPtr: ComP = nil
+    release(comPtr)
+    check comPtr == nil
 
 proc testWindow(w, h: int32): HWND =
   # WS_EX_NOREDIRECTIONBITMAP (0x00200000) like the ticker; never shown
@@ -86,67 +86,67 @@ suite "gpu: device, swapchain and composition":
     discard DestroyWindow(hwnd)
 
   test "initGpu builds every object and releaseGpu tears them down":
-    var g: Gpu
+    var gpu: Gpu
     check hwnd != 0
-    check initGpu(g, hwnd, 240, 60, palette)
-    check g.dc != nil and g.w == 240 and g.h == 60
-    for b in Brush: check g.brushes[b] != nil
-    releaseGpu(g)
-    check g.dc == nil and g.w == 0
-    for b in Brush: check g.brushes[b] == nil
+    check initGpu(gpu, hwnd, 240, 60, palette)
+    check gpu.dc != nil and gpu.w == 240 and gpu.h == 60
+    for brush in Brush: check gpu.brushes[brush] != nil
+    releaseGpu(gpu)
+    check gpu.dc == nil and gpu.w == 0
+    for brush in Brush: check gpu.brushes[brush] == nil
 
   test "a frame with every drawing call presents":
-    var g: Gpu
-    check initGpu(g, hwnd, 240, 60, palette)
+    var gpu: Gpu
+    check initGpu(gpu, hwnd, 240, 60, palette)
     var fmt = createFormat("Segoe UI", false, 16, false)
     var lay = createLayout(fmt, toUtf16Z("Headline text"), 100000, 60)
-    g.beginFrame()
-    clear(g.dc, color(20, 20, 20, 0.5))
-    pushClip(g.dc, 12, 0, 228, 60)
-    drawLayout(g.dc, 12.5, 0, lay, g.brushes[brNormal])
-    fillEllipse(g.dc, 100, 30, 4, 4, g.brushes[brOld])
-    popClip(g.dc)
-    fillRect(g.dc, 0, 0, 60, 60, g.brushes[brHamBg])
-    check g.endDrawFrame() >= 0
-    check g.presentFrame() >= 0          # S_OK, or DXGI_STATUS_OCCLUDED for the hidden window
+    gpu.beginFrame()
+    clear(gpu.dc, color(20, 20, 20, 0.5))
+    pushClip(gpu.dc, 12, 0, 228, 60)
+    drawLayout(gpu.dc, 12.5, 0, lay, gpu.brushes[brNormal])
+    fillEllipse(gpu.dc, 100, 30, 4, 4, gpu.brushes[brOld])
+    popClip(gpu.dc)
+    fillRect(gpu.dc, 0, 0, 60, 60, gpu.brushes[brHamBg])
+    check gpu.endDrawFrame() >= 0
+    check gpu.presentFrame() >= 0          # S_OK, or DXGI_STATUS_OCCLUDED for the hidden window
     release(lay); release(fmt)
-    releaseGpu(g)
+    releaseGpu(gpu)
 
   test "resizeGpu changes the swapchain and drawing still works":
-    var g: Gpu
-    check initGpu(g, hwnd, 240, 60, palette)
-    check resizeGpu(g, 240, 60)                 # same size: nothing to do
-    check resizeGpu(g, 400, 80)
-    check g.w == 400 and g.h == 80
-    g.beginFrame()
-    clear(g.dc, color(0, 0, 0))
-    check g.endDrawFrame() >= 0
-    check g.presentFrame() >= 0
-    check resizeGpu(g, 0, 0)                    # clamped to 1x1, never invalid
-    check g.w == 1 and g.h == 1
-    releaseGpu(g)
+    var gpu: Gpu
+    check initGpu(gpu, hwnd, 240, 60, palette)
+    check resizeGpu(gpu, 240, 60)                 # same size: nothing to do
+    check resizeGpu(gpu, 400, 80)
+    check gpu.w == 400 and gpu.h == 80
+    gpu.beginFrame()
+    clear(gpu.dc, color(0, 0, 0))
+    check gpu.endDrawFrame() >= 0
+    check gpu.presentFrame() >= 0
+    check resizeGpu(gpu, 0, 0)                    # clamped to 1x1, never invalid
+    check gpu.w == 1 and gpu.h == 1
+    releaseGpu(gpu)
 
   test "setBrushColors replaces the brushes":
-    var g: Gpu
-    check initGpu(g, hwnd, 240, 60, palette)
+    var gpu: Gpu
+    check initGpu(gpu, hwnd, 240, 60, palette)
     var other = palette
     other[brNormal] = color(0, 0, 0)
-    check setBrushColors(g, other)
-    check g.brushes[brNormal] != nil
-    releaseGpu(g)
+    check setBrushColors(gpu, other)
+    check gpu.brushes[brNormal] != nil
+    releaseGpu(gpu)
 
   test "the GPU can be rebuilt after a release (device-lost recovery path)":
-    var g: Gpu
-    check initGpu(g, hwnd, 240, 60, palette)
-    releaseGpu(g)
-    check initGpu(g, hwnd, 240, 60, palette)
-    g.beginFrame()
-    clear(g.dc, color(1, 2, 3))
-    check g.endDrawFrame() >= 0
-    releaseGpu(g)
+    var gpu: Gpu
+    check initGpu(gpu, hwnd, 240, 60, palette)
+    releaseGpu(gpu)
+    check initGpu(gpu, hwnd, 240, 60, palette)
+    gpu.beginFrame()
+    clear(gpu.dc, color(1, 2, 3))
+    check gpu.endDrawFrame() >= 0
+    releaseGpu(gpu)
 
   test "waitFrame returns within the timeout":
-    var g: Gpu
-    check initGpu(g, hwnd, 240, 60, palette)
-    g.waitFrame(50)
-    releaseGpu(g)
+    var gpu: Gpu
+    check initGpu(gpu, hwnd, 240, 60, palette)
+    gpu.waitFrame(50)
+    releaseGpu(gpu)

@@ -12,16 +12,16 @@ type
 
   PresetColors* = tuple[bg, text, accent, muted: int]   # muted = dimmed (old) headlines
 
-proc blend*(a, b: int, weightB: int): int =
+proc blend*(colorA, colorB: int, weightB: int): int =
   ## Per-channel mix of two 0xRRGGBB colours; weightB in 0..100 is b's share.
   for shift in [16, 8, 0]:
-    let channelA = (a shr shift) and 0xFF
-    let channelB = (b shr shift) and 0xFF
+    let channelA = (colorA shr shift) and 0xFF
+    let channelB = (colorB shr shift) and 0xFF
     result = result or (((channelA * (100 - weightB) + channelB * weightB) div 100) shl shift)
 
-proc swapRb*(c: int): int =
+proc swapRb*(color: int): int =
   ## 0xRRGGBB <-> 0xBBGGRR (Win32 COLORREF); its own inverse.
-  ((c and 0xFF) shl 16) or (c and 0xFF00) or ((c shr 16) and 0xFF)
+  ((color and 0xFF) shl 16) or (color and 0xFF00) or ((color shr 16) and 0xFF)
 
 proc luminance*(rgb: int): int =
   ## Perceived brightness 0..255 (Rec. 601 weights).
@@ -66,50 +66,50 @@ proc resolvePalette*(kind: ThemeKind, customBg, customText, customAccent, custom
                      systemDark: bool): Palette =
   ## The concrete colours the ticker draws with: System follows Windows
   ## light/dark, Custom uses the user's colours, presets their fixed ones.
-  var bg, text, accent, newColor, muted: int
+  var background, text, accent, newColor, muted: int
   case kind
   of tkSystem:   # fixed light/dark pair chosen by the Windows app mode
     if systemDark:
-      bg = 0x141414; text = 0xF0F0F0; accent = 0x409CFF; newColor = 0xFF6464
+      background = 0x141414; text = 0xF0F0F0; accent = 0x409CFF; newColor = 0xFF6464
     else:
-      bg = 0xF3F3F3; text = 0x1E1E1E; accent = 0x0067C0; newColor = 0xC82828
-    muted = blend(text, bg, 45)
+      background = 0xF3F3F3; text = 0x1E1E1E; accent = 0x0067C0; newColor = 0xC82828
+    muted = blend(text, background, 45)
   of tkCustom:   # muted is derived, since the user picks only bg/text/accent
-    bg = customBg; text = customText; accent = customAccent; newColor = customAccent
-    muted = blend(text, bg, 45)
+    background = customBg; text = customText; accent = customAccent; newColor = customAccent
+    muted = blend(text, background, 45)
   else:
     let preset = presetColors(kind)
-    bg = preset.bg; text = preset.text; accent = preset.accent; newColor = preset.accent; muted = preset.muted
+    background = preset.bg; text = preset.text; accent = preset.accent; newColor = preset.accent; muted = preset.muted
   # derived colours: hamburger button background/icon and the loading indicator
-  Palette(bg: bg, text: text, accent: accent, newColor: newColor,
+  Palette(bg: background, text: text, accent: accent, newColor: newColor,
           oldColor:  muted,               # dimmed (old) headlines
-          hamBg:     blend(bg, text, 8),
+          hamBg:     blend(background, text, 8),
           hamIcon:   text,
-          loadColor: if kind.isPreset: muted else: blend(text, bg, 15),
+          loadColor: if kind.isPreset: muted else: blend(text, background, 15),
           highlightColor: customHighlight)   # independent of theme -- see Advanced Settings
 
 # ── contrast (WCAG 2.x, as required by BITV: text 4.5:1, interface parts 3:1) ──
 
-proc channelLinear(v: int): float =
-  let s = v.float / 255.0
-  if s <= 0.03928: s / 12.92 else: pow((s + 0.055) / 1.055, 2.4)
+proc channelLinear(value: int): float =
+  let scaled = value.float / 255.0
+  if scaled <= 0.03928: scaled / 12.92 else: pow((scaled + 0.055) / 1.055, 2.4)
 
 proc relativeLuminance*(rgb: int): float =
   0.2126 * channelLinear((rgb shr 16) and 0xFF) + 0.7152 * channelLinear((rgb shr 8) and 0xFF) +
     0.0722 * channelLinear(rgb and 0xFF)
 
-proc contrastRatio*(a, b: int): float =
+proc contrastRatio*(colorA, colorB: int): float =
   ## WCAG contrast ratio of two 0xRRGGBB colours, 1.0 .. 21.0.
-  let la = relativeLuminance(a)
-  let lb = relativeLuminance(b)
-  (max(la, lb) + 0.05) / (min(la, lb) + 0.05)
+  let luminanceA = relativeLuminance(colorA)
+  let luminanceB = relativeLuminance(colorB)
+  (max(luminanceA, luminanceB) + 0.05) / (min(luminanceA, luminanceB) + 0.05)
 
-proc ensureContrast*(fg, bg: int, minRatio: float): int =
+proc ensureContrast*(foreground, background: int, minRatio: float): int =
   ## `fg`, moved towards white or black (whichever contrasts more with `bg`) just far enough to reach `minRatio`
   ## against `bg`; unchanged when it already does.
-  if contrastRatio(fg, bg) >= minRatio: return fg
-  let target = if contrastRatio(0xFFFFFF, bg) >= contrastRatio(0x000000, bg): 0xFFFFFF else: 0x000000
+  if contrastRatio(foreground, background) >= minRatio: return foreground
+  let target = if contrastRatio(0xFFFFFF, background) >= contrastRatio(0x000000, background): 0xFFFFFF else: 0x000000
   result = target
   for weight in countup(4, 100, 4):
-    let candidate = blend(fg, target, weight)
-    if contrastRatio(candidate, bg) >= minRatio: return candidate
+    let candidate = blend(foreground, target, weight)
+    if contrastRatio(candidate, background) >= minRatio: return candidate

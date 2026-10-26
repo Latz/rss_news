@@ -28,10 +28,10 @@ proc wakeWindow*(context: int) {.nimcall, gcsafe.} =
   ## (window already destroyed) is ignored: nobody is left to refresh.
   discard PostMessageW(HWND(context), UINT(WmFetchDone), 0, 0)
 
-proc setWindowTopmost*(hwnd: HWND, on: bool) =
+proc setWindowTopmost*(hwnd: HWND, topmost: bool) =
   ## Keeps the window above all non-topmost windows (or releases it again),
   ## without moving, resizing or activating it.
-  discard SetWindowPos(hwnd, if on: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
+  discard SetWindowPos(hwnd, if topmost: HWND_TOPMOST else: HWND_NOTOPMOST, 0, 0, 0, 0,
                        SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
 
 proc trackMouseLeave*(hwnd: HWND) =

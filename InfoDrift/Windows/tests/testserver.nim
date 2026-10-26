@@ -66,14 +66,14 @@ proc handle(client: Socket) =
   var reqLine = ""
   try: client.readLine(reqLine, timeout = 3000)
   except CatchableError: return
-  var ua, inm = ""
+  var userAgent, inm = ""
   while true:
     var line = ""
     try: client.readLine(line, timeout = 3000)
     except CatchableError: break
     if line.len == 0 or line == "\r\L": break
     let low = line.toLowerAscii()
-    if low.startsWith("user-agent:"): ua = line[11 .. ^1].strip()
+    if low.startsWith("user-agent:"): userAgent = line[11 .. ^1].strip()
     elif low.startsWith("if-none-match:"): inm = line[14 .. ^1].strip()
   let parts = reqLine.split(' ')
   var path = if parts.len > 1: parts[1] else: "/"
@@ -85,7 +85,7 @@ proc handle(client: Socket) =
   var route = Route(status: 404, body: "not found")
   withLock gLock:
     gHits[path] = gHits.getOrDefault(path, 0) + 1
-    gLastUA = ua
+    gLastUA = userAgent
     if gRoutes.hasKey(path): route = gRoutes[path]
   var status = route.status
   var body = route.body
@@ -130,7 +130,7 @@ proc stopServer*() =
   gStop.store(true)
   let port = gListen.getLocalAddr()[1]
   try:                                   # wake the blocking accept()
-    let s = newSocket(); s.connect("127.0.0.1", port); s.close()
+    let socket = newSocket(); socket.connect("127.0.0.1", port); socket.close()
   except CatchableError: discard
   joinThread(gThread)
   gListen.close()

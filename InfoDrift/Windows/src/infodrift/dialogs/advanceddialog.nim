@@ -88,13 +88,13 @@ proc drawAppearanceTab(dialog: GlassDialog) =
   if beginCard("##colors", CardX, ContentY, CardWidth, 224):
     cursor(14, 12); textMuted("Custom colours")
     colorRow(dialog, "Background", 40, gWork.customBg,
-             proc (c: int) = gWork.customBg = c; gWork.themeKind = tkCustom)
+             proc (color: int) = gWork.customBg = color; gWork.themeKind = tkCustom)
     colorRow(dialog, "Text", 72, gWork.customText,
-             proc (c: int) = gWork.customText = c; gWork.themeKind = tkCustom)
+             proc (color: int) = gWork.customText = color; gWork.themeKind = tkCustom)
     colorRow(dialog, "Accent / hover", 104, gWork.customAccent,
-             proc (c: int) = gWork.customAccent = c; gWork.themeKind = tkCustom)
+             proc (color: int) = gWork.customAccent = color; gWork.themeKind = tkCustom)
     colorRow(dialog, "Highlight", 136, gWork.customHighlight,
-             proc (c: int) = gWork.customHighlight = c)   # applies in every theme: no switch to Custom
+             proc (color: int) = gWork.customHighlight = color)   # applies in every theme: no switch to Custom
     cursor(14, 176)
     help(if gWork.themeKind == tkCustom: "Used by Theme: Custom."
          else: "Changing background/text/accent switches Theme to Custom.", CardWidth - 28)

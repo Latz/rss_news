@@ -78,6 +78,6 @@ proc pruneFeedStates*(states: Table[string, FeedState], validUrls: seq[string]):
   ## forever in feedstate.json.
   let valid = validUrls.toHashSet()
   result = initTable[string, FeedState]()
-  for url, st in states:
+  for url, state in states:
     if url in valid:
-      result[url] = st
+      result[url] = state

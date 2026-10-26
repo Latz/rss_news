@@ -10,8 +10,8 @@ template withTempFile(path: untyped, body: untyped) =
   try:
     body
   finally:
-    for p in [path, path & ".bak", path & ".tmp"]:
-      if fileExists(p): removeFile(p)
+    for candidate in [path, path & ".bak", path & ".tmp"]:
+      if fileExists(candidate): removeFile(candidate)
 
 suite "readlaterstore":
   test "add, load, dedupe by URL":
@@ -51,14 +51,14 @@ suite "readlaterstore":
     let entries = @[
       ReadLaterEntry(id: "1", title: "Old [x]", url: "https://o", source: "S", savedAt: "2026-01-01T00:00:00Z"),
       ReadLaterEntry(id: "2", title: "New", url: "https://n", source: "", savedAt: "2026-02-02T00:00:00Z")]
-    let md = exportMarkdown(entries)
-    check md.find("[New](https://n)") < md.find("[Old \\[x\\]](https://o)")
-    check "— S (2026-01-01)" in md
+    let markdown = exportMarkdown(entries)
+    check markdown.find("[New](https://n)") < markdown.find("[Old \\[x\\]](https://o)")
+    check "— S (2026-01-01)" in markdown
 
   test "relativeAge":
-    let t = parse("2026-10-22T12:00:00Z", "yyyy-MM-dd'T'HH:mm:ss'Z'", utc()).toTime
-    check relativeAge("2026-10-22T12:00:00Z", t + 30.seconds) == "just now"
-    check relativeAge("2026-10-22T12:00:00Z", t + 5.minutes) == "5m ago"
-    check relativeAge("2026-10-22T12:00:00Z", t + 2.hours) == "2h ago"
-    check relativeAge("2026-10-22T12:00:00Z", t + 3.days) == "3d ago"
-    check relativeAge("garbage", t) == ""
+    let addedTime = parse("2026-10-22T12:00:00Z", "yyyy-MM-dd'T'HH:mm:ss'Z'", utc()).toTime
+    check relativeAge("2026-10-22T12:00:00Z", addedTime + 30.seconds) == "just now"
+    check relativeAge("2026-10-22T12:00:00Z", addedTime + 5.minutes) == "5m ago"
+    check relativeAge("2026-10-22T12:00:00Z", addedTime + 2.hours) == "2h ago"
+    check relativeAge("2026-10-22T12:00:00Z", addedTime + 3.days) == "3d ago"
+    check relativeAge("garbage", addedTime) == ""

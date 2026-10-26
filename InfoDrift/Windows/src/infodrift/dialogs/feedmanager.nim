@@ -202,15 +202,15 @@ proc fileDialog(hwnd: HWND, save: bool): string =
   if not pickFile.isNil: return pickFile(save)
   pickFileDialog(hwnd, save, "OPML files (*.opml)", "*.opml", "infodrift-feeds.opml", "opml")
 
-proc fit(s: string, maxWidth: float32): string =
+proc fit(text: string, maxWidth: float32): string =
   ## `s` cut with an ellipsis so that it is at most `maxWidth` wide.
-  if textWidth(s) <= maxWidth: return s
-  var count = s.len
+  if textWidth(text) <= maxWidth: return text
+  var count = text.len
   while count > 0:
-    while count > 0 and count < s.len and (ord(s[count]) and 0xC0) == 0x80: dec count   # not inside a UTF-8 sequence
-    if count <= 0 or textWidth(s[0 ..< count] & "...") <= maxWidth: break
+    while count > 0 and count < text.len and (ord(text[count]) and 0xC0) == 0x80: dec count   # not inside a UTF-8 sequence
+    if count <= 0 or textWidth(text[0 ..< count] & "...") <= maxWidth: break
     dec count
-  s[0 ..< max(count, 0)] & "..."
+  text[0 ..< max(count, 0)] & "..."
 
 proc doImportOpml(hwnd: HWND) =
   ## Adds the feeds of an OPML file to the list, skipping URLs that are already there.

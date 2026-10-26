@@ -132,13 +132,13 @@ proc dimOldAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
   ## Age in seconds after which items are dimmed; 0 (never) when in remove mode.
   if removeOldItems: 0 else: maxAgeSeconds
 
-proc ageSettingsChanged*(a, b: Config): bool =
+proc ageSettingsChanged*(before, after: Config): bool =
   ## Whether the age-related fields differ between two configs -- used to
   ## decide whether a settings save needs to trigger an immediate refresh
   ## (remove mode only filters at fetch time, so a threshold/basis change
   ## otherwise wouldn't take effect until the next scheduled refresh).
-  a.ageBasis != b.ageBasis or a.removeOldItems != b.removeOldItems or
-    a.oldAfterDays != b.oldAfterDays or a.oldAfterHours != b.oldAfterHours
+  before.ageBasis != after.ageBasis or before.removeOldItems != after.removeOldItems or
+    before.oldAfterDays != after.oldAfterDays or before.oldAfterHours != after.oldAfterHours
 
 proc migrateConfigDir*() =
   ## One-time migration from the old AppData folder names ("desktopticker", then "midashigawa"),

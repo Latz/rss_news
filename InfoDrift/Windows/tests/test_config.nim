@@ -21,27 +21,27 @@ template withTempFile(path: untyped, name: string, body: untyped) =
 
 suite "config.defaultConfig":
   test "has sane out-of-the-box values":
-    let c = defaultConfig()
-    check c.feeds.len == 1
-    check c.refreshIntervalMinutes == 15
-    check c.feedDisableAfterNotFoundCount == 8
-    check c.scrollSpeedPxPerSec == 80
-    check c.feedTimeoutSec == 10
-    check c.maxItemsPerFeed == 10
-    check c.oldAfterDays == 0
-    check c.oldAfterHours == 0
-    check c.removeOldItems == false
-    check c.ageBasis == "added"
-    check c.fontPointSize == 10
-    check c.tickerWidth == 480
-    check c.windowOpacity == 0.9
-    check c.timestampMode == tmAdded
-    check c.themeKind == tkSystem
-    check c.userAgent == "InfoDrift/1.0"
-    check c.parallelRequests == 4
-    check c.pauseOnHover
-    check c.alwaysOnTop == true
-    check c.screenName == ""
+    let config = defaultConfig()
+    check config.feeds.len == 1
+    check config.refreshIntervalMinutes == 15
+    check config.feedDisableAfterNotFoundCount == 8
+    check config.scrollSpeedPxPerSec == 80
+    check config.feedTimeoutSec == 10
+    check config.maxItemsPerFeed == 10
+    check config.oldAfterDays == 0
+    check config.oldAfterHours == 0
+    check config.removeOldItems == false
+    check config.ageBasis == "added"
+    check config.fontPointSize == 10
+    check config.tickerWidth == 480
+    check config.windowOpacity == 0.9
+    check config.timestampMode == tmAdded
+    check config.themeKind == tkSystem
+    check config.userAgent == "InfoDrift/1.0"
+    check config.parallelRequests == 4
+    check config.pauseOnHover
+    check config.alwaysOnTop == true
+    check config.screenName == ""
 
 suite "config.configuredMaxAgeSeconds":
   test "combines days and hours into seconds":
@@ -65,143 +65,143 @@ suite "config.removeAfterSeconds / dimOldAfterSeconds":
 
 suite "config.ageSettingsChanged":
   test "identical configs report no change":
-    let a = defaultConfig()
-    let b = defaultConfig()
-    check ageSettingsChanged(a, b) == false
+    let before = defaultConfig()
+    let after = defaultConfig()
+    check ageSettingsChanged(before, after) == false
 
   test "ageBasis difference is detected":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    b.ageBasis = "published"
-    check ageSettingsChanged(a, b) == true
+    var before = defaultConfig()
+    var after = defaultConfig()
+    after.ageBasis = "published"
+    check ageSettingsChanged(before, after) == true
 
   test "removeOldItems difference is detected":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    b.removeOldItems = true
-    check ageSettingsChanged(a, b) == true
+    var before = defaultConfig()
+    var after = defaultConfig()
+    after.removeOldItems = true
+    check ageSettingsChanged(before, after) == true
 
   test "oldAfterDays difference is detected":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    b.oldAfterDays = 5
-    check ageSettingsChanged(a, b) == true
+    var before = defaultConfig()
+    var after = defaultConfig()
+    after.oldAfterDays = 5
+    check ageSettingsChanged(before, after) == true
 
   test "oldAfterHours difference is detected":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    b.oldAfterHours = 5
-    check ageSettingsChanged(a, b) == true
+    var before = defaultConfig()
+    var after = defaultConfig()
+    after.oldAfterHours = 5
+    check ageSettingsChanged(before, after) == true
 
   test "unrelated field differences are ignored":
-    var a = defaultConfig()
-    var b = defaultConfig()
-    b.fontPointSize = 99
-    b.tickerWidth = 999
-    b.feeds = @[newFeed("https://example.com/other.xml")]
-    check ageSettingsChanged(a, b) == false
+    var before = defaultConfig()
+    var after = defaultConfig()
+    after.fontPointSize = 99
+    after.tickerWidth = 999
+    after.feeds = @[newFeed("https://example.com/other.xml")]
+    check ageSettingsChanged(before, after) == false
 
 suite "config.loadConfig":
   test "missing file falls back to defaults":
     let path = tempPath("missing")
     check not fileExists(path)
-    let c = loadConfig(path)
-    check c == defaultConfig()
+    let loaded = loadConfig(path)
+    check loaded == defaultConfig()
 
   test "malformed JSON falls back to defaults":
     withTempFile(path, "malformed"):
       writeFile(path, "{not valid json")
-      let c = loadConfig(path)
-      check c == defaultConfig()
+      let loaded = loadConfig(path)
+      check loaded == defaultConfig()
 
   test "empty object falls back to all defaults":
     withTempFile(path, "empty"):
       writeFile(path, "{}")
-      let c = loadConfig(path)
-      check c == defaultConfig()
+      let loaded = loadConfig(path)
+      check loaded == defaultConfig()
 
   test "partial config merges with defaults for missing fields":
     withTempFile(path, "partial"):
       writeFile(path, """{"fontPointSize": 14, "tickerWidth": 600}""")
-      let c = loadConfig(path)
-      check c.fontPointSize == 14
-      check c.tickerWidth == 600
+      let loaded = loadConfig(path)
+      check loaded.fontPointSize == 14
+      check loaded.tickerWidth == 600
       # everything else should still be default
-      check c.refreshIntervalMinutes == defaultConfig().refreshIntervalMinutes
-      check c.feeds == defaultConfig().feeds
+      check loaded.refreshIntervalMinutes == defaultConfig().refreshIntervalMinutes
+      check loaded.feeds == defaultConfig().feeds
 
   test "wrong JSON type for a field is ignored, default kept":
     withTempFile(path, "wrongtype"):
       writeFile(path, """{"refreshIntervalMinutes": "fifteen"}""")
-      let c = loadConfig(path)
-      check c.refreshIntervalMinutes == defaultConfig().refreshIntervalMinutes
+      let loaded = loadConfig(path)
+      check loaded.refreshIntervalMinutes == defaultConfig().refreshIntervalMinutes
 
   test "invalid ageBasis value is ignored, default kept":
     withTempFile(path, "badagebasis"):
       writeFile(path, """{"ageBasis": "yesterday"}""")
-      let c = loadConfig(path)
-      check c.ageBasis == "added"
+      let loaded = loadConfig(path)
+      check loaded.ageBasis == "added"
 
   test "valid ageBasis value is honored":
     withTempFile(path, "goodagebasis"):
       writeFile(path, """{"ageBasis": "published"}""")
-      let c = loadConfig(path)
-      check c.ageBasis == "published"
+      let loaded = loadConfig(path)
+      check loaded.ageBasis == "published"
 
   test "blank feed URLs are dropped":
     withTempFile(path, "blankfeed"):
       writeFile(path, """{"feeds": ["https://a.example/x.xml", "   ", ""]}""")
-      let c = loadConfig(path)
-      check allUrls(c.feeds) == @["https://a.example/x.xml"]
+      let loaded = loadConfig(path)
+      check allUrls(loaded.feeds) == @["https://a.example/x.xml"]
 
   test "non-string feed entries don't crash the loader":
     withTempFile(path, "badfeedtype"):
       writeFile(path, """{"feeds": [1, true, "https://a.example/x.xml"]}""")
-      let c = loadConfig(path)
-      check allUrls(c.feeds) == @["https://a.example/x.xml"]
+      let loaded = loadConfig(path)
+      check allUrls(loaded.feeds) == @["https://a.example/x.xml"]
 
   test "full round trip via saveConfig preserves every field":
     withTempFile(path, "roundtrip"):
-      var c = defaultConfig()
-      c.feeds = @[newFeed("https://a.example/x.xml", "A"), newFeed("https://b.example/y.xml")]
-      c.feeds[1].enabled = false
-      c.feeds[1].lastStatus = "404 Not Found"
-      c.refreshIntervalMinutes = 30
-      c.feedDisableAfterNotFoundCount = 12
-      c.scrollSpeedPxPerSec = 120
-      c.feedTimeoutSec = 20
-      c.maxItemsPerFeed = 25
-      c.oldAfterDays = 2
-      c.oldAfterHours = 6
-      c.removeOldItems = true
-      c.ageBasis = "published"
-      c.fontFamily = "Consolas"
-      c.fontPointSize = 12
-      c.tickerWidth = 700
-      c.windowOpacity = 0.75
-      c.timestampMode = tmNone
-      c.alwaysOnTop = false
-      c.windowX = 123
-      c.windowY = 456
-      c.screenName = "\\\\.\\DISPLAY2"
-      c.globalFilters = @["rumor", "clickbait"]
-      c.feeds[0].excludeTitles = @["transfer"]
-      c.highlightKeywords = @["urgent", "exclusive"]
-      c.feeds[0].highlightTitles = @["breaking"]
-      c.feeds[0].refreshIntervalMinutes = 5
-      saveConfig(c, path)
+      var config = defaultConfig()
+      config.feeds = @[newFeed("https://a.example/x.xml", "A"), newFeed("https://b.example/y.xml")]
+      config.feeds[1].enabled = false
+      config.feeds[1].lastStatus = "404 Not Found"
+      config.refreshIntervalMinutes = 30
+      config.feedDisableAfterNotFoundCount = 12
+      config.scrollSpeedPxPerSec = 120
+      config.feedTimeoutSec = 20
+      config.maxItemsPerFeed = 25
+      config.oldAfterDays = 2
+      config.oldAfterHours = 6
+      config.removeOldItems = true
+      config.ageBasis = "published"
+      config.fontFamily = "Consolas"
+      config.fontPointSize = 12
+      config.tickerWidth = 700
+      config.windowOpacity = 0.75
+      config.timestampMode = tmNone
+      config.alwaysOnTop = false
+      config.windowX = 123
+      config.windowY = 456
+      config.screenName = "\\\\.\\DISPLAY2"
+      config.globalFilters = @["rumor", "clickbait"]
+      config.feeds[0].excludeTitles = @["transfer"]
+      config.highlightKeywords = @["urgent", "exclusive"]
+      config.feeds[0].highlightTitles = @["breaking"]
+      config.feeds[0].refreshIntervalMinutes = 5
+      saveConfig(config, path)
       let loaded = loadConfig(path)
-      check loaded == c
+      check loaded == config
 
   test "filters are absent for an old config without the keys":
     withTempFile(path, "oldnofilters"):
       writeFile(path, """{"feeds": ["https://a.example/x.xml"]}""")
-      let c = loadConfig(path)
-      check c.globalFilters == newSeq[string]()
-      check c.feeds[0].excludeTitles == newSeq[string]()
-      check c.highlightKeywords == newSeq[string]()
-      check c.feeds[0].highlightTitles == newSeq[string]()
-      check c.feeds[0].refreshIntervalMinutes == 0
+      let loaded = loadConfig(path)
+      check loaded.globalFilters == newSeq[string]()
+      check loaded.feeds[0].excludeTitles == newSeq[string]()
+      check loaded.highlightKeywords == newSeq[string]()
+      check loaded.feeds[0].highlightTitles == newSeq[string]()
+      check loaded.feeds[0].refreshIntervalMinutes == 0
 
 suite "config.loadSeenItems / saveSeenItems":
   test "missing file returns an empty table":
@@ -289,11 +289,11 @@ suite "config.loadSeenItems / saveSeenItems":
 
 suite "config.defaultFeedState":
   test "a brand-new feed is always due":
-    let st = defaultFeedState()
-    check st.nextEligibleCheck == fromUnix(0)
-    check st.disabled == false
-    check st.etag == ""
-    check st.lastModified == ""
+    let feedState = defaultFeedState()
+    check feedState.nextEligibleCheck == fromUnix(0)
+    check feedState.disabled == false
+    check feedState.etag == ""
+    check feedState.lastModified == ""
 
 suite "config.loadFeedStates / saveFeedStates":
   test "missing file returns an empty table":
@@ -363,51 +363,51 @@ suite "config.pruneFeedStates":
 suite "config: advanced options":
   test "new fields round-trip through save/load":
     withTempFile(path, "adv"):
-      var c = defaultConfig()
-      c.themeKind = tkCyberpunk
-      c.customBg = 0x102030
-      c.customText = 0xA0B0C0
-      c.customAccent = 0x00FF7F
-      c.customHighlight = 0xABCDEF
-      c.wholeWordKeywords = true
-      c.userAgent = "Test/2.0"
-      c.proxyServer = "proxy.example:8080"
-      c.parallelRequests = 7
-      c.maxFps = 30
-      c.pauseOnHover = false
-      c.pauseOnFullscreen = true
-      c.autostart = true
-      saveConfig(c, path)
-      let l = loadConfig(path)
-      check l.themeKind == tkCyberpunk
-      check l.customBg == 0x102030
-      check l.customText == 0xA0B0C0
-      check l.customAccent == 0x00FF7F
-      check l.customHighlight == 0xABCDEF
-      check l.wholeWordKeywords == true
-      check l.userAgent == "Test/2.0"
-      check l.proxyServer == "proxy.example:8080"
-      check l.parallelRequests == 7
-      check l.maxFps == 30
-      check l.pauseOnHover == false
-      check l.pauseOnFullscreen == true
-      check l.autostart == true
+      var config = defaultConfig()
+      config.themeKind = tkCyberpunk
+      config.customBg = 0x102030
+      config.customText = 0xA0B0C0
+      config.customAccent = 0x00FF7F
+      config.customHighlight = 0xABCDEF
+      config.wholeWordKeywords = true
+      config.userAgent = "Test/2.0"
+      config.proxyServer = "proxy.example:8080"
+      config.parallelRequests = 7
+      config.maxFps = 30
+      config.pauseOnHover = false
+      config.pauseOnFullscreen = true
+      config.autostart = true
+      saveConfig(config, path)
+      let loaded = loadConfig(path)
+      check loaded.themeKind == tkCyberpunk
+      check loaded.customBg == 0x102030
+      check loaded.customText == 0xA0B0C0
+      check loaded.customAccent == 0x00FF7F
+      check loaded.customHighlight == 0xABCDEF
+      check loaded.wholeWordKeywords == true
+      check loaded.userAgent == "Test/2.0"
+      check loaded.proxyServer == "proxy.example:8080"
+      check loaded.parallelRequests == 7
+      check loaded.maxFps == 30
+      check loaded.pauseOnHover == false
+      check loaded.pauseOnFullscreen == true
+      check loaded.autostart == true
 
   test "an old config without the new keys gets the defaults":
     withTempFile(path, "old"):
       writeFile(path, """{"feeds": ["https://a.example/rss"], "scrollSpeedPxPerSec": 50}""")
-      let l = loadConfig(path)
-      check l.scrollSpeedPxPerSec == 50
-      check l.themeKind == tkSystem
-      check l.parallelRequests == 4
-      check l.pauseOnHover == true
+      let loaded = loadConfig(path)
+      check loaded.scrollSpeedPxPerSec == 50
+      check loaded.themeKind == tkSystem
+      check loaded.parallelRequests == 4
+      check loaded.pauseOnHover == true
 
   test "parallelRequests is clamped, an unknown themeKind is ignored":
     withTempFile(path, "clamp"):
       writeFile(path, """{"parallelRequests": 99, "themeKind": "neon"}""")
-      let l = loadConfig(path)
-      check l.parallelRequests == 16
-      check l.themeKind == tkSystem
+      let loaded = loadConfig(path)
+      check loaded.parallelRequests == 16
+      check loaded.themeKind == tkSystem
 
   test "isConfigFile accepts only a JSON object with a feeds array":
     withTempFile(path, "isc"):
@@ -423,67 +423,67 @@ suite "config: feed list":
   test "a plain URL list from an older config becomes enabled, untested feeds":
     withTempFile(path, "oldfeeds"):
       writeFile(path, """{"feeds": ["https://a.example/x.xml", "https://b.example/y.xml"]}""")
-      let c = loadConfig(path)
-      check c.feeds.len == 2
-      check c.feeds[0] == newFeed("https://a.example/x.xml")
-      check c.feeds[1].enabled and c.feeds[1].lastStatus == "Untested" and c.feeds[1].customName == ""
+      let loaded = loadConfig(path)
+      check loaded.feeds.len == 2
+      check loaded.feeds[0] == newFeed("https://a.example/x.xml")
+      check loaded.feeds[1].enabled and loaded.feeds[1].lastStatus == "Untested" and loaded.feeds[1].customName == ""
 
   test "feed objects keep name, enabled flag and status; missing fields get defaults":
     withTempFile(path, "objfeeds"):
       writeFile(path, """{"feeds": [{"url": "https://a.example/x.xml", "customName": "Alpha",
         "enabled": false, "lastStatus": "OK"}, {"url": "https://b.example/y.xml"}, {"customName": "no url"}]}""")
-      let c = loadConfig(path)
-      check c.feeds.len == 2
-      check c.feeds[0].customName == "Alpha" and not c.feeds[0].enabled and c.feeds[0].lastStatus == "OK"
-      check c.feeds[1] == newFeed("https://b.example/y.xml")
+      let loaded = loadConfig(path)
+      check loaded.feeds.len == 2
+      check loaded.feeds[0].customName == "Alpha" and not loaded.feeds[0].enabled and loaded.feeds[0].lastStatus == "OK"
+      check loaded.feeds[1] == newFeed("https://b.example/y.xml")
 
   test "enabledUrls / allUrls keep the list order":
-    var fs = @[newFeed("https://a"), newFeed("https://b"), newFeed("https://c")]
-    fs[1].enabled = false
-    check enabledUrls(fs) == @["https://a", "https://c"]
-    check allUrls(fs) == @["https://a", "https://b", "https://c"]
+    var feeds = @[newFeed("https://a"), newFeed("https://b"), newFeed("https://c")]
+    feeds[1].enabled = false
+    check enabledUrls(feeds) == @["https://a", "https://c"]
+    check allUrls(feeds) == @["https://a", "https://b", "https://c"]
 
   test "feedSummary counts configured and active feeds":
-    var fs = @[newFeed("https://a"), newFeed("https://b")]
-    check feedSummary(fs) == "2 feeds configured (2 active)"
-    fs[0].enabled = false
-    check feedSummary(fs) == "2 feeds configured (1 active)"
+    var feeds = @[newFeed("https://a"), newFeed("https://b")]
+    check feedSummary(feeds) == "2 feeds configured (2 active)"
+    feeds[0].enabled = false
+    check feedSummary(feeds) == "2 feeds configured (1 active)"
     check feedSummary(@[newFeed("https://a")]) == "1 feed configured (1 active)"
     check feedSummary(@[]) == "0 feeds configured (0 active)"
 
   test "only enabled-list or order changes need a refetch; names do not":
-    let a = @[newFeed("https://a"), newFeed("https://b")]
-    var renamed = a
+    let before = @[newFeed("https://a"), newFeed("https://b")]
+    var renamed = before
     renamed[0].customName = "A"
     renamed[1].lastStatus = "OK"
-    check not fetchSetChanged(a, renamed)
-    check feedNamesChanged(a, renamed)
-    var off = a
+    check not fetchSetChanged(before, renamed)
+    check feedNamesChanged(before, renamed)
+    var off = before
     off[1].enabled = false
-    check fetchSetChanged(a, off)
-    check fetchSetChanged(a, @[a[1], a[0]])
-    check not feedNamesChanged(a, a)
+    check fetchSetChanged(before, off)
+    check fetchSetChanged(before, @[before[1], before[0]])
+    check not feedNamesChanged(before, before)
 
   test "customNameFor finds a feed's name by URL":
-    let fs = @[newFeed("https://a", "Alpha"), newFeed("https://b")]
-    check customNameFor(fs, "https://a") == "Alpha"
-    check customNameFor(fs, "https://b") == ""
-    check customNameFor(fs, "https://zzz") == ""
+    let feeds = @[newFeed("https://a", "Alpha"), newFeed("https://b")]
+    check customNameFor(feeds, "https://a") == "Alpha"
+    check customNameFor(feeds, "https://b") == ""
+    check customNameFor(feeds, "https://zzz") == ""
 
   test "displayName: custom name, else channel title, else URL":
-    var f = newFeed("https://a.example/x.xml")
-    check displayName(f) == "https://a.example/x.xml"
-    f.title = "Alpha News"
-    check displayName(f) == "Alpha News"
-    f.customName = "Mine"
-    check displayName(f) == "Mine"
+    var feed = newFeed("https://a.example/x.xml")
+    check displayName(feed) == "https://a.example/x.xml"
+    feed.title = "Alpha News"
+    check displayName(feed) == "Alpha News"
+    feed.customName = "Mine"
+    check displayName(feed) == "Mine"
 
   test "the channel title round-trips":
     withTempFile(path, "title"):
-      var c = defaultConfig()
-      c.feeds = @[newFeed("https://a.example/x.xml")]
-      c.feeds[0].title = "Alpha News"
-      saveConfig(c, path)
+      var config = defaultConfig()
+      config.feeds = @[newFeed("https://a.example/x.xml")]
+      config.feeds[0].title = "Alpha News"
+      saveConfig(config, path)
       check loadConfig(path).feeds[0].title == "Alpha News"
 
 suite "config: sanitizing and atomic writes":
@@ -492,37 +492,37 @@ suite "config: sanitizing and atomic writes":
       writeFile(path, """{"refreshIntervalMinutes": 0, "feedTimeoutSec": -5, "scrollSpeedPxPerSec": 0,
         "maxItemsPerFeed": 0, "oldAfterDays": -3, "fontPointSize": 0, "tickerWidth": 5,
         "windowOpacity": 7.5, "maxFps": 3, "feedDisableAfterNotFoundCount": 0}""")
-      let c = loadConfig(path)
-      check c.refreshIntervalMinutes == 1
-      check c.feedTimeoutSec == 1
-      check c.scrollSpeedPxPerSec == 1
-      check c.maxItemsPerFeed == 1
-      check c.oldAfterDays == 0
-      check c.fontPointSize == 6
-      check c.tickerWidth == 100
-      check c.windowOpacity == 1.0
-      check c.maxFps == 10
-      check c.feedDisableAfterNotFoundCount == 1
+      let loaded = loadConfig(path)
+      check loaded.refreshIntervalMinutes == 1
+      check loaded.feedTimeoutSec == 1
+      check loaded.scrollSpeedPxPerSec == 1
+      check loaded.maxItemsPerFeed == 1
+      check loaded.oldAfterDays == 0
+      check loaded.fontPointSize == 6
+      check loaded.tickerWidth == 100
+      check loaded.windowOpacity == 1.0
+      check loaded.maxFps == 10
+      check loaded.feedDisableAfterNotFoundCount == 1
 
   test "sensible values are left alone":
-    var c = defaultConfig()
-    let before = c
-    sanitize(c)
-    check c == before
+    var config = defaultConfig()
+    let before = config
+    sanitize(config)
+    check config == before
 
   test "maxFps 0 (display rate) stays 0":
-    var c = defaultConfig()
-    c.maxFps = 0
-    sanitize(c)
-    check c.maxFps == 0
+    var config = defaultConfig()
+    config.maxFps = 0
+    sanitize(config)
+    check config.maxFps == 0
 
   test "saveConfig replaces the file and leaves no temporary behind":
     withTempFile(path, "atomic"):
-      var c = defaultConfig()
-      c.scrollSpeedPxPerSec = 11
-      saveConfig(c, path)
-      c.scrollSpeedPxPerSec = 22
-      saveConfig(c, path)
+      var config = defaultConfig()
+      config.scrollSpeedPxPerSec = 11
+      saveConfig(config, path)
+      config.scrollSpeedPxPerSec = 22
+      saveConfig(config, path)
       check loadConfig(path).scrollSpeedPxPerSec == 22
       check not fileExists(path & ".tmp")
 
@@ -559,10 +559,10 @@ suite "config: feed helpers":
     check defaultConfig().minItemsPerFeed == 3
     let path = getTempDir() / "infodrift_minitems_test.json"
     defer: removeFile(path)
-    var c = defaultConfig()
-    c.minItemsPerFeed = 5
-    c.feeds[0].minItemsPerFeed = 2
-    saveConfig(c, path)
+    var config = defaultConfig()
+    config.minItemsPerFeed = 5
+    config.feeds[0].minItemsPerFeed = 2
+    saveConfig(config, path)
     let loaded = loadConfig(path)
     check loaded.minItemsPerFeed == 5
     check loaded.feeds[0].minItemsPerFeed == 2
@@ -726,13 +726,13 @@ suite "config: enum settings load and save":
     for kind in ThemeKind:
       for mode in TimestampMode:
         withTempFile(path, "enums"):
-          var c = defaultConfig()
-          c.themeKind = kind
-          c.timestampMode = mode
-          saveConfig(c, path)
-          let l = loadConfig(path)
-          check l.themeKind == kind
-          check l.timestampMode == mode
+          var config = defaultConfig()
+          config.themeKind = kind
+          config.timestampMode = mode
+          saveConfig(config, path)
+          let loaded = loadConfig(path)
+          check loaded.themeKind == kind
+          check loaded.timestampMode == mode
 
   test "unknown timestampMode is ignored, legacy bool keys still migrate":
     withTempFile(path, "ts"):

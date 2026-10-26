@@ -188,8 +188,8 @@ proc doRefresh() =
       if not fut.failed:
         let results = fut.read()
         var anyOk = false
-        for r in results:
-          if r.ok:
+        for feedResult in results:
+          if feedResult.ok:
             anyOk = true
             break
         if anyOk:
@@ -327,7 +327,7 @@ shutdownTimer.handleSignal0(SIGNAL "timeout()"):
     doQuit()
 shutdownTimer.start(ShutdownPollIntervalMs.cint)
 
-proc toggleAlwaysOnTop(on: bool) =
+proc toggleAlwaysOnTop(alwaysOnTop: bool) =
   ## Wired to the "Always on Top" menu item's toggled signal.
   ## Qt's own WindowStaysOnTopHint flag has no effect on this Wayland/KWin
   ## setup (confirmed empirically), so ask KWin directly via setKeepAbove
@@ -338,10 +338,10 @@ proc toggleAlwaysOnTop(on: bool) =
   ## no remap at all, so none of that applies here. Qt's flag path is kept
   ## for the non-KWin (X11) case, where it already works on its own.
   if useKWinPlacement:
-    setKeepAbove(on)
+    setKeepAbove(alwaysOnTop)
   else:
-    win.setAlwaysOnTop(on)
-  cfg.alwaysOnTop = on
+    win.setAlwaysOnTop(alwaysOnTop)
+  cfg.alwaysOnTop = alwaysOnTop
   saveConfig(cfg)
 
 let trayIcon = newQSystemTrayIcon()

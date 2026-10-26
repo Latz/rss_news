@@ -17,16 +17,16 @@ proc buildGdiFontPx(family: string, pixelHeight: int): HFONT =
     DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
     CLEARTYPE_QUALITY, DEFAULT_PITCH or FF_DONTCARE, familyNameWide)
 
-proc freeFonts*(s: var TickerState) =
+proc freeFonts*(state: var TickerState) =
   ## Releases the three DirectWrite formats (call once on shutdown; the GDI
   ## tooltip font is freed by its owner).
-  release(s.dwFmt); release(s.dwFmtBold); release(s.dwFmtCenter)
+  release(state.dwFmt); release(state.dwFmtBold); release(state.dwFmtCenter)
 
-proc applyFont*(s: var TickerState) =
+proc applyFont*(state: var TickerState) =
   ## Creates the new formats first, swaps them in under gSegLock, and only then
   ## frees the old ones -- the render thread reads them only under that lock.
-  let famName = if s.fontFamily.len > 0: s.fontFamily else: "Segoe UI"
-  let sizePx  = s.fontPointSize.float32 * 96 / 72   # points -> DIPs (= px at 96 dpi)
+  let famName = if state.fontFamily.len > 0: state.fontFamily else: "Segoe UI"
+  let sizePx  = state.fontPointSize.float32 * 96 / 72   # points -> DIPs (= px at 96 dpi)
   # regular, bold (feed-name prefix) and centred (e.g. loading text) variants
   let format       = createFormat(famName, false, sizePx, false)
   let boldFormat   = createFormat(famName, true,  sizePx, false)
@@ -45,30 +45,30 @@ proc applyFont*(s: var TickerState) =
   # Scales with font size so the separator stays visible at any text size;
   # drawn as a plain filled circle rather than a font glyph, so its position
   # is exact pixel math instead of font metrics.
-  let dotRadius = max(2, s.fontPointSize div 4)
+  let dotRadius = max(2, state.fontPointSize div 4)
 
   # remember the previous objects so they can be freed after the swap
-  var oldFmt = s.dwFmt; var oldBold = s.dwFmtBold; var oldCenter = s.dwFmtCenter
-  let oldHFont = s.hFont
+  var oldFmt = state.dwFmt; var oldBold = state.dwFmtBold; var oldCenter = state.dwFmtCenter
+  let oldHFont = state.hFont
 
   acquire(gSegLock)   # the render thread reads these fields only under this lock
-  s.dwFmt       = format
-  s.dwFmtBold   = boldFormat
-  s.dwFmtCenter = centerFormat
-  s.hFont       = hFont
-  s.winH        = int32(lineHeight) + VertPadPx
-  s.dotRadius   = dotRadius
+  state.dwFmt       = format
+  state.dwFmtBold   = boldFormat
+  state.dwFmtCenter = centerFormat
+  state.hFont       = hFont
+  state.winH        = int32(lineHeight) + VertPadPx
+  state.dotRadius   = dotRadius
   # text is vertically centred in the window; the dot sits at half the cap height above the baseline (~0.72 em)
-  s.dotCy       = (s.winH.float32 - lineHeight) / 2 + baselineY - sizePx * 0.36
-  s.separatorW  = dotRadius * 2 + 30   # dot plus 15px space on each side
-  inc s.fontGen   # invalidates the cached text widths in segments.nim
+  state.dotCy       = (state.winH.float32 - lineHeight) / 2 + baselineY - sizePx * 0.36
+  state.separatorW  = dotRadius * 2 + 30   # dot plus 15px space on each side
+  inc state.fontGen   # invalidates the cached text widths in segments.nim
   release(gSegLock)
 
   release(oldFmt); release(oldBold); release(oldCenter)
   if oldHFont != HFONT(0): discard DeleteObject(cast[HGDIOBJ](oldHFont))
 
   # resize the live window to the new line height (position/z-order unchanged) and re-measure
-  if s.hwnd != HWND(0):
-    discard SetWindowPos(s.hwnd, HWND(0), 0, 0, s.winW, s.winH,
+  if state.hwnd != HWND(0):
+    discard SetWindowPos(state.hwnd, HWND(0), 0, 0, state.winW, state.winH,
                           SWP_NOMOVE or SWP_NOZORDER or SWP_NOACTIVATE)
-    rebuildSegments(s)
+    rebuildSegments(state)

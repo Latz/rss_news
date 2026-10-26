@@ -4,16 +4,16 @@ import infodrift/tickerlayout
 
 suite "tickerlayout.formatAddedTime":
   test "pads single-digit hour and minute":
-    let t = dateTime(2024, mJan, 1, 5, 3, 0, zone = local()).toTime()
-    check formatAddedTime(t) == "05:03"
+    let time = dateTime(2024, mJan, 1, 5, 3, 0, zone = local()).toTime()
+    check formatAddedTime(time) == "05:03"
 
   test "formats a typical afternoon time":
-    let t = dateTime(2024, mJan, 1, 16, 23, 0, zone = local()).toTime()
-    check formatAddedTime(t) == "16:23"
+    let time = dateTime(2024, mJan, 1, 16, 23, 0, zone = local()).toTime()
+    check formatAddedTime(time) == "16:23"
 
   test "midnight":
-    let t = dateTime(2024, mJan, 1, 0, 0, 0, zone = local()).toTime()
-    check formatAddedTime(t) == "00:00"
+    let time = dateTime(2024, mJan, 1, 0, 0, 0, zone = local()).toTime()
+    check formatAddedTime(time) == "00:00"
 
 suite "tickerlayout.headlineKey":
   test "prefers the link when present (no guid)":
@@ -25,14 +25,14 @@ suite "tickerlayout.headlineKey":
     check headlineKey(h) == "https://feed.example/rss#guid-1"
 
   test "guid is namespaced by feedUrl so identical guids in different feeds don't collide":
-    let a = Headline(guid: "same-id", feedUrl: "https://feed-a.example/rss")
-    let b = Headline(guid: "same-id", feedUrl: "https://feed-b.example/rss")
-    check headlineKey(a) != headlineKey(b)
+    let headlineA = Headline(guid: "same-id", feedUrl: "https://feed-a.example/rss")
+    let headlineB = Headline(guid: "same-id", feedUrl: "https://feed-b.example/rss")
+    check headlineKey(headlineA) != headlineKey(headlineB)
 
   test "link is NOT namespaced by feedUrl -- identical links across feeds still dedupe together":
-    let a = Headline(link: "https://example.com/a", feedUrl: "https://feed-a.example/rss")
-    let b = Headline(link: "https://example.com/a", feedUrl: "https://feed-b.example/rss")
-    check headlineKey(a) == headlineKey(b)
+    let headlineA = Headline(link: "https://example.com/a", feedUrl: "https://feed-a.example/rss")
+    let headlineB = Headline(link: "https://example.com/a", feedUrl: "https://feed-b.example/rss")
+    check headlineKey(headlineA) == headlineKey(headlineB)
 
   test "link fragment is stripped":
     let h = Headline(link: "https://example.com/a#section")
@@ -47,12 +47,12 @@ suite "tickerlayout.headlineKey":
     check headlineKey(h) == "https://example.com/A"
 
   test "falls back to a feedUrl-namespaced content hash when both guid and link are blank":
-    let a = Headline(feedUrl: "https://feed.example/rss", title: "Title", summary: "Body")
-    let b = Headline(feedUrl: "https://feed.example/rss", title: "Title", summary: "Body")
-    let c = Headline(feedUrl: "https://other.example/rss", title: "Title", summary: "Body")
-    check headlineKey(a) == headlineKey(b) # deterministic for identical content
-    check headlineKey(a) != headlineKey(c) # namespaced by feedUrl
-    check headlineKey(a).startsWith("https://feed.example/rss#")
+    let headlineA = Headline(feedUrl: "https://feed.example/rss", title: "Title", summary: "Body")
+    let headlineB = Headline(feedUrl: "https://feed.example/rss", title: "Title", summary: "Body")
+    let otherHeadline = Headline(feedUrl: "https://other.example/rss", title: "Title", summary: "Body")
+    check headlineKey(headlineA) == headlineKey(headlineB) # deterministic for identical content
+    check headlineKey(headlineA) != headlineKey(otherHeadline) # namespaced by feedUrl
+    check headlineKey(headlineA).startsWith("https://feed.example/rss#")
 
 suite "tickerlayout.firstVisibleIndex":
   let segs = @[

@@ -94,11 +94,11 @@ suite "fetcher.parseFeedBody: RSS":
         </channel>
       </rss>
     """
-    let r = parseFeedBody(body, 0, 0)
-    check r.ok
-    check r.error == ""
-    check r.items.len == 1
-    check r.items[0].title == "Headline"
+    let parsed = parseFeedBody(body, 0, 0)
+    check parsed.ok
+    check parsed.error == ""
+    check parsed.items.len == 1
+    check parsed.items[0].title == "Headline"
 
   test "RSS missing required channel fields is rejected":
     let body = """
@@ -108,9 +108,9 @@ suite "fetcher.parseFeedBody: RSS":
         </channel>
       </rss>
     """
-    let r = parseFeedBody(body, 0, 0)
-    check not r.ok
-    check r.error.contains("malformed RSS")
+    let parsed = parseFeedBody(body, 0, 0)
+    check not parsed.ok
+    check parsed.error.contains("malformed RSS")
 
   test "respects maxItems and maxAgeSecs via newestFirst":
     let body = """
@@ -125,10 +125,10 @@ suite "fetcher.parseFeedBody: RSS":
         </channel>
       </rss>
     """
-    let r = parseFeedBody(body, 2, 0)
-    check r.ok
-    check r.items.len == 2
-    check r.items.mapIt(it.title) == @["C", "B"]
+    let parsed = parseFeedBody(body, 2, 0)
+    check parsed.ok
+    check parsed.items.len == 2
+    check parsed.items.mapIt(it.title) == @["C", "B"]
 
 suite "fetcher.parseFeedBody: Atom":
   test "valid Atom parses successfully":
@@ -145,10 +145,10 @@ suite "fetcher.parseFeedBody: Atom":
         </entry>
       </feed>
     """
-    let r = parseFeedBody(body, 0, 0)
-    check r.ok
-    check r.items.len == 1
-    check r.items[0].title == "Entry"
+    let parsed = parseFeedBody(body, 0, 0)
+    check parsed.ok
+    check parsed.items.len == 1
+    check parsed.items[0].title == "Entry"
 
   test "Atom missing required feed fields is rejected":
     let body = """
@@ -156,25 +156,25 @@ suite "fetcher.parseFeedBody: Atom":
         <title>Feed</title>
       </feed>
     """
-    let r = parseFeedBody(body, 0, 0)
-    check not r.ok
-    check r.error.contains("malformed Atom")
+    let parsed = parseFeedBody(body, 0, 0)
+    check not parsed.ok
+    check parsed.error.contains("malformed Atom")
 
 suite "fetcher.parseFeedBody: malformed input":
   test "invalid XML is rejected with an error":
-    let r = parseFeedBody("<not><valid", 0, 0)
-    check not r.ok
-    check r.error.contains("invalid XML")
-    check r.items.len == 0
+    let parsed = parseFeedBody("<not><valid", 0, 0)
+    check not parsed.ok
+    check parsed.error.contains("invalid XML")
+    check parsed.items.len == 0
 
   test "unrecognized root element is rejected":
-    let r = parseFeedBody("<somethingElse></somethingElse>", 0, 0)
-    check not r.ok
-    check r.error.contains("unrecognized feed format")
+    let parsed = parseFeedBody("<somethingElse></somethingElse>", 0, 0)
+    check not parsed.ok
+    check parsed.error.contains("unrecognized feed format")
 
   test "empty body is rejected without raising":
-    let r = parseFeedBody("", 0, 0)
-    check not r.ok
+    let parsed = parseFeedBody("", 0, 0)
+    check not parsed.ok
 
 suite "fetcher.preRepairXml":
   test "a bare & is escaped":
@@ -213,34 +213,34 @@ suite "fetcher.isDue":
     check isDue(defaultFeedState(), getTime(), false, false)
 
   test "not yet due when nextEligibleCheck is in the future":
-    let st = FeedState(nextEligibleCheck: getTime() + initDuration(hours = 1))
-    check not isDue(st, getTime(), false, false)
+    let state = FeedState(nextEligibleCheck: getTime() + initDuration(hours = 1))
+    check not isDue(state, getTime(), false, false)
 
   test "due once nextEligibleCheck has passed":
-    let st = FeedState(nextEligibleCheck: getTime() - initDuration(seconds = 1))
-    check isDue(st, getTime(), false, false)
+    let state = FeedState(nextEligibleCheck: getTime() - initDuration(seconds = 1))
+    check isDue(state, getTime(), false, false)
 
   test "bypassSchedule forces due regardless of nextEligibleCheck":
-    let st = FeedState(nextEligibleCheck: getTime() + initDuration(days = 1))
-    check isDue(st, getTime(), true, false)
+    let state = FeedState(nextEligibleCheck: getTime() + initDuration(days = 1))
+    check isDue(state, getTime(), true, false)
 
   test "a disabled feed is not due even if otherwise on schedule":
-    let st = FeedState(disabled: true, nextEligibleCheck: getTime() - initDuration(seconds = 1))
-    check not isDue(st, getTime(), false, false)
+    let state = FeedState(disabled: true, nextEligibleCheck: getTime() - initDuration(seconds = 1))
+    check not isDue(state, getTime(), false, false)
 
   test "bypassSchedule alone does not override disabled":
-    let st = FeedState(disabled: true)
-    check not isDue(st, getTime(), true, false)
+    let state = FeedState(disabled: true)
+    check not isDue(state, getTime(), true, false)
 
   test "bypassDisabled retries a disabled feed":
-    let st = FeedState(disabled: true, nextEligibleCheck: getTime() - initDuration(seconds = 1))
-    check isDue(st, getTime(), false, true)
+    let state = FeedState(disabled: true, nextEligibleCheck: getTime() - initDuration(seconds = 1))
+    check isDue(state, getTime(), false, true)
 
 suite "fetcher.computeNextCheck":
   test "resets to exactly the base interval when consecutiveNoChangeCount is 0":
     let now = getTime()
-    let st = FeedState(consecutiveNoChangeCount: 0)
-    check computeNextCheck(st, 900, now) == now + initDuration(seconds = 900)
+    let state = FeedState(consecutiveNoChangeCount: 0)
+    check computeNextCheck(state, 900, now) == now + initDuration(seconds = 900)
 
   test "grows geometrically with consecutiveNoChangeCount":
     let now = getTime()
@@ -253,8 +253,8 @@ suite "fetcher.computeNextCheck":
 
   test "growth is capped at 8x the base interval":
     let now = getTime()
-    let st = FeedState(consecutiveNoChangeCount: 100)
-    let next = computeNextCheck(st, 900, now)
+    let state = FeedState(consecutiveNoChangeCount: 100)
+    let next = computeNextCheck(state, 900, now)
     check next == now + initDuration(seconds = 900 * 8)
 
 suite "fetcher.computeErrorBackoffSec":
@@ -262,10 +262,10 @@ suite "fetcher.computeErrorBackoffSec":
     check computeErrorBackoffSec(FeedState(consecutiveErrorCount: 0), 900) == 900
 
   test "grows exponentially with consecutiveErrorCount":
-    let s1 = computeErrorBackoffSec(FeedState(consecutiveErrorCount: 1), 900)
-    let s2 = computeErrorBackoffSec(FeedState(consecutiveErrorCount: 2), 900)
-    check s1 == 1800
-    check s2 == 3600
+    let firstBackoff = computeErrorBackoffSec(FeedState(consecutiveErrorCount: 1), 900)
+    let secondBackoff = computeErrorBackoffSec(FeedState(consecutiveErrorCount: 2), 900)
+    check firstBackoff == 1800
+    check secondBackoff == 3600
 
   test "is capped at 6 hours":
     check computeErrorBackoffSec(FeedState(consecutiveErrorCount: 30), 900) == 6 * 3600
@@ -295,8 +295,8 @@ suite "fetcher.parseRetryAfter":
 
 suite "fetcher.buildConditionalHeaders":
   test "passes through the feed's stored etag/lastModified":
-    let st = FeedState(etag: "\"abc\"", lastModified: "Wed, 01 Jan 2025 00:00:00 GMT")
-    let (etag, lastMod) = buildConditionalHeaders(st)
+    let state = FeedState(etag: "\"abc\"", lastModified: "Wed, 01 Jan 2025 00:00:00 GMT")
+    let (etag, lastMod) = buildConditionalHeaders(state)
     check etag == "\"abc\""
     check lastMod == "Wed, 01 Jan 2025 00:00:00 GMT"
 

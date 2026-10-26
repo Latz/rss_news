@@ -23,18 +23,18 @@ type
     prefixW*:     seq[uint16] # NUL-terminated UTF-16 of prefixText (see toUtf16Z)
     titleW*:      seq[uint16] # NUL-terminated UTF-16 of displayTitle
 
-proc toUtf16Z*(s: string): seq[uint16] =
+proc toUtf16Z*(text: string): seq[uint16] =
   ## NUL-terminated UTF-16 copy of `s`, built once per layout so drawing
   ## doesn't convert every frame. A plain seq rather than WideCStringObj,
   ## which can't be copied and so can't live in a copyable Segment.
-  let wide = newWideCString(s)
+  let wide = newWideCString(text)
   result = newSeq[uint16](wide.len + 1)
   for i in 0 ..< wide.len:
     result[i] = cast[uint16](wide[i])
 
-proc formatAddedTime*(t: Time): string =
+proc formatAddedTime*(time: Time): string =
   ## Renders the local clock time a headline was first seen, e.g. "16:23".
-  formatLocalClock(t)
+  formatLocalClock(time)
 
 proc normalizeLink(link: string): string =
   ## Light, conservative URL normalization for dedup purposes: strips a
@@ -110,19 +110,19 @@ proc segmentIndexAt*(segments: seq[Segment], totalWidth, scrollX, x: int): int =
   # a hit only if the point is also right of its start (else it is in the gap before it)
   if idx < segments.len and contentX >= segments[idx].startX: idx else: -1
 
-proc sameLayout*(a, b: seq[Segment]): bool =
+proc sameLayout*(left, right: seq[Segment]): bool =
   ## True when both layouts draw identically in position/text, so a new
   ## segment list can be swapped in without moving the scroll position or
   ## dropping the render thread's cached text layouts. headline.isNew is
   ## deliberately excluded: it only picks a draw-time brush color (see
   ## render.nim), never geometry, so its near-constant flipping between
   ## refreshes must not count as a layout change.
-  if a.len != b.len: return false
+  if left.len != right.len: return false
   # compare identity and geometry/text of every segment
-  for idx in 0 ..< a.len:
-    if a[idx].key != b[idx].key or a[idx].startX != b[idx].startX or
-       a[idx].prefixEndX != b[idx].prefixEndX or a[idx].endX != b[idx].endX or
-       a[idx].prefixText != b[idx].prefixText or a[idx].displayTitle != b[idx].displayTitle:
+  for idx in 0 ..< left.len:
+    if left[idx].key != right[idx].key or left[idx].startX != right[idx].startX or
+       left[idx].prefixEndX != right[idx].prefixEndX or left[idx].endX != right[idx].endX or
+       left[idx].prefixText != right[idx].prefixText or left[idx].displayTitle != right[idx].displayTitle:
       return false
   true
 
@@ -156,7 +156,7 @@ proc glowAlpha*(elapsedMs, totalMs: int64): float32 =
   ## in over the first 15% of `totalMs`, holds, fades out over the last 40%;
   ## 0 outside [0, totalMs].
   if totalMs <= 0 or elapsedMs < 0 or elapsedMs >= totalMs: return 0
-  let t = elapsedMs.float32 / totalMs.float32
-  if t < 0.15: t / 0.15
-  elif t > 0.6: (1.0 - t) / 0.4
+  let progress = elapsedMs.float32 / totalMs.float32
+  if progress < 0.15: progress / 0.15
+  elif progress > 0.6: (1.0 - progress) / 0.4
   else: 1.0

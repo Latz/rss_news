@@ -281,19 +281,19 @@ proc fillRoundedRect*(deviceContext: ComP, left, top, right, bottom, radius: flo
   ## ID2D1RenderTarget::FillRoundedRectangle (slot 19; checked against d2d1.h:
   ## ...FillRectangle 17, DrawRoundedRectangle 18, FillRoundedRectangle 19).
   ##   left, top, right, bottom -- edges in DIPs; radius -- corner radius (both axes)
-  var rr = RoundedRectF(rect: RectF(left: left, top: top, right: right, bottom: bottom),
+  var roundedRect = RoundedRectF(rect: RectF(left: left, top: top, right: right, bottom: bottom),
                         radiusX: radius, radiusY: radius)
-  slot(deviceContext, 19, proc(self: ComP, rr: ptr RoundedRectF, brush: ComP) {.stdcall.})(
-    deviceContext, addr rr, brush)
+  slot(deviceContext, 19, proc(self: ComP, roundedRect: ptr RoundedRectF, brush: ComP) {.stdcall.})(
+    deviceContext, addr roundedRect, brush)
 
 proc strokeRoundedRect*(deviceContext: ComP, left, top, right, bottom, radius: float32, brush: ComP,
                         width: float32 = 1) =
   ## ID2D1RenderTarget::DrawRoundedRectangle (slot 18). Outline centred on the
   ## given edges (use +0.5 insets for crisp 1px lines). Stroke style is nil.
-  var rr = RoundedRectF(rect: RectF(left: left, top: top, right: right, bottom: bottom),
+  var roundedRect = RoundedRectF(rect: RectF(left: left, top: top, right: right, bottom: bottom),
                         radiusX: radius, radiusY: radius)
   slot(deviceContext, 18, proc(self: ComP, rr: ptr RoundedRectF, brush: ComP, strokeWidth: float32,
-      strokeStyle: pointer) {.stdcall.})(deviceContext, addr rr, brush, width, nil)
+      strokeStyle: pointer) {.stdcall.})(deviceContext, addr roundedRect, brush, width, nil)
 
 proc drawLayout*(deviceContext: ComP, x, y: float32, layout, brush: ComP) =
   ## ID2D1RenderTarget::DrawTextLayout (slot 28). Draws a pre-measured
@@ -399,12 +399,12 @@ proc createFormat*(family: string, bold: bool, sizePx: float32,
   if factory == nil: return nil
   ## IDWriteFactory::CreateTextFormat (slot 15).
   ## weight 700=bold/400=regular, style 0=normal, stretch 5=normal.
-  let hr = slot(factory, 15, proc(self: ComP, familyName, fontCollection: pointer,
+  let createResult = slot(factory, 15, proc(self: ComP, familyName, fontCollection: pointer,
       weight, style, stretch: uint32, sizePx: float32, localeName: pointer,
       outFormat: ptr ComP): Hr {.stdcall.})(
     factory, unsafeAddr familyName[0], nil, if bold: 700'u32 else: 400'u32, 0, 5, sizePx,
     unsafeAddr localeName[0], addr result)
-  if hr < 0: return nil
+  if createResult < 0: return nil
   let format = result
   ## IDWriteTextFormat: WordWrapping=NO_WRAP(1) (slot 5) so long headlines
   ## stay on one line, ParagraphAlignment=CENTER(2) for vertical centering
@@ -432,10 +432,10 @@ proc createLayout*(format: ComP, text: openArray[uint16], maxWidth, maxHeight: f
   doAssert text[text.high] == 0, "createLayout: text must be NUL-terminated"
   let factory = dwriteFactory()
   if factory == nil: return nil
-  let hr = slot(factory, 18, proc(self: ComP, text: pointer, textLength: uint32, format: ComP,
+  let createResult = slot(factory, 18, proc(self: ComP, text: pointer, textLength: uint32, format: ComP,
       maxWidth, maxHeight: float32, outLayout: ptr ComP): Hr {.stdcall.})(
     factory, unsafeAddr text[0], uint32(text.len - 1), format, maxWidth, maxHeight, addr result)
-  if hr < 0: result = nil
+  if createResult < 0: result = nil
 
 proc metrics*(layout: ComP): TextMetrics =
   ## IDWriteTextLayout::GetMetrics (slot 60). Reads the overall size the
@@ -461,12 +461,12 @@ proc baseline*(layout: ComP): float32 =
 
 # ── device / swapchain / composition lifecycle ───────────────────────────────
 
-proc color*(r, g, b: int, a: float32 = 1.0): ColorF =
+proc color*(red, green, blue: int, alpha: float32 = 1.0): ColorF =
   ## Converts a 0..255-per-channel colour to the 0.0..1.0-float ColorF Direct2D expects.
   ##   r, g, b -- channel values, 0..255
   ##   a       -- alpha, already 0.0..1.0 (default: fully opaque)
   ## Returns: the equivalent ColorF.
-  ColorF(r: r.float32 / 255, g: g.float32 / 255, b: b.float32 / 255, a: a)
+  ColorF(r: red.float32 / 255, g: green.float32 / 255, b: blue.float32 / 255, a: alpha)
 
 proc rgbColor*(rgb: int, alpha: float32 = 1.0): ColorF =
   ## A 0xRRGGBB colour (the form palettes and settings store) as a ColorF.
@@ -507,11 +507,11 @@ proc bindTarget(gpu: var Gpu): bool =
   var bitmapProps = BitmapProps1(format: 87, alphaMode: 1, dpiX: 96, dpiY: 96,
                                  options: 3)   # B8G8R8A8_UNORM, premultiplied, TARGET | CANNOT_DRAW
   ## ID2D1DeviceContext::CreateBitmapFromDxgiSurface (slot 62).
-  let hr = slot(gpu.deviceContext, 62, proc(self: ComP, surface: ComP, props: ptr BitmapProps1,
+  let createResult = slot(gpu.deviceContext, 62, proc(self: ComP, surface: ComP, props: ptr BitmapProps1,
       outBitmap: ptr ComP): Hr {.stdcall.})(
     gpu.deviceContext, backBufferSurface, addr bitmapProps, addr gpu.targetBitmap)
   release(backBufferSurface)
-  if hr < 0: gpuFail = (-2, hr); return false
+  if createResult < 0: gpuFail = (-2, createResult); return false
   setTarget(gpu.deviceContext, gpu.targetBitmap)
   true
 
@@ -539,9 +539,9 @@ proc setBrushColors*(gpu: var Gpu, colors: openArray[ColorF]): bool =
   for brush in gpu.brushes.mitems: release(brush)
   gpu.brushes.setLen(colors.len)
   for index in 0 ..< colors.len:
-    let hr = createBrush(gpu.deviceContext, colors[index], addr gpu.brushes[index])
-    if hr < 0:
-      gpuFail = (-3, hr)
+    let createResult = createBrush(gpu.deviceContext, colors[index], addr gpu.brushes[index])
+    if createResult < 0:
+      gpuFail = (-3, createResult)
       for brush in gpu.brushes.mitems: release(brush)
       gpu.brushes.setLen(0)
       return false
@@ -563,15 +563,15 @@ proc initGpu*(gpu: var Gpu, hwnd: HWND, width, height: int32, colors: openArray[
 
   ## D3D_DRIVER_TYPE_HARDWARE (1); D3D11_CREATE_DEVICE_BGRA_SUPPORT (0x20) so
   ## Direct2D can share the D3D device; D3D11_SDK_VERSION (7).
-  var hr = D3D11CreateDevice(nil, 1, nil, 0x20, nil, 0, 7, addr gpu.d3dDevice, nil, nil)
-  if hr < 0:   # no usable GPU: fall back to the D3D_DRIVER_TYPE_WARP (5) software rasterizer
-    hr = D3D11CreateDevice(nil, 5, nil, 0x20, nil, 0, 7, addr gpu.d3dDevice, nil, nil)
+  var createResult = D3D11CreateDevice(nil, 1, nil, 0x20, nil, 0, 7, addr gpu.d3dDevice, nil, nil)
+  if createResult < 0:   # no usable GPU: fall back to the D3D_DRIVER_TYPE_WARP (5) software rasterizer
+    createResult = D3D11CreateDevice(nil, 5, nil, 0x20, nil, 0, 7, addr gpu.d3dDevice, nil, nil)
   template check(hresult: Hr) =
     ## Aborts `initGpu` on a failing HRESULT: records `gpuFail`, releases
     ## everything built so far, and returns false from the enclosing proc.
     ##   hresult -- the Hr to check; only negative values trigger the abort
     if hresult < 0: gpuFail = (instantiationInfo().line, hresult); releaseGpu(gpu); return false
-  check hr
+  check createResult
 
   check queryInterface(gpu.d3dDevice, IidDxgiDevice, addr gpu.dxgiDevice)
   var creationProps = CreationProps()   # all zero: single-threaded, no debug layer, no options
@@ -591,10 +591,10 @@ proc initGpu*(gpu: var Gpu, hwnd: HWND, width, height: int32, colors: openArray[
   check slot(gpu.dxgiDevice, 7, proc(self: ComP, outAdapter: ptr ComP): Hr {.stdcall.})(
     gpu.dxgiDevice, addr adapter)
   var factoryIid = IidDxgiFactory2  ## local copy so we can take its address for the GetParent call
-  hr = slot(adapter, 6, proc(self: ComP, iid: ptr ComGuid, outFactory: ptr ComP): Hr {.stdcall.})(
+  createResult = slot(adapter, 6, proc(self: ComP, iid: ptr ComGuid, outFactory: ptr ComP): Hr {.stdcall.})(
     adapter, addr factoryIid, addr factory)
   release(adapter)
-  check hr
+  check createResult
 
   var swapDesc = SwapDesc(width: gpu.width.uint32, height: gpu.height.uint32, format: 87,
                           sampleCount: 1, bufferUsage: 0x20, bufferCount: 2,
@@ -603,10 +603,10 @@ proc initGpu*(gpu: var Gpu, hwnd: HWND, width, height: int32, colors: openArray[
                                                      # STRETCH, FLIP_SEQUENTIAL, premultiplied
   ## IDXGIFactory2::CreateSwapChainForComposition (slot 24): no target window --
   ## this swapchain is fed into the DirectComposition visual tree below.
-  hr = slot(factory, 24, proc(self: ComP, device: ComP, desc: ptr SwapDesc, restrictToOutput: pointer,
+  createResult = slot(factory, 24, proc(self: ComP, device: ComP, desc: ptr SwapDesc, restrictToOutput: pointer,
       outSwapChain: ptr ComP): Hr {.stdcall.})(factory, gpu.d3dDevice, addr swapDesc, nil, addr gpu.swapChain)
   release(factory)
-  check hr
+  check createResult
 
   # Pace on the swapchain's waitable object with at most one frame queued:
   # a frame of latency less than Present(1,0) alone, and an even frame interval.
@@ -681,11 +681,11 @@ proc presentFrame*(gpu: Gpu): Hr =
   ## holding any locks.
   present(gpu.swapChain, 1, 0)
 
-proc waitFrame*(gpu: Gpu, ms: uint32) =
+proc waitFrame*(gpu: Gpu, milliseconds: uint32) =
   ## Blocks the calling (render) thread until the swapchain can accept
   ## another frame, or until `ms` milliseconds pass -- whichever comes first.
   ##   gpu -- the Gpu to wait on
   ##   ms  -- maximum time to wait, in milliseconds
   ## No return value. A no-op if this swapchain has no frame-latency waitable
   ## object (`gpu.frameWaitHandle == 0`).
-  if gpu.frameWaitHandle != 0: discard WaitForSingleObject(gpu.frameWaitHandle, DWORD(ms))
+  if gpu.frameWaitHandle != 0: discard WaitForSingleObject(gpu.frameWaitHandle, DWORD(milliseconds))

@@ -8,15 +8,15 @@ import ../theme
 
 var gCurrent = glass.defaultPalette()
 
-proc setGlassTheme*(p: Palette) =
+proc setGlassTheme*(palette: Palette) =
   ## Derives the glass palette from the ticker palette (muted = the dimmed-headline colour, hot = the highlight colour).
-  let dark = luminance(p.bg) < 128
+  let dark = luminance(palette.bg) < 128
   # the card veil lifts the surface a little (a lot on light); contrast has to hold against both it and the window
-  let surface = blend(p.bg, 0xFFFFFF, if dark: 7 else: 55)
-  proc legible(color: int, ratio: float): int = ensureContrast(ensureContrast(color, p.bg, ratio), surface, ratio)
-  gCurrent = glass.GlassPalette(bg: p.bg, text: legible(p.text, 10.0), muted: legible(if dark: 0xD0D0D0 else: 0x3A3A3A, 7.0),   # neutral dark white, whatever tint the theme's dimmed colour has
+  let surface = blend(palette.bg, 0xFFFFFF, if dark: 7 else: 55)
+  proc legible(color: int, ratio: float): int = ensureContrast(ensureContrast(color, palette.bg, ratio), surface, ratio)
+  gCurrent = glass.GlassPalette(bg: palette.bg, text: legible(palette.text, 10.0), muted: legible(if dark: 0xD0D0D0 else: 0x3A3A3A, 7.0),   # neutral dark white, whatever tint the theme's dimmed colour has
                                 
-                                accent: legible(p.accent, 3.0), hot: legible(p.highlightColor, 3.0),
+                                accent: legible(palette.accent, 3.0), hot: legible(palette.highlightColor, 3.0),
                                 dark: dark, tintAlpha: 0.97)   # nearly opaque: the blurred desktop must not eat contrast
 
 proc currentGlassPalette(): glass.GlassPalette = gCurrent

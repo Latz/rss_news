@@ -6,10 +6,10 @@ import std/[strutils, sequtils, unicode]
 import ./feedconfig
 import ../model
 
-proc parseKeywords*(s: string): seq[string] =
+proc parseKeywords*(text: string): seq[string] =
   ## Turns an edit box's raw text (comma- and/or newline-separated) into a
   ## clean keyword list: trimmed, empties dropped.
-  for line in s.split('\n'):
+  for line in text.split('\n'):
     for piece in line.split(','):
       let keyword = piece.strip()
       if keyword.len > 0: result.add(keyword)
@@ -18,8 +18,8 @@ proc joinKeywords*(k: seq[string]): string =
   ## Inverse of parseKeywords, for showing a list in an edit box.
   k.join(", ")
 
-proc isWordRune(r: Rune): bool =
-  r.isAlpha() or (r.int < 128 and char(r.int).isDigit())
+proc isWordRune(rune: Rune): bool =
+  rune.isAlpha() or (rune.int < 128 and char(rune.int).isDigit())
 
 proc matchesKeyword*(title: string, patterns: seq[string], wholeWord = false): bool =
   ## True if any pattern occurs in `title` (case-insensitive, Unicode-aware so

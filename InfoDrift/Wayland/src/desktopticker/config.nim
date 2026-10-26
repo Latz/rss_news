@@ -68,13 +68,13 @@ proc removeAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
 proc dimOldAfterSeconds*(removeOldItems: bool, maxAgeSeconds: int): int =
   if removeOldItems: 0 else: maxAgeSeconds
 
-proc ageSettingsChanged*(a, b: Config): bool =
+proc ageSettingsChanged*(before, after: Config): bool =
   ## Whether the age-related fields differ between two configs -- used to
   ## decide whether a settings save needs to trigger an immediate refresh
   ## (remove mode only filters at fetch time, so a threshold/basis change
   ## otherwise wouldn't take effect until the next scheduled refresh).
-  a.ageBasis != b.ageBasis or a.removeOldItems != b.removeOldItems or
-    a.oldAfterDays != b.oldAfterDays or a.oldAfterHours != b.oldAfterHours
+  before.ageBasis != after.ageBasis or before.removeOldItems != after.removeOldItems or
+    before.oldAfterDays != after.oldAfterDays or before.oldAfterHours != after.oldAfterHours
 
 proc configFile*(): string =
   getConfigDir() / "desktopticker" / "config.json"
@@ -204,7 +204,7 @@ proc saveSeenItems*(items: OrderedTable[string, Time], path: string = seenKeysFi
   var pairs = newSeq[(string, Time)]()
   for key, time in items:
     pairs.add((key, time))
-  pairs.sort(proc(a, b: (string, Time)): int = cmp(b[1].toUnix(), a[1].toUnix())) # newest first
+  pairs.sort(proc(left, right: (string, Time)): int = cmp(right[1].toUnix(), left[1].toUnix())) # newest first
   if pairs.len > MaxSeenKeys:
     pairs.setLen(MaxSeenKeys)
   var node = newJObject()

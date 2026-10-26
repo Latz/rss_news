@@ -21,10 +21,10 @@ proc setHeadlines*(feedResults: seq[FeedResult],
   var keptHeadlines: seq[Headline] = @[]
   var suppressed: seq[SuppressedHeadline] = @[]
   let now = getTime()
-  for fr in feedResults:
-    if not fr.ok: continue   # failed feeds contribute nothing (merge already substituted cached items)
-    let minKeep = feedMinItems.getOrDefault(fr.url, 0)
-    for idx, item in fr.items:
+  for feedResult in feedResults:
+    if not feedResult.ok: continue   # failed feeds contribute nothing (merge already substituted cached items)
+    let minKeep = feedMinItems.getOrDefault(feedResult.url, 0)
+    for idx, item in feedResult.items:
       var headline = item
       let key = headlineKey(item)
       # first-seen bookkeeping: known items keep their time; unseen ones get `now`
@@ -42,7 +42,7 @@ proc setHeadlines*(feedResults: seq[FeedResult],
         let ageTime = if gState.useAddedDate: headline.firstSeenTime else: headline.publishedTime
         let age = now - ageTime
         if age > initDuration(seconds = gState.removeAfterSecs):
-          suppressed.add(SuppressedHeadline(feedUrl: fr.url, title: headline.title,
+          suppressed.add(SuppressedHeadline(feedUrl: feedResult.url, title: headline.title,
                                              ageSecs: age.inSeconds))
           continue
       keptHeadlines.add(headline)
@@ -71,22 +71,22 @@ proc getWindowPos*(): tuple[x, y, w: int] =
   discard GetWindowRect(gState.hwnd, addr windowRect)
   (windowRect.left.int, windowRect.top.int, (windowRect.right - windowRect.left).int)
 
-proc setAlwaysOnTop*(on: bool) =
+proc setAlwaysOnTop*(alwaysOnTop: bool) =
   ## Switches the window between topmost and normal z-order.
-  gState.alwaysOnTop = on
+  gState.alwaysOnTop = alwaysOnTop
   if gState.hwnd == HWND(0): return
-  let z = if on: HWND_TOPMOST else: HWND_NOTOPMOST
-  discard SetWindowPos(gState.hwnd, z, 0, 0, 0, 0,
+  let zOrder = if alwaysOnTop: HWND_TOPMOST else: HWND_NOTOPMOST
+  discard SetWindowPos(gState.hwnd, zOrder, 0, 0, 0, 0,
                         SWP_NOMOVE or SWP_NOSIZE or SWP_NOACTIVATE)
 
-proc setOpacity*(v: float) =
+proc setOpacity*(opacity: float) =
   ## v in 0.0 .. 1.0; stored as 0-255 and applied on the next frame.
-  gState.opacity = uint8(clamp(int(v * 255.0 + 0.5), 0, 255))
+  gState.opacity = uint8(clamp(int(opacity * 255.0 + 0.5), 0, 255))
   requestRender()
 
-proc setTheme*(p: Palette) =
+proc setTheme*(palette: Palette) =
   ## Installs new colours; themeGen tells the render thread to rebuild its brushes.
-  gState.palette = p
+  gState.palette = palette
   inc gState.themeGen
   requestRender()
 
@@ -108,11 +108,11 @@ proc setScrollSpeed*(pxPerSec: int) =
   ## Scroll speed in pixels per second.
   gState.pxPerSec = pxPerSec.float
 
-proc setShowAddedTime*(on, published: bool) =
+proc setShowAddedTime*(enabled, published: bool) =
   ## Shows/hides the "(time)" suffix (`published`: publish time instead of first-seen
   ## time). Re-measures only if something changed, since it changes the text widths.
-  if gState.showAddedTime == on and gState.showPublishedTime == published: return
-  gState.showAddedTime = on
+  if gState.showAddedTime == enabled and gState.showPublishedTime == published: return
+  gState.showAddedTime = enabled
   gState.showPublishedTime = published
   rebuildSegments(gState)
 

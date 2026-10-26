@@ -46,19 +46,19 @@ var
   gStatus: string               # short result of the last action, shown in the header
   gDialogOpen: bool             # a file dialog is up: losing the foreground must not close the box
 
-proc rgb(c: int, a: float32 = 1.0): ColorF =
+proc rgb(packedRgb: int, alpha: float32 = 1.0): ColorF =
   ## 0xRRGGBB -> Direct2D colour.
-  color((c shr 16) and 0xFF, (c shr 8) and 0xFF, c and 0xFF, a)
+  color((packedRgb shr 16) and 0xFF, (packedRgb shr 8) and 0xFF, packedRgb and 0xFF, alpha)
 
-proc brushColors(p: Palette): array[Brush, ColorF] =
+proc brushColors(palette: Palette): array[Brush, ColorF] =
   ## Same roles as the ticker's brushes; the card background is a tint of bg towards the text colour.
-  [brNew: rgb(p.newColor), brOld: rgb(p.oldColor), brNormal: rgb(p.text),
-   brAccent: rgb(p.accent), brHamBg: rgb(blend(p.bg, p.text, 9)), brHamIcon: rgb(p.hamIcon),
-   brLoad: rgb(p.loadColor), brHighlight: rgb(p.highlightColor),
-   brGlow: rgb(p.highlightColor, 0)]
+  [brNew: rgb(palette.newColor), brOld: rgb(palette.oldColor), brNormal: rgb(palette.text),
+   brAccent: rgb(palette.accent), brHamBg: rgb(blend(palette.bg, palette.text, 9)), brHamIcon: rgb(palette.hamIcon),
+   brLoad: rgb(palette.loadColor), brHighlight: rgb(palette.highlightColor),
+   brGlow: rgb(palette.highlightColor, 0)]
 
-func contains(r: Rectf, x, y: float32): bool =
-  x >= r.left and x < r.right and y >= r.top and y < r.bottom
+func contains(rect: Rectf, x, y: float32): bool =
+  x >= rect.left and x < rect.right and y >= rect.top and y < rect.bottom
 
 proc contentHeight(): float32 =
   gEntries.len.float32 * (CardH + CardGap) + CardGap
@@ -69,18 +69,18 @@ proc maxScroll(): float32 =
 proc clampScroll() =
   gScroll = clamp(gScroll, 0'f32, maxScroll())
 
-proc drawText(dc: ComP, fmt: ComP, text: string, x, y, w, h: float32, brush: ComP) =
+proc drawText(deviceContext: ComP, fmt: ComP, text: string, x, y, w, h: float32, brush: ComP) =
   ## One-line text in the box (x, y, w, h); the format centres it vertically.
   var layout = createLayout(fmt, toUtf16Z(text), w, h)
   if layout == nil: return
-  drawLayout(dc, x, y, layout, brush)
+  drawLayout(deviceContext, x, y, layout, brush)
   release(layout)
 
-proc button(dc: ComP, label: string, rect: Rectf, kind: HitKind, hovered: bool) =
+proc button(deviceContext: ComP, label: string, rect: Rectf, kind: HitKind, hovered: bool) =
   ## Header button: tinted rectangle with a label; also registers its hit rectangle.
-  fillRect(dc, rect.left, rect.top, rect.right, rect.bottom,
+  fillRect(deviceContext, rect.left, rect.top, rect.right, rect.bottom,
            if hovered: gGpu.brushes[brAccent] else: gGpu.brushes[brHamBg])
-  drawText(dc, gFmt, label, rect.left + 10, rect.top, rect.right - rect.left - 10, BtnH,
+  drawText(deviceContext, gFmt, label, rect.left + 10, rect.top, rect.right - rect.left - 10, BtnH,
            if hovered: gGpu.brushes[brHamIcon] else: gGpu.brushes[brNormal])
   gHits.add(Hit(rect: rect, kind: kind))
 
@@ -93,7 +93,7 @@ proc paint() =
   let boxW = (client.right - client.left).float32
   let boxH = (client.bottom - client.top).float32
   if not resizeGpu(gGpu, client.right - client.left, client.bottom - client.top): return
-  let dc = gGpu.deviceContext
+  let deviceContext = gGpu.deviceContext
   # what the cursor is over, from the previous frame's hit list (which is rebuilt below)
   let hasHover = gHover >= 0 and gHover < gHits.len
   let hoverKind = if hasHover: gHits[gHover].kind else: hkCard
@@ -101,39 +101,39 @@ proc paint() =
   gHits.setLen(0)
 
   gGpu.beginFrame()
-  clear(dc, rgb(gPalette.bg))
+  clear(deviceContext, rgb(gPalette.bg))
 
   # card list, clipped below the header
   if gEntries.len == 0:
-    drawText(dc, gFmtCenter, "No saved articles yet.", 0, HeaderH, boxW, boxH - HeaderH, gGpu.brushes[brOld])
+    drawText(deviceContext, gFmtCenter, "No saved articles yet.", 0, HeaderH, boxW, boxH - HeaderH, gGpu.brushes[brOld])
   else:
-    pushClip(dc, 0, HeaderH, boxW, boxH)
+    pushClip(deviceContext, 0, HeaderH, boxW, boxH)
     for idx, entry in gEntries:
       let top = HeaderH + CardGap + idx.float32 * (CardH + CardGap) - gScroll
       if top + CardH < HeaderH or top > boxH: continue   # off-screen
       let card: Rectf = (MarginPx, top, boxW - MarginPx, top + CardH)
       let cardHot = hasHover and hoverCard == idx
-      fillRect(dc, card.left, card.top, card.right, card.bottom, gGpu.brushes[brHamBg])
+      fillRect(deviceContext, card.left, card.top, card.right, card.bottom, gGpu.brushes[brHamBg])
       if cardHot:   # accent edge on the hovered card
-        fillRect(dc, card.left, card.top, card.left + 3, card.bottom, gGpu.brushes[brAccent])
+        fillRect(deviceContext, card.left, card.top, card.left + 3, card.bottom, gGpu.brushes[brAccent])
       let textW = card.right - card.left - 24
-      pushClip(dc, card.left, card.top, card.right, card.bottom)
-      drawText(dc, gFmtBold, entry.title, card.left + 14, top + 6, textW, 28, gGpu.brushes[brNormal])
+      pushClip(deviceContext, card.left, card.top, card.right, card.bottom)
+      drawText(deviceContext, gFmtBold, entry.title, card.left + 14, top + 6, textW, 28, gGpu.brushes[brNormal])
       let caption = (if entry.source.len > 0: entry.source & "  ·  " else: "") & relativeAge(entry.savedAt)
-      drawText(dc, gFmtSmall, caption, card.left + 14, top + 34, textW, 22, gGpu.brushes[brOld])
-      popClip(dc)
+      drawText(deviceContext, gFmtSmall, caption, card.left + 14, top + 34, textW, 22, gGpu.brushes[brOld])
+      popClip(deviceContext)
       gHits.add(Hit(rect: card, kind: hkCard, index: idx))
-    popClip(dc)
+    popClip(deviceContext)
 
   # header drawn last so scrolled cards never show through it
-  fillRect(dc, 0, 0, boxW, HeaderH, gGpu.brushes[brHamBg])
-  drawText(dc, gFmtBold, "📥 Read Later", 16, 0, 160, HeaderH, gGpu.brushes[brNormal])
+  fillRect(deviceContext, 0, 0, boxW, HeaderH, gGpu.brushes[brHamBg])
+  drawText(deviceContext, gFmtBold, "📥 Read Later", 16, 0, 160, HeaderH, gGpu.brushes[brNormal])
   let countText = $gEntries.len & (if gStatus.len > 0: "  ·  " & gStatus else: "")
-  drawText(dc, gFmtSmall, countText, 150, 0, boxW - 150 - 16 - ExportBtnW - 16, HeaderH,
+  drawText(deviceContext, gFmtSmall, countText, 150, 0, boxW - 150 - 16 - ExportBtnW - 16, HeaderH,
            gGpu.brushes[brOld])
   let btnTop = (HeaderH - BtnH) / 2
   let exportRect: Rectf = (boxW - 16 - ExportBtnW, btnTop, boxW - 16, btnTop + BtnH)
-  button(dc, "Export", exportRect, hkExport, hasHover and hoverKind == hkExport)
+  button(deviceContext, "Export", exportRect, hkExport, hasHover and hoverKind == hkExport)
 
   if gGpu.endDrawFrame() >= 0: discard gGpu.presentFrame()
 

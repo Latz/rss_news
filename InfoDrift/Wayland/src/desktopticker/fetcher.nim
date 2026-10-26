@@ -25,12 +25,12 @@ const
     "yyyy-MM-dd HH:mm:ss",
   ]
 
-proc parsePublished(s: string): Time =
+proc parsePublished(published: string): Time =
   ## Tries each known feed timestamp format in turn until one parses.
   ## Unparseable or empty dates sort as the epoch (oldest) rather than
   ## raising, so a feed with an odd date format just sorts last instead of
   ## breaking the newest-first ordering for every other item.
-  let trimmed = s.strip()
+  let trimmed = published.strip()
   if trimmed.len > 0:
     for fmt in PublishedDateFormats:
       try:
@@ -44,8 +44,8 @@ proc newestFirst(headlines: seq[Headline], maxItems: int, maxAgeSeconds: int): s
   ## anything older than maxAgeSeconds and caps the remainder to
   ## maxItemsPerFeed -- both 0/disabled by default.
   result = headlines
-  result.sort proc(a, b: Headline): int =
-    cmp(b.publishedTime.toUnix(), a.publishedTime.toUnix())
+  result.sort proc(left, right: Headline): int =
+    cmp(right.publishedTime.toUnix(), left.publishedTime.toUnix())
   if maxAgeSeconds > 0:
     let cutoff = getTime() - initDuration(seconds = maxAgeSeconds)
     result = result.filterIt(it.publishedTime >= cutoff)

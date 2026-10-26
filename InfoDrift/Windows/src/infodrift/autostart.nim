@@ -21,12 +21,12 @@ proc isAutostart*(valueName = ValueName): bool =
 
 const OldValueName = "Midashigawa"   # the entry's name before the rename to InfoDrift
 
-proc setAutostart*(on: bool, valueName = ValueName) =
+proc setAutostart*(enabled: bool, valueName = ValueName) =
   ## Adds (on) or removes (off) the Run entry. Silently does nothing if the key
   ## can't be opened.
   var key: HKEY
   if RegOpenKeyExW(HKEY_CURRENT_USER, RunKey, 0, KEY_SET_VALUE, addr key) != 0: return
-  if on:
+  if enabled:
     let cmd = newWideCString("\"" & exePath() & "\"")   # quoted: the path may contain spaces
     discard RegSetValueExW(key, valueName, 0, REG_SZ, cast[ptr BYTE](unsafeAddr cmd[0]),
                            DWORD((cmd.len + 1) * 2))   # size in bytes incl. the terminating NUL

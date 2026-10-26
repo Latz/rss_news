@@ -57,9 +57,9 @@ proc buildConfig(this: ptr SettingsDialog): Config =
 proc applyLive(this: ptr SettingsDialog) =
   ## Called by on_field_changed on every edit; pushes the current form
   ## state straight to the caller.
-  let cb = this.onApply
-  if not cb.isNil:
-    cb(this.buildConfig())
+  let callback = this.onApply
+  if not callback.isNil:
+    callback(this.buildConfig())
 
 proc showSettingsDialog*(cfg: Config, onSave: proc(newCfg: Config) {.closure.}) =
   let dlg = newSettingsDialog()

@@ -20,9 +20,9 @@ proc fetchAll(urls: seq[string], states = initTable[string, FeedState](),
   check fetchAllAsync(urls, states, initHashSet[string](), p)
   let until = getMonoTime() + initDuration(seconds = 15)
   while getMonoTime() < until:
-    let r = pollResults()
-    if r.ready:
-      for fr in r.results: result[fr.url] = fr
+    let polled = pollResults()
+    if polled.ready:
+      for feedResult in polled.results: result[feedResult.url] = feedResult
       return
     sleep(20)
   fail()
@@ -30,48 +30,48 @@ proc fetchAll(urls: seq[string], states = initTable[string, FeedState](),
 suite "fetch: statuses and parsing through WinHTTP":
   test "an RSS feed is fetched, parsed and stamped":
     let url = base & "/ok.rss"
-    let r = fetchAll(@[url])[url]
-    check r.ok and not r.notModified
-    check r.items.len == 2
-    check r.items[0].feedTitle == "Test Channel"
-    check r.items[0].feedUrl == url
-    check r.newState.lastStatus == 200
-    check r.newState.consecutiveErrorCount == 0
+    let fetched = fetchAll(@[url])[url]
+    check fetched.ok and not fetched.notModified
+    check fetched.items.len == 2
+    check fetched.items[0].feedTitle == "Test Channel"
+    check fetched.items[0].feedUrl == url
+    check fetched.newState.lastStatus == 200
+    check fetched.newState.consecutiveErrorCount == 0
 
   test "an Atom feed works too":
     let url = base & "/atom.xml"
-    let r = fetchAll(@[url])[url]
-    check r.ok and r.items.len == 1 and r.items[0].feedTitle == "Atom Channel"
+    let fetched = fetchAll(@[url])[url]
+    check fetched.ok and fetched.items.len == 1 and fetched.items[0].feedTitle == "Atom Channel"
 
   test "gzip-compressed bodies are decompressed":
     let url = base & "/gz.rss"
-    let r = fetchAll(@[url])[url]
-    check r.ok and r.items.len == 2
+    let fetched = fetchAll(@[url])[url]
+    check fetched.ok and fetched.items.len == 2
 
   test "a latin-1 feed is transcoded to UTF-8":
     let url = base & "/latin1.rss"
-    let r = fetchAll(@[url])[url]
-    check r.ok and r.items.len == 1
-    check r.items[0].title == "Sch\xc3\xb6ne Welt"     # "Schöne Welt" in UTF-8
-    check r.items[0].feedTitle == "Caf\xc3\xa9"
+    let fetched = fetchAll(@[url])[url]
+    check fetched.ok and fetched.items.len == 1
+    check fetched.items[0].title == "Sch\xc3\xb6ne Welt"     # "Schöne Welt" in UTF-8
+    check fetched.items[0].feedTitle == "Caf\xc3\xa9"
 
   test "redirects are followed":
     let url = base & "/redirect"
-    let r = fetchAll(@[url])[url]
-    check r.ok and r.items.len == 2
+    let fetched = fetchAll(@[url])[url]
+    check fetched.ok and fetched.items.len == 2
 
   test "404 is an error with a 404 count":
     let url = base & "/missing"
-    let r = fetchAll(@[url])[url]
-    check not r.ok and r.error == "HTTP 404"
-    check r.newState.lastStatus == 404 and r.newState.consecutive404Count == 1
+    let fetched = fetchAll(@[url])[url]
+    check not fetched.ok and fetched.error == "HTTP 404"
+    check fetched.newState.lastStatus == 404 and fetched.newState.consecutive404Count == 1
 
   test "a 404 that repeats up to the threshold disables the feed":
     let url = base & "/missing2"
-    var st = initTable[string, FeedState]()
-    st[url] = FeedState(consecutive404Count: 2)
-    let r = fetchAll(@[url], st)[url]
-    check r.newState.disabled
+    var states = initTable[string, FeedState]()
+    states[url] = FeedState(consecutive404Count: 2)
+    let fetched = fetchAll(@[url], states)[url]
+    check fetched.newState.disabled
 
   test "500 and 429 back off":
     let u500 = base & "/500"
@@ -84,27 +84,27 @@ suite "fetch: statuses and parsing through WinHTTP":
 
   test "HTML instead of a feed is reported as a parse error":
     let url = base & "/bad.xml"
-    let r = fetchAll(@[url])[url]
-    check not r.ok and r.newState.consecutiveErrorCount == 1
+    let fetched = fetchAll(@[url])[url]
+    check not fetched.ok and fetched.newState.consecutiveErrorCount == 1
 
   test "a feed without items is fine but empty":
     let url = base & "/empty.rss"
-    let r = fetchAll(@[url])[url]
-    check r.ok and r.items.len == 0
+    let fetched = fetchAll(@[url])[url]
+    check fetched.ok and fetched.items.len == 0
 
   test "an unreachable server is an error result, not a crash":
     let url = "http://127.0.0.1:1/never"
-    let r = fetchAll(@[url])[url]
-    check not r.ok and r.error.len > 0 and r.newState.consecutiveErrorCount == 1
+    let fetched = fetchAll(@[url])[url]
+    check not fetched.ok and fetched.error.len > 0 and fetched.newState.consecutiveErrorCount == 1
 
 suite "fetch: conditional requests and policy":
   test "the ETag is stored, sent back, and a 304 yields notModified":
     let url = base & "/etag.rss"
     let first = fetchAll(@[url])[url]
     check first.ok and first.newState.etag == "\"v1\""
-    var st = initTable[string, FeedState]()
-    st[url] = first.newState
-    let second = fetchAll(@[url], st)[url]
+    var states = initTable[string, FeedState]()
+    states[url] = first.newState
+    let second = fetchAll(@[url], states)[url]
     check second.ok and second.notModified and second.items.len == 0
     check second.newState.consecutiveNoChangeCount == 1
 
@@ -116,12 +116,12 @@ suite "fetch: conditional requests and policy":
 
   test "feeds that are not due are skipped entirely":
     let url = base & "/ok.rss"
-    var p = policy()
-    p.bypassSchedule = false
-    var st = initTable[string, FeedState]()
-    st[url] = FeedState(nextEligibleCheck: getTime() + initDuration(hours = 1))
+    var fetchPolicy = policy()
+    fetchPolicy.bypassSchedule = false
+    var states = initTable[string, FeedState]()
+    states[url] = FeedState(nextEligibleCheck: getTime() + initDuration(hours = 1))
     let before = hits("/ok.rss")
-    let res = fetchAll(@[url], st, p)
+    let res = fetchAll(@[url], states, fetchPolicy)
     check url notin res
     check hits("/ok.rss") == before
 
@@ -130,12 +130,12 @@ suite "fetch: conditional requests and policy":
     for i in 0 ..< 6: urls.add(base & "/ok.rss?n=" & $i)   # 6 URLs, one host -> one group, results still complete
     let res = fetchAll(urls, p = policy(workers = 4))
     check res.len == 6
-    for u in urls: check res[u].ok
+    for feedUrl in urls: check res[feedUrl].ok
 
   test "a second cycle can start once the first one's results were collected":
     discard fetchAll(@[base & "/ok.rss"])
-    let r = fetchAll(@[base & "/atom.xml"])
-    check r.len == 1
+    let fetched = fetchAll(@[base & "/atom.xml"])
+    check fetched.len == 1
 
   test "a cycle started while another is still pending is refused":
     check fetchAllAsync(@[base & "/ok.rss"], initTable[string, FeedState](),
@@ -147,8 +147,8 @@ suite "fetch: conditional requests and policy":
 
 suite "fetch: checkFeed (feed manager test button)":
   test "OK feed reports OK and its channel title":
-    let r = checkFeed(base & "/ok.rss", 5, "Flow/1.0", "")
-    check r.status == "OK" and r.title == "Test Channel"
+    let checked = checkFeed(base & "/ok.rss", 5, "Flow/1.0", "")
+    check checked.status == "OK" and checked.title == "Test Channel"
 
   test "HTTP errors are named":
     check checkFeed(base & "/missing", 5, "x", "").status == "404 Not Found"
@@ -158,8 +158,8 @@ suite "fetch: checkFeed (feed manager test button)":
     check checkFeed(base & "/bad.xml", 5, "x", "").status == "Not a valid feed"
 
   test "a feed without items is OK without a title":
-    let r = checkFeed(base & "/empty.rss", 5, "x", "")
-    check r.status == "OK" and r.title == ""
+    let checked = checkFeed(base & "/empty.rss", 5, "x", "")
+    check checked.status == "OK" and checked.title == ""
 
   test "connection failures are reported plainly":
     check checkFeed("http://127.0.0.1:1/x", 3, "x", "").status == "Connection failed"
@@ -177,7 +177,7 @@ suite "fetch: checkFeed (feed manager test button)":
 
   test "fetchAllAsync uses the policy's proxy":
     let url = "http://feeds.test.invalid/ok.rss"
-    let r = fetchAll(@[url], p = policy(proxy = "127.0.0.1:" & $port))[url]
-    check r.ok and r.items.len == 2
+    let fetched = fetchAll(@[url], p = policy(proxy = "127.0.0.1:" & $port))[url]
+    check fetched.ok and fetched.items.len == 2
 
 stopServer()
