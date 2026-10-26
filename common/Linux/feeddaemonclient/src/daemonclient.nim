@@ -8,10 +8,10 @@ const CallTimeoutMs = 2000
 
 proc unreachable*(): JsonNode = %*{"ok": false, "error": NotReachable}
 
-proc isOk*(r: JsonNode): bool = r.kind == JObject and r{"ok"}.getBool()
+proc isOk*(reply: JsonNode): bool = reply.kind == JObject and reply{"ok"}.getBool()
 
-proc errorText*(r: JsonNode): string =
-  if r.kind == JObject: r{"error"}.getStr("unknown error") else: "unknown error"
+proc errorText*(reply: JsonNode): string =
+  if reply.kind == JObject: reply{"error"}.getStr("unknown error") else: "unknown error"
 
 proc daemonCall*(req: JsonNode): JsonNode =
   var socket: Socket

@@ -8,7 +8,7 @@ const
 proc socketPath*(): string =
   ## The daemon's local Unix socket ($XDG_RUNTIME_DIR/feeddaemon.sock); FEEDDAEMON_SOCKET overrides it
   ## (tests run their own daemon next to the installed one).
-  let n = getEnv("FEEDDAEMON_SOCKET")
-  if n.len > 0: return n
+  let overridePath = getEnv("FEEDDAEMON_SOCKET")
+  if overridePath.len > 0: return overridePath
   let runtime = getEnv("XDG_RUNTIME_DIR")
   (if runtime.len > 0: runtime else: "/tmp") / "feeddaemon.sock"

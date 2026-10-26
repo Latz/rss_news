@@ -7,21 +7,21 @@ export feedproto.pipeName, feedproto.NotReachable
 
 proc unreachable*(): JsonNode = %*{"ok": false, "error": NotReachable}
 
-proc isOk*(r: JsonNode): bool = r.kind == JObject and r{"ok"}.getBool()
+proc isOk*(reply: JsonNode): bool = reply.kind == JObject and reply{"ok"}.getBool()
 
-proc errorText*(r: JsonNode): string =
-  if r.kind == JObject: r{"error"}.getStr("unknown error") else: "unknown error"
+proc errorText*(reply: JsonNode): string =
+  if reply.kind == JObject: reply{"error"}.getStr("unknown error") else: "unknown error"
 
 proc daemonCall*(req: JsonNode): JsonNode =
-  let msg = $req
+  let requestText = $req
   var reply = newString(256 * 1024)
-  var got: DWORD
+  var bytesRead: DWORD
   # CallNamedPipeW = connect, send, wait for the reply, disconnect in one call;
   # waits up to 2 s when every pipe instance is busy
-  if CallNamedPipeW(pipeName(), unsafeAddr msg[0], DWORD(msg.len),
-                    addr reply[0], DWORD(reply.len), addr got, 2000) == 0:
+  if CallNamedPipeW(pipeName(), unsafeAddr requestText[0], DWORD(requestText.len),
+                    addr reply[0], DWORD(reply.len), addr bytesRead, 2000) == 0:
     return unreachable()
-  reply.setLen(got)
+  reply.setLen(bytesRead)
   try:
     result = parseJson(reply)
     if result.kind != JObject: result = %*{"ok": false, "error": "malformed reply"}

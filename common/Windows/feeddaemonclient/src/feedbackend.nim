@@ -42,21 +42,21 @@ type
 
   FeedBackend* = ref object of RootObj
 
-method start*(b: FeedBackend) {.base.} = discard
-method addFeed*(b: FeedBackend, url, name: string) {.base.} = discard
-method removeFeed*(b: FeedBackend, url: string) {.base.} = discard
-method setFeeds*(b: FeedBackend, list: seq[FeedEntry]) {.base.} = discard
-method listFeeds*(b: FeedBackend): seq[FeedInfo] {.base.} = discard
-method refreshNow*(b: FeedBackend) {.base.} = discard
-method pollForNew*(b: FeedBackend): PollResult {.base.} = discard
-method acknowledge*(b: FeedBackend, upTo: int64) {.base.} = discard
-method shutdown*(b: FeedBackend) {.base.} = discard
-method mode*(b: FeedBackend): FeedMode {.base.} = fmBuiltin
-method statusText*(b: FeedBackend): string {.base.} = ""
-method takeNotice*(b: FeedBackend): string {.base.} = ""
-method waitMs*(b: FeedBackend): int {.base.} = 3_600_000   ## how long the owner may sleep before the next pollForNew
-method pollSoon*(b: FeedBackend) {.base.} = discard   ## makes the next pollForNew ask right away (after a wakeHandle signal)
-method wakeHandle*(b: FeedBackend): HANDLE {.base.} = 0
+method start*(backend: FeedBackend) {.base.} = discard
+method addFeed*(backend: FeedBackend, url, name: string) {.base.} = discard
+method removeFeed*(backend: FeedBackend, url: string) {.base.} = discard
+method setFeeds*(backend: FeedBackend, list: seq[FeedEntry]) {.base.} = discard
+method listFeeds*(backend: FeedBackend): seq[FeedInfo] {.base.} = discard
+method refreshNow*(backend: FeedBackend) {.base.} = discard
+method pollForNew*(backend: FeedBackend): PollResult {.base.} = discard
+method acknowledge*(backend: FeedBackend, upTo: int64) {.base.} = discard
+method shutdown*(backend: FeedBackend) {.base.} = discard
+method mode*(backend: FeedBackend): FeedMode {.base.} = fmBuiltin
+method statusText*(backend: FeedBackend): string {.base.} = ""
+method takeNotice*(backend: FeedBackend): string {.base.} = ""
+method waitMs*(backend: FeedBackend): int {.base.} = 3_600_000   ## how long the owner may sleep before the next pollForNew
+method pollSoon*(backend: FeedBackend) {.base.} = discard   ## makes the next pollForNew ask right away (after a wakeHandle signal)
+method wakeHandle*(backend: FeedBackend): HANDLE {.base.} = 0
   ## Push: a handle that becomes signalled when the daemon has delivered new articles (0 = none, only polling).
   ## The owner waits on it next to its own events, and on a signal calls pollForNew right away (AutoBackend.pollNow);
   ## the timed poll stays as the safety net.
@@ -79,35 +79,35 @@ type
 
 proc newBuiltinBackend*(hooks: BuiltinHooks): BuiltinBackend = BuiltinBackend(hooks: hooks)
 
-proc apply(b: BuiltinBackend) =
-  if b.hooks.applyFeeds != nil: b.hooks.applyFeeds(b.feeds)
+proc apply(backend: BuiltinBackend) =
+  if backend.hooks.applyFeeds != nil: backend.hooks.applyFeeds(backend.feeds)
 
-method start*(b: BuiltinBackend) =
-  if b.hooks.begin != nil: b.hooks.begin()
-method addFeed*(b: BuiltinBackend, url, name: string) =
-  for f in b.feeds.mitems:
-    if f.url == url:
-      f.enabled = true
-      if name.len > 0: f.name = name
-      b.apply(); return
-  b.feeds.add FeedEntry(url: url, name: name, enabled: true)
-  b.apply()
-method removeFeed*(b: BuiltinBackend, url: string) =
+method start*(backend: BuiltinBackend) =
+  if backend.hooks.begin != nil: backend.hooks.begin()
+method addFeed*(backend: BuiltinBackend, url, name: string) =
+  for feed in backend.feeds.mitems:
+    if feed.url == url:
+      feed.enabled = true
+      if name.len > 0: feed.name = name
+      backend.apply(); return
+  backend.feeds.add FeedEntry(url: url, name: name, enabled: true)
+  backend.apply()
+method removeFeed*(backend: BuiltinBackend, url: string) =
   var kept: seq[FeedEntry]
-  for f in b.feeds:
-    if f.url != url: kept.add f
-  b.feeds = kept
-  b.apply()
-method setFeeds*(b: BuiltinBackend, list: seq[FeedEntry]) =
-  b.feeds = list
-  b.apply()
-method listFeeds*(b: BuiltinBackend): seq[FeedInfo] =
-  for f in b.feeds: result.add FeedInfo(url: f.url, name: f.name, disabled: not f.enabled)
-method refreshNow*(b: BuiltinBackend) =
-  if b.hooks.refresh != nil: b.hooks.refresh()
-method acknowledge*(b: BuiltinBackend, upTo: int64) = discard   # nothing to acknowledge: it wrote the articles itself
-method shutdown*(b: BuiltinBackend) =
-  if b.hooks.stop != nil: b.hooks.stop()
+  for feed in backend.feeds:
+    if feed.url != url: kept.add feed
+  backend.feeds = kept
+  backend.apply()
+method setFeeds*(backend: BuiltinBackend, list: seq[FeedEntry]) =
+  backend.feeds = list
+  backend.apply()
+method listFeeds*(backend: BuiltinBackend): seq[FeedInfo] =
+  for feed in backend.feeds: result.add FeedInfo(url: feed.url, name: feed.name, disabled: not feed.enabled)
+method refreshNow*(backend: BuiltinBackend) =
+  if backend.hooks.refresh != nil: backend.hooks.refresh()
+method acknowledge*(backend: BuiltinBackend, upTo: int64) = discard   # nothing to acknowledge: it wrote the articles itself
+method shutdown*(backend: BuiltinBackend) =
+  if backend.hooks.stop != nil: backend.hooks.stop()
 
 # -- Daemon --------------------------------------------------------------------------
 
@@ -128,141 +128,141 @@ type
 proc newDaemonBackend*(appId, workDir: string, intervalMinutes, maxAgeDays: int): DaemonBackend =
   DaemonBackend(appId: appId, workDir: workDir, intervalMinutes: intervalMinutes, maxAgeDays: maxAgeDays)
 
-proc isRemote*(d: DaemonBackend): bool = d.remoteCall != nil
+proc isRemote*(backend: DaemonBackend): bool = backend.remoteCall != nil
 
-proc call(d: DaemonBackend, req: JsonNode): JsonNode =
-  if not req.hasKey("app_id") and req{"action"}.getStr() != "ping": req["app_id"] = %d.appId
-  result = if d.isRemote: d.remoteCall(d.remoteUrl, d.remoteToken, d.remoteInsecure, req) else: daemonCall(req)
-  if not result.isOk and result.errorText == NotReachable: inc d.failStreak
-  else: d.failStreak = 0
+proc call(backend: DaemonBackend, req: JsonNode): JsonNode =
+  if not req.hasKey("app_id") and req{"action"}.getStr() != "ping": req["app_id"] = %backend.appId
+  result = if backend.isRemote: backend.remoteCall(backend.remoteUrl, backend.remoteToken, backend.remoteInsecure, req) else: daemonCall(req)
+  if not result.isOk and result.errorText == NotReachable: inc backend.failStreak
+  else: backend.failStreak = 0
 
-proc closeNotify(d: DaemonBackend) =
-  if d.notifyHandle != 0:
-    discard CloseHandle(d.notifyHandle)
-    d.notifyHandle = 0
+proc closeNotify(backend: DaemonBackend) =
+  if backend.notifyHandle != 0:
+    discard CloseHandle(backend.notifyHandle)
+    backend.notifyHandle = 0
 
-proc friendlyError(r: JsonNode): string =
-  if r.errorText == NotReachable: "daemon not found" else: "Daemon: " & r.errorText
+proc friendlyError(reply: JsonNode): string =
+  if reply.errorText == NotReachable: "daemon not found" else: "Daemon: " & reply.errorText
 
 proc enabledSpecs(list: seq[FeedEntry]): JsonNode =
   result = newJArray()
-  for f in list:
-    if f.enabled: result.add %*{"url": f.url, "name": f.name}
+  for feed in list:
+    if feed.enabled: result.add %*{"url": feed.url, "name": feed.name}
 
-proc parseFeedInfo(r: JsonNode): seq[FeedInfo] =
-  for f in r{"feeds"}:
-    var i = FeedInfo(url: f{"url"}.getStr(), name: f{"name"}.getStr(), lastFetch: f{"last_fetch"}.getStr(),
-                     articles: f{"articles"}.getInt())
-    if f.hasKey("http_status"):
-      i.hasState = true
-      i.httpStatus = f{"http_status"}.getInt()
-      i.consecutiveErrors = f{"consecutive_errors"}.getInt()
-      i.disabled = f{"disabled"}.getBool()
-    result.add i
+proc parseFeedInfo(reply: JsonNode): seq[FeedInfo] =
+  for feedJson in reply{"feeds"}:
+    var info = FeedInfo(url: feedJson{"url"}.getStr(), name: feedJson{"name"}.getStr(), lastFetch: feedJson{"last_fetch"}.getStr(),
+                        articles: feedJson{"articles"}.getInt())
+    if feedJson.hasKey("http_status"):
+      info.hasState = true
+      info.httpStatus = feedJson{"http_status"}.getInt()
+      info.consecutiveErrors = feedJson{"consecutive_errors"}.getInt()
+      info.disabled = feedJson{"disabled"}.getBool()
+    result.add info
 
-proc parseStatus(r: JsonNode, appId: string): DaemonStatus =
-  for a in r{"apps"}:
-    if a{"app_id"}.getStr() != appId: continue
-    return DaemonStatus(known: true, authorized: a{"authorized"}.getBool(), lastRun: a{"last_run"}.getStr(),
-                        lastStatus: a{"last_status"}.getStr(), lastNew: a{"last_new"}.getInt(),
-                        feeds: a{"feeds"}.getInt(), delivered: a{"delivered_up_to"}.getBiggestInt(),
-                        acked: a{"acked_up_to"}.getBiggestInt(), unacked: a{"unacked"}.getBiggestInt())
+proc parseStatus(reply: JsonNode, appId: string): DaemonStatus =
+  for appJson in reply{"apps"}:
+    if appJson{"app_id"}.getStr() != appId: continue
+    return DaemonStatus(known: true, authorized: appJson{"authorized"}.getBool(), lastRun: appJson{"last_run"}.getStr(),
+                        lastStatus: appJson{"last_status"}.getStr(), lastNew: appJson{"last_new"}.getInt(),
+                        feeds: appJson{"feeds"}.getInt(), delivered: appJson{"delivered_up_to"}.getBiggestInt(),
+                        acked: appJson{"acked_up_to"}.getBiggestInt(), unacked: appJson{"unacked"}.getBiggestInt())
 
-proc ping*(d: DaemonBackend): string =
+proc ping*(backend: DaemonBackend): string =
   ## "" = daemon answered ok, else the reason. (Remote: also proves the token is accepted.)
-  let r = d.call(%*{"action": "ping"})
-  if r.isOk: "" else: friendlyError(r)
+  let reply = backend.call(%*{"action": "ping"})
+  if reply.isOk: "" else: friendlyError(reply)
 
-proc engage*(d: DaemonBackend, local: seq[FeedEntry]): string =
+proc engage*(backend: DaemonBackend, local: seq[FeedEntry]): string =
   ## register, then hand over `local` once if the daemon holds no subscriptions yet. "" = ok, else the reason.
   ## (feeds_file is not used: set_feeds does the same one-time import and works with any list format.)
-  var req = %*{"action": "register", "interval_minutes": d.intervalMinutes}
-  if not d.isRemote:                           # the pipe daemon writes into work_dir and signals an event; HTTP has neither
-    req["work_dir"] = %d.workDir
+  var req = %*{"action": "register", "interval_minutes": backend.intervalMinutes}
+  if not backend.isRemote:                           # the pipe daemon writes into work_dir and signals an event; HTTP has neither
+    req["work_dir"] = %backend.workDir
     req["notify"] = %true
-  if d.maxAgeDays > 0 and not d.isRemote: req["max_age_days"] = %d.maxAgeDays   # 0 = the program has no such setting: the daemon's default
-  var r = d.call(req)
-  if not r.isOk: return friendlyError(r)
-  d.lastSeen = r{"acked_up_to"}.getBiggestInt()
-  d.closeNotify()
-  let evName = r{"notify_event"}.getStr()      # absent on an older daemon: polling only, as before
-  if evName.len > 0: d.notifyHandle = OpenEventW(SYNCHRONIZE, FALSE, evName)
-  r = d.call(%*{"action": "list_feeds"})
-  if not r.isOk: return friendlyError(r)
-  if r{"feeds"}.len == 0 and enabledSpecs(local).len > 0:
-    let s = d.call(%*{"action": "set_feeds", "feeds": enabledSpecs(local)})
-    if not s.isOk: return friendlyError(s)
-    r = d.call(%*{"action": "list_feeds"})
-    if not r.isOk: return friendlyError(r)
-  d.feedInfo = parseFeedInfo(r)
-  d.status = DaemonStatus()
+  if backend.maxAgeDays > 0 and not backend.isRemote: req["max_age_days"] = %backend.maxAgeDays   # 0 = the program has no such setting: the daemon's default
+  var reply = backend.call(req)
+  if not reply.isOk: return friendlyError(reply)
+  backend.lastSeen = reply{"acked_up_to"}.getBiggestInt()
+  backend.closeNotify()
+  let evName = reply{"notify_event"}.getStr()      # absent on an older daemon: polling only, as before
+  if evName.len > 0: backend.notifyHandle = OpenEventW(SYNCHRONIZE, FALSE, evName)
+  reply = backend.call(%*{"action": "list_feeds"})
+  if not reply.isOk: return friendlyError(reply)
+  if reply{"feeds"}.len == 0 and enabledSpecs(local).len > 0:
+    let setFeedsReply = backend.call(%*{"action": "set_feeds", "feeds": enabledSpecs(local)})
+    if not setFeedsReply.isOk: return friendlyError(setFeedsReply)
+    reply = backend.call(%*{"action": "list_feeds"})
+    if not reply.isOk: return friendlyError(reply)
+  backend.feedInfo = parseFeedInfo(reply)
+  backend.status = DaemonStatus()
   ""
 
-proc refreshStatus*(d: DaemonBackend): bool =
+proc refreshStatus*(backend: DaemonBackend): bool =
   ## One retry on "not reachable" so a vanished daemon is noticed within one poll.
-  var r = d.call(%*{"action": "status"})
-  if not r.isOk and r.errorText == NotReachable: r = d.call(%*{"action": "status"})
-  if not r.isOk: return false
-  d.status = parseStatus(r, d.appId)
-  if d.isRemote: d.status.authorized = true   # the bearer token already proved who we are; the Linux status has no such field
+  var reply = backend.call(%*{"action": "status"})
+  if not reply.isOk and reply.errorText == NotReachable: reply = backend.call(%*{"action": "status"})
+  if not reply.isOk: return false
+  backend.status = parseStatus(reply, backend.appId)
+  if backend.isRemote: backend.status.authorized = true   # the bearer token already proved who we are; the Linux status has no such field
   true
 
-method start*(d: DaemonBackend) = discard d.engage(@[])
-method addFeed*(d: DaemonBackend, url, name: string) =
-  discard d.call(%*{"action": "subscribe", "url": url, "name": name, "interval_minutes": d.intervalMinutes})
-method removeFeed*(d: DaemonBackend, url: string) = discard d.call(%*{"action": "unsubscribe", "url": url})
-method setFeeds*(d: DaemonBackend, list: seq[FeedEntry]) =
-  discard d.call(%*{"action": "set_feeds", "feeds": enabledSpecs(list)})
-method listFeeds*(d: DaemonBackend): seq[FeedInfo] =
-  let r = d.call(%*{"action": "list_feeds"})
-  if r.isOk: d.feedInfo = parseFeedInfo(r)
-  d.feedInfo
-method refreshNow*(d: DaemonBackend) = discard d.call(%*{"action": "refresh"})
-proc pullArticles(d: DaemonBackend): PollResult =
+method start*(backend: DaemonBackend) = discard backend.engage(@[])
+method addFeed*(backend: DaemonBackend, url, name: string) =
+  discard backend.call(%*{"action": "subscribe", "url": url, "name": name, "interval_minutes": backend.intervalMinutes})
+method removeFeed*(backend: DaemonBackend, url: string) = discard backend.call(%*{"action": "unsubscribe", "url": url})
+method setFeeds*(backend: DaemonBackend, list: seq[FeedEntry]) =
+  discard backend.call(%*{"action": "set_feeds", "feeds": enabledSpecs(list)})
+method listFeeds*(backend: DaemonBackend): seq[FeedInfo] =
+  let reply = backend.call(%*{"action": "list_feeds"})
+  if reply.isOk: backend.feedInfo = parseFeedInfo(reply)
+  backend.feedInfo
+method refreshNow*(backend: DaemonBackend) = discard backend.call(%*{"action": "refresh"})
+proc pullArticles(backend: DaemonBackend): PollResult =
   ## Remote: fetch what is new over HTTP (the articles land in `inbox`, not in a feeds.db).
   for _ in 1 .. 5:                           # `more` = the daemon holds further pages
-    let r = d.call(%*{"action": "articles", "after_id": d.lastSeen, "limit": 1000})
-    if not r.isOk: return
-    for a in r{"articles"}:
-      d.inbox.add DbArticle(rowid: a{"id"}.getBiggestInt(), feedUrl: a{"feed_url"}.getStr(),
-                            feedTitle: a{"feed_title"}.getStr(), title: a{"title"}.getStr(), url: a{"url"}.getStr(),
-                            guid: a{"guid"}.getStr(), summary: a{"summary"}.getStr(), content: a{"content"}.getStr(),
-                            imageUrl: a{"image_url"}.getStr(), publishedAt: a{"published_at"}.getBiggestInt(),
-                            author: a{"author"}.getStr())
-    let last = r{"last_id"}.getBiggestInt()
-    if last > d.lastSeen:
-      d.lastSeen = last
-      result = PollResult(newData: true, upTo: last)
-    if not r{"more"}.getBool(): break
+    let reply = backend.call(%*{"action": "articles", "after_id": backend.lastSeen, "limit": 1000})
+    if not reply.isOk: return
+    for articleJson in reply{"articles"}:
+      backend.inbox.add DbArticle(rowid: articleJson{"id"}.getBiggestInt(), feedUrl: articleJson{"feed_url"}.getStr(),
+                                  feedTitle: articleJson{"feed_title"}.getStr(), title: articleJson{"title"}.getStr(), url: articleJson{"url"}.getStr(),
+                                  guid: articleJson{"guid"}.getStr(), summary: articleJson{"summary"}.getStr(), content: articleJson{"content"}.getStr(),
+                                  imageUrl: articleJson{"image_url"}.getStr(), publishedAt: articleJson{"published_at"}.getBiggestInt(),
+                                  author: articleJson{"author"}.getStr())
+    let lastId = reply{"last_id"}.getBiggestInt()
+    if lastId > backend.lastSeen:
+      backend.lastSeen = lastId
+      result = PollResult(newData: true, upTo: lastId)
+    if not reply{"more"}.getBool(): break
 
-method pollForNew*(d: DaemonBackend): PollResult =
-  if d.isRemote:
-    result = d.pullArticles()
-    discard d.refreshStatus()                # for the status line
+method pollForNew*(backend: DaemonBackend): PollResult =
+  if backend.isRemote:
+    result = backend.pullArticles()
+    discard backend.refreshStatus()                # for the status line
     return
-  if not d.refreshStatus() or not d.status.known: return
-  if d.status.delivered > d.lastSeen:
-    d.lastSeen = d.status.delivered
-    result = PollResult(newData: true, upTo: d.status.delivered)
-method acknowledge*(d: DaemonBackend, upTo: int64) =
-  discard d.call(%*{"action": "ack", "up_to_id": upTo})
-  discard d.refreshStatus()                 # so the display shows the new unacked count
-method mode*(d: DaemonBackend): FeedMode = fmDaemon
-method wakeHandle*(d: DaemonBackend): HANDLE = d.notifyHandle
+  if not backend.refreshStatus() or not backend.status.known: return
+  if backend.status.delivered > backend.lastSeen:
+    backend.lastSeen = backend.status.delivered
+    result = PollResult(newData: true, upTo: backend.status.delivered)
+method acknowledge*(backend: DaemonBackend, upTo: int64) =
+  discard backend.call(%*{"action": "ack", "up_to_id": upTo})
+  discard backend.refreshStatus()                 # so the display shows the new unacked count
+method mode*(backend: DaemonBackend): FeedMode = fmDaemon
+method wakeHandle*(backend: DaemonBackend): HANDLE = backend.notifyHandle
 
 proc formatLastRun*(iso: string): string =
   if iso.len == 0: return "none yet"
   try: parse(iso, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc()).local.format("yyyy-MM-dd HH:mm")
   except CatchableError: iso
 
-proc daemonText*(s: DaemonStatus, remote = false): string =
+proc daemonText*(status: DaemonStatus, remote = false): string =
   result = if remote: "External feed daemon active" else: "Feed daemon active"
   if remote:
-    if s.known: result &= " · " & $s.feeds & " feeds · " & $s.unacked & " unacknowledged"
+    if status.known: result &= " · " & $status.feeds & " feeds · " & $status.unacked & " unacknowledged"
     return
-  if not s.known: return
-  if not s.authorized: return result & " · waiting for sign-in"
-  result &= " · last fetch " & formatLastRun(s.lastRun) & " · " & $s.feeds & " feeds · " & $s.unacked & " unacknowledged"
+  if not status.known: return
+  if not status.authorized: return result & " · waiting for sign-in"
+  result &= " · last fetch " & formatLastRun(status.lastRun) & " · " & $status.feeds & " feeds · " & $status.unacked & " unacknowledged"
 
 proc builtinText*(reason: string): string =
   result = "Built-in fetching"
@@ -282,7 +282,7 @@ type
     saveFeeds*: proc(list: seq[FeedEntry]) {.closure.}
 
   AutoBackend* = ref object of FeedBackend
-    cfg: AutoConfig
+    config: AutoConfig
     builtin: BuiltinBackend
     daemon: DaemonBackend
     active: FeedMode
@@ -296,210 +296,210 @@ type
 
 const FollowUpDelaysMs = [3_000'i64, 10_000, 30_000]
 
-proc newAutoBackend*(cfg: AutoConfig, hooks: BuiltinHooks): AutoBackend =
-  result = AutoBackend(cfg: cfg, builtin: newBuiltinBackend(hooks),
-                       daemon: newDaemonBackend(cfg.appId, cfg.workDir, cfg.intervalMinutes, cfg.maxAgeDays),
+proc newAutoBackend*(config: AutoConfig, hooks: BuiltinHooks): AutoBackend =
+  result = AutoBackend(config: config, builtin: newBuiltinBackend(hooks),
+                       daemon: newDaemonBackend(config.appId, config.workDir, config.intervalMinutes, config.maxAgeDays),
                        pingEveryMs: 300_000, statusEveryMs: 60_000)
-  if cfg.setting == dsRemote:
-    if cfg.remoteCall == nil or cfg.remoteUrl.len == 0:
-      result.cfg.setting = dsNever           # nothing to connect to: behave as "daemon off"
+  if config.setting == dsRemote:
+    if config.remoteCall == nil or config.remoteUrl.len == 0:
+      result.config.setting = dsNever           # nothing to connect to: behave as "daemon off"
     else:
-      result.daemon.remoteUrl = cfg.remoteUrl
-      result.daemon.remoteToken = cfg.remoteToken
-      result.daemon.remoteInsecure = cfg.remoteInsecure
-      result.daemon.remoteCall = cfg.remoteCall
+      result.daemon.remoteUrl = config.remoteUrl
+      result.daemon.remoteToken = config.remoteToken
+      result.daemon.remoteInsecure = config.remoteInsecure
+      result.daemon.remoteCall = config.remoteCall
 
-proc saveCache(a: AutoBackend) =
-  if a.cfg.saveFeeds != nil: a.cfg.saveFeeds(a.feeds)
+proc saveCache(backend: AutoBackend) =
+  if backend.config.saveFeeds != nil: backend.config.saveFeeds(backend.feeds)
 
-proc scheduleFollowUps(a: AutoBackend) =
-  let now = nowMs()
-  for d in FollowUpDelaysMs: a.followUps.add now + d
+proc scheduleFollowUps(backend: AutoBackend) =
+  let currentMs = nowMs()
+  for delay in FollowUpDelaysMs: backend.followUps.add currentMs + delay
 
-proc mergeDaemonList(a: AutoBackend) =
+proc mergeDaemonList(backend: AutoBackend) =
   ## The daemon is authoritative for what is subscribed; entries the user disabled stay in the cache.
   var merged: seq[FeedEntry]
-  for i in a.daemon.feedInfo:
-    var name = i.name
+  for info in backend.daemon.feedInfo:
+    var name = info.name
     if name.len == 0:
-      for f in a.feeds:
-        if f.url == i.url: name = f.name
-    merged.add FeedEntry(url: i.url, name: name, enabled: true)
-  for f in a.feeds:
-    if not f.enabled:
-      var dup = false
-      for m in merged:
-        if m.url == f.url: dup = true
-      if not dup: merged.add f
-  a.feeds = merged
-  a.saveCache()
+      for feed in backend.feeds:
+        if feed.url == info.url: name = feed.name
+    merged.add FeedEntry(url: info.url, name: name, enabled: true)
+  for feed in backend.feeds:
+    if not feed.enabled:
+      var isDuplicate = false
+      for mergedEntry in merged:
+        if mergedEntry.url == feed.url: isDuplicate = true
+      if not isDuplicate: merged.add feed
+  backend.feeds = merged
+  backend.saveCache()
 
-proc goBuiltin(a: AutoBackend, why: string, announce: bool) =
-  a.active = fmBuiltin
-  a.daemon.closeNotify()
-  a.reason = why
-  a.builtin.setFeeds(a.feeds)
-  a.builtin.start()
-  a.nextPing = nowMs() + a.pingEveryMs
-  a.followUps.setLen(0)
+proc goBuiltin(backend: AutoBackend, why: string, announce: bool) =
+  backend.active = fmBuiltin
+  backend.daemon.closeNotify()
+  backend.reason = why
+  backend.builtin.setFeeds(backend.feeds)
+  backend.builtin.start()
+  backend.nextPing = nowMs() + backend.pingEveryMs
+  backend.followUps.setLen(0)
   if announce:
-    a.notice = "Feed daemon no longer reachable – built-in fetching active"
-    a.changed = true
+    backend.notice = "Feed daemon no longer reachable – built-in fetching active"
+    backend.changed = true
 
-proc tryDaemon(a: AutoBackend): bool =
+proc tryDaemon(backend: AutoBackend): bool =
   ## ping, then register. On success the mode is daemon; otherwise `reason` says why not.
-  let p = a.daemon.ping()
-  if p.len > 0:
-    a.reason = p
+  let pingError = backend.daemon.ping()
+  if pingError.len > 0:
+    backend.reason = pingError
     return false
-  let e = a.daemon.engage(a.feeds)
-  if e.len > 0:
-    a.reason = e
+  let engageError = backend.daemon.engage(backend.feeds)
+  if engageError.len > 0:
+    backend.reason = engageError
     return false
-  a.mergeDaemonList()
-  a.active = fmDaemon
-  a.reason = ""
-  a.nextStatus = 0                 # first status poll right away, then again while the daemon fetches
-  a.scheduleFollowUps()
+  backend.mergeDaemonList()
+  backend.active = fmDaemon
+  backend.reason = ""
+  backend.nextStatus = 0                 # first status poll right away, then again while the daemon fetches
+  backend.scheduleFollowUps()
   true
 
-method start*(a: AutoBackend) =
-  a.feeds = if a.cfg.loadFeeds != nil: a.cfg.loadFeeds() else: @[]
-  if a.cfg.setting == dsNever:
-    a.goBuiltin("daemon switched off", false)
-  elif a.tryDaemon():
-    a.notice = "Feed daemon active"
-    a.changed = true
+method start*(backend: AutoBackend) =
+  backend.feeds = if backend.config.loadFeeds != nil: backend.config.loadFeeds() else: @[]
+  if backend.config.setting == dsNever:
+    backend.goBuiltin("daemon switched off", false)
+  elif backend.tryDaemon():
+    backend.notice = "Feed daemon active"
+    backend.changed = true
   else:
-    a.goBuiltin(if a.reason == "daemon not found": "daemon not found" else: a.reason, false)
-    a.notice = builtinText(a.reason)
+    backend.goBuiltin(if backend.reason == "daemon not found": "daemon not found" else: backend.reason, false)
+    backend.notice = builtinText(backend.reason)
 
-proc checkFallback(a: AutoBackend) =
-  if a.active == fmDaemon and a.daemon.failStreak >= 2:
-    a.daemon.failStreak = 0
-    a.goBuiltin("daemon no longer reachable", true)
+proc checkFallback(backend: AutoBackend) =
+  if backend.active == fmDaemon and backend.daemon.failStreak >= 2:
+    backend.daemon.failStreak = 0
+    backend.goBuiltin("daemon no longer reachable", true)
 
-method mode*(a: AutoBackend): FeedMode = a.active
+method mode*(backend: AutoBackend): FeedMode = backend.active
 
-method statusText*(a: AutoBackend): string =
-  if a.active == fmDaemon: daemonText(a.daemon.status, a.daemon.isRemote) else: builtinText(a.reason)
+method statusText*(backend: AutoBackend): string =
+  if backend.active == fmDaemon: daemonText(backend.daemon.status, backend.daemon.isRemote) else: builtinText(backend.reason)
 
-method takeNotice*(a: AutoBackend): string =
-  result = a.notice
-  a.notice = ""
+method takeNotice*(backend: AutoBackend): string =
+  result = backend.notice
+  backend.notice = ""
 
-method addFeed*(a: AutoBackend, url, name: string) =
+method addFeed*(backend: AutoBackend, url, name: string) =
   var found = false
-  for f in a.feeds.mitems:
-    if f.url == url:
-      f.enabled = true
-      if name.len > 0: f.name = name
+  for feed in backend.feeds.mitems:
+    if feed.url == url:
+      feed.enabled = true
+      if name.len > 0: feed.name = name
       found = true
-  if not found: a.feeds.add FeedEntry(url: url, name: name, enabled: true)
-  a.saveCache()
-  if a.active == fmDaemon:
-    a.daemon.addFeed(url, name)
-    a.scheduleFollowUps()
-    a.checkFallback()
+  if not found: backend.feeds.add FeedEntry(url: url, name: name, enabled: true)
+  backend.saveCache()
+  if backend.active == fmDaemon:
+    backend.daemon.addFeed(url, name)
+    backend.scheduleFollowUps()
+    backend.checkFallback()
   else:
-    a.builtin.addFeed(url, name)
+    backend.builtin.addFeed(url, name)
 
-method removeFeed*(a: AutoBackend, url: string) =
+method removeFeed*(backend: AutoBackend, url: string) =
   var kept: seq[FeedEntry]
-  for f in a.feeds:
-    if f.url != url: kept.add f
-  a.feeds = kept
-  a.saveCache()
-  if a.active == fmDaemon:
-    a.daemon.removeFeed(url)
-    a.checkFallback()
+  for feed in backend.feeds:
+    if feed.url != url: kept.add feed
+  backend.feeds = kept
+  backend.saveCache()
+  if backend.active == fmDaemon:
+    backend.daemon.removeFeed(url)
+    backend.checkFallback()
   else:
-    a.builtin.removeFeed(url)
+    backend.builtin.removeFeed(url)
 
-method setFeeds*(a: AutoBackend, list: seq[FeedEntry]) =
+method setFeeds*(backend: AutoBackend, list: seq[FeedEntry]) =
   ## `list` may contain disabled entries: they stay in the cache but are not subscribed anywhere.
-  a.feeds = list
-  a.saveCache()
-  if a.active == fmDaemon:
-    a.daemon.setFeeds(list)
-    a.scheduleFollowUps()
-    a.checkFallback()
+  backend.feeds = list
+  backend.saveCache()
+  if backend.active == fmDaemon:
+    backend.daemon.setFeeds(list)
+    backend.scheduleFollowUps()
+    backend.checkFallback()
   else:
-    a.builtin.setFeeds(list)
+    backend.builtin.setFeeds(list)
 
-method listFeeds*(a: AutoBackend): seq[FeedInfo] =
-  if a.active == fmDaemon:
-    result = a.daemon.listFeeds()
-    if a.daemon.failStreak == 0: a.mergeDaemonList()
-    a.checkFallback()
-    if a.active == fmDaemon:
-      for f in a.feeds:            # disabled feeds are not subscribed, but the dialog still lists them
-        if not f.enabled: result.add FeedInfo(url: f.url, name: f.name, disabled: true)
+method listFeeds*(backend: AutoBackend): seq[FeedInfo] =
+  if backend.active == fmDaemon:
+    result = backend.daemon.listFeeds()
+    if backend.daemon.failStreak == 0: backend.mergeDaemonList()
+    backend.checkFallback()
+    if backend.active == fmDaemon:
+      for feed in backend.feeds:            # disabled feeds are not subscribed, but the dialog still lists them
+        if not feed.enabled: result.add FeedInfo(url: feed.url, name: feed.name, disabled: true)
       return
   result = @[]
-  for f in a.feeds: result.add FeedInfo(url: f.url, name: f.name, disabled: not f.enabled)
+  for feed in backend.feeds: result.add FeedInfo(url: feed.url, name: feed.name, disabled: not feed.enabled)
 
-method refreshNow*(a: AutoBackend) =
-  if a.active == fmDaemon:
-    a.daemon.refreshNow()
-    a.scheduleFollowUps()
-    a.checkFallback()
+method refreshNow*(backend: AutoBackend) =
+  if backend.active == fmDaemon:
+    backend.daemon.refreshNow()
+    backend.scheduleFollowUps()
+    backend.checkFallback()
   else:
-    if a.cfg.setting != dsNever: a.nextPing = 0   # a manual refresh looks for the daemon again right away
-    a.builtin.refreshNow()
+    if backend.config.setting != dsNever: backend.nextPing = 0   # a manual refresh looks for the daemon again right away
+    backend.builtin.refreshNow()
 
-method pollForNew*(a: AutoBackend): PollResult =
-  let now = nowMs()
-  case a.active
+method pollForNew*(backend: AutoBackend): PollResult =
+  let currentMs = nowMs()
+  case backend.active
   of fmDaemon:
-    var due = now >= a.nextStatus
-    while a.followUps.len > 0 and a.followUps[0] <= now:
-      a.followUps.delete(0)
+    var due = currentMs >= backend.nextStatus
+    while backend.followUps.len > 0 and backend.followUps[0] <= currentMs:
+      backend.followUps.delete(0)
       due = true
     if due:
-      a.nextStatus = now + a.statusEveryMs
-      result = a.daemon.pollForNew()
-      a.checkFallback()
+      backend.nextStatus = currentMs + backend.statusEveryMs
+      result = backend.daemon.pollForNew()
+      backend.checkFallback()
   of fmBuiltin:
-    if a.cfg.setting != dsNever and now >= a.nextPing:
-      a.nextPing = now + a.pingEveryMs
-      if a.tryDaemon():
-        a.builtin.shutdown()          # never both at once: stop the own fetching, the daemon takes over
-        a.notice = "Feed daemon found – switching to the feed daemon"
-        a.changed = true
-        result = a.daemon.pollForNew()
-  if a.changed:
-    a.changed = false
+    if backend.config.setting != dsNever and currentMs >= backend.nextPing:
+      backend.nextPing = currentMs + backend.pingEveryMs
+      if backend.tryDaemon():
+        backend.builtin.shutdown()          # never both at once: stop the own fetching, the daemon takes over
+        backend.notice = "Feed daemon found – switching to the feed daemon"
+        backend.changed = true
+        result = backend.daemon.pollForNew()
+  if backend.changed:
+    backend.changed = false
     result.modeChanged = true
 
-proc pollNow*(a: AutoBackend) =
+proc pollNow*(backend: AutoBackend) =
   ## Makes the next pollForNew ask the daemon / look for it right away.
-  a.nextStatus = 0
-  a.nextPing = 0
+  backend.nextStatus = 0
+  backend.nextPing = 0
 
-method acknowledge*(a: AutoBackend, upTo: int64) =
-  if a.active == fmDaemon:
-    a.daemon.acknowledge(upTo)
-    a.checkFallback()
+method acknowledge*(backend: AutoBackend, upTo: int64) =
+  if backend.active == fmDaemon:
+    backend.daemon.acknowledge(upTo)
+    backend.checkFallback()
 
-method waitMs*(a: AutoBackend): int =
-  let now = nowMs()
-  var due = if a.active == fmDaemon: a.nextStatus
-            elif a.cfg.setting != dsNever: a.nextPing
-            else: now + 3_600_000
-  if a.active == fmDaemon:
-    for f in a.followUps: due = min(due, f)
-  int(max(200'i64, min(due - now, 3_600_000'i64)))
+method waitMs*(backend: AutoBackend): int =
+  let currentMs = nowMs()
+  var due = if backend.active == fmDaemon: backend.nextStatus
+            elif backend.config.setting != dsNever: backend.nextPing
+            else: currentMs + 3_600_000
+  if backend.active == fmDaemon:
+    for followUpMs in backend.followUps: due = min(due, followUpMs)
+  int(max(200'i64, min(due - currentMs, 3_600_000'i64)))
 
-method pollSoon*(a: AutoBackend) = a.pollNow()
+method pollSoon*(backend: AutoBackend) = backend.pollNow()
 
-method wakeHandle*(a: AutoBackend): HANDLE =
-  if a.active == fmDaemon: a.daemon.notifyHandle else: 0
+method wakeHandle*(backend: AutoBackend): HANDLE =
+  if backend.active == fmDaemon: backend.daemon.notifyHandle else: 0
 
-method shutdown*(a: AutoBackend) = discard   # the daemon keeps serving; nothing to stop on exit
+method shutdown*(backend: AutoBackend) = discard   # the daemon keeps serving; nothing to stop on exit
 
-proc takeRemoteArticles*(a: AutoBackend): seq[DbArticle] =
+proc takeRemoteArticles*(backend: AutoBackend): seq[DbArticle] =
   ## Remote mode: the articles pulled since the last call (empty otherwise).
-  result = move a.daemon.inbox
+  result = move backend.daemon.inbox
 
-proc daemonBackend*(a: AutoBackend): DaemonBackend = a.daemon
+proc daemonBackend*(backend: AutoBackend): DaemonBackend = backend.daemon

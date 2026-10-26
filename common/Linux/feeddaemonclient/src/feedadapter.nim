@@ -3,8 +3,8 @@
 import std/times
 import feedsdb, feedbackend
 
-proc publishedRfc822*(a: DbArticle): string =
-  fromUnix(a.publishedAt).utc.format("ddd, dd MMM yyyy HH:mm:ss") & " GMT"
+proc publishedRfc822*(article: DbArticle): string =
+  fromUnix(article.publishedAt).utc.format("ddd, dd MMM yyyy HH:mm:ss") & " GMT"
 
 const DrainChunk = 5000   # = readArticles' default limit
 
@@ -19,27 +19,27 @@ proc drainDaemonRows*(path: string, afterRowid: int64): tuple[rows: seq[DbArticl
     if chunk.len < DrainChunk: break
 
 proc adoptFeedList*[T](feeds: var seq[T], list: seq[FeedEntry],
-                       urlOf: proc (f: T): string,
-                       isEnabled: proc (f: T): bool,
-                       setEnabled: proc (f: var T, on: bool),
+                       urlOf: proc (feed: T): string,
+                       isEnabled: proc (feed: T): bool,
+                       setEnabled: proc (feed: var T, enabled: bool),
                        make: proc (url, name: string): T,
-                       fillName: proc (f: var T, name: string): bool = nil): bool =
+                       fillName: proc (feed: var T, name: string): bool = nil): bool =
   ## The daemon's list is authoritative in daemon mode: feeds it holds that the program lacks are added,
   ## enabled feeds it no longer holds are switched off. `fillName` (optional) adopts the daemon's name for a
   ## feed that has none and returns true if it changed something. True if anything changed.
   var urls: seq[string]
-  for e in list:
-    urls.add e.url
+  for entry in list:
+    urls.add entry.url
     var known = false
-    for f in feeds.mitems:
-      if urlOf(f) != e.url: continue
+    for feed in feeds.mitems:
+      if urlOf(feed) != entry.url: continue
       known = true
-      if e.enabled and not isEnabled(f): setEnabled(f, true); result = true
-      if e.name.len > 0 and fillName != nil and fillName(f, e.name): result = true
-    if not known and e.enabled:
-      feeds.add make(e.url, e.name)
+      if entry.enabled and not isEnabled(feed): setEnabled(feed, true); result = true
+      if entry.name.len > 0 and fillName != nil and fillName(feed, entry.name): result = true
+    if not known and entry.enabled:
+      feeds.add make(entry.url, entry.name)
       result = true
-  for f in feeds.mitems:
-    if isEnabled(f) and urlOf(f) notin urls:
-      setEnabled(f, false)
+  for feed in feeds.mitems:
+    if isEnabled(feed) and urlOf(feed) notin urls:
+      setEnabled(feed, false)
       result = true

@@ -43,18 +43,18 @@ type
 
 var
   events: Channel[LinkEvent]
-  cmds: Channel[Cmd]
+  commands: Channel[Cmd]
   wakeEvent: HANDLE
-  thread: Thread[LinkConfig]
+  linkThread: Thread[LinkConfig]
   builtinOn: Atomic[bool]          # the program's own fetching may run (set by the BuiltinHooks)
 
 events.open()
-cmds.open()
+commands.open()
 
 proc linkBuiltinActive*(): bool = builtinOn.load()
 
-proc send(c: Cmd) =
-  cmds.send(c)
+proc send(command: Cmd) =
+  commands.send(command)
   if wakeEvent != 0: discard SetEvent(wakeEvent)
 
 proc linkRefresh*() = send(Cmd(kind: ckRefresh))
@@ -65,100 +65,100 @@ proc linkAck*(upTo: int64) = send(Cmd(kind: ckAck, upTo: upTo))
 proc linkRequestInfo*() = send(Cmd(kind: ckInfo))
 
 proc linkPoll*(): tuple[ok: bool, event: LinkEvent] =
-  let r = events.tryRecv()
-  (r.dataAvailable, r.msg)
+  let received = events.tryRecv()
+  (received.dataAvailable, received.msg)
 
-proc body(cfg: LinkConfig) =
+proc body(config: LinkConfig) =
   var lastShown = ""
-  var lastFeeds = cfg.feeds
-  proc post(e: sink LinkEvent) =
-    events.send(e)
-    if cfg.notify != nil: cfg.notify(cfg.hwnd, cfg.msg)
-    elif cfg.hwnd != 0: discard PostMessageW(cast[HWND](cfg.hwnd), UINT(cfg.msg), 0, 0)
+  var lastFeeds = config.feeds
+  proc post(event: sink LinkEvent) =
+    events.send(event)
+    if config.notify != nil: config.notify(config.hwnd, config.msg)
+    elif config.hwnd != 0: discard PostMessageW(cast[HWND](config.hwnd), UINT(config.msg), 0, 0)
 
   var hooks: BuiltinHooks
   hooks.begin = proc() = builtinOn.store(true)
   hooks.stop = proc() = builtinOn.store(false)
-  var ac = AutoConfig(appId: cfg.appId, workDir: cfg.workDir, intervalMinutes: cfg.intervalMinutes,
-                      maxAgeDays: cfg.maxAgeDays, setting: cfg.setting,
-                      remoteUrl: cfg.remoteUrl, remoteToken: cfg.remoteToken,
-                      remoteInsecure: cfg.remoteInsecure, remoteCall: cfg.remoteCall)
+  var autoConfig = AutoConfig(appId: config.appId, workDir: config.workDir, intervalMinutes: config.intervalMinutes,
+                            maxAgeDays: config.maxAgeDays, setting: config.setting,
+                            remoteUrl: config.remoteUrl, remoteToken: config.remoteToken,
+                            remoteInsecure: config.remoteInsecure, remoteCall: config.remoteCall)
   var pending: seq[LinkEvent]       # feed-list changes found while the backend is working
-  ac.loadFeeds = proc(): seq[FeedEntry] = cfg.feeds
-  ac.saveFeeds = proc(list: seq[FeedEntry]) =
+  autoConfig.loadFeeds = proc(): seq[FeedEntry] = config.feeds
+  autoConfig.saveFeeds = proc(list: seq[FeedEntry]) =
     if list != lastFeeds:
       lastFeeds = list
       pending.add LinkEvent(feedsChanged: true, feeds: list)
-  let be = newAutoBackend(ac, hooks)
-  if cfg.pingEveryMs > 0: be.pingEveryMs = cfg.pingEveryMs
-  if cfg.statusEveryMs > 0: be.statusEveryMs = cfg.statusEveryMs
+  let backend = newAutoBackend(autoConfig, hooks)
+  if config.pingEveryMs > 0: backend.pingEveryMs = config.pingEveryMs
+  if config.statusEveryMs > 0: backend.statusEveryMs = config.statusEveryMs
 
   proc report(modeChanged, newData: bool, upTo: int64, info: seq[FeedInfo] = @[], infoValid = false) =
     ## One event if anything visible changed (status text, mode, new data, feed list, feed info).
-    let text = be.statusText()
-    let notice = if modeChanged: be.takeNotice() else: ""
-    var e = LinkEvent(status: text, notice: notice, mode: be.mode, modeChanged: modeChanged, newData: newData,
+    let text = backend.statusText()
+    let notice = if modeChanged: backend.takeNotice() else: ""
+    var event = LinkEvent(status: text, notice: notice, mode: backend.mode, modeChanged: modeChanged, newData: newData,
                       upTo: upTo, infoValid: infoValid, info: info)
-    if newData: e.articles = be.takeRemoteArticles()
-    for p in pending:
-      e.feedsChanged = true
-      e.feeds = p.feeds
+    if newData: event.articles = backend.takeRemoteArticles()
+    for pendingEvent in pending:
+      event.feedsChanged = true
+      event.feeds = pendingEvent.feeds
     pending.setLen(0)
-    if text != lastShown or modeChanged or newData or e.feedsChanged or infoValid:
+    if text != lastShown or modeChanged or newData or event.feedsChanged or infoValid:
       lastShown = text
-      post(e)
+      post(event)
 
-  be.start()
+  backend.start()
   report(true, false, 0)            # the first event tells the program which way is active
 
   while true:
     var quit = false
     var acted = false
     while true:
-      let r = cmds.tryRecv()
-      if not r.dataAvailable: break
+      let received = commands.tryRecv()
+      if not received.dataAvailable: break
       acted = true
-      let c = r.msg
-      case c.kind
-      of ckRefresh: be.refreshNow()
-      of ckAdd: be.addFeed(c.url, c.name)
-      of ckRemove: be.removeFeed(c.url)
-      of ckSetFeeds: be.setFeeds(c.feeds)
-      of ckAck: be.acknowledge(c.upTo)
+      let command = received.msg
+      case command.kind
+      of ckRefresh: backend.refreshNow()
+      of ckAdd: backend.addFeed(command.url, command.name)
+      of ckRemove: backend.removeFeed(command.url)
+      of ckSetFeeds: backend.setFeeds(command.feeds)
+      of ckAck: backend.acknowledge(command.upTo)
       of ckInfo:
-        let info = be.listFeeds()
+        let info = backend.listFeeds()
         report(false, false, 0, info, true)
       of ckQuit: quit = true
     if quit: break
-    let p = be.pollForNew()
-    report(p.modeChanged, p.newData, p.upTo)
-    let push = be.wakeHandle()          # 0 without a daemon / with an older one: plain timed wait as before
-    if push == 0:
-      discard WaitForSingleObject(wakeEvent, DWORD(be.waitMs()))
+    let pollResult = backend.pollForNew()
+    report(pollResult.modeChanged, pollResult.newData, pollResult.upTo)
+    let daemonWakeHandle = backend.wakeHandle()          # 0 without a daemon / with an older one: plain timed wait as before
+    if daemonWakeHandle == 0:
+      discard WaitForSingleObject(wakeEvent, DWORD(backend.waitMs()))
     else:
-      var hs = [wakeEvent, push]
-      if WaitForMultipleObjects(2, addr hs[0], FALSE, DWORD(be.waitMs())) == WAIT_OBJECT_0 + 1:
-        be.pollNow()                    # the daemon delivered: ask for the status right away
+      var waitHandles = [wakeEvent, daemonWakeHandle]
+      if WaitForMultipleObjects(2, addr waitHandles[0], FALSE, DWORD(backend.waitMs())) == WAIT_OBJECT_0 + 1:
+        backend.pollNow()                    # the daemon delivered: ask for the status right away
 
-proc linkMain(cfg: LinkConfig) {.thread.} =
+proc linkMain(config: LinkConfig) {.thread.} =
   {.cast(gcsafe).}:
-    body(cfg)
+    body(config)
 
-proc startLink*(cfg: LinkConfig) =
+proc startLink*(config: LinkConfig) =
   builtinOn.store(false)            # nobody fetches until the first event says which way is active
   wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
-  createThread(thread, linkMain, cfg)
+  createThread(linkThread, linkMain, config)
 
 proc stopLink*() =
   ## Does not join and does not unregister: the daemon keeps serving the program.
   send(Cmd(kind: ckQuit))
 
-proc restartLink*(cfg: LinkConfig) =
+proc restartLink*(config: LinkConfig) =
   ## Applies a changed daemon setting without restarting the program: stops the thread (waits for it, so a call
   ## in flight delays this by up to its timeout), drops events and commands of the old run, starts a new one.
   send(Cmd(kind: ckQuit))
-  joinThread(thread)
+  joinThread(linkThread)
   while events.tryRecv().dataAvailable: discard
-  while cmds.tryRecv().dataAvailable: discard
+  while commands.tryRecv().dataAvailable: discard
   discard CloseHandle(wakeEvent)
-  startLink(cfg)
+  startLink(config)

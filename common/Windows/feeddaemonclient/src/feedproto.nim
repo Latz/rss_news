@@ -8,5 +8,5 @@ const
 
 proc pipeName*(): string =
   ## FEEDDAEMON_PIPE overrides the name (tests run their own daemon next to the installed one).
-  let n = getEnv("FEEDDAEMON_PIPE")
-  if n.len > 0: n else: DefaultPipe
+  let overridePath = getEnv("FEEDDAEMON_PIPE")
+  if overridePath.len > 0: overridePath else: DefaultPipe
