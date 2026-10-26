@@ -15,9 +15,9 @@ proc nowMs*(): int64 = (getMonoTime() - startedAt).inMilliseconds
 
 proc stage*(name: string) =
   if not traceOn: return
-  let f = open(getTempDir() / "entitymesh_trace.txt", fmAppend)
-  f.writeLine($nowMs() & " ms  " & name)
-  f.close()
+  let file = open(getTempDir() / "entitymesh_trace.txt", fmAppend)
+  file.writeLine($nowMs() & " ms  " & name)
+  file.close()
 
 proc lap*(slot: int) =
   ## Accumulates the time since the previous lap() into `slot` (slot < 0 only starts the clock).

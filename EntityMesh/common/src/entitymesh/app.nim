@@ -238,37 +238,37 @@ var
   hasOverview = false
   paintCount, paintTicks: int64
 
-proc withAlpha(c: Color, a: float32): Color = Color(r: c.r, g: c.g, b: c.b, a: a)
+proc withAlpha(color: Color, alpha: float32): Color = Color(r: color.r, g: color.g, b: color.b, a: alpha)
 
-proc ago(ts: int64): string =
-  let s = max(0'i64, getTime().toUnix - ts)
-  if s < 90: "just now"
-  elif s < 3600: $(s div 60) & " min ago"
-  elif s < 86400: $(s div 3600) & " h ago"
-  else: $(s div 86400) & " d ago"
+proc ago(timestamp: int64): string =
+  let seconds = max(0'i64, getTime().toUnix - timestamp)
+  if seconds < 90: "just now"
+  elif seconds < 3600: $(seconds div 60) & " min ago"
+  elif seconds < 86400: $(seconds div 3600) & " h ago"
+  else: $(seconds div 86400) & " d ago"
 
-proc eventText(e: WatchEvent): string =
-  let verb = case e.kind
+proc eventText(event: WatchEvent): string =
+  let verb = case event.kind
     of rkCoop: " cooperates with "
     of rkAcq: " acquires "
     of rkCrit: " criticises "
     of rkWrote: " writes about "
     else: " – "
-  e.aName & verb & e.bName
+  event.aName & verb & event.bName
 
 proc unseenEvents(): int =
-  for e in watchEvents:
-    if e.row > watchSeenRow: inc result
+  for event in watchEvents:
+    if event.row > watchSeenRow: inc result
 
-proc approxW(s: string, size: float32): float32 = float32(s.runeLen) * size * 0.56'f32
+proc approxW(text: string, size: float32): float32 = float32(text.runeLen) * size * 0.56'f32
 
-proc clip(s: string, maxRunes: int): string =
-  if s.runeLen <= maxRunes: s else: s.runeSubStr(0, maxRunes - 1) & "…"
+proc clip(text: string, maxRunes: int): string =
+  if text.runeLen <= maxRunes: text else: text.runeSubStr(0, maxRunes - 1) & "…"
 
 proc headlinesInRange(now: int64): int =
   ## How many of the selected entity's headlines fall into the period of the timeline.
-  for hl in detail.headlines:
-    if inRange(hl.publishedAt, now, tlRange): inc result
+  for headline in detail.headlines:
+    if inRange(headline.publishedAt, now, tlRange): inc result
 
 # ---- view -----------------------------------------------------------------------------------------------------------
 proc sx(wx: float32): float32 = panX + wx * zoom
@@ -327,7 +327,7 @@ proc isNew(i: int): bool =
   ## First seen after the window was last closed.
   newSince > 0 and g.info[i].firstSeen > newSince
 
-proc edgeIsNew(e: EdgeInfo): bool = newSince > 0 and e.first > newSince
+proc edgeIsNew(edge: EdgeInfo): bool = newSince > 0 and edge.first > newSince
 
 proc rebuildShown() =
   linksDirty = true
@@ -425,11 +425,11 @@ proc focusView() =
       px0 = min(px0, g.x[i]); px1 = max(px1, g.x[i])
       py0 = min(py0, g.y[i]); py1 = max(py1, g.y[i])
       ppad = max(ppad, g.radius[i])
-    let aw = max(100'f32, plotRight() - 120)
-    let ah = max(100'f32, winH - topH - botH - 80)
-    tZoom = clamp(min(aw / max(px1 - px0 + 2 * ppad, 150'f32), ah / max(py1 - py0 + 2 * ppad, 150'f32)), MinZoom, 3'f32)
-    tPanX = 60 + aw / 2 - (px0 + px1) / 2 * tZoom
-    tPanY = topH + 40 + ah / 2 - (py0 + py1) / 2 * tZoom
+    let areaWidth = max(100'f32, plotRight() - 120)
+    let areaHeight = max(100'f32, winH - topH - botH - 80)
+    tZoom = clamp(min(areaWidth / max(px1 - px0 + 2 * ppad, 150'f32), areaHeight / max(py1 - py0 + 2 * ppad, 150'f32)), MinZoom, 3'f32)
+    tPanX = 60 + areaWidth / 2 - (px0 + px1) / 2 * tZoom
+    tPanY = topH + 40 + areaHeight / 2 - (py0 + py1) / 2 * tZoom
     animView = true
     return
   var x0 = g.x[selected]
@@ -468,14 +468,14 @@ proc setSelection(i: int) =
   detail = UiMsg(kind: umStatus)
   if i >= 0: sendCmd(Cmd(kind: ckDetail, entityId: selectedId))
 
-proc applyState(e: NavState) =
+proc applyState(navState: NavState) =
   ## Brings a recorded view back; the frames glide there.
-  autoFit = e.autoFit
-  followSel = e.follow and selected >= 0
+  autoFit = navState.autoFit
+  followSel = navState.follow and selected >= 0
   if autoFit: fitView()
   elif followSel: focusView()
   else:
-    tZoom = e.zoom; tPanX = e.panX; tPanY = e.panY
+    tZoom = navState.zoom; tPanX = navState.panX; tPanY = navState.panY
     animView = true
 
 proc overviewMode(): bool =
@@ -483,12 +483,12 @@ proc overviewMode(): bool =
   collapseOn and clustersOn and g.clusterKey.len > 0 and selected < 0 and not pathOn and clusterSel < 0 and
     zoom < fitZoom * 1.7'f32
 
-proc zoomToCluster(c: int) =
+proc zoomToCluster(cluster: int) =
   ## Target view: the members of topic c, as large as fits.
   var x0, y0 = 1e30'f32
   var x1, y1 = -1e30'f32
   for i in 0 ..< g.n:
-    if g.cluster[i] == int32(c) and shown[i]:
+    if g.cluster[i] == int32(cluster) and shown[i]:
       x0 = min(x0, g.x[i]); x1 = max(x1, g.x[i])
       y0 = min(y0, g.y[i]); y1 = max(y1, g.y[i])
   if x1 < x0: return
@@ -528,22 +528,22 @@ proc rebuildChain() =
   for h in chainHops: ages.add(if h.title.len > 0: ago(h.publishedAt) else: "")
   chain = layoutChain(names, chainHops, chainCounts, ages, panelW)
 
-proc computePath(a, b: int, fresh: bool) =
+proc computePath(fromNode, toNode: int, fresh: bool) =
   ## Bridge search from node a to node b on the current snapshot. fresh: a new search by the user (pulses start, the
   ## articles are asked for); otherwise the old chain is only re-routed (new snapshot, type filter) and asked for again
   ## only if it changed.
   let res = pf.find(g.n, g.adjStart, g.adjEdge, g.adjOther, g.edges,
-                    decay(float64(getTime().toUnix - g.asOf)), a, b, shown)
+                    decay(float64(getTime().toUnix - g.asOf)), fromNode, toNode, shown)
   if res.nodes.len == 0:
     clearPath()
-    status = "No connection between " & g.info[a].name & " and " & g.info[b].name & " in the shown graph"
+    status = "No connection between " & g.info[fromNode].name & " and " & g.info[toNode].name & " in the shown graph"
     requestRedraw()
     return
   var ids: seq[int64]
   for i32 in res.nodes: ids.add g.info[i32].id
   let changed = ids != pathIds
   pathOn = true
-  pathEndA = g.info[a].id; pathEndB = g.info[b].id
+  pathEndA = g.info[fromNode].id; pathEndB = g.info[toNode].id
   pathNodes = res.nodes
   pathEdgeIdx = res.edges
   onPath.setLen(0); onPath.setLen(g.n)
@@ -551,7 +551,7 @@ proc computePath(a, b: int, fresh: bool) =
   for i32 in res.nodes: onPath[i32] = true
   for e32 in res.edges: pathEdgeMask[e32] = true
   pathIds = ids
-  chainTitle = clip(g.info[a].name, 16) & "  →  " & clip(g.info[b].name, 16)
+  chainTitle = clip(g.info[fromNode].name, 16) & "  →  " & clip(g.info[toNode].name, 16)
   chainSub = $res.edges.len & (if res.edges.len == 1: " hop" else: " hops") & " · strongest chain · click a card to read"
   if fresh or changed:
     chainHops.setLen(0); chainCounts.setLen(0); chain.setLen(0)
@@ -560,7 +560,7 @@ proc computePath(a, b: int, fresh: bool) =
   elif chainLoaded: rebuildChain()
   if fresh:
     pathStart = nowMs()
-    status = "Strongest chain from " & g.info[a].name & " to " & g.info[b].name & ": " & $res.edges.len & " hops"
+    status = "Strongest chain from " & g.info[fromNode].name & " to " & g.info[toNode].name & ": " & $res.edges.len & " hops"
     autoFit = false
     followSel = true
     focusView()
@@ -599,9 +599,9 @@ proc goBack*() =
 
 proc gotoCrumb(k: int) =
   ## A jump back to the k-th entity of the breadcrumb row: it and everything after it leaves the history.
-  let cs = navStack.crumbs()
-  if k < 0 or k >= cs.len: return
-  let (id, pos) = cs[k]
+  let crumbs = navStack.crumbs()
+  if k < 0 or k >= crumbs.len: return
+  let (id, pos) = crumbs[k]
   navStack.truncate(pos)
   for j in 0 ..< g.n:
     if g.info[j].id == id and shown[j]:
@@ -616,49 +616,49 @@ proc gotoCrumb(k: int) =
 proc saveViewNow() =
   ## The chips and the list order are kept in settings.json and come back on the next start.
   var types, rels: seq[string]
-  for t in EntityType:
-    if typeOn[t]: types.add typeNames[t]
+  for entityType in EntityType:
+    if typeOn[entityType]: types.add typeNames[entityType]
   for k in RelKind:
     if relOn[k]: rels.add relNames[k]
   saveView(types, rels, listOrder == loRise)
 
-proc setListOrder(o: ListOrder) =
+proc setListOrder(order: ListOrder) =
   ## The entity list by strength or by how much the entities are rising (only in the list view; a search ranks by name).
-  if o == listOrder: return
-  listOrder = o
+  if order == listOrder: return
+  listOrder = order
   listDirty = true
   listTop = 0
   saveViewNow()
-  status = if o == loRise: "List: rising in the last 48 h (A)" else: "List: strongest entities (A)"
+  status = if order == loRise: "List: rising in the last 48 h (A)" else: "List: strongest entities (A)"
   requestRedraw()
 
-proc drawT(s: string, font: FontId, x, y, w, h: float32, c: Color) =
-  drawText(s, font, rect(x, y, w, h), c)
+proc drawT(text: string, font: FontId, x, y, w, h: float32, color: Color) =
+  drawText(text, font, rect(x, y, w, h), color)
 
-proc chip(x, y: float32, label: string, c: Color, on: bool, kind: HitKind, idx: int): float32 =
+proc chip(x, y: float32, label: string, color: Color, on: bool, kind: HitKind, idx: int): float32 =
   ## A legend chip; returns its width.
   let w = approxW(label, 11) + 30
   fill(rect(x, y, w, 22), 11, withAlpha(theme.dim, if on: 0.16 else: 0.06))
-  fillCircle(x + 12, y + 11, 4.5, if on: c else: withAlpha(theme.faint, 0.5))
+  fillCircle(x + 12, y + 11, 4.5, if on: color else: withAlpha(theme.faint, 0.5))
   drawT(label, fSmall, x + 22, y + 3, w, 16, if on: theme.text else: theme.faint)
   hits.add Hit(r: rect(x, y, w, 22), kind: kind, idx: idx)
   w
 
-proc drawArrow(x0, y0, x1, y1, tipGap, alpha: float32, c: Color) =
+proc drawArrow(x0, y0, x1, y1, tipGap, alpha: float32, color: Color) =
   ## Arrow head at (x1, y1) pointing away from (x0, y0), `tipGap` short of the centre.
   let dx = x1 - x0
   let dy = y1 - y0
-  let d = sqrt(dx * dx + dy * dy)
-  if d < tipGap + 6: return
-  let ux = dx / d
-  let uy = dy / d
+  let distance = sqrt(dx * dx + dy * dy)
+  if distance < tipGap + 6: return
+  let ux = dx / distance
+  let uy = dy / distance
   let tx = x1 - ux * tipGap
   let ty = y1 - uy * tipGap
   for s in [-1'f32, 1]:
-    let a = s * 0.45'f32
-    let ca = cos(a)
-    let sa = sin(a)
-    line(tx, ty, tx - (ux * ca - uy * sa) * 8, ty - (uy * ca + ux * sa) * 8, 1.5, withAlpha(c, alpha))
+    let wingAngle = s * 0.45'f32
+    let ca = cos(wingAngle)
+    let sa = sin(wingAngle)
+    line(tx, ty, tx - (ux * ca - uy * sa) * 8, ty - (uy * ca + ux * sa) * 8, 1.5, withAlpha(color, alpha))
 
 proc drawGear() =
   ## The settings button, bottom right: a cog made of a ring and eight teeth.
@@ -669,19 +669,19 @@ proc drawGear() =
   let cy = y + sz / 2
   let over = mouseX >= x and mouseX <= x + sz and mouseY >= y and mouseY <= y + sz
   if over: fill(rect(x, y, sz, sz), 8, withAlpha(theme.dim, 0.18))
-  let c = if over: theme.text else: theme.dim
+  let color = if over: theme.text else: theme.dim
   for k in 0 ..< 8:
-    let a = float32(k) * PI.float32 / 4
-    line(cx + cos(a) * 6.5, cy + sin(a) * 6.5, cx + cos(a) * 10, cy + sin(a) * 10, 3, c)
-  strokeCircle(cx, cy, 6.5, 2.4, c)
+    let spokeAngle = float32(k) * PI.float32 / 4
+    line(cx + cos(spokeAngle) * 6.5, cy + sin(spokeAngle) * 6.5, cx + cos(spokeAngle) * 10, cy + sin(spokeAngle) * 10, 3, color)
+  strokeCircle(cx, cy, 6.5, 2.4, color)
   hits.add Hit(r: rect(x, y, sz, sz), kind: hkGear)
 
 const nodeSteps = [150, 300, 500, 1000, 2500, 5000, 10000, 25000]
 
-proc setNodeLimit(v: int) =
+proc setNodeLimit(limit: int) =
   ## How many entities the worker puts into a snapshot (the list and the graph show these).
-  if v == nodeLimit: return
-  nodeLimit = v
+  if limit == nodeLimit: return
+  nodeLimit = limit
   status = "Showing up to " & $nodeLimit & " entities…"
   sendCmd(Cmd(kind: ckLimit, value: nodeLimit))
   requestRedraw()
@@ -735,18 +735,18 @@ proc limitGeometry(): Box =
 
 proc drawLimitStepper() =
   ## Top right: "nodes  -  14  +": how many nodes are on screen; click the buttons or turn the wheel over it.
-  let r = limitGeometry()
-  fill(r, 13, withAlpha(theme.dim, 0.09'f32))
-  drawT("nodes", fSmall, r.left + 12, r.top + 5, 56, 16, theme.faint)
+  let limits = limitGeometry()
+  fill(limits, 13, withAlpha(theme.dim, 0.09'f32))
+  drawT("nodes", fSmall, limits.left + 12, limits.top + 5, 56, 16, theme.faint)
   for k in 0 .. 1:
-    let bx = if k == 0: r.left + 72 else: r.right - 28
+    let bx = if k == 0: limits.left + 72 else: limits.right - 28
     let ok = if egoMode: (if k == 0: egoMax > egoSteps[0] else: egoMax < egoSteps[egoSteps.high])
              else: (if k == 0: density > densitySteps[0] + 0.001 else: density < densitySteps[densitySteps.high] - 0.001)
-    let over = ok and mouseX >= bx and mouseX <= bx + 24 and mouseY >= r.top and mouseY <= r.bottom
-    if over: fill(rect(bx, r.top + 2, 24, 22), 11, withAlpha(theme.dim, 0.22'f32))
-    drawText(if k == 0: "−" else: "+", fLabelB, rect(bx, r.top + 4, 24, 18), if ok: theme.text else: withAlpha(theme.faint, 0.5'f32))
-    if ok: hits.add Hit(r: rect(bx, r.top, 24, r.bottom - r.top), kind: hkLimit, idx: k)
-  drawText($shownNodes(), fLabelB, rect(r.left + 96, r.top + 4, 72, 18), theme.text)
+    let over = ok and mouseX >= bx and mouseX <= bx + 24 and mouseY >= limits.top and mouseY <= limits.bottom
+    if over: fill(rect(bx, limits.top + 2, 24, 22), 11, withAlpha(theme.dim, 0.22'f32))
+    drawText(if k == 0: "−" else: "+", fLabelB, rect(bx, limits.top + 4, 24, 18), if ok: theme.text else: withAlpha(theme.faint, 0.5'f32))
+    if ok: hits.add Hit(r: rect(bx, limits.top, 24, limits.bottom - limits.top), kind: hkLimit, idx: k)
+  drawText($shownNodes(), fLabelB, rect(limits.left + 96, limits.top + 4, 72, 18), theme.text)
 
 proc closeDrops() =
   watchOn = false; linksOn = false; mergesOn = false
@@ -757,17 +757,17 @@ proc dropBox(anchor: Box, w: float32, rows: int, rowH: float32): Box =
   let x = max(8'f32, anchor.right - w)
   rect(x, anchor.bottom + 6, w, h)
 
-proc drawDropFrame(d: Box, title, empty: string, rows: int) =
-  fill(d, 12, theme.tipBg)
-  stroke(d, 12, 1, theme.tipBorder)
-  drawT(title, fSmall, d.left + 14, d.top + 10, d.right - d.left - 28, 16, theme.faint)
-  if rows == 0: drawT(empty, fSmall, d.left + 14, d.top + 30, d.right - d.left - 28, 16, theme.dim)
+proc drawDropFrame(box: Box, title, empty: string, rows: int) =
+  fill(box, 12, theme.tipBg)
+  stroke(box, 12, 1, theme.tipBorder)
+  drawT(title, fSmall, box.left + 14, box.top + 10, box.right - box.left - 28, 16, theme.faint)
+  if rows == 0: drawT(empty, fSmall, box.left + 14, box.top + 30, box.right - box.left - 28, 16, theme.dim)
 
 proc shownLinks(): seq[int32] =
   ## The new links between big entities whose both ends are shown (type chips).
   for ei in novel:
-    let e = g.edges[ei]
-    if int(e.a) < shown.len and int(e.b) < shown.len and shown[e.a] and shown[e.b]: result.add ei
+    let edge = g.edges[ei]
+    if int(edge.a) < shown.len and int(edge.b) < shown.len and shown[edge.a] and shown[edge.b]: result.add ei
 
 proc drawBadges() =
   ## Top right, left of the node stepper, right to left: the watch list (a star with the number of unseen events),
@@ -793,64 +793,64 @@ proc drawBadges() =
   const rowH = 44'f32
   if watchOn and hasWatch:
     let rows = min(watchEvents.len, 10)
-    let d = dropBox(watchB, 380, rows, rowH)
-    drawDropFrame(d, "WATCHED · " & $watched.len & (if watched.len == 1: " entity" else: " entities"),
+    let box = dropBox(watchB, 380, rows, rowH)
+    drawDropFrame(box, "WATCHED · " & $watched.len & (if watched.len == 1: " entity" else: " entities"),
                   "nothing new yet: cooperations, takeovers and criticism show up here", rows)
     for k in 0 ..< rows:
-      let e = watchEvents[k]
-      let ry = d.top + 30 + rowH * float32(k)
-      let r = rect(d.left + 4, ry, d.right - d.left - 8, rowH - 2)
-      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
-      if over: fill(r, 8, withAlpha(theme.dim, 0.12'f32))
-      fillCircle(d.left + 16, ry + 11, 3.5, theme.rel[e.kind])
-      drawT(clip(eventText(e), 46), fBody, d.left + 26, ry + 2, 340, 18, if e.row > watchSeenRow: theme.text else: theme.dim)
-      drawT(clip(e.title, 52) & " · " & ago(e.publishedAt), fSmall, d.left + 26, ry + 21, 340, 16, theme.faint)
-      hits.add Hit(r: r, kind: hkWatchItem, url: e.url)
+      let event = watchEvents[k]
+      let ry = box.top + 30 + rowH * float32(k)
+      let bounds = rect(box.left + 4, ry, box.right - box.left - 8, rowH - 2)
+      let over = mouseX >= bounds.left and mouseX <= bounds.right and mouseY >= bounds.top and mouseY <= bounds.bottom
+      if over: fill(bounds, 8, withAlpha(theme.dim, 0.12'f32))
+      fillCircle(box.left + 16, ry + 11, 3.5, theme.rel[event.kind])
+      drawT(clip(eventText(event), 46), fBody, box.left + 26, ry + 2, 340, 18, if event.row > watchSeenRow: theme.text else: theme.dim)
+      drawT(clip(event.title, 52) & " · " & ago(event.publishedAt), fSmall, box.left + 26, ry + 21, 340, 16, theme.faint)
+      hits.add Hit(r: bounds, kind: hkWatchItem, url: event.url)
   if linksOn and links.len > 0:
     let rows = min(links.len, 10)
-    let d = dropBox(linksB, 380, rows, rowH)
-    drawDropFrame(d, "NEW LINKS · named together for the first time in 48 h", "", rows)
+    let box = dropBox(linksB, 380, rows, rowH)
+    drawDropFrame(box, "NEW LINKS · named together for the first time in 48 h", "", rows)
     for k in 0 ..< rows:
-      let e = g.edges[links[k]]
-      let ry = d.top + 30 + rowH * float32(k)
-      let r = rect(d.left + 4, ry, d.right - d.left - 8, rowH - 2)
-      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
-      if over: fill(r, 8, withAlpha(theme.dim, 0.12'f32))
-      fillCircle(d.left + 16, ry + 11, 3.5, theme.node[g.info[e.a].kind])
-      let na = clip(g.info[e.a].name, 20)
-      drawT(na, fBody, d.left + 26, ry + 2, 170, 18, theme.text)
-      let ax = d.left + 26 + approxW(na, 13) + 8
+      let event = g.edges[links[k]]
+      let ry = box.top + 30 + rowH * float32(k)
+      let bounds = rect(box.left + 4, ry, box.right - box.left - 8, rowH - 2)
+      let over = mouseX >= bounds.left and mouseX <= bounds.right and mouseY >= bounds.top and mouseY <= bounds.bottom
+      if over: fill(bounds, 8, withAlpha(theme.dim, 0.12'f32))
+      fillCircle(box.left + 16, ry + 11, 3.5, theme.node[g.info[event.a].kind])
+      let fromName = clip(g.info[event.a].name, 20)
+      drawT(fromName, fBody, box.left + 26, ry + 2, 170, 18, theme.text)
+      let ax = box.left + 26 + approxW(fromName, 13) + 8
       drawT("–", fBody, ax, ry + 2, 14, 18, theme.faint)
-      fillCircle(ax + 20, ry + 11, 3.5, theme.node[g.info[e.b].kind])
-      drawT(clip(g.info[e.b].name, 20), fBody, ax + 28, ry + 2, 170, 18, theme.text)
-      drawT(relLabels[e.kind] & " · first " & ago(e.first), fSmall, d.left + 26, ry + 21, 340, 16, theme.faint)
-      hits.add Hit(r: r, kind: hkLinkItem, idx: int(links[k]))
+      fillCircle(ax + 20, ry + 11, 3.5, theme.node[g.info[event.b].kind])
+      drawT(clip(g.info[event.b].name, 20), fBody, ax + 28, ry + 2, 170, 18, theme.text)
+      drawT(relLabels[event.kind] & " · first " & ago(event.first), fSmall, box.left + 26, ry + 21, 340, 16, theme.faint)
+      hits.add Hit(r: bounds, kind: hkLinkItem, idx: int(links[k]))
   if mergesOn and merges.len > 0:
     let rows = min(merges.len, 10)
-    let d = dropBox(mergesB, 400, rows, rowH)
-    drawDropFrame(d, "PROBABLY THE SAME · merging cannot be undone", "", rows)
+    let box = dropBox(mergesB, 400, rows, rowH)
+    drawDropFrame(box, "PROBABLY THE SAME · merging cannot be undone", "", rows)
     for k in 0 ..< rows:
-      let m = merges[k]
-      let ry = d.top + 30 + rowH * float32(k)
-      drawT(clip(m.dropName, 20) & "  →  " & clip(m.keepName, 22), fBody, d.left + 14, ry + 2, 270, 18, theme.text)
-      let why = case m.reason
+      let merge = merges[k]
+      let ry = box.top + 30 + rowH * float32(k)
+      drawT(clip(merge.dropName, 20) & "  →  " & clip(merge.keepName, 22), fBody, box.left + 14, ry + 2, 270, 18, theme.text)
+      let why = case merge.reason
         of "surname": "a lone surname of this person"
         of "genitive": "an -s form of this name (genitive or plural)"
         else: "the same name, spelt differently"
-      drawT(why, fSmall, d.left + 14, ry + 21, 260, 16, theme.faint)
-      for (label, kind, bx) in [("merge", hkMergeYes, d.right - 118), ("no", hkMergeNo, d.right - 52)]:
-        let br = rect(bx, ry + 6, (if kind == hkMergeYes: 58'f32 else: 40'f32), 24)
-        let over = mouseX >= br.left and mouseX <= br.right and mouseY >= br.top and mouseY <= br.bottom
-        fill(br, 12, withAlpha(if kind == hkMergeYes: theme.fresh else: theme.dim, if over: 0.35'f32 else: 0.16'f32))
-        drawText(label, fLabel, rect(br.left, br.top + 5, br.right - br.left, 16), theme.text)
-        hits.add Hit(r: br, kind: kind, idx: k)
+      drawT(why, fSmall, box.left + 14, ry + 21, 260, 16, theme.faint)
+      for (label, kind, bx) in [("merge", hkMergeYes, box.right - 118), ("no", hkMergeNo, box.right - 52)]:
+        let buttonRect = rect(bx, ry + 6, (if kind == hkMergeYes: 58'f32 else: 40'f32), 24)
+        let over = mouseX >= buttonRect.left and mouseX <= buttonRect.right and mouseY >= buttonRect.top and mouseY <= buttonRect.bottom
+        fill(buttonRect, 12, withAlpha(if kind == hkMergeYes: theme.fresh else: theme.dim, if over: 0.35'f32 else: 0.16'f32))
+        drawText(label, fLabel, rect(buttonRect.left, buttonRect.top + 5, buttonRect.right - buttonRect.left, 16), theme.text)
+        hits.add Hit(r: buttonRect, kind: kind, idx: k)
 
 proc answerMerge(k: int, yes: bool) =
   ## The user's verdict on merge hint k (the list in the ⇄ badge, or the line in the panel).
   if k < 0 or k >= merges.len: return
-  let m = merges[k]
-  sendCmd(Cmd(kind: if yes: ckMerge else: ckMergeNo, ids: @[m.keep, m.drop]))
-  status = if yes: "Merging " & m.dropName & " into " & m.keepName & "…" else: m.dropName & " and " & m.keepName & " stay apart"
+  let merge = merges[k]
+  sendCmd(Cmd(kind: if yes: ckMerge else: ckMergeNo, ids: @[merge.keep, merge.drop]))
+  status = if yes: "Merging " & merge.dropName & " into " & merge.keepName & "…" else: merge.dropName & " and " & merge.keepName & " stay apart"
   merges.delete(k)                                        # gone at once; the next snapshot agrees
   if merges.len == 0: mergesOn = false
   requestRedraw()
@@ -913,29 +913,29 @@ proc drawHelp() =
   if helpE < 0.01: return
   let e = helpE
   fill(rect(0, 0, winW, winH), 0, withAlpha(rgb(0x000000), 0.38'f32 * e))
-  let cw = min(winW - 40, 760'f32)
-  let colW = (cw - 60) / 2
+  let cardWidth = min(winW - 40, 760'f32)
+  let colW = (cardWidth - 60) / 2
   var heights: array[3, float32]
   for i, sec in helpSections: heights[i] = 34 + 24 * float32(sec.rows.len)
   let leftH = heights[0] + 14 + heights[1]
   let bodyH = max(leftH, heights[2])
   let ch = 64 + bodyH + 40
-  let x = (winW - cw) / 2
+  let x = (winW - cardWidth) / 2
   let y = max(10'f32, (winH - ch) / 2) + (1 - e) * 14
-  let card = rect(x, y, cw, ch)
-  fill(rect(x - 4, y - 4, cw + 8, ch + 10), 20, withAlpha(rgb(0x000000), 0.12'f32 * e))
+  let card = rect(x, y, cardWidth, ch)
+  fill(rect(x - 4, y - 4, cardWidth + 8, ch + 10), 20, withAlpha(rgb(0x000000), 0.12'f32 * e))
   fill(card, 16, withAlpha(theme.panel, 0.99'f32 * e))
   stroke(card, 16, 1, withAlpha(theme.panelBorder, e))
-  drawText("Keyboard and mouse", fTitle, rect(x + 24, y + 18, cw - 48, 24), withAlpha(theme.text, e))
-  drawText("F1, H, Esc or a click closes this window", fSmall, rect(x + 24, y + 42, cw - 48, 16), withAlpha(theme.faint, e))
+  drawText("Keyboard and mouse", fTitle, rect(x + 24, y + 18, cardWidth - 48, 24), withAlpha(theme.text, e))
+  drawText("F1, H, Esc or a click closes this window", fSmall, rect(x + 24, y + 42, cardWidth - 48, 16), withAlpha(theme.faint, e))
   proc section(k: int, sx0, sy0: float32) =
     let sec = helpSections[k]
     drawText(sec.title.toUpperAscii, fSmall, rect(sx0, sy0, colW, 16), withAlpha(theme.faint, e))
     var ry = sy0 + 24
     for (key, what) in sec.rows:
-      let kw = approxW(key, 11) + 16
-      fill(rect(sx0, ry, kw, 20), 6, withAlpha(theme.dim, 0.16'f32 * e))
-      drawText(key, fLabel, rect(sx0, ry + 2, kw, 16), withAlpha(theme.text, e))
+      let keyWidth = approxW(key, 11) + 16
+      fill(rect(sx0, ry, keyWidth, 20), 6, withAlpha(theme.dim, 0.16'f32 * e))
+      drawText(key, fLabel, rect(sx0, ry + 2, keyWidth, 16), withAlpha(theme.text, e))
       drawText(what, fBody, rect(sx0 + 118, ry, colW - 118, 20), withAlpha(theme.dim, e))
       ry += 24
   section(0, x + 24, y + 76)
@@ -956,10 +956,10 @@ proc settingsDone(ok: bool, cfg: AiCfg, feeds: seq[FeedCfg]) =
 proc openSettings() =
   showSettings(ai, loadFeeds(), settingsDone)
 
-proc clusterSlot(c: int): int =
+proc clusterSlot(cluster: int): int =
   ## Palette index of cluster c: its key (the entity id of its strongest member) mod the palette size, so a topic keeps
   ## its colour from one snapshot to the next as long as its leading entity stays.
-  int(((g.clusterKey[c] mod ClusterColors) + ClusterColors) mod ClusterColors)
+  int(((g.clusterKey[cluster] mod ClusterColors) + ClusterColors) mod ClusterColors)
 
 proc cmpP(a, b: P2): int =
   if a.x != b.x: cmp(a.x, b.x) else: cmp(a.y, b.y)
@@ -969,17 +969,17 @@ proc convexHull(pts: var seq[P2], hull: var seq[P2]) =
   hull.setLen(0)
   pts.sort(cmpP)
   if pts.len < 3:
-    for p in pts: hull.add p
+    for point in pts: hull.add point
     return
-  template cross(o, a, b: P2): float32 = (a.x - o.x) * (b.y - o.y) - (a.y - o.y) * (b.x - o.x)
-  for p in pts:
-    while hull.len >= 2 and cross(hull[^2], hull[^1], p) <= 0: hull.setLen(hull.len - 1)
-    hull.add p
+  template cross(order, a, b: P2): float32 = (a.x - order.x) * (b.y - order.y) - (a.y - order.y) * (b.x - order.x)
+  for point in pts:
+    while hull.len >= 2 and cross(hull[^2], hull[^1], point) <= 0: hull.setLen(hull.len - 1)
+    hull.add point
   let lower = hull.len + 1
   for i in countdown(pts.len - 2, 0):
-    let p = pts[i]
-    while hull.len >= lower and cross(hull[^2], hull[^1], p) <= 0: hull.setLen(hull.len - 1)
-    hull.add p
+    let point = pts[i]
+    while hull.len >= lower and cross(hull[^2], hull[^1], point) <= 0: hull.setLen(hull.len - 1)
+    hull.add point
   hull.setLen(hull.len - 1)
 
 const RingSteps = 12
@@ -996,63 +996,63 @@ proc paddedHull(hull: seq[P2], pad: float32, outp: var seq[float32]) =
   ## The outline `pad` px around the hull: a ring of points around each vertex, hulled again. Rounded corners, and a
   ## group of one or two nodes still gets a capsule.
   hullRing.setLen(0)
-  for v in hull:
-    for k in 0 ..< RingSteps: hullRing.add (v.x + ringCos[k] * pad, v.y + ringSin[k] * pad)
+  for vertex in hull:
+    for k in 0 ..< RingSteps: hullRing.add (vertex.x + ringCos[k] * pad, vertex.y + ringSin[k] * pad)
   convexHull(hullRing, hullTmp)
   outp.setLen(0)
-  for p in hullTmp:
-    outp.add p.x
-    outp.add p.y
+  for point in hullTmp:
+    outp.add point.x
+    outp.add point.y
 
-proc drawClusters(fc: int) =
+proc drawClusters(focusCluster: int) =
   ## The bubbles under the graph: per cluster the convex hull of its drawn nodes, two translucent layers of different
   ## padding give a soft edge. The inner outline is kept for hit tests (clusterAt).
-  let nc = g.clusterKey.len
-  hullOf.setLen(nc)
-  if nc == 0: return
-  clusterStart.setLen(0); clusterStart.setLen(nc + 1)
+  let clusterCount = g.clusterKey.len
+  hullOf.setLen(clusterCount)
+  if clusterCount == 0: return
+  clusterStart.setLen(0); clusterStart.setLen(clusterCount + 1)
   for i in 0 ..< g.simN:
     if g.cluster[i] >= 0 and shown[i]: inc clusterStart[g.cluster[i] + 1]
-  for c in 0 ..< nc: clusterStart[c + 1] += clusterStart[c]
+  for cluster in 0 ..< clusterCount: clusterStart[cluster + 1] += clusterStart[cluster]
   clusterFill.setLen(0)
-  for c in 0 ..< nc: clusterFill.add clusterStart[c]
-  clusterNodes.setLen(clusterStart[nc])
+  for cluster in 0 ..< clusterCount: clusterFill.add clusterStart[cluster]
+  clusterNodes.setLen(clusterStart[clusterCount])
   for i in 0 ..< g.simN:
-    let c = g.cluster[i]
-    if c >= 0 and shown[i]:
-      clusterNodes[clusterFill[c]] = int32(i)
-      inc clusterFill[c]
-  for c in 0 ..< nc:
-    hullOf[c].setLen(0)
-    let a = int(clusterStart[c])
-    let b = int(clusterStart[c + 1])
-    if b - a < 3: continue
+    let cluster = g.cluster[i]
+    if cluster >= 0 and shown[i]:
+      clusterNodes[clusterFill[cluster]] = int32(i)
+      inc clusterFill[cluster]
+  for cluster in 0 ..< clusterCount:
+    hullOf[cluster].setLen(0)
+    let rangeStart = int(clusterStart[cluster])
+    let rangeEnd = int(clusterStart[cluster + 1])
+    if rangeEnd - rangeStart < 3: continue
     hullPts.setLen(0)
     var x0, y0 = Inf.float32
     var x1, y1 = -Inf.float32
-    for q in a ..< b:
+    for q in rangeStart ..< rangeEnd:
       let i = int(clusterNodes[q])
-      let p = (sx(g.x[i]), sy(g.y[i]))
-      hullPts.add p
-      x0 = min(x0, p[0]); x1 = max(x1, p[0]); y0 = min(y0, p[1]); y1 = max(y1, p[1])
+      let point = (sx(g.x[i]), sy(g.y[i]))
+      hullPts.add point
+      x0 = min(x0, point[0]); x1 = max(x1, point[0]); y0 = min(y0, point[1]); y1 = max(y1, point[1])
     if x1 < -HullPadOuter or y1 < -HullPadOuter or x0 > winW + HullPadOuter or y0 > winH + HullPadOuter: continue   # off screen
     convexHull(hullPts, hullTmp)
     hullPts.setLen(0)
-    for p in hullTmp: hullPts.add p                       # paddedHull reuses hullTmp
-    paddedHull(hullPts, HullPadInner, hullOf[c])
+    for point in hullTmp: hullPts.add point                       # paddedHull reuses hullTmp
+    paddedHull(hullPts, HullPadInner, hullOf[cluster])
     paddedHull(hullPts, HullPadOuter, hullOuter)
-    let col = theme.cluster[clusterSlot(c)]
-    let k = (if pathOn: PathDim elif fc >= 0 and c != fc: OutsideFocus * 0.6'f32 elif c == hoverCluster: 1.5'f32 else: 1'f32)
+    let col = theme.cluster[clusterSlot(cluster)]
+    let k = (if pathOn: PathDim elif focusCluster >= 0 and cluster != focusCluster: OutsideFocus * 0.6'f32 elif cluster == hoverCluster: 1.5'f32 else: 1'f32)
     fillPolygon(hullOuter, withAlpha(col, 0.02'f32 * k))
-    fillPolygon(hullOf[c], withAlpha(col, 0.035'f32 * k))
+    fillPolygon(hullOf[cluster], withAlpha(col, 0.035'f32 * k))
 
 proc clusterAt(x, y: float32): int =
   ## The cluster whose bubble contains the point (the smallest outline wins: a small topic inside a big one); -1 = none.
   result = -1
   if egoMode or not clustersOn or x > plotRight() or y < topH or y > winH - botH + 10: return
   if overviewMode():
-    for b in blobs:
-      if (x - b.x) * (x - b.x) + (y - b.y) * (y - b.y) <= (b.r + 4) * (b.r + 4): return b.c
+    for blob in blobs:
+      if (x - blob.x) * (x - blob.x) + (y - blob.y) * (y - blob.y) <= (blob.r + 4) * (blob.r + 4): return blob.c
     return
   var bestLen = high(int)
   for c in 0 ..< hullOf.len:
@@ -1073,66 +1073,66 @@ proc clusterAt(x, y: float32): int =
 proc drawCollapsed() =
   ## Overview: one node per topic (size = entities, position = their centre of mass) with its strongest entity and
   ## count, and the summed relations between the topics as lines. Nodes outside any topic are left out.
-  let nc = g.clusterKey.len
+  let clusterCount = g.clusterKey.len
   blobs.setLen(0)
   hullOf.setLen(0)
   vis.setLen(0); vis.setLen(g.n)                            # nothing to pick among the single nodes
   visList.setLen(0)
   g.visSat.setLen(0)
   g.visSatOk = true
-  var sumX, sumY, sumW = newSeq[float32](nc)
-  var cnt = newSeq[int](nc)
+  var sumX, sumY, sumW = newSeq[float32](clusterCount)
+  var cnt = newSeq[int](clusterCount)
   for i in 0 ..< g.n:
-    let c = int(g.cluster[i])
-    if c < 0 or c >= nc or not shown[i]: continue
-    let wt = float32(max(1'i32, g.info[i].mentions))
-    sumX[c] += g.x[i] * wt; sumY[c] += g.y[i] * wt; sumW[c] += wt
-    inc cnt[c]
-  for c in 0 ..< nc:
-    if cnt[c] == 0: continue
-    blobs.add (c, sx(sumX[c] / sumW[c]), sy(sumY[c] / sumW[c]), clamp(9'f32 + 5.5'f32 * sqrt(float32(cnt[c])), 12'f32, 58'f32), cnt[c])
-  var slotOf = newSeq[int](nc)
-  for c in 0 ..< nc: slotOf[c] = -1
-  for k, b in blobs: slotOf[b.c] = k
+    let cluster = int(g.cluster[i])
+    if cluster < 0 or cluster >= clusterCount or not shown[i]: continue
+    let weight = float32(max(1'i32, g.info[i].mentions))
+    sumX[cluster] += g.x[i] * weight; sumY[cluster] += g.y[i] * weight; sumW[cluster] += weight
+    inc cnt[cluster]
+  for cluster in 0 ..< clusterCount:
+    if cnt[cluster] == 0: continue
+    blobs.add (cluster, sx(sumX[cluster] / sumW[cluster]), sy(sumY[cluster] / sumW[cluster]), clamp(9'f32 + 5.5'f32 * sqrt(float32(cnt[cluster])), 12'f32, 58'f32), cnt[cluster])
+  var slotOf = newSeq[int](clusterCount)
+  for cluster in 0 ..< clusterCount: slotOf[cluster] = -1
+  for k, blob in blobs: slotOf[blob.c] = k
   if linksDirty:
     links = clusterLinks(g.edges, g.cluster, shown, relOn, edgeTheta)
     linksDirty = false
   if links.len > 0:
     let top = links[0].w
     var drawn = 0
-    for l in links:
+    for link in links:
       if drawn >= 150: break
-      let ka = slotOf[int(l.a)]
-      let kb = slotOf[int(l.b)]
-      if ka < 0 or kb < 0: continue
-      let s = sqrt(l.w / top)
-      line(blobs[ka].x, blobs[ka].y, blobs[kb].x, blobs[kb].y, 0.6'f32 + 3.4'f32 * s, withAlpha(theme.dim, 0.12'f32 + 0.35'f32 * s))
+      let slotA = slotOf[int(link.a)]
+      let slotB = slotOf[int(link.b)]
+      if slotA < 0 or slotB < 0: continue
+      let strength = sqrt(link.w / top)
+      line(blobs[slotA].x, blobs[slotA].y, blobs[slotB].x, blobs[slotB].y, 0.6'f32 + 3.4'f32 * strength, withAlpha(theme.dim, 0.12'f32 + 0.35'f32 * strength))
       inc drawn
-  for b in blobs:
-    let col = theme.cluster[clusterSlot(b.c)]
-    fillCircle(b.x, b.y, b.r + 7, withAlpha(col, 0.14))
-    fillCircle(b.x, b.y, b.r, withAlpha(col, if b.c == hoverCluster: 0.95'f32 else: 0.78'f32))
-    if b.c == hoverCluster: strokeCircle(b.x, b.y, b.r + 1.5, 2, theme.accent)
+  for blob in blobs:
+    let col = theme.cluster[clusterSlot(blob.c)]
+    fillCircle(blob.x, blob.y, blob.r + 7, withAlpha(col, 0.14))
+    fillCircle(blob.x, blob.y, blob.r, withAlpha(col, if blob.c == hoverCluster: 0.95'f32 else: 0.78'f32))
+    if blob.c == hoverCluster: strokeCircle(blob.x, blob.y, blob.r + 1.5, 2, theme.accent)
   placed.setLen(0)
   var order: seq[int]
   for k in 0 ..< blobs.len: order.add k
-  order.sort(proc (a, b: int): int = cmp(blobs[b].n, blobs[a].n))
+  order.sort(proc (a, blob: int): int = cmp(blobs[blob].n, blobs[a].n))
   for k in order:
-    let b = blobs[k]
-    let top = g.clusterTop[b.c][0]
+    let blob = blobs[k]
+    let top = g.clusterTop[blob.c][0]
     if top < 0 or int(top) >= g.n: continue
-    let text = clip(g.info[top].name, 22) & " · " & $b.n
+    let text = clip(g.info[top].name, 22) & " · " & $blob.n
     let w = approxW(text, 12) + 10
-    let r = rect(b.x - w / 2, b.y + b.r + 4, w, 17)
+    let bounds = rect(blob.x - w / 2, blob.y + blob.r + 4, w, 17)
     var free = true
     for p in placed:
-      if r.left < p.right and r.right > p.left and r.top < p.bottom and r.bottom > p.top:
+      if bounds.left < p.right and bounds.right > p.left and bounds.top < p.bottom and bounds.bottom > p.top:
         free = false
         break
     if not free: continue
-    placed.add r
-    fill(r, 4, withAlpha(theme.bg, 0.72'f32))
-    drawText(text, fLabelB, r, theme.text)
+    placed.add bounds
+    fill(bounds, 4, withAlpha(theme.bg, 0.72'f32))
+    drawText(text, fLabelB, bounds, theme.text)
 
 proc curvePoints(x0, y0, x1, y1, bow: float32, n: int, outp: var seq[P2]) =
   ## A quadratic curve from (x0,y0) to (x1,y1) that bows sideways by `bow` of its length.
@@ -1140,9 +1140,9 @@ proc curvePoints(x0, y0, x1, y1, bow: float32, n: int, outp: var seq[P2]) =
   let my = (y0 + y1) / 2 + (x1 - x0) * bow
   outp.setLen(0)
   for k in 0 .. n:
-    let t = float32(k) / float32(n)
-    let u = 1 - t
-    outp.add (u * u * x0 + 2 * u * t * mx + t * t * x1, u * u * y0 + 2 * u * t * my + t * t * y1)
+    let progress = float32(k) / float32(n)
+    let u = 1 - progress
+    outp.add (u * u * x0 + 2 * u * progress * mx + progress * progress * x1, u * u * y0 + 2 * u * progress * my + progress * progress * y1)
 
 proc drawEgo(now: int64) =
   ## Default view: a ranked list of the entities on the left; the selected one in the middle with its strongest relations
@@ -1154,10 +1154,10 @@ proc drawEgo(now: int64) =
   hullOf.setLen(0)
   blobs.setLen(0)
   # ---- list
-  let lx = 18'f32
-  let ly = topH + 40
-  let lh = max(RowH, winH - botH - ly - 6)
-  let rowsFit = max(1, int(lh / RowH))
+  let listX = 18'f32
+  let listY = topH + 40
+  let listHeight = max(RowH, winH - botH - listY - 6)
+  let rowsFit = max(1, int(listHeight / RowH))
   let q = foldName(searchText)
   if listDirty or q != listQ:                             # O(n) work only when the filters, the graph or the search change
     listDirty = false
@@ -1178,26 +1178,26 @@ proc drawEgo(now: int64) =
       let k = rows.find(int32(selected))
       if k >= 0 and (k < listTop or k >= listTop + rowsFit): listTop = max(0, k - rowsFit div 2)
   listTop = clamp(listTop, 0, max(0, rows.len - rowsFit))
-  let sb = rect(lx, topH + 2, ListW, 28)
-  fill(sb, 14, withAlpha(theme.dim, if searchOn: 0.16'f32 else: 0.09'f32))
-  if searchOn: stroke(sb, 14, 1.5, withAlpha(theme.accent, 0.55'f32))
+  let sortBar = rect(listX, topH + 2, ListW, 28)
+  fill(sortBar, 14, withAlpha(theme.dim, if searchOn: 0.16'f32 else: 0.09'f32))
+  if searchOn: stroke(sortBar, 14, 1.5, withAlpha(theme.accent, 0.55'f32))
   if searchText.len == 0:
-    drawT(if searchOn: "Type to search…" else: "Search entities   /", fBody, sb.left + 14, sb.top + 4, ListW - 60, 20, theme.faint)
+    drawT(if searchOn: "Type to search…" else: "Search entities   /", fBody, sortBar.left + 14, sortBar.top + 4, ListW - 60, 20, theme.faint)
   else:
-    drawT(searchText, fBody, sb.left + 14, sb.top + 4, ListW - 60, 20, theme.text)
-    if searchOn: fill(rect(sb.left + 14 + approxW(searchText, 12.5) + 1, sb.top + 7, 1.5, 14), 0, theme.accent)
-    drawT("×", fHead, sb.right - 28, sb.top + 3, 20, 22, theme.dim)
-    hits.add Hit(r: rect(sb.right - 32, sb.top, 32, 28), kind: hkClear)
-  drawT($rows.len & (if q.len > 0: " found" elif listOrder == loRise: " rising" else: " entities"), fSmall, lx + 6, topH + 33, 160, 14, theme.faint)
+    drawT(searchText, fBody, sortBar.left + 14, sortBar.top + 4, ListW - 60, 20, theme.text)
+    if searchOn: fill(rect(sortBar.left + 14 + approxW(searchText, 12.5) + 1, sortBar.top + 7, 1.5, 14), 0, theme.accent)
+    drawT("×", fHead, sortBar.right - 28, sortBar.top + 3, 20, 22, theme.dim)
+    hits.add Hit(r: rect(sortBar.right - 32, sortBar.top, 32, 28), kind: hkClear)
+  drawT($rows.len & (if q.len > 0: " found" elif listOrder == loRise: " rising" else: " entities"), fSmall, listX + 6, topH + 33, 160, 14, theme.faint)
   if q.len == 0:                                          # the order: by strength / rising (A)
-    var ox = lx + ListW - 4
-    for o in [loRise, loRank]:
-      let label = if o == loRise: "rising" else: "strongest"
+    var ox = listX + ListW - 4
+    for sortOrder in [loRise, loRank]:
+      let label = if sortOrder == loRise: "rising" else: "strongest"
       let w = approxW(label, 10) + 6
       ox -= w
-      drawT(label, fSmall, ox, topH + 33, w, 14, if o == listOrder: theme.text else: theme.faint)
-      hits.add Hit(r: rect(ox - 2, topH + 31, w + 4, 18), kind: hkOrder, idx: ord(o))
-      if o == loRise or newCount > 0:
+      drawT(label, fSmall, ox, topH + 33, w, 14, if sortOrder == listOrder: theme.text else: theme.faint)
+      hits.add Hit(r: rect(ox - 2, topH + 31, w + 4, 18), kind: hkOrder, idx: ord(sortOrder))
+      if sortOrder == loRise or newCount > 0:
         ox -= 10
         drawT("·", fSmall, ox, topH + 33, 10, 14, theme.faint)
     if newCount > 0:                                      # only the new ones (since the window was last closed)
@@ -1207,50 +1207,50 @@ proc drawEgo(now: int64) =
       drawT(label, fSmall, ox, topH + 33, w, 14, if newOnly: theme.fresh else: withAlpha(theme.fresh, 0.7'f32))
       if newOnly: fill(rect(ox, topH + 47, w - 6, 1.5), 0, theme.fresh)
       hits.add Hit(r: rect(ox - 2, topH + 31, w + 4, 18), kind: hkNew)
-  hits.add Hit(r: sb, kind: hkSearch)
+  hits.add Hit(r: sortBar, kind: hkSearch)
   var hiddenHits: seq[int]                                # entities the user hid that match the search
   if q.len > 0:
-    for k, nm in blockedNames:
-      if foldName(nm).contains(q) and hiddenHits.len < 5: hiddenHits.add k
+    for k, entityName in blockedNames:
+      if foldName(entityName).contains(q) and hiddenHits.len < 5: hiddenHits.add k
   if rows.len == 0 and q.len > 0 and hiddenHits.len == 0:
-    drawT(if listHidden: "nothing found - matches are hidden by a filter" else: "nothing found", fBody, lx + 14, ly + 6, ListW, 20, theme.faint)
+    drawT(if listHidden: "nothing found - matches are hidden by a filter" else: "nothing found", fBody, listX + 14, listY + 6, ListW, 20, theme.faint)
   if hiddenHits.len > 0 and rows.len - listTop < rowsFit:
-    var hy = ly + float32(max(0, rows.len - listTop)) * RowH + 6
+    var hy = listY + float32(max(0, rows.len - listTop)) * RowH + 6
     for k in hiddenHits:
-      if hy + RowH > ly + lh: break
-      let r = rect(lx, hy, ListW, RowH - 2)
-      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY < r.bottom
-      if over: fill(r, 9, withAlpha(theme.dim, 0.10'f32))
-      drawT(clip(blockedNames[k], 22), fBody, lx + 30, hy + (RowH - 20) / 2, ListW - 130, 20, theme.faint)
-      drawT("hidden · show again", fSmall, lx + ListW - 118, hy + (RowH - 16) / 2, 116, 16, if over: theme.text else: theme.faint)
-      hits.add Hit(r: r, kind: hkUnblock, idx: k)
+      if hy + RowH > listY + listHeight: break
+      let bounds = rect(listX, hy, ListW, RowH - 2)
+      let over = mouseX >= bounds.left and mouseX <= bounds.right and mouseY >= bounds.top and mouseY < bounds.bottom
+      if over: fill(bounds, 9, withAlpha(theme.dim, 0.10'f32))
+      drawT(clip(blockedNames[k], 22), fBody, listX + 30, hy + (RowH - 20) / 2, ListW - 130, 20, theme.faint)
+      drawT("hidden · show again", fSmall, listX + ListW - 118, hy + (RowH - 16) / 2, 116, 16, if over: theme.text else: theme.faint)
+      hits.add Hit(r: bounds, kind: hkUnblock, idx: k)
       hy += RowH
   for k in listTop ..< min(rows.len, listTop + rowsFit):
     let i = int(rows[k])
-    let y = ly + float32(k - listTop) * RowH
-    let r = rect(lx, y + 1, ListW, RowH - 2)
-    let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY < r.bottom
-    let tc = theme.node[g.info[i].kind]
+    let y = listY + float32(k - listTop) * RowH
+    let bounds = rect(listX, y + 1, ListW, RowH - 2)
+    let over = mouseX >= bounds.left and mouseX <= bounds.right and mouseY >= bounds.top and mouseY < bounds.bottom
+    let nodeColor = theme.node[g.info[i].kind]
     if i == selected:
-      fill(r, 9, withAlpha(tc, 0.16'f32))
-      fill(rect(lx + 1, y + 7, 3, RowH - 14), 1.5, tc)
-    elif over: fill(r, 9, withAlpha(theme.dim, 0.10'f32))
-    fillCircle(lx + 16, y + RowH / 2, 3.5, tc)
-    if isNew(i): strokeCircle(lx + 16, y + RowH / 2, 6.5, 1.5, theme.fresh)
-    drawT(clip(g.info[i].name, 28), fBody, lx + 30, y + (RowH - 20) / 2, ListW - 100, 20, if i == selected: theme.text else: theme.dim)
+      fill(bounds, 9, withAlpha(nodeColor, 0.16'f32))
+      fill(rect(listX + 1, y + 7, 3, RowH - 14), 1.5, nodeColor)
+    elif over: fill(bounds, 9, withAlpha(theme.dim, 0.10'f32))
+    fillCircle(listX + 16, y + RowH / 2, 3.5, nodeColor)
+    if isNew(i): strokeCircle(listX + 16, y + RowH / 2, 6.5, 1.5, theme.fresh)
+    drawT(clip(g.info[i].name, 28), fBody, listX + 30, y + (RowH - 20) / 2, ListW - 100, 20, if i == selected: theme.text else: theme.dim)
     if listOrder == loRise and q.len == 0:                # rising: the factor instead of the mention bar
-      drawT("×" & formatFloat(g.info[i].rise, ffDecimal, 1), fSmall, lx + ListW - 52, y + (RowH - 16) / 2, 48, 16, theme.dim)
+      drawT("×" & formatFloat(g.info[i].rise, ffDecimal, 1), fSmall, listX + ListW - 52, y + (RowH - 16) / 2, 48, 16, theme.dim)
     else:
       let bw = 34'f32 * float32(g.info[i].mentions) / float32(maxMentions)
-      fill(rect(lx + ListW - 42, y + RowH / 2 - 2, 34, 4), 2, withAlpha(theme.dim, 0.10'f32))
-      fill(rect(lx + ListW - 42, y + RowH / 2 - 2, max(3'f32, bw), 4), 2, withAlpha(tc, if i == selected: 0.9'f32 else: 0.55'f32))
-    hits.add Hit(r: r, kind: hkNode, idx: i)
+      fill(rect(listX + ListW - 42, y + RowH / 2 - 2, 34, 4), 2, withAlpha(theme.dim, 0.10'f32))
+      fill(rect(listX + ListW - 42, y + RowH / 2 - 2, max(3'f32, bw), 4), 2, withAlpha(nodeColor, if i == selected: 0.9'f32 else: 0.55'f32))
+    hits.add Hit(r: bounds, kind: hkNode, idx: i)
   if rows.len > rowsFit:
-    let th = max(24'f32, lh * float32(rowsFit) / float32(rows.len))
-    let ty = ly + (lh - th) * float32(listTop) / float32(rows.len - rowsFit)
-    fill(rect(lx + ListW + 6, ty, 3, th), 1.5, withAlpha(theme.dim, 0.35'f32))
+    let thumbHeight = max(24'f32, listHeight * float32(rowsFit) / float32(rows.len))
+    let ty = listY + (listHeight - thumbHeight) * float32(listTop) / float32(rows.len - rowsFit)
+    fill(rect(listX + ListW + 6, ty, 3, thumbHeight), 1.5, withAlpha(theme.dim, 0.35'f32))
   # ---- the neighbourhood
-  let ax0 = lx + ListW + 40
+  let ax0 = listX + ListW + 40
   let ax1 = plotRightNow() - 24
   let ay0 = topH + 8
   let ay1 = winH - botH - 8 - (if selected >= 0 and not pathOn: TlReserve else: 0'f32)   # the timeline strip sits below
@@ -1262,55 +1262,55 @@ proc drawEgo(now: int64) =
       drawT("Pick an entity to see what it is connected to", fHead, ax0, (ay0 + ay1) / 2 - 20, ax1 - ax0, 24, theme.faint)
       drawT("V shows the full graph", fSmall, ax0, (ay0 + ay1) / 2 + 8, ax1 - ax0, 16, theme.faint)
     return
-  var nb: seq[tuple[w: float32, j: int, ei: int32]]
+  var neighbours: seq[tuple[w: float32, j: int, ei: int32]]
   for ei in g.incident(selected):
-    let e = g.edges[ei]
-    let j = e.other(selected)
-    let w = g.edgeWeight(e, now)
-    if w >= PruneTheta and shown[j]: nb.add (w, j, int32(ei))
-  nb.sort(proc (a, b: (float32, int, int32)): int = cmp(b[0], a[0]))
-  if nb.len > egoMax: nb.setLen(egoMax)
-  nb.sort(proc (a, b: (float32, int, int32)): int =                  # neighbours of one relation kind sit together
-    let c = cmp(ord(g.edges[a[2]].kind), ord(g.edges[b[2]].kind))
-    if c != 0: c else: cmp(b[0], a[0]))
+    let edge = g.edges[ei]
+    let j = edge.other(selected)
+    let w = g.edgeWeight(edge, now)
+    if w >= PruneTheta and shown[j]: neighbours.add (w, j, int32(ei))
+  neighbours.sort(proc (spokeAngle, b: (float32, int, int32)): int = cmp(b[0], spokeAngle[0]))
+  if neighbours.len > egoMax: neighbours.setLen(egoMax)
+  neighbours.sort(proc (spokeAngle, b: (float32, int, int32)): int =                  # neighbours of one relation kind sit together
+    let order = cmp(ord(g.edges[spokeAngle[2]].kind), ord(g.edges[b[2]].kind))
+    if order != 0: order else: cmp(b[0], spokeAngle[0]))
   let cx = (ax0 + ax1) / 2
   let cy = (ay0 + ay1) / 2
   let rx = max(70'f32, (ax1 - ax0) / 2 - 150)
   let ry = max(60'f32, (ay1 - ay0) / 2 - 30)
   var maxW = 0'f32
-  for q in nb: maxW = max(maxW, q.w)
+  for q in neighbours: maxW = max(maxW, q.w)
   if maxW <= 0: maxW = 1
-  var px = newSeq[float32](nb.len)
-  var py = newSeq[float32](nb.len)
-  for k in 0 ..< nb.len:
-    let a = -PI / 2 + 2 * PI * float32(k) / float32(nb.len)
-    px[k] = cx + rx * cos(a)
-    py[k] = cy + ry * sin(a)
+  var px = newSeq[float32](neighbours.len)
+  var py = newSeq[float32](neighbours.len)
+  for k in 0 ..< neighbours.len:
+    let spokeAngle = -PI / 2 + 2 * PI * float32(k) / float32(neighbours.len)
+    px[k] = cx + rx * cos(spokeAngle)
+    py[k] = cy + ry * sin(spokeAngle)
   # the labels of each side are spread apart vertically (a label may sit above or below its dot): no overlaps however many
-  var dyOf = newSeq[float32](nb.len)
+  var dyOf = newSeq[float32](neighbours.len)
   for side in [false, true]:
     var idx: seq[int]
-    for k in 0 ..< nb.len:
+    for k in 0 ..< neighbours.len:
       if (px[k] >= cx) == side: idx.add k
-    idx.sort(proc (a, b: int): int = cmp(py[a], py[b]))
+    idx.sort(proc (spokeAngle, b: int): int = cmp(py[spokeAngle], py[b]))
     if idx.len == 0: continue
     let top = ay0 + 14
     let bottom = ay1 - 14
     let gap = min(28'f32, (bottom - top) / float32(max(1, idx.len - 1)))
-    var ly = newSeq[float32](idx.len)
+    var listY = newSeq[float32](idx.len)
     for i in 0 ..< idx.len:
-      ly[i] = py[idx[i]]
-      if i > 0: ly[i] = max(ly[i], ly[i - 1] + gap)
-    if ly[^1] > bottom:
-      ly[^1] = bottom
-      for i in countdown(idx.len - 2, 0): ly[i] = min(ly[i], ly[i + 1] - gap)
-      if ly[0] < top:
-        ly[0] = top
-        for i in 1 ..< idx.len: ly[i] = max(ly[i], ly[i - 1] + gap)
-    elif ly[0] < top:
-      ly[0] = top
-      for i in 1 ..< idx.len: ly[i] = max(ly[i], ly[i - 1] + gap)
-    for i in 0 ..< idx.len: dyOf[idx[i]] = ly[i] - py[idx[i]]
+      listY[i] = py[idx[i]]
+      if i > 0: listY[i] = max(listY[i], listY[i - 1] + gap)
+    if listY[^1] > bottom:
+      listY[^1] = bottom
+      for i in countdown(idx.len - 2, 0): listY[i] = min(listY[i], listY[i + 1] - gap)
+      if listY[0] < top:
+        listY[0] = top
+        for i in 1 ..< idx.len: listY[i] = max(listY[i], listY[i - 1] + gap)
+    elif listY[0] < top:
+      listY[0] = top
+      for i in 1 ..< idx.len: listY[i] = max(listY[i], listY[i - 1] + gap)
+    for i in 0 ..< idx.len: dyOf[idx[i]] = listY[i] - py[idx[i]]
   let sel = g.info[selected]
   let selCol = theme.node[sel.kind]
   # ---- transition to a new entity: the chosen neighbour flies to the middle and grows into the card, the old middle
@@ -1322,8 +1322,8 @@ proc drawEgo(now: int64) =
   let prog = clamp(float32(nowMs() - egoStart) / EgoMs, 0'f32, 1'f32)
   let tE = 1 - (1 - prog) * (1 - prog) * (1 - prog)
   let elapsed = float32(nowMs() - egoStart)
-  egoAnimating = elapsed < max(EgoMs, EgoPulseAt + EgoPulseMs + EgoPulseGap * float32(nb.len))
-  template mix(a, b, t: float32): float32 = a + (b - a) * t
+  egoAnimating = elapsed < max(EgoMs, EgoPulseAt + EgoPulseMs + EgoPulseGap * float32(neighbours.len))
+  template mix(spokeAngle, b, progress: float32): float32 = spokeAngle + (b - spokeAngle) * progress
   proc fromIx(id: int64): int =
     result = -1
     for i, f in egoFrom:
@@ -1331,30 +1331,30 @@ proc drawEgo(now: int64) =
   var heroIx = -1                                        # the new middle was a neighbour: it flies in
   for i, f in egoFrom:
     if f.id == sel.id and not f.isCenter: heroIx = i
-  var qx = newSeq[float32](nb.len)                       # where each neighbour is drawn now
-  var qy = newSeq[float32](nb.len)
-  var qa = newSeq[float32](nb.len)                       # its opacity
-  var qf = newSeq[float32](nb.len)                       # how much of its edge is drawn (0..1)
-  var qk = newSeq[bool](nb.len)                          # it was on screen before
+  var neighbourX = newSeq[float32](neighbours.len)                       # where each neighbour is drawn now
+  var neighbourY = newSeq[float32](neighbours.len)
+  var neighbourAlpha = newSeq[float32](neighbours.len)                       # its opacity
+  var edgeProgress = newSeq[float32](neighbours.len)                       # how much of its edge is drawn (0..1)
+  var wasOnScreen = newSeq[bool](neighbours.len)                          # it was on screen before
   var curve: seq[P2]
   var nbIds: seq[int64]
-  for k in 0 ..< nb.len:
-    let id = g.info[nb[k].j].id
+  for k in 0 ..< neighbours.len:
+    let id = g.info[neighbours[k].j].id
     nbIds.add id
-    let fi = fromIx(id)
-    if fi >= 0:
-      qk[k] = true
+    let fromIndex = fromIx(id)
+    if fromIndex >= 0:
+      wasOnScreen[k] = true
       # along an arc around the middle (angle and radius of the ring), not on a straight line: the neighbours that
       # change sides do not cut across each other. From the middle itself (the old card) it is a straight line.
-      let u0 = (egoFrom[fi].x - cx) / rx
-      let v0 = (egoFrom[fi].y - cy) / ry
+      let u0 = (egoFrom[fromIndex].x - cx) / rx
+      let v0 = (egoFrom[fromIndex].y - cy) / ry
       let u1 = (px[k] - cx) / rx
       let v1 = (py[k] - cy) / ry
       let r0 = sqrt(u0 * u0 + v0 * v0)
       let r1 = sqrt(u1 * u1 + v1 * v1)
       if r0 < 0.15 or r1 < 0.15:
-        qx[k] = mix(egoFrom[fi].x, px[k], tE)
-        qy[k] = mix(egoFrom[fi].y, py[k], tE)
+        neighbourX[k] = mix(egoFrom[fromIndex].x, px[k], tE)
+        neighbourY[k] = mix(egoFrom[fromIndex].y, py[k], tE)
       else:
         let a0 = arctan2(v0, u0)
         var da = arctan2(v1, u1) - a0
@@ -1362,23 +1362,23 @@ proc drawEgo(now: int64) =
         while da < -PI: da += 2 * PI
         let ang = a0 + da * tE
         let rad = mix(r0, r1, tE)
-        qx[k] = cx + rx * rad * cos(ang)
-        qy[k] = cy + ry * rad * sin(ang)
-      qa[k] = 1; qf[k] = 1
+        neighbourX[k] = cx + rx * rad * cos(ang)
+        neighbourY[k] = cy + ry * rad * sin(ang)
+      neighbourAlpha[k] = 1; edgeProgress[k] = 1
     else:                                                # a new neighbour rides out on its edge, one after the other
       let d = min(0.30'f32, float32(k) * 0.022'f32)
       let local = clamp((prog - d) / (1 - d), 0'f32, 1'f32)
       let f = 1 - (1 - local) * (1 - local) * (1 - local)
       curvePoints(cx, cy, px[k], py[k], 0.10, 18, curve)
       let at = f * 18
-      let i0 = min(17, int(at))
-      qx[k] = mix(curve[i0].x, curve[i0 + 1].x, at - float32(i0))
-      qy[k] = mix(curve[i0].y, curve[i0 + 1].y, at - float32(i0))
-      qa[k] = f; qf[k] = f
+      let colorIndex = min(17, int(at))
+      neighbourX[k] = mix(curve[colorIndex].x, curve[colorIndex + 1].x, at - float32(colorIndex))
+      neighbourY[k] = mix(curve[colorIndex].y, curve[colorIndex + 1].y, at - float32(colorIndex))
+      neighbourAlpha[k] = f; edgeProgress[k] = f
   let ca = if heroIx >= 0: tE else: 0.35'f32 + 0.65'f32 * tE
   var cname = clip(sel.name, 28)
-  var cw = max(200'f32, approxW(cname, 16) + 40)
-  let card = rect(cx - cw / 2, cy - 30, cw, 60)
+  var cardWidth = max(200'f32, approxW(cname, 16) + 40)
+  let card = rect(cx - cardWidth / 2, cy - 30, cardWidth, 60)
   var cr = card                                          # the card as drawn now (a hero starts as its dot)
   var crad = 16'f32
   var ta = ca
@@ -1389,128 +1389,128 @@ proc drawEgo(now: int64) =
     crad = mix(h.r, 16, tE)
     ta = clamp((tE - 0.5'f32) * 2, 0'f32, 1'f32)
 
-  proc pillBox(x, y, dy, r: float32, name: string, right: bool): Box =
+  proc pillBox(x, y, dy, bounds: float32, name: string, right: bool): Box =
     ## The label beside the dot at (x, y); dy moves it up or down (the dot stays).
-    let tw = approxW(name, 13) + 22
-    if right: rect(x + r + 6, y + dy - 13, tw, 26) else: rect(x - r - 6 - tw, y + dy - 13, tw, 26)
-  proc pill(x, y, dy, r: float32, tc: Color, name: string, right, over: bool, af: float32, part = 0) =
+    let textWidth = approxW(name, 13) + 22
+    if right: rect(x + bounds + 6, y + dy - 13, textWidth, 26) else: rect(x - bounds - 6 - textWidth, y + dy - 13, textWidth, 26)
+  proc pill(x, y, dy, bounds: float32, nodeColor: Color, name: string, right, over: bool, fadeFactor: float32, part = 0) =
     ## part 0: dot and label; 1: the dot only; 2: the label only (so that no dot covers the label of another)
-    let box = pillBox(x, y, dy, r, name, right)
+    let box = pillBox(x, y, dy, bounds, name, right)
     if part != 2:
       if abs(dy) > 2:                                    # a short line from the dot to its displaced label
-        line(x, y, if right: box.left else: box.right, y + dy, 1.2, withAlpha(tc, 0.45'f32 * af))
-      fillCircle(x, y, r + 5, withAlpha(tc, 0.12'f32 * af))
-      fillCircle(x, y, r, withAlpha(tc, 0.95'f32 * af))
+        line(x, y, if right: box.left else: box.right, y + dy, 1.2, withAlpha(nodeColor, 0.45'f32 * fadeFactor))
+      fillCircle(x, y, bounds + 5, withAlpha(nodeColor, 0.12'f32 * fadeFactor))
+      fillCircle(x, y, bounds, withAlpha(nodeColor, 0.95'f32 * fadeFactor))
     if part == 1: return
-    fill(box, 13, withAlpha(theme.panel, (if over: 0.99'f32 else: 0.80'f32) * af))
+    fill(box, 13, withAlpha(theme.panel, (if over: 0.99'f32 else: 0.80'f32) * fadeFactor))
     if over:                                             # under the mouse: tinted, a strong rim, a ring round the dot
-      fill(box, 13, withAlpha(tc, 0.20'f32 * af))
-      stroke(box, 13, 2, withAlpha(tc, af))
-      strokeCircle(x, y, r + 4, 2, withAlpha(tc, af))
-    else: stroke(box, 13, 1, withAlpha(theme.panelBorder, 0.9'f32 * af))
-    drawText(name, fLabelB, rect(box.left, y + dy - 9, box.right - box.left, 20), withAlpha(if over: theme.text else: theme.dim, af))
+      fill(box, 13, withAlpha(nodeColor, 0.20'f32 * fadeFactor))
+      stroke(box, 13, 2, withAlpha(nodeColor, fadeFactor))
+      strokeCircle(x, y, bounds + 4, 2, withAlpha(nodeColor, fadeFactor))
+    else: stroke(box, 13, 1, withAlpha(theme.panelBorder, 0.9'f32 * fadeFactor))
+    drawText(name, fLabelB, rect(box.left, y + dy - 9, box.right - box.left, 20), withAlpha(if over: theme.text else: theme.dim, fadeFactor))
   proc edgeUpTo(x0, y0, x1, y1, bow, frac, width: float32, col: Color, alpha: float32) =
     ## The curve from (x0,y0) towards (x1,y1), drawn up to `frac` of its length.
     curvePoints(x0, y0, x1, y1, bow, 18, curve)
     let upTo = frac * 18
     for m in 0 ..< 18:
       if float32(m) >= upTo: break
-      let t = min(1'f32, upTo - float32(m))
-      line(curve[m].x, curve[m].y, mix(curve[m].x, curve[m + 1].x, t), mix(curve[m].y, curve[m + 1].y, t), width, withAlpha(col, alpha))
+      let progress = min(1'f32, upTo - float32(m))
+      line(curve[m].x, curve[m].y, mix(curve[m].x, curve[m + 1].x, progress), mix(curve[m].y, curve[m + 1].y, progress), width, withAlpha(col, alpha))
 
   # soft light behind the centre
   fillCircle(cx, cy, 120, withAlpha(selCol, 0.04'f32 * ca))
   fillCircle(cx, cy, 80, withAlpha(selCol, 0.06'f32 * ca))
   # what is going away: the edges retract into the middle ...
-  for it in egoFrom:
-    if it.isCenter or it.id == sel.id or it.id in nbIds: continue
-    let gx = mix(it.x, cx, tE)
-    let gy = mix(it.y, cy, tE)
-    edgeUpTo(cx, cy, gx, gy, 0.10, 1, (1.4'f32 + 3.6'f32 * it.s) * (1 - tE), theme.rel[it.rk], (0.28'f32 + 0.5'f32 * it.s) * (1 - tE))
+  for ego in egoFrom:
+    if ego.isCenter or ego.id == sel.id or ego.id in nbIds: continue
+    let gx = mix(ego.x, cx, tE)
+    let gy = mix(ego.y, cy, tE)
+    edgeUpTo(cx, cy, gx, gy, 0.10, 1, (1.4'f32 + 3.6'f32 * ego.s) * (1 - tE), theme.rel[ego.rk], (0.28'f32 + 0.5'f32 * ego.s) * (1 - tE))
   # relations: gently curved, thickness = strength
-  for k, q in nb:
-    let e = g.edges[q.ei]
-    let s = sqrt(q.w / maxW)
-    let col = theme.rel[e.kind]
-    let alpha = (0.28'f32 + 0.5'f32 * s) * (if qk[k]: 1'f32 else: 0.4'f32 + 0.6'f32 * qf[k])
-    let width = (1.4'f32 + 3.6'f32 * s) * (if qk[k]: 1'f32 else: 0.3'f32 + 0.7'f32 * qf[k])
-    if qk[k]:
-      edgeUpTo(cx, cy, qx[k], qy[k], 0.10, 1, width, col, alpha)
+  for k, q in neighbours:
+    let edge = g.edges[q.ei]
+    let strength = sqrt(q.w / maxW)
+    let col = theme.rel[edge.kind]
+    let alpha = (0.28'f32 + 0.5'f32 * strength) * (if wasOnScreen[k]: 1'f32 else: 0.4'f32 + 0.6'f32 * edgeProgress[k])
+    let width = (1.4'f32 + 3.6'f32 * strength) * (if wasOnScreen[k]: 1'f32 else: 0.3'f32 + 0.7'f32 * edgeProgress[k])
+    if wasOnScreen[k]:
+      edgeUpTo(cx, cy, neighbourX[k], neighbourY[k], 0.10, 1, width, col, alpha)
     else:
-      edgeUpTo(cx, cy, px[k], py[k], 0.10, qf[k], width, col, alpha)
-    if e.dir != 0 and qf[k] > 0.999:
-      curvePoints(cx, cy, qx[k], qy[k], 0.10, 18, curve)
+      edgeUpTo(cx, cy, px[k], py[k], 0.10, edgeProgress[k], width, col, alpha)
+    if edge.dir != 0 and edgeProgress[k] > 0.999:
+      curvePoints(cx, cy, neighbourX[k], neighbourY[k], 0.10, 18, curve)
       let n = curve.high
-      if (e.dir == 1) == (int(e.a) == selected): drawArrow(curve[n - 1].x, curve[n - 1].y, curve[n].x, curve[n].y, 12, alpha + 0.15, col)
+      if (edge.dir == 1) == (int(edge.a) == selected): drawArrow(curve[n - 1].x, curve[n - 1].y, curve[n].x, curve[n].y, 12, alpha + 0.15, col)
       else: drawArrow(curve[1].x, curve[1].y, curve[0].x, curve[0].y, 30, alpha + 0.15, col)
   # a light pulse runs once along every edge, in the direction of the relation (undirected: out of the middle)
-  for k, q in nb:
-    if qf[k] < 0.999: continue
+  for k, q in neighbours:
+    if edgeProgress[k] < 0.999: continue
     let t0 = (elapsed - EgoPulseAt - EgoPulseGap * float32(k)) / EgoPulseMs
     if t0 <= 0 or t0 >= 1: continue
-    let e = g.edges[q.ei]
-    let inward = e.dir != 0 and (e.dir == 1) != (int(e.a) == selected)           # neighbour -> middle
-    curvePoints(cx, cy, qx[k], qy[k], 0.10, 18, curve)
+    let edge = g.edges[q.ei]
+    let inward = edge.dir != 0 and (edge.dir == 1) != (int(edge.a) == selected)           # neighbour -> middle
+    curvePoints(cx, cy, neighbourX[k], neighbourY[k], 0.10, 18, curve)
     let fade = sin(t0 * PI)
     for tail in 0 .. 4:
-      var t = t0 - float32(tail) * 0.035'f32
-      if t < 0: continue
-      let tt = 1 - (1 - t) * (1 - t)                                              # eases out
+      var progress = t0 - float32(tail) * 0.035'f32
+      if progress < 0: continue
+      let tt = 1 - (1 - progress) * (1 - progress)                                              # eases out
       let at = (if inward: 1 - tt else: tt) * 18
-      let i0 = clamp(int(at), 0, 17)
-      let x = mix(curve[i0].x, curve[i0 + 1].x, at - float32(i0))
-      let y = mix(curve[i0].y, curve[i0 + 1].y, at - float32(i0))
+      let colorIndex = clamp(int(at), 0, 17)
+      let x = mix(curve[colorIndex].x, curve[colorIndex + 1].x, at - float32(colorIndex))
+      let y = mix(curve[colorIndex].y, curve[colorIndex + 1].y, at - float32(colorIndex))
       fillCircle(x, y, 3.6'f32 - float32(tail) * 0.6'f32, withAlpha(if isDark: rgb(0xFFFFFF) else: theme.path, 0.85'f32 * fade * (1 - float32(tail) * 0.2'f32)))
   # ... and their dots shrink after them; the label of the entity that flies in fades out where it was
-  for it in egoFrom:
-    if it.isCenter: continue
-    if it.id == sel.id:
+  for ego in egoFrom:
+    if ego.isCenter: continue
+    if ego.id == sel.id:
       let la = 1 - clamp(prog * 3, 0'f32, 1'f32)
-      if la > 0.01: pill(it.x, it.y, it.dy, it.r, theme.node[it.kind], it.name, it.right, false, la)
-    elif it.id notin nbIds:
-      pill(mix(it.x, cx, tE), mix(it.y, cy, tE), it.dy * (1 - tE), it.r * (1 - 0.6'f32 * tE), theme.node[it.kind], it.name, it.right, false, 1 - tE)
+      if la > 0.01: pill(ego.x, ego.y, ego.dy, ego.r, theme.node[ego.kind], ego.name, ego.right, false, la)
+    elif ego.id notin nbIds:
+      pill(mix(ego.x, cx, tE), mix(ego.y, cy, tE), ego.dy * (1 - tE), ego.r * (1 - 0.6'f32 * tE), theme.node[ego.kind], ego.name, ego.right, false, 1 - tE)
   # neighbours: a dot on the ring and a rounded label beside it
   # two passes: all dots first, then all labels, so a dot never covers the label of its neighbour
   for pass in 1 .. 2:
-    for k, q in nb:
+    for k, q in neighbours:
       let j = q.j
       let n = g.info[j]
-      let tc = theme.node[n.kind]
-      let r = 6'f32 + min(8'f32, sqrt(float32(n.mentions)))
-      let x = qx[k]
-      let y = qy[k]
+      let nodeColor = theme.node[n.kind]
+      let bounds = 6'f32 + min(8'f32, sqrt(float32(n.mentions)))
+      let x = neighbourX[k]
+      let y = neighbourY[k]
       let name = clip(n.name, 26)
       let rightSide = px[k] >= cx
-      let box = pillBox(x, y, dyOf[k], r, name, rightSide)
+      let box = pillBox(x, y, dyOf[k], bounds, name, rightSide)
       let overBox = mouseX >= box.left and mouseX <= box.right and mouseY >= box.top and mouseY <= box.bottom
-      let over = overBox or (mouseX >= x - r - 2 and mouseX <= x + r + 2 and mouseY >= y - r - 2 and mouseY <= y + r + 2)
-      pill(x, y, dyOf[k], r, tc, name, rightSide, over, qa[k], pass)
-      if pass == 1 and edgeIsNew(g.edges[q.ei]): strokeCircle(x, y, r + 7, 1.5, withAlpha(theme.fresh, 0.9'f32 * qa[k]))   # a new relation
+      let over = overBox or (mouseX >= x - bounds - 2 and mouseX <= x + bounds + 2 and mouseY >= y - bounds - 2 and mouseY <= y + bounds + 2)
+      pill(x, y, dyOf[k], bounds, nodeColor, name, rightSide, over, neighbourAlpha[k], pass)
+      if pass == 1 and edgeIsNew(g.edges[q.ei]): strokeCircle(x, y, bounds + 7, 1.5, withAlpha(theme.fresh, 0.9'f32 * neighbourAlpha[k]))   # a new relation
       if pass == 2:
         hits.add Hit(r: rect(box.left, box.top, box.right - box.left, box.bottom - box.top), kind: hkNode, idx: j)
-        hits.add Hit(r: rect(x - r - 2, y - r - 2, 2 * r + 4, 2 * r + 4), kind: hkNode, idx: j)
+        hits.add Hit(r: rect(x - bounds - 2, y - bounds - 2, 2 * bounds + 4, 2 * bounds + 4), kind: hkNode, idx: j)
   # the old middle, if it is not a neighbour now: its card shrinks away
-  for it in egoFrom:
-    if not it.isCenter or it.id == sel.id or it.id in nbIds: continue
-    let ow = max(200'f32, approxW(it.name, 16) + 40)
-    let sc = 1 - 0.5'f32 * tE
-    let oc = rect(cx - ow * sc / 2, cy - 30 * sc, ow * sc, 60 * sc)
+  for ego in egoFrom:
+    if not ego.isCenter or ego.id == sel.id or ego.id in nbIds: continue
+    let ow = max(200'f32, approxW(ego.name, 16) + 40)
+    let scale = 1 - 0.5'f32 * tE
+    let oc = rect(cx - ow * scale / 2, cy - 30 * scale, ow * scale, 60 * scale)
     fill(oc, 16, withAlpha(theme.panel, 0.99'f32 * (1 - tE)))
-    stroke(oc, 16, 2, withAlpha(theme.node[it.kind], 0.95'f32 * (1 - tE)))
-    drawText(it.name, fLabelB, rect(oc.left, cy - 20 * sc, ow * sc, 22), withAlpha(theme.text, 1 - tE))
+    stroke(oc, 16, 2, withAlpha(theme.node[ego.kind], 0.95'f32 * (1 - tE)))
+    drawText(ego.name, fLabelB, rect(oc.left, cy - 20 * scale, ow * scale, 22), withAlpha(theme.text, 1 - tE))
   # the selected entity: a card in the middle
   fill(rect(cr.left - 6, cr.top - 6, cr.right - cr.left + 12, cr.bottom - cr.top + 12), crad + 6, withAlpha(selCol, 0.14'f32 * ca))
   fill(cr, crad, withAlpha(theme.panel, 0.99'f32 * (if heroIx >= 0: 1'f32 else: ca)))
   stroke(cr, crad, 2, withAlpha(selCol, 0.95'f32 * (if heroIx >= 0: 1'f32 else: ca)))
-  drawText(cname, fLabelB, rect(card.left, cy - 20, cw, 22), withAlpha(theme.text, ta))
-  drawText(typeNames[sel.kind] & " · " & $sel.mentions & " mentions · " & $nb.len & " shown", fLabel, rect(card.left, cy + 4, cw, 16), withAlpha(theme.dim, ta))
+  drawText(cname, fLabelB, rect(card.left, cy - 20, cardWidth, 22), withAlpha(theme.text, ta))
+  drawText(typeNames[sel.kind] & " · " & $sel.mentions & " mentions · " & $neighbours.len & " shown", fLabel, rect(card.left, cy + 4, cardWidth, 16), withAlpha(theme.dim, ta))
   egoPrev.setLen(0)
   egoPrev.add (sel.id, cx, cy, 30'f32, sel.kind, cname, false, rkCo, 1'f32, true, 0'f32)
-  for k in 0 ..< nb.len:
-    let n = g.info[nb[k].j]
-    egoPrev.add (n.id, qx[k], qy[k], 6'f32 + min(8'f32, sqrt(float32(n.mentions))), n.kind, clip(n.name, 26), px[k] >= cx,
-                 g.edges[nb[k].ei].kind, sqrt(nb[k].w / maxW), false, dyOf[k])
-  if nb.len == 0:
+  for k in 0 ..< neighbours.len:
+    let n = g.info[neighbours[k].j]
+    egoPrev.add (n.id, neighbourX[k], neighbourY[k], 6'f32 + min(8'f32, sqrt(float32(n.mentions))), n.kind, clip(n.name, 26), px[k] >= cx,
+                 g.edges[neighbours[k].ei].kind, sqrt(neighbours[k].w / maxW), false, dyOf[k])
+  if neighbours.len == 0:
     drawT("no relations above the threshold", fSmall, cx - 100, cy + 50, 200, 16, theme.faint)
 
 proc drawGraph(now: int64) =
@@ -1524,12 +1524,12 @@ proc drawGraph(now: int64) =
   let pathMode = pathOn and onPath.len == g.n and pathEdgeMask.len == g.edges.len
   let focus = if fade > 0.01 and fadeFocus < g.n and not pathMode: fadeFocus else: -1
   # cluster focus: a picked bubble, else the cluster of the selected node; everything outside it is dimmed a little
-  let fc = if not clustersOn or pathMode: -1
+  let focusCluster = if not clustersOn or pathMode: -1
            elif clusterSel >= 0 and clusterSel < g.clusterKey.len: clusterSel
            elif selected >= 0 and selected < g.n: int(g.cluster[selected])
            else: -1
-  template outside(i: int): bool = fc >= 0 and int(g.cluster[i]) != fc
-  if clustersOn: drawClusters(fc) else: hullOf.setLen(0)
+  template outside(i: int): bool = focusCluster >= 0 and int(g.cluster[i]) != focusCluster
+  if clustersOn: drawClusters(focusCluster) else: hullOf.setLen(0)
   nearMask.setLen(0)
   nearMask.setLen(g.n)
   template near: untyped = nearMask
@@ -1557,7 +1557,7 @@ proc drawGraph(now: int64) =
   gridCols = int((right + GridX0 + 200) / GridW) + 1
   gridRows = int((winH + GridY0 + 100) / GridH) + 1
   gridHead.setLen(0); gridHead.setLen(gridCols * gridRows)
-  for c in gridHead.mitems: c = -1
+  for color in gridHead.mitems: color = -1
   gridNext.setLen(0); gridRect.setLen(0)
   visList.setLen(0)
   g.visSat.setLen(0)
@@ -1568,28 +1568,28 @@ proc drawGraph(now: int64) =
     let w = labelLen[i] * size * 0.56'f32 + 8
     let x = sx(g.x[i])
     let y = sy(g.y[i]) + g.radius[i] * zoom + 2
-    let r = rect(x - w / 2, y, w, 15)
-    let cx0 = cellX(r.left)
-    let cx1 = cellX(r.right)
-    let cy0 = cellY(r.top)
-    let cy1 = cellY(r.bottom)
+    let bounds = rect(x - w / 2, y, w, 15)
+    let cx0 = cellX(bounds.left)
+    let cx1 = cellX(bounds.right)
+    let cy0 = cellY(bounds.top)
+    let cy1 = cellY(bounds.bottom)
     for cy in cy0 .. cy1:
       for cx in cx0 .. cx1:
-        var e = gridHead[cy * gridCols + cx]
-        while e >= 0:
-          let p = placed[gridRect[e]]
-          if not force and r.left < p.right and r.right > p.left and r.top < p.bottom and r.bottom > p.top: return
-          e = gridNext[e]
+        var edge = gridHead[cy * gridCols + cx]
+        while edge >= 0:
+          let p = placed[gridRect[edge]]
+          if not force and bounds.left < p.right and bounds.right > p.left and bounds.top < p.bottom and bounds.bottom > p.top: return
+          edge = gridNext[edge]
     for cy in cy0 .. cy1:
       for cx in cx0 .. cx1:
         gridRect.add int32(placed.len)
         gridNext.add gridHead[cy * gridCols + cx]
         gridHead[cy * gridCols + cx] = int32(gridRect.high)
-    placed.add r
+    placed.add bounds
     vis[i] = true
     visList.add int32(i)
     if i >= g.simN: g.visSat.add int32(i)
-    if draw: toDraw.add (i, big, r)
+    if draw: toDraw.add (i, big, bounds)
   if pathMode:                                            # the chain is always labelled, whatever it overlaps
     for i32 in pathNodes: place(int(i32), true, true, true)
   if focus >= 0:
@@ -1624,62 +1624,62 @@ proc drawGraph(now: int64) =
 
   # edges: the strongest first up to the budget, then the ones of the focused node on top
   var drawnEdges = 0
-  proc drawEdge(e: EdgeInfo, bright: bool) =
-    let a = int(e.a)
-    let b = int(e.b)
-    if not (vis[a] and vis[b]): return
-    let w = g.edgeWeight(e, now)
-    if w < edgeTheta or not relOn[e.kind]: return
-    let x0 = sx(g.x[a])
-    let y0 = sy(g.y[a])
-    let x1 = sx(g.x[b])
-    let y1 = sy(g.y[b])
+  proc drawEdge(edge: EdgeInfo, bright: bool) =
+    let fadeValue = int(edge.a)
+    let toNode = int(edge.b)
+    if not (vis[fadeValue] and vis[toNode]): return
+    let w = g.edgeWeight(edge, now)
+    if w < edgeTheta or not relOn[edge.kind]: return
+    let x0 = sx(g.x[fadeValue])
+    let y0 = sy(g.y[fadeValue])
+    let x1 = sx(g.x[toNode])
+    let y1 = sy(g.y[toNode])
     if not (inView(x0, y0) or inView(x1, y1)): return
     inc drawnEdges
     let strength = min(1'f32, w / 6)
-    let fadeSat = min(satFade(a), satFade(b))
+    let fadeSat = min(satFade(fadeValue), satFade(toNode))
     var alpha = 0.06'f32 + 0.30'f32 * strength
     var width = 0.5'f32 + 1.0'f32 * strength
     if bright:
       alpha += (0.9'f32 - alpha) * fade
       width += 0.8 * fade
     elif focus >= 0: alpha *= 1 - 0.88'f32 * fade
-    elif e.kind != rkCo: alpha = max(alpha, 0.25'f32)
+    elif edge.kind != rkCo: alpha = max(alpha, 0.25'f32)
     alpha *= fadeSat
-    if fc >= 0 and outside(a) and outside(b): alpha *= OutsideFocus
+    if focusCluster >= 0 and outside(fadeValue) and outside(toNode): alpha *= OutsideFocus
     if pathMode: alpha *= PathDim
     if bright:                                            # on top of the batches: straight away
-      line(x0, y0, x1, y1, width, withAlpha(theme.rel[e.kind], alpha))
-      if e.dir != 0 and alpha > 0.2:
-        if e.dir == 1: drawArrow(x0, y0, x1, y1, g.radius[b] * zoom + 2, alpha, theme.rel[e.kind])
-        else: drawArrow(x1, y1, x0, y0, g.radius[a] * zoom + 2, alpha, theme.rel[e.kind])
+      line(x0, y0, x1, y1, width, withAlpha(theme.rel[edge.kind], alpha))
+      if edge.dir != 0 and alpha > 0.2:
+        if edge.dir == 1: drawArrow(x0, y0, x1, y1, g.radius[toNode] * zoom + 2, alpha, theme.rel[edge.kind])
+        else: drawArrow(x1, y1, x0, y0, g.radius[fadeValue] * zoom + 2, alpha, theme.rel[edge.kind])
     else:
-      let aq = int(alpha * AlphaSteps + 0.5'f32)
-      if aq <= 0: return
+      let alphaStep = int(alpha * AlphaSteps + 0.5'f32)
+      if alphaStep <= 0: return
       # a plain co-occurrence inside one cluster takes a tint of the cluster colour (slot 4 + palette index); the
       # relation kinds with a meaning keep their colour and the bridges between clusters stay grey
-      var colorSlot = ord(e.kind)
-      if clustersOn and e.kind == rkCo and g.cluster[a] >= 0 and g.cluster[a] == g.cluster[b]:
-        colorSlot = ColorSlots + clusterSlot(g.cluster[a])
-      let key = (colorSlot * (AlphaSteps + 1) + min(aq, AlphaSteps)) * WidthSteps + min(int(width * 4 + 0.5'f32), WidthSteps - 1)
+      var colorSlot = ord(edge.kind)
+      if clustersOn and edge.kind == rkCo and g.cluster[fadeValue] >= 0 and g.cluster[fadeValue] == g.cluster[toNode]:
+        colorSlot = ColorSlots + clusterSlot(g.cluster[fadeValue])
+      let key = (colorSlot * (AlphaSteps + 1) + min(alphaStep, AlphaSteps)) * WidthSteps + min(int(width * 4 + 0.5'f32), WidthSteps - 1)
       if edgeBuf.len == 0: edgeBuf.setLen((ColorSlots + ClusterColors) * (AlphaSteps + 1) * WidthSteps)
       if edgeBuf[key].len == 0: edgeUsed.add key
       edgeBuf[key].add [x0, y0, x1, y1]                   # arrows only on the focused node's edges and on the chain
   proc flushEdges() =
     for key in edgeUsed:
-      let wq = key mod WidthSteps
+      let widthStep = key mod WidthSteps
       let rest = key div WidthSteps
-      let aq = rest mod (AlphaSteps + 1)
+      let alphaStep = rest mod (AlphaSteps + 1)
       let slot = rest div (AlphaSteps + 1)
       let base = if slot < ColorSlots: theme.rel[RelKind(slot)]
                  else:                                    # grey co-occurrence tinted halfway towards the cluster colour
-                   let t = theme.cluster[slot - ColorSlots]
-                   let r = theme.rel[rkCo]
-                   Color(r: (r.r + t.r) / 2, g: (r.g + t.g) / 2, b: (r.b + t.b) / 2, a: 1)
-      lines(edgeBuf[key], float32(wq) / 4, withAlpha(base, float32(aq) / AlphaSteps))
+                   let progress = theme.cluster[slot - ColorSlots]
+                   let bounds = theme.rel[rkCo]
+                   Color(r: (bounds.r + progress.r) / 2, g: (bounds.g + progress.g) / 2, b: (bounds.b + progress.b) / 2, a: 1)
+      lines(edgeBuf[key], float32(widthStep) / 4, withAlpha(base, float32(alphaStep) / AlphaSteps))
       edgeBuf[key].setLen(0)
     edgeUsed.setLen(0)
-    for a in arrows: drawArrow(a.x0, a.y0, a.x1, a.y1, a.gap, a.alpha, theme.rel[a.kind])
+    for fadeValue in arrows: drawArrow(fadeValue.x0, fadeValue.y0, fadeValue.x1, fadeValue.y1, fadeValue.gap, fadeValue.alpha, theme.rel[fadeValue.kind])
     arrows.setLen(0)
   edgeCand.setLen(0)                                      # only edges between labelled nodes are drawn: look at those
   for i32 in visList:                                     # the other end comes from adjOther: no read of the (huge) edge array
@@ -1689,16 +1689,16 @@ proc drawGraph(now: int64) =
       if j > i and vis[j]:
         let ei = g.adjEdge[q]
         edgeCand.add (g.edges[ei].w, ei)
-  edgeCand.sort(proc(a, b: (float32, int32)): int =
-    let c = cmp(b[0], a[0])
-    if c != 0: c else: cmp(a[1], b[1]))
+  edgeCand.sort(proc(fadeValue, toNode: (float32, int32)): int =
+    let color = cmp(toNode[0], fadeValue[0])
+    if color != 0: color else: cmp(fadeValue[1], toNode[1]))
   lap(4)
   for (_, ei) in edgeCand:
     if drawnEdges >= MaxEdgesDrawn: break
-    let e = g.edges[ei]
-    if focus >= 0 and (int(e.a) == focus or int(e.b) == focus): continue
+    let edge = g.edges[ei]
+    if focus >= 0 and (int(edge.a) == focus or int(edge.b) == focus): continue
     if pathMode and pathEdgeMask[ei]: continue
-    drawEdge(e, false)
+    drawEdge(edge, false)
   flushEdges()
   if focus >= 0:
     for ei in g.incident(focus): drawEdge(g.edges[ei], true)
@@ -1707,20 +1707,20 @@ proc drawGraph(now: int64) =
     # a light pulse travelling along every link
     let age = nowMs() - pathStart
     let pulse = if age < PulseMs: 1'f32 - float32(age) / float32(PulseMs) else: 0'f32
-    let pc = theme.path
+    let pathColor = theme.path
     for k in 0 ..< pathEdgeIdx.len:
-      let a = int(pathNodes[k])
-      let b = int(pathNodes[k + 1])
-      let x0 = sx(g.x[a])
-      let y0 = sy(g.y[a])
-      let x1 = sx(g.x[b])
-      let y1 = sy(g.y[b])
-      line(x0, y0, x1, y1, 9, withAlpha(pc, 0.20))
-      line(x0, y0, x1, y1, 3.2, withAlpha(pc, 0.95))
-      drawArrow(x0, y0, x1, y1, g.radius[b] * zoom + 3, 0.95, pc)
+      let fadeValue = int(pathNodes[k])
+      let toNode = int(pathNodes[k + 1])
+      let x0 = sx(g.x[fadeValue])
+      let y0 = sy(g.y[fadeValue])
+      let x1 = sx(g.x[toNode])
+      let y1 = sy(g.y[toNode])
+      line(x0, y0, x1, y1, 9, withAlpha(pathColor, 0.20))
+      line(x0, y0, x1, y1, 3.2, withAlpha(pathColor, 0.95))
+      drawArrow(x0, y0, x1, y1, g.radius[toNode] * zoom + 3, 0.95, pathColor)
       if pulse > 0:
-        let t = (float32(age) * 0.0006'f32 + float32(k) * 0.25'f32) mod 1'f32
-        fillCircle(x0 + (x1 - x0) * t, y0 + (y1 - y0) * t, 3.6, withAlpha(rgb(0xFFFFFF), 0.9'f32 * pulse))
+        let progress = (float32(age) * 0.0006'f32 + float32(k) * 0.25'f32) mod 1'f32
+        fillCircle(x0 + (x1 - x0) * progress, y0 + (y1 - y0) * progress, 3.6, withAlpha(rgb(0xFFFFFF), 0.9'f32 * pulse))
   lap(1)
   # nodes
   var drawnNodes = 0
@@ -1731,30 +1731,30 @@ proc drawGraph(now: int64) =
     if not inView(x, y): continue
     if drawnNodes >= MaxNodesDrawn and not near[i]: continue
     inc drawnNodes
-    let r = g.radius[i] * zoom
+    let bounds = g.radius[i] * zoom
     let offPath = pathMode and not onPath[i]
     let dim = (focus >= 0 and not near[i]) or offPath
-    let c = theme.node[g.info[i].kind]
+    let color = theme.node[g.info[i].kind]
     if g.info[i].heat >= hot and not dim:                         # mentioned a lot within the last 48 h: a halo
-      strokeCircle(x, y, r + 3 + min(5'f32, g.info[i].heat * 0.4'f32), 1.5, withAlpha(c, 0.30'f32))
-    if not dim and isNew(i): strokeCircle(x, y, r + 2, 1.5, theme.fresh)
-    let cf = if offPath: PathDim elif outside(i): OutsideFocus else: 1'f32
-    fillCircle(x, y, r, withAlpha(c, (if dim and not offPath: 0.92'f32 - 0.74'f32 * fade else: 0.92'f32) * satFade(i) * cf))
+      strokeCircle(x, y, bounds + 3 + min(5'f32, g.info[i].heat * 0.4'f32), 1.5, withAlpha(color, 0.30'f32))
+    if not dim and isNew(i): strokeCircle(x, y, bounds + 2, 1.5, theme.fresh)
+    let nodeDim = if offPath: PathDim elif outside(i): OutsideFocus else: 1'f32
+    fillCircle(x, y, bounds, withAlpha(color, (if dim and not offPath: 0.92'f32 - 0.74'f32 * fade else: 0.92'f32) * satFade(i) * nodeDim))
     if pathMode and onPath[i]:                                    # the chain's nodes glow
-      strokeCircle(x, y, r + 5, 5, withAlpha(theme.path, 0.22))
-      strokeCircle(x, y, r + 2.5'f32, 2.5, theme.path)
+      strokeCircle(x, y, bounds + 5, 5, withAlpha(theme.path, 0.22))
+      strokeCircle(x, y, bounds + 2.5'f32, 2.5, theme.path)
     if clustersOn and g.cluster[i] >= 0 and not dim:             # rim in the colour of the cluster
-      strokeCircle(x, y, r + 0.9'f32, 1.3, withAlpha(theme.cluster[clusterSlot(g.cluster[i])], 0.75'f32 * satFade(i) * cf))
+      strokeCircle(x, y, bounds + 0.9'f32, 1.3, withAlpha(theme.cluster[clusterSlot(g.cluster[i])], 0.75'f32 * satFade(i) * nodeDim))
     if i == selected or i == hover:
-      strokeCircle(x, y, r + 1.5, 2, theme.accent)
+      strokeCircle(x, y, bounds + 1.5, 2, theme.accent)
 
   lap(2)
-  for t in toDraw:
-    let a = (if focus < 0: 1'f32 elif near[t.i]: fade else: 1 - fade) * satFade(t.i) *   # the neighbourhood fades in, the rest out
-            (if pathMode and not onPath[t.i]: PathDim elif outside(t.i): 0.7'f32 else: 1'f32)
-    if a < 0.03: continue
-    fill(t.r, 4, withAlpha(theme.bg, 0.72'f32 * a))
-    drawText(labelName[t.i], if t.big: fLabelB else: fLabel, t.r, withAlpha(theme.text, a))
+  for progress in toDraw:
+    let fadeValue = (if focus < 0: 1'f32 elif near[progress.i]: fade else: 1 - fade) * satFade(progress.i) *   # the neighbourhood fades in, the rest out
+            (if pathMode and not onPath[progress.i]: PathDim elif outside(progress.i): 0.7'f32 else: 1'f32)
+    if fadeValue < 0.03: continue
+    fill(progress.r, 4, withAlpha(theme.bg, 0.72'f32 * fadeValue))
+    drawText(labelName[progress.i], if progress.big: fLabelB else: fLabel, progress.r, withAlpha(theme.text, fadeValue))
 
 proc drawTooltip() =
   let n = g.info[hover]
@@ -1767,20 +1767,20 @@ proc drawTooltip() =
   lines.add (typeNames[n.kind] & " · " & $n.mentions & " mentions · " & $rel & " relations", theme.dim)
   if tie >= 0:
     block:
-      let e = g.edges[tie]
-      var s = relNames[e.kind].toLowerAscii.replace('_', '-')
-      if e.dir != 0:
-        let fromMid = (e.dir == 1) == (int(e.a) == selected)
-        s.add (if fromMid:" · " & clip(g.info[selected].name, 14) & " -> this" else: " · this -> " & clip(g.info[selected].name, 14))
-      lines.add (s & " · weight " & formatFloat(e.w, ffDecimal, 2), theme.text)
+      let edge = g.edges[tie]
+      var relName = relNames[edge.kind].toLowerAscii.replace('_', '-')
+      if edge.dir != 0:
+        let fromMid = (edge.dir == 1) == (int(edge.a) == selected)
+        relName.add (if fromMid:" · " & clip(g.info[selected].name, 14) & " -> this" else: " · this -> " & clip(g.info[selected].name, 14))
+      lines.add (relName & " · weight " & formatFloat(edge.w, ffDecimal, 2), theme.text)
   var trend = ""
   if n.rise > 1.5: trend = "rising ×" & formatFloat(n.rise, ffDecimal, 1) & " · "
   elif n.heat >= hot: trend = "much mentioned · "
   if n.rated: trend.add "AI " & $int(n.importance) & "/10 · "
   lines.add (trend & "first seen " & ago(n.firstSeen), theme.faint)
   lines.add ("last seen " & ago(n.lastSeen), theme.faint)
-  let c = if clustersOn and hover < g.cluster.len: int(g.cluster[hover]) else: -1
-  let hasTopic = c >= 0 and c < g.clusterTop.len and g.clusterTop[c][0] >= 0 and int(g.clusterTop[c][0]) < g.n
+  let cluster = if clustersOn and hover < g.cluster.len: int(g.cluster[hover]) else: -1
+  let hasTopic = cluster >= 0 and cluster < g.clusterTop.len and g.clusterTop[cluster][0] >= 0 and int(g.clusterTop[cluster][0]) < g.n
   let w = 250'f32
   let h = 32'f32 + 16'f32 * float32(lines.len) + (if hasTopic: 16'f32 else: 0'f32)
   var x = mouseX + 16
@@ -1792,34 +1792,34 @@ proc drawTooltip() =
   fill(rect(x, y, w, h), 6, theme.tipBg)
   stroke(rect(x, y, w, h), 6, 1, theme.tipBorder)
   drawT(clip(n.name, 32), fHead, x + 10, y + 6, w - 20, 18, theme.text)
-  var ly = y + 26
-  for (s, col) in lines:
-    drawT(clip(s, 44), fSmall, x + 10, ly, w - 20, 16, col)
-    ly += 16
+  var listY = y + 26
+  for (relName, col) in lines:
+    drawT(clip(relName, 44), fSmall, x + 10, listY, w - 20, 16, col)
+    listY += 16
   if hasTopic:
-    fillCircle(x + 14, ly + 8, 4, theme.cluster[clusterSlot(c)])
-    drawT("topic " & clip(g.info[g.clusterTop[c][0]].name, 28), fSmall, x + 24, ly, w - 34, 16, theme.faint)
+    fillCircle(x + 14, listY + 8, 4, theme.cluster[clusterSlot(cluster)])
+    drawT("topic " & clip(g.info[g.clusterTop[cluster][0]].name, 28), fSmall, x + 24, listY, w - 34, 16, theme.faint)
 
-proc drawClusterTip(c: int) =
+proc drawClusterTip(cluster: int) =
   ## Header of a topic: its three strongest entities.
   var names: seq[string]
-  for t in g.clusterTop[c]:
+  for t in g.clusterTop[cluster]:
     if t >= 0 and int(t) < g.n: names.add clip(g.info[t].name, 30)
   var members = 0
   for i in 0 ..< g.n:
-    if g.cluster[i] == int32(c): inc members
+    if g.cluster[i] == int32(cluster): inc members
   let w = 230'f32
   let h = 28'f32 + 17'f32 * float32(names.len)
   var x = mouseX + 16
   var y = mouseY + 16
   if x + w > winW - 8: x = mouseX - w - 12
   if y + h > winH - 8: y = mouseY - h - 12
-  let col = theme.cluster[clusterSlot(c)]
+  let col = theme.cluster[clusterSlot(cluster)]
   fill(rect(x, y, w, h), 6, theme.tipBg)
   stroke(rect(x, y, w, h), 6, 1, theme.tipBorder)
   fillCircle(x + 14, y + 14, 4.5, col)
   drawT("Topic · " & $members & " entities", fHead, x + 26, y + 5, w - 36, 18, theme.text)
-  for k, nm in names: drawT(nm, fSmall, x + 14, y + 26 + 17 * float32(k), w - 28, 16, theme.dim)
+  for k, name in names: drawT(name, fSmall, x + 14, y + 26 + 17 * float32(k), w - 28, 16, theme.dim)
 
 proc drawChain() =
   ## The story chain beside the graph: one card per hop with the article that joins the two entities (laid out by
@@ -1837,20 +1837,20 @@ proc drawChain() =
   if not chainLoaded:
     drawT("loading…", fSmall, x, y, w, 16, theme.faint)
     return
-  for c in chain:
-    if y + c.y + c.h > winH - 70: break                         # the gear sits bottom right
-    let cy = y + c.y
-    let r = rect(x - 8, cy, w + 16, c.h)
-    fill(r, 6, withAlpha(theme.dim, 0.10))
-    fill(rect(x - 8, cy + 6, 3, c.h - 12), 1.5, theme.path)
-    drawT(c.head, fHead, x + 4, cy + CardPad, w - 8, HeadH, theme.text)
+  for card in chain:
+    if y + card.y + card.h > winH - 70: break                         # the gear sits bottom right
+    let cy = y + card.y
+    let bounds = rect(x - 8, cy, w + 16, card.h)
+    fill(bounds, 6, withAlpha(theme.dim, 0.10))
+    fill(rect(x - 8, cy + 6, 3, card.h - 12), 1.5, theme.path)
+    drawT(card.head, fHead, x + 4, cy + CardPad, w - 8, HeadH, theme.text)
     var ty = cy + CardPad + HeadH
-    for line in c.title:
-      drawT(line, fSmall, x + 4, ty, w - 8, LineH, if c.hasArticle: theme.text else: theme.faint)
+    for line in card.title:
+      drawT(line, fSmall, x + 4, ty, w - 8, LineH, if card.hasArticle: theme.text else: theme.faint)
       ty += LineH
-    if c.hasArticle:
-      drawT(c.meta, fSmall, x + 4, ty, w - 8, LineH, theme.faint)
-      hits.add Hit(r: r, kind: hkUrl, url: chainHops[c.hop].url)
+    if card.hasArticle:
+      drawT(card.meta, fSmall, x + 4, ty, w - 8, LineH, theme.faint)
+      hits.add Hit(r: bounds, kind: hkUrl, url: chainHops[card.hop].url)
   drawT("Esc: leave the path", fSmall, x, winH - 66, w, 16, theme.faint)
 
 proc drawPanel() =
@@ -1870,12 +1870,12 @@ proc drawPanel() =
     y += 28
     if crumbList.len > 0:
       # breadcrumbs: the last entities of the path, the current one last; clicking one jumps back to it
-      let cs = crumbList
+      let crumbs = crumbList
       var parts: seq[(string, int)]                              # name, crumb index (-1 = the current one)
-      for k, (id, _) in cs:
+      for k, (id, _) in crumbs:
         let j = int(idIndex.getOrDefault(id, -1))
-        let nm = if j >= 0: clip(g.info[j].name, 14) else: "?"
-        parts.add (nm, k)
+        let name = if j >= 0: clip(g.info[j].name, 14) else: "?"
+        parts.add (name, k)
       parts.add (clip(n.name, 14), -1)
       var first = 0
       var total = 0'f32
@@ -1889,11 +1889,11 @@ proc drawPanel() =
         drawT("… ›", fSmall, cx, y, 30, 16, theme.faint)
         cx += 28
       for q in first .. parts.high:
-        let (nm, k) = parts[q]
-        let tw = approxW(nm, 11)
-        drawT(nm, fSmall, cx, y, tw + 8, 16, if k < 0: theme.text else: theme.dim)
-        if k >= 0: hits.add Hit(r: rect(cx, y, tw, 16), kind: hkCrumb, idx: k)
-        cx += tw
+        let (name, k) = parts[q]
+        let textWidth = approxW(name, 11)
+        drawT(name, fSmall, cx, y, textWidth + 8, 16, if k < 0: theme.text else: theme.dim)
+        if k >= 0: hits.add Hit(r: rect(cx, y, textWidth, 16), kind: hkCrumb, idx: k)
+        cx += textWidth
         if q < parts.high:
           drawT("›", fSmall, cx + 4, y, 12, 16, theme.faint)
           cx += 16
@@ -1913,35 +1913,35 @@ proc drawPanel() =
   drawT("first seen " & ago(n.firstSeen) & " · last seen " & ago(n.lastSeen), fSmall, x, y, w, 16, theme.faint)
   y += 20
   if n.kind != etAuthor:                                  # the user's corrections: type, "not an entity"
-    var lx = x
+    var listX = x
     for (label, kind) in [("change type", hkTypeEdit), ("not an entity", hkBlock)]:
-      let lw = approxW(label, 11) + 4
-      let r = rect(lx, y, lw, 16)
-      let over = mouseX >= r.left and mouseX <= r.right and mouseY >= r.top and mouseY <= r.bottom
-      drawT(label, fSmall, lx, y, lw + 4, 16, if over or (kind == hkTypeEdit and typeEditOn): theme.text else: theme.faint)
-      fill(rect(lx, y + 15, lw - 4, 1), 0, withAlpha(theme.faint, 0.5'f32))
-      hits.add Hit(r: r, kind: kind, idx: selected)
-      lx += lw + 14
+      let labelWidth = approxW(label, 11) + 4
+      let bounds = rect(listX, y, labelWidth, 16)
+      let over = mouseX >= bounds.left and mouseX <= bounds.right and mouseY >= bounds.top and mouseY <= bounds.bottom
+      drawT(label, fSmall, listX, y, labelWidth + 4, 16, if over or (kind == hkTypeEdit and typeEditOn): theme.text else: theme.faint)
+      fill(rect(listX, y + 15, labelWidth - 4, 1), 0, withAlpha(theme.faint, 0.5'f32))
+      hits.add Hit(r: bounds, kind: kind, idx: selected)
+      listX += labelWidth + 14
     y += 20
     if typeEditOn:
       var cx = x
-      for t in etOrg .. etLaw:
-        cx += chip(cx, y, typeNames[t], theme.node[t], t == n.kind, hkSetType, ord(t)) + 4
+      for entityType in etOrg .. etLaw:
+        cx += chip(cx, y, typeNames[entityType], theme.node[entityType], entityType == n.kind, hkSetType, ord(entityType)) + 4
       y += 28
   if detail.kind == umDetail and detail.aliases.len > 0:
     drawT("also: " & clip(detail.aliases.join(", "), 44), fSmall, x, y, w, 16, theme.faint)
     y += 20
-  for k, m in merges:                                     # a probable duplicate of this entity: merge it here
-    if m.keep != n.id and m.drop != n.id: continue
-    let other = if m.keep == n.id: m.dropName else: m.keepName
+  for k, merge in merges:                                     # a probable duplicate of this entity: merge it here
+    if merge.keep != n.id and merge.drop != n.id: continue
+    let other = if merge.keep == n.id: merge.dropName else: merge.keepName
     let q = "Same as " & clip(other, 22) & "?"
     drawT(q, fSmall, x, y + 3, w - 110, 16, theme.fresh)
     for (label, kind, bx) in [("merge", hkMergeYes, x + w - 100), ("no", hkMergeNo, x + w - 36)]:
-      let br = rect(bx, y, (if kind == hkMergeYes: 56'f32 else: 36'f32), 22)
-      let over = mouseX >= br.left and mouseX <= br.right and mouseY >= br.top and mouseY <= br.bottom
-      fill(br, 11, withAlpha(if kind == hkMergeYes: theme.fresh else: theme.dim, if over: 0.35'f32 else: 0.16'f32))
-      drawText(label, fLabel, rect(br.left, br.top + 4, br.right - br.left, 16), theme.text)
-      hits.add Hit(r: br, kind: kind, idx: k)
+      let buttonRect = rect(bx, y, (if kind == hkMergeYes: 56'f32 else: 36'f32), 22)
+      let over = mouseX >= buttonRect.left and mouseX <= buttonRect.right and mouseY >= buttonRect.top and mouseY <= buttonRect.bottom
+      fill(buttonRect, 11, withAlpha(if kind == hkMergeYes: theme.fresh else: theme.dim, if over: 0.35'f32 else: 0.16'f32))
+      drawText(label, fLabel, rect(buttonRect.left, buttonRect.top + 4, buttonRect.right - buttonRect.left, 16), theme.text)
+      hits.add Hit(r: buttonRect, kind: kind, idx: k)
     y += 28
     break
   y += 6
@@ -1950,17 +1950,17 @@ proc drawPanel() =
   var rows: seq[(float32, int, int)]                              # weight, neighbour, edge
   let now = getTime().toUnix
   for ei in g.incident(selected):
-    let e = g.edges[ei]
-    let wv = g.edgeWeight(e, now)
-    if wv >= PruneTheta: rows.add (wv, e.other(selected), ei)
+    let edge = g.edges[ei]
+    let wv = g.edgeWeight(edge, now)
+    if wv >= PruneTheta: rows.add (wv, edge.other(selected), ei)
   rows.sort(proc(a, b: (float32, int, int)): int = cmp(b[0], a[0]))
   if rows.len == 0: drawT("none above the threshold", fSmall, x, y, w, 16, theme.faint)
   for k in 0 ..< min(rows.len, 9):
     let (wv, j, ei) = rows[k]
-    let e = g.edges[ei]
-    fill(rect(x, y + 5, 3, 11), 0, theme.rel[e.kind])
+    let edge = g.edges[ei]
+    fill(rect(x, y + 5, 3, 11), 0, theme.rel[edge.kind])
     var arrow = ""
-    if e.dir != 0: arrow = (if (e.dir == 1) == (int(e.a) == selected): "→ " else: "← ")
+    if edge.dir != 0: arrow = (if (edge.dir == 1) == (int(edge.a) == selected): "→ " else: "← ")
     drawT(arrow & clip(g.info[j].name, 26), fBody, x + 10, y, w - 70, 18, if shown[j]: theme.text else: theme.faint)
     drawT(formatFloat(wv, ffDecimal, 1), fRight, x + w - 56, y, 56, 18, theme.faint)
     hits.add Hit(r: rect(x, y, w, 20), kind: hkNode, idx: j)
@@ -1975,24 +1975,24 @@ proc drawPanel() =
     y += 20
     var bx = x
     for k, n in detail.srcCounts:
-      let sw = w * float32(n) / float32(detail.srcTotal)
-      fill(rect(bx, y, max(1'f32, sw - 1.5'f32), 6), 2, theme.cluster[k mod theme.cluster.len])
-      bx += sw
+      let sourceWidth = w * float32(n) / float32(detail.srcTotal)
+      fill(rect(bx, y, max(1'f32, sourceWidth - 1.5'f32), 6), 2, theme.cluster[k mod theme.cluster.len])
+      bx += sourceWidth
     if bx < x + w - 1: fill(rect(bx, y, x + w - bx, 6), 2, withAlpha(theme.dim, 0.18'f32))
     y += 12
-    var lx = x
+    var listX = x
     var lines = 1
     for k, d in detail.srcDomains:
       let label = clip(d, 22) & " " & $detail.srcCounts[k]
-      let lw = approxW(label, 11) + 18
-      if lx + lw > x + w and lx > x:
+      let labelWidth = approxW(label, 11) + 18
+      if listX + labelWidth > x + w and listX > x:
         if lines == 2: break
         inc lines
-        lx = x
+        listX = x
         y += 17
-      fillCircle(lx + 4, y + 8, 3.5, theme.cluster[k mod theme.cluster.len])
-      drawT(label, fSmall, lx + 11, y, lw, 16, theme.dim)
-      lx += lw
+      fillCircle(listX + 4, y + 8, 3.5, theme.cluster[k mod theme.cluster.len])
+      drawT(label, fSmall, listX + 11, y, labelWidth, 16, theme.dim)
+      listX += labelWidth
     y += 26
   let nowT = getTime().toUnix
   let inside = if detail.kind == umDetail: headlinesInRange(nowT) else: 0
@@ -2003,19 +2003,19 @@ proc drawPanel() =
   elif detail.headlines.len == 0: drawT("no articles", fSmall, x, y, w, 16, theme.faint)
   elif inside == 0: drawT("no headlines in this period (timeline below)", fSmall, x, y, w, 16, theme.faint)
   else:
-    for hl in detail.headlines:
-      if not inRange(hl.publishedAt, nowT, tlRange): continue
+    for headline in detail.headlines:
+      if not inRange(headline.publishedAt, nowT, tlRange): continue
       if y + 52 > winH - 52: break                    # the gear sits bottom right
-      drawT(hl.title, fBody, x, y, w, 34, theme.text)
-      drawT(hl.domain & " · " & ago(hl.publishedAt), fSmall, x, y + 34, w, 16, theme.faint)
-      hits.add Hit(r: rect(x, y, w, 50), kind: hkUrl, url: hl.url)
+      drawT(headline.title, fBody, x, y, w, 34, theme.text)
+      drawT(headline.domain & " · " & ago(headline.publishedAt), fSmall, x, y + 34, w, 16, theme.faint)
+      hits.add Hit(r: rect(x, y, w, 50), kind: hkUrl, url: headline.url)
       y += 56
 
-proc plainText(s: string): string =
+proc plainText(text: string): string =
   ## A feed description as plain text: tags removed, a few entities decoded, white space collapsed.
   var tag = false
-  var raw = newStringOfCap(s.len)
-  for ch in s:
+  var raw = newStringOfCap(text.len)
+  for ch in text:
     if ch == '<': tag = true; raw.add ' '
     elif ch == '>': tag = false
     elif not tag: raw.add ch
@@ -2027,57 +2027,57 @@ proc drawHeadlineCard() =
   ## The description (and lead image) of the headline under the mouse, on a card left of the panel; fades in.
   imgFading = false
   if hlUrl.len == 0 or selected < 0 or pathOn or panelE < 0.98: return
-  var hl: Headline
+  var headline: Headline
   var found = false
   for h in detail.headlines:
     if h.url == hlUrl:
-      hl = h
+      headline = h
       found = true
       break
   if not found: return
-  let body = plainText(hl.teaser)
+  let body = plainText(headline.teaser)
   var imgState = 0                                        # 0 none, 1 on its way, 2 loaded
-  if ImagesSupported and hl.imageUrl.len > 0:
-    let st = imgPath.getOrDefault(hl.imageUrl, "-")
-    if st == "-":
-      imgPath[hl.imageUrl] = "?"
-      sendCmd(Cmd(kind: ckImage, url: hl.imageUrl))
+  if ImagesSupported and headline.imageUrl.len > 0:
+    let imagePath = imgPath.getOrDefault(headline.imageUrl, "-")
+    if imagePath == "-":
+      imgPath[headline.imageUrl] = "?"
+      sendCmd(Cmd(kind: ckImage, url: headline.imageUrl))
       imgState = 1
-    elif st == "?": imgState = 1
-    elif st.len > 0:
-      if imageHas(hl.imageUrl) or imageLoad(hl.imageUrl, st, ImgW, ImgH): imgState = 2
-      else: imgPath[hl.imageUrl] = ""
+    elif imagePath == "?": imgState = 1
+    elif imagePath.len > 0:
+      if imageHas(headline.imageUrl) or imageLoad(headline.imageUrl, imagePath, ImgW, ImgH): imgState = 2
+      else: imgPath[headline.imageUrl] = ""
   if body.len == 0 and imgState == 0: return
   var rowTop = topH
   for h in hits:
     if h.kind == hkUrl and h.url == hlUrl: rowTop = h.r.top
-  let a = clamp(float32(nowMs() - hlStart) / HlFadeMs, 0'f32, 1'f32)
+  let fade = clamp(float32(nowMs() - hlStart) / HlFadeMs, 0'f32, 1'f32)
   let inner = HlCardW - 28
   let perLine = max(10, int(inner / (12.5'f32 * 0.52'f32)))
   let lines = if body.len > 0: min(9, (body.runeLen + perLine - 1) div perLine) else: 0
-  let titleLines = min(2, (hl.title.runeLen + perLine - 1) div perLine)
+  let titleLines = min(2, (headline.title.runeLen + perLine - 1) div perLine)
   let topPad = if imgState > 0: 8 + ImgH + 12 else: 14'f32
   let h = topPad + 18 * float32(titleLines) + 8 + (if lines > 0: 17 * float32(lines) + 8 else: 0'f32) + 16 + 12
-  let x = winW - panelW * panelE - HlCardW - 14 + (1 - a) * 10          # slides a little towards the panel
+  let x = winW - panelW * panelE - HlCardW - 14 + (1 - fade) * 10          # slides a little towards the panel
   let y = clamp(rowTop - 6, topH, max(topH, winH - botH - h))
   let card = rect(x, y, HlCardW, h)
-  fill(rect(x - 3, y - 3, HlCardW + 6, h + 8), 16, withAlpha(rgb(0x000000), 0.10'f32 * a))
-  fill(card, 12, withAlpha(theme.tipBg, a))
-  stroke(card, 12, 1, withAlpha(theme.tipBorder, a))
+  fill(rect(x - 3, y - 3, HlCardW + 6, h + 8), 16, withAlpha(rgb(0x000000), 0.10'f32 * fade))
+  fill(card, 12, withAlpha(theme.tipBg, fade))
+  stroke(card, 12, 1, withAlpha(theme.tipBorder, fade))
   if imgState > 0:
-    fill(rect(x + 8, y + 8, ImgW, ImgH), 8, withAlpha(theme.dim, 0.10'f32 * a))      # the place of the picture while it loads
+    fill(rect(x + 8, y + 8, ImgW, ImgH), 8, withAlpha(theme.dim, 0.10'f32 * fade))      # the place of the picture while it loads
     if imgState == 2:
-      if hl.imageUrl notin imgFadeStart: imgFadeStart[hl.imageUrl] = nowMs()
-      let fa = clamp(float32(nowMs() - imgFadeStart[hl.imageUrl]) / 240, 0'f32, 1'f32)
-      if fa < 1: imgFading = true
-      imageDraw(hl.imageUrl, x + 8, y + 8, ImgW, ImgH, 8, a * fa)
+      if headline.imageUrl notin imgFadeStart: imgFadeStart[headline.imageUrl] = nowMs()
+      let imageFade = clamp(float32(nowMs() - imgFadeStart[headline.imageUrl]) / 240, 0'f32, 1'f32)
+      if imageFade < 1: imgFading = true
+      imageDraw(headline.imageUrl, x + 8, y + 8, ImgW, ImgH, 8, fade * imageFade)
   var cy = y + topPad
-  drawT(hl.title, fHead, x + 14, cy, inner, 18.0 * float32(titleLines) + 2, withAlpha(theme.text, a))
+  drawT(headline.title, fHead, x + 14, cy, inner, 18.0 * float32(titleLines) + 2, withAlpha(theme.text, fade))
   cy += 18 * float32(titleLines) + 8
   if lines > 0:
-    drawT(clip(body, perLine * lines), fBody, x + 14, cy, inner, 17 * float32(lines) + 2, withAlpha(theme.dim, a))
+    drawT(clip(body, perLine * lines), fBody, x + 14, cy, inner, 17 * float32(lines) + 2, withAlpha(theme.dim, fade))
     cy += 17 * float32(lines) + 8
-  drawT(hl.domain & " · " & ago(hl.publishedAt), fSmall, x + 14, cy, inner, 16, withAlpha(theme.faint, a))
+  drawT(headline.domain & " · " & ago(headline.publishedAt), fSmall, x + 14, cy, inner, 16, withAlpha(theme.faint, fade))
 
 const tlPresets = ["24 h", "7 d", "30 d", "All"]
 
@@ -2090,13 +2090,13 @@ proc tlGeometry(): tuple[x0, y0, x1, y1, bx0, bw, by0, bh: float32] =
   (x0, y0, x1, y1, x0 + 14, x1 - x0 - 28, y0 + 30, 28'f32)
 
 proc timelineVisible(): bool =
-  let t = tlGeometry()
-  selected >= 0 and selected < g.n and not pathOn and not helpOn and t.x1 - t.x0 >= 260
+  let strip = tlGeometry()
+  selected >= 0 and selected < g.n and not pathOn and not helpOn and strip.x1 - strip.x0 >= 260
 
 proc inTimelineBars(x, y: float32): bool =
   if not timelineVisible(): return false
-  let t = tlGeometry()
-  x >= t.bx0 - 10 and x <= t.bx0 + t.bw + 10 and y >= t.by0 - 8 and y <= t.by0 + t.bh + 10
+  let strip = tlGeometry()
+  x >= strip.bx0 - 10 and x <= strip.bx0 + strip.bw + 10 and y >= strip.by0 - 8 and y <= strip.by0 + strip.bh + 10
 
 proc stepTimeline(): bool =
   ## The ends of the range glide to their targets (at once while the mouse drags them).
@@ -2115,59 +2115,59 @@ proc drawTimeline() =
   ## The strip with the articles per day of the selected entity: the period of the headlines is set by dragging the
   ## ends, moving the band, drawing a new one, or by a preset chip. Everything outside the band is dimmed.
   if not timelineVisible(): return
-  let t = tlGeometry()
+  let strip = tlGeometry()
   let n = tlDays
   let now = getTime().toUnix
-  let tc = theme.node[g.info[selected].kind]
-  let card = rect(t.x0, t.y0, t.x1 - t.x0, t.y1 - t.y0)
+  let nodeColor = theme.node[g.info[selected].kind]
+  let card = rect(strip.x0, strip.y0, strip.x1 - strip.x0, strip.y1 - strip.y0)
   fill(card, 12, withAlpha(theme.panel, 0.82'f32))
   stroke(card, 12, 1, withAlpha(theme.panelBorder, 0.9'f32))
   let loaded = detail.kind == umDetail and detail.perDay.len >= n
   # header: the period and how many headlines it holds, the presets on the right
   let full = tlRange.isFull(n)
   var head = "TIMELINE  ·  " & rangeLabel(tlRange, n, now)
-  let hoverAge0 = if mouseX >= t.bx0 and mouseX <= t.bx0 + t.bw and mouseY >= t.by0 - 8 and mouseY <= t.by0 + t.bh + 10 and drag != dgTime:
-                    dayAt(mouseX, t.bx0, t.bw, n) else: -1
+  let hoverAge0 = if mouseX >= strip.bx0 and mouseX <= strip.bx0 + strip.bw and mouseY >= strip.by0 - 8 and mouseY <= strip.by0 + strip.bh + 10 and drag != dgTime:
+                    dayAt(mouseX, strip.bx0, strip.bw, n) else: -1
   if loaded and hoverAge0 >= 0:                           # the day under the mouse replaces the count
-    let c = detail.perDay[hoverAge0]
-    head = dayLabel(hoverAge0, now) & "  ·  " & $c & (if c == 1: " article" else: " articles")
+    let count = detail.perDay[hoverAge0]
+    head = dayLabel(hoverAge0, now) & "  ·  " & $count & (if count == 1: " article" else: " articles")
   elif loaded:
     let inside = headlinesInRange(now)
     head.add "  ·  " & $inside & (if inside != detail.headlines.len: " of " & $detail.headlines.len else: "") & " headlines"
   else: head.add "  ·  loading…"
-  drawT(head, fSmall, t.x0 + 14, t.y0 + 9, t.x1 - t.x0 - 260, 16, theme.faint)
-  var cw = 0'f32
-  for lbl in tlPresets: cw += approxW(lbl, 11) + 36
-  var cx = t.x1 - 12 - cw
+  drawT(head, fSmall, strip.x0 + 14, strip.y0 + 9, strip.x1 - strip.x0 - 260, 16, theme.faint)
+  var cardWidth = 0'f32
+  for lbl in tlPresets: cardWidth += approxW(lbl, 11) + 36
+  var cx = strip.x1 - 12 - cardWidth
   for k, lbl in tlPresets:
     let on = if full: k == 3 else: k < 3 and tlRange == presetRange(k, n)        # a full range lights All only
-    cx += chip(cx, t.y0 + 6, lbl, tc, on, hkPreset, k) + 6
+    cx += chip(cx, strip.y0 + 6, lbl, nodeColor, on, hkPreset, k) + 6
   # bars: the oldest day on the left, today on the right
   var maxC = 1'i32
   if loaded:
-    for a in 0 ..< n: maxC = max(maxC, detail.perDay[a])
-  let colW = t.bw / float32(n)
-  let hover = mouseX >= t.bx0 and mouseX <= t.bx0 + t.bw and mouseY >= t.by0 - 8 and mouseY <= t.by0 + t.bh + 10
-  let hoverAge = if hover: dayAt(mouseX, t.bx0, t.bw, n) else: -1
-  let left = t.bx0 + (float32(n - 1) - tlShMax) * colW
-  let right = t.bx0 + (float32(n) - tlShMin) * colW
-  fill(rect(left, t.by0 - 4, right - left, t.bh + 8), 6, withAlpha(tc, 0.12'f32))
+    for barAlpha in 0 ..< n: maxC = max(maxC, detail.perDay[barAlpha])
+  let colW = strip.bw / float32(n)
+  let hover = mouseX >= strip.bx0 and mouseX <= strip.bx0 + strip.bw and mouseY >= strip.by0 - 8 and mouseY <= strip.by0 + strip.bh + 10
+  let hoverAge = if hover: dayAt(mouseX, strip.bx0, strip.bw, n) else: -1
+  let left = strip.bx0 + (float32(n - 1) - tlShMax) * colW
+  let right = strip.bx0 + (float32(n) - tlShMin) * colW
+  fill(rect(left, strip.by0 - 4, right - left, strip.bh + 8), 6, withAlpha(nodeColor, 0.12'f32))
   for i in 0 ..< n:
     let age = n - 1 - i
     let inside = inRange(now - int64(age) * 86400, now, tlRange)
-    let c = if loaded: detail.perDay[age] else: 0'i32
+    let count = if loaded: detail.perDay[age] else: 0'i32
     let bh = if not loaded: 4 + float32((i * 7 + 3) mod 9) * 2
-             elif c == 0: 2'f32
-             else: max(4'f32, t.bh * sqrt(float32(c) / float32(maxC)))
-    let a = if not loaded: 0.10'f32 elif c == 0: (if inside: 0.35'f32 else: 0.12'f32) elif inside: 0.9'f32 else: 0.28'f32
-    fill(rect(t.bx0 + float32(i) * colW + 1, t.by0 + t.bh - bh, max(1.5'f32, colW - 2), bh), 1.5,
-         withAlpha(if loaded and c > 0: tc else: theme.dim, if age == hoverAge: min(1'f32, a + 0.25'f32) else: a))
+             elif count == 0: 2'f32
+             else: max(4'f32, strip.bh * sqrt(float32(count) / float32(maxC)))
+    let barAlpha = if not loaded: 0.10'f32 elif count == 0: (if inside: 0.35'f32 else: 0.12'f32) elif inside: 0.9'f32 else: 0.28'f32
+    fill(rect(strip.bx0 + float32(i) * colW + 1, strip.by0 + strip.bh - bh, max(1.5'f32, colW - 2), bh), 1.5,
+         withAlpha(if loaded and count > 0: nodeColor else: theme.dim, if age == hoverAge: min(1'f32, barAlpha + 0.25'f32) else: barAlpha))
   # the two ends of the band
   for xe in [left, right]:
-    fill(rect(xe - 2, t.by0 - 6, 4, t.bh + 12), 2, withAlpha(tc, 0.95'f32))
-    fill(rect(xe - 0.75, t.by0 + t.bh / 2 - 5, 1.5, 10), 0, withAlpha(theme.panel, 0.9'f32))
-  drawT(dayLabel(n - 1, now), fSmall, t.bx0, t.y1 - 22, 120, 14, theme.faint)
-  drawT("today", fRight, t.bx0 + t.bw - 120, t.y1 - 22, 120, 14, theme.faint)
+    fill(rect(xe - 2, strip.by0 - 6, 4, strip.bh + 12), 2, withAlpha(nodeColor, 0.95'f32))
+    fill(rect(xe - 0.75, strip.by0 + strip.bh / 2 - 5, 1.5, 10), 0, withAlpha(theme.panel, 0.9'f32))
+  drawT(dayLabel(n - 1, now), fSmall, strip.bx0, strip.y1 - 22, 120, 14, theme.faint)
+  drawT("today", fRight, strip.bx0 + strip.bw - 120, strip.y1 - 22, 120, 14, theme.faint)
 
 proc paint() =
   let t0 = nowMs()
@@ -2190,21 +2190,21 @@ proc paint() =
   if g.n == 0:
     drawT(if status.startsWith("Starting"): "Loading…" else: "Nothing to show yet", fTitle, 0, winH / 2 - 14, plotRight(), 28, theme.faint)
   # legend
-  var lx = 18'f32
-  let ly = winH - 36
-  for t in EntityType:
-    lx += chip(lx, ly, $(ord(t) + 1) & " " & typeNames[t], theme.node[t], typeOn[t], hkType, ord(t)) + 6
-  lx += 14
+  var listX = 18'f32
+  let listY = winH - 36
+  for entityType in EntityType:
+    listX += chip(listX, listY, $(ord(entityType) + 1) & " " & typeNames[entityType], theme.node[entityType], typeOn[entityType], hkType, ord(entityType)) + 6
+  listX += 14
   for k in RelKind:
     if k == rkWrote and not typeOn[etAuthor]: continue    # only with the authors (6)
     if egoMode:                                           # the list view shows every kind: a plain key, no filter
-      fill(rect(lx, ly + 10, 16, 2.5), 0, theme.rel[k])
-      drawT(relLabels[k], fSmall, lx + 22, ly + 3, 120, 16, theme.faint)
-      lx += 30 + approxW(relLabels[k], 11)
-    else: lx += chip(lx, ly, relLabels[k], theme.rel[k], relOn[k], hkRel, ord(k)) + 6
+      fill(rect(listX, listY + 10, 16, 2.5), 0, theme.rel[k])
+      drawT(relLabels[k], fSmall, listX + 22, listY + 3, 120, 16, theme.faint)
+      listX += 30 + approxW(relLabels[k], 11)
+    else: listX += chip(listX, listY, relLabels[k], theme.rel[k], relOn[k], hkRel, ord(k)) + 6
   if selected >= 0:
-    let tp = float32(nowMs() - panelFadeStart)
-    let leaving = panelOutSel >= 0 and panelOutSel < g.n and tp < PanelOutMs
+    let fadeAge = float32(nowMs() - panelFadeStart)
+    let leaving = panelOutSel >= 0 and panelOutSel < g.n and fadeAge < PanelOutMs
     if pathOn: drawChain()
     elif leaving:                                       # still the old entity, fading out
       let keep = selected
@@ -2215,8 +2215,8 @@ proc paint() =
       selected = keep
       detail = keepDetail
     else: drawPanel()
-    let cover = if leaving: tp / PanelOutMs
-                else: 1 - clamp((tp - (if panelOutSel >= 0: PanelOutMs else: 0'f32)) / PanelInMs, 0'f32, 1'f32)
+    let cover = if leaving: fadeAge / PanelOutMs
+                else: 1 - clamp((fadeAge - (if panelOutSel >= 0: PanelOutMs else: 0'f32)) / PanelInMs, 0'f32, 1'f32)
     if cover > 0.01 and panelE > 0.98:                  # the panel colour over the content: 0 = visible, 1 = gone
       fill(rect(winW - panelW + 1, topH - 8, panelW - 1, winH - topH + 8), 0, withAlpha(theme.panel, panelAlpha() * min(1'f32, cover * cover * (3 - 2 * cover))))
   elif panelE > 0.004 and panelHold >= 0 and panelHold < g.n:      # sliding out
@@ -2301,8 +2301,8 @@ proc appUiMsg*() =
       hoverCluster = -1
       clusterSel = -1                                    # the picked topic survives by its key (cluster ids are renumbered)
       if clusterSelKey >= 0:
-        for c in 0 ..< g.clusterKey.len:
-          if g.clusterKey[c] == clusterSelKey: clusterSel = c
+        for cluster in 0 ..< g.clusterKey.len:
+          if g.clusterKey[cluster] == clusterSelKey: clusterSel = cluster
         if clusterSel < 0: clusterSelKey = -1
       idIndex = initTable[int64, int32](g.n)
       for i in 0 ..< g.n: idIndex[g.info[i].id] = int32(i)
@@ -2360,8 +2360,8 @@ proc appUiMsg*() =
 
 proc hitTest(x, y: float32): int =
   for k in countdown(hits.len - 1, 0):
-    let r = hits[k].r
-    if x >= r.left and x <= r.right and y >= r.top and y <= r.bottom: return k
+    let rect = hits[k].r
+    if x >= rect.left and x <= rect.right and y >= rect.top and y <= rect.bottom: return k
   -1
 
 proc nodeAt(x, y: float32): int =
@@ -2369,9 +2369,9 @@ proc nodeAt(x, y: float32): int =
   if g.n == 0 or (selected >= 0 and x > winW - panelW) or y > winH - botH + 10 or y < topH - 20: return -1
   g.pick(wxOf(x), wyOf(y), HoverSlackPx / zoom, if vis.len == g.n: vis else: shown)   # only labelled nodes are drawn
 
-proc toggleType(t: int) =
-  typeOn[EntityType(t)] = not typeOn[EntityType(t)]
-  if EntityType(t) == etAuthor:                           # the authors are only in the snapshot while they are shown
+proc toggleType(entityType: int) =
+  typeOn[EntityType(entityType)] = not typeOn[EntityType(entityType)]
+  if EntityType(entityType) == etAuthor:                           # the authors are only in the snapshot while they are shown
     sendCmd(Cmd(kind: ckAuthors, value: ord(typeOn[etAuthor])))
     status = if typeOn[etAuthor]: "Loading the authors of the articles…" else: "Authors hidden (6)"
   saveViewNow()
@@ -2400,18 +2400,18 @@ proc appWheel*(notches, cx, cy: float32, ctrl: bool) =
   if ctrl and glassAvailable:
     stepGlass(if notches > 0: 1 else: -1)
     return
-  let lg = limitGeometry()
-  if cx >= lg.left and cx <= lg.right and cy >= lg.top and cy <= lg.bottom:      # the wheel over the entity count
+  let limitBox = limitGeometry()
+  if cx >= limitBox.left and cx <= limitBox.right and cy >= limitBox.top and cy <= limitBox.bottom:      # the wheel over the entity count
     stepShown(if notches > 0: 1 else: -1)
     return
   if egoMode:
     if cx < ListW + 40: listTop = max(0, listTop - int(notches) * 3)
     requestRedraw()
     return
-  let nz = clamp(zoom * pow(1.18'f32, notches), MinZoom, MaxZoom)
-  panX = cx - (cx - panX) * nz / zoom
-  panY = cy - (cy - panY) * nz / zoom
-  zoom = nz
+  let newZoom = clamp(zoom * pow(1.18'f32, notches), MinZoom, MaxZoom)
+  panX = cx - (cx - panX) * newZoom / zoom
+  panY = cy - (cy - panY) * newZoom / zoom
+  zoom = newZoom
   autoFit = false
   followSel = false
   animView = false
@@ -2420,15 +2420,15 @@ proc appWheel*(notches, cx, cy: float32, ctrl: bool) =
 
 proc appWantsText*(): bool = egoMode and searchOn
 
-proc appChar*(cp: int) =
+proc appChar*(codepoint: int) =
   ## A typed character (platform text input). '/' opens the search of the list.
   if not egoMode: return
   if searchOn:
-    if cp >= 32 and cp != 127 and not (cp >= 0xD800 and cp <= 0xDFFF):
-      searchText.add Rune(cp).toUTF8
+    if codepoint >= 32 and codepoint != 127 and not (codepoint >= 0xD800 and codepoint <= 0xDFFF):
+      searchText.add Rune(codepoint).toUTF8
       listTop = 0
       requestRedraw()
-  elif cp == int('/'):
+  elif codepoint == int('/'):
     searchOn = true
     requestRedraw()
 
@@ -2557,8 +2557,8 @@ proc appMouseMove*(x, y: float32, leftDown: bool) =
   mouseX = x
   mouseY = y
   if leftDown and drag == dgTime:
-    let t = tlGeometry()
-    tlRange = dragRange(tlMode, tlAnchor, dayAt(x, t.bx0, t.bw, tlDays), tlR0, tlDays)
+    let strip = tlGeometry()
+    tlRange = dragRange(tlMode, tlAnchor, dayAt(x, strip.bx0, strip.bw, tlDays), tlR0, tlDays)
     requestRedraw()
   elif leftDown and drag != dgNone:
     if abs(mouseX - downX) + abs(mouseY - downY) > 4: moved = true
@@ -2580,21 +2580,21 @@ proc appMouseMove*(x, y: float32, leftDown: bool) =
     if hh != hoverHit:                                     # the thing under the mouse changed: repaint its highlight
       hoverHit = hh
       requestRedraw()
-    let nu = if hk0 >= 0 and hits[hk0].kind == hkUrl: hits[hk0].url else: ""
-    if nu != hlUrl:
-      hlUrl = nu
+    let url = if hk0 >= 0 and hits[hk0].kind == hkUrl: hits[hk0].url else: ""
+    if url != hlUrl:
+      hlUrl = url
       hlStart = nowMs()
       requestRedraw()
-    let nh = if hitTest(mouseX, mouseY) >= 0: -1 else: nodeAt(mouseX, mouseY)
+    let nodeUnderMouse = if hitTest(mouseX, mouseY) >= 0: -1 else: nodeAt(mouseX, mouseY)
     var onEnd = false
     if inTimelineBars(mouseX, mouseY):
-      let t = tlGeometry()
-      onEnd = grabMode(mouseX, t.bx0, t.bw, tlDays, tlRange) in [dmLeft, dmRight]
-    setHandCursor(hk0 >= 0 or nh >= 0 or onEnd)                     # everything that can be clicked: the pointing hand
-    let hc = if nh >= 0 or hitTest(mouseX, mouseY) >= 0: -1 else: clusterAt(mouseX, mouseY)
-    if nh != hover or nh >= 0 or hc != hoverCluster:
-      hover = nh
-      hoverId = if nh >= 0: g.info[nh].id else: -1
+      let strip = tlGeometry()
+      onEnd = grabMode(mouseX, strip.bx0, strip.bw, tlDays, tlRange) in [dmLeft, dmRight]
+    setHandCursor(hk0 >= 0 or nodeUnderMouse >= 0 or onEnd)                     # everything that can be clicked: the pointing hand
+    let hc = if nodeUnderMouse >= 0 or hitTest(mouseX, mouseY) >= 0: -1 else: clusterAt(mouseX, mouseY)
+    if nodeUnderMouse != hover or nodeUnderMouse >= 0 or hc != hoverCluster:
+      hover = nodeUnderMouse
+      hoverId = if nodeUnderMouse >= 0: g.info[nodeUnderMouse].id else: -1
       hoverCluster = hc
       requestRedraw()
 
@@ -2620,10 +2620,10 @@ proc appMouseDown*(x, y: float32) =
   let hk = hitTest(x, y)
   if hk >= 0 or (selected >= 0 and x > winW - panelW): drag = dgNone      # the panel is not the background
   elif inTimelineBars(x, y):
-    let t = tlGeometry()
+    let strip = tlGeometry()
     drag = dgTime
-    tlMode = grabMode(x, t.bx0, t.bw, tlDays, tlRange)
-    tlAnchor = dayAt(x, t.bx0, t.bw, tlDays)
+    tlMode = grabMode(x, strip.bx0, strip.bw, tlDays, tlRange)
+    tlAnchor = dayAt(x, strip.bx0, strip.bw, tlDays)
     tlR0 = tlRange
     if tlMode == dmNew: tlRange = TimeRange(ageMin: tlAnchor, ageMax: tlAnchor)        # a click on a day: just that day
     requestRedraw()
@@ -2668,11 +2668,11 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       focusView()
     elif not moved:
       let wasOverview = overviewMode()
-      let c = clusterAt(x, y)
-      if c >= 0:                                        # a click on a bubble: focus the topic (again: leave it)
-        clusterSel = if c == clusterSel: -1 else: c
-        clusterSelKey = if clusterSel >= 0: g.clusterKey[c] else: -1
-        if wasOverview and clusterSel >= 0: zoomToCluster(c)
+      let cluster = clusterAt(x, y)
+      if cluster >= 0:                                        # a click on a bubble: focus the topic (again: leave it)
+        clusterSel = if cluster == clusterSel: -1 else: cluster
+        clusterSelKey = if clusterSel >= 0: g.clusterKey[cluster] else: -1
+        if wasOverview and clusterSel >= 0: zoomToCluster(cluster)
       else:
         clusterSel = -1; clusterSelKey = -1
         select(-1)
@@ -2710,9 +2710,9 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       of hkLinkItem:                                     # the pair as a chain: both, the link and its article
         closeDrops()
         if hit.idx < g.edges.len:
-          let e = g.edges[hit.idx]
-          select(int(e.a))
-          computePath(int(e.a), int(e.b), true)
+          let edge = g.edges[hit.idx]
+          select(int(edge.a))
+          computePath(int(edge.a), int(edge.b), true)
       of hkMerges:
         let was = mergesOn
         closeDrops()
@@ -2729,13 +2729,13 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
           rebuildShown()
       of hkBlock:
         if hit.idx >= 0 and hit.idx < g.n:
-          let nm = g.info[hit.idx].name
+          let name = g.info[hit.idx].name
           hiddenNow.incl g.info[hit.idx].id
           sendCmd(Cmd(kind: ckBlock, entityId: g.info[hit.idx].id, value: 1))
           typeEditOn = false
           select(-1)
           rebuildShown()
-          status = nm & " is hidden - type its name into the search to show it again"
+          status = name & " is hidden - type its name into the search to show it again"
       of hkUnblock:
         if hit.idx < blockedIds.len:
           sendCmd(Cmd(kind: ckBlock, entityId: blockedIds[hit.idx], value: 0))
@@ -2791,7 +2791,7 @@ proc appInit*() =
   themeMode = settings.theme
   newSince = settings.seenUntil
   if settings.viewSaved:                                  # the chips and the list order of the last session
-    for t in EntityType: typeOn[t] = typeNames[t] in settings.types
+    for entityType in EntityType: typeOn[entityType] = typeNames[entityType] in settings.types
     for k in RelKind: relOn[k] = relNames[k] in settings.rels
     listOrder = if settings.listRise: loRise else: loRank
   gGetTheme = proc (): int {.nimcall.} = themeMode

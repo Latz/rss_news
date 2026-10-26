@@ -44,13 +44,13 @@ proc requestRedraw() =
       discard gtk_widget_add_tick_callback(area, cast[pointer](tickCallback), nil, nil)
   else: gtk_widget_queue_draw(area)
 
-proc drawCallback(widget, cr: pointer, width, height: cint, data: pointer) {.cdecl.} =
+proc drawCallback(widget, cairoContext: pointer, width, height: cint, data: pointer) {.cdecl.} =
   inDraw = true
   if width != lastW or height != lastH:
     lastW = width
     lastH = height
     appResize(width.float32, height.float32)
-  gfxSetContext(cr)
+  gfxSetContext(cairoContext)
   appRender()
   inDraw = false
 
@@ -148,10 +148,10 @@ proc closeRequested(win: pointer, data: pointer): gboolean {.cdecl.} =
 # ---- startup ------------------------------------------------------------------------------------
 proc themeTimer(data: pointer): gboolean {.cdecl.} =
   ## Follows the desktop's light/dark choice (polled: the desktops announce it in different ways).
-  let d = systemDark()
-  if d != themeDark:
-    themeDark = d
-    appSetDark(d)
+  let dark = systemDark()
+  if dark != themeDark:
+    themeDark = dark
+    appSetDark(dark)
   TrueC
 
 proc main() =
@@ -172,7 +172,7 @@ proc main() =
   gUiHandler = appUiMsg
   area = gtk_drawing_area_new()
   gRedraw = requestRedraw
-  gSetHand = proc (on: bool) {.nimcall.} = gtk_widget_set_cursor_from_name(area, if on: "pointer" else: "default")
+  gSetHand = proc (hand: bool) {.nimcall.} = gtk_widget_set_cursor_from_name(area, if hand: "pointer" else: "default")
   appInit()
 
   gtk_window_set_title(window, "EntityMesh")

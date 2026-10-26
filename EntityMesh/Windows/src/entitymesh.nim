@@ -6,25 +6,25 @@ import winim/lean
 import winsys
 import entitymesh/[uitypes, platform, gfx, app, trace]
 
-proc SetProcessDpiAwarenessContext(c: HANDLE): WINBOOL {.stdcall, dynlib: "user32.dll", importc.}
+proc SetProcessDpiAwarenessContext(context: HANDLE): WINBOOL {.stdcall, dynlib: "user32.dll", importc.}
 proc GetDpiForWindow(h: HWND): UINT {.stdcall, dynlib: "user32.dll", importc.}
 
 const WM_DPICHANGED = 0x02E0
 
 var tracking = false
 
-proc loInt(v: uint64): int = int(cast[int16](uint16(v and 0xFFFF'u64)))
-proc hiInt(v: uint64): int = int(cast[int16](uint16((v shr 16) and 0xFFFF'u64)))
+proc loInt(value: uint64): int = int(cast[int16](uint16(value and 0xFFFF'u64)))
+proc hiInt(value: uint64): int = int(cast[int16](uint16((value shr 16) and 0xFFFF'u64)))
 
 proc refreshTheme() =
   appSetDark(systemUsesDark())                            # the system's choice; app.nim decides what is in effect
 
-proc dip(lp: LPARAM): (float32, float32) =
-  (float32(loInt(cast[uint64](lp))) / gScale, float32(hiInt(cast[uint64](lp))) / gScale)
+proc dip(lParam: LPARAM): (float32, float32) =
+  (float32(loInt(cast[uint64](lParam))) / gScale, float32(hiInt(cast[uint64](lParam))) / gScale)
 
-proc keyOf(vk: int): Key =
-  case vk
-  of 0x31 .. 0x36: Key(ord(kType1) + vk - 0x31)
+proc keyOf(virtualKey: int): Key =
+  case virtualKey
+  of 0x31 .. 0x36: Key(ord(kType1) + virtualKey - 0x31)
   of VK_HOME: kHome
   of VK_SPACE: kSpace
   of 0x52: kR                                             # R
@@ -53,7 +53,7 @@ proc keyOf(vk: int): Key =
   of VK_SUBTRACT, VK_OEM_MINUS: kMinus
   else: kNone
 
-proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
+proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   if gHwnd == 0: gHwnd = h                                # messages arrive during CreateWindowEx already
   case msg
   of WM_PAINT:
@@ -62,29 +62,29 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     return 0
   of WM_ERASEBKGND: return 1
   of WM_SIZE:
-    let w = int(LOWORD(lp))
-    let hh = int(HIWORD(lp))
-    if w > 0 and hh > 0:                                  # not minimised
-      gfxResize(w, hh)
-      appResize(float32(w) / gScale, float32(hh) / gScale)
+    let w = int(LOWORD(lParam))
+    let high = int(HIWORD(lParam))
+    if w > 0 and high > 0:                                  # not minimised
+      gfxResize(w, high)
+      appResize(float32(w) / gScale, float32(high) / gScale)
     return 0
   of WM_NEW_DATA:
     appUiMsg()
     return 0
   of WM_TIMER:
-    killTimer(int(wp))
-    appTimer(int(wp))
+    killTimer(int(wParam))
+    appTimer(int(wParam))
     return 0
   of WM_SETCURSOR:
-    if loInt(cast[uint64](lp)) == HTCLIENT:                 # over the window content: the arrow or the hand
+    if loInt(cast[uint64](lParam)) == HTCLIENT:                 # over the window content: the arrow or the hand
       discard SetCursor(LoadCursorW(0, if gHand: IDC_HAND else: IDC_ARROW))
       return 1
   of WM_MOUSEMOVE:
-    let (x, y) = dip(lp)
+    let (x, y) = dip(lParam)
     if not tracking:
       trackMouseLeave(h)
       tracking = true
-    appMouseMove(x, y, (wp and MK_LBUTTON) != 0)
+    appMouseMove(x, y, (wParam and MK_LBUTTON) != 0)
     return 0
   of WM_MOUSELEAVE:
     tracking = false
@@ -93,41 +93,41 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
   of WM_LBUTTONDOWN:
     SetFocus(h)
     SetCapture(h)
-    let (x, y) = dip(lp)
+    let (x, y) = dip(lParam)
     appMouseDown(x, y)
     return 0
   of WM_LBUTTONUP:
     ReleaseCapture()
-    let (x, y) = dip(lp)
-    appMouseUp(x, y, (int(uint64(wp)) and 8) != 0)            # MK_CONTROL = 8: Ctrl+click searches a chain
+    let (x, y) = dip(lParam)
+    appMouseUp(x, y, (int(uint64(wParam)) and 8) != 0)            # MK_CONTROL = 8: Ctrl+click searches a chain
     return 0
   of WM_LBUTTONDBLCLK:
-    let (x, y) = dip(lp)
+    let (x, y) = dip(lParam)
     appDblClick(x, y)
     return 0
   of WM_MOUSEWHEEL:
-    var pt = POINT(x: int32(loInt(cast[uint64](lp))), y: int32(hiInt(cast[uint64](lp))))
-    ScreenToClient(h, addr pt)
-    let wheelDelta = hiInt(uint64(wp))
-    let keyState = int(uint64(wp) and 0xFFFF'u64)            # MK_CONTROL = 8
-    appWheel(float32(wheelDelta) / 120, float32(pt.x) / gScale, float32(pt.y) / gScale, (keyState and 8) != 0)
+    var point = POINT(x: int32(loInt(cast[uint64](lParam))), y: int32(hiInt(cast[uint64](lParam))))
+    ScreenToClient(h, addr point)
+    let wheelDelta = hiInt(uint64(wParam))
+    let keyState = int(uint64(wParam) and 0xFFFF'u64)            # MK_CONTROL = 8
+    appWheel(float32(wheelDelta) / 120, float32(point.x) / gScale, float32(point.y) / gScale, (keyState and 8) != 0)
     return 0
   of WM_CHAR:
-    appChar(int(wp))
+    appChar(int(wParam))
     return 0
   of WM_KEYDOWN:
-    appKey(keyOf(int(wp)))
+    appKey(keyOf(int(wParam)))
     return 0
   of WM_SYSKEYDOWN:                                         # Alt+Left: back
-    if int(wp) == VK_LEFT:
+    if int(wParam) == VK_LEFT:
       goBack()
       return 0
   of WM_XBUTTONUP:                                          # the "back" button of the mouse
-    if HIWORD(wp) == XBUTTON1:
+    if HIWORD(wParam) == XBUTTON1:
       goBack()
     return 1
   of WM_ACTIVATE:
-    if LOWORD(wp) != WA_INACTIVE:
+    if LOWORD(wParam) != WA_INACTIVE:
       gfxResume()
       appActivate()
     return 0
@@ -135,9 +135,9 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     refreshTheme()
     return 0
   of WM_DPICHANGED:
-    gScale = float32(HIWORD(wp)) / 96
-    let rc = cast[ptr RECT](lp)
-    SetWindowPos(h, 0, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_NOZORDER or SWP_NOACTIVATE)
+    gScale = float32(HIWORD(wParam)) / 96
+    let rect = cast[ptr RECT](lParam)
+    SetWindowPos(h, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
     gfxSetDpi()
     requestRedraw()
     return 0
@@ -146,24 +146,24 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     PostQuitMessage(0)
     return 0
   else: discard
-  DefWindowProcW(h, msg, wp, lp)
+  DefWindowProcW(h, msg, wParam, lParam)
 
 proc GetDpiForSystem(): UINT {.stdcall, dynlib: "user32", importc.}
 
 proc main() =
   stage("main entered")
   discard SetProcessDpiAwarenessContext(cast[HANDLE](-4))
-  var wc: WNDCLASSEXW
-  wc.cbSize = UINT(sizeof(wc))
-  wc.style = CS_DBLCLKS
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandleW(nil)
-  wc.hCursor = LoadCursorW(0, IDC_ARROW)
-  wc.lpszClassName = L"EntityMeshWnd"
-  RegisterClassExW(addr wc)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(windowClass))
+  windowClass.style = CS_DBLCLKS
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = GetModuleHandleW(nil)
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.lpszClassName = L"EntityMeshWnd"
+  RegisterClassExW(addr windowClass)
   let sysScale = float32(GetDpiForSystem()) / 96              # created at the final size: a SetWindowPos afterwards costs ~45 ms
-  gHwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, wc.lpszClassName, L"EntityMesh", WS_OVERLAPPEDWINDOW,
-    CW_USEDEFAULT, CW_USEDEFAULT, int32(1360 * sysScale), int32(860 * sysScale), 0, 0, wc.hInstance, nil)
+  gHwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, windowClass.lpszClassName, L"EntityMesh", WS_OVERLAPPEDWINDOW,
+    CW_USEDEFAULT, CW_USEDEFAULT, int32(1360 * sysScale), int32(860 * sysScale), 0, 0, windowClass.hInstance, nil)
   stage("window created")
   gScale = float32(GetDpiForWindow(gHwnd)) / 96
   if gScale != sysScale:                                    # the monitor has another scale than the system
@@ -175,19 +175,19 @@ proc main() =
     MessageBoxW(0, "DirectWrite is not available.", "EntityMesh", MB_ICONERROR)
     return
   stage("fonts")
-  var rc: RECT
-  GetClientRect(gHwnd, addr rc)
-  gfxResize(int(rc.right), int(rc.bottom))
-  appResize(float32(rc.right) / gScale, float32(rc.bottom) / gScale)
+  var rect: RECT
+  GetClientRect(gHwnd, addr rect)
+  gfxResize(int(rect.right), int(rect.bottom))
+  appResize(float32(rect.right) / gScale, float32(rect.bottom) / gScale)
   discard createTarget()
   stage("render target")
   ShowWindow(gHwnd, SW_SHOWNORMAL)
   UpdateWindow(gHwnd)
   stage("first paint done")
 
-  var m: MSG
-  while GetMessageW(addr m, 0, 0, 0) > 0:
-    TranslateMessage(addr m)
-    DispatchMessageW(addr m)
+  var message: MSG
+  while GetMessageW(addr message, 0, 0, 0) > 0:
+    TranslateMessage(addr message)
+    DispatchMessageW(addr message)
 
 main()

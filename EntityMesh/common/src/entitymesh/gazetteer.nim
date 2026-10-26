@@ -443,32 +443,32 @@ let
   lawWords* = wordSet(lawWordsData)
   speechVerbs* = wordSet(speechData)
 
-proc isAllCapsKey(s: string): bool =
+proc isAllCapsKey(text: string): bool =
   var letters = 0
-  for c in s:
-    if c in {'a'..'z'}: return false
-    if c in {'A'..'Z'}: inc letters
-  letters >= 2 and ' ' notin s
+  for character in text:
+    if character in {'a'..'z'}: return false
+    if character in {'A'..'Z'}: inc letters
+  letters >= 2 and ' ' notin text
 
 proc build(): Table[string, Hit] =
   proc addSection(data: string, kind: EntityType, t: var Table[string, Hit]) =
     for line in data.splitLines:
-      let l = line.strip
-      if l.len == 0: continue
-      var canonical = l
+      let trimmedLine = line.strip
+      if trimmedLine.len == 0: continue
+      var canonical = trimmedLine
       var aliases: seq[string]
-      let eq = l.find('=')
-      if eq >= 0:
-        canonical = l[0 ..< eq].strip
-        for a in l[eq + 1 .. ^1].split(';'): (if a.strip.len > 0: aliases.add a.strip)
+      let separator = trimmedLine.find('=')
+      if separator >= 0:
+        canonical = trimmedLine[0 ..< separator].strip
+        for alias in trimmedLine[separator + 1 .. ^1].split(';'): (if alias.strip.len > 0: aliases.add alias.strip)
       else:
-        let semi = l.find(';')
+        let semi = trimmedLine.find(';')
         if semi >= 0:
-          canonical = l[0 ..< semi].strip
-          for a in l[semi + 1 .. ^1].split(';'): (if a.strip.len > 0: aliases.add a.strip)
+          canonical = trimmedLine[0 ..< semi].strip
+          for alias in trimmedLine[semi + 1 .. ^1].split(';'): (if alias.strip.len > 0: aliases.add alias.strip)
       aliases.add canonical
-      for a in aliases:
-        let key = if isAllCapsKey(a): a else: unicode.toLower(a)
+      for alias in aliases:
+        let key = if isAllCapsKey(alias): alias else: unicode.toLower(alias)
         t[key] = (canonical, kind)
   addSection(locData, etLoc, result)
   for name in locBulk.split(';'):
@@ -491,8 +491,8 @@ proc lookupAlias*(surface: string, allCaps: bool): (bool, Hit) =
   (false, ("", etOrg))
 
 proc hasSuffixWord*(lower: string, suffixes: openArray[string]): bool =
-  for s in suffixes:
-    if lower.len > s.len and lower.endsWith(s): return true
+  for suffix in suffixes:
+    if lower.len > suffix.len and lower.endsWith(suffix): return true
 
 proc isTitleToken*(lower: string): bool =
   lower in titles or hasSuffixWord(lower, titleSuffixes)
@@ -501,15 +501,15 @@ proc isLawCompound*(lower: string): bool =
   lower.len > 9 and (lower.endsWith("gesetz") or lower.endsWith("verordnung") or lower.endsWith("richtlinie"))
 
 proc looksTech*(lower: string): bool =
-  for p in ["gpt-", "llama-", "gemini-", "claude-"]:
-    if lower.startsWith(p) and lower.len > p.len and lower[p.len] in {'0'..'9'}: return true
+  for prefix in ["gpt-", "llama-", "gemini-", "claude-"]:
+    if lower.startsWith(prefix) and lower.len > prefix.len and lower[prefix.len] in {'0'..'9'}: return true
 
 proc relationOf*(between: string): (bool, RelKind) =
   ## The first relation trigger in the (lower-cased) text between two entities.
-  for t in acqTrig:
-    if t in between: return (true, rkAcq)
-  for t in coopTrig:
-    if t in between: return (true, rkCoop)
-  for t in critTrig:
-    if t in between: return (true, rkCrit)
+  for trigger in acqTrig:
+    if trigger in between: return (true, rkAcq)
+  for trigger in coopTrig:
+    if trigger in between: return (true, rkCoop)
+  for trigger in critTrig:
+    if trigger in between: return (true, rkCrit)
   (false, rkCo)

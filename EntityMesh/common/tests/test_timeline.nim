@@ -10,11 +10,11 @@ suite "timeline":
     check ageOf(now - 86399, now) == 0
     check ageOf(now - 86400, now) == 1
     check ageOf(now + 5000, now) == 0
-    let r = TimeRange(ageMin: 1, ageMax: 2)
-    check not inRange(now - 3600, now, r)
-    check inRange(now - 86400 - 5, now, r)
-    check inRange(now - 3 * 86400 + 1, now, r)
-    check not inRange(now - 3 * 86400, now, r)
+    let range = TimeRange(ageMin: 1, ageMax: 2)
+    check not inRange(now - 3600, now, range)
+    check inRange(now - 86400 - 5, now, range)
+    check inRange(now - 3 * 86400 + 1, now, range)
+    check not inRange(now - 3 * 86400, now, range)
 
   test "presets fit the number of days":
     check presetRange(0, 30) == TimeRange(ageMin: 0, ageMax: 0)
@@ -30,26 +30,26 @@ suite "timeline":
     check dayAt(900, 100, 300, 30) == 0
 
   test "grabbing: ends, inside, outside; a full range cannot be moved":
-    let r = TimeRange(ageMin: 2, ageMax: 9)         # 30 columns of 10 px from x = 100
-    let e = edgeX(r, 100, 300, 30)
-    check e.left == 100 + 20 * 10'f32 and e.right == 100 + 28 * 10'f32
-    check grabMode(e.left + 3, 100, 300, 30, r) == dmLeft
-    check grabMode(e.right - 4, 100, 300, 30, r) == dmRight
-    check grabMode((e.left + e.right) / 2, 100, 300, 30, r) == dmMove
-    check grabMode(120, 100, 300, 30, r) == dmNew
+    let range = TimeRange(ageMin: 2, ageMax: 9)         # 30 columns of 10 px from x = 100
+    let edges = edgeX(range, 100, 300, 30)
+    check edges.left == 100 + 20 * 10'f32 and edges.right == 100 + 28 * 10'f32
+    check grabMode(edges.left + 3, 100, 300, 30, range) == dmLeft
+    check grabMode(edges.right - 4, 100, 300, 30, range) == dmRight
+    check grabMode((edges.left + edges.right) / 2, 100, 300, 30, range) == dmMove
+    check grabMode(120, 100, 300, 30, range) == dmNew
     check grabMode(200, 100, 300, 30, fullRange(30)) == dmNew
     check grabMode(100, 100, 300, 30, fullRange(30)) == dmLeft
 
   test "dragging keeps the range inside the strip and at least one day":
-    let r0 = TimeRange(ageMin: 3, ageMax: 8)
-    check dragRange(dmNew, 10, 4, r0, 30) == TimeRange(ageMin: 4, ageMax: 10)
-    check dragRange(dmLeft, 8, 20, r0, 30) == TimeRange(ageMin: 3, ageMax: 20)
-    check dragRange(dmLeft, 8, 0, r0, 30) == TimeRange(ageMin: 3, ageMax: 3)       # not past the other end
-    check dragRange(dmRight, 3, 12, r0, 30) == TimeRange(ageMin: 8, ageMax: 8)
-    check dragRange(dmRight, 3, 0, r0, 30) == TimeRange(ageMin: 0, ageMax: 8)
-    check dragRange(dmMove, 5, 9, r0, 30) == TimeRange(ageMin: 7, ageMax: 12)      # four days older
-    check dragRange(dmMove, 5, -40, r0, 30) == TimeRange(ageMin: 0, ageMax: 5)     # stops at today
-    check dragRange(dmMove, 5, 99, r0, 30) == TimeRange(ageMin: 24, ageMax: 29)    # stops at the oldest day
+    let startRange = TimeRange(ageMin: 3, ageMax: 8)
+    check dragRange(dmNew, 10, 4, startRange, 30) == TimeRange(ageMin: 4, ageMax: 10)
+    check dragRange(dmLeft, 8, 20, startRange, 30) == TimeRange(ageMin: 3, ageMax: 20)
+    check dragRange(dmLeft, 8, 0, startRange, 30) == TimeRange(ageMin: 3, ageMax: 3)       # not past the other end
+    check dragRange(dmRight, 3, 12, startRange, 30) == TimeRange(ageMin: 8, ageMax: 8)
+    check dragRange(dmRight, 3, 0, startRange, 30) == TimeRange(ageMin: 0, ageMax: 8)
+    check dragRange(dmMove, 5, 9, startRange, 30) == TimeRange(ageMin: 7, ageMax: 12)      # four days older
+    check dragRange(dmMove, 5, -40, startRange, 30) == TimeRange(ageMin: 0, ageMax: 5)     # stops at today
+    check dragRange(dmMove, 5, 99, startRange, 30) == TimeRange(ageMin: 24, ageMax: 29)    # stops at the oldest day
 
   test "labels":
     check rangeLabel(fullRange(30), 30, now) == "all"

@@ -50,85 +50,85 @@ proc initFonts() =
     if hasFamily(cand):
       family = cand
       break
-  for f in FontId:
-    let d = pango_font_description_new()
-    pango_font_description_set_family(d, family.cstring)
-    pango_font_description_set_weight(d, specs[f].weight)
-    pango_font_description_set_absolute_size(d, specs[f].size * PangoScale)
-    descs[f] = d
+  for font in FontId:
+    let description = pango_font_description_new()
+    pango_font_description_set_family(description, family.cstring)
+    pango_font_description_set_weight(description, specs[font].weight)
+    pango_font_description_set_absolute_size(description, specs[font].size * PangoScale)
+    descs[font] = description
 
 proc gfxSetContext*(context: pointer) =
   cr = context
   if ctx == nil: initFonts()
 
-proc setGlass*(on: bool): bool = false
+proc setGlass*(enabled: bool): bool = false
   ## No blur-behind window on Linux.
 
 proc frameOccluded*(): bool = false
 
-proc beginFrame*(bg: Color): bool =
+proc beginFrame*(background: Color): bool =
   if cr == nil: return false
   cairo_set_operator(cr, CairoOperatorSource)
-  cairo_set_source_rgba(cr, bg.r, bg.g, bg.b, bg.a)
+  cairo_set_source_rgba(cr, background.r, background.g, background.b, background.a)
   cairo_paint(cr)
   cairo_set_operator(cr, CairoOperatorOver)
   true
 
 proc endFrame*(): bool = true
 
-proc setColor(c: Color) = cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a)
+proc setColor(color: Color) = cairo_set_source_rgba(cr, color.r, color.g, color.b, color.a)
 
-proc roundPath(r: Box, rad: float32) =
-  let x = r.left.cdouble
-  let y = r.top.cdouble
-  let w = (r.right - r.left).cdouble
-  let h = (r.bottom - r.top).cdouble
-  let rr = min(rad.cdouble, min(w, h) / 2)
+proc roundPath(box: Box, rad: float32) =
+  let x = box.left.cdouble
+  let y = box.top.cdouble
+  let w = (box.right - box.left).cdouble
+  let h = (box.bottom - box.top).cdouble
+  let cornerRadius = min(rad.cdouble, min(w, h) / 2)
   cairo_new_sub_path(cr)
-  cairo_arc(cr, x + w - rr, y + rr, rr, -PI / 2, 0)
-  cairo_arc(cr, x + w - rr, y + h - rr, rr, 0, PI / 2)
-  cairo_arc(cr, x + rr, y + h - rr, rr, PI / 2, PI)
-  cairo_arc(cr, x + rr, y + rr, rr, PI, 3 * PI / 2)
+  cairo_arc(cr, x + w - cornerRadius, y + cornerRadius, cornerRadius, -PI / 2, 0)
+  cairo_arc(cr, x + w - cornerRadius, y + h - cornerRadius, cornerRadius, 0, PI / 2)
+  cairo_arc(cr, x + cornerRadius, y + h - cornerRadius, cornerRadius, PI / 2, PI)
+  cairo_arc(cr, x + cornerRadius, y + cornerRadius, cornerRadius, PI, 3 * PI / 2)
   cairo_close_path(cr)
 
-proc fill*(r: Box, rad: float32, c: Color) =
-  setColor(c)
-  if rad > 0: roundPath(r, rad) else: cairo_rectangle(cr, r.left, r.top, r.right - r.left, r.bottom - r.top)
+proc fill*(box: Box, rad: float32, color: Color) =
+  setColor(color)
+  if rad > 0: roundPath(box, rad) else: cairo_rectangle(cr, box.left, box.top, box.right - box.left, box.bottom - box.top)
   cairo_fill(cr)
 
-proc stroke*(r: Box, rad, width: float32, c: Color) =
-  setColor(c)
+proc stroke*(box: Box, rad, width: float32, color: Color) =
+  setColor(color)
   cairo_set_line_width(cr, width)
-  roundPath(r, rad)
+  roundPath(box, rad)
   cairo_stroke(cr)
 
-proc circlePath(cx, cy, r: float32) =
+proc circlePath(centerX, centerY, radius: float32) =
   cairo_new_path(cr)
-  cairo_arc(cr, cx, cy, r, 0, 2 * PI)
+  cairo_arc(cr, centerX, centerY, radius, 0, 2 * PI)
 
-proc fillCircle*(cx, cy, r: float32, c: Color) =
-  setColor(c)
-  circlePath(cx, cy, r)
+proc fillCircle*(centerX, centerY, r: float32, color: Color) =
+  setColor(color)
+  circlePath(centerX, centerY, r)
   cairo_fill(cr)
 
-proc strokeCircle*(cx, cy, r, width: float32, c: Color) =
-  setColor(c)
+proc strokeCircle*(centerX, centerY, r, width: float32, color: Color) =
+  setColor(color)
   cairo_set_line_width(cr, width)
-  circlePath(cx, cy, r)
+  circlePath(centerX, centerY, r)
   cairo_stroke(cr)
 
-proc line*(x0, y0, x1, y1, width: float32, c: Color) =
-  setColor(c)
+proc line*(x0, y0, x1, y1, width: float32, color: Color) =
+  setColor(color)
   cairo_set_line_width(cr, width)
   cairo_new_path(cr)
   cairo_move_to(cr, x0, y0)
   cairo_line_to(cr, x1, y1)
   cairo_stroke(cr)
 
-proc lines*(pts: openArray[float32], width: float32, c: Color) =
+proc lines*(pts: openArray[float32], width: float32, color: Color) =
   ## Many segments (x0, y0, x1, y1 each) of one width and colour: one path, one stroke.
   if pts.len < 4: return
-  setColor(c)
+  setColor(color)
   cairo_set_line_width(cr, width)
   cairo_new_path(cr)
   for k in 0 ..< pts.len div 4:
@@ -136,36 +136,36 @@ proc lines*(pts: openArray[float32], width: float32, c: Color) =
     cairo_line_to(cr, pts[4 * k + 2], pts[4 * k + 3])
   cairo_stroke(cr)
 
-proc fillPolygon*(pts: openArray[float32], c: Color) =
+proc fillPolygon*(pts: openArray[float32], color: Color) =
   ## Closed polygon of x,y pairs.
   if pts.len < 6: return
-  setColor(c)
+  setColor(color)
   cairo_new_path(cr)
   cairo_move_to(cr, pts[0], pts[1])
   for k in 1 ..< pts.len div 2: cairo_line_to(cr, pts[2 * k], pts[2 * k + 1])
   cairo_close_path(cr)
   cairo_fill(cr)
 
-proc layoutFor(s: string, font: FontId, w, h: float32): Cached =
-  let sp = specs[font]
-  if not sp.wrap:
-    result = plain[font].getOrDefault(s)
+proc layoutFor(text: string, font: FontId, w, h: float32): Cached =
+  let spec = specs[font]
+  if not spec.wrap:
+    result = plain[font].getOrDefault(text)
     if result.layout != nil: return
-  let key = if sp.wrap: $ord(font) & ":" & $int(w) & "x" & $int(h) & ":" & s else: ""
-  if sp.wrap:
+  let key = if spec.wrap: $ord(font) & ":" & $int(w) & "x" & $int(h) & ":" & text else: ""
+  if spec.wrap:
     result = layouts.getOrDefault(key)
     if result.layout != nil: return
   if layouts.len + plain[font].len > 3000:
-    for _, v in layouts.pairs: g_object_unref(v.layout)
+    for _, cached in layouts.pairs: g_object_unref(cached.layout)
     layouts.clear()
-    for f in FontId:
-      for _, v in plain[f].pairs: g_object_unref(v.layout)
-      plain[f].clear()
+    for fontId in FontId:
+      for _, cached in plain[fontId].pairs: g_object_unref(cached.layout)
+      plain[fontId].clear()
   let layout = pango_layout_new(ctx)
   pango_layout_set_font_description(layout, descs[font])
-  pango_layout_set_text(layout, s.cstring, s.len.cint)
-  if sp.wrap:
-    pango_layout_set_alignment(layout, sp.align)
+  pango_layout_set_text(layout, text.cstring, text.len.cint)
+  if spec.wrap:
+    pango_layout_set_alignment(layout, spec.align)
     pango_layout_set_ellipsize(layout, PangoEllipsizeEnd)
     pango_layout_set_width(layout, cint(w * PangoScale))
     pango_layout_set_wrap(layout, PangoWrapWordChar)
@@ -173,32 +173,32 @@ proc layoutFor(s: string, font: FontId, w, h: float32): Cached =
   else:
     pango_layout_set_single_paragraph_mode(layout, TrueC)   # aligned by hand below, clipped to the box like DirectWrite
   pango_cairo_update_layout(cr, layout)
-  var pw, ph: cint
-  pango_layout_get_pixel_size(layout, addr pw, addr ph)
-  result = Cached(layout: layout, w: pw.float32, h: ph.float32)
-  if sp.wrap: layouts[key] = result
-  else: plain[font][s] = result
+  var pixelWidth, pixelHeight: cint
+  pango_layout_get_pixel_size(layout, addr pixelWidth, addr pixelHeight)
+  result = Cached(layout: layout, w: pixelWidth.float32, h: pixelHeight.float32)
+  if spec.wrap: layouts[key] = result
+  else: plain[font][text] = result
 
-proc drawText*(s: string, font: FontId, r: Box, c: Color) =
-  if s.len == 0: return
-  let w = r.right - r.left
-  let h = r.bottom - r.top
+proc drawText*(text: string, font: FontId, box: Box, color: Color) =
+  if text.len == 0: return
+  let w = box.right - box.left
+  let h = box.bottom - box.top
   if w <= 0 or h <= 0: return
-  let cached = layoutFor(s, font, w, h)
-  var x = r.left
+  let cached = layoutFor(text, font, w, h)
+  var x = box.left
   if not specs[font].wrap:
     case specs[font].align
-    of PangoAlignCenter: x = r.left + (w - cached.w) / 2
-    of PangoAlignRight: x = r.right - cached.w
+    of PangoAlignCenter: x = box.left + (w - cached.w) / 2
+    of PangoAlignRight: x = box.right - cached.w
     else: discard
-  setColor(c)
+  setColor(color)
   let fits = not specs[font].wrap and cached.w <= w and cached.h <= h     # nothing to clip: skip save / clip / restore
   if not fits:
     cairo_save(cr)
     cairo_new_path(cr)
-    cairo_rectangle(cr, r.left, r.top, w, h)
+    cairo_rectangle(cr, box.left, box.top, w, h)
     cairo_clip(cr)
-  cairo_move_to(cr, x, r.top)
+  cairo_move_to(cr, x, box.top)
   pango_cairo_update_layout(cr, cached.layout)
   pango_cairo_show_layout(cr, cached.layout)
   if not fits: cairo_restore(cr)

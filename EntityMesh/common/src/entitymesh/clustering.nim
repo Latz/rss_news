@@ -46,63 +46,63 @@ proc detectClusters*(n: int, edges: seq[EdgeInfo], adjStart, adjEdge, adjOther: 
       for q in adjStart[i] ..< adjStart[i + 1]:
         let w = edges[adjEdge[q]].w
         if w < PruneTheta or edges[adjEdge[q]].kind == rkWrote: continue   # a byline is no topic
-        let l = int(label[adjOther[q]])
-        if sum[l] == 0: touched.add int32(l)
-        sum[l] += w
-        if w > peak[l]: peak[l] = w
+        let neighbourLabel = int(label[adjOther[q]])
+        if sum[neighbourLabel] == 0: touched.add int32(neighbourLabel)
+        sum[neighbourLabel] += w
+        if w > peak[neighbourLabel]: peak[neighbourLabel] = w
       if touched.len > 0:
         var best = int(touched[0])
-        for t in 1 ..< touched.len:
-          let l = int(touched[t])
-          if sum[l] > sum[best] or (sum[l] == sum[best] and (peak[l] > peak[best] or (peak[l] == peak[best] and l < best))):
-            best = l
+        for index in 1 ..< touched.len:
+          let neighbourLabel = int(touched[index])
+          if sum[neighbourLabel] > sum[best] or (sum[neighbourLabel] == sum[best] and (peak[neighbourLabel] > peak[best] or (peak[neighbourLabel] == peak[best] and neighbourLabel < best))):
+            best = neighbourLabel
         if best != int(label[i]):
           label[i] = int32(best)
           inc changed
-        for l in touched:
-          sum[l] = 0
-          peak[l] = 0
+        for neighbourLabel in touched:
+          sum[neighbourLabel] = 0
+          peak[neighbourLabel] = 0
     if changed == 0: break
   # dense ids by first appearance (the snapshot is sorted by rank, so cluster 0 holds the strongest node)
   var dense = newSeq[int32](n)
   for i in 0 ..< n: dense[i] = -1
   var count = newSeq[int32]()
   for i in 0 ..< n:
-    let l = int(label[i])
-    if dense[l] < 0:
-      dense[l] = int32(count.len)
+    let nodeLabel = int(label[i])
+    if dense[nodeLabel] < 0:
+      dense[nodeLabel] = int32(count.len)
       count.add 0
-    inc count[dense[l]]
+    inc count[dense[nodeLabel]]
   var keep = newSeq[int32](count.len)                     # old dense id -> final id, -1 = too small
   var k = 0'i32
-  for c in 0 ..< count.len:
-    if count[c] >= minSize:
-      keep[c] = k
+  for cluster in 0 ..< count.len:
+    if count[cluster] >= minSize:
+      keep[cluster] = k
       inc k
-      result.size.add count[c]
-    else: keep[c] = -1
+      result.size.add count[cluster]
+    else: keep[cluster] = -1
   result.key = newSeq[int64](k)
   result.top = newSeq[array[3, int32]](k)
   var topStrength = newSeq[array[3, float32]](k)
-  for c in 0 ..< int(k):
-    result.top[c] = [-1'i32, -1, -1]
-    topStrength[c] = [-1'f32, -1, -1]
+  for cluster in 0 ..< int(k):
+    result.top[cluster] = [-1'i32, -1, -1]
+    topStrength[cluster] = [-1'f32, -1, -1]
   for i in 0 ..< n:
-    let c = keep[dense[label[i]]]
-    result.id[i] = c
-    if c < 0: continue
-    let s = if i < infos.len: infos[i].strength else: 0'f32
+    let cluster = keep[dense[label[i]]]
+    result.id[i] = cluster
+    if cluster < 0: continue
+    let strength = if i < infos.len: infos[i].strength else: 0'f32
     var slot = 3
-    while slot > 0 and s > topStrength[c][slot - 1]: dec slot  # insertion into the sorted top three
+    while slot > 0 and strength > topStrength[cluster][slot - 1]: dec slot  # insertion into the sorted top three
     if slot < 3:
-      for m in countdown(2, slot + 1):
-        topStrength[c][m] = topStrength[c][m - 1]
-        result.top[c][m] = result.top[c][m - 1]
-      topStrength[c][slot] = s
-      result.top[c][slot] = int32(i)
-  for c in 0 ..< int(k):
-    let t = result.top[c][0]
-    result.key[c] = if t >= 0 and int(t) < infos.len: infos[t].id else: int64(c)
+      for slotIndex in countdown(2, slot + 1):
+        topStrength[cluster][slotIndex] = topStrength[cluster][slotIndex - 1]
+        result.top[cluster][slotIndex] = result.top[cluster][slotIndex - 1]
+      topStrength[cluster][slot] = strength
+      result.top[cluster][slot] = int32(i)
+  for cluster in 0 ..< int(k):
+    let index = result.top[cluster][0]
+    result.key[cluster] = if index >= 0 and int(index) < infos.len: infos[index].id else: int64(cluster)
 
 type
   ClusterLink* = object        ## the summed weight of the edges between two different clusters
@@ -114,18 +114,18 @@ proc clusterLinks*(edges: seq[EdgeInfo], cluster: seq[int32], shown: seq[bool], 
   ## Edges between two shown nodes of different clusters, of a relation kind that is switched on and at least `minW`
   ## strong, summed per cluster pair; strongest first (ties: smaller ids). Used for the collapsed overview.
   var sums = initTable[int64, float32]()
-  for e in edges:
-    let a = int(e.a)
-    let b = int(e.b)
-    if a >= cluster.len or b >= cluster.len or e.w < minW or not relOn[e.kind]: continue
-    if (shown.len > 0 and (not shown[a] or not shown[b])): continue
-    var ca = cluster[a]
-    var cb = cluster[b]
-    if ca < 0 or cb < 0 or ca == cb: continue
-    if ca > cb: swap(ca, cb)
-    sums.mgetOrPut((int64(ca) shl 32) or int64(cb), 0'f32) += e.w
+  for edge in edges:
+    let fromNode = int(edge.a)
+    let toNode = int(edge.b)
+    if fromNode >= cluster.len or toNode >= cluster.len or edge.w < minW or not relOn[edge.kind]: continue
+    if (shown.len > 0 and (not shown[fromNode] or not shown[toNode])): continue
+    var fromCluster = cluster[fromNode]
+    var toCluster = cluster[toNode]
+    if fromCluster < 0 or toCluster < 0 or fromCluster == toCluster: continue
+    if fromCluster > toCluster: swap(fromCluster, toCluster)
+    sums.mgetOrPut((int64(fromCluster) shl 32) or int64(toCluster), 0'f32) += edge.w
   for k, w in sums:
     result.add ClusterLink(a: int32(k shr 32), b: int32(k and 0xFFFFFFFF'i64), w: w)
   result.sort(proc (x, y: ClusterLink): int =
-    let c = cmp(y.w, x.w)
-    if c != 0: c elif x.a != y.a: cmp(x.a, y.a) else: cmp(x.b, y.b))
+    let clusterIndex = cmp(y.w, x.w)
+    if clusterIndex != 0: clusterIndex elif x.a != y.a: cmp(x.a, y.a) else: cmp(x.b, y.b))

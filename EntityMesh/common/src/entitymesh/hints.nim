@@ -8,7 +8,7 @@ const
   NovelTop* = 300              ## a "big" entity is among the strongest this many of the snapshot
   MergeScan = 3000             ## duplicates are looked for among the strongest this many
 
-proc pairKey*(a, b: int64): int64 = (min(a, b) shl 32) or max(a, b)
+proc pairKey*(first, second: int64): int64 = (min(first, second) shl 32) or max(first, second)
 
 proc novelLinks*(nodes: openArray[NodeInfo], edges: openArray[EdgeInfo], since: int64, top = NovelTop,
                  limit = 15): seq[int32] =
@@ -16,34 +16,34 @@ proc novelLinks*(nodes: openArray[NodeInfo], edges: openArray[EdgeInfo], since: 
   ## than `since`: they were never named together before. Bylines do not count. Strongest pair first (by the weaker
   ## of the two). Returns edge indices.
   var found: seq[(float32, int32)]
-  for ei, e in edges:
-    if int(e.a) >= top or int(e.b) >= top or e.first < since or e.kind == rkWrote: continue
-    if int(e.a) >= nodes.len or int(e.b) >= nodes.len: continue
-    if nodes[e.a].kind == etAuthor or nodes[e.b].kind == etAuthor: continue
-    found.add (min(nodes[e.a].strength, nodes[e.b].strength), int32(ei))
+  for ei, edge in edges:
+    if int(edge.a) >= top or int(edge.b) >= top or edge.first < since or edge.kind == rkWrote: continue
+    if int(edge.a) >= nodes.len or int(edge.b) >= nodes.len: continue
+    if nodes[edge.a].kind == etAuthor or nodes[edge.b].kind == etAuthor: continue
+    found.add (min(nodes[edge.a].strength, nodes[edge.b].strength), int32(ei))
   found.sort(proc (x, y: (float32, int32)): int =
-    let c = cmp(y[0], x[0])
-    if c != 0: c else: cmp(x[1], y[1]))
+    let order = cmp(y[0], x[0])
+    if order != 0: order else: cmp(x[1], y[1]))
   for k in 0 ..< min(limit, found.len): result.add found[k][1]
 
 proc normKey*(name: string): string =
   ## A spelling-tolerant key: folded (listview.foldName), German / English transliterations made equal (w/v, z/s, k/c,
   ## j/y, ph/f: "Wladimir" = "Vladimir", "Selenskyj" = "Zelenskyy"), hyphens and dots dropped, doubled letters single.
-  let f = foldName(name)
+  let folded = foldName(name)
   var i = 0
-  while i < f.len:
-    var c = f[i]
-    if c == 'p' and i + 1 < f.len and f[i + 1] == 'h':
-      c = 'f'
+  while i < folded.len:
+    var order = folded[i]
+    if order == 'p' and i + 1 < folded.len and folded[i + 1] == 'h':
+      order = 'f'
       inc i
-    case c
-    of '-', '.', '\'': c = '\0'
-    of 'w': c = 'v'
-    of 'z': c = 's'
-    of 'k': c = 'c'
-    of 'j': c = 'y'
+    case order
+    of '-', '.', '\'': order = '\0'
+    of 'w': order = 'v'
+    of 'z': order = 's'
+    of 'k': order = 'c'
+    of 'j': order = 'y'
     else: discard
-    if c != '\0' and (result.len == 0 or result[^1] != c): result.add c
+    if order != '\0' and (result.len == 0 or result[^1] != order): result.add order
     inc i
 
 proc sharedNeighbours(i, j: int, adjStart, adjOther: openArray[int32]): int =
@@ -72,10 +72,10 @@ proc mergeHints*(nodes: seq[NodeInfo], adjStart, adjOther: seq[int32], dismissed
     keys[i] = normKey(nodes[i].name)
     if keys[i].len < 3: continue
     byKey.mgetOrPut(keys[i], @[]).add i
-    let sp = nodes[i].name.rfind(' ')
+    let space = nodes[i].name.rfind(' ')
     let first = unicode.toLower(nodes[i].name.split(' ')[0])
-    if nodes[i].kind == etPerson and sp > 0 and first in firstNames:   # "Champions League" is no person
-      bySurname.mgetOrPut(normKey(nodes[i].name[sp + 1 .. ^1]), @[]).add i
+    if nodes[i].kind == etPerson and space > 0 and first in firstNames:   # "Champions League" is no person
+      bySurname.mgetOrPut(normKey(nodes[i].name[space + 1 .. ^1]), @[]).add i
   var dropped = initHashSet[int]()
   var found: seq[tuple[keep, drop: int, reason: string]]
   proc offer(keep, drop: int, reason: string) =
@@ -100,21 +100,21 @@ proc mergeHints*(nodes: seq[NodeInfo], adjStart, adjOther: seq[int32], dismissed
     var bestJ = -1
     for (k, genitive) in forms:
       for j in bySurname.getOrDefault(k):
-        let s = sharedNeighbours(i, j, adjStart, adjOther)
-        if s > best:
+        let shared = sharedNeighbours(i, j, adjStart, adjOther)
+        if shared > best:
           second = best
-          best = s
+          best = shared
           bestJ = j
-        elif s > second: second = s
+        elif shared > second: second = shared
       if genitive:
         for j in byKey.getOrDefault(k):
           if j != i and ' ' notin nodes[j].name and sharedNeighbours(i, j, adjStart, adjOther) >= 1:
             offer(j, i, "genitive")
     if bestJ >= 0 and best >= 2 and best > 2 * second: offer(bestJ, i, "surname")
   found.sort(proc (x, y: (int, int, string)): int =
-    let c = cmp(nodes[y[1]].mentions, nodes[x[1]].mentions)
-    if c != 0: c else: cmp(nodes[x[1]].id, nodes[y[1]].id))
-  for f in found:
+    let order = cmp(nodes[y[1]].mentions, nodes[x[1]].mentions)
+    if order != 0: order else: cmp(nodes[x[1]].id, nodes[y[1]].id))
+  for folded in found:
     if result.len >= limit: break
-    result.add MergeHint(keep: nodes[f.keep].id, drop: nodes[f.drop].id, keepName: nodes[f.keep].name,
-                         dropName: nodes[f.drop].name, reason: f.reason)
+    result.add MergeHint(keep: nodes[folded.keep].id, drop: nodes[folded.drop].id, keepName: nodes[folded.keep].name,
+                         dropName: nodes[folded.drop].name, reason: folded.reason)

@@ -56,16 +56,16 @@ proc parseFeeds(path: string): seq[FeedCfg] =
   try:
     let root = parseJson(readFile(path))
     if root.kind == JObject and root.hasKey("feeds") and root["feeds"].kind == JArray:
-      for f in root["feeds"]:
-        if f.kind != JObject: continue
-        let url = f{"url"}.getStr()
+      for feed in root["feeds"]:
+        if feed.kind != JObject: continue
+        let url = feed{"url"}.getStr()
         if url.len > 0:
-          result.add FeedCfg(url: url, name: f{"name"}.getStr(), enabled: f{"enabled"}.getBool(true))
+          result.add FeedCfg(url: url, name: feed{"name"}.getStr(), enabled: feed{"enabled"}.getBool(true))
   except CatchableError: discard
 
 proc saveFeeds*(feeds: seq[FeedCfg]) =
   var arr = newJArray()
-  for f in feeds: arr.add %*{"url": f.url, "name": f.name, "enabled": f.enabled}
+  for feed in feeds: arr.add %*{"url": feed.url, "name": feed.name, "enabled": feed.enabled}
   try: writeFileAtomic(dataFile("feeds.json"), (%*{"feeds": arr}).pretty)
   except CatchableError: discard
 
@@ -100,8 +100,8 @@ proc loadSettings*(): Settings =
     result.maxAgeDays = clamp(root{"maxAgeDays"}.getInt(result.maxAgeDays), 1, 60)
     if root{"feedDaemon"}.getStr() == "never": result.useDaemon = false
     result.glass = root{"glass"}.getBool(true)
-    let ga = root{"glassAlpha"}.getFloat(-1)
-    result.glassAlpha = if ga < 0: -1.0 else: clamp(ga, 0.25, 1.0)
+    let glassAlpha = root{"glassAlpha"}.getFloat(-1)
+    result.glassAlpha = if glassAlpha < 0: -1.0 else: clamp(glassAlpha, 0.25, 1.0)
     result.theme = case root{"theme"}.getStr()
                    of "light": 1
                    of "dark": 2
@@ -109,9 +109,9 @@ proc loadSettings*(): Settings =
     result.seenUntil = max(0'i64, int64(root{"seenUntil"}.getBiggestInt(0)))
     if root{"types"} != nil and root{"types"}.kind == JArray:
       result.viewSaved = true
-      for t in root{"types"}: result.types.add t.getStr()
+      for entityType in root{"types"}: result.types.add entityType.getStr()
       if root{"relations"} != nil and root{"relations"}.kind == JArray:
-        for r in root{"relations"}: result.rels.add r.getStr()
+        for relation in root{"relations"}: result.rels.add relation.getStr()
       result.listRise = root{"listOrder"}.getStr() == "rise"
     return
   except CatchableError: discard
@@ -150,25 +150,25 @@ proc aiDefaultModel*(provider: string): string =
 proc loadAi*(): AiCfg =
   result = AiCfg(provider: "anthropic", endpoint: aiDefaultEndpoint("anthropic"), model: "")
   try:
-    let a = parseJson(readFile(dataFile("settings.json"))){"ai"}
-    if a.isNil or a.kind != JObject: return
-    result.enabled = a{"enabled"}.getBool(false)
-    let p = a{"provider"}.getStr()
-    if p in AiProviders: result.provider = p
-    result.endpoint = a{"endpoint"}.getStr(aiDefaultEndpoint(result.provider))
-    result.model = a{"model"}.getStr(aiDefaultModel(result.provider))
-    result.apiKey = unprotect(a{"key"}.getStr())
+    let aiNode = parseJson(readFile(dataFile("settings.json"))){"ai"}
+    if aiNode.isNil or aiNode.kind != JObject: return
+    result.enabled = aiNode{"enabled"}.getBool(false)
+    let provider = aiNode{"provider"}.getStr()
+    if provider in AiProviders: result.provider = provider
+    result.endpoint = aiNode{"endpoint"}.getStr(aiDefaultEndpoint(result.provider))
+    result.model = aiNode{"model"}.getStr(aiDefaultModel(result.provider))
+    result.apiKey = unprotect(aiNode{"key"}.getStr())
   except CatchableError: discard
 
-proc saveAi*(c: AiCfg) =
+proc saveAi*(config: AiCfg) =
   ## Writes only the "ai" key into settings.json, whatever else it holds.
   var root = newJObject()
   try:
     let old = parseJson(readFile(dataFile("settings.json")))
     if old.kind == JObject: root = old
   except CatchableError: discard
-  root["ai"] = %*{"enabled": c.enabled, "provider": c.provider, "endpoint": c.endpoint, "model": c.model,
-                  "key": protect(c.apiKey)}
+  root["ai"] = %*{"enabled": config.enabled, "provider": config.provider, "endpoint": config.endpoint, "model": config.model,
+                  "key": protect(config.apiKey)}
   try: writeFileAtomic(dataFile("settings.json"), root.pretty)
   except CatchableError: discard
 
@@ -177,7 +177,7 @@ proc loadAiModels*(provider: string): seq[string] =
   try:
     let list = parseJson(readFile(dataFile("settings.json"))){"aiModels"}{provider}
     if not list.isNil and list.kind == JArray:
-      for m in list: result.add m.getStr()
+      for model in list: result.add model.getStr()
   except CatchableError: discard
 
 proc saveAiModels*(provider: string, models: seq[string]) =
@@ -216,14 +216,14 @@ proc saveView*(types, rels: seq[string], rise: bool) =
   try: writeFileAtomic(dataFile("settings.json"), root.pretty)
   except CatchableError: discard
 
-proc saveSeenUntil*(t: int64) =
+proc saveSeenUntil*(timestamp: int64) =
   ## Writes only the "seenUntil" key into settings.json, whatever else it holds.
   var root = newJObject()
   try:
     let old = parseJson(readFile(dataFile("settings.json")))
     if old.kind == JObject: root = old
   except CatchableError: discard
-  root["seenUntil"] = %t
+  root["seenUntil"] = %timestamp
   try: writeFileAtomic(dataFile("settings.json"), root.pretty)
   except CatchableError: discard
 

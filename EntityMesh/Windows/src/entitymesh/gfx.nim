@@ -17,7 +17,7 @@ var
   layouts: Table[(string, FontId, int32, int32), (Com, int)]   # shaped texts by (text, font, box size): layout, last frame
   frameNo = 0
 
-proc toD(c: Color): D2DColor = D2DColor(r: c.r, g: c.g, b: c.b, a: c.a)
+proc toD(color: Color): D2DColor = D2DColor(r: color.r, g: color.g, b: color.b, a: color.a)
 proc toR(r: Box): D2DRect = D2DRect(left: r.left, top: r.top, right: r.right, bottom: r.bottom)
 
 proc gfxInit*(): bool =
@@ -42,10 +42,10 @@ proc releaseTarget() =
   br = nil
 
 proc createTarget*(): bool =
-  var rc: RECT
-  GetClientRect(gHwnd, addr rc)
-  pxW = max(1, rc.right)
-  pxH = max(1, rc.bottom)
+  var rect: RECT
+  GetClientRect(gHwnd, addr rect)
+  pxW = max(1, rect.right)
+  pxH = max(1, rect.bottom)
   if not wingpu.initGpu(gpu, gHwnd, pxW, pxH, [wingpu.rgbColor(0xFFFFFF)]): return false
   # the device context has the vtable of a render target: the d2d.nim drawing procs work on it unchanged
   rt = cast[Com](gpu.deviceContext)
@@ -67,11 +67,11 @@ proc gfxSetDpi*() =
 
 proc frameOccluded*(): bool = occluded
 
-proc setGlass*(on: bool): bool =
+proc setGlass*(enabled: bool): bool =
   ## Blur-behind on/off; true if the DWM accepted it.
-  enableBlurBehind(gHwnd, on)
+  enableBlurBehind(gHwnd, enabled)
 
-proc beginFrame*(bg: Color): bool =
+proc beginFrame*(background: Color): bool =
   if rt == nil and not createTarget(): return false
   if not wingpu.resizeGpu(gpu, pxW, pxH):
     releaseTarget()
@@ -87,62 +87,62 @@ proc beginFrame*(bg: Color): bool =
       release(layouts[k][0])
       layouts.del k
   wingpu.beginFrame(gpu)
-  clear(rt, toD(bg))
+  clear(rt, toD(background))
   true
 
 proc endFrame*(): bool =
   ## False: the device was lost or the target must be rebuilt; it is recreated by the next frame.
-  let hr = wingpu.endDrawFrame(gpu)
-  if hr < 0:
+  let presentResult = wingpu.endDrawFrame(gpu)
+  if presentResult < 0:
     releaseTarget()
     return false
   lap(6)                                              # ENTITYMESH_TRACE: the Direct2D flush apart from the vsync wait
-  let ph = wingpu.presentFrame(gpu)                   # paced to the display
-  occluded = ph == wingpu.Occluded
-  if ph < 0:
+  let pixelHeight = wingpu.presentFrame(gpu)                   # paced to the display
+  occluded = pixelHeight == wingpu.Occluded
+  if pixelHeight < 0:
     releaseTarget()
     return false
   true
 
-proc fill*(r: Box, rad: float32, c: Color) =
-  br.setColor(toD(c))
+proc fill*(r: Box, rad: float32, color: Color) =
+  br.setColor(toD(color))
   if rad > 0: fillRound(rt, toR(r), rad, br) else: fillRect(rt, toR(r), br)
 
-proc stroke*(r: Box, rad, width: float32, c: Color) =
-  br.setColor(toD(c))
+proc stroke*(r: Box, rad, width: float32, color: Color) =
+  br.setColor(toD(color))
   strokeRound(rt, toR(r), rad, width, br)
 
-proc fillCircle*(cx, cy, r: float32, c: Color) =
-  br.setColor(toD(c))
-  fillEllipse(rt, cx, cy, r, br)
+proc fillCircle*(centerX, centerY, r: float32, color: Color) =
+  br.setColor(toD(color))
+  fillEllipse(rt, centerX, centerY, r, br)
 
-proc strokeCircle*(cx, cy, r, width: float32, c: Color) =
-  br.setColor(toD(c))
-  strokeEllipse(rt, cx, cy, r, width, br)
+proc strokeCircle*(centerX, centerY, r, width: float32, color: Color) =
+  br.setColor(toD(color))
+  strokeEllipse(rt, centerX, centerY, r, width, br)
 
-proc line*(x0, y0, x1, y1, width: float32, c: Color) =
-  br.setColor(toD(c))
+proc line*(x0, y0, x1, y1, width: float32, color: Color) =
+  br.setColor(toD(color))
   drawLine(rt, x0, y0, x1, y1, width, br)
 
-proc lines*(pts: openArray[float32], width: float32, c: Color) =
+proc lines*(pts: openArray[float32], width: float32, color: Color) =
   ## Many segments (x0, y0, x1, y1 each) of one width and colour.
-  br.setColor(toD(c))
+  br.setColor(toD(color))
   for k in 0 ..< pts.len div 4: drawLine(rt, pts[4 * k], pts[4 * k + 1], pts[4 * k + 2], pts[4 * k + 3], width, br)
 
-proc fillPolygon*(pts: openArray[float32], c: Color) =
+proc fillPolygon*(pts: openArray[float32], color: Color) =
   ## Closed polygon of x,y pairs.
-  br.setColor(toD(c))
+  br.setColor(toD(color))
   d2d.fillPolygon(rt, pts, br)
 
-proc drawText*(s: string, font: FontId, r: Box, c: Color) =
+proc drawText*(text: string, font: FontId, r: Box, color: Color) =
   ## A text is shaped once (IDWriteTextLayout) and drawn from the cache while it stays on screen: DrawText would let
   ## DirectWrite lay it out again on every call, about 50 us per label.
-  if s.len == 0: return
-  br.setColor(toD(c))
+  if text.len == 0: return
+  br.setColor(toD(color))
   let w = r.right - r.left
   let h = r.bottom - r.top
   if w <= 0 or h <= 0: return
-  let key = (s, font, int32(w * 4), int32(h * 4))
+  let key = (text, font, int32(w * 4), int32(h * 4))
   var lay: Com
   layouts.withValue(key, v):
     v[1] = frameNo
@@ -151,9 +151,9 @@ proc drawText*(s: string, font: FontId, r: Box, c: Color) =
     if layouts.len >= 8000:                           # a burst of one-off texts: start over
       for v in layouts.values: release(v[0])
       layouts.clear()
-    lay = createTextLayout(dwF, s, fonts[font], float32(key[2]) / 4, float32(key[3]) / 4)
+    lay = createTextLayout(dwF, text, fonts[font], float32(key[2]) / 4, float32(key[3]) / 4)
     if lay == nil:
-      d2d.drawText(rt, s, fonts[font], toR(r), br)
+      d2d.drawText(rt, text, fonts[font], toR(r), br)
       return
     layouts[key] = (lay, frameNo)
   drawTextLayout(rt, r.left, r.top, lay, br)
@@ -181,13 +181,13 @@ proc comCreate(clsid: ptr GUID, outer: pointer, ctx: uint32, iid: ptr GUID, o: p
   {.stdcall, dynlib: "ole32.dll", importc: "CoCreateInstance".}
 
 proc releaseImages() =
-  for e in images.values:
-    release(e.brush); release(e.bmp)
+  for entry in images.values:
+    release(entry.brush); release(entry.bmp)
   images.clear()
 
 proc imageHas*(key: string): bool = key in images
 
-proc decodeFile(path: string, pw, ph: int): tuple[w, h: int, px: seq[byte]] =
+proc decodeFile(path: string, pixelWidth, pixelHeight: int): tuple[w, h: int, px: seq[byte]] =
   ## Decodes and scales (Fant) so that the picture covers pw x ph pixels, as premultiplied BGRA; w == 0 on any failure.
   discard comInit(nil, 2'u32)
   var factory, decoder, frame, scaler, conv: Com
@@ -203,25 +203,25 @@ proc decodeFile(path: string, pw, ph: int): tuple[w, h: int, px: seq[byte]] =
       factory, cast[pointer](addr wide[0]), nil, 0x80000000'u32, 0, addr decoder) < 0: return
   # IWICBitmapDecoder::GetFrame (13)
   if cast[proc(s: Com, i: uint32, o: ptr Com): HRESULT {.stdcall.}](decoder.vtbl[13])(decoder, 0, addr frame) < 0: return
-  var sw, sh: uint32
+  var sourceWidth, sourceHeight: uint32
   # IWICBitmapSource::GetSize (3)
-  if cast[proc(s: Com, w, h: ptr uint32): HRESULT {.stdcall.}](frame.vtbl[3])(frame, addr sw, addr sh) < 0 or sw == 0 or sh == 0: return
-  let scale = max(pw.float / sw.float, ph.float / sh.float)
-  let dw = max(int(ceil(sw.float * scale)), pw)
-  let dh = max(int(ceil(sh.float * scale)), ph)
+  if cast[proc(s: Com, w, h: ptr uint32): HRESULT {.stdcall.}](frame.vtbl[3])(frame, addr sourceWidth, addr sourceHeight) < 0 or sourceWidth == 0 or sourceHeight == 0: return
+  let scale = max(pixelWidth.float / sourceWidth.float, pixelHeight.float / sourceHeight.float)
+  let decodedWidth = max(int(ceil(sourceWidth.float * scale)), pixelWidth)
+  let decodedHeight = max(int(ceil(sourceHeight.float * scale)), pixelHeight)
   # IWICImagingFactory::CreateBitmapScaler (11), IWICBitmapScaler::Initialize (8; 3 = Fant)
   if cast[proc(s: Com, o: ptr Com): HRESULT {.stdcall.}](factory.vtbl[11])(factory, addr scaler) < 0: return
   if cast[proc(s: Com, src: Com, w, h: uint32, mode: uint32): HRESULT {.stdcall.}](scaler.vtbl[8])(
-      scaler, frame, dw.uint32, dh.uint32, 3) < 0: return
+      scaler, frame, decodedWidth.uint32, decodedHeight.uint32, 3) < 0: return
   # IWICImagingFactory::CreateFormatConverter (10), IWICFormatConverter::Initialize (8)
   if cast[proc(s: Com, o: ptr Com): HRESULT {.stdcall.}](factory.vtbl[10])(factory, addr conv) < 0: return
   if cast[proc(s: Com, src: Com, f: ptr GUID, dither: uint32, pal: pointer, alpha: float64, ptype: uint32): HRESULT {.stdcall.}](
       conv.vtbl[8])(conv, scaler, addr fmt, 0, nil, 0.0, 0) < 0: return
-  var px = newSeq[byte](dw * dh * 4)
+  var pixels = newSeq[byte](decodedWidth * decodedHeight * 4)
   # IWICBitmapSource::CopyPixels (7)
   if cast[proc(s: Com, r: pointer, stride, size: uint32, buf: pointer): HRESULT {.stdcall.}](conv.vtbl[7])(
-      conv, nil, (dw * 4).uint32, px.len.uint32, addr px[0]) < 0: return
-  (dw, dh, px)
+      conv, nil, (decodedWidth * 4).uint32, pixels.len.uint32, addr pixels[0]) < 0: return
+  (decodedWidth, decodedHeight, pixels)
 
 proc imageLoad*(key, path: string, boxW, boxH: float32): bool =
   ## Decodes the file for a box of boxW x boxH DIPs and uploads it. False when the file is no picture.
@@ -233,31 +233,31 @@ proc imageLoad*(key, path: string, boxW, boxH: float32): bool =
       break
     release(images[drop].brush); release(images[drop].bmp)
     images.del(drop)
-  let pw = max(1, int(boxW * gScale + 0.5))
-  let ph = max(1, int(boxH * gScale + 0.5))
-  let d = decodeFile(path, pw, ph)
-  if d.w == 0: return false
+  let pixelWidth = max(1, int(boxW * gScale + 0.5))
+  let pixelHeight = max(1, int(boxH * gScale + 0.5))
+  let decoded = decodeFile(path, pixelWidth, pixelHeight)
+  if decoded.w == 0: return false
   var props = WicBitmapProps(format: 87, alphaMode: 1, dpiX: 96 * gScale, dpiY: 96 * gScale)   # one pixel = 1 / gScale DIP
-  var e: ImgEntry
+  var entry: ImgEntry
   # ID2D1RenderTarget::CreateBitmap (4)
   if cast[proc(s: Com, size: WicSizeU, data: pointer, pitch: uint32, p: ptr WicBitmapProps, o: ptr Com): HRESULT {.stdcall.}](
-      rt.vtbl[4])(rt, WicSizeU(w: d.w.uint32, h: d.h.uint32), unsafeAddr d.px[0], (d.w * 4).uint32, addr props, addr e.bmp) < 0: return false
-  var bp = WicBrushProps(extendX: 0, extendY: 0, interp: 1)
+      rt.vtbl[4])(rt, WicSizeU(w: decoded.w.uint32, h: decoded.h.uint32), unsafeAddr decoded.px[0], (decoded.w * 4).uint32, addr props, addr entry.bmp) < 0: return false
+  var brushProps = WicBrushProps(extendX: 0, extendY: 0, interp: 1)
   # ID2D1RenderTarget::CreateBitmapBrush (7)
   if cast[proc(s: Com, bmp: Com, p: ptr WicBrushProps, bp2: pointer, o: ptr Com): HRESULT {.stdcall.}](rt.vtbl[7])(
-      rt, e.bmp, addr bp, nil, addr e.brush) < 0:
-    release(e.bmp)
+      rt, entry.bmp, addr brushProps, nil, addr entry.brush) < 0:
+    release(entry.bmp)
     return false
-  e.cropX = float32(d.w - pw) / 2 / gScale
-  e.cropY = float32(d.h - ph) / 2 / gScale
-  images[key] = e
+  entry.cropX = float32(decoded.w - pixelWidth) / 2 / gScale
+  entry.cropY = float32(decoded.h - pixelHeight) / 2 / gScale
+  images[key] = entry
   true
 
 proc imageDraw*(key: string, x, y, w, h, rad, alpha: float32) =
   ## The picture centre-cropped into the rounded box (x, y, w, h).
   if key notin images: return
-  let e = images[key]
-  setBrushOpacity(e.brush, alpha)
-  setTransform(rt, x - e.cropX, y - e.cropY)               # the brush starts at the origin of the transformed space
-  fillRound(rt, D2DRect(left: e.cropX, top: e.cropY, right: e.cropX + w, bottom: e.cropY + h), rad, e.brush)
+  let entry = images[key]
+  setBrushOpacity(entry.brush, alpha)
+  setTransform(rt, x - entry.cropX, y - entry.cropY)               # the brush starts at the origin of the transformed space
+  fillRound(rt, D2DRect(left: entry.cropX, top: entry.cropY, right: entry.cropX + w, bottom: entry.cropY + h), rad, entry.brush)
   setTransform(rt, 0, 0)

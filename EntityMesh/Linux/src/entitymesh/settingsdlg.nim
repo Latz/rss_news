@@ -24,19 +24,19 @@ var
 const providerLabels = ["Anthropic (Claude)", "OpenAI-compatible", "Google Gemini", "Mistral"]
 
 proc text(entry: pointer): string =
-  let t = gtk_editable_get_text(entry)
-  if t != nil: $t else: ""
+  let caption = gtk_editable_get_text(entry)
+  if caption != nil: $caption else: ""
 
-proc label(t: string): pointer =
-  result = gtk_label_new(t.cstring)
+proc label(text: string): pointer =
+  result = gtk_label_new(text.cstring)
   gtk_label_set_xalign(result, 0)
 
-proc setMessage(t: string) =
-  gtk_label_set_text(resultLabel, t.cstring)
+proc setMessage(text: string) =
+  gtk_label_set_text(resultLabel, text.cstring)
   gtk_widget_remove_css_class(resultLabel, "error")
   gtk_widget_remove_css_class(resultLabel, "success")
-  if t.startsWith("OK"): gtk_widget_add_css_class(resultLabel, "success")
-  elif t.startsWith("Failed"): gtk_widget_add_css_class(resultLabel, "error")
+  if text.startsWith("OK"): gtk_widget_add_css_class(resultLabel, "success")
+  elif text.startsWith("Failed"): gtk_widget_add_css_class(resultLabel, "error")
 
 proc providerOf(): string = AiProviders[min(AiProviders.high, int(gtk_drop_down_get_selected(providerDrop)))]
 
@@ -49,7 +49,7 @@ proc fillModels(models: seq[string]) =
   switching = true
   modelNames = models
   var arr = newSeq[cstring](models.len + 1)
-  for i, m in models: arr[i] = m.cstring
+  for i, model in models: arr[i] = model.cstring
   let list = gtk_string_list_new(addr arr[0])
   gtk_drop_down_set_model(modelDrop, list)
   gtk_drop_down_set_selected(modelDrop, InvalidPosition.cuint)
@@ -69,9 +69,9 @@ proc testDone(data: pointer): gboolean {.cdecl.} =
   gtk_widget_set_sensitive(testButton, TrueC)
   FalseC
 
-proc testMain(c: AiCfg) {.thread.} =
+proc testMain(config: AiCfg) {.thread.} =
   {.cast(gcsafe).}:
-    (testMsg, testModels) = testConnection(c)
+    (testMsg, testModels) = testConnection(config)
     discard g_idle_add(testDone, nil)
 
 proc testClicked(button, data: pointer) {.cdecl.} =
@@ -87,14 +87,14 @@ proc testClicked(button, data: pointer) {.cdecl.} =
 proc providerChanged(drop, pspec, data: pointer) {.cdecl.} =
   if switching or dlg == nil: return
   # a provider switch swaps the endpoint only while it still holds the other one's default
-  let p = providerOf()
-  let ep = text(endpointEntry).strip()
-  var epDefault = ep.len == 0
-  for q in AiProviders:
-    if ep == aiDefaultEndpoint(q): epDefault = true
-  if epDefault: gtk_editable_set_text(endpointEntry, aiDefaultEndpoint(p).cstring)
+  let provider = providerOf()
+  let endpoint = text(endpointEntry).strip()
+  var epDefault = endpoint.len == 0
+  for providerKind in AiProviders:
+    if endpoint == aiDefaultEndpoint(providerKind): epDefault = true
+  if epDefault: gtk_editable_set_text(endpointEntry, aiDefaultEndpoint(provider).cstring)
   gtk_editable_set_text(modelEntry, "")                      # a model of the other provider is of no use
-  fillModels(loadAiModels(p))
+  fillModels(loadAiModels(provider))
   setMessage("")
 
 proc modelPicked(drop, pspec, data: pointer) {.cdecl.} =
@@ -109,12 +109,12 @@ proc closeDialog(ok: bool) =
   if dlg == nil: return
   var cfg = currentCfg()
   if cfg.endpoint.len == 0: cfg.endpoint = aiDefaultEndpoint(cfg.provider)
-  let d = dlg
-  let cb = finished
+  let dialog = dlg
+  let callback = finished
   dlg = nil
   finished = nil
-  gtk_window_destroy(d)
-  if cb != nil: cb(ok, cfg, keptFeeds)
+  gtk_window_destroy(dialog)
+  if callback != nil: callback(ok, cfg, keptFeeds)
 
 proc okClicked(button, data: pointer) {.cdecl.} = closeDialog(true)
 proc cancelClicked(button, data: pointer) {.cdecl.} = closeDialog(false)
@@ -147,7 +147,7 @@ proc showSettings*(cur: AiCfg, feeds: seq[FeedCfg], done: Done) =
   gtk_widget_set_margin_bottom(grid, 8)
 
   var labels = newSeq[cstring](providerLabels.len + 1)
-  for i, p in providerLabels: labels[i] = p.cstring
+  for i, provider in providerLabels: labels[i] = provider.cstring
   providerDrop = gtk_drop_down_new_from_strings(addr labels[0])
   gtk_drop_down_set_selected(providerDrop, cuint(max(0, AiProviders.find(cur.provider))))
   gtk_widget_set_hexpand(providerDrop, TrueC)

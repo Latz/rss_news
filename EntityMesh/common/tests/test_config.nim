@@ -13,9 +13,9 @@ proc reset() =
 suite "settings":
   test "defaults when there is no file; the first load writes one":
     reset()
-    let s = loadSettings()
-    check s.glass and s.glassAlpha < 0
-    check s.refreshMinutes == 15 and s.maxAgeDays == 30 and s.useDaemon
+    let settings = loadSettings()
+    check settings.glass and settings.glassAlpha < 0
+    check settings.refreshMinutes == 15 and settings.maxAgeDays == 30 and settings.useDaemon
     check fileExists(dir / "settings.json")
 
   test "glass keys round-trip and leave the other keys alone":
@@ -24,29 +24,29 @@ suite "settings":
     saveGlass(false, 0.5)
     let raw = parseJson(readFile(dir / "settings.json"))
     check raw["feedDaemon"].getStr == "never" and raw["refreshMinutes"].getInt == 5
-    let s = loadSettings()
-    check not s.glass and abs(s.glassAlpha - 0.5) < 1e-9
-    check not s.useDaemon and s.refreshMinutes == 5
+    let settings = loadSettings()
+    check not settings.glass and abs(settings.glassAlpha - 0.5) < 1e-9
+    check not settings.useDaemon and settings.refreshMinutes == 5
 
   test "seenUntil round-trips and leaves the other keys alone":
     reset()
     check loadSettings().seenUntil == 0
     saveTheme(2)
     saveSeenUntil(1_800_000_000)
-    let s = loadSettings()
-    check s.seenUntil == 1_800_000_000 and s.theme == 2
+    let settings = loadSettings()
+    check settings.seenUntil == 1_800_000_000 and settings.theme == 2
 
   test "the view (types, relations, list order) round-trips; without it the defaults apply":
     reset()
     check not loadSettings().viewSaved
     saveView(@["ORG", "AUTHOR"], @["COOPERATION"], true)
     saveSeenUntil(5)
-    let s = loadSettings()
-    check s.viewSaved and s.types == @["ORG", "AUTHOR"] and s.rels == @["COOPERATION"] and s.listRise
-    check s.seenUntil == 5
+    let settings = loadSettings()
+    check settings.viewSaved and settings.types == @["ORG", "AUTHOR"] and settings.rels == @["COOPERATION"] and settings.listRise
+    check settings.seenUntil == 5
     saveView(@[], @[], false)
-    let e = loadSettings()
-    check e.viewSaved and e.types.len == 0 and not e.listRise   # everything switched off is a choice, too
+    let emptySettings = loadSettings()
+    check emptySettings.viewSaved and emptySettings.types.len == 0 and not emptySettings.listRise   # everything switched off is a choice, too
 
   test "out-of-range or odd values are clamped / ignored":
     reset()
@@ -55,8 +55,8 @@ suite "settings":
     saveGlass(true, 0.01)
     check loadSettings().glassAlpha == 0.25
     writeFile(dir / "settings.json", "not json")
-    let s = loadSettings()
-    check s.glass and s.glassAlpha < 0
+    let settings = loadSettings()
+    check settings.glass and settings.glassAlpha < 0
     writeFile(dir / "settings.json", """{"glassAlpha": -3, "glass": "yes"}""")
     check loadSettings().glassAlpha < 0
   removeDir(dir)
@@ -70,6 +70,6 @@ suite "ai models":
     saveAi(AiCfg(enabled: true, provider: "mistral", endpoint: "https://x", model: "b-small", apiKey: "k"))
     check loadAiModels("mistral") == @["a-large", "b-small"]
     check loadAiModels("gemini").len == 0
-    let c = loadAi()
-    check c.model == "b-small" and c.apiKey == "k" and c.enabled
+    let ai = loadAi()
+    check ai.model == "b-small" and ai.apiKey == "k" and ai.enabled
     removeDir(dir)

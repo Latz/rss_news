@@ -80,17 +80,17 @@ proc kick*(g: var Graph, heat = 1'f32) =
 
 proc setRadii*(g: var Graph, zoom: float32) =
   ## Node discs have a screen size that grows slower than the zoom; `radius` is in world units for picking.
-  let sq = sqrt(zoom)
+  let zoomRoot = sqrt(zoom)
   g.maxR = 0
   for i in 0 ..< g.n:
-    let r = clamp(g.baseR[i] * sq, 3'f32, 46'f32) / zoom
+    let r = clamp(g.baseR[i] * zoomRoot, 3'f32, 46'f32) / zoom
     g.radius[i] = r
     g.maxR = max(g.maxR, r)
 
-proc buildAdjacency(g: var Graph, s: Snapshot) =
+proc buildAdjacency(g: var Graph, snapshot: Snapshot) =
   ## The worker brings the adjacency along; without it (tests, other callers) it is built here.
-  if s.adjStart.len == g.n + 1 and s.adjEdge.len == g.edges.len * 2:
-    g.adjStart = s.adjStart; g.adjEdge = s.adjEdge; g.adjOther = s.adjOther
+  if snapshot.adjStart.len == g.n + 1 and snapshot.adjEdge.len == g.edges.len * 2:
+    g.adjStart = snapshot.adjStart; g.adjEdge = snapshot.adjEdge; g.adjOther = snapshot.adjOther
   else:
     (g.adjStart, g.adjEdge, g.adjOther) = model.buildAdjacency(g.n, g.edges)
 
@@ -98,8 +98,8 @@ iterator incident*(g: Graph, i: int): int =
   ## Indices of the edges of node i.
   for q in g.adjStart[i] ..< g.adjStart[i + 1]: yield int(g.adjEdge[q])
 
-proc other*(e: EdgeInfo, i: int): int =
-  if int(e.a) == i: int(e.b) else: int(e.a)
+proc other*(edge: EdgeInfo, i: int): int =
+  if int(edge.a) == i: int(edge.b) else: int(edge.a)
 
 proc sunflower(i: int, k: float32): (float32, float32) =
   let a = float32(i) * 2.3999632'f32
@@ -142,28 +142,28 @@ proc placeSatellites(g: var Graph) =
       (g.offX[s], g.offY[s]) = sunflower(g.simN + lone, g.k)
       inc lone
       continue
-    let c = float32(count[a])
+    let edgeCount = float32(count[a])
     inc count[a]
-    let ang = c * 2.3999632'f32 + float32(a) * 0.7'f32
-    let r = g.k * (0.5'f32 + 0.25'f32 * sqrt(c))
+    let ang = edgeCount * 2.3999632'f32 + float32(a) * 0.7'f32
+    let r = g.k * (0.5'f32 + 0.25'f32 * sqrt(edgeCount))
     g.offX[s] = cos(ang) * r
     g.offY[s] = sin(ang) * r
   g.syncSatellites()
 
-proc setSnapshot*(g: var Graph, s: Snapshot) =
+proc setSnapshot*(g: var Graph, snapshot: Snapshot) =
   ## Replaces the graph; nodes that were there before keep their position, new ones start next to a neighbour.
   var old = initTable[int64, (float32, float32)]()
   for i in 0 ..< g.n: old[g.info[i].id] = (g.x[i], g.y[i])
   for id, pos in g.seed:
     if id notin old: old[id] = pos
   g.seed.clear()
-  g.n = s.nodes.len
+  g.n = snapshot.nodes.len
   g.simN = min(g.n, max(simNodes, 1))
-  g.info = s.nodes
-  g.edges = s.edges
-  g.asOf = s.asOf
-  if s.cluster.len == g.n:
-    g.cluster = s.cluster; g.clusterKey = s.clusterKey; g.clusterTop = s.clusterTop
+  g.info = snapshot.nodes
+  g.edges = snapshot.edges
+  g.asOf = snapshot.asOf
+  if snapshot.cluster.len == g.n:
+    g.cluster = snapshot.cluster; g.clusterKey = snapshot.clusterKey; g.clusterTop = snapshot.clusterTop
   else:                                                    # a snapshot without clustering (tests): no clusters
     g.cluster = newSeq[int32](g.n)
     for c in g.cluster.mitems: c = -1
@@ -187,7 +187,7 @@ proc setSnapshot*(g: var Graph, s: Snapshot) =
     if g.info[i].id in old:
       (g.x[i], g.y[i]) = old[g.info[i].id]
       known[i] = true
-  g.buildAdjacency(s)
+  g.buildAdjacency(snapshot)
   g.mass = newSeq[float32](g.n)
   for i in 0 ..< g.n: g.mass[i] = 1 + MassPerEdge * float32(g.adjStart[i + 1] - g.adjStart[i])
   var anyKnown = false
@@ -220,11 +220,11 @@ proc setSnapshot*(g: var Graph, s: Snapshot) =
     if known[i]: inc kept
   g.kick(if kept > 0 and kept * 2 >= g.simN: 0.3'f32 else: 1'f32)
 
-proc edgeWeight*(g: Graph, e: EdgeInfo, now: int64): float32 =
+proc edgeWeight*(g: Graph, edge: EdgeInfo, now: int64): float32 =
   ## W_eff of the edge at `now` (the snapshot holds it at asOf; exponential decay is composable).
-  e.w * decay(float64(now - g.asOf))
+  edge.w * decay(float64(now - g.asOf))
 
-proc edgeAlive*(g: Graph, e: EdgeInfo, now: int64): bool = g.edgeWeight(e, now) >= PruneTheta
+proc edgeAlive*(g: Graph, edge: EdgeInfo, now: int64): bool = g.edgeWeight(edge, now) >= PruneTheta
 
 proc ensureTree*(g: var Graph) =
   if g.treeDirty or g.treeStale:
@@ -242,18 +242,18 @@ proc tick*(g: var Graph, now: int64): bool =
   g.ensureTree()
   let k2 = g.k * g.k
   repulseAll(g.tree, g.simN, g.x, g.y, g.fx, g.fy, k2, Theta, g.k * Reach, Gravity)
-  for e in g.edges:
-    let w = e.w * scale
+  for edge in g.edges:
+    let w = edge.w * scale
     if w < PruneTheta: continue
-    let a = int(e.a)
-    let b = int(e.b)
-    if a >= g.simN or b >= g.simN: continue
-    let dx = g.x[b] - g.x[a]
-    let dy = g.y[b] - g.y[a]
+    let a = int(edge.a)
+    let toNode = int(edge.b)
+    if a >= g.simN or toNode >= g.simN: continue
+    let dx = g.x[toNode] - g.x[a]
+    let dy = g.y[toNode] - g.y[a]
     let d = max(sqrt(dx * dx + dy * dy), 0.01'f32)
-    let f = d / g.k * normWeight(w)                    # (d^2 / k * W) / d: the unit vector is dx/d
-    g.fx[a] += dx * f; g.fy[a] += dy * f
-    g.fx[b] -= dx * f; g.fy[b] -= dy * f
+    let force = d / g.k * normWeight(w)                    # (d^2 / k * W) / d: the unit vector is dx/d
+    g.fx[a] += dx * force; g.fy[a] += dy * force
+    g.fx[toNode] -= dx * force; g.fy[toNode] -= dy * force
   let maxV = g.temp
   var ke = 0'f32
   var moving = 0
@@ -267,9 +267,9 @@ proc tick*(g: var Graph, now: int64): bool =
     g.pfy[i] = g.fy[i]
     var vx = (g.vx[i] + g.fx[i] * TimeStep / g.mass[i]) * Damping * calm
     var vy = (g.vy[i] + g.fy[i] * TimeStep / g.mass[i]) * Damping * calm
-    let sp = sqrt(vx * vx + vy * vy)
-    if sp > maxV:
-      vx *= maxV / sp; vy *= maxV / sp
+    let speed = sqrt(vx * vx + vy * vy)
+    if speed > maxV:
+      vx *= maxV / speed; vy *= maxV / speed
     g.vx[i] = vx; g.vy[i] = vy
     g.x[i] += vx; g.y[i] += vy
     ke += vx * vx + vy * vy

@@ -15,10 +15,10 @@ suite "list view":
 
   test "prefix matches before substring matches, filtered nodes stay out":
     let (info, low) = mk(@["Angela Merz", "Merz", "Friedrich Merz", "Scholz"], @[3'i32, 9, 5, 1])
-    let r = buildRows(info, low, [true, true, false, true], "merz")
-    check r.rows == @[1'i32, 0]                         # "Merz" starts with it, "Angela Merz" contains it
-    check r.maxMentions == 9
-    check not r.hidden
+    let rows = buildRows(info, low, [true, true, false, true], "merz")
+    check rows.rows == @[1'i32, 0]                         # "Merz" starts with it, "Angela Merz" contains it
+    check rows.maxMentions == 9
+    check not rows.hidden
 
   test "no query: every shown node in order":
     let (info, low) = mk(@["A", "B", "C"], @[1'i32, 2, 3])
@@ -26,14 +26,14 @@ suite "list view":
 
   test "a match hidden by a filter is reported":
     let (info, low) = mk(@["Berlin", "Bonn"], @[1'i32, 4])
-    let r = buildRows(info, low, [true, false], "bonn")
-    check r.rows.len == 0
-    check r.hidden
+    let rows = buildRows(info, low, [true, false], "bonn")
+    check rows.rows.len == 0
+    check rows.hidden
     check not buildRows(info, low, [true, false], "xyz").hidden
 
   test "rising order: only entities rising by RiseListed, steepest first, ties keep the ranking":
     var (info, low) = mk(@["A", "B", "C", "D"], @[9'i32, 5, 3, 1])
-    for i, r in [1.5'f32, 1.2, 4, 1.5]: info[i].rise = r
+    for i, riser in [1.5'f32, 1.2, 4, 1.5]: info[i].rise = riser
     check buildRows(info, low, [true, true, true, true], "", loRise).rows == @[2'i32, 0, 3]
     check buildRows(info, low, [true, true, false, true], "", loRise).rows == @[0'i32, 3]
     check buildRows(info, low, [true, true, true, true], "", loRank).rows == @[0'i32, 1, 2, 3]

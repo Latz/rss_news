@@ -4,13 +4,13 @@ import std/strutils
 import winim/lean
 import winim/inc/wincrypt
 
-proc protect*(s: string): string =
-  if s.len == 0: return ""
-  var inp = DATA_BLOB(cbData: DWORD(s.len), pbData: cast[ptr BYTE](unsafeAddr s[0]))
+proc protect*(text: string): string =
+  if text.len == 0: return ""
+  var inp = DATA_BLOB(cbData: DWORD(text.len), pbData: cast[ptr BYTE](unsafeAddr text[0]))
   var outp: DATA_BLOB
   if CryptProtectData(addr inp, nil, nil, nil, nil, 0, addr outp) == 0: return ""
-  let p = cast[ptr UncheckedArray[byte]](outp.pbData)
-  for i in 0 ..< int(outp.cbData): result.add toHex(int(p[i]), 2)
+  let bytes = cast[ptr UncheckedArray[byte]](outp.pbData)
+  for i in 0 ..< int(outp.cbData): result.add toHex(int(bytes[i]), 2)
   discard LocalFree(cast[HANDLE](outp.pbData))
 
 proc unprotect*(hex: string): string =

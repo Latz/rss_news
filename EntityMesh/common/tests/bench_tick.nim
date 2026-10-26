@@ -7,9 +7,9 @@ import entitymesh/[store, model, graph]
 template timeit(label: string, reps: int, body: untyped) =
   var best = high(float)
   for _ in 0 ..< reps:
-    let t0 = epochTime()
+    let started = epochTime()
     body
-    best = min(best, epochTime() - t0)
+    best = min(best, epochTime() - started)
   echo label.alignLeft(34), formatFloat(best * 1000, ffDecimal, 3), " ms"      # the fastest repetition: robust against a busy machine
 
 import entitymesh/parrepulse

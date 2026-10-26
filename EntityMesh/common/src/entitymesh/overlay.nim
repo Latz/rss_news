@@ -20,15 +20,15 @@ type
     hop*: int                    ## index into the hops (the article to open)
     hasArticle*: bool
 
-proc wrap*(s: string, maxRunes, maxLines: int): seq[string] =
+proc wrap*(text: string, maxRunes, maxLines: int): seq[string] =
   ## Greedy word wrap; what does not fit in maxLines is cut with an ellipsis.
   var line = ""
   var lineLen = 0
   var truncated = false
-  for word in strutils.split(s, ' '):
+  for word in strutils.split(text, ' '):
     if word.len == 0: continue
-    let wl = word.runeLen
-    if lineLen > 0 and lineLen + 1 + wl > maxRunes:
+    let wordLength = word.runeLen
+    if lineLen > 0 and lineLen + 1 + wordLength > maxRunes:
       result.add line
       line = ""; lineLen = 0
       if result.len == maxLines:
@@ -38,7 +38,7 @@ proc wrap*(s: string, maxRunes, maxLines: int): seq[string] =
       line.add ' '
       inc lineLen
     var w = word
-    if wl > maxRunes:                                      # a single word longer than a line
+    if wordLength > maxRunes:                                      # a single word longer than a line
       w = word.runeSubStr(0, maxRunes - 1) & "…"
     line.add w
     lineLen += w.runeLen
@@ -53,14 +53,14 @@ proc layoutChain*(names: seq[string], hops: seq[Headline], counts: seq[int32], a
   let maxRunes = max(8, int((width - 2 * CardPad - 6) / CharW))
   var y = 0'f32
   for k in 0 ..< hops.len:
-    var c = Card(y: y, hop: k, hasArticle: hops[k].title.len > 0)
-    c.head = (if k + 1 < names.len: names[k] & "  →  " & names[k + 1] else: names[k])
-    if c.hasArticle:
-      c.title = wrap(hops[k].title, maxRunes, TitleLines)
-      c.meta = hops[k].domain & (if ageText.len > k: " · " & ageText[k] else: "")
-      if k < counts.len and counts[k] > 1: c.meta.add " · +" & $(counts[k] - 1) & " more"
+    var card = Card(y: y, hop: k, hasArticle: hops[k].title.len > 0)
+    card.head = (if k + 1 < names.len: names[k] & "  →  " & names[k + 1] else: names[k])
+    if card.hasArticle:
+      card.title = wrap(hops[k].title, maxRunes, TitleLines)
+      card.meta = hops[k].domain & (if ageText.len > k: " · " & ageText[k] else: "")
+      if k < counts.len and counts[k] > 1: card.meta.add " · +" & $(counts[k] - 1) & " more"
     else:
-      c.title = @["no article found for this link"]
-    c.h = CardPad * 2 + HeadH + LineH * float32(c.title.len) + LineH
-    y += c.h + CardGap
-    result.add c
+      card.title = @["no article found for this link"]
+    card.h = CardPad * 2 + HeadH + LineH * float32(card.title.len) + LineH
+    y += card.h + CardGap
+    result.add card

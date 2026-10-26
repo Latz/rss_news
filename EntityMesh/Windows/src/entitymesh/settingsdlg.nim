@@ -52,14 +52,14 @@ proc currentCfg(): AiCfg =
         model: fromBuffer(gModel).strip(), apiKey: fromBuffer(gKey).strip())
 
 proc rowsOf(feeds: seq[FeedCfg]): seq[FeedRow] =
-  for f in feeds: result.add FeedRow(url: f.url, name: f.name, enabled: f.enabled)
+  for feed in feeds: result.add FeedRow(url: feed.url, name: feed.name, enabled: feed.enabled)
 
 proc feedsOf(rows: seq[FeedRow]): seq[FeedCfg] =
-  for r in rows: result.add FeedCfg(url: r.url, name: r.name, enabled: r.enabled)
+  for row in rows: result.add FeedCfg(url: row.url, name: row.name, enabled: row.enabled)
 
-proc testMain(c: AiCfg) {.thread.} =
+proc testMain(config: AiCfg) {.thread.} =
   {.cast(gcsafe).}:
-    (gTestMsg, gTestModels) = testConnection(c)
+    (gTestMsg, gTestModels) = testConnection(config)
     gTestState.store(2)
 
 proc startTest() =
@@ -82,19 +82,19 @@ proc collectTest() =
 proc providerChanged() =
   ## A provider switch swaps the endpoint only while it still holds a provider's default; the model of the other provider
   ## is of no use.
-  let p = providerName()
-  let ep = fromBuffer(gEndpoint).strip()
-  var epDefault = ep.len == 0
-  for q in AiProviders:
-    if ep == aiDefaultEndpoint(q): epDefault = true
-  if epDefault: gEndpoint = toBuffer(aiDefaultEndpoint(p), 512)
-  gModels = loadAiModels(p)
+  let provider = providerName()
+  let endpoint = fromBuffer(gEndpoint).strip()
+  var epDefault = endpoint.len == 0
+  for providerKind in AiProviders:
+    if endpoint == aiDefaultEndpoint(providerKind): epDefault = true
+  if epDefault: gEndpoint = toBuffer(aiDefaultEndpoint(provider), 512)
+  gModels = loadAiModels(provider)
   gModel = toBuffer("", 512)
   gTestResult = ""
 
-proc label(t: string, y: float32) =
+proc label(text: string, y: float32) =
   cursor(14, y + 5)
-  imguilite.text(t)
+  imguilite.text(text)
 
 proc drawAiTab(dialog: GlassDialog) =
   if gTestState.load() == 2: collectTest()
@@ -207,7 +207,7 @@ proc showSettings*(cur: AiCfg, feeds: seq[FeedCfg], done: Done) =
   gModels = loadAiModels(cur.provider)
   gTestResult = ""
   gTestState.store(0)
-  let st = loadSettings()
+  let settings = loadSettings()
   var spec = initSettingsSpec("Settings", ClientWidth, ClientHeight)
   spec.blocksOwner = true
   spec.feeds = rowsOf(feeds)
@@ -216,8 +216,8 @@ proc showSettings*(cur: AiCfg, feeds: seq[FeedCfg], done: Done) =
   spec.tabs = @[SettingsTab(id: "ai", title: "AI", draw: drawAiTab),
                 SettingsTab(id: "theme", title: "Theme", draw: drawThemeTab),
                 SettingsTab(id: "about", title: "About", draw: drawAboutTab)]
-  spec.idleStatus = (if st.useDaemon: "Fetching: feed daemon when running, else built-in" else: "Fetching: built-in only") &
-                    " · every " & $st.refreshMinutes & " min · articles up to " & $st.maxAgeDays & " days old"
+  spec.idleStatus = (if settings.useDaemon: "Fetching: feed daemon when running, else built-in" else: "Fetching: built-in only") &
+                    " · every " & $settings.refreshMinutes & " min · articles up to " & $settings.maxAgeDays & " days old"
   spec.onOk = okPressed
   spec.onClosed = proc (accepted: bool) = closed()
   gWindow = openSettingsWindow(gHwnd, spec)

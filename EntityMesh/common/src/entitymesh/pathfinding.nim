@@ -26,10 +26,10 @@ proc heapPush(h: var seq[(float32, int32)], item: (float32, int32)) =
   h.add item
   var i = h.len - 1
   while i > 0:
-    let p = (i - 1) shr 1
-    if h[p][0] <= h[i][0]: break
-    swap(h[p], h[i])
-    i = p
+    let parent = (i - 1) shr 1
+    if h[parent][0] <= h[i][0]: break
+    swap(h[parent], h[i])
+    i = parent
 
 proc heapPop(h: var seq[(float32, int32)]): (float32, int32) =
   result = h[0]
@@ -38,60 +38,60 @@ proc heapPop(h: var seq[(float32, int32)]): (float32, int32) =
   h[0] = last
   var i = 0
   while true:
-    let l = 2 * i + 1
-    if l >= h.len: break
-    var m = l
-    if l + 1 < h.len and h[l + 1][0] < h[l][0]: m = l + 1
-    if h[i][0] <= h[m][0]: break
-    swap(h[i], h[m])
-    i = m
+    let left = 2 * i + 1
+    if left >= h.len: break
+    var smallest = left
+    if left + 1 < h.len and h[left + 1][0] < h[left][0]: smallest = left + 1
+    if h[i][0] <= h[smallest][0]: break
+    swap(h[i], h[smallest])
+    i = smallest
 
 proc edgeCost*(w: float32): float32 =
   ## Cost of an edge of effective weight w: 1 (strong) .. 3 (faint).
   1'f32 + 2'f32 * (1'f32 - min(1'f32, w / StrongWeight))
 
-proc find*(pf: var PathFinder, n: int, adjStart, adjEdge, adjOther: seq[int32], edges: seq[EdgeInfo], decay: float32,
+proc find*(finder: var PathFinder, n: int, adjStart, adjEdge, adjOther: seq[int32], edges: seq[EdgeInfo], decay: float32,
            src, dst: int, allowed: openArray[bool] = [], maxHops = MaxHops): PathResult =
   ## `decay` scales the snapshot's edge weights to now (model.decay); edges below PruneTheta are dead. Intermediate nodes
   ## must be `allowed` (empty = all), source and target need not be.
   if src < 0 or dst < 0 or src >= n or dst >= n or src == dst or adjStart.len != n + 1: return
-  if pf.dist.len < n:
-    pf.dist.setLen(n); pf.prev.setLen(n); pf.prevEdge.setLen(n); pf.stamp.setLen(n)
-  inc pf.epoch
-  if pf.epoch == 0:                                       # wrapped around: forget everything once
-    for s in pf.stamp.mitems: s = 0
-    pf.epoch = 1
-  pf.heap.setLen(0)
-  pf.dist[src] = 0; pf.stamp[src] = pf.epoch; pf.prev[src] = -1
-  pf.heap.heapPush (0'f32, int32(src))
+  if finder.dist.len < n:
+    finder.dist.setLen(n); finder.prev.setLen(n); finder.prevEdge.setLen(n); finder.stamp.setLen(n)
+  inc finder.epoch
+  if finder.epoch == 0:                                       # wrapped around: forget everything once
+    for stamp in finder.stamp.mitems: stamp = 0
+    finder.epoch = 1
+  finder.heap.setLen(0)
+  finder.dist[src] = 0; finder.stamp[src] = finder.epoch; finder.prev[src] = -1
+  finder.heap.heapPush (0'f32, int32(src))
   var found = false
-  while pf.heap.len > 0:
-    let (d, u32) = pf.heap.heapPop()
-    let u = int(u32)
-    if d > pf.dist[u]: continue                           # an outdated queue entry
-    if u == dst:
+  while finder.heap.len > 0:
+    let (distance, u32) = finder.heap.heapPop()
+    let node = int(u32)
+    if distance > finder.dist[node]: continue                           # an outdated queue entry
+    if node == dst:
       found = true
       break
-    for q in adjStart[u] ..< adjStart[u + 1]:
-      let v = int(adjOther[q])
-      if v != dst and allowed.len == n and not allowed[v]: continue
+    for q in adjStart[node] ..< adjStart[node + 1]:
+      let neighbour = int(adjOther[q])
+      if neighbour != dst and allowed.len == n and not allowed[neighbour]: continue
       let ei = adjEdge[q]
       let w = edges[ei].w * decay
       if w < PruneTheta: continue
-      var c = d + edgeCost(w)
-      if v != dst and adjStart[v + 1] - adjStart[v] > HubDegree: c += 1
-      if pf.stamp[v] != pf.epoch or c < pf.dist[v]:
-        pf.stamp[v] = pf.epoch
-        pf.dist[v] = c
-        pf.prev[v] = int32(u)
-        pf.prevEdge[v] = ei
-        pf.heap.heapPush (c, int32(v))
+      var cost = distance + edgeCost(w)
+      if neighbour != dst and adjStart[neighbour + 1] - adjStart[neighbour] > HubDegree: cost += 1
+      if finder.stamp[neighbour] != finder.epoch or cost < finder.dist[neighbour]:
+        finder.stamp[neighbour] = finder.epoch
+        finder.dist[neighbour] = cost
+        finder.prev[neighbour] = int32(node)
+        finder.prevEdge[neighbour] = ei
+        finder.heap.heapPush (cost, int32(neighbour))
   if not found: return
-  var v = dst
-  while v != src:
-    result.nodes.add int32(v)
-    result.edges.add pf.prevEdge[v]
-    v = int(pf.prev[v])
+  var neighbour = dst
+  while neighbour != src:
+    result.nodes.add int32(neighbour)
+    result.edges.add finder.prevEdge[neighbour]
+    neighbour = int(finder.prev[neighbour])
   result.nodes.add int32(src)
   if result.edges.len > maxHops:
     result = PathResult()
@@ -106,4 +106,4 @@ proc find*(pf: var PathFinder, n: int, adjStart, adjEdge, adjOther: seq[int32], 
   while i < j:
     swap(result.edges[i], result.edges[j])
     inc i; dec j
-  result.cost = pf.dist[dst]
+  result.cost = finder.dist[dst]

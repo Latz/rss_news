@@ -148,30 +148,30 @@ const
   typeNames*: array[EntityType, string] = ["ORG", "PERSON", "LOC", "TECH", "LAW", "AUTHOR"]
   relNames*: array[RelKind, string] = ["CO_OCCURRENCE", "COOPERATION", "ACQUISITION", "CRITICIZES", "WRITES_ABOUT"]
 
-proc parseType*(s: string): EntityType =
-  for t in EntityType:
-    if typeNames[t] == s: return t
+proc parseType*(text: string): EntityType =
+  for entityType in EntityType:
+    if typeNames[entityType] == text: return entityType
   etOrg
 
-proc parseRel*(s: string): RelKind =
-  for r in RelKind:
-    if relNames[r] == s: return r
+proc parseRel*(text: string): RelKind =
+  for relation in RelKind:
+    if relNames[relation] == text: return relation
   rkCo
 
 proc buildAdjacency*(n: int, edges: seq[EdgeInfo]): tuple[start, edge, other: seq[int32]] =
   ## CSR adjacency: the edges of node i are edge[start[i] ..< start[i+1]], the node at their other end is in `other`.
   result.start = newSeq[int32](n + 1)
-  for e in edges:
-    inc result.start[e.a + 1]
-    inc result.start[e.b + 1]
+  for relationEdge in edges:
+    inc result.start[relationEdge.a + 1]
+    inc result.start[relationEdge.b + 1]
   for i in 0 ..< n: result.start[i + 1] += result.start[i]
   result.edge = newSeq[int32](edges.len * 2)
   result.other = newSeq[int32](edges.len * 2)
   var fill = result.start
-  for ei, e in edges:
-    result.edge[fill[e.a]] = int32(ei)
-    result.other[fill[e.a]] = e.b
-    inc fill[e.a]
-    result.edge[fill[e.b]] = int32(ei)
-    result.other[fill[e.b]] = e.a
-    inc fill[e.b]
+  for ei, relationEdge in edges:
+    result.edge[fill[relationEdge.a]] = int32(ei)
+    result.other[fill[relationEdge.a]] = relationEdge.b
+    inc fill[relationEdge.a]
+    result.edge[fill[relationEdge.b]] = int32(ei)
+    result.other[fill[relationEdge.b]] = relationEdge.a
+    inc fill[relationEdge.b]

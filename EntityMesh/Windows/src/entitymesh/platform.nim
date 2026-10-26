@@ -21,7 +21,7 @@ proc postUi*() =
   ## Callable from any thread.
   discard PostMessageW(gHwnd, WM_NEW_DATA, 0, 0)
 
-proc setTimer*(id, ms: int) = discard SetTimer(gHwnd, UINT_PTR(id), UINT(ms), nil)   ## one shot: the window code kills it when it fires
+proc setTimer*(id, milliseconds: int) = discard SetTimer(gHwnd, UINT_PTR(id), UINT(milliseconds), nil)   ## one shot: the window code kills it when it fires
 proc killTimer*(id: int) = discard KillTimer(gHwnd, UINT_PTR(id))
 
 proc requestRedraw*() = InvalidateRect(gHwnd, nil, FALSE)
@@ -31,7 +31,7 @@ var
   gSetTheme*: proc (mode: int) {.nimcall.}           ## changes and saves it
   gIsDark*: proc (): bool {.nimcall.}                ## the theme in effect
 
-proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, sz: DWORD): HRESULT
+proc DwmSetWindowAttribute(h: HWND, a: DWORD, p: pointer, size: DWORD): HRESULT
   {.stdcall, dynlib: "dwmapi.dll", importc.}
 proc setTitleDark*(dark: bool) =
   ## The caption bar of the window follows the theme in effect (DWMWA_USE_IMMERSIVE_DARK_MODE).
@@ -39,9 +39,9 @@ proc setTitleDark*(dark: bool) =
   discard DwmSetWindowAttribute(gHwnd, 20, addr flag, 4)
 
 var gHand*: bool                                   ## the pointing-hand cursor is wanted (WM_SETCURSOR keeps it)
-proc setHandCursor*(on: bool) =
-  gHand = on
-  discard SetCursor(LoadCursorW(0, if on: IDC_HAND else: IDC_ARROW))
+proc setHandCursor*(hand: bool) =
+  gHand = hand
+  discard SetCursor(LoadCursorW(0, if hand: IDC_HAND else: IDC_ARROW))
 
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):   # feed data is untrusted: never ShellExecute other schemes
@@ -49,8 +49,8 @@ proc openUrl*(url: string) =
 
 proc requestAttention*() =
   ## The taskbar button flashes until the window comes to the front (nothing while it is in front).
-  var fi = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: gHwnd, dwFlags: FLASHW_TRAY or FLASHW_TIMERNOFG)
-  discard FlashWindowEx(addr fi)
+  var flashInfo = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: gHwnd, dwFlags: FLASHW_TRAY or FLASHW_TIMERNOFG)
+  discard FlashWindowEx(addr flashInfo)
 
 proc trimMemory*() =
   ## The layout sleeps: hand the pages that are not needed while idle back to the system.
@@ -65,32 +65,32 @@ proc watchDir*(dir: string) =
   if dir.len == 0 or not dirExists(dir): return
   dirWatch = FindFirstChangeNotificationW(newWideCString(dir), FALSE, FILE_NOTIFY_CHANGE_LAST_WRITE or FILE_NOTIFY_CHANGE_SIZE)
 
-proc workerSleep*(ms: int, push: int): WakeKind =
+proc workerSleep*(milliseconds: int, push: int): WakeKind =
   ## Sleeps until woken, the watched folder changes, the daemon's delivery event (`push` <> 0) signals or `ms` passed.
-  var hs: array[3, HANDLE]
-  var ks: array[3, WakeKind]
+  var handles: array[3, HANDLE]
+  var kinds: array[3, WakeKind]
   var n = 1
-  hs[0] = wakeEvent
-  ks[0] = wkOther
+  handles[0] = wakeEvent
+  kinds[0] = wkOther
   if dirWatch != INVALID_HANDLE_VALUE:
-    hs[n] = dirWatch
-    ks[n] = wkDir
+    handles[n] = dirWatch
+    kinds[n] = wkDir
     inc n
   if push != 0:
-    hs[n] = cast[HANDLE](push)
-    ks[n] = wkPush
+    handles[n] = cast[HANDLE](push)
+    kinds[n] = wkPush
     inc n
-  let which = WaitForMultipleObjects(DWORD(n), addr hs[0], FALSE, DWORD(ms))
+  let which = WaitForMultipleObjects(DWORD(n), addr handles[0], FALSE, DWORD(milliseconds))
   if which >= WAIT_OBJECT_0 and which < WAIT_OBJECT_0 + DWORD(n):
-    result = ks[int(which - WAIT_OBJECT_0)]
+    result = kinds[int(which - WAIT_OBJECT_0)]
     if result == wkDir: discard FindNextChangeNotification(dirWatch)
   else: result = wkOther
 
-proc workerSettle*(ms: int) =
+proc workerSettle*(milliseconds: int) =
   ## Sleeps `ms` or until a command wakes the worker.
-  discard WaitForSingleObject(wakeEvent, DWORD(ms))
+  discard WaitForSingleObject(wakeEvent, DWORD(milliseconds))
 
-proc backendPush*(b: FeedBackend): int = int(b.wakeHandle())
+proc backendPush*(feedBackend: FeedBackend): int = int(feedBackend.wakeHandle())
 
-proc inboxMode*(a: AutoBackend): bool = a.daemonBackend.isRemote
+proc inboxMode*(autoBackend: AutoBackend): bool = autoBackend.daemonBackend.isRemote
   ## An external daemon delivers its articles with the call; the local one writes into feeds.db.

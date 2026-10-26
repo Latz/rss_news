@@ -30,8 +30,8 @@ var
 proc setTitleDark*(dark: bool) = discard           ## GTK draws no caption of its own here
 
 var gSetHand*: proc (on: bool) {.nimcall.}         ## switches the pointer cursor of the drawing area
-proc setHandCursor*(on: bool) =
-  if gSetHand != nil: gSetHand(on)
+proc setHandCursor*(hand: bool) =
+  if gSetHand != nil: gSetHand(hand)
 
 # ---- UI thread ----------------------------------------------------------------------------------
 proc uiCallback(data: pointer): gboolean {.cdecl.} =
@@ -54,10 +54,10 @@ proc timerCallback(data: pointer): gboolean {.cdecl.} =
   if gTimerHandler != nil: gTimerHandler(id)
   FalseC
 
-proc setTimer*(id, ms: int) =
+proc setTimer*(id, milliseconds: int) =
   ## One shot; setting it again restarts it.
   killTimer(id)
-  timers[id] = g_timeout_add(ms.cuint, timerCallback, cast[pointer](id))
+  timers[id] = g_timeout_add(milliseconds.cuint, timerCallback, cast[pointer](id))
 
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):   # feed data is untrusted: never launch other schemes
@@ -72,45 +72,45 @@ proc trimMemory*() =
 # ---- ingest worker ------------------------------------------------------------------------------
 proc workerInit*() =
   if pipe(wakePipe) == 0:
-    for fd in wakePipe:
-      discard fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) or O_NONBLOCK)
+    for descriptor in wakePipe:
+      discard fcntl(descriptor, F_SETFL, fcntl(descriptor, F_GETFL) or O_NONBLOCK)
 
 proc workerWake*() =
   ## From any thread: the worker has something to do.
-  var b = 1'u8
-  discard write(wakePipe[1], addr b, 1)
+  var flag = 1'u8
+  discard write(wakePipe[1], addr flag, 1)
 
-proc drain(fd: cint) =
+proc drain(descriptor: cint) =
   var buf: array[256, byte]
-  while read(fd, addr buf[0], buf.len) > 0: discard
+  while read(descriptor, addr buf[0], buf.len) > 0: discard
 
 proc watchDir*(dir: string) =
   ## Worker thread: from now on a change of a file in `dir` ends workerSleep with wkDir.
   if dir.len == 0 or not dirExists(dir): return
-  let fd = inotify_init1(O_NONBLOCK)
-  if fd < 0: return
-  if inotify_add_watch(fd, dir.cstring, IN_MODIFY or IN_CREATE or IN_MOVED_TO) < 0:
-    discard close(fd)
+  let descriptor = inotify_init1(O_NONBLOCK)
+  if descriptor < 0: return
+  if inotify_add_watch(descriptor, dir.cstring, IN_MODIFY or IN_CREATE or IN_MOVED_TO) < 0:
+    discard close(descriptor)
     return
-  watchFd = fd
+  watchFd = descriptor
 
-proc workerSleep*(ms: int, push: int): WakeKind =
+proc workerSleep*(milliseconds: int, push: int): WakeKind =
   ## Sleeps until woken, the watched folder changes or `ms` passed. The Linux daemon has no delivery event (push = 0).
   var fds = [TPollfd(fd: wakePipe[0], events: POLLIN), TPollfd(fd: watchFd, events: POLLIN)]
-  discard poll(addr fds[0], if watchFd >= 0: 2 else: 1, ms.cint)
+  discard poll(addr fds[0], if watchFd >= 0: 2 else: 1, milliseconds.cint)
   drain(wakePipe[0])
   if watchFd >= 0 and (fds[1].revents and POLLIN) != 0:
     drain(watchFd)
     return wkDir
   wkOther
 
-proc workerSettle*(ms: int) =
+proc workerSettle*(milliseconds: int) =
   ## Sleeps `ms` or until a command wakes the worker.
   var fds = [TPollfd(fd: wakePipe[0], events: POLLIN)]
-  discard poll(addr fds[0], 1, ms.cint)
+  discard poll(addr fds[0], 1, milliseconds.cint)
   drain(wakePipe[0])
 
-proc backendPush*(b: FeedBackend): int = 0
+proc backendPush*(feedBackend: FeedBackend): int = 0
 
-proc inboxMode*(a: AutoBackend): bool = true
+proc inboxMode*(autoBackend: AutoBackend): bool = true
   ## The Linux daemon has no feeds.db: local or remote, its articles arrive with the call (takeRemoteArticles).

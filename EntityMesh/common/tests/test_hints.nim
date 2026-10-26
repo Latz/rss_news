@@ -30,11 +30,11 @@ suite "merge hints":
                   node(5, "Russia", etLoc, 80), node(6, "Ukraine", etLoc, 70), node(7, "Selenskyj", etPerson, 10),
                   node(8, "Volodymyr Zelenskyy", etPerson, 40), node(9, "Merkel", etPerson, 12),
                   node(10, "Merkels", etPerson, 3)]
-    let (st, ot) = adjacency(nodes.len, [(0, 4), (1, 4), (2, 4), (2, 5), (3, 4), (3, 5), (6, 5), (6, 4), (7, 5),
+    let (adjacencyStart, adjacencyOther) = adjacency(nodes.len, [(0, 4), (1, 4), (2, 4), (2, 5), (3, 4), (3, 5), (6, 5), (6, 4), (7, 5),
                                          (7, 4), (8, 5), (9, 5)])
-    let h = mergeHints(nodes, st, ot, initHashSet[int64]())
+    let h = mergeHints(nodes, adjacencyStart, adjacencyOther, initHashSet[int64]())
     var got: seq[(string, string, string)]
-    for m in h: got.add (m.dropName, m.keepName, m.reason)
+    for hint in h: got.add (hint.dropName, hint.keepName, hint.reason)
     check ("Trump", "Donald Trump", "surname") in got
     check ("Wladimir Putin", "Vladimir Putin", "spelling") in got
     check ("Selenskyj", "Volodymyr Zelenskyy", "surname") in got
@@ -47,8 +47,8 @@ suite "merge hints":
                   node(3, "Eric Trump", etPerson, 40), node(4, "X", etOrg, 5), node(5, "Y", etOrg, 5),
                   node(6, "Vladimir Putin", etPerson, 50), node(7, "Wladimir Putin", etPerson, 20)]
     # Trump shares two neighbours with both Trumps: no clear winner; the Putins share none
-    let (st, ot) = adjacency(nodes.len, [(0, 3), (0, 4), (1, 3), (1, 4), (2, 3), (2, 4), (5, 3), (6, 4)])
-    check mergeHints(nodes, st, ot, initHashSet[int64]()).len == 0
+    let (adjacencyStart, adjacencyOther) = adjacency(nodes.len, [(0, 3), (0, 4), (1, 3), (1, 4), (2, 3), (2, 4), (5, 3), (6, 4)])
+    check mergeHints(nodes, adjacencyStart, adjacencyOther, initHashSet[int64]()).len == 0
     let (st2, ot2) = adjacency(nodes.len, [(0, 3), (0, 4), (1, 3), (1, 4), (5, 3), (6, 3)])
     check mergeHints(nodes, st2, ot2, initHashSet[int64]()).len == 2
     check mergeHints(nodes, st2, ot2, toHashSet([pairKey(1, 2), pairKey(7, 6)])).len == 0
@@ -56,8 +56,8 @@ suite "merge hints":
   test "a lone word is no surname of a two-word name that does not start with a first name":
     let nodes = @[node(1, "League", etOrg, 30), node(2, "Champions League", etPerson, 90),
                   node(3, "X", etOrg, 5), node(4, "Y", etOrg, 5)]
-    let (st, ot) = adjacency(nodes.len, [(0, 2), (0, 3), (1, 2), (1, 3)])
-    check mergeHints(nodes, st, ot, initHashSet[int64]()).len == 0
+    let (adjacencyStart, adjacencyOther) = adjacency(nodes.len, [(0, 2), (0, 3), (1, 2), (1, 3)])
+    check mergeHints(nodes, adjacencyStart, adjacencyOther, initHashSet[int64]()).len == 0
 
   test "spelling key":
     check normKey("Wladimir Putin") == normKey("Vladimir Putin")
