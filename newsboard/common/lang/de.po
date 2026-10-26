@@ -782,3 +782,39 @@ msgstr "Anzeigen"
 #: dialogs_gtk.nim
 msgid "Hide"
 msgstr "Verbergen"
+
+#: settingsdialog.nim
+msgid "System"
+msgstr "System"
+
+#: settingsdialog.nim
+msgid "Start with Windows"
+msgstr "Mit Windows starten"
+
+#: settingsdialog.nim
+msgid "Export config…"
+msgstr "Konfiguration exportieren …"
+
+#: settingsdialog.nim
+msgid "Import config…"
+msgstr "Konfiguration importieren …"
+
+#: settingsdialog.nim
+msgid "Config exported."
+msgstr "Konfiguration exportiert."
+
+#: settingsdialog.nim
+msgid "Could not write the file: "
+msgstr "Die Datei konnte nicht geschrieben werden: "
+
+#: settingsdialog.nim
+msgid "This is not a Newsboard config file."
+msgstr "Das ist keine Newsboard-Konfigurationsdatei."
+
+#: settingsdialog.nim
+msgid "Imported – applies with OK (Cancel discards it)."
+msgstr "Importiert – gilt mit OK (Abbrechen verwirft es)."
+
+#: settingsdialog.nim
+msgid "Export writes the AI and FeedDaemon settings (keys stay encrypted for this Windows user)."
+msgstr "Der Export enthält die KI- und FeedDaemon-Einstellungen (Schlüssel bleiben für diesen Windows-Benutzer verschlüsselt)."

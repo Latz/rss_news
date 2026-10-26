@@ -422,7 +422,44 @@ msgid "No feeds – at least one is needed."
 msgstr ""
 
 #: settingsdialog.nim
+msgid "Config exported."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Could not write the file: "
+msgstr ""
+
+#: settingsdialog.nim
+msgid "This is not a Newsboard config file."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Imported – applies with OK (Cancel discards it)."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Start with Windows"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Export config…"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Import config…"
+msgstr ""
+
+#: settingsdialog.nim
+msgid ""
+"Export writes the AI and FeedDaemon settings (keys stay encrypted for this Windows user)."
+msgstr ""
+
+#: settingsdialog.nim
 msgid "Feeds"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "System"
 msgstr ""
 
 #: config.nim

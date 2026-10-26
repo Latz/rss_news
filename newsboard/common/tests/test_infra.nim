@@ -47,6 +47,19 @@ suite "config details":
     check loadSettings(getTempDir() / "nb_no_such_settings.json").refreshMinutes == defaultSettings().refreshMinutes
     writeFile(path, "{ broken")
     check loadSettings(path).refreshMinutes == defaultSettings().refreshMinutes
+  test "settings: the API key and the daemon token are not stored in clear text on Windows, and old plain files still load":
+    let path = getTempDir() / "nb_settings_secrets.json"
+    defer: removeFile(path)
+    var settings = defaultSettings()
+    settings.ai.apiKey = "sk-secret-1"; settings.daemonToken = "tok-secret-2"
+    saveSettings(settings, path)
+    let onDisk = readFile(path)
+    when defined(windows): check "sk-secret-1" notin onDisk and "tok-secret-2" notin onDisk and "dpapi:" in onDisk
+    let loaded = loadSettings(path)
+    check loaded.ai.apiKey == "sk-secret-1" and loaded.daemonToken == "tok-secret-2"
+    writeFile(path, """{"daemonToken": "old-plain", "ai": {"apiKey": "old-key"}}""")   # written before the encryption existed
+    let old = loadSettings(path)
+    check old.ai.apiKey == "old-key" and old.daemonToken == "old-plain"
   test "settings: wrong types are ignored, numbers clamped":
     let parsed = parseSettings("""{"refreshMinutes": "fast", "subRows": 99, "feedTimeoutSec": 1, "alwaysOnTop": "yes",
                                   "ai": {"maxBatch": 100000, "clusterThreshold": 5, "model": 3}}""")

@@ -5,14 +5,15 @@
 ## hands it to `onSave`; Cancel drops everything. Drawn in the glass style of the main window
 ## (glassdialog.nim).
 
-import std/strutils
+import std/[strutils, json]
 import winim/lean
+import winim/inc/commdlg   # GetOpenFileNameW / GetSaveFileNameW
 import config, model, i18n
 import ai/aiservice
 from fetcher import DefaultUserAgent
 import ui/dialogkit
 import glassui/settingswindow
-import ./advanceddialog, ./debugdialog, ./messagedialog
+import ./advanceddialog, ./debugdialog, ./messagedialog, ./autostart
 
 const
   Models = ["gpt-4o-mini", "gpt-4.1-mini", "gpt-4.1-nano", "gpt-4.1", "gpt-4o"]
@@ -61,6 +62,7 @@ var
   gTokenShown: bool          # the daemon token in plain text (display only)
   gTestResult: string        # outcome of "Test connection", shown in colour next to the button ("" = none yet)
   gTestOk: bool
+  gAutostart, gAutostartOriginal: bool   # the System tab: the Run-key entry (the registry is the truth)
 
 template gStatus(): var string = gWindow.status
 
@@ -249,7 +251,84 @@ proc drawCategoriesTab() =
     cursor(14, 278); discard inputMultiline("##excluded", gExcluded, innerWidth, 60)
   endCard()
 
+proc pickFile(save: bool): string =
+  ## Export (save) / import (open) file picker for *.json; "" when cancelled.
+  var pathBuf: array[520, WCHAR]   # in: suggested file name, out: the chosen path
+  if save:
+    let name = newWideCString("newsboard-config.json")
+    copyMem(addr pathBuf[0], unsafeAddr name[0], (name.len + 1) * 2)
+  var openFileName: OPENFILENAMEW
+  openFileName.lStructSize = DWORD(sizeof(OPENFILENAMEW))
+  openFileName.hwndOwner = gDialog.hwnd
+  # newWideCString stops at the first NUL, so build the double-NUL filter by hand
+  var filterBuf: seq[WCHAR]
+  for part in ["JSON files (*.json)", "*.json", "All files (*.*)", "*.*"]:
+    let wide = newWideCString(part)
+    for idx in 0 ..< wide.len: filterBuf.add(WCHAR(wide[idx]))
+    filterBuf.add(WCHAR(0))
+  filterBuf.add(WCHAR(0))
+  openFileName.lpstrFilter = cast[LPCWSTR](addr filterBuf[0])
+  openFileName.lpstrFile = cast[LPWSTR](addr pathBuf[0])
+  openFileName.nMaxFile = 520
+  openFileName.lpstrDefExt = "json"
+  openFileName.Flags = DWORD(if save: OFN_OVERWRITEPROMPT or OFN_PATHMUSTEXIST
+                             else: OFN_FILEMUSTEXIST or OFN_PATHMUSTEXIST)
+  let ok = if save: GetSaveFileNameW(addr openFileName) else: GetOpenFileNameW(addr openFileName)
+  if ok != 0: result = $cast[WideCString](addr pathBuf[0])
+
+proc exportConfig() =
+  let path = pickFile(true)
+  if path.len == 0: return
+  try:
+    var settings = loadSettings()   # the saved state; the AI part is what this window currently shows
+    settings.ai = currentSettings()
+    saveSettings(settings, path)
+    gStatus = tr("Config exported.")
+  except CatchableError as e:
+    gStatus = tr("Could not write the file: ") & e.msg
+
+proc importConfig() =
+  ## The AI and FeedDaemon values of the file land in the fields; they apply with OK.
+  let path = pickFile(false)
+  if path.len == 0: return
+  try:
+    if parseJson(readFile(path)).kind != JObject: raise newException(ValueError, "")
+  except CatchableError:
+    gStatus = tr("This is not a Newsboard config file."); return
+  let imported = loadSettings(path)
+  gDraft = imported.ai
+  gProvider = providerIndexFor(gDraft.baseUrl)
+  gEnabled = gDraft.enabled
+  gUseClicks = gDraft.useClicks
+  gKey = toBuffer(gDraft.apiKey)
+  gModel = toBuffer(gDraft.model)
+  gInterests = toBuffer(gDraft.interests)
+  gPreferred = toBuffer(gDraft.preferredCategories.join("\n"))
+  gAvoided = toBuffer(gDraft.avoidedCategories.join("\n"))
+  gExcluded = toBuffer(gDraft.excludedTerms.join("\n"))
+  gMinScore = clamp(gDraft.minScore, 0, 10)
+  gUseLocal = imported.useDaemon and not imported.daemonRemote and gLocalFound
+  gUseRemote = imported.daemonRemote
+  gInsecure = imported.daemonInsecure
+  gDaemonUrl = toBuffer(imported.daemonUrl, 512)
+  gDaemonToken = toBuffer(imported.daemonToken, 512)
+  gStatus = tr("Imported – applies with OK (Cancel discards it).")
+
+proc drawSystemTab(dialog: GlassDialog) =
+  if beginCard("##system", 14, ContentY, ContentWidth, 160):
+    cursor(14, 14); discard checkbox(tr("Start with Windows"), gAutostart)
+    cursor(14, 52)
+    if button(tr("Export config…"), 170, 32): dialog.runAfterFrame(exportConfig)
+    sameLine()
+    if button(tr("Import config…"), 170, 32): dialog.runAfterFrame(importConfig)
+    cursor(14, 90); help(tr("Export writes the AI and FeedDaemon settings (keys stay encrypted for this Windows user)."),
+                         ContentWidth - 28)
+    cursor(14, 116)
+    if button("Debug", 80, 32) and not gGetDebug.isNil: showDebugDialog(gDialog.hwnd, gGetDebug())
+  endCard()
+
 proc okPressed(feeds: seq[FeedRow], feedsChanged: bool): string =
+  if gAutostart != gAutostartOriginal: setAutostart(gAutostart)
   if not gSave.isNil: gSave(currentSettings())
   if not gDaemon.onSave.isNil: gDaemon.onSave(daemonChoice())
   if feedsChanged and not gSaveFeeds.isNil: gSaveFeeds(feedDefs(feeds))
@@ -259,9 +338,6 @@ proc footerButtons(dialog: GlassDialog, y: float32) =
   cursor(14, y)
   if button(tr("Advanced settings…"), 210, 32):
     dialog.runAfterFrame(openAdvanced)   # creating a window inside a frame would paint it re-entrantly
-  cursor(14 + 210 + 8, y)
-  if button("Debug", 80, 32) and not gGetDebug.isNil:
-    showDebugDialog(gDialog.hwnd, gGetDebug())
 
 proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
                          onSave: proc (ai: AiSettings), onRerate: proc (ai: AiSettings): int,
@@ -299,6 +375,8 @@ proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
   gDaemonToken = toBuffer(daemon.initial.token, 512)
   gTokenShown = false
   gTestResult = ""
+  gAutostart = isAutostart()
+  gAutostartOriginal = gAutostart
   probeLocal()
   gCategories = categories
   gDraft = ai
@@ -325,7 +403,8 @@ proc openSettingsDialog(owner: HWND, ai: AiSettings, categories: seq[string],
   spec.tabs = @[
     SettingsTab(id: "ai", title: tr("AI & rating"), draw: drawAiTab),
     SettingsTab(id: "categories", title: tr("Categories"), draw: proc (dialog: GlassDialog) = drawCategoriesTab()),
-    SettingsTab(id: "daemon", title: tr("FeedDaemon"), draw: drawDaemonTab)]
+    SettingsTab(id: "daemon", title: tr("FeedDaemon"), draw: drawDaemonTab),
+    SettingsTab(id: "system", title: tr("System"), draw: drawSystemTab)]
   spec.footerLeft = footerButtons
   spec.onOk = okPressed
   spec.blocksOwner = false

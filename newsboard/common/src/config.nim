@@ -8,6 +8,7 @@ import std/[json, os, strutils, sequtils]
 from std/unicode import toLower, runeLen, runeSubStr
 import feedcore/[atomicwrite, appdata, jsonfields]
 import ./model, ./i18n
+when defined(windows): import winsys   # DPAPI for the API key and the daemon token
 
 type
   FeedDef* = object
@@ -53,7 +54,7 @@ type
     daemonRemote*: bool     # "feedDaemon": "remote" connects to an external feeddaemon over HTTP (daemonUrl + daemonToken)
     daemonUrl*: string      # base URL of the external daemon, e.g. http://host:8765
     daemonInsecure*: bool   # accept a self-signed / mismatching TLS certificate of the external daemon
-    daemonToken*: string    # its bearer token (feeddaemon token create newsboard); stored in clear text like ai.apiKey
+    daemonToken*: string    # its bearer token (feeddaemon token create newsboard); encrypted with DPAPI in settings.json on Windows (see saveSettings), like ai.apiKey
     ai*: AiSettings
 
   Tuning* = object          # the "Tuning" tab of the advanced settings: the knobs that shape the board
@@ -241,15 +242,30 @@ proc settingsToJson*(settings: Settings): JsonNode =
            "embeddings": settings.ai.embeddings, "embeddingModel": settings.ai.embeddingModel,
            "clusterThreshold": settings.ai.clusterThreshold}}
 
+proc mapSecrets(root: JsonNode, transform: proc (text: string): string) =
+  ## The two secrets of settings.json (daemonToken, ai.apiKey) go through `transform` in place.
+  for node in [root, root{"ai"}]:
+    if node == nil or node.kind != JObject: continue
+    let key = if node == root: "daemonToken" else: "apiKey"
+    if node{key} != nil and node{key}.kind == JString: node[key] = %transform(node{key}.getStr())
+
 proc loadSettings*(path: string = settingsFile()): Settings =
   if fileExists(path):
-    try: return parseSettings(readFile(path))
+    try:
+      var text = readFile(path)
+      when defined(windows):   # on Linux the file stays plain text
+        let root = parseJson(text)
+        mapSecrets(root, unprotectSecret)
+        text = $root
+      return parseSettings(text)
     except CatchableError: discard
   defaultSettings()
 
 proc saveSettings*(settings: Settings, path: string = settingsFile()) =
   createDir(path.parentDir)
-  writeFileAtomic(path, settingsToJson(settings).pretty)
+  let root = settingsToJson(settings)
+  when defined(windows): mapSecrets(root, protectSecret)   # only encrypted for this Windows user lands on disk
+  writeFileAtomic(path, root.pretty)
 
 proc parseFeeds*(text: string): FeedsConfig =
   ## Never raises. Returns defaults when the file yields no usable feed.
