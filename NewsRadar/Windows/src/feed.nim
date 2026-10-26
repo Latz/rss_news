@@ -7,8 +7,8 @@ import geo, util
 
 const TeaserMaxBytes = 320
 
-proc cutTeaser(s: string): string =
-  result = s
+proc cutTeaser(text: string): string =
+  result = text
   if result.len > TeaserMaxBytes:
     var cut = TeaserMaxBytes
     while cut > 0 and (result[cut].ord and 0xC0) == 0x80: dec cut   # keep UTF-8 intact

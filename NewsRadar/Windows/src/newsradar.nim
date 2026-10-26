@@ -11,7 +11,7 @@ from feedbackend import FeedMode, DaemonSetting, fmBuiltin, fmDaemon, dsAuto, ds
 import geo, util, d2d, store, feed, fetcher, mapdata, daemonfeed
 
 proc GetDpiForWindow(h: HWND): UINT {.stdcall, dynlib: "user32", importc.}
-proc SetProcessDpiAwarenessContext(v: HANDLE): WINBOOL {.stdcall, dynlib: "user32", importc.}
+proc SetProcessDpiAwarenessContext(value: HANDLE): WINBOOL {.stdcall, dynlib: "user32", importc.}
 
 const
   WM_DPICHANGED = 0x02E0
@@ -164,8 +164,8 @@ catCol = [rgba(0.40, 0.60, 1.0), rgba(1.0, 0.75, 0.20), rgba(0.95, 0.32, 0.32), 
           rgba(0.30, 0.85, 0.60), rgba(0.25, 0.85, 0.90), rgba(0.65, 0.75, 0.85), rgba(0.70, 0.70, 0.76)]
 const catGlyph = ["P", "V", "!", "K", "€", "S", "~", "•"]
 
-proc withAlpha(c: ColorF, al: float32): ColorF {.inline.} = ColorF(r: c.r, g: c.g, b: c.b, a: al)
-proc pxs(v: float32): float32 {.inline.} = v * ui
+proc withAlpha(color: ColorF, alpha: float32): ColorF {.inline.} = ColorF(r: color.r, g: color.g, b: color.b, a: alpha)
+proc pxs(value: float32): float32 {.inline.} = value * ui
 
 proc stage(n: string) =
   stageLog.add n & "=" & $((getMonoTime() - stageT0).inMilliseconds) & "ms "
@@ -180,28 +180,28 @@ proc rebuildPins() =
   pins.setLen(0)
   keys.setLen(0)
   var spot = initTable[(int, int), int16]()
-  for k, a in S.articles:
-    let p = a.location.point
-    let sk = (int(p.lat * 20000), int(p.lon * 20000))
-    let d = spot.getOrDefault(sk, 0)
-    spot[sk] = d + 1
+  for k, article in S.articles:
+    let point = article.location.point
+    let sinkOrKey = (int(point.lat * 20000), int(point.lon * 20000))
+    let count = spot.getOrDefault(sinkOrKey, 0)
+    spot[sinkOrKey] = count + 1
     keys.add k
-    pins.add Pin(wx: lonToX(p.lon), wy: latToY(p.lat), t: a.publishedAt, idx: int32(keys.high),
-                 cat: int8(catIndex(a.category)), imp: a.importanceScore, conf: a.location.confidence,
-                 fence: inAnyFence(S.geofences, p), dup: d)
+    pins.add Pin(wx: lonToX(point.lon), wy: latToY(point.lat), t: article.publishedAt, idx: int32(keys.high),
+                 cat: int8(catIndex(article.category)), imp: article.importanceScore, conf: article.location.confidence,
+                 fence: inAnyFence(S.geofences, point), dup: count)
 
 proc refreshFenceFlags() =
   inc dataVer
-  for p in pins.mitems:
-    p.fence = inAnyFence(S.geofences, GeoPoint(lat: yToLat(p.wy), lon: xToLon(p.wx)))
+  for pin in pins.mitems:
+    pin.fence = inAnyFence(S.geofences, GeoPoint(lat: yToLat(pin.wy), lon: xToLon(pin.wx)))
 
 proc mergeArticles(batch: seq[Article]) =
-  for a in batch:
-    if a.id notin S.articles: S.articles[a.id] = a
+  for article in batch:
+    if article.id notin S.articles: S.articles[article.id] = article
   let cutoff = nowUnix() - RetentionDays * 86400
   var drop: seq[string]
-  for k, a in S.articles:
-    if a.publishedAt < cutoff and not a.bookmarked: drop.add k
+  for k, article in S.articles:
+    if article.publishedAt < cutoff and not article.bookmarked: drop.add k
   for k in drop: S.articles.del k
   rebuildPins()
   storeDirty = true
@@ -217,27 +217,27 @@ proc resetRange(span: int64) =
   S.isPlayingTimeline = false
 
 proc genDemo(n: int) =
-  var r = initRand(42)
+  var rng = initRand(42)
   S.articles = initTable[string, Article]()
   let now = nowUnix()
   var pool: seq[int]
-  for i, pl in gazetteer:
-    if pl.kind != pkRegion: pool.add i
+  for i, place in gazetteer:
+    if place.kind != pkRegion: pool.add i
   for i in 0 ..< n:
-    let pl = gazetteer[pool[r.rand(pool.high)]]
-    let near = r.rand(1.0) < 0.55                      # bias towards Nordhessen
-    let src = if near: gazetteer[pool[r.rand(40)]] else: pl
+    let place = gazetteer[pool[rng.rand(pool.high)]]
+    let near = rng.rand(1.0) < 0.55                      # bias towards Nordhessen
+    let src = if near: gazetteer[pool[rng.rand(40)]] else: place
     let jit = if src.kind == pkCity: 0.03 else: 0.004
-    let age = int64(pow(r.rand(1.0), 2.2) * 30 * 86400)
-    let cat = Categories[r.rand(Categories.high)]
-    var a = Article(id: "demo" & $i, title: "Demo " & $i & ": " & cat & " in " & src.names[0] &
+    let age = int64(pow(rng.rand(1.0), 2.2) * 30 * 86400)
+    let cat = Categories[rng.rand(Categories.high)]
+    var article = Article(id: "demo" & $i, title: "Demo " & $i & ": " & cat & " in " & src.names[0] &
                     " - Beispielmeldung mit längerem Titel für Umbruchtest", teaser: "Teaser " & $i,
                     url: "https://example.org/" & $i, publisher: "Demo", publishedAt: now - age, category: cat,
-                    importanceScore: int8(1 + r.rand(8)))
-    a.location = ArticleLocation(point: GeoPoint(lat: src.pt.lat + (r.rand(2.0) - 1) * jit,
-                                                 lon: src.pt.lon + (r.rand(2.0) - 1) * jit),
-                                 locationName: src.names[0], confidence: float32(0.2 + r.rand(0.75)))
-    S.articles[a.id] = a
+                    importanceScore: int8(1 + rng.rand(8)))
+    article.location = ArticleLocation(point: GeoPoint(lat: src.pt.lat + (rng.rand(2.0) - 1) * jit,
+                                                 lon: src.pt.lon + (rng.rand(2.0) - 1) * jit),
+                                 locationName: src.names[0], confidence: float32(0.2 + rng.rand(0.75)))
+    S.articles[article.id] = article
   rebuildPins()
 
 # ------------------------------------------------------------------ fetching
@@ -261,9 +261,9 @@ proc startFetch(manual = false) =
   feeds = loadFeeds()
   feedByUrl.clear()
   var urls: seq[string]
-  for f in feeds:
-    feedByUrl[f.url] = f
-    urls.add f.url
+  for feed in feeds:
+    feedByUrl[feed.url] = feed
+    urls.add feed.url
   let policy = FetchPolicy(timeoutSec: 15, maxItemsPerFeed: 0, maxAgeSeconds: 0, bypassSchedule: manual,
                            bypassDisabled: manual, notFoundThreshold: 8, baseIntervalSec: FetchIntervalSec,
                            userAgent: DefaultUserAgent, maxWorkers: 4)
@@ -283,20 +283,20 @@ proc onFetchDone() =
   let (ready, results) = pollResults()
   if not ready: return
   fetchBusy = false
-  for r in results: feedStates[r.url] = r.newState
+  for fetched in results: feedStates[fetched.url] = fetched.newState
   var urls: seq[string]
-  for f in feeds: urls.add f.url
+  for feed in feeds: urls.add feed.url
   feedStates = pruneFeedStates(feedStates, urls)
   saveFeedStates(feedStates, feedStatePath())
   discard mergeFetchResults(urls, results, lastGoodItems)   # keeps lastGoodItems current
   var batch: seq[Article]
   var ok = 0
   let now = nowUnix()
-  for r in results:
-    if not r.ok: continue
+  for fetched in results:
+    if not fetched.ok: continue
     inc ok
-    if r.items.len > 0 and r.url in feedByUrl:
-      batch.add toArticles(r.items, feedByUrl[r.url], now)
+    if fetched.items.len > 0 and fetched.url in feedByUrl:
+      batch.add toArticles(fetched.items, feedByUrl[fetched.url], now)
   fetchOkFeeds = ok
   fetchTotalFeeds = results.len
   online = ok > 0
@@ -317,17 +317,17 @@ var daemonRowid = 0'i64   # last feeds.db row taken over
 proc onFeedLink() =
   ## Events of the feedlink thread: which way is active, new rows from the daemon, feed-list changes.
   while true:
-    let (ok, ev) = linkPoll()
+    let (ok, event) = linkPoll()
     if not ok: break
-    if ev.modeChanged or ev.mode == fmDaemon: statusMsg = ev.status
-    if ev.feedsChanged:
-      let added = newDaemonFeeds(loadFeeds(), ev.feeds)
+    if event.modeChanged or event.mode == fmDaemon: statusMsg = event.status
+    if event.feedsChanged:
+      let added = newDaemonFeeds(loadFeeds(), event.feeds)
       if added.len > 0: appendFeeds(added)
-    if ev.modeChanged and ev.mode == fmBuiltin: startFetch(manual = true)   # the own fetching takes over
+    if event.modeChanged and event.mode == fmBuiltin: startFetch(manual = true)   # the own fetching takes over
     # the first daemon event also reads what feeds.db already holds (earlier, acknowledged deliveries)
-    if ev.newData or (ev.modeChanged and ev.mode == fmDaemon):
+    if event.newData or (event.modeChanged and event.mode == fmDaemon):
       feedByUrl.clear()
-      for f in loadFeeds(): feedByUrl[f.url] = f
+      for feed in loadFeeds(): feedByUrl[feed.url] = feed
       let (rows, last) = readDaemonRows(daemonRowid)
       daemonRowid = last
       var batch: seq[Article]
@@ -339,12 +339,12 @@ proc onFeedLink() =
         mergeArticles(batch)
         lastUpdate = nowUnix()
       if storeDirty: saveArticles(S.articles); storeDirty = false
-      if ev.newData: linkAck(ev.upTo)   # the articles are in memory and saved: acknowledge exactly that far
+      if event.newData: linkAck(event.upTo)   # the articles are in memory and saved: acknowledge exactly that far
   invalidate()
 
 # ------------------------------------------------------------------ resources
 proc makeFormats() =
-  for f in [tfTiny, tfSmall, tfNorm, tfBold, tfTitle, tfRow, tfCard]: release(f)
+  for feed in [tfTiny, tfSmall, tfNorm, tfBold, tfTitle, tfRow, tfCard]: release(feed)
   tfTiny = createTextFormat(dwf, "Segoe UI", FontWeightNormal, 10.5 * ui)
   tfSmall = createTextFormat(dwf, "Segoe UI", FontWeightNormal, 12 * ui)
   tfNorm = createTextFormat(dwf, "Segoe UI", FontWeightNormal, 13 * ui)
@@ -357,16 +357,16 @@ proc makeFormats() =
 
 proc buildPath(pts: openArray[(float64, float64)]): ComObj =
   result = createPath(factory)
-  let sk = openSink(result)
+  let sinkOrKey = openSink(result)
   let p10 = worldPx(RefGeoZoom)
   var arr = newSeq[Point2F](pts.len)
   for i, (la, lo) in pts:
     arr[i] = pt(float32((lonToX(lo) - originX) * p10), float32((latToY(la) - originY) * p10))
-  beginFigure(sk, arr[0])
-  addLines(sk, toOpenArray(arr, 1, arr.high))
-  endFigure(sk, true)
-  closeSink(sk)
-  release(sk)
+  beginFigure(sinkOrKey, arr[0])
+  addLines(sinkOrKey, toOpenArray(arr, 1, arr.high))
+  endFigure(sinkOrKey, true)
+  closeSink(sinkOrKey)
+  release(sinkOrKey)
 
 proc ensureResources(): bool =
   if factory == nil:
@@ -411,12 +411,12 @@ proc layout() =
   trackL = pxs(24)
   trackR = tlR.right - pxs(24)
 
-proc toScreenX(wx: float64, pp: float64): float32 {.inline.} = float32((wx - vcx) * pp) + mapCx()
-proc toScreenY(wy: float64, pp: float64): float32 {.inline.} = float32((wy - vcy) * pp) + mapCy()
+proc toScreenX(wx: float64, pixelsPerUnit: float64): float32 {.inline.} = float32((wx - vcx) * pixelsPerUnit) + mapCx()
+proc toScreenY(wy: float64, pixelsPerUnit: float64): float32 {.inline.} = float32((wy - vcy) * pixelsPerUnit) + mapCy()
 
 proc screenToWorld(x, y: float32): (float64, float64) =
-  let pp = worldPx(zoom)
-  (vcx + (x - mapCx()).float64 / pp, vcy + (y - mapCy()).float64 / pp)
+  let pixelsPerUnit = worldPx(zoom)
+  (vcx + (x - mapCx()).float64 / pixelsPerUnit, vcy + (y - mapCy()).float64 / pixelsPerUnit)
 
 proc clampView() =
   zoom = clamp(zoom, MinZoom.float64, MaxZoom.float64)
@@ -459,47 +459,47 @@ proc animMode(): int =
   0
 
 # ------------------------------------------------------------------ drawing primitives
-proc fill(c: ColorF) {.inline.} = setColor(br, c)
+proc fill(color: ColorF) {.inline.} = setColor(br, color)
 
-proc txt(s: string, x, y, w, h: float32, tf: ComObj, c: ColorF, ha: uint32 = AlignLeading, va: uint32 = 0) =
-  setAlign(tf, ha, va)
-  setColor(br, c)
-  drawText(rt, s, tf, rectF(x, y, x + w, y + h), br)
+proc txt(text: string, x, y, w, h: float32, textFormat: ComObj, color: ColorF, horizontalAlign: uint32 = AlignLeading, verticalAlign: uint32 = 0) =
+  setAlign(textFormat, horizontalAlign, verticalAlign)
+  setColor(br, color)
+  drawText(rt, text, textFormat, rectF(x, y, x + w, y + h), br)
 
 proc button(label: string, x: var float32, y, h: float32, act: BtnAct, active = false) =
   let w = pxs(18) + label.runeLen.float32 * pxs(7.4)
-  let r = rectF(x, y, x + w, y + h)
+  let rect = rectF(x, y, x + w, y + h)
   fill(if active: withAlpha(cAccent, 0.9) else: cBtn)
-  fillRound(rt, r, pxs(5), br)
-  txt(label, r.left, r.top, w, h, tfSmall, if active: rgba(0.02, 0.05, 0.1) else: cText, AlignCenter, 2)
-  btns.add Btn(r: r, act: act)
+  fillRound(rt, rect, pxs(5), br)
+  txt(label, rect.left, rect.top, w, h, tfSmall, if active: rgba(0.02, 0.05, 0.1) else: cText, AlignCenter, 2)
+  btns.add Btn(r: rect, act: act)
   x += w + pxs(6)
 
 # ------------------------------------------------------------------ map layers
-proc drawGrid(pp: float64) =
+proc drawGrid(pixelsPerUnit: float64) =
   const steps = [20.0, 10.0, 5.0, 2.0, 1.0, 0.5, 0.2, 0.1, 0.05, 0.02, 0.01, 0.005]
   var step = 20.0
-  for s in steps:
-    if s / 360.0 * pp >= pxs(90): step = s
+  for statusLine in steps:
+    if statusLine / 360.0 * pixelsPerUnit >= pxs(90): step = statusLine
   fill(cGrid)
-  var lon = floor(xToLon(vcx - (mapW() * 0.5).float64 / pp) / step) * step
-  let lonMax = xToLon(vcx + (mapW() * 0.5).float64 / pp)
+  var lon = floor(xToLon(vcx - (mapW() * 0.5).float64 / pixelsPerUnit) / step) * step
+  let lonMax = xToLon(vcx + (mapW() * 0.5).float64 / pixelsPerUnit)
   while lon <= lonMax + step:
-    let x = toScreenX(lonToX(lon), pp)
+    let x = toScreenX(lonToX(lon), pixelsPerUnit)
     drawLine(rt, pt(x, mapR.top), pt(x, mapR.bottom), br, 1)
     lon += step
-  let latTop = yToLat(vcy - (mapH() * 0.5).float64 / pp)
-  let latBot = yToLat(vcy + (mapH() * 0.5).float64 / pp)
+  let latTop = yToLat(vcy - (mapH() * 0.5).float64 / pixelsPerUnit)
+  let latBot = yToLat(vcy + (mapH() * 0.5).float64 / pixelsPerUnit)
   var lat = floor(min(latTop, latBot) / step) * step
   while lat <= max(latTop, latBot) + step:
-    let y = toScreenY(latToY(lat), pp)
+    let y = toScreenY(latToY(lat), pixelsPerUnit)
     drawLine(rt, pt(mapR.left, y), pt(mapR.right, y), br, 1)
     lat += step
 
-proc drawLand(pp: float64) =
-  let k = pp / worldPx(RefGeoZoom)
+proc drawLand(pixelsPerUnit: float64) =
+  let k = pixelsPerUnit / worldPx(RefGeoZoom)
   setTransform(rt, Matrix3x2(m11: k.float32, m22: k.float32,
-                             dx: float32((originX - vcx) * pp) + mapCx(), dy: float32((originY - vcy) * pp) + mapCy()))
+                             dx: float32((originX - vcx) * pixelsPerUnit) + mapCx(), dy: float32((originY - vcy) * pixelsPerUnit) + mapCy()))
   fill(cLand); fillGeometry(rt, gGermany, br)
   fill(cLandHessen); fillGeometry(rt, gHessen, br)
   fill(cBorder); drawGeometry(rt, gGermany, br, float32(1.3 / k))
@@ -507,98 +507,98 @@ proc drawLand(pp: float64) =
   identity(rt)
 
 proc overlaps(r: RectF): bool =
-  for p in placed:
-    if r.left < p.right and r.right > p.left and r.top < p.bottom and r.bottom > p.top: return true
+  for placedPin in placed:
+    if r.left < placedPin.right and r.right > placedPin.left and r.top < placedPin.bottom and r.bottom > placedPin.top: return true
 
-proc drawLabels(pp: float64) =
+proc drawLabels(pixelsPerUnit: float64) =
   placed.setLen(0)
   for i in labelOrder:
-    let pl = gazetteer[i]
-    if pl.minZoom > zoom: break
-    let x = toScreenX(lonToX(pl.pt.lon), pp)
-    let y = toScreenY(latToY(pl.pt.lat), pp)
+    let place = gazetteer[i]
+    if place.minZoom > zoom: break
+    let x = toScreenX(lonToX(place.pt.lon), pixelsPerUnit)
+    let y = toScreenY(latToY(place.pt.lat), pixelsPerUnit)
     if x < mapR.left - 80 or x > mapR.right + 80 or y < mapR.top - 20 or y > mapR.bottom + 20: continue
-    let major = pl.minZoom < 5
-    let tf = if major: tfBold else: tfSmall
-    let w = pl.names[0].runeLen.float32 * pxs(if major: 7.6 else: 6.6)
-    let r = rectF(x + pxs(6), y - pxs(9), x + pxs(6) + w, y + pxs(9))
-    if overlaps(r): continue
-    placed.add r
-    let isLm = pl.kind in {pkLandmark, pkInfra}
+    let major = place.minZoom < 5
+    let textFormat = if major: tfBold else: tfSmall
+    let w = place.names[0].runeLen.float32 * pxs(if major: 7.6 else: 6.6)
+    let rect = rectF(x + pxs(6), y - pxs(9), x + pxs(6) + w, y + pxs(9))
+    if overlaps(rect): continue
+    placed.add rect
+    let isLm = place.kind in {pkLandmark, pkInfra}
     fill(if isLm: withAlpha(cGold, 0.6) else: withAlpha(cMuted, 0.9))
     fillCircle(rt, x, y, pxs(if major: 3.2 else: 2.4), br)
-    txt(pl.names[0], r.left, r.top, w + 4, pxs(18), tf, if isLm: withAlpha(cGold, 0.8) else: withAlpha(cText, 0.72))
+    txt(place.names[0], rect.left, rect.top, w + 4, pxs(18), textFormat, if isLm: withAlpha(cGold, 0.8) else: withAlpha(cText, 0.72))
 
-proc drawFences(pp: float64) =
-  proc one(c: GeoPoint, km: float64, name: string, preview: bool) =
-    let x = toScreenX(lonToX(c.lon), pp)
-    let y = toScreenY(latToY(c.lat), pp)
-    let rpx = float32(km * 1000.0 / metersPerPixel(c.lat, zoom))
+proc drawFences(pixelsPerUnit: float64) =
+  proc one(color: GeoPoint, radiusKm: float64, name: string, preview: bool) =
+    let x = toScreenX(lonToX(color.lon), pixelsPerUnit)
+    let y = toScreenY(latToY(color.lat), pixelsPerUnit)
+    let rpx = float32(radiusKm * 1000.0 / metersPerPixel(color.lat, zoom))
     if rpx < 1 or x + rpx < mapR.left or x - rpx > mapR.right or y + rpx < mapR.top or y - rpx > mapR.bottom: return
     fill(withAlpha(cGold, if preview: 0.10 else: 0.05)); fillCircle(rt, x, y, rpx, br)
     fill(withAlpha(cGold, 0.85)); drawCircle(rt, x, y, rpx, br, pxs(1.6))
     if not preview and rpx > pxs(40):
       txt(name, x - pxs(90), y - rpx - pxs(20), pxs(180), pxs(18), tfSmall, withAlpha(cGold, 0.95), AlignCenter)
     if preview:
-      txt($round(km, 1) & " km", x - pxs(60), y + rpx + pxs(4), pxs(120), pxs(18), tfSmall, cGold, AlignCenter)
-  for f in S.geofences: one(f.center, f.radiusKm, f.name, false)
+      txt($round(radiusKm, 1) & " km", x - pxs(60), y + rpx + pxs(4), pxs(120), pxs(18), tfSmall, cGold, AlignCenter)
+  for feed in S.geofences: one(feed.center, feed.radiusKm, feed.name, false)
   if dragMode == 5 and fenceRadiusKm > 0: one(fenceStart, fenceRadiusKm, "", true)
 
 var hW, hX, hY: seq[float32]
 
-proc drawHeat(pp: float64) =
+proc drawHeat(pixelsPerUnit: float64) =
   ## Weights are binned into a coarse screen grid first, so cost is bounded by cells, not pins.
-  let rr = pxs(52)
+  let radius = pxs(52)
   let cell = pxs(18)
-  let gw = int(mapW() / cell) + 2
-  let gh = int(mapH() / cell) + 2
-  let n = gw * gh
+  let gridWidth = int(mapW() / cell) + 2
+  let gridHeight = int(mapH() / cell) + 2
+  let n = gridWidth * gridHeight
   if hW.len != n: hW.setLen(n); hX.setLen(n); hY.setLen(n)
   for i in 0 ..< n: hW[i] = 0; hX[i] = 0; hY[i] = 0
-  for p in pins:
-    if p.t < selStart or p.t > selEnd: continue
-    let x = toScreenX(p.wx, pp)
-    let y = toScreenY(p.wy, pp)
+  for pin in pins:
+    if pin.t < selStart or pin.t > selEnd: continue
+    let x = toScreenX(pin.wx, pixelsPerUnit)
+    let y = toScreenY(pin.wy, pixelsPerUnit)
     let cx = int((x - mapR.left) / cell)
     let cy = int((y - mapR.top) / cell)
-    if cx < 0 or cy < 0 or cx >= gw or cy >= gh: continue
-    let w = (0.45'f32 + 0.55'f32 * p.conf) * (0.6'f32 + 0.1'f32 * p.imp.float32)
-    let c = cy * gw + cx
-    hW[c] += w; hX[c] += x * w; hY[c] += y * w
-  for c in 0 ..< n:
-    let w = hW[c]
+    if cx < 0 or cy < 0 or cx >= gridWidth or cy >= gridHeight: continue
+    let w = (0.45'f32 + 0.55'f32 * pin.conf) * (0.6'f32 + 0.1'f32 * pin.imp.float32)
+    let color = cy * gridWidth + cx
+    hW[color] += w; hX[color] += x * w; hY[color] += y * w
+  for color in 0 ..< n:
+    let w = hW[color]
     if w <= 0: continue
-    let x = hX[c] / w
-    let y = hY[c] / w
-    let r = rr * (0.8 + 0.15 * min(w, 6.0'f32))
+    let x = hX[color] / w
+    let y = hY[color] / w
+    let r = radius * (0.8 + 0.15 * min(w, 6.0'f32))
     setOpacity(heatBr, min(1.0'f32, 0.35'f32 + 0.30'f32 * log2(1.0'f32 + w)))
     setBrushTransform(heatBr, Matrix3x2(m11: r, m22: r, dx: x, dy: y))
     fillCircle(rt, x, y, r, heatBr)
 
 proc drawPin(x, y: float32, p: Pin, selected, fresh: bool, phase: float32) =
   let r = pxs(3.6 + p.imp.float32 * 0.55)
-  let a = 0.30'f32 + 0.70'f32 * p.conf
+  let article = 0.30'f32 + 0.70'f32 * p.conf
   let col = catCol[p.cat]
   if fresh: pulses.add Pulse(x: x, y: y, r: r, col: col)
   if p.fence:
     fill(withAlpha(cGold, 0.95)); drawCircle(rt, x, y, r + pxs(2.6), br, pxs(1.7))
-  fill(withAlpha(col, a)); fillCircle(rt, x, y, r, br)
-  fill(withAlpha(rgba(1, 1, 1), 0.75 * a)); drawCircle(rt, x, y, r, br, pxs(1))
+  fill(withAlpha(col, article)); fillCircle(rt, x, y, r, br)
+  fill(withAlpha(rgba(1, 1, 1), 0.75 * article)); drawCircle(rt, x, y, r, br, pxs(1))
   if selected:
     fill(rgba(1, 1, 1)); drawCircle(rt, x, y, r + pxs(5), br, pxs(2))
 
-proc drawPins(pp: float64) =
+proc drawPins(pixelsPerUnit: float64) =
   hits.setLen(0)
   pulses.setLen(0)
   hasFresh = false
   let phase = float32(tNow mod 1.6 / 1.6)
   let refT = min(nowT, selEnd)
   let cell = pxs(54)
-  let gw = int(mapW() / cell) + 2
-  let gh = int(mapH() / cell) + 2
+  let gridWidth = int(mapW() / cell) + 2
+  let gridHeight = int(mapH() / cell) + 2
   let clusterOn = zoom < ClusterMaxZoom
   if clusterOn:
-    let n = gw * gh
+    let n = gridWidth * gridHeight
     if cCnt.len != n:
       cCnt.setLen(n); cFence.setLen(n); cFirst.setLen(n); cSx.setLen(n); cSy.setLen(n); cCat.setLen(n); cMaxImp.setLen(n)
     for i in 0 ..< n:
@@ -608,51 +608,51 @@ proc drawPins(pp: float64) =
   var selPin = -1
   let margin = pxs(30)
   for i in 0 ..< pins.len:
-    let p = addr pins[i]
-    if p.t < selStart or p.t > selEnd: continue
-    var x = toScreenX(p.wx, pp)
-    var y = toScreenY(p.wy, pp)
+    let pin = addr pins[i]
+    if pin.t < selStart or pin.t > selEnd: continue
+    var x = toScreenX(pin.wx, pixelsPerUnit)
+    var y = toScreenY(pin.wy, pixelsPerUnit)
     if x < mapR.left - margin or x > mapR.right + margin or y < mapR.top - margin or y > mapR.bottom + margin: continue
-    if selKey.len > 0 and keys[p.idx] == selKey: selPin = i
+    if selKey.len > 0 and keys[pin.idx] == selKey: selPin = i
     if clusterOn:
       let cx = int((x - mapR.left) / cell)
       let cy = int((y - mapR.top) / cell)
-      if cx < 0 or cy < 0 or cx >= gw or cy >= gh: continue
-      let c = cy * gw + cx
-      if cCnt[c] == 0: cFirst[c] = int32(i)
-      inc cCnt[c]
-      cSx[c] += x; cSy[c] += y
-      inc cCat[c][p.cat]
-      if p.fence: inc cFence[c]
-      if p.imp > cMaxImp[c]: cMaxImp[c] = p.imp
-      if refT - p.t < FreshSeconds: hasFresh = true
+      if cx < 0 or cy < 0 or cx >= gridWidth or cy >= gridHeight: continue
+      let color = cy * gridWidth + cx
+      if cCnt[color] == 0: cFirst[color] = int32(i)
+      inc cCnt[color]
+      cSx[color] += x; cSy[color] += y
+      inc cCat[color][pin.cat]
+      if pin.fence: inc cFence[color]
+      if pin.imp > cMaxImp[color]: cMaxImp[color] = pin.imp
+      if refT - pin.t < FreshSeconds: hasFresh = true
     else:
-      if p.dup > 0:     # spread stacked pins in a spiral
-        let ang = p.dup.float32 * 2.39996
-        let rad = pxs(7) * sqrt(p.dup.float32)
+      if pin.dup > 0:     # spread stacked pins in a spiral
+        let ang = pin.dup.float32 * 2.39996
+        let rad = pxs(7) * sqrt(pin.dup.float32)
         x += cos(ang) * rad; y += sin(ang) * rad
-      let fresh = refT - p.t < FreshSeconds
+      let fresh = refT - pin.t < FreshSeconds
       if fresh: hasFresh = true
-      drawPin(x, y, p[], i == selPin, fresh, phase)
-      hits.add Hit(x: x, y: y, r: pxs(7 + p.imp.float32 * 0.55), kind: hkPin, pin: int32(i), cnt: 1)
+      drawPin(x, y, pin[], i == selPin, fresh, phase)
+      hits.add Hit(x: x, y: y, r: pxs(7 + pin.imp.float32 * 0.55), kind: hkPin, pin: int32(i), cnt: 1)
   if clusterOn:
-    for c in 0 ..< gw * gh:
-      let n = cCnt[c]
+    for color in 0 ..< gridWidth * gridHeight:
+      let n = cCnt[color]
       if n == 0: continue
-      let x = cSx[c] / n.float32
-      let y = cSy[c] / n.float32
+      let x = cSx[color] / n.float32
+      let y = cSy[color] / n.float32
       if n == 1:
-        let p = pins[cFirst[c]]
-        let fresh = refT - p.t < FreshSeconds
-        drawPin(x, y, p, int(cFirst[c]) == selPin, fresh, phase)
-        hits.add Hit(x: x, y: y, r: pxs(7 + p.imp.float32 * 0.55), kind: hkPin, pin: cFirst[c], cnt: 1)
+        let pin = pins[cFirst[color]]
+        let fresh = refT - pin.t < FreshSeconds
+        drawPin(x, y, pin, int(cFirst[color]) == selPin, fresh, phase)
+        hits.add Hit(x: x, y: y, r: pxs(7 + pin.imp.float32 * 0.55), kind: hkPin, pin: cFirst[color], cnt: 1)
       else:
         var top = 0
         for j in 1 ..< 8:
-          if cCat[c][j] > cCat[c][top]: top = j
+          if cCat[color][j] > cCat[color][top]: top = j
         let r = min(pxs(30), pxs(11) + pxs(4.2) * log2(n.float32))
         let col = catCol[top]
-        if cFence[c] > 0:
+        if cFence[color] > 0:
           fill(withAlpha(cGold, 0.95)); drawCircle(rt, x, y, r + pxs(3), br, pxs(2))
         fill(withAlpha(col, 0.28)); fillCircle(rt, x, y, r + pxs(5), br)
         fill(withAlpha(col, 0.92)); fillCircle(rt, x, y, r, br)
@@ -660,11 +660,11 @@ proc drawPins(pp: float64) =
         txt($n, x - r, y - r, r * 2, r * 2, tfBold, rgba(0.02, 0.04, 0.08), AlignCenter, 2)
         fill(rgba(1, 1, 1)); fillCircle(rt, x + r * 0.78, y - r * 0.78, pxs(7), br)
         txt(catGlyph[top], x + r * 0.78 - pxs(7), y - r * 0.78 - pxs(7), pxs(14), pxs(14), tfTiny, rgba(0.05, 0.07, 0.1), AlignCenter, 2)
-        hits.add Hit(x: x, y: y, r: r + pxs(3), kind: hkCluster, pin: cFirst[c], cnt: n)
+        hits.add Hit(x: x, y: y, r: r + pxs(3), kind: hkCluster, pin: cFirst[color], cnt: n)
   # selected pin hidden inside a cluster: still mark it
   if selPin >= 0 and clusterOn:
-    let p = pins[selPin]
-    fill(rgba(1, 1, 1)); drawCircle(rt, toScreenX(p.wx, pp), toScreenY(p.wy, pp), pxs(9), br, pxs(2))
+    let pin = pins[selPin]
+    fill(rgba(1, 1, 1)); drawCircle(rt, toScreenX(pin.wx, pixelsPerUnit), toScreenY(pin.wy, pixelsPerUnit), pxs(9), br, pxs(2))
 
 # ------------------------------------------------------------------ panel / cards
 proc buildRows() =
@@ -672,19 +672,19 @@ proc buildRows() =
   if key == rowsKey and rows.len > 0: return       # nothing that affects the list changed
   rowsKey = key
   rows.setLen(0)
-  let b = S.viewport.bounds
+  let bounds = S.viewport.bounds
   for i in 0 ..< pins.len:
-    let p = pins[i]
-    if p.t < selStart or p.t > selEnd: continue
-    let lat = yToLat(p.wy)
-    let lon = xToLon(p.wx)
-    if lat < b.minLat or lat > b.maxLat or lon < b.minLon or lon > b.maxLon: continue
+    let pin = pins[i]
+    if pin.t < selStart or pin.t > selEnd: continue
+    let lat = yToLat(pin.wy)
+    let lon = xToLon(pin.wx)
+    if lat < bounds.minLat or lat > bounds.maxLat or lon < bounds.minLon or lon > bounds.maxLon: continue
     rows.add int32(i)
-  rows.sort(proc(a, b: int32): int =
-    let pa = pins[a]
-    let pb = pins[b]
-    if pa.fence != pb.fence: return (if pa.fence: -1 else: 1)
-    cmp(pb.t, pa.t))
+  rows.sort(proc(article, bounds: int32): int =
+    let pinA = pins[article]
+    let pinB = pins[bounds]
+    if pinA.fence != pinB.fence: return (if pinA.fence: -1 else: 1)
+    cmp(pinB.t, pinA.t))
   if rows.len > 400: rows.setLen(400)
 
 proc rowH(): float32 = pxs(64)
@@ -698,29 +698,29 @@ proc drawPanel() =
       pxs(20), tfBold, cText)
   let listTop = panelR.top + hdr
   pushClip(rt, rectF(panelR.left, listTop, panelR.right, panelR.bottom))
-  let rh = rowH()
-  let maxScroll = max(0.0'f32, rows.len.float32 * rh - (panelR.bottom - listTop))
+  let rowHeight = rowH()
+  let maxScroll = max(0.0'f32, rows.len.float32 * rowHeight - (panelR.bottom - listTop))
   panelScroll = clamp(panelScroll, 0.0'f32, maxScroll)
-  let first = max(0, int(panelScroll / rh))
-  for ri in first ..< rows.len:
-    let y = listTop + ri.float32 * rh - panelScroll
+  let first = max(0, int(panelScroll / rowHeight))
+  for rowIndex in first ..< rows.len:
+    let y = listTop + rowIndex.float32 * rowHeight - panelScroll
     if y > panelR.bottom: break
-    let p = pins[rows[ri]]
-    let key = keys[p.idx]
-    let a = S.articles.getOrDefault(key)
+    let pin = pins[rows[rowIndex]]
+    let key = keys[pin.idx]
+    let article = S.articles.getOrDefault(key)
     let selected = key == S.selectedArticleId
     let x0 = panelR.left
-    let r = rectF(x0 + pxs(6), y + pxs(2), panelR.right - pxs(6), y + rh - pxs(2))
-    if selected: fill(withAlpha(cAccent, 0.18)); fillRound(rt, r, pxs(5), br)
-    fill(catCol[p.cat]); fillRect(rt, rectF(r.left, r.top + pxs(4), r.left + pxs(3), r.bottom - pxs(4)), br)
-    pushClip(rt, r)
-    let tcol = if a.readStatus: cMuted else: cText
-    txt(a.title, r.left + pxs(12), r.top + pxs(3), r.right - r.left - pxs(30), pxs(36), tfRow, tcol)
-    var meta = a.publisher & " · " & a.category & " · " & ago(nowT, a.publishedAt) & " · " & a.location.locationName
-    if not a.location.isExplicitGeoRSS: meta.add " " & $int(a.location.confidence * 100) & "%"
-    txt(meta, r.left + pxs(12), r.top + pxs(39), r.right - r.left - pxs(24), pxs(16), tfTiny, cMuted)
-    if p.fence: txt("◉", r.right - pxs(20), r.top + pxs(3), pxs(16), pxs(16), tfSmall, cGold)
-    if a.bookmarked: txt("★", r.right - pxs(20), r.top + pxs(20), pxs(16), pxs(16), tfSmall, cGold)
+    let rect = rectF(x0 + pxs(6), y + pxs(2), panelR.right - pxs(6), y + rowHeight - pxs(2))
+    if selected: fill(withAlpha(cAccent, 0.18)); fillRound(rt, rect, pxs(5), br)
+    fill(catCol[pin.cat]); fillRect(rt, rectF(rect.left, rect.top + pxs(4), rect.left + pxs(3), rect.bottom - pxs(4)), br)
+    pushClip(rt, rect)
+    let tcol = if article.readStatus: cMuted else: cText
+    txt(article.title, rect.left + pxs(12), rect.top + pxs(3), rect.right - rect.left - pxs(30), pxs(36), tfRow, tcol)
+    var meta = article.publisher & " · " & article.category & " · " & ago(nowT, article.publishedAt) & " · " & article.location.locationName
+    if not article.location.isExplicitGeoRSS: meta.add " " & $int(article.location.confidence * 100) & "%"
+    txt(meta, rect.left + pxs(12), rect.top + pxs(39), rect.right - rect.left - pxs(24), pxs(16), tfTiny, cMuted)
+    if pin.fence: txt("◉", rect.right - pxs(20), rect.top + pxs(3), pxs(16), pxs(16), tfSmall, cGold)
+    if article.bookmarked: txt("★", rect.right - pxs(20), rect.top + pxs(20), pxs(16), pxs(16), tfSmall, cGold)
     popClip(rt)
   popClip(rt)
   if rows.len == 0:
@@ -729,44 +729,44 @@ proc drawPanel() =
 
 proc drawCard() =
   if S.selectedArticleId.len == 0 or S.selectedArticleId notin S.articles: return
-  let a = S.articles[S.selectedArticleId]
+  let article = S.articles[S.selectedArticleId]
   let w = min(pxs(560), mapW() - pxs(24))
   let h = pxs(118)
-  let r = rectF(mapR.left + pxs(12), mapR.bottom - h - pxs(10), mapR.left + pxs(12) + w, mapR.bottom - pxs(10))
-  fill(withAlpha(cPanel, 0.96)); fillRound(rt, r, pxs(8), br)
-  fill(withAlpha(catCol[catIndex(a.category)], 0.9)); drawRound(rt, r, pxs(8), br, pxs(1.2))
-  pushClip(rt, r)
-  txt(a.title, r.left + pxs(12), r.top + pxs(8), w - pxs(24), pxs(38), tfRow, cText)
-  txt(a.teaser, r.left + pxs(12), r.top + pxs(46), w - pxs(24), pxs(44), tfCard, withAlpha(cText, 0.75))
-  txt(a.publisher & " · " & fmtLocal(a.publishedAt, "dd.MM. HH:mm") & " · " & a.location.locationName &
-      " (" & $int(a.location.confidence * 100) & "%)   —   Enter/Klick: im Browser öffnen",
-      r.left + pxs(12), r.bottom - pxs(22), w - pxs(24), pxs(16), tfTiny, cMuted)
+  let rect = rectF(mapR.left + pxs(12), mapR.bottom - h - pxs(10), mapR.left + pxs(12) + w, mapR.bottom - pxs(10))
+  fill(withAlpha(cPanel, 0.96)); fillRound(rt, rect, pxs(8), br)
+  fill(withAlpha(catCol[catIndex(article.category)], 0.9)); drawRound(rt, rect, pxs(8), br, pxs(1.2))
+  pushClip(rt, rect)
+  txt(article.title, rect.left + pxs(12), rect.top + pxs(8), w - pxs(24), pxs(38), tfRow, cText)
+  txt(article.teaser, rect.left + pxs(12), rect.top + pxs(46), w - pxs(24), pxs(44), tfCard, withAlpha(cText, 0.75))
+  txt(article.publisher & " · " & fmtLocal(article.publishedAt, "dd.MM. HH:mm") & " · " & article.location.locationName &
+      " (" & $int(article.location.confidence * 100) & "%)   —   Enter/Klick: im Browser öffnen",
+      rect.left + pxs(12), rect.bottom - pxs(22), w - pxs(24), pxs(16), tfTiny, cMuted)
   popClip(rt)
-  btns.add Btn(r: r, act: baOpen)
+  btns.add Btn(r: rect, act: baOpen)
 
 proc drawHoverTip() =
   if hoverHit < 0 or hoverHit >= hits.len: return
   let h = hits[hoverHit]
   var line1, line2: string
   if h.kind == hkPin:
-    let a = S.articles.getOrDefault(keys[pins[h.pin].idx])
-    line1 = a.title
-    line2 = a.publisher & " · " & ago(nowT, a.publishedAt) & " · " & a.location.locationName
+    let article = S.articles.getOrDefault(keys[pins[h.pin].idx])
+    line1 = article.title
+    line2 = article.publisher & " · " & ago(nowT, article.publishedAt) & " · " & article.location.locationName
   else:
     line1 = $h.cnt & " Meldungen — Klick zum Hineinzoomen"
     line2 = ""
   let w = pxs(330)
-  let hh = if line2.len > 0: pxs(62) else: pxs(30)
+  let headerHeight = if line2.len > 0: pxs(62) else: pxs(30)
   var x = h.x + pxs(14)
-  var y = h.y - hh - pxs(6)
+  var y = h.y - headerHeight - pxs(6)
   if x + w > mapR.right - 4: x = h.x - w - pxs(14)
   if y < mapR.top + 4: y = h.y + pxs(14)
-  let r = rectF(x, y, x + w, y + hh)
-  fill(withAlpha(rgba(0.03, 0.04, 0.06), 0.94)); fillRound(rt, r, pxs(6), br)
-  fill(withAlpha(cBorder, 0.9)); drawRound(rt, r, pxs(6), br, 1)
-  pushClip(rt, r)
+  let rect = rectF(x, y, x + w, y + headerHeight)
+  fill(withAlpha(rgba(0.03, 0.04, 0.06), 0.94)); fillRound(rt, rect, pxs(6), br)
+  fill(withAlpha(cBorder, 0.9)); drawRound(rt, rect, pxs(6), br, 1)
+  pushClip(rt, rect)
   txt(line1, x + pxs(8), y + pxs(5), w - pxs(16), pxs(38), if line2.len > 0: tfRow else: tfSmall, cText)
-  if line2.len > 0: txt(line2, x + pxs(8), y + hh - pxs(19), w - pxs(16), pxs(16), tfTiny, cMuted)
+  if line2.len > 0: txt(line2, x + pxs(8), y + headerHeight - pxs(19), w - pxs(16), pxs(16), tfTiny, cMuted)
   popClip(rt)
 
 # ------------------------------------------------------------------ timeline
@@ -775,8 +775,8 @@ proc drawTimeline() =
   fill(withAlpha(cBorder, 0.5)); drawLine(rt, pt(tlR.left, tlR.top), pt(tlR.right, tlR.top), br, 1)
   let top = tlR.top + pxs(26)
   let bot = tlR.bottom - pxs(30)
-  let tw = trackR - trackL
-  let bins = max(8, int(tw / pxs(5)))
+  let trackWidth = trackR - trackL
+  let bins = max(8, int(trackWidth / pxs(5)))
   let key = [rangeStart.float64, rangeEnd.float64, bins.float64, dataVer.float64]
   let dur = max(1, rangeEnd - rangeStart).float64
   if histKey != key or histAll.len != bins:
@@ -784,37 +784,37 @@ proc drawTimeline() =
     histAll.setLen(bins); histFence.setLen(bins)
     for i in 0 ..< bins: histAll[i] = 0; histFence[i] = 0
     histMax = 1
-    for p in pins:
-      if p.t < rangeStart or p.t > rangeEnd: continue
-      let b = min(bins - 1, int((p.t - rangeStart).float64 / dur * bins.float64))
-      inc histAll[b]
-      if p.fence: inc histFence[b]
-      if histAll[b] > histMax: histMax = histAll[b]
+    for pin in pins:
+      if pin.t < rangeStart or pin.t > rangeEnd: continue
+      let bin = min(bins - 1, int((pin.t - rangeStart).float64 / dur * bins.float64))
+      inc histAll[bin]
+      if pin.fence: inc histFence[bin]
+      if histAll[bin] > histMax: histMax = histAll[bin]
   let mx = histMax
-  let bw = tw / bins.float32
+  let binWidth = trackWidth / bins.float32
   for i in 0 ..< bins:
     if histAll[i] == 0: continue
-    let x = trackL + i.float32 * bw
+    let x = trackL + i.float32 * binWidth
     let hAll = (bot - top) * histAll[i].float32 / mx.float32
-    let hF = (bot - top) * histFence[i].float32 / mx.float32
+    let fenceHeight = (bot - top) * histFence[i].float32 / mx.float32
     let inSel = (rangeStart + int64((i.float64 + 0.5) / bins.float64 * dur)) in selStart .. selEnd
     fill(if inSel: withAlpha(cAccent, 0.85) else: withAlpha(cMuted, 0.35))
-    fillRect(rt, rectF(x + 0.5, bot - hAll, x + bw - 0.5, bot), br)
-    if hF > 0:
+    fillRect(rt, rectF(x + 0.5, bot - hAll, x + binWidth - 0.5, bot), br)
+    if fenceHeight > 0:
       fill(withAlpha(cGold, if inSel: 0.95 else: 0.45))
-      fillRect(rt, rectF(x + 0.5, bot - hF, x + bw - 0.5, bot), br)
+      fillRect(rt, rectF(x + 0.5, bot - fenceHeight, x + binWidth - 0.5, bot), br)
   fill(withAlpha(cMuted, 0.6)); drawLine(rt, pt(trackL, bot), pt(trackR, bot), br, 1)
   # axis ticks
   let tickStep = if spanSec <= 86400: 3 * 3600'i64 elif spanSec <= 7 * 86400: 86400'i64 else: 5 * 86400'i64
-  var t = (rangeStart div tickStep + 1) * tickStep
+  var tick = (rangeStart div tickStep + 1) * tickStep
   if spanSec > 86400:   # align to local midnight for day ticks
     let off = int64(fromUnix(rangeStart).local().utcOffset)  # seconds west of UTC
-    t = ((rangeStart - off) div tickStep + 1) * tickStep + off
-  while t < rangeEnd:
-    let x = tlX(t)
+    tick = ((rangeStart - off) div tickStep + 1) * tickStep + off
+  while tick < rangeEnd:
+    let x = tlX(tick)
     fill(withAlpha(cMuted, 0.5)); drawLine(rt, pt(x, bot), pt(x, bot + pxs(5)), br, 1)
-    txt(fmtLocal(t, if spanSec <= 86400: "HH:mm" else: "dd.MM."), x - pxs(30), bot + pxs(6), pxs(60), pxs(16), tfTiny, cMuted, AlignCenter)
-    t += tickStep
+    txt(fmtLocal(tick, if spanSec <= 86400: "HH:mm" else: "dd.MM."), x - pxs(30), bot + pxs(6), pxs(60), pxs(16), tfTiny, cMuted, AlignCenter)
+    tick += tickStep
   # selection
   let sx0 = tlX(selStart)
   let sx1 = tlX(selEnd)
@@ -827,8 +827,8 @@ proc drawTimeline() =
   var cnt = selCount
   if cntKey != selCountKey:
     cnt = 0
-    for p in pins:
-      if p.t >= selStart and p.t <= selEnd: inc cnt
+    for pin in pins:
+      if pin.t >= selStart and pin.t <= selEnd: inc cnt
     selCount = cnt; selCountKey = cntKey
   txt($cnt & " Meldungen im Zeitfenster", trackR - pxs(260), tlR.top + pxs(4), pxs(260), pxs(18), tfSmall, cMuted, AlignTrailing)
   # "now" marker
@@ -852,14 +852,14 @@ proc drawTopBar() =
   button("Aktualisieren", x, y, h, baRefresh)
   button("Liste", x, y, h, baPanel, panelOn)
   button("?", x, y, h, baHelp, showHelp)
-  let st = statusMsg
+  let statusText = statusMsg
   let stamp = if lastUpdate > 0: " · Stand " & fmtLocal(lastUpdate, "HH:mm") else: ""
-  let s = st & " · " & $S.articles.len & " Meldungen" & stamp
-  let sw = pxs(300)
-  if x + sw < topR.right:
+  let status = statusText & " · " & $S.articles.len & " Meldungen" & stamp
+  let sidebarWidth = pxs(300)
+  if x + sidebarWidth < topR.right:
     fill(if online: rgba(0.3, 0.9, 0.5) else: rgba(0.9, 0.6, 0.3))
-    fillCircle(rt, topR.right - sw - pxs(10), topR.bottom * 0.5, pxs(4), br)
-    txt(s, topR.right - sw, 0, sw - pxs(12), topR.bottom, tfSmall, cMuted, AlignTrailing, 2)
+    fillCircle(rt, topR.right - sidebarWidth - pxs(10), topR.bottom * 0.5, pxs(4), br)
+    txt(status, topR.right - sidebarWidth, 0, sidebarWidth - pxs(12), topR.bottom, tfSmall, cMuted, AlignTrailing, 2)
 
 proc drawHelp() =
   if not showHelp: return
@@ -870,20 +870,20 @@ proc drawHelp() =
                "R Aktualisieren · B Lesezeichen · Tab Liste · Home Kassel · Enter öffnen · Esc Auswahl aufheben · +/- Zoom",
                "Feeds: %APPDATA%\\newsradar\\feeds.txt   ·   Pins: Farbe=Kategorie, Größe=Wichtigkeit, Transparenz=Ortssicherheit, Ring=Frisch/Zone"]
   let w = min(pxs(760), mapW() - pxs(24))
-  let r = rectF(mapR.left + pxs(12), mapR.top + pxs(12), mapR.left + pxs(12) + w, mapR.top + pxs(24) + lines.len.float32 * pxs(20))
-  fill(withAlpha(rgba(0.03, 0.04, 0.06), 0.94)); fillRound(rt, r, pxs(8), br)
-  for i, l in lines:
-    txt(l, r.left + pxs(12), r.top + pxs(8) + i.float32 * pxs(20), w - pxs(24), pxs(18), tfSmall, cText)
+  let rect = rectF(mapR.left + pxs(12), mapR.top + pxs(12), mapR.left + pxs(12) + w, mapR.top + pxs(24) + lines.len.float32 * pxs(20))
+  fill(withAlpha(rgba(0.03, 0.04, 0.06), 0.94)); fillRound(rt, rect, pxs(8), br)
+  for i, line in lines:
+    txt(line, rect.left + pxs(12), rect.top + pxs(8) + i.float32 * pxs(20), w - pxs(24), pxs(18), tfSmall, cText)
 
 # ------------------------------------------------------------------ frame
-proc stepAnimations(dt: float64) =
-  let k = 1.0 - exp(-dt * 14.0)
+proc stepAnimations(deltaSeconds: float64) =
+  let k = 1.0 - exp(-deltaSeconds * 14.0)
   if anchorOn:
     zoom += (zoomTarget - zoom) * k
     if abs(zoomTarget - zoom) < 0.002: zoom = zoomTarget; anchorOn = false
-    let pp = worldPx(zoom)
-    vcx = anchorWx - (anchorSx - mapCx()).float64 / pp
-    vcy = anchorWy - (anchorSy - mapCy()).float64 / pp
+    let pixelsPerUnit = worldPx(zoom)
+    vcx = anchorWx - (anchorSx - mapCx()).float64 / pixelsPerUnit
+    vcy = anchorWy - (anchorSy - mapCy()).float64 / pixelsPerUnit
   elif panTarget or abs(zoomTarget - zoom) > 0.002:
     zoom += (zoomTarget - zoom) * k
     if abs(zoomTarget - zoom) < 0.002: zoom = zoomTarget
@@ -893,7 +893,7 @@ proc stepAnimations(dt: float64) =
         vcx = panTx; vcy = panTy; panTarget = false
   if playing:
     let width = selEnd - selStart
-    let step = int64(dt * spanSec.float64 / 25.0)
+    let step = int64(deltaSeconds * spanSec.float64 / 25.0)
     selStart += step; selEnd += step
     if selEnd >= rangeEnd:
       selStart = rangeStart; selEnd = rangeStart + width
@@ -901,14 +901,14 @@ proc stepAnimations(dt: float64) =
 
 proc drawScene() =
   clear(rt, cBg)
-  let pp = worldPx(zoom)
+  let pixelsPerUnit = worldPx(zoom)
   pushClip(rt, mapR)
-  drawGrid(pp)
-  drawLand(pp)
-  drawLabels(pp)
-  drawFences(pp)
-  if heat: drawHeat(pp)
-  drawPins(pp)
+  drawGrid(pixelsPerUnit)
+  drawLand(pixelsPerUnit)
+  drawLabels(pixelsPerUnit)
+  drawFences(pixelsPerUnit)
+  if heat: drawHeat(pixelsPerUnit)
+  drawPins(pixelsPerUnit)
   drawHoverTip()
   drawCard()
   drawHelp()
@@ -926,7 +926,7 @@ proc render() =
   if not ensureResources(): return
   tNow = epochTime()
   nowT = int64(tNow)
-  let dt = clamp(tNow - lastFrame, 0.0, 0.1)
+  let deltaSeconds = clamp(tNow - lastFrame, 0.0, 0.1)
   lastFrame = tNow
   let t0 = getMonoTime()
   if staticRt == nil or staticW != cw or staticH != ch:
@@ -938,7 +938,7 @@ proc render() =
   if staticDirty:
     staticDirty = false
     layout()
-    stepAnimations(dt)
+    stepAnimations(deltaSeconds)
     syncViewport()
     buildRows()
     btns.setLen(0)
@@ -946,9 +946,9 @@ proc render() =
     rt = staticRt
     beginDraw(rt)
     drawScene()
-    let hr = endDraw(rt)
+    let drawResult = endDraw(rt)
     rt = mainRt
-    if hr == D2DERR_RECREATE_TARGET: dropTarget(); return
+    if drawResult == D2DERR_RECREATE_TARGET: dropTarget(); return
   beginDraw(rt)
   let bmp = getBitmap(staticRt)
   drawBitmap(rt, bmp, rectF(0, 0, cw.float32, ch.float32))
@@ -964,9 +964,9 @@ proc render() =
   if endDraw(rt) == D2DERR_RECREATE_TARGET: dropTarget()
 
 # ------------------------------------------------------------------ actions
-proc openUrl(u: string) =
-  if u.startsWith("http://") or u.startsWith("https://"):     # never shell-execute other schemes from feed data
-    let w = wz(u)
+proc openUrl(url: string) =
+  if url.startsWith("http://") or url.startsWith("https://"):     # never shell-execute other schemes from feed data
+    let w = wz(url)
     discard ShellExecuteW(0, L"open", cast[LPCWSTR](unsafeAddr w[0]), nil, nil, SW_SHOWNORMAL)
 
 proc selectArticle(key: string, center: bool) =
@@ -976,11 +976,11 @@ proc selectArticle(key: string, center: bool) =
     inc dataVer
     storeDirty = true
     if center:
-      let a = S.articles[key]
-      flyTo(a.location.point.lat, a.location.point.lon, max(zoomTarget, 11.0))
+      let article = S.articles[key]
+      flyTo(article.location.point.lat, article.location.point.lon, max(zoomTarget, 11.0))
 
-proc doButton(a: BtnAct) =
-  case a
+proc doButton(article: BtnAct) =
+  case article
   of baRange24: resetRange(86400)
   of baRange7: resetRange(7 * 86400)
   of baRange30: resetRange(30 * 86400)
@@ -1008,10 +1008,10 @@ proc inRect(r: RectF, x, y: float32): bool = x >= r.left and x <= r.right and y 
 
 proc hitMap(x, y: float32): int =
   var best = -1
-  var bd = 1e9'f32
+  var bestDist = 1e9'f32
   for i, h in hits:
-    let d = (h.x - x) * (h.x - x) + (h.y - y) * (h.y - y)
-    if d <= (h.r + pxs(3)) * (h.r + pxs(3)) and d < bd: bd = d; best = i
+    let distSq = (h.x - x) * (h.x - x) + (h.y - y) * (h.y - y)
+    if distSq <= (h.r + pxs(3)) * (h.r + pxs(3)) and distSq < bestDist: bestDist = distSq; best = i
   best
 
 proc clickMap(x, y: float32) =
@@ -1039,78 +1039,78 @@ proc cursorGeo(x, y: float32): GeoPoint =
   GeoPoint(lat: yToLat(wy), lon: xToLon(wx))
 
 proc deleteFenceAt(x, y: float32) =
-  let g = cursorGeo(x, y)
+  let geo = cursorGeo(x, y)
   var best = -1
-  for i, f in S.geofences:
-    if haversineKm(f.center, g) <= f.radiusKm and (best < 0 or f.radiusKm < S.geofences[best].radiusKm): best = i
+  for i, feed in S.geofences:
+    if haversineKm(feed.center, geo) <= feed.radiusKm and (best < 0 or feed.radiusKm < S.geofences[best].radiusKm): best = i
   if best >= 0:
     S.geofences.delete(best)
     saveFences(S.geofences)
     refreshFenceFlags()
 
 # ------------------------------------------------------------------ window proc
-proc loword(v: LPARAM): int = int(cast[int16](v and 0xFFFF))
-proc hiword(v: LPARAM): int = int(cast[int16]((v shr 16) and 0xFFFF))
+proc loword(value: LPARAM): int = int(cast[int16](value and 0xFFFF))
+proc hiword(value: LPARAM): int = int(cast[int16]((value shr 16) and 0xFFFF))
 
 proc applyDpi() =
-  let d = GetDpiForWindow(hwnd)
-  ui = (if d == 0: 96 else: d.int).float32 / 96.0
+  let dpi = GetDpiForWindow(hwnd)
+  ui = (if dpi == 0: 96 else: dpi.int).float32 / 96.0
   if factory != nil: makeFormats()
 
-proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
+proc wndProc(h: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_ERASEBKGND:
     return 1
   of WM_PAINT:
-    var ps: PAINTSTRUCT
-    let dc = BeginPaint(h, addr ps)
+    var paintStruct: PAINTSTRUCT
+    let paintDc = BeginPaint(h, addr paintStruct)
     if rt == nil and (factory == nil or not resourcesPosted):
       # instant placeholder; Direct2D/GPU initialisation (hundreds of ms) happens right after
-      let b = CreateSolidBrush(RGB(13, 16, 22))
-      var rc: RECT
-      GetClientRect(h, addr rc)
-      FillRect(dc, addr rc, b)
-      DeleteObject(b)
+      let brush = CreateSolidBrush(RGB(13, 16, 22))
+      var rect: RECT
+      GetClientRect(h, addr rect)
+      FillRect(paintDc, addr rect, brush)
+      DeleteObject(brush)
       stage("placeholder")
       resourcesPosted = true
       PostMessage(h, WM_INITGFX, 0, 0)
     else:
       render()
-    discard EndPaint(h, addr ps)
+    discard EndPaint(h, addr paintStruct)
     return 0
   of WM_INITGFX:
     if ensureResources():
       stage("gfx-ready")
       render()
       stage("first-frame")
-      let lg = getEnv("NEWSRADAR_STARTUP_LOG")
-      if lg.len > 0: writeFile(lg, stageLog & "\n")
+      let startupLog = getEnv("NEWSRADAR_STARTUP_LOG")
+      if startupLog.len > 0: writeFile(startupLog, stageLog & "\n")
     return 0
   of WM_SIZE:
-    cw = loword(lp) and 0xFFFF
-    ch = (lp shr 16).int and 0xFFFF
-    if wp == SIZE_MINIMIZED: return 0
+    cw = loword(lParam) and 0xFFFF
+    ch = (lParam shr 16).int and 0xFFFF
+    if wParam == SIZE_MINIMIZED: return 0
     if rt != nil: resizeTarget(rt, cw, ch)
     staticDirty = true
     if rt != nil: render()
     return 0
-    let r = cast[ptr RECT](lp)
+    let r = cast[ptr RECT](lParam)
     SetWindowPos(h, 0, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER or SWP_NOACTIVATE)
     applyDpi()
     invalidate()
     return 0
   of WM_ACTIVATEAPP:
-    appActive = wp != 0
+    appActive = wParam != 0
     invalidate()
     return 0
   of WM_GETMINMAXINFO:
-    let mm = cast[ptr MINMAXINFO](lp)
-    mm.ptMinTrackSize.x = 640
-    mm.ptMinTrackSize.y = 420
+    let minMaxInfo = cast[ptr MINMAXINFO](lParam)
+    minMaxInfo.ptMinTrackSize.x = 640
+    minMaxInfo.ptMinTrackSize.y = 420
     return 0
   of WM_TIMER:
-    if wp == TimerFetch: startFetch()
-    elif wp == TimerTick:
+    if wParam == TimerFetch: startFetch()
+    elif wParam == TimerTick:
       if followNow and not playing:
         let n = nowUnix()
         let w = selEnd - selStart
@@ -1125,23 +1125,23 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     onFetchDone()
     return 0
   of WM_SETCURSOR:
-    if (lp and 0xFFFF) == HTCLIENT:
-      var c = IDC_ARROW
-      if fenceMode: c = IDC_CROSS
-      elif dragMode == 1: c = IDC_SIZEALL
-      elif hitBtn(mouseX, mouseY) >= 0 or hoverHit >= 0: c = IDC_HAND
-      elif inRect(tlR, mouseX, mouseY) and (abs(mouseX - tlX(selStart)) < pxs(8) or abs(mouseX - tlX(selEnd)) < pxs(8)): c = IDC_SIZEWE
-      SetCursor(LoadCursor(0, c))
+    if (lParam and 0xFFFF) == HTCLIENT:
+      var color = IDC_ARROW
+      if fenceMode: color = IDC_CROSS
+      elif dragMode == 1: color = IDC_SIZEALL
+      elif hitBtn(mouseX, mouseY) >= 0 or hoverHit >= 0: color = IDC_HAND
+      elif inRect(tlR, mouseX, mouseY) and (abs(mouseX - tlX(selStart)) < pxs(8) or abs(mouseX - tlX(selEnd)) < pxs(8)): color = IDC_SIZEWE
+      SetCursor(LoadCursor(0, color))
       return 1
   of WM_LBUTTONDOWN, WM_LBUTTONDBLCLK:
-    let x = loword(lp).float32
-    let y = hiword(lp).float32
+    let x = loword(lParam).float32
+    let y = hiword(lParam).float32
     mouseX = x; mouseY = y
     dragStartX = x; dragStartY = y; dragMoved = false
     SetCapture(h)
-    let bi = hitBtn(x, y)
-    if bi >= 0:
-      doButton(btns[bi].act)
+    let buttonIndex = hitBtn(x, y)
+    if buttonIndex >= 0:
+      doButton(btns[buttonIndex].act)
       dragMode = 0
       ReleaseCapture()
       invalidate()
@@ -1153,18 +1153,18 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       elif abs(x - tlX(selStart)) < pxs(9): dragMode = 2
       elif abs(x - tlX(selEnd)) < pxs(9): dragMode = 3
       else:
-        let t = tlT(x)
-        if t < selStart or t > selEnd:
+        let time = tlT(x)
+        if time < selStart or time > selEnd:
           let w = selEnd - selStart
-          selStart = clamp(t - w div 2, rangeStart, rangeEnd - w); selEnd = selStart + w
+          selStart = clamp(time - w div 2, rangeStart, rangeEnd - w); selEnd = selStart + w
         dragMode = 4
-        dragOff = t - selStart
+        dragOff = time - selStart
       followNow = followNow and selEnd >= rangeEnd - 1 and selStart <= rangeStart + 1
     elif panelOn and inRect(panelR, x, y):
       dragMode = 6
       if msg == WM_LBUTTONDBLCLK:
-        let ri = rowAt(y)
-        if ri >= 0: openUrl(S.articles.getOrDefault(keys[pins[rows[ri]].idx]).url)
+        let rowIndex = rowAt(y)
+        if rowIndex >= 0: openUrl(S.articles.getOrDefault(keys[pins[rows[rowIndex]].idx]).url)
     elif inRect(mapR, x, y):
       if fenceMode:
         dragMode = 5
@@ -1178,16 +1178,16 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     invalidate()
     return 0
   of WM_MOUSEMOVE:
-    let x = loword(lp).float32
-    let y = hiword(lp).float32
+    let x = loword(lParam).float32
+    let y = hiword(lParam).float32
     let dx = x - mouseX
     let dy = y - mouseY
     mouseX = x; mouseY = y
     if abs(x - dragStartX) + abs(y - dragStartY) > 3: dragMoved = true
     case dragMode
     of 1:
-      let pp = worldPx(zoom)
-      vcx -= dx.float64 / pp; vcy -= dy.float64 / pp
+      let pixelsPerUnit = worldPx(zoom)
+      vcx -= dx.float64 / pixelsPerUnit; vcy -= dy.float64 / pixelsPerUnit
       anchorOn = false; zoomTarget = zoom
       clampView()
     of 2:
@@ -1209,8 +1209,8 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     invalidate()
     return 0
   of WM_LBUTTONUP:
-    let x = loword(lp).float32
-    let y = hiword(lp).float32
+    let x = loword(lParam).float32
+    let y = hiword(lParam).float32
     ReleaseCapture()
     case dragMode
     of 1:
@@ -1225,22 +1225,22 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
       fenceRadiusKm = 0
     of 6:
       if not dragMoved:
-        let ri = rowAt(y)
-        if ri >= 0: selectArticle(keys[pins[rows[ri]].idx], true)
+        let rowIndex = rowAt(y)
+        if rowIndex >= 0: selectArticle(keys[pins[rows[rowIndex]].idx], true)
     else: discard
     dragMode = 0
     invalidate()
     return 0
   of WM_RBUTTONUP:
-    let x = loword(lp).float32
-    let y = hiword(lp).float32
+    let x = loword(lParam).float32
+    let y = hiword(lParam).float32
     if inRect(mapR, x, y): deleteFenceAt(x, y)
     invalidate()
     return 0
   of WM_MOUSEWHEEL:
-    var p = POINT(x: cast[int16](lp and 0xFFFF).int32, y: cast[int16]((lp shr 16) and 0xFFFF).int32)
+    var p = POINT(x: cast[int16](lParam and 0xFFFF).int32, y: cast[int16]((lParam shr 16) and 0xFFFF).int32)
     ScreenToClient(h, addr p)
-    let delta = cast[int16]((wp shr 16) and 0xFFFF).float64 / 120.0
+    let delta = cast[int16]((wParam shr 16) and 0xFFFF).float64 / 120.0
     if panelOn and inRect(panelR, p.x.float32, p.y.float32):
       panelScroll -= (delta * rowH() * 1.5).float32
     elif inRect(mapR, p.x.float32, p.y.float32):
@@ -1248,7 +1248,7 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     invalidate()
     return 0
   of WM_KEYDOWN:
-    case wp
+    case wParam
     of VK_SPACE: doButton(baPlay)
     of VK_ESCAPE:
       S.selectedArticleId = ""; fenceMode = false; showHelp = false
@@ -1277,28 +1277,28 @@ proc wndProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     PostQuitMessage(0)
     return 0
   else: discard
-  DefWindowProc(h, msg, wp, lp)
+  DefWindowProc(h, msg, wParam, lParam)
 
 # ------------------------------------------------------------------ main
 proc runBench() =
   ## Renders a scripted pan/zoom sweep and writes CPU submission time per frame (excludes vsync wait).
   benchCpu.setLen(0)
-  var zs: seq[float64]
+  var zoomSteps: seq[float64]
   let frames = 480
-  for f in 0 ..< frames:
-    let u = f.float64 / frames.float64
-    zoom = 4.0 + 11.0 * (0.5 - 0.5 * cos(u * 2 * PI * 2))
+  for feed in 0 ..< frames:
+    let progress = feed.float64 / frames.float64
+    zoom = 4.0 + 11.0 * (0.5 - 0.5 * cos(progress * 2 * PI * 2))
     zoomTarget = zoom
-    vcx = lonToX(KasselLon + 0.8 * sin(u * 12)); vcy = latToY(KasselLat + 0.5 * cos(u * 9))
-    if f == 300: heat = true; benchSplit = benchCpu.len
+    vcx = lonToX(KasselLon + 0.8 * sin(progress * 12)); vcy = latToY(KasselLat + 0.5 * cos(progress * 9))
+    if feed == 300: heat = true; benchSplit = benchCpu.len
     staticDirty = true
     render()
-    if f mod 60 == 0: zs.add zoom
-  proc stats(name: string, a: seq[float64]): string =
-    var s = a
+    if feed mod 60 == 0: zoomSteps.add zoom
+  proc stats(name: string, article: seq[float64]): string =
+    var s = article
     s.sort()
     var sum = 0.0
-    for v in s: sum += v
+    for value in s: sum += value
     name & ": avg=" & formatFloat(sum / s.len.float64, ffDecimal, 2) & "ms p95=" &
       formatFloat(s[int(s.len.float64 * 0.95)], ffDecimal, 2) & "ms max=" & formatFloat(s[^1], ffDecimal, 2) & "ms\n"
   var pmc: PROCESS_MEMORY_COUNTERS
@@ -1311,31 +1311,31 @@ proc runBench() =
 
 proc main() =
   stageT0 = getMonoTime()
-  for a in commandLineParams():
-    if a == "--demo": demoMode = true
-    elif a.startsWith("--bench="): benchFile = a[8..^1]; demoMode = true
+  for article in commandLineParams():
+    if article == "--demo": demoMode = true
+    elif article.startsWith("--bench="): benchFile = article[8..^1]; demoMode = true
   discard SetProcessDpiAwarenessContext(cast[HANDLE](-4))
   loadGazetteer()
   for i in 0 .. gazetteer.high:
     if gazetteer[i].minZoom < 90: labelOrder.add i
-  labelOrder.sort(proc(a, b: int): int = cmp(gazetteer[a].minZoom, gazetteer[b].minZoom))
+  labelOrder.sort(proc(article, b: int): int = cmp(gazetteer[article].minZoom, gazetteer[b].minZoom))
 
-  var wc: WNDCLASSEX
-  wc.cbSize = UINT(sizeof(wc))
-  wc.style = CS_DBLCLKS or CS_HREDRAW or CS_VREDRAW
-  wc.lpfnWndProc = wndProc
-  wc.hInstance = GetModuleHandle(nil)
-  wc.hCursor = LoadCursor(0, IDC_ARROW)
-  wc.lpszClassName = L"NewsRadarWnd"
-  wc.hIcon = LoadIcon(0, IDI_APPLICATION)
-  RegisterClassEx(addr wc)
+  var windowClass: WNDCLASSEX
+  windowClass.cbSize = UINT(sizeof(windowClass))
+  windowClass.style = CS_DBLCLKS or CS_HREDRAW or CS_VREDRAW
+  windowClass.lpfnWndProc = wndProc
+  windowClass.hInstance = GetModuleHandle(nil)
+  windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.lpszClassName = L"NewsRadarWnd"
+  windowClass.hIcon = LoadIcon(0, IDI_APPLICATION)
+  RegisterClassEx(addr windowClass)
   hwnd = CreateWindowEx(0, L"NewsRadarWnd", L"NewsRadar", WS_OVERLAPPEDWINDOW,
-                        CW_USEDEFAULT, CW_USEDEFAULT, 1440, 880, 0, 0, wc.hInstance, nil)
+                        CW_USEDEFAULT, CW_USEDEFAULT, 1440, 880, 0, 0, windowClass.hInstance, nil)
   stage("window")
   applyDpi()
-  var rc: RECT
-  GetClientRect(hwnd, addr rc)
-  cw = rc.right; ch = rc.bottom
+  var rect: RECT
+  GetClientRect(hwnd, addr rect)
+  cw = rect.right; ch = rect.bottom
 
   # state
   if demoMode:

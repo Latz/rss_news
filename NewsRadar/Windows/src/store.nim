@@ -14,34 +14,34 @@ proc feedsPath(): string = dataDir() / "feeds.txt"
 proc fencesPath(): string = dataDir() / "geofences.txt"
 
 proc saveArticles*(arts: Table[string, Article]) =
-  var s = newStringOfCap(arts.len * 600)
-  for a in arts.values:
-    s.add [escField(a.id), $a.publishedAt, $a.location.point.lat, $a.location.point.lon,
-           $a.location.confidence, (if a.location.isExplicitGeoRSS: "1" else: "0"),
-           $a.importanceScore, (if a.readStatus: "1" else: "0"), (if a.bookmarked: "1" else: "0"),
-           a.category, escField(a.publisher), escField(a.location.locationName), escField(a.url),
-           escField(a.title), escField(a.teaser)].join("\t")
-    s.add '\n'
+  var text = newStringOfCap(arts.len * 600)
+  for article in arts.values:
+    text.add [escField(article.id), $article.publishedAt, $article.location.point.lat, $article.location.point.lon,
+           $article.location.confidence, (if article.location.isExplicitGeoRSS: "1" else: "0"),
+           $article.importanceScore, (if article.readStatus: "1" else: "0"), (if article.bookmarked: "1" else: "0"),
+           article.category, escField(article.publisher), escField(article.location.locationName), escField(article.url),
+           escField(article.title), escField(article.teaser)].join("\t")
+    text.add '\n'
   let tmp = articlesPath() & ".tmp"
-  writeFile(tmp, s)
+  writeFile(tmp, text)
   moveFile(tmp, articlesPath())
 
 proc loadArticles*(cutoff: int64): Table[string, Article] =
   result = initTable[string, Article]()
-  let p = articlesPath()
-  if not fileExists(p): return
-  for line in lines(p):
-    let f = line.split('\t')
-    if f.len < 15: continue
+  let path = articlesPath()
+  if not fileExists(path): return
+  for line in lines(path):
+    let fields = line.split('\t')
+    if fields.len < 15: continue
     try:
-      var a = Article(id: unescField(f[0]), publishedAt: parseBiggestInt(f[1]),
-                      category: f[9], publisher: unescField(f[10]), url: unescField(f[12]),
-                      title: unescField(f[13]), teaser: unescField(f[14]),
-                      importanceScore: int8(parseInt(f[6])), readStatus: f[7] == "1", bookmarked: f[8] == "1")
-      a.location = ArticleLocation(point: GeoPoint(lat: parseFloat(f[2]), lon: parseFloat(f[3])),
-                                   confidence: parseFloat(f[4]).float32, isExplicitGeoRSS: f[5] == "1",
-                                   locationName: unescField(f[11]))
-      if a.publishedAt >= cutoff or a.bookmarked: result[a.id] = a
+      var article = Article(id: unescField(fields[0]), publishedAt: parseBiggestInt(fields[1]),
+                      category: fields[9], publisher: unescField(fields[10]), url: unescField(fields[12]),
+                      title: unescField(fields[13]), teaser: unescField(fields[14]),
+                      importanceScore: int8(parseInt(fields[6])), readStatus: fields[7] == "1", bookmarked: fields[8] == "1")
+      article.location = ArticleLocation(point: GeoPoint(lat: parseFloat(fields[2]), lon: parseFloat(fields[3])),
+                                   confidence: parseFloat(fields[4]).float32, isExplicitGeoRSS: fields[5] == "1",
+                                   locationName: unescField(fields[11]))
+      if article.publishedAt >= cutoff or article.bookmarked: result[article.id] = article
     except ValueError: discard
 
 const defaultFeeds = """
@@ -55,14 +55,14 @@ tagesschau|https://www.tagesschau.de/index~rss2.xml|53.5511|9.9937|0|Politik
 proc loadFeeds*(): seq[Feed] =
   if not fileExists(feedsPath()): writeFile(feedsPath(), defaultFeeds)
   for line in lines(feedsPath()):
-    let l = line.strip()
-    if l.len == 0 or l[0] == '#': continue
-    let f = l.split('|')
-    if f.len < 5: continue
+    let trimmed = line.strip()
+    if trimmed.len == 0 or trimmed[0] == '#': continue
+    let fields = trimmed.split('|')
+    if fields.len < 5: continue
     try:
-      result.add Feed(name: f[0].strip, url: f[1].strip,
-                      home: GeoPoint(lat: parseFloat(f[2]), lon: parseFloat(f[3])),
-                      regional: f[4].strip == "1", defaultCategory: if f.len > 5: f[5].strip else: "")
+      result.add Feed(name: fields[0].strip, url: fields[1].strip,
+                      home: GeoPoint(lat: parseFloat(fields[2]), lon: parseFloat(fields[3])),
+                      regional: fields[4].strip == "1", defaultCategory: if fields.len > 5: fields[5].strip else: "")
     except ValueError: discard
 
 proc feedDaemonNever*(): bool =
@@ -73,25 +73,25 @@ proc feedDaemonNever*(): bool =
 
 proc appendFeeds*(added: seq[Feed]) =
   ## Feeds that only the daemon knew: appended without a home point (not regional, no default category).
-  var s = ""
-  for f in added: s.add [f.name.replace("|", "/"), f.url, "0", "0", "0", ""].join("|") & "\n"
-  let fh = open(feedsPath(), fmAppend)
-  defer: fh.close()
-  fh.write s
+  var text = ""
+  for fields in added: text.add [fields.name.replace("|", "/"), fields.url, "0", "0", "0", ""].join("|") & "\n"
+  let file = open(feedsPath(), fmAppend)
+  defer: file.close()
+  file.write text
 
 proc loadFences*(): seq[Geofence] =
   if not fileExists(fencesPath()):
     return @[Geofence(name: "Kassel + 25 km", center: GeoPoint(lat: KasselLat, lon: KasselLon), radiusKm: 25)]
   for line in lines(fencesPath()):
-    let f = line.split('|')
-    if f.len < 4: continue
+    let fields = line.split('|')
+    if fields.len < 4: continue
     try:
-      result.add Geofence(name: f[0], center: GeoPoint(lat: parseFloat(f[1]), lon: parseFloat(f[2])),
-                          radiusKm: parseFloat(f[3]))
+      result.add Geofence(name: fields[0], center: GeoPoint(lat: parseFloat(fields[1]), lon: parseFloat(fields[2])),
+                          radiusKm: parseFloat(fields[3]))
     except ValueError: discard
 
 proc saveFences*(fences: seq[Geofence]) =
-  var s = ""
-  for f in fences:
-    s.add "$1|$2|$3|$4\n" % [f.name.replace("|", "/"), $f.center.lat, $f.center.lon, $f.radiusKm]
-  writeFile(fencesPath(), s)
+  var text = ""
+  for fields in fences:
+    text.add "$1|$2|$3|$4\n" % [fields.name.replace("|", "/"), $fields.center.lat, $fields.center.lon, $fields.radiusKm]
+  writeFile(fencesPath(), text)

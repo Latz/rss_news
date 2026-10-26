@@ -11,23 +11,23 @@ const DaemonAppId* = "newsradar"
 
 proc daemonDbPath*(): string = dataDir() / "feeds.db"
 
-proc toFeedItem*(a: DbArticle): core.FeedItem =
-  core.FeedItem(title: a.title, link: a.url, summary: a.summary, body: a.content, imageUrl: a.imageUrl,
-                feedTitle: a.feedTitle, published: a.publishedRfc822, publishedTime: fromUnix(a.publishedAt),
-                guid: a.guid, feedUrl: a.feedUrl)
+proc toFeedItem*(article: DbArticle): core.FeedItem =
+  core.FeedItem(title: article.title, link: article.url, summary: article.summary, body: article.content, imageUrl: article.imageUrl,
+                feedTitle: article.feedTitle, published: article.publishedRfc822, publishedTime: fromUnix(article.publishedAt),
+                guid: article.guid, feedUrl: article.feedUrl)
 
 proc readDaemonRows*(afterRowid: int64, path = daemonDbPath()): tuple[rows: seq[DbArticle], lastRowid: int64] =
   drainDaemonRows(path, afterRowid)
 
 proc toEntries*(feeds: seq[Feed]): seq[FeedEntry] =
-  for f in feeds: result.add FeedEntry(url: f.url, name: f.name, enabled: true)
+  for feed in feeds: result.add FeedEntry(url: feed.url, name: feed.name, enabled: true)
 
 proc newDaemonFeeds*(feeds: seq[Feed], list: seq[FeedEntry]): seq[Feed] =
   ## Enabled feeds the daemon holds and feeds.txt lacks.
-  for e in list:
-    if not e.enabled: continue
+  for entry in list:
+    if not entry.enabled: continue
     var known = false
-    for f in feeds:
-      if f.url == e.url: known = true
+    for feed in feeds:
+      if feed.url == entry.url: known = true
     if not known:
-      result.add Feed(name: (if e.name.len > 0: e.name else: e.url), url: e.url)
+      result.add Feed(name: (if entry.name.len > 0: entry.name else: entry.url), url: entry.url)

@@ -50,69 +50,69 @@ const
   AlignTrailing* = 1'u32
   AlignCenter* = 2'u32
 
-proc D2D1CreateFactory(ft: uint32, riid: ptr Guid, opts: pointer, pp: ptr ComObj): int32
+proc D2D1CreateFactory(factoryType: uint32, riid: ptr Guid, opts: pointer, pp: ptr ComObj): int32
   {.stdcall, dynlib: "d2d1.dll", importc: "D2D1CreateFactory".}
-proc DWriteCreateFactory(ft: uint32, riid: ptr Guid, pp: ptr ComObj): int32
+proc DWriteCreateFactory(factoryType: uint32, riid: ptr Guid, pp: ptr ComObj): int32
   {.stdcall, dynlib: "dwrite.dll", importc: "DWriteCreateFactory".}
 
 template slot(o: ComObj, i: int, T: typedesc): untyped = cast[T](o.vt[i])
 
-proc rgba*(r, g, b: float32, a: float32 = 1.0): ColorF = ColorF(r: r, g: g, b: b, a: a)
-proc rectF*(l, t, r, b: float32): RectF = RectF(left: l, top: t, right: r, bottom: b)
+proc rgba*(red, green, blue: float32, alpha: float32 = 1.0): ColorF = ColorF(r: red, g: green, b: blue, a: alpha)
+proc rectF*(left, top, right, bottom: float32): RectF = RectF(left: left, top: top, right: right, bottom: bottom)
 proc pt*(x, y: float32): Point2F = Point2F(x: x, y: y)
-proc pack(p: Point2F): uint64 =
-  var q = p
-  copyMem(addr result, addr q, 8)
+proc pack(point: Point2F): uint64 =
+  var roundedCopy = point
+  copyMem(addr result, addr roundedCopy, 8)
 
 proc release*(o: ComObj) =
   if o != nil: discard slot(o, 2, proc(s: ComObj): uint32 {.stdcall.})(o)
 
 # ---------------------------------------------------------------- factories
 proc createFactory*(): ComObj =
-  var g = Guid(d1: 0x06152247'u32, d2: 0x6f50, d3: 0x465a, d4: [0x92'u8, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07])
-  if D2D1CreateFactory(0, addr g, nil, addr result) < 0: result = nil
+  var guid = Guid(d1: 0x06152247'u32, d2: 0x6f50, d3: 0x465a, d4: [0x92'u8, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07])
+  if D2D1CreateFactory(0, addr guid, nil, addr result) < 0: result = nil
 
 proc createDWrite*(): ComObj =
-  var g = Guid(d1: 0xb859ee5a'u32, d2: 0xd838, d3: 0x4b5b, d4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
-  if DWriteCreateFactory(0, addr g, addr result) < 0: result = nil
+  var guid = Guid(d1: 0xb859ee5a'u32, d2: 0xd838, d3: 0x4b5b, d4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
+  if DWriteCreateFactory(0, addr guid, addr result) < 0: result = nil
 
-proc createHwndTarget*(f: ComObj, hwnd: HWND, w, h: int): ComObj =
-  var p = RtProps(dpiX: 96, dpiY: 96)
-  var hp = HwndRtProps(hwnd: hwnd, w: w.uint32, h: h.uint32, present: 0)
-  let hr = slot(f, 14, proc(s: ComObj, a: ptr RtProps, b: ptr HwndRtProps, o: ptr ComObj): int32 {.stdcall.})(
-    f, addr p, addr hp, addr result)
+proc createHwndTarget*(factory: ComObj, hwnd: HWND, w, h: int): ComObj =
+  var props = RtProps(dpiX: 96, dpiY: 96)
+  var targetProps = HwndRtProps(hwnd: hwnd, w: w.uint32, h: h.uint32, present: 0)
+  let hr = slot(factory, 14, proc(s: ComObj, a: ptr RtProps, b: ptr HwndRtProps, o: ptr ComObj): int32 {.stdcall.})(
+    factory, addr props, addr targetProps, addr result)
   if hr < 0: result = nil
 
-proc createPath*(f: ComObj): ComObj =
-  if slot(f, 10, proc(s: ComObj, o: ptr ComObj): int32 {.stdcall.})(f, addr result) < 0: result = nil
+proc createPath*(factory: ComObj): ComObj =
+  if slot(factory, 10, proc(s: ComObj, o: ptr ComObj): int32 {.stdcall.})(factory, addr result) < 0: result = nil
 
-proc createTextFormat*(dw: ComObj, family: string, weight: uint32, size: float32): ComObj =
+proc createTextFormat*(dwriteFactory: ComObj, family: string, weight: uint32, size: float32): ComObj =
   let fam = wz(family)
   let loc = wz("de-DE")
-  let hr = slot(dw, 15, proc(s: ComObj, fam: ptr uint16, coll: pointer, w, style, stretch: uint32, size: float32,
+  let hr = slot(dwriteFactory, 15, proc(s: ComObj, fam: ptr uint16, coll: pointer, w, style, stretch: uint32, size: float32,
                              loc: ptr uint16, o: ptr ComObj): int32 {.stdcall.})(
-    dw, unsafeAddr fam[0], nil, weight, 0, 5, size, unsafeAddr loc[0], addr result)
+    dwriteFactory, unsafeAddr fam[0], nil, weight, 0, 5, size, unsafeAddr loc[0], addr result)
   if hr < 0: return nil
   # no wrapping by default
   discard slot(result, 5, proc(s: ComObj, v: uint32): int32 {.stdcall.})(result, 1)
 
-proc setAlign*(tf: ComObj, horiz: uint32, vert: uint32 = 0) =
-  discard slot(tf, 3, proc(s: ComObj, v: uint32): int32 {.stdcall.})(tf, horiz)
-  discard slot(tf, 4, proc(s: ComObj, v: uint32): int32 {.stdcall.})(tf, vert)
+proc setAlign*(textFormat: ComObj, horiz: uint32, vert: uint32 = 0) =
+  discard slot(textFormat, 3, proc(s: ComObj, v: uint32): int32 {.stdcall.})(textFormat, horiz)
+  discard slot(textFormat, 4, proc(s: ComObj, v: uint32): int32 {.stdcall.})(textFormat, vert)
 
-proc setWrap*(tf: ComObj, wrap: bool) =
-  discard slot(tf, 5, proc(s: ComObj, v: uint32): int32 {.stdcall.})(tf, if wrap: 0 else: 1)
+proc setWrap*(textFormat: ComObj, wrap: bool) =
+  discard slot(textFormat, 5, proc(s: ComObj, v: uint32): int32 {.stdcall.})(textFormat, if wrap: 0 else: 1)
 
 # ---------------------------------------------------------------- geometry sink
 proc openSink*(path: ComObj): ComObj =
   if slot(path, 17, proc(s: ComObj, o: ptr ComObj): int32 {.stdcall.})(path, addr result) < 0: result = nil
 
-proc beginFigure*(sink: ComObj, p: Point2F, filled = true) =
-  slot(sink, 5, proc(s: ComObj, p: uint64, t: uint32) {.stdcall.})(sink, pack(p), if filled: 0 else: 1)
+proc beginFigure*(sink: ComObj, point: Point2F, filled = true) =
+  slot(sink, 5, proc(s: ComObj, point: uint64, t: uint32) {.stdcall.})(sink, pack(point), if filled: 0 else: 1)
 
 proc addLines*(sink: ComObj, pts: openArray[Point2F]) =
   if pts.len > 0:
-    slot(sink, 6, proc(s: ComObj, p: ptr Point2F, n: uint32) {.stdcall.})(sink, unsafeAddr pts[0], pts.len.uint32)
+    slot(sink, 6, proc(s: ComObj, point: ptr Point2F, n: uint32) {.stdcall.})(sink, unsafeAddr pts[0], pts.len.uint32)
 
 proc endFigure*(sink: ComObj, closed = true) =
   slot(sink, 8, proc(s: ComObj, v: uint32) {.stdcall.})(sink, if closed: 1 else: 0)
@@ -121,98 +121,98 @@ proc closeSink*(sink: ComObj) =
   discard slot(sink, 9, proc(s: ComObj): int32 {.stdcall.})(sink)
 
 # ---------------------------------------------------------------- brushes
-proc solidBrush*(rt: ComObj, c: ColorF): ComObj =
-  var col = c
-  if slot(rt, 8, proc(s: ComObj, c: ptr ColorF, props: pointer, o: ptr ComObj): int32 {.stdcall.})(
-       rt, addr col, nil, addr result) < 0: result = nil
+proc solidBrush*(renderTarget: ComObj, color: ColorF): ComObj =
+  var col = color
+  if slot(renderTarget, 8, proc(s: ComObj, color: ptr ColorF, props: pointer, o: ptr ComObj): int32 {.stdcall.})(
+       renderTarget, addr col, nil, addr result) < 0: result = nil
 
-proc setColor*(b: ComObj, c: ColorF) =
-  var col = c
-  slot(b, 8, proc(s: ComObj, c: ptr ColorF) {.stdcall.})(b, addr col)
+proc setColor*(brush: ComObj, color: ColorF) =
+  var col = color
+  slot(brush, 8, proc(s: ComObj, color: ptr ColorF) {.stdcall.})(brush, addr col)
 
 proc setOpacity*(b: ComObj, o: float32) =
   slot(b, 4, proc(s: ComObj, o: float32) {.stdcall.})(b, o)
 
-proc setBrushTransform*(b: ComObj, m: Matrix3x2) =
-  var mm = m
-  slot(b, 5, proc(s: ComObj, m: ptr Matrix3x2) {.stdcall.})(b, addr mm)
+proc setBrushTransform*(transformTarget: ComObj, matrix: Matrix3x2) =
+  var matrixCopy = matrix
+  slot(transformTarget, 5, proc(s: ComObj, matrix: ptr Matrix3x2) {.stdcall.})(transformTarget, addr matrixCopy)
 
-proc radialBrush*(rt: ComObj, stops: openArray[GradientStop]): ComObj =
+proc radialBrush*(renderTarget: ComObj, stops: openArray[GradientStop]): ComObj =
   ## Unit-radius radial gradient centred on (0,0); position/size it with setBrushTransform.
   var coll: ComObj
-  if slot(rt, 9, proc(s: ComObj, st: ptr GradientStop, n: uint32, gamma, ext: uint32, o: ptr ComObj): int32 {.stdcall.})(
-       rt, unsafeAddr stops[0], stops.len.uint32, 0, 0, addr coll) < 0: return nil
-  var rp = RadialProps(rx: 1, ry: 1)
-  let hr = slot(rt, 11, proc(s: ComObj, p: ptr RadialProps, bp: pointer, c: ComObj, o: ptr ComObj): int32 {.stdcall.})(
-    rt, addr rp, nil, coll, addr result)
+  if slot(renderTarget, 9, proc(s: ComObj, st: ptr GradientStop, n: uint32, gamma, ext: uint32, o: ptr ComObj): int32 {.stdcall.})(
+       renderTarget, unsafeAddr stops[0], stops.len.uint32, 0, 0, addr coll) < 0: return nil
+  var radialProps = RadialProps(rx: 1, ry: 1)
+  let hr = slot(renderTarget, 11, proc(s: ComObj, p: ptr RadialProps, bp: pointer, c: ComObj, o: ptr ComObj): int32 {.stdcall.})(
+    renderTarget, addr radialProps, nil, coll, addr result)
   release(coll)
   if hr < 0: result = nil
 
 # ---------------------------------------------------------------- render target
-proc beginDraw*(rt: ComObj) = slot(rt, 48, proc(s: ComObj) {.stdcall.})(rt)
-proc endDraw*(rt: ComObj): uint32 =
-  cast[uint32](slot(rt, 49, proc(s: ComObj, a, b: pointer): int32 {.stdcall.})(rt, nil, nil))
-proc resizeTarget*(rt: ComObj, w, h: int) =
-  var sz = [w.uint32, h.uint32]
-  discard slot(rt, 58, proc(s: ComObj, p: ptr uint32): int32 {.stdcall.})(rt, addr sz[0])
-proc clear*(rt: ComObj, c: ColorF) =
-  var col = c
-  slot(rt, 47, proc(s: ComObj, c: ptr ColorF) {.stdcall.})(rt, addr col)
-proc setTransform*(rt: ComObj, m: Matrix3x2) =
-  var mm = m
-  slot(rt, 30, proc(s: ComObj, m: ptr Matrix3x2) {.stdcall.})(rt, addr mm)
-proc identity*(rt: ComObj) = setTransform(rt, Matrix3x2(m11: 1, m22: 1))
+proc beginDraw*(renderTarget: ComObj) = slot(renderTarget, 48, proc(s: ComObj) {.stdcall.})(renderTarget)
+proc endDraw*(renderTarget: ComObj): uint32 =
+  cast[uint32](slot(renderTarget, 49, proc(s: ComObj, a, b: pointer): int32 {.stdcall.})(renderTarget, nil, nil))
+proc resizeTarget*(renderTarget: ComObj, w, h: int) =
+  var pixelSize = [w.uint32, h.uint32]
+  discard slot(renderTarget, 58, proc(s: ComObj, p: ptr uint32): int32 {.stdcall.})(renderTarget, addr pixelSize[0])
+proc clear*(renderTarget: ComObj, color: ColorF) =
+  var col = color
+  slot(renderTarget, 47, proc(s: ComObj, color: ptr ColorF) {.stdcall.})(renderTarget, addr col)
+proc setTransform*(renderTarget: ComObj, matrix: Matrix3x2) =
+  var matrixCopy = matrix
+  slot(renderTarget, 30, proc(s: ComObj, matrix: ptr Matrix3x2) {.stdcall.})(renderTarget, addr matrixCopy)
+proc identity*(renderTarget: ComObj) = setTransform(renderTarget, Matrix3x2(m11: 1, m22: 1))
 
-proc drawLine*(rt: ComObj, a, b: Point2F, br: ComObj, w: float32) =
-  slot(rt, 15, proc(s: ComObj, a, b: uint64, br: ComObj, w: float32, st: pointer) {.stdcall.})(
-    rt, pack(a), pack(b), br, w, nil)
-proc drawRect*(rt: ComObj, r: RectF, br: ComObj, w: float32) =
-  var rr = r
-  slot(rt, 16, proc(s: ComObj, r: ptr RectF, br: ComObj, w: float32, st: pointer) {.stdcall.})(rt, addr rr, br, w, nil)
-proc fillRect*(rt: ComObj, r: RectF, br: ComObj) =
-  var rr = r
-  slot(rt, 17, proc(s: ComObj, r: ptr RectF, br: ComObj) {.stdcall.})(rt, addr rr, br)
-proc fillRound*(rt: ComObj, r: RectF, rad: float32, br: ComObj) =
-  var rr = RoundedRectF(rect: r, rx: rad, ry: rad)
-  slot(rt, 19, proc(s: ComObj, r: ptr RoundedRectF, br: ComObj) {.stdcall.})(rt, addr rr, br)
-proc drawRound*(rt: ComObj, r: RectF, rad: float32, br: ComObj, w: float32) =
-  var rr = RoundedRectF(rect: r, rx: rad, ry: rad)
-  slot(rt, 18, proc(s: ComObj, r: ptr RoundedRectF, br: ComObj, w: float32, st: pointer) {.stdcall.})(
-    rt, addr rr, br, w, nil)
-proc drawCircle*(rt: ComObj, x, y, r: float32, br: ComObj, w: float32) =
-  var e = EllipseF(center: pt(x, y), rx: r, ry: r)
-  slot(rt, 20, proc(s: ComObj, e: ptr EllipseF, br: ComObj, w: float32, st: pointer) {.stdcall.})(rt, addr e, br, w, nil)
-proc fillCircle*(rt: ComObj, x, y, r: float32, br: ComObj) =
-  var e = EllipseF(center: pt(x, y), rx: r, ry: r)
-  slot(rt, 21, proc(s: ComObj, e: ptr EllipseF, br: ComObj) {.stdcall.})(rt, addr e, br)
-proc drawGeometry*(rt, g, br: ComObj, w: float32) =
-  slot(rt, 22, proc(s: ComObj, g, br: ComObj, w: float32, st: pointer) {.stdcall.})(rt, g, br, w, nil)
-proc fillGeometry*(rt, g, br: ComObj) =
-  slot(rt, 23, proc(s: ComObj, g, br: ComObj, ob: pointer) {.stdcall.})(rt, g, br, nil)
-proc pushClip*(rt: ComObj, r: RectF) =
-  var rr = r
-  slot(rt, 45, proc(s: ComObj, r: ptr RectF, mode: uint32) {.stdcall.})(rt, addr rr, 1)
-proc popClip*(rt: ComObj) = slot(rt, 46, proc(s: ComObj) {.stdcall.})(rt)
+proc drawLine*(renderTarget: ComObj, a, endPoint: Point2F, brush: ComObj, w: float32) =
+  slot(renderTarget, 15, proc(s: ComObj, a, endPoint: uint64, brush: ComObj, w: float32, st: pointer) {.stdcall.})(
+    renderTarget, pack(a), pack(endPoint), brush, w, nil)
+proc drawRect*(renderTarget: ComObj, rect: RectF, brush: ComObj, w: float32) =
+  var roundedRect = rect
+  slot(renderTarget, 16, proc(s: ComObj, rect: ptr RectF, brush: ComObj, w: float32, st: pointer) {.stdcall.})(renderTarget, addr roundedRect, brush, w, nil)
+proc fillRect*(renderTarget: ComObj, rect: RectF, brush: ComObj) =
+  var roundedRect = rect
+  slot(renderTarget, 17, proc(s: ComObj, rect: ptr RectF, brush: ComObj) {.stdcall.})(renderTarget, addr roundedRect, brush)
+proc fillRound*(renderTarget: ComObj, rect: RectF, rad: float32, brush: ComObj) =
+  var roundedRect = RoundedRectF(rect: rect, rx: rad, ry: rad)
+  slot(renderTarget, 19, proc(s: ComObj, rect: ptr RoundedRectF, brush: ComObj) {.stdcall.})(renderTarget, addr roundedRect, brush)
+proc drawRound*(renderTarget: ComObj, rect: RectF, rad: float32, brush: ComObj, w: float32) =
+  var roundedRect = RoundedRectF(rect: rect, rx: rad, ry: rad)
+  slot(renderTarget, 18, proc(s: ComObj, rect: ptr RoundedRectF, brush: ComObj, w: float32, st: pointer) {.stdcall.})(
+    renderTarget, addr roundedRect, brush, w, nil)
+proc drawCircle*(renderTarget: ComObj, x, y, r: float32, brush: ComObj, w: float32) =
+  var ellipse = EllipseF(center: pt(x, y), rx: r, ry: r)
+  slot(renderTarget, 20, proc(s: ComObj, ellipse: ptr EllipseF, brush: ComObj, w: float32, st: pointer) {.stdcall.})(renderTarget, addr ellipse, brush, w, nil)
+proc fillCircle*(renderTarget: ComObj, x, y, r: float32, brush: ComObj) =
+  var ellipse = EllipseF(center: pt(x, y), rx: r, ry: r)
+  slot(renderTarget, 21, proc(s: ComObj, ellipse: ptr EllipseF, brush: ComObj) {.stdcall.})(renderTarget, addr ellipse, brush)
+proc drawGeometry*(renderTarget, g, brush: ComObj, w: float32) =
+  slot(renderTarget, 22, proc(s: ComObj, g, brush: ComObj, w: float32, st: pointer) {.stdcall.})(renderTarget, g, brush, w, nil)
+proc fillGeometry*(renderTarget, g, brush: ComObj) =
+  slot(renderTarget, 23, proc(s: ComObj, g, brush: ComObj, ob: pointer) {.stdcall.})(renderTarget, g, brush, nil)
+proc pushClip*(renderTarget: ComObj, rect: RectF) =
+  var roundedRect = rect
+  slot(renderTarget, 45, proc(s: ComObj, rect: ptr RectF, mode: uint32) {.stdcall.})(renderTarget, addr roundedRect, 1)
+proc popClip*(renderTarget: ComObj) = slot(renderTarget, 46, proc(s: ComObj) {.stdcall.})(renderTarget)
 
 var tbuf: array[1024, uint16]
-proc drawText*(rt: ComObj, s: string, tf: ComObj, r: RectF, br: ComObj) =
+proc drawText*(renderTarget: ComObj, s: string, textFormat: ComObj, rect: RectF, brush: ComObj) =
   let n = toUtf16(s, tbuf)
   if n == 0: return
-  var rr = r
-  slot(rt, 27, proc(s: ComObj, str: ptr uint16, len: uint32, tf: ComObj, r: ptr RectF, br: ComObj,
-                    opts, mm: uint32) {.stdcall.})(rt, addr tbuf[0], n.uint32, tf, addr rr, br, 4, 0)
+  var roundedRect = rect
+  slot(renderTarget, 27, proc(s: ComObj, str: ptr uint16, len: uint32, tf: ComObj, r: ptr RectF, br: ComObj,
+                    opts, mm: uint32) {.stdcall.})(renderTarget, addr tbuf[0], n.uint32, textFormat, addr roundedRect, brush, 4, 0)
 
 # ---------------------------------------------------------------- offscreen cache
-proc createCompatibleTarget*(rt: ComObj, w, h: int): ComObj =
+proc createCompatibleTarget*(renderTarget: ComObj, w, h: int): ComObj =
   ## Bitmap render target sharing resources (brushes) with `rt`, pixel size w x h.
-  var sz = [w.uint32, h.uint32]
-  if slot(rt, 12, proc(s: ComObj, ds: pointer, dp: ptr uint32, fmt: pointer, opts: uint32, o: ptr ComObj): int32 {.stdcall.})(
-       rt, nil, addr sz[0], nil, 0, addr result) < 0: result = nil
+  var pixelSize = [w.uint32, h.uint32]
+  if slot(renderTarget, 12, proc(s: ComObj, ds: pointer, dp: ptr uint32, fmt: pointer, opts: uint32, o: ptr ComObj): int32 {.stdcall.})(
+       renderTarget, nil, addr pixelSize[0], nil, 0, addr result) < 0: result = nil
 
 proc getBitmap*(btRt: ComObj): ComObj =
   if slot(btRt, 57, proc(s: ComObj, o: ptr ComObj): int32 {.stdcall.})(btRt, addr result) < 0: result = nil
 
-proc drawBitmap*(rt, bmp: ComObj, dest: RectF) =
-  var d = dest
-  slot(rt, 26, proc(s: ComObj, b: ComObj, d: ptr RectF, op: float32, mode: uint32, src: pointer) {.stdcall.})(
-    rt, bmp, addr d, 1.0, 0, nil)
+proc drawBitmap*(renderTarget, bmp: ComObj, dest: RectF) =
+  var destination = dest
+  slot(renderTarget, 26, proc(s: ComObj, b: ComObj, destination: ptr RectF, op: float32, mode: uint32, src: pointer) {.stdcall.})(
+    renderTarget, bmp, addr destination, 1.0, 0, nil)

@@ -70,8 +70,8 @@ const
 
 proc lonToX*(lon: float64): float64 = (lon + 180.0) / 360.0
 proc latToY*(lat: float64): float64 =
-  let l = clamp(lat, -85.0511, 85.0511) * PI / 180.0
-  0.5 - ln(tan(PI / 4.0 + l / 2.0)) / (2.0 * PI)
+  let latRad = clamp(lat, -85.0511, 85.0511) * PI / 180.0
+  0.5 - ln(tan(PI / 4.0 + latRad / 2.0)) / (2.0 * PI)
 proc xToLon*(x: float64): float64 = x * 360.0 - 180.0
 proc yToLat*(y: float64): float64 =
   let n = PI - 2.0 * PI * y
@@ -79,29 +79,29 @@ proc yToLat*(y: float64): float64 =
 
 proc worldPx*(zoom: float64): float64 = 256.0 * pow(2.0, zoom)
 
-proc haversineKm*(a, b: GeoPoint): float64 =
+proc haversineKm*(first, second: GeoPoint): float64 =
   const R = 6371.0088
-  let p1 = a.lat * PI / 180.0
-  let p2 = b.lat * PI / 180.0
-  let dp = (b.lat - a.lat) * PI / 180.0
-  let dl = (b.lon - a.lon) * PI / 180.0
-  let h = sin(dp / 2) ^ 2 + cos(p1) * cos(p2) * sin(dl / 2) ^ 2
+  let lat1 = first.lat * PI / 180.0
+  let lat2 = second.lat * PI / 180.0
+  let deltaLat = (second.lat - first.lat) * PI / 180.0
+  let deltaLon = (second.lon - first.lon) * PI / 180.0
+  let h = sin(deltaLat / 2) ^ 2 + cos(lat1) * cos(lat2) * sin(deltaLon / 2) ^ 2
   2 * R * arcsin(min(1.0, sqrt(h)))
 
 proc metersPerPixel*(lat, zoom: float64): float64 =
   40075016.686 * cos(lat * PI / 180.0) / worldPx(zoom)
 
-proc inAnyFence*(fences: openArray[Geofence], p: GeoPoint): bool =
-  for f in fences:
-    if haversineKm(f.center, p) <= f.radiusKm: return true
+proc inAnyFence*(fences: openArray[Geofence], point: GeoPoint): bool =
+  for fence in fences:
+    if haversineKm(fence.center, point) <= fence.radiusKm: return true
 
 # ------------------------------------------------------------------ categories
 const
   Categories* = ["Politik", "Verkehr", "Blaulicht", "Kultur", "Wirtschaft", "Sport", "Wetter", "Allgemein"]
 
-proc catIndex*(c: string): int =
+proc catIndex*(category: string): int =
   for i, n in Categories:
-    if n == c: return i
+    if n == category: return i
   Categories.high
 
 const catRules = [
@@ -312,18 +312,18 @@ proc loadGazetteer*() =
   gazetteer.setLen(0)
   for line in gazData.splitLines():
     if line.len == 0: continue
-    let p = line.split('|')
-    if p.len < 4: continue
-    var pl = Place(names: p[0].split(';'),
-                   pt: GeoPoint(lat: parseFloat(p[1]), lon: parseFloat(p[2])))
-    case p[3]
-    of "R": pl.kind = pkRegion
-    of "C": pl.kind = pkCity
-    of "D": pl.kind = pkDistrict
-    of "L": pl.kind = pkLandmark
-    else: pl.kind = pkInfra
-    pl.minZoom = if p.len > 4: parseFloat(p[4]).float32 else: 99.0'f32
-    gazetteer.add pl
+    let parts = line.split('|')
+    if parts.len < 4: continue
+    var place = Place(names: parts[0].split(';'),
+                   pt: GeoPoint(lat: parseFloat(parts[1]), lon: parseFloat(parts[2])))
+    case parts[3]
+    of "R": place.kind = pkRegion
+    of "C": place.kind = pkCity
+    of "D": place.kind = pkDistrict
+    of "L": place.kind = pkLandmark
+    else: place.kind = pkInfra
+    place.minZoom = if parts.len > 4: parseFloat(parts[4]).float32 else: 99.0'f32
+    gazetteer.add place
 
 # 4-digit PLZ prefixes (Nordhessen)
 const plzPrefix = [
@@ -336,7 +336,7 @@ const plzPrefix = [
 
 const kindBase: array[PlaceKind, float32] = [0.42'f32, 0.80, 0.86, 0.92, 0.62]
 
-proc isWordChar(c: char): bool = c.isAlphaNumeric or c.ord >= 128
+proc isWordChar(character: char): bool = character.isAlphaNumeric or character.ord >= 128
 
 proc matchAt(text, name: string, adj: bool): bool =
   ## Case-sensitive match of `name` with word boundaries. For cities/districts the German
@@ -347,13 +347,13 @@ proc matchAt(text, name: string, adj: bool): bool =
     if i < 0: return false
     start = i + 1
     if i > 0 and isWordChar(text[i-1]): continue
-    var e = i + name.len
-    if e >= text.len or not isWordChar(text[e]): return true
+    var endPos = i + name.len
+    if endPos >= text.len or not isWordChar(text[endPos]): return true
     if adj:
-      if text.continuesWith("er", e) or text.continuesWith("es", e): e += 2
-      elif text.continuesWith("s", e): e += 1
-      elif text.continuesWith("e", e): e += 1
-      if e >= text.len or not isWordChar(text[e]): return true
+      if text.continuesWith("er", endPos) or text.continuesWith("es", endPos): endPos += 2
+      elif text.continuesWith("s", endPos): endPos += 1
+      elif text.continuesWith("e", endPos): endPos += 1
+      if endPos >= text.len or not isWordChar(text[endPos]): return true
 
 proc locate*(feed: Feed, title, teaser, tags: string): ArticleLocation =
   ## Gazetteer lookup with confidence scoring + publisher distance weighting.
@@ -361,22 +361,22 @@ proc locate*(feed: Feed, title, teaser, tags: string): ArticleLocation =
   var bestLen = 0
   var best: ptr Place = nil
   var bestName = ""
-  for pl in gazetteer.mitems:
-    let adj = pl.kind in {pkCity, pkDistrict}
-    for n in pl.names:
+  for place in gazetteer.mitems:
+    let adj = place.kind in {pkCity, pkDistrict}
+    for n in place.names:
       let inTitle = matchAt(title, n, adj)
       let inTeaser = (not inTitle) and matchAt(teaser, n, adj)
       let inTags = (not inTitle and not inTeaser) and tags.len > 0 and matchAt(tags, n, adj)
       if not (inTitle or inTeaser or inTags): continue
-      var s = kindBase[pl.kind]
-      if inTeaser: s -= 0.12
-      elif inTags: s -= 0.20
+      var score = kindBase[place.kind]
+      if inTeaser: score -= 0.12
+      elif inTags: score -= 0.20
       if feed.regional:
-        let d = haversineKm(pl.pt, feed.home)
-        if d < 60: s += 0.05
-        elif d > 300: s -= 0.15
-      if s > bestScore or (s == bestScore and n.len > bestLen):
-        bestScore = s; bestLen = n.len; best = addr pl; bestName = n
+        let distance = haversineKm(place.pt, feed.home)
+        if distance < 60: score += 0.05
+        elif distance > 300: score -= 0.15
+      if score > bestScore or (score == bestScore and n.len > bestLen):
+        bestScore = score; bestLen = n.len; best = addr place; bestName = n
   # postal codes
   let blob = title & " " & teaser
   var i = 0
