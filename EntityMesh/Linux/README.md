@@ -46,7 +46,7 @@ Build requirements (pkg-config): `libgtk-4-dev libcairo2-dev libpango1.0-dev lib
     src/entitymesh/platform.nim    UI-thread messages (GLib), timers, worker wake-up pipe, inotify watch
     src/entitymesh/gfx.nim         Cairo + Pango primitives (the Linux half of gfx)
     src/entitymesh/settingsdlg.nim the AI settings dialog (GTK)
-    src/entitymesh/sqlite.nim      libsqlite3.so.0 binding
+    (SQLite binding: ../../common/sqlite, libsqlite3.so.0)
     src/entitymesh/secret.nim      API key at rest (plain text, file mode 0600)
     src/entitymesh/gtkextra.nim, sysdark.nim   extra GTK/Pango bindings, desktop colour scheme
 

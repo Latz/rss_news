@@ -2,7 +2,8 @@
 ## cache of fetched full pages, and the page fetcher (feedcore HTTP + htmltext).
 ## The HTTP backend (winhttp_backend / stdhttp_backend) is chosen by feedcore/http.
 import std/[os, tables]
-import ./[sqlite, htmltext]
+import sqlite
+import ./htmltext
 import feedcore/[http, charset]
 
 const

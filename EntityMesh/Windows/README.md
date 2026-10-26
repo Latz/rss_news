@@ -294,6 +294,6 @@ to the window through `entitymesh/platform`; both exist once per platform.
     src/entitymesh/gfx.nim        Direct2D / DirectWrite primitives on the wingpu swapchain (the Windows half of gfx)
     src/entitymesh/settingsdlg.nim  the AI settings dialog (native controls)
     src/entitymesh/secret.nim     DPAPI for the API key
-    src/entitymesh/sqlite.nim     winsqlite3.dll binding
+    (SQLite binding: ../../common/sqlite, winsqlite3.dll)
     src/entitymesh/glass.nim      blur-behind switch (copy of Newsboard's)
     src/entitymesh/d2d.nim        Direct2D / DirectWrite vtable bindings (winim has none; copy of EchoChamber's)

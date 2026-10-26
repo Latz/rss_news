@@ -8,7 +8,7 @@ import std/os
 
 const
   vendorDir = currentSourcePath().parentDir() / ".." / ".." / "vendor"
-  imguiDir = vendorDir / "imgui"
+  imguiDir = vendorDir / ".." / ".." / ".." / "common" / "Windows" / "glassui" / "vendor" / "imgui"   # the one copy, shared with common/Windows/glassui
 
 {.passC: "-I" & imguiDir & " -I" & imguiDir / "backends" & " -DIMGUI_DISABLE_OBSOLETE_FUNCTIONS -fno-exceptions -fno-rtti -DNDEBUG -DIMGUI_DISABLE_DEBUG_TOOLS" &
   " -DIMGUI_DISABLE_FILE_FUNCTIONS -DIMGUI_DISABLE_TTY_FUNCTIONS -DIMGUI_DISABLE_DEFAULT_SHELL_FUNCTIONS".}

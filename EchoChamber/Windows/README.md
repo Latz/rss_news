@@ -9,7 +9,7 @@ and a **fact density** (opinion 0 .. data 1), both scored offline from title and
     nim r --app:console ../common/tests/test_scoring.nim      (also the other ../common/tests/test_*.nim; tests/test_worker_modes.nim here)
 `build-release.bat` / `build-dev.bat` hold the same commands (run them from a drive-letter cwd, not a UNC path).
 Parser and fetcher are the shared `../../common/feedcore` (as in MidashiGawa/Newsboard); SQLite is the vendored
-amalgamation compiled into the exe (`vendor/sqlite3.c`, no DLL).
+amalgamation compiled into the exe (`-d:staticSqlite` in `nim.cfg`; source `common/vendor/sqlite/sqlite3.c`, shared with DevFeed; no DLL). The binding is the shared `common/sqlite`.
 
 ## Use
 Two panes. **Left:** one row per story, most divided coverage first, with a sceptical..optimistic scale (one dot per article, the bar behind the dots
@@ -35,9 +35,9 @@ The first read of an article is stored in `reading_log` (an addition to the spec
 Set `ECHO_TRACE=1` to append startup stage timings to `%TEMP%\echochamber_trace.txt`.
 
 ## Layout
-The platform-neutral code (everything but the Win32 window, Direct2D and the SQLite binding) lives in `../common/src`, shared with the Linux version in `../Linux`; this directory holds `src/echochamber.nim` (window), `gfx.nim` (Direct2D adapter), `platform.nim`, `glass.nim`, `d2d.nim`, `sqlite.nim`.
+The platform-neutral code (everything but the Win32 window, Direct2D and the SQLite binding) lives in `../common/src`, shared with the Linux version in `../Linux`; this directory holds `src/echochamber.nim` (window), `gfx.nim` (Direct2D adapter), `platform.nim`, `glass.nim`, `d2d.nim`.
 The drawing code in `common/src/app.nim` (with `ui/panels.nim`, `ui/storyview.nim`, `ui/dialogs.nim`) draws through `gfx`.
-`scoring.nim` + `lexicon.nim` (DE/EN heuristics), `store.nim` + `sqlite.nim` (schema from the spec),
+`scoring.nim` + `lexicon.nim` (DE/EN heuristics), `store.nim` (schema from the spec; SQLite binding: `common/sqlite`),
 `cluster.nim` (offline story clustering: IDF-cosine over title+teaser keywords, >= 2 publishers, persisted in
 `topic_clusters`/`article_clusters`), `contrast.nim` (most sceptical vs. most optimistic article of a story, tone words, wording unique to each half),
 `habits.nim` (reading log -> filter-bubble index, tone/publisher mix vs. offer, suggestions), `ui/storyview.nim` (the two panes: story list and comparison)

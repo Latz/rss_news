@@ -108,8 +108,8 @@ an autostart entry, so settings and history carry over.
 
 Requires [Nim](https://nim-lang.org/) >= 2.0.0 with its bundled MinGW (g++ is
 needed: Dear ImGui is C++, compiled into the exe; it uses the system's
-`d3dcompiler_47.dll` at run time). Dear ImGui is vendored under `vendor/`
-(MIT, see `vendor/imgui/LICENSE.txt`); the glass dialog layer is `src/glassui`.
+`d3dcompiler_47.dll` at run time). Dear ImGui is the shared copy in `../../common/Windows/glassui/vendor/imgui`
+(MIT, see its `LICENSE.txt`); the glass dialog layer is `src/glassui`.
 
 ```sh
 nimble install   # fetches winim, zippy, brotli

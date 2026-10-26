@@ -3,7 +3,7 @@
 ## which remembers which articles have been analysed). Owned by the worker thread; the UI never touches it.
 import std/[os, tables, json, algorithm, times, strutils, unicode, sets]
 import ./[model, extract, byline]
-import entitymesh/sqlite                 # per platform (Windows/src, Linux/src)
+import sqlite                           # common/sqlite
 
 const Schema = """
 PRAGMA journal_mode = WAL;

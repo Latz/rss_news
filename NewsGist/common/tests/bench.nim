@@ -1,7 +1,8 @@
 ## Engine benchmark + smoke test against a real matrix.db (read-only).
 ## nim c -r -d:danger --opt:speed bench.nim [matrix.db]
 import std/[times, monotimes, strutils, os]
-import newsgist/[gist, scorer, repo, sqlite]
+import sqlite
+import newsgist/[gist, scorer, repo]
 
 proc microsPer(iters: int, body: proc()): float =
   let t0 = getMonoTime()

@@ -1,6 +1,6 @@
 # vendor
 
-`imgui/` – Dear ImGui 1.92.9b (https://github.com/ocornut/imgui), MIT licence (`imgui/LICENSE.txt`).
+`imgui/` (not here: the one copy is `common/Windows/glassui/vendor/imgui`, shared with the other programs) – Dear ImGui 1.92.9b (https://github.com/ocornut/imgui), MIT licence (`imgui/LICENSE.txt`).
 Only the files the settings windows need: the core (`imgui*.cpp`, headers) and the Win32 / DirectX 11 backends,
 copied unmodified from the GitHub release. Compiled statically into the programs by
 `src/glassui/imguilite.nim`; `bridge.cpp` is the small `extern "C"` layer the glass dialogs talk to.

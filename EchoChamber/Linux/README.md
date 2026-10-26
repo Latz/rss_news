@@ -4,7 +4,7 @@ Story comparison for RSS/Atom feeds (Nim, GTK 4, Cairo/Pango): articles about th
 every article has a tone (sceptical -1 .. optimistic +1) and a fact density (opinion 0 .. data 1), scored offline from title and teaser.
 The application logic (scoring, clustering, storage, worker, drawing code) is shared with the Windows version in `../common`;
 this directory holds only the GTK window, the Cairo/Pango drawing backend and the platform glue
-(`src/gfx.nim`, `src/platform.nim`, `src/sqlite.nim`, `src/settingsdlg.nim`).
+(`src/gfx.nim`, `src/platform.nim`, `src/settingsdlg.nim`; the SQLite binding is the shared `common/sqlite`).
 
 Build: `nimble build_release` (or `nim c -o:build/echochamber src/echochamber.nim`). Tests: `nimble test`. Install: `nimble install_user`.
 Build requirements (pkg-config): `libgtk-4-dev libcairo2-dev libpango1.0-dev libssl-dev`; at run time also `libsqlite3.so.0`.

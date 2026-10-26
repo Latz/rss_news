@@ -1,7 +1,7 @@
-## Minimal binding to a statically linked SQLite amalgamation (vendor/sqlite3.c).
+## Minimal binding to a statically linked SQLite amalgamation (common/vendor/sqlite/sqlite3.c, shared with EchoChamber).
 import std/os
 
-const vendorDir = currentSourcePath().parentDir.parentDir.parentDir / "vendor"
+const vendorDir = currentSourcePath().parentDir.parentDir.parentDir / ".." / ".." / "common" / "vendor" / "sqlite"
 
 {.compile(vendorDir / "sqlite3.c",
   "-Os -DSQLITE_THREADSAFE=1 -DSQLITE_ENABLE_FTS5 -DSQLITE_OMIT_LOAD_EXTENSION " &

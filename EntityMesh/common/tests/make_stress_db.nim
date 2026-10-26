@@ -1,7 +1,8 @@
 ## Developer tool: writes a synthetic database (25 000 entities, 100 000 relation rows) for the performance targets.
 ##   nim c -r -d:release tests/make_stress_db.nim <path of the new db> [entities] [edges]
 import std/[os, random, times, strutils, math]
-import entitymesh/[store, sqlite]
+import sqlite
+import entitymesh/store
 
 let path = paramStr(1)
 let nEnt = if paramCount() >= 2: parseInt(paramStr(2)) else: 25_000
