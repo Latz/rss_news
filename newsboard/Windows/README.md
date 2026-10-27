@@ -23,7 +23,7 @@ Feeds can come from the shared feeddaemon (named-pipe client, `common/Windows/fe
 Requires Nim >= 2.0 and nimble (`winim`, `zippy`, `brotli`, `unittest2`); shared libraries are found via `--path` in `src/newsboard.nim.cfg`.
 
 ```
-nimble build    # release, small GUI exe -> newsboard.exe
+nimble release  # optimised small GUI exe -> newsboard.exe (nimble build ignores this task and builds without the release flags)
 nimble debug    # debug build with console -> newsboard-debug.exe
 nimble test     # shared tests (core, infra, boardview) + tests/test_daemon.nim
 nimble pot      # regenerate lang/newsboard.pot
