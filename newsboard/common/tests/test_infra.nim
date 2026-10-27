@@ -4,7 +4,7 @@
 import std/[json, times, tables, os, strutils, sequtils]
 import unittest2
 
-import model, store, config, i18n, platform, feedhealth
+import model, store, config, i18n, platform, feedhealth, trend
 import feedcore/atomicwrite
 import feedcore/types
 import ui/[layout, dialogkit, themecolors]
@@ -319,3 +319,29 @@ suite "rowCount":
       check rows >= previous or rows >= 6   # the shrink range (below 6 rows) and the growth range both rise with the height
       check rows <= RowMaxCount
       previous = rows
+
+suite "robustness: damaged data files":
+  const garbage = ["", " ", "not json", "[]", "null", "{}", "123", "\"text\"", "{\"feeds\":", "{\"a\":[1,2", "\x00\x01\x02\xff\xfe",
+                   "{\"seen\": {\"a\": \"x\"}}", "[{\"title\": 5}]", "{\"articles\": 7}", "[[[[]]]]"]
+  proc withFile(text: string, body: proc (path: string)) =
+    let path = getTempDir() / "nb_garbage_test.json"
+    writeFile(path, text)
+    try: body(path)
+    finally: removeFile(path)
+  test "every loader survives every damaged file":
+    for text in garbage:
+      withFile(text, proc (path: string) =
+        discard loadSeen(path); discard loadArticles(path); discard loadClicks(path)
+        discard loadSignals(path); discard loadTrend(path); discard loadSettings(path)
+        discard parseFeeds(text); discard parseSettings(text))
+    check true
+  test "deeply nested JSON does not take the program down":
+    let deep = "[".repeat(100_000)
+    withFile(deep, proc (path: string) =
+      discard loadSeen(path); discard loadArticles(path); discard loadSettings(path))
+    discard parseFeeds(deep)
+    check true
+  test "a missing or unreadable path falls back to defaults":
+    discard loadArticles(getTempDir() / "nb_does_not_exist.json")
+    discard loadSeen(getTempDir())   # a directory instead of a file
+    check loadSettings(getTempDir()).refreshMinutes == defaultSettings().refreshMinutes

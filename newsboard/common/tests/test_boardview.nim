@@ -358,3 +358,37 @@ suite "author pages":
     state.runMenuCommand(mcAuthor2, 0)
     check state.activeTab == authorTab("Ben Kurz")
     check state.menuEntries(0).len == entries.len - 1   # the open page is not offered again
+
+suite "robustness":
+  test "any window size, also degenerate ones, draws and hit-tests without crashing":
+    for (width, height) in [(0'i32, 0'i32), (1, 1), (-5, -5), (100, 20), (640, 0), (0, 640), (20000, 20000), (64, 20000)]:
+      var state = freshBoard()
+      state.onSize(width, height)
+      var canvas: RecordingCanvas
+      drawFrame(canvas, state)
+      state.updateHover(width.float32 / 2, height.float32 / 2)
+      state.updateHover(-1000, 1e9)
+      check state.regions.rows.len <= 30
+  test "an empty board, and a board of odd articles, draw":
+    var state = freshBoard()
+    state.board = @[]
+    state.onSize(640, 600); recompute(state)
+    var canvas: RecordingCanvas
+    drawFrame(canvas, state)
+    state.board = @[article("", "", 0, 0), article("x".repeat(5000), "f", 99, 100000), article("Ünïcödé 日本語 🙂", "f", -3, -10),
+                    Headline(), Headline(title: "\x00\x01 ctl", link: "", feedUrl: "")]
+    recompute(state)
+    var again: RecordingCanvas
+    drawFrame(again, state)
+    state.clickAt(10, 10); state.clickAt(-1, -1); state.clickAt(1e9, 1e9)
+    check true
+  test "many articles: a 1000-story board is selected and drawn":
+    proc word(n: int): string =   # distinct made-up words: similar titles would count as one event and be folded away
+      var rest = n + 1000
+      while rest > 0: result.add char(ord('a') + rest mod 26); rest = rest div 26
+    var state = freshBoard()
+    state.board = (0 ..< 1000).mapIt(article(word(it) & " " & word(it * 7 + 3) & " " & word(it * 13 + 5) & " " & word(it * 31 + 11), "Feed " & $(it mod 11), it mod 11, it mod 2000))
+    state.onSize(640, 1500)
+    var canvas: RecordingCanvas
+    drawFrame(canvas, state)
+    check state.view.rows.len == state.regions.rows.len
