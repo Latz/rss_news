@@ -101,8 +101,13 @@ proc recompute*(state: var BoardState, animate = false) =
   syncHeroImage(state)
 
 proc onSize*(state: var BoardState, width, height: int32) =
+  let resized = width != state.width or height != state.height
   state.width = width; state.height = height
-  recompute(state)
+  # A drag fires this for every pixel: only a changed row count needs a new selection, otherwise just move the boxes.
+  if resized and rowCount(height.float32, state.subRows) == state.regions.rows.len:
+    state.regions = computeRegions(width.float32, height.float32, state.subRows)
+    state.fadeStart = 0; state.fadeOldValid = false; state.rowAnimStart = 0; state.rowFrom.setLen(0)   # as recompute does
+  else: recompute(state)
   requestRender()
 
 proc setBoard*(board: seq[Headline]) =

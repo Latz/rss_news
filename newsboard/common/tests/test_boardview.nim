@@ -115,6 +115,18 @@ suite "board view":
     check state.isDragZone(state.regions.status.x + 5, state.regions.status.y + 5)
     check not state.isDragZone(state.regions.gearBtn.x + 2, 10)
 
+suite "resize":
+  test "a resize that keeps the row count only moves the boxes; a different count re-selects the rows":
+    var state = freshBoard()
+    let rows = state.view.rows
+    let rowCountBefore = state.regions.rows.len
+    state.onSize(700, 530)
+    check state.view.rows == rows and state.regions.rows.len == rowCountBefore
+    check state.regions.status.y == 530 - StatusH and state.regions.hero.w == 700 - 2 * Pad
+    state.onSize(700, 1200)
+    check state.regions.rows.len > rowCountBefore
+    check state.view.rows.len == rows.len   # only three stories on the board: nothing more to show
+
 suite "view recompute during startup":
   test "held back while the startup sets its options, one recompute afterwards":
     var state = freshBoard()
