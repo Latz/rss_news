@@ -137,10 +137,12 @@ proc drawHero[C](canvas: var C, state: var BoardState) =
       state.failedImages.incl(state.heroImageUrl)
       state.heroImage = DecodedImage()
   let title = clipTitle(if article.heroTitle.len > 0: article.heroTitle else: article.title, 150)
+  # a headline taller than its 58 px box gets the smaller font
+  let titleFont = if textHeightOf(canvas, frTitle, title, textWidth) > 58'f32: frTitleSmall else: frTitle
   let titleHeight = block:
-    let measured = textHeightOf(canvas, frTitle, title, textWidth)
+    let measured = textHeightOf(canvas, titleFont, title, textWidth)
     if measured > 0: min(measured, 58'f32) else: 58'f32
-  drawText(canvas, frTitle, title, Box(x: innerX, y: cursorY, w: textWidth, h: 58), brNormal)
+  drawText(canvas, titleFont, title,Box(x: innerX, y: cursorY, w: textWidth, h: 58), brNormal)
   cursorY += titleHeight + 8
   state.heroPill = Box()
   state.sourceRects.setLen(0)

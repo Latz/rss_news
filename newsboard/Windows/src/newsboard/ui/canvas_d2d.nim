@@ -106,6 +106,7 @@ proc buildFonts*(canvas: var WinCanvas) =
   const fontFamily = "Segoe UI"
   canvas.fonts[frTab]    = createFormat(fontFamily, false, 14, false)
   canvas.fonts[frTitle]  = createFormat(fontFamily, true, 21, false, wrap = true)
+  canvas.fonts[frTitleSmall] = createFormat(fontFamily, true, 17, false, wrap = true)   # hero headline that does not fit at full size
   canvas.fonts[frBody]   = createFormat(fontFamily, false, 14.5, false, wrap = true)
   canvas.fonts[frSmall]  = createFormat(fontFamily, false, 12, false)
   canvas.fonts[frRow]    = createFormat(fontFamily, false, 14.5, false)

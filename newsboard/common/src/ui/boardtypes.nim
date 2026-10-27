@@ -26,7 +26,7 @@ type
 
   FontRole* = enum
     ## The text styles of the board; the backend maps each to a font (Segoe UI / the system sans).
-    frTab, frTitle, frBody, frSmall, frRow, frBadge, frStatus
+    frTab, frTitle, frTitleSmall, frBody, frSmall, frRow, frBadge, frStatus
 
   BrushSpec* = tuple[rgb: int, alpha: float32]   ## 0xRRGGBB and opacity
 

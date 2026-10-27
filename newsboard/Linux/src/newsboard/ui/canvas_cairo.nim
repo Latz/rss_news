@@ -23,6 +23,7 @@ const
   Fonts: array[FontRole, FontSpec] = [
     frTab:    FontSpec(sizePx: 14),
     frTitle:  FontSpec(sizePx: 21, bold: true, wrap: true),
+    frTitleSmall: FontSpec(sizePx: 17, bold: true, wrap: true),
     frBody:   FontSpec(sizePx: 14.5, wrap: true),
     frSmall:  FontSpec(sizePx: 12),
     frRow:    FontSpec(sizePx: 14.5),
