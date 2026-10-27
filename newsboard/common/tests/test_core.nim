@@ -1832,3 +1832,56 @@ suite "ai response helpers and event log":
     check lines.len == 1 and lines[0].endsWith("  first line") and lines[0].len == "HH:mm:ss  ".len + 10
     for n in 1 .. MaxLogLines + 5: logEvent("event " & $n)
     check logLines().len == MaxLogLines and logLines()[^1].endsWith("event " & $(MaxLogLines + 5))
+
+suite "small pure helpers":
+  test "displayTime: publish time, else first seen":
+    let seen = fromUnix(1_000_000)
+    check Headline(publishedTime: fromUnix(2_000_000), firstSeenTime: seen).displayTime() == fromUnix(2_000_000)
+    check Headline(firstSeenTime: seen).displayTime() == seen
+
+  test "sameCategory ignores case and never matches empty names":
+    check sameCategory("umwelt", "Umwelt")
+    check not sameCategory("", "")
+    check not sameCategory("Energie", "Politik")
+
+  test "fillIn replaces numbered placeholders":
+    check fillIn("{0} of {1}: {0}", "a", 3) == "a of 3: a"
+    check fillIn("no placeholders") == "no placeholders"
+
+  test "chatUrl tolerates spaces and trailing slashes":
+    check chatUrl(" https://api.example.com/v1/ ") == "https://api.example.com/v1/chat/completions"
+    check chatUrl("https://api.example.com/v1") == "https://api.example.com/v1/chat/completions"
+
+  test "validLanguageSetting":
+    for good in ["auto", "de", "en-US", "pt-BR", "fil"]: check validLanguageSetting(good)
+    for bad in ["", "d", "english", "de-", "de-US-x", "1e", "de_DE"]: check not validLanguageSetting(bad)
+
+  test "junk.judge: advertising, short podcast, normal article":
+    check judge(Headline(title: "Anzeige: Neues Sofa", summary: "kaufen")) == jkAdvertising
+    check judge(Headline(title: "Podcast: Der Tag", summary: "kurz")) == jkPodcastNoContent
+    check judge(Headline(title: "Stadtrat beschliesst Radwege", summary: "Der Rat hat entschieden.")) == jkKeep
+
+  test "titleStems / sameEvent: reworded headlines of one event match, others do not":
+    let first = titleStems("Hochwasser im Flusstal: Pegel sinken wieder deutlich")
+    let reworded = titleStems("Pegel im Flusstal sinken: Hochwasser vorbei")
+    let other = titleStems("Neuer Solarpark mit 200 Megawatt angekuendigt")
+    check sameEvent(first, reworded)
+    check not sameEvent(first, other)
+    check not sameEvent(first, initHashSet[string]())
+
+  test "NearDuplicateIndex answers like a linear scan":
+    let texts = [
+      "Der Stadtrat hat am Abend ein Paket fuer neue Radwege und sichere Kreuzungen beschlossen",
+      "Der Stadtrat hat am Abend ein Paket fuer neue Radwege und sichere Kreuzungen beschlossen.",
+      "Ein Solarpark mit 200 Megawatt entsteht auf einer ehemaligen Deponie in der Region",
+      "kurz"]
+    var index: NearDuplicateIndex
+    var prints: seq[Fingerprint]
+    for text in texts:
+      let print = fingerprint(Headline(title: text, summary: text))
+      var scan = -1
+      for position, earlier in prints:
+        if nearDuplicate(print, earlier): scan = position; break
+      check firstNearDuplicate(index, print) == scan
+      index.add(print); prints.add(print)
+    check nearDuplicate(prints[0], prints[1]) and not nearDuplicate(prints[0], prints[2])

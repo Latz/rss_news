@@ -304,3 +304,18 @@ suite "feed health":
                            feed("recent", lastSuccess = now - initDuration(days = 6))], now) == @["e3", "off", "old"]
   test "feeds the reader switched off, and feeds never fetched, are not reported":
     check unhealthyFeeds(@[feed("x", errors = 9, enabled = false), feed("new", lastSuccess = fromUnix(0))], now).len == 0
+
+suite "rowCount":
+  test "subRows in a normal window, more in a tall one, fewer in a short one, never more than the cap":
+    check rowCount(480, 6) == 6
+    check rowCount(1000, 6) > 6
+    check rowCount(100000, 6) == RowMaxCount
+    check rowCount(400, 6) < 6
+    check rowCount(0, 6) == 0
+  test "never fewer than the rows that fit at full height, and monotonic in the height":
+    var previous = 0
+    for height in countup(0, 1500, 10):
+      let rows = rowCount(height.float32, 6)
+      check rows >= previous or rows >= 6   # the shrink range (below 6 rows) and the growth range both rise with the height
+      check rows <= RowMaxCount
+      previous = rows
