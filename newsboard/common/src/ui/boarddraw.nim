@@ -367,10 +367,12 @@ proc drawTabs[C](canvas: var C, state: var BoardState) =
 
 proc drawStatus[C](canvas: var C, state: var BoardState) =
   let statusBar = state.regions.status
-  var leftText = if state.loaded: trn("{0} story", "{0} stories", state.board.len) else: tr("Loading feeds…")
-  if state.view.hidden > 0: leftText.add("  ·  " & trf("{0} hidden", state.view.hidden))
-  if state.view.excluded > 0: leftText.add("  ·  " & trf("{0} excluded", state.view.excluded))
-  if state.lastUpdate.toUnix() > 0: leftText.add("  ·  " & trf("updated {0}", state.lastUpdate.local().format("HH:mm")))
+  var parts: seq[string]   # no story count: the board shows what there is to read
+  if not state.loaded: parts.add tr("Loading feeds…")
+  if state.view.hidden > 0: parts.add trf("{0} hidden", state.view.hidden)
+  if state.view.excluded > 0: parts.add trf("{0} excluded", state.view.excluded)
+  if state.lastUpdate.toUnix() > 0: parts.add trf("updated {0}", state.lastUpdate.local().format("HH:mm"))
+  let leftText = parts.join("  ·  ")
   let lineH = statusBar.h - 18'f32   # the first line keeps its former height, the feed source gets the rest
   drawText(canvas, frStatus, leftText, Box(x: Pad, y: statusBar.y, w: statusBar.w * 0.55, h: lineH), brOld)
   drawText(canvas, frStatus, state.aiState, Box(x: statusBar.w * 0.55, y: statusBar.y, w: statusBar.w * 0.45 - Pad, h: lineH), brOld)

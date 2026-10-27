@@ -770,12 +770,6 @@ msgid "Why: {0}"
 msgstr ""
 
 #: boarddraw.nim
-msgid "{0} story"
-msgid_plural "{0} stories"
-msgstr[0] ""
-msgstr[1] ""
-
-#: boarddraw.nim
 msgid "{0} hidden"
 msgstr ""
 

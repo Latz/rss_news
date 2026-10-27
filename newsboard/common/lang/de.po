@@ -427,12 +427,6 @@ msgid "Why: {0}"
 msgstr "Warum: {0}"
 
 #: app.nim
-msgid "{0} story"
-msgid_plural "{0} stories"
-msgstr[0] "{0} Meldung"
-msgstr[1] "{0} Meldungen"
-
-#: app.nim
 msgid "{0} hidden"
 msgstr "{0} ausgeblendet"
 

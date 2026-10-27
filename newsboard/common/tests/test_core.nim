@@ -1466,7 +1466,8 @@ msgstr[2] "{0} Dateien-xx"
     check trn("{0} file", "{0} files", 1) == "1 Datei" and trn("{0} file", "{0} files", 3) == "3 Dateien"
     check trn("{0} file", "{0} files", 5) == "5 Dateien-xx" and trn("{0} file", "{0} files", 11) == "11 Dateien-xx" and trn("{0} file", "{0} files", 21) == "21 Datei"
     setLanguage("de", "en-US")
-    check trn("{0} story", "{0} stories", 1) == "1 Meldung" and trn("{0} story", "{0} stories", 2) == "2 Meldungen"
+    check trn("Embeddings for {0} story…", "Embeddings for {0} stories…", 1) == "Embeddings für 1 Meldung…"
+    check trn("Embeddings for {0} story…", "Embeddings for {0} stories…", 2) == "Embeddings für 2 Meldungen…"
   test "plural expressions of common languages":
     check pluralIndex("n != 1", 1) == 0 and pluralIndex("n != 1", 0) == 1 and pluralIndex("n != 1", 2) == 1
     check pluralIndex("n > 1", 0) == 0 and pluralIndex("n > 1", 1) == 0 and pluralIndex("n > 1", 2) == 1          # French
