@@ -316,7 +316,22 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   result.info[result.hero] = clusterInfo[result.hero]
   for rowBoardIndex in result.rows: result.info[rowBoardIndex] = clusterInfo[rowBoardIndex]
 
+const
+  RowMaxH* = 32'f32   # tallest a row gets; a window with room beyond that shows more rows instead
+  RowMinH* = 24'f32   # shortest a row gets; a window with less room shows fewer rows instead
+  RowMaxCount* = 30   # shortcut: cap on rows in a very tall window, raise if screens outgrow it
+
+proc rowCount*(height: float32, subRows: int): int =
+  ## Rows that fit below the hero: `subRows` normally, more when the window is tall enough for full-height rows,
+  ## fewer when even minimum-height rows do not fit.
+  let top = TabBarH + 8 + HeroH + 10
+  let availableHeight = height - StatusH - 6 - top
+  let fullHeightRows = int(availableHeight / RowMaxH)
+  if fullHeightRows >= subRows: min(RowMaxCount, fullHeightRows)
+  else: min(subRows, max(0, int(availableHeight / RowMinH)))
+
 proc computeRegions*(width, height: float32, subRows: int): Regions =
+  let subRows = rowCount(height, subRows)
   result.tabBar = Box(x: 0, y: 0, w: width, h: TabBarH)
   result.closeBtn = Box(x: width - TabBarH, y: 0, w: TabBarH, h: TabBarH)
   result.gearBtn = Box(x: width - TabBarH - 32, y: 0, w: 32, h: TabBarH)   # sits right next to the close button
@@ -324,7 +339,7 @@ proc computeRegions*(width, height: float32, subRows: int): Regions =
   result.hero = Box(x: Pad, y: TabBarH + 8, w: width - 2 * Pad, h: HeroH)
   let top = result.hero.y + HeroH + 10
   let availableHeight = result.status.y - 6 - top
-  let rowH = max(24'f32, min(40'f32, availableHeight / max(subRows, 1).float32))
+  let rowH = max(RowMinH, min(RowMaxH, availableHeight / max(subRows, 1).float32))
   for row in 0 ..< subRows:
     result.rows.add(Box(x: Pad, y: top + row.float32 * rowH, w: width - 2 * Pad, h: rowH))
 

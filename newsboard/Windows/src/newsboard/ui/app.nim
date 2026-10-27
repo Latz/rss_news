@@ -130,6 +130,8 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     onSize(gBoard, LOWORD(lParam).int32, HIWORD(lParam).int32)
     setRoundedRegion(hwnd, gBoard.width, gBoard.height, WindowRadius.int32)
     result = 0
+  of WM_NCCALCSIZE:
+    result = 0   # the client area is the whole window: WS_THICKFRAME (needed for sizing) must not draw a frame
   of WM_GETMINMAXINFO:
     let minMaxInfo = cast[ptr MINMAXINFO](lParam)
     minMaxInfo.ptMinTrackSize = POINT(x: MinWindowWidth, y: MinWindowHeight)
@@ -297,5 +299,5 @@ proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int 
   var extendedStyle = DWORD(WS_EX_NOREDIRECTIONBITMAP or WS_EX_APPWINDOW)
   if onTop: extendedStyle = extendedStyle or DWORD(WS_EX_TOPMOST)
   result = CreateWindowExW(extendedStyle, ClassName, "Newsboard",
-                           DWORD(WS_POPUP or WS_VISIBLE or WS_MINIMIZEBOX or WS_SYSMENU),
+                           DWORD(WS_POPUP or WS_THICKFRAME or WS_VISIBLE or WS_MINIMIZEBOX or WS_SYSMENU),
                            x, y, width, height, 0, 0, GetModuleHandleW(nil), nil)

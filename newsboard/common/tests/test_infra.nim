@@ -161,8 +161,14 @@ suite "window geometry":
       check row.y >= regions.hero.y + regions.hero.h and row.y + row.h <= regions.status.y
       if index > 0: check abs(row.y - (regions.rows[index - 1].y + regions.rows[index - 1].h)) < 0.01   # stacked without gaps
     check computeRegions(640, 480, 5).rows[0].h >= computeRegions(640, 480, 7).rows[0].h   # fewer rows: taller rows
-    check computeRegions(640, 200, 6).rows[0].h == 24                  # a short window keeps the minimum row height
-    check computeRegions(640, 2000, 6).rows[0].h == 40                 # ... and a tall one the maximum
+    check computeRegions(640, 480, 6).rows[0].h >= 24                  # a short window shrinks the rows to the minimum height ...
+    check computeRegions(640, 400, 6).rows.len == 4                    # ... and below that shows fewer rows
+    check computeRegions(640, 400, 6).rows[0].h >= 24
+    check computeRegions(640, 200, 6).rows.len == 0
+    check computeRegions(640, 2000, 6).rows[0].h == RowMaxH                # ... and a tall one the maximum
+    check computeRegions(640, 480, 6).rows.len == 6                    # a normal window shows exactly subRows
+    check computeRegions(640, 1000, 6).rows.len > 6                    # a tall one shows more headlines
+    check computeRegions(640, 1000, 6).rows.len == rowCount(1000, 6)
   test "rowAt maps a point to the row under it, -1 elsewhere":
     let regions = computeRegions(640, 480, 6)
     let second = regions.rows[1]

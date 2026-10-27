@@ -2,7 +2,9 @@
 
 Calm RSS/Atom board: a hero story, a few compact rows, category tabs, no scrolling. Optional AI prioritisation.
 This folder holds the Windows-specific part; model, ranking, AI client, board view and controller live in `../common`
-(see `../common/README.md` for features, configuration and the AI behaviour, `../common/Manual.md` for the user manual).
+(see `../common/README.md` for features, configuration and the AI behaviour; user guide: `../common/Anleitung.md` (Deutsch), `../common/Manual.md` (English)).
+
+![Newsboard with dummy articles](docs/screenshot.png)
 
 ## Layout
 
