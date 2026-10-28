@@ -3,6 +3,9 @@
 Newsboard, newest first. Built from the git history (`git log -- newsboard`); the hash is the commit. Pure refactors and
 test-only commits are summarised in one line per period.
 
+## 2026-10-28
+- **Tray button** between the settings and close icons minimizes the window to the notification area; left click restores it, right click offers Open / Quit (Windows). `5433071`
+
 ## 2026-10-27
 - **Resizable window**: drag the edges; the number of headlines follows the window height (more rows when tall, rows of at most 32 px, fewer when short). `f7aa229`
 - Windows README with screenshot and a demo-feed script (`Windows/docs/demo`) for screenshots. `76cbc35`, `f7aa229`
