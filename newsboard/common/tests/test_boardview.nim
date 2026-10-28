@@ -69,6 +69,12 @@ suite "board view":
     check state.hitTest(hero.x + 20, hero.y + 100).hero
     check state.hitTest(state.regions.gearBtn.x + 2, 10).gear
     check state.hitTest(state.regions.closeBtn.x + 2, 10).close
+    check not state.hitTest(state.regions.trayBtn.x + 2, 10).tray   # no tray on this platform: no button
+    var minimized = 0
+    state.onTray = proc () = inc minimized
+    check state.hitTest(state.regions.trayBtn.x + 2, 10).tray
+    state.clickAt(state.regions.trayBtn.x + 2, 10)
+    check minimized == 1
     let row = state.regions.rows[0]
     check state.hitTest(row.x + 20, row.y + row.h / 2).row == 0
     state.clickAt(row.x + 20, row.y + row.h / 2)

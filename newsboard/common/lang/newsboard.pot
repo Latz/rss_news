@@ -397,6 +397,14 @@ msgstr ""
 msgid "Close"
 msgstr ""
 
+#: app.nim
+msgid "Open"
+msgstr ""
+
+#: app.nim boardview.nim
+msgid "Quit"
+msgstr ""
+
 #: settingsdialog.nim dialogkit.nim
 msgid "No valid RSS/Atom feed at this address."
 msgstr ""
@@ -819,10 +827,6 @@ msgstr ""
 
 #: boardview.nim
 msgid "Open settings.json"
-msgstr ""
-
-#: boardview.nim
-msgid "Quit"
 msgstr ""
 
 #: dialogkit.nim

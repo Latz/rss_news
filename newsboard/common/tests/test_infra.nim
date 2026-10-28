@@ -152,7 +152,7 @@ suite "window geometry":
   test "computeRegions: tab bar, hero, status bar and the rows between them":
     let regions = computeRegions(640, 480, 6)
     check regions.tabBar == Box(x: 0, y: 0, w: 640, h: TabBarH)
-    check regions.closeBtn.x == 640 - TabBarH and regions.gearBtn.x == 640 - TabBarH - 32
+    check regions.closeBtn.x == 640 - TabBarH and regions.trayBtn.x == 640 - TabBarH - 32 and regions.gearBtn.x == 640 - TabBarH - 64
     check regions.status.y == 480 - StatusH and regions.status.w == 640
     check regions.hero.x == Pad and regions.hero.w == 640 - 2 * Pad and regions.hero.h == HeroH
     check regions.rows.len == 6

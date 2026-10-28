@@ -352,6 +352,15 @@ proc drawTabs[C](canvas: var C, state: var BoardState) =
     let lineY = gearY + (slider - 1).float32 * 5.5
     fillRect(canvas, gearX - 7, lineY - 0.5, gearX + 7, lineY + 0.5, gearBrush)
     fillEllipse(canvas, gearX + knobOffsets[slider], lineY, 1.8, 1.8, gearBrush)
+  # tray button: a "minimize" bar near the bottom of the cell, same look as the settings icon
+  if state.onTray != nil:
+    let tray = state.regions.trayBtn
+    let trayX = tray.x + tray.w / 2
+    let trayY = tray.h / 2
+    if state.hoverTray:
+      fillRoundedRect(canvas, trayX - 14, trayY - 15, trayX + 14, trayY + 15, 8, brGlass)
+    let trayBrush = if state.hoverTray: brNormal else: brIconDim
+    fillRect(canvas, trayX - 6, trayY + 4, trayX + 6, trayY + 5.5, trayBrush)
   # close button
   let closeButton = state.regions.closeBtn
   let closeX = closeButton.x + closeButton.w / 2

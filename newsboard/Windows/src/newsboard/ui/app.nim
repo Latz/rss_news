@@ -113,6 +113,48 @@ proc openUrl(url: string) =
   if url.len > 0:
     discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
 
+const
+  WmTray = WM_APP + ord(high(UiEvent)) + 1   # notification-area icon callback
+  TrayId = 1.UINT
+  TrayMenuOpen = 1
+  TrayMenuQuit = 2
+
+proc trayIconData(hwnd: HWND): NOTIFYICONDATAW =
+  result.cbSize = DWORD(sizeof(NOTIFYICONDATAW))
+  result.hWnd = hwnd
+  result.uID = TrayId
+
+proc trayAdd(hwnd: HWND) =
+  var nid = trayIconData(hwnd)
+  nid.uFlags = NIF_ICON or NIF_MESSAGE or NIF_TIP
+  nid.uCallbackMessage = WmTray
+  nid.hIcon = LoadIconW(0, IDI_APPLICATION)   # the window class' icon
+  for i, ch in "Newsboard": nid.szTip[i] = cast[uint16](ch)
+  discard Shell_NotifyIconW(NIM_ADD, addr nid)
+
+proc trayRemove(hwnd: HWND) =
+  var nid = trayIconData(hwnd)
+  discard Shell_NotifyIconW(NIM_DELETE, addr nid)
+
+proc restoreFromTray(hwnd: HWND) =
+  trayRemove(hwnd)
+  discard ShowWindow(hwnd, SW_SHOW)
+  discard SetForegroundWindow(hwnd)
+
+proc showTrayMenu(hwnd: HWND) =
+  let menu = CreatePopupMenu()
+  discard AppendMenuW(menu, MF_STRING, TrayMenuOpen, tr("Open"))
+  discard AppendMenuW(menu, MF_STRING, TrayMenuQuit, tr("Quit"))
+  var cursor: POINT
+  discard GetCursorPos(addr cursor)
+  discard SetForegroundWindow(hwnd)   # without it the menu does not close when clicking elsewhere
+  let chosen = TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON, cursor.x, cursor.y, 0, hwnd, nil).int
+  discard DestroyMenu(menu)
+  if chosen == TrayMenuOpen: restoreFromTray(hwnd)
+  elif chosen == TrayMenuQuit:
+    restoreFromTray(hwnd)
+    if not gBoard.onQuit.isNil: gBoard.onQuit() else: discard DestroyWindow(hwnd)
+
 proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   case msg
   of WM_CREATE:
@@ -268,10 +310,15 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
   of WM_APP + 1 .. WM_APP + ord(high(UiEvent)):    # worker results (fetch, AI, embeddings, picture, topics, feed link, daemon read, merge step)
     discard handleUiEvent(gBoard, UiEvent(msg - WM_APP))
     result = 0
+  of WmTray:
+    if lParam == WM_LBUTTONUP: restoreFromTray(hwnd)
+    elif lParam == WM_RBUTTONUP: showTrayMenu(hwnd)
+    result = 0
   of WM_CLOSE:
     if not gBoard.onQuit.isNil: gBoard.onQuit() else: discard DestroyWindow(hwnd)
     result = 0
   of WM_DESTROY:
+    trayRemove(hwnd)
     discard KillTimer(hwnd, TimerTick)
     releaseGpu(gWin.canvas.gpu)
     freeFonts(gWin.canvas)
@@ -292,6 +339,9 @@ proc createMainWindow*(x, y, width, height: int32, onTop: bool, opacityPct: int 
   gBoard.startFade = proc () = (if gWin.hwnd != 0: discard SetTimer(gWin.hwnd, TimerFade, UINT(TabFadeFrameMs), nil))
   gBoard.startRowAnim = proc () = (if gWin.hwnd != 0: discard SetTimer(gWin.hwnd, TimerRowAnim, UINT(TabFadeFrameMs), nil))
   gBoard.openUrl = openUrl
+  gBoard.onTray = proc () =
+    trayAdd(gWin.hwnd)
+    discard ShowWindow(gWin.hwnd, SW_HIDE)
   gBoard.decodeImage = decodeImageFile
 
   discard registerWindowClass(ClassName, wndProc, UINT(CS_HREDRAW or CS_VREDRAW), icon = true)

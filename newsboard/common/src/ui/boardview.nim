@@ -212,8 +212,9 @@ proc initBoard*(state: var BoardState, width, height: int32, onTop: bool, opacit
 # ---------------------------------------------------------------- input
 
 proc hitTest*(state: BoardState, x, y: float32): Hit =
-  result = (-1, -1, -1, false, false, false, false, -1, -1)
+  result = (-1, -1, -1, false, false, false, false, false, -1, -1)
   if state.regions.gearBtn.contains(x, y): result.gear = true; return
+  if state.onTray != nil and state.regions.trayBtn.contains(x, y): result.tray = true; return
   if state.regions.closeBtn.contains(x, y): result.close = true; return
   if y < TabBarH:
     for tabPos, tabRect in state.tabRects:
@@ -237,11 +238,11 @@ proc hitTest*(state: BoardState, x, y: float32): Hit =
 proc isDragZone*(state: BoardState, x, y: float32): bool =
   ## Empty tab-bar space and the status bar move the window.
   let hit = hitTest(state, x, y)
-  (y < TabBarH and hit.tab < 0 and not hit.close and not hit.gear) or y >= state.regions.status.y
+  (y < TabBarH and hit.tab < 0 and not hit.close and not hit.gear and not hit.tray) or y >= state.regions.status.y
 
 proc isHot*(state: BoardState): bool =
   ## The pointer is on something clickable (hand cursor).
-  state.hoverTab >= 0 or state.hoverRow >= 0 or state.hoverHero or state.hoverClose or state.hoverGear or state.hoverPill or state.hoverSource >= 0 or
+  state.hoverTab >= 0 or state.hoverRow >= 0 or state.hoverHero or state.hoverClose or state.hoverGear or state.hoverTray or state.hoverPill or state.hoverSource >= 0 or
     state.hoverAuthor >= 0
 
 proc updateHover*(state: var BoardState, x, y: float32) =
@@ -252,10 +253,10 @@ proc updateHover*(state: var BoardState, x, y: float32) =
       state.setTipTimer(false)
       if hit.row >= 0 or hit.trend >= 0: state.setTipTimer(true)
   if hit.tab != state.hoverTab or hit.row != state.hoverRow or hit.hero != state.hoverHero or hit.close != state.hoverClose or
-     hit.gear != state.hoverGear or hit.pill != state.hoverPill or hit.source != state.hoverSource or hit.trend != state.hoverTrend or
+     hit.gear != state.hoverGear or hit.tray != state.hoverTray or hit.pill != state.hoverPill or hit.source != state.hoverSource or hit.trend != state.hoverTrend or
      hit.author != state.hoverAuthor:
     state.hoverTab = hit.tab; state.hoverRow = hit.row; state.hoverHero = hit.hero; state.hoverClose = hit.close
-    state.hoverGear = hit.gear; state.hoverPill = hit.pill; state.hoverSource = hit.source; state.hoverTrend = hit.trend
+    state.hoverGear = hit.gear; state.hoverTray = hit.tray; state.hoverPill = hit.pill; state.hoverSource = hit.source; state.hoverTrend = hit.trend
     state.hoverAuthor = hit.author
     syncTipImage(state)   # a hovered row's picture starts downloading during the tooltip delay
     requestRender()
@@ -298,6 +299,8 @@ proc clickAt*(state: var BoardState, x, y: float32) =
   let hit = hitTest(state, x, y)
   if hit.gear:
     if state.onGear != nil: state.onGear()
+  elif hit.tray:
+    state.onTray()
   elif hit.close:
     if state.onQuit != nil: state.onQuit()
   elif hit.tab >= 0 and hit.tab < state.tabs.len:

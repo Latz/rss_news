@@ -38,7 +38,7 @@ const
   RowSlideMs* = 320      # rows glide to their new slot (and a new one fades in) this long after new articles arrived
 
 type
-  Hit* = tuple[tab, row, source: int, hero, close, gear, pill: bool, trend, author: int]
+  Hit* = tuple[tab, row, source: int, hero, close, gear, pill, tray: bool, trend, author: int]
 
   MenuCommand* = enum
     mcSave, mcDismiss,
@@ -88,7 +88,7 @@ type
     loaded*: bool
     # input
     hoverTab*, hoverRow*, hoverSource*: int   # -1 = none
-    hoverHero*, hoverClose*, hoverGear*, hoverPill*: bool
+    hoverHero*, hoverClose*, hoverGear*, hoverPill*, hoverTray*: bool
     tipVisible*: bool         # the hovered row's (or arrow's) tooltip is showing
     hoverTrend*: int          # -1 = pointer not on a rising arrow, 0 = the hero's, 1 + n = row n's
     heroTrendRect*: Box        # where the hero's rising arrow was last drawn (zero-sized: none)
@@ -126,7 +126,7 @@ type
     openUrl*: proc (url: string)
     decodeImage*: proc (path: string, boxWidth, boxHeight: int32): DecodedImage
     # callbacks wired by newsboard.nim
-    onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onQuit*, onGeom*, onTick*: proc ()
+    onRefresh*, onToggleTop*, onOpenFeeds*, onOpenSettings*, onGear*, onTray*, onQuit*, onGeom*, onTick*: proc ()
     onFetchDone*, onAiDone*, onEmbedDone*, onTopicsDone*, onFeedLink*, onDaemonRead*, onMergeStep*: proc ()
     onOpacity*: proc (percent: int)               # Ctrl + mouse wheel changed the window opacity: remember it
     onPageImage*: proc (link, imageUrl: string)   # an article page named a lead image: remember it

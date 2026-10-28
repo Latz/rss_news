@@ -479,6 +479,10 @@ msgid "Open settings.json"
 msgstr "settings.json öffnen"
 
 #: app.nim
+msgid "Open"
+msgstr "Öffnen"
+
+#: app.nim
 msgid "Quit"
 msgstr "Beenden"
 
