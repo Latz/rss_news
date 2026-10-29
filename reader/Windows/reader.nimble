@@ -12,5 +12,5 @@ task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:reader-debug.exe src/reader.nim"
 
 task test, "Run the unit tests of ../common/tests":
-  for name in ["test_store"]:
+  for name in ["test_store", "test_ingest"]:
     exec "nim c -r -d:debug --hints:off --app:console -o:../common/tests/" & name & ".exe ../common/tests/" & name & ".nim"
