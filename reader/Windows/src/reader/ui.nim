@@ -17,7 +17,6 @@ const
   FeedsW = 250'f32
   StoriesW = 390'f32
   Gap = 8'f32
-  RowH = 46'f32
   MaxBodyBytes = 30_000
 
 type
@@ -48,7 +47,10 @@ type
 proc cut(text: string, runes: int): string =
   if text.runeLen <= runes: text else: text.runeSubStr(0, runes) & "..."
 
-proc whenText(t: int64): string = fromUnix(t).local.format("yyyy-MM-dd HH:mm")
+proc whenText(t: int64): string =
+  ## Time of day for today's stories, else the date as well.
+  let d = fromUnix(t).local
+  d.format(if d.yearday == now().yearday and d.year == now().year: "HH:mm" else: "MM-dd HH:mm")
 
 proc buildTree(r: Reader) =
   ## Flat rows of the visible tree, walked with an explicit stack: nesting depth is unlimited.
@@ -203,12 +205,16 @@ proc drawStories(r: Reader, h: float32) =
   var pick = 0'i64
   if beginList("##stories", 14 + FeedsW + Gap, ColumnsY, StoriesW, h):
     var y = 6'f32
+    let textW = StoriesW - 44
     for s in r.shown:
+      let title = (if s.starred: "* " else: "") & s.title
+      let rowH = textHeight(title, textW) + 34
       cursor(6, y)
-      let label = (if s.starred: "* " else: "") & (if s.read: "  " else: "o ") & cut(s.title, 70) & "##s" & $s.id
-      if button(label, StoriesW - 24, 0): pick = s.id
-      cursor(14, y + 24); textMuted(cut(s.feedTitle, 24) & "  " & whenText(s.published))
-      y += RowH
+      if selectable("##s" & $s.id, StoriesW - 24, rowH - 4): pick = s.id
+      cursor(14, y + 4)
+      if s.read: textWrappedMuted(title, textW) else: textWrapped(title, textW)
+      cursor(14, y + rowH - 24); textMuted(whenText(s.published) & "  ·  " & (if s.author.len > 0: s.author else: s.feedTitle))
+      y += rowH
     if r.shown.len == 0:
       cursor(10, y); textMuted("Nothing to show.")
   endCard()
