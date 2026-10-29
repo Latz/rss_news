@@ -272,6 +272,19 @@ void br_text_wrapped(const char* s, float wrap) {
   ImGui::PopTextWrapPos();
 }
 
+// Wrapped text in the muted colour (read stories, secondary lines).
+void br_text_wrapped_muted(const char* s, float wrap) {
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  br_text_wrapped(s, wrap);
+  ImGui::PopStyleColor();
+}
+
+// Height in pixels of `s` wrapped to `wrap` pixels.
+float br_text_height(const char* s, float wrap) { return ImGui::CalcTextSize(s, nullptr, false, wrap).y; }
+
+// A frameless clickable row of the given size (highlighted on hover); draw its texts over it with the cursor.
+int br_selectable(const char* id, float w, float h) { return ImGui::Selectable(id, false, 0, ImVec2(w, h)); }
+
 // Small grey help text, wrapped to `wrap` pixels (0 = to the end of the line).
 void br_help(const char* s, float wrap) {
   ImGui::PushFont(g_current->fontSmall, g_current->sizeSmall);

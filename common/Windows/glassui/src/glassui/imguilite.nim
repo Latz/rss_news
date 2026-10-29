@@ -45,6 +45,9 @@ proc br_text(content: cstring) {.importc, cdecl.}
 proc br_text_muted(content: cstring) {.importc, cdecl.}
 proc br_text_status(content: cstring, ok: cint, wrap: cfloat) {.importc, cdecl.}
 proc br_text_wrapped(content: cstring, wrap: cfloat) {.importc, cdecl.}
+proc br_text_wrapped_muted(content: cstring, wrap: cfloat) {.importc, cdecl.}
+proc br_text_height(content: cstring, wrap: cfloat): cfloat {.importc, cdecl.}
+proc br_selectable(id: cstring, w, h: cfloat): cint {.importc, cdecl.}
 proc br_help(content: cstring, wrap: cfloat) {.importc, cdecl.}
 proc br_title_bar(title: cstring): cint {.importc, cdecl.}
 proc br_input(id: cstring, buf: cstring, cap: cint, password: cint): cint {.importc, cdecl.}
@@ -97,6 +100,10 @@ proc textMuted*(content: string) = br_text_muted(content.cstring)
 proc textStatus*(content: string, ok: bool, wrapWidth: float32) = br_text_status(content.cstring, cint(ok), wrapWidth)
   ## A result line: green when `ok`, red otherwise.
 proc textWrapped*(content: string, wrapWidth: float32) = br_text_wrapped(content.cstring, wrapWidth)
+proc textWrappedMuted*(content: string, wrapWidth: float32) = br_text_wrapped_muted(content.cstring, wrapWidth)
+proc textHeight*(content: string, wrapWidth: float32): float32 = br_text_height(content.cstring, wrapWidth)
+proc selectable*(id: string, w, h: float32): bool = br_selectable(id.cstring, w, h) != 0
+  ## A frameless clickable area; draw text over it with `cursor`.
 proc help*(content: string, wrapWidth: float32 = 0) = br_help(content.cstring, wrapWidth)
 proc titleBar*(title: string): bool = br_title_bar(title.cstring) != 0   ## true: the close button was clicked
 
