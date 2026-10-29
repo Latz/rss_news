@@ -152,7 +152,9 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
                        palette: currentPalette(), draw: draw, onClosed: onClosed)
   gDialogs.add(result)
   var ownerRect: RECT
-  discard GetWindowRect(owner, addr ownerRect)
+  # owner == 0: a main window -- centred on the primary monitor, with a taskbar button
+  if owner == 0: ownerRect = RECT(left: 0, top: 0, right: GetSystemMetrics(SM_CXSCREEN), bottom: GetSystemMetrics(SM_CYSCREEN))
+  else: discard GetWindowRect(owner, addr ownerRect)
   var x = ownerRect.left + ((ownerRect.right - ownerRect.left) - width) div 2
   var y = ownerRect.top + offsetY
   # keep the whole dialog on the owner's monitor (work area: without the taskbar)
@@ -160,11 +162,11 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
   if workAreaOf(owner, area):
     x = max(area.left, min(x, area.right - width))
     y = max(area.top, min(y, area.bottom - height))
-  result.hwnd = CreateWindowExW(DWORD(WS_EX_NOREDIRECTIONBITMAP), ClassName, title, DWORD(WS_POPUP),
+  result.hwnd = CreateWindowExW(DWORD(WS_EX_NOREDIRECTIONBITMAP) or (if owner == 0: DWORD(WS_EX_APPWINDOW) else: 0), ClassName, title, DWORD(WS_POPUP),
                                 x, y, width, height, owner, 0, GetModuleHandleW(nil), nil)
   discard enableBlurBehind(result.hwnd)
   setRoundedRegion(result.hwnd, width, height, CornerRadius)
-  if blocksOwner: discard EnableWindow(owner, FALSE)
+  if blocksOwner and owner != 0: discard EnableWindow(owner, FALSE)
   discard SetTimer(result.hwnd, 1, CaretTimerMs, nil)
   discard ShowWindow(result.hwnd, SW_SHOW)
   discard SetForegroundWindow(result.hwnd)
