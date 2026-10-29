@@ -1,0 +1,48 @@
+import std/[os, times, monotimes]
+import unittest2
+import feedcore/types
+import store, refresh
+import testserver
+
+proc count(db: PDb): int =
+  let st = db.prepare("SELECT count(*) FROM story")
+  defer: finalize(st)
+  discard st.step()
+  int(st.colInt(0))
+
+proc cycle(db: PDb, stateFile: string): RefreshOutcome =
+  check db.startRefresh(stateFile, defaultPolicy(manual = true))
+  let until = getMonoTime() + initDuration(seconds = 15)
+  while getMonoTime() < until:
+    let c = db.collectRefresh()
+    if c.ready: return c.outcome
+    sleep(20)
+  fail()
+
+suite "refresh":
+  let tmp = getTempDir() / ("reader_refresh_" & $getCurrentProcessId())
+  createDir(tmp)
+  defer: removeDir(tmp)
+  let db = openStore(tmp / "r.db")
+  defer: close(db)
+
+  test "applyResults stores items, title and errors; unknown feeds are skipped":
+    let good = db.addFeed("https://g.example/rss")
+    discard db.addFeed("https://bad.example/rss")
+    let items = @[FeedItem(guid: "1", title: "one", feedTitle: "Good", publishedTime: fromUnix(1_700_000_000))]
+    let o = db.applyResults([FeedResult(url: "https://g.example/rss", ok: true, items: items),
+                             FeedResult(url: "https://bad.example/rss", ok: false, error: "HTTP 500"),
+                             FeedResult(url: "https://gone.example/rss", ok: true, items: items)])
+    check o.newStories == 1 and o.feedsOk == 1 and o.feedsFailed == 1
+    let st = db.prepare("SELECT title, error FROM feed WHERE id = " & $good)
+    defer: finalize(st)
+    check st.step() and st.colText(0) == "Good" and st.colText(1) == ""
+
+  test "end to end against a local server: second cycle brings nothing new, state file is written":
+    let port = startServer()
+    discard db.addFeed("http://127.0.0.1:" & $port & "/ok.rss")
+    let before = db.count()
+    let first = cycle(db, tmp / "state.json")
+    check first.newStories > 0 and db.count() == before + first.newStories
+    check cycle(db, tmp / "state.json").newStories == 0
+    check fileExists(tmp / "state.json")

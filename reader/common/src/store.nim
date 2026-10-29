@@ -39,6 +39,25 @@ const Migrations = [
     INSERT INTO story_fts (story_fts, rowid, title, author, text) VALUES ('delete', old.id, old.title, old.author, old.text);
     INSERT INTO story_fts (rowid, title, author, text) VALUES (new.id, new.title, new.author, new.text);
   END;
+  """,
+  # Folders nest without a depth limit (adjacency list). The table is rebuilt without ON DELETE CASCADE on `parent`: SQLite
+  # caps nested cascade actions (measured: < 200 levels), so a deep subtree is removed by deleteFolder in one statement.
+  # Name unique per parent; a move must not create a cycle. Runs with foreign keys off (see openStore); no table renames.
+  """
+  CREATE TEMP TABLE folder_tmp AS SELECT id, name, parent FROM folder;
+  DROP TABLE folder;
+  CREATE TABLE folder (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent INTEGER REFERENCES folder(id));
+  INSERT INTO folder (id, name, parent) SELECT id, name, parent FROM folder_tmp;
+  DROP TABLE folder_tmp;
+  CREATE INDEX folder_parent ON folder (parent);
+  CREATE UNIQUE INDEX folder_name ON folder (coalesce(parent, 0), name);
+  CREATE TRIGGER folder_no_cycle BEFORE UPDATE OF parent ON folder WHEN new.parent IS NOT NULL BEGIN
+    SELECT RAISE(ABORT, 'folder cycle') WHERE new.parent = new.id OR new.parent IN (
+      WITH RECURSIVE sub(id) AS (SELECT id FROM folder WHERE parent = new.id
+                                 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id)
+      SELECT id FROM sub);
+  END;
   """]
 
 proc schemaVersion*(db: PDb): int =
@@ -51,7 +70,7 @@ proc openStore*(path: string): PDb =
   createDir(parentDir(path))
   result = openDb(path)
   try:
-    result.exec("PRAGMA foreign_keys = ON; PRAGMA journal_mode = WAL")
+    result.exec("PRAGMA foreign_keys = OFF; PRAGMA journal_mode = WAL")   # off while migrating: a migration may rebuild a table
     for v in schemaVersion(result) ..< Migrations.len:
       result.exec("BEGIN")
       try:
@@ -61,6 +80,7 @@ proc openStore*(path: string): PDb =
       except SqliteError:
         result.exec("ROLLBACK")
         raise
+    result.exec("PRAGMA foreign_keys = ON")
   except CatchableError:
     close(result)
     raise
@@ -95,3 +115,8 @@ proc searchStories*(db: PDb, query: string, limit = 100): seq[int64] =
   defer: finalize(st)
   st.bindText(1, terms.join(" ")); st.bindInt(2, limit)
   while st.step(): result.add st.colInt(0)
+
+proc deleteFolder*(db: PDb, id: int64) =
+  ## Deletes the folder with all its subfolders at any depth; feeds inside stay, without a folder.
+  db.exec("""WITH RECURSIVE sub(id) AS (SELECT """ & $id & """ UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id)
+             DELETE FROM folder WHERE id IN (SELECT id FROM sub)""")

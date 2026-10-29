@@ -1,0 +1,94 @@
+## Reading side of the store: feed list with unread counts, story lists, read / star state.
+import std/tables
+import store
+
+type
+  FeedInfo* = object
+    id*, folderId*: int64     # folderId 0 = top level
+
+    title*, url*, error*: string
+    unread*: int
+  FolderInfo* = object
+    id*, parent*: int64       # parent 0 = top level
+    name*: string
+    unread*: int              # own feeds and everything below, at any depth
+  StoryRow* = object
+    id*, feedId*, published*: int64
+    title*, author*, feedTitle*: string
+    read*, starred*: bool
+  StoryBody* = object
+    title*, author*, url*, text*: string
+
+proc feedInfos*(db: PDb): seq[FeedInfo] =
+  let st = db.prepare("""SELECT f.id, CASE WHEN f.title = '' THEN f.url ELSE f.title END, f.url, f.error,
+    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0)
+    FROM feed f ORDER BY lower(CASE WHEN f.title = '' THEN f.url ELSE f.title END)""")
+  defer: finalize(st)
+  while st.step():
+    result.add FeedInfo(id: st.colInt(0), title: st.colText(1), url: st.colText(2), error: st.colText(3), unread: int(st.colInt(4)),
+                           folderId: st.colInt(5))
+
+proc folderInfos*(db: PDb, feeds: openArray[FeedInfo]): seq[FolderInfo] =
+  ## All folders by name; `feeds` (from feedInfos) supplies the unread counts, which are summed up the parent chain
+  ## iteratively, so the nesting depth is not limited by the stack.
+  let st = db.prepare("SELECT id, name, coalesce(parent, 0) FROM folder ORDER BY lower(name), id")
+  defer: finalize(st)
+  var index: Table[int64, int]
+  while st.step():
+    index[st.colInt(0)] = result.len
+    result.add FolderInfo(id: st.colInt(0), name: st.colText(1), parent: st.colInt(2))
+  for feed in feeds:
+    var at = feed.folderId
+    var steps = 0
+    while at != 0 and index.hasKey(at) and steps <= result.len:   # `steps`: a damaged parent loop cannot hang this
+      result[index[at]].unread += feed.unread
+      at = result[index[at]].parent; inc steps
+
+const StoryColumns = """SELECT s.id, s.feed_id, s.published, s.title, s.author,
+  CASE WHEN f.title = '' THEN f.url ELSE f.title END, s.read, s.starred FROM story s JOIN feed f ON f.id = s.feed_id """
+
+proc rowsOf(st: PStmt): seq[StoryRow] =
+  while st.step():
+    result.add StoryRow(id: st.colInt(0), feedId: st.colInt(1), published: st.colInt(2), title: st.colText(3),
+                        author: st.colText(4), feedTitle: st.colText(5), read: st.colInt(6) != 0, starred: st.colInt(7) != 0)
+
+proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
+              folderId = 0'i64): seq[StoryRow] =
+  ## Newest first. feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it.
+  let st = db.prepare("""WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) """ &
+                      StoryColumns & "WHERE (?1 = 0 OR s.feed_id = ?1) AND (?2 = 0 OR s.read = 0) AND (?3 = 0 OR s.starred = 1) " &
+                      "AND (?5 = 0 OR f.folder_id IN (SELECT id FROM sub)) ORDER BY s.published DESC, s.id DESC LIMIT ?4")
+  defer: finalize(st)
+  st.bindInt(1, feedId); st.bindInt(2, int64(unreadOnly)); st.bindInt(3, int64(starredOnly)); st.bindInt(4, limit)
+  st.bindInt(5, folderId)
+  result = rowsOf(st)
+
+proc storiesByIds*(db: PDb, ids: openArray[int64]): seq[StoryRow] =
+  ## In the order of `ids` (e.g. search ranking); unknown ids are skipped.
+  let st = db.prepare(StoryColumns & "WHERE s.id = ?1")
+  defer: finalize(st)
+  for id in ids:
+    st.reset(); st.bindInt(1, id)
+    result.add rowsOf(st)
+
+proc storyBody*(db: PDb, id: int64): StoryBody =
+  let st = db.prepare("SELECT title, author, url, text FROM story WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, id)
+  if st.step(): StoryBody(title: st.colText(0), author: st.colText(1), url: st.colText(2), text: st.colText(3)) else: StoryBody()
+
+proc setRead*(db: PDb, id: int64, read = true) =
+  let st = db.prepare("UPDATE story SET read = ?2 WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, id); st.bindInt(2, int64(read))
+  discard st.step()
+
+proc toggleStar*(db: PDb, id: int64) =
+  db.exec("UPDATE story SET starred = 1 - starred WHERE id = " & $id)
+
+proc markAllRead*(db: PDb, feedId = 0'i64) =
+  ## feedId 0 = every feed.
+  let st = db.prepare("UPDATE story SET read = 1 WHERE read = 0 AND (?1 = 0 OR feed_id = ?1)")
+  defer: finalize(st)
+  st.bindInt(1, feedId)
+  discard st.step()

@@ -1,0 +1,242 @@
+## The main window: a glass window (glassui) with three columns -- feeds, stories, reading pane -- and a toolbar.
+## All state is in `Reader`; `draw` runs once per frame and only ever reads it, changes are applied after the lists were drawn.
+import std/[times, unicode, sets, tables]
+import winim/lean
+import winim/shell
+import winim/inc/commdlg
+import glassui/[glassdialog, imguilite]
+import feedcore/[htmlsanitize, types]
+import store, queries, refresh, opml
+
+const
+  Width = 1140'i32
+  Height = 720'i32
+  ToolbarY = 52'f32
+  ColumnsY = 96'f32
+  FeedsW = 250'f32
+  StoriesW = 390'f32
+  Gap = 8'f32
+  RowH = 46'f32
+  MaxBodyBytes = 30_000
+
+type
+  TreeRow = object
+    kind: char                 # 'a' all stories, 'f' folder, 'e' feed
+    id: int64
+    depth: int
+    label: string
+    unread: int
+  Reader = ref object
+    db: PDb
+    stateFile: string
+    dialog: GlassDialog
+    feeds: seq[FeedInfo]
+    folders: seq[FolderInfo]
+    tree: seq[TreeRow]
+    open: HashSet[int64]       # expanded folders
+    folderId: int64            # selected folder, 0 = none (feedId 0 and folderId 0 = all stories)
+    shown: seq[StoryRow]
+    feedId: int64              # 0 = all feeds
+    unreadOnly, starredOnly: bool
+    selected: int64            # story id, 0 = none
+    body: StoryBody
+    search, newUrl: string     # fixed-capacity edit buffers (glassui/imguilite)
+    status: string
+    refreshing: bool
+
+proc cut(text: string, runes: int): string =
+  if text.runeLen <= runes: text else: text.runeSubStr(0, runes) & "..."
+
+proc whenText(t: int64): string = fromUnix(t).local.format("yyyy-MM-dd HH:mm")
+
+proc buildTree(r: Reader) =
+  ## Flat rows of the visible tree, walked with an explicit stack: nesting depth is unlimited.
+  var subfolders = initTable[int64, seq[int]]()      # parent -> indexes into r.folders (already sorted by name)
+  for i, f in r.folders: subfolders.mgetOrPut(f.parent, @[]).add i
+  var feedsIn = initTable[int64, seq[int]]()
+  for i, f in r.feeds: feedsIn.mgetOrPut(f.folderId, @[]).add i
+  var total = 0
+  for f in r.feeds: total += f.unread
+  r.tree = @[TreeRow(kind: 'a', label: "All stories", unread: total)]
+  type Todo = tuple[kind: char, index, depth: int]
+  var stack: seq[Todo]
+  proc pushLevel(parent: int64, depth: int) =
+    # pushed in reverse: folders first, then feeds, each in order
+    for i in countdown(feedsIn.getOrDefault(parent).high, 0): stack.add (kind: 'e', index: feedsIn[parent][i], depth: depth)
+    for i in countdown(subfolders.getOrDefault(parent).high, 0): stack.add (kind: 'f', index: subfolders[parent][i], depth: depth)
+  pushLevel(0, 0)
+  while stack.len > 0:
+    let todo = stack.pop()
+    if todo.kind == 'f':
+      let f = r.folders[todo.index]
+      r.tree.add TreeRow(kind: 'f', id: f.id, depth: todo.depth, label: f.name, unread: f.unread)
+      if f.id in r.open: pushLevel(f.id, todo.depth + 1)
+    else:
+      let f = r.feeds[todo.index]
+      r.tree.add TreeRow(kind: 'e', id: f.id, depth: todo.depth, label: f.title, unread: f.unread)
+
+proc reload(r: Reader) =
+  r.feeds = r.db.feedInfos()
+  r.folders = r.db.folderInfos(r.feeds)
+  r.buildTree()
+  let query = fromBuffer(r.search).strip()
+  r.shown = if query.len > 0: r.db.storiesByIds(r.db.searchStories(query))
+            else: r.db.stories(r.feedId, r.unreadOnly, r.starredOnly, folderId = r.folderId)
+
+proc select(r: Reader, id: int64) =
+  r.selected = id
+  r.body = r.db.storyBody(id)
+  r.db.setRead(id)
+
+proc startRefreshNow(r: Reader, manual = true) =
+  if r.refreshing: return
+  let hwnd = r.dialog.hwnd
+  if r.db.startRefresh(r.stateFile, defaultPolicy(manual),
+                       proc (context: int) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(context), nil, FALSE), int(hwnd)):
+    r.refreshing = true
+    r.status = "Refreshing ..."
+
+proc collect(r: Reader) =
+  let c = r.db.collectRefresh()
+  if not c.ready: return
+  r.refreshing = false
+  r.status = $c.outcome.newStories & " new stories, " & $c.outcome.feedsFailed & " feeds failed"
+  r.reload()
+
+proc addFeedFromInput(r: Reader) =
+  let url = fromBuffer(r.newUrl).strip()
+  if httpLinkOnly(url).len == 0:
+    r.status = "Please enter an http(s) feed address."
+    return
+  discard r.db.addFeed(url)
+  r.newUrl = toBuffer("")
+  r.reload()
+  r.startRefreshNow()
+
+proc pickOpmlFile(owner: HWND): string =
+  var name: array[1024, WCHAR]
+  var ofn: OPENFILENAMEW
+  ofn.lStructSize = DWORD(sizeof(ofn))
+  ofn.hwndOwner = owner
+  ofn.lpstrFile = addr name[0]
+  ofn.nMaxFile = DWORD(name.len)
+  ofn.lpstrFilter = newWideCString("OPML (*.opml;*.xml)\0*.opml;*.xml\0All files\0*.*\0")
+  ofn.Flags = OFN_FILEMUSTEXIST or OFN_PATHMUSTEXIST or OFN_NOCHANGEDIR
+  if GetOpenFileNameW(addr ofn) != 0: result = $cast[WideCString](addr name[0])
+
+proc importFile(r: Reader) =
+  let path = pickOpmlFile(r.dialog.hwnd)
+  if path.len == 0: return
+  try:
+    let res = r.db.importOpml(readFile(path))
+    r.status = "Imported " & $res.feeds & " feeds in " & $res.folders & " new folders (" & $res.skipped & " skipped)"
+    r.reload()
+  except CatchableError as e:
+    r.status = "Import failed: " & e.msg
+
+proc drawToolbar(r: Reader) =
+  cursor(14, ToolbarY)
+  if button("Refresh", 84, 0): r.startRefreshNow()
+  sameLine()
+  var changed = checkbox("Unread only", r.unreadOnly)
+  sameLine()
+  changed = checkbox("Starred", r.starredOnly) or changed
+  sameLine()
+  if button("Mark all read", 110, 0):
+    r.db.markAllRead(r.feedId); changed = true
+  sameLine(); itemWidth(170)
+  changed = input("##search", r.search) or changed
+  sameLine(); itemWidth(250)
+  discard input("##newurl", r.newUrl)
+  sameLine()
+  if button("Add feed", 84, 0): r.addFeedFromInput()
+  sameLine()
+  if button("Import OPML", 100, 0):
+    r.status = "Choose an OPML file ..."
+    r.dialog.runAfterFrame(proc () = r.importFile())
+  if changed: r.reload()
+
+proc drawFeeds(r: Reader, h: float32) =
+  var pickKind = ' '
+  var pickId = 0'i64
+  var toggle = 0'i64
+  if beginList("##feeds", 14, ColumnsY, FeedsW, h):
+    var y = 6'f32
+    for row in r.tree:
+      let indent = float32(min(row.depth, 8)) * 12      # drawing only: deeper levels share the last indent
+      let selected = case row.kind
+        of 'a': r.feedId == 0 and r.folderId == 0
+        of 'f': r.folderId == row.id
+        else: r.feedId == row.id
+      let count = if row.unread > 0: " (" & $row.unread & ")" else: ""
+      var x = 6 + indent
+      if row.kind == 'f':
+        cursor(x, y)
+        if button((if row.id in r.open: "-" else: "+") & "##t" & $row.id, 22, 0): toggle = row.id
+        x += 26
+      cursor(x, y)
+      let id = row.kind & $row.id
+      if button((if selected: "> " else: "") & cut(row.label, 26 - int(indent / 6)) & count & "##" & id, FeedsW - 24 - (x - 6), 0):
+        pickKind = row.kind; pickId = row.id
+      y += 32
+    if r.feeds.len == 0:
+      cursor(10, y); textMuted("No feeds yet: add an address or import an OPML file.")
+  endCard()
+  if toggle != 0:
+    if toggle in r.open: r.open.excl toggle else: r.open.incl toggle
+    r.buildTree()
+  if pickKind != ' ':
+    r.feedId = if pickKind == 'e': pickId else: 0
+    r.folderId = if pickKind == 'f': pickId else: 0
+    r.search = toBuffer("", 256); r.reload()
+
+proc drawStories(r: Reader, h: float32) =
+  var pick = 0'i64
+  if beginList("##stories", 14 + FeedsW + Gap, ColumnsY, StoriesW, h):
+    var y = 6'f32
+    for s in r.shown:
+      cursor(6, y)
+      let label = (if s.starred: "* " else: "") & (if s.read: "  " else: "o ") & cut(s.title, 70) & "##s" & $s.id
+      if button(label, StoriesW - 24, 0): pick = s.id
+      cursor(14, y + 24); textMuted(cut(s.feedTitle, 24) & "  " & whenText(s.published))
+      y += RowH
+    if r.shown.len == 0:
+      cursor(10, y); textMuted("Nothing to show.")
+  endCard()
+  if pick != 0:
+    r.select(pick); r.reload()
+
+proc drawReading(r: Reader, h: float32) =
+  let x = 14 + FeedsW + Gap + StoriesW + Gap
+  let w = Width.float32 - x - 14
+  if beginList("##reading", x, ColumnsY, w, h):
+    if r.selected == 0:
+      cursor(10, 10); textMuted("Select a story.")
+    else:
+      cursor(10, 8)
+      if button("Open", 70, 0) and r.body.url.len > 0:
+        discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(r.body.url), nil, nil, SW_SHOWNORMAL)
+      sameLine()
+      if button("Star", 60, 0):
+        r.db.toggleStar(r.selected); r.reload()
+      sameLine()
+      if button("Unread", 80, 0):
+        r.db.setRead(r.selected, false); r.reload()
+      cursor(10, 48); textWrapped(r.body.title, w - 40)
+      if r.body.author.len > 0:
+        textMuted(r.body.author)
+      cursor(10, 110); textWrapped(cutUtf8(r.body.text, MaxBodyBytes), w - 40)
+  endCard()
+
+proc draw(r: Reader) =
+  if r.refreshing: r.collect()
+  r.drawToolbar()
+  let h = Height.float32 - ColumnsY - 34
+  r.drawFeeds(h); r.drawStories(h); r.drawReading(h)
+  cursor(18, Height.float32 - 28); textMuted(r.status)
+
+proc openMainWindow*(db: PDb, stateFile: string, onClosed: proc ()) =
+  let r = Reader(db: db, stateFile: stateFile, search: toBuffer("", 256), newUrl: toBuffer("", 1024), status: "Ready")
+  r.reload()
+  r.dialog = openGlassDialog(0, "Reader", Width, Height, 40, false, proc (d: GlassDialog) = r.draw(), onClosed)
+  r.startRefreshNow(manual = false)

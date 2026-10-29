@@ -9,14 +9,14 @@ suite "store":
 
   test "migrates a fresh database and is idempotent on reopen":
     var db = openStore(path)
-    check schemaVersion(db) == 2
+    check schemaVersion(db) == 3
     let folder = db.addFolder("News")
     let feed = db.addFeed("https://a.example/rss", "A", folder)
     check feed > 0
     close(db)
     db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 2
+    check schemaVersion(db) == 3
     check db.addFeed("https://a.example/rss") == feed   # same url, same id
 
   test "story is unique per feed and guid_key, and goes with its feed":
@@ -46,3 +46,31 @@ suite "store":
     check db.searchStories("apfel").len == 0 and db.searchStories("birnen") == @[id]
     db.exec("DELETE FROM story WHERE id = " & $id)
     check db.searchStories("birnen").len == 0
+
+  test "folders nest without a depth limit; names are unique per parent; moves cannot make a cycle":
+    let db = openStore(path)
+    defer: close(db)
+    var parent = 0'i64
+    var ids: seq[int64]
+    db.exec("BEGIN")
+    for level in 1 .. 200:
+      parent = db.addFolder("level", parent)   # same name on every level: unique only per parent
+      ids.add parent
+    db.exec("COMMIT")
+    let deep = db.prepare("""WITH RECURSIVE sub(id) AS (SELECT ?1 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id)
+                             SELECT count(*) FROM sub""")
+    defer: finalize(deep)
+    deep.bindInt(1, ids[0]); check deep.step() and deep.colInt(0) == 200
+    expect(SqliteError): discard db.addFolder("level", ids[0])           # twin below the same parent
+    discard db.addFolder("level", ids[199])                              # same name below another parent is fine
+    expect(SqliteError): db.exec("UPDATE folder SET parent = " & $ids[199] & " WHERE id = " & $ids[0])   # under its own descendant
+    expect(SqliteError): db.exec("UPDATE folder SET parent = id WHERE id = " & $ids[0])
+    let feed = db.addFeed("https://deep.example/rss", "", ids[199])
+    expect(SqliteError): db.exec("DELETE FROM folder WHERE id = " & $ids[0])   # no silent cascade, a parent with children stays
+    db.deleteFolder(ids[0])                                                    # the whole chain goes at once
+    let kept = db.prepare("SELECT folder_id IS NULL FROM feed WHERE id = " & $feed)
+    defer: finalize(kept)
+    check kept.step() and kept.colInt(0) == 1
+    let left = db.prepare("SELECT count(*) FROM folder WHERE id IN (" & $ids[1] & ", " & $ids[199] & ")")
+    defer: finalize(left)
+    check left.step() and left.colInt(0) == 0
