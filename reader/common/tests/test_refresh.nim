@@ -14,7 +14,7 @@ proc cycle(db: PDb, stateFile: string): RefreshOutcome =
   check db.startRefresh(stateFile, defaultPolicy(manual = true))
   let until = getMonoTime() + initDuration(seconds = 15)
   while getMonoTime() < until:
-    let c = db.collectRefresh()
+    let c = db.pollRefresh()
     if c.ready: return c.outcome
     sleep(20)
   fail()
@@ -43,6 +43,6 @@ suite "refresh":
     discard db.addFeed("http://127.0.0.1:" & $port & "/ok.rss")
     let before = db.count()
     let first = cycle(db, tmp / "state.json")
-    check first.newStories > 0 and db.count() == before + first.newStories
+    check first.newStories > 0 and db.count() == before + first.newStories   # streamed results are not counted twice
     check cycle(db, tmp / "state.json").newStories == 0
     check fileExists(tmp / "state.json")

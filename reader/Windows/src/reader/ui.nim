@@ -11,6 +11,7 @@ import store, queries, refresh, opml
 const
   Width = 1140'i32
   Height = 720'i32
+  RefreshTimer = 2
   ToolbarY = 52'f32
   ColumnsY = 96'f32
   FeedsW = 250'f32
@@ -88,6 +89,9 @@ proc select(r: Reader, id: int64) =
   r.body = r.db.storyBody(id)
   r.db.setRead(id)
 
+proc redrawTick(hwnd: HWND, msg: UINT, id: UINT_PTR, time: DWORD) {.stdcall.} =
+  discard InvalidateRect(hwnd, nil, FALSE)
+
 proc startRefreshNow(r: Reader, manual = true) =
   if r.refreshing: return
   let hwnd = r.dialog.hwnd
@@ -95,11 +99,16 @@ proc startRefreshNow(r: Reader, manual = true) =
                        proc (context: int) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(context), nil, FALSE), int(hwnd)):
     r.refreshing = true
     r.status = "Refreshing ..."
+    discard SetTimer(hwnd, RefreshTimer, 500, redrawTick)   # the fetch thread only notifies at the end; repaint meanwhile
 
 proc collect(r: Reader) =
-  let c = r.db.collectRefresh()
-  if not c.ready: return
+  let c = r.db.pollRefresh()
+  if c.changed: r.reload()
+  if not c.ready:
+    r.status = "Refreshing ... " & $(c.outcome.feedsOk + c.outcome.feedsFailed) & " feeds done, " & $c.outcome.newStories & " new stories"
+    return
   r.refreshing = false
+  discard KillTimer(r.dialog.hwnd, RefreshTimer)
   r.status = $c.outcome.newStories & " new stories, " & $c.outcome.feedsFailed & " feeds failed"
   r.reload()
 
