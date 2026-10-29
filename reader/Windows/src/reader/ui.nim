@@ -208,11 +208,11 @@ proc drawStories(r: Reader, h: float32) =
     let textW = StoriesW - 44
     for s in r.shown:
       let title = (if s.starred: "* " else: "") & s.title
-      let rowH = textHeight(title, textW) + 34
+      let rowH = headlineHeight(title, textW) + 34
       cursor(6, y)
       if selectable("##s" & $s.id, StoriesW - 24, rowH - 4): pick = s.id
       cursor(14, y + 4)
-      if s.read: textWrappedMuted(title, textW) else: textWrapped(title, textW)
+      headline(title, textW, s.read)
       cursor(14, y + rowH - 24); textMuted(whenText(s.published) & "  ·  " & (if s.author.len > 0: s.author else: s.feedTitle))
       y += rowH
     if r.shown.len == 0:

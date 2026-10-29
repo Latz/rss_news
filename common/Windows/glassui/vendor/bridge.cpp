@@ -23,6 +23,7 @@ struct Bridge {
   HWND hwnd = nullptr;
   ImFont* fontNormal = nullptr;
   ImFont* fontSmall = nullptr;
+  ImFont* fontBold = nullptr;   // headlines; the normal font when the bold file is missing
   float sizeNormal = 0, sizeSmall = 0;
   float tint[4] = {0.08f, 0.09f, 0.12f, 0.74f};   // premultiplied in br_end
   bool dark = true;
@@ -79,6 +80,12 @@ void* br_create(void* hwnd, void* device, void* swapchain, const char* fontPath,
     }
   }
   b->fontSmall = b->fontNormal;   // one font, two sizes (PushFont below)
+  b->fontBold = b->fontNormal;
+  {
+    std::string folder(fontPath);
+    std::string bold = folder.substr(0, folder.find_last_of("\\/") + 1) + "segoeuib.ttf";
+    if (fileExists(bold.c_str())) b->fontBold = io.Fonts->AddFontFromFileTTF(bold.c_str(), sizeNormal);
+  }
   if (!ImGui_ImplWin32_Init(hwnd) || !ImGui_ImplDX11_Init(b->dev, b->devCtx)) {
     ImGui::DestroyContext(b->ctx);
     delete b;
@@ -272,15 +279,22 @@ void br_text_wrapped(const char* s, float wrap) {
   ImGui::PopTextWrapPos();
 }
 
-// Wrapped text in the muted colour (read stories, secondary lines).
-void br_text_wrapped_muted(const char* s, float wrap) {
-  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+// Headline: bold, 20% larger than the normal text, wrapped to `wrap` pixels; muted for read items.
+void br_headline(const char* s, float wrap, int muted) {
+  ImGui::PushFont(g_current->fontBold, g_current->sizeNormal * 1.2f);
+  if (muted) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
   br_text_wrapped(s, wrap);
-  ImGui::PopStyleColor();
+  if (muted) ImGui::PopStyleColor();
+  ImGui::PopFont();
 }
 
-// Height in pixels of `s` wrapped to `wrap` pixels.
-float br_text_height(const char* s, float wrap) { return ImGui::CalcTextSize(s, nullptr, false, wrap).y; }
+// Height in pixels of a headline wrapped to `wrap` pixels.
+float br_headline_height(const char* s, float wrap) {
+  ImGui::PushFont(g_current->fontBold, g_current->sizeNormal * 1.2f);
+  float h = ImGui::CalcTextSize(s, nullptr, false, wrap).y;
+  ImGui::PopFont();
+  return h;
+}
 
 // A frameless clickable row of the given size (highlighted on hover); draw its texts over it with the cursor.
 int br_selectable(const char* id, float w, float h) { return ImGui::Selectable(id, false, 0, ImVec2(w, h)); }
