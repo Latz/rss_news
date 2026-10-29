@@ -48,9 +48,16 @@ proc cut(text: string, runes: int): string =
   if text.runeLen <= runes: text else: text.runeSubStr(0, runes) & "..."
 
 proc whenText(t: int64): string =
-  ## Time of day for today's stories, else the date as well.
+  ## Time of day for today's stories, else the date as well; both in the user's Windows regional format.
   let d = fromUnix(t).local
-  d.format(if d.yearday == now().yearday and d.year == now().year: "HH:mm" else: "MM-dd HH:mm")
+  var st = SYSTEMTIME(wYear: WORD(d.year), wMonth: WORD(d.month.ord), wDay: WORD(d.monthday), wHour: WORD(d.hour), wMinute: WORD(d.minute))
+  var buf: array[80, WCHAR]
+  let today = now()
+  if not (d.yearday == today.yearday and d.year == today.year):
+    if GetDateFormatEx(LOCALE_NAME_USER_DEFAULT, DATE_SHORTDATE, addr st, nil, addr buf[0], 80, nil) > 0:
+      result = $cast[WideCString](addr buf[0]) & " "
+  if GetTimeFormatEx(LOCALE_NAME_USER_DEFAULT, TIME_NOSECONDS, addr st, nil, addr buf[0], 80) > 0:
+    result.add $cast[WideCString](addr buf[0])
 
 proc buildTree(r: Reader) =
   ## Flat rows of the visible tree, walked with an explicit stack: nesting depth is unlimited.
