@@ -12,7 +12,7 @@
 ## %APPDATA%\FeedDaemon\feeddaemonctl.json (name, url, token, insecure). A token only shows its own program and cannot
 ## change the daemon's config, so an external tab lists that one program (all of them with a monitor token, `feeddaemon
 ## token create --all`) and has a read-only retention field.
-import std/[json, os, times, locks, atomics, strutils]
+import std/[json, os, times, locks, atomics, strutils, uri, tables]
 import winim/lean
 import winim/inc/[commctrl, winsvc, shellapi]
 import daemonclient
@@ -49,6 +49,7 @@ const
   IdDlgToken = 203
   IdDlgInsecure = 204
   RpcTimeoutMs = 6000
+  DefaultRemotePort = "8765" # the Linux feeddaemon's default HTTP port
   TabStripHeight = 30 # tab strip height incl. gap; everything else sits below it
   SplitterHeight = 10 # draggable gap between the programs list and the button row
   MinListHeight = 60
@@ -201,10 +202,14 @@ proc remotesFile(): string = getConfigDir() / "FeedDaemon" / "feeddaemonctl.json
 proc loadRemotes() =
   gRemotes = @[]
   try:
-    for daemonJson in parseFile(remotesFile()){"daemons"}.elems:
+    let configJson = parseFile(remotesFile())
+    for daemonJson in configJson{"daemons"}.elems:
       let remote = Remote(name: daemonJson{"name"}.getStr(), url: daemonJson{"url"}.getStr(), token: daemonJson{"token"}.getStr(),
                      insecure: daemonJson{"insecure"}.getBool())
       if remote.url.len > 0: gRemotes.add remote
+    let lastTabUrl = configJson{"last_tab"}.getStr()   # "" = Local
+    for remoteIndex, remote in gRemotes:
+      if remote.url == lastTabUrl: gTab = remoteIndex + 1
   except CatchableError: discard
 
 proc saveRemotes(hwnd: HWND) =
@@ -213,7 +218,7 @@ proc saveRemotes(hwnd: HWND) =
     daemonsJson.add %*{"name": remote.name, "url": remote.url, "token": remote.token, "insecure": remote.insecure}
   try:
     createDir(remotesFile().parentDir)
-    writeFile(remotesFile(), pretty(%*{"daemons": daemonsJson}))
+    writeFile(remotesFile(), pretty(%*{"daemons": daemonsJson, "last_tab": curRemote().url}))
   except CatchableError as failure:
     discard MessageBoxW(hwnd, "Could not save the daemon list: " & failure.msg, Title, MB_OK or MB_ICONERROR)
 
@@ -238,21 +243,38 @@ proc makeList(id: int, cols: openArray[(string, int)]): HWND =
 proc selectedRow(list: HWND): int =
   SendMessageW(list, LVM_GETNEXTITEM, WPARAM(-1), LPARAM(LVNI_SELECTED)).int
 
+proc windowText(window: HWND): string =
+  let textLength = int(GetWindowTextLengthW(window))
+  if textLength == 0: return ""
+  var textBuffer = newSeq[WCHAR](textLength + 1)
+  discard GetWindowTextW(window, addr textBuffer[0], int32(textLength + 1))
+  $cast[WideCString](addr textBuffer[0])
+
+var gShownRows: Table[HWND, seq[seq[string]]] # what each list currently displays
+
 proc setRows(list: HWND, rows: seq[seq[string]], selectRow = -1) =
+  ## Touches only the cells that changed: a full rebuild every poll flickered and reset the scroll position.
   gUpdating = true
-  discard SendMessageW(list, WM_SETREDRAW, 0, 0)
-  discard SendMessageW(list, LVM_DELETEALLITEMS, 0, 0)
+  var shown = gShownRows.getOrDefault(list)
+  while shown.len > rows.len:
+    discard SendMessageW(list, LVM_DELETEITEM, WPARAM(shown.len - 1), 0)
+    shown.setLen(shown.len - 1)
   for rowIndex, row in rows:
+    let isNew = rowIndex >= shown.len
     for columnIndex, cell in row:
+      if not isNew and columnIndex < shown[rowIndex].len and shown[rowIndex][columnIndex] == cell: continue
       var text = +$cell
       var item = LVITEMW(mask: LVIF_TEXT, iItem: int32(rowIndex), iSubItem: int32(columnIndex), pszText: text)
-      discard SendMessageW(list, if columnIndex == 0: LVM_INSERTITEMW else: LVM_SETITEMW, 0, cast[LPARAM](addr item))
-  if selectRow in 0 ..< rows.len:
+      discard SendMessageW(list, if isNew and columnIndex == 0: LVM_INSERTITEMW else: LVM_SETITEMW, 0, cast[LPARAM](addr item))
+  gShownRows[list] = rows
+  if selectRow in 0 ..< rows.len and selectedRow(list) != selectRow:
     var item = LVITEMW(mask: LVIF_STATE, state: LVIS_SELECTED or LVIS_FOCUSED, stateMask: LVIS_SELECTED or LVIS_FOCUSED)
     discard SendMessageW(list, LVM_SETITEMSTATE, WPARAM(selectRow), cast[LPARAM](addr item))
-  discard SendMessageW(list, WM_SETREDRAW, 1, 0)
-  discard InvalidateRect(list, nil, TRUE)
   gUpdating = false
+
+proc setText(control: HWND, text: string) =
+  ## SetWindowText repaints even when the text is unchanged.
+  if windowText(control) != text: SetWindowTextW(control, text)
 
 proc elems(node: JsonNode): seq[JsonNode] =
   ## `{}` yields nil for a missing key and iterating nil crashes
@@ -274,7 +296,7 @@ proc fillFeeds() =
                $feedJson{"articles"}.getInt(), (if feedJson.hasKey("http_status"): $feedJson["http_status"].getInt() else: "-"),
                $feedJson{"consecutive_errors"}.getInt(), status]
   setRows(ctl(IdFeeds), rows)
-  SetWindowTextW(ctl(IdFeedsLabel), if gSelectedApp.len > 0: "Feeds of " & gSelectedApp else: "Feeds")
+  setText(ctl(IdFeedsLabel), if gSelectedApp.len > 0: "Feeds of " & gSelectedApp else: "Feeds")
 
 proc serviceText(): string =
   let reachable = gData{"reachable"}.getBool()
@@ -307,7 +329,7 @@ proc updateButtons() =
   enable(IdRefresh, gSelectedApp.len > 0 and gData{"reachable"}.getBool())
   enable(IdRetEdit, local and gData{"reachable"}.getBool()) # a token cannot change the daemon's config
   enable(IdRetSave, local and gData{"reachable"}.getBool())
-  SetWindowTextW(ctl(IdService), serviceText())
+  setText(ctl(IdService), serviceText())
 
 proc applyResult() =
   var raw: string
@@ -412,14 +434,13 @@ proc saveRetention(hwnd: HWND) =
   # through the UAC prompt, and the next poll shows the value that was stored
   elevated(hwnd, getAppFilename(), "--set-retention " & $days)
 
-proc windowText(window: HWND): string =
-  let textLength = int(GetWindowTextLengthW(window))
-  if textLength == 0: return ""
-  var textBuffer = newSeq[WCHAR](textLength + 1)
-  discard GetWindowTextW(window, addr textBuffer[0], int32(textLength + 1))
-  $cast[WideCString](addr textBuffer[0])
-
 var gDlgResult: Remote
+
+proc withDefaultPort(url: string): string =
+  ## "https://host" -> "https://host:8765"; a URL with an explicit port stays as it is.
+  var parsed = parseUri(url)
+  if parsed.port.len == 0: parsed.port = DefaultRemotePort
+  $parsed
 
 proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   {.cast(gcsafe).}:
@@ -437,6 +458,7 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
           discard MessageBoxW(hwnd, "Please enter the token of the external daemon.", Title, MB_OK or MB_ICONWARNING)
         else:
           gDlgResult = remote
+          gDlgResult.url = withDefaultPort(remote.url)
           if gDlgResult.name.len == 0: gDlgResult.name = remote.url.split("://")[^1].split('/')[0]
           gDlgOk = true
           gDlgDone = true
@@ -472,7 +494,7 @@ proc editDaemon(owner: HWND, initial: Remote, caption: string): bool =
     discard SendMessageW(result, WM_SETFONT, WPARAM(gFont), LPARAM(TRUE))
   discard child("STATIC", "Name:", 0, SS_LEFT, 12, 18, 90, 18)
   discard child("EDIT", initial.name, IdDlgName, ES_AUTOHSCROLL or WS_TABSTOP, 110, 14, 346, 22, WS_EX_CLIENTEDGE)
-  discard child("STATIC", "URL (https://host:port):", 0, SS_LEFT, 12, 50, 98, 18)
+  discard child("STATIC", "URL (https://host[:8765]):", 0, SS_LEFT, 12, 50, 98, 18)
   discard child("EDIT", initial.url, IdDlgUrl, ES_AUTOHSCROLL or WS_TABSTOP, 110, 46, 346, 22, WS_EX_CLIENTEDGE)
   discard child("STATIC", "Token:", 0, SS_LEFT, 12, 82, 90, 18)
   discard child("EDIT", initial.token, IdDlgToken, ES_AUTOHSCROLL or WS_TABSTOP, 110, 78, 346, 22, WS_EX_CLIENTEDGE)
@@ -526,6 +548,7 @@ proc switchTab(tabIndex: int) =
   fillFeeds()
   updateButtons()
   startPoll()
+  saveRemotes(gMain) # remembers the tab, too
 
 proc onCreate(hwnd: HWND) =
   gMain = hwnd
@@ -621,21 +644,18 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       of IdAddDaemon:
         if editDaemon(hwnd, Remote(), "Add external daemon"):
           gRemotes.add gDlgResult
-          saveRemotes(hwnd)
           fillTabs()
           switchTab(gRemotes.len)
           fillTabs()
       of IdEditDaemon:
         if gTab > 0 and editDaemon(hwnd, curRemote(), "Edit external daemon"):
           gRemotes[gTab - 1] = gDlgResult
-          saveRemotes(hwnd)
           fillTabs()
           switchTab(gTab)
       of IdRemoveDaemon:
         if gTab > 0 and MessageBoxW(hwnd, "Remove the external daemon \"" & curRemote().name & "\" from this list?",
                                     Title, MB_YESNO or MB_ICONQUESTION) == IDYES:
           gRemotes.delete(gTab - 1)
-          saveRemotes(hwnd)
           gTab -= 1
           fillTabs()
           switchTab(gTab)
@@ -683,7 +703,7 @@ proc main() =
   windowClass.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
   windowClass.lpszClassName = "FeedDaemonCtl"
   if RegisterClassExW(addr windowClass) == 0: quit(1)
-  let hwnd = CreateWindowExW(WS_EX_COMPOSITED, "FeedDaemonCtl", Title, WS_OVERLAPPEDWINDOW or WS_CLIPCHILDREN or WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
+  let hwnd = CreateWindowExW(0, "FeedDaemonCtl", Title, WS_OVERLAPPEDWINDOW or WS_CLIPCHILDREN or WS_VISIBLE, CW_USEDEFAULT, CW_USEDEFAULT,
                              900, 560, 0, 0, windowClass.hInstance, nil)
   if hwnd == 0: quit(1)
   var message: MSG
