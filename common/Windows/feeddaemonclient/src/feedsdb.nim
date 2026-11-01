@@ -8,6 +8,7 @@ type
     rowid*: int64
     feedUrl*, feedTitle*, title*, url*, guid*, summary*, content*, imageUrl*: string
     author*: string   ## the feed's byline, "" if none (or from a daemon that does not keep it yet)
+    thumbUrl*: string ## a smaller variant of imageUrl for thumbnails, "" = use imageUrl (or an older daemon)
     publishedAt*, fetchedAt*: int64
 
   PDb = pointer
@@ -64,11 +65,14 @@ proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArtic
   var statement: PStmt
   const Columns = "rowid,feed_url,feed_title,title,url,guid,summary,content,image_url,published_at,fetched_at"
   const Rest = " FROM articles WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
-  var sql = "SELECT " & Columns & ",author" & Rest
-  let hasAuthor = api.prepare(db, sql.cstring, cint(sql.len), addr statement, nil) == SqliteOk
-  if not hasAuthor:   # a feeds.db written by a daemon that does not keep bylines yet
-    sql = "SELECT " & Columns & Rest
-    if api.prepare(db, sql.cstring, cint(sql.len), addr statement, nil) != SqliteOk: return   # no such table yet
+  # newer columns last: a feeds.db written by an older daemon lacks thumb_url, an even older one author too
+  var extra = -1
+  for i, columns in [",author,thumb_url", ",author", ""]:
+    let sql = "SELECT " & Columns & columns & Rest
+    if api.prepare(db, sql.cstring, cint(sql.len), addr statement, nil) == SqliteOk:
+      extra = 2 - i
+      break
+  if extra < 0: return   # no such table yet
   defer: discard api.finalize(statement)
   discard api.bindInt64(statement, 1, afterRowid)
   discard api.bindInt64(statement, 2, int64(limit))
@@ -77,4 +81,5 @@ proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArtic
                          title: api.text(statement, 3), url: api.text(statement, 4), guid: api.text(statement, 5), summary: api.text(statement, 6),
                          content: api.text(statement, 7), imageUrl: api.text(statement, 8),
                          publishedAt: api.colInt64(statement, 9), fetchedAt: api.colInt64(statement, 10),
-                         author: (if hasAuthor: api.text(statement, 11) else: ""))
+                         author: (if extra >= 1: api.text(statement, 11) else: ""),
+                         thumbUrl: (if extra >= 2: api.text(statement, 12) else: ""))
