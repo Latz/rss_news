@@ -1,10 +1,12 @@
 ## Full text of an article page: the readable paragraphs without navigation, boilerplate and scripts
 ## (a small Readability-like extractor), and its cache in the reader database.
-import std/strutils
+import std/[strutils, uri]
 import feedcore/[charset, htmlsanitize]
 import store
 
 const
+  MaxImages* = 6    # per story: the lead image and the first pictures of the article
+  ImageMarker* = "\x1Eimg:"   ## starts a paragraph of extractText that stands for a picture (its address follows)
   MinChars* = 200   # less than this is a teaser or a JavaScript page: the feed text is shown instead
   Dropped = ["script", "style", "noscript", "template", "svg", "nav", "header", "footer", "aside", "form", "button",
              "figure", "select", "iframe"]
@@ -73,17 +75,117 @@ proc linkTextLen(html, lower: string): int =
     result += sanitizeToPlainText(html[start ..< stop]).len
     at = stop
 
-proc extractText*(body, contentType: string): string =
-  ## Paragraphs of the main content separated by blank lines; "" when less than MinChars are found.
+proc attrValue(tag, lowerTag, name: string): string =
+  ## The value of attribute `name` in one tag ("" if missing); `src` does not match `data-src`.
+  var at = 0
+  while true:
+    at = lowerTag.find(name & "=", at)
+    if at < 0: return ""
+    if at > 0 and lowerTag[at - 1] notin {' ', '\t', '\n', '\r', '<'}:
+      inc at; continue
+    var p = at + name.len + 1
+    if p < tag.len and tag[p] in {'"', '\''}:
+      let stop = tag.find(tag[p], p + 1)
+      return if stop < 0: "" else: tag[p + 1 ..< stop]
+    let start = p
+    while p < tag.len and tag[p] notin {' ', '>', '\t', '\n', '\r'}: inc p
+    return tag[start ..< p]
+
+proc absoluteImage(baseUrl, src: string): string =
+  ## An http(s) address for an image reference; "" for inline data, SVG and anything unusable.
+  let value = src.strip().replace("&amp;", "&")
+  if value.len == 0 or value.startsWith("data:"): return ""
+  try: result = $combine(parseUri(baseUrl), parseUri(value))
+  except CatchableError: return ""
+  let lower = result.toLowerAscii()
+  if not (lower.startsWith("http://") or lower.startsWith("https://")) or ".svg" in lower: result = ""
+
+proc withoutSizeSuffix(stem: string): string =
+  ## WordPress names its resized and cropped copies `name-1152x648.png`, some CDNs add `-<digits>` after that:
+  ## "name-1152x648-1793391748" and "name-640x422" are both "name".
+  var stop = stem.len
+  var at = stop
+  while at > 0 and stem[at - 1] in Digits: dec at
+  if at > 0 and at < stop and stem[at - 1] == '-' and (at < 2 or stem[at - 2] in Digits):   # "-<digits>" after a size
+    stop = at - 1
+    at = stop
+    while at > 0 and stem[at - 1] in Digits: dec at
+  let heightStart = at
+  if heightStart == stop or at == 0 or stem[at - 1] != 'x': return stem
+  dec at
+  let widthEnd = at
+  while at > 0 and stem[at - 1] in Digits: dec at
+  if at == widthEnd or at == 0 or stem[at - 1] != '-': return stem
+  stem[0 ..< at - 1]
+
+proc imageKey(url: string): string =
+  ## One picture in several sizes: the query (`?width=1200` / `?w=800`) and a size suffix in the file name
+  ## (`-1152x648`) are not part of its identity -- but only for a path that names an image file; other addresses
+  ## (`img.php?id=7`) stay whole.
+  let cut = url.find({'?', '#'})
+  let path = if cut < 0: url else: url[0 ..< cut]
+  let lower = path.toLowerAscii()
+  for ext in [".jpg", ".jpeg", ".png", ".webp", ".gif", ".avif"]:
+    if lower.endsWith(ext):
+      return withoutSizeSuffix(path[0 ..< path.len - ext.len]) & ext
+  url
+
+proc addImage(into: var seq[string], url: string) =
+  if url.len == 0: return
+  for known in into:
+    if imageKey(known) == imageKey(url): return
+  into.add url
+
+proc addImgTags(html, lower, baseUrl: string, into: var seq[string]) =
+  ## `<img>` sources in document order (lazy-loading `data-src` when `src` is a placeholder), 1-pixel trackers skipped.
+  var at = 0
+  while into.len < MaxImages:
+    let start = tagStart(lower, "img", at)
+    if start < 0: return
+    let stop = max(lower.find('>', start), start)
+    let tag = html[start .. stop]
+    let lowerTag = lower[start .. stop]
+    at = stop + 1
+    if attrValue(tag, lowerTag, "width") in ["0", "1"] or attrValue(tag, lowerTag, "height") in ["0", "1"]: continue
+    var url = absoluteImage(baseUrl, attrValue(tag, lowerTag, "src"))
+    if url.len == 0: url = absoluteImage(baseUrl, attrValue(tag, lowerTag, "data-src"))
+    into.addImage url
+
+proc keepFigureImages(html, lower: var string) =
+  ## A `<figure>` is dropped like the other non-text parts, but its pictures stay in place (the caption goes).
+  var at = 0
+  while true:
+    let start = tagStart(lower, "figure", at)
+    if start < 0: return
+    let stop = elementEnd(lower, "figure", start)
+    var imgs = ""
+    var p = start
+    while true:
+      let img = tagStart(lower, "img", p)
+      if img < 0 or img >= stop: break
+      let gt = lower.find('>', img)
+      if gt < 0 or gt >= stop: break
+      imgs.add html[img .. gt]
+      p = gt + 1
+    html[start ..< stop] = imgs
+    lower[start ..< stop] = imgs.toLowerAscii()
+    at = start + imgs.len
+
+proc extractText*(body, contentType: string, pageUrl = "", images: seq[string] = @[]): string =
+  ## Paragraphs of the main content separated by blank lines; "" when less than MinChars are found. Each picture of
+  ## `images` (pageImages) gets a paragraph `ImageMarker & url` where it stands in the article, once.
   let html = transcodeToUtf8(body, pageCharset(contentType, body))
   let lowerAll = html.toLowerAscii()
   var (part, lower) = inner(html, lowerAll, "article")
   if part.len == 0: (part, lower) = inner(html, lowerAll, "main")
   if part.len == 0: (part, lower) = inner(html, lowerAll, "body")
   if part.len == 0: (part, lower) = (html, lowerAll)
+  keepFigureImages(part, lower)
   dropElements(part, lower)
   # cut into blocks at every block-level tag, then keep the blocks that are text rather than link lists
   var paragraphs: seq[string]
+  var textChars = 0
+  var placed: seq[string]
   var blockStart = 0
   var at = 0
   while at <= part.len:
@@ -99,15 +201,79 @@ proc extractText*(body, contentType: string): string =
       let text = sanitizeToPlainText(chunk)
       if text.len > 0 and linkTextLen(chunk, lower[blockStart ..< at]) * 10 <= text.len * 6:   # at most 60 % link text
         paragraphs.add text
+        textChars += text.len
+      if images.len > 0:
+        var found: seq[string]
+        addImgTags(chunk, lower[blockStart ..< at], pageUrl, found)
+        for url in found:
+          for wanted in images:
+            if imageKey(wanted) == imageKey(url) and wanted notin placed:
+              placed.add wanted
+              paragraphs.add ImageMarker & wanted
       blockStart = at
     inc at
-  result = paragraphs.join("\n\n")
-  if result.len < MinChars: result = ""
+  if textChars < MinChars: return ""
+  paragraphs.join("\n\n")
+
+const
+  ImageNoise = ["script", "noscript", "template", "nav", "aside", "footer", "form", "iframe"]
+  NoiseWords = ["author", "authors", "bio", "avatar", "byline", "related", "share", "sharing", "social", "comment",
+                "comments", "newsletter", "promo", "recommended", "teaser", "teasers", "ad", "ads", "advert", "sponsored"]
+  NoiseBlocks = ["div", "section", "ul", "ol", "header", "figure"]
+
+proc isNoise(value: string): bool =
+  ## A class or id that names a side part: "author-mini-bio", "ad-wrapper", "related_stories" (whole words only,
+  ## so "header" or "loading" do not count).
+  for token in value.toLowerAscii().splitWhitespace():
+    for word in token.split({'-', '_'}):
+      if word in NoiseWords: return true
+
+proc dropNoise(html, lower: var string) =
+  ## Removes the article's side parts: navigation, asides, footers, forms, and blocks whose class / id names an author
+  ## box, sharing, related stories, comments, newsletters or ads.
+  for name in ImageNoise:
+    var at = 0
+    while true:
+      let start = tagStart(lower, name, at)
+      if start < 0: break
+      let stop = elementEnd(lower, name, start)
+      html.delete(start ..< stop); lower.delete(start ..< stop)
+      at = start
+  var at = 0
+  while true:
+    at = lower.find('<', at)
+    if at < 0: return
+    var nameEnd = at + 1
+    while nameEnd < lower.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+    let name = lower[at + 1 ..< nameEnd]
+    if name in NoiseBlocks:
+      let gt = lower.find('>', at)
+      if gt < 0: return
+      let tag = html[at .. gt]
+      let lowerTag = lower[at .. gt]
+      if isNoise(attrValue(tag, lowerTag, "class")) or isNoise(attrValue(tag, lowerTag, "id")):
+        let stop = elementEnd(lower, name, at)
+        html.delete(at ..< stop); lower.delete(at ..< stop)
+        continue
+    at = nameEnd
+
+proc pageImages*(body, pageUrl: string): seq[string] =
+  ## The pictures of the article itself: the `<img>` of `<article>` (else `<main>`) without its side parts (author box,
+  ## sharing, related stories, ads, see dropNoise). The rest of the page and its share image (og:image) are left out.
+  let lowerAll = body.toLowerAscii()
+  var (part, lower) = inner(body, lowerAll, "article")
+  if part.len == 0: (part, lower) = inner(body, lowerAll, "main")
+  dropNoise(part, lower)
+  addImgTags(part, lower, pageUrl, result)
 
 proc ensureCache*(db: PDb) =
-  ## The cache table: one row per story that was fetched, text "" = nothing readable found (no second try).
+  ## The cache table: one row per story that was fetched, text "" = nothing readable found (no second try);
+  ## article_images = the article's picture addresses, one per line, NULL = not collected yet (the page is loaded again).
   db.exec("""CREATE TABLE IF NOT EXISTS fulltext (
-    story_id INTEGER PRIMARY KEY REFERENCES story(id) ON DELETE CASCADE, text TEXT NOT NULL)""")
+    story_id INTEGER PRIMARY KEY REFERENCES story(id) ON DELETE CASCADE, text TEXT NOT NULL, article_images TEXT)""")
+  let columns = db.prepare("SELECT 1 FROM pragma_table_info('fulltext') WHERE name = 'article_images'")
+  defer: finalize(columns)
+  if not columns.step(): db.exec("ALTER TABLE fulltext ADD COLUMN article_images TEXT")   # caches from before: NULL
 
 proc cachedText*(db: PDb, storyId: int64): tuple[found: bool, text: string] =
   let st = db.prepare("SELECT text FROM fulltext WHERE story_id = ?1")
@@ -115,8 +281,18 @@ proc cachedText*(db: PDb, storyId: int64): tuple[found: bool, text: string] =
   st.bindInt(1, storyId)
   if st.step(): (true, st.colText(0)) else: (false, "")
 
-proc storeText*(db: PDb, storyId: int64, text: string) =
-  let st = db.prepare("INSERT OR REPLACE INTO fulltext (story_id, text) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM story WHERE id = ?1)")
+proc cachedImages*(db: PDb, storyId: int64): tuple[known: bool, urls: seq[string]] =
+  ## known = false: the page was not loaded since pictures are collected.
+  let st = db.prepare("SELECT article_images IS NOT NULL, coalesce(article_images, '') FROM fulltext WHERE story_id = ?1")
   defer: finalize(st)
-  st.bindInt(1, storyId); st.bindText(2, text)
+  st.bindInt(1, storyId)
+  if st.step() and st.colInt(0) == 1:
+    result.known = true
+    for line in st.colText(1).splitLines(): result.urls.addImage line
+
+proc storeText*(db: PDb, storyId: int64, text: string, images: seq[string] = @[]) =
+  let st = db.prepare("""INSERT OR REPLACE INTO fulltext (story_id, text, article_images) SELECT ?1, ?2, ?3
+    WHERE EXISTS (SELECT 1 FROM story WHERE id = ?1)""")
+  defer: finalize(st)
+  st.bindInt(1, storyId); st.bindText(2, text); st.bindText(3, images.join("\n"))
   discard st.step()

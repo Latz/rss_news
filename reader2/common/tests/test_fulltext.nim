@@ -53,3 +53,76 @@ suite "cache":
     check db.cachedText(id).text == "text"
     db.storeText(id + 99, "x")
     check not db.cachedText(id + 99).found
+
+  test "images stored with the text, one per line; no row or a row from before images: not known":
+    check not db.cachedImages(id + 99).known
+    db.storeText(id, "text", @["https://a.example/1.jpg", "https://a.example/2.png"])
+    check db.cachedImages(id) == (true, @["https://a.example/1.jpg", "https://a.example/2.png"])
+    db.storeText(id, "text")
+    check db.cachedImages(id) == (true, newSeq[string]())
+
+  test "a cache from before images gets the column, its rows are not known":
+    db.exec("DROP TABLE fulltext")
+    db.exec("CREATE TABLE fulltext (story_id INTEGER PRIMARY KEY, text TEXT NOT NULL, images TEXT NOT NULL DEFAULT '')")
+    db.exec("INSERT INTO fulltext (story_id, text) VALUES (" & $id & ", 'old')")
+    db.ensureCache()
+    check db.cachedText(id).text == "old" and not db.cachedImages(id).known
+    db.storeText(id, "new", @["https://a.example/1.jpg"])
+    check db.cachedImages(id) == (true, @["https://a.example/1.jpg"])
+
+suite "pageImages":
+  test "the article's pictures only; relative, lazy, trackers, svg and data handled; og:image and logos left out":
+    let page = """<html><head><meta property="og:image" content="https://cdn.example/share.jpg"></head><body>
+      <img src="/logo.png"><article><p>x</p>
+      <img src="/a/one.jpg" alt="1"><img src="data:image/gif;base64,R0" data-src="two.webp">
+      <img src="https://t.example/p.gif" width="1" height="1"><img src="/icon.svg">
+      <IMG SRC='/three.png?w=800&amp;h=600'></article></body></html>"""
+    check pageImages(page, "https://news.example/a/story.html") == @[
+      "https://news.example/a/one.jpg", "https://news.example/a/two.webp", "https://news.example/three.png?w=800&h=600"]
+
+  test "no article and no main: nothing":
+    check pageImages("""<body><img src="/logo.png"></body>""", "https://x.example/").len == 0
+
+  test "side parts of the article dropped: author box, ads, sharing, related, asides, noscript copies":
+    let page = """<article><header class="article-header"><img src="/hero.jpg"></header>
+      <figure class="wp-block-image"><img src="/body.jpg"></figure>
+      <div class="author-mini-bio"><div class="inner"><img src="/author.jpg"></div></div>
+      <div class="ad-wrapper is-sticky"><img src="/ad.jpg"></div>
+      <section id="related_stories"><img src="/other.jpg"></section>
+      <ul class="share-buttons"><li><img src="/fb.png"></li></ul>
+      <aside><img src="/side.jpg"></aside><noscript><img src="/body-copy.jpg"></noscript>
+      <div class="loading-header"><img src="/last.jpg"></div></article>"""
+    check pageImages(page, "https://x.example/") == @["https://x.example/hero.jpg", "https://x.example/body.jpg",
+      "https://x.example/last.jpg"]
+
+  test "one picture in two sizes (query) is kept once; a query that names the picture is not dropped":
+    let page = """<article><img src="https://c.example/p/lead.jpg?width=1200"><img src="https://c.example/p/lead.jpg?width=800">
+      <img src="https://c.example/img.php?id=1"><img src="https://c.example/img.php?id=2"></article>"""
+    check pageImages(page, "https://c.example/") == @["https://c.example/p/lead.jpg?width=1200",
+      "https://c.example/img.php?id=1", "https://c.example/img.php?id=2"]
+
+  test "WordPress crops (-WxH, optional -digits) are one picture; similar names are not":
+    let base = "https://cdn.arstechnica.net/wp-content/uploads/2026/10/"
+    let page = "<article><img src=\"" & base & "Shot-4.17.03-PM-1152x648-1793391748.png\">" &
+      "<img src=\"" & base & "Shot-4.17.03-PM-640x422.png\"><img src=\"" & base & "patrick2.jpg\">" &
+      "<img src=\"" & base & "patrick3-1024x694.jpg\"><img src=\"" & base & "patrick3A-1024x585.jpg\">" &
+      "<img src=\"" & base & "photo-2024.jpg\"><img src=\"" & base & "photo-2025.jpg\"></article>"
+    check pageImages(page, "https://arstechnica.com/") == @[base & "Shot-4.17.03-PM-1152x648-1793391748.png",
+      base & "patrick2.jpg", base & "patrick3-1024x694.jpg", base & "patrick3A-1024x585.jpg",
+      base & "photo-2024.jpg", base & "photo-2025.jpg"]
+
+  test "extractText puts each wanted picture where it stands, once; figures keep their picture, not the caption":
+    let para = "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore. "
+    let page = "<article><p>" & para & "</p><figure><img src=\"/a-1024x600.jpg\"><figcaption>Caption</figcaption></figure>" &
+      "<p>" & para & "</p><p><img src=\"/b.png\"> " & para & "</p><img src=\"/a-640x400.jpg\"><img src=\"/ad.jpg\"></article>"
+    let wanted = @["https://x.example/a-1024x600.jpg", "https://x.example/b.png"]
+    let text = extractText(page, "text/html; charset=utf-8", "https://x.example/s", wanted)
+    check text == para.strip() & "\n\n" & ImageMarker & wanted[0] & "\n\n" & para.strip() & "\n\n" & para.strip() &
+      "\n\n" & ImageMarker & wanted[1]
+    check "Caption" notin text
+    check extractText(page, "text/html; charset=utf-8").find(ImageMarker) < 0   # no pictures asked for: plain text
+
+  test "at most MaxImages":
+    var page = "<article>"
+    for i in 1 .. 10: page.add "<img src=\"/" & $i & ".jpg\">"
+    check pageImages(page & "</article>", "https://x.example/").len == MaxImages

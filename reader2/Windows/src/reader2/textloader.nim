@@ -12,6 +12,7 @@ type
   Done* = object
     id*: int64
     text*, error*: string
+    images*: seq[string]   # the page's pictures (fulltext.pageImages)
 
 var
   inbox: Channel[Job]
@@ -27,7 +28,9 @@ proc work(hwnd: int) {.thread.} =
     var done = Done(id: job.id)
     try:
       let res = httpGet(session, job.url, 20_000)
-      if res.statusCode == 200: done.text = extractText(res.body, res.headers.getOrDefault("content-type"))
+      if res.statusCode == 200:
+        done.images = pageImages(res.body, job.url)
+        done.text = extractText(res.body, res.headers.getOrDefault("content-type"), job.url, done.images)   # pictures in place
       else: done.error = "HTTP " & $res.statusCode
     except CatchableError as e:
       done.error = e.msg

@@ -7,9 +7,10 @@ import winim/shell
 import glassui/[glassdialog, imguilite]
 import feedcore/htmlsanitize
 import store, queries, refresh, fulltext, grid
-import textloader, daemonfeed
+import textloader, imageloader, daemonfeed, settings, settingsdlg, askdlg
+import feedcore/[fetcher, feedrules]
 import feedlink
-from feedbackend import FeedEntry, fmBuiltin, dsNever, dsAuto
+from feedbackend import fmBuiltin, dsRemote
 
 const
   Width = 1400'i32         # default window size; the user resizes it
@@ -18,6 +19,8 @@ const
   MinHeight = 500'i32
   ClockTimer = 2
   RefreshTimer = 3
+  WaitTimer = 4            # repaints while the reading pane waits for the text and pictures
+  WaitSec = 2.0            # how long the text of a selected story is held back for its full text and pictures
   StripY = 50'f32
   ColumnsY = 78'f32
   SourcesW = 240'f32       # default widths; the user drags the column borders
@@ -28,13 +31,16 @@ const
   AutoRefreshSec = 15 * 60
   MaxReadBytes = 60_000
   Prefetch = 2             # stories after the selected one whose text is loaded ahead
+  MaxImageWidth = 1000     # pictures are decoded at most this wide (the pane shows them at most at their own size)
+  KeptTextures = 40        # decoded pictures kept before those of other stories are freed
   HeatRgb = 0xFF8C42          # SignalGrid's heat orange
-  KeyHelp = "j/k story  J/K feed  space/b page  o open  m read  s star  u unread  r refresh  / search  g grid  Esc quit"
+  KeyHelp = "j/k story  J/K feed  space/b page  o open  m read  s star  u unread  r refresh  / search  g grid  , settings  Esc quit"
 
 type
   TreeRow = object
     isFolder: bool
     id: int64
+    folderId: int64             # where the context menu adds: the folder itself, or the feed's folder
     depth: int
     label: string
     unread: int
@@ -55,6 +61,13 @@ type
     full: string
     textState: TextState
     requested: HashSet[int64]   # story ids queued for the text loader
+    collapsed: HashSet[int64]   # folders closed by a double click (kept in layout.txt)
+    showImages: bool            # settings.txt showImages ("Bilder anzeigen")
+    images: seq[string]         # picture addresses of the selected story
+    textures: Table[string, Texture]
+    noImage: HashSet[string]    # failed or too small: not loaded again
+    imageRequested: HashSet[string]
+    selectedAt: float           # epochTime of the selection (the reading pane waits up to WaitSec)
     search: string              # fixed-capacity edit buffer
     focusSearch, scrollSel, toTop: bool
     pageScroll: float32
@@ -64,8 +77,11 @@ type
     refreshing: bool
     lastRefresh: float
     daemonRowid: int64          # highest feeds.db rowid already stored (daemon mode)
+    daemon: DaemonSettings      # settings.txt: which way fetches
     sourcesW, storiesW: float32
     winW, winH: int32           # window size from layout.txt, for the start
+    menuFolder: int64           # SOURCES right click this frame: the folder to add to (0 = top level), -1 = none
+    menuAt: int64               # the folder of the open context menu
 
 proc cut(text: string, runes: int): string =
   if text.runeLen <= runes: text else: text.runeSubStr(0, max(runes - 1, 0)) & "…"
@@ -94,11 +110,11 @@ proc buildTree(r: Reader, folders: seq[FolderInfo]) =
     let todo = stack.pop()
     if todo.folder:
       let f = folders[todo.index]
-      r.tree.add TreeRow(isFolder: true, id: f.id, depth: todo.depth, label: f.name, unread: f.unread)
-      pushLevel(f.id, todo.depth + 1)
+      r.tree.add TreeRow(isFolder: true, id: f.id, folderId: f.id, depth: todo.depth, label: f.name, unread: f.unread)
+      if f.id notin r.collapsed: pushLevel(f.id, todo.depth + 1)
     else:
       let f = r.feeds[todo.index]
-      r.tree.add TreeRow(id: f.id, depth: todo.depth, label: f.title, unread: f.unread, failed: f.error.len > 0)
+      r.tree.add TreeRow(id: f.id, folderId: f.folderId, depth: todo.depth, label: f.title, unread: f.unread, failed: f.error.len > 0)
 
 proc reloadCounts(r: Reader) =
   r.feeds = r.db.feedInfos()
@@ -117,12 +133,51 @@ proc reload(r: Reader) =
   for i, s in r.shown:
     if s.id == keep: r.sel = i
 
+proc loadImages(r: Reader, urls: seq[string]) =
+  ## Queues the pictures not loaded yet (only while pictures are shown).
+  if not r.showImages: return
+  for url in urls:
+    if url notin r.textures and url notin r.noImage and url notin r.imageRequested:
+      r.imageRequested.incl url
+      queueImage(r.dialog.hwnd, url)
+
+proc setImages(r: Reader, urls: seq[string]) =
+  ## The selected story's pictures.
+  r.images = urls
+  r.loadImages(urls)
+
 proc queue(r: Reader, i: int) =
+  ## Loads a story's page (text and picture list) and pictures ahead, so they are ready when it is shown.
   if i notin 0 ..< r.shown.len: return
   let id = r.shown[i].id
-  if id in r.requested or r.db.cachedText(id).found: return
+  let images = r.db.cachedImages(id)
+  r.loadImages(images.urls)
+  if id in r.requested: return
+  # a cached page is loaded again once when pictures are shown and its pictures were never collected
+  if r.db.cachedText(id).found and (not r.showImages or images.known): return
   r.requested.incl id
   queueText(r.dialog.hwnd, id, r.db.storyBody(id).url)
+
+proc picturesPending(r: Reader): bool =
+  if r.showImages:
+    for url in r.images:
+      if url in r.imageRequested: return true
+
+proc collectImages(r: Reader) =
+  ## Inside the frame: a texture belongs to the window's GPU device.
+  for loaded in pollImages():
+    r.imageRequested.excl loaded.url
+    var texture = createTexture(loaded.bytes, MaxImageWidth)
+    if texture.handle != nil and texture.width >= 80 and texture.height >= 50: r.textures[loaded.url] = texture
+    else:
+      texture.free()   # icons and spacers are no pictures
+      r.noImage.incl loaded.url
+  if r.textures.len > KeptTextures:
+    var gone: seq[string]
+    for url in r.textures.keys:
+      if url notin r.images: gone.add url
+    for url in gone:
+      r.textures[url].free(); r.textures.del url
 
 proc select(r: Reader, i: int) =
   if i notin 0 ..< r.shown.len: return
@@ -132,7 +187,9 @@ proc select(r: Reader, i: int) =
   let cached = r.db.cachedText(id)
   r.full = cached.text
   r.textState = if cached.found: tsDone elif r.body.url.len > 0: tsLoading else: tsDone
-  for k in 0 .. Prefetch: r.queue(i + k)
+  r.images = r.db.cachedImages(id).urls   # the page's pictures arrive with its text when it is not cached yet
+  r.selectedAt = epochTime()
+  for k in 0 .. Prefetch: r.queue(i + k)   # also loads the pictures, the selected story's first
   if not r.shown[i].read:
     r.db.setRead(id); r.shown[i].read = true   # stays in an unread-only list until the next reload
     r.reloadCounts()
@@ -140,10 +197,13 @@ proc select(r: Reader, i: int) =
 
 proc collectTexts(r: Reader) =
   for done in pollText():
-    if done.error.len == 0: r.db.storeText(done.id, done.text)   # errors are not cached: the next selection tries again
-    else: r.requested.excl done.id
+    if done.error.len == 0:
+      r.db.storeText(done.id, done.text, done.images)
+      r.loadImages(done.images)   # a story loaded ahead: its pictures too
+    else: r.requested.excl done.id   # errors are not cached: the next selection tries again
     if r.sel in 0 ..< r.shown.len and r.shown[r.sel].id == done.id:
       r.full = done.text; r.textState = tsDone
+      r.images = done.images
       if done.error.len > 0: r.status = "Full text: " & done.error
 
 proc redrawTick(hwnd: HWND, msg: UINT, id: UINT_PTR, time: DWORD) {.stdcall.} =
@@ -183,10 +243,40 @@ proc collectLink(r: Reader) =
       if r.db.adoptDaemonFeeds(event.feeds): r.reloadCounts()
     if event.modeChanged and event.mode == fmBuiltin: r.startRefreshNow(manual = false)   # the own fetching takes over
     if event.newData:
-      let (added, last) = r.db.mergeDaemonRows(daemonDbPath(r.stateFile.parentDir), r.daemonRowid)
-      r.daemonRowid = last
+      var added = 0
+      if r.daemon.setting == dsRemote: added = r.db.storeArticles(event.articles)   # external: the articles came over HTTP
+      else: (added, r.daemonRowid) = r.db.mergeDaemonRows(daemonDbPath(r.stateFile.parentDir), r.daemonRowid)
       if added > 0: r.reload()
       linkAck(event.upTo)   # the stories are stored: acknowledge exactly that far
+
+proc linkConfig(r: Reader): LinkConfig =
+  ## How the feedlink thread is started: the local pipe daemon, an external one over HTTP, or none.
+  LinkConfig(appId: DaemonAppId, workDir: r.stateFile.parentDir, intervalMinutes: AutoRefreshSec div 60, maxAgeDays: 0,
+             setting: r.daemon.setting, remoteUrl: r.daemon.url, remoteToken: r.daemon.token,
+             remoteInsecure: r.daemon.insecure, remoteCall: daemonfeed.remoteCall, feeds: r.db.toEntries(),
+             hwnd: int(r.dialog.hwnd),
+             notify: proc (target: int, msg: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE))
+
+proc openSettings(r: Reader) =
+  showSettings(r.dialog.hwnd, r.db.feedRows(), r.daemon, r.showImages, proc (res: SettingsResult) =
+    if res.showImages != r.showImages:
+      try: saveShowImages(r.stateFile.parentDir, res.showImages)
+      except CatchableError as e: r.status = "Settings not saved: " & e.msg
+      r.showImages = res.showImages
+      r.setImages(r.images)   # switched on: load the current story's pictures now
+    if res.feedsChanged:
+      r.db.applyFeedRows(res.feeds)
+      r.feedId = 0; r.folderId = 0; r.cellHour = 0; r.sel = -1   # the selected feed may be gone
+      r.reload()
+    if res.daemon != r.daemon:
+      try: saveDaemonSettings(r.stateFile.parentDir, res.daemon)
+      except CatchableError as e: r.status = "Settings not saved: " & e.msg
+      r.daemon = res.daemon
+      r.daemonRowid = 0                # a different daemon, a different feeds.db position
+      restartLink(r.linkConfig())
+    if res.feedsChanged:
+      linkSetFeeds(r.db.toEntries())   # after a restart too: restartLink drops queued commands
+      if linkBuiltinActive(): r.startRefreshNow())
 
 proc openInBrowser(url: string) =
   if url.len > 0: discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
@@ -226,6 +316,7 @@ proc handleKeys(r: Reader, pageH: float32) =
     of 'r':
       if linkBuiltinActive(): r.startRefreshNow() else: linkRefresh()
     of '/': r.focusSearch = true
+    of ',': r.openSettings()
     of 'g':
       r.gridView = not r.gridView
       if r.gridView: r.heat = r.db.heat(getTime().toUnix())
@@ -248,12 +339,54 @@ proc drawStrip(r: Reader) =
   if input("##search", r.search):
     r.cellHour = 0; r.sel = -1; r.reload()
   cursor(800, StripY); help(r.status)
+  let (winW, _) = r.dialog.size
+  cursor(winW.float32 - 110, StripY - 6)
+  if button("Settings", 92, 26): r.openSettings()
+
+proc addFeedTo(r: Reader, folder: int64, url: string): string =
+  ## The context menu's "Add feed": checked first (blocks up to 10 s), then stored, handed to the daemon and fetched.
+  let rows = cleanFeedRows(@[FeedRow(url: url, enabled: true)])
+  if rows.len == 0: return "Not a valid http(s) address."
+  for f in r.feeds:
+    if f.url == rows[0].url: return "This feed is already in the list."
+  let outcome = checkFeed(rows[0].url, 10, "reader2/0.1", "")
+  let problem = feedCheckMessage(outcome.status)
+  if problem.len > 0: return problem
+  let title = strutils.splitWhitespace(outcome.title).join(" ")
+  discard r.db.addFeed(rows[0].url, (if title.len > 0: title else: rows[0].name), folder)
+  r.reloadCounts()
+  linkAddFeed(rows[0].url, title)
+  if linkBuiltinActive(): r.startRefreshNow()
+  r.status = "Feed added: " & (if title.len > 0: title else: rows[0].name)
+  ""
+
+proc sourceMenu(r: Reader) =
+  ## Right click in SOURCES: add a feed or a folder where the click was (into a folder, next to a feed, or top level).
+  ## A glass popup; the dialogs open after the frame, so the menu is gone before they block.
+  if r.menuFolder >= 0:
+    r.menuAt = r.menuFolder
+    openPopup("##sourcemenu")
+  if beginPopup("##sourcemenu"):
+    let folder = r.menuAt
+    if popupItem("Add feed …"):
+      r.dialog.runAfterFrame(proc () =
+        ask(r.dialog.hwnd, "Add feed", "Address of the RSS/Atom feed", "Checking feed …",
+            proc (url: string): string = r.addFeedTo(folder, url)))
+    if popupItem("Add folder …"):
+      r.dialog.runAfterFrame(proc () =
+        ask(r.dialog.hwnd, "Add folder", "Name of the new folder", "",
+            proc (name: string): string =
+              discard r.db.addFolder(name, folder); r.reloadCounts(); ""))
+    endPopup()
 
 proc drawSources(r: Reader, h: float32) =
   var pick = -1
+  var toggle = 0'i64
+  r.menuFolder = -1
   if beginList("##sources", 14, ColumnsY, r.sourcesW, h):
     cursor(4, 4)
     if selectable("##all", r.sourcesW - 20, Row - 2): r.feedId = 0; r.folderId = 0; r.cellHour = 0; r.reload()
+    if itemRightClicked(): r.menuFolder = 0
     cursor(10, 6); textScaled("ALL", 1, r.feedId == 0 and r.folderId == 0)
     var y = 4 + Row
     for i, row in r.tree:
@@ -261,10 +394,14 @@ proc drawSources(r: Reader, h: float32) =
       let on = (row.isFolder and row.id == r.folderId) or (not row.isFolder and row.id == r.feedId and r.folderId == 0)
       cursor(4, y)
       if selectable("##t" & $i, r.sourcesW - 20, Row - 2): pick = i
+      if itemRightClicked(): r.menuFolder = row.folderId
+      if row.isFolder and itemDoubleClicked(): toggle = row.id
       if on: ensureVisible()
       if row.failed:
         cursor(x - 7, y + 8); rect(4, 4, 0xE05A4F)
-      cursor(x, y + 2)
+      if row.isFolder:
+        cursor(x, y + 5); icon(if row.id in r.collapsed: "\xEE\x9D\xAC" else: "\xEE\x9C\x8D", 0.6)   # segmdl2 ChevronRight / ChevronDown
+      cursor(if row.isFolder: x + 14 else: x, y + 2)
       let label = cut(if row.isFolder: row.label.toUpper() else: row.label, int((r.sourcesW - 74) / 8) - min(row.depth, 6) * 2)
       if row.isFolder: textScaled(label, 0.85, on) elif row.unread > 0: textScaled(label, 1, on) else: textMuted(label)
       if row.unread > 0:
@@ -272,30 +409,51 @@ proc drawSources(r: Reader, h: float32) =
       y += Row
   endCard()
   if pick >= 0: r.pickSource(r.tree[pick])
+  if toggle != 0:   # double click on a folder: open / close it
+    if toggle in r.collapsed: r.collapsed.excl toggle else: r.collapsed.incl toggle
+    r.reloadCounts()
+  r.sourceMenu()   # outside the list: the popup is opened and drawn at the window's ID level
 
 proc drawStories(r: Reader, x, w, h: float32) =
   var pick = -1
   # one feed listed (not a search, which spans all feeds): its name in every row is noise
   let oneFeed = r.feedId != 0 and fromBuffer(r.search).strip().len == 0
   if beginList("##stories", x, ColumnsY, w, h):
+    let titleX = if oneFeed: 52'f32 else: 180'f32
+    let wrap = max(w - 20 - titleX - 8, 60)   # headlines wrap; each row is as high as its headline
+    var y = 4'f32
     for i, s in r.shown:
-      let y = 4 + float32(i) * Row
+      let title = (if s.starred: "* " else: "") & s.title
+      let rowH = max(Row, textHeight(title, wrap) + 6)
       cursor(4, y)
-      if selectable("##s" & $s.id, w - 20, Row - 2): pick = i
+      if selectable("##s" & $s.id, w - 20, rowH - 2): pick = i
       if i == r.sel:
-        cursor(4, y); rect(3, Row - 2, HeatRgb)
+        cursor(4, y); rect(3, rowH - 2, HeatRgb)
         if r.scrollSel: ensureVisible()
       cursor(12, y + 2); textColored(age(s.published), ageColor(s.published))
       if not oneFeed:
         cursor(52, y + 3); help(cut(s.feedTitle, 16))
-      cursor(if oneFeed: 52 else: 180, y + 2)
-      let title = (if s.starred: "* " else: "") & s.title
-      if s.read: textMuted(title) else: text(title)   # the list clips what does not fit
+      cursor(titleX, y + 2)
+      if s.read: textMutedWrapped(title, wrap) else: textWrapped(title, wrap)
+      if i < r.shown.high:
+        cursor(12, y + rowH - 1); rect(w - 36, 1, 0x7A828C, 0.25)   # thin divider between the headlines
+      y += rowH
     if r.shown.len == 0:
       cursor(10, 6); textMuted("Nothing to show.")
   endCard()
   r.scrollSel = false
   if pick >= 0: r.select(pick)
+
+proc drawPicture(r: Reader, url: string, w: float32, drawn: var seq[Texture]) =
+  ## One picture of the story at the column width (at most its own size); the same picture under another address
+  ## (another size) only once.
+  if url notin r.textures: return
+  let t = r.textures[url]
+  for other in drawn:
+    if samePicture(t, other): return
+  drawn.add t
+  let shownW = min(w - 40, t.width.float32)
+  text(" "); t.image(shownW, shownW * t.height.float32 / t.width.float32)
 
 proc drawRead(r: Reader, x, w, h: float32) =
   if beginList("##read", x, ColumnsY, w, h):
@@ -310,18 +468,41 @@ proc drawRead(r: Reader, x, w, h: float32) =
       var host = ""
       try: host = parseUri(r.body.url).hostname except CatchableError: discard
       cursor(12, 8); headline(r.body.title, w - 40)
+      if itemLink(): openInBrowser(r.body.url)   # the headline opens the article page, like `o`
       var meta = s.feedTitle
       if r.body.author.len > 0: meta.add "  ·  " & r.body.author
       meta.add "  ·  " & fromUnix(s.published).local.format("yyyy-MM-dd HH:mm") & "  ·  " & $max(words div 220, 1) & " min"
       if host.len > 0: meta.add "  ·  " & host
       help(meta, w - 40)
+      let shown = cutUtf8(content, MaxReadBytes)
+      var drawn: seq[Texture]
+      if r.showImages:   # pictures without a place in the text (above the text block, or the feed text is shown) first
+        for url in r.images:
+          if ImageMarker & url notin shown: r.drawPicture(url, w, drawn)
+      # the text waits (at most WaitSec) for the full text and the pictures, so nothing moves once it is shown
+      if (r.textState == tsLoading or r.picturesPending()) and epochTime() - r.selectedAt < WaitSec:
+        discard SetTimer(r.dialog.hwnd, WaitTimer, 250, redrawTick)   # ends the wait on time even when nothing arrives
+        text(" "); textColored("loading ...", HeatRgb)
+        endCard()
+        return
+      discard KillTimer(r.dialog.hwnd, WaitTimer)
       case r.textState
       of tsLoading: textColored("loading full text ...", HeatRgb)
       of tsDone:
         if r.full.len == 0 and r.body.url.len > 0: textMuted("no full text found, feed text below (o opens the page)")
       of tsNone: discard
       text(" ")
-      textWrapped(cutUtf8(content, MaxReadBytes), w - 40)
+      var rest = shown   # the text, with each picture where the article has it
+      while true:
+        let at = rest.find(ImageMarker)
+        if at < 0: break
+        var stop = rest.find('\n', at)
+        if stop < 0: stop = rest.len
+        let before = rest[0 ..< at].strip()
+        if before.len > 0: textWrapped(before, w - 40)
+        if r.showImages: r.drawPicture(rest[at + ImageMarker.len ..< stop], w, drawn)
+        rest = rest[stop .. ^1]
+      textWrapped(rest.strip(), w - 40)
       text(" ")
   endCard()
 
@@ -357,6 +538,7 @@ proc draw(r: Reader) =
   if r.refreshing: r.collectRefresh()
   elif linkBuiltinActive() and epochTime() - r.lastRefresh > AutoRefreshSec: r.startRefreshNow(manual = false)
   r.collectTexts()
+  r.collectImages()
   let (winW, winH) = r.dialog.size
   let width = winW.float32
   let h = winH.float32 - ColumnsY - 32
@@ -379,7 +561,7 @@ proc draw(r: Reader) =
 proc layoutFile(r: Reader): string = r.stateFile.parentDir / "layout.txt"
 
 proc loadLayout(r: Reader) =
-  ## "sourcesW storiesW windowW windowH"; missing or broken values: the defaults.
+  ## "sourcesW storiesW windowW windowH folderId..." (the closed folders); missing or broken values: the defaults.
   r.sourcesW = SourcesW; r.storiesW = StoriesW; r.winW = Width; r.winH = Height
   try:
     let parts = strutils.splitWhitespace(readFile(r.layoutFile))
@@ -387,24 +569,25 @@ proc loadLayout(r: Reader) =
       r.sourcesW = max(parseFloat(parts[0]).float32, MinColumn); r.storiesW = max(parseFloat(parts[1]).float32, MinColumn)
     if parts.len >= 4:
       r.winW = max(int32(parseInt(parts[2])), MinWidth); r.winH = max(int32(parseInt(parts[3])), MinHeight)
+    for id in parts[min(4, parts.len) .. ^1]: r.collapsed.incl parseBiggestInt(id)
   except CatchableError: discard
 
 proc saveLayout(r: Reader) =
   let (w, h) = r.dialog.size
-  try: writeFile(r.layoutFile, $int(r.sourcesW) & " " & $int(r.storiesW) & " " & $w & " " & $h)
+  var text = $int(r.sourcesW) & " " & $int(r.storiesW) & " " & $w & " " & $h
+  for id in r.collapsed: text.add " " & $id
+  try: writeFile(r.layoutFile, text)
   except CatchableError: discard   # widths are a convenience; a read-only folder must not block closing
 
 proc openMainWindow*(db: PDb, stateFile: string, onClosed: proc ()) =
   let r = Reader(db: db, stateFile: stateFile, search: toBuffer("", 256), sel: -1, status: "Ready")
   r.loadLayout()
+  r.daemon = loadDaemonSettings(stateFile.parentDir)
+  r.showImages = loadShowImages(stateFile.parentDir)
   r.reload()
   r.dialog = openGlassDialog(0, "reader2", r.winW, r.winH, 30, false, proc (d: GlassDialog) = r.draw(),
                              proc () = r.saveLayout(); stopLink(); onClosed())
   r.dialog.makeResizable(MinWidth, MinHeight)
   discard SetTimer(r.dialog.hwnd, ClockTimer, 30_000, redrawTick)   # clock, auto refresh and refresh progress
   # which way fetches is decided on the feedlink thread; its first event starts the own fetching when there is no daemon
-  let workDir = stateFile.parentDir
-  startLink(LinkConfig(appId: DaemonAppId, workDir: workDir, intervalMinutes: AutoRefreshSec div 60, maxAgeDays: 0,
-                       setting: (if feedDaemonNever(workDir): dsNever else: dsAuto), feeds: db.toEntries(),
-                       hwnd: int(r.dialog.hwnd),
-                       notify: proc (target: int, msg: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE)))
+  startLink(r.linkConfig())
