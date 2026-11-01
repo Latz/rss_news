@@ -1,0 +1,58 @@
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-row"><div class="bwj-stage"><div class="bwj-nav weight"><span tabindex="0" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav weight bwj-ghost" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<style>
+.bwj { margin: 1.5em 0; padding: 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; font-size: 16px; line-height: 1.5; }
+.bwj * { box-sizing: border-box; }
+.bwj-hint { margin: 0 0 12px; opacity: .75; font-size: .9em; }
+/* !important on layout only: themes restyle div and label display with stronger selectors */
+/* option groups side by side; only on phones they stack */
+.bwj-controls { display: flex !important; flex-flow: row nowrap !important; gap: 8px 24px; margin: 0 0 14px; font-size: .9em; }
+@media (max-width: 480px) { .bwj-controls { flex-wrap: wrap !important; } }
+/* name on the left, choices in three columns: the fourth choice sits under the first */
+.bwj-opt { display: grid !important; grid-template-columns: auto repeat(3, auto); justify-content: start; align-items: center; gap: 4px 10px; flex: 0 1 auto; min-width: 0; }
+.bwj-opt > span { grid-row: span 2; align-self: start; }
+/* a lone group has room for all choices in one row */
+.bwj-opt.bwj-one-row { display: flex !important; flex-flow: row wrap !important; }
+.bwj-opt label { display: inline-flex !important; width: auto !important; align-items: center; gap: 4px; margin: 0; font-variant-numeric: tabular-nums; cursor: pointer; }
+.bwj-opt input { margin: 0; }
+.bwj-row + .bwj-row { margin-top: 14px; }
+.bwj-cap { margin: 0 0 4px; font-size: .8em; opacity: .7; }
+/* a transparent copy of the row at rest lies on top; its red left edges are the guides, a jump shows as text leaving its guide */
+/* both rows share one grid cell instead of absolute positioning, which some themes override */
+.bwj .bwj-stage { display: grid !important; }
+.bwj .bwj-stage > .bwj-nav { grid-area: 1 / 1 !important; display: flex !important; flex-flow: row wrap !important; gap: 1.5rem; margin: 0 !important; padding: 0; position: static !important; font-size: var(--bwj-fs); }
+.bwj-nav span { cursor: default; font-weight: 400; }
+.bwj .bwj-stage > .bwj-ghost { pointer-events: none; color: transparent; }
+.bwj .bwj-stage > .bwj-sizer { visibility: hidden; font-size: 32px; }
+.bwj-ghost span { box-shadow: inset 1px 0 0 rgba(230,60,60,.7); }
+.bwj .weight span:hover, .bwj .weight span:focus-visible, .bwj .reserve span:hover, .bwj .reserve span:focus-visible { font-weight: 700; }
+.bwj .eased span { transition: text-shadow var(--bwj-d, 250ms) ease; }
+.bwj .shadow span:hover, .bwj .shadow span:focus-visible, .bwj .shadow span[aria-current="page"] {
+  text-shadow: var(--bwj-o, 0.4px) 0 0 currentColor, calc(var(--bwj-o, 0.4px) * -1) 0 0 currentColor; }
+.bwj .reserve span { display: inline-flex; flex-direction: column; }
+.bwj .reserve span::after { content: attr(data-text); font-weight: 700; height: 0; overflow: hidden; visibility: hidden; }
+.bwj:has([data-v="--bwj-o0.25"]:checked) { --bwj-o: 0.25px; }
+.bwj:has([data-v="--bwj-o0.4"]:checked) { --bwj-o: 0.4px; }
+.bwj:has([data-v="--bwj-o0.6"]:checked) { --bwj-o: 0.6px; }
+.bwj:has([data-v="--bwj-o1"]:checked) { --bwj-o: 1px; }
+.bwj:has([data-v="--bwj-fs14"]:checked) { --bwj-fs: 14px; }
+.bwj:has([data-v="--bwj-fs18"]:checked) { --bwj-fs: 18px; }
+.bwj:has([data-v="--bwj-fs24"]:checked) { --bwj-fs: 24px; }
+.bwj:has([data-v="--bwj-fs32"]:checked) { --bwj-fs: 32px; }
+.bwj:has([data-v="--bwj-d0"]:checked) { --bwj-d: 0ms; }
+.bwj:has([data-v="--bwj-d150"]:checked) { --bwj-d: 150ms; }
+.bwj:has([data-v="--bwj-d250"]:checked) { --bwj-d: 250ms; }
+.bwj:has([data-v="--bwj-d500"]:checked) { --bwj-d: 500ms; }
+.bwj:has([data-v="--bwj-d800"]:checked) { --bwj-d: 800ms; }
+/* the theme forces a scrollbar on code blocks even when nothing overflows */
+.wp-block-code, .wp-block-code code { overflow-x: auto; }
+.bwj-motion { display: none; margin: 0 0 12px; font-size: .9em; }
+/* Roboto Flex has a GRAD axis: heavier strokes without wider glyphs */
+.bwj .grad { font-family: "Roboto Flex", sans-serif; }
+.bwj .grad span { font-variation-settings: "GRAD" 0; transition: font-variation-settings 250ms ease; }
+.bwj .grad span:hover, .bwj .grad span:focus-visible { font-variation-settings: "GRAD" 150; }
+@media (prefers-reduced-motion: reduce) { .bwj .eased span, .bwj .grad span { transition: none; } .bwj-motion { display: block; } }
+@media (forced-colors: active) { .bwj .shadow span:hover, .bwj .shadow span[aria-current="page"] { text-decoration: underline; } }
+</style>

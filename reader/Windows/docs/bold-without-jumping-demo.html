@@ -1,0 +1,225 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bold Without Jumping</title>
+<style>
+  :root {
+    --bg: #f7f7f5;
+    --card: #ffffff;
+    --text: #1d1d1f;
+    --muted: #6b6b70;
+    --line: #e2e2e0;
+    --accent: #2f6fde;
+    --guide: rgba(220, 60, 60, 0.55);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161618;
+      --card: #202023;
+      --text: #ececee;
+      --muted: #9a9aa1;
+      --line: #333338;
+      --accent: #6ea0ff;
+      --guide: rgba(255, 110, 110, 0.6);
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 32px 16px 48px;
+    background: var(--bg);
+    color: var(--text);
+    font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; }
+  h1 { font-size: 1.6rem; margin: 0 0 4px; }
+  .lead { color: var(--muted); margin: 0 0 24px; }
+
+  .controls {
+    display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center;
+    padding: 14px 16px; margin-bottom: 20px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .controls label, .demo-control { display: flex; align-items: center; gap: 8px; }
+  .demo-control { margin: 0 0 14px; font-size: 0.9rem; }
+  /* the two sliders stay on one line; they only wrap below each other on narrow screens */
+  .sliders { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+  .sliders input { width: 120px; }
+  .controls output, .demo-control output { font-variant-numeric: tabular-nums; min-width: 4.5ch; color: var(--muted); }
+  button {
+    font: inherit; padding: 6px 14px; border-radius: 8px; cursor: pointer;
+    border: 1px solid var(--line); background: var(--bg); color: var(--text);
+  }
+  button[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
+
+  .demo {
+    padding: 16px; margin-bottom: 16px;
+    background: var(--card); border: 1px solid var(--line); border-radius: 10px;
+  }
+  .demo h2 { font-size: 1rem; margin: 0 0 2px; }
+  .demo code { font-size: 0.85em; }
+  .demo p { margin: 0 0 14px; color: var(--muted); font-size: 0.9rem; }
+
+  /* The red guides mark where each item starts at rest; jumps show as text leaving its guide. */
+  .stage { position: relative; }
+  .guides { position: absolute; inset: -6px 0; pointer-events: none; }
+  .guides span { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--guide); }
+
+  .nav { display: flex; flex-wrap: wrap; gap: 1.5rem; position: relative; }
+  .nav a { color: inherit; text-decoration: none; }
+
+  /* 1: the classic way, changes the width */
+  .weight a:hover, .weight a.on { font-weight: 700; }
+
+  /* 2: the shadow, takes no layout space; 4: the same, eased in and out */
+  .eased a { transition: text-shadow var(--d) ease; }
+  .shadow a:hover, .shadow a.on {
+    text-shadow: var(--o) 0 0 currentColor, calc(var(--o) * -1) 0 0 currentColor;
+  }
+
+  /* 3: reserve the bold width up front */
+  .reserve a { display: inline-flex; flex-direction: column; }
+  .reserve a::after {
+    content: attr(data-text); font-weight: 700;
+    height: 0; overflow: hidden; visibility: hidden;
+  }
+  .reserve a:hover, .reserve a.on { font-weight: 700; }
+
+  .motion-note { display: none; color: var(--accent); }
+  @media (prefers-reduced-motion: reduce) {
+    .eased a { transition: none; }
+    .motion-note { display: block; }
+  }
+
+  @media (forced-colors: active) {
+    .shadow a:hover, .shadow a.on { text-decoration: underline; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Bold without jumping</h1>
+  <p class="lead">Hover the menu items, or let the demo walk through them. The red lines mark where each item starts at rest.</p>
+
+  <div class="controls">
+    <button id="auto" type="button" aria-pressed="false">Auto-highlight</button>
+    <div class="sliders">
+      <label>Shadow offset
+        <input id="offset" type="range" min="0" max="1.5" step="0.05" value="0.4">
+        <output id="offsetOut" for="offset">0.40px</output>
+      </label>
+      <label>Font size
+        <input id="size" type="range" min="12" max="32" step="1" value="18">
+        <output id="sizeOut" for="size">18px</output>
+      </label>
+    </div>
+  </div>
+
+  <section class="demo">
+    <h2>1. <code>font-weight: 700</code></h2>
+    <p>Wider glyphs: every item after the highlighted one moves.</p>
+    <div class="stage"><nav class="nav weight"></nav></div>
+  </section>
+
+  <section class="demo">
+    <h2>2. <code>text-shadow</code> in <code>currentColor</code></h2>
+    <p>Looks bold, takes no layout space: nothing moves.</p>
+    <div class="stage"><nav class="nav shadow"></nav></div>
+  </section>
+
+  <section class="demo">
+    <h2>3. Reserved bold width (<code>::after</code>)</h2>
+    <p>Nothing moves either, but items are wider at rest and the text grows into its slot.</p>
+    <div class="stage"><nav class="nav reserve"></nav></div>
+  </section>
+
+  <section class="demo">
+    <h2>4. <code>text-shadow</code> with <code>transition: ease</code></h2>
+    <p>Same as 2, but the weight fades in and out. <code>font-weight</code> on a static font cannot do this: it just switches.</p>
+    <label class="demo-control">Ease duration
+      <input id="duration" type="range" min="0" max="800" step="10" value="250">
+      <output id="durationOut" for="duration">250ms</output>
+    </label>
+    <p class="motion-note">Your system asks for reduced motion, so the transition is switched off here (<code>prefers-reduced-motion: reduce</code>).</p>
+    <div class="stage"><nav class="nav shadow eased"></nav></div>
+  </section>
+</main>
+
+<script>
+  const items = ["Home", "Articles", "Projects", "Contact", "About"];
+  const navs = document.querySelectorAll(".nav");
+  const root = document.documentElement;
+
+  for (const nav of navs) {
+    for (const label of items) {
+      const a = document.createElement("a");
+      a.href = "#";
+      a.textContent = label;
+      a.dataset.text = label;
+      a.addEventListener("click", e => e.preventDefault());
+      nav.append(a);
+    }
+  }
+
+  // Guides are measured with no item highlighted, so they show the resting positions.
+  function drawGuides() {
+    const lit = [...document.querySelectorAll(".nav a.on")];
+    lit.forEach(a => a.classList.remove("on"));
+    for (const nav of navs) {
+      const stage = nav.parentElement;
+      stage.querySelector(".guides")?.remove();
+      const guides = document.createElement("div");
+      guides.className = "guides";
+      const left = stage.getBoundingClientRect().left;
+      for (const a of nav.children) {
+        const g = document.createElement("span");
+        g.style.left = (a.getBoundingClientRect().left - left) + "px";
+        guides.append(g);
+      }
+      stage.prepend(guides);
+    }
+    lit.forEach(a => a.classList.add("on"));
+  }
+
+  const offset = document.getElementById("offset");
+  const size = document.getElementById("size");
+  const duration = document.getElementById("duration");
+  function applyDuration() {
+    root.style.setProperty("--d", duration.value + "ms");
+    document.getElementById("durationOut").textContent = duration.value + "ms";
+  }
+  duration.addEventListener("input", applyDuration);
+  applyDuration();
+  function apply() {
+    root.style.setProperty("--o", offset.value + "px");
+    document.getElementById("offsetOut").textContent = Number(offset.value).toFixed(2) + "px";
+    for (const nav of navs) nav.style.fontSize = size.value + "px";
+    document.getElementById("sizeOut").textContent = size.value + "px";
+    drawGuides();
+  }
+  offset.addEventListener("input", apply);
+  size.addEventListener("input", apply);
+  addEventListener("resize", drawGuides);
+  document.fonts.ready.then(drawGuides);
+  apply();
+
+  // Auto-highlight: the same item lights up in all three rows, one after another.
+  const auto = document.getElementById("auto");
+  let timer = 0, step = 0;
+  auto.addEventListener("click", () => {
+    const on = auto.getAttribute("aria-pressed") !== "true";
+    auto.setAttribute("aria-pressed", String(on));
+    clearInterval(timer);
+    document.querySelectorAll(".nav a.on").forEach(a => a.classList.remove("on"));
+    if (!on) return;
+    timer = setInterval(() => {
+      document.querySelectorAll(".nav a.on").forEach(a => a.classList.remove("on"));
+      for (const nav of navs) nav.children[step % items.length].classList.add("on");
+      step++;
+    }, 900);
+  });
+</script>
+</body>
+</html>

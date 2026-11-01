@@ -1,0 +1,443 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<rss version="2.0"
+  xmlns:excerpt="http://wordpress.org/export/1.2/excerpt/"
+  xmlns:content="http://purl.org/rss/1.0/modules/content/"
+  xmlns:wfw="http://wellformedweb.org/CommentAPI/"
+  xmlns:dc="http://purl.org/dc/elements/1.1/"
+  xmlns:wp="http://wordpress.org/export/1.2/">
+<channel>
+  <title>Fett ohne Springen: Schatten statt font-weight</title>
+  <language>de</language>
+  <wp:wxr_version>1.2</wp:wxr_version>
+  <item>
+    <title>Fett ohne Springen: Schatten statt font-weight</title>
+    <content:encoded><![CDATA[<!-- wp:paragraph -->
+<p>Jeder kennt diesen Effekt, auch wenn er einem selten bewusst auffällt: Man fährt mit der Maus über ein Navigationsmenü, der Eintrag wird fett, und das ganze Menü zuckt. Die Nachbarn rücken ein paar Pixel zur Seite, ein Text bricht plötzlich anders um, eine rechtsbündige Zahl hüpft. Es ist nur ein Detail, aber es lässt eine Seite unruhig und billig wirken.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>In diesem Beitrag geht es darum, warum das passiert und wie man mit einem simplen <code>text-shadow</code> Text fett wirken lässt, ohne dass sich auch nur ein Pixel im Layout verschiebt.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Warum fetter Text springt</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Ein fetter Schriftschnitt ist nicht einfach „dieselben Buchstaben mit dickeren Strichen“. Bold-Schnitte haben <strong>breitere Glyphen und eine größere Laufweite</strong>: Ein „m“ in Bold ist deutlich breiter als ein „m“ in Regular. Schaltet man also</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>.nav a:hover {
+  font-weight: 700;
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>dann wird der Link breiter. In einer Zeile mit <code>display: flex</code> oder <code>inline</code> schiebt er alle folgenden Elemente nach rechts. In einer Box mit fester Breite kann er sogar umbrechen, und dann ändert sich auch die Höhe.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-row"><div class="bwj-stage"><div class="bwj-nav weight"><span tabindex="0" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav weight bwj-ghost" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<!-- /wp:html -->
+
+<!-- wp:paragraph -->
+<p>Typische Stellen, an denen das stört:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li>Navigationsleisten und Tabs (<code>:hover</code>, aktiver Tab)</li>
+<!-- /wp:list-item -->
+<!-- wp:list-item -->
+<li>Listen mit Auswahl, etwa Ordner oder Filter in einer Seitenleiste</li>
+<!-- /wp:list-item -->
+<!-- wp:list-item -->
+<li>Buttons, deren Breite sich nach dem Text richtet</li>
+<!-- /wp:list-item -->
+<!-- wp:list-item -->
+<li>Tabellenzeilen, die beim Hover hervorgehoben werden</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Die Idee: Fettdruck vortäuschen</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Der Trick ist alt, viel älter als CSS. Schreibmaschinen und Nadeldrucker haben Fettdruck oft so erzeugt: dasselbe Zeichen noch einmal anschlagen, minimal versetzt. Das Ergebnis wirkt kräftiger, belegt aber exakt denselben Platz.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>In CSS gibt es dafür ein Werkzeug, das genau diese Eigenschaft hat: <code>text-shadow</code>. <strong>Schatten nehmen keinen Platz im Layout ein.</strong> Sie verändern weder Breite noch Höhe einer Box und lösen keinen Umbruch aus. Gibt man dem Schatten die Textfarbe und versetzt ihn um einen Bruchteil eines Pixels, verschmilzt er mit den Buchstaben und macht jeden Strich etwas dicker.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>.nav a:hover,
+.nav a[aria-current="page"] {
+  text-shadow: 0.5px 0 0 currentColor;
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Das ist im Kern schon alles. <code>currentColor</code> sorgt dafür, dass der „Schatten“ immer die Farbe des Texts hat, auch im Dark Mode oder wenn sich die Linkfarbe beim Hover ändert.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-row"><div class="bwj-stage"><div class="bwj-nav shadow"><span tabindex="0" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav shadow bwj-ghost" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<!-- /wp:html -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Feinjustierung</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Ein einzelner Schatten nach rechts macht die Striche asymmetrisch dicker. Für einen gleichmäßigeren Eindruck verteilt man zwei Schatten auf beide Seiten:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>.nav a:hover {
+  text-shadow:
+     0.35px 0 0 currentColor,
+    -0.35px 0 0 currentColor;
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Den Wert sollte man nach Schriftgröße und Schrift wählen:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:table -->
+<figure class="wp-block-table"><table><thead><tr><th>Schriftgröße</th><th>Versatz (pro Seite)</th></tr></thead><tbody><tr><td>bis ca. 14px</td><td>0.25px–0.35px</td></tr><tr><td>16px–20px</td><td>0.35px–0.5px</td></tr><tr><td>große Überschriften</td><td>0.5px–1px</td></tr></tbody></table></figure>
+<!-- /wp:table -->
+
+<!-- wp:paragraph -->
+<p>Das sind Richtwerte zum Ausprobieren, keine festen Regeln. Auf hochauflösenden Displays sehen kleine Bruchteile feiner aus, auf normalen Monitoren werden sie stärker geglättet. Am besten probiert man es auf beiden aus.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-controls">
+<div class="bwj-opt" role="radiogroup" aria-label="Schattenversatz"><span>Schattenversatz:</span><label><input type="radio" name="bwj-de-tune-offset" data-v="--bwj-o0.25">0.25px</label><label><input type="radio" name="bwj-de-tune-offset" data-v="--bwj-o0.4" checked>0.4px</label><label><input type="radio" name="bwj-de-tune-offset" data-v="--bwj-o0.6">0.6px</label><label><input type="radio" name="bwj-de-tune-offset" data-v="--bwj-o1">1px</label></div>
+<div class="bwj-opt" role="radiogroup" aria-label="Schriftgröße"><span>Schriftgröße:</span><label><input type="radio" name="bwj-de-tune-size" data-v="--bwj-fs14">14px</label><label><input type="radio" name="bwj-de-tune-size" data-v="--bwj-fs18" checked>18px</label><label><input type="radio" name="bwj-de-tune-size" data-v="--bwj-fs24">24px</label><label><input type="radio" name="bwj-de-tune-size" data-v="--bwj-fs32">32px</label></div>
+</div>
+<div class="bwj-row"><div class="bwj-stage"><div class="bwj-nav shadow"><span tabindex="0" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav shadow bwj-ghost" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div><div class="bwj-nav shadow bwj-sizer" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<!-- /wp:html -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Sanfter Übergang mit <code>ease</code></h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Ein schöner Nebeneffekt: <code>text-shadow</code> lässt sich animieren. Mit einer Transition wird der Text beim Hover sanft kräftiger und beim Verlassen wieder dünner, statt hart umzuschalten:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>.nav a {
+  transition: text-shadow 0.25s ease;
+}
+
+.nav a:hover {
+  text-shadow:
+     0.4px 0 0 currentColor,
+    -0.4px 0 0 currentColor;
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Wichtig ist, dass die <code>transition</code> auf dem Element im Ruhezustand steht und nicht nur in <code>:hover</code>. Nur so wird auch das Zurückgehen animiert. Damit es weich wirkt, braucht auch der Ruhezustand einen vergleichbaren Wert. Ohne <code>text-shadow</code> interpoliert der Browser von „kein Schatten“ aus, das klappt in aktuellen Browsern, aber <code>text-shadow: 0 0 0 currentColor</code> als Ausgangswert macht es eindeutig.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>Bei der Dauer reichen 150 bis 300 Millisekunden. Kürzer wirkt wie ein hartes Umschalten, länger fühlt sich träge an, besonders wenn man schnell über mehrere Einträge fährt. <code>ease</code> beginnt schnell und läuft weich aus, das passt gut zu Hover-Effekten. <code>ease-out</code> ist eine gute Alternative.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>Bei <code>font-weight</code> geht das mit klassischen Schriften nicht, dort springt der Wert einfach von 400 auf 700. Und selbst wenn eine variable Schrift die Strichstärke stufenlos animieren kann, wächst dabei die Breite mit: Der Text springt dann nicht mehr, sondern rutscht, und die Nachbarn rutschen mit.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-controls">
+<div class="bwj-opt bwj-one-row" role="radiogroup" aria-label="Dauer"><span>Dauer:</span><label><input type="radio" name="bwj-de-ease-dur" data-v="--bwj-d0">0ms</label><label><input type="radio" name="bwj-de-ease-dur" data-v="--bwj-d150">150ms</label><label><input type="radio" name="bwj-de-ease-dur" data-v="--bwj-d250" checked>250ms</label><label><input type="radio" name="bwj-de-ease-dur" data-v="--bwj-d500">500ms</label><label><input type="radio" name="bwj-de-ease-dur" data-v="--bwj-d800">800ms</label></div>
+</div>
+<p class="bwj-motion">Dein System wünscht reduzierte Bewegung, deshalb ist der Übergang hier abgeschaltet (<code>prefers-reduced-motion: reduce</code>).</p>
+<div class="bwj-row"><div class="bwj-stage"><div class="bwj-nav shadow eased"><span tabindex="0" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav shadow eased bwj-ghost" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<!-- /wp:html -->
+
+<!-- wp:heading {"level":3} -->
+<h3 class="wp-block-heading">Reduzierte Bewegung respektieren</h3>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Manche Menschen reagieren empfindlich auf Bewegung am Bildschirm, etwa bei Migräne, Schwindel oder vestibulären Störungen. Für sie gibt es in jedem Betriebssystem eine Einstellung, die Animationen reduziert, und der Browser meldet sie über den Media Query <code>prefers-reduced-motion</code>. Eine Seite, die ihn beachtet, schaltet Übergänge für diese Nutzer ab:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>@media (prefers-reduced-motion: reduce) {
+  .nav a {
+    transition: none;
+  }
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Der Effekt selbst bleibt erhalten: Der Text wird weiterhin fett, nur eben sofort statt eingeblendet. Genau das ist der Sinn: <code>reduce</code> heißt „weniger Bewegung“, nicht „keine Hervorhebung“.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>Ein dezenter Schatten über eine Viertelsekunde ist sicher keine besonders belastende Animation. Der Media Query kostet aber nur drei Zeilen, und wer ihn bei kleinen Effekten von Anfang an mitschreibt, vergisst ihn bei großen nicht.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>Zum Testen muss man die Systemeinstellung nicht umstellen:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li><strong>Chrome und Edge:</strong> DevTools → Menü „More tools“ → <em>Rendering</em> → „Emulate CSS media feature prefers-reduced-motion“ → <code>reduce</code></li>
+<!-- /wp:list-item -->
+<!-- wp:list-item -->
+<li><strong>Firefox:</strong> <code>about:config</code> → <code>ui.prefersReducedMotion</code> auf <code>1</code></li>
+<!-- /wp:list-item -->
+<!-- wp:list-item -->
+<li><strong>Systemweit:</strong> Windows 11: <em>Einstellungen → Barrierefreiheit → Visuelle Effekte → Animationseffekte</em> aus; Windows 10: <em>Einstellungen → Erleichterte Bedienung → Anzeige → „Animationen in Windows anzeigen“</em> aus; macOS: <em>Bedienungshilfen → Anzeige → Bewegung reduzieren</em></li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Ein vollständiges Beispiel</h2>
+<!-- /wp:heading -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>&lt;nav class="nav"&gt;
+  &lt;a href="/" aria-current="page"&gt;Start&lt;/a&gt;
+  &lt;a href="/artikel"&gt;Artikel&lt;/a&gt;
+  &lt;a href="/projekte"&gt;Projekte&lt;/a&gt;
+  &lt;a href="/kontakt"&gt;Kontakt&lt;/a&gt;
+&lt;/nav&gt;</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>.nav {
+  display: flex;
+  gap: 1.5rem;
+}
+
+.nav a {
+  color: inherit;
+  text-decoration: none;
+  transition: text-shadow 0.25s ease;
+}
+
+.nav a:hover,
+.nav a:focus-visible,
+.nav a[aria-current="page"] {
+  text-shadow:
+     0.4px 0 0 currentColor,
+    -0.4px 0 0 currentColor;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nav a {
+    transition: none;
+  }
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Fährt man über „Artikel“, wird es kräftiger, und „Projekte“ und „Kontakt“ bleiben genau dort, wo sie sind.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-row"><p class="bwj-cap">Das vollständige Beispiel, „Start“ ist die aktuelle Seite</p><div class="bwj-stage"><div class="bwj-nav shadow eased"><span tabindex="0" aria-current="page" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav shadow eased bwj-ghost" aria-hidden="true"><span aria-current="page" data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<!-- /wp:html -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Grenzen</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Der Trick ist kein vollwertiger Ersatz für einen echten Bold-Schnitt:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:list -->
+<ul class="wp-block-list"><!-- wp:list-item -->
+<li><strong>Es ist ein Imitat.</strong> Ein echter Bold-Schnitt ist vom Schriftdesigner gezeichnet, mit angepassten Innenräumen und Proportionen. Der Schatten macht nur alle Striche gleichmäßig dicker. Für eine Hervorhebung reicht das meist, für ganze Absätze in Fett nicht.</li>
+<!-- /wp:list-item -->
+<!-- wp:list-item -->
+<li><strong>Zu viel verschmiert.</strong> Bei großen Werten laufen Innenräume von „e“, „a“ oder „g“ zu, und der Text wird matschig.</li>
+<!-- /wp:list-item -->
+<!-- wp:list-item -->
+<li><strong>Barrierefreiheit:</strong> Im Modus für erzwungene Farben (z. B. Windows-Kontrastdesigns) entfernen Browser <code>text-shadow</code>. Die Hervorhebung ist dann unsichtbar. Wer sich auf sie verlässt, etwa für den aktiven Menüpunkt, sollte dort ein anderes Signal zeigen:</li>
+<!-- /wp:list-item --></ul>
+<!-- /wp:list -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>@media (forced-colors: active) {
+  .nav a[aria-current="page"] {
+    text-decoration: underline;
+  }
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Und grundsätzlich gilt: Der aktive Menüpunkt sollte nie <em>nur</em> über die Strichstärke erkennbar sein. <code>aria-current="page"</code> hilft Screenreadern, eine Unterstreichung oder ein Marker hilft allen anderen.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Alternativen</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Der Schatten ist nicht der einzige Weg, aber oft der einfachste. Kurz die anderen:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p><strong>Platz für die fette Breite reservieren.</strong> Man rendert den Text zusätzlich unsichtbar in Bold, damit das Element von Anfang an die fette Breite hat:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>.nav a {
+  display: inline-flex;
+  flex-direction: column;
+}
+.nav a::after {
+  content: attr(data-text);
+  font-weight: 700;
+  height: 0;
+  overflow: hidden;
+  visibility: hidden;
+}
+.nav a:hover {
+  font-weight: 700;
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Das sieht echt fett aus, braucht aber den Text doppelt im HTML (<code>data-text="Artikel"</code>), und die Einträge stehen auch ohne Hover in der breiteren Bold-Breite. Ein Text, der linksbündig steht, „wächst“ beim Hover außerdem sichtbar nach rechts in den reservierten Platz.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-row"><p class="bwj-cap">Reservierte Bold-Breite (<code>::after</code>): springt nicht, aber breiter im Ruhezustand</p><div class="bwj-stage"><div class="bwj-nav reserve"><span tabindex="0" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav reserve bwj-ghost" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<!-- /wp:html -->
+
+<!-- wp:paragraph -->
+<p>**<code>-webkit-text-stroke</code>.** Eine Kontur um die Buchstaben, ebenfalls ohne Einfluss auf das Layout. Sie liegt aber mittig auf der Kontur und frisst bei kleinen Größen die Innenräume schneller zu als ein Schatten.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p><strong>Variable Fonts mit Grad-Achse.</strong> Manche variablen Schriften (etwa Roboto Flex) haben eine Achse <code>GRAD</code>, die die Strichstärke ändert, <em>ohne</em> die Breite zu verändern:</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:code -->
+<pre class="wp-block-code"><code>.nav a:hover {
+  font-variation-settings: "GRAD" 150;
+}</code></pre>
+<!-- /wp:code -->
+
+<!-- wp:paragraph -->
+<p>Das ist die sauberste Lösung, funktioniert aber nur mit Schriften, die diese Achse auch haben. Die normale <code>wght</code>-Achse ändert die Breite dagegen genauso wie ein fester Bold-Schnitt.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Roboto+Flex:wght,GRAD@400,-200..150&display=swap">
+<div class="bwj">
+<p class="bwj-hint">Mit der Maus über die Einträge fahren. Die roten Linien zeigen, wo jeder Eintrag im Ruhezustand beginnt.</p>
+<div class="bwj-row"><div class="bwj-stage"><div class="bwj-nav grad"><span tabindex="0" data-text="Start">Start</span><span tabindex="0" data-text="Artikel">Artikel</span><span tabindex="0" data-text="Projekte">Projekte</span><span tabindex="0" data-text="Kontakt">Kontakt</span><span tabindex="0" data-text="Über uns">Über uns</span></div><div class="bwj-nav grad bwj-ghost" aria-hidden="true"><span data-text="Start">Start</span><span data-text="Artikel">Artikel</span><span data-text="Projekte">Projekte</span><span data-text="Kontakt">Kontakt</span><span data-text="Über uns">Über uns</span></div></div></div>
+</div>
+<!-- /wp:html -->
+
+<!-- wp:heading -->
+<h2 class="wp-block-heading">Fazit</h2>
+<!-- /wp:heading -->
+
+<!-- wp:paragraph -->
+<p>Wenn Text beim Hervorheben nicht springen darf, ist <code>font-weight</code> das falsche Werkzeug, denn es ändert die Breite. Ein <code>text-shadow</code> in <code>currentColor</code> mit einem Bruchteil eines Pixels Versatz lässt Text fett wirken, ohne das Layout anzufassen. Er ist mit einer Zeile CSS erledigt, lässt sich animieren und funktioniert mit jeder Schrift. Für echte, längere Fettpassagen bleibt der Bold-Schnitt die richtige Wahl, für Hover und Auswahl ist der Schatten fast immer die bessere.</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<style>
+.bwj { margin: 1.5em 0; padding: 16px; border: 1px solid rgba(128,128,128,.35); border-radius: 10px; font-size: 16px; line-height: 1.5; }
+.bwj * { box-sizing: border-box; }
+.bwj-hint { margin: 0 0 12px; opacity: .75; font-size: .9em; }
+/* !important on layout only: themes restyle div and label display with stronger selectors */
+/* option groups side by side; only on phones they stack */
+.bwj-controls { display: flex !important; flex-flow: row nowrap !important; gap: 8px 24px; margin: 0 0 14px; font-size: .9em; }
+@media (max-width: 480px) { .bwj-controls { flex-wrap: wrap !important; } }
+/* name on the left, choices in three columns: the fourth choice sits under the first */
+.bwj-opt { display: grid !important; grid-template-columns: auto repeat(3, auto); justify-content: start; align-items: center; gap: 4px 10px; flex: 0 1 auto; min-width: 0; }
+.bwj-opt > span { grid-row: span 2; align-self: start; }
+/* a lone group has room for all choices in one row */
+.bwj-opt.bwj-one-row { display: flex !important; flex-flow: row wrap !important; }
+.bwj-opt label { display: inline-flex !important; width: auto !important; align-items: center; gap: 4px; margin: 0; font-variant-numeric: tabular-nums; cursor: pointer; }
+.bwj-opt input { margin: 0; }
+.bwj-row + .bwj-row { margin-top: 14px; }
+.bwj-cap { margin: 0 0 4px; font-size: .8em; opacity: .7; }
+/* a transparent copy of the row at rest lies on top; its red left edges are the guides, a jump shows as text leaving its guide */
+/* both rows share one grid cell instead of absolute positioning, which some themes override */
+.bwj .bwj-stage { display: grid !important; }
+.bwj .bwj-stage > .bwj-nav { grid-area: 1 / 1 !important; display: flex !important; flex-flow: row wrap !important; gap: 1.5rem; margin: 0 !important; padding: 0; position: static !important; font-size: var(--bwj-fs); }
+.bwj-nav span { cursor: default; font-weight: 400; }
+.bwj .bwj-stage > .bwj-ghost { pointer-events: none; color: transparent; }
+.bwj .bwj-stage > .bwj-sizer { visibility: hidden; font-size: 32px; }
+.bwj-ghost span { box-shadow: inset 1px 0 0 rgba(230,60,60,.7); }
+.bwj .weight span:hover, .bwj .weight span:focus-visible, .bwj .reserve span:hover, .bwj .reserve span:focus-visible { font-weight: 700; }
+.bwj .eased span { transition: text-shadow var(--bwj-d, 250ms) ease; }
+.bwj .shadow span:hover, .bwj .shadow span:focus-visible, .bwj .shadow span[aria-current="page"] {
+  text-shadow: var(--bwj-o, 0.4px) 0 0 currentColor, calc(var(--bwj-o, 0.4px) * -1) 0 0 currentColor; }
+.bwj .reserve span { display: inline-flex; flex-direction: column; }
+.bwj .reserve span::after { content: attr(data-text); font-weight: 700; height: 0; overflow: hidden; visibility: hidden; }
+.bwj:has([data-v="--bwj-o0.25"]:checked) { --bwj-o: 0.25px; }
+.bwj:has([data-v="--bwj-o0.4"]:checked) { --bwj-o: 0.4px; }
+.bwj:has([data-v="--bwj-o0.6"]:checked) { --bwj-o: 0.6px; }
+.bwj:has([data-v="--bwj-o1"]:checked) { --bwj-o: 1px; }
+.bwj:has([data-v="--bwj-fs14"]:checked) { --bwj-fs: 14px; }
+.bwj:has([data-v="--bwj-fs18"]:checked) { --bwj-fs: 18px; }
+.bwj:has([data-v="--bwj-fs24"]:checked) { --bwj-fs: 24px; }
+.bwj:has([data-v="--bwj-fs32"]:checked) { --bwj-fs: 32px; }
+.bwj:has([data-v="--bwj-d0"]:checked) { --bwj-d: 0ms; }
+.bwj:has([data-v="--bwj-d150"]:checked) { --bwj-d: 150ms; }
+.bwj:has([data-v="--bwj-d250"]:checked) { --bwj-d: 250ms; }
+.bwj:has([data-v="--bwj-d500"]:checked) { --bwj-d: 500ms; }
+.bwj:has([data-v="--bwj-d800"]:checked) { --bwj-d: 800ms; }
+/* the theme forces a scrollbar on code blocks even when nothing overflows */
+.wp-block-code, .wp-block-code code { overflow-x: auto; }
+.bwj-motion { display: none; margin: 0 0 12px; font-size: .9em; }
+/* Roboto Flex has a GRAD axis: heavier strokes without wider glyphs */
+.bwj .grad { font-family: "Roboto Flex", sans-serif; }
+.bwj .grad span { font-variation-settings: "GRAD" 0; transition: font-variation-settings 250ms ease; }
+.bwj .grad span:hover, .bwj .grad span:focus-visible { font-variation-settings: "GRAD" 150; }
+@media (prefers-reduced-motion: reduce) { .bwj .eased span, .bwj .grad span { transition: none; } .bwj-motion { display: block; } }
+@media (forced-colors: active) { .bwj .shadow span:hover, .bwj .shadow span[aria-current="page"] { text-decoration: underline; } }
+</style>
+<!-- /wp:html -->
+]]></content:encoded>
+    <excerpt:encoded><![CDATA[]]></excerpt:encoded>
+    <wp:post_id>1</wp:post_id>
+    <wp:post_name>fett-ohne-springen</wp:post_name>
+    <wp:status>draft</wp:status>
+    <wp:post_parent>0</wp:post_parent>
+    <wp:menu_order>0</wp:menu_order>
+    <wp:post_type>page</wp:post_type>
+    <wp:comment_status>closed</wp:comment_status>
+    <wp:ping_status>closed</wp:ping_status>
+  </item>
+</channel>
+</rss>
