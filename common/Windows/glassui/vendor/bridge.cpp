@@ -8,6 +8,7 @@
 #include "imgui_impl_dx11.h"
 #include <d3d11.h>
 #include <dxgi1_2.h>
+#include <wincodec.h>
 #include <string.h>
 #include <math.h>
 
@@ -279,6 +280,16 @@ void br_text_wrapped(const char* s, float wrap) {
   ImGui::PopTextWrapPos();
 }
 
+// Muted text wrapped to `wrap` pixels from the cursor (read items in a list).
+void br_text_muted_wrapped(const char* s, float wrap) {
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  br_text_wrapped(s, wrap);
+  ImGui::PopStyleColor();
+}
+
+// Height in pixels of normal text wrapped to `wrap` pixels (rows of different height in a list).
+float br_text_height(const char* s, float wrap) { return ImGui::CalcTextSize(s, nullptr, false, wrap).y; }
+
 // Headline: bold, 20% larger than the normal text, wrapped to `wrap` pixels; muted for read items.
 void br_headline(const char* s, float wrap, int muted) {
   ImGui::PushFont(g_current->fontBold, g_current->sizeNormal * 1.2f);
@@ -301,6 +312,32 @@ int br_selectable(const char* id, float w, float h) { return ImGui::Selectable(i
 
 // Mouse x relative to the left edge of the last item (where in a row a click landed).
 float br_item_mouse_x() { return ImGui::GetMousePos().x - ImGui::GetItemRectMin().x; }
+
+// The last item was clicked with the right mouse button (context menus).
+int br_item_right_clicked() { return ImGui::IsItemClicked(ImGuiMouseButton_Right); }
+
+// The last item as a link: the hand cursor while the mouse is over it; 1 when it was clicked.
+int br_item_link() {
+  if (!ImGui::IsItemHovered()) return 0;
+  ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  return ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+}
+
+// The last item was double-clicked with the left mouse button.
+int br_item_double_clicked() { return ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left); }
+
+// A context menu in the glass style: open it (at the mouse) in one frame, then draw it with begin/item/end every frame
+// while begin returns 1. Open and begin must be called at the same ID level (e.g. both outside any card or list).
+void br_popup_open(const char* id) { ImGui::OpenPopup(id); }
+int br_popup_begin(const char* id) {
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(8, 8));
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(8, 6));
+  int open = ImGui::BeginPopup(id);
+  ImGui::PopStyleVar(2);
+  return open;
+}
+int br_popup_item(const char* label) { return ImGui::MenuItem(label); }
+void br_popup_end() { ImGui::EndPopup(); }
 
 // Normal text at `scale` times the normal size; `bold` draws a copy 1px to the right, so it looks bold
 // with exactly the metrics of the normal text (a real bold face is wider and makes the text jump).
@@ -475,6 +512,102 @@ int br_escape_pressed() {
 int br_wants_frames() {
   ImGuiIO& io = ImGui::GetIO();
   return (io.WantTextInput || ImGui::IsAnyItemActive()) ? 1 : 0;
+}
+
+// ---- images: encoded bytes (JPEG/PNG/GIF/BMP/...) -> WIC -> D3D11 texture of the current dialog -> ImGui::Image ----
+
+// Average hash of a picture: 8 x 8 grey, one bit per pixel brighter than the mean. Scaled copies of one picture
+// differ in a few bits at most, so callers can drop the same picture fetched in two sizes.
+static unsigned long long averageHash(IWICImagingFactory* factory, IWICBitmapSource* source) {
+  static const GUID formatGray = {0x6fddc32c, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x08}};
+  unsigned long long hash = 0;
+  IWICBitmapScaler* small = nullptr;
+  IWICFormatConverter* grey = nullptr;
+  BYTE px[64];
+  if (SUCCEEDED(factory->CreateBitmapScaler(&small)) &&
+      SUCCEEDED(small->Initialize(source, 8, 8, WICBitmapInterpolationModeFant)) &&
+      SUCCEEDED(factory->CreateFormatConverter(&grey)) &&
+      SUCCEEDED(grey->Initialize(small, formatGray, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom)) &&
+      SUCCEEDED(grey->CopyPixels(nullptr, 8, 64, px))) {
+    unsigned sum = 0;
+    for (int i = 0; i < 64; i++) sum += px[i];
+    for (int i = 0; i < 64; i++) if (px[i] * 64u > sum) hash |= 1ull << i;
+  }
+  if (grey) grey->Release();
+  if (small) small->Release();
+  return hash;
+}
+
+// A texture of the dialog whose frame is being built (call between begin and end, e.g. in the draw proc).
+// The image is scaled down to at most `maxW` pixels wide; `outHash` = its averageHash. Returns nullptr when the bytes
+// are not a readable image.
+void* br_texture_create(const unsigned char* data, int len, int maxW, int* outW, int* outH, unsigned long long* outHash) {
+  static const GUID clsidWic = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
+  static const GUID iidWic = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
+  static const GUID formatBgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}};
+  static IWICImagingFactory* factory = nullptr;
+  if (!g_current || !data || len < 16) return nullptr;
+  if (!factory) {
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // S_FALSE / RPC_E_CHANGED_MODE: COM is already up, fine
+    if (FAILED(CoCreateInstance(clsidWic, nullptr, CLSCTX_INPROC_SERVER, iidWic, (void**)&factory))) return nullptr;
+  }
+  void* result = nullptr;
+  IWICStream* stream = nullptr;
+  IWICBitmapDecoder* decoder = nullptr;
+  IWICBitmapFrameDecode* frame = nullptr;
+  IWICBitmapScaler* scaler = nullptr;
+  IWICFormatConverter* converter = nullptr;
+  UINT w = 0, h = 0;
+  do {
+    if (FAILED(factory->CreateStream(&stream)) || FAILED(stream->InitializeFromMemory((BYTE*)data, (DWORD)len))) break;
+    if (FAILED(factory->CreateDecoderFromStream(stream, nullptr, WICDecodeMetadataCacheOnDemand, &decoder))) break;
+    if (FAILED(decoder->GetFrame(0, &frame)) || FAILED(frame->GetSize(&w, &h)) || w == 0 || h == 0) break;
+    if ((unsigned long long)w * h > 60000000ull) break;
+    IWICBitmapSource* source = frame;
+    if (maxW > 0 && w > (UINT)maxW) {
+      UINT nh = (UINT)((double)h * maxW / w); if (nh == 0) nh = 1;
+      if (FAILED(factory->CreateBitmapScaler(&scaler)) ||
+          FAILED(scaler->Initialize(frame, (UINT)maxW, nh, WICBitmapInterpolationModeFant))) break;
+      source = scaler; w = (UINT)maxW; h = nh;
+    }
+    if (FAILED(factory->CreateFormatConverter(&converter)) ||
+        FAILED(converter->Initialize(source, formatBgra, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) break;
+    std::string pixels((size_t)w * h * 4, '\0');
+    if (FAILED(converter->CopyPixels(nullptr, w * 4, (UINT)pixels.size(), (BYTE*)&pixels[0]))) break;
+    D3D11_TEXTURE2D_DESC desc = {};
+    desc.Width = w; desc.Height = h; desc.MipLevels = 1; desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+    D3D11_SUBRESOURCE_DATA init = {};
+    init.pSysMem = pixels.data(); init.SysMemPitch = w * 4;
+    ID3D11Texture2D* texture = nullptr;
+    if (FAILED(g_current->dev->CreateTexture2D(&desc, &init, &texture))) break;
+    ID3D11ShaderResourceView* view = nullptr;
+    D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc = {};
+    viewDesc.Format = desc.Format; viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; viewDesc.Texture2D.MipLevels = 1;
+    HRESULT made = g_current->dev->CreateShaderResourceView(texture, &viewDesc, &view);
+    texture->Release();   // the view keeps the texture alive
+    if (FAILED(made)) break;
+    result = view;
+    *outW = (int)w; *outH = (int)h;
+    *outHash = averageHash(factory, frame);
+  } while (false);
+  if (converter) converter->Release();
+  if (scaler) scaler->Release();
+  if (frame) frame->Release();
+  if (decoder) decoder->Release();
+  if (stream) stream->Release();
+  return result;
+}
+
+void br_texture_free(void* texture) { if (texture) ((ID3D11ShaderResourceView*)texture)->Release(); }
+
+// The texture at the cursor, drawn `w` x `h` pixels, with rounded corners like the cards.
+void br_image(void* texture, float w, float h) {
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImGui::Dummy(ImVec2(w, h));
+  ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(uintptr_t)texture, p, ImVec2(p.x + w, p.y + h),
+                                              ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
 }
 
 }  // extern "C"

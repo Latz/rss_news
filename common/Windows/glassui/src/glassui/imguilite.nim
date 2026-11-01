@@ -20,7 +20,7 @@ const
 {.compile: vendorDir / "bridge.cpp".}
 # -flto-partition=none: with the release build's -flto -Os, gcc 11 hits an internal compiler error in imgui.cpp when
 # the link-time optimiser splits the program into partitions; as a single unit it links fine (no effect without -flto).
-{.passL: "-static-libstdc++ -static-libgcc -flto-partition=none -ld3d11 -ldxgi -ldwmapi -ld3dcompiler".}
+{.passL: "-static-libstdc++ -static-libgcc -flto-partition=none -ld3d11 -ldxgi -ldwmapi -ld3dcompiler -lole32 -lwindowscodecs".}
 
 type Bridge* = distinct pointer
 
@@ -49,6 +49,18 @@ proc br_headline(content: cstring, wrap: cfloat, muted: cint) {.importc, cdecl.}
 proc br_headline_height(content: cstring, wrap: cfloat): cfloat {.importc, cdecl.}
 proc br_selectable(id: cstring, w, h: cfloat): cint {.importc, cdecl.}
 proc br_item_mouse_x(): cfloat {.importc, cdecl.}
+proc br_item_right_clicked(): cint {.importc, cdecl.}
+proc br_item_link(): cint {.importc, cdecl.}
+proc br_texture_create(data: pointer, len, maxW: cint, w, h: ptr cint, hash: ptr uint64): pointer {.importc, cdecl.}
+proc br_texture_free(texture: pointer) {.importc, cdecl.}
+proc br_image(texture: pointer, w, h: cfloat) {.importc, cdecl.}
+proc br_item_double_clicked(): cint {.importc, cdecl.}
+proc br_text_muted_wrapped(s: cstring, wrap: cfloat) {.importc, cdecl.}
+proc br_text_height(s: cstring, wrap: cfloat): cfloat {.importc, cdecl.}
+proc br_popup_open(id: cstring) {.importc, cdecl.}
+proc br_popup_begin(id: cstring): cint {.importc, cdecl.}
+proc br_popup_item(label: cstring): cint {.importc, cdecl.}
+proc br_popup_end() {.importc, cdecl.}
 proc br_text_scaled(content: cstring, scale: cfloat, bold: cint) {.importc, cdecl.}
 proc br_icon(content: cstring, scale: cfloat) {.importc, cdecl.}
 proc br_text_colored(content: cstring, rgb: cint) {.importc, cdecl.}
@@ -110,11 +122,48 @@ proc textMuted*(content: string) = br_text_muted(content.cstring)
 proc textStatus*(content: string, ok: bool, wrapWidth: float32) = br_text_status(content.cstring, cint(ok), wrapWidth)
   ## A result line: green when `ok`, red otherwise.
 proc textWrapped*(content: string, wrapWidth: float32) = br_text_wrapped(content.cstring, wrapWidth)
+proc textMutedWrapped*(content: string, wrapWidth: float32) = br_text_muted_wrapped(content.cstring, wrapWidth)
+proc textHeight*(content: string, wrapWidth: float32): float32 = br_text_height(content.cstring, wrapWidth)   ## of `textWrapped`
 proc headline*(content: string, wrapWidth: float32, muted = false) = br_headline(content.cstring, wrapWidth, cint(muted))
   ## Bold, larger text (read items: muted).
 proc headlineHeight*(content: string, wrapWidth: float32): float32 = br_headline_height(content.cstring, wrapWidth)
 proc selectable*(id: string, w, h: float32): bool = br_selectable(id.cstring, w, h) != 0
 proc itemMouseX*(): float32 = br_item_mouse_x()   ## mouse x from the left edge of the last item
+proc itemRightClicked*(): bool = br_item_right_clicked() != 0   ## the last item got a right click (context menu)
+proc itemLink*(): bool = br_item_link() != 0   ## the last item acts as a link: hand cursor on hover, true when clicked
+
+type Texture* = object
+  ## A picture on the GPU of one dialog (ImGui::Image). `handle` nil = none.
+  handle*: pointer
+  width*, height*: int
+  hash*: uint64            ## average hash (8 x 8 grey): copies of one picture in other sizes differ in a few bits
+
+proc createTexture*(bytes: string, maxWidth: int): Texture =
+  ## Decodes an image file's bytes (WIC: JPEG, PNG, GIF, BMP, ...) into a texture of the dialog whose frame is being
+  ## built (call inside its draw proc), scaled down to at most `maxWidth`. handle = nil when they are no image.
+  if bytes.len == 0: return
+  var w, h: cint
+  result.handle = br_texture_create(unsafeAddr bytes[0], cint(bytes.len), cint(maxWidth), addr w, addr h, addr result.hash)
+  if result.handle != nil: (result.width = int(w); result.height = int(h))
+
+proc samePicture*(a, b: Texture): bool =
+  ## The two textures show the same picture (possibly scaled or recompressed): at most 6 of 64 hash bits differ.
+  if a.hash == 0 or b.hash == 0: return false   # no hash (or a blank picture): nothing to compare
+  var diff = a.hash xor b.hash
+  var bits = 0
+  while diff != 0:
+    diff = diff and (diff - 1); inc bits
+  bits <= 6
+
+proc free*(texture: var Texture) =
+  br_texture_free(texture.handle); texture.handle = nil
+
+proc image*(texture: Texture, w, h: float32) = br_image(texture.handle, w, h)   ## at the cursor, rounded corners
+proc itemDoubleClicked*(): bool = br_item_double_clicked() != 0   ## the last item got a left double click
+proc openPopup*(id: string) = br_popup_open(id.cstring)   ## opens the context menu `id` at the mouse (same ID level as beginPopup)
+proc beginPopup*(id: string): bool = br_popup_begin(id.cstring) != 0   ## draw its items and call `endPopup` when true
+proc popupItem*(label: string): bool = br_popup_item(label.cstring) != 0   ## true when clicked (the menu closes)
+proc endPopup*() = br_popup_end()
 proc textScaled*(content: string, scale: float32, bold = false) = br_text_scaled(content.cstring, scale, cint(bold))   ## normal text, `scale` x normal size; `bold` fakes bold without changing the width
 proc icon*(glyph: string, scale: float32 = 1) = br_icon(glyph.cstring, scale)   ## segmdl2 glyph at the visual size of text of that scale
 proc textColored*(content: string, rgb: int) = br_text_colored(content.cstring, rgb.cint)   ## normal text in 0xRRGGBB

@@ -122,6 +122,8 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
       let action = dialog.later
       dialog.later = nil
       action()
+      if dialog.closing:   # the action asked to close (OK after a blocking check): no later paint would do it
+        closeNow(dialog); return 0
       requestFrames(dialog)
     elif dialog.framesLeft > 0:
       dec dialog.framesLeft
