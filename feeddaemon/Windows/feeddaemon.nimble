@@ -17,4 +17,4 @@ task build, "Release build, optimised for speed (feed parsing is about twice as 
 task test, "End-to-end test: run the daemon in console mode and talk to it over the pipe":
   exec "nim c -d:debug --hints:off --app:console -o:tests/test_pipe.exe tests/test_pipe.nim"
   exec "nim c -d:release --hints:off --app:console -o:feeddaemon.exe src/feeddaemon.nim"
-  exec "tests/test_pipe.exe"
+  exec r"tests\test_pipe.exe"  # cmd.exe reads "tests/..." as the command "tests" with a /switch
