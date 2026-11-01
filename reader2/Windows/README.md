@@ -29,6 +29,18 @@ forms and scripts dropped, link lists dropped); the selected story and the next 
 and page text is shown. Results are cached in the `fulltext` table (`""` = nothing readable, not fetched again; network
 errors are retried at the next selection). JavaScript-only pages give no text, `o` opens them in the browser.
 
+## Layouts
+
+| Layout | Columns |
+|---|---|
+| Drei Spalten (default) | SOURCES, STORIES, READ |
+| Titelliste | SOURCES and a wide title list; a click or `Enter` opens the story in place of the list, `Backspace` or the button returns, `j k` step through the stories while reading |
+| Magazin | SOURCES, cards (thumbnail = the story's first article picture, age, source, title, start of the feed text), READ; pages and thumbnails are loaded only for the cards in view, thumbnails at 320 px |
+
+Font and size apply to the whole main window (sources, lists, headline, strip; rows and columns grow with the size);
+the article text is laid out line by line in the chosen font (installed ones of Segoe UI, Georgia, Cambria, Calibri, Verdana,
+Constantia, Times New Roman, Consolas), size (12–28 px) and line spacing (100–220 %).
+
 ## Keys
 
 `j k` story, `J K` previous/next feed or folder, `Space b` page down/up in the text, `o` open in browser, `m` read/unread,
@@ -51,9 +63,9 @@ directly, without a local `feeds.db`.
 |---|---|
 | Feeds | the feed list (add by address, rename, delete); deleted or switched-off feeds are removed with their stories on OK |
 | FeedDaemon | fetch itself / local FeedDaemon when it runs (default) / external FeedDaemon (address, token, ignore certificate errors, test connection) |
-| Darstellung | Bilder anzeigen (default on): the pictures of the article itself (`<article>`, else `<main>`, without author box, ads, sharing, related stories, asides) where they stand in the article text (pictures outside the text block, e.g. the lead image in the header, and all pictures when the feed text is shown: above the text), at most 6, copies in other sizes once |
+| Darstellung | Volltext von der Webseite laden, wenn der Feed keinen enthält (default on): the page is loaded for the text only when the feed text is a teaser (< 1200 characters), then the longer of both is shown; off = feed text only. Bilder anzeigen (default on, loads the page for its pictures in any case): the pictures of the article itself (`<article>`, else `<main>`, without author box, ads, sharing, related stories, asides) where they stand in the article text (pictures outside the text block, e.g. the lead image in the header, and all pictures when the feed text is shown: above the text), at most 6, copies in other sizes once; Layout: Drei Spalten / Titelliste / Magazin (see Layouts); Schrift, Größe and Zeilenabstand of the article text, with a live preview |
 
 ## Files
 
 `%APPDATA%\reader2\reader2.db` (feeds, stories, full-text cache) and `feedstate.json` (HTTP/backoff state per feed), `layout.txt` (window size and column widths),
-`settings.txt` (`key=value`: `feedDaemon=auto|never|remote`, `daemonUrl`, `daemonToken` DPAPI-encrypted, `daemonInsecure`, `showImages=1|0`).
+`settings.txt` (`key=value`: `feedDaemon=auto|never|remote`, `daemonUrl`, `daemonToken` DPAPI-encrypted, `daemonInsecure`, `showImages=1|0`, `pageText=1|0`, `layout=columns|titles|magazine`, `readingFont`, `readingSize`, `lineSpacing` in percent).

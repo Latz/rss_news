@@ -33,8 +33,20 @@ const
   Prefetch = 2             # stories after the selected one whose text is loaded ahead
   MaxImageWidth = 1000     # pictures are decoded at most this wide (the pane shows them at most at their own size)
   KeptTextures = 40        # decoded pictures kept before those of other stories are freed
+  ThumbDecodeWidth = 320   # magazine thumbnails are decoded this small (their own textures)
+  KeptThumbs = 120
+  FeedFullChars = 1200     # a feed text this long is the article itself; shorter ones are teasers (page text wanted)
+  CardH = 104'f32          # magazine: one card per story
+  ThumbW = 132'f32
+  ThumbH = 88'f32
   HeatRgb = 0xFF8C42          # SignalGrid's heat orange
   KeyHelp = "j/k story  J/K feed  space/b page  o open  m read  s star  u unread  r refresh  / search  g grid  , settings  Esc quit"
+
+var k = 1'f32   # text scale of the frame: the chosen size / 17 (tab Darstellung); distances grow with it
+
+proc px(v: float32): float32 = v * k
+proc rowH(): float32 = Row * k
+proc columnsY(): float32 = StripY + 28 * k
 
 type
   TreeRow = object
@@ -62,11 +74,18 @@ type
     textState: TextState
     requested: HashSet[int64]   # story ids queued for the text loader
     collapsed: HashSet[int64]   # folders closed by a double click (kept in layout.txt)
-    showImages: bool            # settings.txt showImages ("Bilder anzeigen")
+    look: LookSettings          # tab Darstellung: pictures, layout, reading font / size / line spacing
+    reading: bool               # layout Titelliste: the selected story is open in place of the list
     images: seq[string]         # picture addresses of the selected story
     textures: Table[string, Texture]
     noImage: HashSet[string]    # failed or too small: not loaded again
     imageRequested: HashSet[string]
+    fullWanted: HashSet[string]   # pictures asked for at reading size (not only as a thumbnail)
+    thumbs: Table[string, Texture]
+    thumbWanted: HashSet[string]
+    thumbsDrawn: HashSet[string]  # thumbnails on screen in the last frame (kept when thumbs are freed)
+    firstPicture: Table[int64, string]   # magazine: story id -> its first picture ("" = none)
+    teasers: Table[int64, string]
     selectedAt: float           # epochTime of the selection (the reading pane waits up to WaitSec)
     search: string              # fixed-capacity edit buffer
     focusSearch, scrollSel, toTop: bool
@@ -135,31 +154,45 @@ proc reload(r: Reader) =
 
 proc loadImages(r: Reader, urls: seq[string]) =
   ## Queues the pictures not loaded yet (only while pictures are shown).
-  if not r.showImages: return
+  if not r.look.showImages: return
   for url in urls:
+    r.fullWanted.incl url
     if url notin r.textures and url notin r.noImage and url notin r.imageRequested:
       r.imageRequested.incl url
       queueImage(r.dialog.hwnd, url)
+
+proc loadThumb(r: Reader, url: string) =
+  r.thumbWanted.incl url
+  if url notin r.thumbs and url notin r.noImage and url notin r.imageRequested:
+    r.imageRequested.incl url
+    queueImage(r.dialog.hwnd, url)
 
 proc setImages(r: Reader, urls: seq[string]) =
   ## The selected story's pictures.
   r.images = urls
   r.loadImages(urls)
 
-proc queue(r: Reader, i: int) =
-  ## Loads a story's page (text and picture list) and pictures ahead, so they are ready when it is shown.
+proc wantsPageText(r: Reader, feedText: string): bool =
+  ## The article page is loaded for its text: switched on (tab Darstellung) and the feed carries only a teaser.
+  r.look.pageText and feedText.len < FeedFullChars
+
+proc queue(r: Reader, i: int, pictures = true) =
+  ## Loads a story's page (text and picture list) and, with `pictures`, its pictures ahead, so they are ready when it
+  ## is shown.
   if i notin 0 ..< r.shown.len: return
   let id = r.shown[i].id
   let images = r.db.cachedImages(id)
-  r.loadImages(images.urls)
+  if pictures: r.loadImages(images.urls)
   if id in r.requested: return
   # a cached page is loaded again once when pictures are shown and its pictures were never collected
-  if r.db.cachedText(id).found and (not r.showImages or images.known): return
+  if r.db.cachedText(id).found and (not r.look.showImages or images.known): return
+  let body = r.db.storyBody(id)
+  if not r.look.showImages and not r.wantsPageText(body.text): return   # neither text nor pictures needed from the page
   r.requested.incl id
-  queueText(r.dialog.hwnd, id, r.db.storyBody(id).url)
+  queueText(r.dialog.hwnd, id, body.url)
 
 proc picturesPending(r: Reader): bool =
-  if r.showImages:
+  if r.look.showImages:
     for url in r.images:
       if url in r.imageRequested: return true
 
@@ -167,11 +200,23 @@ proc collectImages(r: Reader) =
   ## Inside the frame: a texture belongs to the window's GPU device.
   for loaded in pollImages():
     r.imageRequested.excl loaded.url
-    var texture = createTexture(loaded.bytes, MaxImageWidth)
-    if texture.handle != nil and texture.width >= 80 and texture.height >= 50: r.textures[loaded.url] = texture
-    else:
-      texture.free()   # icons and spacers are no pictures
-      r.noImage.incl loaded.url
+    if loaded.url in r.thumbWanted:
+      var thumb = createTexture(loaded.bytes, ThumbDecodeWidth)
+      if thumb.handle != nil and thumb.width >= 80 and thumb.height >= 50: r.thumbs[loaded.url] = thumb
+      else: thumb.free()
+    if loaded.url in r.fullWanted or loaded.url notin r.thumbWanted:
+      var texture = createTexture(loaded.bytes, MaxImageWidth)
+      if texture.handle != nil and texture.width >= 80 and texture.height >= 50: r.textures[loaded.url] = texture
+      else:
+        texture.free()   # icons and spacers are no pictures
+        r.noImage.incl loaded.url
+    elif loaded.url notin r.thumbs: r.noImage.incl loaded.url
+  if r.thumbs.len > KeptThumbs:
+    var gone: seq[string]
+    for url in r.thumbs.keys:
+      if url notin r.thumbsDrawn: gone.add url
+    for url in gone:
+      r.thumbs[url].free(); r.thumbs.del url
   if r.textures.len > KeptTextures:
     var gone: seq[string]
     for url in r.textures.keys:
@@ -186,7 +231,7 @@ proc select(r: Reader, i: int) =
   r.body = r.db.storyBody(id)
   let cached = r.db.cachedText(id)
   r.full = cached.text
-  r.textState = if cached.found: tsDone elif r.body.url.len > 0: tsLoading else: tsDone
+  r.textState = if not cached.found and r.body.url.len > 0 and r.wantsPageText(r.body.text): tsLoading else: tsDone
   r.images = r.db.cachedImages(id).urls   # the page's pictures arrive with its text when it is not cached yet
   r.selectedAt = epochTime()
   for k in 0 .. Prefetch: r.queue(i + k)   # also loads the pictures, the selected story's first
@@ -199,6 +244,7 @@ proc collectTexts(r: Reader) =
   for done in pollText():
     if done.error.len == 0:
       r.db.storeText(done.id, done.text, done.images)
+      r.firstPicture[done.id] = if done.images.len > 0: done.images[0] else: ""
       r.loadImages(done.images)   # a story loaded ahead: its pictures too
     else: r.requested.excl done.id   # errors are not cached: the next selection tries again
     if r.sel in 0 ..< r.shown.len and r.shown[r.sel].id == done.id:
@@ -258,12 +304,13 @@ proc linkConfig(r: Reader): LinkConfig =
              notify: proc (target: int, msg: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE))
 
 proc openSettings(r: Reader) =
-  showSettings(r.dialog.hwnd, r.db.feedRows(), r.daemon, r.showImages, proc (res: SettingsResult) =
-    if res.showImages != r.showImages:
-      try: saveShowImages(r.stateFile.parentDir, res.showImages)
+  showSettings(r.dialog.hwnd, r.db.feedRows(), r.daemon, r.look, proc (res: SettingsResult) =
+    if res.look != r.look:
+      try: saveLook(r.stateFile.parentDir, res.look)
       except CatchableError as e: r.status = "Settings not saved: " & e.msg
-      r.showImages = res.showImages
-      r.setImages(r.images)   # switched on: load the current story's pictures now
+      if res.look.layout != r.look.layout: r.reading = false
+      r.look = res.look
+      r.setImages(r.images)   # pictures switched on: load the current story's pictures now
     if res.feedsChanged:
       r.db.applyFeedRows(res.feeds)
       r.feedId = 0; r.folderId = 0; r.cellHour = 0; r.sel = -1   # the selected feed may be gone
@@ -284,7 +331,7 @@ proc openInBrowser(url: string) =
 proc pickSource(r: Reader, row: TreeRow) =
   r.feedId = if row.isFolder: 0 else: row.id
   r.folderId = if row.isFolder: row.id else: 0
-  r.cellHour = 0; r.search = toBuffer("", 256); r.sel = -1
+  r.cellHour = 0; r.search = toBuffer("", 256); r.sel = -1; r.reading = false
   r.reload()
 
 proc stepFeed(r: Reader, delta: int) =
@@ -302,8 +349,8 @@ proc handleKeys(r: Reader, pageH: float32) =
     of 'k': r.select(max(r.sel - 1, 0))
     of 'J': r.stepFeed(1)
     of 'K': r.stepFeed(-1)
-    of ' ': r.pageScroll = pageH - 3 * Row
-    of 'b': r.pageScroll = -(pageH - 3 * Row)
+    of ' ': r.pageScroll = pageH - 3 * rowH()
+    of 'b': r.pageScroll = -(pageH - 3 * rowH())
     of 'o': openInBrowser(r.body.url)
     of 'm':
       if r.sel >= 0:
@@ -317,6 +364,9 @@ proc handleKeys(r: Reader, pageH: float32) =
       if linkBuiltinActive(): r.startRefreshNow() else: linkRefresh()
     of '/': r.focusSearch = true
     of ',': r.openSettings()
+    of '\r':   # layout Titelliste: open the selected story in place of the list
+      if r.look.layout == lyTitles and r.sel >= 0: r.reading = true
+    of '\b': r.reading = false   # ... and back to the list
     of 'g':
       r.gridView = not r.gridView
       if r.gridView: r.heat = r.db.heat(getTime().toUnix())
@@ -328,20 +378,21 @@ proc drawStrip(r: Reader) =
     unread += f.unread
     if f.error.len > 0: inc failed
   cursor(16, StripY); textColored(now().format("HH:mm"), HeatRgb)
-  cursor(70, StripY); text($unread & " unread")
-  cursor(180, StripY); textMuted($r.feeds.len & " feeds")
+  cursor(px(70), StripY); text($unread & " unread")
+  cursor(px(180), StripY); textMuted($r.feeds.len & " feeds")
   if failed > 0:
-    cursor(260, StripY); textColored($failed & " failing", 0xE05A4F)
-  cursor(360, StripY); textMuted(if r.unreadOnly: "[UNREAD]" else: "[ALL]")
-  cursor(440, StripY); textColored(if r.gridView: "[GRID]" else: "[LIST]", HeatRgb)
-  cursor(520, StripY); itemWidth(260)
+    cursor(px(260), StripY); textColored($failed & " failing", 0xE05A4F)
+  cursor(px(360), StripY); textMuted(if r.unreadOnly: "[UNREAD]" else: "[ALL]")
+  cursor(px(440), StripY); textColored(if r.gridView: "[GRID]" else: "[LIST]", HeatRgb)
+  cursor(px(520), StripY); itemWidth(px(260))
   if r.focusSearch: focusNext(); r.focusSearch = false
   if input("##search", r.search):
     r.cellHour = 0; r.sel = -1; r.reload()
-  cursor(800, StripY); help(r.status)
   let (winW, _) = r.dialog.size
-  cursor(winW.float32 - 110, StripY - 6)
-  if button("Settings", 92, 26): r.openSettings()
+  let statusW = winW.float32 - px(110) - px(800) - 12   # up to the Settings button
+  cursor(px(800), StripY); help(cut(r.status, max(int(statusW / px(6.5)), 0)))
+  cursor(winW.float32 - px(110), StripY - 6)
+  if button("Settings", px(92), px(26)): r.openSettings()
 
 proc addFeedTo(r: Reader, folder: int64, url: string): string =
   ## The context menu's "Add feed": checked first (blocks up to 10 s), then stored, handed to the daemon and fetched.
@@ -383,30 +434,30 @@ proc drawSources(r: Reader, h: float32) =
   var pick = -1
   var toggle = 0'i64
   r.menuFolder = -1
-  if beginList("##sources", 14, ColumnsY, r.sourcesW, h):
+  if beginList("##sources", 14, columnsY(), r.sourcesW, h):
     cursor(4, 4)
-    if selectable("##all", r.sourcesW - 20, Row - 2): r.feedId = 0; r.folderId = 0; r.cellHour = 0; r.reload()
+    if selectable("##all", r.sourcesW - 20, rowH() - 2): r.feedId = 0; r.folderId = 0; r.cellHour = 0; r.reload()
     if itemRightClicked(): r.menuFolder = 0
-    cursor(10, 6); textScaled("ALL", 1, r.feedId == 0 and r.folderId == 0)
-    var y = 4 + Row
+    cursor(10, px(6)); textScaled("ALL", 1, r.feedId == 0 and r.folderId == 0)
+    var y = 4 + rowH()
     for i, row in r.tree:
-      let x = 10 + float32(min(row.depth, 6)) * 12
+      let x = 10 + float32(min(row.depth, 6)) * px(12)
       let on = (row.isFolder and row.id == r.folderId) or (not row.isFolder and row.id == r.feedId and r.folderId == 0)
       cursor(4, y)
-      if selectable("##t" & $i, r.sourcesW - 20, Row - 2): pick = i
+      if selectable("##t" & $i, r.sourcesW - 20, rowH() - 2): pick = i
       if itemRightClicked(): r.menuFolder = row.folderId
       if row.isFolder and itemDoubleClicked(): toggle = row.id
       if on: ensureVisible()
       if row.failed:
-        cursor(x - 7, y + 8); rect(4, 4, 0xE05A4F)
+        cursor(x - 7, y + px(8)); rect(4, 4, 0xE05A4F)
       if row.isFolder:
-        cursor(x, y + 5); icon(if row.id in r.collapsed: "\xEE\x9D\xAC" else: "\xEE\x9C\x8D", 0.6)   # segmdl2 ChevronRight / ChevronDown
-      cursor(if row.isFolder: x + 14 else: x, y + 2)
-      let label = cut(if row.isFolder: row.label.toUpper() else: row.label, int((r.sourcesW - 74) / 8) - min(row.depth, 6) * 2)
+        cursor(x, y + px(5)); icon(if row.id in r.collapsed: "\xEE\x9D\xAC" else: "\xEE\x9C\x8D", 0.6)   # segmdl2 ChevronRight / ChevronDown
+      cursor(if row.isFolder: x + px(14) else: x, y + px(2))
+      let label = cut(if row.isFolder: row.label.toUpper() else: row.label, int((r.sourcesW - px(74)) / px(8)) - min(row.depth, 6) * 2)
       if row.isFolder: textScaled(label, 0.85, on) elif row.unread > 0: textScaled(label, 1, on) else: textMuted(label)
       if row.unread > 0:
-        cursor(r.sourcesW - 50, y + 3); help($row.unread)
-      y += Row
+        cursor(r.sourcesW - px(50), y + px(3)); help($row.unread)
+      y += rowH()
   endCard()
   if pick >= 0: r.pickSource(r.tree[pick])
   if toggle != 0:   # double click on a folder: open / close it
@@ -418,26 +469,85 @@ proc drawStories(r: Reader, x, w, h: float32) =
   var pick = -1
   # one feed listed (not a search, which spans all feeds): its name in every row is noise
   let oneFeed = r.feedId != 0 and fromBuffer(r.search).strip().len == 0
-  if beginList("##stories", x, ColumnsY, w, h):
-    let titleX = if oneFeed: 52'f32 else: 180'f32
+  if beginList("##stories", x, columnsY(), w, h):
+    let titleX = if oneFeed: px(52) else: px(180)
     let wrap = max(w - 20 - titleX - 8, 60)   # headlines wrap; each row is as high as its headline
     var y = 4'f32
     for i, s in r.shown:
       let title = (if s.starred: "* " else: "") & s.title
-      let rowH = max(Row, textHeight(title, wrap) + 6)
+      let rowH = max(rowH(), textHeight(title, wrap) + 6)
       cursor(4, y)
       if selectable("##s" & $s.id, w - 20, rowH - 2): pick = i
       if i == r.sel:
         cursor(4, y); rect(3, rowH - 2, HeatRgb)
         if r.scrollSel: ensureVisible()
-      cursor(12, y + 2); textColored(age(s.published), ageColor(s.published))
+      cursor(12, y + px(2)); textColored(age(s.published), ageColor(s.published))
       if not oneFeed:
-        cursor(52, y + 3); help(cut(s.feedTitle, 16))
-      cursor(titleX, y + 2)
+        cursor(px(52), y + px(3)); help(cut(s.feedTitle, 16))
+      cursor(titleX, y + px(2))
       if s.read: textMutedWrapped(title, wrap) else: textWrapped(title, wrap)
       if i < r.shown.high:
         cursor(12, y + rowH - 1); rect(w - 36, 1, 0x7A828C, 0.25)   # thin divider between the headlines
       y += rowH
+    if r.shown.len == 0:
+      cursor(10, 6); textMuted("Nothing to show.")
+  endCard()
+  r.scrollSel = false
+  if pick >= 0:
+    r.select(pick)
+    if r.look.layout == lyTitles: r.reading = true
+
+proc firstPictureOf(r: Reader, id: int64): string =
+  ## Magazine thumbnail: the story's first picture once its page was loaded ("" before and when it has none).
+  if id notin r.firstPicture:
+    let cached = r.db.cachedImages(id)
+    if not cached.known: return ""
+    r.firstPicture[id] = if cached.urls.len > 0: cached.urls[0] else: ""
+  r.firstPicture[id]
+
+proc teaser(r: Reader, id: int64): string =
+  if id notin r.teasers:
+    r.teasers[id] = strutils.splitWhitespace(cutUtf8(r.db.storyBody(id).text, 600)).join(" ")
+  r.teasers[id]
+
+proc drawMagazine(r: Reader, x, w, h: float32) =
+  ## Layout Magazin: one card per story with thumbnail, age, source, title and the start of the feed text.
+  ## Pages and thumbnails are loaded for the cards in view only.
+  var pick = -1
+  r.thumbsDrawn.clear()
+  if beginList("##magazine", x, columnsY(), w, h):
+    for i, s in r.shown:
+      let y = 4 + float32(i) * px(CardH)
+      cursor(4, y)
+      if selectable("##m" & $s.id, w - 20, px(CardH) - 4): pick = i
+      if i == r.sel:
+        cursor(4, y); rect(3, px(CardH) - 4, HeatRgb)
+        if r.scrollSel: ensureVisible()
+      if not itemVisible(): continue   # out of view: nothing to draw or load
+      var tx = 14'f32
+      if r.look.showImages:
+        r.queue(i, pictures = false)   # the page tells which pictures the story has
+        let picture = r.firstPictureOf(s.id)
+        if picture.len > 0:
+          cursor(14, y + 6)
+          if picture in r.thumbs:
+            r.thumbs[picture].imageCover(ThumbW, px(ThumbH)); r.thumbsDrawn.incl picture
+          else:
+            rect(ThumbW, px(ThumbH), 0x7A828C, 0.08)   # its place is kept while it loads, so nothing moves
+            if picture notin r.noImage: r.loadThumb(picture)
+          tx = 14 + px(ThumbW) + 12
+      let textW = max(w - 20 - tx - 10, 60)
+      let perLine = max(int(textW / px(7.5)), 10)
+      cursor(tx, y + px(4)); textColored(age(s.published), ageColor(s.published))
+      cursor(tx + px(40), y + px(5)); help(cut(s.feedTitle, 40))
+      cursor(tx, y + px(24))
+      let title = cut((if s.starred: "* " else: "") & s.title, perLine * 2)
+      if s.read: textMutedWrapped(title, textW) else: textWrapped(title, textW)
+      let titleH = textHeight(title, textW)
+      if titleH < px(40):   # room for the start of the text below a one-line title
+        cursor(tx, y + px(28) + titleH); help(cut(r.teaser(s.id), perLine * 2), textW)
+      if i < r.shown.high:
+        cursor(12, y + px(CardH) - 2); rect(w - 36, 1, 0x7A828C, 0.25)
     if r.shown.len == 0:
       cursor(10, 6); textMuted("Nothing to show.")
   endCard()
@@ -455,19 +565,34 @@ proc drawPicture(r: Reader, url: string, w: float32, drawn: var seq[Texture]) =
   let shownW = min(w - 40, t.width.float32)
   text(" "); t.image(shownW, shownW * t.height.float32 / t.width.float32)
 
-proc drawRead(r: Reader, x, w, h: float32) =
-  if beginList("##read", x, ColumnsY, w, h):
+proc readingFace(r: Reader): pointer =
+  ## The font of the tab Darstellung; nil = Segoe UI, the normal font with its fall-backs (CJK, icons).
+  if r.look.font == ReadingFonts[0][0]: nil else: font(fontFile(r.look.font))
+
+proc bodyText(r: Reader, content: string, wrap: float32) =
+  ## The article text, also in the line spacing of the tab Darstellung.
+  textFlow(content, wrap, r.readingFace(), r.look.fontSize.float32, r.look.lineSpacing.float32 / 100)
+
+proc drawRead(r: Reader, x, w, h: float32, back = false) =
+  ## `back`: layout Titelliste, the story stands in place of the list; a button (and Backspace) returns to it.
+  if beginList("##read", x, columnsY(), w, h):
     if r.toTop: scrollTo(0); r.toTop = false
     if r.pageScroll != 0: scrollBy(r.pageScroll); r.pageScroll = 0
+    if back:
+      cursor(12, 8)
+      if button("< Back to the list", px(170), px(26)): r.reading = false
     if r.sel < 0:
       cursor(12, 10); textMuted("Select a story (j/k).")
     else:
       let s = r.shown[r.sel]
-      let content = if r.full.len > r.body.text.len: r.full else: r.body.text   # some feeds carry more than the page extraction finds
+      let pageText = r.wantsPageText(r.body.text)
+      # the longer of feed and page text (some feeds carry more than the page extraction finds); the feed's alone when
+      # its text is complete or page text is switched off
+      let content = if pageText and r.full.len > r.body.text.len: r.full else: r.body.text
       let words = strutils.splitWhitespace(content).len
       var host = ""
       try: host = parseUri(r.body.url).hostname except CatchableError: discard
-      cursor(12, 8); headline(r.body.title, w - 40)
+      cursor(12, if back: px(44) else: 8'f32); headline(r.body.title, w - 40)
       if itemLink(): openInBrowser(r.body.url)   # the headline opens the article page, like `o`
       var meta = s.feedTitle
       if r.body.author.len > 0: meta.add "  ·  " & r.body.author
@@ -476,7 +601,7 @@ proc drawRead(r: Reader, x, w, h: float32) =
       help(meta, w - 40)
       let shown = cutUtf8(content, MaxReadBytes)
       var drawn: seq[Texture]
-      if r.showImages:   # pictures without a place in the text (above the text block, or the feed text is shown) first
+      if r.look.showImages:   # pictures without a place in the text (above the text block, or the feed text is shown) first
         for url in r.images:
           if ImageMarker & url notin shown: r.drawPicture(url, w, drawn)
       # the text waits (at most WaitSec) for the full text and the pictures, so nothing moves once it is shown
@@ -489,7 +614,7 @@ proc drawRead(r: Reader, x, w, h: float32) =
       case r.textState
       of tsLoading: textColored("loading full text ...", HeatRgb)
       of tsDone:
-        if r.full.len == 0 and r.body.url.len > 0: textMuted("no full text found, feed text below (o opens the page)")
+        if pageText and r.full.len == 0 and r.body.url.len > 0: textMuted("no full text found, feed text below (o opens the page)")
       of tsNone: discard
       text(" ")
       var rest = shown   # the text, with each picture where the article has it
@@ -499,34 +624,34 @@ proc drawRead(r: Reader, x, w, h: float32) =
         var stop = rest.find('\n', at)
         if stop < 0: stop = rest.len
         let before = rest[0 ..< at].strip()
-        if before.len > 0: textWrapped(before, w - 40)
-        if r.showImages: r.drawPicture(rest[at + ImageMarker.len ..< stop], w, drawn)
+        if before.len > 0: r.bodyText(before, w - 40)
+        if r.look.showImages: r.drawPicture(rest[at + ImageMarker.len ..< stop], w, drawn)
         rest = rest[stop .. ^1]
-      textWrapped(rest.strip(), w - 40)
+      r.bodyText(rest.strip(), w - 40)
       text(" ")
   endCard()
 
 proc drawGrid(r: Reader, x, w, h: float32) =
-  const LabelW = 190'f32
+  let LabelW = px(190)
   let cw = (w - LabelW - 30) / grid.Hours.float32
   var pick: tuple[feed, hour: int64]
-  if beginList("##grid", x, ColumnsY, w, h):
+  if beginList("##grid", x, columnsY(), w, h):
     for col in countup(0, grid.Hours - 1, 6):   # hour labels every 6 hours, oldest left
       cursor(LabelW + float32(col) * cw, 4)
       help(fromUnix((r.heat.firstHour + col) * 3600).local.format("HH") & "h")
-    var y = 4 + Row
+    var y = 4 + rowH()
     for f in r.feeds:
       let counts = r.heat.counts.getOrDefault(f.id)
       cursor(4, y)
-      if selectable("##g" & $f.id, w - 20, Row - 2):
+      if selectable("##g" & $f.id, w - 20, rowH() - 2):
         let col = int((itemMouseX() - LabelW + 4) / cw)
         if col in 0 ..< grid.Hours and counts[col] > 0: pick = (f.id, r.heat.firstHour + col)
-      cursor(10, y + 3); help(cut(f.title, 24))
+      cursor(10, y + px(3)); help(cut(f.title, 24))
       for col in 0 ..< grid.Hours:
         cursor(LabelW + float32(col) * cw, y + 2)
         let level = r.heat.level(counts[col])
-        rect(cw - 1, Row - 6, HeatRgb, if level > 0: level else: 0.06)
-      y += Row
+        rect(cw - 1, rowH() - 6, HeatRgb, if level > 0: level else: 0.06)
+      y += rowH()
   endCard()
   if pick.feed != 0:
     r.feedId = pick.feed; r.folderId = 0; r.cellHour = pick.hour; r.gridView = false
@@ -539,24 +664,32 @@ proc draw(r: Reader) =
   elif linkBuiltinActive() and epochTime() - r.lastRefresh > AutoRefreshSec: r.startRefreshNow(manual = false)
   r.collectTexts()
   r.collectImages()
+  k = r.look.fontSize.float32 / 17   # the main window follows the font and size of the tab Darstellung
+  pushFont(r.readingFace(), r.look.fontSize.float32)
   let (winW, winH) = r.dialog.size
   let width = winW.float32
-  let h = winH.float32 - ColumnsY - 32
+  let h = winH.float32 - columnsY() - px(32)
   r.handleKeys(h)
   r.drawStrip()
   r.drawSources(h)
   let x = 14 + r.sourcesW + Gap
+  let twoColumns = not r.gridView and r.look.layout != lyTitles   # list | reading pane, with a border between
   if r.gridView:
     r.drawGrid(x, width - x - 14, h)
+  elif r.look.layout == lyTitles:
+    if r.reading and r.sel >= 0: r.drawRead(x, width - x - 14, h, back = true)
+    else: r.drawStories(x, width - x - 14, h)
   else:
-    r.drawStories(x, r.storiesW, h)
+    if r.look.layout == lyMagazine: r.drawMagazine(x, r.storiesW, h) else: r.drawStories(x, r.storiesW, h)
     let rx = x + r.storiesW + Gap
     r.drawRead(rx, width - rx - 14, h)
   # column borders, drawn last so they sit on top; each column keeps at least MinColumn
-  r.sourcesW = clamp(r.sourcesW + splitter("##split1", x - Gap, ColumnsY, Gap, h), MinColumn, width - 28 - 2 * Gap - r.storiesW - MinColumn)
-  if not r.gridView:
-    r.storiesW = clamp(r.storiesW + splitter("##split2", x + r.storiesW, ColumnsY, Gap, h), MinColumn, width - x - 14 - Gap - MinColumn)
-  cursor(18, winH.float32 - 26); help(KeyHelp)
+  let rightOfSources = if twoColumns: r.storiesW + Gap + MinColumn else: MinColumn
+  r.sourcesW = clamp(r.sourcesW + splitter("##split1", x - Gap, columnsY(), Gap, h), MinColumn, width - 28 - Gap - rightOfSources)
+  if twoColumns:
+    r.storiesW = clamp(r.storiesW + splitter("##split2", x + r.storiesW, columnsY(), Gap, h), MinColumn, width - x - 14 - Gap - MinColumn)
+  cursor(18, winH.float32 - px(26)); help(if r.look.layout == lyTitles: KeyHelp & "  Enter open  Backspace list" else: KeyHelp)
+  popFont()
 
 proc layoutFile(r: Reader): string = r.stateFile.parentDir / "layout.txt"
 
@@ -583,7 +716,7 @@ proc openMainWindow*(db: PDb, stateFile: string, onClosed: proc ()) =
   let r = Reader(db: db, stateFile: stateFile, search: toBuffer("", 256), sel: -1, status: "Ready")
   r.loadLayout()
   r.daemon = loadDaemonSettings(stateFile.parentDir)
-  r.showImages = loadShowImages(stateFile.parentDir)
+  r.look = loadLook(stateFile.parentDir)
   r.reload()
   r.dialog = openGlassDialog(0, "reader2", r.winW, r.winH, 30, false, proc (d: GlassDialog) = r.draw(),
                              proc () = r.saveLayout(); stopLink(); onClosed())

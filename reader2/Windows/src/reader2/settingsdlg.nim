@@ -17,7 +17,7 @@ type SettingsResult* = object
   feeds*: seq[FeedRow]
   feedsChanged*: bool
   daemon*: DaemonSettings
-  showImages*: bool
+  look*: LookSettings
 
 var
   gWindow: SettingsWindow
@@ -25,7 +25,9 @@ var
   gMode: int                    # 0 own fetching, 1 local daemon, 2 external daemon (= ord of the radio buttons)
   gUrl, gToken: string          # fixed-size edit buffers
   gInsecure, gTokenShown, gTestOk: bool
-  gShowImages: bool
+  gLook: LookSettings
+  gFonts: seq[string]           # installed reading fonts (combo items)
+  gFontIndex, gLayout: int
   gTest: string
 
 proc chosen(): DaemonSettings =
@@ -70,12 +72,34 @@ proc drawDaemonTab(dialog: GlassDialog) =
 
 proc drawLookTab(dialog: GlassDialog) =
   let w = Width.float32 - 28
-  if beginCard("##look", 14, ContentY, w, Height.float32 - ContentY - 78):
-    cursor(14, 14); discard checkbox("Bilder anzeigen", gShowImages)
-    cursor(40, 42); help("Pictures of the story (feed and article page) above the text in the reading pane.", w - 60)
+  let h = Height.float32 - ContentY - 78
+  if beginCard("##look", 14, ContentY, w, h):
+    cursor(14, 14); discard checkbox("Bilder anzeigen", gLook.showImages)
+    cursor(14, 44); discard checkbox("Volltext von der Webseite laden, wenn der Feed keinen enthält", gLook.pageText)
+    cursor(14, 82); text("Layout")
+    cursor(FieldX, 80); discard radio("Drei Spalten##ly0", gLayout, 0)
+    cursor(FieldX + 150, 80); discard radio("Titelliste##ly1", gLayout, 1)
+    cursor(FieldX + 280, 80); discard radio("Magazin##ly2", gLayout, 2)
+    cursor(FieldX, 108)
+    help(["Quellen | Titel | Artikel", "Breite Titelliste, ein Artikel öffnet sich an ihrer Stelle (Enter, Rücktaste zurück)",
+          "Karten mit Bild, Titel und Anriss | Artikel"][gLayout], w - FieldX - 14)
+    cursor(14, 144); text("Schrift")
+    cursor(FieldX, 140); itemWidth(220); discard combo("##font", gFonts, gFontIndex)
+    cursor(14, 180); text("Größe")
+    cursor(FieldX, 176); itemWidth(120); discard spin("##size", gLook.fontSize, FontSizes.a, FontSizes.b)
+    cursor(FieldX + 130, 180); help("px")
+    cursor(14, 216); text("Zeilenabstand")
+    cursor(FieldX, 212); itemWidth(220); discard slider("##spacing", gLook.lineSpacing, LineSpacings.a, LineSpacings.b)
+    # a live sample in the chosen font, size and line spacing
+    let font = font(fontFile(if gFontIndex in 0 ..< gFonts.len: gFonts[gFontIndex] else: ""))
+    cursor(14, 256); help("Vorschau")
+    cursor(14, 278)
+    textFlow("Franz jagt im komplett verwahrlosten Taxi quer durch Bayern. Lesbarkeit hängt an Schrift, Größe " &
+             "und Zeilenabstand – so sieht ein Absatz im Artikel aus.", w - 28, font, gLook.fontSize.float32,
+             gLook.lineSpacing.float32 / 100)
   endCard()
 
-proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, showImages: bool,
+proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult)) =
   ## Non-blocking (modal for the main window); `onOk` gets everything when the user accepts, Cancel changes nothing.
   if gOpen:
@@ -85,7 +109,10 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, sho
   gMode = [1, 0, 2][ord(daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   gUrl = toBuffer(daemon.url, 512); gToken = toBuffer(daemon.token, 512)
   gInsecure = daemon.insecure; gTokenShown = false; gTest = ""
-  gShowImages = showImages
+  gLook = look
+  gLayout = ord(look.layout)
+  gFonts = availableFonts()
+  gFontIndex = max(gFonts.find(look.font), 0)
   var spec = initSettingsSpec("Settings", Width, Height)
   spec.blocksOwner = true
   spec.feeds = feeds
@@ -97,7 +124,10 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, sho
   spec.onOk = proc (rows: seq[FeedRow], changed: bool): string =
     let d = chosen()
     if d.setting == dsRemote and d.url.len == 0: return "Enter the address of the external FeedDaemon (tab “FeedDaemon”)."
-    onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, showImages: gShowImages))
+    var look = gLook
+    look.layout = Layout(gLayout)
+    if gFontIndex in 0 ..< gFonts.len: look.font = gFonts[gFontIndex]
+    onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, look: look))
     ""
   spec.onClosed = proc (accepted: bool) = gOpen = false
   gWindow = openSettingsWindow(owner, spec)

@@ -1,4 +1,4 @@
-import std/[os, tables]
+import std/[os, tables, strutils]
 import unittest2
 import feedcore/feedrules
 import feedbackend
@@ -18,6 +18,19 @@ suite "settings":
     check back == DaemonSettings(setting: dsRemote, url: "http://server:8765", token: "secret", insecure: true)
     check readSettings(dir)["future"] == "1"
     check readSettings(dir)["daemonToken"] != "secret"
+
+  test "look: defaults, round trip, broken values fall back, out-of-range values clamped":
+    writeFile(dir / "settings.txt", "showImages=0\n")
+    var look = loadLook(dir)
+    check not look.showImages and look.pageText and look.layout == lyColumns and look.font == "Segoe UI" and look.fontSize == 17
+    look = LookSettings(showImages: true, pageText: false, layout: lyMagazine, font: "Georgia", fontSize: 20, lineSpacing: 160)
+    saveLook(dir, look)
+    check loadLook(dir) == look
+    writeFile(dir / "settings.txt", "layout=cards\nreadingFont=Comic\nreadingSize=x\nlineSpacing=900\n")
+    check loadLook(dir) == LookSettings(showImages: true, pageText: true, layout: lyColumns, font: "Segoe UI", fontSize: 17,
+                                        lineSpacing: LineSpacings.b)
+    check fontFile("Georgia").endsWith("georgia.ttf") and fontFile("nope").endsWith("segoeui.ttf")
+    check "Segoe UI" in availableFonts()
 
   test "feed rows: added, renamed, deleted or switched off feeds removed":
     let path = dir / "r.db"
