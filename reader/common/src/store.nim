@@ -58,6 +58,12 @@ const Migrations = [
                                  UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id)
       SELECT id FROM sub);
   END;
+  """,
+  # The feed's own picture of a story (enclosure / media:* / first <img>, http(s) only) and a smaller variant of it
+  # for thumbnails ('' = use image_url): thumbnails without loading the page.
+  """
+  ALTER TABLE story ADD COLUMN image_url TEXT NOT NULL DEFAULT '';
+  ALTER TABLE story ADD COLUMN thumb_url TEXT NOT NULL DEFAULT '';
   """]
 
 proc schemaVersion*(db: PDb): int =

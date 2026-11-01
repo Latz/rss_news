@@ -9,14 +9,14 @@ suite "store":
 
   test "migrates a fresh database and is idempotent on reopen":
     var db = openStore(path)
-    check schemaVersion(db) == 3
+    check schemaVersion(db) == 4
     let folder = db.addFolder("News")
     let feed = db.addFeed("https://a.example/rss", "A", folder)
     check feed > 0
     close(db)
     db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 3
+    check schemaVersion(db) == 4
     check db.addFeed("https://a.example/rss") == feed   # same url, same id
 
   test "story is unique per feed and guid_key, and goes with its feed":

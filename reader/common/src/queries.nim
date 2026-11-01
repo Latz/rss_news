@@ -77,6 +77,20 @@ proc storyBody*(db: PDb, id: int64): StoryBody =
   st.bindInt(1, id)
   if st.step(): StoryBody(title: st.colText(0), author: st.colText(1), url: st.colText(2), text: st.colText(3)) else: StoryBody()
 
+proc storyImageUrl*(db: PDb, id: int64): string =
+  ## The feed's own picture of a story, "" if it had none (or was stored before pictures were kept).
+  let st = db.prepare("SELECT image_url FROM story WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, id)
+  if st.step(): st.colText(0) else: ""
+
+proc storyThumbUrl*(db: PDb, id: int64): string =
+  ## The feed's picture of a story for a thumbnail: its smaller variant when the feed offers one, "" if none.
+  let st = db.prepare("SELECT CASE WHEN thumb_url <> '' THEN thumb_url ELSE image_url END FROM story WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, id)
+  if st.step(): st.colText(0) else: ""
+
 proc setRead*(db: PDb, id: int64, read = true) =
   let st = db.prepare("UPDATE story SET read = ?2 WHERE id = ?1")
   defer: finalize(st)

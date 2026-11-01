@@ -5,9 +5,13 @@ import store
 
 proc ingestItems*(db: PDb, feedId: int64, feedUrl: string, items: openArray[FeedItem], now = getTime()): int =
   ## Inserts the items that are not stored yet and returns how many were new. One transaction per call.
-  let st = db.prepare("""INSERT OR IGNORE INTO story (feed_id, guid_key, title, author, url, published, html, text)
-    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)""")
-  defer: finalize(st)
+  let st = db.prepare("""INSERT OR IGNORE INTO story (feed_id, guid_key, title, author, url, published, html, text, image_url,
+    thumb_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)""")
+  # a story stored before pictures were kept gets them when the feed delivers it again; known ones stay
+  let fill = db.prepare("""UPDATE story SET image_url = CASE WHEN image_url = '' THEN ?3 ELSE image_url END,
+    thumb_url = CASE WHEN thumb_url = '' THEN ?4 ELSE thumb_url END
+    WHERE feed_id = ?1 AND guid_key = ?2 AND (image_url = '' OR thumb_url = '')""")
+  defer: finalize(st); finalize(fill)
   db.exec("BEGIN")
   try:
     for src in items:
@@ -20,9 +24,17 @@ proc ingestItems*(db: PDb, feedId: int64, feedUrl: string, items: openArray[Feed
       st.bindInt(6, (if item.publishedTime.toUnix() > 0: item.publishedTime else: now).toUnix())
       st.bindText(7, item.html)
       st.bindText(8, if item.body.len > 0: item.body else: item.summary)
+      let picture = httpLinkOnly(item.imageUrl)
+      let thumb = httpLinkOnly(item.thumbUrl)
+      st.bindText(9, picture); st.bindText(10, thumb)
       discard st.step()
-      result += db.changes()
+      let added = db.changes()
+      result += added
       st.reset()
+      if added == 0 and (picture.len > 0 or thumb.len > 0):
+        fill.bindInt(1, feedId); fill.bindText(2, itemKey(item)); fill.bindText(3, picture); fill.bindText(4, thumb)
+        discard fill.step()
+        fill.reset()
     db.exec("COMMIT")
   except CatchableError:
     db.exec("ROLLBACK")
