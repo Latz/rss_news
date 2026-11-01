@@ -60,6 +60,7 @@ type
     recentNew: seq[(float, int)]  # (Unix-Zeit, neue Artikel) je Abruf, fuer die Stundenanzeige
     lastError: string
     showDebug: bool
+    showHelp: bool
     visibleNodes: int
     hover: int
     fps: float
@@ -545,6 +546,7 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
     for k in input.keys:
       case k.vk
       of VK_F12: app.showDebug = not app.showDebug
+      of VK_F1, ord('H'): app.showHelp = not app.showHelp
       of ord('G'): app.setGlass(not app.cfg.glass, input.hwnd)
       of VK_SPACE:
         # Auto-Zoom auf den aktivsten Cluster; weiteres Leertaste-Druecken wandert
@@ -570,7 +572,8 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
       of ord('F'): app.togglePanel(pkFeeds)
       of ord('S'): app.ui.focus = fcSearch
       of VK_ESCAPE:
-        if app.ui.panel != pkNone:
+        if app.showHelp: app.showHelp = false
+        elif app.ui.panel != pkNone:
           if app.ui.panel == pkStory: app.endSelection(worker)
           app.ui.panel = pkNone
         elif app.searchApplied.len > 0: app.clearSearch(gfx)
@@ -588,6 +591,11 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
   # Hover (nicht ueber UI)
   app.hover = if app.ui.overUi(mx, my): -1
     else: nearestNode(app.graph, app.cam, mx, my, HoverRadiusDip)
+
+  # Die Hilfe schliesst mit dem ersten Klick (der Klick selbst bleibt wirkungslos)
+  if input.clicked and app.showHelp:
+    app.showHelp = false
+    input.clicked = false
 
   # Klicks: UI zuerst, dann Welt
   if input.clicked:
@@ -759,9 +767,18 @@ proc render(app: var AppState, gfx: Gfx, dwrite: DWrite, hud, small: Com,
   gfx.setColor(rgba(0, 0, 0, 0.35))
   gfx.fillRect(RectF(left: 12, top: TitleBarDip + 8, right: 628, bottom: TitleBarDip + 72))
   gfx.setColor(rgba(0.82, 0.74, 0.58))
-  gfx.drawText("Myzel-Reader", hud, RectF(left: 20, top: TitleBarDip + 12, right: 380, bottom: TitleBarDip + 40))
+  gfx.drawText("Myzel-Reader  ·  F1 Hilfe", hud, RectF(left: 20, top: TitleBarDip + 12, right: 380, bottom: TitleBarDip + 40))
   gfx.setColor(rgba(0.70, 0.66, 0.55))
   gfx.drawText(app.status, small, RectF(left: 20, top: TitleBarDip + 42, right: 620, bottom: TitleBarDip + 66))
+
+  # Leerer Graph: Hinweis mitten im Fenster, sonst wirkt der Start wie ein haengendes Fenster
+  if app.graph.nodes.len == 0 and app.searchApplied.len == 0:
+    gfx.setColor(rgba(0.82, 0.74, 0.58))
+    gfx.drawText(if app.haveSnapshot: "Keine Artikel im Zeitfenster" else: "Artikel werden geladen ...",
+      hud, RectF(left: max(20'f32, w / 2 - 150), top: h / 2 - 14, right: w - 20, bottom: h / 2 + 14))
+    gfx.setColor(rgba(0.70, 0.66, 0.55))
+    gfx.drawText("Feeds werden abgerufen, der Graph baut sich auf.", small,
+      RectF(left: max(20'f32, w / 2 - 150), top: h / 2 + 16, right: w - 20, bottom: h / 2 + 40))
 
   # Titelleiste mit Fensterknoepfen
   app.drawTitleBar(gfx, small, w,
@@ -812,6 +829,24 @@ proc render(app: var AppState, gfx: Gfx, dwrite: DWrite, hud, small: Com,
       gfx.setColor(rgba(0.90, 0.55, 0.50))
       gfx.drawText("Fehler: " & app.lastError, small,
         RectF(left: 20, top: TitleBarDip + 194, right: 384, bottom: TitleBarDip + 244))
+
+  if app.showHelp:
+    gfx.setColor(rgba(0.02, 0.03, 0.02, 0.92))
+    gfx.fillRect(RectF(left: w / 2 - 280, top: h / 2 - 170, right: w / 2 + 280, bottom: h / 2 + 170))
+    gfx.setColor(rgba(0.95, 0.90, 0.78))
+    gfx.drawText("So liest du die Nachrichten", hud, RectF(left: w / 2 - 260, top: h / 2 - 160, right: w / 2 + 260, bottom: h / 2 - 130))
+    gfx.setColor(rgba(0.82, 0.78, 0.66))
+    const helpLines = ["Jeder Punkt ist ein Artikel. Linien verbinden Artikel zum selben Thema.",
+      "Ein leuchtender Klumpen ist ein Thema mit vielen Artikeln: heller = aktueller.",
+      "Braun und blass: zu dem Thema kam lange nichts Neues.", "",
+      "1. Leertaste druecken: springt zum wichtigsten Thema, nochmal: zum naechsten.",
+      "2. Auf einen Punkt oder Klumpen klicken: Zusammenfassung und Link zum Artikel.",
+      "3. Mausrad zoomt, Maus halten und ziehen verschiebt, Home zeigt alles.", "",
+      "S: Suche   F: Feeds verwalten   F1: diese Hilfe wieder oeffnen",
+      "Klick oder Esc schliesst dieses Fenster."]
+    for i, line in helpLines:
+      gfx.drawText(line, small, RectF(left: w / 2 - 260, top: h / 2 - 120 + i.float32 * 27,
+        right: w / 2 + 260, bottom: h / 2 - 96 + i.float32 * 27))
 
   # Hinweis oder Fehler (auch ohne Debug-Overlay sichtbar)
   if app.time < app.toastUntil and app.toast.len > 0:
@@ -867,7 +902,7 @@ proc run() =
   let gfx = newGfx(cast[pointer](hwnd), input.widthPx, input.heightPx, input.dpi)
   defer: gfx.destroy()
 
-  var app = AppState(cfg: cfg, status: "Graph wird aufgebaut ...",
+  var app = AppState(cfg: cfg, showHelp: true, status: "Graph wird aufgebaut ...",
     labels: newLabelCache(), hover: -1, selectedIdx: -1, searchDirtyAt: -1,
     ui: newUi(gfx, dwrite))
   app.cam = initCamera(gfx.dipWidth, gfx.dipHeight)

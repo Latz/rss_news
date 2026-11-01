@@ -172,6 +172,12 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT
     let buttonsLeft = w - int32(3 * CaptionButtonDip * scale)
     if point.y < int32(TitleBarDip * scale) and point.x < buttonsLeft: return HTCAPTION
     return HTCLIENT
+  of WM_SETCURSOR:
+    # Waehrend des Verschiebens (Taste gehalten + Schwelle ueberschritten): Vierfachpfeil
+    if loWordSigned(lParam) == HTCLIENT and tracker.isDragging:
+      SetCursor(LoadCursorW(0, IDC_SIZEALL))
+      return 1
+    return DefWindowProcW(hwnd, msg, wParam, lParam)
   of WM_ERASEBKGND:
     return 1
   of WM_PAINT:

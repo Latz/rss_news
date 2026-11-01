@@ -151,7 +151,7 @@ proc drawLabels*(gfx: Gfx, dwrite: DWrite, fonts: LabelFonts, cache: LabelCache,
     for clusterIndex, cluster in g.clusters:
       if cluster.isFruit and cluster.rot < 0.85'f32: fruits.add clusterIndex
     fruits.sort(proc(left, second: int): int = cmp(g.clusters[second].members.len, g.clusters[left].members.len))
-    let cap = clamp(int(16 * cam.zoom), 6, 60)
+    let cap = clamp(int(10 * cam.zoom), 4, 30)
     var shown = 0
     for clusterIndex in fruits:
       if shown >= cap: break
@@ -185,7 +185,7 @@ proc drawLabels*(gfx: Gfx, dwrite: DWrite, fonts: LabelFonts, cache: LabelCache,
         0.5'f32 * recency
       cands.add (prio, i)
     cands.sort(proc(left, second: (float32, int)): int = cmp(second[0], left[0]))
-    let cap = min(MaxLabelsPerFrame, int(20 * cam.zoom * cam.zoom))
+    let cap = min(MaxLabelsPerFrame, int(10 * cam.zoom * cam.zoom))
     var shown = 0
     for (_, i) in cands:
       if shown >= cap: break

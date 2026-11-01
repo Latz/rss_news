@@ -211,6 +211,7 @@ var
   egoFrom: seq[EgoItem]              # ... and in the last frame before the transition
   egoAnimating = false
   listSel = -2                       # the selection the list was last scrolled to
+  autoPick = true                    # after the start the top row of the list is selected once
   collapseOn = true                  # zoomed out, a topic is one big node (key K); a click opens it
   fitZoom = 1'f32                    # the zoom of the last fit: the collapsed overview ends a bit beyond it
   blobs: seq[tuple[c: int, x, y, r: float32, n: int]]   # the collapsed topics of the last frame (screen coordinates)
@@ -1172,6 +1173,9 @@ proc drawEgo(now: int64) =
   let maxMentions = listMax
   listFit = rowsFit
   searchFirst = if rows.len > 0: int(rows[0]) else: -1
+  if autoPick and rows.len > 0:
+    autoPick = false
+    if selected < 0: select(int(rows[0]), record = false)
   if selected != listSel:
     listSel = selected
     if selected >= 0:
@@ -1945,30 +1949,6 @@ proc drawPanel() =
     y += 28
     break
   y += 6
-  drawT("RELATIONS", fSmall, x, y, w, 16, theme.faint)
-  y += 20
-  var rows: seq[(float32, int, int)]                              # weight, neighbour, edge
-  let now = getTime().toUnix
-  for ei in g.incident(selected):
-    let edge = g.edges[ei]
-    let wv = g.edgeWeight(edge, now)
-    if wv >= PruneTheta: rows.add (wv, edge.other(selected), ei)
-  rows.sort(proc(a, b: (float32, int, int)): int = cmp(b[0], a[0]))
-  if rows.len == 0: drawT("none above the threshold", fSmall, x, y, w, 16, theme.faint)
-  for k in 0 ..< min(rows.len, 9):
-    let (wv, j, ei) = rows[k]
-    let edge = g.edges[ei]
-    fill(rect(x, y + 5, 3, 11), 0, theme.rel[edge.kind])
-    var arrow = ""
-    if edge.dir != 0: arrow = (if (edge.dir == 1) == (int(edge.a) == selected): "→ " else: "← ")
-    drawT(arrow & clip(g.info[j].name, 26), fBody, x + 10, y, w - 70, 18, if shown[j]: theme.text else: theme.faint)
-    drawT(formatFloat(wv, ffDecimal, 1), fRight, x + w - 56, y, 56, 18, theme.faint)
-    hits.add Hit(r: rect(x, y, w, 20), kind: hkNode, idx: j)
-    y += 21
-  if rows.len > 9:
-    drawT("+ " & $(rows.len - 9) & " more", fSmall, x, y, w, 16, theme.faint)
-    y += 18
-  y += 10
   if detail.kind == umDetail and detail.srcTotal > 0:
     # the media spectrum: who reports on it, one stacked bar and the biggest outlets below it
     drawT("SOURCES · " & $detail.srcTotal & " articles", fSmall, x, y, w, 16, theme.faint)
