@@ -11,6 +11,7 @@
 #include <dxgi1_2.h>
 #include <wincodec.h>
 #include <string.h>
+#include <stdlib.h>
 #include <math.h>
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
@@ -555,20 +556,22 @@ static unsigned long long averageHash(IWICImagingFactory* factory, IWICBitmapSou
   return hash;
 }
 
-// A texture of the dialog whose frame is being built (call between begin and end, e.g. in the draw proc).
-// The image is scaled down to at most `maxW` pixels wide; `outHash` = its averageHash. Returns nullptr when the bytes
-// are not a readable image.
-void* br_texture_create(const unsigned char* data, int len, int maxW, int* outW, int* outH, unsigned long long* outHash) {
+// Decodes an image file's bytes (WIC: JPEG, PNG, GIF, BMP, ...) into BGRA pixels, scaled down to at most `maxW` wide.
+// Any thread (one WIC factory per thread, no dialog needed), so programs can decode on their download threads and
+// only upload on the UI thread (br_texture_from_pixels). Returns the pixels (malloc, free with br_pixels_free) or
+// nullptr when the bytes are not a readable image; `outHash` = averageHash of the picture.
+unsigned char* br_decode_image(const unsigned char* data, int len, int maxW, int* outW, int* outH,
+                               unsigned long long* outHash) {
   static const GUID clsidWic = {0xcacaf262, 0x9370, 0x4615, {0xa1, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a}};
   static const GUID iidWic = {0xec5ec8a9, 0xc395, 0x4314, {0x9c, 0x77, 0x54, 0xd7, 0xa9, 0x35, 0xff, 0x70}};
   static const GUID formatBgra = {0x6fddc324, 0x4e03, 0x4bfe, {0xb1, 0x85, 0x3d, 0x77, 0x76, 0x8d, 0xc9, 0x0f}};
-  static IWICImagingFactory* factory = nullptr;
-  if (!g_current || !data || len < 16) return nullptr;
+  static thread_local IWICImagingFactory* factory = nullptr;
+  if (!data || len < 16) return nullptr;
   if (!factory) {
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // S_FALSE / RPC_E_CHANGED_MODE: COM is already up, fine
+    CoInitializeEx(nullptr, COINIT_MULTITHREADED);   // S_FALSE / RPC_E_CHANGED_MODE: COM is already up, fine
     if (FAILED(CoCreateInstance(clsidWic, nullptr, CLSCTX_INPROC_SERVER, iidWic, (void**)&factory))) return nullptr;
   }
-  void* result = nullptr;
+  unsigned char* result = nullptr;
   IWICStream* stream = nullptr;
   IWICBitmapDecoder* decoder = nullptr;
   IWICBitmapFrameDecode* frame = nullptr;
@@ -589,23 +592,10 @@ void* br_texture_create(const unsigned char* data, int len, int maxW, int* outW,
     }
     if (FAILED(factory->CreateFormatConverter(&converter)) ||
         FAILED(converter->Initialize(source, formatBgra, WICBitmapDitherTypeNone, nullptr, 0.0, WICBitmapPaletteTypeCustom))) break;
-    std::string pixels((size_t)w * h * 4, '\0');
-    if (FAILED(converter->CopyPixels(nullptr, w * 4, (UINT)pixels.size(), (BYTE*)&pixels[0]))) break;
-    D3D11_TEXTURE2D_DESC desc = {};
-    desc.Width = w; desc.Height = h; desc.MipLevels = 1; desc.ArraySize = 1;
-    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
-    desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
-    D3D11_SUBRESOURCE_DATA init = {};
-    init.pSysMem = pixels.data(); init.SysMemPitch = w * 4;
-    ID3D11Texture2D* texture = nullptr;
-    if (FAILED(g_current->dev->CreateTexture2D(&desc, &init, &texture))) break;
-    ID3D11ShaderResourceView* view = nullptr;
-    D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc = {};
-    viewDesc.Format = desc.Format; viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; viewDesc.Texture2D.MipLevels = 1;
-    HRESULT made = g_current->dev->CreateShaderResourceView(texture, &viewDesc, &view);
-    texture->Release();   // the view keeps the texture alive
-    if (FAILED(made)) break;
-    result = view;
+    unsigned char* pixels = (unsigned char*)malloc((size_t)w * h * 4);
+    if (!pixels) break;
+    if (FAILED(converter->CopyPixels(nullptr, w * 4, w * h * 4, pixels))) { free(pixels); break; }
+    result = pixels;
     *outW = (int)w; *outH = (int)h;
     *outHash = averageHash(factory, frame);
   } while (false);
@@ -615,6 +605,28 @@ void* br_texture_create(const unsigned char* data, int len, int maxW, int* outW,
   if (decoder) decoder->Release();
   if (stream) stream->Release();
   return result;
+}
+
+void br_pixels_free(unsigned char* pixels) { free(pixels); }
+
+// A texture of the dialog whose frame is being built (call between begin and end, e.g. in the draw proc) from
+// `w` x `h` BGRA pixels; nullptr on failure.
+void* br_texture_from_pixels(const unsigned char* pixels, int w, int h) {
+  if (!g_current || !pixels || w <= 0 || h <= 0) return nullptr;
+  D3D11_TEXTURE2D_DESC desc = {};
+  desc.Width = (UINT)w; desc.Height = (UINT)h; desc.MipLevels = 1; desc.ArraySize = 1;
+  desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM; desc.SampleDesc.Count = 1;
+  desc.Usage = D3D11_USAGE_DEFAULT; desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+  D3D11_SUBRESOURCE_DATA init = {};
+  init.pSysMem = pixels; init.SysMemPitch = (UINT)w * 4;
+  ID3D11Texture2D* texture = nullptr;
+  if (FAILED(g_current->dev->CreateTexture2D(&desc, &init, &texture))) return nullptr;
+  ID3D11ShaderResourceView* view = nullptr;
+  D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc = {};
+  viewDesc.Format = desc.Format; viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D; viewDesc.Texture2D.MipLevels = 1;
+  HRESULT made = g_current->dev->CreateShaderResourceView(texture, &viewDesc, &view);
+  texture->Release();   // the view keeps the texture alive
+  return SUCCEEDED(made) ? view : nullptr;
 }
 
 void br_texture_free(void* texture) { if (texture) ((ID3D11ShaderResourceView*)texture)->Release(); }

@@ -20,7 +20,7 @@ const
 {.compile: vendorDir / "bridge.cpp".}
 # -flto-partition=none: with the release build's -flto -Os, gcc 11 hits an internal compiler error in imgui.cpp when
 # the link-time optimiser splits the program into partitions; as a single unit it links fine (no effect without -flto).
-{.passL: "-static-libstdc++ -static-libgcc -flto-partition=none -ld3d11 -ldxgi -ldwmapi -ld3dcompiler -lole32 -lwindowscodecs".}
+{.passL: "-static-libstdc++ -static-libgcc -flto-partition=none -ld3d11 -ldxgi -ldwmapi -ld3dcompiler -lole32 -lwindowscodecs -lgdi32".}
 
 type Bridge* = distinct pointer
 
@@ -58,7 +58,9 @@ proc br_item_visible(): cint {.importc, cdecl.}
 proc br_push_font(font: pointer, size: cfloat) {.importc, cdecl.}
 proc br_pop_font() {.importc, cdecl.}
 proc br_item_link(): cint {.importc, cdecl.}
-proc br_texture_create(data: pointer, len, maxW: cint, w, h: ptr cint, hash: ptr uint64): pointer {.importc, cdecl.}
+proc br_decode_image(data: pointer, len, maxW: cint, w, h: ptr cint, hash: ptr uint64): pointer {.importc, cdecl, gcsafe.}
+proc br_pixels_free(pixels: pointer) {.importc, cdecl, gcsafe.}
+proc br_texture_from_pixels(pixels: pointer, w, h: cint): pointer {.importc, cdecl.}
 proc br_texture_free(texture: pointer) {.importc, cdecl.}
 proc br_image(texture: pointer, w, h: cfloat) {.importc, cdecl.}
 proc br_item_double_clicked(): cint {.importc, cdecl.}
@@ -155,13 +157,33 @@ type Texture* = object
   width*, height*: int
   hash*: uint64            ## average hash (8 x 8 grey): copies of one picture in other sizes differ in a few bits
 
-proc createTexture*(bytes: string, maxWidth: int): Texture =
-  ## Decodes an image file's bytes (WIC: JPEG, PNG, GIF, BMP, ...) into a texture of the dialog whose frame is being
-  ## built (call inside its draw proc), scaled down to at most `maxWidth`. handle = nil when they are no image.
+type Pixels* = object
+  ## A decoded picture: `width` x `height` BGRA bytes in `data` ("" = the bytes were no readable image).
+  width*, height*: int
+  hash*: uint64            ## average hash, see Texture.hash
+  data*: string
+
+proc decodeImage*(bytes: string, maxWidth: int): Pixels {.gcsafe.} =
+  ## Decodes an image file's bytes (WIC: JPEG, PNG, GIF, BMP, ...), scaled down to at most `maxWidth`. Any thread:
+  ## decode on a download thread, then only `createTexture(pixels)` on the UI thread.
   if bytes.len == 0: return
   var w, h: cint
-  result.handle = br_texture_create(unsafeAddr bytes[0], cint(bytes.len), cint(maxWidth), addr w, addr h, addr result.hash)
-  if result.handle != nil: (result.width = int(w); result.height = int(h))
+  var hash: uint64
+  let pixels = br_decode_image(unsafeAddr bytes[0], cint(bytes.len), cint(maxWidth), addr w, addr h, addr hash)
+  if pixels == nil: return
+  result = Pixels(width: int(w), height: int(h), hash: hash, data: newString(int(w) * int(h) * 4))
+  copyMem(addr result.data[0], pixels, result.data.len)
+  br_pixels_free(pixels)
+
+proc createTexture*(pixels: Pixels): Texture =
+  ## A texture of the dialog whose frame is being built (call inside its draw proc); handle = nil for empty pixels.
+  if pixels.data.len == 0: return
+  result.handle = br_texture_from_pixels(unsafeAddr pixels.data[0], cint(pixels.width), cint(pixels.height))
+  if result.handle != nil: (result.width = pixels.width; result.height = pixels.height; result.hash = pixels.hash)
+
+proc createTexture*(bytes: string, maxWidth: int): Texture =
+  ## Decode and upload in one step, on the UI thread (inside the draw proc).
+  createTexture(decodeImage(bytes, maxWidth))
 
 proc samePicture*(a, b: Texture): bool =
   ## The two textures show the same picture (possibly scaled or recompressed): at most 6 of 64 hash bits differ.
