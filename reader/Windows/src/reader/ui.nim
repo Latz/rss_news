@@ -15,6 +15,7 @@ const
   ToolbarY = 52'f32
   ColumnsY = 96'f32
   FeedsW = 250'f32
+  FeedScale = 1.1'f32   # feed titles slightly larger than the normal text
   StoriesW = 390'f32
   Gap = 8'f32
   MaxBodyBytes = 30_000
@@ -187,16 +188,23 @@ proc drawFeeds(r: Reader, h: float32) =
         of 'f': r.folderId == row.id
         else: r.feedId == row.id
       let count = if row.unread > 0: " (" & $row.unread & ")" else: ""
-      var x = 6 + indent
-      if row.kind == 'f':
-        cursor(x, y)
-        if button((if row.id in r.open: "-" else: "+") & "##t" & $row.id, 22, 0): toggle = row.id
-        x += 26
+      let x = 6 + indent
+      let w = FeedsW - 24 - indent
+      let iconW = if row.kind == 'f': 28'f32 else: 0
       cursor(x, y)
-      let id = row.kind & $row.id
-      if button((if selected: "> " else: "") & cut(row.label, 26 - int(indent / 6)) & count & "##" & id, FeedsW - 24 - (x - 6), 0):
-        pickKind = row.kind; pickId = row.id
-      y += 32
+      if selectable("##f" & row.kind & $row.id, w, 30):
+        # one row for icon and title (shared hover); a click on the folder icon opens/closes instead of selecting
+        if itemMouseX() < iconW: toggle = row.id
+        else: pickKind = row.kind; pickId = row.id
+      if row.kind == 'f':
+        cursor(x + 7, y + 7)
+        icon(if row.id in r.open: "" else: "", FeedScale)   # Segoe MDL2: open / closed folder
+      cursor(x + iconW + 8, y + 5)
+      let label = cut(row.label, 24 - int(indent / 6))
+      textScaled(label, FeedScale, selected)
+      if count.len > 0:
+        cursor(x + w - 50, y + 5); textMuted(count)
+      y += 34
     if r.feeds.len == 0:
       cursor(10, y); textMuted("No feeds yet: add an address or import an OPML file.")
   endCard()
@@ -224,6 +232,8 @@ proc drawStories(r: Reader, h: float32) =
       y += rowH
     if r.shown.len == 0:
       cursor(10, y); textMuted("Nothing to show.")
+    else:
+      cursor(6, y + h - 40); text(" ")  # scroll room below the list: the last headline can reach the top
   endCard()
   if pick != 0:
     r.select(pick); r.reload()
