@@ -22,13 +22,16 @@ suite "settings":
   test "look: defaults, round trip, broken values fall back, out-of-range values clamped":
     writeFile(dir / "settings.txt", "showImages=0\n")
     var look = loadLook(dir)
-    check not look.showImages and look.pageText and look.layout == lyColumns and look.font == "Segoe UI" and look.fontSize == 17
-    look = LookSettings(showImages: true, pageText: false, layout: lyMagazine, font: "Georgia", fontSize: 20, lineSpacing: 160)
+    check not look.showImages and look.pageText and look.layout == lyColumns and look.fonts == [NormalFont, NormalFont, NormalFont]
+    look = LookSettings(showImages: true, pageText: false, layout: lyMagazine, lineSpacing: 160,
+                        fonts: [ColumnFont(font: "Verdana", size: 14), ColumnFont(font: "Calibri", size: 18),
+                                ColumnFont(font: "Georgia", size: 20)])
     saveLook(dir, look)
     check loadLook(dir) == look
-    writeFile(dir / "settings.txt", "layout=cards\nreadingFont=Comic\nreadingSize=x\nlineSpacing=900\n")
-    check loadLook(dir) == LookSettings(showImages: true, pageText: true, layout: lyColumns, font: "Segoe UI", fontSize: 17,
-                                        lineSpacing: LineSpacings.b)
+    check readSettings(dir)["storiesFont"] == "Calibri" and readSettings(dir)["readingSize"] == "20"
+    writeFile(dir / "settings.txt", "layout=cards\nreadingFont=Comic\nreadingSize=x\nsourcesSize=99\nlineSpacing=900\n")
+    check loadLook(dir) == LookSettings(showImages: true, pageText: true, layout: lyColumns, lineSpacing: LineSpacings.b,
+                                        fonts: [ColumnFont(font: "Segoe UI", size: FontSizes.b), NormalFont, NormalFont])
     check fontFile("Georgia").endsWith("georgia.ttf") and fontFile("nope").endsWith("segoeui.ttf")
     check "Segoe UI" in availableFonts()
 

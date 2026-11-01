@@ -31,10 +31,10 @@ const
   AutoRefreshSec = 15 * 60
   MaxReadBytes = 60_000
   Prefetch = 2             # stories after the selected one whose text is loaded ahead
-  MaxImageWidth = 1000     # pictures are decoded at most this wide (the pane shows them at most at their own size)
-  KeptTextures = 40        # decoded pictures kept before those of other stories are freed
-  ThumbDecodeWidth = 320   # magazine thumbnails are decoded this small (their own textures)
+  KeptTextureBytes = 256_000_000   # decoded reading-size pictures kept before those of other stories are freed
+  UploadsPerFrame = 6      # decoded pictures turned into textures per frame; the rest follow in the next frames
   KeptThumbs = 120
+  ReadingPriority = -10    # image queue: the selected story's pictures first, then the stories after it, then thumbnails
   FeedFullChars = 1200     # a feed text this long is the article itself; shorter ones are teasers (page text wanted)
   CardH = 104'f32          # magazine: one card per story
   ThumbW = 132'f32
@@ -42,11 +42,10 @@ const
   HeatRgb = 0xFF8C42          # SignalGrid's heat orange
   KeyHelp = "j/k story  J/K feed  space/b page  o open  m read  s star  u unread  r refresh  / search  g grid  , settings  Esc quit"
 
-var k = 1'f32   # text scale of the frame: the chosen size / 17 (tab Darstellung); distances grow with it
+var k = 1'f32   # text scale of the column being drawn: its size / 17 (tab Darstellung); distances grow with it
 
 proc px(v: float32): float32 = v * k
 proc rowH(): float32 = Row * k
-proc columnsY(): float32 = StripY + 28 * k
 
 type
   TreeRow = object
@@ -84,7 +83,12 @@ type
     thumbs: Table[string, Texture]
     thumbWanted: HashSet[string]
     thumbsDrawn: HashSet[string]  # thumbnails on screen in the last frame (kept when thumbs are freed)
-    firstPicture: Table[int64, string]   # magazine: story id -> its first picture ("" = none)
+    cardPictures: Table[int64, string]   # magazine: story id -> its thumbnail ("" = none)
+    cardUnknown: HashSet[int64]          # ... no feed picture, page not loaded yet (asked again when that changes)
+    headRequested: HashSet[int64]        # magazine cards whose page start (share image) was asked for
+    timingSince: float                   # READER2_TIMING: epochTime of the first magazine frame after a (re)load,
+                                         # -1 = list reloaded (clock starts with the next frame), 0 = measured
+    feedPicture: string                  # the selected story's own feed picture: lead image when the article has none
     teasers: Table[int64, string]
     selectedAt: float           # epochTime of the selection (the reading pane waits up to WaitSec)
     search: string              # fixed-capacity edit buffer
@@ -143,6 +147,8 @@ proc reloadCounts(r: Reader) =
 proc reload(r: Reader) =
   ## Re-reads feeds and the story list; the selected story stays selected when it is still in the list.
   r.reloadCounts()
+  r.cardPictures.clear(); r.cardUnknown.clear()   # a refresh may have brought feed pictures
+  r.timingSince = -1
   let keep = if r.sel in 0 ..< r.shown.len: r.shown[r.sel].id else: 0
   let query = fromBuffer(r.search).strip()
   r.shown = if query.len > 0: r.db.storiesByIds(r.db.searchStories(query, 300))
@@ -152,20 +158,32 @@ proc reload(r: Reader) =
   for i, s in r.shown:
     if s.id == keep: r.sel = i
 
-proc loadImages(r: Reader, urls: seq[string]) =
+proc logTiming(r: Reader, line: string) =
+  ## With the environment variable READER2_TIMING set: one line in timing.log next to the database (measurements).
+  if existsEnv("READER2_TIMING"):
+    try:
+      let log = open(r.stateFile.parentDir / "timing.log", fmAppend)
+      log.writeLine(now().format("yyyy-MM-dd HH:mm:ss") & "  " & line)
+      log.close()
+    except CatchableError: discard
+
+proc request(r: Reader, url: string, priority: int, thumbOnly: bool) =
+  ## Asks the image loader for `url` once; asked again, it only moves up in the queue.
+  let asked = url in r.imageRequested
+  r.imageRequested.incl url
+  queueImage(r.dialog.hwnd, url, priority, thumbOnly, onlyRaise = asked)
+
+proc loadImages(r: Reader, urls: seq[string], priority = ReadingPriority) =
   ## Queues the pictures not loaded yet (only while pictures are shown).
   if not r.look.showImages: return
   for url in urls:
     r.fullWanted.incl url
-    if url notin r.textures and url notin r.noImage and url notin r.imageRequested:
-      r.imageRequested.incl url
-      queueImage(r.dialog.hwnd, url)
+    if url notin r.textures and url notin r.noImage: r.request(url, priority, thumbOnly = false)
 
-proc loadThumb(r: Reader, url: string) =
+proc loadThumb(r: Reader, url: string, priority: int) =
+  ## A magazine thumbnail; 0 = in view, higher = further away. Dropped again when it scrolls far out (retainThumbs).
   r.thumbWanted.incl url
-  if url notin r.thumbs and url notin r.noImage and url notin r.imageRequested:
-    r.imageRequested.incl url
-    queueImage(r.dialog.hwnd, url)
+  if url notin r.thumbs and url notin r.noImage: r.request(url, priority, thumbOnly = true)
 
 proc setImages(r: Reader, urls: seq[string]) =
   ## The selected story's pictures.
@@ -176,51 +194,62 @@ proc wantsPageText(r: Reader, feedText: string): bool =
   ## The article page is loaded for its text: switched on (tab Darstellung) and the feed carries only a teaser.
   r.look.pageText and feedText.len < FeedFullChars
 
-proc queue(r: Reader, i: int, pictures = true) =
-  ## Loads a story's page (text and picture list) and, with `pictures`, its pictures ahead, so they are ready when it
-  ## is shown.
+proc queue(r: Reader, i: int, priority = ReadingPriority) =
+  ## Loads a story's page (text and picture list) and its pictures ahead, so they are ready when it is shown.
   if i notin 0 ..< r.shown.len: return
   let id = r.shown[i].id
   let images = r.db.cachedImages(id)
-  if pictures: r.loadImages(images.urls)
-  if id in r.requested: return
+  r.loadImages(images.urls, priority)
+  if id in r.requested:
+    queueText(r.dialog.hwnd, id, "", priority, onlyRaise = true)   # now selected / ahead: overtakes queued pages
+    return
   # a cached page is loaded again once when pictures are shown and its pictures were never collected
   if r.db.cachedText(id).found and (not r.look.showImages or images.known): return
   let body = r.db.storyBody(id)
   if not r.look.showImages and not r.wantsPageText(body.text): return   # neither text nor pictures needed from the page
   r.requested.incl id
-  queueText(r.dialog.hwnd, id, body.url)
+  queueText(r.dialog.hwnd, id, body.url, priority)
 
 proc picturesPending(r: Reader): bool =
   if r.look.showImages:
     for url in r.images:
       if url in r.imageRequested: return true
+    if r.images.len == 0 and r.feedPicture in r.imageRequested: return true   # the lead image (see drawRead)
 
 proc collectImages(r: Reader) =
   ## Inside the frame: a texture belongs to the window's GPU device.
-  for loaded in pollImages():
-    r.imageRequested.excl loaded.url
-    if loaded.url in r.thumbWanted:
-      var thumb = createTexture(loaded.bytes, ThumbDecodeWidth)
-      if thumb.handle != nil and thumb.width >= 80 and thumb.height >= 50: r.thumbs[loaded.url] = thumb
-      else: thumb.free()
-    if loaded.url in r.fullWanted or loaded.url notin r.thumbWanted:
-      var texture = createTexture(loaded.bytes, MaxImageWidth)
-      if texture.handle != nil and texture.width >= 80 and texture.height >= 50: r.textures[loaded.url] = texture
+  ## The loader threads decoded the pictures already; here they are only uploaded, a few per frame.
+  let (arrived, more) = pollImages(UploadsPerFrame)
+  for loaded in arrived:
+    let url = loaded.url
+    r.imageRequested.excl url
+    if loaded.failed:
+      r.noImage.incl url; continue
+    for (pixels, isThumb) in [(loaded.thumb, true), (loaded.full, false)]:
+      if pixels.data.len == 0: continue
+      var texture = createTexture(pixels)
+      if texture.handle != nil and texture.width >= 80 and texture.height >= 50:
+        if isThumb: r.thumbs[url] = texture else: r.textures[url] = texture
       else:
         texture.free()   # icons and spacers are no pictures
-        r.noImage.incl loaded.url
-    elif loaded.url notin r.thumbs: r.noImage.incl loaded.url
+        r.noImage.incl url
+    # a size asked for while this one was loading: once more, now from the disk cache
+    if url notin r.noImage:
+      if url in r.fullWanted and url notin r.textures: r.request(url, ReadingPriority, thumbOnly = false)
+      if url in r.thumbWanted and url notin r.thumbs: r.request(url, 0, thumbOnly = true)
+  if more: discard InvalidateRect(r.dialog.hwnd, nil, FALSE)   # the next frame takes the rest
   if r.thumbs.len > KeptThumbs:
     var gone: seq[string]
     for url in r.thumbs.keys:
       if url notin r.thumbsDrawn: gone.add url
     for url in gone:
       r.thumbs[url].free(); r.thumbs.del url
-  if r.textures.len > KeptTextures:
+  var bytes = 0
+  for texture in r.textures.values: bytes += texture.width * texture.height * 4
+  if bytes > KeptTextureBytes:
     var gone: seq[string]
     for url in r.textures.keys:
-      if url notin r.images: gone.add url
+      if url notin r.images and url != r.feedPicture: gone.add url
     for url in gone:
       r.textures[url].free(); r.textures.del url
 
@@ -233,8 +262,10 @@ proc select(r: Reader, i: int) =
   r.full = cached.text
   r.textState = if not cached.found and r.body.url.len > 0 and r.wantsPageText(r.body.text): tsLoading else: tsDone
   r.images = r.db.cachedImages(id).urls   # the page's pictures arrive with its text when it is not cached yet
+  r.feedPicture = r.db.storyImageUrl(id)
+  if r.feedPicture.len > 0: r.loadImages(@[r.feedPicture])
   r.selectedAt = epochTime()
-  for k in 0 .. Prefetch: r.queue(i + k)   # also loads the pictures, the selected story's first
+  for k in 0 .. Prefetch: r.queue(i + k, priority = ReadingPriority + k)   # also loads the pictures, the selected story's first
   if not r.shown[i].read:
     r.db.setRead(id); r.shown[i].read = true   # stays in an unread-only list until the next reload
     r.reloadCounts()
@@ -242,10 +273,15 @@ proc select(r: Reader, i: int) =
 
 proc collectTexts(r: Reader) =
   for done in pollText():
+    if done.head:   # a magazine card's share image ("" on failure too: not asked again)
+      if done.error.len == 0: r.db.storeShareImage(done.id, done.headImage)   # kept: not asked again after a restart
+      r.cardPictures[done.id] = done.headImage; r.cardUnknown.excl done.id
+      r.logTiming("head job for story " & $done.id & " back: " & (if done.error.len > 0: done.error else: done.headImage))
+      continue
     if done.error.len == 0:
       r.db.storeText(done.id, done.text, done.images)
-      r.firstPicture[done.id] = if done.images.len > 0: done.images[0] else: ""
-      r.loadImages(done.images)   # a story loaded ahead: its pictures too
+      r.cardPictures.del done.id; r.cardUnknown.excl done.id   # its thumbnail is looked up again: the feed's, else now the page's
+      r.loadImages(done.images, ReadingPriority + Prefetch)   # a story loaded ahead: its pictures too
     else: r.requested.excl done.id   # errors are not cached: the next selection tries again
     if r.sel in 0 ..< r.shown.len and r.shown[r.sel].id == done.id:
       r.full = done.text; r.textState = tsDone
@@ -434,7 +470,7 @@ proc drawSources(r: Reader, h: float32) =
   var pick = -1
   var toggle = 0'i64
   r.menuFolder = -1
-  if beginList("##sources", 14, columnsY(), r.sourcesW, h):
+  if beginList("##sources", 14, ColumnsY, r.sourcesW, h):
     cursor(4, 4)
     if selectable("##all", r.sourcesW - 20, rowH() - 2): r.feedId = 0; r.folderId = 0; r.cellHour = 0; r.reload()
     if itemRightClicked(): r.menuFolder = 0
@@ -469,7 +505,7 @@ proc drawStories(r: Reader, x, w, h: float32) =
   var pick = -1
   # one feed listed (not a search, which spans all feeds): its name in every row is noise
   let oneFeed = r.feedId != 0 and fromBuffer(r.search).strip().len == 0
-  if beginList("##stories", x, columnsY(), w, h):
+  if beginList("##stories", x, ColumnsY, w, h):
     let titleX = if oneFeed: px(52) else: px(180)
     let wrap = max(w - 20 - titleX - 8, 60)   # headlines wrap; each row is as high as its headline
     var y = 4'f32
@@ -497,13 +533,24 @@ proc drawStories(r: Reader, x, w, h: float32) =
     r.select(pick)
     if r.look.layout == lyTitles: r.reading = true
 
-proc firstPictureOf(r: Reader, id: int64): string =
-  ## Magazine thumbnail: the story's first picture once its page was loaded ("" before and when it has none).
-  if id notin r.firstPicture:
+proc cardPicture(r: Reader, id: int64): tuple[url: string, known: bool] =
+  ## Magazine thumbnail: the feed's own picture of the story, else the article's first picture once its page was
+  ## loaded, else the page's share image once its start was loaded. known = false: none of these yet.
+  if id in r.cardPictures: return (r.cardPictures[id], true)
+  if id in r.cardUnknown: return ("", false)
+  var url = r.db.storyThumbUrl(id)   # the feed's smaller variant when it offers one
+  if url.len == 0:
     let cached = r.db.cachedImages(id)
-    if not cached.known: return ""
-    r.firstPicture[id] = if cached.urls.len > 0: cached.urls[0] else: ""
-  r.firstPicture[id]
+    if cached.known:
+      if cached.urls.len > 0: url = cached.urls[0]
+    else:
+      let share = r.db.cachedShareImage(id)   # the page's share image (magazine head job)
+      if not share.known:
+        r.cardUnknown.incl id
+        return ("", false)
+      url = share.url
+  r.cardPictures[id] = url
+  (url, true)
 
 proc teaser(r: Reader, id: int64): string =
   if id notin r.teasers:
@@ -512,10 +559,17 @@ proc teaser(r: Reader, id: int64): string =
 
 proc drawMagazine(r: Reader, x, w, h: float32) =
   ## Layout Magazin: one card per story with thumbnail, age, source, title and the start of the feed text.
-  ## Pages and thumbnails are loaded for the cards in view only.
+  ## Thumbnails: the feed's own picture (smaller variant when offered), else the article's first one when its page was
+  ## loaded already, else the page's share image (only the start of the page is loaded, for the cards in view).
+  ## Known thumbnails are also loaded one screen above and below; those further away leave the queue.
   var pick = -1
+  var firstSeen, lastSeen = -1
+  var wanted: HashSet[string]
+  var wantedPages: HashSet[int64]
+  var waiting = 0   # cards in view whose thumbnail is still to come (READER2_TIMING)
+  if r.timingSince < 0: r.timingSince = epochTime()
   r.thumbsDrawn.clear()
-  if beginList("##magazine", x, columnsY(), w, h):
+  if beginList("##magazine", x, ColumnsY, w, h):
     for i, s in r.shown:
       let y = 4 + float32(i) * px(CardH)
       cursor(4, y)
@@ -524,18 +578,28 @@ proc drawMagazine(r: Reader, x, w, h: float32) =
         cursor(4, y); rect(3, px(CardH) - 4, HeatRgb)
         if r.scrollSel: ensureVisible()
       if not itemVisible(): continue   # out of view: nothing to draw or load
+      if firstSeen < 0: firstSeen = i
+      lastSeen = i
       var tx = 14'f32
       if r.look.showImages:
-        r.queue(i, pictures = false)   # the page tells which pictures the story has
-        let picture = r.firstPictureOf(s.id)
+        let (picture, known) = r.cardPicture(s.id)
+        if not known:   # no feed picture: the start of its page tells the share image
+          inc waiting
+          if s.id notin r.headRequested:
+            r.headRequested.incl s.id
+            r.logTiming("head job for story " & $s.id & " (" & s.feedTitle & ")")
+            queueText(r.dialog.hwnd, s.id, r.db.storyBody(s.id).url, 0, droppable = true, head = true)
+          wantedPages.incl s.id
         if picture.len > 0:
+          wanted.incl picture
           cursor(14, y + 6)
           if picture in r.thumbs:
-            r.thumbs[picture].imageCover(ThumbW, px(ThumbH)); r.thumbsDrawn.incl picture
+            r.thumbs[picture].imageCover(px(ThumbW), px(ThumbH)); r.thumbsDrawn.incl picture
           else:
-            rect(ThumbW, px(ThumbH), 0x7A828C, 0.08)   # its place is kept while it loads, so nothing moves
-            if picture notin r.noImage: r.loadThumb(picture)
-          tx = 14 + px(ThumbW) + 12
+            rect(px(ThumbW), px(ThumbH), 0x7A828C, 0.08)   # its place is kept while it loads, so nothing moves
+            if picture notin r.noImage: inc waiting
+            r.loadThumb(picture, 0)
+        tx = 14 + px(ThumbW) + 12   # with or without a picture: all titles start in one column
       let textW = max(w - 20 - tx - 10, 60)
       let perLine = max(int(textW / px(7.5)), 10)
       cursor(tx, y + px(4)); textColored(age(s.published), ageColor(s.published))
@@ -551,6 +615,21 @@ proc drawMagazine(r: Reader, x, w, h: float32) =
     if r.shown.len == 0:
       cursor(10, 6); textMuted("Nothing to show.")
   endCard()
+  if r.look.showImages:
+    if firstSeen >= 0:   # one screen ahead in both directions, nearer first; no page loads for these
+      let screen = lastSeen - firstSeen + 1
+      for j in max(firstSeen - screen, 0) .. min(lastSeen + screen, r.shown.high):
+        if j in firstSeen .. lastSeen: continue
+        let picture = r.cardPicture(r.shown[j].id).url
+        if picture.len > 0:
+          wanted.incl picture
+          r.loadThumb(picture, 1 + (if j < firstSeen: firstSeen - j else: j - lastSeen))
+    for url in retainThumbs(wanted): r.imageRequested.excl url   # scrolled far away: not loaded after all
+    for id in retainPages(wantedPages): r.headRequested.excl id
+  if r.timingSince > 0 and waiting == 0 and firstSeen >= 0 and r.look.showImages:
+    r.logTiming("magazine: " & $(lastSeen - firstSeen + 1) & " cards in view complete after " &
+                $int((epochTime() - r.timingSince) * 1000) & " ms")
+    r.timingSince = 0
   r.scrollSel = false
   if pick >= 0: r.select(pick)
 
@@ -565,17 +644,27 @@ proc drawPicture(r: Reader, url: string, w: float32, drawn: var seq[Texture]) =
   let shownW = min(w - 40, t.width.float32)
   text(" "); t.image(shownW, shownW * t.height.float32 / t.width.float32)
 
-proc readingFace(r: Reader): pointer =
-  ## The font of the tab Darstellung; nil = Segoe UI, the normal font with its fall-backs (CJK, icons).
-  if r.look.font == ReadingFonts[0][0]: nil else: font(fontFile(r.look.font))
+proc face(column: ColumnFont): pointer =
+  ## A column's font (tab Darstellung); nil = Segoe UI, the normal font with its fall-backs (CJK, icons).
+  if column.font == ReadingFonts[0][0]: nil else: font(fontFile(column.font))
+
+template inColumn(r: Reader, column: Column, body: untyped) =
+  ## Draws `body` in the font and size of one column of the main window; its distances scale with the size.
+  let columnFont = r.look.fonts[column]
+  k = columnFont.size.float32 / NormalFont.size.float32
+  pushFont(face(columnFont), columnFont.size.float32)
+  body
+  popFont()
+  k = 1
 
 proc bodyText(r: Reader, content: string, wrap: float32) =
   ## The article text, also in the line spacing of the tab Darstellung.
-  textFlow(content, wrap, r.readingFace(), r.look.fontSize.float32, r.look.lineSpacing.float32 / 100)
+  let reading = r.look.fonts[colReading]
+  textFlow(content, wrap, face(reading), reading.size.float32, r.look.lineSpacing.float32 / 100)
 
 proc drawRead(r: Reader, x, w, h: float32, back = false) =
   ## `back`: layout Titelliste, the story stands in place of the list; a button (and Backspace) returns to it.
-  if beginList("##read", x, columnsY(), w, h):
+  if beginList("##read", x, ColumnsY, w, h):
     if r.toTop: scrollTo(0); r.toTop = false
     if r.pageScroll != 0: scrollBy(r.pageScroll); r.pageScroll = 0
     if back:
@@ -604,6 +693,8 @@ proc drawRead(r: Reader, x, w, h: float32, back = false) =
       if r.look.showImages:   # pictures without a place in the text (above the text block, or the feed text is shown) first
         for url in r.images:
           if ImageMarker & url notin shown: r.drawPicture(url, w, drawn)
+        if r.images.len == 0 and r.feedPicture.len > 0 and r.textState == tsDone:   # the article has none: the feed's
+          r.drawPicture(r.feedPicture, w, drawn)
       # the text waits (at most WaitSec) for the full text and the pictures, so nothing moves once it is shown
       if (r.textState == tsLoading or r.picturesPending()) and epochTime() - r.selectedAt < WaitSec:
         discard SetTimer(r.dialog.hwnd, WaitTimer, 250, redrawTick)   # ends the wait on time even when nothing arrives
@@ -635,7 +726,7 @@ proc drawGrid(r: Reader, x, w, h: float32) =
   let LabelW = px(190)
   let cw = (w - LabelW - 30) / grid.Hours.float32
   var pick: tuple[feed, hour: int64]
-  if beginList("##grid", x, columnsY(), w, h):
+  if beginList("##grid", x, ColumnsY, w, h):
     for col in countup(0, grid.Hours - 1, 6):   # hour labels every 6 hours, oldest left
       cursor(LabelW + float32(col) * cw, 4)
       help(fromUnix((r.heat.firstHour + col) * 3600).local.format("HH") & "h")
@@ -664,32 +755,32 @@ proc draw(r: Reader) =
   elif linkBuiltinActive() and epochTime() - r.lastRefresh > AutoRefreshSec: r.startRefreshNow(manual = false)
   r.collectTexts()
   r.collectImages()
-  k = r.look.fontSize.float32 / 17   # the main window follows the font and size of the tab Darstellung
-  pushFont(r.readingFace(), r.look.fontSize.float32)
   let (winW, winH) = r.dialog.size
   let width = winW.float32
-  let h = winH.float32 - columnsY() - px(32)
+  let h = winH.float32 - ColumnsY - px(32)
   r.handleKeys(h)
   r.drawStrip()
-  r.drawSources(h)
+  r.inColumn(colSources): r.drawSources(h)
   let x = 14 + r.sourcesW + Gap
   let twoColumns = not r.gridView and r.look.layout != lyTitles   # list | reading pane, with a border between
   if r.gridView:
-    r.drawGrid(x, width - x - 14, h)
+    r.inColumn(colStories): r.drawGrid(x, width - x - 14, h)
   elif r.look.layout == lyTitles:
-    if r.reading and r.sel >= 0: r.drawRead(x, width - x - 14, h, back = true)
-    else: r.drawStories(x, width - x - 14, h)
+    if r.reading and r.sel >= 0:
+      r.inColumn(colReading): r.drawRead(x, width - x - 14, h, back = true)
+    else:
+      r.inColumn(colStories): r.drawStories(x, width - x - 14, h)
   else:
-    if r.look.layout == lyMagazine: r.drawMagazine(x, r.storiesW, h) else: r.drawStories(x, r.storiesW, h)
+    r.inColumn(colStories):
+      if r.look.layout == lyMagazine: r.drawMagazine(x, r.storiesW, h) else: r.drawStories(x, r.storiesW, h)
     let rx = x + r.storiesW + Gap
-    r.drawRead(rx, width - rx - 14, h)
+    r.inColumn(colReading): r.drawRead(rx, width - rx - 14, h)
   # column borders, drawn last so they sit on top; each column keeps at least MinColumn
   let rightOfSources = if twoColumns: r.storiesW + Gap + MinColumn else: MinColumn
-  r.sourcesW = clamp(r.sourcesW + splitter("##split1", x - Gap, columnsY(), Gap, h), MinColumn, width - 28 - Gap - rightOfSources)
+  r.sourcesW = clamp(r.sourcesW + splitter("##split1", x - Gap, ColumnsY, Gap, h), MinColumn, width - 28 - Gap - rightOfSources)
   if twoColumns:
-    r.storiesW = clamp(r.storiesW + splitter("##split2", x + r.storiesW, columnsY(), Gap, h), MinColumn, width - x - 14 - Gap - MinColumn)
+    r.storiesW = clamp(r.storiesW + splitter("##split2", x + r.storiesW, ColumnsY, Gap, h), MinColumn, width - x - 14 - Gap - MinColumn)
   cursor(18, winH.float32 - px(26)); help(if r.look.layout == lyTitles: KeyHelp & "  Enter open  Backspace list" else: KeyHelp)
-  popFont()
 
 proc layoutFile(r: Reader): string = r.stateFile.parentDir / "layout.txt"
 
@@ -717,6 +808,7 @@ proc openMainWindow*(db: PDb, stateFile: string, onClosed: proc ()) =
   r.loadLayout()
   r.daemon = loadDaemonSettings(stateFile.parentDir)
   r.look = loadLook(stateFile.parentDir)
+  setImageCache(stateFile.parentDir / "images")
   r.reload()
   r.dialog = openGlassDialog(0, "reader2", r.winW, r.winH, 30, false, proc (d: GlassDialog) = r.draw(),
                              proc () = r.saveLayout(); stopLink(); onClosed())

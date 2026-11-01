@@ -1,51 +1,117 @@
-## Loads article pages on one background thread and extracts their text (fulltext.extractText). One page at a time;
-## the UI thread queues story ids and collects the results, the window is repainted when one is ready.
-import std/tables
+## Loads article pages on a few background threads and extracts their text and pictures (fulltext.extractText /
+## pageImages); the UI thread queues story ids and collects the results, the window is repainted when one is ready.
+## A "head" job loads only the start of a page for its share image (og:image, feedcore's findPageImage): the
+## thumbnail of a magazine card whose feed has no picture.
+## The queue is ordered by priority (lower = sooner, then first come): the selected story overtakes pages queued
+## ahead. Droppable jobs (magazine cards) that are no longer wanted leave the queue before they start.
+import std/[tables, locks, sets]
 import winim/lean
-import feedcore/http
+import feedcore/[http, htmlsanitize]
 import fulltext
 
+const
+  Workers = 3
+  HeadBytes = 96_000       # a head job reads this much of the page: the <head> with its meta tags
+
 type
-  Job = object
-    id: int64
-    url: string        # "" ends the thread
+  Job* = object
+    id*: int64
+    url*: string
+    priority*: int
+    droppable*: bool
+    head*: bool            ## only the share image of the page
   Done* = object
     id*: int64
     text*, error*: string
-    images*: seq[string]   # the page's pictures (fulltext.pageImages)
+    images*: seq[string]   ## the page's pictures (fulltext.pageImages)
+    head*: bool            ## a head job: only `headImage` is set
+    headImage*: string     ## the page's share image, "" if none
 
 var
-  inbox: Channel[Job]
+  lock: Lock
+  wake: Cond
+  jobs: seq[Job]           # guarded by lock
   outbox: Channel[Done]
-  worker: Thread[int]
+  workers: array[Workers, Thread[int]]
   running = false
+
+# -- the queue rules, without threads (unit-tested) ----------------------------------------------
+
+proc pickNext*(queue: seq[Job]): int =
+  ## Index of the job to run next: the lowest priority, the oldest among equals; -1 for an empty queue.
+  result = if queue.len > 0: 0 else: -1
+  for i in 1 ..< queue.len:
+    if queue[i].priority < queue[result].priority: result = i
+
+proc mergeJob*(queue: var seq[Job], job: Job, onlyRaise = false): bool =
+  ## Adds `job`, or moves the job already waiting for the same story (and kind) up to its priority; a non-droppable
+  ## request keeps it from being dropped. `onlyRaise`: never adds. True if a job was added.
+  for waiting in queue.mitems:
+    if waiting.id == job.id and waiting.head == job.head:
+      waiting.priority = min(waiting.priority, job.priority)
+      waiting.droppable = waiting.droppable and job.droppable
+      return false
+  if onlyRaise: return false
+  queue.add job
+  true
+
+proc dropUnwanted*(queue: var seq[Job], wanted: HashSet[int64]): seq[int64] =
+  ## Removes the droppable jobs whose story is not in `wanted`; returns their ids.
+  var kept: seq[Job]
+  for job in queue:
+    if job.droppable and job.id notin wanted: result.add job.id
+    else: kept.add job
+  queue = kept
+
+# -- the threads ------------------------------------------------------------------------------------
+
+proc take(): Job =
+  ## The next job; blocks while there is none.
+  {.cast(gcsafe).}:
+    withLock lock:
+      while jobs.len == 0: wait(wake, lock)
+      let next = pickNext(jobs)
+      result = jobs[next]
+      jobs.delete(next)
 
 proc work(hwnd: int) {.thread.} =
   let session = openSession("reader2/0.1")
   while true:
-    let job = inbox.recv()
-    if job.url.len == 0: break
-    var done = Done(id: job.id)
+    let job = take()
+    var done = Done(id: job.id, head: job.head)
     try:
-      let res = httpGet(session, job.url, 20_000)
-      if res.statusCode == 200:
-        done.images = pageImages(res.body, job.url)
-        done.text = extractText(res.body, res.headers.getOrDefault("content-type"), job.url, done.images)   # pictures in place
-      else: done.error = "HTTP " & $res.statusCode
+      if job.head:
+        let res = httpGet(session, job.url, 10_000, maxBodyBytes = HeadBytes)
+        if res.statusCode == 200: done.headImage = findPageImage(res.body, job.url)
+        else: done.error = "HTTP " & $res.statusCode
+      else:
+        let res = httpGet(session, job.url, 20_000)
+        if res.statusCode == 200:
+          done.images = pageImages(res.body, job.url)
+          done.text = extractText(res.body, res.headers.getOrDefault("content-type"), job.url, done.images)   # pictures in place
+        else: done.error = "HTTP " & $res.statusCode
     except CatchableError as e:
       done.error = e.msg
     outbox.send(done)
     discard InvalidateRect(HWND(hwnd), nil, FALSE)
-  closeSession(session)
 
-proc queueText*(hwnd: HWND, id: int64, url: string) =
-  # shortcut: jobs run in order and stale ones are not cancelled; when fast j-scrolling makes the reader wait, drop old jobs
-  if url.len == 0: return
+proc queueText*(hwnd: HWND, id: int64, url: string, priority = 0, droppable = false, onlyRaise = false, head = false) =
+  ## Queues the page (with `head`: only its share image) of story `id`, see mergeJob. `onlyRaise`: for a story already
+  ## asked for, whose page may be loading right now (no longer waiting), so adding it would load it twice.
+  if url.len == 0 and not onlyRaise: return
   if not running:
-    inbox.open(); outbox.open()
-    createThread(worker, work, int(hwnd))
+    initLock(lock); initCond(wake); outbox.open()
+    for i in 0 ..< Workers: createThread(workers[i], work, int(hwnd))
     running = true
-  inbox.send(Job(id: id, url: url))
+  var added = false
+  withLock lock:
+    added = jobs.mergeJob(Job(id: id, url: url, priority: priority, droppable: droppable, head: head), onlyRaise)
+  if added: signal(wake)
+
+proc retainPages*(wanted: HashSet[int64]): seq[int64] =
+  ## Drops the waiting droppable jobs whose story is not in `wanted`; returns their ids (they count as not requested).
+  if not running: return
+  withLock lock: result = jobs.dropUnwanted(wanted)
 
 proc pollText*(): seq[Done] =
   if not running: return

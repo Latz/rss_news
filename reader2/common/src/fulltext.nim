@@ -274,6 +274,9 @@ proc ensureCache*(db: PDb) =
   let columns = db.prepare("SELECT 1 FROM pragma_table_info('fulltext') WHERE name = 'article_images'")
   defer: finalize(columns)
   if not columns.step(): db.exec("ALTER TABLE fulltext ADD COLUMN article_images TEXT")   # caches from before: NULL
+  # the share image (og:image) of a story's page, from its first bytes: a thumbnail without the whole page ("" = none)
+  db.exec("""CREATE TABLE IF NOT EXISTS share_image (
+    story_id INTEGER PRIMARY KEY REFERENCES story(id) ON DELETE CASCADE, url TEXT NOT NULL)""")
 
 proc cachedText*(db: PDb, storyId: int64): tuple[found: bool, text: string] =
   let st = db.prepare("SELECT text FROM fulltext WHERE story_id = ?1")
@@ -289,6 +292,18 @@ proc cachedImages*(db: PDb, storyId: int64): tuple[known: bool, urls: seq[string
   if st.step() and st.colInt(0) == 1:
     result.known = true
     for line in st.colText(1).splitLines(): result.urls.addImage line
+
+proc cachedShareImage*(db: PDb, storyId: int64): tuple[known: bool, url: string] =
+  let st = db.prepare("SELECT url FROM share_image WHERE story_id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, storyId)
+  if st.step(): (true, st.colText(0)) else: (false, "")
+
+proc storeShareImage*(db: PDb, storyId: int64, url: string) =
+  let st = db.prepare("INSERT OR REPLACE INTO share_image (story_id, url) SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM story WHERE id = ?1)")
+  defer: finalize(st)
+  st.bindInt(1, storyId); st.bindText(2, url)
+  discard st.step()
 
 proc storeText*(db: PDb, storyId: int64, text: string, images: seq[string] = @[]) =
   let st = db.prepare("""INSERT OR REPLACE INTO fulltext (story_id, text, article_images) SELECT ?1, ?2, ?3

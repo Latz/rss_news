@@ -57,14 +57,23 @@ type
     lyTitles = "titles"        ## SOURCES | a wide title list; a story opens in place of the list
     lyMagazine = "magazine"    ## SOURCES | cards with thumbnail, title and teaser | READ
 
+  Column* = enum
+    ## The parts of the main window with a font of their own (settings.txt key prefix).
+    colSources = "sources"     ## SOURCES: folders and feeds
+    colStories = "stories"     ## STORIES: the title list / the magazine cards / the grid
+    colReading = "reading"     ## READ: headline and article text
+
+  ColumnFont* = object
+    font*: string              ## a name of ReadingFonts
+    size*: int                 ## pixels
+
   LookSettings* = object
     ## Tab "Darstellung".
     showImages*: bool          ## pictures of the story in the reading pane (and the magazine's thumbnails)
     pageText*: bool            ## load the article page for the text when the feed carries only a teaser
     layout*: Layout
-    font*: string              ## reading font, a name of ReadingFonts
-    fontSize*: int             ## reading text, pixels
-    lineSpacing*: int          ## reading text, percent of the font size (100 = tight)
+    fonts*: array[Column, ColumnFont]
+    lineSpacing*: int          ## article text, percent of the font size (100 = tight)
 
 const
   FontDir = r"C:\Windows\Fonts"
@@ -73,9 +82,11 @@ const
                    ("Times New Roman", "times.ttf"), ("Consolas", "consola.ttf")]
   FontSizes* = 12 .. 28
   LineSpacings* = 100 .. 220
+  NormalFont* = ColumnFont(font: "Segoe UI", size: 17)   ## the rest of the window
 
 proc defaultLook*(): LookSettings =
-  LookSettings(showImages: true, pageText: true, layout: lyColumns, font: "Segoe UI", fontSize: 17, lineSpacing: 145)
+  LookSettings(showImages: true, pageText: true, layout: lyColumns, fonts: [NormalFont, NormalFont, NormalFont],
+               lineSpacing: 145)
 
 proc availableFonts*(): seq[string] =
   ## The reading fonts installed on this PC.
@@ -89,16 +100,19 @@ proc fontFile*(name: string): string =
   FontDir / ReadingFonts[0][1]
 
 proc loadLook*(workDir: string): LookSettings =
+  ## Keys per column: <column>Font, <column>Size (sourcesFont, storiesSize, readingFont, ...).
   result = defaultLook()
   let values = readSettings(workDir)
   result.showImages = values.getOrDefault("showImages", "1") != "0"
   result.pageText = values.getOrDefault("pageText", "1") != "0"
   for layout in Layout:
     if values.getOrDefault("layout") == $layout: result.layout = layout
-  for (name, _) in ReadingFonts:
-    if values.getOrDefault("readingFont") == name: result.font = name
-  try: result.fontSize = clamp(parseInt(values.getOrDefault("readingSize", $result.fontSize)), FontSizes.a, FontSizes.b)
-  except ValueError: discard
+  for column in Column:
+    for (name, _) in ReadingFonts:
+      if values.getOrDefault($column & "Font") == name: result.fonts[column].font = name
+    try:
+      result.fonts[column].size = clamp(parseInt(values.getOrDefault($column & "Size", $NormalFont.size)), FontSizes.a, FontSizes.b)
+    except ValueError: discard
   try: result.lineSpacing = clamp(parseInt(values.getOrDefault("lineSpacing", $result.lineSpacing)), LineSpacings.a, LineSpacings.b)
   except ValueError: discard
 
@@ -107,8 +121,9 @@ proc saveLook*(workDir: string, look: LookSettings) =
   values["showImages"] = if look.showImages: "1" else: "0"
   values["pageText"] = if look.pageText: "1" else: "0"
   values["layout"] = $look.layout
-  values["readingFont"] = look.font
-  values["readingSize"] = $look.fontSize
+  for column in Column:
+    values[$column & "Font"] = look.fonts[column].font
+    values[$column & "Size"] = $look.fonts[column].size
   values["lineSpacing"] = $look.lineSpacing
   writeSettings(workDir, values)
 

@@ -55,7 +55,7 @@ proc toResults*(rows: openArray[DbArticle]): seq[FeedResult] =
       at[row.feedUrl] = result.len
       result.add FeedResult(url: row.feedUrl, ok: true)
     result[at[row.feedUrl]].items.add FeedItem(title: row.title, link: row.url, summary: row.summary, body: row.content,
-      imageUrl: row.imageUrl, feedTitle: row.feedTitle, publishedTime: fromUnix(row.publishedAt), guid: row.guid,
+      imageUrl: row.imageUrl, thumbUrl: row.thumbUrl, feedTitle: row.feedTitle, publishedTime: fromUnix(row.publishedAt), guid: row.guid,
       feedUrl: row.feedUrl, author: row.author)
 
 proc storeArticles*(db: PDb, rows: openArray[DbArticle]): int =

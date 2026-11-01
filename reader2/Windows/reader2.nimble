@@ -18,5 +18,5 @@ task debug, "Debug build with console":
 task test, "Run the unit tests of ../common/tests and tests":
   for name in ["test_fulltext", "test_grid"]:
     exec "nim c -r -d:debug --hints:off --app:console -o:../common/tests/" & name & ".exe ../common/tests/" & name & ".nim"
-  for name in ["test_daemonfeed", "test_settings"]:
+  for name in ["test_daemonfeed", "test_settings", "test_imageloader", "test_queues"]:
     exec "nim c -r -d:debug --hints:off --app:console -o:tests/" & name & ".exe tests/" & name & ".nim"

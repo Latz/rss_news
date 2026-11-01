@@ -8,7 +8,7 @@ import settings, daemonfeed
 
 const
   Width = 700'i32
-  Height = 560'i32
+  Height = 700'i32
   FieldX = 120'f32
   CheckIcon = "\xE2\x9C\x93"   # ✓
   CrossIcon = "\xE2\x9C\x97"   # ✗
@@ -27,7 +27,8 @@ var
   gInsecure, gTokenShown, gTestOk: bool
   gLook: LookSettings
   gFonts: seq[string]           # installed reading fonts (combo items)
-  gFontIndex, gLayout: int
+  gFontIndex: array[Column, int]   # chosen entry of gFonts per column
+  gLayout: int
   gTest: string
 
 proc chosen(): DaemonSettings =
@@ -71,32 +72,49 @@ proc drawDaemonTab(dialog: GlassDialog) =
   endCard()
 
 proc drawLookTab(dialog: GlassDialog) =
+  const
+    ColumnNames: array[Column, string] = ["Quellen", "Titel", "Artikel"]
+    Samples: array[Column, string] = ["Ars Technica   ·   Hacker News   ·   Lobsters",
+      "Business jet carrying nine people crashes in Florida neighborhood",
+      "Franz jagt im komplett verwahrlosten Taxi quer durch Bayern. Lesbarkeit hängt an Schrift, Größe und " &
+      "Zeilenabstand – so sieht ein Absatz im Artikel aus."]
+    FontX = 130'f32
+    SizeX = 360'f32
   let w = Width.float32 - 28
   let h = Height.float32 - ContentY - 78
   if beginCard("##look", 14, ContentY, w, h):
     cursor(14, 14); discard checkbox("Bilder anzeigen", gLook.showImages)
     cursor(14, 44); discard checkbox("Volltext von der Webseite laden, wenn der Feed keinen enthält", gLook.pageText)
     cursor(14, 82); text("Layout")
-    cursor(FieldX, 80); discard radio("Drei Spalten##ly0", gLayout, 0)
-    cursor(FieldX + 150, 80); discard radio("Titelliste##ly1", gLayout, 1)
-    cursor(FieldX + 280, 80); discard radio("Magazin##ly2", gLayout, 2)
-    cursor(FieldX, 108)
+    cursor(FontX, 80); discard radio("Drei Spalten##ly0", gLayout, 0)
+    cursor(FontX + 150, 80); discard radio("Titelliste##ly1", gLayout, 1)
+    cursor(FontX + 280, 80); discard radio("Magazin##ly2", gLayout, 2)
+    cursor(FontX, 108)
     help(["Quellen | Titel | Artikel", "Breite Titelliste, ein Artikel öffnet sich an ihrer Stelle (Enter, Rücktaste zurück)",
-          "Karten mit Bild, Titel und Anriss | Artikel"][gLayout], w - FieldX - 14)
-    cursor(14, 144); text("Schrift")
-    cursor(FieldX, 140); itemWidth(220); discard combo("##font", gFonts, gFontIndex)
-    cursor(14, 180); text("Größe")
-    cursor(FieldX, 176); itemWidth(120); discard spin("##size", gLook.fontSize, FontSizes.a, FontSizes.b)
-    cursor(FieldX + 130, 180); help("px")
-    cursor(14, 216); text("Zeilenabstand")
-    cursor(FieldX, 212); itemWidth(220); discard slider("##spacing", gLook.lineSpacing, LineSpacings.a, LineSpacings.b)
-    # a live sample in the chosen font, size and line spacing
-    let font = font(fontFile(if gFontIndex in 0 ..< gFonts.len: gFonts[gFontIndex] else: ""))
-    cursor(14, 256); help("Vorschau")
-    cursor(14, 278)
-    textFlow("Franz jagt im komplett verwahrlosten Taxi quer durch Bayern. Lesbarkeit hängt an Schrift, Größe " &
-             "und Zeilenabstand – so sieht ein Absatz im Artikel aus.", w - 28, font, gLook.fontSize.float32,
-             gLook.lineSpacing.float32 / 100)
+          "Karten mit Bild, Titel und Anriss | Artikel"][gLayout], w - FontX - 14)
+    # one row per column of the main window: font and size
+    cursor(FontX, 140); help("Schrift")
+    cursor(SizeX, 140); help("Größe (px)")
+    for column in Column:
+      let y = 162 + float32(ord(column)) * 36
+      cursor(14, y + 4); text(ColumnNames[column])
+      cursor(FontX, y); itemWidth(220); discard combo("##font" & $column, gFonts, gFontIndex[column])
+      cursor(SizeX, y); itemWidth(120); discard spin("##size" & $column, gLook.fonts[column].size, FontSizes.a, FontSizes.b)
+    cursor(14, 274); text("Zeilenabstand")
+    cursor(FontX, 270); itemWidth(220); discard slider("##spacing", gLook.lineSpacing, LineSpacings.a, LineSpacings.b)
+    cursor(FontX + 230, 274); help("im Artikel")
+    # a live sample of each column in its font and size (the article also in its line spacing)
+    cursor(14, 312); help("Vorschau")
+    var y = 334'f32
+    for column in Column:
+      let name = if gFontIndex[column] in 0 ..< gFonts.len: gFonts[gFontIndex[column]] else: ""
+      let face = font(fontFile(name))
+      let size = gLook.fonts[column].size.float32
+      let spacing = if column == colReading: gLook.lineSpacing.float32 / 100 else: 1.2
+      cursor(14, y); help(ColumnNames[column])
+      cursor(FontX, y)
+      textFlow(Samples[column], w - FontX - 14, face, size, spacing)
+      y += max(textFlowHeight(Samples[column], w - FontX - 14, face, size, spacing), 20) + 10
   endCard()
 
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
@@ -112,7 +130,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gLook = look
   gLayout = ord(look.layout)
   gFonts = availableFonts()
-  gFontIndex = max(gFonts.find(look.font), 0)
+  for column in Column: gFontIndex[column] = max(gFonts.find(look.fonts[column].font), 0)
   var spec = initSettingsSpec("Settings", Width, Height)
   spec.blocksOwner = true
   spec.feeds = feeds
@@ -126,7 +144,8 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
     if d.setting == dsRemote and d.url.len == 0: return "Enter the address of the external FeedDaemon (tab “FeedDaemon”)."
     var look = gLook
     look.layout = Layout(gLayout)
-    if gFontIndex in 0 ..< gFonts.len: look.font = gFonts[gFontIndex]
+    for column in Column:
+      if gFontIndex[column] in 0 ..< gFonts.len: look.fonts[column].font = gFonts[gFontIndex[column]]
     onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, look: look))
     ""
   spec.onClosed = proc (accepted: bool) = gOpen = false

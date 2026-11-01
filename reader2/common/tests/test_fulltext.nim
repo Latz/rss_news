@@ -61,6 +61,15 @@ suite "cache":
     db.storeText(id, "text")
     check db.cachedImages(id) == (true, newSeq[string]())
 
+  test "share image: unknown until stored, \"\" remembered as none, unknown stories ignored":
+    check not db.cachedShareImage(id).known
+    db.storeShareImage(id, "")
+    check db.cachedShareImage(id) == (true, "")
+    db.storeShareImage(id, "https://a.example/share.jpg")
+    check db.cachedShareImage(id) == (true, "https://a.example/share.jpg")
+    db.storeShareImage(id + 99, "x")
+    check not db.cachedShareImage(id + 99).known
+
   test "a cache from before images gets the column, its rows are not known":
     db.exec("DROP TABLE fulltext")
     db.exec("CREATE TABLE fulltext (story_id INTEGER PRIMARY KEY, text TEXT NOT NULL, images TEXT NOT NULL DEFAULT '')")
