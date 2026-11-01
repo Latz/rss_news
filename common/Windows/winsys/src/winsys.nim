@@ -1,6 +1,8 @@
 ## Small Windows system queries shared by the programs.
 
+import std/[base64, strutils]
 import winim/lean
+import winim/inc/wincrypt
 
 proc systemUsesDark*(): bool =
   ## Windows Settings > Personalization > Colors > "Choose your default app
@@ -71,3 +73,32 @@ proc registerWindowClass*(name: string, wndProc: WNDPROC, style: UINT = 0,
   windowClass.lpszClassName = className
   if RegisterClassExW(addr windowClass) != 0: return true
   GetLastError() == ERROR_CLASS_ALREADY_EXISTS
+
+const SecretPrefix* = "dpapi:"
+
+proc protectSecret*(plain: string): string =
+  ## Settings files keep API keys and tokens only encrypted for the current Windows user (DPAPI), as
+  ## "dpapi:<base64>". Empty text stays empty. If encryption fails the text is returned unchanged, so nothing is lost.
+  if plain.len == 0 or plain.startsWith(SecretPrefix): return plain
+  var input = DATA_BLOB(cbData: DWORD(plain.len), pbData: cast[ptr BYTE](unsafeAddr plain[0]))
+  var output: DATA_BLOB
+  if CryptProtectData(addr input, nil, nil, nil, nil, 0, addr output) == 0: return plain
+  defer: discard LocalFree(cast[HLOCAL](output.pbData))
+  var bytes = newString(int(output.cbData))
+  if bytes.len > 0: copyMem(addr bytes[0], output.pbData, bytes.len)
+  SecretPrefix & encode(bytes)
+
+proc unprotectSecret*(stored: string): string =
+  ## The inverse of protectSecret. Text without the prefix (a file from before this existed) is returned as is;
+  ## a value that cannot be decrypted (the file came from another user or PC) becomes "" and must be entered again.
+  if not stored.startsWith(SecretPrefix): return stored
+  var bytes: string
+  try: bytes = decode(stored[SecretPrefix.len .. ^1])
+  except ValueError: return ""
+  if bytes.len == 0: return ""
+  var input = DATA_BLOB(cbData: DWORD(bytes.len), pbData: cast[ptr BYTE](addr bytes[0]))
+  var output: DATA_BLOB
+  if CryptUnprotectData(addr input, nil, nil, nil, nil, 0, addr output) == 0: return ""
+  defer: discard LocalFree(cast[HLOCAL](output.pbData))
+  result = newString(int(output.cbData))
+  if result.len > 0: copyMem(addr result[0], output.pbData, result.len)

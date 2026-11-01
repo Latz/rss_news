@@ -1,3 +1,4 @@
+import std/strutils
 import unittest2
 import winim/lean
 import winsys
@@ -53,3 +54,16 @@ suite "winsys":
     check (GetWindowLongW(hwnd, GWL_EXSTYLE) and WS_EX_TOPMOST) == 0
     discard DestroyWindow(hwnd)
     trackMouseLeave(hwnd)   # a dead handle must not raise
+
+suite "winsys secrets (DPAPI)":
+  test "a secret round-trips and is not readable in the stored form":
+    let stored = protectSecret("sk-test-123")
+    check stored.startsWith("dpapi:") and "sk-test-123" notin stored
+    check unprotectSecret(stored) == "sk-test-123"
+    check protectSecret(stored) == stored   # already protected: not wrapped twice
+
+  test "empty, old plain-text and unreadable values":
+    check protectSecret("") == "" and unprotectSecret("") == ""
+    check unprotectSecret("plain-old-key") == "plain-old-key"
+    check unprotectSecret("dpapi:not base64 !!") == ""
+    check unprotectSecret("dpapi:AAAA") == ""   # valid base64, not a DPAPI blob
