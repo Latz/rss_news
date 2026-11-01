@@ -114,6 +114,37 @@ proc imageUrlOf(node: XmlNode, htmlCandidates: openArray[string]): string =
     if url.len > 0: return url
   ""
 
+const ThumbMinWidth* = 320   ## thumbUrlOf: the smallest variant at least this wide
+
+proc collectSizedImages(node: XmlNode, sized: var seq[tuple[url: string, width: int]], thumbnail: var string) =
+  ## media:content images with a width, and the first media:thumbnail, among all descendants of `node`.
+  for child in node.items:
+    if child.kind != xnElement: continue
+    if child.tag in ["media:content", "media:thumbnail"] and child.attr("medium") != "video":
+      let url = cleanImageUrl(child.attr("url"))
+      if url.len > 0:
+        if child.tag == "media:thumbnail" and thumbnail.len == 0: thumbnail = url
+        var width = 0
+        try: width = parseInt(child.attr("width").strip())
+        except ValueError: discard
+        if width > 0 and (child.tag == "media:thumbnail" or child.attr("medium") == "image" or
+                          isImageType(child.attr("type")) or hasImageExtension(url)):
+          sized.add (url, width)
+    collectSizedImages(child, sized, thumbnail)
+
+proc thumbUrlOf(node: XmlNode, imageUrl: string): string =
+  ## A variant of the lead image for thumbnails: the smallest one offered with a width of at least ThumbMinWidth
+  ## (Guardian lists 140, 460 and 700: 460), else the media:thumbnail (Ars Technica: a 500x500 crop of a much larger
+  ## original). "" when there is nothing other than imageUrl itself.
+  var sized: seq[tuple[url: string, width: int]]
+  var thumbnail = ""
+  collectSizedImages(node, sized, thumbnail)
+  var best = -1
+  for i, candidate in sized:
+    if candidate.width >= ThumbMinWidth and (best < 0 or candidate.width < sized[best].width): best = i
+  result = if best >= 0: sized[best].url else: thumbnail
+  if result == imageUrl: result = ""
+
 proc fullContentOf(text: string): string =
   ## Plain text of an item's full content (the element's text), cut to MaxBodyBytes on a UTF-8 boundary.
   if text.len == 0: return ""
@@ -188,6 +219,7 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = f
     # each element's text once: the content is needed for body, html and the lead image
     let content = fields.contentEncoded.textOf
     let description = fields.description.textOf
+    let image = imageUrlOf(item, [content, description])
     result.add(FeedItem(
       hasGeo: coordinates.ok, geoLat: coordinates.lat, geoLon: coordinates.lon, categories: categoriesOf(item),
       title: sanitizeToPlainText(fields.title.textOf),
@@ -196,7 +228,8 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = f
       body: fullContentOf(content),
       author: authorOf(fields),
       html: (if keepHtml: htmlOf([content, description]) else: ""),
-      imageUrl: imageUrlOf(item, [content, description]),
+      imageUrl: image,
+      thumbUrl: thumbUrlOf(item, image),
       feedTitle: feedTitle,
       published: (if fields.pubDate != nil: fields.pubDate.textOf.strip()
                   elif fields.dcDate != nil: fields.dcDate.textOf.strip() else: ""),
@@ -221,6 +254,7 @@ proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
     let coordinates = geoOf(fields)
     let content = fields.content.textOf
     let summary = fields.summary.textOf
+    let image = imageUrlOf(entry, [content, summary])
     result.add(FeedItem(
       hasGeo: coordinates.ok, geoLat: coordinates.lat, geoLon: coordinates.lon, categories: categoriesOf(entry),
       title: sanitizeToPlainText(fields.title.textOf),
@@ -229,7 +263,8 @@ proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
       body: fullContentOf(content),
       author: authorOf(fields),
       html: (if keepHtml: htmlOf([content, summary]) else: ""),
-      imageUrl: imageUrlOf(entry, [content, summary]),
+      imageUrl: image,
+      thumbUrl: thumbUrlOf(entry, image),
       feedTitle: feedTitle,
       published: firstText([fields.published, fields.updated, fields.issued, fields.modified, fields.created]),
       guid: (if fields.id != nil: fields.id.textOf else: "")

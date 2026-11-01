@@ -266,6 +266,21 @@ suite "hero image":
     check imageOf("<media:group><media:content url=\"http://h/v.mp4\" medium=\"video\"/>" &
                   "<media:content url=\"http://h/g.jpg\" medium=\"image\"/><media:thumbnail url=\"http://h/gt.jpg\"/></media:group>") ==
           "http://h/g.jpg"
+  test "thumbnail variant: smallest offered width >= 320, else media:thumbnail, else none (= imageUrl)":
+    proc thumbOf(itemInner: string): string = parseFeedBody(rss(itemInner), 10, 0).items[0].thumbUrl
+    # Guardian: three widths, the first (140) is the lead image
+    check thumbOf("<media:content width=\"140\" url=\"http://g/a.jpg?width=140\"/><media:content width=\"460\" url=\"http://g/a.jpg?width=460\"/>" &
+                  "<media:content width=\"700\" url=\"http://g/a.jpg?width=700\"/>") == "http://g/a.jpg?width=460"
+    # Ars Technica: the original as media:content, a 500x500 crop as media:thumbnail
+    check thumbOf("<media:content medium=\"image\" type=\"image/jpeg\" url=\"http://a/x.jpeg\"/>" &
+                  "<media:thumbnail height=\"500\" url=\"http://a/x-500x500.jpeg\" width=\"500\"/>") == "http://a/x-500x500.jpeg"
+    # BBC: only a 240 px thumbnail, which is the lead image itself
+    check thumbOf("<media:thumbnail width=\"240\" height=\"134\" url=\"http://b/240/x.jpg\"/>") == ""
+    # The Register: enclosure and thumbnail are the same address
+    check thumbOf("<enclosure url=\"http://r/?id=5&amp;width=800\" type=\"image/jpeg\"/><media:thumbnail url=\"http://r/?id=5&amp;width=800\"/>") == ""
+    check thumbOf("<enclosure url=\"http://h/e.jpg\" type=\"image/jpeg\"/>") == ""
+    check thumbOf("<media:content url=\"http://h/v.mp4\" medium=\"video\" width=\"640\"/>") == ""
+
   test "Atom: enclosure link and <img> in content":
     let atom = "<?xml version=\"1.0\"?><feed xmlns=\"http://www.w3.org/2005/Atom\"><id>i</id><title>T</title><updated>2026-01-01T00:00:00Z</updated>" &
                "<entry><id>1</id><title>A</title><link href=\"http://x/a\"/><link rel=\"enclosure\" type=\"image/png\" href=\"http://h/e.png\"/><updated>2026-01-01T00:00:00Z</updated></entry>" &

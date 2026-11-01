@@ -22,6 +22,7 @@ type
     summary*: string      # plain-text teaser (RSS description / Atom summary)
     body*: string         # plain text of the full content (content:encoded / Atom content), "" if none
     imageUrl*: string     # lead image (enclosure / media:* / first <img>), "" if none
+    thumbUrl*: string     # a smaller variant of the lead image for thumbnails (see feedparse.thumbUrlOf), "" = use imageUrl
     feedTitle*: string
     published*: string    # verbatim date string
     publishedTime*: Time  # parsed from `published`; epoch 0 if unparseable
