@@ -191,7 +191,7 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = f
     result.add(FeedItem(
       hasGeo: coordinates.ok, geoLat: coordinates.lat, geoLon: coordinates.lon, categories: categoriesOf(item),
       title: sanitizeToPlainText(fields.title.textOf),
-      link: fields.link.textOf.strip(),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
+      link: httpLinkOnly(fields.link.textOf.strip()),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
       summary: sanitizeToPlainText(description),
       body: fullContentOf(content),
       author: authorOf(fields),
@@ -224,7 +224,7 @@ proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
     result.add(FeedItem(
       hasGeo: coordinates.ok, geoLat: coordinates.lat, geoLon: coordinates.lon, categories: categoriesOf(entry),
       title: sanitizeToPlainText(fields.title.textOf),
-      link: (if link != nil: link.attr("href").strip() else: ""),
+      link: (if link != nil: httpLinkOnly(link.attr("href").strip()) else: ""),
       summary: sanitizeToPlainText(summary),
       body: fullContentOf(content),
       author: authorOf(fields),

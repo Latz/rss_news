@@ -1,4 +1,4 @@
-import std/strutils
+import std/[strutils, random]
 import unittest2
 import zippy
 import feedcore/compression
@@ -98,3 +98,32 @@ suite "compression: output cap":
     let bomb = zippy.compress(newString(MaxDecompressedBytes + 1), dataFormat = dfZlib)
     check bomb.len < 200_000
     check decompressBody(bomb, "deflate") == bomb
+
+suite "boundedinflate on damaged streams":
+  # The decoder is hand-written and built with bounds checks off in release: a wrong index would read or write
+  # outside memory instead of raising. Every damaged stream must end in an exception or in output within the cap.
+  const Cap = 1 shl 20
+  proc sample(): string =
+    var rng = initRand(7)
+    for _ in 0 ..< 600:
+      result.add "word" & $rng.rand(400) & (if rng.rand(5) == 0: "\n<item>" else: " ")
+  proc survives(damaged: string, format: CompressedDataFormat): bool =
+    try: uncompressBounded(damaged, format, Cap).len <= Cap
+    except CatchableError: true
+
+  test "every truncation and 2000 single-byte changes of gzip, zlib and raw deflate":
+    let original = sample()
+    var rng = initRand(11)
+    for format in [dfGzip, dfZlib, dfDeflate]:
+      let packed = zippy.compress(original, dataFormat = format)
+      check uncompressBounded(packed, format, Cap) == original
+      for cut in 0 ..< packed.len:
+        check survives(packed[0 ..< cut], format)
+      for _ in 0 ..< 2000:
+        var damaged = packed
+        damaged[rng.rand(damaged.high)] = char(rng.rand(255))
+        check survives(damaged, format)
+
+  test "a stream that expands past the cap is refused, not buffered":
+    let bomb = zippy.compress(repeat('a', Cap + 1), dataFormat = dfGzip)
+    expect(CatchableError): discard uncompressBounded(bomb, dfGzip, Cap)

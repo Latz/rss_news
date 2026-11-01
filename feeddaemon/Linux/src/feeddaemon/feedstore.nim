@@ -13,6 +13,8 @@ import std/[json, sets, locks, times, os, tables]
 import feedcore/[types, identity, atomicwrite]
 import sqlite
 import ./common
+import ../../../common/src/storecore
+export storecore.SubSpec
 
 const
   MaxContentBytes = 64 * 1024
@@ -66,10 +68,6 @@ CREATE TABLE IF NOT EXISTS cursors (
 """
 
 type
-  SubSpec* = object
-    url*, name*: string
-    intervalMin*: int          ## 0 = the app's default interval
-
   DueFeed* = object
     url*: string
     intervalSec*: int
@@ -82,54 +80,6 @@ type
 
   CursorInfo* = object
     delivered*, acked*, unacked*: int64
-
-  SqlArg = object
-    isText: bool
-    text: string
-    number: int64
-
-var storeLock: Lock
-storeLock.initLock()
-
-# -- Tiny query helpers ----------------------------------------------------------
-
-proc sqlArg(text: string): SqlArg = SqlArg(isText: true, text: text)
-proc sqlArg(number: int): SqlArg = SqlArg(number: int64(number))
-proc sqlArg(number: int64): SqlArg = SqlArg(number: number)
-
-proc prep(db: PDb, sql: string, args: openArray[SqlArg]): PStmt =
-  result = db.prepare(sql)
-  for index, arg in args:
-    if arg.isText: result.bindText(index + 1, arg.text) else: result.bindInt(index + 1, arg.number)
-
-proc run(db: PDb, sql: string, args: varargs[SqlArg]): int =
-  ## Executes one DML statement; returns the rows it changed.
-  let statement = db.prep(sql, args)
-  defer: finalize(statement)
-  discard statement.step()
-  db.changes()
-
-proc runPrepared(db: PDb, statement: PStmt, args: varargs[SqlArg]): int =
-  ## Like run, on a statement prepared once by the caller (bulk loops).
-  statement.reset()
-  for index, arg in args:
-    if arg.isText: statement.bindText(index + 1, arg.text) else: statement.bindInt(index + 1, arg.number)
-  discard statement.step()
-  db.changes()
-
-proc scalar(db: PDb, sql: string, args: varargs[SqlArg]): int64 =
-  let statement = db.prep(sql, args)
-  defer: finalize(statement)
-  if statement.step(): result = statement.colInt(0)
-
-template eachRow(db: PDb, sql: string, args: openArray[SqlArg], row, body: untyped) =
-  let row = db.prep(sql, args)
-  try:
-    while row.step(): body
-  finally:
-    finalize(row)
-
-var storeDb: PDb   # guarded by storeLock; opened on first use and kept for the life of the process
 
 proc migrateSeenPerFeed(db: PDb) =
   ## Stores from before per-feed dedup: `seen` was keyed by the article url alone, so a second feed carrying the
@@ -174,15 +124,13 @@ template withStore(db, body: untyped) =
           raise
         storeDb = opened
       let db = storeDb
-      body
-
-proc nowSec(): int64 = getTime().toUnix
-
-proc cutUtf8(text: string, maxBytes: int): string =
-  if text.len <= maxBytes: return text
-  var cutPos = maxBytes
-  while cutPos > 0 and (ord(text[cutPos]) and 0xC0) == 0x80: dec cutPos
-  text[0 ..< cutPos]
+      try:
+        body
+      except CatchableError:
+        # the one connection outlives every call: a half-done BEGIN would make every later BEGIN fail
+        try: db.exec("ROLLBACK")
+        except CatchableError: discard   # no transaction was open
+        raise
 
 proc retentionDays*(): int =
   result = DefaultRetentionDays
@@ -210,82 +158,7 @@ proc setRetentionDays*(days: int) =
 
 # -- Subscriptions ---------------------------------------------------------------
 
-proc addSubDb(db: PDb, appId: string, spec: SubSpec, defaultInterval: int): bool =
-  ## true if the subscription is new.
-  let intervalMinutes = if spec.intervalMin > 0: spec.intervalMin else: defaultInterval
-  let alreadySubscribed = db.scalar("SELECT COUNT(*) FROM subscriptions WHERE app_id=?1 AND url=?2", sqlArg(appId), sqlArg(spec.url)) > 0
-  discard db.run("INSERT OR IGNORE INTO feeds (url) VALUES (?1)", sqlArg(spec.url))
-  discard db.run("UPDATE feeds SET orphan_since=0 WHERE url=?1", sqlArg(spec.url))
-  discard db.run("INSERT OR REPLACE INTO subscriptions (app_id,url,name,interval_min) VALUES (?1,?2,?3,?4)",
-                 sqlArg(appId), sqlArg(spec.url), sqlArg(spec.name), sqlArg(intervalMinutes))
-  discard db.run("INSERT OR IGNORE INTO cursors (app_id) VALUES (?1)", sqlArg(appId))
-  if not alreadySubscribed:
-    # the feed may already hold articles from earlier fetches: rewind so the app receives that backlog
-    # (re-delivery of anything else is harmless, the app's own database ignores duplicates)
-    let oldestArticleId = db.scalar("SELECT COALESCE(MIN(id),0) FROM articles WHERE feed_url=?1", sqlArg(spec.url))
-    if oldestArticleId > 0:
-      discard db.run("UPDATE cursors SET delivered_id=MIN(delivered_id,?1), acked_id=MIN(acked_id,?1) WHERE app_id=?2",
-                     sqlArg(oldestArticleId - 1), sqlArg(appId))
-  not alreadySubscribed
-
-proc removeSubDb(db: PDb, appId, url: string): bool =
-  if db.run("DELETE FROM subscriptions WHERE app_id=?1 AND url=?2", sqlArg(appId), sqlArg(url)) == 0: return false
-  if db.scalar("SELECT COUNT(*) FROM subscriptions WHERE url=?1", sqlArg(url)) == 0:
-    discard db.run("UPDATE feeds SET orphan_since=?2 WHERE url=?1", sqlArg(url), sqlArg(nowSec()))
-  true
-
-proc storeEnsureApp*(appId: string) =
-  withStore(db):
-    discard db.run("INSERT OR IGNORE INTO cursors (app_id) VALUES (?1)", sqlArg(appId))
-
-proc storeAddSub*(appId: string, spec: SubSpec, defaultInterval: int): bool =
-  withStore(db):
-    db.exec("BEGIN")
-    result = addSubDb(db, appId, spec, defaultInterval)
-    db.exec("COMMIT")
-
-proc storeRemoveSub*(appId, url: string): bool =
-  withStore(db):
-    db.exec("BEGIN")
-    result = removeSubDb(db, appId, url)
-    db.exec("COMMIT")
-
-proc storeSubCount*(appId: string): int =
-  withStore(db):
-    result = int(db.scalar("SELECT COUNT(*) FROM subscriptions WHERE app_id=?1", sqlArg(appId)))
-
-proc storeSetSubs*(appId: string, specs: seq[SubSpec], defaultInterval: int): tuple[added, removed: int] =
-  ## Makes the app's subscriptions exactly `specs`, in one transaction.
-  withStore(db):
-    db.exec("BEGIN")
-    var subscribedUrls = initHashSet[string]()
-    for spec in specs:
-      subscribedUrls.incl spec.url
-      if addSubDb(db, appId, spec, defaultInterval): inc result.added
-    var existingUrls: seq[string]
-    eachRow(db, "SELECT url FROM subscriptions WHERE app_id=?1", [sqlArg(appId)], row):
-      existingUrls.add row.colText(0)
-    for existingUrl in existingUrls:
-      if existingUrl notin subscribedUrls and removeSubDb(db, appId, existingUrl): inc result.removed
-    db.exec("COMMIT")
-
-proc storeRemoveApp*(appId: string) =
-  withStore(db):
-    db.exec("BEGIN")
-    var existingUrls: seq[string]
-    eachRow(db, "SELECT url FROM subscriptions WHERE app_id=?1", [sqlArg(appId)], row):
-      existingUrls.add row.colText(0)
-    for existingUrl in existingUrls: discard removeSubDb(db, appId, existingUrl)
-    discard db.run("DELETE FROM cursors WHERE app_id=?1", sqlArg(appId))
-    db.exec("COMMIT")
-
-proc storeListSubs*(appId: string): seq[tuple[url, name: string, intervalMin: int, lastFetch: int64, articles: int64]] =
-  withStore(db):
-    eachRow(db, "SELECT s.url, s.name, s.interval_min, f.last_fetch, " &
-                "(SELECT COUNT(*) FROM articles x WHERE x.feed_url=s.url) " &
-                "FROM subscriptions s JOIN feeds f ON f.url=s.url WHERE s.app_id=?1 ORDER BY s.url",
-            [sqlArg(appId)], row):
-      result.add (row.colText(0), row.colText(1), int(row.colInt(2)), row.colInt(3), row.colInt(4))
+include ../../../common/src/subscriptions
 
 # -- Fetch side --------------------------------------------------------------------
 

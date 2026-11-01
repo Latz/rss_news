@@ -22,6 +22,10 @@ proc validAppId*(candidate: string): bool =
     if character notin {'a'..'z', '0'..'9', '_', '-'}: return false
   true
 
+const MonitorAppId* = "*"  ## token target that may read every app's status/feeds and trigger refresh, nothing else
+
+proc validTokenTarget*(candidate: string): bool = candidate == MonitorAppId or validAppId(candidate)
+
 proc registryPath(): string = dataDir() / "registry.json"
 
 proc save() =
@@ -88,7 +92,7 @@ proc createToken*(appId: string, intervalMinutes = DefaultInterval): string =
   result = newToken()
   withLock registryLock:
     load()
-    if appId notin apps: apps[appId] = intervalMinutes
+    if appId notin apps and appId != MonitorAppId: apps[appId] = intervalMinutes
     tokens[result] = appId
     save()
 

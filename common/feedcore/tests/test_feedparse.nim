@@ -93,6 +93,21 @@ suite "feedparse.parseRssHeadlines":
     let items = parseRssHeadlines(doc.child("channel"))
     check items[0].link == ""
 
+  test "links that are not http(s) are dropped (they would reach ShellExecute)":
+    let rss = parse("""
+      <rss version="2.0"><channel><title>Feed</title>
+        <item><title>a</title><link>file:///C:/Windows/System32/calc.exe</link></item>
+        <item><title>b</title><link>ms-msdt:/id PCWDiagnostic</link></item>
+        <item><title>c</title><link>HTTPS://example.com/ok</link></item>
+      </channel></rss>
+    """)
+    let items = parseRssHeadlines(rss.child("channel"))
+    check items[0].link == ""
+    check items[1].link == ""
+    check items[2].link == "HTTPS://example.com/ok"
+    let atom = parse("""<feed><title>F</title><entry><title>x</title><link href="javascript:alert(1)"/></entry></feed>""")
+    check parseAtomHeadlines(atom)[0].link == ""
+
   test "item without a pubDate yields an empty published":
     let doc = parse("""
       <rss version="2.0">

@@ -5,6 +5,7 @@
 ##   feeddaemon cert create [--ip a.b.c.d] [--days N]            self-signed TLS cert in <data>/tls, prints its SHA-256 fingerprint
 ##   feeddaemon token create <app_id> [interval_minutes]         new bearer token for a remote client
 ##   feeddaemon token revoke <app_id>
+##   feeddaemon token create|revoke --all                        monitor token: status/feeds/refresh of every app
 ##   feeddaemon status | apps | refresh [app_id]                 talk to the running daemon
 ##   feeddaemon retention [days]                                 show / set retention (0 = keep forever)
 import std/[os, osproc, json, strutils, posix, net, nativesockets]
@@ -77,8 +78,10 @@ proc cmdRun(args: seq[string]) =
   joinScheduler()
 
 proc cmdToken(args: seq[string]) =
-  if args.len < 2 or args[0] notin ["create", "revoke"] or not validAppId(args[1]):
-    quit "usage: feeddaemon token create <app_id> [interval_minutes] | token revoke <app_id>"
+  var args = args
+  if args.len >= 2 and args[1] == "--all": args[1] = MonitorAppId
+  if args.len < 2 or args[0] notin ["create", "revoke"] or not validTokenTarget(args[1]):
+    quit "usage: feeddaemon token create <app_id> [interval_minutes] | token revoke <app_id>  (--all: monitor token)"
   if args[0] == "create":
     let intervalMinutes = if args.len > 2: parseInt(args[2]) else: DefaultInterval
     if intervalMinutes < MinInterval or intervalMinutes > MaxInterval: quit "interval_minutes must be " & $MinInterval & ".." & $MaxInterval

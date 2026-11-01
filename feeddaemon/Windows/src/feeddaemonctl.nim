@@ -10,7 +10,8 @@
 ## One tab per daemon: "Local" (the pipe daemon, with the service buttons) plus one tab per external daemon (the Linux
 ## feeddaemon over HTTP, POST <url>/rpc with a bearer token). External daemons are kept in
 ## %APPDATA%\FeedDaemon\feeddaemonctl.json (name, url, token, insecure). A token only shows its own program and cannot
-## change the daemon's config, so an external tab lists that one program and has a read-only retention field.
+## change the daemon's config, so an external tab lists that one program (all of them with a monitor token, `feeddaemon
+## token create --all`) and has a read-only retention field.
 import std/[json, os, times, locks, atomics, strutils]
 import winim/lean
 import winim/inc/[commctrl, winsvc, shellapi]
@@ -407,11 +408,9 @@ proc saveRetention(hwnd: HWND) =
   if days < 1 or days > 60:
     discard MessageBoxW(hwnd, "Please enter a number of days between 1 and 60.", Title, MB_OK or MB_ICONWARNING)
     return
-  let reply = daemonCall(%*{"action": "set_config", "retention_days": days})
-  if reply.isOk:
-    SetWindowTextW(ctl(IdRetEdit), $reply{"retention_days"}.getInt(days))
-  else:
-    discard MessageBoxW(hwnd, "Could not save: " & reply{"error"}.getStr("daemon not reachable"), Title, MB_OK or MB_ICONERROR)
+  # the daemon accepts set_config only from an elevated administrator: a hidden copy of this program sends it
+  # through the UAC prompt, and the next poll shows the value that was stored
+  elevated(hwnd, getAppFilename(), "--set-retention " & $days)
 
 proc windowText(window: HWND): string =
   let textLength = int(GetWindowTextLengthW(window))
@@ -666,6 +665,11 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
     DefWindowProcW(hwnd, msg, wParam, lParam)
 
 proc main() =
+  if paramCount() == 2 and paramStr(1) == "--set-retention":   # the elevated helper of saveRetention
+    var days = 0
+    try: days = parseInt(paramStr(2))
+    except ValueError: discard
+    quit(if daemonCall(%*{"action": "set_config", "retention_days": days}).isOk: 0 else: 1)
   initLock(gLock)
   loadRemotes()
   var commonControls = TINITCOMMONCONTROLSEX(dwSize: DWORD(sizeof(TINITCOMMONCONTROLSEX)), dwICC: ICC_LISTVIEW_CLASSES or ICC_TAB_CLASSES)

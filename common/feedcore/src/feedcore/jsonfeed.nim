@@ -85,7 +85,7 @@ proc parseJsonFeedItems*(body: string): JsonFeedResult =
     var published = item.stringField("date_published")
     if published.len == 0: published = item.stringField("date_modified")
     var feedItem = FeedItem(
-      title: sanitizeToPlainText(item.stringField("title")), link: link, summary: summary,
+      title: sanitizeToPlainText(item.stringField("title")), link: httpLinkOnly(link), summary: summary,
       body: cutUtf8(content, MaxBodyBytes), imageUrl: imageOf(item, contentHtml), feedTitle: feedTitle,
       published: published, guid: item.stringField("id"))
     let tagsNode = item{"tags"}

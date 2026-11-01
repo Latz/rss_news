@@ -93,6 +93,18 @@ proc noteHostFetch(host: string) =
     withLock hostGapLock:
       lastHostFetch[host] = getMonoTime()
 
+proc markUnchanged(newState: var FeedState, previous: FeedState, headerIntervalHintSec, intervalSec: int,
+                   args: FetchArgs, jitterSeed: int64) =
+  ## A poll that brought nothing new (304, or a 200 with the body of last time): quiet-feed counters and the next check.
+  newState.consecutive404Count = 0
+  newState.consecutiveErrorCount = 0
+  newState.consecutiveNoChangeCount.inc
+  # a 304 has no body to carry <ttl>: the last 200's hint stays unless the headers say more
+  newState.serverHintSec = max(headerIntervalHintSec, previous.serverHintSec)
+  newState.nextEligibleCheck = withJitter(
+    computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
+    args.now, args.policy.jitterPercent, jitterSeed)
+
 proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: FetchArgs): FeedResult =
   ## One feed's fetch/parse and its FeedState transition. Never raises.
   var newState = state
@@ -112,14 +124,7 @@ proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: Fet
 
     case response.statusCode
     of 304:
-      newState.consecutive404Count = 0
-      newState.consecutiveErrorCount = 0
-      newState.consecutiveNoChangeCount.inc
-      # a 304 has no body to carry <ttl>: the last 200's hint stays unless the headers say more
-      newState.serverHintSec = max(headerIntervalHintSec, state.serverHintSec)
-      newState.nextEligibleCheck = withJitter(
-        computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
-        args.now, args.policy.jitterPercent, jitterSeed)
+      markUnchanged(newState, state, headerIntervalHintSec, intervalSec, args, jitterSeed)
       result = FeedResult(url: url, ok: true, notModified: true, items: @[], newState: newState)
       # -- abort immediately, skip parsing entirely, per spec
 
@@ -133,11 +138,7 @@ proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: Fet
         newState.etag = response.headers.getOrDefault("etag", "")
         newState.lastModified = response.headers.getOrDefault("last-modified", "")
         newState.lastSuccessAt = args.now
-        newState.consecutiveNoChangeCount.inc
-        newState.serverHintSec = max(headerIntervalHintSec, state.serverHintSec)
-        newState.nextEligibleCheck = withJitter(
-          computeNextCheck(newState, max(intervalSec, newState.serverHintSec), args.now),
-          args.now, args.policy.jitterPercent, jitterSeed)
+        markUnchanged(newState, state, headerIntervalHintSec, intervalSec, args, jitterSeed)
         return FeedResult(url: url, ok: true, notModified: true, items: @[], newState: newState)
       let prefixLen = min(1024, response.body.len)
       let charset = detectCharset(response.headers.getOrDefault("content-type", ""), response.body[0 ..< prefixLen])

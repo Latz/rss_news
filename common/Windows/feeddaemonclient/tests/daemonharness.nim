@@ -14,6 +14,8 @@ proc daemonExe*(): string =
 proc startDaemon*(pipe, dataDir: string): PROCESS_INFORMATION =
   ## Sets FEEDDAEMON_PIPE / FEEDDAEMON_DATA for this process too, so daemonCall reaches the private instance.
   createDir(dataDir)
+  if not fileExists(dataDir / "config.json"):   # the tests serve their feeds from 127.0.0.1, which the daemon refuses by default
+    writeFile(dataDir / "config.json", """{"allow_private_hosts": true}""")
   putEnv("FEEDDAEMON_PIPE", pipe)
   putEnv("FEEDDAEMON_DATA", dataDir)
   var si = STARTUPINFOW(cb: DWORD(sizeof(STARTUPINFOW)))

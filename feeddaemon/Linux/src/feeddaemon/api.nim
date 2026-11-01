@@ -77,6 +77,12 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   ## remote = the caller came over the network: it may only act as its own app and not change daemon config.
   if request.kind != JObject: return fail("request must be a JSON object")
   let action = request{"action"}.getStr()
+  var appId = appId
+  if remote and appId == MonitorAppId:  # monitor token: picks the app per request, read + refresh only
+    if action notin ["ping", "get_config", "status", "list_feeds", "refresh"]:
+      return fail(action & " is not allowed with a monitor token")
+    if action == "status": return %*{"ok": true, "apps": statusJson(request{"app_id"}.getStr())}
+    appId = request{"app_id"}.getStr()
   case action
   of "": return fail("missing action")
   of "ping": return %*{"ok": true, "service": ServiceName}
@@ -95,7 +101,8 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     ## The local socket is the trust boundary (private to the user), so tokens can be managed from feeddaemonctl.
     if remote: return fail(action & " is only available on the local socket")
     let targetAppId = request{"app_id"}.getStr()
-    if not validAppId(targetAppId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
+    if not validTokenTarget(targetAppId):
+      return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter (or \"*\" for a monitor token)")
     if action == "revoke_token":
       let revokedCount = revokeTokens(targetAppId)
       logLine("token revoked for " & targetAppId & " (" & $revokedCount & ")")

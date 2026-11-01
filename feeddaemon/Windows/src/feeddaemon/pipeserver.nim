@@ -32,6 +32,8 @@ const
   PoolSize = 3
   MaxRequestBytes = 256 * 1024
   IoTimeoutMs = 5000
+  # a real client writes right after connecting; a silent one must not hold one of the PoolSize workers for long
+  RequestTimeoutMs = 1000
   # SYSTEM + Administrators: full; any logged-on user: read/write (clients are ordinary desktop apps)
   PipeSddl = "D:(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)"
 
@@ -74,7 +76,7 @@ proc readRequest(pipe: HANDLE, completionEvent: HANDLE, requestBuffer: var strin
   discard ResetEvent(completionEvent)
   var bytesRead: DWORD
   let started = ReadFile(pipe, addr requestBuffer[0], DWORD(requestBuffer.len), addr bytesRead, addr overlapped) != 0
-  let byteCount = if started: int(bytesRead) else: finishIo(pipe, overlapped, false, IoTimeoutMs)
+  let byteCount = if started: int(bytesRead) else: finishIo(pipe, overlapped, false, RequestTimeoutMs)
   if byteCount < 0:
     errorMessage = "no request received"
     return ""
@@ -116,6 +118,12 @@ proc callerSid(pipe: HANDLE): string =
   let token = captureClientToken(pipe)
   if token == 0: return ""
   result = tokenSidHex(token)
+  discard CloseHandle(token)
+
+proc callerIsAdmin(pipe: HANDLE): bool =
+  let token = captureClientToken(pipe)
+  if token == 0: return false
+  result = tokenIsAdmin(token)
   discard CloseHandle(token)
 
 proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
@@ -208,6 +216,8 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   if action == "get_config":
     return %*{"ok": true, "retention_days": retentionDays(), "max_retention_days": MaxRetentionDays}
   if action == "set_config":
+    # retention is global and prunes every user's unacked articles, so it is not any registered user's to change
+    if not callerIsAdmin(pipe): return fail("set_config needs an elevated administrator")
     let retentionJson = req{"retention_days"}
     if retentionJson == nil or retentionJson.kind != JInt or retentionJson.getInt() < 1 or retentionJson.getInt() > MaxRetentionDays:
       return fail("retention_days must be an integer between 1 and " & $MaxRetentionDays)

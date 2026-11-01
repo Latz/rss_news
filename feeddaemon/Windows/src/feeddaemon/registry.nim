@@ -83,6 +83,15 @@ proc tokenSidHex*(token: HANDLE): string =
   let sidBytes = cast[ptr UncheckedArray[byte]](sid)
   for byteIndex in 0 ..< sidLength: result.add toHex(sidBytes[byteIndex], 2)
 
+proc tokenIsAdmin*(token: HANDLE): bool =
+  ## true if the token carries an enabled Administrators group: an elevated admin, not the filtered token of an
+  ## admin who has not passed UAC.
+  var sidBytes: array[68, byte]   # SECURITY_MAX_SID_SIZE
+  var sidSize = DWORD(sidBytes.len)
+  if CreateWellKnownSid(winBuiltinAdministratorsSid, nil, addr sidBytes[0], addr sidSize) == 0: return false
+  var isMember: WINBOOL
+  CheckTokenMembership(token, addr sidBytes[0], addr isMember) != 0 and isMember != 0
+
 proc impersonate*(token: HANDLE): bool = SetThreadToken(nil, token) != 0
 proc revert*() = discard SetThreadToken(nil, 0)
 

@@ -265,6 +265,9 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
 
   HttpResponse(statusCode: statusCode, headers: headers, body: body)
 
+proc isHttpsDowngrade*(fromUrl, toUrl: string): bool =
+  fromUrl.toLowerAscii().startsWith("https") and not toUrl.toLowerAscii().startsWith("https")
+
 proc httpGet*(httpSession: HINTERNET, url: string, timeoutMs: int, etag: string = "",
               lastModified: string = ""): HttpResponse =
   ## Follows redirects itself (up to MaxRedirectHops) to learn which ones are permanent: when the
@@ -282,8 +285,8 @@ proc httpGet*(httpSession: HINTERNET, url: string, timeoutMs: int, etag: string 
     try: nextUrl = $combine(parseUri(currentUrl), parseUri(location))
     except CatchableError: break
     if not nextUrl.toLowerAscii().startsWith("http"): break
-    let isHttpsDowngrade = currentUrl.toLowerAscii().startsWith("https") and not nextUrl.toLowerAscii().startsWith("https")
-    if chainStillPermanent and result.statusCode in [301, 308] and not isHttpsDowngrade: permanentRedirectUrl = nextUrl
+    if isHttpsDowngrade(currentUrl, nextUrl): break   # the 3xx is returned as is: never carry an https request on in clear text
+    if chainStillPermanent and result.statusCode in [301, 308]: permanentRedirectUrl = nextUrl
     else: chainStillPermanent = false
     currentUrl = nextUrl
   if result.statusCode in [200, 304]: result.permanentUrl = permanentRedirectUrl

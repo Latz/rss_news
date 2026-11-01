@@ -3,7 +3,8 @@
 set -e
 cd "$(dirname "$0")/.."
 D=$(mktemp -d); export FEEDDAEMON_DATA=$D/data FEEDDAEMON_SOCKET=$D/s.sock
-mkdir $D/www; cat > $D/www/f.xml <<X
+mkdir -p $D/www $FEEDDAEMON_DATA; echo '{"allow_private_hosts": true}' > $FEEDDAEMON_DATA/config.json  # the test feed is on 127.0.0.1
+ cat > $D/www/f.xml <<X
 <?xml version="1.0"?><rss version="2.0"><channel><title>T</title><link>http://x/</link><description>d</description>
 <item><title>Eins</title><link>http://x/1</link><guid>1</guid><pubDate>Wed, 07 Oct 2026 10:00:00 GMT</pubDate></item></channel></rss>
 X
@@ -26,4 +27,15 @@ curl -s -H "Authorization: Bearer $T2" -d '{"action":"create_token","app_id":"x"
 sockcall '{"action":"create_token","app_id":"Bad Id"}' | grep -q '"ok":false'
 sockcall '{"action":"revoke_token","app_id":"newsboard"}' | grep -q '"revoked":1'
 [ "$(curl -s -o /dev/null -w '%{http_code}' -H "Authorization: Bearer $T2" -d '{"action":"status"}' http://127.0.0.1:8766/rpc)" = 401 ]
+# monitor token: every app readable, refresh allowed, nothing else; never shows up as an app itself
+TM=$(./feeddaemon token create --all)
+rpcm() { curl -s -H "Authorization: Bearer $TM" -d "$1" http://127.0.0.1:8766/rpc; }
+rpcm '{"action":"status"}' | grep -q '"app_id":"winpc"'
+rpcm '{"action":"list_feeds","app_id":"winpc"}' | grep -q '127.0.0.1:8099/f.xml'
+rpcm '{"action":"refresh","app_id":"winpc"}' | grep -q '"ok":true'
+rpcm '{"action":"subscribe","app_id":"winpc","url":"http://e/x"}' | grep -q 'monitor token'
+rpcm '{"action":"register","app_id":"evil"}' | grep -q 'monitor token'
+rpcm '{"action":"set_config","retention_days":1}' | grep -q 'monitor token'
+! ./feeddaemon apps | grep -qF '"*"'
+[ "$(./feeddaemon token revoke --all)" = "revoked 1 token(s)" ]
 echo OK

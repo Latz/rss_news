@@ -16,7 +16,7 @@ const
   UserAgentBase = "FeedDaemon/0.1"
   FallbackIntervalSec = 900 # only for a feed without its own interval; every subscribed feed has one
   FetchTimeoutSec = 15
-  DeliverBatch = 2000
+  DeliverBatch = 500
   # fetchAllAsync's own deadline is per request; this bounds the whole cycle and the shutdown wait
   CycleDeadlineMs = 10 * 60 * 1000
   StopGraceMs = 20_000

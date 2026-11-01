@@ -2,6 +2,14 @@ import std/[tables, strutils]
 import unittest2
 import winhttp_backend
 
+suite "winhttp.isHttpsDowngrade":
+  test "https to http is a downgrade, nothing else is":
+    check isHttpsDowngrade("https://a.example/rss", "http://a.example/rss")
+    check isHttpsDowngrade("HTTPS://a.example/rss", "http://b.example/")
+    check not isHttpsDowngrade("http://a.example/rss", "https://a.example/rss")
+    check not isHttpsDowngrade("https://a.example/rss", "https://b.example/rss")
+    check not isHttpsDowngrade("http://a.example/rss", "http://b.example/rss")
+
 suite "winhttp.parseRawHeaders":
   test "parses simple CRLF-joined headers":
     let headers = parseRawHeaders("Content-Type: text/xml\r\nContent-Length: 42\r\n")

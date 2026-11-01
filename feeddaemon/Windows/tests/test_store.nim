@@ -199,5 +199,16 @@ suite "known keys":
     check not feedHasNewItems(feedResult.items, known)
     check feedHasNewItems(@[FeedItem(link: feed & "/c", title: "c", guid: "guid-c", feedUrl: feed)], known)
 
+suite "a failed write does not wedge the store":
+  test "after an error inside a transaction the next write still works":
+    let feed = "http://wedge.invalid/feed"
+    subscribe("app_w", feed)
+    dbExec("DROP TABLE seen")   # storeIngest has begun its transaction when it finds the table gone
+    expect(CatchableError): ingest(feed, 1)
+    dbExec("CREATE TABLE seen (feed_url TEXT NOT NULL, url TEXT NOT NULL, seen_at INTEGER NOT NULL, " &
+           "ckey TEXT NOT NULL DEFAULT '', PRIMARY KEY (feed_url, url))")
+    ingest(feed, 2)
+    check articlesOf(feed) == 2
+
 try: removeDir(dir)
 except CatchableError: discard

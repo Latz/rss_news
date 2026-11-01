@@ -197,7 +197,7 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
         logLine("request failed: " & error.msg, lvError)
         response = fail("internal error")
       await connection.reply(200, "OK", $response)
-    elif request.httpMethod == "GET" and request.path == "/events":
+    elif request.httpMethod == "GET" and request.path == "/events" and appId != MonitorAppId:  # a monitor token has no articles
       var afterId = storeCursor(appId).acked
       for (paramName, paramValue) in decodeQuery(request.query):
         if paramName == "after_id": afterId = parseBiggestInt(paramValue)

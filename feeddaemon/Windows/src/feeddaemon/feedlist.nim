@@ -1,17 +1,39 @@
 ## Reading the apps' own files (always called while impersonating the app's user) and validating
 ## what clients send.
-import std/[json, os, strutils]
-import ./feedstore
+import std/[json, os, strutils, uri, parseutils]
+import ./[common, feedstore]
 
 const
   MaxFeedsPerApp* = 500
   MaxUrlLen = 2048
+
+proc isPrivateHost(host: string): bool =
+  ## Literal loopback / private / link-local addresses and localhost: where the daemon (a service with its own
+  ## network position) must not be steered by a client. Names that merely resolve to such addresses are not caught.
+  let lowered = host.toLowerAscii()
+  if lowered == "localhost" or lowered.endsWith(".localhost"): return true
+  if ':' in lowered:   # IPv6 literal (parseUri drops the brackets)
+    return lowered == "::1" or lowered == "::" or lowered.startsWith("fe8") or lowered.startsWith("fe9") or
+           lowered.startsWith("fea") or lowered.startsWith("feb") or lowered.startsWith("fc") or lowered.startsWith("fd")
+  let parts = lowered.split('.')
+  if parts.len != 4: return false
+  var octets: array[4, int]
+  for index, part in parts:
+    if part.len == 0 or part.len > 3 or parseInt(part, octets[index]) != part.len or octets[index] > 255: return false
+  octets[0] in [0, 10, 127] or (octets[0] == 169 and octets[1] == 254) or (octets[0] == 172 and octets[1] in 16 .. 31) or
+    (octets[0] == 192 and octets[1] == 168)
+
+proc privateHostsAllowed(): bool =
+  ## config.json {"allow_private_hosts": true}: the operator's own LAN / localhost feeds (RSS-Bridge, a home server).
+  try: parseJson(readFile(dataDir() / "config.json")){"allow_private_hosts"}.getBool()
+  except CatchableError: false
 
 proc validFeedUrl*(url: string): bool =
   if url.len < 8 or url.len > MaxUrlLen: return false
   if not (url.startsWith("http://") or url.startsWith("https://")): return false
   for character in url:
     if character <= ' ' or character == '\x7f': return false
+  if isPrivateHost(parseUri(url).hostname) and not privateHostsAllowed(): return false
   true
 
 proc specFromJson*(feedJson: JsonNode, spec: var SubSpec): bool =

@@ -5,6 +5,7 @@
 ##   C  restart with articles nobody acked: retention_days removes them
 import std/[json, os, times, tables]
 import winim/lean
+import winim/inc/shellapi
 import sqlite
 import testserver
 
@@ -67,6 +68,8 @@ let root = getTempDir() / "feeddaemon_test_" & $getCurrentProcessId()
 removeDir(root)
 let dataDir = root / "data"
 createDir(dataDir)
+const PrivateOk = $ %*{"allow_private_hosts": true}   # the test feeds are served from 127.0.0.1
+writeFile(dataDir / "config.json", PrivateOk)
 let pipe = r"\\.\pipe\FeedDaemonTest" & $getCurrentProcessId()
 let storeDb = dataDir / "store.db"
 
@@ -153,6 +156,11 @@ try:
   # --- feed management at run time
   check reg("reader", readerDir, false){"feeds"}.getInt() == 0, "register without feeds_file"
   check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "ftp://x/y"}){"ok"}.getBool(), "non-http url rejected"
+  writeFile(dataDir / "config.json", "{}")
+  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlB}){"ok"}.getBool(), "a loopback feed is refused by default"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "http://192.168.1.5/rss"}){"ok"}.getBool(), "so is a private address"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "http://[::1]:8080/rss"}){"ok"}.getBool(), "and IPv6 loopback"
+  writeFile(dataDir / "config.json", PrivateOk)
   check call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlB, "name": "B"}){"new"}.getBool(), "subscribe"
   check waitFor("feed B delivered", proc(): bool = scalar(readerDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2),
         "subscribing fetches and delivers"
@@ -178,14 +186,20 @@ try:
 
   # --- get_config / set_config (retention_days)
   check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 30, "default retention is 30 days"
-  writeFile(dataDir / "config.json", $ %*{"retention_days": 30, "other": "keep"})
-  check call(pipe, %*{"action": "set_config", "retention_days": 5}){"retention_days"}.getInt() == 5, "set_config"
-  check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "get_config returns the new value"
-  let configJson = parseJson(readFile(dataDir / "config.json"))
-  check configJson{"retention_days"}.getInt() == 5 and configJson{"other"}.getStr() == "keep", "config.json updated, other keys kept"
-  for bad in [%0, %61, %"x", newJNull()]:
-    check not call(pipe, %*{"action": "set_config", "retention_days": bad}){"ok"}.getBool(), "set_config rejects " & $bad
-  check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "rejected values change nothing"
+  writeFile(dataDir / "config.json", $ %*{"retention_days": 30, "other": "keep", "allow_private_hosts": true})
+  let elevated = IsUserAnAdmin() != 0
+  if not elevated:
+    # a normal user may read the config but not change it (it is global and prunes everybody's articles)
+    check not call(pipe, %*{"action": "set_config", "retention_days": 1}){"ok"}.getBool(), "set_config refused without elevation"
+    check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 30, "a refused set_config changes nothing"
+  else:   # run this test from an elevated prompt to cover the accepted path
+    check call(pipe, %*{"action": "set_config", "retention_days": 5}){"retention_days"}.getInt() == 5, "set_config"
+    check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "get_config returns the new value"
+    let configJson = parseJson(readFile(dataDir / "config.json"))
+    check configJson{"retention_days"}.getInt() == 5 and configJson{"other"}.getStr() == "keep", "config.json updated, other keys kept"
+    for bad in [%0, %61, %"x", newJNull()]:
+      check not call(pipe, %*{"action": "set_config", "retention_days": bad}){"ok"}.getBool(), "set_config rejects " & $bad
+    check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "rejected values change nothing"
 
   # --- push: register with notify:true returns an event that is signalled after a delivery
   check not reg("reader", readerDir, false).hasKey("notify_event"), "no notify_event unless asked (old clients unchanged)"
@@ -228,7 +242,7 @@ finally:
   stopDaemon(daemon)
 
 # ======================= C: articles nobody acked are dropped by retention_days =======================
-writeFile(dataDir / "config.json", $ %*{"retention_days": 1})
+writeFile(dataDir / "config.json", $ %*{"retention_days": 1, "allow_private_hosts": true})
 edit(storeDb, "UPDATE articles SET fetched_at=1")
 let sizeBefore = getFileSize(storeDb)
 daemon = startDaemon()
