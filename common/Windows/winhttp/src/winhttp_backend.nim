@@ -122,11 +122,12 @@ proc queryRawHeaders(requestHandle: HINTERNET): string =
     return ""
   $wideHeaderBuffer
 
-proc buildHeaderBlock*(extraHeaders: seq[string], etag = "", lastModified = ""): string =
+proc buildHeaderBlock*(extraHeaders: seq[string], etag = "", lastModified = "", compressed = true): string =
   ## The CRLF-terminated request header block. Raises WinHttpError if any header contains CR, LF or NUL,
   ## which would split the request or inject headers (etag/lastModified come from server responses,
-  ## extraHeaders may carry a caller-supplied token).
-  var lines: seq[string] = @["Accept-Encoding: gzip, deflate, br"]
+  ## extraHeaders may carry a caller-supplied token). `compressed` = false asks for the plain body (a body read only
+  ## in part could not be decompressed).
+  var lines: seq[string] = @[if compressed: "Accept-Encoding: gzip, deflate, br" else: "Accept-Encoding: identity"]
   lines.add(extraHeaders)
   if etag.len > 0: lines.add("If-None-Match: " & etag)
   if lastModified.len > 0: lines.add("If-Modified-Since: " & lastModified)
@@ -138,7 +139,9 @@ proc buildHeaderBlock*(extraHeaders: seq[string], etag = "", lastModified = ""):
 proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, etag: string = "",
                   lastModified: string = "", extraHeaders: seq[string] = @[],
                   reqBody: string = "", ignoreCertErrors = false,
-                  manualRedirects = false): HttpResponse =
+                  manualRedirects = false, maxBodyBytes = 0): HttpResponse =
+  ## `maxBodyBytes` > 0: reads at most about that many bytes of the body and stops (the start of a page, e.g. its
+  ## <head>), asking for it uncompressed; the body is then not checked against Content-Length.
   ## `ignoreCertErrors` accepts an untrusted, expired or mismatching TLS certificate (self-signed servers on a LAN).
   ## Fetches `url` on `httpSession` (see openSession) and returns its status
   ## code, response headers, and body.
@@ -206,7 +209,7 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
   # Accept-Encoding is sent explicitly below, the response body comes back
   # exactly as the server sent it, and compression.decompressBody handles
   # all three encodings uniformly (see there).
-  let headerBlock = buildHeaderBlock(extraHeaders, etag, lastModified)
+  let headerBlock = buildHeaderBlock(extraHeaders, etag, lastModified, compressed = maxBodyBytes <= 0)
   let wideHeaders = newWideCString(headerBlock)
 
   let bodyPtr: pointer = if reqBody.len > 0: unsafeAddr reqBody[0] else: nil
@@ -240,7 +243,7 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
     var declaredLength = -1
     try: declaredLength = parseInt(headers.getOrDefault("content-length", "-1").strip())
     except ValueError: discard
-    if declaredLength > MaxResponseBytes:
+    if maxBodyBytes <= 0 and declaredLength > MaxResponseBytes:
       raise newException(WinHttpError, "response too large (" & $declaredLength & " bytes)")
     while true:
       var bytesAvailable: DWORD = 0
@@ -256,10 +259,11 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
         break
       chunk.setLen(bytesRead.int)
       body.add(chunk)
+      if maxBodyBytes > 0 and body.len >= maxBodyBytes: break   # enough: the rest is not wanted
       if body.len > MaxResponseBytes:
         raise newException(WinHttpError, "response too large (over " & $MaxResponseBytes & " bytes)")
     # Content-Length counts the bytes on the wire (before decompression), like `body` here.
-    if declaredLength >= 0 and body.len < declaredLength:
+    if maxBodyBytes <= 0 and declaredLength >= 0 and body.len < declaredLength:
       raise newException(WinHttpError, "truncated response (" & $body.len & " of " & $declaredLength & " bytes)")
     body = decompressBody(body, headers.getOrDefault("content-encoding", ""))
 
@@ -269,7 +273,7 @@ proc isHttpsDowngrade*(fromUrl, toUrl: string): bool =
   fromUrl.toLowerAscii().startsWith("https") and not toUrl.toLowerAscii().startsWith("https")
 
 proc httpGet*(httpSession: HINTERNET, url: string, timeoutMs: int, etag: string = "",
-              lastModified: string = ""): HttpResponse =
+              lastModified: string = "", maxBodyBytes = 0): HttpResponse =
   ## Follows redirects itself (up to MaxRedirectHops) to learn which ones are permanent: when the
   ## chain starts with 301/308 hops (never https -> http), the response's `permanentUrl` is the target
   ## of the last of them. A 3xx without a usable Location, or past the hop limit, is returned as is.
@@ -277,7 +281,8 @@ proc httpGet*(httpSession: HINTERNET, url: string, timeoutMs: int, etag: string 
   var permanentRedirectUrl = ""
   var chainStillPermanent = true
   for hopIndex in 0 .. MaxRedirectHops:
-    result = httpRequest(httpSession, "GET", currentUrl, timeoutMs, etag, lastModified, manualRedirects = true)
+    result = httpRequest(httpSession, "GET", currentUrl, timeoutMs, etag, lastModified, manualRedirects = true,
+                         maxBodyBytes = maxBodyBytes)
     if result.statusCode notin [301, 302, 303, 307, 308]: break
     let location = result.headers.getOrDefault("location", "").strip()
     if location.len == 0 or hopIndex == MaxRedirectHops: break

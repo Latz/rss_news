@@ -94,6 +94,7 @@ routes["/no-location"] = Route(response: reply("HTTP/1.1 302 Found"))
 routes["/not-modified"] = Route(response: reply("HTTP/1.1 304 Not Modified", ["ETag: \"v1\""]))
 routes["/gzip"] = ok(zippy.compress("<rss>zipped</rss>", dataFormat = dfGzip), ["Content-Encoding: gzip"])
 routes["/dup"] = ok("x", ["Link: <a>", "Link: <b>"])
+routes["/big"] = ok("<html><head><meta property=\"og:image\" content=\"x.jpg\"></head>" & repeat("<p>text</p>", 30_000) & "</html>")
 routes["/truncated"] = Route(
   response: crlf("HTTP/1.1 200 OK", "Connection: close", "Content-Length: 100") & "only ten b",
   closeEarly: true)
@@ -157,6 +158,13 @@ suite "winhttp.httpGet / httpRequest against a local server":
   test "a body shorter than its Content-Length raises WinHttpError":
     expect WinHttpError:
       discard httpGet(session, baseUrl & "/truncated", 5000)
+
+  test "maxBodyBytes: only the start of a large body, no Content-Length check":
+    let response = httpGet(session, baseUrl & "/big", 5000, maxBodyBytes = 20_000)
+    check response.statusCode == 200
+    check response.body.len >= 20_000 and response.body.len < 100_000
+    check response.body.startsWith("<html><head><meta property=\"og:image\"")
+    check httpGet(session, baseUrl & "/truncated", 5000, maxBodyBytes = 5).body == "only ten b"
 
   test "a refused connection raises WinHttpError":
     expect WinHttpError:
