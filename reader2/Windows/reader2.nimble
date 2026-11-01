@@ -15,6 +15,7 @@ task release, "Release build (size opts, section GC); nimble build ignores a tas
 task debug, "Debug build with console":
   exec "nim c -d:debug --app:gui -o:reader2-debug.exe src/reader2.nim"
 
-task test, "Run the unit tests of ../common/tests":
+task test, "Run the unit tests of ../common/tests and tests":
   for name in ["test_fulltext", "test_grid"]:
     exec "nim c -r -d:debug --hints:off --app:console -o:../common/tests/" & name & ".exe ../common/tests/" & name & ".nim"
+  exec "nim c -r -d:debug --hints:off --app:console -o:tests/test_daemonfeed.exe tests/test_daemonfeed.nim"

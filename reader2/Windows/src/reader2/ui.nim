@@ -7,7 +7,9 @@ import winim/shell
 import glassui/[glassdialog, imguilite]
 import feedcore/htmlsanitize
 import store, queries, refresh, fulltext, grid
-import textloader
+import textloader, daemonfeed
+import feedlink
+from feedbackend import FeedEntry, fmBuiltin, dsNever, dsAuto
 
 const
   Width = 1400'i32         # default window size; the user resizes it
@@ -61,6 +63,7 @@ type
     status: string
     refreshing: bool
     lastRefresh: float
+    daemonRowid: int64          # highest feeds.db rowid already stored (daemon mode)
     sourcesW, storiesW: float32
     winW, winH: int32           # window size from layout.txt, for the start
 
@@ -166,6 +169,25 @@ proc collectRefresh(r: Reader) =
   discard KillTimer(r.dialog.hwnd, RefreshTimer)
   r.status = $c.outcome.newStories & " new stories, " & $c.outcome.feedsFailed & " feeds failed"
 
+proc collectLink(r: Reader) =
+  ## Events of the feedlink thread: which way is active, new stories from the daemon, feed-list changes.
+  while true:
+    let (ok, event) = linkPoll()
+    if not ok: break
+    if not r.refreshing: r.status = event.status
+    if event.feedsChanged:
+      var known = initHashSet[string]()
+      for e in event.feeds: known.incl e.url
+      for f in r.feeds:   # feeds imported after the daemon took the list over are subscribed now
+        if f.url notin known: linkAddFeed(f.url, f.title)
+      if r.db.adoptDaemonFeeds(event.feeds): r.reloadCounts()
+    if event.modeChanged and event.mode == fmBuiltin: r.startRefreshNow(manual = false)   # the own fetching takes over
+    if event.newData:
+      let (added, last) = r.db.mergeDaemonRows(daemonDbPath(r.stateFile.parentDir), r.daemonRowid)
+      r.daemonRowid = last
+      if added > 0: r.reload()
+      linkAck(event.upTo)   # the stories are stored: acknowledge exactly that far
+
 proc openInBrowser(url: string) =
   if url.len > 0: discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
 
@@ -201,7 +223,8 @@ proc handleKeys(r: Reader, pageH: float32) =
       if r.sel >= 0:
         r.db.toggleStar(r.shown[r.sel].id); r.shown[r.sel].starred = not r.shown[r.sel].starred
     of 'u': r.unreadOnly = not r.unreadOnly; r.cellHour = 0; r.reload()
-    of 'r': r.startRefreshNow()
+    of 'r':
+      if linkBuiltinActive(): r.startRefreshNow() else: linkRefresh()
     of '/': r.focusSearch = true
     of 'g':
       r.gridView = not r.gridView
@@ -330,8 +353,9 @@ proc drawGrid(r: Reader, x, w, h: float32) =
     r.status = $r.shown.len & " stories " & fromUnix(pick.hour * 3600).local.format("ddd HH") & ":00" & " (pick a feed to leave)"
 
 proc draw(r: Reader) =
+  r.collectLink()
   if r.refreshing: r.collectRefresh()
-  elif epochTime() - r.lastRefresh > AutoRefreshSec: r.startRefreshNow(manual = false)
+  elif linkBuiltinActive() and epochTime() - r.lastRefresh > AutoRefreshSec: r.startRefreshNow(manual = false)
   r.collectTexts()
   let (winW, winH) = r.dialog.size
   let width = winW.float32
@@ -375,7 +399,12 @@ proc openMainWindow*(db: PDb, stateFile: string, onClosed: proc ()) =
   r.loadLayout()
   r.reload()
   r.dialog = openGlassDialog(0, "reader2", r.winW, r.winH, 30, false, proc (d: GlassDialog) = r.draw(),
-                             proc () = r.saveLayout(); onClosed())
+                             proc () = r.saveLayout(); stopLink(); onClosed())
   r.dialog.makeResizable(MinWidth, MinHeight)
   discard SetTimer(r.dialog.hwnd, ClockTimer, 30_000, redrawTick)   # clock, auto refresh and refresh progress
-  r.startRefreshNow(manual = false)
+  # which way fetches is decided on the feedlink thread; its first event starts the own fetching when there is no daemon
+  let workDir = stateFile.parentDir
+  startLink(LinkConfig(appId: DaemonAppId, workDir: workDir, intervalMinutes: AutoRefreshSec div 60, maxAgeDays: 0,
+                       setting: (if feedDaemonNever(workDir): dsNever else: dsAuto), feeds: db.toEntries(),
+                       hwnd: int(r.dialog.hwnd),
+                       notify: proc (target: int, msg: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE)))

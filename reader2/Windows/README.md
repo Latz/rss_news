@@ -35,6 +35,13 @@ errors are retried at the next selection). JavaScript-only pages give no text, `
 `s` star, `u` unread only, `r` refresh, `/` search (full text, FTS5), `g` list/grid, `Esc` closes the window (glassui).
 Feeds are refreshed at start and every 15 minutes.
 
+## FeedDaemon
+
+Like the other programs, reader2 uses the feeddaemon when it runs (app id `reader2`): the daemon fetches, reader2 reads
+its `feeds.db` and stores the stories with the same keys as its own fetch, so switching ways never duplicates a story.
+Without a daemon reader2 fetches on its own. Feeds only the daemon holds are added at the top level; `r` asks the daemon
+to refresh. `feedDaemon=never` in `%APPDATA%\reader2\settings.txt` turns the daemon off.
+
 ## Files
 
 `%APPDATA%\reader2\reader2.db` (feeds, stories, full-text cache) and `feedstate.json` (HTTP/backoff state per feed), `layout.txt` (window size and column widths).
