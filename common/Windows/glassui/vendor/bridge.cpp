@@ -299,6 +299,64 @@ float br_headline_height(const char* s, float wrap) {
 // A frameless clickable row of the given size (highlighted on hover); draw its texts over it with the cursor.
 int br_selectable(const char* id, float w, float h) { return ImGui::Selectable(id, false, 0, ImVec2(w, h)); }
 
+// Mouse x relative to the left edge of the last item (where in a row a click landed).
+float br_item_mouse_x() { return ImGui::GetMousePos().x - ImGui::GetItemRectMin().x; }
+
+// Normal text at `scale` times the normal size; `bold` draws a copy 1px to the right, so it looks bold
+// with exactly the metrics of the normal text (a real bold face is wider and makes the text jump).
+void br_text_scaled(const char* s, float scale, int bold) {
+  ImGui::PushFont(g_current->fontNormal, g_current->sizeNormal * scale);
+  if (bold) {
+    ImVec2 p = ImGui::GetCursorScreenPos();
+    ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 1, p.y), ImGui::GetColorU32(ImGuiCol_Text), s);
+  }
+  ImGui::TextUnformatted(s);
+  ImGui::PopFont();
+}
+
+// An icon glyph (segmdl2.ttf) at the visual height of text of `scale` times the normal size.
+void br_icon(const char* s, float scale) { br_text_scaled(s, 0.8f * scale, 0); }
+
+static ImVec4 rgbVec(int rgb, float alpha) {
+  return ImVec4(((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
+}
+
+// Normal text in the colour 0xRRGGBB.
+void br_text_colored(const char* s, int rgb) { ImGui::TextColored(rgbVec(rgb, 1), "%s", s); }
+
+// A filled rectangle at the cursor (colour 0xRRGGBB); the cursor does not move.
+void br_rect(float w, float h, int rgb, float alpha) {
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImGui::GetWindowDrawList()->AddRectFilled(p, ImVec2(p.x + w, p.y + h), ImGui::ColorConvertFloat4ToU32(rgbVec(rgb, alpha)));
+}
+
+// Characters typed this frame (ASCII only) while no text field has the keyboard: single-key commands.
+int br_typed(char* buf, int cap) {
+  ImGuiIO& io = ImGui::GetIO();
+  if (io.WantTextInput) return 0;
+  int n = 0;
+  for (int i = 0; i < io.InputQueueCharacters.Size && n < cap; i++)
+    if (io.InputQueueCharacters[i] < 128) buf[n++] = (char)io.InputQueueCharacters[i];
+  return n;
+}
+
+// Scrolls the current list so the last item is visible (centred when it was out of view).
+void br_ensure_visible() { if (!ImGui::IsItemVisible()) ImGui::SetScrollHereY(0.5f); }
+
+// Sets the scroll position of the current list: `relative` adds `y` to it, else it goes to `y`.
+void br_scroll(float y, int relative) { ImGui::SetScrollY(relative ? ImGui::GetScrollY() + y : y); }
+
+// The next widget (a text field) gets the keyboard.
+void br_focus_next() { ImGui::SetKeyboardFocusHere(); }
+
+// A vertical drag handle at (x, y), window-local, w x h; returns how far the mouse moved in x while it is dragged.
+float br_splitter(const char* id, float x, float y, float w, float h) {
+  ImGui::SetCursorPos(ImVec2(x, y));
+  ImGui::InvisibleButton(id, ImVec2(w, h));
+  if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
+  return ImGui::IsItemActive() ? ImGui::GetIO().MouseDelta.x : 0.0f;
+}
+
 // Small grey help text, wrapped to `wrap` pixels (0 = to the end of the line).
 void br_help(const char* s, float wrap) {
   ImGui::PushFont(g_current->fontSmall, g_current->sizeSmall);

@@ -15,6 +15,7 @@ const
   DialogTintAlpha = 0.93'f32     # more opaque than the main window: text fields and small print must stay readable
   TitleBarHeight = 44'i32
   CloseButtonWidth = 52'i32      # the right end of the title bar stays clickable (not a drag area)
+  ResizeBorder = 6'i32           # resizable dialogs: this many pixels at each edge drag the size
   FramesAfterInput = 4           # ImGui needs a few frames to settle (hover, popups opening)
   CaretTimerMs = 250
   FontPath = r"C:\Windows\Fonts\segoeui.ttf"
@@ -34,6 +35,8 @@ type
     framesLeft: int
     keepDrawing: bool            # a text field is active: keep drawing for the caret blink
     closing: bool
+    resizable: bool
+    minWidth, minHeight: int32
     later: proc ()               # runs after the current frame is presented (slow actions)
     draw: proc (dialog: GlassDialog)
     onClosed: proc ()
@@ -51,6 +54,17 @@ proc requestFrames*(dialog: GlassDialog, count = FramesAfterInput) =
   discard InvalidateRect(dialog.hwnd, nil, FALSE)
 
 proc requestClose*(dialog: GlassDialog) = dialog.closing = true
+
+proc size*(dialog: GlassDialog): tuple[width, height: int32] = (dialog.width, dialog.height)
+  ## Current client size; changes when a resizable dialog is resized.
+
+proc makeResizable*(dialog: GlassDialog, minWidth, minHeight: int32) =
+  ## The edges and corners can be dragged to resize the dialog, down to the given size.
+  dialog.resizable = true
+  dialog.minWidth = minWidth; dialog.minHeight = minHeight
+  # a popup window is only sized by the system with a sizing frame; WM_NCCALCSIZE keeps that frame invisible
+  discard SetWindowLongPtrW(dialog.hwnd, GWL_STYLE, GetWindowLongPtrW(dialog.hwnd, GWL_STYLE) or WS_THICKFRAME)
+  discard SetWindowPos(dialog.hwnd, 0, 0, 0, 0, 0, SWP_NOMOVE or SWP_NOSIZE or SWP_NOZORDER or SWP_NOACTIVATE or SWP_FRAMECHANGED)
 
 proc runAfterFrame*(dialog: GlassDialog, action: proc ()) =
   ## Runs `action` once the current frame is on screen -- for actions that block (network), so that the
@@ -123,7 +137,43 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
     if result == HTCLIENT and dialog != nil:
       var point = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))
       discard ScreenToClient(hwnd, addr point)
+      if dialog.resizable:
+        let dx = min(point.x, dialog.width - 1 - point.x)    # distance to the nearer side edge
+        let dy = min(point.y, dialog.height - 1 - point.y)
+        # the rounded corners are cut away by the window region: there a corner grip reaches CornerRadius along both edges
+        let corner = dx < CornerRadius and dy < CornerRadius and min(dx, dy) < 2 * ResizeBorder
+        let left = point.x < ResizeBorder or (corner and point.x < CornerRadius)
+        let right = point.x >= dialog.width - ResizeBorder or (corner and point.x >= dialog.width - CornerRadius)
+        let top = point.y < ResizeBorder or (corner and point.y < CornerRadius)
+        let bottom = point.y >= dialog.height - ResizeBorder or (corner and point.y >= dialog.height - CornerRadius)
+        if top and left: return HTTOPLEFT
+        if top and right: return HTTOPRIGHT
+        if bottom and left: return HTBOTTOMLEFT
+        if bottom and right: return HTBOTTOMRIGHT
+        if left: return HTLEFT
+        if right: return HTRIGHT
+        if top: return HTTOP
+        if bottom: return HTBOTTOM
       if point.y < TitleBarHeight and point.x < dialog.width - CloseButtonWidth: result = HTCAPTION   # drag by the title bar
+  of WM_SIZE:
+    if dialog != nil and dialog.resizable and wParam != SIZE_MINIMIZED:
+      let w = int32(LOWORD(lParam))
+      let h = int32(HIWORD(lParam))
+      if w > 0 and h > 0 and (w != dialog.width or h != dialog.height):
+        dialog.width = w; dialog.height = h
+        setRoundedRegion(hwnd, w, h, CornerRadius)
+        # the bridge takes the new back buffer at the next frame; if resizing fails it keeps drawing at the old size
+        if dialog.ready: discard resizeGpu(dialog.gpu, w, h)
+        requestFrames(dialog)
+    result = 0
+  of WM_NCCALCSIZE:
+    if dialog != nil and dialog.resizable and wParam != 0: return 0   # the client area is the whole window
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+  of WM_GETMINMAXINFO:
+    if dialog != nil and dialog.resizable:
+      let info = cast[ptr MINMAXINFO](lParam)
+      info.ptMinTrackSize = POINT(x: dialog.minWidth, y: dialog.minHeight)
+    result = 0
   of WM_CLOSE:
     if dialog != nil: closeNow(dialog)
     result = 0

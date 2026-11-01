@@ -48,6 +48,16 @@ proc br_text_wrapped(content: cstring, wrap: cfloat) {.importc, cdecl.}
 proc br_headline(content: cstring, wrap: cfloat, muted: cint) {.importc, cdecl.}
 proc br_headline_height(content: cstring, wrap: cfloat): cfloat {.importc, cdecl.}
 proc br_selectable(id: cstring, w, h: cfloat): cint {.importc, cdecl.}
+proc br_item_mouse_x(): cfloat {.importc, cdecl.}
+proc br_text_scaled(content: cstring, scale: cfloat, bold: cint) {.importc, cdecl.}
+proc br_icon(content: cstring, scale: cfloat) {.importc, cdecl.}
+proc br_text_colored(content: cstring, rgb: cint) {.importc, cdecl.}
+proc br_rect(w, h: cfloat, rgb: cint, alpha: cfloat) {.importc, cdecl.}
+proc br_typed(buf: cstring, cap: cint): cint {.importc, cdecl.}
+proc br_ensure_visible() {.importc, cdecl.}
+proc br_scroll(y: cfloat, relative: cint) {.importc, cdecl.}
+proc br_focus_next() {.importc, cdecl.}
+proc br_splitter(id: cstring, x, y, w, h: cfloat): cfloat {.importc, cdecl.}
 proc br_help(content: cstring, wrap: cfloat) {.importc, cdecl.}
 proc br_title_bar(title: cstring): cint {.importc, cdecl.}
 proc br_input(id: cstring, buf: cstring, cap: cint, password: cint): cint {.importc, cdecl.}
@@ -104,6 +114,21 @@ proc headline*(content: string, wrapWidth: float32, muted = false) = br_headline
   ## Bold, larger text (read items: muted).
 proc headlineHeight*(content: string, wrapWidth: float32): float32 = br_headline_height(content.cstring, wrapWidth)
 proc selectable*(id: string, w, h: float32): bool = br_selectable(id.cstring, w, h) != 0
+proc itemMouseX*(): float32 = br_item_mouse_x()   ## mouse x from the left edge of the last item
+proc textScaled*(content: string, scale: float32, bold = false) = br_text_scaled(content.cstring, scale, cint(bold))   ## normal text, `scale` x normal size; `bold` fakes bold without changing the width
+proc icon*(glyph: string, scale: float32 = 1) = br_icon(glyph.cstring, scale)   ## segmdl2 glyph at the visual size of text of that scale
+proc textColored*(content: string, rgb: int) = br_text_colored(content.cstring, rgb.cint)   ## normal text in 0xRRGGBB
+proc rect*(w, h: float32, rgb: int, alpha: float32 = 1) = br_rect(w, h, rgb.cint, alpha)   ## filled box at the cursor, cursor stays
+proc typedKeys*(): string =
+  ## ASCII characters typed this frame while no text field has the keyboard.
+  var buf: array[64, char]
+  let n = br_typed(cast[cstring](addr buf[0]), buf.len.cint)
+  for i in 0 ..< n: result.add buf[i]
+proc ensureVisible*() = br_ensure_visible()   ## scroll the current list to the last item if it is out of view
+proc scrollTo*(y: float32) = br_scroll(y, 0)
+proc scrollBy*(dy: float32) = br_scroll(dy, 1)
+proc focusNext*() = br_focus_next()   ## the next text field gets the keyboard
+proc splitter*(id: string, x, y, w, h: float32): float32 = br_splitter(id.cstring, x, y, w, h)   ## drag handle: mouse movement in x while dragged
   ## A frameless clickable area; draw text over it with `cursor`.
 proc help*(content: string, wrapWidth: float32 = 0) = br_help(content.cstring, wrapWidth)
 proc titleBar*(title: string): bool = br_title_bar(title.cstring) != 0   ## true: the close button was clicked
