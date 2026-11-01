@@ -56,7 +56,8 @@ proc statusJson(only: string): JsonNode =
 proc articleJson(article: Article): JsonNode =
   %*{"id": article.id, "url": article.item.link, "feed_url": article.item.feedUrl, "feed_title": article.item.feedTitle,
      "title": article.item.title, "guid": article.item.guid, "summary": article.item.summary, "content": article.item.body,
-     "image_url": article.item.imageUrl, "published_at": article.item.publishedTime.toUnix}
+     "image_url": article.item.imageUrl, "published_at": article.item.publishedTime.toUnix,
+     "author": article.item.author, "thumb_url": article.item.thumbUrl}
 
 proc doArticles(appId: string, request: JsonNode): JsonNode =
   ## Pull: articles of the app's feeds after `after_id` (default: the app's acked cursor), oldest first.

@@ -198,6 +198,22 @@ suite "dedup per feed":
     check ingestLinks(b, links) == 0
     check storeArticles("app_y", 0, 1000).len == 2
 
+suite "author and thumb_url":
+  test "kept through ingest and pull; rows of the old store read as empty":
+    let feed = "http://test.invalid/byline"
+    subscribe("app_t", feed)
+    discard storeIngest(@[FeedResult(url: feed, ok: true, items: @[FeedItem(link: feed & "/a", title: "a", feedUrl: feed,
+                                     author: "Ann", imageUrl: "http://h/t.jpg", thumbUrl: "http://h/t-500.jpg")])])
+    let rows = storeArticles("app_t", 0, 10)
+    check rows.len == 1 and rows[0].item.author == "Ann" and rows[0].item.thumbUrl == "http://h/t-500.jpg"
+    subscribe("app_t", OldFeed)
+    var oldRows = 0
+    for row in storeArticles("app_t", 0, 10):
+      if row.item.feedUrl == OldFeed:
+        inc oldRows
+        check row.item.author == "" and row.item.thumbUrl == ""
+    check oldRows == 1
+
 suite "a failed write does not wedge the store":
   test "after an error inside a transaction the next write still works":
     let feed = "http://wedge.invalid/feed"

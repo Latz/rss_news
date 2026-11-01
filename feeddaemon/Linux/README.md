@@ -26,7 +26,7 @@ remote clients such as the Windows PC (HTTP + push stream).
 
 ## Actions (same names as the Windows pipe protocol)
 `ping, register, unregister, subscribe, unsubscribe, set_feeds, list_feeds, articles, ack, refresh, status, get_config, set_config, create_token, revoke_token`.
-- `articles {after_id?, limit?}` -> `{articles:[{id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at}], last_id, more}`;
+- `articles {after_id?, limit?}` -> `{articles:[{id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at,author,thumb_url}], last_id, more}`;
   default `after_id` is the app's acked cursor.
 - `ack {up_to_id}` only moves the read cursor; articles are kept for `retention_days` (default 30, `0` = forever).
 - Remote clients can only act as the app their token belongs to, and cannot call `set_config`, `create_token` or `revoke_token` (local socket only; `feeddaemonctl` has "Create token" / "Revoke token" buttons).
