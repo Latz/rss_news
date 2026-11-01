@@ -50,6 +50,13 @@ proc br_headline_height(content: cstring, wrap: cfloat): cfloat {.importc, cdecl
 proc br_selectable(id: cstring, w, h: cfloat): cint {.importc, cdecl.}
 proc br_item_mouse_x(): cfloat {.importc, cdecl.}
 proc br_item_right_clicked(): cint {.importc, cdecl.}
+proc br_font(path: cstring): pointer {.importc, cdecl.}
+proc br_text_flow(s: cstring, wrap: cfloat, font: pointer, size, spacing: cfloat, muted: cint) {.importc, cdecl.}
+proc br_text_flow_height(s: cstring, wrap: cfloat, font: pointer, size, spacing: cfloat): cfloat {.importc, cdecl.}
+proc br_image_cover(texture: pointer, w, h, texW, texH: cfloat) {.importc, cdecl.}
+proc br_item_visible(): cint {.importc, cdecl.}
+proc br_push_font(font: pointer, size: cfloat) {.importc, cdecl.}
+proc br_pop_font() {.importc, cdecl.}
 proc br_item_link(): cint {.importc, cdecl.}
 proc br_texture_create(data: pointer, len, maxW: cint, w, h: ptr cint, hash: ptr uint64): pointer {.importc, cdecl.}
 proc br_texture_free(texture: pointer) {.importc, cdecl.}
@@ -130,6 +137,16 @@ proc headlineHeight*(content: string, wrapWidth: float32): float32 = br_headline
 proc selectable*(id: string, w, h: float32): bool = br_selectable(id.cstring, w, h) != 0
 proc itemMouseX*(): float32 = br_item_mouse_x()   ## mouse x from the left edge of the last item
 proc itemRightClicked*(): bool = br_item_right_clicked() != 0   ## the last item got a right click (context menu)
+proc itemVisible*(): bool = br_item_visible() != 0   ## the last item is (partly) in view
+proc pushFont*(font: pointer, size: float32) = br_push_font(font, size)
+  ## Another font (nil = the current one) and size for everything until `popFont`; help texts, headlines and scaled text follow.
+proc popFont*() = br_pop_font()
+proc font*(path: string): pointer = br_font(path.cstring)   ## a font file of this dialog, loaded on first use; nil if missing
+proc textFlow*(content: string, wrapWidth: float32, font: pointer, size, spacing: float32, muted = false) =
+  ## Body text in `font` (nil = normal) at `size` px, wrapped, each line `spacing` x size high.
+  br_text_flow(content.cstring, wrapWidth, font, size, spacing, cint(muted))
+proc textFlowHeight*(content: string, wrapWidth: float32, font: pointer, size, spacing: float32): float32 =
+  br_text_flow_height(content.cstring, wrapWidth, font, size, spacing)
 proc itemLink*(): bool = br_item_link() != 0   ## the last item acts as a link: hand cursor on hover, true when clicked
 
 type Texture* = object
@@ -159,6 +176,9 @@ proc free*(texture: var Texture) =
   br_texture_free(texture.handle); texture.handle = nil
 
 proc image*(texture: Texture, w, h: float32) = br_image(texture.handle, w, h)   ## at the cursor, rounded corners
+proc imageCover*(texture: Texture, w, h: float32) =
+  ## Fills w x h at the cursor, cropped around the centre to that shape (thumbnails).
+  br_image_cover(texture.handle, w, h, texture.width.float32, texture.height.float32)
 proc itemDoubleClicked*(): bool = br_item_double_clicked() != 0   ## the last item got a left double click
 proc openPopup*(id: string) = br_popup_open(id.cstring)   ## opens the context menu `id` at the mouse (same ID level as beginPopup)
 proc beginPopup*(id: string): bool = br_popup_begin(id.cstring) != 0   ## draw its items and call `endPopup` when true

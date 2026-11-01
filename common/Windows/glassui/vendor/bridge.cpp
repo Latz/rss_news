@@ -3,6 +3,7 @@
 // DirectComposition swapchain (created in Nim by wingpu). All widget functions act on the
 // *current* context, selected by br_begin.
 #include <string>
+#include <map>
 #include "imgui.h"
 #include "imgui_impl_win32.h"
 #include "imgui_impl_dx11.h"
@@ -19,6 +20,7 @@ namespace {
 struct Bridge {
   ImGuiContext* ctx = nullptr;
   ID3D11Device* dev = nullptr;
+  std::map<std::string, ImFont*> fonts;   // br_font: other font files by path
   ID3D11DeviceContext* devCtx = nullptr;
   IDXGISwapChain1* sc = nullptr;
   HWND hwnd = nullptr;
@@ -290,9 +292,12 @@ void br_text_muted_wrapped(const char* s, float wrap) {
 // Height in pixels of normal text wrapped to `wrap` pixels (rows of different height in a list).
 float br_text_height(const char* s, float wrap) { return ImGui::CalcTextSize(s, nullptr, false, wrap).y; }
 
-// Headline: bold, 20% larger than the normal text, wrapped to `wrap` pixels; muted for read items.
+// The bold face for the current font: the bold file for the normal font, else the current font itself.
+static ImFont* boldFace() { return ImGui::GetFont() == g_current->fontNormal ? g_current->fontBold : ImGui::GetFont(); }
+
+// Headline: bold, 20% larger than the current text, wrapped to `wrap` pixels; muted for read items.
 void br_headline(const char* s, float wrap, int muted) {
-  ImGui::PushFont(g_current->fontBold, g_current->sizeNormal * 1.2f);
+  ImGui::PushFont(boldFace(), ImGui::GetFontSize() * 1.2f);
   if (muted) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
   br_text_wrapped(s, wrap);
   if (muted) ImGui::PopStyleColor();
@@ -301,7 +306,7 @@ void br_headline(const char* s, float wrap, int muted) {
 
 // Height in pixels of a headline wrapped to `wrap` pixels.
 float br_headline_height(const char* s, float wrap) {
-  ImGui::PushFont(g_current->fontBold, g_current->sizeNormal * 1.2f);
+  ImGui::PushFont(boldFace(), ImGui::GetFontSize() * 1.2f);
   float h = ImGui::CalcTextSize(s, nullptr, false, wrap).y;
   ImGui::PopFont();
   return h;
@@ -339,10 +344,10 @@ int br_popup_begin(const char* id) {
 int br_popup_item(const char* label) { return ImGui::MenuItem(label); }
 void br_popup_end() { ImGui::EndPopup(); }
 
-// Normal text at `scale` times the normal size; `bold` draws a copy 1px to the right, so it looks bold
+// Text at `scale` times the current size; `bold` draws a copy 1px to the right, so it looks bold
 // with exactly the metrics of the normal text (a real bold face is wider and makes the text jump).
 void br_text_scaled(const char* s, float scale, int bold) {
-  ImGui::PushFont(g_current->fontNormal, g_current->sizeNormal * scale);
+  ImGui::PushFont(nullptr, ImGui::GetFontSize() * scale);
   if (bold) {
     ImVec2 p = ImGui::GetCursorScreenPos();
     ImGui::GetWindowDrawList()->AddText(ImVec2(p.x + 1, p.y), ImGui::GetColorU32(ImGuiCol_Text), s);
@@ -352,7 +357,17 @@ void br_text_scaled(const char* s, float scale, int bold) {
 }
 
 // An icon glyph (segmdl2.ttf) at the visual height of text of `scale` times the normal size.
-void br_icon(const char* s, float scale) { br_text_scaled(s, 0.8f * scale, 0); }
+// Always from the normal font: the icon font is merged into it only.
+void br_icon(const char* s, float scale) {
+  ImGui::PushFont(g_current->fontNormal, ImGui::GetFontSize() * 0.8f * scale);
+  ImGui::TextUnformatted(s);
+  ImGui::PopFont();
+}
+
+// Another font / size for what follows (until br_pop_font): a program's own text settings for a whole window.
+// nullptr keeps the current font.
+void br_push_font(void* font, float size) { ImGui::PushFont((ImFont*)font, size); }
+void br_pop_font() { ImGui::PopFont(); }
 
 static ImVec4 rgbVec(int rgb, float alpha) {
   return ImVec4(((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f, alpha);
@@ -396,7 +411,9 @@ float br_splitter(const char* id, float x, float y, float w, float h) {
 
 // Small grey help text, wrapped to `wrap` pixels (0 = to the end of the line).
 void br_help(const char* s, float wrap) {
-  ImGui::PushFont(g_current->fontSmall, g_current->sizeSmall);
+  // small in proportion to the current text (sizeSmall when no other size is pushed)
+  ImGui::PushFont(ImGui::GetFont() == g_current->fontNormal ? g_current->fontSmall : ImGui::GetFont(),
+                  g_current->sizeSmall * ImGui::GetFontSize() / g_current->sizeNormal);
   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
   ImGui::PushTextWrapPos(wrap > 0 ? ImGui::GetCursorPosX() + wrap : 0.0f);
   ImGui::TextUnformatted(s);
@@ -609,5 +626,94 @@ void br_image(void* texture, float w, float h) {
   ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(uintptr_t)texture, p, ImVec2(p.x + w, p.y + h),
                                               ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 8.0f);
 }
+
+// ---- typography: other fonts, body text with line spacing ----
+
+// A font file for this dialog, loaded on first use (the 1.92 atlas grows at any time with RendererHasTextures);
+// nullptr when the file is missing. Glyphs the font lacks fall back to nothing (shown as '?').
+void* br_font(const char* path) {
+  if (!g_current || !path || !*path) return nullptr;
+  auto known = g_current->fonts.find(path);
+  if (known != g_current->fonts.end()) return known->second;
+  ImFont* font = fileExists(path) ? ImGui::GetIO().Fonts->AddFontFromFileTTF(path, g_current->sizeNormal) : nullptr;
+  g_current->fonts[path] = font;
+  return font;
+}
+
+// Body text in `font` (nullptr = the normal font) at `size` pixels, wrapped at `wrap` pixels, each line `spacing`
+// times the font size high (1 = as tight as ImGui sets it). "\n" ends a line, an empty line is a blank line.
+void br_text_flow(const char* s, float wrap, void* font, float size, float spacing, int muted) {
+  ImFont* f = font ? (ImFont*)font : g_current->fontNormal;
+  ImGui::PushFont(f, size);
+  ImU32 color = ImGui::GetColorU32(muted ? ImGuiCol_TextDisabled : ImGuiCol_Text);
+  ImDrawList* draw = ImGui::GetWindowDrawList();
+  float lineH = size * (spacing < 1.0f ? 1.0f : spacing);
+  float lift = (lineH - size) * 0.5f;
+  ImVec2 origin = ImGui::GetCursorScreenPos();
+  float clipTop = draw->GetClipRectMin().y, clipBottom = draw->GetClipRectMax().y;
+  const char* end = s + strlen(s);
+  const char* p = s;
+  float y = 0;
+  while (p < end) {
+    const char* lineEnd = (const char*)memchr(p, '\n', end - p);
+    if (!lineEnd) lineEnd = end;
+    if (lineEnd == p) y += lineH;   // empty line
+    const char* q = p;
+    while (q < lineEnd) {
+      const char* cut = f->CalcWordWrapPosition(size, q, lineEnd, wrap);
+      if (cut <= q) { cut = q + 1; while (cut < lineEnd && (*cut & 0xC0) == 0x80) cut++; }   // never stall on one glyph
+      float top = origin.y + y;
+      if (top + lineH >= clipTop && top <= clipBottom)   // lines out of view are measured, not drawn
+        draw->AddText(f, size, ImVec2(origin.x, top + lift), color, q, cut);
+      y += lineH;
+      q = cut;
+      while (q < lineEnd && *q == ' ') q++;
+    }
+    p = lineEnd + 1;
+  }
+  ImGui::Dummy(ImVec2(wrap, y));
+  ImGui::PopFont();
+}
+
+// Height of br_text_flow for the same arguments (rows of different height in a list).
+float br_text_flow_height(const char* s, float wrap, void* font, float size, float spacing) {
+  ImFont* f = font ? (ImFont*)font : g_current->fontNormal;
+  float lineH = size * (spacing < 1.0f ? 1.0f : spacing);
+  const char* end = s + strlen(s);
+  const char* p = s;
+  float y = 0;
+  while (p < end) {
+    const char* lineEnd = (const char*)memchr(p, '\n', end - p);
+    if (!lineEnd) lineEnd = end;
+    if (lineEnd == p) y += lineH;
+    const char* q = p;
+    while (q < lineEnd) {
+      const char* cut = f->CalcWordWrapPosition(size, q, lineEnd, wrap);
+      if (cut <= q) { cut = q + 1; while (cut < lineEnd && (*cut & 0xC0) == 0x80) cut++; }
+      y += lineH;
+      q = cut;
+      while (q < lineEnd && *q == ' ') q++;
+    }
+    p = lineEnd + 1;
+  }
+  return y;
+}
+
+// The texture filling `w` x `h` at the cursor, cropped around its centre to that shape (thumbnails), rounded corners.
+void br_image_cover(void* texture, float w, float h, float texW, float texH) {
+  ImVec2 p = ImGui::GetCursorScreenPos();
+  ImGui::Dummy(ImVec2(w, h));
+  ImVec2 uv0(0, 0), uv1(1, 1);
+  if (texW > 0 && texH > 0) {
+    float boxAspect = w / h, picAspect = texW / texH;
+    if (picAspect > boxAspect) { float keep = boxAspect / picAspect; uv0.x = (1 - keep) * 0.5f; uv1.x = 1 - uv0.x; }
+    else { float keep = picAspect / boxAspect; uv0.y = (1 - keep) * 0.5f; uv1.y = 1 - uv0.y; }
+  }
+  ImGui::GetWindowDrawList()->AddImageRounded((ImTextureID)(uintptr_t)texture, p, ImVec2(p.x + w, p.y + h), uv0, uv1,
+                                              IM_COL32_WHITE, 6.0f);
+}
+
+// The last item is (partly) inside the visible part of its list.
+int br_item_visible() { return ImGui::IsItemVisible(); }
 
 }  // extern "C"
