@@ -1,0 +1,91 @@
+## reader's settings as settings.json next to the database, e.g.
+##   {"font": "Cascadia Mono", "fontSize": 13, "pageText": true, "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false}
+## Keys this program does not know survive a save. The daemon token is stored DPAPI-encrypted for the Windows user (as
+## before). A settings.txt from earlier versions is read once when there is no settings.json yet.
+import std/[json, os, strutils, tables]
+import feedbackend
+import winsys
+import ../../../../reader2/Windows/src/reader2/settings
+import ../../../common/src/feedsfile   # writeFileAtomic
+
+const
+  DefaultFont* = "Cascadia Mono"
+  DefaultPt* = 13
+  FontSizes* = 8 .. 40
+
+type Prefs* = object
+  font*: string
+  fontPt*: int
+  pageText*: bool
+  daemon*: DaemonSettings
+
+proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true)
+
+proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
+  ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
+  root.hasKey(key) and root[key].kind in kinds
+
+proc fromJson*(root: JsonNode): Prefs =
+  ## Missing or wrongly typed keys give the defaults, the font size is clamped.
+  result = defaultPrefs()
+  if root.kind != JObject: return
+  if root.isKind("font", {JString}) and root["font"].getStr.strip().len > 0: result.font = root["font"].getStr.strip()
+  if root.isKind("fontSize", {JInt, JFloat}): result.fontPt = clamp(root["fontSize"].getInt, FontSizes.a, FontSizes.b)
+  if root.isKind("pageText", {JBool}): result.pageText = root["pageText"].getBool
+  result.daemon.setting = case root{"feedDaemon"}.getStr
+                          of "never": dsNever
+                          of "remote": dsRemote
+                          else: dsAuto
+  result.daemon.url = root{"daemonUrl"}.getStr
+  result.daemon.token = unprotectSecret(root{"daemonToken"}.getStr)
+  result.daemon.insecure = root{"daemonInsecure"}.getBool
+
+proc intoJson*(root: JsonNode, p: Prefs) =
+  root["font"] = %p.font
+  root["fontSize"] = %p.fontPt
+  root["pageText"] = %p.pageText
+  root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
+  root["daemonUrl"] = %normalizeDaemonUrl(p.daemon.url)
+  root["daemonToken"] = %protectSecret(p.daemon.token)
+  root["daemonInsecure"] = %p.daemon.insecure
+
+proc parsePrefs*(text: string): tuple[ok: bool, prefs: Prefs] =
+  ## ok = false: not a JSON object (the caller keeps what it has).
+  try:
+    let root = parseJson(text)
+    if root.kind == JObject: result = (true, fromJson(root))
+  except CatchableError: discard
+
+proc writePrefs*(path: string, p: Prefs): string =
+  ## Merges `p` into the file (unknown keys stay; a file that is not a JSON object is replaced, a copy kept as .bad), writes it only when the
+  ## text changes, and returns the text now in the file.
+  var root = newJObject()
+  if fileExists(path):
+    try:
+      let old = parseJson(readFile(path))
+      if old.kind == JObject: root = old
+      else: raise newException(ValueError, "not an object")
+    except CatchableError:
+      try: copyFile(path, path & ".bad")             # a file with a typo is replaced, but not lost
+      except CatchableError: discard
+  root.intoJson(p)
+  result = root.pretty() & "\n"
+  let current = try: readFile(path) except CatchableError: ""
+  if result != current: writeFileAtomic(path, result)
+
+proc readPrefs*(path, legacyDir: string): tuple[prefs: Prefs, text: string] =
+  ## The file's settings and its text. Without a file the settings come from `legacyDir`/settings.txt (defaults if
+  ## that is missing too) and are written out as the new file.
+  if fileExists(path):
+    result.text = try: readFile(path) except CatchableError: ""
+    let parsed = parsePrefs(result.text)
+    result.prefs = if parsed.ok: parsed.prefs else: defaultPrefs()
+    return
+  let old = readSettings(legacyDir)
+  result.prefs = defaultPrefs()
+  result.prefs.font = old.getOrDefault("font", DefaultFont)
+  try: result.prefs.fontPt = clamp(parseInt(old.getOrDefault("fontSize", $DefaultPt)), FontSizes.a, FontSizes.b)
+  except ValueError: discard
+  result.prefs.pageText = old.getOrDefault("pageText", "1") != "0"
+  result.prefs.daemon = loadDaemonSettings(legacyDir)
+  result.text = writePrefs(path, result.prefs)

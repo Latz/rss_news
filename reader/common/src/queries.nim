@@ -1,5 +1,5 @@
 ## Reading side of the store: feed list with unread counts, story lists, read / star state.
-import std/tables
+import std/[tables, strutils]
 import store
 
 type
@@ -55,12 +55,17 @@ proc rowsOf(st: PStmt): seq[StoryRow] =
 proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
               folderId = 0'i64): seq[StoryRow] =
   ## Newest first. feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it.
-  let st = db.prepare("""WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) """ &
-                      StoryColumns & "WHERE (?1 = 0 OR s.feed_id = ?1) AND (?2 = 0 OR s.read = 0) AND (?3 = 0 OR s.starred = 1) " &
-                      "AND (?5 = 0 OR f.folder_id IN (SELECT id FROM sub)) ORDER BY s.published DESC, s.id DESC LIMIT ?4")
+  # Only the filters in use go into the SQL: a bound `?3 = 0 OR ...` cannot use story_starred or story_feed_unread.
+  var where: seq[string]
+  if feedId != 0: where.add "s.feed_id = ?1"
+  if unreadOnly: where.add "s.read = 0"
+  if starredOnly: where.add "s.starred = 1"
+  if folderId != 0: where.add "s.feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
+  let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
+                      StoryColumns & (if where.len > 0: "WHERE " & where.join(" AND ") & " " else: "") &
+                      "ORDER BY s.published DESC, s.id DESC LIMIT ?4")
   defer: finalize(st)
-  st.bindInt(1, feedId); st.bindInt(2, int64(unreadOnly)); st.bindInt(3, int64(starredOnly)); st.bindInt(4, limit)
-  st.bindInt(5, folderId)
+  st.bindInt(1, feedId); st.bindInt(4, limit); st.bindInt(5, folderId)
   result = rowsOf(st)
 
 proc storiesByIds*(db: PDb, ids: openArray[int64]): seq[StoryRow] =

@@ -1,0 +1,446 @@
+## The window's logic without a window: app.nim is included, so its module-level state is visible; keys go in through
+## appChar / appKey like the window procedure sends them, and the state is read back. render() never runs (no Direct2D),
+## so syncRead is called by hand where a frame would have.
+import std/[os, strutils, sequtils, json]
+import unittest2
+import winim/lean
+include ../src/reader/app
+
+let dir = getTempDir() / ("reader_app_" & $getCurrentProcessId())
+createDir(dir)
+let testDb = openStore(dir / "reader.db")
+
+let feedA = testDb.addFeed("https://a.example/rss", "Alpha")
+let feedB = testDb.addFeed("https://b.example/rss", "Beta")
+for (feed, title) in [(feedA, "apple pie"), (feedA, "banana split"), (feedA, "cherry tart"), (feedB, "apricot jam"),
+                      (feedB, "blueberry muffin")]:
+  # no url and a body: nothing is fetched from the network when a story is shown
+  testDb.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feed & ", '" & title & "', '" & title &
+              "', " & $(1000 + testDb.stories().len) & ", 'one two three four')")
+
+testDb.ensureCache()   # as main() does
+hwnd = CreateWindowEx(0, "STATIC", "test", 0, 0, 0, 10, 10, 0, 0, 0, nil)   # hidden; invalidate() and timers need a handle
+appInit(testDb, dir, dir / "feedstate.json")
+pageText = false
+
+proc reset() =
+  testDb.exec("UPDATE story SET read = 0, starred = 0")
+  mode = mNormal; query = ""; cmdBuf = ""; msg = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
+  focus = pStories; pending = Pending(); deleting = NavRow(); showHelp = false; picked = false; readFor = 0
+  navSel = 0; navTop = 0; topPos = 0; hoverRow = -1
+  lyNavW = 0; lyCenX = 0; lyCenW = 0; lyReadX = 0; lyY0 = 0; lyListY = 0; lyListRows = 0; lyNavRows = 0; lyReadRows = 0
+  reloadCounts()
+  rebuildView(0)
+  selPos = 0
+
+proc keys(s: string) =
+  for c in s: appChar(ord(c))
+
+proc titles(): seq[string] = view.mapIt(it.title)
+
+suite "app: navigation":
+  setup: reset()
+
+  test "start: newest story first and selected, counts loaded":
+    check view.len == 5 and view[0].title == "blueberry muffin" and selPos == 0
+    check nav[0].kind == nkAll and nav[0].unread == 5
+
+  test "j k with counts, gg G, clamped at both ends":
+    keys "j"; check selPos == 1
+    keys "k"; check selPos == 0
+    keys "k"; check selPos == 0
+    keys "3j"; check selPos == 3
+    keys "99j"; check selPos == 4
+    keys "gg"; check selPos == 0
+    keys "G"; check selPos == 4
+    keys "2G"; check selPos == 1
+
+  test "a count waits for its key":
+    keys "5"
+    check pending.count == 5
+    keys "j"
+    check pending.count == 0 and selPos == 4
+
+  test "h l switch the pane, but not into a READ pane that is not drawn":
+    keys "h"; check focus == pSources
+    keys "l"; check focus == pStories
+    keys "l"; check focus == pStories     # lyReadRows = 0: READ was not laid out
+    keys "h"; keys "j"                    # SOURCES: j moves the source and shows its stories
+    check navSel == 1 and nav[navSel].kind == nkStar and view.len == 0
+
+  test "J K step through the sources and reset the search":
+    keys "J"; check navSel == 1
+    keys "J"; check nav[navSel].kind == nkFeed
+    check view.len in 2 .. 3
+    keys "K"; keys "K"; check navSel == 0 and view.len == 5
+
+  test "the help opens with ? and closes with q":
+    keys "?"; check showHelp
+    keys "q"; check not showHelp
+
+suite "app: layout":
+  # What drawing sets for the mouse and scrolling is set by hand: 10 x 20 px cells, SOURCES 100 px, STORIES from x = 100.
+  setup:
+    reset()
+    cw = 10; rh = 20
+    lyNavW = 100; lyCenX = 100; lyCenW = 500; lyReadX = 600; lyY0 = rh; lyListY = rh * 3
+    lyListRows = 3; lyNavRows = 2
+
+  test "the list scrolls to keep the selection in view":
+    check listRows() == 3
+    keys "j"; check topPos == 0
+    keys "4j"; check selPos == 4 and topPos == 2        # last row of a 3-row window
+    keys "G"; check topPos == 2
+    keys "gg"; check topPos == 0
+    lyListRows = 0
+    check listRows() == 1                                # never 0: no division or empty window
+
+  test "SOURCES scrolls with its selection":
+    focus = pSources
+    keys "j"; keys "j"; keys "j"
+    check navSel == 3 and navTop == 2
+    keys "gg"
+    check navSel == 0 and navTop == 0
+
+  test "the wheel moves three rows in the pane under the mouse":
+    appWheel(-1, false, 300)                            # down in STORIES
+    check focus == pStories and selPos == 3
+    appWheel(1, false, 300); check selPos == 0
+    appWheel(-1, false, 50)                             # over SOURCES
+    check focus == pSources and navSel == 3
+
+  test "a click selects a story, a double click opens it and counts as read":
+    appClick(300, lyListY + rh * 2 + 1, false)
+    check focus == pStories and selPos == 2 and picked
+    appClick(300, lyListY + 1, true)
+    check selPos == 0 and view[0].read
+
+  test "a click below the last story selects nothing":
+    appClick(300, lyListY + rh * 2 + 1, false)
+    let before = selPos
+    topPos = 4                                           # window scrolled so that row 2 would be story 6
+    appClick(300, lyListY + rh * 2 + 1, false)
+    check selPos == before
+
+  test "a click in SOURCES selects the source and shows its stories":
+    appClick(50, lyY0 + rh + rh * 3 + 1, false)         # 4th row: Beta
+    check focus == pSources and nav[navSel].label == "Beta" and view.len == 2 and topPos == 0
+    appClick(50, lyY0 + 1, false)                       # the panel title changes nothing
+    check nav[navSel].label == "Beta"
+
+  test "the column titles sort, and headerCol maps x to the column":
+    check headerCol(0) == scNone and headerCol(cw * 5) == scAge and headerCol(cw * 12) == scSource and headerCol(cw * 30) == scTitle
+    appClick(lyCenX + cw * 25, lyListY - rh + 1, false)
+    check sortCol == scTitle and titles()[0] == "apple pie"
+    appClick(lyCenX + cw * 25, lyListY - rh + 1, false)
+    check sortRev and titles()[0] == "cherry tart"
+
+  test "hover follows the row under the mouse and leaves with it":
+    appMouseMove(300, lyListY + rh + 1)
+    check hoverRow == 1
+    appMouseMove(300, lyListY + rh * 9)                  # below the 5 stories
+    check hoverRow == -1
+    appMouseMove(300, lyListY + 1)
+    appMouseMove(50, lyListY + 1)                        # over SOURCES
+    check hoverRow == -1
+    appMouseMove(300, lyListY + 1); appMouseLeave()
+    check hoverRow == -1
+
+suite "app: search":
+  setup: reset()
+
+  test "one or two letters wait, the third letter searches":
+    keys "/ap"
+    check mode == mSearch and query == "ap" and view.len == 5      # not searched yet
+    keys "p"
+    check titles() == @["apple pie"]
+
+  test "Enter searches a short query and leaves the search line":
+    keys "/ap"
+    appChar(13)
+    check mode == mNormal and focus == pStories
+    check view.len == 2 and "apple pie" in titles() and "apricot jam" in titles()
+
+  test "Esc clears the query and the full list returns":
+    keys "/apple"
+    check view.len == 1
+    appChar(27)
+    check mode == mNormal and query == "" and view.len == 5
+
+  test "Backspace down to nothing shows everything, once more leaves the line":
+    keys "/app"
+    check view.len == 1
+    for _ in 1 .. 3: appChar(8)
+    check query == "" and view.len == 5 and mode == mSearch
+    appChar(8)
+    check mode == mNormal
+
+  test "multi-byte input survives a Backspace":
+    keys "/"
+    appChar(0xFC)                         # ü
+    check query == "ü"
+    appChar(8)
+    check query == ""
+
+suite "app: reading state":
+  setup: reset()
+
+  test "the story selected automatically is not read, a picked one is":
+    syncRead()
+    check readFor == view[0].id and not view[0].read
+    keys "j"
+    syncRead()
+    check view[0].read and view[1].read and readFor == view[1].id   # the left one and the picked one
+    check nav[0].unread == 3                       # counts follow without a restart
+
+  test "m toggles, M marks the whole view, u shows only the unread":
+    keys "m"; check view[0].read and nav[0].unread == 4
+    keys "m"; check not view[0].read and nav[0].unread == 5
+    keys "m"
+    keys "u"
+    check unreadOnly and view.len == 4
+    keys "M"
+    check view.allIt(it.read) and nav[0].unread == 0 and msg == "marked 4 read"
+
+  test "e hides feeds without unread, the selected row stays":
+    let all = nav.len
+    keys "M"                                       # everything in ALL read
+    keys "e"
+    check hideEmpty and nav.len < all
+    keys "e"
+    check nav.len == all
+
+  test "R marks the selected feed read, but not ALL":
+    keys "r"; check msg == "select a feed" and nav[0].unread > 0
+    navSel = 2; rebuildView(0)
+    check nav[navSel].kind == nkFeed
+    keys "r"
+    check nav[navSel].unread == 0 and view.allIt(it.read)
+
+  test "s stars, S switches to the starred view and back":
+    keys "s"; check view[0].starred
+    keys "S"
+    check nav[navSel].kind == nkStar and view.len == 1 and view[0].title == "blueberry muffin"
+    keys "S"
+    check navSel == 0 and view.len == 5
+
+  test "sorting by title, again reversed, w back to time":
+    keys "t"
+    check titles() == @["apple pie", "apricot jam", "banana split", "blueberry muffin", "cherry tart"]
+    keys "t"
+    check titles()[0] == "cherry tart" and sortRev
+    keys "w"
+    check sortCol == scNone and view[0].title == "blueberry muffin"
+
+  test "the READ text is wrapped with its header lines":
+    syncRead()
+    buildReadLines(40)
+    check readLines[0].text == "blueberry muffin" and readLines[0].bold
+    check readLines.anyIt(it.key == "SRC" and it.text == "Beta")
+    check readLines.anyIt(it.key == "READ" and "4 words" in it.text)
+    check readLines[^2].text == "one two three four"
+
+suite "app: hiding what is read":
+  setup:
+    reset()
+    hideEmpty = true
+    reloadCounts()
+
+  proc labels(): seq[string] = nav.mapIt(it.label)
+
+  test "feeds without unread headlines disappear, e brings them back":
+    testDb.exec("UPDATE story SET read = 1 WHERE feed_id = " & $feedA)
+    reloadCounts()
+    check "Alpha" notin labels() and "Beta" in labels()
+    keys "e"
+    check not hideEmpty and "Alpha" in labels()
+    keys "e"
+    check "Alpha" notin labels()
+
+  test "the selected feed stays visible while it has nothing unread":
+    hideEmpty = false
+    reloadCounts()
+    navSel = labels().find("Alpha")
+    testDb.exec("UPDATE story SET read = 1 WHERE feed_id = " & $feedA)
+    hideEmpty = true
+    reloadCounts()
+    check nav[navSel].label == "Alpha"
+    navSel = 0
+    reloadCounts()
+    check "Alpha" notin labels()
+
+  test "a folder without unread feeds disappears with its feeds":
+    let folder = testDb.addFolder("News")
+    try:
+      testDb.exec("UPDATE feed SET folder_id = " & $folder & " WHERE id = " & $feedA)
+      reloadCounts()
+      check "News" in labels() and "Alpha" in labels()
+      testDb.exec("UPDATE story SET read = 1 WHERE feed_id = " & $feedA)
+      reloadCounts()
+      check "News" notin labels() and "Alpha" notin labels() and "Beta" in labels()
+    finally:
+      testDb.deleteFolder(folder)          # its feeds fall back to the top level
+      reloadCounts()
+
+  test "leaving the headlines column marks the selected headline read":
+    keys "h"
+    check focus == pSources and view[0].read and nav[0].unread == 4
+
+  test "the last headline counts as read when its column is left":
+    keys "G"
+    keys "h"
+    check view[4].read
+
+  test "moving to another headline marks the one left read":
+    keys "j"
+    check view[0].read and nav[0].unread == 4
+
+  test "r marks a whole feed read and keeps the feed selected":
+    navSel = labels().find("Beta")
+    rebuildView(0)
+    keys "r"
+    check nav[navSel].label == "Beta" and nav[navSel].unread == 0 and view.allIt(it.read)
+    check testDb.stories(feedId = feedB, unreadOnly = true).len == 0
+    check testDb.stories(feedId = feedA, unreadOnly = true).len == 3   # other feeds untouched
+
+suite "app: commands":
+  setup: reset()
+
+  test "unknown and empty commands":
+    keys ":zzz"; appChar(13)
+    check msg == "unknown command: zzz" and mode == mNormal
+    keys ":"; appChar(13)
+    check mode == mNormal
+
+  test ":fulltext reports and switches the page text":
+    keys ":fulltext"; appChar(13)
+    check "off" in msg
+    keys ":fulltext on"; appChar(13)
+    check pageText and "on" in msg
+    pageText = false
+
+  test ":del asks first, any other key keeps the feed, y deletes it with its stories":
+    var feedRow = -1
+    for i, row in nav:
+      if row.kind == nkFeed and row.label == "Beta": feedRow = i
+    check feedRow > 0
+    navSel = feedRow
+    keys ":del"; appChar(13)
+    check deleting.kind == nkFeed and "delete feed Beta" in msg
+    keys "n"
+    check deleting.kind == nkAll and msg == "nothing deleted" and feedList.len == 2
+    navSel = feedRow
+    keys ":del"; appChar(13)
+    keys "y"
+    check feedList.len == 1 and view.len == 3 and nav.allIt(it.label != "Beta")
+
+  test ":del on ALL asks to select a feed":
+    keys ":del"; appChar(13)
+    check deleting.kind == nkAll and "select a feed" in msg
+
+suite "app: settings.json and feeds.json":
+  # The file events themselves (ReadDirectoryChangesW) are covered by the smoke test; here the reaction to the text.
+  let original = readFile(feedsPath)
+  let baseFeeds = parseJson(original)["feeds"].len        # what earlier suites left: they delete a feed
+  let baseStories = testDb.stories().len
+
+  proc restoreFeeds() =
+    writeFile(feedsPath, original)
+    reloadFeedsFile()
+
+  test "both files exist after start: feeds from the store, settings with their defaults":
+    check fileExists(feedsPath) and fileExists(prefsPath)
+    check parseJson(readFile(feedsPath))["feeds"].len == baseFeeds
+    check parseJson(readFile(prefsPath))["pageText"].kind == JBool
+
+  test "an edited feeds.json adds a feed in a new folder, and the lists follow":
+    reset()
+    var root = parseJson(readFile(feedsPath))
+    root["feeds"].add %*{"url": "https://new.example/rss", "title": "Newcomer", "folder": ["Fresh"]}
+    writeFile(feedsPath, root.pretty())
+    reloadFeedsFile()
+    check "1 added" in msg
+    check feedList.len == baseFeeds + 1 and nav.anyIt(it.kind == nkFolder and it.label == "Fresh") and nav.anyIt(it.kind == nkFeed and it.label == "Newcomer")
+    restoreFeeds()
+    check "1 removed" in msg and feedList.len == baseFeeds and nav.allIt(it.label != "Fresh")
+    check view.len == baseStories                                  # the other feeds kept their stories
+
+  test "our own write, or an unchanged file, is not applied again":
+    reset()
+    writeFeedsFile()
+    msg = ""
+    reloadFeedsFile()
+    check msg == ""
+
+  test "a broken or emptied file changes nothing and says so":
+    reset()
+    for text in ["{", "", """{"feeds": []}"""]:
+      writeFile(feedsPath, text)
+      reloadFeedsFile()
+      check "not applied" in msg and feedList.len == baseFeeds and view.len == baseStories
+      msg = ""
+    restoreFeeds()
+
+  test "a change made in the app is written to feeds.json":
+    reset()
+    keys ":folder Zed"; appChar(13)
+    check "Zed" in readFile(feedsPath) and readFile(feedsPath) == feedsSeen
+    restoreFeeds()                                       # the file says no Zed: it goes again
+    check nav.allIt(it.label != "Zed")
+
+  test "settings.json: page text follows the file, a broken file is ignored":
+    reset()
+    check pageText == false                              # set at the top of this file
+    var root = parseJson(readFile(prefsPath))
+    root["pageText"] = %true
+    writeFile(prefsPath, root.pretty())
+    readFor = 5
+    reloadPrefsFile()
+    check pageText and readFor == 0
+    writeFile(prefsPath, "{ nope")
+    reloadPrefsFile()
+    check pageText and "not valid JSON" in msg
+    pageText = false
+    savePrefs()                                          # the app writes the file again, the typo copy stays
+    check parseJson(readFile(prefsPath))["pageText"].getBool == false and fileExists(prefsPath & ".bad")
+
+  test "settings.json: our own save is not read back as a change":
+    reset()
+    savePrefs()
+    readFor = 5
+    reloadPrefsFile()
+    check readFor == 5
+
+suite "app: helpers":
+  test "ageStr":
+    check ageStr(0) == "now" and ageStr(59) == "now" and ageStr(60) == "1m" and ageStr(3600) == "1h"
+    check ageStr(86400) == "1d" and ageStr(86400 * 14) == "2w"
+  test "ageHeat is the first stop for new, the last one for old stories":
+    check ageHeat(0) == col(0xff5722'u32) and ageHeat(10_000_000) == col(0x546e7a'u32)
+  test "feedColor is stable per name and differs between names":
+    check feedColor("Alpha") == feedColor("Alpha") and feedColor("Alpha") != feedColor("Beta")
+  test "the SOURCE column only where stories of several feeds are listed":
+    reset()
+    check showSource() and titleCol() == 21                      # ALL
+    var feedRow = 0
+    for i, row in nav:
+      if row.kind == nkFeed: feedRow = i
+    navSel = feedRow
+    check not showSource() and titleCol() == 9                   # one feed
+    query = "ap"
+    check showSource()                                           # a search spans all feeds
+    query = ""
+    cw = 10
+    check headerCol(cw * 12) == scTitle and headerCol(cw * 5) == scAge and headerCol(cw) == scNone
+    navSel = 1
+    check showSource() and headerCol(cw * 12) == scSource        # STARRED
+    reset()
+
+  test "the READ pane has no LINK line":
+    reset()
+    syncRead()
+    buildReadLines(40)
+    check readLines.allIt(it.key != "LINK")
+
+close(testDb)
+removeDir(dir)

@@ -85,7 +85,7 @@ proc parseOpml*(raw: string): seq[OpmlEntry] =
       if stack.len > 0:
         if not hasContent[^1]: result.add OpmlEntry(folders: stack)
         stack.setLen(stack.len - 1); hasContent.setLen(hasContent.len - 1)
-    elif tag.startsWith("outline") and tag.len > 7 and tag[7] in {' ', '\t', '\r', '\n', '/'}:
+    elif tag.startsWith("outline") and (tag.len == 7 or tag[7] in {' ', '\t', '\r', '\n', '/'}):   # also a bare <outline>: its </outline> must pair up
       let selfClosing = tag.endsWith("/")
       let url = attrOf(tag, "xmlUrl").strip()
       var name = attrOf(tag, "text").strip()
@@ -106,7 +106,7 @@ proc normalizeUtf8(raw: string): string =
     if ch.byte < 0x80: result.add ch
     else: result.add char(0xC0 or (ch.byte shr 6)); result.add char(0x80 or (ch.byte and 0x3F))
 
-proc folderAt(db: PDb, path: openArray[string]): int64 =
+proc folderAt*(db: PDb, path: openArray[string]): int64 =
   ## Id of the folder at `path` (created on the way); 0 = top level.
   for name in path:
     let find = db.prepare("SELECT id FROM folder WHERE name = ?1 AND coalesce(parent, 0) = ?2")

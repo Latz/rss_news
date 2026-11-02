@@ -64,6 +64,10 @@ const Migrations = [
   """
   ALTER TABLE story ADD COLUMN image_url TEXT NOT NULL DEFAULT '';
   ALTER TABLE story ADD COLUMN thumb_url TEXT NOT NULL DEFAULT '';
+  """,
+  # starred count and the STARRED view without scanning every story
+  """
+  CREATE INDEX story_starred ON story (published) WHERE starred = 1;
   """]
 
 proc schemaVersion*(db: PDb): int =
@@ -76,7 +80,7 @@ proc openStore*(path: string): PDb =
   createDir(parentDir(path))
   result = openDb(path)
   try:
-    result.exec("PRAGMA foreign_keys = OFF; PRAGMA journal_mode = WAL")   # off while migrating: a migration may rebuild a table
+    result.exec("PRAGMA foreign_keys = OFF; PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL")   # WAL + NORMAL: no fsync per commit (28 ms per mark-read), a power cut loses at most the last commits, not the file   # off while migrating: a migration may rebuild a table
     for v in schemaVersion(result) ..< Migrations.len:
       result.exec("BEGIN")
       try:

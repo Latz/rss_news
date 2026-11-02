@@ -1,0 +1,52 @@
+import unittest2
+import reader/cmdline
+
+proc typed(keys: string): seq[Action] =
+  var p: Pending
+  for c in keys:
+    let a = p.press(c)
+    if a.key != '\0': result.add a
+
+suite "keys":
+  test "plain key":
+    check typed("j") == @[Action(key: 'j', count: 0)]
+  test "count":
+    check typed("5j") == @[Action(key: 'j', count: 5)]
+    check typed("12G") == @[Action(key: 'G', count: 12)]
+    check typed("105k") == @[Action(key: 'k', count: 105)]
+  test "zero alone is a key":
+    check typed("0") == @[Action(key: '0', count: 0)]
+  test "gg":
+    check typed("gg") == @[Action(key: 'g', count: 0)]
+    check typed("5gg") == @[Action(key: 'g', count: 5)]
+  test "single g is dropped by another key":
+    check typed("gj") == @[Action(key: 'j', count: 0)]
+  test "count is used once":
+    check typed("3jj") == @[Action(key: 'j', count: 3), Action(key: 'j', count: 0)]
+
+suite "commands":
+  test "split":
+    check parseCommand(":add https://x.org/feed Tech News") == ("add", @["https://x.org/feed", "Tech", "News"])
+    check parseCommand("  Q ") == ("q", newSeq[string]())
+    check parseCommand("").name == ""
+  test "on off":
+    check onOff("on") == 1
+    check onOff("OFF") == 0
+    check onOff("maybe") == -1
+  test "on off words":
+    check onOff("1") == 1 and onOff("yes") == 1 and onOff("no") == 0 and onOff("") == -1
+  test "command name is lower-cased, the leading colon and spaces are optional":
+    check parseCommand("FONT Cascadia Mono 14") == ("font", @["Cascadia", "Mono", "14"])
+    check parseCommand("::q").name == "q"
+    check parseCommand(":   ").name == ""
+
+suite "keys, edge cases":
+  test "count is capped":
+    check typed("99999999999j") == @[Action(key: 'j', count: 1_000_000)]
+  test "zero after a count is a digit":
+    check typed("10j") == @[Action(key: 'j', count: 10)]
+  test "gg keeps its count over the first g, another key after g drops the g":
+    check typed("12gg") == @[Action(key: 'g', count: 12)]
+    check typed("ggj") == @[Action(key: 'g', count: 0), Action(key: 'j', count: 0)]
+    check typed("gG") == @[Action(key: 'G', count: 0)]
+
