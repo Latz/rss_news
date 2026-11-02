@@ -421,6 +421,75 @@ proc onSplitter(y: int): bool =
 
 proc openPath(path: string) = discard ShellExecuteW(gMain, "open", path, nil, nil, SW_SHOWNORMAL)
 
+var
+  gLogWnd, gLogEdit: HWND
+  gLogText: string
+
+proc refreshLog() =
+  ## Shows the last 64 KB of feeddaemon.log; only touches the edit when the text changed, then scrolls to the end.
+  var text = ""
+  try:
+    let f = open(dataDir() / "feeddaemon.log", fmRead)
+    defer: f.close()
+    let size = f.getFileSize()
+    if size > 65536:
+      f.setFilePos(size - 65536)
+      text = f.readAll()
+      let cut = text.find('\n')
+      if cut >= 0: text = text[cut + 1 .. ^1]
+    else: text = f.readAll()
+  except IOError: text = "(no log yet: " & dataDir() / "feeddaemon.log" & ")"
+  text = text.replace("\r\n", "\n").replace("\n", "\r\n")
+  if text == gLogText: return
+  gLogText = text
+  SetWindowTextW(gLogEdit, text)
+  discard SendMessageW(gLogEdit, EM_SETSEL, WPARAM(0x7fffffff), LPARAM(0x7fffffff))
+  discard SendMessageW(gLogEdit, EM_SCROLLCARET, 0, 0)
+
+proc logProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  {.cast(gcsafe).}:
+    case msg
+    of WM_SIZE:
+      discard MoveWindow(gLogEdit, 0, 0, int32(LOWORD(lParam)), int32(HIWORD(lParam)), TRUE)
+      return 0
+    of WM_TIMER:
+      refreshLog()
+      return 0
+    of WM_DESTROY:
+      discard KillTimer(hwnd, 1)
+      gLogWnd = 0
+      return 0
+    else: discard
+    DefWindowProcW(hwnd, msg, wParam, lParam)
+
+proc showLogWindow() =
+  ## Non-modal, resizable window that follows the daemon's log every second; a second click just raises it.
+  if gLogWnd != 0:
+    discard SetForegroundWindow(gLogWnd)
+    return
+  let moduleInstance = GetModuleHandleW(nil)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
+  windowClass.lpfnWndProc = logProc
+  windowClass.hInstance = moduleInstance
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.hbrBackground = HBRUSH(COLOR_WINDOW + 1)
+  windowClass.lpszClassName = "FeedDaemonCtlLog"
+  discard RegisterClassExW(addr windowClass) # fails harmlessly when registered by an earlier call
+  gLogWnd = CreateWindowExW(0, "FeedDaemonCtlLog", "FeedDaemon log", WS_OVERLAPPEDWINDOW or WS_CLIPCHILDREN or WS_VISIBLE,
+                            CW_USEDEFAULT, CW_USEDEFAULT, 800, 500, 0, 0, moduleInstance, nil)
+  if gLogWnd == 0: return
+  gLogEdit = CreateWindowExW(0, "EDIT", "", WS_CHILD or WS_VISIBLE or WS_VSCROLL or WS_HSCROLL or ES_MULTILINE or ES_READONLY or ES_AUTOVSCROLL or ES_AUTOHSCROLL,
+                             0, 0, 0, 0, gLogWnd, 0, moduleInstance, nil)
+  discard SendMessageW(gLogEdit, WM_SETFONT, WPARAM(GetStockObject(ANSI_FIXED_FONT)), LPARAM(TRUE))
+  discard SendMessageW(gLogEdit, EM_SETLIMITTEXT, 0, 0) # default limit is 32 KB
+  var clientRect: RECT
+  discard GetClientRect(gLogWnd, addr clientRect)
+  discard MoveWindow(gLogEdit, 0, 0, clientRect.right, clientRect.bottom, TRUE)
+  gLogText = ""
+  refreshLog()
+  discard SetTimer(gLogWnd, 1, 1000, nil)
+
 proc saveRetention(hwnd: HWND) =
   var textBuffer: array[16, WCHAR]
   discard GetWindowTextW(ctl(IdRetEdit), addr textBuffer[0], 16)
@@ -638,7 +707,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
         discard SetTimer(hwnd, TimerId, 1000, nil)
       of IdRefresh:
         if gSelectedApp.len > 0: startPoll(gSelectedApp)
-      of IdLog: openPath(dataDir() / "feeddaemon.log")
+      of IdLog: showLogWindow()
       of IdFolder: openPath(dataDir())
       of IdRetSave: saveRetention(hwnd)
       of IdAddDaemon:
