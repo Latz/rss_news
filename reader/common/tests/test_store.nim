@@ -1,4 +1,4 @@
-import std/os
+import std/[os, strutils]
 import unittest2
 import store
 
@@ -9,14 +9,14 @@ suite "store":
 
   test "migrates a fresh database and is idempotent on reopen":
     var db = openStore(path)
-    check schemaVersion(db) == 4
+    check schemaVersion(db) == 5
     let folder = db.addFolder("News")
     let feed = db.addFeed("https://a.example/rss", "A", folder)
     check feed > 0
     close(db)
     db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 4
+    check schemaVersion(db) == 5
     check db.addFeed("https://a.example/rss") == feed   # same url, same id
 
   test "story is unique per feed and guid_key, and goes with its feed":
@@ -74,3 +74,51 @@ suite "store":
     let left = db.prepare("SELECT count(*) FROM folder WHERE id IN (" & $ids[1] & ", " & $ids[199] & ")")
     defer: finalize(left)
     check left.step() and left.colInt(0) == 0
+
+  test "WAL with synchronous NORMAL, and the starred index serves the STARRED queries":
+    let db = openStore(path)
+    defer: close(db)
+    let mode = db.prepare("PRAGMA journal_mode")
+    defer: finalize(mode)
+    check mode.step() and mode.colText(0) == "wal"
+    let sync = db.prepare("PRAGMA synchronous")
+    defer: finalize(sync)
+    check sync.step() and sync.colInt(0) == 1     # 1 = NORMAL: no fsync per mark-read
+    for sql in ["SELECT count(*) FROM story WHERE starred = 1",
+                "SELECT id FROM story WHERE starred = 1 ORDER BY published DESC LIMIT 300"]:
+      let plan = db.prepare("EXPLAIN QUERY PLAN " & sql)
+      var detail = ""
+      while plan.step(): detail.add plan.colText(3) & ";"
+      finalize(plan)
+      check "story_starred" in detail
+
+suite "migration of an existing database":
+  let path = getTempDir() / ("reader_migrate_" & $getCurrentProcessId() & ".db")
+  defer:
+    for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
+
+  test "a database left at version 4 keeps its data and gets the starred index":
+    block old:                                    # the state a user's file is in before this release
+      let db = openStore(path)
+      defer: close(db)
+      let feed = db.addFeed("https://old.example/rss", "Old")
+      db.exec("INSERT INTO story (feed_id, guid_key, title, text, starred, read) VALUES (" & $feed & ", 'k', 'kept', 'body', 1, 1)")
+      db.exec("DROP INDEX story_starred")
+      db.exec("PRAGMA user_version = 4")
+    let db = openStore(path)
+    defer: close(db)
+    check schemaVersion(db) == 5
+    let row = db.prepare("SELECT title, text, starred, read FROM story")
+    defer: finalize(row)
+    check row.step() and row.colText(0) == "kept" and row.colText(1) == "body" and row.colInt(2) == 1 and row.colInt(3) == 1
+    let plan = db.prepare("EXPLAIN QUERY PLAN SELECT count(*) FROM story WHERE starred = 1")
+    defer: finalize(plan)
+    var detail = ""
+    while plan.step(): detail.add plan.colText(3)
+    check "story_starred" in detail
+    check db.searchStories("kept").len == 1       # the full-text index survived
+
+  test "opening a current database again changes nothing":
+    let db = openStore(path)
+    defer: close(db)
+    check schemaVersion(db) == 5
