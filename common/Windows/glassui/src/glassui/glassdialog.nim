@@ -15,6 +15,7 @@ const
   DialogTintAlpha = 0.93'f32     # more opaque than the main window: text fields and small print must stay readable
   TitleBarHeight = 44'i32
   CloseButtonWidth = 52'i32      # the right end of the title bar stays clickable (not a drag area)
+  TitleButtonWidth = 32'i32      # each extra title-bar button left of the close button (see setTitleButtons)
   ResizeBorder = 6'i32           # resizable dialogs: this many pixels at each edge drag the size
   FramesAfterInput = 4           # ImGui needs a few frames to settle (hover, popups opening)
   CaretTimerMs = 250
@@ -37,6 +38,7 @@ type
     closing: bool
     resizable: bool
     minWidth, minHeight: int32
+    titleButtons: int32          # extra buttons left of the close button: their area is no drag area
     later: proc ()               # runs after the current frame is presented (slow actions)
     draw: proc (dialog: GlassDialog)
     onClosed: proc ()
@@ -57,6 +59,11 @@ proc requestClose*(dialog: GlassDialog) = dialog.closing = true
 
 proc size*(dialog: GlassDialog): tuple[width, height: int32] = (dialog.width, dialog.height)
   ## Current client size; changes when a resizable dialog is resized.
+
+proc setTitleButtons*(dialog: GlassDialog, count: int) =
+  ## Keeps room for `count` buttons left of the close button (drawn with imguilite.titleButton, slots 1..count):
+  ## clicks there reach them instead of dragging the window.
+  dialog.titleButtons = int32(count)
 
 proc makeResizable*(dialog: GlassDialog, minWidth, minHeight: int32) =
   ## The edges and corners can be dragged to resize the dialog, down to the given size.
@@ -156,7 +163,8 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
         if right: return HTRIGHT
         if top: return HTTOP
         if bottom: return HTBOTTOM
-      if point.y < TitleBarHeight and point.x < dialog.width - CloseButtonWidth: result = HTCAPTION   # drag by the title bar
+      if point.y < TitleBarHeight and point.x < dialog.width - CloseButtonWidth - dialog.titleButtons * TitleButtonWidth:
+        result = HTCAPTION   # drag by the title bar
   of WM_SIZE:
     if dialog != nil and dialog.resizable and wParam != SIZE_MINIMIZED:
       let w = int32(LOWORD(lParam))

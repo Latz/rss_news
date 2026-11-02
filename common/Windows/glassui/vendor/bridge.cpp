@@ -423,18 +423,28 @@ void br_help(const char* s, float wrap) {
   ImGui::PopFont();
 }
 
+int br_title_button(const char* label, int slot);
+
 // Title bar: title on the left, round close button on the right. Returns 1 when the close button was clicked.
 int br_title_bar(const char* title) {
   ImGui::SetCursorPos(ImVec2(22, 14));
   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_Text));
   ImGui::TextUnformatted(title);
   ImGui::PopStyleColor();
+  return br_title_button("\xEE\xA2\xBB##close", 0);   // segmdl2 U+E8BB ChromeClose: same glyph size as maximize
+}
+
+// A button in the title bar in the style of the close button, `slot` places left of it (1 = next to it). The dialog
+// keeps that area clickable when the program calls setTitleButtons. `label` is usually an icon glyph (segmdl2).
+int br_title_button(const char* label, int slot) {
   const float size = 28.0f;
-  ImGui::SetCursorPos(ImVec2(g_current->width - size - 14, 8));
+  ImGui::SetCursorPos(ImVec2(g_current->width - size - 14 - slot * (size + 4), 8));
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
   ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, size / 2);
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0);   // no ring in the light scheme either
-  int clicked = ImGui::Button("x##close", ImVec2(size, size));
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0);
+  ImGui::PushFont(g_current->fontNormal, g_current->sizeNormal * 0.75f);   // icon glyphs: from the normal font only
+  int clicked = ImGui::Button(label, ImVec2(size, size));
+  ImGui::PopFont();
   ImGui::PopStyleVar(2);
   ImGui::PopStyleColor();
   return clicked;

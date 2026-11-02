@@ -50,6 +50,7 @@ proc br_headline_height(content: cstring, wrap: cfloat): cfloat {.importc, cdecl
 proc br_selectable(id: cstring, w, h: cfloat): cint {.importc, cdecl.}
 proc br_item_mouse_x(): cfloat {.importc, cdecl.}
 proc br_item_right_clicked(): cint {.importc, cdecl.}
+proc br_title_button(label: cstring, slot: cint): cint {.importc, cdecl.}
 proc br_font(path: cstring): pointer {.importc, cdecl.}
 proc br_text_flow(s: cstring, wrap: cfloat, font: pointer, size, spacing: cfloat, muted: cint) {.importc, cdecl.}
 proc br_text_flow_height(s: cstring, wrap: cfloat, font: pointer, size, spacing: cfloat): cfloat {.importc, cdecl.}
@@ -140,6 +141,8 @@ proc selectable*(id: string, w, h: float32): bool = br_selectable(id.cstring, w,
 proc itemMouseX*(): float32 = br_item_mouse_x()   ## mouse x from the left edge of the last item
 proc itemRightClicked*(): bool = br_item_right_clicked() != 0   ## the last item got a right click (context menu)
 proc itemVisible*(): bool = br_item_visible() != 0   ## the last item is (partly) in view
+proc titleButton*(label: string, slot: int): bool = br_title_button(label.cstring, cint(slot)) != 0
+  ## A title-bar button `slot` places left of the close button (see glassdialog.setTitleButtons); true when clicked.
 proc pushFont*(font: pointer, size: float32) = br_push_font(font, size)
   ## Another font (nil = the current one) and size for everything until `popFont`; help texts, headlines and scaled text follow.
 proc popFont*() = br_pop_font()

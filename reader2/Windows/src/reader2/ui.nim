@@ -1,13 +1,13 @@
 ## The main window: a dense, keyboard-first layout in the style of SignalGrid on glassui.
 ## Top strip, SOURCES (folders and feeds), STORIES (one line each), READ (full text of the selected story),
 ## or instead of STORIES + READ the time grid (stories per feed and hour). All state is in `Reader`.
-import std/[times, unicode, sets, tables, strutils, uri, os]
+import std/[times, unicode, sets, tables, strutils, uri, os, algorithm]
 import winim/lean
 import winim/shell
 import glassui/[glassdialog, imguilite]
 import feedcore/htmlsanitize
 import store, queries, refresh, fulltext, grid
-import textloader, imageloader, daemonfeed, settings, settingsdlg, askdlg
+import textloader, imageloader, daemonfeed, settings, settingsdlg, askdlg, tray
 import feedcore/[fetcher, feedrules]
 import feedlink
 from feedbackend import fmBuiltin, dsRemote
@@ -40,6 +40,9 @@ const
   ThumbW = 132'f32
   ThumbH = 88'f32
   HeatRgb = 0xFF8C42          # SignalGrid's heat orange
+  TrayGlyph = "\xEE\xA4\xA1"       # segmdl2 U+E921 ChromeMinimize: close to tray
+  MaximizeGlyph = "\xEE\xA4\xA2"   # U+E922 ChromeMaximize
+  RestoreGlyph = "\xEE\xA4\xA3"    # U+E923 ChromeRestore
   KeyHelp = "j/k story  J/K feed  space/b page  o open  m read  s star  u unread  r refresh  / search  g grid  , settings  Esc quit"
 
 var k = 1'f32   # text scale of the column being drawn: its size / 17 (tab Darstellung); distances grow with it
@@ -103,6 +106,9 @@ type
     daemon: DaemonSettings      # settings.txt: which way fetches
     sourcesW, storiesW: float32
     winW, winH: int32           # window size from layout.txt, for the start
+    maximized: bool             # filling the monitor's work area (title-bar button); restoreRect = the window before
+    savedLayout: string         # layoutState as last written to layout.txt
+    restoreRect: RECT
     menuFolder: int64           # SOURCES right click this frame: the folder to add to (0 = top level), -1 = none
     menuAt: int64               # the folder of the open context menu
 
@@ -749,6 +755,75 @@ proc drawGrid(r: Reader, x, w, h: float32) =
     r.search = toBuffer("", 256); r.sel = -1; r.reload()
     r.status = $r.shown.len & " stories " & fromUnix(pick.hour * 3600).local.format("ddd HH") & ":00" & " (pick a feed to leave)"
 
+proc layoutFile(r: Reader): string = r.stateFile.parentDir / "layout.txt"
+
+proc layoutState(r: Reader): string =
+  ## What layout.txt keeps besides the sizes: the selected feed or folder and the closed folders.
+  if r.feedId != 0: result = "feed:" & $r.feedId
+  elif r.folderId != 0: result = "folder:" & $r.folderId
+  var closed: seq[int64]
+  for id in r.collapsed: closed.add id
+  closed.sort()
+  for id in closed: result.add " " & $id
+
+proc loadLayout(r: Reader) =
+  ## "sourcesW storiesW windowW windowH [feed:<id> | folder:<id>] folderId..." (the selection, the closed folders);
+  ## missing or broken values: the defaults.
+  r.sourcesW = SourcesW; r.storiesW = StoriesW; r.winW = Width; r.winH = Height
+  var parts: seq[string]
+  try: parts = strutils.splitWhitespace(readFile(r.layoutFile))
+  except CatchableError: return
+  try:
+    if parts.len >= 2:   # older files have only the two column widths
+      r.sourcesW = max(parseFloat(parts[0]).float32, MinColumn); r.storiesW = max(parseFloat(parts[1]).float32, MinColumn)
+    if parts.len >= 4:
+      r.winW = max(int32(parseInt(parts[2])), MinWidth); r.winH = max(int32(parseInt(parts[3])), MinHeight)
+  except ValueError: discard
+  for token in parts[min(4, parts.len) .. ^1]:
+    try:
+      if token.startsWith("feed:"): r.feedId = parseBiggestInt(token[5 .. ^1])
+      elif token.startsWith("folder:"): r.folderId = parseBiggestInt(token[7 .. ^1])
+      else: r.collapsed.incl parseBiggestInt(token)
+    except ValueError: discard
+
+proc saveLayout(r: Reader) =
+  var (w, h) = r.dialog.size
+  if r.maximized:   # the size to come back to, not the monitor's
+    w = r.restoreRect.right - r.restoreRect.left; h = r.restoreRect.bottom - r.restoreRect.top
+  r.savedLayout = r.layoutState()
+  try: writeFile(r.layoutFile, $int(r.sourcesW) & " " & $int(r.storiesW) & " " & $w & " " & $h & " " & r.savedLayout)
+  except CatchableError: discard   # a convenience; a read-only folder must not block closing
+
+proc toggleMaximize(r: Reader) =
+  ## Fills the work area of the window's monitor (taskbar stays visible), or goes back to the size and place before.
+  ## Called after a frame: resizing re-creates the back buffer.
+  let hwnd = r.dialog.hwnd
+  var area: RECT
+  if r.maximized:
+    area = r.restoreRect
+  else:
+    discard GetWindowRect(hwnd, addr r.restoreRect)
+    var info = MONITORINFO(cbSize: DWORD(sizeof(MONITORINFO)))
+    discard GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), addr info)
+    area = info.rcWork
+  r.maximized = not r.maximized
+  discard SetWindowPos(hwnd, 0, area.left, area.top, area.right - area.left, area.bottom - area.top,
+                       SWP_NOZORDER or SWP_NOACTIVATE)
+
+proc toTray(r: Reader) =
+  var unread = 0
+  for f in r.feeds: unread += f.unread
+  hideToTray(r.dialog.hwnd, "reader2 - " & $unread & " unread",
+             proc () = discard PostMessageW(r.dialog.hwnd, WM_CLOSE, 0, 0))   # "Quit" in the tray menu
+
+proc drawTitleButtons(r: Reader) =
+  ## Left of the close button: maximize / restore, and "close to tray" (segmdl2 ChromeMaximize / ChromeRestore,
+  ## ChromeMinimize). The window changes after the frame.
+  if titleButton((if r.maximized: RestoreGlyph else: MaximizeGlyph) & "##maximize", 1):
+    r.dialog.runAfterFrame(proc () = r.toggleMaximize())
+  if titleButton(TrayGlyph & "##tray", 2):
+    r.dialog.runAfterFrame(proc () = r.toTray())
+
 proc draw(r: Reader) =
   r.collectLink()
   if r.refreshing: r.collectRefresh()
@@ -759,6 +834,7 @@ proc draw(r: Reader) =
   let width = winW.float32
   let h = winH.float32 - ColumnsY - px(32)
   r.handleKeys(h)
+  r.drawTitleButtons()
   r.drawStrip()
   r.inColumn(colSources): r.drawSources(h)
   let x = 14 + r.sourcesW + Gap
@@ -781,38 +857,27 @@ proc draw(r: Reader) =
   if twoColumns:
     r.storiesW = clamp(r.storiesW + splitter("##split2", x + r.storiesW, ColumnsY, Gap, h), MinColumn, width - x - 14 - Gap - MinColumn)
   cursor(18, winH.float32 - px(26)); help(if r.look.layout == lyTitles: KeyHelp & "  Enter open  Backspace list" else: KeyHelp)
-
-proc layoutFile(r: Reader): string = r.stateFile.parentDir / "layout.txt"
-
-proc loadLayout(r: Reader) =
-  ## "sourcesW storiesW windowW windowH folderId..." (the closed folders); missing or broken values: the defaults.
-  r.sourcesW = SourcesW; r.storiesW = StoriesW; r.winW = Width; r.winH = Height
-  try:
-    let parts = strutils.splitWhitespace(readFile(r.layoutFile))
-    if parts.len >= 2:   # older files have only the two column widths
-      r.sourcesW = max(parseFloat(parts[0]).float32, MinColumn); r.storiesW = max(parseFloat(parts[1]).float32, MinColumn)
-    if parts.len >= 4:
-      r.winW = max(int32(parseInt(parts[2])), MinWidth); r.winH = max(int32(parseInt(parts[3])), MinHeight)
-    for id in parts[min(4, parts.len) .. ^1]: r.collapsed.incl parseBiggestInt(id)
-  except CatchableError: discard
-
-proc saveLayout(r: Reader) =
-  let (w, h) = r.dialog.size
-  var text = $int(r.sourcesW) & " " & $int(r.storiesW) & " " & $w & " " & $h
-  for id in r.collapsed: text.add " " & $id
-  try: writeFile(r.layoutFile, text)
-  except CatchableError: discard   # widths are a convenience; a read-only folder must not block closing
+  if r.layoutState() != r.savedLayout: r.saveLayout()   # a folder opened / closed or another source picked: kept at once
 
 proc openMainWindow*(db: PDb, stateFile: string, onClosed: proc ()) =
   let r = Reader(db: db, stateFile: stateFile, search: toBuffer("", 256), sel: -1, status: "Ready")
   r.loadLayout()
+  block validSelection:   # the source picked last time may be gone (deleted, or a folder removed)
+    let table = if r.feedId != 0: "feed" elif r.folderId != 0: "folder" else: ""
+    if table.len == 0: break validSelection
+    let st = db.prepare("SELECT 1 FROM " & table & " WHERE id = ?1")
+    defer: finalize(st)
+    st.bindInt(1, if r.feedId != 0: r.feedId else: r.folderId)
+    if not st.step(): (r.feedId = 0; r.folderId = 0)
+  r.savedLayout = r.layoutState()
   r.daemon = loadDaemonSettings(stateFile.parentDir)
   r.look = loadLook(stateFile.parentDir)
   setImageCache(stateFile.parentDir / "images")
   r.reload()
   r.dialog = openGlassDialog(0, "reader2", r.winW, r.winH, 30, false, proc (d: GlassDialog) = r.draw(),
-                             proc () = r.saveLayout(); stopLink(); onClosed())
+                             proc () = r.saveLayout(); removeTrayIcon(); stopLink(); onClosed())
   r.dialog.makeResizable(MinWidth, MinHeight)
+  r.dialog.setTitleButtons(2)
   discard SetTimer(r.dialog.hwnd, ClockTimer, 30_000, redrawTick)   # clock, auto refresh and refresh progress
   # which way fetches is decided on the feedlink thread; its first event starts the own fetching when there is no daemon
   startLink(r.linkConfig())

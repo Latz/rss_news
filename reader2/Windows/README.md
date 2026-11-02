@@ -20,7 +20,9 @@ reader2.exe --import-opml feeds.opml
 | READ | headline (a click opens the article page in the default browser, like `o`), source · author · time · reading time · host, then the text; without article pictures the feed's own picture stands above the text |
 | GRID (`g`) | instead of STORIES + READ: feeds × the last 48 hours, cell brightness = stories (log scale). A click on a cell lists that feed's stories of that hour |
 
-The window can be resized at its edges and corners (at least 900 × 500), and the column borders (SOURCES | STORIES | READ)
+The title bar has, left of the close button, a button that hides the window to the notification area (a left click on
+the orange RSS icon brings it back, its right-click menu has Open and Quit) and maximize / restore (fills the work area of
+the monitor, the taskbar stays visible). The window can be resized at its edges and corners (at least 900 × 500), and the column borders (SOURCES | STORIES | READ)
 can be dragged with the mouse; window size and column widths are saved in `layout.txt` when the window closes.
 
 The reading pane shows the feed text at once. Meanwhile one background thread loads the article page and extracts the
@@ -74,5 +76,6 @@ request. Measured on 2026-11-02 with 8 cards in view: about 1 s with empty cache
 
 ## Files
 
-`%APPDATA%\reader2\reader2.db` (feeds, stories, full-text cache) and `feedstate.json` (HTTP/backoff state per feed), `layout.txt` (window size and column widths), `images\` (picture cache),
+`%APPDATA%\reader2\reader2.db` (feeds, stories, full-text cache) and `feedstate.json` (HTTP/backoff state per feed), `layout.txt` (window size, column widths, the selected feed or folder and the closed folders; written as soon as the
+selection or a folder changes), `images\` (picture cache),
 `settings.txt` (`key=value`: `feedDaemon=auto|never|remote`, `daemonUrl`, `daemonToken` DPAPI-encrypted, `daemonInsecure`, `showImages=1|0`, `pageText=1|0`, `layout=columns|titles|magazine`, `sourcesFont`, `sourcesSize`, `storiesFont`, `storiesSize`, `readingFont`, `readingSize`, `lineSpacing` in percent).
