@@ -1,4 +1,4 @@
-import std/os
+import std/[os, sequtils]
 import unittest2
 import store, queries
 
@@ -49,3 +49,77 @@ suite "queries":
       if f.id == chain[0] or f.id == chain[^1]: check f.unread == 1
     check db.stories(folderId = chain[0]).len == 1 and db.stories(folderId = chain[^1]).len == 1
     check db.stories(folderId = chain[1]).len == 1 and db.stories(folderId = chain[^1] + 1000).len == 0
+
+suite "story filters":
+  # The WHERE clause of stories() is built from the filters in use; every combination has to agree with a plain filter.
+  let path = getTempDir() / ("reader_filters_" & $getCurrentProcessId() & ".db")
+  defer:
+    for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
+  let db = openStore(path)
+  defer: close(db)
+  let top = db.addFolder("top")
+  let sub = db.addFolder("sub", top)
+  let other = db.addFolder("other")
+  let inTop = db.addFeed("https://top.example/rss", "Top", top)
+  let inSub = db.addFeed("https://sub.example/rss", "Sub", sub)
+  let inOther = db.addFeed("https://other.example/rss", "Other", other)
+  let loose = db.addFeed("https://loose.example/rss", "Loose")
+  var ids: seq[int64]                       # story i has published = 100 + i
+  for i, feed in [inTop, inSub, inOther, loose, inTop, inSub, inOther, loose]:
+    db.exec("INSERT INTO story (feed_id, guid_key, title, published) VALUES (" & $feed & ", 'g" & $i & "', 't" & $i & "', " & $(100 + i) & ")")
+    ids.add db.lastRowId()
+  db.setRead(ids[0]); db.setRead(ids[5]); db.setRead(ids[6])
+  db.toggleStar(ids[0]); db.toggleStar(ids[1]); db.toggleStar(ids[6])
+
+  proc titles(rows: seq[StoryRow]): seq[string] =
+    for r in rows: result.add r.title
+
+  test "no filter is newest first, ties broken by id":
+    check db.stories().titles == @["t7", "t6", "t5", "t4", "t3", "t2", "t1", "t0"]
+
+  test "starred, unread and both":
+    check db.stories(starredOnly = true).titles == @["t6", "t1", "t0"]
+    check db.stories(unreadOnly = true).titles == @["t7", "t4", "t3", "t2", "t1"]
+    check db.stories(starredOnly = true, unreadOnly = true).titles == @["t1"]
+
+  test "folder takes its subfolders, and combines with unread and starred":
+    check db.stories(folderId = top).titles == @["t5", "t4", "t1", "t0"]
+    check db.stories(folderId = sub).titles == @["t5", "t1"]
+    check db.stories(folderId = top, unreadOnly = true).titles == @["t4", "t1"]
+    check db.stories(folderId = top, starredOnly = true).titles == @["t1", "t0"]
+    check db.stories(folderId = top, starredOnly = true, unreadOnly = true).titles == @["t1"]
+    check db.stories(folderId = other).titles == @["t6", "t2"]
+
+  test "feed combines with unread, starred and limit":
+    check db.stories(inTop).titles == @["t4", "t0"]
+    check db.stories(inTop, unreadOnly = true).titles == @["t4"]
+    check db.stories(inTop, starredOnly = true).titles == @["t0"]
+    check db.stories(inTop, starredOnly = true, unreadOnly = true).len == 0
+    check db.stories(limit = 3).titles == @["t7", "t6", "t5"]
+    check db.stories(limit = 0).len == 0
+
+  test "an unknown feed or folder gives nothing, the loose feed is in no folder":
+    check db.stories(feedId = 9999).len == 0 and db.stories(folderId = 9999).len == 0
+    check db.stories(loose).len == 2 and db.stories(loose, unreadOnly = true).len == 2
+
+  test "toggling a star twice restores the view":
+    let before = db.stories(starredOnly = true).titles
+    db.toggleStar(ids[2]); db.toggleStar(ids[2])
+    check db.stories(starredOnly = true).titles == before
+
+  test "the unread count of a folder and the starred filter follow read and star state":
+    var topFolder: FolderInfo
+    for f in db.folderInfos(db.feedInfos()):
+      if f.id == top: topFolder = f
+    check topFolder.unread == 2                 # t4 and t1; the subfolder's feed counts up the chain
+    db.setRead(ids[4])
+    check db.stories(folderId = top, unreadOnly = true).titles == @["t1"]
+    db.setRead(ids[4], false)
+    check db.stories(folderId = top, unreadOnly = true).titles == @["t4", "t1"]
+
+  test "storyImageUrl is the stored picture, empty for no picture or an unknown id; storiesByIds keeps the given order":
+    let ids = db.stories().mapIt(it.id)
+    db.exec("UPDATE story SET image_url = 'https://i.example/p.jpg' WHERE id = " & $ids[0])
+    check db.storyImageUrl(ids[0]) == "https://i.example/p.jpg"
+    check db.storyImageUrl(ids[1]) == "" and db.storyImageUrl(99999) == ""
+    check db.storiesByIds([ids[2], ids[0]]).mapIt(it.id) == @[ids[2], ids[0]]

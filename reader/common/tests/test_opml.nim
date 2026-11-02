@@ -69,3 +69,18 @@ suite "opml":
     let st = db.prepare("SELECT name FROM folder")
     defer: finalize(st)
     check st.step() and st.colText(0) == "B\xC3\xBCcher"
+
+suite "folderAt":
+  test "creates the path once, reuses it, same name under another parent is a different folder":
+    let path = getTempDir() / ("reader_folderat_" & $getCurrentProcessId() & ".db")
+    defer:
+      for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
+    let db = openStore(path)
+    defer: close(db)
+    check db.folderAt([]) == 0
+    let ab = db.folderAt(["A", "B"])
+    check ab != 0 and db.folderAt(["A", "B"]) == ab
+    check db.folderAt(["C", "B"]) != ab
+    let st = db.prepare("SELECT count(*) FROM folder")
+    defer: finalize(st)
+    check st.step() and st.colInt(0) == 4   # A, B, C, B
