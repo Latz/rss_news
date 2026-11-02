@@ -1,0 +1,69 @@
+# reader
+
+Dense, keyboard-first RSS reader for Windows in the look and with the keys of SignalGrid (Win32 + Direct2D/DirectWrite,
+monospace rows, vim keys, `:` command line), on the `reader` store (SQLite with FTS5, folders, OPML) and with
+reader2's full text in the reading pane.
+
+```
+nimble release        # reader.exe
+nimble test           # ../common/tests and tests
+reader.exe --import-opml feeds.opml
+```
+
+Code: `src/reader.nim` (window procedure, start-up), `src/reader/app.nim` (state, drawing, keys, commands),
+`src/reader/cmdline.nim` (counts, `gg`, command parsing; tested), `src/reader/win.nim` (Win32 helpers). Reused by
+import: SignalGrid's `gfx.nim` (Direct2D), reader2's `textloader`, `daemonfeed`, `settings`, `settingsdlg` and
+`fulltext` / `grid`.
+
+## Layout
+
+| Zone | Content |
+|---|---|
+| Top strip | clock, 48 h volume sparkline, unread, feeds ok/total, failing feeds; right: fetch progress or the feed daemon state |
+| SOURCES | ALL, ★ STARRED, folders (always open) and feeds; health dot (red = last fetch failed), unread count, 24 h sparkline |
+| STORIES | unread dot, star, age (heat-coloured), source, headline; read stories dimmed; click a column title to sort |
+| READ | headline, SRC / BY / TIME / LINK / READ, then the text wrapped to the pane; `p` hides the pane |
+| Bottom | mode chip (NORMAL / SEARCH / COMMAND), search or command line, messages, a pending count |
+
+A story picked with the keys or the mouse counts as read once READ shows it; the story selected automatically (start,
+other source) does not.
+
+## Keys
+
+`j k` / arrows move, `gg G` first/last, `5j` `12G` counts, `Ctrl-d/u` half page, `h l` / `Tab` switch pane
+(SOURCES, STORIES, READ), `J K` next/previous source, `n N` next/previous unread, `Enter` / `o` open in the browser
+(marks read), `m` / `Space` toggle read, `M` mark the view read, `s` star, `S` starred view, `u` unread only,
+`a f t` sort by age / source / title (again = reverse), `w` back to time order, `y` copy link, `p` READ pane on/off,
+`r` refresh, `+ -` / `Ctrl+wheel` font size, `/` full-text search (FTS5, live; Esc clears), `:` command, `?` help,
+`,` settings window. With READ focused: `j k` line, `Space` / `b` page, `gg G` start / end.
+
+Commands: `:add <url> [folder]` (checked first; the folder is created when missing, default: the selected folder),
+`:del` (the selected feed with its stories, or the selected folder; its feeds stay; asks first: `y` deletes, any other key keeps), `:folder <name>`,
+`:import <file.opml>`, `:font [name] N`, `:fulltext on|off`, `:read`, `:refresh`, `:settings`, `:q`.
+
+## Full text
+
+The feed text shows at once. When the feed carries only a teaser (< 1200 characters) and `:fulltext` is on (default),
+a background thread loads the article page for the selected story and the next two; the longer of feed and page text
+is shown. Results are cached in the `fulltext` table. Pictures are not shown.
+
+## Fetching
+
+Refresh at start and every 15 minutes. Like the other programs reader uses the feeddaemon when it runs (app id
+`reader`), or an external one; set in the settings window (tabs Feeds and FeedDaemon).
+
+## Files
+
+`%APPDATA%eadereader.db` (feeds, stories, full-text cache), `feedstate.json` (HTTP/backoff state per feed),
+`feeds.db` (the local daemon's deliveries), and two files that are kept in step with the running program:
+
+- `settings.json`: `font`, `fontSize`, `pageText`, `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken`
+  (DPAPI-encrypted), `daemonInsecure`. Unknown keys survive. A `settings.txt` of an earlier version is taken over once.
+- `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"]}]}`.
+  A feed may also be a plain address string.
+
+A watcher (ReadDirectoryChangesW) sees edits of either file while reader runs and applies them after a short settling time; changes made
+in reader (`:add`, `:del`, `:folder`, `:import`, the settings window, feeds the daemon knows) are written to the files at once.
+A file that is not valid, or a `feeds.json` without any usable feed while feeds exist, is ignored (status line says so). A feed
+that is missing from `feeds.json` is deleted with its stories, a folder that is missing goes too. The files are written to a
+`.tmp` next to them and renamed; a broken `settings.json` is saved as `settings.json.bad` before reader replaces it.
