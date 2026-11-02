@@ -351,7 +351,7 @@ proc applyResult() =
     let appId = appJson{"app_id"}.getStr()
     if firstAppId.len == 0: firstAppId = appId
     if appId == gSelectedApp: selectedIndex = rows.len
-    rows.add @[appId, (if appJson{"authorized"}.getBool(): "yes" else: "waiting for register"),
+    rows.add @[appId, (if appJson{"authorized"}.getBool(true): "yes" else: "waiting for register"),
                (if appJson{"running"}.getBool(): "fetching" else: appJson{"last_status"}.getStr()),
                localTime(appJson{"last_run"}.getStr()), $appJson{"last_new"}.getInt(), $appJson{"feeds"}.getInt(),
                $appJson{"delivered_up_to"}.getBiggestInt(), $appJson{"acked_up_to"}.getBiggestInt(), $appJson{"unacked"}.getBiggestInt(),
