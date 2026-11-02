@@ -12,7 +12,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import tempfile
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
@@ -189,6 +188,27 @@ def feed_row(f: dict) -> list[str]:
 
 
 # -- GTK -------------------------------------------------------------------------------------------
+
+def read_log() -> str:
+    """Last part of the daemon log: the journal under systemd (the daemon logs only there), else feeddaemon.log."""
+    try:
+        out = subprocess.run(["journalctl", "--user", "-u", "feeddaemon", "-n", "2000", "--no-pager", "-o", "short-iso"],
+                             capture_output=True, text=True, timeout=10).stdout
+        if out.strip() and "-- No entries --" not in out:
+            return out
+    except (OSError, subprocess.SubprocessError):
+        pass
+    path = data_dir() / "feeddaemon.log"
+    try:
+        with open(path, "rb") as f:
+            f.seek(0, 2)
+            size = f.tell()
+            f.seek(max(0, size - 65536))
+            text = f.read().decode("utf-8", "replace")
+        return text.split("\n", 1)[1] if size > 65536 and "\n" in text else text
+    except OSError:
+        return f"(no log yet: {path})"
+
 
 def run_gui() -> int:
     import gi
@@ -399,19 +419,40 @@ def run_gui() -> int:
             return False
 
         def open_log(self):
-            # under systemd the daemon logs to the journal only; outside it the log file is the log
-            out = ""
-            try:
-                out = subprocess.run(["journalctl", "--user", "-u", "feeddaemon", "-n", "2000", "--no-pager", "-o", "short-iso"],
-                                     capture_output=True, text=True, timeout=10).stdout
-            except (OSError, subprocess.SubprocessError):
-                pass
-            if out.strip() and "-- No entries --" not in out:
-                tmp = Path(os.environ.get("XDG_RUNTIME_DIR") or tempfile.gettempdir()) / "feeddaemon-journal.log"
-                tmp.write_text(out)
-                self.open_path(tmp)
-            else:
-                self.open_path(data_dir() / "feeddaemon.log")
+            """Non-modal window that follows the log every second; a second click just raises it."""
+            if getattr(self, "log_win", None):
+                self.log_win.present()
+                return
+            view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
+            scroll = Gtk.ScrolledWindow(child=view)
+            win = Gtk.Window(title="FeedDaemon log", default_width=800, default_height=500, child=scroll, transient_for=self)
+            self.log_win, self.log_text, self.log_busy = win, "", False
+
+            def apply(text):
+                self.log_busy = False
+                if not self.log_win or text == self.log_text:
+                    return
+                self.log_text = text
+                view.get_buffer().set_text(text)
+                end = view.get_buffer().create_mark(None, view.get_buffer().get_end_iter(), False)
+                view.scroll_to_mark(end, 0, False, 0, 0)
+
+            def tick():
+                if not self.log_win:
+                    return False
+                if not self.log_busy:  # journalctl can be slow: read off the main thread
+                    self.log_busy = True
+                    threading.Thread(target=lambda: GLib.idle_add(apply, read_log()), daemon=True).start()
+                return True
+
+            def closed(_w):
+                self.log_win = None
+                return False
+
+            win.connect("close-request", closed)
+            win.present()
+            tick()
+            GLib.timeout_add(1000, tick)
 
         def open_path(self, p):
             try:

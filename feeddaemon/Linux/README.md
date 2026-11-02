@@ -46,7 +46,7 @@ Articles are not deleted on ack.
 ## feeddaemonctl (GNOME)
 `src/feeddaemonctl.py` is the control window (GTK4 + libadwaita, needs `python3-gi` and `gir1.2-adw-1`): service state and
 start/stop/install/uninstall through `systemctl --user`, registered programs, feeds of the selected one, "Refresh now",
-log / data folder, retention. Run `python3 src/feeddaemonctl.py`; `nimble install_user` also installs it as
+live log window (journal or feeddaemon.log, follows every second) / data folder, retention. Run `python3 src/feeddaemonctl.py`; `nimble install_user` also installs it as
 `~/.local/bin/feeddaemonctl` with a launcher. "Install" in the window copies `feeddaemon` and `feeddaemon.service` from next
 to the script (or its parent) to `~/.local/bin` and `~/.config/systemd/user`.
 
