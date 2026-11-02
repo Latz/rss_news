@@ -205,6 +205,10 @@ proc refreshStatus*(backend: DaemonBackend): bool =
   if not reply.isOk: return false
   backend.status = parseStatus(reply, backend.appId)
   if backend.isRemote: backend.status.authorized = true   # the bearer token already proved who we are; the Linux status has no such field
+  elif backend.status.known and not backend.status.authorized and backend.engage(@[]).len == 0:
+    # the service restarted and forgot our logon token: register again by ourselves, the subscriptions are kept
+    reply = backend.call(%*{"action": "status"})
+    if reply.isOk: backend.status = parseStatus(reply, backend.appId)
   true
 
 method start*(backend: DaemonBackend) = discard backend.engage(@[])
