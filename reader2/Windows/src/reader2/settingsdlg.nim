@@ -26,6 +26,7 @@ var
   gUrl, gToken: string          # fixed-size edit buffers
   gInsecure, gTokenShown, gTestOk: bool
   gLook: LookSettings
+  gDisplayFont: string          # reader's tab Display: free font name (fixed-size edit buffer)
   gFonts: seq[string]           # installed reading fonts (combo items)
   gFontIndex: array[Column, int]   # chosen entry of gFonts per column
   gLayout: int
@@ -117,9 +118,23 @@ proc drawLookTab(dialog: GlassDialog) =
       y += max(textFlowHeight(Samples[column], w - FontX - 14, face, size, spacing), 20) + 10
   endCard()
 
+proc drawDisplayTab(dialog: GlassDialog) =
+  ## reader's tab: its one font (any installed name), the size in pt and the page text.
+  let w = Width.float32 - 28
+  if beginCard("##display", 14, ContentY, w, Height.float32 - ContentY - 78):
+    cursor(14, 18); text("Font")
+    cursor(FieldX, 14); itemWidth(w - FieldX - 14); discard input("##displayfont", gDisplayFont)
+    cursor(FieldX, 42); help("Name of an installed font, e.g. Cascadia Mono; an unknown name falls back to the default.", w - FieldX - 14)
+    cursor(14, 80); text("Size (pt)")
+    cursor(FieldX, 76); itemWidth(120); discard spin("##displaysize", gLook.fonts[colReading].size, 8, 40)
+    cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
+  endCard()
+
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
-                   onOk: proc (r: SettingsResult)) =
+                   onOk: proc (r: SettingsResult), lookTab = true, displayTab = false) =
   ## Non-blocking (modal for the main window); `onOk` gets everything when the user accepts, Cancel changes nothing.
+  ## `displayTab`: reader's tab Display (font name and size in pt of `look.fonts[colReading]`, `look.pageText`).
+  ## `lookTab` false: without the tab Darstellung (reader, which sets its look with commands); `look` comes back as given.
   if gOpen:
     discard SetForegroundWindow(gWindow.dialog.hwnd)
     return
@@ -129,6 +144,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gInsecure = daemon.insecure; gTokenShown = false; gTest = ""
   gLook = look
   gLayout = ord(look.layout)
+  gDisplayFont = toBuffer(look.fonts[colReading].font, 128)
   gFonts = availableFonts()
   for column in Column: gFontIndex[column] = max(gFonts.find(look.fonts[column].font), 0)
   var spec = initSettingsSpec("Settings", Width, Height)
@@ -137,8 +153,9 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   spec.userAgent = "reader2/0.1"
   spec.requireFeed = false
   spec.idleStatus = "Feeds that are deleted or switched off are removed with their stories when you press OK."
-  spec.tabs = @[SettingsTab(id: "daemon", title: "FeedDaemon", draw: drawDaemonTab),
-                SettingsTab(id: "look", title: "Darstellung", draw: drawLookTab)]
+  spec.tabs = @[SettingsTab(id: "daemon", title: "FeedDaemon", draw: drawDaemonTab)]
+  if lookTab: spec.tabs.add SettingsTab(id: "look", title: "Darstellung", draw: drawLookTab)
+  if displayTab: spec.tabs.add SettingsTab(id: "display", title: "Display", draw: drawDisplayTab)
   spec.onOk = proc (rows: seq[FeedRow], changed: bool): string =
     let d = chosen()
     if d.setting == dsRemote and d.url.len == 0: return "Enter the address of the external FeedDaemon (tab “FeedDaemon”)."
@@ -146,6 +163,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
     look.layout = Layout(gLayout)
     for column in Column:
       if gFontIndex[column] in 0 ..< gFonts.len: look.fonts[column].font = gFonts[gFontIndex[column]]
+    if displayTab and fromBuffer(gDisplayFont).strip().len > 0: look.fonts[colReading].font = fromBuffer(gDisplayFont).strip()
     onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, look: look))
     ""
   spec.onClosed = proc (accepted: bool) = gOpen = false

@@ -503,6 +503,10 @@ proc collectLink() =
       linkAck(event.upTo)
 
 proc onSettingsOk(res: SettingsResult) =
+    let shown = res.look.fonts[colReading]
+    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText:
+      fontName = shown.font; fontPt = clamp(shown.size, 8, 40); pageText = res.look.pageText
+      applyFont(); savePrefs()
     if res.feedsChanged:
       db.applyFeedRows(res.feeds)
       navSel = 0
@@ -519,7 +523,11 @@ proc onSettingsOk(res: SettingsResult) =
       if linkBuiltinActive(): startRefreshNow()
     invalidate()
 
-proc openSettings() = showSettings(hwnd, db.feedRows(), daemon, defaultLook(), onSettingsOk, lookTab = false)
+proc openSettings() =
+  var look = defaultLook()
+  look.fonts[colReading] = ColumnFont(font: fontName, size: fontPt)
+  look.pageText = pageText
+  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true)
 
 # ---------------------------------------------------------------- commands
 proc selectedFolder(): int64 =
