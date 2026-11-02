@@ -127,6 +127,7 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(FieldX, 42); help("Name of an installed font, e.g. Cascadia Mono; an unknown name falls back to the default.", w - FieldX - 14)
     cursor(14, 80); text("Size (pt)")
     cursor(FieldX, 76); itemWidth(120); discard spin("##displaysize", gLook.fonts[colReading].size, 8, 40)
+    cursor(14, 156); discard checkbox("Word wrap headlines (two lines per headline)", gLook.wrapHeadlines)
     cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
   endCard()
 

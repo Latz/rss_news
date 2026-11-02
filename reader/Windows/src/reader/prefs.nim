@@ -17,6 +17,7 @@ type Prefs* = object
   font*: string
   fontPt*: int
   pageText*: bool
+  wrapHeadlines*: bool
   daemon*: DaemonSettings
 
 proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true)
@@ -32,6 +33,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("font", {JString}) and root["font"].getStr.strip().len > 0: result.font = root["font"].getStr.strip()
   if root.isKind("fontSize", {JInt, JFloat}): result.fontPt = clamp(root["fontSize"].getInt, FontSizes.a, FontSizes.b)
   if root.isKind("pageText", {JBool}): result.pageText = root["pageText"].getBool
+  if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
   result.daemon.setting = case root{"feedDaemon"}.getStr
                           of "never": dsNever
                           of "remote": dsRemote
@@ -44,6 +46,7 @@ proc intoJson*(root: JsonNode, p: Prefs) =
   root["font"] = %p.font
   root["fontSize"] = %p.fontPt
   root["pageText"] = %p.pageText
+  root["wrapHeadlines"] = %p.wrapHeadlines
   root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(p.daemon.url)
   root["daemonToken"] = %protectSecret(p.daemon.token)

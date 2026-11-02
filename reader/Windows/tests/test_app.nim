@@ -415,6 +415,7 @@ suite "app: helpers":
   test "ageStr":
     check ageStr(0) == "now" and ageStr(59) == "now" and ageStr(60) == "1m" and ageStr(3600) == "1h"
     check ageStr(86400) == "1d" and ageStr(86400 * 14) == "2w"
+    check ageStr(86400 * 364) == "52w" and ageStr(86400 * 371) == "1y" and ageStr(86400 * 548) == "1.5y" and ageStr(86400 * 750) == "2y"
   test "ageHeat is the first stop for new, the last one for old stories":
     check ageHeat(0) == col(0xff5722'u32) and ageHeat(10_000_000) == col(0x546e7a'u32)
   test "feedColor is stable per name and differs between names":

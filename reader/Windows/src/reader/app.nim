@@ -112,6 +112,7 @@ var
   feedStatus = ""
   # look
   pageText = true
+  wrapHeadlines = false          # a headline continues on a second line (list rows are two lines high)
   fontName = DefaultFont
   fontPt = DefaultPt
   dpiScale = 1'f32
@@ -129,7 +130,10 @@ proc ageStr(seconds: int64): string =
   elif seconds < 3600: $(seconds div 60) & "m"
   elif seconds < 86400: $(seconds div 3600) & "h"
   elif seconds < 86400 * 14: $(seconds div 86400) & "d"
-  else: $(seconds div 86400 div 7) & "w"
+  elif seconds div 86400 div 7 <= 52: $(seconds div 86400 div 7) & "w"
+  else:
+    let halves = seconds * 2 div (86400 * 365)   # years in steps of 0.5
+    $(halves div 2) & (if halves mod 2 == 1: ".5y" else: "y")
 
 proc ageHeat(age: int64): Color =
   const stops = [(0'i64, 0xff5722'u32), (900'i64, 0xff9800'u32), (3600'i64, 0xffca28'u32),
@@ -154,7 +158,7 @@ proc feedColor(name: string): Color =
 proc wantsPage(feedText: string): bool = pageText and feedText.len < FeedFullChars
 
 proc savePrefs() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, daemon: daemon))
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
 proc loadPrefs() =
@@ -163,6 +167,7 @@ proc loadPrefs() =
   fontName = p.font
   fontPt = p.fontPt
   pageText = p.pageText
+  wrapHeadlines = p.wrapHeadlines
   daemon = p.daemon
 
 proc writeFeedsFile() =
@@ -229,6 +234,7 @@ proc recomputeHeat() =
   for counts in heatMap.counts.values:
     for i in 0 ..< grid.Hours: gspark[i] += counts[i]
 
+proc listRowH(): float32 = (if wrapHeadlines: rh * 2 else: rh)
 proc listRows(): int = max(1, lyListRows)
 
 proc ensureVisible() =
@@ -468,6 +474,7 @@ proc reloadPrefsFile() =
   if p.pageText != pageText:
     pageText = p.pageText
     readFor = 0                         # shown again with the new rule
+  wrapHeadlines = p.wrapHeadlines
   if p.daemon != daemon:
     daemon = p.daemon
     daemonRowid = 0
@@ -504,7 +511,8 @@ proc collectLink() =
 
 proc onSettingsOk(res: SettingsResult) =
     let shown = res.look.fonts[colReading]
-    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText:
+    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines:
+      wrapHeadlines = res.look.wrapHeadlines
       fontName = shown.font; fontPt = clamp(shown.size, 8, 40); pageText = res.look.pageText
       applyFont(); savePrefs()
     if res.feedsChanged:
@@ -527,6 +535,7 @@ proc openSettings() =
   var look = defaultLook()
   look.fonts[colReading] = ColumnFont(font: fontName, size: fontPt)
   look.pageText = pageText
+  look.wrapHeadlines = wrapHeadlines
   showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true)
 
 # ---------------------------------------------------------------- commands
@@ -1001,7 +1010,8 @@ proc drawStories(x, y0, w, h: float32) =
   if showSource(): colTitle(9, scSource, "SOURCE")
   colTitle(titleCol().float32, scTitle, "HEADLINE")
   lyListY = headerY + rh
-  lyListRows = int((y0 + h - lyListY) / rh)
+  let rowH = listRowH()
+  lyListRows = int((y0 + h - lyListY) / rowH)
   ensureVisible()
   let now = nowUnix()
   let withSource = showSource()
@@ -1010,19 +1020,19 @@ proc drawStories(x, y0, w, h: float32) =
     let p = topPos + r
     if p >= view.len: break
     let story = addr view[p]
-    let y = lyListY + rh * float32(r)
+    let y = lyListY + rowH * float32(r)
     let isSel = p == selPos
     if isSel:
-      fillRect(x, y, w, rh, if focus == pStories: cSel else: cSelDim)
-      fillRect(x, y, 4, rh, cAccent)
+      fillRect(x, y, w, rowH, if focus == pStories: cSel else: cSelDim)
+      fillRect(x, y, 4, rowH, cAccent)
       if focus == pStories:
         hline(x, y, w, cAccent.withA(0.5))
-        hline(x, y + rh - 1, w, cAccent.withA(0.5))
+        hline(x, y + rowH - 1, w, cAccent.withA(0.5))
     elif r == hoverRow:
-      fillRect(x, y, w, rh, cHover)
-      fillRect(x, y, 2, rh, cDimmer)
+      fillRect(x, y, w, rowH, cHover)
+      fillRect(x, y, 2, rowH, cDimmer)
     elif p mod 2 == 1:
-      fillRect(x, y, w, rh, cStripe)
+      fillRect(x, y, w, rowH, cStripe)
     let age = max(0'i64, now - story.published)
     let heatColor = ageHeat(age)
     if not story.read: dot(x + cw * 1, y + rh / 2, 3, cAccent)
@@ -1034,9 +1044,15 @@ proc drawStories(x, y0, w, h: float32) =
       text(x + cw * 9, y, story.feedTitle.fit(11), if story.read: lerp(fc, cDim, 0.6) else: fc)
     let lit = isSel and focus == pStories   # a selected row in an unfocused column shows its read state
     let textColor = if lit: cBright elif story.read: cDim else: cBright
-    text(x + cw * titleX.float32, y, story.title.fit(cols - titleX - 1), textColor, not story.read or lit)
+    let room = max(1, cols - titleX - 1)   # wrap() would loop on 0
+    if wrapHeadlines:
+      let lines = wrap(story.title, room)
+      text(x + cw * titleX.float32, y, (if lines.len > 0: lines[0] else: ""), textColor, not story.read or lit)
+      if lines.len > 1: text(x + cw * titleX.float32, y + rh, lines[1 .. ^1].join(" ").fit(room), textColor, not story.read or lit)
+    else:
+      text(x + cw * titleX.float32, y, story.title.fit(room), textColor, not story.read or lit)
   if view.len > lyListRows and lyListRows > 0:   # scrollbar
-    let listH = lyListRows.float32 * rh
+    let listH = lyListRows.float32 * rowH
     let thumbHeight = max(8'f32, listH * lyListRows.float32 / view.len.float32)
     let ty = lyListY + (listH - thumbHeight) * topPos.float32 / float32(max(1, view.len - lyListRows))
     fillRect(x + w - 3, ty, 2, thumbHeight, cDimmer)
@@ -1229,7 +1245,7 @@ proc appTimer*(id: int) =
       recomputeHeat()
   invalidate()
 
-proc rowAt(y: float32): int = int((y - lyListY) / rh)
+proc rowAt(y: float32): int = int((y - lyListY) / listRowH())
 
 proc appWheel*(up: int, ctrl: bool, mx: float32) =
   if ctrl:

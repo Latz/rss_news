@@ -73,6 +73,7 @@ type
     pageText*: bool            ## load the article page for the text when the feed carries only a teaser
     layout*: Layout
     fonts*: array[Column, ColumnFont]
+    wrapHeadlines*: bool       ## reader only: a long headline continues on a second line
     lineSpacing*: int          ## article text, percent of the font size (100 = tight)
 
 const

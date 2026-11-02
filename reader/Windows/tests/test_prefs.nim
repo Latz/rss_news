@@ -15,12 +15,12 @@ suite "settings.json":
   test "written and read back, including the daemon":
     let path = fresh()
     var p = defaultPrefs()
-    p.font = "Consolas"; p.fontPt = 17; p.pageText = false
+    p.font = "Consolas"; p.fontPt = 17; p.pageText = false; p.wrapHeadlines = true
     p.daemon = DaemonSettings(setting: dsRemote, url: "host:8765/rpc", token: "secret", insecure: true)
     let text = writePrefs(path, p)
     check readFile(path) == text
     let back = parsePrefs(text)
-    check back.ok and back.prefs.font == "Consolas" and back.prefs.fontPt == 17 and not back.prefs.pageText
+    check back.ok and back.prefs.font == "Consolas" and back.prefs.fontPt == 17 and not back.prefs.pageText and back.prefs.wrapHeadlines
     check back.prefs.daemon.setting == dsRemote and back.prefs.daemon.url == "http://host:8765"
     check back.prefs.daemon.token == "secret" and back.prefs.daemon.insecure
     check "secret" notin text                       # the token is not stored in the clear
