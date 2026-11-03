@@ -135,3 +135,31 @@ suite "pageImages":
     var page = "<article>"
     for i in 1 .. 10: page.add "<img src=\"/" & $i & ".jpg\">"
     check pageImages(page & "</article>", "https://x.example/").len == MaxImages
+
+suite "several articles":
+  let cards = "<article><a href=1>Card one</a></article><article><a href=2>Card two</a></article>"
+
+  test "the article with the most text is used, not the first one":
+    let t = extractText("<body><article><p>Teaser only.</p></article><article><p>" & Para & Para & Para & "</p></article>" &
+                        "<article><p>Another teaser.</p></article></body>", "")
+    check "paragraph" in t and "Teaser" notin t and "Another" notin t
+
+  test "a list of cards falls back to <main>, then <body>":
+    check "paragraph" in extractText("<body>" & cards & "<main><p>" & Para & Para & Para & "</p></main></body>", "")
+    check "paragraph" in extractText("<body>" & cards & "<p>" & Para & Para & Para & "</p></body>", "")
+    check "Card one" notin extractText("<body>" & cards & "<main><p>" & Para & Para & Para & "</p></main></body>", "")
+
+  test "a single short article is not replaced by the rest of the page":
+    check extractText("<body><article><p>Please enable JavaScript.</p></article><p>" & Para & Para & Para & "</p></body>", "") == ""
+
+  test "many cards and nothing else give nothing":
+    check extractText("<body>" & cards & cards & "</body>", "") == ""
+
+  test "nested articles count as one (comments inside the article stay in it)":
+    let t = extractText("<body><article><p>" & Para & Para & Para & "</p><article><p>A comment.</p></article></article></body>", "")
+    check "paragraph" in t
+
+  test "pageImages takes the pictures of the biggest article":
+    let imgs = pageImages("<body><article><img src=\"/card.jpg\"></article><article><p>" & Para & Para & "</p><img src=\"/real.jpg\"></article></body>",
+                          "https://x.example/")
+    check imgs == @["https://x.example/real.jpg"]

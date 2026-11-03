@@ -56,6 +56,23 @@ proc inner(html, lower, name: string): (string, string) =
   let stop = elementEnd(lower, name, start)
   (html[start ..< stop], lower[start ..< stop])
 
+proc bestInner(html, lower, name: string): (string, string, int) =
+  ## Of all top-level elements `name` the one with the most text, plus how many there are. A page can hold many
+  ## <article> elements (teaser cards, related stories, comments); the first is not necessarily the article.
+  var at = 0
+  var best = -1
+  while true:
+    let start = tagStart(lower, name, at)
+    if start < 0: break
+    let stop = elementEnd(lower, name, start)
+    let chars = sanitizeToPlainText(html[start ..< stop]).len
+    inc result[2]
+    if chars > best:
+      best = chars
+      result[0] = html[start ..< stop]
+      result[1] = lower[start ..< stop]
+    at = stop
+
 proc dropElements(html, lower: var string) =
   for name in Dropped:
     var at = 0
@@ -171,15 +188,8 @@ proc keepFigureImages(html, lower: var string) =
     lower[start ..< stop] = imgs.toLowerAscii()
     at = start + imgs.len
 
-proc extractText*(body, contentType: string, pageUrl = "", images: seq[string] = @[]): string =
-  ## Paragraphs of the main content separated by blank lines; "" when less than MinChars are found. Each picture of
-  ## `images` (pageImages) gets a paragraph `ImageMarker & url` where it stands in the article, once.
-  let html = transcodeToUtf8(body, pageCharset(contentType, body))
-  let lowerAll = html.toLowerAscii()
-  var (part, lower) = inner(html, lowerAll, "article")
-  if part.len == 0: (part, lower) = inner(html, lowerAll, "main")
-  if part.len == 0: (part, lower) = inner(html, lowerAll, "body")
-  if part.len == 0: (part, lower) = (html, lowerAll)
+proc extractPart(part, lower: var string, pageUrl: string, images: seq[string]): string =
+  ## Paragraphs of one page part; "" when less than MinChars are found.
   keepFigureImages(part, lower)
   dropElements(part, lower)
   # cut into blocks at every block-level tag, then keep the blocks that are text rather than link lists
@@ -214,6 +224,25 @@ proc extractText*(body, contentType: string, pageUrl = "", images: seq[string] =
     inc at
   if textChars < MinChars: return ""
   paragraphs.join("\n\n")
+
+proc extractText*(body, contentType: string, pageUrl = "", images: seq[string] = @[]): string =
+  ## Paragraphs of the main content separated by blank lines; "" when less than MinChars are found. Each picture of
+  ## `images` (pageImages) gets a paragraph `ImageMarker & url` where it stands in the article, once.
+  ## The <article> with the most text is used. With several <article>s and none of them long enough (a list of
+  ## cards) the page's <main>, then <body>, are tried; a single short <article> is a stub or a JavaScript page.
+  let html = transcodeToUtf8(body, pageCharset(contentType, body))
+  let lowerAll = html.toLowerAscii()
+  var (part, lower, articles) = bestInner(html, lowerAll, "article")
+  if articles > 0:
+    result = extractPart(part, lower, pageUrl, images)
+    if result.len > 0 or articles == 1: return
+  (part, lower) = inner(html, lowerAll, "main")
+  if part.len > 0:
+    result = extractPart(part, lower, pageUrl, images)
+    if result.len > 0 or articles == 0: return
+  (part, lower) = inner(html, lowerAll, "body")
+  if part.len == 0: (part, lower) = (html, lowerAll)
+  result = extractPart(part, lower, pageUrl, images)
 
 const
   ImageNoise = ["script", "noscript", "template", "nav", "aside", "footer", "form", "iframe"]
@@ -261,7 +290,7 @@ proc pageImages*(body, pageUrl: string): seq[string] =
   ## The pictures of the article itself: the `<img>` of `<article>` (else `<main>`) without its side parts (author box,
   ## sharing, related stories, ads, see dropNoise). The rest of the page and its share image (og:image) are left out.
   let lowerAll = body.toLowerAscii()
-  var (part, lower) = inner(body, lowerAll, "article")
+  var (part, lower, _) = bestInner(body, lowerAll, "article")
   if part.len == 0: (part, lower) = inner(body, lowerAll, "main")
   dropNoise(part, lower)
   addImgTags(part, lower, pageUrl, result)
