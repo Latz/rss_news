@@ -209,7 +209,7 @@ msgid "Provider"
 msgstr ""
 
 #: dialogs_gtk.nim settingsdialog.nim
-msgid "Enable AI rating"
+msgid "URL"
 msgstr ""
 
 #: dialogs_gtk.nim
@@ -827,6 +827,10 @@ msgstr ""
 
 #: boardview.nim
 msgid "Open settings.json"
+msgstr ""
+
+#: dialogkit.nim
+msgid "No AI"
 msgstr ""
 
 #: dialogkit.nim

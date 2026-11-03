@@ -207,12 +207,14 @@ suite "editorial feed order":
     check old.feedPos == 0 and old.topSince == 0
 
 suite "settings dialog state":
-  test "providerIndexFor: the official OpenAI endpoint (or none) is OpenAI, anything else a compatible one":
-    check providerIndexFor("") == 0
-    check providerIndexFor(DefaultBaseUrl) == 0
-    check providerIndexFor("HTTPS://api.openai.com/v1/") == 0
-    check providerIndexFor("http://localhost:11434/v1") == 1
-    check providerIndexFor("https://openrouter.ai/api/v1") == 1
+  test "providerIndexFor: off is No AI, the official OpenAI endpoint (or none) is OpenAI, anything else a compatible one":
+    check providerIndexFor(false, DefaultBaseUrl) == 0
+    check providerIndexFor(false, "http://localhost:11434/v1") == 0
+    check providerIndexFor(true, "") == 1
+    check providerIndexFor(true, DefaultBaseUrl) == 1
+    check providerIndexFor(true, "HTTPS://api.openai.com/v1/") == 1
+    check providerIndexFor(true, "http://localhost:11434/v1") == 2
+    check providerIndexFor(true, "https://openrouter.ai/api/v1") == 2
   test "mergeDraft: the main window's fields on top, everything no dialog shows stays as it was":
     var draft = defaultSettings().ai
     draft.snippetChars = 400; draft.maxAgeHours = 12; draft.embeddings = true; draft.embeddingModel = "emb-x"
@@ -225,7 +227,8 @@ suite "settings dialog state":
     check saved.minScore == 10                                                     # clamped
     check saved.snippetChars == 400 and saved.maxAgeHours == 12 and saved.embeddings and saved.embeddingModel == "emb-x"
     check saved.clusterThreshold == 0.9 and saved.maxBatch == 25 and saved.timeoutSec == 90
-    check saved.baseUrl == "http://localhost:11434/v1" and saved.reasoning
+    check saved.baseUrl == "http://localhost:11434/v1" and saved.reasoning   # empty baseUrl keeps the draft's
+    check mergeDraft(draft, MainValues(baseUrl: " https://openrouter.ai/api/v1 ")).baseUrl == "https://openrouter.ai/api/v1"
 
 suite "feed list editing":
   test "feedNameFromUrl: host without www / feeds / rss prefix":
@@ -290,7 +293,7 @@ suite "feed check message":
       check feedCheckMessage("500 Internal Server Error") == "The server answers with 500."
       check feedCheckMessage("The operation timed out") == "Error: The operation timed out"
       check feedCheckMessage("") == "The feed could not be checked."
-      check providers()[1] == "OpenAI-compatible (own URL)"
+      check providers()[0] == "No AI" and providers()[2] == "OpenAI-compatible (own URL)"
     finally:
       setLanguage("de", "en-US")
 

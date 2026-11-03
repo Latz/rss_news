@@ -122,13 +122,17 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
 
   # -- AI & rating ---------------------------------------------------------------------------------
   var aiForm = newForm()
-  let provider = newDropDown(providers(), providerIndexFor(draft.baseUrl))
+  let provider = newDropDown(providers(), providerIndexFor(draft.enabled, draft.baseUrl))
+  let baseUrl = newEntry(draft.baseUrl)
+  proc syncBaseUrl() =
+    gtk_widget_set_sensitive(baseUrl, if selectedOf(provider) == 2: TrueC else: FalseC)
+  syncBaseUrl()
   discard g_signal_connect_data(provider, "notify::selected", cast[pointer](actionCallback), cast[pointer](gActions.len), nil, 0)
   gActions.add proc () =
-    if selectedOf(provider) == 0: draft.baseUrl = DefaultBaseUrl   # "OpenAI": the official endpoint; a custom URL is set in settings.json
+    if selectedOf(provider) == 1: gtk_editable_set_text(baseUrl, DefaultBaseUrl.cstring)   # "OpenAI": the official endpoint
+    syncBaseUrl()
   aiForm.addRow(tr("Provider"), provider)
-  let enabled = newCheck(tr("Enable AI rating"), draft.enabled)
-  aiForm.addRow("", enabled)
+  aiForm.addRow(tr("URL"), baseUrl)
   let apiKey = newEntry(draft.apiKey, password = true)
   let keyToggle = gtk_button_new_with_label(tr("Show").cstring)
   onClicked(keyToggle, proc () =
@@ -162,7 +166,8 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
   let avoided = newMultiLine(draft.avoidedCategories.join("\n"), 60)
   let excluded = newMultiLine(draft.excludedTerms.join("\n"), 60)
   proc mainValues(): MainValues =
-    MainValues(enabled: isActive(enabled), useClicks: isActive(useClicks), apiKey: textOf(apiKey).strip(),
+    MainValues(enabled: selectedOf(provider) != 0, useClicks: isActive(useClicks), apiKey: textOf(apiKey).strip(),
+               baseUrl: textOf(baseUrl).strip(),
                model: textOf(model).strip(), interests: textOf(interests).strip(), minScore: spinValue(minScoreSpin),
                preferredCategories: textOf(preferred).splitLines(), avoidedCategories: textOf(avoided).splitLines(),
                excludedTerms: textOf(excluded).splitLines())   # cleaned up by the caller
@@ -278,7 +283,8 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
       draft.maxAgeHours = updated.maxAgeHours
       draft.maxBatch = updated.maxBatch
       draft.snippetChars = updated.snippetChars
-      gtk_drop_down_set_selected(provider, providerIndexFor(draft.baseUrl).cuint)))
+      gtk_editable_set_text(baseUrl, draft.baseUrl.cstring)
+      gtk_drop_down_set_selected(provider, providerIndexFor(selectedOf(provider) != 0, draft.baseUrl).cuint)))
   let debug = gtk_button_new_with_label("Debug")
   onClicked(debug, proc () = (if not services.getDebug.isNil: showDebugDialog(window, services.getDebug())))
   gtk_box_append(footer, advanced)

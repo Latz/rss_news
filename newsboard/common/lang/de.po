@@ -491,6 +491,14 @@ msgid "Close"
 msgstr "Schließen"
 
 #: dialogkit.nim
+msgid "No AI"
+msgstr "Kein KI"
+
+#: settingsdialog.nim
+msgid "URL"
+msgstr "URL"
+
+#: dialogkit.nim
 msgid "OpenAI-compatible (own URL)"
 msgstr "OpenAI-kompatibel (eigene URL)"
 
@@ -587,10 +595,6 @@ msgstr "Prüfe Feed …"
 #: settingsdialog.nim
 msgid "Provider"
 msgstr "Anbieter"
-
-#: settingsdialog.nim
-msgid "Enable AI rating"
-msgstr "KI-Bewertung aktivieren"
 
 #: settingsdialog.nim
 msgid "API key"

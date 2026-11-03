@@ -42,7 +42,7 @@ var
   # the fields (text ones are fixed-size buffers, see imguilite.toBuffer)
   gProvider: int
   gEnabled, gUseClicks: bool
-  gKey, gModel, gInterests, gPreferred, gAvoided, gExcluded: string
+  gKey, gModel, gInterests, gPreferred, gAvoided, gExcluded, gBaseUrl: string
   gMinScore: int
   gWindow: SettingsWindow    # the frame: tab bar, feed list, status line, OK / Cancel (glassui/settingswindow)
   gSaveFeeds: proc (feeds: seq[FeedDef])
@@ -72,7 +72,7 @@ template gStatus(): var string = gWindow.status
 
 proc mainValues(): MainValues =
   MainValues(enabled: gEnabled, useClicks: gUseClicks, apiKey: fromBuffer(gKey).strip(),
-             model: fromBuffer(gModel).strip(), interests: fromBuffer(gInterests).strip(), minScore: gMinScore,
+             model: fromBuffer(gModel).strip(), baseUrl: fromBuffer(gBaseUrl).strip(), interests: fromBuffer(gInterests).strip(), minScore: gMinScore,
              preferredCategories: fromBuffer(gPreferred).splitLines(),
              avoidedCategories: fromBuffer(gAvoided).splitLines(),
              excludedTerms: fromBuffer(gExcluded).splitLines())   # cleaned up by the caller
@@ -102,7 +102,8 @@ proc openAdvanced() =
       gDraft.maxAgeHours = updated.maxAgeHours
       gDraft.maxBatch = updated.maxBatch
       gDraft.snippetChars = updated.snippetChars
-      gProvider = providerIndexFor(gDraft.baseUrl)
+      gBaseUrl = toBuffer(gDraft.baseUrl, 512)
+      gProvider = providerIndexFor(gEnabled, gDraft.baseUrl)
       gDialog.requestFrames(),
     onShowKey: proc (plain: bool) =
       gKeyShown = plain
@@ -162,10 +163,13 @@ proc drawAiTab(dialog: GlassDialog) =
   if beginCard("##ai", 14, ContentY, ContentWidth, ContentHeight):
     label(tr("Provider"), 14)
     cursor(FieldX, 14); itemWidth(FieldWidth)
-    if combo("##provider", providers(), gProvider) and gProvider == 0:
-      gDraft.baseUrl = DefaultBaseUrl   # "OpenAI": the official endpoint; a custom URL is set in settings.json
+    if combo("##provider", providers(), gProvider):
+      gEnabled = gProvider != 0
+      if gProvider == 1: gBaseUrl = toBuffer(DefaultBaseUrl, 512)   # "OpenAI": the official endpoint
 
-    cursor(FieldX, 48); discard checkbox(tr("Enable AI rating"), gEnabled)
+    if gProvider == 2:
+      label(tr("URL"), 48)
+      cursor(FieldX, 48); itemWidth(FieldWidth); discard input("##baseurl", gBaseUrl)
 
     label(tr("API key"), 80)
     cursor(FieldX, 80); itemWidth(FieldWidth); discard input("##key", gKey, password = not gKeyShown)
@@ -306,8 +310,9 @@ proc importConfig() =
     gStatus = tr("This is not a Newsboard config file."); return
   let imported = loadSettings(path)
   gDraft = imported.ai
-  gProvider = providerIndexFor(gDraft.baseUrl)
   gEnabled = gDraft.enabled
+  gProvider = providerIndexFor(gEnabled, gDraft.baseUrl)
+  gBaseUrl = toBuffer(gDraft.baseUrl, 512)
   gUseClicks = gDraft.useClicks
   gKey = toBuffer(gDraft.apiKey)
   gModel = toBuffer(gDraft.model)
@@ -415,8 +420,9 @@ proc openSettingsDialog(owner: HWND, aiSettings: AiSettings, categories: seq[str
   gCategories = categories
   gDraft = aiSettings
   gKeyShown = false
-  gProvider = providerIndexFor(aiSettings.baseUrl)
   gEnabled = aiSettings.enabled
+  gProvider = providerIndexFor(gEnabled, aiSettings.baseUrl)
+  gBaseUrl = toBuffer(aiSettings.baseUrl, 512)
   gUseClicks = aiSettings.useClicks
   gKey = toBuffer(aiSettings.apiKey)
   gModel = toBuffer(aiSettings.model)

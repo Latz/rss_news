@@ -45,20 +45,23 @@ type
     onNetwork*: proc (network: Network)
     daemon*: DaemonHooks
 
-proc providers*(): array[2, string] =
-  ["OpenAI", tr("OpenAI-compatible (own URL)")]
+proc providers*(): array[3, string] =
+  [tr("No AI"), "OpenAI", tr("OpenAI-compatible (own URL)")]
 
 # -- pure state handling (unit-tested) ------------------------------------------------
 
-proc providerIndexFor*(baseUrl: string): int =
-  ## 0 = OpenAI (the official endpoint or nothing set), 1 = another OpenAI-compatible endpoint.
+proc providerIndexFor*(enabled: bool, baseUrl: string): int =
+  ## 0 = no AI (rating off), 1 = OpenAI (the official endpoint or nothing set), 2 = another OpenAI-compatible endpoint.
   let normalized = baseUrl.strip().strip(chars = {'/'}).toLowerAscii()
-  if normalized.len == 0 or normalized.startsWith("https://api.openai.com"): 0 else: 1
+  if not enabled: 0
+  elif normalized.len == 0 or normalized.startsWith("https://api.openai.com"): 1
+  else: 2
 
 type MainValues* = object
   ## What the main settings window edits; everything else comes from the draft unchanged.
   enabled*, useClicks*: bool
   apiKey*, model*, interests*: string
+  baseUrl*: string     ## "" = keep the draft's endpoint
   minScore*: int
   preferredCategories*, avoidedCategories*, excludedTerms*: seq[string]
 
@@ -69,6 +72,7 @@ proc mergeDraft*(draft: AiSettings, main: MainValues): AiSettings =
   result.enabled = main.enabled
   result.useClicks = main.useClicks
   result.apiKey = main.apiKey
+  if main.baseUrl.strip().len > 0: result.baseUrl = main.baseUrl.strip()
   result.model = main.model
   result.interests = main.interests
   result.minScore = clamp(main.minScore, 0, 10)
