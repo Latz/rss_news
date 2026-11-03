@@ -18,7 +18,7 @@ const
   FetchTimeoutSec = 15
   DeliverBatch = 500
   # fetchAllAsync's own deadline is per request; this bounds the whole cycle and the shutdown wait
-  CycleDeadlineMs = 10 * 60 * 1000
+  CycleDeadlineMs = 30 * 60 * 1000
   StopGraceMs = 20_000
   ErrorBackoffMs = 30_000
   BusyRetryMs = 5_000
@@ -107,7 +107,7 @@ proc fetchPhase(): bool =
   if due.len == 0: return false
   var urls: seq[string]
   var policy = FetchPolicy(timeoutSec: FetchTimeoutSec, maxItemsPerFeed: 60, maxAgeSeconds: maxAgeSeconds(),
-                           notFoundThreshold: 8, baseIntervalSec: FallbackIntervalSec, userAgent: userAgent(), maxWorkers: 6,
+                           notFoundThreshold: 8, baseIntervalSec: FallbackIntervalSec, userAgent: userAgent(), maxWorkers: 16,
                            jitterPercent: 10, streamResults: true)
   let statePath = dataDir() / "feedstate.json"
   let startTick = uint64(GetTickCount64())
