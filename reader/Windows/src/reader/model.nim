@@ -1,0 +1,162 @@
+## The SOURCES tree and the STORIES list: counts, sorting, selection, read state.
+import std/[strutils, tables, sets, algorithm]
+import store, queries, grid
+import ../../../../SignalGrid/Windows/src/gfx
+import state
+
+proc currentId*(): int64 = (if selPos < view.len: view[selPos].id else: 0)
+
+proc starredCount*(): int =
+  let st = db.prepare("SELECT count(*) FROM story WHERE starred = 1")
+  defer: finalize(st)
+  if st.step(): result = int(st.colInt(0))
+
+proc addTreeRows*(keep: (NavKind, int64)) =
+  ## Appends the folders (always open) with their feeds below to `nav`, walked with a stack (reader2's buildTree).
+  ## With hideEmpty, rows without unread are left out, except `keep`, the selected one.
+  var subfolders = initTable[int64, seq[int]]()
+  for i, f in folderList: subfolders.mgetOrPut(f.parent, @[]).add i
+  var feedsIn = initTable[int64, seq[int]]()
+  for i, f in feedList: feedsIn.mgetOrPut(f.folderId, @[]).add i
+  var stack: seq[tuple[folder: bool, index, depth: int]]
+  proc pushLevel(parent: int64, depth: int) =
+    for i in countdown(feedsIn.getOrDefault(parent).high, 0): stack.add (false, feedsIn[parent][i], depth)
+    for i in countdown(subfolders.getOrDefault(parent).high, 0): stack.add (true, subfolders[parent][i], depth)
+  pushLevel(0, 0)
+  var seen = initHashSet[int64]()   # a damaged parent loop cannot repeat folders forever
+  while stack.len > 0:
+    let todo = stack.pop()
+    if todo.folder:
+      let f = folderList[todo.index]
+      if f.id in seen: continue
+      seen.incl f.id
+      # unread-only view: a folder's count covers everything below, so 0 means no feed with unread; the selected row stays
+      if hideEmpty and f.unread == 0 and keep != (nkFolder, f.id): continue
+      nav.add NavRow(kind: nkFolder, id: f.id, folderId: f.id, depth: todo.depth, label: f.name, unread: f.unread)
+      pushLevel(f.id, todo.depth + 1)
+    else:
+      let f = feedList[todo.index]
+      if hideEmpty and f.unread == 0 and keep != (nkFeed, f.id): continue
+      nav.add NavRow(kind: nkFeed, id: f.id, folderId: f.folderId, depth: todo.depth, label: f.title, url: f.url,
+                     unread: f.unread, failed: f.error.len > 0)
+
+proc reloadCounts*() =
+  ## Feeds, folders and their unread counts; the selected SOURCES row stays selected while it exists.
+  let keep = if navSel < nav.len: (nav[navSel].kind, nav[navSel].id) else: (nkAll, 0'i64)
+  feedList = db.feedInfos()
+  folderList = db.folderInfos(feedList)
+  starred = starredCount()
+  var total = 0
+  for f in feedList: total += f.unread
+  nav = @[NavRow(kind: nkAll, label: "ALL", unread: total), NavRow(kind: nkStar, label: "★ STARRED", unread: starred)]
+  addTreeRows(keep)
+  navSel = 0
+  for i, row in nav:
+    if row.kind == keep[0] and row.id == keep[1]: navSel = i
+
+proc recomputeHeat*() =
+  heatMap = db.heat(nowUnix())
+  for i in 0 ..< grid.Hours: gspark[i] = 0
+  for counts in heatMap.counts.values:
+    for i in 0 ..< grid.Hours: gspark[i] += counts[i]
+
+proc listRowH*(): float32 = (if wrapHeadlines: rh * 2 else: rh)
+proc listRows*(): int = max(1, lyListRows)
+
+proc ensureVisible*() =
+  let rows = listRows()
+  let margin = min(2, rows div 4)
+  if selPos < topPos + margin: topPos = max(0, selPos - margin)
+  if selPos > topPos + rows - 1 - margin: topPos = max(0, selPos - rows + 1 + margin)
+
+proc ensureNavVisible*() =
+  let rows = max(1, lyNavRows)
+  if navSel < navTop: navTop = navSel
+  if navSel >= navTop + rows: navTop = navSel - rows + 1
+
+proc sortUp*(): bool = (sortCol in {scAge, scSource, scTitle}) != sortRev   ## arrow up
+
+proc sortView*() =
+  if sortCol == scNone: return
+  let column = sortCol
+  let reverse = sortRev
+  view.sort(proc (a, b: StoryRow): int =
+    result = case column
+      of scAge: cmp(b.published, a.published)   # first order: newest first
+      of scSource: cmp(a.feedTitle.toLowerAscii, b.feedTitle.toLowerAscii)
+      of scTitle: cmp(a.title.toLowerAscii, b.title.toLowerAscii)
+      of scNone: 0
+    if result == 0: result = cmp(b.published, a.published)
+    if reverse: result = -result)
+
+proc rebuildView*(keep = currentId()) =
+  ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
+  let row = nav[navSel]
+  view = if query.strip().len > 0: db.storiesByIds(db.searchStories(query, 300))
+         else: db.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
+                          starredOnly = row.kind == nkStar, folderId = (if row.kind == nkFolder: row.id else: 0))
+  sortView()
+  selPos = 0
+  for i, s in view:
+    if s.id == keep: selPos = i
+  ensureVisible()
+
+proc sortName*(c: SortCol): string =
+  case c
+  of scAge: "age"
+  of scSource: "source"
+  of scTitle: "headline"
+  of scNone: "time"
+
+proc sortBy*(c: SortCol) =
+  ## A column title was clicked / its key pressed; the same column again reverses the order.
+  if c == scNone: return
+  if sortCol == c: sortRev = not sortRev
+  else:
+    sortCol = c
+    sortRev = false
+  rebuildView()
+  msg = "sort: " & sortName(c) & " " & (if c == scAge: (if sortUp(): "newest first" else: "oldest first")
+                                        else: (if sortUp(): "A-Z" else: "Z-A"))
+
+proc showSource*(): bool =
+  ## The SOURCE column tells the stories of several feeds apart; the stories of one feed all have the same source.
+  nav[navSel].kind != nkFeed or query.strip().len > 0
+
+proc titleCol*(): int = (if showSource(): 21 else: 9)   ## first character column of the headlines
+
+proc headerCol*(px: float32): SortCol =
+  ## Column under x (pixels from the left of STORIES); mirrors drawStories.
+  let c = px / cw
+  if c < 3: scNone elif c < 9: scAge elif showSource() and c < 21: scSource else: scTitle
+
+proc markRead*(i: int, v: bool) =
+  if i notin 0 ..< view.len or view[i].read == v: return
+  db.setRead(view[i].id, v)
+  view[i].read = v
+  reloadCounts()
+
+proc setFocus*(p: Pane) =
+  ## Leaving the headlines column: the selected headline counts as read now.
+  if focus == pStories and p != pStories: markRead(selPos, true)
+  focus = p
+
+proc markViewRead*() =
+  db.exec("BEGIN")
+  for s in view.mitems:
+    if not s.read:
+      db.setRead(s.id, true)
+      s.read = true
+  db.exec("COMMIT")
+  reloadCounts()
+  msg = "marked " & $view.len & " read"
+
+proc markFeedRead*() =
+  ## The selected feed and every headline in it (also those beyond the list limit).
+  if nav[navSel].kind != nkFeed:
+    msg = "select a feed"
+    return
+  db.markAllRead(nav[navSel].id)
+  reloadCounts()
+  rebuildView()
+  msg = "feed marked read"

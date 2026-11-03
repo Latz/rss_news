@@ -1,10 +1,13 @@
-## The window's logic without a window: app.nim is included, so its module-level state is visible; keys go in through
-## appChar / appKey like the window procedure sends them, and the state is read back. render() never runs (no Direct2D),
-## so syncRead is called by hand where a frame would have.
+## The window's logic without a window: app.nim is included and the shared state (state.nim) is exported, so it is
+## visible; keys go in through appChar / appKey like the window procedure sends them, and the state is read back.
+## render() never runs (no Direct2D), so syncRead is called by hand where a frame would have.
 import std/[os, strutils, sequtils, json]
 import unittest2
 import winim/lean
 include ../src/reader/app
+import queries, fulltext
+import ../src/reader/[cmdline, readtext]
+import ../../../reader2/Windows/src/reader2/settings
 
 let dir = getTempDir() / ("reader_app_" & $getCurrentProcessId())
 createDir(dir)
@@ -253,10 +256,10 @@ suite "app: reading state":
   test "the READ text is wrapped with its header lines":
     syncRead()
     buildReadLines(40)
-    check readLines[0].text == "blueberry muffin" and readLines[0].bold
-    check readLines.anyIt(it.key == "SRC" and it.text == "Beta")
-    check readLines.anyIt(it.key == "READ" and "4 words" in it.text)
-    check readLines[^2].text == "one two three four"
+    check readWrapped[0].text == "blueberry muffin" and readWrapped[0].bold
+    check readWrapped.anyIt(it.key == "SRC" and it.text == "Beta")
+    check readWrapped.anyIt(it.key == "READ" and "4 words" in it.text)
+    check readWrapped[^2].text == "one two three four"
 
 suite "app: hiding what is read":
   setup:
@@ -459,7 +462,7 @@ suite "app: helpers":
     reset()
     syncRead()
     buildReadLines(40)
-    check readLines.allIt(it.key != "LINK")
+    check readWrapped.allIt(it.key != "LINK")
 
 close(testDb)
 removeDir(dir)

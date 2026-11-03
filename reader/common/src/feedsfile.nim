@@ -58,18 +58,16 @@ proc pathOf(node: JsonNode): seq[string] =
     if node.getStr.strip().len > 0: result.add node.getStr.strip()
   else: discard
 
-proc applyFeedsJson*(db: PDb, text: string): ApplyResult =
-  ## Makes the store match `text`, in one transaction. Nothing changes (ok = false) when the text is not JSON of the
-  ## shape above, or holds no usable feed while the store has some (a half-saved or emptied file must not wipe it).
-  var root: JsonNode
-  try: root = parseJson(text)
-  except CatchableError as e: return ApplyResult(error: "not valid JSON (" & e.msg.splitLines()[0] & ")")
-  if root.kind != JObject or not root.hasKey("feeds") or root["feeds"].kind != JArray:
-    return ApplyResult(error: "expected an object with a \"feeds\" list")
-  type Want = tuple[url, title: string, folder: seq[string]]
-  var wanted: seq[Want]
+type
+  Want = tuple[url, title: string, folder: seq[string]]
+  Folders = object
+    ids: Table[string, int64]    ## path -> id, so a folder of many feeds is looked up once
+    keep: HashSet[int64]         ## the folders the file names, and their parents
+
+proc wantedFeeds(feeds: JsonNode): seq[Want] =
+  ## The usable entries of the "feeds" list: http(s) addresses, each once (case and trailing slashes ignored).
   var seenKeys = initHashSet[string]()
-  for item in root["feeds"]:
+  for item in feeds:
     var want: Want
     case item.kind
     of JString: want.url = item.getStr.strip()
@@ -82,53 +80,71 @@ proc applyFeedsJson*(db: PDb, text: string): ApplyResult =
     let key = want.url.toLowerAscii().strip(chars = {'/'})
     if key in seenKeys: continue
     seenKeys.incl key
-    wanted.add want
+    result.add want
+
+proc ensure(db: PDb, folders: var Folders, path: seq[string]): int64 =
+  ## The folder at `path`, created on the way; it and its parents are kept.
+  let key = path.join("\x1F")
+  if key in folders.ids: return folders.ids[key]
+  for i in 0 ..< path.len:
+    result = db.folderAt(path[0 .. i])
+    folders.keep.incl result
+  folders.ids[key] = result
+
+proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: var Folders, res: var ApplyResult) =
+  ## New feeds are added; known ones get the file's folder and title.
+  var known: Table[string, FeedInfo]
+  for f in existing: known[f.url] = f
+  let setFolder = db.prepare("UPDATE feed SET folder_id = nullif(?2, 0) WHERE id = ?1")
+  let setTitle = db.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
+  defer: finalize(setFolder); finalize(setTitle)
+  for want in wanted:
+    let folder = db.ensure(folders, want.folder)
+    if want.url notin known:
+      discard db.addFeed(want.url, want.title, folder)
+      inc res.added
+      continue
+    let have = known[want.url]
+    var touched = false
+    if folder != have.folderId:
+      setFolder.reset(); setFolder.bindInt(1, have.id); setFolder.bindInt(2, folder); discard setFolder.step()
+      touched = true
+    if want.title.len > 0 and want.title != have.title:
+      setTitle.reset(); setTitle.bindInt(1, have.id); setTitle.bindText(2, want.title); discard setTitle.step()
+      touched = true
+    if touched: inc res.changed
+
+proc removeUnwanted(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: Folders, res: var ApplyResult) =
+  ## Feeds the file does not name go with their stories, folders it does not name go too.
+  var wantedUrls = initHashSet[string]()
+  for want in wanted: wantedUrls.incl want.url
+  for f in existing:
+    if f.url notin wantedUrls:
+      db.exec("DELETE FROM feed WHERE id = " & $f.id)    # its stories go with it
+      inc res.removed
+  for f in db.folderInfos(@[]):
+    if f.id notin folders.keep: db.deleteFolder(f.id)   # a parent of a kept folder is kept, so no kept one goes
+
+proc applyFeedsJson*(db: PDb, text: string): ApplyResult =
+  ## Makes the store match `text`, in one transaction. Nothing changes (ok = false) when the text is not JSON of the
+  ## shape above, or holds no usable feed while the store has some (a half-saved or emptied file must not wipe it).
+  var root: JsonNode
+  try: root = parseJson(text)
+  except CatchableError as e: return ApplyResult(error: "not valid JSON (" & e.msg.splitLines()[0] & ")")
+  if root.kind != JObject or not root.hasKey("feeds") or root["feeds"].kind != JArray:
+    return ApplyResult(error: "expected an object with a \"feeds\" list")
+  let wanted = wantedFeeds(root["feeds"])
   let existing = db.feedInfos()
   if wanted.len == 0 and existing.len > 0:
     return ApplyResult(error: "no usable feed in the file, the " & $existing.len & " feeds were kept")
   let foldersBefore = db.folderInfos(@[]).len
   db.exec("BEGIN")
   try:
-    var keep = initHashSet[int64]()
-    var folderIds: Table[string, int64]          # path -> id, so a folder of many feeds is looked up once
-    proc ensure(path: seq[string]): int64 =
-      ## The folder at `path`, created on the way; it and its parents are kept.
-      let key = path.join("\x1F")
-      if key in folderIds: return folderIds[key]
-      for i in 0 ..< path.len:
-        result = db.folderAt(path[0 .. i])
-        keep.incl result
-      folderIds[key] = result
+    var folders = Folders(keep: initHashSet[int64]())
     if root.hasKey("folders") and root["folders"].kind == JArray:
-      for path in root["folders"]: discard ensure(pathOf(path))
-    var known: Table[string, FeedInfo]
-    for f in existing: known[f.url] = f
-    var wantedUrls = initHashSet[string]()
-    let setFolder = db.prepare("UPDATE feed SET folder_id = nullif(?2, 0) WHERE id = ?1")
-    let setTitle = db.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
-    defer: finalize(setFolder); finalize(setTitle)
-    for want in wanted:
-      wantedUrls.incl want.url
-      let folder = ensure(want.folder)
-      if want.url in known:
-        let have = known[want.url]
-        var touched = false
-        if folder != have.folderId:
-          setFolder.reset(); setFolder.bindInt(1, have.id); setFolder.bindInt(2, folder); discard setFolder.step()
-          touched = true
-        if want.title.len > 0 and want.title != have.title:
-          setTitle.reset(); setTitle.bindInt(1, have.id); setTitle.bindText(2, want.title); discard setTitle.step()
-          touched = true
-        if touched: inc result.changed
-      else:
-        discard db.addFeed(want.url, want.title, folder)
-        inc result.added
-    for f in existing:
-      if f.url notin wantedUrls:
-        db.exec("DELETE FROM feed WHERE id = " & $f.id)    # its stories go with it
-        inc result.removed
-    for f in db.folderInfos(@[]):
-      if f.id notin keep: db.deleteFolder(f.id)             # a parent of a kept folder is kept, so no kept one goes
+      for path in root["folders"]: discard db.ensure(folders, pathOf(path))
+    db.addOrUpdate(wanted, existing, folders, result)
+    db.removeUnwanted(wanted, existing, folders, result)
     db.exec("COMMIT")
     result.folders = abs(db.folderInfos(@[]).len - foldersBefore)
     result.ok = true
