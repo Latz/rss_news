@@ -217,7 +217,7 @@ proc layoutFor(s: string, bold: bool): ComPtr =
   let key = (if bold: "B" else: "R") & s
   result = layouts.getOrDefault(key, nil)
   if result != nil: return
-  if layouts.len >= 800: clearLayouts()
+  if layouts.len >= 4000: clearLayouts()
   var buf: array[700, uint16]
   let n = utf16Of(s, buf)
   if slot(dwf, 18, proc(s: ComPtr, t: ptr uint16, n: uint32, f: ComPtr, maxWidth, maxHeight: float32, o: ptr ComPtr): int32 {.stdcall.})(
