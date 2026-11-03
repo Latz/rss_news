@@ -30,7 +30,7 @@ proc reset() =
   testDb.exec("UPDATE story SET read = 0, starred = 0")
   mode = mNormal; query = ""; cmdBuf = ""; msg = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
   focus = pStories; pending = Pending(); deleting = NavRow(); showHelp = false; picked = false; readFor = 0
-  navSel = 0; navTop = 0; topPos = 0; hoverRow = -1
+  navSel = 0; navTop = 0; topPos = 0; hoverRow = -1; listFree = false; navFree = false
   lyNavW = 0; lyCenX = 0; lyCenW = 0; lyReadX = 0; lyY0 = 0; lyListY = 0; lyListRows = 0; lyNavRows = 0; lyReadRows = 0
   reloadCounts()
   rebuildView(0)
@@ -105,12 +105,16 @@ suite "app: layout":
     keys "gg"
     check navSel == 0 and navTop == 0
 
-  test "the wheel moves three rows in the pane under the mouse":
+  test "the wheel scrolls the pane under the mouse, the selection stays":
+    lyListRows = 2; lyNavRows = 1
     appWheel(-1, false, 300)                            # down in STORIES
-    check focus == pStories and selPos == 3
-    appWheel(1, false, 300); check selPos == 0
+    check topPos == 3 and selPos == 0 and focus == pStories and listFree
+    appWheel(-5, false, 300); check topPos == view.len - 2   # not past the end
+    appWheel(9, false, 300); check topPos == 0
+    rebuildView(); check topPos == 0 and listFree       # a refresh keeps the scrolled list
     appWheel(-1, false, 50)                             # over SOURCES
-    check focus == pSources and navSel == 3
+    check navTop == min(3, nav.len - 1) and navSel == 0 and focus == pStories and navFree
+    keys("j"); check not listFree and selPos == 1       # moving the selection brings it back into view
 
   test "the pane borders can be dragged":
     lyW = 800; lyReadRows = 2; navCols = 32; readPct = 55; dragging = 0
@@ -446,6 +450,28 @@ suite "app: settings.json and feeds.json":
     check readFor == 5
 
 suite "app: helpers":
+  test "wrapped headlines: two lines only where the title is too long":
+    reset()
+    let oldRh = rh
+    rh = 20                                                # no font in the tests: rh is 0
+    wrapHeadlines = true; lyTitleRoom = 11; lyListH = rh * 3; lyListRows = 3
+    check view.len >= 3 and view.anyIt(it.title.len > 11) and view.anyIt(it.title.len <= 11)
+    var top = 0'f32
+    for p in 0 ..< view.len:
+      check storyH(p) == (if view[p].title.len > 11: rh * 2 else: rh)
+      check rowAt(top) == p and rowAt(top + storyH(p) - 1) == p   # first and last pixel of the row
+      top += storyH(p)
+    selPos = view.high
+    ensureVisible()
+    var shown = 0'f32
+    for p in topPos .. selPos: shown += storyH(p)
+    check shown <= lyListH and shown + storyH(topPos - 1) > lyListH   # the selection fits, one more row would not
+    selPos = 0
+    ensureVisible()
+    check topPos == 0
+    wrapHeadlines = false; lyTitleRoom = 0; lyListH = 0; lyListRows = 0
+    rh = oldRh
+
   test "the selected source is restored at the next start":
     reset()
     keys("J"); keys("J")                                   # ALL -> STARRED -> first feed

@@ -118,6 +118,9 @@ var
   # layout of the last frame (mouse)
   lyW*, lyNavW*, lyCenX*, lyCenW*, lyReadX*, lyY0*, lyListY*: float32
   lyListRows*, lyNavRows*, lyReadRows* = 0
+  lyListH*: float32               # height of the story rows area
+  listFree*, navFree*: bool       # scrolled with the wheel: the list stays where it is until the selection moves
+  lyTitleRoom* = 0                # headline width in characters (decides one or two lines when wrapping)
   hoverRow* = -1
   deleting*: NavRow               # :del waits for `y`: the feed or folder to delete (kind nkAll = nothing asked)
 

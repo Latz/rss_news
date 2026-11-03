@@ -146,4 +146,4 @@ proc openSettings*() =
   look.feedBars = feedBars
   look.navCols = navCols
   look.readPct = readPct
-  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true)
+  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath)

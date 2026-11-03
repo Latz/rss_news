@@ -45,7 +45,7 @@ proc drawNav*(x, y0, w, h: float32) =
   fillRect(x, y0, w, h, cPanel)
   panelTitle(x, y0, w, "SOURCES", focus == pSources)
   lyNavRows = int((h - rh) / rh)
-  ensureNavVisible()
+  if not navFree: ensureNavVisible()
   let cols = int(w / cw)
   for r in 0 ..< lyNavRows:
     let i = navTop + r
@@ -149,21 +149,27 @@ proc drawStories*(x, y0, w, h: float32) =
   storiesTitle(x, y0, w)
   storiesColumns(x, y0 + rh, w)
   lyListY = y0 + rh * 2
-  let rowH = listRowH()
-  lyListRows = int((y0 + h - lyListY) / rowH)
-  ensureVisible()
-  let now = nowUnix()
+  lyListH = y0 + h - lyListY
   let withSource = showSource()
   let titleX = titleCol()
   let room = max(1, int(w / cw) - titleX - 1)   # wrap() would loop on 0
-  for r in 0 ..< lyListRows:
+  lyTitleRoom = room
+  if not wrapHeadlines or lyListRows == 0: lyListRows = int(lyListH / rh)   # wrapping: last frame's count serves the margin
+  if not listFree: ensureVisible()
+  let now = nowUnix()
+  var y = lyListY
+  var r = 0
+  while topPos + r < view.len:
     let p = topPos + r
-    if p >= view.len: break
-    let y = lyListY + rowH * float32(r)
+    let rowH = storyH(p)
+    if y + rowH > lyListY + lyListH: break
     storyRowBack(x, y, w, rowH, p, r)
     let lit = p == selPos and focus == pStories   # a selected row in an unfocused column shows its read state
     storyRow(x, y, view[p], lit, withSource, titleX, room, now)
-  scrollbar(x + w, lyListY, lyListRows.float32 * rowH, lyListRows, view.len, topPos)
+    y += rowH
+    inc r
+  lyListRows = max(r, int((lyListY + lyListH - y) / rh) + r)   # rows shown, plus empty room below the list end
+  scrollbar(x + w, lyListY, lyListH, lyListRows, view.len, topPos)
 
 proc drawRead*(x, y0, w, h: float32) =
   fillRect(x, y0, w, h, cPanel)

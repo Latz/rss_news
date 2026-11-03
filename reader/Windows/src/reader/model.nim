@@ -1,5 +1,6 @@
 ## The SOURCES tree and the STORIES list: counts, sorting, selection, read state.
 import std/[strutils, tables, sets, algorithm]
+from std/unicode import runeLen
 import store, queries, grid
 import ../../../../SignalGrid/Windows/src/gfx
 import state
@@ -78,16 +79,38 @@ proc recomputeHeat*() =
   for counts in heatMap.counts.values:
     for i in 0 ..< grid.Hours: gspark[i] += counts[i]
 
-proc listRowH*(): float32 = (if wrapHeadlines: rh * 2 else: rh)
+proc storyH*(p: int): float32 =
+  ## Two lines only for a headline that wraps; a longer title always needs a second line, a shorter one never.
+  if wrapHeadlines and lyTitleRoom > 0 and p < view.len and view[p].title.runeLen > lyTitleRoom: rh * 2 else: rh
 proc listRows*(): int = max(1, lyListRows)
 
+proc rowAt*(y: float32): int =
+  ## The row offset from topPos under y (in list coordinates, 0 = top of the first row).
+  if not wrapHeadlines: return int(y / rh)
+  var top = 0'f32
+  while true:
+    let h = storyH(topPos + result)
+    if y < top + h or topPos + result >= view.len: return
+    top += h
+    inc result
+
 proc ensureVisible*() =
+  listFree = false
   let rows = listRows()
   let margin = min(2, rows div 4)
   if selPos < topPos + margin: topPos = max(0, selPos - margin)
-  if selPos > topPos + rows - 1 - margin: topPos = max(0, selPos - rows + 1 + margin)
+  if not wrapHeadlines or lyListH <= 0:
+    if selPos > topPos + rows - 1 - margin: topPos = max(0, selPos - rows + 1 + margin)
+    return
+  # rows differ in height: move the top down until the selection (plus margin) fits
+  let last = min(view.high, selPos + margin)
+  if last - topPos > rows * 2: topPos = max(0, last - rows * 2)   # a long jump (G): skip most of the walk
+  proc bottom(): float32 =
+    for p in topPos .. last: result += storyH(p)
+  while topPos < selPos and bottom() > lyListH: inc topPos
 
 proc ensureNavVisible*() =
+  navFree = false
   let rows = max(1, lyNavRows)
   if navSel < navTop: navTop = navSel
   if navSel >= navTop + rows: navTop = navSel - rows + 1
@@ -129,13 +152,15 @@ proc rebuildView*(keep = currentId()) =
   view = if searching: db.storiesByIds(db.searchStories(query, 300))
          else: db.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
                           starredOnly = row.kind == nkStar, folderId = (if row.kind == nkFolder: row.id else: 0))
-  if key == viewKey and unreadOnly and not searching: keepReadRows(old)
+  let sameView = key == viewKey
+  if sameView and unreadOnly and not searching: keepReadRows(old)
   viewKey = key
   sortView()
   selPos = 0
   for i, s in view:
     if s.id == keep: selPos = i
-  ensureVisible()
+  if listFree and sameView: topPos = clamp(topPos, 0, max(0, view.high))   # a refresh does not undo wheel scrolling
+  else: ensureVisible()
 
 proc sortName*(c: SortCol): string =
   case c

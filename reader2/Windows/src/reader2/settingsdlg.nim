@@ -2,6 +2,7 @@
 ## reader2's own tabs after it. New options get a tab of their own here; OK hands everything to the caller.
 import std/strutils
 import winim/lean
+from winim/inc/shellapi import ShellExecuteW
 import glassui/settingswindow
 import feedbackend
 import settings, daemonfeed
@@ -28,6 +29,7 @@ var
   gLook: LookSettings
   gDisplayFont: string          # reader's tab Display: free font name (fixed-size edit buffer)
   gFonts: seq[string]           # installed reading fonts (combo items)
+  gSettingsFile: string         # Display tab: the file "Open settings.json" opens ("" = no button)
   gFontIndex: array[Column, int]   # chosen entry of gFonts per column
   gLayout: int
   gTest: string
@@ -133,13 +135,18 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(14, 240); text("READ pane width (%)")
     cursor(FieldX + 100, 236); itemWidth(120); discard spin("##readpct", gLook.readPct, ReadPcts.a, ReadPcts.b)
     cursor(14, 280); discard checkbox("Bars of the last 24 hours next to each feed", gLook.feedBars)
+    if gSettingsFile.len > 0:
+      cursor(14, 324)
+      if button("Open settings.json", 180, 32):   # the editor registered for .json
+        discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
     cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
   endCard()
 
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
-                   onOk: proc (r: SettingsResult), lookTab = true, displayTab = false) =
+                   onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "") =
   ## Non-blocking (modal for the main window); `onOk` gets everything when the user accepts, Cancel changes nothing.
   ## `displayTab`: reader's tab Display (font name and size in pt of `look.fonts[colReading]`, `look.pageText`).
+  ## `settingsFile`: the Display tab gets a button that opens this file in the default editor.
   ## `lookTab` false: without the tab Darstellung (reader, which sets its look with commands); `look` comes back as given.
   if gOpen:
     discard SetForegroundWindow(gWindow.dialog.hwnd)
@@ -149,6 +156,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gUrl = toBuffer(daemon.url, 512); gToken = toBuffer(daemon.token, 512)
   gInsecure = daemon.insecure; gTokenShown = false; gTest = ""
   gLook = look
+  gSettingsFile = settingsFile
   gLayout = ord(look.layout)
   gDisplayFont = toBuffer(look.fonts[colReading].font, 128)
   gFonts = availableFonts()

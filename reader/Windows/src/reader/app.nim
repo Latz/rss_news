@@ -85,15 +85,17 @@ proc appTimer*(id: int) =
       recomputeHeat()
   invalidate()
 
-proc rowAt(y: float32): int = int((y - lyListY) / listRowH())
 
 proc appWheel*(up: int, ctrl: bool, mx: float32) =
   if ctrl: fontStep(if up > 0: 1 else: -1)
   elif lyReadRows > 0 and mx >= lyReadX:
     readTop = clamp(readTop - up * 3, 0, readMax())
+  elif mx < lyNavW:   # the list moves, the selection stays
+    navTop = clamp(navTop - up * 3, 0, max(0, nav.len - max(1, lyNavRows)))
+    navFree = true
   else:
-    setFocus(if mx < lyNavW: pSources else: pStories)
-    moveSel(-up * 3)
+    topPos = clamp(topPos - up * 3, 0, max(0, view.len - listRows()))
+    listFree = true
   invalidate()
 
 proc borderAt(mx: float32): int =
@@ -118,7 +120,7 @@ proc appMouseMove*(mx, my: float32) =
     readPct = clamp(int(round((lyW - mx) / max(1'f32, lyW - lyNavW) * 100)), ReadPcts.a, ReadPcts.b)
     invalidate()
     return
-  let row = if mx >= lyCenX and mx < lyCenX + lyCenW and my >= lyListY and topPos + rowAt(my) < view.len: rowAt(my) else: -1
+  let row = if mx >= lyCenX and mx < lyCenX + lyCenW and my >= lyListY and topPos + rowAt(my - lyListY) < view.len: rowAt(my - lyListY) else: -1
   if row != hoverRow:
     hoverRow = row
     invalidate()
@@ -144,7 +146,7 @@ proc appClick*(mx, my: float32, double: bool) =
     focus = pStories
     if my < lyListY: sortBy(headerCol(mx - lyCenX))
     else:
-      let p = topPos + rowAt(my)
+      let p = topPos + rowAt(my - lyListY)
       if p >= 0 and p < view.len:
         selectStory(p)
         if double: openSel()
