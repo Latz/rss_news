@@ -303,6 +303,19 @@ suite "app: hiding what is read":
       testDb.deleteFolder(folder)          # its feeds fall back to the top level
       reloadCounts()
 
+  test "read headlines stay in the unread-only list until another feed is chosen":
+    unreadOnly = true
+    rebuildView(0)
+    check view.len == 5
+    keys "m"                                       # newest read
+    let readId = view[0].id
+    rebuildView()                                  # as after new stories or a sort change
+    check view.len == 5 and view[0].id == readId and view[0].read
+    keys "t"; keys "w"                             # sorting keeps it too
+    check view.len == 5 and view[0].id == readId
+    keys "J"; keys "K"                             # another source and back: now it is gone
+    check view.len == 4 and view.allIt(it.id != readId)
+
   test "leaving the headlines column marks the selected headline read":
     keys "h"
     check focus == pSources and view[0].read and nav[0].unread == 4

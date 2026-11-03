@@ -68,6 +68,7 @@ var
   nav*: seq[NavRow]
   navSel*, navTop*, selPos*, topPos* = 0
   view*: seq[StoryRow]
+  viewKey* = ""                   # source, search and filter `view` was built for (rebuildView keeps read rows while it stays)
   starred* = 0
   focus* = pStories
   mode* = mNormal

@@ -89,12 +89,30 @@ proc sortView*() =
     if result == 0: result = cmp(b.published, a.published)
     if reverse: result = -result)
 
+proc keepReadRows*(old: seq[StoryRow]) =
+  ## Unread-only list of the same source again: the headlines read meanwhile stay in it (the query drops them), until
+  ## another source, search or filter is chosen. Newest first, as the query sorts.
+  var shown, feeds = initHashSet[int64]()
+  for s in view: shown.incl s.id
+  for f in feedList: feeds.incl f.id      # the stories of a feed deleted meanwhile are gone
+  var added = false
+  for s in old:
+    if s.read and s.id notin shown and s.feedId in feeds:
+      view.add s
+      added = true
+  if added: view.sort(proc (a, b: StoryRow): int = cmp((b.published, b.id), (a.published, a.id)))
+
 proc rebuildView*(keep = currentId()) =
   ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
   let row = nav[navSel]
-  view = if query.strip().len > 0: db.storiesByIds(db.searchStories(query, 300))
+  let searching = query.strip().len > 0
+  let key = $row.kind & "|" & $row.id & "|" & query & "|" & $unreadOnly
+  let old = view
+  view = if searching: db.storiesByIds(db.searchStories(query, 300))
          else: db.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
                           starredOnly = row.kind == nkStar, folderId = (if row.kind == nkFolder: row.id else: 0))
+  if key == viewKey and unreadOnly and not searching: keepReadRows(old)
+  viewKey = key
   sortView()
   selPos = 0
   for i, s in view:
