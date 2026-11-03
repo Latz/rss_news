@@ -1,6 +1,6 @@
 ## The category tabs. Nothing here is edited by hand: the reader's preferred categories (settings)
-## come first and always stay, the AI fills the free places (at most MaxTabs in total) with the
-## categories it found in the recent articles. The order of the automatic tabs is kept in
+## come first and always stay, the free places (at most MaxTabs in total) are filled with the categories
+## of the recent articles: the AI's, or without the AI the feed's own <category> (config.feedCategory). The order of the automatic tabs is kept in
 ## categories.json so the tab bar does not jump around between runs.
 
 import std/[json, os, tables, times, strutils, algorithm, sequtils]

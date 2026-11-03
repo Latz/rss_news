@@ -199,6 +199,16 @@ suite "known keys":
     check not feedHasNewItems(feedResult.items, known)
     check feedHasNewItems(@[FeedItem(link: feed & "/c", title: "c", guid: "guid-c", feedUrl: feed)], known)
 
+suite "categories":
+  test "the item's <category> list is kept through ingest and delivery":
+    let feed = "http://cats.invalid/feed"
+    subscribe("app_cat", feed)
+    discard storeIngest(@[FeedResult(url: feed, ok: true, items: @[
+      FeedItem(link: feed & "/a", title: "a", feedUrl: feed, categories: @["Politik", "Welt"]),
+      FeedItem(link: feed & "/b", title: "b", feedUrl: feed)])])
+    let items = storePending("app_cat", 10).items
+    check items.len == 2 and items[0].categories == @["Politik", "Welt"] and items[1].categories.len == 0
+
 suite "a failed write does not wedge the store":
   test "after an error inside a transaction the next write still works":
     let feed = "http://wedge.invalid/feed"

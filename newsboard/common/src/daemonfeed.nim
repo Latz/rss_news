@@ -13,7 +13,8 @@ proc daemonDbPath*(): string = dataDir() / "feeds.db"
 proc toHeadline*(article: DbArticle): Headline =
   Headline(title: article.title, link: article.url, summary: article.summary, imageUrl: article.imageUrl, body: article.content,
            feedTitle: article.feedTitle, author: article.author, published: article.publishedRfc822,
-           publishedTime: fromUnix(article.publishedAt), guid: article.guid, feedUrl: article.feedUrl)
+           publishedTime: fromUnix(article.publishedAt), guid: article.guid, feedUrl: article.feedUrl,
+           category: feedCategory(article.categories))
 
 proc readDaemonArticles*(afterRowid: int64, path = daemonDbPath()): tuple[headlines: seq[Headline], lastRowid: int64] =
   ## Everything the daemon delivered after `afterRowid`; the caller merges (duplicates are dropped there by key).

@@ -110,6 +110,14 @@ proc normalizeCategories*(raw: seq[string]): seq[string] =
     result.add(clean)
     if result.len >= MaxTabs: break
 
+proc feedCategory*(raw: seq[string]): string =
+  ## The article's category without the AI: the first usable <category> the feed delivered, cleaned like the
+  ## preferred ones; of a path ("Politik/Ausland", "News > Welt") only the top level. "" when none fits.
+  var tops: seq[string]
+  for name in raw: tops.add name.split({'/', '>', '|'})[0]
+  let usable = normalizeCategories(tops)
+  if usable.len > 0: usable[0] else: ""
+
 proc normalizeTerms*(raw: seq[string]): seq[string] =
   ## The exclusion list (categories or title words): single-line, trimmed, at most MaxTermChars characters,
   ## no empty or duplicate (case-insensitive) entries, at most MaxExcludedTerms.

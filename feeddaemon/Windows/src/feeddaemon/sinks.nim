@@ -23,7 +23,8 @@ CREATE TABLE IF NOT EXISTS articles (
     published_at INTEGER NOT NULL,
     fetched_at INTEGER NOT NULL,
     author TEXT,
-    thumb_url TEXT
+    thumb_url TEXT,
+    categories TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_articles_published ON articles(published_at);
 """
@@ -53,9 +54,11 @@ proc openSink*(appId, workDir: string): Sink =
       result.db.exec("ALTER TABLE articles ADD COLUMN author TEXT")
     if not result.db.hasColumn("articles", "thumb_url"):   # ... and before thumbnail variants
       result.db.exec("ALTER TABLE articles ADD COLUMN thumb_url TEXT")
+    if not result.db.hasColumn("articles", "categories"):   # ... and before the <category> list (one per line)
+      result.db.exec("ALTER TABLE articles ADD COLUMN categories TEXT")
     result.insert = result.db.prepare(
       "INSERT OR IGNORE INTO articles (id,feed_url,feed_title,title,url,guid,summary,content,image_url," &
-      "published_at,fetched_at,author,thumb_url) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")
+      "published_at,fetched_at,author,thumb_url,categories) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)")
     let pruneStatement = result.db.prepare("DELETE FROM articles WHERE published_at < ?1")
     pruneStatement.bindInt(1, getTime().toUnix - PruneAfterDays * 86400)
     discard pruneStatement.step()
@@ -97,7 +100,7 @@ proc storeItem(sink: Sink, item: FeedItem, nowUnix: int64): bool =
     insertStatement.bindText(4, item.title); insertStatement.bindText(5, item.link); insertStatement.bindText(6, item.guid)
     insertStatement.bindText(7, item.summary); insertStatement.bindText(8, item.body); insertStatement.bindText(9, item.imageUrl)
     insertStatement.bindInt(10, published); insertStatement.bindInt(11, nowUnix); insertStatement.bindText(12, item.author)
-    insertStatement.bindText(13, item.thumbUrl)
+    insertStatement.bindText(13, item.thumbUrl); insertStatement.bindText(14, item.categories.join("\n"))
     discard insertStatement.step()
     sink.db.changes() > 0
 

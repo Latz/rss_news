@@ -1,7 +1,11 @@
 ## Read-only access to the generic feeds.db the daemon fills for programs other than EchoChamber
 ## (table `articles`, see feeddaemon/Windows/README.md). Uses winsqlite3.dll, which ships with Windows 10+,
 ## so a program that has no SQLite of its own gains no dependency. A missing DLL, file or table reads as "no articles".
-import std/dynlib
+import std/[dynlib, strutils]
+
+proc linesOf*(text: string): seq[string] =
+  ## A list column (one entry per line, "" = none).
+  if text.len == 0: @[] else: text.split('\n')
 
 type
   DbArticle* = object
@@ -9,6 +13,7 @@ type
     feedUrl*, feedTitle*, title*, url*, guid*, summary*, content*, imageUrl*: string
     author*: string   ## the feed's byline, "" if none (or from a daemon that does not keep it yet)
     thumbUrl*: string ## a smaller variant of imageUrl for thumbnails, "" = use imageUrl (or an older daemon)
+    categories*: seq[string]  ## the item's <category> list as the feed delivered it, @[] if none (or an older daemon)
     publishedAt*, fetchedAt*: int64
 
   PDb = pointer
@@ -65,12 +70,12 @@ proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArtic
   var statement: PStmt
   const Columns = "rowid,feed_url,feed_title,title,url,guid,summary,content,image_url,published_at,fetched_at"
   const Rest = " FROM articles WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
-  # newer columns last: a feeds.db written by an older daemon lacks thumb_url, an even older one author too
+  # newer columns last: a feeds.db written by an older daemon lacks categories, then thumb_url, then author
   var extra = -1
-  for i, columns in [",author,thumb_url", ",author", ""]:
+  for i, columns in [",author,thumb_url,categories", ",author,thumb_url", ",author", ""]:
     let sql = "SELECT " & Columns & columns & Rest
     if api.prepare(db, sql.cstring, cint(sql.len), addr statement, nil) == SqliteOk:
-      extra = 2 - i
+      extra = 3 - i
       break
   if extra < 0: return   # no such table yet
   defer: discard api.finalize(statement)
@@ -82,4 +87,5 @@ proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArtic
                          content: api.text(statement, 7), imageUrl: api.text(statement, 8),
                          publishedAt: api.colInt64(statement, 9), fetchedAt: api.colInt64(statement, 10),
                          author: (if extra >= 1: api.text(statement, 11) else: ""),
-                         thumbUrl: (if extra >= 2: api.text(statement, 12) else: ""))
+                         thumbUrl: (if extra >= 2: api.text(statement, 12) else: ""),
+                         categories: (if extra >= 3: linesOf(api.text(statement, 13)) else: @[]))

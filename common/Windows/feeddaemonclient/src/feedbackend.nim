@@ -6,7 +6,7 @@
 ## where articles come from: in daemon mode it reads them from its DB and acknowledges them, in builtin mode its
 ## own fetch cycle writes them. Everything here runs on the program's background thread, never on the UI thread
 ## (daemon calls block for up to 2 s).
-import std/[json, times, monotimes]
+import std/[json, times, monotimes, sequtils]
 import winim/lean
 import ./[daemonclient, feedsdb]
 
@@ -232,7 +232,8 @@ proc pullArticles(backend: DaemonBackend): PollResult =
                                   feedTitle: articleJson{"feed_title"}.getStr(), title: articleJson{"title"}.getStr(), url: articleJson{"url"}.getStr(),
                                   guid: articleJson{"guid"}.getStr(), summary: articleJson{"summary"}.getStr(), content: articleJson{"content"}.getStr(),
                                   imageUrl: articleJson{"image_url"}.getStr(), publishedAt: articleJson{"published_at"}.getBiggestInt(),
-                                  author: articleJson{"author"}.getStr())
+                                  author: articleJson{"author"}.getStr(),
+                                  categories: articleJson{"categories"}.getElems().mapIt(it.getStr()))
     let lastId = reply{"last_id"}.getBiggestInt()
     if lastId > backend.lastSeen:
       backend.lastSeen = lastId

@@ -1,6 +1,6 @@
 ## What the Windows and the Linux feedstore.nim share: the subscription type, the tiny SQLite query helpers, and the
 ## one connection with its lock. (The subscription queries themselves are common/src/subscriptions.nim.)
-import std/[locks, times]
+import std/[locks, times, strutils]
 import sqlite
 
 type
@@ -23,6 +23,8 @@ var storeDb*: PDb   # guarded by storeLock; opened on first use and kept for the
 proc sqlArg*(text: string): SqlArg = SqlArg(isText: true, text: text)
 proc sqlArg*(number: int): SqlArg = SqlArg(number: int64(number))
 proc sqlArg*(number: int64): SqlArg = SqlArg(number: number)
+proc sqlArg*(lines: seq[string]): SqlArg = sqlArg(lines.join("\n"))   ## a list column (one entry per line)
+proc linesOf*(text: string): seq[string] = (if text.len == 0: @[] else: text.split('\n'))   ## its reverse
 
 proc prep*(db: PDb, sql: string, args: openArray[SqlArg]): PStmt =
   result = db.prepare(sql)

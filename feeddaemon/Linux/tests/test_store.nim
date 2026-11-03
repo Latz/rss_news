@@ -203,15 +203,17 @@ suite "author and thumb_url":
     let feed = "http://test.invalid/byline"
     subscribe("app_t", feed)
     discard storeIngest(@[FeedResult(url: feed, ok: true, items: @[FeedItem(link: feed & "/a", title: "a", feedUrl: feed,
-                                     author: "Ann", imageUrl: "http://h/t.jpg", thumbUrl: "http://h/t-500.jpg")])])
+                                     author: "Ann", imageUrl: "http://h/t.jpg", thumbUrl: "http://h/t-500.jpg",
+                                     categories: @["Politik", "Welt"])])])
     let rows = storeArticles("app_t", 0, 10)
     check rows.len == 1 and rows[0].item.author == "Ann" and rows[0].item.thumbUrl == "http://h/t-500.jpg"
+    check rows[0].item.categories == @["Politik", "Welt"]
     subscribe("app_t", OldFeed)
     var oldRows = 0
     for row in storeArticles("app_t", 0, 10):
       if row.item.feedUrl == OldFeed:
         inc oldRows
-        check row.item.author == "" and row.item.thumbUrl == ""
+        check row.item.author == "" and row.item.thumbUrl == "" and row.item.categories.len == 0
     check oldRows == 1
 
 suite "a failed write does not wedge the store":

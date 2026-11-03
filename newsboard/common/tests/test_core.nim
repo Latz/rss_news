@@ -35,8 +35,10 @@ suite "store":
     let feeds = FeedsConfig(feeds: @[FeedDef(url: "f", name: "Name", category: "Umwelt", enabled: true)])
     let articleA = hl("A", "http://a")
     check mergeNew(board, @[articleA, hl("B", "http://b")], seen, feeds).len == 2
-    check board[0].feedTitle == "Name" and board[0].category == "Energie"   # not overwritten with the feed's category (the AI assigns them)
+    check board[0].feedTitle == "Name" and board[0].category == "Energie"   # the article's own <category> wins over the feed's
     check mergeNew(board, @[articleA, hl("C", "http://c")], seen, feeds).len == 1
+    check mergeNew(board, @[hl("D", "http://d", cat = "")], seen, feeds).len == 1
+    check board[^1].category == "Umwelt"   # no <category>: the feeds.json category (the AI replaces both when it rates)
     # aged out of the cache but still in `seen`: not resurrected
     var small: seq[Headline]
     check mergeNew(small, @[articleA], seen, feeds).len == 0
@@ -1154,6 +1156,12 @@ suite "auto categories":
   test "preferred categories: cleaned up, saved with the settings, +1 score in the view":
     check normalizeCategories(@[" Politik ", "politik", "", "Alle", "Sonstiges", "KI\n Forschung"]) == @["Politik", "KI Forschung"]
     check normalizeCategories(@["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]).len == MaxTabs
+  test "feedCategory: the first usable <category> of the feed, top level of a path":
+    check feedCategory(@[]) == ""
+    check feedCategory(@["", " Sonstiges ", " Politik "]) == "Politik"
+    check feedCategory(@["Politik/Ausland", "Welt"]) == "Politik"
+    check feedCategory(@["News > Welt"]) == "News"
+    check feedCategory(@["Alle"]) == ""
     var settings = defaultSettings()
     settings.ai.preferredCategories = @["Politik", "Energie"]
     check parseSettings($settingsToJson(settings)).ai.preferredCategories == @["Politik", "Energie"]

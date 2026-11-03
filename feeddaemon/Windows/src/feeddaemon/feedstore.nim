@@ -51,7 +51,8 @@ CREATE TABLE IF NOT EXISTS articles (
     published_at INTEGER NOT NULL,
     fetched_at INTEGER NOT NULL,
     author TEXT NOT NULL DEFAULT '',
-    thumb_url TEXT NOT NULL DEFAULT ''
+    thumb_url TEXT NOT NULL DEFAULT '',
+    categories TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_articles_feed ON articles(feed_url, id);
 CREATE INDEX IF NOT EXISTS idx_articles_fetched ON articles(fetched_at);
@@ -113,6 +114,8 @@ proc prepareStore(db: PDb) =
     db.exec("ALTER TABLE articles ADD COLUMN author TEXT NOT NULL DEFAULT ''")   # stores from before bylines were kept
   if db.scalar("SELECT COUNT(*) FROM pragma_table_info('articles') WHERE name='thumb_url'") == 0:
     db.exec("ALTER TABLE articles ADD COLUMN thumb_url TEXT NOT NULL DEFAULT ''")   # stores from before thumbnail variants
+  if db.scalar("SELECT COUNT(*) FROM pragma_table_info('articles') WHERE name='categories'") == 0:
+    db.exec("ALTER TABLE articles ADD COLUMN categories TEXT NOT NULL DEFAULT ''")   # the item's <category> list, one per line
   if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='ckey'") == 0:
     db.exec("ALTER TABLE seen ADD COLUMN ckey TEXT NOT NULL DEFAULT ''") # filled as the feeds are fetched again
   migrateSeenPerFeed(db)
@@ -224,7 +227,7 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
                              "WHERE NOT EXISTS (SELECT 1 FROM seen WHERE feed_url='' AND url=?2)")
     let fillMissingKey = db.prepare("UPDATE seen SET ckey=?3 WHERE feed_url IN (?1,'') AND url=?2 AND ckey=''")
     let addArticle = db.prepare("INSERT INTO articles (url,feed_url,feed_title,title,guid,summary,content,image_url," &
-                                "published_at,fetched_at,author,thumb_url) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12)")
+                                "published_at,fetched_at,author,thumb_url,categories) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13)")
     try:
       for feedResult in results:
         discard db.runPrepared(touchFeed, sqlArg(feedResult.url), sqlArg(nowUnix))
@@ -245,7 +248,7 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
           discard db.runPrepared(addArticle, sqlArg(item.link), sqlArg(feedResult.url), sqlArg(item.feedTitle), sqlArg(item.title), sqlArg(item.guid),
                                  sqlArg(item.summary), sqlArg(cutUtf8(item.body, MaxContentBytes)), sqlArg(item.imageUrl),
                                  sqlArg(if publishedUnix > 0: min(publishedUnix, nowUnix) else: nowUnix), sqlArg(nowUnix), sqlArg(item.author),
-                                 sqlArg(item.thumbUrl))
+                                 sqlArg(item.thumbUrl), sqlArg(item.categories))
           inc result.fresh
     finally:
       for statement in [touchFeed, insertSeen, fillMissingKey, addArticle]: finalize(statement)
@@ -258,7 +261,7 @@ proc storePending*(appId: string, limit: int): tuple[items: seq[FeedItem], maxId
   ## The ids are picked and sorted first (covering idx_articles_feed), then the full rows are read by
   ## primary key: sorting the rows themselves put every content column through a temp B-tree (~5x slower).
   withStore(db):
-    eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at,author,thumb_url FROM articles " &
+    eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at,author,thumb_url,categories FROM articles " &
                 "WHERE id IN (SELECT id FROM articles " &
                 "WHERE id > COALESCE((SELECT delivered_id FROM cursors WHERE app_id=?1),0) " &
                 "AND feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1) ORDER BY id LIMIT ?2) ORDER BY id",
@@ -267,7 +270,8 @@ proc storePending*(appId: string, limit: int): tuple[items: seq[FeedItem], maxId
       result.items.add FeedItem(link: row.colText(1), feedUrl: row.colText(2), feedTitle: row.colText(3),
                                 title: row.colText(4), guid: row.colText(5), summary: row.colText(6),
                                 body: row.colText(7), imageUrl: row.colText(8),
-                                publishedTime: fromUnix(row.colInt(9)), author: row.colText(10), thumbUrl: row.colText(11))
+                                publishedTime: fromUnix(row.colInt(9)), author: row.colText(10), thumbUrl: row.colText(11),
+                                categories: linesOf(row.colText(12)))
 
 proc storeMarkDelivered*(appId: string, id: int64) =
   withStore(db):

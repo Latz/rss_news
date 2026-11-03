@@ -343,7 +343,8 @@ proc mergeNew*(board: var seq[Headline], index: var MergeIndex, fetched: seq[Hea
       continue
     let feed = feeds.feedFor(headline.feedUrl)
     if feed.name.len > 0: headline.feedTitle = feed.name
-    # the category is assigned by the AI (the feed's own category field is ignored)
+    # the feed's <category> (toHeadline), else the feeds.json category; the AI replaces it when it rates the article
+    if headline.category.len == 0: headline.category = feedCategory(@[feed.category])
     headline.firstSeenTime = now
     if headline.feedPos in 1 .. EditorialKeepSlots: headline.topSince = now.toUnix()
     seen[key] = now.toUnix()
