@@ -1,0 +1,214 @@
+## Feed discovery for a website: which RSS / Atom / JSON feeds it offers.
+## A Nim port of feed-seeker's strategies (Z:\coding\feed-seeker), without its deep search (site crawling):
+##   1. the address itself is a feed                       (fsSelf)
+##   2. <link> elements of the page                         (fsMeta)
+##   3. feed-like <a> links and URLs in the page text       (fsAnchor)
+##   4. only when 1-3 found nothing: well-known feed paths below every path level of the site (fsBlind);
+##      stops once an RSS and an Atom feed are found, or after 3 bot-protection pages in a row.
+## Every candidate is fetched and checked with feedcore's parser. HTTP comes from feedcore/http, so the program
+## picks WinHTTP or std/httpclient by its --path, as for feedcore.
+##
+##   let found = seekFeeds("heise.de")
+##   for feed in found.feeds: echo feed.kind, " ", feed.url, " ", feed.title
+import std/[strutils, sets, locks, algorithm]
+import feedcore/http
+import feedseeker/[candidates, probe]
+
+export candidates.SeekMode, candidates.normalizeSite
+
+type
+  FeedSource* = enum fsSelf, fsMeta, fsAnchor, fsBlind
+  FoundFeed* = object
+    url*: string
+    title*: string        ## the feed's own title ("" if it has none)
+    linkTitle*: string    ## how the page names it (<link title> or link text), "" if not at all
+    kind*: string         ## "rss", "atom" or "json"
+    source*: FeedSource
+  SeekOptions* = object
+    timeoutSec*: int = 10          ## per request
+    maxFeeds*: int = 0             ## 0 = no limit
+    mode*: SeekMode = smStandard   ## how many paths blind search tries
+    concurrency*: int = 4          ## parallel requests (1..10)
+    blind*: bool = true            ## blind search when nothing else found a feed
+    userAgent*: string = "FeedSeeker/0.1"
+    proxy*: string
+  SeekResult* = object
+    site*: string                  ## the normalised address that was searched
+    feeds*: seq[FoundFeed]
+    error*: string                 ## the site could not be loaded at all
+    challenged*: bool              ## a bot-protection page got in the way: there may be feeds after all
+  SeekNotify* = proc (context: int) {.nimcall, gcsafe.}
+    ## Called on the search thread when the result is waiting; must only wake the UI thread.
+
+const ChallengeAbortRun = 3   ## blind search gives up after this many bot-protection pages in a row
+
+# -- probing many URLs on a few threads ------------------------------------------------------
+
+type
+  Pool = object
+    lock: Lock
+    urls: seq[string]
+    next: int
+    results: seq[tuple[index: int, probe: ProbeResult]]
+    stop: bool
+    challengeRun, challenges: int
+    feedsWanted: int        ## stop after this many feeds, 0 = all
+    feedsFound: int
+    rssAndAtomStop, rssFound, atomFound: bool
+    timeoutMs: int
+    userAgent, proxy: string
+
+proc worker(pool: ptr Pool) {.thread.} =
+  var session: HttpSession = nil
+  try: session = openSession(pool.userAgent, pool.proxy)
+  except CatchableError: discard
+  while true:
+    var index = -1
+    withLock pool.lock:
+      if not pool.stop and pool.next < pool.urls.len:
+        index = pool.next
+        inc pool.next
+    if index < 0: break
+    let outcome = if session == nil: ProbeResult(error: "no HTTP session") else: probe(session, pool.urls[index], pool.timeoutMs)
+    withLock pool.lock:
+      pool.results.add (index, outcome)
+      if outcome.challenged:
+        inc pool.challengeRun
+        inc pool.challenges
+        if pool.challengeRun >= ChallengeAbortRun: pool.stop = true
+      else:
+        pool.challengeRun = 0
+      if outcome.isFeed:
+        inc pool.feedsFound
+        if outcome.kind == "rss": pool.rssFound = true
+        if outcome.kind == "atom": pool.atomFound = true
+        if pool.feedsWanted > 0 and pool.feedsFound >= pool.feedsWanted: pool.stop = true
+        if pool.rssAndAtomStop and pool.rssFound and pool.atomFound: pool.stop = true
+  if session != nil: closeSession(session)
+
+proc probeAll(urls: seq[string], opts: SeekOptions, feedsWanted: int, blindRules: bool):
+    tuple[results: seq[tuple[index: int, probe: ProbeResult]], challenges: int] =
+  ## Probes `urls` on up to opts.concurrency threads; results in the order of `urls`.
+  if urls.len == 0: return
+  var pool = Pool(urls: urls, feedsWanted: feedsWanted, rssAndAtomStop: blindRules, timeoutMs: opts.timeoutSec * 1000,
+                  userAgent: opts.userAgent, proxy: opts.proxy)
+  initLock(pool.lock)
+  let threadCount = min(clamp(opts.concurrency, 1, 10), urls.len)
+  var threads = newSeq[Thread[ptr Pool]](threadCount)
+  for i in 0 ..< threadCount: createThread(threads[i], worker, addr pool)
+  joinThreads(threads)
+  deinitLock(pool.lock)
+  if not blindRules: pool.challenges = 0   # only blind search gives up on bot walls; meta/anchor misses are ordinary
+  pool.results.sort(proc (a, b: tuple[index: int, probe: ProbeResult]): int = cmp(a.index, b.index))
+  (pool.results, pool.challenges)
+
+# -- the search ------------------------------------------------------------------------------
+
+proc identity(url: string): string =
+  ## Two spellings of one feed ("/rss" and "/rss/", http and https) count once.
+  result = url.toLowerAscii()
+  if result.startsWith("http://"): result = "https://" & result[7 .. ^1]
+  while result.endsWith("/"): result.setLen(result.len - 1)
+
+proc seekFeeds*(site: string, opts = SeekOptions()): SeekResult =
+  ## Blocking; safe on any thread; never raises.
+  result.site = normalizeSite(site)
+  if not isHttpUrl(result.site):
+    result.error = "not a web address: " & site
+    return
+  let timeoutMs = max(1, opts.timeoutSec) * 1000
+  var page: ProbeResult
+  var session: HttpSession = nil
+  try:
+    session = openSession(opts.userAgent, opts.proxy)
+    page = probe(session, result.site, timeoutMs, keepBody = true)
+    if (page.status == 0 or page.status >= 400) and result.site.startsWith("http://"):
+      let https = "https://" & result.site[7 .. ^1]
+      let second = probe(session, https, timeoutMs, keepBody = true)
+      if second.status in 200 .. 399:
+        page = second
+        result.site = https
+  except CatchableError as err:
+    page.error = err.msg.splitLines()[0]
+  finally:
+    if session != nil: closeSession(session)
+  if page.status == 0 and not page.challenged:
+    result.error = (if page.error.len > 0: page.error else: "no answer")
+    return
+  result.challenged = page.challenged
+  let base = if page.permanentUrl.len > 0: page.permanentUrl else: result.site
+  if page.isFeed:
+    result.feeds.add FoundFeed(url: result.site, title: page.title, kind: page.kind, source: fsSelf)
+    return
+
+  var known = initHashSet[string]()      # identities of feeds found
+  var tried = initHashSet[string]()      # URLs already probed
+  tried.incl identity(result.site)
+  proc full(found: seq[FoundFeed], opts: SeekOptions): bool = opts.maxFeeds > 0 and found.len >= opts.maxFeeds
+
+  template run(candidates: seq[Candidate], origin: FeedSource, blindRules: bool) =
+    var urls: seq[string]
+    var titles: seq[string]
+    for candidate in candidates:
+      if not tried.containsOrIncl(identity(candidate.url)):
+        urls.add candidate.url
+        titles.add candidate.linkTitle
+    let wanted = if opts.maxFeeds > 0: opts.maxFeeds - result.feeds.len else: 0
+    let (probed, challenges) = probeAll(urls, opts, wanted, blindRules)
+    if challenges >= ChallengeAbortRun: result.challenged = true
+    for (index, outcome) in probed:
+      if not outcome.isFeed or full(result.feeds, opts): continue
+      let url = urls[index]
+      let key = identity(url)
+      if key in known or (outcome.permanentUrl.len > 0 and identity(outcome.permanentUrl) in known): continue
+      known.incl key
+      if outcome.permanentUrl.len > 0: known.incl identity(outcome.permanentUrl)
+      result.feeds.add FoundFeed(url: url, title: outcome.title, linkTitle: titles[index], kind: outcome.kind,
+                                 source: origin)
+
+  run(metaCandidates(page.body, base), fsMeta, false)
+  if not full(result.feeds, opts):
+    run(anchorCandidates(page.body, base), fsAnchor, false)
+  if result.feeds.len == 0 and opts.blind:
+    var blind: seq[Candidate]
+    for url in blindCandidates(base, opts.mode): blind.add Candidate(url: url)
+    run(blind, fsBlind, true)
+
+# -- one search in the background --------------------------------------------------------------
+
+type SeekJob = object
+  site: string
+  opts: SeekOptions
+  notify: SeekNotify
+  context: int
+
+var
+  seekThread: Thread[SeekJob]
+  seekChannel: Channel[SeekResult]
+  seekRunning: bool
+  channelOpen: bool
+
+proc seekMain(job: SeekJob) {.thread.} =
+  seekChannel.send seekFeeds(job.site, job.opts)
+  if job.notify != nil: job.notify(job.context)
+
+proc startSeek*(site: string, opts: SeekOptions, notify: SeekNotify = nil, context = 0): bool =
+  ## Starts one search on a background thread; false while the previous one is not collected yet (pollSeek).
+  if seekRunning: return false
+  if not channelOpen:
+    seekChannel.open()
+    channelOpen = true
+  seekRunning = true
+  createThread(seekThread, seekMain, SeekJob(site: site, opts: opts, notify: notify, context: context))
+  true
+
+proc seekBusy*(): bool = seekRunning
+
+proc pollSeek*(): tuple[ready: bool, result: SeekResult] =
+  ## Non-blocking: ready once the search started with startSeek has finished.
+  if not seekRunning: return
+  let (got, value) = seekChannel.tryRecv()
+  if not got: return
+  joinThread(seekThread)
+  seekRunning = false
+  (true, value)
