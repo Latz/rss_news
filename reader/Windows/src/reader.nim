@@ -94,7 +94,20 @@ proc wndProc(h: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.
     return 0
   of WM_LBUTTONDOWN, WM_LBUTTONDBLCLK:
     appClick(lowWord(lParam), highWord(lParam), message == WM_LBUTTONDBLCLK)
+    SetCapture(h)   # a pane border being dragged keeps the mouse outside the window
     return 0
+  of WM_LBUTTONUP:
+    ReleaseCapture()
+    appMouseUp()
+    return 0
+  of WM_SETCURSOR:
+    if (lParam and 0xFFFF) == HTCLIENT:
+      var point: POINT
+      GetCursorPos(addr point)
+      ScreenToClient(h, addr point)
+      if appOverBorder(point.x.float32):
+        SetCursor(LoadCursor(0, IDC_SIZEWE))
+        return 1
   of WM_DPICHANGED:
     appSetDpi(float32(wParam and 0xFFFF) / 96)
     let rect = cast[ptr RECT](lParam)

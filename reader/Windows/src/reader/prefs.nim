@@ -18,9 +18,11 @@ type Prefs* = object
   fontPt*: int
   pageText*: bool
   wrapHeadlines*: bool
+  navCols*: int                  # feed list width in characters
+  readPct*: int                  # READ pane, percent of the room right of the feed list
   daemon*: DaemonSettings
 
-proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true)
+proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true, navCols: 32, readPct: 55)
 
 proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
@@ -34,6 +36,8 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("fontSize", {JInt, JFloat}): result.fontPt = clamp(root["fontSize"].getInt, FontSizes.a, FontSizes.b)
   if root.isKind("pageText", {JBool}): result.pageText = root["pageText"].getBool
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
+  if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
+  if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
   result.daemon.setting = case root{"feedDaemon"}.getStr
                           of "never": dsNever
                           of "remote": dsRemote
@@ -47,6 +51,8 @@ proc intoJson*(root: JsonNode, p: Prefs) =
   root["fontSize"] = %p.fontPt
   root["pageText"] = %p.pageText
   root["wrapHeadlines"] = %p.wrapHeadlines
+  root["navCols"] = %p.navCols
+  root["readPct"] = %p.readPct
   root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(p.daemon.url)
   root["daemonToken"] = %protectSecret(p.daemon.token)

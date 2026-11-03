@@ -128,6 +128,10 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(14, 80); text("Size (pt)")
     cursor(FieldX, 76); itemWidth(120); discard spin("##displaysize", gLook.fonts[colReading].size, 8, 40)
     cursor(14, 156); discard checkbox("Word wrap headlines (two lines per headline)", gLook.wrapHeadlines)
+    cursor(14, 200); text("Feed list width (characters)")
+    cursor(FieldX + 100, 196); itemWidth(120); discard spin("##navcols", gLook.navCols, NavCols.a, NavCols.b)
+    cursor(14, 240); text("READ pane width (%)")
+    cursor(FieldX + 100, 236); itemWidth(120); discard spin("##readpct", gLook.readPct, ReadPcts.a, ReadPcts.b)
     cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
   endCard()
 

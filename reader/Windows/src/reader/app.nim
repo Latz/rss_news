@@ -113,11 +113,14 @@ var
   # look
   pageText = true
   wrapHeadlines = false          # a headline continues on a second line (list rows are two lines high)
+  navCols = 32                   # feed list width in characters (drag the border or Settings)
+  readPct = 55                   # READ pane, percent of the room right of the feed list
+  dragging = 0                   # 1: dragging the border of the feed list, 2: the border of READ
   fontName = DefaultFont
   fontPt = DefaultPt
   dpiScale = 1'f32
   # layout of the last frame (mouse)
-  lyNavW, lyCenX, lyCenW, lyReadX, lyY0, lyListY: float32
+  lyW, lyNavW, lyCenX, lyCenW, lyReadX, lyY0, lyListY: float32
   lyListRows, lyNavRows, lyReadRows = 0
   hoverRow = -1
   deleting: NavRow                # :del waits for `y`: the feed or folder to delete (kind nkAll = nothing asked)
@@ -158,7 +161,7 @@ proc feedColor(name: string): Color =
 proc wantsPage(feedText: string): bool = pageText and feedText.len < FeedFullChars
 
 proc savePrefs() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, daemon: daemon))
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, navCols: navCols, readPct: readPct, daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
 proc loadPrefs() =
@@ -168,6 +171,8 @@ proc loadPrefs() =
   fontPt = p.fontPt
   pageText = p.pageText
   wrapHeadlines = p.wrapHeadlines
+  navCols = p.navCols
+  readPct = p.readPct
   daemon = p.daemon
 
 proc writeFeedsFile() =
@@ -475,6 +480,8 @@ proc reloadPrefsFile() =
     pageText = p.pageText
     readFor = 0                         # shown again with the new rule
   wrapHeadlines = p.wrapHeadlines
+  navCols = p.navCols
+  readPct = p.readPct
   if p.daemon != daemon:
     daemon = p.daemon
     daemonRowid = 0
@@ -511,8 +518,11 @@ proc collectLink() =
 
 proc onSettingsOk(res: SettingsResult) =
     let shown = res.look.fonts[colReading]
-    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines:
+    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines or
+       res.look.navCols != navCols or res.look.readPct != readPct:
       wrapHeadlines = res.look.wrapHeadlines
+      navCols = clamp(res.look.navCols, NavCols.a, NavCols.b)
+      readPct = clamp(res.look.readPct, ReadPcts.a, ReadPcts.b)
       fontName = shown.font; fontPt = clamp(shown.size, 8, 40); pageText = res.look.pageText
       applyFont(); savePrefs()
     if res.feedsChanged:
@@ -536,6 +546,8 @@ proc openSettings() =
   look.fonts[colReading] = ColumnFont(font: fontName, size: fontPt)
   look.pageText = pageText
   look.wrapHeadlines = wrapHeadlines
+  look.navCols = navCols
+  look.readPct = readPct
   showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true)
 
 # ---------------------------------------------------------------- commands
@@ -1162,8 +1174,10 @@ proc render() =
   let y0 = rh
   let y1 = h - rh
   let cols = w / cw
-  let navW = if cols >= 70: floor(cw * 32) else: 0'f32
-  let readW = if showRead and cols >= 110: floor((w - navW) * 0.55) else: 0'f32
+  let navW = if cols >= 70: floor(cw * navCols.float32) else: 0'f32
+  # at least 30 characters stay for the stories, however wide the other panes are set
+  let readW = if showRead and cols >= 110: floor(min((w - navW) * readPct.float32 / 100, w - navW - cw * 30)) else: 0'f32
+  lyW = w
   lyNavW = navW
   lyCenX = navW
   lyCenW = w - navW - readW
@@ -1259,7 +1273,28 @@ proc appWheel*(up: int, ctrl: bool, mx: float32) =
     moveSel(-up * 3)
   invalidate()
 
+proc borderAt(mx: float32): int =
+  ## 1: the border between the feed list and the stories, 2: between the stories and READ (4 px either side), else 0.
+  if lyNavW > 0 and abs(mx - lyNavW) <= 4: 1
+  elif lyReadRows > 0 and abs(mx - lyReadX) <= 4: 2
+  else: 0
+
+proc appOverBorder*(mx: float32): bool = dragging != 0 or borderAt(mx) != 0
+
+proc appMouseUp*() =
+  if dragging != 0:
+    dragging = 0
+    savePrefs()
+
 proc appMouseMove*(mx, my: float32) =
+  if dragging == 1:
+    navCols = clamp(int(round(mx / cw)), NavCols.a, NavCols.b)
+    invalidate()
+    return
+  if dragging == 2:
+    readPct = clamp(int(round((lyW - mx) / max(1'f32, lyW - lyNavW) * 100)), ReadPcts.a, ReadPcts.b)
+    invalidate()
+    return
   let row = if mx >= lyCenX and mx < lyCenX + lyCenW and my >= lyListY and topPos + rowAt(my) < view.len: rowAt(my) else: -1
   if row != hoverRow:
     hoverRow = row
@@ -1272,6 +1307,8 @@ proc appMouseLeave*() =
 
 proc appClick*(mx, my: float32, double: bool) =
   if my < lyY0 + rh: return
+  dragging = borderAt(mx)
+  if dragging != 0: return
   if mx < lyNavW:
     setFocus(pSources)
     let i = navTop + int((my - lyY0 - rh) / rh)

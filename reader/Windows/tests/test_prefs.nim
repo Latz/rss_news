@@ -25,6 +25,15 @@ suite "settings.json":
     check back.prefs.daemon.token == "secret" and back.prefs.daemon.insecure
     check "secret" notin text                       # the token is not stored in the clear
 
+  test "pane widths are stored and clamped":
+    var p = defaultPrefs()
+    check p.navCols == 32 and p.readPct == 55
+    p.navCols = 40; p.readPct = 60
+    let back = parsePrefs(writePrefs(fresh(), p))
+    check back.prefs.navCols == 40 and back.prefs.readPct == 60
+    let wild = parsePrefs("""{"navCols": 5, "readPct": 500}""")
+    check wild.prefs.navCols == 20 and wild.prefs.readPct == 80
+
   test "it is plain JSON with natural types":
     let path = fresh()
     discard writePrefs(path, defaultPrefs())

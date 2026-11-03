@@ -109,6 +109,24 @@ suite "app: layout":
     appWheel(-1, false, 50)                             # over SOURCES
     check focus == pSources and navSel == 3
 
+  test "the pane borders can be dragged":
+    lyW = 800; lyReadRows = 2; navCols = 32; readPct = 55; dragging = 0
+    check appOverBorder(102) and appOverBorder(598) and not appOverBorder(300)
+    appClick(102, lyListY + 1, false)                   # on the border: no story is selected
+    check dragging == 1 and selPos == 0
+    appMouseMove(400, lyListY)
+    check navCols == 40
+    appMouseMove(5, lyListY)
+    check navCols == NavCols.a                          # clamped
+    appMouseUp()
+    check dragging == 0
+    lyNavW = 100; lyReadX = 600
+    appClick(600, lyListY + 1, false)
+    check dragging == 2
+    appMouseMove(450, lyListY)                          # READ from x = 450 of 800, feed list 100 px
+    check readPct == 50
+    appMouseUp()
+
   test "a click selects a story, a double click opens it and counts as read":
     appClick(300, lyListY + rh * 2 + 1, false)
     check focus == pStories and selPos == 2 and picked

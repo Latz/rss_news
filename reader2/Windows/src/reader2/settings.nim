@@ -75,8 +75,12 @@ type
     fonts*: array[Column, ColumnFont]
     wrapHeadlines*: bool       ## reader only: a long headline continues on a second line
     lineSpacing*: int          ## article text, percent of the font size (100 = tight)
+    navCols*: int              ## reader only: width of the feed list, in characters
+    readPct*: int              ## reader only: width of the READ pane, percent of the room right of the feed list
 
 const
+  NavCols* = 20 .. 60
+  ReadPcts* = 30 .. 80
   FontDir = r"C:\Windows\Fonts"
   ReadingFonts* = [("Segoe UI", "segoeui.ttf"), ("Georgia", "georgia.ttf"), ("Cambria", "cambria.ttc"),
                    ("Calibri", "calibri.ttf"), ("Verdana", "verdana.ttf"), ("Constantia", "constan.ttf"),
