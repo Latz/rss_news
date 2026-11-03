@@ -14,9 +14,9 @@ var statePath: string
 var applied: HashSet[string]   # urls whose result was already stored from the stream
 var partial: RefreshOutcome    # what the stream stored so far in this cycle
 
-proc defaultPolicy*(manual = false): FetchPolicy =
+proc defaultPolicy*(manual = false, workers = 16): FetchPolicy =
   FetchPolicy(timeoutSec: 20, maxItemsPerFeed: 200, maxAgeSeconds: 0, bypassSchedule: manual, bypassDisabled: manual,
-              notFoundThreshold: 3, baseIntervalSec: 30 * 60, userAgent: "Reader/0.1", maxWorkers: 4, jitterPercent: 10, streamResults: true)
+              notFoundThreshold: 3, baseIntervalSec: 30 * 60, userAgent: "Reader/0.1", maxWorkers: workers, jitterPercent: 10, streamResults: true)
 
 proc feedUrls(db: PDb): seq[string] =
   let st = db.prepare("SELECT url FROM feed ORDER BY id")

@@ -74,6 +74,7 @@ type
     layout*: Layout
     fonts*: array[Column, ColumnFont]
     wrapHeadlines*: bool       ## reader only: a long headline continues on a second line
+    feedBars*: bool            ## reader only: 24-hour bars next to each feed in SOURCES
     lineSpacing*: int          ## article text, percent of the font size (100 = tight)
     navCols*: int              ## reader only: width of the feed list, in characters
     readPct*: int              ## reader only: width of the READ pane, percent of the room right of the feed list

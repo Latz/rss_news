@@ -59,9 +59,9 @@ proc buildReadLines*(cols: int) =
   for line in wrap(body.title, cols): push("", line, cBright, true)
   push("", "", cText)
   let age = max(0'i64, nowUnix() - readRow.published)
-  push("SRC", readRow.feedTitle, feedColor(readRow.feedTitle))
   if body.author.len > 0: push("BY", body.author, cText)
-  push("TIME", fromUnix(readRow.published).local.format("yyyy-MM-dd HH:mm") & "  (" & ageStr(age) & " ago)", ageHeat(age))
+  let ago = if age < 60: "just now" else: ageStr(age) & " ago"   # ageStr says "now" below a minute
+  push("TIME", fromUnix(readRow.published).local.format("yyyy-MM-dd HH:mm") & "  (" & ago & ")", ageHeat(age))
   let content = cutUtf8(readContent(), MaxReadBytes)
   let words = content.splitWhitespace().len
   push("READ", $max(words div 220, 1) & " min  ·  " & $words & " words", cDim)

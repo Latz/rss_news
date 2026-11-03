@@ -132,6 +132,7 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(FieldX + 100, 196); itemWidth(120); discard spin("##navcols", gLook.navCols, NavCols.a, NavCols.b)
     cursor(14, 240); text("READ pane width (%)")
     cursor(FieldX + 100, 236); itemWidth(120); discard spin("##readpct", gLook.readPct, ReadPcts.a, ReadPcts.b)
+    cursor(14, 280); discard checkbox("Bars of the last 24 hours next to each feed", gLook.feedBars)
     cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
   endCard()
 

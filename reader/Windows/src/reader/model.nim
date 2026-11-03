@@ -40,9 +40,27 @@ proc addTreeRows*(keep: (NavKind, int64)) =
       nav.add NavRow(kind: nkFeed, id: f.id, folderId: f.folderId, depth: todo.depth, label: f.title, url: f.url,
                      unread: f.unread, failed: f.error.len > 0)
 
+proc sourceKey*(row: NavRow): string =
+  ## The row as stored in settings.json (lastSource).
+  case row.kind
+  of nkAll: "all"
+  of nkStar: "starred"
+  of nkFolder: "folder:" & $row.id
+  of nkFeed: "feed:" & $row.id
+
+proc parseSourceKey*(key: string): (NavKind, int64) =
+  ## Unknown or broken keys give ALL.
+  result = (nkAll, 0'i64)
+  let parts = key.split(':')
+  if key == "starred": return (nkStar, 0'i64)
+  if parts.len != 2 or parts[0] notin ["folder", "feed"]: return
+  try: result = ((if parts[0] == "folder": nkFolder else: nkFeed), int64(parseBiggestInt(parts[1])))
+  except ValueError: discard
+
 proc reloadCounts*() =
   ## Feeds, folders and their unread counts; the selected SOURCES row stays selected while it exists.
-  let keep = if navSel < nav.len: (nav[navSel].kind, nav[navSel].id) else: (nkAll, 0'i64)
+  ## The first call (nav still empty) selects the row of the last exit.
+  let keep = if navSel < nav.len: (nav[navSel].kind, nav[navSel].id) else: parseSourceKey(lastSource)
   feedList = db.feedInfos()
   folderList = db.folderInfos(feedList)
   starred = starredCount()

@@ -18,7 +18,7 @@ const
   ReadingPriority* = -10          # text loader: the selected story first, then the ones after it
   FeedFullChars* = 1200           # a feed text this long is the article itself; shorter ones are teasers
   MaxReadBytes* = 60_000
-  KeyCols* = 6                    # READ: width of the SRC / TIME / ... labels
+  KeyCols* = 6                    # READ: width of the BY / TIME / ... labels
 
 type
   NavKind* = enum nkAll, nkStar, nkFolder, nkFeed
@@ -106,8 +106,11 @@ var
   # look
   pageText* = true
   wrapHeadlines* = false         # a headline continues on a second line (list rows are two lines high)
+  feedBars* = false              # 24-hour bars next to each feed in SOURCES
   navCols* = 32                  # feed list width in characters (drag the border or Settings)
   readPct* = 55                  # READ pane, percent of the room right of the feed list
+  fetchWorkers* = 16             # parallel fetch threads of the own fetcher (settings.json only)
+  lastSource* = "all"            # SOURCES row to select at start, written at exit
   dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ
   fontName* = DefaultFont
   fontPt* = DefaultPt
@@ -154,7 +157,7 @@ proc feedColor*(name: string): Color =
 proc wantsPage*(feedText: string): bool = pageText and feedText.len < FeedFullChars
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, navCols: navCols, readPct: readPct, daemon: daemon))
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, lastSource: lastSource, daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
 proc loadPrefs*() =
@@ -164,8 +167,11 @@ proc loadPrefs*() =
   fontPt = p.fontPt
   pageText = p.pageText
   wrapHeadlines = p.wrapHeadlines
+  feedBars = p.feedBars
   navCols = p.navCols
   readPct = p.readPct
+  fetchWorkers = p.fetchWorkers
+  lastSource = p.lastSource
   daemon = p.daemon
 
 proc writeFeedsFile*() =

@@ -257,7 +257,7 @@ suite "app: reading state":
     syncRead()
     buildReadLines(40)
     check readWrapped[0].text == "blueberry muffin" and readWrapped[0].bold
-    check readWrapped.anyIt(it.key == "SRC" and it.text == "Beta")
+    check not readWrapped.anyIt(it.key == "SRC")
     check readWrapped.anyIt(it.key == "READ" and "4 words" in it.text)
     check readWrapped[^2].text == "one two three four"
 
@@ -446,6 +446,19 @@ suite "app: settings.json and feeds.json":
     check readFor == 5
 
 suite "app: helpers":
+  test "the selected source is restored at the next start":
+    reset()
+    keys("J"); keys("J")                                   # ALL -> STARRED -> first feed
+    let row = nav[navSel]
+    check row.kind != nkAll
+    appShutdown()
+    check lastSource == sourceKey(row) and readFile(prefsPath).contains("\"lastSource\": \"" & sourceKey(row))
+    nav = @[]                                              # as at start
+    reloadCounts()
+    check nav[navSel].kind == row.kind and nav[navSel].id == row.id
+    check parseSourceKey("feed:x") == (nkAll, 0'i64) and parseSourceKey("starred") == (nkStar, 0'i64)
+    lastSource = "all"
+
   test "ageStr":
     check ageStr(0) == "now" and ageStr(59) == "now" and ageStr(60) == "1m" and ageStr(3600) == "1h"
     check ageStr(86400) == "1d" and ageStr(86400 * 14) == "2w"

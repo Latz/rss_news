@@ -34,6 +34,26 @@ suite "settings.json":
     let wild = parsePrefs("""{"navCols": 5, "readPct": 500}""")
     check wild.prefs.navCols == 20 and wild.prefs.readPct == 80
 
+  test "fetch threads are stored and clamped":
+    var p = defaultPrefs()
+    check p.fetchWorkers == 16
+    p.fetchWorkers = 8
+    check parsePrefs(writePrefs(fresh(), p)).prefs.fetchWorkers == 8
+    check parsePrefs("""{"fetchWorkers": 99}""").prefs.fetchWorkers == 16
+    check parsePrefs("""{"fetchWorkers": 0}""").prefs.fetchWorkers == 1
+
+  test "the last source is stored":
+    var p = defaultPrefs()
+    check p.lastSource == "all"
+    p.lastSource = "feed:12"
+    check parsePrefs(writePrefs(fresh(), p)).prefs.lastSource == "feed:12"
+
+  test "the feed bars are off unless switched on":
+    var p = defaultPrefs()
+    check not p.feedBars
+    p.feedBars = true
+    check parsePrefs(writePrefs(fresh(), p)).prefs.feedBars
+
   test "it is plain JSON with natural types":
     let path = fresh()
     discard writePrefs(path, defaultPrefs())

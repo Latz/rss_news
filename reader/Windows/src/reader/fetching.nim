@@ -10,7 +10,7 @@ import state, model
 proc startRefreshNow*(manual = true) =
   if refreshing: return
   lastRefresh = epochTime()
-  if db.startRefresh(stateFile, defaultPolicy(manual), wakeContext, int(hwnd)):
+  if db.startRefresh(stateFile, defaultPolicy(manual, fetchWorkers), wakeContext, int(hwnd)):
     refreshing = true
     setTimer(RefreshTimer, 500)   # the fetcher notifies only at the end: show progress
 
@@ -78,8 +78,10 @@ proc reloadPrefsFile*() =
     pageText = p.pageText
     readFor = 0                         # shown again with the new rule
   wrapHeadlines = p.wrapHeadlines
+  feedBars = p.feedBars
   navCols = p.navCols
   readPct = p.readPct
+  fetchWorkers = p.fetchWorkers   # used from the next refresh on
   if p.daemon != daemon:
     daemon = p.daemon
     daemonRowid = 0
@@ -112,9 +114,10 @@ proc collectLink*() =
 
 proc onSettingsOk*(res: SettingsResult) =
     let shown = res.look.fonts[colReading]
-    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines or
+    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines or res.look.feedBars != feedBars or
        res.look.navCols != navCols or res.look.readPct != readPct:
       wrapHeadlines = res.look.wrapHeadlines
+      feedBars = res.look.feedBars
       navCols = clamp(res.look.navCols, NavCols.a, NavCols.b)
       readPct = clamp(res.look.readPct, ReadPcts.a, ReadPcts.b)
       fontName = shown.font; fontPt = clamp(shown.size, 8, 40); pageText = res.look.pageText
@@ -140,6 +143,7 @@ proc openSettings*() =
   look.fonts[colReading] = ColumnFont(font: fontName, size: fontPt)
   look.pageText = pageText
   look.wrapHeadlines = wrapHeadlines
+  look.feedBars = feedBars
   look.navCols = navCols
   look.readPct = readPct
   showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true)

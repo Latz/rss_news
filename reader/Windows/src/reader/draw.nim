@@ -71,11 +71,13 @@ proc drawNav*(x, y0, w, h: float32) =
       if row.unread > 0: textR(x + w - cw, y, $row.unread, cText)
     of nkFeed:
       dot(x + cw * (1.5 + indent), y + rh / 2, 3, if row.failed: cBad else: cGood)
-      let nameCols = max(4, cols - 3 - int(indent) - 4 - 9)
+      let barCols = if feedBars: 9 else: 0
+      let nameCols = max(4, cols - 3 - int(indent) - 4 - barCols)
       text(x + cw * (3 + indent), y, row.label.fit(nameCols), if row.unread > 0: cText else: cDim)
-      if row.unread > 0: textR(x + w - cw * 9.5, y, $row.unread, cAccent, true)
-      let counts = heatMap.counts.getOrDefault(row.id)
-      sparkBars(x + w - cw * 9, y + 3, cw * 8, rh - 6, counts[grid.Hours - 24 .. ^1], feedColor(row.label))
+      if row.unread > 0: textR(x + w - cw * (0.5 + barCols.float32), y, $row.unread, cAccent, true)
+      if feedBars:
+        let counts = heatMap.counts.getOrDefault(row.id)
+        sparkBars(x + w - cw * 9, y + 3, cw * 8, rh - 6, counts[grid.Hours - 24 .. ^1], feedColor(row.label))
 
 proc scrollbar*(x, top, listH: float32, rows, total, pos: int) =
   ## A thumb at the right edge `x` when `total` lines do not fit in `rows`; `pos` = first line shown.
@@ -119,6 +121,7 @@ proc storyRowBack*(x, y, w, rowH: float32, p, r: int) =
     fillRect(x, y, 2, rowH, cDimmer)
   elif p mod 2 == 1:
     fillRect(x, y, w, rowH, cStripe)
+  if p != selPos: hline(x + cw, y + rowH - 1, w - cw * 2, cLine)   # thin divider between headlines
 
 proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, room: int, now: int64) =
   ## Read dot, star, age, source and headline (one or two lines) of a story.

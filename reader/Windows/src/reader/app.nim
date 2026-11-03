@@ -155,4 +155,7 @@ proc appClick*(mx, my: float32, double: bool) =
 
 proc appShutdown*() =
   killTimer(ClockTimer)
+  if navSel < nav.len:
+    lastSource = sourceKey(nav[navSel])
+    savePrefs()
   stopLink()   # the thread only; the daemon keeps running for the other programs

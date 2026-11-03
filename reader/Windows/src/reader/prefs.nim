@@ -1,5 +1,5 @@
 ## reader's settings as settings.json next to the database, e.g.
-##   {"font": "Cascadia Mono", "fontSize": 13, "pageText": true, "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false}
+##   {"font": "Cascadia Mono", "fontSize": 13, "pageText": true, "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false, "fetchWorkers": 16, "lastSource": "feed:12"}
 ## Keys this program does not know survive a save. The daemon token is stored DPAPI-encrypted for the Windows user (as
 ## before). A settings.txt from earlier versions is read once when there is no settings.json yet.
 import std/[json, os, strutils, tables]
@@ -12,17 +12,21 @@ const
   DefaultFont* = "Cascadia Mono"
   DefaultPt* = 13
   FontSizes* = 8 .. 40
+  FetchWorkers* = 1 .. 16        # parallel fetch threads (feedcore caps at 16)
 
 type Prefs* = object
   font*: string
   fontPt*: int
   pageText*: bool
   wrapHeadlines*: bool
+  feedBars*: bool                # 24-hour bars next to each feed in SOURCES
   navCols*: int                  # feed list width in characters
   readPct*: int                  # READ pane, percent of the room right of the feed list
+  fetchWorkers*: int             # parallel fetch threads of the own fetcher
+  lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
   daemon*: DaemonSettings
 
-proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true, navCols: 32, readPct: 55)
+proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true, navCols: 32, readPct: 55, fetchWorkers: 16, lastSource: "all")
 
 proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
@@ -36,8 +40,11 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("fontSize", {JInt, JFloat}): result.fontPt = clamp(root["fontSize"].getInt, FontSizes.a, FontSizes.b)
   if root.isKind("pageText", {JBool}): result.pageText = root["pageText"].getBool
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
+  if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
   if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
   if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
+  if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
+  if root.isKind("lastSource", {JString}): result.lastSource = root["lastSource"].getStr
   result.daemon.setting = case root{"feedDaemon"}.getStr
                           of "never": dsNever
                           of "remote": dsRemote
@@ -51,8 +58,11 @@ proc intoJson*(root: JsonNode, p: Prefs) =
   root["fontSize"] = %p.fontPt
   root["pageText"] = %p.pageText
   root["wrapHeadlines"] = %p.wrapHeadlines
+  root["feedBars"] = %p.feedBars
   root["navCols"] = %p.navCols
   root["readPct"] = %p.readPct
+  root["fetchWorkers"] = %p.fetchWorkers
+  root["lastSource"] = %p.lastSource
   root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(p.daemon.url)
   root["daemonToken"] = %protectSecret(p.daemon.token)
