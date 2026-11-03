@@ -897,11 +897,14 @@ suite "fallback scoring":
   proc item(title, feedUrl: string, ageH = 1): Headline =
     result = hl(title, title, 0, ageH)
     result.feedUrl = feedUrl
-  test "heuristicScore: more publishers raise it, age lowers it, bounded 1..7":
+  test "heuristicScore: more publishers and a longer title raise it, age lowers it, bounded 1..7":
     let hour = 3600'i64
     check heuristicScore(1, hour) == 4
     check heuristicScore(2, hour) > heuristicScore(1, hour)
-    check heuristicScore(10, hour) == HeuristicMaxScore
+    check heuristicScore(10, hour, titleChars = 120) == HeuristicMaxScore
+    check heuristicScore(1, hour, titleChars = 110) > heuristicScore(1, hour)   # informative headline
+    check heuristicScore(1, hour, titleChars = 20) < heuristicScore(1, hour)    # gloss, teaser
+    check heuristicScore(1, hour, titleChars = 500) == heuristicScore(1, hour, titleChars = MaxTitleCharsCounted)
     check heuristicScore(1, 24 * hour) < heuristicScore(1, hour)
     check heuristicScore(1, 400 * hour) == 1
     check heuristicScore(1, -hour) == 4          # a clock skew counts as fresh
@@ -1156,12 +1159,6 @@ suite "auto categories":
   test "preferred categories: cleaned up, saved with the settings, +1 score in the view":
     check normalizeCategories(@[" Politik ", "politik", "", "Alle", "Sonstiges", "KI\n Forschung"]) == @["Politik", "KI Forschung"]
     check normalizeCategories(@["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]).len == MaxTabs
-  test "feedCategory: the first usable <category> of the feed, top level of a path":
-    check feedCategory(@[]) == ""
-    check feedCategory(@["", " Sonstiges ", " Politik "]) == "Politik"
-    check feedCategory(@["Politik/Ausland", "Welt"]) == "Politik"
-    check feedCategory(@["News > Welt"]) == "News"
-    check feedCategory(@["Alle"]) == ""
     var settings = defaultSettings()
     settings.ai.preferredCategories = @["Politik", "Energie"]
     check parseSettings($settingsToJson(settings)).ai.preferredCategories == @["Politik", "Energie"]
@@ -1173,6 +1170,17 @@ suite "auto categories":
     let view = selectView(board, AllTab, 7 * 24 * 3600, 3, preferred = @["Politik"])
     check view.info[1].effScore == view.info[0].effScore + PreferredCategoryBonus
     check selectView(board, "POLITIK", 7 * 24 * 3600, 3).hero == 1             # tabs match case-insensitively
+    let typical = "x".repeat(TypicalTitleChars - 1)                              # without the AI the wish counts too
+    board = @[hl("N" & typical, "a", 0, 1, "Sport"), hl("B" & typical, "b", 0, 1, "politik")]
+    for h in board.mitems: h.feedUrl = h.title
+    let unrated = selectView(board, AllTab, 7 * 24 * 3600, 3, preferred = @["Politik"], avoided = @["Sport"])
+    check unrated.info[1].effScore == unrated.info[0].effScore + PreferredCategoryBonus + AvoidedCategoryPenalty
+  test "feedCategory: the first usable <category> of the feed, top level of a path":
+    check feedCategory(@[]) == ""
+    check feedCategory(@["", " Sonstiges ", " Politik "]) == "Politik"
+    check feedCategory(@["Politik/Ausland", "Welt"]) == "Politik"
+    check feedCategory(@["News > Welt"]) == "News"
+    check feedCategory(@["Alle"]) == ""
   test "avoided categories: saved with the settings, -1 score in the view, named in the prompt":
     var settings = defaultSettings()
     settings.ai.avoidedCategories = @["Sport", "Boulevard"]

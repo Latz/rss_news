@@ -57,9 +57,11 @@ const
   AvoidedCategoryPenalty* = 1   # ... and the opposite: categories the reader wants to see less of
   UnratedScore*     = 4.0   # stand-in score of a story the AI has not rated (yet / at all)
   HeuristicMaxScore* = 7    # fallback scores stay below a confident AI top rating
-  MentionBonus      = 0.5   # fallback score: +50 % per additional publisher covering the story
-  FreshnessSpanHours = 36   # fallback score: freshness falls linearly to its floor over this time
-  FreshnessFloor    = 0.25
+  MentionWeight     = 1.0   # fallback score: + ln(publishers covering the story)
+  TitleWeight       = 2.0   # fallback score: points per 60 title characters beyond TypicalTitleChars
+  TypicalTitleChars* = 72   # mean title length of the measured feeds: no bonus, no penalty
+  MaxTitleCharsCounted* = 120   # longer titles get no further bonus
+  AgeWeightPerHour  = 0.1   # fallback score: points lost per hour of age
   HeroAgePenaltyPerHour* = 0.25   # hero choice only: rank points a story loses per hour beyond FreshHours
 
 proc contains*(box: Box, pointX, pointY: float32): bool =
@@ -142,13 +144,21 @@ proc trendKey*(headline: Headline): string =
   ## estimate to the AI's rating never counts as rising.
   (if headline.aiDone: "" else: "u:") & headlineKey(headline)
 
-proc heuristicScore*(mentions: int, ageSeconds: int64, base: float = UnratedScore): int =
-  ## Local stand-in for the AI score (API down, rate-limited, no key): `base` (UnratedScore, or what
-  ## localrank.predictBase learned), raised by every additional publisher covering the story and
-  ## lowered as it ages. 1..HeuristicMaxScore.
-  let freshness = clamp(1.0 - ageSeconds.float / (FreshnessSpanHours * 3600).float, FreshnessFloor, 1.0)
-  let raw = base * (1.0 + MentionBonus * (max(mentions, 1) - 1).float) * freshness
-  clamp(int(round(raw)), 1, HeuristicMaxScore)
+proc heuristicRaw*(mentions: int, ageSeconds: int64, base: float = UnratedScore,
+                   titleChars: int = TypicalTitleChars): float =
+  ## Local stand-in for the AI score (API down, rate-limited, no key), unrounded and unbounded: `base`
+  ## (UnratedScore, or what localrank.predictBase learned), raised by more publishers covering the story (log)
+  ## and by a longer, more informative title, lowered as it ages.
+  ## Weights fitted against AI ratings of 3 days of the reader's feeds (tools/rankbench.nim): within every
+  ## source a longer title meant a higher AI score; short ones are glosses, features and teasers.
+  let hours = max(ageSeconds, 0).float / 3600
+  base + MentionWeight * ln(max(mentions, 1).float) +
+    TitleWeight * (min(titleChars, MaxTitleCharsCounted) - TypicalTitleChars).float / 60 - AgeWeightPerHour * hours
+
+proc heuristicScore*(mentions: int, ageSeconds: int64, base: float = UnratedScore,
+                     titleChars: int = TypicalTitleChars): int =
+  ## heuristicRaw as the shown score, 1..HeuristicMaxScore.
+  clamp(int(round(heuristicRaw(mentions, ageSeconds, base, titleChars))), 1, HeuristicMaxScore)
 
 proc isBreaking*(headline: Headline, info: ClusterInfo): bool =
   ## Rated story with an effective score of at least BreakingScore.
@@ -209,13 +219,19 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       storyInfo.effScore = score
     elif headline.score > 0:   # being re-rated: the previous rating stays visible
       storyInfo.effScore = headline.score
-    else:   # unrated: local fallback from mentions x freshness
-      storyInfo.effScore = clamp(heuristicScore(max(storyInfo.pubs.len, headline.mentions), (now - storyInfo.latest).inSeconds,
-                                                 predictBase(ratingModel, headline)) + interestBonus(interest, headline) +
-                                 editorialBonus(headline, now) + burstBonus(headline, (now - storyInfo.latest).inSeconds),
-                                 1, HeuristicMaxScore)   # learned base + the reader's own interests
-    let bias = feedBias.getOrDefault(headline.feedUrl)   # the reader's weight for this feed
-    if bias != 0: storyInfo.effScore = clamp(storyInfo.effScore + bias, 1, if headline.aiDone or headline.score > 0: 10 else: HeuristicMaxScore)
+    else:   # unrated: local fallback from publishers, title and age
+      var raw = heuristicRaw(max(storyInfo.pubs.len, headline.mentions), (now - storyInfo.latest).inSeconds,
+                             predictBase(ratingModel, headline), headline.title.runeLen) +
+                float(interestBonus(interest, headline) + editorialBonus(headline, now) +
+                      burstBonus(headline, (now - storyInfo.latest).inSeconds))   # learned base + the reader's own interests
+      # the reader's category wishes count without the AI too (the category is then the feed's own)
+      if preferred.anyIt(sameCategory(it, headline.category)): raw += PreferredCategoryBonus.float
+      if avoided.anyIt(sameCategory(it, headline.category)): raw -= AvoidedCategoryPenalty.float
+      raw += feedBias.getOrDefault(headline.feedUrl).float   # the reader's weight for this feed
+      storyInfo.effScore = clamp(int(round(raw)), 1, HeuristicMaxScore)
+    if headline.aiDone or headline.score > 0:
+      let bias = feedBias.getOrDefault(headline.feedUrl)   # the reader's weight for this feed
+      if bias != 0: storyInfo.effScore = clamp(storyInfo.effScore + bias, 1, 10)
     clusterInfo[boardIndex] = storyInfo
 
   let authorPage = tab.isAuthorTab
