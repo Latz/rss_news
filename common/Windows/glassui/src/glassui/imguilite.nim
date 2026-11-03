@@ -91,6 +91,8 @@ proc br_spin(id: cstring, value: ptr cint, minValue, maxValue: cint): cint {.imp
 proc br_radio(label: cstring, current: ptr cint, value: cint): cint {.importc, cdecl.}
 proc br_slider_int(id: cstring, value: ptr cint, minValue, maxValue: cint): cint {.importc, cdecl.}
 proc br_button(label: cstring, w, h: cfloat): cint {.importc, cdecl.}
+proc br_begin_disabled(disabled: cint) {.importc, cdecl.}
+proc br_end_disabled() {.importc, cdecl.}
 proc br_escape_pressed(): cint {.importc, cdecl.}
 proc br_wants_frames(): cint {.importc, cdecl.}
 
@@ -282,5 +284,7 @@ proc slider*(id: string, value: var int, minValue, maxValue: int): bool =
   value = number
 
 proc button*(label: string, w: float32 = 0, h: float32 = 0): bool = br_button(label.cstring, w, h) != 0
+proc beginDisabled*(disabled: bool) = br_begin_disabled(disabled.cint)   ## greys out and locks what follows; pair with endDisabled
+proc endDisabled*() = br_end_disabled()
 proc escapePressed*(): bool = br_escape_pressed() != 0
 proc wantsFrames*(): bool = br_wants_frames() != 0

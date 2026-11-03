@@ -171,12 +171,14 @@ proc drawAiTab(dialog: GlassDialog) =
       label(tr("URL"), 48)
       cursor(FieldX, 48); itemWidth(FieldWidth); discard input("##baseurl", gBaseUrl)
 
+    beginDisabled(gProvider == 0)   # "No AI": key and model unused, kept for switching back
     label(tr("API key"), 80)
     cursor(FieldX, 80); itemWidth(FieldWidth); discard input("##key", gKey, password = not gKeyShown)
     cursor(FieldX, 108); help(tr("Leave empty to use the environment variable OPENAI_API_KEY"), FieldWidth)
 
     label(tr("Model"), 134)
     cursor(FieldX, 134); discard inputCombo("##model", gModel, Models, FieldWidth)
+    endDisabled()
 
     label(tr("Interests"), 170)
     cursor(FieldX, 170); discard inputMultiline("##interests", gInterests, FieldWidth, 70)
@@ -189,12 +191,14 @@ proc drawAiTab(dialog: GlassDialog) =
     label(tr("Options"), 324)
     cursor(FieldX, 324); discard checkbox(tr("Take my clicks into account"), gUseClicks)
     cursor(ContentWidth - 14 - 150, 320)
+    beginDisabled(gProvider == 0)   # nothing to test without a provider
     if button(tr("Test connection"), 150, 32):
       if effectiveApiKey(AiSettings(apiKey: fromBuffer(gKey).strip())).len == 0:
         gStatus = tr("No API key given.")
       else:
         gStatus = tr("Testing …")
         dialog.runAfterFrame(runTest)   # the request blocks; show "Teste …" first
+    endDisabled()
   endCard()
 
 proc daemonChoice(): DaemonChoice =

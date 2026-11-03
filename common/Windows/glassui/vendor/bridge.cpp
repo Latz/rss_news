@@ -530,6 +530,10 @@ int br_slider_int(const char* id, int* value, int minV, int maxV) {
 
 int br_button(const char* label, float w, float h) { return ImGui::Button(label, ImVec2(w, h)); }
 
+// Everything between the two is greyed out and ignores input when `disabled` is set.
+void br_begin_disabled(int disabled) { ImGui::BeginDisabled(disabled != 0); }
+void br_end_disabled() { ImGui::EndDisabled(); }
+
 // Escape closes an open drop-down first; only without one it counts as "cancel the dialog".
 int br_escape_pressed() {
   if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return 0;
