@@ -32,6 +32,17 @@ proc toClipboard*(text: string) =
     discard SetClipboardData(CF_UNICODETEXT, h)
   discard CloseClipboard()
 
+proc fromClipboard*(): string =
+  ## The clipboard's text as UTF-8; "" when it holds none.
+  if OpenClipboard(hwnd) == 0: return
+  let h = GetClipboardData(CF_UNICODETEXT)
+  if h != 0:
+    let p = GlobalLock(h)
+    if p != nil:
+      result = $cast[WideCString](p)
+      discard GlobalUnlock(h)
+  discard CloseClipboard()
+
 proc clientSize*(): (float32, float32) =
   var rect: RECT
   discard GetClientRect(hwnd, addr rect)

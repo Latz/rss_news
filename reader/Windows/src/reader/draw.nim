@@ -192,7 +192,7 @@ proc drawRead*(x, y0, w, h: float32) =
     if line.key.len > 0:
       text(tx, y, line.key, cDimmer, true)
       text(tx + cw * KeyCols, y, line.text.fit(cols - KeyCols), line.color, line.bold)
-    else: text(tx, y, line.text, line.color, line.bold)
+    else: styledText(tx, y, line.text, line.color, line.bold)
     y += rh
   scrollbar(x + w, y0 + rh * 1.5, lyReadRows.float32 * rh, lyReadRows, readWrapped.len, readTop)
 
@@ -207,6 +207,7 @@ const HelpLines = [
   "  Enter / o        open in browser (marks read)",
   "  m / Space        toggle read   M  mark all in view read",
   "  r                mark the selected feed and all its headlines read",
+  "  <N>r  :<N>r      mark everything older than N days read (selected feed, folder or ALL)",
   "  s                star          S  starred view",
   "  u                unread only   w  sort by time",
   "  e                hide / show empty feeds and folders",
@@ -216,7 +217,7 @@ const HelpLines = [
   "  R                refresh       + -  font size     ,  settings",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
-  "  :add <url> [folder]   :del   :folder <name>   :import <file.opml>",
+  "  :add <url|website> [folder]   :del   :folder <name>   :import <file.opml>",
   "  :font [name] N   :fulltext on|off   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
@@ -233,6 +234,32 @@ proc drawHelp*(w, h: float32) =
   for i, line in HelpLines:
     let head = line.len > 0 and line[0] != ' '
     text(x + cw, y + rh * float32(i + 1), line, if head: cAccent else: cText, head)
+
+proc drawPicker*(w, h: float32) =
+  ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
+  let cols = clamp(int(w / cw) - 4, 20, 110)
+  let rows = min(picker.len, max(1, int(h / rh) - 6))
+  let top = clamp(pickerSel - rows div 2, 0, max(0, picker.len - rows))
+  let boxW = cw * float32(cols)
+  let boxH = rh * float32(rows + 4)
+  let x = max(0'f32, (w - boxW) / 2)
+  let y = max(0'f32, (h - boxH) / 2)
+  fillRect(x - 2, y - 2, boxW + 4, boxH + 4, cAccent)
+  fillRect(x, y, boxW, boxH, cBar)
+  text(x + cw, y, ("FEEDS ON " & pickerSite).fit(cols - 2), cAccent, true)
+  for r in 0 ..< rows:
+    let p = top + r
+    let feed = picker[p]
+    let ry = y + rh * (float32(r) + 1.5)
+    if p == pickerSel:
+      fillRect(x, ry, boxW, rh, cSel)
+      fillRect(x, ry, 3, rh, cAccent)
+    let name = (if feed.title.len > 0: feed.title elif feed.linkTitle.len > 0: feed.linkTitle else: "(no title)")
+    let nameCols = min(36, cols div 3)
+    text(x + cw, ry, name.fit(nameCols), cBright, p == pickerSel)
+    text(x + cw * float32(nameCols + 2), ry, feed.kind, cDim)
+    text(x + cw * float32(nameCols + 7), ry, feed.url.fit(max(4, cols - nameCols - 8)), cText)
+  text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter add   Esc cancel", cDim)
 
 proc drawStatus*(y, w: float32) =
   fillRect(0, y, w, rh, cBar)
@@ -296,6 +323,7 @@ proc render*() =
     if focus == pRead: focus = pStories
   drawStatus(y1, w)
   if showHelp: drawHelp(w, h)
+  elif picker.len > 0: drawPicker(w, h)
   if not gfxEnd():
     gfxDropTarget()
     invalidate()

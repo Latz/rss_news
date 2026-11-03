@@ -37,6 +37,20 @@ suite "queries":
     let ids = db.searchStories("story")
     check db.storiesByIds(ids).len == 3 and db.storiesByIds([int64(9999)]).len == 0
 
+  test "mark read only what is older, in a feed or a folder":
+    db.exec("UPDATE story SET read = 0")
+    db.markAllRead(a, olderThan = 150)                       # only story 1 (t=100) of feed a
+    check db.stories(unreadOnly = true).mapIt(it.title) == @["story 3", "story 2"]
+    let folder = db.addFolder("old")
+    db.exec("UPDATE feed SET folder_id = " & $folder & " WHERE id = " & $b)
+    db.markAllRead(olderThan = 350, folderId = folder)      # story 3 is in the folder, story 2 is not
+    check db.stories(unreadOnly = true).mapIt(it.title) == @["story 2"]
+    db.exec("UPDATE feed SET folder_id = NULL")
+    db.markAllRead(olderThan = 150)
+    check db.stories(unreadOnly = true).len == 1             # nothing that new is left but story 2
+    db.markAllRead(olderThan = 250)
+    check db.stories(unreadOnly = true).len == 0
+
   test "folder scope and unread sums reach any depth":
     var parent = 0'i64
     var chain: seq[int64]

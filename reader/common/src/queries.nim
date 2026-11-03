@@ -105,9 +105,15 @@ proc setRead*(db: PDb, id: int64, read = true) =
 proc toggleStar*(db: PDb, id: int64) =
   db.exec("UPDATE story SET starred = 1 - starred WHERE id = " & $id)
 
-proc markAllRead*(db: PDb, feedId = 0'i64) =
-  ## feedId 0 = every feed.
-  let st = db.prepare("UPDATE story SET read = 1 WHERE read = 0 AND (?1 = 0 OR feed_id = ?1)")
+proc markAllRead*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64) =
+  ## feedId 0 and folderId 0 = every feed; folderId = that folder and all below it; olderThan (unix time, 0 = no limit):
+  ## only stories published before it.
+  var where = @["read = 0"]
+  if feedId != 0: where.add "feed_id = ?1"
+  if olderThan != 0: where.add "published < ?2"
+  if folderId != 0: where.add "feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
+  let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?3 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
+                      "UPDATE story SET read = 1 WHERE " & where.join(" AND "))
   defer: finalize(st)
-  st.bindInt(1, feedId)
+  st.bindInt(1, feedId); st.bindInt(2, olderThan); st.bindInt(3, folderId)
   discard st.step()

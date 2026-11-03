@@ -1,5 +1,6 @@
 ## Keys and typed characters: normal mode (vim-like, with counts), search and command line.
 from std/unicode import runeLen
+from std/strutils import strip
 import queries
 import win, cmdline
 import state, model, fetching, commands
@@ -118,13 +119,13 @@ proc moveChar*(key: char, count: int): bool =
   else: return false
   true
 
-proc actionChar*(key: char) =
-  ## Everything of normal mode that is not a move.
+proc actionChar*(key: char, count = 0) =
+  ## Everything of normal mode that is not a move (`count` = typed count, 0 = none).
   case key
   of 'o': openSel()
   of 'm': toggleRead()
   of 'M': markViewRead()
-  of 'r': markFeedRead()
+  of 'r': markFeedRead(count)
   of 'u':
     unreadOnly = not unreadOnly
     rebuildView()
@@ -160,7 +161,7 @@ proc normalChar*(ch: int) =
     invalidate()                       # shows the count
     return
   msg = ""
-  if not moveChar(a.key, a.count): actionChar(a.key)
+  if not moveChar(a.key, a.count): actionChar(a.key, a.count)
   invalidate()
 
 proc pushUtf8*(s: var string, ch: int) =
@@ -203,6 +204,13 @@ proc inputChar*(ch: int) =
     else:
       popUtf8(target[])
       if mode == mSearch: searchTyped()
+  of 22:   # Ctrl-V (Shift-Insert comes here too): the clipboard on one line
+    var text = ""
+    for c in fromClipboard():
+      if c in {'\r', '\n', '\t'}: text.add ' '
+      elif c >= ' ': text.add c
+    target[].add text.strip()
+    if mode == mSearch: searchTyped()
   else:
     if ch >= 32:
       pushUtf8(target[], ch)
@@ -254,6 +262,16 @@ proc onKeyDown*(key: Key, letter: char): bool =
   ## Returns true when handled.
   if showHelp:
     showHelp = false
+    invalidate()
+    return true
+  if picker.len > 0:
+    case key
+    of kLetter: return false   # j / k / q come as characters
+    of kDown: pickerMove(1)
+    of kUp: pickerMove(-1)
+    of kEnter: pickerChoose()
+    of kEsc: pickerClose()
+    else: discard
     invalidate()
     return true
   if mode != mNormal: return false

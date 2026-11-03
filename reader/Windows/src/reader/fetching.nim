@@ -3,6 +3,7 @@ import std/[times, sets]
 import feedlink
 from feedbackend import fmBuiltin, dsRemote
 import queries, refresh, feedsfile
+from sqlite import exec
 import ../../../../reader2/Windows/src/reader2/[daemonfeed, settings, settingsdlg]
 import win, prefs
 import state, model
@@ -102,6 +103,10 @@ proc collectLink*() =
         reloadCounts()
         writeFeedsFile()
     if event.modeChanged and event.mode == fmBuiltin: startRefreshNow(manual = false)   # the own fetching takes over
+    elif event.modeChanged:
+      # the daemon fetches now and reports no per-feed errors: those of the own last fetch are stale
+      db.exec("UPDATE feed SET error = '' WHERE error != ''")
+      reloadCounts()
     if event.newData:
       var added = 0
       if daemon.setting == dsRemote: added = db.storeArticles(event.articles)

@@ -10,7 +10,64 @@ const
   MinChars* = 200   # less than this is a teaser or a JavaScript page: the feed text is shown instead
   Dropped = ["script", "style", "noscript", "template", "svg", "nav", "header", "footer", "aside", "form", "button",
              "figure", "select", "iframe"]
-  BlockTags = ["p", "div", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr", "section", "ul", "ol"]
+  BlockTags = ["p", "div", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr", "section", "ul", "ol", "hr"]
+  Bullet* = "• "        ## starts a paragraph that is an item of an unordered list (an ordered one starts with "1. ")
+  QuoteMark* = "> "     ## starts a paragraph inside a <blockquote>
+  Rule* = "———"         ## a paragraph that stands for <hr>
+  # inline styles in extractText's paragraphs: control characters (kept by sanitizeToPlainText) where the tags were
+  BoldOn* = '\x11'
+  BoldOff* = '\x12'
+  ItalicOn* = '\x13'
+  ItalicOff* = '\x14'
+  UnderlineOn* = '\x15'
+  UnderlineOff* = '\x16'
+  StrikeOn* = '\x17'
+  StrikeOff* = '\x18'
+  CodeOn* = '\x19'
+  CodeOff* = '\x1A'
+  LinkOn* = '\x1B'
+  LinkOff* = '\x1C'
+  StyleMarks* = {'\x11' .. '\x1C'}
+  HeadingMark* = '\x1D'   ## starts a paragraph that is a heading (<h1>-<h6>)
+  PreMark* = '\x1F'       ## starts a <pre> paragraph and each of its lines (kept as they are, not wrapped)
+  InlineStyles = [("b", BoldOn), ("strong", BoldOn), ("i", ItalicOn), ("em", ItalicOn), ("u", UnderlineOn),
+                  ("s", StrikeOn), ("del", StrikeOn), ("strike", StrikeOn), ("code", CodeOn), ("kbd", CodeOn),
+                  ("samp", CodeOn), ("a", LinkOn)]
+  Headings = ["h1", "h2", "h3", "h4", "h5", "h6"]
+
+proc plainText*(text: string): string =
+  ## extractText's text without the style and heading marks, the lines of a <pre> on lines of their own (for a display
+  ## that shows no styles).
+  for c in text:
+    if c == PreMark:
+      if result.len > 0 and result[^1] != '\n': result.add '\n'
+    elif c notin StyleMarks and c != HeadingMark: result.add c
+
+proc markStyles(chunk, lower: string): string =
+  ## `chunk` with each <b>/<strong>, <i>/<em>, <u> tag (and its end tag) replaced by its style mark.
+  var at = 0
+  while at < chunk.len:
+    let lt = chunk.find('<', at)
+    if lt < 0:
+      result.add chunk[at .. ^1]
+      break
+    result.add chunk[at ..< lt]
+    var nameStart = lt + 1
+    let closing = nameStart < chunk.len and chunk[nameStart] == '/'
+    if closing: inc nameStart
+    var nameEnd = nameStart
+    while nameEnd < chunk.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+    let name = lower[nameStart ..< nameEnd]
+    var mark = '\0'
+    for (tag, on) in InlineStyles:
+      if name == tag: mark = (if closing: char(ord(on) + 1) else: on)
+    let gt = chunk.find('>', nameEnd)
+    if mark == '\0' or gt < 0:
+      result.add '<'
+      at = lt + 1
+    else:
+      result.add mark
+      at = gt + 1
 
 proc pageCharset(contentType, html: string): string =
   ## Content-Type header or BOM first, else <meta charset=...> / <meta http-equiv ... charset=...> in the head.
@@ -198,19 +255,29 @@ proc extractPart(part, lower: var string, pageUrl: string, images: seq[string]):
   var placed: seq[string]
   var blockStart = 0
   var at = 0
+  # the block structure as plain text: list items get "1. " / Bullet, quoted paragraphs QuoteMark, <hr> a Rule
+  var lists: seq[int]       # open lists, innermost last: the next number of an <ol>, -1 for a <ul>
+  var quotes = 0            # open <blockquote>s
+  var itemMark = ""         # the mark of an <li> just opened, for its first text (which may sit in a <p> inside it)
+  var blockOpen = ""        # the tag that opened the current block ("" after a closing tag)
   while at <= part.len:
     var isBreak = at == part.len
+    var tag = ""
+    var closing = false
     if not isBreak and part[at] == '<':
       var nameStart = at + 1
-      if nameStart < part.len and part[nameStart] == '/': inc nameStart
+      closing = nameStart < part.len and part[nameStart] == '/'
+      if closing: inc nameStart
       var nameEnd = nameStart
       while nameEnd < part.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
-      isBreak = lower[nameStart ..< nameEnd] in BlockTags
+      tag = lower[nameStart ..< nameEnd]
+      isBreak = tag in BlockTags
     if isBreak:
       let chunk = part[blockStart ..< at]
-      let text = sanitizeToPlainText(chunk)
-      if text.len > 0 and linkTextLen(chunk, lower[blockStart ..< at]) * 10 <= text.len * 6:   # at most 60 % link text
-        paragraphs.add text
+      let text = sanitizeToPlainText(markStyles(chunk, lower[blockStart ..< at]))
+      if plainText(text).len > 0 and linkTextLen(chunk, lower[blockStart ..< at]) * 10 <= text.len * 6:   # at most 60 % link text
+        paragraphs.add (if quotes > 0: QuoteMark else: "") & itemMark & (if blockOpen in Headings: $HeadingMark else: "") & text
+        itemMark = ""
         textChars += text.len
       if images.len > 0:
         var found: seq[string]
@@ -220,6 +287,41 @@ proc extractPart(part, lower: var string, pageUrl: string, images: seq[string]):
             if imageKey(wanted) == imageKey(url) and wanted notin placed:
               placed.add wanted
               paragraphs.add ImageMarker & wanted
+      case tag
+      of "ol", "ul":
+        if not closing: lists.add(if tag == "ol": 1 else: -1)
+        elif lists.len > 0: lists.setLen(lists.len - 1)
+      of "li":
+        if not closing:
+          itemMark = repeat("  ", max(0, lists.len - 1))   # nested lists are indented
+          if lists.len > 0 and lists[^1] > 0:
+            itemMark.add $lists[^1] & ". "
+            inc lists[^1]
+          else: itemMark.add Bullet
+        else: itemMark = ""   # an item without text: its mark does not go to the next paragraph
+      of "blockquote": quotes = max(0, quotes + (if closing: -1 else: 1))
+      of "hr":
+        if paragraphs.len > 0: paragraphs.add Rule
+      of "pre":
+        if not closing:   # the whole element as one paragraph, with its spaces and lines
+          let stop = elementEnd(lower, "pre", at)
+          let gt = part.find('>', at)
+          let inner = part[(if gt < 0 or gt >= stop: stop else: gt + 1) ..< stop]
+          var lines = htmlToText(inner).replace("\r", "").replace("\t", "    ").split('\n')
+          for line in lines.mitems: line = line.strip(leading = false)
+          while lines.len > 0 and lines[0].strip().len == 0: lines.delete(0)
+          while lines.len > 0 and lines[^1].strip().len == 0: lines.setLen(lines.len - 1)
+          if lines.len > 0:
+            var pre = ""
+            for line in lines: pre.add PreMark & line.replace(PreMark, ' ')
+            paragraphs.add pre
+            for line in lines: textChars += line.len
+          blockStart = stop
+          blockOpen = ""
+          at = stop
+          continue
+      else: discard
+      blockOpen = if closing: "" else: tag
       blockStart = at
     inc at
   if textChars < MinChars: return ""

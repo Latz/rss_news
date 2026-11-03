@@ -1,6 +1,7 @@
 ## The `:` commands.
 import std/strutils
 import feedcore/[fetcher, feedrules]
+import feedseeker
 import feedlink
 import store, queries, opml
 import ../../../../reader2/Windows/src/reader2/daemonfeed
@@ -13,37 +14,78 @@ proc selectedFolder*(): int64 =
   let row = nav[navSel]
   if row.kind in {nkFolder, nkFeed}: row.folderId else: 0
 
+proc known(url: string): bool =
+  let key = url.toLowerAscii().strip(chars = {'/'})
+  for f in feedList:
+    if f.url.toLowerAscii().strip(chars = {'/'}) == key: return true
+
+proc addCheckedFeed*(url, title: string) =
+  ## Subscribes a feed that was already found to be one, into :add's folder (by name, else the one selected then).
+  var folder = seekInto
+  if seekFolder.len > 0:
+    folder = 0
+    for f in folderList:
+      if cmpIgnoreCase(f.name, seekFolder) == 0: folder = f.id
+    if folder == 0: folder = db.addFolder(seekFolder)
+  let name = title.splitWhitespace().join(" ")
+  let rows = cleanFeedRows(@[FeedRow(url: url, name: name, enabled: true)])   # fills a missing name from the host
+  if rows.len == 0: return
+  discard db.addFeed(rows[0].url, rows[0].name, folder)
+  reloadCounts()
+  writeFeedsFile()
+  linkAddFeed(rows[0].url, name)
+  if linkBuiltinActive(): startRefreshNow()
+  msg = "feed added: " & rows[0].name
+
 proc addFeedCmd*(args: seq[string]) =
+  ## A feed address is added as it is; for a web page the site's feeds are looked for in the background (collectSeek).
   if args.len == 0:
-    msg = "usage: :add <url> [folder]"
+    msg = "usage: :add <url|website> [folder]"
     return
-  let rows = cleanFeedRows(@[FeedRow(url: args[0], enabled: true)])
+  let rows = cleanFeedRows(@[FeedRow(url: normalizeSite(args[0]), enabled: true)])
   if rows.len == 0:
     msg = "not a valid http(s) address"
     return
-  for f in feedList:
-    if f.url == rows[0].url:
-      msg = "already in the list"
-      return
-  let outcome = checkFeed(rows[0].url, 10, "reader/0.1", "")   # blocks up to 10 s, like reader2's "Add feed"
-  let problem = feedCheckMessage(outcome.status)
-  if problem.len > 0:
-    msg = problem
+  if known(rows[0].url):
+    msg = "already in the list"
     return
-  var folder = selectedFolder()
-  if args.len > 1:
-    let name = args[1 .. ^1].join(" ")
-    folder = 0
-    for f in folderList:
-      if cmpIgnoreCase(f.name, name) == 0: folder = f.id
-    if folder == 0: folder = db.addFolder(name)
-  let title = outcome.title.splitWhitespace().join(" ")
-  discard db.addFeed(rows[0].url, (if title.len > 0: title else: rows[0].name), folder)
-  reloadCounts()
-  writeFeedsFile()
-  linkAddFeed(rows[0].url, title)
-  if linkBuiltinActive(): startRefreshNow()
-  msg = "feed added: " & (if title.len > 0: title else: rows[0].url)
+  seekFolder = if args.len > 1: args[1 .. ^1].join(" ") else: ""
+  seekInto = selectedFolder()
+  if not startSeek(rows[0].url, SeekOptions(userAgent: "reader/0.1"), wakeContext, int(hwnd)):
+    msg = "still looking for feeds on the last site"
+    return
+  msg = "looking for feeds on " & rows[0].url & " ..."
+
+proc collectSeek*() =
+  ## The search started by :add finished: one new feed is added, several open the picker.
+  let (ready, found) = pollSeek()
+  if not ready: return
+  var fresh: seq[FoundFeed]
+  for feed in found.feeds:
+    if not known(feed.url): fresh.add feed
+  if fresh.len == 1:
+    addCheckedFeed(fresh[0].url, fresh[0].title)
+  elif fresh.len > 1:
+    picker = fresh
+    pickerSel = 0
+    pickerSite = found.site
+    msg = $fresh.len & " feeds on " & found.site
+  elif found.feeds.len > 0: msg = "the feeds of " & found.site & " are already in the list"
+  elif found.error.len > 0: msg = found.site & ": " & found.error
+  elif found.challenged: msg = "no feed found on " & found.site & " (its bot protection got in the way)"
+  else: msg = "no feed found on " & found.site
+
+proc pickerMove*(delta: int) = pickerSel = clamp(pickerSel + delta, 0, picker.high)
+
+proc pickerClose*() =
+  picker.setLen(0)
+  pickerSel = 0
+
+proc pickerChoose*() =
+  if pickerSel in 0 ..< picker.len:
+    let feed = picker[pickerSel]
+    pickerClose()
+    addCheckedFeed(feed.url, feed.title)
 
 proc storyCount*(feedId: int64): int =
   let st = db.prepare("SELECT count(*) FROM story WHERE feed_id = ?1")
@@ -142,4 +184,9 @@ proc runCmd*(line: string) =
   of "refresh": refreshNow()
   of "settings": openSettings()
   of "help": showHelp = true
-  else: msg = "unknown command: " & name
+  of "r": markFeedRead()
+  else:
+    # :7r = the key `7r`: older than 7 days read
+    if name.len > 1 and name[^1] == 'r' and name[0 ..< ^1].allCharsInSet(Digits):
+      markFeedRead(try: parseInt(name[0 ..< ^1]) except ValueError: 0)
+    else: msg = "unknown command: " & name

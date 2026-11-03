@@ -51,6 +51,7 @@ proc collectEvents() =
   if refreshing: collectRefresh()
   elif linkBuiltinActive() and epochTime() - lastRefresh > AutoRefreshSec: startRefreshNow(manual = false)
   collectTexts()
+  collectSeek()
   syncRead()
 
 proc appRender*() =
@@ -65,6 +66,14 @@ proc appChar*(ch: int) =
     if ch in [27, ord('q'), ord('?')]:
       showHelp = false
       invalidate()
+    return
+  if picker.len > 0:   # Enter, Esc and the arrows come through onKeyDown
+    case chr(ch)
+    of 'j': pickerMove(1)
+    of 'k': pickerMove(-1)
+    of 'q': pickerClose()
+    else: discard
+    invalidate()
     return
   if mode != mNormal: inputChar(ch)
   elif deleting.kind != nkAll:

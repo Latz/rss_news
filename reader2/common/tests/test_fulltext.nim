@@ -27,6 +27,34 @@ suite "extractText":
     let t = extractText("<html><head><meta charset=\"iso-8859-1\"></head><body><p>Gr\xFC\xDFe " & Para & Para & Para & "</p></body></html>", "text/html")
     check "Grüße" in t
 
+  test "lists, quotes and rules keep their marks":
+    let html = "<article><p>" & Para & "</p><ol><li>first item</li><li><p>second item</p><ul><li>nested</li></ul></li></ol>" &
+      "<ul><li></li></ul><p>" & Para & "</p><hr><blockquote><p>quoted</p></blockquote><ul><li>dot</li></ul></article>"
+    let t = extractText(html, "").split("\n\n")
+    check t[1 .. 3] == @["1. first item", "2. second item", "  " & Bullet & "nested"]
+    check not t[4].startsWith(Bullet)                     # an empty item's mark goes nowhere
+    check t[5 .. 7] == @[Rule, QuoteMark & "quoted", Bullet & "dot"]
+
+  test "bold, italic and underline become style marks; other tags and lookalikes do not":
+    let html = "<article><p>" & Para & Para & "</p><p>a <b>b</b> <STRONG class=x>s</STRONG> <em>e</em> <i>i</i> <u>u</u> " &
+      "<br2>x</br2> <bdi>d</bdi> 1 < 2</p><p><b></b></p></article>"
+    let t = extractText(html, "").split("\n\n")
+    check t.len == 2
+    check t[1] == "a " & BoldOn & "b" & BoldOff & " " & BoldOn & "s" & BoldOff & " " & ItalicOn & "e" & ItalicOff & " " &
+                  ItalicOn & "i" & ItalicOff & " " & UnderlineOn & "u" & UnderlineOff & " x d 1 < 2"
+    check plainText(t[1]) == "a b s e i u x d 1 < 2"
+
+  test "strike, code, links, headings and <pre>":
+    let html = "<article><p>" & Para & Para & "</p><h2 id=x>Head <code>line</code></h2><p><del>old</del> " &
+      "<a href=\"/x\">link</a> <kbd>K</kbd></p><pre class=\"code\"><code>\n  if a &lt; b:\n\t<span>x</span> = 1\n\n</code></pre>" &
+      "<p>after</p></article>"
+    let t = extractText(html, "").split("\n\n")
+    check t[1] == $HeadingMark & "Head " & CodeOn & "line" & CodeOff
+    check t[2] == StrikeOn & "old" & StrikeOff & " " & LinkOn & "link" & LinkOff & " " & CodeOn & "K" & CodeOff
+    check t[3] == PreMark & "  if a < b:" & PreMark & "    x = 1"
+    check t[4] == "after"                                  # the scan goes on after </pre>; no heading mark leaks
+    check plainText(t[3]) == "  if a < b:\n    x = 1" and plainText(t[1]) == "Head line"
+
   test "too little text gives nothing":
     check extractText("<article><p>Please enable JavaScript.</p></article>", "") == ""
 

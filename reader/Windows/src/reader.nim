@@ -99,6 +99,9 @@ proc wndProc(h: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.
     invalidate()
     return 0
   of WM_KEYDOWN:
+    if wParam.int == VK_INSERT.int and (GetKeyState(VK_SHIFT) and 0x8000) != 0:
+      appChar(22)   # Shift-Insert pastes like Ctrl-V
+      return 0
     let k = keyOf(wParam.int)
     if k != kNone and appKey(k, if k == kLetter: char(wParam.int) else: '\0'): return 0
   of WM_CHAR:

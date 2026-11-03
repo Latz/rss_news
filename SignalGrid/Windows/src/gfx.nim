@@ -64,7 +64,7 @@ proc release(o: var ComPtr) =
     o = nil
 
 var
-  fact, dwf, rt, brush, fmt, fmtB: ComPtr
+  fact, dwf, rt, brush, fmt, fmtB, fmtI, fmtBI: ComPtr
   wnd: pointer
   cw*, rh*, tOff*: float32      ## cell width, row height, text y-offset inside a row
   fontName: string
@@ -81,13 +81,13 @@ proc fontExists(name: string): bool =
   release coll
   extent != 0
 
-proc mkFormat(name: string, bold: bool, px: float32): ComPtr =
+proc mkFormat(name: string, bold: bool, px: float32, italic = false): ComPtr =
   var w = toW(name)
   var loc = toW("en-us")
   var f: ComPtr
   if slot(dwf, 15, proc(s: ComPtr, fam: ptr uint16, c: pointer, wt, st, sr: uint32, sz: float32,
                          loc: ptr uint16, o: ptr ComPtr): int32 {.stdcall.})(
-        dwf, addr w[0], nil, if bold: 700'u32 else: 400'u32, 0, 5, px, addr loc[0], addr f) < 0:
+        dwf, addr w[0], nil, if bold: 700'u32 else: 400'u32, if italic: 2'u32 else: 0'u32, 5, px, addr loc[0], addr f) < 0:
     return nil
   discard slot(f, 5, proc(s: ComPtr, m: uint32): int32 {.stdcall.})(f, 1)   # no wrap
   f
@@ -111,6 +111,8 @@ proc gfxFont*(name: string, px: float32) =
   clearLayouts()
   release fmt
   release fmtB
+  release fmtI
+  release fmtBI
   var use = "Consolas"
   for cand in [name, "Cascadia Mono", "JetBrains Mono", "Consolas"]:
     if cand.len > 0 and fontExists(cand):
@@ -120,6 +122,8 @@ proc gfxFont*(name: string, px: float32) =
   fontPx = px
   fmt = mkFormat(use, false, px)
   fmtB = mkFormat(use, true, px)
+  fmtI = mkFormat(use, false, px, italic = true)
+  fmtBI = mkFormat(use, true, px, italic = true)
   let metrics = measure(fmt, "MMMMMMMMMMMMMMMMMMMM")
   cw = if metrics.width > 1: metrics.width / 20 else: px * 0.55
   let lineHeight = if metrics.height > 1: metrics.height else: px * 1.3
@@ -211,23 +215,23 @@ proc utf16Of(s: string, buf: var array[700, uint16]): int =
       buf[result] = uint16(codepoint)
       inc result
 
-proc layoutFor(s: string, bold: bool): ComPtr =
+proc layoutFor(s: string, bold: bool, italic = false): ComPtr =
   ## DrawText builds a DirectWrite layout on every call (the dominant per-frame
-  ## cost); layouts are immutable, so cache them by (weight, string).
-  let key = (if bold: "B" else: "R") & s
+  ## cost); layouts are immutable, so cache them by (weight, style, string).
+  let key = (if bold: "B" else: "R") & (if italic: "I" else: "") & ":" & s
   result = layouts.getOrDefault(key, nil)
   if result != nil: return
   if layouts.len >= 4000: clearLayouts()
   var buf: array[700, uint16]
   let n = utf16Of(s, buf)
   if slot(dwf, 18, proc(s: ComPtr, t: ptr uint16, n: uint32, f: ComPtr, maxWidth, maxHeight: float32, o: ptr ComPtr): int32 {.stdcall.})(
-       dwf, addr buf[0], uint32(n), if bold: fmtB else: fmt, 4000, rh, addr result) >= 0:
+       dwf, addr buf[0], uint32(n), (if italic: (if bold: fmtBI else: fmtI) elif bold: fmtB else: fmt), 4000, rh, addr result) >= 0:
     layouts[key] = result
 
-proc text*(x, y: float32, s: string, color: Color, bold = false) =
+proc text*(x, y: float32, s: string, color: Color, bold = false, italic = false) =
   ## `y` is the top of the row; the text is vertically centred inside `rh`.
   if s.len == 0: return
-  let lay = layoutFor(s, bold)
+  let lay = layoutFor(s, bold, italic)
   if lay == nil: return
   setBrush(color)
   let o = Ptf(x: x, y: y + tOff)

@@ -7,6 +7,7 @@ import winim/lean
 include ../src/reader/app
 import queries, fulltext
 import ../src/reader/[cmdline, readtext]
+import feedseeker
 import ../../../reader2/Windows/src/reader2/settings
 
 let dir = getTempDir() / ("reader_app_" & $getCurrentProcessId())
@@ -341,6 +342,17 @@ suite "app: hiding what is read":
     check testDb.stories(feedId = feedB, unreadOnly = true).len == 0
     check testDb.stories(feedId = feedA, unreadOnly = true).len == 3   # other feeds untouched
 
+  test "3r on ALL marks only what is older than 3 days read":
+    testDb.exec("UPDATE story SET published = " & $nowUnix() & " WHERE title = 'cherry tart'")
+    defer: testDb.exec("UPDATE story SET published = 1002 WHERE title = 'cherry tart'")
+    check nav[navSel].kind == nkAll
+    keys "3r"
+    check msg == "marked read: older than 3 day(s)"
+    check testDb.stories(unreadOnly = true).mapIt(it.title) == @["cherry tart"] and nav[0].unread == 1
+    testDb.exec("UPDATE story SET read = 0")
+    keys ":3r"; appChar(13)                                   # the same as a command
+    check msg == "marked read: older than 3 day(s)" and testDb.stories(unreadOnly = true).len == 1
+
 suite "app: commands":
   setup: reset()
 
@@ -375,6 +387,72 @@ suite "app: commands":
   test ":del on ALL asks to select a feed":
     keys ":del"; appChar(13)
     check deleting.kind == nkAll and "select a feed" in msg
+
+  test "list items wrap under their text, without blank lines between them":
+    check listHang("1. x") == 3 and listHang("  " & Bullet & "x") == 4 and listHang(QuoteMark & "x") == 2
+    check listHang("1999. no") == 0 and listHang("plain") == 0
+    let saved = body
+    body = StoryBody(title: "T", text: "intro\n\n1. one two three four five six\n\n2. seven")
+    buildReadLines(12)
+    let lines = readWrapped.mapIt(it.text)
+    let at = lines.find("1. one two")
+    check at > 0 and lines[at + 1 .. at + 3] == @["   three four", "   five six", "2. seven"]
+    body = saved
+
+  test "styled text wraps by its visible width and reopens open styles on the next line":
+    let b = $BoldOn
+    let i = $ItalicOn
+    check wrapStyled("plain words only", 6) == @["plain", "words", "only"]
+    check wrapStyled("aa " & b & "bbb cc" & $BoldOff & " dd", 6) == @["aa " & b & "bbb", b & "cc" & $BoldOff & " dd"]
+    check wrapStyled(i & "x " & $ItalicOff & "y", 3) == @[i & "x " & $ItalicOff & "y"]   # marks take no column
+    check wrapStyled(b & "abcdefg", 3) == @[b & "abc", b & "def", b & "g"]                # a long word is cut
+
+  test "a heading is bright and bold, <pre> lines stay as they are and are cut, not wrapped":
+    check wrapStyled("aa " & $CodeOn & "bbb cc" & $CodeOff, 6) == @["aa " & $CodeOn & "bbb", $CodeOn & "cc" & $CodeOff]
+    let saved = body
+    body = StoryBody(title: "T", text: $HeadingMark & "Head" & "\n\n" & PreMark & "if x:" & PreMark & "    a very long line\n\nend")
+    buildReadLines(12)
+    let rows = readWrapped
+    let at = rows.mapIt(it.text).find("Head")
+    check at > 0 and rows[at].bold and rows[at].color == cBright
+    check rows[at + 2].text == "  if x:" and rows[at + 3].text.startsWith("      a ver") and rows[at + 3].color == cWarn
+    check rows[at + 3].text.len <= 14             # cut to 12 columns (an ellipsis is 3 bytes)
+    check rows[at + 4].text == "" and rows[at + 5].text == "end"
+    body = saved
+
+  test "Ctrl-V pastes the clipboard into the command line, on one line":
+    toClipboard("https://x.example/feed\r\n")
+    keys ":add "; appChar(22)
+    check cmdBuf == "add https://x.example/feed"
+    appChar(27)
+    check mode == mNormal
+
+  test ":add checks the address before it searches":
+    keys ":add"; appChar(13)
+    check "usage" in msg
+    keys ":add mailto:x@y.z"; appChar(13)
+    check msg == "not a valid http(s) address"
+    keys ":add https://a.example/rss/"; appChar(13)
+    check msg == "already in the list" and not seekBusy()
+
+  test "the picker: j/k and arrows choose, Esc cancels, Enter adds the chosen feed into :add's folder":
+    let before = feedList.len
+    picker = @[FoundFeed(url: "https://c.example/rss", title: "Gamma", kind: "rss"),
+               FoundFeed(url: "https://d.example/atom", linkTitle: "Delta link", kind: "atom")]
+    pickerSite = "https://c.example"
+    seekFolder = "Found"; seekInto = 0
+    keys "j"; check pickerSel == 1
+    keys "j"; check pickerSel == 1                       # clamped at the end
+    discard appKey(kUp, '\0'); check pickerSel == 0
+    discard appKey(kEsc, '\0')
+    check picker.len == 0 and feedList.len == before
+    picker = @[FoundFeed(url: "https://c.example/rss", title: "Gamma", kind: "rss"),
+               FoundFeed(url: "https://d.example/atom", linkTitle: "Delta link", kind: "atom")]
+    keys "j"
+    check appKey(kEnter, '\0')
+    check picker.len == 0 and feedList.len == before + 1 and msg == "feed added: d.example"   # no feed title: the host
+    check feedList.anyIt(it.url == "https://d.example/atom") and folderList.anyIt(it.name == "Found")
+    seekFolder = ""
 
 suite "app: settings.json and feeds.json":
   # The file events themselves (ReadDirectoryChangesW) are covered by the smoke test; here the reaction to the text.

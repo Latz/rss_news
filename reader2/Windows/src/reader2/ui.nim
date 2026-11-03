@@ -694,7 +694,7 @@ proc drawRead(r: Reader, x, w, h: float32, back = false) =
       meta.add "  ·  " & fromUnix(s.published).local.format("yyyy-MM-dd HH:mm") & "  ·  " & $max(words div 220, 1) & " min"
       if host.len > 0: meta.add "  ·  " & host
       help(meta, w - 40)
-      let shown = cutUtf8(content, MaxReadBytes)
+      let shown = plainText(cutUtf8(content, MaxReadBytes))   # reader2 shows no inline styles
       var drawn: seq[Texture]
       if r.look.showImages:   # pictures without a place in the text (above the text block, or the feed text is shown) first
         for url in r.images:

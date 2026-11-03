@@ -212,12 +212,22 @@ proc markViewRead*() =
   reloadCounts()
   msg = "marked " & $view.len & " read"
 
-proc markFeedRead*() =
-  ## The selected feed and every headline in it (also those beyond the list limit).
-  if nav[navSel].kind != nkFeed:
+proc markFeedRead*(days = 0) =
+  ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7r`): only what is
+  ## older than that, in the selected feed, folder or ALL.
+  let row = nav[navSel]
+  if days > 0:
+    if row.kind notin {nkAll, nkFolder, nkFeed}:
+      msg = "select a feed or folder"
+      return
+    db.markAllRead(feedId = (if row.kind == nkFeed: row.id else: 0), olderThan = nowUnix() - int64(days) * 86400,
+                   folderId = (if row.kind == nkFolder: row.id else: 0))
+    msg = "marked read: older than " & $days & " day(s)"
+  elif row.kind != nkFeed:
     msg = "select a feed"
     return
-  db.markAllRead(nav[navSel].id)
+  else:
+    db.markAllRead(row.id)
+    msg = "feed marked read"
   reloadCounts()
   rebuildView()
-  msg = "feed marked read"

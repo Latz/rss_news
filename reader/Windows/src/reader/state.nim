@@ -5,6 +5,7 @@ import store, queries, grid, feedsfile
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
 import cmdline, prefs
+from feedseeker import FoundFeed
 
 const
   AppId* = "reader"                # feeddaemon app id
@@ -123,6 +124,11 @@ var
   lyTitleRoom* = 0                # headline width in characters (decides one or two lines when wrapping)
   hoverRow* = -1
   deleting*: NavRow               # :del waits for `y`: the feed or folder to delete (kind nkAll = nothing asked)
+  picker*: seq[FoundFeed]         # :add found several feeds on a site: the choice (empty = closed)
+  pickerSel* = 0
+  pickerSite* = ""
+  seekFolder* = ""                # :add's folder name, applied once the search is done
+  seekInto* = 0'i64               # the folder selected when :add was typed
 
 # ---------------------------------------------------------------- helpers
 proc nowUnix*(): int64 = getTime().toUnix
