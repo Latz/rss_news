@@ -40,6 +40,8 @@ var
   embedKeys: seq[string]             # headlineKey of each article in the running embedding request
   clicks: seq[ClickEntry]            # reader's recent clicks, newest first
   signals: seq[SignalEntry]          # explicit feedback: saved / dismissed stories, newest first
+  ratings: seq[RatingSample]         # the AI's past ratings (ratings.json), newest first: what predictBase learns from
+  ratingModel: RatingModel           # trained from `ratings`, retrained only when they change
   tabs: seq[string]                  # category tabs: the reader's preferred ones, then the AI's (categories.nim)
   autoTabOrder: seq[string]          # the AI's part of `tabs`, remembered in categories.json
   topicHints: TopicHints             # topics learned from the reader's behaviour (topics.json)
@@ -82,7 +84,11 @@ proc refreshTabs() =
 
 proc refreshLocalRanking() =
   ## Unrated stories are ordered by what the reader reads / hides and by what the AI rated highly before.
-  setLocalRanking(buildInterest(clicks, signals), trainRatingModel(board))
+  if recordRatings(ratings, board):
+    ratingModel = trainRatingModel(ratings)
+    try: saveRatings(ratings)
+    except CatchableError: discard   # only a cache of what the board showed: rebuilt as the AI rates
+  setLocalRanking(buildInterest(clicks, signals), ratingModel)
 
 proc refreshUi() =
   let held = recomputeHeld   # tabs, ranking and board each recompute the view: once, at the end, is enough
@@ -551,6 +557,9 @@ proc runApp*(ops: AppOps) =
   clicks = loadClicks()
   pumpFrame()
   signals = loadSignals()
+  pumpFrame()
+  ratings = loadRatings()
+  ratingModel = trainRatingModel(ratings)
   pumpFrame()
   autoTabOrder = loadTabs()
   pumpFrame()

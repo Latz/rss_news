@@ -1324,12 +1324,24 @@ suite "local ranking":
     check model.samples == 20 and abs(model.mean - 5.0) < 1e-9
     check predictBase(model, story("Etwas ganz anderes", "Tagesschau")) > predictBase(model, story("Etwas ganz anderes", "Boulevard"))
     check predictBase(model, story("Krise im Land", "Unbekannt")) > predictBase(model, story("Promi Nachrichten", "Unbekannt"))
-    check predictBase(model, story("Etwas ganz anderes", "Neue Quelle")) == model.mean      # unknown source and words
+    check predictBase(model, story("Etwas ganz anderes", "Neue Quelle")) == DefaultBase     # unknown source and words: centred
     check predictBase(model, story("x", "Tagesschau")) < 8.0                                   # shrunk towards the mean
     check predictBase(trainRatingModel(board[0 ..< 5]), story("x", "Tagesschau")) == DefaultBase   # untrained
     var withAds = board
     withAds.add(rated("Anzeige", "Werbung", 1)); withAds[^1].contentType = "sponsored"
     check trainRatingModel(withAds).samples == 20                                              # ads are no training data
+    # the rating history: outlives the board, so the model survives switching the AI off
+    var history: seq[RatingSample]
+    check recordRatings(history, withAds) and history.len == 20                                # no ads, no unrated
+    check not recordRatings(history, withAds)                                                 # nothing new
+    check trainRatingModel(history).wordOffset == model.wordOffset
+    let path = getTempDir() / "nb_ratings_test.json"
+    saveRatings(history, path)
+    check loadRatings(path) == history and loadRatings(path & ".missing").len == 0
+    removeFile(path)
+    var many: seq[Headline]
+    for i in 0 ..< MaxStoredRatings + 5: many.add(rated("Meldung " & $i, "Zeit", 5))
+    check recordRatings(history, many) and history.len == MaxStoredRatings and history[0].title == "Meldung 0"
   test "selectView: unrated stories follow the profile and the model, rated ones do not":
     let week = 7 * 24 * 3600
     var clicks: seq[ClickEntry]

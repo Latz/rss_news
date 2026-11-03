@@ -73,14 +73,26 @@ type Fingerprint* = object
 
 proc normalizedWords*(text: string): seq[string] =
   ## Lower-cased words (letters and digits only), stopwords and 1-letter words dropped.
+  ## Byte loop with an ASCII fast path: lower-casing the whole text and a string per rune made this the
+  ## cost of training the rating model (3,000 titles: ~150 ms on the UI thread).
   var currentWord = ""
-  proc flush(words: var seq[string], word: var string) =
-    if word.len > 1 and word notin Stopwords: words.add(word)
-    word = ""
-  for rune in text.toLower().runes:
-    if rune.isAlpha() or (rune.int < 128 and char(rune.int) in Digits): currentWord.add(rune.toUTF8())
-    else: flush(result, currentWord)
-  flush(result, currentWord)
+  template flush() =
+    if currentWord.len > 1 and currentWord notin Stopwords: result.add(currentWord)
+    currentWord.setLen(0)
+  var pos = 0
+  while pos < text.len:
+    let c = text[pos]
+    if c.ord < 128:
+      if c in {'A'..'Z'}: currentWord.add(char(c.ord + 32))
+      elif c in {'a'..'z'} or c in Digits: currentWord.add(c)
+      else: flush()
+      inc pos
+    else:
+      var rune: Rune
+      fastRuneAt(text, pos, rune, true)
+      let lower = rune.toLower()
+      if lower.isAlpha(): currentWord.add(lower) else: flush()
+  flush()
 
 proc fingerprint*(h: Headline): Fingerprint =
   let titleWords = normalizedWords(h.title)

@@ -7,7 +7,7 @@
 ## Both are pure and rebuilt in memory from data the app keeps anyway (clicks.json, signals.json, the
 ## article cache); nothing new is stored. layout.selectView combines them with the mention x freshness score.
 
-import std/[tables, times, math, sets]
+import std/[tables, times, math]
 import ./model, ./dedup, ./store
 
 const
@@ -71,33 +71,43 @@ proc interestBonus*(profile: InterestProfile, headline: Headline): int =
 proc trainRatingModel*(board: seq[Headline]): RatingModel =
   ## From the stories the AI rated (raw score 1..10): mean, and per source / per title word the shrunk
   ## mean deviation from it. Fewer than MinTrainSamples stories: an empty model (predictBase = DefaultBase).
-  var rated: seq[Headline]
+  template isTrainable(headline: Headline): bool =
+    headline.aiDone and headline.score > 0 and headline.contentType != "sponsored"
   for headline in board:
-    if headline.aiDone and headline.score > 0 and headline.contentType != "sponsored": rated.add(headline)
-  if rated.len < MinTrainSamples: return
-  result.samples = rated.len
-  for headline in rated: result.mean += headline.score.float
-  result.mean /= rated.len.float
-  var sourceSum = initTable[string, float]()
-  var sourceCount = initTable[string, int]()
-  var wordSum = initTable[string, float]()
-  var wordCount = initTable[string, int]()
-  for headline in rated:
+    if headline.isTrainable: result.samples += 1; result.mean += headline.score.float
+  if result.samples < MinTrainSamples: return RatingModel()
+  result.mean /= result.samples.float
+  # one table per key kind (sum of deviations, count): half the hashing of separate sum / count tables
+  var sources = initTable[string, (float, int)]()
+  var words = initTable[string, (float, int)](4096)
+  for headline in board:
+    if not headline.isTrainable: continue
     let deviation = headline.score.float - result.mean
     if headline.feedTitle.len > 0:
-      sourceSum[headline.feedTitle] = sourceSum.getOrDefault(headline.feedTitle) + deviation
-      sourceCount[headline.feedTitle] = sourceCount.getOrDefault(headline.feedTitle) + 1
-    for word in toHashSet(normalizedWords(headline.title)):   # each word once per story
-      wordSum[word] = wordSum.getOrDefault(word) + deviation
-      wordCount[word] = wordCount.getOrDefault(word) + 1
-  for source, sum in sourceSum:
-    result.sourceOffset[source] = sum / (sourceCount[source].float + Shrinkage)
-  for word, sum in wordSum:
-    if wordCount[word] >= MinWordSamples: result.wordOffset[word] = sum / (wordCount[word].float + Shrinkage)
+      let entry = addr sources.mgetOrPut(headline.feedTitle, (0.0, 0))
+      entry[0] += deviation; entry[1] += 1
+    let titleWords = normalizedWords(headline.title)
+    for index, word in titleWords:
+      if word in titleWords.toOpenArray(0, index - 1): continue   # each word once per story (titles are short)
+      let entry = addr words.mgetOrPut(word, (0.0, 0))
+      entry[0] += deviation; entry[1] += 1
+  for source, (sum, count) in sources:
+    result.sourceOffset[source] = sum / (count.float + Shrinkage)
+  for word, (sum, count) in words:
+    if count >= MinWordSamples: result.wordOffset[word] = sum / (count.float + Shrinkage)
+
+proc trainRatingModel*(samples: seq[RatingSample]): RatingModel =
+  ## The same from the stored rating history (store.recordRatings), which outlives the board.
+  var rated: seq[Headline]
+  for sample in samples:
+    rated.add Headline(title: sample.title, feedTitle: sample.source, score: sample.score, aiDone: true)
+  trainRatingModel(rated)
 
 proc predictBase*(model: RatingModel, headline: Headline): float =
-  ## The base score of an unrated story: what the AI would probably give it judging by its source and
-  ## title words (1..MaxModelScore); DefaultBase while the model is untrained.
+  ## The base score of an unrated story: DefaultBase moved by how much higher or lower than average the AI
+  ## rated its source and title words (1..MaxModelScore); DefaultBase while the model is untrained.
+  ## Centred on DefaultBase, not on the AI's mean: the mean (~5) plus the other bonuses pushed many stories
+  ## to the fallback ceiling, where ties fall back to newest-first (tools/rankbench.nim: 0.81 -> 0.89).
   if model.samples < MinTrainSamples: return DefaultBase
   var wordSum = 0.0
   var known = 0
@@ -106,4 +116,4 @@ proc predictBase*(model: RatingModel, headline: Headline): float =
       wordSum += model.wordOffset[word]
       inc known
   let wordPart = if known == 0: 0.0 else: wordSum / known.float
-  clamp(model.mean + model.sourceOffset.getOrDefault(headline.feedTitle) + wordPart, 1.0, MaxModelScore)
+  clamp(DefaultBase + model.sourceOffset.getOrDefault(headline.feedTitle) + wordPart, 1.0, MaxModelScore)

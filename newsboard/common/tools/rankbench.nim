@@ -12,7 +12,7 @@
 ## Results per day, so a change tuned on some days can be checked on another.
 ## The inputs come from tools/rankprep.nim (feeds.db -> articles as the app took them in) and tools/rankgold.nim
 ## (the AI reference). RANKBENCH_CSV=<file> also writes the candidates' features for analysis.
-import std/[json, os, times, tables, sets, algorithm, math, strformat, sequtils]
+import std/[json, os, times, tables, sets, algorithm, math, strformat, sequtils, strutils]
 import config, model, store, dedup, localrank
 import ui/layout
 
@@ -76,6 +76,24 @@ proc meanGold(keys: seq[string]): float =
 proc plainKey(trendKey: string): string =
   if trendKey.len > 2 and trendKey[0 .. 1] == "u:": trendKey[2 .. ^1] else: trendKey
 
+var pretrained: RatingModel   # RANKBENCH_TRAIN_BEFORE=<unix>: the AI ran before that moment, not after
+if existsEnv("RANKBENCH_TRAIN_BEFORE"):
+  let split = parseBiggestInt(getEnv("RANKBENCH_TRAIN_BEFORE"))
+  var history: seq[Headline]
+  for article in articles:
+    let key = headlineKey(article)
+    if article.displayTime().toUnix() < split and key in goldScore and not article.aiDone:
+      var rated = article
+      rated.aiDone = true; rated.score = goldScore[key]; rated.contentType = gold[key]{"type"}.getStr()
+      history.add rated
+  pretrained = trainRatingModel(history)
+  if existsEnv("RANKBENCH_WORDS_ONLY"): pretrained.sourceOffset.clear()   # what title words alone carry
+  let trainFrom = parseBiggestInt(getEnv("RANKBENCH_TRAIN_FROM", "0"))
+  if trainFrom > 0:
+    history.keepItIf(it.displayTime().toUnix() >= trainFrom)
+    pretrained = trainRatingModel(history)
+  echo &"pretrained on {pretrained.samples} rated stories: {pretrained.wordOffset.len} words, {pretrained.sourceOffset.len} sources"
+
 var days = initOrderedTable[string, Stats]()
 let dump: File = if existsEnv("RANKBENCH_CSV"): open(getEnv("RANKBENCH_CSV"), fmWrite) else: nil   # feature dump for analysis
 if dump != nil: dump.writeLine("at,mentions,burst,age,titlelen,summarylen,source,gold,aieff,plainshown,aishown")
@@ -98,7 +116,8 @@ while at <= last:
   for click in clicks:
     if click.time <= at: pastClicks.add click
   let interest = buildInterest(pastClicks, @[], now)
-  let plain = selectView(board, AllTab, HeroMaxAgeSecs, Rows, now = now, interest = interest, ratingModel = trainRatingModel(board))
+  let plain = selectView(board, AllTab, HeroMaxAgeSecs, Rows, now = now, interest = interest,
+                         ratingModel = (if pretrained.samples > 0: pretrained else: trainRatingModel(board)))
   let withAi = selectView(rated, AllTab, HeroMaxAgeSecs, Rows, now = now, interest = interest)
   at += StepMinutes * 60
   if plain.hero < 0 or withAi.hero < 0: continue

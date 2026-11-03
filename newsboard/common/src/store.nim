@@ -150,6 +150,48 @@ proc saveClicks*(clicks: seq[ClickEntry], path: string = clicksFile()) =
     clicksJson.add(%*{"title": click.title, "source": click.source, "category": click.category, "time": click.time})
   writeFileAtomic(path, clicksJson.pretty)
 
+# -- the AI's past ratings: what the local ranking learns title words from --------
+
+const MaxStoredRatings* = 3000   # ~2 days of a busy feed list; the board itself keeps only MaxStoredArticles
+
+type RatingSample* = object
+  title*, source*: string
+  score*: int
+
+proc ratingsFile*(): string = dataDir() / "ratings.json"
+
+proc recordRatings*(samples: var seq[RatingSample], board: seq[Headline]): bool =
+  ## Adds the board's AI-rated stories that are not in `samples` yet (newest first, capped), so the learned
+  ## ranking outlives the board: with the AI off, rated stories leave the board within hours. True if any was added.
+  var known = initHashSet[string]()
+  for sample in samples: known.incl sample.title
+  var fresh: seq[RatingSample]
+  for headline in board:   # newest first
+    if headline.aiDone and headline.score > 0 and headline.contentType != "sponsored" and headline.title notin known:
+      known.incl headline.title
+      fresh.add RatingSample(title: headline.title, source: headline.feedTitle, score: headline.score)
+  if fresh.len == 0: return false
+  samples.insert(fresh, 0)
+  if samples.len > MaxStoredRatings: samples.setLen(MaxStoredRatings)
+  true
+
+proc loadRatings*(path: string = ratingsFile()): seq[RatingSample] =
+  if not fileExists(path): return @[]
+  try:
+    let root = parseJson(readFile(path))
+    if root.kind == JArray:
+      for entry in root:
+        if entry.kind == JObject and entry{"title"}.getStr().len > 0 and entry{"score"}.getInt() > 0:
+          result.add RatingSample(title: entry["title"].str, source: entry{"source"}.getStr(), score: entry["score"].getInt())
+  except CatchableError:
+    result = @[]
+
+proc saveRatings*(samples: seq[RatingSample], path: string = ratingsFile()) =
+  createDir(path.parentDir)
+  var ratingsJson = newJArray()
+  for sample in samples: ratingsJson.add(%*{"title": sample.title, "source": sample.source, "score": sample.score})
+  writeFileAtomic(path, $ratingsJson)   # compact: up to MaxStoredRatings lines are read at every start
+
 # -- explicit feedback: saved / dismissed articles -----------------------------
 
 const MaxStoredSignals* = 300
