@@ -30,7 +30,7 @@ const SDDL_REVISION_1 = 1
 
 const
   PoolSize = 3
-  MaxRequestBytes = 256 * 1024
+  MaxRequestBytes = 1024 * 1024   # set_feeds with 5000 feeds is ~600 KB
   IoTimeoutMs = 5000
   # a real client writes right after connecting; a silent one must not hold one of the PoolSize workers for long
   RequestTimeoutMs = 1000

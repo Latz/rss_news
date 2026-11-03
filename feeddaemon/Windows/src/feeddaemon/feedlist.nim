@@ -4,7 +4,7 @@ import std/[json, os, strutils, uri, parseutils]
 import ./[common, feedstore]
 
 const
-  MaxFeedsPerApp* = 500
+  MaxFeedsPerApp* = 5000
   MaxUrlLen = 2048
 
 proc isPrivateHost(host: string): bool =

@@ -23,6 +23,8 @@ const
   ErrorBackoffMs = 30_000
   BusyRetryMs = 5_000
   PruneEveryMs = 60 * 60 * 1000   # retention is in days: the full prune once an hour is plenty
+  ProgressEveryMs = 30_000        # a long cycle logs how far it got, so the log does not look dead for minutes
+  MidCycleDeliverMs = 15_000      # a long cycle hands new articles to the apps this often, not only at its end
 
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
   discard SetEvent(cast[HANDLE](ctx))
@@ -76,7 +78,11 @@ type Cycle = ref object
   states: Table[string, FeedState]
   stats: FetchStats
   handled: int
+  total: int                      # feeds in this cycle
   ingestMs: int64
+  lastProgressTick, lastDeliverTick: uint64
+
+proc deliverDue(): bool
 
 proc batchHandler(cycle: Cycle): BatchProc =
   result = proc (batch: seq[FeedResult]) =
@@ -87,6 +93,13 @@ proc batchHandler(cycle: Cycle): BatchProc =
     cycle.handled += batch.len
     cycle.stats.merge batchStats
     if batchStats.fresh > 0: scheduleDeliver()
+    let nowTick = uint64(GetTickCount64())
+    if nowTick - cycle.lastDeliverTick >= MidCycleDeliverMs:
+      cycle.lastDeliverTick = nowTick
+      discard deliverDue()
+    if nowTick - cycle.lastProgressTick >= ProgressEveryMs and cycle.handled < cycle.total:
+      cycle.lastProgressTick = nowTick
+      logLine("fetching: " & $cycle.handled & " of " & $cycle.total & " feed(s), " & $cycle.stats.fresh & " new article(s) so far")
 
 proc fetchPhase(): bool =
   ## true if something was fetched or ingested (the idle round can then skip the working-set trim).
@@ -97,7 +110,8 @@ proc fetchPhase(): bool =
                            notFoundThreshold: 8, baseIntervalSec: FallbackIntervalSec, userAgent: userAgent(), maxWorkers: 6,
                            jitterPercent: 10, streamResults: true)
   let statePath = dataDir() / "feedstate.json"
-  let cycle = Cycle(states: loadFeedStates(statePath))
+  let startTick = uint64(GetTickCount64())
+  let cycle = Cycle(states: loadFeedStates(statePath), total: due.len, lastProgressTick: startTick, lastDeliverTick: startTick)
   for dueFeed in due:
     urls.add dueFeed.url
     policy.feedIntervalSec[dueFeed.url] = dueFeed.intervalSec
@@ -165,6 +179,18 @@ proc deliver(app: AppSnapshot): tuple[status: string, fresh: int, tokenDead, ret
     result.status = "error: " & failure.msg
     result.retry = true
 
+proc deliverDue(): bool =
+  ## Delivers to every app that is due; true if there was one. Also called between fetch batches.
+  var snapshot: AppSnapshot
+  while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0 and takeDeliver(snapshot):
+    result = true
+    let deliveryResult = deliver(snapshot)
+    discard CloseHandle(snapshot.token)
+    if snapshot.notifyEvent != 0: discard CloseHandle(snapshot.notifyEvent)
+    if deliveryResult.tokenDead: expireToken(snapshot.appId)
+    finishDeliver(snapshot.appId, deliveryResult.status, deliveryResult.fresh, deliveryResult.retry)
+    logLine(snapshot.appId & ": " & deliveryResult.status)
+
 # -- Main loop --------------------------------------------------------------------------------
 
 proc schedulerBody() =
@@ -182,15 +208,7 @@ proc schedulerBody() =
     except CatchableError as failure:
       failed = true
       logLine("fetch phase failed: " & failure.msg)
-    var snapshot: AppSnapshot
-    while WaitForSingleObject(stopEvent, 0) != WAIT_OBJECT_0 and takeDeliver(snapshot):
-      worked = true
-      let deliveryResult = deliver(snapshot)
-      discard CloseHandle(snapshot.token)
-      if snapshot.notifyEvent != 0: discard CloseHandle(snapshot.notifyEvent)
-      if deliveryResult.tokenDead: expireToken(snapshot.appId)
-      finishDeliver(snapshot.appId, deliveryResult.status, deliveryResult.fresh, deliveryResult.retry)
-      logLine(snapshot.appId & ": " & deliveryResult.status)
+    if deliverDue(): worked = true
     # Hand the TLS/parser pages back to the OS while idle (they fault back in on the next round);
     # a round that did nothing has nothing to hand back.
     if worked: discard SetProcessWorkingSetSize(GetCurrentProcess(), SIZE_T(-1), SIZE_T(-1))

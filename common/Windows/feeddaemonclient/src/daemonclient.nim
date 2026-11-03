@@ -14,7 +14,7 @@ proc errorText*(reply: JsonNode): string =
 
 proc daemonCall*(req: JsonNode): JsonNode =
   let requestText = $req
-  var reply = newString(256 * 1024)
+  var reply = newString(2 * 1024 * 1024)   # list_feeds for thousands of feeds; a reply that does not fit fails the call
   var bytesRead: DWORD
   # CallNamedPipeW = connect, send, wait for the reply, disconnect in one call;
   # waits up to 2 s when every pipe instance is busy
