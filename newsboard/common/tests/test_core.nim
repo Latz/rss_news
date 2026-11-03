@@ -1149,6 +1149,14 @@ suite "auto categories":
     var small = @[art("umwelt", 1), art("umwelt", 2)]
     check updateTabs(@["Umwelt"], @[], small, now) == @["Umwelt"]
     check automaticTabs(@["Umwelt", "Gesundheit"], @["umwelt"]) == @["Gesundheit"]
+  test "updateTabs: folded copies and ads make no tab (the tab would stay empty)":
+    let now = getTime()
+    var board = @[art("Politik", 1), art("Palmer", 1), art("Palmer", 2), art("Werbung", 1), art("Werbung", 2)]
+    board[1].clusterOf = headlineKey(board[0]); board[2].clusterOf = headlineKey(board[0])
+    board[3].contentType = "sponsored"; board[4].contentType = "sponsored"
+    check updateTabs(@[], @["Palmer"], board, now).len == 0
+    board[2].clusterOf = "gone"   # its lead left the board: it is a story of its own again
+    check updateTabs(@[], @["Palmer"], board, now) == @["Palmer"]
   test "tabs survive a restart (categories.json)":
     let path = getTempDir() / "nb_categories_test.json"
     defer: removeFile(path)

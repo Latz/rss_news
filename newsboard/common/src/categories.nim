@@ -5,7 +5,7 @@
 
 import std/[json, os, tables, times, strutils, algorithm, sequtils]
 import feedcore/atomicwrite
-import ./config, ./model
+import ./config, ./model, ./dedup
 
 const
   MinCategoryArticles* = 2   # a new automatic tab needs this many recent articles
@@ -22,8 +22,11 @@ proc updateTabs*(preferred, order: seq[string], board: seq[Headline], now: Time 
   var counts = initTable[string, int]()      # lower-cased name -> articles in the window
   var spelling = initTable[string, string]() # lower-cased name -> spelling of its newest article
   let cutoff = now.toUnix() - TabWindowHours * 3600
-  for headline in board:   # newest first: the first spelling seen is the newest one
+  let byKey = keyIndex(board)
+  for index, headline in board:   # newest first: the first spelling seen is the newest one
     if headline.category.len == 0 or sameCategory(headline.category, FallbackCategory): continue
+    # only what a tab can show: a folded copy is shown under its lead's category, an ad never
+    if leadIndex(board, byKey, index) != index or headline.contentType == "sponsored": continue
     if headline.displayTime().toUnix() < cutoff: continue
     let key = headline.category.toLowerAscii()
     counts[key] = counts.getOrDefault(key) + 1
