@@ -384,6 +384,10 @@ proc stripTags(raw: string, stopAt: int): tuple[text: string, complete: bool] =
       pos = textEnd
   (stripped, true)
 
+proc htmlToText*(raw: string): string =
+  ## Tags removed and entities decoded, but spaces and line breaks kept as they are (for <pre>).
+  decodeEntities(stripTags(raw, 0).text)
+
 proc sanitizeToPlainText*(raw: string, maxBytes = 0): string =
   ## Strips ALL tags (dropping <script>/<style> bodies and HTML comments
   ## entirely), decodes common entities, and collapses whitespace. An
@@ -404,7 +408,7 @@ proc sanitizeToPlainText*(raw: string, maxBytes = 0): string =
 
 # -- the lead image of an article page (fallback when the feed names none) ---------
 
-proc attrValue(tag, name: string): string =
+proc attrValue*(tag, name: string): string =
   ## Value of the attribute `name` inside one tag ("" if absent): either quote style, or unquoted;
   ## HTML entities decoded.
   let lowered = tag.toLowerAscii()
