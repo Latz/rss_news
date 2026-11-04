@@ -67,7 +67,7 @@ proc drawNav*(x, y0, w, h: float32) =
       text(x + cw, y, row.label, cStar, true)
       if row.unread > 0: textR(x + w - cw, y, $row.unread, cStar)
     of nkFolder:
-      let label = row.label.fit(max(4, cols - int(indent) - 8))
+      let label = ((if row.folded: "+ " else: "") & row.label).fit(max(4, cols - int(indent) - 8))
       text(x + cw * (1 + indent), y, label, cDim, true)
       let lineX = x + cw * (indent + float32(label.runeLen) + 2)
       hline(lineX, y + rh / 2, x + w - cw * 7 - lineX, cLine)
@@ -214,6 +214,7 @@ const HelpLines = [
   "  s                star          S  starred view",
   "  u                unread only   w  sort by time",
   "  e                hide / show empty feeds and folders",
+  "  z  Z             close / open the folder (+ = closed)  /  all folders",
   "  a f t            sort by age / source / title (again = reverse)",
   "                   or click a column title",
   "  y                copy link     p  toggle the READ pane",

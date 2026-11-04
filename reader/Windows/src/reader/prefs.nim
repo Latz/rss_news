@@ -27,6 +27,7 @@ type Prefs* = object
   theme*: string                 # one of Themes
   sort*: string                  # headline order: "" (time), "age", "source", "title"; "-" before it: reversed
   lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
+  collapsed*: seq[int64]         # folder ids closed in SOURCES
   daemon*: DaemonSettings
 
 proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", theme: Themes[0], lastSource: "all")
@@ -51,6 +52,9 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("theme", {JString}) and root["theme"].getStr in Themes: result.theme = root["theme"].getStr
   if root.isKind("sort", {JString}): result.sort = root["sort"].getStr
   if root.isKind("lastSource", {JString}): result.lastSource = root["lastSource"].getStr
+  if root.isKind("collapsed", {JArray}):
+    for n in root["collapsed"]:
+      if n.kind == JInt: result.collapsed.add n.getBiggestInt
   result.daemon.setting = case root{"feedDaemon"}.getStr
                           of "never": dsNever
                           of "remote": dsRemote
@@ -72,6 +76,7 @@ proc intoJson*(root: JsonNode, p: Prefs) =
   root["theme"] = %p.theme
   root["sort"] = %p.sort
   root["lastSource"] = %p.lastSource
+  root["collapsed"] = %p.collapsed
   root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(p.daemon.url)
   root["daemonToken"] = %protectSecret(p.daemon.token)

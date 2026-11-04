@@ -1,6 +1,7 @@
 ## Keys and typed characters: normal mode (vim-like, with counts), search and command line.
 from std/unicode import runeLen
 from std/strutils import strip
+import std/sets
 import queries
 import win, cmdline
 import state, model, fetching, commands
@@ -68,6 +69,26 @@ proc openSel*() =
     markRead(selPos, true)
 
 proc focusStep*(delta: int) = setFocus(Pane(clamp(ord(focus) + delta, 0, ord(maxPane()))))
+
+proc toggleFold*(all = false) =
+  ## `z`: close / open the folder of the selected SOURCES row (a feed selects its folder first, so the selection stays
+  ## visible); `Z`: close every folder, or open all when some are closed.
+  if all:
+    if collapsed.len > 0: collapsed.clear()
+    else:
+      for f in folderList: collapsed.incl f.id
+  else:
+    let row = nav[navSel]
+    let id = if row.kind == nkFolder: row.id elif row.kind == nkFeed: row.folderId else: 0'i64
+    if id == 0: return
+    if id in collapsed: collapsed.excl id else: collapsed.incl id
+    for i, r in nav:
+      if r.kind == nkFolder and r.id == id: navSel = i
+  reloadCounts()
+  ensureNavVisible()
+  rebuildView(0)
+  topPos = 0
+  savePrefs()
 
 proc fontStep*(delta: int) =
   fontPt = clamp(fontPt + delta, 8, 40)
@@ -140,6 +161,8 @@ proc actionChar*(key: char, count = 0) =
   of ':':
     mode = mCmd
     cmdBuf = ""
+  of 'z': toggleFold()
+  of 'Z': toggleFold(all = true)
   of 'R': refreshNow()
   of 'p':
     showRead = not showRead

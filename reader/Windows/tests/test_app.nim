@@ -1,7 +1,7 @@
 ## The window's logic without a window: app.nim is included and the shared state (state.nim) is exported, so it is
 ## visible; keys go in through appChar / appKey like the window procedure sends them, and the state is read back.
 ## render() never runs (no Direct2D), so syncRead is called by hand where a frame would have.
-import std/[os, strutils, sequtils, json]
+import std/[os, strutils, sequtils, json, sets]
 import unittest2
 import winim/lean
 include ../src/reader/app
@@ -306,6 +306,26 @@ suite "app: hiding what is read":
       check "News" notin labels() and "Alpha" notin labels() and "Beta" in labels()
     finally:
       testDb.deleteFolder(folder)          # its feeds fall back to the top level
+      reloadCounts()
+
+  test "z closes the folder of the selection, Z closes / opens all":
+    let folder = testDb.addFolder("News")
+    try:
+      testDb.exec("UPDATE feed SET folder_id = " & $folder & " WHERE id = " & $feedA)
+      reloadCounts()
+      focus = pSources
+      navSel = nav.mapIt(it.label).find("Alpha")       # a feed: z closes its folder and selects it
+      keys "z"
+      check "Alpha" notin labels() and nav[navSel].label == "News" and nav[navSel].folded and collapsed.len == 1
+      keys "z"
+      check "Alpha" in labels() and not nav[navSel].folded and collapsed.len == 0
+      keys "Z"
+      check "Alpha" notin labels() and "Beta" in labels() and collapsed.len == 1
+      keys "Z"
+      check "Alpha" in labels() and collapsed.len == 0
+    finally:
+      collapsed.clear()
+      testDb.deleteFolder(folder)
       reloadCounts()
 
   test "read headlines stay in the unread-only list until another feed is chosen":

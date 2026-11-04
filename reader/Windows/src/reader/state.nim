@@ -1,6 +1,6 @@
 ## reader's module-level state (SignalGrid style): constants, types, colours, the variables every part shares,
 ## and the small helpers on them (ages, colours, settings.json and feeds.json).
-import std/[times, sets, math, strutils]
+import std/[times, sets, math, strutils, sequtils]
 import store, queries, grid, feedsfile
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
@@ -31,6 +31,7 @@ type
     label*, url*: string
     unread*: int
     failed*: bool
+    folded*: bool                 # nkFolder: its contents are hidden (`z`)
   Mode* = enum mNormal, mSearch, mCmd
   SortCol* = enum scNone, scAge, scSource, scTitle
   Pane* = enum pSources, pStories, pRead
@@ -69,6 +70,7 @@ var
   view*: seq[StoryRow]
   viewKey* = ""                   # source, search and filter `view` was built for (rebuildView keeps read rows while it stays)
   starred* = 0
+  collapsed*: HashSet[int64]      # folder ids closed in SOURCES (`z`, `Z`), kept in settings.json
   focus* = pStories
   mode* = mNormal
   query*, cmdBuf*, msg* = ""
@@ -171,7 +173,7 @@ const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # set
 
 proc savePrefs*() =
   try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
-                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, daemon: daemon))
+                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
 proc loadPrefs*() =
@@ -189,6 +191,7 @@ proc loadPrefs*() =
   themeName = p.theme
   discard applyTheme(themeName)
   lastSource = p.lastSource
+  collapsed = toHashSet(p.collapsed)
   sortRev = p.sort.startsWith("-")
   sortCol = scNone
   for c in SortCol:

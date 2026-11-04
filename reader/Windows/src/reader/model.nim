@@ -13,7 +13,7 @@ proc starredCount*(): int =
   if st.step(): result = int(st.colInt(0))
 
 proc addTreeRows*(keep: (NavKind, int64)) =
-  ## Appends the folders (always open) with their feeds below to `nav`, walked with a stack (reader2's buildTree).
+  ## Appends the folders (open unless in `collapsed`) with their feeds below to `nav`, walked with a stack (reader2's buildTree).
   ## With hideEmpty, rows without unread are left out, except `keep`, the selected one.
   var subfolders = initTable[int64, seq[int]]()
   for i, f in folderList: subfolders.mgetOrPut(f.parent, @[]).add i
@@ -33,8 +33,9 @@ proc addTreeRows*(keep: (NavKind, int64)) =
       seen.incl f.id
       # unread-only view: a folder's count covers everything below, so 0 means no feed with unread; the selected row stays
       if hideEmpty and f.unread == 0 and keep != (nkFolder, f.id): continue
-      nav.add NavRow(kind: nkFolder, id: f.id, folderId: f.id, depth: todo.depth, label: f.name, unread: f.unread)
-      pushLevel(f.id, todo.depth + 1)
+      nav.add NavRow(kind: nkFolder, id: f.id, folderId: f.id, depth: todo.depth, label: f.name, unread: f.unread,
+                     folded: f.id in collapsed)
+      if f.id notin collapsed: pushLevel(f.id, todo.depth + 1)
     else:
       let f = feedList[todo.index]
       if hideEmpty and f.unread == 0 and keep != (nkFeed, f.id): continue
