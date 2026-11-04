@@ -161,7 +161,13 @@ proc appClick*(mx, my: float32, double: bool) =
         if double: openSel()
   elif lyReadRows > 0:
     setFocus(pRead)
-    if double: openSel()
+    let top = lyY0 + rh * 1.5        # where drawRead puts the first text line, at lyReadX + 1 + cw
+    let n = if my >= top and mx >= lyReadX + 1 + cw:
+              linkAt(readTop + int((my - top) / rh), int((mx - lyReadX - 1 - cw) / cw))
+            else: 0
+    if n > 0:
+      if not double: openLink(n)     # the second click of a double click would open it twice
+    elif double: openSel()
   invalidate()
 
 proc appShutdown*() =

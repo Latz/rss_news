@@ -74,6 +74,43 @@ proc numberLinks(content: string): string =
       let i = open.pop
       if i < fullLinks.len and fullLinks[i].len > 0: result.add "[" & $(i + 1) & "]"
 
+proc linkAt*(row, col: int): int =
+  ## The number of the link shown at line `row` (of readWrapped), column `col`; 0 if there is none (or no address).
+  ## Found from the "[n]" after the end of the link; a wrapped link continues on the next lines, which start with
+  ## its marks again (and the indent of a list item).
+  if row notin 0 ..< readWrapped.len or readWrapped[row].key.len > 0 or col < 0: return 0
+  var s = readWrapped[row].text
+  var depth, shown, j = 0
+  while j < s.len:   # to the clicked cell
+    let c = s[j]
+    if c == LinkOn: inc depth
+    elif c == LinkOff: depth = max(0, depth - 1)
+    elif c notin StyleMarks and (ord(c) and 0xC0) != 0x80:
+      if shown == col: break
+      inc shown
+    inc j
+  if j >= s.len or depth == 0: return 0
+  var line = row
+  while true:   # to the end of the link
+    while j < s.len:
+      if s[j] == LinkOn: inc depth
+      elif s[j] == LinkOff:
+        dec depth
+        if depth <= 0:
+          let rest = s[j + 1 .. ^1]
+          let close = rest.find(']')
+          if rest.len > 2 and rest[0] == '[' and close > 1:
+            try: return parseInt(rest[1 ..< close])
+            except ValueError: discard
+          return 0
+      inc j
+    inc line
+    if line >= readWrapped.len or readWrapped[line].key.len > 0: return 0
+    s = readWrapped[line].text
+    if s.len == 0: return 0   # a blank line: the link was cut off
+    j = 0
+    while j < s.len and (s[j] in StyleMarks or s[j] == ' '): inc j
+
 proc openLink*(n: int) =
   ## `<n>o`: opens link n of the shown page text in the browser.
   if pageShown() and n in 1 .. fullLinks.len and fullLinks[n - 1].len > 0:

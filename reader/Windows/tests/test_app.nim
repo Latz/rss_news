@@ -267,10 +267,23 @@ suite "app: reading state":
     buildReadLines(60)
     check readWrapped.anyIt("alpha[1]" in plainText(it.text))
     check readWrapped.allIt("mail[" notin plainText(it.text))
+    let row = readWrapped.mapIt(plainText(it.text)).find("A alpha[1] and mail and more words here")
+    check row >= 0
+    check linkAt(row, 2) == 1 and linkAt(row, 6) == 1     # on "alpha"
+    check linkAt(row, 0) == 0 and linkAt(row, 7) == 0     # "A", the label
+    check linkAt(row, 16) == 0                            # "mail" has no address
+    check linkAt(row, 99) == 0 and linkAt(-1, 2) == 0
     keys "2o"
     check msg == "no link 2"
     keys "7o"
     check msg == "no link 7"
+    full = LinkOn & "one two three four five" & LinkOff & " end"   # a link wrapped over three lines
+    fullLinks = @["https://a.example/"]
+    buildReadLines(12)
+    let first = readWrapped.mapIt(plainText(it.text)).find("one two")
+    check first >= 0
+    check linkAt(first, 0) == 1 and linkAt(first + 1, 3) == 1 and linkAt(first + 2, 1) == 1
+    check linkAt(first + 2, 10) == 0                      # " end"
     full = ""
     fullLinks = @[]
     pageText = was
