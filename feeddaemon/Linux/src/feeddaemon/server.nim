@@ -12,7 +12,7 @@ import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times,
 import ./[common, registry, feedstore, api]
 
 const
-  MaxRequestBytes = 1024 * 1024
+  MaxRequestBytes = 4 * 1024 * 1024   # set_feeds with MaxFeedsPerApp (5000) feeds is ~1 MB
   MaxHeaderLines = 64
   ReadTimeoutMs = 10_000
   HeartbeatMs = 30_000

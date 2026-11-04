@@ -88,7 +88,7 @@ den Daemon auf:
 | drückt „Aktualisieren“ | `refresh` |
 
 `register` kann einmalig eine vorhandene `feeds.json` importieren (EchoChambers Format), aber nur solange das Programm
-noch keine Abos hat; danach gilt allein der Daemon. Max. 500 Feeds je Programm.
+noch keine Abos hat; danach gilt allein der Daemon. Max. 5000 Feeds je Programm.
 
 ## Wie Artikel wieder verschwinden (kein unbegrenztes Wachstum)
 
