@@ -19,12 +19,13 @@ import ./[common, feedstore]
 const
   MinInterval* = 1
   MaxInterval* = 24 * 60
+  MaxMaxInterval* = 7 * 24 * 60   ## longest max_interval_minutes a client may ask for (0 = the 1-day default)
   DeliverRetrySec = 300
 
 type
   AppEntry = object
     appId, workDir, feedsFile, ownerSid: string
-    intervalMin, maxAgeDays: int
+    intervalMin, maxIntervalMin, maxAgeDays: int
     token: HANDLE          ## impersonation token, 0 = restored from disk, awaiting re-registration
     notifyEvent: HANDLE    ## signalled after each delivery, 0 = the app did not ask for it (never persisted)
     deliverPending: bool  ## the app may be behind the store: deliver when deliverAt has passed
@@ -111,7 +112,7 @@ proc saveRegistry*() =
   locked:
     for app in apps.values:
       appsJson.add %*{"app_id": app.appId, "work_dir": app.workDir, "feeds_file": app.feedsFile,
-                      "interval_minutes": app.intervalMin, "max_age_days": app.maxAgeDays, "owner_sid": app.ownerSid}
+                      "interval_minutes": app.intervalMin, "max_interval_minutes": app.maxIntervalMin, "max_age_days": app.maxAgeDays, "owner_sid": app.ownerSid}
   try:
     createDir(dataDir())
     writeFileAtomic(registryPath(), (%*{"apps": appsJson}).pretty)
@@ -132,6 +133,7 @@ proc loadRegistry*() =
         appJson.strField("app_id", entry.appId); appJson.strField("work_dir", entry.workDir); appJson.strField("feeds_file", entry.feedsFile)
         appJson.strField("owner_sid", entry.ownerSid)
         appJson.intField("interval_minutes", entry.intervalMin, MinInterval, MaxInterval)
+        appJson.intField("max_interval_minutes", entry.maxIntervalMin, 0, MaxMaxInterval)
         appJson.intField("max_age_days", entry.maxAgeDays, 1, 365)
         if entry.appId.len > 0: apps[entry.appId] = entry
     logLine("restored " & $apps.len & " registration(s)")
@@ -173,7 +175,7 @@ proc createNotifyEvent(appId: string, token: HANDLE): HANDLE =
   var securityAttributes = SECURITY_ATTRIBUTES(nLength: DWORD(sizeof(SECURITY_ATTRIBUTES)), lpSecurityDescriptor: securityDescriptor, bInheritHandle: FALSE)
   result = CreateEventW(addr securityAttributes, FALSE, FALSE, notifyEventName(appId))
 
-proc register*(appId, workDir, feedsFile, ownerSid: string, intervalMin, maxAgeDays: int, token: HANDLE,
+proc register*(appId, workDir, feedsFile, ownerSid: string, intervalMin, maxIntervalMin, maxAgeDays: int, token: HANDLE,
                notify = false): string =
   ## Takes ownership of `token`. The app is brought up to date as soon as the scheduler gets to it.
   ## Returns the name of the notification event ("" when the app did not ask for one or it could not be created).
@@ -187,7 +189,7 @@ proc register*(appId, workDir, feedsFile, ownerSid: string, intervalMin, maxAgeD
       closeToken(apps[appId].token)
       closeToken(apps[appId].notifyEvent)
     apps[appId] = AppEntry(appId: appId, workDir: workDir, feedsFile: feedsFile, ownerSid: ownerSid,
-                           intervalMin: intervalMin, maxAgeDays: maxAgeDays, token: token, notifyEvent: createdEvent,
+                           intervalMin: intervalMin, maxIntervalMin: maxIntervalMin, maxAgeDays: maxAgeDays, token: token, notifyEvent: createdEvent,
                            deliverPending: true, deliverAt: getTime(), lastStatus: "registered")
   saveRegistry()
   discard SetEvent(wakeEvent)
@@ -204,9 +206,9 @@ proc unregister*(appId: string): bool =
     saveRegistry()
     discard SetEvent(wakeEvent)
 
-proc defaults*(appId: string): tuple[intervalMin: int, ok: bool] =
+proc defaults*(appId: string): tuple[intervalMin, maxIntervalMin: int, ok: bool] =
   locked:
-    if appId in apps: result = (apps[appId].intervalMin, true)
+    if appId in apps: result = (apps[appId].intervalMin, apps[appId].maxIntervalMin, true)
 
 proc scheduleDeliver*(appId = "") =
   ## Marks the app (all apps for "") as possibly behind the store and wakes the scheduler.
@@ -307,7 +309,7 @@ proc statusJson*(appId, ownerSid: string): JsonNode =
     for app in apps.values:
       if app.ownerSid != ownerSid or (appId.len > 0 and app.appId != appId): continue
       rows.add (app.appId, %*{"app_id": app.appId, "work_dir": app.workDir, "interval_minutes": app.intervalMin,
-                 "authorized": app.token != 0, "running": app.running,
+                 "max_interval_minutes": app.maxIntervalMin, "authorized": app.token != 0, "running": app.running,
                  "last_run": (if app.lastRun.toUnix > 0: app.lastRun.utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: ""),
                  "last_status": app.lastStatus, "last_new": app.lastNew})
   for (id, node) in rows:

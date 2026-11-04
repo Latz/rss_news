@@ -22,7 +22,17 @@ suite "fetch scheduling":
     check not isDue(state, now, true, false)                          # ... but not a disabled feed
     check isDue(state, now, true, true)                               # "Refresh" is the escape hatch
     check not isDue(state, now + initDuration(hours = 1), false, false)
-  test "computeNextCheck: base interval, then x1.5 per unchanged poll, capped at x8":
+  test "nextNoChangeCount: new items step back one, quiet polls step up to the cap's step":
+    # 600 s base, 1 day cap: 600 * 1.5^n >= 86400 first at n = 13 (ceil(ln 144 / ln 1.5) = 13)
+    check nextNoChangeCount(5, 600, 0, false) == 6
+    check nextNoChangeCount(5, 600, 0, true) == 4
+    check nextNoChangeCount(0, 600, 0, true) == 0
+    check nextNoChangeCount(13, 600, 0, false) == 13
+    check nextNoChangeCount(500, 600, 0, true) == 12             # a too-high stored count is clamped first
+    check nextNoChangeCount(3, 600, 3600, false) == 4            # custom cap 1 h: ceil(ln 6 / ln 1.5) = 5 steps
+    check nextNoChangeCount(5, 600, 3600, false) == 5
+    check nextNoChangeCount(4, 90000, 0, false) == 0             # base above the cap: no backoff at all
+  test "computeNextCheck: base interval, then x1.5 per unchanged poll, capped at the client's maximum":
     var state = defaultFeedState()
     check computeNextCheck(state, 600, now) == now + initDuration(seconds = 600)
     state.consecutiveNoChangeCount = 1
@@ -30,7 +40,9 @@ suite "fetch scheduling":
     state.consecutiveNoChangeCount = 2
     check computeNextCheck(state, 600, now) == now + initDuration(seconds = 1350)
     state.consecutiveNoChangeCount = 50
-    check computeNextCheck(state, 600, now) == now + initDuration(seconds = 4800)   # 8 x 600
+    check computeNextCheck(state, 600, now) == now + initDuration(seconds = 86400)   # default cap: one day
+    check computeNextCheck(state, 600, now, 7200) == now + initDuration(seconds = 7200)   # the client's own cap
+    check computeNextCheck(state, 90000, now, 7200) == now + initDuration(seconds = 90000)   # never below the base
   test "computeErrorBackoffSec doubles per error and stops at six hours":
     var state = defaultFeedState()
     state.consecutiveErrorCount = 1

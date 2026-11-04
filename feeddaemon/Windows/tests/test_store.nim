@@ -3,7 +3,7 @@
 ##   nim c -r tests/test_store.nim
 ## (The fetch backoff arithmetic is feedcore's and is tested in common/feedcore/tests/test_features.nim.)
 import unittest2
-import std/[os, times, sets]
+import std/[os, times, sets, sequtils]
 import sqlite
 import feedcore/[types, identity, fetchschedule]
 import feeddaemon/[common, feedstore]
@@ -68,6 +68,18 @@ proc deliverAll(app: string): int64 =
   ## Gives the app everything pending and returns the highest id it got.
   result = storePending(app, 1000).maxId
   storeMarkDelivered(app, result)
+
+suite "max backoff interval":
+  test "the smallest non-zero maximum among the subscribers wins; none set = 0 (the 1-day default)":
+    let feed = "http://test.invalid/maxiv"
+    storeEnsureApp("app_m1")
+    storeEnsureApp("app_m2")
+    discard storeAddSub("app_m1", SubSpec(url: feed), 15)
+    check storeDueFeeds().due.filterIt(it.url == feed)[0].maxIntervalSec == 0
+    discard storeAddSub("app_m1", SubSpec(url: feed, maxIntervalMin: 600), 15)
+    discard storeAddSub("app_m2", SubSpec(url: feed), 15, 120)   # app default applies when the feed has none
+    check storeDueFeeds().due.filterIt(it.url == feed)[0].maxIntervalSec == 120 * 60
+    check storeListSubs("app_m1")[0].maxIntervalMin == 600
 
 suite "ack":
   test "an ack only moves the cursor: nothing is deleted, not even when every subscriber acked":

@@ -240,7 +240,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       KillTimer(hwnd, timerFirstRefresh)
       # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own
       # fetching when there is no daemon
-      startLink(LinkConfig(appId: DaemonAppId, workDir: daemonWorkDir(), intervalMinutes: 30, maxAgeDays: 0,
+      startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: daemonWorkDir(), intervalMinutes: 30, maxAgeDays: 0,
                            setting: (if database.kvGet("feedDaemon") == "never": dsNever else: dsAuto),
                            feeds: toEntries(feedMeta), hwnd: int(hwnd), msg: WM_FEEDLINK))
       redraw(hwnd)

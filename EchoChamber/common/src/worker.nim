@@ -76,7 +76,7 @@ proc newBackend(context: FetchCtx, feeds: seq[FeedCfg], workDir: string, setting
         context.names[feed.url] = if feed.name.len > 0: feed.name else: hostOfUrl(feed.url)
   hooks.refresh = proc() = context.refreshWanted = true
   let remote = settings.daemonRemote and settings.daemonUrl.len > 0
-  var cfg = AutoConfig(appId: AppName, workDir: workDir, intervalMinutes: settings.refreshMinutes,
+  var cfg = AutoConfig(maxIntervalMinutes: 1440, appId: AppName, workDir: workDir, intervalMinutes: settings.refreshMinutes,
                        maxAgeDays: settings.maxAgeDays,
                        setting: (if remote: dsRemote elif settings.useDaemon: dsAuto else: dsNever),
                        remoteUrl: settings.daemonUrl, remoteToken: settings.daemonToken,

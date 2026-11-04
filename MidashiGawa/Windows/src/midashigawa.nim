@@ -417,7 +417,7 @@ proc main() =
   # which way fetches (daemon or the own feedcore loop) is decided on the feedlink thread; its first event
   # (onFeedLink) starts the own fetching when there is no daemon
   createDir(daemonWorkDir())
-  startLink(LinkConfig(appId: DaemonAppId, workDir: daemonWorkDir(), intervalMinutes: cfg.refreshIntervalMinutes,
+  startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: daemonWorkDir(), intervalMinutes: cfg.refreshIntervalMinutes,
                        maxAgeDays: 0, setting: (if cfg.useDaemon: dsAuto else: dsNever), feeds: toEntries(cfg.feeds),
                        hwnd: int(mainHwnd), msg: uint32(WmFeedLink)))
 

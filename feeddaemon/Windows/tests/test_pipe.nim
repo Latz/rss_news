@@ -178,7 +178,13 @@ try:
         "an explicit interval is taken"
   check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir}){"interval_minutes"}.getInt() == 40,
         "register without interval keeps the app's interval"
+  check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir, "max_interval_minutes": 360}){"max_interval_minutes"}.getInt() == 360,
+        "an explicit maximum backoff interval is taken"
+  check not call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir, "max_interval_minutes": 99999}){"ok"}.getBool(),
+        "a maximum above 7 days is refused"
   check call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlA}){"ok"}.getBool(), "subscribe without interval"
+  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"]:
+    check feed["max_interval_minutes"].getInt() == 360, "a feed without its own maximum follows the app's: " & $feed
   for feed in call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"]:
     check feed["interval_minutes"].getInt() == 40, "a feed without its own interval follows the app's: " & $feed
 

@@ -8,7 +8,7 @@ import ./identity
 
 const
   DefaultNotFoundThreshold* = 8
-  MaxBackoffMultiplier      = 8.0   # cap "no change" growth at 8x base interval
+  DefaultMaxIntervalSec*    = 86400 # longest gap between polls of a quiet feed unless the client says otherwise
   NoChangeGrowthFactor      = 1.5
   ErrorGrowthFactor         = 2.0
   MaxErrorBackoffSec*       = 6 * 3600
@@ -20,13 +20,26 @@ proc isDue*(state: FeedState, now: Time, bypassSchedule, bypassDisabled: bool): 
     return true
   now >= state.nextEligibleCheck
 
-proc computeNextCheck*(state: FeedState, baseIntervalSec: int, now: Time): Time =
-  ## Geometric growth on consecutiveNoChangeCount, capped at
-  ## MaxBackoffMultiplier x the base interval. A state whose
-  ## consecutiveNoChangeCount was just reset to 0 (i.e. this poll yielded a
-  ## new item) yields exactly `now + baseIntervalSec` -- the reset to base.
-  let multiplier = min(pow(NoChangeGrowthFactor, state.consecutiveNoChangeCount.float), MaxBackoffMultiplier)
-  now + initDuration(seconds = int(baseIntervalSec.float * multiplier))
+proc backoffCapSec(baseIntervalSec, maxIntervalSec: int): int =
+  ## The longest gap quiet-feed backoff may reach (0 = DefaultMaxIntervalSec); never below the base.
+  max(if maxIntervalSec > 0: maxIntervalSec else: DefaultMaxIntervalSec, baseIntervalSec)
+
+proc computeNextCheck*(state: FeedState, baseIntervalSec: int, now: Time, maxIntervalSec = 0): Time =
+  ## Geometric growth on consecutiveNoChangeCount, capped at the client's maximum interval (never
+  ## below the base). Count 0 yields exactly `now + baseIntervalSec`.
+  let cappedSec = min(baseIntervalSec.float * pow(NoChangeGrowthFactor, state.consecutiveNoChangeCount.float),
+                      backoffCapSec(baseIntervalSec, maxIntervalSec).float)
+  now + initDuration(seconds = int(cappedSec))
+
+proc nextNoChangeCount*(count, baseIntervalSec, maxIntervalSec: int, hasNewItems: bool): int =
+  ## A poll with new items steps the backoff back by one growth step (not to the base); a quiet poll
+  ## steps it up, but never past the step that reaches the cap -- otherwise a feed that was quiet for
+  ## months would need as many new items to get out of the cap again.
+  let capSec = backoffCapSec(baseIntervalSec, maxIntervalSec)
+  let stepsToCap = if baseIntervalSec >= capSec: 0
+                   else: int(ceil(ln(capSec / max(baseIntervalSec, 1)) / ln(NoChangeGrowthFactor)))
+  if hasNewItems: max(min(count, stepsToCap) - 1, 0)   # an old, too-high stored count is clamped first
+  else: min(count + 1, stepsToCap)
 
 proc withJitter*(next, now: Time, percent: int, seed: int64): Time =
   ## Moves `next` by a random share of its distance from `now`, within +-percent (0 = unchanged), so

@@ -362,7 +362,7 @@ proc main() =
     if RegisterHotKey(mainWnd, HotkeyId, UINT(cfg.hotkeyMod or 0x4000), UINT(cfg.hotkeyVk)) == 0:
       trayBalloon(mainWnd, "ReleaseRadar", "The global hotkey is taken by another program; use the tray icon.")
   discard SetTimer(mainWnd, TimerFetch, UINT(cfg.intervalMin * 60_000), nil)
-  startLink(LinkConfig(appId: DaemonAppId, workDir: appDataDir(), intervalMinutes: cfg.intervalMin, maxAgeDays: 0,
+  startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: appDataDir(), intervalMinutes: cfg.intervalMin, maxAgeDays: 0,
                        setting: (if cfg.feedDaemon == "never": dsNever else: dsAuto), feeds: feedEntries(ui),
                        hwnd: int(mainWnd), msg: uint32(WmLink)))
   var message: MSG

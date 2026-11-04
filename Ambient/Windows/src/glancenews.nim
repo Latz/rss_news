@@ -393,7 +393,7 @@ proc saveSeenIfDirty() =
     seenDirty = false
 
 proc linkConfig(): LinkConfig =
-  LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: cfg.refreshMin, maxAgeDays: 0,
+  LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: appDir(), intervalMinutes: cfg.refreshMin, maxAgeDays: 0,
              setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
              hwnd: int(hwnd), msg: WM_FEEDLINK)
 

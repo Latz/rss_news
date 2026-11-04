@@ -1140,7 +1140,7 @@ proc main() =
   UpdateWindow(hwnd)
   # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
   # when there is no daemon
-  startLink(LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: 30, maxAgeDays: 0,
+  startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: appDir(), intervalMinutes: 30, maxAgeDays: 0,
                        setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedUrls),
                        hwnd: int(hwnd), msg: uint32(WM_FEEDLINK)))
 

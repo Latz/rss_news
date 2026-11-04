@@ -402,7 +402,7 @@ proc onFetchDone() =
 proc linkConfig(): LinkConfig =
   ## How the feedlink thread is started: the local pipe daemon, an external one over HTTP, or none.
   let remote = settings.daemonRemote and settings.daemonUrl.len > 0
-  LinkConfig(appId: DaemonAppId, workDir: dataDir(), intervalMinutes: settings.refreshMinutes, maxAgeDays: 0,
+  LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: dataDir(), intervalMinutes: settings.refreshMinutes, maxAgeDays: 0,
              setting: (if remote: dsRemote elif settings.useDaemon: dsAuto else: dsNever),
              remoteUrl: settings.daemonUrl, remoteToken: settings.daemonToken,
              remoteInsecure: settings.daemonInsecure, remoteCall: daemonfeed.remoteCall,

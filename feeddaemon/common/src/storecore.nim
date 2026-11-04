@@ -7,6 +7,7 @@ type
   SubSpec* = object
     url*, name*: string
     intervalMin*: int          ## 0 = the app's default interval
+    maxIntervalMin*: int       ## longest gap quiet-feed backoff may reach; 0 = the app's default (itself 0 = 1 day)
 
   SqlArg* = object
     isText*: bool

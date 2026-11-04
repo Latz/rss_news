@@ -387,7 +387,7 @@ proc openHost*() =
 proc startHost*() =
   ## Timers, daemon link, first downloads; needs `hostWnd` and the first rows on screen.
   discard SetTimer(hostWnd, TimerFetch, UINT(cfg.intervalMin * 60_000), nil)
-  startLink(LinkConfig(appId: daemonAppId(), workDir: appDataDir(), intervalMinutes: cfg.intervalMin, maxAgeDays: 0,
+  startLink(LinkConfig(maxIntervalMinutes: 1440, appId: daemonAppId(), workDir: appDataDir(), intervalMinutes: cfg.intervalMin, maxAgeDays: 0,
                        setting: (if cfg.feedDaemon == "never": dsNever else: dsAuto), feeds: feedEntries(repo),
                        hwnd: int(hostWnd), msg: uint32(WmLink)))
   queueDownloads(MaxDlFailures)

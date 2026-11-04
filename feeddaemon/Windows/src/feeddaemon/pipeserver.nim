@@ -4,13 +4,13 @@
 ##
 ## Requests (one JSON object per message, "action" selects). All but ping need an `app_id`; after
 ## `register`, only the user who registered an app_id may use it.
-##   register     app_id, work_dir, [interval_minutes], [feeds_file], [max_age_days]
+##   register     app_id, work_dir, [interval_minutes], [max_interval_minutes], [feeds_file], [max_age_days]
 ##                without interval_minutes the daemon decides: the app keeps its interval, a new app gets 15
 ##                feeds_file is a one-time import, used only while the app has no subscriptions
 ##   unregister   drops the app and its subscriptions
-##   subscribe    url, [name], [interval_minutes]          add one feed
+##   subscribe    url, [name], [interval_minutes], [max_interval_minutes]   add one feed
 ##   unsubscribe  url                                      remove one feed
-##   set_feeds    feeds:[{url,name,enabled,interval_minutes} | "url"]   make the list exactly this
+##   set_feeds    feeds:[{url,name,enabled,interval_minutes,max_interval_minutes} | "url"]   make the list exactly this
 ##   list_feeds   the app's subscriptions with fetch status
 ##   ack          up_to_id   "I have taken every article up to this id"; once all subscribers of a
 ##                feed acked, the daemon deletes those articles
@@ -135,11 +135,17 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
   let interval = if req.hasKey("interval_minutes"): req["interval_minutes"].getInt(0)
                  elif defaults(appId).ok: defaults(appId).intervalMin
                  else: 15
+  # same for the longest gap quiet-feed backoff may reach (0 = 1 day)
+  let maxInterval = if req.hasKey("max_interval_minutes"): req["max_interval_minutes"].getInt(0)
+                    elif defaults(appId).ok: defaults(appId).maxIntervalMin
+                    else: 0
   if not validAppId(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
   if not validLocalPath(workDir): return fail("work_dir must be an absolute local path")
   if feedsFile.len > 0 and not validLocalPath(feedsFile): return fail("feeds_file must be an absolute local path")
   if interval < MinInterval or interval > MaxInterval:
     return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
+  if maxInterval < 0 or maxInterval > MaxMaxInterval:
+    return fail("max_interval_minutes must be 0 (default, 1 day) or at most " & $MaxMaxInterval)
   if sid.len == 0: return fail("cannot identify the calling user")
   if ownerOf(appId, sid) == oSomeoneElse: return fail("app_id is registered by another user")
   let token = captureClientToken(pipe)
@@ -161,14 +167,14 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
   if problem.len > 0:
     discard CloseHandle(token)
     return fail(problem)
-  let notifyName = register(appId, workDir, feedsFile, sid, interval, clamp(maxAge, 1, 365), token,
+  let notifyName = register(appId, workDir, feedsFile, sid, interval, maxInterval, clamp(maxAge, 1, 365), token,
                             req{"notify"}.getBool())
   storeEnsureApp(appId)
   if imported.len > 0:
-    discard storeSetSubs(appId, imported[0 ..< min(imported.len, MaxFeedsPerApp)], interval)
+    discard storeSetSubs(appId, imported[0 ..< min(imported.len, MaxFeedsPerApp)], interval, maxInterval)
   logLine("registered " & appId & " (" & workDir & ", every " & $interval & " min, " & $storeSubCount(appId) & " feed(s))")
   let cursor = storeCursor(appId)
-  result = %*{"ok": true, "app_id": appId, "interval_minutes": interval, "feeds": storeSubCount(appId),
+  result = %*{"ok": true, "app_id": appId, "interval_minutes": interval, "max_interval_minutes": maxInterval, "feeds": storeSubCount(appId),
               "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked}
   if notifyName.len > 0: result["notify_event"] = %notifyName
 
@@ -180,7 +186,7 @@ proc listFeeds(appId: string): JsonNode =
   let states = feedStatus()
   var feedsJson = newJArray()
   for subscription in storeListSubs(appId):
-    var feedJson = %*{"url": subscription.url, "name": subscription.name, "interval_minutes": subscription.intervalMin, "articles": subscription.articles,
+    var feedJson = %*{"url": subscription.url, "name": subscription.name, "interval_minutes": subscription.intervalMin, "max_interval_minutes": subscription.maxIntervalMin, "articles": subscription.articles,
                        "last_fetch": (if subscription.lastFetch > 0: fromUnix(subscription.lastFetch).utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: "")}
     if subscription.url in states:
       let feedState = states[subscription.url]
@@ -194,14 +200,14 @@ proc kindOf(node: JsonNode): JsonNodeKind =
   ## req{"x"}.kind dereferences nil (SIGSEGV) when the key is absent; this answers JNull instead.
   if node == nil: JNull else: node.kind
 
-proc doSetFeeds(appId: string, req: JsonNode, interval: int): JsonNode =
+proc doSetFeeds(appId: string, req: JsonNode, interval, maxInterval: int): JsonNode =
   if kindOf(req{"feeds"}) != JArray: return fail("feeds must be an array")
   var specs: seq[SubSpec]
   for feedJson in req["feeds"]:
     var spec: SubSpec
     if specFromJson(feedJson, spec): specs.add spec
   if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-  let changes = storeSetSubs(appId, specs, interval)
+  let changes = storeSetSubs(appId, specs, interval, maxInterval)
   scheduleDeliver(appId)
   %*{"ok": true, "added": changes.added, "removed": changes.removed, "feeds": specs.len}
 
@@ -234,7 +240,7 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   of oUnknown: return fail("unknown app_id (register first)")
   of oSomeoneElse: return fail("app_id belongs to another user")
   of oYou: discard
-  let (interval, _) = defaults(appId)
+  let (interval, maxInterval, _) = defaults(appId)
   case action
   of "unregister":
     if unregister(appId): %*{"ok": true} else: fail("unknown app_id")
@@ -242,13 +248,13 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
     var spec: SubSpec
     if not specFromJson(req, spec): return fail("url must be a valid http(s) URL")
     if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-    let isNew = storeAddSub(appId, spec, interval)
+    let isNew = storeAddSub(appId, spec, interval, maxInterval)
     scheduleDeliver(appId)
     %*{"ok": true, "new": isNew}
   of "unsubscribe":
     let removed = storeRemoveSub(appId, req{"url"}.getStr())
     %*{"ok": true, "removed": removed}
-  of "set_feeds": doSetFeeds(appId, req, interval)
+  of "set_feeds": doSetFeeds(appId, req, interval, maxInterval)
   of "list_feeds": listFeeds(appId)
   of "ack":
     if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")

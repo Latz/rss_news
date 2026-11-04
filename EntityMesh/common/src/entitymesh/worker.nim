@@ -272,7 +272,7 @@ proc newBackend(context: Ctx, feeds: seq[FeedCfg]): AutoBackend =
         context.urls.add file.url
         context.names[file.url] = if file.name.len > 0: file.name else: hostOfUrl(file.url)
   hooks.refresh = proc() = context.refreshWanted = true
-  var cfg = AutoConfig(appId: AppName, workDir: dataDir(), intervalMinutes: context.settings.refreshMinutes,
+  var cfg = AutoConfig(maxIntervalMinutes: 1440, appId: AppName, workDir: dataDir(), intervalMinutes: context.settings.refreshMinutes,
                        maxAgeDays: context.settings.maxAgeDays,
                        setting: (if context.settings.useDaemon: dsAuto else: dsNever))
   cfg.loadFeeds = proc(): seq[FeedEntry] =

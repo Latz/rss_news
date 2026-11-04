@@ -30,6 +30,7 @@ CREATE TABLE IF NOT EXISTS subscriptions (
     url TEXT NOT NULL,
     name TEXT NOT NULL DEFAULT '',
     interval_min INTEGER NOT NULL,
+    max_interval_min INTEGER NOT NULL DEFAULT 0,   -- 0 = the default maximum backoff gap (1 day)
     PRIMARY KEY (app_id, url)
 );
 CREATE INDEX IF NOT EXISTS idx_subs_url ON subscriptions(url);
@@ -70,6 +71,7 @@ type
   DueFeed* = object
     url*: string
     intervalSec*: int
+    maxIntervalSec*: int       ## 0 = the default maximum backoff gap
     forced*: bool              ## never fetched, or a refresh was requested: ignore feed backoff
 
   FetchStats* = object
@@ -115,6 +117,8 @@ proc prepareStore(db: PDb) =
     db.exec("ALTER TABLE articles ADD COLUMN categories TEXT NOT NULL DEFAULT ''")   # the item's <category> list, one per line
   if db.scalar("SELECT COUNT(*) FROM pragma_table_info('seen') WHERE name='ckey'") == 0:
     db.exec("ALTER TABLE seen ADD COLUMN ckey TEXT NOT NULL DEFAULT ''") # filled as the feeds are fetched again
+  if db.scalar("SELECT COUNT(*) FROM pragma_table_info('subscriptions') WHERE name='max_interval_min'") == 0:
+    db.exec("ALTER TABLE subscriptions ADD COLUMN max_interval_min INTEGER NOT NULL DEFAULT 0")   # stores from before the client-chosen maximum
   migrateSeenPerFeed(db)
 
 template withStore(db, body: untyped) =
@@ -171,13 +175,14 @@ proc storeDueFeeds*(): tuple[due: seq[DueFeed], nextMs: int64] =
   result.nextMs = -1
   withStore(db):
     let now = nowSec()
-    eachRow(db, "SELECT f.url, f.last_fetch, (SELECT MIN(s.interval_min) FROM subscriptions s WHERE s.url=f.url) AS iv " &
+    eachRow(db, "SELECT f.url, f.last_fetch, (SELECT MIN(s.interval_min) FROM subscriptions s WHERE s.url=f.url) AS iv, " &
+                "(SELECT MIN(NULLIF(s.max_interval_min,0)) FROM subscriptions s WHERE s.url=f.url) AS mx " &
                 "FROM feeds f WHERE iv IS NOT NULL", [], row):
       let lastFetch = row.colInt(1)
       let intervalSec = row.colInt(2) * 60
       let dueAtSec = lastFetch + intervalSec
       if lastFetch == 0 or dueAtSec <= now:
-        result.due.add DueFeed(url: row.colText(0), intervalSec: int(intervalSec), forced: lastFetch == 0)
+        result.due.add DueFeed(url: row.colText(0), intervalSec: int(intervalSec), maxIntervalSec: int(row.colInt(3)) * 60, forced: lastFetch == 0)
       else:
         let msUntilDue = (dueAtSec - now) * 1000
         if result.nextMs < 0 or msUntilDue < result.nextMs: result.nextMs = msUntilDue

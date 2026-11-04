@@ -1710,7 +1710,7 @@ proc appShown*() =
   else:
     # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own
     # fetching when there is no daemon
-    startLink(LinkConfig(appId: DaemonAppId, workDir: cfgDir, intervalMinutes: max(1, interval div 60), maxAgeDays: 0,
+    startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: cfgDir, intervalMinutes: max(1, interval div 60), maxAgeDays: 0,
                          setting: (if feedDaemonOff: dsNever elif daemonUrl.len > 0: dsRemote else: dsAuto),
                          remoteUrl: daemonUrl, remoteToken: daemonToken, remoteInsecure: daemonInsecure,
                          remoteCall: remoteCall, feeds: toEntries(feeds), notify: uiNotify, msg: uint32(umFeedLink)))

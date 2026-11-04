@@ -78,6 +78,7 @@ proc fetchPhase(): bool =
   for dueFeed in due:
     urls.add dueFeed.url
     policy.feedIntervalSec[dueFeed.url] = dueFeed.intervalSec
+    if dueFeed.maxIntervalSec > 0: policy.feedMaxIntervalSec[dueFeed.url] = dueFeed.maxIntervalSec
     # a new subscription or an explicit refresh ignores that feed's backoff (and its disabled flag),
     # not the backoff of the other feeds in this cycle. It never overrides a server's 429/503 (Retry-After)
     # and asks a feed at most once per MinRefreshGapSec, however often clients refresh.

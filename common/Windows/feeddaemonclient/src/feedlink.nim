@@ -11,6 +11,7 @@ type
   LinkConfig* = object
     appId*, workDir*: string
     intervalMinutes*, maxAgeDays*: int
+    maxIntervalMinutes*: int           ## longest gap between polls of a quiet feed; 0 = the daemon's default (1 day)
     setting*: DaemonSetting
     remoteUrl*, remoteToken*: string   ## setting = dsRemote: external daemon
     remoteInsecure*: bool              ## ... accept an untrusted TLS certificate
@@ -80,6 +81,7 @@ proc body(config: LinkConfig) =
   hooks.begin = proc() = builtinOn.store(true)
   hooks.stop = proc() = builtinOn.store(false)
   var autoConfig = AutoConfig(appId: config.appId, workDir: config.workDir, intervalMinutes: config.intervalMinutes,
+                            maxIntervalMinutes: config.maxIntervalMinutes,
                             maxAgeDays: config.maxAgeDays, setting: config.setting,
                             remoteUrl: config.remoteUrl, remoteToken: config.remoteToken,
                             remoteInsecure: config.remoteInsecure, remoteCall: config.remoteCall)

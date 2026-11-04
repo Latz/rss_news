@@ -476,7 +476,7 @@ proc main() =
   initWorkers(cast[pointer](gHwnd))
   # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
   # when there is no daemon
-  startLink(LinkConfig(appId: DaemonAppId, workDir: getAppDir(), intervalMinutes: RefreshMs div 60000, maxAgeDays: 0,
+  startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: getAppDir(), intervalMinutes: RefreshMs div 60000, maxAgeDays: 0,
                        setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feeds),
                        hwnd: int(gHwnd), msg: WmFeedLink))
   SetTimer(gHwnd, IdTimer, RefreshMs, nil)

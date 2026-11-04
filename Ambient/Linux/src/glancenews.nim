@@ -446,7 +446,7 @@ proc applyTheme(force = false) =
   if area != nil: gtk_widget_queue_draw(area)
 
 proc linkConfig(): LinkConfig =
-  LinkConfig(appId: DaemonAppId, workDir: appDir(), intervalMinutes: cfg.refreshMin, maxAgeDays: 0,
+  LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: appDir(), intervalMinutes: cfg.refreshMin, maxAgeDays: 0,
              setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedList),
              hwnd: 0, msg: uint32(ord(umFeedLink)), notify: uiNotify)
 

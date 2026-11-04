@@ -339,7 +339,7 @@ proc collectLink(r: Reader) =
 
 proc linkConfig(r: Reader): LinkConfig =
   ## How the feedlink thread is started: the local pipe daemon, an external one over HTTP, or none.
-  LinkConfig(appId: DaemonAppId, workDir: r.stateFile.parentDir, intervalMinutes: AutoRefreshSec div 60, maxAgeDays: 0,
+  LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: r.stateFile.parentDir, intervalMinutes: AutoRefreshSec div 60, maxAgeDays: 0,
              setting: r.daemon.setting, remoteUrl: r.daemon.url, remoteToken: r.daemon.token,
              remoteInsecure: r.daemon.insecure, remoteCall: daemonfeed.remoteCall, feeds: r.db.toEntries(),
              hwnd: int(r.dialog.hwnd),

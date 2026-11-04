@@ -36,7 +36,7 @@ proc validFeedUrl*(url: string): bool =
   true
 
 proc specFromJson*(feedEntry: JsonNode, spec: var SubSpec): bool =
-  ## A feed entry: a plain URL string, or {"url", "name", "enabled", "interval_minutes"}.
+  ## A feed entry: a plain URL string, or {"url", "name", "enabled", "interval_minutes", "max_interval_minutes"}.
   ## false for malformed or disabled entries.
   spec = SubSpec()
   case feedEntry.kind
@@ -46,6 +46,7 @@ proc specFromJson*(feedEntry: JsonNode, spec: var SubSpec): bool =
     spec.url = feedEntry{"url"}.getStr()
     spec.name = feedEntry{"name"}.getStr()
     spec.intervalMin = feedEntry{"interval_minutes"}.getInt(0)
+    spec.maxIntervalMin = feedEntry{"max_interval_minutes"}.getInt(0)
   else: return false
   validFeedUrl(spec.url)
 

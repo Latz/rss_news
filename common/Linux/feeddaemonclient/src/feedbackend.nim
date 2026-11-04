@@ -110,6 +110,7 @@ type
   DaemonBackend* = ref object of FeedBackend
     appId*, workDir*: string
     intervalMinutes*, maxAgeDays*: int
+    maxIntervalMinutes*: int         ## longest gap the daemon may back a quiet feed off to; 0 = the daemon's default (1 day)
     failStreak*: int                 ## consecutive calls that ended in "daemon not reachable"
     status*: DaemonStatus
     feedInfo*: seq[FeedInfo]
@@ -119,8 +120,9 @@ type
     remoteCall: RemoteCall
     inbox: seq[DbArticle]            ## remote mode: pulled articles waiting for the program (takeRemoteArticles)
 
-proc newDaemonBackend*(appId, workDir: string, intervalMinutes, maxAgeDays: int): DaemonBackend =
-  DaemonBackend(appId: appId, workDir: workDir, intervalMinutes: intervalMinutes, maxAgeDays: maxAgeDays)
+proc newDaemonBackend*(appId, workDir: string, intervalMinutes, maxAgeDays: int, maxIntervalMinutes = 0): DaemonBackend =
+  DaemonBackend(appId: appId, workDir: workDir, intervalMinutes: intervalMinutes, maxAgeDays: maxAgeDays,
+                maxIntervalMinutes: maxIntervalMinutes)
 
 proc isRemote*(backend: DaemonBackend): bool = backend.remoteCall != nil   ## an external daemon over HTTP (else the local socket)
 
@@ -169,6 +171,7 @@ proc engage*(backend: DaemonBackend, local: seq[FeedEntry]): string =
   ## (feeds_file is not used: set_feeds does the same one-time import and works with any list format.)
   var req = %*{"action": "register"}
   if backend.intervalMinutes > 0: req["interval_minutes"] = %backend.intervalMinutes   # 0: the daemon decides
+  if backend.maxIntervalMinutes > 0: req["max_interval_minutes"] = %backend.maxIntervalMinutes
   var reply = backend.call(req)
   if not reply.isOk: return friendlyError(reply)
   backend.lastSeen = reply{"acked_up_to"}.getBiggestInt()
@@ -196,6 +199,7 @@ method start*(backend: DaemonBackend) = discard backend.engage(@[])
 method addFeed*(backend: DaemonBackend, url, name: string) =
   var req = %*{"action": "subscribe", "url": url, "name": name}
   if backend.intervalMinutes > 0: req["interval_minutes"] = %backend.intervalMinutes   # 0: the feed follows the daemon's interval
+  if backend.maxIntervalMinutes > 0: req["max_interval_minutes"] = %backend.maxIntervalMinutes
   discard backend.call(req)
 method removeFeed*(backend: DaemonBackend, url: string) = discard backend.call(%*{"action": "unsubscribe", "url": url})
 method setFeeds*(backend: DaemonBackend, list: seq[FeedEntry]) =
@@ -256,6 +260,7 @@ type
   AutoConfig* = object
     appId*, workDir*: string
     intervalMinutes*, maxAgeDays*: int
+    maxIntervalMinutes*: int               ## 0 = the daemon's default (1 day)
     setting*: DaemonSetting
     remoteUrl*, remoteToken*: string       ## dsRemote: base URL and bearer token of the external daemon
     remoteInsecure*: bool                  ## dsRemote: accept an untrusted TLS certificate
@@ -280,7 +285,8 @@ const FollowUpDelaysMs = [3_000'i64, 10_000, 30_000]
 
 proc newAutoBackend*(config: AutoConfig, hooks: BuiltinHooks): AutoBackend =
   result = AutoBackend(config: config, builtin: newBuiltinBackend(hooks),
-                       daemon: newDaemonBackend(config.appId, config.workDir, config.intervalMinutes, config.maxAgeDays),
+                       daemon: newDaemonBackend(config.appId, config.workDir, config.intervalMinutes, config.maxAgeDays,
+                                          config.maxIntervalMinutes),
                        pingEveryMs: 300_000, statusEveryMs: 60_000)
   if config.setting == dsRemote:
     if config.remoteCall == nil or config.remoteUrl.len == 0:

@@ -1363,7 +1363,7 @@ proc main() =
   if not demoMode:
     # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
     # when there is no daemon
-    startLink(LinkConfig(appId: DaemonAppId, workDir: dataDir(), intervalMinutes: FetchIntervalSec div 60,
+    startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: dataDir(), intervalMinutes: FetchIntervalSec div 60,
                          maxAgeDays: RetentionDays, setting: (if feedDaemonNever(): dsNever else: dsAuto),
                          feeds: toEntries(loadFeeds()), hwnd: int(hwnd), msg: WmFeedLink))
 

@@ -45,7 +45,7 @@ proc toRawItems*(rows: seq[DbArticle], names: Table[string, string]): seq[RawIte
 proc daemonItems*(settings: Settings): tuple[items: seq[RawItem], reason: string] =
   ## Articles from the daemon, or no items and the reason why not (the press then fetches itself).
   if settings.feedDaemon.toLowerAscii == "never": return (@[], "Daemon abgeschaltet")
-  let backend = newDaemonBackend(DaemonAppId, dataDir(), 60, 0)
+  let backend = newDaemonBackend(DaemonAppId, dataDir(), 60, 0, 1440)
   var why = backend.ping()
   if why.len == 0: why = backend.engage(toEntries(settings.feeds))   # register; hands the feed list over once
   if why.len > 0: return (@[], why)

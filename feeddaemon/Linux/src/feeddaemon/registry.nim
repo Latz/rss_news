@@ -7,12 +7,14 @@ import ./common
 const
   MinInterval* = 5
   MaxInterval* = 24 * 60
+  MaxMaxInterval* = 7 * 24 * 60   ## longest max_interval_minutes a client may ask for (0 = the 1-day default)
   DefaultInterval* = 15
 
 var
   registryLock: Lock
   loaded = false
   apps: Table[string, int]       # app_id -> default interval (minutes)
+  appMaxIntervals: Table[string, int] # app_id -> default max backoff gap (minutes), absent/0 = 1 day
   tokens: Table[string, string]  # token -> app_id
 registryLock.initLock()
 
@@ -32,7 +34,7 @@ proc save() =
   {.cast(gcsafe).}:
     var appsJson = newJObject()
     var tokensJson = newJObject()
-    for appId, intervalMinutes in apps: appsJson[appId] = %*{"interval_minutes": intervalMinutes}
+    for appId, intervalMinutes in apps: appsJson[appId] = %*{"interval_minutes": intervalMinutes, "max_interval_minutes": appMaxIntervals.getOrDefault(appId, 0)}
     for token, tokenAppId in tokens: tokensJson[token] = %tokenAppId
     createDir(dataDir())
     let tempPath = registryPath() & ".tmp"
@@ -47,13 +49,15 @@ proc load() =
     try:
       let registryJson = parseJson(readFile(registryPath()))
       for entryKey, entryValue in registryJson{"apps"}.pairs: apps[entryKey] = entryValue{"interval_minutes"}.getInt(DefaultInterval)
+      for entryKey, entryValue in registryJson{"apps"}.pairs: appMaxIntervals[entryKey] = clamp(entryValue{"max_interval_minutes"}.getInt(0), 0, MaxMaxInterval)
       for entryKey, entryValue in registryJson{"tokens"}.pairs: tokens[entryKey] = entryValue.getStr()
     except CatchableError: discard
 
-proc registerApp*(appId: string, intervalMinutes: int) =
+proc registerApp*(appId: string, intervalMinutes: int, maxIntervalMinutes = 0) =
   withLock registryLock:
     load()
     apps[appId] = intervalMinutes
+    appMaxIntervals[appId] = maxIntervalMinutes
     save()
 
 proc unregisterApp*(appId: string): bool =
@@ -63,6 +67,7 @@ proc unregisterApp*(appId: string): bool =
     result = appId in apps
     if result:
       apps.del appId
+      appMaxIntervals.del appId
       var revokedTokens: seq[string]
       for token, tokenAppId in tokens:
         if tokenAppId == appId: revokedTokens.add token
@@ -74,6 +79,12 @@ proc appInterval*(appId: string): int =
   withLock registryLock:
     load()
     result = apps.getOrDefault(appId, -1)
+
+proc appMaxInterval*(appId: string): int =
+  ## Default maximum backoff gap in minutes (0 = the 1-day default).
+  withLock registryLock:
+    load()
+    result = appMaxIntervals.getOrDefault(appId, 0)
 
 proc appIds*(): seq[string] =
   withLock registryLock:

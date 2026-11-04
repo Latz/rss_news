@@ -252,11 +252,11 @@ suite "fetcher.computeNextCheck":
     check next1 > now + initDuration(seconds = 900)
     check next2 > next1
 
-  test "growth is capped at 8x the base interval":
+  test "growth is capped at one day by default":
     let now = getTime()
     let st = FeedState(consecutiveNoChangeCount: 100)
     let next = computeNextCheck(st, 900, now)
-    check next == now + initDuration(seconds = 900 * 8)
+    check next == now + initDuration(seconds = 86400)
 
 suite "fetcher.computeErrorBackoffSec":
   test "no prior errors backs off to just the base interval":

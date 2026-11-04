@@ -172,7 +172,7 @@ proc linkConfig(db: Db, ctx: PollerCtx): LinkConfig =
   ## Der feeddaemon-Link laeuft in einem eigenen Thread; Ereignisse holt der Worker per `linkPoll`
   ## (kein Fenster-Handle: Myzel hat keine Nachrichtenschleife, die darauf wartet).
   let remote = ctx.remoteUrl.len > 0 and not ctx.daemonNever
-  LinkConfig(appId: DaemonAppId, workDir: appDataDir(), intervalMinutes: ctx.intervalMin,
+  LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: appDataDir(), intervalMinutes: ctx.intervalMin,
     maxAgeDays: 0, feeds: feedEntries(db),
     setting: (if ctx.daemonNever: dsNever elif remote: dsRemote else: dsAuto),
     remoteUrl: ctx.remoteUrl, remoteToken: ctx.remoteToken, remoteInsecure: ctx.remoteInsecure,

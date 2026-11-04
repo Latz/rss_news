@@ -16,6 +16,8 @@ proc badFeedInterval(spec: SubSpec): string =
   ## "" if the per-feed interval is fine (0 = the app's default), else the error for the client.
   if spec.intervalMin != 0 and (spec.intervalMin < MinInterval or spec.intervalMin > MaxInterval):
     "interval_minutes of " & spec.url & " must be " & $MinInterval & ".." & $MaxInterval
+  elif spec.maxIntervalMin < 0 or spec.maxIntervalMin > MaxMaxInterval:
+    "max_interval_minutes of " & spec.url & " must be 0 or at most " & $MaxMaxInterval
   else: ""
 
 proc kindOf*(node: JsonNode): JsonNodeKind =
@@ -33,7 +35,7 @@ proc listFeeds(appId: string): JsonNode =
   let feedStates = feedStatus()
   var feedsJson = newJArray()
   for sub in storeListSubs(appId):
-    var feedJson = %*{"url": sub.url, "name": sub.name, "interval_minutes": sub.intervalMin, "articles": sub.articles,
+    var feedJson = %*{"url": sub.url, "name": sub.name, "interval_minutes": sub.intervalMin, "max_interval_minutes": sub.maxIntervalMin, "articles": sub.articles,
                "last_fetch": iso(sub.lastFetch)}
     if sub.url in feedStates:
       let feedState = feedStates[sub.url]
@@ -160,7 +162,11 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
                           else: DefaultInterval
     if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
       return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
-    registerApp(appId, intervalMinutes)
+    let maxIntervalMinutes = if request.hasKey("max_interval_minutes"): request["max_interval_minutes"].getInt(0)
+                             else: appMaxInterval(appId)
+    if maxIntervalMinutes < 0 or maxIntervalMinutes > MaxMaxInterval:
+      return fail("max_interval_minutes must be 0 (default, 1 day) or at most " & $MaxMaxInterval)
+    registerApp(appId, intervalMinutes, maxIntervalMinutes)
     storeEnsureApp(appId)
     if kindOf(request{"feeds"}) == JArray:
       var specs: seq[SubSpec]
@@ -171,14 +177,15 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
           if intervalError.len > 0: return fail(intervalError)
           specs.add spec
       if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-      discard storeSetSubs(appId, specs, intervalMinutes)
+      discard storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
       signalWake()
     logLine("registered " & appId & " (every " & $intervalMinutes & " min, " & $storeSubCount(appId) & " feed(s))")
     let cursor = storeCursor(appId)
-    return %*{"ok": true, "app_id": appId, "interval_minutes": intervalMinutes, "feeds": storeSubCount(appId),
+    return %*{"ok": true, "app_id": appId, "interval_minutes": intervalMinutes, "max_interval_minutes": maxIntervalMinutes, "feeds": storeSubCount(appId),
               "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked}
   let intervalMinutes = appInterval(appId)
   if intervalMinutes < 0: return fail("unknown app_id (register first)")
+  let maxIntervalMinutes = appMaxInterval(appId)
   case action
   of "unregister":
     storeRemoveApp(appId)
@@ -192,7 +199,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     let intervalError = badFeedInterval(spec)
     if intervalError.len > 0: return fail(intervalError)
     if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-    let isNew = storeAddSub(appId, spec, intervalMinutes)
+    let isNew = storeAddSub(appId, spec, intervalMinutes, maxIntervalMinutes)
     logLine(appId & ": subscribe " & spec.url & (if isNew: " (new)" else: " (already subscribed)"))
     signalWake()
     %*{"ok": true, "new": isNew}
@@ -210,7 +217,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
         if intervalError.len > 0: return fail(intervalError)
         specs.add spec
     if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
-    let changes = storeSetSubs(appId, specs, intervalMinutes)
+    let changes = storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
     logLine(appId & ": set_feeds +" & $changes.added & " -" & $changes.removed & ", now " & $specs.len)
     signalWake()
     %*{"ok": true, "added": changes.added, "removed": changes.removed, "feeds": specs.len}
