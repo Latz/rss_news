@@ -6,6 +6,7 @@ import winim/lean
 import feedcore/appdata
 import store, opml, fulltext, feedsfile
 import reader/[app, win]
+from reader/state import pal
 import ../../../SignalGrid/Windows/src/gfx
 
 const WM_DPICHANGED = 0x02E0
@@ -135,20 +136,10 @@ proc createMainWindow(): HWND =
   windowClass.lpfnWndProc = wndProc
   windowClass.hInstance = inst
   windowClass.hCursor = LoadCursor(0, IDC_ARROW)
-  windowClass.hbrBackground = CreateSolidBrush(RGB(13, 14, 17))
+  windowClass.hbrBackground = CreateSolidBrush(RGB(pal.bg shr 16 and 0xff, pal.bg shr 8 and 0xff, pal.bg and 0xff))
   windowClass.lpszClassName = L"ReaderGridWnd"
   RegisterClassEx(addr windowClass)
   CreateWindowEx(0, L"ReaderGridWnd", L"reader", WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT, 1600, 900, 0, 0, inst, nil)
-
-proc darkTitleBar(h: HWND) =
-  let dwm = LoadLibraryA("dwmapi.dll")
-  if dwm == 0: return
-  let setAttr = cast[proc(h: HWND, a: DWORD, v: pointer, s: DWORD): int32 {.stdcall.}](GetProcAddress(dwm, "DwmSetWindowAttribute"))
-  if setAttr == nil: return
-  var dark = 1'i32
-  discard setAttr(h, 20, addr dark, 4)             # dark title bar
-  var caption = 0x00110e0d'i32                     # caption colour (Win11): #0d0e11 as BGR
-  discard setAttr(h, 35, addr caption, 4)
 
 proc windowDpi(u32: HMODULE, h: HWND): float32 =
   ## The window's scale (1 = 96 dpi); 1 on Windows versions without GetDpiForWindow.
@@ -180,7 +171,7 @@ proc main() =
   let stateFile = appDataFile("reader", "feedstate.json")
   appInit(db, stateFile.parentDir, stateFile)
   hwnd = createMainWindow()
-  darkTitleBar(hwnd)
+  titleBar(pal.dark, pal.bg)
   let dpi = windowDpi(u32, hwnd)
   let (fontName, fontPx) = appFont(dpi)
   if not gfxInit(cast[pointer](hwnd), fontName, fontPx):

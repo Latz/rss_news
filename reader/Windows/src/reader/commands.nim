@@ -5,6 +5,7 @@ import feedseeker
 import feedlink
 import store, queries, opml
 import ../../../../reader2/Windows/src/reader2/daemonfeed
+from ../../../../reader2/Windows/src/reader2/settings import Themes
 import ../../../../SignalGrid/Windows/src/gfx
 import win, cmdline
 import state, model, fetching
@@ -184,6 +185,12 @@ proc runCmd*(line: string) =
       savePrefs()
       readFor = 0                      # shown again with the new rule
       msg = "full text from the page " & (if pageText: "on" else: "off")
+  of "theme":
+    if args.len == 0: msg = "theme: " & themeName & "  (:theme " & Themes.join(" | ") & ")"
+    elif setTheme(args[0]):
+      savePrefs()
+      msg = "theme " & themeName
+    else: msg = "unknown theme: " & args[0] & "  (" & Themes.join(" | ") & ")"
   of "read": markViewRead()
   of "refresh": refreshNow()
   of "settings": openSettings()

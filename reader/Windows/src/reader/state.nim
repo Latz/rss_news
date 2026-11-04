@@ -4,7 +4,7 @@ import std/[times, sets, math, strutils]
 import store, queries, grid, feedsfile
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
-import cmdline, prefs
+import cmdline, prefs, theme, win
 from feedseeker import FoundFeed
 
 const
@@ -39,26 +39,23 @@ type
     color*: Color
     bold*: bool
 
-let
-  cBg* = col(0x0d0e11)
-  cPanel* = col(0x101216)
-  cBar* = col(0x0a0b0d)
-  cRow* = col(0x14171c)
-  cLine* = col(0x1f232b)
-  cText* = col(0xc9d1d9)
-  cBright* = col(0xf0f6fc)
-  cDim* = col(0x6e7681)
-  cDimmer* = col(0x3d434c)
-  cAccent* = col(0x58a6ff)
-  cStripe* = col(0x14171c)
-  cHover* = col(0x1d2735)
-  cSel* = col(0x254a78)
-  cSelDim* = col(0x2a3441)
-  cHot* = col(0xff7b3a)
-  cGood* = col(0x3fb950)
-  cBad* = col(0xf85149)
-  cWarn* = col(0xd29922)
-  cStar* = col(0xf2cc60)
+var                              # set by applyTheme
+  pal*: Palette
+  cBg*, cPanel*, cBar*, cRow*, cLine*, cText*, cBright*, cDim*, cDimmer*, cAccent*, cStripe*, cHover*, cSel*, cSelDim*: Color
+  cHot*, cGood*, cBad*, cWarn*, cStar*: Color
+
+proc applyTheme*(name: string): bool =
+  ## Sets the colours of theme `name`; false (nothing changed) for an unknown name.
+  let (ok, p) = palette(name)
+  if not ok: return false
+  pal = p
+  cBg = col(p.bg); cPanel = col(p.panel); cBar = col(p.bar); cRow = col(p.row); cLine = col(p.line)
+  cText = col(p.text); cBright = col(p.bright); cDim = col(p.dim); cDimmer = col(p.dimmer); cAccent = col(p.accent)
+  cStripe = col(p.stripe); cHover = col(p.hover); cSel = col(p.sel); cSelDim = col(p.selDim)
+  cHot = col(p.hot); cGood = col(p.good); cBad = col(p.bad); cWarn = col(p.warn); cStar = col(p.star)
+  true
+
+discard applyTheme(Themes[0])
 
 var
   db*: PDb
@@ -114,6 +111,7 @@ var
   readPct* = 55                  # READ pane, percent of the room right of the feed list
   fetchWorkers* = 16             # parallel fetch threads of the own fetcher (settings.json only)
   blindSearch* = "standard"      # :add, blind search depth (settings.json only)
+  themeName* = Themes[0]         # colour theme (:theme, Settings, settings.json)
   lastSource* = "all"            # SOURCES row to select at start, written at exit
   dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ
   fontName* = DefaultFont
@@ -147,8 +145,8 @@ proc ageStr*(seconds: int64): string =
     $(halves div 2) & (if halves mod 2 == 1: ".5y" else: "y")
 
 proc ageHeat*(age: int64): Color =
-  const stops = [(0'i64, 0xff5722'u32), (900'i64, 0xff9800'u32), (3600'i64, 0xffca28'u32),
-                 (21600'i64, 0x9ccc65'u32), (86400'i64, 0x26a69a'u32), (259200'i64, 0x546e7a'u32)]
+  const at = [0'i64, 900, 3600, 21600, 86400, 259200]
+  let stops = [(at[0], pal.heat[0]), (at[1], pal.heat[1]), (at[2], pal.heat[2]), (at[3], pal.heat[3]), (at[4], pal.heat[4]), (at[5], pal.heat[5])]
   if age >= stops[^1][0]: return col(stops[^1][1])
   for i in 1 ..< stops.len:
     if age < stops[i][0]:
@@ -157,13 +155,14 @@ proc ageHeat*(age: int64): Color =
   col(stops[^1][1])
 
 proc feedColor*(name: string): Color =
-  ## A stable pastel colour per feed name (SignalGrid's hsl(hash, 0.55, 0.68)).
+  ## A stable colour per feed name (SignalGrid's hsl(hash, 0.55, 0.68); lightness 0.40 on a light theme).
   var hash = 14695981039346656037'u64
   for c in name: hash = (hash xor c.uint64) * 1099511628211'u64
   let h = float32(hash mod 360)
+  let l = if pal.dark: 0.68'f32 else: 0.40'f32
   proc f(n: float32): float32 =
     let k = (n + h / 30) mod 12
-    0.68 - 0.55 * min(0.68, 0.32) * max(-1'f32, min(min(k - 3, 9 - k), 1'f32))
+    l - 0.55 * min(l, 1 - l) * max(-1'f32, min(min(k - 3, 9 - k), 1'f32))
   Color(r: f(0), g: f(8), b: f(4), a: 1)
 
 proc wantsPage*(feedText: string): bool = pageText and feedText.len < FeedFullChars
@@ -171,7 +170,7 @@ proc wantsPage*(feedText: string): bool = pageText and feedText.len < FeedFullCh
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
@@ -187,6 +186,8 @@ proc loadPrefs*() =
   readPct = p.readPct
   fetchWorkers = p.fetchWorkers
   blindSearch = p.blindSearch
+  themeName = p.theme
+  discard applyTheme(themeName)
   lastSource = p.lastSource
   sortRev = p.sort.startsWith("-")
   sortCol = scNone
@@ -203,5 +204,14 @@ proc writeFeedsFile*() =
       writeFileAtomic(feedsPath, text)
       feedsSeen = text
   except CatchableError as e: msg = "feeds.json not saved: " & e.msg
+
+proc setTheme*(name: string): bool {.discardable.} =
+  ## Switches to theme `name` at runtime (colours, title bar, repaint); false for an unknown name.
+  if not applyTheme(name): return false
+  themeName = name
+  readKey = ""                       # the READ lines carry their colours
+  titleBar(pal.dark, pal.bg)
+  invalidate()
+  true
 
 proc applyFont*() = gfxFont(fontName, float32(fontPt) * dpiScale)

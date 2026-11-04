@@ -9,6 +9,20 @@ type Key* = enum   ## the non-character keys the application reacts to
 var hwnd*: HWND
 
 proc invalidate*() = discard InvalidateRect(hwnd, nil, FALSE)
+
+proc titleBar*(dark: bool, rgb: uint32) =
+  ## Dark or light title bar, caption colour `rgb` (0xRRGGBB, Windows 11 only).
+  let dwm = LoadLibraryA("dwmapi.dll")
+  if dwm == 0: return
+  let setAttr = cast[proc(h: HWND, a: DWORD, v: pointer, s: DWORD): int32 {.stdcall.}](GetProcAddress(dwm, "DwmSetWindowAttribute"))
+  if setAttr == nil: return
+  var isDark = int32(ord(dark))
+  discard setAttr(hwnd, 20, addr isDark, 4)
+  var caption = int32((rgb and 0xff) shl 16 or (rgb and 0xff00) or (rgb shr 16 and 0xff))   # BGR
+  discard setAttr(hwnd, 35, addr caption, 4)
+  let active = WPARAM(ord(GetForegroundWindow() == hwnd))   # Windows 10 repaints the caption only on an activation change
+  discard SendMessage(hwnd, WM_NCACTIVATE, WPARAM(1) - active, 0)
+  discard SendMessage(hwnd, WM_NCACTIVATE, active, 0)
 proc wake*(target: int, msg: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE)   ## feedlink thread
 proc wakeContext*(context: int) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(context), nil, FALSE)        ## refresh thread
 proc setTimer*(id, milliseconds: int) = discard SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)

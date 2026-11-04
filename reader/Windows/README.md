@@ -39,7 +39,7 @@ other source) does not.
 
 Commands: `:add <url> [folder]` (checked first; the folder is created when missing, default: the selected folder),
 `:del` (the selected feed with its stories, or the selected folder; its feeds stay; asks first: `y` deletes, any other key keeps), `:folder <name>`,
-`:import <file.opml>`, `:font [name] N`, `:fulltext on|off`, `:read`, `:refresh`, `:settings`, `:q`.
+`:import <file.opml>`, `:font [name] N`, `:fulltext on|off`, `:theme [name]` (colours: blue / violet / teal / grass / amber, each `-dark` or `-light`, after Radix Colors), `:read`, `:refresh`, `:settings`, `:q`.
 
 ## Full text
 
@@ -57,7 +57,7 @@ Refresh at start and every 15 minutes. Like the other programs reader uses the f
 `%APPDATA%eadereader.db` (feeds, stories, full-text cache), `feedstate.json` (HTTP/backoff state per feed),
 `feeds.db` (the local daemon's deliveries), and two files that are kept in step with the running program:
 
-- `settings.json`: `font`, `fontSize`, `pageText`, `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken`
+- `settings.json`: `font`, `fontSize`, `pageText`, `theme`, `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken`
   (DPAPI-encrypted), `daemonInsecure`, `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths
   `:add` tries on a site whose pages name no feed). Unknown keys survive. A `settings.txt` of an earlier version is taken over once.
 - `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"]}]}`.

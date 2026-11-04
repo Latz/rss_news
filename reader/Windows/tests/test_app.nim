@@ -590,7 +590,7 @@ suite "app: helpers":
     check ageStr(86400) == "1d" and ageStr(86400 * 14) == "2w"
     check ageStr(86400 * 364) == "52w" and ageStr(86400 * 371) == "1y" and ageStr(86400 * 548) == "1.5y" and ageStr(86400 * 750) == "2y"
   test "ageHeat is the first stop for new, the last one for old stories":
-    check ageHeat(0) == col(0xff5722'u32) and ageHeat(10_000_000) == col(0x546e7a'u32)
+    check ageHeat(0) == col(pal.heat[0]) and ageHeat(10_000_000) == col(pal.heat[^1])
   test "feedColor is stable per name and differs between names":
     check feedColor("Alpha") == feedColor("Alpha") and feedColor("Alpha") != feedColor("Beta")
   test "the SOURCE column only where stories of several feeds are listed":

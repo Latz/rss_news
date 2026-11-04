@@ -1,7 +1,7 @@
-import std/[os, json, strutils]
+import std/[os, json, strutils, math]
 import unittest2
 import feedbackend
-import reader/prefs
+import reader/[prefs, theme]
 import ../../../reader2/Windows/src/reader2/settings
 
 let dir = getTempDir() / ("reader_prefs_" & $getCurrentProcessId())
@@ -33,6 +33,24 @@ suite "settings.json":
     check back.prefs.navCols == 40 and back.prefs.readPct == 60
     let wild = parsePrefs("""{"navCols": 5, "readPct": 500}""")
     check wild.prefs.navCols == 20 and wild.prefs.readPct == 80
+
+  test "theme is stored, an unknown name gives the default":
+    var p = defaultPrefs()
+    check p.theme == "blue-dark"
+    p.theme = "amber-light"
+    check parsePrefs(writePrefs(fresh(), p)).prefs.theme == "amber-light"
+    check parsePrefs("""{"theme": "pink"}""").prefs.theme == "blue-dark"
+
+  test "every theme keeps its text readable (WCAG contrast)":
+    proc lum(c: uint32): float =
+      for (shift, w) in [(16, 0.2126), (8, 0.7152), (0, 0.0722)]:
+        let v = float(c shr shift and 0xff) / 255
+        result += w * (if v <= 0.03928: v / 12.92 else: pow((v + 0.055) / 1.055, 2.4))
+    proc contrast(a, b: uint32): float = (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05)
+    for (name, t) in Palettes:
+      checkpoint name
+      check contrast(t.text, t.bg) >= 7 and contrast(t.dim, t.bg) >= 4.5 and contrast(t.accent, t.bg) >= 4.5
+      check (lum(t.bg) < 0.2) == t.dark
 
   test "fetch threads are stored and clamped":
     var p = defaultPrefs()

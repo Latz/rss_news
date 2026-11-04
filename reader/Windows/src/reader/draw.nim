@@ -221,7 +221,7 @@ const HelpLines = [
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
   "  :add <url|website> [folder]   :del   :folder <name>   :import <file.opml>",
-  "  :font [name] N   :fulltext on|off   :read   :refresh   :settings   :q",
+  "  :font [name] N   :fulltext on|off   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
 proc drawHelp*(w, h: float32) =

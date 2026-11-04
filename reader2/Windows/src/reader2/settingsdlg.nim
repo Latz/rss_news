@@ -33,6 +33,7 @@ var
   gFontIndex: array[Column, int]   # chosen entry of gFonts per column
   gLayout: int
   gBlind: int                   # Display tab: index of BlindSearches
+  gTheme: int                   # Display tab: index of Themes
   gTest: string
   gAppId: string                # whose token "Request access…" asks for (reader2 or reader)
   gPairId, gPairUrl: string     # a running access request ("" = none) and the address it went to
@@ -186,8 +187,11 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(FieldX + 100, 320); itemWidth(120)
     if combo("##blind", BlindSearches, gBlind): gLook.blindSearch = BlindSearches[gBlind]
     cursor(FieldX + 230, 324); help("well-known feed paths :add tries when a site names no feed", w - FieldX - 244)
+    cursor(14, 368); text("Colours")
+    cursor(FieldX + 100, 364); itemWidth(160)
+    if combo("##theme", Themes, gTheme): gLook.theme = Themes[gTheme]
     if gSettingsFile.len > 0:
-      cursor(14, 368)
+      cursor(14, 412)
       if button("Open settings.json", 180, 32):   # the editor registered for .json
         discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
     cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
@@ -212,6 +216,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gSettingsFile = settingsFile
   gLayout = ord(look.layout)
   gBlind = max(0, BlindSearches.find(look.blindSearch))
+  gTheme = max(0, Themes.find(look.theme))
   gDisplayFont = toBuffer(look.fonts[colReading].font, 128)
   gFonts = availableFonts()
   for column in Column: gFontIndex[column] = max(gFonts.find(look.fonts[column].font), 0)
