@@ -172,6 +172,8 @@ try:
   sleep(1500)
   check hits("/b.rss") == feedBHits, "an unsubscribed feed is no longer fetched"
   check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds after unsubscribe"
+  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"]:
+    if feed.hasKey("http_status"): check feed{"check_interval_seconds"}.getInt() >= 60, "a fetched feed reports its current check interval: " & $feed
 
   # --- without interval_minutes the daemon decides: a new app gets 15, a registered one keeps its own
   check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir, "interval_minutes": 40}){"interval_minutes"}.getInt() == 40,

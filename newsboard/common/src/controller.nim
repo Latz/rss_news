@@ -379,6 +379,13 @@ proc feedHealthRows(): seq[FeedHealth] =
       result.add(FeedHealth(name: if feed.name.len > 0: feed.name else: feed.url, enabled: feed.enabled,
                             disabled: state.disabled, errors: state.consecutiveErrorCount, lastSuccess: state.lastSuccessAt))
 
+proc daemonIntervals(): Table[string, int] =
+  ## Seconds between the daemon's checks per feed, for the settings window ("" in builtin mode: nothing to show).
+  linkRequestInfo()   # fresher for the next time
+  if linkBuiltinActive(): return
+  for info in daemonInfo:
+    if info.intervalSec > 0: result[info.url] = info.intervalSec
+
 proc updateFeedHealth() =
   let broken = unhealthyFeeds(feedHealthRows())
   let note = if broken.len == 0: "" else: " · " & trn("{0} feed with problems: {1}", "{0} feeds with problems: {1}", broken.len, broken.join(", "))
@@ -617,6 +624,7 @@ proc runApp*(ops: AppOps) =
       ai: settings.ai,
       categories: tabs,
       feeds: feedsCfg.feeds,
+      feedIntervals: daemonIntervals(),
       onSave: proc (aiSettings: AiSettings) =
         adoptAiSettings(aiSettings)
         for headline in board.mitems:

@@ -42,6 +42,8 @@ proc listFeeds(appId: string): JsonNode =
       feedJson["http_status"] = %feedState.lastStatus
       feedJson["consecutive_errors"] = %feedState.consecutiveErrorCount
       feedJson["disabled"] = %feedState.disabled
+      let intervalSec = (feedState.nextEligibleCheck - feedState.lastCheckedAt).inSeconds   # the current gap, backoff included
+      if feedState.lastCheckedAt.toUnix > 0 and intervalSec > 0: feedJson["check_interval_seconds"] = %intervalSec
       feedJson["next_check"] = %iso(feedState.nextEligibleCheck.toUnix)
       feedJson["quiet_polls"] = %feedState.consecutiveNoChangeCount
     feedsJson.add feedJson

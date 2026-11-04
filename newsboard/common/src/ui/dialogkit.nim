@@ -1,7 +1,7 @@
 ## The pure parts of the settings dialogs' state handling (provider choice, merging the edited values into a
 ## draft) -- no UI, so they are unit-tested (tests/test_infra.nim).
 
-import std/strutils
+import std/[strutils, tables]
 import feedcore/feedrules
 import ../config, ../i18n, ../model
 
@@ -30,6 +30,7 @@ type
     ai*: AiSettings
     categories*: seq[string]
     feeds*: seq[FeedDef]
+    feedIntervals*: Table[string, int]               ## feed address -> seconds between the daemon's checks (daemon mode, may be empty)
     onSave*: proc (ai: AiSettings)                    ## OK: the edited AI settings
     onRerate*: proc (ai: AiSettings): int             ## re-rate the newest stories; returns how many
     onClearClicks*: proc (): int                      ## returns how many clicks were forgotten

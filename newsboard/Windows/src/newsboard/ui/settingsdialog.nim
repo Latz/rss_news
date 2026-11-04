@@ -5,7 +5,7 @@
 ## hands it to `onSave`; Cancel drops everything. Drawn in the glass style of the main window
 ## (glassdialog.nim).
 
-import std/[strutils, json]
+import std/[strutils, json, tables]
 import winim/lean
 import winim/inc/commdlg   # GetOpenFileNameW / GetSaveFileNameW
 import config, model, i18n
@@ -421,6 +421,8 @@ proc footerButtons(dialog: GlassDialog, y: float32) =
   if button(tr("Advanced settings…"), 210, 32):
     dialog.runAfterFrame(openAdvanced)   # creating a window inside a frame would paint it re-entrantly
 
+var gFeedIntervals: Table[string, int]   # set by showSettingsDialog before the window opens
+
 proc openSettingsDialog(owner: HWND, aiSettings: AiSettings, categories: seq[string],
                          onSave: proc (aiSettings: AiSettings), onRerate: proc (aiSettings: AiSettings): int,
                          onClearClicks: proc (): int, getTopics: proc (): TopicHints,
@@ -489,6 +491,7 @@ proc openSettingsDialog(owner: HWND, aiSettings: AiSettings, categories: seq[str
   spec.feeds = feedRows(feeds)
   spec.feedTexts = feedTexts()
   spec.feedOptions = true
+  spec.feedIntervals = gFeedIntervals
   spec.userAgent = DefaultUserAgent
   spec.feedsProblem = proc (title, message, url: string) = showMessageDialog(gDialog.hwnd, title, message, url)
   spec.noFeedsMessage = tr("At least one valid feed is needed (tab “Feeds”).")
@@ -507,6 +510,7 @@ proc openSettingsDialog(owner: HWND, aiSettings: AiSettings, categories: seq[str
   gDialog = gWindow.dialog
 
 proc showSettingsDialog*(owner: HWND, services: SettingsServices) =
+  gFeedIntervals = services.feedIntervals
   openSettingsDialog(owner, services.ai, services.categories, services.onSave, services.onRerate,
                      services.onClearClicks, services.getTopics, services.onResetTopics,
                      services.feeds, services.onSaveFeeds, services.getDebug, services.getOpacity,

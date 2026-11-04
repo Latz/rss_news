@@ -5,7 +5,7 @@
 ##   let ed = initFeedEditor(rows, userAgent)       # when the dialog opens
 ##   ed.draw(dialog, x, y, w, h)                    # in the dialog's draw proc, inside the Feeds tab
 ##   let feeds = ed.result()                        # on OK (cleaned; empty = nothing valid)
-import std/strutils
+import std/[strutils, tables]
 import winim/lean
 import feedcore/fetcher
 import feedcore/feedrules
@@ -20,6 +20,7 @@ const
   ScrollbarRoom = 18'f32
   NameWidth = 150'f32
   DeleteWidth = 32'f32
+  IntervalWidth = 56'f32     # the muted "3 h" column (only when the host knows the daemon's intervals)
 
 type
   EditRow = object
@@ -36,6 +37,7 @@ type
     texts*: FeedTexts
     status*: string          ## the last message (checking / found / not valid); the host shows it and may clear it
     onProblem*: proc (title, message, url: string)   ## optional: a feed that could not be added needs more than the status line
+    intervals*: Table[string, int]   ## feed address -> seconds between its checks (display only; empty = no column)
     showOptions*: bool       ## per row a "..." button that opens a line with the refresh interval and the weight
     optionsOpen: int         # row whose options line is open (-1 = none)
 
@@ -45,6 +47,13 @@ proc initFeedEditor*(feeds: seq[FeedRow], userAgent: string, texts = defaultFeed
     result.rows.add EditRow(enabled: feed.enabled, name: toBuffer(feed.name, FieldCapacity),
                             url: toBuffer(feed.url, FieldCapacity), category: feed.category,
                             refreshMinutes: feed.refreshMinutes, weight: feed.weight)
+
+proc intervalText*(seconds: int): string =
+  ## "15 min", "3 h", "1 d": the gap between two checks, short enough for a narrow column.
+  if seconds <= 0: ""
+  elif seconds < 3600: $max(1, (seconds + 30) div 60) & " min"
+  elif seconds < 86400: $((seconds + 1800) div 3600) & " h"
+  else: $((seconds + 43200) div 86400) & " d"
 
 proc current(editor: FeedEditor): seq[FeedRow] =
   for row in editor.rows:
@@ -102,7 +111,8 @@ proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
   let listHeight = h - AddCardHeight - 8
   let urlX = 46 + NameWidth + 8
   let buttons = if editor.showOptions: 2 else: 1
-  let urlWidth = w - 12 - ScrollbarRoom - urlX - buttons.float32 * (DeleteWidth + 8)
+  let intervalRoom = if editor.intervals.len > 0: IntervalWidth + 8 else: 0'f32
+  let urlWidth = w - 12 - ScrollbarRoom - urlX - buttons.float32 * (DeleteWidth + 8) - intervalRoom
   if beginList("##feedlist", x, y, w, listHeight):
     var removeIndex = -1
     var rowY = 6'f32
@@ -110,10 +120,12 @@ proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
       cursor(8, rowY); discard checkbox("##on" & $index, editor.rows[index].enabled)
       cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, editor.rows[index].name)
       cursor(urlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, editor.rows[index].url)
-      cursor(urlX + urlWidth + 8, rowY)
+      if intervalRoom > 0:
+        cursor(urlX + urlWidth + 8, rowY + 5); textMuted(intervalText(editor.intervals.getOrDefault(fromBuffer(editor.rows[index].url).strip(), 0)))
+      cursor(urlX + urlWidth + 8 + intervalRoom, rowY)
       if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
       if editor.showOptions:
-        cursor(urlX + urlWidth + 8 + DeleteWidth + 8, rowY)
+        cursor(urlX + urlWidth + 8 + intervalRoom + DeleteWidth + 8, rowY)
         if button("...##opt" & $index, DeleteWidth, 0): editor.optionsOpen = if editor.optionsOpen == index: -1 else: index
       rowY += RowHeight
       if editor.showOptions and editor.optionsOpen == index:

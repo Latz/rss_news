@@ -10,6 +10,7 @@
 ##   let window = openSettingsWindow(ownerHwnd, spec)
 ##
 ## The tabs draw inside the rectangle (14, ContentY, contentWidth(spec), contentHeight(spec)) -- usually one `beginCard`.
+import std/tables
 import winim/lean
 import ./[glassdialog, imguilite, feededitor]
 export glassdialog, imguilite, feededitor
@@ -36,6 +37,7 @@ type
     feeds*: seq[FeedRow]
     feedTexts*: FeedTexts
     userAgent*: string                   ## sent when a new feed is checked
+    feedIntervals*: Table[string, int]   ## optional: feed address -> seconds between its checks, shown next to each feed
     feedOptions*: bool                   ## per feed a line with refresh interval and weight (FeedRow.refreshMinutes / weight)
     feedsProblem*: proc (title, message, url: string)   ## optional: a feed that could not be added needs more than the status line
     requireFeed*: bool                   ## OK is refused while the list has no valid feed
@@ -101,6 +103,7 @@ proc openSettingsWindow*(owner: HWND, spec: SettingsSpec): SettingsWindow =
   w.editor = initFeedEditor(spec.feeds, spec.userAgent, spec.feedTexts)
   w.editor.onProblem = spec.feedsProblem
   w.editor.showOptions = spec.feedOptions
+  w.editor.intervals = spec.feedIntervals
   w.dialog = openGlassDialog(owner, spec.title, spec.width, spec.height, spec.offsetY, spec.blocksOwner,
                              proc (dialog: GlassDialog) = drawContents(w, dialog),
                              onClosed = proc () =

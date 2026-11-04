@@ -27,6 +27,7 @@ type
     ## One row of the feed dialog; the status fields are only filled in daemon mode.
     url*, name*, lastFetch*: string
     articles*, httpStatus*, consecutiveErrors*: int
+    intervalSec*: int        ## the gap to the next check as the daemon scheduled it, backoff included; 0 = unknown
     disabled*, hasState*: bool
 
   DaemonStatus* = object
@@ -160,6 +161,7 @@ proc parseFeedInfo(reply: JsonNode): seq[FeedInfo] =
       info.httpStatus = feedJson{"http_status"}.getInt()
       info.consecutiveErrors = feedJson{"consecutive_errors"}.getInt()
       info.disabled = feedJson{"disabled"}.getBool()
+      info.intervalSec = feedJson{"check_interval_seconds"}.getInt()
     result.add info
 
 proc parseStatus(reply: JsonNode, appId: string): DaemonStatus =
