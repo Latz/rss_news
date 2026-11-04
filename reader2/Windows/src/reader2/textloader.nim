@@ -24,6 +24,7 @@ type
     id*: int64
     text*, error*: string
     images*: seq[string]   ## the page's pictures (fulltext.pageImages)
+    links*: seq[string]    ## the address of each link mark in `text` (fulltext.extractText)
     head*: bool            ## a head job: only `headImage` is set
     headImage*: string     ## the page's share image, "" if none
 
@@ -88,7 +89,7 @@ proc work(hwnd: int) {.thread.} =
         let res = httpGet(session, job.url, 20_000)
         if res.statusCode == 200:
           done.images = pageImages(res.body, job.url)
-          done.text = extractText(res.body, res.headers.getOrDefault("content-type"), job.url, done.images)   # pictures in place
+          done.text = extractText(res.body, res.headers.getOrDefault("content-type"), job.url, done.images, done.links)   # pictures in place
         else: done.error = "HTTP " & $res.statusCode
     except CatchableError as e:
       done.error = e.msg

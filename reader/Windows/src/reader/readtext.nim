@@ -36,6 +36,7 @@ proc syncRead*() =
   body = db.storyBody(readFor)
   let cached = db.cachedText(readFor)
   full = cached.text
+  fullLinks = db.cachedLinks(readFor)
   loading = not cached.found and body.url.len > 0 and wantsPage(body.text)
   for k in 0 .. Prefetch: queuePage(selPos + k, ReadingPriority + k)
   if showRead and picked: markRead(selPos, true)
@@ -44,16 +45,41 @@ proc syncRead*() =
 proc collectTexts*() =
   for done in pollText():
     if done.head: continue
-    if done.error.len == 0: db.storeText(done.id, done.text, done.images)
+    if done.error.len == 0: db.storeText(done.id, done.text, done.images, done.links)
     else: requested.excl done.id   # errors are not cached: the next selection tries again
     if done.id == readFor:
       full = done.text
+      fullLinks = done.links
       loading = false
       if done.error.len > 0: msg = "full text: " & done.error
 
+proc pageShown(): bool = wantsPage(body.text) and preferPage(body.text, full)
+
 proc readContent*(): string =
   ## The longer of feed and page text; the feed's alone when it is complete or page text is off.
-  if wantsPage(body.text) and preferPage(body.text, full): full else: body.text
+  if pageShown(): full else: body.text
+
+proc numberLinks(content: string): string =
+  ## `content` with "[n]" after each link whose address is known: `7o` opens link 7. Only for the page text, the
+  ## feed text has no link addresses.
+  if not pageShown() or fullLinks.len == 0: return content
+  var open: seq[int]   # the links being read, innermost last
+  var count = 0
+  for c in content:
+    result.add c
+    if c == LinkOn:
+      open.add count
+      inc count
+    elif c == LinkOff and open.len > 0:
+      let i = open.pop
+      if i < fullLinks.len and fullLinks[i].len > 0: result.add "[" & $(i + 1) & "]"
+
+proc openLink*(n: int) =
+  ## `<n>o`: opens link n of the shown page text in the browser.
+  if pageShown() and n in 1 .. fullLinks.len and fullLinks[n - 1].len > 0:
+    openUrl(fullLinks[n - 1])
+    msg = "link " & $n
+  else: msg = "no link " & $n
 
 proc listHang*(p: string): int =
   ## The width of a paragraph's list or quote mark ("  1. ", "• ", "> "), 0 for ordinary text: its wrapped lines go under
@@ -162,7 +188,7 @@ proc buildReadLines*(cols: int) =
     push("", "no full text found, feed text below (o opens the page)", cDimmer)
   push("", "", cText)
   var lastItem = false
-  for paragraph in content.split('\n'):
+  for paragraph in numberLinks(content).split('\n'):
     let p = paragraph.strip(leading = false)
     if p.strip().len == 0 or p.startsWith(ImageMarker): continue   # pictures are not shown
     if p[0] == PreMark:   # code: its lines as they are, indented, cut at the pane's edge instead of wrapped

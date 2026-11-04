@@ -23,6 +23,14 @@ suite "extractText":
     let t = extractText("<article><p>" & Para & Para & Para & "</p>" & links & "</article>", "")
     check "related" notin t and "paragraph" in t
 
+  test "link addresses: one per link mark, absolute, \"\" for mailto; dropped link lists add none":
+    let list = "<ul><li><a href=1>First related story headline</a></li><li><a href=2>Second related story headline</a></li></ul>"
+    var links: seq[string]
+    let t = extractText("<article><p>" & Para & Para & "<a href=\"/a?x=1&amp;y=2\">one</a> <a href=\"mailto:a@b.c\">mail</a></p>" & list &
+                        "<p>" & Para & "<a href='https://o.example/z'>two</a></p></article>", "", "https://x.example/s/1", @[], links)
+    check t.count(LinkOn) == 3 and "related" notin t
+    check links == @["https://x.example/a?x=1&y=2", "", "https://o.example/z"]
+
   test "latin-1 page from meta charset":
     let t = extractText("<html><head><meta charset=\"iso-8859-1\"></head><body><p>Gr\xFC\xDFe " & Para & Para & Para & "</p></body></html>", "text/html")
     check "Grüße" in t
@@ -88,6 +96,12 @@ suite "cache":
     check db.cachedImages(id) == (true, @["https://a.example/1.jpg", "https://a.example/2.png"])
     db.storeText(id, "text")
     check db.cachedImages(id) == (true, newSeq[string]())
+
+  test "links stored with the text, one per line; none for a row without":
+    db.storeText(id, "text", @[], @["https://a.example/1", "", "https://a.example/3"])
+    check db.cachedLinks(id) == @["https://a.example/1", "", "https://a.example/3"]
+    db.storeText(id, "text")
+    check db.cachedLinks(id).len == 0 and db.cachedLinks(id + 99).len == 0
 
   test "share image: unknown until stored, \"\" remembered as none, unknown stories ignored":
     check not db.cachedShareImage(id).known

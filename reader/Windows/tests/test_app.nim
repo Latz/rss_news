@@ -258,6 +258,23 @@ suite "app: reading state":
     keys "w"
     check sortCol == scNone and view[0].title == "blueberry muffin"
 
+  test "links of the page text are numbered; <N>o for a link without address only says so":
+    syncRead()
+    let was = pageText
+    pageText = true
+    full = "A " & LinkOn & "alpha" & LinkOff & " and " & LinkOn & "mail" & LinkOff & " and more words here"
+    fullLinks = @["https://a.example/", ""]
+    buildReadLines(60)
+    check readWrapped.anyIt("alpha[1]" in plainText(it.text))
+    check readWrapped.allIt("mail[" notin plainText(it.text))
+    keys "2o"
+    check msg == "no link 2"
+    keys "7o"
+    check msg == "no link 7"
+    full = ""
+    fullLinks = @[]
+    pageText = was
+
   test "the READ text is wrapped with its header lines":
     syncRead()
     buildReadLines(40)

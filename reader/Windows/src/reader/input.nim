@@ -4,7 +4,7 @@ from std/strutils import strip
 import std/sets
 import queries
 import win, cmdline
-import state, model, fetching, commands
+import state, model, readtext, fetching, commands
 
 proc readMax*(): int = max(0, readWrapped.len - lyReadRows)
 
@@ -144,7 +144,8 @@ proc moveChar*(key: char, count: int): bool =
 proc actionChar*(key: char, count = 0) =
   ## Everything of normal mode that is not a move (`count` = typed count, 0 = none).
   case key
-  of 'o': openSel()
+  of 'o':
+    if count > 0: openLink(count) else: openSel()
   of 'm': toggleRead()
   of 'M': markViewRead()
   of 'r': markFeedRead(count)

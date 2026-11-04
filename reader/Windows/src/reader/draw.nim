@@ -207,6 +207,7 @@ const HelpLines = [
   "  n N              next / prev unread",
   "  in READ: j k line, Space / b page, gg G start / end",
   "", "ACTIONS",
+  "  <N>o             open link [N] of the READ text",
   "  Enter / o        open in browser (marks read)",
   "  m / Space        toggle read   M  mark all in view read",
   "  r                mark the selected feed and all its headlines read",

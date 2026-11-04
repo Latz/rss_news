@@ -89,6 +89,7 @@ var
   readRow*: StoryRow
   body*: StoryBody
   full* = ""                       # page text from the text loader / cache
+  fullLinks*: seq[string]          # the address of each link mark in `full` ("" = none)
   loading* = false
   readWrapped*: seq[RLine]
   readKey* = ""                    # what readWrapped were built for

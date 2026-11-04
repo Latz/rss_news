@@ -48,8 +48,25 @@ proc plainText*(text: string): string =
       if result.len > 0 and result[^1] != '\n': result.add '\n'
     elif c notin StyleMarks and c != HeadingMark: result.add c
 
-proc markStyles(chunk, lower: string): string =
-  ## `chunk` with each <b>/<strong>, <i>/<em>, <u> tag (and its end tag) replaced by its style mark.
+proc attrValue(tag, lowerTag, name: string): string =
+  ## The value of attribute `name` in one tag ("" if missing); `src` does not match `data-src`.
+  var at = 0
+  while true:
+    at = lowerTag.find(name & "=", at)
+    if at < 0: return ""
+    if at > 0 and lowerTag[at - 1] notin {' ', '\t', '\n', '\r', '<'}:
+      inc at; continue
+    var p = at + name.len + 1
+    if p < tag.len and tag[p] in {'"', '\''}:
+      let stop = tag.find(tag[p], p + 1)
+      return if stop < 0: "" else: tag[p + 1 ..< stop]
+    let start = p
+    while p < tag.len and tag[p] notin {' ', '>', '\t', '\n', '\r'}: inc p
+    return tag[start ..< p]
+
+proc markStyles(chunk, lower: string, hrefs: var seq[string]): string =
+  ## `chunk` with each <b>/<strong>, <i>/<em>, <u> tag (and its end tag) replaced by its style mark. The href of each
+  ## <a> (raw, "" if none) is added to `hrefs`, one per LinkOn.
   var at = 0
   while at < chunk.len:
     let lt = chunk.find('<', at)
@@ -77,6 +94,7 @@ proc markStyles(chunk, lower: string): string =
       at = lt + 1
     else:
       result.add mark
+      if mark == LinkOn: hrefs.add attrValue(chunk[lt .. gt], lower[lt .. gt], "href")
       at = gt + 1
 
 proc pageCharset(contentType, html: string): string =
@@ -159,30 +177,19 @@ proc linkTextLen(html, lower: string): int =
     result += sanitizeToPlainText(html[start ..< stop]).len
     at = stop
 
-proc attrValue(tag, lowerTag, name: string): string =
-  ## The value of attribute `name` in one tag ("" if missing); `src` does not match `data-src`.
-  var at = 0
-  while true:
-    at = lowerTag.find(name & "=", at)
-    if at < 0: return ""
-    if at > 0 and lowerTag[at - 1] notin {' ', '\t', '\n', '\r', '<'}:
-      inc at; continue
-    var p = at + name.len + 1
-    if p < tag.len and tag[p] in {'"', '\''}:
-      let stop = tag.find(tag[p], p + 1)
-      return if stop < 0: "" else: tag[p + 1 ..< stop]
-    let start = p
-    while p < tag.len and tag[p] notin {' ', '>', '\t', '\n', '\r'}: inc p
-    return tag[start ..< p]
-
-proc absoluteImage(baseUrl, src: string): string =
-  ## An http(s) address for an image reference; "" for inline data, SVG and anything unusable.
+proc absoluteLink(baseUrl, src: string): string =
+  ## An http(s) address for a link reference; "" for inline data, mailto:, javascript: and anything unusable.
   let value = src.strip().replace("&amp;", "&")
   if value.len == 0 or value.startsWith("data:"): return ""
   try: result = $combine(parseUri(baseUrl), parseUri(value))
   except CatchableError: return ""
   let lower = result.toLowerAscii()
-  if not (lower.startsWith("http://") or lower.startsWith("https://")) or ".svg" in lower: result = ""
+  if not (lower.startsWith("http://") or lower.startsWith("https://")): result = ""
+
+proc absoluteImage(baseUrl, src: string): string =
+  ## absoluteLink for an image: SVG is left out too.
+  result = absoluteLink(baseUrl, src)
+  if ".svg" in result.toLowerAscii(): result = ""
 
 proc withoutSizeSuffix(stem: string): string =
   ## WordPress names its resized and cropped copies `name-1152x648.png`, some CDNs add `-<digits>` after that:
@@ -255,8 +262,10 @@ proc keepFigureImages(html, lower: var string) =
     lower[start ..< stop] = imgs.toLowerAscii()
     at = start + imgs.len
 
-proc extractPart(part, lower: var string, pageUrl: string, images: seq[string]): string =
-  ## Paragraphs of one page part; "" when less than MinChars are found.
+proc extractPart(part, lower: var string, pageUrl: string, images: seq[string], links: var seq[string]): string =
+  ## Paragraphs of one page part; "" when less than MinChars are found. `links`: the absolute address ("" = unusable)
+  ## of each LinkOn of the paragraphs, in order; untouched when "" is returned.
+  var found: seq[string]
   keepFigureImages(part, lower)
   dropElements(part, lower)
   # cut into blocks at every block-level tag, then keep the blocks that are text rather than link lists
@@ -284,13 +293,15 @@ proc extractPart(part, lower: var string, pageUrl: string, images: seq[string]):
       isBreak = tag in BlockTags
     if isBreak:
       let chunk = part[blockStart ..< at]
-      var text = sanitizeToPlainText(markStyles(chunk, lower[blockStart ..< at]))
+      var chunkLinks: seq[string]
+      var text = sanitizeToPlainText(markStyles(chunk, lower[blockStart ..< at], chunkLinks))
       if text.strip().startsWith("| "): text = text.strip()[2 .. ^1]   # first cell of a table row
       # a heading may be all link ("5. <a>Plugin name</a>"); only body text with too many links is a link list
       if plainText(text).len > 0 and (blockOpen in Headings or linkTextLen(chunk, lower[blockStart ..< at]) * 10 <= text.len * 6):
         paragraphs.add (if quotes > 0: QuoteMark else: "") & itemMark & (if blockOpen in Headings: $HeadingMark else: "") & text
         itemMark = ""
         textChars += text.len
+        for href in chunkLinks: found.add absoluteLink(pageUrl, href)
       if images.len > 0:
         var found: seq[string]
         addImgTags(chunk, lower[blockStart ..< at], pageUrl, found)
@@ -337,26 +348,33 @@ proc extractPart(part, lower: var string, pageUrl: string, images: seq[string]):
       blockStart = at
     inc at
   if textChars < MinChars: return ""
+  links.add found
   paragraphs.join("\n\n")
 
-proc extractText*(body, contentType: string, pageUrl = "", images: seq[string] = @[]): string =
+proc extractText*(body, contentType, pageUrl: string, images: seq[string], links: var seq[string]): string =
   ## Paragraphs of the main content separated by blank lines; "" when less than MinChars are found. Each picture of
-  ## `images` (pageImages) gets a paragraph `ImageMarker & url` where it stands in the article, once.
+  ## `images` (pageImages) gets a paragraph `ImageMarker & url` where it stands in the article, once. `links`: the
+  ## address of each link mark (LinkOn) in the text, in order, "" for a link that cannot be opened (mailto:, javascript:).
   ## The <article> with the most text is used. With several <article>s and none of them long enough (a list of
   ## cards) the page's <main>, then <body>, are tried; a single short <article> is a stub or a JavaScript page.
   let html = transcodeToUtf8(body, pageCharset(contentType, body))
   let lowerAll = html.toLowerAscii()
   var (part, lower, articles) = bestInner(html, lowerAll, "article")
   if articles > 0:
-    result = extractPart(part, lower, pageUrl, images)
+    result = extractPart(part, lower, pageUrl, images, links)
     if result.len > 0 or articles == 1: return
   (part, lower) = inner(html, lowerAll, "main")
   if part.len > 0:
-    result = extractPart(part, lower, pageUrl, images)
+    result = extractPart(part, lower, pageUrl, images, links)
     if result.len > 0 or articles == 0: return
   (part, lower) = inner(html, lowerAll, "body")
   if part.len == 0: (part, lower) = (html, lowerAll)
-  result = extractPart(part, lower, pageUrl, images)
+  result = extractPart(part, lower, pageUrl, images, links)
+
+proc extractText*(body, contentType: string, pageUrl = "", images: seq[string] = @[]): string =
+  ## extractText without the links.
+  var links: seq[string]
+  extractText(body, contentType, pageUrl, images, links)
 
 const
   ImageNoise = ["script", "noscript", "template", "nav", "aside", "footer", "form", "iframe"]
@@ -417,6 +435,9 @@ proc ensureCache*(db: PDb) =
   let columns = db.prepare("SELECT 1 FROM pragma_table_info('fulltext') WHERE name = 'article_images'")
   defer: finalize(columns)
   if not columns.step(): db.exec("ALTER TABLE fulltext ADD COLUMN article_images TEXT")   # caches from before: NULL
+  let linkColumn = db.prepare("SELECT 1 FROM pragma_table_info('fulltext') WHERE name = 'article_links'")
+  defer: finalize(linkColumn)
+  if not linkColumn.step(): db.exec("ALTER TABLE fulltext ADD COLUMN article_links TEXT")   # the address of each link mark, one per line
   # the share image (og:image) of a story's page, from its first bytes: a thumbnail without the whole page ("" = none)
   db.exec("""CREATE TABLE IF NOT EXISTS share_image (
     story_id INTEGER PRIMARY KEY REFERENCES story(id) ON DELETE CASCADE, url TEXT NOT NULL)""")
@@ -436,6 +457,15 @@ proc cachedImages*(db: PDb, storyId: int64): tuple[known: bool, urls: seq[string
     result.known = true
     for line in st.colText(1).splitLines(): result.urls.addImage line
 
+proc cachedLinks*(db: PDb, storyId: int64): seq[string] =
+  ## The address of each link mark of the cached text, in order ("" = none); empty for a cache without links.
+  let st = db.prepare("SELECT coalesce(article_links, '') FROM fulltext WHERE story_id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, storyId)
+  if st.step():
+    let joined = st.colText(0)
+    if joined.len > 0: result = joined.split('\n')
+
 proc cachedShareImage*(db: PDb, storyId: int64): tuple[known: bool, url: string] =
   let st = db.prepare("SELECT url FROM share_image WHERE story_id = ?1")
   defer: finalize(st)
@@ -448,9 +478,9 @@ proc storeShareImage*(db: PDb, storyId: int64, url: string) =
   st.bindInt(1, storyId); st.bindText(2, url)
   discard st.step()
 
-proc storeText*(db: PDb, storyId: int64, text: string, images: seq[string] = @[]) =
-  let st = db.prepare("""INSERT OR REPLACE INTO fulltext (story_id, text, article_images) SELECT ?1, ?2, ?3
+proc storeText*(db: PDb, storyId: int64, text: string, images: seq[string] = @[], links: seq[string] = @[]) =
+  let st = db.prepare("""INSERT OR REPLACE INTO fulltext (story_id, text, article_images, article_links) SELECT ?1, ?2, ?3, ?4
     WHERE EXISTS (SELECT 1 FROM story WHERE id = ?1)""")
   defer: finalize(st)
-  st.bindInt(1, storyId); st.bindText(2, text); st.bindText(3, images.join("\n"))
+  st.bindInt(1, storyId); st.bindText(2, text); st.bindText(3, images.join("\n")); st.bindText(4, links.join("\n"))
   discard st.step()
