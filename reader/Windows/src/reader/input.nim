@@ -93,6 +93,7 @@ proc sortByTime*() =
   sortCol = scNone
   sortRev = false
   rebuildView()
+  savePrefs()
   msg = "sort: time"
 
 proc copyLink*() =

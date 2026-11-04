@@ -23,6 +23,7 @@ type Prefs* = object
   navCols*: int                  # feed list width in characters
   readPct*: int                  # READ pane, percent of the room right of the feed list
   fetchWorkers*: int             # parallel fetch threads of the own fetcher
+  sort*: string                  # headline order: "" (time), "age", "source", "title"; "-" before it: reversed
   lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
   daemon*: DaemonSettings
 
@@ -44,6 +45,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
   if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
   if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
+  if root.isKind("sort", {JString}): result.sort = root["sort"].getStr
   if root.isKind("lastSource", {JString}): result.lastSource = root["lastSource"].getStr
   result.daemon.setting = case root{"feedDaemon"}.getStr
                           of "never": dsNever
@@ -62,6 +64,7 @@ proc intoJson*(root: JsonNode, p: Prefs) =
   root["navCols"] = %p.navCols
   root["readPct"] = %p.readPct
   root["fetchWorkers"] = %p.fetchWorkers
+  root["sort"] = %p.sort
   root["lastSource"] = %p.lastSource
   root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(p.daemon.url)

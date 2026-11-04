@@ -1,5 +1,5 @@
 ## The SOURCES tree and the STORIES list: counts, sorting, selection, read state.
-import std/[strutils, tables, sets, algorithm]
+import std/[strutils, tables, sets, algorithm, sequtils]
 from std/unicode import runeLen
 import store, queries, grid
 import ../../../../SignalGrid/Windows/src/gfx
@@ -130,6 +130,8 @@ proc sortView*() =
     if result == 0: result = cmp(b.published, a.published)
     if reverse: result = -result)
 
+var hideOnLeave*: HashSet[int64]   ## headlines `r` marked read: listed until the headlines column is left
+
 proc keepReadRows*(old: seq[StoryRow]) =
   ## Unread-only list of the same source again: the headlines read meanwhile stay in it (the query drops them), until
   ## another source, search or filter is chosen. Newest first, as the query sorts.
@@ -153,6 +155,7 @@ proc rebuildView*(keep = currentId()) =
          else: db.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
                           starredOnly = row.kind == nkStar, folderId = (if row.kind == nkFolder: row.id else: 0))
   let sameView = key == viewKey
+  if not sameView: hideOnLeave.clear()
   if sameView and unreadOnly and not searching: keepReadRows(old)
   viewKey = key
   sortView()
@@ -177,6 +180,7 @@ proc sortBy*(c: SortCol) =
     sortCol = c
     sortRev = false
   rebuildView()
+  savePrefs()
   msg = "sort: " & sortName(c) & " " & (if c == scAge: (if sortUp(): "newest first" else: "oldest first")
                                         else: (if sortUp(): "A-Z" else: "Z-A"))
 
@@ -198,8 +202,13 @@ proc markRead*(i: int, v: bool) =
   reloadCounts()
 
 proc setFocus*(p: Pane) =
-  ## Leaving the headlines column: the selected headline counts as read now.
-  if focus == pStories and p != pStories: markRead(selPos, true)
+  ## Leaving the headlines column: the selected headline counts as read now, the headlines `r` marked read go.
+  if focus == pStories and p != pStories:
+    markRead(selPos, true)
+    if hideOnLeave.len > 0:
+      view.keepItIf(it.id notin hideOnLeave)
+      hideOnLeave.clear()
+      rebuildView()
   focus = p
 
 proc markViewRead*() =
@@ -229,5 +238,10 @@ proc markFeedRead*(days = 0) =
   else:
     db.markAllRead(row.id)
     msg = "feed marked read"
+  let cutoff = if days > 0: nowUnix() - int64(days) * 86400 else: high(int64)
+  for s in view.mitems:   # they stay listed (as read) until the headlines column is left
+    if not s.read and s.published < cutoff:
+      s.read = true
+      if unreadOnly: hideOnLeave.incl s.id
   reloadCounts()
   rebuildView()

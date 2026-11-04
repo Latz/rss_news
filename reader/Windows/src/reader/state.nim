@@ -1,6 +1,6 @@
 ## reader's module-level state (SignalGrid style): constants, types, colours, the variables every part shares,
 ## and the small helpers on them (ages, colours, settings.json and feeds.json).
-import std/[times, sets, math]
+import std/[times, sets, math, strutils]
 import store, queries, grid, feedsfile
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
@@ -165,8 +165,11 @@ proc feedColor*(name: string): Color =
 
 proc wantsPage*(feedText: string): bool = pageText and feedText.len < FeedFullChars
 
+const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
+
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, lastSource: lastSource, daemon: daemon))
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers,
+                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
 proc loadPrefs*() =
@@ -181,6 +184,11 @@ proc loadPrefs*() =
   readPct = p.readPct
   fetchWorkers = p.fetchWorkers
   lastSource = p.lastSource
+  sortRev = p.sort.startsWith("-")
+  sortCol = scNone
+  for c in SortCol:
+    if SortNames[c] == p.sort.strip(chars = {'-'}, trailing = false): sortCol = c
+  if sortCol == scNone: sortRev = false
   daemon = p.daemon
 
 proc writeFeedsFile*() =

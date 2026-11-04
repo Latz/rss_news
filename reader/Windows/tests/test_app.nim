@@ -342,6 +342,17 @@ suite "app: hiding what is read":
     check testDb.stories(feedId = feedB, unreadOnly = true).len == 0
     check testDb.stories(feedId = feedA, unreadOnly = true).len == 3   # other feeds untouched
 
+  test "r keeps the headlines listed until the headlines column is left":
+    unreadOnly = true
+    navSel = labels().find("Beta")
+    rebuildView(0)
+    focus = pStories
+    let n = view.len
+    keys "r"
+    check view.len == n and n > 0 and view.allIt(it.read)
+    setFocus(pRead)
+    check view.len == 0
+
   test "3r on ALL marks only what is older than 3 days read":
     testDb.exec("UPDATE story SET published = " & $nowUnix() & " WHERE title = 'cherry tart'")
     defer: testDb.exec("UPDATE story SET published = 1002 WHERE title = 'cherry tart'")
@@ -562,6 +573,17 @@ suite "app: helpers":
     check nav[navSel].kind == row.kind and nav[navSel].id == row.id
     check parseSourceKey("feed:x") == (nkAll, 0'i64) and parseSourceKey("starred") == (nkStar, 0'i64)
     lastSource = "all"
+
+  test "the headline order is restored at the next start":
+    reset()
+    sortBy(scSource); sortBy(scSource)                     # source, reversed
+    check readFile(prefsPath).contains("\"sort\": \"-source\"")
+    sortCol = scNone; sortRev = false
+    loadPrefs()
+    check sortCol == scSource and sortRev
+    sortByTime()
+    loadPrefs()
+    check sortCol == scNone and not sortRev
 
   test "ageStr":
     check ageStr(0) == "now" and ageStr(59) == "now" and ageStr(60) == "1m" and ageStr(3600) == "1h"
