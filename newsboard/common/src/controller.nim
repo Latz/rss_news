@@ -573,6 +573,8 @@ proc runApp*(ops: AppOps) =
   pruneImageCache()
   pumpFrame()
   for headline in board: seen[headlineKey(headline)] = max(seen.getOrDefault(headlineKey(headline)), headline.firstSeenTime.toUnix())
+  for headline in board.mitems:   # stamped with a placeholder feeds.json category before parseFeeds dropped it
+    if not headline.aiDone and isOldDefaultCategory(headline.feedUrl, headline.category): headline.category = ""
 
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,

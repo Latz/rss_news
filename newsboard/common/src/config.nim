@@ -293,6 +293,15 @@ proc saveSettings*(settings: Settings, path: string = settingsFile()) =
   when defined(windows): mapSecrets(root, protectSecret)   # only encrypted for this Windows user lands on disk
   writeFileAtomic(path, root.pretty)
 
+const OldDefaultCategories = [   # the first version's feeds.json gave its sample feeds these placeholder categories
+  ("https://www.tagesschau.de/infoservices/alle-meldungen-100~rss2.xml", "Energie"),
+  ("https://www.deutschlandfunk.de/nachrichten-100.rss", "Umwelt"),
+  ("https://www.spiegel.de/schlagzeilen/index.rss", "Transit")]
+
+proc isOldDefaultCategory*(url, category: string): bool =
+  ## A sample feed still carrying the first version's placeholder category (general news filed as "Umwelt").
+  (url, category) in OldDefaultCategories
+
 proc parseFeeds*(text: string): FeedsConfig =
   ## Never raises. Returns defaults when the file yields no usable feed.
   result = FeedsConfig()
@@ -310,6 +319,7 @@ proc parseFeeds*(text: string): FeedsConfig =
           if feedDef.url.len == 0: continue
           strField(feedNode, "name", feedDef.name)
           strField(feedNode, "category", feedDef.category)
+          if isOldDefaultCategory(feedDef.url, feedDef.category): feedDef.category = ""
           boolField(feedNode, "enabled", feedDef.enabled)
           intField(feedNode, "refreshMinutes", feedDef.refreshMinutes, 0, 1440)
           intField(feedNode, "weight", feedDef.weight, -MaxFeedWeight, MaxFeedWeight)

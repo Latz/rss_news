@@ -59,6 +59,11 @@ suite "config":
     check parseSettings("""{"subRows": 99}""").subRows == 7
     check parseFeeds("{}").feeds.len >= 5
     check parseFeeds("""{"feeds":[{"url":"u","category":"X"}]}""").categories == @["X"]
+    # the first version's placeholder categories of its sample feeds are dropped, a chosen one stays
+    let old = parseFeeds("""{"feeds":[{"url":"https://www.deutschlandfunk.de/nachrichten-100.rss","category":"Umwelt"},
+                                      {"url":"https://www.deutschlandfunk.de/nachrichten-100.rss","category":"Politik"}]}""")
+    check old.feeds[0].category == "" and old.feeds[1].category == "Politik"
+    check old.categories == @["Politik"]
 
 suite "ai":
   let cats = @["Energie", "Umwelt"]
