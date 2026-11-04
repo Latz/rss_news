@@ -1906,6 +1906,19 @@ suite "small pure helpers":
     check not sameEvent(first, other)
     check not sameEvent(first, initHashSet[string]())
 
+  test "sameEvent: a section kicker (\"Literatur: ...\") does not dilute the overlap":
+    let plain = "Schriftsteller und Zeichner Janosch ist tot"
+    let kicked = "Literatur: Schriftsteller und Künstler Janosch ist tot"
+    check not sameEvent(titleStems(plain), titleStems(kicked))   # without the kicker rule: 3 of 6 stems
+    check sameEvent(titleStems(plain), titleStems(kicked), kickerStems(plain), kickerStems(kicked))
+    check kickerStems(plain).len == 0
+    check kickerStems("Der Vater der Tigerente ist tot: Janosch verstorben").len == 0   # long lead-in, no kicker
+    check kickerStems("Janosch: Janosch ist tot").len == 0                                # shared with the rest
+    var board = @[art("Business-Ticker: Cyberangriff auf Kühlhäuser von Metzgerei", "https://a.example/1", "FAZ", ageH = 2),
+                  art("Kriminalität: Cyberangriff auf Kühlhäuser von Metzgerei - hoher Schaden", "https://b.example/1", "Zeit")]
+    check clusterSimilarTitles(board) == 1
+    check board[1].clusterOf == headlineKey(board[0])
+
   test "NearDuplicateIndex answers like a linear scan":
     let texts = [
       "Der Stadtrat hat am Abend ein Paket fuer neue Radwege und sichere Kreuzungen beschlossen",

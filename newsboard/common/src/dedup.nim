@@ -200,14 +200,44 @@ proc titleStemsOf*(title: string): ref HashSet[string] =
     result[] = titleStems(title)
     stemsMemo[title] = result
 
+const KickerMaxWords* = 2   # "Literatur: ...", "Business-Ticker: ..." – a section label, not part of the news
+
+proc kickerStems*(title: string): HashSet[string] =
+  ## Stems that only the kicker brings (the short label before the first ": "), so a feed that prefixes
+  ## its section does not dilute the overlap with an otherwise equal title. Empty without a kicker.
+  result = initHashSet[string]()
+  let colon = title.find(": ")
+  if colon < 0: return
+  let kicker = titleStems(title[0 ..< colon])
+  if kicker.len == 0 or normalizedWords(title[0 ..< colon]).len > KickerMaxWords: return
+  result = kicker - titleStems(title[colon + 2 .. ^1])
+
+var kickerMemo {.threadvar.}: Table[string, ref HashSet[string]]
+
+proc kickerStemsOf*(title: string): ref HashSet[string] =
+  ## `kickerStems(title)`, remembered (see fingerprintOf).
+  result = kickerMemo.getOrDefault(title)
+  if result.isNil:
+    if kickerMemo.len >= MemoSize: kickerMemo.clear()
+    result = new HashSet[string]
+    result[] = kickerStems(title)
+    kickerMemo[title] = result
+
+proc unshared(kicker, other: HashSet[string]): int =
+  for stem in kicker:
+    if stem notin other: inc result
+
 proc sameEventShared(shared, firstLen, secondLen: int): bool =
-  ## sameEvent's rule, from the number of shared stems.
+  ## sameEvent's rule, from the number of shared stems (lengths without the kicker stems the other title lacks).
   if shared < EventMinShared: return false
   let overlap = shared.float / (firstLen + secondLen - shared).float
   if shared >= EventManyShared: overlap >= EventOverlapManyShared else: overlap >= EventOverlapFewShared
 
-proc sameEvent*(first, second: HashSet[string]): bool =
-  sameEventShared(sharedCount(first, second), first.len, second.len)
+proc sameEvent*(first, second: HashSet[string],
+                firstKicker = initHashSet[string](); secondKicker = initHashSet[string]()): bool =
+  ## `firstKicker`/`secondKicker`: kickerStems of the titles; their stems count only when the other title has them too.
+  sameEventShared(sharedCount(first, second), first.len - unshared(firstKicker, second),
+                  second.len - unshared(secondKicker, first))
 
 proc clusterSimilarTitles*(board: var seq[Headline]): int =
   ## Folds reworded reports of one event (within EventWindowSeconds) into the story of the oldest one.
@@ -215,6 +245,7 @@ proc clusterSimilarTitles*(board: var seq[Headline]): int =
   ## joins an older story takes its followers with it. Compares every article with all older ones in the
   ## window that share a stem (inverted index), call it once per refresh. Returns the number of articles newly attached.
   let stems = board.mapIt(titleStemsOf(it.title))
+  let kickers = board.mapIt(kickerStemsOf(it.title))
   let times = board.mapIt(it.displayTime().toUnix())
   var oldestFirst = toSeq(0 ..< board.len)
   oldestFirst.sort(proc (left, right: int): int = cmp((times[left], right), (times[right], left)))
@@ -242,10 +273,13 @@ proc clusterSimilarTitles*(board: var seq[Headline]): int =
         sharedWith[olderPosition] = 0
         let olderIndex = oldestFirst[olderPosition]
         if board[olderIndex].contentType == "sponsored": continue
-        if not sameEventShared(shared, articleStems[].len, stems[olderIndex][].len): continue
+        if shared < EventMinShared: continue
+        let articleLen = articleStems[].len - unshared(kickers[articleIndex][], stems[olderIndex][])
+        let olderLen = stems[olderIndex][].len - unshared(kickers[olderIndex][], articleStems[])
+        if not sameEventShared(shared, articleLen, olderLen): continue
         let leadBoardIndex = leadIndex(board, byKey, olderIndex)
         if leadBoardIndex == articleIndex: continue
-        let overlap = shared.float / (articleStems[].len + stems[olderIndex][].len - shared).float
+        let overlap = shared.float / (articleLen + olderLen - shared).float
         if overlap > bestOverlap: (bestOverlap = overlap; bestLead = leadBoardIndex)
       if bestLead >= 0:
         let leadKey = headlineKey(board[bestLead])
@@ -284,6 +318,7 @@ proc rememberTexts*(headline: Headline) =
   ## Fills the memos clustering and mention counting will ask for, so that work happens where it is
   ## spread out (the merge slices) instead of all at once after the merge.
   discard titleStemsOf(headline.title)
+  discard kickerStemsOf(headline.title)
   discard contentWordsOf(headline)
 
 proc countMentions*(board: var seq[Headline]) =

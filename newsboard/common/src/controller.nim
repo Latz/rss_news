@@ -707,6 +707,7 @@ proc runApp*(ops: AppOps) =
   gBoard.onPageImage = proc (link, imageUrl: string) =
     for headline in board.mitems:
       if headline.link == link and headline.imageUrl.len == 0: headline.imageUrl = imageUrl
+    if mergeActive: return   # mid-merge board (unclustered, uncut): finishStore saves and finishView shows it shortly
     saveArticles(board)
     refreshUi()   # recompute: the hero now has a picture url
   gBoard.onSignal = proc (headline: Headline, kind: SignalKind) =

@@ -289,6 +289,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   # so one event never shows twice in a tab even when clustering did not fold them together.
   var shownPrints: seq[ref Fingerprint]
   var shownStems: seq[ref HashSet[string]]
+  var shownKickers: seq[ref HashSet[string]]
   # The shown list only grows: a candidate is compared with each shown story once (every row pick scans all
   # candidates again), and one that repeats a shown story keeps doing so.
   var comparedUpTo = initTable[int, int]()   # board index -> shown stories already compared without a match
@@ -299,14 +300,16 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     if firstNew == shownPrints.len: return false
     let print = fingerprintOf(board[boardIndex])
     let stems = titleStemsOf(board[boardIndex].title)
+    let kicker = kickerStemsOf(board[boardIndex].title)
     for shown in firstNew ..< shownPrints.len:
-      if nearDuplicate(print[], shownPrints[shown][]) or sameEvent(stems[], shownStems[shown][]):
+      if nearDuplicate(print[], shownPrints[shown][]) or sameEvent(stems[], shownStems[shown][], kicker[], shownKickers[shown][]):
         repeating.incl(boardIndex)
         return true
     comparedUpTo[boardIndex] = shownPrints.len
   proc markShown(boardIndex: int) =
     shownPrints.add(fingerprintOf(board[boardIndex]))
     shownStems.add(titleStemsOf(board[boardIndex].title))
+    shownKickers.add(kickerStemsOf(board[boardIndex].title))
   markShown(result.hero)
   proc rank(boardIndex: int): float =
     let score = clusterInfo[boardIndex].effScore.float
