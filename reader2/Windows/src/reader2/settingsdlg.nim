@@ -1,6 +1,6 @@
 ## The settings window: the shared glassui frame (tab bar, the feed list as the first tab, status line, OK / Cancel) and
 ## reader2's own tabs after it. New options get a tab of their own here; OK hands everything to the caller.
-import std/[strutils, os]
+import std/[strutils, os, tables]
 import winim/lean
 from winim/inc/shellapi import ShellExecuteW
 import glassui/[settingswindow, glassdialog]
@@ -199,7 +199,8 @@ proc drawDisplayTab(dialog: GlassDialog) =
 
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
-                   appId = DaemonAppId) =
+                   appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[]) =
+  ## `daemonInfo`: the daemon's per-feed state (daemon mode); its check intervals are shown next to the feeds.
   ## Non-blocking (modal for the main window); `onOk` gets everything when the user accepts, Cancel changes nothing.
   ## `displayTab`: reader's tab Display (font name and size in pt of `look.fonts[colReading]`, `look.pageText`).
   ## `settingsFile`: the Display tab gets a button that opens this file in the default editor.
@@ -223,6 +224,8 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   var spec = initSettingsSpec("Settings", Width, Height)
   spec.blocksOwner = true
   spec.feeds = feeds
+  for info in daemonInfo:
+    if info.intervalSec > 0: spec.feedIntervals[info.url] = info.intervalSec
   spec.userAgent = "reader2/0.1"
   spec.requireFeed = false
   spec.idleStatus = "Feeds that are deleted or switched off are removed with their stories when you press OK."

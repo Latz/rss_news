@@ -1,6 +1,6 @@
 ## Fetching (own fetcher or the feed daemon), settings.json / feeds.json reloads, the settings window.
 import std/[times, sets]
-import feedlink
+import feedlink, feedbackend
 from feedbackend import fmBuiltin, dsRemote
 import queries, refresh, feedsfile
 from sqlite import exec
@@ -90,12 +90,15 @@ proc reloadPrefsFile*() =
     daemonRowid = 0
     restartLink(linkConfig())
 
+var daemonInfo: seq[feedbackend.FeedInfo]   # the daemon's per-feed state (check intervals for the settings window)
+
 proc collectLink*() =
   ## Events of the feedlink thread: which way is active, new stories from the daemon, feed-list changes.
   while true:
     let (ok, event) = linkPoll()
     if not ok: break
     feedStatus = event.status
+    if event.infoValid: daemonInfo = event.info
     if event.feedsChanged:
       var known = initHashSet[string]()
       for e in event.feeds: known.incl e.url
@@ -157,5 +160,6 @@ proc openSettings*() =
   look.readPct = readPct
   look.blindSearch = blindSearch
   look.theme = themeName
+  linkRequestInfo()   # fresher intervals the next time
   showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath,
-               appId = AppId)
+               appId = AppId, daemonInfo = (if linkBuiltinActive(): @[] else: daemonInfo))

@@ -10,6 +10,7 @@ import store, queries, refresh, fulltext, grid
 import textloader, imageloader, daemonfeed, settings, settingsdlg, askdlg, tray
 import feedcore/[fetcher, feedrules]
 import feedlink
+from feedbackend import nil
 from feedbackend import fmBuiltin, dsRemote
 
 const
@@ -102,6 +103,7 @@ type
     status: string
     refreshing: bool
     lastRefresh: float
+    daemonInfo: seq[feedbackend.FeedInfo]   # the daemon's per-feed state (check intervals for the settings window)
     daemonRowid: int64          # highest feeds.db rowid already stored (daemon mode)
     daemon: DaemonSettings      # settings.txt: which way fetches
     sourcesW, storiesW: float32
@@ -329,6 +331,7 @@ proc collectLink(r: Reader) =
       for f in r.feeds:   # feeds imported after the daemon took the list over are subscribed now
         if f.url notin known: linkAddFeed(f.url, f.title)
       if r.db.adoptDaemonFeeds(event.feeds): r.reloadCounts()
+    if event.infoValid: r.daemonInfo = event.info
     if event.modeChanged and event.mode == fmBuiltin: r.startRefreshNow(manual = false)   # the own fetching takes over
     if event.newData:
       var added = 0
@@ -346,7 +349,8 @@ proc linkConfig(r: Reader): LinkConfig =
              notify: proc (target: int, msg: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE))
 
 proc openSettings(r: Reader) =
-  showSettings(r.dialog.hwnd, r.db.feedRows(), r.daemon, r.look, proc (res: SettingsResult) =
+  linkRequestInfo()   # fresher intervals the next time
+  showSettings(r.dialog.hwnd, r.db.feedRows(), r.daemon, r.look, daemonInfo = (if linkBuiltinActive(): @[] else: r.daemonInfo), onOk = proc (res: SettingsResult) =
     if res.look != r.look:
       try: saveLook(r.stateFile.parentDir, res.look)
       except CatchableError as e: r.status = "Settings not saved: " & e.msg
