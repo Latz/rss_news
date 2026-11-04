@@ -45,6 +45,8 @@ const ChallengeAbortRun = 3   ## blind search gives up after this many bot-prote
 # -- probing many URLs on a few threads ------------------------------------------------------
 
 type
+  SeekProgress = object
+    done, total: int        ## probes finished / planned; atomic, read by the UI thread
   Pool = object
     lock: Lock
     urls: seq[string]
@@ -57,6 +59,7 @@ type
     rssAndAtomStop, rssFound, atomFound: bool
     timeoutMs: int
     userAgent, proxy: string
+    progress: ptr SeekProgress   ## nil = not counted
 
 proc worker(pool: ptr Pool) {.thread.} =
   var session: HttpSession = nil
@@ -70,6 +73,7 @@ proc worker(pool: ptr Pool) {.thread.} =
         inc pool.next
     if index < 0: break
     let outcome = if session == nil: ProbeResult(error: "no HTTP session") else: probe(session, pool.urls[index], pool.timeoutMs)
+    if pool.progress != nil: atomicInc pool.progress.done
     withLock pool.lock:
       pool.results.add (index, outcome)
       if outcome.challenged:
@@ -86,12 +90,12 @@ proc worker(pool: ptr Pool) {.thread.} =
         if pool.rssAndAtomStop and pool.rssFound and pool.atomFound: pool.stop = true
   if session != nil: closeSession(session)
 
-proc probeAll(urls: seq[string], opts: SeekOptions, feedsWanted: int, blindRules: bool):
+proc probeAll(urls: seq[string], opts: SeekOptions, feedsWanted: int, blindRules: bool, progress: ptr SeekProgress):
     tuple[results: seq[tuple[index: int, probe: ProbeResult]], challenges: int] =
   ## Probes `urls` on up to opts.concurrency threads; results in the order of `urls`.
   if urls.len == 0: return
   var pool = Pool(urls: urls, feedsWanted: feedsWanted, rssAndAtomStop: blindRules, timeoutMs: opts.timeoutSec * 1000,
-                  userAgent: opts.userAgent, proxy: opts.proxy)
+                  userAgent: opts.userAgent, proxy: opts.proxy, progress: progress)
   initLock(pool.lock)
   let threadCount = min(clamp(opts.concurrency, 1, 10), urls.len)
   var threads = newSeq[Thread[ptr Pool]](threadCount)
@@ -110,8 +114,7 @@ proc identity(url: string): string =
   if result.startsWith("http://"): result = "https://" & result[7 .. ^1]
   while result.endsWith("/"): result.setLen(result.len - 1)
 
-proc seekFeeds*(site: string, opts = SeekOptions()): SeekResult =
-  ## Blocking; safe on any thread; never raises.
+proc seek(site: string, opts: SeekOptions, progress: ptr SeekProgress): SeekResult =
   result.site = normalizeSite(site)
   if not isHttpUrl(result.site):
     result.error = "not a web address: " & site
@@ -132,6 +135,7 @@ proc seekFeeds*(site: string, opts = SeekOptions()): SeekResult =
     page.error = err.msg.splitLines()[0]
   finally:
     if session != nil: closeSession(session)
+  if progress != nil: atomicInc progress.done
   if page.status == 0 and not page.challenged:
     result.error = (if page.error.len > 0: page.error else: "no answer")
     return
@@ -154,7 +158,7 @@ proc seekFeeds*(site: string, opts = SeekOptions()): SeekResult =
         urls.add candidate.url
         titles.add candidate.linkTitle
     let wanted = if opts.maxFeeds > 0: opts.maxFeeds - result.feeds.len else: 0
-    let (probed, challenges) = probeAll(urls, opts, wanted, blindRules)
+    let (probed, challenges) = probeAll(urls, opts, wanted, blindRules, progress)
     if challenges >= ChallengeAbortRun: result.challenged = true
     for (index, outcome) in probed:
       if not outcome.isFeed or full(result.feeds, opts): continue
@@ -166,13 +170,22 @@ proc seekFeeds*(site: string, opts = SeekOptions()): SeekResult =
       result.feeds.add FoundFeed(url: url, title: outcome.title, linkTitle: titles[index], kind: outcome.kind,
                                  source: origin)
 
-  run(metaCandidates(page.body, base), fsMeta, false)
-  if not full(result.feeds, opts):
-    run(anchorCandidates(page.body, base), fsAnchor, false)
-  if result.feeds.len == 0 and opts.blind:
-    var blind: seq[Candidate]
+  let metas = metaCandidates(page.body, base)
+  let anchors = anchorCandidates(page.body, base)
+  var blind: seq[Candidate]
+  if opts.blind:
     for url in blindCandidates(base, opts.mode): blind.add Candidate(url: url)
+  # shortcut: the total counts candidates before de-duplication, so a search may end below 100 %; fine for a progress bar
+  if progress != nil: atomicStoreN(addr progress.total, 1 + metas.len + anchors.len + blind.len, ATOMIC_RELAXED)
+  run(metas, fsMeta, false)
+  if not full(result.feeds, opts):
+    run(anchors, fsAnchor, false)
+  if result.feeds.len == 0 and opts.blind:
     run(blind, fsBlind, true)
+
+proc seekFeeds*(site: string, opts = SeekOptions()): SeekResult =
+  ## Blocking; safe on any thread; never raises.
+  seek(site, opts, nil)
 
 # -- one search in the background --------------------------------------------------------------
 
@@ -187,9 +200,10 @@ var
   seekChannel: Channel[SeekResult]
   seekRunning: bool
   channelOpen: bool
+  seekProg: SeekProgress
 
 proc seekMain(job: SeekJob) {.thread.} =
-  seekChannel.send seekFeeds(job.site, job.opts)
+  seekChannel.send seek(job.site, job.opts, addr seekProg)
   if job.notify != nil: job.notify(job.context)
 
 proc startSeek*(site: string, opts: SeekOptions, notify: SeekNotify = nil, context = 0): bool =
@@ -199,10 +213,16 @@ proc startSeek*(site: string, opts: SeekOptions, notify: SeekNotify = nil, conte
     seekChannel.open()
     channelOpen = true
   seekRunning = true
+  seekProg = SeekProgress()
   createThread(seekThread, seekMain, SeekJob(site: site, opts: opts, notify: notify, context: context))
   true
 
 proc seekBusy*(): bool = seekRunning
+
+proc seekProgress*(): tuple[done, total: int] =
+  ## Of the running background search: probes finished and planned (total 0 until the page is loaded); 0/0 when idle.
+  if not seekRunning: return
+  (atomicLoadN(addr seekProg.done, ATOMIC_RELAXED), atomicLoadN(addr seekProg.total, ATOMIC_RELAXED))
 
 proc pollSeek*(): tuple[ready: bool, result: SeekResult] =
   ## Non-blocking: ready once the search started with startSeek has finished.

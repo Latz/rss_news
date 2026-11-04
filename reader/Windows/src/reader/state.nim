@@ -12,6 +12,7 @@ const
   ClockTimer* = 1
   RefreshTimer* = 2
   FileTimer* = 3                  # settles a burst of file events before settings.json / feeds.json are read
+  SeekTimer* = 4                  # turns the spinner while :add looks for feeds
   FileSettleMs* = 300
   AutoRefreshSec* = 15 * 60
   ReloadEverySec* = 3.0
@@ -97,6 +98,7 @@ var
   picked* = false                 # the user moved to a story: shown in READ, it counts as read (not the automatic first one)
   # fetching
   refreshing* = false
+  seekSite* = ""                  # the site :add is looking for feeds on (status line)
   refreshInfo* = ""                # progress of the own fetching, in the top strip (the status line stays for messages)
   lastRefresh* = 0.0
   reloadPending* = false          # new stories arrived while fetching, the lists are reloaded at most every ReloadEverySec

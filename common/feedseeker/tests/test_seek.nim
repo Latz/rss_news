@@ -3,6 +3,7 @@
 import std/[net, strutils, os, sequtils]
 import unittest2
 import feedseeker
+from feedseeker/candidates import blindCandidates
 
 const
   Rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>Main RSS</title><link>http://x/</link>
@@ -105,3 +106,17 @@ suite "seekFeeds":
       if done.ready: break
       sleep(50)
     check done.ready and done.result.feeds.len == 3 and not seekBusy()
+    check seekProgress() == (0, 0)                        # idle
+
+  test "the background search counts its probes":
+    check startSeek(site & "/plain", quick)
+    var seen: tuple[done, total: int]
+    var done: tuple[ready: bool, result: SeekResult]
+    for _ in 0 ..< 200:
+      let p = seekProgress()
+      if p.total > 0: seen = p
+      done = pollSeek()
+      if done.ready: break
+      sleep(5)
+    check done.ready and seen.total >= 1 + blindCandidates(site & "/plain", smFast).len
+    check seen.done <= seen.total

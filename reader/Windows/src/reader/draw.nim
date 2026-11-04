@@ -6,6 +6,9 @@ import ../../../../SignalGrid/Windows/src/gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win, cmdline
 import state, model, readtext, input
+from feedseeker import seekBusy, seekProgress
+
+const Spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
 proc panelTitle*(x, y, w: float32, title: string, focused: bool) =
   fillRect(x, y, w, rh, cRow)
@@ -279,7 +282,12 @@ proc drawStatus*(y, w: float32) =
     text(x, y, ":" & cmdBuf, cBright)
     fillRect(x + cw * float32(cmdBuf.runeLen + 1), y + 3, cw * 0.6, rh - 6, cBright)
   of mNormal:
-    if msg.len > 0: text(x, y, msg.fit(max(10, int((w - x) / cw) - 8)), if deleting.kind != nkAll: cHot else: cText, deleting.kind != nkAll)
+    if seekBusy():
+      let (done, total) = seekProgress()
+      let pct = min(99, done * 100 div max(1, total))   # 100 % only once the result is in
+      let line = Spinner[int(epochTime() * 10) mod Spinner.len] & " looking for feeds on " & seekSite & "  " & $pct & " %"
+      text(x, y, line.fit(max(10, int((w - x) / cw) - 8)), cWarn, true)
+    elif msg.len > 0: text(x, y, msg.fit(max(10, int((w - x) / cw) - 8)), if deleting.kind != nkAll: cHot else: cText, deleting.kind != nkAll)
     else: text(x, y, "? help   j/k move   Enter open   / search   : command   R refresh   , settings", cDimmer)
     if pending.count > 0 or pending.g:
       textR(w - cw, y, (if pending.count > 0: $pending.count else: "") & (if pending.g: "g" else: ""), cWarn, true)

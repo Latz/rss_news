@@ -55,12 +55,15 @@ proc addFeedCmd*(args: seq[string]) =
   if not startSeek(rows[0].url, SeekOptions(userAgent: "reader/0.1", blind: blindSearch != "off", mode: mode), wakeContext, int(hwnd)):
     msg = "still looking for feeds on the last site"
     return
-  msg = "looking for feeds on " & rows[0].url & " ..."
+  seekSite = rows[0].url
+  setTimer(SeekTimer, 100)
 
 proc collectSeek*() =
   ## The search started by :add finished: one new feed is added, several open the picker.
   let (ready, found) = pollSeek()
   if not ready: return
+  killTimer(SeekTimer)
+  seekSite = ""
   var fresh: seq[FoundFeed]
   for feed in found.feeds:
     if not known(feed.url): fresh.add feed
