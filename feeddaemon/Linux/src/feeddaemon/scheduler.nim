@@ -117,6 +117,7 @@ proc fetchPhase(): bool =
   let fetchMs = elapsedMs(phaseStart) - ingestMs
   if not allDelivered: logLine("fetch timed out or interrupted after " & $completedResults.len & " of " & $urls.len & " feed(s)", lvWarn)
   phaseStart = getMonoTime()
+  storeNoteRun(completedResults, stats)
   storeTouch(urls) # feeds feedcore skipped (backoff) are also "done" for this interval
   saveFeedStates(pruneFeedStates(feedStates, storeActiveUrls()), statePath)
   let saveMs = elapsedMs(phaseStart)

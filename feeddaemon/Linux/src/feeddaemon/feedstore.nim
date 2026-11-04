@@ -267,6 +267,37 @@ proc storeIngest*(results: seq[FeedResult]): FetchStats =
       for statement in [touchStatement, addSeenStatement, fixKeyStatement, addArticleStatement]: finalize(statement)
     db.exec("COMMIT")
 
+type AppRun* = tuple[at: int64, status: string, fresh: int]
+
+var
+  runLock: Lock
+  appRuns: Table[string, AppRun]   # in memory only: shown by `status`, empty again after a restart
+runLock.initLock()
+
+proc storeNoteRun*(results: seq[FeedResult], stats: FetchStats) =
+  ## Remembers per app when its feeds were last fetched, how that went and how many articles were new.
+  var appUrls: seq[(string, string)]
+  withStore(db):
+    eachRow(db, "SELECT app_id, url FROM subscriptions", [], row): appUrls.add (row.colText(0), row.colText(1))
+  var ok: Table[string, bool]
+  for feedResult in results: ok[feedResult.url] = feedResult.ok
+  var feeds, failed, fresh: Table[string, int]
+  for (appId, url) in appUrls:
+    if url notin ok: continue
+    feeds.mgetOrPut(appId, 0) += 1
+    if not ok[url]: failed.mgetOrPut(appId, 0) += 1
+    fresh.mgetOrPut(appId, 0) += stats.freshByUrl.getOrDefault(url, 0)
+  {.cast(gcsafe).}:
+    withLock runLock:
+      for appId, feedCount in feeds:
+        let failedCount = failed.getOrDefault(appId, 0)
+        appRuns[appId] = (nowSec(), (if failedCount == 0: "ok" else: $failedCount & " of " & $feedCount & " feed(s) failed"), fresh[appId])
+
+proc storeAppRun*(appId: string): AppRun =
+  {.cast(gcsafe).}:
+    withLock runLock:
+      return appRuns.getOrDefault(appId, (0'i64, "registered", 0))
+
 proc merge*(total: var FetchStats, batchStats: FetchStats) =
   ## Adds the stats of one ingest batch to the cycle's totals.
   total.feedsOk += batchStats.feedsOk

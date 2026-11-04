@@ -175,7 +175,8 @@ def service_text(service: str, reachable: bool) -> str:
 
 
 def app_row(a: dict) -> list[str]:
-    return [a.get("app_id", ""), str(a.get("interval_minutes", "-")), str(a.get("feeds", 0)),
+    return [a.get("app_id", ""), "yes" if a.get("authorized", True) else "waiting for register", a.get("last_status", ""),
+            local_time(a.get("last_run", "")), str(a.get("last_new", 0)), str(a.get("interval_minutes", "-")), str(a.get("feeds", 0)),
             str(a.get("delivered_up_to", 0)), str(a.get("acked_up_to", 0)), str(a.get("unacked", 0))]
 
 
@@ -262,7 +263,7 @@ def run_gui() -> int:
                 head.append(b)
 
             self.apps_store, self.apps_sel, apps_scroll = make_view(
-                [("Program", 140), ("Interval (min)", 100), ("Feeds", 60), ("Delivered", 90), ("Acked", 80), ("Open", 70)])
+                [("Program", 110), ("Authorized", 110), ("Status", 150), ("Last run", 150), ("New", 45), ("Interval (min)", 100), ("Feeds", 55), ("Delivered", 90), ("Acked", 80), ("Open", 70)])
             self.apps_sel.connect("selection-changed", self.on_app_selected)
 
             self.refresh_btn = Gtk.Button(label="Refresh now")
@@ -423,10 +424,12 @@ def run_gui() -> int:
             if getattr(self, "log_win", None):
                 self.log_win.present()
                 return
-            view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True)
-            scroll = Gtk.ScrolledWindow(child=view)
+            view = Gtk.TextView(editable=False, cursor_visible=False, monospace=True, bottom_margin=6)
+            scroll = Gtk.ScrolledWindow(child=view, overlay_scrolling=False, vscrollbar_policy=Gtk.PolicyType.ALWAYS)
             win = Gtk.Window(title="FeedDaemon log", default_width=800, default_height=500, child=scroll, transient_for=self)
             self.log_win, self.log_text, self.log_busy = win, "", False
+            # "changed" fires once new lines are laid out (the height grew): jump to the newest line then
+            scroll.get_vadjustment().connect("changed", lambda adj: adj.set_value(adj.get_upper() - adj.get_page_size()))
 
             def apply(text):
                 self.log_busy = False
@@ -434,8 +437,6 @@ def run_gui() -> int:
                     return
                 self.log_text = text
                 view.get_buffer().set_text(text)
-                end = view.get_buffer().create_mark(None, view.get_buffer().get_end_iter(), False)
-                view.scroll_to_mark(end, 0, False, 0, 0)
 
             def tick():
                 if not self.log_win:

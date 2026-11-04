@@ -50,7 +50,10 @@ proc statusJson(only: string): JsonNode =
   for registeredAppId in appIds():
     if only.len > 0 and registeredAppId != only: continue
     let cursor = storeCursor(registeredAppId)
-    result.add %*{"app_id": registeredAppId, "interval_minutes": appInterval(registeredAppId), "feeds": storeSubCount(registeredAppId),
+    let lastRun = storeAppRun(registeredAppId)
+    result.add %*{"app_id": registeredAppId, "authorized": true,
+                  "last_run": (if lastRun.at > 0: fromUnix(lastRun.at).utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: ""),
+                  "last_status": lastRun.status, "last_new": lastRun.fresh, "interval_minutes": appInterval(registeredAppId), "feeds": storeSubCount(registeredAppId),
                   "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked, "unacked": cursor.unacked}
 
 proc articleJson(article: Article): JsonNode =
