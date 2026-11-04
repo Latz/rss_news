@@ -95,6 +95,23 @@ proc appTimer*(id: int) =
   invalidate()
 
 
+proc scrollList(top: int) =
+  ## The list moves, the selection stays; headlines leaving over the top edge count as read.
+  let old = topPos
+  topPos = clamp(top, 0, max(0, view.len - listRows()))
+  for i in old ..< topPos: markRead(i, true)
+  listFree = true
+
+proc onListBar(mx, my: float32): bool =
+  ## The right 10 px of STORIES, when the list scrolls at all (mirrors draw.scrollbar).
+  view.len > lyListRows and my >= lyListY and mx < lyCenX + lyCenW and mx >= lyCenX + lyCenW - 10
+
+proc dragListBar(my: float32) =
+  ## The thumb's centre follows the mouse (inverse of draw.scrollbar).
+  let thumb = max(8'f32, lyListH * lyListRows.float32 / view.len.float32)
+  let f = clamp((my - lyListY - thumb / 2) / max(1'f32, lyListH - thumb), 0, 1)
+  scrollList(int(round(f * float32(view.len - lyListRows))))
+
 proc appWheel*(up: int, ctrl: bool, mx: float32) =
   if ctrl: fontStep(if up > 0: 1 else: -1)
   elif lyReadRows > 0 and mx >= lyReadX:
@@ -102,9 +119,7 @@ proc appWheel*(up: int, ctrl: bool, mx: float32) =
   elif mx < lyNavW:   # the list moves, the selection stays
     navTop = clamp(navTop - up * 3, 0, max(0, nav.len - max(1, lyNavRows)))
     navFree = true
-  else:
-    topPos = clamp(topPos - up * 3, 0, max(0, view.len - listRows()))
-    listFree = true
+  else: scrollList(topPos - up * 3)
   invalidate()
 
 proc borderAt(mx: float32): int =
@@ -113,14 +128,18 @@ proc borderAt(mx: float32): int =
   elif lyReadRows > 0 and abs(mx - lyReadX) <= 4: 2
   else: 0
 
-proc appOverBorder*(mx: float32): bool = dragging != 0 or borderAt(mx) != 0
+proc appOverBorder*(mx: float32): bool = dragging in 1 .. 2 or (dragging == 0 and borderAt(mx) != 0)
 
 proc appMouseUp*() =
   if dragging != 0:
+    if dragging != 3: savePrefs()
     dragging = 0
-    savePrefs()
 
 proc appMouseMove*(mx, my: float32) =
+  if dragging == 3:
+    dragListBar(my)
+    invalidate()
+    return
   if dragging == 1:
     navCols = clamp(int(round(mx / cw)), NavCols.a, NavCols.b)
     invalidate()
@@ -143,6 +162,11 @@ proc appClick*(mx, my: float32, double: bool) =
   if my < lyY0 + rh: return
   dragging = borderAt(mx)
   if dragging != 0: return
+  if mx >= lyNavW and onListBar(mx, my):   # 3: dragging the STORIES scrollbar; the press itself jumps there
+    dragging = 3
+    dragListBar(my)
+    invalidate()
+    return
   if mx < lyNavW:
     setFocus(pSources)
     let i = navTop + int((my - lyY0 - rh) / rh)

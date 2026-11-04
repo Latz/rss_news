@@ -116,7 +116,7 @@ var
   blindSearch* = "standard"      # :add, blind search depth (settings.json only)
   themeName* = Themes[0]         # colour theme (:theme, Settings, settings.json)
   lastSource* = "all"            # SOURCES row to select at start, written at exit
-  dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ
+  dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ, 3: the STORIES scrollbar
   fontName* = DefaultFont
   fontPt* = DefaultPt
   dpiScale* = 1'f32
