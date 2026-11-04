@@ -32,6 +32,7 @@ var
   gSettingsFile: string         # Display tab: the file "Open settings.json" opens ("" = no button)
   gFontIndex: array[Column, int]   # chosen entry of gFonts per column
   gLayout: int
+  gBlind: int                   # Display tab: index of BlindSearches
   gTest: string
 
 proc chosen(): DaemonSettings =
@@ -135,8 +136,12 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(14, 240); text("READ pane width (%)")
     cursor(FieldX + 100, 236); itemWidth(120); discard spin("##readpct", gLook.readPct, ReadPcts.a, ReadPcts.b)
     cursor(14, 280); discard checkbox("Bars of the last 24 hours next to each feed", gLook.feedBars)
+    cursor(14, 324); text("Feed search")
+    cursor(FieldX + 100, 320); itemWidth(120)
+    if combo("##blind", BlindSearches, gBlind): gLook.blindSearch = BlindSearches[gBlind]
+    cursor(FieldX + 230, 324); help("well-known feed paths :add tries when a site names no feed", w - FieldX - 244)
     if gSettingsFile.len > 0:
-      cursor(14, 324)
+      cursor(14, 368)
       if button("Open settings.json", 180, 32):   # the editor registered for .json
         discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
     cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
@@ -158,6 +163,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gLook = look
   gSettingsFile = settingsFile
   gLayout = ord(look.layout)
+  gBlind = max(0, BlindSearches.find(look.blindSearch))
   gDisplayFont = toBuffer(look.fonts[colReading].font, 128)
   gFonts = availableFonts()
   for column in Column: gFontIndex[column] = max(gFonts.find(look.fonts[column].font), 0)

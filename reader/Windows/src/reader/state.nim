@@ -111,6 +111,7 @@ var
   navCols* = 32                  # feed list width in characters (drag the border or Settings)
   readPct* = 55                  # READ pane, percent of the room right of the feed list
   fetchWorkers* = 16             # parallel fetch threads of the own fetcher (settings.json only)
+  blindSearch* = "standard"      # :add, blind search depth (settings.json only)
   lastSource* = "all"            # SOURCES row to select at start, written at exit
   dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ
   fontName* = DefaultFont
@@ -168,7 +169,7 @@ proc wantsPage*(feedText: string): bool = pageText and feedText.len < FeedFullCh
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
@@ -183,6 +184,7 @@ proc loadPrefs*() =
   navCols = p.navCols
   readPct = p.readPct
   fetchWorkers = p.fetchWorkers
+  blindSearch = p.blindSearch
   lastSource = p.lastSource
   sortRev = p.sort.startsWith("-")
   sortCol = scNone

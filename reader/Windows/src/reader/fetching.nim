@@ -83,6 +83,7 @@ proc reloadPrefsFile*() =
   navCols = p.navCols
   readPct = p.readPct
   fetchWorkers = p.fetchWorkers   # used from the next refresh on
+  blindSearch = p.blindSearch
   if p.daemon != daemon:
     daemon = p.daemon
     daemonRowid = 0
@@ -120,11 +121,12 @@ proc collectLink*() =
 proc onSettingsOk*(res: SettingsResult) =
     let shown = res.look.fonts[colReading]
     if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines or res.look.feedBars != feedBars or
-       res.look.navCols != navCols or res.look.readPct != readPct:
+       res.look.navCols != navCols or res.look.readPct != readPct or res.look.blindSearch != blindSearch:
       wrapHeadlines = res.look.wrapHeadlines
       feedBars = res.look.feedBars
       navCols = clamp(res.look.navCols, NavCols.a, NavCols.b)
       readPct = clamp(res.look.readPct, ReadPcts.a, ReadPcts.b)
+      blindSearch = res.look.blindSearch
       fontName = shown.font; fontPt = clamp(shown.size, 8, 40); pageText = res.look.pageText
       applyFont(); savePrefs()
     if res.feedsChanged:
@@ -151,4 +153,5 @@ proc openSettings*() =
   look.feedBars = feedBars
   look.navCols = navCols
   look.readPct = readPct
+  look.blindSearch = blindSearch
   showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath)

@@ -58,7 +58,8 @@ Refresh at start and every 15 minutes. Like the other programs reader uses the f
 `feeds.db` (the local daemon's deliveries), and two files that are kept in step with the running program:
 
 - `settings.json`: `font`, `fontSize`, `pageText`, `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken`
-  (DPAPI-encrypted), `daemonInsecure`. Unknown keys survive. A `settings.txt` of an earlier version is taken over once.
+  (DPAPI-encrypted), `daemonInsecure`, `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths
+  `:add` tries on a site whose pages name no feed). Unknown keys survive. A `settings.txt` of an earlier version is taken over once.
 - `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"]}]}`.
   A feed may also be a plain address string.
 

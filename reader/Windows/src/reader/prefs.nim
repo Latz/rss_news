@@ -1,5 +1,5 @@
 ## reader's settings as settings.json next to the database, e.g.
-##   {"font": "Cascadia Mono", "fontSize": 13, "pageText": true, "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false, "fetchWorkers": 16, "lastSource": "feed:12"}
+##   {"font": "Cascadia Mono", "fontSize": 13, "pageText": true, "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false, "fetchWorkers": 16, "blindSearch": "standard", "lastSource": "feed:12"}
 ## Keys this program does not know survive a save. The daemon token is stored DPAPI-encrypted for the Windows user (as
 ## before). A settings.txt from earlier versions is read once when there is no settings.json yet.
 import std/[json, os, strutils, tables]
@@ -23,11 +23,12 @@ type Prefs* = object
   navCols*: int                  # feed list width in characters
   readPct*: int                  # READ pane, percent of the room right of the feed list
   fetchWorkers*: int             # parallel fetch threads of the own fetcher
+  blindSearch*: string           # one of BlindSearches
   sort*: string                  # headline order: "" (time), "age", "source", "title"; "-" before it: reversed
   lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
   daemon*: DaemonSettings
 
-proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true, navCols: 32, readPct: 55, fetchWorkers: 16, lastSource: "all")
+proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", lastSource: "all")
 
 proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
@@ -45,6 +46,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
   if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
   if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
+  if root.isKind("blindSearch", {JString}) and root["blindSearch"].getStr in BlindSearches: result.blindSearch = root["blindSearch"].getStr
   if root.isKind("sort", {JString}): result.sort = root["sort"].getStr
   if root.isKind("lastSource", {JString}): result.lastSource = root["lastSource"].getStr
   result.daemon.setting = case root{"feedDaemon"}.getStr
@@ -64,6 +66,7 @@ proc intoJson*(root: JsonNode, p: Prefs) =
   root["navCols"] = %p.navCols
   root["readPct"] = %p.readPct
   root["fetchWorkers"] = %p.fetchWorkers
+  root["blindSearch"] = %p.blindSearch
   root["sort"] = %p.sort
   root["lastSource"] = %p.lastSource
   root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote

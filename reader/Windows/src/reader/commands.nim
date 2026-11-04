@@ -51,7 +51,8 @@ proc addFeedCmd*(args: seq[string]) =
     return
   seekFolder = if args.len > 1: args[1 .. ^1].join(" ") else: ""
   seekInto = selectedFolder()
-  if not startSeek(rows[0].url, SeekOptions(userAgent: "reader/0.1"), wakeContext, int(hwnd)):
+  let mode = if blindSearch == "fast": smFast elif blindSearch == "full": smFull else: smStandard
+  if not startSeek(rows[0].url, SeekOptions(userAgent: "reader/0.1", blind: blindSearch != "off", mode: mode), wakeContext, int(hwnd)):
     msg = "still looking for feeds on the last site"
     return
   msg = "looking for feeds on " & rows[0].url & " ..."

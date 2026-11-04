@@ -78,10 +78,12 @@ type
     lineSpacing*: int          ## article text, percent of the font size (100 = tight)
     navCols*: int              ## reader only: width of the feed list, in characters
     readPct*: int              ## reader only: width of the READ pane, percent of the room right of the feed list
+    blindSearch*: string       ## reader only: one of BlindSearches
 
 const
   NavCols* = 20 .. 60
   ReadPcts* = 30 .. 80
+  BlindSearches* = ["off", "fast", "standard", "full"]   ## reader :add on a site without feed links: how many well-known paths are tried
   FontDir = r"C:\Windows\Fonts"
   ReadingFonts* = [("Segoe UI", "segoeui.ttf"), ("Georgia", "georgia.ttf"), ("Cambria", "cambria.ttc"),
                    ("Calibri", "calibri.ttf"), ("Verdana", "verdana.ttf"), ("Constantia", "constan.ttf"),

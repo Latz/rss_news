@@ -41,6 +41,10 @@ suite "settings.json":
     check parsePrefs(writePrefs(fresh(), p)).prefs.fetchWorkers == 8
     check parsePrefs("""{"fetchWorkers": 99}""").prefs.fetchWorkers == 16
     check parsePrefs("""{"fetchWorkers": 0}""").prefs.fetchWorkers == 1
+    check p.blindSearch == "standard"
+    p.blindSearch = "full"
+    check parsePrefs(writePrefs(fresh(), p)).prefs.blindSearch == "full"
+    check parsePrefs("""{"blindSearch": "deep"}""").prefs.blindSearch == "standard"
 
   test "the last source is stored":
     var p = defaultPrefs()
