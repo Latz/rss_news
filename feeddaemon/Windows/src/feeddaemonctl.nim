@@ -537,6 +537,7 @@ proc startPairing(hwnd: HWND) =
     pairStatus(hwnd, "Failed: " & started.error)
     return
   gPairId = started.requestId
+  discard SetFocus(GetDlgItem(hwnd, IDCANCEL))   # the clicked button is disabled next: without this the dialog loses the keyboard (Esc)
   discard EnableWindow(GetDlgItem(hwnd, int32(IdDlgPair)), FALSE)
   pairStatus(hwnd, "Code " & started.code & ": allow it on the server (feeddaemonctl). Waiting ...")
   discard SetTimer(hwnd, PairTimerId, PairPollMs, nil)
