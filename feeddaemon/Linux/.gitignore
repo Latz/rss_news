@@ -2,3 +2,5 @@
 *.db
 nimcache/
 __pycache__/
+/tests/test_store
+/tests/test_pairing
