@@ -4,7 +4,8 @@
 ##
 ## Requests (one JSON object per message, "action" selects). All but ping need an `app_id`; after
 ## `register`, only the user who registered an app_id may use it.
-##   register     app_id, work_dir, interval_minutes, [feeds_file], [max_age_days]
+##   register     app_id, work_dir, [interval_minutes], [feeds_file], [max_age_days]
+##                without interval_minutes the daemon decides: the app keeps its interval, a new app gets 15
 ##                feeds_file is a one-time import, used only while the app has no subscriptions
 ##   unregister   drops the app and its subscriptions
 ##   subscribe    url, [name], [interval_minutes]          add one feed
@@ -130,7 +131,10 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
   let appId = req{"app_id"}.getStr()
   let workDir = req{"work_dir"}.getStr().replace('/', '\\')
   let feedsFile = req{"feeds_file"}.getStr().replace('/', '\\')
-  let interval = req{"interval_minutes"}.getInt(15)
+  # no interval from the client: the daemon decides (the one the app has, else 15)
+  let interval = if req.hasKey("interval_minutes"): req["interval_minutes"].getInt(0)
+                 elif defaults(appId).ok: defaults(appId).intervalMin
+                 else: 15
   if not validAppId(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
   if not validLocalPath(workDir): return fail("work_dir must be an absolute local path")
   if feedsFile.len > 0 and not validLocalPath(feedsFile): return fail("feeds_file must be an absolute local path")

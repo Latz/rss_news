@@ -42,7 +42,7 @@ proc waitEvent(what: string, seconds: int, cond: proc(event: LinkEvent): bool): 
   echo "TIMEOUT waiting for ", what, " (last status: ", last.status, ")"
   false
 
-startLink(LinkConfig(appId: "linktest", workDir: workDir, intervalMinutes: 15, maxAgeDays: 14, setting: dsAuto,
+startLink(LinkConfig(appId: "linktest", workDir: workDir, intervalMinutes: 0,   # 0: no interval is sent, the daemon decides maxAgeDays: 14, setting: dsAuto,
                      feeds: @[FeedEntry(url: urlA, name: "A", enabled: true)], hwnd: 0, msg: 0,
                      pingEveryMs: 500, statusEveryMs: 500))
 check waitEvent("first event", 10, proc(event: LinkEvent): bool = event.modeChanged), "first event"
@@ -54,6 +54,7 @@ try:
   check waitEvent("switch to daemon", 20, proc(e: LinkEvent): bool = e.modeChanged and e.mode == fmDaemon), "daemon appears"
   check last.notice.contains("found"), "notice: " & last.notice
   check not linkBuiltinActive(), "builtin fetching stopped"
+  check readFile(root / "data" / "registry.json").contains("\"interval_minutes\": 15"), "the daemon chose its default interval"
   var upTo = 0'i64
   check waitEvent("articles", 20, proc(e: LinkEvent): bool =
     if e.newData: upTo = e.upTo

@@ -176,7 +176,8 @@ proc ping*(backend: DaemonBackend): string =
 proc engage*(backend: DaemonBackend, local: seq[FeedEntry]): string =
   ## register, then hand over `local` once if the daemon holds no subscriptions yet. "" = ok, else the reason.
   ## (feeds_file is not used: set_feeds does the same one-time import and works with any list format.)
-  var req = %*{"action": "register", "interval_minutes": backend.intervalMinutes}
+  var req = %*{"action": "register"}
+  if backend.intervalMinutes > 0: req["interval_minutes"] = %backend.intervalMinutes   # 0: the daemon decides
   if not backend.isRemote:                           # the pipe daemon writes into work_dir and signals an event; HTTP has neither
     req["work_dir"] = %backend.workDir
     req["notify"] = %true
@@ -213,7 +214,9 @@ proc refreshStatus*(backend: DaemonBackend): bool =
 
 method start*(backend: DaemonBackend) = discard backend.engage(@[])
 method addFeed*(backend: DaemonBackend, url, name: string) =
-  discard backend.call(%*{"action": "subscribe", "url": url, "name": name, "interval_minutes": backend.intervalMinutes})
+  var req = %*{"action": "subscribe", "url": url, "name": name}
+  if backend.intervalMinutes > 0: req["interval_minutes"] = %backend.intervalMinutes   # 0: the feed follows the daemon's interval
+  discard backend.call(req)
 method removeFeed*(backend: DaemonBackend, url: string) = discard backend.call(%*{"action": "unsubscribe", "url": url})
 method setFeeds*(backend: DaemonBackend, list: seq[FeedEntry]) =
   discard backend.call(%*{"action": "set_feeds", "feeds": enabledSpecs(list)})

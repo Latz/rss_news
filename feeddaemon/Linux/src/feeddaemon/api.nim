@@ -154,7 +154,10 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   if appId.len == 0: return fail("app_id required")
   if action == "register":
     if not validAppId(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
-    let intervalMinutes = request{"interval_minutes"}.getInt(DefaultInterval)
+    # no interval from the client: the daemon decides (the one the app has, else the default)
+    let intervalMinutes = if request.hasKey("interval_minutes"): request["interval_minutes"].getInt(0)
+                          elif appInterval(appId) > 0: appInterval(appId)
+                          else: DefaultInterval
     if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
       return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
     registerApp(appId, intervalMinutes)

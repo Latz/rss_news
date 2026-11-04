@@ -173,6 +173,15 @@ try:
   check hits("/b.rss") == feedBHits, "an unsubscribed feed is no longer fetched"
   check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds after unsubscribe"
 
+  # --- without interval_minutes the daemon decides: a new app gets 15, a registered one keeps its own
+  check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir, "interval_minutes": 40}){"interval_minutes"}.getInt() == 40,
+        "an explicit interval is taken"
+  check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir}){"interval_minutes"}.getInt() == 40,
+        "register without interval keeps the app's interval"
+  check call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlA}){"ok"}.getBool(), "subscribe without interval"
+  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"]:
+    check feed["interval_minutes"].getInt() == 40, "a feed without its own interval follows the app's: " & $feed
+
   # reader holds the articles of B
   delivered = app("reader")["delivered_up_to"].getBiggestInt()
   discard call(pipe, %*{"action": "ack", "app_id": "reader", "up_to_id": delivered})

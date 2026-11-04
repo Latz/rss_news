@@ -39,7 +39,7 @@ proc refreshNow*() =
     msg = "refresh asked from the feed daemon"
 
 proc linkConfig*(): LinkConfig =
-  LinkConfig(appId: AppId, workDir: workDir, intervalMinutes: AutoRefreshSec div 60, maxAgeDays: 0,
+  LinkConfig(appId: AppId, workDir: workDir, intervalMinutes: 0, maxAgeDays: 0,   # 0: the daemon decides when feeds are fetched
              setting: daemon.setting, remoteUrl: daemon.url, remoteToken: daemon.token,
              remoteInsecure: daemon.insecure, remoteCall: daemonfeed.remoteCall, feeds: db.toEntries(),
              hwnd: int(hwnd), notify: wake)
