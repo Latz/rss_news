@@ -6,6 +6,7 @@
 ##                GET  /events  Server-Sent Events push, `?after_id=N` or Last-Event-ID resumes
 ##                GET  /health  unauthenticated liveness
 ## HTTP is plain on loopback; with a cert + key (feeddaemon cert create) it serves HTTPS and may bind to the LAN.
+## An optional second listener ("http_plain") serves plain HTTP alongside, for clients without TLS.
 import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times, tables, monotimes]
 import ./[common, registry, feedstore, api]
 
@@ -238,11 +239,12 @@ proc runHttp(host: string, port: int, certFile, keyFile: string) {.async.} =
 
 # -- Entry ---------------------------------------------------------------------------------------
 
-proc runServers*(unixPath, httpHost: string, httpPort: int, certFile = "", keyFile = "") =
-  ## Blocks until a stop is requested.
+proc runServers*(unixPath, httpHost: string, httpPort: int, certFile = "", keyFile = "", plainHost = "", plainPort = 0) =
+  ## Blocks until a stop is requested. plainPort > 0 adds an unencrypted HTTP listener next to the (maybe TLS) one.
   startDataPump()
   asyncCheck runUnix(unixPath)
   if httpPort > 0: asyncCheck runHttp(httpHost, httpPort, certFile, keyFile)
+  if plainPort > 0: asyncCheck runHttp(plainHost, plainPort, "", "")
   sdNotify("READY=1") # both listeners are bound here: a failed bind would already have raised from asyncCheck
   let watchdogBeatMs = watchdogIntervalMs()
   if watchdogBeatMs > 0:

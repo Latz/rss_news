@@ -17,6 +17,8 @@ remote clients such as the Windows PC (HTTP + push stream).
    cert/fingerprint (`curl --cacert cert.pem https://192.168.0.X:8765/health`). Then set `{"http": "0.0.0.0:8765"}` in
    `~/.local/share/feeddaemon/config.json` (or `--http host:port`). With a cert present the listener is HTTPS;
    binding a non-loopback address without a cert is refused unless `--insecure-http` is given.
+   For clients without TLS, `{"http_plain": "0.0.0.0:8766"}` (or `--http-plain host:port`) adds a second, unencrypted
+   listener next to HTTPS. Tokens and articles cross the LAN in clear text there.
    Open 8765/tcp to the LAN only. Alternatives: SSH tunnel (`ssh -L 8765:127.0.0.1:8765 linuxhost`), WireGuard/Tailscale.
 3. The client sends `Authorization: Bearer <token>`:
    - `POST /rpc` with the JSON actions below

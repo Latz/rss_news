@@ -1,7 +1,7 @@
 ## feeddaemon - Linux user daemon. Fetches feeds for local apps (Unix socket) and remote clients
 ## (HTTP + push stream) and keeps the articles in ~/.local/share/feeddaemon/store.db.
 ##
-##   feeddaemon run [--http host:port] [--no-http] [--insecure-http] [--verbose]   run in the foreground (what the systemd unit does)
+##   feeddaemon run [--http host:port] [--http-plain host:port] [--no-http] [--insecure-http] [--verbose]   run in the foreground (what the systemd unit does)
 ##   feeddaemon cert create [--ip a.b.c.d] [--days N]            self-signed TLS cert in <data>/tls, prints its SHA-256 fingerprint
 ##   feeddaemon token create <app_id> [interval_minutes]         new bearer token for a remote client
 ##   feeddaemon token revoke <app_id>
@@ -16,11 +16,11 @@ const
 
 proc onSignal(signalNumber: cint) {.noconv.} = requestStop()
 
-proc httpFromConfig(): string =
-  result = DefaultHttp
+proc httpFromConfig(key: string, default: string): string =
+  result = default
   try:
     let configJson = parseJson(readFile(dataDir() / "config.json"))
-    if configJson.kind == JObject: result = configJson{"http"}.getStr(result)
+    if configJson.kind == JObject: result = configJson{key}.getStr(result)
   except CatchableError: discard
 
 proc tlsPaths(): tuple[certPath, keyPath: string] =
@@ -49,15 +49,18 @@ proc call(request: JsonNode): JsonNode =
   parseJson(daemonSocket.recvLine(timeout = 10_000))
 
 proc cmdRun(args: seq[string]) =
-  var httpAddress = httpFromConfig()
+  var httpAddress = httpFromConfig("http", DefaultHttp)
+  var plainAddress = httpFromConfig("http_plain", "") # explicit opt-in: unencrypted, tokens travel in clear text
   var allowInsecureHttp = false
   for argIndex, arg in args:
     case arg
     of "--insecure-http": allowInsecureHttp = true
-    of "--no-http": httpAddress = ""
+    of "--no-http": (httpAddress, plainAddress) = ("", "")
     of "--verbose": consoleMode = true
     of "--http":
       if argIndex + 1 < args.len: httpAddress = args[argIndex + 1]
+    of "--http-plain":
+      if argIndex + 1 < args.len: plainAddress = args[argIndex + 1]
     else: discard
   signal(SIGINT, onSignal)
   signal(SIGTERM, onSignal)
@@ -72,7 +75,9 @@ proc cmdRun(args: seq[string]) =
   if not (fileExists(certPath) and fileExists(keyPath)): (certPath, keyPath) = ("", "")
   if port > 0 and certPath.len == 0 and not isLoopback(host) and not allowInsecureHttp:
     quit "refusing plain HTTP on " & host & ": run `feeddaemon cert create` first (or pass --insecure-http)"
-  runServers(socketPath(), host, port, certPath, keyPath)
+  let (plainHost, plainPort) = if plainAddress.len > 0: splitHostPort(plainAddress) else: ("", 0)
+  if plainPort > 0 and plainPort == port: quit "http_plain needs its own port (" & $port & " is taken by http)"
+  runServers(socketPath(), host, port, certPath, keyPath, plainHost, plainPort)
   sdNotify("STOPPING=1")
   logLine("stopping")
   joinScheduler()
