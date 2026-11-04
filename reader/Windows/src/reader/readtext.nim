@@ -19,6 +19,7 @@ proc queuePage*(i, priority: int) =
   if db.cachedText(id).found: return
   let b = db.storyBody(id)
   if b.url.len == 0 or not wantsPage(b.text): return
+  if i != selPos and b.text.len >= FeedFullChars: return   # long feed text: its page (for the paragraphs) only once selected
   requested.incl id
   queueText(hwnd, id, b.url, priority)
 
@@ -52,7 +53,7 @@ proc collectTexts*() =
 
 proc readContent*(): string =
   ## The longer of feed and page text; the feed's alone when it is complete or page text is off.
-  if wantsPage(body.text) and full.len > body.text.len: full else: body.text
+  if wantsPage(body.text) and preferPage(body.text, full): full else: body.text
 
 proc listHang*(p: string): int =
   ## The width of a paragraph's list or quote mark ("  1. ", "• ", "> "), 0 for ordinary text: its wrapped lines go under

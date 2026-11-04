@@ -35,6 +35,11 @@ const
                   ("samp", CodeOn), ("a", LinkOn)]
   Headings = ["h1", "h2", "h3", "h4", "h5", "h6"]
 
+proc preferPage*(feed, page: string): bool =
+  ## The page text is shown instead of the feed text: when it is longer, or nearly as long and the feed text is one flat
+  ## line (the daemon collapses its paragraphs; the page text has them).
+  page.len > feed.len or (page.len * 10 >= feed.len * 7 and '\n' notin feed)
+
 proc plainText*(text: string): string =
   ## extractText's text without the style and heading marks, the lines of a <pre> on lines of their own (for a display
   ## that shows no styles).

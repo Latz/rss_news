@@ -198,3 +198,11 @@ suite "several articles":
     check "5. Plugin name" in t
     check "A | B" in t
     check "One | Two" in t
+
+suite "preferPage":
+  test "longer page wins; a flat feed text yields to a nearly as long page, one with paragraphs does not":
+    check preferPage("short", "a longer page text")
+    check preferPage(repeat("x", 100), repeat("y", 80))
+    check not preferPage(repeat("x", 100) & "\n\n" & "z", repeat("y", 90))
+    check not preferPage(repeat("x", 100), repeat("y", 50))
+    check not preferPage("feed", "")

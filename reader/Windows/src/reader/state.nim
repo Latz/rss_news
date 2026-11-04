@@ -167,7 +167,7 @@ proc feedColor*(name: string): Color =
     l - 0.55 * min(l, 1 - l) * max(-1'f32, min(min(k - 3, 9 - k), 1'f32))
   Color(r: f(0), g: f(8), b: f(4), a: 1)
 
-proc wantsPage*(feedText: string): bool = pageText and feedText.len < FeedFullChars
+proc wantsPage*(feedText: string): bool = pageText and (feedText.len < FeedFullChars or '\n' notin feedText)   # a long feed text without paragraphs: the page has them
 
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 

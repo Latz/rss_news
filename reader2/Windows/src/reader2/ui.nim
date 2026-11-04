@@ -198,7 +198,7 @@ proc setImages(r: Reader, urls: seq[string]) =
 
 proc wantsPageText(r: Reader, feedText: string): bool =
   ## The article page is loaded for its text: switched on (tab Darstellung) and the feed carries only a teaser.
-  r.look.pageText and feedText.len < FeedFullChars
+  r.look.pageText and (feedText.len < FeedFullChars or '\n' notin feedText)
 
 proc queue(r: Reader, i: int, priority = ReadingPriority) =
   ## Loads a story's page (text and picture list) and its pictures ahead, so they are ready when it is shown.
@@ -212,7 +212,7 @@ proc queue(r: Reader, i: int, priority = ReadingPriority) =
   # a cached page is loaded again once when pictures are shown and its pictures were never collected
   if r.db.cachedText(id).found and (not r.look.showImages or images.known): return
   let body = r.db.storyBody(id)
-  if not r.look.showImages and not r.wantsPageText(body.text): return   # neither text nor pictures needed from the page
+  if not r.look.showImages and not (r.wantsPageText(body.text) and (i == r.sel or body.text.len < FeedFullChars)): return   # neither text nor pictures needed from the page
   r.requested.incl id
   queueText(r.dialog.hwnd, id, body.url, priority)
 
@@ -683,7 +683,7 @@ proc drawRead(r: Reader, x, w, h: float32, back = false) =
       let pageText = r.wantsPageText(r.body.text)
       # the longer of feed and page text (some feeds carry more than the page extraction finds); the feed's alone when
       # its text is complete or page text is switched off
-      let content = if pageText and r.full.len > r.body.text.len: r.full else: r.body.text
+      let content = if pageText and preferPage(r.body.text, r.full): r.full else: r.body.text
       let words = strutils.splitWhitespace(content).len
       var host = ""
       try: host = parseUri(r.body.url).hostname except CatchableError: discard
