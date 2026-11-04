@@ -1,6 +1,5 @@
-## Unit tests of the daemon's store retention (feedstore.nim): an article leaves the store once every
-## subscriber of its feed has acked it, an orphaned feed after its grace period, anything else after
-## retention_days. Runs in-process against a store.db in a temp dir. Run from the project directory:
+## Unit tests of the daemon's store retention (feedstore.nim): an ack deletes nothing, an orphaned feed
+## goes after its grace period, anything else after retention_days. Runs in-process against a store.db in a temp dir. Run from the project directory:
 ##   nim c -r tests/test_store.nim
 ## (The fetch backoff arithmetic is feedcore's and is tested in common/feedcore/tests/test_features.nim.)
 import unittest2
@@ -70,23 +69,18 @@ proc deliverAll(app: string): int64 =
   result = storePending(app, 1000).maxId
   storeMarkDelivered(app, result)
 
-suite "prune: acked articles":
-  test "an article stays until every subscriber of its feed has acked it":
+suite "ack":
+  test "an ack only moves the cursor: nothing is deleted, not even when every subscriber acked":
     let feed = "http://test.invalid/both"
     subscribe("app_a", feed)
     subscribe("app_b", feed)
     ingest(feed, 3)
     let top = deliverAll("app_a")
     check deliverAll("app_b") == top
-    discard storeAck("app_a", top)
-    storePruneAcked()
-    check articlesOf(feed) == 3          # app_b has acked nothing yet
-    discard storeAck("app_b", top - 1)
-    storePruneAcked()
-    check articlesOf(feed) == 1          # up to the lowest ack of the two
-    discard storeAck("app_b", top)
-    storePruneAcked()
-    check articlesOf(feed) == 0
+    check storeAck("app_a", top).acked == top
+    check storeAck("app_b", top).acked == top
+    storePrune()
+    check articlesOf(feed) == 3
 
   test "an ack beyond what was delivered is clamped, and never moves backwards":
     let feed = "http://test.invalid/clamp"
@@ -95,20 +89,6 @@ suite "prune: acked articles":
     let top = deliverAll("app_c")
     check storeAck("app_c", top + 1000).acked == top
     check storeAck("app_c", 1).acked == top
-    storePruneAcked()
-    check articlesOf(feed) == 0
-
-  test "articles of other feeds are not touched":
-    let acked = "http://test.invalid/other_acked"
-    let kept = "http://test.invalid/other_kept"
-    subscribe("app_d", acked)
-    subscribe("app_e", kept)
-    ingest(acked, 2)
-    ingest(kept, 2)
-    discard storeAck("app_d", deliverAll("app_d"))
-    storePruneAcked()
-    check articlesOf(acked) == 0
-    check articlesOf(kept) == 2
 
 suite "prune: orphans and retention":
   test "an unsubscribed feed keeps its articles for the grace period, then goes with them":

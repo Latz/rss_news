@@ -132,25 +132,24 @@ try:
   check hits("/ok.rss") == 1, "one fetch serves both apps (hits " & $hits("/ok.rss") & ")"
   check scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles WHERE author='jane@example.org (Jane Doe)'") == 1,
         "the byline reaches the app database"
-  check scalar(storeDb, storeRows) == 2, "store holds the 2 articles until acked"
+  check scalar(storeDb, storeRows) == 2, "store holds the 2 articles"
   check fileExists(dataDir / "registry.json"), "registry.json written on register"
 
-  # --- ack: an article leaves the store once every subscriber of its feed has acked it
+  # --- ack only moves the cursor: the articles stay in the store until retention_days
   var delivered = app("echochamber")["delivered_up_to"].getBiggestInt()
   check delivered > 0 and app("echochamber")["unacked"].getInt() == 2, "status shows delivered_up_to / unacked"
   let clampedAck = call(pipe, %*{"action": "ack", "app_id": "newsboard", "up_to_id": delivered + 1000})
   check clampedAck["acked_up_to"].getBiggestInt() == delivered, "ack is clamped to what was delivered"
-  check scalar(storeDb, storeRows) == 2, "one ack is not enough"
   check call(pipe, %*{"action": "ack", "app_id": "newsboard", "up_to_id": 0})["acked_up_to"].getBiggestInt() == delivered,
         "ack never goes backwards"
   discard call(pipe, %*{"action": "ack", "app_id": "echochamber", "up_to_id": delivered})
-  check scalar(storeDb, storeRows) == 0, "all subscribers acked -> deleted from the store"
+  check scalar(storeDb, storeRows) == 2, "even when every subscriber acked, the articles stay in the store"
 
-  # --- refresh does not bring the acked articles back
+  # --- refresh does not store the known articles a second time
   check call(pipe, %*{"action": "refresh", "app_id": "newsboard"}){"ok"}.getBool(), "refresh"
   check waitFor("refetch", proc(): bool = hits("/ok.rss") == 2), "refresh fetches again"
   sleep(800)
-  check scalar(storeDb, storeRows) == 0, "refetched, already-seen articles are not stored again"
+  check scalar(storeDb, storeRows) == 2, "refetched, already-seen articles are not stored again"
   check scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "no duplicates in the app database"
 
   # --- feed management at run time
@@ -174,12 +173,12 @@ try:
   check hits("/b.rss") == feedBHits, "an unsubscribed feed is no longer fetched"
   check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds after unsubscribe"
 
-  # reader holds the (unacked) articles of B; its ack must empty the store again
+  # reader holds the articles of B
   delivered = app("reader")["delivered_up_to"].getBiggestInt()
   discard call(pipe, %*{"action": "ack", "app_id": "reader", "up_to_id": delivered})
   # feed B has no subscriber left: its 2 articles are kept for a grace period (a re-subscribing app still gets them)
-  check scalar(storeDb, storeRows) == 2 and scalar(storeDb, "SELECT COUNT(*) FROM articles WHERE feed_url LIKE '%/ok.rss'") == 0,
-        "only the unsubscribed feed's articles remain in the store"
+  check scalar(storeDb, storeRows) == 4 and scalar(storeDb, "SELECT COUNT(*) FROM articles WHERE feed_url LIKE '%/ok.rss'") == 2,
+        "acks delete nothing: the articles of both feeds remain in the store"
 
   check call(pipe, %*{"action": "unregister", "app_id": "newsboard"}){"ok"}.getBool(), "unregister"
   check not call(pipe, %*{"action": "unregister", "app_id": "newsboard"}){"ok"}.getBool(), "second unregister fails"
@@ -222,7 +221,7 @@ finally:
 
 # ======================= B: restart, nobody registers =======================
 edit(echoDir / "matrix.db", "DELETE FROM articles")               # the app lost its articles ...
-edit(storeDb, "DELETE FROM seen; UPDATE feeds SET last_fetch=1")   # ... and the feeds are due again
+edit(storeDb, "DELETE FROM articles; DELETE FROM seen; UPDATE feeds SET last_fetch=1")   # ... and so did the store; the feeds are due again
 edit(storeDb, "UPDATE feeds SET orphan_since=1 WHERE orphan_since>0") # ... and the grace period of feed B is over
 removeFile(dataDir / "feedstate.json")                             # (as if the feed backoff had elapsed)
 let hitsBefore = hits("/ok.rss")
@@ -241,13 +240,13 @@ try:
 finally:
   stopDaemon(daemon)
 
-# ======================= C: articles nobody acked are dropped by retention_days =======================
+# ======================= C: articles older than retention_days are dropped =======================
 writeFile(dataDir / "config.json", $ %*{"retention_days": 1, "allow_private_hosts": true})
 edit(storeDb, "UPDATE articles SET fetched_at=1")
 let sizeBefore = getFileSize(storeDb)
 daemon = startDaemon()
 try:
-  check waitFor("retention", proc(): bool = scalar(storeDb, storeRows) == 0), "retention_days removes unacked articles"
+  check waitFor("retention", proc(): bool = scalar(storeDb, storeRows) == 0), "retention_days removes old articles"
 finally:
   stopDaemon(daemon)
 check getFileSize(storeDb) <= sizeBefore, "store.db did not grow"

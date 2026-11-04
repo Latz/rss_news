@@ -17,8 +17,8 @@ Benutzer an, welcher Weg gerade aktiv ist.
 - Er kopiert neue Artikel in die Datenbank des Programms (`<work_dir>\matrix.db` nur für `app_id` `echochamber`, sonst
   `<work_dir>\feeds.db`, Schema siehe `feeddaemon/Windows/README.md`), WAL-Modus. **Im Daemon-Modus schreibt das Programm dort nicht selbst
   Artikel hinein, es liest nur** (eigene Tabellen wie gelesen/Lesezeichen/Cluster bleiben seine Sache). Im eingebauten Modus schreibt es wie bisher selbst.
-- Er behält Artikel im eigenen Store, bis **alle** Programme, die den Feed abonniert haben, sie mit `ack` quittiert haben
-  (Sicherung: nach `retention_days`, Standard 30, werden sie in jedem Fall gelöscht).
+- Er behält Artikel im eigenen Store `retention_days` lang (Standard 30) und löscht sie dann. `ack` löscht nichts, es merkt sich
+  nur, wie weit das Programm ist.
 
 ## Protokoll
 Named Pipe `\\.\pipe\FeedDaemonPipe`, Nachrichtenmodus. Pro Aufruf eine JSON-Nachricht hin, eine zurück

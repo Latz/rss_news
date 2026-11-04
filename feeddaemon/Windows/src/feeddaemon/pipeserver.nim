@@ -249,7 +249,6 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   of "ack":
     if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
     let cursor = storeAck(appId, req["up_to_id"].getBiggestInt())
-    storePruneAcked()
     %*{"ok": true, "acked_up_to": cursor.acked, "delivered_up_to": cursor.delivered}
   of "refresh":
     if requestRefresh(appId) > 0: %*{"ok": true} else: fail("no matching registered app")

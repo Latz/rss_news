@@ -3,9 +3,9 @@
 ## Fetching needs no user identity, so it keeps going while no app is running or logged in.
 ##
 ## Lifetime of an article: it is fetched once per URL no matter how many apps subscribe, copied
-## into each subscriber's own database (delivery, see scheduler.nim), and deleted as soon as every
-## current subscriber of its feed has `ack`ed it. `retention_days` (config.json, default 30, max 60)
-## is the safety net for apps that never ack, so the file cannot grow without bound.
+## into each subscriber's own database (delivery, see scheduler.nim), and kept for `retention_days`
+## (config.json, default 30, max 60), like the Linux daemon. `ack` only advances the app's cursor and
+## never deletes anything, so an app that registers later still finds the backlog.
 ##
 ## Every proc runs under one lock on one connection that stays open: closing a WAL database after a
 ## write checkpoints and syncs it (measured: ~100x the cost of the write itself), and that happened
@@ -297,42 +297,22 @@ proc storeAck*(appId: string, upTo: int64): CursorInfo =
 
 # -- Retention ---------------------------------------------------------------------
 
-proc pruneAcked(db: PDb): int =
-  ## Deletes what every current subscriber of the article's feed has acked. The lowest acked id is
-  ## worked out once per feed, the delete itself runs on idx_articles_feed.
-  var limits: seq[(string, int64)]
-  eachRow(db, "SELECT s.url, MIN(c.acked_id) FROM subscriptions s JOIN cursors c ON c.app_id=s.app_id GROUP BY s.url",
-          [], row):
-    if row.colInt(1) > 0: limits.add (row.colText(0), row.colInt(1))
-  for (url, upTo) in limits:
-    result += db.run("DELETE FROM articles WHERE feed_url=?1 AND id<=?2", sqlArg(url), sqlArg(upTo))
-
-proc storePruneAcked*() =
-  ## The cheap part of storePrune, run after every ack so acked articles leave the store at once.
-  withStore(db):
-    db.exec("BEGIN")
-    let acked = pruneAcked(db)
-    db.exec("COMMIT")
-    if acked > 0: db.exec("PRAGMA incremental_vacuum;")
-
 proc storePrune*() =
-  ## Deletes what every subscriber has acked, then (safety net) whatever outlived retention_days.
+  ## Deletes what outlived retention_days and the articles of feeds nobody has subscribed to for a week.
   ## The scheduler runs it about once an hour; set_config runs it at once.
   withStore(db):
     let nowUnix = nowSec()
     let retentionDaysValue = retentionDays()
     db.exec("BEGIN")
-    let acked = pruneAcked(db)
     let cutoff = nowUnix - OrphanGraceSec
     var orphans = db.run("DELETE FROM articles WHERE feed_url IN " &
                          "(SELECT url FROM feeds WHERE orphan_since>0 AND orphan_since<?1)", sqlArg(cutoff))
     discard db.run("DELETE FROM feeds WHERE orphan_since>0 AND orphan_since<?1", sqlArg(cutoff))
-    # after the two rules above, what is left here was never acked by some subscriber
     let expired = db.run("DELETE FROM articles WHERE fetched_at < ?1", sqlArg(nowUnix - int64(retentionDaysValue) * 86400))
     discard db.run("DELETE FROM seen WHERE seen_at < ?1", sqlArg(nowUnix - SeenKeepSec))
     db.exec("COMMIT")
-    if expired > 0: logLine("retention: dropped " & $expired & " article(s) that were never acked by every subscriber")
-    if acked + orphans + expired > 0:
+    if expired > 0: logLine("retention: dropped " & $expired & " article(s) older than " & $retentionDaysValue & " day(s)")
+    if orphans + expired > 0:
       # hand the freed pages back to the file system and keep the WAL from lingering
       db.exec("PRAGMA incremental_vacuum;")
       db.exec("PRAGMA wal_checkpoint(TRUNCATE);")

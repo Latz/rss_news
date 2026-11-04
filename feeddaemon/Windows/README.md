@@ -45,10 +45,10 @@ can only be used by the user who registered it.
    `app_id` `echochamber` -> `matrix.db` (EchoChamber's schema and scoring, imported from the app), any other app ->
    `feeds.db` (`articles(id, feed_url, feed_title, title, url UNIQUE, guid, summary, content, image_url, published_at, fetched_at)`).
    Both WAL. An app that registers (again) gets the backlog.
-3. **Ack and retention**: an article is deleted from `store.db` once every current subscriber of its feed has `ack`ed it.
-   Articles older than `retention_days` (default 30) are deleted regardless, so a dead app cannot make the store grow
-   without bound. A feed nobody subscribes to keeps its articles 7 days. A `seen` list prevents deleted articles from
-   being fetched back in.
+3. **Ack and retention** (as in the Linux daemon): `ack` only moves the app's cursor and deletes nothing. Articles
+   stay in `store.db` for `retention_days` (default 30, max 60) and are then deleted, so the store cannot grow without
+   bound and an app that registers later still finds the backlog. A feed nobody subscribes to keeps its articles 7 days.
+   A `seen` list prevents deleted articles from being fetched back in.
 
 ## Security model
 

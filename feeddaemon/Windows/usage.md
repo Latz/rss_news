@@ -19,7 +19,7 @@ Die Inhalte bewahrt er in einer eigenen Datenbank auf, bis jedes Programm bestä
                                                                             ▼
               work_dir\matrix.db / feeds.db  ◀── Auslieferung (als der Benutzer des Programms)
                                                                             │
- Programme ──────────────── ack: „bis Artikel N übernommen“ ───────────────▶ Löschen im Store
+ Programme ──────────────── ack: „bis Artikel N übernommen“ ───────────────▶ Cursor (löscht nichts)
 ```
 
 - **Abruf** braucht keine Benutzeridentität: Er kennt nur URLs, Intervalle und das Netz. Deshalb läuft er weiter,
@@ -93,12 +93,11 @@ noch keine Abos hat; danach gilt allein der Daemon. Max. 5000 Feeds je Programm.
 ## Wie Artikel wieder verschwinden (kein unbegrenztes Wachstum)
 
 1. **Quittung:** Ein Programm sendet `ack {up_to_id}`, nachdem es Artikel bis zu dieser Nummer übernommen hat (die Nummer
-   kommt aus `delivered_up_to` von `register`/`status`). Ein Artikel wird gelöscht, sobald **jedes** Programm, das seinen
-   Feed aktuell abonniert hat, ihn quittiert hat – auch ein Programm, das gerade nicht läuft, hält ihn zurück.
-   `ack` wird auf `delivered_up_to` begrenzt und geht nie rückwärts.
-2. **Zeitlimit als Sicherung:** Artikel, die älter als `retention_days` sind (`config.json`, Vorgabe 30, höchstens 60; einstellbar im Feld „Keep headlines for (days)“ von feeddaemonctl oder per Pipe-Aktion `set_config`),
-   werden unabhängig von Quittungen gelöscht. Damit kann ein Programm, das nie quittiert oder deinstalliert wurde, die
-   Datenbank nicht aufblähen. Das Log nennt die Zahl der dabei verlorenen, nicht quittierten Artikel.
+   kommt aus `delivered_up_to` von `register`/`status`). `ack` merkt sich nur, wie weit das Programm ist (Cursor, `unacked`
+   in `status`), und **löscht nichts** – wie beim Linux-Daemon. Es wird auf `delivered_up_to` begrenzt und geht nie rückwärts.
+2. **Aufbewahrungszeit:** Artikel, die älter als `retention_days` sind (`config.json`, Vorgabe 30, höchstens 60; einstellbar im Feld „Keep headlines for (days)“ von feeddaemonctl oder per Pipe-Aktion `set_config`),
+   werden gelöscht, unabhängig von Quittungen. Das ist die einzige Regel, die Artikel entfernt (außer bei verwaisten Feeds,
+   Punkt 3); ein Programm, das sich später neu anmeldet, findet die Artikel der letzten Tage also noch vor.
 3. **Verwaiste Feeds:** Meldet das letzte Programm einen Feed ab, bleiben seine Artikel noch 7 Tage (ein Programm, das den
    Feed neu abonniert, bekommt sie dann noch); danach werden sie gelöscht.
 4. Nach dem Aufräumen gibt der Daemon die Seiten an die Datei zurück (`incremental_vacuum`, `wal_checkpoint(TRUNCATE)`),
@@ -128,7 +127,7 @@ Pro Verbindung eine JSON-Nachricht hin, eine zurück; die Antwortliste steht in 
 2. **Lesen:** Die eigene Datenbank wie bisher öffnen. Nach `refresh`, nach einem Wecksignal des Programms oder in einem
    Intervall `status` abfragen: Ändert sich `delivered_up_to`, gibt es Neues.
 3. **Übernehmen und quittieren:** Hat das Programm die neuen Artikel in seinen Zustand übernommen, `ack` mit dem
-   gelesenen `delivered_up_to` senden. Erst das erlaubt dem Daemon, sie aus dem Store zu löschen.
+   gelesenen `delivered_up_to` senden. Das hält den Cursor aktuell (`unacked`); gelöscht wird dadurch nichts.
    **Optional (Push):** `register` mit `"notify": true` senden. Die Antwort enthält dann `notify_event` (Name eines
    benannten Events, `Global\FeedDaemon.<pipe>.<app_id>`). Das Programm öffnet es mit `OpenEventW(SYNCHRONIZE, …)`
    (mehr Rechte hat es nicht) und wartet darauf neben seinen eigenen Handles. Der Daemon setzt es (auto-reset) nach
@@ -189,7 +188,6 @@ von ihm getrennt.
 - Der Dienst fragt URLs im Auftrag der Benutzer als SYSTEM ab (nur http/https, Antwort muss ein gültiger Feed sein).
   Wer interne Adressen vom Dienst fernhalten will, sollte den Dienst unter einem eingeschränkten Konto laufen lassen oder
   eine Adressfilterung ergänzen.
-- Ein Programm, das nie quittiert, hält Artikel bis `retention_days` im Store.
 - Der Dienstweg (SCM, `install`, Stop/Shutdown) ist kompiliert, aber bislang nur im Konsolenmodus getestet.
 - Für andere Programme als EchoChamber gibt es nur das generische `feeds.db`-Schema; ein eigenes Schema braucht einen
   weiteren Zweig in `sinks.nim`.
