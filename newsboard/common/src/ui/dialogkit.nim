@@ -18,6 +18,10 @@ type
     initial*: DaemonChoice
     localFound*: proc (): bool                        ## pings the local daemon (blocks briefly)
     testRemote*: proc (url, token: string, insecure: bool): string    ## "" = connection ok, else the reason (blocks)
+    requestAccess*: proc (url: string, insecure: bool): tuple[requestId, code, error: string]
+      ## asks the external daemon for a token; the user allows it on the server (blocks; see feedpair.nim)
+    checkAccess*: proc (url: string, insecure: bool, requestId: string): tuple[state, token, error: string]
+      ## "pending" | "approved" (token) | "denied" | "expired" | "error" (blocks)
     onSave*: proc (choice: DaemonChoice)              ## applied with OK
 
   SettingsServices* = object

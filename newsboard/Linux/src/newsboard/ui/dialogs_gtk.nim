@@ -25,6 +25,13 @@ type FeedRowWidgets = ref object
   refreshMinutes, weight: int   # per-feed options: no widgets on Linux, carried through unchanged
 
 var gSettingsOpen: bool
+var gPairTick: proc (): bool   ## the running "Request access…" poll; true = keep polling
+
+proc pairTick(data: pointer): gboolean {.cdecl.} =
+  if gPairTick.isNil or not gPairTick():
+    gPairTick = nil
+    return FalseC
+  TrueC
 
 proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
   if gSettingsOpen: return
@@ -248,15 +255,44 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
     tokenShown = not tokenShown
     gtk_entry_set_visibility(daemonToken, if tokenShown: TrueC else: FalseC)
     gtk_button_set_label(tokenToggle, (if tokenShown: tr("Hide") else: tr("Show")).cstring))
+  let requestAccess = gtk_button_new_with_label(tr("Request access…").cstring)
   let tokenBox = hbox(6)
   gtk_box_append(tokenBox, daemonToken)
   gtk_box_append(tokenBox, tokenToggle)
-  daemonForm.addRow(tr("Token"), tokenBox, tr("Created on the server with: feeddaemon token create newsboard"))
+  gtk_box_append(tokenBox, requestAccess)
+  daemonForm.addRow(tr("Token"), tokenBox,
+                    tr("“Request access…” asks the server; allow it there in feeddaemonctl. Or create one with: feeddaemon token create newsboard"))
   daemonForm.addWide(insecure)
   proc daemonChoice(): DaemonChoice =
     ## What the tab currently says. A section that is not shown cannot be on.
     DaemonChoice(useLocal: isActive(useLocal) and localFound, useRemote: isActive(useRemote), insecure: isActive(insecure),
                  url: textOf(daemonUrl).strip(), token: textOf(daemonToken).strip())
+  onClicked(requestAccess, proc () =
+    let choice = daemonChoice()
+    if choice.url.len == 0 or services.daemon.requestAccess.isNil:
+      gtk_label_set_text(testResult, ("✗ " & tr("Enter the address of the external FeedDaemon.")).cstring)
+      return
+    let url = normalizeDaemonUrl(choice.url)
+    let started = services.daemon.requestAccess(url, choice.insecure)
+    if started.error.len > 0:
+      gtk_label_set_text(testResult, ("✗ " & trf("Connection failed: {0}", started.error)).cstring)
+      return
+    gtk_label_set_text(testResult, trf("Code {0}: allow this request on the server (feeddaemonctl). Waiting …", started.code).cstring)
+    gtk_widget_set_sensitive(requestAccess, FalseC)
+    # shortcut: polls on the UI thread like "Test connection" (fast on a LAN), a stalled server freezes the window for the HTTP timeout
+    gPairTick = proc (): bool =
+      let check = services.daemon.checkAccess(url, choice.insecure, started.requestId)
+      if check.state in ["pending", "error"]: return true
+      case check.state
+      of "approved":
+        gtk_editable_set_text(daemonToken, check.token.cstring)
+        gtk_check_button_set_active(useRemote, TrueC)
+        gtk_label_set_text(testResult, ("✓ " & tr("Access granted. Click OK to save.")).cstring)
+      of "denied": gtk_label_set_text(testResult, ("✗ " & tr("The request was denied on the server.")).cstring)
+      else: gtk_label_set_text(testResult, ("✗ " & tr("The request expired. Ask again.")).cstring)
+      gtk_widget_set_sensitive(requestAccess, TrueC)
+      false
+    discard g_timeout_add(2000, pairTick, nil))
   let daemonTest = gtk_button_new_with_label(tr("Test connection").cstring)
   gtk_widget_set_halign(daemonTest, GtkAlignStart)
   onClicked(daemonTest, proc () =
@@ -315,6 +351,8 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
       if feeds != services.feeds and not services.onSaveFeeds.isNil: services.onSaveFeeds(feeds)
       gtk_window_destroy(window))
   gtk_window_set_child(window, content)
-  proc closed(widget: pointer, data: pointer) {.cdecl.} = gSettingsOpen = false
+  proc closed(widget: pointer, data: pointer) {.cdecl.} =
+    gSettingsOpen = false
+    gPairTick = nil   # a running access request stops with its window
   connect(window, "destroy", closed)
   gtk_window_present(window)

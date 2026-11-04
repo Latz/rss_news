@@ -6,6 +6,7 @@
 ##   feeddaemon token create <app_id> [interval_minutes]         new bearer token for a remote client
 ##   feeddaemon token revoke <app_id>
 ##   feeddaemon token create|revoke --all                        monitor token: status/feeds/refresh of every app
+##   feeddaemon pair [allow|deny <code> [interval_minutes]]      list / answer token requests sent by clients
 ##   feeddaemon status | apps | refresh [app_id]                 talk to the running daemon
 ##   feeddaemon retention [days]                                 show / set retention (0 = keep forever)
 import std/[os, osproc, json, strutils, posix, net, nativesockets]
@@ -124,14 +125,31 @@ proc cmdCert(args: seq[string]) =
   echo "cert: ", certPath
   discard execShellCmd("openssl x509 -in " & quoteShell(certPath) & " -noout -fingerprint -sha256")
 
+proc cmdPair(args: seq[string]) =
+  if args.len == 0:
+    let requests = call(%*{"action": "pair_list"}){"requests"}
+    if requests == nil or requests.len == 0: echo "no open pairing requests"
+    for request in requests:
+      echo request["code"].getStr(), "  ", request["app_id"].getStr(), " from ", request["ip"].getStr(),
+           (if request["client_name"].getStr().len > 0: " (" & request["client_name"].getStr() & ")" else: ""),
+           ", ", request["age_s"].getInt(), " s ago"
+    return
+  if args.len < 2 or args[0] notin ["allow", "deny"]: quit "usage: feeddaemon pair [allow|deny <code> [interval_minutes]]"
+  var request = %*{"action": "pair_answer", "code": args[1], "approve": args[0] == "allow"}
+  if args.len > 2: request["interval_minutes"] = %parseInt(args[2])
+  let response = call(request)
+  if not response{"ok"}.getBool(): quit response{"error"}.getStr("failed")
+  echo (if args[0] == "allow": "allowed: " else: "denied: "), response["app_id"].getStr()
+
 proc main() =
   let args = commandLineParams()
-  if args.len == 0: quit "usage: feeddaemon run|token|cert|status|apps|refresh|retention (see the header of src/feeddaemon.nim)"
+  if args.len == 0: quit "usage: feeddaemon run|token|pair|cert|status|apps|refresh|retention (see the header of src/feeddaemon.nim)"
   try:
     case args[0]
     of "run": cmdRun(args[1 .. ^1])
     of "token": cmdToken(args[1 .. ^1])
     of "cert": cmdCert(args[1 .. ^1])
+    of "pair": cmdPair(args[1 .. ^1])
     of "status", "apps": echo pretty(call(%*{"action": "status"}))
     of "refresh":
       let appId = if args.len > 1: args[1] else: ""

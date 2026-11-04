@@ -4,7 +4,7 @@
 ## app_id (the socket is private to the user), for HTTP it comes from the bearer token.
 import std/[json, tables, times, os]
 import feedcore/[types, statestore]
-import ./[common, registry, feedstore, feedlist]
+import ./[common, registry, feedstore, feedlist, pairing]
 
 const
   MaxArticlesPerCall = 1000
@@ -77,6 +77,25 @@ proc doArticles(appId: string, request: JsonNode): JsonNode =
     logLine(appId & ": delivered " & $articlesJson.len & " article(s) (id " & $rows[0].id & ".." & $lastId & ")")
   %*{"ok": true, "articles": articlesJson, "last_id": lastId, "more": rows.len > limit}
 
+const PairActions* = ["pair_request", "pair_poll"]  ## the only actions HTTP answers without a token
+
+proc handlePair*(request: JsonNode, clientIp: string): JsonNode =
+  ## A client without a token asks for one (pair_request) and collects it once allowed (pair_poll).
+  case request{"action"}.getStr()
+  of "pair_request":
+    let appId = request{"app_id"}.getStr()
+    if not validTokenTarget(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter (or \"*\")")
+    let pending = pairRequest(appId, request{"client_name"}.getStr(), clientIp)
+    logLine("pairing request " & pending.code & ": " & appId & " from " & clientIp &
+            (if pending.clientName.len > 0: " (" & pending.clientName & ")" else: ""), lvWarn)
+    return %*{"ok": true, "request_id": pending.id, "code": pending.code, "expires_in": PairTtlS}
+  of "pair_poll":
+    let (state, token) = pairPoll(request{"request_id"}.getStr())
+    if state == "unknown": return fail("unknown or expired pairing request")
+    result = %*{"ok": true, "state": state}
+    if token.len > 0: result["token"] = %token
+  else: return fail("not a pairing action")
+
 proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   ## remote = the caller came over the network: it may only act as its own app and not change daemon config.
   if request.kind != JObject: return fail("request must be a JSON object")
@@ -117,6 +136,19 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     let token = createToken(targetAppId, intervalMinutes)
     logLine("token created for " & targetAppId & " (every " & $intervalMinutes & " min)")
     return %*{"ok": true, "app_id": targetAppId, "token": token}
+  of "pair_list", "pair_answer":
+    ## Allowing a pairing request creates a token, so like create_token it is local only.
+    if remote: return fail(action & " is only available on the local socket")
+    if action == "pair_list": return %*{"ok": true, "requests": pairList()}
+    let intervalMinutes = request{"interval_minutes"}.getInt(DefaultInterval)
+    if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
+      return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
+    let approve = request{"approve"}.getBool()
+    try:
+      let answered = pairAnswer(request{"code"}.getStr(), approve, intervalMinutes)
+      logLine("pairing " & answered.code & " " & (if approve: "allowed" else: "denied") & ": " & answered.appId & " from " & answered.ip)
+      return %*{"ok": true, "app_id": answered.appId}
+    except ValueError as error: return fail(error.msg)
   of "status": return %*{"ok": true, "apps": statusJson(if remote: appId else: request{"app_id"}.getStr())}
   else: discard
   if appId.len == 0: return fail("app_id required")

@@ -35,6 +35,7 @@ type
     ready: bool                  # GPU and ImGui are created lazily at the first paint
     framesLeft: int
     keepDrawing: bool            # a text field is active: keep drawing for the caret blink
+    ticking*: bool               # the owner waits for something (e.g. a poll): draw every timer tick without input
     closing: bool
     resizable: bool
     minWidth, minHeight: int32
@@ -137,7 +138,7 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
       discard InvalidateRect(hwnd, nil, FALSE)
     result = 0
   of WM_TIMER:
-    if dialog != nil and dialog.keepDrawing: requestFrames(dialog, 1)
+    if dialog != nil and (dialog.keepDrawing or dialog.ticking): requestFrames(dialog, 1)
     result = 0
   of WM_ERASEBKGND:
     result = 1

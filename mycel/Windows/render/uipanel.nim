@@ -15,7 +15,7 @@ type
 
   ActionKind* = enum
     akNone, akToolFeeds, akToolSettings, akFocusSearch, akClearSearch,
-    akFocusFeedUrl, akFocusDaemonUrl, akFocusDaemonToken, akApplyDaemon, akAddFeed, akFeedToggle, akFeedDelete, akSetting,
+    akFocusFeedUrl, akFocusDaemonUrl, akFocusDaemonToken, akApplyDaemon, akRequestAccess, akAddFeed, akFeedToggle, akFeedDelete, akSetting,
     akStorySelect, akStoryOpen, akClosePanel, akCollapse, akOpenDebug
 
   Action* = object
@@ -41,6 +41,7 @@ type
     daemonMode*: int         ## 0 automatisch (lokal), 1 extern (HTTP), 2 aus
     daemonInsecure*: bool    ## Zertifikatsfehler des externen Daemons ignorieren
     daemonSource*: string    ## aktive Quelle laut feeddaemon-Link (Statuszeile)
+    pairStatus*: string      ## Stand von "Zugang anfragen" ("" = nichts angefragt)
 
   Cached = tuple[layout: Com, w, h: float32]
 
@@ -358,6 +359,12 @@ proc drawSettingsPanel*(ui: Ui, rect: RectF, settings: SettingsView) =
       ui.daemonToken, ui.focus == fcDaemonToken, "Token", Action(kind: akFocusDaemonToken),
       mask = true)
     y += 58
+    ui.button(RectF(left: rect.left + 14, top: y, right: rect.right - 14, bottom: y + 28),
+      "Zugang anfragen (statt Token eintippen)", Action(kind: akRequestAccess), ufSmall)
+    y += 34
+    if settings.pairStatus.len > 0:
+      discard ui.drawText(rect.left + 14, y, rect.right - rect.left - 28, settings.pairStatus, ufSmall, TextAccent)
+      y += 36
     ui.button(RectF(left: rect.left + 14, top: y, right: rect.right - 14, bottom: y + 28),
       (if settings.daemonInsecure: "Zertifikatsfehler ignorieren: ja" else: "Zertifikatsfehler ignorieren: nein"),
       Action(kind: akSetting, arg: 5, arg2: 1), ufSmall)

@@ -79,6 +79,7 @@ def poll_daemon(refresh_app: str = "") -> dict:
     cfg = daemon_call({"action": "get_config"})
     if cfg.get("ok"):
         res["retention_days"] = cfg.get("retention_days")
+    res["pairs"] = daemon_call({"action": "pair_list"}).get("requests", [])
     if refresh_app:
         daemon_call({"action": "refresh", "app_id": refresh_app})
     st = daemon_call({"action": "status"})
@@ -251,6 +252,7 @@ def run_gui() -> int:
             self.busy = False
             self.pending_refresh = ""
             self.updating = False
+            self.asked_pairs = set()  # pairing codes already shown as a dialog
 
             self.status_label = Gtk.Label(xalign=0, hexpand=True, ellipsize=3)
             self.buttons = {}
@@ -353,6 +355,10 @@ def run_gui() -> int:
             self.updating = False
             self.fill_feeds()
             self.update_buttons()
+            for pair in res.get("pairs", []):
+                if pair.get("code") not in self.asked_pairs:
+                    self.asked_pairs.add(pair.get("code"))
+                    self.ask_pairing(pair)
             if self.pending_refresh:
                 app, self.pending_refresh = self.pending_refresh, ""
                 self.start_poll(app)
@@ -530,6 +536,36 @@ def run_gui() -> int:
                     self.start_poll()
                 else:
                     self.message("Could not create token: " + str(r.get("error", "daemon not reachable")))
+            dlg.connect("response", done)
+            dlg.present(self)
+
+        def ask_pairing(self, pair):
+            """A client asked for a token: allow (creates it, the client collects it itself) or deny."""
+            app = pair.get("app_id", "")
+            who = "all programs (monitor)" if app == "*" else app
+            name = pair.get("client_name", "")
+            interval = Gtk.SpinButton.new_with_range(5, 1440, 1)
+            interval.set_value(15)
+            row = Gtk.Box(spacing=6)
+            row.append(Gtk.Label(label="Fetch interval (minutes):", xalign=0, hexpand=True))
+            row.append(interval)
+            dlg = Adw.AlertDialog(heading="Access request",
+                                  body=f"{who} on {pair.get('ip', '?')}{f' ({name})' if name else ''} asks for access.\n\n"
+                                       f"Code: {pair.get('code', '')}\n\nAllow only if the client shows the same code.")
+            if app != "*":
+                dlg.set_extra_child(row)
+            dlg.add_response("deny", "Deny")
+            dlg.add_response("allow", "Allow")
+            dlg.set_response_appearance("allow", Adw.ResponseAppearance.SUGGESTED)
+            dlg.set_response_appearance("deny", Adw.ResponseAppearance.DESTRUCTIVE)
+            dlg.set_close_response("deny")
+
+            def done(_d, resp):
+                r = daemon_call({"action": "pair_answer", "code": pair.get("code", ""), "approve": resp == "allow",
+                                 "interval_minutes": interval.get_value_as_int()})
+                if not r.get("ok"):
+                    self.message("Could not answer: " + str(r.get("error", "daemon not reachable")))
+                self.start_poll()
             dlg.connect("response", done)
             dlg.present(self)
 

@@ -15,7 +15,7 @@
 import std/[json, os, times, locks, atomics, strutils, uri, tables]
 import winim/lean
 import winim/inc/[commctrl, winsvc, shellapi]
-import daemonclient
+import daemonclient, feedpair
 import feedcore/http
 
 const
@@ -48,6 +48,10 @@ const
   IdDlgUrl = 202
   IdDlgToken = 203
   IdDlgInsecure = 204
+  IdDlgPair = 205        # "Request access...": asks the daemon for a monitor token, allowed on the server
+  IdDlgPairStatus = 206
+  PairTimerId = 2
+  PairPollMs = 2000
   RpcTimeoutMs = 6000
   DefaultRemotePort = "8765" # the Linux feeddaemon's default HTTP port
   TabStripHeight = 30 # tab strip height incl. gap; everything else sits below it
@@ -503,13 +507,53 @@ proc saveRetention(hwnd: HWND) =
   # through the UAC prompt, and the next poll shows the value that was stored
   elevated(hwnd, getAppFilename(), "--set-retention " & $days)
 
-var gDlgResult: Remote
-
 proc withDefaultPort(url: string): string =
   ## "https://host" -> "https://host:8765"; a URL with an explicit port stays as it is.
   var parsed = parseUri(url)
   if parsed.port.len == 0: parsed.port = DefaultRemotePort
   $parsed
+
+var gDlgResult: Remote
+var gPair: Remote          # the running access request: url / insecure it went to ("" url = none)
+var gPairId: string
+
+proc pairTransport(url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
+  remoteCall(Remote(url: url, token: token, insecure: insecure), req)
+
+proc dlgUrl(hwnd: HWND): string = windowText(GetDlgItem(hwnd, int32(IdDlgUrl))).strip()
+proc dlgInsecure(hwnd: HWND): bool = SendMessageW(GetDlgItem(hwnd, int32(IdDlgInsecure)), BM_GETCHECK, 0, 0) == BST_CHECKED
+proc pairStatus(hwnd: HWND, text: string) = setText(GetDlgItem(hwnd, int32(IdDlgPairStatus)), text)
+
+proc startPairing(hwnd: HWND) =
+  ## A monitor token ("*": every program, read + refresh) without copying: the server shows the code, the user allows it.
+  let url = dlgUrl(hwnd)
+  if not (url.toLowerAscii.startsWith("http://") or url.toLowerAscii.startsWith("https://")):
+    pairStatus(hwnd, "Enter the URL first (http:// or https://).")
+    return
+  gPair = Remote(url: withDefaultPort(url), insecure: dlgInsecure(hwnd))
+  pairStatus(hwnd, "Asking ...")
+  let started = pairStart(pairTransport, gPair.url, gPair.insecure, "*", getEnv("COMPUTERNAME") & " feeddaemonctl")
+  if started.error.len > 0:
+    pairStatus(hwnd, "Failed: " & started.error)
+    return
+  gPairId = started.requestId
+  discard EnableWindow(GetDlgItem(hwnd, int32(IdDlgPair)), FALSE)
+  pairStatus(hwnd, "Code " & started.code & ": allow it on the server (feeddaemonctl). Waiting ...")
+  discard SetTimer(hwnd, PairTimerId, PairPollMs, nil)
+
+proc pollPairing(hwnd: HWND) =
+  # shortcut: polls on the UI thread (fast on a LAN), a stalled server freezes the dialog for the HTTP timeout
+  let check = pairCheck(pairTransport, gPair.url, gPair.insecure, gPairId)
+  if check.state in ["pending", "error"]: return
+  discard KillTimer(hwnd, PairTimerId)
+  gPairId = ""
+  discard EnableWindow(GetDlgItem(hwnd, int32(IdDlgPair)), TRUE)
+  case check.state
+  of "approved":
+    setText(GetDlgItem(hwnd, int32(IdDlgToken)), check.token)
+    pairStatus(hwnd, "Access granted. Click OK to save.")
+  of "denied": pairStatus(hwnd, "The request was denied on the server.")
+  else: pairStatus(hwnd, "The request expired. Ask again.")
 
 proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   {.cast(gcsafe).}:
@@ -532,7 +576,11 @@ proc dlgProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
           gDlgOk = true
           gDlgDone = true
       of IDCANCEL: gDlgDone = true
+      of IdDlgPair: startPairing(hwnd)
       else: discard
+      return 0
+    of WM_TIMER:
+      if wParam == PairTimerId and gPairId.len > 0: pollPairing(hwnd)
       return 0
     of WM_CLOSE:
       gDlgDone = true
@@ -551,7 +599,7 @@ proc editDaemon(owner: HWND, initial: Remote, caption: string): bool =
   windowClass.hbrBackground = HBRUSH(COLOR_BTNFACE + 1)
   windowClass.lpszClassName = "FeedDaemonCtlDlg"
   discard RegisterClassExW(addr windowClass) # fails harmlessly when registered by an earlier call
-  var clientRect = RECT(left: 0, top: 0, right: 470, bottom: 190)
+  var clientRect = RECT(left: 0, top: 0, right: 470, bottom: 220)
   let style = DWORD(WS_POPUP or WS_CAPTION or WS_SYSMENU)
   discard AdjustWindowRect(addr clientRect, style, FALSE)
   let dialogWindow = CreateWindowExW(WS_EX_DLGMODALFRAME, "FeedDaemonCtlDlg", caption, style, CW_USEDEFAULT, CW_USEDEFAULT,
@@ -566,12 +614,16 @@ proc editDaemon(owner: HWND, initial: Remote, caption: string): bool =
   discard child("STATIC", "URL (https://host[:8765]):", 0, SS_LEFT, 12, 50, 98, 18)
   discard child("EDIT", initial.url, IdDlgUrl, ES_AUTOHSCROLL or WS_TABSTOP, 110, 46, 346, 22, WS_EX_CLIENTEDGE)
   discard child("STATIC", "Token:", 0, SS_LEFT, 12, 82, 90, 18)
-  discard child("EDIT", initial.token, IdDlgToken, ES_AUTOHSCROLL or WS_TABSTOP, 110, 78, 346, 22, WS_EX_CLIENTEDGE)
+  discard child("EDIT", initial.token, IdDlgToken, ES_AUTOHSCROLL or WS_TABSTOP, 110, 78, 226, 22, WS_EX_CLIENTEDGE)
+  discard child("BUTTON", "Request access...", IdDlgPair, BS_PUSHBUTTON or WS_TABSTOP, 342, 77, 114, 24)
   let insecureCheckbox = child("BUTTON", "Accept an untrusted / mismatching TLS certificate", IdDlgInsecure,
                   BS_AUTOCHECKBOX or WS_TABSTOP, 110, 110, 346, 20)
   if initial.insecure: discard SendMessageW(insecureCheckbox, BM_SETCHECK, BST_CHECKED, 0)
-  discard child("BUTTON", "OK", IDOK, BS_DEFPUSHBUTTON or WS_TABSTOP, 290, 148, 80, 26)
-  discard child("BUTTON", "Cancel", IDCANCEL, BS_PUSHBUTTON or WS_TABSTOP, 376, 148, 80, 26)
+  discard child("STATIC", "No token? \"Request access...\" asks the server; allow it there.", IdDlgPairStatus,
+                SS_LEFT, 110, 136, 346, 32)
+  discard child("BUTTON", "OK", IDOK, BS_DEFPUSHBUTTON or WS_TABSTOP, 290, 180, 80, 26)
+  discard child("BUTTON", "Cancel", IDCANCEL, BS_PUSHBUTTON or WS_TABSTOP, 376, 180, 80, 26)
+  gPairId = ""
   # centre over the owner
   var ownerRect, dialogRect: RECT
   discard GetWindowRect(owner, addr ownerRect)

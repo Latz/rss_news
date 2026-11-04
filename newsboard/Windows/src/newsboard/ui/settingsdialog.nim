@@ -62,6 +62,9 @@ var
   gTokenShown: bool          # the daemon token in plain text (display only)
   gTestResult: string        # outcome of "Test connection", shown in colour next to the button ("" = none yet)
   gTestOk: bool
+  gPairId, gPairUrl: string  # a running "Request access…" ("" = none) and the address it went to
+  gPairInsecure: bool
+  gPairNext: int64           # GetTickCount64 of the next poll
   gAutostart, gAutostartOriginal: bool   # the System tab: the Run-key entry (the registry is the truth)
   gGetNetwork: proc (): Network
   gOnNetwork: proc (network: Network)
@@ -220,7 +223,45 @@ proc runDaemonTest() =
   gTestResult = if gTestOk: CheckIcon & " " & tr("Connection ok.") else: CrossIcon & " " & trf("Connection failed: {0}", reason)
   gStatus = ""
 
+proc startPairing() =
+  ## "Request access…": the daemon answers a code; the user allows it on the server, pollPairing collects the token.
+  let choice = daemonChoice()
+  gStatus = ""
+  gTestOk = false
+  if choice.url.len == 0 or gDaemon.requestAccess.isNil:
+    gTestResult = CrossIcon & " " & tr("Enter the address of the external FeedDaemon."); return
+  let url = normalizeDaemonUrl(choice.url)
+  let started = gDaemon.requestAccess(url, choice.insecure)
+  if started.error.len > 0:
+    gTestResult = CrossIcon & " " & trf("Connection failed: {0}", started.error); return
+  (gPairId, gPairUrl, gPairInsecure) = (started.requestId, url, choice.insecure)
+  gPairNext = GetTickCount64() + 2000
+  gDialog.ticking = true   # redraw without input so the poll below runs
+  gTestOk = true
+  gTestResult = trf("Code {0}: allow this request on the server (feeddaemonctl). Waiting …", started.code)
+
+proc pollPairing() =
+  # shortcut: polls on the UI thread like "Test connection" (fast on a LAN), a stalled server freezes the window for the HTTP timeout
+  if gPairId.len == 0: return
+  let check = gDaemon.checkAccess(gPairUrl, gPairInsecure, gPairId)
+  gPairNext = GetTickCount64() + 2000
+  if check.state in ["pending", "error"]: return
+  gPairId = ""
+  gDialog.ticking = false
+  gTestOk = check.state == "approved"
+  case check.state
+  of "approved":
+    gDaemonToken = toBuffer(check.token, 512)
+    gUseRemote = true
+    gUseLocal = false
+    gTestResult = CheckIcon & " " & tr("Access granted. Click OK to save.")
+  of "denied": gTestResult = CrossIcon & " " & tr("The request was denied on the server.")
+  else: gTestResult = CrossIcon & " " & tr("The request expired. Ask again.")
+
 proc drawDaemonTab(dialog: GlassDialog) =
+  if gPairId.len > 0 and GetTickCount64() >= gPairNext:
+    gPairNext = GetTickCount64() + 60_000   # not again before this poll has run
+    dialog.runAfterFrame(pollPairing)
   if beginCard("##daemon", 14, ContentY, ContentWidth, ContentHeight):
     cursor(14, 14)
     imguilite.text(if gLocalFound: tr("A local FeedDaemon was found.") else: tr("No local FeedDaemon found."))
@@ -242,7 +283,14 @@ proc drawDaemonTab(dialog: GlassDialog) =
       cursor(FieldX, top + 96); itemWidth(FieldWidth - 48); discard input("##daemontoken", gDaemonToken, password = not gTokenShown)
       cursor(FieldX + FieldWidth - 40, top + 96)
       if button((if gTokenShown: HideIcon else: ShowIcon) & "##tokeneye", 40, 0): gTokenShown = not gTokenShown
-      cursor(FieldX, top + 124); help(tr("Created on the server with: feeddaemon token create newsboard"), FieldWidth)
+      cursor(FieldX, top + 122)
+      beginDisabled(gPairId.len > 0)
+      if button(tr("Request access…"), 170, 26):
+        gTestResult = ""
+        gStatus = tr("Testing …")
+        dialog.runAfterFrame(startPairing)
+      endDisabled()
+      cursor(FieldX + 180, top + 126); help(tr("or: feeddaemon token create newsboard"), FieldWidth - 180)
       cursor(FieldX, top + 150); discard checkbox(tr("Ignore certificate errors (self-signed https)"), gInsecure)
       cursor(ContentWidth - 14 - 150, top + 188)
       if button(tr("Test connection"), 150, 32):
@@ -418,6 +466,7 @@ proc openSettingsDialog(owner: HWND, aiSettings: AiSettings, categories: seq[str
   gDaemonToken = toBuffer(daemon.initial.token, 512)
   gTokenShown = false
   gTestResult = ""
+  gPairId = ""
   gAutostart = isAutostart()
   gAutostartOriginal = gAutostart
   probeLocal()

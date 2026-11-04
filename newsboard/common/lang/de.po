@@ -740,8 +740,32 @@ msgid "Token"
 msgstr "Token"
 
 #: settingsdialog.nim
-msgid "Created on the server with: feeddaemon token create newsboard"
-msgstr "Auf dem Server erzeugt mit: feeddaemon token create newsboard"
+msgid "“Request access…” asks the server; allow it there in feeddaemonctl. Or create one with: feeddaemon token create newsboard"
+msgstr "„Zugang anfragen …“ fragt beim Server an; dort im feeddaemonctl erlauben. Oder erzeugen mit: feeddaemon token create newsboard"
+
+#: settingsdialog.nim
+msgid "or: feeddaemon token create newsboard"
+msgstr "oder: feeddaemon token create newsboard"
+
+#: settingsdialog.nim
+msgid "Request access…"
+msgstr "Zugang anfragen …"
+
+#: settingsdialog.nim
+msgid "Code {0}: allow this request on the server (feeddaemonctl). Waiting …"
+msgstr "Code {0}: diese Anfrage auf dem Server erlauben (feeddaemonctl). Warte …"
+
+#: settingsdialog.nim
+msgid "Access granted. Click OK to save."
+msgstr "Zugang erteilt. Mit OK speichern."
+
+#: settingsdialog.nim
+msgid "The request was denied on the server."
+msgstr "Die Anfrage wurde auf dem Server abgelehnt."
+
+#: settingsdialog.nim
+msgid "The request expired. Ask again."
+msgstr "Die Anfrage ist abgelaufen. Bitte erneut anfragen."
 
 #: settingsdialog.nim
 msgid "Enter the address of the external FeedDaemon."

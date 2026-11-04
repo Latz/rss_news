@@ -1,10 +1,10 @@
 ## The settings window: the shared glassui frame (tab bar, the feed list as the first tab, status line, OK / Cancel) and
 ## reader2's own tabs after it. New options get a tab of their own here; OK hands everything to the caller.
-import std/strutils
+import std/[strutils, os]
 import winim/lean
 from winim/inc/shellapi import ShellExecuteW
-import glassui/settingswindow
-import feedbackend
+import glassui/[settingswindow, glassdialog]
+import feedbackend, feedpair
 import settings, daemonfeed
 
 const
@@ -34,6 +34,10 @@ var
   gLayout: int
   gBlind: int                   # Display tab: index of BlindSearches
   gTest: string
+  gAppId: string                # whose token "Request access…" asks for (reader2 or reader)
+  gPairId, gPairUrl: string     # a running access request ("" = none) and the address it went to
+  gPairInsecure: bool
+  gPairNext: int64              # GetTickCount64 of the next poll
 
 proc chosen(): DaemonSettings =
   DaemonSettings(setting: [dsNever, dsAuto, dsRemote][gMode], url: normalizeDaemonUrl(fromBuffer(gUrl)),
@@ -49,7 +53,43 @@ proc runTest() =
     gTest = if gTestOk: CheckIcon & " Connection ok." else: CrossIcon & " Connection failed: " & reason
   gWindow.status = ""
 
+proc startPairing() =
+  ## "Request access…": the daemon answers a code; the user allows it on the server, pollPairing collects the token.
+  let d = chosen()
+  gWindow.status = ""
+  gTestOk = false
+  if d.url.len == 0:
+    gTest = CrossIcon & " Enter the address of the external FeedDaemon."; return
+  let started = pairStart(remoteCall, d.url, d.insecure, gAppId, getEnv("COMPUTERNAME"))
+  if started.error.len > 0:
+    gTest = CrossIcon & " Connection failed: " & started.error; return
+  (gPairId, gPairUrl, gPairInsecure) = (started.requestId, d.url, d.insecure)
+  gPairNext = GetTickCount64() + 2000
+  gWindow.dialog.ticking = true   # redraw without input so the poll runs
+  gTestOk = true
+  gTest = "Code " & started.code & ": allow this request on the server (feeddaemonctl). Waiting …"
+
+proc pollPairing() =
+  # shortcut: polls on the UI thread like "Test connection" (fast on a LAN), a stalled server freezes the window for the HTTP timeout
+  if gPairId.len == 0: return
+  let check = pairCheck(remoteCall, gPairUrl, gPairInsecure, gPairId)
+  gPairNext = GetTickCount64() + 2000
+  if check.state in ["pending", "error"]: return
+  gPairId = ""
+  gWindow.dialog.ticking = false
+  gTestOk = check.state == "approved"
+  case check.state
+  of "approved":
+    gToken = toBuffer(check.token, 512)
+    gMode = 2
+    gTest = CheckIcon & " Access granted. Click OK to save."
+  of "denied": gTest = CrossIcon & " The request was denied on the server."
+  else: gTest = CrossIcon & " The request expired. Ask again."
+
 proc drawDaemonTab(dialog: GlassDialog) =
+  if gPairId.len > 0 and GetTickCount64() >= gPairNext:
+    gPairNext = GetTickCount64() + 60_000   # not again before this poll has run
+    dialog.runAfterFrame(pollPairing)
   let w = Width.float32 - 28
   if beginCard("##daemon", 14, ContentY, w, Height.float32 - ContentY - 78):
     cursor(14, 14); text("Where reader2 gets its stories from")
@@ -65,7 +105,13 @@ proc drawDaemonTab(dialog: GlassDialog) =
     cursor(FieldX, top + 60); itemWidth(w - FieldX - 14 - 70); discard input("##daemontoken", gToken, password = not gTokenShown)
     cursor(w - 14 - 62, top + 60)
     if button((if gTokenShown: "Hide" else: "Show") & "##eye", 62, 0): gTokenShown = not gTokenShown
-    cursor(FieldX, top + 88); help("Created on the server with: feeddaemon token create reader2", w - FieldX - 14)
+    cursor(FieldX, top + 86)
+    beginDisabled(gPairId.len > 0)
+    if button("Request access…", 150, 24):
+      gTest = ""; gWindow.status = "Asking …"
+      dialog.runAfterFrame(startPairing)
+    endDisabled()
+    cursor(FieldX + 160, top + 89); help("or: feeddaemon token create " & gAppId, w - FieldX - 14 - 160)
     cursor(FieldX, top + 114); discard checkbox("Ignore certificate errors (self-signed https)", gInsecure)
     cursor(w - 14 - 150, top + 152)
     if button("Test connection", 150, 32):
@@ -148,7 +194,8 @@ proc drawDisplayTab(dialog: GlassDialog) =
   endCard()
 
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
-                   onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "") =
+                   onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
+                   appId = DaemonAppId) =
   ## Non-blocking (modal for the main window); `onOk` gets everything when the user accepts, Cancel changes nothing.
   ## `displayTab`: reader's tab Display (font name and size in pt of `look.fonts[colReading]`, `look.pageText`).
   ## `settingsFile`: the Display tab gets a button that opens this file in the default editor.
@@ -160,6 +207,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gMode = [1, 0, 2][ord(daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   gUrl = toBuffer(daemon.url, 512); gToken = toBuffer(daemon.token, 512)
   gInsecure = daemon.insecure; gTokenShown = false; gTest = ""
+  gAppId = appId; gPairId = ""
   gLook = look
   gSettingsFile = settingsFile
   gLayout = ord(look.layout)

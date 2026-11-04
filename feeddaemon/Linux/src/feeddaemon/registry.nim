@@ -80,7 +80,8 @@ proc appIds*(): seq[string] =
     load()
     for appId in apps.keys: result.add appId
 
-proc newToken(): string =
+proc newToken*(): string =
+  ## 48 random hex characters (also the id of a pairing request).
   var randomBytes: array[24, byte]
   let randomFile = open("/dev/urandom")
   defer: randomFile.close()

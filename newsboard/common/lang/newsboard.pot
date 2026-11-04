@@ -362,11 +362,16 @@ msgid ""
 msgstr ""
 
 #: dialogs_gtk.nim settingsdialog.nim
-msgid "Token"
+msgid "Request access…"
 msgstr ""
 
 #: dialogs_gtk.nim settingsdialog.nim
-msgid "Created on the server with: feeddaemon token create newsboard"
+msgid "Token"
+msgstr ""
+
+#: dialogs_gtk.nim
+msgid ""
+"“Request access…” asks the server; allow it there in feeddaemonctl. Or create one with: feeddaemon token create newsboard"
 msgstr ""
 
 #: dialogs_gtk.nim settingsdialog.nim
@@ -374,11 +379,28 @@ msgid "Enter the address of the external FeedDaemon."
 msgstr ""
 
 #: dialogs_gtk.nim settingsdialog.nim
-msgid "Connection ok."
+msgid "Connection failed: {0}"
 msgstr ""
 
 #: dialogs_gtk.nim settingsdialog.nim
-msgid "Connection failed: {0}"
+msgid ""
+"Code {0}: allow this request on the server (feeddaemonctl). Waiting …"
+msgstr ""
+
+#: dialogs_gtk.nim settingsdialog.nim
+msgid "Access granted. Click OK to save."
+msgstr ""
+
+#: dialogs_gtk.nim settingsdialog.nim
+msgid "The request was denied on the server."
+msgstr ""
+
+#: dialogs_gtk.nim settingsdialog.nim
+msgid "The request expired. Ask again."
+msgstr ""
+
+#: dialogs_gtk.nim settingsdialog.nim
+msgid "Connection ok."
 msgstr ""
 
 #: dialogs_gtk.nim settingsdialog.nim
@@ -435,6 +457,10 @@ msgstr ""
 
 #: settingsdialog.nim
 msgid "Weight"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "or: feeddaemon token create newsboard"
 msgstr ""
 
 #: settingsdialog.nim

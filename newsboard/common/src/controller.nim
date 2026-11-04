@@ -6,7 +6,8 @@
 ## and calls `runApp`.
 
 import std/[tables, sets, sequtils, times, os, strutils, json]
-import feedlink, feedbackend
+import feedlink, feedbackend, feedpair
+from std/nativesockets import getHostname
 from daemonclient import daemonCall, isOk
 import ./[config, model, dedup, store, fetcher, trend, categories, localrank, daemonfeed, i18n, eventlog, platform, prepare, feedhealth]
 import ./fetcher/imagefetch
@@ -701,6 +702,10 @@ proc runApp*(ops: AppOps) =
                               url: settings.daemonUrl, token: settings.daemonToken, insecure: settings.daemonInsecure),
         localFound: proc (): bool = daemonCall(%*{"action": "ping"}).isOk,
         testRemote: proc (url, token: string, insecure: bool): string = checkRemote(url, token, insecure).message,
+        requestAccess: proc (url: string, insecure: bool): tuple[requestId, code, error: string] =
+          pairStart(remoteCall, url, insecure, DaemonAppId, getHostname()),
+        checkAccess: proc (url: string, insecure: bool, requestId: string): tuple[state, token, error: string] =
+          pairCheck(remoteCall, url, insecure, requestId),
         onSave: applyDaemonChoice)))
   gBoard.onArticleClick = proc (headline: Headline) =
     recordClick(clicks, headline)

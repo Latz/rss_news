@@ -10,7 +10,11 @@ remote clients such as the Windows PC (HTTP + push stream).
     nimble install_user && systemctl --user enable --now feeddaemon
 
 ## How the Windows PC connects
-1. On the Linux machine: `feeddaemon token create winpc 15` prints a bearer token (app `winpc`, 15 min default interval).
+1. Easiest: in the client's FeedDaemon settings enter the address and click "Request access…". The client shows a
+   4-digit code; feeddaemonctl on the server pops up the request (program, IP, code) → "Allow". The client collects
+   the token itself. Without the GUI: `feeddaemon pair` lists open requests, `feeddaemon pair allow|deny <code>`
+   answers them. Requests live in memory for 10 minutes; without a token HTTP answers only `pair_request`/`pair_poll`.
+   By hand instead: `feeddaemon token create winpc 15` prints a bearer token (app `winpc`, 15 min default interval).
 2. The daemon listens on `127.0.0.1:8765` (plain HTTP) by default. To serve the LAN, use HTTPS:
    `feeddaemon cert create --ip 192.168.0.X` writes a self-signed cert + key to `~/.local/share/feeddaemon/tls/`
    (override with `tls_cert`/`tls_key` in `config.json`) and prints the SHA-256 fingerprint; clients pin that

@@ -154,4 +154,5 @@ proc openSettings*() =
   look.navCols = navCols
   look.readPct = readPct
   look.blindSearch = blindSearch
-  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath)
+  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath,
+               appId = AppId)

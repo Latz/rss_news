@@ -5,6 +5,7 @@
 ##   HTTP         POST /rpc     same JSON actions, `Authorization: Bearer <token>` selects the app
 ##                GET  /events  Server-Sent Events push, `?after_id=N` or Last-Event-ID resumes
 ##                GET  /health  unauthenticated liveness
+##                POST /rpc without a token answers only pair_request / pair_poll (see pairing.nim)
 ## HTTP is plain on loopback; with a cert + key (feeddaemon cert create) it serves HTTPS and may bind to the LAN.
 ## An optional second listener ("http_plain") serves plain HTTP alongside, for clients without TLS.
 import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times, tables, monotimes]
@@ -19,6 +20,8 @@ const
   MaxHttpConns = 256   # open HTTP connections, push streams included; more are answered 503
 
 var lastFailLog: Table[string, float] # client ip -> time of its last logged connection failure
+var lastPairAt: Table[string, float]  # client ip -> time of its last pairing request
+const PairEveryS = 5.0                 # a client may ask for pairing this often (the user answers by hand anyway)
 var activeHttp = 0                    # open HTTP connections (single-threaded async loop, no lock needed)
 
 proc peerIp(client: AsyncSocket): string =
@@ -186,6 +189,18 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
       await connection.reply(200, "OK", $(%*{"ok": true, "service": ServiceName}))
       return
     let appId = request.bearerApp()
+    if appId.len == 0 and request.httpMethod == "POST" and request.path == "/rpc":
+      let body = try: parseJson(request.body) except CatchableError: nil
+      if body != nil and body.kind == JObject and body{"action"}.getStr() in PairActions:
+        if body{"action"}.getStr() == "pair_request":
+          let nowSeconds = epochTime()
+          if nowSeconds - lastPairAt.getOrDefault(clientIp, 0.0) < PairEveryS:
+            await connection.reply(429, "Too Many Requests", $fail("wait a few seconds before asking again"))
+            return
+          lastPairAt[clientIp] = nowSeconds
+          if lastPairAt.len > 1000: lastPairAt.clear()
+        await connection.reply(200, "OK", $handlePair(body, clientIp))
+        return
     if appId.len == 0:
       logConnFailure(clientIp, "missing or invalid token (" & request.httpMethod & " " & request.path & ")", rejected = true)
       await connection.reply(401, "Unauthorized", $fail("missing or invalid bearer token"))

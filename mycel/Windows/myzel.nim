@@ -7,6 +7,9 @@ import std/[algorithm, math, monotimes, os, sequtils, strformat, strutils, table
 import winim/lean
 import anim, config, db, defaults, eventlog, glass, graph, layout, log, poller, scene, searchwork, synth, textfield, textutil
 import aging
+import feedpair
+from remotedaemon import remoteCall
+from ingest import DaemonAppId
 import render/[fruitbody, hypha, node, uipanel]
 import win32/[com, d2d, dwrite, window]
 
@@ -83,6 +86,10 @@ type
     cpuMs: float                # CPU-Zeit je Frame ohne VSync-Wartezeit
     stageMs: array[6, float]    # Zeit je Stufe: Faeden, Fruchtkoerper, Knoten, Labels, UI, EndDraw
     presentMs: float
+    pairId, pairUrl: string     # laufende Zugangsanfrage beim externen Daemon ("" = keine)
+    pairInsecure: bool
+    pairNext: float32           # app.time der naechsten Abfrage
+    pairStatus: string          # Anzeige im Einstellungs-Panel
 
 # --- Hilfen ---------------------------------------------------------------------
 
@@ -403,6 +410,36 @@ proc applyDaemon(app: var AppState, worker: Poller, warn = true) =
   worker.setDaemon(app.cfg.feedDaemon == "never", (if remote: app.cfg.daemonUrl else: ""),
     app.cfg.daemonToken, app.cfg.daemonInsecure)
 
+proc startPairing(app: var AppState) =
+  ## "Zugang anfragen": der Daemon nennt einen Code, auf dem Server erlaubt man ihn, pollPairing holt den Token.
+  let url = app.ui.daemonUrl.text.strip()
+  if url.len == 0:
+    app.pairStatus = "Erst die Adresse des externen Daemons eintragen."
+    return
+  let started = pairStart(remoteCall, url, app.cfg.daemonInsecure, DaemonAppId, getEnv("COMPUTERNAME"))
+  if started.error.len > 0:
+    app.pairStatus = "Anfrage fehlgeschlagen: " & started.error
+    return
+  (app.pairId, app.pairUrl, app.pairInsecure) = (started.requestId, url, app.cfg.daemonInsecure)
+  app.pairNext = app.time + 2
+  app.pairStatus = "Code " & started.code & ": auf dem Server erlauben (feeddaemonctl). Warte ..."
+
+proc pollPairing(app: var AppState, worker: Poller) =
+  # shortcut: fragt im UI-Thread ab (im LAN wenige ms), ein haengender Server stockt die Animation bis zum HTTP-Timeout
+  if app.pairId.len == 0 or app.time < app.pairNext: return
+  app.pairNext = app.time + 2
+  let check = pairCheck(remoteCall, app.pairUrl, app.pairInsecure, app.pairId)
+  if check.state in ["pending", "error"]: return
+  app.pairId = ""
+  case check.state
+  of "approved":
+    app.ui.daemonToken.setText(check.token)
+    app.cfg.feedDaemon = "remote"
+    app.applyDaemon(worker)   # speichert und verbindet
+    app.pairStatus = "Zugang erteilt, verbunden."
+  of "denied": app.pairStatus = "Die Anfrage wurde auf dem Server abgelehnt."
+  else: app.pairStatus = "Die Anfrage ist abgelaufen. Bitte erneut anfragen."
+
 proc changeSetting(app: var AppState, worker: Poller, which, dir: int) =
   if which >= 4:
     if which == 4:
@@ -446,6 +483,9 @@ proc perform(app: var AppState, gfx: Gfx, worker: Poller, action: Action) =
   of akApplyDaemon:
     app.ui.focus = fcNone
     app.applyDaemon(worker)
+  of akRequestAccess:
+    app.ui.focus = fcNone
+    app.startPairing()
   of akAddFeed:
     if app.ui.feedUrl.text.strip().len > 0:
       worker.addFeed(app.ui.feedUrl.text)
@@ -798,7 +838,7 @@ proc render(app: var AppState, gfx: Gfx, dwrite: DWrite, hud, small: Com,
       app.ui.drawSettingsPanel(panel, SettingsView(threshold: app.cfg.simThreshold,
         windowHours: app.cfg.windowHours, rotDays: app.cfg.rotDays,
         intervalMin: app.cfg.pollIntervalMin, daemonMode: app.cfg.daemonMode,
-        daemonInsecure: app.cfg.daemonInsecure, daemonSource: app.feedSource))
+        daemonInsecure: app.cfg.daemonInsecure, daemonSource: app.feedSource, pairStatus: app.pairStatus))
     of pkStory:
       app.ui.drawStoryPanel(panel, app.storyItems, app.selectedId, app.storyHue,
         app.storyHeadline)
@@ -975,6 +1015,7 @@ proc run() =
     let frameStart = getMonoTime()
     app.advanceAnimation(gfx, deltaSeconds.float32)
     app.updateInput(gfx, worker)
+    app.pollPairing(worker)
     beginFrame()
     render(app, gfx, dwrite, hudFmt, smallFmt, fonts)
     let busy = (getMonoTime() - frameStart).inNanoseconds.float / 1e6 - app.presentMs
