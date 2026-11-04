@@ -332,6 +332,7 @@ proc collectLink(r: Reader) =
         if f.url notin known: linkAddFeed(f.url, f.title)
       if r.db.adoptDaemonFeeds(event.feeds): r.reloadCounts()
     if event.infoValid: r.daemonInfo = event.info
+    if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
     if event.modeChanged and event.mode == fmBuiltin: r.startRefreshNow(manual = false)   # the own fetching takes over
     if event.newData:
       var added = 0

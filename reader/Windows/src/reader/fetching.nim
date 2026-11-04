@@ -99,6 +99,7 @@ proc collectLink*() =
     if not ok: break
     feedStatus = event.status
     if event.infoValid: daemonInfo = event.info
+    if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
     if event.feedsChanged:
       var known = initHashSet[string]()
       for e in event.feeds: known.incl e.url
