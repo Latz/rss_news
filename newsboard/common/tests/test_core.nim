@@ -1,5 +1,6 @@
 import std/[json, times, tables, os, strutils, sequtils, sets, algorithm]
 import unittest2
+from std/unicode import validateUtf8
 import model, dedup, store, config, junk, trend, i18n, daemonfeed, prepare
 import ../tools/i18nextract
 import ai/aiservice
@@ -1162,6 +1163,14 @@ suite "auto categories":
     check updateTabs(@[], @["Palmer"], board, now).len == 0
     board[2].clusterOf = "gone"   # its lead left the board: it is a story of its own again
     check updateTabs(@[], @["Palmer"], board, now) == @["Palmer"]
+  test "updateTabs: hidden (dismissed, excluded) stories make no tab, nor do their copies":
+    let now = getTime()
+    var board = @[art("Palmer", 1), art("Palmer", 2), art("Politik", 1)]
+    board[1].clusterOf = headlineKey(board[0])
+    let hiddenKey = headlineKey(board[0])
+    proc hidden(headline: Headline): bool = headlineKey(headline) == hiddenKey
+    check updateTabs(@[], @["Palmer", "Politik"], board, now) == @["Palmer", "Politik"]
+    check updateTabs(@[], @["Palmer", "Politik"], board, now, hidden) == @["Politik"]
   test "tabs survive a restart (categories.json)":
     let path = getTempDir() / "nb_categories_test.json"
     defer: removeFile(path)
@@ -1172,6 +1181,12 @@ suite "auto categories":
   test "preferred categories: cleaned up, saved with the settings, +1 score in the view":
     check normalizeCategories(@[" Politik ", "politik", "", "Alle", "Sonstiges", "KI\n Forschung"]) == @["Politik", "KI Forschung"]
     check normalizeCategories(@["a", "b", "c", "d", "e", "f", "g", "h", "i", "j"]).len == MaxTabs
+    # a long feed category: cut at a whole word, no dangling "in", so it meets the short form
+    check normalizeCategories(@["Polizei und Feuerwehr in Bayern"]) == @["Polizei und Feuerwehr"]
+    check normalizeCategories(@["Wirtschaft und Finanzen in Österreich"]) == @["Wirtschaft und Finanzen"]
+    check clipCategory("Donaudampfschifffahrtsgesellschaftsöäü").len <= MaxCategoryChars
+    check clipCategory("ääääääääääääääääääääää").validateUtf8() == -1   # never half a character
+    check clipCategory("Politik") == "Politik"
     var settings = defaultSettings()
     settings.ai.preferredCategories = @["Politik", "Energie"]
     check parseSettings($settingsToJson(settings)).ai.preferredCategories == @["Politik", "Energie"]

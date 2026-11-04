@@ -51,6 +51,26 @@ proc sameCategory*(first, second: string): bool =
   ## Category names compare case-insensitively ("umwelt" is "Umwelt").
   first.len > 0 and first.toLowerAscii() == second.toLowerAscii()
 
+const CategoryFillers = ["in", "im", "am", "an", "auf", "aus", "bei", "für", "mit", "nach", "von", "vom", "zu", "zum", "zur",
+                         "und", "oder", "der", "die", "das", "des", "dem", "den", "&", "-", "–", "of", "and", "the", "for", "at", "on", "to"]
+
+proc clipCategory*(name: string): string =
+  ## At most MaxCategoryChars bytes, cut after the last whole word that fits and without a dangling filler word, so a
+  ## long feed category meets its short form: "Polizei und Feuerwehr in Bayern" -> "Polizei und Feuerwehr".
+  if name.len <= MaxCategoryChars: return name
+  var kept: seq[string]
+  var length = 0
+  for word in name.splitWhitespace():
+    let added = (if kept.len > 0: 1 else: 0) + word.len
+    if length + added > MaxCategoryChars: break
+    kept.add word
+    length += added
+  while kept.len > 1 and kept[^1].toLowerAscii() in CategoryFillers: kept.setLen(kept.len - 1)
+  if kept.len > 0: return kept.join(" ")
+  var cut = MaxCategoryChars   # one word longer than the limit: cut it, but never inside a UTF-8 sequence
+  while cut > 0 and (name[cut].ord and 0xC0) == 0x80: dec cut
+  name[0 ..< cut]
+
 const
   MaxExcludedTerms* = 30
   MaxTermChars* = 40

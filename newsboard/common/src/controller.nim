@@ -73,7 +73,9 @@ const
 proc refreshTabs() =
   ## Recomputes the tabs from the preferred categories and the AI's categories of the recent articles.
   let preferred = normalizeCategories(settings.ai.preferredCategories)
-  let updated = updateTabs(preferred, autoTabOrder, board.filterIt(not isExcluded(it, settings.ai.excludedTerms)))
+  let dismissed = dismissedKeys(signals)
+  let updated = updateTabs(preferred, autoTabOrder, board, hidden = proc (headline: Headline): bool =
+    headlineKey(headline) in dismissed or isExcluded(headline, settings.ai.excludedTerms))
   let order = automaticTabs(updated, preferred)
   if order != autoTabOrder:
     autoTabOrder = order
@@ -719,6 +721,7 @@ proc runApp*(ops: AppOps) =
     inc topicHints.pending
     saveTopics(topicHints)
     setDismissed(dismissedKeys(signals))   # a dismissed story disappears at once
+    refreshTabs()                          # and so does a tab it was the last story of
     startTopics()
   gBoard.onOpenFeeds = proc () = ops.openFile(feedsFile())
   gBoard.onOpenSettings = proc () = ops.openFile(settingsFile())

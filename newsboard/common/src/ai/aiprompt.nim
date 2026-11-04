@@ -158,7 +158,7 @@ proc cleanCategory*(raw: string, known: seq[string] = @[]): string =
   ## A category name from the model: single line, at most MaxCategoryChars, empty -> FallbackCategory;
   ## a name that matches a known one (case-insensitive) takes the known spelling.
   let single = raw.splitWhitespace().join(" ")
-  let clipped = if single.len > MaxCategoryChars: clip(single, MaxCategoryChars).strip(chars = {'.', ' '}) else: single
+  let clipped = clipCategory(single).strip(chars = {'.', ' '})
   if clipped.len == 0: return FallbackCategory
   # an English answer for "nothing fits" is still the (stored) fallback, never a tab of its own
   for synonym in ["other", "misc", "miscellaneous", "others", "sonstige", "sonstiges"]:

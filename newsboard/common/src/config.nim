@@ -103,7 +103,7 @@ proc normalizeCategories*(raw: seq[string]): seq[string] =
   ## duplicate (case-insensitive) entries, not "Alle" / "Sonstiges" (reserved), at most MaxTabs.
   for name in raw:
     var clean = name.splitWhitespace().join(" ")
-    if clean.len > MaxCategoryChars: clean = clean[0 ..< MaxCategoryChars].strip()
+    clean = clipCategory(clean)
     if clean.len == 0 or sameCategory(clean, AllTab) or sameCategory(clean, "All") or
        sameCategory(clean, FallbackCategory) or sameCategory(clean, "Other"): continue
     if result.anyIt(sameCategory(it, clean)): continue

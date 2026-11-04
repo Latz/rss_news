@@ -193,6 +193,12 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
       FalseC
     discard g_idle_add(later, cast[pointer](gActions.high)))
   aiForm.addWide(testButton)
+  proc syncAiFields() =   # "No AI": key, model and the test are unused (the values stay for switching back)
+    let on = if selectedOf(provider) != 0: TrueC else: FalseC
+    for widget in [keyBox, modelBox, testButton]: gtk_widget_set_sensitive(widget, on)
+  syncAiFields()
+  discard g_signal_connect_data(provider, "notify::selected", cast[pointer](actionCallback), cast[pointer](gActions.len), nil, 0)
+  gActions.add syncAiFields
   discard gtk_notebook_append_page(notebook, aiForm.grid, gtk_label_new(tr("AI & rating").cstring))
 
   # -- Categories ----------------------------------------------------------------------------------

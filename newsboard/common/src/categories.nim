@@ -13,10 +13,12 @@ const
 
 proc categoriesFile*(): string = dataDir() / "categories.json"
 
-proc updateTabs*(preferred, order: seq[string], board: seq[Headline], now: Time = getTime()): seq[string] =
+proc updateTabs*(preferred, order: seq[string], board: seq[Headline], now: Time = getTime(),
+                 hidden: proc (headline: Headline): bool = nil): seq[string] =
   ## Tabs (without "Alle"): `preferred` first, then the automatic ones up to MaxTabs. Automatic tabs
   ## from the previous `order` keep their place while they still have an article in the window; new
-  ## ones (>= MinCategoryArticles) are appended, most frequent first.
+  ## ones (>= MinCategoryArticles) are appended, most frequent first. `hidden` (excluded, dismissed) is applied to
+  ## the leads, as selectView does: filtering the board beforehand would turn a hidden lead's copies into stories.
   for name in preferred:
     if result.len < MaxTabs and not result.anyIt(sameCategory(it, name)): result.add(name)
   var counts = initTable[string, int]()      # lower-cased name -> articles in the window
@@ -27,6 +29,7 @@ proc updateTabs*(preferred, order: seq[string], board: seq[Headline], now: Time 
     if headline.category.len == 0 or sameCategory(headline.category, FallbackCategory): continue
     # only what a tab can show: a folded copy is shown under its lead's category, an ad never
     if leadIndex(board, byKey, index) != index or headline.contentType == "sponsored": continue
+    if hidden != nil and hidden(headline): continue
     if headline.displayTime().toUnix() < cutoff: continue
     let key = headline.category.toLowerAscii()
     counts[key] = counts.getOrDefault(key) + 1
