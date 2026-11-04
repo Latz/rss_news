@@ -82,12 +82,16 @@ proc drawNav*(x, y0, w, h: float32) =
         let counts = heatMap.counts.getOrDefault(row.id)
         sparkBars(x + w - cw * 9, y + 3, cw * 8, rh - 6, counts[grid.Hours - 24 .. ^1], feedColor(row.label))
 
-proc scrollbar*(x, top, listH: float32, rows, total, pos: int) =
+proc scrollbar*(x, top, listH: float32, rows, total, pos: int, always = false) =
   ## A thumb at the right edge `x` when `total` lines do not fit in `rows`; `pos` = first line shown.
-  if rows <= 0 or total <= rows: return
-  let thumbHeight = max(8'f32, listH * rows.float32 / total.float32)
+  ## `always`: a wide, grabbable bar with a track, shown even when everything fits.
+  if rows <= 0 or (total <= rows and not always): return
+  let thumbHeight = max(8'f32, listH * rows.float32 / float32(max(total, rows)))
   let ty = top + (listH - thumbHeight) * pos.float32 / float32(max(1, total - rows))
-  fillRect(x - 3, ty, 2, thumbHeight, cDimmer)
+  if always:
+    fillRect(x - 8, top, 6, listH, cDimmer.withA(0.15))
+    fillRect(x - 8, ty, 6, thumbHeight, cDimmer)
+  else: fillRect(x - 3, ty, 2, thumbHeight, cDimmer)
 
 proc storiesTitle*(x, y0, w: float32) =
   ## The panel title: what is listed, filter and sort, position.
@@ -172,7 +176,8 @@ proc drawStories*(x, y0, w, h: float32) =
     y += rowH
     inc r
   lyListRows = max(r, int((lyListY + lyListH - y) / rh) + r)   # rows shown, plus empty room below the list end
-  scrollbar(x + w, lyListY, lyListH, lyListRows, view.len, topPos)
+  # always shown; total = len + rows lets the last headline scroll out over the top edge
+  scrollbar(x + w, lyListY, lyListH, lyListRows, view.len + max(1, lyListRows), topPos, always = true)
 
 proc drawRead*(x, y0, w, h: float32) =
   fillRect(x, y0, w, h, cPanel)

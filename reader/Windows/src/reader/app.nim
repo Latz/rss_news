@@ -98,19 +98,19 @@ proc appTimer*(id: int) =
 proc scrollList(top: int) =
   ## The list moves, the selection stays; headlines leaving over the top edge count as read.
   let old = topPos
-  topPos = clamp(top, 0, max(0, view.len - listRows()))
+  topPos = clamp(top, 0, view.len)   # view.len: the last headline has left over the top edge too
   for i in old ..< topPos: markRead(i, true)
   listFree = true
 
 proc onListBar(mx, my: float32): bool =
-  ## The right 10 px of STORIES, when the list scrolls at all (mirrors draw.scrollbar).
-  view.len > lyListRows and my >= lyListY and mx < lyCenX + lyCenW and mx >= lyCenX + lyCenW - 10
+  ## The right 10 px of STORIES (mirrors draw.scrollbar, which is always shown there).
+  view.len > 0 and my >= lyListY and mx < lyCenX + lyCenW and mx >= lyCenX + lyCenW - 10
 
 proc dragListBar(my: float32) =
-  ## The thumb's centre follows the mouse (inverse of draw.scrollbar).
-  let thumb = max(8'f32, lyListH * lyListRows.float32 / view.len.float32)
+  ## The thumb's centre follows the mouse (inverse of draw.scrollbar, total = view.len + rows).
+  let thumb = max(8'f32, lyListH * lyListRows.float32 / float32(view.len + lyListRows))
   let f = clamp((my - lyListY - thumb / 2) / max(1'f32, lyListH - thumb), 0, 1)
-  scrollList(int(round(f * float32(view.len - lyListRows))))
+  scrollList(int(round(f * float32(view.len))))
 
 proc appWheel*(up: int, ctrl: bool, mx: float32) =
   if ctrl: fontStep(if up > 0: 1 else: -1)

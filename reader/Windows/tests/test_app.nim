@@ -110,8 +110,9 @@ suite "app: layout":
     lyListRows = 2; lyNavRows = 1
     appWheel(-1, false, 300)                            # down in STORIES
     check topPos == 3 and selPos == 0 and focus == pStories and listFree
-    appWheel(-5, false, 300); check topPos == view.len - 2   # not past the end
-    appWheel(9, false, 300); check topPos == 0
+    appWheel(-99, false, 300); check topPos == view.len      # the last headline leaves over the top edge, not further
+    appWheel(99, false, 300); check topPos == 0
+    check view[0].read and view[view.high].read              # scrolled over the top edge = read
     rebuildView(); check topPos == 0 and listFree       # a refresh keeps the scrolled list
     appWheel(-1, false, 50)                             # over SOURCES
     check navTop == min(3, nav.len - 1) and navSel == 0 and focus == pStories and navFree
