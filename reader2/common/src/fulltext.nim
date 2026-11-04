@@ -58,6 +58,11 @@ proc markStyles(chunk, lower: string): string =
     var nameEnd = nameStart
     while nameEnd < chunk.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
     let name = lower[nameStart ..< nameEnd]
+    let gtCell = chunk.find('>', nameEnd)
+    if not closing and name in ["td", "th"] and gtCell >= 0:   # table cells of a row: " | " between them
+      result.add " | "
+      at = gtCell + 1
+      continue
     var mark = '\0'
     for (tag, on) in InlineStyles:
       if name == tag: mark = (if closing: char(ord(on) + 1) else: on)
@@ -274,8 +279,10 @@ proc extractPart(part, lower: var string, pageUrl: string, images: seq[string]):
       isBreak = tag in BlockTags
     if isBreak:
       let chunk = part[blockStart ..< at]
-      let text = sanitizeToPlainText(markStyles(chunk, lower[blockStart ..< at]))
-      if plainText(text).len > 0 and linkTextLen(chunk, lower[blockStart ..< at]) * 10 <= text.len * 6:   # at most 60 % link text
+      var text = sanitizeToPlainText(markStyles(chunk, lower[blockStart ..< at]))
+      if text.strip().startsWith("| "): text = text.strip()[2 .. ^1]   # first cell of a table row
+      # a heading may be all link ("5. <a>Plugin name</a>"); only body text with too many links is a link list
+      if plainText(text).len > 0 and (blockOpen in Headings or linkTextLen(chunk, lower[blockStart ..< at]) * 10 <= text.len * 6):
         paragraphs.add (if quotes > 0: QuoteMark else: "") & itemMark & (if blockOpen in Headings: $HeadingMark else: "") & text
         itemMark = ""
         textChars += text.len

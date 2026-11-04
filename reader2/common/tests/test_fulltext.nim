@@ -191,3 +191,10 @@ suite "several articles":
     let imgs = pageImages("<body><article><img src=\"/card.jpg\"></article><article><p>" & Para & Para & "</p><img src=\"/real.jpg\"></article></body>",
                           "https://x.example/")
     check imgs == @["https://x.example/real.jpg"]
+
+  test "table cells are separated, a heading that is all link stays":
+    let t = plainText(extractText("<body><article><h3>5. <a href=\"/x\">Plugin name</a></h3><table><tr><th>A</th><th>B</th></tr><tr><td><a href=\"/y\">One</a></td><td>Two</td></tr></table><p>" &
+                                  Para & Para & Para & "</p></article></body>", ""))
+    check "5. Plugin name" in t
+    check "A | B" in t
+    check "One | Two" in t
