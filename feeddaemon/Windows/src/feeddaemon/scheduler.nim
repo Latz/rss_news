@@ -140,7 +140,7 @@ proc fetchPhase(): bool =
   saveFeedStates(pruneFeedStates(cycle.states, storeActiveUrls()), statePath)
   let nowTick = uint64(GetTickCount64())
   if not pruned or nowTick - lastPruneTick > PruneEveryMs:
-    storePrune()
+    storePrune(seenKeepSec())
     lastPruneTick = nowTick
     pruned = true
   let stats = cycle.stats
@@ -196,7 +196,7 @@ proc deliverDue(): bool =
 proc schedulerBody() =
   let handles = [stopEvent, wakeEvent]
   try:
-    storePrune() # e.g. articles that outlived retention_days while the service was stopped
+    storePrune(seenKeepSec()) # e.g. articles that outlived retention_days while the service was stopped
     lastPruneTick = uint64(GetTickCount64())
     pruned = true
   except CatchableError as failure: logLine("prune failed: " & failure.msg)

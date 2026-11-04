@@ -196,7 +196,7 @@ try:
     check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "get_config returns the new value"
     let configJson = parseJson(readFile(dataDir / "config.json"))
     check configJson{"retention_days"}.getInt() == 5 and configJson{"other"}.getStr() == "keep", "config.json updated, other keys kept"
-    for bad in [%0, %61, %"x", newJNull()]:
+    for bad in [%(-1), %3651, %"x", newJNull()]:
       check not call(pipe, %*{"action": "set_config", "retention_days": bad}){"ok"}.getBool(), "set_config rejects " & $bad
     check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "rejected values change nothing"
 

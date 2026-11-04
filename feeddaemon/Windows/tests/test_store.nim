@@ -134,6 +134,16 @@ suite "prune: orphans and retention":
     storePrune()
     check articlesOf(feed) == 0
 
+  test "retention_days 0 keeps articles for ever":
+    let feed = "http://test.invalid/forever"
+    subscribe("app_k", feed)
+    ingest(feed, 1)
+    setRetentionDays(0)
+    defer: setRetentionDays(30)
+    dbExec("UPDATE articles SET fetched_at=" & $(getTime().toUnix - 400 * Day) & " WHERE feed_url='" & feed & "'")
+    storePrune()
+    check articlesOf(feed) == 1
+
   test "the dedup memory is dropped after 60 days, so older items are not remembered forever":
     let feed = "http://test.invalid/seen"
     subscribe("app_j", feed)

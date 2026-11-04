@@ -410,7 +410,7 @@ proc layout(width, height: int) =
   place(IdRefresh, margin, buttonRowY, 150, 26)
   place(IdLog, margin + 156, buttonRowY, 110, 26)
   place(IdFolder, margin + 272, buttonRowY, 130, 26)
-  place(IdRetLabel, margin + 420, buttonRowY + 5, 190, 18)
+  place(IdRetLabel, margin + 404, buttonRowY + 5, 206, 18)
   place(IdRetEdit, margin + 614, buttonRowY + 2, 50, 22)
   place(IdRetSave, margin + 670, buttonRowY, 70, 26)
   place(IdFeedsLabel, margin, buttonRowY + 34, width - 2 * margin, 18)
@@ -497,11 +497,11 @@ proc showLogWindow() =
 proc saveRetention(hwnd: HWND) =
   var textBuffer: array[16, WCHAR]
   discard GetWindowTextW(ctl(IdRetEdit), addr textBuffer[0], 16)
-  var days = 0
+  var days = -1   # an empty or invalid field must not turn into 0 = keep forever
   try: days = parseInt($cast[WideCString](addr textBuffer[0]))
   except ValueError: discard
-  if days < 1 or days > 60:
-    discard MessageBoxW(hwnd, "Please enter a number of days between 1 and 60.", Title, MB_OK or MB_ICONWARNING)
+  if days < 0 or days > 3650:
+    discard MessageBoxW(hwnd, "Please enter a number of days between 0 (keep forever) and 3650.", Title, MB_OK or MB_ICONWARNING)
     return
   # the daemon accepts set_config only from an elevated administrator: a hidden copy of this program sends it
   # through the UAC prompt, and the next poll shows the value that was stored
@@ -691,9 +691,9 @@ proc onCreate(hwnd: HWND) =
   discard makeChild("BUTTON", "Open log", IdLog, BS_PUSHBUTTON or WS_TABSTOP)
   discard makeChild("BUTTON", "Open data folder", IdFolder, BS_PUSHBUTTON or WS_TABSTOP)
   discard makeChild("STATIC", "", IdSplit, 0x10) # SS_ETCHEDHORZ: the visible divider line
-  discard makeChild("STATIC", "Keep headlines for (days, 1-60):", IdRetLabel, SS_RIGHT)
+  discard makeChild("STATIC", "Keep headlines (days, 0=forever):", IdRetLabel, SS_RIGHT)
   discard makeChild("EDIT", "", IdRetEdit, ES_NUMBER or ES_AUTOHSCROLL or WS_TABSTOP, WS_EX_CLIENTEDGE)
-  discard SendMessageW(ctl(IdRetEdit), EM_SETLIMITTEXT, 2, 0)
+  discard SendMessageW(ctl(IdRetEdit), EM_SETLIMITTEXT, 4, 0)
   discard makeChild("BUTTON", "Save", IdRetSave, BS_PUSHBUTTON or WS_TABSTOP)
   discard makeChild("STATIC", "Feeds", IdFeedsLabel, SS_LEFT)
   discard makeList(IdFeeds, [("Name", 160), ("URL", 330), ("Last fetch", 130), ("Articles", 60), ("HTTP", 50),
@@ -808,7 +808,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
 
 proc main() =
   if paramCount() == 2 and paramStr(1) == "--set-retention":   # the elevated helper of saveRetention
-    var days = 0
+    var days = -1   # the daemon refuses it: invalid input must not become 0 = keep forever
     try: days = parseInt(paramStr(2))
     except ValueError: discard
     quit(if daemonCall(%*{"action": "set_config", "retention_days": days}).isOk: 0 else: 1)

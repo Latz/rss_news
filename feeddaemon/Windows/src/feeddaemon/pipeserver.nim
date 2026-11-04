@@ -219,11 +219,11 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
     # retention is global and prunes every user's unacked articles, so it is not any registered user's to change
     if not callerIsAdmin(pipe): return fail("set_config needs an elevated administrator")
     let retentionJson = req{"retention_days"}
-    if retentionJson == nil or retentionJson.kind != JInt or retentionJson.getInt() < 1 or retentionJson.getInt() > MaxRetentionDays:
-      return fail("retention_days must be an integer between 1 and " & $MaxRetentionDays)
+    if retentionJson == nil or retentionJson.kind != JInt or retentionJson.getInt() < 0 or retentionJson.getInt() > MaxRetentionDays:
+      return fail("retention_days must be an integer between 0 (keep forever) and " & $MaxRetentionDays)
     try: setRetentionDays(retentionJson.getInt())
     except CatchableError as failure: return fail("could not write config.json: " & failure.msg)
-    storePrune()
+    storePrune(seenKeepSec())
     return %*{"ok": true, "retention_days": retentionDays()}
   if appId.len == 0: return fail("app_id required")
   case ownerOf(appId, sid)

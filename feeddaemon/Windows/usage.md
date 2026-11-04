@@ -95,7 +95,7 @@ noch keine Abos hat; danach gilt allein der Daemon. Max. 5000 Feeds je Programm.
 1. **Quittung:** Ein Programm sendet `ack {up_to_id}`, nachdem es Artikel bis zu dieser Nummer übernommen hat (die Nummer
    kommt aus `delivered_up_to` von `register`/`status`). `ack` merkt sich nur, wie weit das Programm ist (Cursor, `unacked`
    in `status`), und **löscht nichts** – wie beim Linux-Daemon. Es wird auf `delivered_up_to` begrenzt und geht nie rückwärts.
-2. **Aufbewahrungszeit:** Artikel, die älter als `retention_days` sind (`config.json`, Vorgabe 30, höchstens 60; einstellbar im Feld „Keep headlines for (days)“ von feeddaemonctl oder per Pipe-Aktion `set_config`),
+2. **Aufbewahrungszeit:** Artikel, die älter als `retention_days` sind (`config.json`, Vorgabe 30, 0 = nie löschen, höchstens 3650; einstellbar im Feld „Keep headlines (days, 0=forever)“ von feeddaemonctl oder per Pipe-Aktion `set_config`),
    werden gelöscht, unabhängig von Quittungen. Das ist die einzige Regel, die Artikel entfernt (außer bei verwaisten Feeds,
    Punkt 3); ein Programm, das sich später neu anmeldet, findet die Artikel der letzten Tage also noch vor.
 3. **Verwaiste Feeds:** Meldet das letzte Programm einen Feed ab, bleiben seine Artikel noch 7 Tage (ein Programm, das den

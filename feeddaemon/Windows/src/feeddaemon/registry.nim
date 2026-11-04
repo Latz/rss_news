@@ -242,6 +242,10 @@ proc maxAgeSeconds*(): int =
   locked:
     for app in apps.values: result = max(result, app.maxAgeDays * 86400)
 
+proc seenKeepSec*(): int64 =
+  ## How long the store keeps its dedup memory: past the loosest age window any app fetches (+30 days), at least 60 days.
+  max(60'i64 * 86400, int64(maxAgeSeconds()) + 30 * 86400)
+
 proc nextDeliverMs*(): int64 =
   ## Milliseconds until the earliest pending delivery (0 = now), -1 = none.
   result = -1

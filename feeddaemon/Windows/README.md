@@ -16,7 +16,7 @@ One tab per daemon: "Local" plus one per external daemon (the Linux feeddaemon o
 
 Build: `nimble build`. Test: `nimble test` (starts the daemon in console mode on a private pipe, restarts it twice).
 Everything the daemon owns lives in `%ProgramData%\FeedDaemon`: `store.db`, `registry.json`, `feedstate.json`,
-`feeddaemon.log`, optional `config.json` (`{"retention_days": 30, "contact": "https://example.org/you", "allow_private_hosts": false}`; retention 1..60; `contact` is appended to the User-Agent as `(+contact)` so feed hosts can reach you). Feed URLs that point at localhost or a private/link-local IP address are refused unless `allow_private_hosts` is `true` (your own RSS-Bridge or home server). The value can be changed in feeddaemonctl ("Keep headlines for (days)") or over the pipe with `get_config` / `set_config` (`{"action":"set_config","retention_days":N}`; `set_config` is accepted only from an elevated administrator, feeddaemonctl asks for it through the UAC prompt).
+`feeddaemon.log`, optional `config.json` (`{"retention_days": 30, "contact": "https://example.org/you", "allow_private_hosts": false}`; retention 0 (keep forever) .. 3650; `contact` is appended to the User-Agent as `(+contact)` so feed hosts can reach you). Feed URLs that point at localhost or a private/link-local IP address are refused unless `allow_private_hosts` is `true` (your own RSS-Bridge or home server). The value can be changed in feeddaemonctl ("Keep headlines (days, 0=forever)") or over the pipe with `get_config` / `set_config` (`{"action":"set_config","retention_days":N}`; `set_config` is accepted only from an elevated administrator, feeddaemonctl asks for it through the UAC prompt).
 
 ## Pipe protocol
 
@@ -46,7 +46,7 @@ can only be used by the user who registered it.
    `feeds.db` (`articles(id, feed_url, feed_title, title, url UNIQUE, guid, summary, content, image_url, published_at, fetched_at)`).
    Both WAL. An app that registers (again) gets the backlog.
 3. **Ack and retention** (as in the Linux daemon): `ack` only moves the app's cursor and deletes nothing. Articles
-   stay in `store.db` for `retention_days` (default 30, max 60) and are then deleted, so the store cannot grow without
+   stay in `store.db` for `retention_days` (default 30, 0 = keep forever, max 3650) and are then deleted, so the store cannot grow without
    bound and an app that registers later still finds the backlog. A feed nobody subscribes to keeps its articles 7 days.
    A `seen` list prevents deleted articles from being fetched back in.
 
