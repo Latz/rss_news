@@ -26,6 +26,20 @@ template timed(label: string, runs: int, body: untyped) =
 
 echo feedsWanted, " feeds, ", feedsWanted * 20, " stories"
 timed "reloadCounts", 20: reloadCounts()
+timed "  feedInfos", 20: discard benchDb.feedInfos(nowUnix())
+timed "  sql: names only", 20:
+  let probe = benchDb.prepare("SELECT f.id, f.title, f.url, f.error, f.rank FROM feed f ORDER BY lower(f.title)")
+  while probe.step(): discard probe.colText(1)
+  probe.finalize()
+timed "  sql: unread counts only", 20:
+  let probe = benchDb.prepare("SELECT feed_id, count(*) FROM story WHERE read = 0 GROUP BY feed_id")
+  while probe.step(): discard probe.colInt(1)
+  probe.finalize()
+timed "  folderInfos", 20: discard benchDb.folderInfos(feedList)
+timed "  starredCount", 20: discard starredCount()
+timed "  addTreeRows", 20:
+  nav.setLen 2
+  addTreeRows((nkAll, 0'i64))
 timed "rebuildView (ALL)", 50: rebuildView(0)
 timed "markRead + back (2 calls)", 20:
   markRead(0, true); markRead(0, false)
