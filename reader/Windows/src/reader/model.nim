@@ -1,5 +1,5 @@
 ## The SOURCES tree and the STORIES list: counts, sorting, selection, read state.
-import std/[strutils, tables, sets, algorithm, sequtils]
+import std/[strutils, tables, sets, algorithm, sequtils, times]
 from std/unicode import runeLen
 import store, queries, grid
 import ../../../../SignalGrid/Windows/src/gfx
@@ -19,6 +19,11 @@ proc addTreeRows*(keep: (NavKind, int64)) =
   for i, f in folderList: subfolders.mgetOrPut(f.parent, @[]).add i
   var feedsIn = initTable[int64, seq[int]]()
   for i, f in feedList: feedsIn.mgetOrPut(f.folderId, @[]).add i
+  if rankFeeds:   # used most first; feedList is alphabetical, so equal ranks keep that order
+    for list in feedsIn.mvalues:
+      list.sort(proc (a, b: int): int =
+        result = cmp(rankSnap.getOrDefault(feedList[b].id), rankSnap.getOrDefault(feedList[a].id))
+        if result == 0: result = cmp(a, b))
   var stack: seq[tuple[folder: bool, index, depth: int]]
   proc pushLevel(parent: int64, depth: int) =
     for i in countdown(feedsIn.getOrDefault(parent).high, 0): stack.add (false, feedsIn[parent][i], depth)
@@ -59,11 +64,23 @@ proc parseSourceKey*(key: string): (NavKind, int64) =
   try: result = ((if parts[0] == "folder": nkFolder else: nkFeed), int64(parseBiggestInt(parts[1])))
   except ValueError: discard
 
+proc snapRanks*() =
+  ## The order of the feeds follows the ranks as of now; it stays until the next call (start, option switched).
+  rankSnap.clear()
+  for f in feedList: rankSnap[f.id] = f.rank
+
+proc creditDwell*() =
+  ## The headline that was selected for DwellSecs (keyboard reading) counts as one use of its feed; mouse picks were credited by the click.
+  if selSince > 0 and not selMouse and selPos < view.len and epochTime() - selSince >= DwellSecs:
+    db.bumpRank(view[selPos].feedId, nowUnix())
+  selSince = 0
+
 proc reloadCounts*() =
   ## Feeds, folders and their unread counts; the selected SOURCES row stays selected while it exists.
   ## The first call (nav still empty) selects the row of the last exit.
   let keep = if navSel < nav.len: (nav[navSel].kind, nav[navSel].id) else: parseSourceKey(lastSource)
-  feedList = db.feedInfos()
+  feedList = db.feedInfos(nowUnix())
+  if rankFeeds and rankSnap.len == 0: snapRanks()
   folderList = db.folderInfos(feedList)
   starred = starredCount()
   var total = 0
@@ -205,6 +222,7 @@ proc markRead*(i: int, v: bool) =
 proc setFocus*(p: Pane) =
   ## Leaving the headlines column: the selected headline counts as read now, the headlines `r` marked read go.
   if focus == pStories and p != pStories:
+    creditDwell()
     markRead(selPos, true)
     if hideOnLeave.len > 0:
       view.keepItIf(it.id notin hideOnLeave)

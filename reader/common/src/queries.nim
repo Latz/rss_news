@@ -1,5 +1,5 @@
 ## Reading side of the store: feed list with unread counts, story lists, read / star state.
-import std/[tables, strutils]
+import std/[tables, strutils, math]
 import store
 
 type
@@ -8,6 +8,7 @@ type
 
     title*, url*, error*: string
     unread*: int
+    rank*: float              # use (clicks, reading time) decayed to now; see bumpRank
   FolderInfo* = object
     id*, parent*: int64       # parent 0 = top level
     name*: string
@@ -19,14 +20,29 @@ type
   StoryBody* = object
     title*, author*, url*, text*: string
 
-proc feedInfos*(db: PDb): seq[FeedInfo] =
+const RankHalfLife = 14 * 86400.0
+
+proc decayed(rank: float, at, now: int64): float = rank * pow(0.5, max(0.0, float(now - at)) / RankHalfLife)
+
+proc feedInfos*(db: PDb, now = 0'i64): seq[FeedInfo] =
   let st = db.prepare("""SELECT f.id, CASE WHEN f.title = '' THEN f.url ELSE f.title END, f.url, f.error,
-    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0)
+    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at
     FROM feed f ORDER BY lower(CASE WHEN f.title = '' THEN f.url ELSE f.title END)""")
   defer: finalize(st)
   while st.step():
     result.add FeedInfo(id: st.colInt(0), title: st.colText(1), url: st.colText(2), error: st.colText(3), unread: int(st.colInt(4)),
-                           folderId: st.colInt(5))
+                           folderId: st.colInt(5), rank: decayed(st.colFloat(6), st.colInt(7), now))
+
+proc bumpRank*(db: PDb, feedId, now: int64, by = 1.0) =
+  ## One more use of the feed (a click, or a headline looked at for a while); older uses count half after 14 days.
+  let get = db.prepare("SELECT rank, rank_at FROM feed WHERE id = ?1")
+  defer: finalize(get)
+  get.bindInt(1, feedId)
+  if not get.step(): return
+  let upd = db.prepare("UPDATE feed SET rank = ?2, rank_at = ?3 WHERE id = ?1")
+  defer: finalize(upd)
+  upd.bindInt(1, feedId); upd.bindFloat(2, decayed(get.colFloat(0), get.colInt(1), now) + by); upd.bindInt(3, now)
+  discard upd.step()
 
 proc folderInfos*(db: PDb, feeds: openArray[FeedInfo]): seq[FolderInfo] =
   ## All folders by name; `feeds` (from feedInfos) supplies the unread counts, which are summed up the parent chain

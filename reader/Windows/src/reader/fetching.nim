@@ -1,5 +1,5 @@
 ## Fetching (own fetcher or the feed daemon), settings.json / feeds.json reloads, the settings window.
-import std/[times, sets, strutils]
+import std/[times, sets, strutils, tables]
 import feedlink, feedbackend
 from feedbackend import fmBuiltin, dsRemote
 import queries, refresh, feedsfile
@@ -80,6 +80,10 @@ proc reloadPrefsFile*() =
     readFor = 0                         # shown again with the new rule
   wrapHeadlines = p.wrapHeadlines
   feedBars = p.feedBars
+  if p.rankFeeds != rankFeeds:
+    rankFeeds = p.rankFeeds
+    rankSnap.clear()
+    reloadCounts()
   navCols = p.navCols
   readPct = p.readPct
   fetchWorkers = p.fetchWorkers   # used from the next refresh on
@@ -137,10 +141,14 @@ proc collectLink*() =
 
 proc onSettingsOk*(res: SettingsResult) =
     let shown = res.look.fonts[colReading]
-    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines or res.look.feedBars != feedBars or
+    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines or res.look.feedBars != feedBars or res.look.rankFeeds != rankFeeds or
        res.look.navCols != navCols or res.look.readPct != readPct or res.look.blindSearch != blindSearch or res.look.theme != themeName:
       wrapHeadlines = res.look.wrapHeadlines
       feedBars = res.look.feedBars
+      if res.look.rankFeeds != rankFeeds:
+        rankFeeds = res.look.rankFeeds
+        rankSnap.clear()
+        reloadCounts()
       navCols = clamp(res.look.navCols, NavCols.a, NavCols.b)
       readPct = clamp(res.look.readPct, ReadPcts.a, ReadPcts.b)
       blindSearch = res.look.blindSearch
@@ -169,6 +177,7 @@ proc openSettings*() =
   look.pageText = pageText
   look.wrapHeadlines = wrapHeadlines
   look.feedBars = feedBars
+  look.rankFeeds = rankFeeds
   look.navCols = navCols
   look.readPct = readPct
   look.blindSearch = blindSearch

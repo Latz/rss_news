@@ -68,6 +68,11 @@ const Migrations = [
   # starred count and the STARRED view without scanning every story
   """
   CREATE INDEX story_starred ON story (published) WHERE starred = 1;
+  """,
+  # how much a feed is used (clicks, reading time), halved every 14 days; rank_at = when rank was last updated
+  """
+  ALTER TABLE feed ADD COLUMN rank REAL NOT NULL DEFAULT 0;
+  ALTER TABLE feed ADD COLUMN rank_at INTEGER NOT NULL DEFAULT 0;
   """]
 
 proc schemaVersion*(db: PDb): int =

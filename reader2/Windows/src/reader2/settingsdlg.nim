@@ -184,12 +184,13 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(14, 240); text("READ pane width (%)")
     cursor(FieldX + 100, 236); itemWidth(120); discard spin("##readpct", gLook.readPct, ReadPcts.a, ReadPcts.b)
     cursor(14, 280); discard checkbox("Bars of the last 24 hours next to each feed", gLook.feedBars)
-    cursor(14, 324); text("Feed search")
-    cursor(FieldX + 100, 320); itemWidth(120)
+    cursor(14, 308); discard checkbox("Feeds used often (clicks, reading time) move up in their folder", gLook.rankFeeds)
+    cursor(14, 352); text("Feed search")
+    cursor(FieldX + 100, 348); itemWidth(120)
     if combo("##blind", BlindSearches, gBlind): gLook.blindSearch = BlindSearches[gBlind]
-    cursor(FieldX + 230, 324); help("well-known feed paths :add tries when a site names no feed", w - FieldX - 244)
-    cursor(14, 368); text("Colours")
-    cursor(FieldX + 100, 364); itemWidth(160)
+    cursor(FieldX + 230, 352); help("well-known feed paths :add tries when a site names no feed", w - FieldX - 244)
+    cursor(14, 396); text("Colours")
+    cursor(FieldX + 100, 392); itemWidth(160)
     if combo("##theme", Themes, gTheme): gLook.theme = Themes[gTheme]
     if gSettingsFile.len > 0:
       cursor(14, 412)

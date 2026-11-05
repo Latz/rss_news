@@ -20,6 +20,7 @@ type Prefs* = object
   pageText*: bool
   wrapHeadlines*: bool
   feedBars*: bool                # 24-hour bars next to each feed in SOURCES
+  rankFeeds*: bool               # feeds used often (clicks, reading time) move up in their folder
   navCols*: int                  # feed list width in characters
   readPct*: int                  # READ pane, percent of the room right of the feed list
   fetchWorkers*: int             # parallel fetch threads of the own fetcher
@@ -45,6 +46,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("pageText", {JBool}): result.pageText = root["pageText"].getBool
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
   if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
+  if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
   if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
   if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
   if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
@@ -69,6 +71,7 @@ proc intoJson*(root: JsonNode, p: Prefs) =
   root["pageText"] = %p.pageText
   root["wrapHeadlines"] = %p.wrapHeadlines
   root["feedBars"] = %p.feedBars
+  root["rankFeeds"] = %p.rankFeeds
   root["navCols"] = %p.navCols
   root["readPct"] = %p.readPct
   root["fetchWorkers"] = %p.fetchWorkers

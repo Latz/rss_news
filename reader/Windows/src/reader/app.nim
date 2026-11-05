@@ -181,7 +181,7 @@ proc appClick*(mx, my: float32, double: bool) =
     else:
       let p = topPos + rowAt(my - lyListY)
       if p >= 0 and p < view.len:
-        selectStory(p)
+        selectStory(p, mouse = true)
         if double: openSel()
   elif lyReadRows > 0:
     setFocus(pRead)
@@ -200,3 +200,4 @@ proc appShutdown*() =
     lastSource = sourceKey(nav[navSel])
     savePrefs()
   stopLink()   # the thread only; the daemon keeps running for the other programs
+  creditDwell()

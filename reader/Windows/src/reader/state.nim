@@ -1,6 +1,6 @@
 ## reader's module-level state (SignalGrid style): constants, types, colours, the variables every part shares,
 ## and the small helpers on them (ages, colours, settings.json and feeds.json).
-import std/[times, sets, math, strutils, sequtils]
+import std/[times, sets, math, strutils, sequtils, tables]
 import store, queries, grid, feedsfile
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
@@ -20,6 +20,7 @@ const
   ReadingPriority* = -10          # text loader: the selected story first, then the ones after it
   FeedFullChars* = 1200           # a feed text this long is the article itself; shorter ones are teasers
   MaxReadBytes* = 60_000
+  DwellSecs* = 5.0                # a headline selected this long counts as read with attention (feed ranking)
   KeyCols* = 6                    # READ: width of the BY / TIME / ... labels
 
 type
@@ -110,6 +111,10 @@ var
   pageText* = true
   wrapHeadlines* = false         # a headline continues on a second line (list rows are two lines high)
   feedBars* = false              # 24-hour bars next to each feed in SOURCES
+  rankFeeds* = false             # feeds used often move up in their folder (settings.json / Settings)
+  rankSnap*: Table[int64, float]  # feed rank as of start / last switch: the order stays put while clicking around
+  selMouse* = false              # the selected headline was picked with the mouse (a click counts, not the reading time)
+  selSince* = 0.0                # epoch time the selected headline was selected (reading time)
   navCols* = 32                  # feed list width in characters (drag the border or Settings)
   readPct* = 55                  # READ pane, percent of the room right of the feed list
   fetchWorkers* = 16             # parallel fetch threads of the own fetcher (settings.json only)
@@ -173,7 +178,7 @@ proc wantsPage*(feedText: string): bool = pageText and (feedText.len < FeedFullC
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
   except CatchableError as e: msg = "settings not saved: " & e.msg
 
@@ -185,6 +190,7 @@ proc loadPrefs*() =
   pageText = p.pageText
   wrapHeadlines = p.wrapHeadlines
   feedBars = p.feedBars
+  rankFeeds = p.rankFeeds
   navCols = p.navCols
   readPct = p.readPct
   fetchWorkers = p.fetchWorkers

@@ -76,6 +76,12 @@ suite "settings.json":
     p.feedBars = true
     check parsePrefs(writePrefs(fresh(), p)).prefs.feedBars
 
+  test "feed ranking is off unless switched on":
+    var p = defaultPrefs()
+    check not p.rankFeeds
+    p.rankFeeds = true
+    check parsePrefs(writePrefs(fresh(), p)).prefs.rankFeeds
+
   test "it is plain JSON with natural types":
     let path = fresh()
     discard writePrefs(path, defaultPrefs())

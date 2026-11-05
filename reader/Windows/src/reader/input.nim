@@ -1,18 +1,24 @@
 ## Keys and typed characters: normal mode (vim-like, with counts), search and command line.
 from std/unicode import runeLen
 from std/strutils import strip
-import std/sets
+import std/[sets, times]
 import queries
 import win, cmdline
 import state, model, readtext, fetching, commands
 
 proc readMax*(): int = max(0, readWrapped.len - lyReadRows)
 
-proc selectStory*(p: int) =
-  ## Selecting another headline leaves the current one: that counts as read.
+proc selectStory*(p: int, mouse = false) =
+  ## Selecting another headline leaves the current one: that counts as read. A click on a headline is one use of its feed.
   let n = clamp(p, 0, view.high)
-  if n != selPos: markRead(selPos, true)
+  if n != selPos:
+    creditDwell()
+    markRead(selPos, true)
+  let again = mouse and selMouse and n == selPos   # second click of a double click: counted already
   selPos = n
+  selSince = epochTime()
+  selMouse = mouse
+  if mouse and not again and selPos < view.len: db.bumpRank(view[selPos].feedId, nowUnix())
   picked = true
   ensureVisible()
 
