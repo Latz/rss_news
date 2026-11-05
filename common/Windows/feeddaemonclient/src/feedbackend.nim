@@ -454,7 +454,7 @@ method setFeeds*(backend: AutoBackend, list: seq[FeedEntry]) =
     backend.builtin.setFeeds(list)
 
 method logLines*(backend: AutoBackend, since: int64): LogReply =
-  if backend.active == fmDaemon: backend.daemon.logLines(since) else: LogReply(last: since, error: "the program fetches the feeds itself")
+  if backend.active == fmDaemon: backend.daemon.logLines(since) else: LogReply(last: since, error: builtinText(backend.reason))
 
 method listFeeds*(backend: AutoBackend): seq[FeedInfo] =
   if backend.active == fmDaemon:

@@ -12,6 +12,7 @@ const
 var
   logWnd, logEdit: HWND
   logFont: HFONT
+  logText: string   # what the edit shows
   lastLine: int64   # number of the newest log line shown (the next request asks for the ones after it)
 
 proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
@@ -22,16 +23,15 @@ proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
     if reply.error.len == 0: lastLine = reply.last
     return
   lastLine = reply.last
-  var chunk = ""
-  for line in reply.lines: chunk.add line & "\r\n"
-  let length = int(GetWindowTextLengthW(logEdit))
-  if length + chunk.len > MaxChars:   # shortcut: cuts at a character offset, the first remaining line may be partial
-    discard SendMessageW(logEdit, EM_SETSEL, WPARAM(0), LPARAM(length div 2))
-    discard SendMessageW(logEdit, EM_REPLACESEL, WPARAM(0), cast[LPARAM](newWideCString("")))
-  let end2 = int(GetWindowTextLengthW(logEdit))
-  discard SendMessageW(logEdit, EM_SETSEL, WPARAM(end2), LPARAM(end2))
-  discard SendMessageW(logEdit, EM_REPLACESEL, WPARAM(0), cast[LPARAM](newWideCString(chunk)))
-  discard SendMessageW(logEdit, EM_SCROLLCARET, 0, 0)
+  var added = false
+  for line in reply.lines:
+    if wanted(line):
+      logText.add line & "\r\n"
+      added = true
+  if not added: return
+  if logText.len > MaxChars: logText = logText[logText.len div 2 .. ^1]   # shortcut: cuts at a character offset, the first remaining line may be partial
+  discard SetWindowTextW(logEdit, newWideCString(logText))
+  discard SendMessageW(logEdit, WM_VSCROLL, WPARAM(SB_BOTTOM), 0)
 
 proc logProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
   case msg
@@ -74,5 +74,6 @@ proc openLogWindow*() =
   discard GetClientRect(logWnd, addr rect)
   discard MoveWindow(logEdit, 0, 0, rect.right, rect.bottom, TRUE)
   lastLine = 0
+  logText = ""
   discard SetTimer(logWnd, PollTimer, PollMs, nil)
   linkRequestLog(0)
