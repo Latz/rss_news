@@ -230,6 +230,9 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     let cursor = storeAck(appId, request["up_to_id"].getBiggestInt())
     logLine(appId & ": ack up to " & $request["up_to_id"].getBiggestInt() & " (acked_up_to " & $cursor.acked & ")")
     %*{"ok": true, "acked_up_to": cursor.acked, "delivered_up_to": cursor.delivered}
+  of "log":
+    let tail = logTail(request{"since"}.getBiggestInt(0))
+    %*{"ok": true, "lines": tail.lines, "last": tail.last}
   of "refresh":
     discard storeForce(appId)
     logLine(appId & ": refresh requested")

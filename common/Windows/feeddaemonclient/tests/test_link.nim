@@ -69,6 +69,9 @@ try:
   linkRequestInfo()
   check waitEvent("feed info", 10, proc(e: LinkEvent): bool = e.infoValid), "info event"
   check last.info.len == 1 and last.info[0].url == urlA and last.info[0].lastFetch.len > 0 and last.info[0].hasState, "per-feed info"
+  linkRequestLog(0)
+  check waitEvent("log", 10, proc(e: LinkEvent): bool = e.logValid), "log event"
+  check last.log.error.len == 0 and last.log.lines.len > 0 and last.log.last > 0, "daemon log lines: " & last.log.error
   linkAddFeed("http://127.0.0.1:" & $port & "/b.rss", "B")
   linkRequestInfo()
   check waitEvent("feed info 2", 10, proc(e: LinkEvent): bool = e.infoValid and e.info.len == 2), "subscribe via link"

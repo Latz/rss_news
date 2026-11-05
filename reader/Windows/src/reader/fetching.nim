@@ -5,7 +5,7 @@ from feedbackend import fmBuiltin, dsRemote
 import queries, refresh, feedsfile
 from sqlite import exec
 import ../../../../reader2/Windows/src/reader2/[daemonfeed, settings, settingsdlg]
-import win, prefs
+import win, prefs, logwin
 import state, model
 
 proc startRefreshNow*(manual = true) =
@@ -99,6 +99,7 @@ proc collectLink*() =
     if not ok: break
     feedStatus = event.status
     if event.infoValid: daemonInfo = event.info
+    if event.logValid: logAdd(event.log)
     if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
     if event.feedsChanged:
       var known = initHashSet[string]()
@@ -162,5 +163,5 @@ proc openSettings*() =
   look.blindSearch = blindSearch
   look.theme = themeName
   linkRequestInfo()   # fresher intervals the next time
-  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath,
+  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath, onLog = openLogWindow,
                appId = AppId, daemonInfo = (if linkBuiltinActive(): @[] else: daemonInfo))

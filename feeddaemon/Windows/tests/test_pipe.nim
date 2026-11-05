@@ -3,7 +3,7 @@
 ##   A  register / deliver / ack / subscribe / unsubscribe / refresh
 ##   B  restart without registering: the daemon keeps fetching, delivery waits for the app
 ##   C  restart with articles nobody acked: retention_days removes them
-import std/[json, os, times, tables]
+import std/[json, os, times, tables, strutils]
 import winim/lean
 import winim/inc/shellapi
 import sqlite
@@ -148,6 +148,12 @@ try:
   # --- refresh does not store the known articles a second time
   check call(pipe, %*{"action": "refresh", "app_id": "newsboard"}){"ok"}.getBool(), "refresh"
   check waitFor("refetch", proc(): bool = hits("/ok.rss") == 2), "refresh fetches again"
+
+  # --- log: the daemon's own lines, then only the newer ones
+  let logAll = call(pipe, %*{"action": "log", "app_id": "newsboard", "since": 0})
+  check logAll{"ok"}.getBool() and logAll{"lines"}.len > 0, "log returns the daemon's lines"
+  let logNext = call(pipe, %*{"action": "log", "app_id": "newsboard", "since": logAll{"last"}.getBiggestInt()})
+  check logNext{"ok"}.getBool() and logNext{"lines"}.len < logAll{"lines"}.len, "log with since returns only newer lines"
   sleep(800)
   check scalar(storeDb, storeRows) == 2, "refetched, already-seen articles are not stored again"
   check scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "no duplicates in the app database"

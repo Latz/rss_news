@@ -29,6 +29,18 @@ var
   logBytes: int64
 logLock.initLock()
 
+const LogRingSize = 1000
+var
+  logRing: array[LogRingSize, string]   # the last lines, for the "log" action (guarded by logLock)
+  logSeq: int64                         # number of lines ever logged; line n sits at logRing[n mod LogRingSize]
+
+proc logTail*(since: int64): tuple[lines: seq[string], last: int64] =
+  ## The lines logged after number `since` (0 = all kept ones, at most LogRingSize) and the number of the newest.
+  {.cast(gcsafe).}:
+    withLock logLock:
+      result.last = logSeq
+      for n in max(since, logSeq - LogRingSize) ..< logSeq: result.lines.add logRing[n mod LogRingSize]
+
 proc logLine*(msg: string) =
   ## Best-effort append to feeddaemon.log (rotated to .old past 512 KB). Never raises. The file stays
   ## open between lines; lines from different threads do not interleave.
@@ -36,6 +48,8 @@ proc logLine*(msg: string) =
   if consoleMode: echo line
   {.cast(gcsafe).}:
     withLock logLock:
+      logRing[logSeq mod LogRingSize] = line
+      inc logSeq
       try:
         let path = dataDir() / "feeddaemon.log"
         if logFile != nil and logBytes > MaxLogBytes:

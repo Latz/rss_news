@@ -41,6 +41,11 @@ type
     upTo*: int64
     modeChanged*: bool      ## the active mode switched since the last poll: refresh the display and the data
 
+  LogReply* = object
+    lines*: seq[string]
+    last*: int64        ## number of the newest line; ask for the next ones with since = last
+    error*: string      ## "" = ok; an older daemon answers "unknown action"
+
   FeedBackend* = ref object of RootObj
 
 method start*(backend: FeedBackend) {.base.} = discard
@@ -49,6 +54,7 @@ method removeFeed*(backend: FeedBackend, url: string) {.base.} = discard
 method setFeeds*(backend: FeedBackend, list: seq[FeedEntry]) {.base.} = discard
 method listFeeds*(backend: FeedBackend): seq[FeedInfo] {.base.} = discard
 method refreshNow*(backend: FeedBackend) {.base.} = discard
+method logLines*(backend: FeedBackend, since: int64): LogReply {.base.} = LogReply(error: "no daemon in use")
 method pollForNew*(backend: FeedBackend): PollResult {.base.} = discard
 method acknowledge*(backend: FeedBackend, upTo: int64) {.base.} = discard
 method shutdown*(backend: FeedBackend) {.base.} = discard
@@ -231,6 +237,10 @@ method listFeeds*(backend: DaemonBackend): seq[FeedInfo] =
   if reply.isOk: backend.feedInfo = parseFeedInfo(reply)
   backend.feedInfo
 method refreshNow*(backend: DaemonBackend) = discard backend.call(%*{"action": "refresh"})
+method logLines*(backend: DaemonBackend, since: int64): LogReply =
+  let reply = backend.call(%*{"action": "log", "since": since})
+  if not reply.isOk: return LogReply(last: since, error: friendlyError(reply))
+  LogReply(lines: reply{"lines"}.getElems().mapIt(it.getStr()), last: reply{"last"}.getBiggestInt())
 proc pullArticles(backend: DaemonBackend): PollResult =
   ## Remote: fetch what is new over HTTP (the articles land in `inbox`, not in a feeds.db).
   for _ in 1 .. 5:                           # `more` = the daemon holds further pages
@@ -442,6 +452,9 @@ method setFeeds*(backend: AutoBackend, list: seq[FeedEntry]) =
     backend.checkFallback()
   else:
     backend.builtin.setFeeds(list)
+
+method logLines*(backend: AutoBackend, since: int64): LogReply =
+  if backend.active == fmDaemon: backend.daemon.logLines(since) else: LogReply(last: since, error: "the program fetches the feeds itself")
 
 method listFeeds*(backend: AutoBackend): seq[FeedInfo] =
   if backend.active == fmDaemon:

@@ -29,6 +29,7 @@ var
   gLook: LookSettings
   gDisplayFont: string          # reader's tab Display: free font name (fixed-size edit buffer)
   gFonts: seq[string]           # installed reading fonts (combo items)
+  gOnLog: proc ()               # Display tab: the button "Fetch log" calls this (nil = no button)
   gSettingsFile: string         # Display tab: the file "Open settings.json" opens ("" = no button)
   gFontIndex: array[Column, int]   # chosen entry of gFonts per column
   gLayout: int
@@ -194,12 +195,15 @@ proc drawDisplayTab(dialog: GlassDialog) =
       cursor(14, 412)
       if button("Open settings.json", 180, 32):   # the editor registered for .json
         discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
+    if gOnLog != nil:
+      cursor(210, 412)
+      if button("Fetch log", 140, 32): gOnLog()
     cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
   endCard()
 
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
-                   appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[]) =
+                   appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[], onLog: proc () = nil) =
   ## `daemonInfo`: the daemon's per-feed state (daemon mode); its check intervals are shown next to the feeds.
   ## Non-blocking (modal for the main window); `onOk` gets everything when the user accepts, Cancel changes nothing.
   ## `displayTab`: reader's tab Display (font name and size in pt of `look.fonts[colReading]`, `look.pageText`).
@@ -215,6 +219,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gAppId = appId; gPairId = ""
   gLook = look
   gSettingsFile = settingsFile
+  gOnLog = onLog
   gLayout = ord(look.layout)
   gBlind = max(0, BlindSearches.find(look.blindSearch))
   gTheme = max(0, Themes.find(look.theme))

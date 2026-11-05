@@ -203,6 +203,18 @@ var
   logBytes: int64
 logLock.initLock()
 
+const LogRingSize = 1000
+var
+  logRing: array[LogRingSize, string]   # the last lines, for the "log" action (guarded by logLock)
+  logSeq: int64                         # number of lines ever logged; line n sits at logRing[n mod LogRingSize]
+
+proc logTail*(since: int64): tuple[lines: seq[string], last: int64] =
+  ## The lines logged after number `since` (0 = all kept ones, at most LogRingSize) and the number of the newest.
+  {.cast(gcsafe).}:
+    withLock logLock:
+      result.last = logSeq
+      for n in max(since, logSeq - LogRingSize) ..< logSeq: result.lines.add logRing[n mod LogRingSize]
+
 # Under systemd stderr is the journal ($JOURNAL_STREAM names it): journald stamps, stores, rotates and
 # filters the lines, so there the daemon writes only "<priority>message" lines to stderr and no file.
 let toJournal = getEnv("JOURNAL_STREAM").len > 0
@@ -215,6 +227,8 @@ proc logLine*(msg: string, level = lvInfo) =
   if consoleMode: echo line
   {.cast(gcsafe).}:
     withLock logLock:
+      logRing[logSeq mod LogRingSize] = line
+      inc logSeq
       if toJournal:
         try:
           let journalPriority = case level
