@@ -14,8 +14,8 @@ var
   logFont: HFONT
   lastLine: int64   # number of the newest log line shown (the next request asks for the ones after it)
 
-proc logAdd*(reply: LogReply) =
-  ## New lines from the daemon (an error replaces the title, the text stays).
+proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
+  ## New lines from the daemon that `wanted` accepts (an error replaces the title, the text stays).
   if logWnd == 0: return
   discard SetWindowTextW(logWnd, newWideCString(if reply.error.len > 0: "Fetch log - " & reply.error else: "Fetch log"))
   if reply.error.len > 0 or reply.lines.len == 0:

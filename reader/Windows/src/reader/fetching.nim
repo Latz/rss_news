@@ -1,5 +1,5 @@
 ## Fetching (own fetcher or the feed daemon), settings.json / feeds.json reloads, the settings window.
-import std/[times, sets]
+import std/[times, sets, strutils]
 import feedlink, feedbackend
 from feedbackend import fmBuiltin, dsRemote
 import queries, refresh, feedsfile
@@ -92,6 +92,14 @@ proc reloadPrefsFile*() =
 
 var daemonInfo: seq[feedbackend.FeedInfo]   # the daemon's per-feed state (check intervals for the settings window)
 
+proc forReader(line: string, urls: HashSet[string]): bool =
+  ## Daemon log lines that concern the reader: its own feeds ("feed <url>: ...") and the lines about the reader itself.
+  let msg = if line.len > 21: line[21 .. ^1] else: line   # after "yyyy-MM-dd HH:mm:ss  "
+  if msg.startsWith("reader:") or msg.startsWith("registered reader "): return true
+  if not msg.startsWith("feed "): return false
+  let colon = msg.find(": ", 5)
+  colon > 5 and msg[5 ..< colon] in urls
+
 proc collectLink*() =
   ## Events of the feedlink thread: which way is active, new stories from the daemon, feed-list changes.
   while true:
@@ -99,7 +107,10 @@ proc collectLink*() =
     if not ok: break
     feedStatus = event.status
     if event.infoValid: daemonInfo = event.info
-    if event.logValid: logAdd(event.log)
+    if event.logValid:
+      var urls = initHashSet[string]()
+      for f in feedList: urls.incl f.url
+      logAdd(event.log, proc (line: string): bool = forReader(line, urls))
     if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
     if event.feedsChanged:
       var known = initHashSet[string]()
