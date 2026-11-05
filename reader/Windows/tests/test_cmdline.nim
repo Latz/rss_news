@@ -50,3 +50,16 @@ suite "keys, edge cases":
     check typed("ggj") == @[Action(key: 'g', count: 0), Action(key: 'j', count: 0)]
     check typed("gG") == @[Action(key: 'G', count: 0)]
 
+
+suite "cmdline: feed name suggestion":
+  let titles = @["Alpha News", "alpine"]
+  test "from three letters on, case ignored, the missing rest":
+    check suggestion("ren al", titles) == ""
+    check suggestion("ren alp", titles) == "ha News"
+    check suggestion("ren ALPI", titles) == "ne"
+    check suggestion(":ren Alpha News", titles) == ""
+    check suggestion("ren zzz", titles) == ""
+    check suggestion("del alp", titles) == "ha News"
+    check suggestion("stats alp", titles) == "ha News"
+    check suggestion("add alp", titles) == ""
+    check suggestion("ren", titles) == ""

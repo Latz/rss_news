@@ -1,5 +1,5 @@
 ## The `:` commands.
-import std/strutils
+import std/[strutils, times, tables]
 import feedcore/[fetcher, feedrules]
 import feedseeker
 import feedlink
@@ -7,7 +7,7 @@ import store, queries, opml
 import ../../../../reader2/Windows/src/reader2/daemonfeed
 from ../../../../reader2/Windows/src/reader2/settings import Themes
 import ../../../../SignalGrid/Windows/src/gfx
-import win, cmdline
+import win, cmdline, feedmenu
 import state, model, fetching
 
 proc selectedFolder*(): int64 =
@@ -98,8 +98,15 @@ proc storyCount*(feedId: int64): int =
   statement.bindInt(1, feedId)
   if statement.step(): result = int(statement.colInt(0))
 
-proc deleteCmd*() =
-  ## Asks first; `y` deletes (confirmDelete), any other key keeps it.
+proc deleteCmd*(name = "") =
+  ## Asks first; `y` deletes (confirmDelete), any other key keeps it. `name`: that feed instead of the selected row.
+  if name.len > 0:
+    var found = false
+    for index, navRow in nav:
+      if navRow.kind == nkFeed and cmpIgnoreCase(navRow.label, name) == 0: selectedNavIndex = index; found = true
+    if not found:
+      statusMessage = "no feed named " & name
+      return
   let row = nav[selectedNavIndex]
   case row.kind
   of nkFeed:
@@ -161,13 +168,52 @@ proc fontCmd*(args: seq[string]) =
   savePrefs()
   statusMessage = "font: " & gfxName() & " " & $fontPt & (if words.len > 0 and gfxName() != fontName: "  (" & fontName & " not found)" else: "")
 
+proc renameFeed*(feedId: int64, newTitle: string) =
+  if newTitle.len == 0: return
+  let update = database.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
+  update.bindInt(1, feedId); update.bindText(2, newTitle); discard update.step(); update.finalize()
+  reloadCounts()
+  rebuildView(0)
+  writeFeedsFile()
+  invalidate()
+
+proc renCmd(args: seq[string]) =
+  ## :ren <new name> renames the selected feed; :ren <old name> <new name> the feed with that name (case ignored).
+  ## Names may hold spaces: the longest leading part that is a feed's name is the old one.
+  let current = nav[selectedNavIndex]
+  for split in countdown(args.len - 1, 1):
+    let oldName = args[0 ..< split].join(" ")
+    for feed in feedList:
+      if cmpIgnoreCase(feed.title, oldName) == 0:
+        let oldTitle = feed.title   # renameFeed reloads feedList: `feed` must not be used after it
+        renameFeed(feed.id, args[split .. ^1].join(" "))
+        statusMessage = "renamed " & oldTitle & " to " & args[split .. ^1].join(" ")
+        return
+  if args.len == 0: statusMessage = "usage: :ren [<old name>] <new name>"
+  elif current.kind != nkFeed: statusMessage = "select a feed, or name it: :ren <old name> <new name>"
+  else:
+    renameFeed(current.id, args.join(" "))
+    statusMessage = "renamed " & current.label & " to " & args.join(" ")
+
+proc statsCmd(args: seq[string]) =
+  ## :stats opens the statistics window of the selected feed, :stats <name> of the feed with that name.
+  var row = nav[selectedNavIndex]
+  if args.len > 0:
+    row = NavRow()
+    for navRow in nav:
+      if navRow.kind == nkFeed and cmpIgnoreCase(navRow.label, args.join(" ")) == 0: row = navRow
+  if row.kind != nkFeed: statusMessage = (if args.len > 0: "no feed named " & args.join(" ") else: "select a feed first")
+  else: showStats(hwnd, row.label, database.feedStats(row.id, epochTime().int64), @(heatMap.counts.getOrDefault(row.id)))
+
 proc runCmd*(line: string) =
   let (name, args) = parseCommand(line)
   case name
   of "": discard
   of "q", "quit": quitApp()
   of "add": addFeedCmd(args)
-  of "del": deleteCmd()
+  of "del": deleteCmd(args.join(" "))
+  of "ren": renCmd(args)
+  of "stats": statsCmd(args)
   of "folder":
     if args.len == 0: statusMessage = "usage: :folder <name>"
     else:

@@ -40,6 +40,7 @@ type
     key*, text*: string           # key: a dim label in front ("" = plain line)
     color*: Color
     bold*: bool
+    isTitle*: bool                # a line of the story title: clicking it opens the story in the browser
 
 var                              # set by applyTheme
   activePalette*: Palette
@@ -65,6 +66,7 @@ var
   prefsPath*, feedsPath*: string  # settings.json and feeds.json in workDir
   prefsSeen*, feedsSeen* = ""        # their text as last written or read here: a file event with this text is our own
   feedList*: seq[FeedInfo]
+  feedTitles*: seq[string]       ## the titles of feedList, for the suggestions of the command line (no copy per frame)
   folderList*: seq[FolderInfo]
   nav*: seq[NavRow]
   selectedNavIndex*, firstVisibleNavIndex*, selectedStoryIndex*, firstVisibleStoryIndex* = 0

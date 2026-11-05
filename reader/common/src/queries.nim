@@ -20,6 +20,12 @@ type
   StoryBody* = object
     title*, author*, url*, text*: string
 
+type
+  FeedStats* = object
+    url*, error*: string
+    lastFetch*, oldest*, newest*: int64      ## unix seconds, 0 = none
+    total*, unread*, read*, starred*, last7*, last30*: int
+
 const RankHalfLife = 14 * 86400.0
 
 proc decayed(rank: float, at, now: int64): float = rank * pow(0.5, max(0.0, float(now - at)) / RankHalfLife)
@@ -32,6 +38,19 @@ proc feedInfos*(db: PDb, now = 0'i64): seq[FeedInfo] =
   while st.step():
     result.add FeedInfo(id: st.colInt(0), title: st.colText(1), url: st.colText(2), error: st.colText(3), unread: int(st.colInt(4)),
                            folderId: st.colInt(5), rank: decayed(st.colFloat(6), st.colInt(7), now))
+
+proc feedStats*(db: PDb, feedId, now: int64): FeedStats =
+  ## Numbers about one feed's stored stories; a story counts for the last N days by its `published` time.
+  let st = db.prepare("""SELECT f.url, f.error, f.last_fetch, count(s.id), coalesce(sum(s.read = 0), 0), coalesce(sum(s.read), 0),
+    coalesce(sum(s.starred), 0), coalesce(min(nullif(s.published, 0)), 0), coalesce(max(s.published), 0),
+    coalesce(sum(s.published >= ?2 - 7 * 86400), 0), coalesce(sum(s.published >= ?2 - 30 * 86400), 0)
+    FROM feed f LEFT JOIN story s ON s.feed_id = f.id WHERE f.id = ?1 GROUP BY f.id""")
+  defer: finalize(st)
+  st.bindInt(1, feedId); st.bindInt(2, now)
+  if st.step():
+    result = FeedStats(url: st.colText(0), error: st.colText(1), lastFetch: st.colInt(2), total: int(st.colInt(3)),
+                       unread: int(st.colInt(4)), read: int(st.colInt(5)), starred: int(st.colInt(6)), oldest: st.colInt(7),
+                       newest: st.colInt(8), last7: int(st.colInt(9)), last30: int(st.colInt(10)))
 
 proc bumpRank*(db: PDb, feedId, now: int64, by = 1.0) =
   ## One more use of the feed (a click, or a headline looked at for a while); older uses count half after 14 days.

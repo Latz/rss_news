@@ -1,7 +1,7 @@
 ## Keys and typed characters: normal mode (vim-like, with counts), search and command line.
 from std/unicode import runeLen
 from std/strutils import strip
-import std/[sets, times]
+import std/[sets, times, sequtils]
 import queries
 import win, cmdline
 import state, model, readtext, fetching, commands
@@ -230,6 +230,8 @@ proc inputChar*(typedChar: int) =
     else:
       if query.runeLen in 1 .. 2: rebuildView(0)
       focus = pStories
+  of 9:   # Tab takes the suggested rest of a feed name
+    if mode == mCmd: commandText.add suggestion(commandText, feedTitles)
   of 8:
     if target[].len == 0: mode = mNormal
     else:

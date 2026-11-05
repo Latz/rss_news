@@ -4,14 +4,15 @@
 ## This module holds the entry points for the window procedure; the parts, in dependency order:
 ##   state (shared state, helpers) -> model (lists, selection) -> readtext (READ content) -> fetching (fetcher, daemon,
 ##   settings) -> commands (`:` line) -> input (keys) -> draw (one frame) -> app
-import std/[math, times]
+import std/[math, times, tables]
 import feedlink
-import store
+import store, queries
 from std/os import `/`, fileExists
+from std/unicode import runeLen
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
 import win
-import state, model, readtext, fetching, commands, input, draw
+import state, model, readtext, fetching, commands, input, draw, feedmenu
 
 # ---------------------------------------------------------------- entry points for the window procedure
 proc appFilesChanged*() =
@@ -151,6 +152,20 @@ proc borderAt(mouseX: float32): int =
 
 proc appOverBorder*(mouseX: float32): bool = dragging in 1 .. 2 or (dragging == 0 and borderAt(mouseX) != 0)
 
+proc overTitle(mouseX, mouseY: float32): bool =
+  ## The mouse is on the text of a READ title line (mirrors draw.drawRead: text at layoutReadX + 1 + cw).
+  if layoutReadRows == 0 or mouseX < layoutReadX or mouseY < layoutTopY + rh * 1.5: return false
+  let row = readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh)
+  row in 0 ..< readWrapped.len and readWrapped[row].isTitle and
+    mouseX >= layoutReadX + 1 + cw and mouseX < layoutReadX + 1 + cw * float32(1 + readWrapped[row].text.runeLen)
+
+proc overLink(mouseX, mouseY: float32): bool =
+  ## Same hit test as the click in appClick.
+  layoutReadRows > 0 and mouseX >= layoutReadX + 1 + cw and mouseY >= layoutTopY + rh * 1.5 and
+    linkAt(readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh), int((mouseX - layoutReadX - 1 - cw) / cw)) > 0
+
+proc appOverTitle*(mouseX, mouseY: float32): bool = dragging == 0 and (overTitle(mouseX, mouseY) or overLink(mouseX, mouseY))
+
 proc appMouseUp*() =
   if dragging != 0:
     if dragging < 3: savePrefs()
@@ -234,8 +249,24 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
             else: 0
     if linkNumber > 0:
       if not double: openLink(linkNumber)     # the second click of a double click would open it twice
+    elif overTitle(mouseX, mouseY):
+      if not double: openSel()
     elif double: openSel()
   invalidate()
+
+proc appRightClick*(mouseX, mouseY: float32, screenX, screenY: int32) =
+  ## A feed name in SOURCES: select it and open its menu.
+  if mouseX >= layoutNavWidth: return
+  let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
+  if mouseY < layoutTopY + rh or navIndex < 0 or navIndex >= nav.len or nav[navIndex].kind != nkFeed: return
+  if navIndex != selectedNavIndex:
+    selectedNavIndex = navIndex
+    query = ""
+    rebuildView(0)
+    firstVisibleStoryIndex = 0
+    invalidate()
+  let feedId = nav[navIndex].id
+  openFeedMenu(hwnd, screenX, screenY, nav[navIndex].label, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId)), proc (newTitle: string) = renameFeed(feedId, newTitle))
 
 proc appShutdown*() =
   killTimer(ClockTimer)

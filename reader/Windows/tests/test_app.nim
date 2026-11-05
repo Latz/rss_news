@@ -274,6 +274,13 @@ suite "app: reading state":
     check linkAt(row, 0) == 0 and linkAt(row, 7) == 0     # "A", the label
     check linkAt(row, 16) == 0                            # "mail" has no address
     check linkAt(row, 99) == 0 and linkAt(-1, 2) == 0
+    layoutReadX = 100; layoutTopY = 0; layoutReadRows = 20; readFirstVisibleLine = 0   # hand cursor: same hit test as the click
+    let lineY = layoutTopY + rh * 1.5 + float32(row) * rh + 1
+    proc cellX(col: int): float32 = layoutReadX + 1 + cw + float32(col) * cw + 1
+    check appOverTitle(cellX(2), lineY)                   # on "alpha"
+    check not appOverTitle(cellX(0), lineY)               # "A"
+    check not appOverTitle(cellX(16), lineY)              # "mail" has no address
+    layoutReadRows = 0
     keys "2o"
     check statusMessage == "no link 2"
     keys "7o"
@@ -423,6 +430,57 @@ suite "app: commands":
     check statusMessage == "unknown command: zzz" and mode == mNormal
     keys ":"; appChar(13)
     check mode == mNormal
+
+  test ":ren renames the selected feed, or the named one":
+    proc select(label: string) =
+      for i, row in nav:
+        if row.kind == nkFeed and row.label == label: selectedNavIndex = i
+    proc has(label: string): bool = nav.anyIt(it.kind == nkFeed and it.label == label)
+    select "Beta"
+    keys ":ren Gamma Ray"; appChar(13)                        # no feed "Gamma": the whole text is the new name
+    check has("Gamma Ray") and not has("Beta")
+    keys ":ren gamma ray Beta"; appChar(13)                   # old name given, case ignored
+    check has("Beta") and not has("Gamma Ray") and "renamed" in statusMessage
+    keys ":ren Alpha Apfel"; appChar(13)
+    check has("Apfel") and not has("Alpha")
+    keys ":ren Apfel Alpha"; appChar(13)
+    check has("Alpha")
+    selectedNavIndex = 0                                      # ALL: nothing to rename
+    keys ":ren Zeta"; appChar(13)
+    check "select a feed" in statusMessage and not has("Zeta")
+    keys ":ren"; appChar(13)
+    check "usage" in statusMessage
+
+  test "Tab completes a feed name in :ren":
+    keys ":ren Alp"; appChar(9)
+    check commandText == "ren Alpha"
+    appChar(27)
+
+  test ":del <name> asks about that feed":
+    keys ":del beta"; appChar(13)
+    check deleting.kind == nkFeed and deleting.label == "Beta"
+    keys "n"
+    keys ":del nope"; appChar(13)
+    check statusMessage == "no feed named nope"
+
+  test "marking read keeps the counts equal to a full reload":
+    selectedNavIndex = 0
+    rebuildView(0)
+    let before = nav.mapIt(it.unread)
+    markRead(0, true)
+    let incremental = (nav.mapIt(it.unread), feedList.mapIt(it.unread), folderList.mapIt(it.unread))
+    check incremental[0] != before
+    reloadCounts()
+    check incremental == (nav.mapIt(it.unread), feedList.mapIt(it.unread), folderList.mapIt(it.unread))
+    markRead(0, false)
+    check nav.mapIt(it.unread) == before
+
+  test ":stats needs a feed":
+    selectedNavIndex = 0
+    keys ":stats"; appChar(13)
+    check statusMessage == "select a feed first"
+    keys ":stats nope"; appChar(13)
+    check statusMessage == "no feed named nope"
 
   test ":fulltext reports and switches the page text":
     keys ":fulltext"; appChar(13)

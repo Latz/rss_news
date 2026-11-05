@@ -1,5 +1,6 @@
 ## Vim-style key prefixes (counts, `gg`) and `:` command lines, without any GUI, so they can be tested.
 import std/strutils
+from std/unicode import runeLen
 
 type
   Pending* = object      ## what was typed before the key that acts
@@ -32,6 +33,17 @@ proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   if words.len == 0: return
   result.name = words[0].toLowerAscii()
   result.args = words[1 .. ^1]
+
+proc suggestion*(line: string, titles: openArray[string]): string =
+  ## ":ren Alp" / ":del Alp" / ":stats Alp" -> the rest of the first title that starts with the typed name (case ignored), from 3 letters on; "" if none.
+  let text = line.strip(leading = true, chars = Whitespace + {':'})
+  let space = text.find(' ')
+  if space < 0 or text[0 ..< space].toLowerAscii notin ["ren", "del", "stats"]: return
+  let part = text[space + 1 .. ^1].strip(leading = true)
+  if part.runeLen < 3: return
+  for title in titles:
+    if title.len > part.len and (title[part.len].ord and 0xC0) != 0x80 and cmpIgnoreCase(title[0 ..< part.len], part) == 0:
+      return title[part.len .. ^1]
 
 proc onOff*(arg: string): int =
   ## "on" / "off" -> 1 / 0, anything else -1.

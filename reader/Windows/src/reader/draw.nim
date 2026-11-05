@@ -1,5 +1,5 @@
 ## One frame: top strip, SOURCES, STORIES, READ, status line, help box.
-import std/[strutils, times, tables, math]
+import std/[strutils, times, tables, math, sequtils]
 from std/unicode import runeLen
 import queries, grid
 import ../../../../SignalGrid/Windows/src/gfx
@@ -228,7 +228,8 @@ const HelpLines = [
   "  R                refresh       + -  font size     ,  settings",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
-  "  :add <url|website> [folder]   :del   :folder <name>   :import <file.opml>",
+  "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :stats [<name>]   :import <file.opml>",
+  "  Tab completes a feed name after :ren / :del / :stats (shown dimmed from 3 letters on)",
   "  :font [name] N   :fulltext on|off   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
@@ -288,6 +289,8 @@ proc drawStatus*(y, width: float32) =
     fillRect(x + cw * float32(query.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mCmd:
     text(x, y, ":" & commandText, colorBright)
+    let rest = suggestion(commandText, feedTitles)
+    if rest.len > 0: text(x + cw * float32(commandText.runeLen + 1), y, rest, lerp(colorBright, colorBackground, 0.45))
     fillRect(x + cw * float32(commandText.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mNormal:
     if seekBusy():

@@ -80,6 +80,7 @@ proc reloadCounts*() =
   ## The first call (nav still empty) selects the row of the last exit.
   let keep = if selectedNavIndex < nav.len: (nav[selectedNavIndex].kind, nav[selectedNavIndex].id) else: parseSourceKey(lastSource)
   feedList = database.feedInfos(nowUnix())
+  feedTitles = feedList.mapIt(it.title)
   if rankFeeds and rankSnap.len == 0: snapRanks()
   folderList = database.folderInfos(feedList)
   starred = starredCount()
@@ -168,7 +169,7 @@ proc rebuildView*(keep = currentId()) =
   let row = nav[selectedNavIndex]
   let searching = query.strip().len > 0
   let key = $row.kind & "|" & $row.id & "|" & query & "|" & $unreadOnly
-  let old = view
+  let old = if unreadOnly and not searching: view else: @[]   # only keepReadRows needs it; the copy is deep
   view = if searching: database.storiesByIds(database.searchStories(query, 300))
          else: database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
                           starredOnly = row.kind == nkStar, folderId = (if row.kind == nkFolder: row.id else: 0))
@@ -213,11 +214,36 @@ proc headerCol*(px: float32): SortCol =
   let pixelColumn = px / cw
   if pixelColumn < 3: scNone elif pixelColumn < 9: scAge elif showSource() and pixelColumn < 21: scSource else: scTitle
 
+proc shiftUnread(feedId: int64, delta: int) =
+  ## One story of the feed was marked read / unread: the counts follow without reloading every feed (reloadCounts takes
+  ## ~30 ms with 5000 feeds). Feed, the folders above it and ALL, in feedList / folderList and in the nav rows.
+  var folderId = 0'i64
+  var crossesZero = false   # with hideEmpty a row appears / vanishes there: the full reload decides which
+  for feed in feedList.mitems:
+    if feed.id == feedId:
+      feed.unread += delta
+      crossesZero = crossesZero or feed.unread <= 0 or feed.unread == delta
+      folderId = feed.folderId
+  var chain: seq[int64]   # `steps`: a damaged parent loop cannot hang this
+  for step in 0 .. folderList.len:
+    if folderId == 0: break
+    chain.add folderId
+    var parent = 0'i64
+    for folder in folderList.mitems:
+      if folder.id == folderId:
+        folder.unread += delta
+        crossesZero = crossesZero or folder.unread <= 0 or folder.unread == delta
+        parent = folder.parent
+    folderId = parent
+  for row in nav.mitems:
+    if row.kind == nkAll or (row.kind == nkFeed and row.id == feedId) or (row.kind == nkFolder and row.id in chain): row.unread += delta
+  if crossesZero and hideEmpty: reloadCounts()
+
 proc markRead*(storyIndex: int, isRead: bool) =
   if storyIndex notin 0 ..< view.len or view[storyIndex].read == isRead: return
   database.setRead(view[storyIndex].id, isRead)
   view[storyIndex].read = isRead
-  reloadCounts()
+  shiftUnread(view[storyIndex].feedId, if isRead: -1 else: 1)
 
 proc setFocus*(pane: Pane) =
   ## Leaving the headlines column: the selected headline counts as read now, the headlines `r` marked read go.

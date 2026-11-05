@@ -37,6 +37,7 @@ type
     keepDrawing: bool            # a text field is active: keep drawing for the caret blink
     ticking*: bool               # the owner waits for something (e.g. a poll): draw every timer tick without input
     closing: bool
+    closeOnDeactivate*: bool     # a menu-like popup: any click elsewhere closes it
     resizable: bool
     minWidth, minHeight: int32
     titleButtons: int32          # extra buttons left of the close button: their area is no drag area
@@ -185,6 +186,10 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
       let info = cast[ptr MINMAXINFO](lParam)
       info.ptMinTrackSize = POINT(x: dialog.minWidth, y: dialog.minHeight)
     result = 0
+  of WM_ACTIVATE:
+    if dialog != nil and dialog.closeOnDeactivate and LOWORD(wParam) == WA_INACTIVE:
+      discard DestroyWindow(hwnd)   # no refocus of the owner: the window that took the focus keeps it
+    result = 0
   of WM_CLOSE:
     if dialog != nil: closeNow(dialog)
     result = 0
@@ -203,7 +208,8 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
     result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
 proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32, blocksOwner: bool,
-                      draw: proc (dialog: GlassDialog), onClosed: proc () = nil): GlassDialog =
+                      draw: proc (dialog: GlassDialog), onClosed: proc () = nil,
+                      atX = int32.low, atY = 0'i32): GlassDialog =
   ## Opens the dialog centred horizontally on `owner`, `offsetY` below its top edge. `draw` runs for every
   ## frame. Closing (title-bar button, Escape) just destroys the window; the caller's OK / Cancel buttons
   ## call `requestClose` after doing their work.
@@ -218,6 +224,7 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
   else: discard GetWindowRect(owner, addr ownerRect)
   var x = ownerRect.left + ((ownerRect.right - ownerRect.left) - width) div 2
   var y = ownerRect.top + offsetY
+  if atX != int32.low: x = atX; y = atY   # screen position given (popup menus)
   # keep the whole dialog on the owner's monitor (work area: without the taskbar)
   var area: RECT
   if workAreaOf(owner, area):

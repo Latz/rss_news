@@ -9,6 +9,13 @@ from ../../../../SignalGrid/common/src/types import fit, wrap
 import win
 import state, model
 
+proc cachedPage(id: int64): tuple[found: bool, text: string, links: seq[string]] =
+  ## The cached page text. Found = false for a text cached before link addresses were stored (it has link marks but no
+  ## addresses): it is fetched again, else its links cannot be opened.
+  let cached = database.cachedText(id)
+  let links = database.cachedLinks(id)
+  (cached.found and not (LinkOn in cached.text and links.len == 0), cached.text, links)
+
 proc queuePage*(storyIndex, priority: int) =
   ## Loads a story's page in the background, so its text is ready when it is shown.
   if storyIndex notin 0 ..< view.len: return
@@ -16,7 +23,7 @@ proc queuePage*(storyIndex, priority: int) =
   if id in requested:
     queueText(hwnd, id, "", priority, onlyRaise = true)   # now selected / ahead: overtakes queued pages
     return
-  if database.cachedText(id).found: return
+  if cachedPage(id).found: return
   let storyContent = database.storyBody(id)
   if storyContent.url.len == 0 or not wantsPage(storyContent.text): return
   if storyIndex != selectedStoryIndex and storyContent.text.len >= FeedFullChars: return   # long feed text: its page (for the paragraphs) only once selected
@@ -34,9 +41,9 @@ proc syncRead*() =
   readFirstVisibleLine = 0
   readKey = ""
   body = database.storyBody(readFor)
-  let cached = database.cachedText(readFor)
+  let cached = cachedPage(readFor)
   full = cached.text
-  loadedPageLinks = database.cachedLinks(readFor)
+  loadedPageLinks = cached.links
   loading = not cached.found and body.url.len > 0 and wantsPage(body.text)
   for offset in 0 .. Prefetch: queuePage(selectedStoryIndex + offset, ReadingPriority + offset)
   if showRead and picked: markRead(selectedStoryIndex, true)
@@ -211,7 +218,9 @@ proc styledText*(x, y: float32, line: string, color: Color, bold = false) =
 proc buildReadLines*(cols: int) =
   readWrapped.setLen 0
   proc push(key, value: string, lineColor: Color, bold = false) = readWrapped.add RLine(key: key, text: value, color: lineColor, bold: bold)
-  for line in wrap(body.title, cols): push("", line, colorBright, true)
+  for line in wrap(body.title, cols):
+    push("", line, colorBright, true)
+    readWrapped[^1].isTitle = true
   push("", "", colorText)
   let age = max(0'i64, nowUnix() - readRow.published)
   if body.author.len > 0: push("BY", body.author, colorText)

@@ -137,3 +137,27 @@ suite "story filters":
     check db.storyImageUrl(ids[0]) == "https://i.example/p.jpg"
     check db.storyImageUrl(ids[1]) == "" and db.storyImageUrl(99999) == ""
     check db.storiesByIds([ids[2], ids[0]]).mapIt(it.id) == @[ids[2], ids[0]]
+
+suite "queries: feed stats":
+  let path = getTempDir() / ("reader_stats_" & $getCurrentProcessId() & ".db")
+  defer:
+    for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
+  let db = openStore(path)
+  defer: close(db)
+  let feed = db.addFeed("https://s.example/rss", "Stats")
+  let empty = db.addFeed("https://e.example/rss", "Empty")
+  let now = 100 * 86400'i64
+  for (guid, published, read, starred) in [("1", now - 86400, 0, 0), ("2", now - 10 * 86400, 1, 1), ("3", now - 50 * 86400, 1, 0)]:
+    db.exec("INSERT INTO story (feed_id, guid_key, title, published, read, starred) VALUES (" & $feed & ", '" & guid &
+            "', 't', " & $published & ", " & $read & ", " & $starred & ")")
+
+  test "counts, date range and the last 7 / 30 days":
+    let stats = db.feedStats(feed, now)
+    check stats.total == 3 and stats.unread == 1 and stats.read == 2 and stats.starred == 1
+    check stats.last7 == 1 and stats.last30 == 2
+    check stats.oldest == now - 50 * 86400 and stats.newest == now - 86400
+    check stats.url == "https://s.example/rss"
+
+  test "a feed without stories gives zeros":
+    let stats = db.feedStats(empty, now)
+    check stats.total == 0 and stats.last30 == 0 and stats.oldest == 0 and stats.url == "https://e.example/rss"

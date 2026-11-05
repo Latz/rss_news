@@ -75,12 +75,18 @@ proc mouseMessage(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPA
   of WM_LBUTTONUP:
     ReleaseCapture()
     appMouseUp()
+  of WM_RBUTTONUP:
+    var screenPoint = POINT(x: int32(lowWord(lParam)), y: int32(highWord(lParam)))
+    ClientToScreen(windowHandle, addr screenPoint)
+    appRightClick(lowWord(lParam), highWord(lParam), screenPoint.x, screenPoint.y)
   of WM_SETCURSOR:
     var point: POINT
     GetCursorPos(addr point)
     ScreenToClient(windowHandle, addr point)
-    if (lParam and 0xFFFF) != HTCLIENT or not appOverBorder(point.x.float32): return (false, 0.LRESULT)
-    SetCursor(LoadCursor(0, IDC_SIZEWE))
+    if (lParam and 0xFFFF) != HTCLIENT: return (false, 0.LRESULT)
+    if appOverBorder(point.x.float32): SetCursor(LoadCursor(0, IDC_SIZEWE))
+    elif appOverTitle(point.x.float32, point.y.float32): SetCursor(LoadCursor(0, IDC_HAND))
+    else: return (false, 0.LRESULT)
     result.returnValue = 1
   else: result.handled = false
 
