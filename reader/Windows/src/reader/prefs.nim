@@ -65,25 +65,25 @@ proc fromJson*(root: JsonNode): Prefs =
   result.daemon.token = unprotectSecret(root{"daemonToken"}.getStr)
   result.daemon.insecure = root{"daemonInsecure"}.getBool
 
-proc intoJson*(root: JsonNode, p: Prefs) =
-  root["font"] = %p.font
-  root["fontSize"] = %p.fontPt
-  root["pageText"] = %p.pageText
-  root["wrapHeadlines"] = %p.wrapHeadlines
-  root["feedBars"] = %p.feedBars
-  root["rankFeeds"] = %p.rankFeeds
-  root["navCols"] = %p.navCols
-  root["readPct"] = %p.readPct
-  root["fetchWorkers"] = %p.fetchWorkers
-  root["blindSearch"] = %p.blindSearch
-  root["theme"] = %p.theme
-  root["sort"] = %p.sort
-  root["lastSource"] = %p.lastSource
-  root["collapsed"] = %p.collapsed
-  root["feedDaemon"] = %["auto", "never", "remote"][ord(p.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
-  root["daemonUrl"] = %normalizeDaemonUrl(p.daemon.url)
-  root["daemonToken"] = %protectSecret(p.daemon.token)
-  root["daemonInsecure"] = %p.daemon.insecure
+proc intoJson*(root: JsonNode, prefs: Prefs) =
+  root["font"] = %prefs.font
+  root["fontSize"] = %prefs.fontPt
+  root["pageText"] = %prefs.pageText
+  root["wrapHeadlines"] = %prefs.wrapHeadlines
+  root["feedBars"] = %prefs.feedBars
+  root["rankFeeds"] = %prefs.rankFeeds
+  root["navCols"] = %prefs.navCols
+  root["readPct"] = %prefs.readPct
+  root["fetchWorkers"] = %prefs.fetchWorkers
+  root["blindSearch"] = %prefs.blindSearch
+  root["theme"] = %prefs.theme
+  root["sort"] = %prefs.sort
+  root["lastSource"] = %prefs.lastSource
+  root["collapsed"] = %prefs.collapsed
+  root["feedDaemon"] = %["auto", "never", "remote"][ord(prefs.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
+  root["daemonUrl"] = %normalizeDaemonUrl(prefs.daemon.url)
+  root["daemonToken"] = %protectSecret(prefs.daemon.token)
+  root["daemonInsecure"] = %prefs.daemon.insecure
 
 proc parsePrefs*(text: string): tuple[ok: bool, prefs: Prefs] =
   ## ok = false: not a JSON object (the caller keeps what it has).
@@ -92,8 +92,8 @@ proc parsePrefs*(text: string): tuple[ok: bool, prefs: Prefs] =
     if root.kind == JObject: result = (true, fromJson(root))
   except CatchableError: discard
 
-proc writePrefs*(path: string, p: Prefs): string =
-  ## Merges `p` into the file (unknown keys stay; a file that is not a JSON object is replaced, a copy kept as .bad), writes it only when the
+proc writePrefs*(path: string, prefs: Prefs): string =
+  ## Merges `prefs` into the file (unknown keys stay; a file that is not a JSON object is replaced, a copy kept as .bad), writes it only when the
   ## text changes, and returns the text now in the file.
   var root = newJObject()
   if fileExists(path):
@@ -104,7 +104,7 @@ proc writePrefs*(path: string, p: Prefs): string =
     except CatchableError:
       try: copyFile(path, path & ".bad")             # a file with a typo is replaced, but not lost
       except CatchableError: discard
-  root.intoJson(p)
+  root.intoJson(prefs)
   result = root.pretty() & "\n"
   let current = try: readFile(path) except CatchableError: ""
   if result != current: writeFileAtomic(path, result)

@@ -34,8 +34,8 @@ const Palettes* = [
 ]
 
 static:
-  for i, (name, _) in Palettes: doAssert name == Themes[i], "theme names differ from reader2's Themes: " & name
+  for themeIndex, (name, _) in Palettes: doAssert name == Themes[themeIndex], "theme names differ from reader2's Themes: " & name
 
 proc palette*(name: string): tuple[ok: bool, p: Palette] =
-  for (n, p) in Palettes:
-    if n == name: return (true, p)
+  for (candidateName, candidate) in Palettes:
+    if candidateName == name: return (true, candidate)

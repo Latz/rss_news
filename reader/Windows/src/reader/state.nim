@@ -42,39 +42,39 @@ type
     bold*: bool
 
 var                              # set by applyTheme
-  pal*: Palette
-  cBg*, cPanel*, cBar*, cRow*, cLine*, cText*, cBright*, cDim*, cDimmer*, cAccent*, cStripe*, cHover*, cSel*, cSelDim*: Color
-  cHot*, cGood*, cBad*, cWarn*, cStar*: Color
+  activePalette*: Palette
+  colorBackground*, colorPanel*, colorBar*, colorRow*, colorLine*, colorText*, colorBright*, colorDim*, colorDimmer*, colorAccent*, colorStripe*, colorHover*, colorSelected*, colorSelectedDim*: Color
+  colorHot*, colorGood*, colorBad*, colorWarn*, colorStar*: Color
 
 proc applyTheme*(name: string): bool =
   ## Sets the colours of theme `name`; false (nothing changed) for an unknown name.
-  let (ok, p) = palette(name)
+  let (ok, themePalette) = palette(name)
   if not ok: return false
-  pal = p
-  cBg = col(p.bg); cPanel = col(p.panel); cBar = col(p.bar); cRow = col(p.row); cLine = col(p.line)
-  cText = col(p.text); cBright = col(p.bright); cDim = col(p.dim); cDimmer = col(p.dimmer); cAccent = col(p.accent)
-  cStripe = col(p.stripe); cHover = col(p.hover); cSel = col(p.sel); cSelDim = col(p.selDim)
-  cHot = col(p.hot); cGood = col(p.good); cBad = col(p.bad); cWarn = col(p.warn); cStar = col(p.star)
+  activePalette = themePalette
+  colorBackground = col(themePalette.bg); colorPanel = col(themePalette.panel); colorBar = col(themePalette.bar); colorRow = col(themePalette.row); colorLine = col(themePalette.line)
+  colorText = col(themePalette.text); colorBright = col(themePalette.bright); colorDim = col(themePalette.dim); colorDimmer = col(themePalette.dimmer); colorAccent = col(themePalette.accent)
+  colorStripe = col(themePalette.stripe); colorHover = col(themePalette.hover); colorSelected = col(themePalette.sel); colorSelectedDim = col(themePalette.selDim)
+  colorHot = col(themePalette.hot); colorGood = col(themePalette.good); colorBad = col(themePalette.bad); colorWarn = col(themePalette.warn); colorStar = col(themePalette.star)
   true
 
 discard applyTheme(Themes[0])
 
 var
-  db*: PDb
+  database*: PDb
   workDir*, stateFile*: string
   prefsPath*, feedsPath*: string  # settings.json and feeds.json in workDir
   prefsSeen*, feedsSeen* = ""        # their text as last written or read here: a file event with this text is our own
   feedList*: seq[FeedInfo]
   folderList*: seq[FolderInfo]
   nav*: seq[NavRow]
-  navSel*, navTop*, selPos*, topPos* = 0
+  selectedNavIndex*, firstVisibleNavIndex*, selectedStoryIndex*, firstVisibleStoryIndex* = 0
   view*: seq[StoryRow]
   viewKey* = ""                   # source, search and filter `view` was built for (rebuildView keeps read rows while it stays)
   starred* = 0
   collapsed*: HashSet[int64]      # folder ids closed in SOURCES (`z`, `Z`), kept in settings.json
   focus* = pStories
   mode* = mNormal
-  query*, cmdBuf*, msg* = ""
+  query*, commandText*, statusMessage* = ""
   showHelp* = false
   unreadOnly* = true             # `u`: hide read headlines
   hideEmpty* = true              # `e`: hide feeds without unread headlines and folders without unread feeds
@@ -83,18 +83,18 @@ var
   sortRev* = false
   pending*: Pending
   heatMap*: Heat
-  gspark*: array[grid.Hours, int]
+  storiesPerHour*: array[grid.Hours, int]
   lastMinute* = -1'i64
   # READ pane
   readFor* = 0'i64                # story shown, 0 = none
   readRow*: StoryRow
   body*: StoryBody
   full* = ""                       # page text from the text loader / cache
-  fullLinks*: seq[string]          # the address of each link mark in `full` ("" = none)
+  loadedPageLinks*: seq[string]          # the address of each link mark in `full` ("" = none)
   loading* = false
   readWrapped*: seq[RLine]
   readKey* = ""                    # what readWrapped were built for
-  readTop* = 0
+  readFirstVisibleLine* = 0
   requested*: HashSet[int64]      # story ids queued for the text loader
   picked* = false                 # the user moved to a story: shown in READ, it counts as read (not the automatic first one)
   # fetching
@@ -126,11 +126,11 @@ var
   fontPt* = DefaultPt
   dpiScale* = 1'f32
   # layout of the last frame (mouse)
-  lyW*, lyNavW*, lyCenX*, lyCenW*, lyReadX*, lyY0*, lyListY*: float32
-  lyListRows*, lyNavRows*, lyReadRows* = 0
-  lyListH*: float32               # height of the story rows area
+  layoutWidth*, layoutNavWidth*, layoutStoriesX*, layoutStoriesWidth*, layoutReadX*, layoutTopY*, layoutListY*: float32
+  layoutListRows*, layoutNavRows*, layoutReadRows* = 0
+  layoutListHeight*: float32               # height of the story rows area
   listFree*, navFree*: bool       # scrolled with the wheel: the list stays where it is until the selection moves
-  lyTitleRoom* = 0                # headline width in characters (decides one or two lines when wrapping)
+  layoutTitleChars* = 0                # headline width in characters (decides one or two lines when wrapping)
   hoverRow* = -1
   deleting*: NavRow               # :del waits for `y`: the feed or folder to delete (kind nkAll = nothing asked)
   picker*: seq[FoundFeed]         # :add found several feeds on a site: the choice (empty = closed)
@@ -153,25 +153,25 @@ proc ageStr*(seconds: int64): string =
     $(halves div 2) & (if halves mod 2 == 1: ".5y" else: "y")
 
 proc ageHeat*(age: int64): Color =
-  const at = [0'i64, 900, 3600, 21600, 86400, 259200]
-  let stops = [(at[0], pal.heat[0]), (at[1], pal.heat[1]), (at[2], pal.heat[2]), (at[3], pal.heat[3]), (at[4], pal.heat[4]), (at[5], pal.heat[5])]
-  if age >= stops[^1][0]: return col(stops[^1][1])
-  for i in 1 ..< stops.len:
-    if age < stops[i][0]:
-      let t = float32(age - stops[i - 1][0]) / float32(stops[i][0] - stops[i - 1][0])
-      return lerp(col(stops[i - 1][1]), col(stops[i][1]), t)
-  col(stops[^1][1])
+  const stopAges = [0'i64, 900, 3600, 21600, 86400, 259200]
+  let colorStops = [(stopAges[0], activePalette.heat[0]), (stopAges[1], activePalette.heat[1]), (stopAges[2], activePalette.heat[2]), (stopAges[3], activePalette.heat[3]), (stopAges[4], activePalette.heat[4]), (stopAges[5], activePalette.heat[5])]
+  if age >= colorStops[^1][0]: return col(colorStops[^1][1])
+  for stopIndex in 1 ..< colorStops.len:
+    if age < colorStops[stopIndex][0]:
+      let blend = float32(age - colorStops[stopIndex - 1][0]) / float32(colorStops[stopIndex][0] - colorStops[stopIndex - 1][0])
+      return lerp(col(colorStops[stopIndex - 1][1]), col(colorStops[stopIndex][1]), blend)
+  col(colorStops[^1][1])
 
 proc feedColor*(name: string): Color =
   ## A stable colour per feed name (SignalGrid's hsl(hash, 0.55, 0.68); lightness 0.40 on a light theme).
   var hash = 14695981039346656037'u64
-  for c in name: hash = (hash xor c.uint64) * 1099511628211'u64
-  let h = float32(hash mod 360)
-  let l = if pal.dark: 0.68'f32 else: 0.40'f32
-  proc f(n: float32): float32 =
-    let k = (n + h / 30) mod 12
-    l - 0.55 * min(l, 1 - l) * max(-1'f32, min(min(k - 3, 9 - k), 1'f32))
-  Color(r: f(0), g: f(8), b: f(4), a: 1)
+  for character in name: hash = (hash xor character.uint64) * 1099511628211'u64
+  let hue = float32(hash mod 360)
+  let lightness = if activePalette.dark: 0.68'f32 else: 0.40'f32
+  proc channel(offset: float32): float32 =
+    let hueStep = (offset + hue / 30) mod 12
+    lightness - 0.55 * min(lightness, 1 - lightness) * max(-1'f32, min(min(hueStep - 3, 9 - hueStep), 1'f32))
+  Color(r: channel(0), g: channel(8), b: channel(4), a: 1)
 
 proc wantsPage*(feedText: string): bool = pageText and (feedText.len < FeedFullChars or '\n' notin feedText)   # a long feed text without paragraphs: the page has them
 
@@ -180,47 +180,47 @@ const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # set
 proc savePrefs*() =
   try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
-  except CatchableError as e: msg = "settings not saved: " & e.msg
+  except CatchableError as e: statusMessage = "settings not saved: " & e.msg
 
 proc loadPrefs*() =
-  let (p, text) = readPrefs(prefsPath, workDir)
+  let (loaded, text) = readPrefs(prefsPath, workDir)
   prefsSeen = text
-  fontName = p.font
-  fontPt = p.fontPt
-  pageText = p.pageText
-  wrapHeadlines = p.wrapHeadlines
-  feedBars = p.feedBars
-  rankFeeds = p.rankFeeds
-  navCols = p.navCols
-  readPct = p.readPct
-  fetchWorkers = p.fetchWorkers
-  blindSearch = p.blindSearch
-  themeName = p.theme
+  fontName = loaded.font
+  fontPt = loaded.fontPt
+  pageText = loaded.pageText
+  wrapHeadlines = loaded.wrapHeadlines
+  feedBars = loaded.feedBars
+  rankFeeds = loaded.rankFeeds
+  navCols = loaded.navCols
+  readPct = loaded.readPct
+  fetchWorkers = loaded.fetchWorkers
+  blindSearch = loaded.blindSearch
+  themeName = loaded.theme
   discard applyTheme(themeName)
-  lastSource = p.lastSource
-  collapsed = toHashSet(p.collapsed)
-  sortRev = p.sort.startsWith("-")
+  lastSource = loaded.lastSource
+  collapsed = toHashSet(loaded.collapsed)
+  sortRev = loaded.sort.startsWith("-")
   sortCol = scNone
-  for c in SortCol:
-    if SortNames[c] == p.sort.strip(chars = {'-'}, trailing = false): sortCol = c
+  for column in SortCol:
+    if SortNames[column] == loaded.sort.strip(chars = {'-'}, trailing = false): sortCol = column
   if sortCol == scNone: sortRev = false
-  daemon = p.daemon
+  daemon = loaded.daemon
 
 proc writeFeedsFile*() =
   ## The subscriptions after a change made here. The watcher sees the write and finds the text it knows.
   try:
-    let text = db.feedsToJson()
+    let text = database.feedsToJson()
     if text != feedsSeen:
       writeFileAtomic(feedsPath, text)
       feedsSeen = text
-  except CatchableError as e: msg = "feeds.json not saved: " & e.msg
+  except CatchableError as e: statusMessage = "feeds.json not saved: " & e.msg
 
 proc setTheme*(name: string): bool {.discardable.} =
   ## Switches to theme `name` at runtime (colours, title bar, repaint); false for an unknown name.
   if not applyTheme(name): return false
   themeName = name
   readKey = ""                       # the READ lines carry their colours
-  titleBar(pal.dark, pal.bg)
+  titleBar(activePalette.dark, activePalette.bg)
   invalidate()
   true
 

@@ -100,14 +100,14 @@ proc wipe(root: string) =
 proc seed(root, feedUrl: string, stories: int) =
   wipe(root)
   createDir(root / "reader")
-  let db = openStore(root / "reader" / "reader.db")
-  defer: close(db)
-  let feed = db.addFeed(feedUrl, "Local")
-  db.exec("BEGIN")
+  let database = openStore(root / "reader" / "reader.db")
+  defer: close(database)
+  let feed = database.addFeed(feedUrl, "Local")
+  database.exec("BEGIN")
   for i in 1 .. stories:
-    db.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feed & ", 'g" & $i &
+    database.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feed & ", 'g" & $i &
             "', 'story " & $i & "', " & $(1000 + i) & ", 'text " & $i & "')")
-  db.exec("COMMIT")
+  database.exec("COMMIT")
   saveDaemonSettings(root / "reader", DaemonSettings(setting: dsNever))
 
 type App = tuple[p: Process, h: HWND]
@@ -136,9 +136,9 @@ proc quitApp(app: App) =
   check app.p.waitForExit(45_000) == 0         # ... the process may linger while a fetch is in flight (feed timeout: 20 s)
 
 proc countStories(root: string): int =
-  let db = openStore(root / "reader" / "reader.db")
-  defer: close(db)
-  let st = db.prepare("SELECT count(*) FROM story")
+  let database = openStore(root / "reader" / "reader.db")
+  defer: close(database)
+  let st = database.prepare("SELECT count(*) FROM story")
   defer: finalize(st)
   discard st.step()
   int(st.colInt(0))
@@ -191,10 +191,10 @@ suite "smoke":
     sleep(300)
     check app.p.running
     quitApp(app)
-    let db = openStore(root / "reader" / "reader.db")
-    defer: close(db)
-    check db.feedInfos()[0].unread < 40          # the stories it showed count as read
-    check db.stories(starredOnly = true).len == 1
+    let database = openStore(root / "reader" / "reader.db")
+    defer: close(database)
+    check database.feedInfos()[0].unread < 40          # the stories it showed count as read
+    check database.stories(starredOnly = true).len == 1
 
   test "draws something: the window is not blank":
     seed(root, Closed, 40)
@@ -274,9 +274,9 @@ suite "smoke":
     proc readJson(path: string): JsonNode =
       try: parseJson(readFile(path)) except CatchableError: newJObject()
     proc feedCount(): int =
-      let db = openStore(root / "reader" / "reader.db")
-      defer: close(db)
-      db.feedInfos().len
+      let database = openStore(root / "reader" / "reader.db")
+      defer: close(database)
+      database.feedInfos().len
     # at start: both files are written, the old settings.txt (daemon "never") is taken over
     check waitFor("files at start", proc (): bool = fileExists(feedsFile) and fileExists(prefsFile))
     check readJson(prefsFile){"feedDaemon"}.getStr == "never"

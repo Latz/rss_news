@@ -6,45 +6,45 @@ import queries
 import win, cmdline
 import state, model, readtext, fetching, commands
 
-proc readMax*(): int = max(0, readWrapped.len - lyReadRows)
+proc readMax*(): int = max(0, readWrapped.len - layoutReadRows)
 
-proc selectStory*(p: int, mouse = false) =
+proc selectStory*(storyIndex: int, mouse = false) =
   ## Selecting another headline leaves the current one: that counts as read. A click on a headline is one use of its feed.
-  let n = clamp(p, 0, view.high)
-  if n != selPos:
+  let newIndex = clamp(storyIndex, 0, view.high)
+  if newIndex != selectedStoryIndex:
     creditDwell()
-    markRead(selPos, true)
-  let again = mouse and selMouse and n == selPos   # second click of a double click: counted already
-  selPos = n
+    markRead(selectedStoryIndex, true)
+  let again = mouse and selMouse and newIndex == selectedStoryIndex   # second click of a double click: counted already
+  selectedStoryIndex = newIndex
   selSince = epochTime()
   selMouse = mouse
-  if mouse and not again and selPos < view.len: db.bumpRank(view[selPos].feedId, nowUnix())
+  if mouse and not again and selectedStoryIndex < view.len: database.bumpRank(view[selectedStoryIndex].feedId, nowUnix())
   picked = true
   ensureVisible()
 
 proc stepFeed*(delta: int) =
   ## Another SOURCES row: its stories, from the top.
-  let n = clamp(navSel + delta, 0, nav.high)
-  if n != navSel:
-    navSel = n
+  let newIndex = clamp(selectedNavIndex + delta, 0, nav.high)
+  if newIndex != selectedNavIndex:
+    selectedNavIndex = newIndex
     ensureNavVisible()
     query = ""
     rebuildView(0)
-    topPos = 0
+    firstVisibleStoryIndex = 0
 
 proc moveSel*(delta: int) =
   case focus
   of pSources: stepFeed(delta)
   of pStories:
-    if view.len > 0: selectStory(selPos + delta)
-  of pRead: readTop = clamp(readTop + delta, 0, readMax())
+    if view.len > 0: selectStory(selectedStoryIndex + delta)
+  of pRead: readFirstVisibleLine = clamp(readFirstVisibleLine + delta, 0, readMax())
 
-proc gotoSel*(p: int) =
+proc gotoSel*(position: int) =
   case focus
-  of pSources: moveSel(p - navSel)
+  of pSources: moveSel(position - selectedNavIndex)
   of pStories:
-    if view.len > 0: selectStory(p)
-  of pRead: readTop = clamp(p, 0, readMax())
+    if view.len > 0: selectStory(position)
+  of pRead: readFirstVisibleLine = clamp(position, 0, readMax())
 
 proc lastIndex*(): int =
   case focus
@@ -54,25 +54,25 @@ proc lastIndex*(): int =
 
 proc pageRows*(): int =
   case focus
-  of pSources: max(1, lyNavRows - 1)
+  of pSources: max(1, layoutNavRows - 1)
   of pStories: listRows() - 1
-  of pRead: max(1, lyReadRows - 2)
+  of pRead: max(1, layoutReadRows - 2)
 
-proc maxPane*(): Pane = (if showRead and lyReadRows > 0: pRead else: pStories)
+proc maxPane*(): Pane = (if showRead and layoutReadRows > 0: pRead else: pStories)
 
 proc nextUnread*(dir: int) =
-  var i = selPos + dir
-  while i >= 0 and i < view.len:
-    if not view[i].read:
-      selectStory(i)
+  var index = selectedStoryIndex + dir
+  while index >= 0 and index < view.len:
+    if not view[index].read:
+      selectStory(index)
       return
-    i += dir
-  msg = "no more unread"
+    index += dir
+  statusMessage = "no more unread"
 
 proc openSel*() =
-  if selPos < view.len:
-    openUrl(db.storyBody(view[selPos].id).url)
-    markRead(selPos, true)
+  if selectedStoryIndex < view.len:
+    openUrl(database.storyBody(view[selectedStoryIndex].id).url)
+    markRead(selectedStoryIndex, true)
 
 proc focusStep*(delta: int) = setFocus(Pane(clamp(ord(focus) + delta, 0, ord(maxPane()))))
 
@@ -82,18 +82,18 @@ proc toggleFold*(all = false) =
   if all:
     if collapsed.len > 0: collapsed.clear()
     else:
-      for f in folderList: collapsed.incl f.id
+      for folder in folderList: collapsed.incl folder.id
   else:
-    let row = nav[navSel]
+    let row = nav[selectedNavIndex]
     let id = if row.kind == nkFolder: row.id elif row.kind == nkFeed: row.folderId else: 0'i64
     if id == 0: return
     if id in collapsed: collapsed.excl id else: collapsed.incl id
-    for i, r in nav:
-      if r.kind == nkFolder and r.id == id: navSel = i
+    for rowIndex, navRow in nav:
+      if navRow.kind == nkFolder and navRow.id == id: selectedNavIndex = rowIndex
   reloadCounts()
   ensureNavVisible()
   rebuildView(0)
-  topPos = 0
+  firstVisibleStoryIndex = 0
   savePrefs()
 
 proc fontStep*(delta: int) =
@@ -102,16 +102,16 @@ proc fontStep*(delta: int) =
   savePrefs()
 
 proc toggleRead*() =
-  if selPos < view.len: markRead(selPos, not view[selPos].read)
+  if selectedStoryIndex < view.len: markRead(selectedStoryIndex, not view[selectedStoryIndex].read)
 
 proc toggleStar*() =
-  if selPos < view.len:
-    db.toggleStar(view[selPos].id)
-    view[selPos].starred = not view[selPos].starred
+  if selectedStoryIndex < view.len:
+    database.toggleStar(view[selectedStoryIndex].id)
+    view[selectedStoryIndex].starred = not view[selectedStoryIndex].starred
     reloadCounts()
 
 proc toggleStarredView*() =
-  navSel = (if nav[navSel].kind == nkStar: 0 else: 1)
+  selectedNavIndex = (if nav[selectedNavIndex].kind == nkStar: 0 else: 1)
   ensureNavVisible()
   query = ""
   rebuildView(0)
@@ -121,25 +121,25 @@ proc sortByTime*() =
   sortRev = false
   rebuildView()
   savePrefs()
-  msg = "sort: time"
+  statusMessage = "sort: time"
 
 proc copyLink*() =
-  if selPos < view.len:
-    toClipboard(db.storyBody(view[selPos].id).url)
-    msg = "link copied"
+  if selectedStoryIndex < view.len:
+    toClipboard(database.storyBody(view[selectedStoryIndex].id).url)
+    statusMessage = "link copied"
 
 proc moveChar*(key: char, count: int): bool =
   ## The moves of normal mode (`count` = typed count, 0 = none); false: not a move.
-  let n = max(1, count)
+  let step = max(1, count)
   case key
-  of 'j': moveSel(n)
-  of 'k': moveSel(-n)
+  of 'j': moveSel(step)
+  of 'k': moveSel(-step)
   of 'g': gotoSel(if count > 0: count - 1 else: 0)
   of 'G': gotoSel(if count > 0: count - 1 else: lastIndex())
   of 'h': focusStep(-1)
   of 'l': focusStep(1)
-  of 'J': stepFeed(n)
-  of 'K': stepFeed(-n)
+  of 'J': stepFeed(step)
+  of 'K': stepFeed(-step)
   of 'b':
     if focus == pRead: moveSel(-pageRows())
   of 'n': nextUnread(1)
@@ -167,7 +167,7 @@ proc actionChar*(key: char, count = 0) =
   of '/': mode = mSearch
   of ':':
     mode = mCmd
-    cmdBuf = ""
+    commandText = ""
   of 'z': toggleFold()
   of 'Z': toggleFold(all = true)
   of 'R': refreshNow()
@@ -185,36 +185,36 @@ proc actionChar*(key: char, count = 0) =
   of '-': fontStep(-1)
   else: discard
 
-proc normalChar*(ch: int) =
-  if ch >= 128: return
-  let a = pending.press(chr(ch))
-  if a.key == '\0':
+proc normalChar*(typedChar: int) =
+  if typedChar >= 128: return
+  let pressed = pending.press(chr(typedChar))
+  if pressed.key == '\0':
     invalidate()                       # shows the count
     return
-  msg = ""
-  if not moveChar(a.key, a.count): actionChar(a.key, a.count)
+  statusMessage = ""
+  if not moveChar(pressed.key, pressed.count): actionChar(pressed.key, pressed.count)
   invalidate()
 
-proc pushUtf8*(s: var string, ch: int) =
-  if ch < 0x80: s.add char(ch)
-  elif ch < 0x800:
-    s.add char(0xC0 or (ch shr 6)); s.add char(0x80 or (ch and 0x3F))
+proc pushUtf8*(text: var string, typedChar: int) =
+  if typedChar < 0x80: text.add char(typedChar)
+  elif typedChar < 0x800:
+    text.add char(0xC0 or (typedChar shr 6)); text.add char(0x80 or (typedChar and 0x3F))
   else:
-    s.add char(0xE0 or (ch shr 12)); s.add char(0x80 or ((ch shr 6) and 0x3F)); s.add char(0x80 or (ch and 0x3F))
+    text.add char(0xE0 or (typedChar shr 12)); text.add char(0x80 or ((typedChar shr 6) and 0x3F)); text.add char(0x80 or (typedChar and 0x3F))
 
-proc popUtf8*(s: var string) =
-  while s.len > 0:
-    let last = s[^1].ord
-    s.setLen(s.len - 1)
+proc popUtf8*(text: var string) =
+  while text.len > 0:
+    let last = text[^1].ord
+    text.setLen(text.len - 1)
     if (last and 0xC0) != 0x80: break
 
 proc searchTyped*() =
   ## Live search; 1-2 letters match too much of the index (60-200 ms), so they wait for the third (or Enter).
   if query.runeLen == 0 or query.runeLen >= 3: rebuildView(0)
 
-proc inputChar*(ch: int) =
-  let target = if mode == mSearch: addr query else: addr cmdBuf
-  case ch
+proc inputChar*(typedChar: int) =
+  let target = if mode == mSearch: addr query else: addr commandText
+  case typedChar
   of 27:
     if mode == mSearch:
       query = ""
@@ -224,8 +224,8 @@ proc inputChar*(ch: int) =
     let was = mode
     mode = mNormal
     if was == mCmd:
-      let line = cmdBuf
-      cmdBuf = ""
+      let line = commandText
+      commandText = ""
       runCmd(line)
     else:
       if query.runeLen in 1 .. 2: rebuildView(0)
@@ -237,14 +237,14 @@ proc inputChar*(ch: int) =
       if mode == mSearch: searchTyped()
   of 22:   # Ctrl-V (Shift-Insert comes here too): the clipboard on one line
     var text = ""
-    for c in fromClipboard():
-      if c in {'\r', '\n', '\t'}: text.add ' '
-      elif c >= ' ': text.add c
+    for character in fromClipboard():
+      if character in {'\r', '\n', '\t'}: text.add ' '
+      elif character >= ' ': text.add character
     target[].add text.strip()
     if mode == mSearch: searchTyped()
   else:
-    if ch >= 32:
-      pushUtf8(target[], ch)
+    if typedChar >= 32:
+      pushUtf8(target[], typedChar)
       if mode == mSearch: searchTyped()
   invalidate()
 
@@ -258,11 +258,11 @@ proc escKey*() =
     rebuildView()
   else: focus = pStories
 
-proc specialKey*(key: Key, n: int): bool =
-  ## Arrows, paging, Enter, Esc, Tab, F1, Space (`n`: the typed count, at least 1); false: not handled.
+proc specialKey*(key: Key, repeatCount: int): bool =
+  ## Arrows, paging, Enter, Esc, Tab, F1, Space (`repeatCount`: the typed count, at least 1); false: not handled.
   case key
-  of kDown: moveSel(n)
-  of kUp: moveSel(-n)
+  of kDown: moveSel(repeatCount)
+  of kUp: moveSel(-repeatCount)
   of kPageDown: moveSel(pageRows())
   of kPageUp: moveSel(-pageRows())
   of kHome: gotoSel(0)
@@ -311,7 +311,7 @@ proc onKeyDown*(key: Key, letter: char): bool =
     confirmDelete(false)
     invalidate()
     return true
-  let n = max(1, pending.count)
+  let repeatCount = max(1, pending.count)
   pending = Pending()
-  result = (if key == kLetter: ctrlLetter(letter) else: specialKey(key, n))
+  result = (if key == kLetter: ctrlLetter(letter) else: specialKey(key, repeatCount))
   if result: invalidate()

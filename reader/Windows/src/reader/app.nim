@@ -18,8 +18,8 @@ proc appFilesChanged*() =
   ## One of the watched files changed (WM_FILECHANGED); an editor writes in several steps, so wait a moment.
   setTimer(FileTimer, FileSettleMs)
 
-proc appInit*(database: PDb, dir, feedState: string) =
-  db = database
+proc appInit*(openedDatabase: PDb, dir, feedState: string) =
+  database = openedDatabase
   workDir = dir
   stateFile = feedState
   prefsPath = dir / "settings.json"
@@ -60,34 +60,34 @@ proc appRender*() =
 
 proc appKey*(key: Key, letter: char): bool = onKeyDown(key, letter)
 
-proc appChar*(ch: int) =
+proc appChar*(typedChar: int) =
   ## A typed character (Esc = 27, Enter = 13, Backspace = 8 included).
   if showHelp:
-    if ch in [27, ord('q'), ord('?')]:
+    if typedChar in [27, ord('q'), ord('?')]:
       showHelp = false
       invalidate()
     return
   if picker.len > 0:   # Enter, Esc and the arrows come through onKeyDown
-    case chr(ch)
+    case chr(typedChar)
     of 'j': pickerMove(1)
     of 'k': pickerMove(-1)
     of 'q': pickerClose()
     else: discard
     invalidate()
     return
-  if mode != mNormal: inputChar(ch)
+  if mode != mNormal: inputChar(typedChar)
   elif deleting.kind != nkAll:
-    if ch >= 32:
-      confirmDelete(ch in [ord('y'), ord('Y')])
+    if typedChar >= 32:
+      confirmDelete(typedChar in [ord('y'), ord('Y')])
       invalidate()
-  elif ch > 32 and not ctrlDown(): normalChar(ch)   # Space comes as kSpace
+  elif typedChar > 32 and not ctrlDown(): normalChar(typedChar)   # Space comes as kSpace
 
-proc appTimer*(id: int) =
-  if id == FileTimer:
+proc appTimer*(timerId: int) =
+  if timerId == FileTimer:
     killTimer(FileTimer)
     reloadPrefsFile()
     reloadFeedsFile()
-  if id == ClockTimer:
+  if timerId == ClockTimer:
     let minute = nowUnix() div 60
     if minute != lastMinute:
       lastMinute = minute
@@ -95,60 +95,89 @@ proc appTimer*(id: int) =
   invalidate()
 
 
-proc scrollList(top: int) =
+proc scrollList(newTop: int) =
   ## The list moves, the selection stays; headlines leaving over the top edge count as read.
-  let old = topPos
-  topPos = clamp(top, 0, view.len)   # view.len: the last headline has left over the top edge too
-  for i in old ..< topPos: markRead(i, true)
+  let old = firstVisibleStoryIndex
+  firstVisibleStoryIndex = clamp(newTop, 0, view.len)   # view.len: the last headline has left over the top edge too
+  for storyIndex in old ..< firstVisibleStoryIndex: markRead(storyIndex, true)
   listFree = true
 
-proc onListBar(mx, my: float32): bool =
+proc onListBar(mouseX, mouseY: float32): bool =
   ## The right 10 px of STORIES (mirrors draw.scrollbar, which is always shown there).
-  view.len > 0 and my >= lyListY and mx < lyCenX + lyCenW and mx >= lyCenX + lyCenW - 10
+  view.len > 0 and mouseY >= layoutListY and mouseX < layoutStoriesX + layoutStoriesWidth and mouseX >= layoutStoriesX + layoutStoriesWidth - 10
 
-proc dragListBar(my: float32) =
+proc dragListBar(mouseY: float32) =
   ## The thumb's centre follows the mouse (inverse of draw.scrollbar, total = view.len + rows).
-  let thumb = max(8'f32, lyListH * lyListRows.float32 / float32(view.len + lyListRows))
-  let f = clamp((my - lyListY - thumb / 2) / max(1'f32, lyListH - thumb), 0, 1)
-  scrollList(int(round(f * float32(view.len))))
+  let thumb = max(8'f32, layoutListHeight * layoutListRows.float32 / float32(view.len + layoutListRows))
+  let thumbFraction = clamp((mouseY - layoutListY - thumb / 2) / max(1'f32, layoutListHeight - thumb), 0, 1)
+  scrollList(int(round(thumbFraction * float32(view.len))))
 
-proc appWheel*(up: int, ctrl: bool, mx: float32) =
-  if ctrl: fontStep(if up > 0: 1 else: -1)
-  elif lyReadRows > 0 and mx >= lyReadX:
-    readTop = clamp(readTop - up * 3, 0, readMax())
-  elif mx < lyNavW:   # the list moves, the selection stays
-    navTop = clamp(navTop - up * 3, 0, max(0, nav.len - max(1, lyNavRows)))
+proc onNavBar(mouseX, mouseY: float32): bool =
+  ## The right 10 px of SOURCES (mirrors the bar drawNav draws).
+  nav.len > layoutNavRows and layoutNavRows > 0 and mouseY >= layoutTopY + rh and mouseX < layoutNavWidth and mouseX >= layoutNavWidth - 10
+
+proc dragNavBar(mouseY: float32) =
+  let trackHeight = layoutNavRows.float32 * rh
+  let thumb = max(8'f32, trackHeight * layoutNavRows.float32 / float32(nav.len))
+  let thumbFraction = clamp((mouseY - layoutTopY - rh - thumb / 2) / max(1'f32, trackHeight - thumb), 0, 1)
+  firstVisibleNavIndex = int(round(thumbFraction * float32(nav.len - layoutNavRows)))
+  navFree = true
+
+proc onReadBar(mouseX, mouseY: float32): bool =
+  ## The right 10 px of READ, only while the text is longer than the pane (mirrors draw.drawRead).
+  layoutReadRows > 0 and readWrapped.len > layoutReadRows and mouseY >= layoutTopY + rh * 1.5 and mouseX >= layoutWidth - 10
+
+proc dragReadBar(mouseY: float32) =
+  let trackHeight = layoutReadRows.float32 * rh
+  let thumb = max(8'f32, trackHeight * layoutReadRows.float32 / float32(readWrapped.len))
+  let thumbFraction = clamp((mouseY - layoutTopY - rh * 1.5 - thumb / 2) / max(1'f32, trackHeight - thumb), 0, 1)
+  readFirstVisibleLine = clamp(int(round(thumbFraction * float32(readWrapped.len - layoutReadRows))), 0, readMax())
+
+proc appWheel*(wheelSteps: int, ctrlHeld: bool, mouseX: float32) =
+  if ctrlHeld: fontStep(if wheelSteps > 0: 1 else: -1)
+  elif layoutReadRows > 0 and mouseX >= layoutReadX:
+    readFirstVisibleLine = clamp(readFirstVisibleLine - wheelSteps * 3, 0, readMax())
+  elif mouseX < layoutNavWidth:   # the list moves, the selection stays
+    firstVisibleNavIndex = clamp(firstVisibleNavIndex - wheelSteps * 3, 0, max(0, nav.len - max(1, layoutNavRows)))
     navFree = true
-  else: scrollList(topPos - up * 3)
+  else: scrollList(firstVisibleStoryIndex - wheelSteps * 3)
   invalidate()
 
-proc borderAt(mx: float32): int =
+proc borderAt(mouseX: float32): int =
   ## 1: the border between the feed list and the stories, 2: between the stories and READ (4 px either side), else 0.
-  if lyNavW > 0 and abs(mx - lyNavW) <= 4: 1
-  elif lyReadRows > 0 and abs(mx - lyReadX) <= 4: 2
+  if layoutNavWidth > 0 and abs(mouseX - layoutNavWidth) <= 4: 1
+  elif layoutReadRows > 0 and abs(mouseX - layoutReadX) <= 4: 2
   else: 0
 
-proc appOverBorder*(mx: float32): bool = dragging in 1 .. 2 or (dragging == 0 and borderAt(mx) != 0)
+proc appOverBorder*(mouseX: float32): bool = dragging in 1 .. 2 or (dragging == 0 and borderAt(mouseX) != 0)
 
 proc appMouseUp*() =
   if dragging != 0:
-    if dragging != 3: savePrefs()
+    if dragging < 3: savePrefs()
     dragging = 0
 
-proc appMouseMove*(mx, my: float32) =
+proc appMouseMove*(mouseX, mouseY: float32) =
   if dragging == 3:
-    dragListBar(my)
+    dragListBar(mouseY)
+    invalidate()
+    return
+  if dragging == 5:
+    dragReadBar(mouseY)
+    invalidate()
+    return
+  if dragging == 4:
+    dragNavBar(mouseY)
     invalidate()
     return
   if dragging == 1:
-    navCols = clamp(int(round(mx / cw)), NavCols.a, NavCols.b)
+    navCols = clamp(int(round(mouseX / cw)), NavCols.a, NavCols.b)
     invalidate()
     return
   if dragging == 2:
-    readPct = clamp(int(round((lyW - mx) / max(1'f32, lyW - lyNavW) * 100)), ReadPcts.a, ReadPcts.b)
+    readPct = clamp(int(round((layoutWidth - mouseX) / max(1'f32, layoutWidth - layoutNavWidth) * 100)), ReadPcts.a, ReadPcts.b)
     invalidate()
     return
-  let row = if mx >= lyCenX and mx < lyCenX + lyCenW and my >= lyListY and topPos + rowAt(my - lyListY) < view.len: rowAt(my - lyListY) else: -1
+  let row = if mouseX >= layoutStoriesX and mouseX < layoutStoriesX + layoutStoriesWidth and mouseY >= layoutListY and firstVisibleStoryIndex + rowAt(mouseY - layoutListY) < view.len: rowAt(mouseY - layoutListY) else: -1
   if row != hoverRow:
     hoverRow = row
     invalidate()
@@ -158,46 +187,60 @@ proc appMouseLeave*() =
     hoverRow = -1
     invalidate()
 
-proc appClick*(mx, my: float32, double: bool) =
-  if my < lyY0 + rh: return
-  dragging = borderAt(mx)
+proc appClick*(mouseX, mouseY: float32, double: bool) =
+  if mouseY < layoutTopY + rh: return
+  dragging = borderAt(mouseX)
   if dragging != 0: return
-  if mx >= lyNavW and onListBar(mx, my):   # 3: dragging the STORIES scrollbar; the press itself jumps there
-    dragging = 3
-    dragListBar(my)
+  if onReadBar(mouseX, mouseY):   # 5: dragging the READ scrollbar
+    dragging = 5
+    dragReadBar(mouseY)
     invalidate()
     return
-  if mx < lyNavW:
+  if onNavBar(mouseX, mouseY):   # 4: dragging the SOURCES scrollbar
+    dragging = 4
+    dragNavBar(mouseY)
+    invalidate()
+    return
+  if mouseX >= layoutNavWidth and onListBar(mouseX, mouseY):   # 3: dragging the STORIES scrollbar; the press itself jumps there
+    dragging = 3
+    dragListBar(mouseY)
+    invalidate()
+    return
+  if mouseX < layoutNavWidth:
     setFocus(pSources)
-    let i = navTop + int((my - lyY0 - rh) / rh)
-    if i >= 0 and i < nav.len and i != navSel:
-      navSel = i
+    let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
+    if navIndex >= 0 and navIndex < nav.len and navIndex != selectedNavIndex:
+      selectedNavIndex = navIndex
       query = ""
       rebuildView(0)
-      topPos = 0
-  elif mx < lyCenX + lyCenW:
+      firstVisibleStoryIndex = 0
+    if navIndex >= 0 and navIndex == selectedNavIndex and navIndex < nav.len and nav[navIndex].kind == nkFolder:   # double click, or a click on its "+" / "-": fold / unfold
+      let signX = cw * float32(1 + nav[navIndex].depth * 2)
+      let onSign = mouseX >= signX and mouseX < signX + cw * 2
+      if double != onSign: toggleFold()   # on the sign the first click of a double click has toggled already
+  elif mouseX < layoutStoriesX + layoutStoriesWidth:
     focus = pStories
-    if my < lyListY: sortBy(headerCol(mx - lyCenX))
+    if mouseY < layoutListY: sortBy(headerCol(mouseX - layoutStoriesX))
     else:
-      let p = topPos + rowAt(my - lyListY)
-      if p >= 0 and p < view.len:
-        selectStory(p, mouse = true)
+      let storyIndex = firstVisibleStoryIndex + rowAt(mouseY - layoutListY)
+      if storyIndex >= 0 and storyIndex < view.len:
+        selectStory(storyIndex, mouse = true)
         if double: openSel()
-  elif lyReadRows > 0:
+  elif layoutReadRows > 0:
     setFocus(pRead)
-    let top = lyY0 + rh * 1.5        # where drawRead puts the first text line, at lyReadX + 1 + cw
-    let n = if my >= top and mx >= lyReadX + 1 + cw:
-              linkAt(readTop + int((my - top) / rh), int((mx - lyReadX - 1 - cw) / cw))
+    let firstLineY = layoutTopY + rh * 1.5        # where drawRead puts the first text line, at layoutReadX + 1 + cw
+    let linkNumber = if mouseY >= firstLineY and mouseX >= layoutReadX + 1 + cw:
+              linkAt(readFirstVisibleLine + int((mouseY - firstLineY) / rh), int((mouseX - layoutReadX - 1 - cw) / cw))
             else: 0
-    if n > 0:
-      if not double: openLink(n)     # the second click of a double click would open it twice
+    if linkNumber > 0:
+      if not double: openLink(linkNumber)     # the second click of a double click would open it twice
     elif double: openSel()
   invalidate()
 
 proc appShutdown*() =
   killTimer(ClockTimer)
-  if navSel < nav.len:
-    lastSource = sourceKey(nav[navSel])
+  creditDwell()
+  if selectedNavIndex < nav.len:
+    lastSource = sourceKey(nav[selectedNavIndex])
     savePrefs()
   stopLink()   # the thread only; the daemon keeps running for the other programs
-  creditDwell()

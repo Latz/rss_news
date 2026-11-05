@@ -46,14 +46,14 @@ proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
   if kept.len > MaxLines: kept = kept[kept.len - MaxLines .. ^1]
   show()
 
-proc logProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
-  case msg
+proc logProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  case message
   of WM_SIZE:
-    discard MoveWindow(boxEdit, 0, 0, int32(LOWORD(lp)), BoxHeight, TRUE)
-    discard MoveWindow(logEdit, 0, BoxHeight, int32(LOWORD(lp)), int32(HIWORD(lp)) - BoxHeight, TRUE)
+    discard MoveWindow(boxEdit, 0, 0, int32(LOWORD(lParam)), BoxHeight, TRUE)
+    discard MoveWindow(logEdit, 0, BoxHeight, int32(LOWORD(lParam)), int32(HIWORD(lParam)) - BoxHeight, TRUE)
     return 0
   of WM_COMMAND:
-    if HIWORD(wp) == EN_CHANGE and cast[HWND](lp) == boxEdit: show()
+    if HIWORD(wParam) == EN_CHANGE and cast[HWND](lParam) == boxEdit: show()
     return 0
   of WM_SETFOCUS:
     discard SetFocus(boxEdit)
@@ -62,26 +62,26 @@ proc logProc(h: HWND, msg: UINT, wp: WPARAM, lp: LPARAM): LRESULT {.stdcall.} =
     linkRequestLog(lastLine)
     return 0
   of WM_DESTROY:
-    discard KillTimer(h, PollTimer)
+    discard KillTimer(windowHandle, PollTimer)
     logWnd = 0
     logEdit = 0
     boxEdit = 0
     return 0
   else: discard
-  DefWindowProcW(h, msg, wp, lp)
+  DefWindowProcW(windowHandle, message, wParam, lParam)
 
 proc openLogWindow*() =
   if logWnd != 0:
     discard SetForegroundWindow(logWnd)
     return
   let instance = GetModuleHandleW(nil)
-  var wc: WNDCLASSW
-  wc.lpfnWndProc = logProc
-  wc.hInstance = instance
-  wc.lpszClassName = newWideCString(ClassName)
-  wc.hCursor = LoadCursor(0, IDC_ARROW)
-  wc.hbrBackground = HBRUSH(COLOR_WINDOW + 1)
-  discard RegisterClassW(addr wc)   # fails harmlessly the second time
+  var windowClass: WNDCLASSW
+  windowClass.lpfnWndProc = logProc
+  windowClass.hInstance = instance
+  windowClass.lpszClassName = newWideCString(ClassName)
+  windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.hbrBackground = HBRUSH(COLOR_WINDOW + 1)
+  discard RegisterClassW(addr windowClass)   # fails harmlessly the second time
   logWnd = CreateWindowExW(0, newWideCString(ClassName), newWideCString("Fetch log"), WS_OVERLAPPEDWINDOW or WS_VISIBLE,
                            CW_USEDEFAULT, CW_USEDEFAULT, 1000, 600, 0, 0, instance, nil)
   boxEdit = CreateWindowExW(WS_EX_CLIENTEDGE, newWideCString("EDIT"), nil, WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL,

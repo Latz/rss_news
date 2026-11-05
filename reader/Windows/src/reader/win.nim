@@ -12,18 +12,18 @@ proc invalidate*() = discard InvalidateRect(hwnd, nil, FALSE)
 
 proc titleBar*(dark: bool, rgb: uint32) =
   ## Dark or light title bar, caption colour `rgb` (0xRRGGBB, Windows 11 only).
-  let dwm = LoadLibraryA("dwmapi.dll")
-  if dwm == 0: return
-  let setAttr = cast[proc(h: HWND, a: DWORD, v: pointer, s: DWORD): int32 {.stdcall.}](GetProcAddress(dwm, "DwmSetWindowAttribute"))
-  if setAttr == nil: return
+  let dwmapi = LoadLibraryA("dwmapi.dll")
+  if dwmapi == 0: return
+  let setWindowAttribute = cast[proc(window: HWND, attribute: DWORD, value: pointer, valueSize: DWORD): int32 {.stdcall.}](GetProcAddress(dwmapi, "DwmSetWindowAttribute"))
+  if setWindowAttribute == nil: return
   var isDark = int32(ord(dark))
-  discard setAttr(hwnd, 20, addr isDark, 4)
+  discard setWindowAttribute(hwnd, 20, addr isDark, 4)
   var caption = int32((rgb and 0xff) shl 16 or (rgb and 0xff00) or (rgb shr 16 and 0xff))   # BGR
-  discard setAttr(hwnd, 35, addr caption, 4)
+  discard setWindowAttribute(hwnd, 35, addr caption, 4)
   let active = WPARAM(ord(GetForegroundWindow() == hwnd))   # Windows 10 repaints the caption only on an activation change
   discard SendMessage(hwnd, WM_NCACTIVATE, WPARAM(1) - active, 0)
   discard SendMessage(hwnd, WM_NCACTIVATE, active, 0)
-proc wake*(target: int, msg: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE)   ## feedlink thread
+proc wake*(target: int, message: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE)   ## feedlink thread
 proc wakeContext*(context: int) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(context), nil, FALSE)        ## refresh thread
 proc setTimer*(id, milliseconds: int) = discard SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)
 proc killTimer*(id: int) = discard KillTimer(hwnd, UINT_PTR(id))
@@ -39,22 +39,22 @@ proc toClipboard*(text: string) =
   let bytes = (wide.len + 1) * 2
   if OpenClipboard(hwnd) == 0: return
   discard EmptyClipboard()
-  let h = GlobalAlloc(GMEM_MOVEABLE, SIZE_T(bytes))
-  if h != 0:
-    copyMem(GlobalLock(h), addr wide[0], bytes)
-    discard GlobalUnlock(h)
-    discard SetClipboardData(CF_UNICODETEXT, h)
+  let memoryHandle = GlobalAlloc(GMEM_MOVEABLE, SIZE_T(bytes))
+  if memoryHandle != 0:
+    copyMem(GlobalLock(memoryHandle), addr wide[0], bytes)
+    discard GlobalUnlock(memoryHandle)
+    discard SetClipboardData(CF_UNICODETEXT, memoryHandle)
   discard CloseClipboard()
 
 proc fromClipboard*(): string =
   ## The clipboard's text as UTF-8; "" when it holds none.
   if OpenClipboard(hwnd) == 0: return
-  let h = GetClipboardData(CF_UNICODETEXT)
-  if h != 0:
-    let p = GlobalLock(h)
-    if p != nil:
-      result = $cast[WideCString](p)
-      discard GlobalUnlock(h)
+  let clipboardHandle = GetClipboardData(CF_UNICODETEXT)
+  if clipboardHandle != 0:
+    let lockedText = GlobalLock(clipboardHandle)
+    if lockedText != nil:
+      result = $cast[WideCString](lockedText)
+      discard GlobalUnlock(clipboardHandle)
   discard CloseClipboard()
 
 proc clientSize*(): (float32, float32) =

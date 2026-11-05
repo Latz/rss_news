@@ -29,13 +29,13 @@ pageText = false
 
 proc reset() =
   testDb.exec("UPDATE story SET read = 0, starred = 0")
-  mode = mNormal; query = ""; cmdBuf = ""; msg = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
+  mode = mNormal; query = ""; commandText = ""; statusMessage = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
   focus = pStories; pending = Pending(); deleting = NavRow(); showHelp = false; picked = false; readFor = 0
-  navSel = 0; navTop = 0; topPos = 0; hoverRow = -1; listFree = false; navFree = false
-  lyNavW = 0; lyCenX = 0; lyCenW = 0; lyReadX = 0; lyY0 = 0; lyListY = 0; lyListRows = 0; lyNavRows = 0; lyReadRows = 0
+  selectedNavIndex = 0; firstVisibleNavIndex = 0; firstVisibleStoryIndex = 0; hoverRow = -1; listFree = false; navFree = false
+  layoutNavWidth = 0; layoutStoriesX = 0; layoutStoriesWidth = 0; layoutReadX = 0; layoutTopY = 0; layoutListY = 0; layoutListRows = 0; layoutNavRows = 0; layoutReadRows = 0
   reloadCounts()
   rebuildView(0)
-  selPos = 0
+  selectedStoryIndex = 0
 
 proc keys(s: string) =
   for c in s: appChar(ord(c))
@@ -46,37 +46,37 @@ suite "app: navigation":
   setup: reset()
 
   test "start: newest story first and selected, counts loaded":
-    check view.len == 5 and view[0].title == "blueberry muffin" and selPos == 0
+    check view.len == 5 and view[0].title == "blueberry muffin" and selectedStoryIndex == 0
     check nav[0].kind == nkAll and nav[0].unread == 5
 
   test "j k with counts, gg G, clamped at both ends":
-    keys "j"; check selPos == 1
-    keys "k"; check selPos == 0
-    keys "k"; check selPos == 0
-    keys "3j"; check selPos == 3
-    keys "99j"; check selPos == 4
-    keys "gg"; check selPos == 0
-    keys "G"; check selPos == 4
-    keys "2G"; check selPos == 1
+    keys "j"; check selectedStoryIndex == 1
+    keys "k"; check selectedStoryIndex == 0
+    keys "k"; check selectedStoryIndex == 0
+    keys "3j"; check selectedStoryIndex == 3
+    keys "99j"; check selectedStoryIndex == 4
+    keys "gg"; check selectedStoryIndex == 0
+    keys "G"; check selectedStoryIndex == 4
+    keys "2G"; check selectedStoryIndex == 1
 
   test "a count waits for its key":
     keys "5"
     check pending.count == 5
     keys "j"
-    check pending.count == 0 and selPos == 4
+    check pending.count == 0 and selectedStoryIndex == 4
 
   test "h l switch the pane, but not into a READ pane that is not drawn":
     keys "h"; check focus == pSources
     keys "l"; check focus == pStories
-    keys "l"; check focus == pStories     # lyReadRows = 0: READ was not laid out
+    keys "l"; check focus == pStories     # layoutReadRows = 0: READ was not laid out
     keys "h"; keys "j"                    # SOURCES: j moves the source and shows its stories
-    check navSel == 1 and nav[navSel].kind == nkStar and view.len == 0
+    check selectedNavIndex == 1 and nav[selectedNavIndex].kind == nkStar and view.len == 0
 
   test "J K step through the sources and reset the search":
-    keys "J"; check navSel == 1
-    keys "J"; check nav[navSel].kind == nkFeed
+    keys "J"; check selectedNavIndex == 1
+    keys "J"; check nav[selectedNavIndex].kind == nkFeed
     check view.len in 2 .. 3
-    keys "K"; keys "K"; check navSel == 0 and view.len == 5
+    keys "K"; keys "K"; check selectedNavIndex == 0 and view.len == 5
 
   test "the help opens with ? and closes with q":
     keys "?"; check showHelp
@@ -87,90 +87,90 @@ suite "app: layout":
   setup:
     reset()
     cw = 10; rh = 20
-    lyNavW = 100; lyCenX = 100; lyCenW = 500; lyReadX = 600; lyY0 = rh; lyListY = rh * 3
-    lyListRows = 3; lyNavRows = 2
+    layoutNavWidth = 100; layoutStoriesX = 100; layoutStoriesWidth = 500; layoutReadX = 600; layoutTopY = rh; layoutListY = rh * 3
+    layoutListRows = 3; layoutNavRows = 2
 
   test "the list scrolls to keep the selection in view":
     check listRows() == 3
-    keys "j"; check topPos == 0
-    keys "4j"; check selPos == 4 and topPos == 2        # last row of a 3-row window
-    keys "G"; check topPos == 2
-    keys "gg"; check topPos == 0
-    lyListRows = 0
+    keys "j"; check firstVisibleStoryIndex == 0
+    keys "4j"; check selectedStoryIndex == 4 and firstVisibleStoryIndex == 2        # last row of a 3-row window
+    keys "G"; check firstVisibleStoryIndex == 2
+    keys "gg"; check firstVisibleStoryIndex == 0
+    layoutListRows = 0
     check listRows() == 1                                # never 0: no division or empty window
 
   test "SOURCES scrolls with its selection":
     focus = pSources
     keys "j"; keys "j"; keys "j"
-    check navSel == 3 and navTop == 2
+    check selectedNavIndex == 3 and firstVisibleNavIndex == 2
     keys "gg"
-    check navSel == 0 and navTop == 0
+    check selectedNavIndex == 0 and firstVisibleNavIndex == 0
 
   test "the wheel scrolls the pane under the mouse, the selection stays":
-    lyListRows = 2; lyNavRows = 1
+    layoutListRows = 2; layoutNavRows = 1
     appWheel(-1, false, 300)                            # down in STORIES
-    check topPos == 3 and selPos == 0 and focus == pStories and listFree
-    appWheel(-99, false, 300); check topPos == view.len      # the last headline leaves over the top edge, not further
-    appWheel(99, false, 300); check topPos == 0
+    check firstVisibleStoryIndex == 3 and selectedStoryIndex == 0 and focus == pStories and listFree
+    appWheel(-99, false, 300); check firstVisibleStoryIndex == view.len      # the last headline leaves over the top edge, not further
+    appWheel(99, false, 300); check firstVisibleStoryIndex == 0
     check view[0].read and view[view.high].read              # scrolled over the top edge = read
-    rebuildView(); check topPos == 0 and listFree       # a refresh keeps the scrolled list
+    rebuildView(); check firstVisibleStoryIndex == 0 and listFree       # a refresh keeps the scrolled list
     appWheel(-1, false, 50)                             # over SOURCES
-    check navTop == min(3, nav.len - 1) and navSel == 0 and focus == pStories and navFree
-    keys("j"); check not listFree and selPos == 1       # moving the selection brings it back into view
+    check firstVisibleNavIndex == min(3, nav.len - 1) and selectedNavIndex == 0 and focus == pStories and navFree
+    keys("j"); check not listFree and selectedStoryIndex == 1       # moving the selection brings it back into view
 
   test "the pane borders can be dragged":
-    lyW = 800; lyReadRows = 2; navCols = 32; readPct = 55; dragging = 0
+    layoutWidth = 800; layoutReadRows = 2; navCols = 32; readPct = 55; dragging = 0
     check appOverBorder(102) and appOverBorder(598) and not appOverBorder(300)
-    appClick(102, lyListY + 1, false)                   # on the border: no story is selected
-    check dragging == 1 and selPos == 0
-    appMouseMove(400, lyListY)
+    appClick(102, layoutListY + 1, false)                   # on the border: no story is selected
+    check dragging == 1 and selectedStoryIndex == 0
+    appMouseMove(400, layoutListY)
     check navCols == 40
-    appMouseMove(5, lyListY)
+    appMouseMove(5, layoutListY)
     check navCols == NavCols.a                          # clamped
     appMouseUp()
     check dragging == 0
-    lyNavW = 100; lyReadX = 600
-    appClick(600, lyListY + 1, false)
+    layoutNavWidth = 100; layoutReadX = 600
+    appClick(600, layoutListY + 1, false)
     check dragging == 2
-    appMouseMove(450, lyListY)                          # READ from x = 450 of 800, feed list 100 px
+    appMouseMove(450, layoutListY)                          # READ from x = 450 of 800, feed list 100 px
     check readPct == 50
     appMouseUp()
 
   test "a click selects a story, a double click opens it and counts as read":
-    appClick(300, lyListY + rh * 2 + 1, false)
-    check focus == pStories and selPos == 2 and picked
-    appClick(300, lyListY + 1, true)
-    check selPos == 0 and view[0].read
+    appClick(300, layoutListY + rh * 2 + 1, false)
+    check focus == pStories and selectedStoryIndex == 2 and picked
+    appClick(300, layoutListY + 1, true)
+    check selectedStoryIndex == 0 and view[0].read
 
   test "a click below the last story selects nothing":
-    appClick(300, lyListY + rh * 2 + 1, false)
-    let before = selPos
-    topPos = 4                                           # window scrolled so that row 2 would be story 6
-    appClick(300, lyListY + rh * 2 + 1, false)
-    check selPos == before
+    appClick(300, layoutListY + rh * 2 + 1, false)
+    let before = selectedStoryIndex
+    firstVisibleStoryIndex = 4                                           # window scrolled so that row 2 would be story 6
+    appClick(300, layoutListY + rh * 2 + 1, false)
+    check selectedStoryIndex == before
 
   test "a click in SOURCES selects the source and shows its stories":
-    appClick(50, lyY0 + rh + rh * 3 + 1, false)         # 4th row: Beta
-    check focus == pSources and nav[navSel].label == "Beta" and view.len == 2 and topPos == 0
-    appClick(50, lyY0 + 1, false)                       # the panel title changes nothing
-    check nav[navSel].label == "Beta"
+    appClick(50, layoutTopY + rh + rh * 3 + 1, false)         # 4th row: Beta
+    check focus == pSources and nav[selectedNavIndex].label == "Beta" and view.len == 2 and firstVisibleStoryIndex == 0
+    appClick(50, layoutTopY + 1, false)                       # the panel title changes nothing
+    check nav[selectedNavIndex].label == "Beta"
 
   test "the column titles sort, and headerCol maps x to the column":
     check headerCol(0) == scNone and headerCol(cw * 5) == scAge and headerCol(cw * 12) == scSource and headerCol(cw * 30) == scTitle
-    appClick(lyCenX + cw * 25, lyListY - rh + 1, false)
+    appClick(layoutStoriesX + cw * 25, layoutListY - rh + 1, false)
     check sortCol == scTitle and titles()[0] == "apple pie"
-    appClick(lyCenX + cw * 25, lyListY - rh + 1, false)
+    appClick(layoutStoriesX + cw * 25, layoutListY - rh + 1, false)
     check sortRev and titles()[0] == "cherry tart"
 
   test "hover follows the row under the mouse and leaves with it":
-    appMouseMove(300, lyListY + rh + 1)
+    appMouseMove(300, layoutListY + rh + 1)
     check hoverRow == 1
-    appMouseMove(300, lyListY + rh * 9)                  # below the 5 stories
+    appMouseMove(300, layoutListY + rh * 9)                  # below the 5 stories
     check hoverRow == -1
-    appMouseMove(300, lyListY + 1)
-    appMouseMove(50, lyListY + 1)                        # over SOURCES
+    appMouseMove(300, layoutListY + 1)
+    appMouseMove(50, layoutListY + 1)                        # over SOURCES
     check hoverRow == -1
-    appMouseMove(300, lyListY + 1); appMouseLeave()
+    appMouseMove(300, layoutListY + 1); appMouseLeave()
     check hoverRow == -1
 
 suite "app: search":
@@ -227,7 +227,7 @@ suite "app: reading state":
     keys "u"
     check unreadOnly and view.len == 4
     keys "M"
-    check view.allIt(it.read) and nav[0].unread == 0 and msg == "marked 4 read"
+    check view.allIt(it.read) and nav[0].unread == 0 and statusMessage == "marked 4 read"
 
   test "e hides feeds without unread, the selected row stays":
     let all = nav.len
@@ -238,18 +238,18 @@ suite "app: reading state":
     check nav.len == all
 
   test "R marks the selected feed read, but not ALL":
-    keys "r"; check msg == "select a feed" and nav[0].unread > 0
-    navSel = 2; rebuildView(0)
-    check nav[navSel].kind == nkFeed
+    keys "r"; check statusMessage == "select a feed" and nav[0].unread > 0
+    selectedNavIndex = 2; rebuildView(0)
+    check nav[selectedNavIndex].kind == nkFeed
     keys "r"
-    check nav[navSel].unread == 0 and view.allIt(it.read)
+    check nav[selectedNavIndex].unread == 0 and view.allIt(it.read)
 
   test "s stars, S switches to the starred view and back":
     keys "s"; check view[0].starred
     keys "S"
-    check nav[navSel].kind == nkStar and view.len == 1 and view[0].title == "blueberry muffin"
+    check nav[selectedNavIndex].kind == nkStar and view.len == 1 and view[0].title == "blueberry muffin"
     keys "S"
-    check navSel == 0 and view.len == 5
+    check selectedNavIndex == 0 and view.len == 5
 
   test "sorting by title, again reversed, w back to time":
     keys "t"
@@ -264,7 +264,7 @@ suite "app: reading state":
     let was = pageText
     pageText = true
     full = "A " & LinkOn & "alpha" & LinkOff & " and " & LinkOn & "mail" & LinkOff & " and more words here"
-    fullLinks = @["https://a.example/", ""]
+    loadedPageLinks = @["https://a.example/", ""]
     buildReadLines(60)
     check readWrapped.anyIt("alpha[1]" in plainText(it.text))
     check readWrapped.allIt("mail[" notin plainText(it.text))
@@ -275,18 +275,18 @@ suite "app: reading state":
     check linkAt(row, 16) == 0                            # "mail" has no address
     check linkAt(row, 99) == 0 and linkAt(-1, 2) == 0
     keys "2o"
-    check msg == "no link 2"
+    check statusMessage == "no link 2"
     keys "7o"
-    check msg == "no link 7"
+    check statusMessage == "no link 7"
     full = LinkOn & "one two three four five" & LinkOff & " end"   # a link wrapped over three lines
-    fullLinks = @["https://a.example/"]
+    loadedPageLinks = @["https://a.example/"]
     buildReadLines(12)
     let first = readWrapped.mapIt(plainText(it.text)).find("one two")
     check first >= 0
     check linkAt(first, 0) == 1 and linkAt(first + 1, 3) == 1 and linkAt(first + 2, 1) == 1
     check linkAt(first + 2, 10) == 0                      # " end"
     full = ""
-    fullLinks = @[]
+    loadedPageLinks = @[]
     pageText = was
 
   test "the READ text is wrapped with its header lines":
@@ -317,12 +317,12 @@ suite "app: hiding what is read":
   test "the selected feed stays visible while it has nothing unread":
     hideEmpty = false
     reloadCounts()
-    navSel = labels().find("Alpha")
+    selectedNavIndex = labels().find("Alpha")
     testDb.exec("UPDATE story SET read = 1 WHERE feed_id = " & $feedA)
     hideEmpty = true
     reloadCounts()
-    check nav[navSel].label == "Alpha"
-    navSel = 0
+    check nav[selectedNavIndex].label == "Alpha"
+    selectedNavIndex = 0
     reloadCounts()
     check "Alpha" notin labels()
 
@@ -345,11 +345,11 @@ suite "app: hiding what is read":
       testDb.exec("UPDATE feed SET folder_id = " & $folder & " WHERE id = " & $feedA)
       reloadCounts()
       focus = pSources
-      navSel = nav.mapIt(it.label).find("Alpha")       # a feed: z closes its folder and selects it
+      selectedNavIndex = nav.mapIt(it.label).find("Alpha")       # a feed: z closes its folder and selects it
       keys "z"
-      check "Alpha" notin labels() and nav[navSel].label == "News" and nav[navSel].folded and collapsed.len == 1
+      check "Alpha" notin labels() and nav[selectedNavIndex].label == "News" and nav[selectedNavIndex].folded and collapsed.len == 1
       keys "z"
-      check "Alpha" in labels() and not nav[navSel].folded and collapsed.len == 0
+      check "Alpha" in labels() and not nav[selectedNavIndex].folded and collapsed.len == 0
       keys "Z"
       check "Alpha" notin labels() and "Beta" in labels() and collapsed.len == 1
       keys "Z"
@@ -386,16 +386,16 @@ suite "app: hiding what is read":
     check view[0].read and nav[0].unread == 4
 
   test "r marks a whole feed read and keeps the feed selected":
-    navSel = labels().find("Beta")
+    selectedNavIndex = labels().find("Beta")
     rebuildView(0)
     keys "r"
-    check nav[navSel].label == "Beta" and nav[navSel].unread == 0 and view.allIt(it.read)
+    check nav[selectedNavIndex].label == "Beta" and nav[selectedNavIndex].unread == 0 and view.allIt(it.read)
     check testDb.stories(feedId = feedB, unreadOnly = true).len == 0
     check testDb.stories(feedId = feedA, unreadOnly = true).len == 3   # other feeds untouched
 
   test "r keeps the headlines listed until the headlines column is left":
     unreadOnly = true
-    navSel = labels().find("Beta")
+    selectedNavIndex = labels().find("Beta")
     rebuildView(0)
     focus = pStories
     let n = view.len
@@ -407,28 +407,28 @@ suite "app: hiding what is read":
   test "3r on ALL marks only what is older than 3 days read":
     testDb.exec("UPDATE story SET published = " & $nowUnix() & " WHERE title = 'cherry tart'")
     defer: testDb.exec("UPDATE story SET published = 1002 WHERE title = 'cherry tart'")
-    check nav[navSel].kind == nkAll
+    check nav[selectedNavIndex].kind == nkAll
     keys "3r"
-    check msg == "marked read: older than 3 day(s)"
+    check statusMessage == "marked read: older than 3 day(s)"
     check testDb.stories(unreadOnly = true).mapIt(it.title) == @["cherry tart"] and nav[0].unread == 1
     testDb.exec("UPDATE story SET read = 0")
     keys ":3r"; appChar(13)                                   # the same as a command
-    check msg == "marked read: older than 3 day(s)" and testDb.stories(unreadOnly = true).len == 1
+    check statusMessage == "marked read: older than 3 day(s)" and testDb.stories(unreadOnly = true).len == 1
 
 suite "app: commands":
   setup: reset()
 
   test "unknown and empty commands":
     keys ":zzz"; appChar(13)
-    check msg == "unknown command: zzz" and mode == mNormal
+    check statusMessage == "unknown command: zzz" and mode == mNormal
     keys ":"; appChar(13)
     check mode == mNormal
 
   test ":fulltext reports and switches the page text":
     keys ":fulltext"; appChar(13)
-    check "off" in msg
+    check "off" in statusMessage
     keys ":fulltext on"; appChar(13)
-    check pageText and "on" in msg
+    check pageText and "on" in statusMessage
     pageText = false
 
   test ":del asks first, any other key keeps the feed, y deletes it with its stories":
@@ -436,19 +436,19 @@ suite "app: commands":
     for i, row in nav:
       if row.kind == nkFeed and row.label == "Beta": feedRow = i
     check feedRow > 0
-    navSel = feedRow
+    selectedNavIndex = feedRow
     keys ":del"; appChar(13)
-    check deleting.kind == nkFeed and "delete feed Beta" in msg
+    check deleting.kind == nkFeed and "delete feed Beta" in statusMessage
     keys "n"
-    check deleting.kind == nkAll and msg == "nothing deleted" and feedList.len == 2
-    navSel = feedRow
+    check deleting.kind == nkAll and statusMessage == "nothing deleted" and feedList.len == 2
+    selectedNavIndex = feedRow
     keys ":del"; appChar(13)
     keys "y"
     check feedList.len == 1 and view.len == 3 and nav.allIt(it.label != "Beta")
 
   test ":del on ALL asks to select a feed":
     keys ":del"; appChar(13)
-    check deleting.kind == nkAll and "select a feed" in msg
+    check deleting.kind == nkAll and "select a feed" in statusMessage
 
   test "list items wrap under their text, without blank lines between them":
     check listHang("1. x") == 3 and listHang("  " & Bullet & "x") == 4 and listHang(QuoteMark & "x") == 2
@@ -476,8 +476,8 @@ suite "app: commands":
     buildReadLines(12)
     let rows = readWrapped
     let at = rows.mapIt(it.text).find("Head")
-    check at > 0 and rows[at].bold and rows[at].color == cBright
-    check rows[at + 2].text == "  if x:" and rows[at + 3].text.startsWith("      a ver") and rows[at + 3].color == cWarn
+    check at > 0 and rows[at].bold and rows[at].color == colorBright
+    check rows[at + 2].text == "  if x:" and rows[at + 3].text.startsWith("      a ver") and rows[at + 3].color == colorWarn
     check rows[at + 3].text.len <= 14             # cut to 12 columns (an ellipsis is 3 bytes)
     check rows[at + 4].text == "" and rows[at + 5].text == "end"
     body = saved
@@ -485,17 +485,17 @@ suite "app: commands":
   test "Ctrl-V pastes the clipboard into the command line, on one line":
     toClipboard("https://x.example/feed\r\n")
     keys ":add "; appChar(22)
-    check cmdBuf == "add https://x.example/feed"
+    check commandText == "add https://x.example/feed"
     appChar(27)
     check mode == mNormal
 
   test ":add checks the address before it searches":
     keys ":add"; appChar(13)
-    check "usage" in msg
+    check "usage" in statusMessage
     keys ":add mailto:x@y.z"; appChar(13)
-    check msg == "not a valid http(s) address"
+    check statusMessage == "not a valid http(s) address"
     keys ":add https://a.example/rss/"; appChar(13)
-    check msg == "already in the list" and not seekBusy()
+    check statusMessage == "already in the list" and not seekBusy()
 
   test "the picker: j/k and arrows choose, Esc cancels, Enter adds the chosen feed into :add's folder":
     let before = feedList.len
@@ -512,7 +512,7 @@ suite "app: commands":
                FoundFeed(url: "https://d.example/atom", linkTitle: "Delta link", kind: "atom")]
     keys "j"
     check appKey(kEnter, '\0')
-    check picker.len == 0 and feedList.len == before + 1 and msg == "feed added: d.example"   # no feed title: the host
+    check picker.len == 0 and feedList.len == before + 1 and statusMessage == "feed added: d.example"   # no feed title: the host
     check feedList.anyIt(it.url == "https://d.example/atom") and folderList.anyIt(it.name == "Found")
     seekFolder = ""
 
@@ -537,26 +537,26 @@ suite "app: settings.json and feeds.json":
     root["feeds"].add %*{"url": "https://new.example/rss", "title": "Newcomer", "folder": ["Fresh"]}
     writeFile(feedsPath, root.pretty())
     reloadFeedsFile()
-    check "1 added" in msg
+    check "1 added" in statusMessage
     check feedList.len == baseFeeds + 1 and nav.anyIt(it.kind == nkFolder and it.label == "Fresh") and nav.anyIt(it.kind == nkFeed and it.label == "Newcomer")
     restoreFeeds()
-    check "1 removed" in msg and feedList.len == baseFeeds and nav.allIt(it.label != "Fresh")
+    check "1 removed" in statusMessage and feedList.len == baseFeeds and nav.allIt(it.label != "Fresh")
     check view.len == baseStories                                  # the other feeds kept their stories
 
   test "our own write, or an unchanged file, is not applied again":
     reset()
     writeFeedsFile()
-    msg = ""
+    statusMessage = ""
     reloadFeedsFile()
-    check msg == ""
+    check statusMessage == ""
 
   test "a broken or emptied file changes nothing and says so":
     reset()
     for text in ["{", "", """{"feeds": []}"""]:
       writeFile(feedsPath, text)
       reloadFeedsFile()
-      check "not applied" in msg and feedList.len == baseFeeds and view.len == baseStories
-      msg = ""
+      check "not applied" in statusMessage and feedList.len == baseFeeds and view.len == baseStories
+      statusMessage = ""
     restoreFeeds()
 
   test "a change made in the app is written to feeds.json":
@@ -577,7 +577,7 @@ suite "app: settings.json and feeds.json":
     check pageText and readFor == 0
     writeFile(prefsPath, "{ nope")
     reloadPrefsFile()
-    check pageText and "not valid JSON" in msg
+    check pageText and "not valid JSON" in statusMessage
     pageText = false
     savePrefs()                                          # the app writes the file again, the typo copy stays
     check parseJson(readFile(prefsPath))["pageText"].getBool == false and fileExists(prefsPath & ".bad")
@@ -594,34 +594,34 @@ suite "app: helpers":
     reset()
     let oldRh = rh
     rh = 20                                                # no font in the tests: rh is 0
-    wrapHeadlines = true; lyTitleRoom = 11; lyListH = rh * 3; lyListRows = 3
+    wrapHeadlines = true; layoutTitleChars = 11; layoutListHeight = rh * 3; layoutListRows = 3
     check view.len >= 3 and view.anyIt(it.title.len > 11) and view.anyIt(it.title.len <= 11)
     var top = 0'f32
     for p in 0 ..< view.len:
       check storyH(p) == (if view[p].title.len > 11: rh * 2 else: rh)
       check rowAt(top) == p and rowAt(top + storyH(p) - 1) == p   # first and last pixel of the row
       top += storyH(p)
-    selPos = view.high
+    selectedStoryIndex = view.high
     ensureVisible()
     var shown = 0'f32
-    for p in topPos .. selPos: shown += storyH(p)
-    check shown <= lyListH and shown + storyH(topPos - 1) > lyListH   # the selection fits, one more row would not
-    selPos = 0
+    for p in firstVisibleStoryIndex .. selectedStoryIndex: shown += storyH(p)
+    check shown <= layoutListHeight and shown + storyH(firstVisibleStoryIndex - 1) > layoutListHeight   # the selection fits, one more row would not
+    selectedStoryIndex = 0
     ensureVisible()
-    check topPos == 0
-    wrapHeadlines = false; lyTitleRoom = 0; lyListH = 0; lyListRows = 0
+    check firstVisibleStoryIndex == 0
+    wrapHeadlines = false; layoutTitleChars = 0; layoutListHeight = 0; layoutListRows = 0
     rh = oldRh
 
   test "the selected source is restored at the next start":
     reset()
     keys("J"); keys("J")                                   # ALL -> STARRED -> first feed
-    let row = nav[navSel]
+    let row = nav[selectedNavIndex]
     check row.kind != nkAll
     appShutdown()
     check lastSource == sourceKey(row) and readFile(prefsPath).contains("\"lastSource\": \"" & sourceKey(row))
     nav = @[]                                              # as at start
     reloadCounts()
-    check nav[navSel].kind == row.kind and nav[navSel].id == row.id
+    check nav[selectedNavIndex].kind == row.kind and nav[selectedNavIndex].id == row.id
     check parseSourceKey("feed:x") == (nkAll, 0'i64) and parseSourceKey("starred") == (nkStar, 0'i64)
     lastSource = "all"
 
@@ -641,7 +641,7 @@ suite "app: helpers":
     check ageStr(86400) == "1d" and ageStr(86400 * 14) == "2w"
     check ageStr(86400 * 364) == "52w" and ageStr(86400 * 371) == "1y" and ageStr(86400 * 548) == "1.5y" and ageStr(86400 * 750) == "2y"
   test "ageHeat is the first stop for new, the last one for old stories":
-    check ageHeat(0) == col(pal.heat[0]) and ageHeat(10_000_000) == col(pal.heat[^1])
+    check ageHeat(0) == col(activePalette.heat[0]) and ageHeat(10_000_000) == col(activePalette.heat[^1])
   test "feedColor is stable per name and differs between names":
     check feedColor("Alpha") == feedColor("Alpha") and feedColor("Alpha") != feedColor("Beta")
   test "the SOURCE column only where stories of several feeds are listed":
@@ -650,14 +650,14 @@ suite "app: helpers":
     var feedRow = 0
     for i, row in nav:
       if row.kind == nkFeed: feedRow = i
-    navSel = feedRow
+    selectedNavIndex = feedRow
     check not showSource() and titleCol() == 9                   # one feed
     query = "ap"
     check showSource()                                           # a search spans all feeds
     query = ""
     cw = 10
     check headerCol(cw * 12) == scTitle and headerCol(cw * 5) == scAge and headerCol(cw) == scNone
-    navSel = 1
+    selectedNavIndex = 1
     check showSource() and headerCol(cw * 12) == scSource        # STARRED
     reset()
 

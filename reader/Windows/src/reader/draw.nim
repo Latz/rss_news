@@ -10,199 +10,200 @@ from feedseeker import seekBusy, seekProgress
 
 const Spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
 
-proc panelTitle*(x, y, w: float32, title: string, focused: bool) =
-  fillRect(x, y, w, rh, cRow)
-  text(x + cw, y, title, if focused: cAccent else: cDim, true)
-  hline(x, y + rh - 1, w, if focused: cAccent else: cLine)
+proc panelTitle*(x, y, width: float32, title: string, focused: bool) =
+  fillRect(x, y, width, rh, colorRow)
+  text(x + cw, y, title, if focused: colorAccent else: colorDim, true)
+  hline(x, y + rh - 1, width, if focused: colorAccent else: colorLine)
 
-proc sparkBars*(x, y, w, h: float32, vals: openArray[int], c: Color) =
-  var top = 1
-  for v in vals: top = max(top, v)
-  let barWidth = w / vals.len.float32
-  for i, v in vals:
-    let barHeight = if v == 0: 1'f32 else: max(2'f32, h * v.float32 / top.float32)
-    fillRect(x + i.float32 * barWidth, y + h - barHeight, max(1'f32, barWidth - 1), barHeight, if v == 0: cDimmer else: c)
+proc sparkBars*(x, y, width, height: float32, values: openArray[int], barColor: Color) =
+  var tallest = 1
+  for value in values: tallest = max(tallest, value)
+  let barWidth = width / values.len.float32
+  for barIndex, value in values:
+    let barHeight = if value == 0: 1'f32 else: max(2'f32, height * value.float32 / tallest.float32)
+    fillRect(x + barIndex.float32 * barWidth, y + height - barHeight, max(1'f32, barWidth - 1), barHeight, if value == 0: colorDimmer else: barColor)
 
-proc drawHeader*(w: float32) =
-  fillRect(0, 0, w, rh, cBar)
-  text(cw, 0, "READER", cAccent, true)
-  text(cw * 9, 0, now().format("HH:mm"), cDim)
-  text(cw * 16, 0, "48h", cDim)
-  sparkBars(cw * 20, 3, cw * 24, rh - 6, gspark, cHot)
+proc drawHeader*(width: float32) =
+  fillRect(0, 0, width, rh, colorBar)
+  text(cw, 0, "READER", colorAccent, true)
+  text(cw * 9, 0, now().format("HH:mm"), colorDim)
+  text(cw * 16, 0, "48h", colorDim)
+  sparkBars(cw * 20, 3, cw * 24, rh - 6, storiesPerHour, colorHot)
   var unread, bad = 0
-  for f in feedList:
-    unread += f.unread
-    if f.error.len > 0: inc bad
+  for feed in feedList:
+    unread += feed.unread
+    if feed.error.len > 0: inc bad
   var x = cw * 46
-  text(x, 0, "UNREAD", cDim); text(x + cw * 7, 0, $unread, cAccent, true)
+  text(x, 0, "UNREAD", colorDim); text(x + cw * 7, 0, $unread, colorAccent, true)
   x += cw * float32(7 + ($unread).len + 2)
-  text(x, 0, "FEEDS", cDim)
+  text(x, 0, "FEEDS", colorDim)
   let good = $(feedList.len - bad) & "/" & $feedList.len
-  text(x + cw * 6, 0, good, cGood, true)
-  if bad > 0: text(x + cw * float32(6 + good.len + 1), 0, $bad & " err", cBad, true)
-  if refreshing: textR(w - cw, 0, (if refreshInfo.len > 0: refreshInfo else: "fetching"), cWarn, true)
-  elif feedStatus.len > 0: textR(w - cw, 0, feedStatus.fit(max(10, int((w - cw * 70) / cw))), cDim)
-  hline(0, rh - 1, w, cLine)
+  text(x + cw * 6, 0, good, colorGood, true)
+  if bad > 0: text(x + cw * float32(6 + good.len + 1), 0, $bad & " err", colorBad, true)
+  if refreshing: textR(width - cw, 0, (if refreshInfo.len > 0: refreshInfo else: "fetching"), colorWarn, true)
+  elif feedStatus.len > 0: textR(width - cw, 0, feedStatus.fit(max(10, int((width - cw * 70) / cw))), colorDim)
+  hline(0, rh - 1, width, colorLine)
 
-proc drawNav*(x, y0, w, h: float32) =
-  fillRect(x, y0, w, h, cPanel)
-  panelTitle(x, y0, w, "SOURCES", focus == pSources)
-  lyNavRows = int((h - rh) / rh)
-  if not navFree: ensureNavVisible()
-  let cols = int(w / cw)
-  for r in 0 ..< lyNavRows:
-    let i = navTop + r
-    if i >= nav.len: break
-    let y = y0 + rh * float32(r + 1)
-    let row = nav[i]
-    if i == navSel:
-      fillRect(x, y, w, rh, if focus == pSources: cSel else: cSelDim)
-      fillRect(x, y, 2, rh, cAccent)
-    let indent = float32(row.depth * 2)
-    case row.kind
-    of nkAll:
-      text(x + cw, y, "ALL", cText, true)
-      if row.unread > 0: textR(x + w - cw, y, $row.unread, cAccent, true)
-    of nkStar:
-      text(x + cw, y, row.label, cStar, true)
-      if row.unread > 0: textR(x + w - cw, y, $row.unread, cStar)
-    of nkFolder:
-      let label = ((if row.folded: "+ " else: "") & row.label).fit(max(4, cols - int(indent) - 8))
-      text(x + cw * (1 + indent), y, label, cDim, true)
-      let lineX = x + cw * (indent + float32(label.runeLen) + 2)
-      hline(lineX, y + rh / 2, x + w - cw * 7 - lineX, cLine)
-      if row.unread > 0: textR(x + w - cw, y, $row.unread, cText)
-    of nkFeed:
-      dot(x + cw * (1.5 + indent), y + rh / 2, 3, if row.failed: cBad else: cGood)
-      let barCols = if feedBars: 9 else: 0
-      let nameCols = max(4, cols - 3 - int(indent) - 4 - barCols)
-      text(x + cw * (3 + indent), y, row.label.fit(nameCols), if row.unread > 0: cText else: cDim)
-      if row.unread > 0: textR(x + w - cw * (0.5 + barCols.float32), y, $row.unread, cAccent, true)
-      if feedBars:
-        let counts = heatMap.counts.getOrDefault(row.id)
-        sparkBars(x + w - cw * 9, y + 3, cw * 8, rh - 6, counts[grid.Hours - 24 .. ^1], feedColor(row.label))
-
-proc scrollbar*(x, top, listH: float32, rows, total, pos: int, always = false) =
+proc scrollbar*(x, top, listHeight: float32, rows, total, pos: int, always = false, wide = false) =
   ## A thumb at the right edge `x` when `total` lines do not fit in `rows`; `pos` = first line shown.
   ## `always`: a wide, grabbable bar with a track, shown even when everything fits.
   if rows <= 0 or (total <= rows and not always): return
-  let thumbHeight = max(8'f32, listH * rows.float32 / float32(max(total, rows)))
-  let ty = top + (listH - thumbHeight) * pos.float32 / float32(max(1, total - rows))
-  if always:
-    fillRect(x - 8, top, 6, listH, cDimmer.withA(0.15))
-    fillRect(x - 8, ty, 6, thumbHeight, cDimmer)
-  else: fillRect(x - 3, ty, 2, thumbHeight, cDimmer)
+  let thumbHeight = max(8'f32, listHeight * rows.float32 / float32(max(total, rows)))
+  let thumbY = top + (listHeight - thumbHeight) * pos.float32 / float32(max(1, total - rows))
+  if always or wide:
+    fillRect(x - 8, top, 6, listHeight, colorDimmer.withA(0.15))
+    fillRect(x - 8, thumbY, 6, thumbHeight, colorDimmer)
+  else: fillRect(x - 3, thumbY, 2, thumbHeight, colorDimmer)
 
-proc storiesTitle*(x, y0, w: float32) =
+proc drawNav*(x, panelTop, fullWidth, height: float32) =
+  let width = fullWidth - 12   # text keeps clear of the scrollbar
+  fillRect(x, panelTop, fullWidth, height, colorPanel)
+  panelTitle(x, panelTop, width, "SOURCES", focus == pSources)
+  layoutNavRows = int((height - rh) / rh)
+  if not navFree: ensureNavVisible()
+  let cols = int(width / cw)
+  defer: scrollbar(x + fullWidth, panelTop + rh, layoutNavRows.float32 * rh, layoutNavRows, nav.len, firstVisibleNavIndex, always = true)   # on top of the selection bar
+  for visibleRow in 0 ..< layoutNavRows:
+    let navIndex = firstVisibleNavIndex + visibleRow
+    if navIndex >= nav.len: break
+    let y = panelTop + rh * float32(visibleRow + 1)
+    let row = nav[navIndex]
+    if navIndex == selectedNavIndex:
+      fillRect(x, y, width, rh, if focus == pSources: colorSelected else: colorSelectedDim)
+      fillRect(x, y, 2, rh, colorAccent)
+    let indent = float32(row.depth * 2)
+    case row.kind
+    of nkAll:
+      text(x + cw, y, "ALL", colorText, true)
+      if row.unread > 0: textR(x + width - cw, y, $row.unread, colorAccent, true)
+    of nkStar:
+      text(x + cw, y, row.label, colorStar, true)
+      if row.unread > 0: textR(x + width - cw, y, $row.unread, colorStar)
+    of nkFolder:
+      let label = ((if row.folded: "+ " else: "- ") & row.label).fit(max(4, cols - int(indent) - 8))
+      text(x + cw * (1 + indent), y, label, colorDim, true)
+      let lineX = x + cw * (indent + float32(label.runeLen) + 2)
+      hline(lineX, y + rh / 2, x + width - cw * 7 - lineX, colorLine)
+      if row.unread > 0: textR(x + width - cw, y, $row.unread, colorText)
+    of nkFeed:
+      dot(x + cw * (1.5 + indent), y + rh / 2, 3, if row.failed: colorBad else: colorGood)
+      let barCols = if feedBars: 9 else: 0
+      let nameCols = max(4, cols - 3 - int(indent) - 4 - barCols)
+      text(x + cw * (3 + indent), y, row.label.fit(nameCols), if row.unread > 0: colorText else: colorDim)
+      if row.unread > 0: textR(x + width - cw * (0.5 + barCols.float32), y, $row.unread, colorAccent, true)
+      if feedBars:
+        let counts = heatMap.counts.getOrDefault(row.id)
+        sparkBars(x + width - cw * 9, y + 3, cw * 8, rh - 6, counts[grid.Hours - 24 .. ^1], feedColor(row.label))
+
+proc storiesTitle*(x, panelTop, width: float32) =
   ## The panel title: what is listed, filter and sort, position.
-  panelTitle(x, y0, w, "STORIES", focus == pStories)
-  var info = if query.strip().len > 0: "search" else: nav[navSel].label
+  panelTitle(x, panelTop, width, "STORIES", focus == pStories)
+  var info = if query.strip().len > 0: "search" else: nav[selectedNavIndex].label
   if unreadOnly and query.strip().len == 0: info.add "  [unread]"
   if sortCol != scNone: info.add "  [by " & sortName(sortCol) & "]"
   if query.len > 0: info.add "  /" & query
-  let countText = (if view.len == 0: "0" else: $(selPos + 1)) & "/" & $view.len
-  text(x + cw * 10, y0, info.fit(max(4, int(w / cw) - 12 - countText.len)), cDim)
-  textR(x + w - cw, y0, countText, cDim)
+  let countText = (if view.len == 0: "0" else: $(selectedStoryIndex + 1)) & "/" & $view.len
+  text(x + cw * 10, panelTop, info.fit(max(4, int(width / cw) - 12 - countText.len)), colorDim)
+  textR(x + width - cw, panelTop, countText, colorDim)
 
-proc storiesColumns*(x, y, w: float32) =
+proc storiesColumns*(x, y, width: float32) =
   ## The column titles; the sorted one is lit and has its arrow. headerCol maps clicks on them back.
-  fillRect(x, y, w, rh, cPanel)
-  proc colTitle(cx: float32, c: SortCol, label: string) =
-    let active = sortCol == c
-    text(x + cw * cx, y, label, if active: cAccent else: cDimmer, true)
-    if active: text(x + cw * (cx + label.runeLen.float32), y, if sortUp(): "▲" else: "▼", cAccent, true)
+  fillRect(x, y, width, rh, colorPanel)
+  proc colTitle(columnX: float32, column: SortCol, label: string) =
+    let active = sortCol == column
+    text(x + cw * columnX, y, label, if active: colorAccent else: colorDimmer, true)
+    if active: text(x + cw * (columnX + label.runeLen.float32), y, if sortUp(): "▲" else: "▼", colorAccent, true)
   colTitle(3, scAge, "AGE")
   if showSource(): colTitle(9, scSource, "SOURCE")
   colTitle(titleCol().float32, scTitle, "HEADLINE")
 
-proc storyRowBack*(x, y, w, rowH: float32, p, r: int) =
+proc storyRowBack*(x, y, width, rowHeight: float32, storyIndex, visibleRow: int) =
   ## Selected, under the mouse, or every second row striped.
-  if p == selPos:
-    fillRect(x, y, w, rowH, if focus == pStories: cSel else: cSelDim)
-    fillRect(x, y, 4, rowH, cAccent)
+  if storyIndex == selectedStoryIndex:
+    fillRect(x, y, width, rowHeight, if focus == pStories: colorSelected else: colorSelectedDim)
+    fillRect(x, y, 4, rowHeight, colorAccent)
     if focus == pStories:
-      hline(x, y, w, cAccent.withA(0.5))
-      hline(x, y + rowH - 1, w, cAccent.withA(0.5))
-  elif r == hoverRow:
-    fillRect(x, y, w, rowH, cHover)
-    fillRect(x, y, 2, rowH, cDimmer)
-  elif p mod 2 == 1:
-    fillRect(x, y, w, rowH, cStripe)
-  if p != selPos: hline(x + cw, y + rowH - 1, w - cw * 2, cLine)   # thin divider between headlines
+      hline(x, y, width, colorAccent.withA(0.5))
+      hline(x, y + rowHeight - 1, width, colorAccent.withA(0.5))
+  elif visibleRow == hoverRow:
+    fillRect(x, y, width, rowHeight, colorHover)
+    fillRect(x, y, 2, rowHeight, colorDimmer)
+  elif storyIndex mod 2 == 1:
+    fillRect(x, y, width, rowHeight, colorStripe)
+  if storyIndex != selectedStoryIndex: hline(x + cw, y + rowHeight - 1, width - cw * 2, colorLine)   # thin divider between headlines
 
 proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, room: int, now: int64) =
-  ## Read dot, star, age, source and headline (one or two lines) of a story.
+  ## Star, age, source and headline (one or two lines) of a story.
   let age = max(0'i64, now - story.published)
   let heatColor = ageHeat(age)
-  if not story.read: dot(x + cw * 1, y + rh / 2, 3, cAccent)
-  if story.starred: text(x + cw * 1.8, y, "★", cStar, true)
+  if story.starred: text(x + cw * 1.8, y, "★", colorStar, true)
   fillRect(x + cw * 3, y + 1, cw * 5 - 2, rh - 2, heatColor.withA(if story.read: 0.07 else: 0.2))
-  textR(x + cw * 8 - 3, y, ageStr(age), if story.read: lerp(heatColor, cDim, 0.6) else: heatColor, not story.read)
+  textR(x + cw * 8 - 3, y, ageStr(age), if story.read: lerp(heatColor, colorDim, 0.6) else: heatColor, not story.read)
   if withSource:
-    let fc = feedColor(story.feedTitle)
-    text(x + cw * 9, y, story.feedTitle.fit(11), if story.read: lerp(fc, cDim, 0.6) else: fc)
-  let textColor = if lit: cBright elif story.read: cDim else: cBright
+    let sourceColor = feedColor(story.feedTitle)
+    text(x + cw * 9, y, story.feedTitle.fit(11), if story.read: lerp(sourceColor, colorDim, 0.6) else: sourceColor)
+  let textColor = if lit: colorBright elif story.read: colorDim else: colorBright
   let bold = not story.read or lit
-  let tx = x + cw * titleX.float32
+  let textX = x + cw * titleX.float32
   if wrapHeadlines:
     let lines = wrap(story.title, room)
-    text(tx, y, (if lines.len > 0: lines[0] else: ""), textColor, bold)
-    if lines.len > 1: text(tx, y + rh, lines[1 .. ^1].join(" ").fit(room), textColor, bold)
+    text(textX, y, (if lines.len > 0: lines[0] else: ""), textColor, bold)
+    if lines.len > 1: text(textX, y + rh, lines[1 .. ^1].join(" ").fit(room), textColor, bold)
   else:
-    text(tx, y, story.title.fit(room), textColor, bold)
+    text(textX, y, story.title.fit(room), textColor, bold)
 
-proc drawStories*(x, y0, w, h: float32) =
-  fillRect(x, y0, w, h, cBg)
-  storiesTitle(x, y0, w)
-  storiesColumns(x, y0 + rh, w)
-  lyListY = y0 + rh * 2
-  lyListH = y0 + h - lyListY
+proc drawStories*(x, panelTop, width, height: float32) =
+  fillRect(x, panelTop, width, height, colorBackground)
+  storiesTitle(x, panelTop, width)
+  storiesColumns(x, panelTop + rh, width)
+  layoutListY = panelTop + rh * 2
+  layoutListHeight = panelTop + height - layoutListY
   let withSource = showSource()
   let titleX = titleCol()
-  let room = max(1, int(w / cw) - titleX - 1)   # wrap() would loop on 0
-  lyTitleRoom = room
-  if not wrapHeadlines or lyListRows == 0: lyListRows = int(lyListH / rh)   # wrapping: last frame's count serves the margin
+  let room = max(1, int(width / cw) - titleX - 1)   # wrap() would loop on 0
+  layoutTitleChars = room
+  if not wrapHeadlines or layoutListRows == 0: layoutListRows = int(layoutListHeight / rh)   # wrapping: last frame's count serves the margin
   if not listFree: ensureVisible()
   let now = nowUnix()
-  var y = lyListY
-  var r = 0
-  while topPos + r < view.len:
-    let p = topPos + r
-    let rowH = storyH(p)
-    if y + rowH > lyListY + lyListH: break
-    storyRowBack(x, y, w, rowH, p, r)
-    let lit = p == selPos and focus == pStories   # a selected row in an unfocused column shows its read state
-    storyRow(x, y, view[p], lit, withSource, titleX, room, now)
-    y += rowH
-    inc r
-  lyListRows = max(r, int((lyListY + lyListH - y) / rh) + r)   # rows shown, plus empty room below the list end
+  var y = layoutListY
+  var visibleRow = 0
+  while firstVisibleStoryIndex + visibleRow < view.len:
+    let storyIndex = firstVisibleStoryIndex + visibleRow
+    let rowHeight = storyH(storyIndex)
+    if y + rowHeight > layoutListY + layoutListHeight: break
+    storyRowBack(x, y, width, rowHeight, storyIndex, visibleRow)
+    let lit = storyIndex == selectedStoryIndex and focus == pStories   # a selected row in an unfocused column shows its read state
+    storyRow(x, y, view[storyIndex], lit, withSource, titleX, room, now)
+    y += rowHeight
+    inc visibleRow
+  layoutListRows = max(visibleRow, int((layoutListY + layoutListHeight - y) / rh) + visibleRow)   # rows shown, plus empty room below the list end
   # always shown; total = len + rows lets the last headline scroll out over the top edge
-  scrollbar(x + w, lyListY, lyListH, lyListRows, view.len + max(1, lyListRows), topPos, always = true)
+  scrollbar(x + width, layoutListY, layoutListHeight, layoutListRows, view.len + max(1, layoutListRows), firstVisibleStoryIndex, always = true)
 
-proc drawRead*(x, y0, w, h: float32) =
-  fillRect(x, y0, w, h, cPanel)
-  panelTitle(x, y0, w, "READ", focus == pRead)
-  lyReadRows = max(1, int((h - rh * 1.5) / rh))
+proc drawRead*(x, panelTop, width, height: float32) =
+  fillRect(x, panelTop, width, height, colorPanel)
+  panelTitle(x, panelTop, width, "READ", focus == pRead)
+  layoutReadRows = max(1, int((height - rh * 1.5) / rh))
   if readFor == 0:
-    text(x + cw, y0 + rh * 2, "no story selected", cDimmer)
+    text(x + cw, panelTop + rh * 2, "no story selected", colorDimmer)
     return
-  let cols = max(10, int(w / cw) - 3)
+  let cols = max(10, int(width / cw) - 3)
   let key = $readFor & "|" & $cols & "|" & $full.len & "|" & $loading & "|" & $pageText
   if key != readKey:
     buildReadLines(cols)
     readKey = key
-  readTop = clamp(readTop, 0, readMax())
-  textR(x + w - cw, y0, (if readWrapped.len <= lyReadRows: "all" else: $(100 * min(readTop + lyReadRows, readWrapped.len) div readWrapped.len) & "%"), cDim)
-  let tx = x + cw
-  var y = y0 + rh * 1.5
-  for i in readTop ..< min(readWrapped.len, readTop + lyReadRows):
-    let line = readWrapped[i]
+  readFirstVisibleLine = clamp(readFirstVisibleLine, 0, readMax())
+  textR(x + width - cw, panelTop, (if readWrapped.len <= layoutReadRows: "all" else: $(100 * min(readFirstVisibleLine + layoutReadRows, readWrapped.len) div readWrapped.len) & "%"), colorDim)
+  let textX = x + cw
+  var y = panelTop + rh * 1.5
+  for lineIndex in readFirstVisibleLine ..< min(readWrapped.len, readFirstVisibleLine + layoutReadRows):
+    let line = readWrapped[lineIndex]
     if line.key.len > 0:
-      text(tx, y, line.key, cDimmer, true)
-      text(tx + cw * KeyCols, y, line.text.fit(cols - KeyCols), line.color, line.bold)
-    else: styledText(tx, y, line.text, line.color, line.bold)
+      text(textX, y, line.key, colorDimmer, true)
+      text(textX + cw * KeyCols, y, line.text.fit(cols - KeyCols), line.color, line.bold)
+    else: styledText(textX, y, line.text, line.color, line.bold)
     y += rh
-  scrollbar(x + w, y0 + rh * 1.5, lyReadRows.float32 * rh, lyReadRows, readWrapped.len, readTop)
+  scrollbar(x + width, panelTop + rh * 1.5, layoutReadRows.float32 * rh, layoutReadRows, readWrapped.len, readFirstVisibleLine, wide = true)   # only when the text does not fit
 
 const HelpLines = [
   "NAVIGATION", "  j k / arrows     move          gg G / Home End   first / last",
@@ -212,8 +213,8 @@ const HelpLines = [
   "  n N              next / prev unread",
   "  in READ: j k line, Space / b page, gg G start / end",
   "", "ACTIONS",
-  "  <N>o             open link [N] of the READ text",
   "  Enter / o        open in browser (marks read)",
+  "  <N>o             open link [N] of the READ text",
   "  m / Space        toggle read   M  mark all in view read",
   "  r                mark the selected feed and all its headlines read",
   "  <N>r  :<N>r      mark everything older than N days read (selected feed, folder or ALL)",
@@ -231,114 +232,114 @@ const HelpLines = [
   "  :font [name] N   :fulltext on|off   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
-proc drawHelp*(w, h: float32) =
+proc drawHelp*(width, height: float32) =
   var cols = 0
   for line in HelpLines: cols = max(cols, line.runeLen)
-  cols = min(cols + 3, max(20, int(w / cw)))
-  let boxW = cw * float32(cols)
-  let boxH = rh * float32(HelpLines.len + 2)
-  let x = max(0'f32, (w - boxW) / 2)
-  let y = max(0'f32, (h - boxH) / 2)
-  fillRect(x - 2, y - 2, boxW + 4, boxH + 4, cAccent)
-  fillRect(x, y, boxW, boxH, cBar)
-  for i, line in HelpLines:
+  cols = min(cols + 3, max(20, int(width / cw)))
+  let boxWidth = cw * float32(cols)
+  let boxHeight = rh * float32(HelpLines.len + 2)
+  let x = max(0'f32, (width - boxWidth) / 2)
+  let y = max(0'f32, (height - boxHeight) / 2)
+  fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
+  fillRect(x, y, boxWidth, boxHeight, colorBar)
+  for helpIndex, line in HelpLines:
     let head = line.len > 0 and line[0] != ' '
-    text(x + cw, y + rh * float32(i + 1), line, if head: cAccent else: cText, head)
+    text(x + cw, y + rh * float32(helpIndex + 1), line, if head: colorAccent else: colorText, head)
 
-proc drawPicker*(w, h: float32) =
+proc drawPicker*(width, height: float32) =
   ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
-  let cols = clamp(int(w / cw) - 4, 20, 110)
-  let rows = min(picker.len, max(1, int(h / rh) - 6))
+  let cols = clamp(int(width / cw) - 4, 20, 110)
+  let rows = min(picker.len, max(1, int(height / rh) - 6))
   let top = clamp(pickerSel - rows div 2, 0, max(0, picker.len - rows))
-  let boxW = cw * float32(cols)
-  let boxH = rh * float32(rows + 4)
-  let x = max(0'f32, (w - boxW) / 2)
-  let y = max(0'f32, (h - boxH) / 2)
-  fillRect(x - 2, y - 2, boxW + 4, boxH + 4, cAccent)
-  fillRect(x, y, boxW, boxH, cBar)
-  text(x + cw, y, ("FEEDS ON " & pickerSite).fit(cols - 2), cAccent, true)
-  for r in 0 ..< rows:
-    let p = top + r
-    let feed = picker[p]
-    let ry = y + rh * (float32(r) + 1.5)
-    if p == pickerSel:
-      fillRect(x, ry, boxW, rh, cSel)
-      fillRect(x, ry, 3, rh, cAccent)
+  let boxWidth = cw * float32(cols)
+  let boxHeight = rh * float32(rows + 4)
+  let x = max(0'f32, (width - boxWidth) / 2)
+  let y = max(0'f32, (height - boxHeight) / 2)
+  fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
+  fillRect(x, y, boxWidth, boxHeight, colorBar)
+  text(x + cw, y, ("FEEDS ON " & pickerSite).fit(cols - 2), colorAccent, true)
+  for visibleRow in 0 ..< rows:
+    let pickerIndex = top + visibleRow
+    let feed = picker[pickerIndex]
+    let rowY = y + rh * (float32(visibleRow) + 1.5)
+    if pickerIndex == pickerSel:
+      fillRect(x, rowY, boxWidth, rh, colorSelected)
+      fillRect(x, rowY, 3, rh, colorAccent)
     let name = (if feed.title.len > 0: feed.title elif feed.linkTitle.len > 0: feed.linkTitle else: "(no title)")
     let nameCols = min(36, cols div 3)
-    text(x + cw, ry, name.fit(nameCols), cBright, p == pickerSel)
-    text(x + cw * float32(nameCols + 2), ry, feed.kind, cDim)
-    text(x + cw * float32(nameCols + 7), ry, feed.url.fit(max(4, cols - nameCols - 8)), cText)
-  text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter add   Esc cancel", cDim)
+    text(x + cw, rowY, name.fit(nameCols), colorBright, pickerIndex == pickerSel)
+    text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
+    text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
+  text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter add   Esc cancel", colorDim)
 
-proc drawStatus*(y, w: float32) =
-  fillRect(0, y, w, rh, cBar)
-  hline(0, y, w, cLine)
-  let (label, c) = case mode
-    of mNormal: (" NORMAL ", cAccent)
-    of mSearch: (" SEARCH ", cWarn)
-    of mCmd: (" COMMAND ", cHot)
-  fillRect(0, y + 1, cw * float32(label.len), rh - 1, c)
-  text(0, y, label, cBg, true)
+proc drawStatus*(y, width: float32) =
+  fillRect(0, y, width, rh, colorBar)
+  hline(0, y, width, colorLine)
+  let (label, modeColor) = case mode
+    of mNormal: (" NORMAL ", colorAccent)
+    of mSearch: (" SEARCH ", colorWarn)
+    of mCmd: (" COMMAND ", colorHot)
+  fillRect(0, y + 1, cw * float32(label.len), rh - 1, modeColor)
+  text(0, y, label, colorBackground, true)
   let x = cw * float32(label.len + 1)
   case mode
   of mSearch:
-    text(x, y, "/" & query, cBright)
-    fillRect(x + cw * float32(query.runeLen + 1), y + 3, cw * 0.6, rh - 6, cBright)
+    text(x, y, "/" & query, colorBright)
+    fillRect(x + cw * float32(query.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mCmd:
-    text(x, y, ":" & cmdBuf, cBright)
-    fillRect(x + cw * float32(cmdBuf.runeLen + 1), y + 3, cw * 0.6, rh - 6, cBright)
+    text(x, y, ":" & commandText, colorBright)
+    fillRect(x + cw * float32(commandText.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mNormal:
     if seekBusy():
       let (done, total) = seekProgress()
       let pct = min(99, done * 100 div max(1, total))   # 100 % only once the result is in
       let line = Spinner[int(epochTime() * 10) mod Spinner.len] & " looking for feeds on " & seekSite & "  " & $pct & " %"
-      text(x, y, line.fit(max(10, int((w - x) / cw) - 8)), cWarn, true)
-    elif msg.len > 0: text(x, y, msg.fit(max(10, int((w - x) / cw) - 8)), if deleting.kind != nkAll: cHot else: cText, deleting.kind != nkAll)
-    else: text(x, y, "? help   j/k move   Enter open   / search   : command   R refresh   , settings", cDimmer)
-    if pending.count > 0 or pending.g:
-      textR(w - cw, y, (if pending.count > 0: $pending.count else: "") & (if pending.g: "g" else: ""), cWarn, true)
+      text(x, y, line.fit(max(10, int((width - x) / cw) - 8)), colorWarn, true)
+    elif statusMessage.len > 0: text(x, y, statusMessage.fit(max(10, int((width - x) / cw) - 8)), if deleting.kind != nkAll: colorHot else: colorText, deleting.kind != nkAll)
+    else: text(x, y, "? help   j/k move   Enter open   / search   : command   R refresh   , settings", colorDimmer)
+    if pending.count > 0 or pending.gTyped:
+      textR(width - cw, y, (if pending.count > 0: $pending.count else: "") & (if pending.gTyped: "g" else: ""), colorWarn, true)
 
-proc layoutPanes*(w: float32) =
-  ## The widths of SOURCES, STORIES and READ for a window `w` wide (narrow windows drop SOURCES, then READ),
+proc layoutPanes*(width: float32) =
+  ## The widths of SOURCES, STORIES and READ for a window `width` wide (narrow windows drop SOURCES, then READ),
   ## kept in the ly* variables for the mouse.
-  let cols = w / cw
-  let navW = if cols >= 70: floor(cw * navCols.float32) else: 0'f32
+  let cols = width / cw
+  let navWidth = if cols >= 70: floor(cw * navCols.float32) else: 0'f32
   # at least 30 characters stay for the stories, however wide the other panes are set
-  let readW = if showRead and cols >= 110: floor(min((w - navW) * readPct.float32 / 100, w - navW - cw * 30)) else: 0'f32
-  lyW = w
-  lyNavW = navW
-  lyCenX = navW
-  lyCenW = w - navW - readW
-  lyReadX = w - readW
-  lyY0 = rh
+  let readWidth = if showRead and cols >= 110: floor(min((width - navWidth) * readPct.float32 / 100, width - navWidth - cw * 30)) else: 0'f32
+  layoutWidth = width
+  layoutNavWidth = navWidth
+  layoutStoriesX = navWidth
+  layoutStoriesWidth = width - navWidth - readWidth
+  layoutReadX = width - readWidth
+  layoutTopY = rh
 
 proc render*() =
   if not gfxHasTarget():
     if not gfxEnsureTarget(): return
-  let (w, h) = clientSize()
+  let (width, height) = clientSize()
   gfxBegin()
-  clear(cBg)
-  drawHeader(w)
-  layoutPanes(w)
-  let y0 = lyY0
-  let y1 = h - rh
-  let navW = lyNavW
-  let readW = w - lyReadX
-  if navW > 0:
-    drawNav(0, y0, navW, y1 - y0)
-    vline(navW - 1, y0, y1 - y0, cLine)
-  else: lyNavRows = 0
-  drawStories(navW, y0, lyCenW, y1 - y0)
-  if readW > 0:
-    vline(lyReadX, y0, y1 - y0, cLine)
-    drawRead(lyReadX + 1, y0, readW - 1, y1 - y0)
+  clear(colorBackground)
+  drawHeader(width)
+  layoutPanes(width)
+  let panelTop = layoutTopY
+  let panelBottom = height - rh
+  let navWidth = layoutNavWidth
+  let readWidth = width - layoutReadX
+  if navWidth > 0:
+    drawNav(0, panelTop, navWidth, panelBottom - panelTop)
+    vline(navWidth - 1, panelTop, panelBottom - panelTop, colorLine)
+  else: layoutNavRows = 0
+  drawStories(navWidth, panelTop, layoutStoriesWidth, panelBottom - panelTop)
+  if readWidth > 0:
+    vline(layoutReadX, panelTop, panelBottom - panelTop, colorLine)
+    drawRead(layoutReadX + 1, panelTop, readWidth - 1, panelBottom - panelTop)
   else:
-    lyReadRows = 0
+    layoutReadRows = 0
     if focus == pRead: focus = pStories
-  drawStatus(y1, w)
-  if showHelp: drawHelp(w, h)
-  elif picker.len > 0: drawPicker(w, h)
+  drawStatus(panelBottom, width)
+  if showHelp: drawHelp(width, height)
+  elif picker.len > 0: drawPicker(width, height)
   if not gfxEnd():
     gfxDropTarget()
     invalidate()

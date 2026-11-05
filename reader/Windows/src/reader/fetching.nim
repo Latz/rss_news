@@ -11,37 +11,37 @@ import state, model
 proc startRefreshNow*(manual = true) =
   if refreshing: return
   lastRefresh = epochTime()
-  if db.startRefresh(stateFile, defaultPolicy(manual, fetchWorkers), wakeContext, int(hwnd)):
+  if database.startRefresh(stateFile, defaultPolicy(manual, fetchWorkers), wakeContext, int(hwnd)):
     refreshing = true
     setTimer(RefreshTimer, 500)   # the fetcher notifies only at the end: show progress
 
 proc collectRefresh*() =
-  let c = db.pollRefresh()
-  if c.changed: reloadPending = true
-  if reloadPending and (c.ready or epochTime() - lastReload > ReloadEverySec):   # not every 500 ms: ~16 ms per reload, 316 in 80 s measured
+  let poll = database.pollRefresh()
+  if poll.changed: reloadPending = true
+  if reloadPending and (poll.ready or epochTime() - lastReload > ReloadEverySec):   # not every 500 ms: ~16 ms per reload, 316 in 80 s measured
     reloadPending = false
     lastReload = epochTime()
     reloadCounts()
     rebuildView()
     recomputeHeat()
-  if not c.ready:
-    refreshInfo = "fetching " & $(c.outcome.feedsOk + c.outcome.feedsFailed) & " feeds, " & $c.outcome.newStories & " new"
+  if not poll.ready:
+    refreshInfo = "fetching " & $(poll.outcome.feedsOk + poll.outcome.feedsFailed) & " feeds, " & $poll.outcome.newStories & " new"
     return
   refreshing = false
   refreshInfo = ""
   killTimer(RefreshTimer)
-  msg = $c.outcome.newStories & " new stories, " & $c.outcome.feedsFailed & " feeds failed"
+  statusMessage = $poll.outcome.newStories & " new stories, " & $poll.outcome.feedsFailed & " feeds failed"
 
 proc refreshNow*() =
   if linkBuiltinActive(): startRefreshNow()
   else:
     linkRefresh()
-    msg = "refresh asked from the feed daemon"
+    statusMessage = "refresh asked from the feed daemon"
 
 proc linkConfig*(): LinkConfig =
   LinkConfig(maxIntervalMinutes: 120, appId: AppId, workDir: workDir, intervalMinutes: 0, maxAgeDays: 0,   # 0: the daemon decides when feeds are fetched
              setting: daemon.setting, remoteUrl: daemon.url, remoteToken: daemon.token,
-             remoteInsecure: daemon.insecure, remoteCall: daemonfeed.remoteCall, feeds: db.toEntries(),
+             remoteInsecure: daemon.insecure, remoteCall: daemonfeed.remoteCall, feeds: database.toEntries(),
              hwnd: int(hwnd), notify: wake)
 
 proc reloadFeedsFile*(startup = false) =
@@ -49,17 +49,17 @@ proc reloadFeedsFile*(startup = false) =
   let text = try: readFile(feedsPath) except CatchableError: return
   if text == feedsSeen: return
   feedsSeen = text
-  let res = db.applyFeedsJson(text)
-  if not res.ok:
-    msg = "feeds.json not applied: " & res.error
+  let applied = database.applyFeedsJson(text)
+  if not applied.ok:
+    statusMessage = "feeds.json not applied: " & applied.error
     return
   if not startup:
     reloadCounts()
     rebuildView()
     recomputeHeat()
-    linkSetFeeds(db.toEntries())
-    if res.added > 0 and linkBuiltinActive(): startRefreshNow()
-  msg = "feeds.json: " & $res.added & " added, " & $res.removed & " removed, " & $res.changed & " changed"
+    linkSetFeeds(database.toEntries())
+    if applied.added > 0 and linkBuiltinActive(): startRefreshNow()
+  statusMessage = "feeds.json: " & $applied.added & " added, " & $applied.removed & " removed, " & $applied.changed & " changed"
 
 proc reloadPrefsFile*() =
   ## settings.json changed: font, page text and daemon follow it.
@@ -68,29 +68,29 @@ proc reloadPrefsFile*() =
   prefsSeen = text
   let parsed = parsePrefs(text)
   if not parsed.ok:
-    msg = "settings.json is not valid JSON, the settings stay as they are"
+    statusMessage = "settings.json is not valid JSON, the settings stay as they are"
     return
-  let p = parsed.prefs
-  if p.font != fontName or p.fontPt != fontPt:
-    fontName = p.font
-    fontPt = p.fontPt
+  let loadedPrefs = parsed.prefs
+  if loadedPrefs.font != fontName or loadedPrefs.fontPt != fontPt:
+    fontName = loadedPrefs.font
+    fontPt = loadedPrefs.fontPt
     applyFont()
-  if p.pageText != pageText:
-    pageText = p.pageText
+  if loadedPrefs.pageText != pageText:
+    pageText = loadedPrefs.pageText
     readFor = 0                         # shown again with the new rule
-  wrapHeadlines = p.wrapHeadlines
-  feedBars = p.feedBars
-  if p.rankFeeds != rankFeeds:
-    rankFeeds = p.rankFeeds
+  wrapHeadlines = loadedPrefs.wrapHeadlines
+  feedBars = loadedPrefs.feedBars
+  if loadedPrefs.rankFeeds != rankFeeds:
+    rankFeeds = loadedPrefs.rankFeeds
     rankSnap.clear()
     reloadCounts()
-  navCols = p.navCols
-  readPct = p.readPct
-  fetchWorkers = p.fetchWorkers   # used from the next refresh on
-  blindSearch = p.blindSearch
-  if p.theme != themeName: setTheme(p.theme)
-  if p.daemon != daemon:
-    daemon = p.daemon
+  navCols = loadedPrefs.navCols
+  readPct = loadedPrefs.readPct
+  fetchWorkers = loadedPrefs.fetchWorkers   # used from the next refresh on
+  blindSearch = loadedPrefs.blindSearch
+  if loadedPrefs.theme != themeName: setTheme(loadedPrefs.theme)
+  if loadedPrefs.daemon != daemon:
+    daemon = loadedPrefs.daemon
     daemonRowid = 0
     restartLink(linkConfig())
 
@@ -98,11 +98,11 @@ var daemonInfo: seq[feedbackend.FeedInfo]   # the daemon's per-feed state (check
 
 proc forReader(line: string, urls: HashSet[string]): bool =
   ## Daemon log lines that concern the reader: its own feeds ("feed <url>: ...") and the lines about the reader itself.
-  let msg = if line.len > 21: line[21 .. ^1] else: line   # after "yyyy-MM-dd HH:mm:ss  "
-  if msg.startsWith("reader:") or msg.startsWith("registered reader "): return true
-  if not msg.startsWith("feed "): return false
-  let colon = msg.find(": ", 5)
-  colon > 5 and msg[5 ..< colon] in urls
+  let logText = if line.len > 21: line[21 .. ^1] else: line   # after "yyyy-MM-dd HH:mm:ss  "
+  if logText.startsWith("reader:") or logText.startsWith("registered reader "): return true
+  if not logText.startsWith("feed "): return false
+  let colon = logText.find(": ", 5)
+  colon > 5 and logText[5 ..< colon] in urls
 
 proc collectLink*() =
   ## Events of the feedlink thread: which way is active, new stories from the daemon, feed-list changes.
@@ -113,61 +113,61 @@ proc collectLink*() =
     if event.infoValid: daemonInfo = event.info
     if event.logValid:
       var urls = initHashSet[string]()
-      for f in feedList: urls.incl f.url
+      for feed in feedList: urls.incl feed.url
       logAdd(event.log, proc (line: string): bool = forReader(line, urls))
     if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
     if event.feedsChanged:
       var known = initHashSet[string]()
-      for e in event.feeds: known.incl e.url
-      for f in feedList:   # feeds added while the daemon was away are subscribed now
-        if f.url notin known: linkAddFeed(f.url, f.title)
-      if db.adoptDaemonFeeds(event.feeds):
+      for entry in event.feeds: known.incl entry.url
+      for feed in feedList:   # feeds added while the daemon was away are subscribed now
+        if feed.url notin known: linkAddFeed(feed.url, feed.title)
+      if database.adoptDaemonFeeds(event.feeds):
         reloadCounts()
         writeFeedsFile()
     if event.modeChanged and event.mode == fmBuiltin: startRefreshNow(manual = false)   # the own fetching takes over
     elif event.modeChanged:
       # the daemon fetches now and reports no per-feed errors: those of the own last fetch are stale
-      db.exec("UPDATE feed SET error = '' WHERE error != ''")
+      database.exec("UPDATE feed SET error = '' WHERE error != ''")
       reloadCounts()
     if event.newData:
       var added = 0
-      if daemon.setting == dsRemote: added = db.storeArticles(event.articles)
-      else: (added, daemonRowid) = db.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
+      if daemon.setting == dsRemote: added = database.storeArticles(event.articles)
+      else: (added, daemonRowid) = database.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
       if added > 0:
         reloadCounts()
         rebuildView()
         recomputeHeat()
       linkAck(event.upTo)
 
-proc onSettingsOk*(res: SettingsResult) =
-    let shown = res.look.fonts[colReading]
-    if shown.font != fontName or shown.size != fontPt or res.look.pageText != pageText or res.look.wrapHeadlines != wrapHeadlines or res.look.feedBars != feedBars or res.look.rankFeeds != rankFeeds or
-       res.look.navCols != navCols or res.look.readPct != readPct or res.look.blindSearch != blindSearch or res.look.theme != themeName:
-      wrapHeadlines = res.look.wrapHeadlines
-      feedBars = res.look.feedBars
-      if res.look.rankFeeds != rankFeeds:
-        rankFeeds = res.look.rankFeeds
+proc onSettingsOk*(dialogResult: SettingsResult) =
+    let readingFont = dialogResult.look.fonts[colReading]
+    if readingFont.font != fontName or readingFont.size != fontPt or dialogResult.look.pageText != pageText or dialogResult.look.wrapHeadlines != wrapHeadlines or dialogResult.look.feedBars != feedBars or dialogResult.look.rankFeeds != rankFeeds or
+       dialogResult.look.navCols != navCols or dialogResult.look.readPct != readPct or dialogResult.look.blindSearch != blindSearch or dialogResult.look.theme != themeName:
+      wrapHeadlines = dialogResult.look.wrapHeadlines
+      feedBars = dialogResult.look.feedBars
+      if dialogResult.look.rankFeeds != rankFeeds:
+        rankFeeds = dialogResult.look.rankFeeds
         rankSnap.clear()
         reloadCounts()
-      navCols = clamp(res.look.navCols, NavCols.a, NavCols.b)
-      readPct = clamp(res.look.readPct, ReadPcts.a, ReadPcts.b)
-      blindSearch = res.look.blindSearch
-      if res.look.theme != themeName: setTheme(res.look.theme)
-      fontName = shown.font; fontPt = clamp(shown.size, 8, 40); pageText = res.look.pageText
+      navCols = clamp(dialogResult.look.navCols, NavCols.a, NavCols.b)
+      readPct = clamp(dialogResult.look.readPct, ReadPcts.a, ReadPcts.b)
+      blindSearch = dialogResult.look.blindSearch
+      if dialogResult.look.theme != themeName: setTheme(dialogResult.look.theme)
+      fontName = readingFont.font; fontPt = clamp(readingFont.size, 8, 40); pageText = dialogResult.look.pageText
       applyFont(); savePrefs()
-    if res.feedsChanged:
-      db.applyFeedRows(res.feeds)
-      navSel = 0
+    if dialogResult.feedsChanged:
+      database.applyFeedRows(dialogResult.feeds)
+      selectedNavIndex = 0
       reloadCounts()
       rebuildView(0)
       writeFeedsFile()
-    if res.daemon != daemon:
-      daemon = res.daemon
+    if dialogResult.daemon != daemon:
+      daemon = dialogResult.daemon
       savePrefs()
       daemonRowid = 0                  # a different daemon, a different feeds.db position
       restartLink(linkConfig())
-    if res.feedsChanged:
-      linkSetFeeds(db.toEntries())     # after a restart too: restartLink drops queued commands
+    if dialogResult.feedsChanged:
+      linkSetFeeds(database.toEntries())     # after a restart too: restartLink drops queued commands
       if linkBuiltinActive(): startRefreshNow()
     invalidate()
 
@@ -183,5 +183,5 @@ proc openSettings*() =
   look.blindSearch = blindSearch
   look.theme = themeName
   linkRequestInfo()   # fresher intervals the next time
-  showSettings(hwnd, db.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath, onLog = openLogWindow,
+  showSettings(hwnd, database.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath, onLog = openLogWindow,
                appId = AppId, daemonInfo = (if linkBuiltinActive(): @[] else: daemonInfo))
