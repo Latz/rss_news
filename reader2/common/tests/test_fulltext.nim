@@ -14,6 +14,14 @@ suite "extractText":
     check "Home" notin t and "Copyright" notin t and "alert" notin t and "p{}" notin t
     check t.count("\n\n") >= 2
 
+  test "markdown-body (GitHub release) is the text, the interface texts around it are not":
+    let html = "<body><main><div><p>Choose a tag to compare</p><p>Sorry, something went wrong.</p></div>" &
+      "<div class=\"markdown-body entry-content\"><p>" & Para & "</p><div><p>" & Para & Para & "</p></div></div>" &
+      "<p>Uh oh! There was an error while loading.</p></main></body>"
+    let t = extractText(html, "")
+    check "real paragraph" in t
+    check "Choose a tag" notin t and "Sorry" notin t and "Uh oh" notin t
+
   test "main, then body, when there is no article":
     check "paragraph" in extractText("<body><main><p>" & Para & Para & Para & "</p></main><aside>side</aside></body>", "")
     check "side" notin extractText("<body><p>" & Para & Para & Para & "</p><aside>side</aside></body>", "")

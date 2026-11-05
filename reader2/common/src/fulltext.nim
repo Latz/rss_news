@@ -158,6 +158,19 @@ proc bestInner(html, lower, name: string): (string, string, int) =
       result[1] = lower[start ..< stop]
     at = stop
 
+proc byClass(html, lower, word: string): (string, string) =
+  ## The first element whose tag (class attribute) holds `word`, with its tags; ("", "") if there is none. GitHub keeps
+  ## the text of a release, README or issue in `markdown-body`, the rest of its pages are interface texts.
+  var at = lower.find(word)
+  while at >= 0:
+    let open = lower.rfind('<', 0, at)
+    if open >= 0 and lower.find('>', open) > at and lower[open + 1] in {'a'..'z'}:
+      var nameEnd = open + 1
+      while nameEnd < lower.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+      let stop = elementEnd(lower, lower[open + 1 ..< nameEnd], open)
+      return (html[open ..< stop], lower[open ..< stop])
+    at = lower.find(word, at + 1)
+
 proc dropElements(html, lower: var string) =
   for name in Dropped:
     var at = 0
@@ -359,7 +372,12 @@ proc extractText*(body, contentType, pageUrl: string, images: seq[string], links
   ## cards) the page's <main>, then <body>, are tried; a single short <article> is a stub or a JavaScript page.
   let html = transcodeToUtf8(body, pageCharset(contentType, body))
   let lowerAll = html.toLowerAscii()
-  var (part, lower, articles) = bestInner(html, lowerAll, "article")
+  var (part, lower) = byClass(html, lowerAll, "markdown-body")
+  if part.len > 0:
+    result = extractPart(part, lower, pageUrl, images, links)
+    if result.len > 0: return
+  var articles: int
+  (part, lower, articles) = bestInner(html, lowerAll, "article")
   if articles > 0:
     result = extractPart(part, lower, pageUrl, images, links)
     if result.len > 0 or articles == 1: return

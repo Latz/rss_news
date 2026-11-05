@@ -4,7 +4,7 @@
 ## thumbnail of a magazine card whose feed has no picture.
 ## The queue is ordered by priority (lower = sooner, then first come): the selected story overtakes pages queued
 ## ahead. Droppable jobs (magazine cards) that are no longer wanted leave the queue before they start.
-import std/[tables, locks, sets]
+import std/[tables, locks, sets, strutils]
 import winim/lean
 import feedcore/[http, htmlsanitize]
 import fulltext
@@ -77,16 +77,24 @@ proc take(): Job =
 
 proc work(hwnd: int) {.thread.} =
   let session = openSession("reader2/0.1")
+  proc get(url: string, timeoutMs: int, maxBody = 0): HttpResponse =
+    ## An https page that fails (e.g. it redirects to a host that does not answer) is tried once more over plain http.
+    try:
+      result = httpGet(session, url, timeoutMs, maxBodyBytes = maxBody)
+      if result.statusCode == 200 or not url.startsWith("https://"): return
+    except CatchableError:
+      if not url.startsWith("https://"): raise
+    result = httpGet(session, "http://" & url[8 .. ^1], timeoutMs, maxBodyBytes = maxBody)
   while true:
     let job = take()
     var done = Done(id: job.id, head: job.head)
     try:
       if job.head:
-        let res = httpGet(session, job.url, 10_000, maxBodyBytes = HeadBytes)
+        let res = get(job.url, 10_000, HeadBytes)
         if res.statusCode == 200: done.headImage = findPageImage(res.body, job.url)
         else: done.error = "HTTP " & $res.statusCode
       else:
-        let res = httpGet(session, job.url, 20_000)
+        let res = get(job.url, 20_000)
         if res.statusCode == 200:
           done.images = pageImages(res.body, job.url)
           done.text = extractText(res.body, res.headers.getOrDefault("content-type"), job.url, done.images, done.links)   # pictures in place
