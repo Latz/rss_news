@@ -120,7 +120,7 @@ suite "fetch: conditional requests and policy":
     var p = policy()
     p.bypassSchedule = false
     var st = initTable[string, FeedState]()
-    st[url] = FeedState(nextEligibleCheck: getTime() + initDuration(hours = 1))
+    st[url] = FeedState(nextEligibleCheck: getTime() + initDuration(minutes = 10))
     let before = hits("/ok.rss")
     let res = fetchAll(@[url], st, p)
     check url notin res
@@ -187,18 +187,18 @@ suite "fetch: server-requested poll interval and response size":
 
   test "an RSS <ttl> lengthens the interval":
     let r = fetchAll(@[base & "/ttl.rss"])[base & "/ttl.rss"]
-    check r.ok and r.newState.serverHintSec == 7200
-    check waitSec(r) == 7200
+    check r.ok and r.newState.serverHintSec == MaxServerHintSec
+    check waitSec(r) == MaxServerHintSec
 
   test "Cache-Control max-age lengthens the interval and survives a 304":
     let url = base & "/cc.rss"
     let first = fetchAll(@[url])[url]
-    check first.newState.serverHintSec == 3600 and waitSec(first) == 3600
+    check first.newState.serverHintSec == MaxServerHintSec and waitSec(first) == MaxServerHintSec
     var states = initTable[string, FeedState]()
     states[url] = first.newState
     let second = fetchAll(@[url], states)[url]
-    check second.notModified and second.newState.serverHintSec == 3600
-    check waitSec(second) >= 3600
+    check second.notModified and second.newState.serverHintSec == MaxServerHintSec
+    check waitSec(second) >= MaxServerHintSec
 
   test "no-cache ignores max-age; a feed without hints keeps the base interval":
     let nc = fetchAll(@[base & "/nocache.rss"])[base & "/nocache.rss"]
@@ -216,7 +216,7 @@ suite "fetchschedule: serverIntervalHint / feedTtlMinutes":
     let now = getTime()
     var h = initTable[string, string]()
     check serverIntervalHint(h, 0, now) == 0
-    check serverIntervalHint(h, 30, now) == 1800
+    check serverIntervalHint(h, 10, now) == 600
     h["cache-control"] = "max-age=600"
     check serverIntervalHint(h, 5, now) == 600
     h["cache-control"] = "max-age=999999"
@@ -224,8 +224,8 @@ suite "fetchschedule: serverIntervalHint / feedTtlMinutes":
     h["cache-control"] = "max-age=abc"
     check serverIntervalHint(h, 0, now) == 0
     h.del("cache-control")
-    h["expires"] = (now + initDuration(hours = 1)).utc.format("ddd, dd MMM yyyy HH:mm:ss 'GMT'")
-    check serverIntervalHint(h, 0, now) in 3590 .. 3600
+    h["expires"] = (now + initDuration(minutes = 10)).utc.format("ddd, dd MMM yyyy HH:mm:ss 'GMT'")
+    check serverIntervalHint(h, 0, now) in 590 .. 600
     h["expires"] = "0"
     check serverIntervalHint(h, 0, now) == 0
   test "feedTtlMinutes only reads the channel's ttl":

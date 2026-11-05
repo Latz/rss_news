@@ -5,7 +5,7 @@
 
 import std/[times, strutils]
 
-const MaxServerHintSec* = 6 * 3600 ## cap of FeedState.serverHintSec: a server cannot park a feed for longer
+const MaxServerHintSec* = 20 * 60 ## cap of FeedState.serverHintSec: a server cannot park a feed for longer
 const MaxBodyBytes* = 1200 ## cap of FeedItem.body (plain text, cut on a UTF-8 boundary)
 const MaxHtmlBytes* = 400_000 ## cap of FeedItem.html
 

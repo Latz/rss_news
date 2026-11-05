@@ -109,12 +109,12 @@ suite "statestore: server hints and learned redirects":
     withTempFile(path, "hints"):
       var states = initTable[string, FeedState]()
       var st = defaultFeedState()
-      st.serverHintSec = 3600
+      st.serverHintSec = 600
       st.redirectUrl = "https://new.example/feed"
       states["https://old.example/feed"] = st
       saveFeedStates(states, path)
       let loaded = loadFeedStates(path)["https://old.example/feed"]
-      check loaded.serverHintSec == 3600
+      check loaded.serverHintSec == 600
       check loaded.redirectUrl == "https://new.example/feed"
 
 suite "statestore body hash":
