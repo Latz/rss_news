@@ -140,15 +140,24 @@ proc setRead*(db: PDb, id: int64, read = true) =
 proc toggleStar*(db: PDb, id: int64) =
   db.exec("UPDATE story SET starred = 1 - starred WHERE id = " & $id)
 
-proc markAllRead*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64) =
-  ## feedId 0 and folderId 0 = every feed; folderId = that folder and all below it; olderThan (unix time, 0 = no limit):
-  ## only stories published before it.
+proc unreadStatement(db: PDb, action: string, feedId, olderThan, folderId: int64): PStmt =
   var where = @["read = 0"]
   if feedId != 0: where.add "feed_id = ?1"
   if olderThan != 0: where.add "published < ?2"
   if folderId != 0: where.add "feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
-  let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?3 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
-                      "UPDATE story SET read = 1 WHERE " & where.join(" AND "))
+  result = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?3 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
+                      action & " WHERE " & where.join(" AND "))
+  result.bindInt(1, feedId); result.bindInt(2, olderThan); result.bindInt(3, folderId)
+
+proc markAllRead*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64) =
+  ## feedId 0 and folderId 0 = every feed; folderId = that folder and all below it; olderThan (unix time, 0 = no limit):
+  ## only stories published before it.
+  let st = db.unreadStatement("UPDATE story SET read = 1", feedId, olderThan, folderId)
   defer: finalize(st)
-  st.bindInt(1, feedId); st.bindInt(2, olderThan); st.bindInt(3, folderId)
   discard st.step()
+
+proc unreadIds*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64): seq[int64] =
+  ## The stories markAllRead with the same arguments would change (for undo).
+  let st = db.unreadStatement("SELECT id FROM story", feedId, olderThan, folderId)
+  defer: finalize(st)
+  while st.step(): result.add st.colInt(0)

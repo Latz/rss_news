@@ -8,7 +8,7 @@ import ../../../../reader2/Windows/src/reader2/daemonfeed
 from ../../../../reader2/Windows/src/reader2/settings import Themes
 import ../../../../SignalGrid/Windows/src/gfx
 import win, cmdline, feedmenu
-import state, model, fetching
+import state, model, fetching, undo
 
 proc selectedFolder*(): int64 =
   ## Where :add and :folder put things: the selected folder, or the selected feed's folder.
@@ -31,7 +31,8 @@ proc addCheckedFeed*(url, title: string) =
   let name = title.splitWhitespace().join(" ")
   let rows = cleanFeedRows(@[FeedRow(url: url, name: name, enabled: true)])   # fills a missing name from the host
   if rows.len == 0: return
-  discard database.addFeed(rows[0].url, rows[0].name, folder)
+  let feedId = database.addFeed(rows[0].url, rows[0].name, folder)
+  pushUndo(UndoEntry(kind: ukAddFeed, id: feedId, text: rows[0].url, label: "added feed " & rows[0].name))
   reloadCounts()
   writeFeedsFile()
   linkAddFeed(rows[0].url, name)
@@ -126,10 +127,12 @@ proc confirmDelete*(yes: bool) =
     return
   case row.kind
   of nkFeed:
+    recordFeedDelete(row.id, row.url, "deleted feed " & row.label)
     database.exec("DELETE FROM feed WHERE id = " & $row.id)   # its stories go with it (as the settings window does)
     linkRemoveFeed(row.url)
     statusMessage = "deleted feed " & row.label
   of nkFolder:
+    recordFolderDelete(row.id, "deleted folder " & row.label)
     database.deleteFolder(row.id)
     statusMessage = "deleted folder " & row.label & " (its feeds stay, at the top level)"
   else: return
@@ -137,6 +140,41 @@ proc confirmDelete*(yes: bool) =
   reloadCounts()
   rebuildView(0)
   writeFeedsFile()
+
+proc openUndo*() =
+  if undoLog.len == 0:
+    statusMessage = "nothing to undo"
+    return
+  undoOpen = true
+  undoSel = 0                          # the list shows the newest change first
+
+proc undoMove*(delta: int) = undoSel = clamp(undoSel + delta, 0, undoLog.high)
+
+proc undoClose*() =
+  undoOpen = false
+  undoSel = 0
+
+proc undoChoose*() =
+  ## Takes back the chosen change only; the newer ones stay.
+  let index = undoLog.high - undoSel
+  if index notin 0 ..< undoLog.len: return
+  let entry = undoLog[index]
+  undoClose()
+  let problem = restoreEntry(entry)
+  dropUndo(index)
+  if problem.len > 0:
+    statusMessage = "cannot undo (" & entry.label & "): " & problem
+    return
+  statusMessage = "undone: " & entry.label
+  reloadCounts()
+  if entry.kind == ukAddFeed: linkRemoveFeed(entry.text)
+  elif entry.kind == ukDelFeed:
+    for feed in feedList:
+      if feed.id == entry.id: linkAddFeed(feed.url, feed.title)
+  selectedNavIndex = clamp(selectedNavIndex, 0, nav.high)
+  rebuildView(0)
+  if entry.kind in {ukRename, ukAddFeed, ukAddFolder, ukDelFeed, ukDelFolder}: writeFeedsFile()
+  invalidate()
 
 proc importCmd*(args: seq[string]) =
   let path = args.join(" ").strip(chars = {'"', ' '})
@@ -170,6 +208,9 @@ proc fontCmd*(args: seq[string]) =
 
 proc renameFeed*(feedId: int64, newTitle: string) =
   if newTitle.len == 0: return
+  for feed in feedList:
+    if feed.id == feedId and feed.title != newTitle:
+      pushUndo(UndoEntry(kind: ukRename, id: feedId, text: feed.title, label: "renamed " & feed.title & " to " & newTitle))
   let update = database.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
   update.bindInt(1, feedId); update.bindText(2, newTitle); discard update.step(); update.finalize()
   reloadCounts()
@@ -217,7 +258,8 @@ proc runCmd*(line: string) =
   of "folder":
     if args.len == 0: statusMessage = "usage: :folder <name>"
     else:
-      discard database.addFolder(args.join(" "), selectedFolder())
+      let folderId = database.addFolder(args.join(" "), selectedFolder())
+      pushUndo(UndoEntry(kind: ukAddFolder, id: folderId, label: "added folder " & args.join(" ")))
       reloadCounts()
       writeFeedsFile()
       statusMessage = "folder added: " & args.join(" ")

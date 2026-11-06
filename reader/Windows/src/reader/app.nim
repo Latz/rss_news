@@ -12,7 +12,7 @@ from std/unicode import runeLen
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
 import win
-import state, model, readtext, fetching, commands, input, draw, feedmenu
+import state, model, readtext, fetching, commands, input, draw, feedmenu, undo
 
 # ---------------------------------------------------------------- entry points for the window procedure
 proc appFilesChanged*() =
@@ -73,6 +73,14 @@ proc appChar*(typedChar: int) =
     of 'j': pickerMove(1)
     of 'k': pickerMove(-1)
     of 'q': pickerClose()
+    else: discard
+    invalidate()
+    return
+  if undoOpen:         # Enter, Esc and the arrows come through onKeyDown
+    case chr(typedChar)
+    of 'j': undoMove(1)
+    of 'k': undoMove(-1)
+    of 'q': undoClose()
     else: discard
     invalidate()
     return

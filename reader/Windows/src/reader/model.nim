@@ -3,7 +3,7 @@ import std/[strutils, tables, sets, algorithm, sequtils, times]
 from std/unicode import runeLen
 import store, queries, grid
 import ../../../../SignalGrid/Windows/src/gfx
-import state
+import state, undo
 
 proc currentId*(): int64 = (if selectedStoryIndex < view.len: view[selectedStoryIndex].id else: 0)
 
@@ -257,32 +257,41 @@ proc setFocus*(pane: Pane) =
   focus = pane
 
 proc markViewRead*() =
+  var changed: seq[int64]
   database.exec("BEGIN")
   for story in view.mitems:
     if not story.read:
       database.setRead(story.id, true)
       story.read = true
+      changed.add story.id
   database.exec("COMMIT")
   reloadCounts()
   statusMessage = "marked " & $view.len & " read"
+  if changed.len > 0: pushUndo(UndoEntry(kind: ukRead, ids: changed, label: "marked " & $changed.len & " read"))
 
 proc markFeedRead*(days = 0) =
   ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7r`): only what is
   ## older than that, in the selected feed, folder or ALL.
   let row = nav[selectedNavIndex]
+  var changed: seq[int64]
   if days > 0:
     if row.kind notin {nkAll, nkFolder, nkFeed}:
       statusMessage = "select a feed or folder"
       return
-    database.markAllRead(feedId = (if row.kind == nkFeed: row.id else: 0), olderThan = nowUnix() - int64(days) * 86400,
-                   folderId = (if row.kind == nkFolder: row.id else: 0))
+    let feedId = if row.kind == nkFeed: row.id else: 0
+    let olderThan = nowUnix() - int64(days) * 86400
+    let folderId = if row.kind == nkFolder: row.id else: 0
+    changed = database.unreadIds(feedId, olderThan, folderId)
+    database.markAllRead(feedId, olderThan, folderId)
     statusMessage = "marked read: older than " & $days & " day(s)"
   elif row.kind != nkFeed:
     statusMessage = "select a feed"
     return
   else:
+    changed = database.unreadIds(row.id)
     database.markAllRead(row.id)
     statusMessage = "feed marked read"
+  if changed.len > 0: pushUndo(UndoEntry(kind: ukRead, ids: changed, label: (if days > 0: "marked " & $changed.len & " read (older than " & $days & " d)" else: "marked " & $changed.len & " read in " & row.label)))
   let cutoff = if days > 0: nowUnix() - int64(days) * 86400 else: high(int64)
   for story in view.mitems:   # they stay listed (as read) until the headlines column is left
     if not story.read and story.published < cutoff:

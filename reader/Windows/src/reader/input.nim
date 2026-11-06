@@ -4,7 +4,7 @@ from std/strutils import strip
 import std/[sets, times, sequtils]
 import queries
 import win, cmdline
-import state, model, readtext, fetching, commands
+import state, model, readtext, fetching, commands, undo
 
 proc readMax*(): int = max(0, readWrapped.len - layoutReadRows)
 
@@ -102,10 +102,14 @@ proc fontStep*(delta: int) =
   savePrefs()
 
 proc toggleRead*() =
-  if selectedStoryIndex < view.len: markRead(selectedStoryIndex, not view[selectedStoryIndex].read)
+  if selectedStoryIndex < view.len:
+    let story = view[selectedStoryIndex]
+    markRead(selectedStoryIndex, not story.read)
+    pushUndo(UndoEntry(kind: ukRead, ids: @[story.id], flag: story.read, label: (if story.read: "marked unread: " else: "marked read: ") & story.title))
 
 proc toggleStar*() =
   if selectedStoryIndex < view.len:
+    pushUndo(UndoEntry(kind: ukStar, id: view[selectedStoryIndex].id, label: (if view[selectedStoryIndex].starred: "unstarred: " else: "starred: ") & view[selectedStoryIndex].title))
     database.toggleStar(view[selectedStoryIndex].id)
     view[selectedStoryIndex].starred = not view[selectedStoryIndex].starred
     reloadCounts()
@@ -289,12 +293,13 @@ proc specialKey*(key: Key, repeatCount: int): bool =
   true
 
 proc ctrlLetter*(letter: char): bool =
-  ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-l refresh; false: not handled.
+  ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-l refresh, Ctrl-z undo list; false: not handled.
   case letter
   of 'D': moveSel(max(1, pageRows() div 2))
   of 'U': moveSel(-max(1, pageRows() div 2))
   of 'F': mode = mSearch
   of 'L': refreshNow()
+  of 'Z': openUndo()
   else: return false
   true
 
@@ -311,6 +316,16 @@ proc onKeyDown*(key: Key, letter: char): bool =
     of kUp: pickerMove(-1)
     of kEnter: pickerChoose()
     of kEsc: pickerClose()
+    else: discard
+    invalidate()
+    return true
+  if undoOpen:
+    case key
+    of kLetter: return false   # j / k / q come as characters
+    of kDown: undoMove(1)
+    of kUp: undoMove(-1)
+    of kEnter: undoChoose()
+    of kEsc: undoClose()
     else: discard
     invalidate()
     return true

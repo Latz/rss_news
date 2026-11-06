@@ -5,7 +5,7 @@ import queries, grid
 import ../../../../SignalGrid/Windows/src/gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win, cmdline
-import state, model, readtext, input
+import state, model, readtext, input, undo
 from feedseeker import seekBusy, seekProgress
 
 const Spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -226,6 +226,7 @@ const HelpLines = [
   "                   or click a column title",
   "  y                copy link     p  toggle the READ pane",
   "  R                refresh       + -  font size     ,  settings",
+  "  Ctrl-z           the last 100 changes (read, star, feeds): choose one to undo",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
   "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :stats [<name>]   :import <file.opml>",
@@ -272,6 +273,31 @@ proc drawPicker*(width, height: float32) =
     text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
     text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
   text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter add   Esc cancel", colorDim)
+
+proc drawUndo*(width, height: float32) =
+  ## Ctrl-z: the last changes, newest first; Enter takes the chosen one back (only that one).
+  let cols = clamp(int(width / cw) - 4, 20, 100)
+  let rows = min(undoLog.len, max(1, int(height / rh) - 6))
+  let top = clamp(undoSel - rows div 2, 0, max(0, undoLog.len - rows))
+  let boxWidth = cw * float32(cols)
+  let boxHeight = rh * float32(rows + 4)
+  let x = max(0'f32, (width - boxWidth) / 2)
+  let y = max(0'f32, (height - boxHeight) / 2)
+  let now = nowUnix()
+  fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
+  fillRect(x, y, boxWidth, boxHeight, colorBar)
+  text(x + cw, y, ("UNDO  " & $undoLog.len & " change(s)").fit(cols - 2), colorAccent, true)
+  for visibleRow in 0 ..< rows:
+    let listIndex = top + visibleRow
+    let entry = undoLog[undoLog.high - listIndex]
+    let rowY = y + rh * (float32(visibleRow) + 1.5)
+    if listIndex == undoSel:
+      fillRect(x, rowY, boxWidth, rh, colorSelected)
+      fillRect(x, rowY, 3, rh, colorAccent)
+    let lost = entry.kind == ukDelFeed and entry.lost
+    text(x + cw, rowY, ageStr(max(0'i64, now - entry.at)), colorDim)
+    text(x + cw * 7, rowY, entry.label.fit(cols - 8), if lost: colorDimmer else: colorBright, listIndex == undoSel)
+  text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter undo this one   Esc cancel", colorDim)
 
 proc drawStatus*(y, width: float32) =
   fillRect(0, y, width, rh, colorBar)
@@ -343,6 +369,7 @@ proc render*() =
   drawStatus(panelBottom, width)
   if showHelp: drawHelp(width, height)
   elif picker.len > 0: drawPicker(width, height)
+  elif undoOpen: drawUndo(width, height)
   if not gfxEnd():
     gfxDropTarget()
     invalidate()

@@ -1,7 +1,7 @@
 ## The window's logic without a window: app.nim is included and the shared state (state.nim) is exported, so it is
 ## visible; keys go in through appChar / appKey like the window procedure sends them, and the state is read back.
 ## render() never runs (no Direct2D), so syncRead is called by hand where a frame would have.
-import std/[os, strutils, sequtils, json, sets]
+import std/[os, strutils, sequtils, json, sets, algorithm]
 import unittest2
 import winim/lean
 include ../src/reader/app
@@ -30,6 +30,7 @@ pageText = false
 proc reset() =
   testDb.exec("UPDATE story SET read = 0, starred = 0")
   mode = mNormal; query = ""; commandText = ""; statusMessage = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
+  undoLog = @[]; undoOpen = false; undoByteLimit = UndoByteLimit
   focus = pStories; pending = Pending(); deleting = NavRow(); showHelp = false; picked = false; readFor = 0
   selectedNavIndex = 0; firstVisibleNavIndex = 0; firstVisibleStoryIndex = 0; hoverRow = -1; listFree = false; navFree = false
   layoutNavWidth = 0; layoutStoriesX = 0; layoutStoriesWidth = 0; layoutReadX = 0; layoutTopY = 0; layoutListY = 0; layoutListRows = 0; layoutNavRows = 0; layoutReadRows = 0
@@ -734,6 +735,176 @@ suite "app: helpers":
     syncRead()
     buildReadLines(40)
     check readWrapped.allIt(it.key != "LINK")
+
+proc addTestFeed(url, title: string, count: int): int64 =
+  result = testDb.addFeed(url, title)
+  for i in 1 .. count:
+    testDb.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $result & ", '" & title & $i & "', '" & title &
+                " story " & $i & "', " & $(5000 + i) & ", 'text')")
+  reloadCounts()
+
+proc deleteFeedByName(name: string) =
+  for row in nav:
+    if row.kind == nkFeed and row.label == name: deleting = row
+  confirmDelete(true)
+
+proc undoNewest(): string =
+  ## Ctrl-z, Enter on the newest entry; the status line afterwards.
+  check ctrlLetter('Z')
+  check undoOpen
+  check appKey(kEnter, '\0')
+  statusMessage
+
+suite "app: undo":
+  test "m is taken back from the Ctrl-z list, the counts equal a full reload":
+    reset()
+    let before = nav.mapIt(it.unread)
+    keys "m"
+    check view[0].read and undoLog.len == 1 and "marked read" in undoLog[0].label
+    check undoNewest().startsWith("undone")
+    check not undoOpen and undoLog.len == 0 and view.allIt(not it.read)
+    check nav.mapIt(it.unread) == before
+
+  test "M and r are one entry each and come back whole":
+    reset()
+    keys "M"
+    check view.allIt(it.read) and undoLog.len == 1
+    discard undoNewest()
+    check view.allIt(not it.read)
+    for i, row in nav:
+      if row.kind == nkFeed and row.label == "Alpha": selectedNavIndex = i
+    rebuildView(0)
+    keys "r"
+    check undoLog.len == 1 and undoLog[0].ids.len == 3
+    discard undoNewest()
+    check testDb.stories().allIt(not it.read)
+    reset()
+    keys "r"                                     # ALL: nothing to mark
+    check undoLog.len == 0
+
+  test "only the chosen change is undone, the newer ones stay":
+    reset()
+    keys "m"
+    selectedStoryIndex = 1
+    keys "s"
+    check undoLog.len == 2
+    check ctrlLetter('Z')
+    check appKey(kDown, '\0')            # the older one: the read mark
+    check appKey(kEnter, '\0')
+    check undoLog.len == 1 and undoLog[0].kind == ukStar
+    check testDb.stories().filterIt(it.read).len == 0 and testDb.stories().filterIt(it.starred).len == 1
+
+  test "the list moves with j k and arrows and closes with Esc and q":
+    reset()
+    keys "m"
+    selectedStoryIndex = 1
+    keys "m"
+    check ctrlLetter('Z') and undoSel == 0
+    keys "j"
+    check undoSel == 1
+    keys "j"
+    check undoSel == 1
+    check appKey(kUp, '\0') and undoSel == 0
+    check appKey(kEsc, '\0') and not undoOpen
+    check ctrlLetter('Z')
+    keys "q"
+    check not undoOpen and undoLog.len == 2
+
+  test "Ctrl-z with nothing to undo says so":
+    reset()
+    check ctrlLetter('Z') and not undoOpen and statusMessage == "nothing to undo"
+
+  test "rename, add and delete of a feed come back with their stories, read marks and stars":
+    reset()
+    let gamma = addTestFeed("https://g.example/rss", "Gamma", 3)
+    var gammaStories = testDb.stories(feedId = gamma)
+    testDb.setRead(gammaStories[0].id)
+    testDb.toggleStar(gammaStories[1].id)
+    gammaStories = testDb.stories(feedId = gamma)
+    renameFeed(gamma, "Gamma2")
+    check feedList.anyIt(it.title == "Gamma2")
+    check undoNewest().startsWith("undone")
+    check feedList.anyIt(it.title == "Gamma") and not feedList.anyIt(it.title == "Gamma2")
+    deleteFeedByName("Gamma")
+    check not feedList.anyIt(it.id == gamma) and storyCount(gamma) == 0
+    check undoLog[^1].kind == ukDelFeed and not undoLog[^1].lost
+    check undoNewest().startsWith("undone")
+    check feedList.anyIt(it.id == gamma and it.title == "Gamma") and storyCount(gamma) == 3
+    let back = testDb.stories(feedId = gamma)
+    check back.mapIt((it.id, it.read, it.starred)).sorted == gammaStories.mapIt((it.id, it.read, it.starred)).sorted
+    check testDb.searchStories("Gamma story").len == 3       # the full-text index follows
+    check readFile(feedsPath) == feedsSeen
+    testDb.exec("DELETE FROM feed WHERE id = " & $gamma)
+    reloadCounts()
+
+  test "a feed added by :add and a folder added by :folder are removed again":
+    reset()
+    addCheckedFeed("https://h.example/rss", "Hotel")
+    check feedList.anyIt(it.title == "Hotel")
+    check undoLog[^1].kind == ukAddFeed
+    discard undoNewest()
+    check not feedList.anyIt(it.title == "Hotel")
+    reset()
+    runCmd("folder Fresh")
+    check folderList.anyIt(it.name == "Fresh")
+    discard undoNewest()
+    check not folderList.anyIt(it.name == "Fresh")
+
+  test "a deleted folder comes back with its subfolders and the folder of its feeds":
+    reset()
+    let top = testDb.addFolder("TopF")
+    let sub = testDb.addFolder("SubF", top)
+    let inTop = testDb.addFeed("https://i.example/rss", "InTop", top)
+    let inSub = testDb.addFeed("https://j.example/rss", "InSub", sub)
+    reloadCounts()
+    deleting = NavRow(kind: nkFolder, id: top, label: "TopF")
+    confirmDelete(true)
+    check not folderList.anyIt(it.id in [top, sub]) and feedList.filterIt(it.id in [inTop, inSub]).allIt(it.folderId == 0)
+    check undoNewest().startsWith("undone")
+    check folderList.anyIt(it.id == top) and folderList.anyIt(it.id == sub and it.parent == top)
+    check feedList.anyIt(it.id == inTop and it.folderId == top) and feedList.anyIt(it.id == inSub and it.folderId == sub)
+    testDb.exec("DELETE FROM feed WHERE id IN (" & $inTop & "," & $inSub & ")")
+    testDb.deleteFolder(top)
+    reloadCounts()
+
+  test "an impossible undo says why and is dropped":
+    reset()
+    let delta = addTestFeed("https://k.example/rss", "Delta", 1)
+    renameFeed(delta, "Delta2")
+    testDb.exec("DELETE FROM feed WHERE id = " & $delta)
+    reloadCounts()
+    check "cannot undo" in undoNewest() and "feed is gone" in statusMessage and undoLog.len == 0
+    reset()
+    let echoId = addTestFeed("https://l.example/rss", "Echo", 2)
+    deleteFeedByName("Echo")
+    discard testDb.addFeed("https://l.example/rss", "Echo again")      # the address was taken meanwhile
+    reloadCounts()
+    check "cannot undo" in undoNewest() and storyCount(echoId) == 0
+    testDb.exec("DELETE FROM feed WHERE url = 'https://l.example/rss'")
+    reloadCounts()
+
+  test "100 entries at most; beyond the byte limit the oldest deletions lose their snapshot":
+    reset()
+    keys "m"
+    for i in 1 .. 105: pushUndo(UndoEntry(kind: ukStar, id: 999_999, label: "x" & $i))
+    check undoLog.len == UndoMax and undoLog[0].label == "x6" and undoLog[^1].label == "x105"
+    reset()
+    undoByteLimit = 3000
+    let big = addTestFeed("https://m.example/rss", "Big", 20)       # 20 x (4 + 7 + 80 ...) = ~2 kB
+    let small = addTestFeed("https://n.example/rss", "Small", 20)
+    deleteFeedByName("Big")
+    check not undoLog[0].lost
+    deleteFeedByName("Small")
+    check undoLog[0].lost and not undoLog[1].lost and undoLog[0].bytes + undoLog[1].bytes > 3000
+    check ctrlLetter('Z')
+    undoSel = 1                                  # the older one: Big, snapshot gone
+    check appKey(kEnter, '\0')
+    check "cannot undo" in statusMessage and storyCount(big) == 0
+    discard undoNewest()
+    check storyCount(small) == 20
+    testDb.exec("DELETE FROM feed WHERE id = " & $small)
+    reloadCounts()
+    undoByteLimit = UndoByteLimit
 
 close(testDb)
 removeDir(dir)
