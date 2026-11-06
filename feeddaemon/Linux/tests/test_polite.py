@@ -9,6 +9,7 @@ import http.server, socketserver
 BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "feeddaemon")
 TMP = tempfile.mkdtemp()
 ENV = dict(os.environ, FEEDDAEMON_DATA=f"{TMP}/data", FEEDDAEMON_SOCKET=f"{TMP}/s.sock")
+os.makedirs(f"{TMP}/data"); open(f"{TMP}/data/config.json", "w").write('{"allow_private_hosts": true}')  # test feeds are on 127.0.0.1
 PORT = 8097
 BASE = f"http://127.0.0.1:{PORT}"
 OK_PATHS = ["/cond.xml", "/a.xml", "/b.xml"]

@@ -12,7 +12,7 @@ X
 python3 -m http.server 8099 -d $D/www >/dev/null 2>&1 & W=$!
 nim c --hints:off -d:debug -o:feeddaemon src/feeddaemon.nim
 ./feeddaemon run --http 127.0.0.1:$PORT & P=$!
-trap 'kill $P $W 2>/dev/null; rm -rf $D' EXIT
+trap 'kill $P $W 2>/dev/null || true; rm -rf $D' EXIT
 sleep 1.5
 TOKEN=$(./feeddaemon token create winpc 5)
 curl -sf -H "Authorization: Bearer $TOKEN" -d '{"action":"subscribe","url":"http://127.0.0.1:8099/f.xml"}' http://127.0.0.1:$PORT/rpc >/dev/null

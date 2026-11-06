@@ -1,3 +1,6 @@
+discard """
+  matrix: "-d:debug; -d:release"
+"""
 ## Unit tests of the daemon's store retention (feedstore.nim): articles are removed by age
 ## (retention_days, 0 = keep) and with a feed nobody has subscribed to for a week, never by an ack, and
 ## the dedup memory `seen` outlives the fetch age window. Runs in-process against a store.db in a temp

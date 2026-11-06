@@ -12,11 +12,11 @@
 ## %APPDATA%\FeedDaemon\feeddaemonctl.json (name, url, token, insecure). A token only shows its own program and cannot
 ## change the daemon's config, so an external tab lists that one program (all of them with a monitor token, `feeddaemon
 ## token create --all`) and has a read-only retention field.
-import std/[json, os, times, locks, atomics, strutils, uri, tables]
+import std/[json, os, times, locks, atomics, strutils, uri, tables, algorithm, parseutils]
 import winim/lean
 import winim/inc/[commctrl, winsvc, shellapi]
 import daemonclient, feedpair
-import feedcore/http
+import feedcore/[http, feedcheck]
 
 const
   ServiceName = "FeedDaemon"
@@ -44,6 +44,10 @@ const
   IdEditDaemon = 118
   IdRemoveDaemon = 119
   IdSplit = 120
+  IdMenuCopy = 301       # feed row context menu
+  IdMenuCheck = 302
+  WmChecked = 0x8002     # WM_APP + 2: a feed check finished (lParam: ptr string, owned by the receiver)
+  CheckTimeoutMs = 10_000
   IdDlgName = 201
   IdDlgUrl = 202
   IdDlgToken = 203
@@ -89,6 +93,8 @@ var
   gDlgDone = false
   gDlgOk = false
   gDlgHwnd: HWND
+  gSortColumn = [-1, -1]       # per list (0 = programs, 1 = feeds): sorted column, -1 = server order
+  gSortAscending = [true, true]
 
 # -- Service state --------------------------------------------------------------------
 
@@ -139,13 +145,13 @@ proc doServiceAction(hwnd: HWND, id: int) =
 
 # -- Background polling ----------------------------------------------------------------
 
-proc remoteCall(remote: Remote, req: JsonNode): JsonNode {.gcsafe.} =
+proc remoteCall(remote: Remote, req: JsonNode, timeoutMs = RpcTimeoutMs): JsonNode {.gcsafe.} =
   ## POST <url>/rpc with the bearer token; a transport error counts as "daemon not reachable".
   var session: HttpSession
   try:
     session = openSession("FeedDaemonCtl/0.1")
     let response = httpPostJson(session, remote.url.strip(chars = {'/'}, leading = false) & "/rpc",
-      RpcTimeoutMs, $req, remote.token, remote.insecure)
+      timeoutMs, $req, remote.token, remote.insecure)
     if response.statusCode == 401: return %*{"ok": false, "error": "invalid or missing token"}
     try:
       result = parseJson(response.body)
@@ -214,6 +220,11 @@ proc loadRemotes() =
     let lastTabUrl = configJson{"last_tab"}.getStr()   # "" = Local
     for remoteIndex, remote in gRemotes:
       if remote.url == lastTabUrl: gTab = remoteIndex + 1
+    for listIndex, key in ["apps", "feeds"]:
+      let sortJson = configJson{"sort", key}
+      if sortJson != nil and sortJson.kind == JArray and sortJson.len == 2:
+        gSortColumn[listIndex] = sortJson[0].getInt(-1)
+        gSortAscending[listIndex] = sortJson[1].getBool(true)
   except CatchableError: discard
 
 proc saveRemotes(hwnd: HWND) =
@@ -222,7 +233,8 @@ proc saveRemotes(hwnd: HWND) =
     daemonsJson.add %*{"name": remote.name, "url": remote.url, "token": remote.token, "insecure": remote.insecure}
   try:
     createDir(remotesFile().parentDir)
-    writeFile(remotesFile(), pretty(%*{"daemons": daemonsJson, "last_tab": curRemote().url}))
+    writeFile(remotesFile(), pretty(%*{"daemons": daemonsJson, "last_tab": curRemote().url,
+      "sort": {"apps": [gSortColumn[0], gSortAscending[0]], "feeds": [gSortColumn[1], gSortAscending[1]]}}))
   except CatchableError as failure:
     discard MessageBoxW(hwnd, "Could not save the daemon list: " & failure.msg, Title, MB_OK or MB_ICONERROR)
 
@@ -235,6 +247,16 @@ proc makeChild(className, text: string, id: int, style: DWORD, extendedStyle: DW
                            GetModuleHandleW(nil), nil)
   discard SendMessageW(result, WM_SETFONT, WPARAM(gFont), LPARAM(TRUE))
 
+var gColumnNames: Table[HWND, seq[string]]
+
+proc updateArrows(list: HWND, listIndex: int) =
+  ## Header text only (LVCF_TEXT): works without visual styles, unlike HDF_SORTUP
+  for columnIndex, name in gColumnNames.getOrDefault(list):
+    let arrow = if columnIndex != gSortColumn[listIndex]: "" elif gSortAscending[listIndex]: " ▲" else: " ▼"
+    var text = +$(name & arrow)
+    var column = LVCOLUMNW(mask: LVCF_TEXT, pszText: text)
+    discard SendMessageW(list, LVM_SETCOLUMNW, WPARAM(columnIndex), cast[LPARAM](addr column))
+
 proc makeList(id: int, cols: openArray[(string, int)]): HWND =
   result = makeChild("SysListView32", "", id, LVS_REPORT or LVS_SINGLESEL or LVS_SHOWSELALWAYS or WS_TABSTOP,
                      WS_EX_CLIENTEDGE)
@@ -243,6 +265,8 @@ proc makeList(id: int, cols: openArray[(string, int)]): HWND =
     var text = +$name
     var column = LVCOLUMNW(mask: LVCF_TEXT or LVCF_WIDTH, cx: int32(width), pszText: text)
     discard SendMessageW(result, LVM_INSERTCOLUMNW, WPARAM(columnIndex), cast[LPARAM](addr column))
+    gColumnNames.mgetOrPut(result, @[]).add name
+  updateArrows(result, if id == IdApps: 0 else: 1)
 
 proc selectedRow(list: HWND): int =
   SendMessageW(list, LVM_GETNEXTITEM, WPARAM(-1), LPARAM(LVNI_SELECTED)).int
@@ -289,6 +313,21 @@ proc localTime(iso: string): string =
   try: iso.parse("yyyy-MM-dd'T'HH:mm:ss'Z'", utc()).local.format("yyyy-MM-dd HH:mm:ss")
   except CatchableError: iso
 
+proc sortRows(rows: var seq[seq[string]], listIndex: int) =
+  ## Numbers compare as numbers ("10" after "9"), everything else case-insensitive; the sort is stable.
+  let column = gSortColumn[listIndex]
+  if column < 0: return
+  let direction = if gSortAscending[listIndex]: 1 else: -1
+  proc compareRows(a, b: seq[string]): int =
+    if column >= a.len or column >= b.len: return 0
+    var numberA, numberB: int
+    let order =
+      if a[column].len > 0 and parseSaturatedNatural(a[column], numberA) == a[column].len and
+         b[column].len > 0 and parseSaturatedNatural(b[column], numberB) == b[column].len: cmp(numberA, numberB)
+      else: cmpIgnoreCase(a[column], b[column])
+    order * direction
+  rows.sort(compareRows)
+
 proc fillFeeds() =
   var rows: seq[seq[string]]
   for feedJson in elems(gData{"feeds"}{gSelectedApp}):
@@ -299,6 +338,7 @@ proc fillFeeds() =
     rows.add @[feedJson{"name"}.getStr(), feedJson{"url"}.getStr(), localTime(feedJson{"last_fetch"}.getStr()),
                $feedJson{"articles"}.getInt(), (if feedJson.hasKey("http_status"): $feedJson["http_status"].getInt() else: "-"),
                $feedJson{"consecutive_errors"}.getInt(), status]
+  sortRows(rows, 1)
   setRows(ctl(IdFeeds), rows)
   setText(ctl(IdFeedsLabel), if gSelectedApp.len > 0: "Feeds of " & gSelectedApp else: "Feeds")
 
@@ -335,6 +375,24 @@ proc updateButtons() =
   enable(IdRetSave, local and gData{"reachable"}.getBool())
   setText(ctl(IdService), serviceText())
 
+proc fillApps() =
+  var rows: seq[seq[string]]
+  for appJson in elems(gData{"apps"}):
+    rows.add @[appJson{"app_id"}.getStr(), (if appJson{"authorized"}.getBool(true): "yes" else: "waiting for register"),
+               (if appJson{"running"}.getBool(): "fetching" else: appJson{"last_status"}.getStr()),
+               localTime(appJson{"last_run"}.getStr()), $appJson{"last_new"}.getInt(), $appJson{"feeds"}.getInt(),
+               $appJson{"delivered_up_to"}.getBiggestInt(), $appJson{"acked_up_to"}.getBiggestInt(), $appJson{"unacked"}.getBiggestInt(),
+               appJson{"work_dir"}.getStr()]
+  sortRows(rows, 0)
+  var selectedIndex = -1
+  for rowIndex, row in rows:
+    if row[0] == gSelectedApp: selectedIndex = rowIndex
+  if selectedIndex < 0 and rows.len > 0:
+    gSelectedApp = rows[0][0]
+    selectedIndex = 0
+  elif rows.len == 0: gSelectedApp = ""
+  setRows(ctl(IdApps), rows, selectedIndex)
+
 proc applyResult() =
   var raw: string
   withLock gLock:
@@ -348,23 +406,7 @@ proc applyResult() =
   if not gRetLoaded and gData.hasKey("retention_days"):
     gRetLoaded = true
     SetWindowTextW(ctl(IdRetEdit), $gData["retention_days"].getInt())
-  var rows: seq[seq[string]]
-  var selectedIndex = -1
-  var firstAppId = ""
-  for appJson in elems(gData{"apps"}):
-    let appId = appJson{"app_id"}.getStr()
-    if firstAppId.len == 0: firstAppId = appId
-    if appId == gSelectedApp: selectedIndex = rows.len
-    rows.add @[appId, (if appJson{"authorized"}.getBool(true): "yes" else: "waiting for register"),
-               (if appJson{"running"}.getBool(): "fetching" else: appJson{"last_status"}.getStr()),
-               localTime(appJson{"last_run"}.getStr()), $appJson{"last_new"}.getInt(), $appJson{"feeds"}.getInt(),
-               $appJson{"delivered_up_to"}.getBiggestInt(), $appJson{"acked_up_to"}.getBiggestInt(), $appJson{"unacked"}.getBiggestInt(),
-               appJson{"work_dir"}.getStr()]
-  if selectedIndex < 0 and firstAppId.len > 0:
-    gSelectedApp = firstAppId
-    selectedIndex = 0
-  elif firstAppId.len == 0: gSelectedApp = ""
-  setRows(ctl(IdApps), rows, selectedIndex)
+  fillApps()
   fillFeeds()
   updateButtons()
   if gPendingRefresh.len > 0 or gPendingPoll:
@@ -493,6 +535,105 @@ proc showLogWindow() =
   gLogText = ""
   refreshLog()
   discard SetTimer(gLogWnd, 1, 1000, nil)
+
+proc copyToClipboard(text: string) =
+  let wide = newWideCString(text)
+  let bytes = (wide.len + 1) * 2
+  if OpenClipboard(gMain) == 0: return
+  discard EmptyClipboard()
+  let memoryHandle = GlobalAlloc(GMEM_MOVEABLE, SIZE_T(bytes))
+  if memoryHandle != 0:
+    copyMem(GlobalLock(memoryHandle), addr wide[0], bytes)
+    discard GlobalUnlock(memoryHandle)
+    discard SetClipboardData(CF_UNICODETEXT, memoryHandle)
+  discard CloseClipboard()
+
+# -- Feed check window ------------------------------------------------------------------
+
+type CheckArg = object
+  url: string
+  window: HWND
+  remote: Remote   ## url == "" -> checked from this computer
+  appId: string
+
+proc checkText(arg: CheckArg): string =
+  ## Never raises. Runs on the check thread. An external daemon checks from its own host.
+  const Agent = "FeedDaemonCtl/0.1"
+  if arg.remote.url.len > 0:
+    let reply = remoteCall(arg.remote, %*{"action": "check_feed", "app_id": arg.appId, "url": arg.url}, CheckTimeoutMs + 6000)
+    if reply.isOk: return formatReport(reply["report"], "checked by the daemon " & arg.remote.name)
+    let problem = reply{"error"}.getStr("unknown error")
+    if "unknown action" notin problem and "not allowed" notin problem:
+      return "Address:      " & arg.url & "\r\nResult:       the daemon " & arg.remote.name & " could not check it: " & problem
+    # an older daemon without check_feed: better than nothing
+    return formatReport(checkReport(arg.url, CheckTimeoutMs, Agent), "checked from this computer: the daemon " & arg.remote.name & " is too old for check_feed")
+  formatReport(checkReport(arg.url, CheckTimeoutMs, Agent), "checked from this computer")
+
+proc checkMain(arg: CheckArg) {.thread.} =
+  {.cast(gcsafe).}:
+    let reply = create(string)
+    reply[] = checkText(arg)
+    if PostMessageW(arg.window, UINT(WmChecked), 0, cast[LPARAM](reply)) == 0:
+      reset(reply[]); dealloc(reply)   # the window was closed meanwhile
+
+proc checkProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  {.cast(gcsafe).}:
+    case msg
+    of WM_SIZE:
+      discard MoveWindow(GetWindow(hwnd, GW_CHILD), 0, 0, int32(LOWORD(lParam)), int32(HIWORD(lParam)), TRUE)
+      return 0
+    of UINT(WmChecked):
+      let reply = cast[ptr string](lParam)
+      SetWindowTextW(GetWindow(hwnd, GW_CHILD), reply[])
+      reset(reply[]); dealloc(reply)
+      return 0
+    else: discard
+    DefWindowProcW(hwnd, msg, wParam, lParam)
+
+proc showCheckWindow(url: string) =
+  ## One non-modal window per check; the request runs on its own thread so the UI stays responsive.
+  let moduleInstance = GetModuleHandleW(nil)
+  var windowClass: WNDCLASSEXW
+  windowClass.cbSize = UINT(sizeof(WNDCLASSEXW))
+  windowClass.lpfnWndProc = checkProc
+  windowClass.hInstance = moduleInstance
+  windowClass.hCursor = LoadCursorW(0, IDC_ARROW)
+  windowClass.hbrBackground = HBRUSH(COLOR_WINDOW + 1)
+  windowClass.lpszClassName = "FeedDaemonCtlCheck"
+  discard RegisterClassExW(addr windowClass) # fails harmlessly when registered by an earlier call
+  let window = CreateWindowExW(0, "FeedDaemonCtlCheck", "Check feed", WS_OVERLAPPEDWINDOW or WS_CLIPCHILDREN or WS_VISIBLE,
+                               CW_USEDEFAULT, CW_USEDEFAULT, 640, 260, 0, 0, moduleInstance, nil)
+  if window == 0: return
+  let edit = CreateWindowExW(0, "EDIT", "Checking " & url & " ...", WS_CHILD or WS_VISIBLE or ES_MULTILINE or ES_READONLY or ES_AUTOVSCROLL,
+                             0, 0, 0, 0, window, 0, moduleInstance, nil)
+  discard SendMessageW(edit, WM_SETFONT, WPARAM(GetStockObject(ANSI_FIXED_FONT)), LPARAM(TRUE))
+  var clientRect: RECT
+  discard GetClientRect(window, addr clientRect)
+  discard MoveWindow(edit, 0, 0, clientRect.right, clientRect.bottom, TRUE)
+  let worker = create(Thread[CheckArg])   # fire and forget: never freed (a few bytes per check), must outlive this proc
+  createThread(worker[], checkMain, CheckArg(url: url, window: window, remote: curRemote(), appId: gSelectedApp))
+
+proc feedRowMenu(hwnd: HWND) =
+  ## Right click on a row of the feeds list: select it, then offer "Copy feed URL" and "Check feed".
+  let list = ctl(IdFeeds)
+  var cursorPoint: POINT
+  discard GetCursorPos(addr cursorPoint)
+  var hit = LVHITTESTINFO(pt: cursorPoint)
+  discard ScreenToClient(list, addr hit.pt)
+  let row = int(SendMessageW(list, LVM_HITTEST, 0, cast[LPARAM](addr hit)))
+  let shown = gShownRows.getOrDefault(list)
+  if row < 0 or row >= shown.len: return
+  var item = LVITEMW(mask: LVIF_STATE, state: LVIS_SELECTED or LVIS_FOCUSED, stateMask: LVIS_SELECTED or LVIS_FOCUSED)
+  discard SendMessageW(list, LVM_SETITEMSTATE, WPARAM(row), cast[LPARAM](addr item))
+  let menu = CreatePopupMenu()
+  defer: discard DestroyMenu(menu)
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IdMenuCopy), "Copy feed URL")
+  discard AppendMenuW(menu, MF_STRING, UINT_PTR(IdMenuCheck), "Check feed")
+  let url = shown[row][1]
+  case int(TrackPopupMenu(menu, TPM_RETURNCMD or TPM_RIGHTBUTTON, cursorPoint.x, cursorPoint.y, 0, hwnd, nil))
+  of IdMenuCopy: copyToClipboard(url)
+  of IdMenuCheck: showCheckWindow(url)
+  else: discard
 
 proc saveRetention(hwnd: HWND) =
   var textBuffer: array[16, WCHAR]
@@ -789,15 +930,27 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
         let selectedTab = int(SendMessageW(ctl(IdTab), TCM_GETCURSEL, 0, 0))
         if selectedTab >= 0 and selectedTab != gTab: switchTab(selectedTab)
         return 0
-      if not gUpdating and int(notification.hdr.idFrom) == IdApps and int(cast[int32](notification.hdr.code)) == int(LVN_ITEMCHANGED) and
+      let code = int(cast[int32](notification.hdr.code))
+      if code == int(NM_RCLICK) and int(notification.hdr.idFrom) == IdFeeds:
+        feedRowMenu(hwnd)
+        return 0
+      if code == int(LVN_COLUMNCLICK) and int(notification.hdr.idFrom) in [IdApps, IdFeeds]:
+        let listIndex = if int(notification.hdr.idFrom) == IdApps: 0 else: 1
+        let column = int(notification.iSubItem)
+        gSortAscending[listIndex] = gSortColumn[listIndex] != column or not gSortAscending[listIndex]
+        gSortColumn[listIndex] = column
+        updateArrows(ctl(int(notification.hdr.idFrom)), listIndex)
+        if listIndex == 0: fillApps() else: fillFeeds()
+        saveRemotes(hwnd)
+        return 0
+      if not gUpdating and int(notification.hdr.idFrom) == IdApps and code == int(LVN_ITEMCHANGED) and
          (notification.uNewState and LVIS_SELECTED) != 0:
         let row = selectedRow(ctl(IdApps))
-        if row >= 0:
-          let apps = gData{"apps"}
-          if apps != nil and apps.kind == JArray and row < apps.len:
-            gSelectedApp = apps[row]{"app_id"}.getStr()
-            fillFeeds()
-            updateButtons()
+        let shown = gShownRows.getOrDefault(ctl(IdApps)) # sorted: the row index no longer matches gData
+        if row >= 0 and row < shown.len:
+          gSelectedApp = shown[row][0]
+          fillFeeds()
+          updateButtons()
       return 0
     of WM_DESTROY:
       discard KillTimer(hwnd, TimerId)

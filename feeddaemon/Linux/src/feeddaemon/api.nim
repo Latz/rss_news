@@ -3,7 +3,7 @@
 ## `appId` is already authenticated by the transport: for the Unix socket it is the request's own
 ## app_id (the socket is private to the user), for HTTP it comes from the bearer token.
 import std/[json, tables, times, os]
-import feedcore/[types, statestore]
+import feedcore/[types, statestore, feedcheck]
 import ./[common, registry, feedstore, feedlist, pairing]
 
 const
@@ -100,13 +100,24 @@ proc handlePair*(request: JsonNode, clientIp: string): JsonNode =
     if token.len > 0: result["token"] = %token
   else: return fail("not a pairing action")
 
+const CheckTimeoutMs* = 10_000
+
+proc checkFeedUrl*(request: JsonNode, appId: string, remote: bool): tuple[url, error: string] =
+  ## The address a check_feed request may fetch: only one the app (a monitor token: the request's app_id) is subscribed to,
+  ## so a token cannot make the daemon fetch arbitrary addresses.
+  let app = if remote and appId == MonitorAppId: request{"app_id"}.getStr() else: appId
+  let url = request{"url"}.getStr()
+  for sub in storeListSubs(app):
+    if sub.url == url: return (url, "")
+  ("", "not a subscribed feed")
+
 proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   ## remote = the caller came over the network: it may only act as its own app and not change daemon config.
   if request.kind != JObject: return fail("request must be a JSON object")
   let action = request{"action"}.getStr()
   var appId = appId
   if remote and appId == MonitorAppId:  # monitor token: picks the app per request, read + refresh only
-    if action notin ["ping", "get_config", "status", "list_feeds", "refresh"]:
+    if action notin ["ping", "get_config", "status", "list_feeds", "refresh", "check_feed"]:
       return fail(action & " is not allowed with a monitor token")
     if action == "status": return %*{"ok": true, "apps": statusJson(request{"app_id"}.getStr())}
     appId = request{"app_id"}.getStr()
@@ -224,6 +235,10 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     signalWake()
     %*{"ok": true, "added": changes.added, "removed": changes.removed, "feeds": specs.len}
   of "list_feeds": listFeeds(appId)
+  of "check_feed":   # blocks for up to CheckTimeoutMs: the HTTP server runs checkReport on a thread instead (see server.nim)
+    let target = checkFeedUrl(request, appId, remote)
+    if target.error.len > 0: return fail(target.error)
+    %*{"ok": true, "report": checkReport(target.url, CheckTimeoutMs, "FeedDaemon/0.1")}
   of "articles": doArticles(appId, request)
   of "ack":
     if kindOf(request{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")

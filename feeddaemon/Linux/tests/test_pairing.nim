@@ -1,3 +1,6 @@
+discard """
+  matrix: "-d:debug; -d:release"
+"""
 ## Unit tests of pairing.nim: a request stays pending until answered, the token is handed out exactly
 ## once, denied and expired requests end, one request per (ip, app). Run from the project directory:
 ##   nim c -r tests/test_pairing.nim

@@ -8,7 +8,8 @@
 ##                POST /rpc without a token answers only pair_request / pair_poll (see pairing.nim)
 ## HTTP is plain on loopback; with a cert + key (feeddaemon cert create) it serves HTTPS and may bind to the LAN.
 ## An optional second listener ("http_plain") serves plain HTTP alongside, for clients without TLS.
-import std/[asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times, tables, monotimes]
+import std/[threadpool, asyncdispatch, asyncnet, json, os, strutils, uri, posix, net, times, tables, monotimes]
+import feedcore/feedcheck
 import ./[common, registry, feedstore, api]
 
 const
@@ -207,7 +208,17 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
       return
     if request.httpMethod == "POST" and request.path == "/rpc":
       var response: JsonNode
-      try: response = handle(parseJson(request.body), appId, remote = true)
+      try:
+        let rpcRequest = parseJson(request.body)
+        if rpcRequest{"action"}.getStr() == "check_feed" and (appId != MonitorAppId or rpcRequest{"app_id"}.getStr().len > 0):
+          # the fetch takes seconds: on a thread, so the loop keeps serving everybody else
+          let target = checkFeedUrl(rpcRequest, appId, remote = true)
+          if target.error.len > 0: response = fail(target.error)
+          else:
+            let report = spawn checkReport(target.url, CheckTimeoutMs, "FeedDaemon/0.1")
+            while not report.isReady: await sleepAsync(50)
+            response = %*{"ok": true, "report": ^report}
+        else: response = handle(rpcRequest, appId, remote = true)
       except JsonParsingError, ValueError: response = fail("request is not valid JSON")
       except CatchableError as error:
         logLine("request failed: " & error.msg, lvError)
