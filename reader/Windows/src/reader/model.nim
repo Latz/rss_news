@@ -170,10 +170,11 @@ proc rebuildView*(keep = currentId()) =
   let searching = query.strip().len > 0
   let key = $row.kind & "|" & $row.id & "|" & query & "|" & $unreadOnly
   let old = if unreadOnly and not searching: view else: @[]   # only keepReadRows needs it; the copy is deep
+  let sameView = key == viewKey
+  if not sameView: creditDwell()   # the new first headline was not chosen by the user: its time must not count, nor the old one's for the new feed
   view = if searching: database.storiesByIds(database.searchStories(query, 300))
          else: database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
                           starredOnly = row.kind == nkStar, folderId = (if row.kind == nkFolder: row.id else: 0))
-  let sameView = key == viewKey
   if not sameView: hideOnLeave.clear()
   if sameView and unreadOnly and not searching: keepReadRows(old)
   viewKey = key

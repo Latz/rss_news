@@ -51,6 +51,22 @@ suite "queries":
     db.markAllRead(olderThan = 250)
     check db.stories(unreadOnly = true).len == 0
 
+  test "unreadIds names exactly the stories markAllRead changes":
+    db.exec("UPDATE story SET read = 0")
+    let folder = db.addFolder("ids")
+    db.exec("UPDATE feed SET folder_id = " & $folder & " WHERE id = " & $b)
+    for (feed, older, inFolder) in [(0'i64, 0'i64, 0'i64), (a, 0'i64, 0'i64), (0'i64, 250'i64, 0'i64), (0'i64, 0'i64, folder), (a, 150'i64, 0'i64)]:
+      db.exec("UPDATE story SET read = 0")
+      let ids = db.unreadIds(feed, older, inFolder)
+      db.markAllRead(feed, older, inFolder)
+      let changed = db.stories().filterIt(it.read).mapIt(it.id)
+      check ids.len == changed.len and ids.allIt(it in changed)
+    db.exec("UPDATE story SET read = 0")
+    db.setRead(db.stories()[0].id)
+    check db.unreadIds().len == 2                            # an already read story is not listed
+    db.exec("UPDATE feed SET folder_id = NULL")
+    db.exec("UPDATE story SET read = 0")
+
   test "folder scope and unread sums reach any depth":
     var parent = 0'i64
     var chain: seq[int64]
