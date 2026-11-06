@@ -26,8 +26,18 @@ proc addTreeRows*(keep: (NavKind, int64)) =
         if result == 0: result = cmp(first, second))
   var stack: seq[tuple[folder: bool, index, depth: int]]
   proc pushLevel(parent: int64, depth: int) =
-    for childIndex in countdown(feedsIn.getOrDefault(parent).high, 0): stack.add (false, feedsIn[parent][childIndex], depth)
-    for childIndex in countdown(subfolders.getOrDefault(parent).high, 0): stack.add (true, subfolders[parent][childIndex], depth)
+    # the stack pops what was pushed last first: inside a folder its subfolders come before its feeds, but the feeds
+    # without a folder (parent 0) are listed above all folders
+    proc pushFeeds() =
+      for childIndex in countdown(feedsIn.getOrDefault(parent).high, 0): stack.add (false, feedsIn[parent][childIndex], depth)
+    proc pushFolders() =
+      for childIndex in countdown(subfolders.getOrDefault(parent).high, 0): stack.add (true, subfolders[parent][childIndex], depth)
+    if parent == 0:
+      pushFolders()
+      pushFeeds()
+    else:
+      pushFeeds()
+      pushFolders()
   pushLevel(0, 0)
   var seen = initHashSet[int64]()   # a damaged parent loop cannot repeat folders forever
   while stack.len > 0:

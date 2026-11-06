@@ -1110,5 +1110,21 @@ suite "app: feed ranking":
     testDb.exec("DELETE FROM feed WHERE id IN (" & $one & "," & $two & ")")
     reloadCounts()
 
+suite "app: SOURCES order":
+  test "feeds without a folder come before all folders, inside a folder its subfolders come first":
+    reset()
+    let top = testDb.addFolder("AAA folder")
+    let sub = testDb.addFolder("Sub", top)
+    let inTop = testDb.addFeed("https://s1.example/rss", "Zulu in folder", top)
+    let inSub = testDb.addFeed("https://s2.example/rss", "Yankee in sub", sub)
+    reloadCounts()
+    let labels = nav.mapIt(it.label)
+    check labels[0 .. 1] == @["ALL", "★ STARRED"]
+    check labels.find("Alpha") < labels.find("AAA folder") and labels.find("Beta") < labels.find("AAA folder")
+    check labels.find("AAA folder") < labels.find("Sub") and labels.find("Sub") < labels.find("Zulu in folder")
+    testDb.exec("DELETE FROM feed WHERE id IN (" & $inTop & "," & $inSub & ")")
+    testDb.deleteFolder(top)
+    reloadCounts()
+
 close(testDb)
 removeDir(dir)
