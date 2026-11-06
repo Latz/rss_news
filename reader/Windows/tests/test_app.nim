@@ -180,6 +180,8 @@ suite "app: search":
     keys "/ap"
     check mode == mSearch and query == "ap" and view.len == 5      # not searched yet
     keys "p"
+    check view.len == 5                                            # waits for a pause in typing
+    appTimer(SearchTimer)
     check titles() == @["apple pie"]
 
   test "Enter searches a short query and leaves the search line":
@@ -188,14 +190,22 @@ suite "app: search":
     check mode == mNormal and focus == pStories
     check view.len == 2 and "apple pie" in titles() and "apricot jam" in titles()
 
+  test "Enter searches at once, without waiting for the pause":
+    keys "/apple"
+    check view.len == 5
+    appChar(13)
+    check view.len == 1 and mode == mNormal
+
   test "Esc clears the query and the full list returns":
     keys "/apple"
+    appTimer(SearchTimer)
     check view.len == 1
     appChar(27)
     check mode == mNormal and query == "" and view.len == 5
 
   test "Backspace down to nothing shows everything, once more leaves the line":
     keys "/app"
+    appTimer(SearchTimer)
     check view.len == 1
     for _ in 1 .. 3: appChar(8)
     check query == "" and view.len == 5 and mode == mSearch
@@ -704,12 +714,12 @@ suite "app: helpers":
     check feedColor("Alpha") == feedColor("Alpha") and feedColor("Alpha") != feedColor("Beta")
   test "the SOURCE column only where stories of several feeds are listed":
     reset()
-    check showSource() and titleCol() == 21                      # ALL
+    check showSource() and titleCol() == 20                     # ALL
     var feedRow = 0
     for i, row in nav:
       if row.kind == nkFeed: feedRow = i
     selectedNavIndex = feedRow
-    check not showSource() and titleCol() == 9                   # one feed
+    check not showSource() and titleCol() == 8                  # one feed
     query = "ap"
     check showSource()                                           # a search spans all feeds
     query = ""

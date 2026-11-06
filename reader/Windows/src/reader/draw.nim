@@ -114,7 +114,7 @@ proc storiesColumns*(x, y, width: float32) =
     text(x + cw * columnX, y, label, if active: colorAccent else: colorDimmer, true)
     if active: text(x + cw * (columnX + label.runeLen.float32), y, if sortUp(): "▲" else: "▼", colorAccent, true)
   colTitle(3, scAge, "AGE")
-  if showSource(): colTitle(9, scSource, "SOURCE")
+  if showSource(): colTitle(8, scSource, "SOURCE")
   colTitle(titleCol().float32, scTitle, "HEADLINE")
 
 proc storyRowBack*(x, y, width, rowHeight: float32, storyIndex, visibleRow: int) =
@@ -137,11 +137,11 @@ proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, ro
   let age = max(0'i64, now - story.published)
   let heatColor = ageHeat(age)
   if story.starred: text(x + cw * 1.8, y, "★", colorStar, true)
-  fillRect(x + cw * 3, y + 1, cw * 5 - 2, rh - 2, heatColor.withA(if story.read: 0.07 else: 0.2))
-  textR(x + cw * 8 - 3, y, ageStr(age), if story.read: lerp(heatColor, colorDim, 0.6) else: heatColor, not story.read)
+  fillRect(x + cw * 3, y + 1, cw * 4 - 2, rh - 2, heatColor.withA(if story.read: 0.07 else: 0.2))
+  textR(x + cw * 7 - 3, y, ageStr(age), if story.read: lerp(heatColor, colorDim, 0.6) else: heatColor, not story.read)
   if withSource:
     let sourceColor = feedColor(story.feedTitle)
-    text(x + cw * 9, y, story.feedTitle.fit(11), if story.read: lerp(sourceColor, colorDim, 0.6) else: sourceColor)
+    text(x + cw * 8, y, story.feedTitle.fit(11), if story.read: lerp(sourceColor, colorDim, 0.6) else: sourceColor)
   let textColor = if lit: colorBright elif story.read: colorDim else: colorBright
   let bold = not story.read or lit
   let textX = x + cw * titleX.float32

@@ -207,12 +207,12 @@ proc showSource*(): bool =
   ## The SOURCE column tells the stories of several feeds apart; the stories of one feed all have the same source.
   nav[selectedNavIndex].kind != nkFeed or query.strip().len > 0
 
-proc titleCol*(): int = (if showSource(): 21 else: 9)   ## first character column of the headlines
+proc titleCol*(): int = (if showSource(): 20 else: 8)   ## first character column of the headlines
 
 proc headerCol*(px: float32): SortCol =
   ## Column under x (pixels from the left of STORIES); mirrors drawStories.
   let pixelColumn = px / cw
-  if pixelColumn < 3: scNone elif pixelColumn < 9: scAge elif showSource() and pixelColumn < 21: scSource else: scTitle
+  if pixelColumn < 3: scNone elif pixelColumn < 8: scAge elif showSource() and pixelColumn < 20: scSource else: scTitle
 
 proc shiftUnread(feedId: int64, delta: int) =
   ## One story of the feed was marked read / unread: the counts follow without reloading every feed (reloadCounts takes

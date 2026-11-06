@@ -88,6 +88,9 @@ proc appTimer*(timerId: int) =
     killTimer(FileTimer)
     reloadPrefsFile()
     reloadFeedsFile()
+  if timerId == SearchTimer:
+    killTimer(SearchTimer)
+    if mode == mSearch: rebuildView(0)
   if timerId == ClockTimer:
     let minute = nowUnix() div 60
     if minute != lastMinute:

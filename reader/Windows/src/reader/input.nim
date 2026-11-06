@@ -210,12 +210,18 @@ proc popUtf8*(text: var string) =
 
 proc searchTyped*() =
   ## Live search; 1-2 letters match too much of the index (60-200 ms), so they wait for the third (or Enter).
-  if query.runeLen == 0 or query.runeLen >= 3: rebuildView(0)
+  ## From the third letter on the search waits for a pause in typing (SearchDelayMs; FTS over 100 000 stories takes 25-45 ms).
+  if query.runeLen == 0:
+    killTimer(SearchTimer)
+    rebuildView(0)
+  elif query.runeLen >= 3: setTimer(SearchTimer, SearchDelayMs)   # a running timer restarts
+  else: killTimer(SearchTimer)
 
 proc inputChar*(typedChar: int) =
   let target = if mode == mSearch: addr query else: addr commandText
   case typedChar
   of 27:
+    killTimer(SearchTimer)
     if mode == mSearch:
       query = ""
       rebuildView()
@@ -228,7 +234,8 @@ proc inputChar*(typedChar: int) =
       commandText = ""
       runCmd(line)
     else:
-      if query.runeLen in 1 .. 2: rebuildView(0)
+      killTimer(SearchTimer)
+      if query.runeLen > 0: rebuildView(0)
       focus = pStories
   of 9:   # Tab takes the suggested rest of a feed name
     if mode == mCmd: commandText.add suggestion(commandText, feedTitles)

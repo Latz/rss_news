@@ -13,6 +13,8 @@ const
   RefreshTimer* = 2
   FileTimer* = 3                  # settles a burst of file events before settings.json / feeds.json are read
   SeekTimer* = 4                  # turns the spinner while :add looks for feeds
+  SearchTimer* = 5                # the live search runs when typing pauses
+  SearchDelayMs* = 150
   FileSettleMs* = 300
   AutoRefreshSec* = 15 * 60
   ReloadEverySec* = 3.0
