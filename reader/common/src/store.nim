@@ -73,6 +73,10 @@ const Migrations = [
   """
   ALTER TABLE feed ADD COLUMN rank REAL NOT NULL DEFAULT 0;
   ALTER TABLE feed ADD COLUMN rank_at INTEGER NOT NULL DEFAULT 0;
+  """,
+  # the reading pane shows the feed's pictures (lead picture and those in the page text); off unless switched on
+  """
+  ALTER TABLE feed ADD COLUMN images INTEGER NOT NULL DEFAULT 0;
   """]
 
 proc schemaVersion*(db: PDb): int =

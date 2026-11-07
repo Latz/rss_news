@@ -8,6 +8,7 @@ include ../src/reader/app
 import queries, fulltext
 import ../src/reader/[cmdline, readtext]
 import feedseeker
+from glassui/imguilite import Pixels
 import ../../../reader2/Windows/src/reader2/settings
 
 let dir = getTempDir() / ("reader_app_" & $getCurrentProcessId())
@@ -1160,6 +1161,59 @@ suite "app: SOURCES keys":
     layoutReadRows = 10
     appFocusPane(3)
     check focus == pRead
+
+suite "app: pictures":
+  test "i switches the pictures of the selected story's feed and writes feeds.json; :images needs a feed":
+    reset()
+    let feed = view[0].feedId
+    check not picturesOn(feed)
+    appChar(ord('i'))
+    check picturesOn(feed) and "\"images\": true" in readFile(dir / "feeds.json")
+    runCmd("images off")
+    check not picturesOn(feed) and "\"images\"" notin readFile(dir / "feeds.json")
+    focus = pSources                                                  # ALL selected
+    runCmd("images on")
+    check statusMessage == "select a feed or a story first"
+
+  test ":images all overlays the setting per feed, which comes back when it goes off":
+    reset()
+    let (a, b) = (feedA, feedB)
+    setPictures(a, true)
+    let fileBefore = readFile(dir / "feeds.json")
+    runCmd("images all on")
+    check imagesAll and picturesOn(a) and picturesOn(b) and feedPictures(a) and not feedPictures(b)
+    check readFile(dir / "feeds.json") == fileBefore                  # the feeds' own settings are untouched
+    focus = pStories
+    selectedStoryIndex = view.mapIt(it.feedId).find(a)
+    appChar(ord('i'))                                                 # the feed's own switch: off, still shown while all on
+    check not feedPictures(a) and picturesOn(a) and "all feeds show pictures now" in statusMessage
+    appChar(ord('i'))
+    runCmd("images all off")
+    check not imagesAll and picturesOn(a) and not picturesOn(b)
+    setPictures(a, false)
+
+  test "READ: a picture paragraph becomes a picture line when the feed shows pictures, else it is left out":
+    reset()
+    syncRead()
+    let (oldCw, oldRh) = (cw, rh)
+    cw = 8; rh = 18; layoutReadRows = 40                              # no Direct2D in the test: cell size by hand
+    const url = "https://img.invalid/a.png"
+    body.text = "intro\n" & ImageMarker & url & "\nafter"
+    leadPicture = ""
+    buildReadLines(60)
+    check readWrapped.allIt(it.picture.len == 0 and "loading picture" notin it.text)
+    let feed = readRow.feedId
+    setPictures(feed, true)
+    buildReadLines(60)
+    check readWrapped.anyIt("loading picture" in it.text)
+    decoded[url] = Pixels(width: 1000, height: 500, data: newString(1000 * 500 * 4))
+    buildReadLines(60)
+    let at = readWrapped.mapIt(it.picture).find(url)
+    check at > 0 and readWrapped[at].pictureW == 480 and readWrapped[at].pictureH == 240   # scaled to 60 columns
+    check readWrapped[at + 1 .. at + 13].allIt(it.text.len == 0 and it.picture.len == 0)  # its room: 240 / 18 = 14 lines
+    setPictures(feed, false)
+    decoded.clear()
+    (cw, rh) = (oldCw, oldRh)
 
 suite "app: mouse mode":
   test "a click on a button does what its key does":

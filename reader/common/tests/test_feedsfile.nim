@@ -47,7 +47,32 @@ suite "feeds.json: store to file":
     check res.ok and res.added == 0 and res.removed == 0 and res.changed == 0
     check db.feedsToJson() == text and db.storyCount == 2
 
+  test "the picture setting is written only when on, and read back":
+    let (db, path) = fresh("pictures")
+    defer: cleanup(db, path)
+    let a = db.addFeed("https://a.example/rss", "Alpha")
+    discard db.addFeed("https://b.example/rss", "Beta")
+    db.setFeedImages(a, true)
+    let text = db.feedsToJson()
+    var byUrl: Table[string, JsonNode]
+    for f in parseJson(text)["feeds"]: byUrl[f["url"].getStr] = f
+    check byUrl["https://a.example/rss"]["images"].getBool and not byUrl["https://b.example/rss"].hasKey("images")
+    let res = db.applyFeedsJson(text)
+    check res.ok and res.changed == 0 and db.feedsToJson() == text
+
 suite "feeds.json: file to store":
+  test "the picture setting follows the file; a new feed takes it, a missing key is off":
+    let (db, path) = fresh("pictures_in")
+    defer: cleanup(db, path)
+    let a = db.addFeed("https://a.example/rss", "Alpha")
+    db.setFeedImages(a, true)
+    let res = db.applyFeedsJson("""{"feeds": [{"url": "https://a.example/rss", "title": "Alpha"},
+      {"url": "https://n.example/rss", "title": "New", "images": true}]}""")
+    check res.ok and res.changed == 1 and res.added == 1
+    var images: Table[string, bool]
+    for f in db.feedInfos(): images[f.url] = f.images
+    check not images["https://a.example/rss"] and images["https://n.example/rss"]
+
   test "new feeds, folders at any depth, plain address strings":
     let (db, path) = fresh("in")
     defer: cleanup(db, path)

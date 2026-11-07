@@ -1,5 +1,5 @@
 ## The READ pane's content: the selected story, its full text from the text loader, the wrapped lines.
-import std/[strutils, times, sets]
+import std/[strutils, times, sets, math, tables]
 from std/unicode import runeLen, runes, toUTF8
 from feedcore/htmlsanitize import cutUtf8
 import queries, fulltext
@@ -7,7 +7,7 @@ import ../../../../reader2/Windows/src/reader2/textloader
 import ../../../../SignalGrid/Windows/src/gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win
-import state, model
+import state, model, pictures
 
 proc cachedPage(id: int64): tuple[found: bool, text: string, links: seq[string]] =
   ## The cached page text. Found = false for a text cached before link addresses were stored (it has link marks but no
@@ -46,6 +46,12 @@ proc syncRead*() =
   loadedPageLinks = cached.links
   loading = not cached.found and body.url.len > 0 and wantsPage(body.text)
   for offset in 0 .. Prefetch: queuePage(selectedStoryIndex + offset, ReadingPriority + offset)
+  beginPictures()
+  leadPicture = database.storyImageUrl(readFor)
+  for offset in 0 .. Prefetch:   # lead pictures of this story and the next ones; those in the text follow with it
+    let storyIndex = selectedStoryIndex + offset
+    if storyIndex < view.len and picturesOn(view[storyIndex].feedId):
+      requestPicture(if offset == 0: leadPicture else: database.storyImageUrl(view[storyIndex].id), ReadingPriority - 1 + offset)
   if showRead and picked: markRead(selectedStoryIndex, true)
   picked = false
 
@@ -215,9 +221,27 @@ proc styledText*(x, y: float32, line: string, color: Color, bold = false) =
     else: run.add character
   flushRun()
 
+proc pushPicture(url: string, cols: int) =
+  ## A picture as wide as the pane allows (never enlarged), at most 2/3 of its height, then a blank line; one line
+  ## "loading picture" while it is on its way, nothing when it failed.
+  if url in failedPictures: return
+  if url notin decoded:
+    requestPicture(url, ReadingPriority)
+    readWrapped.add RLine(text: "loading picture ...", color: colorDimmer)
+    readWrapped.add RLine(color: colorText)
+    return
+  let (width, height) = (decoded[url].width.float32, decoded[url].height.float32)
+  var scale = min(1'f32, cw * float32(cols) / width)
+  let tallest = max(rh * 4, float32(layoutReadRows) * rh * 2 / 3)
+  if height * scale > tallest: scale = tallest / height
+  readWrapped.add RLine(picture: url, pictureW: width * scale, pictureH: height * scale, color: colorText)
+  for _ in 1 ..< int(ceil(height * scale / rh)): readWrapped.add RLine(color: colorText)   # the picture's room
+  readWrapped.add RLine(color: colorText)
+
 proc buildReadLines*(cols: int) =
   readWrapped.setLen 0
   proc push(key, value: string, lineColor: Color, bold = false) = readWrapped.add RLine(key: key, text: value, color: lineColor, bold: bold)
+  let showPictures = picturesOn(readRow.feedId)
   for line in wrap(body.title, cols):
     push("", line, colorBright, true)
     readWrapped[^1].isTitle = true
@@ -233,10 +257,15 @@ proc buildReadLines*(cols: int) =
   elif wantsPage(body.text) and full.len == 0 and body.url.len > 0:
     push("", "no full text found, feed text below (o opens the page)", colorDimmer)
   push("", "", colorText)
+  if showPictures and leadPicture.len > 0 and (ImageMarker & leadPicture) notin content: pushPicture(leadPicture, cols)
   var lastItem = false
   for paragraph in numberLinks(content).split('\n'):
     let paragraphText = paragraph.strip(leading = false)
-    if paragraphText.strip().len == 0 or paragraphText.startsWith(ImageMarker): continue   # pictures are not shown
+    if paragraphText.strip().len == 0: continue
+    if paragraphText.startsWith(ImageMarker):
+      if showPictures: pushPicture(paragraphText[ImageMarker.len .. ^1].strip(), cols)
+      lastItem = false
+      continue
     if paragraphText[0] == PreMark:   # code: its lines as they are, indented, cut at the pane's edge instead of wrapped
       for line in paragraphText.split(PreMark)[1 .. ^1]: push("", ("  " & line).fit(cols), colorWarn)
       push("", "", colorText)

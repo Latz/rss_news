@@ -55,7 +55,7 @@ Commands: `:add <url> [folder]` (checked first; the folder is created when missi
 
 The feed text shows at once. When the feed carries only a teaser (< 1200 characters) and `:fulltext` is on (default),
 a background thread loads the article page for the selected story and the next two; the longer of feed and page text
-is shown. Results are cached in the `fulltext` table. Pictures are not shown.
+is shown. Results are cached in the `fulltext` table. Pictures are shown per feed (off unless switched on: `i`, `:images on|off`, the feed's right-click menu, the Pictures button in mouse mode; `:images all on|off` for every feed at once, over the setting per feed, which comes back when it goes off): the feed's own picture of the story on top and those of the page text where they stand, at most as wide as the pane and 2/3 as high. They are loaded in the background and kept in `images` next to the database (150 MB, least recently used go first).
 
 ## Fetching
 
@@ -68,9 +68,9 @@ Refresh at start and every 15 minutes. Like the other programs reader uses the f
 `feeds.db` (the local daemon's deliveries), and two files that are kept in step with the running program:
 
 - `settings.json`: `font`, `fontSize`, `pageText`, `theme`, `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken`
-  (DPAPI-encrypted), `daemonInsecure`, `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths
+  (DPAPI-encrypted), `daemonInsecure`, `imagesAll` (pictures for every feed), `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths
   `:add` tries on a site whose pages name no feed). Unknown keys survive. A `settings.txt` of an earlier version is taken over once.
-- `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"]}]}`.
+- `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"], "images": true}]}` (`images`: pictures in READ, missing = off).
   A feed may also be a plain address string.
 
 A watcher (ReadDirectoryChangesW) sees edits of either file while reader runs and applies them after a short settling time; changes made

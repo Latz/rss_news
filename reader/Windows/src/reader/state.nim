@@ -50,6 +50,8 @@ type
     color*: Color
     bold*: bool
     isTitle*: bool                # a line of the story title: clicking it opens the story in the browser
+    picture*: string              # a picture starts on this line (its address); blank lines below keep its room
+    pictureW*, pictureH*: float32 # its size in the pane
 
 var                              # set by applyTheme
   activePalette*: Palette
@@ -101,6 +103,7 @@ var
   readFor* = 0'i64                # story shown, 0 = none
   readRow*: StoryRow
   body*: StoryBody
+  leadPicture* = ""                # the feed's own picture of the story shown ("" = none)
   full* = ""                       # page text from the text loader / cache
   loadedPageLinks*: seq[string]          # the address of each link mark in `full` ("" = none)
   loading* = false
@@ -147,6 +150,7 @@ var
   layoutTitleChars* = 0                # headline width in characters (decides one or two lines when wrapping)
   hoverRow* = -1
   mouseMode* = false             # button bars above and below the panes (F11, :mouse, settings.json)
+  imagesAll* = false             # every feed shows pictures; the setting per feed stays for when this goes off
   buttons*: seq[Button]           # the buttons of the last frame
   hoverButton* = -1
   deleting*: NavRow               # :del waits for `y`: the feed or folder to delete (kind nkAll = nothing asked)
@@ -195,7 +199,7 @@ proc wantsPage*(feedText: string): bool = pageText and (feedText.len < FeedFullC
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, mouseMode: mouseMode, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
   except CatchableError as e: statusMessage = "settings not saved: " & e.msg
 
@@ -209,6 +213,7 @@ proc loadPrefs*() =
   feedBars = loaded.feedBars
   rankFeeds = loaded.rankFeeds
   mouseMode = loaded.mouseMode
+  imagesAll = loaded.imagesAll
   navCols = loaded.navCols
   readPct = loaded.readPct
   fetchWorkers = loaded.fetchWorkers

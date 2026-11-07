@@ -9,6 +9,7 @@ type
     title*, url*, error*: string
     unread*: int
     rank*: float              # use (clicks, reading time) decayed to now; see bumpRank
+    images*: bool             # the reading pane shows its pictures
   FolderInfo* = object
     id*, parent*: int64       # parent 0 = top level
     name*: string
@@ -32,12 +33,18 @@ proc decayed(rank: float, at, now: int64): float = rank * pow(0.5, max(0.0, floa
 
 proc feedInfos*(db: PDb, now = 0'i64): seq[FeedInfo] =
   let st = db.prepare("""SELECT f.id, CASE WHEN f.title = '' THEN f.url ELSE f.title END, f.url, f.error,
-    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at
+    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at, f.images
     FROM feed f ORDER BY lower(CASE WHEN f.title = '' THEN f.url ELSE f.title END)""")
   defer: finalize(st)
   while st.step():
     result.add FeedInfo(id: st.colInt(0), title: st.colText(1), url: st.colText(2), error: st.colText(3), unread: int(st.colInt(4)),
-                           folderId: st.colInt(5), rank: decayed(st.colFloat(6), st.colInt(7), now))
+                           folderId: st.colInt(5), rank: decayed(st.colFloat(6), st.colInt(7), now), images: st.colInt(8) != 0)
+
+proc setFeedImages*(db: PDb, feedId: int64, on: bool) =
+  ## Whether the reading pane shows the feed's pictures.
+  let st = db.prepare("UPDATE feed SET images = ?2 WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, feedId); st.bindInt(2, int64(ord(on))); discard st.step()
 
 proc feedStats*(db: PDb, feedId, now: int64): FeedStats =
   ## Numbers about one feed's stored stories; a story counts for the last N days by its `published` time.

@@ -65,6 +65,7 @@ proc release(o: var ComPtr) =
 
 var
   fact, dwf, rt, brush, fmt, fmtB, fmtI, fmtBI: ComPtr
+  generation = 0                 # counts render targets: a bitmap belongs to the target it was made on
   wnd: pointer
   cw*, rh*, tOff*: float32      ## cell width, row height, text y-offset inside a row
   fontName: string
@@ -147,6 +148,7 @@ proc gfxDropTarget*() =
 
 proc gfxEnsureTarget*(): bool =
   if rt != nil: return true
+  inc generation
   var clientRect: array[4, int32]
   discard GetClientRect(wnd, addr clientRect)
   var props = RTProps(kind: (if useSoftware: 1'u32 else: 0'u32), dpiX: 96, dpiY: 96)
@@ -253,3 +255,32 @@ proc clipPush*(x, y, w, h: float32) =
 
 proc clipPop*() =
   slot(rt, 46, proc(s: ComPtr) {.stdcall.})(rt)
+
+# ---------------------------------------------------------------- pictures
+type BitmapProps = object
+  format, alphaMode: uint32      # DXGI_FORMAT 87 = B8G8R8A8_UNORM, D2D1_ALPHA_MODE 1 = premultiplied
+  dpiX, dpiY: float32
+
+proc gfxGeneration*(): int =
+  ## Changes whenever the render target is made anew; bitmaps of an older generation must be released, not drawn.
+  generation
+
+proc gfxBitmap*(pixels: pointer, width, height: int): pointer =
+  ## A bitmap of `width` x `height` premultiplied BGRA pixels on the current target; nil when it cannot be made.
+  if rt == nil or pixels == nil or width <= 0 or height <= 0: return nil
+  var props = BitmapProps(format: 87, alphaMode: 1, dpiX: 96, dpiY: 96)
+  var bitmap: ComPtr
+  if slot(rt, 4, proc(s: ComPtr, size: SizeU, data: pointer, pitch: uint32, p: ptr BitmapProps, o: ptr ComPtr): int32 {.stdcall.})(
+       rt, SizeU(w: uint32(width), h: uint32(height)), pixels, uint32(width * 4), addr props, addr bitmap) < 0: return nil
+  bitmap
+
+proc drawBitmap*(bitmap: pointer, x, y, w, h: float32) =
+  ## Scaled into the rectangle (linear filtering).
+  if bitmap == nil or rt == nil: return
+  var rect = Rectf(left: x, top: y, right: x + w, bottom: y + h)
+  slot(rt, 26, proc(s: ComPtr, b: ComPtr, dest: ptr Rectf, opacity: float32, mode: uint32, src: pointer) {.stdcall.})(
+    rt, cast[ComPtr](bitmap), addr rect, 1, 1, nil)
+
+proc releaseBitmap*(bitmap: pointer) =
+  var b = cast[ComPtr](bitmap)
+  release b

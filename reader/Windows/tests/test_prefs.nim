@@ -88,6 +88,12 @@ suite "settings.json":
     p.mouseMode = true
     check parsePrefs(writePrefs(fresh(), p)).prefs.mouseMode
 
+  test "pictures for all feeds are off unless switched on":
+    var p = defaultPrefs()
+    check not p.imagesAll
+    p.imagesAll = true
+    check parsePrefs(writePrefs(fresh(), p)).prefs.imagesAll
+
   test "it is plain JSON with natural types":
     let path = fresh()
     discard writePrefs(path, defaultPrefs())

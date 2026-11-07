@@ -12,7 +12,7 @@ from std/unicode import runeLen
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../SignalGrid/Windows/src/gfx
 import win
-import state, model, readtext, fetching, commands, input, draw, feedmenu, undo
+import state, model, pictures, readtext, fetching, commands, input, draw, feedmenu, undo
 
 # ---------------------------------------------------------------- entry points for the window procedure
 proc appFilesChanged*() =
@@ -25,6 +25,7 @@ proc appInit*(openedDatabase: PDb, dir, feedState: string) =
   stateFile = feedState
   prefsPath = dir / "settings.json"
   feedsPath = dir / "feeds.json"
+  setPictureCache(dir / "images")
   loadPrefs()
   if fileExists(feedsPath): reloadFeedsFile(startup = true)
   else: writeFeedsFile()
@@ -52,6 +53,7 @@ proc collectEvents() =
   if refreshing: collectRefresh()
   elif linkBuiltinActive() and epochTime() - lastRefresh > AutoRefreshSec: startRefreshNow(manual = false)
   collectTexts()
+  collectPictures()
   collectSeek()
   syncRead()
 
@@ -295,7 +297,11 @@ proc appRightClick*(mouseX, mouseY: float32, screenX, screenY: int32) =
     firstVisibleStoryIndex = 0
     invalidate()
   let feedId = nav[navIndex].id
-  openFeedMenu(hwnd, screenX, screenY, nav[navIndex].label, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId)), proc (newTitle: string) = renameFeed(feedId, newTitle))
+  let pictures = feedPictures(feedId)   # its own setting, also while :images all is on
+  openFeedMenu(hwnd, screenX, screenY, nav[navIndex].label, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId)), proc (newTitle: string) = renameFeed(feedId, newTitle),
+               pictures, proc () =
+                 setPictures(feedId, not pictures)
+                 invalidate())
 
 proc appShutdown*() =
   killTimer(ClockTimer)

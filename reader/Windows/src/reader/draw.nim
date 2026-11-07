@@ -1,11 +1,11 @@
 ## One frame: top strip, SOURCES, STORIES, READ, status line, help box.
-import std/[strutils, times, tables, math, sequtils]
+import std/[strutils, times, tables, math, sequtils, sets]
 from std/unicode import runeLen
 import queries, grid
 import ../../../../SignalGrid/Windows/src/gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win, cmdline
-import state, model, readtext, input, undo
+import state, model, readtext, input, undo, pictures
 from feedseeker import seekBusy, seekProgress
 
 const Spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
@@ -188,17 +188,26 @@ proc drawRead*(x, panelTop, width, height: float32) =
     text(x + cw, panelTop + rh * 2, "no story selected", colorDimmer)
     return
   let cols = max(10, int(width / cw) - 3)
-  let key = $readFor & "|" & $cols & "|" & $full.len & "|" & $loading & "|" & $pageText
+  # pictures: switched on / off, one arrived or failed, the pane's height (caps their size)
+  let key = $readFor & "|" & $cols & "|" & $full.len & "|" & $loading & "|" & $pageText & "|" & $picturesOn(readRow.feedId) & "|" &
+            $decoded.len & "|" & $failedPictures.len & "|" & $layoutReadRows
   if key != readKey:
     buildReadLines(cols)
     readKey = key
   readFirstVisibleLine = clamp(readFirstVisibleLine, 0, readMax())
   textR(x + width - cw, panelTop, (if readWrapped.len <= layoutReadRows: "all" else: $(100 * min(readFirstVisibleLine + layoutReadRows, readWrapped.len) div readWrapped.len) & "%"), colorDim)
   let textX = x + cw
-  var y = panelTop + rh * 1.5
+  let firstY = panelTop + rh * 1.5
+  clipPush(x, firstY, width, layoutReadRows.float32 * rh)   # a picture partly scrolled out stops at the pane's edges
+  defer: clipPop()
+  for lineIndex in max(0, readFirstVisibleLine - layoutReadRows) ..< readFirstVisibleLine:   # pictures starting above
+    let line = readWrapped[lineIndex]
+    if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), textX, firstY + rh * float32(lineIndex - readFirstVisibleLine), line.pictureW, line.pictureH)
+  var y = firstY
   for lineIndex in readFirstVisibleLine ..< min(readWrapped.len, readFirstVisibleLine + layoutReadRows):
     let line = readWrapped[lineIndex]
-    if line.key.len > 0:
+    if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), textX, y, line.pictureW, line.pictureH)
+    elif line.key.len > 0:
       text(textX, y, line.key, colorDimmer, true)
       text(textX + cw * KeyCols, y, line.text.fit(cols - KeyCols), line.color, line.bold)
     else: styledText(textX, y, line.text, line.color, line.bold)
@@ -222,6 +231,8 @@ const HelpLines = [
   "  s                star          S  starred view",
   "  u                unread only   w  sort by time",
   "  e                hide / show empty feeds and folders",
+  "  i  :images on|off  pictures in READ for this feed (the story's; in SOURCES the selected one)",
+  "  :images all on|off  pictures for every feed; off again, the feeds switched on before keep theirs",
   "  z  Z             close / open the folder (+ = closed)  /  all folders",
   "  a f t            sort by age / source / title (again = reverse)",
   "                   or click a column title",
@@ -341,7 +352,7 @@ const
   SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'r')]
   StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'm'), ("★ Star", 's'),
                   ("All read", 'M')]
-  ReadButtons = [("Open in browser", 'o'), ("Copy link", 'y')]
+  ReadButtons = [("Open in browser", 'o'), ("Copy link", 'y'), ("Pictures", 'i')]
 
 proc barHeight*(): float32 = (if mouseMode: round(rh * 1.7) else: 0'f32)
 
@@ -352,6 +363,7 @@ proc buttonLit(key: char): bool =
   of 'p': showRead
   of 's': selectedStoryIndex < view.len and view[selectedStoryIndex].starred
   of 'm': selectedStoryIndex < view.len and view[selectedStoryIndex].read
+  of 'i': readFor != 0 and picturesOn(readRow.feedId)
   of '/': mode == mSearch
   else: false
 

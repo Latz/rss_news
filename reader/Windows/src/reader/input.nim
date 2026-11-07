@@ -163,6 +163,7 @@ proc actionChar*(key: char, count = 0) =
   of 'u':
     unreadOnly = not unreadOnly
     rebuildView()
+  of 'i': togglePictures()
   of 'e':
     hideEmpty = not hideEmpty
     reloadCounts()

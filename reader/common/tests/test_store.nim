@@ -9,14 +9,14 @@ suite "store":
 
   test "migrates a fresh database and is idempotent on reopen":
     var db = openStore(path)
-    check schemaVersion(db) == 6
+    check schemaVersion(db) == 7
     let folder = db.addFolder("News")
     let feed = db.addFeed("https://a.example/rss", "A", folder)
     check feed > 0
     close(db)
     db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 6
+    check schemaVersion(db) == 7
     check db.addFeed("https://a.example/rss") == feed   # same url, same id
 
   test "story is unique per feed and guid_key, and goes with its feed":
@@ -104,11 +104,11 @@ suite "migration of an existing database":
       let feed = db.addFeed("https://old.example/rss", "Old")
       db.exec("INSERT INTO story (feed_id, guid_key, title, text, starred, read) VALUES (" & $feed & ", 'k', 'kept', 'body', 1, 1)")
       db.exec("DROP INDEX story_starred")
-      db.exec("ALTER TABLE feed DROP COLUMN rank; ALTER TABLE feed DROP COLUMN rank_at")   # as before the ranking migration
+      db.exec("ALTER TABLE feed DROP COLUMN rank; ALTER TABLE feed DROP COLUMN rank_at; ALTER TABLE feed DROP COLUMN images")   # as before the ranking and picture migrations
       db.exec("PRAGMA user_version = 4")
     let db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 6
+    check schemaVersion(db) == 7
     let row = db.prepare("SELECT title, text, starred, read FROM story")
     defer: finalize(row)
     check row.step() and row.colText(0) == "kept" and row.colText(1) == "body" and row.colInt(2) == 1 and row.colInt(3) == 1
@@ -122,7 +122,7 @@ suite "migration of an existing database":
   test "opening a current database again changes nothing":
     let db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 6
+    check schemaVersion(db) == 7
 
   test "bumpRank counts uses and halves them after 14 days":
     let db = openStore(path)
@@ -135,3 +135,16 @@ suite "migration of an existing database":
     check ranks[a] == 2.0 and ranks[b] == 1.0
     for f in db.feedInfos(1000 + 14 * 86400):
       if f.id == a: check abs(f.rank - 1.0) < 1e-9
+
+  test "pictures are off for a feed until switched on":
+    let db = openStore(path)
+    defer: close(db)
+    let feed = db.addFeed("https://pictures.example/rss", "P")
+    proc shown(): bool =
+      for f in db.feedInfos():
+        if f.id == feed: return f.images
+    check not shown()
+    db.setFeedImages(feed, true)
+    check shown()
+    db.setFeedImages(feed, false)
+    check not shown()

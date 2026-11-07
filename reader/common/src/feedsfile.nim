@@ -39,6 +39,7 @@ proc feedsToJson*(db: PDb): string =
     item["url"] = %f.url
     if f.title != f.url: item["title"] = %f.title      # an untitled feed shows its address as the title
     if f.folderId != 0: item["folder"] = %folderPath(f.folderId, byId)
+    if f.images: item["images"] = %true                 # pictures in the reading pane; missing = off
     feedList.add item
   root["feeds"] = feedList
   root.pretty() & "\n"
@@ -59,7 +60,7 @@ proc pathOf(node: JsonNode): seq[string] =
   else: discard
 
 type
-  Want = tuple[url, title: string, folder: seq[string]]
+  Want = tuple[url, title: string, folder: seq[string], images: bool]
   Folders = object
     ids: Table[string, int64]    ## path -> id, so a folder of many feeds is looked up once
     keep: HashSet[int64]         ## the folders the file names, and their parents
@@ -75,6 +76,7 @@ proc wantedFeeds(feeds: JsonNode): seq[Want] =
       want.url = item{"url"}.getStr.strip()
       want.title = item{"title"}.getStr.strip()
       want.folder = pathOf(item{"folder"})
+      want.images = item{"images"}.getBool
     else: continue
     if httpLinkOnly(want.url).len == 0: continue
     let key = want.url.toLowerAscii().strip(chars = {'/'})
@@ -92,7 +94,7 @@ proc ensure(db: PDb, folders: var Folders, path: seq[string]): int64 =
   folders.ids[key] = result
 
 proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: var Folders, res: var ApplyResult) =
-  ## New feeds are added; known ones get the file's folder and title.
+  ## New feeds are added; known ones get the file's folder, title and picture setting.
   var known: Table[string, FeedInfo]
   for f in existing: known[f.url] = f
   let setFolder = db.prepare("UPDATE feed SET folder_id = nullif(?2, 0) WHERE id = ?1")
@@ -101,7 +103,8 @@ proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: v
   for want in wanted:
     let folder = db.ensure(folders, want.folder)
     if want.url notin known:
-      discard db.addFeed(want.url, want.title, folder)
+      let id = db.addFeed(want.url, want.title, folder)
+      if want.images: db.setFeedImages(id, true)
       inc res.added
       continue
     let have = known[want.url]
@@ -111,6 +114,9 @@ proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: v
       touched = true
     if want.title.len > 0 and want.title != have.title:
       setTitle.reset(); setTitle.bindInt(1, have.id); setTitle.bindText(2, want.title); discard setTitle.step()
+      touched = true
+    if want.images != have.images:
+      db.setFeedImages(have.id, want.images)
       touched = true
     if touched: inc res.changed
 

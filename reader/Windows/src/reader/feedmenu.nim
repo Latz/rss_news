@@ -8,7 +8,7 @@ import ../../../../reader2/Windows/src/reader2/askdlg
 
 const
   Width = 230'i32
-  Height = 140'i32
+  Height = 180'i32
   StatsWidth = 480'i32
   StatsHeight = 450'i32
 
@@ -48,8 +48,10 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
     if button("Close", 84, 32): d.requestClose())
   window.closeOnDeactivate = true   # a click anywhere else closes it
 
-proc openFeedMenu*(owner: HWND, screenX, screenY: int32, feedTitle: string, stats: FeedStats, hourly: seq[int], onRename: proc (newTitle: string)) =
-  ## "Rename feed" asks for the new name in a glass dialog and hands it to `onRename`; "Stats" shows `stats`.
+proc openFeedMenu*(owner: HWND, screenX, screenY: int32, feedTitle: string, stats: FeedStats, hourly: seq[int], onRename: proc (newTitle: string),
+                   pictures: bool, onPictures: proc ()) =
+  ## "Rename feed" asks for the new name in a glass dialog and hands it to `onRename`; "Stats" shows `stats`;
+  ## "Pictures" switches the feed's pictures in READ (`pictures`: on now) through `onPictures`.
   let drawMenu = proc (d: GlassDialog) =
     let buttonWidth = Width.float32 - 28
     cursor(14, 52)
@@ -62,5 +64,9 @@ proc openFeedMenu*(owner: HWND, screenX, screenY: int32, feedTitle: string, stat
     cursor(14, 92)
     if button("Stats", buttonWidth, 32):
       d.runAfterFrame(proc () = showStats(owner, feedTitle, stats, hourly))
+    cursor(14, 132)
+    if button(if pictures: "Pictures: on" else: "Pictures: off", buttonWidth, 32):
+      d.requestClose()
+      onPictures()
   let menu = openGlassDialog(owner, feedTitle, Width, Height, 0, false, drawMenu, atX = screenX, atY = screenY)
   menu.closeOnDeactivate = true

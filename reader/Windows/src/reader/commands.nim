@@ -8,7 +8,7 @@ import ../../../../reader2/Windows/src/reader2/daemonfeed
 from ../../../../reader2/Windows/src/reader2/settings import Themes
 import ../../../../SignalGrid/Windows/src/gfx
 import win, cmdline, feedmenu
-import state, model, fetching, undo
+import state, model, fetching, undo, pictures
 
 proc selectedFolder*(): int64 =
   ## Where :add and :folder put things: the selected folder, or the selected feed's folder.
@@ -246,6 +246,40 @@ proc statsCmd(args: seq[string]) =
   if row.kind != nkFeed: statusMessage = (if args.len > 0: "no feed named " & args.join(" ") else: "select a feed first")
   else: showStats(hwnd, row.label, database.feedStats(row.id, epochTime().int64), @(heatMap.counts.getOrDefault(row.id)))
 
+proc picturesFeed*(): int64 =
+  ## The feed `i` and :images switch: the selected one in SOURCES, else the selected story's; 0 = none.
+  if focus == pSources: (if nav[selectedNavIndex].kind == nkFeed: nav[selectedNavIndex].id else: 0'i64)
+  elif selectedStoryIndex < view.len: view[selectedStoryIndex].feedId
+  else: 0'i64
+
+proc setPictures*(feedId: int64, on: bool) =
+  ## READ shows the feed's pictures, or not; kept in the store and in feeds.json.
+  var title = ""
+  for feed in feedList:
+    if feed.id == feedId: title = feed.title
+  if title.len == 0: return
+  database.setFeedImages(feedId, on)
+  reloadCounts()
+  writeFeedsFile()
+  readFor = 0   # shown again, with its pictures asked for
+  statusMessage = "pictures " & (if on: "on" else: "off") & " for " & title &
+                  (if imagesAll: "  (all feeds show pictures now: :images all off)" else: "")
+
+proc togglePictures*() =
+  let feedId = picturesFeed()
+  if feedId == 0: statusMessage = "select a feed or a story first"
+  else: setPictures(feedId, not feedPictures(feedId))
+
+proc setPicturesAll*(on: bool) =
+  ## Pictures for every feed, over the setting per feed, which stays: off again, the feeds switched on before keep theirs.
+  imagesAll = on
+  savePrefs()
+  readFor = 0
+  var own = 0
+  for feed in feedList:
+    if feed.images: inc own
+  statusMessage = if on: "pictures on for all feeds" else: "pictures for all feeds off (" & $own & " feeds keep theirs)"
+
 proc setMouseMode*(on: bool) =
   mouseMode = on
   hoverButton = -1
@@ -289,6 +323,14 @@ proc runCmd*(line: string) =
   of "refresh": refreshNow()
   of "settings": openSettings()
   of "help": showHelp = true
+  of "images":
+    let all = args.len > 0 and args[0].toLowerAscii == "all"
+    let rest = if all: args[1 .. ^1] else: args
+    let switchValue = if rest.len > 0: onOff(rest[0]) else: -1
+    if all: setPicturesAll(if switchValue < 0: not imagesAll else: switchValue == 1)
+    elif switchValue < 0: togglePictures()
+    elif picturesFeed() == 0: statusMessage = "select a feed or a story first"
+    else: setPictures(picturesFeed(), switchValue == 1)
   of "mouse":
     let switchValue = if args.len > 0: onOff(args[0]) else: -1
     setMouseMode(if switchValue < 0: not mouseMode else: switchValue == 1)
