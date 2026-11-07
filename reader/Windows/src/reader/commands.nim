@@ -246,6 +246,12 @@ proc statsCmd(args: seq[string]) =
   if row.kind != nkFeed: statusMessage = (if args.len > 0: "no feed named " & args.join(" ") else: "select a feed first")
   else: showStats(hwnd, row.label, database.feedStats(row.id, epochTime().int64), @(heatMap.counts.getOrDefault(row.id)))
 
+proc setMouseMode*(on: bool) =
+  mouseMode = on
+  hoverButton = -1
+  savePrefs()
+  statusMessage = if on: "mouse mode: buttons above and below  (F11 = keyboard mode)" else: "keyboard mode  (F11 = mouse mode)"
+
 proc runCmd*(line: string) =
   let (name, args) = parseCommand(line)
   case name
@@ -283,6 +289,9 @@ proc runCmd*(line: string) =
   of "refresh": refreshNow()
   of "settings": openSettings()
   of "help": showHelp = true
+  of "mouse":
+    let switchValue = if args.len > 0: onOff(args[0]) else: -1
+    setMouseMode(if switchValue < 0: not mouseMode else: switchValue == 1)
   of "r": markFeedRead()
   else:
     # :7r = the key `7r`: older than 7 days read

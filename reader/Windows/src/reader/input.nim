@@ -1,10 +1,11 @@
 ## Keys and typed characters: normal mode (vim-like, with counts), search and command line.
 from std/unicode import runeLen
-from std/strutils import strip
+from std/strutils import strip, split
 import std/[sets, times, sequtils]
 import queries
 import win, cmdline
 import state, model, readtext, fetching, commands, undo
+from prefs import DefaultPt
 
 proc readMax*(): int = max(0, readWrapped.len - layoutReadRows)
 
@@ -189,6 +190,26 @@ proc actionChar*(key: char, count = 0) =
   of '-': fontStep(-1)
   else: discard
 
+proc pressButton*(key: char) =
+  ## A click on a button of mouse mode: what its key does in normal mode, or :add, :del, undo, the mode switch.
+  statusMessage = ""
+  pending = Pending()
+  case key
+  of AddKey:
+    mode = mCmd
+    commandText = "add "
+  of DelKey:
+    deleteCmd()
+    if deleting.kind != nkAll: confirmDelete(askYesNo(statusMessage.split("?")[0] & "?"))
+  of UndoKey: openUndo()
+  of ModeKey: setMouseMode(not mouseMode)
+  of 'j', 'k':   # previous / next headline, whatever pane has the focus
+    setFocus(pStories)
+    discard moveChar(key, 0)
+  else:
+    if not moveChar(key, 0): actionChar(key)
+  invalidate()
+
 proc normalChar*(typedChar: int) =
   if typedChar >= 128: return
   let pressed = pending.press(chr(typedChar))
@@ -271,6 +292,25 @@ proc escKey*() =
     rebuildView()
   else: focus = pStories
 
+proc feedRow*(fromEnd: bool): int =
+  ## The first / last feed row of SOURCES (Home / End skip ALL, STARRED and folders); the edge row when there is none.
+  result = if fromEnd: nav.high else: 0
+  for offset in 0 .. nav.high:
+    let index = if fromEnd: nav.high - offset else: offset
+    if nav[index].kind == nkFeed: return index
+
+proc sourceBack*() =
+  ## Backspace: the source listed before this one (again: back here).
+  if prevSource.len == 0:
+    statusMessage = "no previous source"
+    return
+  let (kind, id) = parseSourceKey(prevSource)
+  for index, row in nav:
+    if row.kind == kind and row.id == id:
+      stepFeed(index - selectedNavIndex)
+      return
+  statusMessage = "the previous source is not listed (folder closed or nothing unread: z / e)"
+
 proc specialKey*(key: Key, repeatCount: int): bool =
   ## Arrows, paging, Enter, Esc, Tab, F1, Space (`repeatCount`: the typed count, at least 1); false: not handled.
   case key
@@ -278,23 +318,38 @@ proc specialKey*(key: Key, repeatCount: int): bool =
   of kUp: moveSel(-repeatCount)
   of kPageDown: moveSel(pageRows())
   of kPageUp: moveSel(-pageRows())
-  of kHome: gotoSel(0)
-  of kEnd: gotoSel(lastIndex())
+  of kHome: (if focus == pSources: stepFeed(feedRow(fromEnd = false) - selectedNavIndex) else: gotoSel(0))
+  of kEnd: (if focus == pSources: stepFeed(feedRow(fromEnd = true) - selectedNavIndex) else: gotoSel(lastIndex()))
   of kEnter:
     if focus == pSources: focus = pStories else: openSel()
   of kEsc: escKey()
   of kTab: setFocus(if focus >= maxPane(): pSources else: succ(focus))
   of kF1: showHelp = true
+  of kF11: setMouseMode(not mouseMode)
+  of kF2:   # rename, as in Explorer; the old name is not filled in (renCmd would read "old new")
+    mode = mCmd
+    commandText = "ren "
+  of kF5: refreshNow()
+  of kDelete:
+    if focus == pSources: deleteCmd()
   of kLeft: focusStep(-1)
   of kRight: focusStep(1)
   of kSpace:
-    if focus == pRead: moveSel(pageRows()) else: toggleRead()
+    if focus != pRead: toggleRead()
+    elif readFirstVisibleLine >= readMax(): nextUnread(1)   # end of the text: on to the next unread story
+    else: moveSel(pageRows())
   else: return false
   true
 
 proc ctrlLetter*(letter: char): bool =
-  ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-l refresh, Ctrl-z undo list; false: not handled.
+  ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-l refresh, Ctrl-z undo list, Ctrl-c copy link, Ctrl-0 font size
+  ## back to the default; false: not handled.
   case letter
+  of 'C': copyLink()
+  of '0':
+    fontPt = DefaultPt
+    applyFont()
+    savePrefs()
   of 'D': moveSel(max(1, pageRows() div 2))
   of 'U': moveSel(-max(1, pageRows() div 2))
   of 'F': mode = mSearch

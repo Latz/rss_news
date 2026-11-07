@@ -178,6 +178,10 @@ proc keepReadRows*(old: seq[StoryRow]) =
 proc rebuildView*(keep = currentId()) =
   ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
   let row = nav[selectedNavIndex]
+  # shortcut: one step back only (Backspace toggles between two sources); keep a stack if a longer history is wanted
+  if sourceKey(row) != shownSource:
+    prevSource = shownSource
+    shownSource = sourceKey(row)
   let searching = query.strip().len > 0
   let key = $row.kind & "|" & $row.id & "|" & query & "|" & $unreadOnly
   let old = if unreadOnly and not searching: view else: @[]   # only keepReadRows needs it; the copy is deep

@@ -4,7 +4,7 @@ import winim/lean
 import winim/shell
 
 type Key* = enum   ## the non-character keys the application reacts to
-  kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kF1, kLeft, kRight, kSpace, kLetter
+  kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kF1, kF2, kF5, kF11, kDelete, kLeft, kRight, kSpace, kLetter
 
 var hwnd*: HWND
 
@@ -29,6 +29,7 @@ proc setTimer*(id, milliseconds: int) = discard SetTimer(hwnd, UINT_PTR(id), UIN
 proc killTimer*(id: int) = discard KillTimer(hwnd, UINT_PTR(id))
 proc quitApp*() = discard DestroyWindow(hwnd)
 proc ctrlDown*(): bool = (GetKeyState(VK_CONTROL) and 0x8000) != 0
+proc askYesNo*(question: string): bool = MessageBoxW(hwnd, newWideCString(question), newWideCString("reader"), MB_YESNO or MB_ICONQUESTION) == IDYES
 
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):

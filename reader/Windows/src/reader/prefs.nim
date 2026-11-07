@@ -21,6 +21,7 @@ type Prefs* = object
   wrapHeadlines*: bool
   feedBars*: bool                # 24-hour bars next to each feed in SOURCES
   rankFeeds*: bool               # feeds used often (clicks, reading time) move up in their folder
+  mouseMode*: bool               # button bars above and below the panes (F11, :mouse)
   navCols*: int                  # feed list width in characters
   readPct*: int                  # READ pane, percent of the room right of the feed list
   fetchWorkers*: int             # parallel fetch threads of the own fetcher
@@ -47,6 +48,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
   if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
   if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
+  if root.isKind("mouseMode", {JBool}): result.mouseMode = root["mouseMode"].getBool
   if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
   if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
   if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
@@ -72,6 +74,7 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["wrapHeadlines"] = %prefs.wrapHeadlines
   root["feedBars"] = %prefs.feedBars
   root["rankFeeds"] = %prefs.rankFeeds
+  root["mouseMode"] = %prefs.mouseMode
   root["navCols"] = %prefs.navCols
   root["readPct"] = %prefs.readPct
   root["fetchWorkers"] = %prefs.fetchWorkers

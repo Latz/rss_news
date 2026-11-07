@@ -44,6 +44,11 @@ proc keyOf(virtualKey: int): Key =
   of VK_ESCAPE.int: kEsc
   of VK_TAB.int: kTab
   of VK_F1.int: kF1
+  of VK_F2.int: kF2
+  of VK_F5.int: kF5
+  of VK_F11.int: kF11
+  of VK_DELETE.int: kDelete
+  of '0'.ord .. '9'.ord: kLetter   # Ctrl+0; plain digits still come as characters (counts)
   of VK_LEFT.int: kLeft
   of VK_RIGHT.int: kRight
   of VK_SPACE.int: kSpace
@@ -114,6 +119,12 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
   of WM_CHAR:
     appChar(wParam.int)
     return 0
+  of WM_SYSKEYDOWN:   # Alt+1/2/3 focus a pane; the rest (Alt+F4 ...) stays with DefWindowProc
+    if wParam.int in '1'.ord .. '3'.ord:
+      appFocusPane(wParam.int - '0'.ord)
+      return 0
+  of WM_SYSCHAR:      # no beep for the Alt+digit just handled
+    if wParam.int in '1'.ord .. '3'.ord: return 0
   of WM_TIMER:
     appTimer(wParam.int)
     return 0

@@ -1110,6 +1110,93 @@ suite "app: feed ranking":
     testDb.exec("DELETE FROM feed WHERE id IN (" & $one & "," & $two & ")")
     reloadCounts()
 
+suite "app: SOURCES keys":
+  test "Home / End in SOURCES go to the first / last feed, gg still to ALL":
+    reset()
+    focus = pSources
+    var firstFeed, lastFeed = -1
+    for index, row in nav:
+      if row.kind == nkFeed:
+        if firstFeed < 0: firstFeed = index
+        lastFeed = index
+    check appKey(kEnd, '\0') and selectedNavIndex == lastFeed
+    check appKey(kHome, '\0') and selectedNavIndex == firstFeed and firstFeed > 1   # not ALL or STARRED
+    for key in "gg": appChar(ord(key))
+    check selectedNavIndex == 0
+
+  test "Backspace goes back to the source shown before, again forth":
+    reset()
+    check nav[selectedNavIndex].kind == nkAll
+    focus = pSources
+    check appKey(kHome, '\0')
+    let feedIndex = selectedNavIndex
+    appChar(8)
+    check nav[selectedNavIndex].kind == nkAll
+    appChar(8)
+    check selectedNavIndex == feedIndex
+
+  test "Del asks about the feed in SOURCES only, F2 opens :ren":
+    reset()
+    check appKey(kDelete, '\0') and deleting.kind == nkAll           # STORIES: nothing
+    focus = pSources
+    discard appKey(kHome, '\0')
+    check appKey(kDelete, '\0') and deleting.kind == nkFeed
+    discard appKey(kEsc, '\0')                                        # any other key keeps it
+    check deleting.kind == nkAll and nav[selectedNavIndex].kind == nkFeed
+    check appKey(kF2, '\0') and mode == mCmd and commandText == "ren "
+
+  test "Space at the end of the READ text goes on to the next unread story":
+    reset()
+    focus = pRead
+    readWrapped = @[]; readFirstVisibleLine = 0                       # everything shown: at the end
+    check appKey(kSpace, '\0') and selectedStoryIndex == 1
+
+  test "Alt-1 2 3 focus a pane, READ only while it is shown":
+    reset()
+    appFocusPane(1)
+    check focus == pSources
+    appFocusPane(3)                                                   # layoutReadRows = 0: no READ pane
+    check focus == pStories
+    layoutReadRows = 10
+    appFocusPane(3)
+    check focus == pRead
+
+suite "app: mouse mode":
+  test "a click on a button does what its key does":
+    reset()
+    buttons = @[Button(x: 0, y: 0, w: 40, h: 20, key: 'u'), Button(x: 50, y: 0, w: 40, h: 20, key: 'j'), Button(x: 100, y: 0, w: 40, h: 20, key: AddKey)]
+    appClick(10, 10, false)
+    check unreadOnly
+    appClick(45, 10, false)                                  # between two buttons: nothing
+    check unreadOnly and selectedStoryIndex == 0
+    focus = pSources
+    appClick(60, 10, false)                                  # Next works from any pane
+    check focus == pStories and selectedStoryIndex == 1
+    appClick(110, 10, false)
+    check mode == mCmd and commandText == "add "
+    buttons = @[]
+
+  test "F11 and :mouse switch the mode, the bars move the panes":
+    reset()
+    let was = mouseMode
+    check appKey(kF11, '\0') and mouseMode != was
+    runCmd("mouse off")
+    check not mouseMode and barHeight() == 0
+    runCmd("mouse on")
+    check mouseMode and barHeight() > 0
+    layoutPanes(1600)
+    check layoutTopY == rh + barHeight()
+    runCmd("mouse " & (if was: "on" else: "off"))
+
+  test "a click below the panes selects nothing":
+    reset()
+    layoutStoriesWidth = 1000; layoutListY = rh * 2; layoutBottomY = rh * 3
+    appClick(300, rh * 3.5, false)                           # would be the second headline
+    check selectedStoryIndex == 0
+    layoutBottomY = 0
+    appClick(300, rh * 3.5, false)
+    check selectedStoryIndex == 1
+
 suite "app: SOURCES order":
   test "feeds without a folder come before all folders, inside a folder its subfolders come first":
     reset()

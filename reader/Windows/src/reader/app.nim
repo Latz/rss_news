@@ -89,7 +89,16 @@ proc appChar*(typedChar: int) =
     if typedChar >= 32:
       confirmDelete(typedChar in [ord('y'), ord('Y')])
       invalidate()
+  elif typedChar == 8:
+    sourceBack()
+    invalidate()
   elif typedChar > 32 and not ctrlDown(): normalChar(typedChar)   # Space comes as kSpace
+
+proc appFocusPane*(pane: int) =
+  ## Alt+1/2/3: SOURCES, STORIES, READ (READ only while it is shown).
+  if showHelp or picker.len > 0 or undoOpen or mode != mNormal: return
+  setFocus(Pane(clamp(pane - 1, 0, ord(maxPane()))))
+  invalidate()
 
 proc appTimer*(timerId: int) =
   if timerId == FileTimer:
@@ -175,7 +184,7 @@ proc overLink(mouseX, mouseY: float32): bool =
   layoutReadRows > 0 and mouseX >= layoutReadX + 1 + cw and mouseY >= layoutTopY + rh * 1.5 and
     linkAt(readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh), int((mouseX - layoutReadX - 1 - cw) / cw)) > 0
 
-proc appOverTitle*(mouseX, mouseY: float32): bool = dragging == 0 and (overTitle(mouseX, mouseY) or overLink(mouseX, mouseY))
+proc appOverTitle*(mouseX, mouseY: float32): bool = dragging == 0 and (buttonAt(mouseX, mouseY) >= 0 or overTitle(mouseX, mouseY) or overLink(mouseX, mouseY))
 
 proc appMouseUp*() =
   if dragging != 0:
@@ -203,18 +212,27 @@ proc appMouseMove*(mouseX, mouseY: float32) =
     readPct = clamp(int(round((layoutWidth - mouseX) / max(1'f32, layoutWidth - layoutNavWidth) * 100)), ReadPcts.a, ReadPcts.b)
     invalidate()
     return
+  let overButton = buttonAt(mouseX, mouseY)
+  if overButton != hoverButton:
+    hoverButton = overButton
+    invalidate()
   let row = if mouseX >= layoutStoriesX and mouseX < layoutStoriesX + layoutStoriesWidth and mouseY >= layoutListY and firstVisibleStoryIndex + rowAt(mouseY - layoutListY) < view.len: rowAt(mouseY - layoutListY) else: -1
   if row != hoverRow:
     hoverRow = row
     invalidate()
 
 proc appMouseLeave*() =
-  if hoverRow != -1:
+  if hoverRow != -1 or hoverButton != -1:
     hoverRow = -1
+    hoverButton = -1
     invalidate()
 
 proc appClick*(mouseX, mouseY: float32, double: bool) =
-  if mouseY < layoutTopY + rh: return
+  let hit = buttonAt(mouseX, mouseY)
+  if hit >= 0:
+    pressButton(buttons[hit].key)
+    return
+  if mouseY < layoutTopY + rh or (layoutBottomY > 0 and mouseY >= layoutBottomY): return   # top strip, button bars, status line
   dragging = borderAt(mouseX)
   if dragging != 0: return
   if onReadBar(mouseX, mouseY):   # 5: dragging the READ scrollbar

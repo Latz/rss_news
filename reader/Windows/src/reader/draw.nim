@@ -208,10 +208,11 @@ proc drawRead*(x, panelTop, width, height: float32) =
 const HelpLines = [
   "NAVIGATION", "  j k / arrows     move          gg G / Home End   first / last",
   "  Ctrl-d Ctrl-u    half page     5j  12G           counted moves",
-  "  h l / Tab        focus sources <-> stories <-> read",
-  "  J K              next / previous source",
+  "  h l / Tab        focus sources <-> stories <-> read     Alt-1 2 3  straight to one",
+  "  J K              next / previous source                in SOURCES Home End: first / last feed",
+  "  Backspace        back to the source shown before (again: forth)",
   "  n N              next / prev unread",
-  "  in READ: j k line, Space / b page, gg G start / end",
+  "  in READ: j k line, Space / b page (Space at the end: next unread), gg G start / end",
   "", "ACTIONS",
   "  Enter / o        open in browser (marks read)",
   "  <N>o             open link [N] of the READ text",
@@ -224,8 +225,10 @@ const HelpLines = [
   "  z  Z             close / open the folder (+ = closed)  /  all folders",
   "  a f t            sort by age / source / title (again = reverse)",
   "                   or click a column title",
-  "  y                copy link     p  toggle the READ pane",
-  "  R                refresh       + -  font size     ,  settings",
+  "  y  Ctrl-c        copy link     p  toggle the READ pane",
+  "  R  F5            refresh       + -  font size     Ctrl-0  default size     ,  settings",
+  "  F2  Del          in SOURCES: rename (:ren) / delete the feed or folder (asks)",
+  "  F11  :mouse      mouse mode: buttons above and below (or click the mode chip)",
   "  Ctrl-z           the last 100 changes (read, star, feeds): choose one to undo",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
@@ -308,6 +311,7 @@ proc drawStatus*(y, width: float32) =
     of mCmd: (" COMMAND ", colorHot)
   fillRect(0, y + 1, cw * float32(label.len), rh - 1, modeColor)
   text(0, y, label, colorBackground, true)
+  buttons.add Button(x: 0, y: y, w: cw * float32(label.len), h: rh, key: ModeKey)   # a click on the chip switches keyboard / mouse mode
   let x = cw * float32(label.len + 1)
   case mode
   of mSearch:
@@ -325,9 +329,62 @@ proc drawStatus*(y, width: float32) =
       let line = Spinner[int(epochTime() * 10) mod Spinner.len] & " looking for feeds on " & seekSite & "  " & $pct & " %"
       text(x, y, line.fit(max(10, int((width - x) / cw) - 8)), colorWarn, true)
     elif statusMessage.len > 0: text(x, y, statusMessage.fit(max(10, int((width - x) / cw) - 8)), if deleting.kind != nkAll: colorHot else: colorText, deleting.kind != nkAll)
-    else: text(x, y, "? help   j/k move   Enter open   / search   : command   R refresh   , settings", colorDimmer)
+    elif mouseMode: text(x, y, "click a headline to read it, double click opens it   right click a feed: menu   F11 / click the chip: keyboard mode", colorDimmer)
+    else: text(x, y, "? help   j/k move   Enter open   / search   : command   R refresh   , settings   F11 mouse mode", colorDimmer)
     if pending.count > 0 or pending.gTyped:
       textR(width - cw, y, (if pending.count > 0: $pending.count else: "") & (if pending.gTyped: "g" else: ""), colorWarn, true)
+
+const
+  # mouse mode, like the toolbars of other Windows readers: program-wide actions above, below each pane its own
+  TopButtons = [("Refresh", 'R'), ("Search", '/'), ("Unread only", 'u'), ("Reading pane", 'p'), ("Undo", UndoKey),
+                ("Settings", ','), ("Help", '?')]
+  SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'r')]
+  StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'm'), ("★ Star", 's'),
+                  ("All read", 'M')]
+  ReadButtons = [("Open in browser", 'o'), ("Copy link", 'y')]
+
+proc barHeight*(): float32 = (if mouseMode: round(rh * 1.7) else: 0'f32)
+
+proc buttonLit(key: char): bool =
+  ## Switches show their state.
+  case key
+  of 'u': unreadOnly
+  of 'p': showRead
+  of 's': selectedStoryIndex < view.len and view[selectedStoryIndex].starred
+  of 'm': selectedStoryIndex < view.len and view[selectedStoryIndex].read
+  of '/': mode == mSearch
+  else: false
+
+proc button(x, y: float32, label: string, key: char): float32 =
+  ## Draws one button of a bar at `y`, records it for the mouse; returns its width.
+  let width = cw * float32(label.runeLen + 2)
+  let height = barHeight() - 8
+  let lit = buttonLit(key)
+  fillRect(x, y + 4, width, height, if lit: colorSelected elif buttons.len == hoverButton: colorHover else: colorPanel)
+  strokeRect(x, y + 4, width, height, if lit or buttons.len == hoverButton: colorAccent else: colorLine)
+  text(x + cw, y + (barHeight() - rh) / 2, label, if lit: colorAccent else: colorText, lit)
+  buttons.add Button(x: x, y: y + 4, w: width, h: height, key: key)
+  width
+
+proc buttonBar(left, y, width: float32, items: openArray[(string, char)], rightLabel = "", rightKey = '\0') =
+  ## A row of buttons from `left`; those that do not fit in `width` are left out. `rightLabel`: one more at the right end.
+  fillRect(left, y, width, barHeight(), colorBar)
+  hline(left, y + barHeight() - 1, width, colorLine)
+  if left > 0: vline(left, y, barHeight(), colorLine)   # continues the pane border
+  var right = left + width
+  if rightLabel.len > 0:
+    right -= cw * float32(rightLabel.runeLen + 2) + cw * 0.5
+    discard button(right, y, rightLabel, rightKey)
+  var x = left + cw * 0.5
+  for (label, key) in items:
+    if x + cw * float32(label.runeLen + 2) > right - cw: break
+    x += button(x, y, label, key) + cw * 0.5
+
+proc buttonAt*(mouseX, mouseY: float32): int =
+  ## Index into `buttons` under the mouse, -1 = none.
+  for index, b in buttons:
+    if mouseX >= b.x and mouseX < b.x + b.w and mouseY >= b.y and mouseY < b.y + b.h: return index
+  -1
 
 proc layoutPanes*(width: float32) =
   ## The widths of SOURCES, STORIES and READ for a window `width` wide (narrow windows drop SOURCES, then READ),
@@ -341,7 +398,7 @@ proc layoutPanes*(width: float32) =
   layoutStoriesX = navWidth
   layoutStoriesWidth = width - navWidth - readWidth
   layoutReadX = width - readWidth
-  layoutTopY = rh
+  layoutTopY = rh + barHeight()
 
 proc render*() =
   if not gfxHasTarget():
@@ -352,9 +409,21 @@ proc render*() =
   drawHeader(width)
   layoutPanes(width)
   let panelTop = layoutTopY
-  let panelBottom = height - rh
+  let panelBottom = height - rh - barHeight()
+  layoutBottomY = panelBottom
+  buttons.setLen(0)
   let navWidth = layoutNavWidth
   let readWidth = width - layoutReadX
+  if mouseMode:
+    buttonBar(0, rh, width, TopButtons, "Keyboard mode", ModeKey)
+    # a hidden pane's buttons move under STORIES
+    var storyItems = @StoryButtons
+    if navWidth == 0: storyItems = @SourceButtons & storyItems
+    if readWidth == 0: storyItems.add ReadButtons
+    if navWidth > 0: buttonBar(0, panelBottom, navWidth, SourceButtons)
+    buttonBar(navWidth, panelBottom, layoutStoriesWidth, storyItems)
+    if readWidth > 0: buttonBar(layoutReadX, panelBottom, readWidth, ReadButtons)
+    hline(0, panelBottom, width, colorLine)
   if navWidth > 0:
     drawNav(0, panelTop, navWidth, panelBottom - panelTop)
     vline(navWidth - 1, panelTop, panelBottom - panelTop, colorLine)
@@ -366,7 +435,7 @@ proc render*() =
   else:
     layoutReadRows = 0
     if focus == pRead: focus = pStories
-  drawStatus(panelBottom, width)
+  drawStatus(height - rh, width)
   if showHelp: drawHelp(width, height)
   elif picker.len > 0: drawPicker(width, height)
   elif undoOpen: drawUndo(width, height)

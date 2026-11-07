@@ -24,6 +24,10 @@ const
   MaxReadBytes* = 60_000
   DwellSecs* = 5.0                # a headline selected this long counts as read with attention (feed ranking)
   KeyCols* = 6                    # READ: width of the BY / TIME / ... labels
+  AddKey* = '\1'                  # buttons without a normal-mode key: :add, :del, Ctrl-z, F11
+  DelKey* = '\2'
+  UndoKey* = '\3'
+  ModeKey* = '\4'
 
 type
   NavKind* = enum nkAll, nkStar, nkFolder, nkFeed
@@ -38,6 +42,9 @@ type
   Mode* = enum mNormal, mSearch, mCmd
   SortCol* = enum scNone, scAge, scSource, scTitle
   Pane* = enum pSources, pStories, pRead
+  Button* = object                # a button of mouse mode as last drawn (hit test)
+    x*, y*, w*, h*: float32
+    key*: char                    # the normal-mode key it presses, or one of the *Key constants below
   RLine* = object                 # one line of the READ pane
     key*, text*: string           # key: a dim label in front ("" = plain line)
     color*: Color
@@ -126,6 +133,7 @@ var
   blindSearch* = "standard"      # :add, blind search depth (settings.json only)
   themeName* = Themes[0]         # colour theme (:theme, Settings, settings.json)
   lastSource* = "all"            # SOURCES row to select at start, written at exit
+  shownSource*, prevSource* = "" # sourceKey of the source listed now and of the one before (Backspace)
   dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ, 3: the STORIES scrollbar
   fontName* = DefaultFont
   fontPt* = DefaultPt
@@ -134,9 +142,13 @@ var
   layoutWidth*, layoutNavWidth*, layoutStoriesX*, layoutStoriesWidth*, layoutReadX*, layoutTopY*, layoutListY*: float32
   layoutListRows*, layoutNavRows*, layoutReadRows* = 0
   layoutListHeight*: float32               # height of the story rows area
+  layoutBottomY*: float32                  # where the panes end (bottom button bar / status line; 0 = not drawn yet)
   listFree*, navFree*: bool       # scrolled with the wheel: the list stays where it is until the selection moves
   layoutTitleChars* = 0                # headline width in characters (decides one or two lines when wrapping)
   hoverRow* = -1
+  mouseMode* = false             # button bars above and below the panes (F11, :mouse, settings.json)
+  buttons*: seq[Button]           # the buttons of the last frame
+  hoverButton* = -1
   deleting*: NavRow               # :del waits for `y`: the feed or folder to delete (kind nkAll = nothing asked)
   picker*: seq[FoundFeed]         # :add found several feeds on a site: the choice (empty = closed)
   pickerSel* = 0
@@ -183,7 +195,7 @@ proc wantsPage*(feedText: string): bool = pageText and (feedText.len < FeedFullC
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, mouseMode: mouseMode, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
   except CatchableError as e: statusMessage = "settings not saved: " & e.msg
 
@@ -196,6 +208,7 @@ proc loadPrefs*() =
   wrapHeadlines = loaded.wrapHeadlines
   feedBars = loaded.feedBars
   rankFeeds = loaded.rankFeeds
+  mouseMode = loaded.mouseMode
   navCols = loaded.navCols
   readPct = loaded.readPct
   fetchWorkers = loaded.fetchWorkers

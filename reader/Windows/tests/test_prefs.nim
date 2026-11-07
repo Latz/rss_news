@@ -82,6 +82,12 @@ suite "settings.json":
     p.rankFeeds = true
     check parsePrefs(writePrefs(fresh(), p)).prefs.rankFeeds
 
+  test "mouse mode is off unless switched on":
+    var p = defaultPrefs()
+    check not p.mouseMode
+    p.mouseMode = true
+    check parsePrefs(writePrefs(fresh(), p)).prefs.mouseMode
+
   test "it is plain JSON with natural types":
     let path = fresh()
     discard writePrefs(path, defaultPrefs())

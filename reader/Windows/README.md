@@ -25,6 +25,13 @@ import: SignalGrid's `gfx.nim` (Direct2D), reader2's `textloader`, `daemonfeed`,
 | READ | headline, SRC / BY / TIME / LINK / READ, then the text wrapped to the pane; `p` hides the pane |
 | Bottom | mode chip (NORMAL / SEARCH / COMMAND), search or command line, messages, a pending count |
 
+Two modes, switched with `F11`, `:mouse [on|off]` or a click on the mode chip (kept in `settings.json` as `mouseMode`):
+keyboard mode (above; the mouse works too) and mouse mode, which adds a button bar under the top strip for the whole
+program (Refresh, Search, the switches Unread only and Reading pane, lit while on, Undo, Settings, Help; right: Keyboard
+mode) and, above the status line, each pane's own buttons right under it: SOURCES (Add, Delete, Mark read), STORIES
+(Prev, Next, ◀ / ▶ Unread, Read (lit when read), Star, All read), READ (Open in browser, Copy link). A pane that is not
+shown hands its buttons to STORIES. Each button does what its key does; Delete asks in a Yes/No box.
+
 A story picked with the keys or the mouse counts as read once READ shows it; the story selected automatically (start,
 other source) does not.
 
@@ -35,7 +42,10 @@ other source) does not.
 (marks read), `m` / `Space` toggle read, `M` mark the view read, `s` star, `S` starred view, `u` unread only,
 `a f t` sort by age / source / title (again = reverse), `w` back to time order, `y` copy link, `p` READ pane on/off,
 `r` refresh, `+ -` / `Ctrl+wheel` font size, `/` full-text search (FTS5, live; Esc clears), `:` command, `?` help,
-`,` settings window. With READ focused: `j k` line, `Space` / `b` page, `gg G` start / end.
+`,` settings window. With READ focused: `j k` line, `Space` / `b` page (`Space` at the end: next unread), `gg G` start / end.
+Windows keys: `F5` refresh, `Ctrl-c` copy link, `Ctrl-0` default font size, `Alt-1 2 3` focus SOURCES / STORIES / READ,
+`Backspace` back to the source shown before (again: forth), `F11` mouse mode; in SOURCES `Home End` first / last feed,
+`F2` rename (`:ren`), `Del` delete (asks).
 
 Commands: `:add <url> [folder]` (checked first; the folder is created when missing, default: the selected folder),
 `:del` (the selected feed with its stories, or the selected folder; its feeds stay; asks first: `y` deletes, any other key keeps), `:folder <name>`,
