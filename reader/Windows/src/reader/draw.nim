@@ -315,7 +315,7 @@ proc drawStatus*(y, width: float32) =
     fillRect(x + cw * float32(query.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mCmd:
     text(x, y, ":" & commandText, colorBright)
-    let rest = suggestion(commandText, feedTitles)
+    let rest = suggestion(commandText, feedTitles, folderNames)
     if rest.len > 0: text(x + cw * float32(commandText.runeLen + 1), y, rest, lerp(colorBright, colorBackground, 0.45))
     fillRect(x + cw * float32(commandText.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mNormal:

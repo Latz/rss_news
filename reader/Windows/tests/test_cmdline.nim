@@ -63,3 +63,11 @@ suite "cmdline: feed name suggestion":
     check suggestion("stats alp", titles) == "ha News"
     check suggestion("add alp", titles) == ""
     check suggestion("ren", titles) == ""
+  test ":add suggests a folder name after the url":
+    let folders = @["Tech", "IT"]
+    check suggestion("add https://x.org te", titles, folders) == "ch"
+    check suggestion(":add x.org i", titles, folders) == "T"
+    check suggestion("add https://x.org", titles, folders) == ""
+    check suggestion("add https://x.org ", titles, folders) == ""
+    check suggestion("add https://x.org Tech", titles, folders) == ""
+    check suggestion("add https://x.org zz", titles, folders) == ""

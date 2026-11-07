@@ -242,7 +242,7 @@ proc inputChar*(typedChar: int) =
       if query.runeLen > 0: rebuildView(0)
       focus = pStories
   of 9:   # Tab takes the suggested rest of a feed name
-    if mode == mCmd: commandText.add suggestion(commandText, feedTitles)
+    if mode == mCmd: commandText.add suggestion(commandText, feedTitles, folderNames)
   of 8:
     if target[].len == 0: mode = mNormal
     else:

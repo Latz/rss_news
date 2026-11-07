@@ -70,6 +70,7 @@ var
   feedList*: seq[FeedInfo]
   feedTitles*: seq[string]       ## the titles of feedList, for the suggestions of the command line (no copy per frame)
   folderList*: seq[FolderInfo]
+  folderNames*: seq[string]      ## the names of folderList, for the :add suggestion
   nav*: seq[NavRow]
   selectedNavIndex*, firstVisibleNavIndex*, selectedStoryIndex*, firstVisibleStoryIndex* = 0
   view*: seq[StoryRow]

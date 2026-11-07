@@ -93,6 +93,7 @@ proc reloadCounts*() =
   feedTitles = feedList.mapIt(it.title)
   if rankFeeds and rankSnap.len == 0: snapRanks()
   folderList = database.folderInfos(feedList)
+  folderNames = folderList.mapIt(it.name)
   starred = starredCount()
   var total = 0
   for feed in feedList: total += feed.unread

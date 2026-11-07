@@ -34,16 +34,26 @@ proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   result.name = words[0].toLowerAscii()
   result.args = words[1 .. ^1]
 
-proc suggestion*(line: string, titles: openArray[string]): string =
-  ## ":ren Alp" / ":del Alp" / ":stats Alp" -> the rest of the first title that starts with the typed name (case ignored), from 3 letters on; "" if none.
+proc restOf(part: string, names: openArray[string]): string =
+  for name in names:
+    if name.len > part.len and (name[part.len].ord and 0xC0) != 0x80 and cmpIgnoreCase(name[0 ..< part.len], part) == 0:
+      return name[part.len .. ^1]
+
+proc suggestion*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
+  ## ":ren Alp" / ":del Alp" / ":stats Alp" -> the rest of the first title that starts with the typed name (case ignored), from 3 letters on;
+  ## ":add url Te" -> the rest of the first folder name, from 1 letter on; "" if none.
   let text = line.strip(leading = true, chars = Whitespace + {':'})
   let space = text.find(' ')
-  if space < 0 or text[0 ..< space].toLowerAscii notin ["ren", "del", "stats"]: return
+  if space < 0: return
+  let command = text[0 ..< space].toLowerAscii
   let part = text[space + 1 .. ^1].strip(leading = true)
-  if part.runeLen < 3: return
-  for title in titles:
-    if title.len > part.len and (title[part.len].ord and 0xC0) != 0x80 and cmpIgnoreCase(title[0 ..< part.len], part) == 0:
-      return title[part.len .. ^1]
+  if command == "add":
+    let urlEnd = part.find(' ')
+    if urlEnd < 0: return
+    let folder = part[urlEnd + 1 .. ^1].strip(leading = true)
+    if folder.len > 0: return restOf(folder, folders)
+  elif command in ["ren", "del", "stats"] and part.runeLen >= 3:
+    return restOf(part, titles)
 
 proc onOff*(arg: string): int =
   ## "on" / "off" -> 1 / 0, anything else -1.
