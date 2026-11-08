@@ -189,7 +189,8 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
   of WM_ACTIVATE:
     if dialog != nil and dialog.closeOnDeactivate and LOWORD(wParam) == WA_INACTIVE:
       discard DestroyWindow(hwnd)   # no refocus of the owner: the window that took the focus keeps it
-    result = 0
+      return 0
+    result = DefWindowProcW(hwnd, msg, wParam, lParam)   # gives the window the keyboard focus: without it no WM_CHAR reaches the text fields
   of WM_CLOSE:
     if dialog != nil: closeNow(dialog)
     result = 0
