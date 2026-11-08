@@ -12,7 +12,7 @@ const
   PollPerFrame = 8
 
 var
-  decoded*: Table[string, Pixels]  # address -> pixels at reading size (at most imageloader.FullWidth wide)
+  decoded*: Table[string, Pixels]  # address -> pixels at reading size (at most imageloader.FullWidth wide); data "" once uploaded
   failedPictures*: HashSet[string] # not loadable, not a picture or too small: not asked for again
   askedPictures: HashSet[string]   # handed to the loader (waiting, loading or done)
   wantedPictures: HashSet[string]  # asked for since the selection last changed: what the loader brings is kept
@@ -71,7 +71,14 @@ proc bitmapFor*(url: string): pointer =
     for bitmap in bitmaps.values: releaseBitmap(bitmap)
     bitmaps.clear()
     bitmapGeneration = gfxGeneration()
+    var uploaded: seq[string]   # their pixels went with the upload: loaded again (from the disk cache)
+    for picture, pixels in decoded:
+      if pixels.data.len == 0: uploaded.add picture
+    for picture in uploaded: forget(picture)
+    if uploaded.len > 0: invalidate()
   result = bitmaps.getOrDefault(url)
   if result == nil and url in decoded and decoded[url].data.len > 0:
     result = gfxBitmap(addr decoded[url].data[0], decoded[url].width, decoded[url].height)
-    if result != nil: bitmaps[url] = result
+    if result != nil:
+      bitmaps[url] = result
+      decoded[url].data = ""   # the bitmap holds the pixels now (a second copy, ~2.7 MB per picture); the size stays for the layout

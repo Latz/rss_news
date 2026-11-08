@@ -102,6 +102,7 @@ proc measure(f: ComPtr, s: string): TextMetrics =
   release lay
 
 var layouts: Table[string, ComPtr]
+var maxLayouts* = 4000   ## cached layouts before all are dropped (~2 MB per 1000); above what one frame draws, else every frame rebuilds them
 
 proc clearLayouts() =
   for k, v in layouts.mpairs: release v
@@ -223,7 +224,7 @@ proc layoutFor(s: string, bold: bool, italic = false): ComPtr =
   let key = (if bold: "B" else: "R") & (if italic: "I" else: "") & ":" & s
   result = layouts.getOrDefault(key, nil)
   if result != nil: return
-  if layouts.len >= 4000: clearLayouts()
+  if layouts.len >= maxLayouts: clearLayouts()
   var buf: array[700, uint16]
   let n = utf16Of(s, buf)
   if slot(dwf, 18, proc(s: ComPtr, t: ptr uint16, n: uint32, f: ComPtr, maxWidth, maxHeight: float32, o: ptr ComPtr): int32 {.stdcall.})(

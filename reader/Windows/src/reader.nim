@@ -191,6 +191,7 @@ proc main() =
   titleBar(activePalette.dark, activePalette.bg)
   let dpi = windowDpi(user32, hwnd)
   let (fontName, fontPx) = appFont(dpi)
+  maxLayouts = 1500   # a full-screen frame draws a few hundred strings; the default 4000 keeps ~5 MB more
   if not gfxInit(cast[pointer](hwnd), fontName, fontPx):
     MessageBox(0, L"Direct2D/DirectWrite initialisation failed.", L"reader", MB_ICONERROR)
     return

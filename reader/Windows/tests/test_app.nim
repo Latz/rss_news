@@ -1337,6 +1337,18 @@ suite "app: pictures":
     beginPictures()                                                   # not asked for again: goes too
     check decoded.len == 0
 
+  test "a picture's pixels go once its bitmap is made; a new render target loads it again":
+    check d2dPreload() and gfxInit(cast[pointer](hwnd), "Consolas", 15) and gfxEnsureTarget()
+    const url = "https://img.invalid/up.png"
+    decoded[url] = Pixels(width: 20, height: 10, data: newString(20 * 10 * 4))
+    check bitmapFor(url) != nil
+    check decoded[url].data.len == 0 and decoded[url].width == 20 and decoded[url].height == 10   # the size stays for the layout
+    check bitmapFor(url) != nil                                       # drawn again from the bitmap
+    gfxDropTarget()
+    check gfxEnsureTarget()
+    check bitmapFor(url) == nil and url notin decoded                 # gone with the old target: asked for anew
+    gfxDropTarget()
+
   test "in SOURCES, i switches the selected feed; a folder or ALL switches nothing":
     reset()
     focus = pSources
