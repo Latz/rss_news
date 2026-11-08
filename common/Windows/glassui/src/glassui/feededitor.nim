@@ -7,8 +7,9 @@
 ##   let feeds = ed.result()                        # on OK (cleaned; empty = nothing valid)
 import std/[strutils, tables]
 import winim/lean
+import winim/inc/commdlg
 import feedcore/fetcher
-import feedcore/feedrules
+import feedcore/[feedrules, opml]
 import ./[glassdialog, imguilite]
 export feedrules
 
@@ -20,6 +21,7 @@ const
   ScrollbarRoom = 18'f32
   NameWidth = 150'f32
   DeleteWidth = 32'f32
+  OpmlButtonWidth = 150'f32
   IntervalWidth = 56'f32     # the muted "3 h" column (only when the host knows the daemon's intervals)
 
 type
@@ -106,6 +108,53 @@ proc addFeed(editor: FeedEditor, dialog: GlassDialog) =
   editor.status = editor.texts.checking
   dialog.runAfterFrame(proc () = editor.finishAdd(url))   # show the status text before the request blocks
 
+proc pickOpmlFile(owner: HWND, save: bool): string =
+  ## The Windows open / save dialog for one .opml file; "" when cancelled.
+  var path: array[1024, WCHAR]
+  if save:
+    let name = newWideCString("feeds.opml")
+    copyMem(addr path[0], unsafeAddr name[0], (name.len + 1) * 2)
+  var filter: seq[WCHAR]   # double-NUL list: newWideCString stops at the first NUL
+  for part in ["OPML (*.opml, *.xml)", "*.opml;*.xml", "*.*", "*.*"]:
+    let wide = newWideCString(part)
+    for index in 0 ..< wide.len: filter.add WCHAR(wide[index])
+    filter.add WCHAR(0)
+  filter.add WCHAR(0)
+  var dialog = OPENFILENAMEW(lStructSize: DWORD(sizeof(OPENFILENAMEW)), hwndOwner: owner,
+                             lpstrFilter: cast[LPCWSTR](addr filter[0]), lpstrFile: cast[LPWSTR](addr path[0]),
+                             nMaxFile: DWORD(path.len), lpstrDefExt: "opml",
+                             Flags: DWORD(if save: OFN_OVERWRITEPROMPT or OFN_PATHMUSTEXIST else: OFN_FILEMUSTEXIST or OFN_PATHMUSTEXIST))
+  if (if save: GetSaveFileNameW(addr dialog) else: GetOpenFileNameW(addr dialog)) != 0:
+    result = $cast[WideCString](addr path[0])
+
+proc importOpmlFile(editor: FeedEditor, owner: HWND) =
+  ## Feeds not in the list yet go to its end, enabled and unchecked (a file can hold hundreds); OK saves them.
+  let path = pickOpmlFile(owner, save = false)
+  if path.len == 0: return
+  var incoming: seq[FeedRow]
+  try: incoming = opmlFeedRows(readFile(path))
+  except IOError as error:
+    editor.status = editor.texts.fileFailed & error.msg
+    return
+  let before = cleanFeedRows(editor.current).len
+  let cleaned = cleanFeedRows(editor.current & incoming)
+  for added in cleaned[before .. ^1]:
+    editor.rows.add EditRow(enabled: true, name: toBuffer(added.name, FieldCapacity), url: toBuffer(added.url, FieldCapacity),
+                            category: added.category)
+  editor.status = if cleaned.len > before: editor.texts.imported.replace("{0}", $(cleaned.len - before))
+                  else: editor.texts.nothingImported
+
+proc exportOpmlFile(editor: FeedEditor, owner: HWND) =
+  ## What the list shows now (also unsaved edits and switched-off feeds).
+  let path = pickOpmlFile(owner, save = true)
+  if path.len == 0: return
+  let rows = editor.result
+  try:
+    writeFile(path, toOpml(rows))
+    editor.status = editor.texts.exported.replace("{0}", $rows.len)
+  except IOError as error:
+    editor.status = editor.texts.fileFailed & error.msg
+
 proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
   ## The list and the add card inside the rectangle (dialog coordinates).
   let listHeight = h - AddCardHeight - 8
@@ -141,8 +190,14 @@ proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
       editor.optionsOpen = -1
   endCard()
   if beginCard("##addfeed", x, y + listHeight + 8, w, AddCardHeight):
-    cursor(14, 12); itemWidth(w - 28 - 8 - 120); discard input("##newurl", editor.newUrl)
-    cursor(w - 14 - 120, 12)
+    let opmlX = w - 14 - 2 * OpmlButtonWidth - 8
+    cursor(14, 12); itemWidth(opmlX - 14 - 8 - 120 - 8); discard input("##newurl", editor.newUrl)
+    cursor(opmlX - 8 - 120, 12)
     if button(editor.texts.add, 120, 0): editor.addFeed(dialog)
+    # the file dialogs run after the frame: their message loop must not paint into a half-built one
+    cursor(opmlX, 12)
+    if button(editor.texts.importOpml & "##opmlin", OpmlButtonWidth, 0): dialog.runAfterFrame(proc () = editor.importOpmlFile(dialog.hwnd))
+    cursor(opmlX + OpmlButtonWidth + 8, 12)
+    if button(editor.texts.exportOpml & "##opmlout", OpmlButtonWidth, 0): dialog.runAfterFrame(proc () = editor.exportOpmlFile(dialog.hwnd))
     cursor(14, 44); help(editor.texts.addHelp, w - 28)
   endCard()

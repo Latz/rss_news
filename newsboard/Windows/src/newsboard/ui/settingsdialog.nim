@@ -150,7 +150,10 @@ proc feedTexts(): FeedTexts =
             checking: tr("Checking feed …"), found: tr("Feed found (“{0}”) – applies with OK."),
             noFeeds: tr("No feeds – at least one is needed."), add: tr("Add"),
             addHelp: tr("Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."),
-            minutesLabel: tr("Refresh every (min, 0 = default)"), weightLabel: tr("Weight"))
+            minutesLabel: tr("Refresh every (min, 0 = default)"), weightLabel: tr("Weight"),
+            importOpml: tr("Import OPML …"), exportOpml: tr("Export OPML …"),
+            imported: tr("{0} feeds imported – apply with OK."), nothingImported: tr("No new feeds in this file."),
+            exported: tr("{0} feeds exported."), fileFailed: tr("The file could not be read or written: "))
 
 proc feedRows(feeds: seq[FeedDef]): seq[FeedRow] =
   for feed in feeds:

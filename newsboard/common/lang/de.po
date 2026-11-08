@@ -886,3 +886,27 @@ msgstr "Abruf alle (Min., 0 = Standard)"
 #: settingsdialog.nim
 msgid "Weight"
 msgstr "Gewichtung"
+
+#: settingsdialog.nim
+msgid "Import OPML …"
+msgstr "OPML importieren …"
+
+#: settingsdialog.nim
+msgid "Export OPML …"
+msgstr "OPML exportieren …"
+
+#: settingsdialog.nim
+msgid "{0} feeds imported – apply with OK."
+msgstr "{0} Feeds importiert – gilt mit OK."
+
+#: settingsdialog.nim
+msgid "No new feeds in this file."
+msgstr "Keine neuen Feeds in dieser Datei."
+
+#: settingsdialog.nim
+msgid "{0} feeds exported."
+msgstr "{0} Feeds exportiert."
+
+#: settingsdialog.nim
+msgid "The file could not be read or written: "
+msgstr "Die Datei konnte nicht gelesen oder geschrieben werden: "

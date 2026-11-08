@@ -26,7 +26,10 @@ proc texts(): FeedTexts =
                      invalidOrDuplicate: "Keine gültige http(s)-Adresse – oder der Feed steht schon in der Liste.",
                      checking: "Feed wird geprüft …", found: "Feed gefunden („{0}“) – gilt mit OK.",
                      noFeeds: "Keine Feeds – mindestens einer wird gebraucht.", add: "Hinzufügen",
-                     addHelp: "Adresse eines RSS/Atom-Feeds, wird beim Hinzufügen geprüft. Änderungen gelten mit OK.")
+                     addHelp: "Adresse eines RSS/Atom-Feeds, wird beim Hinzufügen geprüft. Änderungen gelten mit OK.",
+                     importOpml: "OPML importieren …", exportOpml: "OPML exportieren …",
+                     imported: "{0} Feeds importiert – gilt mit OK.", nothingImported: "Keine neuen Feeds in dieser Datei.",
+                     exported: "{0} Feeds exportiert.", fileFailed: "Die Datei konnte nicht gelesen oder geschrieben werden: ")
 
 proc showFeedSettings*(owner: HWND, onSaved: proc ()) =
   ## Non-blocking (modal for the main window). With OK the database, feeds.txt and the daemon get the new list and

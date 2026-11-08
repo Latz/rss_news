@@ -460,6 +460,30 @@ msgid "Weight"
 msgstr ""
 
 #: settingsdialog.nim
+msgid "Import OPML …"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "Export OPML …"
+msgstr ""
+
+#: settingsdialog.nim
+msgid "{0} feeds imported – apply with OK."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "No new feeds in this file."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "{0} feeds exported."
+msgstr ""
+
+#: settingsdialog.nim
+msgid "The file could not be read or written: "
+msgstr ""
+
+#: settingsdialog.nim
 msgid "or: feeddaemon token create newsboard"
 msgstr ""
 

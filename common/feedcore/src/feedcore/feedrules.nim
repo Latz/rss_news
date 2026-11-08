@@ -14,6 +14,7 @@ type
     notAdded*, invalidOrDuplicate*, checking*, found*: string
     noFeeds*, add*, addHelp*: string
     minutesLabel*, weightLabel*: string   ## the per-feed options line (FeedEditor.showOptions)
+    importOpml*, exportOpml*, imported*, nothingImported*, exported*, fileFailed*: string   ## OPML buttons and their results
 
 proc defaultFeedTexts*(): FeedTexts =
   FeedTexts(noValidFeed: "No valid RSS/Atom feed at this address.",
@@ -25,6 +26,9 @@ proc defaultFeedTexts*(): FeedTexts =
             checking: "Checking feed …", found: "Feed found (“{0}”) – applies with OK.",
             noFeeds: "No feeds – at least one is needed.", add: "Add",
             minutesLabel: "Refresh every (min, 0 = default)", weightLabel: "Weight",
+            importOpml: "Import OPML …", exportOpml: "Export OPML …",
+            imported: "{0} feeds imported – apply with OK.", nothingImported: "No new feeds in this file.",
+            exported: "{0} feeds exported.", fileFailed: "The file could not be read or written: ",
             addHelp: "Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK.")
 
 proc feedNameFromUrl*(url: string): string =
