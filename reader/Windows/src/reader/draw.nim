@@ -347,7 +347,7 @@ proc drawStatus*(y, width: float32) =
 
 const
   # mouse mode, like the toolbars of other Windows readers: program-wide actions above, below each pane its own
-  TopButtons = [("Refresh", 'R'), ("Search", '/'), ("Unread only", 'u'), ("Reading pane", 'p'), ("Undo", UndoKey),
+  TopButtons = [("Refresh", 'R'), ("Search", '/'), ("Unread only", 'u'), ("Undo", UndoKey),
                 ("Settings", ','), ("Help", '?')]
   SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'r')]
   StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'm'), ("★ Star", 's'),
@@ -360,7 +360,6 @@ proc buttonLit(key: char): bool =
   ## Switches show their state.
   case key
   of 'u': unreadOnly
-  of 'p': showRead
   of 's': selectedStoryIndex < view.len and view[selectedStoryIndex].starred
   of 'm': selectedStoryIndex < view.len and view[selectedStoryIndex].read
   of 'i': readFor != 0 and picturesOn(readRow.feedId)

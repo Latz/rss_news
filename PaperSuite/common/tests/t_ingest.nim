@@ -1,3 +1,6 @@
+discard """
+  disabled: "linux"   # needs winim / winsqlite3.dll
+"""
 import std/[json, os, strutils, unittest]
 import feedsdb, feedbackend
 import appinfo

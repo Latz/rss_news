@@ -1,3 +1,6 @@
+discard """
+  disabled: "linux"   # needs winim / winsqlite3.dll
+"""
 import std/[json, strutils, unittest]
 import appinfo
 import ingest, openalex, db/paper_repo, engine/scorer

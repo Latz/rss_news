@@ -269,7 +269,8 @@ proc parseXmlFast*(document: string): XmlNode =
           if commentEnd < 0: return nil
           openElements[^1].add newComment(sliceWithNormalizedNewlines(document, pos + 4, commentEnd))
           pos = commentEnd + 3
-          keepWhitespace = true
+          # Nim >= 2.4 drops the white space right after a comment, older stdlibs keep it
+          keepWhitespace = NimMajor == 2 and NimMinor < 4
         else:
           flushPendingText()
           var unclosedBrackets = 0

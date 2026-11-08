@@ -27,7 +27,7 @@ import: SignalGrid's `gfx.nim` (Direct2D), reader2's `textloader`, `daemonfeed`,
 
 Two modes, switched with `F11`, `:mouse [on|off]` or a click on the mode chip (kept in `settings.json` as `mouseMode`):
 keyboard mode (above; the mouse works too) and mouse mode, which adds a button bar under the top strip for the whole
-program (Refresh, Search, the switches Unread only and Reading pane, lit while on, Undo, Settings, Help; right: Keyboard
+program (Refresh, Search, the switch Unread only, lit while on, Undo, Settings, Help; right: Keyboard
 mode) and, above the status line, each pane's own buttons right under it: SOURCES (Add, Delete, Mark read), STORIES
 (Prev, Next, ◀ / ▶ Unread, Read (lit when read), Star, All read), READ (Open in browser, Copy link). A pane that is not
 shown hands its buttons to STORIES. Each button does what its key does; Delete asks in a Yes/No box.

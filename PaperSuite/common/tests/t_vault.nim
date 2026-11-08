@@ -1,3 +1,6 @@
+discard """
+  disabled: "linux"   # needs winim / winsqlite3.dll
+"""
 import std/[strutils, unittest]
 import appinfo
 import types, engine/[vault, downloader]

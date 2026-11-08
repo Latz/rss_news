@@ -332,7 +332,8 @@ suite "robustness: damaged data files":
     try: body(path)
     finally: removeFile(path)
   test "every loader survives every damaged file":
-    for text in garbage:
+    for item in garbage:
+      let text = item   # a copy: the loop variable is `lent` and cannot be captured by the closure
       withFile(text, proc (path: string) =
         discard loadSeen(path); discard loadArticles(path); discard loadClicks(path)
         discard loadSignals(path); discard loadTrend(path); discard loadSettings(path)

@@ -161,8 +161,9 @@ proc heuristicScore*(mentions: int, ageSeconds: int64, base: float = UnratedScor
   clamp(int(round(heuristicRaw(mentions, ageSeconds, base, titleChars))), 1, HeuristicMaxScore)
 
 proc isBreaking*(headline: Headline, info: ClusterInfo): bool =
-  ## Rated story with an effective score of at least BreakingScore.
-  headline.aiDone and info.effScore >= BreakingScore
+  ## Rated story with an effective score of at least BreakingScore; an unrated one (no AI) counts at the heuristic maximum.
+  if headline.aiDone: info.effScore >= BreakingScore
+  else: headline.score == 0 and info.effScore >= HeuristicMaxScore
 
 proc timeAdjust*(ageSecs: int64, timeless: bool): int =
   ## Score adjustment for the age of a story: fresh news is lifted, day-old news

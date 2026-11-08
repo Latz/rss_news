@@ -34,3 +34,5 @@ nimble.lock
 /EntityMesh/common/tests/bench_tick
 /EntityMesh/common/tests/test_*
 !/EntityMesh/common/tests/test_*.nim
+testresults/
+testresults.html

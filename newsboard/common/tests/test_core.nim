@@ -856,7 +856,8 @@ suite "signals":
     let view = selectView(board, AllTab, week, 3)
     check isBreaking(board[0], view.info[0])          # 9 + fresh bonus = 10
     check not isBreaking(board[3], view.info[3])      # 8 + fresh bonus = 9: strong, but not breaking
-    check not isBreaking(board[2], ClusterInfo(effScore: 10))   # unrated
+    check isBreaking(board[2], ClusterInfo(effScore: HeuristicMaxScore))   # unrated (no AI): the heuristic maximum counts
+    check not isBreaking(board[2], ClusterInfo(effScore: HeuristicMaxScore - 1))
     check not isBreaking(board[1], ClusterInfo(effScore: BreakingScore - 1, members: 1))
   test "sourceIdx lists one article per other publisher, parallel to others":
     let week = 7 * 24 * 3600
