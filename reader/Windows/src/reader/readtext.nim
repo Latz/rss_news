@@ -32,7 +32,8 @@ proc queuePage*(storyIndex, priority: int) =
 
 proc syncRead*() =
   ## The READ pane follows the selected story; shown in READ counts as read.
-  if selectedStoryIndex >= view.len:
+  ## While SOURCES has the focus it stays empty: a story shows once the user is in the headlines (key or click).
+  if selectedStoryIndex >= view.len or focus == pSources:
     readFor = 0
     return
   if view[selectedStoryIndex].id == readFor: return

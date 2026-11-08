@@ -225,6 +225,14 @@ suite "app: search":
 suite "app: reading state":
   setup: reset()
 
+  test "READ stays empty while SOURCES has the focus, the story shows once in the headlines":
+    setFocus(pSources)
+    syncRead()
+    check readFor == 0
+    discard appKey(kTab, '\0')                   # Tab: into the headlines
+    syncRead()
+    check focus == pStories and readFor == view[0].id
+
   test "the story selected automatically is not read, a picked one is":
     syncRead()
     check readFor == view[0].id and not view[0].read
@@ -566,7 +574,9 @@ suite "app: commands":
     keys ":add mailto:x@y.z"; appChar(13)
     check statusMessage == "not a valid http(s) address"
     keys ":add https://a.example/rss/"; appChar(13)
-    check statusMessage == "already in the list" and not seekBusy()
+    check statusMessage == "already subscribed: Alpha" and not seekBusy()
+    keys ":add www.A.example/rss"; appChar(13)           # https:// put in front, www. and case do not count
+    check statusMessage == "already subscribed: Alpha" and not seekBusy()
 
   test "the picker: j/k and arrows choose, Esc cancels, Enter adds the chosen feed into :add's folder":
     let before = feedList.len

@@ -15,10 +15,20 @@ proc selectedFolder*(): int64 =
   let row = nav[selectedNavIndex]
   if row.kind in {nkFolder, nkFeed}: row.folderId else: 0
 
-proc known(url: string): bool =
-  let key = url.toLowerAscii().strip(chars = {'/'})
+proc feedKey(url: string): string =
+  ## http/https, "www." and a trailing "/" do not make another feed.
+  result = url.toLowerAscii().strip(chars = {'/'})
+  let scheme = result.find("://")
+  if scheme >= 0: result = result[scheme + 3 .. ^1]
+  result.removePrefix("www.")
+
+proc subscribed(url: string): string =
+  ## The title of the feed already in the list under this address, "" if none.
+  let key = feedKey(url)
   for knownFeed in feedList:
-    if knownFeed.url.toLowerAscii().strip(chars = {'/'}) == key: return true
+    if feedKey(knownFeed.url) == key: return (if knownFeed.title.len > 0: knownFeed.title else: knownFeed.url)
+
+proc known(url: string): bool = subscribed(url).len > 0
 
 proc addCheckedFeed*(url, title: string) =
   ## Subscribes a feed that was already found to be one, into :add's folder (by name, else the one selected then).
@@ -48,8 +58,9 @@ proc addFeedCmd*(args: seq[string]) =
   if rows.len == 0:
     statusMessage = "not a valid http(s) address"
     return
-  if known(rows[0].url):
-    statusMessage = "already in the list"
+  let already = subscribed(rows[0].url)
+  if already.len > 0:
+    statusMessage = "already subscribed: " & already
     return
   seekFolder = if args.len > 1: args[1 .. ^1].join(" ") else: ""
   seekInto = selectedFolder()
