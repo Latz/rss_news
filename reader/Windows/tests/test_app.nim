@@ -1152,6 +1152,42 @@ suite "app: SOURCES keys":
     readWrapped = @[]; readFirstVisibleLine = 0                       # everything shown: at the end
     check appKey(kSpace, '\0') and selectedStoryIndex == 1
 
+  test "Backspace without a previous source, or with one that is not listed, only says so":
+    reset()
+    prevSource = ""
+    appChar(8)
+    check statusMessage == "no previous source" and selectedNavIndex == 0
+    prevSource = "feed:999999"                                        # gone / hidden
+    appChar(8)
+    check "not listed" in statusMessage and selectedNavIndex == 0
+
+  test "Space in READ pages down until the end of the text":
+    reset()
+    focus = pRead
+    layoutReadRows = 5
+    readWrapped = newSeq[RLine](30)
+    readFirstVisibleLine = 0
+    check appKey(kSpace, '\0') and readFirstVisibleLine == 3 and selectedStoryIndex == 0   # a page = rows - 2
+    readFirstVisibleLine = readMax()
+    check appKey(kSpace, '\0') and selectedStoryIndex == 1
+    readWrapped = @[]; layoutReadRows = 0
+
+  test "Del on ALL asks for a feed or folder and deletes nothing":
+    reset()
+    focus = pSources
+    check appKey(kDelete, '\0') and deleting.kind == nkAll and "select a feed or a folder" in statusMessage
+
+  test "Alt-1 2 3 do nothing while a line is typed or a box is open":
+    reset()
+    mode = mCmd
+    appFocusPane(1)
+    check focus == pStories
+    mode = mNormal
+    showHelp = true
+    appFocusPane(1)
+    check focus == pStories
+    showHelp = false
+
   test "Alt-1 2 3 focus a pane, READ only while it is shown":
     reset()
     appFocusPane(1)
@@ -1215,7 +1251,103 @@ suite "app: pictures":
     decoded.clear()
     (cw, rh) = (oldCw, oldRh)
 
+  test "READ: the lead picture comes on top, once even when the page text holds it too":
+    reset()
+    syncRead()
+    let (oldCw, oldRh) = (cw, rh)
+    cw = 8; rh = 18; layoutReadRows = 40
+    const lead = "https://img.invalid/lead.png"
+    decoded[lead] = Pixels(width: 100, height: 50, data: newString(100 * 50 * 4))
+    leadPicture = lead
+    body.text = "intro"
+    setPictures(readRow.feedId, true)
+    buildReadLines(60)
+    let pictureAt = readWrapped.mapIt(it.picture).find(lead)
+    let introAt = readWrapped.mapIt(it.text).find("intro")
+    check pictureAt > 0 and pictureAt < introAt and readWrapped[pictureAt].pictureW == 100   # small: not enlarged
+    body.text = "intro\n" & ImageMarker & lead
+    buildReadLines(60)
+    let count = readWrapped.countIt(it.picture == lead)
+    check count == 1 and readWrapped.mapIt(it.text).find("intro") < readWrapped.mapIt(it.picture).find(lead)
+    setPictures(readRow.feedId, false)
+    decoded.clear(); leadPicture = ""
+    (cw, rh) = (oldCw, oldRh)
+
+  test "READ: a picture that failed leaves nothing, a tall one is held to 2/3 of the pane":
+    reset()
+    syncRead()
+    let (oldCw, oldRh) = (cw, rh)
+    cw = 8; rh = 18; layoutReadRows = 30                              # 2/3 of 30 rows = 360 px
+    const broken = "https://img.invalid/broken.png"
+    const tall = "https://img.invalid/tall.png"
+    failedPictures.incl broken
+    decoded[tall] = Pixels(width: 200, height: 2000, data: newString(200 * 2000 * 4))
+    leadPicture = ""
+    body.text = ImageMarker & broken & "\n" & ImageMarker & tall
+    setPictures(readRow.feedId, true)
+    buildReadLines(60)
+    let brokenLines = readWrapped.countIt(it.picture == broken or "loading picture" in it.text)
+    let at = readWrapped.mapIt(it.picture).find(tall)
+    check brokenLines == 0 and at >= 0
+    check abs(readWrapped[at].pictureH - 360) < 0.01 and abs(readWrapped[at].pictureW - 36) < 0.01   # aspect kept
+    setPictures(readRow.feedId, false)
+    decoded.clear(); failedPictures.excl broken
+    (cw, rh) = (oldCw, oldRh)
+
+  test "a new selection keeps the pictures the last one asked for and drops the rest":
+    const kept = "https://img.invalid/kept.png"
+    const dropped = "https://img.invalid/dropped.png"
+    decoded[kept] = Pixels(width: 100, height: 100, data: newString(4))
+    decoded[dropped] = Pixels(width: 100, height: 100, data: newString(4))
+    beginPictures()                                                   # start of a selection: nothing asked for yet
+    check decoded.len == 0                                            # neither was asked for by the last selection
+    decoded[kept] = Pixels(width: 100, height: 100, data: newString(4))
+    decoded[dropped] = Pixels(width: 100, height: 100, data: newString(4))
+    requestPicture(kept, 0)                                           # decoded already: only marked as wanted
+    beginPictures()
+    check kept in decoded and dropped notin decoded
+    beginPictures()                                                   # not asked for again: goes too
+    check decoded.len == 0
+
+  test "in SOURCES, i switches the selected feed; a folder or ALL switches nothing":
+    reset()
+    focus = pSources
+    discard appKey(kHome, '\0')
+    let feed = nav[selectedNavIndex].id
+    appChar(ord('i'))
+    check feedPictures(feed)
+    appChar(ord('i'))
+    check not feedPictures(feed)
+    selectedNavIndex = 0
+    appChar(ord('i'))
+    check statusMessage == "select a feed or a story first"
+
 suite "app: mouse mode":
+  test "a click on the mode chip switches the mode; hover lights the button under the mouse":
+    reset()
+    let was = mouseMode
+    buttons = @[Button(x: 0, y: 100, w: 60, h: 18, key: ModeKey), Button(x: 100, y: 100, w: 60, h: 18, key: 'u')]
+    appMouseMove(110, 105)
+    check hoverButton == 1
+    appMouseMove(80, 105)
+    check hoverButton == -1
+    appMouseMove(10, 105)
+    appMouseLeave()
+    check hoverButton == -1
+    appClick(10, 105, false)
+    check mouseMode != was
+    setMouseMode(was)
+    buttons = @[]
+
+  test "Previous / Next work while READ has the focus":
+    reset()
+    focus = pRead
+    selectedStoryIndex = 2
+    buttons = @[Button(x: 0, y: 0, w: 40, h: 20, key: 'k')]
+    appClick(5, 5, false)
+    check focus == pStories and selectedStoryIndex == 1
+    buttons = @[]
+
   test "a click on a button does what its key does":
     reset()
     buttons = @[Button(x: 0, y: 0, w: 40, h: 20, key: 'u'), Button(x: 50, y: 0, w: 40, h: 20, key: 'j'), Button(x: 100, y: 0, w: 40, h: 20, key: AddKey)]

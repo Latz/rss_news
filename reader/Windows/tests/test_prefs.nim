@@ -94,6 +94,10 @@ suite "settings.json":
     p.imagesAll = true
     check parsePrefs(writePrefs(fresh(), p)).prefs.imagesAll
 
+  test "mouse mode and pictures for all feeds of the wrong type give the default":
+    let parsed = parsePrefs("""{"mouseMode": "yes", "imagesAll": 1}""")
+    check parsed.ok and not parsed.prefs.mouseMode and not parsed.prefs.imagesAll
+
   test "it is plain JSON with natural types":
     let path = fresh()
     discard writePrefs(path, defaultPrefs())

@@ -35,10 +35,16 @@ proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):
     discard ShellExecuteW(0, newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
 
+proc openClipboard(): bool =
+  ## Another program may hold the clipboard for a moment: a few tries before giving up.
+  for attempt in 1 .. 10:
+    if OpenClipboard(hwnd) != 0: return true
+    Sleep(10)
+
 proc toClipboard*(text: string) =
   let wide = newWideCString(text)
   let bytes = (wide.len + 1) * 2
-  if OpenClipboard(hwnd) == 0: return
+  if not openClipboard(): return
   discard EmptyClipboard()
   let memoryHandle = GlobalAlloc(GMEM_MOVEABLE, SIZE_T(bytes))
   if memoryHandle != 0:
@@ -49,7 +55,7 @@ proc toClipboard*(text: string) =
 
 proc fromClipboard*(): string =
   ## The clipboard's text as UTF-8; "" when it holds none.
-  if OpenClipboard(hwnd) == 0: return
+  if not openClipboard(): return
   let clipboardHandle = GetClipboardData(CF_UNICODETEXT)
   if clipboardHandle != 0:
     let lockedText = GlobalLock(clipboardHandle)

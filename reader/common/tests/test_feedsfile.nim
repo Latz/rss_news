@@ -73,6 +73,16 @@ suite "feeds.json: file to store":
     for f in db.feedInfos(): images[f.url] = f.images
     check not images["https://a.example/rss"] and images["https://n.example/rss"]
 
+  test "an \"images\" that is not true or false counts as off":
+    let (db, path) = fresh("pictures_odd")
+    defer: cleanup(db, path)
+    let res = db.applyFeedsJson("""{"feeds": [{"url": "https://a.example/rss", "images": "yes"},
+      {"url": "https://b.example/rss", "images": 1}, {"url": "https://c.example/rss", "images": null}]}""")
+    check res.ok and res.added == 3
+    var anyOn = false
+    for f in db.feedInfos(): anyOn = anyOn or f.images
+    check not anyOn
+
   test "new feeds, folders at any depth, plain address strings":
     let (db, path) = fresh("in")
     defer: cleanup(db, path)
