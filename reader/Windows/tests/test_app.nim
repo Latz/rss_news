@@ -354,6 +354,15 @@ suite "app: hiding what is read":
     reloadCounts()
     check "Alpha" notin labels()
 
+  test "a feed marked read with r disappears once another source is chosen":
+    selectedNavIndex = labels().find("Alpha")
+    rebuildView(0)
+    focus = pSources
+    keys "r"
+    check "Alpha" in labels()
+    keys "k"
+    check "Alpha" notin labels() and nav[selectedNavIndex].label == "★ STARRED"
+
   test "a folder without unread feeds disappears with its feeds":
     let folder = testDb.addFolder("News")
     try:

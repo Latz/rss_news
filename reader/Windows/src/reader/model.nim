@@ -177,7 +177,12 @@ proc keepReadRows*(old: seq[StoryRow]) =
 
 proc rebuildView*(keep = currentId()) =
   ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
-  let row = nav[selectedNavIndex]
+  var row = nav[selectedNavIndex]
+  if hideEmpty and sourceKey(row) != shownSource and
+      nav.anyIt(it.kind in {nkFeed, nkFolder} and it.unread == 0 and sourceKey(it) == shownSource):
+    reloadCounts()   # the row left was kept only because it was selected (`r`): now it goes
+    row = nav[selectedNavIndex]
+    ensureNavVisible()
   # shortcut: one step back only (Backspace toggles between two sources); keep a stack if a longer history is wanted
   if sourceKey(row) != shownSource:
     prevSource = shownSource
