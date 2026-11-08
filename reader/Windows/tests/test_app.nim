@@ -1269,6 +1269,15 @@ suite "app: pictures":
     buildReadLines(60)
     let count = readWrapped.countIt(it.picture == lead)
     check count == 1 and readWrapped.mapIt(it.text).find("intro") < readWrapped.mapIt(it.picture).find(lead)
+    # the text holds another size of the same picture (hna.de: "…-4ef.jpg" in the feed, "…-47a.jpg" on the page)
+    const variant = "https://img.invalid/44724820-plantera-protex-47a.jpg"
+    decoded[variant] = Pixels(width: 100, height: 50, data: newString(100 * 50 * 4))
+    leadPicture = "https://img.invalid/44724820-plantera-protex-4ef.jpg?w=600"
+    body.text = "intro\n" & ImageMarker & variant
+    buildReadLines(60)
+    check readWrapped.countIt(it.picture.len > 0) == 1 and readWrapped.anyIt(it.picture == variant)
+    check pictureKey("https://x.invalid/a/photo-1024x683.jpg") == pictureKey("https://x.invalid/a/photo.jpg?x=1") and
+          pictureKey("https://x.invalid/a/photo.jpg") != pictureKey("https://x.invalid/b/photo.jpg")
     setPictures(readRow.feedId, false)
     decoded.clear(); leadPicture = ""
     (cw, rh) = (oldCw, oldRh)

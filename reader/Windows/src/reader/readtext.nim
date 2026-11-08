@@ -221,6 +221,22 @@ proc styledText*(x, y: float32, line: string, color: Color, bold = false) =
     else: run.add character
   flushRun()
 
+proc pictureKey*(url: string): string =
+  ## A picture's address without query, extension and the last "-part" of its file name: the size or crop variants
+  ## of one picture ("…-4ef.jpg" / "…-47a.jpg", "…-1024x683.jpg") get the same key.
+  # shortcut: "photo-1.jpg" and "photo-2.jpg" count as one picture too; only used to drop a lead picture the text repeats
+  let path = url.split({'?', '#'})[0]
+  let slash = path.rfind('/')
+  let dot = path.rfind('.')
+  let stemEnd = if dot > slash: dot else: path.len
+  let dash = path.rfind('-', last = stemEnd - 1)
+  path[0 ..< (if dash > slash: dash else: stemEnd)]
+
+proc textHasPicture(content, url: string): bool =
+  let key = pictureKey(url)
+  for line in content.split('\n'):
+    if line.startsWith(ImageMarker) and pictureKey(line[ImageMarker.len .. ^1].strip()) == key: return true
+
 proc pushPicture(url: string, cols: int) =
   ## A picture as wide as the pane allows (never enlarged), at most 2/3 of its height, then a blank line; one line
   ## "loading picture" while it is on its way, nothing when it failed.
@@ -257,7 +273,7 @@ proc buildReadLines*(cols: int) =
   elif wantsPage(body.text) and full.len == 0 and body.url.len > 0:
     push("", "no full text found, feed text below (o opens the page)", colorDimmer)
   push("", "", colorText)
-  if showPictures and leadPicture.len > 0 and (ImageMarker & leadPicture) notin content: pushPicture(leadPicture, cols)
+  if showPictures and leadPicture.len > 0 and not textHasPicture(content, leadPicture): pushPicture(leadPicture, cols)
   var lastItem = false
   for paragraph in numberLinks(content).split('\n'):
     let paragraphText = paragraph.strip(leading = false)
