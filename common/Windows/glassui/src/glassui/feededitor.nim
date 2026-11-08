@@ -16,7 +16,7 @@ export feedrules
 const
   FieldCapacity = 512        # bytes of a row's name / address field
   CheckTimeoutSec = 10
-  AddCardHeight = 74'f32
+  AddCardHeight = 106'f32    # address + Add / OPML buttons / help line
   RowHeight = 34'f32
   ScrollbarRoom = 18'f32
   NameWidth = 150'f32
@@ -190,14 +190,13 @@ proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
       editor.optionsOpen = -1
   endCard()
   if beginCard("##addfeed", x, y + listHeight + 8, w, AddCardHeight):
-    let opmlX = w - 14 - 2 * OpmlButtonWidth - 8
-    cursor(14, 12); itemWidth(opmlX - 14 - 8 - 120 - 8); discard input("##newurl", editor.newUrl)
-    cursor(opmlX - 8 - 120, 12)
+    cursor(14, 12); itemWidth(w - 28 - 8 - 120); discard input("##newurl", editor.newUrl)
+    cursor(w - 14 - 120, 12)
     if button(editor.texts.add, 120, 0): editor.addFeed(dialog)
     # the file dialogs run after the frame: their message loop must not paint into a half-built one
-    cursor(opmlX, 12)
+    cursor(14, 44)
     if button(editor.texts.importOpml & "##opmlin", OpmlButtonWidth, 0): dialog.runAfterFrame(proc () = editor.importOpmlFile(dialog.hwnd))
-    cursor(opmlX + OpmlButtonWidth + 8, 12)
+    cursor(14 + OpmlButtonWidth + 8, 44)
     if button(editor.texts.exportOpml & "##opmlout", OpmlButtonWidth, 0): dialog.runAfterFrame(proc () = editor.exportOpmlFile(dialog.hwnd))
-    cursor(14, 44); help(editor.texts.addHelp, w - 28)
+    cursor(14, 76); help(editor.texts.addHelp, w - 28)
   endCard()
