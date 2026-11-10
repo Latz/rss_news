@@ -871,6 +871,28 @@ suite "app: undo":
     discard undoNewest()
     check not folderList.anyIt(it.name == "Fresh")
 
+  test ":mv moves a feed into a folder, a new name makes the folder, undo puts it back":
+    reset()
+    let box = testDb.addFolder("Box One")
+    let feed = testDb.addFeed("https://m.example/rss", "Mike Feed", box)
+    reloadCounts()
+    runCmd("mv mike feed new box")
+    let fresh = folderList.filterIt(it.name == "new box")
+    check fresh.len == 1 and feedList.anyIt(it.id == feed and it.folderId == fresh[0].id)
+    check statusMessage == "moved Mike Feed to new box" and undoLog[^1].kind == ukMove
+    runCmd("mv Mike Feed box one")
+    check feedList.anyIt(it.id == feed and it.folderId == box) and folderList.filterIt(it.name == "new box").len == 1
+    discard undoNewest()
+    check feedList.anyIt(it.id == feed and it.folderId == fresh[0].id)
+    runCmd("mv Nobody There")
+    check statusMessage == "no feed named Nobody"
+    runCmd("mv Mike")
+    check statusMessage == "usage: :mv <feed> <folder>"
+    testDb.exec("DELETE FROM feed WHERE id = " & $feed)
+    testDb.deleteFolder(box)
+    testDb.deleteFolder(fresh[0].id)
+    reloadCounts()
+
   test "a deleted folder comes back with its subfolders and the folder of its feeds":
     reset()
     let top = testDb.addFolder("TopF")

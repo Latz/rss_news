@@ -243,7 +243,7 @@ const HelpLines = [
   "  Ctrl-z           the last 100 changes (read, star, feeds): choose one to undo",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
-  "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :stats [<name>]   :import <file.opml>",
+  "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>",
   "  Tab completes a feed name after :ren / :del / :stats (shown dimmed from 3 letters on)",
   "  :font [name] N   :fulltext on|off   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
@@ -331,7 +331,9 @@ proc drawStatus*(y, width: float32) =
   of mCmd:
     text(x, y, ":" & commandText, colorBright)
     let rest = suggestion(commandText, feedTitles, folderNames)
-    if rest.len > 0: text(x + cw * float32(commandText.runeLen + 1), y, rest, lerp(colorBright, colorBackground, 0.45))
+    let found = matches(commandText, feedTitles, folderNames)
+    let others = if found.len > 1: "     " & found[0 ..< min(found.len, 12)].join("  |  ") & (if found.len > 12: "  +" & $(found.len - 12) else: "") else: ""
+    if rest.len + others.len > 0: text(x + cw * float32(commandText.runeLen + 1), y, rest & others, lerp(colorBright, colorBackground, 0.45))
     fillRect(x + cw * float32(commandText.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mNormal:
     if seekBusy():

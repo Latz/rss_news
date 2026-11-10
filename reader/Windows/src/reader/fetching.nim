@@ -8,12 +8,18 @@ import ../../../../reader2/Windows/src/reader2/[daemonfeed, settings, settingsdl
 import win, prefs, logwin
 import state, model
 
+proc turnIcon(seconds: float) =
+  ## The icon's colours turn for `seconds` (and while the own fetching runs); IconTimer stops itself.
+  iconTurnUntil = epochTime() + seconds
+  setTimer(IconTimer, 100)
+
 proc startRefreshNow*(manual = true) =
   if refreshing: return
   lastRefresh = epochTime()
   if database.startRefresh(stateFile, defaultPolicy(manual, fetchWorkers), wakeContext, int(hwnd)):
     refreshing = true
     setTimer(RefreshTimer, 500)   # the fetcher notifies only at the end: show progress
+    turnIcon(0)                   # the icon's colours turn while fetching
 
 proc collectRefresh*() =
   let poll = database.pollRefresh()
@@ -29,13 +35,14 @@ proc collectRefresh*() =
     return
   refreshing = false
   refreshInfo = ""
-  killTimer(RefreshTimer)
+  killTimer(RefreshTimer)         # IconTimer stops itself
   statusMessage = $poll.outcome.newStories & " new stories, " & $poll.outcome.feedsFailed & " feeds failed"
 
 proc refreshNow*() =
   if linkBuiltinActive(): startRefreshNow()
   else:
     linkRefresh()
+    turnIcon(30)   # the reader asks the daemon again after 3, 10 and 30 s (feedbackend FollowUpDelaysMs)
     statusMessage = "refresh asked from the feed daemon"
 
 proc linkConfig*(): LinkConfig =
@@ -134,6 +141,7 @@ proc collectLink*() =
       if daemon.setting == dsRemote: added = database.storeArticles(event.articles)
       else: (added, daemonRowid) = database.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
       if added > 0:
+        turnIcon(3)   # the daemon does not report its fetching, only the new stories (they also end a refresh's 30 s)
         reloadCounts()
         rebuildView()
         recomputeHeat()

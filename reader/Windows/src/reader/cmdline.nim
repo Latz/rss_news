@@ -1,6 +1,6 @@
 ## Vim-style key prefixes (counts, `gg`) and `:` command lines, without any GUI, so they can be tested.
 import std/strutils
-from std/unicode import runeLen
+from std/unicode import Rune, runeLen, toRunes, toLower, `$`, `==`
 
 type
   Pending* = object      ## what was typed before the key that acts
@@ -34,26 +34,69 @@ proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   result.name = words[0].toLowerAscii()
   result.args = words[1 .. ^1]
 
-proc restOf(part: string, names: openArray[string]): string =
-  for name in names:
-    if name.len > part.len and (name[part.len].ord and 0xC0) != 0x80 and cmpIgnoreCase(name[0 ..< part.len], part) == 0:
-      return name[part.len .. ^1]
-
-proc suggestion*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
-  ## ":ren Alp" / ":del Alp" / ":stats Alp" -> the rest of the first title that starts with the typed name (case ignored), from 3 letters on;
-  ## ":add url Te" -> the rest of the first folder name, from 1 letter on; "" if none.
-  let text = line.strip(leading = true, chars = Whitespace + {':'})
-  let space = text.find(' ')
+proc completing(line: string, titles, folders: openArray[string]): tuple[at: int, names: seq[string]] =
+  ## Where in `line` the name being typed starts, and the names it is one of; at = -1: nothing to complete.
+  ## ":ren Alp" / ":del Alp" / ":stats Alp" -> feed titles, from 3 letters on; ":add url Te" -> folders, from 1 letter on;
+  ## ":mv Alp" -> feed titles as :ren; ":mv Alpha News Te" (a whole title, then a space) -> folders as :add.
+  result.at = -1
+  let skipped = line.len - line.strip(trailing = false, chars = Whitespace + {':'}).len
+  let space = line.find(' ', skipped)
   if space < 0: return
-  let command = text[0 ..< space].toLowerAscii
-  let part = text[space + 1 .. ^1].strip(leading = true)
+  let command = line[skipped ..< space].toLowerAscii
+  var partAt = space + 1
+  while partAt < line.len and line[partAt] == ' ': inc partAt
+  let part = line[partAt .. ^1]
+  var folderAt = -1
   if command == "add":
     let urlEnd = part.find(' ')
-    if urlEnd < 0: return
-    let folder = part[urlEnd + 1 .. ^1].strip(leading = true)
-    if folder.len > 0: return restOf(folder, folders)
+    if urlEnd >= 0: folderAt = partAt + urlEnd + 1
+  elif command == "mv":
+    var feedEnd = -1                    # the longest feed title the line starts with, then a space: the folder follows
+    for title in titles:
+      if title.len > feedEnd and part.len > title.len and part[title.len] == ' ' and cmpIgnoreCase(part[0 ..< title.len], title) == 0:
+        feedEnd = title.len
+    if feedEnd >= 0: folderAt = partAt + feedEnd + 1
+    elif part.runeLen >= 3: return (partAt, @titles)
   elif command in ["ren", "del", "stats"] and part.runeLen >= 3:
-    return restOf(part, titles)
+    return (partAt, @titles)
+  if folderAt >= 0:
+    while folderAt < line.len and line[folderAt] == ' ': inc folderAt
+    if folderAt < line.len: return (folderAt, @folders)
+
+proc matches*(line: string, titles: openArray[string], folders: openArray[string] = []): seq[string] =
+  ## The names the typed one may be: those starting with it first, then those holding it (case ignored, each once).
+  let (at, names) = completing(line, titles, folders)
+  if at < 0: return
+  let part = line[at .. ^1].toLowerAscii
+  var holding: seq[string]
+  for name in names:
+    let lower = name.toLowerAscii
+    if lower == part or name in result or name in holding: continue
+    if lower.startsWith(part): result.add name
+    elif part in lower: holding.add name
+  result.add holding
+
+proc suggestion*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
+  ## The rest of the first name that starts with the typed one, shown after it; "" if none.
+  let found = matches(line, titles, folders)
+  if found.len == 0: return
+  let part = line[completing(line, titles, folders).at .. ^1]
+  if found[0].len > part.len and cmpIgnoreCase(found[0][0 ..< part.len], part) == 0: return found[0][part.len .. ^1]
+
+proc complete*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
+  ## Tab: the one name that fits takes the typed one's place; of several, the start they share (as a shell does).
+  result = line
+  let found = matches(line, titles, folders)
+  if found.len == 0: return
+  let at = completing(line, titles, folders).at
+  if found.len == 1: return line[0 ..< at] & found[0]
+  var shared = found[0].toRunes
+  for name in found:
+    let letters = name.toRunes
+    var same = 0
+    while same < min(shared.len, letters.len) and shared[same].toLower == letters[same].toLower: inc same
+    shared.setLen(same)
+  if shared.len > line[at .. ^1].runeLen: result = line[0 ..< at] & $shared   # only "holding" names: nothing shared, unchanged
 
 proc onOff*(arg: string): int =
   ## "on" / "off" -> 1 / 0, anything else -1.

@@ -30,14 +30,15 @@ proc subscribed(url: string): string =
 
 proc known(url: string): bool = subscribed(url).len > 0
 
+proc folderNamed(name: string): int64 =
+  ## The folder with this name (case ignored), made at the top level if there is none.
+  for existingFolder in folderList:
+    if cmpIgnoreCase(existingFolder.name, name) == 0: result = existingFolder.id
+  if result == 0: result = database.addFolder(name)
+
 proc addCheckedFeed*(url, title: string) =
   ## Subscribes a feed that was already found to be one, into :add's folder (by name, else the one selected then).
-  var folder = seekInto
-  if seekFolder.len > 0:
-    folder = 0
-    for existingFolder in folderList:
-      if cmpIgnoreCase(existingFolder.name, seekFolder) == 0: folder = existingFolder.id
-    if folder == 0: folder = database.addFolder(seekFolder)
+  let folder = if seekFolder.len > 0: folderNamed(seekFolder) else: seekInto
   let name = title.splitWhitespace().join(" ")
   let rows = cleanFeedRows(@[FeedRow(url: url, name: name, enabled: true)])   # fills a missing name from the host
   if rows.len == 0: return
@@ -184,7 +185,7 @@ proc undoChoose*() =
       if feed.id == entry.id: linkAddFeed(feed.url, feed.title)
   selectedNavIndex = clamp(selectedNavIndex, 0, nav.high)
   rebuildView(0)
-  if entry.kind in {ukRename, ukAddFeed, ukAddFolder, ukDelFeed, ukDelFolder}: writeFeedsFile()
+  if entry.kind in {ukRename, ukAddFeed, ukAddFolder, ukDelFeed, ukDelFolder, ukMove}: writeFeedsFile()
   invalidate()
 
 proc importCmd*(args: seq[string]) =
@@ -247,6 +248,27 @@ proc renCmd(args: seq[string]) =
     renameFeed(current.id, args.join(" "))
     statusMessage = "renamed " & current.label & " to " & args.join(" ")
 
+proc mvCmd(args: seq[string]) =
+  ## :mv <feed> <folder> moves the feed into the folder (made if missing). Names may hold spaces:
+  ## the longest leading part that is a feed's name is the feed, the rest the folder.
+  for split in countdown(args.len - 1, 1):
+    let feedName = args[0 ..< split].join(" ")
+    for feed in feedList:
+      if cmpIgnoreCase(feed.title, feedName) == 0:
+        let (feedId, title, oldFolder) = (feed.id, feed.title, feed.folderId)   # feedList is reloaded below
+        let folderName = args[split .. ^1].join(" ")
+        let folder = folderNamed(folderName)
+        if folder != oldFolder:
+          pushUndo(UndoEntry(kind: ukMove, id: feedId, folder: oldFolder, label: "moved " & title & " to " & folderName))
+          let update = database.prepare("UPDATE feed SET folder_id = ?2 WHERE id = ?1")
+          update.bindInt(1, feedId); update.bindInt(2, folder); discard update.step(); update.finalize()
+        reloadCounts()
+        rebuildView(0)
+        writeFeedsFile()
+        statusMessage = "moved " & title & " to " & folderName
+        return
+  statusMessage = if args.len < 2: "usage: :mv <feed> <folder>" else: "no feed named " & args[0 ..< ^1].join(" ")
+
 proc statsCmd(args: seq[string]) =
   ## :stats opens the statistics window of the selected feed, :stats <name> of the feed with that name.
   var row = nav[selectedNavIndex]
@@ -305,6 +327,7 @@ proc runCmd*(line: string) =
   of "add": addFeedCmd(args)
   of "del": deleteCmd(args.join(" "))
   of "ren": renCmd(args)
+  of "mv": mvCmd(args)
   of "stats": statsCmd(args)
   of "folder":
     if args.len == 0: statusMessage = "usage: :folder <name>"

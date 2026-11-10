@@ -8,7 +8,7 @@ const
   UndoByteLimit* = 100 * 1024 * 1024   # snapshots of deleted feeds, all together (text + title + url + 80 per story)
 
 type
-  UndoKind* = enum ukRead, ukStar, ukRename, ukAddFeed, ukAddFolder, ukDelFeed, ukDelFolder
+  UndoKind* = enum ukRead, ukStar, ukRename, ukAddFeed, ukAddFolder, ukDelFeed, ukDelFolder, ukMove
   UndoEntry* = object
     serial*: int                       # key of the snapshot rows
     at*: int64                         # unix time
@@ -19,6 +19,7 @@ type
     id*: int64                         # feed / folder / story
     text*: string                      # ukRename: the old title; feeds: the url
     bytes*: int64                      # ukDelFeed: size of the snapshot
+    folder*: int64                     # ukMove: the feed's folder before, 0 = top level
     lost*: bool                        # ukDelFeed: no snapshot (limit)
 
 var
@@ -163,6 +164,10 @@ proc restoreEntry*(entry: UndoEntry): string =
     database.exec("DELETE FROM folder WHERE id = " & $entry.id)
   of ukDelFeed: return restoreFeed(entry)
   of ukDelFolder: return restoreFolder(entry)
+  of ukMove:
+    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return "the feed is gone"
+    # a folder deleted since: the feed goes to the top level
+    discard scalar("UPDATE feed SET folder_id = (SELECT id FROM folder WHERE id = ?2) WHERE id = ?1", entry.id, entry.folder)
 
 proc dropUndo*(index: int) =
   ## Removes an entry (applied or impossible) and its snapshot.

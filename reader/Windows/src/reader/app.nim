@@ -103,6 +103,12 @@ proc appFocusPane*(pane: int) =
   invalidate()
 
 proc appTimer*(timerId: int) =
+  if timerId == IconTimer:
+    if refreshing or epochTime() < iconTurnUntil: nextIconFrame()
+    else:
+      killTimer(IconTimer)
+      resetIcon()
+    return                       # the window itself needs no repaint
   if timerId == FileTimer:
     killTimer(FileTimer)
     reloadPrefsFile()

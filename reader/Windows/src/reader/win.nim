@@ -1,5 +1,5 @@
 ## The few Win32 calls app.nim needs (window handle, repaint, timers, browser, clipboard), so app.nim stays free of winim.
-import std/strutils
+import std/[strutils, math]
 import winim/lean
 import winim/shell
 
@@ -28,6 +28,52 @@ proc wakeContext*(context: int) {.nimcall, gcsafe.} = discard InvalidateRect(HWN
 proc setTimer*(id, milliseconds: int) = discard SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)
 proc killTimer*(id: int) = discard KillTimer(hwnd, UINT_PTR(id))
 proc quitApp*() = discard DestroyWindow(hwnd)
+
+const IconFrames* = 24   ## the program icon (resource 1) and 23 steps of its hues turned round, made at run time
+var
+  iconFrame = 0
+  iconFrames: array[2, seq[HICON]]   # [big, small], made on first use, kept for the program's life
+
+proc hueFrames(size: int32): seq[HICON] =
+  ## Resource 1 at `size` px, then the same with its hue turned by 1/IconFrames each (rotation about the grey axis).
+  let original = HICON(LoadImage(GetModuleHandle(nil), MAKEINTRESOURCE(1), IMAGE_ICON, size, size, LR_SHARED))
+  result.add original
+  var info: ICONINFO
+  if original == 0 or GetIconInfo(original, addr info) == 0: return
+  defer: DeleteObject(info.hbmColor); DeleteObject(info.hbmMask)
+  var header: BITMAPINFO
+  header.bmiHeader = BITMAPINFOHEADER(biSize: DWORD(sizeof(BITMAPINFOHEADER)), biWidth: size, biHeight: -size,
+                                      biPlanes: 1, biBitCount: 32, biCompression: BI_RGB)
+  var pixels = newSeq[uint8](size * size * 4)    # BGRA, straight alpha
+  let screen = GetDC(0)
+  defer: discard ReleaseDC(0, screen)
+  if GetDIBits(screen, info.hbmColor, 0, UINT(size), addr pixels[0], addr header, DIB_RGB_COLORS) == 0: return
+  for frame in 1 ..< IconFrames:
+    let angle = frame.float * 2 * PI / IconFrames
+    let (same, plus, minus) = (cos(angle) + (1 - cos(angle)) / 3, (1 - cos(angle)) / 3 + sqrt(1 / 3) * sin(angle),
+                               (1 - cos(angle)) / 3 - sqrt(1 / 3) * sin(angle))
+    var bits: pointer
+    let color = CreateDIBSection(screen, addr header, DIB_RGB_COLORS, addr bits, 0, 0)
+    let target = cast[ptr UncheckedArray[uint8]](bits)
+    for pixel in 0 ..< size * size:
+      let (b, g, r) = (pixels[pixel * 4].float, pixels[pixel * 4 + 1].float, pixels[pixel * 4 + 2].float)
+      target[pixel * 4] = uint8(clamp(b * same + r * plus + g * minus, 0, 255))
+      target[pixel * 4 + 1] = uint8(clamp(g * same + b * plus + r * minus, 0, 255))
+      target[pixel * 4 + 2] = uint8(clamp(r * same + g * plus + b * minus, 0, 255))
+      target[pixel * 4 + 3] = pixels[pixel * 4 + 3]
+    var frameInfo = ICONINFO(fIcon: TRUE, hbmMask: info.hbmMask, hbmColor: color)
+    result.add CreateIconIndirect(addr frameInfo)   # copies the bitmaps
+    DeleteObject(color)
+
+proc showIconFrame(frame: int) =
+  if iconFrames[0].len == 0:
+    iconFrames = [hueFrames(GetSystemMetrics(SM_CXICON)), hueFrames(GetSystemMetrics(SM_CXSMICON))]
+  iconFrame = frame
+  for (which, frames) in [(ICON_BIG, iconFrames[0]), (ICON_SMALL, iconFrames[1])]:
+    discard SendMessage(hwnd, WM_SETICON, which, LPARAM(frames[frame mod frames.len]))   # 1 frame: no icon resource
+
+proc nextIconFrame*() = showIconFrame((iconFrame + 1) mod IconFrames)   ## the colours turn one step (IconTimer)
+proc resetIcon*() = showIconFrame(0)
 proc ctrlDown*(): bool = (GetKeyState(VK_CONTROL) and 0x8000) != 0
 proc askYesNo*(question: string): bool = MessageBoxW(hwnd, newWideCString(question), newWideCString("reader"), MB_YESNO or MB_ICONQUESTION) == IDYES
 

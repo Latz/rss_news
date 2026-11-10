@@ -14,6 +14,7 @@ const
   FileTimer* = 3                  # settles a burst of file events before settings.json / feeds.json are read
   SeekTimer* = 4                  # turns the spinner while :add looks for feeds
   SearchTimer* = 5                # the live search runs when typing pauses
+  IconTimer* = 6                  # the next colour frame of the program icon while fetching
   SearchDelayMs* = 150
   FileSettleMs* = 300
   AutoRefreshSec* = 15 * 60
@@ -114,6 +115,7 @@ var
   picked* = false                 # the user moved to a story: shown in READ, it counts as read (not the automatic first one)
   # fetching
   refreshing* = false
+  iconTurnUntil* = 0.0            # epochTime: the icon's colours turn until then (new stories from the daemon), or while refreshing
   seekSite* = ""                  # the site :add is looking for feeds on (status line)
   refreshInfo* = ""                # progress of the own fetching, in the top strip (the status line stays for messages)
   lastRefresh* = 0.0

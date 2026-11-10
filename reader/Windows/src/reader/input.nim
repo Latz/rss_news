@@ -263,8 +263,8 @@ proc inputChar*(typedChar: int) =
       killTimer(SearchTimer)
       if query.runeLen > 0: rebuildView(0)
       focus = pStories
-  of 9:   # Tab takes the suggested rest of a feed name
-    if mode == mCmd: commandText.add suggestion(commandText, feedTitles, folderNames)
+  of 9:   # Tab completes a feed or folder name: the one that fits, else the start the fitting ones share
+    if mode == mCmd: commandText = complete(commandText, feedTitles, folderNames)
   of 8:
     if target[].len == 0: mode = mNormal
     else:

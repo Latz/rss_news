@@ -11,6 +11,12 @@ import ../../../SignalGrid/Windows/src/gfx
 
 const WM_DPICHANGED = 0x02E0
 
+# The program icon (taskbar, title bar, Explorer): reader.ico (made from ../common/icon2.png) as resource 1.
+const iconObject = currentSourcePath.parentDir / "reader_icon.o"
+const windres = gorgeEx("windres -O coff -o \"" & iconObject & "\" \"" & currentSourcePath.parentDir / "reader.rc" & "\"")
+static: doAssert windres.exitCode == 0, "windres failed: " & windres.output
+{.link: iconObject.}
+
 var mouseTracked = false
 
 proc say(text: string) =
@@ -153,6 +159,8 @@ proc createMainWindow(): HWND =
   windowClass.lpfnWndProc = wndProc
   windowClass.hInstance = instance
   windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.hIcon = LoadIcon(instance, MAKEINTRESOURCE(1))
+  windowClass.hIconSm = HICON(LoadImage(instance, MAKEINTRESOURCE(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0))
   windowClass.hbrBackground = CreateSolidBrush(RGB(activePalette.bg shr 16 and 0xff, activePalette.bg shr 8 and 0xff, activePalette.bg and 0xff))
   windowClass.lpszClassName = L"ReaderGridWnd"
   RegisterClassEx(addr windowClass)

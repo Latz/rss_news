@@ -71,3 +71,27 @@ suite "cmdline: feed name suggestion":
     check suggestion("add https://x.org ", titles, folders) == ""
     check suggestion("add https://x.org Tech", titles, folders) == ""
     check suggestion("add https://x.org zz", titles, folders) == ""
+  test ":mv suggests a feed name, after a whole one a folder name":
+    let folders = @["Tech", "IT"]
+    check suggestion("mv al", titles, folders) == ""
+    check suggestion(":mv alp", titles, folders) == "ha News"
+    check suggestion("mv Alpha News", titles, folders) == ""
+    check suggestion("mv alpha news te", titles, folders) == "ch"
+    check suggestion("mv Alpha News ", titles, folders) == ""
+    check suggestion("mv alpine i", titles, folders) == "T"
+    check suggestion("mv Alpha News zz", titles, folders) == ""
+  test "all fitting names, those starting with the typed one first; Tab completes the one or the shared start":
+    let folders = @["Prg", "Prg - Rust", "Prg - React", "prg - PHP", "Prg - Rust", "Web"]
+    check matches("mv Alpha News prg", titles, folders) == @["Prg - Rust", "Prg - React", "prg - PHP"]   # "Prg" is typed already
+    check matches("mv Alpha News rust", titles, folders) == @["Prg - Rust"]
+    check matches("mv Alpha News e", titles, folders) == @["Prg - React", "Web"]
+    check suggestion("mv Alpha News prg", titles, folders) == " - Rust"
+    check complete("mv Alpha News rust", titles, folders) == "mv Alpha News Prg - Rust"
+    check complete(":mv  Alpha News  prg - re", titles, folders) == ":mv  Alpha News  Prg - React"
+    check complete("mv Alpha News prg - r", titles, folders) == "mv Alpha News prg - r"   # nothing shared beyond the typed
+    check complete("mv Alpha News prg - ru", titles, folders) == "mv Alpha News Prg - Rust"
+    check complete("mv Alpha News zz", titles, folders) == "mv Alpha News zz"
+    check complete("mv alp", titles, folders) == "mv alp"       # "Alpha News" and "alpine" share no more than "alp"
+    check complete("ren alph", titles) == "ren Alpha News"
+    check complete("add x.org w", titles, folders) == "add x.org Web"
+    check matches("ren al", titles).len == 0
