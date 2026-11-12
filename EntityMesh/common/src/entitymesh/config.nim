@@ -1,7 +1,7 @@
 ## The data folder (Windows %APPDATA%\entitymesh, Linux ~/.local/share/entitymesh) holds {entitymesh.db, feeds.json,
 ## settings.json, feedstate.json, feeds.db (the Windows daemon's delivery), layout.bin}. ENTITYMESH_DATA moves the whole
 ## folder (tests, a second profile), ENTITYMESH_DB only the database.
-import std/[json, os]
+import std/[json, os, strutils]
 import entitymesh/secret          # per platform (Windows/src, Linux/src)
 
 const AppName* = "entitymesh"
@@ -14,6 +14,10 @@ type
     refreshMinutes*: int      ## fetch interval handed to the daemon / the own fetch cycle
     maxAgeDays*: int          ## articles older than this are neither fetched nor analysed
     useDaemon*: bool          ## "feedDaemon": "auto" (default) looks for the feeddaemon, "never" does not
+    daemonRemote*: bool       ## "feedDaemon": "remote": an external feeddaemon over HTTP (daemonUrl + daemonToken)
+    daemonUrl*: string        ## its base URL, e.g. http://host:8766
+    daemonToken*: string      ## its bearer token (`feeddaemon token create entitymesh` on that machine)
+    daemonInsecure*: bool     ## accept its self-signed TLS certificate
     glass*: bool              ## frosted-glass window (blur behind + translucent tint)
     glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
     theme*: int               ## 0 follows the system (automatic), 1 light, 2 dark
@@ -91,6 +95,15 @@ proc loadFeeds*(): seq[FeedCfg] =
     for (u, n) in defaultFeeds: result.add FeedCfg(url: u, name: n, enabled: true)
   saveFeeds(result)
 
+proc normalizeDaemonUrl*(url: string): string =
+  ## "host:8766" -> "http://host:8766"; trailing slashes and a pasted "/rpc" are dropped. "" stays "".
+  result = url.strip
+  if result.len == 0: return
+  if "://" notin result: result = "http://" & result
+  while result.endsWith("/"): result.setLen(result.len - 1)
+  if result.endsWith("/rpc"): result.setLen(result.len - 4)
+  while result.endsWith("/"): result.setLen(result.len - 1)
+
 proc loadSettings*(): Settings =
   result = Settings(refreshMinutes: 15, maxAgeDays: 30, useDaemon: getEnv("ENTITYMESH_FEEDDAEMON") != "never",
                     glass: true, glassAlpha: -1, theme: 0)
@@ -98,7 +111,14 @@ proc loadSettings*(): Settings =
     let root = parseJson(readFile(dataFile("settings.json")))
     result.refreshMinutes = clamp(root{"refreshMinutes"}.getInt(result.refreshMinutes), 1, 1440)
     result.maxAgeDays = clamp(root{"maxAgeDays"}.getInt(result.maxAgeDays), 1, 60)
-    if root{"feedDaemon"}.getStr() == "never": result.useDaemon = false
+    case root{"feedDaemon"}.getStr()
+    of "never": result.useDaemon = false
+    of "remote":
+      result.daemonUrl = normalizeDaemonUrl(root{"daemonUrl"}.getStr())
+      result.daemonToken = root{"daemonToken"}.getStr().strip
+      result.daemonInsecure = root{"daemonInsecure"}.getBool(false)
+      result.daemonRemote = result.daemonUrl.len > 0 and result.useDaemon   # ENTITYMESH_FEEDDAEMON=never still wins
+    else: discard
     result.glass = root{"glass"}.getBool(true)
     let glassAlpha = root{"glassAlpha"}.getFloat(-1)
     result.glassAlpha = if glassAlpha < 0: -1.0 else: clamp(glassAlpha, 0.25, 1.0)

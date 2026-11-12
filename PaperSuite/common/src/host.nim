@@ -5,8 +5,13 @@
 ## Order at startup: `initHost` (config) -> program creates its window and sets `hostWnd` -> `openHost` (database)
 ## -> program loads its first rows -> `startHost` (timers, daemon, downloads). `stopHost` at the end.
 import std/[atomics, hashes, os, strutils, times]
-import winim/lean
-import winim/inc/shellapi
+when defined(windows):
+  import winim/lean
+  import winim/inc/shellapi
+else:
+  import std/osproc
+import uipost
+export uipost
 import feedlink, feedbackend, feedadapter
 import feedcore/feedrules
 import config, ingest
@@ -44,6 +49,7 @@ var
   onDataChanged*: proc ()         ## row contents changed (a PDF arrived): reload the loaded rows
   onChanged*: proc ()             ## counters / source text changed: redraw the status
   onStatus*: proc (msg: string)   ## a one-line message for the user
+  onAlert*: proc ()               ## Linux: new matches while the window is not in front (Windows flashes the taskbar)
   # private
   daemonRowid = 0'i64
   fetchBusy: Atomic[bool]
@@ -76,21 +82,45 @@ proc initHost*(selftest: bool) =
 proc shellRun*(file, params: string) =
   if dryShell:
     shellLog.add file & (if params.len > 0: " " & params else: "")
-  elif params.len > 0:
-    discard ShellExecuteW(0, "open", file, params, nil, SW_SHOWNORMAL)
+    return
+  when defined(windows):
+    if params.len > 0:
+      discard ShellExecuteW(0, "open", file, params, nil, SW_SHOWNORMAL)
+    else:
+      discard ShellExecuteW(0, "open", file, nil, nil, SW_SHOWNORMAL)
   else:
-    discard ShellExecuteW(0, "open", file, nil, nil, SW_SHOWNORMAL)
+    # the desktop's default application for the file, folder or URL (params: only for the file manager call below)
+    try:
+      let command = if file == "dbus-send": file else: "xdg-open"
+      let args = if file == "dbus-send": params.split('\t') else: @[file]
+      let process = startProcess(command, args = args, options = {poUsePath, poDaemon})
+      process.close()
+    except CatchableError: discard
 
-proc revealInExplorer*(path: string) = shellRun("explorer.exe", "/select,\"" & path & "\"")
+when defined(windows):
+  proc revealInExplorer*(path: string) = shellRun("explorer.exe", "/select,\"" & path & "\"")
+else:
+  proc revealInExplorer*(path: string) =
+    ## The file selected in the file manager (org.freedesktop.FileManager1, Dolphin / Nautilus); in a self test logged
+    ## as "reveal <path>".
+    if dryShell:
+      shellLog.add "reveal " & path
+      return
+    shellRun("dbus-send", ["--session", "--type=method_call", "--dest=org.freedesktop.FileManager1",
+                           "/org/freedesktop/FileManager1", "org.freedesktop.FileManager1.ShowItems",
+                           "array:string:file://" & path, "string:"].join("\t"))
 
 proc openUrl*(url: string) = shellRun(url, "")
 
 proc flashIfAway() =
   ## The taskbar button flashes until the window is in front again (only when it is not in front now).
-  if GetForegroundWindow() == hostWnd: return
-  var flashInfo = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: hostWnd, dwFlags: DWORD(FLASHW_TRAY or FLASHW_TIMERNOFG),
-                      uCount: 0, dwTimeout: 0)
-  discard FlashWindowEx(addr flashInfo)
+  when defined(windows):
+    if GetForegroundWindow() == hostWnd: return
+    var flashInfo = FLASHWINFO(cbSize: UINT(sizeof(FLASHWINFO)), hwnd: hostWnd, dwFlags: DWORD(FLASHW_TRAY or FLASHW_TIMERNOFG),
+                        uCount: 0, dwTimeout: 0)
+    discard FlashWindowEx(addr flashInfo)
+  else:
+    if onAlert != nil: onAlert()
 
 # ---- the vault ------------------------------------------------------------------------------------------------
 
@@ -135,7 +165,7 @@ proc onDownloads() =
   if any:
     if onDataChanged != nil: onDataChanged()
     # the next batch starts once the worker has ended; papers that already failed wait for the hourly retry
-    discard SetTimer(hostWnd, TimerDl, 2500, nil)
+    startTimer(hostWnd, TimerDl, 2500)
   changed()
 
 proc openPdf*(paper: PaperItem): tuple[status: string, diskChanged: bool] =
@@ -166,7 +196,8 @@ proc revealPdf*(paper: PaperItem): tuple[status: string, diskChanged: bool] =
   let folder = parentDir(vaultPath(vaultDir, paper))
   if path.len > 0:
     revealInExplorer(path)
-    result.status = tr("shown in Explorer", "im Explorer gezeigt")
+    result.status = when defined(windows): tr("shown in Explorer", "im Explorer gezeigt")
+                    else: tr("shown in the file manager", "im Dateimanager gezeigt")
   elif dirExists(folder):
     shellRun(folder, "")
     result.status = tr("no PDF yet: opened the folder", "noch kein PDF: Ordner geöffnet")
@@ -211,7 +242,7 @@ proc fetchMain(job: tuple[path: string, onlyOpenAlex: bool]) {.thread.} =
       rep.failed = 1
       rep.firstError = e.msg.splitLines()[0]
     fetchDone.send(rep)
-    discard PostMessageW(hostWnd, UINT(WmFetched), 0, 0)
+    postToWindow(int(hostWnd), uint32(WmFetched))
 
 proc startFetch*(onlyOpenAlex = false) =
   ## The own fetch. `onlyOpenAlex`: with the feed daemon running it fetches the RSS feeds, the OpenAlex ones stay ours.
@@ -260,8 +291,11 @@ proc onLinkEvents() =
         linkSetFeeds(feedEntries(repo))
     if event.modeChanged and event.mode == fmBuiltin: startFetch()
     if event.newData or (event.modeChanged and event.mode == fmDaemon):
-      let (rows, last) = drainDaemonRows(appDataDir() / "feeds.db", daemonRowid)
-      daemonRowid = last
+      when defined(windows):                          # the Windows daemon delivers into its feeds.db
+        let (rows, last) = drainDaemonRows(appDataDir() / "feeds.db", daemonRowid)
+        daemonRowid = last
+      else:                                           # the Linux daemon has none: the articles come with the event
+        let rows = event.articles
       let watchBefore = repo.watchNewTotal()
       let added = repo.ingestDaemonRows(scoreCfg, rows, watched)
       repo.setMeta("daemon_rowid", $daemonRowid)
@@ -365,7 +399,7 @@ proc handleMessage*(msg: UINT, wParam: WPARAM): bool =
       elif repo.listFeeds.hasOpenAlexFeeds: startFetch(onlyOpenAlex = true)     # asks only when 6 hours have passed
       queueDownloads(MaxDlFailures)
     elif wParam == TimerDl:
-      discard KillTimer(hostWnd, TimerDl)
+      stopTimer(hostWnd, TimerDl)
       queueDownloads(1)
     else: return false
   else: return false
@@ -386,10 +420,12 @@ proc openHost*() =
 
 proc startHost*() =
   ## Timers, daemon link, first downloads; needs `hostWnd` and the first rows on screen.
-  discard SetTimer(hostWnd, TimerFetch, UINT(cfg.intervalMin * 60_000), nil)
-  startLink(LinkConfig(maxIntervalMinutes: 1440, appId: daemonAppId(), workDir: appDataDir(), intervalMinutes: cfg.intervalMin, maxAgeDays: 0,
-                       setting: (if cfg.feedDaemon == "never": dsNever else: dsAuto), feeds: feedEntries(repo),
-                       hwnd: int(hostWnd), msg: uint32(WmLink)))
+  startTimer(hostWnd, TimerFetch, cfg.intervalMin * 60_000)
+  var link = LinkConfig(maxIntervalMinutes: 1440, appId: daemonAppId(), workDir: appDataDir(), intervalMinutes: cfg.intervalMin, maxAgeDays: 0,
+                        setting: (if cfg.feedDaemon == "never": dsNever else: dsAuto), feeds: feedEntries(repo),
+                        hwnd: int(hostWnd), msg: uint32(WmLink))
+  when not defined(windows): link.notify = postToWindow    # no message queue to post to: the window's hook wakes it
+  startLink(link)
   queueDownloads(MaxDlFailures)
   # The daemon only delivers what it has not delivered before: with an empty database (first start, deleted
   # database, feeds the daemon already marked as seen) one own fetch fills it. Duplicates merge by identity.

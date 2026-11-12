@@ -7,7 +7,8 @@
 ## Textlayouts werden gecacht statt pro Frame neu erstellt.
 import std/[strformat, strutils, tables, unicode]
 import ../[eventlog, poller, textfield, textutil]
-import ../win32/[com, d2d, dwrite, window]
+when defined(windows): import ../win32/[com, d2d, dwrite, window]
+else: import qt/[com, d2d, dwrite, window]   # Wayland: ../../Wayland/src/qt (QPainter)
 
 type
   UiFont* = enum

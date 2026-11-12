@@ -139,8 +139,10 @@ proc extractMessages*(source: string, file: string): seq[Message] =
       inc scanner.pos
 
 proc sourceDirs*(commonDir: string): seq[string] =
-  ## The source folders whose texts go into one template: common/src and, if present, the Windows and Linux programs.
-  for dir in [commonDir / "src", commonDir.parentDir / "Windows" / "src", commonDir.parentDir / "Linux" / "src"]:
+  ## The source folders whose texts go into one template: common/src and, if present, the Windows, Linux and
+  ## Wayland programs.
+  for dir in [commonDir / "src", commonDir.parentDir / "Windows" / "src", commonDir.parentDir / "Linux" / "src",
+              commonDir.parentDir / "Wayland" / "src"]:
     if dirExists(dir): result.add(dir)
 
 proc extractAll*(srcDirs: openArray[string]): seq[Message] =

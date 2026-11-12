@@ -42,7 +42,13 @@ type
 
   FeedBackend* = ref object of RootObj
 
+type LogReply* = object
+  lines*: seq[string]
+  last*: int64        ## number of the newest line; ask for the next ones with since = last
+  error*: string      ## "" = ok; an older daemon answers "unknown action"
+
 method start*(backend: FeedBackend) {.base.} = discard
+method logLines*(backend: FeedBackend, since: int64): LogReply {.base.} = LogReply(error: "no daemon in use")
 method addFeed*(backend: FeedBackend, url, name: string) {.base.} = discard
 method removeFeed*(backend: FeedBackend, url: string) {.base.} = discard
 method setFeeds*(backend: FeedBackend, list: seq[FeedEntry]) {.base.} = discard
@@ -238,6 +244,11 @@ method acknowledge*(backend: DaemonBackend, upTo: int64) =
   discard backend.refreshStatus()                 # so the display shows the new unacked count
 method mode*(backend: DaemonBackend): FeedMode = fmDaemon
 
+method logLines*(backend: DaemonBackend, since: int64): LogReply =
+  let reply = backend.call(%*{"action": "log", "since": since})
+  if not reply.isOk: return LogReply(last: since, error: friendlyError(reply))
+  LogReply(lines: reply{"lines"}.getElems().mapIt(it.getStr()), last: reply{"last"}.getBiggestInt())
+
 proc formatLastRun*(iso: string): string =
   if iso.len == 0: return "none yet"
   try: parse(iso, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc()).local.format("yyyy-MM-dd HH:mm")
@@ -370,6 +381,8 @@ proc checkFallback(backend: AutoBackend) =
     backend.goBuiltin("daemon no longer reachable", true)
 
 method mode*(backend: AutoBackend): FeedMode = backend.active
+method logLines*(backend: AutoBackend, since: int64): LogReply =
+  if backend.active == fmDaemon: backend.daemon.logLines(since) else: LogReply(last: since, error: builtinText(backend.reason))
 
 method statusText*(backend: AutoBackend): string =
   if backend.active == fmDaemon: daemonText(backend.daemon.status, backend.daemon.isRemote) else: builtinText(backend.reason)

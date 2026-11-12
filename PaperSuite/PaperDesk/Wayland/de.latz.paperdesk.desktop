@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=PaperDesk
+GenericName=Paper monitor
+GenericName[de]=Paper-Monitor
+Comment=Scientific paper monitor (cards, mouse)
+Comment[de]=Wissenschaftliche Paper beobachten (Karten, Maus)
+Exec=paperdesk
+Icon=application-pdf
+Terminal=false
+Categories=Office;Science;Qt;
+Keywords=arXiv;Papers;RSS;OpenAlex;Wissenschaft;
+StartupNotify=true
+StartupWMClass=de.latz.paperdesk

@@ -1,6 +1,7 @@
 ## Paints the paper grid (Bloomberg-terminal look: black, amber, one fixed-pitch row per paper) with Direct2D and
 ## DirectWrite. Only the visible rows are touched, so the cost does not depend on how many papers are loaded.
-import gfx/[com, d2d, dwrite]
+when defined(windows): import gfx/[com, d2d, dwrite]
+else: import gfxqt/[com, d2d, dwrite]   # Wayland: ../../../common/Wayland/src (QPainter)
 import std/strutils
 import types
 import palette
@@ -20,10 +21,13 @@ const
 proc align*(format: Com, horizontal: uint32, vertical = 2'u32, wrap = false) =
   ## IDWriteTextFormat: SetTextAlignment = 3 (0 leading, 1 trailing, 2 center), SetParagraphAlignment = 4,
   ## SetWordWrapping = 5 (1 = no wrap).
-  type SetU32 = proc (self: Com, value: uint32): int32 {.stdcall.}
-  discard cast[SetU32](format.vtbl[3])(format, horizontal)
-  discard cast[SetU32](format.vtbl[4])(format, vertical)    # 2 = centered in the row, 0 = top
-  discard cast[SetU32](format.vtbl[5])(format, if wrap: 0 else: 1)
+  when defined(windows):
+    type SetU32 = proc (self: Com, value: uint32): int32 {.stdcall.}
+    discard cast[SetU32](format.vtbl[3])(format, horizontal)
+    discard cast[SetU32](format.vtbl[4])(format, vertical)    # 2 = centered in the row, 0 = top
+    discard cast[SetU32](format.vtbl[5])(format, if wrap: 0 else: 1)
+  else:
+    setTextAlign(format, horizontal, vertical, wrap)
 
 proc makeFonts*(dwrite: DWrite): GridFonts =
   result.left = dwrite.textFormat(Face, FontSize)

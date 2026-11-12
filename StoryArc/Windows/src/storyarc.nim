@@ -3,12 +3,14 @@
 ## animation timer only runs while something is moving).
 import std/[algorithm, strutils, sets, hashes, math]
 import winim/lean, winim/inc/shellapi
-import model, cluster, store, gfx, ownfetch, stream
+import model, store, gfx, ownfetch, stream, clusterjob, saver
 import feedlink, feedbackend, daemonfeed
-import glass, popup
+import glass, popup, daemondlg
 
 const
   WM_FEEDLINK = WM_APP + 2
+  WM_CLUSTER = WM_APP + 3
+  WM_SAVED = WM_APP + 4
   LabelW = 270'f32
   HeaderH = 44'f32
   StatusH = 24'f32
@@ -60,6 +62,9 @@ var
   fetchNote = ""             # outcome of the last own fetch cycle, e.g. "2 feeds failed (...)"
   daemonRowid = 0'i64
   dirty = false
+  sentLen = 0                # arts.len when the running cluster job got its snapshot
+  clusterAgain = false       # arts changed while a job ran: cluster again once it is done
+  clusterStale = false       # arts were changed in place (not appended) while a job ran: drop its result
   sortHot = false            # pointer over the sort label in the header
   removedUrls = initHashSet[string]()   # feeds the user removed; the daemon list may still name them for a moment
   menuHot = false            # pointer over the hamburger button
@@ -70,6 +75,9 @@ var
   panelScroll = 0'f32
   panelHover = -1'i32        # article under the pointer in the chronicle panel
   panelHits: seq[tuple[y0, y1: float32, ai: int32]]   # entry rows of the last paint
+  panelFor = -1'i32           # story whose chronicle rows are in panelRows; -1 = recompute
+  panelRows: seq[float32]     # entry height per article of that story
+  panelTurning, panelHosts = 0
 
 proc applyTheme() =
   if g.glassOn:
@@ -169,15 +177,9 @@ proc fitView() =
   pxPerDay = clamp((w - LabelW - 80) / days, 0.02'f32, 2000'f32)
   tLeft = tmin - int64(30'f32 / pxPerDay * 86400'f32)
 
-proc rebuild() =
-  # remember the selected story by its root article link
-  var selLink = ""
-  if selected >= 0 and selected < stories.len: selLink = arts[stories[selected].arts[0]].link
-  stories = cluster(arts)
-  selected = -1
-  if selLink.len > 0:
-    for i, story in stories:
-      if arts[story.arts[0]].link == selLink: selected = int32(i)
+proc showStories() =
+  ## Display order, visible stories and layout from the current stories (no re-clustering).
+  panelFor = -1
   hoverStory = -1
   hoverArt = -1
   flowDirty = true
@@ -199,6 +201,37 @@ proc rebuild() =
   clampScroll()
   relayout()
   invalidate()
+
+proc rebuild() =
+  ## Re-clusters on the worker thread; the current stories stay on screen until onClusterDone.
+  if clusterBusy:
+    clusterAgain = true
+    return
+  clusterAgain = false
+  sentLen = arts.len
+  requestCluster(arts)
+  invalidate()
+
+proc onClusterDone() =
+  var (ok, res) = pollCluster()
+  if not ok: return
+  if clusterStale:
+    clusterStale = false
+    rebuild()
+    return
+  # remember the selected story by its root article link
+  var selLink = ""
+  if selected >= 0 and selected < stories.len: selLink = arts[stories[selected].arts[0]].link
+  let tail = arts[sentLen .. ^1]   # arrived while the job ran: in no story until the next run
+  arts = move res.arts
+  arts.add tail
+  stories = move res.stories
+  selected = -1
+  if selLink.len > 0:
+    for i, story in stories:
+      if arts[story.arts[0]].link == selLink: selected = int32(i)
+  showStories()
+  if clusterAgain: rebuild()
 
 proc nodePos(storyIndex: int32, articleIndex: int32): tuple[x, y: float32] =
   template s: untyped = stories[storyIndex]
@@ -408,14 +441,20 @@ proc drawPanel(w, h: float32) =
   for line in wrapText(arts[s.arts[0]].title, 34, 3):
     g.text(line, g.fmtBold, x0 + 14, y, PanelW - 28, 18, cText)
     y += 18
-  var turning = 0
-  var hosts: seq[string]
-  for articleIndex in s.arts:
-    if arts[articleIndex].turning: inc turning
-    let feed = arts[articleIndex].feed.int
-    if feed >= 0 and feed < feedUrls.len and hostOf(feedUrls[feed]) notin hosts: hosts.add hostOf(feedUrls[feed])
+  if panelFor != selected:
+    # once per selection, not per frame: a story can have thousands of articles
+    panelFor = selected
+    panelTurning = 0
+    panelRows.setLen(0)
+    var hosts = initHashSet[string]()
+    for articleIndex in s.arts:
+      template a: untyped = arts[articleIndex]
+      if a.turning: inc panelTurning
+      if a.feed.int >= 0 and a.feed.int < feedUrls.len: hosts.incl hostOf(feedUrls[a.feed])
+      panelRows.add 16 + 15 * float32(wrapText(a.title, 44, 3).len) + 10
+    panelHosts = hosts.len
   y += 4
-  g.text($s.arts.len & " articles · " & $hosts.len & " sources · " & $turning & " turning points", g.fmtSmall,
+  g.text($s.arts.len & " articles · " & $panelHosts & " sources · " & $panelTurning & " turning points", g.fmtSmall,
          x0 + 14, y, PanelW - 28, 16, cDim)
   y += 16
   g.text(fmtDate(s.first) & " - " & fmtDate(s.last), g.fmtSmall, x0 + 14, y, PanelW - 28, 16, cDim)
@@ -423,16 +462,13 @@ proc drawPanel(w, h: float32) =
   let col = storyColor(selected)
   let lineX = x0 + 22
   let lineTop = y
-  var ys: seq[tuple[y0, y1: float32, ai: int32]]
-  for articleIndex in s.arts:
-    let a = arts[articleIndex]
-    let titleLines = wrapText(a.title, 44, 3)
-    let boxHeight = 16 + 15 * float32(titleLines.len) + 10
-    ys.add (y0: y, y1: y + boxHeight, ai: articleIndex)
-    y += boxHeight
+  var ys: seq[tuple[y0, y1: float32, ai: int32]]   # only the visible entries
+  for k, articleIndex in s.arts:
+    if y + panelRows[k] >= top and y <= bot: ys.add (y0: y, y1: y + panelRows[k], ai: articleIndex)
+    y += panelRows[k]
   g.line(lineX, lineTop + 6, lineX, max(lineTop + 6, y - 14), cGrid, 1.5)
   for e in ys:
-    let a = arts[e.ai]
+    template a: untyped = arts[e.ai]
     let hot = e.ai == panelHover or e.ai == hoverArt
     if e.y1 < top or e.y0 > bot: continue
     if hot: g.fillRect(x0 + 4, e.y0 - 2, PanelW - 8, e.y1 - e.y0 - 4, cSel)
@@ -491,17 +527,22 @@ proc paint() =
     var lastLabel: array[8, float32]
     for slot in 0 ..< 8: lastLabel[slot] = -1e9
     for articleIndex in s.arts:
-      let a = arts[articleIndex]
+      template a: untyped = arts[articleIndex]
       let point = nodePos(storyIndex, articleIndex)
       if a.parent >= 0:
         let parentPoint = nodePos(storyIndex, a.parent)
-        if max(point.x, parentPoint.x) >= LabelW - 5 and min(point.x, parentPoint.x) <= canvasRight + 5:
+        if max(point.x, parentPoint.x) >= LabelW - 5 and min(point.x, parentPoint.x) <= canvasRight + 5 and
+           abs(point.x - parentPoint.x) + abs(point.y - parentPoint.y) >= 1:   # shorter ones hide under the dot
           g.curve(parentPoint.x, parentPoint.y, point.x, point.y, edgeCol, strokeWidth)
-    for articleIndex in s.arts:
-      let a = arts[articleIndex]
+    for k, articleIndex in s.arts:
+      template a: untyped = arts[articleIndex]
       let point = nodePos(storyIndex, articleIndex)
       if point.x < LabelW - 8 or point.x > canvasRight + 8: continue
       let hot = articleIndex == hoverArt or articleIndex == panelHover
+      if not hot and not a.turning and k < s.arts.high:
+        # the next (newer) dot lands on the same pixel and is drawn over this one; big stories have several per pixel
+        let next = nodePos(storyIndex, s.arts[k + 1])
+        if abs(next.x - point.x) < 1 and abs(next.y - point.y) < 0.5: continue
       # size = how much new information the article brings
       let slot = 3'f32 + a.novelty * 3.2'f32 + (if isSel: 1'f32 else: 0) + (if hot: 2'f32 else: 0)
       if a.turning:
@@ -608,6 +649,7 @@ proc paint() =
   g.fillRect(0, h - StatusH, w, StatusH, cPanel)
   var statusText = $arts.len & " articles · " & $shown.len & " story arcs"
   if not showSingles and singles > 0: statusText.add " (" & $singles & " unclustered hidden, S to show)"
+  if clusterBusy: statusText.add " · clustering"
   if fetchRunning: statusText.add " · fetching " & $feedUrls.len & " feeds"
   if fetchNote.len > 0: statusText.add " · " & fetchNote
   if feedStatus.len > 0: statusText.add " · " & feedStatus
@@ -656,7 +698,7 @@ proc toggleSort() =
   sortBySize = not sortBySize
   settings.sortBySize = sortBySize
   saveSettings(settings)
-  rebuild()
+  showStories()
 
 proc toggleView() =
   settings.streamView = not settings.streamView
@@ -705,14 +747,16 @@ proc onFeedLink() =
         if e.url in removedUrls: stillListed.incl e.url
         else: offered.add e
       removedUrls = stillListed        # forget a removal once the daemon no longer lists the feed
-      if adoptDaemonFeeds(feedUrls, offered): saveFeeds(feedUrls, feedDaemonNever())
+      if adoptDaemonFeeds(feedUrls, offered): saveFeeds(feedUrls, settings.daemon == dsNever)
     if event.modeChanged and event.mode == fmBuiltin: startFetch(hwnd, feedUrls)   # the own fetching takes over
     if event.newData:
-      let (added, last) = mergeDaemonRows(daemonDbPath(), daemonRowid, arts, seen, feedUrls)
-      daemonRowid = last
+      var added = 0
+      if settings.daemon == dsRemote:
+        added = mergeRows(event.articles, arts, seen, feedUrls)   # external daemon: the rows come with the event
+      else:
+        (added, daemonRowid) = mergeDaemonRows(daemonDbPath(), daemonRowid, arts, seen, feedUrls)
       if added > 0: rebuild()
-      saveArticles(arts)
-      linkAck(event.upTo)   # the articles are in memory and saved: acknowledge exactly that far
+      saveArticlesAsync(arts, event.upTo)   # acknowledged on WM_SAVED, once the articles are on disk
   invalidate()
 
 const
@@ -727,6 +771,7 @@ const
   CmdStats = 110
   CmdAbout = 111
   CmdExit = 112
+  CmdSource = 113
 
 proc theme(): Theme = Theme(glass: settings.glass, alpha: settings.glassAlpha)
 
@@ -740,9 +785,10 @@ proc removeFeed(url: string) =
     if a.feed.int == idx: a.feed = -1
     elif a.feed.int > idx: dec a.feed
   srcCache.setLen(0)
+  if clusterBusy: clusterStale = true   # the running job's snapshot still has the old feed numbers
   removedUrls.incl url
-  saveFeeds(feedUrls, feedDaemonNever())
-  saveArticles(arts)
+  saveFeeds(feedUrls, settings.daemon == dsNever)
+  saveArticlesAsync(arts)
   if not linkBuiltinActive(): linkRemoveFeed(url)
   rebuild()
 
@@ -842,6 +888,25 @@ proc showStats() =
   if arts.len > 0: lines.add "Range" & "\t" & fmtDate(tmin, false) & " - " & fmtDate(tmax, false)
   if showDialog(hwnd, "StoryArc - Statistics", lines, theme(), more = "More..."): showStatsMore()
 
+proc linkConfig(): LinkConfig =
+  LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: appDir(), intervalMinutes: 30, maxAgeDays: 0,
+             setting: settings.daemon, remoteUrl: settings.daemonUrl, remoteToken: settings.daemonToken,
+             remoteInsecure: settings.daemonInsecure, remoteCall: remoteCall, feeds: toEntries(feedUrls),
+             hwnd: int(hwnd), msg: uint32(WM_FEEDLINK))
+
+proc applyDaemonChoice(choice: DaemonChoice) =
+  ## "Feed source" saved: takes effect at once, the link is restarted with the new way.
+  settings.daemon = choice.setting
+  settings.daemonUrl = choice.url
+  settings.daemonToken = choice.token
+  settings.daemonInsecure = choice.insecure
+  saveSettings(settings)
+  saveFeeds(feedUrls, settings.daemon == dsNever)   # keeps the older feeds.txt marker in step
+  for upTo in waitSaved(): linkAck(upTo)   # deliveries of the old way are acknowledged to it before it goes
+  restartLink(linkConfig())
+  feedStatus = ""
+  invalidate()
+
 proc showMenu() =
   let button = menuBtn(g.size().w)
   let scale = g.dpi / 96'f32
@@ -852,6 +917,7 @@ proc showMenu() =
     MenuItem(label: "Stream view\tV", cmd: CmdView, checked: settings.streamView),
     MenuItem(label: "Chronicle panel\tC", cmd: CmdPanel, checked: settings.panel),
     MenuItem(sep: true),
+    MenuItem(label: "Feed source...", cmd: CmdSource),
     MenuItem(label: "Remove feed...", cmd: CmdRemoveFeed),
     MenuItem(label: "Edit feeds.txt", cmd: CmdFeeds),
     MenuItem(label: "Open data folder", cmd: CmdDataDir)]
@@ -871,7 +937,7 @@ proc showMenu() =
     saveSettings(settings)
   of CmdSingles:
     showSingles = not showSingles
-    rebuild()
+    showStories()
   of CmdSort: toggleSort()
   of CmdView: toggleView()
   of CmdPanel: togglePanel()
@@ -895,6 +961,9 @@ proc showMenu() =
   of CmdDataDir:
     ShellExecuteW(0, "open", appDir(), nil, nil, SW_SHOWNORMAL)
   of CmdStats: showStats()
+  of CmdSource:
+    openDaemonDialog(hwnd, g.dpi / 96'f32, DaemonChoice(setting: settings.daemon, url: settings.daemonUrl,
+                     token: settings.daemonToken, insecure: settings.daemonInsecure), applyDaemonChoice)
   of CmdAbout:
     discard showDialog(hwnd, "About StoryArc", @["# StoryArc", "",
       "A timeline of the news: related articles are", "grouped into stories and drawn as threads with",
@@ -950,10 +1019,19 @@ proc wndProc(wnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.st
       if dirty:
         dirty = false
         rebuild()
-        saveArticles(arts)
+        saveArticlesAsync(arts)
     return 0
   of WM_FEEDLINK:
     onFeedLink()
+    return 0
+  of WM_CLUSTER:
+    onClusterDone()
+    return 0
+  of WM_SAVED:
+    while true:
+      let saved = pollSaved()
+      if not saved.ok: break
+      if saved.written and saved.upTo > 0: linkAck(saved.upTo)
     return 0
   of ownfetch.WM_FEED:
     let cycle = collect(feedUrls)
@@ -1087,7 +1165,7 @@ proc wndProc(wnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.st
       invalidate()
     of int('S'):
       showSingles = not showSingles
-      rebuild()
+      showStories()
     of int('O'): toggleSort()
     of int('V'): toggleView()
     of int('C'): togglePanel()
@@ -1134,20 +1212,22 @@ proc main() =
   feedUrls = loadFeeds()
   arts = loadArticles()
   seen = linkSet(arts)
-  rebuild()
+  startClusterWorker(hwnd, uint32(WM_CLUSTER))
+  startSaver(hwnd, uint32(WM_SAVED))
+  rebuild()   # the window shows at once, the stories follow when the worker is done
   if settings.streamView: startAnimTimer()   # the bands grow out of their centre lines
   ShowWindow(hwnd, SW_SHOW)
   UpdateWindow(hwnd)
   # which way fetches is decided on the feedlink thread; its first event (onFeedLink) starts the own fetching
   # when there is no daemon
-  startLink(LinkConfig(maxIntervalMinutes: 1440, appId: DaemonAppId, workDir: appDir(), intervalMinutes: 30, maxAgeDays: 0,
-                       setting: (if feedDaemonNever(): dsNever else: dsAuto), feeds: toEntries(feedUrls),
-                       hwnd: int(hwnd), msg: uint32(WM_FEEDLINK)))
+  startLink(linkConfig())
 
   var m: MSG
   while GetMessage(addr m, 0, 0, 0) > 0:
+    if daemonDialogMessage(m): continue
     TranslateMessage(addr m)
     DispatchMessage(addr m)
+  for upTo in waitSaved(): linkAck(upTo)   # the last writes finish before the link goes
   stopLink()   # the thread only; the daemon keeps serving StoryArc
   g.dispose()
 

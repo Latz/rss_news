@@ -1,0 +1,10 @@
+discard """
+  timeout: 300
+"""
+## testament wrapper: test_polite.py against a release build (the same flags as `nimble install_user`).
+import std/[os, osproc]
+let root = currentSourcePath.parentDir.parentDir
+let bin = getTempDir() / "feeddaemon_polite_test"
+doAssert execCmd("nim c -d:release --opt:speed --panics:on --hints:off -o:" & quoteShell(bin) & " " &
+                 quoteShell(root / "src" / "feeddaemon.nim")) == 0
+doAssert execCmd("python3 " & quoteShell(currentSourcePath.parentDir / "test_polite.py") & " " & quoteShell(bin)) == 0

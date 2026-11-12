@@ -2,23 +2,8 @@
 ## system's current setting, and the dark title bar.
 import winim/lean
 
-type ThemeMode* = enum
-  tmAuto = "auto"      ## follows the Windows app colour setting
-  tmLight = "light"
-  tmDark = "dark"
-
-func parseThemeMode*(text: string): ThemeMode =
-  case text
-  of "light": tmLight
-  of "dark": tmDark
-  else: tmAuto
-
-func nextMode*(mode: ThemeMode): ThemeMode =
-  ## The manual switch: auto -> light -> dark -> auto.
-  case mode
-  of tmAuto: tmLight
-  of tmLight: tmDark
-  of tmDark: tmAuto
+import thememode
+export thememode
 
 proc systemUsesDark*(): bool =
   ## Windows' "choose your default app mode" (HKCU ...\Themes\Personalize\AppsUseLightTheme = 0 means dark).

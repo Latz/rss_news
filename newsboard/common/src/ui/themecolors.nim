@@ -32,12 +32,15 @@ proc themeName*(mode: ThemeMode): string =
   of tmAuto: "auto"
 
 proc resolvePalette*(): Palette =
-  if gThemeMode == tmDark or (gThemeMode == tmAuto and systemDark()):
+  result = if gThemeMode == tmDark or (gThemeMode == tmAuto and systemDark()):
     Palette(bg: 0x14181E, text: 0xECEDEF, muted: 0x9298A2, accent: 0x5B9BFF, onAccent: 0xFFFFFF,
             hot: 0xFFA552, dark: true, tintAlpha: 0.74)
   else:
     Palette(bg: 0xF3F5F9, text: 0x1E2025, muted: 0x636872, accent: 0x2F6FDE, onAccent: 0xFFFFFF,
             hot: 0xD9480F, dark: false, tintAlpha: 0.72)
+  if gThemeMode == tmAuto:   # following the desktop: also its accent colour, where the platform knows one
+    let accent = systemAccent()
+    if accent >= 0: result.accent = accent
 
 proc withOpacity*(palette: Palette, percent: int): Palette =
   ## The palette with the reader's window opacity (percent) as the surface alpha, instead of the theme's default.

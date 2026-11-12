@@ -1,13 +1,14 @@
 # Newsboard
 
 Calm RSS/Atom board (Nim): a static list with a hero story, 5-7 compact rows and category tabs. No scrolling.
-One code base, three folders:
+One code base, four folders:
 
 | Folder | Contents |
 |---|---|
 | `common/` | everything both programs share: model, ranking, AI client, storage, translations, the board view (layout, drawing against a canvas interface, input handling), the controller (`controller.nim`), unit tests, documentation |
 | `Windows/` | the Windows program: Win32 window, Direct2D/DirectWrite canvas, Dear ImGui dialogs, WinHTTP, named-pipe feeddaemon client |
 | `Linux/` | the Linux program: GTK 4 window, Cairo/Pango canvas, GTK dialogs, std/httpclient, Unix-socket feeddaemon client, `.desktop` file |
+| `Wayland/` | the Linux program for Wayland / KDE Plasma: Qt 6 window with KWin's blur, QPainter canvas, Qt dialogs, window place and "always on top" through KWin, tray, portal colours (see `Wayland/README.md`) |
 
 The platform folders only hold what cannot be shared: a window, a canvas that implements the drawing primitives named in
 `common/src/ui/boardview.nim`, the settings dialogs, and the `AppOps` / hooks (`platform.nim`) the controller calls.

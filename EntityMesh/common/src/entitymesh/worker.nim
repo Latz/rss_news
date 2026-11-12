@@ -10,7 +10,7 @@ import std/[os, strutils, times, tables, sets, uri, algorithm]
 import feedcore/[fetcher, types, statestore]
 import feedcore/http as fhttp
 import feedbackend, feedadapter, feedsdb
-import ./[model, store, config, aiclient, airate, clustering, hints]
+import ./[model, store, config, aiclient, airate, clustering, hints, remotedaemon]
 import ./[uitypes, trace]
 import entitymesh/platform            # per platform (Windows/src, Linux/src)
 
@@ -274,7 +274,9 @@ proc newBackend(context: Ctx, feeds: seq[FeedCfg]): AutoBackend =
   hooks.refresh = proc() = context.refreshWanted = true
   var cfg = AutoConfig(maxIntervalMinutes: 1440, appId: AppName, workDir: dataDir(), intervalMinutes: context.settings.refreshMinutes,
                        maxAgeDays: context.settings.maxAgeDays,
-                       setting: (if context.settings.useDaemon: dsAuto else: dsNever))
+                       setting: (if context.settings.daemonRemote: dsRemote elif context.settings.useDaemon: dsAuto else: dsNever),
+                       remoteUrl: context.settings.daemonUrl, remoteToken: context.settings.daemonToken,
+                       remoteInsecure: context.settings.daemonInsecure, remoteCall: remoteCall)
   cfg.loadFeeds = proc(): seq[FeedEntry] =
     for file in loadFeeds(): result.add FeedEntry(url: file.url, name: file.name, enabled: file.enabled)   # fresh: the settings may have edited them
   cfg.saveFeeds = proc(list: seq[FeedEntry]) =

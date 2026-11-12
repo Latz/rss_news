@@ -5,7 +5,8 @@ import std/[json, os, strutils, unittest]
 import feedsdb, feedbackend
 import appinfo
 import feedcore/feedrules
-import gfx/theme
+import thememode
+when defined(windows): import gfx/theme   # isDark (asks Windows for auto)
 import types, topics, ingest, config, db/paper_repo, engine/scorer
 
 setAppInfo(AppInfo(name: "PaperRadar", dataDirName: "PaperRadar", dbFileName: "paperradar.db",
@@ -279,4 +280,4 @@ suite "settings file":
   test "theme modes cycle and parse":
     check nextMode(tmAuto) == tmLight and nextMode(tmLight) == tmDark and nextMode(tmDark) == tmAuto
     check parseThemeMode("dark") == tmDark and parseThemeMode("junk") == tmAuto and $tmLight == "light"
-    check isDark(tmDark) and not isDark(tmLight)
+    when defined(windows): check isDark(tmDark) and not isDark(tmLight)

@@ -910,3 +910,7 @@ msgstr "{0} Feeds exportiert."
 #: settingsdialog.nim
 msgid "The file could not be read or written: "
 msgstr "Die Datei konnte nicht gelesen oder geschrieben werden: "
+
+#: advanceddialog_qt.nim
+msgid "Automatic follows the desktop: light or dark, and its accent colour."
+msgstr "Automatisch folgt dem Desktop: hell oder dunkel und seine Akzentfarbe."

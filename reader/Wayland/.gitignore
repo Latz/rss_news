@@ -1,0 +1,5 @@
+# binaries built on Linux (no extension)
+/reader
+/reader-release
+/tests/test_*
+!/tests/test_*.nim

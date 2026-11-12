@@ -1,0 +1,3 @@
+# test binaries built on Linux (no extension)
+test_*
+!test_*.nim

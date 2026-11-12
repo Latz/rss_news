@@ -194,11 +194,15 @@ proc strokeCircle*(gfx: Gfx, x, y, r: float32, color: Color, strokeWidth: float3
 proc curve*(gfx: Gfx, x0, y0, x1, y1: float32, color: Color, strokeWidth: float32 = 1) =
   ## S-shaped cubic Bezier (horizontal tangents at both ends) drawn as short segments.
   let dx = (x1 - x0) * 0.5'f32
-  const segs = 16
+  if abs(y1 - y0) < 0.5'f32:   # level ends: the curve is a straight line
+    gfx.line(x0, y0, x1, y1, color, strokeWidth)
+    return
+  # about one segment per 6 px of extent: a story of thousands of short edges was ~100k segments per frame
+  let segs = clamp(int(max(abs(x1 - x0), abs(y1 - y0)) / 6'f32), 2, 16)
   var px = x0
   var py = y0
   for i in 1 .. segs:
-    let t = float32(i) / segs
+    let t = float32(i) / float32(segs)
     let remaining = 1 - t
     let b0 = remaining * remaining * remaining
     let weight1 = 3 * remaining * remaining * t

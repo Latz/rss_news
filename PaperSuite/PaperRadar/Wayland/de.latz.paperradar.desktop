@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=PaperRadar
+GenericName=Paper monitor
+GenericName[de]=Paper-Monitor
+Comment=Scientific paper monitor (keyboard grid)
+Comment[de]=Wissenschaftliche Paper beobachten (Tastatur-Grid)
+Exec=paperradar
+Icon=application-pdf
+Terminal=false
+Categories=Office;Science;Qt;
+Keywords=arXiv;Papers;RSS;OpenAlex;Wissenschaft;
+StartupNotify=true
+StartupWMClass=de.latz.paperradar

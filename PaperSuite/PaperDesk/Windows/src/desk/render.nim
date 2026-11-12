@@ -1,7 +1,8 @@
 ## Paints PaperDesk with Direct2D and DirectWrite: sidebar, toolbar, cards, details overlay, help. Only the
 ## visible cards are touched, so the cost does not depend on how many papers are loaded.
 import std/strutils
-import gfx/[com, d2d, dwrite]
+when defined(windows): import gfx/[com, d2d, dwrite]
+else: import gfxqt/[com, d2d, dwrite]   # Wayland: ../../../common/Wayland/src (QPainter)
 import types, cells
 import model, palette
 
@@ -28,10 +29,13 @@ const
 proc align(format: Com, horizontal: uint32, vertical = 0'u32, wrap = false) =
   ## IDWriteTextFormat: SetTextAlignment = 3 (0 leading, 1 trailing, 2 center), SetParagraphAlignment = 4
   ## (0 top, 2 center), SetWordWrapping = 5 (0 wrap, 1 no wrap).
-  type SetU32 = proc (self: Com, value: uint32): int32 {.stdcall.}
-  discard cast[SetU32](format.vtbl[3])(format, horizontal)
-  discard cast[SetU32](format.vtbl[4])(format, vertical)
-  discard cast[SetU32](format.vtbl[5])(format, if wrap: 0 else: 1)
+  when defined(windows):
+    type SetU32 = proc (self: Com, value: uint32): int32 {.stdcall.}
+    discard cast[SetU32](format.vtbl[3])(format, horizontal)
+    discard cast[SetU32](format.vtbl[4])(format, vertical)
+    discard cast[SetU32](format.vtbl[5])(format, if wrap: 0 else: 1)
+  else:
+    setTextAlign(format, horizontal, vertical, wrap)
 
 proc makeFonts*(dwrite: DWrite): DeskFonts =
   result.dw = dwrite

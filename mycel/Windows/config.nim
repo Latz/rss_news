@@ -1,4 +1,4 @@
-## Konfiguration (JSON unter %APPDATA%\MyzelReader\config.json).
+## Konfiguration (JSON unter %APPDATA%\MyzelReader\config.json, Linux: $XDG_DATA_HOME/myzel/config.json).
 import std/[json, os]
 
 type
@@ -19,8 +19,9 @@ func defaultConfig*(): Config =
     feedDaemon: "auto", glass: true, glassAlpha: 0.72)
 
 proc appDataDir*(): string =
-  ## Datenverzeichnis der Anwendung (%APPDATA%\MyzelReader).
-  getEnv("APPDATA", getHomeDir()) / "MyzelReader"
+  ## Datenverzeichnis der Anwendung (%APPDATA%\MyzelReader; Linux: $XDG_DATA_HOME/myzel, sonst ~/.local/share/myzel).
+  when defined(windows): getEnv("APPDATA", getHomeDir()) / "MyzelReader"
+  else: getEnv("XDG_DATA_HOME", getHomeDir() / ".local" / "share") / "myzel"
 
 proc dbPath*(): string = appDataDir() / "myzel.db"
 proc configPath*(): string = appDataDir() / "config.json"

@@ -4,7 +4,7 @@
 ## Same surface as common/Windows/winhttp (httpGet, httpPostJson) so feedcore/fetcher
 ## and the shared newsboard code are backend-agnostic.
 
-import std/[httpclient, strutils, tables, net, uri, monotimes, times]
+import std/[httpclient, strutils, tables, net, uri, monotimes, times, posix, openssl]
 import feedcore/[compression, httptypes]
 
 export httptypes
@@ -36,13 +36,35 @@ proc proxyUrl(proxy: string): string =
   elif "://" in proxy: proxy
   else: "http://" & proxy
 
+proc SSL_CTX_set_info_callback(ctx: SslCtx, cb: proc (ssl: SslPtr, where, ret: cint) {.cdecl.})
+  {.cdecl, dynlib: DLLSSLName, importc.}
+proc SSL_get_fd(ssl: SslPtr): cint {.cdecl, dynlib: DLLSSLName, importc.}
+
+var handshakeTimeoutMs {.threadvar.}: int   # set by send() on the thread that then runs the handshake
+
+proc onTlsInfo(ssl: SslPtr, where, ret: cint) {.cdecl.} =
+  ## std/httpclient runs the TLS handshake on a blocking socket with no timeout: a server that accepts the
+  ## connection and then stays silent hung a fetch worker (and with it every later fetch) for good.
+  ## SO_RCVTIMEO/SO_SNDTIMEO make the handshake's read fail instead; httpclient times the body reads itself.
+  const SSL_CB_HANDSHAKE_START = 0x10
+  if (where and SSL_CB_HANDSHAKE_START) == 0 or handshakeTimeoutMs <= 0: return
+  let fd = SSL_get_fd(ssl)
+  if fd < 0: return
+  var tv = Timeval(tv_sec: posix.Time(handshakeTimeoutMs div 1000), tv_usec: Suseconds((handshakeTimeoutMs mod 1000) * 1000))
+  discard setsockopt(SocketHandle(fd), SOL_SOCKET, SO_RCVTIMEO, addr tv, SockLen(sizeof(tv)))
+  discard setsockopt(SocketHandle(fd), SOL_SOCKET, SO_SNDTIMEO, addr tv, SockLen(sizeof(tv)))
+
+proc newTlsContext(verifyMode: SslCVerifyMode): SslContext =
+  result = newContext(verifyMode = verifyMode)
+  SSL_CTX_set_info_callback(result.context, onTlsInfo)
+
 proc sslContext(session: HttpSession, ignoreCertErrors: bool): SslContext =
   ## Built on first use and kept for the session: loading the CA store is costly.
   if ignoreCertErrors:
-    if session.noVerifyContext == nil: session.noVerifyContext = newContext(verifyMode = CVerifyNone)
+    if session.noVerifyContext == nil: session.noVerifyContext = newTlsContext(CVerifyNone)
     session.noVerifyContext
   else:
-    if session.verifyContext == nil: session.verifyContext = newContext(verifyMode = CVerifyPeer)
+    if session.verifyContext == nil: session.verifyContext = newTlsContext(CVerifyPeer)
     session.verifyContext
 
 proc send(session: HttpSession, verb: HttpMethod, url: string, timeoutMs: int, headers: HttpHeaders,
@@ -55,6 +77,7 @@ proc send(session: HttpSession, verb: HttpMethod, url: string, timeoutMs: int, h
   let client = newHttpClient(userAgent = session.userAgent, maxRedirects = 0, sslContext = sslContext(session, ignoreCertErrors),
                              timeout = timeoutMs, proxy = clientProxy, headers = headers)
   defer: client.close()
+  handshakeTimeoutMs = timeoutMs
   # std/httpclient only times single socket operations: the progress callback (called as data arrives)
   # also enforces a total deadline against slow-drip servers and the size cap while the body is read
   let startedAt = getMonoTime()
@@ -104,14 +127,16 @@ proc send(session: HttpSession, verb: HttpMethod, url: string, timeoutMs: int, h
     raise newException(TransportError, err.msg.splitLines()[0])
 
 proc httpGet*(session: HttpSession, url: string, timeoutMs: int, etag: string = "",
-              lastModified: string = ""): HttpResponse =
+              lastModified: string = "", maxBodyBytes = 0): HttpResponse =
   ## Raises TransportError ONLY on a transport-level failure. Sends
   ## If-None-Match/If-Modified-Since only for non-empty arguments. The body
-  ## comes back decompressed, like the WinHTTP backend.
+  ## comes back decompressed, like the WinHTTP backend. `maxBodyBytes` > 0: only that much of the body is returned
+  ## (std/httpclient reads it whole first; WinHTTP stops reading there).
   var headers = newHttpHeaders({"Accept-Encoding": "gzip, deflate, br"})
   if etag.len > 0: headers["If-None-Match"] = etag
   if lastModified.len > 0: headers["If-Modified-Since"] = lastModified
-  send(session, HttpGet, url, timeoutMs, headers, "", false)
+  result = send(session, HttpGet, url, timeoutMs, headers, "", false)
+  if maxBodyBytes > 0 and result.body.len > maxBodyBytes: result.body.setLen(maxBodyBytes)
 
 proc httpPostJson*(session: HttpSession, url: string, timeoutMs: int, jsonBody: string,
                    bearerToken: string = "", ignoreCertErrors = false,

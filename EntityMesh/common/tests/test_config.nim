@@ -18,6 +18,18 @@ suite "settings":
     check settings.refreshMinutes == 15 and settings.maxAgeDays == 30 and settings.useDaemon
     check fileExists(dir / "settings.json")
 
+  test "an external feeddaemon (feedDaemon remote)":
+    reset()
+    writeFile(dir / "settings.json", """{"feedDaemon": "remote", "daemonUrl": "192.168.0.26:8766/rpc/", "daemonToken": " AbC ",
+      "daemonInsecure": true}""")
+    var settings = loadSettings()
+    check settings.daemonRemote and settings.useDaemon and settings.daemonInsecure
+    check settings.daemonUrl == "http://192.168.0.26:8766" and settings.daemonToken == "AbC"
+    writeFile(dir / "settings.json", """{"feedDaemon": "remote"}""")              # no address: the local way
+    check not loadSettings().daemonRemote
+    writeFile(dir / "settings.json", """{"feedDaemon": "auto", "daemonUrl": "http://x:1"}""")   # only "remote" uses it
+    check not loadSettings().daemonRemote
+
   test "glass keys round-trip and leave the other keys alone":
     reset()
     writeFile(dir / "settings.json", """{"refreshMinutes": 5, "maxAgeDays": 10, "feedDaemon": "never"}""")

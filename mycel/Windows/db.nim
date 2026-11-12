@@ -23,7 +23,7 @@ type
   Row* = seq[string]
 
 const
-  SqliteLib = "winsqlite3.dll"
+  SqliteLib = when defined(windows): "winsqlite3.dll" else: "libsqlite3.so(|.0)"   # Linux: die System-Bibliothek
   SqliteOk = 0.cint
   SqliteRow = 100.cint
   SqliteDone = 101.cint

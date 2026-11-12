@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=Myzel-Reader
+GenericName=RSS reader
+GenericName[de]=RSS-Reader
+Comment=News as a living mycelium: related articles grow together
+Comment[de]=Nachrichten als lebendiges Pilznetz: verwandte Artikel wachsen zusammen
+Exec=myzel
+Icon=application-rss+xml
+Terminal=false
+Categories=Network;News;Qt;
+Keywords=RSS;News;Feed;Nachrichten;Myzel;
+StartupNotify=true
+StartupWMClass=de.latz.myzel

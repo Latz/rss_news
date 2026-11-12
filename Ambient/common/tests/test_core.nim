@@ -259,6 +259,12 @@ suite "settings":
     for theme in ThemeMode:
       let settings = Settings(rotateSec: 12, refreshMin: 3, theme: theme)
       check parseSettings(serialize(settings)) == settings
+  test "external feeddaemon":
+    let remote = Settings(rotateSec: 30, refreshMin: 10, daemonUrl: "http://192.168.0.26:8766", daemonToken: "AbC-123",
+                          daemonInsecure: true)
+    check parseSettings(serialize(remote)) == remote               # the token keeps its case
+    check parseSettings("daemon_url = 192.168.0.26:8766/rpc/").daemonUrl == "http://192.168.0.26:8766"
+    check normalizeDaemonUrl("  ") == ""
 
 suite "impressions":
   const Now = 1_800_000_000'i64

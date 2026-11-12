@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=EntityMesh
+GenericName=News knowledge graph
+GenericName[de]=Wissensgraph der Nachrichten
+Comment=Entities of the news and their relations as a force-directed graph
+Comment[de]=Die Akteure der Nachrichten und ihre Beziehungen als Kräftegraph
+Exec=entitymesh
+Icon=de.latz.entitymesh
+Terminal=false
+Categories=Network;News;Qt;
+Keywords=RSS;News;Graph;Entities;Nachrichten;Wissensgraph;
+StartupNotify=true
+StartupWMClass=de.latz.entitymesh

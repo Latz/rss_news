@@ -4,18 +4,23 @@
 ## im Worker-Thread, UI-Panels (Feeds, Einstellungen, Story) und Suche, die das
 ## Netz nur fuer die Treffer neu waechst (Subnetz-Modus).
 import std/[algorithm, math, monotimes, os, sequtils, strformat, strutils, tables, times, unicode]
-import winim/lean
-import anim, config, db, defaults, eventlog, glass, graph, layout, log, poller, scene, searchwork, synth, textfield, textutil
+when defined(windows): import winim/lean
+import anim, config, db, defaults, eventlog, graph, layout, log, poller, scene, searchwork, synth, textfield, textutil
 import aging
 import feedpair
 from remotedaemon import remoteCall
 from ingest import DaemonAppId
 import render/[fruitbody, hypha, node, uipanel]
-import win32/[com, d2d, dwrite, window]
+when defined(windows):
+  import glass
+  import win32/[com, d2d, dwrite, window]
 
-proc coInitializeEx(reserved: pointer, flags: uint32): int32
-  {.stdcall, dynlib: "ole32.dll", importc: "CoInitializeEx".}
-proc coUninitialize() {.stdcall, dynlib: "ole32.dll", importc: "CoUninitialize".}
+  proc coInitializeEx(reserved: pointer, flags: uint32): int32
+    {.stdcall, dynlib: "ole32.dll", importc: "CoInitializeEx".}
+  proc coUninitialize() {.stdcall, dynlib: "ole32.dll", importc: "CoUninitialize".}
+else:
+  # Wayland (../Wayland): dieselbe Schnittstelle auf Qt/QPainter, VK_*-Codes wie unter Windows
+  import qt/[com, d2d, dwrite, glass, window]
 
 const
   Soil = rgba(0.078, 0.090, 0.059)          # Waldboden
@@ -154,12 +159,12 @@ proc focusNode(app: var AppState, idx: int, viewW, viewH: float32) =
   goal.offsetY = viewH / 2 - py * goal.zoom
   app.moveCamera(goal)
 
-proc setGlass(app: var AppState, enabled: bool, hwnd: HWND) =
+proc setGlass(app: var AppState, enabled: bool, hwnd: typeof(input.hwnd)) =
   app.cfg.glass = enabled
   discard enableBlurBehind(hwnd, enabled)
   saveConfig(app.cfg)
 
-proc stepGlass(app: var AppState, notches: float32, hwnd: HWND) =
+proc stepGlass(app: var AppState, notches: float32, hwnd: typeof(input.hwnd)) =
   ## Strg+Rad: ein Schritt = 0.05; bei ausgeschaltetem Glas schaltet es ein.
   app.cfg.glassAlpha = clamp(round((app.cfg.glassAlpha + notches * 0.05) * 20) / 20, 0.25, 1.0)
   if not app.cfg.glass: app.setGlass(true, hwnd) else: saveConfig(app.cfg)
@@ -416,7 +421,7 @@ proc startPairing(app: var AppState) =
   if url.len == 0:
     app.pairStatus = "Erst die Adresse des externen Daemons eintragen."
     return
-  let started = pairStart(remoteCall, url, app.cfg.daemonInsecure, DaemonAppId, getEnv("COMPUTERNAME"))
+  let started = pairStart(remoteCall, url, app.cfg.daemonInsecure, DaemonAppId, machineName())
   if started.error.len > 0:
     app.pairStatus = "Anfrage fehlgeschlagen: " & started.error
     return
@@ -567,7 +572,7 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
     let wy = input.wheelY.float32 * toDip
     if app.ui.panel != pkNone and app.ui.overUi(wx, wy):
       app.ui.scrollBy(input.wheelNotches)
-    elif GetKeyState(VK_CONTROL) < 0:
+    elif ctrlDown():
       app.stepGlass(input.wheelNotches, input.hwnd)   # Strg+Rad: Glasstaerke
     else:
       app.cam = app.cam.zoomAt(pow(ZoomPerNotch, input.wheelNotches), wx, wy)
@@ -644,13 +649,9 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
     let cap = captionButtonAt(cx, cy, gfx.dipWidth)
     if cap != cbNone:
       case cap
-      # Per Nachricht statt ShowWindow: dessen WM_SIZE kaeme mitten im Frame und das
-      # Resize-Flag ginge in `beginFrame` verloren (Grafik bliebe auf alter Groesse)
-      of cbMinimize: PostMessageW(input.hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)
-      of cbMaximize:
-        PostMessageW(input.hwnd, WM_SYSCOMMAND,
-          if IsZoomed(input.hwnd) != 0: SC_RESTORE else: SC_MAXIMIZE, 0)
-      of cbClose: PostMessageW(input.hwnd, WM_CLOSE, 0, 0)
+      of cbMinimize: minimizeWindow()
+      of cbMaximize: toggleMaximize()
+      of cbClose: closeWindow()
       of cbNone: discard
       return
     let act = app.ui.hit(cx, cy)
@@ -699,7 +700,7 @@ proc drawTitleBar(app: AppState, gfx: Gfx, small: Com, w: float32, hover: Captio
   gfx.fillRect(RectF(left: 0, top: TitleBarDip - 1, right: w, bottom: TitleBarDip))
   gfx.setColor(rgba(0.82, 0.74, 0.58, 0.9))
   gfx.drawText("Myzel-Reader", small, RectF(left: 14, top: 6, right: 300, bottom: TitleBarDip))
-  let maximized = IsZoomed(input.hwnd) != 0
+  let maximized = isMaximized()
   for button in [cbMinimize, cbMaximize, cbClose]:
     let x0 = w - (4 - button.ord).float32 * CaptionButtonDip
     let caption = RectF(left: x0, top: 0, right: x0 + CaptionButtonDip, bottom: TitleBarDip)
@@ -915,8 +916,10 @@ proc render(app: var AppState, gfx: Gfx, dwrite: DWrite, hud, small: Com,
     check(phr, "Present")
 
 proc run() =
-  discard coInitializeEx(nil, 2'u32)  # COINIT_APARTMENTTHREADED
-  defer: coUninitialize()
+  when defined(windows):
+    discard coInitializeEx(nil, 2'u32)  # COINIT_APARTMENTTHREADED
+  defer:
+    when defined(windows): coUninitialize()
 
   let cfg = loadConfig()
   let database = openDb(dbPath())
@@ -1024,6 +1027,5 @@ proc run() =
 try:
   run()
 except CatchableError as e:
-  MessageBoxW(0, newWideCString("Fehler: " & e.msg), newWideCString("Myzel-Reader"),
-    MB_OK or MB_ICONERROR)
+  errorBox("Fehler: " & e.msg)
   quit(1)

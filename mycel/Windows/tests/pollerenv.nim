@@ -13,6 +13,7 @@ proc setupApp*(root: string, feedUrl: string) =
   ## APPDATA zeigt auf `root`: Datenbank, feeds.db des Daemons und Config liegen dort.
   removeDir(root)
   putEnv("APPDATA", root)
+  putEnv("XDG_DATA_HOME", root)   # Linux: config.appDataDir liegt dort (nie die echten Daten)
   createDir(appDataDir())
   let db = openDb(dbPath())
   db.migrate()

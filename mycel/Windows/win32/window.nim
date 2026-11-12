@@ -2,7 +2,7 @@
 ##
 ## Die Fensterprozedur schreibt nur in `input`; die Hauptschleife konsumiert
 ## den Zustand pro Frame. Alle Pixelwerte sind Client-Pixel (physisch).
-import std/[strutils, unicode]
+import std/[os, strutils, unicode]
 import winim/lean
 import ../pointer
 
@@ -283,3 +283,26 @@ proc openUrl*(url: string) =
   let verb = newWideCString("open")
   let file = newWideCString(url)
   discard shellExecuteW(input.hwnd, verb, file, nil, nil, 1)
+
+# --- Fensterbefehle fuer myzel.nim (Gegenstueck: ../../Wayland/src/qt/window.nim) ---------------
+
+proc ctrlDown*(): bool = GetKeyState(VK_CONTROL) < 0
+  ## Ist Strg gerade gedrueckt?
+
+proc isMaximized*(): bool = IsZoomed(input.hwnd) != 0
+
+# Per Nachricht statt ShowWindow: dessen WM_SIZE kaeme mitten im Frame und das
+# Resize-Flag ginge in `beginFrame` verloren (Grafik bliebe auf alter Groesse)
+proc minimizeWindow*() = PostMessageW(input.hwnd, WM_SYSCOMMAND, SC_MINIMIZE, 0)
+
+proc toggleMaximize*() =
+  PostMessageW(input.hwnd, WM_SYSCOMMAND, if IsZoomed(input.hwnd) != 0: SC_RESTORE else: SC_MAXIMIZE, 0)
+
+proc closeWindow*() = PostMessageW(input.hwnd, WM_CLOSE, 0, 0)
+
+proc machineName*(): string = getEnv("COMPUTERNAME")
+  ## Rechnername (fuer die Zugangsanfrage beim externen Daemon).
+
+proc errorBox*(text: string) =
+  ## Fehlermeldung als Dialog (vor dem Beenden).
+  MessageBoxW(0, newWideCString(text), newWideCString("Myzel-Reader"), MB_OK or MB_ICONERROR)

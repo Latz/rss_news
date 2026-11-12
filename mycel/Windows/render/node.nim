@@ -2,7 +2,8 @@
 import std/[algorithm, tables]
 import ../[anim, graph]
 import ../scene
-import ../win32/[com, d2d, dwrite]
+when defined(windows): import ../win32/[com, d2d, dwrite]
+else: import qt/[com, d2d, dwrite]   # Wayland: ../../Wayland/src/qt (QPainter)
 
 type
   LabelCache* = ref object

@@ -5,7 +5,8 @@
 ## durch den Gradient ersetzt. Der Fruchtkoerper "atmet": Frequenz und Amplitude
 ## wachsen mit der Aktualitaet des Clusters; verrottende Cluster verblassen.
 import ../[anim, graph, scene]
-import ../win32/d2d
+when defined(windows): import ../win32/d2d
+else: import qt/d2d   # Wayland: ../../Wayland/src/qt (QPainter)
 
 const
   BaseFreqHz = 0.20'f32

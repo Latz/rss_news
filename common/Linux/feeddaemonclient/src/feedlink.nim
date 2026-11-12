@@ -34,13 +34,15 @@ type
     feeds*: seq[FeedEntry]
     infoValid*: bool
     info*: seq[FeedInfo]           ## answer to linkRequestInfo (daemon mode: last_fetch, articles, errors)
+    logValid*: bool
+    log*: LogReply                 ## answer to linkRequestLog
 
-  CmdKind = enum ckRefresh, ckAdd, ckRemove, ckSetFeeds, ckAck, ckInfo, ckQuit
+  CmdKind = enum ckRefresh, ckAdd, ckRemove, ckSetFeeds, ckAck, ckInfo, ckLog, ckQuit
   Cmd = object
     kind: CmdKind
     url, name: string
     feeds: seq[FeedEntry]
-    upTo: int64
+    upTo: int64   # ckAck; for ckLog the number of the last log line already shown
 
 var
   events: Channel[LinkEvent]
@@ -57,6 +59,7 @@ proc send(command: Cmd) =
   commands.send(command)
 
 proc linkRefresh*() = send(Cmd(kind: ckRefresh))
+proc linkRequestLog*(since: int64) = send(Cmd(kind: ckLog, upTo: since))   ## the daemon's log lines after number `since`; answered with event.logValid
 proc linkAddFeed*(url, name: string) = send(Cmd(kind: ckAdd, url: url, name: name))
 proc linkRemoveFeed*(url: string) = send(Cmd(kind: ckRemove, url: url))
 proc linkSetFeeds*(list: seq[FeedEntry]) = send(Cmd(kind: ckSetFeeds, feeds: list))
@@ -127,6 +130,7 @@ proc body(config: LinkConfig) =
       of ckInfo:
         let info = backend.listFeeds()
         report(false, false, 0, info, true)
+      of ckLog: post(LinkEvent(status: lastShown, logValid: true, log: backend.logLines(command.upTo)))
       of ckQuit: quit = true
     if quit: break
     let pollResult = backend.pollForNew()

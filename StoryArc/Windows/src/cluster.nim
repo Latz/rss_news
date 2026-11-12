@@ -173,8 +173,10 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
     for title in article.terms: article.wsum += engine.w[title]
 
   # 3. chronological assignment
-  var inv = newSeq[seq[int32]](engine.df.len)
-  var prof = initTable[int64, int32]()
+  # inv[term]: the stories using the term, each with how many of its articles do; the count sits in the entry so the
+  # hot candidate loop below needs no hash lookup (that was ~11M lookups per run at 20k articles)
+  var inv = newSeq[seq[tuple[story, count: int32]]](engine.df.len)
+  var prof = initTable[int64, int32]()    # (story, term) -> position in inv[term]
   var acc: seq[float32]
   var cnt: seq[int32]
   var touched: seq[int32]
@@ -187,10 +189,11 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
       for title in article.terms:
         let weight = engine.w[title]
         if weight <= 0: continue
-        for stopWord in inv[title]:
+        for entry in inv[title]:
+          let stopWord = entry.story
           if article.ts - result[stopWord].last > MaxGapSecs: continue
           if cnt[stopWord] == 0: touched.add stopWord
-          let count = prof.getOrDefault((int64(stopWord) shl 32) or int64(title), 0)
+          let count = entry.count
           acc[stopWord] += weight * (if count >= 2 or result[stopWord].arts.len <= 2: 1.0'f32 else: 0.75'f32)
           inc cnt[stopWord]
           if engine.df[title] <= RareDf: inc rare[stopWord]
@@ -235,9 +238,11 @@ proc cluster*(arts: var seq[Article]): seq[Story] =
     for title in article.terms:
       if engine.w[title] <= 0: continue
       let key = (int64(best) shl 32) or int64(title)
-      let count = prof.getOrDefault(key, 0)
-      if count == 0: inv[title].add best
-      prof[key] = count + 1
+      let position = prof.getOrDefault(key, -1)
+      if position < 0:
+        prof[key] = int32(inv[title].len)
+        inv[title].add (best, 1'i32)
+      else: inc inv[title][position].count
 
   # 4. branch rows
   for story in result.mitems:

@@ -5,7 +5,8 @@
 ## Knoten liegen in einer eigenen Geometrie und blenden mit der Spross-Animation ein.
 import std/[algorithm, math]
 import ../[anim, graph, scene]
-import ../win32/[com, d2d]
+when defined(windows): import ../win32/[com, d2d]
+else: import qt/[com, d2d]   # Wayland: ../../Wayland/src/qt (QPainter)
 
 const GeomCount = 12  # 3 Staerken x 3 Verrottungsstufen + Spross + CONFIRMS + CONTRADICTS
 

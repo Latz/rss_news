@@ -1,4 +1,4 @@
-## Settings (JSON in %APPDATA%\<app>\config.json). Missing fields keep their defaults.
+## Settings (JSON in %APPDATA%\<app>\config.json; Linux: $XDG_DATA_HOME/<app>/config.json). Missing fields keep their defaults.
 ##
 ## "keywords", "categories" and "institutions" are objects term -> weight that are merged over the defaults of
 ## `defaultScoreConfig()`: a listed term replaces the default weight, weight 0 drops the term, others stay.
@@ -24,7 +24,9 @@ func defaultConfig*(): Config =
   Config(intervalMin: 30, feedDaemon: "auto", autoDownload: true, vaultThreshold: 50, minScore: 0,
          halfLifeDays: 14, keepDays: 365, theme: "auto")
 
-proc appDataDir*(): string = getEnv("APPDATA", getHomeDir()) / appInfo().dataDirName
+proc appDataDir*(): string =
+  when defined(windows): getEnv("APPDATA", getHomeDir()) / appInfo().dataDirName
+  else: getEnv("XDG_DATA_HOME", getHomeDir() / ".local" / "share") / appInfo().dataDirName.toLowerAscii
 proc dbPath*(): string = appDataDir() / appInfo().dbFileName
 proc configPath*(): string = appDataDir() / "config.json"
 

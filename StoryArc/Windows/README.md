@@ -7,6 +7,7 @@ no CPU use while idle (message-driven; the animation timer only runs while somet
 
     nim c -d:release src/storyarc.nim        # storyarc.exe (GUI app, -d:useMalloc, see src/storyarc.nim.cfg)
     nim c -r tests/test_daemon.nim           # feeddaemon integration test (build feeddaemon.exe first)
+    nim c -r tests/test_remote.nim           # external daemon: settings, HTTP transport, pulled articles (no network)
 
 ## What you see
 
@@ -105,12 +106,18 @@ articles). No models, no network calls (`src/cluster.nim`):
 
 ## Where the data comes from
 
-StoryArc is a feeddaemon client like the other programs in this repository (`app_id` `storyarc`). `feedlink` picks
-the way at start and switches by itself:
+StoryArc is a feeddaemon client like the other programs in this repository (`app_id` `storyarc`). Menu → Settings →
+**Feed source...** chooses the way; it takes effect at once (the link restarts, no program restart):
 
-* **Feed daemon running**: StoryArc hands over its feed list, the daemon fetches into `feeds.db`, StoryArc merges
-  the new rows (duplicates by link are dropped) and acknowledges them. Feeds the daemon knows are adopted.
-* **No daemon**, or the line `# feedDaemon=never` in `feeds.txt`: StoryArc fetches by itself with feedcore's fetcher
+* **Local feeddaemon** (default): when the daemon runs, StoryArc hands over its feed list, the daemon fetches into
+  `feeds.db`, StoryArc merges the new rows (duplicates by link are dropped) and acknowledges them once they are saved
+  in `articles.tsv`. Feeds the daemon knows are adopted. Without a running daemon StoryArc fetches by itself.
+* **External feeddaemon** (e.g. on a Linux server): address and token; the articles are pulled over HTTP
+  (`POST <address>/rpc`, bearer token) and acknowledged the same way. "Test connection" pings the daemon;
+  "Request access" asks it for a token: the window shows a code, you allow it on the server (feeddaemonctl or
+  `feeddaemon pair allow <code>`) and the token is filled in. "Accept an untrusted certificate" is for a self-signed
+  TLS certificate. When the daemon cannot be reached StoryArc fetches by itself until it answers again.
+* **Own fetching**, also the older line `# feedDaemon=never` in `feeds.txt`: StoryArc fetches by itself with feedcore's fetcher
   (worker pool, WinHTTP with system TLS/proxy, gzip/deflate/brotli, conditional GET: an unchanged feed answers 304).
   Feeds that fail are named in the status line ("2 feeds failed (...)"). It fetches on start and on `F5`.
 
@@ -121,7 +128,7 @@ the way at start and switches by itself:
 | `feeds.txt` | one feed URL per line, `#` comments; created with six defaults (BBC, NPR, Tagesschau, heise, Ars Technica, The Verge) |
 | `feedstate.json` | per-feed ETag/Last-Modified and backoff state of the own fetching |
 | `articles.tsv` | article cache, `ts \t feed \t link \t title \t snippet`, the newest 20 000 are kept |
-| `settings.txt` | `glass=on|off`, `glassAlpha=0.72`, `sort=recency|size`, `view=time|stream`, `panel=on|off` (written by `G` / Ctrl+wheel / the toggles) |
+| `settings.txt` | `glass=on|off`, `glassAlpha=0.72`, `sort=recency|size`, `view=time|stream`, `panel=on|off` (written by `G` / Ctrl+wheel / the toggles); `feedDaemon=auto|never|remote`, `daemonUrl`, `daemonToken` (encrypted for the Windows user with DPAPI, `dpapi:...`; from another user or PC it must be entered again), `daemonInsecure=0|1` (written by "Feed source") |
 | `feeds.db` | the feeddaemon's database (daemon mode only) |
 
 ## Source layout
@@ -136,5 +143,8 @@ the way at start and switches by itself:
 | `src/model.nim` | `Article` / `Story` types |
 | `src/store.nim` | `feeds.txt` and `articles.tsv` persistence |
 | `src/ownfetch.nim`, `src/rss.nim` | built-in fetching (feedcore fetcher) and item conversion |
-| `src/daemonfeed.nim` | feeddaemon `feeds.db` rows → articles |
+| `src/daemonfeed.nim` | feeddaemon rows (local `feeds.db` or pulled from an external daemon) → articles, HTTP transport for the external daemon |
+| `src/daemondlg.nim` | "Feed source" window: own fetching / local / external daemon, test connection, request access |
+| `src/clusterjob.nim` | clustering on a worker thread (the window keeps drawing), keeps the newest 20 000 articles |
+| `src/saver.nim` | `articles.tsv` written on a background thread; daemon deliveries are acknowledged after the write |
 | `src/bench.nim` | clustering benchmark |

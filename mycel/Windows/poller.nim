@@ -192,11 +192,12 @@ proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var 
       next = getMonoTime()          # Daemon weg: der eigene Abruf uebernimmt sofort
       bypass = true
     if event.newData:
-      var rows = event.articles        # externer Daemon: die Artikel kommen mit dem Ereignis
-      if ctx.remoteUrl.len == 0 or ctx.daemonNever:
-        let (local, last) = drainDaemonRows(daemonDbPath(), daemonRowid)
-        rows = local
-        daemonRowid = last
+      var rows = event.articles        # externer Daemon (und unter Linux jeder): die Artikel kommen mit dem Ereignis
+      when defined(windows):
+        if ctx.remoteUrl.len == 0 or ctx.daemonNever:   # der lokale Windows-Daemon liefert in seine feeds.db
+          let (local, last) = drainDaemonRows(daemonDbPath(), daemonRowid)
+          rows = local
+          daemonRowid = last
       let added = ingestDaemonRows(db, rows)
       linkAck(event.upTo)              # erst nach dem Commit: sonst gingen Zeilen verloren
       ctx.msgs.push PollMsg(kind: pmFeedDone, newCount: added)

@@ -1,7 +1,7 @@
 ## Title preprocessing and series handling of the clustering engine (no daemon, no network).
 ## Run: nim c -r tests/test_cluster.nim   (from StoryArc/Windows)
-import std/[strutils]
-import model, cluster, stream
+import std/[strutils, os]
+import model, cluster, stream, clusterjob, store, saver
 
 var failures = 0
 template check(cond: bool, msg: string) =
@@ -136,6 +136,48 @@ block:
   check story.total > 0, "thickest column measured"
   check sampleAt(story.y0[0], 0.5) == story.y0[0][0], "sampling at a bucket centre gives the bucket value"
   check sampleAt(story.y0[0], -3) == story.y0[0][0], "sampling clamps on the left"
+
+block:
+  # the worker thread clusters a snapshot and hands back the sorted, annotated articles
+  startClusterWorker(0, 0)
+  let snapshot = @[art(300, "Hochwasser in Bayern steigt"), art(100, "Hochwasser in Bayern erwartet"),
+                   art(200, "Hochwasser in Bayern Pegel")]
+  requestCluster(snapshot)
+  check clusterBusy, "busy while the job runs"
+  var got: tuple[ok: bool, res: ClusterResult]
+  for _ in 0 ..< 500:
+    got = pollCluster()
+    if got.ok: break
+    sleep(10)
+  check got.ok and not clusterBusy, "result arrives, busy cleared"
+  check got.res.arts.len == 3 and got.res.arts[0].ts == 100 and got.res.arts[2].ts == 300, "snapshot sorted by time"
+  var expected = snapshot
+  check got.res.stories.len == cluster(expected).len, "same stories as clustering on the calling thread"
+
+  # more than MaxStored: only the newest stay
+  var many: seq[Article]
+  for i in countdown(MaxStored + 4, 0): many.add art(int64(1000 + i), "w" & $i & " x" & $i)
+  requestCluster(many)
+  for _ in 0 ..< 3000:
+    got = pollCluster()
+    if got.ok: break
+    sleep(10)
+  check got.ok and got.res.arts.len == MaxStored, "snapshot cut to MaxStored"
+  check got.ok and got.res.arts[0].ts == 1005, "the oldest ones went"
+
+block:
+  # articles.tsv written on the saver thread; the delivery is reported only after the write
+  let dir = getTempDir() / "storyarc_test_saver"
+  createDir(dir)
+  putEnv("STORYARC_DIR", dir)
+  startSaver(0, 0)
+  let list = @[art(100, "Erster Artikel"), art(200, "Zweiter Artikel")]
+  saveArticlesAsync(list, 7)
+  saveArticlesAsync(list)
+  check waitSaved() == @[7'i64], "only the delivery with an ack number is reported"
+  check readFile(dir / "articles.tsv") == articlesText(list), "file holds the articles"
+  check not fileExists(dir / "articles.tsv.tmp"), "no temp file left"
+  removeDir(dir)
 
 if failures == 0: echo "test_cluster: all ok"
 quit(if failures == 0: 0 else: 1)

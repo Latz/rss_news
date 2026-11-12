@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=GlanceNews
+GenericName=Headline widget
+GenericName[de]=Schlagzeilen-Widget
+Comment=Ambient widget showing one RSS headline at a time
+Comment[de]=Kleines Widget, das jeweils eine RSS-Schlagzeile zeigt
+Exec=glancenews
+Icon=de.latz.glancenews
+Terminal=false
+Categories=Network;News;Qt;KDE;
+Keywords=RSS;Atom;News;Feed;Nachrichten;Widget;
+StartupNotify=false
+SingleMainWindow=true
+StartupWMClass=de.latz.glancenews

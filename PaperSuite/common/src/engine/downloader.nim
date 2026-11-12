@@ -7,9 +7,8 @@
 ## `<file>.part<pid>` and renamed, so the vault never holds a half-written PDF. Responses over 16 MB are refused by the
 ## HTTP layer (feedcore's limit) and count as failures.
 import std/[atomics, os, strutils]
-import winim/lean
 import feedcore/http
-import ../appinfo
+import ../[appinfo, uipost]
 
 type
   DlJob* = object
@@ -56,7 +55,7 @@ proc fetchOne(session: HttpSession, job: DlJob): DlResult =
     if resp.statusCode != 200: raise newException(IOError, "HTTP " & $resp.statusCode)
     if not isPdf(resp.body): raise newException(IOError, "not a PDF (publisher page or paywall)")
     createDir(parentDir(job.dest))
-    let part = job.dest & ".part" & $GetCurrentProcessId()
+    let part = job.dest & ".part" & $getCurrentProcessId()
     writeFile(part, resp.body)
     moveFile(part, job.dest)
     result.ok = true
@@ -73,14 +72,14 @@ proc workerMain(cfg: DlConfig) {.thread.} =
         if i > 0:                                   # be polite: pause between requests, but stay quick to stop
           var waited = 0
           while waited < cfg.pauseMs and not stopFlag.load():
-            Sleep(100)
+            sleep(100)
             waited += 100
         results.send(fetchOne(session, job))
-        discard PostMessageW(HWND(cfg.hwnd), UINT(cfg.msg), 0, 0)
+        postToWindow(cfg.hwnd, cfg.msg)
     except CatchableError as e:
       for job in cfg.jobs:                          # no session at all: every job of the batch fails
         results.send(DlResult(id: job.id, path: job.dest, error: e.msg.splitLines()[0]))
-      discard PostMessageW(HWND(cfg.hwnd), UINT(cfg.msg), 0, 0)
+      postToWindow(cfg.hwnd, cfg.msg)
     finally:
       if session != nil: closeSession(session)
       busy.store(false)

@@ -53,6 +53,8 @@ proc qpcMs(since: int64): float =
 
 proc invalidate*(viewport: Viewport) = discard InvalidateRect(viewport.hwnd, nil, FALSE)
 
+proc setTitle*(viewport: Viewport, title: string) = discard SetWindowTextW(viewport.hwnd, title)
+
 proc applyTheme*(viewport: Viewport, mode: ThemeMode) =
   ## Light or dark palette (auto: whatever Windows uses now), title bar and a repaint.
   viewport.themeMode = mode

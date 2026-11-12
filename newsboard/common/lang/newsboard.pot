@@ -12,418 +12,422 @@ msgstr ""
 "Content-Transfer-Encoding: 8bit\n"
 "Plural-Forms: nplurals=2; plural=(n != 1);\n"
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Automatic"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "(nothing learned yet)"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Advanced settings"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Analysis & behaviour"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Request a reason for each score"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid ""
 "Shown with the main story as “Why: …” and costs additional output tokens."
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Re-rate all stories"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Nothing to rate (or AI off / no key)."
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Re-rating started: {0} story."
 msgid_plural "Re-rating started: {0} stories."
 msgstr[0] ""
 msgstr[1] ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Uses the current settings and rates the newest stories again."
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Analysis"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Learned behaviour & history"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "More of this:"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Less of this:"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Clear click history"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Reset learned topics"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Click history cleared ({0} entry)."
 msgid_plural "Click history cleared ({0} entries)."
 msgstr[0] ""
 msgstr[1] ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Learned topics reset."
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Learned"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Colour scheme"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Dark"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Light"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid ""
 "New AI ratings appear in the new language; “Re-rate all stories” updates the existing ones."
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Main window"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Opacity"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid ""
 "How much of the desktop shows through the main window (100 % = opaque)."
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Appearance"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Main story & rows"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Main story at most (hours old)"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Main story stays at least (hours)"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Breaking score that replaces it"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Age penalty per hour (1/100 point)"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Rows below the main story"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim controller.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim controller.nim
 msgid "AI"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Do not rate stories older than (hours)"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Stories per request"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Teaser characters per story"
 msgstr ""
 
-#: advanceddialog_gtk.nim advanceddialog.nim
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
 msgid "Tuning"
 msgstr ""
 
-#: advanceddialog_gtk.nim dialogs_gtk.nim advanceddialog.nim settingsdialog.nim
+#: advanceddialog_gtk.nim dialogs_gtk.nim advanceddialog_qt.nim dialogs_qt.nim advanceddialog.nim settingsdialog.nim
 msgid "Cancel"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Settings"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Add"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid ""
 "Address of an RSS/Atom feed, checked when added. Changes to the list apply with OK."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Feed not added"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Not a valid http(s) address – or the feed is already in the list."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Feed found (“{0}”) – applies with OK."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Checking feed …"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Provider"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "URL"
 msgstr ""
 
-#: dialogs_gtk.nim
+#: dialogs_gtk.nim dialogs_qt.nim
 msgid "Show"
 msgstr ""
 
-#: dialogs_gtk.nim
+#: dialogs_gtk.nim dialogs_qt.nim
 msgid "Hide"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "API key"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Leave empty to use the environment variable OPENAI_API_KEY"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Model"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Interests"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid ""
 "e.g. energy transition, public transport. Matching stories are rated higher."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "0 = show all"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Minimum score"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Take my clicks into account"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Options"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Test connection"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "No API key given."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Testing …"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "New law on the energy transition passed"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Parliament passed a comprehensive package today."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Local club celebrates anniversary"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Connection OK – the model answers."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim dialogkit.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim dialogkit.nim
 msgid "Error: "
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "AI & rating"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Preferred categories"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid ""
 "one per line · always first, +1 score · the AI fills the free tab places (at most 8)"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Show less often"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "one per line · the opposite: -1 score"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Exclude"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid ""
 "one per line · category or keyword in the title (e.g. Sport, Football): hidden, not sent to the AI"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Categories"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Use the local FeedDaemon"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Connect to an external FeedDaemon"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Ignore certificate errors (self-signed https)"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "A local FeedDaemon was found."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "No local FeedDaemon found."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Search again"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid ""
 "The daemon fetches the feeds for all programs; the board only reads the result."
 msgstr ""
 
-#: dialogs_gtk.nim messagedialogs_gtk.nim messagedialog.nim settingsdialog.nim
+#: dialogs_gtk.nim messagedialogs_gtk.nim dialogs_qt.nim messagedialogs_qt.nim messagedialog.nim settingsdialog.nim
 msgid "Address"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid ""
 "e.g. http://server:8765 – over the internet use https or a VPN/SSH tunnel."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Request access…"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Token"
 msgstr ""
 
-#: dialogs_gtk.nim
+#: dialogs_gtk.nim dialogs_qt.nim
 msgid ""
 "“Request access…” asks the server; allow it there in feeddaemonctl. Or create one with: feeddaemon token create newsboard"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Enter the address of the external FeedDaemon."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Connection failed: {0}"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid ""
 "Code {0}: allow this request on the server (feeddaemonctl). Waiting …"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Access granted. Click OK to save."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "The request was denied on the server."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "The request expired. Ask again."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Connection ok."
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "FeedDaemon"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "Advanced settings…"
 msgstr ""
 
-#: dialogs_gtk.nim settingsdialog.nim
+#: dialogs_gtk.nim dialogs_qt.nim settingsdialog.nim
 msgid "At least one valid feed is needed (tab “Feeds”)."
 msgstr ""
 
-#: messagedialogs_gtk.nim debugdialog.nim
+#: messagedialogs_gtk.nim messagedialogs_qt.nim debugdialog.nim
 msgid "Close"
 msgstr ""
 
-#: app.nim
+#: advanceddialog_qt.nim
+msgid "Automatic follows the desktop: light or dark, and its accent colour."
+msgstr ""
+
+#: app_qt.nim app.nim
 msgid "Open"
 msgstr ""
 
-#: app.nim boardview.nim
+#: app_qt.nim app.nim boardview.nim
 msgid "Quit"
 msgstr ""
 
