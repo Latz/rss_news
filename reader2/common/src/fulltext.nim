@@ -222,10 +222,38 @@ proc withoutSizeSuffix(stem: string): string =
   if at == widthEnd or at == 0 or stem[at - 1] != '-': return stem
   stem[0 ..< at - 1]
 
+proc wixMedia*(url: string): string =
+  ## A Wix picture without its transform (`/v1/fit/w_1000,…/file.png`, `/v1/fill/w_980,…/name.jpg`): the original
+  ## `…/media/<id>`; "" for any other address.
+  const Marker = "wixstatic.com/media/"
+  let start = url.find(Marker)
+  if start < 0: return ""
+  let idEnd = url.find({'/', '?', '#'}, start + Marker.len)
+  if idEnd < 0: url else: url[0 ..< idEnd]
+
+proc wixSharp(url: string): string =
+  ## Wix pages carry a blurred 147 px placeholder (`/v1/fill/w_147,h_98,…,blur_2,…/name`) in `src` and load the real
+  ## picture by script: the same picture at 1200 px, same proportions, no blur.
+  # shortcut: only Wix; other lazy loaders keep their placeholder, add them when a page needs it
+  result = url
+  const Fill = "/v1/fill/w_"
+  let start = url.find(Fill)
+  if wixMedia(url).len == 0 or start < 0: return
+  let nameStart = url.find('/', start + Fill.len)
+  if nameStart < 0 or "blur_" notin url[start ..< nameStart]: return
+  let sizes = url[start + Fill.len ..< nameStart].split(',')
+  if sizes.len < 2 or not sizes[1].startsWith("h_"): return
+  try:
+    let (w, h) = (parseInt(sizes[0]), parseInt(sizes[1][2 .. ^1]))
+    if w > 0 and h > 0: result = url[0 ..< start] & "/v1/fill/w_1200,h_" & $(1200 * h div w) & ",al_c,q_85" & url[nameStart .. ^1]
+  except ValueError: discard
+
 proc imageKey(url: string): string =
   ## One picture in several sizes: the query (`?width=1200` / `?w=800`) and a size suffix in the file name
   ## (`-1152x648`) are not part of its identity -- but only for a path that names an image file; other addresses
-  ## (`img.php?id=7`) stay whole.
+  ## (`img.php?id=7`) stay whole. A Wix picture is its media id, whatever the transform.
+  let wix = wixMedia(url)
+  if wix.len > 0: return wix
   let cut = url.find({'?', '#'})
   let path = if cut < 0: url else: url[0 ..< cut]
   let lower = path.toLowerAscii()
@@ -253,7 +281,7 @@ proc addImgTags(html, lower, baseUrl: string, into: var seq[string]) =
     if attrValue(tag, lowerTag, "width") in ["0", "1"] or attrValue(tag, lowerTag, "height") in ["0", "1"]: continue
     var url = absoluteImage(baseUrl, attrValue(tag, lowerTag, "src"))
     if url.len == 0: url = absoluteImage(baseUrl, attrValue(tag, lowerTag, "data-src"))
-    into.addImage url
+    into.addImage wixSharp(url)
 
 proc keepFigureImages(html, lower: var string) =
   ## A `<figure>` is dropped like the other non-text parts, but its pictures stay in place (the caption goes).
@@ -465,6 +493,13 @@ proc cachedText*(db: PDb, storyId: int64): tuple[found: bool, text: string] =
   defer: finalize(st)
   st.bindInt(1, storyId)
   if st.step(): (true, st.colText(0)) else: (false, "")
+
+proc forgetText*(db: PDb, storyId: int64) =
+  ## Drops a story's cached page (text, pictures, links): it is loaded again when shown.
+  let st = db.prepare("DELETE FROM fulltext WHERE story_id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, storyId)
+  discard st.step()
 
 proc cachedImages*(db: PDb, storyId: int64): tuple[known: bool, urls: seq[string]] =
   ## known = false: the page was not loaded since pictures are collected.

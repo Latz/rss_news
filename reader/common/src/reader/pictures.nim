@@ -2,9 +2,8 @@
 ## caches and decodes them on its threads; here the decoded pixels of the stories around the selection and their
 ## Direct2D bitmaps (made on first draw, dropped with their story or a new render target).
 import std/[tables, sets]
-import ../../../../reader2/Windows/src/reader2/imageloader
-from glassui/imguilite import Pixels
-import ../../../../SignalGrid/Windows/src/gfx
+import reader2/imageloader
+import gfx
 import win, state
 
 const

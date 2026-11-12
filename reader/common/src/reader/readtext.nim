@@ -1,10 +1,10 @@
 ## The READ pane's content: the selected story, its full text from the text loader, the wrapped lines.
 import std/[strutils, times, sets, math, tables]
-from std/unicode import runeLen, runes, toUTF8
+from std/unicode import runeLen, runes, toUTF8, toRunes, `$`
 from feedcore/htmlsanitize import cutUtf8
 import queries, fulltext
-import ../../../../reader2/Windows/src/reader2/textloader
-import ../../../../SignalGrid/Windows/src/gfx
+import reader2/textloader
+import gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win
 import state, model, pictures
@@ -25,7 +25,7 @@ proc queuePage*(storyIndex, priority: int) =
     return
   if cachedPage(id).found: return
   let storyContent = database.storyBody(id)
-  if storyContent.url.len == 0 or not wantsPage(storyContent.text): return
+  if storyContent.url.len == 0 or not wantsPage(storyContent.text, viewOf(view[storyIndex].feedId)): return
   if storyIndex != selectedStoryIndex and storyContent.text.len >= FeedFullChars: return   # long feed text: its page (for the paragraphs) only once selected
   requested.incl id
   queueText(hwnd, id, storyContent.url, priority)
@@ -45,7 +45,7 @@ proc syncRead*() =
   let cached = cachedPage(readFor)
   full = cached.text
   loadedPageLinks = cached.links
-  loading = not cached.found and body.url.len > 0 and wantsPage(body.text)
+  loading = not cached.found and body.url.len > 0 and wantsPage(body.text, viewOf(readRow.feedId))
   for offset in 0 .. Prefetch: queuePage(selectedStoryIndex + offset, ReadingPriority + offset)
   beginPictures()
   leadPicture = database.storyImageUrl(readFor)
@@ -67,10 +67,16 @@ proc collectTexts*() =
       loading = false
       if done.error.len > 0: statusMessage = "full text: " & done.error
 
-proc pageShown(): bool = wantsPage(body.text) and preferPage(body.text, full)
+proc pageShown(): bool =
+  let readView = viewOf(readRow.feedId)
+  case readView
+  of rvFeed: false
+  of rvText, rvStory: full.len > 0
+  else: wantsPage(body.text, readView) and preferPage(body.text, full)
 
 proc readContent*(): string =
-  ## The longer of feed and page text; the feed's alone when it is complete or page text is off.
+  ## Feed: the feed text. Text / Story: the page text (the feed's while there is none). Auto: the longer of both,
+  ## the feed's alone when it is complete.
   if pageShown(): full else: body.text
 
 proc numberLinks(content: string): string =
@@ -197,6 +203,24 @@ proc wrapStyled*(text: string, cols: int): seq[string] =
       if character in StyleMarks: depth.applyMark(character)
   if width > 0 or result.len == 0: result.add line
 
+proc lineCells*(line: RLine): string =
+  ## A READ line as its cells show it: without style marks, a label padded to KeyCols.
+  if line.key.len > 0: line.key.alignLeft(KeyCols) & line.text else: plainText(line.text)
+
+proc markedText*(): string =
+  ## The text marked in READ; the wrapped lines of a paragraph joined again with a space.
+  let (first, last) = (min(markFrom, markTo), max(markFrom, markTo))
+  if first == last: return ""
+  for row in max(0, first.row) .. min(readWrapped.high, last.row):
+    let cells = lineCells(readWrapped[row]).toRunes
+    var piece = $cells[min(cells.len, (if row == first.row: first.col else: 0)) ..< min(cells.len, (if row == last.row: last.col else: cells.len))]
+    if row > first.row:
+      if readWrapped[row].joins:
+        result.add ' '
+        piece = piece.strip(trailing = false)   # the list indent
+      else: result.add '\n'
+    result.add piece
+
 proc styledText*(x, y: float32, line: string, color: Color, bold = false) =
   ## text() for a line with style marks: bold, italic, underlined, struck, code and link runs (monospace: a run starts
   ## at its column).
@@ -226,6 +250,8 @@ proc pictureKey*(url: string): string =
   ## A picture's address without query, extension and the last "-part" of its file name: the size or crop variants
   ## of one picture ("…-4ef.jpg" / "…-47a.jpg", "…-1024x683.jpg") get the same key.
   # shortcut: "photo-1.jpg" and "photo-2.jpg" count as one picture too; only used to drop a lead picture the text repeats
+  let wix = wixMedia(url)
+  if wix.len > 0: return wix
   let path = url.split({'?', '#'})[0]
   let slash = path.rfind('/')
   let dot = path.rfind('.')
@@ -257,8 +283,13 @@ proc pushPicture(url: string, cols: int) =
 
 proc buildReadLines*(cols: int) =
   readWrapped.setLen 0
+  markTo = markFrom   # the rows move: the mark goes
   proc push(key, value: string, lineColor: Color, bold = false) = readWrapped.add RLine(key: key, text: value, color: lineColor, bold: bold)
-  let showPictures = picturesOn(readRow.feedId)
+  let readView = viewOf(readRow.feedId)
+  let showPictures = case readView
+                     of rvStory: true
+                     of rvText: false
+                     else: picturesOn(readRow.feedId)
   for line in wrap(body.title, cols):
     push("", line, colorBright, true)
     readWrapped[^1].isTitle = true
@@ -271,7 +302,7 @@ proc buildReadLines*(cols: int) =
   let words = plainText(content).splitWhitespace().len
   push("READ", $max(words div 220, 1) & " min  ·  " & $words & " words", colorDim)
   if loading: push("", "loading full text ...", colorHot)
-  elif wantsPage(body.text) and full.len == 0 and body.url.len > 0:
+  elif wantsPage(body.text, readView) and full.len == 0 and body.url.len > 0:
     push("", "no full text found, feed text below (o opens the page)", colorDimmer)
   push("", "", colorText)
   if showPictures and leadPicture.len > 0 and not textHasPicture(content, leadPicture): pushPicture(leadPicture, cols)
@@ -299,6 +330,7 @@ proc buildReadLines*(cols: int) =
     var first = true
     for line in wrapStyled(paragraphText, max(10, cols - hang)):   # continuation lines indented under the item's text
       push("", (if first: line else: spaces(hang) & line), color)
+      readWrapped[^1].joins = not first
       first = false
     push("", "", colorText)
     lastItem = hang > 0

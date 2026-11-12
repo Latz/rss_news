@@ -223,7 +223,7 @@ suite "smoke":
           VK_TAB.int, VK_TAB.int, VK_RIGHT.int, VK_LEFT.int, VK_SPACE.int, VK_RETURN.int, VK_ESCAPE.int, VK_F1.int,
           VK_ESCAPE.int)
     for cmd in [":add\r", ":add notaurl\r", ":folder\r", ":import\r", ":import C:\\no\\such\\file.opml\r",
-                ":fulltext maybe\r", ":font Nonexistent 20\r", ":font 99\r", ":nonsense\r", ":del\r", "\x1B"]:
+                ":view maybe\r", ":font Nonexistent 20\r", ":font 99\r", ":nonsense\r", ":del\r", "\x1B"]:
       post(app.h, cmd)
     post(app.h, "+".repeat(40))                  # both font limits
     post(app.h, "-".repeat(40))

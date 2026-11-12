@@ -1,15 +1,17 @@
 ## reader's settings as settings.json next to the database, e.g.
-##   {"font": "Cascadia Mono", "fontSize": 13, "pageText": true, "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false, "fetchWorkers": 16, "blindSearch": "standard", "theme": "blue-dark", "lastSource": "feed:12"}
+##   {"font": "Cascadia Mono", "fontSize": 13, "readView": "auto", "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false, "fetchWorkers": 16, "blindSearch": "standard", "theme": "blue-dark", "lastSource": "feed:12"}
 ## Keys this program does not know survive a save. The daemon token is stored DPAPI-encrypted for the Windows user (as
 ## before). A settings.txt from earlier versions is read once when there is no settings.json yet.
 import std/[json, os, strutils, tables]
 import feedbackend
 import winsys
-import ../../../../reader2/Windows/src/reader2/settings
+import reader2/settings
 import ../../../common/src/feedsfile   # writeFileAtomic
+from theme import AutoTheme
 
 const
-  DefaultFont* = "Cascadia Mono"
+  DefaultFont* = when defined(windows): "Cascadia Mono" else: "Monospace"   # Linux: fontconfig's monospace alias
+  DefaultTheme* = when defined(windows): Themes[0] else: AutoTheme          # Linux: follows the desktop (portal)
   DefaultPt* = 13
   FontSizes* = 8 .. 40
   FetchWorkers* = 1 .. 16        # parallel fetch threads (feedcore caps at 16)
@@ -17,7 +19,7 @@ const
 type Prefs* = object
   font*: string
   fontPt*: int
-  pageText*: bool
+  readView*: string              # READ's default view: one of ReadViews
   wrapHeadlines*: bool
   feedBars*: bool                # 24-hour bars next to each feed in SOURCES
   rankFeeds*: bool               # feeds used often (clicks, reading time) move up in their folder
@@ -33,7 +35,7 @@ type Prefs* = object
   collapsed*: seq[int64]         # folder ids closed in SOURCES
   daemon*: DaemonSettings
 
-proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, pageText: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", theme: Themes[0], lastSource: "all")
+proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", theme: DefaultTheme, lastSource: "all")
 
 proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
@@ -45,7 +47,8 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.kind != JObject: return
   if root.isKind("font", {JString}) and root["font"].getStr.strip().len > 0: result.font = root["font"].getStr.strip()
   if root.isKind("fontSize", {JInt, JFloat}): result.fontPt = clamp(root["fontSize"].getInt, FontSizes.a, FontSizes.b)
-  if root.isKind("pageText", {JBool}): result.pageText = root["pageText"].getBool
+  if root.isKind("pageText", {JBool}) and not root["pageText"].getBool: result.readView = "feed"   # before readView: page text off
+  if root.isKind("readView", {JString}) and root["readView"].getStr in ReadViews: result.readView = root["readView"].getStr
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
   if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
   if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
@@ -55,7 +58,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
   if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
   if root.isKind("blindSearch", {JString}) and root["blindSearch"].getStr in BlindSearches: result.blindSearch = root["blindSearch"].getStr
-  if root.isKind("theme", {JString}) and root["theme"].getStr in Themes: result.theme = root["theme"].getStr
+  if root.isKind("theme", {JString}) and (root["theme"].getStr in Themes or root["theme"].getStr == AutoTheme): result.theme = root["theme"].getStr
   if root.isKind("sort", {JString}): result.sort = root["sort"].getStr
   if root.isKind("lastSource", {JString}): result.lastSource = root["lastSource"].getStr
   if root.isKind("collapsed", {JArray}):
@@ -72,7 +75,8 @@ proc fromJson*(root: JsonNode): Prefs =
 proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["font"] = %prefs.font
   root["fontSize"] = %prefs.fontPt
-  root["pageText"] = %prefs.pageText
+  if root.hasKey("pageText"): root.delete("pageText")   # replaced by readView
+  root["readView"] = %prefs.readView
   root["wrapHeadlines"] = %prefs.wrapHeadlines
   root["feedBars"] = %prefs.feedBars
   root["rankFeeds"] = %prefs.rankFeeds
@@ -128,6 +132,6 @@ proc readPrefs*(path, legacyDir: string): tuple[prefs: Prefs, text: string] =
   result.prefs.font = old.getOrDefault("font", DefaultFont)
   try: result.prefs.fontPt = clamp(parseInt(old.getOrDefault("fontSize", $DefaultPt)), FontSizes.a, FontSizes.b)
   except ValueError: discard
-  result.prefs.pageText = old.getOrDefault("pageText", "1") != "0"
+  if old.getOrDefault("pageText", "1") == "0": result.prefs.readView = "feed"
   result.prefs.daemon = loadDaemonSettings(legacyDir)
   result.text = writePrefs(path, result.prefs)

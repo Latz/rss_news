@@ -2,7 +2,7 @@
 ## `nim c -r -d:release tests/bench_mem.nim [feeds]`
 import std/[os, strutils]
 import winim/lean
-include ../src/reader/app
+include ../../common/src/reader/app
 import queries, fulltext
 
 type MemCounters = object

@@ -1,13 +1,15 @@
 ## The `:` commands.
-import std/[strutils, times, tables]
+import std/[strutils, times, tables, sets]
 import feedcore/[fetcher, feedrules]
 import feedseeker
 import feedlink
 import store, queries, opml
-import ../../../../reader2/Windows/src/reader2/daemonfeed
-from ../../../../reader2/Windows/src/reader2/settings import Themes
-import ../../../../SignalGrid/Windows/src/gfx
+from fulltext import forgetText
+import reader2/daemonfeed
+from reader2/settings import Themes
+import gfx
 import win, cmdline, feedmenu
+from theme import AutoTheme
 import state, model, fetching, undo, pictures
 
 proc selectedFolder*(): int64 =
@@ -303,6 +305,30 @@ proc togglePictures*() =
   if feedId == 0: statusMessage = "select a feed or a story first"
   else: setPictures(feedId, not feedPictures(feedId))
 
+proc setView*(feedId: int64, readView: ReadView) =
+  ## What READ shows of the feed's stories; kept in the store and in feeds.json.
+  var title = ""
+  for feed in feedList:
+    if feed.id == feedId: title = feed.title
+  if title.len == 0: return
+  database.setFeedView(feedId, readView)
+  reloadCounts()
+  writeFeedsFile()
+  readFor = 0   # shown again in the new view
+  statusMessage = "view " & $readView & " for " & title
+
+proc setViewCmd*(readView: ReadView) =
+  ## The view of the feed `i` would switch (picturesFeed).
+  let feedId = picturesFeed()
+  if feedId == 0: statusMessage = "select a feed or a story first"
+  else: setView(feedId, readView)
+
+proc cycleView*() =
+  ## `v`: Auto -> Feed -> Text -> Story -> Auto for the feed.
+  let feedId = picturesFeed()
+  if feedId == 0: statusMessage = "select a feed or a story first"
+  else: setView(feedId, if viewOf(feedId) == rvStory: rvAuto else: succ(viewOf(feedId)))
+
 proc setPicturesAll*(on: bool) =
   ## Pictures for every feed, over the setting per feed, which stays: off again, the feeds switched on before keep theirs.
   imagesAll = on
@@ -339,20 +365,39 @@ proc runCmd*(line: string) =
       statusMessage = "folder added: " & args.join(" ")
   of "import": importCmd(args)
   of "font": fontCmd(args)
-  of "fulltext":
-    let switchValue = if args.len > 0: onOff(args[0]) else: -1
-    if switchValue < 0: statusMessage = "full text from the page: " & (if pageText: "on" else: "off") & "  (:fulltext on|off)"
+  of "view":
+    let isDefault = args.len > 0 and args[0].toLowerAscii == "default"
+    let rest = if isDefault: args[1 .. ^1] else: args
+    let wanted = if rest.len > 0: parseEnum[ReadView](rest[0].toLowerAscii, rvDefault) else: rvDefault
+    if rest.len > 0 and wanted == rvDefault:
+      statusMessage = "unknown view: " & rest[0] & "  (auto | feed | text | story)"
+    elif isDefault:
+      if rest.len == 0: statusMessage = "default view: " & $defaultView & "  (:view default auto|feed|text|story)"
+      else:
+        defaultView = wanted
+        savePrefs()
+        readFor = 0
+        statusMessage = "default view " & $defaultView
+    elif rest.len == 0:
+      let feedId = picturesFeed()
+      statusMessage = (if feedId == 0: "default view: " & $defaultView else: "view: " & $viewOf(feedId)) &
+                      "  (:view auto|feed|text|story, :view default <view>)"
+    else: setViewCmd(wanted)
+  of "reload":   # developer command, not in the help: forget the selected story's cached page, it is loaded again
+    if selectedStoryIndex notin 0 ..< view.len: statusMessage = "select a story first"
+    elif viewOf(view[selectedStoryIndex].feedId) == rvFeed: statusMessage = "the feed's view is Feed: no page"
     else:
-      pageText = switchValue == 1
-      savePrefs()
-      readFor = 0                      # shown again with the new rule
-      statusMessage = "full text from the page " & (if pageText: "on" else: "off")
+      let id = view[selectedStoryIndex].id
+      database.forgetText(id)
+      requested.excl id
+      readFor = 0
+      statusMessage = "reloading page"
   of "theme":
-    if args.len == 0: statusMessage = "theme: " & themeName & "  (:theme " & Themes.join(" | ") & ")"
+    if args.len == 0: statusMessage = "theme: " & themeName & "  (:theme " & Themes.join(" | ") & " | " & AutoTheme & ")"
     elif setTheme(args[0]):
       savePrefs()
       statusMessage = "theme " & themeName
-    else: statusMessage = "unknown theme: " & args[0] & "  (" & Themes.join(" | ") & ")"
+    else: statusMessage = "unknown theme: " & args[0] & "  (" & Themes.join(" | ") & " | " & AutoTheme & ")"
   of "read": markViewRead()
   of "refresh": refreshNow()
   of "settings": openSettings()

@@ -2,6 +2,7 @@
 import std/[strutils, math]
 import winim/lean
 import winim/shell
+from winsys import systemUsesDark
 
 type Key* = enum   ## the non-character keys the application reacts to
   kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kF1, kF2, kF5, kF11, kDelete, kLeft, kRight, kSpace, kLetter
@@ -74,6 +75,10 @@ proc showIconFrame(frame: int) =
 
 proc nextIconFrame*() = showIconFrame((iconFrame + 1) mod IconFrames)   ## the colours turn one step (IconTimer)
 proc resetIcon*() = showIconFrame(0)
+proc unreadChanged*(count: int) = discard   ## the taskbar badge of the Linux version; Windows shows none
+proc fetchProgress*(fraction: float) = discard   ## the taskbar bar of the Linux version (< 0: none); Windows turns the icon
+proc systemTheme*(): string =   ## the palette of theme "auto": light / dark as Windows is set
+  if systemUsesDark(): "blue-dark" else: "blue-light"
 proc ctrlDown*(): bool = (GetKeyState(VK_CONTROL) and 0x8000) != 0
 proc askYesNo*(question: string): bool = MessageBoxW(hwnd, newWideCString(question), newWideCString("reader"), MB_YESNO or MB_ICONQUESTION) == IDYES
 

@@ -10,10 +10,12 @@ nimble test           # ../common/tests and tests
 reader.exe --import-opml feeds.opml
 ```
 
-Code: `src/reader.nim` (window procedure, start-up), `src/reader/app.nim` (state, drawing, keys, commands),
-`src/reader/cmdline.nim` (counts, `gg`, command parsing; tested), `src/reader/win.nim` (Win32 helpers). Reused by
-import: SignalGrid's `gfx.nim` (Direct2D), reader2's `textloader`, `daemonfeed`, `settings`, `settingsdlg` and
-`fulltext` / `grid`.
+Code: `src/reader.nim` (window procedure, start-up) and the Windows modules `src/reader/win.nim` (Win32 helpers),
+`feedmenu.nim`, `logwin.nim`. The program itself is platform-neutral and shared with `../Wayland`:
+`../common/src/reader/app.nim` (state, drawing, keys, commands), `cmdline.nim` (counts, `gg`, command parsing; tested)
+and the rest of that folder; they import `win`, `gfx`, `feedmenu`, `logwin` and `reader2/...` by name, `src/reader.nim.cfg`
+puts the Windows ones on the path. Reused by import: SignalGrid's `gfx.nim` (Direct2D), reader2's `textloader`,
+`imageloader`, `daemonfeed`, `settings`, `settingsdlg` and `fulltext` / `grid`.
 
 ## Layout
 
@@ -42,7 +44,7 @@ other source) does not.
 (marks read), `m` / `Space` toggle read, `M` mark the view read, `s` star, `S` starred view, `u` unread only,
 `a f t` sort by age / source / title (again = reverse), `w` back to time order, `y` copy link, `p` READ pane on/off,
 `r` refresh, `+ -` / `Ctrl+wheel` font size, `/` full-text search (FTS5, live; Esc clears), `:` command, `?` help,
-`,` settings window. With READ focused: `j k` line, `Space` / `b` page (`Space` at the end: next unread), `gg G` start / end.
+`,` settings window. With READ focused: `j k` line, `Space` / `b` page (`Space` at the end: next unread), `gg G` start / end. Dragging the mouse in READ marks text, `Ctrl-c` (READ focused) copies it.
 Windows keys: `F5` refresh, `Ctrl-c` copy link, `Ctrl-0` default font size, `Alt-1 2 3` focus SOURCES / STORIES / READ,
 `Backspace` back to the source shown before (again: forth), `F11` mouse mode; in SOURCES `Home End` first / last feed,
 `F2` rename (`:ren`), `Del` delete (asks).
@@ -67,7 +69,7 @@ Refresh at start and every 15 minutes. Like the other programs reader uses the f
 `%APPDATA%eadereader.db` (feeds, stories, full-text cache), `feedstate.json` (HTTP/backoff state per feed),
 `feeds.db` (the local daemon's deliveries), and two files that are kept in step with the running program:
 
-- `settings.json`: `font`, `fontSize`, `pageText`, `theme`, `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken`
+- `settings.json`: `font`, `fontSize`, `pageText`, `theme` (also `auto`: light / dark as Windows is set), `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken`
   (DPAPI-encrypted), `daemonInsecure`, `imagesAll` (pictures for every feed), `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths
   `:add` tries on a site whose pages name no feed). Unknown keys survive. A `settings.txt` of an earlier version is taken over once.
 - `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"], "images": true}]}` (`images`: pictures in READ, missing = off).

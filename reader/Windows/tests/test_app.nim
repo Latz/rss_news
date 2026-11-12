@@ -4,9 +4,9 @@
 import std/[os, strutils, sequtils, json, sets, algorithm]
 import unittest2
 import winim/lean
-include ../src/reader/app
+include ../../common/src/reader/app
 import queries, fulltext
-import ../src/reader/[cmdline, readtext]
+import ../../common/src/reader/[cmdline, readtext]
 import feedseeker
 from glassui/imguilite import Pixels
 import ../../../reader2/Windows/src/reader2/settings
@@ -26,7 +26,7 @@ for (feed, title) in [(feedA, "apple pie"), (feedA, "banana split"), (feedA, "ch
 testDb.ensureCache()   # as main() does
 hwnd = CreateWindowEx(0, "STATIC", "test", 0, 0, 0, 10, 10, 0, 0, 0, nil)   # hidden; invalidate() and timers need a handle
 appInit(testDb, dir, dir / "feedstate.json")
-pageText = false
+defaultView = rvFeed
 
 proc reset() =
   testDb.exec("UPDATE story SET read = 0, starred = 0")
@@ -282,8 +282,8 @@ suite "app: reading state":
 
   test "links of the page text are numbered; <N>o for a link without address only says so":
     syncRead()
-    let was = pageText
-    pageText = true
+    let was = defaultView
+    defaultView = rvAuto
     full = "A " & LinkOn & "alpha" & LinkOff & " and " & LinkOn & "mail" & LinkOff & " and more words here"
     loadedPageLinks = @["https://a.example/", ""]
     buildReadLines(60)
@@ -315,7 +315,31 @@ suite "app: reading state":
     check linkAt(first + 2, 10) == 0                      # " end"
     full = ""
     loadedPageLinks = @[]
-    pageText = was
+    defaultView = was
+
+  test "dragging in READ marks text, Ctrl-c copies it with the paragraph's lines joined":
+    syncRead()
+    let was = defaultView
+    defaultView = rvAuto
+    full = "one two three four five six"
+    buildReadLines(12)
+    let first = readWrapped.mapIt(plainText(it.text)).find("one two")
+    check first >= 0 and readWrapped[first + 1].joins
+    layoutReadX = 100; layoutTopY = 0; layoutReadRows = 20; readFirstVisibleLine = 0
+    proc gapX(col: int): float32 = layoutReadX + 1 + cw + float32(col) * cw + 1
+    proc rowY(row: int): float32 = layoutTopY + rh * 1.5 + float32(row) * rh + 1
+    appClick(gapX(4), rowY(first), false)
+    check dragging == 6 and focus == pRead
+    appMouseMove(gapX(5), rowY(first + 1))
+    appMouseUp()
+    check markedText() == "two three"
+    check ctrlLetter('C') and statusMessage == "text copied" and fromClipboard() == "two three"
+    appClick(gapX(2), rowY(first), false)                 # a click without dragging: no mark, Ctrl-c copies the link
+    appMouseUp()
+    check markedText() == ""
+    layoutReadRows = 0
+    full = ""
+    defaultView = was
 
   test "the READ text is wrapped with its header lines":
     syncRead()
@@ -512,12 +536,65 @@ suite "app: commands":
     keys ":stats nope"; appChar(13)
     check statusMessage == "no feed named nope"
 
-  test ":fulltext reports and switches the page text":
-    keys ":fulltext"; appChar(13)
-    check "off" in statusMessage
-    keys ":fulltext on"; appChar(13)
-    check pageText and "on" in statusMessage
-    pageText = false
+  test ":view default reports and sets the default view, unknown names are refused":
+    keys ":view default"; appChar(13)
+    check "default view: feed" in statusMessage
+    keys ":view default story"; appChar(13)
+    check defaultView == rvStory and parseJson(readFile(prefsPath))["readView"].getStr == "story"
+    keys ":view default nope"; appChar(13)
+    check "unknown view" in statusMessage and defaultView == rvStory
+    defaultView = rvFeed
+    savePrefs()
+
+  test "v and :view set the story's feed's view, kept in the store and feeds.json; v goes round":
+    selectedStoryIndex = 0
+    let feedId = view[0].feedId
+    check viewOf(feedId) == rvFeed                       # its own is unset: the default
+    keys ":view text"; appChar(13)
+    check viewOf(feedId) == rvText and "view text" in statusMessage
+    check database.feedInfos().filterIt(it.id == feedId)[0].view == rvText
+    check "\"view\": \"text\"" in readFile(feedsPath)
+    keys "v"; check viewOf(feedId) == rvStory
+    keys "v"; check viewOf(feedId) == rvAuto
+    keys "v"; check viewOf(feedId) == rvFeed
+    pressButton('v'); check viewOf(feedId) == rvText      # the View button goes round like v
+    keys ":view nope"; appChar(13)
+    check "unknown view" in statusMessage and viewOf(feedId) == rvText
+    database.setFeedView(feedId, rvDefault); reloadCounts(); writeFeedsFile()
+
+  test "the views: Feed never loads the page, Text shows the page without pictures, Story with them":
+    let longFeed = "x".repeat(FeedFullChars) & "\nmore"
+    check not wantsPage("short", rvFeed) and wantsPage(longFeed, rvText) and wantsPage(longFeed, rvStory)
+    check wantsPage("short", rvAuto) and not wantsPage(longFeed, rvAuto)
+    selectedStoryIndex = 0
+    syncRead()
+    let feedId = readRow.feedId
+    const picture = "https://p.example/a.jpg"
+    decoded[picture] = Pixels(width: 100, height: 50)
+    full = "page words here\n" & ImageMarker & picture & "\nmore page words"
+    proc shown(readView: ReadView): tuple[page, picture: bool] =
+      database.setFeedView(feedId, readView); reloadCounts()
+      buildReadLines(60)
+      (readContent() == full, readWrapped.anyIt(it.picture == picture))
+    check shown(rvFeed) == (false, false)                # picturesOn is off for the feed
+    check shown(rvText) == (true, false)
+    check shown(rvStory) == (true, true)
+    full = ""
+    check shown(rvText).page == false                    # no page (e.g. HTTP 403): the feed text
+    decoded.del picture
+    database.setFeedView(feedId, rvDefault); reloadCounts()
+
+  test ":reload (developer command) forgets the selected story's cached page; not in view Feed":
+    selectedStoryIndex = 0
+    check view.len > 0
+    keys ":reload"; appChar(13)
+    check "no page" in statusMessage
+    defaultView = rvAuto
+    let id = view[0].id
+    database.storeText(id, "cached")
+    keys ":reload"; appChar(13)
+    check statusMessage == "reloading page" and not database.cachedText(id).found and readFor == 0
+    defaultView = rvFeed
 
   test ":del asks first, any other key keeps the feed, y deletes it with its stories":
     var feedRow = -1
@@ -619,7 +696,7 @@ suite "app: settings.json and feeds.json":
   test "both files exist after start: feeds from the store, settings with their defaults":
     check fileExists(feedsPath) and fileExists(prefsPath)
     check parseJson(readFile(feedsPath))["feeds"].len == baseFeeds
-    check parseJson(readFile(prefsPath))["pageText"].kind == JBool
+    check parseJson(readFile(prefsPath))["readView"].kind == JString
 
   test "an edited feeds.json adds a feed in a new folder, and the lists follow":
     reset()
@@ -656,21 +733,21 @@ suite "app: settings.json and feeds.json":
     restoreFeeds()                                       # the file says no Zed: it goes again
     check nav.allIt(it.label != "Zed")
 
-  test "settings.json: page text follows the file, a broken file is ignored":
+  test "settings.json: the default view follows the file, a broken file is ignored":
     reset()
-    check pageText == false                              # set at the top of this file
+    check defaultView == rvFeed                          # set at the top of this file
     var root = parseJson(readFile(prefsPath))
-    root["pageText"] = %true
+    root["readView"] = %"text"
     writeFile(prefsPath, root.pretty())
     readFor = 5
     reloadPrefsFile()
-    check pageText and readFor == 0
+    check defaultView == rvText and readFor == 0
     writeFile(prefsPath, "{ nope")
     reloadPrefsFile()
-    check pageText and "not valid JSON" in statusMessage
-    pageText = false
+    check defaultView == rvText and "not valid JSON" in statusMessage
+    defaultView = rvFeed
     savePrefs()                                          # the app writes the file again, the typo copy stays
-    check parseJson(readFile(prefsPath))["pageText"].getBool == false and fileExists(prefsPath & ".bad")
+    check parseJson(readFile(prefsPath))["readView"].getStr == "feed" and fileExists(prefsPath & ".bad")
 
   test "settings.json: our own save is not read back as a change":
     reset()
@@ -1319,6 +1396,9 @@ suite "app: pictures":
     check readWrapped.countIt(it.picture.len > 0) == 1 and readWrapped.anyIt(it.picture == variant)
     check pictureKey("https://x.invalid/a/photo-1024x683.jpg") == pictureKey("https://x.invalid/a/photo.jpg?x=1") and
           pictureKey("https://x.invalid/a/photo.jpg") != pictureKey("https://x.invalid/b/photo.jpg")
+    let wix = "https://static.wixstatic.com/media/1815be_aa~mv2.jpg"
+    check pictureKey(wix & "/v1/fit/w_1000,h_1000,al_c,q_80/file.png") == pictureKey(wix & "/v1/fill/w_980,h_641,al_c/1815be_aa~mv2.jpg") and
+          pictureKey(wix & "/v1/fit/w_1000/file.png") != pictureKey(wix.replace("_aa", "_bb") & "/v1/fit/w_1000/file.png")
     setPictures(readRow.feedId, false)
     decoded.clear(); leadPicture = ""
     (cw, rh) = (oldCw, oldRh)

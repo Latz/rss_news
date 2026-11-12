@@ -2,8 +2,8 @@
 ## and the small helpers on them (ages, colours, settings.json and feeds.json).
 import std/[times, sets, math, strutils, sequtils, tables]
 import store, queries, grid, feedsfile
-import ../../../../reader2/Windows/src/reader2/settings
-import ../../../../SignalGrid/Windows/src/gfx
+import reader2/settings
+import gfx
 import cmdline, prefs, theme, win
 from feedseeker import FoundFeed
 
@@ -53,6 +53,7 @@ type
     isTitle*: bool                # a line of the story title: clicking it opens the story in the browser
     picture*: string              # a picture starts on this line (its address); blank lines below keep its room
     pictureW*, pictureH*: float32 # its size in the pane
+    joins*: bool                  # wrapped on from the line above (copied with a space, not a line break)
 
 var                              # set by applyTheme
   activePalette*: Palette
@@ -60,8 +61,9 @@ var                              # set by applyTheme
   colorHot*, colorGood*, colorBad*, colorWarn*, colorStar*: Color
 
 proc applyTheme*(name: string): bool =
-  ## Sets the colours of theme `name`; false (nothing changed) for an unknown name.
-  let (ok, themePalette) = palette(name)
+  ## Sets the colours of theme `name`; false (nothing changed) for an unknown name. "auto" follows the desktop
+  ## (light / dark and accent colour: win.systemTheme).
+  let (ok, themePalette) = palette(if name == AutoTheme: systemTheme() else: name)
   if not ok: return false
   activePalette = themePalette
   colorBackground = col(themePalette.bg); colorPanel = col(themePalette.panel); colorBar = col(themePalette.bar); colorRow = col(themePalette.row); colorLine = col(themePalette.line)
@@ -111,6 +113,7 @@ var
   readWrapped*: seq[RLine]
   readKey* = ""                    # what readWrapped were built for
   readFirstVisibleLine* = 0
+  markFrom*, markTo*: tuple[row, col: int]   # text marked with the mouse in READ: from gap to gap (row of readWrapped), either order
   requested*: HashSet[int64]      # story ids queued for the text loader
   picked* = false                 # the user moved to a story: shown in READ, it counts as read (not the automatic first one)
   # fetching
@@ -125,7 +128,7 @@ var
   daemonRowid* = 0'i64
   feedStatus* = ""
   # look
-  pageText* = true
+  defaultView* = rvAuto          # READ's view of the feeds without their own (Settings, :view default, settings.json)
   wrapHeadlines* = false         # a headline continues on a second line (list rows are two lines high)
   feedBars* = false              # 24-hour bars next to each feed in SOURCES
   rankFeeds* = false             # feeds used often move up in their folder (settings.json / Settings)
@@ -139,7 +142,7 @@ var
   themeName* = Themes[0]         # colour theme (:theme, Settings, settings.json)
   lastSource* = "all"            # SOURCES row to select at start, written at exit
   shownSource*, prevSource* = "" # sourceKey of the source listed now and of the one before (Backspace)
-  dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ, 3: the STORIES scrollbar
+  dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ, 3: the STORIES scrollbar, 6: marking text in READ
   fontName* = DefaultFont
   fontPt* = DefaultPt
   dpiScale* = 1'f32
@@ -196,12 +199,23 @@ proc feedColor*(name: string): Color =
     lightness - 0.55 * min(lightness, 1 - lightness) * max(-1'f32, min(min(hueStep - 3, 9 - hueStep), 1'f32))
   Color(r: channel(0), g: channel(8), b: channel(4), a: 1)
 
-proc wantsPage*(feedText: string): bool = pageText and (feedText.len < FeedFullChars or '\n' notin feedText)   # a long feed text without paragraphs: the page has them
+proc viewOf*(feedId: int64): ReadView =
+  ## The view READ uses for the feed's stories: its own, else the default.
+  result = defaultView
+  for feed in feedList:
+    if feed.id == feedId and feed.view != rvDefault: return feed.view
+
+proc wantsPage*(feedText: string, view: ReadView): bool =
+  ## The article page is loaded for the story. Auto decides here (later perhaps a model).
+  case view
+  of rvFeed: false
+  of rvText, rvStory: true
+  of rvAuto, rvDefault: feedText.len < FeedFullChars or '\n' notin feedText   # a long feed text without paragraphs: the page has them
 
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, pageText: pageText, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
   except CatchableError as e: statusMessage = "settings not saved: " & e.msg
 
@@ -210,7 +224,7 @@ proc loadPrefs*() =
   prefsSeen = text
   fontName = loaded.font
   fontPt = loaded.fontPt
-  pageText = loaded.pageText
+  defaultView = parseEnum[ReadView](loaded.readView, rvAuto)
   wrapHeadlines = loaded.wrapHeadlines
   feedBars = loaded.feedBars
   rankFeeds = loaded.rankFeeds

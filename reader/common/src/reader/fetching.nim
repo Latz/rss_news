@@ -4,7 +4,7 @@ import feedlink, feedbackend
 from feedbackend import fmBuiltin, dsRemote
 import queries, refresh, feedsfile
 from sqlite import exec
-import ../../../../reader2/Windows/src/reader2/[daemonfeed, settings, settingsdlg]
+import reader2/[daemonfeed, settings, settingsdlg]
 import win, prefs, logwin
 import state, model
 
@@ -31,9 +31,12 @@ proc collectRefresh*() =
     rebuildView()
     recomputeHeat()
   if not poll.ready:
-    refreshInfo = "fetching " & $(poll.outcome.feedsOk + poll.outcome.feedsFailed) & " feeds, " & $poll.outcome.newStories & " new"
+    let fetched = poll.outcome.feedsOk + poll.outcome.feedsFailed
+    refreshInfo = "fetching " & $fetched & " feeds, " & $poll.outcome.newStories & " new"
+    fetchProgress(fetched / max(1, feedList.len))
     return
   refreshing = false
+  fetchProgress(-1)
   refreshInfo = ""
   killTimer(RefreshTimer)         # IconTimer stops itself
   statusMessage = $poll.outcome.newStories & " new stories, " & $poll.outcome.feedsFailed & " feeds failed"
@@ -82,9 +85,9 @@ proc reloadPrefsFile*() =
     fontName = loadedPrefs.font
     fontPt = loadedPrefs.fontPt
     applyFont()
-  if loadedPrefs.pageText != pageText:
-    pageText = loadedPrefs.pageText
-    readFor = 0                         # shown again with the new rule
+  if loadedPrefs.readView != $defaultView:
+    defaultView = parseEnum[ReadView](loadedPrefs.readView, rvAuto)
+    readFor = 0                         # shown again in the new view
   wrapHeadlines = loadedPrefs.wrapHeadlines
   feedBars = loadedPrefs.feedBars
   if loadedPrefs.rankFeeds != rankFeeds:
@@ -137,9 +140,13 @@ proc collectLink*() =
       database.exec("UPDATE feed SET error = '' WHERE error != ''")
       reloadCounts()
     if event.newData:
-      var added = 0
-      if daemon.setting == dsRemote: added = database.storeArticles(event.articles)
-      else: (added, daemonRowid) = database.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
+      # an external daemon hands the articles over, so does the Linux daemon (also local); the local Windows daemon
+      # writes them into feeds.db
+      var added = if event.articles.len > 0: database.storeArticles(event.articles) else: 0
+      if daemon.setting != dsRemote:
+        let merged = database.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
+        added += merged.added
+        daemonRowid = merged.lastRowid
       if added > 0:
         turnIcon(3)   # the daemon does not report its fetching, only the new stories (they also end a refresh's 30 s)
         reloadCounts()
@@ -149,7 +156,7 @@ proc collectLink*() =
 
 proc onSettingsOk*(dialogResult: SettingsResult) =
     let readingFont = dialogResult.look.fonts[colReading]
-    if readingFont.font != fontName or readingFont.size != fontPt or dialogResult.look.pageText != pageText or dialogResult.look.wrapHeadlines != wrapHeadlines or dialogResult.look.feedBars != feedBars or dialogResult.look.rankFeeds != rankFeeds or
+    if readingFont.font != fontName or readingFont.size != fontPt or dialogResult.look.readView != $defaultView or dialogResult.look.wrapHeadlines != wrapHeadlines or dialogResult.look.feedBars != feedBars or dialogResult.look.rankFeeds != rankFeeds or
        dialogResult.look.navCols != navCols or dialogResult.look.readPct != readPct or dialogResult.look.blindSearch != blindSearch or dialogResult.look.theme != themeName:
       wrapHeadlines = dialogResult.look.wrapHeadlines
       feedBars = dialogResult.look.feedBars
@@ -161,7 +168,10 @@ proc onSettingsOk*(dialogResult: SettingsResult) =
       readPct = clamp(dialogResult.look.readPct, ReadPcts.a, ReadPcts.b)
       blindSearch = dialogResult.look.blindSearch
       if dialogResult.look.theme != themeName: setTheme(dialogResult.look.theme)
-      fontName = readingFont.font; fontPt = clamp(readingFont.size, 8, 40); pageText = dialogResult.look.pageText
+      fontName = readingFont.font; fontPt = clamp(readingFont.size, 8, 40)
+      if dialogResult.look.readView != $defaultView:
+        defaultView = parseEnum[ReadView](dialogResult.look.readView, rvAuto)
+        readFor = 0
       applyFont(); savePrefs()
     if dialogResult.feedsChanged:
       database.applyFeedRows(dialogResult.feeds)
@@ -182,7 +192,7 @@ proc onSettingsOk*(dialogResult: SettingsResult) =
 proc openSettings*() =
   var look = defaultLook()
   look.fonts[colReading] = ColumnFont(font: fontName, size: fontPt)
-  look.pageText = pageText
+  look.readView = $defaultView
   look.wrapHeadlines = wrapHeadlines
   look.feedBars = feedBars
   look.rankFeeds = rankFeeds

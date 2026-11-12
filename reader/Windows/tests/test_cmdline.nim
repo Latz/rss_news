@@ -1,5 +1,5 @@
 import unittest2
-import reader/cmdline
+import ../../common/src/reader/cmdline
 
 proc typed(keys: string): seq[Action] =
   var p: Pending

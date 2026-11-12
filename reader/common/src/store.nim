@@ -77,6 +77,10 @@ const Migrations = [
   # the reading pane shows the feed's pictures (lead picture and those in the page text); off unless switched on
   """
   ALTER TABLE feed ADD COLUMN images INTEGER NOT NULL DEFAULT 0;
+  """,
+  # what the reading pane shows of the feed's stories (queries.ReadView): 0 = the default of the settings
+  """
+  ALTER TABLE feed ADD COLUMN view INTEGER NOT NULL DEFAULT 0;
   """]
 
 proc schemaVersion*(db: PDb): int =

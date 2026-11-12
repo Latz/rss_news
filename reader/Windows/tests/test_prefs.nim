@@ -1,7 +1,7 @@
 import std/[os, json, strutils, math]
 import unittest2
 import feedbackend
-import reader/[prefs, theme]
+import ../../common/src/reader/[prefs, theme]
 import ../../../reader2/Windows/src/reader2/settings
 
 let dir = getTempDir() / ("reader_prefs_" & $getCurrentProcessId())
@@ -15,12 +15,12 @@ suite "settings.json":
   test "written and read back, including the daemon":
     let path = fresh()
     var p = defaultPrefs()
-    p.font = "Consolas"; p.fontPt = 17; p.pageText = false; p.wrapHeadlines = true
+    p.font = "Consolas"; p.fontPt = 17; p.readView = "text"; p.wrapHeadlines = true
     p.daemon = DaemonSettings(setting: dsRemote, url: "host:8765/rpc", token: "secret", insecure: true)
     let text = writePrefs(path, p)
     check readFile(path) == text
     let back = parsePrefs(text)
-    check back.ok and back.prefs.font == "Consolas" and back.prefs.fontPt == 17 and not back.prefs.pageText and back.prefs.wrapHeadlines
+    check back.ok and back.prefs.font == "Consolas" and back.prefs.fontPt == 17 and back.prefs.readView == "text" and back.prefs.wrapHeadlines
     check back.prefs.daemon.setting == dsRemote and back.prefs.daemon.url == "http://host:8765"
     check back.prefs.daemon.token == "secret" and back.prefs.daemon.insecure
     check "secret" notin text                       # the token is not stored in the clear
@@ -102,7 +102,18 @@ suite "settings.json":
     let path = fresh()
     discard writePrefs(path, defaultPrefs())
     let root = parseJson(readFile(path))
-    check root["fontSize"].kind == JInt and root["pageText"].kind == JBool and root["font"].kind == JString
+    check root["fontSize"].kind == JInt and root["readView"].kind == JString and root["font"].kind == JString
+
+  test "the read view: auto by default, an unknown name gives auto, the old pageText false becomes feed":
+    check defaultPrefs().readView == "auto"
+    check parsePrefs("""{"readView": "nope"}""").prefs.readView == "auto"
+    check parsePrefs("""{"pageText": false}""").prefs.readView == "feed"
+    check parsePrefs("""{"pageText": true}""").prefs.readView == "auto"
+    check parsePrefs("""{"pageText": false, "readView": "story"}""").prefs.readView == "story"
+    let path = fresh()
+    writeFile(path, """{"pageText": false}""")
+    discard writePrefs(path, defaultPrefs())
+    check not parseJson(readFile(path)).hasKey("pageText")
 
   test "unknown keys survive a save; unchanged settings do not touch the file":
     let path = fresh()
@@ -135,7 +146,7 @@ suite "settings.json":
     let path = fresh()
     writeFile(dir / "settings.txt", "font=Consolas\nfontSize=15\npageText=0\nfeedDaemon=never\n")
     let (p, text) = readPrefs(path, dir)
-    check p.font == "Consolas" and p.fontPt == 15 and not p.pageText and p.daemon.setting == dsNever
+    check p.font == "Consolas" and p.fontPt == 15 and p.readView == "feed" and p.daemon.setting == dsNever
     check fileExists(path) and readFile(path) == text and fileExists(dir / "settings.txt")
 
   test "no file and no settings.txt: defaults, and the file is created":

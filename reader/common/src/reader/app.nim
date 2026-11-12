@@ -9,10 +9,11 @@ import feedlink
 import store, queries
 from std/os import `/`, fileExists
 from std/unicode import runeLen
-import ../../../../reader2/Windows/src/reader2/settings
-import ../../../../SignalGrid/Windows/src/gfx
+import reader2/settings
+import gfx
 import win
 import state, model, pictures, readtext, fetching, commands, input, draw, feedmenu, undo
+from theme import AutoTheme
 
 # ---------------------------------------------------------------- entry points for the window procedure
 proc appFilesChanged*() =
@@ -178,6 +179,12 @@ proc borderAt(mouseX: float32): int =
   elif layoutReadRows > 0 and abs(mouseX - layoutReadX) <= 4: 2
   else: 0
 
+proc readGap(mouseX, mouseY: float32): tuple[row, col: int] =
+  ## The gap between two READ cells nearest the mouse (mirrors draw.drawRead: first line at layoutTopY + rh * 1.5, text
+  ## at layoutReadX + 1 + cw); a mark runs from gap to gap.
+  let row = readFirstVisibleLine + int(floor((mouseY - layoutTopY - rh * 1.5) / rh))
+  (clamp(row, 0, max(0, readWrapped.high)), max(0, int(round((mouseX - layoutReadX - 1 - cw) / cw))))
+
 proc appOverBorder*(mouseX: float32): bool = dragging in 1 .. 2 or (dragging == 0 and borderAt(mouseX) != 0)
 
 proc overTitle(mouseX, mouseY: float32): bool =
@@ -206,6 +213,12 @@ proc appMouseMove*(mouseX, mouseY: float32) =
     return
   if dragging == 5:
     dragReadBar(mouseY)
+    invalidate()
+    return
+  if dragging == 6:   # marking text; above or below the pane it scrolls on
+    if mouseY < layoutTopY + rh * 1.5: readFirstVisibleLine = max(0, readFirstVisibleLine - 1)
+    elif mouseY >= layoutTopY + rh * (1.5 + layoutReadRows.float32): readFirstVisibleLine = min(readMax(), readFirstVisibleLine + 1)
+    markTo = readGap(mouseX, mouseY)
     invalidate()
     return
   if dragging == 4:
@@ -280,6 +293,7 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
         if double: openSel()
   elif layoutReadRows > 0:
     setFocus(pRead)
+    markTo = markFrom
     let firstLineY = layoutTopY + rh * 1.5        # where drawRead puts the first text line, at layoutReadX + 1 + cw
     let linkNumber = if mouseY >= firstLineY and mouseX >= layoutReadX + 1 + cw:
               linkAt(readFirstVisibleLine + int((mouseY - firstLineY) / rh), int((mouseX - layoutReadX - 1 - cw) / cw))
@@ -289,6 +303,10 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
     elif overTitle(mouseX, mouseY):
       if not double: openSel()
     elif double: openSel()
+    else:   # 6: marking text (Ctrl-c copies it)
+      markFrom = readGap(mouseX, mouseY)
+      markTo = markFrom
+      dragging = 6
   invalidate()
 
 proc appRightClick*(mouseX, mouseY: float32, screenX, screenY: int32) =
@@ -308,6 +326,15 @@ proc appRightClick*(mouseX, mouseY: float32, screenX, screenY: int32) =
                pictures, proc () =
                  setPictures(feedId, not pictures)
                  invalidate())
+
+proc appSystemThemeChanged*() =
+  ## The desktop switched light / dark or its accent colour: theme "auto" follows.
+  if themeName == AutoTheme: setTheme(AutoTheme)
+
+proc appImport*(path: string) =
+  ## `--import-opml <file>` handed over by a second start (Linux: the running instance does the import).
+  importCmd(@[path])
+  invalidate()
 
 proc appShutdown*() =
   killTimer(ClockTimer)

@@ -2,7 +2,7 @@
 import std/[strutils, tables, sets, algorithm, sequtils, times]
 from std/unicode import runeLen
 import store, queries, grid
-import ../../../../SignalGrid/Windows/src/gfx
+import gfx
 import state, undo
 
 proc currentId*(): int64 = (if selectedStoryIndex < view.len: view[selectedStoryIndex].id else: 0)

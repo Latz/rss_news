@@ -2,7 +2,9 @@
 ## (bar, hover, selection, accent text), values from @radix-ui/colors 3.0.0, steps as Radix means them:
 ## 1-2 backgrounds, 3-5 component states, 6-8 borders, 9-10 solid, 11-12 text. Light themes take the accent 20 %
 ## from step 11 towards 12: teal 11 and amber 11 are just under 4.5:1 on white.
-from ../../../../reader2/Windows/src/reader2/settings import Themes
+from reader2/settings import Themes
+
+const AutoTheme* = "auto"   ## the desktop's light / dark mode and accent colour (win.systemTheme names the palette)
 
 type Palette* = object
   dark*: bool

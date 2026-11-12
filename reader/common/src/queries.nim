@@ -3,6 +3,12 @@ import std/[tables, strutils, math]
 import store
 
 type
+  ReadView* = enum            # what the reading pane shows of a story (feed.view holds its ord)
+    rvDefault = "default"     # a feed's own: the setting's default view
+    rvAuto = "auto"           # the program picks feed or page text (wantsPage)
+    rvFeed = "feed"           # the feed's text only, the page is never loaded
+    rvText = "text"           # the page's text without pictures
+    rvStory = "story"         # the page's text with its pictures
   FeedInfo* = object
     id*, folderId*: int64     # folderId 0 = top level
 
@@ -10,6 +16,7 @@ type
     unread*: int
     rank*: float              # use (clicks, reading time) decayed to now; see bumpRank
     images*: bool             # the reading pane shows its pictures
+    view*: ReadView
   FolderInfo* = object
     id*, parent*: int64       # parent 0 = top level
     name*: string
@@ -33,12 +40,19 @@ proc decayed(rank: float, at, now: int64): float = rank * pow(0.5, max(0.0, floa
 
 proc feedInfos*(db: PDb, now = 0'i64): seq[FeedInfo] =
   let st = db.prepare("""SELECT f.id, CASE WHEN f.title = '' THEN f.url ELSE f.title END, f.url, f.error,
-    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at, f.images
+    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at, f.images, f.view
     FROM feed f ORDER BY lower(CASE WHEN f.title = '' THEN f.url ELSE f.title END)""")
   defer: finalize(st)
   while st.step():
     result.add FeedInfo(id: st.colInt(0), title: st.colText(1), url: st.colText(2), error: st.colText(3), unread: int(st.colInt(4)),
-                           folderId: st.colInt(5), rank: decayed(st.colFloat(6), st.colInt(7), now), images: st.colInt(8) != 0)
+                           folderId: st.colInt(5), rank: decayed(st.colFloat(6), st.colInt(7), now), images: st.colInt(8) != 0,
+                           view: ReadView(clamp(st.colInt(9), 0, ord(ReadView.high))))
+
+proc setFeedView*(db: PDb, feedId: int64, view: ReadView) =
+  ## What the reading pane shows of the feed's stories.
+  let st = db.prepare("UPDATE feed SET view = ?2 WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, feedId); st.bindInt(2, int64(ord(view))); discard st.step()
 
 proc setFeedImages*(db: PDb, feedId: int64, on: bool) =
   ## Whether the reading pane shows the feed's pictures.

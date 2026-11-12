@@ -98,6 +98,14 @@ suite "cache":
     db.storeText(id + 99, "x")
     check not db.cachedText(id + 99).found
 
+  test "forgetText drops one story's page, the others stay":
+    db.exec("INSERT INTO story (feed_id, guid_key, title) VALUES (" & $feed & ", 'g2', 't2')")
+    let other = db.lastRowId()
+    db.storeText(id, "a"); db.storeText(other, "b")
+    db.forgetText(id)
+    check not db.cachedText(id).found and db.cachedText(other).text == "b"
+    db.forgetText(other)
+
   test "images stored with the text, one per line; no row or a row from before images: not known":
     check not db.cachedImages(id + 99).known
     db.storeText(id, "text", @["https://a.example/1.jpg", "https://a.example/2.png"])
@@ -159,6 +167,15 @@ suite "pageImages":
       <img src="https://c.example/img.php?id=1"><img src="https://c.example/img.php?id=2"></article>"""
     check pageImages(page, "https://c.example/") == @["https://c.example/p/lead.jpg?width=1200",
       "https://c.example/img.php?id=1", "https://c.example/img.php?id=2"]
+
+  test "Wix: the blurred 147 px placeholder becomes 1200 px, a transform of one media id is one picture":
+    let media = "https://static.wixstatic.com/media/1815be_aa~mv2.jpg"
+    let page = "<article><img src=\"" & media & "/v1/fill/w_980,h_641,al_c,q_85,enc_avif/1815be_aa~mv2.jpg\">" &
+      "<img src=\"" & media & "/v1/fill/w_147,h_98,al_c,q_80,usm_0.66_1.00_0.01,blur_2,enc_avif,quality_auto/x~mv2.jpg\">" &
+      "<img src=\"" & media & "/v1/fill/w_147,h_98,al_c,q_80,blur_2/y.jpg\"></article>"
+    check pageImages(page, "https://w.example/") == @[media & "/v1/fill/w_980,h_641,al_c,q_85,enc_avif/1815be_aa~mv2.jpg"]
+    let second = "<article><img src=\"" & media.replace("_aa", "_bb") & "/v1/fill/w_147,h_98,al_c,q_80,blur_2,enc_avif/x.jpg\"></article>"
+    check pageImages(second, "https://w.example/") == @[media.replace("_aa", "_bb") & "/v1/fill/w_1200,h_800,al_c,q_85/x.jpg"]
 
   test "WordPress crops (-WxH, optional -digits) are one picture; similar names are not":
     let base = "https://cdn.arstechnica.net/wp-content/uploads/2026/10/"

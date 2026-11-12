@@ -35,6 +35,7 @@ var
   gLayout: int
   gBlind: int                   # Display tab: index of BlindSearches
   gTheme: int                   # Display tab: index of Themes
+  gReadView: int                # Display tab: index of ReadViews
   gTest: string
   gAppId: string                # whose token "Request access…" asks for (reader2 or reader)
   gPairId, gPairUrl: string     # a running access request ("" = none) and the address it went to
@@ -199,7 +200,10 @@ proc drawDisplayTab(dialog: GlassDialog) =
     if gOnLog != nil:
       cursor(210, 412)
       if button("Fetch log", 140, 32): gOnLog()
-    cursor(14, 120); discard checkbox("Load the full text from the web page when the feed has none", gLook.pageText)
+    cursor(14, 120); text("READ view")
+    cursor(FieldX + 230, 120); help("of the feeds without their own (v / the buttons below READ)", w - FieldX - 244)
+    cursor(FieldX + 100, 116); itemWidth(120)   # last: its list opens over the rows below
+    if combo("##readview", ReadViews, gReadView): gLook.readView = ReadViews[gReadView]
   endCard()
 
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
@@ -224,6 +228,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gLayout = ord(look.layout)
   gBlind = max(0, BlindSearches.find(look.blindSearch))
   gTheme = max(0, Themes.find(look.theme))
+  gReadView = max(0, ReadViews.find(look.readView))
   gDisplayFont = toBuffer(look.fonts[colReading].font, 128)
   gFonts = availableFonts()
   for column in Column: gFontIndex[column] = max(gFonts.find(look.fonts[column].font), 0)

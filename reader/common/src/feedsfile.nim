@@ -40,6 +40,7 @@ proc feedsToJson*(db: PDb): string =
     if f.title != f.url: item["title"] = %f.title      # an untitled feed shows its address as the title
     if f.folderId != 0: item["folder"] = %folderPath(f.folderId, byId)
     if f.images: item["images"] = %true                 # pictures in the reading pane; missing = off
+    if f.view != rvDefault: item["view"] = %($f.view)   # auto / feed / text / story; missing = the setting's default
     feedList.add item
   root["feeds"] = feedList
   root.pretty() & "\n"
@@ -60,7 +61,7 @@ proc pathOf(node: JsonNode): seq[string] =
   else: discard
 
 type
-  Want = tuple[url, title: string, folder: seq[string], images: bool]
+  Want = tuple[url, title: string, folder: seq[string], images: bool, view: ReadView]
   Folders = object
     ids: Table[string, int64]    ## path -> id, so a folder of many feeds is looked up once
     keep: HashSet[int64]         ## the folders the file names, and their parents
@@ -77,6 +78,7 @@ proc wantedFeeds(feeds: JsonNode): seq[Want] =
       want.title = item{"title"}.getStr.strip()
       want.folder = pathOf(item{"folder"})
       want.images = item{"images"}.getBool
+      want.view = parseEnum[ReadView](item{"view"}.getStr, rvDefault)   # unknown names: the default
     else: continue
     if httpLinkOnly(want.url).len == 0: continue
     let key = want.url.toLowerAscii().strip(chars = {'/'})
@@ -105,6 +107,7 @@ proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: v
     if want.url notin known:
       let id = db.addFeed(want.url, want.title, folder)
       if want.images: db.setFeedImages(id, true)
+      if want.view != rvDefault: db.setFeedView(id, want.view)
       inc res.added
       continue
     let have = known[want.url]
@@ -117,6 +120,9 @@ proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: v
       touched = true
     if want.images != have.images:
       db.setFeedImages(have.id, want.images)
+      touched = true
+    if want.view != have.view:
+      db.setFeedView(have.id, want.view)
       touched = true
     if touched: inc res.changed
 

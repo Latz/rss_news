@@ -2,7 +2,7 @@
 import std/[strutils, times, tables, math, sequtils, sets]
 from std/unicode import runeLen
 import queries, grid
-import ../../../../SignalGrid/Windows/src/gfx
+import gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win, cmdline
 import state, model, readtext, input, undo, pictures
@@ -33,6 +33,7 @@ proc drawHeader*(width: float32) =
   for feed in feedList:
     unread += feed.unread
     if feed.error.len > 0: inc bad
+  unreadChanged(unread)   # the taskbar badge, where the platform has one
   var x = cw * 46
   text(x, 0, "UNREAD", colorDim); text(x + cw * 7, 0, $unread, colorAccent, true)
   x += cw * float32(7 + ($unread).len + 2)
@@ -189,7 +190,7 @@ proc drawRead*(x, panelTop, width, height: float32) =
     return
   let cols = max(10, int(width / cw) - 3)
   # pictures: switched on / off, one arrived or failed, the pane's height (caps their size)
-  let key = $readFor & "|" & $cols & "|" & $full.len & "|" & $loading & "|" & $pageText & "|" & $picturesOn(readRow.feedId) & "|" &
+  let key = $readFor & "|" & $cols & "|" & $full.len & "|" & $loading & "|" & $viewOf(readRow.feedId) & "|" & $picturesOn(readRow.feedId) & "|" &
             $decoded.len & "|" & $failedPictures.len & "|" & $layoutReadRows
   if key != readKey:
     buildReadLines(cols)
@@ -204,8 +205,13 @@ proc drawRead*(x, panelTop, width, height: float32) =
     let line = readWrapped[lineIndex]
     if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), textX, firstY + rh * float32(lineIndex - readFirstVisibleLine), line.pictureW, line.pictureH)
   var y = firstY
+  let (markStart, markEnd) = (min(markFrom, markTo), max(markFrom, markTo))
   for lineIndex in readFirstVisibleLine ..< min(readWrapped.len, readFirstVisibleLine + layoutReadRows):
     let line = readWrapped[lineIndex]
+    if lineIndex in markStart.row .. markEnd.row and markStart != markEnd and line.picture.len == 0:
+      let fromCol = if lineIndex == markStart.row: markStart.col else: 0
+      let toCol = if lineIndex == markEnd.row: markEnd.col else: lineCells(line).runeLen
+      if toCol > fromCol: fillRect(textX + cw * float32(fromCol), y, cw * float32(toCol - fromCol), rh, colorSelected)
     if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), textX, y, line.pictureW, line.pictureH)
     elif line.key.len > 0:
       text(textX, y, line.key, colorDimmer, true)
@@ -233,10 +239,13 @@ const HelpLines = [
   "  e                hide / show empty feeds and folders",
   "  i  :images on|off  pictures in READ for this feed (the story's; in SOURCES the selected one)",
   "  :images all on|off  pictures for every feed; off again, the feeds switched on before keep theirs",
+  "  v  :view auto|feed|text|story  what READ shows of this feed: Auto picks, Feed = the feed's text (no page),",
+  "                   Text = the page without pictures, Story = the page with them   :view default <view>  for all others",
   "  z  Z             close / open the folder (+ = closed)  /  all folders",
   "  a f t            sort by age / source / title (again = reverse)",
   "                   or click a column title",
   "  y  Ctrl-c        copy link     p  toggle the READ pane",
+  "  drag in READ     mark text     Ctrl-c in READ    copy the marked text",
   "  R  F5            refresh       + -  font size     Ctrl-0  default size     ,  settings",
   "  F2  Del          in SOURCES: rename (:ren) / delete the feed or folder (asks)",
   "  F11  :mouse      mouse mode: buttons above and below (or click the mode chip)",
@@ -245,7 +254,7 @@ const HelpLines = [
   "  /text            full-text search (Esc clears)",
   "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>",
   "  Tab completes a feed name after :ren / :del / :stats (shown dimmed from 3 letters on)",
-  "  :font [name] N   :fulltext on|off   :theme [name]   :read   :refresh   :settings   :q",
+  "  :font [name] N   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
 proc drawHelp*(width, height: float32) =
@@ -354,7 +363,7 @@ const
   SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'r')]
   StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'm'), ("★ Star", 's'),
                   ("All read", 'M')]
-  ReadButtons = [("Open in browser", 'o'), ("Copy link", 'y'), ("Pictures", 'i')]
+  ReadButtons = [("View ", 'v'), ("Open in browser", 'o'), ("Copy link", 'y'), ("Pictures", 'i')]   # View: its label is the view
 
 proc barHeight*(): float32 = (if mouseMode: round(rh * 1.7) else: 0'f32)
 
@@ -370,12 +379,14 @@ proc buttonLit(key: char): bool =
 
 proc button(x, y: float32, label: string, key: char): float32 =
   ## Draws one button of a bar at `y`, records it for the mouse; returns its width.
+  # the view button is as wide as its item "View " (5, like "Story") and shows the feed's view: the buttons after it stay put
   let width = cw * float32(label.runeLen + 2)
+  let label = if key == 'v' and readFor != 0: ($viewOf(readRow.feedId)).capitalizeAscii else: label.strip()
   let height = barHeight() - 8
   let lit = buttonLit(key)
   fillRect(x, y + 4, width, height, if lit: colorSelected elif buttons.len == hoverButton: colorHover else: colorPanel)
   strokeRect(x, y + 4, width, height, if lit or buttons.len == hoverButton: colorAccent else: colorLine)
-  text(x + cw, y + (barHeight() - rh) / 2, label, if lit: colorAccent else: colorText, lit)
+  text(x + (width - cw * float32(label.runeLen)) / 2, y + (barHeight() - rh) / 2, label, if lit: colorAccent else: colorText, lit)
   buttons.add Button(x: x, y: y + 4, w: width, h: height, key: key)
   width
 

@@ -60,6 +60,24 @@ suite "feeds.json: store to file":
     let res = db.applyFeedsJson(text)
     check res.ok and res.changed == 0 and db.feedsToJson() == text
 
+  test "the view is written only when the feed has its own, and follows the file (unknown name = default)":
+    let (db, path) = fresh("view")
+    defer: cleanup(db, path)
+    let a = db.addFeed("https://a.example/rss", "Alpha")
+    discard db.addFeed("https://b.example/rss", "Beta")
+    db.setFeedView(a, rvText)
+    let text = db.feedsToJson()
+    var byUrl: Table[string, JsonNode]
+    for f in parseJson(text)["feeds"]: byUrl[f["url"].getStr] = f
+    check byUrl["https://a.example/rss"]["view"].getStr == "text" and not byUrl["https://b.example/rss"].hasKey("view")
+    check db.applyFeedsJson(text).changed == 0
+    let res = db.applyFeedsJson("""{"feeds": [{"url": "https://a.example/rss", "title": "Alpha", "view": "nope"},
+      {"url": "https://b.example/rss", "title": "Beta"}, {"url": "https://n.example/rss", "view": "feed"}]}""")
+    check res.ok and res.changed == 1 and res.added == 1
+    var views: Table[string, ReadView]
+    for f in db.feedInfos(): views[f.url] = f.view
+    check views["https://a.example/rss"] == rvDefault and views["https://b.example/rss"] == rvDefault and views["https://n.example/rss"] == rvFeed
+
 suite "feeds.json: file to store":
   test "the picture setting follows the file; a new feed takes it, a missing key is off":
     let (db, path) = fresh("pictures_in")

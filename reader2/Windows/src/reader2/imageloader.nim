@@ -9,6 +9,7 @@ import std/[locks, sets, os, times, algorithm, strutils]
 import winim/lean
 import feedcore/http
 import glassui/imguilite
+export Pixels   ## reader's pictures.nim keeps decoded pictures by this type
 
 const
   MaxImageBytes = 5_000_000

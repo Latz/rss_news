@@ -164,6 +164,7 @@ proc actionChar*(key: char, count = 0) =
     unreadOnly = not unreadOnly
     rebuildView()
   of 'i': togglePictures()
+  of 'v': cycleView()
   of 'e':
     hideEmpty = not hideEmpty
     reloadCounts()
@@ -346,7 +347,12 @@ proc ctrlLetter*(letter: char): bool =
   ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-l refresh, Ctrl-z undo list, Ctrl-c copy link, Ctrl-0 font size
   ## back to the default; false: not handled.
   case letter
-  of 'C': copyLink()
+  of 'C':   # the text marked in READ, else the link
+    let marked = if focus == pRead: markedText() else: ""
+    if marked.len > 0:
+      toClipboard(marked)
+      statusMessage = "text copied"
+    else: copyLink()
   of '0':
     fontPt = DefaultPt
     applyFont()

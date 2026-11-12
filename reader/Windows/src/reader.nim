@@ -5,9 +5,10 @@ import std/os
 import winim/lean
 import feedcore/appdata
 import store, opml, fulltext, feedsfile
-import reader/[app, win]
-from reader/state import activePalette
-import ../../../SignalGrid/Windows/src/gfx
+import ../../common/src/reader/app
+import reader/win
+from ../../common/src/reader/state import activePalette
+import gfx
 
 const WM_DPICHANGED = 0x02E0
 
