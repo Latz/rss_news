@@ -33,6 +33,7 @@ proc appInit*(openedDatabase: PDb, dir, feedState: string) =
   reloadCounts()
   recomputeHeat()
   rebuildView(0)
+  focus = pSources   # the arrows move the restored feed at once; j/k still go to the headlines
 
 proc appFont*(dpi: float32): (string, float32) =
   dpiScale = dpi

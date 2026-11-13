@@ -67,3 +67,13 @@ suite "winsys secrets (DPAPI)":
     check unprotectSecret("plain-old-key") == "plain-old-key"
     check unprotectSecret("dpapi:not base64 !!") == ""
     check unprotectSecret("dpapi:AAAA") == ""   # valid base64, not a DPAPI blob
+
+suite "winsys autostart":
+  const TestValue = "winsys_test_autostart"
+  test "on, off and off again":
+    setAutostart(TestValue, true)
+    check isAutostart(TestValue)
+    setAutostart(TestValue, false)
+    check not isAutostart(TestValue)
+    setAutostart(TestValue, false)   # removing a missing entry is harmless
+    check not isAutostart(TestValue)

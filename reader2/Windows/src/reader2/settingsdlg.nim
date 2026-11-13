@@ -6,6 +6,7 @@ from winim/inc/shellapi import ShellExecuteW
 import glassui/[settingswindow, glassdialog]
 import feedbackend, feedpair
 import settings, daemonfeed
+from winsys import isAutostart, setAutostart
 
 const
   Width = 700'i32
@@ -36,6 +37,8 @@ var
   gBlind: int                   # Display tab: index of BlindSearches
   gTheme: int                   # Display tab: index of Themes
   gReadView: int                # Display tab: index of ReadViews
+  gAutostartName: string        # System tab: the Run-key entry ("" = no tab); the registry is the truth
+  gAutostart: bool
   gTest: string
   gAppId: string                # whose token "Request access…" asks for (reader2 or reader)
   gPairId, gPairUrl: string     # a running access request ("" = none) and the address it went to
@@ -206,13 +209,20 @@ proc drawDisplayTab(dialog: GlassDialog) =
     if combo("##readview", ReadViews, gReadView): gLook.readView = ReadViews[gReadView]
   endCard()
 
+proc drawSystemTab(dialog: GlassDialog) =
+  if beginCard("##system", 14, ContentY, Width.float32 - 28, 80):
+    cursor(14, 14); discard checkbox("Start with Windows", gAutostart)
+    cursor(40, 42); help("starts when you sign in to Windows", Width.float32 - 80)
+  endCard()
+
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
-                   appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[], onLog: proc () = nil) =
+                   appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[], onLog: proc () = nil, autostartName = "") =
   ## `daemonInfo`: the daemon's per-feed state (daemon mode); its check intervals are shown next to the feeds.
   ## Non-blocking (modal for the main window); `onOk` gets everything when the user accepts, Cancel changes nothing.
   ## `displayTab`: reader's tab Display (font name and size in pt of `look.fonts[colReading]`, `look.pageText`).
   ## `settingsFile`: the Display tab gets a button that opens this file in the default editor.
+  ## `autostartName`: a tab System with "Start with Windows" (a per-user Run entry of that name).
   ## `lookTab` false: without the tab Darstellung (reader, which sets its look with commands); `look` comes back as given.
   if gOpen:
     discard SetForegroundWindow(gWindow.dialog.hwnd)
@@ -225,6 +235,8 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gLook = look
   gSettingsFile = settingsFile
   gOnLog = onLog
+  gAutostartName = autostartName
+  if autostartName.len > 0: gAutostart = isAutostart(autostartName)
   gLayout = ord(look.layout)
   gBlind = max(0, BlindSearches.find(look.blindSearch))
   gTheme = max(0, Themes.find(look.theme))
@@ -243,6 +255,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   spec.tabs = @[SettingsTab(id: "daemon", title: "FeedDaemon", draw: drawDaemonTab)]
   if lookTab: spec.tabs.add SettingsTab(id: "look", title: "Darstellung", draw: drawLookTab)
   if displayTab: spec.tabs.add SettingsTab(id: "display", title: "Display", draw: drawDisplayTab)
+  if autostartName.len > 0: spec.tabs.add SettingsTab(id: "system", title: "System", draw: drawSystemTab)
   spec.onOk = proc (rows: seq[FeedRow], changed: bool): string =
     let d = chosen()
     if d.setting == dsRemote and d.url.len == 0: return "Enter the address of the external FeedDaemon (tab “FeedDaemon”)."
@@ -251,6 +264,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
     for column in Column:
       if gFontIndex[column] in 0 ..< gFonts.len: look.fonts[column].font = gFonts[gFontIndex[column]]
     if displayTab and fromBuffer(gDisplayFont).strip().len > 0: look.fonts[colReading].font = fromBuffer(gDisplayFont).strip()
+    if autostartName.len > 0 and gAutostart != isAutostart(autostartName): setAutostart(autostartName, gAutostart)
     onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, look: look))
     ""
   spec.onClosed = proc (accepted: bool) = gOpen = false

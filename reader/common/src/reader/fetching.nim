@@ -202,4 +202,4 @@ proc openSettings*() =
   look.theme = themeName
   linkRequestInfo()   # fresher intervals the next time
   showSettings(hwnd, database.feedRows(), daemon, look, onSettingsOk, lookTab = false, displayTab = true, settingsFile = prefsPath, onLog = openLogWindow,
-               appId = AppId, daemonInfo = (if linkBuiltinActive(): @[] else: daemonInfo))
+               appId = AppId, daemonInfo = (if linkBuiltinActive(): @[] else: daemonInfo), autostartName = "reader")

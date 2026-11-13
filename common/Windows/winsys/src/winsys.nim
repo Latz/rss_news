@@ -102,3 +102,23 @@ proc unprotectSecret*(stored: string): string =
   defer: discard LocalFree(cast[HLOCAL](output.pbData))
   result = newString(int(output.cbData))
   if result.len > 0: copyMem(addr result[0], output.pbData, result.len)
+
+const RunKey = r"Software\Microsoft\Windows\CurrentVersion\Run"   # per-user autostart entries
+
+proc isAutostart*(valueName: string): bool =
+  ## "Start with Windows": the Run key has the entry `valueName` (the registry is the truth, nothing in settings).
+  var size: DWORD = 0
+  RegGetValueW(HKEY_CURRENT_USER, RunKey, valueName, RRF_RT_REG_SZ, nil, nil, addr size) == 0
+
+proc setAutostart*(valueName: string, enabled: bool) =
+  ## Adds (pointing at the running exe) or removes the Run entry `valueName`; does nothing if the key cannot be opened.
+  var key: HKEY
+  if RegOpenKeyExW(HKEY_CURRENT_USER, RunKey, 0, KEY_SET_VALUE, addr key) != 0: return
+  if enabled:
+    var path: array[1024, WCHAR]
+    discard GetModuleFileNameW(0, cast[LPWSTR](addr path[0]), 1024)
+    let command = newWideCString("\"" & $cast[WideCString](addr path[0]) & "\"")   # quoted: the path may contain spaces
+    discard RegSetValueExW(key, valueName, 0, REG_SZ, cast[ptr BYTE](unsafeAddr command[0]), DWORD((command.len + 1) * 2))
+  else:
+    discard RegDeleteValueW(key, valueName)
+  discard RegCloseKey(key)

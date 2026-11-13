@@ -346,7 +346,8 @@ proc chosenLook(this: ptr SettingsDialog, look: LookSettings): LookSettings =
 # ---------------------------------------------------------------- the window
 proc showSettings*(owner: int, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
-                   appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[], onLog: proc () = nil) =
+                   appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[], onLog: proc () = nil,
+                   autostartName = "") =   # Windows only (Run key); here accepted and ignored
   ## `daemonInfo`: the daemon's per-feed state (daemon mode); its check intervals are shown next to the feeds.
   ## `onOk` gets everything when the user accepts, Cancel changes nothing. `lookTab` (reader2's Darstellung) is not
   ## offered here; `look` comes back with the Display tab's values when `displayTab`, else as given.
