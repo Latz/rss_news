@@ -106,6 +106,8 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
   let mouse = mouseMessage(windowHandle, message, wParam, lParam)
   if mouse.handled: return mouse.returnValue
   case message
+  of WM_MOUSEACTIVATE:   # the click that brings the window back only activates it; else it moved the focus to the pane under it
+    if (lParam and 0xFFFF) == HTCLIENT: return MA_ACTIVATEANDEAT
   of WM_PAINT:
     var paintStruct: PAINTSTRUCT
     BeginPaint(windowHandle, addr paintStruct)
