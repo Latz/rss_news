@@ -34,6 +34,9 @@ proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   result.name = words[0].toLowerAscii()
   result.args = words[1 .. ^1]
 
+const Commands = ["add", "del", "folder", "font", "help", "images", "import", "mouse", "mv", "quit", "read", "refresh",
+                  "ren", "settings", "stats", "theme", "view"]   # runCmd's, without the short q / r and the developer's reload
+
 proc completing(line: string, titles, folders: openArray[string]): tuple[at: int, names: seq[string]] =
   ## Where in `line` the name being typed starts, and the names it is one of; at = -1: nothing to complete.
   ## ":ren Alp" / ":del Alp" / ":stats Alp" -> feed titles, from 3 letters on; ":add url Te" -> folders, from 1 letter on;
@@ -41,7 +44,13 @@ proc completing(line: string, titles, folders: openArray[string]): tuple[at: int
   result.at = -1
   let skipped = line.len - line.strip(trailing = false, chars = Whitespace + {':'}).len
   let space = line.find(' ', skipped)
-  if space < 0: return
+  if space < 0:                         # still the command's name: the commands starting with it, no "holding" ones
+    let typed = line[skipped .. ^1].toLowerAscii
+    if typed.len > 0:
+      result.at = skipped
+      for name in Commands:
+        if name.startsWith(typed): result.names.add name
+    return
   let command = line[skipped ..< space].toLowerAscii
   var partAt = space + 1
   while partAt < line.len and line[partAt] == ' ': inc partAt
@@ -80,7 +89,10 @@ proc suggestion*(line: string, titles: openArray[string], folders: openArray[str
   ## The rest of the first name that starts with the typed one, shown after it; "" if none.
   let found = matches(line, titles, folders)
   if found.len == 0: return
-  let part = line[completing(line, titles, folders).at .. ^1]
+  let at = completing(line, titles, folders).at
+  if found.len > 1 and line[0 ..< at].strip(chars = Whitespace + {':'}).len == 0:
+    return                              # a command's name: the rest only once it is the one
+  let part = line[at .. ^1]
   if found[0].len > part.len and cmpIgnoreCase(found[0][0 ..< part.len], part) == 0: return found[0][part.len .. ^1]
 
 proc complete*(line: string, titles: openArray[string], folders: openArray[string] = []): string =

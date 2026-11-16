@@ -95,3 +95,18 @@ suite "cmdline: feed name suggestion":
     check complete("ren alph", titles) == "ren Alpha News"
     check complete("add x.org w", titles, folders) == "add x.org Web"
     check matches("ren al", titles).len == 0
+  test "Tab completes a command's name once it is the one; its rest dimmed only then":
+    check complete("ref", titles) == "refresh"
+    check complete(":st", titles) == ":stats"
+    check complete("re", titles) == "re"                  # read, refresh, ren
+    check complete("rea", titles) == "read"
+    check complete("se", titles) == "settings"
+    check complete("im", titles) == "im"                  # images, import
+    check complete("", titles) == ""
+    check matches("re", titles) == @["read", "refresh", "ren"]
+    check matches("ea", titles).len == 0                  # only the start counts
+    check matches("read", titles).len == 0                # typed whole
+    check suggestion("set", titles) == "tings"
+    check suggestion(":q", titles) == "uit"
+    check suggestion("re", titles) == ""
+    check suggestion("ren", titles) == ""

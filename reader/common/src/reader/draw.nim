@@ -256,7 +256,7 @@ const HelpLines = [
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
   "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>",
-  "  Tab completes a feed name after :ren / :del / :stats (shown dimmed from 3 letters on)",
+  "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats (shown dimmed from 3 letters on)",
   "  :font [name] N   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
