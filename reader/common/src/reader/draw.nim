@@ -90,7 +90,8 @@ proc drawNav*(x, panelTop, fullWidth, height: float32) =
       dot(x + cw * (1.5 + indent), y + rh / 2, 3, if row.failed: colorBad else: colorGood)
       let barCols = if feedBars: 9 else: 0
       let nameCols = max(4, cols - 3 - int(indent) - 4 - barCols)
-      text(x + cw * (3 + indent), y, row.label.fit(nameCols), if row.unread > 0: colorText else: colorDim)
+      text(x + cw * (3 + indent), y, row.label.fit(nameCols),
+           if row.ranked: colorAccent elif row.unread > 0: colorText else: colorDim)
       if row.unread > 0: textR(x + width - cw * (0.5 + barCols.float32), y, $row.unread, colorAccent, true)
       if feedBars:
         let counts = heatMap.counts.getOrDefault(row.id)

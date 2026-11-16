@@ -58,7 +58,7 @@ proc addTreeRows*(keep: (NavKind, int64)) =
       let feed = feedList[todo.index]
       if hideEmpty and feed.unread == 0 and keep != (nkFeed, feed.id): continue
       nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: todo.depth, label: feed.title, url: feed.url,
-                     unread: feed.unread, failed: feed.error.len > 0)
+                     unread: feed.unread, failed: feed.error.len > 0, ranked: rankFeeds and rankSnap.getOrDefault(feed.id) > 0)
 
 proc sourceKey*(row: NavRow): string =
   ## The row as stored in settings.json (lastSource).

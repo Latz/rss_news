@@ -39,6 +39,7 @@ type
     label*, url*: string
     unread*: int
     failed*: bool
+    ranked*: bool                 # nkFeed: rankFeeds moved it up (its name in another colour)
     folded*: bool                 # nkFolder: its contents are hidden (`z`)
   Mode* = enum mNormal, mSearch, mCmd
   SortCol* = enum scNone, scAge, scSource, scTitle

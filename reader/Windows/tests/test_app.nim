@@ -1295,6 +1295,19 @@ suite "app: feed ranking":
     rebuildView()
     check selSince == since and rankOf(one) == 0
 
+  test "only the feeds moved up are marked (other colour)":
+    reset()
+    let oldRank = rankFeeds
+    rankFeeds = true
+    rankSnap.clear()
+    rankSnap[one] = 2.0
+    reloadCounts()
+    let marked = nav.filterIt(it.ranked).mapIt(it.id)
+    rankFeeds = oldRank
+    rankSnap.clear()
+    reloadCounts()
+    check marked == @[one]
+
   test "cleanup":
     testDb.exec("DELETE FROM feed WHERE id IN (" & $one & "," & $two & ")")
     reloadCounts()
