@@ -8,7 +8,7 @@ const
   UndoByteLimit* = 100 * 1024 * 1024   # snapshots of deleted feeds, all together (text + title + url + 80 per story)
 
 type
-  UndoKind* = enum ukRead, ukStar, ukRename, ukAddFeed, ukAddFolder, ukDelFeed, ukDelFolder, ukMove
+  UndoKind* = enum ukRead, ukStar, ukLater, ukRename, ukAddFeed, ukAddFolder, ukDelFeed, ukDelFolder, ukMove
   UndoEntry* = object
     serial*: int                       # key of the snapshot rows
     at*: int64                         # unix time
@@ -21,6 +21,8 @@ type
     bytes*: int64                      # ukDelFeed: size of the snapshot
     folder*: int64                     # ukMove: the feed's folder before, 0 = top level
     lost*: bool                        # ukDelFeed: no snapshot (limit)
+    stamp*: int64                      # ukLater: the read-later time to restore, 0 = off the list
+    laters*: seq[(int64, int64)]       # ukRead: stories taken off read later with it, (id, time to restore)
 
 var
   undoLog*: seq[UndoEntry]             # oldest first
@@ -40,7 +42,7 @@ proc ensureTables() =
     CREATE TEMP TABLE IF NOT EXISTS undo_feed (serial INTEGER, id INTEGER, url TEXT, title TEXT, folder_id INTEGER,
       etag TEXT, last_fetch INTEGER, error TEXT, rank REAL, rank_at INTEGER);
     CREATE TEMP TABLE IF NOT EXISTS undo_story (serial INTEGER, id INTEGER, feed_id INTEGER, guid_key TEXT, title TEXT,
-      author TEXT, url TEXT, published INTEGER, html TEXT, text TEXT, read INTEGER, starred INTEGER,
+      author TEXT, url TEXT, published INTEGER, html TEXT, text TEXT, read INTEGER, starred INTEGER, later INTEGER,
       image_url TEXT, thumb_url TEXT);
     CREATE INDEX IF NOT EXISTS temp.undo_story_serial ON undo_story (serial);
     CREATE TEMP TABLE IF NOT EXISTS undo_folder (serial INTEGER, id INTEGER, name TEXT, parent INTEGER);
@@ -86,7 +88,7 @@ proc recordFeedDelete*(feedId: int64, url, label: string) =
   pushUndo(entry)                       # sets the serial; the limit may drop older snapshots
   let serial = undoLog[^1].serial
   database.exec("INSERT INTO temp.undo_feed SELECT " & $serial & ", id, url, title, folder_id, etag, last_fetch, error, rank, rank_at FROM feed WHERE id = " & $feedId)
-  database.exec("INSERT INTO temp.undo_story SELECT " & $serial & ", id, feed_id, guid_key, title, author, url, published, html, text, read, starred, image_url, thumb_url FROM story WHERE feed_id = " & $feedId)
+  database.exec("INSERT INTO temp.undo_story SELECT " & $serial & ", id, feed_id, guid_key, title, author, url, published, html, text, read, starred, later, image_url, thumb_url FROM story WHERE feed_id = " & $feedId)
   undoLog[^1].bytes = bytes
 
 proc recordFolderDelete*(folderId: int64, label: string) =
@@ -112,8 +114,8 @@ proc restoreFeed(entry: UndoEntry): string =
     # the folder may be gone meanwhile: the feed then stays at the top level
     database.exec("INSERT INTO feed (id, url, title, folder_id, etag, last_fetch, error, rank, rank_at) SELECT id, url, title, " &
                   "(SELECT id FROM folder WHERE id = folder_id), etag, last_fetch, error, rank, rank_at FROM temp.undo_feed WHERE serial = " & serial)
-    database.exec("INSERT OR IGNORE INTO story (id, feed_id, guid_key, title, author, url, published, html, text, read, starred, image_url, thumb_url) " &
-                  "SELECT id, feed_id, guid_key, title, author, url, published, html, text, read, starred, image_url, thumb_url FROM temp.undo_story WHERE serial = " & serial)
+    database.exec("INSERT OR IGNORE INTO story (id, feed_id, guid_key, title, author, url, published, html, text, read, starred, later, image_url, thumb_url) " &
+                  "SELECT id, feed_id, guid_key, title, author, url, published, html, text, read, starred, later, image_url, thumb_url FROM temp.undo_story WHERE serial = " & serial)
     database.exec("COMMIT")
   except CatchableError as error:
     database.exec("ROLLBACK")
@@ -146,10 +148,14 @@ proc restoreEntry*(entry: UndoEntry): string =
   of ukRead:
     database.exec("BEGIN")
     for id in entry.ids: database.setRead(id, entry.flag)
+    for (id, at) in entry.laters: database.setLater(id, at)
     database.exec("COMMIT")
   of ukStar:
     if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return "the story is gone"
     database.toggleStar(entry.id)
+  of ukLater:
+    if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return "the story is gone"
+    database.setLater(entry.id, entry.stamp)
   of ukRename:
     if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return "the feed is gone"
     let update = database.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")

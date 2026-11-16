@@ -151,6 +151,9 @@ suite "ingest: odd feed items":
     db.toggleStar(id)
     check db.pruneStories(30) == 0                            # read but starred: stays
     db.toggleStar(id)
+    db.setLater(id, 5)
+    check db.pruneStories(30) == 0                            # read but read later: stays
+    db.setLater(id, 0)
     check db.pruneStories(30) >= 1                            # read, unstarred, old: goes
 
 suite "search: odd lines":

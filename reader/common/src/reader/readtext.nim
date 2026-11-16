@@ -80,19 +80,44 @@ proc readContent*(): string =
   if pageShown(): full else: body.text
 
 proc numberLinks(content: string): string =
-  ## `content` with "[n]" after each link whose address is known: `7o` opens link 7. Only for the page text, the
-  ## feed text has no link addresses.
-  if not pageShown() or loadedPageLinks.len == 0: return content
+  ## `content` with "[n]" after each link whose address is known: `7o` opens link 7 (shownLinks). A bare
+  ## http(s) address in the text becomes a link too. Link marks have addresses only in the page text.
+  let markAddresses = pageShown()
+  shownLinks.setLen 0
   var open: seq[int]   # the links being read, innermost last
-  var count = 0
-  for character in content:
-    result.add character
+  var marks = 0        # link marks seen so far: the index into loadedPageLinks
+  var position = 0
+  var paragraphStart = true
+  while position < content.len:
+    let character = content[position]
+    if paragraphStart and (content.continuesWith(ImageMarker, position) or character == PreMark):
+      let lineEnd = content.find('\n', position)   # a picture's address / code: as it is
+      let stop = if lineEnd < 0: content.len else: lineEnd
+      result.add content[position ..< stop]
+      position = stop
+      continue
+    paragraphStart = character == '\n'
     if character == LinkOn:
-      open.add count
-      inc count
+      open.add shownLinks.len
+      shownLinks.add(if markAddresses and marks < loadedPageLinks.len: loadedPageLinks[marks] else: "")
+      inc marks
     elif character == LinkOff and open.len > 0:
       let linkIndex = open.pop
-      if linkIndex < loadedPageLinks.len and loadedPageLinks[linkIndex].len > 0: result.add "[" & $(linkIndex + 1) & "]"
+      result.add character
+      if shownLinks[linkIndex].len > 0: result.add "[" & $(linkIndex + 1) & "]"
+      inc position
+      continue
+    elif open.len == 0 and (content.continuesWith("http://", position) or content.continuesWith("https://", position)) and
+         (position == 0 or content[position - 1] in Whitespace + StyleMarks + {'(', '<', '"', '\''}):
+      var stop = position
+      while stop < content.len and content[stop] notin Whitespace + StyleMarks + {'<', '>', '"'}: inc stop
+      while stop > position and content[stop - 1] in {'.', ',', ';', ':', '!', '?', ')', ']', '}', '\''}: dec stop
+      shownLinks.add content[position ..< stop]
+      result.add LinkOn & content[position ..< stop] & LinkOff & "[" & $shownLinks.len & "]"
+      position = stop
+      continue
+    result.add character
+    inc position
 
 proc linkAt*(row, col: int): int =
   ## The number of the link shown at line `row` (of readWrapped), column `col`; 0 if there is none (or no address).
@@ -132,9 +157,9 @@ proc linkAt*(row, col: int): int =
     while position < lineText.len and (lineText[position] in StyleMarks or lineText[position] == ' '): inc position
 
 proc openLink*(linkNumber: int) =
-  ## `<linkNumber>o`: opens link linkNumber of the shown page text in the browser.
-  if pageShown() and linkNumber in 1 .. loadedPageLinks.len and loadedPageLinks[linkNumber - 1].len > 0:
-    openUrl(loadedPageLinks[linkNumber - 1])
+  ## `<linkNumber>o`: opens link linkNumber of the READ text in the browser.
+  if linkNumber in 1 .. shownLinks.len and shownLinks[linkNumber - 1].len > 0:
+    openUrl(shownLinks[linkNumber - 1])
     statusMessage = "link " & $linkNumber
   else: statusMessage = "no link " & $linkNumber
 

@@ -25,6 +25,7 @@ type
     id*, feedId*, published*: int64
     title*, author*, feedTitle*: string
     read*, starred*: bool
+    later*: int64             # when put on the read-later list, 0 = not on it
   StoryBody* = object
     title*, author*, url*, text*: string
 
@@ -101,25 +102,27 @@ proc folderInfos*(db: PDb, feeds: openArray[FeedInfo]): seq[FolderInfo] =
       at = result[index[at]].parent; inc steps
 
 const StoryColumns = """SELECT s.id, s.feed_id, s.published, s.title, s.author,
-  CASE WHEN f.title = '' THEN f.url ELSE f.title END, s.read, s.starred FROM story s JOIN feed f ON f.id = s.feed_id """
+  CASE WHEN f.title = '' THEN f.url ELSE f.title END, s.read, s.starred, s.later FROM story s JOIN feed f ON f.id = s.feed_id """
 
 proc rowsOf(st: PStmt): seq[StoryRow] =
   while st.step():
     result.add StoryRow(id: st.colInt(0), feedId: st.colInt(1), published: st.colInt(2), title: st.colText(3),
-                        author: st.colText(4), feedTitle: st.colText(5), read: st.colInt(6) != 0, starred: st.colInt(7) != 0)
+                        author: st.colText(4), feedTitle: st.colText(5), read: st.colInt(6) != 0, starred: st.colInt(7) != 0,
+                        later: st.colInt(8))
 
 proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
-              folderId = 0'i64): seq[StoryRow] =
-  ## Newest first. feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it.
+              folderId = 0'i64, laterOnly = false): seq[StoryRow] =
+  ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it.
   # Only the filters in use go into the SQL: a bound `?3 = 0 OR ...` cannot use story_starred or story_feed_unread.
   var where: seq[string]
   if feedId != 0: where.add "s.feed_id = ?1"
   if unreadOnly: where.add "s.read = 0"
   if starredOnly: where.add "s.starred = 1"
+  if laterOnly: where.add "s.later > 0"
   if folderId != 0: where.add "s.feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
   let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
                       StoryColumns & (if where.len > 0: "WHERE " & where.join(" AND ") & " " else: "") &
-                      "ORDER BY s.published DESC, s.id DESC LIMIT ?4")
+                      (if laterOnly: "ORDER BY s.later, s.id " else: "ORDER BY s.published DESC, s.id DESC ") & "LIMIT ?4")
   defer: finalize(st)
   st.bindInt(1, feedId); st.bindInt(4, limit); st.bindInt(5, folderId)
   result = rowsOf(st)
@@ -160,6 +163,10 @@ proc setRead*(db: PDb, id: int64, read = true) =
 
 proc toggleStar*(db: PDb, id: int64) =
   db.exec("UPDATE story SET starred = 1 - starred WHERE id = " & $id)
+
+proc setLater*(db: PDb, id, at: int64) =
+  ## Puts the story on the read-later list as of `at` (unix seconds), 0 takes it off.
+  db.exec("UPDATE story SET later = " & $at & " WHERE id = " & $id)
 
 proc unreadStatement(db: PDb, action: string, feedId, olderThan, folderId: int64): PStmt =
   var where = @["read = 0"]

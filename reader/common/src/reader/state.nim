@@ -31,7 +31,7 @@ const
   ModeKey* = '\4'
 
 type
-  NavKind* = enum nkAll, nkStar, nkFolder, nkFeed
+  NavKind* = enum nkAll, nkStar, nkLater, nkFolder, nkFeed
   NavRow* = object
     kind*: NavKind
     id*, folderId*: int64
@@ -87,7 +87,7 @@ var
   selectedNavIndex*, firstVisibleNavIndex*, selectedStoryIndex*, firstVisibleStoryIndex* = 0
   view*: seq[StoryRow]
   viewKey* = ""                   # source, search and filter `view` was built for (rebuildView keeps read rows while it stays)
-  starred* = 0
+  starred*, later* = 0
   collapsed*: HashSet[int64]      # folder ids closed in SOURCES (`z`, `Z`), kept in settings.json
   focus* = pStories
   mode* = mNormal
@@ -109,6 +109,7 @@ var
   leadPicture* = ""                # the feed's own picture of the story shown ("" = none)
   full* = ""                       # page text from the text loader / cache
   loadedPageLinks*: seq[string]          # the address of each link mark in `full` ("" = none)
+  shownLinks*: seq[string]               # the address of each link shown in READ, [n] = shownLinks[n-1] ("" = none)
   loading* = false
   readWrapped*: seq[RLine]
   readKey* = ""                    # what readWrapped were built for

@@ -73,6 +73,7 @@ proc nextUnread*(dir: int) =
 proc openSel*() =
   if selectedStoryIndex < view.len:
     openUrl(database.storyBody(view[selectedStoryIndex].id).url)
+    doneLater(selectedStoryIndex)   # opened in the browser = read, in any view
     markRead(selectedStoryIndex, true)
 
 proc focusStep*(delta: int) = setFocus(Pane(clamp(ord(focus) + delta, 0, ord(maxPane()))))
@@ -115,11 +116,20 @@ proc toggleStar*() =
     view[selectedStoryIndex].starred = not view[selectedStoryIndex].starred
     reloadCounts()
 
-proc toggleStarredView*() =
-  selectedNavIndex = (if nav[selectedNavIndex].kind == nkStar: 0 else: 1)
+proc toggleLater*() =
+  if selectedStoryIndex < view.len:
+    if view[selectedStoryIndex].later > 0: setLater(selectedStoryIndex, 0, "off later: ")
+    else: setLater(selectedStoryIndex, nowUnix(), "read later: ")
+
+proc toggleMarkedView(kind: NavKind) =
+  ## S / X: to the STARRED / READ LATER row, again: back to ALL.
+  selectedNavIndex = (if nav[selectedNavIndex].kind == kind: 0 else: 1 + ord(kind) - ord(nkStar))
   ensureNavVisible()
   query = ""
   rebuildView(0)
+
+proc toggleStarredView*() = toggleMarkedView(nkStar)
+proc toggleLaterView*() = toggleMarkedView(nkLater)
 
 proc sortByTime*() =
   sortCol = scNone
@@ -171,6 +181,8 @@ proc actionChar*(key: char, count = 0) =
     rebuildView()
   of 's': toggleStar()
   of 'S': toggleStarredView()
+  of 'x': toggleLater()
+  of 'X': toggleLaterView()
   of '/': mode = mSearch
   of ':':
     mode = mCmd
@@ -295,7 +307,7 @@ proc escKey*() =
   else: focus = pStories
 
 proc feedRow*(fromEnd: bool): int =
-  ## The first / last feed row of SOURCES (Home / End skip ALL, STARRED and folders); the edge row when there is none.
+  ## The first / last feed row of SOURCES (Home / End skip ALL, STARRED, READ LATER and folders); the edge row when there is none.
   result = if fromEnd: nav.high else: 0
   for offset in 0 .. nav.high:
     let index = if fromEnd: nav.high - offset else: offset

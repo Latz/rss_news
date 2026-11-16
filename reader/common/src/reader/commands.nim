@@ -113,6 +113,17 @@ proc storyCount*(feedId: int64): int =
   statement.bindInt(1, feedId)
   if statement.step(): result = int(statement.colInt(0))
 
+proc keptNote*(feedId: int64): string =
+  ## " (2 starred, 1 read later)": what the delete takes with it that the user chose to keep; "" = nothing.
+  let statement = database.prepare("SELECT count(*) FILTER (WHERE starred = 1), count(*) FILTER (WHERE later > 0) FROM story WHERE feed_id = ?1")
+  defer: finalize(statement)
+  statement.bindInt(1, feedId)
+  if not statement.step(): return
+  var parts: seq[string]
+  if statement.colInt(0) > 0: parts.add $statement.colInt(0) & " starred"
+  if statement.colInt(1) > 0: parts.add $statement.colInt(1) & " read later"
+  if parts.len > 0: result = " (" & parts.join(", ") & ")"
+
 proc deleteCmd*(name = "") =
   ## Asks first; `y` deletes (confirmDelete), any other key keeps it. `name`: that feed instead of the selected row.
   if name.len > 0:
@@ -125,7 +136,7 @@ proc deleteCmd*(name = "") =
   let row = nav[selectedNavIndex]
   case row.kind
   of nkFeed:
-    statusMessage = "delete feed " & row.label & " and its " & $storyCount(row.id) & " stories?  y = delete, any other key = keep"
+    statusMessage = "delete feed " & row.label & " and its " & $storyCount(row.id) & " stories" & keptNote(row.id) & "?  y = delete, any other key = keep"
   of nkFolder:
     statusMessage = "delete folder " & row.label & " (its feeds stay, at the top level)?  y = delete, any other key = keep"
   else:

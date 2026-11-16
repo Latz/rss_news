@@ -29,6 +29,14 @@ suite "queries":
     check db.stories(starredOnly = true).len == 1
     db.toggleStar(first.id)
     check db.stories(starredOnly = true).len == 0
+    let all = db.stories()
+    db.setLater(all[0].id, 200)                               # the newest put on the list last
+    db.setLater(all[^1].id, 100)
+    check db.stories(laterOnly = true).mapIt(it.id) == @[all[^1].id, all[0].id]   # first put on the list first
+    check db.stories(laterOnly = true)[1].later == 200
+    check db.stories(starredOnly = true).len == 0             # a separate mark
+    db.setLater(all[0].id, 0); db.setLater(all[^1].id, 0)
+    check db.stories(laterOnly = true).len == 0
     db.markAllRead(b)
     check db.feedInfos()[1].unread == 0 and db.feedInfos()[0].unread == 1
     db.markAllRead()

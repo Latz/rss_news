@@ -29,7 +29,7 @@ appInit(testDb, dir, dir / "feedstate.json")
 defaultView = rvFeed
 
 proc reset() =
-  testDb.exec("UPDATE story SET read = 0, starred = 0")
+  testDb.exec("UPDATE story SET read = 0, starred = 0, later = 0")
   testDb.exec("UPDATE feed SET rank = 0, rank_at = 0")
   mode = mNormal; query = ""; commandText = ""; statusMessage = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
   undoLog = @[]; undoOpen = false; undoByteLimit = UndoByteLimit; selSince = 0; selMouse = false
@@ -77,9 +77,10 @@ suite "app: navigation":
 
   test "J K step through the sources and reset the search":
     keys "J"; check selectedNavIndex == 1
+    keys "J"; check nav[selectedNavIndex].kind == nkLater
     keys "J"; check nav[selectedNavIndex].kind == nkFeed
     check view.len in 2 .. 3
-    keys "K"; keys "K"; check selectedNavIndex == 0 and view.len == 5
+    keys "K"; keys "K"; keys "K"; check selectedNavIndex == 0 and view.len == 5
 
   test "the help opens with ? and closes with q":
     keys "?"; check showHelp
@@ -153,7 +154,7 @@ suite "app: layout":
     check selectedStoryIndex == before
 
   test "a click in SOURCES selects the source and shows its stories":
-    appClick(50, layoutTopY + rh + rh * 3 + 1, false)         # 4th row: Beta
+    appClick(50, layoutTopY + rh + rh * 4 + 1, false)         # 5th row: Beta
     check focus == pSources and nav[selectedNavIndex].label == "Beta" and view.len == 2 and firstVisibleStoryIndex == 0
     appClick(50, layoutTopY + 1, false)                       # the panel title changes nothing
     check nav[selectedNavIndex].label == "Beta"
@@ -260,7 +261,7 @@ suite "app: reading state":
 
   test "R marks the selected feed read, but not ALL":
     keys "r"; check statusMessage == "select a feed" and nav[0].unread > 0
-    selectedNavIndex = 2; rebuildView(0)
+    selectedNavIndex = 3; rebuildView(0)
     check nav[selectedNavIndex].kind == nkFeed
     keys "r"
     check nav[selectedNavIndex].unread == 0 and view.allIt(it.read)
@@ -271,6 +272,45 @@ suite "app: reading state":
     check nav[selectedNavIndex].kind == nkStar and view.len == 1 and view[0].title == "blueberry muffin"
     keys "S"
     check selectedNavIndex == 0 and view.len == 5
+
+  test "x marks read later, X switches to the read-later view and back":
+    keys "x"; check view[0].later > 0 and not view[0].starred and later == 1
+    keys "X"
+    check nav[selectedNavIndex].kind == nkLater and view.len == 1 and view[0].later > 0 and nav[selectedNavIndex].unread == 1
+    keys "x"; check later == 0 and nav[selectedNavIndex].unread == 0   # unmarked in its own view
+    keys "X"
+    check selectedNavIndex == 0 and view.len == 5
+
+  test "read later: opening in the browser takes it off in any view, scrolling past does not":
+    keys "x"; keys "j"; keys "x"                  # two stories on the list
+    keys "X"; check view.len == 2
+    layoutListRows = 2
+    appWheel(-99, false, 300)                     # both scrolled off the top in READ LATER: read, but still on the list
+    check later == 2 and view.allIt(it.read)
+    keys "X"; selectedStoryIndex = 1              # back in ALL, on the second one
+    keys "o"; check later == 1 and view[1].later == 0
+
+  test "M in READ LATER empties the list, also of stories already read, in one undo step":
+    keys "x"; keys "j"; keys "x"
+    testDb.setRead(view[0].id)                    # one was read elsewhere, still on the list
+    keys "X"; check view.len == 2 and later == 2
+    keys "M"
+    check later == 0 and view.allIt(it.read and it.later == 0) and "2 off read later" in statusMessage
+    check undoLog.len == 3 and undoLog[^1].ids.len == 1 and undoLog[^1].laters.len == 2
+    check restoreEntry(undoLog[^1]) == ""
+    reloadCounts()
+    check later == 2
+    keys "X"; check selectedNavIndex == 0
+    keys "M"; check later == 2                    # in ALL, M leaves the list alone
+
+  test "deleting a feed names its starred and read-later stories":
+    selectedNavIndex = 3; rebuildView(0)
+    check nav[selectedNavIndex].kind == nkFeed and keptNote(nav[selectedNavIndex].id) == ""
+    keys "s"; keys "j"; keys "x"
+    check keptNote(nav[selectedNavIndex].id) == " (1 starred, 1 read later)"
+    deleteCmd()
+    check "stories (1 starred, 1 read later)?" in statusMessage
+    deleting = NavRow()
 
   test "sorting by title, again reversed, w back to time":
     keys "t"
@@ -313,9 +353,27 @@ suite "app: reading state":
     check first >= 0
     check linkAt(first, 0) == 1 and linkAt(first + 1, 3) == 1 and linkAt(first + 2, 1) == 1
     check linkAt(first + 2, 10) == 0                      # " end"
+    full = "see https://b.example/x. and " & LinkOn & "alpha" & LinkOff & "\n" & ImageMarker & "https://c.example/p.jpg"
+    loadedPageLinks = @["https://a.example/"]
+    buildReadLines(60)
+    let bare = readWrapped.mapIt(plainText(it.text)).find("see https://b.example/x[1]. and alpha[2]")
+    check bare >= 0
+    check linkAt(bare, 4) == 1 and linkAt(bare, 22) == 1 and linkAt(bare, 33) == 2
+    check linkAt(bare, 0) == 0 and linkAt(bare, 26) == 0   # "see", "."
+    check shownLinks == @["https://b.example/x", "https://a.example/"]   # the picture address is no link
     full = ""
     loadedPageLinks = @[]
     defaultView = was
+
+  test "a bare address in the feed text is a link":
+    syncRead()
+    let was = (defaultView, body.text)
+    defaultView = rvFeed
+    body.text = "more at https://d.example/a?b=1, really"
+    buildReadLines(60)
+    check readWrapped.anyIt("https://d.example/a?b=1[1], really" in plainText(it.text))
+    check shownLinks == @["https://d.example/a?b=1"]
+    (defaultView, body.text) = was
 
   test "dragging in READ marks text, Ctrl-c copies it with the paragraph's lines joined":
     syncRead()
@@ -385,7 +443,7 @@ suite "app: hiding what is read":
     keys "r"
     check "Alpha" in labels()
     keys "k"
-    check "Alpha" notin labels() and nav[selectedNavIndex].label == "★ STARRED"
+    check "Alpha" notin labels() and nav[selectedNavIndex].label == "» READ LATER"
 
   test "a folder without unread feeds disappears with its feeds":
     let folder = testDb.addFolder("News")
@@ -789,7 +847,8 @@ suite "app: helpers":
     nav = @[]                                              # as at start
     reloadCounts()
     check nav[selectedNavIndex].kind == row.kind and nav[selectedNavIndex].id == row.id
-    check parseSourceKey("feed:x") == (nkAll, 0'i64) and parseSourceKey("starred") == (nkStar, 0'i64)
+    check parseSourceKey("feed:x") == (nkAll, 0'i64) and parseSourceKey("starred") == (nkStar, 0'i64) and
+          parseSourceKey("later") == (nkLater, 0'i64)
     lastSource = "all"
 
   test "the headline order is restored at the next start":
@@ -854,6 +913,17 @@ proc undoNewest(): string =
   statusMessage
 
 suite "app: undo":
+  test "read later: leaving a story in ALL keeps it, reading it in READ LATER takes it off, undo puts it back":
+    reset()
+    keys "x"; keys "j"                            # marked, then left in ALL: not read yet as far as the list goes
+    check later == 1 and view[0].read
+    keys "X"; check view.len == 1
+    keys "h"                                      # left in its own view: read (it was read already)
+    check later == 0 and view.len == 1 and view[0].later == 0   # the row stays until the view is built again
+    keys "X"; keys "X"; check view.len == 0       # off the list
+    check undoNewest().startsWith("undone")
+    reloadCounts(); check later == 1
+
   test "m is taken back from the Ctrl-z list, the counts equal a full reload":
     reset()
     let before = nav.mapIt(it.unread)

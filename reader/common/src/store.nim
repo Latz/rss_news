@@ -81,6 +81,11 @@ const Migrations = [
   # what the reading pane shows of the feed's stories (queries.ReadView): 0 = the default of the settings
   """
   ALTER TABLE feed ADD COLUMN view INTEGER NOT NULL DEFAULT 0;
+  """,
+  # read later: when the story was put on the list (unix seconds, 0 = not on it); the READ LATER view is in this order
+  """
+  ALTER TABLE story ADD COLUMN later INTEGER NOT NULL DEFAULT 0;
+  CREATE INDEX story_later ON story (later) WHERE later > 0;
   """]
 
 proc schemaVersion*(db: PDb): int =

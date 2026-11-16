@@ -130,7 +130,7 @@ proc scrollList(newTop: int) =
   ## The list moves, the selection stays; headlines leaving over the top edge count as read.
   let old = firstVisibleStoryIndex
   firstVisibleStoryIndex = clamp(newTop, 0, view.len)   # view.len: the last headline has left over the top edge too
-  for storyIndex in old ..< firstVisibleStoryIndex: markRead(storyIndex, true)
+  for storyIndex in old ..< firstVisibleStoryIndex: markRead(storyIndex, true, reading = false)
   listFree = true
 
 proc onListBar(mouseX, mouseY: float32): bool =

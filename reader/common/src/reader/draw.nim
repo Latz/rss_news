@@ -77,7 +77,7 @@ proc drawNav*(x, panelTop, fullWidth, height: float32) =
     of nkAll:
       text(x + cw, y, "ALL", colorText, true)
       if row.unread > 0: textR(x + width - cw, y, $row.unread, colorAccent, true)
-    of nkStar:
+    of nkStar, nkLater:
       text(x + cw, y, row.label, colorStar, true)
       if row.unread > 0: textR(x + width - cw, y, $row.unread, colorStar)
     of nkFolder:
@@ -138,6 +138,7 @@ proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, ro
   let age = max(0'i64, now - story.published)
   let heatColor = ageHeat(age)
   if story.starred: text(x + cw * 1.8, y, "★", colorStar, true)
+  elif story.later > 0: text(x + cw * 1.8, y, "»", colorStar, true)
   fillRect(x + cw * 3, y + 1, cw * 4 - 2, rh - 2, heatColor.withA(if story.read: 0.07 else: 0.2))
   textR(x + cw * 7 - 3, y, ageStr(age), if story.read: lerp(heatColor, colorDim, 0.6) else: heatColor, not story.read)
   if withSource:
@@ -235,6 +236,7 @@ const HelpLines = [
   "  r                mark the selected feed and all its headlines read",
   "  <N>r  :<N>r      mark everything older than N days read (selected feed, folder or ALL)",
   "  s                star          S  starred view",
+  "  x                read later    X  read-later view",
   "  u                unread only   w  sort by time",
   "  e                hide / show empty feeds and folders",
   "  i  :images on|off  pictures in READ for this feed (the story's; in SOURCES the selected one)",
@@ -249,7 +251,7 @@ const HelpLines = [
   "  R  F5            refresh       + -  font size     Ctrl-0  default size     ,  settings",
   "  F2  Del          in SOURCES: rename (:ren) / delete the feed or folder (asks)",
   "  F11  :mouse      mouse mode: buttons above and below (or click the mode chip)",
-  "  Ctrl-z           the last 100 changes (read, star, feeds): choose one to undo",
+  "  Ctrl-z           the last 100 changes (read, star, later, feeds): choose one to undo",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
   "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>",
@@ -362,7 +364,7 @@ const
                 ("Settings", ','), ("Help", '?')]
   SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'r')]
   StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'm'), ("★ Star", 's'),
-                  ("All read", 'M')]
+                  ("» Later", 'x'), ("All read", 'M')]
   ReadButtons = [("View ", 'v'), ("Open in browser", 'o'), ("Copy link", 'y'), ("Pictures", 'i')]   # View: its label is the view
 
 proc barHeight*(): float32 = (if mouseMode: round(rh * 1.7) else: 0'f32)
@@ -372,6 +374,7 @@ proc buttonLit(key: char): bool =
   case key
   of 'u': unreadOnly
   of 's': selectedStoryIndex < view.len and view[selectedStoryIndex].starred
+  of 'x': selectedStoryIndex < view.len and view[selectedStoryIndex].later > 0
   of 'm': selectedStoryIndex < view.len and view[selectedStoryIndex].read
   of 'i': readFor != 0 and picturesOn(readRow.feedId)
   of '/': mode == mSearch

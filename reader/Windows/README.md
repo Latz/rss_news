@@ -22,7 +22,7 @@ puts the Windows ones on the path. Reused by import: SignalGrid's `gfx.nim` (Dir
 | Zone | Content |
 |---|---|
 | Top strip | clock, 48 h volume sparkline, unread, feeds ok/total, failing feeds; right: fetch progress or the feed daemon state |
-| SOURCES | ALL, ★ STARRED, folders (always open) and feeds; health dot (red = last fetch failed), unread count, 24 h sparkline |
+| SOURCES | ALL, ★ STARRED, » READ LATER, folders (always open) and feeds; health dot (red = last fetch failed), unread count, 24 h sparkline |
 | STORIES | unread dot, star, age (heat-coloured), source, headline; read stories dimmed; click a column title to sort |
 | READ | headline, SRC / BY / TIME / LINK / READ, then the text wrapped to the pane; `p` hides the pane |
 | Bottom | mode chip (NORMAL / SEARCH / COMMAND), search or command line, messages, a pending count |
@@ -31,17 +31,30 @@ Two modes, switched with `F11`, `:mouse [on|off]` or a click on the mode chip (k
 keyboard mode (above; the mouse works too) and mouse mode, which adds a button bar under the top strip for the whole
 program (Refresh, Search, the switch Unread only, lit while on, Undo, Settings, Help; right: Keyboard
 mode) and, above the status line, each pane's own buttons right under it: SOURCES (Add, Delete, Mark read), STORIES
-(Prev, Next, ◀ / ▶ Unread, Read (lit when read), Star, All read), READ (Open in browser, Copy link). A pane that is not
+(Prev, Next, ◀ / ▶ Unread, Read (lit when read), Star, Later, All read), READ (Open in browser, Copy link). A pane that is not
 shown hands its buttons to STORIES. Each button does what its key does; Delete asks in a Yes/No box.
 
 A story picked with the keys or the mouse counts as read once READ shows it; the story selected automatically (start,
 other source) does not.
 
+## Star and read later
+
+Both keep a story (old read stories are deleted, starred and read-later ones never), but they mean different things:
+
+| | ★ Star (`s`, view `S`) | » Read later (`x`, view `X`) |
+|---|---|---|
+| Meaning | worth keeping: a bookmark, an archive | not now, but soon: a reading list |
+| Ends | only when you take the star off again | by itself once you read the story: shown in READ while the READ LATER view is open, or opened in the browser (`Enter` / `o`) from any view |
+| Order of the view | newest first, like every feed | in the order you put them on the list (oldest first) |
+| Read state | independent: a starred story can be read or unread | the story leaves the list when read; just scrolling past it does not count |
+
+A story can carry both. Both are undoable with `Ctrl-z`.
+
 ## Keys
 
 `j k` / arrows move, `gg G` first/last, `5j` `12G` counts, `Ctrl-d/u` half page, `h l` / `Tab` switch pane
 (SOURCES, STORIES, READ), `J K` next/previous source, `n N` next/previous unread, `Enter` / `o` open in the browser
-(marks read), `m` / `Space` toggle read, `M` mark the view read, `s` star, `S` starred view, `u` unread only,
+(marks read), `m` / `Space` toggle read, `M` mark the view read, `s` star, `S` starred view, `x` read later, `X` read-later view, `u` unread only,
 `a f t` sort by age / source / title (again = reverse), `w` back to time order, `y` copy link, `p` READ pane on/off,
 `r` refresh, `+ -` / `Ctrl+wheel` font size, `/` full-text search (FTS5, live; Esc clears), `:` command, `?` help,
 `,` settings window. With READ focused: `j k` line, `Space` / `b` page (`Space` at the end: next unread), `gg G` start / end. Dragging the mouse in READ marks text, `Ctrl-c` (READ focused) copies it.
