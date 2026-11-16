@@ -242,18 +242,18 @@ suite "app: reading state":
     check view[0].read and view[1].read and readFor == view[1].id   # the left one and the picked one
     check nav[0].unread == 3                       # counts follow without a restart
 
-  test "m toggles, M marks the whole view, u shows only the unread":
+  test "m toggles, :read marks the whole view, u shows only the unread":
     keys "m"; check view[0].read and nav[0].unread == 4
     keys "m"; check not view[0].read and nav[0].unread == 5
     keys "m"
     keys "u"
     check unreadOnly and view.len == 4
-    keys "M"
+    keys ":read"; appChar(13)
     check view.allIt(it.read) and nav[0].unread == 0 and statusMessage == "marked 4 read"
 
   test "e hides feeds without unread, the selected row stays":
     let all = nav.len
-    keys "M"                                       # everything in ALL read
+    keys ":read"; appChar(13)                                       # everything in ALL read
     keys "e"
     check hideEmpty and nav.len < all
     keys "e"
@@ -290,18 +290,18 @@ suite "app: reading state":
     keys "X"; selectedStoryIndex = 1              # back in ALL, on the second one
     keys "o"; check later == 1 and view[1].later == 0
 
-  test "M in READ LATER empties the list, also of stories already read, in one undo step":
+  test ":read in READ LATER empties the list, also of stories already read, in one undo step":
     keys "x"; keys "j"; keys "x"
     testDb.setRead(view[0].id)                    # one was read elsewhere, still on the list
     keys "X"; check view.len == 2 and later == 2
-    keys "M"
+    keys ":read"; appChar(13)
     check later == 0 and view.allIt(it.read and it.later == 0) and "2 off read later" in statusMessage
     check undoLog.len == 3 and undoLog[^1].ids.len == 1 and undoLog[^1].laters.len == 2
     check restoreEntry(undoLog[^1]) == ""
     reloadCounts()
     check later == 2
     keys "X"; check selectedNavIndex == 0
-    keys "M"; check later == 2                    # in ALL, M leaves the list alone
+    keys ":read"; appChar(13); check later == 2                    # in ALL, :read leaves the list alone
 
   test "deleting a feed names its starred and read-later stories":
     selectedNavIndex = 3; rebuildView(0)
@@ -933,9 +933,9 @@ suite "app: undo":
     check not undoOpen and undoLog.len == 0 and view.allIt(not it.read)
     check nav.mapIt(it.unread) == before
 
-  test "M and r are one entry each and come back whole":
+  test ":read and r are one entry each and come back whole":
     reset()
-    keys "M"
+    keys ":read"; appChar(13)
     check view.allIt(it.read) and undoLog.len == 1
     discard undoNewest()
     check view.allIt(not it.read)
@@ -1214,7 +1214,7 @@ suite "app: undo, edge cases":
     let papa = addTestFeed("https://p.example/rss", "Papa", 2)
     selectedNavIndex = nav.mapIt(it.label).find("Papa")
     rebuildView(0)
-    keys "M"
+    keys ":read"; appChar(13)
     check undoLog.len == 1
     testDb.exec("DELETE FROM feed WHERE id = " & $papa)
     reloadCounts()

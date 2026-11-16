@@ -168,7 +168,6 @@ proc actionChar*(key: char, count = 0) =
   of 'o':
     if count > 0: openLink(count) else: openSel()
   of 'm': toggleRead()
-  of 'M': markViewRead()
   of 'r': markFeedRead(count)
   of 'u':
     unreadOnly = not unreadOnly

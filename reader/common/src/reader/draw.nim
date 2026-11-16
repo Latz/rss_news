@@ -233,7 +233,7 @@ const HelpLines = [
   "", "ACTIONS",
   "  Enter / o        open in browser (marks read)",
   "  <N>o             open link [N] of the READ text",
-  "  m / Space        toggle read   M  mark all in view read",
+  "  m / Space        toggle read   :read  mark all in view read",
   "  r                mark the selected feed and all its headlines read",
   "  <N>r  :<N>r      mark everything older than N days read (selected feed, folder or ALL)",
   "  s                star          S  starred view",
@@ -365,7 +365,7 @@ const
                 ("Settings", ','), ("Help", '?')]
   SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'r')]
   StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'm'), ("★ Star", 's'),
-                  ("» Later", 'x'), ("All read", 'M')]
+                  ("» Later", 'x')]
   ReadButtons = [("View ", 'v'), ("Open in browser", 'o'), ("Copy link", 'y'), ("Pictures", 'i')]   # View: its label is the view
 
 proc barHeight*(): float32 = (if mouseMode: round(rh * 1.7) else: 0'f32)
