@@ -5,8 +5,11 @@
 ## - the taskbar button shows the unread count and the fetch progress (LauncherEntry);
 ## - theme "auto" follows the desktop's light / dark mode and accent colour live (xdg-desktop-portal).
 ## `reader --import-opml <file>` imports an OPML file (in the running reader when there is one) and exits.
+## `reader --autostart` (the login entry) first runs `reader-sync` (../tools/sync_readers.py): the Windows reader's
+## database on the dual-boot partition and this one are made the same; its output goes to sync.log.
 from std/hashes import hash
-import std/[os, strutils, options, tables]
+from std/monotimes import getMonoTime, ticks
+import std/[os, strutils, options, tables, osproc, times, sequtils]
 from std/posix import exitnow
 import nimqt
 import nimqt/[qwidget, qevent, qobject, qapplication, qguiapplication, qcursor, qicon]
@@ -47,6 +50,7 @@ proc wheelDelta(e: ptr QWheelEvent): cint {.importcpp: "#->angleDelta().y()".}
 proc wheelX(e: ptr QWheelEvent): cdouble {.importcpp: "#->position().x()".}
 proc timerIdOf(e: ptr QTimerEvent): cint {.importcpp: "#->timerId()".}
 proc eventType(e: ptr QEvent): cint {.importcpp: "(int)#->type()".}
+proc isActiveWindow(widget: pointer): bool {.importcpp: "((QWidget*)#)->isActiveWindow()", header: "<QWidget>".}
 proc setCursorShape(widget: pointer, shape: cint) {.importcpp: "((QWidget*)#)->setCursor(QCursor((Qt::CursorShape)#))".}
 proc c_free(p: cstring) {.importc: "free", header: "<stdlib.h>".}
 
@@ -56,6 +60,8 @@ const
   AltBit = 0x08000000
   LeftButton = 1
   RightButton = 2
+  ActivationChange = 99       # QEvent::ActivationChange
+  ActivationClickNs = 300_000_000   # a press this soon after the window became active is the click that activated it
   QtUser = 1000
   ArrowCursor = 0
   PointingHandCursor = 13
@@ -66,6 +72,8 @@ var
   geometryAnswer: Option[WindowGeometry]
   workDir: string
   cursorShape = -1
+  activatedAt = 0'i64         # monotonic ns when the window last became active
+  eatingClick = false         # the activating press was swallowed: swallow its release too
 
 proc saveWindowGeometry(geometry: WindowGeometry) =
   try: writeFile(workDir / "window.txt", $geometry.x & ":" & $geometry.y & ":" & $geometry.width & ":" & $geometry.height & "\n")
@@ -107,13 +115,27 @@ inheritQObject(ReaderWidget, QWidget):
     let character = typedChar(code, text, ctrl)
     if character >= 0: appChar(character)
 
+  override changeEvent(e: ptr QEvent):
+    if eventType(e) == ActivationChange and isActiveWindow(cast[pointer](this)): activatedAt = getMonoTime().ticks
+
   override mousePressEvent(e: ptr QMouseEvent):
+    # the click that brings the window back only activates it (Windows: MA_ACTIVATEANDEAT); else it moved the focus
+    # to the pane under the mouse
+    if activatedAt != 0 and getMonoTime().ticks - activatedAt < ActivationClickNs:
+      activatedAt = 0
+      eatingClick = true
+      return
+    activatedAt = 0
     if mouseButton(e) == LeftButton: appClick(mouseX(e).float32, mouseY(e).float32, false)
 
   override mouseDoubleClickEvent(e: ptr QMouseEvent):
+    if eatingClick: return
     if mouseButton(e) == LeftButton: appClick(mouseX(e).float32, mouseY(e).float32, true)
 
   override mouseReleaseEvent(e: ptr QMouseEvent):
+    if eatingClick:
+      eatingClick = false
+      return
     case mouseButton(e)
     of LeftButton: appMouseUp()
     of RightButton:
@@ -206,9 +228,24 @@ proc importCommand(database: PDb, path: string) =
     say("import failed: " & error.msg)
     quit(1)
 
+proc syncWithWindows() =
+  ## Login: the Windows reader's database and this one made the same before either is opened (reader-sync, at most
+  ## 120 s; backups only when something changes). Whatever goes wrong (no Windows partition, mounted read-only, another reader running) only lands in the log.
+  let tool = findExe("reader-sync")
+  if tool.len == 0: return
+  let dir = appDataDir("reader")
+  try:
+    createDir(dir)
+    let (output, code) = execCmdEx("timeout 120 " & quoteShell(tool) & " 2>&1")
+    writeFile(dir / "sync.log", now().format("yyyy-MM-dd HH:mm:ss") & "  exit " & $code & "\n" & output)
+  except CatchableError: discard
+
 proc main() =
   setAppId(AppId)
-  let args = commandLineParams()
+  var args = commandLineParams()
+  if "--autostart" in args:            # the login entry (winsys.setAutostart): sync first, then start as usual
+    args = args.filterIt(it != "--autostart")
+    syncWithWindows()
   let importing = args.len == 2 and args[0] == "--import-opml"
   # one reader: a running one takes over (raises its window, imports the file)
   if busOpen() and not becomeSingle():

@@ -4,6 +4,7 @@ import std/[os, options, strutils]
 import unittest2
 import dbus, desktop, kwinbridge
 import ../src/reader/autotheme
+import ../src/winsys
 from ../../common/src/reader/theme import Palettes
 
 proc accent(r, g, b: float): Accent = Accent(known: true, r: r, g: g, b: b)
@@ -94,3 +95,24 @@ suite "KWin bridge":
     check "x: 5, y: 6" in js
     let report = forOurWindow(reportJs())
     check "callDBus(\"de.latz.reader\", \"/de/latz/reader\", \"de.latz.reader\", \"Geometry\"" in report
+
+suite "autostart":
+  test "XDG autostart entry on and off":
+    let config = getTempDir() / ("reader_autostart_" & $getCurrentProcessId())
+    removeDir(config)
+    let old = getEnv("XDG_CONFIG_HOME")
+    putEnv("XDG_CONFIG_HOME", config)
+    defer:
+      putEnv("XDG_CONFIG_HOME", old)
+      removeDir(config)
+    let path = config / "autostart" / "de.latz.reader.desktop"
+    check autostartFile("reader") == path
+    check not isAutostart("reader")
+    setAutostart("reader", true)
+    check isAutostart("reader")
+    check ("Exec=" & getAppFilename() & " --autostart") in readFile(path)
+    writeFile(path, readFile(path) & "Hidden=true\n")   # switched off by the desktop's autostart settings
+    check not isAutostart("reader")
+    setAutostart("reader", false)
+    check not fileExists(path)
+    check not isAutostart("reader")

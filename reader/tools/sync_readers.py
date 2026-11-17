@@ -3,21 +3,25 @@
 Windows partition) on a dual-boot PC. Both readers must be closed.
 
 What is synchronised:
-  - subscriptions (feeds.json: feeds, folders, titles, the pictures switch): written to both sides and into both
+  - subscriptions (feeds.json: feeds, folders, titles, the pictures switch, the READ view): written to both sides and into both
     databases, so new feeds can take stories at once; a feed removed on one side is removed on the other (with its
     stories, as the reader does);
   - stories: each side gets the ones it lacks (for feeds both hold), with their cached full text and share image;
-  - read / starred: a change made on one side since the last sync wins; on the first sync (no base yet) read or
-    starred on either side counts.
+  - read: read on either side wins (a story read on one side is read on both; "unread again" does not travel);
+  - starred / read later: a change made on one side since the last sync wins; on the first sync (no base yet)
+    starred or on the read-later list on either side counts.
+
+Columns one side does not have yet (an older reader there) are left alone.
 
 The state of the last sync (`sync-base.db` next to the Linux database) makes this a three-way merge: without
-timestamps, it is the only way to tell "marked unread on Linux" from "not read yet on Windows". If both sides changed
+timestamps, it is the only way to tell "star taken off on Linux" from "not starred yet on Windows". If both sides changed
 the same feed differently (title, folder), --prefer decides (default: linux).
 
 Not synchronised (per PC): settings.json, feedstate.json (HTTP caching), the picture cache, feed usage ranks.
 
   sync_readers.py                       # finds the Windows folder under /mnt/*/Users/*/AppData/Roaming/reader
   sync_readers.py --windows DIR --dry-run
+  reader --autostart                    # (Linux reader, installed as reader-sync) runs this before it opens
 """
 import argparse
 import glob
@@ -30,7 +34,8 @@ import sys
 
 TEXT_COLUMNS = {"guid_key", "title", "author", "url", "html", "text", "image_url", "thumb_url"}
 STORY_COLUMNS = ["guid_key", "title", "author", "url", "published", "html", "text", "read", "starred",
-                 "image_url", "thumb_url"]
+                 "image_url", "thumb_url", "later"]
+VIEWS = ["default", "auto", "feed", "text", "story"]   # queries.nim ReadView: feed.view holds the index
 
 
 # ---------------------------------------------------------------- feeds.json
@@ -40,14 +45,15 @@ def parse_feeds(text):
     feeds, folders = {}, set()
     for item in root.get("feeds", []):
         if isinstance(item, str):
-            entry = {"url": item.strip(), "title": "", "folder": (), "images": False}
+            entry = {"url": item.strip(), "title": "", "folder": (), "images": False, "view": "default"}
         elif isinstance(item, dict):
             folder = item.get("folder") or []
             if isinstance(folder, str):
                 folder = [folder]
             entry = {"url": str(item.get("url", "")).strip(), "title": str(item.get("title", "")).strip(),
                      "folder": tuple(n.strip() for n in folder if isinstance(n, str) and n.strip()),
-                     "images": bool(item.get("images", False))}
+                     "images": bool(item.get("images", False)),
+                     "view": item.get("view") if item.get("view") in VIEWS else "default"}   # unknown: the default
         else:
             continue
         if not entry["url"].lower().startswith(("http://", "https://")) or entry["url"] in feeds:
@@ -72,6 +78,8 @@ def feeds_json(feeds, folders):
             item["folder"] = list(f["folder"])
         if f["images"]:
             item["images"] = True
+        if f.get("view", "default") != "default":
+            item["view"] = f["view"]
         feed_list.append(item)
     root = {"version": 1, "folders": [list(p) for p in sorted(folders)], "feeds": feed_list}
     return json.dumps(root, indent=2, ensure_ascii=False) + "\n"
@@ -97,7 +105,7 @@ def merge_feeds(linux, windows, base, prefer, log):
         if url in lf and url in wf:
             b = bf.get(url, {})
             merged[url] = {k: merge_value(lf[url][k], wf[url][k], b.get(k) if b else None, prefer)
-                           for k in ("title", "folder", "images")}
+                           for k in ("title", "folder", "images", "view")}
         elif url in lf:
             if base and url in bf:
                 log.append(f"feed removed on Windows: {url}")
@@ -150,22 +158,29 @@ def ensure_folder(db, path, cache):
 
 
 def apply_feeds(db, feeds):
-    """The database's feeds made to match `feeds`; returns (added, changed, removed)."""
-    have = {text(url): (fid, text(title), folder, images) for fid, url, title, folder, images
-            in db.execute("SELECT id, url, title, folder_id, images FROM feed")}
+    """The database's feeds made to match `feeds`; returns (added, changed, removed). feed.view only where it exists."""
+    view_col = "view" in table_columns(db, "feed")
+    view_sql = "view" if view_col else "0"
+    have = {text(url): (fid, text(title), folder, images, view) for fid, url, title, folder, images, view
+            in db.execute(f"SELECT id, url, title, folder_id, images, {view_sql} FROM feed")}
     cache, added, changed, removed = {}, 0, 0, 0
     for url, f in feeds.items():
         folder = ensure_folder(db, f["folder"], cache) if f["folder"] else None
+        view = VIEWS.index(f.get("view", "default")) if view_col else 0
         if url not in have:
-            db.execute("INSERT INTO feed (url, title, folder_id, images) VALUES (?, ?, ?, ?)",
-                       (url, f["title"], folder, int(f["images"])))
+            if view_col:
+                db.execute("INSERT INTO feed (url, title, folder_id, images, view) VALUES (?, ?, ?, ?, ?)",
+                           (url, f["title"], folder, int(f["images"]), view))
+            else:
+                db.execute("INSERT INTO feed (url, title, folder_id, images) VALUES (?, ?, ?, ?)",
+                           (url, f["title"], folder, int(f["images"])))
             added += 1
             continue
-        fid, title, old_folder, images = have[url]
+        fid, title, old_folder, images, old_view = have[url]
         new_title = f["title"] if f["title"] else title
-        if (new_title, folder, int(f["images"])) != (title, old_folder, images):
-            db.execute("UPDATE feed SET title = ?, folder_id = ?, images = ? WHERE id = ?",
-                       (new_title, folder, int(f["images"]), fid))
+        if (new_title, folder, int(f["images"]), view) != (title, old_folder, images, old_view):
+            db.execute(f"UPDATE feed SET title = ?, folder_id = ?, images = ?{', view = ?' if view_col else ''} WHERE id = ?",
+                       (new_title, folder, int(f["images"])) + ((view,) if view_col else ()) + (fid,))
             changed += 1
     for url, (fid, *_rest) in have.items():
         if url not in feeds:
@@ -175,17 +190,18 @@ def apply_feeds(db, feeds):
 
 
 def story_keys(db):
-    """{(feed url, guid_key): (story id, read, starred)}"""
-    return {(url, guid): (sid, read, starred) for sid, url, guid, read, starred in db.execute(
-        "SELECT s.id, f.url, s.guid_key, s.read, s.starred FROM story s JOIN feed f ON f.id = s.feed_id")}
+    """{(feed url, guid_key): (story id, read, starred, later)}; later 0 where the column does not exist yet."""
+    later = "s.later" if "later" in table_columns(db, "story") else "0"
+    return {(url, guid): (sid, read, starred, lat) for sid, url, guid, read, starred, lat in db.execute(
+        f"SELECT s.id, f.url, s.guid_key, s.read, s.starred, {later} FROM story s JOIN feed f ON f.id = s.feed_id")}
 
 
-def copy_stories(src, dst, src_keys, dst_keys):
-    """Stories of `src` that `dst` lacks (for feeds `dst` holds); returns how many."""
+def copy_stories(src, dst, src_keys, dst_keys, columns):
+    """Stories of `src` that `dst` lacks (for feeds `dst` holds); returns how many. `columns`: those both have."""
     feed_ids = dict(dst.execute("SELECT url, id FROM feed"))
     missing = [(key, v[0]) for key, v in src_keys.items() if key not in dst_keys and key[0] in feed_ids]
-    cols = ", ".join(STORY_COLUMNS)
-    marks = ", ".join(["?"] + [("CAST(? AS TEXT)" if c in TEXT_COLUMNS else "?") for c in STORY_COLUMNS])
+    cols = ", ".join(columns)
+    marks = ", ".join(["?"] + [("CAST(? AS TEXT)" if c in TEXT_COLUMNS else "?") for c in columns])
     for i in range(0, len(missing), 500):
         chunk = missing[i:i + 500]
         ids = [sid for _, sid in chunk]
@@ -212,6 +228,63 @@ def copy_cache(src, dst, table, columns, src_keys, dst_keys):
 
 def table_columns(db, table):
     return [text(r[1]) for r in db.execute(f"PRAGMA table_info({table})")]
+
+
+def merge_databases(ldb, wdb, merged, base, first, say):
+    """Feeds, stories, caches and read / starred / later of both databases made the same, inside the transactions the
+    caller opened. Returns (number of changes, the new base state)."""
+    feed_changes = cache_changes = 0
+    for name, db in (("Linux", ldb), ("Windows", wdb)):
+        added, changed, removed = apply_feeds(db, merged)
+        feed_changes += added + changed + removed
+        say(f"{name}: feeds +{added} ~{changed} -{removed}")
+
+    lkeys, wkeys = story_keys(ldb), story_keys(wdb)
+    columns = [c for c in STORY_COLUMNS if c in table_columns(ldb, "story") and c in table_columns(wdb, "story")]
+    to_windows = copy_stories(ldb, wdb, lkeys, wkeys, columns)
+    to_linux = copy_stories(wdb, ldb, wkeys, lkeys, columns)
+    say(f"stories: {to_linux} to Linux, {to_windows} to Windows")
+    lkeys, wkeys = story_keys(ldb), story_keys(wdb)
+
+    for table in ("fulltext", "share_image"):
+        columns = [c for c in table_columns(ldb, table) if c != "story_id" and c in table_columns(wdb, table)]
+        if columns:
+            n_l = copy_cache(wdb, ldb, table, columns, wkeys, lkeys)
+            n_w = copy_cache(ldb, wdb, table, columns, lkeys, wkeys)
+            cache_changes += n_l + n_w
+            say(f"{table}: {n_l} to Linux, {n_w} to Windows")
+
+    base_state = {} if first else {(u, g): (r, s, lat) for u, g, r, s, lat in
+                                   base.execute("SELECT feed_url, guid_key, read, starred, later FROM story")}
+    updates_l, updates_w, final = [], [], {}
+    changed_read = changed_star = changed_later = 0
+    for key in lkeys.keys() & wkeys.keys():
+        lid, lread, lstar, llater = lkeys[key]
+        wid, wread, wstar, wlater = wkeys[key]
+        b = base_state.get(key)
+        read = int(lread or wread)   # read wins, always
+        if b is None:   # new since the last sync (or the first sync): starred / on the list on either side counts
+            star, later = int(lstar or wstar), max(llater, wlater)
+        else:           # the side that changed it since the last sync wins
+            star = wstar if lstar == b[1] else lstar
+            later = wlater if llater == b[2] else llater
+        final[key] = (read, star, later)
+        if (read, star, later) != (lread, lstar, llater):
+            updates_l.append((read, star, later, lid))
+        if (read, star, later) != (wread, wstar, wlater):
+            updates_w.append((read, star, later, wid))
+        changed_read += (lread != wread)
+        changed_star += (lstar != wstar)
+        changed_later += (llater != wlater)
+    for db, updates in ((ldb, updates_l), (wdb, updates_w)):
+        if "later" in table_columns(db, "story"):
+            db.executemany("UPDATE story SET read = ?, starred = ?, later = ? WHERE id = ?", updates)
+        else:
+            db.executemany("UPDATE story SET read = ?, starred = ? WHERE id = ?", [(r, s, i) for r, s, _, i in updates])
+    say(f"read / starred / later: {len(updates_l)} stories updated on Linux, {len(updates_w)} on Windows "
+        f"({changed_read} read, {changed_star} starred and {changed_later} read-later differed)")
+    changes = (feed_changes + to_linux + to_windows + cache_changes + len(updates_l) + len(updates_w))
+    return changes, final
 
 
 # ---------------------------------------------------------------- the sync
@@ -283,7 +356,9 @@ def main():
     base.text_factory = bytes   # story keys as the databases hold them (bytes)
     base.execute("CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)")
     base.execute("CREATE TABLE IF NOT EXISTS story (feed_url TEXT NOT NULL, guid_key TEXT NOT NULL, read INTEGER NOT NULL, "
-                 "starred INTEGER NOT NULL, PRIMARY KEY (feed_url, guid_key)) WITHOUT ROWID")
+                 "starred INTEGER NOT NULL, later INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (feed_url, guid_key)) WITHOUT ROWID")
+    if "later" not in table_columns(base, "story"):   # a base from before read later: nothing was on the list then
+        base.execute("ALTER TABLE story ADD COLUMN later INTEGER NOT NULL DEFAULT 0")
     row = base.execute("SELECT CAST(value AS TEXT) FROM meta WHERE key = 'feeds'").fetchone()
     row = (row[0].decode("utf-8"),) if row else None
     first = row is None
@@ -298,52 +373,26 @@ def main():
 
     ldb, wdb = open_db(linux_db_path), open_db(windows_db_path)
     if not args.dry_run and not args.no_backup:
-        print("backups (reader.db.bak-sync) …")
-        backup(ldb, linux_db_path)
-        backup(wdb, windows_db_path)
+        # backups only when something will change: copying two large databases (one on NTFS) takes far longer than
+        # the sync itself, and at login the window waits for it
+        ldb.execute("BEGIN IMMEDIATE")
+        wdb.execute("BEGIN IMMEDIATE")
+        try:
+            changes, _ = merge_databases(ldb, wdb, merged, base, first, lambda *a: None)
+        finally:
+            ldb.execute("ROLLBACK")
+            wdb.execute("ROLLBACK")
+        files_change = any(read_text(p) != merged_text for p in (linux_feeds_path, windows_feeds_path))
+        if changes or files_change:
+            print("backups (reader.db.bak-sync) …")
+            backup(ldb, linux_db_path)
+            backup(wdb, windows_db_path)
+        else:
+            print("nothing to change: no backups")
     ldb.execute("BEGIN IMMEDIATE")
     wdb.execute("BEGIN IMMEDIATE")
     try:
-        for name, db in (("Linux", ldb), ("Windows", wdb)):
-            added, changed, removed = apply_feeds(db, merged)
-            print(f"{name}: feeds +{added} ~{changed} -{removed}")
-
-        lkeys, wkeys = story_keys(ldb), story_keys(wdb)
-        to_windows = copy_stories(ldb, wdb, lkeys, wkeys)
-        to_linux = copy_stories(wdb, ldb, wkeys, lkeys)
-        print(f"stories: {to_linux} to Linux, {to_windows} to Windows")
-        lkeys, wkeys = story_keys(ldb), story_keys(wdb)
-
-        for table in ("fulltext", "share_image"):
-            columns = [c for c in table_columns(ldb, table) if c != "story_id" and c in table_columns(wdb, table)]
-            if columns:
-                n_l = copy_cache(wdb, ldb, table, columns, wkeys, lkeys)
-                n_w = copy_cache(ldb, wdb, table, columns, lkeys, wkeys)
-                print(f"{table}: {n_l} to Linux, {n_w} to Windows")
-
-        base_state = {} if first else {(u, g): (r, s) for u, g, r, s in base.execute("SELECT * FROM story")}
-        updates_l, updates_w, final = [], [], {}
-        changed_read = changed_star = 0
-        for key in lkeys.keys() & wkeys.keys():
-            lid, lread, lstar = lkeys[key]
-            wid, wread, wstar = wkeys[key]
-            b = base_state.get(key)
-            if b is None:   # new since the last sync (or the first sync): read / starred on either side counts
-                read, star = int(lread or wread), int(lstar or wstar)
-            else:           # booleans: if both changed, both hold the same new value
-                read = wread if lread == b[0] else lread
-                star = wstar if lstar == b[1] else lstar
-            final[key] = (read, star)
-            if (read, star) != (lread, lstar):
-                updates_l.append((read, star, lid))
-            if (read, star) != (wread, wstar):
-                updates_w.append((read, star, wid))
-            changed_read += (lread != wread)
-            changed_star += (lstar != wstar)
-        ldb.executemany("UPDATE story SET read = ?, starred = ? WHERE id = ?", updates_l)
-        wdb.executemany("UPDATE story SET read = ?, starred = ? WHERE id = ?", updates_w)
-        print(f"read / starred: {len(updates_l)} stories updated on Linux, {len(updates_w)} on Windows "
-              f"({changed_read} read and {changed_star} starred differed)")
+        changes, final = merge_databases(ldb, wdb, merged, base, first, print)
 
         for line in log[:30]:
             print("  " + line)
@@ -372,7 +421,8 @@ def main():
 
     base.execute("BEGIN")
     base.execute("DELETE FROM story")
-    base.executemany("INSERT INTO story VALUES (?, ?, ?, ?)", [(u, g, r, s) for (u, g), (r, s) in final.items()])
+    base.executemany("INSERT INTO story (feed_url, guid_key, read, starred, later) VALUES (?, ?, ?, ?, ?)",
+                     [(u, g, r, s, lat) for (u, g), (r, s, lat) in final.items()])
     base.execute("INSERT OR REPLACE INTO meta VALUES ('feeds', ?)", (merged_text,))
     base.execute("COMMIT")
     base.close()

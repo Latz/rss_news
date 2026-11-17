@@ -2,7 +2,7 @@
 # End to end on a running KDE Plasma Wayland session (not in CI: needs KWin and a session bus). Uses its own config
 # folder and local feeds (python3 -m http.server), so neither the real ~/.config/reader nor the network is touched.
 # Checks: native Wayland window with app id de.latz.reader, KWin places it at the saved spot, a second start hands
-# over (OPML import in the running reader), the taskbar badge signal, the place saved on close (client size kept).
+# over (OPML import in the running reader), the taskbar signal (fetch progress), the place saved on close (client size kept).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BIN="$PWD/${1:-reader}"
@@ -55,7 +55,7 @@ place=$(journalctl --user --since -15s -o cat --no-pager | grep -o 'READERE2E [-
 (cd "$WORK/feeds" && timeout 10 "$BIN" --import-opml extra.opml >/dev/null) && ok "second start handed over" || bad "second start"
 sleep 2
 grep -q '"extra"' "$WORK/cfg/reader/feeds.json" && ok "OPML imported by the running reader" || bad "OPML not imported"
-grep -q 'string "count"' "$WORK/launcher.log" && ok "taskbar badge signal sent" || bad "no LauncherEntry signal"
+grep -q 'string "count"' "$WORK/launcher.log" && ok "taskbar signal sent" || bad "no LauncherEntry signal"
 
 kwin "$ours w.frameGeometry = {x: 420, y: 160, width: w.frameGeometry.width, height: w.frameGeometry.height}"
 kwin "$ours w.closeWindow()"

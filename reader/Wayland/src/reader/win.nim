@@ -63,20 +63,11 @@ proc quitApp*() =
   if hwnd != 0: widgetClose(cast[pointer](hwnd))
 
 # ---------------------------------------------------------------- the taskbar entry
-var
-  unreadShown = 0
-  progressShown = -1.0
-
-proc unreadChanged*(count: int) =
-  ## The unread count as the badge of reader's taskbar button.
-  if count == unreadShown: return
-  unreadShown = count
-  setLauncher(unreadShown, progressShown)
+proc unreadChanged*(count: int) = discard   ## no unread badge on the taskbar button (as on Windows)
 
 proc fetchProgress*(fraction: float) =
   ## The own fetching's progress as a bar on the taskbar button (< 0: none).
-  progressShown = fraction
-  setLauncher(unreadShown, progressShown)
+  setLauncher(0, fraction)
 
 proc nextIconFrame*() = discard   ## Windows turns its icon's colours while fetching; here the taskbar shows progress
 proc resetIcon*() = fetchProgress(-1)

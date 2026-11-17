@@ -1,6 +1,7 @@
 ## The settings window on Qt: the twin of reader2/Windows/src/reader2/settingsdlg.nim with the tabs reader uses --
-## Feeds (the subscriptions: switch on / off, name, address, the daemon's check interval), FeedDaemon (own fetching,
-## local or external daemon, token pairing, connection test) and Display (font, size, panes, colours). OK hands
+## Feeds (the subscriptions: switch on / off, name, address, the daemon's check interval; a new address is checked
+## before it is added; OPML import / export), FeedDaemon (own fetching, local or external daemon, token pairing,
+## connection test), Display (font, size, READ view, panes, colours) and System (autostart). OK hands
 ## everything to the caller; Cancel changes nothing. Modal while open (the main window keeps painting).
 import std/[strutils, os, tables, osproc]
 import nimqt
@@ -8,11 +9,13 @@ import nimqt/[qdialog, qwidget, qtabwidget, qtablewidget, qheaderview, qabstract
               qformlayout, qlineedit, qpushbutton, qradiobutton, qcheckbox, qspinbox, qcombobox, qfontcombobox, qlabel,
               qdialogbuttonbox, qtimer, qobject, qfont, qabstractbutton, qstringlist, qbuttongroup]
 import nimqt/tools/signals
-import feedcore/feedrules
+import feedcore/[feedrules, fetcher]
+from feedcore/opml import opmlFeedRows, toOpml
 import feedbackend, feedpair
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../reader2/Windows/src/reader2/daemonfeed
 from ../../../common/src/reader/theme import AutoTheme
+from winsys import isAutostart, setAutostart
 
 nimqt.init
 
@@ -55,16 +58,19 @@ inheritQObject(SettingsDialog, QDialog):
   var sdSizeBox: ptr QSpinBox
   var sdNavCols: ptr QSpinBox
   var sdReadPct: ptr QSpinBox
-  var sdPageText: ptr QCheckBox
+  var sdReadView: ptr QComboBox
   var sdWrapHeadlines: ptr QCheckBox
   var sdFeedBars: ptr QCheckBox
   var sdRankFeeds: ptr QCheckBox
   var sdBlind: ptr QComboBox
   var sdTheme: ptr QComboBox
+  var sdAutostart: ptr QCheckBox
   var sdSettingsFile: string
   var sdLogCallback: proc ()
   slot_defer on_add(): addRow(this)
   slot_defer on_remove(): removeRow(this)
+  slot_defer on_import(): importOpmlFile(this)
+  slot_defer on_export(): exportOpmlFile(this)
   slot_defer on_show_token(): toggleToken(this)
   slot_defer on_test(): runTest(this)
   slot_defer on_request(): startPairing(this)
@@ -85,16 +91,23 @@ proc cellText(this: ptr SettingsDialog, row, column: int): string =
   let item = this.sdTable.item(row.cint, column.cint)
   if item == nil: "" else: $item.text()
 
+proc intervalText*(seconds: int): string =
+  ## "15 min", "3 h", "1 d": the gap between two checks (as glassui's feed editor on Windows).
+  if seconds <= 0: ""
+  elif seconds < 3600: $max(1, (seconds + 30) div 60) & " min"
+  elif seconds < 86400: $((seconds + 1800) div 3600) & " h"
+  else: $((seconds + 43200) div 86400) & " d"
+
 proc putRow(this: ptr SettingsDialog, row: int, feed: FeedRow, intervalSec: int) =
   let on = newQTableWidgetItem()
   on.setFlags(newQFlags[Qt_ItemFlag]([ItemIsUserCheckable, ItemIsEnabled, ItemIsSelectable]))
   on.setCheckState(if feed.enabled: Checked else: Unchecked)
   this.sdTable.setItem(row.cint, ColOn.cint, on)
   this.sdTable.setItem(row.cint, ColName.cint, newQTableWidgetItem(Q feed.name))
-  let address = newQTableWidgetItem(Q feed.url)
+  let address = newQTableWidgetItem(Q feed.url)   # read-only: rows() finds the feed's folder and options by it
   address.setFlags(newQFlags[Qt_ItemFlag]([ItemIsEnabled, ItemIsSelectable]))
   this.sdTable.setItem(row.cint, ColUrl.cint, address)
-  let every = newQTableWidgetItem(Q(if intervalSec > 0: $(intervalSec div 60) & " min" else: ""))
+  let every = newQTableWidgetItem(Q intervalText(intervalSec))
   every.setFlags(newQFlags[Qt_ItemFlag]([ItemIsEnabled, ItemIsSelectable]))
   this.sdTable.setItem(row.cint, ColInterval.cint, every)
 
@@ -112,21 +125,86 @@ proc rows(this: ptr SettingsDialog): seq[FeedRow] =
     if feed.name.len == 0: feed.name = feedNameFromUrl(url)
     result.add feed
 
+proc processEvents() {.importcpp: "QCoreApplication::processEvents()", header: "<QCoreApplication>".}
+proc waitCursor() {.importcpp: "QGuiApplication::setOverrideCursor(QCursor(Qt::WaitCursor))", header: "<QGuiApplication>".}
+proc normalCursor() {.importcpp: "QGuiApplication::restoreOverrideCursor()", header: "<QGuiApplication>".}
+proc pickSaveFile(parent: pointer): cstring {.importcpp:
+  "strdup(QFileDialog::getSaveFileName((QWidget*)#, QString(), \"feeds.opml\", \"OPML (*.opml *.xml);;All files (*)\").toUtf8().constData())",
+  header: "<QFileDialog>".}
+proc pickOpenFile(parent: pointer): cstring {.importcpp:
+  "strdup(QFileDialog::getOpenFileName((QWidget*)#, QString(), QString(), \"OPML (*.opml *.xml);;All files (*)\").toUtf8().constData())",
+  header: "<QFileDialog>".}
+proc c_free(p: cstring) {.importc: "free", header: "<stdlib.h>".}
+
+proc addableUrl(this: ptr SettingsDialog, url: string): bool =
+  ## Form and duplicate check (no network): a valid http(s) address that is not in the list yet (feedrules' rules).
+  let before = cleanFeedRows(this.rows()).len
+  cleanFeedRows(this.rows() & FeedRow(url: url, enabled: true)).len > before
+
 proc addRow(this: ptr SettingsDialog) =
+  ## Only a feed that answers and parses is added (feedcore.checkFeed), at the top, named after the feed's own title.
   var url = ($this.sdNewUrl.text()).strip()
-  if url.len > 0 and "://" notin url: url = "https://" & url
-  var known = false
-  for feed in this.rows():
-    if feed.url == url: known = true
-  if not (url.startsWith("http://") or url.startsWith("https://")) or known:
-    this.sdFeedStatus.setText(Q(CrossIcon & " Not a valid http(s) address – or the feed is already in the list."))
+  if url.len == 0: return
+  if "://" notin url: url = "https://" & url
+  let texts = defaultFeedTexts()
+  if not this.addableUrl(url):
+    this.sdFeedStatus.setText(Q(CrossIcon & " " & texts.invalidOrDuplicate))
     return
-  let row = this.sdTable.rowCount().int
-  this.sdTable.insertRow(row.cint)
-  this.putRow(row, FeedRow(url: url, name: feedNameFromUrl(url), enabled: true), 0)
-  this.sdTable.scrollToBottom()
+  this.sdFeedStatus.setText(Q texts.checking)
+  processEvents()                       # show "Checking" before the request blocks
+  waitCursor()
+  let outcome = checkFeed(url, 10, "reader/0.1", "")
+  normalCursor()
+  let problem = feedCheckMessage(outcome.status, texts)
+  if problem.len > 0:
+    this.sdFeedStatus.setText(Q(CrossIcon & " " & texts.notAdded & ": " & problem))
+    return
+  let name = outcome.title.splitWhitespace().join(" ")
+  this.sdTable.insertRow(0)
+  this.putRow(0, FeedRow(url: url, name: if name.len > 0: name else: feedNameFromUrl(url), enabled: true), 0)
+  this.sdTable.scrollToTop()
   this.sdNewUrl.clear()
-  this.sdFeedStatus.setText(Q(CheckIcon & " Added – applies with OK (the first fetch checks it)."))
+  this.sdFeedStatus.setText(Q(CheckIcon & " " & texts.found.replace("{0}", if name.len > 0: name else: feedNameFromUrl(url))))
+
+proc chooseFile(this: ptr SettingsDialog, save: bool): string =
+  let path = if save: pickSaveFile(cast[pointer](this)) else: pickOpenFile(cast[pointer](this))
+  result = $path
+  c_free(path)
+
+proc importOpmlFile(this: ptr SettingsDialog) =
+  ## Feeds not in the list yet go to its end, switched on; OK saves them (as the Windows feed editor).
+  let path = this.chooseFile(save = false)
+  if path.len == 0: return
+  let texts = defaultFeedTexts()
+  var incoming: seq[FeedRow]
+  try: incoming = opmlFeedRows(readFile(path))
+  except IOError as error:
+    this.sdFeedStatus.setText(Q(CrossIcon & " " & texts.fileFailed & error.msg))
+    return
+  let current = this.rows()
+  let before = cleanFeedRows(current).len
+  let cleaned = cleanFeedRows(current & incoming)
+  for added in cleaned[before .. ^1]:
+    let row = this.sdTable.rowCount().int
+    this.sdTable.insertRow(row.cint)
+    var feed = added
+    feed.enabled = true
+    gOriginal.add feed                  # rows() carries its folder (category) through
+    this.putRow(row, feed, 0)
+  this.sdFeedStatus.setText(Q(if cleaned.len > before: CheckIcon & " " & texts.imported.replace("{0}", $(cleaned.len - before))
+                              else: texts.nothingImported))
+
+proc exportOpmlFile(this: ptr SettingsDialog) =
+  ## What the list shows now (also unsaved edits and switched-off feeds).
+  let path = this.chooseFile(save = true)
+  if path.len == 0: return
+  let texts = defaultFeedTexts()
+  let rows = cleanFeedRows(this.rows())
+  try:
+    writeFile(path, toOpml(rows))
+    this.sdFeedStatus.setText(Q(CheckIcon & " " & texts.exported.replace("{0}", $rows.len)))
+  except IOError as error:
+    this.sdFeedStatus.setText(Q(CrossIcon & " " & texts.fileFailed & error.msg))
 
 proc removeRow(this: ptr SettingsDialog) =
   let row = this.sdTable.currentRow()
@@ -156,12 +234,22 @@ proc feedsTab(this: ptr SettingsDialog, feeds: seq[FeedRow], daemonInfo: seq[fee
   line.addWidget(cast[ptr QWidget](this.sdNewUrl))
   line.addWidget(cast[ptr QWidget](add))
   line.addWidget(cast[ptr QWidget](remove))
+  let texts = defaultFeedTexts()
+  let importButton = newQPushButton(Q texts.importOpml)
+  let exportButton = newQPushButton(Q texts.exportOpml)
+  connect(cast[ptr QObject](importButton), SIGNAL "clicked()", cast[ptr QObject](this), SLOT "on_import()")
+  connect(cast[ptr QObject](exportButton), SIGNAL "clicked()", cast[ptr QObject](this), SLOT "on_export()")
+  let opmlLine = newQHBoxLayout()
+  opmlLine.addWidget(cast[ptr QWidget](importButton))
+  opmlLine.addWidget(cast[ptr QWidget](exportButton))
+  opmlLine.addStretch()
   this.sdFeedStatus = newQLabel(Q "Feeds that are deleted or switched off are removed with their stories when you press OK.")
   this.sdFeedStatus.setWordWrap(true)
   let page = newQWidget()
   let layout = newQVBoxLayout()
   layout.addWidget(cast[ptr QWidget](this.sdTable))
   layout.addLayout(cast[ptr QLayout](line))
+  layout.addLayout(cast[ptr QLayout](opmlLine))
   layout.addWidget(cast[ptr QWidget](this.sdFeedStatus))
   page.setLayout(cast[ptr QLayout](layout))
   page
@@ -286,8 +374,10 @@ proc displayTab(this: ptr SettingsDialog, look: LookSettings): ptr QWidget =
   this.sdFontBox.setEditable(true)
   this.sdFontBox.setCurrentText(Q look.fonts[colReading].font)
   this.sdSizeBox = spin(8, 40, look.fonts[colReading].size)
-  # shortcut: on / off only (off = view feed); a combo of ReadViews like Windows once the Linux build is touched
-  this.sdPageText = check("Load the full text from the web page when the feed has none", look.readView != "feed")
+  this.sdReadView = newQComboBox()
+  for name in ReadViews: this.sdReadView.addItem(Q name)
+  this.sdReadView.setCurrentIndex(max(0, ReadViews.find(look.readView)).cint)
+  this.sdReadView.setToolTip(Q "of the feeds without their own (v / the buttons below READ)")
   this.sdWrapHeadlines = check("Word wrap headlines (two lines per headline)", look.wrapHeadlines)
   this.sdNavCols = spin(NavCols.a, NavCols.b, look.navCols)
   this.sdReadPct = spin(ReadPcts.a, ReadPcts.b, look.readPct)
@@ -303,7 +393,7 @@ proc displayTab(this: ptr SettingsDialog, look: LookSettings): ptr QWidget =
   let form = newQFormLayout()
   form.addRow(Q "Font", cast[ptr QWidget](this.sdFontBox))
   form.addRow(Q "Size (pt)", cast[ptr QWidget](this.sdSizeBox))
-  form.addRow(cast[ptr QWidget](this.sdPageText))
+  form.addRow(Q "READ view", cast[ptr QWidget](this.sdReadView))
   form.addRow(cast[ptr QWidget](this.sdWrapHeadlines))
   form.addRow(Q "Feed list width (characters)", cast[ptr QWidget](this.sdNavCols))
   form.addRow(Q "READ pane width (%)", cast[ptr QWidget](this.sdReadPct))
@@ -327,13 +417,23 @@ proc displayTab(this: ptr SettingsDialog, look: LookSettings): ptr QWidget =
   page.setLayout(cast[ptr QLayout](form))
   page
 
+proc systemTab(this: ptr SettingsDialog, autostartName: string): ptr QWidget =
+  ## "Start with the session": an XDG autostart entry (the file is the truth, nothing in settings).
+  this.sdAutostart = newQCheckBox(Q "Start with the session")
+  this.sdAutostart.setChecked(isAutostart(autostartName))
+  let layout = newQVBoxLayout()
+  layout.addWidget(cast[ptr QWidget](this.sdAutostart))
+  layout.addStretch()
+  let page = newQWidget()
+  page.setLayout(cast[ptr QLayout](layout))
+  page
+
 proc chosenLook(this: ptr SettingsDialog, look: LookSettings): LookSettings =
   result = look
   let name = ($this.sdFontBox.currentText()).strip()
   if name.len > 0: result.fonts[colReading].font = name
   result.fonts[colReading].size = this.sdSizeBox.value().int
-  if not this.sdPageText.isChecked(): result.readView = "feed"
-  elif look.readView == "feed": result.readView = "auto"
+  result.readView = ReadViews[clamp(this.sdReadView.currentIndex().int, 0, ReadViews.high)]
   result.wrapHeadlines = this.sdWrapHeadlines.isChecked()
   result.navCols = this.sdNavCols.value().int
   result.readPct = this.sdReadPct.value().int
@@ -347,10 +447,11 @@ proc chosenLook(this: ptr SettingsDialog, look: LookSettings): LookSettings =
 proc showSettings*(owner: int, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
                    appId = DaemonAppId, daemonInfo: seq[feedbackend.FeedInfo] = @[], onLog: proc () = nil,
-                   autostartName = "") =   # Windows only (Run key); here accepted and ignored
+                   autostartName = "") =
   ## `daemonInfo`: the daemon's per-feed state (daemon mode); its check intervals are shown next to the feeds.
   ## `onOk` gets everything when the user accepts, Cancel changes nothing. `lookTab` (reader2's Darstellung) is not
   ## offered here; `look` comes back with the Display tab's values when `displayTab`, else as given.
+  ## `autostartName`: a tab System with "Start with the session" (an XDG autostart entry).
   if dialogOpen != nil:
     settingsDialog.raise()
     settingsDialog.activateWindow()
@@ -368,6 +469,7 @@ proc showSettings*(owner: int, feeds: seq[FeedRow], daemon: DaemonSettings, look
   discard tabs.addTab(dialog.feedsTab(feeds, daemonInfo), Q "Feeds")
   discard tabs.addTab(dialog.daemonTab(daemon), Q "FeedDaemon")
   if displayTab: discard tabs.addTab(dialog.displayTab(look), Q "Display")
+  if autostartName.len > 0: discard tabs.addTab(dialog.systemTab(autostartName), Q "System")
   let buttons = newQDialogButtonBox()
   discard buttons.addButton(QDialogButtonBox_StandardButton.Ok)
   discard buttons.addButton(QDialogButtonBox_StandardButton.Cancel)
@@ -388,6 +490,9 @@ proc showSettings*(owner: int, feeds: seq[FeedRow], daemon: DaemonSettings, look
     let rows = dialog.rows()
     let changed = rows != feeds
     let chosenLook = if displayTab: dialog.chosenLook(look) else: look
+    if autostartName.len > 0:
+      let wanted = dialog.sdAutostart.isChecked()
+      if wanted != isAutostart(autostartName): setAutostart(autostartName, wanted)
     onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, look: chosenLook))
     break
   gPairId = ""

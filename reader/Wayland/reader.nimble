@@ -24,6 +24,7 @@ task test, "Tests without a desktop (Qt parts offscreen)":
 task install_user, "Install into ~/.local (program, .desktop file, icon)":
   exec "scripts/build-release.sh"
   exec "install -Dm755 reader-release ~/.local/bin/reader"
+  exec "install -Dm755 ../tools/sync_readers.py ~/.local/bin/reader-sync"   # run by `reader --autostart` at login
   exec "install -Dm644 de.latz.reader.desktop ~/.local/share/applications/de.latz.reader.desktop"
   exec "install -Dm644 de.latz.reader.png ~/.local/share/icons/hicolor/256x256/apps/de.latz.reader.png"
   exec "update-desktop-database ~/.local/share/applications 2>/dev/null || true"

@@ -23,7 +23,7 @@ suite "settings.json":
     check back.ok and back.prefs.font == "Consolas" and back.prefs.fontPt == 17 and back.prefs.readView == "text" and back.prefs.wrapHeadlines
     check back.prefs.daemon.setting == dsRemote and back.prefs.daemon.url == "http://host:8765"
     check back.prefs.daemon.token == "secret" and back.prefs.daemon.insecure
-    check "secret" notin text                       # the token is not stored in the clear
+    when defined(windows): check "secret" notin text   # the token is not stored in the clear (DPAPI; Linux keeps it as typed)
 
   test "pane widths are stored and clamped":
     var p = defaultPrefs()
@@ -36,10 +36,10 @@ suite "settings.json":
 
   test "theme is stored, an unknown name gives the default":
     var p = defaultPrefs()
-    check p.theme == "blue-dark"
+    check p.theme == DefaultTheme   # Windows: blue-dark, Linux: auto
     p.theme = "amber-light"
     check parsePrefs(writePrefs(fresh(), p)).prefs.theme == "amber-light"
-    check parsePrefs("""{"theme": "pink"}""").prefs.theme == "blue-dark"
+    check parsePrefs("""{"theme": "pink"}""").prefs.theme == DefaultTheme
 
   test "every theme keeps its text readable (WCAG contrast)":
     proc lum(c: uint32): float =

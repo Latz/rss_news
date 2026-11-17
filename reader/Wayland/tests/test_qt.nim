@@ -6,6 +6,7 @@ import nimqt/qapplication
 import unittest2
 import ../src/reader/gfx
 import ../src/reader2/pixels
+from ../src/reader2/settingsdlg import intervalText
 
 nimqt.init
 let application {.used.} = newQApplication(@[])
@@ -53,3 +54,10 @@ suite "pictures":
   test "not a picture":
     check decodeImage("<html>no</html>", 100).data.len == 0
     check decodeImage("", 100).data.len == 0
+
+suite "settings window":
+  test "check intervals read like on Windows":
+    check intervalText(0) == ""
+    check intervalText(900) == "15 min"
+    check intervalText(3 * 3600) == "3 h"
+    check intervalText(86400) == "1 d"

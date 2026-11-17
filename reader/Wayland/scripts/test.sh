@@ -11,6 +11,8 @@ for name in test_store test_ingest test_queries test_opml test_refresh test_perf
 done
 # the neutral command-line logic (its test lives with the Windows tests; it needs nothing from Windows)
 nim c -r -d:debug --hints:off --nimcache:"$CACHE/reader_cmdline" -o:"${TMPDIR:-/tmp}/reader_test_cmdline" ../Windows/tests/test_cmdline.nim
+# settings.json read / write (prefs.nim, neutral as well)
+nim c -r -d:debug --hints:off --nimcache:"$CACHE/reader_wl_test_prefs" -o:"${TMPDIR:-/tmp}/reader_test_prefs" tests/test_prefs.nim
 nim c -r -d:debug --hints:off --nimcache:"$CACHE/reader_wl_test_desktop" -o:tests/test_desktop tests/test_desktop.nim
 for name in test_keys test_qt; do
   nim cpp -d:debug --hints:off --path:"$NIMQT_DIR" --nimcache:"$CACHE/reader_wl_$name" -o:tests/$name tests/$name.nim

@@ -25,8 +25,10 @@ xdg-desktop-portal; without them reader runs as a plain Qt window.
 |---|---|
 | **Window place** | A Wayland client never learns where its window is and cannot move it. As in InfoDrift, reader asks KWin through scripts it loads over D-Bus: on start a placement script puts the window where it was before it maps, on quit a script reports the frame's position – here by calling reader's own D-Bus object (`callDBus` → `de.latz.reader.Geometry`) instead of a line in the journal. Kept in `window.txt` (`x:y:width:height`, the size is the client area's). |
 | **One instance** | reader owns `de.latz.reader` on the session bus. A second `reader` (also `reader file.opml` from the file manager, or `--import-opml`) hands its arguments and its `XDG_ACTIVATION_TOKEN` to the running one (`Activate`) and exits; the running reader imports the file and raises its window with the token (xdg-activation, Qt's `requestActivate`), or through KWin without one. |
-| **Taskbar** | The unread count as a badge and the progress of the own fetching as a bar on reader's taskbar button (`com.canonical.Unity.LauncherEntry`; Plasma finds the button through `de.latz.reader.desktop`, so install it). Replaces the turning icon colours of Windows. |
+| **Taskbar** | The progress of the own fetching as a bar on reader's taskbar button, no unread badge (`com.canonical.Unity.LauncherEntry`; Plasma finds the button through `de.latz.reader.desktop`, so install it). Replaces the turning icon colours of Windows. |
 | **Colours** | Theme `auto` (the default here, `:theme auto`, settings window) follows the desktop: light / dark (`color-scheme`) and the accent colour (`accent-color`, mapped to the nearest of blue, violet, teal, grass, amber) from xdg-desktop-portal, live when they change (`SettingChanged`). |
+| **Autostart** | Settings tab System, "Start with the session": an XDG autostart entry `~/.config/autostart/de.latz.reader.desktop` pointing at the running program (the file is the truth; Windows: the Run key). |
+| **Activating click** | The click that brings the window back only activates it (as `MA_ACTIVATEANDEAT` on Windows); the focus stays in its pane. |
 | **App id** | `de.latz.reader` (desktop file name): taskbar entry, icon, KWin window rules. Native Wayland, HiDPI and fractional scaling by Qt (logical pixels, crisp text). |
 
 Linux instead of Win32 also: inotify watches `settings.json` / `feeds.json`; links open through `QDesktopServices`
@@ -52,16 +54,21 @@ reader2's `settings` / `daemonfeed` (used unchanged) import them by name.
 
 ## Linux and Windows in step (dual boot)
 
+At login this happens by itself: the autostart entry (settings, tab System) starts `reader --autostart`, which first
+runs `reader-sync` (the script below, installed by `nimble install_user`; at most 120 s, output in `sync.log`) and then
+opens as usual; a missing or read-only Windows partition only shows in the log.
+
 `../tools/sync_readers.py` synchronises this reader with the Windows one on the mounted Windows partition (found under
 `/mnt/*/Users/*/AppData/Roaming/reader`, or `--windows DIR`); both readers must be closed. Subscriptions (feeds,
-folders, titles, pictures switch) go both ways including removals, each side gets the stories it lacks (with cached full
-text), and read / starred follow the side that changed them since the last sync – also "unread again". The state of the
+folders, titles, pictures switch, READ view) go both ways including removals, each side gets the stories it lacks (with
+cached full text), a story read on either side is read on both (read always wins, "unread again" does not travel), and
+starred / read later follow the side that changed them since the last sync. The state of the
 last sync is kept in `sync-base.db`; the first sync only adds (read or starred on either side counts). `--dry-run`
-shows what would change, `--prefer windows` lets Windows win when both changed the same feed. Each run keeps one copy of
-both databases (`reader.db.bak-sync`) and of both `feeds.json` (`.bak-sync`). Per PC and not synchronised:
+shows what would change, `--prefer windows` lets Windows win when both changed the same feed. Each run that changes something keeps
+one copy of both databases (`reader.db.bak-sync`) and of both `feeds.json` (`.bak-sync`). Per PC and not synchronised:
 `settings.json`, `feedstate.json`, the picture cache.
 
 ## Files
 
 `~/.config/reader/` (`$XDG_CONFIG_HOME/reader`): `reader.db`, `feedstate.json`, `settings.json`, `feeds.json`,
-`images/` as on Windows, and `window.txt`.
+`images/` as on Windows, `window.txt`, and from the sync `sync-base.db` and `sync.log`.
