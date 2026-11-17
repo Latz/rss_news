@@ -23,6 +23,13 @@ suite "queries":
     check db.feedInfos()[0].unread == 1
     check db.stories(a, unreadOnly = true).len == 1
 
+  test "failedOnly lists the stories of feeds whose last fetch failed":
+    check db.stories(failedOnly = true).len == 0
+    db.exec("UPDATE feed SET error = 'HTTP 404' WHERE id = " & $b)
+    check db.stories(failedOnly = true).mapIt(it.title) == @["story 3"]
+    db.exec("UPDATE feed SET error = '' WHERE id = " & $b)
+    check db.stories(failedOnly = true).len == 0
+
   test "star, mark all read, body, ids in order":
     let first = db.stories()[0]
     db.toggleStar(first.id)

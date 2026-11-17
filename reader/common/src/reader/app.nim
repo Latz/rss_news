@@ -280,7 +280,7 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
       query = ""
       rebuildView(0)
       firstVisibleStoryIndex = 0
-    if navIndex >= 0 and navIndex == selectedNavIndex and navIndex < nav.len and nav[navIndex].kind == nkFolder:   # double click, or a click on its "+" / "-": fold / unfold
+    if navIndex >= 0 and navIndex == selectedNavIndex and navIndex < nav.len and nav[navIndex].kind in {nkFolder, nkErrors}:   # double click, or a click on its "+" / "-": fold / unfold
       let signX = cw * float32(1 + nav[navIndex].depth * 2)
       let onSign = mouseX >= signX and mouseX < signX + cw * 2
       if double != onSign: toggleFold()   # on the sign the first click of a double click has toggled already

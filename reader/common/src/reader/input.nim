@@ -85,13 +85,14 @@ proc toggleFold*(all = false) =
     if collapsed.len > 0: collapsed.clear()
     else:
       for folder in folderList: collapsed.incl folder.id
+      collapsed.incl ErrorsFoldId
   else:
     let row = nav[selectedNavIndex]
-    let id = if row.kind == nkFolder: row.id elif row.kind == nkFeed: row.folderId else: 0'i64
+    let id = if row.kind == nkErrors or row.inErrors: ErrorsFoldId elif row.kind == nkFolder: row.id elif row.kind == nkFeed: row.folderId else: 0'i64
     if id == 0: return
     if id in collapsed: collapsed.excl id else: collapsed.incl id
     for rowIndex, navRow in nav:
-      if navRow.kind == nkFolder and navRow.id == id: selectedNavIndex = rowIndex
+      if (navRow.kind == nkFolder and navRow.id == id) or (navRow.kind == nkErrors and id == ErrorsFoldId): selectedNavIndex = rowIndex
   reloadCounts()
   ensureNavVisible()
   rebuildView(0)

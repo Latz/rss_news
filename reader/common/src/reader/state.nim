@@ -16,6 +16,7 @@ const
   SearchTimer* = 5                # the live search runs when typing pauses
   IconTimer* = 6                  # the next colour frame of the program icon while fetching
   SearchDelayMs* = 150
+  ErrorsFoldId* = -1'i64          # `collapsed` entry of the ⚠ ERRORS group (folder ids are > 0)
   FileSettleMs* = 300
   AutoRefreshSec* = 15 * 60
   ReloadEverySec* = 3.0
@@ -31,7 +32,7 @@ const
   ModeKey* = '\4'
 
 type
-  NavKind* = enum nkAll, nkStar, nkLater, nkFolder, nkFeed
+  NavKind* = enum nkAll, nkStar, nkLater, nkErrors, nkFolder, nkFeed
   NavRow* = object
     kind*: NavKind
     id*, folderId*: int64
@@ -39,6 +40,7 @@ type
     label*, url*: string
     unread*: int
     failed*: bool
+    inErrors*: bool               # nkFeed: listed under ⚠ ERRORS (the feed also stays in its folder)
     ranked*: bool                 # nkFeed: rankFeeds moved it up (its name in another colour)
     folded*: bool                 # nkFolder: its contents are hidden (`z`)
   Mode* = enum mNormal, mSearch, mCmd

@@ -80,6 +80,12 @@ proc drawNav*(x, panelTop, fullWidth, height: float32) =
     of nkStar, nkLater:
       text(x + cw, y, row.label, colorStar, true)
       if row.unread > 0: textR(x + width - cw, y, $row.unread, colorStar)
+    of nkErrors:
+      let label = ((if row.folded: "+ " else: "- ") & row.label).fit(max(4, cols - 8))
+      text(x + cw, y, label, colorBad, true)
+      let lineX = x + cw * float32(label.runeLen + 2)
+      hline(lineX, y + rh / 2, x + width - cw * 7 - lineX, colorLine)
+      if row.unread > 0: textR(x + width - cw, y, $row.unread, colorBad, true)
     of nkFolder:
       let label = ((if row.folded: "+ " else: "- ") & row.label).fit(max(4, cols - int(indent) - 8))
       text(x + cw * (1 + indent), y, label, colorDim, true)

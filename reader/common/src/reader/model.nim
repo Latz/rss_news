@@ -66,6 +66,7 @@ proc sourceKey*(row: NavRow): string =
   of nkAll: "all"
   of nkStar: "starred"
   of nkLater: "later"
+  of nkErrors: "errors"
   of nkFolder: "folder:" & $row.id
   of nkFeed: "feed:" & $row.id
 
@@ -75,6 +76,7 @@ proc parseSourceKey*(key: string): (NavKind, int64) =
   let parts = key.split(':')
   if key == "starred": return (nkStar, 0'i64)
   if key == "later": return (nkLater, 0'i64)
+  if key == "errors": return (nkErrors, 0'i64)
   if parts.len != 2 or parts[0] notin ["folder", "feed"]: return
   try: result = ((if parts[0] == "folder": nkFolder else: nkFeed), int64(parseBiggestInt(parts[1])))
   except ValueError: discard
@@ -94,6 +96,7 @@ proc reloadCounts*() =
   ## Feeds, folders and their unread counts; the selected SOURCES row stays selected while it exists.
   ## The first call (nav still empty) selects the row of the last exit.
   let keep = if selectedNavIndex < nav.len: (nav[selectedNavIndex].kind, nav[selectedNavIndex].id) else: parseSourceKey(lastSource)
+  let keepInErrors = selectedNavIndex < nav.len and nav[selectedNavIndex].inErrors
   feedList = database.feedInfos(nowUnix())
   feedTitles = feedList.mapIt(it.title)
   if rankFeeds and rankSnap.len == 0: snapRanks()
@@ -105,10 +108,23 @@ proc reloadCounts*() =
   for feed in feedList: total += feed.unread
   nav = @[NavRow(kind: nkAll, label: "ALL", unread: total), NavRow(kind: nkStar, label: "★ STARRED", unread: starred),
          NavRow(kind: nkLater, label: "» READ LATER", unread: later)]
+  # ⚠ ERRORS: the feeds whose last fetch failed, as a foldable group (only while there are some, or it is selected)
+  let failedFeeds = feedList.filterIt(it.error.len > 0)
+  if failedFeeds.len > 0 or keep[0] == nkErrors:
+    let folded = ErrorsFoldId in collapsed
+    nav.add NavRow(kind: nkErrors, label: "⚠ ERRORS", unread: failedFeeds.len, folded: folded)
+    if not folded:
+      for feed in failedFeeds:
+        nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: 1, label: feed.title, url: feed.url,
+                       unread: feed.unread, failed: true, inErrors: true)
   addTreeRows(keep)
   selectedNavIndex = 0
+  var found = false   # a failed feed is listed twice: the row of the same group wins, else the first
   for navIndex, row in nav:
-    if row.kind == keep[0] and row.id == keep[1]: selectedNavIndex = navIndex
+    if row.kind == keep[0] and row.id == keep[1]:
+      if not found or row.inErrors == keepInErrors: selectedNavIndex = navIndex
+      if row.inErrors == keepInErrors: break
+      found = true
 
 proc recomputeHeat*() =
   heatMap = database.heat(nowUnix())
@@ -201,7 +217,7 @@ proc rebuildView*(keep = currentId()) =
   if not sameView: creditDwell()   # the new first headline was not chosen by the user: its time must not count, nor the old one's for the new feed
   view = if searching: database.storiesByIds(database.searchStories(query, 300))
          else: database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
-                          starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, folderId = (if row.kind == nkFolder: row.id else: 0))
+                          starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0))
   if not sameView: hideOnLeave.clear()
   if sameView and unreadOnly and not searching: keepReadRows(old)
   viewKey = key
