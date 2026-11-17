@@ -1,35 +1,50 @@
 ## Right click on a feed name in SOURCES: a small glass popup at the mouse (closes when anything else is clicked).
 import std/[strutils, times]
 import winim/lean
+import winim/shell
 import glassui/[glassdialog, imguilite]
 import queries
 import glassui/palette
+from feedcore/fetcher import checkFeed
 import ../../../../reader2/Windows/src/reader2/askdlg
 
 const
   Width = 230'i32
   Height = 180'i32
   StatsWidth = 480'i32
-  StatsHeight = 450'i32
+  StatsHeight = 500'i32
 
 proc whenText(unix: int64): string =
   if unix <= 0: "-" else: fromUnix(unix).local.format("yyyy-MM-dd HH:mm")
 
+const
+  CheckIcon = "\xE2\x9C\x93"   # ✓
+  CrossIcon = "\xE2\x9C\x97"   # ✗
+
+proc lastFetchText(stats: FeedStats): string =
+  ## When the feed was fetched last and how it went (the daemon reports no time, only errors).
+  if stats.lastFetch <= 0 and stats.error.len == 0: return "-"
+  result = if stats.lastFetch > 0: whenText(stats.lastFetch) & "   " else: ""
+  result.add(if stats.error.len > 0: CrossIcon & " " & stats.error else: CheckIcon & " OK")
+
 proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[int]) =
   ## `hourly`: stories per hour, the last entry is the current hour (the 48 h bars of the main window's top strip).
-  let rows = [("Address", stats.url),
+  let rows = [("Website", if stats.site.len > 0: stats.site else: "-"), ("Feed address", stats.url),
               ("Stories", $stats.total & "  (" & $stats.unread & " unread, " & $stats.read & " read, " & $stats.starred & " starred)"),
               ("Newest story", whenText(stats.newest)),
               ("Oldest story", whenText(stats.oldest)),
               ("Last 7 days", $stats.last7 & " stories"),
               ("Last 30 days", $stats.last30 & " stories  (" & formatFloat(stats.last30 / 30, ffDecimal, 1) & " per day)"),
-              ("Last fetch", whenText(stats.lastFetch)),
-              ("Last error", if stats.error.len > 0: stats.error else: "none")]
+              ("Last fetch", lastFetchText(stats))]
+  var checkResult = "fetches the feed once now"
+  var checkPending = false   # set by the click: the next frame shows "checking ..." before the request blocks
   let window = openGlassDialog(owner, "Stats: " & feedTitle, StatsWidth, StatsHeight, 120, false, proc (d: GlassDialog) =
     var y = 56.0'f32
-    for (label, value) in rows:
+    for rowIndex, (label, value) in rows:
       cursor(20, y); text(label)
       cursor(140, y); help(value, StatsWidth.float32 - 160)
+      if rowIndex < 2 and value.startsWith("http") and itemLink():   # Website / Feed address open in the browser
+        discard ShellExecuteW(0, newWideCString("open"), newWideCString(value), nil, nil, SW_SHOWNORMAL)
       y += 30
     cursor(20, y + 6); text("Stories per hour, last " & $hourly.len & " h")
     let chartTop = y + 38
@@ -44,6 +59,17 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
       if count == 0: rect(max(1.0'f32, barWidth - 1), barHeight, colors.muted, 0.4)
       else: rect(max(1.0'f32, barWidth - 1), barHeight, colors.hot)
     cursor(20, chartTop + chartHeight + 6); text("peak " & $tallest & " per hour")
+    let checkY = chartTop + chartHeight + 36
+    cursor(20, checkY)
+    if button("Check", 84, 32) and not checkPending:
+      checkPending = true
+      checkResult = "checking ..."
+      d.runAfterFrame(proc () =   # nothing is stored; the request blocks up to 10 s
+        let outcome = checkFeed(stats.url, 10, "Reader/0.1", "")
+        checkResult = now().format("HH:mm:ss") & "   " & (if outcome.status == "OK": CheckIcon & " OK" & (if outcome.title.len > 0: " - " & outcome.title else: "")
+                                                          else: CrossIcon & " " & outcome.status)
+        checkPending = false)
+    cursor(114, checkY + 6); help(checkResult, StatsWidth.float32 - 134)
     cursor(StatsWidth.float32 - 14 - 84, StatsHeight.float32 - 46)
     if button("Close", 84, 32): d.requestClose())
   window.closeOnDeactivate = true   # a click anywhere else closes it
