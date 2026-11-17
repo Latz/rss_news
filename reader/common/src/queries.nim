@@ -32,6 +32,7 @@ type
 type
   FeedStats* = object
     url*, error*: string
+    site*: string                            ## the website: origin of the newest story's link, else of the feed address
     lastFetch*, oldest*, newest*: int64      ## unix seconds, 0 = none
     total*, unread*, read*, starred*, last7*, last30*: int
 
@@ -61,6 +62,15 @@ proc setFeedImages*(db: PDb, feedId: int64, on: bool) =
   defer: finalize(st)
   st.bindInt(1, feedId); st.bindInt(2, int64(ord(on))); discard st.step()
 
+proc originOf*(url: string): string =
+  ## "https://host/" of an http(s) address, "" for anything else.
+  let scheme = url.find("://")
+  if scheme <= 0 or not url.toLowerAscii().startsWith("http"): return ""
+  var hostEnd = url.find({'/', '?', '#'}, scheme + 3)
+  if hostEnd < 0: hostEnd = url.len
+  if hostEnd == scheme + 3: return ""
+  url[0 ..< hostEnd] & "/"
+
 proc feedStats*(db: PDb, feedId, now: int64): FeedStats =
   ## Numbers about one feed's stored stories; a story counts for the last N days by its `published` time.
   let st = db.prepare("""SELECT f.url, f.error, f.last_fetch, count(s.id), coalesce(sum(s.read = 0), 0), coalesce(sum(s.read), 0),
@@ -73,6 +83,11 @@ proc feedStats*(db: PDb, feedId, now: int64): FeedStats =
     result = FeedStats(url: st.colText(0), error: st.colText(1), lastFetch: st.colInt(2), total: int(st.colInt(3)),
                        unread: int(st.colInt(4)), read: int(st.colInt(5)), starred: int(st.colInt(6)), oldest: st.colInt(7),
                        newest: st.colInt(8), last7: int(st.colInt(9)), last30: int(st.colInt(10)))
+  # the store keeps no channel link: the stories' links tell where the site is
+  let link = db.prepare("SELECT url FROM story WHERE feed_id = ?1 AND url LIKE 'http%' ORDER BY published DESC, id DESC LIMIT 1")
+  defer: finalize(link)
+  link.bindInt(1, feedId)
+  result.site = originOf(if link.step(): link.colText(0) else: result.url)
 
 proc bumpRank*(db: PDb, feedId, now: int64, by = 1.0) =
   ## One more use of the feed (a click, or a headline looked at for a while); older uses count half after 14 days.
@@ -190,3 +205,18 @@ proc unreadIds*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64): s
   let st = db.unreadStatement("SELECT id FROM story", feedId, olderThan, folderId)
   defer: finalize(st)
   while st.step(): result.add st.colInt(0)
+
+proc setFeedErrors*(db: PDb, errors: openArray[tuple[url, error: string]]): bool =
+  ## The fetch errors a feed daemon reported, by url ("" = fine); feeds not in the database are skipped.
+  ## True when a feed's error changed (the SOURCES rows need a reload then).
+  var current = initTable[string, string]()
+  let read = db.prepare("SELECT url, error FROM feed")
+  while read.step(): current[read.colText(0)] = read.colText(1)
+  finalize(read)
+  let upd = db.prepare("UPDATE feed SET error = ?2 WHERE url = ?1")
+  defer: finalize(upd)
+  for entry in errors:
+    if entry.url in current and current[entry.url] != entry.error:
+      upd.reset(); upd.bindText(1, entry.url); upd.bindText(2, entry.error)
+      discard upd.step()
+      result = true

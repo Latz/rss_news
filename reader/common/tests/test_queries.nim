@@ -30,6 +30,13 @@ suite "queries":
     db.exec("UPDATE feed SET error = '' WHERE id = " & $b)
     check db.stories(failedOnly = true).len == 0
 
+  test "setFeedErrors takes the daemon's errors by url and says whether anything changed":
+    check db.setFeedErrors([("https://b.example/rss", "HTTP 404"), ("https://unknown.example/rss", "HTTP 500")])
+    check db.feedInfos()[1].error == "HTTP 404"
+    check not db.setFeedErrors([("https://b.example/rss", "HTTP 404")])   # the same again: no change
+    check db.setFeedErrors([("https://b.example/rss", "")])
+    check db.feedInfos().allIt(it.error == "")
+
   test "star, mark all read, body, ids in order":
     let first = db.stories()[0]
     db.toggleStar(first.id)
@@ -192,3 +199,10 @@ suite "queries: feed stats":
   test "a feed without stories gives zeros":
     let stats = db.feedStats(empty, now)
     check stats.total == 0 and stats.last30 == 0 and stats.oldest == 0 and stats.url == "https://e.example/rss"
+
+  test "the website comes from the newest story's link, else from the feed address":
+    check db.feedStats(feed, now).site == "https://s.example/"   # the stories have no links
+    db.exec("UPDATE story SET url = 'https://www.site.example/2024/post?x=1' WHERE feed_id = " & $feed & " AND guid_key = '1'")
+    check db.feedStats(feed, now).site == "https://www.site.example/"
+    check db.feedStats(empty, now).site == "https://e.example/"
+    check originOf("ftp://x.example/a") == "" and originOf("https://") == "" and originOf("http://h.example") == "http://h.example/"

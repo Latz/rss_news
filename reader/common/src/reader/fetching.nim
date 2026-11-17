@@ -106,6 +106,22 @@ proc reloadPrefsFile*() =
 
 var daemonInfo: seq[feedbackend.FeedInfo]   # the daemon's per-feed state (check intervals for the settings window)
 
+proc daemonError(info: feedbackend.FeedInfo): string =
+  ## feed.error for a feed the daemon fetches: its HTTP status and failures in a row ("" = fine or not fetched yet).
+  if info.disabled: return "disabled by the feed daemon" & (if info.httpStatus > 0: " (HTTP " & $info.httpStatus & ")" else: "")
+  if info.consecutiveErrors <= 0 and info.httpStatus < 400: return ""   # 404s are counted apart by the daemon: the status tells
+  result = if info.httpStatus > 0 and info.httpStatus notin 200 .. 399: "HTTP " & $info.httpStatus else: "fetch failed"
+  if info.consecutiveErrors > 1: result.add " (" & $info.consecutiveErrors & "x in a row)"
+
+proc takeDaemonErrors() =
+  ## The daemon's per-feed state shows in feed.error (⚠ ERRORS, red dot, header count) as the own fetcher's does.
+  var errors: seq[tuple[url, error: string]]
+  for info in daemonInfo:
+    if info.hasState: errors.add (info.url, daemonError(info))
+  if database.setFeedErrors(errors):
+    reloadCounts()
+    rebuildView()
+
 proc forReader(line: string, urls: HashSet[string]): bool =
   ## Daemon log lines that concern the reader: its own feeds ("feed <url>: ...") and the lines about the reader itself.
   let logText = if line.len > 21: line[21 .. ^1] else: line   # after "yyyy-MM-dd HH:mm:ss  "
@@ -114,13 +130,20 @@ proc forReader(line: string, urls: HashSet[string]): bool =
   let colon = logText.find(": ", 5)
   colon > 5 and logText[5 ..< colon] in urls
 
+var lastInfoAsk = 0.0
+
 proc collectLink*() =
   ## Events of the feedlink thread: which way is active, new stories from the daemon, feed-list changes.
+  if not linkBuiltinActive() and epochTime() - lastInfoAsk > 60:   # a feed can fail with no new stories: ask for the daemon's feed state now and then
+    lastInfoAsk = epochTime()
+    linkRequestInfo()
   while true:
     let (ok, event) = linkPoll()
     if not ok: break
     feedStatus = event.status
-    if event.infoValid: daemonInfo = event.info
+    if event.infoValid:
+      daemonInfo = event.info
+      if not linkBuiltinActive(): takeDaemonErrors()
     if event.logValid:
       var urls = initHashSet[string]()
       for feed in feedList: urls.incl feed.url
@@ -136,7 +159,7 @@ proc collectLink*() =
         writeFeedsFile()
     if event.modeChanged and event.mode == fmBuiltin: startRefreshNow(manual = false)   # the own fetching takes over
     elif event.modeChanged:
-      # the daemon fetches now and reports no per-feed errors: those of the own last fetch are stale
+      # the daemon fetches now: the own last fetch's errors are stale; the daemon's come with its next feed info
       database.exec("UPDATE feed SET error = '' WHERE error != ''")
       reloadCounts()
     if event.newData:
