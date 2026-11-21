@@ -131,6 +131,13 @@ proc seek(site: string, opts: SeekOptions, progress: ptr SeekProgress): SeekResu
       if second.status in 200 .. 399:
         page = second
         result.site = https
+    elif page.status == 0 and not page.challenged and result.site.startsWith("https://"):
+      # no HTTPS at all (TLS refused, no certificate): some sites still answer on plain http; a 4xx would not change
+      let http = "http://" & result.site[8 .. ^1]
+      let second = probe(session, http, timeoutMs, keepBody = true)
+      if second.status in 200 .. 399:
+        page = second
+        result.site = http
   except CatchableError as err:
     page.error = err.msg.splitLines()[0]
   finally:

@@ -92,6 +92,10 @@ suite "seekFeeds":
     let found = seekFeeds(site & "/wall", quick)
     check found.challenged and found.feeds.len == 0
 
+  test "a site without working HTTPS is searched over plain http":
+    let found = seekFeeds("https://127.0.0.1:" & $port & "/self.xml", quick)   # the test server speaks no TLS
+    check found.error == "" and found.site == site & "/self.xml" and found.feeds.len == 1
+
   test "an unreachable site is an error":
     let found = seekFeeds("http://127.0.0.1:" & $(port + 1), quick)
     check found.error.len > 0 and found.feeds.len == 0
