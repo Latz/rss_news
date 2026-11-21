@@ -73,6 +73,9 @@ proc send(session: HttpSession, verb: HttpMethod, url: string, timeoutMs: int, h
     for headerValue in headerValues:
       if headerValue.find({'\r', '\n', '\0'}) >= 0:
         raise newException(TransportError, "invalid control character in request header")
+  # std/httpclient (2.2 / 2.4) reads a body for a 304 too and, without Content-Length, until the connection closes: a
+  # keep-alive server (Caddy) left every conditional GET hanging into "recv timed out". Each request has its own client.
+  if not headers.hasKey("Connection"): headers["Connection"] = "close"
   let clientProxy = if session.proxy.len > 0: newProxy(proxyUrl(session.proxy)) else: nil
   let client = newHttpClient(userAgent = session.userAgent, maxRedirects = 0, sslContext = sslContext(session, ignoreCertErrors),
                              timeout = timeoutMs, proxy = clientProxy, headers = headers)
