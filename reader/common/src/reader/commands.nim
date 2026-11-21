@@ -215,6 +215,18 @@ proc confirmDelete*(yes: bool) =
   rebuildView(0)
   writeFeedsFile()
 
+proc deleteFeedUrl*(url: string) =
+  ## The Details window's "Delete feed": that feed is selected and deleted after a yes (undo brings it back).
+  for index, navRow in nav:
+    if navRow.kind == nkFeed and navRow.url == url:
+      selectedNavIndex = index
+      deleteCmd()
+      if deleting.kind != nkAll: confirmDelete(askYesNo(statusMessage.split("?")[0] & "?"))
+      invalidate()
+      return
+
+when defined(windows): feedmenu.deleteFeed = deleteFeedUrl
+
 proc openUndo*() =
   if undoLog.len == 0:
     statusMessage = "nothing to undo"

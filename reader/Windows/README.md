@@ -39,7 +39,7 @@ other source) does not, and READ stays empty while SOURCES has the focus. Headli
 STORIES (wheel, scrollbar) count as read too. Read stories stay in the unread-only list, and a feed marked read with `r`
 stays in SOURCES, until another source is chosen.
 
-Right-click on a feed: Rename feed, Stats (counts and stories per hour), Pictures on / off. Links in the READ text are
+Right-click on a feed: Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off. Links in the READ text are
 numbered `[n]` (a bare http(s) address too) and open with a click or `<n>o`.
 
 Feed ranking (Settings, `rankFeeds`): feeds used often (clicks, reading time on a headline) move up in their folder; the

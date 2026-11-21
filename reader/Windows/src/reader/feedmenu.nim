@@ -9,13 +9,17 @@ from feedcore/fetcher import checkFeed
 import ../../../../reader2/Windows/src/reader2/askdlg
 
 const
-  Width = 230'i32
-  Height = 180'i32
-  StatsWidth = 480'i32
-  StatsHeight = 500'i32
+  Scale = 1.25'f32               # the popups' text is larger than the glass dialogs' usual size; layout grows with it
+  Width = int32(230 * Scale)
+  Height = int32(180 * Scale) - 12
+  StatsWidth = int32(480 * Scale)
+  StatsHeight = int32(544 * Scale) - 12   # one more row: the Check result under the buttons
+
+proc px(value: float32): float32 = value * Scale   ## a layout distance at the popups' text size
 
 var findFeed*: proc (address, failedUrl: string)   ## set by commands: looks for feeds on a site like :add (picker / status line);
                                                    ## a failed feed (failedUrl) takes the found address instead of a new feed
+var deleteFeed*: proc (url: string)                ## set by commands: deletes the feed after a yes (a dead site)
 
 proc whenText(unix: int64): string =
   if unix <= 0: "-" else: fromUnix(unix).local.format("yyyy-MM-dd HH:mm")
@@ -26,12 +30,12 @@ const
 
 proc showNotice*(owner: HWND, title, message: string) =
   ## A small glass window with one message and OK (the outcome of the stats window's "Find feed").
-  const NoticeWidth = 420'i32
-  const NoticeHeight = 170'i32
+  const NoticeWidth = int32(420 * Scale)
+  const NoticeHeight = int32(170 * Scale) - 12
   discard openGlassDialog(owner, title, NoticeWidth, NoticeHeight, 0, false, proc (d: GlassDialog) =
-    cursor(20, 60); help(message, NoticeWidth.float32 - 40)
-    cursor(NoticeWidth.float32 - 14 - 84, NoticeHeight.float32 - 46)
-    if button("OK", 84, 32): d.requestClose())
+    cursor(px(20), 60); help(message, NoticeWidth.float32 - px(40))
+    cursor(NoticeWidth.float32 - 14 - px(84), NoticeHeight.float32 - px(46))
+    if button("OK", px(84), px(32)): d.requestClose(), fontScale = Scale)
 
 proc lastFetchText(stats: FeedStats): string =
   ## When the feed was fetched last and how it went (the daemon reports no time, only errors).
@@ -50,30 +54,32 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
               ("Last fetch", lastFetchText(stats))]
   var checkResult = "fetches the feed once now"
   var checkPending = false   # set by the click: the next frame shows "checking ..." before the request blocks
-  let window = openGlassDialog(owner, "Stats: " & feedTitle, StatsWidth, StatsHeight, 120, false, proc (d: GlassDialog) =
+  let window = openGlassDialog(owner, "Details: " & feedTitle, StatsWidth, StatsHeight, 120, false, proc (d: GlassDialog) =
     var y = 56.0'f32
     for rowIndex, (label, value) in rows:
-      cursor(20, y); text(label)
-      cursor(140, y); help(value, StatsWidth.float32 - 160)
+      cursor(px(20), y); text(label)
+      cursor(px(140), y)
+      if rowIndex == rows.high and stats.error.len > 0: textStatus(value, false, StatsWidth.float32 - px(160))   # Last fetch failed: red
+      else: help(value, StatsWidth.float32 - px(160))
       if rowIndex < 2 and value.startsWith("http") and itemLink():   # Website / Feed address open in the browser
         discard ShellExecuteW(0, newWideCString("open"), newWideCString(value), nil, nil, SW_SHOWNORMAL)
-      y += 30
-    cursor(20, y + 6); text("Stories per hour, last " & $hourly.len & " h")
-    let chartTop = y + 38
-    let chartHeight = 80.0'f32
-    let barWidth = (StatsWidth.float32 - 40) / max(1, hourly.len).float32
+      y += px(30)
+    cursor(px(20), y + px(6)); text("Stories per hour, last " & $hourly.len & " h")
+    let chartTop = y + px(38)
+    let chartHeight = px(80)
+    let barWidth = (StatsWidth.float32 - px(40)) / max(1, hourly.len).float32
     var tallest = 1
     for count in hourly: tallest = max(tallest, count)
     let colors = currentPalette()
     for index, count in hourly:
       let barHeight = if count == 0: 1.0'f32 else: max(2.0'f32, chartHeight * count.float32 / tallest.float32)
-      cursor(20 + index.float32 * barWidth, chartTop + chartHeight - barHeight)
+      cursor(px(20) + index.float32 * barWidth, chartTop + chartHeight - barHeight)
       if count == 0: rect(max(1.0'f32, barWidth - 1), barHeight, colors.muted, 0.4)
       else: rect(max(1.0'f32, barWidth - 1), barHeight, colors.hot)
-    cursor(20, chartTop + chartHeight + 6); text("peak " & $tallest & " per hour")
-    let checkY = chartTop + chartHeight + 36
-    cursor(20, checkY)
-    if button("Check", 84, 32) and not checkPending:
+    cursor(px(20), chartTop + chartHeight + px(6)); text("peak " & $tallest & " per hour")
+    let checkY = chartTop + chartHeight + px(36)
+    cursor(px(20), checkY)
+    if button("Check", px(84), px(32)) and not checkPending:
       checkPending = true
       checkResult = "checking ..."
       d.runAfterFrame(proc () =   # nothing is stored; the request blocks up to 10 s
@@ -81,36 +87,40 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
         checkResult = now().format("HH:mm:ss") & "   " & (if outcome.status == "OK": CheckIcon & " OK" & (if outcome.title.len > 0: " - " & outcome.title else: "")
                                                           else: CrossIcon & " " & outcome.status)
         checkPending = false)
-    cursor(114, checkY)
-    if button("Find feed", 96, 32) and findFeed != nil:   # the website, else the feed's host: the feed address itself is already subscribed
+    cursor(px(114), checkY)
+    if button("Find feed", px(96), px(32)) and findFeed != nil:   # the website, else the feed's host: the feed address itself is already subscribed
       let feedUri = parseUri(stats.url)
       let address = if stats.site.len > 0: stats.site else: feedUri.scheme & "://" & feedUri.hostname
       d.requestClose()
       findFeed(address, if stats.error.len > 0: stats.url else: "")
-    cursor(220, checkY + 6); help(checkResult, StatsWidth.float32 - 240)
-    cursor(StatsWidth.float32 - 14 - 84, StatsHeight.float32 - 46)
-    if button("Close", 84, 32): d.requestClose())
+    cursor(px(220), checkY)
+    if button("Delete feed", px(104), px(32)) and deleteFeed != nil:
+      d.requestClose()
+      deleteFeed(stats.url)
+    cursor(px(20), checkY + px(44)); help(checkResult, StatsWidth.float32 - px(140))   # left of Close
+    cursor(StatsWidth.float32 - 14 - px(84), StatsHeight.float32 - px(46))
+    if button("Close", px(84), px(32)): d.requestClose(), fontScale = Scale)
   window.closeOnDeactivate = true   # a click anywhere else closes it
 
 proc openFeedMenu*(owner: HWND, screenX, screenY: int32, feedTitle: string, stats: FeedStats, hourly: seq[int], onRename: proc (newTitle: string),
                    pictures: bool, onPictures: proc ()) =
-  ## "Rename feed" asks for the new name in a glass dialog and hands it to `onRename`; "Stats" shows `stats`;
+  ## "Rename feed" asks for the new name in a glass dialog and hands it to `onRename`; "Details" shows `stats`;
   ## "Pictures" switches the feed's pictures in READ (`pictures`: on now) through `onPictures`.
   let drawMenu = proc (d: GlassDialog) =
     let buttonWidth = Width.float32 - 28
     cursor(14, 52)
-    if button("Rename feed", buttonWidth, 32):
+    if button("Rename feed", buttonWidth, px(32)):
       d.runAfterFrame(proc () =   # the popup closes by itself when the dialog takes the focus
         ask(owner, "Rename feed", "New name of \"" & feedTitle & "\"", "",
             proc (value: string): string =
               onRename(value.strip())
               ""))
-    cursor(14, 92)
-    if button("Stats", buttonWidth, 32):
+    cursor(14, 52 + px(40))
+    if button("Details", buttonWidth, px(32)):
       d.runAfterFrame(proc () = showStats(owner, feedTitle, stats, hourly))
-    cursor(14, 132)
-    if button(if pictures: "Pictures: on" else: "Pictures: off", buttonWidth, 32):
+    cursor(14, 52 + px(80))
+    if button(if pictures: "Pictures: on" else: "Pictures: off", buttonWidth, px(32)):
       d.requestClose()
       onPictures()
-  let menu = openGlassDialog(owner, feedTitle, Width, Height, 0, false, drawMenu, atX = screenX, atY = screenY)
+  let menu = openGlassDialog(owner, feedTitle, Width, Height, 0, false, drawMenu, atX = screenX, atY = screenY, fontScale = Scale)
   menu.closeOnDeactivate = true

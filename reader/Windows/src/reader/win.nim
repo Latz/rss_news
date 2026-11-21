@@ -80,7 +80,10 @@ proc fetchProgress*(fraction: float) = discard   ## the taskbar bar of the Linux
 proc systemTheme*(): string =   ## the palette of theme "auto": light / dark as Windows is set
   if systemUsesDark(): "blue-dark" else: "blue-light"
 proc ctrlDown*(): bool = (GetKeyState(VK_CONTROL) and 0x8000) != 0
-proc askYesNo*(question: string): bool = MessageBoxW(hwnd, newWideCString(question), newWideCString("reader"), MB_YESNO or MB_ICONQUESTION) == IDYES
+var testAnswer*: proc (question: string): bool   ## tests answer askYesNo here instead of a message box
+proc askYesNo*(question: string): bool =
+  if testAnswer != nil: return testAnswer(question)
+  MessageBoxW(hwnd, newWideCString(question), newWideCString("reader"), MB_YESNO or MB_ICONQUESTION) == IDYES
 
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):

@@ -29,6 +29,7 @@ type
     blocksOwner: bool            # the owner is disabled while the dialog is open (modal)
     title: string
     width, height: int32
+    fontScale: float32           # 1 = the usual 17 / 14.5 px fonts
     palette: GlassPalette
     gpu: Gpu
     bridge: Bridge
@@ -92,7 +93,7 @@ proc renderFrame(dialog: GlassDialog) =
     if not initGpu(dialog.gpu, dialog.hwnd, dialog.width, dialog.height, colors):
       dialog.closing = true; return
     dialog.bridge = createBridge(cast[pointer](dialog.hwnd), cast[pointer](d3dDeviceOf(dialog.gpu)),
-                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 17, 14.5)
+                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 17 * dialog.fontScale, 14.5 * dialog.fontScale)
     if cast[pointer](dialog.bridge) == nil:
       releaseGpu(dialog.gpu); dialog.closing = true; return
     let currentPalette = dialog.palette
@@ -210,13 +211,13 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
 
 proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32, blocksOwner: bool,
                       draw: proc (dialog: GlassDialog), onClosed: proc () = nil,
-                      atX = int32.low, atY = 0'i32): GlassDialog =
+                      atX = int32.low, atY = 0'i32, fontScale = 1.0'f32): GlassDialog =
   ## Opens the dialog centred horizontally on `owner`, `offsetY` below its top edge. `draw` runs for every
   ## frame. Closing (title-bar button, Escape) just destroys the window; the caller's OK / Cancel buttons
-  ## call `requestClose` after doing their work.
+  ## call `requestClose` after doing their work. `fontScale` > 1: larger text (the caller sizes its layout to match).
   discard registerWindowClass(ClassName, glassProc)   # fails harmlessly when already registered
 
-  result = GlassDialog(owner: owner, blocksOwner: blocksOwner, title: title, width: width, height: height,
+  result = GlassDialog(owner: owner, blocksOwner: blocksOwner, title: title, width: width, height: height, fontScale: fontScale,
                        palette: currentPalette(), draw: draw, onClosed: onClosed)
   gDialogs.add(result)
   var ownerRect: RECT

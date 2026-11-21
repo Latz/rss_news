@@ -68,7 +68,7 @@ proc showStats*(owner: int, feedTitle: string, stats: FeedStats, hourly: seq[int
               ("Last fetch", lastFetchText(stats))]
   let dialog = newStatsDialog()
   setDialogParent(cast[pointer](dialog), cast[pointer](owner))   # transient for the main window: placed over it
-  dialog.setWindowTitle(Q("Stats: " & feedTitle))
+  dialog.setWindowTitle(Q("Details: " & feedTitle))
   let form = newQFormLayout()
   for (label, url) in [("Website", stats.site), ("Feed address", stats.url)]:
     let linkLabel = newQLabel(Q linkHtml(url))
@@ -77,7 +77,8 @@ proc showStats*(owner: int, feedTitle: string, stats: FeedStats, hourly: seq[int
     linksAndSelection(linkLabel)
     form.addRow(Q label, cast[ptr QWidget](linkLabel))
   for (label, value) in rows:
-    let valueLabel = newQLabel(Q value)
+    let failed = label == "Last fetch" and stats.error.len > 0   # red, as the Windows twin shows it
+    let valueLabel = newQLabel(Q(if failed: "<span style=\"color:#e05050\">" & xmltree.escape(value) & "</span>" else: value))
     valueLabel.setWordWrap(true)
     valueLabel.setTextInteractionFlags(newQFlags[Qt_TextInteractionFlag](TextSelectableByMouse))
     form.addRow(Q label, cast[ptr QWidget](valueLabel))
@@ -112,12 +113,12 @@ proc showStats*(owner: int, feedTitle: string, stats: FeedStats, hourly: seq[int
 
 proc openFeedMenu*(owner: int, screenX, screenY: int32, feedTitle: string, stats: FeedStats, hourly: seq[int],
                    onRename: proc (newTitle: string), pictures: bool, onPictures: proc ()) =
-  ## "Rename feed" asks for the new name and hands it to `onRename`; "Stats" shows `stats`; "Pictures" switches the
+  ## "Rename feed" asks for the new name and hands it to `onRename`; "Details" shows `stats`; "Pictures" switches the
   ## feed's pictures in READ (`pictures`: on now) through `onPictures`. `screenX`, `screenY`: global position.
   let menu = newQMenu(owner(owner))
   discard menu.addSection(Q feedTitle)
   let rename = menu.addAction(Q "Rename feed …")
-  let statsAction = menu.addAction(Q "Stats")
+  let statsAction = menu.addAction(Q "Details")
   let picturesAction = menu.addAction(Q(if pictures: "Pictures: on" else: "Pictures: off"))
   let chosen = menu.exec(newQPoint(screenX.cint, screenY.cint))
   menu.deleteLater()

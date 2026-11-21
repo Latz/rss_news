@@ -1071,6 +1071,23 @@ suite "app: undo":
     discard undoNewest()
     check feedList.len == before
 
+  test "Delete feed in Details: asks, no keeps the feed, yes deletes it, undo brings it back":
+    reset()
+    let feed = testDb.addFeed("https://dead.example/rss", "Delta Dead")
+    reloadCounts()
+    var asked = ""
+    testAnswer = proc (question: string): bool = asked = question; false
+    deleteFeedUrl("https://dead.example/rss")
+    check asked.startsWith("delete feed Delta Dead") and feedList.anyIt(it.id == feed) and deleting.kind == nkAll
+    testAnswer = proc (question: string): bool = true
+    deleteFeedUrl("https://dead.example/rss")
+    check not feedList.anyIt(it.url == "https://dead.example/rss") and statusMessage == "deleted feed Delta Dead"
+    discard undoNewest()
+    check feedList.anyIt(it.url == "https://dead.example/rss")
+    testAnswer = nil
+    testDb.exec("DELETE FROM feed WHERE url = 'https://dead.example/rss'")
+    reloadCounts()
+
   test "a click on a picker entry takes it, a click beside the picker does nothing":
     reset()
     let oldRh = rh
