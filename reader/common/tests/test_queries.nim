@@ -31,11 +31,22 @@ suite "queries":
     check db.stories(failedOnly = true).len == 0
 
   test "setFeedErrors takes the daemon's errors by url and says whether anything changed":
-    check db.setFeedErrors([("https://b.example/rss", "HTTP 404"), ("https://unknown.example/rss", "HTTP 500")])
+    check db.setFeedErrors([("https://b.example/rss", "HTTP 404", 0'i64), ("https://unknown.example/rss", "HTTP 500", 0'i64)])
     check db.feedInfos()[1].error == "HTTP 404"
-    check not db.setFeedErrors([("https://b.example/rss", "HTTP 404")])   # the same again: no change
-    check db.setFeedErrors([("https://b.example/rss", "")])
+    check not db.setFeedErrors([("https://b.example/rss", "HTTP 404", 0'i64)])   # the same again: no change
+    check db.setFeedErrors([("https://b.example/rss", "", 0'i64)])
     check db.feedInfos().allIt(it.error == "")
+
+  test "setFeedErrors takes the daemon's time of its last try with its outcome, 0 keeps the time there":
+    db.exec("UPDATE feed SET last_fetch = 1000 WHERE id = " & $b)     # the own fetcher's success
+    db.exec("UPDATE feed SET fetched_by = 'reader' WHERE id = " & $b)
+    check db.setFeedErrors([("https://b.example/rss", "fetch failed", 2000'i64)])
+    check db.feedStats(b, 3000).lastFetch == 2000 and db.feedStats(b, 3000).error == "fetch failed"
+    check db.feedStats(b, 3000).fetchedBy == "daemon"                                 # the daemon's time: its fetch
+    check not db.setFeedErrors([("https://b.example/rss", "fetch failed", 0'i64)])   # time unknown: kept, no change
+    check db.setFeedErrors([("https://b.example/rss", "", 2500'i64)])                 # only the time is new
+    check db.feedStats(b, 3000).lastFetch == 2500
+    check db.setFeedErrors([("https://b.example/rss", "", 0'i64)]) == false
 
   test "star, mark all read, body, ids in order":
     let first = db.stories()[0]

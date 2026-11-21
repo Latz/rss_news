@@ -32,7 +32,7 @@ proc storedKeys(db: PDb): HashSet[string] =
 proc applyResults*(db: PDb, results: openArray[FeedResult], now = getTime()): RefreshOutcome =
   ## Stores items and the outcome per feed. Feeds unknown to the database (removed meanwhile) are skipped.
   let find = db.prepare("SELECT id, title FROM feed WHERE url = ?1")
-  let upd = db.prepare("UPDATE feed SET last_fetch = ?2, error = ?3, title = ?4 WHERE id = ?1")
+  let upd = db.prepare("UPDATE feed SET last_fetch = ?2, error = ?3, title = ?4, fetched_by = 'reader' WHERE id = ?1")
   defer: finalize(find); finalize(upd)
   for r in results:
     find.reset(); find.bindText(1, r.url)

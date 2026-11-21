@@ -34,9 +34,9 @@ suite "refresh":
                              FeedResult(url: "https://bad.example/rss", ok: false, error: "HTTP 500"),
                              FeedResult(url: "https://gone.example/rss", ok: true, items: items)])
     check o.newStories == 1 and o.feedsOk == 1 and o.feedsFailed == 1
-    let st = db.prepare("SELECT title, error FROM feed WHERE id = " & $good)
+    let st = db.prepare("SELECT title, error, fetched_by FROM feed WHERE id = " & $good)
     defer: finalize(st)
-    check st.step() and st.colText(0) == "Good" and st.colText(1) == ""
+    check st.step() and st.colText(0) == "Good" and st.colText(1) == "" and st.colText(2) == "reader"
 
   test "end to end against a local server: second cycle brings nothing new, state file is written":
     let port = startServer()

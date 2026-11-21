@@ -113,11 +113,15 @@ proc daemonError(info: feedbackend.FeedInfo): string =
   result = if info.httpStatus > 0 and info.httpStatus notin 200 .. 399: "HTTP " & $info.httpStatus else: "fetch failed"
   if info.consecutiveErrors > 1: result.add " (" & $info.consecutiveErrors & "x in a row)"
 
+proc daemonTime*(iso: string): int64 =
+  ## The daemon's "2026-11-21T17:09:58Z" (UTC) as unix time; 0 when empty or not in that form.
+  try: parse(iso, "yyyy-MM-dd'T'HH:mm:ss'Z'", utc()).toTime().toUnix() except CatchableError: 0'i64
+
 proc takeDaemonErrors() =
   ## The daemon's per-feed state shows in feed.error (⚠ ERRORS, red dot, header count) as the own fetcher's does.
-  var errors: seq[tuple[url, error: string]]
+  var errors: seq[tuple[url, error: string, lastFetch: int64]]
   for info in daemonInfo:
-    if info.hasState: errors.add (info.url, daemonError(info))
+    if info.hasState: errors.add (info.url, daemonError(info), daemonTime(info.lastFetch))
   if database.setFeedErrors(errors):
     reloadCounts()
     rebuildView()

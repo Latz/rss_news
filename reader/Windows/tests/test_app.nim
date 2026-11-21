@@ -815,6 +815,11 @@ suite "app: settings.json and feeds.json":
     check readFor == 5
 
 suite "app: helpers":
+  test "daemonTime reads the daemon's UTC time, anything else is 0":
+    check daemonTime("1970-01-01T00:01:40Z") == 100
+    check daemonTime("2026-11-21T17:09:58Z") == 1795280998   # 18:09:58 in Berlin
+    check daemonTime("") == 0 and daemonTime("yesterday") == 0
+
   test "wrapped headlines: two lines only where the title is too long":
     reset()
     let oldRh = rh
@@ -1021,7 +1026,7 @@ suite "app: undo":
   test "a failed feed takes a found address and leaves ERRORS at once":
     reset()
     let feed = testDb.addFeed("https://old.example/rss", "Oscar")
-    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404")])
+    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404", 0'i64)])
     reloadCounts()
     check feedList.anyIt(it.id == feed and it.error.len > 0)
     check replaceFeedUrl("https://old.example/rss", "https://old.example/feed.xml")
@@ -1033,7 +1038,7 @@ suite "app: undo":
   test "a feed chosen in the picker after Find feed replaces the failed one, no new feed":
     reset()
     let feed = testDb.addFeed("https://old.example/rss", "Oscar")
-    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404")])
+    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404", 0'i64)])
     reloadCounts()
     let before = feedList.len
     picker = @[FoundFeed(url: "https://old.example/a.xml", title: "A"), FoundFeed(url: "https://old.example/b.xml", title: "B")]
@@ -1049,7 +1054,7 @@ suite "app: undo":
   test "Esc in the picker after Find feed replaces nothing and forgets the failed feed":
     reset()
     let feed = testDb.addFeed("https://old.example/rss", "Oscar")
-    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404")])
+    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404", 0'i64)])
     reloadCounts()
     let before = feedList.len
     picker = @[FoundFeed(url: "https://old.example/a.xml", title: "A"), FoundFeed(url: "https://old.example/b.xml", title: "B")]

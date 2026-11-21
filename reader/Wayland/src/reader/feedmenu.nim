@@ -36,10 +36,12 @@ proc linkHtml(url: string): string =
   if url.len == 0: "-" else: "<a href=\"" & xmltree.escape(url) & "\">" & xmltree.escape(url) & "</a>"
 
 proc lastFetchText(stats: FeedStats): string =
-  ## When the feed was fetched last and how it went (the daemon reports no time, only errors).
+  ## When the feed was fetched last, how it went and by whom (the feed daemon or this computer).
   if stats.lastFetch <= 0 and stats.error.len == 0: return "-"
   result = if stats.lastFetch > 0: whenText(stats.lastFetch) & "   " else: ""
   result.add(if stats.error.len > 0: CrossIcon & " " & stats.error else: CheckIcon & " OK")
+  if stats.fetchedBy == "daemon": result.add "   (feed daemon)"   # who fetched: the daemon's try or the own fetcher's
+  elif stats.fetchedBy == "reader": result.add "   (this computer)"
 
 var checkUrl: string   # the feed address of the open stats window (it is modal: one at a time)
 

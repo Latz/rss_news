@@ -86,6 +86,10 @@ const Migrations = [
   """
   ALTER TABLE story ADD COLUMN later INTEGER NOT NULL DEFAULT 0;
   CREATE INDEX story_later ON story (later) WHERE later > 0;
+  """,
+  # who fetched the feed at last_fetch: 'reader' (the own fetcher), 'daemon' (the feed daemon's last try), '' = unknown
+  """
+  ALTER TABLE feed ADD COLUMN fetched_by TEXT NOT NULL DEFAULT '';
   """]
 
 proc schemaVersion*(db: PDb): int =
