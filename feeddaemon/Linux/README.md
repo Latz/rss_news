@@ -69,3 +69,17 @@ Each app sets a base interval. Per feed, a poll without anything new stretches t
 base interval (10 min -> 80 min); a new article resets it. Errors back off 2x per failure up to 6 h (honouring `Retry-After`).
 A feed entry may carry its own `interval_minutes` (5..1440, rejected otherwise; omitted = the app's interval).
 `refresh` and new subscriptions ignore the backoff. The log shows `next check in ~N min` for every feed.
+
+## Planned: self-healing feeds (important)
+When a feed stays broken (404/410, parse error, no feed; ≥ 3 fetches and ≥ 24 h, not for timeouts/5xx), the daemon
+looks for a replacement itself, at most once a day per feed:
+1. `common/feedseeker` (`seekFeeds`) searches the feed's website; only same-site candidates that pass `validFeedUrl`.
+2. Each candidate is fetched and compared with the stored items of the old feed (same link, GUID or title,
+   only items not newer than the old feed's newest one). With ≥ 75 % overlap the best candidate wins.
+3. The daemon records `old → new` in a `feed_moves` table and switches every app's subscription. `set_feeds` /
+   `subscribe` with the old URL are mapped to the new one, so a client's old list does not undo the move.
+4. It adds an item "Feed address changed" (old/new URL, GUID `feedmove:<old>`) to the new feed, delivered like any item.
+5. `list_feeds` and the error query report `moved_to`. Clients (reader, …) write the new URL into their own feed list.
+
+Done once per URL for all apps, which is why it lives in the daemon and not in each client. Apps without the daemon
+(feedcore only) do not get it.

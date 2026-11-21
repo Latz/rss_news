@@ -57,3 +57,17 @@ impersonation token from the pipe; the work-dir check, `feeds_file`, `settings.j
 database are all done while impersonating that user. The registering user's SID owns the `app_id`. Fetching itself only
 touches the network and `%ProgramData%\FeedDaemon`. Tokens die with the logon session, so apps must re-register at
 start; until then the app shows `"authorized": false`, fetching continues and delivery waits.
+
+## Planned: self-healing feeds (important)
+When a feed stays broken (404/410, parse error, no feed; ≥ 3 fetches and ≥ 24 h, not for timeouts/5xx), the daemon
+looks for a replacement itself, at most once a day per feed:
+1. `common/feedseeker` (`seekFeeds`) searches the feed's website; only same-site candidates that pass `validFeedUrl`.
+2. Each candidate is fetched and compared with the stored items of the old feed (same link, GUID or title,
+   only items not newer than the old feed's newest one). With ≥ 75 % overlap the best candidate wins.
+3. The daemon records `old → new` in a `feed_moves` table and switches every app's subscription. `set_feeds` /
+   `subscribe` with the old URL are mapped to the new one, so a client's old list does not undo the move.
+4. It adds an item "Feed address changed" (old/new URL, GUID `feedmove:<old>`) to the new feed, delivered like any item.
+5. `list_feeds` and the error query report `moved_to`. Clients (reader, …) write the new URL into their own feed list.
+
+Done once per URL for all apps, which is why it lives in the daemon and not in each client. Apps without the daemon
+(feedcore only) do not get it.
