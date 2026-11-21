@@ -74,6 +74,42 @@ proc addFeedCmd*(args: seq[string]) =
   seekSite = rows[0].url
   setTimer(SeekTimer, 100)
 
+var seekReplace* = ""   # the failed feed whose stats window started the search: the found feed takes its address
+
+proc replaceFeedUrl*(oldUrl, newUrl: string): bool =
+  ## The failed feed gets the found address (name, folder, stories stay) and leaves ⚠ ERRORS at once.
+  ## shortcut: no undo entry, add one if a replaced address ever needs taking back.
+  var title = ""
+  for feed in feedList:
+    if feed.url == oldUrl: title = feed.title
+  if title.len == 0: return false
+  let update = database.prepare("UPDATE feed SET url = ?2, error = '' WHERE url = ?1")
+  update.bindText(1, oldUrl); update.bindText(2, newUrl); discard update.step(); update.finalize()
+  reloadCounts()
+  rebuildView()
+  writeFeedsFile()
+  linkRemoveFeed(oldUrl)
+  linkAddFeed(newUrl, title)
+  if linkBuiltinActive(): startRefreshNow()
+  statusMessage = "feed address replaced: " & title & " now reads " & newUrl
+  true
+
+proc takeFoundFeed(url, title: string) =
+  let failed = seekReplace
+  seekReplace = ""
+  if failed.len == 0 or not replaceFeedUrl(failed, url): addCheckedFeed(url, title)
+
+when defined(windows):   # the Windows stats window's "Find feed" button (Wayland's has none)
+  var seekFromStats = false   # collectSeek shows its outcome in a window, not only in the status line
+  proc findFromStats(address, failedUrl: string) =
+    let busyBefore = seekSite.len > 0
+    addFeedCmd(@[address])
+    if not busyBefore and seekSite.len > 0:
+      seekFromStats = true
+      seekReplace = failedUrl
+    else: showNotice(hwnd, "Find feed", statusMessage)   # refused at once (bad address, a search still running)
+  feedmenu.findFeed = findFromStats
+
 proc collectSeek*() =
   ## The search started by :add finished: one new feed is added, several open the picker.
   let (ready, found) = pollSeek()
@@ -84,7 +120,7 @@ proc collectSeek*() =
   for feed in found.feeds:
     if not known(feed.url): fresh.add feed
   if fresh.len == 1:
-    addCheckedFeed(fresh[0].url, fresh[0].title)
+    takeFoundFeed(fresh[0].url, fresh[0].title)
   elif fresh.len > 1:
     picker = fresh
     pickerSel = 0
@@ -94,18 +130,31 @@ proc collectSeek*() =
   elif found.error.len > 0: statusMessage = found.site & ": " & found.error
   elif found.challenged: statusMessage = "no feed found on " & found.site & " (its bot protection got in the way)"
   else: statusMessage = "no feed found on " & found.site
+  if fresh.len == 0: seekReplace = ""
+  when defined(windows):
+    if seekFromStats and fresh.len <= 1:   # with the picker open the notice would take its keys: pickerChoose shows it
+      seekFromStats = false
+      showNotice(hwnd, "Find feed", statusMessage)
 
 proc pickerMove*(delta: int) = pickerSel = clamp(pickerSel + delta, 0, picker.high)
 
 proc pickerClose*() =
   picker.setLen(0)
   pickerSel = 0
+  seekReplace = ""   # Esc: nothing chosen, nothing replaced
+  when defined(windows):
+    if seekFromStats: seekFromStats = false   # Esc: nothing chosen, no notice
 
 proc pickerChoose*() =
   if pickerSel in 0 ..< picker.len:
     let feed = picker[pickerSel]
+    let fromStats = when defined(windows): seekFromStats else: false
+    let failed = seekReplace
     pickerClose()
-    addCheckedFeed(feed.url, feed.title)
+    seekReplace = failed
+    takeFoundFeed(feed.url, feed.title)
+    when defined(windows):
+      if fromStats: showNotice(hwnd, "Find feed", statusMessage)
 
 proc storyCount*(feedId: int64): int =
   let statement = database.prepare("SELECT count(*) FROM story WHERE feed_id = ?1")

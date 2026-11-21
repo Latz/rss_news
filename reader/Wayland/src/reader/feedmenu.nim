@@ -2,9 +2,11 @@
 ## click) with Rename, Stats and the feed's pictures switch. The twin of ../../Windows/src/reader/feedmenu.nim.
 from std/hashes import hash
 import std/[os, strutils, times]
+import std/xmltree except `$`
 import nimqt
-import nimqt/[qmenu, qaction, qpoint, qwidget, qdialog, qlabel, qboxlayout, qformlayout, qdialogbuttonbox, qobject]
+import nimqt/[qmenu, qaction, qpoint, qwidget, qdialog, qlabel, qboxlayout, qformlayout, qdialogbuttonbox, qobject, qpushbutton]
 import nimqt/tools/signals
+from feedcore/fetcher import checkFeed
 import queries
 import ../reader2/askdlg
 from ../../../common/src/reader/state import activePalette
@@ -20,19 +22,60 @@ proc whenText(unix: int64): string =
 
 proc owner(handle: int): ptr QWidget = cast[ptr QWidget](handle)
 
+proc linksAndSelection(label: ptr QLabel) {.importcpp: "#->setTextInteractionFlags(Qt::TextBrowserInteraction)", header: "<QLabel>".}
+proc setDialogParent(dialog, owner: pointer) {.importcpp: "((QWidget*)#)->setParent((QWidget*)#, Qt::Dialog)", header: "<QWidget>".}
+proc processEvents() {.importcpp: "QCoreApplication::processEvents()", header: "<QCoreApplication>".}
+proc waitCursor() {.importcpp: "QGuiApplication::setOverrideCursor(QCursor(Qt::WaitCursor))", header: "<QGuiApplication>".}
+proc normalCursor() {.importcpp: "QGuiApplication::restoreOverrideCursor()", header: "<QGuiApplication>".}
+
+const
+  CheckIcon = "\xE2\x9C\x93"   # ✓
+  CrossIcon = "\xE2\x9C\x97"   # ✗
+
+proc linkHtml(url: string): string =
+  if url.len == 0: "-" else: "<a href=\"" & xmltree.escape(url) & "\">" & xmltree.escape(url) & "</a>"
+
+proc lastFetchText(stats: FeedStats): string =
+  ## When the feed was fetched last and how it went (the daemon reports no time, only errors).
+  if stats.lastFetch <= 0 and stats.error.len == 0: return "-"
+  result = if stats.lastFetch > 0: whenText(stats.lastFetch) & "   " else: ""
+  result.add(if stats.error.len > 0: CrossIcon & " " & stats.error else: CheckIcon & " OK")
+
+var checkUrl: string   # the feed address of the open stats window (it is modal: one at a time)
+
+inheritQObject(StatsDialog, QDialog):
+  var sdResult: ptr QLabel
+  slot_defer on_check(): runCheck(this)
+
+proc runCheck(this: ptr StatsDialog) =
+  ## Fetches the feed once now (feedcore.checkFeed: answers and parses?) and shows the outcome; nothing is stored.
+  this.sdResult.setText(Q "checking …")
+  processEvents()                       # show it before the request blocks
+  waitCursor()
+  let outcome = checkFeed(checkUrl, 10, "Reader/0.1", "")
+  normalCursor()
+  let at = now().format("HH:mm:ss") & "   "
+  this.sdResult.setText(Q(at & (if outcome.status == "OK": CheckIcon & " OK" & (if outcome.title.len > 0: " - " & outcome.title else: "")
+                                else: CrossIcon & " " & outcome.status)))
+
 proc showStats*(owner: int, feedTitle: string, stats: FeedStats, hourly: seq[int]) =
   ## `hourly`: stories per hour, the last entry is the current hour (the 48 h bars of the main window's top strip).
-  let rows = [("Address", stats.url),
-              ("Stories", $stats.total & "  (" & $stats.unread & " unread, " & $stats.read & " read, " & $stats.starred & " starred)"),
+  let rows = [("Stories", $stats.total & "  (" & $stats.unread & " unread, " & $stats.read & " read, " & $stats.starred & " starred)"),
               ("Newest story", whenText(stats.newest)),
               ("Oldest story", whenText(stats.oldest)),
               ("Last 7 days", $stats.last7 & " stories"),
               ("Last 30 days", $stats.last30 & " stories  (" & formatFloat(stats.last30 / 30, ffDecimal, 1) & " per day)"),
-              ("Last fetch", whenText(stats.lastFetch)),
-              ("Last error", if stats.error.len > 0: stats.error else: "none")]
-  let dialog = newQDialog(owner(owner))
+              ("Last fetch", lastFetchText(stats))]
+  let dialog = newStatsDialog()
+  setDialogParent(cast[pointer](dialog), cast[pointer](owner))   # transient for the main window: placed over it
   dialog.setWindowTitle(Q("Stats: " & feedTitle))
   let form = newQFormLayout()
+  for (label, url) in [("Website", stats.site), ("Feed address", stats.url)]:
+    let linkLabel = newQLabel(Q linkHtml(url))
+    linkLabel.setWordWrap(true)
+    linkLabel.setOpenExternalLinks(true)
+    linksAndSelection(linkLabel)
+    form.addRow(Q label, cast[ptr QWidget](linkLabel))
   for (label, value) in rows:
     let valueLabel = newQLabel(Q value)
     valueLabel.setWordWrap(true)
@@ -48,6 +91,16 @@ proc showStats*(owner: int, feedTitle: string, stats: FeedStats, hourly: seq[int
     setBarChart(chart, addr counts[0], cint(counts.len), 440, 80, cuint(activePalette.hot), cuint(activePalette.dimmer))
   form.addRow(Q("Stories per hour, last " & $hourly.len & " h"), cast[ptr QWidget](newQLabel(Q("peak " & $tallest & " per hour"))))
   form.addRow(cast[ptr QWidget](chart))
+  checkUrl = stats.url
+  let checkRow = newQHBoxLayout()
+  let checkButton = newQPushButton(Q "Check")
+  dialog.sdResult = newQLabel(Q "fetches the feed once now")
+  dialog.sdResult.setWordWrap(true)
+  dialog.sdResult.setTextInteractionFlags(newQFlags[Qt_TextInteractionFlag](TextSelectableByMouse))
+  checkRow.addWidget(cast[ptr QWidget](checkButton))
+  checkRow.addWidget(cast[ptr QWidget](dialog.sdResult), 1)
+  connect(cast[ptr QObject](checkButton), SIGNAL "clicked()", cast[ptr QObject](dialog), SLOT "on_check()")
+  form.addRow(cast[ptr QLayout](checkRow))
   let buttons = newQDialogButtonBox()
   discard buttons.addButton(QDialogButtonBox_StandardButton.Close)
   connect(cast[ptr QObject](buttons), SIGNAL "rejected()", cast[ptr QObject](dialog), SLOT "reject()")
@@ -74,3 +127,5 @@ proc openFeedMenu*(owner: int, screenX, screenY: int32, feedTitle: string, stats
       "")
   elif chosen == statsAction: showStats(owner, feedTitle, stats, hourly)
   elif chosen == picturesAction: onPictures()
+
+nimqt.insertAllSlotImplementations

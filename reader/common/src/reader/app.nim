@@ -250,6 +250,13 @@ proc appMouseLeave*() =
     invalidate()
 
 proc appClick*(mouseX, mouseY: float32, double: bool) =
+  if picker.len > 0:   # a click on an entry adds it, elsewhere does nothing (Esc cancels)
+    let row = int(floor((mouseY - pickerY) / rh))
+    if mouseX >= pickerX and mouseX < pickerX + pickerWidth and mouseY >= pickerY and row < pickerRows:
+      pickerSel = pickerTop + row
+      pickerChoose()
+      invalidate()
+    return
   let hit = buttonAt(mouseX, mouseY)
   if hit >= 0:
     pressButton(buttons[hit].key)

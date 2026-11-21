@@ -1,5 +1,5 @@
 ## Right click on a feed name in SOURCES: a small glass popup at the mouse (closes when anything else is clicked).
-import std/[strutils, times]
+import std/[strutils, times, uri]
 import winim/lean
 import winim/shell
 import glassui/[glassdialog, imguilite]
@@ -14,12 +14,24 @@ const
   StatsWidth = 480'i32
   StatsHeight = 500'i32
 
+var findFeed*: proc (address, failedUrl: string)   ## set by commands: looks for feeds on a site like :add (picker / status line);
+                                                   ## a failed feed (failedUrl) takes the found address instead of a new feed
+
 proc whenText(unix: int64): string =
   if unix <= 0: "-" else: fromUnix(unix).local.format("yyyy-MM-dd HH:mm")
 
 const
   CheckIcon = "\xE2\x9C\x93"   # ✓
   CrossIcon = "\xE2\x9C\x97"   # ✗
+
+proc showNotice*(owner: HWND, title, message: string) =
+  ## A small glass window with one message and OK (the outcome of the stats window's "Find feed").
+  const NoticeWidth = 420'i32
+  const NoticeHeight = 170'i32
+  discard openGlassDialog(owner, title, NoticeWidth, NoticeHeight, 0, false, proc (d: GlassDialog) =
+    cursor(20, 60); help(message, NoticeWidth.float32 - 40)
+    cursor(NoticeWidth.float32 - 14 - 84, NoticeHeight.float32 - 46)
+    if button("OK", 84, 32): d.requestClose())
 
 proc lastFetchText(stats: FeedStats): string =
   ## When the feed was fetched last and how it went (the daemon reports no time, only errors).
@@ -69,7 +81,13 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
         checkResult = now().format("HH:mm:ss") & "   " & (if outcome.status == "OK": CheckIcon & " OK" & (if outcome.title.len > 0: " - " & outcome.title else: "")
                                                           else: CrossIcon & " " & outcome.status)
         checkPending = false)
-    cursor(114, checkY + 6); help(checkResult, StatsWidth.float32 - 134)
+    cursor(114, checkY)
+    if button("Find feed", 96, 32) and findFeed != nil:   # the website, else the feed's host: the feed address itself is already subscribed
+      let feedUri = parseUri(stats.url)
+      let address = if stats.site.len > 0: stats.site else: feedUri.scheme & "://" & feedUri.hostname
+      d.requestClose()
+      findFeed(address, if stats.error.len > 0: stats.url else: "")
+    cursor(220, checkY + 6); help(checkResult, StatsWidth.float32 - 240)
     cursor(StatsWidth.float32 - 14 - 84, StatsHeight.float32 - 46)
     if button("Close", 84, 32): d.requestClose())
   window.closeOnDeactivate = true   # a click anywhere else closes it

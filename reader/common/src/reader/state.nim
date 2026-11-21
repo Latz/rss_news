@@ -165,6 +165,8 @@ var
   deleting*: NavRow               # :del waits for `y`: the feed or folder to delete (kind nkAll = nothing asked)
   picker*: seq[FoundFeed]         # :add found several feeds on a site: the choice (empty = closed)
   pickerSel* = 0
+  pickerX*, pickerY*, pickerWidth*: float32   # the picker's first row and width as last drawn (for clicks)
+  pickerTop*, pickerRows* = 0                 # the first shown entry and how many are shown
   pickerSite* = ""
   seekFolder* = ""                # :add's folder name, applied once the search is done
   seekInto* = 0'i64               # the folder selected when :add was typed

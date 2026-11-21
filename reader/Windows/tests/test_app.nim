@@ -470,7 +470,7 @@ suite "app: hiding what is read":
       keys "z"
       check "Alpha" in labels() and not nav[selectedNavIndex].folded and collapsed.len == 0
       keys "Z"
-      check "Alpha" notin labels() and "Beta" in labels() and collapsed.len == 1
+      check "Alpha" notin labels() and "Beta" in labels() and folder in collapsed and ErrorsFoldId in collapsed   # Z folds ⚠ ERRORS too
       keys "Z"
       check "Alpha" in labels() and collapsed.len == 0
     finally:
@@ -1017,6 +1017,75 @@ suite "app: undo":
     check folderList.anyIt(it.name == "Fresh")
     discard undoNewest()
     check not folderList.anyIt(it.name == "Fresh")
+
+  test "a failed feed takes a found address and leaves ERRORS at once":
+    reset()
+    let feed = testDb.addFeed("https://old.example/rss", "Oscar")
+    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404")])
+    reloadCounts()
+    check feedList.anyIt(it.id == feed and it.error.len > 0)
+    check replaceFeedUrl("https://old.example/rss", "https://old.example/feed.xml")
+    check feedList.anyIt(it.id == feed and it.url == "https://old.example/feed.xml" and it.error.len == 0 and it.title == "Oscar")
+    check not replaceFeedUrl("https://gone.example/rss", "https://x.example/rss")
+    testDb.exec("DELETE FROM feed WHERE id = " & $feed)
+    reloadCounts()
+
+  test "a feed chosen in the picker after Find feed replaces the failed one, no new feed":
+    reset()
+    let feed = testDb.addFeed("https://old.example/rss", "Oscar")
+    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404")])
+    reloadCounts()
+    let before = feedList.len
+    picker = @[FoundFeed(url: "https://old.example/a.xml", title: "A"), FoundFeed(url: "https://old.example/b.xml", title: "B")]
+    pickerSel = 1
+    seekReplace = "https://old.example/rss"
+    pickerChoose()
+    check picker.len == 0 and seekReplace == "" and feedList.len == before
+    check feedList.anyIt(it.id == feed and it.url == "https://old.example/b.xml" and it.error.len == 0)
+    check not nav.anyIt(it.kind == nkErrors or it.inErrors)
+    testDb.exec("DELETE FROM feed WHERE id = " & $feed)
+    reloadCounts()
+
+  test "Esc in the picker after Find feed replaces nothing and forgets the failed feed":
+    reset()
+    let feed = testDb.addFeed("https://old.example/rss", "Oscar")
+    check testDb.setFeedErrors([("https://old.example/rss", "HTTP 404")])
+    reloadCounts()
+    let before = feedList.len
+    picker = @[FoundFeed(url: "https://old.example/a.xml", title: "A"), FoundFeed(url: "https://old.example/b.xml", title: "B")]
+    seekReplace = "https://old.example/rss"
+    pickerClose()
+    check picker.len == 0 and seekReplace == "" and feedList.len == before
+    check feedList.anyIt(it.id == feed and it.url == "https://old.example/rss" and it.error.len > 0)
+    testDb.exec("DELETE FROM feed WHERE id = " & $feed)
+    reloadCounts()
+
+  test "a failed feed deleted while the search ran: the found feed is added instead":
+    reset()
+    let before = feedList.len
+    picker = @[FoundFeed(url: "https://new.example/a.xml", title: "Alpha New"), FoundFeed(url: "https://new.example/b.xml", title: "B")]
+    pickerSel = 0
+    seekReplace = "https://gone.example/rss"
+    pickerChoose()
+    check seekReplace == "" and feedList.len == before + 1 and statusMessage == "feed added: Alpha New"
+    discard undoNewest()
+    check feedList.len == before
+
+  test "a click on a picker entry takes it, a click beside the picker does nothing":
+    reset()
+    let oldRh = rh
+    rh = 20
+    let before = feedList.len
+    picker = @[FoundFeed(url: "https://p.example/a.xml", title: "Papa A"), FoundFeed(url: "https://p.example/b.xml", title: "Papa B")]
+    (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (100'f32, 200'f32, 300'f32, 0, 2)
+    appClick(50, 200 + rh + 1, false)                     # left of the box
+    check picker.len == 2 and feedList.len == before
+    appClick(150, 200 + rh * 2 + 1, false)                # below the last row
+    check picker.len == 2 and feedList.len == before
+    appClick(150, 200 + rh + 1, false)                    # the second row
+    check picker.len == 0 and feedList.anyIt(it.title == "Papa B") and feedList.len == before + 1
+    discard undoNewest()
+    rh = oldRh
 
   test ":mv moves a feed into a folder, a new name makes the folder, undo puts it back":
     reset()

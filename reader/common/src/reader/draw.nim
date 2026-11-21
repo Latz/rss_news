@@ -292,6 +292,7 @@ proc drawPicker*(width, height: float32) =
   fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
   fillRect(x, y, boxWidth, boxHeight, colorBar)
   text(x + cw, y, ("FEEDS ON " & pickerSite).fit(cols - 2), colorAccent, true)
+  (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (x, y + rh * 1.5, boxWidth, top, rows)
   for visibleRow in 0 ..< rows:
     let pickerIndex = top + visibleRow
     let feed = picker[pickerIndex]
@@ -304,7 +305,7 @@ proc drawPicker*(width, height: float32) =
     text(x + cw, rowY, name.fit(nameCols), colorBright, pickerIndex == pickerSel)
     text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
     text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
-  text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter add   Esc cancel", colorDim)
+  text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter or click add   Esc cancel", colorDim)
 
 proc drawUndo*(width, height: float32) =
   ## Ctrl-z: the last changes, newest first; Enter takes the chosen one back (only that one).
