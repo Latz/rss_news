@@ -72,8 +72,10 @@ proc appChar*(typedChar: int) =
       showHelp = false
       invalidate()
     return
-  if picker.len > 0:   # Enter, Esc and the arrows come through onKeyDown
+  if picker.len > 0:   # the arrows come through onKeyDown, Enter and Esc too except for a name choice (pickerFill)
     case chr(typedChar)
+    of '\r': (if pickerFill.len > 0: pickerChoose())
+    of '\e': (if pickerFill.len > 0: pickerClose())
     of 'j': pickerMove(1)
     of 'k': pickerMove(-1)
     of 'q': pickerClose()
@@ -287,7 +289,7 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
       query = ""
       rebuildView(0)
       firstVisibleStoryIndex = 0
-    if navIndex >= 0 and navIndex == selectedNavIndex and navIndex < nav.len and nav[navIndex].kind in {nkFolder, nkErrors}:   # double click, or a click on its "+" / "-": fold / unfold
+    if navIndex >= 0 and navIndex == selectedNavIndex and navIndex < nav.len and nav[navIndex].kind in {nkFolder, nkErrors, nkFeatured}:   # double click, or a click on its "+" / "-": fold / unfold
       let signX = cw * float32(1 + nav[navIndex].depth * 2)
       let onSign = mouseX >= signX and mouseX < signX + cw * 2
       if double != onSign: toggleFold()   # on the sign the first click of a double click has toggled already

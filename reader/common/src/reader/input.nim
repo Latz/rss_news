@@ -86,13 +86,16 @@ proc toggleFold*(all = false) =
     else:
       for folder in folderList: collapsed.incl folder.id
       collapsed.incl ErrorsFoldId
+      collapsed.incl FeaturedFoldId
   else:
     let row = nav[selectedNavIndex]
-    let id = if row.kind == nkErrors or row.inErrors: ErrorsFoldId elif row.kind == nkFolder: row.id elif row.kind == nkFeed: row.folderId else: 0'i64
+    let id = if row.kind == nkErrors or row.inErrors: ErrorsFoldId elif row.kind == nkFeatured or row.inFeatured: FeaturedFoldId
+             elif row.kind == nkFolder: row.id elif row.kind == nkFeed: row.folderId else: 0'i64
     if id == 0: return
     if id in collapsed: collapsed.excl id else: collapsed.incl id
     for rowIndex, navRow in nav:
-      if (navRow.kind == nkFolder and navRow.id == id) or (navRow.kind == nkErrors and id == ErrorsFoldId): selectedNavIndex = rowIndex
+      if (navRow.kind == nkFolder and navRow.id == id) or (navRow.kind == nkErrors and id == ErrorsFoldId) or
+         (navRow.kind == nkFeatured and id == FeaturedFoldId): selectedNavIndex = rowIndex
   reloadCounts()
   ensureNavVisible()
   rebuildView(0)
@@ -276,8 +279,8 @@ proc inputChar*(typedChar: int) =
       killTimer(SearchTimer)
       if query.runeLen > 0: rebuildView(0)
       focus = pStories
-  of 9:   # Tab completes a feed or folder name: the one that fits, else the start the fitting ones share
-    if mode == mCmd: commandText = complete(commandText, feedTitles, folderNames)
+  of 9:   # Tab: a feed or folder name fitting several opens the picker to choose; else completes as far as they agree
+    if mode == mCmd and not openNamePicker(commandText): commandText = complete(commandText, feedTitles, folderNames)
   of 8:
     if target[].len == 0: mode = mNormal
     else:
@@ -386,10 +389,11 @@ proc onKeyDown*(key: Key, letter: char): bool =
   if picker.len > 0:
     case key
     of kLetter: return false   # j / k / q come as characters
+    of kEnter, kEsc:
+      if pickerFill.len > 0: return false   # as characters: else the Enter's character would run the filled-in command at once
+      if key == kEnter: pickerChoose() else: pickerClose()
     of kDown: pickerMove(1)
     of kUp: pickerMove(-1)
-    of kEnter: pickerChoose()
-    of kEsc: pickerClose()
     else: discard
     invalidate()
     return true

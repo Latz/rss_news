@@ -93,12 +93,14 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
     if button("Find feed", px(96), px(32)) and findFeed != nil:   # the website, else the feed's host: the feed address itself is already subscribed
       let feedUri = parseUri(stats.url)
       let address = if stats.site.len > 0: stats.site else: feedUri.scheme & "://" & feedUri.hostname
+      let failed = if stats.error.len > 0: stats.url else: ""
       d.requestClose()
-      findFeed(address, if stats.error.len > 0: stats.url else: "")
+      d.runAfterFrame(proc () = findFeed(address, failed))   # after the window is gone: a notice it opens takes the focus
     cursor(px(220), checkY)
     if button("Delete feed", px(104), px(32)) and deleteFeed != nil:
+      let url = stats.url
       d.requestClose()
-      deleteFeed(stats.url)
+      d.runAfterFrame(proc () = deleteFeed(url))   # its question box takes the focus: only after the window is gone
     cursor(px(20), checkY + px(44)); help(checkResult, StatsWidth.float32 - px(140))   # left of Close
     cursor(StatsWidth.float32 - 14 - px(84), StatsHeight.float32 - px(46))
     if button("Close", px(84), px(32)): d.requestClose(), fontScale = Scale)

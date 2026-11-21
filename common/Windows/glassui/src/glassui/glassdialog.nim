@@ -78,7 +78,8 @@ proc makeResizable*(dialog: GlassDialog, minWidth, minHeight: int32) =
 
 proc runAfterFrame*(dialog: GlassDialog, action: proc ()) =
   ## Runs `action` once the current frame is on screen -- for actions that block (network), so that the
-  ## status text set just before them is visible while they run.
+  ## status text set just before them is visible while they run. After `requestClose`: once the window is closed
+  ## (for actions that open other windows: a dialog, a message box).
   dialog.later = action
   requestFrames(dialog)
 
@@ -127,7 +128,13 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
     for other in gDialogs:
       if other != dialog and other.framesLeft > 0: discard InvalidateRect(other.hwnd, nil, FALSE)
     if dialog.closing:
-      closeNow(dialog); return 0
+      # requestClose + runAfterFrame: the action runs once the window is gone -- it may open other windows, which
+      # take the focus (a closeOnDeactivate popup destroyed inside its own frame took ImGui down with it)
+      let action = dialog.later
+      dialog.later = nil
+      closeNow(dialog)
+      if action != nil: action()
+      return 0
     if dialog.later != nil:
       let action = dialog.later
       dialog.later = nil

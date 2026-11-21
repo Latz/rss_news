@@ -568,6 +568,23 @@ suite "app: commands":
     check commandText == "ren Alpha"
     appChar(27)
 
+  test "Tab on a name fitting several opens a choice; Enter fills it in, Esc goes back":
+    let mike = testDb.addFeed("https://news1.example/rss", "Meldungen")
+    let other = testDb.addFeed("https://news2.example/rss", "Aktuelle Meldungen")
+    reloadCounts()
+    keys ":ren Meldungen"; appChar(9)
+    check picker.mapIt(it.title) == @["Meldungen", "Aktuelle Meldungen"] and pickerFill == "ren " and mode == mCmd
+    discard appKey(kEsc, '\0'); appChar(27)                    # as Windows sends it: the key, then its character
+    check picker.len == 0 and mode == mCmd and commandText == "ren Meldungen"
+    appChar(9); keys "j"; keys "k"
+    check appKey(kEnter, '\0') == false                       # Enter comes as its character
+    appChar(13)
+    check picker.len == 0 and mode == mCmd and commandText == "ren Meldungen "
+    keys "Bundeskanzler"; appChar(13)
+    check feedList.anyIt(it.id == mike and it.title == "Bundeskanzler") and feedList.anyIt(it.id == other and it.title == "Aktuelle Meldungen")
+    testDb.exec("DELETE FROM feed WHERE id IN (" & $mike & ", " & $other & ")")
+    reloadCounts()
+
   test ":del <name> asks about that feed":
     keys ":del beta"; appChar(13)
     check deleting.kind == nkFeed and deleting.label == "Beta"
@@ -668,6 +685,33 @@ suite "app: commands":
     keys ":del"; appChar(13)
     keys "y"
     check feedList.len == 1 and view.len == 3 and nav.allIt(it.label != "Beta")
+
+  test "after deleting a feed the selection stays in its folder or in ERRORS":
+    let box = testDb.addFolder("Gamma box")
+    discard testDb.addFeed("https://g1.example/rss", "G1", box)
+    discard testDb.addFeed("https://g2.example/rss", "G2", box)
+    discard testDb.addFeed("https://g3.example/rss", "G3", box)
+    let e1 = testDb.addFeed("https://e1.example/rss", "E1")
+    let e2 = testDb.addFeed("https://e2.example/rss", "E2")
+    testDb.exec("UPDATE feed SET error = 'HTTP 404' WHERE id IN (" & $e1 & ", " & $e2 & ")")
+    collapsed.excl box; collapsed.excl ErrorsFoldId
+    reloadCounts()
+    proc deleteRow(label: string, inErrors = false) =
+      for i, row in nav:
+        if row.kind == nkFeed and row.label == label and row.inErrors == inErrors: selectedNavIndex = i
+      keys ":del"; appChar(13); keys "y"
+    deleteRow "G2"
+    check nav[selectedNavIndex].label == "G3"            # the next feed of the folder
+    deleteRow "G3"
+    check nav[selectedNavIndex].label == "G1"            # the last one: the one before
+    deleteRow "G1"
+    check nav[selectedNavIndex].kind == nkFolder and nav[selectedNavIndex].id == box   # the folder is empty: its row
+    deleteRow("E1", inErrors = true)
+    check nav[selectedNavIndex].label == "E2" and nav[selectedNavIndex].inErrors
+    deleteRow("E2", inErrors = true)
+    check nav[selectedNavIndex].kind != nkFeed
+    testDb.exec("DELETE FROM folder WHERE id = " & $box)
+    reloadCounts()
 
   test ":del on ALL asks to select a feed":
     keys ":del"; appChar(13)
@@ -1385,6 +1429,48 @@ suite "app: feed ranking":
     let since = selSince
     rebuildView()
     check selSince == since and rankOf(one) == 0
+
+  test "★ FEATURED: the feeds used most, most used first, foldable, with their stories; a delete stays in it":
+    reset()
+    let oldRank = rankFeeds
+    rankFeeds = true
+    rankSnap.clear()
+    rankSnap[two] = 6.0
+    rankSnap[one] = 9.0
+    rankSnap[feedA] = 3.0                                              # below FeaturedRank
+    collapsed.excl FeaturedFoldId
+    reloadCounts()
+    let at = nav.mapIt(it.kind).find(nkFeatured)
+    check at == 3                                                      # after READ LATER
+    check nav[at + 1].label == "Rankone" and nav[at + 1].inFeatured and nav[at + 2].label == "Ranktwo" and nav[at + 2].inFeatured
+    check not nav.anyIt(it.inFeatured and it.id == feedA)
+    check nav.anyIt(it.id == one and not it.inFeatured)               # also in its place in the tree
+    check nav[at].unread == 6
+    selectedNavIndex = at; rebuildView(0)
+    check view.len == 6 and view.allIt(it.feedId in [one, two])
+    check sourceKey(nav[at]) == "featured" and parseSourceKey("featured") == (nkFeatured, 0'i64)
+    selectedNavIndex = at + 2; rebuildView(0)                          # Ranktwo in FEATURED: it stays the selected row on reload
+    reloadCounts()
+    check nav[selectedNavIndex].id == two and nav[selectedNavIndex].inFeatured
+    keys "z"                                                           # folds FEATURED, the group row is selected
+    check FeaturedFoldId in collapsed and nav[selectedNavIndex].kind == nkFeatured and not nav.anyIt(it.inFeatured)
+    keys "z"
+    check FeaturedFoldId notin collapsed
+    selectedNavIndex = 0
+    rankFeeds = false
+    reloadCounts()
+    check not nav.anyIt(it.kind == nkFeatured or it.inFeatured)
+    rankFeeds = true
+    let extra = testDb.addFeed("https://x.example/rss", "Xray")
+    rankSnap[extra] = 7.0
+    reloadCounts()
+    for i, row in nav:
+      if row.id == extra and row.inFeatured: selectedNavIndex = i
+    keys ":del"; appChar(13); keys "y"
+    check nav[selectedNavIndex].inFeatured or nav[selectedNavIndex].kind == nkFeatured
+    rankFeeds = oldRank
+    rankSnap.clear()
+    reloadCounts()
 
   test "only the feeds moved up are marked (other colour)":
     reset()

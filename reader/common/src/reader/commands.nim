@@ -123,6 +123,7 @@ proc collectSeek*() =
     takeFoundFeed(fresh[0].url, fresh[0].title)
   elif fresh.len > 1:
     picker = fresh
+    pickerFill = ""   # replaces a name choice that was open
     pickerSel = 0
     pickerSite = found.site
     statusMessage = $fresh.len & " feeds on " & found.site
@@ -141,11 +142,31 @@ proc pickerMove*(delta: int) = pickerSel = clamp(pickerSel + delta, 0, picker.hi
 proc pickerClose*() =
   picker.setLen(0)
   pickerSel = 0
+  if pickerFill.len > 0:   # Esc on a name choice: back to the command line as it was
+    pickerFill = ""
+    return
   seekReplace = ""   # Esc: nothing chosen, nothing replaced
   when defined(windows):
     if seekFromStats: seekFromStats = false   # Esc: nothing chosen, no notice
 
+proc openNamePicker*(line: string): bool =
+  ## Tab: the typed feed / folder name fits several, so they are offered in the picker; false if it fits one or none.
+  let (at, names) = choices(line, feedTitles, folderNames)
+  if names.len < 2: return false
+  picker.setLen(0)
+  for name in names: picker.add FoundFeed(title: name)
+  pickerSel = 0
+  pickerFill = line[0 ..< at]
+  pickerSite = line[at .. ^1]
+  true
+
 proc pickerChoose*() =
+  if pickerFill.len > 0:   # a name choice: it takes the typed name's place, the command line stays open
+    if pickerSel in 0 ..< picker.len:
+      commandText = pickerFill & picker[pickerSel].title & " "
+      mode = mCmd
+      pickerClose()
+    return
   if pickerSel in 0 ..< picker.len:
     let feed = picker[pickerSel]
     let fromStats = when defined(windows): seekFromStats else: false
@@ -199,8 +220,11 @@ proc confirmDelete*(yes: bool) =
   if not yes:
     statusMessage = "nothing deleted"
     return
+  var at = -1   # where the deleted feed's row was: the selection stays in its group (folder or ⚠ ERRORS)
   case row.kind
   of nkFeed:
+    for index, navRow in nav:
+      if navRow.kind == nkFeed and navRow.id == row.id and navRow.inErrors == row.inErrors and navRow.inFeatured == row.inFeatured: at = index
     recordFeedDelete(row.id, row.url, "deleted feed " & row.label)
     database.exec("DELETE FROM feed WHERE id = " & $row.id)   # its stories go with it (as the settings window does)
     linkRemoveFeed(row.url)
@@ -212,6 +236,21 @@ proc confirmDelete*(yes: bool) =
   else: return
   selectedNavIndex = 0
   reloadCounts()
+  if at >= 0:
+    proc sameGroup(navRow: NavRow): bool =
+      navRow.kind == nkFeed and navRow.inErrors == row.inErrors and navRow.inFeatured == row.inFeatured and
+        (row.inErrors or row.inFeatured or navRow.folderId == row.folderId)
+    proc header(navRow: NavRow): bool =
+      if row.inErrors: navRow.kind == nkErrors
+      elif row.inFeatured: navRow.kind == nkFeatured
+      else: navRow.kind == nkFolder and navRow.id == row.folderId
+    if at < nav.len and sameGroup(nav[at]): selectedNavIndex = at   # the next feed of the group moved up into the row
+    else:
+      for index in countdown(min(at, nav.len) - 1, 0):   # else the one before it, else the group's own row
+        if sameGroup(nav[index]) or header(nav[index]):
+          selectedNavIndex = index
+          break
+    ensureNavVisible()
   rebuildView(0)
   writeFeedsFile()
 

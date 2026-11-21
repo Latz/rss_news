@@ -80,12 +80,13 @@ proc drawNav*(x, panelTop, fullWidth, height: float32) =
     of nkStar, nkLater:
       text(x + cw, y, row.label, colorStar, true)
       if row.unread > 0: textR(x + width - cw, y, $row.unread, colorStar)
-    of nkErrors:
+    of nkErrors, nkFeatured:   # foldable groups: failed feeds (count = feeds), the most used ones (count = unread)
+      let color = if row.kind == nkErrors: colorBad else: colorAccent
       let label = ((if row.folded: "+ " else: "- ") & row.label).fit(max(4, cols - 8))
-      text(x + cw, y, label, colorBad, true)
+      text(x + cw, y, label, color, true)
       let lineX = x + cw * float32(label.runeLen + 2)
       hline(lineX, y + rh / 2, x + width - cw * 7 - lineX, colorLine)
-      if row.unread > 0: textR(x + width - cw, y, $row.unread, colorBad, true)
+      if row.unread > 0: textR(x + width - cw, y, $row.unread, color, true)
     of nkFolder:
       let label = ((if row.folded: "+ " else: "- ") & row.label).fit(max(4, cols - int(indent) - 8))
       text(x + cw * (1 + indent), y, label, colorDim, true)
@@ -251,6 +252,7 @@ const HelpLines = [
   "  v  :view auto|feed|text|story  what READ shows of this feed: Auto picks, Feed = the feed's text (no page),",
   "                   Text = the page without pictures, Story = the page with them   :view default <view>  for all others",
   "  z  Z             close / open the folder (+ = closed)  /  all folders",
+  "  ★ FEATURED       with \"rank feeds\" on: the feeds used most (rank >= 5), also in their folder; ⚠ ERRORS: failed feeds",
   "  a f t            sort by age / source / title (again = reverse)",
   "                   or click a column title",
   "  y  Ctrl-c        copy link     p  toggle the READ pane",
@@ -263,6 +265,7 @@ const HelpLines = [
   "  /text            full-text search (Esc clears)",
   "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>",
   "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats (shown dimmed from 3 letters on)",
+  "  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)",
   "  :font [name] N   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
@@ -291,7 +294,8 @@ proc drawPicker*(width, height: float32) =
   let y = max(0'f32, (height - boxHeight) / 2)
   fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
   fillRect(x, y, boxWidth, boxHeight, colorBar)
-  text(x + cw, y, ("FEEDS ON " & pickerSite).fit(cols - 2), colorAccent, true)
+  let naming = pickerFill.len > 0   # Tab: which of the names fitting the typed one
+  text(x + cw, y, ((if naming: "WHICH ONE: " else: "FEEDS ON ") & pickerSite).fit(cols - 2), colorAccent, true)
   (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (x, y + rh * 1.5, boxWidth, top, rows)
   for visibleRow in 0 ..< rows:
     let pickerIndex = top + visibleRow
@@ -300,12 +304,15 @@ proc drawPicker*(width, height: float32) =
     if pickerIndex == pickerSel:
       fillRect(x, rowY, boxWidth, rh, colorSelected)
       fillRect(x, rowY, 3, rh, colorAccent)
+    if naming:
+      text(x + cw, rowY, feed.title.fit(cols - 2), colorBright, pickerIndex == pickerSel)
+      continue
     let name = (if feed.title.len > 0: feed.title elif feed.linkTitle.len > 0: feed.linkTitle else: "(no title)")
     let nameCols = min(36, cols div 3)
     text(x + cw, rowY, name.fit(nameCols), colorBright, pickerIndex == pickerSel)
     text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
     text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
-  text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter or click add   Esc cancel", colorDim)
+  text(x + cw, y + rh * (float32(rows) + 2.5), if naming: "j/k choose   Enter or click take   Esc back" else: "j/k choose   Enter or click add   Esc cancel", colorDim)
 
 proc drawUndo*(width, height: float32) =
   ## Ctrl-z: the last changes, newest first; Enter takes the chosen one back (only that one).
@@ -351,7 +358,9 @@ proc drawStatus*(y, width: float32) =
     text(x, y, ":" & commandText, colorBright)
     let rest = suggestion(commandText, feedTitles, folderNames)
     let found = matches(commandText, feedTitles, folderNames)
-    let others = if found.len > 1: "     " & found[0 ..< min(found.len, 12)].join("  |  ") & (if found.len > 12: "  +" & $(found.len - 12) else: "") else: ""
+    let choosing = choices(commandText, feedTitles, folderNames).names.len > 1
+    let others = (if found.len > 1: "     " & found[0 ..< min(found.len, 12)].join("  |  ") & (if found.len > 12: "  +" & $(found.len - 12) else: "") else: "") &
+                 (if choosing: "     Tab: choose" else: "")
     if rest.len + others.len > 0: text(x + cw * float32(commandText.runeLen + 1), y, rest & others, lerp(colorBright, colorBackground, 0.45))
     fillRect(x + cw * float32(commandText.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mNormal:

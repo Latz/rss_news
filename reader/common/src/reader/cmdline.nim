@@ -85,6 +85,17 @@ proc matches*(line: string, titles: openArray[string], folders: openArray[string
     elif part in lower: holding.add name
   result.add holding
 
+proc choices*(line: string, titles: openArray[string], folders: openArray[string] = []): tuple[at: int, names: seq[string]] =
+  ## The feed / folder names Tab offers in the picker: one typed whole first, then those `matches` gives.
+  ## Nothing while the command's name is still typed. `at`: where the typed name starts in `line`.
+  let (at, names) = completing(line, titles, folders)
+  if at < 0 or line.strip(chars = Whitespace + {':'}).find(' ') < 0: return (-1, @[])
+  result.at = at
+  for name in names:
+    if cmpIgnoreCase(name, line[at .. ^1]) == 0 and name notin result.names: result.names.add name
+  for name in matches(line, titles, folders):
+    if name notin result.names: result.names.add name
+
 proc suggestion*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
   ## The rest of the first name that starts with the typed one, shown after it; "" if none.
   let found = matches(line, titles, folders)

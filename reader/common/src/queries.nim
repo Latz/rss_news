@@ -127,8 +127,8 @@ proc rowsOf(st: PStmt): seq[StoryRow] =
                         later: st.colInt(8))
 
 proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
-              folderId = 0'i64, laterOnly = false, failedOnly = false): seq[StoryRow] =
-  ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it.
+              folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = []): seq[StoryRow] =
+  ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it; feedIds = only these feeds.
   # Only the filters in use go into the SQL: a bound `?3 = 0 OR ...` cannot use story_starred or story_feed_unread.
   var where: seq[string]
   if feedId != 0: where.add "s.feed_id = ?1"
@@ -136,6 +136,10 @@ proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, 
   if starredOnly: where.add "s.starred = 1"
   if laterOnly: where.add "s.later > 0"
   if failedOnly: where.add "s.feed_id IN (SELECT id FROM feed WHERE error <> '')"
+  if feedIds.len > 0:   # numbers only: nothing to quote
+    var list: seq[string]
+    for id in feedIds: list.add $id
+    where.add "s.feed_id IN (" & list.join(",") & ")"
   if folderId != 0: where.add "s.feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
   let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
                       StoryColumns & (if where.len > 0: "WHERE " & where.join(" AND ") & " " else: "") &

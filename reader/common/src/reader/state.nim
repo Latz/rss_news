@@ -17,6 +17,8 @@ const
   IconTimer* = 6                  # the next colour frame of the program icon while fetching
   SearchDelayMs* = 150
   ErrorsFoldId* = -1'i64          # `collapsed` entry of the ⚠ ERRORS group (folder ids are > 0)
+  FeaturedFoldId* = -2'i64        # `collapsed` entry of the ★ FEATURED group
+  FeaturedRank* = 5.0             # rankFeeds: a feed used this much (rank snapshot) is also listed under ★ FEATURED
   FileSettleMs* = 300
   AutoRefreshSec* = 15 * 60
   ReloadEverySec* = 3.0
@@ -32,7 +34,7 @@ const
   ModeKey* = '\4'
 
 type
-  NavKind* = enum nkAll, nkStar, nkLater, nkErrors, nkFolder, nkFeed
+  NavKind* = enum nkAll, nkStar, nkLater, nkFeatured, nkErrors, nkFolder, nkFeed
   NavRow* = object
     kind*: NavKind
     id*, folderId*: int64
@@ -41,6 +43,7 @@ type
     unread*: int
     failed*: bool
     inErrors*: bool               # nkFeed: listed under ⚠ ERRORS (the feed also stays in its folder)
+    inFeatured*: bool             # nkFeed: listed under ★ FEATURED (the feed also stays in its folder)
     ranked*: bool                 # nkFeed: rankFeeds moved it up (its name in another colour)
     folded*: bool                 # nkFolder: its contents are hidden (`z`)
   Mode* = enum mNormal, mSearch, mCmd
@@ -168,6 +171,7 @@ var
   pickerX*, pickerY*, pickerWidth*: float32   # the picker's first row and width as last drawn (for clicks)
   pickerTop*, pickerRows* = 0                 # the first shown entry and how many are shown
   pickerSite* = ""
+  pickerFill* = ""                # Tab found several names: the command line before the name ("" = the :add picker)
   seekFolder* = ""                # :add's folder name, applied once the search is done
   seekInto* = 0'i64               # the folder selected when :add was typed
 
