@@ -7,4 +7,4 @@ let root = currentSourcePath.parentDir.parentDir
 let bin = getTempDir() / "feeddaemon_robust_test"
 doAssert execCmd("nim c -d:release --opt:speed --panics:on --hints:off -o:" & quoteShell(bin) & " " &
                  quoteShell(root / "src" / "feeddaemon.nim")) == 0
-doAssert execCmd("python3 " & quoteShell(currentSourcePath.parentDir / "test_robust.py") & " " & quoteShell(bin)) == 0
+doAssert execCmd("python3 " & quoteShell(root.parentDir / "common" / "tests" / "test_robust.py") & " " & quoteShell(bin)) == 0

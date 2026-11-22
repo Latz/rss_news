@@ -18,3 +18,8 @@ task test, "End-to-end test: run the daemon in console mode and talk to it over 
   exec "nim c -d:debug --hints:off --app:console -o:tests/test_pipe.exe tests/test_pipe.nim"
   exec "nim c -d:release --hints:off --app:console -o:feeddaemon.exe src/feeddaemon.nim"
   exec r"tests\test_pipe.exe"  # cmd.exe reads "tests/..." as the command "tests" with a /switch
+
+task testpy, "Robustness and politeness tests (Python 3 on the PATH as `python`), shared with the Linux daemon":
+  exec "nim c -d:release --opt:speed --panics:on --hints:off --app:console -o:feeddaemon.exe src/feeddaemon.nim"
+  exec r"python ..\common\tests\test_robust.py feeddaemon.exe"
+  exec r"python ..\common\tests\test_polite.py feeddaemon.exe"

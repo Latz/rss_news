@@ -4,7 +4,8 @@
 ##
 ## The protocol is feeddaemon/API.md (v1). Requests: one JSON object per message, "action" selects. All but ping
 ## need an `app_id`; after `register`, only the user who registered an app_id may use it.
-##   register     app_id, [work_dir], [interval_minutes], [max_interval_minutes], [feeds_file], [max_age_days], [notify]
+##   register     app_id, [work_dir], [interval_minutes], [max_interval_minutes], [feeds], [feeds_file], [max_age_days], [notify]
+##                feeds: the app's whole list (as set_feeds); feeds_file: see below
 ##                with work_dir the daemon copies the articles into <work_dir>\feeds.db (file sink); without it
 ##                the app pulls them with `articles` like on Linux
 ##                without interval_minutes the daemon decides: the app keeps its interval, a new app gets 15
@@ -137,6 +138,10 @@ proc callerIsAdmin(pipe: HANDLE): bool =
   result = tokenIsAdmin(token)
   discard CloseHandle(token)
 
+proc kindOf(node: JsonNode): JsonNodeKind =
+  ## req{"x"}.kind dereferences nil (SIGSEGV) when the key is absent; this answers JNull instead.
+  if node == nil: JNull else: node.kind
+
 proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
   let appId = req{"app_id"}.getStr()
   let workDir = req{"work_dir"}.getStr().replace('/', '\\')
@@ -156,6 +161,13 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
     return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
   if maxInterval < 0 or maxInterval > MaxMaxInterval:
     return fail("max_interval_minutes must be 0 (default, 1 day) or at most " & $MaxMaxInterval)
+  var listed: seq[SubSpec]                      # `feeds`: the app's whole list, as with set_feeds (API.md)
+  let hasFeeds = kindOf(req{"feeds"}) == JArray
+  if hasFeeds:
+    for feedJson in req["feeds"]:
+      var spec: SubSpec
+      if specFromJson(feedJson, spec): listed.add spec
+    if listed.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
   if sid.len == 0: return fail("cannot identify the calling user", "forbidden")
   if ownerOf(appId, sid) == oSomeoneElse: return fail("app_id is registered by another user", "forbidden")
   let token = captureClientToken(pipe)
@@ -181,7 +193,10 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
   let notifyName = register(appId, workDir, feedsFile, sid, interval, maxInterval, clamp(maxAge, 1, 365), token,
                             req{"notify"}.getBool())
   storeEnsureApp(appId)
-  if imported.len > 0:
+  if hasFeeds:
+    discard storeSetSubs(appId, listed, interval, maxInterval)
+    scheduleDeliver(appId)
+  elif imported.len > 0:
     discard storeSetSubs(appId, imported[0 ..< min(imported.len, MaxFeedsPerApp)], interval, maxInterval)
   logLine("registered " & appId & " (" & workDir & ", every " & $interval & " min, " & $storeSubCount(appId) & " feed(s))")
   let cursor = storeCursor(appId)
@@ -210,10 +225,6 @@ proc listFeeds(appId: string): JsonNode =
       feedJson["quiet_polls"] = %feedState.consecutiveNoChangeCount
     feedsJson.add feedJson
   %*{"ok": true, "feeds": feedsJson}
-
-proc kindOf(node: JsonNode): JsonNodeKind =
-  ## req{"x"}.kind dereferences nil (SIGSEGV) when the key is absent; this answers JNull instead.
-  if node == nil: JNull else: node.kind
 
 proc doSetFeeds(appId: string, req: JsonNode, interval, maxInterval: int): JsonNode =
   if kindOf(req{"feeds"}) != JArray: return fail("feeds must be an array")

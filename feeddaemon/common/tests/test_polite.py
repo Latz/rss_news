@@ -1,22 +1,21 @@
 #!/usr/bin/env python3
 """Politeness test: does the daemon keep its requests to the feed servers down?
-Usage: python3 tests/test_polite.py [path/to/feeddaemon]   (default: ./feeddaemon)
+Usage: python3 test_polite.py path/to/feeddaemon   (Linux binary or feeddaemon.exe; Windows talks over the pipe)
 Counts the requests a local feed server receives: one fetch per feed, conditional GET, a minimum gap per host,
 no refetch on restart or refresh spam, and a server's Retry-After is never overridden."""
-import json, os, signal, socket, subprocess, sys, tempfile, threading, time
+import json, os, sys, threading, time
 import http.server, socketserver
+import daemonproc as d
+from daemonproc import call as sock
 
 BIN = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else "feeddaemon")
-TMP = tempfile.mkdtemp()
-ENV = dict(os.environ, FEEDDAEMON_DATA=f"{TMP}/data", FEEDDAEMON_SOCKET=f"{TMP}/s.sock")
-os.makedirs(f"{TMP}/data"); open(f"{TMP}/data/config.json", "w").write('{"allow_private_hosts": true}')  # test feeds are on 127.0.0.1
 PORT = 8097
 BASE = f"http://127.0.0.1:{PORT}"
 OK_PATHS = ["/cond.xml", "/a.xml", "/b.xml"]
 LIMITED = "/limited.xml"
 GOOD = b"""<?xml version="1.0"?><rss version="2.0"><channel><title>T</title><link>http://x/</link><description>d</description>
 <item><title>Eins</title><link>http://x/1</link><guid>1</guid></item></channel></rss>"""
-log, lock, fails, proc = [], threading.Lock(), [], None   # log: (path, monotonic time, If-None-Match)
+log, lock, fails = [], threading.Lock(), []   # log: (path, monotonic time, If-None-Match)
 
 class Feed(http.server.BaseHTTPRequestHandler):
     def log_message(self, *a): pass
@@ -40,30 +39,13 @@ def check(name, ok, info=""):
 def count(path=None, since=0.0):
     with lock: return sum(1 for p, t, _ in log if (path is None or p == path) and t >= since)
 
-def sock(obj):
-    s = socket.socket(socket.AF_UNIX); s.settimeout(10); s.connect(ENV["FEEDDAEMON_SOCKET"])
-    s.sendall((json.dumps(obj) + "\n").encode())
-    try: return json.loads(s.makefile().readline())
-    finally: s.close()
+def start(): d.start(BIN) if d.WIN else d.start(BIN, "--no-http")
 
-def start():
-    global proc
-    proc = subprocess.Popen([BIN, "run", "--no-http"], env=ENV, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    for _ in range(50):
-        try:
-            if sock({"action": "ping"}).get("ok"): return
-        except OSError: pass
-        time.sleep(0.1)
-    sys.exit("daemon did not start")
-
-def stop():
-    proc.send_signal(signal.SIGTERM)
-    try: proc.wait(timeout=30)
-    except subprocess.TimeoutExpired: proc.kill(); proc.wait()
+def stop(): d.stop(30)
 
 def age_states(seconds):
     """Pretends the last check happened `seconds` ago; the Retry-After of the limited feed stays in force."""
-    path = f"{TMP}/data/feedstate.json"
+    path = os.path.join(d.DATA, "feedstate.json")
     st = json.load(open(path))
     for url, s in st.items():
         s["lastCheckedAt"] -= seconds
@@ -115,13 +97,8 @@ def main():
     check("refetch is conditional (If-None-Match sent)", all(inm == '"v1"' for p, inm in after if p in OK_PATHS), str(after))
     check("Retry-After of a 429 feed is not overridden by refresh", all(p != LIMITED for p, _ in after), str(after))
 
-    try: proc.kill()
-    except Exception: pass
     print(f"\n{len(fails)} failed" if fails else "\nOK"); sys.exit(1 if fails else 0)
 
 if __name__ == "__main__":
     try: main()
-    finally:
-        try: proc.kill()
-        except Exception: pass
-        subprocess.run(["rm", "-rf", TMP])
+    finally: d.cleanup()

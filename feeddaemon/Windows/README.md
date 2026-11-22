@@ -14,7 +14,7 @@ See `usage.md` for the design and how an app uses it.
 "Refresh now", and shortcuts to the log and data folder. It shows the apps of the user it runs as (`status` is per user).
 One tab per daemon: "Local" plus one per external daemon (the Linux feeddaemon over HTTP; "Add daemon..." asks for name, URL, token, optional untrusted-certificate flag; stored in `%APPDATA%/FeedDaemon/feeddaemonctl.json`). An external tab shows the program of its token (all programs with a monitor token, `feeddaemon token create --all`), its feeds and "Refresh now"; the retention field is read-only there.
 
-Build: `nimble build`. Test: `nimble test` (starts the daemon in console mode on a private pipe, restarts it twice).
+Build: `nimble build`. Test: `nimble test` (starts the daemon in console mode on a private pipe, restarts it twice) and `nimble testpy` (the robustness and politeness tests in `../common/tests`, shared with Linux; needs Python 3 as `python`).
 Everything the daemon owns lives in `%ProgramData%\FeedDaemon`: `store.db`, `registry.json`, `feedstate.json`,
 `feeddaemon.log`, optional `config.json` (`{"retention_days": 30, "contact": "https://example.org/you", "allow_private_hosts": false}`; retention 0 (keep forever) .. 3650; `contact` is appended to the User-Agent as `(+contact)` so feed hosts can reach you). Feed URLs that point at localhost or a private/link-local IP address are refused unless `allow_private_hosts` is `true` (your own RSS-Bridge or home server). The value can be changed in feeddaemonctl ("Keep headlines (days, 0=forever)") or over the pipe with `get_config` / `set_config` (`{"action":"set_config","retention_days":N}`; `set_config` is accepted only from an elevated administrator, feeddaemonctl asks for it through the UAC prompt).
 

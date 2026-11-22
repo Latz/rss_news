@@ -13,7 +13,7 @@ import feedcore/[fetcher, types, statestore]
 import ./[common, registry, feedstore, sinks]
 
 const
-  UserAgentBase = "FeedDaemon/0.1"
+  UserAgentBase = ServiceName & "/" & DaemonVersion
   FallbackIntervalSec = 900 # only for a feed without its own interval; every subscribed feed has one
   FetchTimeoutSec = 15
   DeliverBatch = 500
@@ -25,6 +25,7 @@ const
   PruneEveryMs = 60 * 60 * 1000   # retention is in days: the full prune once an hour is plenty
   ProgressEveryMs = 30_000        # a long cycle logs how far it got, so the log does not look dead for minutes
   MidCycleDeliverMs = 15_000      # a long cycle hands new articles to the apps this often, not only at its end
+  MinRefreshGapSec = 60           # a refresh asks one feed at most this often
 
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
   discard SetEvent(cast[HANDLE](ctx))
@@ -62,7 +63,7 @@ proc waitFetch(onBatch: BatchProc): bool =
 # -- Fetch ------------------------------------------------------------------------------
 
 proc userAgent(): string =
-  ## "FeedDaemon/0.1", plus "(+contact)" when config.json has a "contact" (a URL or e-mail address) so
+  ## "FeedDaemon/<version>", plus "(+contact)" when config.json has a "contact" (a URL or e-mail address) so
   ## the operator of a feed host can reach whoever is behind the traffic.
   result = UserAgentBase
   try:
@@ -112,17 +113,27 @@ proc fetchPhase(): bool =
   let statePath = dataDir() / "feedstate.json"
   let startTick = uint64(GetTickCount64())
   let cycle = Cycle(states: loadFeedStates(statePath), total: due.len, lastProgressTick: startTick, lastDeliverTick: startTick)
+  var forcedCount = 0
   for dueFeed in due:
     urls.add dueFeed.url
     policy.feedIntervalSec[dueFeed.url] = dueFeed.intervalSec
     if dueFeed.maxIntervalSec > 0: policy.feedMaxIntervalSec[dueFeed.url] = dueFeed.maxIntervalSec
     # a new subscription or an explicit refresh ignores that feed's backoff (and its disabled flag),
-    # not the backoff of the other feeds in this cycle
+    # not the backoff of the other feeds in this cycle. It never overrides a server's 429/503 (Retry-After)
+    # and asks a feed at most once per MinRefreshGapSec, however often clients refresh (as on Linux).
     if dueFeed.forced:
       var feedState = cycle.states.getOrDefault(dueFeed.url, defaultFeedState())
-      feedState.nextEligibleCheck = fromUnix(0)
-      feedState.disabled = false
+      let now = getTime()
+      let retryAfterHold = if feedState.lastStatus in [429, 503]: feedState.nextEligibleCheck else: fromUnix(0)
+      let earliestNextCheck = max(retryAfterHold, feedState.lastCheckedAt + initDuration(seconds = MinRefreshGapSec))
+      if earliestNextCheck > now:
+        feedState.nextEligibleCheck = max(feedState.nextEligibleCheck, earliestNextCheck)
+      else:
+        inc forcedCount
+        feedState.nextEligibleCheck = fromUnix(0)
+        feedState.disabled = false
       cycle.states[dueFeed.url] = feedState
+  logLine("fetching " & $urls.len & " feed(s)" & (if forcedCount > 0: " (" & $forcedCount & " forced)" else: ""))
   let loadStartTick = uint64(GetTickCount64())
   let seen = storeKnownKeys()
   let loadMs = int64(uint64(GetTickCount64()) - loadStartTick)
