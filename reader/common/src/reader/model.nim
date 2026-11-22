@@ -365,6 +365,21 @@ proc markViewRead*() =
     pushUndo(UndoEntry(kind: ukRead, ids: changed, laters: laters, label: "marked " & $changed.len & " read" &
                        (if laters.len > 0: ", " & $laters.len & " off later" else: "")))
 
+proc markReadAbove*(storyIndex: int) =
+  ## A click on a headline: the unread ones above it were passed over, they count as read (one undo step).
+  var changed: seq[int64]
+  database.exec("BEGIN")
+  for index in 0 ..< min(storyIndex, view.len):
+    if not view[index].read:
+      database.setRead(view[index].id, true)
+      view[index].read = true
+      changed.add view[index].id
+  database.exec("COMMIT")
+  if changed.len > 0:
+    reloadCounts()
+    statusMessage = "marked " & $changed.len & " above read"
+    pushUndo(UndoEntry(kind: ukRead, ids: changed, label: "marked " & $changed.len & " above read"))
+
 proc markFeedRead*(days = 0) =
   ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7r`): only what is
   ## older than that, in the selected feed, folder or ALL.

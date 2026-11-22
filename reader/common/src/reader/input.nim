@@ -15,6 +15,7 @@ proc selectStory*(storyIndex: int, mouse = false) =
   if newIndex != selectedStoryIndex:
     creditDwell()
     markRead(selectedStoryIndex, true)
+  if mouse and markAboveRead: markReadAbove(newIndex)
   let again = mouse and selMouse and newIndex == selectedStoryIndex   # second click of a double click: counted already
   selectedStoryIndex = newIndex
   selSince = epochTime()

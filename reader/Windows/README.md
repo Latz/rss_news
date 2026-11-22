@@ -172,7 +172,7 @@ entry `reader`). The pane borders can also be dragged.
 
 - `settings.json`: `font`, `fontSize`, `readView` (`auto` / `feed` / `text` / `story`; an old `pageText: false` reads as
   `feed`), `theme` (also `auto`: light / dark as Windows is set), `mouseMode`, `wrapHeadlines`, `navCols`, `readPct`,
-  `feedBars`, `rankFeeds`, `collapsed` (closed folders), `sort`, `lastSource` (the source shown at exit), `fetchWorkers`,
+  `feedBars`, `rankFeeds`, `markAboveRead` (a click on a headline marks those above it read), `collapsed` (closed folders), `sort`, `lastSource` (the source shown at exit), `fetchWorkers`,
   `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken` (DPAPI-encrypted), `daemonInsecure`, `imagesAll`
   (pictures for every feed), `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths `:add`
   tries on a site whose pages name no feed). Unknown keys survive. A `settings.txt` of an earlier version is taken over once.

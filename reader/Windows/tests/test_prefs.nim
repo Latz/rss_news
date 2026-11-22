@@ -59,6 +59,13 @@ suite "settings.json":
     check parsePrefs(writePrefs(fresh(), p)).prefs.denseDisplay
     check not parsePrefs("""{}""").prefs.denseDisplay
 
+  test "markAboveRead is stored, missing means off":
+    var p = defaultPrefs()
+    check not p.markAboveRead
+    p.markAboveRead = true
+    check parsePrefs(writePrefs(fresh(), p)).prefs.markAboveRead
+    check not parsePrefs("""{}""").prefs.markAboveRead
+
   test "fetch threads are stored and clamped":
     var p = defaultPrefs()
     check p.fetchWorkers == 16

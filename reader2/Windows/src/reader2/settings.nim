@@ -77,6 +77,7 @@ type
     denseDisplay*: bool        ## reader only: tighter rows in every pane (Displays[1])
     feedBars*: bool            ## reader only: 24-hour bars next to each feed in SOURCES
     rankFeeds*: bool           ## reader only: feeds used often move up in their folder
+    markAboveRead*: bool       ## reader only: a click on a headline marks the headlines above it read
     lineSpacing*: int          ## article text, percent of the font size (100 = tight)
     navCols*: int              ## reader only: width of the feed list, in characters
     readPct*: int              ## reader only: width of the READ pane, percent of the room right of the feed list

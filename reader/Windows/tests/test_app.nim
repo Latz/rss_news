@@ -999,6 +999,25 @@ suite "app: undo":
     keys "r"                                     # ALL: nothing to mark
     check undoLog.len == 0
 
+  test "markAboveRead: a click marks the headlines above read in one undo step, keys and the option off do not":
+    reset()
+    check view.len >= 3 and selectedStoryIndex == 0
+    selectStory(2, mouse = true)                  # option off: only the left headline 0
+    check view[0].read and not view[1].read
+    reset()
+    markAboveRead = true
+    selectStory(2)                                # keys: no marking above (0 is read as the left one)
+    check not view[1].read and undoLog.len == 0
+    reset()
+    selectStory(2, mouse = true)                  # 0 left (read), 1 passed over
+    check view[1].read and not view[2].read and undoLog.len == 1 and undoLog[0].ids == @[view[1].id]
+    check "above read" in statusMessage
+    let counts = nav.mapIt(it.unread)
+    reloadCounts(); check nav.mapIt(it.unread) == counts
+    check undoNewest().startsWith("undone")
+    check not view[1].read
+    markAboveRead = false
+
   test "only the chosen change is undone, the newer ones stay":
     reset()
     keys "m"

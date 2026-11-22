@@ -24,6 +24,7 @@ type Prefs* = object
   denseDisplay*: bool           # tighter rows everywhere ("Dense display" in Settings)
   feedBars*: bool                # 24-hour bars next to each feed in SOURCES
   rankFeeds*: bool               # feeds used often (clicks, reading time) move up in their folder
+  markAboveRead*: bool           # a click on a headline marks the headlines above it read
   mouseMode*: bool               # button bars above and below the panes (F11, :mouse)
   imagesAll*: bool               # every feed shows its pictures, over the setting per feed (:images all)
   navCols*: int                  # feed list width in characters
@@ -54,6 +55,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("denseDisplay", {JBool}): result.denseDisplay = root["denseDisplay"].getBool
   if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
   if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
+  if root.isKind("markAboveRead", {JBool}): result.markAboveRead = root["markAboveRead"].getBool
   if root.isKind("mouseMode", {JBool}): result.mouseMode = root["mouseMode"].getBool
   if root.isKind("imagesAll", {JBool}): result.imagesAll = root["imagesAll"].getBool
   if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
@@ -83,6 +85,7 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["denseDisplay"] = %prefs.denseDisplay
   root["feedBars"] = %prefs.feedBars
   root["rankFeeds"] = %prefs.rankFeeds
+  root["markAboveRead"] = %prefs.markAboveRead
   root["mouseMode"] = %prefs.mouseMode
   root["imagesAll"] = %prefs.imagesAll
   root["navCols"] = %prefs.navCols

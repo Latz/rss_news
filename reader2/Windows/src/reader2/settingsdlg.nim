@@ -190,19 +190,20 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(FieldX + 100, 236); itemWidth(120); discard spin("##readpct", gLook.readPct, ReadPcts.a, ReadPcts.b)
     cursor(14, 280); discard checkbox("Bars of the last 24 hours next to each feed", gLook.feedBars)
     cursor(14, 308); discard checkbox("Feeds used often (clicks, reading time) move up in their folder", gLook.rankFeeds)
-    cursor(14, 352); text("Feed search")
-    cursor(FieldX + 100, 348); itemWidth(120)
+    cursor(14, 336); discard checkbox("Clicking a headline marks the headlines above it read", gLook.markAboveRead)
+    cursor(14, 380); text("Feed search")
+    cursor(FieldX + 100, 376); itemWidth(120)
     if combo("##blind", BlindSearches, gBlind): gLook.blindSearch = BlindSearches[gBlind]
-    cursor(FieldX + 230, 352); help("well-known feed paths :add tries when a site names no feed", w - FieldX - 244)
-    cursor(14, 396); text("Colours")
-    cursor(FieldX + 100, 392); itemWidth(160)
+    cursor(FieldX + 230, 380); help("well-known feed paths :add tries when a site names no feed", w - FieldX - 244)
+    cursor(14, 424); text("Colours")
+    cursor(FieldX + 100, 420); itemWidth(160)
     if combo("##theme", Themes, gTheme): gLook.theme = Themes[gTheme]
     if gSettingsFile.len > 0:
-      cursor(14, 412)
+      cursor(14, 464)
       if button("Open settings.json", 180, 32):   # the editor registered for .json
         discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
     if gOnLog != nil:
-      cursor(210, 412)
+      cursor(210, 464)
       if button("Fetch log", 140, 32): gOnLog()
     cursor(FieldX + 150, 80); text("Display")
     cursor(FieldX + 230, 76); itemWidth(160)   # before READ view: its list opens over the rows below
