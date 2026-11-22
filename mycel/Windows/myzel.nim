@@ -8,7 +8,7 @@ when defined(windows): import winim/lean
 import anim, config, db, defaults, eventlog, graph, layout, log, poller, scene, searchwork, synth, textfield, textutil
 import aging
 import feedpair
-from remotedaemon import remoteCall
+from feedremote import remoteCall
 from ingest import DaemonAppId
 import render/[fruitbody, hypha, node, uipanel]
 when defined(windows):

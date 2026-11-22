@@ -4,7 +4,7 @@
 ## Der Worker besitzt eine eigene DB-Verbindung und kommuniziert mit der UI
 ## ausschliesslich ueber die `SafeQueue`s (keine geteilten Graph-Daten).
 import std/[atomics, monotimes, os, sets, strformat, strutils, tables, times]
-import aging, config, db, feeds, graph, ingest, layout, log, queues, remotedaemon
+import aging, config, db, feeds, graph, ingest, layout, log, queues, feedremote
 import feedlink, feedadapter
 import feedcore/[fetcher, statestore]
 import feedbackend except FeedInfo
@@ -176,7 +176,7 @@ proc linkConfig(db: Db, ctx: PollerCtx): LinkConfig =
     maxAgeDays: 0, feeds: feedEntries(db),
     setting: (if ctx.daemonNever: dsNever elif remote: dsRemote else: dsAuto),
     remoteUrl: ctx.remoteUrl, remoteToken: ctx.remoteToken, remoteInsecure: ctx.remoteInsecure,
-    remoteCall: (if remote: remotedaemon.remoteCall else: nil))
+    remoteCall: (if remote: feedremote.remoteCall else: nil))
 
 proc handleLinkEvents(db: Db, ctx: PollerCtx, daemonRowid: var int64, next: var MonoTime, bypass: var bool,
     snapshotDirty, feedsDirty: var bool) =

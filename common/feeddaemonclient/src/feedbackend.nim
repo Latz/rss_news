@@ -1,5 +1,5 @@
 ## FeedBackend: the one interface a program talks to for "where do my articles come from".
-##   DaemonBackend  every call is a pipe action; fetches and parses nothing itself
+##   DaemonBackend  every call is a daemon action (pipe / Unix socket / HTTP); fetches and parses nothing itself
 ##   BuiltinBackend the program's own feedcore fetching, attached through hooks (code stays in the program)
 ##   AutoBackend    owns both, picks one at start, watches for the daemon appearing / vanishing and switches
 ## The program only holds an AutoBackend (as FeedBackend) and never asks which mode is active, except to decide
@@ -7,7 +7,9 @@
 ## own fetch cycle writes them. Everything here runs on the program's background thread, never on the UI thread
 ## (daemon calls block for up to 2 s).
 import std/[json, times, monotimes, sequtils]
-import winim/lean
+when defined(windows): import winim/lean
+else:
+  type HANDLE = int   # no delivery event on Linux: wakeHandle stays 0
 import ./[daemonclient, feedsdb]
 
 type
@@ -146,9 +148,10 @@ proc call(backend: DaemonBackend, req: JsonNode): JsonNode =
   else: backend.failStreak = 0
 
 proc closeNotify(backend: DaemonBackend) =
-  if backend.notifyHandle != 0:
-    discard CloseHandle(backend.notifyHandle)
-    backend.notifyHandle = 0
+  when defined(windows):
+    if backend.notifyHandle != 0:
+      discard CloseHandle(backend.notifyHandle)
+      backend.notifyHandle = 0
 
 proc friendlyError(reply: JsonNode): string =
   if reply.errorText == NotReachable: "daemon not found" else: "Daemon: " & reply.errorText
@@ -189,16 +192,18 @@ proc engage*(backend: DaemonBackend, local: seq[FeedEntry]): string =
   var req = %*{"action": "register"}
   if backend.intervalMinutes > 0: req["interval_minutes"] = %backend.intervalMinutes   # 0: the daemon decides
   if backend.maxIntervalMinutes > 0: req["max_interval_minutes"] = %backend.maxIntervalMinutes
-  if not backend.isRemote:                           # the pipe daemon writes into work_dir and signals an event; HTTP has neither
-    req["work_dir"] = %backend.workDir
-    req["notify"] = %true
-  if backend.maxAgeDays > 0 and not backend.isRemote: req["max_age_days"] = %backend.maxAgeDays   # 0 = the program has no such setting: the daemon's default
+  when defined(windows):
+    if not backend.isRemote:                         # the pipe daemon writes into work_dir and signals an event; HTTP has neither
+      req["work_dir"] = %backend.workDir
+      req["notify"] = %true
+    if backend.maxAgeDays > 0 and not backend.isRemote: req["max_age_days"] = %backend.maxAgeDays   # 0 = the program has no such setting: the daemon's default
   var reply = backend.call(req)
   if not reply.isOk: return friendlyError(reply)
   backend.lastSeen = reply{"acked_up_to"}.getBiggestInt()
   backend.closeNotify()
-  let evName = reply{"notify_event"}.getStr()      # absent on an older daemon: polling only, as before
-  if evName.len > 0: backend.notifyHandle = OpenEventW(SYNCHRONIZE, FALSE, evName)
+  when defined(windows):
+    let evName = reply{"notify_event"}.getStr()    # absent on an older daemon: polling only, as before
+    if evName.len > 0: backend.notifyHandle = OpenEventW(SYNCHRONIZE, FALSE, evName)
   reply = backend.call(%*{"action": "list_feeds"})
   if not reply.isOk: return friendlyError(reply)
   if reply{"feeds"}.len == 0 and enabledSpecs(local).len > 0:
@@ -216,7 +221,8 @@ proc refreshStatus*(backend: DaemonBackend): bool =
   if not reply.isOk and reply.errorText == NotReachable: reply = backend.call(%*{"action": "status"})
   if not reply.isOk: return false
   backend.status = parseStatus(reply, backend.appId)
-  if backend.isRemote: backend.status.authorized = true   # the bearer token already proved who we are; the Linux status has no such field
+  if backend.isRemote or not defined(windows):
+    backend.status.authorized = true   # a token or the socket's permissions already prove who we are; the Linux status has no such field
   elif backend.status.known and not backend.status.authorized and backend.engage(@[]).len == 0:
     # the service restarted and forgot our logon token: register again by ourselves, the subscriptions are kept
     reply = backend.call(%*{"action": "status"})
@@ -242,7 +248,7 @@ method logLines*(backend: DaemonBackend, since: int64): LogReply =
   if not reply.isOk: return LogReply(last: since, error: friendlyError(reply))
   LogReply(lines: reply{"lines"}.getElems().mapIt(it.getStr()), last: reply{"last"}.getBiggestInt())
 proc pullArticles(backend: DaemonBackend): PollResult =
-  ## Remote: fetch what is new over HTTP (the articles land in `inbox`, not in a feeds.db).
+  ## Pull what is new with `articles` (Linux socket or any HTTP daemon): the articles land in `inbox`, not in a feeds.db.
   for _ in 1 .. 5:                           # `more` = the daemon holds further pages
     let reply = backend.call(%*{"action": "articles", "after_id": backend.lastSeen, "limit": 1000})
     if not reply.isOk: return
@@ -251,7 +257,7 @@ proc pullArticles(backend: DaemonBackend): PollResult =
                                   feedTitle: articleJson{"feed_title"}.getStr(), title: articleJson{"title"}.getStr(), url: articleJson{"url"}.getStr(),
                                   guid: articleJson{"guid"}.getStr(), summary: articleJson{"summary"}.getStr(), content: articleJson{"content"}.getStr(),
                                   imageUrl: articleJson{"image_url"}.getStr(), publishedAt: articleJson{"published_at"}.getBiggestInt(),
-                                  author: articleJson{"author"}.getStr(),
+                                  author: articleJson{"author"}.getStr(), thumbUrl: articleJson{"thumb_url"}.getStr(),
                                   categories: articleJson{"categories"}.getElems().mapIt(it.getStr()))
     let lastId = reply{"last_id"}.getBiggestInt()
     if lastId > backend.lastSeen:
@@ -260,7 +266,7 @@ proc pullArticles(backend: DaemonBackend): PollResult =
     if not reply{"more"}.getBool(): break
 
 method pollForNew*(backend: DaemonBackend): PollResult =
-  if backend.isRemote:
+  if backend.isRemote or not defined(windows):   # only the local Windows daemon writes a feeds.db
     result = backend.pullArticles()
     discard backend.refreshStatus()                # for the status line
     return

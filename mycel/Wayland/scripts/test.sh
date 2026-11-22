@@ -13,8 +13,8 @@ for t in ${@:-t_feeds t_ingest t_remote t_nodaemon t_db t_similarity t_cluster t
   echo "== $t"
   if ! nim c --hints:off --warnings:off --skipParentCfg --skipProjCfg --threads:on --mm:orc -d:ssl -d:useMalloc -d:normalRot $flags \
       --path:../Windows --path:../../common/feedcore/src --path:../../common/feedcore/tests \
-      --path:../../common/Linux/stdhttp/src --path:../../common/Linux/feeddaemonclient/src \
-      --path:../../common/Linux/feeddaemonclient/tests \
+      --path:../../common/Linux/stdhttp/src --path:../../common/feeddaemonclient/src \
+      --path:../../common/feeddaemonclient/tests \
       --nimcache:"$CACHE/myzel_wl_$t" -o:"$PWD/build/$t" ../Windows/tests/$t.nim || ! (here=$PWD; cd ../Windows && "$here/build/$t"); then
     failed+=("$t")
   fi

@@ -29,7 +29,7 @@ Settings (`%APPDATA%\ReleaseRadar\config.json`, all optional): `intervalMin` (30
 ## Where the releases come from
 
 By default its own fetch (feedcore + WinHTTP). With `feedDaemon: auto` it uses the **feed daemon** when it runs
-(`common/Windows/feeddaemonclient`, app id `releaseradar`, delivery in `%APPDATA%\ReleaseRadar\feeds.db`, acknowledged after the rows
+(`common/feeddaemonclient`, app id `releaseradar`, delivery in `%APPDATA%\ReleaseRadar\feeds.db`, acknowledged after the rows
 are committed). Both produce the same guid, so switching never duplicates. The tray tooltip names the active way.
 **Not recommended:** the daemon keeps articles only 30-60 days and marks everything it fetched as seen, so releases of slow projects
 are lost for good (the program then shows no data); the own fetch is the default for that reason.

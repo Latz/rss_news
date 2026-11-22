@@ -1,6 +1,8 @@
 ## reader2's settings: `key=value` lines in settings.txt next to the database (unknown keys survive a save), and what
 ## the settings window's OK does with the feed list. The token is stored DPAPI-encrypted for the Windows user.
 import std/[os, strutils, tables, sets]
+import feedproto   # normalizeDaemonUrl lives with the daemon client
+export feedproto.normalizeDaemonUrl
 import feedcore/feedrules
 import feedbackend
 import winsys
@@ -24,14 +26,6 @@ proc writeSettings*(workDir: string, values: OrderedTable[string, string]) =
   var text = ""
   for key, value in values: text.add key & "=" & value & "\n"
   writeFile(settingsPath(workDir), text)
-
-proc normalizeDaemonUrl*(url: string): string =
-  ## "host:8765" -> "http://host:8765"; trailing slashes (and a pasted "/rpc") are dropped. "" stays "".
-  result = url.strip()
-  if result.len == 0: return
-  while result.endsWith("/"): result.setLen(result.len - 1)
-  if result.endsWith("/rpc"): result.setLen(result.len - 4)
-  if "://" notin result: result = "http://" & result
 
 proc loadDaemonSettings*(workDir: string): DaemonSettings =
   let values = readSettings(workDir)

@@ -1,6 +1,8 @@
 ## The user's settings (glancenews.conf next to feeds.txt): intervals and theme. The feed list itself and the
 ## feeddaemon switch stay in feeds.txt, where the daemon link already reads them.
 import std/[os, strutils]
+import feedproto   # normalizeDaemonUrl lives with the daemon client
+export feedproto.normalizeDaemonUrl
 import config
 
 type
@@ -20,15 +22,6 @@ const
   MinRefreshMin* = 1
   MaxRefreshMin* = 240
   DefaultSettings* = Settings(rotateSec: 30, refreshMin: 10, theme: tmSystem)
-
-proc normalizeDaemonUrl*(url: string): string =
-  ## "host:8766" -> "http://host:8766"; trailing slashes and a pasted "/rpc" are dropped. "" stays "".
-  result = url.strip
-  if result.len == 0: return
-  if "://" notin result: result = "http://" & result
-  while result.endsWith("/"): result.setLen(result.len - 1)
-  if result.endsWith("/rpc"): result.setLen(result.len - 4)
-  while result.endsWith("/"): result.setLen(result.len - 1)
 
 proc clamped*(settings: Settings): Settings =
   result = settings

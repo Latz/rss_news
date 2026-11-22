@@ -17,7 +17,7 @@ from std/posix import exitnow
 import nimqt
 import nimqt/[qwidget, qevent, qobject, qapplication, qguiapplication, qicon]
 import dbus, desktop, kwinbridge, qtwidgets
-import feedlink, feedbackend, remotedaemon
+import feedlink, feedbackend, feedremote
 import types, anim, selection, feeds, config, daemonfeed, theme, layout, settings, settingsdlg, impressions
 
 nimqt.init

@@ -11,7 +11,7 @@ for t in t_scorer t_summarizer t_repo t_vault t_ingest t_topics t_cells t_openal
   echo "== $t"
   if ! nim c -r --hints:off --warnings:off --skipParentCfg --skipProjCfg --threads:on --mm:orc -d:ssl -d:useMalloc \
       --path:src --path:../../common/feedcore/src --path:../../common/Linux/stdhttp/src \
-      --path:../../common/Linux/feeddaemonclient/src \
+      --path:../../common/feeddaemonclient/src \
       --nimcache:"${XDG_CACHE_HOME:-$HOME/.cache}/nim/papersuite_wl_$t" -o:"$tmp/$t" tests/$t.nim; then
     failed+=("$t")
   fi

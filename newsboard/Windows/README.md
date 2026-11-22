@@ -16,7 +16,7 @@ This folder holds the Windows-specific part; model, ranking, AI client, board vi
 | `src/newsboard/fetcher/`, `ai/` | Windows backends (WinHTTP) for fetching and the AI client |
 | `tests/` | `test_daemon.nim`; the shared tests run from `../common/tests` |
 
-Feeds can come from the shared feeddaemon (named-pipe client, `common/Windows/feeddaemonclient`) or be fetched directly.
+Feeds can come from the shared feeddaemon (named-pipe client, `common/feeddaemonclient`) or be fetched directly.
 
 ## Build
 

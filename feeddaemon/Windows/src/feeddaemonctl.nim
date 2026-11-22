@@ -16,6 +16,7 @@ import std/[json, os, times, locks, atomics, strutils, uri, tables, algorithm, p
 import winim/lean
 import winim/inc/[commctrl, winsvc, shellapi]
 import daemonclient, feedpair
+from feedremote import remoteCallTimeout
 import feedcore/[http, feedcheck]
 
 const
@@ -147,21 +148,7 @@ proc doServiceAction(hwnd: HWND, id: int) =
 
 proc remoteCall(remote: Remote, req: JsonNode, timeoutMs = RpcTimeoutMs): JsonNode {.gcsafe.} =
   ## POST <url>/rpc with the bearer token; a transport error counts as "daemon not reachable".
-  var session: HttpSession
-  try:
-    session = openSession("FeedDaemonCtl/0.1")
-    let response = httpPostJson(session, remote.url.strip(chars = {'/'}, leading = false) & "/rpc",
-      timeoutMs, $req, remote.token, remote.insecure)
-    if response.statusCode == 401: return %*{"ok": false, "error": "invalid or missing token"}
-    try:
-      result = parseJson(response.body)
-      if result.kind != JObject: result = %*{"ok": false, "error": "malformed reply"}
-    except CatchableError:
-      result = %*{"ok": false, "error": "HTTP " & $response.statusCode}
-  except CatchableError:
-    result = unreachable()
-  finally:
-    if session != nil: closeSession(session)
+  remoteCallTimeout(remote.url, remote.token, remote.insecure, req, timeoutMs)
 
 proc rpc(remote: Remote, req: JsonNode): JsonNode {.gcsafe.} =
   if remote.url.len > 0: remoteCall(remote, req) else: daemonCall(req)

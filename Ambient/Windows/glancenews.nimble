@@ -12,6 +12,6 @@ task release, "Build the optimized GUI binary":
   exec "nim c -d:release -d:danger --opt:speed --mm:arc --threads:on --app:gui -d:strip -d:useMalloc --passL:-s -o:glancenews.exe src/glancenews.nim"
 
 task test, "Run the shared core tests (../common/tests)":
-  let paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/feeddaemonclient/src"
+  let paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/feeddaemonclient/src"
   for t in ["test_core", "test_daemonfeed"]:
     exec "nim c -r --mm:arc --threads:on " & paths & " -o:tests/" & t & ".exe ../common/tests/" & t & ".nim"

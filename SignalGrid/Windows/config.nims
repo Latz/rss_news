@@ -4,7 +4,7 @@ switch("hints", "off")
 switch("outdir", "build")
 # Worker threads exit before their Channel results are freed; ORC's per-thread allocator state is gone by then.
 switch("define", "useMalloc")
-switch("path", "../../common/Windows/feeddaemonclient/src")
+switch("path", "../../common/feeddaemonclient/src")
 switch("path", "../common/src")
 switch("path", "src")
 switch("path", "../../common/feedcore/src")

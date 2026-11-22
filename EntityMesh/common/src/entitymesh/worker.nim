@@ -10,7 +10,8 @@ import std/[os, strutils, times, tables, sets, uri, algorithm]
 import feedcore/[fetcher, types, statestore]
 import feedcore/http as fhttp
 import feedbackend, feedadapter, feedsdb
-import ./[model, store, config, aiclient, airate, clustering, hints, remotedaemon]
+import ./[model, store, config, aiclient, airate, clustering, hints]
+import feedremote
 import ./[uitypes, trace]
 import entitymesh/platform            # per platform (Windows/src, Linux/src)
 

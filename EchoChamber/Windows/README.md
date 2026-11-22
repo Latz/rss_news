@@ -48,4 +48,4 @@ and `ui/panels.nim` (click targets, drawing helpers, reading-habit drawer), `ui/
 With the feeddaemon running (`feeddaemon/Windows`), EchoChamber lets it fetch, score and write into `matrix.db`
 (`app_id` `echochamber`) and only reads and clusters; `worker.nim` keeps the feedcore cycle as the builtin way. The status line
 names the active way (`Feed daemon active · ...` / `Built-in fetching (...)`). `settings.json`: `"feedDaemon": "never"` turns the search off.
-Details: `common/Windows/feeddaemonclient/README.md`. Extra test: `tests/test_worker_modes.nim` (builtin, daemon, fallback).
+Details: `common/feeddaemonclient/README.md`. Extra test: `tests/test_worker_modes.nim` (builtin, daemon, fallback).

@@ -1,6 +1,8 @@
 ## Flat-file persistence next to the executable: feeds.txt (URLs) and articles.tsv.
 ## Line format: ts \t feed \t link \t title \t snippet
 import std/[os, strutils, sets, hashes]
+import feedproto   # normalizeDaemonUrl lives with the daemon client
+export feedproto.normalizeDaemonUrl
 from feedbackend import DaemonSetting, dsAuto, dsNever, dsRemote
 import winsys
 import model
@@ -30,15 +32,6 @@ type Settings* = object
   daemon*: DaemonSetting     ## dsAuto = local feeddaemon when it runs, dsNever = own fetching, dsRemote = external daemon
   daemonUrl*, daemonToken*: string   ## dsRemote; kept when switched off, so the address is not lost
   daemonInsecure*: bool      ## dsRemote: accept an untrusted TLS certificate
-
-proc normalizeDaemonUrl*(url: string): string =
-  ## "host:8766" -> "http://host:8766"; trailing slashes and a pasted "/rpc" are dropped. "" stays "".
-  result = url.strip
-  if result.len == 0: return
-  if "://" notin result: result = "http://" & result
-  while result.endsWith("/"): result.setLen(result.len - 1)
-  if result.endsWith("/rpc"): result.setLen(result.len - 4)
-  while result.endsWith("/"): result.setLen(result.len - 1)
 
 proc feedDaemonNever*(): bool
 

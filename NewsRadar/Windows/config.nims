@@ -13,4 +13,4 @@ switch("path", "../../common/Windows/winhttp/src")
 switch("path", "../../common/Windows/winsys/src")
 # fetch threads exit before their Channel results are freed; ORC's per-thread allocator state is gone by then
 switch("define", "useMalloc")
-switch("path", "../../common/Windows/feeddaemonclient/src")
+switch("path", "../../common/feeddaemonclient/src")

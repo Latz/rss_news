@@ -4,37 +4,13 @@
 import std/[os, tables, times, strutils, json]
 import feedcore/types
 import feedsdb, feedbackend, feedadapter, daemonclient
-import feedcore/http
+import feedremote
+export feedremote.remoteCall, feedremote.checkRemote
 import store, queries, refresh
 
 const DaemonAppId* = "reader2"
 
 proc daemonDbPath*(workDir: string): string = workDir / "feeds.db"
-
-proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
-  ## The external feeddaemon over HTTP: POST <url>/rpc with a bearer token, answered like the pipe client
-  ## (a transport failure is "daemon not reachable"). Blocks for up to the timeout: the link thread / a test button only.
-  var session: HttpSession
-  try:
-    session = openSession("reader2/0.1")
-    let response = httpPostJson(session, url & "/rpc", 6000, $req, token, insecure)
-    if response.statusCode == 401: return %*{"ok": false, "error": "invalid or missing token"}
-    try:
-      result = parseJson(response.body)
-      if result.kind != JObject: result = %*{"ok": false, "error": "malformed reply"}
-    except CatchableError:
-      result = %*{"ok": false, "error": "HTTP " & $response.statusCode}
-  except CatchableError as e:
-    # 12175 = the TLS certificate was refused, 12029 = connection refused; other failures read as "not reachable"
-    result = if "12175" in e.msg: %*{"ok": false, "error": "certificate not trusted (see \"Ignore certificate errors\")"}
-             else: unreachable()
-  finally:
-    if session != nil: closeSession(session)
-
-proc checkRemote*(url, token: string, insecure: bool): string =
-  ## "Test connection": a ping with the token. "" = ok, else the reason.
-  let reply = remoteCall(url, token, insecure, %*{"action": "ping"})
-  if reply.isOk: "" else: reply.errorText
 
 proc toEntries*(db: PDb): seq[FeedEntry] =
   for f in db.feedInfos(): result.add FeedEntry(url: f.url, name: f.title, enabled: true)

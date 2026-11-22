@@ -709,7 +709,7 @@ proc runApp*(ops: AppOps) =
         initial: DaemonChoice(useLocal: settings.useDaemon and not settings.daemonRemote, useRemote: settings.daemonRemote,
                               url: settings.daemonUrl, token: settings.daemonToken, insecure: settings.daemonInsecure),
         localFound: proc (): bool = daemonCall(%*{"action": "ping"}).isOk,
-        testRemote: proc (url, token: string, insecure: bool): string = checkRemote(url, token, insecure).message,
+        testRemote: proc (url, token: string, insecure: bool): string = checkRemote(url, token, insecure),
         requestAccess: proc (url: string, insecure: bool): tuple[requestId, code, error: string] =
           pairStart(remoteCall, url, insecure, DaemonAppId, getHostname()),
         checkAccess: proc (url: string, insecure: bool, requestId: string): tuple[state, token, error: string] =

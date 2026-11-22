@@ -3,7 +3,8 @@
 import std/[json, os]
 import unittest2
 import daemonclient
-import ../[config, remotedaemon]
+import ../config
+import feedremote
 
 suite "Externer feeddaemon":
   test "Kein Server: daemon not reachable":

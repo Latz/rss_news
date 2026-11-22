@@ -2,6 +2,8 @@
 ## {feeds.json, settings.json, matrix.db, feedstate.json}.
 ## Both JSON files are created with defaults on first start; reading is tolerant.
 import std/[json, os, strutils, tables, math]
+import feedproto   # normalizeDaemonUrl lives with the daemon client
+export feedproto.normalizeDaemonUrl
 import feedcore/[atomicwrite, jsonfields]
 import platform   # per platform (Windows/src, Linux/src)
 
@@ -21,14 +23,6 @@ type
     daemonInsecure*: bool     ## accept a self-signed / mismatching TLS certificate of the external daemon
     glass*: bool              ## frosted-glass window (blur behind + translucent tint)
     glassAlpha*: float        ## opacity of the window surface 0.25 .. 1; < 0 = the theme's default
-
-proc normalizeDaemonUrl*(url: string): string =
-  ## "host:8765" -> "http://host:8765"; trailing slashes (and a pasted "/rpc") are dropped. "" stays "".
-  result = url.strip()
-  if result.len == 0: return
-  while result.endsWith("/"): result.setLen(result.len - 1)
-  if result.endsWith("/rpc"): result.setLen(result.len - 4)
-  if "://" notin result: result = "http://" & result
 
 proc dataFile*(name: string): string =
   ## ECHOCHAMBER_DATA overrides the data directory (tests, a second profile).

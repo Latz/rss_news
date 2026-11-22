@@ -3,7 +3,7 @@
 ##   2. the program shows the code; the user allows the request on the server (feeddaemonctl or `feeddaemon pair allow <code>`)
 ##   3. pairCheck every few seconds until the state is "approved" (then `token` is set, handed out only once),
 ##      "denied" or "expired" (10 minutes, or the daemon restarted)
-## Both block on the network: call them from a background thread. Same file in common/{Linux,Windows}/feeddaemonclient.
+## Both block on the network: call them from a background thread. feedremote.remoteCall fits as `call`.
 import std/json
 
 type
@@ -17,7 +17,9 @@ proc pairStart*(call: PairCall, url: string, insecure: bool, appId, clientName: 
   let reply = call(url, "", insecure, %*{"action": "pair_request", "app_id": appId, "client_name": clientName})
   if not reply{"ok"}.getBool():
     let error = reply{"error"}.getStr("no answer")
-    return ("", "", if error == "invalid or missing token": "this feeddaemon is too old for access requests" else: error)
+    # a daemon without pairing asks for a token (401) or, with API codes, does not know the action
+    let tooOld = reply{"code"}.getStr() in ["unauthorized", "unknown_action"] or error == "invalid or missing token"
+    return ("", "", if tooOld: "this feeddaemon is too old for access requests" else: error)
   (reply{"request_id"}.getStr(), reply{"code"}.getStr(), "")
 
 proc pairCheck*(call: PairCall, url: string, insecure: bool, requestId: string): PairCheck =
@@ -26,5 +28,5 @@ proc pairCheck*(call: PairCall, url: string, insecure: bool, requestId: string):
   if reply{"ok"}.getBool():
     return (reply{"state"}.getStr(), reply{"token"}.getStr(), "")
   let error = reply{"error"}.getStr("no answer")
-  if error == "unknown or expired pairing request": ("expired", "", "")
+  if reply{"code"}.getStr() == "not_found" or error == "unknown or expired pairing request": ("expired", "", "")
   else: ("error", "", error)

@@ -21,7 +21,7 @@ task pot, "Regenerate the translation template lang/newsboard.pot from the sourc
 task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:newsboard-debug.exe src/newsboard.nim"
 
-const TestPaths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/winsys/src --path:../../common/Windows/gpu/src --path:../../common/Windows/glassui/src --path:../../common/Windows/feeddaemonclient/src"
+const TestPaths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/winsys/src --path:../../common/Windows/gpu/src --path:../../common/Windows/glassui/src --path:../../common/feeddaemonclient/src"
 
 task test, "Run the unit tests (the shared ones from ../common/tests, then the Windows daemon test)":
   for name in ["test_core", "test_infra", "test_boardview"]:

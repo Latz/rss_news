@@ -3,7 +3,8 @@
 ## The fetching itself (daemon or feedcore) is chosen by feedlink; nothing here knows the pipe.
 import std/[times, os, strutils, json]
 import feedsdb, feedbackend, feedadapter, daemonclient
-import feedcore/http
+import feedremote
+export feedremote.remoteCall, feedremote.checkRemote
 import ./[model, config, i18n]
 
 const DaemonAppId* = "newsboard"
@@ -21,42 +22,6 @@ proc readDaemonArticles*(afterRowid: int64, path = daemonDbPath()): tuple[headli
   let (rows, last) = drainDaemonRows(path, afterRowid)
   result.lastRowid = last
   for row in rows: result.headlines.add row.toHeadline()
-
-proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
-  ## The external feeddaemon over HTTP: POST <url>/rpc with a bearer token, answered like the pipe client
-  ## (a transport failure is "daemon not reachable"). Blocks for up to the timeout: background threads only.
-  var session: HttpSession
-  try:
-    session = openSession("Newsboard/1.0")
-    let response = httpPostJson(session, url & "/rpc", 6000, $req, token, insecure)
-    if response.statusCode == 401: return %*{"ok": false, "error": "invalid or missing token"}
-    try:
-      result = parseJson(response.body)
-      if result.kind != JObject: result = %*{"ok": false, "error": "malformed reply"}
-    except CatchableError:
-      result = %*{"ok": false, "error": "HTTP " & $response.statusCode}
-  except CatchableError:
-    result = unreachable()
-  finally:
-    if session != nil: closeSession(session)
-
-proc checkRemote*(url, token: string, insecure: bool): tuple[ok: bool, message: string] =
-  ## For the settings dialog's "Test connection": a ping with the token. Background thread only.
-  let reply = remoteCall(url, token, insecure, %*{"action": "ping"})
-  if reply.isOk: return (true, "")
-  if reply.errorText != NotReachable: return (false, reply.errorText)
-  var session: HttpSession
-  try:
-    session = openSession("Newsboard/1.0")
-    discard httpPostJson(session, url & "/rpc", 6000, "{}", token, insecure)
-    result = (false, "not reachable")
-  except CatchableError as e:
-    # 12175 = the TLS certificate was refused (untrusted / wrong name)
-    result = (false, if "12175" in e.msg: "certificate not trusted (see \"Ignore certificate errors\")"
-                     elif "12029" in e.msg: "not reachable (connection refused)"
-                     else: "not reachable (" & e.msg & ")")
-  finally:
-    if session != nil: closeSession(session)
 
 proc toEntries*(cfg: FeedsConfig): seq[FeedEntry] =
   for feed in cfg.feeds: result.add FeedEntry(url: feed.url, name: feed.name, enabled: feed.enabled)

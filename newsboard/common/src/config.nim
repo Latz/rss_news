@@ -8,6 +8,8 @@ import std/[json, os, strutils, sequtils, tables]
 from std/unicode import toLower, runeLen, runeSubStr
 import feedcore/[atomicwrite, appdata, jsonfields]
 import ./model, ./i18n
+import feedproto   # normalizeDaemonUrl lives with the daemon client
+export feedproto.normalizeDaemonUrl
 when defined(windows): import winsys   # DPAPI for the API key and the daemon token
 
 type
@@ -133,14 +135,6 @@ const
   DefaultWindowOpacity* = 74
 
 const DefaultExcludedTerms* = @["Sport", "Sports", "Fußball", "Soccer"]   # excluded until the reader changes the list (an empty list stays empty)
-
-proc normalizeDaemonUrl*(url: string): string =
-  ## "host:8765" -> "http://host:8765"; trailing slashes (and a pasted "/rpc") are dropped. "" stays "".
-  result = url.strip()
-  if result.len == 0: return
-  while result.endsWith("/"): result.setLen(result.len - 1)
-  if result.endsWith("/rpc"): result.setLen(result.len - 4)
-  if "://" notin result: result = "http://" & result
 
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, userAgent: DefaultUserAgent, proxy: "", parallelRequests: 6, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,

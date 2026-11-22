@@ -5,6 +5,8 @@ import std/[strutils, json, sets]
 from std/unicode import runeLen, runeOffset
 import feedsdb, feedbackend, feedadapter, daemonclient
 import types, http
+import feedremote
+export feedremote.remoteCall, feedremote.checkRemote
 
 const
   DaemonAppId* = "signalgrid"
@@ -58,32 +60,3 @@ proc applyInfo*(feed: var Feed, i: FeedInfo, now: int64) =
     feed.status = fsOk
     feed.err = ""
   feed.lastFetch = now
-
-proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
-  ## The external feeddaemon over HTTP: POST <url>/rpc with a bearer token, answered like the pipe client
-  ## (a transport failure is "daemon not reachable"). Blocks up to the timeout: the feedlink thread only.
-  {.cast(gcsafe).}:
-    let reply = httpPostJson(url.strip(chars = {'/'}, leading = false) & "/rpc", token, $req, insecure)
-    if reply.err.len > 0: return unreachable()
-    if reply.status == 401: return %*{"ok": false, "error": "invalid or missing token"}
-    try:
-      result = parseJson(reply.body)
-      if result.kind != JObject: result = %*{"ok": false, "error": "malformed reply"}
-    except CatchableError:
-      result = %*{"ok": false, "error": "HTTP " & $reply.status}
-
-proc checkRemote*(url, token: string, insecure: bool): string =
-  ## For `:daemon test`: a ping with the token. "" = fine, else the reason. Background thread only.
-  {.cast(gcsafe).}:
-    let reply = httpPostJson(url.strip(chars = {'/'}, leading = false) & "/rpc", token, """{"action":"ping"}""", insecure)
-    if reply.err.len > 0:
-      return if reply.err.endsWith("12175"): "certificate not trusted (use `insecure`)"
-             elif reply.err.endsWith("12029"): "not reachable (connection refused)"
-             else: "not reachable (" & reply.err & ")"
-    if reply.status == 401: return "invalid or missing token"
-    try:
-      let j = parseJson(reply.body)
-      if j.isOk: return ""
-      return j.errorText
-    except CatchableError:
-      return "HTTP " & $reply.status

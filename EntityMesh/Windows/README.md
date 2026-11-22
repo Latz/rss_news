@@ -11,7 +11,7 @@ has settled. Nim + Win32 + Direct2D/DirectWrite, one 1 MB exe that needs nothing
 
 ## Where the data comes from
 
-EntityMesh is a feeddaemon client like the other programs (`common/Windows/feeddaemonclient`, `app_id` `entitymesh`,
+EntityMesh is a feeddaemon client like the other programs (`common/feeddaemonclient`, `app_id` `entitymesh`,
 work dir `%APPDATA%\entitymesh`). `feedbackend.AutoBackend` picks the way at start and switches by itself:
 
 * **Feed-Daemon running**: the app registers, hands over its feed list once (`feeds.json`, copied from EchoChamber's on

@@ -4,7 +4,10 @@
 ## lives on the UI thread (a timer calling feedcore) ask `linkBuiltinActive()` before each own fetch.
 ## One link per process (the channels are globals).
 import std/atomics
-import winim/lean
+when defined(windows): import winim/lean
+else:
+  import std/os
+  type HANDLE = int   # wakeEvent stays 0 on Linux: the loop sleeps in short slices instead
 import ./[daemonclient, feedbackend, feedsdb]
 
 type
@@ -17,7 +20,7 @@ type
     remoteInsecure*: bool              ## ... accept an untrusted TLS certificate
     remoteCall*: RemoteCall
     feeds*: seq[FeedEntry]         ## the program's own list at start (handed over once, never re-read from here)
-    hwnd*: int                     ## receives `msg` whenever events are waiting
+    hwnd*: int                     ## receives `msg` whenever events are waiting (Linux: only passed to `notify`)
     msg*: uint32
     notify*: proc (target: int, msg: uint32) {.nimcall, gcsafe.}   ## wakes the UI thread instead of posting `msg` to `hwnd` (nil = post it)
     pingEveryMs*, statusEveryMs*: int64   ## 0 = defaults (5 min / 60 s); tests shorten them
@@ -58,7 +61,8 @@ proc linkBuiltinActive*(): bool = builtinOn.load()
 
 proc send(command: Cmd) =
   commands.send(command)
-  if wakeEvent != 0: discard SetEvent(wakeEvent)
+  when defined(windows):
+    if wakeEvent != 0: discard SetEvent(wakeEvent)
 
 proc linkRefresh*() = send(Cmd(kind: ckRefresh))
 proc linkAddFeed*(url, name: string) = send(Cmd(kind: ckAdd, url: url, name: name))
@@ -78,7 +82,9 @@ proc body(config: LinkConfig) =
   proc post(event: sink LinkEvent) =
     events.send(event)
     if config.notify != nil: config.notify(config.hwnd, config.msg)
-    elif config.hwnd != 0: discard PostMessageW(cast[HWND](config.hwnd), UINT(config.msg), 0, 0)
+    else:
+      when defined(windows):
+        if config.hwnd != 0: discard PostMessageW(cast[HWND](config.hwnd), UINT(config.msg), 0, 0)
 
   var hooks: BuiltinHooks
   hooks.begin = proc() = builtinOn.store(true)
@@ -138,13 +144,21 @@ proc body(config: LinkConfig) =
     if quit: break
     let pollResult = backend.pollForNew()
     report(pollResult.modeChanged, pollResult.newData, pollResult.upTo)
-    let daemonWakeHandle = backend.wakeHandle()          # 0 without a daemon / with an older one: plain timed wait as before
-    if daemonWakeHandle == 0:
-      discard WaitForSingleObject(wakeEvent, DWORD(backend.waitMs()))
+    when defined(windows):
+      let daemonWakeHandle = backend.wakeHandle()          # 0 without a daemon / with an older one: plain timed wait as before
+      if daemonWakeHandle == 0:
+        discard WaitForSingleObject(wakeEvent, DWORD(backend.waitMs()))
+      else:
+        var waitHandles = [wakeEvent, daemonWakeHandle]
+        if WaitForMultipleObjects(2, addr waitHandles[0], FALSE, DWORD(backend.waitMs())) == WAIT_OBJECT_0 + 1:
+          backend.pollNow()                    # the daemon delivered: ask for the status right away
     else:
-      var waitHandles = [wakeEvent, daemonWakeHandle]
-      if WaitForMultipleObjects(2, addr waitHandles[0], FALSE, DWORD(backend.waitMs())) == WAIT_OBJECT_0 + 1:
-        backend.pollNow()                    # the daemon delivered: ask for the status right away
+      # sleep in short slices so a new command (refresh, add feed, ack, quit) is picked up promptly
+      var waited = 0
+      let total = backend.waitMs()
+      while waited < total and commands.peek() == 0:
+        sleep(100)
+        waited += 100
 
 proc linkMain(config: LinkConfig) {.thread.} =
   {.cast(gcsafe).}:
@@ -152,7 +166,7 @@ proc linkMain(config: LinkConfig) {.thread.} =
 
 proc startLink*(config: LinkConfig) =
   builtinOn.store(false)            # nobody fetches until the first event says which way is active
-  wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
+  when defined(windows): wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
   createThread(linkThread, linkMain, config)
 
 proc stopLink*() =
@@ -166,5 +180,5 @@ proc restartLink*(config: LinkConfig) =
   joinThread(linkThread)
   while events.tryRecv().dataAvailable: discard
   while commands.tryRecv().dataAvailable: discard
-  discard CloseHandle(wakeEvent)
+  when defined(windows): discard CloseHandle(wakeEvent)
   startLink(config)

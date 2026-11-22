@@ -2,6 +2,8 @@
 ## settings.json, feedstate.json, feeds.db (the Windows daemon's delivery), layout.bin}. ENTITYMESH_DATA moves the whole
 ## folder (tests, a second profile), ENTITYMESH_DB only the database.
 import std/[json, os, strutils]
+import feedproto   # normalizeDaemonUrl lives with the daemon client
+export feedproto.normalizeDaemonUrl
 import entitymesh/secret          # per platform (Windows/src, Linux/src)
 
 const AppName* = "entitymesh"
@@ -94,15 +96,6 @@ proc loadFeeds*(): seq[FeedCfg] =
   if result.len == 0:
     for (u, n) in defaultFeeds: result.add FeedCfg(url: u, name: n, enabled: true)
   saveFeeds(result)
-
-proc normalizeDaemonUrl*(url: string): string =
-  ## "host:8766" -> "http://host:8766"; trailing slashes and a pasted "/rpc" are dropped. "" stays "".
-  result = url.strip
-  if result.len == 0: return
-  if "://" notin result: result = "http://" & result
-  while result.endsWith("/"): result.setLen(result.len - 1)
-  if result.endsWith("/rpc"): result.setLen(result.len - 4)
-  while result.endsWith("/"): result.setLen(result.len - 1)
 
 proc loadSettings*(): Settings =
   result = Settings(refreshMinutes: 15, maxAgeDays: 30, useDaemon: getEnv("ENTITYMESH_FEEDDAEMON") != "never",

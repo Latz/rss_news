@@ -104,4 +104,4 @@ With the feeddaemon running (`feeddaemon/Windows`, `app_id` `midashigawa`) the t
 `%APPDATA%\midashigawa\feeds.db` and acknowledges them; without it the own feedcore fetch runs as before. Every tooltip
 ends with the active way, a switch is announced briefly under the ticker, the Debug window and the feed manager's Status column
 show the daemon's per-feed state. `config.json`: `"feedDaemon": "never"` turns the search off.
-Details: `common/Windows/feeddaemonclient/README.md`. Extra test: `tests/test_daemon.nim`.
+Details: `common/feeddaemonclient/README.md`. Extra test: `tests/test_daemon.nim`.

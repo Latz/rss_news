@@ -28,7 +28,7 @@ categories `Network;News;GTK;`) and the icon are ready for that. Both use the ap
 
 With the Linux feeddaemon running (`../../feeddaemon/Linux`, app id `newsboard`) the board pulls its articles over the daemon's
 Unix socket (`$XDG_RUNTIME_DIR/feeddaemon.sock`) and falls back to its own fetching when the daemon is gone; an external daemon over
-HTTP is configured in the settings window (tab FeedDaemon). The client is `../../common/Linux/feeddaemonclient`, the same
+HTTP is configured in the settings window (tab FeedDaemon). The client is `../../common/feeddaemonclient`, the same
 interface as the Windows one, but pull-only (no `feeds.db`, no push event: it asks every minute). The status line therefore shows
 "last fetch none yet" because the Linux daemon does not report it.
 

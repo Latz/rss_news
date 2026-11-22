@@ -11,6 +11,6 @@ when defined(release):
 if projectName() == "papercut":
   switch("define", "noRes")          # winim would otherwise embed its own manifest and clash with ours
   switch("passL", "papercut.res")
-switch("path", "../../common/Windows/feeddaemonclient/src")
+switch("path", "../../common/feeddaemonclient/src")
 switch("path", "../../common/feedcore/src")
 switch("path", "../../common/Windows/winhttp/src")

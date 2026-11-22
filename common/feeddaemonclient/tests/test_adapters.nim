@@ -5,14 +5,14 @@
 import std/[os, times, strutils, tables]
 import feedbackend, feedlink, feedsdb, feedadapter
 import testserver, daemonharness
-import ../../../../Ambient/common/src/daemonfeed as ambientFeed
-import ../../../../SpatialNews/Windows/src/sn/daemonfeed as spatialFeed
-import ../../../../SpatialNews/Windows/src/sn/feedparse as spatialParse
-import ../../../../DevFeed/Windows/src/daemonfeed as devFeed
-import ../../../../DevFeed/Windows/src/net/feedparse as devParse
-import ../../../../PaperCut/Windows/src/daemonfeed as paperFeed
-import ../../../../PaperCut/Windows/src/feed as paperParse
-import ../../../../PaperCut/Windows/src/store as paperStore
+import ../../../Ambient/common/src/daemonfeed as ambientFeed
+import ../../../SpatialNews/Windows/src/sn/daemonfeed as spatialFeed
+import ../../../SpatialNews/Windows/src/sn/feedparse as spatialParse
+import ../../../DevFeed/Windows/src/daemonfeed as devFeed
+import ../../../DevFeed/Windows/src/net/feedparse as devParse
+import ../../../PaperCut/Windows/src/daemonfeed as paperFeed
+import ../../../PaperCut/Windows/src/feed as paperParse
+import ../../../PaperCut/Windows/src/store as paperStore
 
 var failures = 0
 template check(cond: bool, msg: string) =
