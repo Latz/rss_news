@@ -74,6 +74,7 @@ type
     layout*: Layout
     fonts*: array[Column, ColumnFont]
     wrapHeadlines*: bool       ## reader only: a long headline continues on a second line
+    denseDisplay*: bool        ## reader only: tighter rows in every pane (Displays[1])
     feedBars*: bool            ## reader only: 24-hour bars next to each feed in SOURCES
     rankFeeds*: bool           ## reader only: feeds used often move up in their folder
     lineSpacing*: int          ## article text, percent of the font size (100 = tight)
@@ -89,6 +90,7 @@ const
   BlindSearches* = ["off", "fast", "standard", "full"]   ## reader :add on a site without feed links: how many well-known paths are tried
   Themes* = ["blue-dark", "violet-dark", "teal-dark", "grass-dark", "amber-dark",
              "blue-light", "violet-light", "teal-light", "grass-light", "amber-light"]   ## reader colour themes (palettes in reader/theme.nim)
+  Displays* = ["Normal display", "Dense display"]   ## reader: row spacing, index = ord(denseDisplay)
   ReadViews* = ["auto", "feed", "text", "story"]   ## reader: what READ shows (the program picks / feed text / page text / page with pictures)
   FontDir = r"C:\Windows\Fonts"
   ReadingFonts* = [("Segoe UI", "segoeui.ttf"), ("Georgia", "georgia.ttf"), ("Cambria", "cambria.ttc"),

@@ -456,6 +456,12 @@ proc setMouseMode*(on: bool) =
   savePrefs()
   statusMessage = if on: "mouse mode: buttons above and below  (F11 = keyboard mode)" else: "keyboard mode  (F11 = mouse mode)"
 
+proc setDense*(on: bool) =
+  denseDisplay = on
+  applyFont()
+  savePrefs()
+  statusMessage = if on: "dense display  (F9 = normal)" else: "normal display  (F9 = dense)"
+
 proc runCmd*(line: string) =
   let (name, args) = parseCommand(line)
   case name
@@ -524,6 +530,9 @@ proc runCmd*(line: string) =
   of "mouse":
     let switchValue = if args.len > 0: onOff(args[0]) else: -1
     setMouseMode(if switchValue < 0: not mouseMode else: switchValue == 1)
+  of "dense":
+    let switchValue = if args.len > 0: onOff(args[0]) else: -1
+    setDense(if switchValue < 0: not denseDisplay else: switchValue == 1)
   of "r": markFeedRead()
   else:
     # :7r = the key `7r`: older than 7 days read

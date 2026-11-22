@@ -260,6 +260,7 @@ const HelpLines = [
   "  R  F5            refresh       + -  font size     Ctrl-0  default size     ,  settings",
   "  F2  Del          in SOURCES: rename (:ren) / delete the feed or folder (asks)",
   "  F11  :mouse      mouse mode: buttons above and below (or click the mode chip)",
+  "  F9   :dense      dense display: tighter rows everywhere (again = normal)",
   "  Ctrl-z           the last 100 changes (read, star, later, feeds): choose one to undo",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",

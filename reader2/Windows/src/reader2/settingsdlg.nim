@@ -37,6 +37,7 @@ var
   gBlind: int                   # Display tab: index of BlindSearches
   gTheme: int                   # Display tab: index of Themes
   gReadView: int                # Display tab: index of ReadViews
+  gDisplay: int                 # Display tab: index of Displays
   gAutostartName: string        # System tab: the Run-key entry ("" = no tab); the registry is the truth
   gAutostart: bool
   gTest: string
@@ -203,6 +204,9 @@ proc drawDisplayTab(dialog: GlassDialog) =
     if gOnLog != nil:
       cursor(210, 412)
       if button("Fetch log", 140, 32): gOnLog()
+    cursor(FieldX + 150, 80); text("Display")
+    cursor(FieldX + 230, 76); itemWidth(160)   # before READ view: its list opens over the rows below
+    if combo("##display", Displays, gDisplay): gLook.denseDisplay = gDisplay == 1
     cursor(14, 120); text("READ view")
     cursor(FieldX + 230, 120); help("of the feeds without their own (v / the buttons below READ)", w - FieldX - 244)
     cursor(FieldX + 100, 116); itemWidth(120)   # last: its list opens over the rows below
@@ -241,6 +245,7 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   gBlind = max(0, BlindSearches.find(look.blindSearch))
   gTheme = max(0, Themes.find(look.theme))
   gReadView = max(0, ReadViews.find(look.readView))
+  gDisplay = ord(look.denseDisplay)
   gDisplayFont = toBuffer(look.fonts[colReading].font, 128)
   gFonts = availableFonts()
   for column in Column: gFontIndex[column] = max(gFonts.find(look.fonts[column].font), 0)

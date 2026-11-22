@@ -343,6 +343,7 @@ proc specialKey*(key: Key, repeatCount: int): bool =
   of kTab: setFocus(if focus >= maxPane(): pSources else: succ(focus))
   of kF1: showHelp = true
   of kF11: setMouseMode(not mouseMode)
+  of kF9: setDense(not denseDisplay)
   of kF2:   # rename, as in Explorer; the old name is not filled in (renCmd would read "old new")
     mode = mCmd
     commandText = "ren "

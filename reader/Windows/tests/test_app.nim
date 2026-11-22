@@ -1776,6 +1776,17 @@ suite "app: mouse mode":
     check layoutTopY == rh + barHeight()
     runCmd("mouse " & (if was: "on" else: "off"))
 
+  test "F9 and :dense switch the display density":
+    reset()
+    let was = denseDisplay
+    check appKey(kF9, '\0') and denseDisplay != was
+    runCmd("dense off")
+    check not denseDisplay and "normal" in statusMessage
+    let normalRh = rh
+    runCmd("dense on")
+    check denseDisplay and "dense" in statusMessage and rh < normalRh   # DirectWrite is up since the picture test above
+    runCmd("dense " & (if was: "on" else: "off"))
+
   test "a click below the panes selects nothing":
     reset()
     layoutStoriesWidth = 1000; layoutListY = rh * 2; layoutBottomY = rh * 3

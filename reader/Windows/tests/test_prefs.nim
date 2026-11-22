@@ -52,6 +52,13 @@ suite "settings.json":
       check contrast(t.text, t.bg) >= 7 and contrast(t.dim, t.bg) >= 4.5 and contrast(t.accent, t.bg) >= 4.5
       check (lum(t.bg) < 0.2) == t.dark
 
+  test "dense display is stored, missing means normal":
+    var p = defaultPrefs()
+    check not p.denseDisplay
+    p.denseDisplay = true
+    check parsePrefs(writePrefs(fresh(), p)).prefs.denseDisplay
+    check not parsePrefs("""{}""").prefs.denseDisplay
+
   test "fetch threads are stored and clamped":
     var p = defaultPrefs()
     check p.fetchWorkers == 16

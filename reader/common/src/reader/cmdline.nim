@@ -34,7 +34,7 @@ proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   result.name = words[0].toLowerAscii()
   result.args = words[1 .. ^1]
 
-const Commands = ["add", "del", "folder", "font", "help", "images", "import", "mouse", "mv", "quit", "read", "refresh",
+const Commands = ["add", "del", "dense", "folder", "font", "help", "images", "import", "mouse", "mv", "quit", "read", "refresh",
                   "ren", "settings", "stats", "theme", "view"]   # runCmd's, without the short q / r and the developer's reload
 
 proc completing(line: string, titles, folders: openArray[string]): tuple[at: int, names: seq[string]] =

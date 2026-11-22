@@ -21,6 +21,7 @@ type Prefs* = object
   fontPt*: int
   readView*: string              # READ's default view: one of ReadViews
   wrapHeadlines*: bool
+  denseDisplay*: bool           # tighter rows everywhere ("Dense display" in Settings)
   feedBars*: bool                # 24-hour bars next to each feed in SOURCES
   rankFeeds*: bool               # feeds used often (clicks, reading time) move up in their folder
   mouseMode*: bool               # button bars above and below the panes (F11, :mouse)
@@ -50,6 +51,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("pageText", {JBool}) and not root["pageText"].getBool: result.readView = "feed"   # before readView: page text off
   if root.isKind("readView", {JString}) and root["readView"].getStr in ReadViews: result.readView = root["readView"].getStr
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
+  if root.isKind("denseDisplay", {JBool}): result.denseDisplay = root["denseDisplay"].getBool
   if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
   if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
   if root.isKind("mouseMode", {JBool}): result.mouseMode = root["mouseMode"].getBool
@@ -78,6 +80,7 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   if root.hasKey("pageText"): root.delete("pageText")   # replaced by readView
   root["readView"] = %prefs.readView
   root["wrapHeadlines"] = %prefs.wrapHeadlines
+  root["denseDisplay"] = %prefs.denseDisplay
   root["feedBars"] = %prefs.feedBars
   root["rankFeeds"] = %prefs.rankFeeds
   root["mouseMode"] = %prefs.mouseMode

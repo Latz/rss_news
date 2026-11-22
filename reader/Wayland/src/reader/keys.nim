@@ -18,6 +18,7 @@ proc keyOf*(code: int): Key =
   of 0x01000030: kF1
   of 0x01000031: kF2
   of 0x01000034: kF5
+  of 0x01000038: kF9
   of 0x0100003a: kF11
   of 0x01000007: kDelete
   of 0x01000012: kLeft

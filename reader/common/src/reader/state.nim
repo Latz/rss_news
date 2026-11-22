@@ -137,6 +137,7 @@ var
   # look
   defaultView* = rvAuto          # READ's view of the feeds without their own (Settings, :view default, settings.json)
   wrapHeadlines* = false         # a headline continues on a second line (list rows are two lines high)
+  denseDisplay* = false          # tighter rows in every pane (Settings "Dense display", settings.json)
   feedBars* = false              # 24-hour bars next to each feed in SOURCES
   rankFeeds* = false             # feeds used often move up in their folder (settings.json / Settings)
   rankSnap*: Table[int64, float]  # feed rank as of start / last switch: the order stays put while clicking around
@@ -225,7 +226,7 @@ proc wantsPage*(feedText: string, view: ReadView): bool =
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, feedBars: feedBars, rankFeeds: rankFeeds, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, denseDisplay: denseDisplay, feedBars: feedBars, rankFeeds: rankFeeds, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
   except CatchableError as e: statusMessage = "settings not saved: " & e.msg
 
@@ -236,6 +237,7 @@ proc loadPrefs*() =
   fontPt = loaded.fontPt
   defaultView = parseEnum[ReadView](loaded.readView, rvAuto)
   wrapHeadlines = loaded.wrapHeadlines
+  denseDisplay = loaded.denseDisplay
   feedBars = loaded.feedBars
   rankFeeds = loaded.rankFeeds
   mouseMode = loaded.mouseMode
@@ -273,4 +275,11 @@ proc setTheme*(name: string): bool {.discardable.} =
   invalidate()
   true
 
-proc applyFont*() = gfxFont(fontName, float32(fontPt) * dpiScale)
+proc applyFont*() =
+  let px = float32(fontPt) * dpiScale
+  gfxFont(fontName, px)
+  if denseDisplay:
+    let tight = ceil(px * 1.05) + 1   # dense: no 3 px padding and no line gap of the font; every pane counts in rh
+    if tight < rh:
+      tOff -= (rh - tight) / 2
+      rh = tight

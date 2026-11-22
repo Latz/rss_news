@@ -183,9 +183,10 @@ proc collectLink*() =
 
 proc onSettingsOk*(dialogResult: SettingsResult) =
     let readingFont = dialogResult.look.fonts[colReading]
-    if readingFont.font != fontName or readingFont.size != fontPt or dialogResult.look.readView != $defaultView or dialogResult.look.wrapHeadlines != wrapHeadlines or dialogResult.look.feedBars != feedBars or dialogResult.look.rankFeeds != rankFeeds or
+    if readingFont.font != fontName or readingFont.size != fontPt or dialogResult.look.readView != $defaultView or dialogResult.look.wrapHeadlines != wrapHeadlines or dialogResult.look.denseDisplay != denseDisplay or dialogResult.look.feedBars != feedBars or dialogResult.look.rankFeeds != rankFeeds or
        dialogResult.look.navCols != navCols or dialogResult.look.readPct != readPct or dialogResult.look.blindSearch != blindSearch or dialogResult.look.theme != themeName:
       wrapHeadlines = dialogResult.look.wrapHeadlines
+      denseDisplay = dialogResult.look.denseDisplay
       feedBars = dialogResult.look.feedBars
       if dialogResult.look.rankFeeds != rankFeeds:
         rankFeeds = dialogResult.look.rankFeeds
@@ -221,6 +222,7 @@ proc openSettings*() =
   look.fonts[colReading] = ColumnFont(font: fontName, size: fontPt)
   look.readView = $defaultView
   look.wrapHeadlines = wrapHeadlines
+  look.denseDisplay = denseDisplay
   look.feedBars = feedBars
   look.rankFeeds = rankFeeds
   look.navCols = navCols

@@ -5,7 +5,7 @@ import winim/shell
 from winsys import systemUsesDark
 
 type Key* = enum   ## the non-character keys the application reacts to
-  kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kF1, kF2, kF5, kF11, kDelete, kLeft, kRight, kSpace, kLetter
+  kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kF1, kF2, kF5, kF9, kF11, kDelete, kLeft, kRight, kSpace, kLetter
 
 var hwnd*: HWND
 

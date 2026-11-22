@@ -53,6 +53,7 @@ proc keyOf(virtualKey: int): Key =
   of VK_F1.int: kF1
   of VK_F2.int: kF2
   of VK_F5.int: kF5
+  of VK_F9.int: kF9
   of VK_F11.int: kF11
   of VK_DELETE.int: kDelete
   of '0'.ord .. '9'.ord: kLetter   # Ctrl+0; plain digits still come as characters (counts)
