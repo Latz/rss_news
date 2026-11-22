@@ -9,7 +9,7 @@ import winim/inc/commdlg
 import winsys
 import ../i18n
 
-export winsys # systemUsesDark
+export winsys.systemUsesDark, winsys.wakeWindow   # only these: the whole module would also bring winsys.isAutostart, ambiguous with ../autostart
 
 proc getEditText*(hwnd: HWND, id: int): string =
   let editCtrl = GetDlgItem(hwnd, id.int32)
