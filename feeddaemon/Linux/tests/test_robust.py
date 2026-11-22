@@ -131,6 +131,19 @@ def main():
     try: check("http: valid token works after flood", rpc({"action": "ping"}, token).get("ok") is True)
     except Exception as e: check("http: valid token works after flood", False, str(e))
 
+    # --- API v1 contract (API.md)
+    p = rpc({"action": "ping"})
+    check("api: ping has api 1 + capabilities", p.get("api") == 1 and "articles" in p.get("capabilities", []), str(p))
+    check("api: unknown action code", rpc({"action": "nope"}).get("code") == "unknown_action")
+    check("api: unknown app code", rpc({"action": "list_feeds", "app_id": "ghost"}).get("code") == "not_found")
+    rpc({"action": "register", "app_id": "contract"})
+    check("api: bad request code", rpc({"action": "subscribe", "app_id": "contract", "url": "ftp://x"}).get("code") == "bad_request")
+    check("api: check_feed on unsubscribed feed", rpc({"action": "check_feed", "app_id": "contract", "url": "http://x/"}).get("code") == "not_found")
+    rpc({"action": "unregister", "app_id": "contract"})
+    try: rpc({"action": "ping"}, "wrong"); check("api: 401 body code", False)
+    except urllib.error.HTTPError as e: check("api: 401 body code", json.load(e).get("code") == "unauthorized")
+    check("api: forbidden code", rpc({"action": "set_config", "retention_days": 1}, token).get("code") == "forbidden")
+
     # --- broken feeds
     base = f"http://127.0.0.1:{FEEDPORT}"
     for p in ROUTES:

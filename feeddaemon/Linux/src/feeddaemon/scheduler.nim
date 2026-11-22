@@ -7,7 +7,6 @@ import feedcore/[fetcher, types, statestore]
 import ./[common, feedstore]
 
 const
-  UserAgent = "FeedDaemon/0.1"
   FetchTimeoutSec = 15
   CycleDeadlineMs = 10 * 60 * 1000
   StopGraceMs = 20_000

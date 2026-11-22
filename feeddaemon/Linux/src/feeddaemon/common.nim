@@ -4,6 +4,9 @@ import std/[os, times, atomics, locks, posix, monotimes, strutils]
 
 const
   ServiceName* = "FeedDaemon"
+  ApiVersion* = 1             ## bumped only for incompatible changes; v1 grows by adding fields/actions
+  DaemonVersion* = "0.1.0"    ## keep in step with feeddaemon.nimble
+  UserAgent* = ServiceName & "/" & DaemonVersion
   MaxLogBytes = 2 * 1024 * 1024
 
 # eventfds instead of polled flags: a sleeping thread sits in poll(2) and costs nothing until it is

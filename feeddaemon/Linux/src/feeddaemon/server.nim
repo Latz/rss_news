@@ -94,7 +94,7 @@ proc serveUnix(connection: AsyncSocket) {.async.} =
       if request.kind == JObject and request{"action"}.getStr() == "watch":
         let appId = request{"app_id"}.getStr()
         if appInterval(appId) < 0:
-          await connection.send($fail("unknown app_id (register first)") & "\n")
+          await connection.send($fail("unknown app_id (register first)", "not_found") & "\n")
           return
         await connection.send($(%*{"ok": true}) & "\n")
         label = appId & "@unix"
@@ -109,7 +109,7 @@ proc serveUnix(connection: AsyncSocket) {.async.} =
     except JsonParsingError, ValueError: response = fail("request is not valid JSON")
     except CatchableError as error:
       logLine("request failed: " & error.msg, lvError)
-      response = fail("internal error")
+      response = fail("internal error", "internal")
     await connection.send($response & "\n")
   except CatchableError: discard # client went away
   finally:
@@ -173,7 +173,7 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
   let clientIp = peerIp(connection)
   if activeHttp >= MaxHttpConns:
     logConnFailure(clientIp, "too many open connections (" & $MaxHttpConns & ")", rejected = true)
-    try: await connection.reply(503, "Service Unavailable", $fail("too many connections"))
+    try: await connection.reply(503, "Service Unavailable", $fail("too many connections", "busy"))
     except CatchableError: discard
     connection.close()
     return
@@ -196,7 +196,7 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
         if body{"action"}.getStr() == "pair_request":
           let nowSeconds = epochTime()
           if nowSeconds - lastPairAt.getOrDefault(clientIp, 0.0) < PairEveryS:
-            await connection.reply(429, "Too Many Requests", $fail("wait a few seconds before asking again"))
+            await connection.reply(429, "Too Many Requests", $fail("wait a few seconds before asking again", "rate_limited"))
             return
           lastPairAt[clientIp] = nowSeconds
           if lastPairAt.len > 1000: lastPairAt.clear()
@@ -204,7 +204,7 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
         return
     if appId.len == 0:
       logConnFailure(clientIp, "missing or invalid token (" & request.httpMethod & " " & request.path & ")", rejected = true)
-      await connection.reply(401, "Unauthorized", $fail("missing or invalid bearer token"))
+      await connection.reply(401, "Unauthorized", $fail("missing or invalid bearer token", "unauthorized"))
       return
     if request.httpMethod == "POST" and request.path == "/rpc":
       var response: JsonNode
@@ -213,16 +213,16 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
         if rpcRequest{"action"}.getStr() == "check_feed" and (appId != MonitorAppId or rpcRequest{"app_id"}.getStr().len > 0):
           # the fetch takes seconds: on a thread, so the loop keeps serving everybody else
           let target = checkFeedUrl(rpcRequest, appId, remote = true)
-          if target.error.len > 0: response = fail(target.error)
+          if target.error.len > 0: response = fail(target.error, "not_found")
           else:
-            let report = spawn checkReport(target.url, CheckTimeoutMs, "FeedDaemon/0.1")
+            let report = spawn checkReport(target.url, CheckTimeoutMs, UserAgent)
             while not report.isReady: await sleepAsync(50)
             response = %*{"ok": true, "report": ^report}
         else: response = handle(rpcRequest, appId, remote = true)
       except JsonParsingError, ValueError: response = fail("request is not valid JSON")
       except CatchableError as error:
         logLine("request failed: " & error.msg, lvError)
-        response = fail("internal error")
+        response = fail("internal error", "internal")
       await connection.reply(200, "OK", $response)
     elif request.httpMethod == "GET" and request.path == "/events" and appId != MonitorAppId:  # a monitor token has no articles
       var afterId = storeCursor(appId).acked
@@ -240,7 +240,7 @@ proc serveHttp(connection: AsyncSocket) {.async.} =
                         connection.send("event: new_articles\nid: " & $event["latest_id"].getBiggestInt() & "\ndata: " & $event & "\n\n"),
                       proc(): Future[void] = connection.send(": ping\n\n"))
     else:
-      await connection.reply(404, "Not Found", $fail("not found"))
+      await connection.reply(404, "Not Found", $fail("not found", "not_found"))
   except CatchableError as error:
     # client went away (also the normal end of a push stream), or sent garbage
     if label.len == 0: logConnFailure(clientIp, error.msg)

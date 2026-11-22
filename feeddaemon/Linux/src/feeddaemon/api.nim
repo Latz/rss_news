@@ -10,7 +10,13 @@ const
   MaxArticlesPerCall = 1000
   DefaultArticlesPerCall = 200
 
-proc fail*(errorMessage: string): JsonNode = %*{"ok": false, "error": errorMessage}
+proc fail*(errorMessage: string, code = "bad_request"): JsonNode =
+  ## `code` is the stable, machine-readable part (see API.md); `error` is text for humans.
+  %*{"ok": false, "error": errorMessage, "code": code}
+
+const KnownActions = ["", "ping", "get_config", "set_config", "create_token", "revoke_token", "pair_list", "pair_answer", "status",
+                      "register", "unregister", "subscribe", "unsubscribe", "set_feeds", "list_feeds", "check_feed", "articles", "ack", "log", "refresh"]
+const Capabilities = ["articles", "ack", "watch", "events", "check_feed", "pairing", "log"]
 
 proc badFeedInterval(spec: SubSpec): string =
   ## "" if the per-feed interval is fine (0 = the app's default), else the error for the client.
@@ -95,7 +101,7 @@ proc handlePair*(request: JsonNode, clientIp: string): JsonNode =
     return %*{"ok": true, "request_id": pending.id, "code": pending.code, "expires_in": PairTtlS}
   of "pair_poll":
     let (state, token) = pairPoll(request{"request_id"}.getStr())
-    if state == "unknown": return fail("unknown or expired pairing request")
+    if state == "unknown": return fail("unknown or expired pairing request", "not_found")
     result = %*{"ok": true, "state": state}
     if token.len > 0: result["token"] = %token
   else: return fail("not a pairing action")
@@ -109,7 +115,7 @@ proc checkFeedUrl*(request: JsonNode, appId: string, remote: bool): tuple[url, e
   let url = request{"url"}.getStr()
   for sub in storeListSubs(app):
     if sub.url == url: return (url, "")
-  ("", "not a subscribed feed")
+  ("", "not a subscribed feed")  # callers answer it with code not_found
 
 proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   ## remote = the caller came over the network: it may only act as its own app and not change daemon config.
@@ -118,26 +124,28 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   var appId = appId
   if remote and appId == MonitorAppId:  # monitor token: picks the app per request, read + refresh only
     if action notin ["ping", "get_config", "status", "list_feeds", "refresh", "check_feed"]:
-      return fail(action & " is not allowed with a monitor token")
+      return fail(action & " is not allowed with a monitor token", "forbidden")
     if action == "status": return %*{"ok": true, "apps": statusJson(request{"app_id"}.getStr())}
     appId = request{"app_id"}.getStr()
+  if action notin KnownActions: return fail("unknown action", "unknown_action")
   case action
   of "": return fail("missing action")
-  of "ping": return %*{"ok": true, "service": ServiceName}
+  of "ping": return %*{"ok": true, "service": ServiceName, "api": ApiVersion, "version": DaemonVersion,
+                        "platform": "linux", "capabilities": Capabilities}
   of "get_config":
     return %*{"ok": true, "retention_days": retentionDays(), "max_retention_days": MaxRetentionDays}
   of "set_config":
-    if remote: return fail("set_config is only available on the local socket")
+    if remote: return fail("set_config is only available on the local socket", "forbidden")
     let retentionValue = request{"retention_days"}
     if retentionValue == nil or retentionValue.kind != JInt or retentionValue.getInt() < 0 or retentionValue.getInt() > MaxRetentionDays:
       return fail("retention_days must be an integer between 0 (keep forever) and " & $MaxRetentionDays)
     try: setRetentionDays(retentionValue.getInt())
-    except CatchableError as error: return fail("could not write config.json: " & error.msg)
+    except CatchableError as error: return fail("could not write config.json: " & error.msg, "internal")
     storePrune()
     return %*{"ok": true, "retention_days": retentionDays()}
   of "create_token", "revoke_token":
     ## The local socket is the trust boundary (private to the user), so tokens can be managed from feeddaemonctl.
-    if remote: return fail(action & " is only available on the local socket")
+    if remote: return fail(action & " is only available on the local socket", "forbidden")
     let targetAppId = request{"app_id"}.getStr()
     if not validTokenTarget(targetAppId):
       return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter (or \"*\" for a monitor token)")
@@ -153,7 +161,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     return %*{"ok": true, "app_id": targetAppId, "token": token}
   of "pair_list", "pair_answer":
     ## Allowing a pairing request creates a token, so like create_token it is local only.
-    if remote: return fail(action & " is only available on the local socket")
+    if remote: return fail(action & " is only available on the local socket", "forbidden")
     if action == "pair_list": return %*{"ok": true, "requests": pairList()}
     let intervalMinutes = request{"interval_minutes"}.getInt(DefaultInterval)
     if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
@@ -189,7 +197,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
           let intervalError = badFeedInterval(spec)
           if intervalError.len > 0: return fail(intervalError)
           specs.add spec
-      if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
+      if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
       discard storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
       signalWake()
     logLine("registered " & appId & " (every " & $intervalMinutes & " min, " & $storeSubCount(appId) & " feed(s))")
@@ -197,7 +205,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     return %*{"ok": true, "app_id": appId, "interval_minutes": intervalMinutes, "max_interval_minutes": maxIntervalMinutes, "feeds": storeSubCount(appId),
               "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked}
   let intervalMinutes = appInterval(appId)
-  if intervalMinutes < 0: return fail("unknown app_id (register first)")
+  if intervalMinutes < 0: return fail("unknown app_id (register first)", "not_found")
   let maxIntervalMinutes = appMaxInterval(appId)
   case action
   of "unregister":
@@ -205,13 +213,13 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     if unregisterApp(appId):
       logLine("unregistered " & appId)
       %*{"ok": true}
-    else: fail("unknown app_id")
+    else: fail("unknown app_id", "not_found")
   of "subscribe":
     var spec: SubSpec
     if not specFromJson(request, spec): return fail("url must be a valid http(s) URL")
     let intervalError = badFeedInterval(spec)
     if intervalError.len > 0: return fail(intervalError)
-    if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
+    if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
     let isNew = storeAddSub(appId, spec, intervalMinutes, maxIntervalMinutes)
     logLine(appId & ": subscribe " & spec.url & (if isNew: " (new)" else: " (already subscribed)"))
     signalWake()
@@ -229,7 +237,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
         let intervalError = badFeedInterval(spec)
         if intervalError.len > 0: return fail(intervalError)
         specs.add spec
-    if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
+    if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
     let changes = storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
     logLine(appId & ": set_feeds +" & $changes.added & " -" & $changes.removed & ", now " & $specs.len)
     signalWake()
@@ -237,8 +245,8 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   of "list_feeds": listFeeds(appId)
   of "check_feed":   # blocks for up to CheckTimeoutMs: the HTTP server runs checkReport on a thread instead (see server.nim)
     let target = checkFeedUrl(request, appId, remote)
-    if target.error.len > 0: return fail(target.error)
-    %*{"ok": true, "report": checkReport(target.url, CheckTimeoutMs, "FeedDaemon/0.1")}
+    if target.error.len > 0: return fail(target.error, "not_found")
+    %*{"ok": true, "report": checkReport(target.url, CheckTimeoutMs, UserAgent)}
   of "articles": doArticles(appId, request)
   of "ack":
     if kindOf(request{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
@@ -253,4 +261,4 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     logLine(appId & ": refresh requested")
     signalWake()
     %*{"ok": true}
-  else: fail("unknown action")
+  else: fail("unknown action", "unknown_action")

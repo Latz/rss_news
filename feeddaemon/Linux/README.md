@@ -30,17 +30,8 @@ remote clients such as the Windows PC (HTTP + push stream).
      new articles arrive (the Windows client opens this connection itself, so no inbound port is needed on Windows)
    - on a push, call `articles` to pull, then `ack`
 
-## Actions (same names as the Windows pipe protocol)
-`ping, register, unregister, subscribe, unsubscribe, set_feeds, list_feeds, articles, ack, refresh, status, get_config, set_config, create_token, revoke_token`.
-- `articles {after_id?, limit?}` -> `{articles:[{id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at,author,thumb_url}], last_id, more}`;
-  default `after_id` is the app's acked cursor.
-- `ack {up_to_id}` only moves the read cursor; articles are kept for `retention_days` (default 30, `0` = forever).
-- Remote clients can only act as the app their token belongs to, and cannot call `set_config`, `create_token` or `revoke_token` (local socket only; `feeddaemonctl` has "Create token" / "Revoke token" buttons).
-- A monitor token (`feeddaemon token create --all`) is not bound to an app: it may call `ping`, `get_config`, `status` (every app) and `list_feeds` / `refresh` with an `app_id`, nothing else. Use it in the Windows feeddaemonctl to see all programs of this daemon.
-
-## Local socket
-`$XDG_RUNTIME_DIR/feeddaemon.sock` (mode 0600), one JSON line per request. `{"action":"watch","app_id":"x"}` keeps the
-connection open and streams `{"event":"new_articles",...}` lines.
+## Actions, socket, push
+The full protocol (actions, fields, error codes, delivery model) is in [../API.md](../API.md).
 
 ## CLI
 `feeddaemon token create|revoke <app_id>`, `status`, `refresh [app_id]`, `retention [days]`.
