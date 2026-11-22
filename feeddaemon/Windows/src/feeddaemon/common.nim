@@ -7,6 +7,8 @@ export feedproto.pipeName
 const
   ServiceName* = "FeedDaemon"
   ServiceDisplay* = "Feed Daemon"
+  ApiVersion* = 1             ## feeddaemon/API.md; bumped only for incompatible changes
+  DaemonVersion* = "0.1.0"    ## keep in step with feeddaemon.nimble
   MaxLogBytes = 512 * 1024
 
 var

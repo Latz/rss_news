@@ -2,11 +2,14 @@
 ## blocked in WaitForMultipleObjects (stop event / connect) while idle. One request message in, one
 ## response message out, then the instance is recycled.
 ##
-## Requests (one JSON object per message, "action" selects). All but ping need an `app_id`; after
-## `register`, only the user who registered an app_id may use it.
-##   register     app_id, work_dir, [interval_minutes], [max_interval_minutes], [feeds_file], [max_age_days]
+## The protocol is feeddaemon/API.md (v1). Requests: one JSON object per message, "action" selects. All but ping
+## need an `app_id`; after `register`, only the user who registered an app_id may use it.
+##   register     app_id, [work_dir], [interval_minutes], [max_interval_minutes], [feeds_file], [max_age_days], [notify]
+##                with work_dir the daemon copies the articles into <work_dir>\feeds.db (file sink); without it
+##                the app pulls them with `articles` like on Linux
 ##                without interval_minutes the daemon decides: the app keeps its interval, a new app gets 15
 ##                feeds_file is a one-time import, used only while the app has no subscriptions
+##   articles     [after_id] (default: acked cursor), [limit] 1..1000 (default 200): pull, oldest first
 ##   unregister   drops the app and its subscriptions
 ##   subscribe    url, [name], [interval_minutes], [max_interval_minutes]   add one feed
 ##   unsubscribe  url                                      remove one feed
@@ -17,7 +20,7 @@
 ##   refresh      fetch the app's feeds now, ignoring backoff
 ##   status       the caller's apps; delivered_up_to / acked_up_to / unacked per app
 ##   ping
-## Every response is {"ok": true, ...} or {"ok": false, "error": "..."}.
+## Every response is {"ok": true, ...} or {"ok": false, "error": "...", "code": "..."} (codes: API.md).
 import std/[json, strutils, os, times, tables]
 import winim/lean
 import feedcore/[types, statestore]
@@ -93,7 +96,14 @@ proc writeResponse(pipe: HANDLE, completionEvent: HANDLE, msg: string) =
 
 # -- Request handling ---------------------------------------------------------------
 
-proc fail(msg: string): JsonNode = %*{"ok": false, "error": msg}
+proc fail(msg: string, code = "bad_request"): JsonNode = %*{"ok": false, "error": msg, "code": code}
+
+const
+  KnownActions = ["", "ping", "register", "status", "get_config", "set_config", "unregister", "subscribe", "unsubscribe",
+                  "set_feeds", "list_feeds", "articles", "ack", "log", "refresh"]
+  Capabilities = ["articles", "ack", "log", "file_sink", "notify_event"]
+  MaxArticlesPerCall = 1000
+  DefaultArticlesPerCall = 200
 
 proc validAppId(appId: string): bool =
   if appId.len < 1 or appId.len > 32 or appId[0] notin {'a'..'z'}: return false
@@ -140,16 +150,16 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
                     elif defaults(appId).ok: defaults(appId).maxIntervalMin
                     else: 0
   if not validAppId(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
-  if not validLocalPath(workDir): return fail("work_dir must be an absolute local path")
+  if workDir.len > 0 and not validLocalPath(workDir): return fail("work_dir must be an absolute local path")
   if feedsFile.len > 0 and not validLocalPath(feedsFile): return fail("feeds_file must be an absolute local path")
   if interval < MinInterval or interval > MaxInterval:
     return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
   if maxInterval < 0 or maxInterval > MaxMaxInterval:
     return fail("max_interval_minutes must be 0 (default, 1 day) or at most " & $MaxMaxInterval)
-  if sid.len == 0: return fail("cannot identify the calling user")
-  if ownerOf(appId, sid) == oSomeoneElse: return fail("app_id is registered by another user")
+  if sid.len == 0: return fail("cannot identify the calling user", "forbidden")
+  if ownerOf(appId, sid) == oSomeoneElse: return fail("app_id is registered by another user", "forbidden")
   let token = captureClientToken(pipe)
-  if token == 0: return fail("cannot identify the calling user")
+  if token == 0: return fail("cannot identify the calling user", "forbidden")
   # Everything below is checked as the client, never as the service account.
   var problem = ""
   var imported: seq[SubSpec]
@@ -157,10 +167,11 @@ proc doRegister(pipe: HANDLE, req: JsonNode, sid: string): JsonNode =
   if not impersonate(token): problem = "cannot impersonate the calling user"
   else:
     defer: revert()
-    if not dirExists(workDir): problem = "work_dir does not exist"
-    elif not canWriteDir(workDir): problem = "work_dir is not writable by the calling user"
+    if workDir.len > 0 and not dirExists(workDir): problem = "work_dir does not exist"
+    elif workDir.len > 0 and not canWriteDir(workDir): problem = "work_dir is not writable by the calling user"
     else:
-      if maxAge < 1: maxAge = readMaxAgeDays(workDir)
+      if maxAge < 1 and workDir.len > 0: maxAge = readMaxAgeDays(workDir)
+      if maxAge < 1: maxAge = 14
       if feedsFile.len > 0 and storeSubCount(appId) == 0:
         try: imported = loadFeedList(feedsFile)
         except CatchableError as failure: problem = "feeds_file unreadable: " & failure.msg
@@ -195,6 +206,8 @@ proc listFeeds(appId: string): JsonNode =
       feedJson["disabled"] = %feedState.disabled
       let intervalSec = (feedState.nextEligibleCheck - feedState.lastCheckedAt).inSeconds   # the current gap, backoff included
       if feedState.lastCheckedAt.toUnix > 0 and intervalSec > 0: feedJson["check_interval_seconds"] = %intervalSec
+      feedJson["next_check"] = %(if feedState.nextEligibleCheck.toUnix > 0: feedState.nextEligibleCheck.utc.format("yyyy-MM-dd'T'HH:mm:ss'Z'") else: "")
+      feedJson["quiet_polls"] = %feedState.consecutiveNoChangeCount
     feedsJson.add feedJson
   %*{"ok": true, "feeds": feedsJson}
 
@@ -208,10 +221,22 @@ proc doSetFeeds(appId: string, req: JsonNode, interval, maxInterval: int): JsonN
   for feedJson in req["feeds"]:
     var spec: SubSpec
     if specFromJson(feedJson, spec): specs.add spec
-  if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
+  if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
   let changes = storeSetSubs(appId, specs, interval, maxInterval)
   scheduleDeliver(appId)
   %*{"ok": true, "added": changes.added, "removed": changes.removed, "feeds": specs.len}
+
+proc doArticles(appId: string, req: JsonNode): JsonNode =
+  ## Pull: articles of the app's feeds after `after_id` (default: the acked cursor), oldest first. For a pull app
+  ## (no work_dir) this moves `delivered` like on Linux; for a file-sink app the sink owns that cursor.
+  let limit = clamp(req{"limit"}.getInt(DefaultArticlesPerCall), 1, MaxArticlesPerCall)
+  let afterId = if kindOf(req{"after_id"}) == JInt: req["after_id"].getBiggestInt() else: storeCursor(appId).acked
+  let rows = storeArticles(appId, afterId, limit + 1)
+  var articlesJson = newJArray()
+  for i in 0 ..< min(rows.len, limit): articlesJson.add articleJson(rows[i])
+  let lastId = if articlesJson.len > 0: rows[articlesJson.len - 1].id else: afterId
+  if articlesJson.len > 0 and not hasFileSink(appId): storeMarkDelivered(appId, lastId)
+  %*{"ok": true, "articles": articlesJson, "last_id": lastId, "more": rows.len > limit}
 
 proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   var req: JsonNode
@@ -219,7 +244,10 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
   except CatchableError: return fail("request is not valid JSON")
   if req.kind != JObject: return fail("request must be a JSON object")
   let action = req{"action"}.getStr()
-  if action == "ping": return %*{"ok": true, "service": ServiceName}
+  if action notin KnownActions: return fail("unknown action", "unknown_action")
+  if action == "ping":
+    return %*{"ok": true, "service": ServiceName, "api": ApiVersion, "version": DaemonVersion, "platform": "windows",
+              "capabilities": Capabilities}
   if action == "": return fail("missing action")
   let appId = req{"app_id"}.getStr()
   let sid = callerSid(pipe)
@@ -229,27 +257,27 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
     return %*{"ok": true, "retention_days": retentionDays(), "max_retention_days": MaxRetentionDays}
   if action == "set_config":
     # retention is global and prunes every user's unacked articles, so it is not any registered user's to change
-    if not callerIsAdmin(pipe): return fail("set_config needs an elevated administrator")
+    if not callerIsAdmin(pipe): return fail("set_config needs an elevated administrator", "forbidden")
     let retentionJson = req{"retention_days"}
     if retentionJson == nil or retentionJson.kind != JInt or retentionJson.getInt() < 0 or retentionJson.getInt() > MaxRetentionDays:
       return fail("retention_days must be an integer between 0 (keep forever) and " & $MaxRetentionDays)
     try: setRetentionDays(retentionJson.getInt())
-    except CatchableError as failure: return fail("could not write config.json: " & failure.msg)
+    except CatchableError as failure: return fail("could not write config.json: " & failure.msg, "internal")
     storePrune(seenKeepSec())
     return %*{"ok": true, "retention_days": retentionDays()}
   if appId.len == 0: return fail("app_id required")
   case ownerOf(appId, sid)
-  of oUnknown: return fail("unknown app_id (register first)")
-  of oSomeoneElse: return fail("app_id belongs to another user")
+  of oUnknown: return fail("unknown app_id (register first)", "not_found")
+  of oSomeoneElse: return fail("app_id belongs to another user", "forbidden")
   of oYou: discard
   let (interval, maxInterval, _) = defaults(appId)
   case action
   of "unregister":
-    if unregister(appId): %*{"ok": true} else: fail("unknown app_id")
+    if unregister(appId): %*{"ok": true} else: fail("unknown app_id", "not_found")
   of "subscribe":
     var spec: SubSpec
     if not specFromJson(req, spec): return fail("url must be a valid http(s) URL")
-    if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app")
+    if storeSubCount(appId) >= MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
     let isNew = storeAddSub(appId, spec, interval, maxInterval)
     scheduleDeliver(appId)
     %*{"ok": true, "new": isNew}
@@ -258,6 +286,7 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
     %*{"ok": true, "removed": removed}
   of "set_feeds": doSetFeeds(appId, req, interval, maxInterval)
   of "list_feeds": listFeeds(appId)
+  of "articles": doArticles(appId, req)
   of "ack":
     if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")
     let cursor = storeAck(appId, req["up_to_id"].getBiggestInt())
@@ -266,8 +295,8 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
     let tail = logTail(req{"since"}.getBiggestInt(0))
     %*{"ok": true, "lines": tail.lines, "last": tail.last}
   of "refresh":
-    if requestRefresh(appId) > 0: %*{"ok": true} else: fail("no matching registered app")
-  else: fail("unknown action")
+    if requestRefresh(appId) > 0: %*{"ok": true} else: fail("no matching registered app", "not_found")
+  else: fail("unknown action", "unknown_action")
 
 # -- Pool ---------------------------------------------------------------------------
 
@@ -304,7 +333,7 @@ proc serveLoop(workerIndex: int) =
         try: response = dispatch(pipe, raw)
         except CatchableError as failure:
           logLine("request failed: " & failure.msg)
-          response = fail("internal error")
+          response = fail("internal error", "internal")
       try: writeResponse(pipe, ioEvent, $response)
       except CatchableError: discard
     discard DisconnectNamedPipe(pipe)

@@ -1,6 +1,6 @@
 ## The apps that have registered, shared between the pipe threads (write) and the scheduler (read).
 ## What each app *wants* (its feeds) lives in feedstore.nim; this table holds who the app is, where
-## its database goes, and the identity needed to write there.
+## its database goes ("" = none: the app pulls with `articles`), and the identity needed to write there.
 ##
 ## Security: the service runs as LocalSystem but paths and requests come from unprivileged users.
 ##  * Each registration captures the client's impersonation token from the pipe; every file the daemon
@@ -205,6 +205,11 @@ proc unregister*(appId: string): bool =
     storeRemoveApp(appId)
     saveRegistry()
     discard SetEvent(wakeEvent)
+
+proc hasFileSink*(appId: string): bool =
+  ## The app registered a work_dir: the daemon copies its articles into <work_dir>\feeds.db (else it pulls them).
+  locked:
+    result = appId in apps and apps[appId].workDir.len > 0
 
 proc defaults*(appId: string): tuple[intervalMin, maxIntervalMin: int, ok: bool] =
   locked:

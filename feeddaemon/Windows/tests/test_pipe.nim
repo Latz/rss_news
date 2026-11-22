@@ -158,6 +158,27 @@ try:
   check scalar(storeDb, storeRows) == 2, "refetched, already-seen articles are not stored again"
   check scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "no duplicates in the app database"
 
+  # --- API v1 (feeddaemon/API.md): version, capabilities, error codes
+  let pong = call(pipe, %*{"action": "ping"})
+  check pong{"api"}.getInt() == 1 and pong{"platform"}.getStr() == "windows" and "articles" in $pong{"capabilities"}, "ping: " & $pong
+  check call(pipe, %*{"action": "bogus"}){"code"}.getStr() == "unknown_action", "unknown action code"
+  check call(pipe, %*{"action": "list_feeds", "app_id": "nobody"}){"code"}.getStr() == "not_found", "unknown app code"
+
+  # --- a pull app: no work_dir, no feeds.db; it takes the articles with `articles` like on Linux
+  let pullReg = call(pipe, %*{"action": "register", "app_id": "puller", "notify": true})
+  check pullReg{"ok"}.getBool(), "register without work_dir: " & $pullReg
+  check call(pipe, %*{"action": "set_feeds", "app_id": "puller", "feeds": [urlA]}){"added"}.getInt() == 1, "puller subscribes"
+  let pulled = call(pipe, %*{"action": "articles", "app_id": "puller"})
+  check pulled{"articles"}.len == 2 and not pulled{"more"}.getBool(), "articles returns what the store holds: " & $pulled
+  let pulledLast = pulled{"last_id"}.getBiggestInt()
+  check app("puller")["delivered_up_to"].getBiggestInt() == pulledLast, "articles moves delivered for a pull app"
+  check call(pipe, %*{"action": "ack", "app_id": "puller", "up_to_id": pulledLast}){"acked_up_to"}.getBiggestInt() == pulledLast, "ack"
+  check call(pipe, %*{"action": "articles", "app_id": "puller"}){"articles"}.len == 0, "nothing new after the ack"
+  let firstOne = call(pipe, %*{"action": "articles", "app_id": "puller", "after_id": 0, "limit": 1})
+  check firstOne{"articles"}.len == 1 and firstOne{"more"}.getBool(), "after_id + limit page through"
+  check call(pipe, %*{"action": "articles", "app_id": "newsboard", "after_id": 0}){"articles"}.len == 2, "a file-sink app may pull too"
+  check call(pipe, %*{"action": "unregister", "app_id": "puller"}){"ok"}.getBool(), "unregister the pull app"
+
   # --- feed management at run time
   check reg("reader", readerDir, false){"feeds"}.getInt() == 0, "register without feeds_file"
   check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "ftp://x/y"}){"ok"}.getBool(), "non-http url rejected"

@@ -155,7 +155,11 @@ proc fetchPhase(): bool =
 
 proc deliver(app: AppSnapshot): tuple[status: string, fresh: int, tokenDead, retry: bool] =
   ## Copies everything the app has not been given yet into its database. The store is read as the
-  ## service, the app's files are written as the app's user.
+  ## service, the app's files are written as the app's user. A pull app (no work_dir) only gets the push signal.
+  if app.workDir.len == 0:
+    let waiting = storePending(app.appId, 1).items.len > 0
+    if waiting and app.notifyEvent != 0: discard SetEvent(app.notifyEvent)
+    return ((if waiting: "new articles waiting for `articles`" else: "up to date"), 0, false, false)
   try:
     while true:
       let (items, maxId) = storePending(app.appId, DeliverBatch)

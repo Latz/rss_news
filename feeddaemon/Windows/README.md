@@ -20,28 +20,16 @@ Everything the daemon owns lives in `%ProgramData%\FeedDaemon`: `store.db`, `reg
 
 ## Pipe protocol
 
-`\\.\pipe\FeedDaemonPipe`, message mode: one JSON request in, one JSON response out per connection (use a reply
-buffer of 256 KB). Responses are `{"ok":true,...}` or `{"ok":false,"error":"..."}`. After `register`, an `app_id`
-can only be used by the user who registered it.
-
-| action | fields | |
-|---|---|---|
-| `register` | `app_id` (`[a-z][a-z0-9_-]{0,31}`), `work_dir` (absolute local path), `interval_minutes` (1..1440), optional `feeds_file`, `max_age_days` | `feeds_file` is a one-time import, used only while the app has no subscriptions |
-| `unregister` | | drops the app and its subscriptions |
-| `subscribe` | `url`, optional `name`, `interval_minutes` | add one feed (http/https); max 500 per app |
-| `unsubscribe` | `url` | remove one feed |
-| `set_feeds` | `feeds`: `[ "url" \| {url, name, enabled, interval_minutes} ]` | make the list exactly this |
-| `list_feeds` | | subscriptions with `last_fetch`, `articles`, `http_status`, `consecutive_errors`, `disabled` |
-| `ack` | `up_to_id` | "I have taken every article up to this id" (use `delivered_up_to`) |
-| `refresh` | | fetch the app's feeds now, ignoring backoff |
-| `status` | optional `app_id` | the caller's apps: `authorized`, `last_status`, `delivered_up_to`, `acked_up_to`, `unacked`, `feeds` |
-| `ping` | | |
+`\\.\pipe\FeedDaemonPipe`, message mode: one JSON request in, one JSON response out per connection. The protocol is
+API v1 in `../API.md` (actions, fields, error codes, delivery model; its last section lists what differs on Windows).
+After `register`, an `app_id` can only be used by the user who registered it.
 
 ## How data flows
 
 1. **Fetch** (no user identity needed): each subscribed URL is fetched once per its smallest subscriber interval,
    whoever asked, and stored in `store.db`. This keeps running while apps are closed or the service just restarted.
-2. **Deliver** (needs the app's identity): new articles of the app's feeds are copied into its own database in `work_dir` —
+2. **Deliver**: an app registered without `work_dir` pulls them with `articles` (as on Linux) and is only signalled.
+   An app with `work_dir` (needs the app's identity) gets the new articles of its feeds copied into its own database there —
    `app_id` `echochamber` -> `matrix.db` (EchoChamber's schema and scoring, imported from the app), any other app ->
    `feeds.db` (`articles(id, feed_url, feed_title, title, url UNIQUE, guid, summary, content, image_url, published_at, fetched_at)`).
    Both WAL. An app that registers (again) gets the backlog.

@@ -10,7 +10,8 @@
 ##
 ## The including module imports std/[json, sets, locks, times, os, tables], feedcore/[types, identity,
 ## atomicwrite], sqlite, ./common and ../../../common/src/storecore. What differs per platform stays there:
-## how articles reach the apps (Linux: pull; Windows: copy into the app's own database) and the storePrune wrapper.
+## how articles reach the apps besides the `articles` pull (Windows: also a copy into the app's own database) and the
+## storePrune wrapper.
 
 const
   MaxContentBytes = 64 * 1024
@@ -286,6 +287,34 @@ proc storeAck*(appId: string, upTo: int64): CursorInfo =
     eachRow(db, "SELECT delivered_id, acked_id FROM cursors WHERE app_id=?1", [sqlArg(appId)], row):
       result.delivered = row.colInt(0)
       result.acked = row.colInt(1)
+
+# -- Pull side (the `articles` action, both platforms) ---------------------------------------
+
+type Article* = object
+  id*: int64
+  item*: FeedItem
+
+proc storeArticles*(appId: string, afterId: int64, limit: int): seq[Article] =
+  ## Articles of the app's feeds with id > afterId, oldest first.
+  ## The ids are picked and sorted first (covering idx_articles_feed), then the full rows are read by
+  ## primary key: sorting the rows themselves put every content column through a temp B-tree (~5x slower).
+  withStore(db):
+    eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at,author,thumb_url,categories FROM articles " &
+                "WHERE id IN (SELECT id FROM articles WHERE id > ?2 AND " &
+                "feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1) ORDER BY id LIMIT ?3) ORDER BY id",
+            [sqlArg(appId), sqlArg(afterId), sqlArg(limit)], row):
+      result.add Article(id: row.colInt(0), item: FeedItem(link: row.colText(1), feedUrl: row.colText(2),
+                         feedTitle: row.colText(3), title: row.colText(4), guid: row.colText(5),
+                         summary: row.colText(6), body: row.colText(7), imageUrl: row.colText(8),
+                         publishedTime: fromUnix(row.colInt(9)), author: row.colText(10), thumbUrl: row.colText(11),
+                         categories: linesOf(row.colText(12))))
+
+proc articleJson*(article: Article): JsonNode =
+  ## An article as the `articles` action sends it (feeddaemon/API.md, "Article").
+  %*{"id": article.id, "url": article.item.link, "feed_url": article.item.feedUrl, "feed_title": article.item.feedTitle,
+     "title": article.item.title, "guid": article.item.guid, "summary": article.item.summary, "content": article.item.body,
+     "image_url": article.item.imageUrl, "published_at": article.item.publishedTime.toUnix,
+     "author": article.item.author, "thumb_url": article.item.thumbUrl, "categories": article.item.categories}
 
 # -- Retention ---------------------------------------------------------------------
 

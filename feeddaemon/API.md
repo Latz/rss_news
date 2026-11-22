@@ -5,7 +5,7 @@ delivers its articles to any number of apps. Each app has its own subscriptions 
 
 Reference client in Nim: `common/feeddaemonclient` (local socket or pipe, HTTP, pairing, and a fall back to the app's own fetching).
 
-Status: the Linux daemon implements all of v1. The Windows pipe daemon implements part of it (see the last section).
+Status: both daemons speak v1. The Windows pipe daemon lacks a few capabilities (see the last section).
 
 ## Stability rules
 - `ping` returns `"api": 1`. Within v1, actions and response fields are only **added**.
@@ -137,12 +137,17 @@ with `app_id`.
 | `check_feed` | live diagnosis of a feed |
 | `pairing` | `pair_request` / `pair_poll` |
 | `log` | the `log` action |
+| `file_sink` | Windows: `register {work_dir}` copies articles into the app's `feeds.db` |
+| `notify_event` | Windows: `register {notify: true}` returns a kernel event to wait on |
 
-## Windows daemon (as of now)
-The named pipe speaks the same envelope and these actions: `ping`, `register`, `unregister`, `subscribe`, `unsubscribe`,
-`set_feeds`, `list_feeds`, `refresh`, `status`, `get_config`, `set_config`, `log`.
-
-Differences from Linux:
-- No `articles` / `ack`. Instead the daemon writes the articles into `<work_dir>/feeds.db` (`register` takes `work_dir`).
-- Push goes through a named event (`notify_event`).
-- No `code` and no `capabilities` yet. Treat a `ping` without `api` as "Windows, old protocol".
+## Windows daemon
+Same envelope, codes and actions over the named pipe, with these differences:
+- Not available: `watch`, `/events`, `check_feed` and pairing (no HTTP), and the admin token actions. `set_config` needs an elevated administrator.
+- `register` also takes `work_dir`, `feeds_file`, `max_age_days` and `notify`:
+  - **Without `work_dir`** the app pulls with `articles` / `ack` as on Linux. This is the way for new programs.
+  - **With `work_dir`** (capability `file_sink`) the daemon also copies every new article into `<work_dir>\feeds.db`, or `matrix.db` for `echochamber`.
+    That sink owns the `delivered` cursor, so `articles` never moves it for such an app.
+- Push (capability `notify_event`): `register {notify: true}` returns `notify_event`, the name of a kernel event.
+  Open it with `SYNCHRONIZE` and wait on it. It is signalled when new articles are waiting (pull app) or have been copied (file-sink app).
+- `status` also returns `work_dir`, `authorized` (false = the app must register again after a reboot or logoff) and `running`.
+- A daemon older than v1 answers `ping` without `api` and its errors carry no `code`.

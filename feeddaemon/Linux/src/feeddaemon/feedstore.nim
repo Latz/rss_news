@@ -61,26 +61,7 @@ proc storeAppRun*(appId: string): AppRun =
     withLock runLock:
       return appRuns.getOrDefault(appId, (0'i64, "registered", 0))
 
-# -- Pull side (local and remote clients) ---------------------------------------------------
-
-type Article* = object
-  id*: int64
-  item*: FeedItem
-
-proc storeArticles*(appId: string, afterId: int64, limit: int): seq[Article] =
-  ## Articles of the app's feeds with id > afterId, oldest first.
-  ## The ids are picked and sorted first (covering idx_articles_feed), then the full rows are read by
-  ## primary key: sorting the rows themselves put every content column through a temp B-tree (~5x slower).
-  withStore(db):
-    eachRow(db, "SELECT id,url,feed_url,feed_title,title,guid,summary,content,image_url,published_at,author,thumb_url,categories FROM articles " &
-                "WHERE id IN (SELECT id FROM articles WHERE id > ?2 AND " &
-                "feed_url IN (SELECT url FROM subscriptions WHERE app_id=?1) ORDER BY id LIMIT ?3) ORDER BY id",
-            [sqlArg(appId), sqlArg(afterId), sqlArg(limit)], row):
-      result.add Article(id: row.colInt(0), item: FeedItem(link: row.colText(1), feedUrl: row.colText(2),
-                         feedTitle: row.colText(3), title: row.colText(4), guid: row.colText(5),
-                         summary: row.colText(6), body: row.colText(7), imageUrl: row.colText(8),
-                         publishedTime: fromUnix(row.colInt(9)), author: row.colText(10), thumbUrl: row.colText(11),
-                         categories: linesOf(row.colText(12))))
+# -- Push side ----------------------------------------------------------------------
 
 proc storeNewSince*(appId: string, afterId: int64): tuple[count, maxId: int64] =
   ## How many articles of the app's feeds are newer than `afterId`, and the newest id (push streams).
