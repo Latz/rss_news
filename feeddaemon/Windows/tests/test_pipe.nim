@@ -145,9 +145,8 @@ try:
   discard call(pipe, %*{"action": "ack", "app_id": "echochamber", "up_to_id": delivered})
   check scalar(storeDb, storeRows) == 2, "even when every subscriber acked, the articles stay in the store"
 
-  # --- refresh does not store the known articles a second time
+  # --- refresh right after a fetch does not ask the feed again (at most once per 60 s) and stores nothing twice
   check call(pipe, %*{"action": "refresh", "app_id": "newsboard"}){"ok"}.getBool(), "refresh"
-  check waitFor("refetch", proc(): bool = hits("/ok.rss") == 2), "refresh fetches again"
 
   # --- log: the daemon's own lines, then only the newer ones
   let logAll = call(pipe, %*{"action": "log", "app_id": "newsboard", "since": 0})
@@ -155,7 +154,8 @@ try:
   let logNext = call(pipe, %*{"action": "log", "app_id": "newsboard", "since": logAll{"last"}.getBiggestInt()})
   check logNext{"ok"}.getBool() and logNext{"lines"}.len < logAll{"lines"}.len, "log with since returns only newer lines"
   sleep(800)
-  check scalar(storeDb, storeRows) == 2, "refetched, already-seen articles are not stored again"
+  check hits("/ok.rss") == 1, "refresh within 60 s of the last fetch does not ask the feed again (hits " & $hits("/ok.rss") & ")"
+  check scalar(storeDb, storeRows) == 2, "already-seen articles are not stored again"
   check scalar(newsDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "no duplicates in the app database"
 
   # --- API v1 (feeddaemon/API.md): version, capabilities, error codes
@@ -262,6 +262,11 @@ try:
   check call(pipe, %*{"action": "subscribe", "app_id": "pusher", "url": urlB, "name": "B"}){"ok"}.getBool(), "pusher subscribes"
   check WaitForSingleObject(notifyEvent, 8000) == WAIT_OBJECT_0, "event is signalled after the delivery"
   check scalar(pushDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2, "the articles are in the db when the event fires"
+  let reRegister = call(pipe, %*{"action": "register", "app_id": "pusher", "work_dir": pushDir, "interval_minutes": 15, "notify": true})
+  check reRegister{"notify_event"}.getStr() == notifyEventName, "re-register keeps the notify event: " & $reRegister
+  discard WaitForSingleObject(notifyEvent, 300)
+  check call(pipe, %*{"action": "subscribe", "app_id": "pusher", "url": urlA, "name": "A"}){"ok"}.getBool(), "pusher subscribes to A"
+  check WaitForSingleObject(notifyEvent, 8000) == WAIT_OBJECT_0, "the kept event is still signalled after a delivery"
   discard CloseHandle(notifyEvent)
   check call(pipe, %*{"action": "unregister", "app_id": "pusher"}){"ok"}.getBool(), "unregister pusher"
 finally:

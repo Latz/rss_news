@@ -181,7 +181,11 @@ proc register*(appId, workDir, feedsFile, ownerSid: string, intervalMin, maxInte
   ## Returns the name of the notification event ("" when the app did not ask for one or it could not be created).
   var createdEvent: HANDLE = 0
   if notify:
-    createdEvent = createNotifyEvent(appId, token)
+    # Re-register keeps the existing event: opening it again by name needs more than its DACL gives a non-SYSTEM daemon.
+    locked:
+      if appId in apps and apps[appId].ownerSid == ownerSid:
+        swap(createdEvent, apps[appId].notifyEvent)
+    if createdEvent == 0: createdEvent = createNotifyEvent(appId, token)
     if createdEvent == 0: logLine("cannot create the notification event for " & appId & ", error " & $GetLastError())
     else: result = notifyEventName(appId)
   locked:

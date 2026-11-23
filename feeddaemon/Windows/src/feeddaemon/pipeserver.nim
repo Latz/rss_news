@@ -348,14 +348,18 @@ proc serveLoop(workerIndex: int) =
       var errorMessage = ""
       let raw = readRequest(pipe, ioEvent, reqBuf, errorMessage)
       var response: JsonNode
-      if raw.len == 0: response = fail(errorMessage)
+      # A failed read (timeout, or a message over MaxRequestBytes) gets no reply: the client may still be writing,
+      # and FlushFileBuffers would then wait for it forever.
+      if errorMessage.len > 0: discard
+      elif raw.len == 0: response = fail("empty request")
       else:
         try: response = dispatch(pipe, raw)
         except CatchableError as failure:
           logLine("request failed: " & failure.msg)
           response = fail("internal error", "internal")
-      try: writeResponse(pipe, ioEvent, $response)
-      except CatchableError: discard
+      if response != nil:
+        try: writeResponse(pipe, ioEvent, $response)
+        except CatchableError: discard
     discard DisconnectNamedPipe(pipe)
     discard CloseHandle(pipe)
     pipe = INVALID_HANDLE_VALUE
