@@ -138,6 +138,10 @@ suite "push against a live daemon":
       let (ok, event) = nextEvent(1_000)
       if ok and event.newData and event.articles.len > 0: got = true
     check got
+    while linkPoll().ok: discard
+    linkRequestInfo()                  # a command ends the long wait at once (Linux: the wake pipe)
+    let (infoOk, info) = nextEvent(300)
+    check infoOk and info.infoValid
     stopLink()
 
 daemon.terminate()

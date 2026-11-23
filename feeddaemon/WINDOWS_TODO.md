@@ -11,3 +11,7 @@ Still to check with a real app and the Linux daemon (setting "external daemon", 
 - A new article in a subscribed feed shows up within seconds, not at the next poll.
 - Stop the Linux daemon and start it again. The app reconnects after 5 s to 5 min.
 - https with a self-signed certificate and "insecure" switched on.
+
+## Install and rebuild
+- Install the Windows service again (UAC script): it still runs without the first-run fixes and the step-wise prune.
+- Rebuild the apps (the exes are from Nov 2..23, none has push from an external daemon), then do the live checks above.

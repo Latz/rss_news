@@ -6,9 +6,8 @@
 import std/atomics
 when defined(windows): import winim/lean
 else:
-  import std/os
-  from std/posix import TPollfd, poll, POLLIN
-  type HANDLE = int   # wakeEvent stays 0 on Linux: the loop sleeps in short slices instead
+  import std/monotimes, std/times
+  from std/posix import TPollfd, poll, POLLIN, pipe, fcntl, F_GETFL, F_SETFL, O_NONBLOCK, read, write, close
 import ./[daemonclient, feedbackend, feedsdb]
 
 type
@@ -51,7 +50,7 @@ type
 var
   events: Channel[LinkEvent]
   commands: Channel[Cmd]
-  wakeEvent: HANDLE
+  wakeEvent: (when defined(windows): HANDLE else: array[2, cint])   # Linux: a pipe, send writes one byte
   linkThread: Thread[LinkConfig]
   builtinOn: Atomic[bool]          # the program's own fetching may run (set by the BuiltinHooks)
 
@@ -64,6 +63,9 @@ proc send(command: Cmd) =
   commands.send(command)
   when defined(windows):
     if wakeEvent != 0: discard SetEvent(wakeEvent)
+  else:
+    var one = 1'u8
+    discard write(wakeEvent[1], addr one, 1)   # non-blocking: a full pipe already wakes the loop
 
 proc linkRefresh*() = send(Cmd(kind: ckRefresh))
 proc linkAddFeed*(url, name: string) = send(Cmd(kind: ckAdd, url: url, name: name))
@@ -154,19 +156,21 @@ proc body(config: LinkConfig) =
         if WaitForMultipleObjects(2, addr waitHandles[0], FALSE, DWORD(backend.waitMs())) == WAIT_OBJECT_0 + 1:
           backend.pollNow()                    # the daemon delivered: ask for the status right away
     else:
-      # wait in short slices so a new command (refresh, add feed, ack, quit) is picked up promptly;
-      # the daemon's push connection (if open) ends the wait as soon as it has something
-      var waited = 0
-      let total = backend.waitMs()
-      while waited < total and commands.peek() == 0:
+      # one poll on {wake pipe, push connection}: a command ends the wait at once, so does news from the daemon
+      let deadline = getMonoTime() + initDuration(milliseconds = backend.waitMs())
+      while true:
+        let left = (deadline - getMonoTime()).inMilliseconds
+        if left <= 0: break
         let pushFd = backend.wakeHandle()
-        if pushFd == 0: sleep(100)
-        else:
-          var pollFd = TPollfd(fd: cint(pushFd), events: POLLIN)
-          if poll(addr pollFd, 1, 100) > 0:
-            backend.pollSoon()                 # an event: ask right away; a heartbeat: keep waiting
-            if backend.waitMs() <= 200: break    # it was news: poll now
-        waited += 100
+        var fds = [TPollfd(fd: wakeEvent[0], events: POLLIN), TPollfd(fd: cint(pushFd), events: POLLIN)]
+        if poll(addr fds[0], (if pushFd > 0: 2 else: 1), cint(left)) <= 0: continue   # timeout (left <= 0 next) or EINTR
+        if fds[0].revents != 0:
+          var bytes: array[64, uint8]
+          while read(wakeEvent[0], addr bytes[0], bytes.len) > 0: discard
+          break
+        if fds[1].revents != 0:
+          backend.pollSoon()                   # an event: ask right away; a heartbeat: keep waiting; a hangup: closed
+          if backend.waitMs() <= 200: break      # it was news: poll now
 
 proc linkMain(config: LinkConfig) {.thread.} =
   {.cast(gcsafe).}:
@@ -175,6 +179,9 @@ proc linkMain(config: LinkConfig) {.thread.} =
 proc startLink*(config: LinkConfig) =
   builtinOn.store(false)            # nobody fetches until the first event says which way is active
   when defined(windows): wakeEvent = CreateEventW(nil, FALSE, FALSE, nil)
+  else:
+    if pipe(wakeEvent) != 0: raise newException(OSError, "feedlink: cannot create the wake pipe")
+    for pipeEnd in wakeEvent: discard fcntl(pipeEnd, F_SETFL, fcntl(pipeEnd, F_GETFL) or O_NONBLOCK)
   createThread(linkThread, linkMain, config)
 
 proc stopLink*() =
@@ -189,4 +196,6 @@ proc restartLink*(config: LinkConfig) =
   while events.tryRecv().dataAvailable: discard
   while commands.tryRecv().dataAvailable: discard
   when defined(windows): discard CloseHandle(wakeEvent)
+  else:
+    for pipeEnd in wakeEvent: discard close(pipeEnd)
   startLink(config)
