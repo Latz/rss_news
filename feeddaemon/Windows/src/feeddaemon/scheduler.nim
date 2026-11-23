@@ -62,7 +62,7 @@ proc waitFetch(onBatch: BatchProc): bool =
 
 # -- Fetch ------------------------------------------------------------------------------
 
-proc userAgent(): string =
+proc userAgent*(): string =
   ## "FeedDaemon/<version>", plus "(+contact)" when config.json has a "contact" (a URL or e-mail address) so
   ## the operator of a feed host can reach whoever is behind the traffic.
   result = UserAgentBase

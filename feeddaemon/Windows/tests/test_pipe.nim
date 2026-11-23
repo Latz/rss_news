@@ -177,6 +177,10 @@ try:
   let firstOne = call(pipe, %*{"action": "articles", "app_id": "puller", "after_id": 0, "limit": 1})
   check firstOne{"articles"}.len == 1 and firstOne{"more"}.getBool(), "after_id + limit page through"
   check call(pipe, %*{"action": "articles", "app_id": "newsboard", "after_id": 0}){"articles"}.len == 2, "a file-sink app may pull too"
+  let checked = call(pipe, %*{"action": "check_feed", "app_id": "puller", "url": urlA})
+  check checked{"report"}{"reached"}.getBool() and checked{"report"}{"status"}.getInt() == 200, "check_feed: " & $checked
+  check call(pipe, %*{"action": "check_feed", "app_id": "puller", "url": urlB}){"code"}.getStr() == "not_found",
+        "check_feed refuses a feed the app has not subscribed to"
   check call(pipe, %*{"action": "unregister", "app_id": "puller"}){"ok"}.getBool(), "unregister the pull app"
 
   # --- feed management at run time

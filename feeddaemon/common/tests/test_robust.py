@@ -135,7 +135,7 @@ def api_contract():
     check("api: unknown app code", rpc({"action": "list_feeds", "app_id": "ghost"}).get("code") == "not_found")
     rpc({"action": "register", "app_id": "contract"})
     check("api: bad request code", rpc({"action": "subscribe", "app_id": "contract", "url": "ftp://x"}).get("code") == "bad_request")
-    if not WIN: check("api: check_feed on unsubscribed feed", rpc({"action": "check_feed", "app_id": "contract", "url": "http://x/"}).get("code") == "not_found")
+    check("api: check_feed on unsubscribed feed", rpc({"action": "check_feed", "app_id": "contract", "url": "http://x/"}).get("code") == "not_found")
     rpc({"action": "unregister", "app_id": "contract"})
 
 def broken_feeds_and_kills():

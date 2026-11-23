@@ -16,6 +16,7 @@
 ##   unsubscribe  url                                      remove one feed
 ##   set_feeds    feeds:[{url,name,enabled,interval_minutes,max_interval_minutes} | "url"]   make the list exactly this
 ##   list_feeds   the app's subscriptions with fetch status
+##   check_feed   url (subscribed): a live diagnosis of the feed (feedcheck), blocks for up to 10 s
 ##   ack          up_to_id   "I have taken every article up to this id"; once all subscribers of a
 ##                feed acked, the daemon deletes those articles
 ##   refresh      fetch the app's feeds now, ignoring backoff
@@ -24,8 +25,8 @@
 ## Every response is {"ok": true, ...} or {"ok": false, "error": "...", "code": "..."} (codes: API.md).
 import std/[json, strutils, os, times, tables]
 import winim/lean
-import feedcore/[types, statestore]
-import ./[common, registry, feedstore, feedlist]
+import feedcore/[types, statestore, feedcheck]
+import ./[common, registry, feedstore, feedlist, scheduler]
 
 proc ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl: LPCWSTR, revision: DWORD,
     sd: ptr PSECURITY_DESCRIPTOR, size: ptr ULONG): WINBOOL
@@ -101,8 +102,9 @@ proc fail(msg: string, code = "bad_request"): JsonNode = %*{"ok": false, "error"
 
 const
   KnownActions = ["", "ping", "register", "status", "get_config", "set_config", "unregister", "subscribe", "unsubscribe",
-                  "set_feeds", "list_feeds", "articles", "ack", "log", "refresh"]
-  Capabilities = ["articles", "ack", "log", "file_sink", "notify_event"]
+                  "set_feeds", "list_feeds", "check_feed", "articles", "ack", "log", "refresh"]
+  Capabilities = ["articles", "ack", "check_feed", "log", "file_sink", "notify_event"]
+  CheckTimeoutMs = 10_000
   MaxArticlesPerCall = 1000
   DefaultArticlesPerCall = 200
 
@@ -297,6 +299,13 @@ proc dispatch(pipe: HANDLE, raw: string): JsonNode =
     %*{"ok": true, "removed": removed}
   of "set_feeds": doSetFeeds(appId, req, interval, maxInterval)
   of "list_feeds": listFeeds(appId)
+  of "check_feed":   # holds this pipe worker for up to CheckTimeoutMs; only a subscribed feed, so no arbitrary fetches
+    let url = req{"url"}.getStr()
+    var subscribed = false
+    for subscription in storeListSubs(appId):
+      if subscription.url == url: subscribed = true
+    if not subscribed: return fail("not a subscribed feed", "not_found")
+    %*{"ok": true, "report": checkReport(url, CheckTimeoutMs, userAgent())}
   of "articles": doArticles(appId, req)
   of "ack":
     if kindOf(req{"up_to_id"}) != JInt: return fail("up_to_id must be an integer")

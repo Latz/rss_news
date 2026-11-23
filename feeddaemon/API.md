@@ -143,7 +143,7 @@ with `app_id`.
 
 ## Windows daemon
 Same envelope, codes and actions over the named pipe, with these differences:
-- Not available: `watch`, `/events`, `check_feed` and pairing (no HTTP), and the admin token actions. `set_config` needs an elevated administrator.
+- Not available: `watch`, `/events` and pairing (no HTTP), and the admin token actions. `set_config` needs an elevated administrator.
 - `register` also takes `work_dir`, `feeds_file`, `max_age_days` and `notify`:
   - **Without `work_dir`** the app pulls with `articles` / `ack` as on Linux. This is the way for new programs.
   - **With `work_dir`** (capability `file_sink`) the daemon also copies every new article into `<work_dir>\feeds.db`, or `matrix.db` for `echochamber`.

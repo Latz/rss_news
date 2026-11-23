@@ -554,6 +554,10 @@ proc checkText(arg: CheckArg): string =
       return "Address:      " & arg.url & "\r\nResult:       the daemon " & arg.remote.name & " could not check it: " & problem
     # an older daemon without check_feed: better than nothing
     return formatReport(checkReport(arg.url, CheckTimeoutMs, Agent), "checked from this computer: the daemon " & arg.remote.name & " is too old for check_feed")
+  # the local daemon checks with its own account and proxy, as its fetches do; an older one or a feed of
+  # another user's app: check from here
+  let reply = daemonCall(%*{"action": "check_feed", "app_id": arg.appId, "url": arg.url})
+  if reply.isOk: return formatReport(reply["report"], "checked by the local daemon")
   formatReport(checkReport(arg.url, CheckTimeoutMs, Agent), "checked from this computer")
 
 proc checkMain(arg: CheckArg) {.thread.} =
