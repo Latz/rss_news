@@ -112,7 +112,8 @@ New articles produce the event `{"event":"new_articles","count":N,"latest_id":ID
 - **HTTP.** `GET /events` with the bearer token. Each event arrives as `event: new_articles`, with `id:` set to `latest_id` and the JSON in `data:`.
   The server honours `Last-Event-ID` and sends a heartbeat every 30 s.
 
-A push is only a hint. Then call `articles`.
+A push is only a hint. Then call `articles`. Subscribing to a feed whose articles the store already holds (another
+app reads it too) triggers the event as well.
 
 ## Pairing (remote client without a token)
 1. `pair_request {app_id, client_name?}` returns `request_id`, `code` (4 digits, show it to the user) and `expires_in`.

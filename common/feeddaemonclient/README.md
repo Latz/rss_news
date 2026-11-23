@@ -16,6 +16,13 @@ otherwise runs its own feedcore fetch cycle, and it shows which way is active.
 | `feedlink.nim` | Runs an `AutoBackend` on its own thread for apps without a worker thread (newsboard, MidashiGawa): commands in, events out, one `PostMessage` per batch. `linkBuiltinActive()` tells the UI thread whether its own fetching may run. |
 | `feedsdb.nim` | `DbArticle`; Windows: read-only reader of the daemon's generic `feeds.db` through `winsqlite3.dll` (ships with Windows 10+). Linux: no feeds.db, articles are pulled with `articles` (`DaemonBackend.pullArticles`). |
 
+Push (Linux, `feedpush.nim`): once the daemon is in use, `DaemonBackend` keeps one connection open, `watch` on the
+local socket or SSE `GET /events` on an external daemon (http or https), and reconnects with a backoff (5 s .. 5 min).
+`wakeHandle()` is that connection's file descriptor: `feedlink` and the EchoChamber/EntityMesh workers poll it next to their
+own descriptors and call `pollSoon()`, which reads it and asks the daemon only if it announced new articles (a heartbeat
+is not news). While the connection is open the status poll runs every 10 min instead of every 60 s, as a safety net.
+Windows with an external daemon still polls (WinHTTP has no streaming call here yet).
+
 Push (Windows): `AutoBackend` registers with `"notify": true`; a daemon that knows the field returns an event name, which the
 backend opens (`wakeHandle()`). `feedlink` and the EchoChamber/EntityMesh workers wait on it next to their own handles and
 call `pollSoon()` when it fires, so new articles show up right after the delivery instead of at the next 60 s status poll.

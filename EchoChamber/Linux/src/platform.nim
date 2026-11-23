@@ -79,14 +79,15 @@ proc workerWake*() =
   discard write(wakePipe[1], addr flag, 1)
 
 proc workerSleep*(milliseconds: int, push: int): bool =
-  ## Sleeps until woken or `ms` passed. The Linux daemon has no delivery event, so the result is always false.
-  var fds = [TPollfd(fd: wakePipe[0], events: POLLIN)]
-  discard poll(addr fds[0], 1, milliseconds.cint)
+  ## Sleeps until woken, the daemon's push connection (`push`, a file descriptor, 0 = none) has something, or `ms`
+  ## passed. True = push: the caller drains it with pollSoon (a heartbeat is not news).
+  var fds = [TPollfd(fd: wakePipe[0], events: POLLIN), TPollfd(fd: push.cint, events: POLLIN)]
+  discard poll(addr fds[0], if push > 0: 2 else: 1, milliseconds.cint)
   var buf: array[64, byte]
   while read(wakePipe[0], addr buf[0], buf.len) > 0: discard
-  false
+  push > 0 and (fds[1].revents and POLLIN) != 0
 
-proc backendPush*(feedBackend: FeedBackend): int = 0
+proc backendPush*(feedBackend: FeedBackend): int = int(feedBackend.wakeHandle())
 
 proc inboxMode*(autoBackend: AutoBackend): bool = true
   ## The Linux daemon has no feeds.db: local or remote, its articles arrive with the call (takeRemoteArticles).

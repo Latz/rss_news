@@ -9,7 +9,8 @@
 import std/[json, times, monotimes, sequtils]
 when defined(windows): import winim/lean
 else:
-  type HANDLE = int   # no delivery event on Linux: wakeHandle stays 0
+  import ./feedpush
+  type HANDLE = int   # Linux: wakeHandle is the push connection's file descriptor
 import ./[daemonclient, feedsdb]
 
 type
@@ -66,8 +67,9 @@ method takeNotice*(backend: FeedBackend): string {.base.} = ""
 method waitMs*(backend: FeedBackend): int {.base.} = 3_600_000   ## how long the owner may sleep before the next pollForNew
 method pollSoon*(backend: FeedBackend) {.base.} = discard   ## makes the next pollForNew ask right away (after a wakeHandle signal)
 method wakeHandle*(backend: FeedBackend): HANDLE {.base.} = 0
-  ## Push: a handle that becomes signalled when the daemon has delivered new articles (0 = none, only polling).
-  ## The owner waits on it next to its own events, and on a signal calls pollForNew right away (AutoBackend.pollNow);
+  ## Push: what the owner waits on next to its own events (0 = none, only the timed poll). Windows: an event the
+  ## daemon signals after a delivery. Linux: the push connection's fd (watch / SSE), readable on an event or a
+  ## heartbeat. On a signal the owner calls pollSoon, which asks the daemon right away if it was an event;
   ## the timed poll stays as the safety net.
 
 proc nowMs(): int64 = getMonoTime().ticks div 1_000_000
@@ -134,6 +136,8 @@ type
     remoteCall: RemoteCall
     inbox: seq[DbArticle]            ## remote mode: pulled articles waiting for the program (takeRemoteArticles)
     notifyHandle: HANDLE             ## the daemon's delivery event (SYNCHRONIZE only), 0 = older daemon / not available
+    when not defined(windows):
+      push: PushLink                 ## Linux: open watch / SSE connection (feedpush)
 
 proc newDaemonBackend*(appId, workDir: string, intervalMinutes, maxAgeDays: int, maxIntervalMinutes = 0): DaemonBackend =
   DaemonBackend(appId: appId, workDir: workDir, intervalMinutes: intervalMinutes, maxAgeDays: maxAgeDays,
@@ -152,6 +156,26 @@ proc closeNotify(backend: DaemonBackend) =
     if backend.notifyHandle != 0:
       discard CloseHandle(backend.notifyHandle)
       backend.notifyHandle = 0
+  else:
+    backend.push.close()
+
+proc ensurePush(backend: DaemonBackend) =
+  ## Linux: (re)opens the push connection when it is down and its backoff has passed.
+  when not defined(windows):
+    if not backend.push.due: return
+    if backend.isRemote: backend.push.connectRemote(backend.remoteUrl, backend.remoteToken, backend.remoteInsecure, backend.lastSeen)
+    else: backend.push.connectLocal(backend.appId, backend.lastSeen)
+
+proc pushActive*(backend: DaemonBackend): bool =
+  ## Linux: the push connection is open, so the timed poll is only a safety net.
+  when defined(windows): false
+  else: backend.push.isConnected
+
+proc drainPush*(backend: DaemonBackend): bool =
+  ## After wakeHandle signalled: true if the daemon announced new articles (Windows: the event means exactly that;
+  ## Linux: reads the connection, a heartbeat is not news).
+  when defined(windows): true
+  else: backend.push.drain()
 
 proc friendlyError(reply: JsonNode): string =
   if reply.errorText == NotReachable: "daemon not found" else: "Daemon: " & reply.errorText
@@ -269,6 +293,7 @@ method pollForNew*(backend: DaemonBackend): PollResult =
   if backend.isRemote or not defined(windows):   # only the local Windows daemon writes a feeds.db
     result = backend.pullArticles()
     discard backend.refreshStatus()                # for the status line
+    backend.ensurePush()                           # Linux: so the next articles announce themselves
     return
   if not backend.refreshStatus() or not backend.status.known: return
   if backend.status.delivered > backend.lastSeen:
@@ -278,7 +303,9 @@ method acknowledge*(backend: DaemonBackend, upTo: int64) =
   discard backend.call(%*{"action": "ack", "up_to_id": upTo})
   discard backend.refreshStatus()                 # so the display shows the new unacked count
 method mode*(backend: DaemonBackend): FeedMode = fmDaemon
-method wakeHandle*(backend: DaemonBackend): HANDLE = backend.notifyHandle
+method wakeHandle*(backend: DaemonBackend): HANDLE =
+  when defined(windows): backend.notifyHandle
+  else: HANDLE(backend.push.fd)
 
 proc formatLastRun*(iso: string): string =
   if iso.len == 0: return "none yet"
@@ -325,7 +352,9 @@ type
     changed: bool
     pingEveryMs*, statusEveryMs*: int64   ## 5 min / 60 s; tests shorten them
 
-const FollowUpDelaysMs = [3_000'i64, 10_000, 30_000]
+const
+  FollowUpDelaysMs = [3_000'i64, 10_000, 30_000]
+  PushSafetyPollMs = 600_000'i64   # the status poll while a push connection is open
 
 proc newAutoBackend*(config: AutoConfig, hooks: BuiltinHooks): AutoBackend =
   result = AutoBackend(config: config, builtin: newBuiltinBackend(hooks),
@@ -492,7 +521,8 @@ method pollForNew*(backend: AutoBackend): PollResult =
       backend.followUps.delete(0)
       due = true
     if due:
-      backend.nextStatus = currentMs + backend.statusEveryMs
+      # with push the status poll is only a safety net
+      backend.nextStatus = currentMs + (if backend.daemon.pushActive: max(backend.statusEveryMs, PushSafetyPollMs) else: backend.statusEveryMs)
       result = backend.daemon.pollForNew()
       backend.checkFallback()
   of fmBuiltin:
@@ -526,10 +556,11 @@ method waitMs*(backend: AutoBackend): int =
     for followUpMs in backend.followUps: due = min(due, followUpMs)
   int(max(200'i64, min(due - currentMs, 3_600_000'i64)))
 
-method pollSoon*(backend: AutoBackend) = backend.pollNow()
+method pollSoon*(backend: AutoBackend) =
+  if backend.active != fmDaemon or backend.daemon.drainPush(): backend.pollNow()
 
 method wakeHandle*(backend: AutoBackend): HANDLE =
-  if backend.active == fmDaemon: backend.daemon.notifyHandle else: 0
+  if backend.active == fmDaemon: backend.daemon.wakeHandle() else: 0
 
 method shutdown*(backend: AutoBackend) = discard   # the daemon keeps serving; nothing to stop on exit
 

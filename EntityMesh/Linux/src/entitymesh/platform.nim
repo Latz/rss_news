@@ -95,13 +95,17 @@ proc watchDir*(dir: string) =
   watchFd = descriptor
 
 proc workerSleep*(milliseconds: int, push: int): WakeKind =
-  ## Sleeps until woken, the watched folder changes or `ms` passed. The Linux daemon has no delivery event (push = 0).
-  var fds = [TPollfd(fd: wakePipe[0], events: POLLIN), TPollfd(fd: watchFd, events: POLLIN)]
-  discard poll(addr fds[0], if watchFd >= 0: 2 else: 1, milliseconds.cint)
+  ## Sleeps until woken, the watched folder changes, the daemon's push connection (`push`, a file descriptor,
+  ## 0 = none) has something, or `ms` passed. wkPush: the caller drains it with pollSoon (a heartbeat is not news).
+  var fds = [TPollfd(fd: wakePipe[0], events: POLLIN), TPollfd(fd: watchFd, events: POLLIN), TPollfd(fd: push.cint, events: POLLIN)]
+  if watchFd < 0: fds[1].fd = -1                  # poll skips negative descriptors
+  if push <= 0: fds[2].fd = -1
+  discard poll(addr fds[0], 3, milliseconds.cint)
   drain(wakePipe[0])
   if watchFd >= 0 and (fds[1].revents and POLLIN) != 0:
     drain(watchFd)
     return wkDir
+  if push > 0 and (fds[2].revents and POLLIN) != 0: return wkPush
   wkOther
 
 proc workerSettle*(milliseconds: int) =
@@ -110,7 +114,7 @@ proc workerSettle*(milliseconds: int) =
   discard poll(addr fds[0], 1, milliseconds.cint)
   drain(wakePipe[0])
 
-proc backendPush*(feedBackend: FeedBackend): int = 0
+proc backendPush*(feedBackend: FeedBackend): int = int(feedBackend.wakeHandle())
 
 proc inboxMode*(autoBackend: AutoBackend): bool = true
   ## The Linux daemon has no feeds.db: local or remote, its articles arrive with the call (takeRemoteArticles).

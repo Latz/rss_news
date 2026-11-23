@@ -194,6 +194,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
       if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
       discard storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
       signalWake()
+      bumpData()   # the store may already hold articles of these feeds: tell the push streams
     logLine("registered " & appId & " (every " & $intervalMinutes & " min, " & $storeSubCount(appId) & " feed(s))")
     let cursor = storeCursor(appId)
     return %*{"ok": true, "app_id": appId, "interval_minutes": intervalMinutes, "max_interval_minutes": maxIntervalMinutes, "feeds": storeSubCount(appId),
@@ -217,6 +218,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     let isNew = storeAddSub(appId, spec, intervalMinutes, maxIntervalMinutes)
     logLine(appId & ": subscribe " & spec.url & (if isNew: " (new)" else: " (already subscribed)"))
     signalWake()
+    bumpData()     # the feed may already have articles in the store (another app subscribes to it)
     %*{"ok": true, "new": isNew}
   of "unsubscribe":
     let removed = storeRemoveSub(appId, request{"url"}.getStr())
@@ -235,6 +237,7 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     let changes = storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
     logLine(appId & ": set_feeds +" & $changes.added & " -" & $changes.removed & ", now " & $specs.len)
     signalWake()
+    if changes.added > 0: bumpData()   # added feeds may already have articles in the store
     %*{"ok": true, "added": changes.added, "removed": changes.removed, "feeds": specs.len}
   of "list_feeds": listFeeds(appId)
   of "check_feed":   # blocks for up to CheckTimeoutMs: the HTTP server runs checkReport on a thread instead (see server.nim)

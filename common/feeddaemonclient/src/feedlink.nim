@@ -7,6 +7,7 @@ import std/atomics
 when defined(windows): import winim/lean
 else:
   import std/os
+  from std/posix import TPollfd, poll, POLLIN
   type HANDLE = int   # wakeEvent stays 0 on Linux: the loop sleeps in short slices instead
 import ./[daemonclient, feedbackend, feedsdb]
 
@@ -153,11 +154,18 @@ proc body(config: LinkConfig) =
         if WaitForMultipleObjects(2, addr waitHandles[0], FALSE, DWORD(backend.waitMs())) == WAIT_OBJECT_0 + 1:
           backend.pollNow()                    # the daemon delivered: ask for the status right away
     else:
-      # sleep in short slices so a new command (refresh, add feed, ack, quit) is picked up promptly
+      # wait in short slices so a new command (refresh, add feed, ack, quit) is picked up promptly;
+      # the daemon's push connection (if open) ends the wait as soon as it has something
       var waited = 0
       let total = backend.waitMs()
       while waited < total and commands.peek() == 0:
-        sleep(100)
+        let pushFd = backend.wakeHandle()
+        if pushFd == 0: sleep(100)
+        else:
+          var pollFd = TPollfd(fd: cint(pushFd), events: POLLIN)
+          if poll(addr pollFd, 1, 100) > 0:
+            backend.pollSoon()                 # an event: ask right away; a heartbeat: keep waiting
+            if backend.waitMs() <= 200: break    # it was news: poll now
         waited += 100
 
 proc linkMain(config: LinkConfig) {.thread.} =
