@@ -115,6 +115,17 @@ suite "prune: orphans and retention":
     check articlesOf(feed) == 0
     check dbScalar("SELECT COUNT(*) FROM feeds WHERE url='" & feed & "'") == 0
 
+  test "a prune larger than one step (2000 rows) still removes everything and frees the pages":
+    let feed = "http://test.invalid/bulk"
+    subscribe("app_bulk", feed)
+    ingest(feed, 4500)
+    check storeRemoveSub("app_bulk", feed)
+    dbExec("UPDATE feeds SET orphan_since=" & $(getTime().toUnix - 8 * Day) & " WHERE url='" & feed & "'")
+    storePrune()
+    check articlesOf(feed) == 0
+    check dbScalar("SELECT COUNT(*) FROM feeds WHERE url='" & feed & "'") == 0
+    check dbScalar("PRAGMA freelist_count") == 0
+
   test "a feed that is subscribed again is no longer an orphan":
     let feed = "http://test.invalid/revived"
     subscribe("app_g", feed)

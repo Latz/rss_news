@@ -19,6 +19,9 @@ const
   DefaultRetentionDays = 30
   MaxRetentionDays* = 3650
   UnlimitedFetchAgeDays = 90       # how old a feed item may be to be fetched when retention is unlimited
+  PruneStepRows = 2000             # rows per prune step (one short transaction each)
+  PruneStepPages = 256             # pages per incremental_vacuum step
+  PruneBudgetMs = 5000             # one prune call works at most this long; the next one goes on
 
   Schema = """
 CREATE TABLE IF NOT EXISTS feeds (
@@ -322,21 +325,44 @@ proc storePrune*(seenKeepSec: int64) =
   ## Deletes what outlived retention_days (unless unlimited) and the articles of feeds nobody has
   ## subscribed to for a week. `seenKeepSec`: how long the dedup memory is kept; it must outlive the age window in
   ## which feed items are still fetched, otherwise pruned items would be fetched back in.
-  withStore(db):
-    let now = nowSec()
-    db.exec("BEGIN")
-    let cutoff = now - OrphanGraceSec
-    let orphanArticlesDeleted = db.run("DELETE FROM articles WHERE feed_url IN " &
-                         "(SELECT url FROM feeds WHERE orphan_since>0 AND orphan_since<?1)", sqlArg(cutoff))
-    discard db.run("DELETE FROM feeds WHERE orphan_since>0 AND orphan_since<?1", sqlArg(cutoff))
-    var expiredArticlesDeleted = 0
-    let days = retentionDays()
-    if days > 0:
-      expiredArticlesDeleted = db.run("DELETE FROM articles WHERE fetched_at < ?1", sqlArg(now - int64(days) * 86400))
-    discard db.run("DELETE FROM seen WHERE seen_at < ?1", sqlArg(now - seenKeepSec))
-    db.exec("COMMIT")
-    if expiredArticlesDeleted > 0: logLine("retention: dropped " & $expiredArticlesDeleted & " article(s) older than " & $days & " day(s)")
-    if expiredArticlesDeleted + orphanArticlesDeleted > 0:
-      # hand the freed pages back to the file system and keep the WAL from lingering
-      db.exec("PRAGMA incremental_vacuum;")
-      db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
+  ## Works in short steps and lets go of the store lock between them, within PruneBudgetMs per call: one big
+  ## DELETE + incremental_vacuum held the lock ~16 s on a 390 MB store (56k articles), and every client call waited
+  ## (measured 2026-11-23). Each step commits on its own; what is left over is done by the next prune (hourly).
+  let deadline = epochTime() + PruneBudgetMs / 1000
+  proc deleteInSteps(sql: string, arg: int64): int =
+    while epochTime() < deadline:
+      var deleted = 0
+      withStore(db): deleted = db.run(sql, sqlArg(arg))
+      result += deleted
+      if deleted < PruneStepRows: return
+      sleep(2)   # the lock is not fair: give a waiting pipe worker the chance to get it
+  let now = nowSec()
+  let cutoff = now - OrphanGraceSec
+  let orphanArticlesDeleted = deleteInSteps("DELETE FROM articles WHERE rowid IN (SELECT rowid FROM articles WHERE feed_url IN " &
+                                            "(SELECT url FROM feeds WHERE orphan_since>0 AND orphan_since<?1) LIMIT " & $PruneStepRows & ")", cutoff)
+  if epochTime() < deadline:   # only once their articles are all gone
+    withStore(db): discard db.run("DELETE FROM feeds WHERE orphan_since>0 AND orphan_since<?1 AND " &
+                                  "NOT EXISTS (SELECT 1 FROM articles WHERE feed_url=feeds.url)", sqlArg(cutoff))
+  var expiredArticlesDeleted = 0
+  let days = retentionDays()
+  if days > 0:
+    expiredArticlesDeleted = deleteInSteps("DELETE FROM articles WHERE rowid IN (SELECT rowid FROM articles WHERE fetched_at < ?1 LIMIT " &
+                                           $PruneStepRows & ")", now - int64(days) * 86400)
+  discard deleteInSteps("DELETE FROM seen WHERE rowid IN (SELECT rowid FROM seen WHERE seen_at < ?1 LIMIT " & $PruneStepRows & ")",
+                        now - seenKeepSec)
+  if expiredArticlesDeleted > 0: logLine("retention: dropped " & $expiredArticlesDeleted & " article(s) older than " & $days & " day(s)")
+  # hand the freed pages back to the file system (also those a prune cut short left behind) and keep the WAL from lingering
+  var vacuumed = false
+  var lastFree = high(int64)
+  while epochTime() < deadline:
+    var freePages = 0'i64
+    withStore(db):
+      freePages = db.scalar("PRAGMA freelist_count")
+      if freePages > 0 and freePages < lastFree:
+        db.exec("PRAGMA incremental_vacuum(" & $PruneStepPages & ");")
+        vacuumed = true
+    if freePages == 0 or freePages >= lastFree: break   # done, or nothing moves (not in incremental mode)
+    lastFree = freePages
+    sleep(2)
+  if vacuumed or expiredArticlesDeleted + orphanArticlesDeleted > 0:
+    withStore(db): db.exec("PRAGMA wal_checkpoint(TRUNCATE);")
