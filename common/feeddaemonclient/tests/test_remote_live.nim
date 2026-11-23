@@ -99,6 +99,24 @@ suite "push against a live daemon":
     var refused: PushLink
     refused.connectRemote(url, "wrong", false, 0)
     check not refused.isConnected and refused.fd == 0
+  test "scanEvents (the Windows SSE reader) understands the daemon's stream, cut at any byte":
+    let stream = newSocket()
+    stream.connect("127.0.0.1", Port(DaemonPort), 3000)
+    stream.send("GET /events?after_id=0 HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer " & token & "\r\n\r\n")
+    var pending = ""
+    var latestId = 0'i64
+    var announced = false
+    let deadline = epochTime() + 10
+    while not (announced and latestId > 0) and epochTime() < deadline:   # `id:` follows the `event:` line
+      let chunk = stream.recv(7, timeout = 10_000)         # odd pieces: lines arrive split
+      if chunk.len == 0: break
+      if scanEvents(pending, chunk, latestId): announced = true
+    stream.close()
+    check announced and latestId > 0
+    var keep = ""
+    var noId = 0'i64
+    check not scanEvents(keep, ": ping\n\nevent: new_art", noId) and keep == "event: new_art"
+    check scanEvents(keep, "icles\nid: 42\n", noId) and noId == 42 and keep == ""
   test "AutoBackend: wakeHandle is the push fd once the daemon is in use":
     let backend = newAutoBackend(AutoConfig(appId: "pushtest", setting: dsAuto), BuiltinHooks())
     backend.start()

@@ -21,9 +21,12 @@ local socket or SSE `GET /events` on an external daemon (http or https), and rec
 `wakeHandle()` is that connection's file descriptor: `feedlink` and the EchoChamber/EntityMesh workers poll it next to their
 own descriptors and call `pollSoon()`, which reads it and asks the daemon only if it announced new articles (a heartbeat
 is not news). While the connection is open the status poll runs every 10 min instead of every 60 s, as a safety net.
-Windows with an external daemon still polls (WinHTTP has no streaming call here yet).
 
-Push (Windows): `AutoBackend` registers with `"notify": true`; a daemon that knows the field returns an event name, which the
+Push (Windows, external daemon): `feedpush.nim` runs one thread that keeps SSE `GET /events` open through WinHTTP
+(reconnecting with the same backoff) and signals an auto-reset event when articles are announced; `wakeHandle()` is that
+event, so the waits below work unchanged. `scanEvents` (the line reader) is tested against the live Linux daemon.
+
+Push (Windows, local daemon): `AutoBackend` registers with `"notify": true`; a daemon that knows the field returns an event name, which the
 backend opens (`wakeHandle()`). `feedlink` and the EchoChamber/EntityMesh workers wait on it next to their own handles and
 call `pollSoon()` when it fires, so new articles show up right after the delivery instead of at the next 60 s status poll.
 The timed poll stays as the safety net; with an older daemon (no `notify_event`) `wakeHandle()` is 0 and nothing changes.

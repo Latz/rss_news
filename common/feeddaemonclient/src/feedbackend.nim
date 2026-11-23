@@ -7,9 +7,9 @@
 ## own fetch cycle writes them. Everything here runs on the program's background thread, never on the UI thread
 ## (daemon calls block for up to 2 s).
 import std/[json, times, monotimes, sequtils]
+import ./feedpush
 when defined(windows): import winim/lean
 else:
-  import ./feedpush
   type HANDLE = int   # Linux: wakeHandle is the push connection's file descriptor
 import ./[daemonclient, feedsdb]
 
@@ -136,8 +136,7 @@ type
     remoteCall: RemoteCall
     inbox: seq[DbArticle]            ## remote mode: pulled articles waiting for the program (takeRemoteArticles)
     notifyHandle: HANDLE             ## the daemon's delivery event (SYNCHRONIZE only), 0 = older daemon / not available
-    when not defined(windows):
-      push: PushLink                 ## Linux: open watch / SSE connection (feedpush)
+    push: PushLink                   ## open watch / SSE connection (feedpush; Windows: only to an external daemon)
 
 proc newDaemonBackend*(appId, workDir: string, intervalMinutes, maxAgeDays: int, maxIntervalMinutes = 0): DaemonBackend =
   DaemonBackend(appId: appId, workDir: workDir, intervalMinutes: intervalMinutes, maxAgeDays: maxAgeDays,
@@ -156,23 +155,22 @@ proc closeNotify(backend: DaemonBackend) =
     if backend.notifyHandle != 0:
       discard CloseHandle(backend.notifyHandle)
       backend.notifyHandle = 0
-  else:
-    backend.push.close()
+  backend.push.close()
 
 proc ensurePush(backend: DaemonBackend) =
-  ## Linux: (re)opens the push connection when it is down and its backoff has passed.
-  when not defined(windows):
-    if not backend.push.due: return
-    if backend.isRemote: backend.push.connectRemote(backend.remoteUrl, backend.remoteToken, backend.remoteInsecure, backend.lastSeen)
-    else: backend.push.connectLocal(backend.appId, backend.lastSeen)
+  ## (Re)opens the push connection when it is down and its backoff has passed (Windows: SSE to an external daemon;
+  ## the local pipe daemon has its notify event).
+  if not backend.push.due: return
+  if backend.isRemote: backend.push.connectRemote(backend.remoteUrl, backend.remoteToken, backend.remoteInsecure, backend.lastSeen)
+  else:
+    when not defined(windows): backend.push.connectLocal(backend.appId, backend.lastSeen)
 
 proc pushActive*(backend: DaemonBackend): bool =
-  ## Linux: the push connection is open, so the timed poll is only a safety net.
-  when defined(windows): false
-  else: backend.push.isConnected
+  ## The push connection is open, so the timed poll is only a safety net.
+  backend.push.isConnected
 
 proc drainPush*(backend: DaemonBackend): bool =
-  ## After wakeHandle signalled: true if the daemon announced new articles (Windows: the event means exactly that;
+  ## After wakeHandle signalled: true if the daemon announced new articles (Windows: both events mean exactly that;
   ## Linux: reads the connection, a heartbeat is not news).
   when defined(windows): true
   else: backend.push.drain()
@@ -293,7 +291,7 @@ method pollForNew*(backend: DaemonBackend): PollResult =
   if backend.isRemote or not defined(windows):   # only the local Windows daemon writes a feeds.db
     result = backend.pullArticles()
     discard backend.refreshStatus()                # for the status line
-    backend.ensurePush()                           # Linux: so the next articles announce themselves
+    backend.ensurePush()                           # so the next articles announce themselves
     return
   if not backend.refreshStatus() or not backend.status.known: return
   if backend.status.delivered > backend.lastSeen:
@@ -304,7 +302,7 @@ method acknowledge*(backend: DaemonBackend, upTo: int64) =
   discard backend.refreshStatus()                 # so the display shows the new unacked count
 method mode*(backend: DaemonBackend): FeedMode = fmDaemon
 method wakeHandle*(backend: DaemonBackend): HANDLE =
-  when defined(windows): backend.notifyHandle
+  when defined(windows): (if backend.isRemote: backend.push.newsEvent else: backend.notifyHandle)
   else: HANDLE(backend.push.fd)
 
 proc formatLastRun*(iso: string): string =
