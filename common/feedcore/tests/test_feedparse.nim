@@ -1,5 +1,5 @@
 import unittest2
-import std/[xmlparser, xmltree, streams, times]
+import std/[xmlparser, xmltree, streams, times, strutils]
 import feedcore/feedparse
 
 proc parse(xml: string): XmlNode =
@@ -421,6 +421,51 @@ suite "untitled items: stable key":
     let second = standalone.parseFeed(xml, feedUrl = "https://x/feed").items[0]
     check first.guid.len > 0 and first.title.len == 16
     check itemKey(first) == itemKey(second)
+
+suite "untitled items: more cases":
+  const feedUrl = "https://x/feed"
+  let fetchStamp = proc (): string = getTime().local.format("yyyy-MM-dd HH:mm")
+
+  test "an existing title is kept, also when it is a date":
+    let xml = """<rss><channel><title>T</title><link>l</link>
+      <item><title>Hello</title><link>https://x/1</link><pubDate>Tue, 03 Jun 2025 10:30:00 +0200</pubDate></item>
+      <item><title>2020-01-01 00:00</title><link>https://x/2</link></item></channel></rss>"""
+    let items = standalone.parseFeed(xml, feedUrl = feedUrl).items
+    check items[0].title == "Hello" and items[1].title == "2020-01-01 00:00"
+    check items[0].guid == "" and items[1].guid == ""
+
+  test "Atom entry without title: updated date, its id stays the guid":
+    let xml = """<feed><title>T</title><id>urn:f</id><updated>2025-06-03T10:30:00+02:00</updated><entry><id>urn:1</id><link href="https://x/1"/>
+      <updated>2025-06-03T10:30:00+02:00</updated></entry></feed>"""
+    let item = standalone.parseFeed(xml, feedUrl = feedUrl).items[0]
+    check item.title == "2025-06-03 08:30" and item.guid == "urn:1"
+
+  test "JSON Feed item without title":
+    let body = """{"version":"https://jsonfeed.org/version/1.1","title":"T","items":[
+      {"id":"a","url":"https://x/1","date_published":"2025-06-03T10:30:00+02:00"}]}"""
+    let items = standalone.parseFeed(body, feedUrl = feedUrl).items
+    check items.len == 1 and items[0].title == "2025-06-03 08:30" and items[0].guid == "a"
+
+  test "unparseable date: local fetch time, no untitled guid when a link exists":
+    let xml = """<rss><channel><title>T</title><link>l</link>
+      <item><link>https://x/1</link><pubDate>not a date</pubDate></item></channel></rss>"""
+    let before = fetchStamp()
+    let item = standalone.parseFeed(xml, feedUrl = feedUrl).items[0]
+    check item.title in [before, fetchStamp()]
+    check item.guid == ""
+
+  test "guid and link missing: existing guid untouched, different content gives different keys":
+    let one = """<rss><channel><title>T</title><link>l</link><item><description>one</description></item></channel></rss>"""
+    let two = one.replace("one", "two")
+    let withGuid = """<rss><channel><title>T</title><link>l</link><item><guid>g1</guid></item></channel></rss>"""
+    check itemKey(standalone.parseFeed(one, feedUrl = feedUrl).items[0]) !=
+          itemKey(standalone.parseFeed(two, feedUrl = feedUrl).items[0])
+    check standalone.parseFeed(withGuid, feedUrl = feedUrl).items[0].guid == "g1"
+
+  test "whitespace-only title counts as empty":
+    let xml = """<rss><channel><title>T</title><link>l</link>
+      <item><title>   </title><link>https://x/1</link><pubDate>Tue, 03 Jun 2025 10:30:00 +0200</pubDate></item></channel></rss>"""
+    check standalone.parseFeed(xml, feedUrl = feedUrl).items[0].title == "2025-06-03 08:30"
 
 suite "parsePublished tolerance":
   test "named zones, fractional seconds, missing seconds, date only":
