@@ -3,6 +3,7 @@
 
 import std/[strutils, xmlparser, xmltree, streams, times, sequtils, algorithm]
 import ./types
+import ./identity
 import ./fastxml
 import ./feedparse
 import ./htmlsanitize
@@ -76,6 +77,14 @@ proc withPublishedTime(headlines: seq[FeedItem]): seq[FeedItem] =
   result = headlines
   for headline in result.mitems:
     headline.publishedTime = parsePublished(headline.published)
+    if headline.title.strip().len == 0:   # untitled item: its date (else the fetch time) stands in
+      # the key of an item without guid and link hashes its title, which would change on every fetch:
+      # pin it to the content before the title is generated
+      if headline.guid.len == 0 and headline.link.len == 0:
+        headline.guid = "untitled:" & contentKey("", "", "", "", headline.summary & "\n" & headline.published)
+      headline.title =
+        if headline.publishedTime.toUnix() > 0: headline.publishedTime.utc.format("yyyy-MM-dd HH:mm")
+        else: getTime().local.format("yyyy-MM-dd HH:mm")   # fetch time in local time
 
 const
   EditorialMinItems* = 5              # fewer dated items: the order says nothing

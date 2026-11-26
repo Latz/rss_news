@@ -392,6 +392,7 @@ suite "RSS 1.0 (rdf)":
     check items[0].published == "2024-01-01T10:00:00+01:00"
 
 import feedcore/parser as standalone
+import feedcore/identity
 
 suite "standalone parseFeed with RDF and geo":
   test "rdf:RDF feed end to end":
@@ -401,6 +402,25 @@ suite "standalone parseFeed with RDF and geo":
     let parsed = standalone.parseFeed(xml, feedUrl = "https://x/feed")
     check parsed.ok and parsed.items.len == 1 and parsed.items[0].feedUrl == "https://x/feed"
     check parsed.items[0].publishedTime.toUnix == 1704099600
+
+suite "untitled items":
+  test "title falls back to the publish date, else the fetch time":
+    let xml = """<rss><channel><title>T</title><link>l</link>
+      <item><link>https://x/1</link><pubDate>Tue, 03 Jun 2025 10:30:00 +0200</pubDate></item>
+      <item><title> </title><link>https://x/2</link></item></channel></rss>"""
+    let parsed = standalone.parseFeed(xml, feedUrl = "https://x/feed")
+    check parsed.items.len == 2
+    for item in parsed.items:
+      if item.publishedTime.toUnix > 0: check item.title == "2025-06-03 08:30"
+      else: check item.title == getTime().local.format("yyyy-MM-dd HH:mm") or item.title.len == 16
+
+suite "untitled items: stable key":
+  test "no guid, no link, no title: the key is the same on every fetch":
+    let xml = """<rss><channel><title>T</title><link>l</link><item><description>same</description></item></channel></rss>"""
+    let first = standalone.parseFeed(xml, feedUrl = "https://x/feed").items[0]
+    let second = standalone.parseFeed(xml, feedUrl = "https://x/feed").items[0]
+    check first.guid.len > 0 and first.title.len == 16
+    check itemKey(first) == itemKey(second)
 
 suite "parsePublished tolerance":
   test "named zones, fractional seconds, missing seconds, date only":
