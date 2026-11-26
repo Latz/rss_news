@@ -2,6 +2,9 @@
 
 Generated from the git history (`git log -- feeddaemon`), newest first; the hash is the commit.
 
+## 2026-11-26
+- feedcore (all feed paths, so feeddaemon too): an item without a title gets its publish date (UTC, `yyyy-MM-dd HH:mm`) as title, else the local fetch time; one without guid and link also gets a content-derived guid so its dedup key stays stable across fetches `1188a2d`, `98efe40`
+
 ## 2026-10-26
 - feeddaemon (Windows): self-explanatory variable names (no behaviour change) `3a7b25e`
 
