@@ -52,6 +52,53 @@ proc sharedNeighbours(i, j: int, adjStart, adjOther: openArray[int32]): int =
   for q in adjStart[j] ..< adjStart[j + 1]:
     if adjOther[q] in mine: inc result
 
+type MergeCtx = object
+  nodes: seq[NodeInfo]
+  adjStart, adjOther: seq[int32]
+  dismissed: HashSet[int64]
+  dropped: HashSet[int]
+  found: seq[tuple[keep, drop: int, reason: string]]
+
+proc offer(ctx: var MergeCtx, keep, drop: int, reason: string) =
+  if drop in ctx.dropped or keep in ctx.dropped or keep == drop: return
+  if pairKey(ctx.nodes[keep].id, ctx.nodes[drop].id) in ctx.dismissed: return
+  ctx.dropped.incl drop
+  ctx.found.add (keep, drop, reason)
+
+proc shared(ctx: MergeCtx, i, j: int): int = sharedNeighbours(i, j, ctx.adjStart, ctx.adjOther)
+
+proc spellingHints(ctx: var MergeCtx, byKey: Table[string, seq[int]]) =
+  ## the same name, spelt differently
+  for k, group in byKey:
+    if group.len < 2: continue
+    var keep = group[0]
+    for i in group:
+      if ctx.nodes[i].mentions > ctx.nodes[keep].mentions: keep = i
+    for i in group:
+      if i != keep and ctx.shared(keep, i) >= 1: ctx.offer(keep, i, "spelling")
+
+proc surnameHints(ctx: var MergeCtx, n: int, keys: seq[string], byKey, bySurname: Table[string, seq[int]]) =
+  ## a lone surname (or its genitive) and its person; a genitive and its base form
+  for i in 0 ..< n:
+    if ctx.nodes[i].kind notin {etPerson, etOrg} or ' ' in ctx.nodes[i].name or keys[i].len < 3: continue
+    var forms = @[(keys[i], false)]
+    if keys[i].endsWith("s") and keys[i].len > 4: forms.add (keys[i][0 .. ^2], true)
+    var best, second = 0
+    var bestJ = -1
+    for (k, genitive) in forms:
+      for j in bySurname.getOrDefault(k):
+        let sharedCount = ctx.shared(i, j)
+        if sharedCount > best:
+          second = best
+          best = sharedCount
+          bestJ = j
+        elif sharedCount > second: second = sharedCount
+      if genitive:
+        for j in byKey.getOrDefault(k):
+          if j != i and ' ' notin ctx.nodes[j].name and ctx.shared(i, j) >= 1:
+            ctx.offer(j, i, "genitive")
+    if bestJ >= 0 and best >= 2 and best > 2 * second: ctx.offer(bestJ, i, "surname")
+
 proc mergeHints*(nodes: seq[NodeInfo], adjStart, adjOther: seq[int32], dismissed: HashSet[int64],
                  limit = 20): seq[MergeHint] =
   ## Pairs that are probably one entity, the one to keep first:
@@ -64,6 +111,7 @@ proc mergeHints*(nodes: seq[NodeInfo], adjStart, adjOther: seq[int32], dismissed
   ## Pairs in `dismissed` (pairKey) are left out, every entity is dropped at most once.
   let n = min(nodes.len, MergeScan)
   if adjStart.len < n + 1: return
+  var ctx = MergeCtx(nodes: nodes, adjStart: adjStart, adjOther: adjOther, dismissed: dismissed)
   var keys = newSeq[string](n)
   var byKey = initTable[string, seq[int]]()
   var bySurname = initTable[string, seq[int]]()          # last word of a person's name -> the persons
@@ -76,45 +124,12 @@ proc mergeHints*(nodes: seq[NodeInfo], adjStart, adjOther: seq[int32], dismissed
     let first = unicode.toLower(nodes[i].name.split(' ')[0])
     if nodes[i].kind == etPerson and space > 0 and first in firstNames:   # "Champions League" is no person
       bySurname.mgetOrPut(normKey(nodes[i].name[space + 1 .. ^1]), @[]).add i
-  var dropped = initHashSet[int]()
-  var found: seq[tuple[keep, drop: int, reason: string]]
-  proc offer(keep, drop: int, reason: string) =
-    if drop in dropped or keep in dropped or keep == drop: return
-    if pairKey(nodes[keep].id, nodes[drop].id) in dismissed: return
-    dropped.incl drop
-    found.add (keep, drop, reason)
-  # the same name, spelt differently
-  for k, group in byKey:
-    if group.len < 2: continue
-    var keep = group[0]
-    for i in group:
-      if nodes[i].mentions > nodes[keep].mentions: keep = i
-    for i in group:
-      if i != keep and sharedNeighbours(keep, i, adjStart, adjOther) >= 1: offer(keep, i, "spelling")
-  # a lone surname (or its genitive) and its person; a genitive and its base form
-  for i in 0 ..< n:
-    if nodes[i].kind notin {etPerson, etOrg} or ' ' in nodes[i].name or keys[i].len < 3: continue
-    var forms = @[(keys[i], false)]
-    if keys[i].endsWith("s") and keys[i].len > 4: forms.add (keys[i][0 .. ^2], true)
-    var best, second = 0
-    var bestJ = -1
-    for (k, genitive) in forms:
-      for j in bySurname.getOrDefault(k):
-        let shared = sharedNeighbours(i, j, adjStart, adjOther)
-        if shared > best:
-          second = best
-          best = shared
-          bestJ = j
-        elif shared > second: second = shared
-      if genitive:
-        for j in byKey.getOrDefault(k):
-          if j != i and ' ' notin nodes[j].name and sharedNeighbours(i, j, adjStart, adjOther) >= 1:
-            offer(j, i, "genitive")
-    if bestJ >= 0 and best >= 2 and best > 2 * second: offer(bestJ, i, "surname")
-  found.sort(proc (x, y: (int, int, string)): int =
+  ctx.spellingHints(byKey)
+  ctx.surnameHints(n, keys, byKey, bySurname)
+  ctx.found.sort(proc (x, y: (int, int, string)): int =
     let order = cmp(nodes[y[1]].mentions, nodes[x[1]].mentions)
     if order != 0: order else: cmp(nodes[x[1]].id, nodes[y[1]].id))
-  for folded in found:
+  for folded in ctx.found:
     if result.len >= limit: break
     result.add MergeHint(keep: nodes[folded.keep].id, drop: nodes[folded.drop].id, keepName: nodes[folded.keep].name,
                          dropName: nodes[folded.drop].name, reason: folded.reason)

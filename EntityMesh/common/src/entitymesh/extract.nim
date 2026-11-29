@@ -243,6 +243,73 @@ proc newPlace(toks: seq[Tok], a, b: int): bool =
   ## toks[a] is "New" and starts a place name ("New York Knicks", "New England Patriots"): it is no stop word there.
   toks[a].lower == "new" and a + 1 < b and toks[a + 1].cap and toks[a + 1].lower in NewPlaces
 
+proc trimRun(context: Ctx, a, b: var int, keepAdjectives: bool, titleCue: var bool) =
+  ## strips leading stop words and titles ("The", "Chancellor", "U.S. President") and trailing stop words
+  template toks: untyped = context.toks
+  while a < b and (toks[a].lower in stopWords or (not keepAdjectives and toks[a].lower in nonEntity)) and
+        not toks[a].acro and not isTitleToken(toks[a].lower) and not newPlace(toks, a, b): inc a
+  var lastTitle = -1
+  for k in a ..< min(b, a + 4):
+    if isTitleToken(toks[k].lower) and not toks[k].acro: lastTitle = k
+  if lastTitle >= 0 and toks[b - 1].lower notin orgWords:   # "Premier League" is no title + name
+    a = lastTitle + 1
+    titleCue = true
+  while b > a and (toks[b - 1].lower in stopWords or toks[b - 1].lower in nonEntity) and not toks[b - 1].acro: dec b
+
+proc setKnown(occ: var Occ, name0: string, k: EntityType, nm: string): RunKind =
+  occ.kind = k
+  occ.name = nm
+  if occ.alias.len == 0 and nm != name0: occ.alias = name0
+  crOcc
+
+proc classifySingle(token: Tok, titleCue, legal: bool, kind: var EntityType): RunKind =
+  ## one capitalised token: crOcc with `kind` set, crSingle (a person's surname candidate) or crNone
+  if token.acro:
+    if token.s in genericAcronyms or token.s.anyIt(it.isDigit): return crNone
+    kind = etOrg
+    return crOcc
+  if looksTech(token.lower):
+    kind = etTech
+    return crOcc
+  if isLawCompound(token.lower):
+    kind = etLaw
+    return crOcc
+  if titleCue and isPlainName(token):                          # "President Putin"
+    kind = etPerson
+    return crOcc
+  if (token.mixed and token.cap and token.lower notin legalForms) or (legal and token.cap):
+    kind = etOrg
+    return crOcc
+  if token.cap and isPlainName(token) and token.s.len >= 3: return crSingle
+  crNone
+
+proc classifyMulti(context: Ctx, a, b: int, name0: string, titleCue, legal: bool, sentence: int,
+                   occ: var Occ): RunKind =
+  ## a run of several tokens: law, organisation, place or person by its words, else a guess
+  template toks: untyped = context.toks
+  let n = b - a
+  var allCapsRun = true
+  for k in a ..< b:
+    if not (toks[k].acro or toks[k].num or toks[k].lower in connectors): allCapsRun = false
+  if allCapsRun: return crNone                                   # "FIRST ON FOX": a banner, not a name
+  var lows: seq[string]
+  for k in a ..< b: lows.add toks[k].lower
+  for w in lows:
+    if w in lawWords and (w == lows[^1] or isLawCompound(w)) and lows.len >= 2: return occ.setKnown(name0, etLaw, name0)
+  if lows[^1] in orgWords or lows[0] in orgFirst or legal: return occ.setKnown(name0, etOrg, name0)
+  if lows[^1] in locWords: return occ.setKnown(name0, etLoc, name0)
+  var plain = true
+  for k in a ..< b:
+    if not (isPlainName(toks[k]) or isConnector(toks[k]) or toks[k].s.len == 1): plain = false
+  if plain and n <= 4:
+    if titleCue or lows[0] in firstNames or context.speechNear(a, b):
+      return occ.setKnown(name0, etPerson, name0)
+  if context.titleCase.contains(sentence) or n > 4: return crNone
+  occ.guess = true
+  # two or three plain capitalised words in English text are mostly a person ("Chris Sale")
+  if plain and n <= 3 and context.lang == lEn: return occ.setKnown(name0, etPerson, name0)
+  occ.setKnown(name0, etOrg, name0)
+
 proc classifyRun(context: Ctx, a0, b0: int, field: int, occ: var Occ, keepAdjectives: bool): RunKind =
   ## Classifies the capitalised run toks[a0 ..< b0]. With keepAdjectives, a leading "German"/"Europäische" stays
   ## part of the name (so that "European Commission" and "Deutsche Bahn" are found).
@@ -257,16 +324,7 @@ proc classifyRun(context: Ctx, a0, b0: int, field: int, occ: var Occ, keepAdject
       occ = Occ(name: h.name, alias: (if full != h.name: full else: ""), kind: h.kind, sent: toks[a0].sent,
                 lo: toks[a0].lo, hi: toks[b0 - 1].hi, field: field)
       return crOcc
-  # leading stop words and titles ("The", "Chancellor", "U.S. President")
-  while a < b and (toks[a].lower in stopWords or (not keepAdjectives and toks[a].lower in nonEntity)) and
-        not toks[a].acro and not isTitleToken(toks[a].lower) and not newPlace(toks, a, b): inc a
-  var lastTitle = -1
-  for k in a ..< min(b, a + 4):
-    if isTitleToken(toks[k].lower) and not toks[k].acro: lastTitle = k
-  if lastTitle >= 0 and toks[b - 1].lower notin orgWords:   # "Premier League" is no title + name
-    a = lastTitle + 1
-    titleCue = true
-  while b > a and (toks[b - 1].lower in stopWords or toks[b - 1].lower in nonEntity) and not toks[b - 1].acro: dec b
+  trimRun(context, a, b, keepAdjectives, titleCue)
   if a >= b: return crNone
   let sentence = toks[a].sent
   var legal = false
@@ -280,51 +338,14 @@ proc classifyRun(context: Ctx, a0, b0: int, field: int, occ: var Occ, keepAdject
   let allCaps = n == 1 and toks[a].acro
   occ = Occ(name: name0, alias: (if surfaceFull != name0: surfaceFull else: ""), sent: sentence,
             lo: toks[a].lo, hi: toks[b - 1].hi, field: field)
-
-  template known(k: EntityType, nm: string): RunKind =
-    occ.kind = k
-    occ.name = nm
-    if occ.alias.len == 0 and nm != name0: occ.alias = name0
-    crOcc
-
   let (hit, h) = lookupAlias(name0, allCaps)
-  if hit: return known(h.kind, h.name)
-
+  if hit: return occ.setKnown(name0, h.kind, h.name)
   if n == 1:
-    let token = toks[a]
-    if token.acro:
-      if token.s in genericAcronyms or token.s.anyIt(it.isDigit): return crNone
-      return known(etOrg, token.s)
-    if looksTech(token.lower): return known(etTech, token.s)
-    if isLawCompound(token.lower): return known(etLaw, token.s)
-    if titleCue and isPlainName(token): return known(etPerson, token.s)    # "President Putin"
-    if token.mixed and token.cap and token.lower notin legalForms: return known(etOrg, token.s)
-    if legal and token.cap: return known(etOrg, token.s)
-    if token.cap and isPlainName(token) and token.s.len >= 3: return crSingle
-    return crNone
-
-  # multi-word
-  var allCapsRun = true
-  for k in a ..< b:
-    if not (toks[k].acro or toks[k].num or toks[k].lower in connectors): allCapsRun = false
-  if allCapsRun: return crNone                                   # "FIRST ON FOX": a banner, not a name
-  var lows: seq[string]
-  for k in a ..< b: lows.add toks[k].lower
-  for w in lows:
-    if w in lawWords and (w == lows[^1] or isLawCompound(w)) and lows.len >= 2: return known(etLaw, name0)
-  if lows[^1] in orgWords or lows[0] in orgFirst or legal: return known(etOrg, name0)
-  if lows[^1] in locWords: return known(etLoc, name0)
-  var plain = true
-  for k in a ..< b:
-    if not (isPlainName(toks[k]) or isConnector(toks[k]) or toks[k].s.len == 1): plain = false
-  if plain and n <= 4:
-    if titleCue or lows[0] in firstNames or context.speechNear(a, b):
-      return known(etPerson, name0)
-  if context.titleCase.contains(sentence) or n > 4: return crNone
-  occ.guess = true
-  # two or three plain capitalised words in English text are mostly a person ("Chris Sale")
-  if plain and n <= 3 and context.lang == lEn: return known(etPerson, name0)
-  known(etOrg, name0)
+    var kind: EntityType
+    result = classifySingle(toks[a], titleCue, legal, kind)
+    if result == crOcc: result = occ.setKnown(name0, kind, toks[a].s)
+    return
+  classifyMulti(context, a, b, name0, titleCue, legal, sentence, occ)
 
 proc classify(context: Ctx, a, b: int, field: int, occ: var Occ): RunKind =
   result = classifyRun(context, a, b, field, occ, true)
@@ -399,26 +420,9 @@ proc tickerFactor*(title: string, entities: int): float32 =
     if prefix in token: return TickerFactor
   1'f32
 
-proc extract*(title, text: string): Extracted =
-  ## Entities and relations of one article (`title` is weighted higher than `text`).
-  var body = text
-  if body.len > MaxBodyBytes:
-    var cut = MaxBodyBytes
-    while cut > 0 and (ord(body[cut]) and 0xC0) == 0x80: dec cut
-    body.setLen(cut)
-  var context = Ctx(titleCase: initHashSet[int](), titleSents: initHashSet[int]())
-  let titleEnd = tokenize(title, 0, context.toks)
-  let titleToks = context.toks.len
-  discard tokenize(body, titleEnd, context.toks)
-  for k in 0 ..< titleToks: context.titleSents.incl context.toks[k].sent
-  stripGenitives(context.toks)
-  context.lang = detectLang(context.toks)
-  let ranges = findSentenceRanges(context.toks)
-  for (a, b, s) in ranges:
-    if isTitleCaseSentence(context.toks, a, b): context.titleCase.incl s
-
-  var occs: seq[Occ]
-  var singles: seq[(int, int)]                 # token index, field
+proc findOccurrences(context: Ctx, ranges: seq[(int, int, int)], titleToks: int,
+                     occs: var seq[Occ], singles: var seq[(int, int)]) =
+  ## the capitalised runs of every sentence; `singles` are one-token runs (token index, field) resolved later
   for (a, b, s) in ranges:
     let field = if a < titleToks: 0 else: 1
     var k = a
@@ -456,6 +460,8 @@ proc extract*(title, text: string): Extracted =
       of crNone: discard
       k = e
 
+
+proc resolveLoneNames(context: Ctx, occs: var seq[Occ], singles: seq[(int, int)]) =
   # lone names: surname of a person / first word of an organisation of this article
   var surnames = initTable[string, string]()
   var firsts = initTable[string, (string, EntityType)]()
@@ -485,6 +491,8 @@ proc extract*(title, text: string): Extracted =
         occurrence.name = surnames[lowered]
   occs.sort(proc(x, y: Occ): int = (if x.field != y.field: cmp(x.field, y.field) else: cmp(x.lo, y.lo)))
 
+
+proc dropWeakGuesses(context: Ctx, occs: var seq[Occ]) =
   # guesses in German text need a second mention (or the headline)
   var count = initCountTable[string]()
   for occurrence in occs: count.inc occurrence.name
@@ -495,7 +503,10 @@ proc extract*(title, text: string): Extracted =
     kept.add occurrence
   occs = kept
 
-  # one mention per entity, best first: headline, then most frequent, then first seen
+
+proc rankMentions(occs: seq[Occ]): seq[Mention] =
+  ## one mention per entity, best first
+  # headline first, then most frequent, then first seen
   var byName = initOrderedTable[string, Mention]()
   var occCount = initCountTable[string]()
   for occurrence in occs:
@@ -510,11 +521,13 @@ proc extract*(title, text: string): Extracted =
     if x.inTitle != y.inTitle: return cmp(int(y.inTitle), int(x.inTitle))
     cmp(occCount[y.name], occCount[x.name]))
   if ments.len > MaxEntities: ments.setLen(MaxEntities)
+  ments
+
+
+proc buildRelations(occs: seq[Occ], ments: seq[Mention], fields: array[2, string]): seq[Relation] =
+  ## pairs inside one sentence (verb triggers decide the kind), plus a faint link between the main entities
   var keep = initHashSet[string]()
   for mention in ments: keep.incl mention.name
-  result.mentions = ments
-
-  # relations: pairs inside one sentence (verb triggers decide the kind), plus a faint link between the main entities
   type Key = (string, string, RelKind)
   var rels = initTable[Key, float32]()
   var verbPairs = initHashSet[(string, string)]()
@@ -524,7 +537,6 @@ proc extract*(title, text: string): Extracted =
     if kind == rkCo and x > y: swap(x, y)
     let key = (x, y, kind)
     if rels.getOrDefault(key, 0) < w: rels[key] = w
-  let fields = [title, body]
   var q = 0
   while q < occs.len:
     var e = q
@@ -556,5 +568,30 @@ proc extract*(title, text: string): Extracted =
       put(ments[i].name, ments[j].name, rkCo, 0.2)
   for key, w in rels:
     if key[2] == rkCo and (min(key[0], key[1]), max(key[0], key[1])) in verbPairs: continue
-    result.relations.add Relation(a: key[0], b: key[1], kind: key[2], weight: w)
-  result.relations.sort(proc(x, y: Relation): int = cmp((x.a, x.b, int(x.kind)), (y.a, y.b, int(y.kind))))
+    result.add Relation(a: key[0], b: key[1], kind: key[2], weight: w)
+  result.sort(proc(x, y: Relation): int = cmp((x.a, x.b, int(x.kind)), (y.a, y.b, int(y.kind))))
+
+proc extract*(title, text: string): Extracted =
+  ## Entities and relations of one article (`title` is weighted higher than `text`).
+  var body = text
+  if body.len > MaxBodyBytes:
+    var cut = MaxBodyBytes
+    while cut > 0 and (ord(body[cut]) and 0xC0) == 0x80: dec cut
+    body.setLen(cut)
+  var context = Ctx(titleCase: initHashSet[int](), titleSents: initHashSet[int]())
+  let titleEnd = tokenize(title, 0, context.toks)
+  let titleToks = context.toks.len
+  discard tokenize(body, titleEnd, context.toks)
+  for k in 0 ..< titleToks: context.titleSents.incl context.toks[k].sent
+  stripGenitives(context.toks)
+  context.lang = detectLang(context.toks)
+  let ranges = findSentenceRanges(context.toks)
+  for (a, b, s) in ranges:
+    if isTitleCaseSentence(context.toks, a, b): context.titleCase.incl s
+  var occs: seq[Occ]
+  var singles: seq[(int, int)]                 # token index, field
+  context.findOccurrences(ranges, titleToks, occs, singles)
+  context.resolveLoneNames(occs, singles)
+  context.dropWeakGuesses(occs)
+  result.mentions = rankMentions(occs)
+  result.relations = buildRelations(occs, result.mentions, [title, body])

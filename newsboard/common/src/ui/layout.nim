@@ -172,34 +172,15 @@ proc timeAdjust*(ageSecs: int64, timeless: bool): int =
   elif ageSecs > StaleHours * 3600 and not timeless: -StalePenalty
   else: 0
 
-proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
-                 now: Time = getTime(), minScore: int = 0,
-                 lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
-                 heroAgePenalty: float = HeroAgePenaltyPerHour,
-                 dismissed: HashSet[string] = initHashSet[string](),
-                 preferred: seq[string] = @[], avoided: seq[string] = @[], excluded: seq[string] = @[],
-                 interest: InterestProfile = InterestProfile(),
-                 ratingModel: RatingModel = RatingModel(),
-                 feedBias: Table[string, int] = initTable[string, int]()): View =
-  ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
-  ## hero = most important story (effective AI score minus an age penalty after FreshHours, then recency) among those
-  ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
-  ## Rated stories below `minScore` are hidden (counted in `hidden`); unrated
-  ## ones always show. Without AI scores this degrades to plain "newest first".
-  ## Stories whose lead key is in `dismissed` (reader feedback) are left out entirely.
-  ## Sticky hero: while `lock` (the previous hero) is younger than `holdSeconds` and still
-  ## eligible, it stays hero unless another story reaches `breakScore` and outscores it.
-  ## An author page (authorTab) shows every article of that author: folded ones too, whatever the minimum score.
-  result.hero = -1
-  let byKey = keyIndex(board)
-  template leadOf(boardIndex: int): int = leadIndex(board, byKey, boardIndex)
-  var clusterInfo = initTable[int, ClusterInfo]()
+proc foldClusters(board: seq[Headline], byKey: Table[string, int]): Table[int, ClusterInfo] =
+  ## per board index: the story it leads (members, newest time, the other publishers); folded articles add to their lead
+  result = initTable[int, ClusterInfo]()
   for boardIndex, headline in board:
-    clusterInfo[boardIndex] = ClusterInfo(members: 1, latest: headline.displayTime(), pubs: @[publisherOf(headline)])
+    result[boardIndex] = ClusterInfo(members: 1, latest: headline.displayTime(), pubs: @[publisherOf(headline)])
   for boardIndex, headline in board:
-    let lead = leadOf(boardIndex)
+    let lead = leadIndex(board, byKey, boardIndex)
     if lead == boardIndex: continue
-    var leadInfo = clusterInfo[lead]
+    var leadInfo = result[lead]
     inc leadInfo.members
     let publisher = publisherOf(headline)
     if publisher notin leadInfo.pubs:   # "independent" = a different publisher, not just a different feed
@@ -207,7 +188,12 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       leadInfo.others.add(if headline.feedTitle.len > 0: headline.feedTitle else: publisher)
       leadInfo.sourceIdx.add(boardIndex)
     if headline.displayTime() > leadInfo.latest: leadInfo.latest = headline.displayTime()
-    clusterInfo[lead] = leadInfo
+    result[lead] = leadInfo
+
+proc scoreStories(board: seq[Headline], clusterInfo: var Table[int, ClusterInfo], now: Time,
+                  preferred, avoided: seq[string], interest: InterestProfile, ratingModel: RatingModel,
+                  feedBias: Table[string, int]) =
+  ## the effective score of every story: the AI rating with bonuses, else the old rating, else the local fallback
   for boardIndex, headline in board:
     var storyInfo = clusterInfo[boardIndex]
     if headline.aiDone:
@@ -235,25 +221,28 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       if bias != 0: storyInfo.effScore = clamp(storyInfo.effScore + bias, 1, 10)
     clusterInfo[boardIndex] = storyInfo
 
+proc collectCandidates(board: seq[Headline], byKey: Table[string, int], clusterInfo: Table[int, ClusterInfo],
+                       tab: string, minScore: int, dismissed: HashSet[string], excluded: seq[string],
+                       view: var View): seq[int] =
+  ## board indices of the story leads shown in this tab, newest first; counts the hidden and excluded ones in `view`
   let authorPage = tab.isAuthorTab
-  var candidates: seq[int]   # board indices of the story leads shown in this tab
   for boardIndex, headline in board:
-    if (leadOf(boardIndex) != boardIndex and not authorPage) or not inTab(headline, tab): continue
+    if (leadIndex(board, byKey, boardIndex) != boardIndex and not authorPage) or not inTab(headline, tab): continue
     if dismissed.len > 0 and headlineKey(headline) in dismissed: continue   # hidden by the reader
     if excluded.len > 0 and isExcluded(headline, excluded):   # the reader's exclusion list (category or title word)
-      inc result.excluded
+      inc view.excluded
       continue
     if headline.contentType == "sponsored":   # advertising never shows, whatever the minimum score
-      inc result.hidden
+      inc view.hidden
       continue
     if minScore > 0 and headline.aiDone and clusterInfo[boardIndex].effScore < minScore and not authorPage:
-      inc result.hidden
+      inc view.hidden
       continue
-    candidates.add(boardIndex)
-  candidates.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
-  for candidate in candidates:
-    result.leadScores.add((key: trendKey(board[candidate]), score: clusterInfo[candidate].effScore))
-  if candidates.len == 0: return
+    result.add(boardIndex)
+  result.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
+
+proc pickHero(board: seq[Headline], clusterInfo: Table[int, ClusterInfo], candidates: seq[int], now: Time,
+              heroMaxAgeSecs: int, lock: HeroLock, holdSeconds, breakScore: int, heroAgePenalty: float): int =
   let cutoff = now - initDuration(seconds = heroMaxAgeSecs)
   var best = -1
   var bestRank = 0.0
@@ -264,16 +253,18 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
       let ageHours = (now - clusterInfo[candidate].latest).inSeconds.float / 3600.0
       heroRank -= heroAgePenalty * max(0.0, ageHours - FreshHours.float)
     if best < 0 or heroRank > bestRank: best = candidate; bestRank = heroRank
-  result.hero = if best >= 0: best else: candidates[0]
+  result = if best >= 0: best else: candidates[0]
   if holdSeconds > 0 and lock.key.len > 0 and (now - lock.since).inSeconds < holdSeconds:
     for candidate in candidates:
       if headlineKey(board[candidate]) != lock.key: continue
       let lockedStillFresh = clusterInfo[candidate].latest >= cutoff
-      let breaksThrough = clusterInfo[result.hero].effScore >= breakScore and
-                          clusterInfo[result.hero].effScore > clusterInfo[candidate].effScore
-      if lockedStillFresh and not breaksThrough: result.hero = candidate
+      let breaksThrough = clusterInfo[result].effScore >= breakScore and
+                          clusterInfo[result].effScore > clusterInfo[candidate].effScore
+      if lockedStillFresh and not breaksThrough: result = candidate
       break
-  result.heroKey = headlineKey(board[result.hero])
+
+proc pickRows(board: seq[Headline], clusterInfo: Table[int, ClusterInfo], candidates: seq[int], now: Time,
+              hero, subRows: int): seq[int] =
   # Rows: greedy pick by  score - age penalty - topic-repeat penalty. A topic
   # (category) already on screen -- the hero counts -- costs DiversityPenalty
   # points, so between stories of *similar* score the one from a new topic wins,
@@ -282,10 +273,10 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   # free slots afterwards). Ties go to the newer story (candidates is newest-first).
   var perSource = initCountTable[string]()
   var perTopic = initCountTable[string]()
-  perSource.inc(board[result.hero].feedUrl)
-  perTopic.inc(board[result.hero].category)
+  perSource.inc(board[hero].feedUrl)
+  perTopic.inc(board[hero].category)
   var taken = initHashSet[int]()
-  taken.incl(result.hero)
+  taken.incl(hero)
   # A story already on screen (hero or row) hides further stories that are copies or rewordings of it,
   # so one event never shows twice in a tab even when clustering did not fold them together.
   var shownPrints: seq[ref Fingerprint]
@@ -311,27 +302,57 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
     shownPrints.add(fingerprintOf(board[boardIndex]))
     shownStems.add(titleStemsOf(board[boardIndex].title))
     shownKickers.add(kickerStemsOf(board[boardIndex].title))
-  markShown(result.hero)
+  markShown(hero)
   proc rank(boardIndex: int): float =
     let score = clusterInfo[boardIndex].effScore.float
     let ageDays = max(0.0, (now - clusterInfo[boardIndex].latest).inSeconds.float / 86400.0)
     score - AgePenaltyPerDay * ageDays - DiversityPenalty * perTopic.getOrDefault(board[boardIndex].category).float
   for capped in [true, false]:
-    while result.rows.len < subRows:
-      var best = -1
-      var bestRank = 0.0
+    while result.len < subRows:
+      var pick = -1
+      var pickRank = 0.0
       for candidate in candidates:
         if candidate in taken or repeatsShown(candidate): continue
         if capped and perSource.getOrDefault(board[candidate].feedUrl) >= MaxPerSource: continue
         let candidateRank = rank(candidate)
-        if best < 0 or candidateRank > bestRank: best = candidate; bestRank = candidateRank
-      if best < 0: break
-      taken.incl(best)
-      markShown(best)
-      perSource.inc(board[best].feedUrl)
-      perTopic.inc(board[best].category)
-      result.rows.add(best)
-  result.rows.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
+        if pick < 0 or candidateRank > pickRank: pick = candidate; pickRank = candidateRank
+      if pick < 0: break
+      taken.incl(pick)
+      markShown(pick)
+      perSource.inc(board[pick].feedUrl)
+      perTopic.inc(board[pick].category)
+      result.add(pick)
+  result.sort(proc(first, second: int): int = cmp(clusterInfo[second].latest.toUnix(), clusterInfo[first].latest.toUnix()))
+
+proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int,
+                 now: Time = getTime(), minScore: int = 0,
+                 lock: HeroLock = HeroLock(), holdSeconds: int = 0, breakScore: int = 10,
+                 heroAgePenalty: float = HeroAgePenaltyPerHour,
+                 dismissed: HashSet[string] = initHashSet[string](),
+                 preferred: seq[string] = @[], avoided: seq[string] = @[], excluded: seq[string] = @[],
+                 interest: InterestProfile = InterestProfile(),
+                 ratingModel: RatingModel = RatingModel(),
+                 feedBias: Table[string, int] = initTable[string, int]()): View =
+  ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
+  ## hero = most important story (effective AI score minus an age penalty after FreshHours, then recency) among those
+  ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
+  ## Rated stories below `minScore` are hidden (counted in `hidden`); unrated
+  ## ones always show. Without AI scores this degrades to plain "newest first".
+  ## Stories whose lead key is in `dismissed` (reader feedback) are left out entirely.
+  ## Sticky hero: while `lock` (the previous hero) is younger than `holdSeconds` and still
+  ## eligible, it stays hero unless another story reaches `breakScore` and outscores it.
+  ## An author page (authorTab) shows every article of that author: folded ones too, whatever the minimum score.
+  result.hero = -1
+  let byKey = keyIndex(board)
+  var clusterInfo = foldClusters(board, byKey)
+  scoreStories(board, clusterInfo, now, preferred, avoided, interest, ratingModel, feedBias)
+  let candidates = collectCandidates(board, byKey, clusterInfo, tab, minScore, dismissed, excluded, result)
+  for candidate in candidates:
+    result.leadScores.add((key: trendKey(board[candidate]), score: clusterInfo[candidate].effScore))
+  if candidates.len == 0: return
+  result.hero = pickHero(board, clusterInfo, candidates, now, heroMaxAgeSecs, lock, holdSeconds, breakScore, heroAgePenalty)
+  result.heroKey = headlineKey(board[result.hero])
+  result.rows = pickRows(board, clusterInfo, candidates, now, result.hero, subRows)
   result.info = initTable[int, ClusterInfo]()
   result.info[result.hero] = clusterInfo[result.hero]
   for rowBoardIndex in result.rows: result.info[rowBoardIndex] = clusterInfo[rowBoardIndex]

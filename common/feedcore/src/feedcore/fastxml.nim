@@ -186,6 +186,91 @@ proc parseAttrValue(source: string, pos: var int, quote: char, value: var string
   pos = scanPos
   result = true
 
+proc charAtOrNul(source: string, index: int): char {.inline.} =
+  if index < source.len: source[index] else: '\0'
+
+proc skipDeclaration(document: string, pos: var int): bool =
+  ## pos at "<!": skips a doctype-style declaration with nested <...>; false when unterminated
+  var unclosedBrackets = 0
+  var declarationPos = pos + 2
+  while true:
+    if declarationPos >= document.len: return false
+    let declarationChar = document[declarationPos]
+    if declarationChar == '<': inc unclosedBrackets
+    elif declarationChar == '>':
+      if unclosedBrackets <= 0: break
+      dec unclosedBrackets
+    inc declarationPos
+  pos = declarationPos + 1
+  true
+
+proc skipProlog(document: string, pos: var int): bool =
+  ## white space, comments, processing instructions, doctype, up to the root start tag; false when
+  ## the document has to go to the stdlib parser
+  while true:
+    let currentChar = charAtOrNul(document, pos)
+    if currentChar in WhitespaceChars: inc pos
+    elif currentChar == '<':
+      let nextChar = charAtOrNul(document, pos + 1)
+      if nextChar == '?':
+        let instructionEnd = findProcessingInstructionEnd(document, pos + 2)
+        if instructionEnd < 0: return false
+        if charAtOrNul(document, pos + 2) notin NameStartChars: return false
+        pos = instructionEnd + 2
+      elif nextChar == '!':
+        if charAtOrNul(document, pos + 2) == '-' and charAtOrNul(document, pos + 3) == '-':
+          let commentEnd = findTerminator(document, '-', '-', '>', pos + 4)
+          if commentEnd < 0: return false
+          pos = commentEnd + 3
+        elif document.continuesWith("[CDATA[", pos + 2): return false
+        elif not skipDeclaration(document, pos): return false
+      elif nextChar == '/': return false
+      else: return true
+    else: return false
+
+proc parseStartTag(document: string, pos: var int, element: var XmlNode, isEmptyElement: var bool): bool =
+  ## pos just behind the '<'; false when the tag is not plain well-formed markup
+  let elementName = scanName(document, pos)
+  if elementName.len == 0: return false
+  element = newElement(elementName)
+  skipWhitespace(document, pos)
+  isEmptyElement = false
+  if charAtOrNul(document, pos) in NameStartChars:
+    let attributes = newStringTable()
+    while true:
+      let tagChar = charAtOrNul(document, pos)
+      if tagChar == '>':
+        inc pos
+        break
+      elif tagChar == '/':
+        if charAtOrNul(document, pos + 1) != '>': return false
+        inc pos, 2
+        isEmptyElement = true
+        break
+      let attributeName = scanName(document, pos)
+      if attributeName.len == 0: return false
+      skipWhitespace(document, pos)
+      if charAtOrNul(document, pos) != '=': return false
+      inc pos
+      skipWhitespace(document, pos)
+      let quoteChar = charAtOrNul(document, pos)
+      if quoteChar != '"' and quoteChar != '\'': return false
+      inc pos
+      var attributeValue = ""
+      if not parseAttrValue(document, pos, quoteChar, attributeValue): return false
+      attributes[attributeName] = attributeValue
+      skipWhitespace(document, pos)
+    element.attrs = attributes
+  elif charAtOrNul(document, pos) == '/':
+    if charAtOrNul(document, pos + 1) != '>': return false
+    inc pos, 2
+    isEmptyElement = true
+  elif charAtOrNul(document, pos) == '>':
+    inc pos
+  else:
+    return false
+  true
+
 proc parseXmlFast*(document: string): XmlNode =
   ## nil: the caller has to use the stdlib parser for this document
   let documentLen = document.len
@@ -204,39 +289,7 @@ proc parseXmlFast*(document: string): XmlNode =
       openElements[^1].add newText(move pendingText)
       pendingText = ""
 
-  # prolog: white space, comments, processing instructions, doctype, then the root start tag
-  block prolog:
-    while true:
-      let currentChar = charAt(pos)
-      if currentChar in WhitespaceChars: inc pos
-      elif currentChar == '<':
-        let nextChar = charAt(pos + 1)
-        if nextChar == '?':
-          let instructionEnd = findProcessingInstructionEnd(document, pos + 2)
-          if instructionEnd < 0: return nil
-          if charAt(pos + 2) notin NameStartChars: return nil
-          pos = instructionEnd + 2
-        elif nextChar == '!':
-          if charAt(pos + 2) == '-' and charAt(pos + 3) == '-':
-            let commentEnd = findTerminator(document, '-', '-', '>', pos + 4)
-            if commentEnd < 0: return nil
-            pos = commentEnd + 3
-          elif document.continuesWith("[CDATA[", pos + 2): return nil
-          else:
-            var unclosedBrackets = 0
-            var doctypePos = pos + 2
-            while true:
-              if doctypePos >= documentLen: return nil
-              let doctypeChar = document[doctypePos]
-              if doctypeChar == '<': inc unclosedBrackets
-              elif doctypeChar == '>':
-                if unclosedBrackets <= 0: break
-                dec unclosedBrackets
-              inc doctypePos
-            pos = doctypePos + 1
-        elif nextChar == '/': return nil
-        else: break prolog
-      else: return nil
+  if not skipProlog(document, pos): return nil
 
   while true:
     let currentChar = charAt(pos)
@@ -273,17 +326,7 @@ proc parseXmlFast*(document: string): XmlNode =
           keepWhitespace = NimMajor == 2 and NimMinor < 4
         else:
           flushPendingText()
-          var unclosedBrackets = 0
-          var declarationPos = pos + 2
-          while true:
-            if declarationPos >= documentLen: return nil
-            let declarationChar = document[declarationPos]
-            if declarationChar == '<': inc unclosedBrackets
-            elif declarationChar == '>':
-              if unclosedBrackets <= 0: break
-              dec unclosedBrackets
-            inc declarationPos
-          pos = declarationPos + 1
+          if not skipDeclaration(document, pos): return nil
           keepWhitespace = false
       elif nextChar == '?':
         flushPendingText()
@@ -297,45 +340,9 @@ proc parseXmlFast*(document: string): XmlNode =
         # start tag
         if openElements.len > 0: flushPendingText()
         inc pos
-        let elementName = scanName(document, pos)
-        if elementName.len == 0: return nil
-        let element = newElement(elementName)
-        skipWhitespace(document, pos)
+        var element: XmlNode
         var isEmptyElement = false
-        if charAt(pos) in NameStartChars:
-          let attributes = newStringTable()
-          while true:
-            let tagChar = charAt(pos)
-            if tagChar == '>':
-              inc pos
-              break
-            elif tagChar == '/':
-              if charAt(pos + 1) != '>': return nil
-              inc pos, 2
-              isEmptyElement = true
-              break
-            let attributeName = scanName(document, pos)
-            if attributeName.len == 0: return nil
-            skipWhitespace(document, pos)
-            if charAt(pos) != '=': return nil
-            inc pos
-            skipWhitespace(document, pos)
-            let quoteChar = charAt(pos)
-            if quoteChar != '"' and quoteChar != '\'': return nil
-            inc pos
-            var attributeValue = ""
-            if not parseAttrValue(document, pos, quoteChar, attributeValue): return nil
-            attributes[attributeName] = attributeValue
-            skipWhitespace(document, pos)
-          element.attrs = attributes
-        elif charAt(pos) == '/':
-          if charAt(pos + 1) != '>': return nil
-          inc pos, 2
-          isEmptyElement = true
-        elif charAt(pos) == '>':
-          inc pos
-        else:
-          return nil
+        if not parseStartTag(document, pos, element, isEmptyElement): return nil
         if openElements.len > 0: openElements[^1].add element
         else: rootElement = element
         if isEmptyElement:

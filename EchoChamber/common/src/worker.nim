@@ -92,11 +92,158 @@ proc newBackend(context: FetchCtx, feeds: seq[FeedCfg], workDir: string, setting
   context.auto = newAutoBackend(cfg, hooks)
   result = context.auto
 
-proc workerBody() =
-  proc post(message: sink UiMsg) =
-    uiChan.send(message)
-    postUi(ueNewData)
+type Worker = ref object
+  settings: Settings
+  store: Store
+  states: Table[string, FeedState]
+  lastClusters: seq[ClusterInfo]
+  windowSec: int64
+  context: FetchCtx
+  policy: FetchPolicy
+  inFlight: bool
+  nextRefresh: Time
+  interval: Duration
 
+proc post(message: sink UiMsg) =
+  uiChan.send(message)
+  postUi(ueNewData)
+
+proc sendHabits(w: Worker) =
+  let now = getTime().toUnix
+  post(UiMsg(kind: umHabits, habits: computeHabits(w.store.loadReads(now - w.windowSec), w.store.loadPoints(now - w.windowSec),
+                                                   w.lastClusters, w.settings.maxAgeDays)))
+
+proc sendClusters(w: Worker) =
+  ## Re-clusters the whole window (deterministic, ~60 ms per 500 articles), persists and publishes it.
+  let now = getTime().toUnix
+  w.lastClusters = clusterDots(w.store.loadPoints(now - w.windowSec))
+  w.store.saveClusters(w.lastClusters, now)
+  post(UiMsg(kind: umClusters, clusters: w.lastClusters))
+  w.sendHabits()
+
+proc postStatus(w: Worker, notice = "") =
+  ## The status line always names the active way; a mode switch is announced in front of it, once.
+  let context = w.context
+  var text = context.backend.statusText()
+  if context.backend.mode == fmBuiltin and context.fetchStatus.len > 0: text = context.fetchStatus & " · " & text
+  if notice.len > 0: text = notice & " – " & text
+  if text != context.shownStatus or notice.len > 0:
+    context.shownStatus = text
+    post(UiMsg(kind: umStatus, text: text))
+
+proc handleCommands(w: Worker): bool =
+  ## the commands from the UI; true when it asked to quit
+  let context = w.context
+  var habitsDirty = false
+  while true:
+    let received = cmdChan.tryRecv()
+    if not received.dataAvailable: break
+    case received.msg.kind
+    of ckRefresh:
+      context.backend.refreshNow()
+      w.postStatus()
+    of ckMarkRead:
+      w.store.setRead(received.msg.id, received.msg.flag)
+      if received.msg.flag:
+        w.store.logRead(received.msg.id, getTime().toUnix)
+        habitsDirty = true
+    of ckBookmark: w.store.setBookmark(received.msg.id, received.msg.flag)
+    of ckApplyFeeds:               # the settings window saved feeds.json: hand the list to the active way, fetch now
+      var list: seq[FeedEntry]
+      for feed in loadFeeds(): list.add FeedEntry(url: feed.url, name: feed.name, enabled: feed.enabled)
+      context.backend.setFeeds(list)
+      context.backend.refreshNow()
+      w.postStatus()
+    of ckApplyDaemon:              # the FeedDaemon tab changed the way of fetching: start the link anew
+      w.settings = loadSettings()
+      context.backend = newBackend(context, loadFeeds(), dataFolder(), w.settings)
+      context.backend.start()
+      w.postStatus(context.backend.takeNotice())
+    of ckQuit: result = true
+  if result: return
+  if habitsDirty: w.sendHabits()
+
+proc finishFetch(w: Worker) =
+  ## stores what the finished fetch cycle brought
+  let (ready, results) = pollResults()
+  if not ready: return
+  let context = w.context
+  w.inFlight = false
+  let now = getTime().toUnix
+  var fresh: seq[Dot]
+  var ok, failed = 0
+  var firstError = ""
+  w.store.beginTx()
+  for received in results:
+    w.states[received.url] = received.newState
+    if not received.ok:
+      inc failed
+      if firstError.len == 0: firstError = context.names.getOrDefault(received.url, received.url) & ": " & received.error
+      continue
+    inc ok
+    for item in received.items:
+      if item.link.len == 0 or item.title.len == 0: continue
+      let dot = toPoint(item, now)
+      if w.store.insertArticle(dot, item.body, now): fresh.add dot
+  w.store.commitTx()
+  saveFeedStates(w.states, dataFile("feedstate.json"))
+  context.fetchStatus = $ok & " feeds ok"
+  if failed > 0: context.fetchStatus.add ", " & $failed & " failed (" & firstError & ")"
+  context.fetchStatus.add ", " & $fresh.len & " new"
+  if fresh.len > 0:
+    post(UiMsg(kind: umPoints, replace: false, points: fresh))
+    w.sendClusters()
+  w.postStatus()
+  w.nextRefresh = getTime() + w.interval
+
+proc takeFromDaemon(w: Worker) =
+  ## the feeddaemon: new articles are already in the DB, read them, then acknowledge exactly that far
+  let context = w.context
+  let polled = context.backend.pollForNew()
+  if context.backend.mode == fmDaemon and inboxMode(context.auto):
+    # articles delivered with the call: an external daemon (HTTP), or the Linux daemon, which has no database to share
+    if polled.newData:
+      let now = getTime().toUnix
+      var fresh: seq[Dot]
+      w.store.beginTx()
+      for article in context.auto.takeRemoteArticles():
+        if article.url.len == 0 or article.title.len == 0: continue
+        let dot = toPoint(article, now)
+        if w.store.insertArticle(dot, article.content, now): fresh.add dot
+      w.store.commitTx()
+      if fresh.len > 0:
+        post(UiMsg(kind: umPoints, replace: false, points: fresh))
+        w.sendClusters()
+      context.backend.acknowledge(polled.upTo)
+  elif polled.newData or (polled.modeChanged and context.backend.mode == fmDaemon):
+    post(UiMsg(kind: umPoints, replace: true, points: w.store.loadPoints(getTime().toUnix - w.windowSec)))
+    w.sendClusters()
+    if polled.newData: context.backend.acknowledge(polled.upTo)
+  w.postStatus(if polled.modeChanged: context.backend.takeNotice() else: "")
+
+proc startFetchCycle(w: Worker) =
+  ## builtin mode only
+  let context = w.context
+  if not (context.ownFetching and not w.inFlight and (context.refreshWanted or getTime() >= w.nextRefresh)): return
+  w.policy.bypassSchedule = context.refreshWanted
+  w.policy.bypassDisabled = context.refreshWanted
+  var seen = initHashSet[string]()
+  for key in w.store.knownKeys(): seen.incl key
+  if fetchAllAsync(context.urls, w.states, seen, w.policy, notifyWake, 0):
+    w.inFlight = true
+    context.refreshWanted = false
+    context.fetchStatus = "Fetching " & $context.urls.len & " feeds…"
+    w.postStatus()
+
+proc sleepUntilSomethingHappens(w: Worker) =
+  let context = w.context
+  var waitMs = context.backend.waitMs()
+  if not w.inFlight and context.ownFetching:
+    let left = (w.nextRefresh - getTime()).inMilliseconds
+    waitMs = min(waitMs, int(max(1000'i64, min(left, 3_600_000'i64))))
+  if workerSleep(waitMs, backendPush(context.backend)): context.backend.pollSoon()   # a push from the daemon: ask right away
+
+proc workerBody() =
   var settings: Settings
   var feeds: seq[FeedCfg]
   var store: Store
@@ -112,154 +259,24 @@ proc workerBody() =
 
   let nowT = getTime().toUnix
   store.pruneOlderThan(nowT - PruneAfterDays * 86400)
-  let windowSec = int64(settings.maxAgeDays) * 86400
-
-  var lastClusters: seq[ClusterInfo]
-
-  proc sendHabits() =
-    let now = getTime().toUnix
-    post(UiMsg(kind: umHabits, habits: computeHabits(store.loadReads(now - windowSec), store.loadPoints(now - windowSec),
-                                                     lastClusters, settings.maxAgeDays)))
-
-  proc sendClusters() =
-    ## Re-clusters the whole window (deterministic, ~60 ms per 500 articles), persists and publishes it.
-    let now = getTime().toUnix
-    lastClusters = clusterDots(store.loadPoints(now - windowSec))
-    store.saveClusters(lastClusters, now)
-    post(UiMsg(kind: umClusters, clusters: lastClusters))
-    sendHabits()
-
-  post(UiMsg(kind: umPoints, replace: true, points: store.loadPoints(nowT - windowSec)))
-  sendClusters()
-
-  let context = FetchCtx(refreshWanted: true, names: initTable[string, string]())
-  var policy = FetchPolicy(timeoutSec: 15, maxItemsPerFeed: 60, maxAgeSeconds: settings.maxAgeDays * 86400,
-                           bypassSchedule: true, notFoundThreshold: 8, baseIntervalSec: settings.refreshMinutes * 60,
-                           userAgent: UserAgent, maxWorkers: 6)
-  var inFlight = false
-  var nextRefresh = getTime()
-  let interval = initDuration(minutes = settings.refreshMinutes)
-  context.backend = newBackend(context, feeds, dataFolder(), settings)
-
-  proc postStatus(notice = "") =
-    ## The status line always names the active way; a mode switch is announced in front of it, once.
-    var text = context.backend.statusText()
-    if context.backend.mode == fmBuiltin and context.fetchStatus.len > 0: text = context.fetchStatus & " · " & text
-    if notice.len > 0: text = notice & " – " & text
-    if text != context.shownStatus or notice.len > 0:
-      context.shownStatus = text
-      post(UiMsg(kind: umStatus, text: text))
-
+  let w = Worker(settings: settings, store: store, states: states, windowSec: int64(settings.maxAgeDays) * 86400,
+                 context: FetchCtx(refreshWanted: true, names: initTable[string, string]()),
+                 policy: FetchPolicy(timeoutSec: 15, maxItemsPerFeed: 60, maxAgeSeconds: settings.maxAgeDays * 86400,
+                                     bypassSchedule: true, notFoundThreshold: 8, baseIntervalSec: settings.refreshMinutes * 60,
+                                     userAgent: UserAgent, maxWorkers: 6),
+                 nextRefresh: getTime(), interval: initDuration(minutes = settings.refreshMinutes))
+  post(UiMsg(kind: umPoints, replace: true, points: store.loadPoints(nowT - w.windowSec)))
+  w.sendClusters()
+  w.context.backend = newBackend(w.context, feeds, dataFolder(), settings)
   # runs after the first points are on screen: the daemon probe may block for a moment
-  context.backend.start()
-  postStatus(context.backend.takeNotice())
-
+  w.context.backend.start()
+  w.postStatus(w.context.backend.takeNotice())
   while true:
-    # --- commands from the UI
-    var quit = false
-    var habitsDirty = false
-    while true:
-      let received = cmdChan.tryRecv()
-      if not received.dataAvailable: break
-      case received.msg.kind
-      of ckRefresh:
-        context.backend.refreshNow()
-        postStatus()
-      of ckMarkRead:
-        store.setRead(received.msg.id, received.msg.flag)
-        if received.msg.flag:
-          store.logRead(received.msg.id, getTime().toUnix)
-          habitsDirty = true
-      of ckBookmark: store.setBookmark(received.msg.id, received.msg.flag)
-      of ckApplyFeeds:               # the settings window saved feeds.json: hand the list to the active way, fetch now
-        var list: seq[FeedEntry]
-        for feed in loadFeeds(): list.add FeedEntry(url: feed.url, name: feed.name, enabled: feed.enabled)
-        context.backend.setFeeds(list)
-        context.backend.refreshNow()
-        postStatus()
-      of ckApplyDaemon:              # the FeedDaemon tab changed the way of fetching: start the link anew
-        settings = loadSettings()
-        context.backend = newBackend(context, loadFeeds(), dataFolder(), settings)
-        context.backend.start()
-        postStatus(context.backend.takeNotice())
-      of ckQuit: quit = true
-    if quit: break
-    if habitsDirty: sendHabits()
-
-    # --- finished fetch
-    if inFlight:
-      let (ready, results) = pollResults()
-      if ready:
-        inFlight = false
-        let now = getTime().toUnix
-        var fresh: seq[Dot]
-        var ok, failed = 0
-        var firstError = ""
-        store.beginTx()
-        for received in results:
-          states[received.url] = received.newState
-          if not received.ok:
-            inc failed
-            if firstError.len == 0: firstError = context.names.getOrDefault(received.url, received.url) & ": " & received.error
-            continue
-          inc ok
-          for item in received.items:
-            if item.link.len == 0 or item.title.len == 0: continue
-            let dot = toPoint(item, now)
-            if store.insertArticle(dot, item.body, now): fresh.add dot
-        store.commitTx()
-        saveFeedStates(states, dataFile("feedstate.json"))
-        context.fetchStatus = $ok & " feeds ok"
-        if failed > 0: context.fetchStatus.add ", " & $failed & " failed (" & firstError & ")"
-        context.fetchStatus.add ", " & $fresh.len & " new"
-        if fresh.len > 0:
-          post(UiMsg(kind: umPoints, replace: false, points: fresh))
-          sendClusters()
-        postStatus()
-        nextRefresh = getTime() + interval
-
-    # --- the feeddaemon: new articles are already in the DB, read them, then acknowledge exactly that far
-    let polled = context.backend.pollForNew()
-    if context.backend.mode == fmDaemon and inboxMode(context.auto):
-      # articles delivered with the call: an external daemon (HTTP), or the Linux daemon, which has no database to share
-      if polled.newData:
-        let now = getTime().toUnix
-        var fresh: seq[Dot]
-        store.beginTx()
-        for article in context.auto.takeRemoteArticles():
-          if article.url.len == 0 or article.title.len == 0: continue
-          let dot = toPoint(article, now)
-          if store.insertArticle(dot, article.content, now): fresh.add dot
-        store.commitTx()
-        if fresh.len > 0:
-          post(UiMsg(kind: umPoints, replace: false, points: fresh))
-          sendClusters()
-        context.backend.acknowledge(polled.upTo)
-    elif polled.newData or (polled.modeChanged and context.backend.mode == fmDaemon):
-      post(UiMsg(kind: umPoints, replace: true, points: store.loadPoints(getTime().toUnix - windowSec)))
-      sendClusters()
-      if polled.newData: context.backend.acknowledge(polled.upTo)
-    postStatus(if polled.modeChanged: context.backend.takeNotice() else: "")
-
-    # --- start a fetch cycle (builtin mode only)
-    if context.ownFetching and not inFlight and (context.refreshWanted or getTime() >= nextRefresh):
-      policy.bypassSchedule = context.refreshWanted
-      policy.bypassDisabled = context.refreshWanted
-      var seen = initHashSet[string]()
-      for key in store.knownKeys(): seen.incl key
-      if fetchAllAsync(context.urls, states, seen, policy, notifyWake, 0):
-        inFlight = true
-        context.refreshWanted = false
-        context.fetchStatus = "Fetching " & $context.urls.len & " feeds…"
-        postStatus()
-
-    # --- sleep until something happens
-    var waitMs = context.backend.waitMs()
-    if not inFlight and context.ownFetching:
-      let left = (nextRefresh - getTime()).inMilliseconds
-      waitMs = min(waitMs, int(max(1000'i64, min(left, 3_600_000'i64))))
-    if workerSleep(waitMs, backendPush(context.backend)): context.backend.pollSoon()   # a push from the daemon: ask right away
-
+    if w.handleCommands(): break
+    if w.inFlight: w.finishFetch()
+    w.takeFromDaemon()
+    w.startFetchCycle()
+    w.sleepUntilSomethingHappens()
   store.close()
 
 proc workerMain() {.thread.} =

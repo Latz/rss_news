@@ -548,23 +548,24 @@ proc riseOf*(heat, base: float32): float32 =
   ## little to tell). RiseSmooth keeps an entity that was never seen before from rising without bound.
   if heat < RiseMinHeat: 0'f32 else: (heat + RiseSmooth) / (base / float32((RiseDays - 2) div 2) + RiseSmooth)
 
-proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi = false, withAuthors = false): Snapshot =
-  ## The strongest `maxNodes` entities with the edges between them, weights decayed to `now`.
-  ## Entities mentioned fewer than `minMentions` times and edges below PruneTheta are left out.
-  ## useAi: the stored AI verdicts apply - entities judged invalid vanish, types are corrected, the importance
-  ## weighs into the ranking and plain co-occurrence edges take the relation the AI found.
-  ## withAuthors: the people of the bylines are in it, too (else they take neither a slot nor a part in the layout).
-  result.asOf = now
-  result.totalEntities = s.count("SELECT COUNT(*) FROM entities WHERE entity_type <> 'AUTHOR'")
-  result.articles = s.count("SELECT COUNT(*) FROM em_processed")
+proc rowidEnd(s: Store, fn: string): int64 =
+  ## MIN / MAX of the rowid are answered from the b-tree's ends (a COUNT(*) would walk all rows: 100+ ms at a million)
+  let st = s.db.prepare("SELECT COALESCE(" & fn & "(rowid), 0) FROM entity_edges")
+  if st.step(): result = st.colInt(0)
+  finalize(st)
+
+proc slotFor(cache: EdgeCache, id: int64): int32 =
+  result = cache.slotOf.getOrDefault(id, -1)
+  if result < 0:
+    result = int32(cache.slotOf.len)
+    cache.slotOf[id] = result
+
+proc updateEdgeCache(s: Store, now: int64): int64 =
+  ## Brings the cached pair table up to `now`: a full rescan when it is stale, else decay plus the new rows.
+  ## Returns the highest edge rowid.
   let cache = s.edges
-  proc rowidEnd(fn: string): int64 =
-    ## MIN / MAX of the rowid are answered from the b-tree's ends (a COUNT(*) would walk all rows: 100+ ms at a million)
-    let st = s.db.prepare("SELECT COALESCE(" & fn & "(rowid), 0) FROM entity_edges")
-    if st.step(): result = st.colInt(0)
-    finalize(st)
-  let maxRow = rowidEnd("MAX")
-  let minRow = rowidEnd("MIN")
+  let maxRow = rowidEnd(s, "MAX")
+  let minRow = rowidEnd(s, "MIN")
   if cache.fullAt == 0 or now - cache.fullAt >= FullRescanSec or maxRow < cache.lastRow or minRow != cache.minRow:
     cache.minRow = minRow
     cache.pairIdx.clear()
@@ -580,12 +581,6 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
         acc.kindW[k] *= f
         acc.fwd[k] *= f
   cache.at = now
-  proc slot(id: int64): int32 =
-    result = cache.slotOf.getOrDefault(id, -1)
-    if result < 0:
-      result = int32(cache.slotOf.len)
-      cache.slotOf[id] = result
-  let heatFrom = now - 48 * 3600
   let recentFrom = now - RiseDays * 86400
   if maxRow > cache.lastRow:
     let st = s.db.prepare("SELECT source_id, target_id, relation_type, weight, last_updated FROM entity_edges " &
@@ -609,17 +604,22 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
       if pi < 0:
         pi = int32(cache.pairs.len)
         cache.pairIdx[key] = pi
-        cache.pairs.add PairAcc(lo: lo, hi: hi, a: slot(lo), b: slot(hi), first: ts)
+        cache.pairs.add PairAcc(lo: lo, hi: hi, a: cache.slotFor(lo), b: cache.slotFor(hi), first: ts)
       let acc = addr cache.pairs[pi]
       acc.w += w
       acc.first = min(acc.first, ts)
       acc.kindW[kind] += w
       if src == lo: acc.fwd[kind] += w
-      if ts >= recentFrom: cache.recent.add RecentRow(ts: ts, a: slot(src), b: slot(dst), w: raw)
+      if ts >= recentFrom: cache.recent.add RecentRow(ts: ts, a: cache.slotFor(src), b: cache.slotFor(dst), w: raw)
     finalize(st)
     cache.lastRow = maxRow
 
+  maxRow
+
+proc heatAndBase(cache: EdgeCache, now: int64): tuple[heat, base: seq[float32]] =
   let nSlots = cache.slotOf.len
+  let heatFrom = now - 48 * 3600
+  let recentFrom = now - RiseDays * 86400
   # heat: the raw weight of the rows of the last 48 hours; base: the same for the 14 days before them (the rise
   # compares the two); rows that have left the window are dropped here
   var heat = newSeq[float32](nSlots)
@@ -637,26 +637,29 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
       base[r.b] += r.w
   cache.recent.setLen(kept)
 
+  (heat, base)
+
+proc loadVerdicts(s: Store): tuple[verdict: Table[int64, EntRating], relVerdict: Table[int64, RelRating]] =
+  ## the stored AI verdicts on entities and on relations
   var verdict = initTable[int64, EntRating]()
   var relVerdict = initTable[int64, RelRating]()
-  if useAi:
-    let av = s.db.prepare("SELECT entity_id, valid, kind, importance FROM em_ai")
-    while av.step():
-      verdict[av.colInt(0)] = EntRating(id: av.colInt(0), valid: av.colInt(1) != 0, kind: av.colText(2),
-                                        importance: float32(av.colFloat(3)))
-    finalize(av)
-    let ar = s.db.prepare("SELECT lo, hi, relation_type, dir FROM em_ai_rel")
-    while ar.step():
-      relVerdict[(ar.colInt(0) shl 32) or ar.colInt(1)] =
-        RelRating(lo: ar.colInt(0), hi: ar.colInt(1), kind: parseRel(ar.colText(2)), dir: int8(ar.colInt(3)))
-    finalize(ar)
+  let av = s.db.prepare("SELECT entity_id, valid, kind, importance FROM em_ai")
+  while av.step():
+    verdict[av.colInt(0)] = EntRating(id: av.colInt(0), valid: av.colInt(1) != 0, kind: av.colText(2),
+                                      importance: float32(av.colFloat(3)))
+  finalize(av)
+  let ar = s.db.prepare("SELECT lo, hi, relation_type, dir FROM em_ai_rel")
+  while ar.step():
+    relVerdict[(ar.colInt(0) shl 32) or ar.colInt(1)] =
+      RelRating(lo: ar.colInt(0), hi: ar.colInt(1), kind: parseRel(ar.colText(2)), dir: int8(ar.colInt(3)))
+  finalize(ar)
+  (verdict, relVerdict)
 
-  # entities that have relations and qualify, by slot; their names are not read here (25k strings per snapshot),
-  # only the nodes that make the cut get one, see below
-  let bl = s.blocked()
-  result.blockedIds = bl.ids
-  result.blockedNames = bl.names
-  let hidden = toHashSet(bl.ids)
+proc loadNodeInfo(s: Store, cache: EdgeCache, heat, base: seq[float32], hidden: HashSet[int64],
+                  verdict: Table[int64, EntRating], minMentions: int, withAuthors: bool): tuple[info: seq[NodeInfo], ok: seq[bool]] =
+  ## entities that have relations and qualify, by slot; their names are not read here (25k strings per snapshot),
+  ## only the nodes that make the cut get one
+  let nSlots = cache.slotOf.len
   var info = newSeq[NodeInfo](nSlots)
   var ok = newSeq[bool](nSlots)
   let q = s.db.prepare("SELECT id, entity_type, first_seen, last_seen, mention_count FROM entities WHERE mention_count >= ?1")
@@ -680,7 +683,47 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
     info[sl] = n
     ok[sl] = true
   finalize(q)
+  (info, ok)
 
+proc dominantRelation(acc: PairAcc, relVerdict: Table[int64, RelRating]): tuple[kind: RelKind, dir: int8] =
+  ## a verb relation as soon as there is a real one, else plain co-occurrence; the AI's verdict refines a co-occurrence
+  var kind = rkCo
+  var best = 0.99'f32
+  for k in [rkAcq, rkCrit, rkCoop]:
+    if acc.kindW[k] > best:
+      best = acc.kindW[k]
+      kind = k
+  if kind == rkCo and acc.kindW[rkWrote] > acc.kindW[rkCo]: kind = rkWrote   # a byline pair (it has no other rows)
+  var dir = 0'i8
+  if kind != rkCo:
+    dir = if acc.fwd[kind] * 2 >= acc.kindW[kind]: 1'i8 else: 2'i8
+  if kind == rkCo and relVerdict.len > 0:
+    let key = (acc.lo shl 32) or acc.hi
+    if key in relVerdict and relVerdict[key].kind != rkCo:
+      kind = relVerdict[key].kind                  # the lo -> hi direction is a -> b (a is the smaller id)
+      dir = relVerdict[key].dir
+  (kind, dir)
+
+proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi = false, withAuthors = false): Snapshot =
+  ## The strongest `maxNodes` entities with the edges between them, weights decayed to `now`.
+  ## Entities mentioned fewer than `minMentions` times and edges below PruneTheta are left out.
+  ## useAi: the stored AI verdicts apply - entities judged invalid vanish, types are corrected, the importance
+  ## weighs into the ranking and plain co-occurrence edges take the relation the AI found.
+  ## withAuthors: the people of the bylines are in it, too (else they take neither a slot nor a part in the layout).
+  result.asOf = now
+  result.totalEntities = s.count("SELECT COUNT(*) FROM entities WHERE entity_type <> 'AUTHOR'")
+  result.articles = s.count("SELECT COUNT(*) FROM em_processed")
+  let cache = s.edges
+  discard updateEdgeCache(s, now)
+  let nSlots = cache.slotOf.len
+  let (heat, base) = heatAndBase(cache, now)
+  var verdict = initTable[int64, EntRating]()
+  var relVerdict = initTable[int64, RelRating]()
+  if useAi: (verdict, relVerdict) = loadVerdicts(s)
+  let bl = s.blocked()
+  result.blockedIds = bl.ids
+  result.blockedNames = bl.names
+  let (info, ok) = loadNodeInfo(s, cache, heat, base, toHashSet(bl.ids), verdict, minMentions, withAuthors)
   var strength = newSeq[float32](nSlots)
   var has = newSeq[bool](nSlots)
   for acc in cache.pairs:
@@ -722,22 +765,7 @@ proc loadSnapshot*(s: Store, now: int64, maxNodes = 1500, minMentions = 2, useAi
     let ia = index[acc.a]
     let ib = index[acc.b]
     if ia < 0 or ib < 0: continue
-    # the dominant relation: a verb relation as soon as there is a real one, else plain co-occurrence
-    var kind = rkCo
-    var best = 0.99'f32
-    for k in [rkAcq, rkCrit, rkCoop]:
-      if acc.kindW[k] > best:
-        best = acc.kindW[k]
-        kind = k
-    if kind == rkCo and acc.kindW[rkWrote] > acc.kindW[rkCo]: kind = rkWrote   # a byline pair (it has no other rows)
-    var dir = 0'i8
-    if kind != rkCo:
-      dir = if acc.fwd[kind] * 2 >= acc.kindW[kind]: 1'i8 else: 2'i8
-    if kind == rkCo and relVerdict.len > 0:
-      let key = (acc.lo shl 32) or acc.hi
-      if key in relVerdict and relVerdict[key].kind != rkCo:
-        kind = relVerdict[key].kind                  # the lo -> hi direction is a -> b (a is the smaller id)
-        dir = relVerdict[key].dir
+    let (kind, dir) = dominantRelation(acc, relVerdict)
     result.edges.add EdgeInfo(a: ia, b: ib, w: acc.w, kind: kind, dir: dir, first: acc.first)
   # the order is that of the pairs' first appearance (rowid order): the same for a cached and a rebuilt cache
   (result.adjStart, result.adjEdge, result.adjOther) = buildAdjacency(result.nodes.len, result.edges)

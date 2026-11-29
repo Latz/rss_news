@@ -111,17 +111,19 @@ proc checkFeedUrl*(request: JsonNode, appId: string, remote: bool): tuple[url, e
     if sub.url == url: return (url, "")
   ("", "not a subscribed feed")  # callers answer it with code not_found
 
-proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
-  ## remote = the caller came over the network: it may only act as its own app and not change daemon config.
-  if request.kind != JObject: return fail("request must be a JSON object")
-  let action = request{"action"}.getStr()
-  var appId = appId
-  if remote and appId == MonitorAppId:  # monitor token: picks the app per request, read + refresh only
-    if action notin ["ping", "get_config", "status", "list_feeds", "refresh", "check_feed"]:
-      return fail(action & " is not allowed with a monitor token", "forbidden")
-    if action == "status": return %*{"ok": true, "apps": statusJson(request{"app_id"}.getStr())}
-    appId = request{"app_id"}.getStr()
-  if action notin KnownActions: return fail("unknown action", "unknown_action")
+proc parseSpecs(feeds: JsonNode, specs: var seq[SubSpec]): JsonNode =
+  ## the valid entries of a feeds array; nil, or the error reply when one has a bad interval or there are too many
+  for feedEntry in feeds:
+    var spec: SubSpec
+    if specFromJson(feedEntry, spec):
+      let intervalError = badFeedInterval(spec)
+      if intervalError.len > 0: return fail(intervalError)
+      specs.add spec
+  if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
+  nil
+
+proc handleAdmin(request: JsonNode, action, appId: string, remote: bool): JsonNode =
+  ## the actions that need no registered app (config, tokens, pairing, status); nil = not one of them
   case action
   of "": return fail("missing action")
   of "ping": return %*{"ok": true, "service": ServiceName, "api": ApiVersion, "version": DaemonVersion,
@@ -168,37 +170,36 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     except ValueError as error: return fail(error.msg)
   of "status": return %*{"ok": true, "apps": statusJson(if remote: appId else: request{"app_id"}.getStr())}
   else: discard
-  if appId.len == 0: return fail("app_id required")
-  if action == "register":
-    if not validAppId(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
-    # no interval from the client: the daemon decides (the one the app has, else the default)
-    let intervalMinutes = if request.hasKey("interval_minutes"): request["interval_minutes"].getInt(0)
-                          elif appInterval(appId) > 0: appInterval(appId)
-                          else: DefaultInterval
-    if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
-      return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
-    let maxIntervalMinutes = if request.hasKey("max_interval_minutes"): request["max_interval_minutes"].getInt(0)
-                             else: appMaxInterval(appId)
-    if maxIntervalMinutes < 0 or maxIntervalMinutes > MaxMaxInterval:
-      return fail("max_interval_minutes must be 0 (default, 1 day) or at most " & $MaxMaxInterval)
-    registerApp(appId, intervalMinutes, maxIntervalMinutes)
-    storeEnsureApp(appId)
-    if kindOf(request{"feeds"}) == JArray:
-      var specs: seq[SubSpec]
-      for feedEntry in request["feeds"]:
-        var spec: SubSpec
-        if specFromJson(feedEntry, spec):
-          let intervalError = badFeedInterval(spec)
-          if intervalError.len > 0: return fail(intervalError)
-          specs.add spec
-      if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
-      discard storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
-      signalWake()
-      bumpData()   # the store may already hold articles of these feeds: tell the push streams
-    logLine("registered " & appId & " (every " & $intervalMinutes & " min, " & $storeSubCount(appId) & " feed(s))")
-    let cursor = storeCursor(appId)
-    return %*{"ok": true, "app_id": appId, "interval_minutes": intervalMinutes, "max_interval_minutes": maxIntervalMinutes, "feeds": storeSubCount(appId),
-              "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked}
+  nil
+
+proc handleRegister(request: JsonNode, appId: string): JsonNode =
+  if not validAppId(appId): return fail("app_id must be 1-32 chars of a-z, 0-9, _ or -, starting with a letter")
+  # no interval from the client: the daemon decides (the one the app has, else the default)
+  let intervalMinutes = if request.hasKey("interval_minutes"): request["interval_minutes"].getInt(0)
+                        elif appInterval(appId) > 0: appInterval(appId)
+                        else: DefaultInterval
+  if intervalMinutes < MinInterval or intervalMinutes > MaxInterval:
+    return fail("interval_minutes must be " & $MinInterval & ".." & $MaxInterval)
+  let maxIntervalMinutes = if request.hasKey("max_interval_minutes"): request["max_interval_minutes"].getInt(0)
+                           else: appMaxInterval(appId)
+  if maxIntervalMinutes < 0 or maxIntervalMinutes > MaxMaxInterval:
+    return fail("max_interval_minutes must be 0 (default, 1 day) or at most " & $MaxMaxInterval)
+  registerApp(appId, intervalMinutes, maxIntervalMinutes)
+  storeEnsureApp(appId)
+  if kindOf(request{"feeds"}) == JArray:
+    var specs: seq[SubSpec]
+    let specError = parseSpecs(request["feeds"], specs)
+    if specError != nil: return specError
+    discard storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
+    signalWake()
+    bumpData()   # the store may already hold articles of these feeds: tell the push streams
+  logLine("registered " & appId & " (every " & $intervalMinutes & " min, " & $storeSubCount(appId) & " feed(s))")
+  let cursor = storeCursor(appId)
+  return %*{"ok": true, "app_id": appId, "interval_minutes": intervalMinutes, "max_interval_minutes": maxIntervalMinutes, "feeds": storeSubCount(appId),
+            "delivered_up_to": cursor.delivered, "acked_up_to": cursor.acked}
+
+proc handleAppAction(request: JsonNode, action, appId: string, remote: bool): JsonNode =
+  ## the actions of a registered app
   let intervalMinutes = appInterval(appId)
   if intervalMinutes < 0: return fail("unknown app_id (register first)", "not_found")
   let maxIntervalMinutes = appMaxInterval(appId)
@@ -227,13 +228,8 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
   of "set_feeds":
     if kindOf(request{"feeds"}) != JArray: return fail("feeds must be an array")
     var specs: seq[SubSpec]
-    for feedEntry in request["feeds"]:
-      var spec: SubSpec
-      if specFromJson(feedEntry, spec):
-        let intervalError = badFeedInterval(spec)
-        if intervalError.len > 0: return fail(intervalError)
-        specs.add spec
-    if specs.len > MaxFeedsPerApp: return fail("at most " & $MaxFeedsPerApp & " feeds per app", "limit_exceeded")
+    let specError = parseSpecs(request["feeds"], specs)
+    if specError != nil: return specError
     let changes = storeSetSubs(appId, specs, intervalMinutes, maxIntervalMinutes)
     logLine(appId & ": set_feeds +" & $changes.added & " -" & $changes.removed & ", now " & $specs.len)
     signalWake()
@@ -259,3 +255,20 @@ proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
     signalWake()
     %*{"ok": true}
   else: fail("unknown action", "unknown_action")
+
+proc handle*(request: JsonNode, appId: string, remote: bool): JsonNode =
+  ## remote = the caller came over the network: it may only act as its own app and not change daemon config.
+  if request.kind != JObject: return fail("request must be a JSON object")
+  let action = request{"action"}.getStr()
+  var appId = appId
+  if remote and appId == MonitorAppId:  # monitor token: picks the app per request, read + refresh only
+    if action notin ["ping", "get_config", "status", "list_feeds", "refresh", "check_feed"]:
+      return fail(action & " is not allowed with a monitor token", "forbidden")
+    if action == "status": return %*{"ok": true, "apps": statusJson(request{"app_id"}.getStr())}
+    appId = request{"app_id"}.getStr()
+  if action notin KnownActions: return fail("unknown action", "unknown_action")
+  let admin = handleAdmin(request, action, appId, remote)
+  if admin != nil: return admin
+  if appId.len == 0: return fail("app_id required")
+  if action == "register": return handleRegister(request, appId)
+  handleAppAction(request, action, appId, remote)

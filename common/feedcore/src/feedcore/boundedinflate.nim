@@ -109,6 +109,66 @@ proc decodeSymbol(bitReader: var BitStreamReader, h: Huffman): uint16 {.inline.}
 template failTooBig() =
   raise newException(ZippyError, "Decompressed data exceeds the size limit")
 
+proc readDynamicCodes(b: var BitStreamReader, literalsHuffman, distancesHuffman: var Huffman) =
+  ## the code length tables of a dynamic-Huffman block (RFC 1951, 3.2.7)
+  let
+    hlit = b.readBits(5).int + 257
+    hdist = b.readBits(5).int + 1
+    hclen = b.readBits(4).int + 4
+
+  if hlit > maxLitLenCodes:
+    failUncompress()
+
+  if hdist > maxDistanceCodes:
+    failUncompress()
+
+  var clcls: array[19, uint8]
+  for i in 0 ..< hclen:
+    clcls[clclOrder[i]] = b.readBits(3).uint8
+
+  let clclsHuffman = initHuffman(clcls)
+
+  # From RFC 1951, all code lengths form a single sequence of HLIT + HDIST
+  # This means the max unpacked length is 31 + 31 + 257 + 1 = 320
+
+  var
+    unpacked: array[320, uint8]
+    i: int
+  while i != hlit + hdist:
+    if b.bitsBuffered < 15:
+      b.fillBitBuffer()
+    let symbol = decodeSymbol(b, clclsHuffman)
+    if b.bitsBuffered < 0:
+      failEndOfBuffer()
+    if symbol <= 15:
+      unpacked[i] = symbol.uint8
+      inc i
+    elif symbol == 16:
+      if i == 0:
+        failUncompress()
+      let
+        prev = unpacked[i - 1]
+        repeatCount = b.readBits(2).int + 3
+      if i + repeatCount > unpacked.len:
+        failUncompress()
+      for _ in 0 ..< repeatCount:
+        unpacked[i] = prev
+        inc i
+    elif symbol == 17:
+      let repeatZeroCount = b.readBits(3).int + 3
+      i += repeatZeroCount
+    elif symbol == 18:
+      let repeatZeroCount = b.readBits(7).int + 11
+      i += repeatZeroCount
+    else:
+      raise newException(ZippyError, "Invalid symbol")
+
+    if i > hlit + hdist:
+      failUncompress()
+
+  literalsHuffman = initHuffman(unpacked.toOpenArray(0, hlit - 1))
+  distancesHuffman = initHuffman(unpacked.toOpenArray(hlit, hlit + hdist - 1))
+
 proc inflateBlock(
   dst: var string,
   b: var BitStreamReader,
@@ -121,63 +181,7 @@ proc inflateBlock(
     literalsHuffman = initHuffman(fixedLitLenCodeLengths)
     distancesHuffman = initHuffman(fixedDistanceCodeLengths)
   else:
-    let
-      hlit = b.readBits(5).int + 257
-      hdist = b.readBits(5).int + 1
-      hclen = b.readBits(4).int + 4
-
-    if hlit > maxLitLenCodes:
-      failUncompress()
-
-    if hdist > maxDistanceCodes:
-      failUncompress()
-
-    var clcls: array[19, uint8]
-    for i in 0 ..< hclen:
-      clcls[clclOrder[i]] = b.readBits(3).uint8
-
-    let clclsHuffman = initHuffman(clcls)
-
-    # From RFC 1951, all code lengths form a single sequence of HLIT + HDIST
-    # This means the max unpacked length is 31 + 31 + 257 + 1 = 320
-
-    var
-      unpacked: array[320, uint8]
-      i: int
-    while i != hlit + hdist:
-      if b.bitsBuffered < 15:
-        b.fillBitBuffer()
-      let symbol = decodeSymbol(b, clclsHuffman)
-      if b.bitsBuffered < 0:
-        failEndOfBuffer()
-      if symbol <= 15:
-        unpacked[i] = symbol.uint8
-        inc i
-      elif symbol == 16:
-        if i == 0:
-          failUncompress()
-        let
-          prev = unpacked[i - 1]
-          repeatCount = b.readBits(2).int + 3
-        if i + repeatCount > unpacked.len:
-          failUncompress()
-        for _ in 0 ..< repeatCount:
-          unpacked[i] = prev
-          inc i
-      elif symbol == 17:
-        let repeatZeroCount = b.readBits(3).int + 3
-        i += repeatZeroCount
-      elif symbol == 18:
-        let repeatZeroCount = b.readBits(7).int + 11
-        i += repeatZeroCount
-      else:
-        raise newException(ZippyError, "Invalid symbol")
-
-      if i > hlit + hdist:
-        failUncompress()
-
-    literalsHuffman = initHuffman(unpacked.toOpenArray(0, hlit - 1))
-    distancesHuffman = initHuffman(unpacked.toOpenArray(hlit, hlit + hdist - 1))
+    b.readDynamicCodes(literalsHuffman, distancesHuffman)
 
   while true:
     when defined(arm64) and defined(macosx):

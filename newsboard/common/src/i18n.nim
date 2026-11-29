@@ -37,103 +37,108 @@ var
 
 # -- gettext plural expressions ---------------------------------------------------------------------------
 
+type PluralParser = object
+  expr: string
+  pos, n: int
+
+proc skip(p: var PluralParser) =
+  while p.pos < p.expr.len and p.expr[p.pos] in {' ', '\t'}: inc p.pos
+proc ternary(p: var PluralParser): int {.gcsafe.}
+proc primary(p: var PluralParser): int =
+  skip(p)
+  if p.pos >= p.expr.len: raise newException(ValueError, "end")
+  if p.expr[p.pos] == '(':
+    inc p.pos
+    result = ternary(p)
+    skip(p)
+    if p.pos < p.expr.len and p.expr[p.pos] == ')': inc p.pos
+  elif p.expr[p.pos] == 'n':
+    inc p.pos; result = p.n
+  elif p.expr[p.pos].isDigit:
+    while p.pos < p.expr.len and p.expr[p.pos].isDigit:
+      result = result * 10 + (ord(p.expr[p.pos]) - ord('0')); inc p.pos
+  elif p.expr[p.pos] == '!':
+    inc p.pos; result = if primary(p) == 0: 1 else: 0
+  else: raise newException(ValueError, "unexpected " & p.expr[p.pos])
+proc multiplicative(p: var PluralParser): int =
+  result = primary(p)
+  while true:
+    skip(p)
+    if p.pos < p.expr.len and p.expr[p.pos] in {'%', '*', '/'}:
+      let operator = p.expr[p.pos]; inc p.pos
+      let right = primary(p)
+      case operator
+      of '%': result = (if right == 0: 0 else: result mod right)
+      of '*': result = result * right
+      else: result = (if right == 0: 0 else: result div right)
+    else: break
+proc additive(p: var PluralParser): int =
+  result = multiplicative(p)
+  while true:
+    skip(p)
+    if p.pos < p.expr.len and p.expr[p.pos] in {'+', '-'}:
+      let operator = p.expr[p.pos]; inc p.pos
+      let right = multiplicative(p)
+      result = if operator == '+': result + right else: result - right
+    else: break
+proc relational(p: var PluralParser): int =
+  result = additive(p)
+  while true:
+    skip(p)
+    if p.pos < p.expr.len and p.expr[p.pos] in {'<', '>'}:
+      let operator = p.expr[p.pos]; inc p.pos
+      let orEqual = p.pos < p.expr.len and p.expr[p.pos] == '='
+      if orEqual: inc p.pos
+      let right = additive(p)
+      result = int((operator == '<' and (result < right or (orEqual and result == right))) or
+                   (operator == '>' and (result > right or (orEqual and result == right))))
+    else: break
+proc equality(p: var PluralParser): int =
+  result = relational(p)
+  while true:
+    skip(p)
+    if p.pos + 1 < p.expr.len and p.expr[p.pos + 1] == '=' and p.expr[p.pos] in {'=', '!'}:
+      let isEqual = p.expr[p.pos] == '='
+      p.pos += 2
+      let right = relational(p)
+      result = int((result == right) == isEqual)
+    else: break
+proc andOp(p: var PluralParser): int =
+  result = equality(p)
+  while true:
+    skip(p)
+    if p.pos + 1 < p.expr.len and p.expr[p.pos] == '&' and p.expr[p.pos + 1] == '&':
+      p.pos += 2
+      let right = equality(p)
+      result = int(result != 0 and right != 0)
+    else: break
+proc orOp(p: var PluralParser): int =
+  result = andOp(p)
+  while true:
+    skip(p)
+    if p.pos + 1 < p.expr.len and p.expr[p.pos] == '|' and p.expr[p.pos + 1] == '|':
+      p.pos += 2
+      let right = andOp(p)
+      result = int(result != 0 or right != 0)
+    else: break
+proc ternary(p: var PluralParser): int =
+  let condition = orOp(p)
+  skip(p)
+  if p.pos < p.expr.len and p.expr[p.pos] == '?':
+    inc p.pos
+    let whenTrue = ternary(p)
+    skip(p)
+    if p.pos < p.expr.len and p.expr[p.pos] == ':': inc p.pos
+    let whenFalse = ternary(p)
+    result = if condition != 0: whenTrue else: whenFalse
+  else: result = condition
+
 proc pluralIndex*(expr: string, n: int): int =
   ## Evaluates a gettext plural rule such as "n != 1" or "n%10==1 && n%100!=11 ? 0 : 1" for `n`.
   ## Unknown or broken expressions give the English rule.
-  var pos = 0
-  proc skip() =
-    while pos < expr.len and expr[pos] in {' ', '\t'}: inc pos
-  proc ternary(): int
-  proc primary(): int =
-    skip()
-    if pos >= expr.len: raise newException(ValueError, "end")
-    if expr[pos] == '(':
-      inc pos
-      result = ternary()
-      skip()
-      if pos < expr.len and expr[pos] == ')': inc pos
-    elif expr[pos] == 'n':
-      inc pos; result = n
-    elif expr[pos].isDigit:
-      while pos < expr.len and expr[pos].isDigit:
-        result = result * 10 + (ord(expr[pos]) - ord('0')); inc pos
-    elif expr[pos] == '!':
-      inc pos; result = if primary() == 0: 1 else: 0
-    else: raise newException(ValueError, "unexpected " & expr[pos])
-  proc multiplicative(): int =
-    result = primary()
-    while true:
-      skip()
-      if pos < expr.len and expr[pos] in {'%', '*', '/'}:
-        let operator = expr[pos]; inc pos
-        let right = primary()
-        case operator
-        of '%': result = (if right == 0: 0 else: result mod right)
-        of '*': result = result * right
-        else: result = (if right == 0: 0 else: result div right)
-      else: break
-  proc additive(): int =
-    result = multiplicative()
-    while true:
-      skip()
-      if pos < expr.len and expr[pos] in {'+', '-'}:
-        let operator = expr[pos]; inc pos
-        let right = multiplicative()
-        result = if operator == '+': result + right else: result - right
-      else: break
-  proc relational(): int =
-    result = additive()
-    while true:
-      skip()
-      if pos < expr.len and expr[pos] in {'<', '>'}:
-        let operator = expr[pos]; inc pos
-        let orEqual = pos < expr.len and expr[pos] == '='
-        if orEqual: inc pos
-        let right = additive()
-        result = int((operator == '<' and (result < right or (orEqual and result == right))) or
-                     (operator == '>' and (result > right or (orEqual and result == right))))
-      else: break
-  proc equality(): int =
-    result = relational()
-    while true:
-      skip()
-      if pos + 1 < expr.len and expr[pos + 1] == '=' and expr[pos] in {'=', '!'}:
-        let isEqual = expr[pos] == '='
-        pos += 2
-        let right = relational()
-        result = int((result == right) == isEqual)
-      else: break
-  proc andOp(): int =
-    result = equality()
-    while true:
-      skip()
-      if pos + 1 < expr.len and expr[pos] == '&' and expr[pos + 1] == '&':
-        pos += 2
-        let right = equality()
-        result = int(result != 0 and right != 0)
-      else: break
-  proc orOp(): int =
-    result = andOp()
-    while true:
-      skip()
-      if pos + 1 < expr.len and expr[pos] == '|' and expr[pos + 1] == '|':
-        pos += 2
-        let right = andOp()
-        result = int(result != 0 or right != 0)
-      else: break
-  proc ternary(): int =
-    let condition = orOp()
-    skip()
-    if pos < expr.len and expr[pos] == '?':
-      inc pos
-      let whenTrue = ternary()
-      skip()
-      if pos < expr.len and expr[pos] == ':': inc pos
-      let whenFalse = ternary()
-      result = if condition != 0: whenTrue else: whenFalse
-    else: result = condition
+  var parser = PluralParser(expr: expr, n: n)
   try:
-    result = max(0, ternary())
+    result = max(0, ternary(parser))
   except ValueError:
     result = int(n != 1)
 

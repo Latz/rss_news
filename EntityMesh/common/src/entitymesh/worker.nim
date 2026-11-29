@@ -376,6 +376,136 @@ when defined(windows):
         uiChan.send(UiMsg(kind: umImage, imageUrl: url, imagePath: if ok: path else: ""))
         postUi()
 
+proc applyCommand(context: Ctx, msg: Cmd, now: int64, quit, dirty: var bool) =
+  ## one command from the UI
+  case msg.kind
+  of ckImage:
+    when defined(windows): imgReq.send(msg.url)
+  of ckQuit:
+    quit = true
+    when defined(windows): imgReq.send("")
+  of ckRefresh:
+    context.backend.refreshNow()
+    context.matrixDirty = true
+    context.matrixForce = true
+    dirty = true
+  of ckLimit:
+    context.maxNodes = msg.value
+    dirty = true
+  of ckMerge:
+    try:
+      if msg.ids.len == 2 and context.st.mergeEntities(msg.ids[0], msg.ids[1]): dirty = true
+    except CatchableError as e: context.post(UiMsg(kind: umStatus, text: "Merging failed: " & e.msg))
+  of ckMergeNo:
+    try:
+      if msg.ids.len == 2: context.st.dismissMerge(msg.ids[0], msg.ids[1])
+    except CatchableError: discard
+  of ckBlock:
+    try:
+      context.st.setBlocked(msg.entityId, msg.value != 0)
+      dirty = true
+    except CatchableError: discard
+  of ckSetType:
+    try:
+      context.st.setType(msg.entityId, EntityType(clamp(msg.value, 0, ord(EntityType.high))))
+      dirty = true
+    except CatchableError: discard
+  of ckAuthors:
+    context.withAuthors = msg.value != 0
+    dirty = true
+  of ckWatch:
+    try:
+      context.st.setWatch(msg.entityId, msg.value != 0)
+      context.postWatch(true)
+    except CatchableError: discard
+  of ckWatchSeen:
+    try:
+      context.st.setWatchSeen(context.watchTop)
+      context.postWatch(true)
+    except CatchableError: discard
+  of ckAiReload:
+    context.ai = loadAi()
+    context.aiRetryAt = 0
+    context.aiStatus = ""
+    dirty = true
+  of ckFeedsReload:                              # the settings window changed feeds.json
+    var list: seq[FeedEntry]
+    for file in loadFeeds(): list.add FeedEntry(url: file.url, name: file.name, enabled: file.enabled)
+    context.backend.setFeeds(list)
+    context.refreshWanted = true
+  of ckDetail:
+    try:
+      let src = context.st.sourcesOf(msg.entityId)
+      context.post(UiMsg(kind: umDetail, entityId: msg.entityId, headlines: context.st.headlines(msg.entityId, 100),
+                   aliases: context.st.aliasesOf(msg.entityId), perDay: context.st.articlesPerDay(msg.entityId, now),
+                   srcDomains: src.domains, srcCounts: src.counts, srcTotal: src.total))
+    except CatchableError: discard
+  of ckPath:
+    try:
+      var message = UiMsg(kind: umPath, pathIds: msg.ids)
+      for k in 0 ..< max(0, msg.ids.len - 1):
+        let (art, cnt) = context.st.hopArticle(msg.ids[k], msg.ids[k + 1])
+        message.hops.add art
+        message.hopCount.add int32(cnt)
+      context.post(message)
+    except CatchableError: discard
+
+proc daemonTurn(context: Ctx, now: int64, matrix: string) =
+  ## the feeddaemon: new articles are in feeds.db; take them, then acknowledge exactly that far
+  let polled = context.backend.pollForNew()
+  if context.backend.mode == fmDaemon and inboxMode(context.auto):
+    if polled.newData:
+      discard context.takeInbox(now)
+      context.backend.acknowledge(polled.upTo)
+  elif polled.newData or (polled.modeChanged and context.backend.mode == fmDaemon):
+    discard context.takeDaemonRows(now)
+    if polled.newData: context.backend.acknowledge(polled.upTo)
+  if context.matrixDirty:
+    context.matrixDirty = false
+    let stamp = fileStamp(matrix)
+    if stamp != context.mxStamp or context.matrixForce:
+      context.matrixForce = false
+      discard context.st.importFrom(matrix, now)
+      context.mxStamp = fileStamp(matrix)
+  context.postStatus(if polled.modeChanged: context.backend.takeNotice() else: "")
+
+proc analyseNew(context: Ctx, now: int64): bool =
+  ## true when articles were analysed (the picture has to be published)
+  if not context.st.hasUnprocessed(now): return false
+  context.shownStatus = ""
+  context.post(UiMsg(kind: umStatus, text: if context.st.reanalysing: "Analysing all articles again (improved extraction)…"
+                                     else: "Analysing new articles…"))
+  var total = 0
+  while true:
+    let startTime = epochTime()
+    let done = context.st.analyze(now, if context.st.reanalysing: 2000 else: 250, 1)   # big batches: fewer commits
+    if done == 0: break
+    if traceOn: stage("worker analyze " & $done & " articles: " & formatFloat((epochTime() - startTime) * 1000, ffDecimal, 1) & " ms")
+    total += done
+    if total mod 1000 < 250: context.publishSoon()       # first pictures while a big backlog is worked off
+  while context.st.analyzeAuthors(now) > 0: discard      # the bylines of what was just analysed
+  context.st.rebaseWatchIfDone(now)
+  true
+
+proc aiTurn(context: Ctx, now: int64) =
+  ## one AI batch per turn, so commands and new articles are never held up for longer than one request
+  context.aiMore = false
+  if context.aiActive and now >= context.aiRetryAt:
+    try:
+      context.aiMore = context.aiStep(now)
+      if context.aiMore: context.publishSoon()                       # the verdicts change the picture (at most every few seconds)
+      else:
+        context.flushPublish()
+      if not context.aiMore and (context.aiStatus.len == 0 or context.aiStatus == "AI rating…"):
+        context.aiStatus = context.aiLine()                          # idle: show the totals
+        context.postStatus()
+    except CatchableError as e:
+      context.aiRetryAt = now + 300
+      context.aiStatus = "AI error: " & e.msg & " (retry in 5 min)"
+      context.postStatus()
+  else:
+    context.flushPublish()                                     # no AI work now: post what was held back
+
 proc workerBody(args: WorkerArgs) =
   let context = Ctx(maxNodes: args.maxNodes, minMentions: args.minMentions, names: initTable[string, string](), matrixDirty: true,
                watchTop: -1, withAuthors: args.withAuthors)
@@ -413,147 +543,26 @@ proc workerBody(args: WorkerArgs) =
   while not quit:
     try:
       let now = getTime().toUnix
-      # --- commands from the UI
       while true:
         let r = cmdChan.tryRecv()
         if not r.dataAvailable: break
-        case r.msg.kind
-        of ckImage:
-          when defined(windows): imgReq.send(r.msg.url)
-        of ckQuit:
-          quit = true
-          when defined(windows): imgReq.send("")
-        of ckRefresh:
-          context.backend.refreshNow()
-          context.matrixDirty = true
-          context.matrixForce = true
-          dirty = true
-        of ckLimit:
-          context.maxNodes = r.msg.value
-          dirty = true
-        of ckMerge:
-          try:
-            if r.msg.ids.len == 2 and context.st.mergeEntities(r.msg.ids[0], r.msg.ids[1]): dirty = true
-          except CatchableError as e: context.post(UiMsg(kind: umStatus, text: "Merging failed: " & e.msg))
-        of ckMergeNo:
-          try:
-            if r.msg.ids.len == 2: context.st.dismissMerge(r.msg.ids[0], r.msg.ids[1])
-          except CatchableError: discard
-        of ckBlock:
-          try:
-            context.st.setBlocked(r.msg.entityId, r.msg.value != 0)
-            dirty = true
-          except CatchableError: discard
-        of ckSetType:
-          try:
-            context.st.setType(r.msg.entityId, EntityType(clamp(r.msg.value, 0, ord(EntityType.high))))
-            dirty = true
-          except CatchableError: discard
-        of ckAuthors:
-          context.withAuthors = r.msg.value != 0
-          dirty = true
-        of ckWatch:
-          try:
-            context.st.setWatch(r.msg.entityId, r.msg.value != 0)
-            context.postWatch(true)
-          except CatchableError: discard
-        of ckWatchSeen:
-          try:
-            context.st.setWatchSeen(context.watchTop)
-            context.postWatch(true)
-          except CatchableError: discard
-        of ckAiReload:
-          context.ai = loadAi()
-          context.aiRetryAt = 0
-          context.aiStatus = ""
-          dirty = true
-        of ckFeedsReload:                              # the settings window changed feeds.json
-          var list: seq[FeedEntry]
-          for file in loadFeeds(): list.add FeedEntry(url: file.url, name: file.name, enabled: file.enabled)
-          context.backend.setFeeds(list)
-          context.refreshWanted = true
-        of ckDetail:
-          try:
-            let src = context.st.sourcesOf(r.msg.entityId)
-            context.post(UiMsg(kind: umDetail, entityId: r.msg.entityId, headlines: context.st.headlines(r.msg.entityId, 100),
-                         aliases: context.st.aliasesOf(r.msg.entityId), perDay: context.st.articlesPerDay(r.msg.entityId, now),
-                         srcDomains: src.domains, srcCounts: src.counts, srcTotal: src.total))
-          except CatchableError: discard
-        of ckPath:
-          try:
-            var message = UiMsg(kind: umPath, pathIds: r.msg.ids)
-            for k in 0 ..< max(0, r.msg.ids.len - 1):
-              let (art, cnt) = context.st.hopArticle(r.msg.ids[k], r.msg.ids[k + 1])
-              message.hops.add art
-              message.hopCount.add int32(cnt)
-            context.post(message)
-          except CatchableError: discard
+        context.applyCommand(r.msg, now, quit, dirty)
       if quit: break
-
-      # --- a finished own fetch
-      if context.inFlight:
+      if context.inFlight:                           # a finished own fetch
         let (ready, results) = pollResults()
         if ready:
           context.inFlight = false
           discard context.finishFetch(results, now)
           context.nextRefresh = getTime() + initDuration(minutes = context.settings.refreshMinutes)
           context.postStatus()
-      # --- the feeddaemon: new articles are in feeds.db; take them, then acknowledge exactly that far
-      let polled = context.backend.pollForNew()
-      if context.backend.mode == fmDaemon and inboxMode(context.auto):
-        if polled.newData:
-          discard context.takeInbox(now)
-          context.backend.acknowledge(polled.upTo)
-      elif polled.newData or (polled.modeChanged and context.backend.mode == fmDaemon):
-        discard context.takeDaemonRows(now)
-        if polled.newData: context.backend.acknowledge(polled.upTo)
-      if context.matrixDirty:
-        context.matrixDirty = false
-        let stamp = fileStamp(matrix)
-        if stamp != context.mxStamp or context.matrixForce:
-          context.matrixForce = false
-          discard context.st.importFrom(matrix, now)
-          context.mxStamp = fileStamp(matrix)
-      context.postStatus(if polled.modeChanged: context.backend.takeNotice() else: "")
-      # --- an own fetch cycle (builtin mode only)
+      context.daemonTurn(now, matrix)
+      # an own fetch cycle (builtin mode only)
       if context.ownFetching and not context.inFlight and (context.refreshWanted or getTime() >= context.nextRefresh): context.startFetch()
-
-      # --- analysis
-      if context.st.hasUnprocessed(now):
-        context.shownStatus = ""
-        context.post(UiMsg(kind: umStatus, text: if context.st.reanalysing: "Analysing all articles again (improved extraction)…"
-                                           else: "Analysing new articles…"))
-        var total = 0
-        while true:
-          let startTime = epochTime()
-          let done = context.st.analyze(now, if context.st.reanalysing: 2000 else: 250, 1)   # big batches: fewer commits
-          if done == 0: break
-          if traceOn: stage("worker analyze " & $done & " articles: " & formatFloat((epochTime() - startTime) * 1000, ffDecimal, 1) & " ms")
-          total += done
-          if total mod 1000 < 250: context.publishSoon()       # first pictures while a big backlog is worked off
-        while context.st.analyzeAuthors(now) > 0: discard      # the bylines of what was just analysed
-        context.st.rebaseWatchIfDone(now)
-        dirty = true
+      if context.analyseNew(now): dirty = true
       if dirty:
         context.publish()
         dirty = false
-      # --- the AI: one batch per turn, so commands and new articles are never held up for longer than one request
-      context.aiMore = false
-      if context.aiActive and now >= context.aiRetryAt:
-        try:
-          context.aiMore = context.aiStep(now)
-          if context.aiMore: context.publishSoon()                       # the verdicts change the picture (at most every few seconds)
-          else:
-            context.flushPublish()
-          if not context.aiMore and (context.aiStatus.len == 0 or context.aiStatus == "AI rating…"):
-            context.aiStatus = context.aiLine()                          # idle: show the totals
-            context.postStatus()
-        except CatchableError as e:
-          context.aiRetryAt = now + 300
-          context.aiStatus = "AI error: " & e.msg & " (retry in 5 min)"
-          context.postStatus()
-      else:
-        context.flushPublish()                                     # no AI work now: post what was held back
+      context.aiTurn(now)
     except CatchableError as e:
       context.post(UiMsg(kind: umStatus, text: "Database error: " & e.msg))
       workerSettle(5000)                                 # busy / locked: try again soon
