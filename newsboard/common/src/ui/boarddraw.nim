@@ -204,7 +204,7 @@ proc drawRows[C](canvas: var C, state: var BoardState) =
     if rowPos == state.hoverRow:
       fillRoundedRect(canvas, row.x, row.y + 2, row.x + row.w, row.y + row.h - 2, 12, brGlassHover)
       strokeRoundedRect(canvas, row.x + 0.5, row.y + 2.5, row.x + row.w - 0.5, row.y + row.h - 2.5, 12, brGlassBorder)
-    let timeWidth = 78'f32
+    const timeWidth = 78'f32
     let rightEdge = state.regions.hero.x + state.regions.hero.w - 4   # the hero card's right edge
     let textX = row.x + 14   # sources and the short text live in the row's tooltip
     let storyInfo = state.view.info.getOrDefault(boardIndex)

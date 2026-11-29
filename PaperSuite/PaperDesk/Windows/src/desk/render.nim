@@ -272,7 +272,7 @@ const HelpLines = [
 
 proc paintHelp(canvas: Canvas, fonts: DeskFonts, w, h: float32) =
   canvas.fillRect(rect(0, 0, w, h), col(0x000000'u32, 0.6))
-  let boxWidth = 640'f32
+  const boxWidth = 640'f32
   let boxHeight = 36 + HelpLines.len.float32 * 22
   let bounds: Box = ((w - boxWidth) / 2, (h - boxHeight) / 2, boxWidth, boxHeight)
   canvas.fillRound(bounds.toRectF, 10, col(pal.panelCol))

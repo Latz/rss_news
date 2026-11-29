@@ -863,7 +863,7 @@ proc drawTopBar() =
 
 proc drawHelp() =
   if not showHelp: return
-  let lines = ["Maus: Ziehen = Karte verschieben · Rad = Zoom · Doppelklick = hineinzoomen",
+  const lines = ["Maus: Ziehen = Karte verschieben · Rad = Zoom · Doppelklick = hineinzoomen",
                "Pin/Cluster: Klick = auswählen / aufzoomen · Liste: Klick = zentrieren, Doppelklick = öffnen",
                "Zeitleiste: Griffe ziehen, Fenster verschieben, Klick = Fenster zentrieren, Doppelklick = alles",
                "Leertaste Abspielen · 1/2/3 Zeitraum · H Heatmap · G Zone zeichnen (Ziehen) · Rechtsklick auf Zone = löschen",
@@ -1284,7 +1284,7 @@ proc runBench() =
   ## Renders a scripted pan/zoom sweep and writes CPU submission time per frame (excludes vsync wait).
   benchCpu.setLen(0)
   var zoomSteps: seq[float64]
-  let frames = 480
+  const frames = 480
   for feed in 0 ..< frames:
     let progress = feed.float64 / frames.float64
     zoom = 4.0 + 11.0 * (0.5 - 0.5 * cos(progress * 2 * PI * 2))

@@ -51,8 +51,8 @@ proc withOpacity*(palette: Palette, percent: int): Palette =
 proc brushSpecs*(palette: Palette): array[Brush, BrushSpec] =
   ## The colour of every brush role. Dark: white glass on a dark tint, light rim. Light: bright milky glass,
   ## darker rim. The legacy ticker roles (brHamBg/brHamIcon/brLoad) are kept filled but unused.
-  let white = 0xFFFFFF
-  let black = 0x000000
+  const white = 0xFFFFFF
+  const black = 0x000000
   if palette.dark:
     [brNew: (palette.onAccent, 1'f32), brOld: (palette.muted, 1'f32), brNormal: (palette.text, 1'f32), brAccent: (palette.accent, 1'f32),
      brHamBg: (white, 0.12'f32), brHamIcon: (white, 0.15'f32), brLoad: (palette.bg, 1'f32), brHighlight: (palette.hot, 1'f32),

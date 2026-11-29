@@ -320,7 +320,7 @@ proc drawCard(gfx: var Gfx, s: var CanvasState, article: ptr Article, now: float
       discard gfx.pill(kindLabel, 10, 10, 10 * scale, withA(kindCol, animationAlpha), color(1, 1, 1, animationAlpha))
     gfx.dots(imp, w - 12, 18, 4 * scale, withA(acc, animationAlpha), color(0, 0, 0, 0.45 * animationAlpha))
     let fontSize = (if article.isHero: 18.0'f32 else: 15.0'f32)
-    let tlines = 2
+    const tlines = 2
     let textY = imageHeight + 9
     let textHeight = fontSize * 1.3 * tlines.float32
     gfx.txt(fitText(article.title, int((w - 32) / (fontSize * 0.57) * tlines.float32 * 0.9)), 700, fontSize, 16, textY, w - 30, textHeight,
@@ -335,7 +335,7 @@ proc drawCard(gfx: var Gfx, s: var CanvasState, article: ptr Article, now: float
     # footer: publishers (lead first), age
     let fy = h - 28
     var px = 16'f32
-    let psz = 10.5'f32
+    const psz = 10.5'f32
     px += gfx.pill(fitText(pubName, 18), px, fy, psz, withA(acc, 0.32 * animationAlpha), withA(TextMain, animationAlpha)) + 6
     var shown = 1
     for publisher in cluster.publishers:

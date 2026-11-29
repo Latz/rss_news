@@ -208,8 +208,8 @@ proc advancedWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   if handleThemeMsg(hwnd, msg, wParam, lParam, result): return
   case msg
   of WM_CREATE:
-    let groupX = 8'i32; let groupWidth = 456'i32           # group box x / width
-    let labelX = 24'i32; let editX = 180'i32; let rightEdge = 448'i32
+    const groupX = 8'i32; const groupWidth = 456'i32           # group box x / width
+    const labelX = 24'i32; const editX = 180'i32; const rightEdge = 448'i32
     var rowY: int32 = 8
 
     # -- Custom colours

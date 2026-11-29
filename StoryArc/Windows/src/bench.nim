@@ -32,7 +32,7 @@ echo "articles=", n, " stories=", stories.len, " multi=", multi, " biggest=", bi
 echo "mem_MB=", getOccupiedMem() div (1024 * 1024)
 
 # parser self-test
-let xml = """<rss><channel><title>T</title><link>http://t</link><item><title>A &amp; B</title><link>http://a</link>
+const xml = """<rss><channel><title>T</title><link>http://t</link><item><title>A &amp; B</title><link>http://a</link>
 <pubDate>Tue, 03 Jun 2025 10:00:00 GMT</pubDate><description><![CDATA[<p>Hello <b>world</b></p>]]></description></item></channel></rss>"""
 let items = parseFeed(xml)
 doAssert items.len == 1 and items[0].title == "A & B" and items[0].summary == "Hello world"

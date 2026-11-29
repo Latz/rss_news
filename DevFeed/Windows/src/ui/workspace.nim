@@ -477,7 +477,7 @@ proc paintEditor(gfx: var Gfx, workspace: var Workspace, rect: Rect, focused: bo
   gfx.fillRect(rect.x, rect.y, rect.w, rect.h, theme.c[sEditor])
   let id = workspace.st.activeTabId
   if id.len == 0 or id notin workspace.tabs:
-    let hints = ["Show Command Palette      Ctrl+Shift+P", "Toggle Output Panel        Ctrl+`",
+    const hints = ["Show Command Palette      Ctrl+Shift+P", "Toggle Output Panel        Ctrl+`",
                  "Toggle Sidebar             Ctrl+B", "Cycle Theme                Ctrl+T",
                  "Close Tab                  Ctrl+W", "Bookmark (dirty dot)      Ctrl+D"]
     gfx.text(fkUIBold, "DevFeed", rect.x + rect.w / 2 - 60 * subfolder, rect.y + rect.h / 2 - 130 * subfolder, 40 * subfolder, theme.c[sDim])
@@ -729,7 +729,7 @@ proc keyDown*(workspace: var Workspace, virtualKey: int, ctrl, shift: bool): boo
   if virtualKey == VK_F5:
     workspace.wantRefresh = true
     return
-  let page = 8
+  const page = 8
   case workspace.st.focusedPane
   of paneSidebar:
     case virtualKey

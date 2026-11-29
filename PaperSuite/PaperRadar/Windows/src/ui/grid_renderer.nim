@@ -213,7 +213,7 @@ proc paintGrid*(canvas: Canvas, fonts: GridFonts, state: PaperGridState, items: 
   # header
   canvas.fillRect(rect(0, 0, w, HeaderH), rgb8(pal.headBgCol))
   canvas.fillRect(rect(0, HeaderH - 1, w, HeaderH), rgb8(pal.lineCol))
-  let hy = 0'f32
+  const hy = 0'f32
   canvas.drawText("SCORE", fonts.right, rect(cols.score.l, hy, cols.score.r - 8, HeaderH), rgb8(pal.amberCol))
   for (name, sp) in [("DATE", cols.date), ("CAT", cols.category), ("ID", cols.id), ("TITLE", cols.title),
                      ("AUTHORS", cols.authors)]:

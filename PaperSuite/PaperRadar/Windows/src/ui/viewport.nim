@@ -180,7 +180,7 @@ proc wndProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.s
       discard emptyWorkingSet(GetCurrentProcess())
     elif wParam == TimerSlide:
       let target = if viewport.state.inspectorOpen: 1'f32 else: 0'f32
-      let step = 0.14'f32                          # ~7 ticks of 15 ms: the drawer is there in about 100 ms
+      const step = 0.14'f32                          # ~7 ticks of 15 ms: the drawer is there in about 100 ms
       if viewport.ins.slide < target: viewport.ins.slide = min(target, viewport.ins.slide + step)
       else: viewport.ins.slide = max(target, viewport.ins.slide - step)
       if viewport.ins.slide == target: discard KillTimer(hwnd, TimerSlide)

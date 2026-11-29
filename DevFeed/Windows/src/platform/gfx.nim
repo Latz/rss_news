@@ -115,7 +115,7 @@ proc measureWidth(gfx: Gfx, format: pointer, text: string): float32 =
 proc buildFonts*(gfx: var Gfx, scale: float32, monoSize: float32) =
   for format in gfx.fmts.mitems:
     release(format); format = nil
-  let ui = "Segoe UI"
+  const ui = "Segoe UI"
   gfx.fmts[fkUI] = gfx.createFormat(ui, 400, 12.5 * scale)
   gfx.fmts[fkUIBold] = gfx.createFormat(ui, 600, 12.5 * scale)
   gfx.fmts[fkMono] = gfx.createFormat(gfx.monoFamily, 400, monoSize * scale)

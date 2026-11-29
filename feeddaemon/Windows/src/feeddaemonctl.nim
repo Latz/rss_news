@@ -405,8 +405,8 @@ proc applyResult() =
 var gSplitApps = 0 # actual programs-list height of the last layout
 
 proc layout(width, height: int) =
-  let margin = 10
-  let buttonWidth = 110
+  const margin = 10
+  const buttonWidth = 110
   let tabOffset = TabStripHeight
   # one batched move: all controls are repositioned and repainted together (no flicker)
   var deferredPositions = BeginDeferWindowPos(24)

@@ -526,7 +526,7 @@ proc drawTabFeeds(dialogBox: Box, top: float32) =
   pushClip(clip)
   if feedRows.len == 0:
     text("No feeds: at least one is needed.", fSmall, rect(listRect.left + 14, listRect.top + 12, w - 28, 16), theme.faint)
-  let nameW = 160'f32
+  const nameW = 160'f32
   let urlX = x0 + 40 + nameW + 8
   let urlW = x0 + w - 16 - 28 - 8 - urlX
   for i in 0 ..< feedRows.len:
@@ -603,7 +603,7 @@ proc drawTabDaemon(dialogBox: Box, top: float32) =
     y += 58
   checkBox(x0, y, "Connect to an external FeedDaemon", daemonDraft.useRemote, 1, w)
   y += 36
-  let labelWidth = 70'f32
+  const labelWidth = 70'f32
   text("Address", fSmall, rect(x0, y + 7, labelWidth, 16), theme.dim)
   let urlRect = rect(x0 + labelWidth, y, w - labelWidth, 30)
   fieldBox(urlRect, focusField == fDaemonUrl)

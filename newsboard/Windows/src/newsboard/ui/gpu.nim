@@ -37,7 +37,7 @@ type
     ## D2D1_MATRIX_3X2_F
     m11, m12, m21, m22, dx, dy: float32
 
-let
+const
   clsidWicImagingFactory = ComGuid(data1: 0xcacaf262'u32, data2: 0x9370, data3: 0x4615,
     data4: [0xa1'u8, 0x3b, 0x9f, 0x55, 0x39, 0xda, 0x4c, 0x0a])          ## CLSID_WICImagingFactory
   iidWicImagingFactory = ComGuid(data1: 0xec5ec8a9'u32, data2: 0xc395, data3: 0x4314,

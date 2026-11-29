@@ -721,7 +721,7 @@ proc drawTitleBar(app: AppState, gfx: Gfx, small: Com, w: float32, hover: Captio
         gfx.strokeRect(RectF(left: cx - 5, top: cy - 5, right: cx + 5, bottom: cy + 5))
     of cbClose:
       for sign in [1'f32, -1'f32]:
-        let diagonal = 0.70710678'f32   # 45 Grad
+        const diagonal = 0.70710678'f32   # 45 Grad
         gfx.setTransform(Matrix3x2(m11: diagonal, m12: sign * diagonal, m21: -sign * diagonal, m22: diagonal, dx: cx, dy: cy))
         gfx.fillRect(RectF(left: -7, top: -0.6, right: 7, bottom: 0.6))
       gfx.setTransform(IdentityMatrix)

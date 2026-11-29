@@ -615,7 +615,7 @@ proc buildMenu() =
   gtk_widget_add_css_class(menu, "glance")
   gtk_popover_set_has_arrow(menu, FalseC)
   let box = gtk_box_new(GtkOrientationVertical, 0)
-  let labels = ["Pin on top", "Next headline", "Open article", "Refresh now", "Settings…", "Quit"]
+  const labels = ["Pin on top", "Next headline", "Open article", "Refresh now", "Settings…", "Quit"]
   for m in Menu:
     let b = gtk_button_new_with_label(labels[ord m].cstring)
     gtk_widget_add_css_class(b, "flat")

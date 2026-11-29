@@ -270,7 +270,7 @@ proc drawFeedsPanel*(ui: Ui, rect: RectF, feeds: seq[FeedInfo]) =
   ## Feed-Manager: Liste mit Aktiv-Schalter/Loeschen und Feld zum Hinzufuegen.
   ui.beginPanel(rect, "Feeds")
   if ui.collapsed: return
-  let addH = 76.0'f32
+  const addH = 76.0'f32
   let body = RectF(left: rect.left + 1, top: rect.top + HeaderH, right: rect.right - 1,
     bottom: rect.bottom - addH)
   ui.clampScroll(body)

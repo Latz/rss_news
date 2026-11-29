@@ -120,7 +120,7 @@ proc drawHabits() =
   for bucket in 0 .. 9:
     if allTotal > 0: maxFrac = max(maxFrac, float32(habitStats.allHist[bucket]) / float32(allTotal))
     maxFrac = max(maxFrac, float32(habitStats.readHist[bucket]) / float32(habitStats.readCount))
-  let chartH = 60'f32
+  const chartH = 60'f32
   let barWidth = w / 10
   for bucket in 0 .. 9:
     let allFraction = if allTotal > 0: float32(habitStats.allHist[bucket]) / float32(allTotal) else: 0'f32

@@ -135,8 +135,8 @@ func scrollFromThumb*(state: var DeskState, mouseY: float32, w, h: float32) =
 # ---- toolbar ----------------------------------------------------------------------------------------------------
 
 func toolbarRects*(w: float32): ToolbarRects =
-  let y = 10'f32
-  let hh = 32'f32
+  const y = 10'f32
+  const hh = 32'f32
   var x = SidebarW + Pad
   template chip(width: float32): Box =
     let rect: Box = (x, y, width, hh)

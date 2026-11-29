@@ -110,8 +110,8 @@ proc settingsWndProc(hwnd: HWND, msg: UINT, wParam: WPARAM,
   of WM_CREATE:
     # Grid: labels at L, controls at EX, everything inside a 16px padding
     # (client width is WND_W minus the ~16px frame).
-    let labelX = 16'i32; let labelWidth = 150'i32; let editX = 170'i32; let rightEdge = 408'i32
-    let numWidth = 80'i32
+    const labelX = 16'i32; const labelWidth = 150'i32; const editX = 170'i32; const rightEdge = 408'i32
+    const numWidth = 80'i32
     var rowY: int32 = 16
 
     makeLabel(hwnd, tr("Feeds:"), labelX, rowY + 3, labelWidth, 20)

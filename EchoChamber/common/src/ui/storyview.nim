@@ -327,7 +327,7 @@ proc drawDetail() =
          fSmall, rect(x0 + 2 + pillWidth + 10, y, max(60'f32, w - pillWidth - 14), 16), theme.dim)
     y += 28
     if contrastData.left >= 0 and contrastData.right >= 0 and contrastData.left != contrastData.right:
-      let gap = 16'f32
+      const gap = 16'f32
       let colW = (w - gap) / 2
       card(0, x0, y, colW, contrastIdx[contrastData.left], contrastData.leftTerms, contrastData.leftOnly, detailBox)
       card(1, x0 + colW + gap, y, colW, contrastIdx[contrastData.right], contrastData.rightTerms, contrastData.rightOnly, detailBox)
@@ -349,8 +349,8 @@ proc drawDetail() =
 
 proc drawDotTip(pointIndex: int) =
   let dot = pts[pointIndex]
-  let boxWidth = 380'f32
-  let thumbHeight = 62'f32
+  const boxWidth = 380'f32
+  const thumbHeight = 62'f32
   var x = mouseX + 14
   var y = mouseY + 16
   if x + boxWidth > winW - 8: x = mouseX - boxWidth - 10

@@ -226,7 +226,7 @@ proc drawHeader(it: HeadlineItem, dy, alpha: float) =
 
 proc paint() =
   let h = heightDip()
-  let white: Color = (1.0, 1.0, 1.0, 1.0)
+  const white: Color = (1.0, 1.0, 1.0, 1.0)
   ambTranslate(0, winOff())
   fillRounded(0, 0, WinW, h, Radius, (pal.tint.r, pal.tint.g, pal.tint.b, 0.80))   # KWin blurs the desktop behind it
   ambSave()

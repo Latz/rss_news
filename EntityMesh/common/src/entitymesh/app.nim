@@ -305,7 +305,7 @@ proc fitView(snap = false) =
 proc stepAnim(): bool =
   ## One frame of the view glide and of the focus fade; true while something still moves.
   if animView:
-    let k = 0.16'f32
+    const k = 0.16'f32
     zoom += (tZoom - zoom) * k
     panX += (tPanX - panX) * k
     panY += (tPanY - panY) * k
@@ -1155,7 +1155,7 @@ proc drawEgo(now: int64) =
   hullOf.setLen(0)
   blobs.setLen(0)
   # ---- list
-  let listX = 18'f32
+  const listX = 18'f32
   let listY = topH + 40
   let listHeight = max(RowH, winH - botH - listY - 6)
   let rowsFit = max(1, int(listHeight / RowH))
@@ -1785,7 +1785,7 @@ proc drawTooltip() =
   lines.add ("last seen " & ago(n.lastSeen), theme.faint)
   let cluster = if clustersOn and hover < g.cluster.len: int(g.cluster[hover]) else: -1
   let hasTopic = cluster >= 0 and cluster < g.clusterTop.len and g.clusterTop[cluster][0] >= 0 and int(g.clusterTop[cluster][0]) < g.n
-  let w = 250'f32
+  const w = 250'f32
   let h = 32'f32 + 16'f32 * float32(lines.len) + (if hasTopic: 16'f32 else: 0'f32)
   var x = mouseX + 16
   var y = mouseY + 16
@@ -1812,7 +1812,7 @@ proc drawClusterTip(cluster: int) =
   var members = 0
   for i in 0 ..< g.n:
     if g.cluster[i] == int32(cluster): inc members
-  let w = 230'f32
+  const w = 230'f32
   let h = 28'f32 + 17'f32 * float32(names.len)
   var x = mouseX + 16
   var y = mouseY + 16

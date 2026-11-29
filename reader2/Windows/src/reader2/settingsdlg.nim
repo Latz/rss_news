@@ -104,7 +104,7 @@ proc drawDaemonTab(dialog: GlassDialog) =
     cursor(14, 78); discard radio("Local FeedDaemon when it runs, else itself##m1", gMode, 1)
     cursor(40, 104); help("The daemon fetches the feeds for all programs; reader2 only reads the result.", w - 60)
     cursor(14, 136); discard radio("External FeedDaemon over HTTP##m2", gMode, 2)
-    let top = 172'f32
+    const top = 172'f32
     cursor(40, top + 4); text("Address")
     cursor(FieldX, top); itemWidth(w - FieldX - 14); discard input("##daemonurl", gUrl)
     cursor(FieldX, top + 28); help("e.g. http://server:8765 – over the internet use https or a VPN/SSH tunnel.", w - FieldX - 14)

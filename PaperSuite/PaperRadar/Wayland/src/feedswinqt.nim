@@ -49,7 +49,7 @@ proc paint(w: FeedsWindow) =
   canvas.clear(rgb8(pal.bgCol))
   canvas.fillRect(rect(0, 0, width, HeaderH), rgb8(pal.headBgCol))
   canvas.fillRect(rect(0, HeaderH - 1, width, HeaderH), rgb8(pal.lineCol))
-  let nameX = 64'f32
+  const nameX = 64'f32
   let urlX = nameX + 220
   canvas.drawText("ON", fonts.head, rect(Pad, 0, nameX, HeaderH), rgb8(pal.amberCol))
   canvas.drawText("NAME", fonts.head, rect(nameX, 0, urlX, HeaderH), rgb8(pal.amberCol))
