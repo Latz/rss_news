@@ -31,6 +31,7 @@ var
   threads: array[workerCount, Thread[int]]
 
 proc workerMain(id: int) {.thread.} =
+  discard id
   {.cast(gcsafe).}:
     while true:
       var job: FeedJob

@@ -17,7 +17,9 @@ proc postUi*(message: UiMsg) =
 
 proc uiMsgOf*(windowMessage: UINT): int = int(windowMessage) - WM_APP - 1     ## index into UiMsg, or out of range
 
-proc uiNotify*(target: int, msg: uint32) {.nimcall, gcsafe.} = postUi(UiMsg(msg))
+proc uiNotify*(target: int, msg: uint32) {.nimcall, gcsafe.} =
+  discard target
+  postUi(UiMsg(msg))
 
 proc setTimer*(id, milliseconds: int) = SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)
 proc killTimer*(id: int) = KillTimer(hwnd, UINT_PTR(id))

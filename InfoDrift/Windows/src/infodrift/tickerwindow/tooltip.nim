@@ -87,6 +87,7 @@ proc hideTooltip*(state: var TickerState) =
 
 proc moveTooltip*(state: TickerState, x, y: int32) =
   ## Follows the cursor over the same headline without re-measuring/repainting.
+  discard y
   if state.tipHwnd != HWND(0):
     let (tooltipX, tooltipY) = tooltipPos(state, x, state.tipH)
     discard SetWindowPos(state.tipHwnd, HWND(0), tooltipX, tooltipY,

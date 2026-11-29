@@ -117,6 +117,7 @@ proc record(m: Message, signal: bool) =
 
 proc onObject(m: Message, userdata: pointer, err: ptr BusError): cint {.cdecl.} =
   ## Every method call to our object path: recorded, answered at once with an empty return.
+  discard userdata; discard err
   var kind: uint8
   if sd_bus_message_get_type(m, addr kind) < 0 or kind != MessageMethodCall: return 0
   record(m, signal = false)
@@ -127,6 +128,7 @@ proc onObject(m: Message, userdata: pointer, err: ptr BusError): cint {.cdecl.} 
   1
 
 proc onSignal(m: Message, userdata: pointer, err: ptr BusError): cint {.cdecl.} =
+  discard userdata; discard err
   record(m, signal = true)
   0
 

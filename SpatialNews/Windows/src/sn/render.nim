@@ -358,6 +358,7 @@ proc hitTest*(s: var CanvasState, sx, sy: float): string =
   if heroHit.len > 0: result = heroHit
 
 proc drawArcs(gfx: var Gfx, s: var CanvasState, animation: float, now: float) =
+  discard now
   let cam = s.camera
   let viewWidth = s.viewW.float
   let viewHeight = s.viewH.float

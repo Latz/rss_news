@@ -43,11 +43,13 @@ proc keyOf(keyval: uint32): Key =
   else: kNone
 
 proc drawCallback(area: pointer, cairoContext: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  discard area; discard width; discard height; discard data
   gfxSetContext(cairoContext)
   appRender()
   gfxSetContext(nil)
 
 proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointer): gboolean {.cdecl.} =
+  discard controller; discard keycode; discard data
   gMods = state
   var key = keyOf(keyval)
   var letter = '\0'
@@ -71,9 +73,11 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
   FalseC
 
 proc keyReleased(controller: pointer, keyval, keycode, state: cuint, data: pointer) {.cdecl.} =
+  discard controller; discard keyval; discard keycode; discard data
   gMods = state
 
 proc scrolled(controller: pointer, dx, dy: cdouble, data: pointer): gboolean {.cdecl.} =
+  discard dx; discard data
   gMods = gtk_event_controller_get_current_event_state(controller)
   if dy != 0:
     let notches = if dy < 0: 1 else: -1       # GTK: negative = up
@@ -81,18 +85,22 @@ proc scrolled(controller: pointer, dx, dy: cdouble, data: pointer): gboolean {.c
   TrueC
 
 proc motion(controller: pointer, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard controller; discard data
   lastX = x
   lastY = y
   appMouseMove(float32(x), float32(y))
 
 proc leave(controller: pointer, data: pointer) {.cdecl.} =
+  discard controller; discard data
   appMouseLeave()
 
 proc pressed(gesture: pointer, presses: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard data
   if gtk_gesture_single_get_current_button(gesture) != 1: return
   appClick(float32(x), float32(y), presses >= 2)
 
 proc closeRequested(window: pointer, data: pointer): gboolean {.cdecl.} =
+  discard window; discard data
   appShutdown()
   quit = true
   FalseC      # let GTK destroy the window

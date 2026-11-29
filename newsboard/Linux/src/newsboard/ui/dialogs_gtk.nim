@@ -28,6 +28,7 @@ var gSettingsOpen: bool
 var gPairTick: proc (): bool   ## the running "Request access…" poll; true = keep polling
 
 proc pairTick(data: pointer): gboolean {.cdecl.} =
+  discard data
   if gPairTick.isNil or not gPairTick():
     gPairTick = nil
     return FalseC
@@ -352,6 +353,7 @@ proc showSettingsDialog*(owner: pointer, services: SettingsServices) =
       gtk_window_destroy(window))
   gtk_window_set_child(window, content)
   proc closed(widget: pointer, data: pointer) {.cdecl.} =
+    discard widget; discard data
     gSettingsOpen = false
     gPairTick = nil   # a running access request stops with its window
   connect(window, "destroy", closed)

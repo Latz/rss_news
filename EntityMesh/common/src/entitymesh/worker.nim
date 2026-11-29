@@ -65,6 +65,7 @@ proc envInt(name: string, default: int): int =
   except ValueError: result = default
 
 proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
+  discard ctx
   workerWake()
 
 proc hostOfUrl(url: string): string =
@@ -94,6 +95,7 @@ proc toArticle(article: DbArticle): NewArticle =
 
 # ---- talking to the UI ------------------------------------------------------------------------------------------------
 proc post(context: Ctx, message: sink UiMsg) =
+  discard context
   uiChan.send(message)
   postUi()
 
@@ -260,6 +262,7 @@ proc aiStep(context: Ctx, now: int64): bool =
 # ---- the backend ------------------------------------------------------------------------------------------------------
 proc newBackend(context: Ctx, feeds: seq[FeedCfg]): AutoBackend =
   ## The own fetch cycle stays in the loop below; the hooks only switch it on and off and hand it the feed list.
+  discard feeds
   var hooks: BuiltinHooks
   hooks.begin = proc() =
     context.ownFetching = true

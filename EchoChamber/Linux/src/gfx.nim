@@ -62,7 +62,9 @@ proc gfxSetContext*(context: pointer) =
   cr = context
   if ctx == nil: initFonts()
 
-proc setGlass*(enabled: bool): bool = false
+proc setGlass*(enabled: bool): bool =
+  discard enabled
+  result = false
   ## No blur-behind window on Linux.
 
 proc beginFrame*(background: Color): bool =

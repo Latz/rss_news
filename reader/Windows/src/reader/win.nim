@@ -24,7 +24,9 @@ proc titleBar*(dark: bool, rgb: uint32) =
   let active = WPARAM(ord(GetForegroundWindow() == hwnd))   # Windows 10 repaints the caption only on an activation change
   discard SendMessage(hwnd, WM_NCACTIVATE, WPARAM(1) - active, 0)
   discard SendMessage(hwnd, WM_NCACTIVATE, active, 0)
-proc wake*(target: int, message: uint32) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(target), nil, FALSE)   ## feedlink thread
+proc wake*(target: int, message: uint32) {.nimcall, gcsafe.} =
+  discard message
+  discard InvalidateRect(HWND(target), nil, FALSE)   ## feedlink thread
 proc wakeContext*(context: int) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(context), nil, FALSE)        ## refresh thread
 proc setTimer*(id, milliseconds: int) = discard SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)
 proc killTimer*(id: int) = discard KillTimer(hwnd, UINT_PTR(id))
@@ -75,8 +77,10 @@ proc showIconFrame(frame: int) =
 
 proc nextIconFrame*() = showIconFrame((iconFrame + 1) mod IconFrames)   ## the colours turn one step (IconTimer)
 proc resetIcon*() = showIconFrame(0)
-proc unreadChanged*(count: int) = discard   ## the taskbar badge of the Linux version; Windows shows none
-proc fetchProgress*(fraction: float) = discard   ## the taskbar bar of the Linux version (< 0: none); Windows turns the icon
+proc unreadChanged*(count: int) =
+  discard count   ## the taskbar badge of the Linux version; Windows shows none
+proc fetchProgress*(fraction: float) =
+  discard fraction   ## the taskbar bar of the Linux version (< 0: none); Windows turns the icon
 proc systemTheme*(): string =   ## the palette of theme "auto": light / dark as Windows is set
   if systemUsesDark(): "blue-dark" else: "blue-light"
 proc ctrlDown*(): bool = (GetKeyState(VK_CONTROL) and 0x8000) != 0

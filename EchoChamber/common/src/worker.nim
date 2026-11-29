@@ -22,7 +22,9 @@ var
 uiChan.open()
 cmdChan.open()
 
-proc notifyWake(ctx: int) {.nimcall, gcsafe.} = workerWake()
+proc notifyWake(ctx: int) {.nimcall, gcsafe.} =
+  discard ctx
+  workerWake()
 
 proc hostOfUrl(url: string): string =
   try:

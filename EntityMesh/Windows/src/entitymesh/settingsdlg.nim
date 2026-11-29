@@ -136,6 +136,7 @@ proc drawAiTab(dialog: GlassDialog) =
   endCard()
 
 proc drawThemeTab(dialog: GlassDialog) =
+  discard dialog
   if beginCard("##theme", 14, ContentY, ContentWidth, ContentHeight):
     cursor(14, 16); imguilite.text("Theme")
     cursor(14, 52)
@@ -150,6 +151,7 @@ proc drawThemeTab(dialog: GlassDialog) =
   endCard()
 
 proc drawAboutTab(dialog: GlassDialog) =
+  discard dialog
   if beginCard("##about", 14, ContentY, ContentWidth, ContentHeight):
     cursor(14, 16); imguilite.text("EntityMesh")
     cursor(14, 42); textMuted("Version " & aboutVersion)
@@ -163,6 +165,7 @@ proc drawAboutTab(dialog: GlassDialog) =
   endCard()
 
 proc okPressed(feeds: seq[FeedRow], feedsChanged: bool): string =
+  discard feedsChanged
   var cfg = currentCfg()
   if cfg.endpoint.len == 0: cfg.endpoint = aiDefaultEndpoint(cfg.provider)
   gResult = (true, cfg, feedsOf(feeds))

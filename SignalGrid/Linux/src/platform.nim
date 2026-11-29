@@ -30,7 +30,9 @@ proc postUi*(message: UiMsg) =
   ## Callable from any thread.
   discard g_idle_add(uiCallback, cast[pointer](ord(message) + 1))
 
-proc uiNotify*(target: int, msg: uint32) {.nimcall, gcsafe.} = postUi(UiMsg(msg))
+proc uiNotify*(target: int, msg: uint32) {.nimcall, gcsafe.} =
+  discard target
+  postUi(UiMsg(msg))
 
 proc timerCallback(data: pointer): gboolean {.cdecl.} =
   if gTimerHandler != nil: gTimerHandler(cast[int](data))

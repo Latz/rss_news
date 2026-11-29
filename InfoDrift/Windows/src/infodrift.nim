@@ -39,6 +39,7 @@ proc monitorNameAt(x, y: int32): string =
 proc monitorRect(name: string): RECT =
   ## Returns the desktop rect of the monitor whose device name matches `name`.
   ## Falls back to primary monitor rect if not found.
+  discard name
   result = RECT(left:0, top:0, right:1920, bottom:1080)
   # Enumerate monitors via EnumDisplayMonitors callback is complex;
   # for simplicity use MonitorFromPoint on primary if name lookup fails.

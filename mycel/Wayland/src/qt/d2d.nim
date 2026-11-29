@@ -98,11 +98,13 @@ proc createGlowBrushes() =
     mqAddGlowStops(addr stops[0], 4)
 
 proc newGfx*(hwnd: pointer, widthPx, heightPx: int, dpi: float32): Gfx =
+  discard hwnd
   result = Gfx(widthPx: widthPx, heightPx: heightPx, dpi: dpi, ready: true, lastPresent: getMonoTime())
   mqResizeBackbuffer(cint(widthPx), cint(heightPx), dpi / 96)
   createGlowBrushes()
 
-proc destroy*(gfx: Gfx) = discard
+proc destroy*(gfx: Gfx) =
+  discard gfx
 
 proc recreate*(gfx: Gfx) =
   ## Unter Windows: Geraeteverlust. Hier nur ein frischer Backbuffer.
@@ -126,6 +128,7 @@ proc beginDraw*(gfx: Gfx) =
   mqBeginDraw()
 
 proc endDraw*(gfx: Gfx): int32 =
+  discard gfx
   mqEndDraw()
   when defined(mqTrace): traceDraw += ms(traceDrawStart)
   0
@@ -149,12 +152,17 @@ proc present*(gfx: Gfx): int32 =
   gfx.lastPresent = getMonoTime()
   0
 
-proc clear*(gfx: Gfx, color: ColorF) = mqClear(color.r, color.g, color.b, color.a)
+proc clear*(gfx: Gfx, color: ColorF) =
+  discard gfx
+  mqClear(color.r, color.g, color.b, color.a)
 
-proc setColor*(gfx: Gfx, color: ColorF) = mqSetColor(color.r, color.g, color.b, color.a)
+proc setColor*(gfx: Gfx, color: ColorF) =
+  discard gfx
+  mqSetColor(color.r, color.g, color.b, color.a)
   ## Farbe (inkl. Alpha) der folgenden Zeichenaufrufe.
 
 proc setTransform*(gfx: Gfx, matrix: Matrix3x2) =
+  discard gfx
   mqSetTransform(matrix.m11, matrix.m12, matrix.m21, matrix.m22, matrix.dx, matrix.dy)
 
 proc fillRect*(gfx: Gfx, rect: RectF) =
@@ -184,10 +192,13 @@ proc drawLayout*(gfx: Gfx, x, y: float32, layout: Com) =
   when defined(mqTrace): traceLayout += ms(traceGlowStart)
   inc gfx.drawCalls
 
-proc newPath*(gfx: Gfx): PathBuilder = PathBuilder(path: mqNewPath())
+proc newPath*(gfx: Gfx): PathBuilder =
+  discard gfx
+  PathBuilder(path: mqNewPath())
 proc beginFigure*(path: PathBuilder, x, y: float32) = mqMoveTo(path.path, x, y)
 proc bezierTo*(path: PathBuilder, c1x, c1y, c2x, c2y, x, y: float32) = mqCubicTo(path.path, c1x, c1y, c2x, c2y, x, y)
-proc endFigure*(path: PathBuilder) = discard   ## offene Figur: der naechste beginFigure startet eine neue
+proc endFigure*(path: PathBuilder) =
+  discard path   ## offene Figur: der naechste beginFigure startet eine neue
 
 proc finish*(path: var PathBuilder): Com =
   ## Liefert die Geometrie (Aufrufer gibt frei).
@@ -206,8 +217,12 @@ proc fillGlow*(gfx: Gfx, bucket: int, cx, cy, radius, opacity: float32) =
   when defined(mqTrace): traceGlow += ms(traceGlowStart)
   inc gfx.drawCalls
 
-proc pushClip*(gfx: Gfx, rect: RectF) = mqPushClip(rect.left, rect.top, rect.right, rect.bottom)
-proc popClip*(gfx: Gfx) = mqPopClip()
+proc pushClip*(gfx: Gfx, rect: RectF) =
+  discard gfx
+  mqPushClip(rect.left, rect.top, rect.right, rect.bottom)
+proc popClip*(gfx: Gfx) =
+  discard gfx
+  mqPopClip()
 
 proc strokeRect*(gfx: Gfx, rect: RectF, width: float32 = 1.0) =
   mqStrokeRect(rect.left, rect.top, rect.right, rect.bottom, width)
@@ -216,13 +231,18 @@ proc strokeRect*(gfx: Gfx, rect: RectF, width: float32 = 1.0) =
 proc epoch*(gfx: Gfx): int = gfx.epochCounter
   ## Steigt bei Resize: gecachte Bitmaps sind dann ungueltig.
 
-proc createOffscreen*(gfx: Gfx): Com = mqCreateOffscreen()
+proc createOffscreen*(gfx: Gfx): Com =
+  discard gfx
+  result = mqCreateOffscreen()
   ## Bitmap in Fenstergroesse (Aufrufer gibt frei).
 
-proc beginOffscreen*(gfx: Gfx, bitmap: Com) = mqBeginOffscreen(bitmap)
+proc beginOffscreen*(gfx: Gfx, bitmap: Com) =
+  discard gfx
+  mqBeginOffscreen(bitmap)
   ## Leitet das Zeichnen in `bitmap` um (nicht innerhalb des Haupt-Frames).
 
 proc endOffscreen*(gfx: Gfx): int32 =
+  discard gfx
   mqEndDraw()
   0
 

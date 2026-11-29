@@ -140,6 +140,7 @@ proc doFetch(job: Job): FetchResult =
   result.ms = int((epochTime() - t0) * 1000)
 
 proc workerMain(id: int) {.thread.} =
+  discard id
   {.cast(gcsafe).}:
     while true:
       acquire(jobLock)

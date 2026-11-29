@@ -21,10 +21,12 @@ proc pqLayoutHeight(layout: pointer): cdouble {.importcpp: "pq::layoutHeight(@)"
 {.pop.}
 
 proc newDWrite*(): DWrite = DWrite()
-proc destroy*(dwrite: var DWrite) = discard
+proc destroy*(dwrite: var DWrite) =
+  discard dwrite
 
 proc textFormat*(dwrite: DWrite, family: string, size: float32, weight = WeightNormal): Com =
   ## `family` (Consolas / Segoe UI: an installed stand-in) at `size` DIPs; left / top / wrapping like DirectWrite.
+  discard dwrite
   pqTextFormat(family.cstring, size, cint(weight))
 
 proc setTextAlign*(format: Com, horizontal, vertical: uint32, wrap: bool) =
@@ -33,6 +35,7 @@ proc setTextAlign*(format: Com, horizontal, vertical: uint32, wrap: bool) =
   pqSetTextAlign(format, cint(horizontal), cint(vertical), wrap)
 
 proc textLayout*(dwrite: DWrite, text: string, format: Com, maxWidth, maxHeight: float32): Com =
+  discard dwrite; discard maxHeight
   pqTextLayout(text.cstring, cint(text.len), format, maxWidth)
 
 proc measure*(layout: Com): tuple[w, h: float32] =

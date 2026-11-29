@@ -85,6 +85,7 @@ proc resetQuery() =
 # ---- new data --------------------------------------------------------------------------------------------
 
 proc afterNewData(added: int) =
+  discard added
   let before = v.state.totalItems
   let wasScrolled = v.state.scrollOffset > 0
   reload()
@@ -189,7 +190,9 @@ proc onAction(viewport: Viewport, action: GridAction) =
     viewport.syncDetail(force = true)
   else: discard                                  # gaToggleAbstract: the viewport loads the selected paper's detail
 
-proc onMessage(msg: UINT, wParam: WPARAM, lParam: LPARAM): bool = handleMessage(msg, wParam)
+proc onMessage(msg: UINT, wParam: WPARAM, lParam: LPARAM): bool =
+  discard lParam
+  handleMessage(msg, wParam)
 
 # ---- self test -------------------------------------------------------------------------------------------
 

@@ -242,6 +242,7 @@ proc schedulerBody() =
     discard WaitForMultipleObjects(2, cast[ptr HANDLE](unsafeAddr handles[0]), FALSE, timeout)
 
 proc schedulerMain(unused: int) {.thread.} =
+  discard unused
   {.cast(gcsafe).}:
     schedulerBody()
 

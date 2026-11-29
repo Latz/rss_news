@@ -15,6 +15,7 @@ const
   MinRefreshGapSec = 60   # a refresh asks one feed at most this often
 
 proc notifyWake(notifyContext: int) {.nimcall, gcsafe.} =
+  discard notifyContext
   signalWake()
 
 type BatchProc = proc (batch: seq[FeedResult]) {.closure.}
@@ -193,6 +194,7 @@ proc schedulerBody() =
     if sleepMs != 0: sleepUnlessWoken(if sleepMs < 0: -1 else: min(sleepMs, 24'i64 * 3600 * 1000))
 
 proc schedulerMain(unused: int) {.thread.} =
+  discard unused
   {.cast(gcsafe).}:
     schedulerBody()
 

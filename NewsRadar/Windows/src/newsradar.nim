@@ -576,6 +576,7 @@ proc drawHeat(pixelsPerUnit: float64) =
     fillCircle(rt, x, y, r, heatBr)
 
 proc drawPin(x, y: float32, p: Pin, selected, fresh: bool, phase: float32) =
+  discard phase
   let r = pxs(3.6 + p.imp.float32 * 0.55)
   let article = 0.30'f32 + 0.70'f32 * p.conf
   let col = catCol[p.cat]

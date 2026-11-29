@@ -61,7 +61,8 @@ proc gfxPaintEnd*() = glueEndPaint()
 proc gfxHasTarget*(): bool = gluePainting()
 proc gfxEnsureTarget*(): bool = gluePainting()
 proc gfxDropTarget*() = discard
-proc gfxResize*(w, h: uint32) = discard
+proc gfxResize*(w, h: uint32) =
+  discard w; discard h
 proc gfxBegin*() = discard
 proc gfxEnd*(): bool = true
 

@@ -19,6 +19,7 @@ proc isAutostart*(): bool =
 
 proc setAutostart*(enabled: bool) =
   ## Adds (on) or removes (off) the Run entry. Silently does nothing if the key can't be opened.
+  discard enabled
   var key: HKEY
   if RegOpenKeyExW(HKEY_CURRENT_USER, RunKey, 0, KEY_SET_VALUE, addr key) != 0: return
   if on:

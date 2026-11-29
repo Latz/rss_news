@@ -25,6 +25,7 @@ var
   themeDark = true
 
 proc drawCallback(widget, cairoContext: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  discard data
   if width != lastW or height != lastH:
     lastW = width
     lastH = height
@@ -41,25 +42,31 @@ proc ctrlHeld(controller: pointer): bool =
   (gtk_event_controller_get_current_event_state(controller) and GdkControlMask) != 0
 
 proc pressed(gesture: pointer, presses: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard presses; discard data
   if gtk_gesture_single_get_current_button(gesture) == 1:
     appMouseDown(x.float32, y.float32)
 
 proc released(gesture: pointer, presses: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard presses; discard data
   if gtk_gesture_single_get_current_button(gesture) == 3:
     appMouseMove(x.float32, y.float32)
     appRightUp()
 
 proc motion(controller: pointer, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard controller; discard data
   appMouseMove(x.float32, y.float32)
 
 proc leave(controller: pointer, data: pointer) {.cdecl.} =
+  discard controller; discard data
   appMouseLeave()
 
 proc scrolled(controller: pointer, dx, dy: cdouble, data: pointer): gboolean {.cdecl.} =
+  discard dx; discard data
   if dy != 0: appWheel(-dy.float32, ctrlHeld(controller))
   TrueC
 
 proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointer): gboolean {.cdecl.} =
+  discard controller; discard keycode; discard data
   if (state and (GdkControlMask or GdkAltMask)) != 0: return FalseC     # leave shortcuts to the desktop
   let k = case keyval
     of KeyEscape: kEscape
@@ -80,6 +87,7 @@ proc keyPressed(controller: pointer, keyval, keycode, state: cuint, data: pointe
   TrueC
 
 proc closeRequested(win: pointer, data: pointer): gboolean {.cdecl.} =
+  discard win; discard data
   appShutdown()
   quit = true
   FalseC      # let GTK destroy the window
@@ -87,6 +95,7 @@ proc closeRequested(win: pointer, data: pointer): gboolean {.cdecl.} =
 # ---- startup ------------------------------------------------------------------------------------
 proc themeTimer(data: pointer): gboolean {.cdecl.} =
   ## Follows the desktop's light/dark choice (polled: the desktops announce it in different ways).
+  discard data
   let dark = systemDark()
   if dark != themeDark:
     themeDark = dark

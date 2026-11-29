@@ -192,6 +192,7 @@ proc drawContents(dialog: GlassDialog) =
   if button(tr("Cancel"), 90, 32): dialog.requestClose()
 
 proc showAdvancedDialog*(owner: HWND, draft: AiSettings, keyShown: bool, actions: AdvancedActions) =
+  discard keyShown
   if gOpen: return
   gOpen = true
   gDraft = draft

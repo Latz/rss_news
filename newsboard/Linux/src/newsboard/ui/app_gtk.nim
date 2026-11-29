@@ -82,6 +82,7 @@ proc runLoop*() =
 # ---------------------------------------------------------------- drawing
 
 proc drawCallback(area: pointer, cairoContext: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  discard area; discard data
   gWin.canvas.cr = cairoContext
   if gWin.themeGen != gBoard.themeGen:
     gWin.canvas.colors = brushSpecs(gBoard.palette)
@@ -92,6 +93,7 @@ proc drawCallback(area: pointer, cairoContext: pointer, width, height: cint, dat
   cairo_restore(cairoContext)
 
 proc resizeCallback(area: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  discard area; discard data
   onSize(gBoard, width, height)
 
 # ---------------------------------------------------------------- pointer
@@ -138,6 +140,7 @@ proc cancelHold() =
     gWin.holdTimer = 0
 
 proc holdFired(data: pointer): gboolean {.cdecl.} =
+  discard data
   gWin.holdTimer = 0
   if gWin.pressing:   # the button stayed down: switch to moving the window
     beginMove()
@@ -179,6 +182,7 @@ proc showMenu(x, y: float, target: int) =
   gWin.menu = popover
 
 proc pressedCallback(gesture: pointer, presses: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard presses; discard data
   let button = gtk_gesture_single_get_current_button(gesture)
   hideMenu()
   if button != 1: return
@@ -197,6 +201,7 @@ proc pressedCallback(gesture: pointer, presses: cint, x, y: cdouble, data: point
   gWin.holdTimer = g_timeout_add(HoldMs, holdFired, nil)
 
 proc releasedCallback(gesture: pointer, presses: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard presses; discard data
   let button = gtk_gesture_single_get_current_button(gesture)
   gBoard.tipVisible = false
   cancelHold()
@@ -210,6 +215,7 @@ proc releasedCallback(gesture: pointer, presses: cint, x, y: cdouble, data: poin
     clickAt(gBoard, x.float32, y.float32)
 
 proc motionCallback(controller: pointer, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard controller; discard data
   if gWin.pressing and (abs(x - gWin.pressX) > HoldSlop or abs(y - gWin.pressY) > HoldSlop):
     cancelHold()   # moved too soon: an ordinary click or a scroll gesture, not a long press
   updateHover(gBoard, x.float32, y.float32)
@@ -217,16 +223,19 @@ proc motionCallback(controller: pointer, x, y: cdouble, data: pointer) {.cdecl.}
   gtk_widget_set_cursor_from_name(gWin.area, if edge >= 0: cursorName(edge) elif gBoard.isHot(): "pointer" else: "default")
 
 proc leaveCallback(controller: pointer, data: pointer) {.cdecl.} =
+  discard controller; discard data
   updateHover(gBoard, -1, -1)
 
 # ---------------------------------------------------------------- timers, events from workers
 
 proc tickCallback(data: pointer): gboolean {.cdecl.} =
+  discard data
   if not gBoard.onTick.isNil: gBoard.onTick()
   requestRender()   # relative timestamps age
   TrueC
 
 proc skeletonCallback(data: pointer): gboolean {.cdecl.} =
+  discard data
   if gBoard.loaded:
     gWin.skeletonTimer = 0
     return FalseC
@@ -234,6 +243,7 @@ proc skeletonCallback(data: pointer): gboolean {.cdecl.} =
   TrueC
 
 proc rowAnimCallback(data: pointer): gboolean {.cdecl.} =
+  discard data
   requestRender()
   if gBoard.rowAnimProgress() >= 1:
     gWin.rowAnimTimer = 0
@@ -241,6 +251,7 @@ proc rowAnimCallback(data: pointer): gboolean {.cdecl.} =
   TrueC
 
 proc fadeCallback(data: pointer): gboolean {.cdecl.} =
+  discard data
   requestRender()
   if gBoard.fadeAlpha() >= 1:
     gWin.fadeTimer = 0
@@ -248,6 +259,7 @@ proc fadeCallback(data: pointer): gboolean {.cdecl.} =
   TrueC
 
 proc tipCallback(data: pointer): gboolean {.cdecl.} =
+  discard data
   gWin.tipTimer = 0
   showTip(gBoard)
   FalseC
@@ -261,6 +273,7 @@ proc uiEventCallback(data: pointer): gboolean {.cdecl.} =
 
 proc postToLoop(target: int, msg: uint32) {.nimcall, gcsafe.} =
   ## Any thread: queue the event for the UI thread's main loop.
+  discard target
   discard g_idle_add(uiEventCallback, cast[pointer](int(msg)))
 
 var gDesktopSettings: pointer   ## GSettings of org.gnome.desktop.interface, nil when the schema is not installed
@@ -311,10 +324,12 @@ proc installLoopHooks*() =
   darkHook = systemDark
 
 proc closeRequested(window: pointer, data: pointer): gboolean {.cdecl.} =
+  discard window; discard data
   if not gBoard.onQuit.isNil: gBoard.onQuit() else: quitLoop()
   TrueC   # the destroy happens in quitLoop
 
 proc themeChanged(settings: pointer, pspec: pointer, data: pointer) {.cdecl.} =
+  discard settings; discard pspec; discard data
   refreshPalette(gBoard)
 
 proc createMainWindow*(x, y, width, height: int, onTop: bool, opacityPct: int) =

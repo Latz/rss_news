@@ -185,6 +185,7 @@ proc reapDecodeThreads() =
 # ------------------------------------------------------------------ images
 proc demoImage(renderTarget: Com, id: string, maxW: int): ImageEntry =
   ## Procedural "photograph": diagonal gradient + soft bands, hue derived from the article id.
+  discard maxW
   const W = 640
   const H = 360
   var h = 0

@@ -9,6 +9,7 @@ proc getText(parent: pointer, title, label, text: cstring, ok: ptr bool): cstrin
 proc c_free(p: cstring) {.importc: "free", header: "<stdlib.h>".}
 
 proc ask*(owner: int, title, prompt, busyText: string, onOk: proc (value: string): string) =
+  discard busyText
   var value = ""
   var problem = ""
   while true:

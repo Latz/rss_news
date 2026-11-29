@@ -10,6 +10,7 @@ const Pad* = 12.cint
 var gActions*: seq[proc ()]   ## closures behind button clicks and the like; the signal's data pointer is the index
 
 proc actionCallback*(widget: pointer, data: pointer) {.cdecl.} =
+  discard widget
   gActions[cast[int](data)]()
 
 proc onActivate*(widget: pointer, signal: cstring, action: proc ()) =

@@ -6,7 +6,9 @@ import std/[os, strutils]
 
 const SecretPrefix* = "dpapi:"
 
-proc protectSecret*(plain: string): string = plain
+proc protectSecret*(plain: string): string =
+  discard plain
+  plain
 
 proc unprotectSecret*(stored: string): string =
   ## A DPAPI value (a settings file from Windows) cannot be decrypted here: "" = enter it again.

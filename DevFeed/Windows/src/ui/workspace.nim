@@ -472,6 +472,7 @@ proc rewrap(tabView: var TabView, cols: int) =
       startCol = endCol
 
 proc paintEditor(gfx: var Gfx, workspace: var Workspace, rect: Rect, focused: bool) =
+  discard focused
   let theme = workspace.theme
   let subfolder = workspace.scale
   gfx.fillRect(rect.x, rect.y, rect.w, rect.h, theme.c[sEditor])

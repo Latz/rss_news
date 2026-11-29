@@ -158,6 +158,7 @@ proc aiPricingUrl*(provider: string): string =
 
 proc aiDefaultModel*(provider: string): string =
   ## None: the list comes from the provider (Test connection in the settings), the user picks.
+  discard provider
   ""
 
 proc loadAi*(): AiCfg =

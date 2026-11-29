@@ -16,12 +16,16 @@ proc closeDialog() =
     gtk_window_destroy(dialog)
 
 proc closeRequested(w: pointer, data: pointer): gboolean {.cdecl.} =
+  discard w; discard data
   dlg = nil
   FalseC
 
-proc cancelClicked(button: pointer, data: pointer) {.cdecl.} = closeDialog()
+proc cancelClicked(button: pointer, data: pointer) {.cdecl.} =
+  discard button; discard data
+  closeDialog()
 
 proc saveClicked(button: pointer, data: pointer) {.cdecl.} =
+  discard data
   var settings = Settings(rotateSec: gtk_spin_button_get_value_as_int(rotate).int,
                    refreshMin: gtk_spin_button_get_value_as_int(refresh).int,
                    theme: ThemeMode(gtk_drop_down_get_selected(themeDrop).int))

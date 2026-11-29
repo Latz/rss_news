@@ -124,6 +124,7 @@ proc paintThemeRow(canvas: Canvas, fonts: DeskFonts, state: DeskState, scene: Sc
 # ---- toolbar ----------------------------------------------------------------------------------------------------
 
 proc caretX(canvas: Canvas, fonts: DeskFonts, text: string, x: float32): float32 =
+  discard canvas
   if text.len == 0: return x
   var lay = fonts.dw.textLayout(text, fonts.ui, 4000, 30)
   result = x + lay.measure.w - (if text.endsWith(" "): 0 else: 0)

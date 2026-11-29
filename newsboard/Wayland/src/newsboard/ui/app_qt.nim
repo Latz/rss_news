@@ -222,6 +222,7 @@ proc systemAccentColour(): int {.nimcall, gcsafe.} =
 
 proc postToLoop(target: int, msg: uint32) {.nimcall, gcsafe.} =
   ## Any thread: queue the event for the UI thread (one QEvent per message, none is merged).
+  discard target
   nbPostEvent(cint(msg))
 
 proc onUiEvent(n: cint) {.cdecl.} =

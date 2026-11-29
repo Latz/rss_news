@@ -89,5 +89,7 @@ proc workerSleep*(milliseconds: int, push: int): bool =
 
 proc backendPush*(feedBackend: FeedBackend): int = int(feedBackend.wakeHandle())
 
-proc inboxMode*(autoBackend: AutoBackend): bool = true
+proc inboxMode*(autoBackend: AutoBackend): bool =
+  discard autoBackend
+  result = true
   ## The Linux daemon has no feeds.db: local or remote, its articles arrive with the call (takeRemoteArticles).

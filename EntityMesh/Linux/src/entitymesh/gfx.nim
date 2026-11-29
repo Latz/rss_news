@@ -61,7 +61,9 @@ proc gfxSetContext*(context: pointer) =
   cr = context
   if ctx == nil: initFonts()
 
-proc setGlass*(enabled: bool): bool = false
+proc setGlass*(enabled: bool): bool =
+  discard enabled
+  result = false
   ## No blur-behind window on Linux.
 
 proc frameOccluded*(): bool = false
@@ -205,6 +207,11 @@ proc drawText*(text: string, font: FontId, box: Box, color: Color) =
 
 # ---- lead images: not on Linux yet (the card shows the description only)
 const ImagesSupported* = false
-proc imageHas*(key: string): bool = false
-proc imageLoad*(key, path: string, boxW, boxH: float32): bool = false
-proc imageDraw*(key: string, x, y, w, h, rad, alpha: float32) = discard
+proc imageHas*(key: string): bool =
+  discard key
+  result = false
+proc imageLoad*(key, path: string, boxW, boxH: float32): bool =
+  discard key; discard path; discard boxW; discard boxH
+  result = false
+proc imageDraw*(key: string, x, y, w, h, rad, alpha: float32) =
+  discard key; discard x; discard y; discard w; discard h; discard rad; discard alpha

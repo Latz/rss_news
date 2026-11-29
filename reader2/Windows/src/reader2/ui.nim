@@ -297,6 +297,7 @@ proc collectTexts(r: Reader) =
       if done.error.len > 0: r.status = "Full text: " & done.error
 
 proc redrawTick(hwnd: HWND, msg: UINT, id: UINT_PTR, time: DWORD) {.stdcall.} =
+  discard msg; discard time
   discard InvalidateRect(hwnd, nil, FALSE)
 
 proc startRefreshNow(r: Reader, manual = true) =

@@ -64,6 +64,7 @@ proc biHash(first, second: string): uint32 = uint32(hash(first & " " & second) a
 
 proc buildVectors*(arts: var Table[string, Article], liked: Table[uint32, float32]) =
   ## Fills `vec` for every article (L2-normalised TF-IDF).
+  discard liked
   var docFreq = initTable[uint32, int]()
   var tfs: seq[(ptr Article, Table[uint32, float32])]
   for _, first in arts.mpairs:

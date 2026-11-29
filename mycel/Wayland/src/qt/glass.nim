@@ -6,8 +6,11 @@ import com
 
 proc mqSetBlur(on: bool): bool {.importcpp: "mq::setBlur(@)", header: glue.}
 
-proc enableBlurBehind*(hwnd: pointer, on = true): bool = mqSetBlur(on)
+proc enableBlurBehind*(hwnd: pointer, on = true): bool =
+  discard hwnd
+  result = mqSetBlur(on)
   ## True, wenn KWin die Anfrage bekommen hat (ohne KWin bleibt das Fenster nur durchscheinend getoent).
 
-proc useDarkTitleBar*(hwnd: pointer) = discard
+proc useDarkTitleBar*(hwnd: pointer) =
+  discard hwnd
   ## Das Fenster zeichnet seine Titelleiste selbst.

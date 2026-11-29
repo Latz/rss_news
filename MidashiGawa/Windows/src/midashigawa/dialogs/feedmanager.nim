@@ -521,6 +521,7 @@ proc showRowContextMenu(list: HWND, x, y: int32) =
 
 proc listSubclassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM,
                       idSubclass: UINT_PTR, refData: DWORD_PTR): LRESULT {.stdcall.} =
+  discard idSubclass; discard refData
   # the header reports its custom-draw stages to its parent, the list view
   if msg == WM_NOTIFY and darkThemeActive():
     let notifyHeader = cast[ptr NMHDR](lParam)

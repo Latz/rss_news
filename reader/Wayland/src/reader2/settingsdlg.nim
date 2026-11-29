@@ -452,6 +452,7 @@ proc showSettings*(owner: int, feeds: seq[FeedRow], daemon: DaemonSettings, look
   ## `onOk` gets everything when the user accepts, Cancel changes nothing. `lookTab` (reader2's Darstellung) is not
   ## offered here; `look` comes back with the Display tab's values when `displayTab`, else as given.
   ## `autostartName`: a tab System with "Start with the session" (an XDG autostart entry).
+  discard lookTab
   if dialogOpen != nil:
     settingsDialog.raise()
     settingsDialog.activateWindow()

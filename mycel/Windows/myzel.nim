@@ -241,6 +241,7 @@ proc runSearch(app: var AppState, gfx: Gfx, fitCam: bool) =
   ## Artikeln, frisch gelayoutet; die Treffer gleiten von ihren alten Positionen
   ## an die neuen, alle anderen bleiben als blasse Sporen im Hintergrund.
   ## Der Aufbau laeuft im Such-Thread; `applySearchResult` uebernimmt das Ergebnis.
+  discard gfx
   let tokens = queryTokens(app.ui.search.text)
   if tokens.len == 0: return
   app.searchApplied = app.ui.search.text
@@ -694,6 +695,7 @@ proc updateInput(app: var AppState, gfx: Gfx, worker: Poller) =
 
 proc drawTitleBar(app: AppState, gfx: Gfx, small: Com, w: float32, hover: CaptionButton) =
   ## Eigene Titelleiste im Glas: Name links, Minimieren/Maximieren/Schliessen rechts.
+  discard app
   gfx.setColor(rgba(0.075, 0.085, 0.060))   # deckend, kein Glas in der Titelleiste
   gfx.fillRect(RectF(left: 0, top: 0, right: w, bottom: TitleBarDip))
   gfx.setColor(rgba(1, 1, 1, 0.08))

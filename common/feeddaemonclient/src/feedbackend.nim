@@ -51,22 +51,44 @@ type
 
   FeedBackend* = ref object of RootObj
 
-method start*(backend: FeedBackend) {.base.} = discard
-method addFeed*(backend: FeedBackend, url, name: string) {.base.} = discard
-method removeFeed*(backend: FeedBackend, url: string) {.base.} = discard
-method setFeeds*(backend: FeedBackend, list: seq[FeedEntry]) {.base.} = discard
-method listFeeds*(backend: FeedBackend): seq[FeedInfo] {.base.} = discard
-method refreshNow*(backend: FeedBackend) {.base.} = discard
-method logLines*(backend: FeedBackend, since: int64): LogReply {.base.} = LogReply(error: "no daemon in use")
-method pollForNew*(backend: FeedBackend): PollResult {.base.} = discard
-method acknowledge*(backend: FeedBackend, upTo: int64) {.base.} = discard
-method shutdown*(backend: FeedBackend) {.base.} = discard
-method mode*(backend: FeedBackend): FeedMode {.base.} = fmBuiltin
-method statusText*(backend: FeedBackend): string {.base.} = ""
-method takeNotice*(backend: FeedBackend): string {.base.} = ""
-method waitMs*(backend: FeedBackend): int {.base.} = 3_600_000   ## how long the owner may sleep before the next pollForNew
-method pollSoon*(backend: FeedBackend) {.base.} = discard   ## makes the next pollForNew ask right away (after a wakeHandle signal)
-method wakeHandle*(backend: FeedBackend): HANDLE {.base.} = 0
+method start*(backend: FeedBackend) {.base.} =
+  discard backend
+method addFeed*(backend: FeedBackend, url, name: string) {.base.} =
+  discard backend; discard url; discard name
+method removeFeed*(backend: FeedBackend, url: string) {.base.} =
+  discard backend; discard url
+method setFeeds*(backend: FeedBackend, list: seq[FeedEntry]) {.base.} =
+  discard backend; discard list
+method listFeeds*(backend: FeedBackend): seq[FeedInfo] {.base.} =
+  discard backend
+method refreshNow*(backend: FeedBackend) {.base.} =
+  discard backend
+method logLines*(backend: FeedBackend, since: int64): LogReply {.base.} =
+  discard backend; discard since
+  LogReply(error: "no daemon in use")
+method pollForNew*(backend: FeedBackend): PollResult {.base.} =
+  discard backend
+method acknowledge*(backend: FeedBackend, upTo: int64) {.base.} =
+  discard backend; discard upTo
+method shutdown*(backend: FeedBackend) {.base.} =
+  discard backend
+method mode*(backend: FeedBackend): FeedMode {.base.} =
+  discard backend
+  fmBuiltin
+method statusText*(backend: FeedBackend): string {.base.} =
+  discard backend
+  ""
+method takeNotice*(backend: FeedBackend): string {.base.} =
+  discard backend
+  ""
+method waitMs*(backend: FeedBackend): int {.base.} =
+  discard backend
+  3_600_000   ## how long the owner may sleep before the next pollForNew
+method pollSoon*(backend: FeedBackend) {.base.} =
+  discard backend   ## makes the next pollForNew ask right away (after a wakeHandle signal)
+method wakeHandle*(backend: FeedBackend): HANDLE {.base.} =
+  discard backend
+  result = 0
   ## Push: what the owner waits on next to its own events (0 = none, only the timed poll). Windows: an event the
   ## daemon signals after a delivery. Linux: the push connection's fd (watch / SSE), readable on an event or a
   ## heartbeat. On a signal the owner calls pollSoon, which asks the daemon right away if it was an event;
@@ -116,7 +138,8 @@ method listFeeds*(backend: BuiltinBackend): seq[FeedInfo] =
   for feed in backend.feeds: result.add FeedInfo(url: feed.url, name: feed.name, disabled: not feed.enabled)
 method refreshNow*(backend: BuiltinBackend) =
   if backend.hooks.refresh != nil: backend.hooks.refresh()
-method acknowledge*(backend: BuiltinBackend, upTo: int64) = discard   # nothing to acknowledge: it wrote the articles itself
+method acknowledge*(backend: BuiltinBackend, upTo: int64) =
+  discard backend; discard upTo   # nothing to acknowledge: it wrote the articles itself
 method shutdown*(backend: BuiltinBackend) =
   if backend.hooks.stop != nil: backend.hooks.stop()
 
@@ -300,7 +323,9 @@ method pollForNew*(backend: DaemonBackend): PollResult =
 method acknowledge*(backend: DaemonBackend, upTo: int64) =
   discard backend.call(%*{"action": "ack", "up_to_id": upTo})
   discard backend.refreshStatus()                 # so the display shows the new unacked count
-method mode*(backend: DaemonBackend): FeedMode = fmDaemon
+method mode*(backend: DaemonBackend): FeedMode =
+  discard backend
+  fmDaemon
 method wakeHandle*(backend: DaemonBackend): HANDLE =
   when defined(windows): (if backend.isRemote: backend.push.newsEvent else: backend.notifyHandle)
   else: HANDLE(backend.push.fd)
@@ -560,7 +585,8 @@ method pollSoon*(backend: AutoBackend) =
 method wakeHandle*(backend: AutoBackend): HANDLE =
   if backend.active == fmDaemon: backend.daemon.wakeHandle() else: 0
 
-method shutdown*(backend: AutoBackend) = discard   # the daemon keeps serving; nothing to stop on exit
+method shutdown*(backend: AutoBackend) =
+  discard backend   # the daemon keeps serving; nothing to stop on exit
 
 proc takeRemoteArticles*(backend: AutoBackend): seq[DbArticle] =
   ## Remote mode: the articles pulled since the last call (empty otherwise).

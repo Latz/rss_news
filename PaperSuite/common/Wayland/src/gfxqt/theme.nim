@@ -18,4 +18,5 @@ proc isDark*(mode: ThemeMode): bool =
   of tmLight: false
   of tmAuto: systemUsesDark()
 
-proc titleBar*(hwnd: int, dark: bool, captionRgb, textRgb: uint32) = discard
+proc titleBar*(hwnd: int, dark: bool, captionRgb, textRgb: uint32) =
+  discard hwnd; discard dark; discard captionRgb; discard textRgb

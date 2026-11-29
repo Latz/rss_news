@@ -27,7 +27,8 @@ var
   gSetTheme*: proc (mode: int) {.nimcall.}           ## changes and saves it
   gIsDark*: proc (): bool {.nimcall.}                ## the theme in effect
 
-proc setTitleDark*(dark: bool) = discard           ## GTK draws no caption of its own here
+proc setTitleDark*(dark: bool) =
+  discard dark           ## GTK draws no caption of its own here
 
 var gSetHand*: proc (on: bool) {.nimcall.}         ## switches the pointer cursor of the drawing area
 proc setHandCursor*(hand: bool) =
@@ -36,6 +37,7 @@ proc setHandCursor*(hand: bool) =
 # ---- UI thread ----------------------------------------------------------------------------------
 proc uiCallback(data: pointer): gboolean {.cdecl.} =
   ## Runs on the UI thread: the worker has something.
+  discard data
   if gUiHandler != nil: gUiHandler()
   FalseC
 
@@ -116,5 +118,7 @@ proc workerSettle*(milliseconds: int) =
 
 proc backendPush*(feedBackend: FeedBackend): int = int(feedBackend.wakeHandle())
 
-proc inboxMode*(autoBackend: AutoBackend): bool = true
+proc inboxMode*(autoBackend: AutoBackend): bool =
+  discard autoBackend
+  result = true
   ## The Linux daemon has no feeds.db: local or remote, its articles arrive with the call (takeRemoteArticles).

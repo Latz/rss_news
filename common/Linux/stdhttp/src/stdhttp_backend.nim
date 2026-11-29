@@ -157,6 +157,7 @@ proc httpRequest*(session: HttpSession, verb, url: string, timeoutMs: int, etag:
                   ignoreCertErrors = false, manualRedirects = false): HttpResponse =
   ## The general request of the WinHTTP backend (same name and parameters): any verb, "Name: value" header lines, a body.
   ## `manualRedirects` is ignored (redirects are followed here, up to 5).
+  discard manualRedirects
   var headers = newHttpHeaders({"Accept-Encoding": "gzip, deflate, br"})
   if etag.len > 0: headers["If-None-Match"] = etag
   if lastModified.len > 0: headers["If-Modified-Since"] = lastModified

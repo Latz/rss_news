@@ -55,6 +55,7 @@ proc ctrlHandler(ctrl: DWORD) {.stdcall.} =
       setState(serviceStatus.dwCurrentState, serviceStatus.dwWaitHint)
 
 proc serviceMain(argc: DWORD, argv: ptr LPWSTR) {.stdcall.} =
+  discard argc; discard argv
   {.cast(gcsafe).}:
     statusHandle = RegisterServiceCtrlHandlerW(ServiceName, ctrlHandler)
     if statusHandle == 0: return
@@ -80,6 +81,7 @@ proc runAsService(): bool =
 # -- Console mode -----------------------------------------------------------------
 
 proc consoleCtrl(ctrl: DWORD): WINBOOL {.stdcall.} =
+  discard ctrl
   discard SetEvent(stopEvent)
   TRUE
 

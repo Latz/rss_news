@@ -233,6 +233,7 @@ proc emitText(typesetter: var TS, style: TextStyle, text: string, x, w: float32,
   h
 
 proc imageHeight(typesetter: TS, article: Article, w: float32): float32 =
+  discard typesetter
   if article.imageW <= 0 or article.imageH <= 0: return 0
   let ratio = clamp(float32(article.imageH) / float32(article.imageW), 0.45'f32, 0.75'f32)
   w * ratio

@@ -129,6 +129,7 @@ proc drawDaemonTab(dialog: GlassDialog) =
   endCard()
 
 proc drawLookTab(dialog: GlassDialog) =
+  discard dialog
   const
     ColumnNames: array[Column, string] = ["Quellen", "Titel", "Artikel"]
     Samples: array[Column, string] = ["Ars Technica   ·   Hacker News   ·   Lobsters",
@@ -176,6 +177,7 @@ proc drawLookTab(dialog: GlassDialog) =
 
 proc drawDisplayTab(dialog: GlassDialog) =
   ## reader's tab: its one font (any installed name), the size in pt and the page text.
+  discard dialog
   let w = Width.float32 - 28
   if beginCard("##display", 14, ContentY, w, Height.float32 - ContentY - 78):
     cursor(14, 18); text("Font")
@@ -215,6 +217,7 @@ proc drawDisplayTab(dialog: GlassDialog) =
   endCard()
 
 proc drawSystemTab(dialog: GlassDialog) =
+  discard dialog
   if beginCard("##system", 14, ContentY, Width.float32 - 28, 80):
     cursor(14, 14); discard checkbox("Start with Windows", gAutostart)
     cursor(40, 42); help("starts when you sign in to Windows", Width.float32 - 80)

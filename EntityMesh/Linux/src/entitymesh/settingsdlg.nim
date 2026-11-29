@@ -59,6 +59,7 @@ proc fillModels(models: seq[string]) =
 # ---- connection test -------------------------------------------------------------------------------------------------
 proc testDone(data: pointer): gboolean {.cdecl.} =
   ## UI thread: the test thread has finished.
+  discard data
   joinThread(testThread)
   testBusy = false
   if testModels.len > 0: saveAiModels(testProvider, testModels)        # remembered for the next time the dialog opens
@@ -75,6 +76,7 @@ proc testMain(config: AiCfg) {.thread.} =
     discard g_idle_add(testDone, nil)
 
 proc testClicked(button, data: pointer) {.cdecl.} =
+  discard data
   if testBusy: return
   testBusy = true
   testProvider = providerOf()
@@ -85,6 +87,7 @@ proc testClicked(button, data: pointer) {.cdecl.} =
 
 # ---- widgets ---------------------------------------------------------------------------------------------------------
 proc providerChanged(drop, pspec, data: pointer) {.cdecl.} =
+  discard drop; discard pspec; discard data
   if switching or dlg == nil: return
   # a provider switch swaps the endpoint only while it still holds the other one's default
   let provider = providerOf()
@@ -98,11 +101,13 @@ proc providerChanged(drop, pspec, data: pointer) {.cdecl.} =
   setMessage("")
 
 proc modelPicked(drop, pspec, data: pointer) {.cdecl.} =
+  discard pspec; discard data
   if switching or dlg == nil: return
   let i = gtk_drop_down_get_selected(modelDrop)
   if i != InvalidPosition and int(i) < modelNames.len: gtk_editable_set_text(modelEntry, modelNames[int(i)].cstring)
 
 proc priceClicked(button, data: pointer) {.cdecl.} =
+  discard button; discard data
   openUrl(aiPricingUrl(providerOf()))
 
 proc closeDialog(ok: bool) =
@@ -116,10 +121,15 @@ proc closeDialog(ok: bool) =
   gtk_window_destroy(dialog)
   if callback != nil: callback(ok, cfg, keptFeeds)
 
-proc okClicked(button, data: pointer) {.cdecl.} = closeDialog(true)
-proc cancelClicked(button, data: pointer) {.cdecl.} = closeDialog(false)
+proc okClicked(button, data: pointer) {.cdecl.} =
+  discard button; discard data
+  closeDialog(true)
+proc cancelClicked(button, data: pointer) {.cdecl.} =
+  discard button; discard data
+  closeDialog(false)
 
 proc closeRequested(win, data: pointer): gboolean {.cdecl.} =
+  discard win; discard data
   closeDialog(false)
   TrueC                                                      # the window is destroyed by closeDialog
 

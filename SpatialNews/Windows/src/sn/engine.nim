@@ -21,6 +21,7 @@ proc fnvId*(title, domain: string): string =
   toHex(h, 16).toLowerAscii
 
 proc classify(article: Article, now: int64): ArticleKind =
+  discard now
   let t = article.title.toLowerAscii
   if "sponsored" in t or "advertorial" in t or "partner content" in t or "anzeige" in t:
     return akSponsored

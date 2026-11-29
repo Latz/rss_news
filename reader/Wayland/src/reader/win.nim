@@ -35,10 +35,15 @@ proc clipboardText(): cstring {.importcpp: "strdup(QGuiApplication::clipboard()-
 proc invalidate*() =
   if hwnd != 0: widgetUpdate(cast[pointer](hwnd))
 
-proc titleBar*(dark: bool, rgb: uint32) = discard   ## KWin draws the decoration in the desktop's colours
+proc titleBar*(dark: bool, rgb: uint32) =
+  discard dark; discard rgb   ## KWin draws the decoration in the desktop's colours
 
-proc wake*(target: int, message: uint32) {.nimcall, gcsafe.} = glueWake()   ## feedlink thread
-proc wakeContext*(context: int) {.nimcall, gcsafe.} = glueWake()            ## refresh, seeker, loader threads
+proc wake*(target: int, message: uint32) {.nimcall, gcsafe.} =
+  discard target; discard message
+  glueWake()   ## feedlink thread
+proc wakeContext*(context: int) {.nimcall, gcsafe.} =
+  discard context
+  glueWake()            ## refresh, seeker, loader threads
 
 # ---------------------------------------------------------------- timers (QObject::startTimer on the main widget)
 var
@@ -63,7 +68,8 @@ proc quitApp*() =
   if hwnd != 0: widgetClose(cast[pointer](hwnd))
 
 # ---------------------------------------------------------------- the taskbar entry
-proc unreadChanged*(count: int) = discard   ## no unread badge on the taskbar button (as on Windows)
+proc unreadChanged*(count: int) =
+  discard count   ## no unread badge on the taskbar button (as on Windows)
 
 proc fetchProgress*(fraction: float) =
   ## The own fetching's progress as a bar on the taskbar button (< 0: none).

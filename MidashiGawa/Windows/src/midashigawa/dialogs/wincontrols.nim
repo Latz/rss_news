@@ -174,6 +174,7 @@ proc themeIsDark(): bool =
   if gForceDark >= 0: gForceDark == 1 else: systemUsesDark()
 
 proc setChildTheme(child: HWND, lParam: LPARAM): WINBOOL {.stdcall.} =
+  discard lParam
   var className: array[8, WCHAR]
   discard GetClassNameW(child, cast[LPWSTR](addr className[0]), 8)
   let btnType = GetWindowLongW(child, GWL_STYLE) and 0xF
@@ -418,6 +419,7 @@ proc darkListColors*(list: HWND) =
 
 proc addTabStops*(child: HWND, lParam: LPARAM): WINBOOL {.stdcall.} =
   ## EnumChildWindows callback: edits and buttons (not group boxes) become Tab stops.
+  discard lParam
   var className: array[8, WCHAR]
   discard GetClassNameW(child, cast[LPWSTR](addr className[0]), 8)
   let isButton = className[0] == WCHAR('B')

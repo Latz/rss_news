@@ -338,9 +338,12 @@ proc startRotation() = startTimer(tkRotate, st.rotationIntervalSec * 1000)
 
 proc notifyFetched(context: int) {.nimcall, gcsafe.} =
   ## Runs on the fetch thread: only wakes the UI thread.
+  discard context
   qkPostEvent(cint(ord(umFetched) + 1))
 
-proc uiNotify(target: int, msg: uint32) {.nimcall, gcsafe.} = qkPostEvent(cint(msg) + 1)
+proc uiNotify(target: int, msg: uint32) {.nimcall, gcsafe.} =
+  discard target
+  qkPostEvent(cint(msg) + 1)
 
 proc startFetch(manual = false) =
   ## `manual`: refresh now, whatever the per-feed schedule says.

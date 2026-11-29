@@ -74,6 +74,7 @@ proc feedsFromRows(): seq[FeedCfg] =
 proc rebuildFeeds(list: seq[FeedCfg])
 
 proc deleteClicked(button: pointer, data: pointer) {.cdecl.} =
+  discard button
   let doomed = cast[FeedRow](data)
   harvest()
   var kept: seq[FeedCfg]
@@ -110,6 +111,7 @@ proc rebuildFeeds(list: seq[FeedCfg]) =
   if list.len == 0: gtk_box_append(feedBox, label("No feeds: at least one is needed."))
 
 proc addClicked(button: pointer, data: pointer) {.cdecl.} =
+  discard button; discard data
   let url = text(newUrl).strip()
   if url.len == 0 or checking: return
   let before = cleanFeeds(feedsFromRows()).len
@@ -195,6 +197,7 @@ proc showProvider() =
   switching = false
 
 proc providerChanged(obj, pspec, data: pointer) {.cdecl.} =
+  discard obj; discard pspec; discard data
   if switching: return
   storeKey()
   let i = gtk_drop_down_get_selected(providerDrop).int
@@ -204,11 +207,13 @@ proc providerChanged(obj, pspec, data: pointer) {.cdecl.} =
   showProvider()
 
 proc modelChanged(obj, pspec, data: pointer) {.cdecl.} =
+  discard obj; discard pspec; discard data
   if switching: return
   let i = gtk_drop_down_get_selected(modelDrop).int
   if i >= 0 and i < modelNames.len: cur.ai.picks[cur.ai.provider] = modelNames[i]
 
 proc keyShowToggled(button, data: pointer) {.cdecl.} =
+  discard data
   gtk_entry_set_visibility(keyEntry, gtk_check_button_get_active(keyShow))
 
 proc modelsArrived(row: ModelsResult) =
@@ -221,6 +226,7 @@ proc modelsArrived(row: ModelsResult) =
     showProvider()
 
 proc aiTestClicked(button, data: pointer) {.cdecl.} =
+  discard button; discard data
   storeKey()
   let provider = currentProvider()
   let token = effectiveToken(provider, cur.ai.keys.getOrDefault(provider.id))
@@ -264,6 +270,7 @@ proc buildAiTab(): pointer =
 # ---- FeedDaemon tab -----------------------------------------------------------------------------
 proc daemonToggled(button, data: pointer) {.cdecl.} =
   ## The two ways exclude each other.
+  discard data
   if switching: return
   switching = true
   if button == daemonLocal and gtk_check_button_get_active(daemonLocal) != 0:
@@ -278,9 +285,12 @@ proc searchDaemon() =
   gtk_label_set_text(daemonInfo, (if found: "A local FeedDaemon was found." else: "No local FeedDaemon found.").cstring)
   gtk_widget_set_sensitive(daemonLocal, if found: TrueC else: FalseC)
 
-proc searchClicked(button, data: pointer) {.cdecl.} = searchDaemon()
+proc searchClicked(button, data: pointer) {.cdecl.} =
+  discard button; discard data
+  searchDaemon()
 
 proc daemonShowToggled(button, data: pointer) {.cdecl.} =
+  discard data
   gtk_entry_set_visibility(daemonToken, gtk_check_button_get_active(daemonShow))
 
 proc daemonTested(reason: string) =
@@ -291,6 +301,7 @@ proc daemonTested(reason: string) =
   else: setMessage(daemonMsg, "Connection failed: " & reason, "error")
 
 proc daemonTestClicked(button, data: pointer) {.cdecl.} =
+  discard data
   if daemonTesting: return
   if text(daemonUrl).strip().len == 0:
     setMessage(daemonMsg, "Enter the address of the external FeedDaemon.", "error")
@@ -358,13 +369,17 @@ proc closeDialog(cancelled: bool) =
   gtk_window_destroy(dialog)
 
 proc closeRequested(win: pointer, data: pointer): gboolean {.cdecl.} =
+  discard win; discard data
   nativeSettingsCancelled()
   detach()
   FalseC
 
-proc cancelClicked(button, data: pointer) {.cdecl.} = closeDialog(true)
+proc cancelClicked(button, data: pointer) {.cdecl.} =
+  discard button; discard data
+  closeDialog(true)
 
 proc okClicked(button, data: pointer) {.cdecl.} =
+  discard data
   storeKey()
   let feeds = feedsFromRows()
   if cleanFeeds(feeds).len == 0:

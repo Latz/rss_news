@@ -15,7 +15,9 @@ import ./feeddaemon/[common, registry, scheduler, server]
 const
   DefaultHttp = "127.0.0.1:8765"
 
-proc onSignal(signalNumber: cint) {.noconv.} = requestStop()
+proc onSignal(signalNumber: cint) {.noconv.} =
+  discard signalNumber
+  requestStop()
 
 proc httpFromConfig(key: string, default: string): string =
   result = default

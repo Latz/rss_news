@@ -156,7 +156,9 @@ proc postUi(m: UiMsg) =
   ## Callable from any thread.
   discard g_idle_add(uiCallback, cast[pointer](ord(m) + 1))
 
-proc uiNotify(target: int, msg: uint32) {.nimcall, gcsafe.} = postUi(UiMsg(msg))
+proc uiNotify(target: int, msg: uint32) {.nimcall, gcsafe.} =
+  discard target
+  postUi(UiMsg(msg))
 
 proc openUrl(u: string) =
   if u.startsWith("http://") or u.startsWith("https://"):
@@ -233,6 +235,7 @@ proc drawHeader(cr: pointer, it: HeadlineItem, dy, alpha: float) =
   drawText(cr, metaOf(it), 10.5, false, 16, 49 + dy, WinW - 28, 16, pal.meta, alpha)
 
 proc drawCallback(areaW: pointer, cr: pointer, width, height: cint, data: pointer) {.cdecl.} =
+  discard areaW; discard width; discard data
   let h = heightDip()
   let white = col(1, 1, 1, 1)
   # clear to transparent, then the tint: the compositor shows the desktop through it
@@ -369,6 +372,7 @@ proc startRotation() =
 
 proc notifyFetched(context: int) {.nimcall, gcsafe.} =
   ## Runs on the fetch thread: only wakes the UI thread.
+  discard context
   {.cast(gcsafe).}:
     postUi(umFetched)
 
@@ -484,6 +488,7 @@ proc showSettings() =
   openSettings(window, cfg, text, feedDaemonNever(), settingsSaved)
 
 proc menuClicked(btn: pointer, data: pointer) {.cdecl.} =
+  discard btn
   gtk_popover_popdown(menu)
   case Menu(cast[int](data))
   of mnPin:
@@ -519,10 +524,15 @@ proc onMove(x, wy: float, controller: pointer) =
     gdk_toplevel_begin_move(surface, gtk_event_controller_get_current_event_device(controller), 1, x, wy,
                             gtk_event_controller_get_current_event_time(controller))
 
-proc motionCb(c: pointer, x, y: cdouble, data: pointer) {.cdecl.} = onMove(x, y, c)
-proc enterCb(c: pointer, x, y: cdouble, data: pointer) {.cdecl.} = onMove(x, y, c)
+proc motionCb(c: pointer, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard data
+  onMove(x, y, c)
+proc enterCb(c: pointer, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard data
+  onMove(x, y, c)
 
 proc leaveCb(c: pointer, data: pointer) {.cdecl.} =
+  discard data
   if not st.isHovered: return
   st.isHovered = false
   btnHot = false
@@ -535,6 +545,7 @@ proc leaveCb(c: pointer, data: pointer) {.cdecl.} =
   ensureAnim()
 
 proc pressedCb(g: pointer, nPress: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard nPress; discard data
   case gtk_gesture_single_get_current_button(g)
   of 1:
     pressed = true
@@ -545,11 +556,13 @@ proc pressedCb(g: pointer, nPress: cint, x, y: cdouble, data: pointer) {.cdecl.}
   else: discard
 
 proc releasedCb(g: pointer, nPress: cint, x, y: cdouble, data: pointer) {.cdecl.} =
+  discard nPress; discard y; discard data
   if gtk_gesture_single_get_current_button(g) == 1 and pressed:
     pressed = false
     if st.currentIndex in 0 ..< st.headlines.len: openUrl(st.headlines[st.currentIndex].url)
 
 proc closeRequested(w: pointer, data: pointer): gboolean {.cdecl.} =
+  discard data
   killTimer(TIMER_ANIM)
   killTimer(TIMER_ROTATE)
   killTimer(TIMER_RESUME)

@@ -195,6 +195,7 @@ proc oneLine*(text: string): string = text.replace("\n\n", " ").replace('\n', ' 
 
 proc findTagStart(text, low, name: string, start: int): int =
   ## Index of '<name' followed by whitespace, '>' or '/'; -1 if none.
+  discard text
   let pat = "<" & name
   var i = start
   while true:

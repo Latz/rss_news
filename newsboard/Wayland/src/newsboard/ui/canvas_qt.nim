@@ -83,19 +83,27 @@ proc strokeEllipse*(canvas: var QtCanvas, centerX, centerY, radiusX, radiusY: fl
 
 proc clipWindow*(canvas: var QtCanvas, width, height, radius: float32) =
   ## Rounded window corners: everything outside stays transparent.
+  discard canvas
   nbClipWindow(width, height, radius)
 
 proc clearSurface*(canvas: var QtCanvas, rgb: int, alpha: float32) =
   ## Translucent: the (blurred) desktop shows through.
+  discard canvas
   nbClearSurface(cint(rgb), alpha)
 
-proc pushOpacity*(canvas: var QtCanvas, alpha: float32) = nbPushOpacity(alpha)
-proc popOpacity*(canvas: var QtCanvas) = nbPopOpacity()
+proc pushOpacity*(canvas: var QtCanvas, alpha: float32) =
+  discard canvas
+  nbPushOpacity(alpha)
+proc popOpacity*(canvas: var QtCanvas) =
+  discard canvas
+  nbPopOpacity()
 
 proc measureRaw*(canvas: var QtCanvas, font: FontRole, text: string): float32 =
+  discard canvas
   nbMeasure(cint(ord(font)), text.cstring, cint(text.len))
 
 proc textHeightRaw*(canvas: var QtCanvas, font: FontRole, text: string, width: float32): float32 =
+  discard canvas
   nbTextHeight(cint(ord(font)), text.cstring, cint(text.len), width)
 
 proc drawTextRaw*(canvas: var QtCanvas, font: FontRole, text: string, bounds: Box, brush: Brush) =

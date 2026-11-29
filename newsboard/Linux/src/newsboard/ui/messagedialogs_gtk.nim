@@ -26,7 +26,9 @@ proc showMessageDialog*(owner: pointer, title, heading, detail: string) =
   gtk_box_append(content, spacer)
   gtk_box_append(content, footerBox([("OK", proc () = gtk_window_destroy(window))]))
   gtk_window_set_child(window, content)
-  proc closed(widget: pointer, data: pointer) {.cdecl.} = gMessageOpen = false
+  proc closed(widget: pointer, data: pointer) {.cdecl.} =
+    discard widget; discard data
+    gMessageOpen = false
   connect(window, "destroy", closed)
   gtk_window_present(window)
 
@@ -51,6 +53,8 @@ proc showDebugDialog*(owner: pointer, report: string) =
   gtk_box_append(content, scroller)
   gtk_box_append(content, footerBox([(tr("Close"), proc () = gtk_window_destroy(window))]))
   gtk_window_set_child(window, content)
-  proc closed(widget: pointer, data: pointer) {.cdecl.} = gDebugOpen = false
+  proc closed(widget: pointer, data: pointer) {.cdecl.} =
+    discard widget; discard data
+    gDebugOpen = false
   connect(window, "destroy", closed)
   gtk_window_present(window)
