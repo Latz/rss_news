@@ -238,6 +238,25 @@ suite "several articles":
     check "A | B" in t
     check "One | Two" in t
 
+  test "markup inside attribute values stays out of the text (Wikipedia data-mw)":
+    let t = plainText(extractText("<body><article><p data-mw='{\"wt\":\"x<br/>{{Cite|a}}<ref>y</ref>\"}' title=\"a>b\">" &
+                                  Para & "</p><script>if (a<b) x = '<p>';</script><p>" & Para & Para & "</p></article></body>", ""))
+    check "Cite" notin t
+    check "wt" notin t
+    check "a>b" notin t
+    check t.startsWith(Para.strip())
+    check escapeAttrBrackets("<a href='x>y'>1 < 2</a><!-- <b c='>' -->") == "<a href='x&gt;y'>1 < 2</a><!-- <b c='>' -->"
+
+  test "Wikipedia: footnote marks, edit links, boxes and an empty trailing heading go":
+    let t = plainText(extractText("<body><main><div class=\"mw-parser-output\"><div id=\"siteSub\" class=\"noprint\">From Wikipedia</div>" &
+                                  "<h2>Intro<span class=\"mw-editsection\">[edit]</span></h2><p>" & Para &
+                                  "<sup class=\"reference\"><a href=\"#c1\">[1]</a></sup>" & Para & "</p><img class=\"x\" src=\"a.png\">" &
+                                  "<table class=\"infobox vcard\"><tr><td>Born</td></tr></table><div class=\"navbox\">A | B</div>" &
+                                  "<h2>References</h2><ol class=\"references\"><li>Ref one</li></ol></div></main></body>", ""))
+    for gone in ["From Wikipedia", "[edit]", "[1]", "Born", "A | B", "References", "Ref one"]: check gone notin t
+    check "Intro" in t
+    check Para.strip() in t
+
 suite "preferPage":
   test "longer page wins; a flat feed text yields to a nearly as long page, one with paragraphs does not":
     check preferPage("short", "a longer page text")

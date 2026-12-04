@@ -6,6 +6,7 @@ import queries
 import win, cmdline
 import state, model, readtext, fetching, commands, undo
 from prefs import DefaultPt
+from reader2/settings import Densities
 
 proc readMax*(): int = max(0, readWrapped.len - layoutReadRows)
 
@@ -34,30 +35,60 @@ proc stepFeed*(delta: int) =
     rebuildView(0)
     firstVisibleStoryIndex = 0
 
+proc moveMarkCursor(row: int) =
+  ## `V`: the marked lines end at `row`, which READ keeps in view.
+  markCursor = clamp(row, 0, readWrapped.high)
+  if markCursor < readFirstVisibleLine: readFirstVisibleLine = markCursor
+  elif markCursor >= readFirstVisibleLine + layoutReadRows: readFirstVisibleLine = clamp(markCursor - layoutReadRows + 1, 0, readMax())
+  setLineMark()
+
 proc moveSel*(delta: int) =
   case focus
   of pSources: stepFeed(delta)
   of pStories:
     if view.len > 0: selectStory(selectedStoryIndex + delta)
-  of pRead: readFirstVisibleLine = clamp(readFirstVisibleLine + delta, 0, readMax())
+  of pRead:
+    if lineMark: moveMarkCursor(markCursor + delta)
+    else: readFirstVisibleLine = clamp(readFirstVisibleLine + delta, 0, readMax())
 
 proc gotoSel*(position: int) =
   case focus
   of pSources: moveSel(position - selectedNavIndex)
   of pStories:
     if view.len > 0: selectStory(position)
-  of pRead: readFirstVisibleLine = clamp(position, 0, readMax())
+  of pRead:
+    if lineMark: moveMarkCursor(position)
+    else: readFirstVisibleLine = clamp(position, 0, readMax())
 
 proc lastIndex*(): int =
   case focus
   of pSources: nav.high
   of pStories: view.high
-  of pRead: readMax()
+  of pRead: (if lineMark: readWrapped.high else: readMax())
+
+proc startLineMark*() =
+  ## `V` in READ: the top line shown is marked; j/k, paging, gg/G move the mark's end, y / Ctrl-c copy, Esc ends.
+  if focus != pRead or readWrapped.len == 0: return
+  lineMark = true
+  markAnchor = clamp(readFirstVisibleLine, 0, readWrapped.high)
+  markCursor = markAnchor
+  setLineMark()
+
+proc copyMarked*(): bool =
+  ## Copies the text marked in READ (mouse or `V`) and ends `V`; false when nothing is marked.
+  let marked = markedText()
+  if marked.len == 0: return false
+  toClipboard(marked)
+  statusMessage = "text copied"
+  if lineMark:
+    lineMark = false
+    markTo = markFrom
+  true
 
 proc pageRows*(): int =
   case focus
   of pSources: max(1, layoutNavRows - 1)
-  of pStories: listRows() - 1
+  of pStories: max(1, listRows() - 1)
   of pRead: max(1, layoutReadRows - 2)
 
 proc maxPane*(): Pane = (if showRead and layoutReadRows > 0: pRead else: pStories)
@@ -160,8 +191,7 @@ proc moveChar*(key: char, count: int): bool =
   of 'l': focusStep(1)
   of 'J': stepFeed(step)
   of 'K': stepFeed(-step)
-  of 'b':
-    if focus == pRead: moveSel(-pageRows())
+  of 'b': moveSel(-pageRows())   # page up in every pane, like PageUp
   of 'n': nextUnread(1)
   of 'N': nextUnread(-1)
   else: return false
@@ -201,7 +231,9 @@ proc actionChar*(key: char, count = 0) =
   of 'f': sortBy(scSource)
   of 't': sortBy(scTitle)
   of 'w': sortByTime()
-  of 'y': copyLink()
+  of 'y':
+    if not (lineMark and copyMarked()): copyLink()
+  of 'V': startLineMark()
   of '?': showHelp = true
   of ',': openSettings()
   of '+', '=': fontStep(1)
@@ -301,8 +333,11 @@ proc inputChar*(typedChar: int) =
   invalidate()
 
 proc escKey*() =
-  ## Esc steps back: the search first, then the unread-only filter, then to STORIES.
-  if query.len > 0:
+  ## Esc steps back: `V` marking first, then the search, then the unread-only filter, then to STORIES.
+  if lineMark:
+    lineMark = false
+    markTo = markFrom
+  elif query.len > 0:
     query = ""
     rebuildView()
   elif unreadOnly:
@@ -342,9 +377,10 @@ proc specialKey*(key: Key, repeatCount: int): bool =
     if focus == pSources: focus = pStories else: openSel()
   of kEsc: escKey()
   of kTab: setFocus(if focus >= maxPane(): pSources else: succ(focus))
+  of kBackTab: setFocus(if focus == pSources: maxPane() else: pred(focus))
   of kF1: showHelp = true
   of kF11: setMouseMode(not mouseMode)
-  of kF9: setDense(not denseDisplay)
+  of kF9: setLayout((density + 1) mod Densities.len)
   of kF2:   # rename, as in Explorer; the old name is not filled in (renCmd would read "old new")
     mode = mCmd
     commandText = "ren "
@@ -355,7 +391,7 @@ proc specialKey*(key: Key, repeatCount: int): bool =
   of kRight: focusStep(1)
   of kSpace:
     if focus != pRead: toggleRead()
-    elif readFirstVisibleLine >= readMax(): nextUnread(1)   # end of the text: on to the next unread story
+    elif readFirstVisibleLine >= readMax() and not lineMark: nextUnread(1)   # end of the text: on to the next unread story
     else: moveSel(pageRows())
   else: return false
   true
@@ -365,11 +401,7 @@ proc ctrlLetter*(letter: char): bool =
   ## back to the default; false: not handled.
   case letter
   of 'C':   # the text marked in READ, else the link
-    let marked = if focus == pRead: markedText() else: ""
-    if marked.len > 0:
-      toClipboard(marked)
-      statusMessage = "text copied"
-    else: copyLink()
+    if not (focus == pRead and copyMarked()): copyLink()
   of '0':
     fontPt = DefaultPt
     applyFont()

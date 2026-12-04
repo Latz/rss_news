@@ -107,6 +107,16 @@ suite "ingest: odd feed items":
     check db.ingestItems(feed, url, [bare]) == 1
     check db.ingestItems(feed, url, [bare]) == 0
 
+  test "an item without a title is named by its published date, else by the fetch date":
+    let feed2 = db.addFeed("https://t.example/rss")
+    let pub = fromUnix(1_700_000_000)
+    let now = fromUnix(1_800_000_000)
+    check db.ingestItems(feed2, "https://t.example/rss", [FeedItem(guid: "a", title: "  ", publishedTime: pub),
+                                                          FeedItem(guid: "b", summary: "x")], now) == 2
+    var titles: seq[string]
+    for story in db.stories(feedId = feed2): titles.add story.title
+    check pub.local.format("yyyy-MM-dd HH:mm") in titles and now.local.format("yyyy-MM-dd HH:mm") in titles
+
   test "the same guid in two feeds gives two stories":
     let other = db.addFeed("https://y.example/rss")
     let it = FeedItem(guid: "same", title: "shared", link: "https://z.example/1")

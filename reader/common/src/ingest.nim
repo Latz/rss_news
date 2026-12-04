@@ -1,5 +1,5 @@
 ## FeedItem -> story rows, and the retention rule. Dedupe is the UNIQUE (feed_id, guid_key) of the story table.
-import std/times
+import std/[times, strutils]
 import feedcore/[types, identity]
 import store
 
@@ -18,10 +18,13 @@ proc ingestItems*(db: PDb, feedId: int64, feedUrl: string, items: openArray[Feed
       var item = src
       item.feedUrl = feedUrl                 # the key is namespaced by feed
       st.bindInt(1, feedId); st.bindText(2, itemKey(item))
-      st.bindText(3, item.title); st.bindText(4, item.author)
-      st.bindText(5, httpLinkOnly(item.link))
       # shortcut: undated items count as "now"; they never age before they are read, when ordering matters upgrade to a first_seen column
-      st.bindInt(6, (if item.publishedTime.toUnix() > 0: item.publishedTime else: now).toUnix())
+      let stamp = if item.publishedTime.toUnix() > 0: item.publishedTime else: now
+      # an item without a title is named by its date: published, else fetched
+      st.bindText(3, if item.title.strip().len > 0: item.title else: stamp.local.format("yyyy-MM-dd HH:mm"))
+      st.bindText(4, item.author)
+      st.bindText(5, httpLinkOnly(item.link))
+      st.bindInt(6, stamp.toUnix())
       st.bindText(7, item.html)
       st.bindText(8, if item.body.len > 0: item.body else: item.summary)
       let picture = httpLinkOnly(item.imageUrl)

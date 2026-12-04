@@ -68,7 +68,7 @@ type
     layout*: Layout
     fonts*: array[Column, ColumnFont]
     wrapHeadlines*: bool       ## reader only: a long headline continues on a second line
-    denseDisplay*: bool        ## reader only: tighter rows in every pane (Displays[1])
+    density*: int              ## reader only: row spacing in every pane, index into Densities / Displays
     feedBars*: bool            ## reader only: 24-hour bars next to each feed in SOURCES
     rankFeeds*: bool           ## reader only: feeds used often move up in their folder
     markAboveRead*: bool       ## reader only: a click on a headline marks the headlines above it read
@@ -85,7 +85,8 @@ const
   BlindSearches* = ["off", "fast", "standard", "full"]   ## reader :add on a site without feed links: how many well-known paths are tried
   Themes* = ["blue-dark", "violet-dark", "teal-dark", "grass-dark", "amber-dark",
              "blue-light", "violet-light", "teal-light", "grass-light", "amber-light"]   ## reader colour themes (palettes in reader/theme.nim)
-  Displays* = ["Normal display", "Dense display"]   ## reader: row spacing, index = ord(denseDisplay)
+  Densities* = ["light", "normal", "dense", "insane"]   ## reader: row spacing (:layout, settings.json "layout"), roomy to tight
+  Displays* = ["Light layout", "Normal layout", "Dense layout", "Insane layout"]   ## reader: the Settings names, index = Densities'
   ReadViews* = ["auto", "feed", "text", "story"]   ## reader: what READ shows (the program picks / feed text / page text / page with pictures)
   FontDir = r"C:\Windows\Fonts"
   ReadingFonts* = [("Segoe UI", "segoeui.ttf"), ("Georgia", "georgia.ttf"), ("Cambria", "cambria.ttc"),
@@ -97,7 +98,7 @@ const
 
 proc defaultLook*(): LookSettings =
   LookSettings(showImages: true, pageText: true, layout: lyColumns, fonts: [NormalFont, NormalFont, NormalFont],
-               lineSpacing: 145)
+               lineSpacing: 145, density: 1)
 
 proc availableFonts*(): seq[string] =
   ## The reading fonts installed on this PC.

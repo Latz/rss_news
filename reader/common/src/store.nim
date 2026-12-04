@@ -1,5 +1,5 @@
 ## SQLite store of the reader: folders, feeds, stories, classifiers. Schema changes go into `Migrations`.
-import std/[os, strutils]
+import std/[os, strutils, times]
 import sqlite
 export sqlite
 
@@ -90,7 +90,23 @@ const Migrations = [
   # who fetched the feed at last_fetch: 'reader' (the own fetcher), 'daemon' (the feed daemon's last try), '' = unknown
   """
   ALTER TABLE feed ADD COLUMN fetched_by TEXT NOT NULL DEFAULT '';
+  """,
+  # stories without a title are named by their date (as ingest does for new ones): done in nameUntitled, winsqlite3 has no localtime
+  """
+  SELECT 1;
   """]
+
+const NameUntitledAt = 10   ## the migration index that runs nameUntitled
+
+proc nameUntitled(db: PDb) =
+  ## The fetch date was stored as `published` for undated stories.
+  let find = db.prepare("SELECT id, published FROM story WHERE trim(title) = ''")
+  let upd = db.prepare("UPDATE story SET title = ?2 WHERE id = ?1")
+  defer: finalize(find); finalize(upd)
+  var rows: seq[(int64, int64)]
+  while find.step(): rows.add (find.colInt(0), find.colInt(1))
+  for (id, stamp) in rows:
+    upd.reset(); upd.bindInt(1, id); upd.bindText(2, fromUnix(stamp).local.format("yyyy-MM-dd HH:mm")); discard upd.step()
 
 proc schemaVersion*(db: PDb): int =
   let st = db.prepare("PRAGMA user_version")
@@ -107,6 +123,7 @@ proc openStore*(path: string): PDb =
       result.exec("BEGIN")
       try:
         result.exec(Migrations[v])
+        if v == NameUntitledAt: result.nameUntitled()
         result.exec("PRAGMA user_version = " & $(v + 1))
         result.exec("COMMIT")
       except SqliteError:

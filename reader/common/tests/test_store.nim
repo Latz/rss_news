@@ -1,4 +1,4 @@
-import std/[os, strutils, tables]
+import std/[os, strutils, tables, times]
 import unittest2
 import store, queries
 
@@ -9,14 +9,14 @@ suite "store":
 
   test "migrates a fresh database and is idempotent on reopen":
     var db = openStore(path)
-    check schemaVersion(db) == 10
+    check schemaVersion(db) == 11
     let folder = db.addFolder("News")
     let feed = db.addFeed("https://a.example/rss", "A", folder)
     check feed > 0
     close(db)
     db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 10
+    check schemaVersion(db) == 11
     check db.addFeed("https://a.example/rss") == feed   # same url, same id
 
   test "story is unique per feed and guid_key, and goes with its feed":
@@ -108,7 +108,7 @@ suite "migration of an existing database":
       db.exec("PRAGMA user_version = 4")
     let db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 10
+    check schemaVersion(db) == 11
     let row = db.prepare("SELECT title, text, starred, read FROM story")
     defer: finalize(row)
     check row.step() and row.colText(0) == "kept" and row.colText(1) == "body" and row.colInt(2) == 1 and row.colInt(3) == 1
@@ -119,10 +119,23 @@ suite "migration of an existing database":
     check "story_starred" in detail
     check db.searchStories("kept").len == 1       # the full-text index survived
 
+  test "a database at version 10 gets its untitled stories named by date":
+    block old:
+      let db = openStore(path)
+      defer: close(db)
+      let feed = db.addFeed("https://u.example/rss", "U")
+      db.exec("INSERT INTO story (feed_id, guid_key, title, published) VALUES (" & $feed & ", 'untitled', ' ', 1700000000)")
+      db.exec("PRAGMA user_version = 10")
+    let db = openStore(path)
+    defer: close(db)
+    let row = db.prepare("SELECT title FROM story WHERE guid_key = 'untitled'")
+    defer: finalize(row)
+    check row.step() and row.colText(0) == fromUnix(1700000000).local.format("yyyy-MM-dd HH:mm")
+
   test "opening a current database again changes nothing":
     let db = openStore(path)
     defer: close(db)
-    check schemaVersion(db) == 10
+    check schemaVersion(db) == 11
 
   test "bumpRank counts uses and halves them after 14 days":
     let db = openStore(path)

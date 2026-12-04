@@ -70,6 +70,16 @@ proc logProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
   else: discard
   DefWindowProcW(windowHandle, message, wParam, lParam)
 
+proc logDialogMessage*(msg: var MSG): bool =
+  ## Keys of the open log window: Tab / Shift-Tab switch between the filter box and the log (the multi-line edit
+  ## would keep Tab, IsDialogMessage does not help there), Esc closes the window.
+  if logWnd == 0 or msg.message != WM_KEYDOWN or (msg.hwnd != boxEdit and msg.hwnd != logEdit): return false
+  case msg.wParam.int
+  of VK_TAB.int: discard SetFocus(if msg.hwnd == boxEdit: logEdit else: boxEdit)
+  of VK_ESCAPE.int: discard DestroyWindow(logWnd)
+  else: return false
+  true
+
 proc openLogWindow*() =
   if logWnd != 0:
     discard SetForegroundWindow(logWnd)

@@ -15,10 +15,14 @@ const
   SeekTimer* = 4                  # turns the spinner while :add looks for feeds
   SearchTimer* = 5                # the live search runs when typing pauses
   IconTimer* = 6                  # the next colour frame of the program icon while fetching
+  MessageTimer* = 7               # a status line message has been shown MessageSecs: the line is free again
+  MessageSecs* = 5.0
   SearchDelayMs* = 150
   ErrorsFoldId* = -1'i64          # `collapsed` entry of the ⚠ ERRORS group (folder ids are > 0)
   FeaturedFoldId* = -2'i64        # `collapsed` entry of the ★ FEATURED group
-  FeaturedRank* = 5.0             # rankFeeds: a feed used this much (rank snapshot) is also listed under ★ FEATURED
+  FeaturedMinRank* = 0.5         # rankFeeds: a feed needs this much use (rank) to be considered for ★ FEATURED
+  FeaturedCounts* = 0 .. 50       # range of :settings featured N (0: no ★ FEATURED group)
+  FeaturedCount* = 10            # ... and the best of them by rank per story of the last 30 days are listed
   FileSettleMs* = 300
   AutoRefreshSec* = 15 * 60
   ReloadEverySec* = 3.0
@@ -52,6 +56,7 @@ type
   Button* = object                # a button of mouse mode as last drawn (hit test)
     x*, y*, w*, h*: float32
     key*: char                    # the normal-mode key it presses, or one of the *Key constants below
+    label*: string                # what it does (status line while the mouse is on it)
   RLine* = object                 # one line of the READ pane
     key*, text*: string           # key: a dim label in front ("" = plain line)
     color*: Color
@@ -95,6 +100,8 @@ var
   viewKey* = ""                   # source, search and filter `view` was built for (rebuildView keeps read rows while it stays)
   starred*, later* = 0
   collapsed*: HashSet[int64]      # folder ids closed in SOURCES (`z`, `Z`), kept in settings.json
+  muted*: seq[string]             # :mute words (kept in settings.json): their headlines are hidden and marked read
+  pickerGo* = false               # the picker lists feeds to go to (:stale), not feeds to add
   focus* = pStories
   mode* = mNormal
   query*, commandText*, statusMessage* = ""
@@ -121,6 +128,8 @@ var
   readKey* = ""                    # what readWrapped were built for
   readFirstVisibleLine* = 0
   markFrom*, markTo*: tuple[row, col: int]   # text marked with the mouse in READ: from gap to gap (row of readWrapped), either order
+  lineMark* = false                # `V`: marking whole lines with the keyboard, from markAnchor to markCursor (rows of readWrapped)
+  markAnchor*, markCursor* = 0
   requested*: HashSet[int64]      # story ids queued for the text loader
   picked* = false                 # the user moved to a story: shown in READ, it counts as read (not the automatic first one)
   # fetching
@@ -137,11 +146,14 @@ var
   # look
   defaultView* = rvAuto          # READ's view of the feeds without their own (Settings, :view default, settings.json)
   wrapHeadlines* = false         # a headline continues on a second line (list rows are two lines high)
-  denseDisplay* = false          # tighter rows in every pane (Settings "Dense display", settings.json)
+  density* = 1                   # row spacing in every pane: index into Densities (:layout, Settings, settings.json "layout")
   feedBars* = false              # 24-hour bars next to each feed in SOURCES
   rankFeeds* = false             # feeds used often move up in their folder (settings.json / Settings)
+  showErrors* = true             # the ⚠ ERRORS group is listed (:settings errors on|off, settings.json)
+  featuredCount* = FeaturedCount # feeds listed under ★ FEATURED (:settings featured N, settings.json)
   markAboveRead* = false         # a click on a headline marks the headlines above it read (settings.json / Settings)
   rankSnap*: Table[int64, float]  # feed rank as of start / last switch: the order stays put while clicking around
+  featuredSnap*: Table[int64, float]  # ★ FEATURED members of that snapshot: feed -> rank / stories of the last 30 days
   selMouse* = false              # the selected headline was picked with the mouse (a click counts, not the reading time)
   selSince* = 0.0                # epoch time the selected headline was selected (reading time)
   navCols* = 32                  # feed list width in characters (drag the border or Settings)
@@ -163,6 +175,11 @@ var
   listFree*, navFree*: bool       # scrolled with the wheel: the list stays where it is until the selection moves
   layoutTitleChars* = 0                # headline width in characters (decides one or two lines when wrapping)
   hoverRow* = -1
+  hoverLink* = 0                 # the READ link under the mouse (its address shows in the status line), 0 = none
+  hoverText* = ""                # what the status line says about the button, feed, cut headline or picture under the mouse
+  hoverAt* = 0.0                 # epochTime the mouse came onto it: the newer of hover and message is shown
+  statusSeen* = ""               # statusMessage as the status line last saw it ...
+  statusAt* = 0.0                # ... and since when (it shows MessageSecs, then the line is free again)
   mouseMode* = false             # button bars above and below the panes (F11, :mouse, settings.json)
   imagesAll* = false             # every feed shows pictures; the setting per feed stays for when this goes off
   buttons*: seq[Button]           # the buttons of the last frame
@@ -227,8 +244,8 @@ proc wantsPage*(feedText: string, view: ReadView): bool =
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, denseDisplay: denseDisplay, feedBars: feedBars, rankFeeds: rankFeeds, markAboveRead: markAboveRead, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
-                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), daemon: daemon))
+  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, density: density, feedBars: feedBars, rankFeeds: rankFeeds, featuredCount: featuredCount, showErrors: showErrors, markAboveRead: markAboveRead, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
+                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), muted: muted, daemon: daemon))
   except CatchableError as e: statusMessage = "settings not saved: " & e.msg
 
 proc loadPrefs*() =
@@ -238,9 +255,11 @@ proc loadPrefs*() =
   fontPt = loaded.fontPt
   defaultView = parseEnum[ReadView](loaded.readView, rvAuto)
   wrapHeadlines = loaded.wrapHeadlines
-  denseDisplay = loaded.denseDisplay
+  density = loaded.density
   feedBars = loaded.feedBars
   rankFeeds = loaded.rankFeeds
+  featuredCount = loaded.featuredCount
+  showErrors = loaded.showErrors
   markAboveRead = loaded.markAboveRead
   mouseMode = loaded.mouseMode
   imagesAll = loaded.imagesAll
@@ -252,6 +271,7 @@ proc loadPrefs*() =
   discard applyTheme(themeName)
   lastSource = loaded.lastSource
   collapsed = toHashSet(loaded.collapsed)
+  muted = loaded.muted
   sortRev = loaded.sort.startsWith("-")
   sortCol = scNone
   for column in SortCol:
@@ -277,11 +297,19 @@ proc setTheme*(name: string): bool {.discardable.} =
   invalidate()
   true
 
+proc readMargin*(): float32 =
+  ## Where the READ text starts right of the pane's border: one character, two in the light layout (more white space).
+  if density == 0: cw * 2 else: cw
+
 proc applyFont*() =
   let px = float32(fontPt) * dpiScale
   gfxFont(fontName, px)
-  if denseDisplay:
-    let tight = ceil(px * 1.05) + 1   # dense: no 3 px padding and no line gap of the font; every pane counts in rh
-    if tight < rh:
-      tOff -= (rh - tight) / 2
-      rh = tight
+  # every pane counts in rh; light: normal + 15 %; normal = the font's line + 3 px; dense: no padding and no line gap of the font; insane: even below the line
+  let target = case density
+               of 0: ceil(rh * 1.15)
+               of 2: ceil(px * 1.05) + 1
+               of 3: ceil(px * 0.95)
+               else: rh
+  if target != rh and (density == 0 or target < rh):
+    tOff += (target - rh) / 2
+    rh = target

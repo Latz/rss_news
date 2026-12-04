@@ -1,5 +1,6 @@
 ## OPML import into the reader store; the scanner is feedcore/opml.
 import feedcore/opml as sharedopml
+import std/[xmltree, tables]
 import store
 export sharedopml
 
@@ -49,3 +50,25 @@ proc importOpml*(db: PDb, raw: string): ImportResult =
   except CatchableError:
     db.exec("ROLLBACK")
     raise
+
+proc exportOpml*(feeds: seq[tuple[folderId: int64, title, url: string]],
+                 folders: seq[tuple[id, parent: int64, name: string]]): string =
+  ## OPML 2.0 with the folders nested as in the reader (importOpml reads them back the same); feeds before subfolders.
+  var feedsIn = initTable[int64, seq[int]]()
+  var foldersIn = initTable[int64, seq[int]]()
+  for index, feed in feeds: feedsIn.mgetOrPut(feed.folderId, @[]).add index
+  for index, folder in folders: foldersIn.mgetOrPut(folder.parent, @[]).add index
+  var body = ""
+  proc addLevel(parent: int64, indent: string) =
+    for index in feedsIn.getOrDefault(parent):
+      let name = xmltree.escape(if feeds[index].title.len > 0: feeds[index].title else: feeds[index].url)
+      body.add indent & "<outline type=\"rss\" text=\"" & name & "\" title=\"" & name & "\" xmlUrl=\"" &
+               xmltree.escape(feeds[index].url) & "\"/>\n"
+    for index in foldersIn.getOrDefault(parent):
+      let name = xmltree.escape(folders[index].name)
+      body.add indent & "<outline text=\"" & name & "\" title=\"" & name & "\">\n"
+      addLevel(folders[index].id, indent & "  ")
+      body.add indent & "</outline>\n"
+  addLevel(0, "    ")
+  "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<opml version=\"2.0\">\n  <head><title>reader feeds</title></head>\n  <body>\n" &
+    body & "  </body>\n</opml>\n"

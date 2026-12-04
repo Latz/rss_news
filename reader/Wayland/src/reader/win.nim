@@ -10,7 +10,7 @@ const glue = currentSourcePath().parentDir / "qtglue.h"
 {.emit: "/* " & glue.extractFilename & " " & $hash(staticRead(glue)) & " */".}   # a changed header changes this file: Nim recompiles it
 
 type Key* = enum   ## the non-character keys the application reacts to
-  kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kF1, kF2, kF5, kF9, kF11, kDelete, kLeft, kRight, kSpace, kLetter
+  kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kBackTab, kF1, kF2, kF5, kF9, kF11, kDelete, kLeft, kRight, kSpace, kLetter
 
 var
   hwnd*: int                     ## the main widget (QWidget*), 0 before it exists

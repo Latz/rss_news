@@ -117,6 +117,7 @@ proc appTimer*(timerId: int) =
     killTimer(FileTimer)
     reloadPrefsFile()
     reloadFeedsFile()
+  if timerId == MessageTimer: killTimer(MessageTimer)   # the repaint below lets the message go
   if timerId == SearchTimer:
     killTimer(SearchTimer)
     if mode == mSearch: rebuildView(0)
@@ -186,7 +187,7 @@ proc readGap(mouseX, mouseY: float32): tuple[row, col: int] =
   ## The gap between two READ cells nearest the mouse (mirrors draw.drawRead: first line at layoutTopY + rh * 1.5, text
   ## at layoutReadX + 1 + cw); a mark runs from gap to gap.
   let row = readFirstVisibleLine + int(floor((mouseY - layoutTopY - rh * 1.5) / rh))
-  (clamp(row, 0, max(0, readWrapped.high)), max(0, int(round((mouseX - layoutReadX - 1 - cw) / cw))))
+  (clamp(row, 0, max(0, readWrapped.high)), max(0, int(round((mouseX - layoutReadX - 1 - readMargin()) / cw))))
 
 proc appOverBorder*(mouseX: float32): bool = dragging in 1 .. 2 or (dragging == 0 and borderAt(mouseX) != 0)
 
@@ -195,14 +196,53 @@ proc overTitle(mouseX, mouseY: float32): bool =
   if layoutReadRows == 0 or mouseX < layoutReadX or mouseY < layoutTopY + rh * 1.5: return false
   let row = readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh)
   row in 0 ..< readWrapped.len and readWrapped[row].isTitle and
-    mouseX >= layoutReadX + 1 + cw and mouseX < layoutReadX + 1 + cw * float32(1 + readWrapped[row].text.runeLen)
+    mouseX >= layoutReadX + 1 + readMargin() and mouseX < layoutReadX + 1 + readMargin() + cw * float32(readWrapped[row].text.runeLen)
 
-proc overLink(mouseX, mouseY: float32): bool =
-  ## Same hit test as the click in appClick.
-  layoutReadRows > 0 and mouseX >= layoutReadX + 1 + cw and mouseY >= layoutTopY + rh * 1.5 and
-    linkAt(readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh), int((mouseX - layoutReadX - 1 - cw) / cw)) > 0
+proc linkUnder(mouseX, mouseY: float32): int =
+  ## The link number under the mouse, 0 = none; same hit test as the click in appClick.
+  if layoutReadRows > 0 and mouseX >= layoutReadX + 1 + readMargin() and mouseY >= layoutTopY + rh * 1.5:
+    result = linkAt(readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh), int((mouseX - layoutReadX - 1 - readMargin()) / cw))
 
-proc appOverTitle*(mouseX, mouseY: float32): bool = dragging == 0 and (buttonAt(mouseX, mouseY) >= 0 or overTitle(mouseX, mouseY) or overLink(mouseX, mouseY))
+proc appOverTitle*(mouseX, mouseY: float32): bool = dragging == 0 and (buttonAt(mouseX, mouseY) >= 0 or overTitle(mouseX, mouseY) or linkUnder(mouseX, mouseY) > 0)
+
+proc keyName(key: char): string =
+  case key
+  of AddKey: ":add"
+  of DelKey: "Del"
+  of UndoKey: "Ctrl-z"
+  of ModeKey: "F11"
+  else: $key
+
+proc pictureUnder(mouseX, mouseY: float32): string =
+  ## The address of the READ picture under the mouse (mirrors draw.drawRead), "" = none.
+  if layoutReadRows == 0 or mouseX < layoutReadX: return ""
+  let firstY = layoutTopY + rh * 1.5
+  let textX = layoutReadX + 1 + readMargin()
+  if mouseY < firstY or mouseX < textX: return ""
+  for lineIndex in max(0, readFirstVisibleLine - layoutReadRows) ..< min(readWrapped.len, readFirstVisibleLine + layoutReadRows):
+    let line = readWrapped[lineIndex]
+    let top = firstY + rh * float32(lineIndex - readFirstVisibleLine)
+    if line.picture.len > 0 and mouseX < textX + line.pictureW and mouseY >= top and mouseY < top + line.pictureH: return line.picture
+
+proc hoverInfo(mouseX, mouseY: float32, storyRow: int): string =
+  ## The status line text for what is under the mouse: a button (with its key), a feed in SOURCES (address, error),
+  ## a headline cut short in STORIES (all of it, source, author, time), a picture in READ (its address).
+  let button = buttonAt(mouseX, mouseY)
+  if button >= 0: return buttons[button].label & "   key " & keyName(buttons[button].key)
+  if mouseX < layoutNavWidth and mouseY >= layoutTopY + rh and (layoutBottomY == 0 or mouseY < layoutBottomY):
+    let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
+    if navIndex in 0 ..< nav.len and nav[navIndex].kind == nkFeed:
+      result = nav[navIndex].url
+      for feed in feedList:
+        if feed.id == nav[navIndex].id and feed.error.len > 0: result.add "   ⚠ " & feed.error
+    return
+  if storyRow >= 0:
+    let story = view[firstVisibleStoryIndex + storyRow]
+    if story.title.runeLen > layoutTitleChars * (if wrapHeadlines: 2 else: 1):   # shortcut: wrapped lines counted as full, a title just over the edge may stay unshown
+      return story.title & "   · " & story.feedTitle & (if story.author.len > 0: " · " & story.author else: "") & " · " &
+             story.published.fromUnix.local.format("yyyy-MM-dd HH:mm")
+    return
+  pictureUnder(mouseX, mouseY)
 
 proc appMouseUp*() =
   if dragging != 0:
@@ -244,11 +284,20 @@ proc appMouseMove*(mouseX, mouseY: float32) =
   if row != hoverRow:
     hoverRow = row
     invalidate()
+  let link = linkUnder(mouseX, mouseY)
+  let info = if link > 0: "" else: hoverInfo(mouseX, mouseY, row)
+  if link != hoverLink or info != hoverText:
+    hoverLink = link
+    hoverText = info
+    if link > 0 or info.len > 0: hoverAt = epochTime()
+    invalidate()
 
 proc appMouseLeave*() =
-  if hoverRow != -1 or hoverButton != -1:
+  if hoverRow != -1 or hoverButton != -1 or hoverLink != 0 or hoverText.len > 0:
     hoverRow = -1
     hoverButton = -1
+    hoverLink = 0
+    hoverText = ""
     invalidate()
 
 proc appClick*(mouseX, mouseY: float32, double: bool) =
@@ -304,9 +353,10 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
   elif layoutReadRows > 0:
     setFocus(pRead)
     markTo = markFrom
+    lineMark = false
     let firstLineY = layoutTopY + rh * 1.5        # where drawRead puts the first text line, at layoutReadX + 1 + cw
-    let linkNumber = if mouseY >= firstLineY and mouseX >= layoutReadX + 1 + cw:
-              linkAt(readFirstVisibleLine + int((mouseY - firstLineY) / rh), int((mouseX - layoutReadX - 1 - cw) / cw))
+    let linkNumber = if mouseY >= firstLineY and mouseX >= layoutReadX + 1 + readMargin():
+              linkAt(readFirstVisibleLine + int((mouseY - firstLineY) / rh), int((mouseX - layoutReadX - 1 - readMargin()) / cw))
             else: 0
     if linkNumber > 0:
       if not double: openLink(linkNumber)     # the second click of a double click would open it twice
@@ -318,6 +368,13 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
       markTo = markFrom
       dragging = 6
   invalidate()
+
+proc appMenuPoint*(): tuple[x, y: float32, ok: bool] =
+  ## The menu key / Shift-F10: a point on the selected SOURCES row (window coordinates) when it is a feed in view.
+  let visibleRow = selectedNavIndex - firstVisibleNavIndex
+  if focus == pSources and layoutNavWidth > 0 and selectedNavIndex in 0 ..< nav.len and nav[selectedNavIndex].kind == nkFeed and
+     visibleRow in 0 ..< layoutNavRows:
+    result = (cw * 3, layoutTopY + rh * (float32(visibleRow) + 1.5), true)
 
 proc appRightClick*(mouseX, mouseY: float32, screenX, screenY: int32) =
   ## A feed name in SOURCES: select it and open its menu.

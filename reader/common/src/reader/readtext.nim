@@ -232,6 +232,12 @@ proc lineCells*(line: RLine): string =
   ## A READ line as its cells show it: without style marks, a label padded to KeyCols.
   if line.key.len > 0: line.key.alignLeft(KeyCols) & line.text else: plainText(line.text)
 
+proc setLineMark*() =
+  ## `V`: the mark runs from the start of the first to the end of the last line between markAnchor and markCursor.
+  let (first, last) = (min(markAnchor, markCursor), max(markAnchor, markCursor))
+  markFrom = (first, 0)
+  markTo = (last, lineCells(readWrapped[last]).runeLen)
+
 proc markedText*(): string =
   ## The text marked in READ; the wrapped lines of a paragraph joined again with a space.
   let (first, last) = (min(markFrom, markTo), max(markFrom, markTo))
@@ -309,6 +315,7 @@ proc pushPicture(url: string, cols: int) =
 proc buildReadLines*(cols: int) =
   readWrapped.setLen 0
   markTo = markFrom   # the rows move: the mark goes
+  lineMark = false
   proc push(key, value: string, lineColor: Color, bold = false) = readWrapped.add RLine(key: key, text: value, color: lineColor, bold: bold)
   let readView = viewOf(readRow.feedId)
   let showPictures = case readView

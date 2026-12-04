@@ -46,6 +46,10 @@ Feed ranking (Settings, `rankFeeds`): feeds used often (clicks, reading time on 
 order is taken at start and when the option is switched, so it does not jump while you read. Feeds moved up show their
 name in the accent colour.
 
+With `rankFeeds` on, the group ★ FEATURED lists the feeds used most, by use per story of the last 30 days. A feed only qualifies
+with a rank of at least 2.0 (fixed); `:settings featured N` (default 10) is the upper limit, so the list can be shorter, and
+`:settings featured 0` hides the group. The group ⚠ ERRORS (feeds whose last fetch failed) is hidden with `:settings errors off`.
+
 ## Star and read later
 
 Both keep a story (old read stories are deleted, starred and read-later ones never), but they mean different things:
@@ -69,8 +73,8 @@ A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7r`).
 | `j` `k` / `↓` `↑` | next / previous line (headline, feed, or READ line when READ has the focus) |
 | `gg` `G`, `<n>G` | first / last, line n |
 | `Ctrl-d` `Ctrl-u` | half a page down / up |
-| `Space` `b` (READ focused) | page down / up; `Space` at the end of the text: next unread story |
-| `h` `l` / `Tab` | pane to the left / right (SOURCES, STORIES, READ) |
+| `Space` `b` (READ focused) | page down / up; `Space` at the end of the text: next unread story (`b` pages up in every pane) |
+| `h` `l` / `Tab` `Shift-Tab` | pane to the left / right (SOURCES, STORIES, READ) |
 | `Alt-1` `Alt-2` `Alt-3` | focus SOURCES / STORIES / READ |
 | `J` `K` | next / previous source |
 | `n` `N` | next / previous unread story |
@@ -78,6 +82,7 @@ A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7r`).
 | `Backspace` | back to the source shown before (again: forth) |
 | **Reading** | |
 | `Enter` / `o` | open the story in the browser (marks it read) |
+| `<n>` (READ focused) | the status line shows link `[n]`'s address before `o` opens it |
 | `<n>o` | open link `[n]` of the READ text |
 | `m` / `Space` | toggle read |
 | `r` | mark the selected feed read |
@@ -85,14 +90,15 @@ A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7r`).
 | `s` / `S` | star the story / starred view |
 | `x` / `X` | read later / read-later view |
 | `y` / `Ctrl-c` | copy the link (`Ctrl-c` with text marked in READ: that text) |
+| `V` (READ focused) | mark whole lines: `j` `k` `gg` `G` extend, `y` / `Ctrl-c` copy, `Esc` ends |
 | `v` | READ view of the feed: Auto → Feed → Text → Story |
 | `i` | pictures of the feed in READ on / off |
 | **Lists** | |
 | `u` | unread only |
-| `e` | hide feeds without unread |
+| `e` | hide feeds and folders without unread |
 | `z` / `Z` | close / open the folder; all folders |
 | `a` `f` `t` | sort by age / source / title (again = reverse) |
-| `w` | back to time order |
+| `w` | back to the default order (as fetched) |
 | `/` / `Ctrl-f` | full-text search (FTS5, live after a typing pause; `Esc` clears) |
 | **Program** | |
 | `R` / `F5` / `Ctrl-l` | refresh |
@@ -101,12 +107,23 @@ A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7r`).
 | `+` `-` / `Ctrl+wheel` | font size |
 | `Ctrl-0` | default font size |
 | `F11` | mouse mode on / off |
+| `F9` | row spacing: light → normal → dense → insane |
 | `F2` (SOURCES) | rename the feed (`:ren`) |
 | `Del` (SOURCES) | delete the feed or folder (asks) |
+| menu key / `Shift-F10` (SOURCES) | the feed's menu, as on a right click |
 | `:` | command line (below) |
 | `Ctrl-v` / `Shift-Insert` | paste into the command or search line |
 | `,` | settings window |
-| `?` | help |
+| `?` / `F1` | help |
+| `Esc` | closes help and choice lists, ends a marking, clears search / command line |
+| **Choice lists** (`:add` with several feeds, Tab on an ambiguous name, `Ctrl-z`) | |
+| `j` `k` / `↓` `↑`, `Enter`, `Esc` | choose, take (undo the chosen change), cancel |
+| **Windows** (settings, feed menu, details, rename, notes) | |
+| `Tab` `Shift-Tab` / arrows | next / previous element (Tab in code order, arrows by position; `←` `→` switch the settings tabs) |
+| `Space` / `Enter` | press the element; `Enter` in the rename field = OK |
+| `Ctrl-Enter` | settings: OK from any tab or field |
+| `Esc` | closes an open drop-down, else the window |
+| `Tab` / `Esc` (fetch log) | between filter box and log / close |
 
 Dragging the mouse in READ marks text.
 
@@ -121,18 +138,29 @@ Dragging the mouse in READ marks text.
 | `:stats [name]` | statistics of the selected feed, or the one with that name |
 | `:folder <name>` | new folder |
 | `:import <file.opml>` | import an OPML file |
+| `:export <file.opml>` | write every feed, in its folders (nested), as OPML; `:import` reads it back |
+| `:go <name>` | select the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS) of that name in SOURCES (Tab completes; from 3 letters on), focus on its headlines |
+| `:log` | the fetch log window (also Settings → Display → Fetch log) |
+| `:site [name]` | the website of the named feed, else of the selected feed or story, in the browser |
+| `:stale [days]` | the feeds without a story for that many days (90), stalest first, in a list: Enter goes there |
+| `:mute <word>` | hide the headlines holding the word (ASCII case ignored) and mark them read, now and as they come; starred and read-later ones stay. `:mute` alone lists the words (kept in `settings.json` as `muted`) |
+| `:unmute <word>` | show its headlines again (they stay read) |
 | `:font [name] N` | font and size |
 | `:view auto\|feed\|text\|story` | READ view of the feed; `:view default <view>` for feeds without their own |
 | `:images on\|off` | pictures of the feed; `:images all on\|off` for every feed (over the setting per feed) |
+| `:layout [light\|normal\|dense\|insane]` | row spacing in every pane, roomy to tight; F9 cycles through them |
 | `:mouse [on\|off]` | mouse mode |
 | `:theme [name]` | colours: blue / violet / teal / grass / amber, each `-dark` or `-light` (after Radix Colors), or `auto` |
 | `:read` | mark the view read; in READ LATER it also empties the list (one undo step) |
 | `:r`, `:<n>r` | like the keys `r`, `<n>r` |
 | `:refresh` | refresh |
-| `:settings`, `:help` | settings window, help |
+| `:settings` | settings window |
+| `:settings featured [N]` | feeds listed under ★ FEATURED, 0-50 (default 10); 0 hides the group |
+| `:settings errors [on\|off]` | show or hide the ⚠ ERRORS group |
+| `:help` | help |
 | `:q` | quit |
 
-The command line lists the feed and folder names that fit what is typed; Tab completes. The command's name is completed too: once only one fits, its rest shows dimmed (`:ref` -> `:refresh`).
+The command line lists the feed and folder names that fit what is typed; Tab completes. The command's name is completed too: once only one fits, its rest shows dimmed (`:ref` -> `:refresh`). `:settings` suggests the setting from 3 letters on (`:settings err` -> `errors`) and, after `errors `, the values `on`, `off`, `1`, `0`.
 
 ## Full text
 
@@ -172,7 +200,7 @@ entry `reader`). The pane borders can also be dragged.
 
 - `settings.json`: `font`, `fontSize`, `readView` (`auto` / `feed` / `text` / `story`; an old `pageText: false` reads as
   `feed`), `theme` (also `auto`: light / dark as Windows is set), `mouseMode`, `wrapHeadlines`, `navCols`, `readPct`,
-  `feedBars`, `rankFeeds`, `markAboveRead` (a click on a headline marks those above it read), `collapsed` (closed folders), `sort`, `lastSource` (the source shown at exit), `fetchWorkers`,
+  `layout` (`light` / `normal` / `dense` / `insane`; an old `denseDisplay: true` reads as `dense`), `feedBars`, `rankFeeds`, `featuredCount` (0-50, default 10), `showErrors` (default `true`), `markAboveRead` (a click on a headline marks those above it read), `collapsed` (closed folders), `sort`, `lastSource` (the source shown at exit), `fetchWorkers`,
   `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken` (DPAPI-encrypted), `daemonInsecure`, `imagesAll`
   (pictures for every feed), `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths `:add`
   tries on a site whose pages name no feed). Unknown keys survive. A `settings.txt` of an earlier version is taken over once.

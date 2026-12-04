@@ -1,5 +1,6 @@
 ## Vim-style key prefixes (counts, `gg`) and `:` command lines, without any GUI, so they can be tested.
 import std/strutils
+from reader2/settings import Densities
 from std/unicode import Rune, runeLen, toRunes, toLower, `$`, `==`
 
 type
@@ -34,8 +35,14 @@ proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   result.name = words[0].toLowerAscii()
   result.args = words[1 .. ^1]
 
-const Commands = ["add", "del", "dense", "folder", "font", "help", "images", "import", "mouse", "mv", "quit", "read", "refresh",
-                  "ren", "settings", "stats", "theme", "view"]   # runCmd's, without the short q / r and the developer's reload
+const Commands = ["add", "del", "export", "folder", "font", "go", "help", "images", "import", "layout", "log", "mouse", "mute", "mv", "quit", "read", "refresh",
+                  "ren", "settings", "site", "stale", "stats", "theme", "unmute", "view"]   # runCmd's, without the short q / r and the developer's reload
+
+const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS"]   # :go names of the rows above the tree, their sign left out
+
+const
+  SettingsKeys =["errors", "featured"]       # :settings <key>
+  SwitchValues = ["on", "off", "1", "0"]      # :settings errors <value>
 
 proc completing(line: string, titles, folders: openArray[string]): tuple[at: int, names: seq[string]] =
   ## Where in `line` the name being typed starts, and the names it is one of; at = -1: nothing to complete.
@@ -66,8 +73,20 @@ proc completing(line: string, titles, folders: openArray[string]): tuple[at: int
         feedEnd = title.len
     if feedEnd >= 0: folderAt = partAt + feedEnd + 1
     elif part.runeLen >= 3: return (partAt, @titles)
-  elif command in ["ren", "del", "stats"] and part.runeLen >= 3:
+  elif command in ["ren", "del", "stats", "site"] and part.runeLen >= 3:
     return (partAt, @titles)
+  elif command == "go" and part.runeLen >= 3:   # feeds, folders and the categories
+    return (partAt, @titles & @folders & @Categories)
+  elif command == "layout" and part.find(' ') < 0:
+    return (partAt, @Densities)
+  elif command == "settings":           # the setting's name from 3 letters on; after a whole "errors" its value
+    let wordEnd = part.find(' ')
+    if wordEnd < 0:
+      if part.runeLen >= 3: return (partAt, @SettingsKeys)
+    elif part[0 ..< wordEnd].toLowerAscii == "errors":
+      var valueAt = partAt + wordEnd + 1
+      while valueAt < line.len and line[valueAt] == ' ': inc valueAt
+      return (valueAt, @SwitchValues)
   if folderAt >= 0:
     while folderAt < line.len and line[folderAt] == ' ': inc folderAt
     if folderAt < line.len: return (folderAt, @folders)
@@ -107,12 +126,14 @@ proc suggestion*(line: string, titles: openArray[string], folders: openArray[str
   if found[0].len > part.len and cmpIgnoreCase(found[0][0 ..< part.len], part) == 0: return found[0][part.len .. ^1]
 
 proc complete*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
-  ## Tab: the one name that fits takes the typed one's place; of several, the start they share (as a shell does).
+  ## Tab: the one name that fits takes the typed one's place; of several feed / folder names, the start they share
+  ## (as a shell does); a command's name only once a single one fits.
   result = line
   let found = matches(line, titles, folders)
   if found.len == 0: return
   let at = completing(line, titles, folders).at
   if found.len == 1: return line[0 ..< at] & found[0]
+  if line[0 ..< at].strip(chars = Whitespace + {':'}).len == 0: return   # a command's name: only once it is the one
   var shared = found[0].toRunes
   for name in found:
     let letters = name.toRunes

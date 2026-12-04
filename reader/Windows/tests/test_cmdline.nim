@@ -97,11 +97,13 @@ suite "cmdline: feed name suggestion":
     check matches("ren al", titles).len == 0
   test "Tab completes a command's name once it is the one; its rest dimmed only then":
     check complete("ref", titles) == "refresh"
-    check complete(":st", titles) == ":stats"
+    check complete(":st", titles) == ":st"                # stale, stats
+    check complete(":stat", titles) == ":stats"
     check complete("re", titles) == "re"                  # read, refresh, ren
     check complete("rea", titles) == "read"
     check complete("se", titles) == "settings"
     check complete("im", titles) == "im"                  # images, import
+    check complete("i", titles) == "i"                    # not even their shared "im": only a single command completes
     check complete("", titles) == ""
     check matches("re", titles) == @["read", "refresh", "ren"]
     check matches("ea", titles).len == 0                  # only the start counts
@@ -110,6 +112,24 @@ suite "cmdline: feed name suggestion":
     check suggestion(":q", titles) == "uit"
     check suggestion("re", titles) == ""
     check suggestion("ren", titles) == ""
+  test ":settings suggests its setting from 3 letters, after a whole one its values":
+    check suggestion("settings fe", titles) == ""
+    check suggestion("settings fea", titles) == "tured"
+    check suggestion(":settings ERR", titles) == "ors"
+    check matches("settings err", titles) == @["errors"]
+    check suggestion("settings errors ", titles) == "on"
+    check matches("settings errors ", titles) == @["on", "off", "1", "0"]
+    check matches("settings errors o", titles) == @["on", "off"]
+    check suggestion("settings errors of", titles) == "f"
+    check matches("settings errors off", titles).len == 0
+    check matches("settings featured ", titles).len == 0
+    check complete("settings err", titles) == "settings errors"
+    check choices("settings errors ", titles).names == @["on", "off", "1", "0"]
+  test ":layout suggests its four names":
+    check matches("layout ", titles) == @["light", "normal", "dense", "insane"]
+    check suggestion("layout i", titles) == "nsane"
+    check matches("layout d", titles) == @["dense"]
+    check matches("layout dense", titles).len == 0
   test "Tab's choice: a name typed whole first, then the others holding it; none for a command name":
     let titles = @["DWDL.de - Aktuelle Meldungen", "Meldungen", "BKG - Aktuelle Meldungen", "Alpha News"]
     check choices("ren meldungen", titles) == (4, @["Meldungen", "DWDL.de - Aktuelle Meldungen", "BKG - Aktuelle Meldungen"])

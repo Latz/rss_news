@@ -7,6 +7,8 @@ import feedcore/appdata
 import store, opml, fulltext, feedsfile
 import ../../common/src/reader/app
 import reader/win
+from reader/logwin import logDialogMessage
+from glassui/glassdialog import glassKeyboardNav
 from ../../common/src/reader/state import activePalette
 import gfx
 
@@ -49,7 +51,7 @@ proc keyOf(virtualKey: int): Key =
   of VK_END.int: kEnd
   of VK_RETURN.int: kEnter
   of VK_ESCAPE.int: kEsc
-  of VK_TAB.int: kTab
+  of VK_TAB.int: (if (GetKeyState(VK_SHIFT) and 0x8000) != 0: kBackTab else: kTab)
   of VK_F1.int: kF1
   of VK_F2.int: kF2
   of VK_F5.int: kF5
@@ -135,6 +137,14 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
       return 0
   of WM_SYSCHAR:      # no beep for the Alt+digit just handled
     if wParam.int in '1'.ord .. '3'.ord: return 0
+  of WM_CONTEXTMENU:  # the menu key or Shift-F10 (lParam -1): the selected feed's menu, as a right click on its row
+    if lParam == -1:
+      let point = appMenuPoint()
+      if point.ok:
+        var screenPoint = POINT(x: int32(point.x), y: int32(point.y))
+        ClientToScreen(windowHandle, addr screenPoint)
+        appRightClick(point.x, point.y, screenPoint.x, screenPoint.y)
+      return 0
   of WM_TIMER:
     appTimer(wParam.int)
     return 0
@@ -197,6 +207,7 @@ proc main() =
   if not d2dPreload():
     MessageBox(0, L"Direct2D/DirectWrite is not available.", L"reader", MB_ICONERROR)
     return
+  glassKeyboardNav = true   # every dialog of the reader works without the mouse
   let stateFile = appDataFile("reader", "feedstate.json")
   appInit(database, stateFile.parentDir, stateFile)
   hwnd = createMainWindow()
@@ -213,6 +224,7 @@ proc main() =
   appShown()
   var msg: MSG
   while GetMessageW(addr msg, 0, 0, 0) > 0:
+    if logDialogMessage(msg): continue   # the log window: Tab between its filter box and its text, Esc closes it
     discard TranslateMessage(addr msg)
     discard DispatchMessageW(addr msg)
   close(database)

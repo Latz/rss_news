@@ -14,7 +14,8 @@ proc keyOf*(code: int): Key =
   of 0x01000011: kEnd
   of 0x01000004, 0x01000005: kEnter    # Return, keypad Enter
   of 0x01000000: kEsc
-  of 0x01000001, 0x01000002: kTab      # Tab, Backtab
+  of 0x01000001: kTab
+  of 0x01000002: kBackTab   # Shift-Tab
   of 0x01000030: kF1
   of 0x01000031: kF2
   of 0x01000034: kF5

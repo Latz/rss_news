@@ -1,14 +1,15 @@
 ## The `:` commands.
-import std/[strutils, times, tables, sets]
+import std/[strutils, times, tables, sets, sequtils]
 import feedcore/[fetcher, feedrules]
 import feedseeker
 import feedlink
 import store, queries, opml
 from fulltext import forgetText
 import reader2/daemonfeed
-from reader2/settings import Themes
+from reader2/settings import Themes, Densities
 import gfx
 import win, cmdline, feedmenu
+from logwin import openLogWindow
 from theme import AutoTheme
 import state, model, fetching, undo, pictures
 
@@ -142,6 +143,7 @@ proc pickerMove*(delta: int) = pickerSel = clamp(pickerSel + delta, 0, picker.hi
 proc pickerClose*() =
   picker.setLen(0)
   pickerSel = 0
+  pickerGo = false
   if pickerFill.len > 0:   # Esc on a name choice: back to the command line as it was
     pickerFill = ""
     return
@@ -160,7 +162,15 @@ proc openNamePicker*(line: string): bool =
   pickerSite = line[at .. ^1]
   true
 
+proc goFeedUrl(url, title: string)
+
 proc pickerChoose*() =
+  if pickerGo:   # :stale: go to the chosen feed
+    if pickerSel in 0 ..< picker.len:
+      let (url, title) = (picker[pickerSel].url, picker[pickerSel].title)
+      pickerClose()
+      goFeedUrl(url, title)
+    return
   if pickerFill.len > 0:   # a name choice: it takes the typed name's place, the command line stays open
     if pickerSel in 0 ..< picker.len:
       commandText = pickerFill & picker[pickerSel].title & " "
@@ -318,6 +328,128 @@ proc importCmd*(args: seq[string]) =
   linkSetFeeds(database.toEntries())
   if linkBuiltinActive(): startRefreshNow()
 
+proc exportCmd*(args: seq[string]) =
+  ## :export <file.opml>: every feed, in its folders, as OPML (what :import reads back).
+  let path = args.join(" ").strip(chars = {'"', ' '})
+  if path.len == 0:
+    statusMessage = "usage: :export <file.opml>"
+    return
+  var feeds: seq[tuple[folderId: int64, title, url: string]]
+  var folders: seq[tuple[id, parent: int64, name: string]]
+  for feed in feedList: feeds.add (feed.folderId, feed.title, feed.url)
+  for folder in folderList: folders.add (folder.id, folder.parent, folder.name)
+  try:
+    writeFile(path, exportOpml(feeds, folders))
+    statusMessage = "exported " & $feeds.len & " feeds, " & $folders.len & " folders to " & path
+  except CatchableError as error:
+    statusMessage = "export failed: " & error.msg
+
+proc goTo(found: int, name: string) =
+  ## Selects SOURCES row `found` (-1: not listed, `name` says which) with the focus on its headlines, as Enter there.
+  if found < 0:
+    statusMessage = name & " is not listed (folder closed or nothing unread: z / e)"
+    return
+  if found != selectedNavIndex:
+    selectedNavIndex = found
+    query = ""
+    rebuildView(0)
+    firstVisibleStoryIndex = 0
+  let rows = max(1, layoutNavRows)   # the row in the middle of SOURCES, as far as the list's ends allow
+  firstVisibleNavIndex = clamp(found - rows div 2, 0, max(0, nav.len - rows))
+  navFree = false
+  focus = pStories
+
+proc goCmd*(args: seq[string]) =
+  ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS) of that name in SOURCES
+  ## (case ignored); a feed also listed under ★ FEATURED / ⚠ ERRORS is taken in its folder (the tree comes last in nav).
+  let name = args.join(" ")
+  if name.len == 0:
+    statusMessage = "usage: :go <feed, folder or category>"
+    return
+  var found = -1
+  for index, row in nav:
+    if row.kind in {nkFeed, nkFolder}:
+      if cmpIgnoreCase(row.label, name) == 0: found = index
+    elif cmpIgnoreCase(row.label.split(' ', 1)[^1], name) == 0 and found < 0: found = index   # "★ STARRED" -> STARRED; a feed of that name wins
+  if found < 0 and not (feedTitles.anyIt(cmpIgnoreCase(it, name) == 0) or folderNames.anyIt(cmpIgnoreCase(it, name) == 0) or
+                        Categories.anyIt(cmpIgnoreCase(it, name) == 0)):
+    statusMessage = "no feed, folder or category named " & name
+  else: goTo(found, name)
+
+proc goFeedUrl(url, title: string) =
+  ## The feed with this address in SOURCES (its folder's row, as :go).
+  var found = -1
+  for index, row in nav:
+    if row.kind == nkFeed and row.url == url: found = index
+  goTo(found, title)
+
+proc staleCmd*(args: seq[string]) =
+  ## :stale [days]: the feeds without a story for that many days (90), stalest first, in the picker; Enter goes there.
+  var days = 90
+  if args.len > 0:
+    try: days = max(1, parseInt(args[0]))
+    except ValueError:
+      statusMessage = "usage: :stale [days]"
+      return
+  let now = nowUnix()
+  picker.setLen(0)
+  for feed in database.staleFeeds(now - days.int64 * 86400):
+    picker.add FoundFeed(title: feed.title, url: feed.url, kind: (if feed.newest == 0: "none" else: ageStr(now - feed.newest)))
+  if picker.len == 0:
+    statusMessage = "every feed has a story from the last " & $days & " days"
+    return
+  pickerSel = 0
+  pickerGo = true
+  pickerSite = $picker.len & (if picker.len == 1: " feed" else: " feeds") & " without a story for " & $days & (if days == 1: " day" else: " days")
+
+proc siteOf*(args: seq[string]): string =
+  ## :site's address: the website of the named feed, else of the selected SOURCES feed, else of the selected story's feed.
+  var feedId = 0'i64
+  if args.len > 0:
+    for feed in feedList:
+      if cmpIgnoreCase(feed.title, args.join(" ")) == 0: feedId = feed.id
+    if feedId == 0: return ""
+  elif nav[selectedNavIndex].kind == nkFeed: feedId = nav[selectedNavIndex].id
+  elif selectedStoryIndex < view.len: feedId = view[selectedStoryIndex].feedId
+  if feedId != 0: result = database.feedStats(feedId, nowUnix()).site
+
+proc siteCmd(args: seq[string]) =
+  let site = siteOf(args)
+  if site.len == 0:
+    statusMessage = if args.len > 0: "no feed named " & args.join(" ") else: "select a feed or a story first"
+  else:
+    openUrl(site)
+    statusMessage = "opened " & site
+
+proc muteCmd*(args: seq[string]) =
+  ## :mute <word> hides the headlines holding it (and marks them read; starred and read-later ones stay);
+  ## :mute alone lists the words.
+  let word = args.join(" ").strip()
+  if word.len == 0:
+    statusMessage = if muted.len == 0: "nothing muted   (:mute <word>)" else: "muted: " & muted.join(", ") & "   (:unmute <word>)"
+    return
+  if not muted.anyIt(cmpIgnoreCase(it, word) == 0):
+    muted.add word
+    savePrefs()
+  let count = database.markMutedRead([word])
+  reloadCounts()
+  viewKey = ""   # a new view: the unread-only list must not keep the rows just marked read
+  rebuildView()
+  statusMessage = "muted " & word & ": " & $count & " unread headlines marked read and hidden"
+
+proc unmuteCmd*(args: seq[string]) =
+  ## :unmute <word>: its headlines show again (they stay read).
+  let word = args.join(" ").strip()
+  let before = muted.len
+  muted.keepItIf(cmpIgnoreCase(it, word) != 0)
+  if muted.len == before:
+    statusMessage = if muted.len == 0: "nothing muted" else: "not muted: " & word & "   (muted: " & muted.join(", ") & ")"
+    return
+  savePrefs()
+  viewKey = ""
+  rebuildView()
+  statusMessage = "unmuted " & word & " (its headlines stay read)"
+
 proc fontCmd*(args: seq[string]) =
   ## :font [name] N
   var words = args
@@ -456,11 +588,11 @@ proc setMouseMode*(on: bool) =
   savePrefs()
   statusMessage = if on: "mouse mode: buttons above and below  (F11 = keyboard mode)" else: "keyboard mode  (F11 = mouse mode)"
 
-proc setDense*(on: bool) =
-  denseDisplay = on
+proc setLayout*(index: int) =
+  density = index
   applyFont()
   savePrefs()
-  statusMessage = if on: "dense display  (F9 = normal)" else: "normal display  (F9 = dense)"
+  statusMessage = "layout " & Densities[density] & "  (F9 = " & Densities[(density + 1) mod Densities.len] & ", :layout " & Densities.join("|") & ")"
 
 proc runCmd*(line: string) =
   let (name, args) = parseCommand(line)
@@ -481,6 +613,13 @@ proc runCmd*(line: string) =
       writeFeedsFile()
       statusMessage = "folder added: " & args.join(" ")
   of "import": importCmd(args)
+  of "export": exportCmd(args)
+  of "go": goCmd(args)
+  of "log": openLogWindow()
+  of "site": siteCmd(args)
+  of "stale": staleCmd(args)
+  of "mute": muteCmd(args)
+  of "unmute": unmuteCmd(args)
   of "font": fontCmd(args)
   of "view":
     let isDefault = args.len > 0 and args[0].toLowerAscii == "default"
@@ -517,7 +656,27 @@ proc runCmd*(line: string) =
     else: statusMessage = "unknown theme: " & args[0] & "  (" & Themes.join(" | ") & " | " & AutoTheme & ")"
   of "read": markViewRead()
   of "refresh": refreshNow()
-  of "settings": openSettings()
+  of "settings":
+    if args.len == 0: openSettings()
+    elif args[0].toLowerAscii == "errors":
+      let switchValue = if args.len > 1: onOff(args[1]) else: -1
+      if switchValue < 0: statusMessage = "errors: " & (if showErrors: "on" else: "off") & "  (:settings errors on|off)"
+      else:
+        showErrors = switchValue == 1
+        savePrefs()
+        reloadCounts()
+        statusMessage = "errors " & (if showErrors: "on" else: "off")
+    elif args[0].toLowerAscii != "featured": statusMessage = "usage: :settings | :settings featured [N] | :settings errors on|off"
+    elif args.len == 1: statusMessage = "featured: " & $featuredCount & "  (:settings featured " & $FeaturedCounts.a & "-" & $FeaturedCounts.b & ")"
+    else:
+      let count = try: parseInt(args[1]) except ValueError: 0
+      if count notin FeaturedCounts: statusMessage = "featured: a number " & $FeaturedCounts.a & "-" & $FeaturedCounts.b
+      else:
+        featuredCount = count
+        savePrefs()
+        rankSnap.clear()
+        reloadCounts()
+        statusMessage = "featured " & $featuredCount
   of "help": showHelp = true
   of "images":
     let all = args.len > 0 and args[0].toLowerAscii == "all"
@@ -530,12 +689,16 @@ proc runCmd*(line: string) =
   of "mouse":
     let switchValue = if args.len > 0: onOff(args[0]) else: -1
     setMouseMode(if switchValue < 0: not mouseMode else: switchValue == 1)
-  of "dense":
-    let switchValue = if args.len > 0: onOff(args[0]) else: -1
-    setDense(if switchValue < 0: not denseDisplay else: switchValue == 1)
-  of "r": markFeedRead()
+  of "layout":
+    let wanted = if args.len > 0: Densities.find(args[0].toLowerAscii) else: -1
+    if wanted >= 0: setLayout(wanted)
+    else: statusMessage = "layout: " & Densities[density] & "  (:layout " & Densities.join("|") & ")"
+  of "r":
+    markFeedRead()
+    dropHidden()
   else:
-    # :7r = the key `7r`: older than 7 days read
+    # :7r = the key `7r`: older than 7 days read; unlike the key, the read headlines leave the list at once
     if name.len > 1 and name[^1] == 'r' and name[0 ..< ^1].allCharsInSet(Digits):
       markFeedRead(try: parseInt(name[0 ..< ^1]) except ValueError: 0)
+      dropHidden()
     else: statusMessage = "unknown command: " & name

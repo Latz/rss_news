@@ -73,6 +73,9 @@ proc drawNav*(x, panelTop, fullWidth, height: float32) =
       fillRect(x, y, width, rh, if focus == pSources: colorSelected else: colorSelectedDim)
       fillRect(x, y, 2, rh, colorAccent)
     let indent = float32(row.depth * 2)
+    if navIndex > 0 and row.kind in {nkFeed, nkFolder} and not (row.inErrors or row.inFeatured):
+      let above = nav[navIndex - 1]   # the first row after ⚠ ERRORS / ★ FEATURED: a line, so it does not look like part of the group
+      if above.kind in {nkErrors, nkFeatured} or above.inErrors or above.inFeatured: hline(x + cw, y, width - cw * 2, colorLine)
     case row.kind
     of nkAll:
       text(x + cw, y, "ALL", colorText, true)
@@ -197,7 +200,7 @@ proc drawRead*(x, panelTop, width, height: float32) =
   if readFor == 0:
     text(x + cw, panelTop + rh * 2, "no story selected", colorDimmer)
     return
-  let cols = max(10, int(width / cw) - 3)
+  let cols = max(10, int((width - readMargin()) / cw) - 2)
   # pictures: switched on / off, one arrived or failed, the pane's height (caps their size)
   let key = $readFor & "|" & $cols & "|" & $full.len & "|" & $loading & "|" & $viewOf(readRow.feedId) & "|" & $picturesOn(readRow.feedId) & "|" &
             $decoded.len & "|" & $failedPictures.len & "|" & $layoutReadRows
@@ -206,7 +209,7 @@ proc drawRead*(x, panelTop, width, height: float32) =
     readKey = key
   readFirstVisibleLine = clamp(readFirstVisibleLine, 0, readMax())
   textR(x + width - cw, panelTop, (if readWrapped.len <= layoutReadRows: "all" else: $(100 * min(readFirstVisibleLine + layoutReadRows, readWrapped.len) div readWrapped.len) & "%"), colorDim)
-  let textX = x + cw
+  let textX = x + readMargin()
   let firstY = panelTop + rh * 1.5
   clipPush(x, firstY, width, layoutReadRows.float32 * rh)   # a picture partly scrolled out stops at the pane's edges
   defer: clipPop()
@@ -231,8 +234,8 @@ proc drawRead*(x, panelTop, width, height: float32) =
 
 const HelpLines = [
   "NAVIGATION", "  j k / arrows     move          gg G / Home End   first / last",
-  "  Ctrl-d Ctrl-u    half page     5j  12G           counted moves",
-  "  h l / Tab        focus sources <-> stories <-> read     Alt-1 2 3  straight to one",
+  "  Ctrl-d Ctrl-u    half page     b  page up        5j  12G  counted moves",
+  "  h l / Tab S-Tab  focus sources <-> stories <-> read     Alt-1 2 3  straight to one",
   "  J K              next / previous source                in SOURCES Home End: first / last feed",
   "  Backspace        back to the source shown before (again: forth)",
   "  n N              next / prev unread",
@@ -245,28 +248,32 @@ const HelpLines = [
   "  <N>r  :<N>r      mark everything older than N days read (selected feed, folder or ALL)",
   "  s                star          S  starred view",
   "  x                read later    X  read-later view",
-  "  u                unread only   w  sort by time",
-  "  e                hide / show empty feeds and folders",
+  "  u                unread only   w  default order (as fetched)",
+  "  e                hide / show feeds and folders without unread",
   "  i  :images on|off  pictures in READ for this feed (the story's; in SOURCES the selected one)",
   "  :images all on|off  pictures for every feed; off again, the feeds switched on before keep theirs",
   "  v  :view auto|feed|text|story  what READ shows of this feed: Auto picks, Feed = the feed's text (no page),",
   "                   Text = the page without pictures, Story = the page with them   :view default <view>  for all others",
   "  z  Z             close / open the folder (+ = closed)  /  all folders",
-  "  ★ FEATURED       with \"rank feeds\" on: the feeds used most (rank >= 5), also in their folder; ⚠ ERRORS: failed feeds",
+  "  ★ FEATURED       with \"rank feeds\" on: the top 10 by use per story of the last 30 days, also in their folder; ⚠ ERRORS: failed feeds",
   "  a f t            sort by age / source / title (again = reverse)",
   "                   or click a column title",
   "  y  Ctrl-c        copy link     p  toggle the READ pane",
   "  drag in READ     mark text     Ctrl-c in READ    copy the marked text",
+  "  V in READ        mark lines: j/k gg G extend, y / Ctrl-c copy, Esc ends",
+  "  menu key Shift-F10  in SOURCES: the feed's menu   in windows: Tab / arrows move, Space / Enter press, Ctrl-Enter OK",
   "  R  F5            refresh       + -  font size     Ctrl-0  default size     ,  settings",
   "  F2  Del          in SOURCES: rename (:ren) / delete the feed or folder (asks)",
   "  F11  :mouse      mouse mode: buttons above and below (or click the mode chip)",
-  "  F9   :dense      dense display: tighter rows everywhere (again = normal)",
+  "  F9   :layout      row spacing: light -> normal -> dense -> insane (:layout <name> picks one)",
   "  Ctrl-z           the last 100 changes (read, star, later, feeds): choose one to undo",
   "", "COMMAND LINE",
   "  /text            full-text search (Esc clears)",
   "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>",
-  "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats (shown dimmed from 3 letters on)",
+  "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats / :go (shown dimmed from 3 letters on)",
   "  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)",
+  "  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log",
+  "  :site [<name>]  the feed's website   :stale [days]  feeds without a story for 90 days   :mute <word>  :unmute <word>  hide headlines",
   "  :font [name] N   :theme [name]   :read   :refresh   :settings   :q",
   "", "  Esc closes this help"]
 
@@ -296,7 +303,7 @@ proc drawPicker*(width, height: float32) =
   fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
   fillRect(x, y, boxWidth, boxHeight, colorBar)
   let naming = pickerFill.len > 0   # Tab: which of the names fitting the typed one
-  text(x + cw, y, ((if naming: "WHICH ONE: " else: "FEEDS ON ") & pickerSite).fit(cols - 2), colorAccent, true)
+  text(x + cw, y, ((if naming: "WHICH ONE: " elif pickerGo: "STALE: " else: "FEEDS ON ") & pickerSite).fit(cols - 2), colorAccent, true)
   (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (x, y + rh * 1.5, boxWidth, top, rows)
   for visibleRow in 0 ..< rows:
     let pickerIndex = top + visibleRow
@@ -313,7 +320,7 @@ proc drawPicker*(width, height: float32) =
     text(x + cw, rowY, name.fit(nameCols), colorBright, pickerIndex == pickerSel)
     text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
     text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
-  text(x + cw, y + rh * (float32(rows) + 2.5), if naming: "j/k choose   Enter or click take   Esc back" else: "j/k choose   Enter or click add   Esc cancel", colorDim)
+  text(x + cw, y + rh * (float32(rows) + 2.5), if naming: "j/k choose   Enter or click take   Esc back" elif pickerGo: "j/k choose   Enter or click go there   Esc cancel" else: "j/k choose   Enter or click add   Esc cancel", colorDim)
 
 proc drawUndo*(width, height: float32) =
   ## Ctrl-z: the last changes, newest first; Enter takes the chosen one back (only that one).
@@ -340,6 +347,24 @@ proc drawUndo*(width, height: float32) =
     text(x + cw * 7, rowY, entry.label.fit(cols - 8), if lost: colorDimmer else: colorBright, listIndex == undoSel)
   text(x + cw, y + rh * (float32(rows) + 2.5), "j/k choose   Enter undo this one   Esc cancel", colorDim)
 
+proc hostEnd*(url: string): int =
+  ## Where scheme and host of an address end ("https://example.org" of "https://example.org/a"), 0 = no scheme.
+  let scheme = url.find("://")
+  if scheme < 0: return 0
+  result = url.find('/', scheme + 3)
+  if result < 0: result = url.len
+
+proc linkLine(x, y: float32, room, linkNumber: int, before, after: string) =
+  ## Link `linkNumber`'s address like a browser's status bar: the host lit, so it shows where the link really goes.
+  let url = shownLinks[linkNumber - 1]
+  let shown = url.fit(max(4, room - before.len - after.len))
+  let head = if shown.startsWith(url[0 ..< hostEnd(url)]): url[0 ..< hostEnd(url)] else: ""
+  text(x, y, before, colorText)
+  let urlX = x + cw * float32(before.runeLen)
+  text(urlX, y, head, colorBright, true)
+  text(urlX + cw * float32(head.runeLen), y, shown[head.len .. ^1], colorDim)
+  text(urlX + cw * float32(shown.runeLen), y, after, colorDimmer)
+
 proc drawStatus*(y, width: float32) =
   fillRect(0, y, width, rh, colorBar)
   hline(0, y, width, colorLine)
@@ -349,7 +374,7 @@ proc drawStatus*(y, width: float32) =
     of mCmd: (" COMMAND ", colorHot)
   fillRect(0, y + 1, cw * float32(label.len), rh - 1, modeColor)
   text(0, y, label, colorBackground, true)
-  buttons.add Button(x: 0, y: y, w: cw * float32(label.len), h: rh, key: ModeKey)   # a click on the chip switches keyboard / mouse mode
+  buttons.add Button(x: 0, y: y, w: cw * float32(label.len), h: rh, key: ModeKey, label: "keyboard / mouse mode")   # a click on the chip switches keyboard / mouse mode
   let x = cw * float32(label.len + 1)
   case mode
   of mSearch:
@@ -365,12 +390,32 @@ proc drawStatus*(y, width: float32) =
     if rest.len + others.len > 0: text(x + cw * float32(commandText.runeLen + 1), y, rest & others, lerp(colorBright, colorBackground, 0.45))
     fillRect(x + cw * float32(commandText.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mNormal:
+    let room = max(10, int((width - x) / cw) - 8)
+    if statusMessage != statusSeen:   # a new message: shown MessageSecs, then the line is free again
+      statusSeen = statusMessage
+      statusAt = epochTime()
+      if statusMessage.len > 0: setTimer(MessageTimer, int(MessageSecs * 1000) + 50)
+    if statusMessage.len > 0 and deleting.kind == nkAll and epochTime() - statusAt >= MessageSecs:
+      statusMessage = ""   # cleared, so the same message once more counts as new
+      statusSeen = ""
+    let hovering = hoverLink in 1 .. shownLinks.len or hoverText.len > 0
     if seekBusy():
       let (done, total) = seekProgress()
       let pct = min(99, done * 100 div max(1, total))   # 100 % only once the result is in
       let line = Spinner[int(epochTime() * 10) mod Spinner.len] & " looking for feeds on " & seekSite & "  " & $pct & " %"
-      text(x, y, line.fit(max(10, int((width - x) / cw) - 8)), colorWarn, true)
-    elif statusMessage.len > 0: text(x, y, statusMessage.fit(max(10, int((width - x) / cw) - 8)), if deleting.kind != nkAll: colorHot else: colorText, deleting.kind != nkAll)
+      text(x, y, line.fit(room), colorWarn, true)
+    elif deleting.kind != nkAll: text(x, y, statusMessage.fit(room), colorHot, true)   # the delete question stays
+    elif focus == pRead and pending.count in 1 .. shownLinks.len and shownLinks[pending.count - 1].len > 0:   # "3" typed: where 3o goes
+      linkLine(x, y, room, pending.count, "link " & $pending.count & ": ", "   o opens")
+    elif lineMark:
+      let marked = markedText()
+      text(x, y, ("LINES: " & $marked.splitWhitespace.len & " words, " & $marked.runeLen & " characters   j/k extend   y copies   Esc ends").fit(room), colorText)
+    elif statusMessage.len > 0 and not (hovering and hoverAt > statusAt): text(x, y, statusMessage.fit(room), colorText)
+    elif hoverLink in 1 .. shownLinks.len: linkLine(x, y, room, hoverLink, "", "   " & $hoverLink & "o")
+    elif hoverText.len > 0: text(x, y, hoverText.fit(room), colorText)
+    elif markFrom != markTo:
+      let marked = markedText()
+      text(x, y, "marked: " & $marked.splitWhitespace.len & " words, " & $marked.runeLen & " characters   Ctrl-c copies", colorText)
     elif mouseMode: text(x, y, "click a headline to read it, double click opens it   right click a feed: menu   F11 / click the chip: keyboard mode", colorDimmer)
     else: text(x, y, "? help   j/k move   Enter open   / search   : command   R refresh   , settings   F11 mouse mode", colorDimmer)
     if pending.count > 0 or pending.gTyped:
@@ -385,7 +430,7 @@ const
                   ("» Later", 'x')]
   ReadButtons = [("View ", 'v'), ("Open in browser", 'o'), ("Copy link", 'y'), ("Pictures", 'i')]   # View: its label is the view
 
-proc barHeight*(): float32 = (if mouseMode: round(rh * 1.7) else: 0'f32)
+proc barHeight*(): float32 = (if mouseMode and density < 2: round(rh * 1.7) else: 0'f32)   # dense / insane: no button bars (F11 and the keys still work)
 
 proc buttonLit(key: char): bool =
   ## Switches show their state.
@@ -408,7 +453,7 @@ proc button(x, y: float32, label: string, key: char): float32 =
   fillRect(x, y + 4, width, height, if lit: colorSelected elif buttons.len == hoverButton: colorHover else: colorPanel)
   strokeRect(x, y + 4, width, height, if lit or buttons.len == hoverButton: colorAccent else: colorLine)
   text(x + (width - cw * float32(label.runeLen)) / 2, y + (barHeight() - rh) / 2, label, if lit: colorAccent else: colorText, lit)
-  buttons.add Button(x: x, y: y + 4, w: width, h: height, key: key)
+  buttons.add Button(x: x, y: y + 4, w: width, h: height, key: key, label: (if key == 'v': "View: " & label else: label))
   width
 
 proc buttonBar(left, y, width: float32, items: openArray[(string, char)], rightLabel = "", rightKey = '\0') =
@@ -431,6 +476,11 @@ proc buttonAt*(mouseX, mouseY: float32): int =
     if mouseX >= b.x and mouseX < b.x + b.w and mouseY >= b.y and mouseY < b.y + b.h: return index
   -1
 
+proc chromeHeight*(): float32 =
+  ## The header row on top and the status line at the bottom: dense and insane have neither (the status line shows over the panes
+  ## only while / or : is typed).
+  if density >= 2: 0'f32 else: rh
+
 proc layoutPanes*(width: float32) =
   ## The widths of SOURCES, STORIES and READ for a window `width` wide (narrow windows drop SOURCES, then READ),
   ## kept in the ly* variables for the mouse.
@@ -443,7 +493,7 @@ proc layoutPanes*(width: float32) =
   layoutStoriesX = navWidth
   layoutStoriesWidth = width - navWidth - readWidth
   layoutReadX = width - readWidth
-  layoutTopY = rh + barHeight()
+  layoutTopY = chromeHeight() + barHeight()
 
 proc render*() =
   if not gfxHasTarget():
@@ -451,16 +501,16 @@ proc render*() =
   let (width, height) = clientSize()
   gfxBegin()
   clear(colorBackground)
-  drawHeader(width)
+  if chromeHeight() > 0: drawHeader(width)
   layoutPanes(width)
   let panelTop = layoutTopY
-  let panelBottom = height - rh - barHeight()
+  let panelBottom = height - chromeHeight() - barHeight()
   layoutBottomY = panelBottom
   buttons.setLen(0)
   let navWidth = layoutNavWidth
   let readWidth = width - layoutReadX
-  if mouseMode:
-    buttonBar(0, rh, width, TopButtons, "Keyboard mode", ModeKey)
+  if barHeight() > 0:
+    buttonBar(0, chromeHeight(), width, TopButtons, "Keyboard mode", ModeKey)
     # a hidden pane's buttons move under STORIES
     var storyItems = @StoryButtons
     if navWidth == 0: storyItems = @SourceButtons & storyItems
@@ -480,7 +530,7 @@ proc render*() =
   else:
     layoutReadRows = 0
     if focus == pRead: focus = pStories
-  drawStatus(height - rh, width)
+  if chromeHeight() > 0 or mode != mNormal: drawStatus(height - rh, width)
   if showHelp: drawHelp(width, height)
   elif picker.len > 0: drawPicker(width, height)
   elif undoOpen: drawUndo(width, height)

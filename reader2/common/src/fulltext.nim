@@ -109,6 +109,48 @@ proc pageCharset(contentType, html: string): string =
   while at < head.len and head[at] in {'a'..'z', '0'..'9', '-', '_'}:
     result.add head[at]; inc at
 
+proc escapeAttrBrackets*(html: string): string =
+  ## `<` and `>` inside quoted attribute values as entities: the tag scanners here and in sanitizeToPlainText cut at the
+  ## first `>`. Wikipedia (Parsoid) keeps whole wikitext with `<ref>` / `<br/>` in its `data-mw` attributes.
+  ## Comments and the bodies of <script> / <style> are copied as they are.
+  result = newStringOfCap(html.len)
+  var at = 0
+  while at < html.len:
+    let lt = html.find('<', at)
+    if lt < 0 or lt + 1 >= html.len:
+      result.add html[at .. ^1]; return
+    result.add html[at ..< lt]
+    if html.continuesWith("!--", lt + 1):
+      let stop = html.find("-->", lt + 4)
+      let next = if stop < 0: html.len else: stop + 3
+      result.add html[lt ..< next]; at = next; continue
+    if html[lt + 1] notin Letters:
+      result.add '<'; at = lt + 1; continue
+    var p = lt + 1
+    while p < html.len and html[p] in IdentChars: inc p
+    let name = html[lt + 1 ..< p].toLowerAscii()
+    result.add html[lt ..< p]
+    var quote = '\0'
+    var afterEquals = false
+    while p < html.len:
+      let c = html[p]
+      if quote != '\0':
+        if c == quote: quote = '\0'
+        if c == '<': result.add "&lt;" elif c == '>': result.add "&gt;" else: result.add c
+      else:
+        if c == '>': break
+        if c in {'"', '\''} and afterEquals: quote = c
+        if c == '=': afterEquals = true elif c notin Whitespace: afterEquals = false
+        result.add c
+      inc p
+    at = p
+    if name in ["script", "style"] and p < html.len:   # raw text up to its end tag: no attributes in there
+      var next = html.find("</", p)
+      while next >= 0 and cmpIgnoreCase(html[next + 2 ..< min(html.len, next + 2 + name.len)], name) != 0:
+        next = html.find("</", next + 2)
+      if next < 0: next = html.len
+      result.add html[p ..< next]; at = next
+
 proc tagStart(lower: string, name: string, pos: int): int =
   ## Next `<name` followed by a delimiter (so `<a` does not match `<article`), or -1.
   var at = pos
@@ -303,23 +345,85 @@ proc keepFigureImages(html, lower: var string) =
     lower[start ..< stop] = imgs.toLowerAscii()
     at = start + imgs.len
 
+type PartState = object
+  ## what extractPart has collected while it walks one page part
+  found: seq[string]        # the absolute address of each LinkOn of the paragraphs, in order
+  paragraphs: seq[string]
+  textChars: int
+  placed: seq[string]       # the wanted images already put in
+  blockStart: int
+  # the block structure as plain text: list items get "1. " / Bullet, quoted paragraphs QuoteMark, <hr> a Rule
+  lists: seq[int]           # open lists, innermost last: the next number of an <ol>, -1 for a <ul>
+  quotes: int               # open <blockquote>s
+  itemMark: string          # the mark of an <li> just opened, for its first text (which may sit in a <p> inside it)
+  blockOpen: string         # the tag that opened the current block ("" after a closing tag)
+
+proc addTextBlock(st: var PartState, chunk, lowerChunk, pageUrl: string) =
+  ## the text of one block as a paragraph, unless it is a link list
+  var chunkLinks: seq[string]
+  var text = sanitizeToPlainText(markStyles(chunk, lowerChunk, chunkLinks))
+  if text.strip().startsWith("| "): text = text.strip()[2 .. ^1]   # first cell of a table row
+  # a heading may be all link ("5. <a>Plugin name</a>"); only body text with too many links is a link list
+  if plainText(text).len > 0 and (st.blockOpen in Headings or linkTextLen(chunk, lowerChunk) * 10 <= text.len * 6):
+    st.paragraphs.add (if st.quotes > 0: QuoteMark else: "") & st.itemMark & (if st.blockOpen in Headings: $HeadingMark else: "") & text
+    st.itemMark = ""
+    st.textChars += text.len
+    for href in chunkLinks: st.found.add absoluteLink(pageUrl, href)
+
+proc placeImages(st: var PartState, chunk, lowerChunk, pageUrl: string, images: seq[string]) =
+  var imgFound: seq[string]
+  addImgTags(chunk, lowerChunk, pageUrl, imgFound)
+  for url in imgFound:
+    for wanted in images:
+      if imageKey(wanted) == imageKey(url) and wanted notin st.placed:
+        st.placed.add wanted
+        st.paragraphs.add ImageMarker & wanted
+
+proc trackStructure(st: var PartState, tag: string, closing: bool) =
+  ## lists, list items, quotes and rules change how the following paragraphs are marked
+  case tag
+  of "ol", "ul":
+    if not closing: st.lists.add(if tag == "ol": 1 else: -1)
+    elif st.lists.len > 0: st.lists.setLen(st.lists.len - 1)
+  of "li":
+    if not closing:
+      st.itemMark = repeat("  ", max(0, st.lists.len - 1))   # nested lists are indented
+      if st.lists.len > 0 and st.lists[^1] > 0:
+        st.itemMark.add $st.lists[^1] & ". "
+        inc st.lists[^1]
+      else: st.itemMark.add Bullet
+    else: st.itemMark = ""   # an item without text: its mark does not go to the next paragraph
+  of "blockquote": st.quotes = max(0, st.quotes + (if closing: -1 else: 1))
+  of "hr":
+    if st.paragraphs.len > 0: st.paragraphs.add Rule
+  else: discard
+
+proc takePre(st: var PartState, part, lower: string, at: int): int =
+  ## the whole <pre> element as one paragraph, with its spaces and lines; returns where the walk goes on
+  let stop = elementEnd(lower, "pre", at)
+  let gt = part.find('>', at)
+  let inner = part[(if gt < 0 or gt >= stop: stop else: gt + 1) ..< stop]
+  var lines = htmlToText(inner).replace("\r", "").replace("\t", "    ").split('\n')
+  for line in lines.mitems: line = line.strip(leading = false)
+  while lines.len > 0 and lines[0].strip().len == 0: lines.delete(0)
+  while lines.len > 0 and lines[^1].strip().len == 0: lines.setLen(lines.len - 1)
+  if lines.len > 0:
+    var pre = ""
+    for line in lines: pre.add PreMark & line.replace(PreMark, ' ')
+    st.paragraphs.add pre
+    for line in lines: st.textChars += line.len
+  st.blockStart = stop
+  st.blockOpen = ""
+  stop
+
 proc extractPart(part, lower: var string, pageUrl: string, images: seq[string], links: var seq[string]): string =
   ## Paragraphs of one page part; "" when less than MinChars are found. `links`: the absolute address ("" = unusable)
   ## of each LinkOn of the paragraphs, in order; untouched when "" is returned.
-  var found: seq[string]
   keepFigureImages(part, lower)
   dropElements(part, lower)
   # cut into blocks at every block-level tag, then keep the blocks that are text rather than link lists
-  var paragraphs: seq[string]
-  var textChars = 0
-  var placed: seq[string]
-  var blockStart = 0
+  var st = PartState()
   var at = 0
-  # the block structure as plain text: list items get "1. " / Bullet, quoted paragraphs QuoteMark, <hr> a Rule
-  var lists: seq[int]       # open lists, innermost last: the next number of an <ol>, -1 for a <ul>
-  var quotes = 0            # open <blockquote>s
-  var itemMark = ""         # the mark of an <li> just opened, for its first text (which may sit in a <p> inside it)
-  var blockOpen = ""        # the tag that opened the current block ("" after a closing tag)
   while at <= part.len:
     var isBreak = at == part.len
     var tag = ""
@@ -333,64 +437,54 @@ proc extractPart(part, lower: var string, pageUrl: string, images: seq[string], 
       tag = lower[nameStart ..< nameEnd]
       isBreak = tag in BlockTags
     if isBreak:
-      let chunk = part[blockStart ..< at]
-      var chunkLinks: seq[string]
-      var text = sanitizeToPlainText(markStyles(chunk, lower[blockStart ..< at], chunkLinks))
-      if text.strip().startsWith("| "): text = text.strip()[2 .. ^1]   # first cell of a table row
-      # a heading may be all link ("5. <a>Plugin name</a>"); only body text with too many links is a link list
-      if plainText(text).len > 0 and (blockOpen in Headings or linkTextLen(chunk, lower[blockStart ..< at]) * 10 <= text.len * 6):
-        paragraphs.add (if quotes > 0: QuoteMark else: "") & itemMark & (if blockOpen in Headings: $HeadingMark else: "") & text
-        itemMark = ""
-        textChars += text.len
-        for href in chunkLinks: found.add absoluteLink(pageUrl, href)
-      if images.len > 0:
-        var found: seq[string]
-        addImgTags(chunk, lower[blockStart ..< at], pageUrl, found)
-        for url in found:
-          for wanted in images:
-            if imageKey(wanted) == imageKey(url) and wanted notin placed:
-              placed.add wanted
-              paragraphs.add ImageMarker & wanted
-      case tag
-      of "ol", "ul":
-        if not closing: lists.add(if tag == "ol": 1 else: -1)
-        elif lists.len > 0: lists.setLen(lists.len - 1)
-      of "li":
-        if not closing:
-          itemMark = repeat("  ", max(0, lists.len - 1))   # nested lists are indented
-          if lists.len > 0 and lists[^1] > 0:
-            itemMark.add $lists[^1] & ". "
-            inc lists[^1]
-          else: itemMark.add Bullet
-        else: itemMark = ""   # an item without text: its mark does not go to the next paragraph
-      of "blockquote": quotes = max(0, quotes + (if closing: -1 else: 1))
-      of "hr":
-        if paragraphs.len > 0: paragraphs.add Rule
-      of "pre":
-        if not closing:   # the whole element as one paragraph, with its spaces and lines
-          let stop = elementEnd(lower, "pre", at)
-          let gt = part.find('>', at)
-          let inner = part[(if gt < 0 or gt >= stop: stop else: gt + 1) ..< stop]
-          var lines = htmlToText(inner).replace("\r", "").replace("\t", "    ").split('\n')
-          for line in lines.mitems: line = line.strip(leading = false)
-          while lines.len > 0 and lines[0].strip().len == 0: lines.delete(0)
-          while lines.len > 0 and lines[^1].strip().len == 0: lines.setLen(lines.len - 1)
-          if lines.len > 0:
-            var pre = ""
-            for line in lines: pre.add PreMark & line.replace(PreMark, ' ')
-            paragraphs.add pre
-            for line in lines: textChars += line.len
-          blockStart = stop
-          blockOpen = ""
-          at = stop
-          continue
-      else: discard
-      blockOpen = if closing: "" else: tag
-      blockStart = at
+      let chunk = part[st.blockStart ..< at]
+      let lowerChunk = lower[st.blockStart ..< at]
+      st.addTextBlock(chunk, lowerChunk, pageUrl)
+      if images.len > 0: st.placeImages(chunk, lowerChunk, pageUrl, images)
+      if tag == "pre" and not closing:
+        at = st.takePre(part, lower, at)
+        continue
+      st.trackStructure(tag, closing)
+      st.blockOpen = if closing: "" else: tag
+      st.blockStart = at
     inc at
-  if textChars < MinChars: return ""
-  links.add found
-  paragraphs.join("\n\n")
+  if st.textChars < MinChars: return ""
+  while st.paragraphs.len > 0 and st.paragraphs[^1].startsWith(HeadingMark) and LinkOn notin st.paragraphs[^1]:
+    st.paragraphs.setLen(st.paragraphs.len - 1)   # a heading whose section was all footnotes / boxes
+  links.add st.found
+  st.paragraphs.join("\n\n")
+
+const
+  WikiNoise = ["noprint", "metadata", "mw-editsection", "navbox", "navbox-styles", "reference", "mw-references-wrap",
+               "references", "reflist", "catlinks", "infobox", "mw-empty-elt", "navigation-not-searchable"]
+  VoidTags = ["img", "br", "hr", "link", "meta", "input", "source", "wbr", "area", "col", "embed", "track", "param"]
+
+proc dropWikiNoise*(html: string): string =
+  ## A Wikipedia page without what its print view hides or a reader does not need: "From Wikipedia…", hatnotes and
+  ## [edit] links (noprint / mw-editsection), navigation boxes, footnote marks and lists, infoboxes, authority and
+  ## person data (metadata). Elements whose class holds one of WikiNoise as a whole word are left out.
+  let lower = html.toLowerAscii()
+  result = newStringOfCap(html.len)
+  var copied = 0
+  var at = 0
+  while true:
+    at = lower.find('<', at)
+    if at < 0: break
+    var nameEnd = at + 1
+    while nameEnd < lower.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+    let name = lower[at + 1 ..< nameEnd]
+    let gt = lower.find('>', nameEnd)
+    if name.len == 0 or gt < 0 or name in VoidTags or lower[gt - 1] == '/':
+      at = nameEnd; continue
+    var noise = false
+    for word in attrValue(html[at .. gt], lower[at .. gt], "class").toLowerAscii().splitWhitespace():
+      if word in WikiNoise: noise = true
+    if noise:
+      result.add html[copied ..< at]
+      copied = elementEnd(lower, name, at)
+      at = copied
+    else: at = gt + 1
+  result.add html[copied .. ^1]
 
 proc extractText*(body, contentType, pageUrl: string, images: seq[string], links: var seq[string]): string =
   ## Paragraphs of the main content separated by blank lines; "" when less than MinChars are found. Each picture of
@@ -398,7 +492,8 @@ proc extractText*(body, contentType, pageUrl: string, images: seq[string], links
   ## address of each link mark (LinkOn) in the text, in order, "" for a link that cannot be opened (mailto:, javascript:).
   ## The <article> with the most text is used. With several <article>s and none of them long enough (a list of
   ## cards) the page's <main>, then <body>, are tried; a single short <article> is a stub or a JavaScript page.
-  let html = transcodeToUtf8(body, pageCharset(contentType, body))
+  var html = escapeAttrBrackets(transcodeToUtf8(body, pageCharset(contentType, body)))
+  if "mw-parser-output" in html: html = dropWikiNoise(html)
   let lowerAll = html.toLowerAscii()
   var (part, lower) = byClass(html, lowerAll, "markdown-body")
   if part.len > 0:

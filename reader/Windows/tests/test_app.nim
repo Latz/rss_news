@@ -5,7 +5,7 @@ import std/[os, strutils, sequtils, json, sets, algorithm]
 import unittest2
 import winim/lean
 include ../../common/src/reader/app
-import queries, fulltext
+import queries, fulltext, opml
 import ../../common/src/reader/[cmdline, readtext]
 import feedseeker
 from glassui/imguilite import Pixels
@@ -32,9 +32,9 @@ proc reset() =
   testDb.exec("UPDATE story SET read = 0, starred = 0, later = 0")
   testDb.exec("UPDATE feed SET rank = 0, rank_at = 0")
   mode = mNormal; query = ""; commandText = ""; statusMessage = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
-  undoLog = @[]; undoOpen = false; undoByteLimit = UndoByteLimit; selSince = 0; selMouse = false
+  undoLog = @[]; undoOpen = false; undoByteLimit = UndoByteLimit; selSince = 0; selMouse = false; muted = @[]
   focus = pStories; pending = Pending(); deleting = NavRow(); showHelp = false; picked = false; readFor = 0
-  selectedNavIndex = 0; firstVisibleNavIndex = 0; firstVisibleStoryIndex = 0; hoverRow = -1; listFree = false; navFree = false
+  selectedNavIndex = 0; firstVisibleNavIndex = 0; firstVisibleStoryIndex = 0; hoverRow = -1; hoverLink = 0; hoverText = ""; lineMark = false; listFree = false; navFree = false
   layoutNavWidth = 0; layoutStoriesX = 0; layoutStoriesWidth = 0; layoutReadX = 0; layoutTopY = 0; layoutListY = 0; layoutListRows = 0; layoutNavRows = 0; layoutReadRows = 0
   reloadCounts()
   rebuildView(0)
@@ -234,6 +234,18 @@ suite "app: reading state":
     syncRead()
     check focus == pStories and readFor == view[0].id
 
+  test "Shift-Tab goes back a pane (SOURCES wraps to the last), b pages up outside READ too":
+    setFocus(pStories)
+    discard appKey(kBackTab, '\0')
+    check focus == pSources
+    discard appKey(kBackTab, '\0')
+    check focus == maxPane()
+    setFocus(pStories)
+    keys "G"
+    let last = selectedStoryIndex
+    keys "b"
+    check last > 0 and selectedStoryIndex < last
+
   test "the story selected automatically is not read, a picked one is":
     syncRead()
     check readFor == view[0].id and not view[0].read
@@ -341,6 +353,12 @@ suite "app: reading state":
     check appOverTitle(cellX(2), lineY)                   # on "alpha"
     check not appOverTitle(cellX(0), lineY)               # "A"
     check not appOverTitle(cellX(16), lineY)              # "mail" has no address
+    appMouseMove(cellX(2), lineY)                         # its address goes to the status line
+    check hoverLink == 1
+    appMouseMove(cellX(0), lineY)
+    check hoverLink == 0
+    appMouseMove(cellX(2), lineY); appMouseLeave()
+    check hoverLink == 0
     layoutReadRows = 0
     keys "2o"
     check statusMessage == "no link 2"
@@ -1194,6 +1212,90 @@ suite "app: undo":
     testDb.deleteFolder(fresh[0].id)
     reloadCounts()
 
+  test ":go selects a feed or folder by name, :export writes the nested folders as OPML":
+    reset()
+    let wasHidden = hideEmpty
+    hideEmpty = false
+    let outer = testDb.addFolder("Box Go")
+    let inner = testDb.addFolder("Inner Go", outer)
+    let feed = testDb.addFeed("https://go.example/rss", "Go & Feed", inner)
+    reloadCounts()
+    setFocus(pSources)
+    runCmd("go go & feed")
+    check nav[selectedNavIndex].kind == nkFeed and nav[selectedNavIndex].id == feed and focus == pStories
+    runCmd("go box go")
+    check nav[selectedNavIndex].kind == nkFolder and nav[selectedNavIndex].id == outer
+    runCmd("go Nobody")
+    check statusMessage == "no feed, folder or category named Nobody"
+    check choices("go inner", feedTitles, folderNames).names == @["Inner Go"]
+    runCmd("go starred")
+    check nav[selectedNavIndex].kind == nkStar and focus == pStories
+    runCmd("go Read Later")
+    check nav[selectedNavIndex].kind == nkLater
+    runCmd("go all")
+    check nav[selectedNavIndex].kind == nkAll
+    check "READ LATER" in choices("go late", feedTitles, folderNames).names
+    block:   # a subfolder whose name is part of feed titles
+      let medien = testDb.addFolder("Medien")
+      let tv = testDb.addFolder("Fernsehen", medien)
+      let digital = testDb.addFeed("https://tv.example/rss", "DIGITAL FERNSEHEN", tv)
+      let ersatz = testDb.addFeed("https://tv2.example/rss", "FernSehErsatz", tv)
+      reloadCounts()
+      let wasRows = layoutNavRows
+      layoutNavRows = 3
+      firstVisibleNavIndex = 0
+      runCmd("go Fernsehen")
+      check nav[selectedNavIndex].kind == nkFolder and nav[selectedNavIndex].id == tv
+      check firstVisibleNavIndex == selectedNavIndex - 1   # in the middle of the 3 rows
+      layoutNavRows = wasRows
+      testDb.exec("DELETE FROM feed WHERE id IN (" & $digital & "," & $ersatz & ")")
+      testDb.deleteFolder(tv)
+      testDb.deleteFolder(medien)
+      reloadCounts()
+    let file = dir / "export.opml"
+    runCmd("export " & file)
+    let entries = parseOpml(readFile(file))
+    check entries.countIt(it.url.len > 0) == feedList.len and statusMessage.startsWith("exported " & $feedList.len & " feeds")
+    check entries.anyIt(it.url == "https://go.example/rss" and it.title == "Go & Feed" and it.folders == @["Box Go", "Inner Go"])
+    hideEmpty = wasHidden
+    testDb.exec("DELETE FROM feed WHERE id = " & $feed)
+    testDb.deleteFolder(inner)
+    testDb.deleteFolder(outer)
+    reloadCounts()
+
+  test ":mute hides headlines and marks them read (not starred ones), :unmute shows them again":
+    reset()
+    runCmd("mute APPLE")
+    check "apple pie" notin titles() and "cherry tart" in titles() and statusMessage.startsWith("muted APPLE: 1 ")
+    check feedList.filterIt(it.id == feedA)[0].unread == 2
+    runCmd("mute")
+    check statusMessage.startsWith("muted: APPLE")
+    runCmd("unmute apple")
+    check "apple pie" in titles() and muted.len == 0
+    reset()
+    testDb.exec("UPDATE story SET starred = 1 WHERE title = 'apple pie'")
+    runCmd("mute apple")
+    check "apple pie" in titles() and statusMessage.startsWith("muted apple: 0 ")
+    runCmd("unmute apple")
+    check testDb.markMutedRead(["%"]) == 0 and testDb.markMutedRead(["_"]) == 0   # LIKE's wildcards are plain letters here
+    check isMuted("50% off", ["50%"]) and not isMuted("Apple", [""])
+    reset()
+
+  test ":stale lists the feeds without new stories, Enter goes there; :site finds the website":
+    reset()
+    runCmd("stale 30")                        # the test stories are from 1970
+    check pickerGo and picker.anyIt(it.title == "Alpha")   # (Beta is gone: an earlier test deletes it)
+    pickerSel = picker.mapIt(it.title).find("Alpha")
+    pickerChoose()
+    check nav[selectedNavIndex].kind == nkFeed and nav[selectedNavIndex].id == feedA and focus == pStories
+    check picker.len == 0 and not pickerGo
+    runCmd("stale 100000")
+    check picker.len == 0 and statusMessage.startsWith("every feed has a story")
+    runCmd("stale x")
+    check statusMessage == "usage: :stale [days]"
+    check siteOf(@["alpha"]) == originOf("https://a.example/rss") and siteOf(@["Nobody"]) == ""
+    check siteOf(@[]) == originOf("https://a.example/rss")   # the selected feed (Alpha)
+
   test "a deleted folder comes back with its subfolders and the folder of its feeds":
     reset()
     let top = testDb.addFolder("TopF")
@@ -1277,6 +1379,14 @@ suite "app: undo, edge cases":
     check nav.mapIt(it.unread) == before
     reloadCounts()
     check nav.mapIt(it.unread) == before
+
+  test ":7r takes the read headlines out of the list at once":
+    reset()
+    unreadOnly = true
+    rebuildView()
+    check view.len > 0
+    runCmd("7r")
+    check view.len == 0
 
   test "renaming to the same name leaves no entry, a missing feed none either":
     reset()
@@ -1456,7 +1566,9 @@ suite "app: feed ranking":
     rankSnap.clear()
     rankSnap[two] = 6.0
     rankSnap[one] = 9.0
-    rankSnap[feedA] = 3.0                                              # below FeaturedRank
+    rankSnap[feedA] = 3.0
+    featuredSnap.clear()
+    featuredSnap[two] = 0.6; featuredSnap[one] = 0.9                   # feedA is not among the best by use per story
     collapsed.excl FeaturedFoldId
     reloadCounts()
     let at = nav.mapIt(it.kind).find(nkFeatured)
@@ -1481,13 +1593,29 @@ suite "app: feed ranking":
     check not nav.anyIt(it.kind == nkFeatured or it.inFeatured)
     rankFeeds = true
     let extra = testDb.addFeed("https://x.example/rss", "Xray")
-    rankSnap[extra] = 7.0
+    rankSnap[extra] = 7.0; featuredSnap[extra] = 0.7
     reloadCounts()
     for i, row in nav:
       if row.id == extra and row.inFeatured: selectedNavIndex = i
     keys ":del"; appChar(13); keys "y"
     check nav[selectedNavIndex].inFeatured or nav[selectedNavIndex].kind == nkFeatured
     rankFeeds = oldRank
+    rankSnap.clear()
+    reloadCounts()
+
+  test "★ FEATURED goes by plain use: a big busy feed beats a small one, too little use never qualifies, at most FeaturedCount":
+    reset()
+    feedList = @[FeedInfo(id: 1, rank: 20.0, recent: 100), FeedInfo(id: 2, rank: 8.0, recent: 6), FeedInfo(id: 3, rank: 0.4, recent: 1)]
+    snapRanks()
+    check 1'i64 in featuredSnap and 2'i64 in featuredSnap and 3'i64 notin featuredSnap   # 3: below FeaturedMinRank
+    check featuredSnap[1] > featuredSnap[2]
+    feedList = (1 .. 15).toSeq.mapIt(FeedInfo(id: it.int64, rank: 2.0 + it.float, recent: 10))
+    snapRanks()
+    check featuredSnap.len == FeaturedCount and 15'i64 in featuredSnap and 1'i64 notin featuredSnap
+    featuredCount = 3                                                                    # :settings featured 3
+    snapRanks()
+    check featuredSnap.len == 3 and 15'i64 in featuredSnap and 12'i64 notin featuredSnap
+    featuredCount = FeaturedCount
     rankSnap.clear()
     reloadCounts()
 
@@ -1760,6 +1888,81 @@ suite "app: mouse mode":
     setMouseMode(was)
     buttons = @[]
 
+  test "the status line tells what is under the mouse: button, feed, cut headline, picture":
+    reset()
+    buttons = @[Button(x: 100, y: 100, w: 60, h: 18, key: 'u', label: "Unread only"), Button(x: 0, y: 100, w: 60, h: 18, key: ModeKey, label: "mode")]
+    appMouseMove(110, 105)
+    check hoverText == "Unread only   key u"
+    appMouseMove(10, 105)
+    check hoverText == "mode   key F11"
+    buttons = @[]
+    layoutNavWidth = 100; layoutTopY = 0; layoutStoriesX = 100; layoutStoriesWidth = 400; layoutListY = rh * 2
+    let feedRow = nav.mapIt(it.kind).find(nkFeed)
+    let feedIndex = feedList.mapIt(it.id).find(nav[feedRow].id)
+    feedList[feedIndex].error = "timeout"
+    appMouseMove(10, rh * float32(feedRow + 1) + 1)
+    check hoverText == nav[feedRow].url & "   ⚠ timeout"
+    feedList[feedIndex].error = ""
+    appMouseMove(10, 1)                                       # the panel title
+    check hoverText == ""
+    layoutTitleChars = 5                                      # the first headline is cut
+    appMouseMove(300, layoutListY + 1)
+    check hoverText.startsWith(view[0].title & "   · " & view[0].feedTitle & " · ")
+    layoutTitleChars = 50                                     # fits: nothing to add
+    appMouseMove(300, layoutListY + 2)
+    check hoverText == ""
+    layoutReadX = 500; layoutReadRows = 10; readFirstVisibleLine = 0
+    readWrapped = @[RLine(text: "a"), RLine(picture: "https://c.example/p.jpg", pictureW: 100, pictureH: rh * 3)]
+    appMouseMove(500 + 1 + readMargin() + 10, rh * 2.5 + 2)  # row 1 of READ
+    check hoverText == "https://c.example/p.jpg"
+    appMouseMove(500 + 1 + readMargin() + 150, rh * 2.5 + 2) # right of it
+    check hoverText == ""
+    appMouseLeave()
+    check hoverText == ""
+    readWrapped = @[]; readKey = ""
+
+  test "V marks whole lines with the keyboard; y copies them, Esc ends":
+    reset()
+    focus = pRead; layoutReadRows = 2; readFirstVisibleLine = 0
+    readWrapped = @[RLine(text: "one"), RLine(text: "two"), RLine(text: "three"), RLine(text: "four")]
+    keys "V"
+    check lineMark and markedText() == "one"
+    keys "jj"
+    check markedText() == "one\ntwo\nthree"
+    check readFirstVisibleLine == 1                           # the mark's end stays in view
+    keys "y"
+    check not lineMark and statusMessage == "text copied"
+    check fromClipboard().replace("\r\n", "\n") == "one\ntwo\nthree"
+    keys "G"                                                  # without V: G scrolls, nothing marked
+    check not lineMark
+    readFirstVisibleLine = 2
+    keys "V"
+    keys "G"
+    check markCursor == 3 and markedText() == "three\nfour"
+    keys "gg"
+    check markedText() == "one\ntwo\nthree"                   # upwards from the anchor
+    discard appKey(kEsc, '\0')
+    check not lineMark and markedText() == ""
+    focus = pStories
+    keys "V"
+    check not lineMark                                        # only in READ
+    readWrapped = @[]; readKey = ""
+
+  test "the menu key opens the selected feed's menu at its row":
+    reset()
+    focus = pSources; layoutNavWidth = 100; layoutNavRows = 20; layoutTopY = 0
+    check not appMenuPoint().ok                               # ALL has no menu
+    selectedNavIndex = nav.mapIt(it.kind).find(nkFeed)
+    let point = appMenuPoint()
+    check point.ok and firstVisibleNavIndex + int((point.y - layoutTopY - rh) / rh) == selectedNavIndex   # appRightClick's row
+    focus = pStories
+    check not appMenuPoint().ok
+
+  test "hostEnd: the part of an address that is lit":
+    check hostEnd("https://example.org/a/b") == "https://example.org".len
+    check hostEnd("https://example.org") == "https://example.org".len
+    check hostEnd("mailto:x@y") == 0
+
   test "Previous / Next work while READ has the focus":
     reset()
     focus = pRead
@@ -1795,16 +1998,35 @@ suite "app: mouse mode":
     check layoutTopY == rh + barHeight()
     runCmd("mouse " & (if was: "on" else: "off"))
 
-  test "F9 and :dense switch the display density":
+  test "F9 and :layout switch the row spacing: light > normal > dense > insane":
     reset()
-    let was = denseDisplay
-    check appKey(kF9, '\0') and denseDisplay != was
-    runCmd("dense off")
-    check not denseDisplay and "normal" in statusMessage
+    let was = density
+    check appKey(kF9, '\0') and density == (was + 1) mod 4
+    runCmd("layout normal")
+    check density == 1 and "normal" in statusMessage
     let normalRh = rh
-    runCmd("dense on")
-    check denseDisplay and "dense" in statusMessage and rh < normalRh   # DirectWrite is up since the picture test above
-    runCmd("dense " & (if was: "on" else: "off"))
+    runCmd("layout light")
+    let lightRh = rh
+    runCmd("layout dense")
+    let denseRh = rh
+    layoutPanes(1600)
+    check layoutTopY == barHeight() and chromeHeight() == 0     # dense and insane: no header, no status line
+    runCmd("layout light")
+    layoutPanes(1600)
+    check layoutTopY == rh + barHeight() and chromeHeight() == rh
+    runCmd("layout dense")
+    runCmd("layout insane")
+    check density == 3 and lightRh > normalRh and lightRh < normalRh * 1.3 and normalRh > denseRh and denseRh > rh   # DirectWrite is up since the picture test above
+    for name in Densities:                                       # typed on the command line, from every layout
+      for start in Densities:
+        runCmd("layout " & start)
+        keys(":layout " & name)
+        appChar(13)
+        check density == Densities.find(name)
+    runCmd("layout insane")
+    runCmd("layout nonsense")
+    check density == 3 and "layout: insane" in statusMessage
+    runCmd("layout " & Densities[was])
 
   test "a click below the panes selects nothing":
     reset()

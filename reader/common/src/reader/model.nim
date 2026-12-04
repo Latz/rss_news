@@ -1,5 +1,5 @@
 ## The SOURCES tree and the STORIES list: counts, sorting, selection, read state.
-import std/[strutils, tables, sets, algorithm, sequtils, times]
+import std/[strutils, tables, sets, algorithm, sequtils, times, math]
 from std/unicode import runeLen
 import store, queries, grid
 import gfx
@@ -87,6 +87,12 @@ proc snapRanks*() =
   ## The order of the feeds follows the ranks as of now; it stays until the next call (start, option switched).
   rankSnap.clear()
   for feed in feedList: rankSnap[feed.id] = feed.rank
+  # FEATURED goes by plain use: dividing by story count let 2-story feeds beat busy favourites like HNA
+  featuredSnap.clear()
+  var best = feedList.filterIt(it.rank >= FeaturedMinRank)
+  let share = proc (feed: FeedInfo): float = feed.rank
+  best.sort(proc (first, second: FeedInfo): int = cmp(share(second), share(first)))
+  for feed in best[0 ..< min(best.len, featuredCount)]: featuredSnap[feed.id] = share(feed)
 
 proc creditDwell*() =
   ## The headline that was selected for DwellSecs (keyboard reading) counts as one use of its feed; mouse picks were credited by the click.
@@ -95,8 +101,8 @@ proc creditDwell*() =
   selSince = 0
 
 proc featured*(feedId: int64): bool =
-  ## Listed under ★ FEATURED: rankFeeds is on and the feed's rank (as of the last snapshot) reaches FeaturedRank.
-  rankFeeds and rankSnap.getOrDefault(feedId) >= FeaturedRank
+  ## Listed under ★ FEATURED: rankFeeds is on and the feed is among the best by use per story (as of the last snapshot).
+  rankFeeds and feedId in featuredSnap
 
 proc featuredIds*(): seq[int64] =
   for feed in feedList:
@@ -109,6 +115,7 @@ proc reloadCounts*() =
   ## The first call (nav still empty) selects the row of the last exit.
   let keep = if selectedNavIndex < nav.len: (nav[selectedNavIndex].kind, nav[selectedNavIndex].id) else: parseSourceKey(lastSource)
   let keepGroup = if selectedNavIndex < nav.len: groupOf(nav[selectedNavIndex]) else: 0
+  discard database.markMutedRead(muted)   # new stories (a fetch) with a :mute word count as read before they are counted
   feedList = database.feedInfos(nowUnix())
   feedTitles = feedList.mapIt(it.title)
   if rankFeeds and rankSnap.len == 0: snapRanks()
@@ -122,27 +129,27 @@ proc reloadCounts*() =
          NavRow(kind: nkLater, label: "» READ LATER", unread: later)]
   # ★ FEATURED: the feeds rankFeeds rated up (used most), most used first, foldable like ⚠ ERRORS
   var featuredFeeds = feedList.filterIt(featured(it.id))
-  featuredFeeds.sort(proc (first, second: FeedInfo): int = cmp(rankSnap.getOrDefault(second.id), rankSnap.getOrDefault(first.id)))
-  if featuredFeeds.len > 0 or keep[0] == nkFeatured:
+  featuredFeeds.sort(proc (first, second: FeedInfo): int = cmp(featuredSnap.getOrDefault(second.id), featuredSnap.getOrDefault(first.id)))
+  if featuredCount > 0 and (featuredFeeds.len > 0 or keep[0] == nkFeatured):
     let folded = FeaturedFoldId in collapsed
     var unread = 0
     for feed in featuredFeeds: unread += feed.unread
     nav.add NavRow(kind: nkFeatured, label: "★ FEATURED", unread: unread, folded: folded)
     if not folded:
       for feed in featuredFeeds:
-        if hideEmpty and feed.unread == 0 and keep != (nkFeed, feed.id): continue
+        if hideEmpty and feed.unread == 0 and not (keep == (nkFeed, feed.id) and keepGroup == 2): continue   # the selected row is exempt only in its own group
         nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: 1, label: feed.title, url: feed.url,
                        unread: feed.unread, failed: feed.error.len > 0, ranked: true, inFeatured: true)
   # ⚠ ERRORS: the feeds whose last fetch failed, as a foldable group (only while there are some, or it is selected)
   let failedFeeds = feedList.filterIt(it.error.len > 0)
-  if failedFeeds.len > 0 or keep[0] == nkErrors:
+  if showErrors and (failedFeeds.len > 0 or keep[0] == nkErrors):
     let folded = ErrorsFoldId in collapsed
     nav.add NavRow(kind: nkErrors, label: "⚠ ERRORS", unread: failedFeeds.len, folded: folded)
     if not folded:
       for feed in failedFeeds:
         nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: 1, label: feed.title, url: feed.url,
                        unread: feed.unread, failed: true, inErrors: true)
-  addTreeRows(keep)
+  addTreeRows(if keepGroup == 0: keep else: (nkAll, 0'i64))   # selected in FEATURED / ERRORS: the tree copy needs no exemption
   selectedNavIndex = 0
   var found = false   # a feed listed more than once: the row of the same group wins, else the first
   for navIndex, row in nav:
@@ -244,6 +251,7 @@ proc rebuildView*(keep = currentId()) =
          elif row.kind == nkFeatured: (let ids = featuredIds(); if ids.len == 0: @[] else: database.stories(unreadOnly = unreadOnly, feedIds = ids))
          else: database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
                           starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0))
+  if muted.len > 0: view.keepItIf(it.starred or it.later > 0 or not isMuted(it.title, muted))
   if not sameView: hideOnLeave.clear()
   if sameView and unreadOnly and not searching: keepReadRows(old)
   viewKey = key
@@ -332,15 +340,19 @@ proc markRead*(storyIndex: int, isRead: bool, reading = true) =
   view[storyIndex].read = isRead
   shiftUnread(view[storyIndex].feedId, if isRead: -1 else: 1)
 
+proc dropHidden*() =
+  ## The headlines `r` marked read leave the list.
+  if hideOnLeave.len > 0:
+    view.keepItIf(it.id notin hideOnLeave)
+    hideOnLeave.clear()
+    rebuildView()
+
 proc setFocus*(pane: Pane) =
   ## Leaving the headlines column: the selected headline counts as read now, the headlines `r` marked read go.
   if focus == pStories and pane != pStories:
     creditDwell()
     markRead(selectedStoryIndex, true)
-    if hideOnLeave.len > 0:
-      view.keepItIf(it.id notin hideOnLeave)
-      hideOnLeave.clear()
-      rebuildView()
+    dropHidden()
   focus = pane
 
 proc markViewRead*() =

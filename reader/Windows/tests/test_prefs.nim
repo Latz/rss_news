@@ -54,16 +54,29 @@ suite "settings.json":
 
   test "dense display is stored, missing means normal":
     var p = defaultPrefs()
-    check not p.denseDisplay
-    p.denseDisplay = true
-    check parsePrefs(writePrefs(fresh(), p)).prefs.denseDisplay
-    check not parsePrefs("""{}""").prefs.denseDisplay
+    check p.density == 1
+    p.density = 3
+    check parsePrefs(writePrefs(fresh(), p)).prefs.density == 3
+    check parsePrefs("""{"layout": "light"}""").prefs.density == 0
+    check parsePrefs("""{"layout": "bogus"}""").prefs.density == 1
+    check parsePrefs("""{"denseDisplay": true}""").prefs.density == 2    # the old switch
+    check parsePrefs("""{"denseDisplay": true, "layout": "light"}""").prefs.density == 0
+    check parsePrefs("""{}""").prefs.density == 1
 
   test "markAboveRead is stored, missing means off":
     var p = defaultPrefs()
     check not p.markAboveRead
     p.markAboveRead = true
     check parsePrefs(writePrefs(fresh(), p)).prefs.markAboveRead
+    p.featuredCount = 7
+    check parsePrefs(writePrefs(fresh(), p)).prefs.featuredCount == 7
+    check parsePrefs("""{"featuredCount": 999}""").prefs.featuredCount == 50
+    check parsePrefs("""{"featuredCount": 0}""").prefs.featuredCount == 0
+    check parsePrefs("""{"featuredCount": -4}""").prefs.featuredCount == 0
+    check parsePrefs("""{}""").prefs.featuredCount == 10
+    p.showErrors = false
+    check not parsePrefs(writePrefs(fresh(), p)).prefs.showErrors
+    check parsePrefs("""{}""").prefs.showErrors
     check not parsePrefs("""{}""").prefs.markAboveRead
 
   test "fetch threads are stored and clamped":

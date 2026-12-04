@@ -14,6 +14,7 @@ type
 
     title*, url*, error*: string
     unread*: int
+    recent*: int              # stories published in the last 30 days
     rank*: float              # use (clicks, reading time) decayed to now; see bumpRank
     images*: bool             # the reading pane shows its pictures
     view*: ReadView
@@ -43,13 +44,15 @@ proc decayed(rank: float, at, now: int64): float = rank * pow(0.5, max(0.0, floa
 
 proc feedInfos*(db: PDb, now = 0'i64): seq[FeedInfo] =
   let st = db.prepare("""SELECT f.id, CASE WHEN f.title = '' THEN f.url ELSE f.title END, f.url, f.error,
-    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at, f.images, f.view
+    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at, f.images, f.view,
+    (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.published >= ?1 - 30 * 86400)
     FROM feed f ORDER BY lower(CASE WHEN f.title = '' THEN f.url ELSE f.title END)""")
   defer: finalize(st)
+  st.bindInt(1, now)
   while st.step():
     result.add FeedInfo(id: st.colInt(0), title: st.colText(1), url: st.colText(2), error: st.colText(3), unread: int(st.colInt(4)),
                            folderId: st.colInt(5), rank: decayed(st.colFloat(6), st.colInt(7), now), images: st.colInt(8) != 0,
-                           view: ReadView(clamp(st.colInt(9), 0, ord(ReadView.high))))
+                           view: ReadView(clamp(st.colInt(9), 0, ord(ReadView.high))), recent: int(st.colInt(10)))
 
 proc setFeedView*(db: PDb, feedId: int64, view: ReadView) =
   ## What the reading pane shows of the feed's stories.
@@ -204,6 +207,33 @@ proc markAllRead*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64) 
   let st = db.unreadStatement("UPDATE story SET read = 1", feedId, olderThan, folderId)
   defer: finalize(st)
   discard st.step()
+
+proc isMuted*(title: string, words: openArray[string]): bool =
+  ## The headline holds one of the :mute words (ASCII case ignored, as SQLite's LIKE in markMutedRead).
+  let lower = title.toLowerAscii
+  for word in words:
+    if word.len > 0 and word.toLowerAscii in lower: return true
+
+proc markMutedRead*(db: PDb, words: openArray[string]): int =
+  ## Unread stories whose headline holds one of `words` become read, except starred and read-later ones; how many.
+  if words.len == 0: return 0
+  var likes: seq[string]
+  for index in 0 ..< words.len: likes.add "title LIKE ?" & $(index + 1) & " ESCAPE '\\'"
+  let where = " WHERE read = 0 AND starred = 0 AND later = 0 AND (" & likes.join(" OR ") & ")"
+  for action in ["SELECT count(*) FROM story", "UPDATE story SET read = 1"]:
+    let st = db.prepare(action & where)
+    for index, word in words:
+      st.bindText(index + 1, "%" & word.multiReplace(("\\", "\\\\"), ("%", "\\%"), ("_", "\\_")) & "%")
+    if st.step() and result == 0: result = int(st.colInt(0))
+    finalize(st)
+
+proc staleFeeds*(db: PDb, before: int64): seq[tuple[id: int64, title, url: string, newest: int64]] =
+  ## The feeds whose newest stored story was published before `before` (unix time), or that have none; the stalest first.
+  let st = db.prepare("SELECT f.id, f.title, f.url, coalesce(max(s.published), 0) AS newest FROM feed f " &
+                      "LEFT JOIN story s ON s.feed_id = f.id GROUP BY f.id HAVING newest < ?1 ORDER BY newest, f.title")
+  defer: finalize(st)
+  st.bindInt(1, before)
+  while st.step(): result.add (st.colInt(0), st.colText(1), st.colText(2), st.colInt(3))
 
 proc unreadIds*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64): seq[int64] =
   ## The stories markAllRead with the same arguments would change (for undo).

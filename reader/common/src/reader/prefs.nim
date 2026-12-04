@@ -21,9 +21,11 @@ type Prefs* = object
   fontPt*: int
   readView*: string              # READ's default view: one of ReadViews
   wrapHeadlines*: bool
-  denseDisplay*: bool           # tighter rows everywhere ("Dense display" in Settings)
+  density*: int                  # row spacing everywhere: index into Densities (light, normal, dense, insane)
   feedBars*: bool                # 24-hour bars next to each feed in SOURCES
   rankFeeds*: bool               # feeds used often (clicks, reading time) move up in their folder
+  featuredCount*: int            # feeds listed under ★ FEATURED
+  showErrors*: bool              # the ⚠ ERRORS group is listed
   markAboveRead*: bool           # a click on a headline marks the headlines above it read
   mouseMode*: bool               # button bars above and below the panes (F11, :mouse)
   imagesAll*: bool               # every feed shows its pictures, over the setting per feed (:images all)
@@ -35,9 +37,10 @@ type Prefs* = object
   sort*: string                  # headline order: "" (time), "age", "source", "title"; "-" before it: reversed
   lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
   collapsed*: seq[int64]         # folder ids closed in SOURCES
+  muted*: seq[string]            # :mute words: headlines holding one are hidden and marked read
   daemon*: DaemonSettings
 
-proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", theme: DefaultTheme, lastSource: "all")
+proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", density: 1, featuredCount: 10, showErrors: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", theme: DefaultTheme, lastSource: "all")
 
 proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
@@ -52,9 +55,12 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("pageText", {JBool}) and not root["pageText"].getBool: result.readView = "feed"   # before readView: page text off
   if root.isKind("readView", {JString}) and root["readView"].getStr in ReadViews: result.readView = root["readView"].getStr
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
-  if root.isKind("denseDisplay", {JBool}): result.denseDisplay = root["denseDisplay"].getBool
+  if root.isKind("denseDisplay", {JBool}) and root["denseDisplay"].getBool: result.density = 2   # before layout: the old on/off switch
+  if root.isKind("layout", {JString}) and root["layout"].getStr in Densities: result.density = Densities.find(root["layout"].getStr)
   if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
   if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
+  if root.isKind("featuredCount", {JInt, JFloat}): result.featuredCount = clamp(root["featuredCount"].getInt, 0, 50)
+  if root.isKind("showErrors", {JBool}): result.showErrors = root["showErrors"].getBool
   if root.isKind("markAboveRead", {JBool}): result.markAboveRead = root["markAboveRead"].getBool
   if root.isKind("mouseMode", {JBool}): result.mouseMode = root["mouseMode"].getBool
   if root.isKind("imagesAll", {JBool}): result.imagesAll = root["imagesAll"].getBool
@@ -68,6 +74,9 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("collapsed", {JArray}):
     for n in root["collapsed"]:
       if n.kind == JInt: result.collapsed.add n.getBiggestInt
+  if root.isKind("muted", {JArray}):
+    for n in root["muted"]:
+      if n.kind == JString and n.getStr.len > 0: result.muted.add n.getStr
   result.daemon.setting = case root{"feedDaemon"}.getStr
                           of "never": dsNever
                           of "remote": dsRemote
@@ -82,9 +91,12 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   if root.hasKey("pageText"): root.delete("pageText")   # replaced by readView
   root["readView"] = %prefs.readView
   root["wrapHeadlines"] = %prefs.wrapHeadlines
-  root["denseDisplay"] = %prefs.denseDisplay
+  if root.hasKey("denseDisplay"): root.delete("denseDisplay")   # replaced by layout
+  root["layout"] = %Densities[clamp(prefs.density, 0, Densities.high)]
   root["feedBars"] = %prefs.feedBars
   root["rankFeeds"] = %prefs.rankFeeds
+  root["featuredCount"] = %prefs.featuredCount
+  root["showErrors"] = %prefs.showErrors
   root["markAboveRead"] = %prefs.markAboveRead
   root["mouseMode"] = %prefs.mouseMode
   root["imagesAll"] = %prefs.imagesAll
@@ -96,6 +108,7 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["sort"] = %prefs.sort
   root["lastSource"] = %prefs.lastSource
   root["collapsed"] = %prefs.collapsed
+  root["muted"] = %prefs.muted
   root["feedDaemon"] = %["auto", "never", "remote"][ord(prefs.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(prefs.daemon.url)
   root["daemonToken"] = %protectSecret(prefs.daemon.token)
