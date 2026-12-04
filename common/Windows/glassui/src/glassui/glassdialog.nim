@@ -49,6 +49,7 @@ type
 var
   gDialogs: seq[GlassDialog]
   gDrawing: bool   # a frame is being built: ImGui contexts must never interleave
+  glassKeyboardNav* = false   ## dialogs opened from now on: Tab / arrows reach every item, Space / Enter press it
 
 proc dialogOf(hwnd: HWND): GlassDialog =
   for dialog in gDialogs:
@@ -97,6 +98,7 @@ proc renderFrame(dialog: GlassDialog) =
                                  cast[pointer](swapChainOf(dialog.gpu)), FontPath, 17 * dialog.fontScale, 14.5 * dialog.fontScale)
     if cast[pointer](dialog.bridge) == nil:
       releaseGpu(dialog.gpu); dialog.closing = true; return
+    dialog.bridge.setNavKeyboard(glassKeyboardNav)
     let currentPalette = dialog.palette
     dialog.bridge.setStyle(currentPalette.bg, currentPalette.text, currentPalette.muted, currentPalette.accent, currentPalette.hot, currentPalette.dark, max(currentPalette.tintAlpha, DialogTintAlpha))
     dialog.ready = true

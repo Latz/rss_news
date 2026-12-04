@@ -16,9 +16,9 @@ proc desktopSettings(): pointer =
   desktop
 
 proc systemDark*(): bool =
-  let desktop = desktopSettings()
-  if desktop != nil:
-    let value = g_settings_get_string(desktop, "color-scheme")
+  let deskSettings = desktopSettings()
+  if deskSettings != nil:
+    let value = g_settings_get_string(deskSettings, "color-scheme")
     if value != nil:
       let scheme = $value
       g_free(value)

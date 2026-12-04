@@ -1,17 +1,20 @@
 # Windows: what is still to be run
 
-Done on Windows on 2026-11-23: `nimble test` (test_pipe), `nimble testpy` (test_robust, test_polite), the client tests
-(test_selection, test_link, test_push, test_remote, test_adapters, and test_push_win against a local SSE server), and the
-build of all 14 apps that use the client library. Delete this file once the points below are checked.
+Done on Windows on 2026-11-23: `nimble test`, `nimble testpy`, the client tests (incl. test_push_win), the rebuild of
+the apps, and the live push checks against a Linux daemon (test daemon on pascal, a client through feedlink as the
+apps use it): a new article arrived ~0.5 s after the daemon fetched it, over http and over https with a self-signed
+certificate and "insecure"; after a daemon restart the stream was open again within 2 s; the process exited at once
+with the stream open. Delete this file once the point below is done.
 
-## Push from an external daemon, live
-`test_push_win.nim` covers the WinHTTP thread over plain http against a local SSE server (connect with token and
-after_id, event -> newsEvent, reconnect after a dropped stream from the last `id:`, close while blocked < 1.5 s).
-Still to check with a real app and the Linux daemon (setting "external daemon", URL and token):
-- A new article in a subscribed feed shows up within seconds, not at the next poll.
-- Stop the Linux daemon and start it again. The app reconnects after 5 s to 5 min.
-- https with a self-signed certificate and "insecure" switched on.
+## Install the service
+The installed service (`C:\Users\latz\FeedDaemon\feeddaemon.exe`) is the build of Nov 3: it lacks the first-run fixes
+and the step-wise prune. The new exes wait in `C:\Users\latz\FeedDaemon\new\`; run elevated (confirm the UAC prompt):
 
-## Install and rebuild
-- Install the Windows service again (UAC script): it still runs without the first-run fixes and the step-wise prune.
-- Rebuild the apps (the exes are from Nov 2..23, none has push from an external daemon), then do the live checks above.
+    Start-Process powershell -Verb RunAs -Wait -ArgumentList '-NoProfile','-ExecutionPolicy','Bypass','-File','C:\Users\latz\FeedDaemon\new\update-service.ps1'
+
+It stops the service, keeps `.bak-<date>` copies, copies both exes and starts it again; log in `new\update-service.log`.
+
+## Noticed, not done
+Without "insecure", a self-signed certificate makes the app fall back to built-in fetching with the text
+"daemon not found" instead of "certificate not trusted" (`feedremote.transportReason` exists, but the AutoBackend
+status uses `friendlyError`).

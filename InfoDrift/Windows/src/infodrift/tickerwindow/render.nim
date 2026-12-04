@@ -14,6 +14,8 @@ proc timeBeginPeriod(milliseconds: uint32): uint32 {.stdcall, dynlib: "winmm.dll
 # shell32: tells whether a fullscreen app/game or presentation is in front
 proc SHQueryUserNotificationState(state: ptr int32): int32 {.stdcall, dynlib: "shell32.dll", importc.}
 
+const EdgeFadePx = 120'f32   # per edge: outer half background -> blurred, inner half blurred -> sharp
+
 proc rgb(packedRgb: int, alpha: float32 = 1.0): ColorF =
   ## 0xRRGGBB (+ optional alpha) -> Direct2D colour.
   color((packedRgb shr 16) and 0xFF, (packedRgb shr 8) and 0xFF, packedRgb and 0xFF, alpha)
@@ -104,7 +106,9 @@ proc drawTicker(gpu: var Gpu, state: TickerState) =
       drawLayout(deviceContext, pad, 0, emptyLayout, gpu.brushes[brLoad])
       release(emptyLayout)
   else:
-    # headlines, clipped to the padded area; drawn twice (copy 0/1) so the strip wraps seamlessly
+    # headlines, clipped to the padded area; drawn twice (copy 0/1) so the strip wraps seamlessly.
+    # Drawn offscreen first so drawEdgeBlur can let them emerge from a blur at both edges.
+    gpu.beginText()
     pushClip(deviceContext, pad, 0, W - pad, H)
     syncLayouts(state)
     let cutoff = oldCutoff(state)
@@ -138,6 +142,8 @@ proc drawTicker(gpu: var Gpu, state: TickerState) =
           fillRect(deviceContext, baseX + seg.prefixEndX.float32, H - 2,
                    baseX + seg.prefixEndX.float32 + seg.titleWidth, H - 1, titleBr)
     popClip(deviceContext)
+    gpu.endText()
+    gpu.drawEdgeBlur(pad, W - pad, min(EdgeFadePx, W / 4))
 
   # while the window is being moved: accent-coloured border
   if state.dragging:

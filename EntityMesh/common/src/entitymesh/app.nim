@@ -788,8 +788,8 @@ proc drawBadges() =
   let unseen = unseenEvents()
   let hasWatch = watched.len > 0 or watchEvents.len > 0
   if hasWatch: watchB = badge(if unseen > 0: "★ " & $unseen else: "★", unseen > 0, watchOn, hkWatch)
-  let links = shownLinks()
-  if links.len > 0: linksB = badge("✦ " & $links.len, false, linksOn, hkLinks)
+  let linkList = shownLinks()
+  if linkList.len > 0: linksB = badge("✦ " & $linkList.len, false, linksOn, hkLinks)
   if merges.len > 0: mergesB = badge("⇄ " & $merges.len, false, mergesOn, hkMerges)
   const rowH = 44'f32
   if watchOn and hasWatch:
@@ -807,12 +807,12 @@ proc drawBadges() =
       drawT(clip(eventText(event), 46), fBody, box.left + 26, ry + 2, 340, 18, if event.row > watchSeenRow: theme.text else: theme.dim)
       drawT(clip(event.title, 52) & " · " & ago(event.publishedAt), fSmall, box.left + 26, ry + 21, 340, 16, theme.faint)
       hits.add Hit(r: bounds, kind: hkWatchItem, url: event.url)
-  if linksOn and links.len > 0:
-    let rows = min(links.len, 10)
+  if linksOn and linkList.len > 0:
+    let rows = min(linkList.len, 10)
     let box = dropBox(linksB, 380, rows, rowH)
     drawDropFrame(box, "NEW LINKS · named together for the first time in 48 h", "", rows)
     for k in 0 ..< rows:
-      let event = g.edges[links[k]]
+      let event = g.edges[linkList[k]]
       let ry = box.top + 30 + rowH * float32(k)
       let bounds = rect(box.left + 4, ry, box.right - box.left - 8, rowH - 2)
       let over = mouseX >= bounds.left and mouseX <= bounds.right and mouseY >= bounds.top and mouseY <= bounds.bottom
@@ -825,7 +825,7 @@ proc drawBadges() =
       fillCircle(ax + 20, ry + 11, 3.5, theme.node[g.info[event.b].kind])
       drawT(clip(g.info[event.b].name, 20), fBody, ax + 28, ry + 2, 170, 18, theme.text)
       drawT(relLabels[event.kind] & " · first " & ago(event.first), fSmall, box.left + 26, ry + 21, 340, 16, theme.faint)
-      hits.add Hit(r: bounds, kind: hkLinkItem, idx: int(links[k]))
+      hits.add Hit(r: bounds, kind: hkLinkItem, idx: int(linkList[k]))
   if mergesOn and merges.len > 0:
     let rows = min(merges.len, 10)
     let box = dropBox(mergesB, 400, rows, rowH)
@@ -1301,20 +1301,20 @@ proc drawEgo(now: int64) =
     let top = ay0 + 14
     let bottom = ay1 - 14
     let gap = min(28'f32, (bottom - top) / float32(max(1, idx.len - 1)))
-    var listY = newSeq[float32](idx.len)
+    var lineY = newSeq[float32](idx.len)
     for i in 0 ..< idx.len:
-      listY[i] = py[idx[i]]
-      if i > 0: listY[i] = max(listY[i], listY[i - 1] + gap)
-    if listY[^1] > bottom:
-      listY[^1] = bottom
-      for i in countdown(idx.len - 2, 0): listY[i] = min(listY[i], listY[i + 1] - gap)
-      if listY[0] < top:
-        listY[0] = top
-        for i in 1 ..< idx.len: listY[i] = max(listY[i], listY[i - 1] + gap)
-    elif listY[0] < top:
-      listY[0] = top
-      for i in 1 ..< idx.len: listY[i] = max(listY[i], listY[i - 1] + gap)
-    for i in 0 ..< idx.len: dyOf[idx[i]] = listY[i] - py[idx[i]]
+      lineY[i] = py[idx[i]]
+      if i > 0: lineY[i] = max(lineY[i], lineY[i - 1] + gap)
+    if lineY[^1] > bottom:
+      lineY[^1] = bottom
+      for i in countdown(idx.len - 2, 0): lineY[i] = min(lineY[i], lineY[i + 1] - gap)
+      if lineY[0] < top:
+        lineY[0] = top
+        for i in 1 ..< idx.len: lineY[i] = max(lineY[i], lineY[i - 1] + gap)
+    elif lineY[0] < top:
+      lineY[0] = top
+      for i in 1 ..< idx.len: lineY[i] = max(lineY[i], lineY[i - 1] + gap)
+    for i in 0 ..< idx.len: dyOf[idx[i]] = lineY[i] - py[idx[i]]
   let sel = g.info[selected]
   let selCol = theme.node[sel.kind]
   # ---- transition to a new entity: the chosen neighbour flies to the middle and grows into the card, the old middle
@@ -1455,7 +1455,7 @@ proc drawEgo(now: int64) =
     let edge = g.edges[q.ei]
     let inward = edge.dir != 0 and (edge.dir == 1) != (int(edge.a) == selected)           # neighbour -> middle
     curvePoints(cx, cy, neighbourX[k], neighbourY[k], 0.10, 18, curve)
-    let fade = sin(t0 * PI)
+    let tailFade = sin(t0 * PI)
     for tail in 0 .. 4:
       var progress = t0 - float32(tail) * 0.035'f32
       if progress < 0: continue
@@ -1464,7 +1464,7 @@ proc drawEgo(now: int64) =
       let colorIndex = clamp(int(at), 0, 17)
       let x = mix(curve[colorIndex].x, curve[colorIndex + 1].x, at - float32(colorIndex))
       let y = mix(curve[colorIndex].y, curve[colorIndex + 1].y, at - float32(colorIndex))
-      fillCircle(x, y, 3.6'f32 - float32(tail) * 0.6'f32, withAlpha(if isDark: rgb(0xFFFFFF) else: theme.path, 0.85'f32 * fade * (1 - float32(tail) * 0.2'f32)))
+      fillCircle(x, y, 3.6'f32 - float32(tail) * 0.6'f32, withAlpha(if isDark: rgb(0xFFFFFF) else: theme.path, 0.85'f32 * tailFade * (1 - float32(tail) * 0.2'f32)))
   # ... and their dots shrink after them; the label of the entity that flies in fades out where it was
   for ego in egoFrom:
     if ego.isCenter: continue
@@ -2031,33 +2031,33 @@ proc drawHeadlineCard() =
   var rowTop = topH
   for h in hits:
     if h.kind == hkUrl and h.url == hlUrl: rowTop = h.r.top
-  let fade = clamp(float32(nowMs() - hlStart) / HlFadeMs, 0'f32, 1'f32)
+  let cardFade = clamp(float32(nowMs() - hlStart) / HlFadeMs, 0'f32, 1'f32)
   let inner = HlCardW - 28
   let perLine = max(10, int(inner / (12.5'f32 * 0.52'f32)))
   let lines = if body.len > 0: min(9, (body.runeLen + perLine - 1) div perLine) else: 0
   let titleLines = min(2, (headline.title.runeLen + perLine - 1) div perLine)
   let topPad = if imgState > 0: 8 + ImgH + 12 else: 14'f32
   let h = topPad + 18 * float32(titleLines) + 8 + (if lines > 0: 17 * float32(lines) + 8 else: 0'f32) + 16 + 12
-  let x = winW - panelW * panelE - HlCardW - 14 + (1 - fade) * 10          # slides a little towards the panel
+  let x = winW - panelW * panelE - HlCardW - 14 + (1 - cardFade) * 10          # slides a little towards the panel
   let y = clamp(rowTop - 6, topH, max(topH, winH - botH - h))
   let card = rect(x, y, HlCardW, h)
-  fill(rect(x - 3, y - 3, HlCardW + 6, h + 8), 16, withAlpha(rgb(0x000000), 0.10'f32 * fade))
-  fill(card, 12, withAlpha(theme.tipBg, fade))
-  stroke(card, 12, 1, withAlpha(theme.tipBorder, fade))
+  fill(rect(x - 3, y - 3, HlCardW + 6, h + 8), 16, withAlpha(rgb(0x000000), 0.10'f32 * cardFade))
+  fill(card, 12, withAlpha(theme.tipBg, cardFade))
+  stroke(card, 12, 1, withAlpha(theme.tipBorder, cardFade))
   if imgState > 0:
-    fill(rect(x + 8, y + 8, ImgW, ImgH), 8, withAlpha(theme.dim, 0.10'f32 * fade))      # the place of the picture while it loads
+    fill(rect(x + 8, y + 8, ImgW, ImgH), 8, withAlpha(theme.dim, 0.10'f32 * cardFade))      # the place of the picture while it loads
     if imgState == 2:
       if headline.imageUrl notin imgFadeStart: imgFadeStart[headline.imageUrl] = nowMs()
       let imageFade = clamp(float32(nowMs() - imgFadeStart[headline.imageUrl]) / 240, 0'f32, 1'f32)
       if imageFade < 1: imgFading = true
-      imageDraw(headline.imageUrl, x + 8, y + 8, ImgW, ImgH, 8, fade * imageFade)
+      imageDraw(headline.imageUrl, x + 8, y + 8, ImgW, ImgH, 8, cardFade * imageFade)
   var cy = y + topPad
-  drawT(headline.title, fHead, x + 14, cy, inner, 18.0 * float32(titleLines) + 2, withAlpha(theme.text, fade))
+  drawT(headline.title, fHead, x + 14, cy, inner, 18.0 * float32(titleLines) + 2, withAlpha(theme.text, cardFade))
   cy += 18 * float32(titleLines) + 8
   if lines > 0:
-    drawT(clip(body, perLine * lines), fBody, x + 14, cy, inner, 17 * float32(lines) + 2, withAlpha(theme.dim, fade))
+    drawT(clip(body, perLine * lines), fBody, x + 14, cy, inner, 17 * float32(lines) + 2, withAlpha(theme.dim, cardFade))
     cy += 17 * float32(lines) + 8
-  drawT(headline.domain & " · " & ago(headline.publishedAt), fSmall, x + 14, cy, inner, 16, withAlpha(theme.faint, fade))
+  drawT(headline.domain & " · " & ago(headline.publishedAt), fSmall, x + 14, cy, inner, 16, withAlpha(theme.faint, cardFade))
 
 const tlPresets = ["24 h", "7 d", "30 d", "All"]
 
@@ -2127,8 +2127,8 @@ proc drawTimeline() =
   if loaded:
     for barAlpha in 0 ..< n: maxC = max(maxC, detail.perDay[barAlpha])
   let colW = strip.bw / float32(n)
-  let hover = mouseX >= strip.bx0 and mouseX <= strip.bx0 + strip.bw and mouseY >= strip.by0 - 8 and mouseY <= strip.by0 + strip.bh + 10
-  let hoverAge = if hover: dayAt(mouseX, strip.bx0, strip.bw, n) else: -1
+  let hoverBar = mouseX >= strip.bx0 and mouseX <= strip.bx0 + strip.bw and mouseY >= strip.by0 - 8 and mouseY <= strip.by0 + strip.bh + 10
+  let hoverAge = if hoverBar: dayAt(mouseX, strip.bx0, strip.bw, n) else: -1
   let left = strip.bx0 + (float32(n - 1) - tlShMax) * colW
   let right = strip.bx0 + (float32(n) - tlShMin) * colW
   fill(rect(left, strip.by0 - 4, right - left, strip.bh + 8), 6, withAlpha(nodeColor, 0.12'f32))
@@ -2684,9 +2684,9 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
       of hkWatch: openWatch(not watchOn)
       of hkWatchItem: openUrl(hit.url)
       of hkLinks:
-        let was = linksOn
+        let wasOn = linksOn
         closeDrops()
-        linksOn = not was
+        linksOn = not wasOn
       of hkLinkItem:                                     # the pair as a chain: both, the link and its article
         closeDrops()
         if hit.idx < g.edges.len:
@@ -2694,9 +2694,9 @@ proc appMouseUp*(x, y: float32, ctrl = false) =
           select(int(edge.a))
           computePath(int(edge.a), int(edge.b), true)
       of hkMerges:
-        let was = mergesOn
+        let wasOn = mergesOn
         closeDrops()
-        mergesOn = not was
+        mergesOn = not wasOn
       of hkMergeYes: answerMerge(hit.idx, true)
       of hkTypeEdit: typeEditOn = not typeEditOn
       of hkSetType:

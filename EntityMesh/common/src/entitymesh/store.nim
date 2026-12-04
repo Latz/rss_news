@@ -207,10 +207,10 @@ proc openStore*(path: string): Store =
   while mq.step(): result.merged[mq.colText(0)] = mq.colText(1)
   finalize(mq)
   proc meta(db: PDb, key: string): int64 =
-    let st = db.prepare("SELECT value FROM em_meta WHERE key = ?1")
-    st.bindText(1, key)
-    if st.step(): result = st.colInt(0)
-    finalize(st)
+    let stm = db.prepare("SELECT value FROM em_meta WHERE key = ?1")
+    stm.bindText(1, key)
+    if stm.step(): result = stm.colInt(0)
+    finalize(stm)
   if meta(result.db, "ai_prompt") < AiPromptVersion:
     # the verdicts "invalid" of an older prompt were often wrong (real places and clubs): ask again
     result.db.exec("DELETE FROM em_ai WHERE valid = 0")
@@ -221,9 +221,9 @@ proc openStore*(path: string): Store =
   # relations from an older extraction are built again from the articles; entities (and what hangs on them: merges,
   # stars, hidden ones, corrected types) stay, their mention counts are counted anew
   let analysed = block:
-    let st = result.db.prepare("SELECT EXISTS (SELECT 1 FROM em_processed)")
-    let any = st.step() and st.colInt(0) != 0
-    finalize(st)
+    let stm = result.db.prepare("SELECT EXISTS (SELECT 1 FROM em_processed)")
+    let any = stm.step() and stm.colInt(0) != 0
+    finalize(stm)
     any
   if meta(result.db, "analysis") < AnalysisVersion and not analysed:        # a new database: nothing to redo
     result.db.exec("INSERT OR REPLACE INTO em_meta (key, value) VALUES ('analysis', " & $AnalysisVersion & ")")

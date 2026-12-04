@@ -208,15 +208,15 @@ proc wic(): Com =
 proc decodeBitmap*(renderTarget: Com, data: string, maxW: int): tuple[bmp: Com, w, h: int] =
   ## JPEG/PNG/GIF bytes -> D2D bitmap, downscaled to <= maxW wide (keeps memory low).
   result = (nil, 0, 0)
-  let wicFactory = wic()
-  if wicFactory == nil or data.len == 0: return
+  let wicFac = wic()
+  if wicFac == nil or data.len == 0: return
   let strm = SHCreateMemStream(unsafeAddr data[0], uint32 data.len)
   if strm == nil: return
   var dec, frame, scaler, conv: Com
   defer:
     release conv; release scaler; release frame; release dec; release strm
-  if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 4))(
-      wicFactory, strm, nil, 0, addr dec) < 0: return
+  if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFac, 4))(
+      wicFac, strm, nil, 0, addr dec) < 0: return
   if cast[proc(t: Com, i: uint32, f: ptr Com): HRESULT {.stdcall.}](vt(dec, 13))(dec, 0, addr frame) < 0: return
   var w, h: uint32
   discard cast[proc(t: Com, w, h: ptr uint32): HRESULT {.stdcall.}](vt(frame, 3))(frame, addr w, addr h)
@@ -227,11 +227,11 @@ proc decodeBitmap*(renderTarget: Com, data: string, maxW: int): tuple[bmp: Com, 
   if sourceWidth > maxW:
     sourceHeight = max(1, int(float(h) * float(maxW) / float(w)))
     sourceWidth = maxW
-    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 11))(wicFactory, addr scaler) < 0: return
+    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFac, 11))(wicFac, addr scaler) < 0: return
     if cast[proc(t: Com, s: Com, w, h: uint32, m: uint32): HRESULT {.stdcall.}](vt(scaler, 8))(
         scaler, frame, uint32 sourceWidth, uint32 sourceHeight, 3) < 0: return   # Fant
     src = scaler
-  if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 10))(wicFactory, addr conv) < 0: return
+  if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFac, 10))(wicFac, addr conv) < 0: return
   var pixelFormat = GUID_WICPixelFormat32bppPBGRA
   if cast[proc(t: Com, s: Com, f: ptr GUID, d: uint32, p: pointer, a: float64, tr: uint32): HRESULT {.stdcall.}](vt(conv, 8))(
       conv, src, addr pixelFormat, 0, nil, 0.0, 0) < 0: return
@@ -281,15 +281,15 @@ proc imageSize*(data: string): tuple[w, h: int] =
     if data.len == 0: return
     var classId = CLSID_WICImagingFactory
     var interfaceId = IID_IWICImagingFactory
-    var wicFactory: Com
-    if CoCreateInstance(addr classId, nil, CLSCTX_INPROC_SERVER, addr interfaceId, cast[ptr pointer](addr wicFactory)) < 0: return
+    var wicFac: Com
+    if CoCreateInstance(addr classId, nil, CLSCTX_INPROC_SERVER, addr interfaceId, cast[ptr pointer](addr wicFac)) < 0: return
     let strm = SHCreateMemStream(unsafeAddr data[0], uint32 data.len)
     var dec, frame: Com
     defer:
-      release frame; release dec; release strm; release wicFactory
+      release frame; release dec; release strm; release wicFac
     if strm == nil: return
-    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 4))(
-        wicFactory, strm, nil, 0, addr dec) < 0: return
+    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFac, 4))(
+        wicFac, strm, nil, 0, addr dec) < 0: return
     if cast[proc(t: Com, i: uint32, f: ptr Com): HRESULT {.stdcall.}](vt(dec, 13))(dec, 0, addr frame) < 0: return
     var w, h: uint32
     discard cast[proc(t: Com, w, h: ptr uint32): HRESULT {.stdcall.}](vt(frame, 3))(frame, addr w, addr h)
@@ -304,15 +304,15 @@ proc decodePixels*(data: string, maxW: int): tuple[pix: string, w, h: int] =
   {.cast(gcsafe).}:
     var classId = CLSID_WICImagingFactory
     var interfaceId = IID_IWICImagingFactory
-    var wicFactory: Com
-    if CoCreateInstance(addr classId, nil, CLSCTX_INPROC_SERVER, addr interfaceId, cast[ptr pointer](addr wicFactory)) < 0: return
+    var wicFac: Com
+    if CoCreateInstance(addr classId, nil, CLSCTX_INPROC_SERVER, addr interfaceId, cast[ptr pointer](addr wicFac)) < 0: return
     let strm = SHCreateMemStream(unsafeAddr data[0], uint32 data.len)
     var dec, frame, scaler, conv: Com
     defer:
-      release conv; release scaler; release frame; release dec; release strm; release wicFactory
+      release conv; release scaler; release frame; release dec; release strm; release wicFac
     if strm == nil: return
-    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 4))(
-        wicFactory, strm, nil, 0, addr dec) < 0: return
+    if cast[proc(t: Com, s: Com, v: pointer, o: uint32, d: ptr Com): HRESULT {.stdcall.}](vt(wicFac, 4))(
+        wicFac, strm, nil, 0, addr dec) < 0: return
     if cast[proc(t: Com, i: uint32, f: ptr Com): HRESULT {.stdcall.}](vt(dec, 13))(dec, 0, addr frame) < 0: return
     var w, h: uint32
     discard cast[proc(t: Com, w, h: ptr uint32): HRESULT {.stdcall.}](vt(frame, 3))(frame, addr w, addr h)
@@ -323,11 +323,11 @@ proc decodePixels*(data: string, maxW: int): tuple[pix: string, w, h: int] =
     if sourceWidth > maxW:
       sourceHeight = max(1, int(float(h) * float(maxW) / float(w)))
       sourceWidth = maxW
-      if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 11))(wicFactory, addr scaler) < 0: return
+      if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFac, 11))(wicFac, addr scaler) < 0: return
       if cast[proc(t: Com, s: Com, w, h: uint32, m: uint32): HRESULT {.stdcall.}](vt(scaler, 8))(
           scaler, frame, uint32 sourceWidth, uint32 sourceHeight, 3) < 0: return
       src = scaler
-    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFactory, 10))(wicFactory, addr conv) < 0: return
+    if cast[proc(t: Com, o: ptr Com): HRESULT {.stdcall.}](vt(wicFac, 10))(wicFac, addr conv) < 0: return
     var pixelFormat = GUID_WICPixelFormat32bppPBGRA
     if cast[proc(t: Com, s: Com, f: ptr GUID, d: uint32, p: pointer, a: float64, tr: uint32): HRESULT {.stdcall.}](vt(conv, 8))(
         conv, src, addr pixelFormat, 0, nil, 0.0, 0) < 0: return

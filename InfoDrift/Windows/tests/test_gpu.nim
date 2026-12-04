@@ -127,6 +127,25 @@ suite "gpu: device, swapchain and composition":
     check gpu.width == 1 and gpu.height == 1
     releaseGpu(gpu)
 
+  test "headlines drawn offscreen composite with the edge blur, also after a resize":
+    var gpu: Gpu
+    check initGpu(gpu, hwnd, 240, 60, palette)
+    var fmt = createFormat("Segoe UI", false, 16, false)
+    var lay = createLayout(fmt, toUtf16Z("Headline text"), 100000, 60)
+    for size in [(240'i32, 60'i32), (400'i32, 80'i32), (20'i32, 60'i32)]:
+      check resizeGpu(gpu, size[0], size[1])
+      for frame in 0 .. 1:   # second frame reuses the cached masks
+        gpu.beginFrame()
+        clear(gpu.deviceContext, color(20, 20, 20, 0.5))
+        gpu.beginText()
+        drawLayout(gpu.deviceContext, 5, 0, lay, gpu.brushes[brNormal])
+        gpu.endText()
+        gpu.drawEdgeBlur(12, size[0].float32 - 12, 80)   # 20 px wide: right < left, must be a no-op
+        check gpu.endDrawFrame() >= 0
+        check gpu.presentFrame() >= 0
+    release(lay); release(fmt)
+    releaseGpu(gpu)
+
   test "setBrushColors replaces the brushes":
     var gpu: Gpu
     check initGpu(gpu, hwnd, 240, 60, palette)

@@ -75,6 +75,29 @@ type
                              ## render target, but not as a source for D2D drawing operations)
     colorContext: pointer   ## optional ID2D1ColorContext*; nil = use the default colour space
 
+  SizeU = object
+    ## D2D1_SIZE_U -- a size in whole pixels.
+    width, height: uint32
+
+  GradientStop = object
+    ## D2D1_GRADIENT_STOP -- one colour at a 0..1 position along a gradient.
+    position: float32
+    color: ColorF
+
+  LinearGradientProps = object
+    ## D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES -- the gradient's start and end point.
+    startPoint, endPoint: Pt2F
+
+  LayerParams = object
+    ## D2D1_LAYER_PARAMETERS (72 bytes on x64, checked against the mingw header).
+    contentBounds: RectF        ## the layer's area; outside it nothing is drawn
+    geometricMask: pointer      ## ID2D1Geometry*; nil = none
+    maskAntialiasMode: uint32
+    maskTransform: array[6, float32]   ## D2D1_MATRIX_3X2_F, identity = [1,0,0,1,0,0]
+    opacity: float32
+    opacityBrush: ComP          ## its alpha multiplies everything drawn in the layer
+    layerOptions: uint32
+
   TextMetrics* = object
     ## DWRITE_TEXT_METRICS, the measured size/shape of a laid-out text block.
     left*, top*: float32                       ## offset of the text's bounding box from the layout origin
@@ -116,6 +139,11 @@ type
     frameWaitHandle: HANDLE ## signalled by DXGI when the swapchain can accept another frame;
                              ## 0 if the swapchain doesn't support frame-latency waiting
     width*, height*: int32  ## current back-buffer size in pixels (as last passed to initGpu/resizeGpu)
+    textBitmap: ComP        ## ID2D1Bitmap1 -- offscreen target the headlines are drawn into (see beginText)
+    blurEffect: ComP        ## ID2D1Effect -- Gaussian blur of `textBitmap` for the edge zones
+    sharpMask: ComP         ## ID2D1LinearGradientBrush -- alpha 0 at the edges, 1 inside
+    blurMask: ComP          ## ID2D1LinearGradientBrush -- 0 at the edges, 1 in the middle of the fade zone, 0 inside
+    maskKey: array[3, float32]   ## left, right, fade the masks were built for
 
 const
   FrameLatencyFlag = 0x40'u32    ## DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT:
@@ -141,6 +169,8 @@ let
     data4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])          ## IID_IDWriteFactory
   IidDCompDevice  = Guid(data1: 0xc37ea93a'u32, data2: 0xe7aa, data3: 0x450d,
     data4: [0xb1'u8, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3])          ## IID_IDCompositionDevice
+  ClsidGaussianBlur = Guid(data1: 0x1feb6d69'u32, data2: 0x2fe6, data3: 0x4ac9,
+    data4: [0x8c'u8, 0x58, 0x1d, 0x7f, 0x93, 0xe7, 0xa6, 0xa5])          ## CLSID_D2D1GaussianBlur
 
 proc D3D11CreateDevice(
     adapter: pointer,          # IDXGIAdapter* to use, or nil for the default adapter
@@ -444,6 +474,8 @@ proc releaseGpu*(gpu: var Gpu) =
   if gpu.frameWaitHandle != 0: discard CloseHandle(gpu.frameWaitHandle); gpu.frameWaitHandle = 0
   if gpu.deviceContext != nil: setTarget(gpu.deviceContext, nil)
   for brush in gpu.brushes.mitems: release(brush)
+  release(gpu.sharpMask); release(gpu.blurMask); release(gpu.blurEffect); release(gpu.textBitmap)
+  gpu.maskKey = [0'f32, 0, 0]
   release(gpu.targetBitmap); release(gpu.dcompVisual); release(gpu.dcompTarget)
   release(gpu.dcompDevice); release(gpu.swapChain); release(gpu.deviceContext); release(gpu.d2dDevice)
   release(gpu.dxgiDevice); release(gpu.d3dDevice)
@@ -469,6 +501,34 @@ proc bindTarget(gpu: var Gpu): bool =
   release(backBufferSurface)
   if createResult < 0: gpuFail = (-2, createResult); return false
   setTarget(gpu.deviceContext, gpu.targetBitmap)
+  true
+
+const EdgeBlurSigma = 3.0'f32   ## standard deviation of the edge blur, in DIPs
+
+proc makeTextLayer(gpu: var Gpu): bool =
+  ## (Re)creates the offscreen `textBitmap` at the current size and feeds it to
+  ## the blur effect (created on first use). Called from `initGpu` and `resizeGpu`.
+  release(gpu.textBitmap)
+  var bitmapProps = BitmapProps1(format: 87, alphaMode: 1, dpiX: 96, dpiY: 96, options: 1)   # TARGET, drawable
+  ## ID2D1DeviceContext::CreateBitmap (slot 57); no initial pixels.
+  var createResult = slot(gpu.deviceContext, 57, proc(self: ComP, size: SizeU, srcData: pointer, pitch: uint32,
+      props: ptr BitmapProps1, outBitmap: ptr ComP): Hr {.stdcall.})(
+    gpu.deviceContext, SizeU(width: gpu.width.uint32, height: gpu.height.uint32), nil, 0,
+    addr bitmapProps, addr gpu.textBitmap)
+  if createResult < 0: gpuFail = (-3, createResult); return false
+  if gpu.blurEffect == nil:
+    var clsid = ClsidGaussianBlur
+    ## ID2D1DeviceContext::CreateEffect (slot 63).
+    createResult = slot(gpu.deviceContext, 63, proc(self: ComP, clsid: ptr Guid, outEffect: ptr ComP): Hr {.stdcall.})(
+      gpu.deviceContext, addr clsid, addr gpu.blurEffect)
+    if createResult < 0: gpuFail = (-4, createResult); return false
+    var sigma = EdgeBlurSigma
+    ## ID2D1Properties::SetValue (slot 9): property 0 = STANDARD_DEVIATION, type 5 = FLOAT.
+    discard slot(gpu.blurEffect, 9, proc(self: ComP, index, typ: uint32, data: pointer, size: uint32): Hr {.stdcall.})(
+      gpu.blurEffect, 0, 5, addr sigma, 4)
+  ## ID2D1Effect::SetInput (slot 14), invalidate = TRUE.
+  slot(gpu.blurEffect, 14, proc(self: ComP, index: uint32, input: ComP, invalidate: int32) {.stdcall.})(
+    gpu.blurEffect, 0, gpu.textBitmap, 1)
   true
 
 proc setBrushColors*(gpu: var Gpu, colors: array[Brush, ColorF]): bool =
@@ -574,6 +634,7 @@ proc initGpu*(gpu: var Gpu, hwnd: HWND, width, height: int32, colors: array[Brus
   check slot(gpu.dcompDevice, 3, proc(self: ComP): Hr {.stdcall.})(gpu.dcompDevice)
 
   if not bindTarget(gpu): releaseGpu(gpu); return false
+  if not makeTextLayer(gpu): releaseGpu(gpu); return false
   if not setBrushColors(gpu, colors): releaseGpu(gpu); return false
   true
 
@@ -593,7 +654,7 @@ proc resizeGpu*(gpu: var Gpu, width, height: int32): bool =
   release(gpu.targetBitmap)
   if resizeBuffers(gpu.swapChain, newWidth.uint32, newHeight.uint32) < 0: return false
   gpu.width = newWidth; gpu.height = newHeight
-  bindTarget(gpu)
+  bindTarget(gpu) and makeTextLayer(gpu)
 
 proc beginFrame*(gpu: Gpu) =
   ## Starts a new frame's drawing commands on `gpu`'s device context.
@@ -624,3 +685,72 @@ proc waitFrame*(gpu: Gpu, milliseconds: uint32) =
   ## No return value. A no-op if this swapchain has no frame-latency waitable
   ## object (`gpu.frameWaitHandle == 0`).
   if gpu.frameWaitHandle != 0: discard WaitForSingleObject(gpu.frameWaitHandle, DWORD(milliseconds))
+
+proc beginText*(gpu: Gpu) =
+  ## Redirects drawing into the transparent offscreen `textBitmap` (inside a
+  ## frame). Everything drawn until `endText` goes through `drawEdgeBlur`.
+  setTarget(gpu.deviceContext, gpu.textBitmap)
+  clear(gpu.deviceContext, ColorF())
+
+proc endText*(gpu: Gpu) =
+  ## Points drawing back at the swapchain's back buffer.
+  setTarget(gpu.deviceContext, gpu.targetBitmap)
+
+proc makeMask(gpu: Gpu, left, right, fade: float32, ramp: array[3, float32], outBrush: ptr ComP): Hr =
+  ## A horizontal gradient brush from `left` to `right`, mirrored at both ends:
+  ## alpha ramp[0] at the edge, ramp[1] `fade`/2 px inside, ramp[2] from `fade` px on.
+  let inner = min(fade / max(right - left, 1), 0.5)
+  var stops = [GradientStop(position: 0, color: ColorF(a: ramp[0])),
+               GradientStop(position: inner / 2, color: ColorF(a: ramp[1])),
+               GradientStop(position: inner, color: ColorF(a: ramp[2])),
+               GradientStop(position: 1 - inner, color: ColorF(a: ramp[2])),
+               GradientStop(position: 1 - inner / 2, color: ColorF(a: ramp[1])),
+               GradientStop(position: 1, color: ColorF(a: ramp[0]))]
+  var collection: ComP
+  ## ID2D1RenderTarget::CreateGradientStopCollection (slot 9); gamma 2.2 (0), extend CLAMP (0).
+  result = slot(gpu.deviceContext, 9, proc(self: ComP, stops: ptr GradientStop, count, gamma, extendMode: uint32,
+      outCollection: ptr ComP): Hr {.stdcall.})(gpu.deviceContext, addr stops[0], stops.len.uint32, 0, 0, addr collection)
+  if result < 0: return
+  var props = LinearGradientProps(startPoint: Pt2F(x: left, y: 0), endPoint: Pt2F(x: right, y: 0))
+  ## ID2D1RenderTarget::CreateLinearGradientBrush (slot 10); no brush properties.
+  result = slot(gpu.deviceContext, 10, proc(self: ComP, props: ptr LinearGradientProps, brushProps: pointer,
+      collection: ComP, outBrush: ptr ComP): Hr {.stdcall.})(gpu.deviceContext, addr props, nil, collection, outBrush)
+  release(collection)
+
+proc drawMasked(gpu: Gpu, image, mask: ComP, left, right: float32) =
+  ## Draws `image` at (0,0), restricted to [left, right] and multiplied by `mask`'s alpha.
+  var params = LayerParams(contentBounds: RectF(left: left, top: 0, right: right, bottom: gpu.height.float32),
+                           maskTransform: [1'f32, 0, 0, 1, 0, 0], opacity: 1, opacityBrush: mask)
+  ## ID2D1RenderTarget::PushLayer (slot 40); layer nil = D2D manages it (Direct2D 1.1+).
+  slot(gpu.deviceContext, 40, proc(self: ComP, params: ptr LayerParams, layer: ComP) {.stdcall.})(
+    gpu.deviceContext, addr params, nil)
+  ## ID2D1DeviceContext::DrawImage (slot 83); no offset/source rect, LINEAR (1), SOURCE_OVER (0).
+  slot(gpu.deviceContext, 83, proc(self: ComP, image: ComP, offset: pointer, imageRect: pointer,
+      interpolation, composite: uint32) {.stdcall.})(gpu.deviceContext, image, nil, nil, 1, 0)
+  ## ID2D1RenderTarget::PopLayer (slot 41).
+  slot(gpu.deviceContext, 41, proc(self: ComP) {.stdcall.})(gpu.deviceContext)
+
+proc drawEdgeBlur*(gpu: var Gpu, left, right, fade: float32) =
+  ## Composites the `textBitmap` (filled between beginText/endText) onto the back
+  ## buffer between `left` and `right`: sharp in the middle; over the `fade` px at
+  ## each edge it turns blurred (inner half) and then vanishes into the background
+  ## (outer half), all crossfaded so there is no visible seam.
+  if gpu.textBitmap == nil or right <= left: return
+  if gpu.maskKey != [left, right, fade] or gpu.sharpMask == nil or gpu.blurMask == nil:
+    release(gpu.sharpMask); release(gpu.blurMask)
+    if makeMask(gpu, left, right, fade, [0'f32, 0, 1], addr gpu.sharpMask) < 0 or
+       makeMask(gpu, left, right, fade, [0'f32, 1, 0], addr gpu.blurMask) < 0:
+      release(gpu.sharpMask); release(gpu.blurMask)
+      gpu.maskKey = [0'f32, 0, 0]
+    else:
+      gpu.maskKey = [left, right, fade]
+  if gpu.sharpMask == nil:   # no masks: at least show the headlines sharp (nil brush = unmasked layer)
+    drawMasked(gpu, gpu.textBitmap, nil, left, right)
+    return
+  var blurred: ComP
+  ## ID2D1Effect::GetOutput (slot 18); the returned ID2D1Image is ours to release.
+  slot(gpu.blurEffect, 18, proc(self: ComP, outImage: ptr ComP) {.stdcall.})(gpu.blurEffect, addr blurred)
+  if blurred != nil:
+    drawMasked(gpu, blurred, gpu.blurMask, left, right)
+    release(blurred)
+  drawMasked(gpu, gpu.textBitmap, gpu.sharpMask, left, right)

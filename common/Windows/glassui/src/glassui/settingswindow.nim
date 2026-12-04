@@ -83,7 +83,7 @@ proc drawContents(w: SettingsWindow, dialog: GlassDialog) =
   let footerY = spec.height.float32 - FooterMargin - FooterHeight
   if spec.footerLeft != nil: spec.footerLeft(dialog, footerY)
   cursor(spec.width.float32 - FooterMargin - 90 - 8 - 84, footerY)
-  if button(spec.okText, 84, FooterHeight):
+  if button(spec.okText, 84, FooterHeight) or ctrlEnterPressed():   # Ctrl-Enter: OK from any field (Tab stays inside a tab's card)
     let feeds = w.editor.result()
     if spec.requireFeed and feeds.len == 0:
       w.status = spec.noFeedsMessage

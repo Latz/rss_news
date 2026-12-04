@@ -136,3 +136,11 @@ suite "winhttp.effectiveTimeoutMs":
     check effectiveTimeoutMs(int32.high.int + 1) == int32.high
     check effectiveTimeoutMs(1 shl 40) == int32.high
 
+
+suite "winhttp.winHttpErrorText":
+  test "known codes read as a reason and keep the number":
+    check winHttpErrorText(12175) == "the server's security certificate was not accepted (invalid, expired or for another name) (WinHTTP error 12175)"
+    check "12029" in winHttpErrorText(12029)
+
+  test "unknown codes still name the number":
+    check winHttpErrorText(1) == "the request failed (WinHTTP error 1)"

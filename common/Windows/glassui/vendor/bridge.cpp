@@ -32,6 +32,9 @@ struct Bridge {
   float tint[4] = {0.08f, 0.09f, 0.12f, 0.74f};   // premultiplied in br_end
   bool dark = true;
   int width = 0, height = 0;
+  bool navKeyboard = false;    // br_set_nav_keyboard on
+  bool ctrlEnter = false;      // Ctrl-Enter came (kept from ImGui, which would also press the focused item): the dialog's OK
+  bool popupWasOpen = false;   // before this frame's NewFrame: keyboard navigation closes a drop-down on Escape inside it
 };
 
 const GUID kTexture2D = {0x6f15aaf2, 0xd208, 0x4e89, {0x9a, 0xb4, 0x48, 0x95, 0x35, 0xd3, 0x4f, 0x9c}};
@@ -110,9 +113,28 @@ void br_destroy(void* handle) {
   delete b;
 }
 
+// Tab / arrows move between all items, Space / Enter press the one with the keyboard (off by default: opt-in per program).
+void br_set_nav_keyboard(void* handle, int on) {
+  Bridge* b = (Bridge*)handle;
+  if (!b) return;
+  ImGuiContext* previous = ImGui::GetCurrentContext();
+  ImGui::SetCurrentContext(b->ctx);
+  ImGuiIO& io = ImGui::GetIO();
+  b->navKeyboard = on != 0;
+  if (on) io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+  else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableKeyboard;
+  ImGui::SetCurrentContext(previous);
+}
+
 long long br_wndproc(void* handle, void* hwnd, unsigned msg, unsigned long long w, long long l) {
   Bridge* b = (Bridge*)handle;
   if (!b) return 0;
+  bool enterKey = (msg == WM_KEYDOWN || msg == WM_KEYUP) && w == VK_RETURN;
+  bool enterChar = msg == WM_CHAR && (w == 10 || w == 13);   // Ctrl-Enter types LF
+  if (b->navKeyboard && (enterKey || enterChar) && GetKeyState(VK_CONTROL) < 0) {
+    if (msg == WM_KEYDOWN) b->ctrlEnter = true;
+    return 0;
+  }
   // Messages can arrive while another dialog's frame is being built (Present pumps messages): switch
   // to this window's context for the handler only, and give the frame in progress its context back.
   ImGuiContext* previous = ImGui::GetCurrentContext();
@@ -172,7 +194,8 @@ void br_set_style(void* handle, int bg, int text, int muted, int accent, int hot
   c[ImGuiCol_ScrollbarGrab] = ImVec4(k, k, k, 0.25f);
   c[ImGuiCol_ScrollbarGrabHovered] = ImVec4(k, k, k, 0.40f);
   c[ImGuiCol_ScrollbarGrabActive] = ImVec4(k, k, k, 0.55f);
-  c[ImGuiCol_NavCursor] = ImVec4(0, 0, 0, 0);
+  // keyboard navigation (br_set_nav_keyboard): the item with the keyboard gets an accent frame; off: none
+  c[ImGuiCol_NavCursor] = (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) ? rgb(accent) : ImVec4(0, 0, 0, 0);
   (void)hot;
 }
 
@@ -183,14 +206,16 @@ void br_begin(void* handle, int width, int height) {
   g_current = b;
   ImGui::SetCurrentContext(b->ctx);
   b->width = width; b->height = height;
+  b->popupWasOpen = ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel);
   ImGui_ImplDX11_NewFrame();
   ImGui_ImplWin32_NewFrame();
   ImGui::NewFrame();
   ImGui::PushFont(b->fontNormal, b->sizeNormal);
   ImGui::SetNextWindowPos(ImVec2(0, 0));
   ImGui::SetNextWindowSize(ImVec2((float)width, (float)height));
+  const bool keyboardNav = (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) != 0;   // br_set_nav_keyboard
   ImGui::Begin("##root", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
-                                  ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav);
+                                  ImGuiWindowFlags_NoBringToFrontOnFocus | (keyboardNav ? 0 : ImGuiWindowFlags_NoNav));
 }
 
 // Ends the frame, draws the window rim, renders into the swapchain's back buffer over a premultiplied tint, presents.
@@ -229,10 +254,16 @@ void br_same_line(float x) { ImGui::SameLine(x); }
 void br_item_width(float w) { ImGui::SetNextItemWidth(w); }
 float br_text_width(const char* s) { return ImGui::CalcTextSize(s).x; }
 
+// With keyboard navigation (br_set_nav_keyboard) Tab goes through a card's or list's items as if they were outside it;
+// else ImGui stops at the box itself and wants Enter to step in.
+static ImGuiChildFlags childNav() {
+  return (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) ? ImGuiChildFlags_NavFlattened : 0;
+}
+
 int br_card_begin(const char* id, float x, float y, float w, float h) {
   ImGui::SetCursorPos(ImVec2(x, y));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(14, 12));
-  int open = ImGui::BeginChild(id, ImVec2(w, h), ImGuiChildFlags_Borders, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+  int open = ImGui::BeginChild(id, ImVec2(w, h), ImGuiChildFlags_Borders | childNav(), ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
   ImGui::PopStyleVar();
   return open;
 }
@@ -242,7 +273,7 @@ void br_card_end() { ImGui::EndChild(); }
 int br_list_begin(const char* id, float x, float y, float w, float h) {
   ImGui::SetCursorPos(ImVec2(x, y));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6, 6));
-  int open = ImGui::BeginChild(id, ImVec2(w, h), ImGuiChildFlags_Borders, 0);
+  int open = ImGui::BeginChild(id, ImVec2(w, h), ImGuiChildFlags_Borders | childNav(), 0);
   ImGui::PopStyleVar();
   return open;
 }
@@ -324,6 +355,21 @@ int br_item_right_clicked() { return ImGui::IsItemClicked(ImGuiMouseButton_Right
 
 // The last item as a link: the hand cursor while the mouse is over it; 1 when it was clicked.
 int br_item_link() {
+  if (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NavEnableKeyboard) {
+    // keyboard navigation: an invisible button over the text, so Tab reaches the link and Space / Enter open it
+    const ImVec2 min = ImGui::GetItemRectMin(), size = ImGui::GetItemRectSize(), after = ImGui::GetCursorScreenPos();
+    if (size.x <= 0 || size.y <= 0) return 0;
+    ImGui::SetCursorScreenPos(min);
+    ImGui::PushID((int)(min.y * 4096 + min.x));
+    const bool pressed = ImGui::InvisibleButton("##link", size, ImGuiButtonFlags_EnableNav);
+    ImGui::PopID();
+    if (ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    if (ImGui::IsItemFocused() && ImGui::GetIO().NavVisible)   // an invisible button draws no keyboard frame of its own
+      ImGui::GetWindowDrawList()->AddRect(ImVec2(min.x - 4, min.y - 2), ImVec2(min.x + size.x + 4, min.y + size.y + 2),
+                                          ImGui::GetColorU32(ImGuiCol_NavCursor), 4.0f, 2.0f);
+    ImGui::SetCursorScreenPos(after);
+    return pressed ? 1 : 0;
+  }
   if (!ImGui::IsItemHovered()) return 0;
   ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
   return ImGui::IsMouseClicked(ImGuiMouseButton_Left);
@@ -457,6 +503,11 @@ int br_input(const char* id, char* buf, int cap, int password) {
   return ImGui::InputText(id, buf, (size_t)cap, flags);
 }
 
+// The last item (a text field) was just left with Enter: a one-field dialog takes that as OK.
+int br_item_entered() {
+  return ImGui::IsItemDeactivated() && (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) ? 1 : 0;
+}
+
 int br_input_multiline(const char* id, char* buf, int cap, float w, float h) {
   return ImGui::InputTextMultiline(id, buf, (size_t)cap, ImVec2(w, h));
 }
@@ -537,7 +588,14 @@ void br_end_disabled() { ImGui::EndDisabled(); }
 // Escape closes an open drop-down first; only without one it counts as "cancel the dialog".
 int br_escape_pressed() {
   if (ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel)) return 0;
+  if (g_current && g_current->popupWasOpen) return 0;   // this Escape already closed it (keyboard navigation, in NewFrame)
   return ImGui::IsKeyPressed(ImGuiKey_Escape, false) ? 1 : 0;
+}
+
+int br_ctrl_enter_pressed() {
+  if (!g_current || !g_current->ctrlEnter) return 0;
+  g_current->ctrlEnter = false;
+  return ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId | ImGuiPopupFlags_AnyPopupLevel) ? 0 : 1;
 }
 
 // True while the UI changes by itself (text caret blink, an item being dragged / held): the host keeps drawing.

@@ -94,6 +94,7 @@ proc br_button(label: cstring, w, h: cfloat): cint {.importc, cdecl.}
 proc br_begin_disabled(disabled: cint) {.importc, cdecl.}
 proc br_end_disabled() {.importc, cdecl.}
 proc br_escape_pressed(): cint {.importc, cdecl.}
+proc br_ctrl_enter_pressed(): cint {.importc, cdecl.}
 proc br_wants_frames(): cint {.importc, cdecl.}
 
 const TextCapacity* = 4096   ## bytes of an edit buffer (UTF-8, incl. the terminating NUL)
@@ -102,6 +103,10 @@ proc createBridge*(hwnd, device, swapchain: pointer, fontPath: string, sizeNorma
   Bridge(br_create(hwnd, device, swapchain, fontPath.cstring, sizeNormal, sizeSmall))
 
 proc destroy*(bridge: Bridge) = br_destroy(pointer(bridge))
+
+proc br_set_nav_keyboard(bridge: pointer, on: cint) {.importc, cdecl.}
+proc setNavKeyboard*(bridge: Bridge, on: bool) = br_set_nav_keyboard(pointer(bridge), cint(on))
+  ## Tab / arrows reach every item, Space / Enter press it (ImGui keyboard navigation).
 
 proc handleMessage*(bridge: Bridge, hwnd: pointer, msg: uint32, wParam: uint64, lParam: int64): bool =
   ## Feeds a window message to ImGui; true if ImGui consumed it.
@@ -245,6 +250,9 @@ proc fromBuffer*(buffer: string): string =
 proc input*(id: string, buffer: var string, password = false): bool =
   br_input(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), cint(password)) != 0
 
+proc br_item_entered(): cint {.importc, cdecl.}
+proc itemEntered*(): bool = br_item_entered() != 0   ## the last text field was just left with Enter (a one-field dialog: OK)
+
 proc inputMultiline*(id: string, buffer: var string, w, h: float32): bool =
   br_input_multiline(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), w, h) != 0
 
@@ -287,4 +295,5 @@ proc button*(label: string, w: float32 = 0, h: float32 = 0): bool = br_button(la
 proc beginDisabled*(disabled: bool) = br_begin_disabled(disabled.cint)   ## greys out and locks what follows; pair with endDisabled
 proc endDisabled*() = br_end_disabled()
 proc escapePressed*(): bool = br_escape_pressed() != 0
+proc ctrlEnterPressed*(): bool = br_ctrl_enter_pressed() != 0   ## Ctrl-Enter, no popup open: a dialog's OK from anywhere in it
 proc wantsFrames*(): bool = br_wants_frames() != 0

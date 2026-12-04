@@ -63,10 +63,10 @@ proc initHuffman(codeLengths: openArray[uint8]): Huffman =
       result.values[symbolId] = i.uint16
       if len <= fastBits:
         let fast = (len.uint16 shl fastBits) or i.uint16
-        var k = reverseBits(nextCode[len].uint16) shr (16.uint16 - len)
-        while k < (1 shl fastBits):
-          result.fast[k] = fast
-          k += (1.uint16 shl len)
+        var rev = reverseBits(nextCode[len].uint16) shr (16.uint16 - len)
+        while rev < (1 shl fastBits):
+          result.fast[rev] = fast
+          rev += (1.uint16 shl len)
       inc nextCode[len]
 
 proc decodeSymbolSlow(bitReader: var BitStreamReader, h: Huffman): uint16 =

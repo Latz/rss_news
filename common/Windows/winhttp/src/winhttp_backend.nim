@@ -29,6 +29,21 @@ type
   WinHttpError* = TransportError
   HttpSession* = HINTERNET ## what openSession returns (the generic name used by http.nim)
 
+proc winHttpErrorText*(code: int): string =
+  ## A readable reason for the common WinHTTP failures; the number stays in the text (callers look for "12175" / "12029").
+  let reason = case code
+    of 12002: "the server did not answer in time"
+    of 12005, 12006: "not a valid web address"
+    of 12007: "the server name was not found"
+    of 12029: "could not connect to the server"
+    of 12030, 12031: "the server closed the connection"
+    of 12152: "the server sent an invalid reply"
+    of 12156: "the redirect failed"
+    of 12157: "the secure connection (TLS) could not be set up"
+    of 12175, 12037, 12038, 12045: "the server's security certificate was not accepted (invalid, expired or for another name)"
+    else: "the request failed"
+  reason & " (WinHTTP error " & $code & ")"
+
 proc parseRawHeaders*(raw: string): Table[string, string] =
   ## Parses a WINHTTP_QUERY_RAW_HEADERS_CRLF-style blob (CRLF-joined
   ## "Name: value" lines, no trailing status line) into a lowercased-key
@@ -225,10 +240,10 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
     discard WinHttpSetOption(requestHandle, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, nil, DWORD(0))
     requestSent = sendRequest()
   if not requestSent:
-    raise newException(WinHttpError, "WinHttpSendRequest failed (error " & $GetLastError() & ")")
+    raise newException(WinHttpError, winHttpErrorText(int(GetLastError())))
 
   if WinHttpReceiveResponse(requestHandle, nil) == 0:
-    raise newException(WinHttpError, "WinHttpReceiveResponse failed (error " & $GetLastError() & ")")
+    raise newException(WinHttpError, winHttpErrorText(int(GetLastError())))
 
   let statusCode = queryStatusCode(requestHandle)
   let headers = parseRawHeaders(queryRawHeaders(requestHandle))
