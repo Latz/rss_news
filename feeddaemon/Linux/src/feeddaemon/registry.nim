@@ -1,7 +1,8 @@
 ## Registered apps and the bearer tokens that let remote clients act as one of them.
 ## Persisted in registry.json (mode 0600, it holds the tokens). Local clients on the Unix socket need
 ## no token: the socket itself is private to the user.
-import std/[json, os, locks, tables, posix, strutils]
+import std/[json, os, locks, tables, strutils]
+import feedcore/atomicwrite
 import ./common
 
 const
@@ -37,10 +38,7 @@ proc save() =
     for appId, intervalMinutes in apps: appsJson[appId] = %*{"interval_minutes": intervalMinutes, "max_interval_minutes": appMaxIntervals.getOrDefault(appId, 0)}
     for token, tokenAppId in tokens: tokensJson[token] = %tokenAppId
     createDir(dataDir())
-    let tempPath = registryPath() & ".tmp"
-    writeFile(tempPath, pretty(%*{"apps": appsJson, "tokens": tokensJson}))
-    discard chmod(tempPath.cstring, 0o600)
-    moveFile(tempPath, registryPath())
+    writeFileAtomic(registryPath(), pretty(%*{"apps": appsJson, "tokens": tokensJson}), private = true)
 
 proc load() =
   {.cast(gcsafe).}:
@@ -51,7 +49,8 @@ proc load() =
       for entryKey, entryValue in registryJson{"apps"}.pairs: apps[entryKey] = entryValue{"interval_minutes"}.getInt(DefaultInterval)
       for entryKey, entryValue in registryJson{"apps"}.pairs: appMaxIntervals[entryKey] = clamp(entryValue{"max_interval_minutes"}.getInt(0), 0, MaxMaxInterval)
       for entryKey, entryValue in registryJson{"tokens"}.pairs: tokens[entryKey] = entryValue.getStr()
-    except CatchableError: discard
+    except CatchableError as failure:
+      if fileExists(registryPath()): logLine("registry load failed, apps and tokens are gone: " & failure.msg, lvError)
 
 proc registerApp*(appId: string, intervalMinutes: int, maxIntervalMinutes = 0) =
   withLock registryLock:

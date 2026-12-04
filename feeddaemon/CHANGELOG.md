@@ -2,6 +2,9 @@
 
 Generated from the git history (`git log -- feeddaemon`), newest first; the hash is the commit.
 
+## 2026-12-04
+- feedcore writeFileAtomic: the content is synced to disk before the rename, a write that ends short (full disk) raises instead of replacing the target; feeddaemon (Linux) saves registry.json through it (it had been emptied this way) and logs a registry that fails to load
+
 ## 2026-11-26
 - feedcore (all feed paths, so feeddaemon too): an item without a title gets its publish date (UTC, `yyyy-MM-dd HH:mm`) as title, else the local fetch time; one without guid and link also gets a content-derived guid so its dedup key stays stable across fetches `1188a2d`, `98efe40`
 
