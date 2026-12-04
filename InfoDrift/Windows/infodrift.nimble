@@ -20,6 +20,7 @@ task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:infodrift-debug.exe src/infodrift.nim"
 
 task test, "Run the unit and integration test suites (the GUI ones need a Windows desktop session)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src"   # static check, see tools/nimalyzer.rules
   for f in ["test_model", "test_feedparse", "test_config", "test_readlater", "test_feedlist", "test_opml", "test_tickerlayout", "test_fetcher",
             "test_charset", "test_htmlsanitize", "test_winhttp", "test_compression", "test_theme", "test_timefmt",
             "test_fetchflow", "test_gpu", "test_system", "test_ticker"]:

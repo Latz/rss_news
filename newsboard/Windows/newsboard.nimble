@@ -24,6 +24,7 @@ task debug, "Debug build with console":
 const TestPaths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Windows/winhttp/src --path:../../common/Windows/winsys/src --path:../../common/Windows/gpu/src --path:../../common/Windows/glassui/src --path:../../common/feeddaemonclient/src"
 
 task test, "Run the unit tests (the shared ones from ../common/tests, then the Windows daemon test)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   for name in ["test_core", "test_infra", "test_boardview"]:
     exec "nim c -r -d:debug --hints:off --app:console " & TestPaths & " -o:tests/" & name & ".exe ../common/tests/" & name & ".nim"
   exec "nim c -r -d:debug --hints:off --app:console " & TestPaths & " -o:tests/test_daemon.exe tests/test_daemon.nim"

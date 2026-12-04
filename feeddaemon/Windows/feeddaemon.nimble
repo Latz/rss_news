@@ -15,6 +15,7 @@ task build, "Release build, optimised for speed (feed parsing is about twice as 
   exec "nim c -d:release --opt:speed --panics:on -d:noSignalHandler --passC:\"-flto -ffunction-sections -fdata-sections\" --passL:\"-flto -Wl,--gc-sections\" --app:gui --passL:-s -o:feeddaemonctl.exe src/feeddaemonctl.nim"
 
 task test, "End-to-end test: run the daemon in console mode and talk to it over the pipe":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   exec "nim c -d:debug --hints:off --app:console -o:tests/test_pipe.exe tests/test_pipe.nim"
   exec "nim c -d:release --hints:off --app:console -o:feeddaemon.exe src/feeddaemon.nim"
   exec r"tests\test_pipe.exe"  # cmd.exe reads "tests/..." as the command "tests" with a /switch

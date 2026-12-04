@@ -9,6 +9,7 @@ requires "unittest2 >= 0.3.0"  # test runner (tests only)
 # Uses feedcore (../feedcore/src) and the program's HTTP transport, like feedcore itself: see tests/nim.cfg.
 
 task test, "Run the test suites":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src"   # static check, see tools/nimalyzer.rules
   for f in ["test_candidates", "test_seek"]:
     exec "nim c -r -d:debug --hints:off --app:console -o:tests/" & f & ".exe tests/" & f & ".nim"
 

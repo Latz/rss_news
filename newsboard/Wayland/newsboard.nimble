@@ -22,6 +22,7 @@ task release, "Release build -> ./newsboard-release (optimised, stripped)":
   exec "scripts/build-release.sh"
 
 task test, "Tests without a desktop (the shared ones, Qt parts offscreen)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   exec "scripts/test.sh"
 
 task pot, "Regenerate the translation template ../common/lang/newsboard.pot from the source":

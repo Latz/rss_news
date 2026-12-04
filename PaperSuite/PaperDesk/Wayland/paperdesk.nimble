@@ -24,6 +24,7 @@ task selftest, "Build and run the window self test (sample data in memory)":
   exec "./paperdesk --selftest"
 
 task test, "The tests of the shared code (../../common/tests) on Linux":
+  exec "nim e --hints:off ../../../tools/nimalyzer_run.nims src"   # static check, see tools/nimalyzer.rules
   exec "../../common/Wayland/test.sh"
 
 task install_user, "Install into ~/.local (program, .desktop file)":

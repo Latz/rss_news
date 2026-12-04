@@ -12,4 +12,5 @@ requires "winim >= 3.9.0"
 requires "unittest2 >= 0.3.0"  # test runner (tests only)
 
 task test, "Run the unit tests":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src"   # static check, see tools/nimalyzer.rules
   exec "nim c -r --hints:off -p:src tests/test_units.nim"

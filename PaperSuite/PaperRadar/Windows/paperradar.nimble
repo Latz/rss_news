@@ -9,5 +9,6 @@ requires "nim >= 2.0.0"
 requires "winim >= 3.9.0"
 
 task test, "Run all tests":
+  exec "nim e --hints:off ../../../tools/nimalyzer_run.nims src"   # static check, see tools/nimalyzer.rules
   for f in ["t_model", "t_feedsmodel"]:
     exec "nim c -r --hint:Conf:off --hint:Link:off tests/" & f & ".nim"

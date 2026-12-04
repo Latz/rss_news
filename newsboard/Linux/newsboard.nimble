@@ -29,6 +29,7 @@ task pot, "Regenerate the translation template ../common/lang/newsboard.pot from
   exec "nim r ../common/tools/mkpot.nim"
 
 task test, "Run the unit tests (the shared ones from ../common/tests)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   for name in ["test_core", "test_infra", "test_boardview"]:
     exec "nim c -r -d:debug -d:ssl --threads:on --hints:off --app:console " & Paths & " -o:" & name & " ../common/tests/" & name & ".nim"
   exec "nim c -r -d:debug -d:ssl --threads:on --hints:off --app:console " & Paths & " -o:test_socket ../../common/feeddaemonclient/tests/test_socket.nim"

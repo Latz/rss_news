@@ -22,6 +22,7 @@ task release, "Release-Build -> ./myzel-release":
   exec "scripts/build-release.sh"
 
 task test, "Die plattformneutralen Tests aus ../Windows/tests unter Linux":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src"   # static check, see tools/nimalyzer.rules
   exec "scripts/test.sh"
 
 task install_user, "Nach ~/.local installieren (Programm, .desktop-Datei)":

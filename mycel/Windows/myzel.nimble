@@ -14,6 +14,7 @@ requires "brotli >= 0.1.0"   # feedcore: Brotli
 requires "unittest2 >= 0.3.0"  # test runner (tests only)
 
 task test, "Alle Tests ausfuehren":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims ."   # static check, see tools/nimalyzer.rules
   for f in ["t_feeds", "t_ingest", "t_remote", "t_daemon", "t_switch", "t_nodaemon", "t_db", "t_similarity", "t_cluster", "t_layout", "t_searchwork", "t_scene", "t_eventlog", "t_aging", "t_text", "t_edges", "t_scale", "t_dpi", "t_pointer", "t_quality"]:
     # Lasttest mit Optimierung (Debug-Build waere um Faktor ~20 langsamer)
     let flags = (if f == "t_scale": " -d:danger --app:console" else: "") & " -d:normalRot"

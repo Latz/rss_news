@@ -24,6 +24,7 @@ task build_release, "Release build (optimised for size, stripped)":
   exec "nim c -d:release --opt:speed --passL:-s -o:build/glancenews src/glancenews.nim"
 
 task test, "Run the unit tests of the shared code (../common/tests)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   let paths = "--path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Linux/stdhttp/src --path:../../common/feeddaemonclient/src"
   for t in ["test_core", "test_daemonfeed"]:
     exec "nim c -r -d:ssl --threads:on --mm:orc -d:useMalloc --hints:off " & paths & " -o:build/" & t & " ../common/tests/" & t & ".nim"

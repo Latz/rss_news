@@ -22,6 +22,7 @@ task build_release, "Release build (optimised for size, stripped)":
   exec "nim c -d:release --opt:speed --passL:-s -o:build/signalgrid src/signalgrid.nim"
 
 task test, "Run the unit tests of the shared code (../common/tests)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   exec "nim c -r -d:ssl --threads:on -d:useMalloc --hints:off --path:src --path:../common/src --path:../../common/feedcore/src --path:../../common/Linux/stdhttp/src -o:build/test_ai ../common/tests/test_ai.nim"
 
 task install_user, "Install into ~/.local (program, .desktop file, icon)":

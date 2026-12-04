@@ -23,6 +23,7 @@ task release, "Release build -> ./glancenews-release (optimised, stripped)":
   exec "scripts/build-release.sh"
 
 task test, "Tests without a desktop (the shared ones and the Wayland parts)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   exec "scripts/test.sh"
 
 task install_user, "Install into ~/.local (program, .desktop file, icon)":

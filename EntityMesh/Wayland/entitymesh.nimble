@@ -22,6 +22,7 @@ task release, "Release build -> ./entitymesh-release (optimised, stripped)":
   exec "scripts/build-release.sh"
 
 task test, "Unit tests of the shared code (../common/tests)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   exec "scripts/test.sh"
 
 task install_user, "Install into ~/.local (program, .desktop file, icon)":

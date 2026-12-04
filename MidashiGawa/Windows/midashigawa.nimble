@@ -20,6 +20,7 @@ task debug, "Debug build with console":
   exec "nim c -d:debug --app:console -o:midashigawa-debug.exe src/midashigawa.nim"
 
 task test, "Run the unit and integration test suites (the GUI ones need a Windows desktop session)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   for f in ["test_config", "test_opml", "test_tickerlayout",
             "test_theme", "test_i18n",
             "test_system", "test_ticker", "test_dialogs"]:

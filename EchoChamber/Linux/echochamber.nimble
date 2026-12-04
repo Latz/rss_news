@@ -23,6 +23,7 @@ task build_release, "Release build (optimised for size, stripped)":
   exec "nim c -d:release --opt:speed --passL:-s -o:build/echochamber src/echochamber.nim"
 
 task test, "Run the unit tests of the shared code (../common/tests)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   for t in ["scoring", "cluster", "contrast", "habits", "feedlist", "usage", "store", "aiclient"]:
     exec "nim c -r --hints:off --warnings:off -o:build/test_" & t & " ../common/tests/test_" & t & ".nim"
 

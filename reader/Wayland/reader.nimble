@@ -19,6 +19,7 @@ task release, "Release build -> ./reader-release (optimised, stripped)":
   exec "scripts/build-release.sh"
 
 task test, "Tests without a desktop (Qt parts offscreen)":
+  exec "nim e --hints:off ../../tools/nimalyzer_run.nims src ../common/src"   # static check, see tools/nimalyzer.rules
   exec "scripts/test.sh"
 
 task install_user, "Install into ~/.local (program, .desktop file, icon)":
