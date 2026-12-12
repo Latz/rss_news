@@ -1,6 +1,7 @@
 ## Flat-file persistence next to the executable: feeds.txt (URLs) and articles.tsv.
 ## Line format: ts \t feed \t link \t title \t snippet
 import std/[os, strutils, sets, hashes]
+from feedcore/feedrules import stripUtmSource
 import feedproto   # normalizeDaemonUrl lives with the daemon client
 export feedproto.normalizeDaemonUrl
 from feedbackend import DaemonSetting, dsAuto, dsNever, dsRemote
@@ -91,7 +92,7 @@ proc feedDaemonNever*(): bool =
 proc saveFeeds*(urls: seq[string], never: bool) =
   var text = "# one feed URL per line\n"
   if never: text.add "# feedDaemon=never\n"
-  for url in urls: text.add url & "\n"
+  for url in urls: text.add stripUtmSource(url) & "\n"
   writeFile(appDir() / "feeds.txt", text)
 
 proc parseLine*(line: string, article: var Article): bool =

@@ -80,7 +80,7 @@ proc appDir(name: string, withFeeds: bool): string =
 
 let echoDir = appDir("echochamber", true)
 let newsDir = appDir("newsboard", true)
-let readerDir = appDir("reader", false)
+let feedmatrixDir = appDir("feedmatrix", false)
 
 putEnv("FEEDDAEMON_PIPE", pipe)
 putEnv("FEEDDAEMON_DATA", dataDir)
@@ -184,46 +184,46 @@ try:
   check call(pipe, %*{"action": "unregister", "app_id": "puller"}){"ok"}.getBool(), "unregister the pull app"
 
   # --- feed management at run time
-  check reg("reader", readerDir, false){"feeds"}.getInt() == 0, "register without feeds_file"
-  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "ftp://x/y"}){"ok"}.getBool(), "non-http url rejected"
+  check reg("feedmatrix", feedmatrixDir, false){"feeds"}.getInt() == 0, "register without feeds_file"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "feedmatrix", "url": "ftp://x/y"}){"ok"}.getBool(), "non-http url rejected"
   writeFile(dataDir / "config.json", "{}")
-  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlB}){"ok"}.getBool(), "a loopback feed is refused by default"
-  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "http://192.168.1.5/rss"}){"ok"}.getBool(), "so is a private address"
-  check not call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": "http://[::1]:8080/rss"}){"ok"}.getBool(), "and IPv6 loopback"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "feedmatrix", "url": urlB}){"ok"}.getBool(), "a loopback feed is refused by default"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "feedmatrix", "url": "http://192.168.1.5/rss"}){"ok"}.getBool(), "so is a private address"
+  check not call(pipe, %*{"action": "subscribe", "app_id": "feedmatrix", "url": "http://[::1]:8080/rss"}){"ok"}.getBool(), "and IPv6 loopback"
   writeFile(dataDir / "config.json", PrivateOk)
-  check call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlB, "name": "B"}){"new"}.getBool(), "subscribe"
-  check waitFor("feed B delivered", proc(): bool = scalar(readerDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2),
+  check call(pipe, %*{"action": "subscribe", "app_id": "feedmatrix", "url": urlB, "name": "B"}){"new"}.getBool(), "subscribe"
+  check waitFor("feed B delivered", proc(): bool = scalar(feedmatrixDir / "feeds.db", "SELECT COUNT(*) FROM articles") == 2),
         "subscribing fetches and delivers"
-  check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds"
-  let setFeedsReply = call(pipe, %*{"action": "set_feeds", "app_id": "reader", "feeds": [urlA, {"url": urlB, "name": "B2"}]})
+  check call(pipe, %*{"action": "list_feeds", "app_id": "feedmatrix"})["feeds"].len == 1, "list_feeds"
+  let setFeedsReply = call(pipe, %*{"action": "set_feeds", "app_id": "feedmatrix", "feeds": [urlA, {"url": urlB, "name": "B2"}]})
   check setFeedsReply{"added"}.getInt() == 1 and setFeedsReply{"removed"}.getInt() == 0, "set_feeds diff: " & $setFeedsReply
-  check call(pipe, %*{"action": "unsubscribe", "app_id": "reader", "url": urlB}){"removed"}.getBool(), "unsubscribe"
+  check call(pipe, %*{"action": "unsubscribe", "app_id": "feedmatrix", "url": urlB}){"removed"}.getBool(), "unsubscribe"
   let feedBHits = hits("/b.rss")
-  discard call(pipe, %*{"action": "refresh", "app_id": "reader"})
+  discard call(pipe, %*{"action": "refresh", "app_id": "feedmatrix"})
   sleep(1500)
   check hits("/b.rss") == feedBHits, "an unsubscribed feed is no longer fetched"
-  check call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"].len == 1, "list_feeds after unsubscribe"
-  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"]:
+  check call(pipe, %*{"action": "list_feeds", "app_id": "feedmatrix"})["feeds"].len == 1, "list_feeds after unsubscribe"
+  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "feedmatrix"})["feeds"]:
     if feed.hasKey("http_status"): check feed{"check_interval_seconds"}.getInt() >= 60, "a fetched feed reports its current check interval: " & $feed
 
   # --- without interval_minutes the daemon decides: a new app gets 15, a registered one keeps its own
-  check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir, "interval_minutes": 40}){"interval_minutes"}.getInt() == 40,
+  check call(pipe, %*{"action": "register", "app_id": "feedmatrix", "work_dir": feedmatrixDir, "interval_minutes": 40}){"interval_minutes"}.getInt() == 40,
         "an explicit interval is taken"
-  check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir}){"interval_minutes"}.getInt() == 40,
+  check call(pipe, %*{"action": "register", "app_id": "feedmatrix", "work_dir": feedmatrixDir}){"interval_minutes"}.getInt() == 40,
         "register without interval keeps the app's interval"
-  check call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir, "max_interval_minutes": 360}){"max_interval_minutes"}.getInt() == 360,
+  check call(pipe, %*{"action": "register", "app_id": "feedmatrix", "work_dir": feedmatrixDir, "max_interval_minutes": 360}){"max_interval_minutes"}.getInt() == 360,
         "an explicit maximum backoff interval is taken"
-  check not call(pipe, %*{"action": "register", "app_id": "reader", "work_dir": readerDir, "max_interval_minutes": 99999}){"ok"}.getBool(),
+  check not call(pipe, %*{"action": "register", "app_id": "feedmatrix", "work_dir": feedmatrixDir, "max_interval_minutes": 99999}){"ok"}.getBool(),
         "a maximum above 7 days is refused"
-  check call(pipe, %*{"action": "subscribe", "app_id": "reader", "url": urlA}){"ok"}.getBool(), "subscribe without interval"
-  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"]:
+  check call(pipe, %*{"action": "subscribe", "app_id": "feedmatrix", "url": urlA}){"ok"}.getBool(), "subscribe without interval"
+  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "feedmatrix"})["feeds"]:
     check feed["max_interval_minutes"].getInt() == 360, "a feed without its own maximum follows the app's: " & $feed
-  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "reader"})["feeds"]:
+  for feed in call(pipe, %*{"action": "list_feeds", "app_id": "feedmatrix"})["feeds"]:
     check feed["interval_minutes"].getInt() == 40, "a feed without its own interval follows the app's: " & $feed
 
-  # reader holds the articles of B
-  delivered = app("reader")["delivered_up_to"].getBiggestInt()
-  discard call(pipe, %*{"action": "ack", "app_id": "reader", "up_to_id": delivered})
+  # feedmatrix holds the articles of B
+  delivered = app("feedmatrix")["delivered_up_to"].getBiggestInt()
+  discard call(pipe, %*{"action": "ack", "app_id": "feedmatrix", "up_to_id": delivered})
   # feed B has no subscriber left: its 2 articles are kept for a grace period (a re-subscribing app still gets them)
   check scalar(storeDb, storeRows) == 4 and scalar(storeDb, "SELECT COUNT(*) FROM articles WHERE feed_url LIKE '%/ok.rss'") == 2,
         "acks delete nothing: the articles of both feeds remain in the store"
@@ -249,7 +249,7 @@ try:
     check call(pipe, %*{"action": "get_config"}){"retention_days"}.getInt() == 5, "rejected values change nothing"
 
   # --- push: register with notify:true returns an event that is signalled after a delivery
-  check not reg("reader", readerDir, false).hasKey("notify_event"), "no notify_event unless asked (old clients unchanged)"
+  check not reg("feedmatrix", feedmatrixDir, false).hasKey("notify_event"), "no notify_event unless asked (old clients unchanged)"
   let pushDir = appDir("pusher", false)
   let pusherReply = call(pipe, %*{"action": "register", "app_id": "pusher", "work_dir": pushDir, "interval_minutes": 15, "notify": true})
   check pusherReply{"ok"}.getBool() and pusherReply.hasKey("notify_event"), "register with notify returns notify_event: " & $pusherReply

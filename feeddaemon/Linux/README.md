@@ -70,7 +70,7 @@ looks for a replacement itself, at most once a day per feed:
 3. The daemon records `old → new` in a `feed_moves` table and switches every app's subscription. `set_feeds` /
    `subscribe` with the old URL are mapped to the new one, so a client's old list does not undo the move.
 4. It adds an item "Feed address changed" (old/new URL, GUID `feedmove:<old>`) to the new feed, delivered like any item.
-5. `list_feeds` and the error query report `moved_to`. Clients (reader, …) write the new URL into their own feed list.
+5. `list_feeds` and the error query report `moved_to`. Clients (FeedMatrix, …) write the new URL into their own feed list.
 
 Done once per URL for all apps, which is why it lives in the daemon and not in each client. Apps without the daemon
 (feedcore only) do not get it.

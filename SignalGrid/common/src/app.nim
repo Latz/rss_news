@@ -5,6 +5,7 @@
 import std/[os, strutils, times, tables, sets, algorithm, locks, math, random, sequtils]
 from std/unicode import runeLen, toLower, toUpper
 import feedlink
+from feedcore/feedrules import stripUtmSource
 from feedbackend import FeedMode, DaemonSetting, FeedInfo, fmBuiltin, fmDaemon, dsAuto, dsNever, dsRemote
 from feedsdb import DbArticle
 import types, feedload, http, gfx, analytics, daemonfeed, ai, uitypes, platform
@@ -952,19 +953,20 @@ proc runCmd(line: string) =
     if p.len < 2 or not p[1].startsWith("http"):
       msg = "usage: :add <url> [category] [name...]"
       return
-    if feedByUrl(p[1]) >= 0:
+    let url = stripUtmSource(p[1])
+    if feedByUrl(url) >= 0:
       msg = "feed already present"
       return
     if feeds.len >= 64:
       msg = "feed limit (64) reached"
       return
     let cat = if p.len > 2: p[2].toUpperAscii else: "MISC"
-    let name = if p.len > 3: p[3 .. ^1].join(" ") else: hostOf(p[1])
-    feeds.add Feed(cat: cat, name: name, url: p[1], color: feedColor(name))
+    let name = if p.len > 3: p[3 .. ^1].join(" ") else: hostOf(url)
+    feeds.add Feed(cat: cat, name: name, url: url, color: feedColor(name))
     buildNav()
     saveConfig()
     if linkBuiltinActive() or noNet: enqueue(feeds.high)
-    if not noNet: linkAddFeed(p[1], name)
+    if not noNet: linkAddFeed(url, name)
     msg = "added " & name
   of "del":
     if nav[navSel].kind == nkFeed:

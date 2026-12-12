@@ -57,7 +57,7 @@ suite "desktop":
 
 suite "canvas":
   let icon = currentSourcePath().parentDir.parentDir.parentDir / "Linux" / "de.latz.newsboard.svg"
-  let png = currentSourcePath().parentDir.parentDir.parentDir.parentDir / "reader" / "Wayland" / "de.latz.reader.png"
+  let png = currentSourcePath().parentDir.parentDir.parentDir.parentDir / "FeedMatrix" / "Wayland" / "de.latz.feedmatrix.png"
   test "a picture covers the box, aspect kept":
     let image = decodeImageFile(png, 200, 100)   # square source: 200 wide, cropped to 100 by the caller
     check image.width == 200 and image.height == 200

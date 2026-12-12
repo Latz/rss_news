@@ -34,13 +34,13 @@ Gemeinsamer Helfer: `common\Windows\feeddaemonclient\src\feedpair.nim` (`pairSta
 |---|---|---|
 | alle Glas-Dialoge | `common\Windows\glassui\src\glassui\glassdialog.nim` | neues Feld `ticking*`: der 250-ms-Timer zeichnet auch ohne Eingabe neu |
 | newsboard | `newsboard\Windows\src\newsboard\ui\settingsdialog.nim`, `newsboard\common\src\controller.nim`, `ui\dialogkit.nim` | Knopf im Tab FeedDaemon, `startPairing` / `pollPairing` |
-| reader + reader2 | `reader2\Windows\src\reader2\settingsdlg.nim` (gemeinsamer Dialog), `reader\Windows\src\reader\fetching.nim` (`appId = AppId`) | Knopf im Tab FeedDaemon; reader fragt für `reader`, reader2 für `reader2` an |
+| FeedMatrix + reader2 | `reader2\Windows\src\reader2\settingsdlg.nim` (gemeinsamer Dialog), `FeedMatrix\Windows\src\feedmatrix\fetching.nim` (`appId = AppId`) | Knopf im Tab FeedDaemon; FeedMatrix fragt für `feedmatrix`, reader2 für `reader2` an |
 | mycel | `mycel\Windows\myzel.nim`, `render\uipanel.nim` | Knopf im Einstellungs-Panel (Modus „Extern (HTTP)“), speichert und verbindet nach dem Erlauben sofort |
 | feeddaemonctl (Windows) | `feeddaemon\Windows\src\feeddaemonctl.nim` | Knopf im Dialog „Add daemon…“, fragt einen Monitor-Token (`app_id` `*`) an, poll per `WM_TIMER` |
 
 ## Achtung, fremde Arbeit im Repo
-In `reader\Windows` und `reader2\Windows` liegen nicht committete Änderungen von jemand anderem (Theme/Farben, u. a.
-`reader\Windows\src\reader\theme.nim`). **Nicht committen, nicht zurücksetzen, nicht „aufräumen“.** Falls sie das Bauen
+In `FeedMatrix\Windows` und `reader2\Windows` liegen nicht committete Änderungen von jemand anderem (Theme/Farben, u. a.
+`FeedMatrix\Windows\src\feedmatrix\theme.nim`). **Nicht committen, nicht zurücksetzen, nicht „aufräumen“.** Falls sie das Bauen
 verhindern, melde es, statt sie zu ändern. Vorher `git status` ansehen.
 
 ## Aufgaben
@@ -48,11 +48,11 @@ verhindern, melde es, statt sie zu ändern. Vorher `git status` ansehen.
    - `feeddaemon\Windows`: `nimble build` (feeddaemon.exe + feeddaemonctl.exe)
    - `newsboard\Windows`: `nimble debug` und `nimble test`
    - `reader2\Windows`: `nimble debug` und `nimble test`
-   - `reader\Windows`: `nimble debug` und `nimble test`
+   - `FeedMatrix\Windows`: `nimble debug` und `nimble test`
    - `mycel\Windows`: `nim c -d:debug myzel.nim` und `nimble test`
    Behebe Fehler, die von Commit `d4f96bb` kommen, mit der kleinsten Änderung. Typische Kandidaten: Typen bei
    `GetTickCount64` (int64), Importe (`feedpair`, `glassui/glassdialog`, `std/os` für `getEnv`) und `ticking` in glassdialog.
-2. **Klicktest pro Programm** (newsboard, reader, reader2, mycel, feeddaemonctl):
+2. **Klicktest pro Programm** (newsboard, FeedMatrix, reader2, mycel, feeddaemonctl):
    - Adresse `http://192.168.0.26:8766` eintragen und „Zugang anfragen“ klicken. Der Code erscheint, der Knopf ist gesperrt.
    - Der Dialog zeichnet sich **ohne Mausbewegung** weiter (bei den Glas-Dialogen hängt das an `ticking`), und nach dem
      Erlauben steht nach höchstens ca. 2 s der Token im Feld.

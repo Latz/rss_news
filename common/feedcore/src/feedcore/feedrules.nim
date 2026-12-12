@@ -38,13 +38,26 @@ proc feedNameFromUrl*(url: string): string =
     if result.startsWith(prefix): result = result[prefix.len .. ^1]
   if result.len == 0: result = url
 
+proc stripUtmSource*(url: string): string =
+  ## The URL without its `utm_source=...` query parameter (other parameters and the fragment stay).
+  let hashAt = url.find('#')
+  let fragment = if hashAt >= 0: url[hashAt .. ^1] else: ""
+  let beforeFragment = if hashAt >= 0: url[0 ..< hashAt] else: url
+  let queryAt = beforeFragment.find('?')
+  if queryAt < 0: return url
+  let kept = beforeFragment[queryAt + 1 .. ^1].split('&').filterIt(
+    not (it.toLowerAscii().startsWith("utm_source=") or it.toLowerAscii() == "utm_source"))
+  result = beforeFragment[0 ..< queryAt]
+  if kept.anyIt(it.len > 0): result.add "?" & kept.join("&")
+  result.add fragment
+
 proc cleanFeedRows*(rows: seq[FeedRow]): seq[FeedRow] =
   ## The list to save from the editor's rows: trimmed, only http(s) URLs with a host, no duplicates (same URL ignoring
   ## case and a trailing slash), a missing name filled in from the host. `category` and `enabled` stay as they are.
   var seenKeys: seq[string]
   for row in rows:
     var cleanedRow = row
-    cleanedRow.url = row.url.strip()
+    cleanedRow.url = stripUtmSource(row.url.strip())
     cleanedRow.name = row.name.strip()
     let lowerUrl = cleanedRow.url.toLowerAscii()
     if not (lowerUrl.startsWith("http://") or lowerUrl.startsWith("https://")) or parseUri(cleanedRow.url).hostname.len == 0:

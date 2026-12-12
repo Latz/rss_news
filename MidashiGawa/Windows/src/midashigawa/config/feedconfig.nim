@@ -3,6 +3,7 @@
 ## feed lists (used to decide whether a refetch or just a redisplay is due).
 
 import std/strutils
+from feedcore/feedrules import stripUtmSource
 import ../model
 import ../i18n
 
@@ -59,7 +60,7 @@ proc isFeedUrl*(url: string): bool =
 proc normalizeFeedUrl*(url: string): string =
   ## A bare pasted domain ("example.com/feed") is as valid a paste as a full
   ## URL, so if there's no scheme at all, assume https:// rather than reject it.
-  let trimmed = url.strip()
+  let trimmed = stripUtmSource(url.strip())
   if trimmed.len > 0 and not trimmed.toLowerAscii().startsWith("http://") and
      not trimmed.toLowerAscii().startsWith("https://"):
     "https://" & trimmed

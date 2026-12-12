@@ -14,8 +14,8 @@ type WindowGeometry* = object
   areaX*, areaY*, areaWidth*, areaHeight*: int
 
 var
-  appId* = ""                 ## e.g. "de.latz.reader": the Wayland app id, the D-Bus name and interface
-  objectPath* = ""            ## "/de/latz/reader"
+  appId* = ""                 ## e.g. "de.latz.feedmatrix": the Wayland app id, the D-Bus name and interface
+  objectPath* = ""            ## "/de/latz/feedmatrix"
 
 proc setAppId*(id: string) =
   appId = id

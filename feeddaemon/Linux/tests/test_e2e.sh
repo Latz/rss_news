@@ -41,14 +41,14 @@ rpcm '{"action":"set_config","retention_days":1}' | grep -q 'monitor token'
 [ "$(./feeddaemon token revoke --all)" = "revoked 1 token(s)" ]
 # pairing: without a token only pair_request/pair_poll, the token comes once after `pair allow`
 rpc0() { curl -s -d "$1" http://127.0.0.1:$PORT/rpc; }
-PR=$(rpc0 '{"action":"pair_request","app_id":"reader","client_name":"test"}')
+PR=$(rpc0 '{"action":"pair_request","app_id":"feedmatrix","client_name":"test"}')
 RID=$(echo "$PR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["request_id"])')
 CODE=$(echo "$PR" | python3 -c 'import json,sys;print(json.load(sys.stdin)["code"])')
-[ "$(curl -s -o /dev/null -w '%{http_code}' -d '{"action":"pair_request","app_id":"reader"}' http://127.0.0.1:$PORT/rpc)" = 429 ]
+[ "$(curl -s -o /dev/null -w '%{http_code}' -d '{"action":"pair_request","app_id":"feedmatrix"}' http://127.0.0.1:$PORT/rpc)" = 429 ]
 rpc0 "{\"action\":\"pair_poll\",\"request_id\":\"$RID\"}" | grep -q '"state":"pending"'
-./feeddaemon pair | grep -q "^$CODE  reader from 127.0.0.1 (test)"
+./feeddaemon pair | grep -q "^$CODE  feedmatrix from 127.0.0.1 (test)"
 rpc0 '{"action":"pair_list"}' >/dev/null; [ "$(curl -s -o /dev/null -w '%{http_code}' -d '{"action":"pair_list"}' http://127.0.0.1:$PORT/rpc)" = 401 ]
-[ "$(./feeddaemon pair allow $CODE)" = "allowed: reader" ]
+[ "$(./feeddaemon pair allow $CODE)" = "allowed: feedmatrix" ]
 T3=$(rpc0 "{\"action\":\"pair_poll\",\"request_id\":\"$RID\"}" | python3 -c 'import json,sys;d=json.load(sys.stdin);assert d["state"]=="approved";print(d["token"])')
 curl -sf -H "Authorization: Bearer $T3" -d '{"action":"ping"}' http://127.0.0.1:$PORT/rpc | grep -q '"ok":true'
 rpc0 "{\"action\":\"pair_poll\",\"request_id\":\"$RID\"}" | grep -q 'unknown or expired'

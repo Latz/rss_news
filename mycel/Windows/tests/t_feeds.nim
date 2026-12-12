@@ -6,7 +6,8 @@ suite "Feed-Parsing (Adapter auf feedcore)":
   test "RSS 2.0":
     let feed = parseFeed(readFile("testdata/sample_rss.xml"))
     check feed.title == "Beispiel-Nachrichten"
-    check feed.items.len == 2  # Item ohne Titel wird verworfen
+    check feed.items.len == 3  # Item ohne Titel behaelt feedcore mit Datum/Abrufzeit als Titel
+    check feed.items[2].title.len > 0
     check feed.items[1].title == "Bundestag beschließt Haushalt"
     check feed.items[1].guid == "abc-1"
     check feed.items[1].summary == "Der Bundestag hat den Haushalt beschlossen."

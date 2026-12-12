@@ -48,11 +48,13 @@ startLink(LinkConfig(appId: "linktest", workDir: workDir, intervalMinutes: 0,   
 check waitEvent("first event", 10, proc(event: LinkEvent): bool = event.modeChanged), "first event"
 check last.mode == fmBuiltin and last.status == "Built-in fetching (daemon not found)", "builtin text: " & last.status
 check linkBuiltinActive(), "builtin fetching allowed"
+check not last.noticeIsNews, "the start notice only repeats the status: " & last.notice
 
 var daemon = startDaemon(pipe, root / "data")
 try:
   check waitEvent("switch to daemon", 20, proc(e: LinkEvent): bool = e.modeChanged and e.mode == fmDaemon), "daemon appears"
   check last.notice.contains("found"), "notice: " & last.notice
+  check last.noticeIsNews, "a switch is worth showing next to the status"
   check not linkBuiltinActive(), "builtin fetching stopped"
   check readFile(root / "data" / "registry.json").contains("\"interval_minutes\": 15"), "the daemon chose its default interval"
   var upTo = 0'i64

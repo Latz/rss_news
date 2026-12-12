@@ -1,7 +1,7 @@
 # Newsboard for Wayland
 
 The Linux version of the news board for a Wayland desktop (built and tested on KDE Plasma 6): a frameless, translucent
-Qt 6 window (via [nimqt](https://github.com/jerous86/nimqt), like InfoDrift and reader) with KWin's blur behind it,
+Qt 6 window (via [nimqt](https://github.com/jerous86/nimqt), like InfoDrift and FeedMatrix) with KWin's blur behind it,
 drawn with QPainter; settings windows from Qt widgets. Behaviour, ranking, AI and storage are the shared code in
 `../common`; see `../common/README.md` for what the program does and `../common/Anleitung.md` / `Manual.md` for the
 user guide. Data and translations are where the GTK version (`../Linux`) keeps them (`~/.config/newsboard`), so both
@@ -41,7 +41,7 @@ on demand); KWin and xdg-desktop-portal for the extras below – without them th
 | `src/newsboard/ui/canvas_qt.nim` | the drawing primitives of the board view on QPainter, picture decoding with QImage |
 | `src/newsboard/ui/dialogs_qt.nim`, `advanceddialog_qt.nim`, `messagedialogs_qt.nim` | settings, advanced settings, debug and message windows (twins of the GTK ones) |
 | `src/newsboard/nbglue.h` | the C++ side of the canvas: layers for the tab crossfade, text, pictures |
-| `../../common/Linux/qtwayland/src` | shared with reader and Ambient: `dbus.nim` (sd-bus), `kwinbridge.nim`, `desktop.nim` (portal, taskbar, one instance), `qtwidgets.nim` + `qtkit.h` (widget kit with the API of the GTK version's `gtkwidgets.nim`, thread-safe events, tray, blur, menu) |
+| `../../common/Linux/qtwayland/src` | shared with FeedMatrix and Ambient: `dbus.nim` (sd-bus), `kwinbridge.nim`, `desktop.nim` (portal, taskbar, one instance), `qtwidgets.nim` + `qtkit.h` (widget kit with the API of the GTK version's `gtkwidgets.nim`, thread-safe events, tray, blur, menu) |
 
 The only change to the shared code is `platform.accentHook` (the desktop's accent colour for the automatic theme; nil
 on Windows and in the GTK version).

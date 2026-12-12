@@ -13,7 +13,7 @@ putEnv("FEEDDAEMON_DATA", dir)
 
 suite "registry":
   test "a failed write raises and keeps the old registry.json":
-    registerApp("reader", 15)
+    registerApp("feedmatrix", 15)
     let before = readFile(dir / "registry.json")
     var traps: seq[string]   # the next temp names of writeFileAtomic; every write to /dev/full fails with ENOSPC
     for n in 1 .. 9:

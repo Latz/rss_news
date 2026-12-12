@@ -392,7 +392,7 @@ proc main() =
         daemonInfo = event.info
         if applyInfo(cfg.feeds, event.info): saveConfig(cfg)
       if event.modeChanged:
-        if event.notice.len > 0: showNotice(gState, localizeFeedText(event.notice) & "\r\n" & localizeFeedText(event.status))   # short, non-modal
+        if event.notice.len > 0: showNotice(gState, (if event.noticeIsNews: localizeFeedText(event.notice) & "\r\n" else: "") & localizeFeedText(event.status))   # short, non-modal
         if event.mode == fmBuiltin: doRefresh(bypassSchedule = true)   # the own fetching takes over now
         else: linkRequestInfo()
       if event.newData or (event.modeChanged and event.mode == fmDaemon):

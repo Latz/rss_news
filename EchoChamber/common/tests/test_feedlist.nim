@@ -13,6 +13,9 @@ suite "feed list rules":
   test "a duplicate differs only by case or trailing slash":
     check cleanFeeds(@[f("https://a.org/x", "a"), f("https://A.org/x/", "b")]).len == 1
     check cleanFeeds(@[f("https://a.org/x", "a"), f("https://a.org/y", "b")]).len == 2
+  test "utm_source is dropped":
+    check cleanFeeds(@[f("https://a.org/x?utm_source=z", "a")])[0].url == "https://a.org/x"
+    check cleanFeeds(@[f("https://a.org/x", "a"), f("https://a.org/x?utm_source=z", "b")]).len == 1
   test "check messages":
     check feedCheckMessage("OK") == ""
     check feedCheckMessage("404 Not Found") == "Not found (404)."

@@ -450,7 +450,7 @@ proc onFeedLink() =
       daemonInfo = event.info
       updateFeedHealth()
     if event.modeChanged:
-      if event.notice.len > 0: publishFeedState(localizeFeedText(event.notice & " – " & event.status))   # shown once, the next update replaces it
+      if event.noticeIsNews: publishFeedState(localizeFeedText(event.notice & " – " & event.status))   # shown once, the next update replaces it
       if event.mode == fmBuiltin: doRefresh(manual = true)   # the own fetching takes over now
       else: linkRequestInfo()
     let catchUp = not daemonCaughtUp and event.mode == fmDaemon and not settings.daemonRemote

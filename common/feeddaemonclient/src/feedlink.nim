@@ -3,7 +3,7 @@
 ## events); every pipe call, including the daemon probe at start, happens here. Programs whose own fetching
 ## lives on the UI thread (a timer calling feedcore) ask `linkBuiltinActive()` before each own fetch.
 ## One link per process (the channels are globals).
-import std/atomics
+import std/[atomics, strutils]
 when defined(windows): import winim/lean
 else:
   import std/monotimes, std/times
@@ -46,6 +46,10 @@ type
     url, name: string
     feeds: seq[FeedEntry]
     upTo: int64   # ckAck; for ckLog the number of the last log line already shown
+
+proc noticeIsNews*(event: LinkEvent): bool =
+  ## False without a notice, or when the status line already begins with it (so showing both would say it twice).
+  event.notice.len > 0 and not event.status.startsWith(event.notice)
 
 var
   events: Channel[LinkEvent]

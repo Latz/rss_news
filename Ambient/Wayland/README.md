@@ -1,7 +1,7 @@
 # GlanceNews for Wayland
 
 The Linux version of the ambient one-headline widget for a Wayland desktop (built and tested on KDE Plasma 6): a
-frameless, translucent Qt 6 window (via [nimqt](https://github.com/jerous86/nimqt), like reader and newsboard) with
+frameless, translucent Qt 6 window (via [nimqt](https://github.com/jerous86/nimqt), like FeedMatrix and newsboard) with
 KWin's blur behind it. Headlines, rotation, clusters, feeds and the daemon link are the shared code in `../common`;
 what it shows and does is described in `../Linux/README.md`. Data: `~/.config/glancenews` (`feeds.txt`,
 `glancenews.conf`, `glancenews.state`, `glancenews.seen`), the same as the GTK version – use one of them at a time.
@@ -40,4 +40,4 @@ Qt window that the compositor places.
 | `src/ambglue.h` | QPainter drawing: rounded tint and cards, text with a line limit and "…", the widget's shape (input + blur) |
 | `src/settingsdlg.nim` | the settings window (Qt twin of `../Linux/src/settingsdlg.nim`) |
 | `src/appdir.nim` | `$XDG_CONFIG_HOME/glancenews` |
-| `../../common/Linux/qtwayland/src` | shared with reader and newsboard: `dbus.nim`, `kwinbridge.nim` (place, work area, keepAbove, tool window), `desktop.nim` (portal, one instance), `qtwidgets.nim` + `qtkit.h` (widget kit, events, menu, blur) |
+| `../../common/Linux/qtwayland/src` | shared with FeedMatrix and newsboard: `dbus.nim`, `kwinbridge.nim` (place, work area, keepAbove, tool window), `desktop.nim` (portal, one instance), `qtwidgets.nim` + `qtkit.h` (widget kit, events, menu, blur) |

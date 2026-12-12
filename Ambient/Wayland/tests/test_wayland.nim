@@ -32,7 +32,7 @@ suite "flip with KWin's work area":
     check not flipsUp(24, H1, H0, area.areaY, area.areaY + area.areaHeight)
   test "near the bottom: expands upwards":
     check flipsUp(1000, H1, H0, area.areaY, area.areaY + area.areaHeight)
-  test "an answer without the work area (reader, newsboard) stays valid":
+  test "an answer without the work area (FeedMatrix, newsboard) stays valid":
     let plain = parseGeometry("10:20:300:200").get
     check not plain.areaKnown and plain.x == 10
 

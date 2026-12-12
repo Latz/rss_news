@@ -113,7 +113,7 @@ proc activationArgs*(token: string, args: seq[string]): seq[string] =
     inc i
 
 proc opmlFiles*(args: seq[string]): seq[string] =
-  ## The OPML files named on a command line: after --import-opml, or on their own (Exec=reader %f).
+  ## The OPML files named on a command line: after --import-opml, or on their own (Exec=feedmatrix %f).
   var i = 0
   while i < args.len:
     if args[i] == "--import-opml" and i + 1 < args.len:

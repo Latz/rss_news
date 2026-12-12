@@ -147,7 +147,7 @@ export function runCmd(s: Store, e: Engine, line: string): void {
     case 'r': case 'refresh': e.refreshAll(); break;
     case 'add': {
       if (p.length < 2 || !p[1]!.startsWith('http')) { s.msg = 'usage: :add <url> [category] [name...]'; return; }
-      const url = p[1]!;
+      const url = p[1]!.replace(/([?&])utm_source(=[^&#]*)?(&|(?=#)|$)/i, (_m, sep, _v, tail) => (tail === '&' ? sep : '')).replace(/[?&]$/, '');
       if (s.feeds.some((f) => f.url === url)) { s.msg = 'feed already present'; return; }
       if (s.feeds.length >= MAX_FEEDS) { s.msg = `feed limit (${MAX_FEEDS}) reached`; return; }
       const name = p.length > 3 ? p.slice(3).join(' ') : hostOf(url);

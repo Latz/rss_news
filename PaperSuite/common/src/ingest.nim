@@ -276,7 +276,8 @@ type Feed* = object
 
 proc initFeeds*(db: Db) = db.execScript(FeedsSchema)
 
-proc addFeed*(db: Db, url, name: string): int64 =
+proc addFeed*(db: Db, rawUrl, name: string): int64 =
+  let url = stripUtmSource(rawUrl)
   db.exec("INSERT OR IGNORE INTO feeds (url, name) VALUES (?, ?)", url, name)
   db.exec("UPDATE feeds SET name = ? WHERE url = ? AND name = ''", name, url)
   db.scalarInt("SELECT id FROM feeds WHERE url = ?", url)

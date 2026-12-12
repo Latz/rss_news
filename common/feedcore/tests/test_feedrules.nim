@@ -14,6 +14,16 @@ suite "cleanFeedRows":
     check c[0].url == "https://www.example.com/rss/" and c[0].name == "example.com" and c[0].enabled
     check c[1].name == "Site" and c[1].category == "News" and not c[1].enabled
 
+suite "stripUtmSource":
+  test "drops only utm_source":
+    check stripUtmSource("https://a.org/f?utm_source=x") == "https://a.org/f"
+    check stripUtmSource("https://a.org/f?a=1&utm_source=x") == "https://a.org/f?a=1"
+    check stripUtmSource("https://a.org/f?utm_source=x&a=1#h") == "https://a.org/f?a=1#h"
+    check stripUtmSource("https://a.org/f?utm_medium=x") == "https://a.org/f?utm_medium=x"
+    check stripUtmSource("https://a.org/f") == "https://a.org/f"
+  test "cleanFeedRows treats the utm variant as a duplicate":
+    check cleanFeedRows(@[FeedRow(url: "https://a.org/f"), FeedRow(url: "https://a.org/f?utm_source=x")]).len == 1
+
 suite "per-feed options":
   test "cleanFeedRows carries refreshMinutes and weight through":
     let c = cleanFeedRows(@[FeedRow(url: "http://a.org/x", enabled: true, refreshMinutes: 30, weight: -2)])

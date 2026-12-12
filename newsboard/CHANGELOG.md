@@ -3,6 +3,9 @@
 Newsboard, newest first. Built from the git history (`git log -- newsboard`); the hash is the commit. Pure refactors and
 test-only commits are summarised in one line per period.
 
+## 2026-12-05
+- Status line no longer shows the built-in fetching message twice when the feed daemon is not usable at start.
+
 ## 2026-10-28
 - **Tray button** between the settings and close icons minimizes the window to the notification area; left click restores it, right click offers Open / Quit (Windows). `5433071`
 

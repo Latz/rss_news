@@ -107,6 +107,8 @@ proc main() =
   windowClass.lpfnWndProc = wndProc
   windowClass.hInstance = inst
   windowClass.hCursor = LoadCursor(0, IDC_ARROW)
+  windowClass.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1))
+  windowClass.hIconSm = windowClass.hIcon
   windowClass.hbrBackground = CreateSolidBrush(RGB(13, 14, 17))
   windowClass.lpszClassName = L"SignalGridWnd"
   RegisterClassEx(addr windowClass)

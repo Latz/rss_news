@@ -1,4 +1,5 @@
 import std/[os, strutils]
+from feedcore/feedrules import stripUtmSource
 import types, appdir
 export appdir   ## appDir(): the platform's folder for feeds.txt, the state file and feeds.db
 
@@ -24,9 +25,9 @@ proc parseFeedLines*(text: string): seq[FeedSource] =
     if line.len == 0 or line[0] == '#': continue
     let bar = line.find('|')
     if bar > 0:
-      result.add FeedSource(name: line[0 ..< bar].strip, url: line[bar + 1 .. ^1].strip)
+      result.add FeedSource(name: line[0 ..< bar].strip, url: stripUtmSource(line[bar + 1 .. ^1].strip))
     elif line.startsWith("http"):
-      result.add FeedSource(name: hostOf(line), url: line)
+      result.add FeedSource(name: hostOf(line), url: stripUtmSource(line))
 
 proc loadFeeds*(): seq[FeedSource] =
   let path = appDir() / "feeds.txt"

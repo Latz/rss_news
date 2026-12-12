@@ -1,5 +1,5 @@
 ## A small session-bus client on systemd's sd-bus (libsystemd.so.0, loaded at run time: no headers or -dev package
-## needed). reader uses it for its own name and object (single instance, KWin's answers), the xdg-desktop-portal
+## needed). FeedMatrix uses it for its own name and object (single instance, KWin's answers), the xdg-desktop-portal
 ## settings (light / dark, accent colour), the taskbar entry (com.canonical.Unity.LauncherEntry) and KWin scripting.
 ## Everything runs on the UI thread: the connection's fd is watched by Qt, `busProcess` dispatches what arrived.
 ## Incoming calls and signals are only recorded by the C callbacks and handed out by `busTake`, so no handler ever

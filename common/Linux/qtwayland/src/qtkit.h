@@ -1,4 +1,4 @@
-// The Qt side shared by the Wayland programs (reader, newsboard, Ambient) that is easier in C++ than through nimqt:
+// The Qt side shared by the Wayland programs (FeedMatrix, newsboard, Ambient) that is easier in C++ than through nimqt:
 // events from worker threads (QCoreApplication::postEvent is thread safe), a file-descriptor watch (the D-Bus
 // connection), the window surface (KWin's blur, compositor-driven move / resize, activation), a context menu, the
 // system tray and a small widget kit whose signals call Nim closures by index (lambdas, so no moc is needed).

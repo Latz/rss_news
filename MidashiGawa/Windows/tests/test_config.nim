@@ -391,6 +391,8 @@ suite "config: feed helpers":
     check normalizeFeedUrl("  example.com/rss  ") == "https://example.com/rss"
     check normalizeFeedUrl("http://a.example/rss") == "http://a.example/rss"
     check normalizeFeedUrl("HTTPS://a.example/rss") == "HTTPS://a.example/rss"
+    check normalizeFeedUrl("https://a.example/rss?utm_source=x") == "https://a.example/rss"
+    check normalizeFeedUrl("https://a.example/rss?a=1&utm_source=x") == "https://a.example/rss?a=1"
     check normalizeFeedUrl("") == ""
     check normalizeFeedUrl("   ") == ""
 

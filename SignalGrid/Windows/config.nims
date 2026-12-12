@@ -9,3 +9,6 @@ switch("path", "../common/src")
 switch("path", "src")
 switch("path", "../../common/feedcore/src")
 switch("path", "../../common/Windows/winhttp/src")
+# embed the program icon (signalgrid.rc -> signalgrid.res) into the app only, not the test builds
+if projectName() == "signalgrid":
+  switch("passL", "signalgrid.res")

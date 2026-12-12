@@ -7,6 +7,7 @@ import std/[atomics, monotimes, os, sets, strformat, strutils, tables, times]
 import aging, config, db, feeds, graph, ingest, layout, log, queues, feedremote
 import feedlink, feedadapter
 import feedcore/[fetcher, statestore]
+from feedcore/feedrules import stripUtmSource
 import feedbackend except FeedInfo
 
 type
@@ -245,7 +246,7 @@ proc pollerMain(ctx: PollerCtx) {.thread.} =
             cmd.articleId, nowUnix(), $cmd.seconds)
           snapshotDirty = true
         of pcAddFeed:
-          let url = cmd.url.strip()
+          let url = stripUtmSource(cmd.url.strip())
           if not (url.startsWith("http://") or url.startsWith("https://")) or
               url.len < 12:
             ctx.reportError "Ungueltige Feed-URL (http:// oder https://): " & url

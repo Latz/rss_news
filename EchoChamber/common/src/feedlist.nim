@@ -1,6 +1,7 @@
 ## Rules for the feed list of the settings window (ported from newsboard's dialogkit.nim): what may be saved, and what to tell
 ## the reader about a feed that could not be added.
 import std/[strutils, uri, sequtils]
+from feedcore/feedrules import stripUtmSource
 import ./config
 
 proc feedNameFromUrl*(url: string): string =
@@ -16,7 +17,7 @@ proc cleanFeeds*(rows: seq[FeedCfg]): seq[FeedCfg] =
   var seen: seq[string]
   for row in rows:
     var feed = row
-    feed.url = row.url.strip()
+    feed.url = stripUtmSource(row.url.strip())
     feed.name = row.name.strip()
     let lower = feed.url.toLowerAscii()
     if not (lower.startsWith("http://") or lower.startsWith("https://")) or parseUri(feed.url).hostname.len == 0:

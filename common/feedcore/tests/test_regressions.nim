@@ -335,7 +335,7 @@ suite "JSON Feed":
   test "external_url, content_text, image and fractional seconds are handled":
     let item = parseFeed(jsonFeed).items[0]
     check item.link == "https://other.example/post"
-    check item.title == ""
+    check item.title == "2026-10-07 10:00"   # untitled: its date stands in (feedbody.withPublishedTime)
     check item.summary == "Nur Text ohne Titel"
     check item.imageUrl == "https://x/lead.png"
     check item.publishedTime.toUnix() == 1791367200

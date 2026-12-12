@@ -2,6 +2,7 @@
 ## settings.json, feedstate.json, feeds.db (the Windows daemon's delivery), layout.bin}. ENTITYMESH_DATA moves the whole
 ## folder (tests, a second profile), ENTITYMESH_DB only the database.
 import std/[json, os, strutils]
+from feedcore/feedrules import stripUtmSource
 import feedproto   # normalizeDaemonUrl lives with the daemon client
 export feedproto.normalizeDaemonUrl
 import entitymesh/secret          # per platform (Windows/src, Linux/src)
@@ -71,7 +72,7 @@ proc parseFeeds(path: string): seq[FeedCfg] =
 
 proc saveFeeds*(feeds: seq[FeedCfg]) =
   var arr = newJArray()
-  for feed in feeds: arr.add %*{"url": feed.url, "name": feed.name, "enabled": feed.enabled}
+  for feed in feeds: arr.add %*{"url": stripUtmSource(feed.url), "name": feed.name, "enabled": feed.enabled}
   try: writeFileAtomic(dataFile("feeds.json"), (%*{"feeds": arr}).pretty)
   except CatchableError: discard
 
