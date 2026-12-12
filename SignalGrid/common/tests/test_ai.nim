@@ -320,4 +320,17 @@ block crossLanguage:
   doAssert stories2[0].cover == 2 and stories2[1].cover == 2          # the language-neutral keywords meet
   doAssert related(stories2, 0).len == 1
 
+block duplicates:
+  var list = @[story(1, "Haushalt  beschlossen", 900), story(2, "haushalt beschlossen", 800, feed = 1),
+               story(3, "Anderes", 700), story(4, "Folge", 600), story(5, "Anderes", 700 - 49 * 3600)]
+  list[3].lead = 3                                              # folded by the AI
+  var view = @[0'i32, 1, 2, 3, 4]
+  foldDuplicates(list, view, false)
+  doAssert view == @[0'i32, 2, 4]                               # same title / AI fold gone, the recurring one stays
+  list[0].read = true
+  view = @[1'i32, 2]
+  foldDuplicates(list, view, true)
+  doAssert view == @[2'i32]                                     # the unread copy of a read story stays hidden
+  doAssert sameStory(list[2], list[3]) and not sameStory(list[2], list[4])
+
 echo "test_ai: all passed"

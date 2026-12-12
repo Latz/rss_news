@@ -479,12 +479,19 @@ proc rebuildView(keep: uint64 = 0) =
       let coverA = stories[left].cover.int
       let coverB = stories[right].cover.int
       if coverA != coverB: cmp(coverB, coverA) else: cmp(stories[right].t, stories[left].t))
+  foldDuplicates(stories, view, unreadOnly)
   selPos = 0
   if keep != 0:
-    for i, v in view:
-      if stories[v].id == keep:
-        selPos = i
+    var kept = -1                                  # the selected story, even when a copy of it now stands in its row
+    for i in 0 ..< stories.len:
+      if stories[i].id == keep:
+        kept = i
         break
+    if kept >= 0:
+      for i, v in view:
+        if sameStory(stories[v], stories[kept]):
+          selPos = i
+          break
   topPos = min(topPos, max(0, view.len - 1))
 
 proc sortName(c: SortCol): string =

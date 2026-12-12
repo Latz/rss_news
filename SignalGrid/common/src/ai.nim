@@ -503,6 +503,42 @@ proc applyRatings*(stories: var seq[Story], indices: seq[int], outcome: AiOutcom
   for slot, idx in indices:
     if idx >= 0 and not rated[slot]: inc stories[idx].aiTries
 
+# ---------------------------------------------------------------- duplicates
+const SameTitleSecs = 48 * 3600   ## further apart, an equal headline is a recurring column, not the same report
+
+proc titleKey(title: string): string =
+  for word in unicode.toLower(title).splitWhitespace():
+    if result.len > 0: result.add ' '
+    result.add word
+
+proc sameStory*(a, b: Story): bool =
+  ## Folded together by the AI, or the same headline.
+  (if a.lead != 0: a.lead else: a.id) == (if b.lead != 0: b.lead else: b.id) or
+    (abs(a.t - b.t) <= SameTitleSecs and titleKey(a.title) == titleKey(b.title))
+
+proc foldDuplicates*(stories: seq[Story], view: var seq[int32], hideRead: bool) =
+  ## One row per story: the first in view order stays. With `hideRead` a read (unstarred) story also
+  ## swallows its unread copies. Nothing is changed in `stories`.
+  var groups = initHashSet[uint64]()
+  var titles = initTable[string, seq[int64]]()
+  template group(s: Story): uint64 = (if s.lead != 0: s.lead else: s.id)
+  template seenAlready(s: Story, key: string): bool =
+    group(s) in groups or titles.getOrDefault(key).anyIt(abs(it - s.t) <= SameTitleSecs)
+  template remember(s: Story, key: string) =
+    groups.incl group(s)
+    titles.mgetOrPut(key, @[]).add s.t
+  if hideRead:
+    for s in stories:
+      if s.read and not s.star: remember(s, titleKey(s.title))
+  var n = 0
+  for v in view:
+    let key = titleKey(stories[v].title)
+    if seenAlready(stories[v], key): continue
+    remember(stories[v], key)
+    view[n] = v
+    inc n
+  view.setLen n
+
 proc endpointUrl*(config: AiCfg): string =
   ## The request URL: the base URL plus /chat/completions (openai style) or /messages (anthropic style);
   ## a base URL that already ends with that path is used as it is.
