@@ -257,6 +257,15 @@ suite "several articles":
     check "Intro" in t
     check Para.strip() in t
 
+  test "share links, an audio player and the date divider go (blog.google); the root keeps itself":
+    let t = plainText(extractText("<body><article><h1>Title</h1><p>Dec 03</p><span class=\"hero-meta-divider\">|</span>" &
+                                  "<div class=\"uni-social-share\"><a href=\"https://x.com/s\">x.com</a><a href=\"mailto:a@b\">Mail</a></div>" &
+                                  "<hr><div class=\"audio-player-tts\"><audio><p>Your browser does not support the audio element.</p></audio>" &
+                                  "<span>Listen to article</span></div><hr><p>" & Para & Para & "</p></article></body>", ""))
+    for gone in ["x.com", "Mail", "|", "audio", "Listen"]: check gone notin t
+    check t.count(Rule) == 1 and Para.strip() in t
+    check Para.strip() in plainText(extractText("<body><div class=\"comment-body markdown-body\"><p>" & Para & Para & Para & "</p></div></body>", ""))
+
 suite "preferPage":
   test "longer page wins; a flat feed text yields to a nearly as long page, one with paragraphs does not":
     check preferPage("short", "a longer page text")

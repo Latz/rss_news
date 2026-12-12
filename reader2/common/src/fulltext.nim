@@ -9,7 +9,7 @@ const
   ImageMarker* = "\x1Eimg:"   ## starts a paragraph of extractText that stands for a picture (its address follows)
   MinChars* = 200   # less than this is a teaser or a JavaScript page: the feed text is shown instead
   Dropped = ["script", "style", "noscript", "template", "svg", "nav", "header", "footer", "aside", "form", "button",
-             "figure", "select", "iframe"]
+             "figure", "select", "iframe", "audio", "video"]
   BlockTags = ["p", "div", "li", "br", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "pre", "tr", "section", "ul", "ol", "hr"]
   Bullet* = "• "        ## starts a paragraph that is an item of an unordered list (an ordered one starts with "1. ")
   QuoteMark* = "> "     ## starts a paragraph inside a <blockquote>
@@ -395,7 +395,7 @@ proc trackStructure(st: var PartState, tag: string, closing: bool) =
     else: st.itemMark = ""   # an item without text: its mark does not go to the next paragraph
   of "blockquote": st.quotes = max(0, st.quotes + (if closing: -1 else: 1))
   of "hr":
-    if st.paragraphs.len > 0: st.paragraphs.add Rule
+    if st.paragraphs.len > 0 and st.paragraphs[^1] != Rule: st.paragraphs.add Rule   # two in a row (the text between was dropped) are one
   else: discard
 
 proc takePre(st: var PartState, part, lower: string, at: int): int =
@@ -416,11 +416,55 @@ proc takePre(st: var PartState, part, lower: string, at: int): int =
   st.blockOpen = ""
   stop
 
+const
+  ImageNoise = ["script", "noscript", "template", "nav", "aside", "footer", "form", "iframe"]
+  NoiseWords = ["author", "authors", "bio", "avatar", "byline", "related", "share", "sharing", "social", "comment",
+                "comments", "newsletter", "promo", "recommended", "teaser", "teasers", "ad", "ads", "advert", "sponsored",
+                "audio", "player", "divider"]   # a blog's audio player and the "|" between its date and share links
+  NoiseBlocks = ["div", "section", "ul", "ol", "header", "figure", "span"]
+
+proc isNoise(value: string): bool =
+  ## A class or id that names a side part: "author-mini-bio", "ad-wrapper", "related_stories" (whole words only,
+  ## so "header" or "loading" do not count).
+  for token in value.toLowerAscii().splitWhitespace():
+    for word in token.split({'-', '_'}):
+      if word in NoiseWords: return true
+
+proc dropNoise(html, lower: var string) =
+  ## Removes the article's side parts: navigation, asides, footers, forms, and blocks whose class / id names an author
+  ## box, sharing, related stories, comments, newsletters or ads.
+  for name in ImageNoise:
+    var at = 0
+    while true:
+      let start = tagStart(lower, name, at)
+      if start < 0: break
+      let stop = elementEnd(lower, name, start)
+      html.delete(start ..< stop); lower.delete(start ..< stop)
+      at = start
+  var at = 0
+  while true:
+    at = lower.find('<', at)
+    if at < 0: return
+    var nameEnd = at + 1
+    while nameEnd < lower.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+    let name = lower[at + 1 ..< nameEnd]
+    if name in NoiseBlocks:
+      let gt = lower.find('>', at)
+      if gt < 0: return
+      let tag = html[at .. gt]
+      let lowerTag = lower[at .. gt]
+      if at > 0 and (isNoise(attrValue(tag, lowerTag, "class")) or isNoise(attrValue(tag, lowerTag, "id"))):
+        let stop = elementEnd(lower, name, at)
+        html.delete(at ..< stop); lower.delete(at ..< stop)
+        continue
+    at = nameEnd
+
 proc extractPart(part, lower: var string, pageUrl: string, images: seq[string], links: var seq[string]): string =
   ## Paragraphs of one page part; "" when less than MinChars are found. `links`: the absolute address ("" = unusable)
   ## of each LinkOn of the paragraphs, in order; untouched when "" is returned.
   keepFigureImages(part, lower)
   dropElements(part, lower)
+  dropNoise(part, lower)   # the root keeps itself: GitHub's "comment-body markdown-body"
   # cut into blocks at every block-level tag, then keep the blocks that are text rather than link lists
   var st = PartState()
   var at = 0
@@ -516,48 +560,6 @@ proc extractText*(body, contentType: string, pageUrl = "", images: seq[string] =
   ## extractText without the links.
   var links: seq[string]
   extractText(body, contentType, pageUrl, images, links)
-
-const
-  ImageNoise = ["script", "noscript", "template", "nav", "aside", "footer", "form", "iframe"]
-  NoiseWords = ["author", "authors", "bio", "avatar", "byline", "related", "share", "sharing", "social", "comment",
-                "comments", "newsletter", "promo", "recommended", "teaser", "teasers", "ad", "ads", "advert", "sponsored"]
-  NoiseBlocks = ["div", "section", "ul", "ol", "header", "figure"]
-
-proc isNoise(value: string): bool =
-  ## A class or id that names a side part: "author-mini-bio", "ad-wrapper", "related_stories" (whole words only,
-  ## so "header" or "loading" do not count).
-  for token in value.toLowerAscii().splitWhitespace():
-    for word in token.split({'-', '_'}):
-      if word in NoiseWords: return true
-
-proc dropNoise(html, lower: var string) =
-  ## Removes the article's side parts: navigation, asides, footers, forms, and blocks whose class / id names an author
-  ## box, sharing, related stories, comments, newsletters or ads.
-  for name in ImageNoise:
-    var at = 0
-    while true:
-      let start = tagStart(lower, name, at)
-      if start < 0: break
-      let stop = elementEnd(lower, name, start)
-      html.delete(start ..< stop); lower.delete(start ..< stop)
-      at = start
-  var at = 0
-  while true:
-    at = lower.find('<', at)
-    if at < 0: return
-    var nameEnd = at + 1
-    while nameEnd < lower.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
-    let name = lower[at + 1 ..< nameEnd]
-    if name in NoiseBlocks:
-      let gt = lower.find('>', at)
-      if gt < 0: return
-      let tag = html[at .. gt]
-      let lowerTag = lower[at .. gt]
-      if isNoise(attrValue(tag, lowerTag, "class")) or isNoise(attrValue(tag, lowerTag, "id")):
-        let stop = elementEnd(lower, name, at)
-        html.delete(at ..< stop); lower.delete(at ..< stop)
-        continue
-    at = nameEnd
 
 proc pageImages*(body, pageUrl: string): seq[string] =
   ## The pictures of the article itself: the `<img>` of `<article>` (else `<main>`) without its side parts (author box,

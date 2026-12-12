@@ -23,14 +23,14 @@ suite "settings":
     writeFile(dir / "settings.txt", "showImages=0\n")
     var look = loadLook(dir)
     check not look.showImages and look.pageText and look.layout == lyColumns and look.fonts == [NormalFont, NormalFont, NormalFont]
-    look = LookSettings(showImages: true, pageText: false, layout: lyMagazine, lineSpacing: 160,
+    look = LookSettings(showImages: true, pageText: false, layout: lyMagazine, lineSpacing: 160, density: 1,
                         fonts: [ColumnFont(font: "Verdana", size: 14), ColumnFont(font: "Calibri", size: 18),
                                 ColumnFont(font: "Georgia", size: 20)])
     saveLook(dir, look)
     check loadLook(dir) == look
     check readSettings(dir)["storiesFont"] == "Calibri" and readSettings(dir)["readingSize"] == "20"
     writeFile(dir / "settings.txt", "layout=cards\nreadingFont=Comic\nreadingSize=x\nsourcesSize=99\nlineSpacing=900\n")
-    check loadLook(dir) == LookSettings(showImages: true, pageText: true, layout: lyColumns, lineSpacing: LineSpacings.b,
+    check loadLook(dir) == LookSettings(showImages: true, pageText: true, layout: lyColumns, lineSpacing: LineSpacings.b, density: 1,   # not saved, stays the default
                                         fonts: [ColumnFont(font: "Segoe UI", size: FontSizes.b), NormalFont, NormalFont])
     check fontFile("Georgia").endsWith("georgia.ttf") and fontFile("nope").endsWith("segoeui.ttf")
     check "Segoe UI" in availableFonts()

@@ -1,0 +1,25 @@
+﻿FeedMatrix 0.1.0 - dichter, tastaturgesteuerter RSS/Atom-Reader für Windows
+
+Voraussetzung: Windows 10 (ab Version 1809) oder Windows 11, 64 Bit.
+
+Start
+  Das ZIP in einen eigenen Ordner entpacken und feedmatrix.exe starten. Keine Installation.
+  Das Programm ist nicht signiert. Meldet SmartScreen "Der Computer wurde geschützt":
+  "Weitere Informationen", dann "Trotzdem ausführen".
+
+Erste Schritte
+  :add <Adresse>            Feed oder Website abonnieren
+  :import <Datei.opml>      Abos aus einem anderen Reader übernehmen
+  ?                         alle Tasten
+  :help                     alle Befehle
+  ,                         Einstellungen
+  F11                       Mausmodus
+
+Daten
+  Alles liegt in %APPDATA%\feedmatrix. Zum Entfernen den Programmordner und diesen Ordner löschen.
+  Falls "Start with Windows" eingeschaltet ist: vorher in den Einstellungen ausschalten.
+
+Der "FeedDaemon" in den Einstellungen ist ein separates, optionales Programm. Ohne ihn holt
+FeedMatrix die Feeds selbst.
+
+Lizenz: MIT (LICENSE), Fremdanteile: THIRD-PARTY.txt

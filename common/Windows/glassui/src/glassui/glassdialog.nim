@@ -19,8 +19,9 @@ const
   ResizeBorder = 6'i32           # resizable dialogs: this many pixels at each edge drag the size
   FramesAfterInput = 4           # ImGui needs a few frames to settle (hover, popups opening)
   CaretTimerMs = 250
-  FontPath = r"C:\Windows\Fonts\segoeui.ttf"
   ClassName = "GlassUiDialog"
+
+var glassFontPath* = r"C:\Windows\Fonts\segoeui.ttf"   ## the dialogs' font file; a program may point it at its own font
 
 type
   GlassDialog* = ref object
@@ -95,7 +96,7 @@ proc renderFrame(dialog: GlassDialog) =
     if not initGpu(dialog.gpu, dialog.hwnd, dialog.width, dialog.height, colors):
       dialog.closing = true; return
     dialog.bridge = createBridge(cast[pointer](dialog.hwnd), cast[pointer](d3dDeviceOf(dialog.gpu)),
-                                 cast[pointer](swapChainOf(dialog.gpu)), FontPath, 17 * dialog.fontScale, 14.5 * dialog.fontScale)
+                                 cast[pointer](swapChainOf(dialog.gpu)), glassFontPath, 17 * dialog.fontScale, 14.5 * dialog.fontScale)
     if cast[pointer](dialog.bridge) == nil:
       releaseGpu(dialog.gpu); dialog.closing = true; return
     dialog.bridge.setNavKeyboard(glassKeyboardNav)

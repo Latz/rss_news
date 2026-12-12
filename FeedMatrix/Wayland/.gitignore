@@ -1,0 +1,5 @@
+# binaries built on Linux (no extension)
+/feedmatrix
+/feedmatrix-release
+/tests/test_*
+!/tests/test_*.nim
