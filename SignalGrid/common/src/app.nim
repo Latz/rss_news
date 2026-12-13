@@ -102,6 +102,8 @@ var
   aiCfg = defaultAiCfg()         # `@ai ...` directives: AI rating of the headlines (ai.nim)
   aiTouched = false              # an @ai directive was read or set: saveConfig writes the block
   aiBusy = false                 # one rating request in flight
+  aiClustering = false           # ... and it is a merge request
+  aiMergeNext = false            # rating and merge requests take turns, so a long rating backlog cannot starve merging
   aiKeys, aiKnownKeys: seq[uint64]   # story ids of the batch / context in flight
   aiRated = 0
   aiLastErr = ""
@@ -349,7 +351,7 @@ proc saveCache() =
     s.add clean(story.link); s.add '\t'
     s.add clean(story.summary); s.add '\t'
     s.add formatFloat(story.score.float / 100, ffDecimal, 2); s.add '\t'      # AI score, two decimals
-    s.add (if story.aiDone: "d" else: "") & (if story.timeless: "t" else: ""); s.add '\t'
+    s.add (if story.aiDone: "d" else: "") & (if story.timeless: "t" else: "") & (if story.clustered: "c" else: ""); s.add '\t'
     s.add $story.aiTries; s.add '\t'
     s.add $story.ctype; s.add '\t'
     s.add (if story.lead != 0: story.lead.toHex(16) else: ""); s.add '\t'
@@ -391,6 +393,7 @@ proc loadCache() =
         except ValueError: discard
         s.aiDone = 'd' in p[8]
         s.timeless = 't' in p[8]
+        s.clustered = 'c' in p[8]
         s.cat = p[12]
         s.aiSum = p[13]
         s.hero = p[14]
@@ -479,7 +482,7 @@ proc rebuildView(keep: uint64 = 0) =
       let coverA = stories[left].cover.int
       let coverB = stories[right].cover.int
       if coverA != coverB: cmp(coverB, coverA) else: cmp(stories[right].t, stories[left].t))
-  foldDuplicates(stories, view, unreadOnly)
+  foldDuplicates(stories, view, unreadOnly, byTitle = not aiActive())   # without the AI: fold by title words
   selPos = 0
   if keep != 0:
     var kept = -1                                  # the selected story, even when a copy of it now stands in its row
@@ -564,7 +567,7 @@ proc scopeFeeds(): seq[int] =
     else: result.add i
 
 # ---------------------------------------------------------------- AI rating
-type AiArgs = (AiCfg, seq[AiItem], seq[string], seq[AiItem], string)
+type AiArgs = (AiCfg, seq[AiItem], seq[string], seq[AiItem], string, bool)
 var
   aiChan: Channel[AiOutcome]
   aiThread: Thread[AiArgs]
@@ -573,12 +576,29 @@ aiChan.open()
 
 proc aiMain(a: AiArgs) {.thread.} =
   {.cast(gcsafe).}:
-    aiChan.send rateBatch(a[0], a[1], a[2], a[3], a[4])
+    aiChan.send(if a[5]: clusterBatch(a[0], a[1]) else: rateBatch(a[0], a[1], a[2], a[3], a[4]))
     postUi(umAiDone)
 
 proc aiCategories(): seq[string] =
   for s in stories:
     if s.cat.len > 0 and s.cat notin result: result.add s.cat
+
+proc launchAi(args: AiArgs) =
+  aiBusy = true
+  aiClustering = args[5]
+  if aiStarted: joinThread(aiThread)
+  aiStarted = true
+  createThread(aiThread, aiMain, args)
+
+proc startCluster(tnow: int64): bool =
+  ## Lets the model merge rows that report the same event; false when there is nothing to compare.
+  let idx = clusterCandidates(stories, aiCfg, tnow)
+  if idx.len == 0: return false
+  var items: seq[AiItem]
+  for n, i in idx: items.add AiItem(id: n + 1, title: clusterLine(stories[i]))
+  aiKeys = idx.mapIt(stories[it].id)
+  launchAi((aiCfg, items, @[], @[], "", true))
+  true
 
 proc startAi(scanJunk = false) =
   ## Rates the stories that have no rating yet in one request (single flight). Nothing happens without a key.
@@ -586,18 +606,17 @@ proc startAi(scanJunk = false) =
   let tnow = nowUnix()
   if scanJunk and markJunk(stories, aiCfg, tnow) > 0: dirtyCache = true
   let idx = pendingForAi(stories, aiCfg, tnow)
-  if idx.len == 0: return
+  if idx.len == 0 or aiMergeNext:
+    aiMergeNext = false
+    if startCluster(tnow) or idx.len == 0: return
   var names: seq[string]
   for f in feeds: names.add f.name
   let items = toAiItems(stories, idx, names, tnow, aiCfg.snippetChars)
   let ctx = knownContext(stories, names, idx, idx, tnow)
   aiKeys = idx.mapIt(stories[it].id)
   aiKnownKeys = ctx.indices.mapIt(stories[it].id)
-  aiBusy = true
-  if aiStarted: joinThread(aiThread)
-  aiStarted = true
-  createThread(aiThread, aiMain,
-               (aiCfg, items, aiCategories(), ctx.items, now().format("yyyy-MM-dd HH:mm dddd")))
+  launchAi((aiCfg, items, aiCategories(), ctx.items, now().format("yyyy-MM-dd HH:mm dddd"), false))
+  aiMergeNext = true
 
 proc aiToday(): string = now().format("yyyy-MM-dd")
 
@@ -637,7 +656,9 @@ proc onAiDone() =
   aiBusy = false
   var byId = initTable[uint64, int]()
   for i, s in stories: byId[s.id] = i          # the list may have been re-sorted while the request ran
-  applyRatings(stories, aiKeys.mapIt(byId.getOrDefault(it, -1)), outcome, aiKnownKeys.mapIt(byId.getOrDefault(it, -1)))
+  let batch = aiKeys.mapIt(byId.getOrDefault(it, -1))
+  if aiClustering: applyClusters(stories, batch, outcome)
+  else: applyRatings(stories, batch, outcome, aiKnownKeys.mapIt(byId.getOrDefault(it, -1)))
   aiKeys.setLen 0
   aiKnownKeys.setLen 0
   dirtyCache = true
@@ -941,6 +962,7 @@ proc aiCmd(p: seq[string]) =
         s.aiDone = false
         s.aiTries = 0
         s.lead = 0
+        s.clustered = false
         inc n
     dirtyCache = true
     msg = "re-rating " & $n & " stories"

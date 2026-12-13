@@ -17,6 +17,7 @@ type
     lead*: uint64        ## id of the story this one was folded into by the AI (0 = own lead)
     title*, link*, summary*: string
     cat*, aiSum*, hero*: string  ## AI category, one-line summary, neutral headline
+    clustered*: bool     ## already compared by the AI merge step
     kw*: string          ## AI keywords: comma-separated English names of the story, a language-neutral key for coverage / clustering
 
   FeedStatus* = enum fsNew, fsLoading, fsOk, fsErr

@@ -333,4 +333,116 @@ block duplicates:
   doAssert view == @[2'i32]                                     # the unread copy of a read story stays hidden
   doAssert sameStory(list[2], list[3]) and not sameStory(list[2], list[4])
 
+block sameKeywords:
+  var list = @[story(1, "Explosion in Serbien", 100_000), story(2, "Serbia blast", 90_000, feed = 1),
+               story(3, "Serbia government", 80_000), story(4, "Follower", 70_000), story(5, "Old blast", 100_000 - 25 * 3600)]
+  list[0].kw = "serbia, explosion, factory"
+  list[1].kw = "serbia, factory, explosion, sabotage"
+  list[2].kw = "serbia, factory, government"                    # only two shared
+  list[3].lead = 2                                              # AI follower of the swallowed story
+  list[4].kw = list[0].kw                                       # too old
+  var view = @[0'i32, 1, 2, 3, 4]
+  foldDuplicates(list, view, false)
+  doAssert view == @[0'i32, 2, 4]
+  doAssert sameStory(list[0], list[1]) and not sameStory(list[0], list[2]) and not sameStory(list[0], list[4])
+
+block mixedLanguageKeywords:
+  # the model writes the keywords now in English, now in German: the stems make them one story
+  var list = @[story(1, "Staatstrauer nach Explosion", 100_000), story(2, "Serbia blast", 90_000),
+               story(3, "Serbien: Regierung", 80_000)]
+  list[0].kw = "serbien, sprengstofffabrik, explosion, belgrad"
+  list[1].kw = "serbia, explosives factory, explosions, belgrade"
+  list[2].kw = "serbien, regierung, belgrad"                  # only one keyword shared
+  doAssert sameStory(list[0], list[1]) and not sameStory(list[0], list[2])
+  var view = @[0'i32, 1, 2]
+  foldDuplicates(list, view, false)
+  doAssert view == @[0'i32, 2]
+  doAssert keywordTokens(list[1]) == @[@["serbi"], @["explo", "facto"], @["explo"], @["belgr"]]
+  # one-sided matches do not count: "explosives factory" hits "explosion", but not the other way round
+  list[1].kw = "serbia, explosives factory, mourning"
+  list[0].kw = "serbien, explosion, staatstrauer"
+  doAssert not sameStory(list[0], list[1]) and not sameStory(list[1], list[0])
+
+block mergeStep:
+  var list: seq[Story]
+  for i, kw in ["serbia, blast", "serbia, blast, factory", "football", "serbia, blast, injured"]:
+    var s = story(uint64(i + 1), "Headline " & $i, 1000 - i)
+    s.aiDone = true
+    s.kw = kw
+    s.score = uint16(700 + i * 10)
+    list.add s
+  let cfg = defaultAiCfg()
+  let idx = clusterCandidates(list, cfg, 1000)
+  doAssert idx == @[0, 1, 3]                                    # only rows that share a keyword
+  let answer = parseClusterResponse(reply("""{"groups":[[1,2,3],[9]]}"""))
+  doAssert answer.ok and answer.groups == @[@[1, 2, 3], @[9]]
+  applyClusters(list, idx, answer)
+  doAssert list[3].lead == 0 and list[0].lead == 4 and list[1].lead == 4       # best rated leads
+  doAssert list[0].clustered and not list[2].clustered
+  doAssert clusterCandidates(list, cfg, 1000).len == 0          # nothing is compared twice
+  list[0].lead = 0                                              # wrong ids from the model: no shared keyword
+  list[2].clustered = false
+  applyClusters(list, @[0, 2], AiOutcome(ok: true, groups: @[@[1, 2]]))
+  doAssert list[0].lead == 0 and list[2].lead == 0
+  doAssert not parseClusterResponse("nope").ok
+  doAssert "Headline 0" in buildClusterBody(@[AiItem(id: 1, title: "Headline 0")], cfg)
+  # only rows that share two keyword words are sent ("israel" alone is not enough)
+  var broad: seq[Story]
+  for i, kw in ["israel, rain", "israel, fire", "israel, shutdown", "israel, shutdown, budget"]:
+    var s = story(uint64(20 + i), "B" & $i, 1000 - i)
+    s.aiDone = true
+    s.kw = kw
+    broad.add s
+  doAssert clusterCandidates(broad, cfg, 1000) == @[2, 3]
+  # a story that runs for more than a day is still compared, one older than two days is not
+  var long: seq[Story]
+  for i, age in [0, 30 * 3600, 50 * 3600]:
+    var s = story(uint64(40 + i), "L" & $i, 200_000 - age)
+    s.aiDone = true
+    s.kw = "serbia, explosion, factory " & $i
+    long.add s
+  doAssert clusterCandidates(long, cfg, 200_000) == @[0, 1]
+  # prepared lines: keywords + AI headline before the raw title
+  var line = story(9, "tagesschau 20:00 Uhr", 1000)
+  line.kw = "serbia, explosion"
+  doAssert clusterLine(line) == "serbia, explosion|tagesschau 20:00 Uhr"
+  line.hero = "Blast a|b in Serbia"
+  doAssert clusterLine(line) == "serbia, explosion|Blast a/b in Serbia"
+  # the guard compares single words: "shutdown" in "government shutdown", plural s
+  var pair = @[story(11, "A", 1000), story(12, "B", 999), story(13, "C", 998)]
+  pair[0].kw = "trump, shutdown, budget, usa"
+  pair[1].kw = "trump, spending bill, government shutdowns, funding"
+  pair[2].kw = "trump, cuba, turkey"                            # only one word shared
+  applyClusters(pair, @[0, 1, 2], AiOutcome(ok: true, groups: @[@[1, 2, 3]]))
+  doAssert pair[1].lead == 11 or pair[0].lead == 12
+  doAssert pair[2].lead == 0
+  # a two-word name is still one keyword: "new york" alone does not merge
+  var city = @[story(31, "SantaCon", 1000), story(32, "Shen Yun raid", 999)]
+  city[0].kw = "santacon, new york"
+  city[1].kw = "shen yun, raid, new york"
+  for s in city.mitems: s.aiDone = true
+  doAssert clusterCandidates(city, cfg, 1000).len == 0
+  applyClusters(city, @[0, 1], AiOutcome(ok: true, groups: @[@[1, 2]]))
+  doAssert city[0].lead == 0 and city[1].lead == 0
+
+block titleWords:
+  # umlauts and ß are letters, typographic quotes are not
+  doAssert tokens("Fußball-Bundesliga: Übergriff „Kein Leben“") == @["fußball-bundesliga", "übergriff", "kein", "leben"]
+  doAssert titleStems("Fußball-Bundesliga: Explosionen in serbischer Fabrik 2026") ==
+    @["fußba", "bunde", "explo", "serbi", "fabri"]
+
+block foldByTitle:
+  # without the AI: the same event in other words folds, two matches of the same league do not
+  var list = @[story(1, "Explosion in serbischer Sprengstofffabrik: Elf Tote", 100_000),
+               story(2, "Serbien: Elf Tote nach Explosion in Sprengstofffabrik", 99_000, feed = 1),
+               story(3, "Fußball-Bundesliga: Dortmund siegt in Augsburg", 98_000),
+               story(4, "Fußball-Bundesliga: Schalke siegt in Hamburg", 97_000, feed = 1),
+               story(5, "Bundesliga: Leipzig siegt in Bremen", 96_000),
+               story(6, "Wetter: Schnee und Glätte zum Advent", 95_000)]
+  var view = @[0'i32, 1, 2, 3, 4, 5]
+  foldDuplicates(list, view, false)
+  doAssert view.len == 6                                        # off by default (the AI does it)
+  foldDuplicates(list, view, false, byTitle = true)
+  doAssert view == @[0'i32, 2, 3, 4, 5]
+
 echo "test_ai: all passed"

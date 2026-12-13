@@ -5,10 +5,10 @@
 ##
 ## Everything except `rateBatch` is pure and unit-tested without network. Any failure (no key, transport,
 ## HTTP, refusal, malformed JSON) is reported as `ok = false`; the stories keep their local ranking.
-import std/[json, strutils, sequtils, tables, sets, math, os]
-from std/unicode import toLower
+import std/[json, strutils, sequtils, tables, sets, math, os, algorithm, hashes]
+from std/unicode import toLower, runeLen
 from regex import Regex2, re2, contains, RegexError
-import types, http
+import types, http, analytics
 
 const
   MaxTitleChars* = 200
@@ -62,6 +62,7 @@ type
     ok*: bool
     error*: string
     ratings*: seq[AiRating]
+    groups*: seq[seq[int]]   ## merge step: batch ids the model calls the same event
     promptTokens*, cachedTokens*, completionTokens*: int
 
 proc defaultAiCfg*(): AiCfg =
@@ -401,6 +402,29 @@ proc salvageItems*(text: string): seq[JsonNode] =
       if depth == 0: break
     else: discard
 
+proc replyText(root: JsonNode): tuple[text: string, refused: bool] =
+  if root.hasKey("content") and root["content"].kind == JArray:    # anthropic messages
+    for part in root["content"].elems:
+      if part{"type"}.getStr() == "text": result.text.add part{"text"}.getStr()
+    result.refused = root{"stop_reason"}.getStr() == "refusal"
+  else:                                                            # openai chat completions
+    let message = root["choices"][0]["message"]
+    if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
+      result.refused = true
+    else: result.text = message["content"].getStr()
+
+proc readUsage(root: JsonNode, result: var AiOutcome) =
+  if not root.hasKey("usage") or root["usage"].kind != JObject: return
+  let usage = root["usage"]
+  if usage.hasKey("input_tokens"):                  # anthropic: cached reads / writes are reported separately
+    result.cachedTokens = usage{"cache_read_input_tokens"}.getInt(0)
+    result.promptTokens = usage["input_tokens"].getInt(0) + result.cachedTokens + usage{"cache_creation_input_tokens"}.getInt(0)
+    result.completionTokens = usage{"output_tokens"}.getInt(0)
+  else:
+    result.promptTokens = usage{"prompt_tokens"}.getInt(0)
+    result.completionTokens = usage{"completion_tokens"}.getInt(0)
+    result.cachedTokens = usage{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
+
 proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                       knownIds: seq[int] = @[]): AiOutcome =
   ## Entries with unknown ids are dropped, scores clamped to 1..10. Fails (ok=false) when no usable rating results.
@@ -411,18 +435,9 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
       let errorMessage = if root["error"].kind == JObject and root["error"].hasKey("message"): root["error"]["message"].getStr()
               else: "API error"
       return AiOutcome(ok: false, error: errorMessage.splitLines()[0])
-    var rawText = ""
-    if root.hasKey("content") and root["content"].kind == JArray:    # anthropic messages
-      for part in root["content"].elems:
-        if part{"type"}.getStr() == "text": rawText.add part{"text"}.getStr()
-      if root{"stop_reason"}.getStr() == "refusal":
-        return AiOutcome(ok: false, error: "refused")
-    else:                                                            # openai chat completions
-      let message = root["choices"][0]["message"]
-      if message.hasKey("refusal") and message["refusal"].kind == JString and message["refusal"].str.len > 0:
-        return AiOutcome(ok: false, error: "refused")
-      rawText = message["content"].getStr()
-    let contentText = unwrapJson(rawText)
+    let reply = replyText(root)
+    if reply.refused: return AiOutcome(ok: false, error: "refused")
+    let contentText = unwrapJson(reply.text)
     var entries: seq[JsonNode]
     try:
       let content = parseJson(contentText)
@@ -448,16 +463,7 @@ proc parseAiResponse*(body: string, validIds: seq[int], categories: seq[string],
                                   contentType: (if contentTypeIndex >= 0: contentTypeIndex.uint8 else: CtStandard))
     result.ok = result.ratings.len > 0
     if not result.ok: result.error = "no usable ratings"
-    if root.hasKey("usage") and root["usage"].kind == JObject:
-      let usage = root["usage"]
-      if usage.hasKey("input_tokens"):                  # anthropic: cached reads / writes are reported separately
-        result.cachedTokens = usage{"cache_read_input_tokens"}.getInt(0)
-        result.promptTokens = usage["input_tokens"].getInt(0) + result.cachedTokens + usage{"cache_creation_input_tokens"}.getInt(0)
-        result.completionTokens = usage{"output_tokens"}.getInt(0)
-      else:
-        result.promptTokens = usage{"prompt_tokens"}.getInt(0)
-        result.completionTokens = usage{"completion_tokens"}.getInt(0)
-        result.cachedTokens = usage{"prompt_tokens_details"}{"cached_tokens"}.getInt(0)
+    readUsage(root, result)
   except CatchableError as err:
     result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
 
@@ -511,30 +517,140 @@ proc titleKey(title: string): string =
     if result.len > 0: result.add ' '
     result.add word
 
+const
+  SameKeywords = 3                  ## shared AI keywords that make two reports one story, in any language
+  SameKeywordSecs = 24 * 3600
+
+proc keywordTokens*(s: Story): seq[seq[string]] =
+  ## The stemmed words of each keyword: "government shutdowns" -> govern, shutd. The model writes keywords
+  ## in English or, now and then, in the story's language; the stems make both meet.
+  for keyword in s.kw.split(','):
+    var words: seq[string]
+    for word in unicode.toLower(keyword).split({' ', '-', '/', '.'}):
+      if word.runeLen < 3: continue                 # stem(): serbien / serbia / serbischer -> serbi
+      let wordStem = stem(word)
+      if wordStem notin words: words.add wordStem
+    if words.len > 0: result.add words
+
+proc sharedKeywords*(a, b: seq[seq[string]]): int =
+  ## Keywords of `a` that share a stem with one of `b`: "shutdown" matches "government shutdown",
+  ## "serbien" matches "serbia", but "new york" stays one keyword.
+  for keyword in a:
+    block search:
+      for other in b:
+        for word in keyword:
+          if word in other:
+            inc result
+            break search
+
+proc sameKeywords(first, second: seq[seq[string]]): bool =
+  ## Enough shared keywords, counted from both sides ("explosives factory" may match "explosion" one way only).
+  min(sharedKeywords(first, second), sharedKeywords(second, first)) >= SameKeywords
+
 proc sameStory*(a, b: Story): bool =
-  ## Folded together by the AI, or the same headline.
+  ## Folded together by the AI, the same headline, or enough shared keywords.
+  if abs(a.t - b.t) <= SameKeywordSecs and sameKeywords(keywordTokens(a), keywordTokens(b)): return true
   (if a.lead != 0: a.lead else: a.id) == (if b.lead != 0: b.lead else: b.id) or
     (abs(a.t - b.t) <= SameTitleSecs and titleKey(a.title) == titleKey(b.title))
 
-proc foldDuplicates*(stories: seq[Story], view: var seq[int32], hideRead: bool) =
+type FoldInfo = object
+  ## What folding needs of one story, kept between list rebuilds (a feed may still correct a title).
+  title: string                   # the title `key` and `stems` were made from
+  key: Hash                       # of the normalised headline
+  kw: string                      # the keywords `keywords` was split from
+  keywords: seq[seq[string]]
+  hasStems: bool
+  stems: seq[string]              # title stems, for folding without the AI
+
+var foldCache {.threadvar.}: Table[uint64, FoldInfo]
+
+proc foldInfos(stories: seq[Story], withStems: bool): seq[ptr FoldInfo] =
+  ## One entry per story, in story order. The pointers stay valid until the next call.
+  if foldCache.len > 4 * stories.len + 1000: foldCache.clear()   # stories that dropped out pile up otherwise
+  for s in stories:
+    if s.id notin foldCache:
+      foldCache[s.id] = FoldInfo(title: s.title, key: hash(titleKey(s.title)), kw: s.kw, keywords: keywordTokens(s))
+  for s in stories:
+    let info = addr foldCache[s.id]
+    if info.title != s.title:
+      info.title = s.title
+      info.key = hash(titleKey(s.title))
+      info.hasStems = false
+    if info.kw != s.kw:
+      info.kw = s.kw
+      info.keywords = keywordTokens(s)
+    if withStems and not info.hasStems:
+      info.stems = titleStems(s.title)
+      info.hasStems = true
+    result.add info
+
+proc foldDuplicates*(stories: seq[Story], view: var seq[int32], hideRead: bool, byTitle = false) =
   ## One row per story: the first in view order stays. With `hideRead` a read (unstarred) story also
-  ## swallows its unread copies. Nothing is changed in `stories`.
+  ## swallows its unread copies. `byTitle` (for use without the AI) also folds reports whose titles share
+  ## enough rare word stems; a folded row still catches its own copies. Nothing is changed in `stories`.
+  let info = foldInfos(stories, byTitle)
   var groups = initHashSet[uint64]()
-  var titles = initTable[string, seq[int64]]()
+  var titles = initTable[Hash, seq[int64]]()
+  var stems = initTable[string, seq[int32]]()     # keyword stem -> rows that carry it
+  var rowStory: seq[int32]                        # story of each such row
+  var sharedCount, sharedStamp, hitStamp: seq[int32]   # per row: keyword count for the current story
+  var query, keywordStamp = 0'i32
   template group(s: Story): uint64 = (if s.lead != 0: s.lead else: s.id)
-  template seenAlready(s: Story, key: string): bool =
-    group(s) in groups or titles.getOrDefault(key).anyIt(abs(it - s.t) <= SameTitleSecs)
-  template remember(s: Story, key: string) =
+  proc seenAlready(index: int): bool =
+    let s = stories[index]
+    if group(s) in groups: return true
+    titles.withValue(info[index].key, times):
+      for t in times[]:
+        if abs(t - s.t) <= SameTitleSecs: return true
+  proc remember(index: int) =
+    let s = stories[index]
     groups.incl group(s)
-    titles.mgetOrPut(key, @[]).add s.t
+    titles.mgetOrPut(info[index].key, @[]).add s.t
+    for keyword in info[index].keywords:
+      for keywordStem in keyword: stems.mgetOrPut(keywordStem, @[]).add int32(rowStory.len)
+    rowStory.add int32(index)
+    sharedCount.add 0
+    sharedStamp.add 0
+    hitStamp.add 0
+  proc keywordsSeen(index: int): bool =
+    let mine = info[index].keywords
+    if mine.len < SameKeywords: return false
+    inc query
+    for keyword in mine:
+      inc keywordStamp                            # a keyword counts once per row, whichever of its stems matched
+      for keywordStem in keyword:
+        stems.withValue(keywordStem, rows):
+          for row in rows[]:
+            if hitStamp[row] == keywordStamp: continue
+            hitStamp[row] = keywordStamp
+            if sharedStamp[row] != query:
+              sharedStamp[row] = query
+              sharedCount[row] = 0
+            inc sharedCount[row]
+            let other = rowStory[row]
+            if sharedCount[row] >= SameKeywords and abs(stories[other].t - stories[index].t) <= SameKeywordSecs and
+               sameKeywords(mine, info[other].keywords): return true
   if hideRead:
-    for s in stories:
-      if s.read and not s.star: remember(s, titleKey(s.title))
+    for i, s in stories:
+      if s.read and not s.star: remember(i)
+  var titleIndex: TitleIndex
+  if byTitle:
+    var titleStemsOf: seq[seq[string]]
+    var times: seq[int64]
+    for v in view:
+      titleStemsOf.add info[v].stems
+      times.add stories[v].t
+    titleIndex = initTitleIndex(titleStemsOf, times)
   var n = 0
-  for v in view:
-    let key = titleKey(stories[v].title)
-    if seenAlready(stories[v], key): continue
-    remember(stories[v], key)
+  for pos, v in view:
+    var similar = false
+    if byTitle:
+      similar = titleIndex.similarTitle(pos, SameTitleSecs)
+      titleIndex.add(pos)
+    if similar or seenAlready(v.int) or keywordsSeen(v.int):
+      groups.incl group(stories[v])               # its AI followers go with it
+      continue
+    remember(v.int)
     view[n] = v
     inc n
   view.setLen n
@@ -615,3 +731,126 @@ proc hiddenByAi*(s: Story, config: AiCfg, now: int64): bool =
   if s.cat.len > 0 and isExcluded(s.cat, config.excluded): return true   # ignore also matches the AI category
   if s.ctype == CtSponsored: return true
   config.minScore > 0 and effInt(s, now) < config.minScore
+
+# ---------------------------------------------------------------- merge step
+const
+  ClusterSize* = 40                 ## rows per request; with more the model starts mixing up the ids
+  MergeSecs = 48 * 3600             ## a big story runs longer than a day; the model checks each merge
+  MergeKeywords = 2                 ## what two stories must share to believe the model (1 merged too much)
+  ClusterFresh = 30                 ## of those, uncompared ones per keyword, the rest stays for compared ones
+  ClusterPrompt = """You find duplicate news. Input per line: id|English keywords|headline (any language); the keywords are language-neutral, use them to match headlines across languages. Output ONLY JSON {"groups":[[3,17,40],[5,9]]}: each group holds the ids of headlines that report the same concrete event (the same incident, decision or announcement), including follow-ups, updated figures and reactions to it, whatever the language. Headlines that only share a topic, place or person are NOT the same event. List only groups of 2 or more ids; every id at most once."""
+
+proc clusterCandidates*(stories: seq[Story], config: AiCfg, now: int64): seq[int] =
+  ## The rows of the next merge request: visible stories of the last two days that share two keywords (by word) (fewer can
+  ## never pass the guard in `applyClusters`), at least one of them not compared yet. Empty when nothing is left.
+  var view: seq[int32]
+  for i, s in stories:                                   # newest-first
+    if now - s.t > MergeSecs: break
+    if s.aiDone and s.lead == 0 and s.kw.len > 0 and not hiddenByAi(s, config, now): view.add int32(i)
+  foldDuplicates(stories, view, false)
+  var blocks = initOrderedTable[string, seq[int]]()     # word pair -> rows
+  for v in view:
+    let keywords = keywordTokens(stories[v])
+    var pairs: seq[string]                               # one word each from two different keywords
+    for a in 0 ..< keywords.len:
+      for b in a + 1 ..< keywords.len:
+        for x in keywords[a]:
+          for y in keywords[b]:
+            let pair = if x < y: x & "+" & y else: y & "+" & x
+            if x != y and pair notin pairs: pairs.add pair
+    for pair in pairs: blocks.mgetOrPut(pair, @[]).add v.int
+  var order: seq[tuple[fresh: int, word: string]]
+  for word, rows in blocks:
+    let fresh = rows.countIt(not stories[it].clustered)
+    if rows.len >= 2 and fresh > 0: order.add (fresh, word)
+  order.sort(proc(a, b: tuple[fresh: int, word: string]): int = cmp(b.fresh, a.fresh))
+  var picked = initHashSet[int]()
+  for (_, word) in order:
+    if ClusterSize - picked.len < 2: break
+    let rows = blocks[word].filterIt(it notin picked)
+    var fresh = rows.filterIt(not stories[it].clustered)
+    if fresh.len == 0: continue
+    let old = rows.filterIt(stories[it].clustered)
+    fresh.setLen min(fresh.len, min(ClusterFresh, ClusterSize - picked.len))
+    let take = fresh & old[0 ..< min(old.len, ClusterSize - picked.len - fresh.len)]
+    if take.len < 2 and blocks[word].len == take.len: continue
+    for i in take:                                       # block by block: related lines stand together
+      picked.incl i
+      result.add i
+
+proc clusterLine*(s: Story): string =
+  ## One merge input line: the English keywords (language-neutral) and the AI headline, else the raw title.
+  let headline = if s.hero.len > 0: s.hero else: s.title
+  (s.kw & "|" & clip(headline, MaxKnownTitleChars).replace("|", "/")).replace("\n", " ")
+
+proc applyClusters*(stories: var seq[Story], indices: seq[int], outcome: AiOutcome) =
+  ## `indices[i]` is the story of batch id i+1 (-1 if it vanished). The model mixes up ids now and then, so two
+  ## stories are only merged when they also share `MergeKeywords`. The best rated one stays as the lead.
+  if not outcome.ok: return
+  for group in outcome.groups:
+    var heads: seq[seq[int]]
+    for id in group:
+      if id < 1 or id > indices.len: continue
+      let i = indices[id - 1]
+      if i < 0 or stories[i].lead != 0: continue
+      var joined = false
+      for head in heads.mitems:
+        if i notin head and sharedKeywords(keywordTokens(stories[i]), keywordTokens(stories[head[0]])) >= MergeKeywords:
+          head.add i
+          joined = true
+          break
+      if not joined: heads.add @[i]
+    for members in heads:
+      var best = members[0]
+      for i in members:
+        if stories[i].score > stories[best].score: best = i
+      let leadId = stories[best].id
+      for i in members:
+        if i == best: continue
+        let old = stories[i].id
+        for s in stories.mitems:
+          if s.lead == old: s.lead = leadId            # its own followers move along
+        stories[i].lead = leadId
+  for i in indices:
+    if i >= 0: stories[i].clustered = true
+
+proc parseClusterResponse*(body: string): AiOutcome =
+  try:
+    let root = parseJson(body)
+    if root.hasKey("error"):
+      let message = if root["error"].kind == JObject: root["error"]{"message"}.getStr("API error") else: "API error"
+      return AiOutcome(ok: false, error: message.splitLines()[0])
+    let reply = replyText(root)
+    if reply.refused: return AiOutcome(ok: false, error: "refused")
+    let groups = parseJson(unwrapJson(reply.text)){"groups"}
+    if groups == nil or groups.kind != JArray: return AiOutcome(ok: false, error: "no groups in answer")
+    result.ok = true
+    for group in groups:
+      if group.kind == JArray: result.groups.add group.elems.mapIt(it.getInt(0))
+    readUsage(root, result)
+  except CatchableError as err:
+    result = AiOutcome(ok: false, error: "bad response: " & err.msg.splitLines()[0])
+
+proc buildClusterBody*(items: seq[AiItem], config: AiCfg): string =
+  var lines = ""
+  for item in items: lines.add $item.id & "|" & item.title & "\n"
+  if config.api == "anthropic":
+    return $(%*{"model": config.model, "max_tokens": config.maxTokens, "temperature": 0,
+                "system": ClusterPrompt, "messages": [{"role": "user", "content": lines}]})
+  var body = %*{"model": config.model, "temperature": 0, "max_tokens": config.maxTokens,
+                "messages": [{"role": "system", "content": ClusterPrompt}, {"role": "user", "content": lines}]}
+  if config.jsonMode != "none": body["response_format"] = %*{"type": "json_object"}
+  $body
+
+proc clusterBatch*(config: AiCfg, items: seq[AiItem]): AiOutcome =
+  ## One HTTPS request of the merge step. Never raises.
+  if not config.enabled or aiProblem(config).len > 0: return AiOutcome(ok: false, error: aiProblem(config))
+  try:
+    let (bearer, headers) = requestHeaders(config, effectiveKey(config))
+    let response = httpPostJson(endpointUrl(config), bearer, buildClusterBody(items, config),
+                                false, config.timeoutSec * 1000, headers)
+    if response.err.len > 0: return AiOutcome(ok: false, error: response.err)
+    if response.status != 200 and response.body.len == 0: return AiOutcome(ok: false, error: "HTTP " & $response.status)
+    result = parseClusterResponse(response.body)
+  except CatchableError as err:
+    result = AiOutcome(ok: false, error: err.msg.splitLines()[0])

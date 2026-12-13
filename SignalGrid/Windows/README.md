@@ -76,7 +76,7 @@ together, a timeless flag and a content type (`breaking`, `analysis`, `roundup`,
 - Tuning (all optional): `@ailang` (language of the category, `English`), `@aitextlang` (language of summary and headline, default `original` = the
   language of each story's title; or a fixed one such as `English`), `@aikeywords on|off` (default on: the model adds 2-4 English
   keywords per rated story, +10-15 output tokens each, so coverage `×N` and clustering also recognise the same event across
-  languages; stored in the cache), `@aibatch` (40), `@aiage` (36 h, 0 = no limit),
+  languages; stored in the cache. Reports sharing 3 keywords within 24 h show as one row (German and English keywords meet by their word stems), and merge requests of up to 40 headlines, taking turns with the rating requests, ask the model which rows of the last 48 h are the same event; without the AI, reports whose headlines share enough rare word stems show as one row), `@aibatch` (40), `@aiage` (36 h, 0 = no limit),
   `@aisnippet` (200 chars of teaser, 0 = title only), `@aitimeout` (60 s), `@aiminscore` (hide rated stories below it),
   `@aiinterests <free text>`, `@aiexclude` / `@ignore` (see Ignore list).
 - The status line at the bottom right shows `AI <model>  N rated  today in 12.3k (64% cached)  out 1.2k` (`AI rating...` during a
