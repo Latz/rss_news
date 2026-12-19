@@ -51,7 +51,7 @@ proc dropLayouts() =
   ## Releases all cached DirectWrite layouts.
   for layout in gLayPfx.mitems: release(layout)
   for layout in gLayTit.mitems: release(layout)
-  gLayPfx.setLen(0); gLayTit.setLen(0)
+  gLayPfx = @[]; gLayTit = @[]   # free the buffers on the render thread that allocated them
 
 proc syncLayouts(state: TickerState) =
   ## Discards the cache when fonts, segments or height changed; otherwise keeps it.

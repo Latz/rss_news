@@ -144,11 +144,11 @@ block ranking:
   sample.aiDone = true
   sample.score = 635                                           # AI score 6.35 (kept in hundredths)
   doAssert near(aiScore(sample), 6.35)
-  doAssert near(effScore(sample, now), 6.35 + (1.0 - 600 / 21600))      # fresh: +1 fading to 0 at 6 h
+  doAssert near(effScore(sample, now), 6.35 + (1.0 - 3.0 * 600 / 172800))  # fresh: +1 falling to -2 at 48 h
   doAssert effInt(sample, now) == 7
   sample.t = now - 30 * 3600
-  doAssert near(effScore(sample, now), 6.35 - 0.5)             # older than 24 h: fading to -2 at 48 h
-  doAssert effInt(sample, now) == 6
+  doAssert near(effScore(sample, now), 6.35 - 0.875)           # 30 h: already a penalty
+  doAssert effInt(sample, now) == 5
   sample.t = now - 60 * 3600
   doAssert near(effScore(sample, now), 4.35)                   # -2 at most
   sample.timeless = true
@@ -156,19 +156,19 @@ block ranking:
   sample.timeless = false
   sample.t = now - 10 * 3600
   sample.cover = 5
-  doAssert near(effScore(sample, now), 8.35) and effInt(sample, now) == 8      # +2 for the sources (capped)
+  doAssert near(effScore(sample, now), 8.725) and effInt(sample, now) == 9     # +2 for the sources (capped), +0.375 fresh
   sample.ctype = CtBreaking
-  doAssert near(effScore(sample, now), 8.35) and effInt(sample, now) == 8      # sources + breaking: bonuses together capped at +2
+  doAssert near(effScore(sample, now), 8.725) and effInt(sample, now) == 9     # sources + breaking: bonuses together capped at +2
   sample.t = now - 600
-  doAssert near(effScore(sample, now), 8.35)                   # ... also with the freshness bonus on top
+  doAssert near(effScore(sample, now), 8.35 + (1.0 - 3.0 * 600 / 172800))  # freshness is outside the cap: new stories gain
   sample.t = now - 30 * 3600
-  doAssert near(effScore(sample, now), 6.35 + 2.0 - 0.5)       # the staleness penalty is not capped away
+  doAssert near(effScore(sample, now), 6.35 + 2.0 - 0.875)     # the staleness penalty is not capped away
   sample.t = now - 10 * 3600
   sample.ctype = CtRoundup
   doAssert near(effScore(sample, now), 5.0)                    # roundups never exceed 5
   sample.score = 1000
   sample.ctype = CtAnalysis
-  doAssert near(effScore(sample, now), 12.0)                   # no clamp at 10: top stories keep their order
+  doAssert near(effScore(sample, now), 12.375)                 # no clamp at 10: top stories keep their order
   doAssert effInt(sample, now) == 10                           # the interface still shows 1..10
   # the fine value ranks stories that the interface shows with the same whole number
   var first = story(10, "a", now - 3600, cover = 1)
@@ -182,6 +182,7 @@ block ranking:
   var unrated = story(2, "unrated", now - 600, cover = 4)
   doAssert effScore(unrated, now) >= 1.0 and effScore(unrated, now) <= HeuristicMax.float   # heuristic stays below confident AI ratings
   doAssert effScore(story(3, "u", now - 600, cover = 1), now) <= effScore(unrated, now)
+  doAssert heuristicScore(2, 600) > heuristicScore(3, 30 * 3600)    # without the AI: new beats old with one source more
 
 block hidden:
   var cfg = defaultAiCfg()

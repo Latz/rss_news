@@ -179,6 +179,25 @@ proc systemPrompt*(reasoning: bool, texts: PromptTexts = promptTexts()): string 
   texts.systemHead & (if reasoning: texts.systemReasoning else: "") & "\n" &
     texts.systemTail & "\n\n" & texts.calibration
 
+const GroupPrompt = """Input per line: id|headline. Find the headlines that report the same concrete event or news item, also when worded completely differently. The same topic, person, place or series of events is NOT enough. Output ONLY JSON {"groups":[[id,id]]}: one list per event with two or more headlines, no id twice, [] if there is none."""
+
+proc buildGroupRequest*(titles: seq[string], model: string): string =
+  ## Ids are 1-based positions in `titles`. Only titles go out, so hundreds fit into one cheap request.
+  var lines = ""
+  for position, title in titles:
+    lines.add($(position + 1) & "|" & clip(title.replace('\n', ' ').replace('\r', ' '), MaxTitleChars) & "\n")
+  let schema = %*{
+    "type": "object",
+    "properties": {"groups": {"type": "array", "items": {"type": "array", "items": {"type": "integer"}}}},
+    "required": ["groups"],
+    "additionalProperties": false}
+  $(%*{
+    "model": model,
+    "temperature": 0,
+    "messages": [{"role": "system", "content": GroupPrompt}, {"role": "user", "content": lines}],
+    "response_format": {"type": "json_schema",
+                        "json_schema": {"name": "story_groups", "strict": true, "schema": schema}}})
+
 proc buildRequestBody*(items: seq[AiItem], categories: seq[string], model: string,
                        interests: string = "", clicks: ClickStats = ClickStats(),
                        known: seq[AiItem] = @[], reasoning: bool = false,

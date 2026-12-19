@@ -186,6 +186,9 @@ suite "layout":
     check view.hero == 3
     check view.rows.len == 3
     check selectView(board, "Energie", 24 * 3600, 6).hero == 2
+  test "perCategory caps the stories of one category, hero included":
+    check selectView(board, AllTab, 24 * 3600, 6, perCategory = 2).rows.len == 2
+    check selectView(board, AllTab, 24 * 3600, 6, perCategory = 0).rows.len == 3
   test "no ai scores -> newest; stale -> newest anyway":
     let raw = @[hl("a", "1", 0, 5), hl("b", "2", 0, 1)]
     check selectView(raw, AllTab, 24 * 3600, 6).hero == 1
@@ -1712,6 +1715,24 @@ suite "title event matching":
     check board[1].clusterOf == headlineKey(board[2])
     check board[0].clusterOf == headlineKey(board[2])   # its follower was moved to the new lead
     check board[2].clusterOf == ""
+
+suite "AI grouping":
+  test "answer parsed, best rated member leads, followers move along, bad ids ignored":
+    let answer = parseGroupResponse($(%*{"choices": [{"message": {"content": """{"groups":[[1,2,9],[3]]}"""}}]}))
+    check answer.ok and answer.grouping and answer.groups == @[@[1, 2, 9], @[3]]
+    var board = @[hl("A", "https://a/1", 5), hl("B", "https://b/1", 8), hl("C", "https://c/1", 7), hl("D", "https://d/1", 3)]
+    board[3].clusterOf = headlineKey(board[0])
+    check applyGroups(board, @[0, 1, 2], answer.groups) == 1
+    check board[0].clusterOf == headlineKey(board[1]) and board[3].clusterOf == headlineKey(board[1])
+    check board[1].clusterOf == "" and board[2].clusterOf == ""
+
+  test "only rated, recent, visible leads are compared":
+    var board = @[hl("A", "https://a/1"), hl("B", "https://b/1"), hl("C", "https://c/1", ageH = 30), hl("Sport", "https://d/1")]
+    for headline in board.mitems: headline.aiDone = true
+    board[1].aiDone = false
+    check groupCandidates(board, @["sport"]) == @[0]
+    check "1|A" in parseJson(buildGroupRequest(@["A"], "m"))["messages"][1]["content"].getStr()
+    check not parseGroupResponse("""{"error":{"message":"nope"}}""").ok
 
 suite "clicking a headline":
   test "the link is opened, and before the click callback runs":

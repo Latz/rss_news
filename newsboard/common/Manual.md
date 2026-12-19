@@ -202,6 +202,7 @@ Some options exist only in the file. Open it via right-click → "Open settings.
 | `maxItemsPerFeed` | 30 (5–200) | How many stories are read per feed. |
 | `minTeaserChars` | 0 (0–2000) | Stories with a shorter description are dropped. 0 = off. Careful: some feeds deliver headlines only. |
 | `subRows` | 6 (5–7) | Number of rows below the main story. |
+| `perCategory` | 0 (0–30) | Most headlines of one category on the board, the main story included. 0 = no limit (also in the advanced settings, Tuning). |
 | `heroMaxAgeHours` | 24 (1–336) | The main story may be at most this old. |
 | `heroHoldHours` | 3 (0–24) | How long a main story stays at least. 0 = it may change at once. |
 | `heroBreakScore` | 10 (1–10) | From this rating on, a story may replace the current main story earlier. |

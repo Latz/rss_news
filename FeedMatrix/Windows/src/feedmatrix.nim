@@ -62,7 +62,7 @@ proc keyOf(virtualKey: int): Key =
   of '0'.ord .. '9'.ord: kLetter   # Ctrl+0; plain digits still come as characters (counts)
   of VK_LEFT.int: kLeft
   of VK_RIGHT.int: kRight
-  of VK_SPACE.int: kSpace
+  of VK_SPACE.int: (if (GetKeyState(VK_SHIFT) and 0x8000) != 0: kShiftSpace else: kSpace)
   of 'A'.ord .. 'Z'.ord: kLetter
   else: kNone
 

@@ -49,6 +49,7 @@ type
     heroBreakScore*: int    # ... unless another story reaches this effective score (1..10)
     heroAgePenaltyPct*: int # hero choice: 1/100 rank point lost per hour beyond layout.FreshHours (25 = 0.25)
     subRows*: int           # compact rows below the hero (5..7)
+    perCategory*: int       # most headlines of one category on the board (0 = no limit)
     windowX*, windowY*, windowW*, windowH*: int
     alwaysOnTop*: bool
     theme*: string          # colour scheme: "auto" (follow Windows), "dark" or "light"
@@ -65,7 +66,7 @@ type
     ai*: AiSettings
 
   Tuning* = object          # the "Tuning" tab of the advanced settings: the knobs that shape the board
-    heroMaxAgeHours*, heroHoldHours*, heroBreakScore*, heroAgePenaltyPct*, subRows*: int
+    heroMaxAgeHours*, heroHoldHours*, heroBreakScore*, heroAgePenaltyPct*, subRows*, perCategory*: int
 
   Network* = object         # the "Network & fetching" card of the System tab
     feedTimeoutSec*, parallelRequests*: int
@@ -139,7 +140,7 @@ const DefaultExcludedTerms* = @["Sport", "Sports", "Fußball", "Soccer"]   # exc
 proc defaultSettings*(): Settings =
   Settings(refreshMinutes: 10, feedTimeoutSec: 15, userAgent: DefaultUserAgent, proxy: "", parallelRequests: 6, maxItemsPerFeed: 30, minTeaserChars: 0, heroMaxAgeHours: 24,
            heroHoldHours: 3, heroBreakScore: 10, heroAgePenaltyPct: 25,
-           subRows: 6, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
+           subRows: 6, perCategory: 0, windowX: 120, windowY: 120, windowW: 640, windowH: 480, alwaysOnTop: false,
            windowOpacity: DefaultWindowOpacity, theme: "auto", language: "auto", useDaemon: true,
            daemonRemote: false, daemonUrl: "", daemonToken: "", daemonInsecure: false,
            ai: AiSettings(enabled: true, baseUrl: "https://api.openai.com/v1", model: "gpt-4o-mini",
@@ -185,6 +186,7 @@ proc parseSettings*(text: string): Settings =
     intField(root, "heroBreakScore", result.heroBreakScore, 1, 10)
     intField(root, "heroAgePenaltyPct", result.heroAgePenaltyPct, 0, 100)
     intField(root, "subRows", result.subRows, 5, 7)
+    intField(root, "perCategory", result.perCategory, 0, 30)
     intField(root, "windowX", result.windowX, -32000, 32000)
     intField(root, "windowY", result.windowY, -32000, 32000)
     intField(root, "windowW", result.windowW, 420, 4000)
@@ -248,7 +250,7 @@ proc settingsToJson*(settings: Settings): JsonNode =
     "maxItemsPerFeed": settings.maxItemsPerFeed, "minTeaserChars": settings.minTeaserChars, "heroMaxAgeHours": settings.heroMaxAgeHours,
     "heroHoldHours": settings.heroHoldHours, "heroBreakScore": settings.heroBreakScore,
     "heroAgePenaltyPct": settings.heroAgePenaltyPct,
-    "subRows": settings.subRows, "windowX": settings.windowX, "windowY": settings.windowY,
+    "subRows": settings.subRows, "perCategory": settings.perCategory, "windowX": settings.windowX, "windowY": settings.windowY,
     "windowW": settings.windowW, "windowH": settings.windowH, "alwaysOnTop": settings.alwaysOnTop,
     "windowOpacity": settings.windowOpacity, "theme": settings.theme, "language": settings.language,
     "feedDaemon": (if settings.daemonRemote: "remote" elif settings.useDaemon: "auto" else: "never"),

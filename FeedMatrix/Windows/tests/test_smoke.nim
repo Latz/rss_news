@@ -185,7 +185,7 @@ suite "smoke":
     defer: stop(app)
     post(app.h, "5jkgG")                         # moves, marks read, jumps
     post(app.h, "/stor"); post(app.h, "\x1B")    # live search and Esc
-    post(app.h, "sm")                            # star, toggle read
+    post(app.h, "sr")                            # star, toggle read
     post(app.h, "?"); post(app.h, "q")           # help on and off
     for _ in 1 .. 30: post(app.h, "j")
     sleep(300)
@@ -247,7 +247,7 @@ suite "smoke":
       sleep(200)
     check countStories(root) == 3
     check served.load() >= 1
-    post(app.h, "R")                            # a second fetch of the same items
+    press(app.h, VK_F5.int)                     # a second fetch of the same items
     deadline = epochTime() + 3
     while epochTime() < deadline:
       post(app.h, "j")

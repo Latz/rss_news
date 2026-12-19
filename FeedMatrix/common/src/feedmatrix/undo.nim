@@ -14,7 +14,7 @@ type
     at*: int64                         # unix time
     label*: string
     kind*: UndoKind
-    ids*: seq[int64]                   # ukRead: the stories
+    ids*: seq[int64]                   # ukRead: the stories; ukStar of several: them
     flag*: bool                        # ukRead: the read state to restore
     id*: int64                         # feed / folder / story
     text*: string                      # ukRename: the old title; feeds: the url
@@ -22,7 +22,7 @@ type
     folder*: int64                     # ukMove: the feed's folder before, 0 = top level
     lost*: bool                        # ukDelFeed: no snapshot (limit)
     stamp*: int64                      # ukLater: the read-later time to restore, 0 = off the list
-    laters*: seq[(int64, int64)]       # ukRead: stories taken off read later with it, (id, time to restore)
+    laters*: seq[(int64, int64)]       # ukRead: stories taken off read later with it, (id, time to restore); ukLater of several
 
 var
   undoLog*: seq[UndoEntry]             # oldest first
@@ -151,9 +151,19 @@ proc restoreEntry*(entry: UndoEntry): string =
     for (id, at) in entry.laters: database.setLater(id, at)
     database.exec("COMMIT")
   of ukStar:
+    if entry.ids.len > 0:
+      database.exec("BEGIN")
+      for id in entry.ids: database.toggleStar(id)
+      database.exec("COMMIT")
+      return
     if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return "the story is gone"
     database.toggleStar(entry.id)
   of ukLater:
+    if entry.laters.len > 0:
+      database.exec("BEGIN")
+      for (id, at) in entry.laters: database.setLater(id, at)
+      database.exec("COMMIT")
+      return
     if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return "the story is gone"
     database.setLater(entry.id, entry.stamp)
   of ukRename:

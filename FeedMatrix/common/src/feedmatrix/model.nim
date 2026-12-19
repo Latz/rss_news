@@ -215,7 +215,7 @@ proc sortView*() =
     if result == 0: result = cmp(second.published, first.published)
     if reverse: result = -result)
 
-var hideOnLeave*: HashSet[int64]   ## headlines `r` marked read: listed until the headlines column is left
+var hideOnLeave*: HashSet[int64]   ## headlines `R` marked read: listed until the headlines column is left
 
 proc keepReadRows*(old: seq[StoryRow]) =
   ## Unread-only list of the same source again: the headlines read meanwhile stay in it (the query drops them), until
@@ -230,18 +230,23 @@ proc keepReadRows*(old: seq[StoryRow]) =
       added = true
   if added: view.sort(proc (first, second: StoryRow): int = cmp((second.published, second.id), (first.published, first.id)))
 
+proc markedStories*(): Slice[int] =
+  ## The range `V` marked in STORIES (indexes into view); empty when nothing is marked.
+  if storyMarkId != 0:
+    for index, story in view:
+      if story.id == storyMarkId:
+        return min(index, selectedStoryIndex) .. max(index, selectedStoryIndex)
+  1 .. 0
+
 proc rebuildView*(keep = currentId()) =
   ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
   var row = nav[selectedNavIndex]
   if hideEmpty and sourceKey(row) != shownSource and
       nav.anyIt(it.kind in {nkFeed, nkFolder} and it.unread == 0 and sourceKey(it) == shownSource):
-    reloadCounts()   # the row left was kept only because it was selected (`r`): now it goes
+    reloadCounts()   # the row left was kept only because it was selected (`R`): now it goes
     row = nav[selectedNavIndex]
     ensureNavVisible()
-  # shortcut: one step back only (Backspace toggles between two sources); keep a stack if a longer history is wanted
-  if sourceKey(row) != shownSource:
-    prevSource = shownSource
-    shownSource = sourceKey(row)
+  shownSource = sourceKey(row)
   let searching = query.strip().len > 0
   let key = $row.kind & "|" & $row.id & "|" & query & "|" & $unreadOnly
   let old = if unreadOnly and not searching: view else: @[]   # only keepReadRows needs it; the copy is deep
@@ -253,6 +258,7 @@ proc rebuildView*(keep = currentId()) =
                           starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0))
   if muted.len > 0: view.keepItIf(it.starred or it.later > 0 or not isMuted(it.title, muted))
   if not sameView: hideOnLeave.clear()
+  if storyMarkId != 0 and (not sameView or not view.anyIt(it.id == storyMarkId)): storyMarkId = 0
   if sameView and unreadOnly and not searching: keepReadRows(old)
   viewKey = key
   sortView()
@@ -341,41 +347,91 @@ proc markRead*(storyIndex: int, isRead: bool, reading = true) =
   shiftUnread(view[storyIndex].feedId, if isRead: -1 else: 1)
 
 proc dropHidden*() =
-  ## The headlines `r` marked read leave the list.
+  ## The headlines `R` marked read leave the list.
   if hideOnLeave.len > 0:
     view.keepItIf(it.id notin hideOnLeave)
     hideOnLeave.clear()
     rebuildView()
 
 proc setFocus*(pane: Pane) =
-  ## Leaving the headlines column: the selected headline counts as read now, the headlines `r` marked read go.
+  ## Leaving the headlines column: the selected headline counts as read now, the headlines `R` marked read go.
+  if pane != pStories: storyMarkId = 0
   if focus == pStories and pane != pStories:
     creditDwell()
     markRead(selectedStoryIndex, true)
     dropHidden()
   focus = pane
 
-proc markViewRead*() =
-  ## In READ LATER this also empties the list (read = done), in one undo step.
+proc setReadRange(range: Slice[int], isRead: bool): tuple[changed, laters: int] =
+  ## Marks the headlines of `range` read / unread in one undo step. In READ LATER read also takes them off the list.
   var changed: seq[int64]
   var laters: seq[(int64, int64)]
-  let inLater = selectedNavIndex < nav.len and nav[selectedNavIndex].kind == nkLater
+  let inLater = isRead and selectedNavIndex < nav.len and nav[selectedNavIndex].kind == nkLater
   database.exec("BEGIN")
-  for story in view.mitems:
-    if not story.read:
-      database.setRead(story.id, true)
-      story.read = true
-      changed.add story.id
-    if inLater and story.later > 0:
-      laters.add (story.id, story.later)
-      database.setLater(story.id, 0)
-      story.later = 0
+  for index in range:
+    if view[index].read != isRead:
+      database.setRead(view[index].id, isRead)
+      view[index].read = isRead
+      changed.add view[index].id
+    if inLater and view[index].later > 0:
+      laters.add (view[index].id, view[index].later)
+      database.setLater(view[index].id, 0)
+      view[index].later = 0
   database.exec("COMMIT")
   reloadCounts()
-  statusMessage = "marked " & $view.len & " read" & (if laters.len > 0: ", " & $laters.len & " off read later" else: "")
   if changed.len > 0 or laters.len > 0:
-    pushUndo(UndoEntry(kind: ukRead, ids: changed, laters: laters, label: "marked " & $changed.len & " read" &
+    pushUndo(UndoEntry(kind: ukRead, ids: changed, flag: not isRead, laters: laters,
+                       label: "marked " & $changed.len & (if isRead: " read" else: " unread") &
                        (if laters.len > 0: ", " & $laters.len & " off later" else: "")))
+  (changed.len, laters.len)
+
+proc markViewRead*() =
+  ## In READ LATER this also empties the list (read = done), in one undo step.
+  let done = setReadRange(0 .. view.high, true)
+  statusMessage = "marked " & $view.len & " read" & (if done.laters > 0: ", " & $done.laters & " off read later" else: "")
+
+proc toggleReadRange*(range: Slice[int]) =
+  ## Any unread one: all read; else all unread.
+  var isRead = false
+  for index in range:
+    if not view[index].read: isRead = true
+  let done = setReadRange(range, isRead)
+  statusMessage = "marked " & $done.changed & (if isRead: " read" else: " unread")
+
+proc toggleStarRange*(range: Slice[int]) =
+  ## Any without a star: all get one; else all lose it. One undo step.
+  var on = false
+  for index in range:
+    if not view[index].starred: on = true
+  var changed: seq[int64]
+  database.exec("BEGIN")
+  for index in range:
+    if view[index].starred != on:
+      database.toggleStar(view[index].id)
+      view[index].starred = on
+      changed.add view[index].id
+  database.exec("COMMIT")
+  reloadCounts()
+  statusMessage = (if on: "starred " else: "unstarred ") & $changed.len
+  if changed.len > 0: pushUndo(UndoEntry(kind: ukStar, ids: changed, label: statusMessage))
+
+proc toggleLaterRange*(range: Slice[int]) =
+  ## Any not on the read-later list: all go on it; else all leave it. One undo step.
+  var on = false
+  for index in range:
+    if view[index].later == 0: on = true
+  let at = if on: nowUnix() else: 0'i64
+  var changed: seq[(int64, int64)]
+  database.exec("BEGIN")
+  for index in range:
+    if (view[index].later > 0) != on:
+      changed.add (view[index].id, view[index].later)
+      database.setLater(view[index].id, at)
+      view[index].later = at
+  database.exec("COMMIT")
+  reloadCounts()
+  statusMessage = (if on: "read later: " else: "off later: ") & $changed.len
+  if changed.len > 0: pushUndo(UndoEntry(kind: ukLater, laters: changed, label: statusMessage))
 
 proc markReadAbove*(storyIndex: int) =
   ## A click on a headline: the unread ones above it were passed over, they count as read (one undo step).
@@ -393,7 +449,7 @@ proc markReadAbove*(storyIndex: int) =
     pushUndo(UndoEntry(kind: ukRead, ids: changed, label: "marked " & $changed.len & " above read"))
 
 proc markFeedRead*(days = 0) =
-  ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7r`): only what is
+  ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7R`): only what is
   ## older than that, in the selected feed, folder or ALL.
   let row = nav[selectedNavIndex]
   var changed: seq[int64]

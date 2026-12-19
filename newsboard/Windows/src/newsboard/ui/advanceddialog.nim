@@ -144,7 +144,7 @@ proc drawLooksTab() =
   endCard()
 
 proc drawTuningTab() =
-  if beginCard("##tuning", CardX, ContentY, CardWidth, 296):
+  if beginCard("##tuning", CardX, ContentY, CardWidth, 324):
     cursor(14, 12); textMuted(tr("Main story & rows"))
     label(tr("Main story at most (hours old)"), 38)
     cursor(FieldX + 150, 38); itemWidth(90); discard spin("##heromaxage", gTuning.heroMaxAgeHours, 1, 24 * 14)
@@ -156,13 +156,15 @@ proc drawTuningTab() =
     cursor(FieldX + 150, 122); itemWidth(90); discard spin("##heropenalty", gTuning.heroAgePenaltyPct, 0, 100)
     label(tr("Rows below the main story"), 150)
     cursor(FieldX + 150, 150); itemWidth(90); discard spin("##subrows", gTuning.subRows, 5, 7)
-    cursor(14, 184); textMuted(tr("AI"))
-    label(tr("Do not rate stories older than (hours)"), 208)
-    cursor(FieldX + 150, 208); itemWidth(90); discard spin("##aimaxage", gAiMaxAge, 0, 720)
-    label(tr("Stories per request"), 236)
-    cursor(FieldX + 150, 236); itemWidth(90); discard spin("##aibatch", gAiBatch, 1, 100)
-    label(tr("Teaser characters per story"), 264)
-    cursor(FieldX + 150, 264); itemWidth(90); discard spin("##aisnippet", gAiSnippet, 0, 800)
+    label(tr("Most headlines per category (0 = no limit)"), 178)
+    cursor(FieldX + 150, 178); itemWidth(90); discard spin("##percategory", gTuning.perCategory, 0, 30)
+    cursor(14, 212); textMuted(tr("AI"))
+    label(tr("Do not rate stories older than (hours)"), 236)
+    cursor(FieldX + 150, 236); itemWidth(90); discard spin("##aimaxage", gAiMaxAge, 0, 720)
+    label(tr("Stories per request"), 264)
+    cursor(FieldX + 150, 264); itemWidth(90); discard spin("##aibatch", gAiBatch, 1, 100)
+    label(tr("Teaser characters per story"), 292)
+    cursor(FieldX + 150, 292); itemWidth(90); discard spin("##aisnippet", gAiSnippet, 0, 800)
   endCard()
 
 proc drawContents(dialog: GlassDialog) =

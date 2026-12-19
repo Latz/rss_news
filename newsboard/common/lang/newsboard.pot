@@ -151,6 +151,10 @@ msgstr ""
 msgid "Rows below the main story"
 msgstr ""
 
+#: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim
+msgid "Most headlines per category (0 = no limit)"
+msgstr ""
+
 #: advanceddialog_gtk.nim advanceddialog_qt.nim advanceddialog.nim controller.nim
 msgid "AI"
 msgstr ""
@@ -605,11 +609,15 @@ msgid "Embeddings failed ({0}) – the AI groups on its own"
 msgstr ""
 
 #: controller.nim
-msgid "{0} grouped by title"
+msgid "{0} grouped by AI"
 msgstr ""
 
 #: controller.nim
 msgid "AI error ({0}) – local ranking"
+msgstr ""
+
+#: controller.nim
+msgid "{0} grouped by title"
 msgstr ""
 
 #: controller.nim

@@ -383,6 +383,10 @@ msgid "Rows below the main story"
 msgstr "Zeilen unter der Hauptmeldung"
 
 #: advanceddialog.nim
+msgid "Most headlines per category (0 = no limit)"
+msgstr "Höchstzahl Schlagzeilen pro Kategorie (0 = unbegrenzt)"
+
+#: advanceddialog.nim
 msgid "Do not rate stories older than (hours)"
 msgstr "Meldungen älter als (Std.) nicht bewerten"
 
@@ -800,6 +804,10 @@ msgstr "{0} Artikel abgerufen"
 #: newsboard.nim
 msgid "{0} grouped by title"
 msgstr "{0} nach Titel gruppiert"
+
+#: controller.nim
+msgid "{0} grouped by AI"
+msgstr "{0} von der KI gruppiert"
 
 #: dialogs_gtk.nim
 msgid "Show"

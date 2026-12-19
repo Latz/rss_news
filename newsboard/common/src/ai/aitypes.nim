@@ -14,6 +14,7 @@ const
   MaxKnownTitleChars* = 80
   MaxHeadlineChars* = 140
   MaxReasoningChars* = 200
+  MaxGroupTitles*  = 200    # newest rated story leads compared by the grouping request
 
 type
   AiItem* = object
@@ -34,4 +35,6 @@ type
     ok*: bool
     error*: string
     ratings*: seq[AiRating]
+    grouping*: bool         # answer of the grouping request: `groups` instead of `ratings`
+    groups*: seq[seq[int]]  # batch ids that report the same event
     usage*: TokenUsage

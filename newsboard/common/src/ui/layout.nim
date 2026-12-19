@@ -264,13 +264,14 @@ proc pickHero(board: seq[Headline], clusterInfo: Table[int, ClusterInfo], candid
       break
 
 proc pickRows(board: seq[Headline], clusterInfo: Table[int, ClusterInfo], candidates: seq[int], now: Time,
-              hero, subRows: int): seq[int] =
+              hero, subRows, perCategory: int): seq[int] =
   # Rows: greedy pick by  score - age penalty - topic-repeat penalty. A topic
   # (category) already on screen -- the hero counts -- costs DiversityPenalty
   # points, so between stories of *similar* score the one from a new topic wins,
   # while a clearly more important story still beats variety. One chatty feed
   # is additionally capped at MaxPerSource rows in a first pass (leftovers fill
-  # free slots afterwards). Ties go to the newer story (candidates is newest-first).
+  # free slots afterwards). perCategory > 0 is a hard cap on the stories of one category on screen (hero
+  # included). Ties go to the newer story (candidates is newest-first).
   var perSource = initCountTable[string]()
   var perTopic = initCountTable[string]()
   perSource.inc(board[hero].feedUrl)
@@ -313,6 +314,7 @@ proc pickRows(board: seq[Headline], clusterInfo: Table[int, ClusterInfo], candid
       var pickRank = 0.0
       for candidate in candidates:
         if candidate in taken or repeatsShown(candidate): continue
+        if perCategory > 0 and perTopic.getOrDefault(board[candidate].category) >= perCategory: continue
         if capped and perSource.getOrDefault(board[candidate].feedUrl) >= MaxPerSource: continue
         let candidateRank = rank(candidate)
         if pick < 0 or candidateRank > pickRank: pick = candidate; pickRank = candidateRank
@@ -332,7 +334,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
                  preferred: seq[string] = @[], avoided: seq[string] = @[], excluded: seq[string] = @[],
                  interest: InterestProfile = InterestProfile(),
                  ratingModel: RatingModel = RatingModel(),
-                 feedBias: Table[string, int] = initTable[string, int]()): View =
+                 feedBias: Table[string, int] = initTable[string, int](), perCategory: int = 0): View =
   ## Folds articles of the same story (Headline.clusterOf) into their lead, then:
   ## hero = most important story (effective AI score minus an age penalty after FreshHours, then recency) among those
   ## younger than heroMaxAgeSecs, else simply the newest; rows = the next newest.
@@ -352,7 +354,7 @@ proc selectView*(board: seq[Headline], tab: string, heroMaxAgeSecs, subRows: int
   if candidates.len == 0: return
   result.hero = pickHero(board, clusterInfo, candidates, now, heroMaxAgeSecs, lock, holdSeconds, breakScore, heroAgePenalty)
   result.heroKey = headlineKey(board[result.hero])
-  result.rows = pickRows(board, clusterInfo, candidates, now, result.hero, subRows)
+  result.rows = pickRows(board, clusterInfo, candidates, now, result.hero, subRows, perCategory)
   result.info = initTable[int, ClusterInfo]()
   result.info[result.hero] = clusterInfo[result.hero]
   for rowBoardIndex in result.rows: result.info[rowBoardIndex] = clusterInfo[rowBoardIndex]

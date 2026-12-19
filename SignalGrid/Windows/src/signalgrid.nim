@@ -109,21 +109,15 @@ proc main() =
   windowClass.hCursor = LoadCursor(0, IDC_ARROW)
   windowClass.hIcon = LoadIcon(inst, MAKEINTRESOURCE(1))
   windowClass.hIconSm = windowClass.hIcon
-  windowClass.hbrBackground = CreateSolidBrush(RGB(13, 14, 17))
+  let bg = activePalette.bg
+  windowClass.hbrBackground = CreateSolidBrush(RGB(int32(bg shr 16 and 0xff), int32(bg shr 8 and 0xff), int32(bg and 0xff)))
   windowClass.lpszClassName = L"SignalGridWnd"
   RegisterClassEx(addr windowClass)
   mark("class-registered")
   hwnd = CreateWindowEx(0, L"SignalGridWnd", L"SignalGrid", WS_OVERLAPPEDWINDOW,
                         CW_USEDEFAULT, CW_USEDEFAULT, 1600, 900, 0, 0, inst, nil)
   mark("window-created")
-  let dwm = LoadLibraryA("dwmapi.dll")
-  if dwm != 0:
-    let setAttr = cast[proc(h: HWND, a: DWORD, v: pointer, s: DWORD): int32 {.stdcall.}](GetProcAddress(dwm, "DwmSetWindowAttribute"))
-    if setAttr != nil:
-      var dark = 1'i32
-      discard setAttr(hwnd, 20, addr dark, 4)           # dark title bar
-      var cap = 0x00110e0d'i32                         # caption colour (Win11): #0d0e11 as BGR
-      discard setAttr(hwnd, 35, addr cap, 4)
+  titleBar(activePalette.dark, activePalette.bg)
   let getDpi = cast[proc(h: HWND): UINT {.stdcall.}](GetProcAddress(u32, "GetDpiForWindow"))
   if getDpi != nil: dpi = float32(getDpi(hwnd)) / 96
   joinThread(preloader)

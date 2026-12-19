@@ -2,8 +2,6 @@
 ## (bar, hover, selection, accent text), values from @radix-ui/colors 3.0.0, steps as Radix means them:
 ## 1-2 backgrounds, 3-5 component states, 6-8 borders, 9-10 solid, 11-12 text. Light themes take the accent 20 %
 ## from step 11 towards 12: teal 11 and amber 11 are just under 4.5:1 on white.
-from reader2/settings import Themes
-
 const AutoTheme* = "auto"   ## the desktop's light / dark mode and accent colour (win.systemTheme names the palette)
 
 type Palette* = object
@@ -34,9 +32,6 @@ const Palettes* = [
   ("amber-light", Palette(dark: false, bg: 0xfdfdfc, panel: 0xf9f9f8, bar: 0xfefbe9, row: 0xf1f0ef, line: 0xdad9d6, text: 0x21201c, bright: 0x21201c, dim: 0x63635e, dimmer: 0x8d8d86, accent: 0x995a07, stripe: 0xf9f9f8, hover: 0xfff7c2, sel: 0xfbe577, selDim: 0xe2e1de, hot: 0xcc4e00, good: 0x2a7e3b, bad: 0xce2c31, warn: 0xab6400, star: 0x9e6c00,
     heat: [0xf76b15u32, 0xcc4e00u32, 0xab6400u32, 0x2a7e3bu32, 0x008573u32, 0x82827cu32])),
 ]
-
-static:
-  for themeIndex, (name, _) in Palettes: doAssert name == Themes[themeIndex], "theme names differ from reader2's Themes: " & name
 
 proc palette*(name: string): tuple[ok: bool, p: Palette] =
   for (candidateName, candidate) in Palettes:

@@ -6,7 +6,7 @@
 import { type Config } from './config.js';
 import { type Story, type Feed, nowUnix, lowTitle } from './types.js';
 import { recomputeCover } from './analytics.js';
-import { aiAvailable, effScore, hiddenByAi } from './ai.js';
+import { aiAvailable, effScore, heuristicScore, hiddenByAi } from './ai.js';
 
 export type NavKind = 'all' | 'star' | 'cat' | 'feed';
 export interface NavItem { kind: NavKind; idx: number; label: string }
@@ -203,9 +203,10 @@ export class Store {
     } else if (this.sortHot) {
       const useAi = this.aiActive();
       const eff = new Map<number, number>();
-      if (useAi) for (const v of view) eff.set(v, effScore(st[v]!, tnow));
+      // without the AI: coverage scaled by age, so new stories rise
+      for (const v of view) eff.set(v, useAi ? effScore(st[v]!, tnow) : heuristicScore(st[v]!.cover, Math.max(0, tnow - st[v]!.t)));
       view.sort((a, b) => {
-        if (useAi && eff.get(a) !== eff.get(b)) return eff.get(b)! - eff.get(a)!;
+        if (eff.get(a) !== eff.get(b)) return eff.get(b)! - eff.get(a)!;
         const ca = st[a]!.cover;
         const cb = st[b]!.cover;
         return ca !== cb ? cb - ca : byTime(a, b);

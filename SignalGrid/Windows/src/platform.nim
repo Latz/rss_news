@@ -10,6 +10,20 @@ var hwnd*: HWND
 
 proc invalidate*() = InvalidateRect(hwnd, nil, 0)
 
+proc titleBar*(dark: bool, rgb: uint32) =
+  ## Dark or light title bar, caption colour `rgb` (0xRRGGBB, Windows 11 only); as FeedMatrix's win.titleBar.
+  let dwmapi = LoadLibraryA("dwmapi.dll")
+  if dwmapi == 0 or hwnd == 0: return
+  let setWindowAttribute = cast[proc(window: HWND, attribute: DWORD, value: pointer, valueSize: DWORD): int32 {.stdcall.}](GetProcAddress(dwmapi, "DwmSetWindowAttribute"))
+  if setWindowAttribute == nil: return
+  var isDark = int32(ord(dark))
+  discard setWindowAttribute(hwnd, 20, addr isDark, 4)
+  var caption = int32((rgb and 0xff) shl 16 or (rgb and 0xff00) or (rgb shr 16 and 0xff))   # BGR
+  discard setWindowAttribute(hwnd, 35, addr caption, 4)
+  let active = WPARAM(ord(GetForegroundWindow() == hwnd))   # Windows 10 repaints the caption only on an activation change
+  discard SendMessage(hwnd, WM_NCACTIVATE, WPARAM(1) - active, 0)
+  discard SendMessage(hwnd, WM_NCACTIVATE, active, 0)
+
 proc postUi*(message: UiMsg) =
   ## Callable from any thread.
   {.cast(gcsafe).}:

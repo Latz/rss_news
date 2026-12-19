@@ -146,6 +146,53 @@ proc applyRatings*(board: var seq[Headline], indices: seq[int], outcome: AiOutco
   for slot, idx in indices:
     if idx >= 0 and not rated[slot]: inc board[idx].aiTries
 
+proc parseGroupResponse*(body: string): AiOutcome =
+  ## Reads the grouping answer. No group at all is a valid answer.
+  result.grouping = true
+  try:
+    let root = parseJson(body)
+    if root.hasKey("error"):
+      result.error = root["error"]{"message"}.getStr("API error").splitLines()[0]
+      return
+    let content = parseJson(unwrapJson(root["choices"][0]["message"]["content"].getStr()))
+    for group in content["groups"]:
+      result.groups.add(group.getElems().mapIt(it.getInt(0)))
+    result.usage = parseUsage(root)
+    result.ok = true
+  except CatchableError as err:
+    result.error = "bad response: " & err.msg.splitLines()[0]
+
+proc groupCandidates*(board: seq[Headline], excluded: seq[string] = @[], now: Time = getTime()): seq[int] =
+  ## Board indices of the story leads worth comparing: rated, visible, recent; newest first.
+  for boardIndex, headline in board:
+    if result.len >= MaxGroupTitles: break
+    if headline.aiDone and headline.clusterOf.len == 0 and headline.contentType != "sponsored" and
+       (now - headline.displayTime()).inSeconds <= KnownMaxAgeSecs and not isExcluded(headline, excluded):
+      result.add(boardIndex)
+
+proc applyGroups*(board: var seq[Headline], indices: seq[int], groups: seq[seq[int]]): int =
+  ## `indices[i]` is the board index of id i+1 (-1 if gone). The best rated (then oldest) member leads;
+  ## the others and their followers move under it. Returns the number of articles folded.
+  for group in groups:
+    var members: seq[int]
+    for id in group:
+      if id < 1 or id > indices.len: continue
+      let member = indices[id - 1]
+      if member >= 0 and board[member].clusterOf.len == 0 and member notin members: members.add(member)
+    if members.len < 2: continue
+    var lead = members[0]
+    for member in members:
+      if (board[member].score, -board[member].displayTime().toUnix()) > (board[lead].score, -board[lead].displayTime().toUnix()):
+        lead = member
+    let leadKey = headlineKey(board[lead])
+    for member in members:
+      if member == lead: continue
+      let memberKey = headlineKey(board[member])
+      for other in board.mitems:
+        if other.clusterOf == memberKey: other.clusterOf = leadKey
+      board[member].clusterOf = leadKey
+      inc result
+
 proc eligibleForAi*(headline: Headline, maxAgeHours: int, now: Time = getTime()): bool =
   ## Hard pre-filter: an article older than `maxAgeHours` is not worth a rating token (the
   ## time weighting sinks it anyway). 0 = no limit.

@@ -1,5 +1,7 @@
 param(
     [string]$KeysToSend = "",
+    [int]$ClickX = -1,
+    [int]$ClickY = -1,
     [string]$OutputFile = "screenshot.png",
     [int]$WaitMs = 600
 )
@@ -19,12 +21,33 @@ public class WinCapture {
     [DllImport("user32.dll")]
     public static extern bool SetForegroundWindow(IntPtr hWnd);
 
+    [DllImport("user32.dll")]
+    public static extern bool SetCursorPos(int X, int Y);
+
+    [DllImport("user32.dll")]
+    public static extern void mouse_event(uint dwFlags, uint dx, uint dy, uint cButtons, uint dwExtraInfo);
+
+    public const uint MOUSEEVENTF_LEFTDOWN = 0x02;
+    public const uint MOUSEEVENTF_LEFTUP = 0x04;
+
     [StructLayout(LayoutKind.Sequential)]
     public struct RECT {
         public int Left;
         public int Top;
         public int Right;
         public int Bottom;
+    }
+
+    public static void ClickRel(IntPtr hWnd, int relX, int relY) {
+        RECT rect;
+        GetWindowRect(hWnd, out rect);
+        int x = rect.Left + relX;
+        int y = rect.Top + relY;
+        SetCursorPos(x, y);
+        System.Threading.Thread.Sleep(60);
+        mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+        System.Threading.Thread.Sleep(60);
+        mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
     }
 
     public static Bitmap CaptureScreenRect(IntPtr hWnd) {
@@ -56,6 +79,11 @@ if (-not $p) {
 
 $wshell.AppActivate('FeedMatrix')
 Start-Sleep -Milliseconds 300
+
+if ($ClickX -ge 0 -and $ClickY -ge 0) {
+    [WinCapture]::ClickRel($p.MainWindowHandle, $ClickX, $ClickY)
+    Start-Sleep -Milliseconds $WaitMs
+}
 
 if ($KeysToSend) {
     $wshell.SendKeys($KeysToSend)

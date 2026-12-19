@@ -43,10 +43,25 @@ proc isFeedUrl*(url: string): bool =
   let lower = url.strip().toLowerAscii()
   (lower.startsWith("http://") and lower.len > 7) or (lower.startsWith("https://") and lower.len > 8)
 
+proc stripUtmSource(url: string): string =
+  ## shortcut: copy of feedcore/feedrules.stripUtmSource (InfoDrift has no feedcore path), merge when it gets one.
+  let hashAt = url.find('#')
+  let fragment = if hashAt >= 0: url[hashAt .. ^1] else: ""
+  let beforeFragment = if hashAt >= 0: url[0 ..< hashAt] else: url
+  let queryAt = beforeFragment.find('?')
+  if queryAt < 0: return url
+  var kept: seq[string]
+  for param in beforeFragment[queryAt + 1 .. ^1].split('&'):
+    let lower = param.toLowerAscii()
+    if param.len > 0 and not (lower.startsWith("utm_source=") or lower == "utm_source"): kept.add param
+  result = beforeFragment[0 ..< queryAt]
+  if kept.len > 0: result.add "?" & kept.join("&")
+  result.add fragment
+
 proc normalizeFeedUrl*(url: string): string =
   ## A bare pasted domain ("example.com/feed") is as valid a paste as a full
   ## URL, so if there's no scheme at all, assume https:// rather than reject it.
-  let trimmed = url.strip()
+  let trimmed = stripUtmSource(url.strip())
   if trimmed.len > 0 and not trimmed.toLowerAscii().startsWith("http://") and
      not trimmed.toLowerAscii().startsWith("https://"):
     "https://" & trimmed

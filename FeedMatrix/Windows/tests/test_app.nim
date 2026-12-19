@@ -36,7 +36,8 @@ proc reset() =
   undoLog = @[]; undoOpen = false; undoByteLimit = UndoByteLimit; selSince = 0; selMouse = false; muted = @[]
   focus = pStories; pending = Pending(); deleting = NavRow(); showHelp = false; picked = false; readFor = 0
   selectedNavIndex = 0; firstVisibleNavIndex = 0; firstVisibleStoryIndex = 0; hoverRow = -1; hoverLink = 0; hoverText = ""; lineMark = false; listFree = false; navFree = false
-  layoutNavWidth = 0; layoutStoriesX = 0; layoutStoriesWidth = 0; layoutReadX = 0; layoutTopY = 0; layoutListY = 0; layoutListRows = 0; layoutNavRows = 0; layoutReadRows = 0
+  layoutNavWidth = 0; layoutStoriesX = 0; layoutStoriesWidth = 0; layoutReadX = 0; layoutTopY = 0; layoutListY = 0; layoutListRows = 0; layoutNavRows = 0; layoutReadRows = 0; layoutListHeight = 0
+  storyMarkId = 0; cmdHistory = @[]; searchHistory = @[]; historyAt = -1; jumps = Jumps()
   reloadCounts()
   rebuildView(0)
   selectedStoryIndex = 0
@@ -244,7 +245,7 @@ suite "app: reading state":
     setFocus(pStories)
     keys "G"
     let last = selectedStoryIndex
-    keys "b"
+    discard appKey(kShiftSpace, '\0')
     check last > 0 and selectedStoryIndex < last
 
   test "the story selected automatically is not read, a picked one is":
@@ -256,9 +257,9 @@ suite "app: reading state":
     check nav[0].unread == 3                       # counts follow without a restart
 
   test "m toggles, :read marks the whole view, u shows only the unread":
-    keys "m"; check view[0].read and nav[0].unread == 4
-    keys "m"; check not view[0].read and nav[0].unread == 5
-    keys "m"
+    keys "r"; check view[0].read and nav[0].unread == 4
+    keys "r"; check not view[0].read and nav[0].unread == 5
+    keys "r"
     keys "u"
     check unreadOnly and view.len == 4
     keys ":read"; appChar(13)
@@ -273,10 +274,10 @@ suite "app: reading state":
     check nav.len == all
 
   test "R marks the selected feed read, but not ALL":
-    keys "r"; check statusMessage == "select a feed" and nav[0].unread > 0
+    keys "R"; check statusMessage == "select a feed" and nav[0].unread > 0
     selectedNavIndex = 3; rebuildView(0)
     check nav[selectedNavIndex].kind == nkFeed
-    keys "r"
+    keys "R"
     check nav[selectedNavIndex].unread == 0 and view.allIt(it.read)
 
   test "s stars, S switches to the starred view and back":
@@ -325,13 +326,17 @@ suite "app: reading state":
     check "stories (1 starred, 1 read later)?" in statusMessage
     deleting = NavRow()
 
-  test "sorting by title, again reversed, w back to time":
+  test "t cycles time -> age -> source -> title -> time, T reverses":
+    keys "T"
+    check sortCol == scNone and "cannot be reversed" in statusMessage
+    keys "t"; check sortCol == scAge
+    keys "t"; check sortCol == scSource
     keys "t"
     check titles() == @["apple pie", "apricot jam", "banana split", "blueberry muffin", "cherry tart"]
-    keys "t"
+    keys "T"
     check titles()[0] == "cherry tart" and sortRev
-    keys "w"
-    check sortCol == scNone and view[0].title == "blueberry muffin"
+    keys "t"
+    check sortCol == scNone and not sortRev and view[0].title == "blueberry muffin"
 
   test "links of the page text are numbered; <N>o for a link without address only says so":
     syncRead()
@@ -459,7 +464,7 @@ suite "app: hiding what is read":
     selectedNavIndex = labels().find("Alpha")
     rebuildView(0)
     focus = pSources
-    keys "r"
+    keys "R"
     check "Alpha" in labels()
     keys "k"
     check "Alpha" notin labels() and nav[selectedNavIndex].label == "» READ LATER"
@@ -501,11 +506,11 @@ suite "app: hiding what is read":
     unreadOnly = true
     rebuildView(0)
     check view.len == 5
-    keys "m"                                       # newest read
+    keys "r"                                       # newest read
     let readId = view[0].id
     rebuildView()                                  # as after new stories or a sort change
     check view.len == 5 and view[0].id == readId and view[0].read
-    keys "t"; keys "w"                             # sorting keeps it too
+    keys "tttt"                                # sorting keeps it too
     check view.len == 5 and view[0].id == readId
     keys "J"; keys "K"                             # another source and back: now it is gone
     check view.len == 4 and view.allIt(it.id != readId)
@@ -526,7 +531,7 @@ suite "app: hiding what is read":
   test "r marks a whole feed read and keeps the feed selected":
     selectedNavIndex = labels().find("Beta")
     rebuildView(0)
-    keys "r"
+    keys "R"
     check nav[selectedNavIndex].label == "Beta" and nav[selectedNavIndex].unread == 0 and view.allIt(it.read)
     check testDb.stories(feedId = feedB, unreadOnly = true).len == 0
     check testDb.stories(feedId = feedA, unreadOnly = true).len == 3   # other feeds untouched
@@ -537,7 +542,7 @@ suite "app: hiding what is read":
     rebuildView(0)
     focus = pStories
     let n = view.len
-    keys "r"
+    keys "R"
     check view.len == n and n > 0 and view.allIt(it.read)
     setFocus(pRead)
     check view.len == 0
@@ -546,12 +551,125 @@ suite "app: hiding what is read":
     testDb.exec("UPDATE story SET published = " & $nowUnix() & " WHERE title = 'cherry tart'")
     defer: testDb.exec("UPDATE story SET published = 1002 WHERE title = 'cherry tart'")
     check nav[selectedNavIndex].kind == nkAll
-    keys "3r"
+    keys "3R"
     check statusMessage == "marked read: older than 3 day(s)"
     check testDb.stories(unreadOnly = true).mapIt(it.title) == @["cherry tart"] and nav[0].unread == 1
     testDb.exec("UPDATE story SET read = 0")
     keys ":3r"; appChar(13)                                   # the same as a command
     check statusMessage == "marked read: older than 3 day(s)" and testDb.stories(unreadOnly = true).len == 1
+
+suite "app: vim keys":
+  setup: reset()
+
+  proc unread(): int = view.countIt(not it.read)
+
+  test "3m marks three in one undo step":
+    let all = unread()
+    keys "3r"
+    check unread() == all - 3 and undoLog.len == 1
+    check restoreEntry(undoLog[0]) == ""
+    rebuildView()
+    check unread() == all
+
+  test "V: moving marks nothing, m takes exactly the range":
+    let all = unread()
+    keys "Vjj"
+    check unread() == all and markedStories() == 0 .. 2
+    keys "r"
+    check storyMarkId == 0 and unread() == all - 3 and view[3].read == false
+    keys "Vkkr"                                       # all read: back to unread
+    check unread() == all
+
+  test "V with s and x, each undone at once; Esc ends":
+    keys "Vjs"
+    check view[0].starred and view[1].starred and not view[2].starred and undoLog.len == 1
+    check restoreEntry(undoLog[^1]) == ""
+    rebuildView()
+    check view.countIt(it.starred) == 0
+    keys "Vjx"
+    check view.countIt(it.later > 0) == 2
+    check restoreEntry(undoLog[^1]) == ""
+    rebuildView()
+    check view.countIt(it.later > 0) == 0
+    keys "V"
+    check appKey(kEsc, '\0') and storyMarkId == 0
+
+  test "V ends when the pane or the source changes":
+    keys "Vh"
+    check storyMarkId == 0
+    keys "lVJ"
+    check storyMarkId == 0
+
+  test "Ctrl-o / Ctrl-i go through the sources worked in":
+    keys "j"                                          # ALL
+    keys ":go Alpha\r"
+    keys ":go Beta\r"
+    let beta = selectedNavIndex
+    check ctrlLetter('O') and nav[selectedNavIndex].label == "Alpha"
+    check ctrlLetter('O') and nav[selectedNavIndex].kind == nkAll
+    check ctrlLetter('O') and statusMessage == "no older source"
+    check ctrlLetter('I') and ctrlLetter('I') and selectedNavIndex == beta
+
+  test "H M L take the headlines on screen":
+    let oldRh = rh
+    defer: rh = oldRh
+    rh = 20                                           # no font in the tests
+    layoutListHeight = rh * 3
+    layoutListRows = 3
+    keys "L"; check selectedStoryIndex == 2
+    keys "M"; check selectedStoryIndex == 1
+    keys "H"; check selectedStoryIndex == 0
+
+  test "Ctrl-e / Ctrl-y scroll READ, the list keeps the focus":
+    readWrapped = newSeq[RLine](20); layoutReadRows = 5
+    readFirstVisibleLine = 0
+    check ctrlLetter('E', 3) and readFirstVisibleLine == 3
+    check ctrlLetter('Y') and readFirstVisibleLine == 2 and focus == pStories
+
+  test "Up recalls entered lines that start with the typed one; Ctrl-w / Ctrl-u":
+    keys ":go Alpha\r:go Beta\r:"
+    check appKey(kUp, '\0') and commandText == "go Beta"
+    check appKey(kUp, '\0') and commandText == "go Alpha"
+    check appKey(kDown, '\0') and commandText == "go Beta"
+    check appKey(kDown, '\0') and commandText == ""
+    keys "go A"
+    check appKey(kUp, '\0') and commandText == "go Alpha"
+    appChar(23); check commandText == "go "
+    appChar(21); check commandText == "" and mode == mCmd
+
+suite "app: :settings <name> [value]":
+  setup: reset()
+
+  proc saved(): JsonNode = parseJson(readFile(prefsPath))
+
+  test "switches and numbers are set and saved":
+    for (name, key) in [("wrap", "wrapHeadlines"), ("bars", "feedBars"), ("rank", "rankFeeds"), ("markabove", "markAboveRead"),
+                        ("errors", "showErrors"), ("images", "imagesAll"), ("mouse", "mouseMode")]:
+      for value in [true, false]:
+        runCmd("settings " & name & (if value: " on" else: " off"))
+        check saved()[key].getBool == value
+    runCmd("settings errors on")
+    for (name, key, value) in [("navcols", "navCols", 40), ("readpct", "readPct", 60), ("workers", "fetchWorkers", 4),
+                               ("featured", "featuredCount", 3)]:
+      let old = saved()[key].getInt
+      runCmd("settings " & name & " " & $value)
+      check saved()[key].getInt == value and statusMessage == name & " " & $value
+      runCmd("settings " & name & " " & $old)
+
+  test "words go to their setting":
+    let (theme, view) = (themeName, defaultView)     # font and layout need Direct2D, not there in the tests
+    runCmd("settings blindsearch FAST"); check saved()["blindSearch"].getStr == "fast"
+    runCmd("settings theme teal-dark"); check themeName == "teal-dark"
+    runCmd("settings view text"); check $defaultView == "text"
+    runCmd("settings blindsearch standard")
+    runCmd("settings theme " & theme); runCmd("settings view " & $view)
+
+  test "no value only shows, a bad value or name changes nothing":
+    let before = readFile(prefsPath)
+    for line in ["wrap", "navcols", "blindsearch", "images", "wrap maybe", "navcols 7", "workers x", "blindsearch no", "nonsense 1"]:
+      runCmd("settings " & line)
+      check statusMessage.len > 0 and readFile(prefsPath) == before
+    check "unknown setting" in statusMessage
 
 suite "app: commands":
   setup: reset()
@@ -1004,7 +1122,7 @@ suite "app: undo":
   test "m is taken back from the Ctrl-z list, the counts equal a full reload":
     reset()
     let before = nav.mapIt(it.unread)
-    keys "m"
+    keys "r"
     check view[0].read and undoLog.len == 1 and "marked read" in undoLog[0].label
     check undoNewest().startsWith("undone")
     check not undoOpen and undoLog.len == 0 and view.allIt(not it.read)
@@ -1019,12 +1137,12 @@ suite "app: undo":
     for i, row in nav:
       if row.kind == nkFeed and row.label == "Alpha": selectedNavIndex = i
     rebuildView(0)
-    keys "r"
+    keys "R"
     check undoLog.len == 1 and undoLog[0].ids.len == 3
     discard undoNewest()
     check testDb.stories().allIt(not it.read)
     reset()
-    keys "r"                                     # ALL: nothing to mark
+    keys "R"                                     # ALL: nothing to mark
     check undoLog.len == 0
 
   test "markAboveRead: a click marks the headlines above read in one undo step, keys and the option off do not":
@@ -1048,7 +1166,7 @@ suite "app: undo":
 
   test "only the chosen change is undone, the newer ones stay":
     reset()
-    keys "m"
+    keys "r"
     selectedStoryIndex = 1
     keys "s"
     check undoLog.len == 2
@@ -1060,9 +1178,9 @@ suite "app: undo":
 
   test "the list moves with j k and arrows and closes with Esc and q":
     reset()
-    keys "m"
+    keys "r"
     selectedStoryIndex = 1
-    keys "m"
+    keys "r"
     check ctrlLetter('Z') and undoSel == 0
     keys "j"
     check undoSel == 1
@@ -1341,7 +1459,7 @@ suite "app: undo":
 
   test "100 entries at most; beyond the byte limit the oldest deletions lose their snapshot":
     reset()
-    keys "m"
+    keys "r"
     for i in 1 .. 105: pushUndo(UndoEntry(kind: ukStar, id: 999_999, label: "x" & $i))
     check undoLog.len == UndoMax and undoLog[0].label == "x6" and undoLog[^1].label == "x105"
     reset()
@@ -1365,8 +1483,8 @@ suite "app: undo":
 suite "app: undo, edge cases":
   test "toggling read twice gives two entries, undone newest first the state is as it began":
     reset()
-    keys "m"
-    keys "m"
+    keys "r"
+    keys "r"
     check undoLog.len == 2 and not view[0].read
     discard undoNewest()
     check view[0].read
@@ -1647,35 +1765,27 @@ suite "app: feed ranking":
     reloadCounts()
 
 suite "app: SOURCES keys":
-  test "Home / End in SOURCES go to the first / last feed, gg still to ALL":
+  test "Home / End in SOURCES do what gg / G do":
     reset()
     focus = pSources
-    var firstFeed, lastFeed = -1
-    for index, row in nav:
-      if row.kind == nkFeed:
-        if firstFeed < 0: firstFeed = index
-        lastFeed = index
-    check appKey(kEnd, '\0') and selectedNavIndex == lastFeed
-    check appKey(kHome, '\0') and selectedNavIndex == firstFeed and firstFeed > 1   # not ALL or STARRED
-    for key in "gg": appChar(ord(key))
-    check selectedNavIndex == 0
+    check appKey(kEnd, '\0') and selectedNavIndex == nav.high
+    check appKey(kHome, '\0') and selectedNavIndex == 0
 
-  test "Backspace goes back to the source shown before, again forth":
+  test "Backspace goes back like Ctrl-o":
     reset()
-    check nav[selectedNavIndex].kind == nkAll
-    focus = pSources
-    check appKey(kHome, '\0')
-    let feedIndex = selectedNavIndex
+    keys "j"                                          # ALL worked in
+    keys ":go Alpha\r"
     appChar(8)
     check nav[selectedNavIndex].kind == nkAll
     appChar(8)
-    check selectedNavIndex == feedIndex
+    check statusMessage == "no older source"
+    check ctrlLetter('I') and nav[selectedNavIndex].label == "Alpha"
 
   test "Del asks about the feed in SOURCES only, F2 opens :ren":
     reset()
     check appKey(kDelete, '\0') and deleting.kind == nkAll           # STORIES: nothing
     focus = pSources
-    discard appKey(kHome, '\0')
+    selectedNavIndex = nav.mapIt(it.kind).find(nkFeed)
     check appKey(kDelete, '\0') and deleting.kind == nkFeed
     discard appKey(kEsc, '\0')                                        # any other key keeps it
     check deleting.kind == nkAll and nav[selectedNavIndex].kind == nkFeed
@@ -1687,14 +1797,11 @@ suite "app: SOURCES keys":
     readWrapped = @[]; readFirstVisibleLine = 0                       # everything shown: at the end
     check appKey(kSpace, '\0') and selectedStoryIndex == 1
 
-  test "Backspace without a previous source, or with one that is not listed, only says so":
+  test "Space / Shift-Space page in STORIES too":
     reset()
-    prevSource = ""
-    appChar(8)
-    check statusMessage == "no previous source" and selectedNavIndex == 0
-    prevSource = "feed:999999"                                        # gone / hidden
-    appChar(8)
-    check "not listed" in statusMessage and selectedNavIndex == 0
+    let rows = pageRows()
+    check appKey(kSpace, '\0') and selectedStoryIndex == min(rows, view.high)
+    check appKey(kShiftSpace, '\0') and selectedStoryIndex == 0
 
   test "Space in READ pages down until the end of the text":
     reset()
@@ -1885,7 +1992,7 @@ suite "app: pictures":
   test "in SOURCES, i switches the selected feed; a folder or ALL switches nothing":
     reset()
     focus = pSources
-    discard appKey(kHome, '\0')
+    selectedNavIndex = nav.mapIt(it.kind).find(nkFeed)
     let feed = nav[selectedNavIndex].id
     appChar(ord('i'))
     check feedPictures(feed)

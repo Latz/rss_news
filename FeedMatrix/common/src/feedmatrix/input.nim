@@ -1,6 +1,6 @@
 ## Keys and typed characters: normal mode (vim-like, with counts), search and command line.
 from std/unicode import runeLen
-from std/strutils import strip, split
+from std/strutils import strip, split, rfind
 import std/[sets, times, sequtils]
 import queries
 import win, cmdline
@@ -13,7 +13,9 @@ proc readMax*(): int = max(0, readWrapped.len - layoutReadRows)
 proc selectStory*(storyIndex: int, mouse = false) =
   ## Selecting another headline leaves the current one: that counts as read. A click on a headline is one use of its feed.
   let newIndex = clamp(storyIndex, 0, view.high)
-  if newIndex != selectedStoryIndex:
+  let marking = storyMarkId != 0   # `V`: moving marks a range, nothing counts as read
+  jumps.note(shownSource)
+  if newIndex != selectedStoryIndex and not marking:
     creditDwell()
     markRead(selectedStoryIndex, true)
   if mouse and markAboveRead: markReadAbove(newIndex)
@@ -22,7 +24,7 @@ proc selectStory*(storyIndex: int, mouse = false) =
   selSince = epochTime()
   selMouse = mouse
   if mouse and not again and selectedStoryIndex < view.len: database.bumpRank(view[selectedStoryIndex].feedId, nowUnix())
-  picked = true
+  picked = not marking
   ensureVisible()
 
 proc stepFeed*(delta: int) =
@@ -85,6 +87,44 @@ proc copyMarked*(): bool =
     markTo = markFrom
   true
 
+proc startStoryMark*() =
+  ## `V` in STORIES: the moves extend the range from here, r / s / x act on it, `V` / Esc end it.
+  if storyMarkId != 0: storyMarkId = 0
+  elif selectedStoryIndex < view.len:
+    storyMarkId = view[selectedStoryIndex].id
+    picked = false
+
+proc visibleStory(key: char, step: int): int =
+  ## `H` / `M` / `L`: the top / middle / bottom headline shown, inside the scroll margin so that the list stays put.
+  let first = firstVisibleStoryIndex
+  var last = first
+  var used = 0'f32
+  for index in first .. view.high:
+    used += storyH(index)
+    if used > layoutListHeight: break
+    last = index
+  let margin = min(2, listRows() div 4)
+  let top = if first > 0: min(last, first + margin) else: first
+  let bottom = if last < view.high: max(top, last - margin) else: last
+  case key
+  of 'H': min(bottom, top + step - 1)
+  of 'L': max(top, bottom - step + 1)
+  else: (first + last) div 2
+
+proc jumpSource*(dir: int) =
+  ## Ctrl-o / Backspace, Ctrl-i: back / forth through the sources worked in; those not listed now are passed over.
+  if dir < 0: jumps.note(shownSource)
+  var at = jumps.at + dir
+  while at >= 0 and at < jumps.list.len:
+    let (kind, id) = parseSourceKey(jumps.list[at])
+    for index, row in nav:
+      if row.kind == kind and row.id == id:
+        jumps.at = at
+        stepFeed(index - selectedNavIndex)
+        return
+    at += dir
+  statusMessage = if dir < 0: "no older source" else: "no newer source"
+
 proc pageRows*(): int =
   case focus
   of pSources: max(1, layoutNavRows - 1)
@@ -103,7 +143,9 @@ proc nextUnread*(dir: int) =
   statusMessage = "no more unread"
 
 proc openSel*() =
+  storyMarkId = 0
   if selectedStoryIndex < view.len:
+    jumps.note(shownSource)
     openUrl(database.storyBody(view[selectedStoryIndex].id).url)
     doneLater(selectedStoryIndex)   # opened in the browser = read, in any view
     markRead(selectedStoryIndex, true)
@@ -139,21 +181,36 @@ proc fontStep*(delta: int) =
   applyFont()
   savePrefs()
 
-proc toggleRead*() =
-  if selectedStoryIndex < view.len:
+proc actionRange(count: int): Slice[int] =
+  ## What r / s / x act on: the `V` range, else `count` headlines from the selected one; empty: the selected one alone.
+  if storyMarkId != 0:
+    result = markedStories()
+    storyMarkId = 0
+  elif count > 1 and selectedStoryIndex < view.len:
+    result = selectedStoryIndex .. min(view.high, selectedStoryIndex + count - 1)
+  else: result = 1 .. 0
+
+proc toggleRead*(count = 0) =
+  let range = actionRange(count)
+  if range.len > 0: toggleReadRange(range)
+  elif selectedStoryIndex < view.len:
     let story = view[selectedStoryIndex]
     markRead(selectedStoryIndex, not story.read)
     pushUndo(UndoEntry(kind: ukRead, ids: @[story.id], flag: story.read, label: (if story.read: "marked unread: " else: "marked read: ") & story.title))
 
-proc toggleStar*() =
-  if selectedStoryIndex < view.len:
+proc toggleStar*(count = 0) =
+  let range = actionRange(count)
+  if range.len > 0: toggleStarRange(range)
+  elif selectedStoryIndex < view.len:
     pushUndo(UndoEntry(kind: ukStar, id: view[selectedStoryIndex].id, label: (if view[selectedStoryIndex].starred: "unstarred: " else: "starred: ") & view[selectedStoryIndex].title))
     database.toggleStar(view[selectedStoryIndex].id)
     view[selectedStoryIndex].starred = not view[selectedStoryIndex].starred
     reloadCounts()
 
-proc toggleLater*() =
-  if selectedStoryIndex < view.len:
+proc toggleLater*(count = 0) =
+  let range = actionRange(count)
+  if range.len > 0: toggleLaterRange(range)
+  elif selectedStoryIndex < view.len:
     if view[selectedStoryIndex].later > 0: setLater(selectedStoryIndex, 0, "off later: ")
     else: setLater(selectedStoryIndex, nowUnix(), "read later: ")
 
@@ -174,6 +231,11 @@ proc sortByTime*() =
   savePrefs()
   statusMessage = "sort: time"
 
+proc cycleSort*() =
+  ## `t`: the next order, time -> age -> source -> headline -> time.
+  if sortCol == SortCol.high: sortByTime()
+  else: sortBy(succ(sortCol))
+
 proc copyLink*() =
   if selectedStoryIndex < view.len:
     toClipboard(database.storyBody(view[selectedStoryIndex].id).url)
@@ -191,19 +253,21 @@ proc moveChar*(key: char, count: int): bool =
   of 'l': focusStep(1)
   of 'J': stepFeed(step)
   of 'K': stepFeed(-step)
-  of 'b': moveSel(-pageRows())   # page up in every pane, like PageUp
   of 'n': nextUnread(1)
   of 'N': nextUnread(-1)
+  of 'H', 'M', 'L':
+    if focus == pStories and view.len > 0: selectStory(visibleStory(key, step))
   else: return false
   true
 
 proc actionChar*(key: char, count = 0) =
   ## Everything of normal mode that is not a move (`count` = typed count, 0 = none).
+  if key notin {'V', 'r', 's', 'x'}: storyMarkId = 0
   case key
   of 'o':
     if count > 0: openLink(count) else: openSel()
-  of 'm': toggleRead()
-  of 'r': markFeedRead(count)
+  of 'r': toggleRead(count)
+  of 'R': markFeedRead(count)
   of 'u':
     unreadOnly = not unreadOnly
     rebuildView()
@@ -213,9 +277,9 @@ proc actionChar*(key: char, count = 0) =
     hideEmpty = not hideEmpty
     reloadCounts()
     rebuildView()
-  of 's': toggleStar()
+  of 's': toggleStar(count)
   of 'S': toggleStarredView()
-  of 'x': toggleLater()
+  of 'x': toggleLater(count)
   of 'X': toggleLaterView()
   of '/': mode = mSearch
   of ':':
@@ -223,17 +287,18 @@ proc actionChar*(key: char, count = 0) =
     commandText = ""
   of 'z': toggleFold()
   of 'Z': toggleFold(all = true)
-  of 'R': refreshNow()
   of 'p':
     showRead = not showRead
     if not showRead and focus == pRead: focus = pStories
-  of 'a': sortBy(scAge)
-  of 'f': sortBy(scSource)
-  of 't': sortBy(scTitle)
-  of 'w': sortByTime()
+  of 't': cycleSort()
+  of 'T':
+    if sortCol == scNone: statusMessage = "sort: time cannot be reversed (t picks another order)"
+    else: sortBy(sortCol)   # the same column again reverses
   of 'y':
     if not (lineMark and copyMarked()): copyLink()
-  of 'V': startLineMark()
+  of 'V':
+    if focus == pStories: startStoryMark()
+    else: startLineMark()
   of '?': (helpAbout = false; showHelp = true)
   of ',': openSettings()
   of '+', '=': fontStep(1)
@@ -245,6 +310,7 @@ proc pressButton*(key: char) =
   statusMessage = ""
   pending = Pending()
   case key
+  of RefreshKey: refreshNow()
   of AddKey:
     mode = mCmd
     commandText = "add "
@@ -292,8 +358,20 @@ proc searchTyped*() =
   elif query.runeLen >= 3: setTimer(SearchTimer, SearchDelayMs)   # a running timer restarts
   else: killTimer(SearchTimer)
 
+proc historyKey(dir: int) =
+  ## Up / Down in the `:` or `/` line: older / newer entries starting with what was typed.
+  let target = if mode == mSearch: addr query else: addr commandText
+  let history = if mode == mSearch: addr searchHistory else: addr cmdHistory
+  if historyAt < 0:
+    historyAt = history[].len
+    historyDraft = target[]
+  historyAt = historyStep(history[], historyDraft, historyAt, dir)
+  target[] = if historyAt < history[].len: history[][historyAt] else: historyDraft
+  if mode == mSearch: searchTyped()
+
 proc inputChar*(typedChar: int) =
   let target = if mode == mSearch: addr query else: addr commandText
+  historyAt = -1
   case typedChar
   of 27:
     killTimer(SearchTimer)
@@ -307,9 +385,11 @@ proc inputChar*(typedChar: int) =
     if was == mCmd:
       let line = commandText
       commandText = ""
+      historyAdd(cmdHistory, line)
       runCmd(line)
     else:
       killTimer(SearchTimer)
+      historyAdd(searchHistory, query)
       if query.runeLen > 0: rebuildView(0)
       focus = pStories
   of 9:   # Tab: a feed or folder name fitting several opens the picker to choose; else completes as far as they agree
@@ -319,6 +399,10 @@ proc inputChar*(typedChar: int) =
     else:
       popUtf8(target[])
       if mode == mSearch: searchTyped()
+  of 21, 23:   # Ctrl-U: the line, Ctrl-W: the last word
+    let kept = target[].strip(leading = false)
+    target[].setLen(if typedChar == 21: 0 else: kept.rfind(' ') + 1)
+    if mode == mSearch: searchTyped()
   of 22:   # Ctrl-V (Shift-Insert comes here too): the clipboard on one line
     var text = ""
     for character in fromClipboard():
@@ -333,46 +417,25 @@ proc inputChar*(typedChar: int) =
   invalidate()
 
 proc escKey*() =
-  ## Esc steps back: `V` marking first, then the search, then the unread-only filter, then to STORIES.
-  if lineMark:
+  ## Esc steps back: `V` marking first, then the search, then to STORIES.
+  if storyMarkId != 0: storyMarkId = 0
+  elif lineMark:
     lineMark = false
     markTo = markFrom
   elif query.len > 0:
     query = ""
     rebuildView()
-  elif unreadOnly:
-    unreadOnly = false
-    rebuildView()
   else: focus = pStories
 
-proc feedRow*(fromEnd: bool): int =
-  ## The first / last feed row of SOURCES (Home / End skip ALL, STARRED, READ LATER and folders); the edge row when there is none.
-  result = if fromEnd: nav.high else: 0
-  for offset in 0 .. nav.high:
-    let index = if fromEnd: nav.high - offset else: offset
-    if nav[index].kind == nkFeed: return index
-
-proc sourceBack*() =
-  ## Backspace: the source listed before this one (again: back here).
-  if prevSource.len == 0:
-    statusMessage = "no previous source"
-    return
-  let (kind, id) = parseSourceKey(prevSource)
-  for index, row in nav:
-    if row.kind == kind and row.id == id:
-      stepFeed(index - selectedNavIndex)
-      return
-  statusMessage = "the previous source is not listed (folder closed or nothing unread: z / e)"
-
 proc specialKey*(key: Key, repeatCount: int): bool =
-  ## Arrows, paging, Enter, Esc, Tab, F1, Space (`repeatCount`: the typed count, at least 1); false: not handled.
+  ## Arrows, paging, Enter, Esc, Tab, F keys, Space / Shift-Space (`repeatCount`: the typed count, at least 1); false: not handled.
   case key
   of kDown: moveSel(repeatCount)
   of kUp: moveSel(-repeatCount)
   of kPageDown: moveSel(pageRows())
   of kPageUp: moveSel(-pageRows())
-  of kHome: (if focus == pSources: stepFeed(feedRow(fromEnd = false) - selectedNavIndex) else: gotoSel(0))
-  of kEnd: (if focus == pSources: stepFeed(feedRow(fromEnd = true) - selectedNavIndex) else: gotoSel(lastIndex()))
+  of kHome: gotoSel(0)
+  of kEnd: gotoSel(lastIndex())
   of kEnter:
     if focus == pSources: focus = pStories else: openSel()
   of kEsc: escKey()
@@ -390,15 +453,15 @@ proc specialKey*(key: Key, repeatCount: int): bool =
   of kLeft: focusStep(-1)
   of kRight: focusStep(1)
   of kSpace:
-    if focus != pRead: toggleRead()
-    elif readFirstVisibleLine >= readMax() and not lineMark: nextUnread(1)   # end of the text: on to the next unread story
+    if focus == pRead and readFirstVisibleLine >= readMax() and not lineMark: nextUnread(1)   # end of the text: on to the next unread story
     else: moveSel(pageRows())
+  of kShiftSpace: moveSel(-pageRows())
   else: return false
   true
 
-proc ctrlLetter*(letter: char): bool =
-  ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-l refresh, Ctrl-z undo list, Ctrl-c copy link, Ctrl-0 font size
-  ## back to the default; false: not handled.
+proc ctrlLetter*(letter: char, count = 1): bool =
+  ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-r refresh, Ctrl-z undo list, Ctrl-c copy link, Ctrl-0 font size
+  ## back to the default, Ctrl-e / Ctrl-y scroll READ, Ctrl-o / Ctrl-i source back / forth; false: not handled.
   case letter
   of 'C':   # the text marked in READ, else the link
     if not (focus == pRead and copyMarked()): copyLink()
@@ -406,10 +469,14 @@ proc ctrlLetter*(letter: char): bool =
     fontPt = DefaultPt
     applyFont()
     savePrefs()
+  of 'E': readFirstVisibleLine = clamp(readFirstVisibleLine + count, 0, readMax())
+  of 'Y': readFirstVisibleLine = clamp(readFirstVisibleLine - count, 0, readMax())
+  of 'O': jumpSource(-1)
+  of 'I': jumpSource(1)
   of 'D': moveSel(max(1, pageRows() div 2))
   of 'U': moveSel(-max(1, pageRows() div 2))
   of 'F': mode = mSearch
-  of 'L': refreshNow()
+  of 'R': refreshNow()
   of 'Z': openUndo()
   else: return false
   true
@@ -441,7 +508,11 @@ proc onKeyDown*(key: Key, letter: char): bool =
     else: discard
     invalidate()
     return true
-  if mode != mNormal: return false
+  if mode != mNormal:
+    if key notin {kUp, kDown}: return false
+    historyKey(if key == kUp: -1 else: 1)
+    invalidate()
+    return true
   if key == kLetter and not ctrlDown(): return false   # plain letters come as characters (counts stay pending)
   if deleting.kind != nkAll:                           # :del asked: Esc, Enter, arrows ... keep the feed
     confirmDelete(false)
@@ -449,5 +520,5 @@ proc onKeyDown*(key: Key, letter: char): bool =
     return true
   let repeatCount = max(1, pending.count)
   pending = Pending()
-  result = (if key == kLetter: ctrlLetter(letter) else: specialKey(key, repeatCount))
+  result = (if key == kLetter: ctrlLetter(letter, repeatCount) else: specialKey(key, repeatCount))
   if result: invalidate()

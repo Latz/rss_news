@@ -691,13 +691,13 @@ proc rateBatch*(config: AiCfg, items: seq[AiItem], categories: seq[string], know
 
 # ---------------------------------------------------------------- ranking
 proc timeAdjust(age: int64, timeless: bool): float =
-  ## Freshness: +1 for a brand-new story fading linearly to 0 at 6 h; no change up to 24 h; then fading linearly to -2 at
-  ## 48 h (not for timeless stories). Continuous, so stories of the same AI score still rank apart.
-  if age < 6 * 3600: 1.0 - age.float / (6 * 3600).float
-  elif age > 24 * 3600 and not timeless: -2.0 * min(1.0, (age - 24 * 3600).float / (24 * 3600).float)
-  else: 0.0
+  ## Freshness: +1 for a brand-new story, falling linearly to -2 at 48 h (0 at 16 h); timeless stories keep the bonus
+  ## but get no penalty. Continuous, so stories of the same AI score still rank apart by age.
+  let fresh = 1.0 - 3.0 * min(1.0, age.float / (48 * 3600).float)
+  if timeless: max(0.0, fresh) else: fresh
 
-proc heuristicScore(mentions: int, age: int64): float =
+proc heuristicScore*(mentions: int, age: int64): float =
+  ## Ranking without an AI score: coverage, scaled down with age (to a quarter at 27 h), 1..HeuristicMax.
   let fresh = clamp(1.0 - age.float / (36 * 3600).float, 0.25, 1.0)
   clamp(UnratedBase * (1.0 + 0.5 * float(max(1, mentions) - 1)) * fresh, 1.0, HeuristicMax.float)
 
@@ -707,16 +707,16 @@ proc aiScore*(s: Story): float =
 
 proc effScore*(s: Story, now: int64): float =
   ## Fine-grained ranking value (many decimals, at least 1, no upper clamp so top stories keep their order):
-  ## AI score + bonuses (cross-source up to +2, freshness up to +1, breaking/analysis +1; together at most +2, so
-  ## stacked bonuses cannot inflate ratings) + the full staleness penalty. Unrated: a local heuristic from coverage and
-  ## age, capped at 7 so it stays below confident AI ratings. The interface shows `effInt`; sorting uses this value.
+  ## AI score + bonuses (cross-source up to +2, breaking/analysis +1; together at most +2, so stacked bonuses cannot
+  ## inflate ratings) + freshness (+1 new .. -2 at 48 h, outside the cap so new stories always gain). Unrated: a local
+  ## heuristic from coverage and age, capped at 7 so it stays below confident AI ratings. The interface shows `effInt`;
+  ## sorting uses this value.
   let age = max(0'i64, now - s.t)
   if not s.aiDone or s.score == 0:
     return heuristicScore(s.cover.int, age)
-  let fresh = timeAdjust(age, s.timeless)
-  var bonus = float(min(max(1, s.cover.int) - 1, 2)) + max(0.0, fresh)
+  var bonus = float(min(max(1, s.cover.int) - 1, 2))
   if s.ctype in {CtBreaking, CtAnalysis}: bonus += 1.0
-  var entry = max(1.0, aiScore(s) + min(bonus, MaxBonus) + min(0.0, fresh))
+  var entry = max(1.0, aiScore(s) + min(bonus, MaxBonus) + timeAdjust(age, s.timeless))
   if s.ctype == CtRoundup: entry = min(entry, 5.0)
   entry
 

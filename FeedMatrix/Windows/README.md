@@ -38,7 +38,7 @@ that is not shown hands its buttons to STORIES. Each button does what its key do
 
 A story picked with the keys or the mouse counts as read once READ shows it; the story selected automatically (start,
 other source) does not, and READ stays empty while SOURCES has the focus. Headlines scrolled over the top edge of
-STORIES (wheel, scrollbar) count as read too. Read stories stay in the unread-only list, and a feed marked read with `r`
+STORIES (wheel, scrollbar) count as read too. Read stories stay in the unread-only list, and a feed marked read with `R`
 stays in SOURCES, until another source is chosen.
 
 Right-click on a feed: Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off. Links in the READ text are
@@ -67,57 +67,59 @@ A story can carry both. Both are undoable with `Ctrl-z`.
 
 ## Keys
 
-A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7r`).
+A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7R`). Small letter: the selection; capital: the bigger thing (`r` / `R`, `s` / `S`, `x` / `X`, `z` / `Z`).
 
 | Key | Action |
 |---|---|
-| **Moving** | |
+| **Moving** (the same in every pane) | |
 | `j` `k` / `↓` `↑` | next / previous line (headline, feed, or READ line when READ has the focus) |
-| `gg` `G`, `<n>G` | first / last, line n |
+| `gg` `G` / `Home` `End`, `<n>G` | first / last, line n |
+| `Space` `Shift-Space` / `PgDn` `PgUp` | page down / up; `Space` at the end of the READ text: next unread story |
 | `Ctrl-d` `Ctrl-u` | half a page down / up |
-| `Space` `b` (READ focused) | page down / up; `Space` at the end of the text: next unread story (`b` pages up in every pane) |
-| `h` `l` / `Tab` `Shift-Tab` | pane to the left / right (SOURCES, STORIES, READ) |
+| `H` `M` `L` | top / middle / bottom headline on screen |
+| `Ctrl-e` `Ctrl-y` | scroll the READ text from any pane |
+| **Panes and sources** | |
+| `h` `l` / `←` `→` / `Tab` `Shift-Tab` | pane to the left / right (SOURCES, STORIES, READ) |
 | `Alt-1` `Alt-2` `Alt-3` | focus SOURCES / STORIES / READ |
 | `J` `K` | next / previous source |
 | `n` `N` | next / previous unread story |
-| `Home` `End` (SOURCES) | first / last feed |
-| `Backspace` | back to the source shown before (again: forth) |
-| **Reading** | |
-| `Enter` / `o` | open the story in the browser (marks it read) |
-| `<n>` (READ focused) | the status line shows link `[n]`'s address before `o` opens it |
-| `<n>o` | open link `[n]` of the READ text |
-| `m` / `Space` | toggle read |
-| `r` | mark the selected feed read |
-| `<n>r` | mark what is older than n days read (selected feed, folder or ALL) |
+| `Ctrl-o` / `Backspace`, `Ctrl-i` | back / forth through the sources you read in |
+| `z` / `Z` | close / open the folder; all folders |
+| **Read state** | |
+| `r` | toggle read |
+| `R`, `<n>R` | mark the selected feed, folder or ALL read; what is older than n days |
 | `s` / `S` | star the story / starred view |
 | `x` / `X` | read later / read-later view |
-| `y` / `Ctrl-c` | copy the link (`Ctrl-c` with text marked in READ: that text) |
-| `V` (READ focused) | mark whole lines: `j` `k` `gg` `G` extend, `y` / `Ctrl-c` copy, `Esc` ends |
-| `v` | READ view of the feed: Auto → Feed → Text → Story |
-| `i` | pictures of the feed in READ on / off |
-| **Lists** | |
+| `V` (STORIES focused), `5r` `5s` `5x` | read / star / read later for a range of headlines, one undo step |
+| `Enter` / `o` | open the story in the browser (marks it read) |
+| `<n>o` | open link `[n]` of the READ text; `<n>` alone (READ focused) shows its address first |
+| `Ctrl-z` | the last 100 changes (read, star, read later, feeds, folders); the chosen one is undone alone |
+| **View** | |
 | `u` | unread only |
 | `e` | hide feeds and folders without unread |
-| `z` / `Z` | close / open the folder; all folders |
-| `a` `f` `t` | sort by age / source / title (again = reverse) |
-| `w` | back to the default order (as fetched) |
-| `/` / `Ctrl-f` | full-text search (FTS5, live after a typing pause; `Esc` clears) |
-| **Program** | |
-| `R` / `F5` / `Ctrl-l` | refresh |
-| `Ctrl-z` | the last 100 changes (read, star, read later, feeds, folders); the chosen one is undone alone |
 | `p` | READ pane on / off |
-| `+` `-` / `Ctrl+wheel` | font size |
-| `Ctrl-0` | default font size |
-| `F11` | mouse mode on / off |
+| `t` / `T` | next order: time → age → source → title; reverse it (or click a column title) |
+| `v` | READ view of the feed: Auto → Feed → Text → Story |
+| `i` | pictures of the feed in READ on / off |
+| `+` `-` / `Ctrl+wheel`, `Ctrl-0` | font size, default size |
 | `F9` | row spacing: light → normal → dense → insane |
+| `F11` | mouse mode on / off |
+| **Copy** | |
+| `y` / `Ctrl-c` | copy the link (`Ctrl-c` with text marked in READ: that text) |
+| `V` (READ focused) | mark whole lines: `j` `k` `gg` `G` extend, `y` / `Ctrl-c` copy, `Esc` ends |
+| **Feeds** | |
+| `F5` / `Ctrl-r` | refresh |
 | `F2` (SOURCES) | rename the feed (`:ren`) |
 | `Del` (SOURCES) | delete the feed or folder (asks) |
 | menu key / `Shift-F10` (SOURCES) | the feed's menu, as on a right click |
+| **Search and commands** | |
+| `/` / `Ctrl-f` | full-text search (FTS5, live after a typing pause; `Esc` clears) |
 | `:` | command line (below) |
+| `Up` `Down` in `:` and `/` | earlier entries (this session); `Ctrl-w` / `Ctrl-u` delete a word / the line |
 | `Ctrl-v` / `Shift-Insert` | paste into the command or search line |
 | `,` | settings window |
 | `?` / `F1` | help |
-| `Esc` | closes help and choice lists, ends a marking, clears search / command line |
+| `Esc` | closes help and choice lists, ends a marking, clears search / command line, else back to STORIES |
 | **Choice lists** (`:add` with several feeds, Tab on an ambiguous name, `Ctrl-z`) | |
 | `j` `k` / `↓` `↑`, `Enter`, `Esc` | choose, take (undo the chosen change), cancel |
 | **Windows** (settings, feed menu, details, rename, notes) | |
@@ -154,15 +156,19 @@ Dragging the mouse in READ marks text.
 | `:mouse [on\|off]` | mouse mode |
 | `:theme [name]` | colours: blue / violet / teal / grass / amber, each `-dark` or `-light` (after Radix Colors), or `auto` |
 | `:read` | mark the view read; in READ LATER it also empties the list (one undo step) |
-| `:r`, `:<n>r` | like the keys `r`, `<n>r` |
+| `:r`, `:<n>r` | like the keys `R`, `<n>R` |
 | `:refresh` | refresh |
 | `:settings` | settings window |
-| `:settings featured [N]` | feeds listed under ★ FEATURED, 0-50 (default 10); 0 hides the group |
-| `:settings errors [on\|off]` | show or hide the ⚠ ERRORS group |
+| `:settings <name> [value]` | set one setting; without a value it shows the current one |
+| `:settings wrap\|bars\|rank\|markabove\|errors\|images\|mouse on\|off` | wrap headlines, 24-hour bars, rank feeds, mark above read, ⚠ ERRORS group, pictures for all feeds, mouse mode |
+| `:settings featured N` | feeds listed under ★ FEATURED, 0-50 (default 10); 0 hides the group |
+| `:settings navcols N` / `readpct N` / `workers N` | feed list width 20-60, READ width 30-80 %, fetch threads 1-16 |
+| `:settings blindsearch off\|fast\|standard\|full` | how hard `:add` looks for feeds |
+| `:settings font\|theme\|layout\|view …` | like `:font`, `:theme`, `:layout`, `:view default` |
 | `:help` | help |
 | `:q` | quit |
 
-The command line lists the feed and folder names that fit what is typed; Tab completes. The command's name is completed too: once only one fits, its rest shows dimmed (`:ref` -> `:refresh`). `:settings` suggests the setting from 3 letters on (`:settings err` -> `errors`) and, after `errors `, the values `on`, `off`, `1`, `0`.
+The command line lists the feed and folder names that fit what is typed; Tab completes. The command's name is completed too: once only one fits, its rest shows dimmed (`:ref` -> `:refresh`). `:settings` suggests the setting from 3 letters on (`:settings err` -> `errors`) and, after its name, the values it takes.
 
 ## Full text
 

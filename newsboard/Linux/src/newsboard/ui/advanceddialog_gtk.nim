@@ -142,11 +142,13 @@ proc showAdvancedDialog*(owner: pointer, draft: AiSettings, services: SettingsSe
   let heroBreak = newSpin(1, 10, tuning.heroBreakScore)
   let heroPenalty = newSpin(0, 100, tuning.heroAgePenaltyPct)
   let subRows = newSpin(5, 7, tuning.subRows)
+  let perCategory = newSpin(0, 30, tuning.perCategory)
   tuningForm.addRow(tr("Main story at most (hours old)"), heroMaxAge)
   tuningForm.addRow(tr("Main story stays at least (hours)"), heroHold)
   tuningForm.addRow(tr("Breaking score that replaces it"), heroBreak)
   tuningForm.addRow(tr("Age penalty per hour (1/100 point)"), heroPenalty)
   tuningForm.addRow(tr("Rows below the main story"), subRows)
+  tuningForm.addRow(tr("Most headlines per category (0 = no limit)"), perCategory)
   tuningForm.addWide(newHeading(tr("AI")))
   tuningForm.addRow(tr("Do not rate stories older than (hours)"), maxAge)
   tuningForm.addRow(tr("Stories per request"), batch)
@@ -160,7 +162,7 @@ proc showAdvancedDialog*(owner: pointer, draft: AiSettings, services: SettingsSe
       if not services.onTuning.isNil:
         services.onTuning(Tuning(heroMaxAgeHours: spinValue(heroMaxAge), heroHoldHours: spinValue(heroHold),
                                  heroBreakScore: spinValue(heroBreak), heroAgePenaltyPct: spinValue(heroPenalty),
-                                 subRows: spinValue(subRows)))
+                                 subRows: spinValue(subRows), perCategory: spinValue(perCategory)))
       if not services.onOpacity.isNil: services.onOpacity(gtk_range_get_value(opacity).int, true)
       if not services.onTheme.isNil: services.onTheme(chosenTheme(), true)
       if not services.onLanguage.isNil: services.onLanguage(languageCode(selectedOf(language)), true)

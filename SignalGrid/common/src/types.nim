@@ -9,7 +9,7 @@ type
     t*: int64            ## unix publish time
     cover*: uint8        ## number of distinct sources covering the same topic
     sig*: array[4, uint64]  ## 256-bit token signature (recent stories only), prefilter for related()
-    read*, star*: bool
+    read*, star*, later*: bool
     aiDone*, timeless*: bool
     score*: uint16       ## AI importance in hundredths (100..1000 = 1.00..10.00), 0 = not rated (ai.nim)
     aiTries*: uint8      ## failed rating attempts

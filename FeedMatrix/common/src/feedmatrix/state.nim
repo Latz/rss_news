@@ -7,6 +7,9 @@ import gfx
 import cmdline, prefs, theme, win
 from feedseeker import FoundFeed
 
+static:   # theme.nim stays free of reader2 (SignalGrid imports it)
+  for themeIndex, (name, _) in Palettes: doAssert name == Themes[themeIndex], "theme names differ from reader2's Themes: " & name
+
 const
   AppId* = "feedmatrix"                # feeddaemon app id
   ClockTimer* = 1
@@ -33,10 +36,11 @@ const
   MaxReadBytes* = 60_000
   DwellSecs* = 5.0                # a headline selected this long counts as read with attention (feed ranking)
   KeyCols* = 6                    # READ: width of the BY / TIME / ... labels
-  AddKey* = '\1'                  # buttons without a normal-mode key: :add, :del, Ctrl-z, F11
+  AddKey* = '\1'                  # buttons without a normal-mode key: :add, :del, Ctrl-z, F11, F5
   DelKey* = '\2'
   UndoKey* = '\3'
   ModeKey* = '\4'
+  RefreshKey* = '\5'
 
 type
   NavKind* = enum nkAll, nkStar, nkLater, nkFeatured, nkErrors, nkFolder, nkFeed
@@ -132,6 +136,11 @@ var
   markFrom*, markTo*: tuple[row, col: int]   # text marked with the mouse in READ: from gap to gap (row of readWrapped), either order
   lineMark* = false                # `V`: marking whole lines with the keyboard, from markAnchor to markCursor (rows of readWrapped)
   markAnchor*, markCursor* = 0
+  storyMarkId* = 0'i64             # `V` in STORIES: the story the marked range starts at (to the selected one), 0 = no range
+  cmdHistory*, searchHistory*: seq[string]   # entered `:` lines and searches, this session
+  historyAt* = -1                  # the history entry shown in the line, -1 = not browsing
+  historyDraft* = ""               # what was typed before browsing
+  jumps*: Jumps                    # Ctrl-o / Ctrl-i
   requested*: HashSet[int64]      # story ids queued for the text loader
   picked* = false                 # the user moved to a story: shown in READ, it counts as read (not the automatic first one)
   # fetching
@@ -168,7 +177,7 @@ var
   blindSearch* = "standard"      # :add, blind search depth (settings.json only)
   themeName* = Themes[0]         # colour theme (:theme, Settings, settings.json)
   lastSource* = "all"            # SOURCES row to select at start, written at exit
-  shownSource*, prevSource* = "" # sourceKey of the source listed now and of the one before (Backspace)
+  shownSource* = ""              # sourceKey of the source listed now
   dragging* = 0                  # 1: dragging the border of the feed list, 2: the border of READ, 3: the STORIES scrollbar, 6: marking text in READ
   fontName* = DefaultFont
   fontPt* = DefaultPt

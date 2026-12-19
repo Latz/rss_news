@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  applyRatings, buildRequestBody, clip, defaultAiCfg, effInt, effScore, endpointUrl, hiddenByAi, isAdvertising, isExcluded, markJunk, validIgnore,
+  applyRatings, buildRequestBody, clip, defaultAiCfg, effInt, effScore, heuristicScore, endpointUrl, hiddenByAi, isAdvertising, isExcluded, markJunk, validIgnore,
   parseAiResponse, pendingForAi, requestHeaders, salvageItems, toAiItems, unwrapJson, usageLine, CT_SPONSORED,
 } from '../src/ai.js';
 import { newStory } from '../src/types.js';
@@ -108,17 +108,18 @@ describe('local rules and ranking', () => {
   });
   it('ranks: coverage bonus, breaking bonus, roundup cap, staleness, heuristic cap', () => {
     const base = st('a', 't', { aiDone: true, score: 500, t: NOW - 7 * 3600 });
-    expect(effScore(base, NOW)).toBeCloseTo(5, 5);
-    expect(effScore({ ...base, cover: 3 }, NOW)).toBeCloseTo(7, 5);
-    expect(effScore({ ...base, ctype: 1 }, NOW)).toBeCloseTo(6, 5);
-    expect(effScore({ ...base, cover: 5, ctype: 1 }, NOW)).toBeCloseTo(7, 5); // bonuses together capped at +2
-    expect(effScore({ ...base, cover: 5, ctype: 1, t: NOW - 600 }, NOW)).toBeCloseTo(7, 5);
-    expect(effScore({ ...base, score: 1000, ctype: 1, cover: 3 }, NOW)).toBeCloseTo(12, 5); // no clamp at 10
+    expect(effScore(base, NOW)).toBeCloseTo(5.5625, 5); // 7 h: +0.5625 fresh
+    expect(effScore({ ...base, cover: 3 }, NOW)).toBeCloseTo(7.5625, 5);
+    expect(effScore({ ...base, ctype: 1 }, NOW)).toBeCloseTo(6.5625, 5);
+    expect(effScore({ ...base, cover: 5, ctype: 1 }, NOW)).toBeCloseTo(7.5625, 5); // bonuses together capped at +2
+    expect(effScore({ ...base, cover: 5, ctype: 1, t: NOW - 600 }, NOW)).toBeCloseTo(8 - 3 * 600 / 172800, 5); // freshness outside the cap
+    expect(effScore({ ...base, score: 1000, ctype: 1, cover: 3 }, NOW)).toBeCloseTo(12.5625, 5); // no clamp at 10
     expect(effScore({ ...base, ctype: 3, score: 900 }, NOW)).toBe(5);
-    expect(effScore({ ...base, t: NOW - 36 * 3600 }, NOW)).toBeCloseTo(4, 5);
+    expect(effScore({ ...base, t: NOW - 36 * 3600 }, NOW)).toBeCloseTo(3.75, 5);
+    expect(heuristicScore(2, 600)).toBeGreaterThan(heuristicScore(3, 30 * 3600)); // without the AI: new beats old
     expect(effScore(st('u', 't', { cover: 9 }), NOW)).toBeLessThanOrEqual(7);
     expect(effInt({ ...base, score: 1000, cover: 5, ctype: 1 }, NOW)).toBe(10);
-    expect(hiddenByAi(base, { ...defaultAiCfg(), minScore: 6 }, NOW)).toBe(true);
+    expect(hiddenByAi(base, { ...defaultAiCfg(), minScore: 7 }, NOW)).toBe(true);
     const rx = { ...defaultAiCfg(), excluded: ['/^show hn|\\bcrypto\\b/'] };
     expect(isExcluded('Show HN: my tool', rx.excluded)).toBe(true);
     expect(isExcluded('All about Crypto today', rx.excluded)).toBe(true);

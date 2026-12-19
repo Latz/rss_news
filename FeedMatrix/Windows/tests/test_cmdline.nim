@@ -121,6 +121,10 @@ suite "cmdline: feed name suggestion":
     check matches("settings errors ", titles) == @["on", "off", "1", "0"]
     check matches("settings errors o", titles) == @["on", "off"]
     check suggestion("settings errors of", titles) == "f"
+    check suggestion("settings bli", titles) == "ndsearch"
+    check matches("settings wrap ", titles) == @["on", "off", "1", "0"]
+    check suggestion("settings blindsearch st", titles) == "andard"
+    check suggestion("settings layout ins", titles) == "ane"
     check matches("settings errors off", titles).len == 0
     check matches("settings featured ", titles).len == 0
     check complete("settings err", titles) == "settings errors"
@@ -137,3 +141,28 @@ suite "cmdline: feed name suggestion":
     check choices("ren alpha", titles).names == @["Alpha News"]
     check choices("re", titles).names.len == 0
     check choices("add x.org Te", titles, @["Tech", "Tech News"]).names == @["Tech", "Tech News"]
+
+suite "history and jumps":
+  test "history: each once, newest last, capped, empty ignored":
+    var history: seq[string]
+    for line in ["a", "b", "  ", "a"]: history.historyAdd(line)
+    check history == @["b", "a"]
+    for number in 1 .. HistoryMax: history.historyAdd($number)
+    check history.len == HistoryMax and history[0] == "1"
+  test "history step: prefix, both ends":
+    let history = ["go a", "add x", "go b"]
+    check historyStep(history, "go", 3, -1) == 2
+    check historyStep(history, "go", 2, -1) == 0
+    check historyStep(history, "go", 0, -1) == 0
+    check historyStep(history, "go", 0, 1) == 2
+    check historyStep(history, "go", 2, 1) == 3
+    check historyStep([], "", 0, -1) == 0
+  test "jumps: noting drops what lay ahead, capped":
+    var jumps: Jumps
+    for source in ["a", "b", "b", "c"]: jumps.note(source)
+    check jumps.list == @["a", "b", "c"] and jumps.at == 2
+    jumps.at = 0
+    jumps.note("d")
+    check jumps.list == @["a", "d"] and jumps.at == 1
+    for number in 1 .. JumpMax: jumps.note($number)
+    check jumps.list.len == JumpMax and jumps.at == JumpMax - 1

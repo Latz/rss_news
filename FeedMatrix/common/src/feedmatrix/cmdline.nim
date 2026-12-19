@@ -1,6 +1,7 @@
 ## Vim-style key prefixes (counts, `gg`) and `:` command lines, without any GUI, so they can be tested.
 import std/strutils
-from reader2/settings import Densities
+from reader2/settings import Densities, Themes, BlindSearches, ReadViews
+from theme import AutoTheme
 from std/unicode import Rune, runeLen, toRunes, toLower, `$`, `==`
 
 type
@@ -28,6 +29,39 @@ proc press*(pending: var Pending, typed: char): Action =
   pending.gTyped = false
   Action(key: typed, count: typedCount)
 
+const
+  HistoryMax* = 50     ## entered `:` lines / searches kept
+  JumpMax* = 50        ## sources kept for Ctrl-o / Ctrl-i
+
+type
+  Jumps* = object      ## the sources worked in, oldest first; `at`: the one Ctrl-o / Ctrl-i stands on
+    list*: seq[string]
+    at*: int
+
+proc historyAdd*(history: var seq[string], line: string) =
+  ## The newest last, each once.
+  if line.strip().len == 0: return
+  let old = history.find(line)
+  if old >= 0: history.delete(old)
+  history.add line
+  if history.len > HistoryMax: history.delete(0)
+
+proc historyStep*(history: openArray[string], draft: string, at, dir: int): int =
+  ## The next entry from `at` (history.len = the draft) that starts with what was typed: dir -1 older, 1 newer.
+  result = at + dir
+  while result >= 0 and result < history.len:
+    if history[result].startsWith(draft): return
+    result += dir
+  result = if dir < 0: at else: history.len
+
+proc note*(jumps: var Jumps, source: string) =
+  ## A source was worked in: it becomes the newest, what lay ahead (after Ctrl-o) is dropped.
+  if source.len == 0 or (jumps.list.len > 0 and jumps.list[jumps.at] == source): return
+  if jumps.list.len > 0: jumps.list.setLen(jumps.at + 1)
+  jumps.list.add source
+  if jumps.list.len > JumpMax: jumps.list.delete(0)
+  jumps.at = jumps.list.high
+
 proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   ## ":add url Folder" -> ("add", @["url", "Folder"]); the leading ':' is optional.
   var words = line.strip(chars = Whitespace + {':'}).splitWhitespace()
@@ -41,8 +75,20 @@ const Commands = ["about", "add", "del", "export", "folder", "font", "go", "help
 const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS"]   # :go names of the rows above the tree, their sign left out
 
 const
-  SettingsKeys =["errors", "featured"]       # :settings <key>
-  SwitchValues = ["on", "off", "1", "0"]      # :settings errors <value>
+  SettingsKeys* = ["bars", "blindsearch", "errors", "featured", "font", "images", "layout", "markabove", "mouse",
+                   "navcols", "rank", "readpct", "theme", "view", "workers", "wrap"]   # :settings <name>
+  SwitchValues = ["on", "off", "1", "0"]      # of the switches
+  SwitchKeys = ["bars", "errors", "images", "markabove", "mouse", "rank", "wrap"]
+
+proc settingValues(name: string): seq[string] =
+  ## What Tab offers after :settings <name>; none for numbers and fonts.
+  if name in SwitchKeys: return @SwitchValues
+  case name
+  of "blindsearch": @BlindSearches
+  of "layout": @Densities
+  of "theme": @Themes & AutoTheme
+  of "view": @ReadViews
+  else: @[]
 
 proc completing(line: string, titles, folders: openArray[string]): tuple[at: int, names: seq[string]] =
   ## Where in `line` the name being typed starts, and the names it is one of; at = -1: nothing to complete.
@@ -79,14 +125,14 @@ proc completing(line: string, titles, folders: openArray[string]): tuple[at: int
     return (partAt, @titles & @folders & @Categories)
   elif command == "layout" and part.find(' ') < 0:
     return (partAt, @Densities)
-  elif command == "settings":           # the setting's name from 3 letters on; after a whole "errors" its value
+  elif command == "settings":           # the setting's name from 3 letters on; after a whole name its values
     let wordEnd = part.find(' ')
     if wordEnd < 0:
       if part.runeLen >= 3: return (partAt, @SettingsKeys)
-    elif part[0 ..< wordEnd].toLowerAscii == "errors":
+    else:
       var valueAt = partAt + wordEnd + 1
       while valueAt < line.len and line[valueAt] == ' ': inc valueAt
-      return (valueAt, @SwitchValues)
+      return (valueAt, settingValues(part[0 ..< wordEnd].toLowerAscii))
   if folderAt >= 0:
     while folderAt < line.len and line[folderAt] == ' ': inc folderAt
     if folderAt < line.len: return (folderAt, @folders)

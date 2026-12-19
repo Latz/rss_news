@@ -6,6 +6,7 @@ switch("outdir", "build")
 switch("define", "useMalloc")
 switch("path", "../../common/feeddaemonclient/src")
 switch("path", "../common/src")
+switch("path", "../../FeedMatrix/common/src")   # feedmatrix/theme: the colour themes
 switch("path", "src")
 switch("path", "../../common/feedcore/src")
 switch("path", "../../common/Windows/winhttp/src")

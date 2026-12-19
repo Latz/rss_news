@@ -9,6 +9,7 @@ from feedcore/feedrules import stripUtmSource
 from feedbackend import FeedMode, DaemonSetting, FeedInfo, fmBuiltin, fmDaemon, dsAuto, dsNever, dsRemote
 from feedsdb import DbArticle
 import types, feedload, http, gfx, analytics, daemonfeed, ai, uitypes, platform
+import feedmatrix/theme
 
 # ---------------------------------------------------------------- constants
 const
@@ -16,7 +17,7 @@ const
   Workers = 4
 
 type
-  NavKind = enum nkAll, nkStar, nkCat, nkFeed
+  NavKind = enum nkAll, nkStar, nkLater, nkCat, nkFeed
   NavItem = object
     kind: NavKind
     idx: int
@@ -33,26 +34,35 @@ type
     ms: int
 
 # ---------------------------------------------------------------- palette
-let
-  cBg = col(0x0d0e11)
-  cPanel = col(0x101216)
-  cBar = col(0x0a0b0d)
-  cRow = col(0x14171c)
-  cLine = col(0x1f232b)
-  cText = col(0xc9d1d9)
-  cBright = col(0xf0f6fc)
-  cDim = col(0x6e7681)
-  cDimmer = col(0x3d434c)
-  cAccent = col(0x58a6ff)
-  cStripe = col(0x14171c)        # every second list row, barely lighter than cPanel
-  cHover = col(0x1d2735)         # list row under the mouse: clearly lighter than the stripes, calmer than the selection
-  cSel = col(0x254a78)           # selected row, pane focused: clearly stronger than hover
-  cSelDim = col(0x2a3441)        # selected row, pane not focused
-  cHot = col(0xff7b3a)
-  cGood = col(0x3fb950)
-  cBad = col(0xf85149)
-  cWarn = col(0xd29922)
-  cStar = col(0xf2cc60)
+const SignalGridPalette = Palette(dark: true, bg: 0x0d0e11, panel: 0x101216, bar: 0x0a0b0d, row: 0x14171c, line: 0x1f232b,
+  text: 0xc9d1d9, bright: 0xf0f6fc, dim: 0x6e7681, dimmer: 0x3d434c, accent: 0x58a6ff,
+  stripe: 0x14171c,   # every second list row, barely lighter than panel
+  hover: 0x1d2735,    # list row under the mouse: clearly lighter than the stripes, calmer than the selection
+  sel: 0x254a78,      # selected row, pane focused: clearly stronger than hover
+  selDim: 0x2a3441,   # selected row, pane not focused
+  hot: 0xff7b3a, good: 0x3fb950, bad: 0xf85149, warn: 0xd29922, star: 0xf2cc60,
+  heat: [0xff5722u32, 0xff9800u32, 0xffca28u32, 0x9ccc65u32, 0x26a69au32, 0x546e7au32])
+
+var
+  themeName = "signalgrid"       # :theme, @theme: "signalgrid" or one of FeedMatrix's Palettes
+  activePalette*: Palette        # the platform reads bg / dark for the window background and title bar
+  cBg, cPanel, cBar, cRow, cLine, cText, cBright, cDim, cDimmer, cAccent, cStripe, cHover, cSel, cSelDim: Color
+  cHot, cGood, cBad, cWarn, cStar: Color
+
+proc applyTheme(name: string): bool =
+  ## Sets the colours of theme `name`; false (nothing changed) for an unknown name.
+  var (ok, t) = palette(name)
+  if name == "signalgrid": (ok, t) = (true, SignalGridPalette)
+  if not ok: return false
+  themeName = name
+  activePalette = t
+  cBg = col(t.bg); cPanel = col(t.panel); cBar = col(t.bar); cRow = col(t.row); cLine = col(t.line)
+  cText = col(t.text); cBright = col(t.bright); cDim = col(t.dim); cDimmer = col(t.dimmer); cAccent = col(t.accent)
+  cStripe = col(t.stripe); cHover = col(t.hover); cSel = col(t.sel); cSelDim = col(t.selDim)
+  cHot = col(t.hot); cGood = col(t.good); cBad = col(t.bad); cWarn = col(t.warn); cStar = col(t.star)
+  true
+
+discard applyTheme("signalgrid")
 
 # ---------------------------------------------------------------- state (UI thread only)
 var
@@ -80,6 +90,7 @@ var
   interval = 600
   fontPref = DefaultFont
   fontPt = 13
+  denseLight = false            # :dense light: rows +15 %, INTEL text indented two cells (FeedMatrix's light layout)
   dpiScale = 1.0'f32
   count = 0                      # vim-style numeric prefix
   pendingG = false
@@ -95,6 +106,8 @@ var
   daemonRowid = 0'i64            # last feeds.db row taken over
   feedStatus = ""                # which way fetches, from the feedlink thread
   hoverRow = -1                  # list row (0 = first visible) under the mouse, -1 = none
+  tipRow = -1                    # row whose summary tooltip is shown (after the mouse rested), -1 = none
+  hoverX, hoverY = 0'f32         # last mouse position, anchor of the tooltip
   pushedFeeds: HashSet[string]   # feeds.txt urls already subscribed at the daemon this run (no resending after a failure)
   droppedFeeds: HashSet[string]  # urls the last run subscribed at the daemon that feeds.txt no longer lists: to unsubscribe
   daemonUrl, daemonToken = ""    # `@feeddaemon remote <url> <token> [insecure]`: the external (Linux) daemon over HTTP
@@ -174,7 +187,7 @@ proc hsl(h, saturation, lightness: float32): uint32 =
   (uint32(f(0) * 255) shl 16) or (uint32(f(8) * 255) shl 8) or uint32(f(4) * 255)
 
 proc feedColor(name: string): uint32 =
-  hsl(float32(fnv64(name) mod 360), 0.55, 0.68)
+  hsl(float32(fnv64(name) mod 360), 0.55, (if activePalette.dark: 0.68 else: 0.40))   # light themes: dark enough to read on white
 
 proc ageStr(seconds: int64): string =
   if seconds < 60: "now"
@@ -184,14 +197,14 @@ proc ageStr(seconds: int64): string =
   else: $(seconds div 86400 div 7) & "w"
 
 proc heat(age: int64): Color =
-  const stops = [(0'i64, 0xff5722'u32), (900'i64, 0xff9800'u32), (3600'i64, 0xffca28'u32),
-                 (21600'i64, 0x9ccc65'u32), (86400'i64, 0x26a69a'u32), (259200'i64, 0x546e7a'u32)]
-  if age >= stops[^1][0]: return col(stops[^1][1])
+  const stops = [0'i64, 900, 3600, 21600, 86400, 259200]   # now, 15 min, 1 h, 6 h, 1 day, 3 days: the palette's heat colours
+  let colors = activePalette.heat
+  if age >= stops[^1]: return col(colors[^1])
   for i in 1 ..< stops.len:
-    if age < stops[i][0]:
-      let t = float32(age - stops[i - 1][0]) / float32(stops[i][0] - stops[i - 1][0])
-      return lerp(col(stops[i - 1][1]), col(stops[i][1]), t)
-  col(stops[^1][1])
+    if age < stops[i]:
+      let t = float32(age - stops[i - 1]) / float32(stops[i] - stops[i - 1])
+      return lerp(col(colors[i - 1]), col(colors[i]), t)
+  col(colors[^1])
 
 proc watchHit(title: string): string =
   if watch.len == 0: return
@@ -217,11 +230,21 @@ proc feedByUrl(url: string): int =
     if feeds[i].url == url: return i
   -1
 
+proc applyFont() =
+  gfxFont(fontPref, float32(fontPt) * dpiScale)
+  if denseLight:
+    let t = ceil(rh * 1.15)
+    tOff += (t - rh) / 2
+    rh = t
+
 # ---------------------------------------------------------------- persistence
 proc saveConfig() =
   if synthMode: return
   var s = "# SignalGrid feeds:  CATEGORY | NAME | URL\n"
   s.add "@interval " & $interval & "\n@font " & fontPref & " " & $fontPt & "\n"
+  s.add "@theme " & themeName & "\n"
+  s.add "@dense " & (if denseLight: "light" else: "normal") & "\n"
+  s.add "@sort " & (if sortCol != scNone: $sortCol & (if sortRev: " rev" else: "") elif sortHot: "hot" else: "time") & "\n"
   if watch.len > 0: s.add "@watch " & watch.join(" ") & "\n"
   if feedDaemonOff: s.add "@feeddaemon never\n"
   elif daemonUrl.len > 0:
@@ -326,6 +349,13 @@ proc loadConfig() =
           try: fontPt = clamp(parseInt(p[^1]), 8, 40)
           except ValueError: discard
         elif p.len == 2: fontPref = p[1]
+      of "@theme": (if p.len > 1: discard applyTheme(p[1].toLowerAscii))
+      of "@dense": denseLight = p.len > 1 and p[1].toLowerAscii == "light"
+      of "@sort":                          # `@sort time|hot|scAge [rev]`: the order the user left the list in
+        if p.len > 1:
+          sortHot = p[1] == "hot"
+          sortCol = parseEnum[SortCol](p[1], scNone)
+          sortRev = sortCol != scNone and p.len > 2 and p[2] == "rev"
       else: discard
       continue
     let p = line.split('|')
@@ -346,7 +376,7 @@ proc saveCache() =
     s.add story.id.toHex(16); s.add '\t'
     s.add feeds[story.feed].url; s.add '\t'
     s.add $story.t; s.add '\t'
-    s.add (if story.read: "r" else: "") & (if story.star: "s" else: ""); s.add '\t'
+    s.add (if story.read: "r" else: "") & (if story.star: "s" else: "") & (if story.later: "l" else: ""); s.add '\t'
     s.add clean(story.title); s.add '\t'
     s.add clean(story.link); s.add '\t'
     s.add clean(story.summary); s.add '\t'
@@ -381,6 +411,7 @@ proc loadCache() =
       s.feed = int32(urls[p[1]])
       s.read = 'r' in p[3]
       s.star = 's' in p[3]
+      s.later = 'l' in p[3]
       s.title = p[4]
       s.link = p[5]
       if p.len > 6: s.summary = p[6]
@@ -442,10 +473,11 @@ proc rebuildView(keep: uint64 = 0) =
     let s = addr stories[i]
     case navItem.kind
     of nkStar: (if not s.star: continue)
+    of nkLater: (if not s.later: continue)
     of nkCat: (if feeds[s.feed].cat != catName: continue)
     of nkFeed: (if s.feed != navItem.idx.int32: continue)
     of nkAll: discard
-    if unreadOnly and s.read and not s.star: continue
+    if unreadOnly and s.read and not s.star and not s.later: continue
     if words.len > 0 and not storyMatches(i, words): continue
     if aiCfg.excluded.len > 0 and isExcluded(s.title, aiCfg.excluded): continue   # ignore list works without the AI
     if aiCfg.enabled and hiddenByAi(s[], aiCfg, tnow): continue
@@ -468,17 +500,14 @@ proc rebuildView(keep: uint64 = 0) =
         else: 0
       if rev: c = -c
       if c != 0: c else: cmp(stories[right].t, stories[left].t))
-  elif sortHot and aiActive():
-    # AI score first (with the local freshness / coverage adjustments), then coverage, then time
+  elif sortHot:
+    # AI score with freshness / coverage adjustments (without the AI: coverage scaled by age), then coverage, then time
+    let useAi = aiActive()
     var eff = newSeq[float](stories.len)
-    for v in view: eff[v] = effScore(stories[v], tnow)
+    for v in view:
+      eff[v] = if useAi: effScore(stories[v], tnow) else: heuristicScore(stories[v].cover.int, max(0'i64, tnow - stories[v].t))
     view.sort(proc(left, right: int32): int =
       if eff[left] != eff[right]: return cmp(eff[right], eff[left])
-      let coverA = stories[left].cover.int
-      let coverB = stories[right].cover.int
-      if coverA != coverB: cmp(coverB, coverA) else: cmp(stories[right].t, stories[left].t))
-  elif sortHot:
-    view.sort(proc(left, right: int32): int =
       let coverA = stories[left].cover.int
       let coverB = stories[right].cover.int
       if coverA != coverB: cmp(coverB, coverA) else: cmp(stories[right].t, stories[left].t))
@@ -521,6 +550,7 @@ proc sortBy(c: SortCol) =
     sortCol = c
     sortRev = false
   rebuildView(currentId())
+  saveConfig()
   let ascending = sortUp(c, sortRev)
   msg = "sort: " & sortName(c) & " " & (case c
     of scAge: (if ascending: "newest first" else: "oldest first")
@@ -541,6 +571,7 @@ proc buildNav() =
   nav.setLen 0
   nav.add NavItem(kind: nkAll, label: "ALL")
   nav.add NavItem(kind: nkStar, label: "STARRED")
+  nav.add NavItem(kind: nkLater, label: "LATER")
   for c in cats():
     nav.add NavItem(kind: nkCat, label: c)
     for i in 0 ..< feeds.len:
@@ -553,8 +584,8 @@ proc sortAndCap() =
     var kept: seq[Story]
     var plain = 0
     for s in stories.mitems:
-      if s.star or plain < MaxStories:
-        if not s.star: inc plain
+      if s.star or s.later or plain < MaxStories:
+        if not (s.star or s.later): inc plain
         kept.add move(s)
     stories = kept
 
@@ -1036,9 +1067,24 @@ proc runCmd(line: string) =
       try:
         fontPt = clamp(parseInt(p[^1]), 8, 40)
         if p.len > 2: fontPref = p[1 ..< p.len - 1].join(" ")
-        gfxFont(fontPref, float32(fontPt) * dpiScale)
+        applyFont()
         saveConfig()
       except ValueError: msg = "usage: :font [name] <size>"
+  of "dense":
+    let arg = if p.len > 1: p[1].toLowerAscii else: ""
+    if arg in ["normal", "light"]:
+      denseLight = arg == "light"
+      applyFont()
+      saveConfig()
+    msg = "dense " & (if denseLight: "light" else: "normal") & "  (:dense normal|light)"
+  of "theme":
+    if p.len > 1 and applyTheme(p[1].toLowerAscii):
+      for f in feeds.mitems: f.color = feedColor(f.name)   # source colours follow light / dark
+      titleBar(activePalette.dark, activePalette.bg)
+      saveConfig()
+      msg = "theme " & themeName
+    else:
+      msg = "theme: " & themeName & "  (:theme signalgrid|" & Palettes.mapIt(it[0]).join("|") & ")"
   of "sort":
     let arg = if p.len > 1: p[1].toLowerAscii else: ""
     let col = case arg
@@ -1054,6 +1100,7 @@ proc runCmd(line: string) =
       sortRev = false
       sortHot = arg == "hot"
       rebuildView(currentId())
+      saveConfig()
       msg = "sort: " & (if sortHot: (if aiActive(): "AI score" else: "coverage") else: "time")
   of "interval":
     if p.len > 1:
@@ -1160,6 +1207,15 @@ proc normalChar(ch: int) =
       let i = view[selPos]
       stories[i].star = not stories[i].star
       dirtyCache = true
+  of 'b':
+    if selPos < view.len:
+      let i = view[selPos]
+      stories[i].later = not stories[i].later
+      dirtyCache = true
+  of 'B':
+    navSel = (if nav[navSel].kind == nkLater: 0 else: 2)
+    ensureNavVisible()
+    rebuildView()
   of 'S':
     navSel = (if nav[navSel].kind == nkStar: 0 else: 1)
     ensureNavVisible()
@@ -1179,6 +1235,7 @@ proc normalChar(ch: int) =
     sortRev = false
     sortHot = not sortHot
     rebuildView(currentId())
+    saveConfig()
     msg = "sort: " & (if sortHot: (if aiActive(): "AI score" else: "coverage") else: "time")
   of 'a': sortBy(scAge)
   of 'f': sortBy(scSource)
@@ -1192,10 +1249,10 @@ proc normalChar(ch: int) =
   of '?': showHelp = true
   of '+', '=':
     fontPt = min(40, fontPt + 1)
-    gfxFont(fontPref, float32(fontPt) * dpiScale)
+    applyFont()
   of '-':
     fontPt = max(8, fontPt - 1)
-    gfxFont(fontPref, float32(fontPt) * dpiScale)
+    applyFont()
   else: discard
   invalidate()
 
@@ -1353,6 +1410,12 @@ proc drawNav(x, y0, w, h: float32) =
         if s.star: inc n
       text(x + cw, y, "★ STARRED", cStar, true)
       if n > 0: textR(x + w - cw, y, $n, cStar)
+    of nkLater:
+      var n = 0
+      for s in stories:
+        if s.later: inc n
+      text(x + cw, y, "» LATER", cStar, true)
+      if n > 0: textR(x + w - cw, y, $n, cStar)
     of nkCat:
       var u = 0
       for f in feeds:
@@ -1423,6 +1486,7 @@ proc drawStories(x, y0, w, h: float32) =
     let heatColor = heat(age)
     if not story.read: dot(x + cw * 1, y + rh / 2, 3, if story.cover >= 3: cHot else: cAccent)
     if story.star: text(x + cw * 1.8, y, "★", cStar, true)
+    elif story.later: text(x + cw * 1.8, y, "»", cStar, true)
     fillRect(x + cw * 3, y + 1, cw * 5 - 2, rh - 2, heatColor.withA(if story.read: 0.07 else: 0.2))
     textR(x + cw * 8 - 3, y, ageStr(age), if story.read: lerp(heatColor, cDim, 0.6) else: heatColor, not story.read)
     let f = addr feeds[story.feed]
@@ -1454,7 +1518,7 @@ proc drawIntel(x, y0, w, h: float32) =
   let cols = int(w / cw) - 2
   let bottom = y0 + h
   var y = y0 + rh * 1.5
-  let tx = x + cw
+  let tx = x + (if denseLight: cw * 2 else: cw)
   for line in wrap(story.title, cols):
     if y + rh > bottom: break
     text(tx, y, line, cBright, true)
@@ -1528,6 +1592,7 @@ const HelpLines = [
   "  Enter / o        open in browser (marks read)",
   "  m / Space        toggle read   M  mark all in view read",
   "  s                star          S  starred view",
+  "  b                read later    B  later view",
   "  u                unread only   w  sort by AI score (coverage w/o AI) / time",
   "  a f x i t        sort by age / feed / x coverage / AI / title (again = reverse)",
   "                   or click a column title",
@@ -1538,7 +1603,7 @@ const HelpLines = [
   "  /text            live filter (Esc clears)",
   "  :add <url> [CAT] [name]   :del   :watch kw...   :sort hot|time",
   "  :sort hot|time|age|source|cover|ai|title",
-  "  :font [name] N   :interval S   :read   :refresh   :q",
+  "  :font [name] N   :dense normal|light   :theme [name]   :interval S   :read   :refresh   :q",
   "  :daemon remote <url> <token> [insecure] | local | never | test",
   "  :ai on|off | key <k> | model <m> | url <u> | api <style>",
   "  :ai min 0-10 | rerate | status",
@@ -1559,6 +1624,31 @@ proc drawHelp(w, h: float32) =
   for i, line in HelpLines:
     let head = line.len > 0 and line[0] != ' '
     text(x + cw, y + rh * float32(i + 1), line, if head: cAccent else: cText, head)
+
+proc drawTooltip(w, h: float32) =
+  ## summary of the hovered headline, in the style of the help box
+  let p = topPos + tipRow
+  if p < 0 or p >= view.len: return
+  let story = addr stories[view[p]]
+  let body = if story.summary.len > 0: story.summary else: story.aiSum
+  if body.len == 0: return
+  let cols = max(10, min(60, int(w / cw) - 4))
+  var lines = wrap(body, cols)
+  if lines.len > 8:
+    lines.setLen 8
+    lines[7] = lines[7].fit(cols - 1) & "…"
+  var longest = 0
+  for line in lines: longest = max(longest, line.runeLen)
+  let bw = cw * float32(longest + 2)
+  let bh = rh * float32(lines.len + 1)
+  var x = hoverX + cw * 2
+  var y = hoverY + rh * 1.5
+  if x + bw > w: x = max(0'f32, w - bw)
+  if y + bh > h: y = max(0'f32, hoverY - bh - rh * 0.5)
+  fillRect(x - 2, y - 2, bw + 4, bh + 4, cAccent)
+  fillRect(x, y, bw, bh, cBar)
+  for i, line in lines:
+    text(x + cw, y + rh * (float32(i) + 0.5), line, cText)
 
 proc drawStatus(y, w: float32) =
   fillRect(0, y, w, rh, cBar)
@@ -1636,6 +1726,7 @@ proc renderInner() =
   drawStatus(y1, w)
   if timing and not timed: mark("drawn")
   if showHelp: drawHelp(w, h)
+  elif tipRow >= 0: drawTooltip(w, h)
   let started = epochTime()
   if not gfxEnd():
     gfxDropTarget()
@@ -1728,7 +1819,7 @@ proc appFont*(dpi: float32): (string, float32) =
 
 proc appSetDpi*(scale: float32) =
   dpiScale = scale
-  gfxFont(fontPref, float32(fontPt) * dpiScale)
+  applyFont()
 
 proc appShown*() =
   ## The window is visible: start the workers, the minute timer and the feed link.
@@ -1749,7 +1840,9 @@ proc appShown*() =
 
 proc appRender*() = render()
 
-proc appKey*(key: Key, letter: char = '\0'): bool = onKeyDown(key, letter)
+proc appKey*(key: Key, letter: char = '\0'): bool =
+  tipRow = -1                    # the list may scroll under a keyboard move
+  onKeyDown(key, letter)
 
 proc appChar*(ch: int) =
   ## A typed character (Esc = 27, Enter = 13, Backspace = 8 included).
@@ -1786,13 +1879,25 @@ proc appTimer*(id: int) =
       relFor = stories[view[selPos]].id
       relCache = related(stories, view[selPos])
       invalidate()
+  of 4:                                  # the mouse rested on a row: show its summary
+    killTimer(4)
+    if hoverRow >= 0:
+      tipRow = hoverRow
+      invalidate()
   else: onTick()
+
+proc hideTip() =
+  killTimer(4)
+  if tipRow != -1:
+    tipRow = -1
+    invalidate()
 
 proc appWheel*(up: int, ctrl: bool, mx: float32) =
   ## `up`: notches, positive = away from the user.
+  hideTip()
   if ctrl:      # Ctrl + wheel = zoom
     fontPt = clamp(fontPt + (if up > 0: 1 else: -1), 8, 40)
-    gfxFont(fontPref, float32(fontPt) * dpiScale)
+    applyFont()
   else:
     focus = if mx < lyNavW: 0 else: 1
     moveSel(-up * 3)
@@ -1801,16 +1906,21 @@ proc appWheel*(up: int, ctrl: bool, mx: float32) =
 proc appMouseMove*(mx, my: float32) =
   let row = if mx >= lyCenX and mx < lyCenX + lyCenW and my >= lyListY and
                topPos + rowAt(my) < view.len: rowAt(my) else: -1
+  hoverX = mx; hoverY = my
   if row != hoverRow:
     hoverRow = row
     invalidate()
+  hideTip()                                     # moving hides it; it returns after the mouse rests
+  if row >= 0: setTimer(4, 500)
 
 proc appMouseLeave*() =
+  hideTip()
   if hoverRow != -1:
     hoverRow = -1
     invalidate()
 
 proc appClick*(mx, my: float32, double: bool) =
+  hideTip()
   if my >= lyY0 + rh:
     if mx < lyNavW:
       focus = 0

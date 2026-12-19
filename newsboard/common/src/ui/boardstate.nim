@@ -72,6 +72,7 @@ type
     rowKeys*: seq[string]    ## trendKey of each shown row, to find where a story was before the next recompute
     rowFrom*: seq[int]      ## parallel to view.rows: the row position the story came from (-1 = new)
     subRows*: int
+    perCategory*: int        # most stories of one category on screen (0 = no limit)
     heroMaxAgeSecs*: int
     heroHoldSeconds*: int    # sticky hero: minimum time a hero stays (0 = off)
     heroBreakScore*: int     # effective score that overrides the hold

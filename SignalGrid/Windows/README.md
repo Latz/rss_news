@@ -26,7 +26,7 @@ The story list shades every second row very slightly and lights up the row under
 ## Keys
 
 `j k` / arrows move, `gg G` first/last, `5j` `12G` counts, `Ctrl-d/u` half page, `h l`/`Tab` switch pane,
-`Enter`/`o` open (marks read), `m`/`Space` toggle read, `M` mark view read, `s` star, `S` starred view,
+`Enter`/`o` open (marks read), `m`/`Space` toggle read, `M` mark view read, `s` star, `S` starred view, `b` read later, `B` later view,
 `u` unread only, `n N` next/prev unread, `w` sort by AI score (coverage without AI) / time, `y` copy link, `p` toggle intel,
 `r` refresh all, `R` refresh scope, `+ -` / `Ctrl+wheel` font size, `/` live filter, `:` command, `?` help.
 
@@ -35,7 +35,7 @@ the same column again reverses the order. The active column shows an arrow (▲ 
 next to the pane title. First order: age newest first, source and headline A-Z, coverage and AI highest first. `w` or `:sort time`
 go back to the default order; `:sort age|source|cover|ai|title` does the same as the keys.
 
-Commands: `:add <url> [CAT] [name]`, `:del`, `:watch kw...`, `:sort hot|time`, `:font [name] N`,
+Commands: `:add <url> [CAT] [name]`, `:del`, `:watch kw...`, `:sort hot|time`, `:font [name] N`, `:dense normal|light`, `:theme [name]`,
 `:interval S`, `:read`, `:refresh`, `:daemon ...`, `:ai ...`, `:ignore`, `:unignore`, `:q`.
 
 ## Ignore list

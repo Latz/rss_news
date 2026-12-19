@@ -199,6 +199,7 @@ Einige Optionen gibt es nur in der Datei. Sie öffnen sie über Rechtsklick → 
 | `maxItemsPerFeed` | 30 (5–200) | Wie viele Meldungen pro Feed gelesen werden. |
 | `minTeaserChars` | 0 (0–2000) | Meldungen mit kürzerem Beschreibungstext werden verworfen. 0 = aus. Vorsicht, manche Feeds liefern nur Überschriften. |
 | `subRows` | 6 (5–7) | Anzahl der Zeilen unter der Hauptmeldung. |
+| `perCategory` | 0 (0–30) | Höchstzahl Schlagzeilen einer Kategorie auf dem Board, Hauptmeldung eingerechnet. 0 = unbegrenzt (auch in den erweiterten Einstellungen, Tuning). |
 | `heroMaxAgeHours` | 24 (1–336) | Die Hauptmeldung darf höchstens so alt sein. |
 | `heroHoldHours` | 3 (0–24) | So lange bleibt eine Hauptmeldung mindestens stehen. 0 = sie darf sofort wechseln. |
 | `heroBreakScore` | 10 (1–10) | Ab dieser Wertung darf eine Meldung die stehende Hauptmeldung früher verdrängen. |

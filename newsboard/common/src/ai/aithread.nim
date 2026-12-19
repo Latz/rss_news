@@ -12,6 +12,7 @@ type AiArgs = object
   clicks: ClickStats
   known: seq[AiItem]
   topics: TopicHints
+  groupTitles: seq[string]    # not empty: a grouping request instead of a rating
   texts: PromptTexts          # the prompts in the interface language of the moment the batch was started
   notifyHwnd: int
   notifyMsg: uint32
@@ -23,7 +24,8 @@ var aiThread: Thread[AiArgs]
 var aiStarted, aiInFlight: bool
 
 proc aiProc(args: AiArgs) {.thread.} =
-  aiChannel.send(rateBatch(args.ai, args.items, args.categories, args.texts, args.clicks, args.known, args.topics))
+  aiChannel.send(if args.groupTitles.len > 0: groupBatch(args.ai, args.groupTitles)
+                 else: rateBatch(args.ai, args.items, args.categories, args.texts, args.clicks, args.known, args.topics))
   if args.notifyHwnd != 0:
     wakeUi(args.notifyHwnd, args.notifyMsg)
 
@@ -38,6 +40,14 @@ proc rateAsync*(aiSettings: AiSettings, items: seq[AiItem], categories: seq[stri
   aiInFlight = true; aiStarted = true
   createThread(aiThread, aiProc, AiArgs(ai: aiSettings, items: items, categories: categories, clicks: clicks, known: known, topics: topics,
                                         texts: texts, notifyHwnd: hwnd, notifyMsg: msg))
+  true
+
+proc groupAsync*(aiSettings: AiSettings, titles: seq[string], hwnd: int, msg: uint32): bool =
+  ## Shares the rating worker (and its message and channel): one AI request at a time.
+  if aiInFlight or titles.len == 0: return false
+  if aiStarted: joinThread(aiThread)
+  aiInFlight = true; aiStarted = true
+  createThread(aiThread, aiProc, AiArgs(ai: aiSettings, groupTitles: titles, notifyHwnd: hwnd, notifyMsg: msg))
   true
 
 proc pollAi*(): tuple[ready: bool, outcome: AiOutcome] =

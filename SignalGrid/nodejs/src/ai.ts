@@ -585,14 +585,14 @@ export async function rateBatch(c: AiCfg, items: AiItem[], categories: string[],
 }
 
 // ---------------------------------------------------------------- ranking
-/** Freshness: +1 for a brand-new story fading to 0 at 6 h; nothing up to 24 h; then fading to -2 at 48 h (not timeless). */
+/** Freshness: +1 for a brand-new story falling linearly to -2 at 48 h; timeless stories keep the bonus, no penalty. */
 function timeAdjust(age: number, timeless: boolean): number {
-  if (age < 6 * 3600) return 1 - age / (6 * 3600);
-  if (age > 24 * 3600 && !timeless) return -2 * Math.min(1, (age - 24 * 3600) / (24 * 3600));
-  return 0;
+  const fresh = 1 - 3 * Math.min(1, age / (48 * 3600));
+  return timeless ? Math.max(0, fresh) : fresh;
 }
 
-function heuristicScore(mentions: number, age: number): number {
+/** Ranking without an AI score: coverage, scaled down with age. */
+export function heuristicScore(mentions: number, age: number): number {
   const fresh = Math.min(1, Math.max(0.25, 1 - age / (36 * 3600)));
   return Math.min(HEURISTIC_MAX, Math.max(1, UNRATED_BASE * (1 + 0.5 * (Math.max(1, mentions) - 1)) * fresh));
 }
@@ -604,15 +604,14 @@ const MAX_BONUS = 2;
 
 /**
  * Fine-grained ranking value (at least 1, no upper clamp so top stories keep their order): AI score + bonuses
- * (cross-source up to +2, freshness up to +1, breaking/analysis +1; together at most +2) + the full staleness penalty.
+ * (cross-source up to +2, breaking/analysis +1; together at most +2) + freshness (+1 new .. -2 at 48 h, outside the cap).
  */
 export function effScore(s: Story, now: number): number {
   const age = Math.max(0, now - s.t);
   if (!s.aiDone || s.score === 0) return heuristicScore(s.cover, age);
-  const fresh = timeAdjust(age, s.timeless);
-  let bonus = Math.min(Math.max(1, s.cover) - 1, 2) + Math.max(0, fresh);
+  let bonus = Math.min(Math.max(1, s.cover) - 1, 2);
   if (s.ctype === CT_BREAKING || s.ctype === CT_ANALYSIS) bonus += 1;
-  let e = Math.max(1, aiScore(s) + Math.min(bonus, MAX_BONUS) + Math.min(0, fresh));
+  let e = Math.max(1, aiScore(s) + Math.min(bonus, MAX_BONUS) + timeAdjust(age, s.timeless));
   if (s.ctype === CT_ROUNDUP) e = Math.min(e, 5);
   return e;
 }

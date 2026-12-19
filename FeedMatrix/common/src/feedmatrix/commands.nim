@@ -6,7 +6,8 @@ import feedlink
 import store, queries, opml
 from fulltext import forgetText
 import reader2/daemonfeed
-from reader2/settings import Themes, Densities
+from reader2/settings import Themes, Densities, NavCols, ReadPcts, BlindSearches
+from prefs import FetchWorkers
 import gfx
 import win, cmdline, feedmenu
 from logwin import openLogWindow
@@ -349,6 +350,7 @@ proc goTo(found: int, name: string) =
   if found < 0:
     statusMessage = name & " is not listed (folder closed or nothing unread: z / e)"
     return
+  jumps.note(shownSource)
   if found != selectedNavIndex:
     selectedNavIndex = found
     query = ""
@@ -358,6 +360,7 @@ proc goTo(found: int, name: string) =
   firstVisibleNavIndex = clamp(found - rows div 2, 0, max(0, nav.len - rows))
   navFree = false
   focus = pStories
+  jumps.note(shownSource)
 
 proc goCmd*(args: seq[string]) =
   ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS) of that name in SOURCES
@@ -594,6 +597,59 @@ proc setLayout*(index: int) =
   savePrefs()
   statusMessage = "layout " & Densities[density] & "  (F9 = " & Densities[(density + 1) mod Densities.len] & ", :layout " & Densities.join("|") & ")"
 
+proc runCmd*(line: string)
+
+proc settingsCmd(args: seq[string]) =
+  ## :settings opens the window; :settings <name> [value] sets one simple setting, without a value it shows it.
+  if args.len == 0:
+    openSettings()
+    return
+  let name = args[0].toLowerAscii
+  let value = args[1 .. ^1].join(" ")
+  template switch(variable: bool, apply: untyped) =
+    let wanted = onOff(value)
+    if wanted < 0: statusMessage = name & ": " & (if variable: "on" else: "off") & "  (:settings " & name & " on|off)"
+    else:
+      variable = wanted == 1
+      apply
+      savePrefs()
+      statusMessage = name & " " & (if variable: "on" else: "off")
+  template number(variable: int, allowed: Slice[int], apply: untyped) =
+    let wanted = try: parseInt(value) except ValueError: -1
+    if value.len == 0: statusMessage = name & ": " & $variable & "  (:settings " & name & " " & $allowed.a & "-" & $allowed.b & ")"
+    elif wanted notin allowed: statusMessage = name & ": a number " & $allowed.a & "-" & $allowed.b
+    else:
+      variable = wanted
+      apply
+      savePrefs()
+      statusMessage = name & " " & $variable
+  case name
+  of "errors": switch(showErrors, reloadCounts())
+  of "wrap": switch(wrapHeadlines, (discard))
+  of "bars": switch(feedBars, (discard))
+  of "markabove": switch(markAboveRead, (discard))
+  of "rank": switch(rankFeeds, (rankSnap.clear(); reloadCounts()))
+  of "featured": number(featuredCount, FeaturedCounts, (rankSnap.clear(); reloadCounts()))
+  of "navcols": number(navCols, NavCols, (discard))
+  of "readpct": number(readPct, ReadPcts, (discard))
+  of "workers": number(fetchWorkers, FetchWorkers, (discard))   # from the next refresh on
+  of "blindsearch":
+    let wanted = value.toLowerAscii
+    if wanted in BlindSearches:
+      blindSearch = wanted
+      savePrefs()
+      statusMessage = "blindsearch " & blindSearch
+    else: statusMessage = "blindsearch: " & blindSearch & "  (:settings blindsearch " & BlindSearches.join("|") & ")"
+  of "images":
+    if onOff(value) < 0: statusMessage = "images: " & (if imagesAll: "on" else: "off") & "  (:settings images on|off)"
+    else: setPicturesAll(onOff(value) == 1)
+  of "mouse":
+    if onOff(value) < 0: statusMessage = "mouse: " & (if mouseMode: "on" else: "off") & "  (:settings mouse on|off)"
+    else: setMouseMode(onOff(value) == 1)
+  of "font", "theme", "layout": runCmd(name & " " & value)   # as :font, :theme, :layout
+  of "view": runCmd("view default " & value)
+  else: statusMessage = "unknown setting: " & args[0] & "  (" & SettingsKeys.join(" ") & ")"
+
 proc runCmd*(line: string) =
   let (name, args) = parseCommand(line)
   case name
@@ -656,27 +712,7 @@ proc runCmd*(line: string) =
     else: statusMessage = "unknown theme: " & args[0] & "  (" & Themes.join(" | ") & " | " & AutoTheme & ")"
   of "read": markViewRead()
   of "refresh": refreshNow()
-  of "settings":
-    if args.len == 0: openSettings()
-    elif args[0].toLowerAscii == "errors":
-      let switchValue = if args.len > 1: onOff(args[1]) else: -1
-      if switchValue < 0: statusMessage = "errors: " & (if showErrors: "on" else: "off") & "  (:settings errors on|off)"
-      else:
-        showErrors = switchValue == 1
-        savePrefs()
-        reloadCounts()
-        statusMessage = "errors " & (if showErrors: "on" else: "off")
-    elif args[0].toLowerAscii != "featured": statusMessage = "usage: :settings | :settings featured [N] | :settings errors on|off"
-    elif args.len == 1: statusMessage = "featured: " & $featuredCount & "  (:settings featured " & $FeaturedCounts.a & "-" & $FeaturedCounts.b & ")"
-    else:
-      let count = try: parseInt(args[1]) except ValueError: 0
-      if count notin FeaturedCounts: statusMessage = "featured: a number " & $FeaturedCounts.a & "-" & $FeaturedCounts.b
-      else:
-        featuredCount = count
-        savePrefs()
-        rankSnap.clear()
-        reloadCounts()
-        statusMessage = "featured " & $featuredCount
+  of "settings": settingsCmd(args)
   of "help": (helpAbout = false; showHelp = true)
   of "about": (helpAbout = true; showHelp = true)
   of "images":
@@ -698,7 +734,7 @@ proc runCmd*(line: string) =
     markFeedRead()
     dropHidden()
   else:
-    # :7r = the key `7r`: older than 7 days read; unlike the key, the read headlines leave the list at once
+    # :7r = the key `7R`: older than 7 days read; unlike the key, the read headlines leave the list at once
     if name.len > 1 and name[^1] == 'r' and name[0 ..< ^1].allCharsInSet(Digits):
       markFeedRead(try: parseInt(name[0 ..< ^1]) except ValueError: 0)
       dropHidden()

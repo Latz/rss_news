@@ -17,6 +17,8 @@ let startTime = epochTime()
 
 proc malloc_trim(pad: csize_t): cint {.importc, header: "<malloc.h>".}
 
+proc titleBar*(dark: bool, rgb: uint32) = discard   ## GTK draws its own header bar
+
 proc invalidate*() =
   if gArea != nil: gtk_widget_queue_draw(gArea)
 

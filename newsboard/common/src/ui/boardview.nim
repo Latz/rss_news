@@ -75,7 +75,7 @@ proc recompute*(state: var BoardState, animate = false) =
   state.fadeStart = 0; state.fadeOldValid = false   # the old content's indices may not fit the new board: no crossfade across a recompute
   state.rowAnimStart = 0; state.rowFrom.setLen(0)
   let lock = state.heroLocks.getOrDefault(state.activeTab)
-  state.view = selectView(state.board, state.activeTab, state.heroMaxAgeSecs, rowCount(state.height.float32, state.subRows), minScore = state.minScore,
+  state.view = selectView(state.board, state.activeTab, state.heroMaxAgeSecs, rowCount(state.height.float32, state.subRows), perCategory = state.perCategory, minScore = state.minScore,
                       lock = lock, holdSeconds = state.heroHoldSeconds, breakScore = state.heroBreakScore,
                       heroAgePenalty = state.heroAgePenalty,
                       dismissed = state.dismissed, preferred = state.preferredCategories, avoided = state.avoidedCategories,
@@ -125,11 +125,12 @@ proc setCategories*(categories: seq[string]) =
 
 proc setViewOptions*(subRows, heroMaxAgeHours, minScore: int, heroHoldHours: int = 0, heroBreakScore: int = 10,
                      preferredCategories: seq[string] = @[], avoidedCategories: seq[string] = @[],
-                     excludedTerms: seq[string] = @[], heroAgePenaltyPct: int = 25) =
+                     excludedTerms: seq[string] = @[], heroAgePenaltyPct: int = 25, perCategory: int = 0) =
   gBoard.preferredCategories = preferredCategories
   gBoard.avoidedCategories = avoidedCategories
   gBoard.excludedTerms = excludedTerms
   gBoard.subRows = subRows
+  gBoard.perCategory = perCategory
   gBoard.minScore = minScore
   gBoard.heroMaxAgeSecs = heroMaxAgeHours * 3600
   gBoard.heroHoldSeconds = heroHoldHours * 3600

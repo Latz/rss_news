@@ -97,7 +97,7 @@ proc appChar*(typedChar: int) =
       confirmDelete(typedChar in [ord('y'), ord('Y')])
       invalidate()
   elif typedChar == 8:
-    sourceBack()
+    jumpSource(-1)   # Backspace: back, as in a browser (Ctrl-o)
     invalidate()
   elif typedChar > 32 and not ctrlDown(): normalChar(typedChar)   # Space comes as kSpace
 
@@ -213,6 +213,7 @@ proc keyName(key: char): string =
   of DelKey: "Del"
   of UndoKey: "Ctrl-z"
   of ModeKey: "F11"
+  of RefreshKey: "F5"
   else: $key
 
 proc pictureUnder(mouseX, mouseY: float32): string =
@@ -346,6 +347,7 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
       if double != onSign: toggleFold()   # on the sign the first click of a double click has toggled already
   elif mouseX < layoutStoriesX + layoutStoriesWidth:
     focus = pStories
+    storyMarkId = 0
     if mouseY < layoutListY: sortBy(headerCol(mouseX - layoutStoriesX))
     else:
       let storyIndex = firstVisibleStoryIndex + rowAt(mouseY - layoutListY)

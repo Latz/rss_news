@@ -131,14 +131,17 @@ proc storiesColumns*(x, y, width: float32) =
   if showSource(): colTitle(8, scSource, "SOURCE")
   colTitle(titleCol().float32, scTitle, "HEADLINE")
 
-proc storyRowBack*(x, y, width, rowHeight: float32, storyIndex, visibleRow: int) =
-  ## Selected, under the mouse, or every second row striped.
+proc storyRowBack*(x, y, width, rowHeight: float32, storyIndex, visibleRow: int, marked = false) =
+  ## Selected, marked with `V`, under the mouse, or every second row striped.
   if storyIndex == selectedStoryIndex:
     fillRect(x, y, width, rowHeight, if focus == pStories: colorSelected else: colorSelectedDim)
     fillRect(x, y, 4, rowHeight, colorAccent)
     if focus == pStories:
       hline(x, y, width, colorAccent.withA(0.5))
       hline(x, y + rowHeight - 1, width, colorAccent.withA(0.5))
+  elif marked:
+    fillRect(x, y, width, rowHeight, colorSelected)
+    fillRect(x, y, 4, rowHeight, colorAccent)
   elif visibleRow == hoverRow:
     fillRect(x, y, width, rowHeight, colorHover)
     fillRect(x, y, 2, rowHeight, colorDimmer)
@@ -182,11 +185,12 @@ proc drawStories*(x, panelTop, width, height: float32) =
   let now = nowUnix()
   var y = layoutListY
   var visibleRow = 0
+  let marked = markedStories()
   while firstVisibleStoryIndex + visibleRow < view.len:
     let storyIndex = firstVisibleStoryIndex + visibleRow
     let rowHeight = storyH(storyIndex)
     if y + rowHeight > layoutListY + layoutListHeight: break
-    storyRowBack(x, y, width, rowHeight, storyIndex, visibleRow)
+    storyRowBack(x, y, width, rowHeight, storyIndex, visibleRow, storyIndex in marked)
     let lit = storyIndex == selectedStoryIndex and focus == pStories   # a selected row in an unfocused column shows its read state
     storyRow(x, y, view[storyIndex], lit, withSource, titleX, room, now)
     y += rowHeight
@@ -243,49 +247,43 @@ const AboutLines = [
   "  ?  keys      :help  commands      any key  close"]
 
 const HelpLines = [
-  "NAVIGATION", "  j k / arrows     move          gg G / Home End   first / last",
-  "  Ctrl-d Ctrl-u    half page     b  page up        5j  12G  counted moves",
+  "MOVE (every pane)",
+  "  j k  arrows      line          gg G  Home End     first / last      5j  12G  counted moves",
+  "  Space S-Space    page (PgDn PgUp)    Ctrl-d Ctrl-u  half page    H M L  top / middle / bottom headline",
+  "  Ctrl-e Ctrl-y    scroll READ   in READ, Space at the end of the text: the next unread story",
+  "", "PANES AND SOURCES",
   "  h l / Tab S-Tab  focus sources <-> stories <-> read     Alt-1 2 3  straight to one",
-  "  J K              next / previous source                in SOURCES Home End: first / last feed",
-  "  Backspace        back to the source shown before (again: forth)",
-  "  n N              next / prev unread",
-  "  in READ: j k line, Space / b page (Space at the end: next unread), gg G start / end",
-  "", "ACTIONS",
-  "  Enter / o        open in browser (marks read)",
-  "  <N>o             open link [N] of the READ text",
-  "  m / Space        toggle read   :read  mark all in view read",
-  "  r                mark the selected feed and all its headlines read",
-  "  <N>r  :<N>r      mark everything older than N days read (selected feed, folder or ALL)",
-  "  s                star          S  starred view",
-  "  x                read later    X  read-later view",
-  "  u                unread only   w  default order (as fetched)",
-  "  e                hide / show feeds and folders without unread",
-  "  i  :images on|off  pictures in READ for this feed (the story's; in SOURCES the selected one)",
-  "  :images all on|off  pictures for every feed; off again, the feeds switched on before keep theirs",
-  "  v  :view auto|feed|text|story  what READ shows of this feed: Auto picks, Feed = the feed's text (no page),",
-  "                   Text = the page without pictures, Story = the page with them   :view default <view>  for all others",
+  "  J K              next / previous source      n N  next / previous unread",
+  "  Ctrl-o Backspace  Ctrl-i     back / forth through the sources you read",
   "  z  Z             close / open the folder (+ = closed)  /  all folders",
   "  ★ FEATURED       with \"rank feeds\" on: the top 10 by use per story of the last 30 days, also in their folder; ⚠ ERRORS: failed feeds",
-  "  a f t            sort by age / source / title (again = reverse)",
-  "                   or click a column title",
-  "  y  Ctrl-c        copy link     p  toggle the READ pane",
-  "  drag in READ     mark text     Ctrl-c in READ    copy the marked text",
-  "  V in READ        mark lines: j/k gg G extend, y / Ctrl-c copy, Esc ends",
-  "  menu key Shift-F10  in SOURCES: the feed's menu   in windows: Tab / arrows move, Space / Enter press, Ctrl-Enter OK",
-  "  R  F5            refresh       + -  font size     Ctrl-0  default size     ,  settings",
-  "  F2  Del          in SOURCES: rename (:ren) / delete the feed or folder (asks)",
-  "  F11  :mouse      mouse mode: buttons above and below (or click the mode chip)",
-  "  F9   :layout      row spacing: light -> normal -> dense -> insane (:layout <name> picks one)",
+  "", "READ STATE (small letter: the selection, capital: the bigger thing)",
+  "  r                toggle read            R  the whole source read     <N>R  everything older than N days",
+  "  s  x             star / read later      S  X  their views",
+  "  V  5r 5s 5x      mark a range of headlines (moves extend it) / the next 5: r s x act on all",
+  "  Enter  o         open in browser (marks read)     <N>o  link [N] of the READ text",
   "  Ctrl-z           the last 100 changes (read, star, later, feeds): choose one to undo",
+  "", "VIEW",
+  "  u  e  p          unread only / hide feeds and folders without unread / the READ pane",
+  "  t  T             next order (time, age, source, headline) / reverse it; or click a column title",
+  "  i  :images on|off  pictures in READ for this feed     :images all on|off  for every feed",
+  "  v  :view auto|feed|text|story  what READ shows of this feed   :view default <view>  for all others",
+  "  + -  Ctrl-0      font size / default      F9  row spacing (:layout <name>)      F11  mouse mode      ,  settings",
+  "", "COPY",
+  "  y  Ctrl-c        copy link; in READ the marked text       drag in READ  mark text",
+  "  V in READ        mark lines: j/k gg G extend, y / Ctrl-c copy, Esc ends",
+  "", "FEEDS",
+  "  F5  Ctrl-r       refresh       F2  Del  in SOURCES: rename (:ren) / delete the feed or folder (asks)",
+  "  menu key Shift-F10  in SOURCES: the feed's menu   in windows: Tab / arrows move, Space / Enter press, Ctrl-Enter OK",
   "", "COMMAND LINE",
-  "  /text            full-text search (Esc clears)",
+  "  /text  Ctrl-f    full-text search (Esc clears)      Up Down  earlier lines   Ctrl-w Ctrl-u  delete word / line",
   "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>",
   "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats / :go (shown dimmed from 3 letters on)",
   "  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)",
   "  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log",
   "  :site [<name>]  the feed's website   :stale [days]  feeds without a story for 90 days   :mute <word>  :unmute <word>  hide headlines",
-  "  :font [name] N   :theme [name]   :read   :refresh   :settings   :q",
-  "", "  Esc closes this help"]
+  "  :font [name] N   :theme [name]   :read   :refresh   :settings [name] [value] (Tab lists them)   :q",
+  "", "  ? F1  this help      Esc closes it"]
 
 proc drawHelp*(width, height: float32) =
   let lines = if helpAbout: @AboutLines else: @HelpLines
@@ -418,6 +416,8 @@ proc drawStatus*(y, width: float32) =
     elif deleting.kind != nkAll: text(x, y, statusMessage.fit(room), colorHot, true)   # the delete question stays
     elif focus == pRead and pending.count in 1 .. shownLinks.len and shownLinks[pending.count - 1].len > 0:   # "3" typed: where 3o goes
       linkLine(x, y, room, pending.count, "link " & $pending.count & ": ", "   o opens")
+    elif storyMarkId != 0:
+      text(x, y, ("VISUAL: " & $markedStories().len & " stories   j/k extend   m read   s star   x later   Esc ends").fit(room), colorText)
     elif lineMark:
       let marked = markedText()
       text(x, y, ("LINES: " & $marked.splitWhitespace.len & " words, " & $marked.runeLen & " characters   j/k extend   y copies   Esc ends").fit(room), colorText)
@@ -434,10 +434,10 @@ proc drawStatus*(y, width: float32) =
 
 const
   # mouse mode, like the toolbars of other Windows readers: program-wide actions above, below each pane its own
-  TopButtons = [("Refresh", 'R'), ("Search", '/'), ("Unread only", 'u'), ("Undo", UndoKey),
+  TopButtons = [("Refresh", RefreshKey), ("Search", '/'), ("Unread only", 'u'), ("Undo", UndoKey),
                 ("Settings", ','), ("Help", '?')]
-  SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'r')]
-  StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'm'), ("★ Star", 's'),
+  SourceButtons = [("+ Add", AddKey), ("Delete", DelKey), ("Mark read", 'R')]
+  StoryButtons = [("▲ Prev", 'k'), ("▼ Next", 'j'), ("◀ Unread", 'N'), ("Unread ▶", 'n'), ("✓ Read", 'r'), ("★ Star", 's'),
                   ("» Later", 'x')]
   ReadButtons = [("View ", 'v'), ("Open in browser", 'o'), ("Copy link", 'y'), ("Pictures", 'i')]   # View: its label is the view
 
@@ -449,7 +449,7 @@ proc buttonLit(key: char): bool =
   of 'u': unreadOnly
   of 's': selectedStoryIndex < view.len and view[selectedStoryIndex].starred
   of 'x': selectedStoryIndex < view.len and view[selectedStoryIndex].later > 0
-  of 'm': selectedStoryIndex < view.len and view[selectedStoryIndex].read
+  of 'r': selectedStoryIndex < view.len and view[selectedStoryIndex].read
   of 'i': readFor != 0 and picturesOn(readRow.feedId)
   of '/': mode == mSearch
   else: false

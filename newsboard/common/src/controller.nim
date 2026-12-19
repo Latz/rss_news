@@ -128,6 +128,15 @@ proc startAi() =
   if rateAsync(settings.ai, items, tabs, clickStats(clicks), context.items, topicHints, gBoard.wakeTarget, uint32(ord(ueAiDone)), promptTexts()):
     setStatus(trn("AI is rating {0} new story…", "AI is rating {0} new stories…", items.len))
 
+proc startGrouping() =
+  ## Once everything is rated: one request over all recent story titles, so the AI also folds reports
+  ## that arrived in different batches.
+  if not aiAvailable(settings.ai) or aiBusy(): return
+  let candidates = groupCandidates(board, settings.ai.excludedTerms)
+  if candidates.len < 2: return
+  aiKeysInFlight = candidates.mapIt(headlineKey(board[it]))
+  discard groupAsync(settings.ai, candidates.mapIt(board[it].title), gBoard.wakeTarget, uint32(ord(ueAiDone)))
+
 proc startTopics() =
   ## Distils saved / opened / dismissed titles into the boost / suppress lists once enough new
   ## signals have piled up (and at most every few hours).
@@ -164,7 +173,7 @@ proc adoptAiSettings(aiSettings: AiSettings) =
   saveSettings(settings)
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
-                 settings.ai.excludedTerms, settings.heroAgePenaltyPct)
+                 settings.ai.excludedTerms, settings.heroAgePenaltyPct, settings.perCategory)
   refreshTabs()
 
 proc startPipeline() =
@@ -213,6 +222,20 @@ proc onAiDone() =
   for boardIndex, headline in board: keyToBoardIndex[headlineKey(headline)] = boardIndex
   for key in aiKeysInFlight:
     batchIndices.add(keyToBoardIndex.getOrDefault(key, -1))
+  if outcome.grouping:
+    aiKeysInFlight = @[]
+    if outcome.ok:
+      let folded = applyGroups(board, batchIndices, outcome.groups)
+      if folded > 0: logEvent(trf("{0} grouped by AI", folded))
+      addUsage(usageDay, outcome.usage)
+      saveUsage(usageDay)
+      saveArticles(board)
+      refreshUi()
+      setStatus(aiStatus())
+      startAi()   # articles that arrived while the request ran
+    else:
+      setStatus(trf("AI error ({0}) – local ranking", outcome.error))
+    return
   var knownBoardIndices: seq[int]
   for key in aiKnownKeys: knownBoardIndices.add(keyToBoardIndex.getOrDefault(key, -1))
   applyRatings(board, batchIndices, outcome, knownBoardIndices)
@@ -227,7 +250,9 @@ proc onAiDone() =
   saveArticles(board)
   refreshUi()
   setStatus(if outcome.ok: aiStatus() else: trf("AI error ({0}) – local ranking", outcome.error))
-  if outcome.ok: startAi() # more than maxBatch pending: next chunk
+  if outcome.ok:
+    startAi() # more than maxBatch pending: next chunk
+    if not aiBusy(): startGrouping()
 
 proc wakeFetch(context: int) {.nimcall, gcsafe.} =
   ## Called on the fetch thread when its results are in.
@@ -588,7 +613,7 @@ proc runApp*(ops: AppOps) =
 
   setViewOptions(settings.subRows, settings.heroMaxAgeHours, settings.ai.minScore,
                  settings.heroHoldHours, settings.heroBreakScore, settings.ai.preferredCategories, settings.ai.avoidedCategories,
-                 settings.ai.excludedTerms, settings.heroAgePenaltyPct)
+                 settings.ai.excludedTerms, settings.heroAgePenaltyPct, settings.perCategory)
   pumpFrame()
   recomputeHeld = true
   refreshTabs()
@@ -687,13 +712,14 @@ proc runApp*(ops: AppOps) =
           saveSettings(settings),
       getTuning: proc (): Tuning =
         Tuning(heroMaxAgeHours: settings.heroMaxAgeHours, heroHoldHours: settings.heroHoldHours,
-               heroBreakScore: settings.heroBreakScore, heroAgePenaltyPct: settings.heroAgePenaltyPct, subRows: settings.subRows),
+               heroBreakScore: settings.heroBreakScore, heroAgePenaltyPct: settings.heroAgePenaltyPct, subRows: settings.subRows, perCategory: settings.perCategory),
       onTuning: proc (tuning: Tuning) =   # the "Tuning" tab of the advanced settings (OK)
         settings.heroMaxAgeHours = clamp(tuning.heroMaxAgeHours, 1, 24 * 14)
         settings.heroHoldHours = clamp(tuning.heroHoldHours, 0, 24)
         settings.heroBreakScore = clamp(tuning.heroBreakScore, 1, 10)
         settings.heroAgePenaltyPct = clamp(tuning.heroAgePenaltyPct, 0, 100)
         settings.subRows = clamp(tuning.subRows, 5, 7)
+        settings.perCategory = clamp(tuning.perCategory, 0, 30)
         saveSettings(settings)
         adoptAiSettings(settings.ai),   # re-applies the view options
       getNetwork: proc (): Network =
