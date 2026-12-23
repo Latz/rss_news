@@ -14,7 +14,7 @@ from std/posix import exitnow
 import nimqt
 import nimqt/[qwidget, qevent, qobject, qapplication, qguiapplication, qcursor, qicon]
 import feedcore/appdata
-import store, opml, fulltext, feedsfile, migrate
+import store, opml, fulltext, feedsfile
 import ../../common/src/feedmatrix/app
 import dbus, desktop, kwinbridge
 import feedmatrix/[win, gfx, keys]
@@ -43,8 +43,6 @@ proc keyText(e: ptr QKeyEvent): cstring {.importcpp: "strdup(#->text().toUtf8().
 proc modifierBits(e: ptr QInputEvent): cint {.importcpp: "(int)#->modifiers().toInt()".}
 proc mouseX(e: ptr QMouseEvent): cdouble {.importcpp: "#->position().x()".}
 proc mouseY(e: ptr QMouseEvent): cdouble {.importcpp: "#->position().y()".}
-proc mouseGlobalX(e: ptr QMouseEvent): cdouble {.importcpp: "#->globalPosition().x()".}
-proc mouseGlobalY(e: ptr QMouseEvent): cdouble {.importcpp: "#->globalPosition().y()".}
 proc mouseButton(e: ptr QMouseEvent): cint {.importcpp: "(int)#->button()".}
 proc wheelDelta(e: ptr QWheelEvent): cint {.importcpp: "#->angleDelta().y()".}
 proc wheelX(e: ptr QWheelEvent): cdouble {.importcpp: "#->position().x()".}
@@ -138,8 +136,7 @@ inheritQObject(FeedMatrixWidget, QWidget):
       return
     case mouseButton(e)
     of LeftButton: appMouseUp()
-    of RightButton:
-      appRightClick(mouseX(e).float32, mouseY(e).float32, int32(mouseGlobalX(e)), int32(mouseGlobalY(e)))
+    of RightButton: appRightClick(mouseX(e).float32, mouseY(e).float32)
     else: discard
 
   override mouseMoveEvent(e: ptr QMouseEvent):
@@ -194,8 +191,6 @@ inheritQObject(FeedMatrixWidget, QWidget):
     saveWindowGeometry(geometry)
     appShutdown()
 
-proc mainWidget(): ptr FeedMatrixWidget = cast[ptr FeedMatrixWidget](hwnd)
-
 proc activated(activation: Activation) =
   ## A second `feedmatrix` was started: our window comes forward, its OPML import runs here.
   for path in opmlFiles(activation.args): appImport(path)
@@ -241,7 +236,6 @@ proc syncWithWindows() =
   except CatchableError: discard
 
 proc main() =
-  takeOverOldData(getConfigDir())
   setAppId(AppId)
   var args = commandLineParams()
   if "--autostart" in args:            # the login entry (winsys.setAutostart): sync first, then start as usual

@@ -2,6 +2,9 @@
 ## taken back alone. The log lives for this session only. The stories of a deleted feed are kept in TEMP tables (they
 ## vanish with the connection) up to UndoByteLimit; older deletions lose their snapshot first.
 import state, store, queries
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 const
   UndoMax* = 100
@@ -82,7 +85,7 @@ proc recordFeedDelete*(feedId: int64, url, label: string) =
   var entry = UndoEntry(kind: ukDelFeed, id: feedId, text: url, label: label, bytes: bytes)
   if bytes > undoByteLimit:
     entry.lost = true
-    entry.label = label & " (too large to restore)"
+    entry.label = tr("$1 (too large to restore)", [label])
     pushUndo(entry)
     return
   pushUndo(entry)                       # sets the serial; the limit may drop older snapshots
@@ -101,13 +104,13 @@ proc recordFolderDelete*(folderId: int64, label: string) =
   database.exec(sub & "INSERT INTO temp.undo_feedfolder SELECT " & serial & ", id, folder_id FROM feed WHERE folder_id IN (SELECT id FROM sub)")
 
 proc restoreFeed(entry: UndoEntry): string =
-  if entry.lost: return "no longer restorable (too much data kept)"
-  if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) > 0: return "its id is in use again"
+  if entry.lost: return tr("no longer restorable (too much data kept)")
+  if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) > 0: return tr("its id is in use again")
   let urlTaken = database.prepare("SELECT count(*) FROM feed WHERE url = ?1")
   urlTaken.bindText(1, entry.text)
   let taken = urlTaken.step() and urlTaken.colInt(0) > 0
   urlTaken.finalize()
-  if taken: return "the feed was added again"
+  if taken: return tr("the feed was added again")
   let serial = $entry.serial
   database.exec("BEGIN")
   try:
@@ -124,7 +127,7 @@ proc restoreFeed(entry: UndoEntry): string =
 proc restoreFolder(entry: UndoEntry): string =
   let serial = $entry.serial
   if scalar("SELECT count(*) FROM folder WHERE id IN (SELECT id FROM temp.undo_folder WHERE serial = " & serial & ")") > 0:
-    return "a folder with that id exists again"
+    return tr("a folder with that id exists again")
   database.exec("BEGIN")
   try:
     # the parent of the deleted folder may be gone: it comes back at the top level
@@ -140,7 +143,7 @@ proc restoreFolder(entry: UndoEntry): string =
   except CatchableError as error:
     database.exec("ROLLBACK")
     return error.msg
-  if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return "the name is taken again"
+  if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return tr("the name is taken again")
 
 proc restoreEntry*(entry: UndoEntry): string =
   ## Takes the change back in the database; "" = done, else why it could not be (nothing is changed then).
@@ -156,7 +159,7 @@ proc restoreEntry*(entry: UndoEntry): string =
       for id in entry.ids: database.toggleStar(id)
       database.exec("COMMIT")
       return
-    if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return "the story is gone"
+    if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return tr("the story is gone")
     database.toggleStar(entry.id)
   of ukLater:
     if entry.laters.len > 0:
@@ -164,24 +167,24 @@ proc restoreEntry*(entry: UndoEntry): string =
       for (id, at) in entry.laters: database.setLater(id, at)
       database.exec("COMMIT")
       return
-    if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return "the story is gone"
+    if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return tr("the story is gone")
     database.setLater(entry.id, entry.stamp)
   of ukRename:
-    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return "the feed is gone"
+    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
     let update = database.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
     update.bindInt(1, entry.id); update.bindText(2, entry.text); discard update.step(); update.finalize()
   of ukAddFeed:
-    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return "the feed is gone"
+    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
     database.exec("DELETE FROM feed WHERE id = " & $entry.id)
   of ukAddFolder:
-    if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return "the folder is gone"
+    if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return tr("the folder is gone")
     if scalar("SELECT count(*) FROM feed WHERE folder_id = ?1", entry.id) + scalar("SELECT count(*) FROM folder WHERE parent = ?1", entry.id) > 0:
-      return "the folder is not empty"
+      return tr("the folder is not empty")
     database.exec("DELETE FROM folder WHERE id = " & $entry.id)
   of ukDelFeed: return restoreFeed(entry)
   of ukDelFolder: return restoreFolder(entry)
   of ukMove:
-    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return "the feed is gone"
+    if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
     # a folder deleted since: the feed goes to the top level
     discard scalar("UPDATE feed SET folder_id = (SELECT id FROM folder WHERE id = ?2) WHERE id = ?1", entry.id, entry.folder)
 

@@ -1,14 +1,12 @@
-## Right click on a feed name in SOURCES: a menu at the mouse (a Wayland popup, placed by the compositor next to the
-## click) with Rename, Stats and the feed's pictures switch. The twin of ../../Windows/src/feedmatrix/feedmenu.nim.
+## The feed's Details window (right-click menu, :stats); the menu itself is drawn by draw.drawPicker. The twin of ../../Windows/src/feedmatrix/feedmenu.nim.
 from std/hashes import hash
 import std/[os, strutils, times]
 import std/xmltree except `$`
 import nimqt
-import nimqt/[qmenu, qaction, qpoint, qwidget, qdialog, qlabel, qboxlayout, qformlayout, qdialogbuttonbox, qobject, qpushbutton]
+import nimqt/[qwidget, qdialog, qlabel, qboxlayout, qformlayout, qdialogbuttonbox, qobject, qpushbutton]
 import nimqt/tools/signals
 from feedcore/fetcher import checkFeed
 import queries
-import ../reader2/askdlg
 from ../../../common/src/feedmatrix/state import activePalette
 
 nimqt.init
@@ -112,23 +110,5 @@ proc showStats*(owner: int, feedTitle: string, stats: FeedStats, hourly: seq[int
   dialog.resize(520, 420)
   discard dialog.exec()
   dialog.deleteLater()
-
-proc openFeedMenu*(owner: int, screenX, screenY: int32, feedTitle: string, stats: FeedStats, hourly: seq[int],
-                   onRename: proc (newTitle: string), pictures: bool, onPictures: proc ()) =
-  ## "Rename feed" asks for the new name and hands it to `onRename`; "Details" shows `stats`; "Pictures" switches the
-  ## feed's pictures in READ (`pictures`: on now) through `onPictures`. `screenX`, `screenY`: global position.
-  let menu = newQMenu(owner(owner))
-  discard menu.addSection(Q feedTitle)
-  let rename = menu.addAction(Q "Rename feed …")
-  let statsAction = menu.addAction(Q "Details")
-  let picturesAction = menu.addAction(Q(if pictures: "Pictures: on" else: "Pictures: off"))
-  let chosen = menu.exec(newQPoint(screenX.cint, screenY.cint))
-  menu.deleteLater()
-  if chosen == rename:
-    ask(owner, "Rename feed", "New name of \"" & feedTitle & "\"", "", proc (value: string): string =
-      onRename(value.strip())
-      "")
-  elif chosen == statsAction: showStats(owner, feedTitle, stats, hourly)
-  elif chosen == picturesAction: onPictures()
 
 nimqt.insertAllSlotImplementations

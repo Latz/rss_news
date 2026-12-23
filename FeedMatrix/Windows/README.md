@@ -41,7 +41,7 @@ other source) does not, and READ stays empty while SOURCES has the focus. Headli
 STORIES (wheel, scrollbar) count as read too. Read stories stay in the unread-only list, and a feed marked read with `R`
 stays in SOURCES, until another source is chosen.
 
-Right-click on a feed: Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off. Links in the READ text are
+Right-click on a feed (a list as for `:add`: `j`/`k`, Enter or click, Esc): Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off. Links in the READ text are
 numbered `[n]` (a bare http(s) address too) and open with a click or `<n>o`.
 
 Feed ranking (Settings, `rankFeeds`): feeds used often (clicks, reading time on a headline) move up in their folder; the
@@ -154,6 +154,7 @@ Dragging the mouse in READ marks text.
 | `:images on\|off` | pictures of the feed; `:images all on\|off` for every feed (over the setting per feed) |
 | `:layout [light\|normal\|dense\|insane]` | row spacing in every pane, roomy to tight; F9 cycles through them |
 | `:mouse [on\|off]` | mouse mode |
+| `:language [name]` | language of the program: `auto`, `en`, `de`, …; Tab lists the available ones, see [Languages](#languages) |
 | `:theme [name]` | colours: blue / violet / teal / grass / amber, each `-dark` or `-light` (after Radix Colors), or `auto` |
 | `:read` | mark the view read; in READ LATER it also empties the list (one undo step) |
 | `:r`, `:<n>r` | like the keys `R`, `<n>R` |
@@ -164,6 +165,7 @@ Dragging the mouse in READ marks text.
 | `:settings featured N` | feeds listed under ★ FEATURED, 0-50 (default 10); 0 hides the group |
 | `:settings navcols N` / `readpct N` / `workers N` | feed list width 20-60, READ width 30-80 %, fetch threads 1-16 |
 | `:settings blindsearch off\|fast\|standard\|full` | how hard `:add` looks for feeds |
+| `:settings language auto\|en\|de\|…` | like `:language` |
 | `:settings font\|theme\|layout\|view …` | like `:font`, `:theme`, `:layout`, `:view default` |
 | `:help` | help |
 | `:q` | quit |
@@ -201,17 +203,29 @@ daemon's last lines for FeedMatrix's feeds, with a filter box.
 feed ranking, feed search, colours, "Open settings.json", "Fetch log") and System ("Start with Windows", a per-user Run
 entry `feedmatrix`). The pane borders can also be dragged.
 
+## Languages
+
+FeedMatrix speaks every language that has a file `lang\feedmatrix-<language>.mo` next to `feedmatrix.exe`; German comes
+with it, English is built in. The default `auto` takes the language of Windows. Change it with `:language de` (Tab lists them);
+it applies at once. Commands, keys, setting names, the fetch log and the settings window (shared with reader2) stay English.
+
+A new translation needs no build: open `lang\feedmatrix.pot` in [Poedit](https://poedit.net), translate, save as
+`feedmatrix-fr.po` and put the `feedmatrix-fr.mo` made by Poedit into `lang`. `fr` also serves `fr_CA` and the like. Keep
+`$1` and `$2`; a text without translation shows in English.
+
+After a change of texts in the source, `nimble lang` renews the `.pot` and compiles every `lang/*.po` to its `.mo` (it needs
+the compiler sources that come with Nim). New texts go into the `.po` files with Poedit ("Update from POT file").
+
 ## Files
 
 `%APPDATA%\feedmatrix\feedmatrix.db` (feeds, stories, full-text cache), `feedstate.json` (HTTP/backoff state per feed),
 `feeds.db` (the local daemon's deliveries), and two files that are kept in step with the running program:
 
-- `settings.json`: `font`, `fontSize`, `readView` (`auto` / `feed` / `text` / `story`; an old `pageText: false` reads as
-  `feed`), `theme` (also `auto`: light / dark as Windows is set), `mouseMode`, `wrapHeadlines`, `navCols`, `readPct`,
-  `layout` (`light` / `normal` / `dense` / `insane`; an old `denseDisplay: true` reads as `dense`), `feedBars`, `rankFeeds`, `featuredCount` (0-50, default 10), `showErrors` (default `true`), `markAboveRead` (a click on a headline marks those above it read), `collapsed` (closed folders), `sort`, `lastSource` (the source shown at exit), `fetchWorkers`,
+- `settings.json`: `font`, `fontSize`, `readView` (`auto` / `feed` / `text` / `story`), `theme` (also `auto`: light / dark as Windows is set), `mouseMode`, `wrapHeadlines`, `navCols`, `readPct`,
+  `layout` (`light` / `normal` / `dense` / `insane`), `feedBars`, `rankFeeds`, `featuredCount` (0-50, default 10), `showErrors` (default `true`), `markAboveRead` (a click on a headline marks those above it read), `collapsed` (closed folders), `sort`, `lastSource` (the source shown at exit), `fetchWorkers`,
   `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken` (DPAPI-encrypted), `daemonInsecure`, `imagesAll`
   (pictures for every feed), `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths `:add`
-  tries on a site whose pages name no feed). Unknown keys survive. A `settings.txt` of an earlier version is taken over once.
+  tries on a site whose pages name no feed). Unknown keys survive.
 - `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"], "images": true, "view": "text"}]}`
   (`images`: pictures in READ, missing = off; `view`: READ view, missing = the default). A feed may also be a plain address string.
 

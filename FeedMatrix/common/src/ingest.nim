@@ -1,4 +1,4 @@
-## FeedItem -> story rows, and the retention rule. Dedupe is the UNIQUE (feed_id, guid_key) of the story table.
+## FeedItem -> story rows. Dedupe is the UNIQUE (feed_id, guid_key) of the story table.
 import std/[times, strutils]
 import feedcore/[types, identity]
 import store
@@ -42,11 +42,3 @@ proc ingestItems*(db: PDb, feedId: int64, feedUrl: string, items: openArray[Feed
   except CatchableError:
     db.exec("ROLLBACK")
     raise
-
-proc pruneStories*(db: PDb, keepReadDays: int, now = getTime()): int =
-  ## Deletes read, unstarred stories published more than `keepReadDays` ago; unread, starred and read-later ones stay.
-  let st = db.prepare("DELETE FROM story WHERE read = 1 AND starred = 0 AND later = 0 AND published < ?1")
-  defer: finalize(st)
-  st.bindInt(1, (now - initDuration(days = keepReadDays)).toUnix())
-  discard st.step()
-  db.changes()

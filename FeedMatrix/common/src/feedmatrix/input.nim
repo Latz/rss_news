@@ -1,12 +1,15 @@
 ## Keys and typed characters: normal mode (vim-like, with counts), search and command line.
 from std/unicode import runeLen
 from std/strutils import strip, split, rfind
-import std/[sets, times, sequtils]
+import std/[sets, times]
 import queries
 import win, cmdline
 import state, model, readtext, fetching, commands, undo
 from prefs import DefaultPt
 from reader2/settings import Densities
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 proc readMax*(): int = max(0, readWrapped.len - layoutReadRows)
 
@@ -81,7 +84,7 @@ proc copyMarked*(): bool =
   let marked = markedText()
   if marked.len == 0: return false
   toClipboard(marked)
-  statusMessage = "text copied"
+  statusMessage = tr("text copied")
   if lineMark:
     lineMark = false
     markTo = markFrom
@@ -123,7 +126,7 @@ proc jumpSource*(dir: int) =
         stepFeed(index - selectedNavIndex)
         return
     at += dir
-  statusMessage = if dir < 0: "no older source" else: "no newer source"
+  statusMessage = if dir < 0: tr("no older source") else: tr("no newer source")
 
 proc pageRows*(): int =
   case focus
@@ -140,7 +143,7 @@ proc nextUnread*(dir: int) =
       selectStory(index)
       return
     index += dir
-  statusMessage = "no more unread"
+  statusMessage = tr("no more unread")
 
 proc openSel*() =
   storyMarkId = 0
@@ -196,13 +199,14 @@ proc toggleRead*(count = 0) =
   elif selectedStoryIndex < view.len:
     let story = view[selectedStoryIndex]
     markRead(selectedStoryIndex, not story.read)
-    pushUndo(UndoEntry(kind: ukRead, ids: @[story.id], flag: story.read, label: (if story.read: "marked unread: " else: "marked read: ") & story.title))
+    pushUndo(UndoEntry(kind: ukRead, ids: @[story.id], flag: story.read, label: (if story.read: tr("marked unread: $1", [story.title]) else: tr("marked read: $1", [story.title]))))
 
 proc toggleStar*(count = 0) =
   let range = actionRange(count)
   if range.len > 0: toggleStarRange(range)
   elif selectedStoryIndex < view.len:
-    pushUndo(UndoEntry(kind: ukStar, id: view[selectedStoryIndex].id, label: (if view[selectedStoryIndex].starred: "unstarred: " else: "starred: ") & view[selectedStoryIndex].title))
+    let title = view[selectedStoryIndex].title
+    pushUndo(UndoEntry(kind: ukStar, id: view[selectedStoryIndex].id, label: (if view[selectedStoryIndex].starred: tr("unstarred: $1", [title]) else: tr("starred: $1", [title]))))
     database.toggleStar(view[selectedStoryIndex].id)
     view[selectedStoryIndex].starred = not view[selectedStoryIndex].starred
     reloadCounts()
@@ -211,8 +215,9 @@ proc toggleLater*(count = 0) =
   let range = actionRange(count)
   if range.len > 0: toggleLaterRange(range)
   elif selectedStoryIndex < view.len:
-    if view[selectedStoryIndex].later > 0: setLater(selectedStoryIndex, 0, "off later: ")
-    else: setLater(selectedStoryIndex, nowUnix(), "read later: ")
+    let title = view[selectedStoryIndex].title
+    if view[selectedStoryIndex].later > 0: setLater(selectedStoryIndex, 0, tr("off later: $1", [title]))
+    else: setLater(selectedStoryIndex, nowUnix(), tr("read later: $1", [title]))
 
 proc toggleMarkedView(kind: NavKind) =
   ## S / X: to the STARRED / READ LATER row, again: back to ALL.
@@ -229,7 +234,7 @@ proc sortByTime*() =
   sortRev = false
   rebuildView()
   savePrefs()
-  statusMessage = "sort: time"
+  statusMessage = tr("sort: $1", [sortName(scNone)])
 
 proc cycleSort*() =
   ## `t`: the next order, time -> age -> source -> headline -> time.
@@ -239,7 +244,7 @@ proc cycleSort*() =
 proc copyLink*() =
   if selectedStoryIndex < view.len:
     toClipboard(database.storyBody(view[selectedStoryIndex].id).url)
-    statusMessage = "link copied"
+    statusMessage = tr("link copied")
 
 proc moveChar*(key: char, count: int): bool =
   ## The moves of normal mode (`count` = typed count, 0 = none); false: not a move.
@@ -292,7 +297,7 @@ proc actionChar*(key: char, count = 0) =
     if not showRead and focus == pRead: focus = pStories
   of 't': cycleSort()
   of 'T':
-    if sortCol == scNone: statusMessage = "sort: time cannot be reversed (t picks another order)"
+    if sortCol == scNone: statusMessage = tr("sort: time cannot be reversed (t picks another order)")
     else: sortBy(sortCol)   # the same column again reverses
   of 'y':
     if not (lineMark and copyMarked()): copyLink()

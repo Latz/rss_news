@@ -134,6 +134,7 @@ suite "cmdline: feed name suggestion":
     check suggestion("layout i", titles) == "nsane"
     check matches("layout d", titles) == @["dense"]
     check matches("layout dense", titles).len == 0
+    check choices("layout ", titles) == (7, @["light", "normal", "dense", "insane"])
   test "Tab's choice: a name typed whole first, then the others holding it; none for a command name":
     let titles = @["DWDL.de - Aktuelle Meldungen", "Meldungen", "BKG - Aktuelle Meldungen", "Alpha News"]
     check choices("ren meldungen", titles) == (4, @["Meldungen", "DWDL.de - Aktuelle Meldungen", "BKG - Aktuelle Meldungen"])

@@ -9,6 +9,9 @@ import gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win
 import state, model, pictures
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 proc cachedPage(id: int64): tuple[found: bool, text: string, links: seq[string]] =
   ## The cached page text. Found = false for a text cached before link addresses were stored (it has link marks but no
@@ -66,7 +69,7 @@ proc collectTexts*() =
       full = done.text
       loadedPageLinks = done.links
       loading = false
-      if done.error.len > 0: statusMessage = "full text: " & done.error
+      if done.error.len > 0: statusMessage = tr("full text: $1", [done.error])
 
 proc pageShown(): bool =
   let readView = viewOf(readRow.feedId)
@@ -161,8 +164,8 @@ proc openLink*(linkNumber: int) =
   ## `<linkNumber>o`: opens link linkNumber of the READ text in the browser.
   if linkNumber in 1 .. shownLinks.len and shownLinks[linkNumber - 1].len > 0:
     openUrl(shownLinks[linkNumber - 1])
-    statusMessage = "link " & $linkNumber
-  else: statusMessage = "no link " & $linkNumber
+    statusMessage = tr("link $1", [$linkNumber])
+  else: statusMessage = tr("no link $1", [$linkNumber])
 
 proc listHang*(paragraph: string): int =
   ## The width of a paragraph's list or quote mark ("  1. ", "• ", "> "), 0 for ordinary text: its wrapped lines go under
@@ -314,7 +317,7 @@ proc pushPicture(url: string, cols: int) =
   if url in failedPictures: return
   if url notin decoded:
     requestPicture(url, ReadingPriority)
-    readWrapped.add RLine(text: "loading picture ...", color: colorDimmer)
+    readWrapped.add RLine(text: tr("loading picture ..."), color: colorDimmer)
     readWrapped.add RLine(color: colorText)
     return
   let (width, height) = (decoded[url].width.float32, decoded[url].height.float32)
@@ -340,15 +343,16 @@ proc buildReadLines*(cols: int) =
     readWrapped[^1].isTitle = true
   push("", "", colorText)
   let age = max(0'i64, nowUnix() - readRow.published)
-  if body.author.len > 0: push("BY", body.author, colorText)
-  let ago = if age < 60: "just now" else: ageStr(age) & " ago"   # ageStr says "now" below a minute
-  push("TIME", fromUnix(readRow.published).local.format("yyyy-MM-dd HH:mm") & "  (" & ago & ")", ageHeat(age))
+  # translators: BY (author), TIME and READ (reading time) are labels in a narrow column, at most 5 characters each
+  if body.author.len > 0: push(tr("BY"), body.author, colorText)
+  let ago = if age < 60: tr("just now") else: tr("$1 ago", [ageStr(age)])   # ageStr says "now" below a minute
+  push(tr("TIME"), fromUnix(readRow.published).local.format("yyyy-MM-dd HH:mm") & "  (" & ago & ")", ageHeat(age))
   let content = cutUtf8(readContent(), MaxReadBytes)
   let words = plainText(content).splitWhitespace().len
-  push("READ", $max(words div 220, 1) & " min  ·  " & $words & " words", colorDim)
-  if loading: push("", "loading full text ...", colorHot)
+  push(trx("READ", "reading time"), trn("$1 min  ·  $2 word", "$1 min  ·  $2 words", words, max(words div 220, 1), words), colorDim)
+  if loading: push("", tr("loading full text ..."), colorHot)
   elif wantsPage(body.text, readView) and full.len == 0 and body.url.len > 0:
-    push("", "no full text found, feed text below (o opens the page)", colorDimmer)
+    push("", tr("no full text found, feed text below (o opens the page)"), colorDimmer)
   push("", "", colorText)
   if showPictures and leadPicture.len > 0 and not textHasPicture(content, leadPicture): pushPicture(leadPicture, cols)
   var lastItem = false

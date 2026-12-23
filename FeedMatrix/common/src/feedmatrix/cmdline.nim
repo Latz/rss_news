@@ -2,6 +2,10 @@
 import std/strutils
 from reader2/settings import Densities, Themes, BlindSearches, ReadViews
 from theme import AutoTheme
+import gettext_i18n
+import language
+
+useDomain "feedmatrix"
 from std/unicode import Rune, runeLen, toRunes, toLower, `$`, `==`
 
 type
@@ -69,13 +73,17 @@ proc parseCommand*(line: string): tuple[name: string, args: seq[string]] =
   result.name = words[0].toLowerAscii()
   result.args = words[1 .. ^1]
 
-const Commands = ["about", "add", "del", "export", "folder", "font", "go", "help", "images", "import", "layout", "log", "mouse", "mute", "mv", "quit", "read", "refresh",
+const Commands = ["about", "add", "del", "export", "folder", "font", "go", "help", "images", "import", "language", "layout", "log", "mouse", "mute", "mv", "quit", "read", "refresh",
                   "ren", "settings", "site", "stale", "stats", "theme", "unmute", "view"]   # runCmd's, without the short q / r and the developer's reload
 
-const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS"]   # :go names of the rows above the tree, their sign left out
+const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS"]   # :go names of the rows above the tree, their sign left out; in NavKind's order
+
+proc categoryNames*(): array[Categories.len, string] =
+  ## Categories as SOURCES shows them, in the program's language.
+  [tr("ALL"), tr("STARRED"), tr("READ LATER"), tr("FEATURED"), tr("ERRORS")]
 
 const
-  SettingsKeys* = ["bars", "blindsearch", "errors", "featured", "font", "images", "layout", "markabove", "mouse",
+  SettingsKeys* = ["bars", "blindsearch", "errors", "featured", "font", "images", "language", "layout", "markabove", "mouse",
                    "navcols", "rank", "readpct", "theme", "view", "workers", "wrap"]   # :settings <name>
   SwitchValues = ["on", "off", "1", "0"]      # of the switches
   SwitchKeys = ["bars", "errors", "images", "markabove", "mouse", "rank", "wrap"]
@@ -85,6 +93,7 @@ proc settingValues(name: string): seq[string] =
   if name in SwitchKeys: return @SwitchValues
   case name
   of "blindsearch": @BlindSearches
+  of "language": languageChoices()
   of "layout": @Densities
   of "theme": @Themes & AutoTheme
   of "view": @ReadViews
@@ -122,9 +131,11 @@ proc completing(line: string, titles, folders: openArray[string]): tuple[at: int
   elif command in ["ren", "del", "stats", "site"] and part.runeLen >= 3:
     return (partAt, @titles)
   elif command == "go" and part.runeLen >= 3:   # feeds, folders and the categories
-    return (partAt, @titles & @folders & @Categories)
+    return (partAt, @titles & @folders & @(categoryNames()) & @Categories)   # `matches` drops the doubles
   elif command == "layout" and part.find(' ') < 0:
     return (partAt, @Densities)
+  elif command == "language" and part.find(' ') < 0:
+    return (partAt, languageChoices())
   elif command == "settings":           # the setting's name from 3 letters on; after a whole name its values
     let wordEnd = part.find(' ')
     if wordEnd < 0:
@@ -154,7 +165,7 @@ proc choices*(line: string, titles: openArray[string], folders: openArray[string
   ## The feed / folder names Tab offers in the picker: one typed whole first, then those `matches` gives.
   ## Nothing while the command's name is still typed. `at`: where the typed name starts in `line`.
   let (at, names) = completing(line, titles, folders)
-  if at < 0 or line.strip(chars = Whitespace + {':'}).find(' ') < 0: return (-1, @[])
+  if at < 0 or line.strip(trailing = false, chars = Whitespace + {':'}).find(' ') < 0: return (-1, @[])
   result.at = at
   for name in names:
     if cmpIgnoreCase(name, line[at .. ^1]) == 0 and name notin result.names: result.names.add name

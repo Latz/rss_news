@@ -150,22 +150,6 @@ suite "ingest: odd feed items":
     check (getMonoTime() - t).inMilliseconds < 5000
     check db.ingestItems(feed, url, items) == 0
 
-  test "retention keeps unread and starred stories":
-    let old = FeedItem(guid: "ancient", title: "ancient", link: "https://x.example/a", publishedTime: fromUnix(1_000_000))
-    discard db.ingestItems(feed, url, [old])
-    var id = 0'i64
-    for s in db.stories(feedId = feed, limit = 100000):
-      if s.title == "ancient": id = s.id
-    check db.pruneStories(30) == 0                            # unread: stays
-    db.setRead(id)
-    db.toggleStar(id)
-    check db.pruneStories(30) == 0                            # read but starred: stays
-    db.toggleStar(id)
-    db.setLater(id, 5)
-    check db.pruneStories(30) == 0                            # read but read later: stays
-    db.setLater(id, 0)
-    check db.pruneStories(30) >= 1                            # read, unstarred, old: goes
-
 suite "search: odd lines":
   let (db, path) = tempDb("search")
   defer: close(db); cleanup(path)

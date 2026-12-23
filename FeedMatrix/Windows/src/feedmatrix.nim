@@ -4,7 +4,7 @@
 import std/os
 import winim/lean
 import feedcore/appdata
-import store, opml, fulltext, feedsfile, migrate
+import store, opml, fulltext, feedsfile
 import ../../common/src/feedmatrix/app
 import feedmatrix/win
 import feedmatrix/dialogstyle
@@ -12,6 +12,9 @@ from feedmatrix/logwin import logDialogMessage
 from glassui/glassdialog import glassKeyboardNav
 from ../../common/src/feedmatrix/state import activePalette
 import gfx
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 const WM_DPICHANGED = 0x02E0
 
@@ -37,9 +40,9 @@ proc importCommand(database: PDb, path: string) =
   try:
     let importResult = database.importOpml(readFile(path))
     writeFileAtomic(appDataFile("feedmatrix", "feeds.json"), database.feedsToJson())   # else the next start would apply the old file
-    say("imported " & $importResult.feeds & " feeds, " & $importResult.folders & " new folders, " & $importResult.skipped & " skipped")
+    say(tr("imported $1 feeds, $2 new folders, $3 skipped", [$importResult.feeds, $importResult.folders, $importResult.skipped]))
   except CatchableError as error:
-    say("import failed: " & error.msg)
+    say(tr("import failed: $1", [error.msg]))
     quit(1)
 
 proc keyOf(virtualKey: int): Key =
@@ -86,15 +89,13 @@ proc mouseMessage(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPA
     mouseTracked = false
     appMouseLeave()
   of WM_LBUTTONDOWN, WM_LBUTTONDBLCLK:
+    SetCapture(windowHandle)   # a pane border being dragged keeps the mouse outside the window; before the click: a dialog it opens ends the capture
     appClick(lowWord(lParam), highWord(lParam), message == WM_LBUTTONDBLCLK)
-    SetCapture(windowHandle)   # a pane border being dragged keeps the mouse outside the window
   of WM_LBUTTONUP:
     ReleaseCapture()
     appMouseUp()
   of WM_RBUTTONUP:
-    var screenPoint = POINT(x: int32(lowWord(lParam)), y: int32(highWord(lParam)))
-    ClientToScreen(windowHandle, addr screenPoint)
-    appRightClick(lowWord(lParam), highWord(lParam), screenPoint.x, screenPoint.y)
+    appRightClick(lowWord(lParam), highWord(lParam))
   of WM_SETCURSOR:
     var point: POINT
     GetCursorPos(addr point)
@@ -141,10 +142,7 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
   of WM_CONTEXTMENU:  # the menu key or Shift-F10 (lParam -1): the selected feed's menu, as a right click on its row
     if lParam == -1:
       let point = appMenuPoint()
-      if point.ok:
-        var screenPoint = POINT(x: int32(point.x), y: int32(point.y))
-        ClientToScreen(windowHandle, addr screenPoint)
-        appRightClick(point.x, point.y, screenPoint.x, screenPoint.y)
+      if point.ok: appRightClick(point.x, point.y)
       return 0
   of WM_TIMER:
     appTimer(wParam.int)
@@ -196,7 +194,7 @@ proc centerWindow(windowHandle: HWND, dpi: float32) =
                workArea.top + (workArea.bottom - workArea.top - windowHeight) div 2, windowWidth, windowHeight, SWP_NOZORDER)
 
 proc main() =
-  takeOverOldData(getConfigDir())
+  initI18n("feedmatrix")   # lang/feedmatrix-<locale>.mo next to the program; the system's language until the settings are read
   let database = openStore(appDataFile("feedmatrix", "feedmatrix.db"))
   if paramCount() == 2 and paramStr(1) == "--import-opml":
     importCommand(database, paramStr(2))
@@ -207,7 +205,7 @@ proc main() =
   let setAware = cast[proc(flag: int): int32 {.stdcall.}](GetProcAddress(user32, "SetProcessDpiAwarenessContext"))
   if setAware != nil: discard setAware(-4)
   if not d2dPreload():
-    MessageBox(0, L"Direct2D/DirectWrite is not available.", L"FeedMatrix", MB_ICONERROR)
+    MessageBox(0, newWideCString(tr("Direct2D/DirectWrite is not available.")), L"FeedMatrix", MB_ICONERROR)
     return
   glassKeyboardNav = true   # every dialog of the FeedMatrix works without the mouse
   installDialogStyle()
@@ -219,7 +217,7 @@ proc main() =
   let (fontName, fontPx) = appFont(dpi)
   maxLayouts = 1500   # a full-screen frame draws a few hundred strings; the default 4000 keeps ~5 MB more
   if not gfxInit(cast[pointer](hwnd), fontName, fontPx):
-    MessageBox(0, L"Direct2D/DirectWrite initialisation failed.", L"FeedMatrix", MB_ICONERROR)
+    MessageBox(0, newWideCString(tr("Direct2D/DirectWrite initialisation failed.")), L"FeedMatrix", MB_ICONERROR)
     return
   centerWindow(hwnd, dpi)
   appRender()                    # the first frame is drawn while the window is still hidden

@@ -6,8 +6,6 @@ import std/[os, osproc, times, net, atomics, strutils, json]
 import unittest2
 import winim/lean
 import store, queries
-import ../../../reader2/Windows/src/reader2/settings
-from feedbackend import dsNever
 
 const Closed = "http://127.0.0.1:9/rss"
 let exe = currentSourcePath().parentDir / "feedmatrix_smoke.exe"
@@ -108,7 +106,7 @@ proc seed(root, feedUrl: string, stories: int) =
     database.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feed & ", 'g" & $i &
             "', 'story " & $i & "', " & $(1000 + i) & ", 'text " & $i & "')")
   database.exec("COMMIT")
-  saveDaemonSettings(root / "feedmatrix", DaemonSettings(setting: dsNever))
+  writeFile(root / "feedmatrix" / "settings.json", """{"feedDaemon": "never"}""")
 
 type App = tuple[p: Process, h: HWND]
 
@@ -277,7 +275,7 @@ suite "smoke":
       let database = openStore(root / "feedmatrix" / "feedmatrix.db")
       defer: close(database)
       database.feedInfos().len
-    # at start: both files are written, the old settings.txt (daemon "never") is taken over
+    # at start: both files are complete, the daemon setting stays
     check waitFor("files at start", proc (): bool = fileExists(feedsFile) and fileExists(prefsFile))
     check readJson(prefsFile){"feedDaemon"}.getStr == "never"
     check readJson(feedsFile)["feeds"].len == 1

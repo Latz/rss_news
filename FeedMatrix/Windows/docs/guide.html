@@ -1,0 +1,1381 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>FeedMatrix — Das vollständige Benutzerhandbuch | The Complete User Guide</title>
+  <script>
+    // FOUC prevention for color-scheme and language
+    try {
+      const storedScheme = localStorage.getItem("fm_color_scheme") ?? "dark";
+      document.querySelector('meta[name="color-scheme"]').content = storedScheme;
+      const storedLang = localStorage.getItem("fm_lang") ?? "de";
+      document.documentElement.lang = storedLang;
+    } catch (e) {}
+  </script>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --font-mono: 'Cascadia Mono', 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+      --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+
+      /* Dark theme (FeedMatrix Amber-Dark default) */
+      --bg-canvas: #121214;
+      --bg-surface: #1a1a1e;
+      --bg-surface-elevated: #24242a;
+      --bg-subtle: #2d2d35;
+      --border-color: #383844;
+      --border-accent: #f59e0b;
+      
+      --text-main: #f3f4f6;
+      --text-muted: #9ca3af;
+      --text-dimmed: #6b7280;
+      --accent: #f59e0b;
+      --accent-glow: rgba(245, 158, 11, 0.15);
+      --accent-teal: #14b8a6;
+      --accent-blue: #38bdf8;
+      --accent-red: #ef4444;
+      --accent-green: #10b981;
+
+      --header-height: 60px;
+      --sidebar-width: 280px;
+      --max-content-width: 960px;
+      --radius-sm: 4px;
+      --radius-md: 8px;
+      --radius-lg: 12px;
+    }
+
+    :root:has(> head > meta[name="color-scheme"][content="light"]) {
+      color-scheme: light;
+      --bg-canvas: #f8fafc;
+      --bg-surface: #ffffff;
+      --bg-surface-elevated: #f1f5f9;
+      --bg-subtle: #e2e8f0;
+      --border-color: #cbd5e1;
+      --border-accent: #d97706;
+      
+      --text-main: #0f172a;
+      --text-muted: #475569;
+      --text-dimmed: #94a3b8;
+      --accent: #d97706;
+      --accent-glow: rgba(217, 119, 6, 0.12);
+      --accent-teal: #0d9488;
+      --accent-blue: #0284c7;
+      --accent-red: #dc2626;
+      --accent-green: #059669;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-canvas);
+      color: var(--text-main);
+      font-family: var(--font-sans);
+      font-size: 16px;
+      line-height: 1.65;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top navigation bar */
+    header.site-header {
+      position: sticky;
+      top: 0;
+      z-index: 50;
+      height: var(--header-height);
+      background-color: var(--bg-surface);
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 1.5rem;
+      backdrop-filter: blur(8px);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 1.15rem;
+      color: var(--accent);
+      text-decoration: none;
+      letter-spacing: -0.5px;
+    }
+
+    .brand-badge {
+      font-size: 0.75rem;
+      background: var(--accent-glow);
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      padding: 0.15rem 0.5rem;
+      border-radius: var(--radius-sm);
+    }
+
+    .header-controls {
+      display: flex;
+      align-items: center;
+      gap: 0.75rem;
+    }
+
+    .control-btn {
+      background: var(--bg-surface-elevated);
+      color: var(--text-main);
+      border: 1px solid var(--border-color);
+      padding: 0.35rem 0.75rem;
+      font-size: 0.85rem;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      font-family: var(--font-mono);
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    .control-btn:hover {
+      background: var(--bg-subtle);
+      border-color: var(--accent);
+    }
+
+    .control-btn.active {
+      background: var(--accent);
+      color: #000;
+      border-color: var(--accent);
+      font-weight: 600;
+    }
+
+    /* Layout structure */
+    .app-container {
+      display: flex;
+      flex: 1;
+      max-width: 1440px;
+      margin: 0 auto;
+      width: 100%;
+    }
+
+    /* Sidebar / Table of Contents */
+    aside.toc-sidebar {
+      width: var(--sidebar-width);
+      position: sticky;
+      top: var(--header-height);
+      height: calc(100vh - var(--header-height));
+      overflow-y: auto;
+      padding: 1.5rem 1rem;
+      border-right: 1px solid var(--border-color);
+      background: var(--bg-surface);
+      flex-shrink: 0;
+    }
+
+    .toc-title {
+      font-size: 0.75rem;
+      text-transform: uppercase;
+      letter-spacing: 1px;
+      color: var(--text-muted);
+      margin-bottom: 0.75rem;
+      font-family: var(--font-mono);
+    }
+
+    .toc-nav {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 0.25rem;
+    }
+
+    .toc-nav a {
+      color: var(--text-muted);
+      text-decoration: none;
+      font-size: 0.9rem;
+      padding: 0.4rem 0.6rem;
+      border-radius: var(--radius-sm);
+      display: block;
+      transition: color 0.15s, background-color 0.15s;
+    }
+
+    .toc-nav a:hover {
+      color: var(--accent);
+      background: var(--bg-surface-elevated);
+    }
+
+    .toc-nav a.active {
+      color: var(--accent);
+      font-weight: 600;
+      background: var(--accent-glow);
+      border-left: 3px solid var(--accent);
+    }
+
+    /* Main article area */
+    main.guide-content {
+      flex: 1;
+      padding: 2.5rem 2rem 5rem;
+      max-width: var(--max-content-width);
+      margin: 0 auto;
+      overflow-x: hidden;
+    }
+
+    /* Typography & Sections */
+    h1, h2, h3, h4 {
+      color: var(--text-main);
+      line-height: 1.3;
+      scroll-margin-top: calc(var(--header-height) + 1.5rem);
+    }
+
+    h1 {
+      font-size: 2.3rem;
+      margin-bottom: 0.75rem;
+      letter-spacing: -0.5px;
+    }
+
+    h2 {
+      font-size: 1.6rem;
+      margin-top: 3rem;
+      margin-bottom: 1rem;
+      padding-bottom: 0.5rem;
+      border-bottom: 1px solid var(--border-color);
+      display: flex;
+      align-items: center;
+      gap: 0.6rem;
+    }
+
+    h2 .section-number {
+      font-family: var(--font-mono);
+      color: var(--accent);
+      font-size: 1.2rem;
+    }
+
+    h3 {
+      font-size: 1.25rem;
+      margin-top: 2rem;
+      margin-bottom: 0.75rem;
+      color: var(--text-main);
+    }
+
+    p {
+      margin-bottom: 1.2rem;
+      color: var(--text-main);
+    }
+
+    .lead-paragraph {
+      font-size: 1.15rem;
+      color: var(--text-muted);
+      line-height: 1.7;
+      margin-bottom: 2rem;
+    }
+
+    code {
+      font-family: var(--font-mono);
+      font-size: 0.9em;
+      background-color: var(--bg-surface-elevated);
+      padding: 0.15em 0.4em;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-color);
+      color: var(--accent);
+    }
+
+    pre {
+      background-color: var(--bg-surface-elevated);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 1rem 1.25rem;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.9rem;
+      line-height: 1.5;
+      margin: 1.2rem 0;
+      color: var(--text-main);
+    }
+
+    /* Highlight cards & note boxes */
+    .callout {
+      border-left: 4px solid var(--accent);
+      background-color: var(--bg-surface);
+      border-radius: 0 var(--radius-md) var(--radius-md) 0;
+      padding: 1rem 1.25rem;
+      margin: 1.5rem 0;
+      border-top: 1px solid var(--border-color);
+      border-right: 1px solid var(--border-color);
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .callout-title {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 0.9rem;
+      color: var(--accent);
+      margin-bottom: 0.4rem;
+      display: flex;
+      align-items: center;
+      gap: 0.4rem;
+    }
+
+    .callout-teal {
+      border-left-color: var(--accent-teal);
+    }
+    .callout-teal .callout-title {
+      color: var(--accent-teal);
+    }
+
+    .callout-blue {
+      border-left-color: var(--accent-blue);
+    }
+    .callout-blue .callout-title {
+      color: var(--accent-blue);
+    }
+
+    /* Image figures & screenshot previews */
+    figure.screenshot-card {
+      margin: 2rem 0;
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.2);
+    }
+
+    figure.screenshot-card img {
+      width: 100%;
+      height: auto;
+      display: block;
+      cursor: zoom-in;
+      transition: opacity 0.2s;
+    }
+
+    figure.screenshot-card img:hover {
+      opacity: 0.95;
+    }
+
+    figcaption {
+      padding: 0.8rem 1rem;
+      font-size: 0.85rem;
+      color: var(--text-muted);
+      border-top: 1px solid var(--border-color);
+      background: var(--bg-surface-elevated);
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+
+    .zoom-hint {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--accent);
+    }
+
+    /* Grid cards for feature breakdowns */
+    .feature-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 1.25rem;
+      margin: 1.5rem 0;
+    }
+
+    .feature-card {
+      background: var(--bg-surface);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      padding: 1.25rem;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .feature-card-header {
+      display: flex;
+      align-items: center;
+      gap: 0.5rem;
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 1rem;
+      color: var(--accent);
+      margin-bottom: 0.5rem;
+    }
+
+    .feature-card p {
+      font-size: 0.95rem;
+      color: var(--text-muted);
+      margin-bottom: 0.5rem;
+    }
+
+    .feature-card p:last-child {
+      margin-bottom: 0;
+    }
+
+    /* Modern data tables for shortcuts */
+    .table-container {
+      overflow-x: auto;
+      margin: 1.5rem 0;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+    }
+
+    table.guide-table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      font-size: 0.9rem;
+    }
+
+    table.guide-table th {
+      background: var(--bg-surface-elevated);
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border-color);
+      font-family: var(--font-mono);
+      color: var(--accent);
+      font-size: 0.85rem;
+      text-transform: uppercase;
+      letter-spacing: 0.5px;
+    }
+
+    table.guide-table td {
+      padding: 0.75rem 1rem;
+      border-bottom: 1px solid var(--border-color);
+      color: var(--text-main);
+    }
+
+    table.guide-table tr:last-child td {
+      border-bottom: none;
+    }
+
+    table.guide-table tr:hover td {
+      background-color: var(--bg-subtle);
+    }
+
+    /* Native Modal Dialog Lightbox (Modern Web Guidance) */
+    dialog#lightbox {
+      position: fixed;
+      inset: 0;
+      margin: auto;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      background: var(--bg-canvas);
+      padding: 0;
+      max-width: 95vw;
+      max-height: 95vh;
+      box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.7);
+      overscroll-behavior: contain;
+    }
+
+    dialog#lightbox::backdrop {
+      background: rgba(0, 0, 0, 0.85);
+      backdrop-filter: blur(4px);
+      overflow: hidden;
+      overscroll-behavior: contain;
+    }
+
+    .lightbox-content {
+      display: flex;
+      flex-direction: column;
+      position: relative;
+    }
+
+    .lightbox-content img {
+      max-width: 95vw;
+      max-height: calc(95vh - 50px);
+      object-fit: contain;
+      display: block;
+    }
+
+    .lightbox-toolbar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.75rem 1.25rem;
+      background: var(--bg-surface);
+      border-top: 1px solid var(--border-color);
+      font-family: var(--font-mono);
+      font-size: 0.85rem;
+      color: var(--text-muted);
+    }
+
+    .lightbox-close-btn {
+      background: var(--accent);
+      color: #000;
+      border: none;
+      padding: 0.35rem 0.85rem;
+      border-radius: var(--radius-sm);
+      font-weight: 700;
+      cursor: pointer;
+      font-family: var(--font-mono);
+    }
+
+    /* Language display switcher logic */
+    html[lang="de"] [data-lang="en"] {
+      display: none !important;
+    }
+
+    html[lang="en"] [data-lang="de"] {
+      display: none !important;
+    }
+
+    /* Responsive adjustments */
+    @media (max-width: 1024px) {
+      aside.toc-sidebar {
+        display: none;
+      }
+      main.guide-content {
+        padding: 1.5rem 1rem 4rem;
+      }
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top bar header -->
+  <header class="site-header">
+    <a href="#intro" class="brand">
+      <span>FEEDMATRIX</span>
+      <span class="brand-badge">HANDBUCH / GUIDE</span>
+    </a>
+
+    <div class="header-controls">
+      <!-- Language switcher -->
+      <button type="button" class="control-btn" id="lang-btn" aria-label="Switch language">
+        <span class="lang-label" data-lang="de">🌐 DE → EN</span>
+        <span class="lang-label" data-lang="en">🌐 EN → DE</span>
+      </button>
+
+      <!-- Theme switcher -->
+      <button type="button" class="control-btn" id="theme-btn" aria-label="Toggle theme">
+        <span data-lang="de">☀/🌙 Design</span>
+        <span data-lang="en">☀/🌙 Theme</span>
+      </button>
+    </div>
+  </header>
+
+  <div class="app-container">
+    <!-- Sidebar navigation -->
+    <aside class="toc-sidebar">
+      <div class="toc-title" data-lang="de">INHALTSVERZEICHNIS</div>
+      <div class="toc-title" data-lang="en">TABLE OF CONTENTS</div>
+      <nav>
+        <ul class="toc-nav">
+          <li><a href="#intro" data-lang="de">1. Einführung &amp; Philosophie</a><a href="#intro" data-lang="en">1. Introduction &amp; Philosophy</a></li>
+          <li><a href="#top-strip" data-lang="de">2. Die Statusleiste oben</a><a href="#top-strip" data-lang="en">2. Top Status Bar</a></li>
+          <li><a href="#pane-sources" data-lang="de">3. Quellen-Bereich (Links)</a><a href="#pane-sources" data-lang="en">3. Sources Pane (Left)</a></li>
+          <li><a href="#pane-stories" data-lang="de">4. Artikel-Liste (Mitte)</a><a href="#pane-stories" data-lang="en">4. Stories Pane (Middle)</a></li>
+          <li><a href="#pane-read" data-lang="de">5. Lese-Ansicht (Rechts)</a><a href="#pane-read" data-lang="en">5. Reader Pane (Right)</a></li>
+          <li><a href="#mouse-mode" data-lang="de">6. 100% Mausbedienung (F11)</a><a href="#mouse-mode" data-lang="en">6. 100% Mouse Mode (F11)</a></li>
+          <li><a href="#search-cmd" data-lang="de">7. Volltextsuche &amp; Befehle</a><a href="#search-cmd" data-lang="en">7. Full-Text Search &amp; Commands</a></li>
+          <li><a href="#settings" data-lang="de">8. Einstellungen &amp; Themes</a><a href="#settings" data-lang="en">8. Settings &amp; Themes</a></li>
+          <li><a href="#shortcuts" data-lang="de">9. Alle Tastenkürzel</a><a href="#shortcuts" data-lang="en">9. Complete Shortcuts</a></li>
+          <li><a href="#workflow" data-lang="de">10. Inbox Zero Workflow</a><a href="#workflow" data-lang="en">10. Inbox Zero Workflow</a></li>
+        </ul>
+      </nav>
+    </aside>
+
+    <!-- Main content container -->
+    <main class="guide-content">
+
+      <!-- SECTION 1: INTRODUCTION -->
+      <section id="intro">
+        <h1 data-lang="de">FeedMatrix Benutzerhandbuch</h1>
+        <h1 data-lang="en">FeedMatrix User Guide</h1>
+        
+        <p class="lead-paragraph" data-lang="de">
+          FeedMatrix ist ein extrem schneller, kompakter und tastaturgesteuerter RSS-Newsreader für Windows. Entwickelt für Menschen, die hunderte Quellen ohne Ablenkung, ohne Ladezeiten und ohne künstliche Algorithmen lesen wollen.
+        </p>
+        <p class="lead-paragraph" data-lang="en">
+          FeedMatrix is an ultra-fast, compact, and keyboard-first desktop RSS reader for Windows. Built for people who want to consume hundreds of feeds without distractions, lag, or algorithmic manipulation.
+        </p>
+
+        <!-- Screenshot: 01 Overview -->
+        <figure class="screenshot-card">
+          <img src="screenshots/01_feedmatrix_overview.png" alt="FeedMatrix 3-Pane Overview" onclick="openLightbox(this)">
+          <figcaption>
+            <span data-lang="de">Abb. 1: Das klassische Drei-Spalten-Layout (Quellen, Artikelliste, Leseansicht)</span>
+            <span data-lang="en">Fig. 1: The signature three-pane layout (Sources, Stories, Read view)</span>
+            <span class="zoom-hint">🔍 Klick zum Vergrößern / Click to zoom</span>
+          </figcaption>
+        </figure>
+
+        <div class="callout callout-teal">
+          <div class="callout-title" data-lang="de">💡 Die FeedMatrix-Philosophie: Maximale Informationsdichte</div>
+          <div class="callout-title" data-lang="en">💡 The FeedMatrix Philosophy: Maximum Information Density</div>
+          <p data-lang="de">
+            Moderne Web-Reader zwingen Nutzer oft in riesige "Karten"-Ansichten mit überdimensionierten Vorschaubildern. Man sieht nur zwei bis drei Artikel gleichzeitig. FeedMatrix setzt auf das Gegenteil: Eine native Windows-Anwendung (Direct2D/DirectWrite), die 20 bis 30 Schlagzeilen auf einen Blick darstellt, sofort startet und unter 50 MB RAM benötigt. Alle Artikel werden lokal in einer SQLite-Datenbank gespeichert und sind 100% offline lesbar.
+          </p>
+          <p data-lang="en">
+            Modern web readers often force users into sprawling "card" views with giant image thumbnails, showing only two or three articles at once. FeedMatrix chooses the opposite: A native Windows application (Direct2D/DirectWrite) displaying 20 to 30 headlines at a glance, starting instantly, and consuming under 50 MB of RAM. All stories are cached locally in SQLite for 100% offline reading.
+          </p>
+        </div>
+
+        <div class="callout callout-blue">
+          <div class="callout-title" data-lang="de">🖱️ 100% per Maus bedienbar – Kein Tastendruck erforderlich!</div>
+          <div class="callout-title" data-lang="en">🖱️ 100% Mouse-Operated – Zero Keyboard Required!</div>
+          <p data-lang="de">
+            <strong>Wichtig für Genießer:</strong> Auch wenn FeedMatrix über blitzschnelle Tastaturkürzel verfügt, lässt sich das gesamte Programm <strong>vollständig und ausschließlich mit der Maus steuern</strong>. Vom Öffnen und Lesen über das Scrollen per Mausrad, das Umschalten von Ordnern, Sortieren von Spalten, Suchen, Markieren als gelesen bis hin zu den Einstellungen: Sie können sich entspannt mit einer Tasse Kaffee im Stuhl zurücklehnen und FeedMatrix rein mit der Maus genießen!
+          </p>
+          <p data-lang="en">
+            <strong>Crucial for relaxed reading:</strong> While FeedMatrix offers blazing Vim-style shortcuts for keyboard enthusiasts, the application can also be <strong>operated 100% exclusively with the mouse</strong>. From opening and reading articles, scrolling via mouse wheel, expanding folders, sorting columns, searching, marking read, to full settings management: you can lean back with a cup of coffee and navigate FeedMatrix entirely with your mouse!
+          </p>
+        </div>
+      </section>
+
+      <!-- SECTION 2: TOP STRIP -->
+      <section id="top-strip">
+        <h2><span class="section-number">02.</span> <span data-lang="de">Die obere Statusleiste</span><span data-lang="en">The Top Status Bar</span></h2>
+        
+        <p data-lang="de">
+          Der schmale Streifen am oberen Fensterrand liefert Ihnen auf einen Blick den aktuellen Zustand Ihrer Abonnements und des Internets:
+        </p>
+        <p data-lang="en">
+          The narrow bar at the top of the window provides an at-a-glance pulse of your subscriptions and background activity:
+        </p>
+
+        <pre><code>FEEDMATRIX:58  48h [ ▂▄▅█▆▃▂ ]  UNREAD 161994  FEEDS 907/962  55 err  External feed daemon active</code></pre>
+
+        <div class="feature-grid">
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>📊</span>
+              <span data-lang="de">48h-Volumen-Sparkline</span>
+              <span data-lang="en">48h Volume Sparkline</span>
+            </div>
+            <p data-lang="de">
+              Das Miniaturdiagramm <code>48h [ ▂▄▅█▆▃▂ ]</code> visualisiert das Artikelaufkommen der letzten zwei Tage. Hohe Balken zeigen Veröffentlichungsspitzen (z. B. bei Eilmeldungen oder am Nachmittag).
+            </p>
+            <p data-lang="en">
+              The miniature chart <code>48h [ ▂▄▅█▆▃▂ ]</code> visualizes news volume over the last 48 hours. Tall bars represent publishing spikes (breaking news waves or peak afternoon hours).
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>📬</span>
+              <span data-lang="de">UNREAD-Zähler</span>
+              <span data-lang="en">UNREAD Counter</span>
+            </div>
+            <p data-lang="de">
+              Zeigt die Gesamtzahl aller ungelesenen Artikel über alle Ihre Feeds hinweg an. Aktualisiert sich bei jedem Abruf und jedem gelesenen Artikel in Echtzeit.
+            </p>
+            <p data-lang="en">
+              Shows the total count of unread articles across all your feeds. Updates in real time as feeds are fetched or articles are marked read.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>🩺</span>
+              <span data-lang="de">FEEDS-Status &amp; Fehler</span>
+              <span data-lang="en">FEEDS Health &amp; Errors</span>
+            </div>
+            <p data-lang="de">
+              <code>907/962</code> bedeutet: 907 von 962 Feeds konnten beim letzten Abruf erfolgreich geladen werden. <code>55 err</code> meldet Feeds mit Verbindungsproblemen oder geänderten Adressen.
+            </p>
+            <p data-lang="en">
+              <code>907/962</code> indicates that 907 out of 962 feeds fetched successfully on their last attempt. <code>55 err</code> flags feeds with timeouts, 404s, or changed URLs.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>⚡</span>
+              <span data-lang="de">Hintergrund-Daemon</span>
+              <span data-lang="en">Feed Daemon Status</span>
+            </div>
+            <p data-lang="de">
+              Rechts wird der Abrufstatus angezeigt: Ob der externe Daemon aktiv ist oder wie viele Hintergrund-Worker gerade neue Artikel herunterladen.
+            </p>
+            <p data-lang="en">
+              On the far right, it shows fetch progress: whether the external daemon is connected or how many worker threads are fetching updates.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 3: SOURCES PANE -->
+      <section id="pane-sources">
+        <h2><span class="section-number">03.</span> <span data-lang="de">Der Quellen-Bereich (Linke Spalte)</span><span data-lang="en">The Sources Pane (Left Column)</span></h2>
+
+        <p data-lang="de">
+          Die linke Spalte verwaltet Ihre Ordner und einzelnen Feeds in einer übersichtlichen Baumstruktur.
+        </p>
+        <p data-lang="en">
+          The left column organizes your folders and individual feeds in a clean hierarchical tree.
+        </p>
+
+        <h3 data-lang="de">Spezielle virtuelle Ordner ganz oben:</h3>
+        <h3 data-lang="en">Special Virtual Folders at the Top:</h3>
+        <ul style="margin-left: 1.5rem; margin-bottom: 1.25rem;">
+          <li><strong>ALL:</strong> <span data-lang="de">Zeigt alle Artikel aus allen Quellen chronologisch an.</span><span data-lang="en">Shows all articles from every subscribed feed chronologically.</span></li>
+          <li><strong>★ STARRED:</strong> <span data-lang="de">Ihre persönlichen Favoriten und Lesezeichen zur dauerhaften Archivierung.</span><span data-lang="en">Your favorited articles bookmarked for long-term reference.</span></li>
+          <li><strong>» READ LATER:</strong> <span data-lang="de">Warteschlange für Artikel, die Sie später in Ruhe durchlesen möchten.</span><span data-lang="en">Quick backlog for articles saved to read thoroughly later.</span></li>
+          <li><strong>⚠ ERRORS:</strong> <span data-lang="de">Erscheint automatisch, wenn Feeds Fehler aufweisen. Ermöglicht die gezielte Fehlerprüfung, ohne dass die Feeds aus ihren Stammordnern entfernt werden.</span><span data-lang="en">Appears automatically whenever feeds fail their fetch, isolating them for inspection without altering folder organization.</span></li>
+        </ul>
+
+        <h3 data-lang="de">Wichtige Details an jedem Feed:</h3>
+        <h3 data-lang="en">Key Details Beside Each Feed:</h3>
+        <ul style="margin-left: 1.5rem; margin-bottom: 1.25rem;">
+          <li><strong>24-Stunden-Aktivitätsbalken (Sparklines):</strong> <span data-lang="de">Kleine Balken direkt neben dem Feed-Namen zeigen an, ob in den letzten 24 Stunden viel, wenig oder gar nichts publiziert wurde.</span><span data-lang="en">Mini sparkline bars right next to each feed show how actively that source published over the last 24 hours.</span></li>
+          <li><strong>Ungelesen-Zähler (Badges):</strong> <span data-lang="de">Hebt hervor, wie viele ungelesene Einträge im Feed bzw. im gesamten Ordner warten.</span><span data-lang="en">Bold numbers indicate the exact number of unread items in that feed or entire folder.</span></li>
+          <li><strong>Gesundheits-Punkt:</strong> <span data-lang="de">Ein roter Punkt signalisiert einen fehlgeschlagenen Abruf.</span><span data-lang="en">A red dot signals that the last fetch encountered a connection or parsing failure.</span></li>
+          <li><strong>Intelligente Sortierung (Ranking):</strong> <span data-lang="de">Wenn in den Einstellungen aktiviert, wandern Feeds, die Sie häufig anklicken und lesen, im Ordner automatisch nach oben!</span><span data-lang="en">When enabled in settings, feeds you click and read frequently automatically float to the top of their folder!</span></li>
+          <li><strong>Ordner falten:</strong> <span data-lang="de">Drücken Sie <code>z</code> oder <code>Z</code> (oder Doppelklick mit der Maus), um Ordner auf- und zuzuklappen.</span><span data-lang="en">Press <code>z</code> or <code>Z</code> (or double-click) to collapse and expand folders.</span></li>
+        </ul>
+      </section>
+
+      <!-- SECTION 4: STORIES PANE -->
+      <section id="pane-stories">
+        <h2><span class="section-number">04.</span> <span data-lang="de">Die Artikel-Liste (Mittlere Spalte)</span><span data-lang="en">The Stories Pane (Middle Column)</span></h2>
+
+        <p data-lang="de">
+          Die mittlere Spalte ist Ihre zentrale Nachrichten-Inbox. Sie listet alle Schlagzeilen der ausgewählten Quelle oder des Ordners auf.
+        </p>
+        <p data-lang="en">
+          The middle column is your news stream inbox, listing all headlines for the selected feed or folder.
+        </p>
+
+        <div class="feature-grid">
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>🔥</span>
+              <span data-lang="de">Farbige Alters-Tags</span>
+              <span data-lang="en">Heat-Colored Age Tags</span>
+            </div>
+            <p data-lang="de">
+              Schlagzeilen tragen Zeitangaben wie <code>2h</code>, <code>1d</code> oder <code>3w</code>. Frische Artikel heben sich farblich deutlich von älteren Beiträgen ab, sodass das Auge sofort das Neueste erfasst.
+            </p>
+            <p data-lang="en">
+              Headlines feature relative age tags like <code>2h</code>, <code>1d</code>, or <code>3w</code> with subtle color shifts, letting your eyes instantly distinguish breaking news from older items.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>👁</span>
+              <span data-lang="de">Helligkeits-Hierarchie</span>
+              <span data-lang="en">Read vs. Unread Dimming</span>
+            </div>
+            <p data-lang="de">
+              Ungelesene Artikel leuchten hell hervor. Sobald ein Artikel gelesen wurde, wird er dezent abgedunkelt. Dadurch entsteht nie Unruhe im Layout.
+            </p>
+            <p data-lang="en">
+              Unread articles are rendered with high contrast. As soon as an article is marked read, it dims gently, preserving visual peace without shifting lines.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>⚡</span>
+              <span data-lang="de">Schnelles Markieren</span>
+              <span data-lang="en">Mark Above as Read</span>
+            </div>
+            <p data-lang="de">
+              Mit der Option <code>markAboveRead</code> markiert ein Klick auf eine Schlagzeile automatisch alle darüberliegenden (älteren) Beiträge als gelesen. Ideal für zügiges Ausmisten!
+            </p>
+            <p data-lang="en">
+              With <code>markAboveRead</code> enabled, clicking any headline automatically marks all stories above it as read—the fastest way to clear out backlogs!
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>🔄</span>
+              <span data-lang="de">Spaltensortierung</span>
+              <span data-lang="en">Column Sorting</span>
+            </div>
+            <p data-lang="de">
+              Ein Klick auf die Spaltentitel (AGE, SOURCE, HEADLINE) sortiert die Liste nach Alter, Quelle oder Alphabet.
+            </p>
+            <p data-lang="en">
+              Clicking column headers (AGE, SOURCE, HEADLINE) instantly sorts the view by date, source, or title.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- SECTION 5: READ PANE -->
+      <section id="pane-read">
+        <h2><span class="section-number">05.</span> <span data-lang="de">Die Lese-Ansicht (Rechte Spalte)</span><span data-lang="en">The Reader Pane (Right Column)</span></h2>
+
+        <p data-lang="de">
+          In der rechten Spalte genießen Sie ablenkungsfreies Lesen wie in einem guten Buch.
+        </p>
+        <p data-lang="en">
+          The right pane delivers a distraction-free, beautifully formatted reading experience akin to a paperback book.
+        </p>
+
+        <h3 data-lang="de">Metadaten-Kopfzeile</h3>
+        <h3 data-lang="en">Metadata Header</h3>
+        <p data-lang="de">
+          Jeder Artikel beginnt mit einer kompakten Informationszeile:
+        </p>
+        <p data-lang="en">
+          Every article opens with an informative, compact header:
+        </p>
+        <pre><code>BY Philipp Kause · TIME 2026-12-10 09:51 (2d ago) · READ 4 min - 1058 words · 30%</code></pre>
+        <ul style="margin-left: 1.5rem; margin-bottom: 1.25rem;">
+          <li><strong>Autor &amp; Quelle:</strong> <span data-lang="de">Wer hat den Beitrag verfasst und aus welchem Feed stammt er?</span><span data-lang="en">Who authored the story and which subscription it originated from.</span></li>
+          <li><strong>Lesezeit &amp; Wortanzahl:</strong> <span data-lang="de">Sie wissen sofort, ob der Artikel 1 Minute oder 15 Minuten benötigt.</span><span data-lang="en">Know immediately whether the piece takes 1 minute or a 15-minute deep dive.</span></li>
+          <li><strong>Fortschrittsanzeige:</strong> <span data-lang="de">Beim Scrollen zeigt eine Prozentangabe (z. B. <code>30%</code>), wie weit Sie fortgeschritten sind.</span><span data-lang="en">While scrolling, a live percentage indicator (e.g. <code>30%</code>) reflects your progress.</span></li>
+        </ul>
+
+        <div class="callout callout-blue">
+          <div class="callout-title" data-lang="de">🔗 Genial gelöst: Durchnummerierte Referenz-Links</div>
+          <div class="callout-title" data-lang="en">🔗 Smart Numbered Reference Links: No Tab Overload</div>
+          <p data-lang="de">
+            Im Fließtext erscheinen Web-Links als kleine Nummern wie <code>[1]</code>, <code>[2]</code>, <code>[3]</code>. Am Ende des Artikels werden alle Ziel-URLs sauber aufgelistet. Möchten Sie Link 2 im Webbrowser öffnen, drücken Sie einfach <code>2o</code> auf der Tastatur (oder klicken den Link mit der Maus an)! Kein Verirren in 40 gleichzeitig geöffneten Browser-Tabs mehr.
+          </p>
+          <p data-lang="en">
+            Hyperlinks in the article body are cleanly replaced with numbered markers like <code>[1]</code>, <code>[2]</code>, <code>[3]</code>, while their full URLs are indexed at the end. To open link 2 in your default browser, simply type <code>2o</code> (or click it)! No more losing your spot across dozens of open tabs.
+          </p>
+        </div>
+
+        <p data-lang="de">
+          <strong>Weitere Lesefunktionen:</strong>
+          Mit <code>p</code> blenden Sie die Lese-Spalte komplett aus (die Artikelliste füllt dann die volle Fensterbreite). Mit <code>Enter</code> öffnen Sie den Originalartikel direkt im externen Standardbrowser. Mit <code>y</code> kopieren Sie den Link in die Windows-Zwischenablage.
+        </p>
+        <p data-lang="en">
+          <strong>Additional Reading Controls:</strong>
+          Press <code>p</code> to toggle the reading pane off/on (expanding the stories list to full width). Press <code>Enter</code> to open the original URL in your default browser, and <code>y</code> to copy the link to your clipboard.
+        </p>
+      </section>
+
+      <!-- SECTION 6: MOUSE MODE & PURE MOUSE OPERATION -->
+      <section id="mouse-mode">
+        <h2><span class="section-number">06.</span> <span data-lang="de">100% Mausbedienung &amp; Maus-Modus (F11)</span><span data-lang="en">100% Mouse Navigation &amp; Mouse Mode (F11)</span></h2>
+
+        <p data-lang="de">
+          <strong>Ein zentrales Alleinstellungsmerkmal von FeedMatrix:</strong> Sie können das gesamte Programm zu 100% rein mit der Maus bedienen! Sie müssen zu keinem Zeitpunkt die Tastatur berühren, wenn Sie nicht möchten.
+        </p>
+        <p data-lang="en">
+          <strong>A defining advantage of FeedMatrix:</strong> The entire application can be operated 100% purely with the mouse! You never have to touch a single key on your keyboard if you don't want to.
+        </p>
+
+        <!-- Screenshot: 02 Mouse Mode -->
+        <figure class="screenshot-card">
+          <img src="screenshots/02_mouse_mode.png" alt="FeedMatrix Mouse Mode" onclick="openLightbox(this)">
+          <figcaption>
+            <span data-lang="de">Abb. 2: Vollwertiger Maus-Modus mit integrierten Symbolleisten über und unter jeder Spalte</span>
+            <span data-lang="en">Fig. 2: Full mouse mode with interactive toolbars above and below every pane</span>
+            <span class="zoom-hint">🔍 Klick zum Vergrößern / Click to zoom</span>
+          </figcaption>
+        </figure>
+
+        <h3 data-lang="de">Jede Aktion per Mausklick im Überblick:</h3>
+        <h3 data-lang="en">Every Action by Mouse Click at a Glance:</h3>
+
+        <div class="feature-grid">
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>📂</span>
+              <span data-lang="de">Ordner &amp; Feeds</span>
+              <span data-lang="en">Folders &amp; Subscriptions</span>
+            </div>
+            <p data-lang="de">
+              Klicken Sie auf einen Ordner, um ihn auf- oder zuzuklappen (Doppelklick faltet Unterordner). Ein Klick auf einen Feed öffnet sofort dessen Artikelliste.
+            </p>
+            <p data-lang="en">
+              Click any folder to expand or collapse it (double-click folds subfolders). Click any feed to immediately populate its stories in the middle pane.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>📰</span>
+              <span data-lang="de">Artikel auswählen &amp; lesen</span>
+              <span data-lang="en">Selecting &amp; Reading Articles</span>
+            </div>
+            <p data-lang="de">
+              Ein einfacher Klick auf eine Schlagzeile lädt den vollständigen Text sofort in der Lese-Spalte rechts. Kein Doppelklick oder Warten nötig.
+            </p>
+            <p data-lang="en">
+              A single click on any headline instantly loads the full article in the reader pane on the right. Zero lag, zero double-clicks needed.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>🖱️</span>
+              <span data-lang="de">Mausrad-Scrolling</span>
+              <span data-lang="en">Smooth Mouse Wheel Scrolling</span>
+            </div>
+            <p data-lang="de">
+              Jede der drei Spalten unterstützt flüssiges Scrollen mit dem Mausrad: Scrollen Sie durch lange Feed-Listen, hunderte Schlagzeilen oder umfangreiche Texte.
+            </p>
+            <p data-lang="en">
+              All three panes natively support smooth mouse wheel scrolling: glide through feed trees, hundreds of headlines, or long-form essays.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>🧹</span>
+              <span data-lang="de">1-Klick Inbox Zero</span>
+              <span data-lang="en">1-Click Inbox Zero</span>
+            </div>
+            <p data-lang="de">
+              Durch die Funktion <code>markAboveRead</code> markiert ein Klick auf eine Schlagzeile automatisch alle darüberliegenden Artikel als gelesen. Oder klicken Sie einfach auf <code>[Mark read]</code>.
+            </p>
+            <p data-lang="en">
+              With <code>markAboveRead</code>, clicking any headline automatically marks all stories above it read. Or simply click the <code>[Mark read]</code> button.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>🔗</span>
+              <span data-lang="de">Links im Browser öffnen</span>
+              <span data-lang="en">Opening Links in Browser</span>
+            </div>
+            <p data-lang="de">
+              Klicken Sie im Text direkt auf durchnummerierte Referenzlinks <code>[1]</code>, <code>[2]</code> oder unten auf <code>[Open in browser]</code>, um den Originalbeitrag extern zu öffnen.
+            </p>
+            <p data-lang="en">
+              Click directly on numbered links <code>[1]</code>, <code>[2]</code> in the article text or click <code>[Open in browser]</code> to launch the web page.
+            </p>
+          </div>
+
+          <div class="feature-card">
+            <div class="feature-card-header">
+              <span>↔️</span>
+              <span data-lang="de">Spaltenbreiten anpassen</span>
+              <span data-lang="en">Resizing Pane Dividers</span>
+            </div>
+            <p data-lang="de">
+              Fahren Sie mit dem Mauszeiger auf die vertikalen Trennlinien zwischen den Spalten und ziehen Sie diese nach Belieben breiter oder schmaler.
+            </p>
+            <p data-lang="en">
+              Hover over the vertical divider borders between columns and drag them left or right to customize your layout proportions.
+            </p>
+          </div>
+        </div>
+
+        <h3 data-lang="de">Die grafischen Werkzeugleisten im Maus-Modus (F11):</h3>
+        <h3 data-lang="en">Graphical Toolbars in Mouse Mode (F11):</h3>
+
+        <p data-lang="de">
+          Klicken Sie in der unteren Statusleiste auf <code>F11 mouse mode</code> (oder drücken Sie F11), um dedizierte grafische Schaltflächen einzublenden:
+        </p>
+        <p data-lang="en">
+          Click <code>F11 mouse mode</code> on the status strip (or press F11) to reveal dedicated graphical buttons:
+        </p>
+
+        <ul style="margin-left: 1.5rem; margin-bottom: 1.25rem;">
+          <li><strong>Obere Hauptleiste:</strong> <code>[Refresh]</code> (Sofort alle Feeds neu laden), <code>[Search]</code> (Suchfeld öffnen), <code>[Unread only]</code> (Gelesene ausblenden), <code>[Undo]</code> (Letzte Aktion rückgängig), <code>[Settings]</code> (Einstellungsdialog), <code>[Help]</code> (Kurzübersicht), <code>[Keyboard mode]</code>.</li>
+          <li><strong>Leiste unter den Quellen (Links):</strong> <code>[+ Add]</code> (Neuen Feed hinzufügen), <code>[Delete]</code> (Feed entfernen), <code>[Mark read]</code> (Ganzen Ordner als gelesen abhaken).</li>
+          <li><strong>Leiste unter den Artikeln (Mitte):</strong> <code>[▲ Prev]</code> &amp; <code>[▼ Next]</code> (Schlagzeilen durchblättern), <code>[◀ Unread]</code> &amp; <code>[Unread ▶]</code> (Ungelesene gezielt anspringen), <code>[✓ Read]</code> (Als gelesen markieren), <code>[★ Star]</code> (Als Favorit speichern).</li>
+          <li><strong>Leiste unter dem Lesebereich (Rechts):</strong> <code>[Auto view]</code> (Lesemodus anpassen), <code>[Open in browser]</code> (Webseite öffnen), <code>[Copy link]</code> (URL in Zwischenablage), <code>[Pictures]</code> (Bilder anzeigen/verbergen).</li>
+        </ul>
+
+        <div class="callout callout-teal">
+          <div class="callout-title" data-lang="de">⭐ Tipp: Maus-Modus dauerhaft als Standard setzen</div>
+          <div class="callout-title" data-lang="en">⭐ Pro Tip: Set Mouse Mode Permanently as Default</div>
+          <p data-lang="de">
+            Wenn Sie FeedMatrix immer mit sichtbaren Maus-Symbolleisten starten möchten, öffnen Sie mit einem Klick auf <code>[Settings]</code> die Einstellungen und aktivieren Sie den Maus-Modus dauerhaft (Option <code>mouseMode: true</code>).
+          </p>
+          <p data-lang="en">
+            If you want FeedMatrix to always launch with the mouse toolbars visible, click <code>[Settings]</code> and enable mouse mode permanently (setting <code>mouseMode: true</code>).
+          </p>
+        </div>
+      </section>
+
+      <!-- SECTION 7: SEARCH & COMMANDS -->
+      <section id="search-cmd">
+        <h2><span class="section-number">07.</span> <span data-lang="de">Volltextsuche &amp; Befehlszeile</span><span data-lang="en">Full-Text Search &amp; Commands</span></h2>
+
+        <!-- Screenshot: 03 Search Mode -->
+        <figure class="screenshot-card">
+          <img src="screenshots/03_instant_search.png" alt="FeedMatrix Instant Full-Text Search" onclick="openLightbox(this)">
+          <figcaption>
+            <span data-lang="de">Abb. 3: Blitzschnelle Volltextsuche über 160.000+ Artikel in Echtzeit</span>
+            <span data-lang="en">Fig. 3: Instant full-text search across 160,000+ stories in real time</span>
+            <span class="zoom-hint">🔍 Klick zum Vergrößern / Click to zoom</span>
+          </figcaption>
+        </figure>
+
+        <h3 data-lang="de">Die Echtzeit-Suche (Taste <code>/</code>)</h3>
+        <h3 data-lang="en">Real-Time Search (Key <code>/</code>)</h3>
+        <p data-lang="de">
+          Drücken Sie <code>/</code> und tippen Sie einen Begriff wie <code>music</code> oder <code>linux</code> ein. Dank integrierter SQLite FTS5-Technologie filtert FeedMatrix über 160.000 lokal gespeicherte Artikel in unter einer Millisekunde! Ein Trefferzähler (z. B. <code>1/300</code>) zeigt die Treffermenge an. Mit <code>n</code> springen Sie zum nächsten Treffer, mit <code>Esc</code> beenden Sie die Suche und kehren zu Ihrer vorherigen Stelle zurück.
+        </p>
+        <p data-lang="en">
+          Press <code>/</code> and type any keyword like <code>music</code> or <code>linux</code>. Powered by embedded SQLite FTS5, FeedMatrix filters through 160,000+ local stories in under a millisecond! A live result counter (e.g. <code>1/300</code>) indicates matches. Press <code>n</code> to cycle to the next match, and <code>Esc</code> to exit search.
+        </p>
+
+        <h3 data-lang="de">Die Befehlszeile (Taste <code>:</code>)</h3>
+        <h3 data-lang="en">The Command Prompt (Key <code>:</code>)</h3>
+        <p data-lang="de">
+          Wie in bekannten Editoren öffnet die Doppelpunkt-Taste <code>:</code> eine Befehlszeile am unteren Rand:
+        </p>
+        <p data-lang="en">
+          Like power-user editors, pressing colon <code>:</code> opens a command prompt at the bottom:
+        </p>
+
+        <div class="table-container">
+          <table class="guide-table">
+            <thead>
+              <tr>
+                <th><span data-lang="de">Befehl</span><span data-lang="en">Command</span></th>
+                <th><span data-lang="de">Wirkung</span><span data-lang="en">Action</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>:language [name]</code></td>
+                <td><span data-lang="de">Programmsprache umschalten (<code>auto</code>, <code>en</code>, <code>de</code>); Tab öffnet die Liste</span><span data-lang="en">Switch the program's language (<code>auto</code>, <code>en</code>, <code>de</code>); Tab opens the list</span></td>
+              </tr>
+              <tr>
+                <td><code>:theme [name]</code></td>
+                <td><span data-lang="de">Farbschema wechseln: <code>amber-dark</code>, <code>teal-dark</code>, <code>blue-dark</code>, <code>violet-dark</code>, <code>grass-dark</code> oder <code>auto</code></span><span data-lang="en">Switch color scheme: <code>amber-dark</code>, <code>teal-dark</code>, <code>blue-dark</code>, <code>violet-dark</code>, <code>grass-dark</code>, or <code>auto</code></span></td>
+              </tr>
+              <tr>
+                <td><code>:sort [spalte]</code></td>
+                <td><span data-lang="de">Sortiert die Artikelliste nach <code>-age</code> (neueste zuerst), <code>age</code>, <code>title</code> oder <code>source</code></span><span data-lang="en">Sorts the story list by <code>-age</code> (newest first), <code>age</code>, <code>title</code>, or <code>source</code></span></td>
+              </tr>
+              <tr>
+                <td><code>:import-opml [datei]</code></td>
+                <td><span data-lang="de">Importiert Feeds und Ordner aus einer OPML-Datei</span><span data-lang="en">Imports subscriptions and folders from an OPML file</span></td>
+              </tr>
+              <tr>
+                <td><code>:export-opml [datei]</code></td>
+                <td><span data-lang="de">Exportiert alle Abonnements in eine Standard-OPML-Datei</span><span data-lang="en">Exports all subscriptions to a standard OPML file</span></td>
+              </tr>
+              <tr>
+                <td><code>:feed [url]</code></td>
+                <td><span data-lang="de">Fügt einen neuen RSS/Atom-Feed direkt hinzu</span><span data-lang="en">Subscribes to a new RSS/Atom feed directly</span></td>
+              </tr>
+              <tr>
+                <td><code>:refresh</code></td>
+                <td><span data-lang="de">Startet den sofortigen Abruf aller Feeds</span><span data-lang="en">Triggers immediate background fetch of all feeds</span></td>
+              </tr>
+              <tr>
+                <td><code>:q</code> / <code>:quit</code></td>
+                <td><span data-lang="de">FeedMatrix sicher beenden</span><span data-lang="en">Safely exit FeedMatrix</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECTION 8: SETTINGS & THEMES -->
+      <section id="settings">
+        <h2><span class="section-number">08.</span> <span data-lang="de">Einstellungen &amp; Themes</span><span data-lang="en">Settings &amp; Themes</span></h2>
+
+        <!-- Screenshot: 04 Settings Display -->
+        <figure class="screenshot-card">
+          <img src="screenshots/04_settings_display.png" alt="FeedMatrix Settings Dialog" onclick="openLightbox(this)">
+          <figcaption>
+            <span data-lang="de">Abb. 4: Das Einstellungsmenü für Darstellung, Schriftarten und Spalten</span>
+            <span data-lang="en">Fig. 4: The Settings dialog for fonts, themes, and reading layout</span>
+            <span class="zoom-hint">🔍 Klick zum Vergrößern / Click to zoom</span>
+          </figcaption>
+        </figure>
+
+        <p data-lang="de">
+          Über die Komma-Taste <strong><code>,</code></strong> oder den <code>[Settings]</code>-Knopf erreichen Sie den Einstellungsdialog mit vier Reitern:
+        </p>
+        <p data-lang="en">
+          Pressing comma <strong><code>,</code></strong> or clicking <code>[Settings]</code> opens the configuration dialog with four tabs:
+        </p>
+
+        <ul style="margin-left: 1.5rem; margin-bottom: 1.25rem;">
+          <li><strong>Feeds:</strong> <span data-lang="de">Alle Abonnements verwalten, Abrufintervalle einstellen, neue Feeds eintragen und OPML importieren/exportieren.</span><span data-lang="en">Manage subscriptions, configure fetch intervals, add feeds, and import/export OPML files.</span></li>
+          <li><strong>FeedDaemon:</strong> <span data-lang="de">Einstellung für lokale Worker (z. B. 16 parallele Abrufe) oder Verbindung zum entfernten Hintergrundserver.</span><span data-lang="en">Configure integrated fetch workers (e.g. 16 threads) or link to a remote background daemon.</span></li>
+          <li><strong>Display:</strong> <span data-lang="de">Schriftart (z. B. <em>Cascadia Mono</em>), Schriftgröße, Spaltenbreiten, mehrzeilige Schlagzeilen, Sparklines und Farbschemata.</span><span data-lang="en">Monospace font family (e.g. <em>Cascadia Mono</em>), font size, pane widths, wrapping, and color themes.</span></li>
+          <li><strong>System:</strong> <span data-lang="de">Protokollfenster, Cache-Verwaltung und Speicherort der lokalen Datenbank.</span><span data-lang="en">Log viewer, cache management, and local database storage paths.</span></li>
+        </ul>
+
+        <h3 data-lang="de">Ausgewogene Farbthemen für jede Tageszeit</h3>
+        <h3 data-lang="en">Balanced Color Themes for Any Ambient Light</h3>
+
+        <!-- Screenshot: 06 Teal Theme -->
+        <figure class="screenshot-card">
+          <img src="screenshots/06_theme_teal.png" alt="FeedMatrix Teal Theme" onclick="openLightbox(this)">
+          <figcaption>
+            <span data-lang="de">Abb. 5: Das kühle Teal-Dark Farbschema für ermüdungsfreies Abendlesen</span>
+            <span data-lang="en">Fig. 5: The cool Teal-Dark theme for fatigue-free evening reading</span>
+            <span class="zoom-hint">🔍 Klick zum Vergrößern / Click to zoom</span>
+          </figcaption>
+        </figure>
+      </section>
+
+      <!-- SECTION 9: SHORTCUTS -->
+      <section id="shortcuts">
+        <h2><span class="section-number">09.</span> <span data-lang="de">Vollständige Tastenkürzel-Matrix</span><span data-lang="en">Complete Keyboard Shortcuts Reference</span></h2>
+
+        <!-- Screenshot: 05 Help Overlay -->
+        <figure class="screenshot-card">
+          <img src="screenshots/05_help_overlay.png" alt="FeedMatrix Help Overlay" onclick="openLightbox(this)">
+          <figcaption>
+            <span data-lang="de">Abb. 6: Die eingebaute Kurzübersicht (Taste '?')</span>
+            <span data-lang="en">Fig. 6: The built-in cheat sheet overlay (Key '?')</span>
+            <span class="zoom-hint">🔍 Klick zum Vergrößern / Click to zoom</span>
+          </figcaption>
+        </figure>
+
+        <div class="table-container">
+          <table class="guide-table">
+            <thead>
+              <tr>
+                <th><span data-lang="de">Taste</span><span data-lang="en">Key</span></th>
+                <th><span data-lang="de">Maus-Aktion</span><span data-lang="en">Mouse Action</span></th>
+                <th><span data-lang="de">Funktion</span><span data-lang="en">Function</span></th>
+                <th><span data-lang="de">Bereich</span><span data-lang="en">Scope</span></th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><code>j</code> / <code>k</code></td>
+                <td><span data-lang="de">Mausrad oder Klick auf <code>[▲ Prev]</code> / <code>[▼ Next]</code></span><span data-lang="en">Mouse wheel or click <code>[▲ Prev]</code> / <code>[▼ Next]</code></span></td>
+                <td><span data-lang="de">Einen Eintrag nach unten / oben bewegen</span><span data-lang="en">Move selection down / up</span></td>
+                <td>Alle / All</td>
+              </tr>
+              <tr>
+                <td><code>Tab</code> / <code>Shift+Tab</code></td>
+                <td><span data-lang="de">Einfacher Klick in die gewünschte Spalte</span><span data-lang="en">Single click into desired pane</span></td>
+                <td><span data-lang="de">Fokus zwischen Quellen, Artikeln und Lesebereich wechseln</span><span data-lang="en">Cycle focus between Sources, Stories, and Read pane</span></td>
+                <td>Navigation</td>
+              </tr>
+              <tr>
+                <td><code>h</code> / <code>l</code></td>
+                <td><span data-lang="de">Klick in die linke oder rechte Spalte</span><span data-lang="en">Click into left or right pane</span></td>
+                <td><span data-lang="de">Zur linken / rechten Nachbarspalte wechseln</span><span data-lang="en">Switch to left / right adjacent pane</span></td>
+                <td>Navigation</td>
+              </tr>
+              <tr>
+                <td><code>gg</code> / <code>G</code></td>
+                <td><span data-lang="de">Mausrad ganz nach oben / unten drehen</span><span data-lang="en">Scroll wheel to very top / bottom</span></td>
+                <td><span data-lang="de">Zum ersten / letzten Eintrag springen</span><span data-lang="en">Jump to very first / very last item</span></td>
+                <td>Listen / Lists</td>
+              </tr>
+              <tr>
+                <td><code>Enter</code></td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[Open in browser]</code></span><span data-lang="en">Click <code>[Open in browser]</code> button</span></td>
+                <td><span data-lang="de">Artikel im externen Standard-Webbrowser öffnen</span><span data-lang="en">Open article URL in external default browser</span></td>
+                <td>Stories / Read</td>
+              </tr>
+              <tr>
+                <td><code>s</code></td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[★ Star]</code></span><span data-lang="en">Click <code>[★ Star]</code> button</span></td>
+                <td><span data-lang="de">Artikel mit Favoriten-Stern versehen (★ STARRED)</span><span data-lang="en">Toggle star bookmark (★ STARRED)</span></td>
+                <td>Stories / Read</td>
+              </tr>
+              <tr>
+                <td><code>m</code></td>
+                <td><span data-lang="de">Klick auf <code>[✓ Read]</code> oder Klick auf Schlagzeile</span><span data-lang="en">Click <code>[✓ Read]</code> or click headline</span></td>
+                <td><span data-lang="de">Gelesen/Ungelesen-Status umschalten</span><span data-lang="en">Toggle read / unread status</span></td>
+                <td>Stories</td>
+              </tr>
+              <tr>
+                <td><code>A</code> / <code>Shift+A</code></td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[Mark read]</code></span><span data-lang="en">Click <code>[Mark read]</code> button</span></td>
+                <td><span data-lang="de">Alle Artikel des aktuellen Feeds oder Ordners als gelesen markieren</span><span data-lang="en">Mark all articles in current feed/folder as read</span></td>
+                <td>Sources / Stories</td>
+              </tr>
+              <tr>
+                <td><code>z</code> / <code>Z</code></td>
+                <td><span data-lang="de">Klick oder Doppelklick auf den Ordnernamen</span><span data-lang="en">Click or double-click folder name</span></td>
+                <td><span data-lang="de">Ordner zusammenklappen / aufklappen</span><span data-lang="en">Collapse / expand folder</span></td>
+                <td>Sources</td>
+              </tr>
+              <tr>
+                <td><code>p</code></td>
+                <td><span data-lang="de">Trennlinie mit der Maus ganz nach rechts schieben</span><span data-lang="en">Drag divider border all the way to right</span></td>
+                <td><span data-lang="de">Lese-Spalte ein- bzw. ausblenden</span><span data-lang="en">Toggle reading pane visibility</span></td>
+                <td>Layout</td>
+              </tr>
+              <tr>
+                <td><code>&lt;n&gt;o</code> (z.B. <code>1o</code>, <code>2o</code>)</td>
+                <td><span data-lang="de">Direkter Klick auf Link <code>[1]</code>, <code>[2]</code> im Text</span><span data-lang="en">Direct click on link <code>[1]</code>, <code>[2]</code> in body text</span></td>
+                <td><span data-lang="de">Referenzlink Nr. &lt;n&gt; aus dem Lesetext im Browser öffnen</span><span data-lang="en">Open reference link &lt;n&gt; from text in browser</span></td>
+                <td>Read pane</td>
+              </tr>
+              <tr>
+                <td><code>y</code></td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[Copy link]</code></span><span data-lang="en">Click <code>[Copy link]</code> button</span></td>
+                <td><span data-lang="de">Link des aktuellen Artikels in Zwischenablage kopieren</span><span data-lang="en">Copy current article URL to clipboard</span></td>
+                <td>Stories / Read</td>
+              </tr>
+              <tr>
+                <td><code>/</code></td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[Search]</code> oben</span><span data-lang="en">Click <code>[Search]</code> in top toolbar</span></td>
+                <td><span data-lang="de">Echtzeit-Volltextsuche starten</span><span data-lang="en">Activate real-time full-text search</span></td>
+                <td>Global</td>
+              </tr>
+              <tr>
+                <td><code>:</code></td>
+                <td><span data-lang="de">Schaltflächen in Menüs / Symbolleisten nutzen</span><span data-lang="en">Use GUI buttons in toolbars &amp; dialogs</span></td>
+                <td><span data-lang="de">Befehlszeile öffnen</span><span data-lang="en">Open command prompt</span></td>
+                <td>Global</td>
+              </tr>
+              <tr>
+                <td><code>R</code></td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[Refresh]</code> oben</span><span data-lang="en">Click <code>[Refresh]</code> in top toolbar</span></td>
+                <td><span data-lang="de">Alle Feeds jetzt sofort im Hintergrund neu abrufen</span><span data-lang="en">Refresh all feeds now in background</span></td>
+                <td>Global</td>
+              </tr>
+              <tr>
+                <td><code>,</code> (Komma)</td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[Settings]</code> oben</span><span data-lang="en">Click <code>[Settings]</code> in top toolbar</span></td>
+                <td><span data-lang="de">Einstellungsdialog öffnen</span><span data-lang="en">Open Settings dialog</span></td>
+                <td>Global</td>
+              </tr>
+              <tr>
+                <td><code>?</code></td>
+                <td><span data-lang="de">Klick auf Schaltfläche <code>[Help]</code> oben</span><span data-lang="en">Click <code>[Help]</code> in top toolbar</span></td>
+                <td><span data-lang="de">Hilfe-Übersicht ein- und ausblenden</span><span data-lang="en">Toggle Help cheat sheet overlay</span></td>
+                <td>Global</td>
+              </tr>
+              <tr>
+                <td><code>F11</code></td>
+                <td><span data-lang="de">Klick auf <code>F11 mouse mode</code> ganz unten rechts</span><span data-lang="en">Click <code>F11 mouse mode</code> at bottom right</span></td>
+                <td><span data-lang="de">Maus-Modus mit Werkzeugleisten umschalten</span><span data-lang="en">Toggle Mouse Mode with toolbars</span></td>
+                <td>Global</td>
+              </tr>
+              <tr>
+                <td><code>Esc</code></td>
+                <td><span data-lang="de">Klick außerhalb des Dialogs oder auf [Cancel]</span><span data-lang="en">Click outside dialog or click [Cancel]</span></td>
+                <td><span data-lang="de">Suche, Dialoge oder Hilfefenster schließen</span><span data-lang="en">Close search, dialogs, or overlays</span></td>
+                <td>Global</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- SECTION 10: WORKFLOW -->
+      <section id="workflow">
+        <h2><span class="section-number">10.</span> <span data-lang="de">Der 5-Minuten Inbox Zero Workflow</span><span data-lang="en">The 5-Minute Inbox Zero Workflow</span></h2>
+
+        <p data-lang="de">
+          Wie behalten Sie den Überblick über tausende Artikel, ohne darin zu ertrinken? Hier ist der empfohlene tägliche Ablauf:
+        </p>
+        <p data-lang="en">
+          How do you stay on top of thousands of articles without drowning? Here is the proven daily routine:
+        </p>
+
+        <ol style="margin-left: 1.5rem; margin-bottom: 1.5rem; line-height: 1.8;">
+          <li>
+            <strong><span data-lang="de">Morgendliches Überfliegen (2 Minuten):</span><span data-lang="en">The Morning Skim (2 Minutes):</span></strong>
+            <span data-lang="de">Starten Sie FeedMatrix. Ein kurzer Blick auf die Sparkline oben zeigt das Nachrichtenvolumen. Navigieren Sie mit <code>j</code> und <code>k</code> durch die Schlagzeilen.</span>
+            <span data-lang="en">Launch FeedMatrix. Check the top sparkline for news volume. Skim through headlines using <code>j</code> and <code>k</code>.</span>
+          </li>
+          <li>
+            <strong><span data-lang="de">Favoriten sichern (Taste <code>s</code>):</span><span data-lang="en">Star What Matters (Key <code>s</code>):</span></strong>
+            <span data-lang="de">Interessiert Sie ein ausführlicher Beitrag? Drücken Sie sofort <code>s</code>. Lesen Sie ihn noch nicht jetzt—bleiben Sie im Lesefluss und markieren Sie nur.</span>
+            <span data-lang="en">Spot a deep analysis? Hit <code>s</code> immediately. Don't read the whole piece now—stay in your skimming rhythm and keep moving.</span>
+          </li>
+          <li>
+            <strong><span data-lang="de">Tisch abräumen (Taste <code>Shift+A</code>):</span><span data-lang="en">Clear the Table (Key <code>Shift+A</code>):</span></strong>
+            <span data-lang="de">Wenn Sie den Ordner überflogen haben, drücken Sie <code>Shift+A</code>. Alle verbleibenden Einträge werden als gelesen markiert. Die wirklich wichtigen Dinge sind sicher unter <code>★ STARRED</code> gespeichert!</span>
+            <span data-lang="en">Once skimmed, hit <code>Shift+A</code>. All unread stories are cleared. Everything you care about is safely stored under <code>★ STARRED</code>!</span>
+          </li>
+          <li>
+            <strong><span data-lang="de">Konzentriertes Lesen (Ihre Belohnung):</span><span data-lang="en">Focused Deep Reading (Your Reward):</span></strong>
+            <span data-lang="de">Später am Tag wählen Sie den Ordner <code>★ STARRED</code>. Genießen Sie die handverlesenen Artikel in der ruhigen Lese-Spalte ohne jegliche Ablenkung.</span>
+            <span data-lang="en">Later in the day, click <code>★ STARRED</code>. Enjoy your curated selection in the peaceful reader pane without ads or banners.</span>
+          </li>
+        </ol>
+
+        <div class="callout callout-teal">
+          <div class="callout-title" data-lang="de">💾 Lokale Datenspeicherung &amp; Privatsphäre</div>
+          <div class="callout-title" data-lang="en">💾 Local Storage &amp; Privacy</div>
+          <p data-lang="de">
+            Ihre Feeds und Ihr Leseverhalten gehören ausschließlich Ihnen. FeedMatrix speichert alles in <code>%APPDATA%\feedmatrix\feedmatrix.db</code>. Keine Telemetrie, keine Zwangs-Clouds, kein Account-Zwang. Ein einfacher Kopiervorgang dieser Datei sichert Ihre gesamte RSS-Bibliothek auf jeden neuen Rechner.
+          </p>
+          <p data-lang="en">
+            Your subscriptions and reading habits belong solely to you. FeedMatrix saves everything in <code>%APPDATA%\feedmatrix\feedmatrix.db</code>. No telemetry, no cloud accounts, no tracking. Copying this single folder transfers your entire RSS universe to any new PC.
+          </p>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- Native Modal Lightbox for High-Res Screenshots -->
+  <dialog id="lightbox" aria-labelledby="lightbox-caption">
+    <div class="lightbox-content">
+      <img id="lightbox-img" src="" alt="Enlarged screenshot">
+      <div class="lightbox-toolbar">
+        <span id="lightbox-caption">Screenshot</span>
+        <form method="dialog">
+          <button class="lightbox-close-btn" value="close">✕ Schließen / Close (Esc)</button>
+        </form>
+      </div>
+    </div>
+  </dialog>
+
+  <!-- Interactive Client-side Scripting -->
+  <script>
+    // Lightbox modal logic using HTML5 native <dialog>
+    const lightbox = document.getElementById('lightbox');
+    const lightboxImg = document.getElementById('lightbox-img');
+    const lightboxCaption = document.getElementById('lightbox-caption');
+
+    function openLightbox(imgElement) {
+      lightboxImg.src = imgElement.src;
+      lightboxImg.alt = imgElement.alt;
+      const figcaption = imgElement.closest('figure')?.querySelector('figcaption');
+      if (figcaption) {
+        lightboxCaption.textContent = figcaption.innerText.replace('🔍 Klick zum Vergrößern / Click to zoom', '').trim();
+      }
+      lightbox.showModal();
+    }
+
+    // Light-dismiss on backdrop click (Modern Web Guidance fallback)
+    lightbox.addEventListener('click', (e) => {
+      const rect = lightbox.getBoundingClientRect();
+      const inDialog = (
+        rect.top <= e.clientY && e.clientY <= rect.top + rect.height &&
+        rect.left <= e.clientX && e.clientX <= rect.left + rect.width
+      );
+      if (!inDialog) {
+        lightbox.close();
+      }
+    });
+
+    // Language switcher logic
+    const langBtn = document.getElementById('lang-btn');
+    langBtn.addEventListener('click', () => {
+      const currentLang = document.documentElement.lang;
+      const nextLang = currentLang === 'de' ? 'en' : 'de';
+      document.documentElement.lang = nextLang;
+      try {
+        localStorage.setItem("fm_lang", nextLang);
+      } catch(e) {}
+    });
+
+    // Theme switcher logic
+    const themeBtn = document.getElementById('theme-btn');
+    themeBtn.addEventListener('click', () => {
+      const meta = document.querySelector('meta[name="color-scheme"]');
+      const current = meta.content === 'light' ? 'light' : 'dark';
+      const target = current === 'dark' ? 'light' : 'dark';
+      meta.content = target;
+      try {
+        localStorage.setItem("fm_color_scheme", target);
+      } catch(e) {}
+    });
+
+    // Table of contents active scrollspy
+    const sections = document.querySelectorAll('main.guide-content section');
+    const navLinks = document.querySelectorAll('.toc-nav a');
+
+    window.addEventListener('scroll', () => {
+      let currentSection = '';
+      sections.forEach(sec => {
+        const top = sec.offsetTop - 120;
+        if (window.scrollY >= top) {
+          currentSection = sec.getAttribute('id');
+        }
+      });
+
+      navLinks.forEach(link => {
+        link.classList.remove('active');
+        if (link.getAttribute('href') === '#' + currentSection) {
+          link.classList.add('active');
+        }
+      });
+    }, { passive: true });
+  </script>
+</body>
+</html>

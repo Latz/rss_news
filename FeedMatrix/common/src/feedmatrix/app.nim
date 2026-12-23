@@ -6,14 +6,20 @@
 ##   settings) -> commands (`:` line) -> input (keys) -> draw (one frame) -> app
 import std/[math, times, tables]
 import feedlink
+from feedseeker import FoundFeed
 import store, queries
 from std/os import `/`, fileExists
+from std/strutils import strip
 from std/unicode import runeLen
 import reader2/settings
+from reader2/askdlg import ask
 import gfx
 import win
 import state, model, pictures, readtext, fetching, commands, input, draw, feedmenu, undo
 from theme import AutoTheme
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 # ---------------------------------------------------------------- entry points for the window procedure
 proc appFilesChanged*() =
@@ -210,8 +216,8 @@ proc appOverTitle*(mouseX, mouseY: float32): bool = dragging == 0 and (buttonAt(
 proc keyName(key: char): string =
   case key
   of AddKey: ":add"
-  of DelKey: "Del"
-  of UndoKey: "Ctrl-z"
+  of DelKey: tr("Del")   # translators: the key on the keyboard
+  of UndoKey: tr("Ctrl-z")
   of ModeKey: "F11"
   of RefreshKey: "F5"
   else: $key
@@ -231,7 +237,7 @@ proc hoverInfo(mouseX, mouseY: float32, storyRow: int): string =
   ## The status line text for what is under the mouse: a button (with its key), a feed in SOURCES (address, error),
   ## a headline cut short in STORIES (all of it, source, author, time), a picture in READ (its address).
   let button = buttonAt(mouseX, mouseY)
-  if button >= 0: return buttons[button].label & "   key " & keyName(buttons[button].key)
+  if button >= 0: return tr("$1   key $2", [buttons[button].label, keyName(buttons[button].key)])
   if mouseX < layoutNavWidth and mouseY >= layoutTopY + rh and (layoutBottomY == 0 or mouseY < layoutBottomY):
     let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
     if navIndex in 0 ..< nav.len and nav[navIndex].kind == nkFeed:
@@ -251,6 +257,11 @@ proc appMouseUp*() =
   if dragging != 0:
     if dragging < 3: savePrefs()
     dragging = 0
+
+proc pickerRowAt(mouseX, mouseY: float32): int =
+  ## The shown picker row under the mouse, -1 = beside the rows.
+  let row = int(floor((mouseY - pickerY) / rh))
+  if mouseX >= pickerX and mouseX < pickerX + pickerWidth and row in 0 ..< pickerRows: row else: -1
 
 proc appMouseMove*(mouseX, mouseY: float32) =
   if dragging == 3:
@@ -279,6 +290,12 @@ proc appMouseMove*(mouseX, mouseY: float32) =
     readPct = clamp(int(round((layoutWidth - mouseX) / max(1'f32, layoutWidth - layoutNavWidth) * 100)), ReadPcts.a, ReadPcts.b)
     invalidate()
     return
+  if pickerMenu.len > 0:   # the right-click menu: the highlight follows the mouse, nothing behind it lights up
+    let row = pickerRowAt(mouseX, mouseY)
+    if row >= 0 and pickerTop + row != pickerSel:
+      pickerSel = pickerTop + row
+      invalidate()
+    return
   let overButton = buttonAt(mouseX, mouseY)
   if overButton != hoverButton:
     hoverButton = overButton
@@ -304,11 +321,14 @@ proc appMouseLeave*() =
     invalidate()
 
 proc appClick*(mouseX, mouseY: float32, double: bool) =
-  if picker.len > 0:   # a click on an entry adds it, elsewhere does nothing (Esc cancels)
-    let row = int(floor((mouseY - pickerY) / rh))
-    if mouseX >= pickerX and mouseX < pickerX + pickerWidth and mouseY >= pickerY and row < pickerRows:
+  if picker.len > 0:   # a click on an entry takes it; elsewhere it closes the right-click menu, else does nothing (Esc cancels)
+    let row = pickerRowAt(mouseX, mouseY)
+    if row >= 0:
       pickerSel = pickerTop + row
       pickerChoose()
+      invalidate()
+    elif pickerMenu.len > 0:
+      pickerClose()
       invalidate()
     return
   let hit = buttonAt(mouseX, mouseY)
@@ -380,8 +400,9 @@ proc appMenuPoint*(): tuple[x, y: float32, ok: bool] =
      visibleRow in 0 ..< layoutNavRows:
     result = (cw * 3, layoutTopY + rh * (float32(visibleRow) + 1.5), true)
 
-proc appRightClick*(mouseX, mouseY: float32, screenX, screenY: int32) =
-  ## A feed name in SOURCES: select it and open its menu.
+proc appRightClick*(mouseX, mouseY: float32) =
+  ## A feed name in SOURCES: select it and open its menu beside the mouse.
+  if showHelp or picker.len > 0 or undoOpen: return
   if mouseX >= layoutNavWidth: return
   let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
   if mouseY < layoutTopY + rh or navIndex < 0 or navIndex >= nav.len or nav[navIndex].kind != nkFeed: return
@@ -391,12 +412,20 @@ proc appRightClick*(mouseX, mouseY: float32, screenX, screenY: int32) =
     rebuildView(0)
     firstVisibleStoryIndex = 0
     invalidate()
-  let feedId = nav[navIndex].id
+  let (feedId, title) = (nav[navIndex].id, nav[navIndex].label)
   let pictures = feedPictures(feedId)   # its own setting, also while :images all is on
-  openFeedMenu(hwnd, screenX, screenY, nav[navIndex].label, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId)), proc (newTitle: string) = renameFeed(feedId, newTitle),
-               pictures, proc () =
-                 setPictures(feedId, not pictures)
-                 invalidate())
+  picker = @[FoundFeed(title: tr("Rename feed")), FoundFeed(title: tr("Details")),
+             FoundFeed(title: if pictures: tr("Pictures: on") else: tr("Pictures: off"))]
+  pickerMenu = @[
+    proc () = ask(hwnd, tr("Rename feed"), tr("New name of \"$1\"", [title]), "", proc (value: string): string =
+      renameFeed(feedId, value.strip())
+      ""),
+    proc () = showStats(hwnd, title, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId))),
+    proc () = setPictures(feedId, not pictures)]
+  pickerSel = 0
+  pickerSite = title
+  (pickerMenuX, pickerMenuY) = (mouseX, mouseY)
+  invalidate()
 
 proc appSystemThemeChanged*() =
   ## The desktop switched light / dark or its accent colour: theme "auto" follows.

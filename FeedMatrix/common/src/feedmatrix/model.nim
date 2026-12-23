@@ -1,19 +1,24 @@
 ## The SOURCES tree and the STORIES list: counts, sorting, selection, read state.
-import std/[strutils, tables, sets, algorithm, sequtils, times, math]
+import std/[strutils, tables, sets, algorithm, sequtils, times]
 from std/unicode import runeLen
 import store, queries, grid
 import gfx
-import state, undo
+import state, undo, language
+from cmdline import categoryNames
+from win import invalidate
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 proc currentId*(): int64 = (if selectedStoryIndex < view.len: view[selectedStoryIndex].id else: 0)
 
-proc markedCount(column: string): int =
-  ## Stories with `column` (starred / later) set.
-  let statement = database.prepare("SELECT count(*) FROM story WHERE " & column & " > 0")
+proc markedCount(condition: string): int =
+  ## `condition` must be word for word the one of a partial index (story_starred, story_later): else the whole table is read.
+  let statement = database.prepare("SELECT count(*) FROM story WHERE " & condition)
   defer: finalize(statement)
   if statement.step(): result = int(statement.colInt(0))
 
-proc starredCount*(): int = markedCount("starred")
+proc starredCount*(): int = markedCount("starred = 1")
 
 proc addTreeRows*(keep: (NavKind, int64)) =
   ## Appends the folders (open unless in `collapsed`) with their feeds below to `nav`, walked with a stack (reader2's buildTree).
@@ -122,11 +127,12 @@ proc reloadCounts*() =
   folderList = database.folderInfos(feedList)
   folderNames = folderList.mapIt(it.name)
   starred = starredCount()
-  later = markedCount("later")
+  later = markedCount("later > 0")
   var total = 0
   for feed in feedList: total += feed.unread
-  nav = @[NavRow(kind: nkAll, label: "ALL", unread: total), NavRow(kind: nkStar, label: "★ STARRED", unread: starred),
-         NavRow(kind: nkLater, label: "» READ LATER", unread: later)]
+  let names = categoryNames()
+  nav = @[NavRow(kind: nkAll, label: names[ord(nkAll)], unread: total), NavRow(kind: nkStar, label: "★ " & names[ord(nkStar)], unread: starred),
+         NavRow(kind: nkLater, label: "» " & names[ord(nkLater)], unread: later)]
   # ★ FEATURED: the feeds rankFeeds rated up (used most), most used first, foldable like ⚠ ERRORS
   var featuredFeeds = feedList.filterIt(featured(it.id))
   featuredFeeds.sort(proc (first, second: FeedInfo): int = cmp(featuredSnap.getOrDefault(second.id), featuredSnap.getOrDefault(first.id)))
@@ -134,7 +140,7 @@ proc reloadCounts*() =
     let folded = FeaturedFoldId in collapsed
     var unread = 0
     for feed in featuredFeeds: unread += feed.unread
-    nav.add NavRow(kind: nkFeatured, label: "★ FEATURED", unread: unread, folded: folded)
+    nav.add NavRow(kind: nkFeatured, label: "★ " & names[ord(nkFeatured)], unread: unread, folded: folded)
     if not folded:
       for feed in featuredFeeds:
         if hideEmpty and feed.unread == 0 and not (keep == (nkFeed, feed.id) and keepGroup == 2): continue   # the selected row is exempt only in its own group
@@ -144,7 +150,7 @@ proc reloadCounts*() =
   let failedFeeds = feedList.filterIt(it.error.len > 0)
   if showErrors and (failedFeeds.len > 0 or keep[0] == nkErrors):
     let folded = ErrorsFoldId in collapsed
-    nav.add NavRow(kind: nkErrors, label: "⚠ ERRORS", unread: failedFeeds.len, folded: folded)
+    nav.add NavRow(kind: nkErrors, label: "⚠ " & names[ord(nkErrors)], unread: failedFeeds.len, folded: folded)
     if not folded:
       for feed in failedFeeds:
         nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: 1, label: feed.title, url: feed.url,
@@ -270,10 +276,10 @@ proc rebuildView*(keep = currentId()) =
 
 proc sortName*(column: SortCol): string =
   case column
-  of scAge: "age"
-  of scSource: "source"
-  of scTitle: "headline"
-  of scNone: "time"
+  of scAge: tr("age")
+  of scSource: tr("source")
+  of scTitle: tr("headline")
+  of scNone: tr("time")
 
 proc sortBy*(column: SortCol) =
   ## A column title was clicked / its key pressed; the same column again reverses the order.
@@ -284,8 +290,8 @@ proc sortBy*(column: SortCol) =
     sortRev = false
   rebuildView()
   savePrefs()
-  statusMessage = "sort: " & sortName(column) & " " & (if column == scAge: (if sortUp(): "newest first" else: "oldest first")
-                                        else: (if sortUp(): "A-Z" else: "Z-A"))
+  statusMessage = tr("sort: $1", [sortName(column) & " " & (if column == scAge: (if sortUp(): tr("newest first") else: tr("oldest first"))
+                                                            else: (if sortUp(): "A-Z" else: "Z-A"))])
 
 proc showSource*(): bool =
   ## The SOURCE column tells the stories of several feeds apart; the stories of one feed all have the same source.
@@ -327,7 +333,7 @@ proc shiftUnread(feedId: int64, delta: int) =
 proc setLater*(storyIndex: int, at: int64, label: string) =
   ## Puts the story on / takes it off the read-later list; undoable, the count follows.
   let was = view[storyIndex].later
-  pushUndo(UndoEntry(kind: ukLater, id: view[storyIndex].id, stamp: was, label: label & view[storyIndex].title))
+  pushUndo(UndoEntry(kind: ukLater, id: view[storyIndex].id, stamp: was, label: label))
   database.setLater(view[storyIndex].id, at)
   view[storyIndex].later = at
   later += ord(at > 0) - ord(was > 0)
@@ -336,7 +342,7 @@ proc setLater*(storyIndex: int, at: int64, label: string) =
 
 proc doneLater*(storyIndex: int) =
   ## The story was read: off the read-later list. Its row stays in the view until the view is built again.
-  if storyIndex in 0 ..< view.len and view[storyIndex].later > 0: setLater(storyIndex, 0, "read, off later: ")
+  if storyIndex in 0 ..< view.len and view[storyIndex].later > 0: setLater(storyIndex, 0, tr("read, off later: $1", [view[storyIndex].title]))
 
 proc markRead*(storyIndex: int, isRead: bool, reading = true) =
   ## `reading` = false: passed over (scrolled off), not read; it stays on the read-later list.
@@ -362,6 +368,9 @@ proc setFocus*(pane: Pane) =
     dropHidden()
   focus = pane
 
+proc markedCountText(count: int, isRead: bool): string =
+  if isRead: tr("marked $1 read", [$count]) else: tr("marked $1 unread", [$count])
+
 proc setReadRange(range: Slice[int], isRead: bool): tuple[changed, laters: int] =
   ## Marks the headlines of `range` read / unread in one undo step. In READ LATER read also takes them off the list.
   var changed: seq[int64]
@@ -381,14 +390,13 @@ proc setReadRange(range: Slice[int], isRead: bool): tuple[changed, laters: int] 
   reloadCounts()
   if changed.len > 0 or laters.len > 0:
     pushUndo(UndoEntry(kind: ukRead, ids: changed, flag: not isRead, laters: laters,
-                       label: "marked " & $changed.len & (if isRead: " read" else: " unread") &
-                       (if laters.len > 0: ", " & $laters.len & " off later" else: "")))
+                       label: (if laters.len > 0: tr("marked $1 read, $2 off later", [$changed.len, $laters.len]) else: markedCountText(changed.len, isRead))))
   (changed.len, laters.len)
 
 proc markViewRead*() =
   ## In READ LATER this also empties the list (read = done), in one undo step.
   let done = setReadRange(0 .. view.high, true)
-  statusMessage = "marked " & $view.len & " read" & (if done.laters > 0: ", " & $done.laters & " off read later" else: "")
+  statusMessage = if done.laters > 0: tr("marked $1 read, $2 off read later", [$view.len, $done.laters]) else: markedCountText(view.len, true)
 
 proc toggleReadRange*(range: Slice[int]) =
   ## Any unread one: all read; else all unread.
@@ -396,7 +404,7 @@ proc toggleReadRange*(range: Slice[int]) =
   for index in range:
     if not view[index].read: isRead = true
   let done = setReadRange(range, isRead)
-  statusMessage = "marked " & $done.changed & (if isRead: " read" else: " unread")
+  statusMessage = markedCountText(done.changed, isRead)
 
 proc toggleStarRange*(range: Slice[int]) =
   ## Any without a star: all get one; else all lose it. One undo step.
@@ -412,7 +420,7 @@ proc toggleStarRange*(range: Slice[int]) =
       changed.add view[index].id
   database.exec("COMMIT")
   reloadCounts()
-  statusMessage = (if on: "starred " else: "unstarred ") & $changed.len
+  statusMessage = if on: tr("starred $1", [$changed.len]) else: tr("unstarred $1", [$changed.len])
   if changed.len > 0: pushUndo(UndoEntry(kind: ukStar, ids: changed, label: statusMessage))
 
 proc toggleLaterRange*(range: Slice[int]) =
@@ -430,7 +438,7 @@ proc toggleLaterRange*(range: Slice[int]) =
       view[index].later = at
   database.exec("COMMIT")
   reloadCounts()
-  statusMessage = (if on: "read later: " else: "off later: ") & $changed.len
+  statusMessage = if on: tr("read later: $1", [$changed.len]) else: tr("off later: $1", [$changed.len])
   if changed.len > 0: pushUndo(UndoEntry(kind: ukLater, laters: changed, label: statusMessage))
 
 proc markReadAbove*(storyIndex: int) =
@@ -445,8 +453,8 @@ proc markReadAbove*(storyIndex: int) =
   database.exec("COMMIT")
   if changed.len > 0:
     reloadCounts()
-    statusMessage = "marked " & $changed.len & " above read"
-    pushUndo(UndoEntry(kind: ukRead, ids: changed, label: "marked " & $changed.len & " above read"))
+    statusMessage = tr("marked $1 above read", [$changed.len])
+    pushUndo(UndoEntry(kind: ukRead, ids: changed, label: statusMessage))
 
 proc markFeedRead*(days = 0) =
   ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7R`): only what is
@@ -455,22 +463,22 @@ proc markFeedRead*(days = 0) =
   var changed: seq[int64]
   if days > 0:
     if row.kind notin {nkAll, nkFolder, nkFeed}:
-      statusMessage = "select a feed or folder"
+      statusMessage = tr("select a feed or folder")
       return
     let feedId = if row.kind == nkFeed: row.id else: 0
     let olderThan = nowUnix() - int64(days) * 86400
     let folderId = if row.kind == nkFolder: row.id else: 0
     changed = database.unreadIds(feedId, olderThan, folderId)
     database.markAllRead(feedId, olderThan, folderId)
-    statusMessage = "marked read: older than " & $days & " day(s)"
+    statusMessage = trn("marked read: older than $1 day", "marked read: older than $1 days", days, days)
   elif row.kind != nkFeed:
-    statusMessage = "select a feed"
+    statusMessage = tr("select a feed")
     return
   else:
     changed = database.unreadIds(row.id)
     database.markAllRead(row.id)
-    statusMessage = "feed marked read"
-  if changed.len > 0: pushUndo(UndoEntry(kind: ukRead, ids: changed, label: (if days > 0: "marked " & $changed.len & " read (older than " & $days & " d)" else: "marked " & $changed.len & " read in " & row.label)))
+    statusMessage = tr("feed marked read")
+  if changed.len > 0: pushUndo(UndoEntry(kind: ukRead, ids: changed, label: (if days > 0: tr("marked $1 read (older than $2 d)", [$changed.len, $days]) else: tr("marked $1 read in $2", [$changed.len, row.label]))))
   let cutoff = if days > 0: nowUnix() - int64(days) * 86400 else: high(int64)
   for story in view.mitems:   # they stay listed (as read) until the headlines column is left
     if not story.read and story.published < cutoff:
@@ -478,3 +486,11 @@ proc markFeedRead*(days = 0) =
       if unreadOnly: hideOnLeave.incl story.id
   reloadCounts()
   rebuildView()
+
+proc setLanguage*(name: string) =
+  ## Switches the program's language at runtime (texts, SOURCES categories, repaint).
+  languageName = name
+  applyLanguage(name)
+  readKey = ""                       # the READ lines carry their labels
+  reloadCounts()
+  invalidate()

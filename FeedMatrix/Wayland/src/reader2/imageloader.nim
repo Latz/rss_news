@@ -4,10 +4,10 @@
 ## (imguilite.decodeImage) into the sizes asked for -- the UI thread only uploads the pixels (createTexture), since a
 ## texture belongs to the window's GPU device.
 ## The queue is ordered by priority (lower = sooner, then first come), so pictures in view overtake those queued
-## ahead; thumbnail jobs that are no longer wanted (scrolled far away) are dropped before they start.
+## ahead.
 ## The cache keeps the downloaded files (`<dir>/<hash of the address>.img`), the least recently used are deleted
 ## beyond MaxCacheBytes.
-import std/[locks, sets, os, times, algorithm, strutils]
+import std/[locks, os, times, algorithm, strutils]
 import ../feedmatrix/win
 import feedcore/http
 import pixels
@@ -29,7 +29,7 @@ type
   Job* = object
     url*: string
     priority*: int
-    thumb*, full*: bool    ## sizes wanted; a job wanted only as a thumbnail may be dropped by retainThumbs
+    thumb*, full*: bool    ## sizes wanted
 
 var
   lock: Lock
@@ -112,14 +112,6 @@ proc mergeJob*(queue: var seq[Job], url: string, priority: int, thumb: bool, onl
   queue.add Job(url: url, priority: priority, thumb: thumb, full: not thumb)
   true
 
-proc dropUnwanted*(queue: var seq[Job], wanted: HashSet[string]): seq[string] =
-  ## Removes the thumbnail-only jobs not in `wanted`; returns their addresses.
-  var kept: seq[Job]
-  for job in queue:
-    if not job.full and job.url notin wanted: result.add job.url
-    else: kept.add job
-  queue = kept
-
 # -- the threads ------------------------------------------------------------------------------------
 
 proc take(): Job =
@@ -162,11 +154,6 @@ proc queueImage*(hwnd: int, url: string, priority = 0, thumb = false, onlyRaise 
   var added = false
   withLock lock: added = jobs.mergeJob(url, priority, thumb, onlyRaise)
   if added: signal(wake)
-
-proc retainThumbs*(wanted: HashSet[string]): seq[string] =
-  ## Drops the waiting thumbnail-only jobs not in `wanted`; returns their addresses (they count as not requested again).
-  if not running: return
-  withLock lock: result = jobs.dropUnwanted(wanted)
 
 proc pollImages*(limit: int): tuple[loaded: seq[Loaded], more: bool] =
   ## At most `limit` finished pictures (texture uploads per frame stay small); `more` = others are waiting.

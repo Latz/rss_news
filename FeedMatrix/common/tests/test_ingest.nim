@@ -77,11 +77,3 @@ suite "ingest":
 
   test "ingested stories are searchable":
     check db.searchStories("three").len == 1
-
-  test "prune removes old read stories only; unread and starred stay":
-    db.exec("UPDATE story SET read = 1 WHERE title IN ('one', 'two')")
-    db.exec("UPDATE story SET starred = 1 WHERE title = 'two'")
-    # 'one' read+old, 'two' read+starred, 'three' unread+old
-    check db.pruneStories(30, fromUnix(1_700_000_000 + 40 * 86400)) == 1
-    check db.count("title = 'one'") == 0 and db.count("title IN ('two', 'three')") == 2
-    check db.searchStories("one").len == 0

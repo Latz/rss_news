@@ -115,6 +115,10 @@ proc handleMessage*(bridge: Bridge, hwnd: pointer, msg: uint32, wParam: uint64, 
 proc setStyle*(bridge: Bridge, background, text, muted, accent, hot: int, dark: bool, tintAlpha: float32) =
   br_set_style(pointer(bridge), background.cint, text.cint, muted.cint, accent.cint, hot.cint, cint(dark), tintAlpha)
 
+proc br_set_flat(handle: pointer) {.importc, cdecl.}
+proc setFlat*(bridge: Bridge) = br_set_flat(pointer(bridge))
+  ## After setStyle: square corners and an accent frame instead of the glass rim.
+
 proc beginFrame*(bridge: Bridge, width, height: int) = br_begin(pointer(bridge), width.cint, height.cint)
 proc endFrame*(bridge: Bridge, cornerRadius: float32) = br_end(pointer(bridge), cornerRadius)
 

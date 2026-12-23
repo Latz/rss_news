@@ -4,6 +4,9 @@
 import std/strutils
 import winim/lean
 import feedlink, feedbackend
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 const
   ClassName = "FeedMatrixFetchLog"
@@ -34,7 +37,7 @@ proc show() =
 proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
   ## New lines from the daemon that `wanted` accepts (an error replaces the title, the text stays).
   if logWnd == 0: return
-  discard SetWindowTextW(logWnd, newWideCString(if reply.error.len > 0: "Fetch log - " & reply.error else: "Fetch log"))
+  discard SetWindowTextW(logWnd, newWideCString(if reply.error.len > 0: tr("Fetch log - $1", [reply.error]) else: tr("Fetch log")))
   if reply.error.len > 0: return
   lastLine = reply.last
   var added = false
@@ -92,7 +95,7 @@ proc openLogWindow*() =
   windowClass.hCursor = LoadCursor(0, IDC_ARROW)
   windowClass.hbrBackground = HBRUSH(COLOR_WINDOW + 1)
   discard RegisterClassW(addr windowClass)   # fails harmlessly the second time
-  logWnd = CreateWindowExW(0, newWideCString(ClassName), newWideCString("Fetch log"), WS_OVERLAPPEDWINDOW or WS_VISIBLE,
+  logWnd = CreateWindowExW(0, newWideCString(ClassName), newWideCString(tr("Fetch log")), WS_OVERLAPPEDWINDOW or WS_VISIBLE,
                            CW_USEDEFAULT, CW_USEDEFAULT, 1000, 600, 0, 0, instance, nil)
   boxEdit = CreateWindowExW(WS_EX_CLIENTEDGE, newWideCString("EDIT"), nil, WS_CHILD or WS_VISIBLE or ES_AUTOHSCROLL,
                             0, 0, 0, 0, logWnd, 0, instance, nil)

@@ -7,7 +7,7 @@ suite "store":
   defer:
     for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
 
-  test "migrates a fresh database and is idempotent on reopen":
+  test "a fresh database gets the schema, opening it again changes nothing":
     var db = openStore(path)
     check schemaVersion(db) == 11
     let folder = db.addFolder("News")
@@ -92,45 +92,41 @@ suite "store":
       finalize(plan)
       check "story_starred" in detail
 
-suite "migration of an existing database":
-  let path = getTempDir() / ("feedmatrix_migrate_" & $getCurrentProcessId() & ".db")
+suite "an existing database":
+  let path = getTempDir() / ("feedmatrix_existing_" & $getCurrentProcessId() & ".db")
   defer:
     for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
 
-  test "a database left at version 4 keeps its data and gets the starred index":
-    block old:                                    # the state a user's file is in before this release
-      let db = openStore(path)
-      defer: close(db)
-      let feed = db.addFeed("https://old.example/rss", "Old")
-      db.exec("INSERT INTO story (feed_id, guid_key, title, text, starred, read) VALUES (" & $feed & ", 'k', 'kept', 'body', 1, 1)")
-      db.exec("DROP INDEX story_starred; DROP INDEX story_later; ALTER TABLE story DROP COLUMN later")
-      db.exec("ALTER TABLE feed DROP COLUMN rank; ALTER TABLE feed DROP COLUMN rank_at; ALTER TABLE feed DROP COLUMN images; ALTER TABLE feed DROP COLUMN view; ALTER TABLE feed DROP COLUMN fetched_by")   # as before the ranking, picture, view and fetched_by migrations
-      db.exec("PRAGMA user_version = 4")
-    let db = openStore(path)
-    defer: close(db)
-    check schemaVersion(db) == 11
-    let row = db.prepare("SELECT title, text, starred, read FROM story")
-    defer: finalize(row)
-    check row.step() and row.colText(0) == "kept" and row.colText(1) == "body" and row.colInt(2) == 1 and row.colInt(3) == 1
-    let plan = db.prepare("EXPLAIN QUERY PLAN SELECT count(*) FROM story WHERE starred = 1")
-    defer: finalize(plan)
-    var detail = ""
-    while plan.step(): detail.add plan.colText(3)
-    check "story_starred" in detail
-    check db.searchStories("kept").len == 1       # the full-text index survived
-
-  test "a database at version 10 gets its untitled stories named by date":
+  test "a database of an earlier version is refused and keeps its data":
     block old:
       let db = openStore(path)
       defer: close(db)
-      let feed = db.addFeed("https://u.example/rss", "U")
-      db.exec("INSERT INTO story (feed_id, guid_key, title, published) VALUES (" & $feed & ", 'untitled', ' ', 1700000000)")
-      db.exec("PRAGMA user_version = 10")
+      discard db.addFeed("https://old.example/rss", "Old")
+      db.exec("PRAGMA user_version = 4")
+    expect SqliteError: discard openStore(path)
+    let db = openDb(path)
+    check schemaVersion(db) == 4
+    let row = db.prepare("SELECT title FROM feed")
+    check row.step() and row.colText(0) == "Old"
+    finalize(row)
+    db.exec("PRAGMA user_version = 11")   # the next tests use the file
+    close(db)
+
+  test "a version 11 database without story_feed_published gets it, and a feed's list needs no sorting":
+    block old:
+      let db = openStore(path)
+      defer: close(db)
+      db.exec("DROP INDEX story_feed_published")
     let db = openStore(path)
     defer: close(db)
-    let row = db.prepare("SELECT title FROM story WHERE guid_key = 'untitled'")
-    defer: finalize(row)
-    check row.step() and row.colText(0) == fromUnix(1700000000).local.format("yyyy-MM-dd HH:mm")
+    proc plan(sql: string): string =
+      let st = db.prepare("EXPLAIN QUERY PLAN " & sql)
+      defer: finalize(st)
+      while st.step(): result.add st.colText(3) & "\n"
+    let list = plan("SELECT title FROM story WHERE feed_id = 1 ORDER BY published DESC, id DESC LIMIT 300")
+    check "story_feed_published" in list and "TEMP B-TREE" notin list
+    check "story_starred" in plan("SELECT count(*) FROM story WHERE starred = 1")   # the counts of model.markedCount
+    check "story_later" in plan("SELECT count(*) FROM story WHERE later > 0")
 
   test "opening a current database again changes nothing":
     let db = openStore(path)

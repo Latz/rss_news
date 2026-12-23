@@ -8,6 +8,8 @@ include ../../common/src/feedmatrix/app
 import queries, fulltext, opml
 import ../../common/src/feedmatrix/[cmdline, readtext]
 import feedseeker
+import gettext_i18n
+import ../../common/src/feedmatrix/language
 from feedbackend import nil
 from glassui/imguilite import Pixels
 import ../../../reader2/Windows/src/reader2/settings
@@ -25,6 +27,7 @@ for (feed, title) in [(feedA, "apple pie"), (feedA, "banana split"), (feedA, "ch
               "', " & $(1000 + testDb.stories().len) & ", 'one two three four')")
 
 testDb.ensureCache()   # as main() does
+writeFile(dir / "settings.json", """{"language": "en"}""")   # the texts checked here are the source texts, whatever Windows speaks
 hwnd = CreateWindowEx(0, "STATIC", "test", 0, 0, 0, 10, 10, 0, 0, 0, nil)   # hidden; invalidate() and timers need a handle
 appInit(testDb, dir, dir / "feedstate.json")
 defaultView = rvFeed
@@ -552,11 +555,11 @@ suite "app: hiding what is read":
     defer: testDb.exec("UPDATE story SET published = 1002 WHERE title = 'cherry tart'")
     check nav[selectedNavIndex].kind == nkAll
     keys "3R"
-    check statusMessage == "marked read: older than 3 day(s)"
+    check statusMessage == "marked read: older than 3 days"
     check testDb.stories(unreadOnly = true).mapIt(it.title) == @["cherry tart"] and nav[0].unread == 1
     testDb.exec("UPDATE story SET read = 0")
     keys ":3r"; appChar(13)                                   # the same as a command
-    check statusMessage == "marked read: older than 3 day(s)" and testDb.stories(unreadOnly = true).len == 1
+    check statusMessage == "marked read: older than 3 days" and testDb.stories(unreadOnly = true).len == 1
 
 suite "app: vim keys":
   setup: reset()
@@ -655,6 +658,38 @@ suite "app: :settings <name> [value]":
       runCmd("settings " & name & " " & $value)
       check saved()[key].getInt == value and statusMessage == name & " " & $value
       runCmd("settings " & name & " " & $old)
+
+  test "language: at once in messages and SOURCES, saved, :go takes both names":
+    langDir = currentSourcePath.parentDir.parentDir / "lang"
+    registerTextDomain("feedmatrix", langDir)
+    runCmd("settings language DE")
+    check saved()["language"].getStr == "de" and statusMessage == "language de"
+    check nav[0].label == "ALLE" and nav[2].label == "» SPÄTER LESEN"
+    runCmd("zzz"); check statusMessage == "unbekannter Befehl: zzz"
+    runCmd("go später lesen"); check nav[selectedNavIndex].kind == nkLater
+    runCmd("go starred"); check nav[selectedNavIndex].kind == nkStar
+    runCmd("go ALLE"); check nav[selectedNavIndex].kind == nkAll
+    deleteCmd("Beta")
+    check statusMessage.startsWith("Feed Beta und seine 2 Artikel löschen?")
+    confirmDelete(false)
+    runCmd("settings language xx"); check "(:language auto|en|de)" in statusMessage and languageName == "de"
+    runCmd("settings language en")
+    check nav[0].label == "ALL" and saved()["language"].getStr == "en"
+
+  test ":language: Tab lists the languages, Enter takes one, Enter again switches":
+    runCmd("language"); check "(:language auto|en|de)" in statusMessage
+    for typed in [":language", ":language "]:
+      keys typed; appChar(9)
+      check picker.mapIt(it.title) == @["auto", "en", "de"]
+      discard appKey(kEsc, '\0'); appChar(27)
+      check picker.len == 0 and mode == mCmd
+      appChar(27)
+    keys ":lang"; appChar(9); check commandText == "language"
+    appChar(9); keys "jj"; appChar(13)
+    check commandText == "language de " and languageName == "en"
+    appChar(13)
+    check languageName == "de" and saved()["language"].getStr == "de" and mode == mNormal
+    runCmd("language en"); check nav[0].label == "ALL"
 
   test "words go to their setting":
     let (theme, view) = (themeName, defaultView)     # font and layout need Direct2D, not there in the tests
@@ -964,6 +999,22 @@ suite "app: settings.json and feeds.json":
       check "not applied" in statusMessage and feedList.len == baseFeeds and view.len == baseStories
       statusMessage = ""
     restoreFeeds()
+
+  test "feeds.json edited while closed wins once over the daemon's stale list":
+    reset()
+    const gone = "https://gone.example/rss"
+    var root = parseJson(original)
+    root["feeds"].add %*{"url": gone, "title": "Gone"}
+    writeFile(feedsPath, root.pretty())
+    reloadFeedsFile()                             # the feed was known, then the file lost it while FeedMatrix was closed
+    writeFile(feedsPath, original)
+    reloadFeedsFile(startup = true)
+    check feedsFileWins and database.feedInfos().allIt(it.url != gone)
+    daemonFeedsArrived(@[feedbackend.FeedEntry(url: gone, name: "Gone", enabled: true)])   # the daemon still holds it
+    check not feedsFileWins and database.feedInfos().allIt(it.url != gone) and database.feedInfos().len == baseFeeds
+    feedsSeen = ""
+    reloadFeedsFile(startup = true)               # an unchanged file at start: the daemon's list is adopted as before
+    check not feedsFileWins
 
   test "a change made in the app is written to feeds.json":
     reset()
@@ -2086,8 +2137,48 @@ suite "app: mouse mode":
     selectedNavIndex = nav.mapIt(it.kind).find(nkFeed)
     let point = appMenuPoint()
     check point.ok and firstVisibleNavIndex + int((point.y - layoutTopY - rh) / rh) == selectedNavIndex   # appRightClick's row
+    let feedId = nav[selectedNavIndex].id
+    let before = feedPictures(feedId)
+    seekReplace = "https://failed.example/rss"
+    appRightClick(point.x, point.y)
+    check picker.len == 3 and pickerMenu.len == 3 and pickerSite == nav[selectedNavIndex].label
+    discard appKey(kEsc, '\0')
+    check picker.len == 0 and pickerMenu.len == 0 and seekReplace == "https://failed.example/rss"   # a running search keeps its target
+    seekReplace = ""
+    for expected in [not before, before]:                     # the last entry switches the pictures, and back
+      appRightClick(point.x, point.y)
+      keys "jj"
+      check appKey(kEnter, '\0') and picker.len == 0 and feedPictures(feedId) == expected
     focus = pStories
     check not appMenuPoint().ok
+
+  test "the right-click menu opens beside the mouse, as wide as its longest line, inside the window":
+    reset()
+    focus = pSources; layoutNavWidth = 100; layoutNavRows = 20; layoutTopY = 0
+    selectedNavIndex = nav.mapIt(it.kind).find(nkFeed)
+    let point = appMenuPoint()
+    appRightClick(point.x, point.y)
+    pickerSite = "Feed"
+    let box = menuBox(2000, 2000)
+    check box.x == point.x + cw and box.y == point.y
+    check box.cols == max(picker.mapIt(it.title.runeLen)) + 2
+    pickerSite = repeat("x", 60)
+    check menuBox(2000, 2000).cols == 62                      # a long feed name widens it
+    (pickerMenuX, pickerMenuY) = (1990'f32, 1990'f32)
+    let corner = menuBox(2000, 2000)
+    check corner.x + corner.w <= 2000 and corner.y + corner.h <= 2000
+    check menuBox(cw * 20, 2000).w <= cw * 20                 # a narrow window: the name is cut
+    (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (100'f32, 200'f32, 300'f32, 0, 3)
+    let selected = selectedNavIndex
+    appMouseMove(150, 200 + rh * 2.5)                         # the highlight follows the mouse
+    check pickerSel == 2
+    appMouseMove(150, 200 + rh * 0.5)
+    check pickerSel == 0
+    appMouseMove(50, 200 + rh * 1.5)                          # beside the menu it stays
+    check pickerSel == 0
+    appClick(50, 100, false)                                  # beside it: closed, the click does nothing else
+    check picker.len == 0 and pickerMenu.len == 0 and selectedNavIndex == selected
+    focus = pStories
 
   test "hostEnd: the part of an address that is lit":
     check hostEnd("https://example.org/a/b") == "https://example.org".len

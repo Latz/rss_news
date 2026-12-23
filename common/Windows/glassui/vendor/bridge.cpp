@@ -31,6 +31,7 @@ struct Bridge {
   float sizeNormal = 0, sizeSmall = 0;
   float tint[4] = {0.08f, 0.09f, 0.12f, 0.74f};   // premultiplied in br_end
   bool dark = true;
+  bool flat = false;           // br_set_flat
   int width = 0, height = 0;
   bool navKeyboard = false;    // br_set_nav_keyboard on
   bool ctrlEnter = false;      // Ctrl-Enter came (kept from ImGui, which would also press the focused item): the dialog's OK
@@ -199,6 +200,16 @@ void br_set_style(void* handle, int bg, int text, int muted, int accent, int hot
   (void)hot;
 }
 
+// After br_set_style: square corners everywhere, the window frame in the accent colour (GlassPalette.flat).
+void br_set_flat(void* handle) {
+  Bridge* b = (Bridge*)handle;
+  ImGui::SetCurrentContext(b->ctx);
+  b->flat = true;
+  ImGuiStyle& s = ImGui::GetStyle();
+  s.WindowRounding = s.ChildRounding = s.FrameRounding = s.PopupRounding = s.GrabRounding = s.ScrollbarRounding = s.TabRounding = 0;
+  s.FrameBorderSize = 1;
+}
+
 // ---- frame -----------------------------------------------------------------------------------
 
 void br_begin(void* handle, int width, int height) {
@@ -226,8 +237,11 @@ void br_end(void* handle, float radius) {
   ImGui::PopFont();
   ImDrawList* fg = ImGui::GetForegroundDrawList();
   const float k = b->dark ? 1.0f : 0.0f;
-  fg->AddRect(ImVec2(0.5f, 0.5f), ImVec2(b->width - 0.5f, b->height - 0.5f), ImGui::GetColorU32(ImVec4(k, k, k, 0.15f)), radius, 1.0f, 0);   // 1.92.8 swapped thickness and flags
-  fg->AddLine(ImVec2(radius, 1.5f), ImVec2(b->width - radius, 1.5f), ImGui::GetColorU32(ImVec4(1, 1, 1, b->dark ? 0.30f : 0.95f)), 1.0f);
+  if (b->flat) fg->AddRect(ImVec2(1, 1), ImVec2(b->width - 1.0f, b->height - 1.0f), ImGui::GetColorU32(ImGuiCol_CheckMark), 0, 2.0f, 0);   // CheckMark = accent
+  else {
+    fg->AddRect(ImVec2(0.5f, 0.5f), ImVec2(b->width - 0.5f, b->height - 0.5f), ImGui::GetColorU32(ImVec4(k, k, k, 0.15f)), radius, 1.0f, 0);   // 1.92.8 swapped thickness and flags
+    fg->AddLine(ImVec2(radius, 1.5f), ImVec2(b->width - radius, 1.5f), ImGui::GetColorU32(ImVec4(1, 1, 1, b->dark ? 0.30f : 0.95f)), 1.0f);
+  }
   ImGui::Render();
 
   ID3D11Texture2D* back = nullptr;
@@ -486,7 +500,7 @@ int br_title_button(const char* label, int slot) {
   const float size = 28.0f;
   ImGui::SetCursorPos(ImVec2(g_current->width - size - 14 - slot * (size + 4), 8));
   ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0, 0, 0, 0));
-  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, size / 2);
+  ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, g_current->flat ? 0 : size / 2);
   ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0);
   ImGui::PushFont(g_current->fontNormal, g_current->sizeNormal * 0.75f);   // icon glyphs: from the normal font only
   int clicked = ImGui::Button(label, ImVec2(size, size));

@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 export QMAKE_PATH="${QMAKE_PATH:-$(command -v qmake6 || command -v qmake)}"
 NIMQT_DIR=$(nimble path nimqt)
 CACHE="${XDG_CACHE_HOME:-$HOME/.cache}/nim"
-for name in test_store test_ingest test_queries test_opml test_refresh test_perf test_edge_cases test_feedsfile test_migrate; do
+for name in test_store test_ingest test_queries test_opml test_refresh test_perf test_edge_cases test_feedsfile; do
   nim c -r -d:debug --hints:off --nimcache:"$CACHE/feedmatrix_common_$name" -o:../common/tests/$name ../common/tests/$name.nim
 done
 # the neutral command-line logic (its test lives with the Windows tests; it needs nothing from Windows)

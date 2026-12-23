@@ -41,6 +41,13 @@ suite "settings.json":
     check parsePrefs(writePrefs(fresh(), p)).prefs.theme == "amber-light"
     check parsePrefs("""{"theme": "pink"}""").prefs.theme == DefaultTheme
 
+  test "language is stored, missing or empty means the one of the system":
+    var p = defaultPrefs()
+    check p.language == "auto"
+    p.language = "de"
+    check parsePrefs(writePrefs(fresh(), p)).prefs.language == "de"
+    check parsePrefs("""{"language": ""}""").prefs.language == "auto"
+
   test "every theme keeps its text readable (WCAG contrast)":
     proc lum(c: uint32): float =
       for (shift, w) in [(16, 0.2126), (8, 0.7152), (0, 0.0722)]:
@@ -59,8 +66,6 @@ suite "settings.json":
     check parsePrefs(writePrefs(fresh(), p)).prefs.density == 3
     check parsePrefs("""{"layout": "light"}""").prefs.density == 0
     check parsePrefs("""{"layout": "bogus"}""").prefs.density == 1
-    check parsePrefs("""{"denseDisplay": true}""").prefs.density == 2    # the old switch
-    check parsePrefs("""{"denseDisplay": true, "layout": "light"}""").prefs.density == 0
     check parsePrefs("""{}""").prefs.density == 1
 
   test "markAboveRead is stored, missing means off":
@@ -131,16 +136,9 @@ suite "settings.json":
     let root = parseJson(readFile(path))
     check root["fontSize"].kind == JInt and root["readView"].kind == JString and root["font"].kind == JString
 
-  test "the read view: auto by default, an unknown name gives auto, the old pageText false becomes feed":
+  test "the read view: auto by default, an unknown name gives auto":
     check defaultPrefs().readView == "auto"
     check parsePrefs("""{"readView": "nope"}""").prefs.readView == "auto"
-    check parsePrefs("""{"pageText": false}""").prefs.readView == "feed"
-    check parsePrefs("""{"pageText": true}""").prefs.readView == "auto"
-    check parsePrefs("""{"pageText": false, "readView": "story"}""").prefs.readView == "story"
-    let path = fresh()
-    writeFile(path, """{"pageText": false}""")
-    discard writePrefs(path, defaultPrefs())
-    check not parseJson(readFile(path)).hasKey("pageText")
 
   test "unknown keys survive a save; unchanged settings do not touch the file":
     let path = fresh()
@@ -156,7 +154,7 @@ suite "settings.json":
 
   test "missing, wrongly typed and out-of-range values give defaults or are clamped":
     check parsePrefs("{}").prefs == defaultPrefs()
-    check parsePrefs("""{"font": 5, "fontSize": "big", "pageText": "yes", "feedDaemon": "weird"}""").prefs == defaultPrefs()
+    check parsePrefs("""{"font": 5, "fontSize": "big", "feedDaemon": "weird"}""").prefs == defaultPrefs()
     check parsePrefs("""{"fontSize": 1}""").prefs.fontPt == 8 and parsePrefs("""{"fontSize": 999}""").prefs.fontPt == 40
     check parsePrefs("""{"font": "  "}""").prefs.font == DefaultFont
 
@@ -169,22 +167,14 @@ suite "settings.json":
     discard writePrefs(path, defaultPrefs())
     check parsePrefs(readFile(path)).ok and readFile(path & ".bad") == "{ this is not json"
 
-  test "no file: settings.txt of earlier versions is taken over and written as settings.json":
+  test "no file: defaults, and the file is created":
     let path = fresh()
-    writeFile(dir / "settings.txt", "font=Consolas\nfontSize=15\npageText=0\nfeedDaemon=never\n")
-    let (p, text) = readPrefs(path, dir)
-    check p.font == "Consolas" and p.fontPt == 15 and p.readView == "feed" and p.daemon.setting == dsNever
-    check fileExists(path) and readFile(path) == text and fileExists(dir / "settings.txt")
+    let (p, text) = readPrefs(path)
+    check p == defaultPrefs() and readFile(path) == text
 
-  test "no file and no settings.txt: defaults, and the file is created":
+  test "an existing file is read":
     let path = fresh()
-    let (p, _) = readPrefs(path, dir)
-    check p == defaultPrefs() and fileExists(path)
-
-  test "an existing file wins over settings.txt":
-    let path = fresh()
-    writeFile(dir / "settings.txt", "font=Old\n")
     writeFile(path, """{"font": "New"}""")
-    check readPrefs(path, dir).prefs.font == "New"
+    check readPrefs(path).prefs.font == "New"
 
 removeDir(dir)

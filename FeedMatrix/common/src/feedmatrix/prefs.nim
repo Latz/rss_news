@@ -1,13 +1,13 @@
 ## FeedMatrix's settings as settings.json next to the database, e.g.
 ##   {"font": "Cascadia Mono", "fontSize": 13, "readView": "auto", "feedDaemon": "auto", "daemonUrl": "", "daemonToken": "", "daemonInsecure": false, "fetchWorkers": 16, "blindSearch": "standard", "theme": "blue-dark", "lastSource": "feed:12"}
-## Keys this program does not know survive a save. The daemon token is stored DPAPI-encrypted for the Windows user (as
-## before). A settings.txt from earlier versions is read once when there is no settings.json yet.
-import std/[json, os, strutils, tables]
+## Keys this program does not know survive a save. The daemon token is stored DPAPI-encrypted for the Windows user.
+import std/[json, os, strutils]
 import feedbackend
 import winsys
 import reader2/settings
 import ../../../common/src/feedsfile   # writeFileAtomic
 from theme import AutoTheme
+from language import AutoLanguage
 
 const
   DefaultFont* = when defined(windows): "Cascadia Mono" else: "Monospace"   # Linux: fontconfig's monospace alias
@@ -34,13 +34,14 @@ type Prefs* = object
   fetchWorkers*: int             # parallel fetch threads of the own fetcher
   blindSearch*: string           # one of BlindSearches
   theme*: string                 # one of Themes
+  language*: string              # "auto" or a locale with a file in lang ("de"), "en" = the source texts
   sort*: string                  # headline order: "" (time), "age", "source", "title"; "-" before it: reversed
   lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
   collapsed*: seq[int64]         # folder ids closed in SOURCES
   muted*: seq[string]            # :mute words: headlines holding one are hidden and marked read
   daemon*: DaemonSettings
 
-proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", density: 1, featuredCount: 10, showErrors: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", theme: DefaultTheme, lastSource: "all")
+proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", density: 1, featuredCount: 10, showErrors: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", language: AutoLanguage, theme: DefaultTheme, lastSource: "all")
 
 proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
@@ -52,10 +53,8 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.kind != JObject: return
   if root.isKind("font", {JString}) and root["font"].getStr.strip().len > 0: result.font = root["font"].getStr.strip()
   if root.isKind("fontSize", {JInt, JFloat}): result.fontPt = clamp(root["fontSize"].getInt, FontSizes.a, FontSizes.b)
-  if root.isKind("pageText", {JBool}) and not root["pageText"].getBool: result.readView = "feed"   # before readView: page text off
   if root.isKind("readView", {JString}) and root["readView"].getStr in ReadViews: result.readView = root["readView"].getStr
   if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
-  if root.isKind("denseDisplay", {JBool}) and root["denseDisplay"].getBool: result.density = 2   # before layout: the old on/off switch
   if root.isKind("layout", {JString}) and root["layout"].getStr in Densities: result.density = Densities.find(root["layout"].getStr)
   if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
   if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
@@ -69,6 +68,7 @@ proc fromJson*(root: JsonNode): Prefs =
   if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
   if root.isKind("blindSearch", {JString}) and root["blindSearch"].getStr in BlindSearches: result.blindSearch = root["blindSearch"].getStr
   if root.isKind("theme", {JString}) and (root["theme"].getStr in Themes or root["theme"].getStr == AutoTheme): result.theme = root["theme"].getStr
+  if root.isKind("language", {JString}) and root["language"].getStr.len > 0: result.language = root["language"].getStr
   if root.isKind("sort", {JString}): result.sort = root["sort"].getStr
   if root.isKind("lastSource", {JString}): result.lastSource = root["lastSource"].getStr
   if root.isKind("collapsed", {JArray}):
@@ -88,10 +88,8 @@ proc fromJson*(root: JsonNode): Prefs =
 proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["font"] = %prefs.font
   root["fontSize"] = %prefs.fontPt
-  if root.hasKey("pageText"): root.delete("pageText")   # replaced by readView
   root["readView"] = %prefs.readView
   root["wrapHeadlines"] = %prefs.wrapHeadlines
-  if root.hasKey("denseDisplay"): root.delete("denseDisplay")   # replaced by layout
   root["layout"] = %Densities[clamp(prefs.density, 0, Densities.high)]
   root["feedBars"] = %prefs.feedBars
   root["rankFeeds"] = %prefs.rankFeeds
@@ -105,6 +103,7 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["fetchWorkers"] = %prefs.fetchWorkers
   root["blindSearch"] = %prefs.blindSearch
   root["theme"] = %prefs.theme
+  root["language"] = %prefs.language
   root["sort"] = %prefs.sort
   root["lastSource"] = %prefs.lastSource
   root["collapsed"] = %prefs.collapsed
@@ -138,19 +137,12 @@ proc writePrefs*(path: string, prefs: Prefs): string =
   let current = try: readFile(path) except CatchableError: ""
   if result != current: writeFileAtomic(path, result)
 
-proc readPrefs*(path, legacyDir: string): tuple[prefs: Prefs, text: string] =
-  ## The file's settings and its text. Without a file the settings come from `legacyDir`/settings.txt (defaults if
-  ## that is missing too) and are written out as the new file.
+proc readPrefs*(path: string): tuple[prefs: Prefs, text: string] =
+  ## The file's settings and its text. Without a file the defaults are written out as the new file.
   if fileExists(path):
     result.text = try: readFile(path) except CatchableError: ""
     let parsed = parsePrefs(result.text)
     result.prefs = if parsed.ok: parsed.prefs else: defaultPrefs()
     return
-  let old = readSettings(legacyDir)
   result.prefs = defaultPrefs()
-  result.prefs.font = old.getOrDefault("font", DefaultFont)
-  try: result.prefs.fontPt = clamp(parseInt(old.getOrDefault("fontSize", $DefaultPt)), FontSizes.a, FontSizes.b)
-  except ValueError: discard
-  if old.getOrDefault("pageText", "1") == "0": result.prefs.readView = "feed"
-  result.prefs.daemon = loadDaemonSettings(legacyDir)
   result.text = writePrefs(path, result.prefs)

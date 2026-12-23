@@ -1,12 +1,14 @@
 ## Fetching (own fetcher or the feed daemon), settings.json / feeds.json reloads, the settings window.
 import std/[times, sets, strutils, tables]
 import feedlink, feedbackend
-from feedbackend import fmBuiltin, dsRemote
 import queries, refresh, feedsfile
 from sqlite import exec
 import reader2/[daemonfeed, settings, settingsdlg]
 import win, prefs, logwin
 import state, model
+import gettext_i18n
+
+useDomain "feedmatrix"
 
 proc turnIcon(seconds: float) =
   ## The icon's colours turn for `seconds` (and while the own fetching runs); IconTimer stops itself.
@@ -32,21 +34,21 @@ proc collectRefresh*() =
     recomputeHeat()
   if not poll.ready:
     let fetched = poll.outcome.feedsOk + poll.outcome.feedsFailed
-    refreshInfo = "fetching " & $fetched & " feeds, " & $poll.outcome.newStories & " new"
+    refreshInfo = trn("fetching $1 feed, $2 new", "fetching $1 feeds, $2 new", fetched, fetched, poll.outcome.newStories)
     fetchProgress(fetched / max(1, feedList.len))
     return
   refreshing = false
   fetchProgress(-1)
   refreshInfo = ""
   killTimer(RefreshTimer)         # IconTimer stops itself
-  statusMessage = $poll.outcome.newStories & " new stories, " & $poll.outcome.feedsFailed & " feeds failed"
+  statusMessage = tr("$1 new stories, $2 feeds failed", [$poll.outcome.newStories, $poll.outcome.feedsFailed])
 
 proc refreshNow*() =
   if linkBuiltinActive(): startRefreshNow()
   else:
     linkRefresh()
     turnIcon(30)   # the FeedMatrix asks the daemon again after 3, 10 and 30 s (feedbackend FollowUpDelaysMs)
-    statusMessage = "refresh asked from the feed daemon"
+    statusMessage = tr("refresh asked from the feed daemon")
 
 proc linkConfig*(): LinkConfig =
   LinkConfig(maxIntervalMinutes: 120, appId: AppId, workDir: workDir, intervalMinutes: 0, maxAgeDays: 0,   # 0: the daemon decides when feeds are fetched
@@ -61,15 +63,16 @@ proc reloadFeedsFile*(startup = false) =
   feedsSeen = text
   let applied = database.applyFeedsJson(text)
   if not applied.ok:
-    statusMessage = "feeds.json not applied: " & applied.error
+    statusMessage = tr("feeds.json not applied: $1", [applied.error])
     return
-  if not startup:
+  if startup: feedsFileWins = applied.added + applied.removed + applied.changed > 0
+  else:
     reloadCounts()
     rebuildView()
     recomputeHeat()
     linkSetFeeds(database.toEntries())
     if applied.added > 0 and linkBuiltinActive(): startRefreshNow()
-  statusMessage = "feeds.json: " & $applied.added & " added, " & $applied.removed & " removed, " & $applied.changed & " changed"
+  statusMessage = tr("feeds.json: $1 added, $2 removed, $3 changed", [$applied.added, $applied.removed, $applied.changed])
 
 proc reloadPrefsFile*() =
   ## settings.json changed: font, page text and daemon follow it.
@@ -78,7 +81,7 @@ proc reloadPrefsFile*() =
   prefsSeen = text
   let parsed = parsePrefs(text)
   if not parsed.ok:
-    statusMessage = "settings.json is not valid JSON, the settings stay as they are"
+    statusMessage = tr("settings.json is not valid JSON, the settings stay as they are")
     return
   let loadedPrefs = parsed.prefs
   if loadedPrefs.font != fontName or loadedPrefs.fontPt != fontPt:
@@ -103,6 +106,7 @@ proc reloadPrefsFile*() =
   fetchWorkers = loadedPrefs.fetchWorkers   # used from the next refresh on
   blindSearch = loadedPrefs.blindSearch
   if loadedPrefs.theme != themeName: setTheme(loadedPrefs.theme)
+  if loadedPrefs.language != languageName: setLanguage(loadedPrefs.language)
   if loadedPrefs.daemon != daemon:
     daemon = loadedPrefs.daemon
     daemonRowid = 0
@@ -168,6 +172,21 @@ proc daemonWatch*() =
   daemonShownUntil = epochTime() + 30
   setTimer(DaemonTimer, 2000)
 
+proc daemonFeedsArrived*(feeds: seq[FeedEntry]) =
+  ## The daemon's feed list differs from the program's. Normally it is adopted; after feeds.json was edited while
+  ## FeedMatrix was closed the file wins once, else the daemon's stale list would bring removed feeds back.
+  if feedsFileWins:
+    feedsFileWins = false
+    linkSetFeeds(database.toEntries())
+    return
+  var known = initHashSet[string]()
+  for entry in feeds: known.incl entry.url
+  for feed in feedList:   # feeds added while the daemon was away are subscribed now
+    if feed.url notin known: linkAddFeed(feed.url, feed.title)
+  if database.adoptDaemonFeeds(feeds):
+    reloadCounts()
+    writeFeedsFile()
+
 proc collectLink*() =
   ## Events of the feedlink thread: which way is active, new stories from the daemon, feed-list changes.
   if not linkBuiltinActive() and epochTime() - lastInfoAsk > 10:   # a feed can fail with no new stories: ask for the daemon's feed state now and then
@@ -193,14 +212,7 @@ proc collectLink*() =
       for feed in feedList: urls.incl feed.url
       logAdd(event.log, proc (line: string): bool = forFeedMatrix(line, urls))
     if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
-    if event.feedsChanged:
-      var known = initHashSet[string]()
-      for entry in event.feeds: known.incl entry.url
-      for feed in feedList:   # feeds added while the daemon was away are subscribed now
-        if feed.url notin known: linkAddFeed(feed.url, feed.title)
-      if database.adoptDaemonFeeds(event.feeds):
-        reloadCounts()
-        writeFeedsFile()
+    if event.feedsChanged: daemonFeedsArrived(event.feeds)
     if event.modeChanged and event.mode == fmBuiltin: startRefreshNow(manual = false)   # the own fetching takes over
     elif event.modeChanged:
       # the daemon fetches now: the own last fetch's errors are stale; the daemon's come with its next feed info

@@ -95,8 +95,6 @@ proc measure(feedCount, perFeed: int): seq[Result] =
     db.exec("BEGIN"); db.markAllRead(folderId = someFolder); db.exec("ROLLBACK")
   add "markAllRead (everything)", 5:
     db.exec("BEGIN"); db.markAllRead(); db.exec("ROLLBACK")
-  add "pruneStories (read, 30 d)", 5:
-    db.exec("BEGIN"); discard db.pruneStories(30); db.exec("ROLLBACK")
   discard folder
 
 let smallFeeds = if paramCount() >= 1: parseInt(paramStr(1)) else: 500

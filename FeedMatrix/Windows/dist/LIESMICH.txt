@@ -15,6 +15,11 @@ Erste Schritte
   ,                         Einstellungen
   F11                       Mausmodus
 
+Sprache
+  FeedMatrix nimmt die Sprache von Windows. Ändern: :language en (oder de, auto; Tab zeigt die Liste).
+  Der Ordner lang gehört neben feedmatrix.exe. Eine weitere Sprache ist eine Datei darin,
+  z. B. feedmatrix-fr.mo (Vorlage zum Übersetzen mit Poedit: feedmatrix.pot).
+
 Daten
   Alles liegt in %APPDATA%\feedmatrix. Zum Entfernen den Programmordner und diesen Ordner löschen.
   Falls "Start with Windows" eingeschaltet ist: vorher in den Einstellungen ausschalten.

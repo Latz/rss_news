@@ -9,6 +9,7 @@ type
     bg*, text*, muted*, accent*, hot*: int
     dark*: bool
     tintAlpha*: float32   # opacity of the window surface (the rest is the blurred desktop)
+    flat*: bool           # no glass: opaque, square corners, a frame in the accent colour
 
   PaletteProvider* = proc (): GlassPalette {.nimcall.}
 

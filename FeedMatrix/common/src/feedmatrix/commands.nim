@@ -1,6 +1,6 @@
 ## The `:` commands.
 import std/[strutils, times, tables, sets, sequtils]
-import feedcore/[fetcher, feedrules]
+import feedcore/feedrules
 import feedseeker
 import feedlink
 import store, queries, opml
@@ -12,7 +12,11 @@ import gfx
 import win, cmdline, feedmenu
 from logwin import openLogWindow
 from theme import AutoTheme
-import state, model, fetching, undo, pictures
+import state, model, fetching, undo, pictures, language
+import gettext_i18n
+from std/unicode import nil
+
+useDomain "feedmatrix"
 
 proc selectedFolder*(): int64 =
   ## Where :add and :folder put things: the selected folder, or the selected feed's folder.
@@ -47,31 +51,31 @@ proc addCheckedFeed*(url, title: string) =
   let rows = cleanFeedRows(@[FeedRow(url: url, name: name, enabled: true)])   # fills a missing name from the host
   if rows.len == 0: return
   let feedId = database.addFeed(rows[0].url, rows[0].name, folder)
-  pushUndo(UndoEntry(kind: ukAddFeed, id: feedId, text: rows[0].url, label: "added feed " & rows[0].name))
+  pushUndo(UndoEntry(kind: ukAddFeed, id: feedId, text: rows[0].url, label: tr("added feed $1", [rows[0].name])))
   reloadCounts()
   writeFeedsFile()
   linkAddFeed(rows[0].url, name)
   if linkBuiltinActive(): startRefreshNow()
-  statusMessage = "feed added: " & rows[0].name
+  statusMessage = tr("feed added: $1", [rows[0].name])
 
 proc addFeedCmd*(args: seq[string]) =
   ## A feed address is added as it is; for a web page the site's feeds are looked for in the background (collectSeek).
   if args.len == 0:
-    statusMessage = "usage: :add <url|website> [folder]"
+    statusMessage = tr("usage: :add <url|website> [folder]")
     return
   let rows = cleanFeedRows(@[FeedRow(url: normalizeSite(args[0]), enabled: true)])
   if rows.len == 0:
-    statusMessage = "not a valid http(s) address"
+    statusMessage = tr("not a valid http(s) address")
     return
   let already = subscribed(rows[0].url)
   if already.len > 0:
-    statusMessage = "already subscribed: " & already
+    statusMessage = tr("already subscribed: $1", [already])
     return
   seekFolder = if args.len > 1: args[1 .. ^1].join(" ") else: ""
   seekInto = selectedFolder()
   let mode = if blindSearch == "fast": smFast elif blindSearch == "full": smFull else: smStandard
   if not startSeek(rows[0].url, SeekOptions(userAgent: "feedmatrix/0.1", blind: blindSearch != "off", mode: mode), wakeContext, int(hwnd)):
-    statusMessage = "still looking for feeds on the last site"
+    statusMessage = tr("still looking for feeds on the last site")
     return
   seekSite = rows[0].url
   setTimer(SeekTimer, 100)
@@ -93,7 +97,7 @@ proc replaceFeedUrl*(oldUrl, newUrl: string): bool =
   linkRemoveFeed(oldUrl)
   linkAddFeed(newUrl, title)
   if linkBuiltinActive(): startRefreshNow()
-  statusMessage = "feed address replaced: " & title & " now reads " & newUrl
+  statusMessage = tr("feed address replaced: $1 now reads $2", [title, newUrl])
   true
 
 proc takeFoundFeed(url, title: string) =
@@ -109,7 +113,7 @@ when defined(windows):   # the Windows stats window's "Find feed" button (Waylan
     if not busyBefore and seekSite.len > 0:
       seekFromStats = true
       seekReplace = failedUrl
-    else: showNotice(hwnd, "Find feed", statusMessage)   # refused at once (bad address, a search still running)
+    else: showNotice(hwnd, tr("Find feed"), statusMessage)   # refused at once (bad address, a search still running)
   feedmenu.findFeed = findFromStats
 
 proc collectSeek*() =
@@ -125,19 +129,20 @@ proc collectSeek*() =
     takeFoundFeed(fresh[0].url, fresh[0].title)
   elif fresh.len > 1:
     picker = fresh
-    pickerFill = ""   # replaces a name choice that was open
+    pickerFill = ""   # replaces a name choice or feed menu that was open
+    pickerMenu.setLen(0)
     pickerSel = 0
     pickerSite = found.site
-    statusMessage = $fresh.len & " feeds on " & found.site
-  elif found.feeds.len > 0: statusMessage = "the feeds of " & found.site & " are already in the list"
+    statusMessage = trn("$1 feed on $2", "$1 feeds on $2", fresh.len, fresh.len, found.site)
+  elif found.feeds.len > 0: statusMessage = tr("the feeds of $1 are already in the list", [found.site])
   elif found.error.len > 0: statusMessage = found.site & ": " & found.error
-  elif found.challenged: statusMessage = "no feed found on " & found.site & " (its bot protection got in the way)"
-  else: statusMessage = "no feed found on " & found.site
+  elif found.challenged: statusMessage = tr("no feed found on $1 (its bot protection got in the way)", [found.site])
+  else: statusMessage = tr("no feed found on $1", [found.site])
   if fresh.len == 0: seekReplace = ""
   when defined(windows):
     if seekFromStats and fresh.len <= 1:   # with the picker open the notice would take its keys: pickerChoose shows it
       seekFromStats = false
-      showNotice(hwnd, "Find feed", statusMessage)
+      showNotice(hwnd, tr("Find feed"), statusMessage)
 
 proc pickerMove*(delta: int) = pickerSel = clamp(pickerSel + delta, 0, picker.high)
 
@@ -145,6 +150,9 @@ proc pickerClose*() =
   picker.setLen(0)
   pickerSel = 0
   pickerGo = false
+  if pickerMenu.len > 0:   # a search started by :add may still be running: its state stays
+    pickerMenu.setLen(0)
+    return
   if pickerFill.len > 0:   # Esc on a name choice: back to the command line as it was
     pickerFill = ""
     return
@@ -154,6 +162,7 @@ proc pickerClose*() =
 
 proc openNamePicker*(line: string): bool =
   ## Tab: the typed feed / folder name fits several, so they are offered in the picker; false if it fits one or none.
+  let line = if parseCommand(line) == ("language", newSeq[string]()): "language " else: line   # Tab right after the whole name lists them too
   let (at, names) = choices(line, feedTitles, folderNames)
   if names.len < 2: return false
   picker.setLen(0)
@@ -166,6 +175,12 @@ proc openNamePicker*(line: string): bool =
 proc goFeedUrl(url, title: string)
 
 proc pickerChoose*() =
+  if pickerMenu.len > 0:
+    let action = pickerMenu[pickerSel]
+    pickerClose()
+    invalidate()   # before the action: a dialog it opens may block
+    action()
+    return
   if pickerGo:   # :stale: go to the chosen feed
     if pickerSel in 0 ..< picker.len:
       let (url, title) = (picker[pickerSel].url, picker[pickerSel].title)
@@ -186,7 +201,7 @@ proc pickerChoose*() =
     seekReplace = failed
     takeFoundFeed(feed.url, feed.title)
     when defined(windows):
-      if fromStats: showNotice(hwnd, "Find feed", statusMessage)
+      if fromStats: showNotice(hwnd, tr("Find feed"), statusMessage)
 
 proc storyCount*(feedId: int64): int =
   let statement = database.prepare("SELECT count(*) FROM story WHERE feed_id = ?1")
@@ -200,10 +215,10 @@ proc keptNote*(feedId: int64): string =
   defer: finalize(statement)
   statement.bindInt(1, feedId)
   if not statement.step(): return
-  var parts: seq[string]
-  if statement.colInt(0) > 0: parts.add $statement.colInt(0) & " starred"
-  if statement.colInt(1) > 0: parts.add $statement.colInt(1) & " read later"
-  if parts.len > 0: result = " (" & parts.join(", ") & ")"
+  let (starredKept, laterKept) = ($statement.colInt(0), $statement.colInt(1))
+  if starredKept != "0" and laterKept != "0": result = tr(" ($1 starred, $2 read later)", [starredKept, laterKept])
+  elif starredKept != "0": result = tr(" ($1 starred)", [starredKept])
+  elif laterKept != "0": result = tr(" ($1 read later)", [laterKept])
 
 proc deleteCmd*(name = "") =
   ## Asks first; `y` deletes (confirmDelete), any other key keeps it. `name`: that feed instead of the selected row.
@@ -212,16 +227,19 @@ proc deleteCmd*(name = "") =
     for index, navRow in nav:
       if navRow.kind == nkFeed and cmpIgnoreCase(navRow.label, name) == 0: selectedNavIndex = index; found = true
     if not found:
-      statusMessage = "no feed named " & name
+      statusMessage = tr("no feed named $1", [name])
       return
   let row = nav[selectedNavIndex]
   case row.kind
   of nkFeed:
-    statusMessage = "delete feed " & row.label & " and its " & $storyCount(row.id) & " stories" & keptNote(row.id) & "?  y = delete, any other key = keep"
+    let count = storyCount(row.id)
+    # translators: $3 is empty or a note like " (2 starred)"; the text up to the "?" is also asked in a box
+    statusMessage = trn("delete feed $1 and its $2 story$3?  y = delete, any other key = keep", "delete feed $1 and its $2 stories$3?  y = delete, any other key = keep",
+                        count, row.label, count, keptNote(row.id))
   of nkFolder:
-    statusMessage = "delete folder " & row.label & " (its feeds stay, at the top level)?  y = delete, any other key = keep"
+    statusMessage = tr("delete folder $1 (its feeds stay, at the top level)?  y = delete, any other key = keep", [row.label])
   else:
-    statusMessage = "select a feed or a folder in SOURCES first"
+    statusMessage = tr("select a feed or a folder in SOURCES first")
     return
   deleting = row
 
@@ -229,21 +247,21 @@ proc confirmDelete*(yes: bool) =
   let row = deleting
   deleting = NavRow()
   if not yes:
-    statusMessage = "nothing deleted"
+    statusMessage = tr("nothing deleted")
     return
   var at = -1   # where the deleted feed's row was: the selection stays in its group (folder or ⚠ ERRORS)
   case row.kind
   of nkFeed:
     for index, navRow in nav:
       if navRow.kind == nkFeed and navRow.id == row.id and navRow.inErrors == row.inErrors and navRow.inFeatured == row.inFeatured: at = index
-    recordFeedDelete(row.id, row.url, "deleted feed " & row.label)
+    recordFeedDelete(row.id, row.url, tr("deleted feed $1", [row.label]))
     database.exec("DELETE FROM feed WHERE id = " & $row.id)   # its stories go with it (as the settings window does)
     linkRemoveFeed(row.url)
-    statusMessage = "deleted feed " & row.label
+    statusMessage = tr("deleted feed $1", [row.label])
   of nkFolder:
-    recordFolderDelete(row.id, "deleted folder " & row.label)
+    recordFolderDelete(row.id, tr("deleted folder $1", [row.label]))
     database.deleteFolder(row.id)
-    statusMessage = "deleted folder " & row.label & " (its feeds stay, at the top level)"
+    statusMessage = tr("deleted folder $1 (its feeds stay, at the top level)", [row.label])
   else: return
   selectedNavIndex = 0
   reloadCounts()
@@ -279,7 +297,7 @@ when defined(windows): feedmenu.deleteFeed = deleteFeedUrl
 
 proc openUndo*() =
   if undoLog.len == 0:
-    statusMessage = "nothing to undo"
+    statusMessage = tr("nothing to undo")
     return
   undoOpen = true
   undoSel = 0                          # the list shows the newest change first
@@ -299,9 +317,9 @@ proc undoChoose*() =
   let problem = restoreEntry(entry)
   dropUndo(index)
   if problem.len > 0:
-    statusMessage = "cannot undo (" & entry.label & "): " & problem
+    statusMessage = tr("cannot undo ($1): $2", [entry.label, problem])
     return
-  statusMessage = "undone: " & entry.label
+  statusMessage = tr("undone: $1", [entry.label])
   reloadCounts()
   if entry.kind == ukAddFeed: linkRemoveFeed(entry.text)
   elif entry.kind == ukDelFeed:
@@ -315,13 +333,13 @@ proc undoChoose*() =
 proc importCmd*(args: seq[string]) =
   let path = args.join(" ").strip(chars = {'"', ' '})
   if path.len == 0:
-    statusMessage = "usage: :import <file.opml>"
+    statusMessage = tr("usage: :import <file.opml>")
     return
   try:
     let importResult = database.importOpml(readFile(path))
-    statusMessage = "imported " & $importResult.feeds & " feeds, " & $importResult.folders & " new folders, " & $importResult.skipped & " skipped"
+    statusMessage = tr("imported $1 feeds, $2 new folders, $3 skipped", [$importResult.feeds, $importResult.folders, $importResult.skipped])
   except CatchableError as error:
-    statusMessage = "import failed: " & error.msg
+    statusMessage = tr("import failed: $1", [error.msg])
     return
   reloadCounts()
   rebuildView()
@@ -333,7 +351,7 @@ proc exportCmd*(args: seq[string]) =
   ## :export <file.opml>: every feed, in its folders, as OPML (what :import reads back).
   let path = args.join(" ").strip(chars = {'"', ' '})
   if path.len == 0:
-    statusMessage = "usage: :export <file.opml>"
+    statusMessage = tr("usage: :export <file.opml>")
     return
   var feeds: seq[tuple[folderId: int64, title, url: string]]
   var folders: seq[tuple[id, parent: int64, name: string]]
@@ -341,14 +359,14 @@ proc exportCmd*(args: seq[string]) =
   for folder in folderList: folders.add (folder.id, folder.parent, folder.name)
   try:
     writeFile(path, exportOpml(feeds, folders))
-    statusMessage = "exported " & $feeds.len & " feeds, " & $folders.len & " folders to " & path
+    statusMessage = tr("exported $1 feeds, $2 folders to $3", [$feeds.len, $folders.len, path])
   except CatchableError as error:
-    statusMessage = "export failed: " & error.msg
+    statusMessage = tr("export failed: $1", [error.msg])
 
 proc goTo(found: int, name: string) =
   ## Selects SOURCES row `found` (-1: not listed, `name` says which) with the focus on its headlines, as Enter there.
   if found < 0:
-    statusMessage = name & " is not listed (folder closed or nothing unread: z / e)"
+    statusMessage = tr("$1 is not listed (folder closed or nothing unread: z / e)", [name])
     return
   jumps.note(shownSource)
   if found != selectedNavIndex:
@@ -362,21 +380,26 @@ proc goTo(found: int, name: string) =
   focus = pStories
   jumps.note(shownSource)
 
+proc isCategory(index: int, name: string): bool =
+  ## `name` is Categories[index], in English or the program's language; case ignored, also of letters like Ä.
+  let typed = unicode.toLower(name)
+  typed in [unicode.toLower(Categories[index]), unicode.toLower(categoryNames()[index])]
+
 proc goCmd*(args: seq[string]) =
   ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS) of that name in SOURCES
   ## (case ignored); a feed also listed under ★ FEATURED / ⚠ ERRORS is taken in its folder (the tree comes last in nav).
   let name = args.join(" ")
   if name.len == 0:
-    statusMessage = "usage: :go <feed, folder or category>"
+    statusMessage = tr("usage: :go <feed, folder or category>")
     return
   var found = -1
   for index, row in nav:
     if row.kind in {nkFeed, nkFolder}:
       if cmpIgnoreCase(row.label, name) == 0: found = index
-    elif cmpIgnoreCase(row.label.split(' ', 1)[^1], name) == 0 and found < 0: found = index   # "★ STARRED" -> STARRED; a feed of that name wins
+    elif isCategory(ord(row.kind), name) and found < 0: found = index   # a feed of that name wins
   if found < 0 and not (feedTitles.anyIt(cmpIgnoreCase(it, name) == 0) or folderNames.anyIt(cmpIgnoreCase(it, name) == 0) or
-                        Categories.anyIt(cmpIgnoreCase(it, name) == 0)):
-    statusMessage = "no feed, folder or category named " & name
+                        toSeq(0 .. Categories.high).anyIt(isCategory(it, name))):
+    statusMessage = tr("no feed, folder or category named $1", [name])
   else: goTo(found, name)
 
 proc goFeedUrl(url, title: string) =
@@ -392,18 +415,18 @@ proc staleCmd*(args: seq[string]) =
   if args.len > 0:
     try: days = max(1, parseInt(args[0]))
     except ValueError:
-      statusMessage = "usage: :stale [days]"
+      statusMessage = tr("usage: :stale [days]")
       return
   let now = nowUnix()
   picker.setLen(0)
   for feed in database.staleFeeds(now - days.int64 * 86400):
-    picker.add FoundFeed(title: feed.title, url: feed.url, kind: (if feed.newest == 0: "none" else: ageStr(now - feed.newest)))
+    picker.add FoundFeed(title: feed.title, url: feed.url, kind: (if feed.newest == 0: tr("none") else: ageStr(now - feed.newest)))
   if picker.len == 0:
-    statusMessage = "every feed has a story from the last " & $days & " days"
+    statusMessage = trn("every feed has a story from the last $1 day", "every feed has a story from the last $1 days", days, days)
     return
   pickerSel = 0
   pickerGo = true
-  pickerSite = $picker.len & (if picker.len == 1: " feed" else: " feeds") & " without a story for " & $days & (if days == 1: " day" else: " days")
+  pickerSite = trn("$1 feed without a story for $2", "$1 feeds without a story for $2", picker.len, picker.len, trn("$1 day", "$1 days", days, days))
 
 proc siteOf*(args: seq[string]): string =
   ## :site's address: the website of the named feed, else of the selected SOURCES feed, else of the selected story's feed.
@@ -419,17 +442,17 @@ proc siteOf*(args: seq[string]): string =
 proc siteCmd(args: seq[string]) =
   let site = siteOf(args)
   if site.len == 0:
-    statusMessage = if args.len > 0: "no feed named " & args.join(" ") else: "select a feed or a story first"
+    statusMessage = if args.len > 0: tr("no feed named $1", [args.join(" ")]) else: tr("select a feed or a story first")
   else:
     openUrl(site)
-    statusMessage = "opened " & site
+    statusMessage = tr("opened $1", [site])
 
 proc muteCmd*(args: seq[string]) =
   ## :mute <word> hides the headlines holding it (and marks them read; starred and read-later ones stay);
   ## :mute alone lists the words.
   let word = args.join(" ").strip()
   if word.len == 0:
-    statusMessage = if muted.len == 0: "nothing muted   (:mute <word>)" else: "muted: " & muted.join(", ") & "   (:unmute <word>)"
+    statusMessage = if muted.len == 0: tr("nothing muted   (:mute <word>)") else: tr("muted: $1   (:unmute <word>)", [muted.join(", ")])
     return
   if not muted.anyIt(cmpIgnoreCase(it, word) == 0):
     muted.add word
@@ -438,7 +461,7 @@ proc muteCmd*(args: seq[string]) =
   reloadCounts()
   viewKey = ""   # a new view: the unread-only list must not keep the rows just marked read
   rebuildView()
-  statusMessage = "muted " & word & ": " & $count & " unread headlines marked read and hidden"
+  statusMessage = trn("muted $1: $2 unread headline marked read and hidden", "muted $1: $2 unread headlines marked read and hidden", count, word, count)
 
 proc unmuteCmd*(args: seq[string]) =
   ## :unmute <word>: its headlines show again (they stay read).
@@ -446,12 +469,12 @@ proc unmuteCmd*(args: seq[string]) =
   let before = muted.len
   muted.keepItIf(cmpIgnoreCase(it, word) != 0)
   if muted.len == before:
-    statusMessage = if muted.len == 0: "nothing muted" else: "not muted: " & word & "   (muted: " & muted.join(", ") & ")"
+    statusMessage = if muted.len == 0: tr("nothing muted") else: tr("not muted: $1   (muted: $2)", [word, muted.join(", ")])
     return
   savePrefs()
   viewKey = ""
   rebuildView()
-  statusMessage = "unmuted " & word & " (its headlines stay read)"
+  statusMessage = tr("unmuted $1 (its headlines stay read)", [word])
 
 proc fontCmd*(args: seq[string]) =
   ## :font [name] N
@@ -464,13 +487,13 @@ proc fontCmd*(args: seq[string]) =
   if words.len > 0: fontName = words.join(" ")
   applyFont()
   savePrefs()
-  statusMessage = "font: " & gfxName() & " " & $fontPt & (if words.len > 0 and gfxName() != fontName: "  (" & fontName & " not found)" else: "")
+  statusMessage = tr("font: $1", [gfxName() & " " & $fontPt]) & (if words.len > 0 and gfxName() != fontName: tr("  ($1 not found)", [fontName]) else: "")
 
 proc renameFeed*(feedId: int64, newTitle: string) =
   if newTitle.len == 0: return
   for feed in feedList:
     if feed.id == feedId and feed.title != newTitle:
-      pushUndo(UndoEntry(kind: ukRename, id: feedId, text: feed.title, label: "renamed " & feed.title & " to " & newTitle))
+      pushUndo(UndoEntry(kind: ukRename, id: feedId, text: feed.title, label: tr("renamed $1 to $2", [feed.title, newTitle])))
   let update = database.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
   update.bindInt(1, feedId); update.bindText(2, newTitle); discard update.step(); update.finalize()
   reloadCounts()
@@ -488,13 +511,13 @@ proc renCmd(args: seq[string]) =
       if cmpIgnoreCase(feed.title, oldName) == 0:
         let oldTitle = feed.title   # renameFeed reloads feedList: `feed` must not be used after it
         renameFeed(feed.id, args[split .. ^1].join(" "))
-        statusMessage = "renamed " & oldTitle & " to " & args[split .. ^1].join(" ")
+        statusMessage = tr("renamed $1 to $2", [oldTitle, args[split .. ^1].join(" ")])
         return
-  if args.len == 0: statusMessage = "usage: :ren [<old name>] <new name>"
-  elif current.kind != nkFeed: statusMessage = "select a feed, or name it: :ren <old name> <new name>"
+  if args.len == 0: statusMessage = tr("usage: :ren [<old name>] <new name>")
+  elif current.kind != nkFeed: statusMessage = tr("select a feed, or name it: :ren <old name> <new name>")
   else:
     renameFeed(current.id, args.join(" "))
-    statusMessage = "renamed " & current.label & " to " & args.join(" ")
+    statusMessage = tr("renamed $1 to $2", [current.label, args.join(" ")])
 
 proc mvCmd(args: seq[string]) =
   ## :mv <feed> <folder> moves the feed into the folder (made if missing). Names may hold spaces:
@@ -507,15 +530,15 @@ proc mvCmd(args: seq[string]) =
         let folderName = args[split .. ^1].join(" ")
         let folder = folderNamed(folderName)
         if folder != oldFolder:
-          pushUndo(UndoEntry(kind: ukMove, id: feedId, folder: oldFolder, label: "moved " & title & " to " & folderName))
+          pushUndo(UndoEntry(kind: ukMove, id: feedId, folder: oldFolder, label: tr("moved $1 to $2", [title, folderName])))
           let update = database.prepare("UPDATE feed SET folder_id = ?2 WHERE id = ?1")
           update.bindInt(1, feedId); update.bindInt(2, folder); discard update.step(); update.finalize()
         reloadCounts()
         rebuildView(0)
         writeFeedsFile()
-        statusMessage = "moved " & title & " to " & folderName
+        statusMessage = tr("moved $1 to $2", [title, folderName])
         return
-  statusMessage = if args.len < 2: "usage: :mv <feed> <folder>" else: "no feed named " & args[0 ..< ^1].join(" ")
+  statusMessage = if args.len < 2: tr("usage: :mv <feed> <folder>") else: tr("no feed named $1", [args[0 ..< ^1].join(" ")])
 
 proc statsCmd(args: seq[string]) =
   ## :stats opens the statistics window of the selected feed, :stats <name> of the feed with that name.
@@ -524,7 +547,7 @@ proc statsCmd(args: seq[string]) =
     row = NavRow()
     for navRow in nav:
       if navRow.kind == nkFeed and cmpIgnoreCase(navRow.label, args.join(" ")) == 0: row = navRow
-  if row.kind != nkFeed: statusMessage = (if args.len > 0: "no feed named " & args.join(" ") else: "select a feed first")
+  if row.kind != nkFeed: statusMessage = (if args.len > 0: tr("no feed named $1", [args.join(" ")]) else: tr("select a feed first"))
   else: showStats(hwnd, row.label, database.feedStats(row.id, epochTime().int64), @(heatMap.counts.getOrDefault(row.id)))
 
 proc picturesFeed*(): int64 =
@@ -543,12 +566,12 @@ proc setPictures*(feedId: int64, on: bool) =
   reloadCounts()
   writeFeedsFile()
   readFor = 0   # shown again, with its pictures asked for
-  statusMessage = "pictures " & (if on: "on" else: "off") & " for " & title &
-                  (if imagesAll: "  (all feeds show pictures now: :images all off)" else: "")
+  statusMessage = (if on: tr("pictures on for $1", [title]) else: tr("pictures off for $1", [title])) &
+                  (if imagesAll: tr("  (all feeds show pictures now: :images all off)") else: "")
 
 proc togglePictures*() =
   let feedId = picturesFeed()
-  if feedId == 0: statusMessage = "select a feed or a story first"
+  if feedId == 0: statusMessage = tr("select a feed or a story first")
   else: setPictures(feedId, not feedPictures(feedId))
 
 proc setView*(feedId: int64, readView: ReadView) =
@@ -561,18 +584,18 @@ proc setView*(feedId: int64, readView: ReadView) =
   reloadCounts()
   writeFeedsFile()
   readFor = 0   # shown again in the new view
-  statusMessage = "view " & $readView & " for " & title
+  statusMessage = tr("view $1 for $2", [$readView, title])
 
 proc setViewCmd*(readView: ReadView) =
   ## The view of the feed `i` would switch (picturesFeed).
   let feedId = picturesFeed()
-  if feedId == 0: statusMessage = "select a feed or a story first"
+  if feedId == 0: statusMessage = tr("select a feed or a story first")
   else: setView(feedId, readView)
 
 proc cycleView*() =
   ## `v`: Auto -> Feed -> Text -> Story -> Auto for the feed.
   let feedId = picturesFeed()
-  if feedId == 0: statusMessage = "select a feed or a story first"
+  if feedId == 0: statusMessage = tr("select a feed or a story first")
   else: setView(feedId, if viewOf(feedId) == rvStory: rvAuto else: succ(viewOf(feedId)))
 
 proc setPicturesAll*(on: bool) =
@@ -583,13 +606,14 @@ proc setPicturesAll*(on: bool) =
   var own = 0
   for feed in feedList:
     if feed.images: inc own
-  statusMessage = if on: "pictures on for all feeds" else: "pictures for all feeds off (" & $own & " feeds keep theirs)"
+  statusMessage = if on: tr("pictures on for all feeds")
+                  else: trn("pictures for all feeds off ($1 feed keeps its own)", "pictures for all feeds off ($1 feeds keep theirs)", own, own)
 
 proc setMouseMode*(on: bool) =
   mouseMode = on
   hoverButton = -1
   savePrefs()
-  statusMessage = if on: "mouse mode: buttons above and below  (F11 = keyboard mode)" else: "keyboard mode  (F11 = mouse mode)"
+  statusMessage = if on: tr("mouse mode: buttons above and below  (F11 = keyboard mode)") else: tr("keyboard mode  (F11 = mouse mode)")
 
 proc setLayout*(index: int) =
   density = index
@@ -617,7 +641,7 @@ proc settingsCmd(args: seq[string]) =
   template number(variable: int, allowed: Slice[int], apply: untyped) =
     let wanted = try: parseInt(value) except ValueError: -1
     if value.len == 0: statusMessage = name & ": " & $variable & "  (:settings " & name & " " & $allowed.a & "-" & $allowed.b & ")"
-    elif wanted notin allowed: statusMessage = name & ": a number " & $allowed.a & "-" & $allowed.b
+    elif wanted notin allowed: statusMessage = tr("$1: a number $2-$3", [name, $allowed.a, $allowed.b])
     else:
       variable = wanted
       apply
@@ -646,9 +670,17 @@ proc settingsCmd(args: seq[string]) =
   of "mouse":
     if onOff(value) < 0: statusMessage = "mouse: " & (if mouseMode: "on" else: "off") & "  (:settings mouse on|off)"
     else: setMouseMode(onOff(value) == 1)
+  of "language":
+    let choices = languageChoices()
+    let at = choices.mapIt(it.toLowerAscii).find(value.toLowerAscii)
+    if at >= 0:
+      setLanguage(choices[at])
+      savePrefs()
+      statusMessage = "language " & languageName
+    else: statusMessage = "language: " & languageName & "  (:language " & choices.join("|") & ")"
   of "font", "theme", "layout": runCmd(name & " " & value)   # as :font, :theme, :layout
   of "view": runCmd("view default " & value)
-  else: statusMessage = "unknown setting: " & args[0] & "  (" & SettingsKeys.join(" ") & ")"
+  else: statusMessage = tr("unknown setting: $1", [args[0]]) & "  (" & SettingsKeys.join(" ") & ")"
 
 proc runCmd*(line: string) =
   let (name, args) = parseCommand(line)
@@ -661,13 +693,13 @@ proc runCmd*(line: string) =
   of "mv": mvCmd(args)
   of "stats": statsCmd(args)
   of "folder":
-    if args.len == 0: statusMessage = "usage: :folder <name>"
+    if args.len == 0: statusMessage = tr("usage: :folder <name>")
     else:
       let folderId = database.addFolder(args.join(" "), selectedFolder())
-      pushUndo(UndoEntry(kind: ukAddFolder, id: folderId, label: "added folder " & args.join(" ")))
+      pushUndo(UndoEntry(kind: ukAddFolder, id: folderId, label: tr("added folder $1", [args.join(" ")])))
       reloadCounts()
       writeFeedsFile()
-      statusMessage = "folder added: " & args.join(" ")
+      statusMessage = tr("folder added: $1", [args.join(" ")])
   of "import": importCmd(args)
   of "export": exportCmd(args)
   of "go": goCmd(args)
@@ -682,37 +714,38 @@ proc runCmd*(line: string) =
     let rest = if isDefault: args[1 .. ^1] else: args
     let wanted = if rest.len > 0: parseEnum[ReadView](rest[0].toLowerAscii, rvDefault) else: rvDefault
     if rest.len > 0 and wanted == rvDefault:
-      statusMessage = "unknown view: " & rest[0] & "  (auto | feed | text | story)"
+      statusMessage = tr("unknown view: $1", [rest[0]]) & "  (auto | feed | text | story)"
     elif isDefault:
-      if rest.len == 0: statusMessage = "default view: " & $defaultView & "  (:view default auto|feed|text|story)"
+      if rest.len == 0: statusMessage = tr("default view: $1", [$defaultView]) & "  (:view default auto|feed|text|story)"
       else:
         defaultView = wanted
         savePrefs()
         readFor = 0
-        statusMessage = "default view " & $defaultView
+        statusMessage = tr("default view $1", [$defaultView])
     elif rest.len == 0:
       let feedId = picturesFeed()
-      statusMessage = (if feedId == 0: "default view: " & $defaultView else: "view: " & $viewOf(feedId)) &
+      statusMessage = (if feedId == 0: tr("default view: $1", [$defaultView]) else: tr("view: $1", [$viewOf(feedId)])) &
                       "  (:view auto|feed|text|story, :view default <view>)"
     else: setViewCmd(wanted)
   of "reload":   # developer command, not in the help: forget the selected story's cached page, it is loaded again
-    if selectedStoryIndex notin 0 ..< view.len: statusMessage = "select a story first"
-    elif viewOf(view[selectedStoryIndex].feedId) == rvFeed: statusMessage = "the feed's view is Feed: no page"
+    if selectedStoryIndex notin 0 ..< view.len: statusMessage = tr("select a story first")
+    elif viewOf(view[selectedStoryIndex].feedId) == rvFeed: statusMessage = tr("the feed's view is Feed: no page")
     else:
       let id = view[selectedStoryIndex].id
       database.forgetText(id)
       requested.excl id
       readFor = 0
-      statusMessage = "reloading page"
+      statusMessage = tr("reloading page")
   of "theme":
     if args.len == 0: statusMessage = "theme: " & themeName & "  (:theme " & Themes.join(" | ") & " | " & AutoTheme & ")"
     elif setTheme(args[0]):
       savePrefs()
       statusMessage = "theme " & themeName
-    else: statusMessage = "unknown theme: " & args[0] & "  (" & Themes.join(" | ") & " | " & AutoTheme & ")"
+    else: statusMessage = tr("unknown theme: $1", [args[0]]) & "  (" & Themes.join(" | ") & " | " & AutoTheme & ")"
   of "read": markViewRead()
   of "refresh": refreshNow()
   of "settings": settingsCmd(args)
+  of "language": settingsCmd(@["language"] & args)
   of "help": (helpAbout = false; showHelp = true)
   of "about": (helpAbout = true; showHelp = true)
   of "images":
@@ -721,7 +754,7 @@ proc runCmd*(line: string) =
     let switchValue = if rest.len > 0: onOff(rest[0]) else: -1
     if all: setPicturesAll(if switchValue < 0: not imagesAll else: switchValue == 1)
     elif switchValue < 0: togglePictures()
-    elif picturesFeed() == 0: statusMessage = "select a feed or a story first"
+    elif picturesFeed() == 0: statusMessage = tr("select a feed or a story first")
     else: setPictures(picturesFeed(), switchValue == 1)
   of "mouse":
     let switchValue = if args.len > 0: onOff(args[0]) else: -1
@@ -738,4 +771,4 @@ proc runCmd*(line: string) =
     if name.len > 1 and name[^1] == 'r' and name[0 ..< ^1].allCharsInSet(Digits):
       markFeedRead(try: parseInt(name[0 ..< ^1]) except ValueError: 0)
       dropHidden()
-    else: statusMessage = "unknown command: " & name
+    else: statusMessage = tr("unknown command: $1", [name])

@@ -15,6 +15,11 @@ First steps
   ,                         settings
   F11                       mouse mode
 
+Language
+  FeedMatrix takes the language of Windows. To change it: :language en (or de, auto; Tab lists them).
+  The folder lang belongs next to feedmatrix.exe. Another language is one more file in it,
+  e.g. feedmatrix-fr.mo (template for translating with Poedit: feedmatrix.pot).
+
 Data
   Everything is in %APPDATA%\feedmatrix. To remove FeedMatrix, delete the program folder and this one.
   If "Start with Windows" is on, switch it off in the settings first.

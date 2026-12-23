@@ -101,7 +101,8 @@ proc renderFrame(dialog: GlassDialog) =
       releaseGpu(dialog.gpu); dialog.closing = true; return
     dialog.bridge.setNavKeyboard(glassKeyboardNav)
     let currentPalette = dialog.palette
-    dialog.bridge.setStyle(currentPalette.bg, currentPalette.text, currentPalette.muted, currentPalette.accent, currentPalette.hot, currentPalette.dark, max(currentPalette.tintAlpha, DialogTintAlpha))
+    dialog.bridge.setStyle(currentPalette.bg, currentPalette.text, currentPalette.muted, currentPalette.accent, currentPalette.hot, currentPalette.dark, if currentPalette.flat: 1'f32 else: max(currentPalette.tintAlpha, DialogTintAlpha))
+    if currentPalette.flat: dialog.bridge.setFlat()
     dialog.ready = true
   dialog.bridge.beginFrame(dialog.width, dialog.height)
   if titleBar(dialog.title) or escapePressed(): dialog.closing = true
@@ -184,7 +185,7 @@ proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {
       let h = int32(HIWORD(lParam))
       if w > 0 and h > 0 and (w != dialog.width or h != dialog.height):
         dialog.width = w; dialog.height = h
-        setRoundedRegion(hwnd, w, h, CornerRadius)
+        if not dialog.palette.flat: setRoundedRegion(hwnd, w, h, CornerRadius)
         # the bridge takes the new back buffer at the next frame; if resizing fails it keeps drawing at the old size
         if dialog.ready: discard resizeGpu(dialog.gpu, w, h)
         requestFrames(dialog)
@@ -244,8 +245,9 @@ proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32,
     y = max(area.top, min(y, area.bottom - height))
   result.hwnd = CreateWindowExW(DWORD(WS_EX_NOREDIRECTIONBITMAP) or (if owner == 0: DWORD(WS_EX_APPWINDOW) else: 0), ClassName, title, DWORD(WS_POPUP),
                                 x, y, width, height, owner, 0, GetModuleHandleW(nil), nil)
-  discard enableBlurBehind(result.hwnd)
-  setRoundedRegion(result.hwnd, width, height, CornerRadius)
+  if not result.palette.flat:
+    discard enableBlurBehind(result.hwnd)
+    setRoundedRegion(result.hwnd, width, height, CornerRadius)
   if blocksOwner and owner != 0: discard EnableWindow(owner, FALSE)
   discard SetTimer(result.hwnd, 1, CaretTimerMs, nil)
   discard ShowWindow(result.hwnd, SW_SHOW)

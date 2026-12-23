@@ -1,4 +1,4 @@
-## The glass popups look like the main window: its theme colours and its font.
+## The dialog windows look like the main window: its theme colours, its font, square and opaque like draw.drawPicker.
 import std/[os, strutils]
 import glassui/[palette, glassdialog]
 from ../../../common/src/feedmatrix/state import activePalette, fontName
@@ -7,8 +7,8 @@ const FontDirs = [r"C:\Windows\Fonts", r"C:\Users\Public\Fonts"]
 
 proc dialogPalette*(): GlassPalette =
   let colors = activePalette
-  GlassPalette(bg: int(colors.bg), text: int(colors.bright), muted: int(colors.dim), accent: int(colors.accent), hot: int(colors.hot),
-               dark: colors.dark, tintAlpha: if colors.dark: 0.74 else: 0.72)
+  GlassPalette(bg: int(colors.bar), text: int(colors.bright), muted: int(colors.dim), accent: int(colors.accent), hot: int(colors.hot),
+               dark: colors.dark, tintAlpha: 1, flat: true)
 
 proc dialogProvider(): GlassPalette =
   ## Called for every opened popup: the theme and `:font` changes show up in the next one.

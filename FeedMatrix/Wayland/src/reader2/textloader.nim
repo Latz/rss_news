@@ -5,8 +5,8 @@
 ## A "head" job loads only the start of a page for its share image (og:image, feedcore's findPageImage): the
 ## thumbnail of a magazine card whose feed has no picture.
 ## The queue is ordered by priority (lower = sooner, then first come): the selected story overtakes pages queued
-## ahead. Droppable jobs (magazine cards) that are no longer wanted leave the queue before they start.
-import std/[tables, locks, sets, strutils]
+## ahead.
+import std/[tables, locks, strutils]
 import ../feedmatrix/win
 import feedcore/[http, htmlsanitize]
 import fulltext
@@ -20,7 +20,6 @@ type
     id*: int64
     url*: string
     priority*: int
-    droppable*: bool
     head*: bool            ## only the share image of the page
   Done* = object
     id*: int64
@@ -47,24 +46,14 @@ proc pickNext*(queue: seq[Job]): int =
     if queue[i].priority < queue[result].priority: result = i
 
 proc mergeJob*(queue: var seq[Job], job: Job, onlyRaise = false): bool =
-  ## Adds `job`, or moves the job already waiting for the same story (and kind) up to its priority; a non-droppable
-  ## request keeps it from being dropped. `onlyRaise`: never adds. True if a job was added.
+  ## Adds `job`, or moves the job already waiting for the same story (and kind) up to its priority. `onlyRaise`: never adds. True if a job was added.
   for waiting in queue.mitems:
     if waiting.id == job.id and waiting.head == job.head:
       waiting.priority = min(waiting.priority, job.priority)
-      waiting.droppable = waiting.droppable and job.droppable
       return false
   if onlyRaise: return false
   queue.add job
   true
-
-proc dropUnwanted*(queue: var seq[Job], wanted: HashSet[int64]): seq[int64] =
-  ## Removes the droppable jobs whose story is not in `wanted`; returns their ids.
-  var kept: seq[Job]
-  for job in queue:
-    if job.droppable and job.id notin wanted: result.add job.id
-    else: kept.add job
-  queue = kept
 
 # -- the threads ------------------------------------------------------------------------------------
 
@@ -106,7 +95,7 @@ proc work(hwnd: int) {.thread.} =
     outbox.send(done)
     wakeContext(hwnd)
 
-proc queueText*(hwnd: int, id: int64, url: string, priority = 0, droppable = false, onlyRaise = false, head = false) =
+proc queueText*(hwnd: int, id: int64, url: string, priority = 0, onlyRaise = false, head = false) =
   ## Queues the page (with `head`: only its share image) of story `id`, see mergeJob. `onlyRaise`: for a story already
   ## asked for, whose page may be loading right now (no longer waiting), so adding it would load it twice.
   if url.len == 0 and not onlyRaise: return
@@ -116,13 +105,8 @@ proc queueText*(hwnd: int, id: int64, url: string, priority = 0, droppable = fal
     running = true
   var added = false
   withLock lock:
-    added = jobs.mergeJob(Job(id: id, url: url, priority: priority, droppable: droppable, head: head), onlyRaise)
+    added = jobs.mergeJob(Job(id: id, url: url, priority: priority, head: head), onlyRaise)
   if added: signal(wake)
-
-proc retainPages*(wanted: HashSet[int64]): seq[int64] =
-  ## Drops the waiting droppable jobs whose story is not in `wanted`; returns their ids (they count as not requested).
-  if not running: return
-  withLock lock: result = jobs.dropUnwanted(wanted)
 
 proc pollText*(): seq[Done] =
   if not running: return

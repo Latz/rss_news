@@ -4,8 +4,11 @@ import std/[times, sets, math, strutils, sequtils, tables]
 import store, queries, grid, feedsfile
 import reader2/settings
 import gfx
-import cmdline, prefs, theme, win
+import cmdline, prefs, theme, win, language
+import gettext_i18n
 from feedseeker import FoundFeed
+
+useDomain "feedmatrix"
 
 static:   # theme.nim stays free of reader2 (SignalGrid imports it)
   for themeIndex, (name, _) in Palettes: doAssert name == Themes[themeIndex], "theme names differ from reader2's Themes: " & name
@@ -95,6 +98,7 @@ var
   workDir*, stateFile*: string
   prefsPath*, feedsPath*: string  # settings.json and feeds.json in workDir
   prefsSeen*, feedsSeen* = ""        # their text as last written or read here: a file event with this text is our own
+  feedsFileWins* = false             # feeds.json was edited while FeedMatrix was closed: the daemon gets its list, not the other way
   feedList*: seq[FeedInfo]
   feedTitles*: seq[string]       ## the titles of feedList, for the suggestions of the command line (no copy per frame)
   folderList*: seq[FolderInfo]
@@ -106,6 +110,8 @@ var
   starred*, later* = 0
   collapsed*: HashSet[int64]      # folder ids closed in SOURCES (`z`, `Z`), kept in settings.json
   muted*: seq[string]             # :mute words (kept in settings.json): their headlines are hidden and marked read
+  pickerMenu*: seq[proc ()]       # the picker is a feed's right-click menu: what each entry does (empty = no menu)
+  pickerMenuX*, pickerMenuY*: float32   # where the right click was: the menu opens beside it
   pickerGo* = false               # the picker lists feeds to go to (:stale), not feeds to add
   focus* = pStories
   mode* = mNormal
@@ -161,6 +167,7 @@ var
   # look
   defaultView* = rvAuto          # READ's view of the feeds without their own (Settings, :view default, settings.json)
   wrapHeadlines* = false         # a headline continues on a second line (list rows are two lines high)
+  languageName* = AutoLanguage    # :settings language (settings.json "language"); changed with model.setLanguage
   density* = 1                   # row spacing in every pane: index into Densities (:layout, Settings, settings.json "layout")
   feedBars* = false              # 24-hour bars next to each feed in SOURCES
   rankFeeds* = false             # feeds used often move up in their folder (settings.json / Settings)
@@ -213,7 +220,7 @@ var
 proc nowUnix*(): int64 = getTime().toUnix
 
 proc ageStr*(seconds: int64): string =
-  if seconds < 60: "now"
+  if seconds < 60: tr("now")   # translators: age of a headline in a narrow column, at most 4 characters
   elif seconds < 3600: $(seconds div 60) & "m"
   elif seconds < 86400: $(seconds div 3600) & "h"
   elif seconds < 86400 * 14: $(seconds div 86400) & "d"
@@ -259,13 +266,15 @@ proc wantsPage*(feedText: string, view: ReadView): bool =
 const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # settings.json "sort"
 
 proc savePrefs*() =
-  try: prefsSeen = writePrefs(prefsPath, Prefs(font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, density: density, feedBars: feedBars, rankFeeds: rankFeeds, featuredCount: featuredCount, showErrors: showErrors, markAboveRead: markAboveRead, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
+  try: prefsSeen = writePrefs(prefsPath, Prefs(language: languageName, font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, density: density, feedBars: feedBars, rankFeeds: rankFeeds, featuredCount: featuredCount, showErrors: showErrors, markAboveRead: markAboveRead, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
                                            sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), muted: muted, daemon: daemon))
-  except CatchableError as e: statusMessage = "settings not saved: " & e.msg
+  except CatchableError as e: statusMessage = tr("settings not saved: $1", [e.msg])
 
 proc loadPrefs*() =
-  let (loaded, text) = readPrefs(prefsPath, workDir)
+  let (loaded, text) = readPrefs(prefsPath)
   prefsSeen = text
+  languageName = loaded.language
+  applyLanguage(languageName)
   fontName = loaded.font
   fontPt = loaded.fontPt
   defaultView = parseEnum[ReadView](loaded.readView, rvAuto)
@@ -301,7 +310,7 @@ proc writeFeedsFile*() =
     if text != feedsSeen:
       writeFileAtomic(feedsPath, text)
       feedsSeen = text
-  except CatchableError as e: statusMessage = "feeds.json not saved: " & e.msg
+  except CatchableError as e: statusMessage = tr("feeds.json not saved: $1", [e.msg])
 
 proc setTheme*(name: string): bool {.discardable.} =
   ## Switches to theme `name` at runtime (colours, title bar, repaint); false for an unknown name.
