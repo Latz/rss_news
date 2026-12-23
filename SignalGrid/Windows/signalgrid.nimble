@@ -8,6 +8,8 @@ binDir        = "build"
 
 requires "nim >= 2.0.0"
 requires "winim >= 3.9.0"
+requires "zippy >= 0.10.0"   # feedcore: gzip/deflate
+requires "brotli >= 0.1.0"   # feedcore: Brotli
 requires "regex >= 0.24.0"
 
 task release, "optimised GUI build":
