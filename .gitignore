@@ -1,3 +1,11 @@
+# Test binaries built on Linux (no extension)
+**/tests/test_*
+**/tests/t_*
+!**/tests/test_*.*
+!**/tests/t_*.*
+!**/tests/test_*/
+!**/tests/t_*/
+
 # Nim build artifacts
 nimcache/
 *.exe
