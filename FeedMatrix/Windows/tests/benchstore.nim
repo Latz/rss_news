@@ -1,0 +1,16 @@
+## The filled store the benches measure on.
+import std/[os, strutils]
+import store, fulltext
+
+proc openBenchStore*(dir: string, feedCount: int, title: string): PDb =
+  ## A new store in `dir` with 20 stories per feed; `title`: $1 = story number, $2 = feed number.
+  createDir(dir)
+  result = openStore(dir / "feedmatrix.db")
+  result.exec("BEGIN")
+  for feedNumber in 1 .. feedCount:
+    let feed = result.addFeed("https://f" & $feedNumber & ".example/rss", "Feed " & $feedNumber)
+    for storyNumber in 1 .. 20:
+      result.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feed & ", 'g" & $storyNumber &
+                  "', '" & title % [$storyNumber, $feedNumber] & "', " & $(1_700_000_000 + feedNumber * 20 + storyNumber) & ", 'text')")
+  result.exec("COMMIT")
+  result.ensureCache()

@@ -2,21 +2,11 @@
 import std/[os, times, strutils, monotimes]
 import winim/lean
 include ../../common/src/feedmatrix/app
-import queries, fulltext
+import queries, benchstore
 
 let feedsWanted = if paramCount() > 0: parseInt(paramStr(1)) else: 500
 let dir = getTempDir() / ("feedmatrix_benchw_" & $getCurrentProcessId())
-createDir(dir)
-let benchDb = openStore(dir / "feedmatrix.db")
-benchDb.exec("BEGIN")
-for feedNumber in 1 .. feedsWanted:
-  let feed = benchDb.addFeed("https://f" & $feedNumber & ".example/rss", "Feed " & $feedNumber)
-  for storyNumber in 1 .. 20:
-    benchDb.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feed & ", 'g" & $storyNumber &
-                 "', 'a rather long headline number " & $storyNumber & " of feed " & $feedNumber & " about nothing in particular at all', " &
-                 $(1_700_000_000 + feedNumber * 20 + storyNumber) & ", 'text')")
-benchDb.exec("COMMIT")
-benchDb.ensureCache()
+let benchDb = openBenchStore(dir, feedsWanted, "a rather long headline number $1 of feed $2 about nothing in particular at all")
 hwnd = CreateWindowEx(0, "STATIC", "bench", WS_POPUP or WS_VISIBLE, 0, 0, 1600, 900, 0, 0, 0, nil)
 appInit(benchDb, dir, dir / "feedstate.json")
 doAssert d2dPreload()
