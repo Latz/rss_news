@@ -267,114 +267,139 @@ proc parseStartTag(document: string, pos: var int, element: var XmlNode, isEmpty
     return false
   true
 
+type TreeState = object
+  pos: int
+  rootElement: XmlNode
+  openElements: seq[XmlNode]
+  pendingText: string     # text collected since the last non-text token
+  nextTagStart: int       # position of the next '<' after pos, -1 when not looked up yet
+  keepWhitespace: bool    # last token was text, an entity or a comment: white space after it is kept
+
+# The steps below read one token at state.pos; false: the document has to go to the stdlib parser.
+# {.inline.} on the ones that run per piece of text: without it the parse takes a third longer (-d:release).
+
+proc flushPendingText(state: var TreeState) =
+  if state.pendingText.len > 0:
+    state.openElements[^1].add newText(move state.pendingText)
+    state.pendingText = ""
+
+proc closeElement(document: string, state: var TreeState): bool =
+  flushPendingText(state)
+  inc state.pos, 2
+  let closingName = scanName(document, state.pos)
+  if closingName.len == 0 or state.openElements.len == 0 or closingName != state.openElements[^1].tag: return false
+  skipWhitespace(document, state.pos)
+  if charAtOrNul(document, state.pos) != '>': return false
+  inc state.pos
+  discard state.openElements.pop()
+  state.keepWhitespace = false
+  true
+
+proc addCData(document: string, state: var TreeState): bool =
+  if state.openElements.len == 0: return false
+  flushPendingText(state)
+  let cdataEnd = findTerminator(document, ']', ']', '>', state.pos + 9)
+  if cdataEnd < 0: return false
+  state.openElements[^1].add newCData(sliceWithNormalizedNewlines(document, state.pos + 9, cdataEnd))
+  state.pos = cdataEnd + 3
+  state.keepWhitespace = false
+  true
+
+proc addComment(document: string, state: var TreeState): bool =
+  flushPendingText(state)
+  let commentEnd = findTerminator(document, '-', '-', '>', state.pos + 4)
+  if commentEnd < 0: return false
+  state.openElements[^1].add newComment(sliceWithNormalizedNewlines(document, state.pos + 4, commentEnd))
+  state.pos = commentEnd + 3
+  # Nim >= 2.4 drops the white space right after a comment, older stdlibs keep it
+  state.keepWhitespace = NimMajor == 2 and NimMinor < 4
+  true
+
+proc readDeclaration(document: string, state: var TreeState): bool =
+  ## "<!": CDATA, comment or a declaration to skip
+  if document.continuesWith("[CDATA[", state.pos + 2): return addCData(document, state)
+  if document.continuesWith("--", state.pos + 2): return addComment(document, state)
+  flushPendingText(state)
+  state.keepWhitespace = false
+  skipDeclaration(document, state.pos)
+
+proc skipInstruction(document: string, state: var TreeState): bool =
+  flushPendingText(state)
+  inc state.pos, 2
+  if scanName(document, state.pos).len == 0: return false
+  let instructionEnd = findProcessingInstructionEnd(document, state.pos)
+  if instructionEnd < 0: return false
+  state.pos = instructionEnd + 2
+  state.keepWhitespace = false
+  true
+
+proc openElement(document: string, state: var TreeState): bool =
+  flushPendingText(state)
+  inc state.pos
+  var element: XmlNode
+  var isEmptyElement = false
+  if not parseStartTag(document, state.pos, element, isEmptyElement): return false
+  if state.openElements.len > 0: state.openElements[^1].add element
+  else: state.rootElement = element
+  if not isEmptyElement:
+    if state.openElements.len >= MaxElementDepth: return false
+    state.openElements.add element
+  state.keepWhitespace = false
+  true
+
+proc readMarkup(document: string, state: var TreeState): bool =
+  case charAtOrNul(document, state.pos + 1)
+  of '/': closeElement(document, state)
+  of '!': readDeclaration(document, state)
+  of '?': skipInstruction(document, state)
+  else: openElement(document, state)
+
+proc readWhitespace(document: string, state: var TreeState) {.inline.} =
+  let whitespaceStart = state.pos
+  skipWhitespace(document, state.pos)
+  if state.keepWhitespace: addWithNormalizedNewlines(state.pendingText, document, whitespaceStart, state.pos)
+  # a whitespace token, kept or dropped, is never followed by another one; the token that
+  # follows decides again
+  state.keepWhitespace = false
+
+proc readEntity(document: string, state: var TreeState): bool {.inline.} =
+  var entityText = ""
+  case parseEntity(document, state.pos, entityText)
+  of entityInvalid: return false
+  of entityDecodedText: state.pendingText.add entityText
+  of entityNamed:
+    flushPendingText(state)
+    state.openElements[^1].add newEntity(entityText)
+  state.keepWhitespace = true
+  true
+
+proc readText(document: string, state: var TreeState): bool {.inline.} =
+  if state.pos >= document.len: return false
+  # memchr hops: a byte loop here dominates the whole parse. The next '<' is remembered
+  # because text with many entities would otherwise rescan up to it after every one.
+  if state.nextTagStart <= state.pos:
+    state.nextTagStart = document.find('<', state.pos + 1)
+    if state.nextTagStart < 0: state.nextTagStart = document.len
+  var textEnd = state.nextTagStart
+  if state.nextTagStart - state.pos > 1:
+    let ampersandPos = document.find('&', state.pos + 1, state.nextTagStart - 1)
+    if ampersandPos >= 0: textEnd = ampersandPos
+  addWithNormalizedNewlines(state.pendingText, document, state.pos, textEnd)
+  state.pos = textEnd
+  state.keepWhitespace = true
+  true
+
 proc parseXmlFast*(document: string): XmlNode =
   ## nil: the caller has to use the stdlib parser for this document
-  let documentLen = document.len
-  if documentLen == 0 or '\0' in document: return nil
-  template charAt(index: int): char = (if index < documentLen: document[index] else: '\0')
-
-  var pos = 0
-  var rootElement: XmlNode = nil
-  var openElements: seq[XmlNode] = @[]
-  var pendingText = ""        # text collected since the last non-text token
-  var nextTagStart = -1       # position of the next '<' after pos, -1 when not looked up yet
-  var keepWhitespace = false  # last token was text, an entity or a comment: white space after it is kept
-
-  template flushPendingText =
-    if pendingText.len > 0:
-      openElements[^1].add newText(move pendingText)
-      pendingText = ""
-
-  if not skipProlog(document, pos): return nil
-
-  while true:
-    let currentChar = charAt(pos)
-    case currentChar
-    of '<':
-      let nextChar = charAt(pos + 1)
-      if nextChar == '/':
-        flushPendingText()
-        inc pos, 2
-        let closingName = scanName(document, pos)
-        if closingName.len == 0 or openElements.len == 0 or closingName != openElements[^1].tag: return nil
-        skipWhitespace(document, pos)
-        if charAt(pos) != '>': return nil
-        inc pos
-        discard openElements.pop()
-        if openElements.len == 0: return rootElement
-        keepWhitespace = false
-      elif nextChar == '!':
-        if document.continuesWith("[CDATA[", pos + 2):
-          if openElements.len == 0: return nil
-          flushPendingText()
-          let cdataEnd = findTerminator(document, ']', ']', '>', pos + 9)
-          if cdataEnd < 0: return nil
-          openElements[^1].add newCData(sliceWithNormalizedNewlines(document, pos + 9, cdataEnd))
-          pos = cdataEnd + 3
-          keepWhitespace = false
-        elif charAt(pos + 2) == '-' and charAt(pos + 3) == '-':
-          flushPendingText()
-          let commentEnd = findTerminator(document, '-', '-', '>', pos + 4)
-          if commentEnd < 0: return nil
-          openElements[^1].add newComment(sliceWithNormalizedNewlines(document, pos + 4, commentEnd))
-          pos = commentEnd + 3
-          # Nim >= 2.4 drops the white space right after a comment, older stdlibs keep it
-          keepWhitespace = NimMajor == 2 and NimMinor < 4
-        else:
-          flushPendingText()
-          if not skipDeclaration(document, pos): return nil
-          keepWhitespace = false
-      elif nextChar == '?':
-        flushPendingText()
-        inc pos, 2
-        if scanName(document, pos).len == 0: return nil
-        let instructionEnd = findProcessingInstructionEnd(document, pos)
-        if instructionEnd < 0: return nil
-        pos = instructionEnd + 2
-        keepWhitespace = false
-      else:
-        # start tag
-        if openElements.len > 0: flushPendingText()
-        inc pos
-        var element: XmlNode
-        var isEmptyElement = false
-        if not parseStartTag(document, pos, element, isEmptyElement): return nil
-        if openElements.len > 0: openElements[^1].add element
-        else: rootElement = element
-        if isEmptyElement:
-          if openElements.len == 0: return rootElement
-        else:
-          if openElements.len >= MaxElementDepth: return nil
-          openElements.add element
-        keepWhitespace = false
-    of ' ', '\t', '\r', '\n':
-      var whitespaceEnd = pos + 1
-      while whitespaceEnd < documentLen and document[whitespaceEnd] in WhitespaceChars: inc whitespaceEnd
-      if keepWhitespace: addWithNormalizedNewlines(pendingText, document, pos, whitespaceEnd)
-      pos = whitespaceEnd
-      # a whitespace token, kept or dropped, is never followed by another one; the token that
-      # follows decides again
-      keepWhitespace = false
-    of '&':
-      var entityText = ""
-      case parseEntity(document, pos, entityText)
-      of entityInvalid: return nil
-      of entityDecodedText: pendingText.add entityText
-      of entityNamed:
-        flushPendingText()
-        openElements[^1].add newEntity(entityText)
-      keepWhitespace = true
-    else:
-      if pos >= documentLen: return nil
-      # memchr hops: a byte loop here dominates the whole parse. The next '<' is remembered
-      # because text with many entities would otherwise rescan up to it after every one.
-      if nextTagStart <= pos:
-        nextTagStart = document.find('<', pos + 1)
-        if nextTagStart < 0: nextTagStart = documentLen
-      var textEnd = nextTagStart
-      if nextTagStart - pos > 1:
-        let ampersandPos = document.find('&', pos + 1, nextTagStart - 1)
-        if ampersandPos >= 0: textEnd = ampersandPos
-      addWithNormalizedNewlines(pendingText, document, pos, textEnd)
-      pos = textEnd
-      keepWhitespace = true
+  if document.len == 0 or '\0' in document: return nil
+  var state = TreeState(nextTagStart: -1)
+  if not skipProlog(document, state.pos): return nil
+  while state.rootElement == nil or state.openElements.len > 0:   # skipProlog stopped at the root's start tag
+    var isPlain = true
+    case charAtOrNul(document, state.pos)
+    of '<': isPlain = readMarkup(document, state)
+    of ' ', '\t', '\r', '\n': readWhitespace(document, state)
+    of '&': isPlain = readEntity(document, state)
+    else: isPlain = readText(document, state)
+    if not isPlain: return nil
+  state.rootElement
