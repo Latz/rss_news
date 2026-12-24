@@ -64,6 +64,16 @@ proc attrValue(tag, lowerTag, name: string): string =
     while p < tag.len and tag[p] notin {' ', '>', '\t', '\n', '\r'}: inc p
     return tag[start ..< p]
 
+proc tagNameEnd(lower: string, nameStart: int): int =
+  result = nameStart
+  while result < lower.len and lower[result] in {'a'..'z', '0'..'9'}: inc result
+
+proc tagReplacement(name: string, closing: bool): string =
+  ## What markStyles writes for a tag; "" = the tag stays.
+  if not closing and name in ["td", "th"]: return " | "   # table cells of a row: " | " between them
+  for (tag, on) in InlineStyles:
+    if name == tag: return $(if closing: char(ord(on) + 1) else: on)
+
 proc markStyles(chunk, lower: string, hrefs: var seq[string]): string =
   ## `chunk` with each <b>/<strong>, <i>/<em>, <u> tag (and its end tag) replaced by its style mark. The href of each
   ## <a> (raw, "" if none) is added to `hrefs`, one per LinkOn.
@@ -74,28 +84,19 @@ proc markStyles(chunk, lower: string, hrefs: var seq[string]): string =
       result.add chunk[at .. ^1]
       break
     result.add chunk[at ..< lt]
-    var nameStart = lt + 1
-    let closing = nameStart < chunk.len and chunk[nameStart] == '/'
-    if closing: inc nameStart
-    var nameEnd = nameStart
-    while nameEnd < chunk.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+    let closing = lt + 1 < chunk.len and chunk[lt + 1] == '/'
+    let nameStart = if closing: lt + 2 else: lt + 1
+    let nameEnd = tagNameEnd(lower, nameStart)
     let name = lower[nameStart ..< nameEnd]
-    let gtCell = chunk.find('>', nameEnd)
-    if not closing and name in ["td", "th"] and gtCell >= 0:   # table cells of a row: " | " between them
-      result.add " | "
-      at = gtCell + 1
-      continue
-    var mark = '\0'
-    for (tag, on) in InlineStyles:
-      if name == tag: mark = (if closing: char(ord(on) + 1) else: on)
+    let replacement = tagReplacement(name, closing)
     let gt = chunk.find('>', nameEnd)
-    if mark == '\0' or gt < 0:
+    if replacement.len == 0 or gt < 0:
       result.add '<'
       at = lt + 1
-    else:
-      result.add mark
-      if mark == LinkOn: hrefs.add attrValue(chunk[lt .. gt], lower[lt .. gt], "href")
-      at = gt + 1
+      continue
+    result.add replacement
+    if name == "a" and not closing: hrefs.add attrValue(chunk[lt .. gt], lower[lt .. gt], "href")
+    at = gt + 1
 
 proc pageCharset(contentType, html: string): string =
   ## Content-Type header or BOM first, else <meta charset=...> / <meta http-equiv ... charset=...> in the head.
