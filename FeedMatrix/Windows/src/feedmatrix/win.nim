@@ -136,6 +136,19 @@ type WatchArgs = object
 
 var watcher: Thread[WatchArgs]
 
+proc namesAny(buffer: openArray[DWORD], bytes: int, names: seq[string]): bool =
+  ## Whether a batch of ReadDirectoryChangesW names one of the files.
+  if bytes == 0: return true   # the buffer overflowed: something changed, we do not know what
+  var offset = 0
+  while offset < bytes:
+    let info = cast[ptr FILE_NOTIFY_INFORMATION](cast[int](addr buffer[0]) + offset)
+    let chars = cast[ptr UncheckedArray[uint16]](addr info.FileName[0])
+    var name = ""
+    for i in 0 ..< int(info.FileNameLength) div 2: name.add(if chars[i] < 128: char(chars[i]) else: '?')
+    if name in names: return true
+    if info.NextEntryOffset == 0: break
+    offset += int(info.NextEntryOffset)
+
 proc watchMain(args: WatchArgs) {.thread.} =
   ## Blocks in ReadDirectoryChangesW; every batch that names one of the files becomes one WM_FILECHANGED. Ends with the process.
   let folder = CreateFileW(newWideCString(args.dir), FILE_LIST_DIRECTORY, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
@@ -147,17 +160,7 @@ proc watchMain(args: WatchArgs) {.thread.} =
     if ReadDirectoryChangesW(folder, addr buffer[0], DWORD(sizeof(buffer)), FALSE,
                              FILE_NOTIFY_CHANGE_FILE_NAME or FILE_NOTIFY_CHANGE_LAST_WRITE or FILE_NOTIFY_CHANGE_SIZE,
                              addr bytes, nil, nil) == 0: break
-    var hit = bytes == 0             # the buffer overflowed: something changed, we do not know what
-    var offset = 0
-    while not hit and offset < int(bytes):
-      let info = cast[ptr FILE_NOTIFY_INFORMATION](cast[int](addr buffer[0]) + offset)
-      let chars = cast[ptr UncheckedArray[uint16]](addr info.FileName[0])
-      var name = ""
-      for i in 0 ..< int(info.FileNameLength) div 2: name.add(if chars[i] < 128: char(chars[i]) else: '?')
-      if name in args.names: hit = true
-      if info.NextEntryOffset == 0: break
-      offset += int(info.NextEntryOffset)
-    if hit: discard PostMessageW(HWND(args.target), WM_FILECHANGED, 0, 0)
+    if namesAny(buffer, int(bytes), args.names): discard PostMessageW(HWND(args.target), WM_FILECHANGED, 0, 0)
 
 proc watchFiles*(dir: string, names: seq[string]) =
   ## Starts the watcher (once) for the files `names` directly in `dir`.
