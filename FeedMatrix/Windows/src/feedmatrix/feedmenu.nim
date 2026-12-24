@@ -45,6 +45,45 @@ proc lastFetchText(stats: FeedStats): string =
   if stats.fetchedBy == "daemon": result.add "   " & tr("(feed daemon)")   # who fetched: the daemon's try or the own fetcher's
   elif stats.fetchedBy == "feedmatrix": result.add "   " & tr("(this computer)")
 
+proc drawRows(rows: openArray[(string, string)], fetchFailed: bool): float32 =
+  ## The label/value rows; returns the y below the last one.
+  result = 56.0'f32
+  for rowIndex, (label, value) in rows:
+    cursor(px(20), result); text(label)
+    cursor(px(140), result)
+    if rowIndex == rows.high and fetchFailed: textStatus(value, false, StatsWidth.float32 - px(160))   # Last fetch failed: red
+    else: help(value, StatsWidth.float32 - px(160))
+    if rowIndex < 2 and value.startsWith("http") and itemLink():   # Website / Feed address open in the browser
+      openUrl(value)
+    result += px(30)
+
+proc drawHourBars(hourly: seq[int], chartTop, chartHeight: float32) =
+  ## One bar per hour and the peak below them.
+  let barWidth = (StatsWidth.float32 - px(40)) / max(1, hourly.len).float32
+  var tallest = 1
+  for count in hourly: tallest = max(tallest, count)
+  let colors = currentPalette()
+  for index, count in hourly:
+    let barHeight = if count == 0: 1.0'f32 else: max(2.0'f32, chartHeight * count.float32 / tallest.float32)
+    cursor(px(20) + index.float32 * barWidth, chartTop + chartHeight - barHeight)
+    if count == 0: rect(max(1.0'f32, barWidth - 1), barHeight, colors.muted, 0.4)
+    else: rect(max(1.0'f32, barWidth - 1), barHeight, colors.hot)
+  cursor(px(20), chartTop + chartHeight + px(6)); text(tr("peak $1 per hour", [$tallest]))
+
+proc checkText(url: string): string =
+  ## Fetches the feed once and says how it went; nothing is stored; the request blocks up to 10 s.
+  let outcome = checkFeed(url, 10, "FeedMatrix/0.1", "")
+  result = now().format("HH:mm:ss") & "   "
+  if outcome.status != "OK": return result & CrossIcon & " " & outcome.status
+  result.add CheckIcon & " OK"
+  if outcome.title.len > 0: result.add " - " & outcome.title
+
+proc findFeedOf(stats: FeedStats) =
+  ## Looks on the website, else on the feed's host: the feed address itself is already subscribed.
+  let feedUri = parseUri(stats.url)
+  let address = if stats.site.len > 0: stats.site else: feedUri.scheme & "://" & feedUri.hostname
+  findFeed(address, if stats.error.len > 0: stats.url else: "")
+
 proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[int]) =
   ## `hourly`: stories per hour, the last entry is the current hour (the 48 h bars of the main window's top strip).
   let rows = [(tr("Website"), if stats.site.len > 0: stats.site else: "-"), (tr("Feed address"), stats.url),
@@ -57,45 +96,23 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
   var checkResult = tr("fetches the feed once now")
   var checkPending = false   # set by the click: the next frame shows "checking ..." before the request blocks
   let window = openGlassDialog(owner, tr("Details: $1", [feedTitle]), StatsWidth, StatsHeight, 120, false, proc (d: GlassDialog) =
-    var y = 56.0'f32
-    for rowIndex, (label, value) in rows:
-      cursor(px(20), y); text(label)
-      cursor(px(140), y)
-      if rowIndex == rows.high and stats.error.len > 0: textStatus(value, false, StatsWidth.float32 - px(160))   # Last fetch failed: red
-      else: help(value, StatsWidth.float32 - px(160))
-      if rowIndex < 2 and value.startsWith("http") and itemLink():   # Website / Feed address open in the browser
-        openUrl(value)
-      y += px(30)
+    let y = drawRows(rows, stats.error.len > 0)
     cursor(px(20), y + px(6)); text(tr("Stories per hour, last $1 h", [$hourly.len]))
     let chartTop = y + px(38)
     let chartHeight = px(80)
-    let barWidth = (StatsWidth.float32 - px(40)) / max(1, hourly.len).float32
-    var tallest = 1
-    for count in hourly: tallest = max(tallest, count)
-    let colors = currentPalette()
-    for index, count in hourly:
-      let barHeight = if count == 0: 1.0'f32 else: max(2.0'f32, chartHeight * count.float32 / tallest.float32)
-      cursor(px(20) + index.float32 * barWidth, chartTop + chartHeight - barHeight)
-      if count == 0: rect(max(1.0'f32, barWidth - 1), barHeight, colors.muted, 0.4)
-      else: rect(max(1.0'f32, barWidth - 1), barHeight, colors.hot)
-    cursor(px(20), chartTop + chartHeight + px(6)); text(tr("peak $1 per hour", [$tallest]))
+    drawHourBars(hourly, chartTop, chartHeight)
     let checkY = chartTop + chartHeight + px(36)
     cursor(px(20), checkY)
     if button(tr("Check"), px(84), px(32)) and not checkPending:
       checkPending = true
       checkResult = tr("checking ...")
-      d.runAfterFrame(proc () =   # nothing is stored; the request blocks up to 10 s
-        let outcome = checkFeed(stats.url, 10, "FeedMatrix/0.1", "")
-        checkResult = now().format("HH:mm:ss") & "   " & (if outcome.status == "OK": CheckIcon & " OK" & (if outcome.title.len > 0: " - " & outcome.title else: "")
-                                                          else: CrossIcon & " " & outcome.status)
+      d.runAfterFrame(proc () =
+        checkResult = checkText(stats.url)
         checkPending = false)
     cursor(px(114), checkY)
-    if button(tr("Find feed"), px(116), px(32)) and findFeed != nil:   # the website, else the feed's host: the feed address itself is already subscribed
-      let feedUri = parseUri(stats.url)
-      let address = if stats.site.len > 0: stats.site else: feedUri.scheme & "://" & feedUri.hostname
-      let failed = if stats.error.len > 0: stats.url else: ""
+    if button(tr("Find feed"), px(116), px(32)) and findFeed != nil:
       d.requestClose()
-      d.runAfterFrame(proc () = findFeed(address, failed))   # after the window is gone: a notice it opens takes the focus
+      d.runAfterFrame(proc () = findFeedOf(stats))   # after the window is gone: a notice it opens takes the focus
     cursor(px(240), checkY)
     if button(tr("Delete feed"), px(124), px(32)) and deleteFeed != nil:
       let url = stats.url
