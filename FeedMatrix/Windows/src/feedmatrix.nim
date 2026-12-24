@@ -1,7 +1,7 @@
 ## FeedMatrix (Windows) entry point: opens the database and the main window (Win32 + Direct2D, see feedmatrix/app.nim), then
 ## runs the message loop. `feedmatrix.exe --import-opml <file>` imports the feeds of an OPML file and exits (result on the
 ## console it was started from).
-import std/os
+import std/[os, tables]
 import winim/lean
 import feedcore/appdata
 import store, opml, fulltext, feedsfile
@@ -45,35 +45,34 @@ proc importCommand(database: PDb, path: string) =
     say(tr("import failed: $1", [error.msg]))
     quit(1)
 
+const plainKeys = {VK_DOWN.int: kDown, VK_UP.int: kUp, VK_NEXT.int: kPageDown, VK_PRIOR.int: kPageUp, VK_HOME.int: kHome,
+  VK_END.int: kEnd, VK_RETURN.int: kEnter, VK_ESCAPE.int: kEsc, VK_F1.int: kF1, VK_F2.int: kF2, VK_F5.int: kF5, VK_F9.int: kF9,
+  VK_F11.int: kF11, VK_DELETE.int: kDelete, VK_LEFT.int: kLeft, VK_RIGHT.int: kRight}.toTable   # the keys Shift does not change
+
 proc keyOf(virtualKey: int): Key =
   case virtualKey
-  of VK_DOWN.int: kDown
-  of VK_UP.int: kUp
-  of VK_NEXT.int: kPageDown
-  of VK_PRIOR.int: kPageUp
-  of VK_HOME.int: kHome
-  of VK_END.int: kEnd
-  of VK_RETURN.int: kEnter
-  of VK_ESCAPE.int: kEsc
   of VK_TAB.int: (if (GetKeyState(VK_SHIFT) and 0x8000) != 0: kBackTab else: kTab)
-  of VK_F1.int: kF1
-  of VK_F2.int: kF2
-  of VK_F5.int: kF5
-  of VK_F9.int: kF9
-  of VK_F11.int: kF11
-  of VK_DELETE.int: kDelete
-  of '0'.ord .. '9'.ord: kLetter   # Ctrl+0; plain digits still come as characters (counts)
-  of VK_LEFT.int: kLeft
-  of VK_RIGHT.int: kRight
   of VK_SPACE.int: (if (GetKeyState(VK_SHIFT) and 0x8000) != 0: kShiftSpace else: kSpace)
+  of '0'.ord .. '9'.ord: kLetter   # Ctrl+0; plain digits still come as characters (counts)
   of 'A'.ord .. 'Z'.ord: kLetter
-  else: kNone
+  else: plainKeys.getOrDefault(virtualKey, kNone)
 
 proc lowWord(lParam: LPARAM): float32 = float32(cast[int16](lParam and 0xFFFF))
 proc highWord(lParam: LPARAM): float32 = float32(cast[int16]((lParam shr 16) and 0xFFFF))
 
+proc setCursorAtMouse(windowHandle: HWND, lParam: LPARAM): bool =
+  ## The cursor over a pane border or a title; false: DefWindowProc's turn.
+  if (lParam and 0xFFFF) != HTCLIENT: return false
+  var point: POINT
+  GetCursorPos(addr point)
+  ScreenToClient(windowHandle, addr point)
+  if appOverBorder(point.x.float32): SetCursor(LoadCursor(0, IDC_SIZEWE))
+  elif appOverTitle(point.x.float32, point.y.float32): SetCursor(LoadCursor(0, IDC_HAND))
+  else: return false
+  true
+
 proc mouseMessage(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): tuple[handled: bool, returnValue: LRESULT] =
-  ## Wheel, moves, clicks, border dragging and its cursor; handled = false: DefWindowProc's turn.
+  ## Wheel, moves, clicks, activation by click, border dragging and its cursor; handled = false: DefWindowProc's turn.
   result = (true, 0.LRESULT)
   case message
   of WM_MOUSEWHEEL:
@@ -96,23 +95,43 @@ proc mouseMessage(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPA
     appMouseUp()
   of WM_RBUTTONUP:
     appRightClick(lowWord(lParam), highWord(lParam))
-  of WM_SETCURSOR:
-    var point: POINT
-    GetCursorPos(addr point)
-    ScreenToClient(windowHandle, addr point)
-    if (lParam and 0xFFFF) != HTCLIENT: return (false, 0.LRESULT)
-    if appOverBorder(point.x.float32): SetCursor(LoadCursor(0, IDC_SIZEWE))
-    elif appOverTitle(point.x.float32, point.y.float32): SetCursor(LoadCursor(0, IDC_HAND))
-    else: return (false, 0.LRESULT)
-    result.returnValue = 1
+  of WM_SETCURSOR: result = (setCursorAtMouse(windowHandle, lParam), 1.LRESULT)
+  of WM_MOUSEACTIVATE:   # the click that brings the window back only activates it; else it moved the focus to the pane under it
+    result = ((lParam and 0xFFFF) == HTCLIENT, MA_ACTIVATEANDEAT.LRESULT)
   else: result.handled = false
+
+proc keyDown(virtualKey: int): bool =
+  ## False: the key does nothing here, DefWindowProc's turn.
+  if virtualKey == VK_INSERT.int and (GetKeyState(VK_SHIFT) and 0x8000) != 0:
+    appChar(22)   # Shift-Insert pastes like Ctrl-V
+    return true
+  let key = keyOf(virtualKey)
+  key != kNone and appKey(key, if key == kLetter: char(virtualKey) else: '\0')
+
+proc keyboardMessage(message: UINT, wParam: WPARAM, lParam: LPARAM): bool =
+  ## Keys, characters and the menu key; false: DefWindowProc's turn.
+  case message
+  of WM_KEYDOWN: result = keyDown(wParam.int)
+  of WM_CHAR:
+    appChar(wParam.int)
+    result = true
+  of WM_SYSKEYDOWN:   # Alt+1/2/3 focus a pane; the rest (Alt+F4 ...) stays with DefWindowProc
+    result = wParam.int in '1'.ord .. '3'.ord
+    if result: appFocusPane(wParam.int - '0'.ord)
+  of WM_SYSCHAR:      # no beep for the Alt+digit just handled
+    result = wParam.int in '1'.ord .. '3'.ord
+  of WM_CONTEXTMENU:  # the menu key or Shift-F10 (lParam -1): the selected feed's menu, as a right click on its row
+    if lParam != -1: return false
+    let point = appMenuPoint()
+    if point.ok: appRightClick(point.x, point.y)
+    result = true
+  else: discard
 
 proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   let mouse = mouseMessage(windowHandle, message, wParam, lParam)
   if mouse.handled: return mouse.returnValue
+  if keyboardMessage(message, wParam, lParam): return 0
   case message
-  of WM_MOUSEACTIVATE:   # the click that brings the window back only activates it; else it moved the focus to the pane under it
-    if (lParam and 0xFFFF) == HTCLIENT: return MA_ACTIVATEANDEAT
   of WM_PAINT:
     var paintStruct: PAINTSTRUCT
     BeginPaint(windowHandle, addr paintStruct)
@@ -124,26 +143,6 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
     gfxResize(uint32(lParam and 0xFFFF), uint32((lParam shr 16) and 0xFFFF))
     invalidate()
     return 0
-  of WM_KEYDOWN:
-    if wParam.int == VK_INSERT.int and (GetKeyState(VK_SHIFT) and 0x8000) != 0:
-      appChar(22)   # Shift-Insert pastes like Ctrl-V
-      return 0
-    let key = keyOf(wParam.int)
-    if key != kNone and appKey(key, if key == kLetter: char(wParam.int) else: '\0'): return 0
-  of WM_CHAR:
-    appChar(wParam.int)
-    return 0
-  of WM_SYSKEYDOWN:   # Alt+1/2/3 focus a pane; the rest (Alt+F4 ...) stays with DefWindowProc
-    if wParam.int in '1'.ord .. '3'.ord:
-      appFocusPane(wParam.int - '0'.ord)
-      return 0
-  of WM_SYSCHAR:      # no beep for the Alt+digit just handled
-    if wParam.int in '1'.ord .. '3'.ord: return 0
-  of WM_CONTEXTMENU:  # the menu key or Shift-F10 (lParam -1): the selected feed's menu, as a right click on its row
-    if lParam == -1:
-      let point = appMenuPoint()
-      if point.ok: appRightClick(point.x, point.y)
-      return 0
   of WM_TIMER:
     appTimer(wParam.int)
     return 0
