@@ -30,8 +30,14 @@ suite "fastxml equals the stdlib parser":
     same "<a x=\"1\" y='2' z=\"a  b\tc\nd\" w=\" lead\" v=\"trail \" u=\"&amp;&lt;&#65;\" t=\"\" s=\"it's\" r='say \"hi\"'/>"
     same "<a href=\"x\">t</a>"
     same "<a x = \"1\"\n   y\t=\t'2' >t</a>"
-  test "attribute value quirks match the stdlib":
-    same "<a term=\"Theory / Ideas\" t2=\"a /b\" t3=\"a/ b\" t4=\"/ x /\"/>"
+  test "a slash in an attribute value keeps the spaces around it":   # fixed values: the stdlib up to Nim 2.4.0 moved the space behind the slash
+    let fast = parseXmlFast("<a term=\"Theory / Ideas\" t2=\"a /b\" t3=\"a/ b\" t4=\"/ x /\" t5=\" a  /&amp; / \"/>")
+    check fast != nil
+    check fast.attr("term") == "Theory / Ideas"
+    check fast.attr("t2") == "a /b"
+    check fast.attr("t3") == "a/ b"
+    check fast.attr("t4") == "/ x /"
+    check fast.attr("t5") == " a /& /"
   test "attributes without white space between them":
     same "<a b=\"1\"c=\"2\">x</a>"
   test "names with namespaces, dots, dashes, non-ASCII":

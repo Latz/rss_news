@@ -135,7 +135,8 @@ proc parseEntity(source: string, pos: var int, decoded: var string): EntityResul
 
 proc parseAttrValue(source: string, pos: var int, quote: char, value: var string): bool =
   ## source[pos] is the first character after the opening quote. Same value rules as the
-  ## stdlib: runs of white space collapse to one space and are dropped at both ends.
+  ## stdlib: runs of white space collapse to one space and are dropped at the end (Nim up to
+  ## 2.4.0 turned "a /b" into "a/ b"; that bug is not copied).
   let sourceLen = source.len
   var scanPos = pos
   var isPlainValue = true
@@ -143,8 +144,7 @@ proc parseAttrValue(source: string, pos: var int, quote: char, value: var string
   while scanPos < sourceLen and source[scanPos] != quote:
     let currentChar = source[scanPos]
     if currentChar == '&' or currentChar == '\t' or currentChar == '\r' or currentChar == '\n' or
-        (currentChar == ' ' and (previousChar == ' ' or scanPos == pos)) or
-        (currentChar == '/' and previousChar == ' '):
+        (currentChar == ' ' and (previousChar == ' ' or scanPos == pos)):
       isPlainValue = false
       break
     previousChar = currentChar
@@ -169,10 +169,6 @@ proc parseAttrValue(source: string, pos: var int, quote: char, value: var string
       if parseEntity(source, scanPos, value) == entityInvalid: return false
     of ' ', '\t', '\r', '\n':
       hasPendingSpace = true
-      inc scanPos
-    of '/':
-      # parsexml adds a '/' without first writing out a pending space ("a /b" -> "a/ b")
-      value.add currentChar
       inc scanPos
     else:
       if currentChar == quote:
