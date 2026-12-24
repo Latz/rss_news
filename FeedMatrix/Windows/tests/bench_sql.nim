@@ -18,6 +18,19 @@ proc medianMs(runs: int, body: proc()): float =
   times.sort()
   times[times.len div 2]
 
+proc addStory(insert: PStmt, feed: int64, feedNumber, storyNumber: int, now: int64) =
+  ## Runs the prepared INSERT for one story: varied words, some undated, read and starred ones.
+  let word = Words[(feedNumber + storyNumber) mod Words.len]
+  insert.reset()
+  insert.bindInt(1, feed); insert.bindText(2, "g" & $storyNumber)
+  insert.bindText(3, word & " report " & $storyNumber & " from feed " & $feedNumber)
+  insert.bindText(4, "author " & $(feedNumber mod 50)); insert.bindText(5, "https://f.example/" & $storyNumber)
+  insert.bindInt(6, (if storyNumber mod 20 == 0: 0'i64 else: now - ((feedNumber * 7 + storyNumber * 3) mod 2000) * 3600))
+  insert.bindText(7, word & " " & Words[(storyNumber * 5) mod Words.len] & " body text of the story " & $storyNumber)
+  insert.bindInt(8, (if (feedNumber + storyNumber) mod 10 < 3: 1'i64 else: 0'i64))
+  insert.bindInt(9, (if (feedNumber * storyNumber) mod 100 == 0: 1'i64 else: 0'i64))
+  discard insert.step()
+
 proc buildStore(path: string, feedCount, perFeed: int): PDb =
   result = openStore(path)
   let db = result
@@ -32,16 +45,7 @@ proc buildStore(path: string, feedCount, perFeed: int): PDb =
   for feedNumber in 1 .. feedCount:
     let feed = db.addFeed("https://f" & $feedNumber & ".example/rss", "Feed " & $feedNumber, leaves[feedNumber mod leaves.len])
     for storyNumber in 1 .. perFeed:
-      let word = Words[(feedNumber + storyNumber) mod Words.len]
-      insert.reset()
-      insert.bindInt(1, feed); insert.bindText(2, "g" & $storyNumber)
-      insert.bindText(3, word & " report " & $storyNumber & " from feed " & $feedNumber)
-      insert.bindText(4, "author " & $(feedNumber mod 50)); insert.bindText(5, "https://f.example/" & $storyNumber)
-      insert.bindInt(6, (if storyNumber mod 20 == 0: 0'i64 else: now - ((feedNumber * 7 + storyNumber * 3) mod 2000) * 3600))
-      insert.bindText(7, word & " " & Words[(storyNumber * 5) mod Words.len] & " body text of the story " & $storyNumber)
-      insert.bindInt(8, (if (feedNumber + storyNumber) mod 10 < 3: 1'i64 else: 0'i64))
-      insert.bindInt(9, (if (feedNumber * storyNumber) mod 100 == 0: 1'i64 else: 0'i64))
-      discard insert.step()
+      insert.addStory(feed, feedNumber, storyNumber, now)
   insert.finalize()
   db.exec("COMMIT")
   db.ensureCache()
