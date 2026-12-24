@@ -50,19 +50,17 @@ proc plainText*(text: string): string =
 
 proc attrValue(tag, lowerTag, name: string): string =
   ## The value of attribute `name` in one tag ("" if missing); `src` does not match `data-src`.
-  var at = 0
-  while true:
-    at = lowerTag.find(name & "=", at)
-    if at < 0: return ""
-    if at > 0 and lowerTag[at - 1] notin {' ', '\t', '\n', '\r', '<'}:
-      inc at; continue
-    var p = at + name.len + 1
-    if p < tag.len and tag[p] in {'"', '\''}:
-      let stop = tag.find(tag[p], p + 1)
-      return if stop < 0: "" else: tag[p + 1 ..< stop]
-    let start = p
-    while p < tag.len and tag[p] notin {' ', '>', '\t', '\n', '\r'}: inc p
-    return tag[start ..< p]
+  let wanted = name & "="
+  var at = lowerTag.find(wanted)
+  while at > 0 and lowerTag[at - 1] notin {' ', '\t', '\n', '\r', '<'}: at = lowerTag.find(wanted, at + 1)
+  if at < 0: return ""
+  let start = at + wanted.len
+  if start < tag.len and tag[start] in {'"', '\''}:
+    let stop = tag.find(tag[start], start + 1)
+    return if stop < 0: "" else: tag[start + 1 ..< stop]
+  var stop = start
+  while stop < tag.len and tag[stop] notin {' ', '>', '\t', '\n', '\r'}: inc stop
+  tag[start ..< stop]
 
 proc tagNameEnd(lower: string, nameStart: int): int =
   result = nameStart
@@ -110,6 +108,34 @@ proc pageCharset(contentType, html: string): string =
   while at < head.len and head[at] in {'a'..'z', '0'..'9', '-', '_'}:
     result.add head[at]; inc at
 
+proc commentEnd(html: string, start: int): int =
+  ## Index after the `-->` of the comment that opens at `start`; html.len if unclosed.
+  let stop = html.find("-->", start + 4)
+  if stop < 0: html.len else: stop + 3
+
+proc addAttributes(target: var string, html: string, at: var int) =
+  ## Copies a tag from behind its name up to its `>` (not included), `<` and `>` in quoted values as entities.
+  var afterEquals = false
+  while at < html.len and html[at] != '>':
+    let c = html[at]
+    if afterEquals and c in {'"', '\''}:
+      let close = html.find(c, at + 1)
+      let next = if close < 0: html.len else: close + 1
+      target.add html[at ..< next].multiReplace(("<", "&lt;"), (">", "&gt;"))
+      at = next
+      afterEquals = false
+      continue
+    afterEquals = c == '=' or (afterEquals and c in Whitespace)
+    target.add c
+    inc at
+
+proc rawTextEnd(html, name: string, start: int): int =
+  ## Index of the `</name` that ends the body of a <script> / <style>; html.len if unclosed.
+  result = html.find("</", start)
+  while result >= 0 and cmpIgnoreCase(html[result + 2 ..< min(html.len, result + 2 + name.len)], name) != 0:
+    result = html.find("</", result + 2)
+  if result < 0: result = html.len
+
 proc escapeAttrBrackets*(html: string): string =
   ## `<` and `>` inside quoted attribute values as entities: the tag scanners here and in sanitizeToPlainText cut at the
   ## first `>`. Wikipedia (Parsoid) keeps whole wikitext with `<ref>` / `<br/>` in its `data-mw` attributes.
@@ -122,35 +148,18 @@ proc escapeAttrBrackets*(html: string): string =
       result.add html[at .. ^1]; return
     result.add html[at ..< lt]
     if html.continuesWith("!--", lt + 1):
-      let stop = html.find("-->", lt + 4)
-      let next = if stop < 0: html.len else: stop + 3
-      result.add html[lt ..< next]; at = next; continue
+      at = commentEnd(html, lt)
+      result.add html[lt ..< at]; continue
     if html[lt + 1] notin Letters:
       result.add '<'; at = lt + 1; continue
-    var p = lt + 1
-    while p < html.len and html[p] in IdentChars: inc p
-    let name = html[lt + 1 ..< p].toLowerAscii()
-    result.add html[lt ..< p]
-    var quote = '\0'
-    var afterEquals = false
-    while p < html.len:
-      let c = html[p]
-      if quote != '\0':
-        if c == quote: quote = '\0'
-        if c == '<': result.add "&lt;" elif c == '>': result.add "&gt;" else: result.add c
-      else:
-        if c == '>': break
-        if c in {'"', '\''} and afterEquals: quote = c
-        if c == '=': afterEquals = true elif c notin Whitespace: afterEquals = false
-        result.add c
-      inc p
-    at = p
-    if name in ["script", "style"] and p < html.len:   # raw text up to its end tag: no attributes in there
-      var next = html.find("</", p)
-      while next >= 0 and cmpIgnoreCase(html[next + 2 ..< min(html.len, next + 2 + name.len)], name) != 0:
-        next = html.find("</", next + 2)
-      if next < 0: next = html.len
-      result.add html[p ..< next]; at = next
+    at = lt + 1
+    while at < html.len and html[at] in IdentChars: inc at
+    let name = html[lt + 1 ..< at].toLowerAscii()
+    result.add html[lt ..< at]
+    result.addAttributes(html, at)
+    if name in ["script", "style"] and at < html.len:   # raw text up to its end tag: no attributes in there
+      let next = rawTextEnd(html, name, at)
+      result.add html[at ..< next]; at = next
 
 proc tagStart(lower: string, name: string, pos: int): int =
   ## Next `<name` followed by a delimiter (so `<a` does not match `<article`), or -1.
@@ -214,8 +223,8 @@ proc byClass(html, lower, word: string): (string, string) =
       return (html[open ..< stop], lower[open ..< stop])
     at = lower.find(word, at + 1)
 
-proc dropElements(html, lower: var string) =
-  for name in Dropped:
+proc dropElements(html, lower: var string, names: openArray[string]) =
+  for name in names:
     var at = 0
     while true:
       let start = tagStart(lower, name, at)
@@ -247,23 +256,24 @@ proc absoluteImage(baseUrl, src: string): string =
   result = absoluteLink(baseUrl, src)
   if ".svg" in result.toLowerAscii(): result = ""
 
+proc digitsStart(stem: string, stop: int): int =
+  ## Where the digits that end before `stop` begin; `stop` if there are none.
+  result = stop
+  while result > 0 and stem[result - 1] in Digits: dec result
+
 proc withoutSizeSuffix(stem: string): string =
   ## WordPress names its resized and cropped copies `name-1152x648.png`, some CDNs add `-<digits>` after that:
   ## "name-1152x648-1793391748" and "name-640x422" are both "name".
-  var stop = stem.len
-  var at = stop
-  while at > 0 and stem[at - 1] in Digits: dec at
-  if at > 0 and at < stop and stem[at - 1] == '-' and (at < 2 or stem[at - 2] in Digits):   # "-<digits>" after a size
-    stop = at - 1
-    at = stop
-    while at > 0 and stem[at - 1] in Digits: dec at
-  let heightStart = at
-  if heightStart == stop or at == 0 or stem[at - 1] != 'x': return stem
-  dec at
-  let widthEnd = at
-  while at > 0 and stem[at - 1] in Digits: dec at
-  if at == widthEnd or at == 0 or stem[at - 1] != '-': return stem
-  stem[0 ..< at - 1]
+  var heightEnd = stem.len
+  let last = digitsStart(stem, heightEnd)
+  if last > 0 and last < heightEnd and stem[last - 1] == '-' and (last < 2 or stem[last - 2] in Digits):   # "-<digits>" after a size
+    heightEnd = last - 1
+  let heightStart = digitsStart(stem, heightEnd)
+  if heightStart == heightEnd or heightStart == 0 or stem[heightStart - 1] != 'x': return stem
+  let widthEnd = heightStart - 1
+  let widthStart = digitsStart(stem, widthEnd)
+  if widthStart == widthEnd or widthStart == 0 or stem[widthStart - 1] != '-': return stem
+  stem[0 ..< widthStart - 1]
 
 proc wixMedia*(url: string): string =
   ## A Wix picture without its transform (`/v1/fit/w_1000,…/file.png`, `/v1/fill/w_980,…/name.jpg`): the original
@@ -380,20 +390,22 @@ proc placeImages(st: var PartState, chunk, lowerChunk, pageUrl: string, images: 
         st.placed.add wanted
         st.paragraphs.add ImageMarker & wanted
 
+proc trackList(st: var PartState, ordered, closing: bool) =
+  if not closing: st.lists.add(if ordered: 1 else: -1)
+  elif st.lists.len > 0: st.lists.setLen(st.lists.len - 1)
+
+proc nextItemMark(st: var PartState): string =
+  ## the mark of an <li> that opens now; counts on in an ordered list
+  result = repeat("  ", max(0, st.lists.len - 1))   # nested lists are indented
+  if st.lists.len == 0 or st.lists[^1] <= 0: return result & Bullet
+  result.add $st.lists[^1] & ". "
+  inc st.lists[^1]
+
 proc trackStructure(st: var PartState, tag: string, closing: bool) =
   ## lists, list items, quotes and rules change how the following paragraphs are marked
   case tag
-  of "ol", "ul":
-    if not closing: st.lists.add(if tag == "ol": 1 else: -1)
-    elif st.lists.len > 0: st.lists.setLen(st.lists.len - 1)
-  of "li":
-    if not closing:
-      st.itemMark = repeat("  ", max(0, st.lists.len - 1))   # nested lists are indented
-      if st.lists.len > 0 and st.lists[^1] > 0:
-        st.itemMark.add $st.lists[^1] & ". "
-        inc st.lists[^1]
-      else: st.itemMark.add Bullet
-    else: st.itemMark = ""   # an item without text: its mark does not go to the next paragraph
+  of "ol", "ul": st.trackList(tag == "ol", closing)
+  of "li": st.itemMark = if closing: "" else: st.nextItemMark()   # an item without text: its mark does not go to the next paragraph
   of "blockquote": st.quotes = max(0, st.quotes + (if closing: -1 else: 1))
   of "hr":
     if st.paragraphs.len > 0 and st.paragraphs[^1] != Rule: st.paragraphs.add Rule   # two in a row (the text between was dropped) are one
@@ -434,20 +446,12 @@ proc isNoise(value: string): bool =
 proc dropNoise(html, lower: var string) =
   ## Removes the article's side parts: navigation, asides, footers, forms, and blocks whose class / id names an author
   ## box, sharing, related stories, comments, newsletters or ads.
-  for name in ImageNoise:
-    var at = 0
-    while true:
-      let start = tagStart(lower, name, at)
-      if start < 0: break
-      let stop = elementEnd(lower, name, start)
-      html.delete(start ..< stop); lower.delete(start ..< stop)
-      at = start
+  dropElements(html, lower, ImageNoise)
   var at = 0
   while true:
     at = lower.find('<', at)
     if at < 0: return
-    var nameEnd = at + 1
-    while nameEnd < lower.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+    let nameEnd = tagNameEnd(lower, at + 1)
     let name = lower[at + 1 ..< nameEnd]
     if name in NoiseBlocks:
       let gt = lower.find('>', at)
@@ -460,39 +464,40 @@ proc dropNoise(html, lower: var string) =
         continue
     at = nameEnd
 
+proc nextBlockTag(lower: string, start: int): tuple[at: int, name: string, closing: bool] =
+  ## The first block-level tag at or after `start`; at = lower.len and no name if there is none.
+  var at = lower.find('<', start)
+  while at >= 0:
+    let closing = at + 1 < lower.len and lower[at + 1] == '/'
+    let nameStart = if closing: at + 2 else: at + 1
+    let name = lower[nameStart ..< tagNameEnd(lower, nameStart)]
+    if name in BlockTags: return (at, name, closing)
+    at = lower.find('<', at + 1)
+  (lower.len, "", false)
+
 proc extractPart(part, lower: var string, pageUrl: string, images: seq[string], links: var seq[string]): string =
   ## Paragraphs of one page part; "" when less than MinChars are found. `links`: the absolute address ("" = unusable)
   ## of each LinkOn of the paragraphs, in order; untouched when "" is returned.
   keepFigureImages(part, lower)
-  dropElements(part, lower)
+  dropElements(part, lower, Dropped)
   dropNoise(part, lower)   # the root keeps itself: GitHub's "comment-body markdown-body"
   # cut into blocks at every block-level tag, then keep the blocks that are text rather than link lists
   var st = PartState()
-  var at = 0
-  while at <= part.len:
-    var isBreak = at == part.len
-    var tag = ""
-    var closing = false
-    if not isBreak and part[at] == '<':
-      var nameStart = at + 1
-      closing = nameStart < part.len and part[nameStart] == '/'
-      if closing: inc nameStart
-      var nameEnd = nameStart
-      while nameEnd < part.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
-      tag = lower[nameStart ..< nameEnd]
-      isBreak = tag in BlockTags
-    if isBreak:
-      let chunk = part[st.blockStart ..< at]
-      let lowerChunk = lower[st.blockStart ..< at]
-      st.addTextBlock(chunk, lowerChunk, pageUrl)
-      if images.len > 0: st.placeImages(chunk, lowerChunk, pageUrl, images)
-      if tag == "pre" and not closing:
-        at = st.takePre(part, lower, at)
-        continue
-      st.trackStructure(tag, closing)
-      st.blockOpen = if closing: "" else: tag
-      st.blockStart = at
-    inc at
+  var searchFrom = 0
+  while true:
+    let (at, tag, closing) = nextBlockTag(lower, searchFrom)
+    let chunk = part[st.blockStart ..< at]
+    let lowerChunk = lower[st.blockStart ..< at]
+    st.addTextBlock(chunk, lowerChunk, pageUrl)
+    if images.len > 0: st.placeImages(chunk, lowerChunk, pageUrl, images)
+    if at == part.len: break
+    if tag == "pre" and not closing:
+      searchFrom = st.takePre(part, lower, at)
+      continue
+    st.trackStructure(tag, closing)
+    st.blockOpen = if closing: "" else: tag
+    st.blockStart = at
+    searchFrom = at + 1
   if st.textChars < MinChars: return ""
   while st.paragraphs.len > 0 and st.paragraphs[^1].startsWith(HeadingMark) and LinkOn notin st.paragraphs[^1]:
     st.paragraphs.setLen(st.paragraphs.len - 1)   # a heading whose section was all footnotes / boxes
@@ -503,6 +508,10 @@ const
   WikiNoise = ["noprint", "metadata", "mw-editsection", "navbox", "navbox-styles", "reference", "mw-references-wrap",
                "references", "reflist", "catlinks", "infobox", "mw-empty-elt", "navigation-not-searchable"]
   VoidTags = ["img", "br", "hr", "link", "meta", "input", "source", "wbr", "area", "col", "embed", "track", "param"]
+
+proc isWikiNoise(tag, lowerTag: string): bool =
+  for word in attrValue(tag, lowerTag, "class").toLowerAscii().splitWhitespace():
+    if word in WikiNoise: return true
 
 proc dropWikiNoise*(html: string): string =
   ## A Wikipedia page without what its print view hides or a reader does not need: "From Wikipedia…", hatnotes and
@@ -515,16 +524,12 @@ proc dropWikiNoise*(html: string): string =
   while true:
     at = lower.find('<', at)
     if at < 0: break
-    var nameEnd = at + 1
-    while nameEnd < lower.len and lower[nameEnd] in {'a'..'z', '0'..'9'}: inc nameEnd
+    let nameEnd = tagNameEnd(lower, at + 1)
     let name = lower[at + 1 ..< nameEnd]
     let gt = lower.find('>', nameEnd)
     if name.len == 0 or gt < 0 or name in VoidTags or lower[gt - 1] == '/':
       at = nameEnd; continue
-    var noise = false
-    for word in attrValue(html[at .. gt], lower[at .. gt], "class").toLowerAscii().splitWhitespace():
-      if word in WikiNoise: noise = true
-    if noise:
+    if isWikiNoise(html[at .. gt], lower[at .. gt]):
       result.add html[copied ..< at]
       copied = elementEnd(lower, name, at)
       at = copied
