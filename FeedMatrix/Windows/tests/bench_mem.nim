@@ -3,17 +3,7 @@
 import std/[os, strutils]
 import winim/lean
 include ../../common/src/feedmatrix/app
-import queries, benchstore
-
-type MemCounters = object
-  cb, pageFaults: uint32
-  peakWs, ws, peakPagedPool, pagedPool, peakNonPaged, nonPaged, pagefile, peakPagefile, privateUsage: uint
-proc K32GetProcessMemoryInfo(process: HANDLE, counters: ptr MemCounters, cb: uint32): WINBOOL {.stdcall, dynlib: "kernel32", importc.}
-
-proc privateMb(): float =
-  var counters = MemCounters(cb: uint32(sizeof(MemCounters)))
-  discard K32GetProcessMemoryInfo(GetCurrentProcess(), addr counters, counters.cb)
-  counters.privateUsage.float / 1048576
+import queries, benchstore, procusage
 
 var last = privateMb()
 proc step(label: string) =

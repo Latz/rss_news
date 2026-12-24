@@ -4,19 +4,10 @@
 import std/[os, strutils, net, atomics, monotimes, times]
 import winim/lean
 import ../../../reader2/Windows/src/reader2/[textloader, imageloader]
-
-type MemCounters = object
-  cb, pageFaults: uint32
-  peakWs, ws, peakPagedPool, pagedPool, peakNonPaged, nonPaged, pagefile, peakPagefile, privateUsage: uint
-proc K32GetProcessMemoryInfo(process: HANDLE, counters: ptr MemCounters, cb: uint32): WINBOOL {.stdcall, dynlib: "kernel32", importc.}
-proc GetProcessHandleCount(process: HANDLE, count: ptr DWORD): WINBOOL {.stdcall, dynlib: "kernel32", importc.}
+import procusage
 
 proc sample(label: string) =
-  var counters = MemCounters(cb: uint32(sizeof(MemCounters)))
-  discard K32GetProcessMemoryInfo(GetCurrentProcess(), addr counters, counters.cb)
-  var handles: DWORD
-  discard GetProcessHandleCount(GetCurrentProcess(), addr handles)
-  echo label.alignLeft(14), formatFloat(counters.privateUsage.float / 1048576, ffDecimal, 1).align(7), " MB  handles ", ($handles).align(4)
+  echo label.alignLeft(14), usageText()
 
 proc bmp(width, height: int): string =
   ## A 24-bit BMP (rows padded to 4 bytes), a gradient.

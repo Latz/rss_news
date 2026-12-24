@@ -4,22 +4,13 @@
 import std/[os, strutils, sets, tables]
 import winim/lean
 include ../../common/src/feedmatrix/app
-import queries, fulltext
+import queries, fulltext, procusage
 from glassui/imguilite import Pixels
 
-type MemCounters = object
-  cb, pageFaults: uint32
-  peakWs, ws, peakPagedPool, pagedPool, peakNonPaged, nonPaged, pagefile, peakPagefile, privateUsage: uint
-proc K32GetProcessMemoryInfo(process: HANDLE, counters: ptr MemCounters, cb: uint32): WINBOOL {.stdcall, dynlib: "kernel32", importc.}
 proc GetGuiResources(process: HANDLE, flags: DWORD): DWORD {.stdcall, dynlib: "user32", importc.}
-proc GetProcessHandleCount(process: HANDLE, count: ptr DWORD): WINBOOL {.stdcall, dynlib: "kernel32", importc.}
 
 proc sample(label: string) =
-  var counters = MemCounters(cb: uint32(sizeof(MemCounters)))
-  discard K32GetProcessMemoryInfo(GetCurrentProcess(), addr counters, counters.cb)
-  var handles: DWORD
-  discard GetProcessHandleCount(GetCurrentProcess(), addr handles)
-  echo label.alignLeft(14), formatFloat(counters.privateUsage.float / 1048576, ffDecimal, 1).align(7), " MB  handles ", ($handles).align(4),
+  echo label.alignLeft(14), usageText(),
        "  GDI ", ($GetGuiResources(GetCurrentProcess(), 0)).align(3), "  USER ", ($GetGuiResources(GetCurrentProcess(), 1)).align(3),
        "  decoded ", decoded.len, "  undo ", undoLog.len, "  requested ", requested.len
 
