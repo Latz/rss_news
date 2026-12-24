@@ -11,7 +11,7 @@
 ## makes `parseXmlFast` return nil so the caller can run the stdlib parser, which keeps
 ## the exact error messages and its leniency for the rest.
 
-import std/[xmltree, strtabs, strutils, unicode]
+import std/[xmltree, strtabs, strutils, parseutils, unicode]
 
 const
   NameStartChars = {'A'..'Z', 'a'..'z', '_', ':', '\128'..'\255'}
@@ -20,6 +20,9 @@ const
   MaxElementDepth = 400
 
 type EntityResult = enum entityInvalid, entityDecodedText, entityNamed
+
+proc charAtOrNul(source: string, index: int): char {.inline.} =
+  if index < source.len: source[index] else: '\0'
 
 proc skipWhitespace(source: string, pos: var int) {.inline.} =
   while pos < source.len and source[pos] in WhitespaceChars: inc pos
@@ -78,112 +81,97 @@ proc sliceWithNormalizedNewlines(source: string, fromPos, untilPos: int): string
   result = newStringOfCap(untilPos - fromPos)
   addWithNormalizedNewlines(result, source, fromPos, untilPos)
 
+proc parseCharacterNumber(source: string, pos: var int, decoded: var string): bool =
+  ## pos just behind "&#"; false unless 1 to 8 digits follow
+  let isHex = charAtOrNul(source, pos) == 'x'
+  if isHex: inc pos
+  let digitChars = if isHex: HexDigits else: Digits
+  let digitsStart = pos
+  while charAtOrNul(source, pos) in digitChars: inc pos
+  if pos - digitsStart notin 1 .. 8: return false
+  var codePoint = 0
+  if isHex: discard parseHex(source, codePoint, digitsStart, pos - digitsStart)
+  else:
+    for index in digitsStart ..< pos: codePoint = codePoint * 10 + (ord(source[index]) - ord('0'))
+  if codePoint > high(int32): return false   # no Rune: the conversion would end the program
+  decoded.add toUTF8(Rune(codePoint))
+  true
+
+proc isAt(source: string, pos: int, name: static string): bool {.inline.} =
+  ## strutils.continuesWith, unrolled: escaped HTML is mostly entities, this shows in the parse time
+  for offset in 0 ..< name.len:
+    if charAtOrNul(source, pos + offset) != name[offset]: return false
+  true
+
+proc decodePredefinedEntity(source: string, pos: var int, decoded: var string): bool {.inline.} =
+  ## pos just behind the '&'; stops at the ';'
+  template decode(name: static string, character: char) =
+    if isAt(source, pos, name):
+      decoded.add character
+      inc pos, name.len - 1
+      return true
+  decode("lt;", '<')
+  decode("gt;", '>')
+  decode("amp;", '&')
+  decode("quot;", '"')
+  decode("apos;", '\'')
+
 proc parseEntity(source: string, pos: var int, decoded: var string): EntityResult =
   ## source[pos] == '&'. Mirrors parsexml.parseEntity; for entityNamed `decoded` only gets
   ## the name.
-  let sourceLen = source.len
-  template charAt(index: int): char = (if index < sourceLen: source[index] else: '\0')
   var entityPos = pos + 1
   result = entityDecodedText
-  if charAt(entityPos) == '#':
+  if charAtOrNul(source, entityPos) == '#':
     inc entityPos
-    var codePoint = 0
-    var digitCount = 0
-    if charAt(entityPos) == 'x':
-      inc entityPos
-      while true:
-        let digit = charAt(entityPos)
-        case digit
-        of '0'..'9': codePoint = (codePoint shl 4) or (ord(digit) - ord('0'))
-        of 'a'..'f': codePoint = (codePoint shl 4) or (ord(digit) - ord('a') + 10)
-        of 'A'..'F': codePoint = (codePoint shl 4) or (ord(digit) - ord('A') + 10)
-        else: break
-        inc entityPos
-        inc digitCount
-    else:
-      while charAt(entityPos) in {'0'..'9'}:
-        codePoint = codePoint * 10 + (ord(charAt(entityPos)) - ord('0'))
-        inc entityPos
-        inc digitCount
-    if digitCount == 0 or digitCount > 8: return entityInvalid
-    decoded.add toUTF8(Rune(codePoint))
-  elif charAt(entityPos) == 'l' and charAt(entityPos + 1) == 't' and charAt(entityPos + 2) == ';':
-    decoded.add '<'
-    inc entityPos, 2
-  elif charAt(entityPos) == 'g' and charAt(entityPos + 1) == 't' and charAt(entityPos + 2) == ';':
-    decoded.add '>'
-    inc entityPos, 2
-  elif charAt(entityPos) == 'a' and charAt(entityPos + 1) == 'm' and charAt(entityPos + 2) == 'p' and charAt(entityPos + 3) == ';':
-    decoded.add '&'
-    inc entityPos, 3
-  elif charAt(entityPos) == 'a' and charAt(entityPos + 1) == 'p' and charAt(entityPos + 2) == 'o' and charAt(entityPos + 3) == 's' and charAt(entityPos + 4) == ';':
-    decoded.add '\''
-    inc entityPos, 4
-  elif charAt(entityPos) == 'q' and charAt(entityPos + 1) == 'u' and charAt(entityPos + 2) == 'o' and charAt(entityPos + 3) == 't' and charAt(entityPos + 4) == ';':
-    decoded.add '"'
-    inc entityPos, 4
-  else:
+    if not parseCharacterNumber(source, entityPos, decoded): return entityInvalid
+  elif not decodePredefinedEntity(source, entityPos, decoded):
     let entityName = scanName(source, entityPos)
     if entityName.len == 0: return entityInvalid
-    if charAt(entityPos) == ';':
+    if charAtOrNul(source, entityPos) == ';':
       result = entityNamed
     else:
       decoded.add '&'
     decoded.add entityName
-  if charAt(entityPos) == ';': inc entityPos
+  if charAtOrNul(source, entityPos) == ';': inc entityPos
   pos = entityPos
+
+proc plainValueEnd(source: string, startPos: int, quote: char): int =
+  ## index of the closing quote when the value can be copied as it is, else -1
+  result = startPos
+  var previousChar = ' '
+  while result < source.len and source[result] != quote:
+    let currentChar = source[result]
+    if currentChar in {'&', '\t', '\r', '\n'} or (currentChar == ' ' and previousChar == ' '): return -1
+    previousChar = currentChar
+    inc result
+  if result >= source.len or previousChar == ' ': return -1
 
 proc parseAttrValue(source: string, pos: var int, quote: char, value: var string): bool =
   ## source[pos] is the first character after the opening quote. Same value rules as the
   ## stdlib: runs of white space collapse to one space and are dropped at the end (Nim up to
   ## 2.4.0 turned "a /b" into "a/ b"; that bug is not copied).
-  let sourceLen = source.len
-  var scanPos = pos
-  var isPlainValue = true
-  var previousChar = '\0'
-  while scanPos < sourceLen and source[scanPos] != quote:
-    let currentChar = source[scanPos]
-    if currentChar == '&' or currentChar == '\t' or currentChar == '\r' or currentChar == '\n' or
-        (currentChar == ' ' and (previousChar == ' ' or scanPos == pos)):
-      isPlainValue = false
-      break
-    previousChar = currentChar
-    inc scanPos
-  if isPlainValue:
-    if scanPos >= sourceLen: return false
-    if previousChar == ' ': isPlainValue = false
-    else:
-      value = source[pos ..< scanPos]
-      pos = scanPos + 1
-      return true
+  let plainEnd = plainValueEnd(source, pos, quote)
+  if plainEnd >= 0:
+    value = source[pos ..< plainEnd]
+    pos = plainEnd + 1
+    return true
   var hasPendingSpace = false
-  scanPos = pos
-  while true:
-    if scanPos >= sourceLen: return false
-    let currentChar = source[scanPos]
-    case currentChar
-    of '&':
-      if hasPendingSpace:
-        value.add ' '
-        hasPendingSpace = false
-      if parseEntity(source, scanPos, value) == entityInvalid: return false
-    of ' ', '\t', '\r', '\n':
+  while pos < source.len:
+    let currentChar = source[pos]
+    if currentChar in WhitespaceChars:
       hasPendingSpace = true
-      inc scanPos
+      inc pos
+      continue
+    if currentChar == quote:
+      inc pos
+      return true
+    if hasPendingSpace: value.add ' '
+    hasPendingSpace = false
+    if currentChar == '&':
+      if parseEntity(source, pos, value) == entityInvalid: return false
     else:
-      if currentChar == quote:
-        inc scanPos
-        break
-      if hasPendingSpace:
-        value.add ' '
-        hasPendingSpace = false
       value.add currentChar
-      inc scanPos
-  pos = scanPos
-  result = true
-
-proc charAtOrNul(source: string, index: int): char {.inline.} =
-  if index < source.len: source[index] else: '\0'
+      inc pos
 
 proc skipDeclaration(document: string, pos: var int): bool =
   ## pos at "<!": skips a doctype-style declaration with nested <...>; false when unterminated
@@ -200,29 +188,54 @@ proc skipDeclaration(document: string, pos: var int): bool =
   pos = declarationPos + 1
   true
 
+proc skipInstruction(document: string, pos: var int): bool =
+  ## pos at "<?"; false when it has no name or no end
+  inc pos, 2
+  if scanName(document, pos).len == 0: return false
+  let instructionEnd = findProcessingInstructionEnd(document, pos)
+  if instructionEnd < 0: return false
+  pos = instructionEnd + 2
+  true
+
+proc skipPrologDeclaration(document: string, pos: var int): bool =
+  ## pos at "<!": a comment or the doctype; CDATA has no place before the root
+  if document.continuesWith("[CDATA[", pos + 2): return false
+  if not document.continuesWith("--", pos + 2): return skipDeclaration(document, pos)
+  let commentEnd = findTerminator(document, '-', '-', '>', pos + 4)
+  if commentEnd < 0: return false
+  pos = commentEnd + 3
+  true
+
 proc skipProlog(document: string, pos: var int): bool =
   ## white space, comments, processing instructions, doctype, up to the root start tag; false when
   ## the document has to go to the stdlib parser
   while true:
-    let currentChar = charAtOrNul(document, pos)
-    if currentChar in WhitespaceChars: inc pos
-    elif currentChar == '<':
-      let nextChar = charAtOrNul(document, pos + 1)
-      if nextChar == '?':
-        let instructionEnd = findProcessingInstructionEnd(document, pos + 2)
-        if instructionEnd < 0: return false
-        if charAtOrNul(document, pos + 2) notin NameStartChars: return false
-        pos = instructionEnd + 2
-      elif nextChar == '!':
-        if charAtOrNul(document, pos + 2) == '-' and charAtOrNul(document, pos + 3) == '-':
-          let commentEnd = findTerminator(document, '-', '-', '>', pos + 4)
-          if commentEnd < 0: return false
-          pos = commentEnd + 3
-        elif document.continuesWith("[CDATA[", pos + 2): return false
-        elif not skipDeclaration(document, pos): return false
-      elif nextChar == '/': return false
-      else: return true
-    else: return false
+    skipWhitespace(document, pos)
+    if charAtOrNul(document, pos) != '<': return false
+    case charAtOrNul(document, pos + 1)
+    of '?':
+      if not skipInstruction(document, pos): return false
+    of '!':
+      if not skipPrologDeclaration(document, pos): return false
+    of '/': return false
+    else: return true
+
+proc parseAttribute(document: string, pos: var int, attributes: StringTableRef): bool =
+  ## name = "value" and the white space behind it
+  let attributeName = scanName(document, pos)
+  if attributeName.len == 0: return false
+  skipWhitespace(document, pos)
+  if charAtOrNul(document, pos) != '=': return false
+  inc pos
+  skipWhitespace(document, pos)
+  let quoteChar = charAtOrNul(document, pos)
+  if quoteChar notin {'"', '\''}: return false
+  inc pos
+  var attributeValue = ""
+  if not parseAttrValue(document, pos, quoteChar, attributeValue): return false
+  attributes[attributeName] = attributeValue
+  skipWhitespace(document, pos)
+  true
 
 proc parseStartTag(document: string, pos: var int, element: var XmlNode, isEmptyElement: var bool): bool =
   ## pos just behind the '<'; false when the tag is not plain well-formed markup
@@ -230,41 +243,15 @@ proc parseStartTag(document: string, pos: var int, element: var XmlNode, isEmpty
   if elementName.len == 0: return false
   element = newElement(elementName)
   skipWhitespace(document, pos)
-  isEmptyElement = false
   if charAtOrNul(document, pos) in NameStartChars:
     let attributes = newStringTable()
-    while true:
-      let tagChar = charAtOrNul(document, pos)
-      if tagChar == '>':
-        inc pos
-        break
-      elif tagChar == '/':
-        if charAtOrNul(document, pos + 1) != '>': return false
-        inc pos, 2
-        isEmptyElement = true
-        break
-      let attributeName = scanName(document, pos)
-      if attributeName.len == 0: return false
-      skipWhitespace(document, pos)
-      if charAtOrNul(document, pos) != '=': return false
-      inc pos
-      skipWhitespace(document, pos)
-      let quoteChar = charAtOrNul(document, pos)
-      if quoteChar != '"' and quoteChar != '\'': return false
-      inc pos
-      var attributeValue = ""
-      if not parseAttrValue(document, pos, quoteChar, attributeValue): return false
-      attributes[attributeName] = attributeValue
-      skipWhitespace(document, pos)
+    while charAtOrNul(document, pos) notin {'>', '/'}:
+      if not parseAttribute(document, pos, attributes): return false
     element.attrs = attributes
-  elif charAtOrNul(document, pos) == '/':
-    if charAtOrNul(document, pos + 1) != '>': return false
-    inc pos, 2
-    isEmptyElement = true
-  elif charAtOrNul(document, pos) == '>':
-    inc pos
-  else:
-    return false
+  isEmptyElement = charAtOrNul(document, pos) == '/'
+  if isEmptyElement: inc pos
+  if charAtOrNul(document, pos) != '>': return false
+  inc pos
   true
 
 type TreeState = object
@@ -323,15 +310,10 @@ proc readDeclaration(document: string, state: var TreeState): bool =
   state.keepWhitespace = false
   skipDeclaration(document, state.pos)
 
-proc skipInstruction(document: string, state: var TreeState): bool =
+proc readInstruction(document: string, state: var TreeState): bool =
   flushPendingText(state)
-  inc state.pos, 2
-  if scanName(document, state.pos).len == 0: return false
-  let instructionEnd = findProcessingInstructionEnd(document, state.pos)
-  if instructionEnd < 0: return false
-  state.pos = instructionEnd + 2
   state.keepWhitespace = false
-  true
+  skipInstruction(document, state.pos)
 
 proc openElement(document: string, state: var TreeState): bool =
   flushPendingText(state)
@@ -351,7 +333,7 @@ proc readMarkup(document: string, state: var TreeState): bool =
   case charAtOrNul(document, state.pos + 1)
   of '/': closeElement(document, state)
   of '!': readDeclaration(document, state)
-  of '?': skipInstruction(document, state)
+  of '?': readInstruction(document, state)
   else: openElement(document, state)
 
 proc readWhitespace(document: string, state: var TreeState) {.inline.} =

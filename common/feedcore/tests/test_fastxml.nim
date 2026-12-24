@@ -61,6 +61,13 @@ suite "fastxml hands the rest to the stdlib parser":
   test "very deep nesting gives nil instead of overflowing the stack":
     check parseXmlFast("<a>".repeat(5000) & "</a>".repeat(5000)) == nil
 
+suite "character numbers beyond Unicode":
+  test "a huge &#...; does not end the program":   # a Defect here is not caught by parseFeedBody
+    for number in ["&#xFFFFFFFF;", "&#x80000000;", "&#99999999999999999999999;"]:
+      check parseXmlFast("<a>" & number & "</a>") == nil
+      check parseXmlFast("<a b=\"" & number & "\"/>") == nil
+      discard parseFeedBody("<rss><channel><title>t</title><link>l</link><item><title>x " & number & "</title><link>https://e.example/1</link></item></channel></rss>", 10, 0)
+
 suite "parseFeedBody bounds the nesting before the stdlib parser":
   const Feed = "<rss><channel><title>T</title><link>http://x/</link><item><title>Eins</title><link>http://x/1</link></item>$1</channel></rss>"
   test "nesting beyond 400 levels is rejected, not parsed recursively":
