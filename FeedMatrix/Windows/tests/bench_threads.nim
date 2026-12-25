@@ -26,33 +26,34 @@ var page = "<html><head><title>t</title></head><body><article><h1>Head</h1>"
 for paragraph in 1 .. 40: page.add "<p>Paragraph " & $paragraph & " with <a href=\"/l" & $paragraph & "\">a link</a> and some words to make it long enough to count as article text.</p>"
 page.add "<img src=\"/img/in-page.bmp\"></article></body></html>"
 
+type ServerArgs = tuple[listener: net.Socket, picture, page: string]
+
 var
   serverSocket: net.Socket
   serverStop: Atomic[bool]
-  serverThread: Thread[void]
+  serverThread: Thread[ServerArgs]
 
-proc serve() {.thread.} =
-  {.cast(gcsafe).}:
-    while not serverStop.load():
-      var client: net.Socket
-      try:
-        serverSocket.accept(client)
-        let request = client.recvLine(timeout = 2000)
-        while true:
-          let line = client.recvLine(timeout = 2000)
-          if line.len == 0 or line == "\r\n": break
-        let (kind, body) = if " /img/" in request: ("image/bmp", picture) else: ("text/html; charset=utf-8", page)
-        client.send("HTTP/1.1 200 OK\r\nContent-Type: " & kind & "\r\nContent-Length: " & $body.len & "\r\nConnection: close\r\n\r\n" & body)
-      except CatchableError: discard
-      finally:
-        try: client.close() except CatchableError: discard
+proc serve(args: ServerArgs) {.thread.} =
+  while not serverStop.load():
+    var client: net.Socket
+    try:
+      args.listener.accept(client)
+      let request = client.recvLine(timeout = 2000)
+      while true:
+        let line = client.recvLine(timeout = 2000)
+        if line.len == 0 or line == "\r\n": break
+      let (kind, body) = if " /img/" in request: ("image/bmp", args.picture) else: ("text/html; charset=utf-8", args.page)
+      client.send("HTTP/1.1 200 OK\r\nContent-Type: " & kind & "\r\nContent-Length: " & $body.len & "\r\nConnection: close\r\n\r\n" & body)
+    except CatchableError: discard
+    finally:
+      try: client.close() except CatchableError: discard
 
 serverSocket = newSocket()
 serverSocket.setSockOpt(OptReuseAddr, true)
 serverSocket.bindAddr(Port(0), "127.0.0.1")
 serverSocket.listen()
 let port = int(serverSocket.getLocalAddr()[1])
-createThread(serverThread, serve)
+createThread(serverThread, serve, (serverSocket, picture, page))
 
 let jobs = if paramCount() > 0: parseInt(paramStr(1)) else: 2000
 let cache = getTempDir() / ("feedmatrix_threads_" & $getCurrentProcessId())

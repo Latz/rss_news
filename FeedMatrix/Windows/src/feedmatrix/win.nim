@@ -15,6 +15,7 @@ proc titleBar*(dark: bool, rgb: uint32) =
   ## Dark or light title bar, caption colour `rgb` (0xRRGGBB, Windows 11 only).
   let dwmapi = LoadLibraryA("dwmapi.dll")
   if dwmapi == 0: return
+  # nimqc:ignore(sink/cast) reason="GetProcAddress returns an untyped address; signature as in the Windows headers"
   let setWindowAttribute = cast[proc(window: HWND, attribute: DWORD, value: pointer, valueSize: DWORD): int32 {.stdcall.}](GetProcAddress(dwmapi, "DwmSetWindowAttribute"))
   if setWindowAttribute == nil: return
   var isDark = int32(ord(dark))
@@ -48,6 +49,7 @@ proc hueFrames(size: int32): seq[HICON] =
   header.bmiHeader = BITMAPINFOHEADER(biSize: DWORD(sizeof(BITMAPINFOHEADER)), biWidth: size, biHeight: -size,
                                       biPlanes: 1, biBitCount: 32, biCompression: BI_RGB)
   var pixels = newSeq[uint8](size * size * 4)    # BGRA, straight alpha
+  var turned = newSeq[uint8](pixels.len)
   let screen = GetDC(0)
   defer: discard ReleaseDC(0, screen)
   if GetDIBits(screen, info.hbmColor, 0, UINT(size), addr pixels[0], addr header, DIB_RGB_COLORS) == 0: return
@@ -57,13 +59,13 @@ proc hueFrames(size: int32): seq[HICON] =
                                (1 - cos(angle)) / 3 - sqrt(1 / 3) * sin(angle))
     var bits: pointer
     let color = CreateDIBSection(screen, addr header, DIB_RGB_COLORS, addr bits, 0, 0)
-    let target = cast[ptr UncheckedArray[uint8]](bits)
     for pixel in 0 ..< size * size:
       let (b, g, r) = (pixels[pixel * 4].float, pixels[pixel * 4 + 1].float, pixels[pixel * 4 + 2].float)
-      target[pixel * 4] = uint8(clamp(b * same + r * plus + g * minus, 0, 255))
-      target[pixel * 4 + 1] = uint8(clamp(g * same + b * plus + r * minus, 0, 255))
-      target[pixel * 4 + 2] = uint8(clamp(r * same + g * plus + b * minus, 0, 255))
-      target[pixel * 4 + 3] = pixels[pixel * 4 + 3]
+      turned[pixel * 4] = uint8(clamp(b * same + r * plus + g * minus, 0, 255))
+      turned[pixel * 4 + 1] = uint8(clamp(g * same + b * plus + r * minus, 0, 255))
+      turned[pixel * 4 + 2] = uint8(clamp(r * same + g * plus + b * minus, 0, 255))
+      turned[pixel * 4 + 3] = pixels[pixel * 4 + 3]
+    copyMem(bits, addr turned[0], turned.len)
     var frameInfo = ICONINFO(fIcon: TRUE, hbmMask: info.hbmMask, hbmColor: color)
     result.add CreateIconIndirect(addr frameInfo)   # copies the bitmaps
     DeleteObject(color)
@@ -118,7 +120,10 @@ proc fromClipboard*(): string =
   if clipboardHandle != 0:
     let lockedText = GlobalLock(clipboardHandle)
     if lockedText != nil:
-      result = $cast[WideCString](lockedText)
+      let units = int(GlobalSize(clipboardHandle)) div 2
+      var wide = newSeq[WCHAR](units + 1)   # NUL-terminated even if the clipboard's text is not
+      copyMem(addr wide[0], lockedText, units * 2)
+      result = $(addr wide[0])
       discard GlobalUnlock(clipboardHandle)
   discard CloseClipboard()
 
@@ -136,18 +141,19 @@ type WatchArgs = object
 
 var watcher: Thread[WatchArgs]
 
-proc namesAny(buffer: openArray[DWORD], bytes: int, names: seq[string]): bool =
+proc namesAny*(buffer: openArray[DWORD], bytes: int, names: seq[string]): bool =
   ## Whether a batch of ReadDirectoryChangesW names one of the files.
   if bytes == 0: return true   # the buffer overflowed: something changed, we do not know what
-  var offset = 0
-  while offset < bytes:
-    let info = cast[ptr FILE_NOTIFY_INFORMATION](cast[int](addr buffer[0]) + offset)
-    let chars = cast[ptr UncheckedArray[uint16]](addr info.FileName[0])
+  # FILE_NOTIFY_INFORMATION in DWORDs: offset of the next entry in bytes (0 = last), action, name length in bytes, UTF-16 name
+  var entry = 0
+  while entry * 4 < bytes:
     var name = ""
-    for i in 0 ..< int(info.FileNameLength) div 2: name.add(if chars[i] < 128: char(chars[i]) else: '?')
+    for i in 0 ..< int(buffer[entry + 2]) div 2:
+      let unit = (buffer[entry + 3 + i div 2] shr (i mod 2 * 16)) and 0xFFFF
+      name.add(if unit < 128: char(unit) else: '?')
     if name in names: return true
-    if info.NextEntryOffset == 0: break
-    offset += int(info.NextEntryOffset)
+    if buffer[entry] == 0: break
+    entry += int(buffer[entry]) div 4
 
 proc watchMain(args: WatchArgs) {.thread.} =
   ## Blocks in ReadDirectoryChangesW; every batch that names one of the files becomes one WM_FILECHANGED. Ends with the process.

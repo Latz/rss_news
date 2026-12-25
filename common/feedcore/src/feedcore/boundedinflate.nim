@@ -190,6 +190,7 @@ proc copyMatch(dst: var string, op: var int, distance, copyLength, maxOutputByte
   if op + copyLength + 13 > dst.len:
     dst.setLen(min((op + copyLength) * 2 + 10, maxOutputBytes + 32)) # At least 16
 
+  # nimqc:ignore(sink/cast) reason="byte view of a non-empty string, char and uint8 have the same size"
   let bytes = cast[ptr UncheckedArray[uint8]](dst[0].addr)
 
   if copyLength <= 16 and distance >= 8:
@@ -376,6 +377,7 @@ proc uncompressBounded*(compressed: string, format: CompressedDataFormat, maxOut
   ## and checksum checks as zippy, raises ZippyError on bad data or when the limit is exceeded.
   let compressedLen = compressed.len
   if compressedLen == 0: failUncompress()
+  # nimqc:ignore(sink/cast) reason="byte view of a non-empty string, char and uint8 have the same size"
   let bytes = cast[ptr UncheckedArray[uint8]](unsafeAddr compressed[0])
   case format
   of dfGzip: result = uncompressGzip(bytes, compressedLen, maxOutputBytes)

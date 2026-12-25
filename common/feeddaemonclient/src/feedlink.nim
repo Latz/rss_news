@@ -123,7 +123,7 @@ proc body(config: LinkConfig) =
     if config.notify != nil: config.notify(config.hwnd, config.msg)
     else:
       when defined(windows):
-        if config.hwnd != 0: discard PostMessageW(cast[HWND](config.hwnd), UINT(config.msg), 0, 0)
+        if config.hwnd != 0: discard PostMessageW(HWND(config.hwnd), UINT(config.msg), 0, 0)
 
   var hooks: BuiltinHooks
   hooks.begin = proc() = builtinOn.store(true)
@@ -185,6 +185,7 @@ proc body(config: LinkConfig) =
     waitForWork(backend)
 
 proc linkMain(config: LinkConfig) {.thread.} =
+  # nimqc:ignore(sink/cast) reason="shares only channels and an atomic with other threads; the hooks are made in this thread"
   {.cast(gcsafe).}:
     body(config)
 

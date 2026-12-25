@@ -95,9 +95,10 @@ proc renderFrame(dialog: GlassDialog) =
     let colors = [rgbColor(dialog.palette.bg)]   # ImGui draws through D3D11; the D2D brush set is not used here
     if not initGpu(dialog.gpu, dialog.hwnd, dialog.width, dialog.height, colors):
       dialog.closing = true; return
-    dialog.bridge = createBridge(cast[pointer](dialog.hwnd), cast[pointer](d3dDeviceOf(dialog.gpu)),
-                                 cast[pointer](swapChainOf(dialog.gpu)), glassFontPath, 17 * dialog.fontScale, 14.5 * dialog.fontScale)
-    if cast[pointer](dialog.bridge) == nil:
+    # nimqc:ignore(sink/cast) reason="winim's HWND is an int, the C++ bridge takes void*"
+    dialog.bridge = createBridge(cast[pointer](dialog.hwnd), d3dDeviceOf(dialog.gpu),
+                                 swapChainOf(dialog.gpu), glassFontPath, 17 * dialog.fontScale, 14.5 * dialog.fontScale)
+    if pointer(dialog.bridge) == nil:
       releaseGpu(dialog.gpu); dialog.closing = true; return
     dialog.bridge.setNavKeyboard(glassKeyboardNav)
     let currentPalette = dialog.palette
@@ -116,6 +117,7 @@ proc isInput(msg: UINT): bool =
 
 proc takenByImGui(dialog: GlassDialog, hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): bool =
   if dialog == nil or not dialog.ready: return false
+  # nimqc:ignore(sink/cast) reason="winim's HWND is an int, the C++ bridge takes void*"
   if dialog.bridge.handleMessage(cast[pointer](hwnd), uint32(msg), uint64(wParam), int64(lParam)): return true
   if isInput(msg): requestFrames(dialog)
 
@@ -199,6 +201,7 @@ proc onCalcSize(dialog: GlassDialog, hwnd: HWND, wParam: WPARAM, lParam: LPARAM)
 
 proc onMinMaxInfo(dialog: GlassDialog, lParam: LPARAM) =
   if dialog != nil and dialog.resizable:
+    # nimqc:ignore(sink/cast) reason="WM_GETMINMAXINFO passes a MINMAXINFO pointer in lParam"
     let info = cast[ptr MINMAXINFO](lParam)
     info.ptMinTrackSize = POINT(x: dialog.minWidth, y: dialog.minHeight)
 

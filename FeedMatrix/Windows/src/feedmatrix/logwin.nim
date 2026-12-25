@@ -22,9 +22,9 @@ var
   lastLine: int64     # number of the newest log line received (the next request asks for the ones after it)
 
 proc boxText(): string =
-  var buffer: array[256, Utf16Char]
-  discard GetWindowTextW(boxEdit, cast[LPWSTR](addr buffer[0]), 256)
-  $cast[WideCString](addr buffer[0])
+  var buffer: array[256, WCHAR]
+  discard GetWindowTextW(boxEdit, addr buffer[0], 256)
+  $(addr buffer[0])
 
 proc show() =
   let needle = boxText().toLowerAscii()
@@ -56,7 +56,7 @@ proc logProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
     discard MoveWindow(logEdit, 0, BoxHeight, int32(LOWORD(lParam)), int32(HIWORD(lParam)) - BoxHeight, TRUE)
     return 0
   of WM_COMMAND:
-    if HIWORD(wParam) == EN_CHANGE and cast[HWND](lParam) == boxEdit: show()
+    if HIWORD(wParam) == EN_CHANGE and lParam == boxEdit: show()
     return 0
   of WM_SETFOCUS:
     discard SetFocus(boxEdit)

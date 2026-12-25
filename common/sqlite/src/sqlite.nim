@@ -47,6 +47,7 @@ proc sqlite3_changes(db: PDb): cint {.sq.}
 proc sqlite3_last_insert_rowid(db: PDb): int64 {.sq.}
 proc sqlite3_busy_timeout(db: PDb, ms: cint): cint {.sq.}
 
+# nimqc:ignore(sink/cast) reason="SQLITE_TRANSIENT is defined as (void*)-1"
 const Transient = cast[pointer](-1)
 
 proc isNil*(d: PDb): bool = pointer(d) == nil

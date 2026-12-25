@@ -79,21 +79,24 @@ var hostGapLock: Lock
 var lastHostFetch {.guard: hostGapLock.} = initTable[string, MonoTime]()
 initLock(hostGapLock)
 
+template withHostGaps(body: untyped) =
+  # nimqc:ignore(sink/cast) reason="a global table, only touched under its lock"
+  {.cast(gcsafe).}:
+    withLock hostGapLock: body
+
 proc waitHostGap(host: string) =
   if host.len == 0: return
   var waitMs = 0'i64
-  {.cast(gcsafe).}:
-    withLock hostGapLock:
-      if lastHostFetch.hasKey(host):
-        let elapsed = getMonoTime() - lastHostFetch[host]
-        if elapsed < SameHostMinGap: waitMs = (SameHostMinGap - elapsed).inMilliseconds
+  withHostGaps:
+    if lastHostFetch.hasKey(host):
+      let elapsed = getMonoTime() - lastHostFetch[host]
+      if elapsed < SameHostMinGap: waitMs = (SameHostMinGap - elapsed).inMilliseconds
   if waitMs > 0: sleep(int(waitMs))
 
 proc noteHostFetch(host: string) =
   if host.len == 0: return
-  {.cast(gcsafe).}:
-    withLock hostGapLock:
-      lastHostFetch[host] = getMonoTime()
+  withHostGaps:
+    lastHostFetch[host] = getMonoTime()
 
 proc markUnchanged(newState: var FeedState, previous: FeedState, headerIntervalHintSec, intervalSec, maxIntervalSec: int,
                    args: FetchArgs, jitterSeed: int64) =
@@ -319,7 +322,7 @@ proc pollResults*(): tuple[ready: bool, results: seq[FeedResult]] =
   else:
     (false, @[])
 
-type FeedCheckHook* = proc (url: string): tuple[handled: bool, status, title: string] {.nimcall.}
+type FeedCheckHook* = proc (url: string): tuple[handled: bool, status, title: string] {.nimcall, gcsafe.}
 
 var customFeedCheck*: FeedCheckHook
   ## Optional: a program whose feed list holds addresses that are not RSS/Atom (an API that answers JSON) answers the
@@ -339,10 +342,9 @@ proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[s
   ## HTTP status such as "404 Not Found", "Not a valid feed", or the error
   ## text, plus the feed's channel title when it has items.
   ## Never raises; safe to call from a worker thread.
-  {.cast(gcsafe).}:
-    if customFeedCheck != nil:
-      let customCheck = customFeedCheck(url)
-      if customCheck.handled: return (customCheck.status, customCheck.title)
+  if customFeedCheck != nil:
+    let customCheck = customFeedCheck(url)
+    if customCheck.handled: return (customCheck.status, customCheck.title)
   var httpSession: HttpSession = nil
   try:
     httpSession = openSession(userAgent, proxy)

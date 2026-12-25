@@ -2029,7 +2029,7 @@ suite "app: pictures":
     check decoded.len == 0
 
   test "a picture's pixels go once its bitmap is made; a new render target loads it again":
-    check d2dPreload() and gfxInit(cast[pointer](hwnd), "Consolas", 15) and gfxEnsureTarget()
+    check d2dPreload() and gfxInit(hwnd, "Consolas", 15) and gfxEnsureTarget()
     const url = "https://img.invalid/up.png"
     decoded[url] = Pixels(width: 20, height: 10, data: newString(20 * 10 * 4))
     check bitmapFor(url) != nil
@@ -2274,6 +2274,17 @@ suite "app: SOURCES order":
     testDb.exec("DELETE FROM feed WHERE id IN (" & $inTop & "," & $inSub & ")")
     testDb.deleteFolder(top)
     reloadCounts()
+
+  test "the file watcher finds its names in a batch of directory changes":
+    proc entry(name: string, last: bool): seq[DWORD] =   # FILE_NOTIFY_INFORMATION as Windows lays it out
+      result = @[DWORD(0), DWORD(3), DWORD(name.len * 2)]
+      for i in countup(0, name.high, 2):
+        result.add DWORD(ord(name[i]) or (if i < name.high: ord(name[i + 1]) shl 16 else: 0))
+      if not last: result[0] = DWORD(result.len * 4)
+    let batch = entry("other.tmp", false) & entry("feeds.json", true)
+    check namesAny(batch, batch.len * 4, @["feeds.json"]) and namesAny(batch, batch.len * 4, @["x", "other.tmp"])
+    check not namesAny(batch, batch.len * 4, @["feeds.jso"])
+    check namesAny(batch, 0, @["x"])   # overflow: anything may have changed
 
 close(testDb)
 removeDir(dir)

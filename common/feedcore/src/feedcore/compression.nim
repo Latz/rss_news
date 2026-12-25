@@ -42,7 +42,9 @@ proc decompressBrotliSafe(compressedBody: string): string =
   while outputBufferSize <= MaxBrotliOutputBuffer:
     var outputBuffer = newString(outputBufferSize)
     var decodedSize = csize_t(outputBufferSize)
+    # nimqc:ignore(sink/cast) reason="byte view of a non-empty string, char and uint8 have the same size"
     let compressedPtr = cast[ptr UncheckedArray[uint8]](unsafeAddr compressedBody[0])
+    # nimqc:ignore(sink/cast) reason="byte view of a non-empty string, char and uint8 have the same size"
     let outputPtr = cast[ptr UncheckedArray[uint8]](addr outputBuffer[0])
     let decodeResult = BrotliDecoderDecompress(csize_t(compressedBody.len), compressedPtr, addr decodedSize, outputPtr)
     if decodeResult == BROTLI_DECODER_RESULT_SUCCESS:

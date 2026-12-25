@@ -22,7 +22,7 @@ reloadCounts()
 rebuildView()
 step "appInit + reloadCounts + rebuildView"
 
-doAssert d2dPreload() and gfxInit(cast[pointer](hwnd), "Consolas", 15) and gfxEnsureTarget()
+doAssert d2dPreload() and gfxInit(hwnd, "Consolas", 15) and gfxEnsureTarget()
 gfxBegin(); clear(col(0)); discard gfxEnd()
 step "render target 1600x1000"
 for batch in 1 .. 4:

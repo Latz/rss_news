@@ -30,50 +30,28 @@ proc textOf*(node: XmlNode): string =
     else:
       discard
 
-type ItemFields = object
-  ## The first direct child element of an item/entry for each tag the extraction reads (nil if
-  ## absent), found in one pass: `child` is a scan that copies a ref (reference counting) per child,
-  ## and about fifteen lookups per item made that the main cost.
-  title, link, description, contentEncoded, content, summary, pubDate, dcDate, guid, id: XmlNode
-  published, updated, issued, modified, created: XmlNode
-  georssPoint, geoLat, geoLong, geoLon: XmlNode
-  dcCreator, author, itunesAuthor: XmlNode
+type
+  ItemTag = enum  ## the tags the extraction reads
+    tagTitle = "title", tagLink = "link", tagDescription = "description", tagContentEncoded = "content:encoded",
+    tagContent = "content", tagSummary = "summary", tagPubDate = "pubDate", tagDcDate = "dc:date", tagGuid = "guid",
+    tagId = "id", tagPublished = "published", tagUpdated = "updated", tagIssued = "issued", tagModified = "modified",
+    tagCreated = "created", tagGeorssPoint = "georss:point", tagGeoLat = "geo:lat", tagGeoLong = "geo:long",
+    tagGeoLon = "geo:lon", tagDcCreator = "dc:creator", tagAuthor = "author", tagItunesAuthor = "itunes:author"
+  ItemFields = array[ItemTag, XmlNode]
+    ## The first direct child element of an item/entry for each tag (nil if absent), found in one pass:
+    ## `child` is a scan that copies a ref (reference counting) per child, and about fifteen lookups per
+    ## item made that the main cost.
 
-template keepFirst(target: XmlNode, node: XmlNode) =
-  if target == nil: target = node
-
-proc keepDateOrExtension(fields: var ItemFields, child: XmlNode) =
-  ## The dates and the namespaced elements; fieldsOf handles the rest.
-  case child.tag
-  of "pubDate": keepFirst(fields.pubDate, child)
-  of "dc:date": keepFirst(fields.dcDate, child)
-  of "published": keepFirst(fields.published, child)
-  of "updated": keepFirst(fields.updated, child)
-  of "issued": keepFirst(fields.issued, child)
-  of "modified": keepFirst(fields.modified, child)
-  of "created": keepFirst(fields.created, child)
-  of "georss:point": keepFirst(fields.georssPoint, child)
-  of "geo:lat": keepFirst(fields.geoLat, child)
-  of "geo:long": keepFirst(fields.geoLong, child)
-  of "geo:lon": keepFirst(fields.geoLon, child)
-  of "dc:creator": keepFirst(fields.dcCreator, child)
-  of "itunes:author": keepFirst(fields.itunesAuthor, child)
-  else: discard
+const TagNames = (proc (): array[ItemTag, string] =
+  for tag in ItemTag: result[tag] = $tag)()
 
 proc fieldsOf(item: XmlNode): ItemFields =
   for child in item.items:
     if child.kind != xnElement: continue
-    case child.tag
-    of "title": keepFirst(result.title, child)
-    of "link": keepFirst(result.link, child)
-    of "description": keepFirst(result.description, child)
-    of "content:encoded": keepFirst(result.contentEncoded, child)
-    of "content": keepFirst(result.content, child)
-    of "summary": keepFirst(result.summary, child)
-    of "guid": keepFirst(result.guid, child)
-    of "id": keepFirst(result.id, child)
-    of "author": keepFirst(result.author, child)
-    else: result.keepDateOrExtension(child)
+    for tag, name in TagNames:
+      if name == child.tag:
+        if result[tag] == nil: result[tag] = child
+        break
 
 proc isImageType(mime: string): bool = mime.toLowerAscii().startsWith("image/")
 
@@ -168,7 +146,7 @@ proc fullContentOf(text: string): string =
 
 proc authorOf(fields: ItemFields): string =
   ## RSS: dc:creator, then author; Atom: author/name (then author text). Plain text.
-  for authorNode in [fields.dcCreator, fields.author, fields.itunesAuthor]:
+  for authorNode in [fields[tagDcCreator], fields[tagAuthor], fields[tagItunesAuthor]]:
     if authorNode == nil: continue
     let nameNode = authorNode.child("name")
     let authorName = sanitizeToPlainText((if nameNode != nil: nameNode else: authorNode).textOf).strip()
@@ -184,7 +162,7 @@ proc geoOf(fields: ItemFields): tuple[ok: bool, lat, lon: float] =
   ## Anything unparsable or outside the valid range counts as "none".
   var lat, lon: float
   try:
-    let pointNode = fields.georssPoint
+    let pointNode = fields[tagGeorssPoint]
     if pointNode != nil:
       let coordinates = pointNode.textOf.splitWhitespace()
       if coordinates.len >= 2:
@@ -192,9 +170,9 @@ proc geoOf(fields: ItemFields): tuple[ok: bool, lat, lon: float] =
         lon = parseFloat(coordinates[1].replace(",", "."))
         result.ok = true
     if not result.ok:
-      let latNode = fields.geoLat
-      var lonNode = fields.geoLong
-      if lonNode == nil: lonNode = fields.geoLon
+      let latNode = fields[tagGeoLat]
+      var lonNode = fields[tagGeoLong]
+      if lonNode == nil: lonNode = fields[tagGeoLon]
       if latNode != nil and lonNode != nil:
         lat = parseFloat(latNode.textOf.strip().replace(",", "."))
         lon = parseFloat(lonNode.textOf.strip().replace(",", "."))
@@ -233,13 +211,13 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = f
     let fields = fieldsOf(item)
     let coordinates = geoOf(fields)
     # each element's text once: the content is needed for body, html and the lead image
-    let content = fields.contentEncoded.textOf
-    let description = fields.description.textOf
+    let content = fields[tagContentEncoded].textOf
+    let description = fields[tagDescription].textOf
     let image = imageUrlOf(item, [content, description])
     result.add(FeedItem(
       hasGeo: coordinates.ok, geoLat: coordinates.lat, geoLon: coordinates.lon, categories: categoriesOf(item),
-      title: sanitizeToPlainText(fields.title.textOf),
-      link: httpLinkOnly(fields.link.textOf.strip()),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
+      title: sanitizeToPlainText(fields[tagTitle].textOf),
+      link: httpLinkOnly(fields[tagLink].textOf.strip()),   # textOf: links in <![CDATA[..]]> (taz, Handelsblatt) are invisible to innerText
       summary: sanitizeToPlainText(description),
       body: fullContentOf(content),
       author: authorOf(fields),
@@ -247,9 +225,9 @@ proc parseRssHeadlines*(channel: XmlNode, itemsFrom: XmlNode = nil, keepHtml = f
       imageUrl: image,
       thumbUrl: thumbUrlOf(item, image),
       feedTitle: feedTitle,
-      published: (if fields.pubDate != nil: fields.pubDate.textOf.strip()
-                  elif fields.dcDate != nil: fields.dcDate.textOf.strip() else: ""),
-      guid: (if fields.guid != nil: fields.guid.textOf else: "")
+      published: (if fields[tagPubDate] != nil: fields[tagPubDate].textOf.strip()
+                  elif fields[tagDcDate] != nil: fields[tagDcDate].textOf.strip() else: ""),
+      guid: (if fields[tagGuid] != nil: fields[tagGuid].textOf else: "")
     ))
 
 proc firstText(nodes: openArray[XmlNode]): string =
@@ -268,12 +246,12 @@ proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
     let fields = fieldsOf(entry)
     let link = atomLinkOf(entry)
     let coordinates = geoOf(fields)
-    let content = fields.content.textOf
-    let summary = fields.summary.textOf
+    let content = fields[tagContent].textOf
+    let summary = fields[tagSummary].textOf
     let image = imageUrlOf(entry, [content, summary])
     result.add(FeedItem(
       hasGeo: coordinates.ok, geoLat: coordinates.lat, geoLon: coordinates.lon, categories: categoriesOf(entry),
-      title: sanitizeToPlainText(fields.title.textOf),
+      title: sanitizeToPlainText(fields[tagTitle].textOf),
       link: (if link != nil: httpLinkOnly(link.attr("href").strip()) else: ""),
       summary: sanitizeToPlainText(summary),
       body: fullContentOf(content),
@@ -282,6 +260,6 @@ proc parseAtomHeadlines*(root: XmlNode, keepHtml = false): seq[FeedItem] =
       imageUrl: image,
       thumbUrl: thumbUrlOf(entry, image),
       feedTitle: feedTitle,
-      published: firstText([fields.published, fields.updated, fields.issued, fields.modified, fields.created]),
-      guid: (if fields.id != nil: fields.id.textOf else: "")
+      published: firstText([fields[tagPublished], fields[tagUpdated], fields[tagIssued], fields[tagModified], fields[tagCreated]]),
+      guid: (if fields[tagId] != nil: fields[tagId].textOf else: "")
     ))

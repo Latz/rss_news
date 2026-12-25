@@ -29,7 +29,7 @@ for feedNumber in 1 .. 2000:
 soakDb.exec("COMMIT")
 soakDb.ensureCache()
 hwnd = CreateWindowEx(0, "STATIC", "soak", 0, 0, 0, 1600, 1000, 0, 0, 0, nil)
-doAssert d2dPreload() and gfxInit(cast[pointer](hwnd), "Consolas", 15)
+doAssert d2dPreload() and gfxInit(hwnd, "Consolas", 15)
 appInit(soakDb, dir, dir / "feedstate.json")
 reloadCounts()
 rebuildView()

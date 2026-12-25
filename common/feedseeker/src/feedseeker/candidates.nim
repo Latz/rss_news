@@ -163,9 +163,9 @@ proc anchorCandidates*(html, base: string): seq[Candidate] =
   for url in textUrls(html): consider(resolve(url, base), "")
 
 proc endpointsFor*(mode: SeekMode): seq[string] =
-  result = @Essential
-  if mode >= smStandard: result.add @Standard
-  if mode >= smFull: result.add @Comprehensive
+  result = Essential
+  if mode >= smStandard: result.add Standard
+  if mode >= smFull: result.add Comprehensive
 
 proc addEndpoints(urls: var seq[string], basePath: string, endpoints: openArray[string]) =
   for endpoint in endpoints:

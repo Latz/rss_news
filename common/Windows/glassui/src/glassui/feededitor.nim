@@ -121,11 +121,11 @@ proc pickOpmlFile(owner: HWND, save: bool): string =
     filter.add WCHAR(0)
   filter.add WCHAR(0)
   var dialog = OPENFILENAMEW(lStructSize: DWORD(sizeof(OPENFILENAMEW)), hwndOwner: owner,
-                             lpstrFilter: cast[LPCWSTR](addr filter[0]), lpstrFile: cast[LPWSTR](addr path[0]),
+                             lpstrFilter: addr filter[0], lpstrFile: addr path[0],
                              nMaxFile: DWORD(path.len), lpstrDefExt: "opml",
                              Flags: DWORD(if save: OFN_OVERWRITEPROMPT or OFN_PATHMUSTEXIST else: OFN_FILEMUSTEXIST or OFN_PATHMUSTEXIST))
   if (if save: GetSaveFileNameW(addr dialog) else: GetOpenFileNameW(addr dialog)) != 0:
-    result = $cast[WideCString](addr path[0])
+    result = $(addr path[0])
 
 proc importOpmlFile(editor: FeedEditor, owner: HWND) =
   ## Feeds not in the list yet go to its end, enabled and unchecked (a file can hold hundreds); OK saves them.

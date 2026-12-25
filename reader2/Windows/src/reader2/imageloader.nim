@@ -46,14 +46,17 @@ proc setImageCache*(dir: string) =
   if dir.len > 0:
     try: createDir(dir) except OSError: cacheDir = ""
 
+proc cacheFolder(): string =
+  # nimqc:ignore(sink/cast) reason="read-only once the threads run"
+  {.cast(gcsafe).}: cacheDir
+
 proc cacheFile(url: string): string =
   var hash = 14695981039346656037'u64   # FNV-1a: stable across runs and Nim versions
   for c in url: hash = (hash xor uint64(c.uint8)) * 1099511628211'u64
-  {.cast(gcsafe).}: cacheDir / (toHex(hash) & ".img")
+  cacheFolder() / (toHex(hash) & ".img")
 
 proc readCached(url: string): string =
-  {.cast(gcsafe).}:
-    if cacheDir.len == 0: return
+  if cacheFolder().len == 0: return
   let path = cacheFile(url)
   try:
     result = readFile(path)
@@ -63,11 +66,10 @@ proc readCached(url: string): string =
 proc pruneCache*(limit = MaxCacheBytes) =
   ## Deletes the least recently used files beyond `limit` bytes.
   var files: seq[tuple[used: Time, size: int64, path: string]]
-  {.cast(gcsafe).}:
-    for kind, path in walkDir(cacheDir):
-      if kind == pcFile and path.endsWith(".img"):
-        try: files.add (getLastModificationTime(path), getFileSize(path), path)
-        except CatchableError: discard
+  for kind, path in walkDir(cacheFolder()):
+    if kind == pcFile and path.endsWith(".img"):
+      try: files.add (getLastModificationTime(path), getFileSize(path), path)
+      except CatchableError: discard
   files.sort(proc (a, b: tuple[used: Time, size: int64, path: string]): int = cmp(b.used, a.used))
   var total = 0'i64
   for file in files:
@@ -76,18 +78,16 @@ proc pruneCache*(limit = MaxCacheBytes) =
       try: removeFile(file.path) except CatchableError: discard
 
 proc writeCached(url, bytes: string) =
-  {.cast(gcsafe).}:
-    if cacheDir.len == 0: return
+  if cacheFolder().len == 0: return
   let path = cacheFile(url)
   try:
     writeFile(path & ".tmp", bytes)
     moveFile(path & ".tmp", path)   # a reader sees the whole file or none
   except CatchableError: return
   var prune = false
-  {.cast(gcsafe).}:
-    withLock cacheLock:
-      inc writes
-      prune = writes mod PruneEvery == 0
+  withLock cacheLock:
+    inc writes
+    prune = writes mod PruneEvery == 0
   if prune: pruneCache()
 
 # -- the queue rules, without threads (unit-tested) ----------------------------------------------
@@ -122,6 +122,7 @@ proc dropUnwanted*(queue: var seq[Job], wanted: HashSet[string]): seq[string] =
 
 proc take(): Job =
   ## The next job; blocks while there is none.
+  # nimqc:ignore(sink/cast) reason="guarded by lock, which the compiler cannot see for a global"
   {.cast(gcsafe).}:
     withLock lock:
       while jobs.len == 0: wait(wake, lock)

@@ -57,8 +57,8 @@ proc keyOf(virtualKey: int): Key =
   of 'A'.ord .. 'Z'.ord: kLetter
   else: plainKeys.getOrDefault(virtualKey, kNone)
 
-proc lowWord(lParam: LPARAM): float32 = float32(cast[int16](lParam and 0xFFFF))
-proc highWord(lParam: LPARAM): float32 = float32(cast[int16]((lParam shr 16) and 0xFFFF))
+proc lowWord(lParam: LPARAM): float32 = float32(GET_X_LPARAM(lParam))
+proc highWord(lParam: LPARAM): float32 = float32(GET_Y_LPARAM(lParam))
 
 proc setCursorAtMouse(windowHandle: HWND, lParam: LPARAM): bool =
   ## The cursor over a pane border or a title; false: DefWindowProc's turn.
@@ -78,7 +78,7 @@ proc mouseMessage(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPA
   of WM_MOUSEWHEEL:
     var point = POINT(x: int32(lowWord(lParam)), y: int32(highWord(lParam)))
     ScreenToClient(windowHandle, addr point)
-    appWheel(int(cast[int16]((wParam shr 16) and 0xFFFF)) div 120, (wParam and MK_CONTROL) != 0, point.x.float32)
+    appWheel(int(GET_WHEEL_DELTA_WPARAM(wParam)) div 120, (wParam and MK_CONTROL) != 0, point.x.float32)
   of WM_MOUSEMOVE:
     if not mouseTracked:
       var trackMouseEvent = TTRACKMOUSEEVENT(cbSize: DWORD(sizeof(TTRACKMOUSEEVENT)), dwFlags: TME_LEAVE, hwndTrack: windowHandle)
@@ -151,6 +151,7 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
     return 0
   of WM_DPICHANGED:
     appSetDpi(float32(wParam and 0xFFFF) / 96)
+    # nimqc:ignore(sink/cast) reason="WM_DPICHANGED passes a RECT pointer in lParam"
     let rect = cast[ptr RECT](lParam)
     SetWindowPos(windowHandle, 0, rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top, SWP_NOZORDER or SWP_NOACTIVATE)
     invalidate()
@@ -180,6 +181,7 @@ proc createMainWindow(): HWND =
 
 proc windowDpi(user32: HMODULE, windowHandle: HWND): float32 =
   ## The window's scale (1 = 96 dpi); 1 on Windows versions without GetDpiForWindow.
+  # nimqc:ignore(sink/cast) reason="GetProcAddress returns an untyped address; signature as in the Windows headers"
   let getDpi = cast[proc(windowHandle: HWND): UINT {.stdcall.}](GetProcAddress(user32, "GetDpiForWindow"))
   if getDpi != nil: float32(getDpi(windowHandle)) / 96 else: 1'f32
 
@@ -201,6 +203,7 @@ proc main() =
     return
   database.ensureCache()
   let user32 = LoadLibraryA("user32.dll")
+  # nimqc:ignore(sink/cast) reason="GetProcAddress returns an untyped address; signature as in the Windows headers"
   let setAware = cast[proc(flag: int): int32 {.stdcall.}](GetProcAddress(user32, "SetProcessDpiAwarenessContext"))
   if setAware != nil: discard setAware(-4)
   if not d2dPreload():
@@ -215,7 +218,7 @@ proc main() =
   let dpi = windowDpi(user32, hwnd)
   let (fontName, fontPx) = appFont(dpi)
   maxLayouts = 1500   # a full-screen frame draws a few hundred strings; the default 4000 keeps ~5 MB more
-  if not gfxInit(cast[pointer](hwnd), fontName, fontPx):
+  if not gfxInit(hwnd, fontName, fontPx):
     MessageBox(0, newWideCString(tr("Direct2D/DirectWrite initialisation failed.")), L"FeedMatrix", MB_ICONERROR)
     return
   centerWindow(hwnd, dpi)

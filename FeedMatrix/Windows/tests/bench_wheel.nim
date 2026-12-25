@@ -10,7 +10,7 @@ let benchDb = openBenchStore(dir, feedsWanted, "a rather long headline number $1
 hwnd = CreateWindowEx(0, "STATIC", "bench", WS_POPUP or WS_VISIBLE, 0, 0, 1600, 900, 0, 0, 0, nil)
 appInit(benchDb, dir, dir / "feedstate.json")
 doAssert d2dPreload()
-doAssert gfxInit(cast[pointer](hwnd), "Consolas", 16)
+doAssert gfxInit(hwnd, "Consolas", 16)
 maxLayouts = 1500
 echo "target ", gfxHasTarget(), " size ", clientSize()
 appRender()   # first frame fills the layout numbers

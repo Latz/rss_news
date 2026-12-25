@@ -10,6 +10,7 @@
 
 import winim/lean
 from std/sequtils import allIt
+from std/strutils import fromHex, replace
 
 type
   ComObj* = object
@@ -91,6 +92,12 @@ type
     maxBidiReorderingDepth*: uint32             ## deepest bidirectional (RTL/LTR) nesting level used
     lineCount*: uint32                           ## number of text lines
 
+  LineMetrics = object
+    ## DWRITE_LINE_METRICS
+    length, trailingWhitespaceLength, newlineLength: uint32
+    height, baseline: float32
+    isTrimmed: int32
+
   Gpu* = object
     ## All GPU/COM state for one ticker window. Zero-value (`Gpu()`) means
     ## "not initialized yet"; `deviceContext == nil` is the standard check for that.
@@ -114,27 +121,29 @@ type
 const
   FrameLatencyFlag = 0x40'u32    ## DXGI_SWAP_CHAIN_FLAG_FRAME_LATENCY_WAITABLE_OBJECT:
                                   ## lets us fetch a waitable handle for frame pacing (see `waitFrame`)
-  DeviceRemoved* = cast[Hr](0x887A0005'u32)  ## DXGI_ERROR_DEVICE_REMOVED: GPU driver reset/crashed/unplugged
-  DeviceReset*   = cast[Hr](0x887A0007'u32)  ## DXGI_ERROR_DEVICE_RESET: GPU device was reset
-  RecreateTarget* = cast[Hr](0x8899000C'u32) ## D2DERR_RECREATE_TARGET: the D2D target must be rebuilt
+  DeviceRemoved* = 0x887A0005'i32  ## DXGI_ERROR_DEVICE_REMOVED: GPU driver reset/crashed/unplugged
+  DeviceReset*   = 0x887A0007'i32  ## DXGI_ERROR_DEVICE_RESET: GPU device was reset
+  RecreateTarget* = 0x8899000C'i32 ## D2DERR_RECREATE_TARGET: the D2D target must be rebuilt
   Occluded*      = Hr(0x087A0001)             ## DXGI_STATUS_OCCLUDED: window fully hidden, Present() was a no-op
+
+func guid(text: string): ComGuid {.compileTime.} =
+  ## A GUID as the headers and the registry write it.
+  let hex = text.replace("-", "")
+  doAssert hex.len == 32, "not a GUID: " & text
+  result = ComGuid(data1: fromHex[uint32](hex[0 .. 7]), data2: fromHex[uint16](hex[8 .. 11]),
+                   data3: fromHex[uint16](hex[12 .. 15]))
+  for index, part in result.data4.mpairs: part = fromHex[uint8](hex[16 + 2 * index .. 17 + 2 * index])
 
 let
   ## Interface IDs (IIDs), used with QueryInterface / the *CreateDevice calls
   ## to say which COM interface we want back. Each one identifies exactly one
   ## interface; the names say which.
-  IidDxgiDevice   = ComGuid(data1: 0x54ec77fa'u32, data2: 0x1377, data3: 0x44e6,
-    data4: [0x8c'u8, 0x32, 0x88, 0xfd, 0x5f, 0x44, 0xc8, 0x4c])          ## IID_IDXGIDevice
-  IidDxgiFactory2 = ComGuid(data1: 0x50c83a1c'u32, data2: 0xe072, data3: 0x4c48,
-    data4: [0x87'u8, 0xb0, 0x36, 0x30, 0xfa, 0x36, 0xa6, 0xd0])          ## IID_IDXGIFactory2
-  IidDxgiSwapChain2 = ComGuid(data1: 0xa8be2ac4'u32, data2: 0x199f, data3: 0x4946,
-    data4: [0xb3'u8, 0x31, 0x79, 0x59, 0x9f, 0xb9, 0x8d, 0xe7])          ## IID_IDXGISwapChain2
-  IidDxgiSurface  = ComGuid(data1: 0xcafcb56c'u32, data2: 0x6ac3, data3: 0x4889,
-    data4: [0xbf'u8, 0x47, 0x9e, 0x23, 0xbb, 0xd2, 0x60, 0xec])          ## IID_IDXGISurface
-  IidDWriteFactory = ComGuid(data1: 0xb859ee5a'u32, data2: 0xd838, data3: 0x4b5b,
-    data4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])          ## IID_IDWriteFactory
-  IidDCompDevice  = ComGuid(data1: 0xc37ea93a'u32, data2: 0xe7aa, data3: 0x450d,
-    data4: [0xb1'u8, 0x6f, 0x97, 0x46, 0xcb, 0x04, 0x07, 0xf3])          ## IID_IDCompositionDevice
+  IidDxgiDevice     = guid("54ec77fa-1377-44e6-8c32-88fd5f44c84c")  ## IID_IDXGIDevice
+  IidDxgiFactory2   = guid("50c83a1c-e072-4c48-87b0-3630fa36a6d0")  ## IID_IDXGIFactory2
+  IidDxgiSwapChain2 = guid("a8be2ac4-199f-4946-b331-79599fb98de7")  ## IID_IDXGISwapChain2
+  IidDxgiSurface    = guid("cafcb56c-6ac3-4889-bf47-9e23bbd260ec")  ## IID_IDXGISurface
+  IidDWriteFactory  = guid("b859ee5a-d838-4b5b-a2e8-1adc7d93db48")  ## IID_IDWriteFactory
+  IidDCompDevice    = guid("c37ea93a-e7aa-450d-b16f-9746cb0407f3")  ## IID_IDCompositionDevice
 
 proc D3D11CreateDevice(
     adapter: pointer,          # IDXGIAdapter* to use, or nil for the default adapter
@@ -176,6 +185,7 @@ template slot*(obj: ComP, index: int, ProcType: typedesc): untyped =
   ##   index    -- zero-based vtable slot (method position in the interface)
   ##   ProcType -- a `proc(self: ComP, ...): T {.stdcall.}` type matching that method's signature
   ## Returns: the vtable entry, cast to `ProcType` (a callable function pointer).
+  # nimqc:ignore(sink/cast) reason="COM vtable entries are untyped; ProcType is the method's signature"
   cast[ProcType](obj.vtbl[index])
 
 proc release*(obj: var ComP) =
@@ -483,14 +493,12 @@ proc baseline*(layout: ComP): float32 =
   ## vertically align text drawn with `drawLayout`.
   ##   layout -- the IDWriteTextLayout to measure (from `createLayout`); must be single-line
   ## Returns: the baseline offset, in DIPs.
-  ## IDWriteTextLayout::GetLineMetrics (slot 59); each DWRITE_LINE_METRICS
-  ## entry is [length, trailingWhitespaceLength, newlineLength, height,
-  ## baseline, isTrimmed] -- we only need index 4 (baseline), for line 0.
-  var lineMetrics: array[6, uint32]  ## room for exactly one DWRITE_LINE_METRICS entry
+  ## IDWriteTextLayout::GetLineMetrics (slot 59), for line 0.
+  var lineMetrics: LineMetrics
   var actualLineCount: uint32        ## how many lines GetLineMetrics actually wrote (expected: 1)
   discard slot(layout, 59, proc(self: ComP, outMetrics: pointer, maxLineCount: uint32,
       outActualLineCount: ptr uint32): Hr {.stdcall.})(layout, addr lineMetrics, 1, addr actualLineCount)
-  cast[float32](lineMetrics[4])
+  lineMetrics.baseline
 
 # ── device / swapchain / composition lifecycle ───────────────────────────────
 

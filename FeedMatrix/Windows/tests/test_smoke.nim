@@ -15,7 +15,7 @@ var
   serverSocket: net.Socket
   served: Atomic[int]
   serverStop: Atomic[bool]
-  serverThread: Thread[void]
+  serverThread: Thread[net.Socket]
 
 const Rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>Served</title><link>http://127.0.0.1/</link>
 <item><title>first served</title><link>http://127.0.0.1/1</link><guid>s1</guid><pubDate>Mon, 02 Nov 2026 10:00:00 GMT</pubDate><description>one</description></item>
@@ -23,28 +23,27 @@ const Rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>Served</t
 <item><title>third served</title><link>http://127.0.0.1/3</link><guid>s3</guid><pubDate>Mon, 02 Nov 2026 12:00:00 GMT</pubDate><description>three</description></item>
 </channel></rss>"""
 
-proc serve() {.thread.} =
-  {.cast(gcsafe).}:
-    while not serverStop.load():
-      var client: net.Socket
-      try:
-        serverSocket.accept(client)
-        while true:                                    # request headers
-          let line = client.recvLine(timeout = 2000)
-          if line.len == 0 or line == "\r\n": break
-        client.send("HTTP/1.1 200 OK\r\nContent-Type: application/rss+xml\r\nContent-Length: " & $Rss.len &
-                    "\r\nConnection: close\r\n\r\n" & Rss)
-        served.atomicInc
-      except CatchableError: discard
-      finally:
-        try: client.close() except CatchableError: discard
+proc serve(listener: net.Socket) {.thread.} =
+  while not serverStop.load():
+    var client: net.Socket
+    try:
+      listener.accept(client)
+      while true:                                    # request headers
+        let line = client.recvLine(timeout = 2000)
+        if line.len == 0 or line == "\r\n": break
+      client.send("HTTP/1.1 200 OK\r\nContent-Type: application/rss+xml\r\nContent-Length: " & $Rss.len &
+                  "\r\nConnection: close\r\n\r\n" & Rss)
+      served.atomicInc
+    except CatchableError: discard
+    finally:
+      try: client.close() except CatchableError: discard
 
 proc startServer(): int =
   serverSocket = newSocket()
   serverSocket.setSockOpt(OptReuseAddr, true)
   serverSocket.bindAddr(Port(0), "127.0.0.1")
   serverSocket.listen()
-  createThread(serverThread, serve)
+  createThread(serverThread, serve, serverSocket)
   int(serverSocket.getLocalAddr()[1])
 
 proc stopServer() =
@@ -59,22 +58,12 @@ proc stopServer() =
 
 # ------------------------------------------------------------------ driving the window
 proc windowOf(pid: int): HWND =
-  type Search = object
-    pid: DWORD
-    found: HWND
-  var search = Search(pid: DWORD(pid))
-  proc each(h: HWND, p: LPARAM): WINBOOL {.stdcall.} =
-    let s = cast[ptr Search](p)
+  while true:
+    result = FindWindowExW(0, result, L"FeedMatrixGridWnd", nil)
+    if result == 0: return
     var owner: DWORD
-    discard GetWindowThreadProcessId(h, addr owner)
-    var cls: array[64, WCHAR]
-    discard GetClassNameW(h, addr cls[0], 64)
-    if owner == s.pid and IsWindowVisible(h) != 0 and $cast[WideCString](addr cls[0]) == "FeedMatrixGridWnd":   # not a helper window
-      s.found = h
-      return FALSE
-    TRUE
-  discard EnumWindows(each, cast[LPARAM](addr search))
-  search.found
+    discard GetWindowThreadProcessId(result, addr owner)
+    if owner == DWORD(pid) and IsWindowVisible(result) != 0: return
 
 proc post(h: HWND, text: string) =
   for c in text:

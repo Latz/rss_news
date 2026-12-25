@@ -48,6 +48,7 @@ when defined(windows):
     template sym(field: untyped, name: string) =
       let symbolAddress = lib.symAddr(name)
       if symbolAddress == nil: return
+      # nimqc:ignore(sink/cast) reason="symAddr returns an untyped address; signatures as in sqlite3.h"
       api.field = cast[typeof(api.field)](symbolAddress)
     sym(openV2, "sqlite3_open_v2"); sym(close, "sqlite3_close"); sym(busyTimeout, "sqlite3_busy_timeout")
     sym(prepare, "sqlite3_prepare_v2"); sym(step, "sqlite3_step"); sym(finalize, "sqlite3_finalize")

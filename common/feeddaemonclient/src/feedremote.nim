@@ -29,8 +29,7 @@ proc post(url, token: string, insecure: bool, req: JsonNode, timeoutMs: int): tu
     if session != nil: closeSession(session)
 
 proc remoteCallTimeout*(url, token: string, insecure: bool, req: JsonNode, timeoutMs: int): JsonNode {.gcsafe.} =
-  {.cast(gcsafe).}:
-    result = post(url, token, insecure, req, timeoutMs).reply
+  result = post(url, token, insecure, req, timeoutMs).reply
 
 proc remoteCall*(url, token: string, insecure: bool, req: JsonNode): JsonNode {.nimcall, gcsafe.} =
   remoteCallTimeout(url, token, insecure, req, RpcTimeoutMs)
@@ -44,9 +43,7 @@ proc transportReason*(message: string): string =
 
 proc checkRemote*(url, token: string, insecure: bool): string =
   ## "Test connection": a ping with the token. "" = fine, else the reason for the user.
-  var answer: tuple[reply: JsonNode, transportError: string]
-  {.cast(gcsafe).}:
-    answer = post(url, token, insecure, %*{"action": "ping"}, RpcTimeoutMs)
+  let answer = post(url, token, insecure, %*{"action": "ping"}, RpcTimeoutMs)
   if answer.reply.isOk: ""
   elif answer.transportError.len > 0: transportReason(answer.transportError)
   else: answer.reply.errorText

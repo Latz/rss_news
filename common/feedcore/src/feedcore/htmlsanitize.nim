@@ -18,21 +18,19 @@ const
   BlockTags = ["br", "p", "div", "li", "ul", "ol", "tr", "td", "th", "table", "h1", "h2", "h3", "h4",
                "h5", "h6", "blockquote", "hr", "section", "article", "pre", "figure", "figcaption",
                "header", "footer", "dd", "dt", "dl"]  ## tags that separate words (a space replaces them)
-  NamedEntities = [("auml", "ä"), ("ouml", "ö"), ("uuml", "ü"), ("Auml", "Ä"), ("Ouml", "Ö"), ("Uuml", "Ü"),
-                   ("szlig", "ß"), ("eacute", "é"), ("egrave", "è"), ("ecirc", "ê"), ("euml", "ë"),
-                   ("aacute", "á"), ("agrave", "à"), ("acirc", "â"), ("atilde", "ã"), ("aring", "å"),
-                   ("iacute", "í"), ("icirc", "î"), ("iuml", "ï"), ("oacute", "ó"), ("ocirc", "ô"),
-                   ("otilde", "õ"), ("oslash", "ø"), ("uacute", "ú"), ("ugrave", "ù"), ("ucirc", "û"),
-                   ("ccedil", "ç"), ("ntilde", "ñ"), ("Eacute", "É"), ("Aacute", "Á"), ("Ccedil", "Ç"),
-                   ("aelig", "æ"), ("AElig", "Æ"), ("yuml", "ÿ"),
-                   ("ndash", "–"), ("mdash", "—"), ("hellip", "…"), ("lsquo", "‘"), ("rsquo", "’"),
-                   ("sbquo", "‚"), ("ldquo", "“"), ("rdquo", "”"), ("bdquo", "„"), ("laquo", "«"),
-                   ("raquo", "»"), ("lsaquo", "‹"), ("rsaquo", "›"), ("bull", "•"), ("middot", "·"),
-                   ("euro", "€"), ("pound", "£"), ("yen", "¥"), ("cent", "¢"), ("copy", "©"),
-                   ("reg", "®"), ("trade", "™"), ("deg", "°"), ("plusmn", "±"), ("times", "×"),
-                   ("divide", "÷"), ("sect", "§"), ("para", "¶"), ("frac12", "½"), ("frac14", "¼"),
-                   ("frac34", "¾"), ("sup2", "²"), ("sup3", "³"), ("micro", "µ"), ("shy", ""),
-                   ("zwnj", ""), ("zwj", ""), ("thinsp", " "), ("ensp", " "), ("emsp", " ")]
+  GlyphEntities = """
+    auml ä ouml ö uuml ü Auml Ä Ouml Ö Uuml Ü szlig ß eacute é egrave è ecirc ê euml ë aacute á agrave à acirc â
+    atilde ã aring å iacute í icirc î iuml ï oacute ó ocirc ô otilde õ oslash ø uacute ú ugrave ù ucirc û ccedil ç
+    ntilde ñ Eacute É Aacute Á Ccedil Ç aelig æ AElig Æ yuml ÿ ndash – mdash — hellip … lsquo ‘ rsquo ’ sbquo ‚
+    ldquo “ rdquo ” bdquo „ laquo « raquo » lsaquo ‹ rsaquo › bull • middot · euro € pound £ yen ¥ cent ¢ copy ©
+    reg ® trade ™ deg ° plusmn ± times × divide ÷ sect § para ¶ frac12 ½ frac14 ¼ frac34 ¾ sup2 ² sup3 ³ micro µ
+    """  ## entity name and its character, in turn
+  BlankEntities = [("shy", ""), ("zwnj", ""), ("zwj", ""), ("thinsp", " "), ("ensp", " "), ("emsp", " ")]
+
+const NamedEntities = (proc (): seq[(string, string)] =
+  let words = strutils.splitWhitespace(GlyphEntities)
+  for index in countup(0, words.high, 2): result.add (words[index], words[index + 1])
+  result.add BlankEntities)()
 
 proc packedTagName(text: string, nameStart, nameEnd: int): uint64 =
   ## The first 8 bytes of a tag name, lowercased and packed into one number: names in the lists below

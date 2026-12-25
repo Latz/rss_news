@@ -99,22 +99,21 @@ else:
     s.readEvents(request, afterId)
 
   proc pushMain(args: PushArgs) {.thread.} =
-    {.cast(gcsafe).}:
-      let s = args.shared
-      var afterId = args.afterId
-      var backoff = 0'i64
-      var session: HINTERNET = nil
-      try: session = openSession()
+    let s = args.shared
+    var afterId = args.afterId
+    var backoff = 0'i64
+    var session: HINTERNET = nil
+    try: session = openSession()
+    except CatchableError: discard
+    while session != nil and not s.stop.load:
+      var accepted = false
+      try: accepted = streamOnce(s, session, args, afterId)
       except CatchableError: discard
-      while session != nil and not s.stop.load:
-        var accepted = false
-        try: accepted = streamOnce(s, session, args, afterId)
-        except CatchableError: discard
-        s.connected.store(false)
-        backoff = if accepted or backoff == 0: FirstBackoffMs else: min(backoff * 2, MaxBackoffMs)
-        discard WaitForSingleObject(s.stopEvent, DWORD(backoff))
-      if session != nil: closeSession(session)
-      s.done.store(true)
+      s.connected.store(false)
+      backoff = if accepted or backoff == 0: FirstBackoffMs else: min(backoff * 2, MaxBackoffMs)
+      discard WaitForSingleObject(s.stopEvent, DWORD(backoff))
+    if session != nil: closeSession(session)
+    s.done.store(true)
 
   proc isConnected*(link: PushLink): bool = link.shared != nil and link.shared.connected.load
   proc newsEvent*(link: PushLink): HANDLE =

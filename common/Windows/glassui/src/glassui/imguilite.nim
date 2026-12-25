@@ -75,17 +75,17 @@ proc br_text_scaled(content: cstring, scale: cfloat, bold: cint) {.importc, cdec
 proc br_icon(content: cstring, scale: cfloat) {.importc, cdecl.}
 proc br_text_colored(content: cstring, rgb: cint) {.importc, cdecl.}
 proc br_rect(w, h: cfloat, rgb: cint, alpha: cfloat) {.importc, cdecl.}
-proc br_typed(buf: cstring, cap: cint): cint {.importc, cdecl.}
+proc br_typed(buf: ptr char, cap: cint): cint {.importc, cdecl.}
 proc br_ensure_visible() {.importc, cdecl.}
 proc br_scroll(y: cfloat, relative: cint) {.importc, cdecl.}
 proc br_focus_next() {.importc, cdecl.}
 proc br_splitter(id: cstring, x, y, w, h: cfloat): cfloat {.importc, cdecl.}
 proc br_help(content: cstring, wrap: cfloat) {.importc, cdecl.}
 proc br_title_bar(title: cstring): cint {.importc, cdecl.}
-proc br_input(id: cstring, buf: cstring, cap: cint, password: cint): cint {.importc, cdecl.}
-proc br_input_multiline(id: cstring, buf: cstring, cap: cint, w, h: cfloat): cint {.importc, cdecl.}
+proc br_input(id: cstring, buf: ptr char, cap: cint, password: cint): cint {.importc, cdecl.}
+proc br_input_multiline(id: cstring, buf: ptr char, cap: cint, w, h: cfloat): cint {.importc, cdecl.}
 proc br_combo(id: cstring, items: ptr cstring, count: cint, current: ptr cint): cint {.importc, cdecl.}
-proc br_input_combo(id: cstring, buf: cstring, cap: cint, items: ptr cstring, count: cint, w: cfloat): cint {.importc, cdecl.}
+proc br_input_combo(id: cstring, buf: ptr char, cap: cint, items: ptr cstring, count: cint, w: cfloat): cint {.importc, cdecl.}
 proc br_checkbox(label: cstring, value: ptr cint): cint {.importc, cdecl.}
 proc br_spin(id: cstring, value: ptr cint, minValue, maxValue: cint): cint {.importc, cdecl.}
 proc br_radio(label: cstring, current: ptr cint, value: cint): cint {.importc, cdecl.}
@@ -227,7 +227,7 @@ proc rect*(w, h: float32, rgb: int, alpha: float32 = 1) = br_rect(w, h, rgb.cint
 proc typedKeys*(): string =
   ## ASCII characters typed this frame while no text field has the keyboard.
   var buf: array[64, char]
-  let n = br_typed(cast[cstring](addr buf[0]), buf.len.cint)
+  let n = br_typed(addr buf[0], buf.len.cint)
   for i in 0 ..< n: result.add buf[i]
 proc ensureVisible*() = br_ensure_visible()   ## scroll the current list to the last item if it is out of view
 proc scrollTo*(y: float32) = br_scroll(y, 0)
@@ -252,13 +252,13 @@ proc fromBuffer*(buffer: string): string =
   if terminator < 0: buffer else: buffer[0 ..< terminator]
 
 proc input*(id: string, buffer: var string, password = false): bool =
-  br_input(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), cint(password)) != 0
+  br_input(id.cstring, addr buffer[0], cint(buffer.len), cint(password)) != 0
 
 proc br_item_entered(): cint {.importc, cdecl.}
 proc itemEntered*(): bool = br_item_entered() != 0   ## the last text field was just left with Enter (a one-field dialog: OK)
 
 proc inputMultiline*(id: string, buffer: var string, w, h: float32): bool =
-  br_input_multiline(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), w, h) != 0
+  br_input_multiline(id.cstring, addr buffer[0], cint(buffer.len), w, h) != 0
 
 proc combo*(id: string, items: openArray[string], current: var int): bool =
   var pointers = newSeq[cstring](items.len)
@@ -271,7 +271,7 @@ proc inputCombo*(id: string, buffer: var string, items: openArray[string], w: fl
   ## An editable field with a drop-down list of suggestions.
   var pointers = newSeq[cstring](items.len)
   for i, item in items: pointers[i] = item.cstring
-  br_input_combo(id.cstring, cast[cstring](addr buffer[0]), cint(buffer.len), addr pointers[0], cint(items.len), w) != 0
+  br_input_combo(id.cstring, addr buffer[0], cint(buffer.len), addr pointers[0], cint(items.len), w) != 0
 
 proc checkbox*(label: string, value: var bool): bool =
   var flag = cint(value)

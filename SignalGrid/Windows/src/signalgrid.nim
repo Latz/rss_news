@@ -123,7 +123,7 @@ proc main() =
   joinThread(preloader)
   mark("libs-ready")
   let (fontName, fontPx) = appFont(dpi)
-  if not gfxInit(cast[pointer](hwnd), fontName, fontPx):
+  if not gfxInit(hwnd, fontName, fontPx):
     MessageBox(0, L"Direct2D/DirectWrite initialisation failed.", L"SignalGrid", MB_ICONERROR)
     return
   mark("d2d-ready")

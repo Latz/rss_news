@@ -68,6 +68,7 @@ proc dropUnwanted*(queue: var seq[Job], wanted: HashSet[int64]): seq[int64] =
 
 proc take(): Job =
   ## The next job; blocks while there is none.
+  # nimqc:ignore(sink/cast) reason="guarded by lock, which the compiler cannot see for a global"
   {.cast(gcsafe).}:
     withLock lock:
       while jobs.len == 0: wait(wake, lock)

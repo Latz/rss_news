@@ -76,32 +76,37 @@ proc registerWindowClass*(name: string, wndProc: WNDPROC, style: UINT = 0,
 
 const SecretPrefix* = "dpapi:"
 
+proc takeBlob(blob: DATA_BLOB): string =
+  ## The bytes DPAPI returned; frees its buffer.
+  result = newString(int(blob.cbData))
+  if result.len > 0: copyMem(addr result[0], blob.pbData, result.len)
+  # nimqc:ignore(sink/cast) reason="winim's HLOCAL is an int, DPAPI returns a pointer to free"
+  discard LocalFree(cast[HLOCAL](blob.pbData))
+
 proc protectSecret*(plain: string): string =
   ## Settings files keep API keys and tokens only encrypted for the current Windows user (DPAPI), as
   ## "dpapi:<base64>". Empty text stays empty. If encryption fails the text is returned unchanged, so nothing is lost.
   if plain.len == 0 or plain.startsWith(SecretPrefix): return plain
-  var input = DATA_BLOB(cbData: DWORD(plain.len), pbData: cast[ptr BYTE](unsafeAddr plain[0]))
+  var bytes = @(plain.toOpenArrayByte(0, plain.high))
+  var input = DATA_BLOB(cbData: DWORD(bytes.len), pbData: addr bytes[0])
   var output: DATA_BLOB
   if CryptProtectData(addr input, nil, nil, nil, nil, 0, addr output) == 0: return plain
-  defer: discard LocalFree(cast[HLOCAL](output.pbData))
-  var bytes = newString(int(output.cbData))
-  if bytes.len > 0: copyMem(addr bytes[0], output.pbData, bytes.len)
-  SecretPrefix & encode(bytes)
+  SecretPrefix & encode(takeBlob(output))
 
 proc unprotectSecret*(stored: string): string =
   ## The inverse of protectSecret. Text without the prefix (a file from before this existed) is returned as is;
   ## a value that cannot be decrypted (the file came from another user or PC) becomes "" and must be entered again.
   if not stored.startsWith(SecretPrefix): return stored
-  var bytes: string
-  try: bytes = decode(stored[SecretPrefix.len .. ^1])
+  var bytes: seq[byte]
+  try:
+    let decoded = decode(stored[SecretPrefix.len .. ^1])
+    bytes = @(decoded.toOpenArrayByte(0, decoded.high))
   except ValueError: return ""
   if bytes.len == 0: return ""
-  var input = DATA_BLOB(cbData: DWORD(bytes.len), pbData: cast[ptr BYTE](addr bytes[0]))
+  var input = DATA_BLOB(cbData: DWORD(bytes.len), pbData: addr bytes[0])
   var output: DATA_BLOB
   if CryptUnprotectData(addr input, nil, nil, nil, nil, 0, addr output) == 0: return ""
-  defer: discard LocalFree(cast[HLOCAL](output.pbData))
-  result = newString(int(output.cbData))
-  if result.len > 0: copyMem(addr result[0], output.pbData, result.len)
+  takeBlob(output)
 
 const RunKey = r"Software\Microsoft\Windows\CurrentVersion\Run"   # per-user autostart entries
 
@@ -116,8 +121,9 @@ proc setAutostart*(valueName: string, enabled: bool) =
   if RegOpenKeyExW(HKEY_CURRENT_USER, RunKey, 0, KEY_SET_VALUE, addr key) != 0: return
   if enabled:
     var path: array[1024, WCHAR]
-    discard GetModuleFileNameW(0, cast[LPWSTR](addr path[0]), 1024)
-    let command = newWideCString("\"" & $cast[WideCString](addr path[0]) & "\"")   # quoted: the path may contain spaces
+    discard GetModuleFileNameW(0, addr path[0], 1024)
+    let command = newWideCString("\"" & $(addr path[0]) & "\"")   # quoted: the path may contain spaces
+    # nimqc:ignore(sink/cast) reason="the registry takes the UTF-16 text as bytes"
     discard RegSetValueExW(key, valueName, 0, REG_SZ, cast[ptr BYTE](unsafeAddr command[0]), DWORD((command.len + 1) * 2))
   else:
     discard RegDeleteValueW(key, valueName)

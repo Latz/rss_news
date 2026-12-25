@@ -1,4 +1,4 @@
-import std/strutils
+import std/[os, strutils]
 import unittest2
 import winim/lean
 import winsys
@@ -73,6 +73,11 @@ suite "winsys autostart":
   test "on, off and off again":
     setAutostart(TestValue, true)
     check isAutostart(TestValue)
+    var command: array[1024, WCHAR]
+    var size = DWORD(sizeof(command))
+    check RegGetValueW(HKEY_CURRENT_USER, r"Software\Microsoft\Windows\CurrentVersion\Run", TestValue, RRF_RT_REG_SZ, nil, addr command[0], addr size) == 0
+    check $(addr command[0]) == "\"" & getAppFilename() & "\""
+    check int(size) == (getAppFilename().len + 3) * 2   # ends at the closing quote, no stray NULs
     setAutostart(TestValue, false)
     check not isAutostart(TestValue)
     setAutostart(TestValue, false)   # removing a missing entry is harmless

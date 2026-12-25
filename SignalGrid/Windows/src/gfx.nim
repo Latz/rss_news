@@ -27,7 +27,7 @@ type
     dpiX, dpiY: float32
     usage, minLevel: uint32
   HwndRTProps = object
-    hwnd: pointer
+    hwnd: int   # HWND, as winim declares it
     size: SizeU
     present: uint32
   TextMetrics = object
@@ -46,16 +46,19 @@ proc d2dPreload*(): bool =
   let a = LoadLibraryA("d2d1.dll")
   let b = LoadLibraryA("dwrite.dll")
   if a == nil or b == nil: return false
+  # nimqc:ignore(sink/cast) reason="GetProcAddress returns an untyped address; signature as in the Windows headers"
   pD2D1CreateFactory = cast[typeof(pD2D1CreateFactory)](GetProcAddress(a, "D2D1CreateFactory"))
+  # nimqc:ignore(sink/cast) reason="GetProcAddress returns an untyped address; signature as in the Windows headers"
   pDWriteCreateFactory = cast[typeof(pDWriteCreateFactory)](GetProcAddress(b, "DWriteCreateFactory"))
   discard LoadLibraryA("d3d10warp.dll")     # warm the software rasteriser
   pD2D1CreateFactory != nil and pDWriteCreateFactory != nil
-proc GetClientRect(h: pointer, clientRect: ptr array[4, int32]): int32 {.stdcall, dynlib: "user32", importc.}
+proc GetClientRect(h: int, clientRect: ptr array[4, int32]): int32 {.stdcall, dynlib: "user32", importc.}
 
 var
   iidD2D = Guid(d1: 0x06152247'u32, d2: 0x6f50, d3: 0x465a, d4: [0x92'u8, 0x45, 0x11, 0x8b, 0xfd, 0x3b, 0x60, 0x07])
   iidDW = Guid(d1: 0xb859ee5a'u32, d2: 0xd838, d3: 0x4b5b, d4: [0xa2'u8, 0xe8, 0x1a, 0xdc, 0x7d, 0x93, 0xdb, 0x48])
 
+# nimqc:ignore(sink/cast) reason="COM vtable entries are untyped; T is the method's signature"
 template slot(o: ComPtr, i: int, T: typedesc): untyped = cast[T](o.vtbl[i])
 
 proc release(o: var ComPtr) =
@@ -66,7 +69,7 @@ proc release(o: var ComPtr) =
 var
   fact, dwf, rt, brush, fmt, fmtB, fmtI, fmtBI: ComPtr
   generation = 0                 # counts render targets: a bitmap belongs to the target it was made on
-  wnd: pointer
+  wnd: int
   cw*, rh*, tOff*: float32      ## cell width, row height, text y-offset inside a row
   fontName: string
   fontPx: float32
@@ -134,7 +137,7 @@ proc gfxFont*(name: string, px: float32) =
 
 proc gfxName*(): string = fontName
 
-proc gfxInit*(hwnd: pointer, name: string, px: float32): bool =
+proc gfxInit*(hwnd: int, name: string, px: float32): bool =
   wnd = hwnd
   if pD2D1CreateFactory(0, addr iidD2D, nil, addr fact) < 0: return false
   if pDWriteCreateFactory(0, addr iidDW, addr dwf) < 0: return false
@@ -281,8 +284,9 @@ proc drawBitmap*(bitmap: pointer, x, y, w, h: float32) =
   if bitmap == nil or rt == nil: return
   var rect = Rectf(left: x, top: y, right: x + w, bottom: y + h)
   slot(rt, 26, proc(s: ComPtr, b: ComPtr, dest: ptr Rectf, opacity: float32, mode: uint32, src: pointer) {.stdcall.})(
-    rt, cast[ComPtr](bitmap), addr rect, 1, 1, nil)
+    rt, cast[ComPtr](bitmap), addr rect, 1, 1, nil)  # nimqc:ignore(sink/cast) reason="opaque handle made by gfxBitmap"
 
 proc releaseBitmap*(bitmap: pointer) =
+  # nimqc:ignore(sink/cast) reason="opaque handle made by gfxBitmap"
   var b = cast[ComPtr](bitmap)
   release b
