@@ -243,6 +243,26 @@ proc deleteCmd*(name = "") =
     return
   deleting = row
 
+proc sameGroup(navRow, row: NavRow): bool =
+  ## Both feeds stand under the same row of SOURCES (folder, ⚠ ERRORS, featured).
+  navRow.kind == nkFeed and navRow.inErrors == row.inErrors and navRow.inFeatured == row.inFeatured and
+    (row.inErrors or row.inFeatured or navRow.folderId == row.folderId)
+
+proc isHeaderOf(navRow, row: NavRow): bool =
+  if row.inErrors: navRow.kind == nkErrors
+  elif row.inFeatured: navRow.kind == nkFeatured
+  else: navRow.kind == nkFolder and navRow.id == row.folderId
+
+proc selectNear(row: NavRow, at: int) =
+  ## Selects what stands where the deleted feed `row` was (index `at`).
+  if at < nav.len and nav[at].sameGroup(row): selectedNavIndex = at   # the next feed of the group moved up into the row
+  else:
+    for index in countdown(min(at, nav.len) - 1, 0):   # else the one before it, else the group's own row
+      if nav[index].sameGroup(row) or nav[index].isHeaderOf(row):
+        selectedNavIndex = index
+        break
+  ensureNavVisible()
+
 proc confirmDelete*(yes: bool) =
   let row = deleting
   deleting = NavRow()
@@ -265,21 +285,7 @@ proc confirmDelete*(yes: bool) =
   else: return
   selectedNavIndex = 0
   reloadCounts()
-  if at >= 0:
-    proc sameGroup(navRow: NavRow): bool =
-      navRow.kind == nkFeed and navRow.inErrors == row.inErrors and navRow.inFeatured == row.inFeatured and
-        (row.inErrors or row.inFeatured or navRow.folderId == row.folderId)
-    proc header(navRow: NavRow): bool =
-      if row.inErrors: navRow.kind == nkErrors
-      elif row.inFeatured: navRow.kind == nkFeatured
-      else: navRow.kind == nkFolder and navRow.id == row.folderId
-    if at < nav.len and sameGroup(nav[at]): selectedNavIndex = at   # the next feed of the group moved up into the row
-    else:
-      for index in countdown(min(at, nav.len) - 1, 0):   # else the one before it, else the group's own row
-        if sameGroup(nav[index]) or header(nav[index]):
-          selectedNavIndex = index
-          break
-    ensureNavVisible()
+  if at >= 0: selectNear(row, at)
   rebuildView(0)
   writeFeedsFile()
 
@@ -623,13 +629,8 @@ proc setLayout*(index: int) =
 
 proc runCmd*(line: string)
 
-proc settingsCmd(args: seq[string]) =
-  ## :settings opens the window; :settings <name> [value] sets one simple setting, without a value it shows it.
-  if args.len == 0:
-    openSettings()
-    return
-  let name = args[0].toLowerAscii
-  let value = args[1 .. ^1].join(" ")
+proc switchSetting(name, value: string): bool =
+  ## :settings <name> on|off, without a value it shows it; false: `name` is no switch.
   template switch(variable: bool, apply: untyped) =
     let wanted = onOff(value)
     if wanted < 0: statusMessage = name & ": " & (if variable: "on" else: "off") & "  (:settings " & name & " on|off)"
@@ -638,6 +639,23 @@ proc settingsCmd(args: seq[string]) =
       apply
       savePrefs()
       statusMessage = name & " " & (if variable: "on" else: "off")
+  case name
+  of "errors": switch(showErrors, reloadCounts())
+  of "wrap": switch(wrapHeadlines, (discard))
+  of "bars": switch(feedBars, (discard))
+  of "markabove": switch(markAboveRead, (discard))
+  of "rank": switch(rankFeeds, (rankSnap.clear(); reloadCounts()))
+  of "images":
+    if onOff(value) < 0: statusMessage = "images: " & (if imagesAll: "on" else: "off") & "  (:settings images on|off)"
+    else: setPicturesAll(onOff(value) == 1)
+  of "mouse":
+    if onOff(value) < 0: statusMessage = "mouse: " & (if mouseMode: "on" else: "off") & "  (:settings mouse on|off)"
+    else: setMouseMode(onOff(value) == 1)
+  else: return false
+  true
+
+proc numberSetting(name, value: string): bool =
+  ## :settings <name> <number>, without a value it shows it; false: `name` is no number.
   template number(variable: int, allowed: Slice[int], apply: untyped) =
     let wanted = try: parseInt(value) except ValueError: -1
     if value.len == 0: statusMessage = name & ": " & $variable & "  (:settings " & name & " " & $allowed.a & "-" & $allowed.b & ")"
@@ -648,15 +666,22 @@ proc settingsCmd(args: seq[string]) =
       savePrefs()
       statusMessage = name & " " & $variable
   case name
-  of "errors": switch(showErrors, reloadCounts())
-  of "wrap": switch(wrapHeadlines, (discard))
-  of "bars": switch(feedBars, (discard))
-  of "markabove": switch(markAboveRead, (discard))
-  of "rank": switch(rankFeeds, (rankSnap.clear(); reloadCounts()))
   of "featured": number(featuredCount, FeaturedCounts, (rankSnap.clear(); reloadCounts()))
   of "navcols": number(navCols, NavCols, (discard))
   of "readpct": number(readPct, ReadPcts, (discard))
   of "workers": number(fetchWorkers, FetchWorkers, (discard))   # from the next refresh on
+  else: return false
+  true
+
+proc settingsCmd(args: seq[string]) =
+  ## :settings opens the window; :settings <name> [value] sets one simple setting, without a value it shows it.
+  if args.len == 0:
+    openSettings()
+    return
+  let name = args[0].toLowerAscii
+  let value = args[1 .. ^1].join(" ")
+  if switchSetting(name, value) or numberSetting(name, value): return
+  case name
   of "blindsearch":
     let wanted = value.toLowerAscii
     if wanted in BlindSearches:
@@ -664,12 +689,6 @@ proc settingsCmd(args: seq[string]) =
       savePrefs()
       statusMessage = "blindsearch " & blindSearch
     else: statusMessage = "blindsearch: " & blindSearch & "  (:settings blindsearch " & BlindSearches.join("|") & ")"
-  of "images":
-    if onOff(value) < 0: statusMessage = "images: " & (if imagesAll: "on" else: "off") & "  (:settings images on|off)"
-    else: setPicturesAll(onOff(value) == 1)
-  of "mouse":
-    if onOff(value) < 0: statusMessage = "mouse: " & (if mouseMode: "on" else: "off") & "  (:settings mouse on|off)"
-    else: setMouseMode(onOff(value) == 1)
   of "language":
     let choices = languageChoices()
     let at = choices.mapIt(it.toLowerAscii).find(value.toLowerAscii)
@@ -682,90 +701,118 @@ proc settingsCmd(args: seq[string]) =
   of "view": runCmd("view default " & value)
   else: statusMessage = tr("unknown setting: $1", [args[0]]) & "  (" & SettingsKeys.join(" ") & ")"
 
+proc folderCmd(args: seq[string]) =
+  if args.len == 0: statusMessage = tr("usage: :folder <name>")
+  else:
+    let folderId = database.addFolder(args.join(" "), selectedFolder())
+    pushUndo(UndoEntry(kind: ukAddFolder, id: folderId, label: tr("added folder $1", [args.join(" ")])))
+    reloadCounts()
+    writeFeedsFile()
+    statusMessage = tr("folder added: $1", [args.join(" ")])
+
+proc defaultViewCmd(wanted: ReadView) =
+  ## :view default <view>; rvDefault: only shows the current one.
+  if wanted == rvDefault:
+    statusMessage = tr("default view: $1", [$defaultView]) & "  (:view default auto|feed|text|story)"
+    return
+  defaultView = wanted
+  savePrefs()
+  readFor = 0
+  statusMessage = tr("default view $1", [$defaultView])
+
+proc viewCmd(args: seq[string]) =
+  let isDefault = args.len > 0 and args[0].toLowerAscii == "default"
+  let rest = if isDefault: args[1 .. ^1] else: args
+  let wanted = if rest.len > 0: parseEnum[ReadView](rest[0].toLowerAscii, rvDefault) else: rvDefault
+  if rest.len > 0 and wanted == rvDefault:
+    statusMessage = tr("unknown view: $1", [rest[0]]) & "  (auto | feed | text | story)"
+  elif isDefault: defaultViewCmd(wanted)
+  elif rest.len == 0:
+    let feedId = picturesFeed()
+    statusMessage = (if feedId == 0: tr("default view: $1", [$defaultView]) else: tr("view: $1", [$viewOf(feedId)])) &
+                    "  (:view auto|feed|text|story, :view default <view>)"
+  else: setViewCmd(wanted)
+
+proc reloadPageCmd() =
+  ## Developer command, not in the help: forget the selected story's cached page, it is loaded again.
+  if selectedStoryIndex notin 0 ..< view.len: statusMessage = tr("select a story first")
+  elif viewOf(view[selectedStoryIndex].feedId) == rvFeed: statusMessage = tr("the feed's view is Feed: no page")
+  else:
+    let id = view[selectedStoryIndex].id
+    database.forgetText(id)
+    requested.excl id
+    readFor = 0
+    statusMessage = tr("reloading page")
+
+proc themeCmd(args: seq[string]) =
+  if args.len == 0: statusMessage = "theme: " & themeName & "  (:theme " & Themes.join(" | ") & " | " & AutoTheme & ")"
+  elif setTheme(args[0]):
+    savePrefs()
+    statusMessage = "theme " & themeName
+  else: statusMessage = tr("unknown theme: $1", [args[0]]) & "  (" & Themes.join(" | ") & " | " & AutoTheme & ")"
+
+proc imagesCmd(args: seq[string]) =
+  let all = args.len > 0 and args[0].toLowerAscii == "all"
+  let rest = if all: args[1 .. ^1] else: args
+  let switchValue = if rest.len > 0: onOff(rest[0]) else: -1
+  if all: setPicturesAll(if switchValue < 0: not imagesAll else: switchValue == 1)
+  elif switchValue < 0: togglePictures()
+  elif picturesFeed() == 0: statusMessage = tr("select a feed or a story first")
+  else: setPictures(picturesFeed(), switchValue == 1)
+
+proc mouseCmd(args: seq[string]) =
+  let switchValue = if args.len > 0: onOff(args[0]) else: -1
+  setMouseMode(if switchValue < 0: not mouseMode else: switchValue == 1)
+
+proc layoutCmd(args: seq[string]) =
+  let wanted = if args.len > 0: Densities.find(args[0].toLowerAscii) else: -1
+  if wanted >= 0: setLayout(wanted)
+  else: statusMessage = "layout: " & Densities[density] & "  (:layout " & Densities.join("|") & ")"
+
+proc showHelpBox(about: bool) =
+  helpAbout = about
+  showHelp = true
+
+type CommandProc = proc (args: seq[string]) {.nimcall.}
+
+let commandProcs: Table[string, CommandProc] = {
+  "q": CommandProc(proc (_: seq[string]) = quitApp()),
+  "quit": CommandProc(proc (_: seq[string]) = quitApp()),
+  "add": CommandProc(addFeedCmd),
+  "del": CommandProc(proc (args: seq[string]) = deleteCmd(args.join(" "))),
+  "ren": CommandProc(renCmd),
+  "mv": CommandProc(mvCmd),
+  "stats": CommandProc(statsCmd),
+  "folder": CommandProc(folderCmd),
+  "import": CommandProc(importCmd),
+  "export": CommandProc(exportCmd),
+  "go": CommandProc(goCmd),
+  "log": CommandProc(proc (_: seq[string]) = openLogWindow()),
+  "site": CommandProc(siteCmd),
+  "stale": CommandProc(staleCmd),
+  "mute": CommandProc(muteCmd),
+  "unmute": CommandProc(unmuteCmd),
+  "font": CommandProc(fontCmd),
+  "view": CommandProc(viewCmd),
+  "reload": CommandProc(proc (_: seq[string]) = reloadPageCmd()),
+  "theme": CommandProc(themeCmd),
+  "read": CommandProc(proc (_: seq[string]) = markViewRead()),
+  "refresh": CommandProc(proc (_: seq[string]) = refreshNow()),
+  "settings": CommandProc(settingsCmd),
+  "language": CommandProc(proc (args: seq[string]) = settingsCmd(@["language"] & args)),
+  "help": CommandProc(proc (_: seq[string]) = showHelpBox(about = false)),
+  "about": CommandProc(proc (_: seq[string]) = showHelpBox(about = true)),
+  "images": CommandProc(imagesCmd),
+  "mouse": CommandProc(mouseCmd),
+  "layout": CommandProc(layoutCmd),
+  "r": CommandProc(proc (_: seq[string]) =
+    markFeedRead()
+    dropHidden())}.toTable
+
 proc runCmd*(line: string) =
   let (name, args) = parseCommand(line)
-  case name
-  of "": discard
-  of "q", "quit": quitApp()
-  of "add": addFeedCmd(args)
-  of "del": deleteCmd(args.join(" "))
-  of "ren": renCmd(args)
-  of "mv": mvCmd(args)
-  of "stats": statsCmd(args)
-  of "folder":
-    if args.len == 0: statusMessage = tr("usage: :folder <name>")
-    else:
-      let folderId = database.addFolder(args.join(" "), selectedFolder())
-      pushUndo(UndoEntry(kind: ukAddFolder, id: folderId, label: tr("added folder $1", [args.join(" ")])))
-      reloadCounts()
-      writeFeedsFile()
-      statusMessage = tr("folder added: $1", [args.join(" ")])
-  of "import": importCmd(args)
-  of "export": exportCmd(args)
-  of "go": goCmd(args)
-  of "log": openLogWindow()
-  of "site": siteCmd(args)
-  of "stale": staleCmd(args)
-  of "mute": muteCmd(args)
-  of "unmute": unmuteCmd(args)
-  of "font": fontCmd(args)
-  of "view":
-    let isDefault = args.len > 0 and args[0].toLowerAscii == "default"
-    let rest = if isDefault: args[1 .. ^1] else: args
-    let wanted = if rest.len > 0: parseEnum[ReadView](rest[0].toLowerAscii, rvDefault) else: rvDefault
-    if rest.len > 0 and wanted == rvDefault:
-      statusMessage = tr("unknown view: $1", [rest[0]]) & "  (auto | feed | text | story)"
-    elif isDefault:
-      if rest.len == 0: statusMessage = tr("default view: $1", [$defaultView]) & "  (:view default auto|feed|text|story)"
-      else:
-        defaultView = wanted
-        savePrefs()
-        readFor = 0
-        statusMessage = tr("default view $1", [$defaultView])
-    elif rest.len == 0:
-      let feedId = picturesFeed()
-      statusMessage = (if feedId == 0: tr("default view: $1", [$defaultView]) else: tr("view: $1", [$viewOf(feedId)])) &
-                      "  (:view auto|feed|text|story, :view default <view>)"
-    else: setViewCmd(wanted)
-  of "reload":   # developer command, not in the help: forget the selected story's cached page, it is loaded again
-    if selectedStoryIndex notin 0 ..< view.len: statusMessage = tr("select a story first")
-    elif viewOf(view[selectedStoryIndex].feedId) == rvFeed: statusMessage = tr("the feed's view is Feed: no page")
-    else:
-      let id = view[selectedStoryIndex].id
-      database.forgetText(id)
-      requested.excl id
-      readFor = 0
-      statusMessage = tr("reloading page")
-  of "theme":
-    if args.len == 0: statusMessage = "theme: " & themeName & "  (:theme " & Themes.join(" | ") & " | " & AutoTheme & ")"
-    elif setTheme(args[0]):
-      savePrefs()
-      statusMessage = "theme " & themeName
-    else: statusMessage = tr("unknown theme: $1", [args[0]]) & "  (" & Themes.join(" | ") & " | " & AutoTheme & ")"
-  of "read": markViewRead()
-  of "refresh": refreshNow()
-  of "settings": settingsCmd(args)
-  of "language": settingsCmd(@["language"] & args)
-  of "help": (helpAbout = false; showHelp = true)
-  of "about": (helpAbout = true; showHelp = true)
-  of "images":
-    let all = args.len > 0 and args[0].toLowerAscii == "all"
-    let rest = if all: args[1 .. ^1] else: args
-    let switchValue = if rest.len > 0: onOff(rest[0]) else: -1
-    if all: setPicturesAll(if switchValue < 0: not imagesAll else: switchValue == 1)
-    elif switchValue < 0: togglePictures()
-    elif picturesFeed() == 0: statusMessage = tr("select a feed or a story first")
-    else: setPictures(picturesFeed(), switchValue == 1)
-  of "mouse":
-    let switchValue = if args.len > 0: onOff(args[0]) else: -1
-    setMouseMode(if switchValue < 0: not mouseMode else: switchValue == 1)
-  of "layout":
-    let wanted = if args.len > 0: Densities.find(args[0].toLowerAscii) else: -1
-    if wanted >= 0: setLayout(wanted)
-    else: statusMessage = "layout: " & Densities[density] & "  (:layout " & Densities.join("|") & ")"
-  of "r":
-    markFeedRead()
-    dropHidden()
+  if name.len == 0: return
+  if name in commandProcs: commandProcs[name](args)
   else:
     # :7r = the key `7R`: older than 7 days read; unlike the key, the read headlines leave the list at once
     if name.len > 1 and name[^1] == 'r' and name[0 ..< ^1].allCharsInSet(Digits):

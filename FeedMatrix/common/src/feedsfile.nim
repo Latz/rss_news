@@ -95,6 +95,21 @@ proc ensure(db: PDb, folders: var Folders, path: seq[string]): int64 =
     folders.keep.incl result
   folders.ids[key] = result
 
+proc updateFeed(db: PDb, want: Want, have: FeedInfo, folder: int64, setFolder, setTitle: PStmt): bool =
+  ## Gives the known feed `have` what the file says; true if anything differed.
+  if folder != have.folderId:
+    setFolder.reset(); setFolder.bindInt(1, have.id); setFolder.bindInt(2, folder); discard setFolder.step()
+    result = true
+  if want.title.len > 0 and want.title != have.title:
+    setTitle.reset(); setTitle.bindInt(1, have.id); setTitle.bindText(2, want.title); discard setTitle.step()
+    result = true
+  if want.images != have.images:
+    db.setFeedImages(have.id, want.images)
+    result = true
+  if want.view != have.view:
+    db.setFeedView(have.id, want.view)
+    result = true
+
 proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: var Folders, res: var ApplyResult) =
   ## New feeds are added; known ones get the file's folder, title and picture setting.
   var known: Table[string, FeedInfo]
@@ -110,21 +125,7 @@ proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: v
       if want.view != rvDefault: db.setFeedView(id, want.view)
       inc res.added
       continue
-    let have = known[want.url]
-    var touched = false
-    if folder != have.folderId:
-      setFolder.reset(); setFolder.bindInt(1, have.id); setFolder.bindInt(2, folder); discard setFolder.step()
-      touched = true
-    if want.title.len > 0 and want.title != have.title:
-      setTitle.reset(); setTitle.bindInt(1, have.id); setTitle.bindText(2, want.title); discard setTitle.step()
-      touched = true
-    if want.images != have.images:
-      db.setFeedImages(have.id, want.images)
-      touched = true
-    if want.view != have.view:
-      db.setFeedView(have.id, want.view)
-      touched = true
-    if touched: inc res.changed
+    if db.updateFeed(want, known[want.url], folder, setFolder, setTitle): inc res.changed
 
 proc removeUnwanted(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: Folders, res: var ApplyResult) =
   ## Feeds the file does not name go with their stories, folders it does not name go too.

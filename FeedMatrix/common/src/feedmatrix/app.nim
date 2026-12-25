@@ -72,6 +72,26 @@ proc appRender*() =
 
 proc appKey*(key: Key, letter: char): bool = onKeyDown(key, letter)
 
+proc pickerChar(typedChar: int) =
+  ## The arrows come through onKeyDown, Enter and Esc too except for a name choice (pickerFill).
+  case chr(typedChar)
+  of '\r': (if pickerFill.len > 0: pickerChoose())
+  of '\e': (if pickerFill.len > 0: pickerClose())
+  of 'j': pickerMove(1)
+  of 'k': pickerMove(-1)
+  of 'q': pickerClose()
+  else: discard
+  invalidate()
+
+proc undoChar(typedChar: int) =
+  ## Enter, Esc and the arrows come through onKeyDown.
+  case chr(typedChar)
+  of 'j': undoMove(1)
+  of 'k': undoMove(-1)
+  of 'q': undoClose()
+  else: discard
+  invalidate()
+
 proc appChar*(typedChar: int) =
   ## A typed character (Esc = 27, Enter = 13, Backspace = 8 included).
   if showHelp:
@@ -79,23 +99,11 @@ proc appChar*(typedChar: int) =
       showHelp = false
       invalidate()
     return
-  if picker.len > 0:   # the arrows come through onKeyDown, Enter and Esc too except for a name choice (pickerFill)
-    case chr(typedChar)
-    of '\r': (if pickerFill.len > 0: pickerChoose())
-    of '\e': (if pickerFill.len > 0: pickerClose())
-    of 'j': pickerMove(1)
-    of 'k': pickerMove(-1)
-    of 'q': pickerClose()
-    else: discard
-    invalidate()
+  if picker.len > 0:
+    pickerChar(typedChar)
     return
-  if undoOpen:         # Enter, Esc and the arrows come through onKeyDown
-    case chr(typedChar)
-    of 'j': undoMove(1)
-    of 'k': undoMove(-1)
-    of 'q': undoClose()
-    else: discard
-    invalidate()
+  if undoOpen:
+    undoChar(typedChar)
     return
   if mode != mNormal: inputChar(typedChar)
   elif deleting.kind != nkAll:
@@ -207,7 +215,7 @@ proc overTitle(mouseX, mouseY: float32): bool =
     mouseX >= layoutReadX + 1 + readMargin() and mouseX < layoutReadX + 1 + readMargin() + cw * float32(readWrapped[row].text.runeLen)
 
 proc linkUnder(mouseX, mouseY: float32): int =
-  ## The link number under the mouse, 0 = none; same hit test as the click in appClick.
+  ## The link number under the mouse, 0 = none; clickRead opens it.
   if layoutReadRows > 0 and mouseX >= layoutReadX + 1 + readMargin() and mouseY >= layoutTopY + rh * 1.5:
     result = linkAt(readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh), int((mouseX - layoutReadX - 1 - readMargin()) / cw))
 
@@ -233,24 +241,27 @@ proc pictureUnder(mouseX, mouseY: float32): string =
     let top = firstY + rh * float32(lineIndex - readFirstVisibleLine)
     if line.picture.len > 0 and mouseX < textX + line.pictureW and mouseY >= top and mouseY < top + line.pictureH: return line.picture
 
+proc feedHover(navIndex: int): string =
+  ## Address and error of the feed in this row of SOURCES, "" for any other row.
+  if navIndex notin 0 ..< nav.len or nav[navIndex].kind != nkFeed: return
+  result = nav[navIndex].url
+  for feed in feedList:
+    if feed.id == nav[navIndex].id and feed.error.len > 0: result.add "   ⚠ " & feed.error
+
+proc storyHover(story: StoryRow): string =
+  ## A headline cut short in STORIES: all of it, source, author, time.
+  if story.title.runeLen <= layoutTitleChars * (if wrapHeadlines: 2 else: 1): return   # shortcut: wrapped lines counted as full, a title just over the edge may stay unshown
+  story.title & "   · " & story.feedTitle & (if story.author.len > 0: " · " & story.author else: "") & " · " &
+    story.published.fromUnix.local.format("yyyy-MM-dd HH:mm")
+
 proc hoverInfo(mouseX, mouseY: float32, storyRow: int): string =
   ## The status line text for what is under the mouse: a button (with its key), a feed in SOURCES (address, error),
   ## a headline cut short in STORIES (all of it, source, author, time), a picture in READ (its address).
   let button = buttonAt(mouseX, mouseY)
   if button >= 0: return tr("$1   key $2", [buttons[button].label, keyName(buttons[button].key)])
   if mouseX < layoutNavWidth and mouseY >= layoutTopY + rh and (layoutBottomY == 0 or mouseY < layoutBottomY):
-    let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
-    if navIndex in 0 ..< nav.len and nav[navIndex].kind == nkFeed:
-      result = nav[navIndex].url
-      for feed in feedList:
-        if feed.id == nav[navIndex].id and feed.error.len > 0: result.add "   ⚠ " & feed.error
-    return
-  if storyRow >= 0:
-    let story = view[firstVisibleStoryIndex + storyRow]
-    if story.title.runeLen > layoutTitleChars * (if wrapHeadlines: 2 else: 1):   # shortcut: wrapped lines counted as full, a title just over the edge may stay unshown
-      return story.title & "   · " & story.feedTitle & (if story.author.len > 0: " · " & story.author else: "") & " · " &
-             story.published.fromUnix.local.format("yyyy-MM-dd HH:mm")
-    return
+    return feedHover(firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh))
+  if storyRow >= 0: return storyHover(view[firstVisibleStoryIndex + storyRow])
   pictureUnder(mouseX, mouseY)
 
 proc appMouseUp*() =
@@ -263,32 +274,31 @@ proc pickerRowAt(mouseX, mouseY: float32): int =
   let row = int(floor((mouseY - pickerY) / rh))
   if mouseX >= pickerX and mouseX < pickerX + pickerWidth and row in 0 ..< pickerRows: row else: -1
 
-proc appMouseMove*(mouseX, mouseY: float32) =
-  if dragging == 3:
-    dragListBar(mouseY)
-    invalidate()
-    return
-  if dragging == 5:
-    dragReadBar(mouseY)
-    invalidate()
-    return
-  if dragging == 6:   # marking text; above or below the pane it scrolls on
+proc dragTo(mouseX, mouseY: float32) =
+  ## The mouse is at this point with the button held: moves what `dragging` names.
+  case dragging
+  of 1: navCols = clamp(int(round(mouseX / cw)), NavCols.a, NavCols.b)
+  of 2: readPct = clamp(int(round((layoutWidth - mouseX) / max(1'f32, layoutWidth - layoutNavWidth) * 100)), ReadPcts.a, ReadPcts.b)
+  of 3: dragListBar(mouseY)
+  of 4: dragNavBar(mouseY)
+  of 5: dragReadBar(mouseY)
+  of 6:   # marking text; above or below the pane it scrolls on
     if mouseY < layoutTopY + rh * 1.5: readFirstVisibleLine = max(0, readFirstVisibleLine - 1)
     elif mouseY >= layoutTopY + rh * (1.5 + layoutReadRows.float32): readFirstVisibleLine = min(readMax(), readFirstVisibleLine + 1)
     markTo = readGap(mouseX, mouseY)
-    invalidate()
-    return
-  if dragging == 4:
-    dragNavBar(mouseY)
-    invalidate()
-    return
-  if dragging == 1:
-    navCols = clamp(int(round(mouseX / cw)), NavCols.a, NavCols.b)
-    invalidate()
-    return
-  if dragging == 2:
-    readPct = clamp(int(round((layoutWidth - mouseX) / max(1'f32, layoutWidth - layoutNavWidth) * 100)), ReadPcts.a, ReadPcts.b)
-    invalidate()
+  else: discard
+  invalidate()
+
+proc storyRowAt(mouseX, mouseY: float32): int =
+  ## The shown row of STORIES with a headline under the mouse, -1 = none.
+  result = -1
+  if mouseX >= layoutStoriesX and mouseX < layoutStoriesX + layoutStoriesWidth and mouseY >= layoutListY:
+    let row = rowAt(mouseY - layoutListY)
+    if firstVisibleStoryIndex + row < view.len: result = row
+
+proc appMouseMove*(mouseX, mouseY: float32) =
+  if dragging != 0:
+    dragTo(mouseX, mouseY)
     return
   if pickerMenu.len > 0:   # the right-click menu: the highlight follows the mouse, nothing behind it lights up
     let row = pickerRowAt(mouseX, mouseY)
@@ -300,7 +310,7 @@ proc appMouseMove*(mouseX, mouseY: float32) =
   if overButton != hoverButton:
     hoverButton = overButton
     invalidate()
-  let row = if mouseX >= layoutStoriesX and mouseX < layoutStoriesX + layoutStoriesWidth and mouseY >= layoutListY and firstVisibleStoryIndex + rowAt(mouseY - layoutListY) < view.len: rowAt(mouseY - layoutListY) else: -1
+  let row = storyRowAt(mouseX, mouseY)
   if row != hoverRow:
     hoverRow = row
     invalidate()
@@ -320,16 +330,68 @@ proc appMouseLeave*() =
     hoverText = ""
     invalidate()
 
+proc clickPicker(mouseX, mouseY: float32) =
+  ## A click on an entry takes it; elsewhere it closes the right-click menu, else does nothing (Esc cancels).
+  let row = pickerRowAt(mouseX, mouseY)
+  if row >= 0:
+    pickerSel = pickerTop + row
+    pickerChoose()
+    invalidate()
+  elif pickerMenu.len > 0:
+    pickerClose()
+    invalidate()
+
+proc startBarDrag(mouseX, mouseY: float32): bool =
+  ## A press on a scrollbar jumps there and starts dragging it; false: there is none.
+  if onReadBar(mouseX, mouseY): dragging = 5
+  elif onNavBar(mouseX, mouseY): dragging = 4
+  elif mouseX >= layoutNavWidth and onListBar(mouseX, mouseY): dragging = 3
+  else: return false
+  dragTo(mouseX, mouseY)
+  true
+
+proc clickSources(mouseX, mouseY: float32, double: bool) =
+  setFocus(pSources)
+  let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
+  if navIndex notin 0 ..< nav.len: return
+  if navIndex != selectedNavIndex:
+    selectedNavIndex = navIndex
+    query = ""
+    rebuildView(0)
+    firstVisibleStoryIndex = 0
+  if navIndex == selectedNavIndex and navIndex < nav.len and nav[navIndex].kind in {nkFolder, nkErrors, nkFeatured}:   # double click, or a click on its "+" / "-": fold / unfold
+    let signX = cw * float32(1 + nav[navIndex].depth * 2)
+    let onSign = mouseX >= signX and mouseX < signX + cw * 2
+    if double != onSign: toggleFold()   # on the sign the first click of a double click has toggled already
+
+proc clickStories(mouseX, mouseY: float32, double: bool) =
+  focus = pStories
+  storyMarkId = 0
+  if mouseY < layoutListY: sortBy(headerCol(mouseX - layoutStoriesX))
+  else:
+    let storyIndex = firstVisibleStoryIndex + rowAt(mouseY - layoutListY)
+    if storyIndex >= 0 and storyIndex < view.len:
+      selectStory(storyIndex, mouse = true)
+      if double: openSel()
+
+proc clickRead(mouseX, mouseY: float32, double: bool) =
+  setFocus(pRead)
+  markTo = markFrom
+  lineMark = false
+  let linkNumber = linkUnder(mouseX, mouseY)
+  if linkNumber > 0:
+    if not double: openLink(linkNumber)     # the second click of a double click would open it twice
+  elif overTitle(mouseX, mouseY):
+    if not double: openSel()
+  elif double: openSel()
+  else:   # 6: marking text (Ctrl-c copies it)
+    markFrom = readGap(mouseX, mouseY)
+    markTo = markFrom
+    dragging = 6
+
 proc appClick*(mouseX, mouseY: float32, double: bool) =
-  if picker.len > 0:   # a click on an entry takes it; elsewhere it closes the right-click menu, else does nothing (Esc cancels)
-    let row = pickerRowAt(mouseX, mouseY)
-    if row >= 0:
-      pickerSel = pickerTop + row
-      pickerChoose()
-      invalidate()
-    elif pickerMenu.len > 0:
-      pickerClose()
-      invalidate()
+  if picker.len > 0:
+    clickPicker(mouseX, mouseY)
     return
   let hit = buttonAt(mouseX, mouseY)
   if hit >= 0:
@@ -337,60 +399,10 @@ proc appClick*(mouseX, mouseY: float32, double: bool) =
     return
   if mouseY < layoutTopY + rh or (layoutBottomY > 0 and mouseY >= layoutBottomY): return   # top strip, button bars, status line
   dragging = borderAt(mouseX)
-  if dragging != 0: return
-  if onReadBar(mouseX, mouseY):   # 5: dragging the READ scrollbar
-    dragging = 5
-    dragReadBar(mouseY)
-    invalidate()
-    return
-  if onNavBar(mouseX, mouseY):   # 4: dragging the SOURCES scrollbar
-    dragging = 4
-    dragNavBar(mouseY)
-    invalidate()
-    return
-  if mouseX >= layoutNavWidth and onListBar(mouseX, mouseY):   # 3: dragging the STORIES scrollbar; the press itself jumps there
-    dragging = 3
-    dragListBar(mouseY)
-    invalidate()
-    return
-  if mouseX < layoutNavWidth:
-    setFocus(pSources)
-    let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
-    if navIndex >= 0 and navIndex < nav.len and navIndex != selectedNavIndex:
-      selectedNavIndex = navIndex
-      query = ""
-      rebuildView(0)
-      firstVisibleStoryIndex = 0
-    if navIndex >= 0 and navIndex == selectedNavIndex and navIndex < nav.len and nav[navIndex].kind in {nkFolder, nkErrors, nkFeatured}:   # double click, or a click on its "+" / "-": fold / unfold
-      let signX = cw * float32(1 + nav[navIndex].depth * 2)
-      let onSign = mouseX >= signX and mouseX < signX + cw * 2
-      if double != onSign: toggleFold()   # on the sign the first click of a double click has toggled already
-  elif mouseX < layoutStoriesX + layoutStoriesWidth:
-    focus = pStories
-    storyMarkId = 0
-    if mouseY < layoutListY: sortBy(headerCol(mouseX - layoutStoriesX))
-    else:
-      let storyIndex = firstVisibleStoryIndex + rowAt(mouseY - layoutListY)
-      if storyIndex >= 0 and storyIndex < view.len:
-        selectStory(storyIndex, mouse = true)
-        if double: openSel()
-  elif layoutReadRows > 0:
-    setFocus(pRead)
-    markTo = markFrom
-    lineMark = false
-    let firstLineY = layoutTopY + rh * 1.5        # where drawRead puts the first text line, at layoutReadX + 1 + cw
-    let linkNumber = if mouseY >= firstLineY and mouseX >= layoutReadX + 1 + readMargin():
-              linkAt(readFirstVisibleLine + int((mouseY - firstLineY) / rh), int((mouseX - layoutReadX - 1 - readMargin()) / cw))
-            else: 0
-    if linkNumber > 0:
-      if not double: openLink(linkNumber)     # the second click of a double click would open it twice
-    elif overTitle(mouseX, mouseY):
-      if not double: openSel()
-    elif double: openSel()
-    else:   # 6: marking text (Ctrl-c copies it)
-      markFrom = readGap(mouseX, mouseY)
-      markTo = markFrom
-      dragging = 6
+  if dragging != 0 or startBarDrag(mouseX, mouseY): return
+  if mouseX < layoutNavWidth: clickSources(mouseX, mouseY, double)
+  elif mouseX < layoutStoriesX + layoutStoriesWidth: clickStories(mouseX, mouseY, double)
+  elif layoutReadRows > 0: clickRead(mouseX, mouseY, double)
   invalidate()
 
 proc appMenuPoint*(): tuple[x, y: float32, ok: bool] =

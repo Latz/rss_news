@@ -20,18 +20,35 @@ proc markedCount(condition: string): int =
 
 proc starredCount*(): int = markedCount("starred = 1")
 
+proc feedRow(feed: FeedInfo, depth: int): NavRow =
+  NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: depth, label: feed.title, url: feed.url,
+         unread: feed.unread, failed: feed.error.len > 0)
+
+proc feedsByFolder(): Table[int64, seq[int]] =
+  ## Indexes into feedList for each folder id.
+  for index, feed in feedList: result.mgetOrPut(feed.folderId, @[]).add index
+  if rankFeeds:   # used most first; feedList is alphabetical, so equal ranks keep that order
+    for list in result.mvalues:
+      list.sort(proc (first, second: int): int =
+        result = cmp(rankSnap.getOrDefault(feedList[second].id), rankSnap.getOrDefault(feedList[first].id))
+        if result == 0: result = cmp(first, second))
+
+proc addFolderRow(folder: FolderInfo, depth: int, keep: (NavKind, int64), seen: var HashSet[int64]): bool =
+  ## Appends the folder's row unless it is hidden; true when what is in it follows below.
+  if seen.containsOrIncl(folder.id): return false
+  # unread-only view: a folder's count covers everything below, so 0 means no feed with unread; the selected row stays
+  if hideEmpty and folder.unread == 0 and keep != (nkFolder, folder.id): return false
+  let folded = folder.id in collapsed
+  nav.add NavRow(kind: nkFolder, id: folder.id, folderId: folder.id, depth: depth, label: folder.name, unread: folder.unread,
+                 folded: folded)
+  not folded
+
 proc addTreeRows*(keep: (NavKind, int64)) =
   ## Appends the folders (open unless in `collapsed`) with their feeds below to `nav`, walked with a stack (reader2's buildTree).
   ## With hideEmpty, rows without unread are left out, except `keep`, the selected one.
   var subfolders = initTable[int64, seq[int]]()
   for index, folder in folderList: subfolders.mgetOrPut(folder.parent, @[]).add index
-  var feedsIn = initTable[int64, seq[int]]()
-  for index, feed in feedList: feedsIn.mgetOrPut(feed.folderId, @[]).add index
-  if rankFeeds:   # used most first; feedList is alphabetical, so equal ranks keep that order
-    for list in feedsIn.mvalues:
-      list.sort(proc (first, second: int): int =
-        result = cmp(rankSnap.getOrDefault(feedList[second].id), rankSnap.getOrDefault(feedList[first].id))
-        if result == 0: result = cmp(first, second))
+  let feedsIn = feedsByFolder()
   var stack: seq[tuple[folder: bool, index, depth: int]]
   proc pushLevel(parent: int64, depth: int) =
     # the stack pops what was pushed last first: inside a folder its subfolders come before its feeds, but the feeds
@@ -52,18 +69,13 @@ proc addTreeRows*(keep: (NavKind, int64)) =
     let todo = stack.pop()
     if todo.folder:
       let folder = folderList[todo.index]
-      if folder.id in seen: continue
-      seen.incl folder.id
-      # unread-only view: a folder's count covers everything below, so 0 means no feed with unread; the selected row stays
-      if hideEmpty and folder.unread == 0 and keep != (nkFolder, folder.id): continue
-      nav.add NavRow(kind: nkFolder, id: folder.id, folderId: folder.id, depth: todo.depth, label: folder.name, unread: folder.unread,
-                     folded: folder.id in collapsed)
-      if folder.id notin collapsed: pushLevel(folder.id, todo.depth + 1)
+      if folder.addFolderRow(todo.depth, keep, seen): pushLevel(folder.id, todo.depth + 1)
     else:
       let feed = feedList[todo.index]
       if hideEmpty and feed.unread == 0 and keep != (nkFeed, feed.id): continue
-      nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: todo.depth, label: feed.title, url: feed.url,
-                     unread: feed.unread, failed: feed.error.len > 0, ranked: rankFeeds and rankSnap.getOrDefault(feed.id) > 0)
+      var row = feedRow(feed, todo.depth)
+      row.ranked = rankFeeds and rankSnap.getOrDefault(feed.id) > 0
+      nav.add row
 
 proc sourceKey*(row: NavRow): string =
   ## The row as stored in settings.json (lastSource).
@@ -115,6 +127,45 @@ proc featuredIds*(): seq[int64] =
 
 proc groupOf(row: NavRow): int = (if row.inErrors: 1 elif row.inFeatured: 2 else: 0)   # a feed can be listed in three places
 
+proc addFeaturedRows(label: string, keep: (NavKind, int64), keepGroup: int) =
+  ## ★ FEATURED: the feeds rankFeeds rated up (used most), most used first, foldable like ⚠ ERRORS.
+  var featuredFeeds = feedList.filterIt(featured(it.id))
+  featuredFeeds.sort(proc (first, second: FeedInfo): int = cmp(featuredSnap.getOrDefault(second.id), featuredSnap.getOrDefault(first.id)))
+  if featuredCount <= 0 or (featuredFeeds.len == 0 and keep[0] != nkFeatured): return
+  let folded = FeaturedFoldId in collapsed
+  var unread = 0
+  for feed in featuredFeeds: unread += feed.unread
+  nav.add NavRow(kind: nkFeatured, label: label, unread: unread, folded: folded)
+  if folded: return
+  for feed in featuredFeeds:
+    if hideEmpty and feed.unread == 0 and not (keep == (nkFeed, feed.id) and keepGroup == 2): continue   # the selected row is exempt only in its own group
+    var row = feedRow(feed, 1)
+    row.ranked = true
+    row.inFeatured = true
+    nav.add row
+
+proc addErrorRows(label: string, keep: (NavKind, int64)) =
+  ## ⚠ ERRORS: the feeds whose last fetch failed, as a foldable group (only while there are some, or it is selected).
+  let failedFeeds = feedList.filterIt(it.error.len > 0)
+  if not showErrors or (failedFeeds.len == 0 and keep[0] != nkErrors): return
+  let folded = ErrorsFoldId in collapsed
+  nav.add NavRow(kind: nkErrors, label: label, unread: failedFeeds.len, folded: folded)
+  if folded: return
+  for feed in failedFeeds:
+    var row = feedRow(feed, 1)
+    row.inErrors = true
+    nav.add row
+
+proc selectRow(keep: (NavKind, int64), keepGroup: int) =
+  ## A feed listed more than once: the row of the same group wins, else the first.
+  selectedNavIndex = 0
+  var found = false
+  for navIndex, row in nav:
+    if row.kind == keep[0] and row.id == keep[1]:
+      if not found or groupOf(row) == keepGroup: selectedNavIndex = navIndex
+      if groupOf(row) == keepGroup: break
+      found = true
+
 proc reloadCounts*() =
   ## Feeds, folders and their unread counts; the selected SOURCES row stays selected while it exists.
   ## The first call (nav still empty) selects the row of the last exit.
@@ -133,36 +184,10 @@ proc reloadCounts*() =
   let names = categoryNames()
   nav = @[NavRow(kind: nkAll, label: names[ord(nkAll)], unread: total), NavRow(kind: nkStar, label: "★ " & names[ord(nkStar)], unread: starred),
          NavRow(kind: nkLater, label: "» " & names[ord(nkLater)], unread: later)]
-  # ★ FEATURED: the feeds rankFeeds rated up (used most), most used first, foldable like ⚠ ERRORS
-  var featuredFeeds = feedList.filterIt(featured(it.id))
-  featuredFeeds.sort(proc (first, second: FeedInfo): int = cmp(featuredSnap.getOrDefault(second.id), featuredSnap.getOrDefault(first.id)))
-  if featuredCount > 0 and (featuredFeeds.len > 0 or keep[0] == nkFeatured):
-    let folded = FeaturedFoldId in collapsed
-    var unread = 0
-    for feed in featuredFeeds: unread += feed.unread
-    nav.add NavRow(kind: nkFeatured, label: "★ " & names[ord(nkFeatured)], unread: unread, folded: folded)
-    if not folded:
-      for feed in featuredFeeds:
-        if hideEmpty and feed.unread == 0 and not (keep == (nkFeed, feed.id) and keepGroup == 2): continue   # the selected row is exempt only in its own group
-        nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: 1, label: feed.title, url: feed.url,
-                       unread: feed.unread, failed: feed.error.len > 0, ranked: true, inFeatured: true)
-  # ⚠ ERRORS: the feeds whose last fetch failed, as a foldable group (only while there are some, or it is selected)
-  let failedFeeds = feedList.filterIt(it.error.len > 0)
-  if showErrors and (failedFeeds.len > 0 or keep[0] == nkErrors):
-    let folded = ErrorsFoldId in collapsed
-    nav.add NavRow(kind: nkErrors, label: "⚠ " & names[ord(nkErrors)], unread: failedFeeds.len, folded: folded)
-    if not folded:
-      for feed in failedFeeds:
-        nav.add NavRow(kind: nkFeed, id: feed.id, folderId: feed.folderId, depth: 1, label: feed.title, url: feed.url,
-                       unread: feed.unread, failed: true, inErrors: true)
+  addFeaturedRows("★ " & names[ord(nkFeatured)], keep, keepGroup)
+  addErrorRows("⚠ " & names[ord(nkErrors)], keep)
   addTreeRows(if keepGroup == 0: keep else: (nkAll, 0'i64))   # selected in FEATURED / ERRORS: the tree copy needs no exemption
-  selectedNavIndex = 0
-  var found = false   # a feed listed more than once: the row of the same group wins, else the first
-  for navIndex, row in nav:
-    if row.kind == keep[0] and row.id == keep[1]:
-      if not found or groupOf(row) == keepGroup: selectedNavIndex = navIndex
-      if groupOf(row) == keepGroup: break
-      found = true
+  selectRow(keep, keepGroup)
 
 proc recomputeHeat*() =
   heatMap = database.heat(nowUnix())
@@ -244,11 +269,32 @@ proc markedStories*(): Slice[int] =
         return min(index, selectedStoryIndex) .. max(index, selectedStoryIndex)
   1 .. 0
 
+proc storiesOf(row: NavRow, searching: bool): seq[StoryRow] =
+  ## The stories of the source, or those the search finds, without the :mute words.
+  if searching: result = database.storiesByIds(database.searchStories(query, 300))
+  elif row.kind == nkFeatured:
+    let ids = featuredIds()
+    if ids.len > 0: result = database.stories(unreadOnly = unreadOnly, feedIds = ids)
+  else:
+    result = database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
+                              starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0))
+  if muted.len > 0: result.keepItIf(it.starred or it.later > 0 or not isMuted(it.title, muted))
+
+proc leftEmptyRow(row: NavRow): bool =
+  ## Another source than the one shown is selected now, and that one has no unread stories: with hideEmpty its row goes.
+  hideEmpty and sourceKey(row) != shownSource and
+    nav.anyIt(it.kind in {nkFeed, nkFolder} and it.unread == 0 and sourceKey(it) == shownSource)
+
+proc rowOf(stories: seq[StoryRow], id: int64): int =
+  ## -1 if it is not listed.
+  result = -1
+  for index, story in stories:
+    if story.id == id: result = index
+
 proc rebuildView*(keep = currentId()) =
   ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
   var row = nav[selectedNavIndex]
-  if hideEmpty and sourceKey(row) != shownSource and
-      nav.anyIt(it.kind in {nkFeed, nkFolder} and it.unread == 0 and sourceKey(it) == shownSource):
+  if leftEmptyRow(row):
     reloadCounts()   # the row left was kept only because it was selected (`R`): now it goes
     row = nav[selectedNavIndex]
     ensureNavVisible()
@@ -257,20 +303,15 @@ proc rebuildView*(keep = currentId()) =
   let key = $row.kind & "|" & $row.id & "|" & query & "|" & $unreadOnly
   let old = if unreadOnly and not searching: view else: @[]   # only keepReadRows needs it; the copy is deep
   let sameView = key == viewKey
-  if not sameView: creditDwell()   # the new first headline was not chosen by the user: its time must not count, nor the old one's for the new feed
-  view = if searching: database.storiesByIds(database.searchStories(query, 300))
-         elif row.kind == nkFeatured: (let ids = featuredIds(); if ids.len == 0: @[] else: database.stories(unreadOnly = unreadOnly, feedIds = ids))
-         else: database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
-                          starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0))
-  if muted.len > 0: view.keepItIf(it.starred or it.later > 0 or not isMuted(it.title, muted))
-  if not sameView: hideOnLeave.clear()
+  if not sameView:
+    hideOnLeave.clear()
+    creditDwell()   # the new first headline was not chosen by the user: its time must not count, nor the old one's for the new feed
+  view = storiesOf(row, searching)
   if storyMarkId != 0 and (not sameView or not view.anyIt(it.id == storyMarkId)): storyMarkId = 0
   if sameView and unreadOnly and not searching: keepReadRows(old)
   viewKey = key
   sortView()
-  selectedStoryIndex = 0
-  for index, story in view:
-    if story.id == keep: selectedStoryIndex = index
+  selectedStoryIndex = max(0, view.rowOf(keep))
   if listFree and sameView: firstVisibleStoryIndex = clamp(firstVisibleStoryIndex, 0, max(0, view.high))   # a refresh does not undo wheel scrolling
   else: ensureVisible()
 
@@ -304,6 +345,20 @@ proc headerCol*(px: float32): SortCol =
   let pixelColumn = px / cw
   if pixelColumn < 3: scNone elif pixelColumn < 8: scAge elif showSource() and pixelColumn < 20: scSource else: scTitle
 
+proc shiftFolders(feedFolder: int64, delta: int, crossesZero: var bool): seq[int64] =
+  ## Adds `delta` to the unread count of the folder and those above it; returns them.
+  var folderId = feedFolder
+  for step in 0 .. folderList.len:   # `step`: a damaged parent loop cannot hang this
+    if folderId == 0: break
+    result.add folderId
+    var parent = 0'i64
+    for folder in folderList.mitems:
+      if folder.id == folderId:
+        folder.unread += delta
+        crossesZero = crossesZero or folder.unread <= 0 or folder.unread == delta
+        parent = folder.parent
+    folderId = parent
+
 proc shiftUnread(feedId: int64, delta: int) =
   ## One story of the feed was marked read / unread: the counts follow without reloading every feed (reloadCounts takes
   ## ~30 ms with 5000 feeds). Feed, the folders above it and ALL, in feedList / folderList and in the nav rows.
@@ -314,17 +369,7 @@ proc shiftUnread(feedId: int64, delta: int) =
       feed.unread += delta
       crossesZero = crossesZero or feed.unread <= 0 or feed.unread == delta
       folderId = feed.folderId
-  var chain: seq[int64]   # `steps`: a damaged parent loop cannot hang this
-  for step in 0 .. folderList.len:
-    if folderId == 0: break
-    chain.add folderId
-    var parent = 0'i64
-    for folder in folderList.mitems:
-      if folder.id == folderId:
-        folder.unread += delta
-        crossesZero = crossesZero or folder.unread <= 0 or folder.unread == delta
-        parent = folder.parent
-    folderId = parent
+  let chain = shiftFolders(folderId, delta, crossesZero)
   for row in nav.mitems:
     if row.kind == nkAll or (row.kind == nkFeed and row.id == feedId) or (row.kind == nkFolder and row.id in chain) or
        (row.kind == nkFeatured and featured(feedId)): row.unread += delta
@@ -456,6 +501,20 @@ proc markReadAbove*(storyIndex: int) =
     statusMessage = tr("marked $1 above read", [$changed.len])
     pushUndo(UndoEntry(kind: ukRead, ids: changed, label: statusMessage))
 
+proc markOlderRead(row: NavRow, olderThan: int64): seq[int64] =
+  ## Marks what is older in the feed or folder `row` (else in all feeds) read; returns the stories that were unread.
+  let feedId = if row.kind == nkFeed: row.id else: 0
+  let folderId = if row.kind == nkFolder: row.id else: 0
+  result = database.unreadIds(feedId, olderThan, folderId)
+  database.markAllRead(feedId, olderThan, folderId)
+
+proc showRead(cutoff: int64) =
+  ## The listed stories older than `cutoff` stay listed (as read) until the headlines column is left.
+  for story in view.mitems:
+    if story.read or story.published >= cutoff: continue
+    story.read = true
+    if unreadOnly: hideOnLeave.incl story.id
+
 proc markFeedRead*(days = 0) =
   ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7R`): only what is
   ## older than that, in the selected feed, folder or ALL.
@@ -465,11 +524,7 @@ proc markFeedRead*(days = 0) =
     if row.kind notin {nkAll, nkFolder, nkFeed}:
       statusMessage = tr("select a feed or folder")
       return
-    let feedId = if row.kind == nkFeed: row.id else: 0
-    let olderThan = nowUnix() - int64(days) * 86400
-    let folderId = if row.kind == nkFolder: row.id else: 0
-    changed = database.unreadIds(feedId, olderThan, folderId)
-    database.markAllRead(feedId, olderThan, folderId)
+    changed = markOlderRead(row, nowUnix() - int64(days) * 86400)
     statusMessage = trn("marked read: older than $1 day", "marked read: older than $1 days", days, days)
   elif row.kind != nkFeed:
     statusMessage = tr("select a feed")
@@ -478,12 +533,11 @@ proc markFeedRead*(days = 0) =
     changed = database.unreadIds(row.id)
     database.markAllRead(row.id)
     statusMessage = tr("feed marked read")
-  if changed.len > 0: pushUndo(UndoEntry(kind: ukRead, ids: changed, label: (if days > 0: tr("marked $1 read (older than $2 d)", [$changed.len, $days]) else: tr("marked $1 read in $2", [$changed.len, row.label]))))
-  let cutoff = if days > 0: nowUnix() - int64(days) * 86400 else: high(int64)
-  for story in view.mitems:   # they stay listed (as read) until the headlines column is left
-    if not story.read and story.published < cutoff:
-      story.read = true
-      if unreadOnly: hideOnLeave.incl story.id
+  if changed.len > 0:
+    let label = if days > 0: tr("marked $1 read (older than $2 d)", [$changed.len, $days])
+                else: tr("marked $1 read in $2", [$changed.len, row.label])
+    pushUndo(UndoEntry(kind: ukRead, ids: changed, label: label))
+  showRead(if days > 0: nowUnix() - int64(days) * 86400 else: high(int64))
   reloadCounts()
   rebuildView()
 

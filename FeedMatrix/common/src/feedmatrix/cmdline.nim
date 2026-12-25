@@ -99,7 +99,48 @@ proc settingValues(name: string): seq[string] =
   of "view": @ReadViews
   else: @[]
 
-proc completing(line: string, titles, folders: openArray[string]): tuple[at: int, names: seq[string]] =
+type Completion = tuple[at: int, names: seq[string]]   # where the name being typed starts (-1: nothing to complete), what it may be
+
+proc skipSpaces(line: string, start: int): int =
+  result = start
+  while result < line.len and line[result] == ' ': inc result
+
+proc folderStart(command, part: string, titles: openArray[string]): int =
+  ## Where in `part`, the arguments of `command`, the folder begins: after :add's address or :mv's feed title; -1 = not reached.
+  result = -1
+  if command == "add":
+    let urlEnd = part.find(' ')
+    if urlEnd >= 0: result = urlEnd + 1
+  elif command == "mv":   # the longest feed title the line starts with, then a space
+    for title in titles:
+      if title.len >= result and part.len > title.len and part[title.len] == ' ' and cmpIgnoreCase(part[0 ..< title.len], title) == 0:
+        result = title.len + 1
+
+proc settingsCompletion(part: string): Completion =
+  ## The setting's name from 3 letters on; after a whole name its values.
+  let wordEnd = part.find(' ')
+  if wordEnd >= 0: (part.skipSpaces(wordEnd + 1), settingValues(part[0 ..< wordEnd].toLowerAscii))
+  elif part.runeLen >= 3: (0, @SettingsKeys)
+  else: (-1, @[])
+
+proc argumentCompletion(command, part: string, titles, folders: openArray[string]): Completion =
+  ## `at` counts from the start of `part`, the arguments of `command`.
+  let longEnough = part.runeLen >= 3
+  let oneWord = ' ' notin part
+  case command
+  of "mv", "ren", "del", "stats", "site":
+    if longEnough: return (0, @titles)
+  of "go":   # feeds, folders and the categories
+    if longEnough: return (0, @titles & @folders & @(categoryNames()) & @Categories)   # `matches` drops the doubles
+  of "layout":
+    if oneWord: return (0, @Densities)
+  of "language":
+    if oneWord: return (0, languageChoices())
+  of "settings": return settingsCompletion(part)
+  else: discard
+  (-1, @[])
+
+proc completing(line: string, titles, folders: openArray[string]): Completion =
   ## Where in `line` the name being typed starts, and the names it is one of; at = -1: nothing to complete.
   ## ":ren Alp" / ":del Alp" / ":stats Alp" -> feed titles, from 3 letters on; ":add url Te" -> folders, from 1 letter on;
   ## ":mv Alp" -> feed titles as :ren; ":mv Alpha News Te" (a whole title, then a space) -> folders as :add.
@@ -114,39 +155,15 @@ proc completing(line: string, titles, folders: openArray[string]): tuple[at: int
         if name.startsWith(typed): result.names.add name
     return
   let command = line[skipped ..< space].toLowerAscii
-  var partAt = space + 1
-  while partAt < line.len and line[partAt] == ' ': inc partAt
+  let partAt = line.skipSpaces(space + 1)
   let part = line[partAt .. ^1]
-  var folderAt = -1
-  if command == "add":
-    let urlEnd = part.find(' ')
-    if urlEnd >= 0: folderAt = partAt + urlEnd + 1
-  elif command == "mv":
-    var feedEnd = -1                    # the longest feed title the line starts with, then a space: the folder follows
-    for title in titles:
-      if title.len > feedEnd and part.len > title.len and part[title.len] == ' ' and cmpIgnoreCase(part[0 ..< title.len], title) == 0:
-        feedEnd = title.len
-    if feedEnd >= 0: folderAt = partAt + feedEnd + 1
-    elif part.runeLen >= 3: return (partAt, @titles)
-  elif command in ["ren", "del", "stats", "site"] and part.runeLen >= 3:
-    return (partAt, @titles)
-  elif command == "go" and part.runeLen >= 3:   # feeds, folders and the categories
-    return (partAt, @titles & @folders & @(categoryNames()) & @Categories)   # `matches` drops the doubles
-  elif command == "layout" and part.find(' ') < 0:
-    return (partAt, @Densities)
-  elif command == "language" and part.find(' ') < 0:
-    return (partAt, languageChoices())
-  elif command == "settings":           # the setting's name from 3 letters on; after a whole name its values
-    let wordEnd = part.find(' ')
-    if wordEnd < 0:
-      if part.runeLen >= 3: return (partAt, @SettingsKeys)
-    else:
-      var valueAt = partAt + wordEnd + 1
-      while valueAt < line.len and line[valueAt] == ' ': inc valueAt
-      return (valueAt, settingValues(part[0 ..< wordEnd].toLowerAscii))
-  if folderAt >= 0:
-    while folderAt < line.len and line[folderAt] == ' ': inc folderAt
-    if folderAt < line.len: return (folderAt, @folders)
+  let folder = folderStart(command, part, titles)
+  if folder >= 0:
+    let folderAt = line.skipSpaces(partAt + folder)
+    if folderAt < line.len: result = (folderAt, @folders)
+    return
+  result = argumentCompletion(command, part, titles, folders)
+  if result.at >= 0: result.at += partAt
 
 proc matches*(line: string, titles: openArray[string], folders: openArray[string] = []): seq[string] =
   ## The names the typed one may be: those starting with it first, then those holding it (case ignored, each once).

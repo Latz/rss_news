@@ -145,6 +145,30 @@ proc restoreFolder(entry: UndoEntry): string =
     return error.msg
   if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return tr("the name is taken again")
 
+proc restoreStar(entry: UndoEntry): string =
+  if entry.ids.len > 0:
+    database.exec("BEGIN")
+    for id in entry.ids: database.toggleStar(id)
+    database.exec("COMMIT")
+    return
+  if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return tr("the story is gone")
+  database.toggleStar(entry.id)
+
+proc restoreLater(entry: UndoEntry): string =
+  if entry.laters.len > 0:
+    database.exec("BEGIN")
+    for (id, at) in entry.laters: database.setLater(id, at)
+    database.exec("COMMIT")
+    return
+  if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return tr("the story is gone")
+  database.setLater(entry.id, entry.stamp)
+
+proc removeAddedFolder(entry: UndoEntry): string =
+  if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return tr("the folder is gone")
+  if scalar("SELECT count(*) FROM feed WHERE folder_id = ?1", entry.id) + scalar("SELECT count(*) FROM folder WHERE parent = ?1", entry.id) > 0:
+    return tr("the folder is not empty")
+  database.exec("DELETE FROM folder WHERE id = " & $entry.id)
+
 proc restoreEntry*(entry: UndoEntry): string =
   ## Takes the change back in the database; "" = done, else why it could not be (nothing is changed then).
   case entry.kind
@@ -153,22 +177,8 @@ proc restoreEntry*(entry: UndoEntry): string =
     for id in entry.ids: database.setRead(id, entry.flag)
     for (id, at) in entry.laters: database.setLater(id, at)
     database.exec("COMMIT")
-  of ukStar:
-    if entry.ids.len > 0:
-      database.exec("BEGIN")
-      for id in entry.ids: database.toggleStar(id)
-      database.exec("COMMIT")
-      return
-    if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return tr("the story is gone")
-    database.toggleStar(entry.id)
-  of ukLater:
-    if entry.laters.len > 0:
-      database.exec("BEGIN")
-      for (id, at) in entry.laters: database.setLater(id, at)
-      database.exec("COMMIT")
-      return
-    if scalar("SELECT count(*) FROM story WHERE id = ?1", entry.id) == 0: return tr("the story is gone")
-    database.setLater(entry.id, entry.stamp)
+  of ukStar: return restoreStar(entry)
+  of ukLater: return restoreLater(entry)
   of ukRename:
     if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
     let update = database.prepare("UPDATE feed SET title = ?2 WHERE id = ?1")
@@ -176,11 +186,7 @@ proc restoreEntry*(entry: UndoEntry): string =
   of ukAddFeed:
     if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) == 0: return tr("the feed is gone")
     database.exec("DELETE FROM feed WHERE id = " & $entry.id)
-  of ukAddFolder:
-    if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return tr("the folder is gone")
-    if scalar("SELECT count(*) FROM feed WHERE folder_id = ?1", entry.id) + scalar("SELECT count(*) FROM folder WHERE parent = ?1", entry.id) > 0:
-      return tr("the folder is not empty")
-    database.exec("DELETE FROM folder WHERE id = " & $entry.id)
+  of ukAddFolder: return removeAddedFolder(entry)
   of ukDelFeed: return restoreFeed(entry)
   of ukDelFolder: return restoreFolder(entry)
   of ukMove:

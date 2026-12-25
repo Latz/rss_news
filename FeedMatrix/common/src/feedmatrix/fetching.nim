@@ -187,6 +187,59 @@ proc daemonFeedsArrived*(feeds: seq[FeedEntry]) =
     reloadCounts()
     writeFeedsFile()
 
+proc takeDaemonInfo(info: typeof(daemonInfo)) =
+  ## The daemon's feed state: counts what it fetched since the last look, takes over its errors.
+  daemonInfo = info
+  if linkBuiltinActive(): return
+  let seen = countFetchedSince(daemonInfo, daemonMark)
+  if seen.count > 0:
+    daemonBusy()
+    daemonFetched += seen.count
+    daemonMark = seen.newest
+  if epochTime() - lastErrorsTake > 30:   # the 2 s asks of DaemonTimer need no DB pass each
+    lastErrorsTake = epochTime()
+    takeDaemonErrors()
+
+proc takeDaemonStories(event: LinkEvent) =
+  # an external daemon hands the articles over, so does the Linux daemon (also local); the local Windows daemon
+  # writes them into feeds.db
+  var added = if event.articles.len > 0: database.storeArticles(event.articles) else: 0
+  if daemon.setting != dsRemote:
+    let merged = database.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
+    added += merged.added
+    daemonRowid = merged.lastRowid
+  if added > 0:
+    daemonBusy()
+    daemonNew += added
+    turnIcon(3)   # the daemon does not report its fetching, only the new stories (they also end a refresh's 30 s)
+    reloadCounts()
+    rebuildView()
+    recomputeHeat()
+  linkAck(event.upTo)
+
+proc takeLog(event: LinkEvent) =
+  var urls = initHashSet[string]()
+  for feed in feedList: urls.incl feed.url
+  logAdd(event.log, proc (line: string): bool = forFeedMatrix(line, urls))
+
+proc takeMode(mode: typeof(LinkEvent().mode)) =
+  ## The program fetches itself from now on, or the daemon does.
+  if mode == fmBuiltin:
+    startRefreshNow(manual = false)
+    return
+  # the own last fetch's errors are stale; the daemon's come with its next feed info
+  database.exec("UPDATE feed SET error = '' WHERE error != ''")
+  reloadCounts()
+
+proc takeEvent(event: LinkEvent) =
+  feedStatus = event.status
+  if event.infoValid: takeDaemonInfo(event.info)
+  if event.logValid: takeLog(event)
+  if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
+  if event.feedsChanged: daemonFeedsArrived(event.feeds)
+  if event.modeChanged: takeMode(event.mode)
+  if event.newData: takeDaemonStories(event)
+
 proc collectLink*() =
   ## Events of the feedlink thread: which way is active, new stories from the daemon, feed-list changes.
   if not linkBuiltinActive() and epochTime() - lastInfoAsk > 10:   # a feed can fail with no new stories: ask for the daemon's feed state now and then
@@ -195,67 +248,37 @@ proc collectLink*() =
   while true:
     let (ok, event) = linkPoll()
     if not ok: break
-    feedStatus = event.status
-    if event.infoValid:
-      daemonInfo = event.info
-      if not linkBuiltinActive():
-        let seen = countFetchedSince(daemonInfo, daemonMark)
-        if seen.count > 0:
-          daemonBusy()
-          daemonFetched += seen.count
-          daemonMark = seen.newest
-        if epochTime() - lastErrorsTake > 30:   # the 2 s asks of DaemonTimer need no DB pass each
-          lastErrorsTake = epochTime()
-          takeDaemonErrors()
-    if event.logValid:
-      var urls = initHashSet[string]()
-      for feed in feedList: urls.incl feed.url
-      logAdd(event.log, proc (line: string): bool = forFeedMatrix(line, urls))
-    if event.modeChanged or event.newData: linkRequestInfo()   # the intervals are known before the settings are opened
-    if event.feedsChanged: daemonFeedsArrived(event.feeds)
-    if event.modeChanged and event.mode == fmBuiltin: startRefreshNow(manual = false)   # the own fetching takes over
-    elif event.modeChanged:
-      # the daemon fetches now: the own last fetch's errors are stale; the daemon's come with its next feed info
-      database.exec("UPDATE feed SET error = '' WHERE error != ''")
-      reloadCounts()
-    if event.newData:
-      # an external daemon hands the articles over, so does the Linux daemon (also local); the local Windows daemon
-      # writes them into feeds.db
-      var added = if event.articles.len > 0: database.storeArticles(event.articles) else: 0
-      if daemon.setting != dsRemote:
-        let merged = database.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
-        added += merged.added
-        daemonRowid = merged.lastRowid
-      if added > 0:
-        daemonBusy()
-        daemonNew += added
-        turnIcon(3)   # the daemon does not report its fetching, only the new stories (they also end a refresh's 30 s)
-        reloadCounts()
-        rebuildView()
-        recomputeHeat()
-      linkAck(event.upTo)
+    takeEvent(event)
+
+proc lookChanged(look: LookSettings): bool =
+  let readingFont = look.fonts[colReading]
+  readingFont.font != fontName or readingFont.size != fontPt or look.readView != $defaultView or
+    look.wrapHeadlines != wrapHeadlines or look.density != density or look.feedBars != feedBars or
+    look.rankFeeds != rankFeeds or look.markAboveRead != markAboveRead or look.navCols != navCols or
+    look.readPct != readPct or look.blindSearch != blindSearch or look.theme != themeName
+
+proc applyLook(look: LookSettings) =
+  let readingFont = look.fonts[colReading]
+  wrapHeadlines = look.wrapHeadlines
+  density = clamp(look.density, 0, Densities.high)
+  feedBars = look.feedBars
+  markAboveRead = look.markAboveRead
+  if look.rankFeeds != rankFeeds:
+    rankFeeds = look.rankFeeds
+    rankSnap.clear()
+    reloadCounts()
+  navCols = clamp(look.navCols, NavCols.a, NavCols.b)
+  readPct = clamp(look.readPct, ReadPcts.a, ReadPcts.b)
+  blindSearch = look.blindSearch
+  if look.theme != themeName: setTheme(look.theme)
+  fontName = readingFont.font; fontPt = clamp(readingFont.size, 8, 40)
+  if look.readView != $defaultView:
+    defaultView = parseEnum[ReadView](look.readView, rvAuto)
+    readFor = 0
+  applyFont(); savePrefs()
 
 proc onSettingsOk*(dialogResult: SettingsResult) =
-    let readingFont = dialogResult.look.fonts[colReading]
-    if readingFont.font != fontName or readingFont.size != fontPt or dialogResult.look.readView != $defaultView or dialogResult.look.wrapHeadlines != wrapHeadlines or dialogResult.look.density != density or dialogResult.look.feedBars != feedBars or dialogResult.look.rankFeeds != rankFeeds or dialogResult.look.markAboveRead != markAboveRead or
-       dialogResult.look.navCols != navCols or dialogResult.look.readPct != readPct or dialogResult.look.blindSearch != blindSearch or dialogResult.look.theme != themeName:
-      wrapHeadlines = dialogResult.look.wrapHeadlines
-      density = clamp(dialogResult.look.density, 0, Densities.high)
-      feedBars = dialogResult.look.feedBars
-      markAboveRead = dialogResult.look.markAboveRead
-      if dialogResult.look.rankFeeds != rankFeeds:
-        rankFeeds = dialogResult.look.rankFeeds
-        rankSnap.clear()
-        reloadCounts()
-      navCols = clamp(dialogResult.look.navCols, NavCols.a, NavCols.b)
-      readPct = clamp(dialogResult.look.readPct, ReadPcts.a, ReadPcts.b)
-      blindSearch = dialogResult.look.blindSearch
-      if dialogResult.look.theme != themeName: setTheme(dialogResult.look.theme)
-      fontName = readingFont.font; fontPt = clamp(readingFont.size, 8, 40)
-      if dialogResult.look.readView != $defaultView:
-        defaultView = parseEnum[ReadView](dialogResult.look.readView, rvAuto)
-        readFor = 0
-      applyFont(); savePrefs()
+    if lookChanged(dialogResult.look): applyLook(dialogResult.look)
     if dialogResult.feedsChanged:
       database.applyFeedRows(dialogResult.feeds)
       selectedNavIndex = 0

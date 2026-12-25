@@ -83,6 +83,28 @@ proc readContent*(): string =
   ## the feed's alone when it is complete.
   if pageShown(): full else: body.text
 
+proc isBareLink(content: string, position: int): bool =
+  ## An http(s) address starts here, at the start of a word.
+  (content.continuesWith("http://", position) or content.continuesWith("https://", position)) and
+    (position == 0 or content[position - 1] in Whitespace + StyleMarks + {'(', '<', '"', '\''})
+
+proc bareLinkEnd(content: string, start: int): int =
+  ## Where the address ends; the punctuation after it does not belong to it.
+  result = start
+  while result < content.len and content[result] notin Whitespace + StyleMarks + {'<', '>', '"'}: inc result
+  while result > start and content[result - 1] in {'.', ',', ';', ':', '!', '?', ')', ']', '}', '\''}: dec result
+
+proc lineEndAt(content: string, position: int): int =
+  let lineEnd = content.find('\n', position)
+  if lineEnd < 0: content.len else: lineEnd
+
+proc pageLink(index: int): string =
+  if index < loadedPageLinks.len: loadedPageLinks[index] else: ""
+
+proc linkNumber(index: int): string =
+  ## What follows the link in the text, nothing while its address is not known.
+  if shownLinks[index].len > 0: "[" & $(index + 1) & "]" else: ""
+
 proc numberLinks(content: string): string =
   ## `content` with "[n]" after each link whose address is known: `7o` opens link 7 (shownLinks). A bare
   ## http(s) address in the text becomes a link too. Link marks have addresses only in the page text.
@@ -95,27 +117,23 @@ proc numberLinks(content: string): string =
   while position < content.len:
     let character = content[position]
     if paragraphStart and (content.continuesWith(ImageMarker, position) or character == PreMark):
-      let lineEnd = content.find('\n', position)   # a picture's address / code: as it is
-      let stop = if lineEnd < 0: content.len else: lineEnd
+      let stop = content.lineEndAt(position)   # a picture's address / code: as it is
       result.add content[position ..< stop]
       position = stop
       continue
     paragraphStart = character == '\n'
     if character == LinkOn:
       open.add shownLinks.len
-      shownLinks.add(if markAddresses and marks < loadedPageLinks.len: loadedPageLinks[marks] else: "")
+      shownLinks.add(if markAddresses: pageLink(marks) else: "")
       inc marks
     elif character == LinkOff and open.len > 0:
       let linkIndex = open.pop
       result.add character
-      if shownLinks[linkIndex].len > 0: result.add "[" & $(linkIndex + 1) & "]"
+      result.add linkNumber(linkIndex)
       inc position
       continue
-    elif open.len == 0 and (content.continuesWith("http://", position) or content.continuesWith("https://", position)) and
-         (position == 0 or content[position - 1] in Whitespace + StyleMarks + {'(', '<', '"', '\''}):
-      var stop = position
-      while stop < content.len and content[stop] notin Whitespace + StyleMarks + {'<', '>', '"'}: inc stop
-      while stop > position and content[stop - 1] in {'.', ',', ';', ':', '!', '?', ')', ']', '}', '\''}: dec stop
+    elif open.len == 0 and content.isBareLink(position):
+      let stop = content.bareLinkEnd(position)
       shownLinks.add content[position ..< stop]
       result.add LinkOn & content[position ..< stop] & LinkOff & "[" & $shownLinks.len & "]"
       position = stop
@@ -123,36 +141,47 @@ proc numberLinks(content: string): string =
     result.add character
     inc position
 
+proc openLinksAt(lineText: string, col: int): tuple[position, depth: int] =
+  ## Where column `col` is in the line and how many links are open there; 0 also when the line is shorter.
+  var shown = 0
+  while result.position < lineText.len:
+    let character = lineText[result.position]
+    if character == LinkOn: inc result.depth
+    elif character == LinkOff: result.depth = max(0, result.depth - 1)
+    elif character notin StyleMarks and (ord(character) and 0xC0) != 0x80:
+      if shown == col: return
+      inc shown
+    inc result.position
+  result.depth = 0
+
+proc linkEnd(lineText: string, start: int, depth: var int): int =
+  ## The mark that ends the outermost of the `depth` open links, -1 = not in this line.
+  for position in start ..< lineText.len:
+    if lineText[position] == LinkOn: inc depth
+    elif lineText[position] == LinkOff:
+      dec depth
+      if depth <= 0: return position
+  -1
+
+proc numberAfter(lineText: string, position: int): int =
+  ## The n of a "[n]" right after `position`, 0 if there is none.
+  let rest = lineText[position + 1 .. ^1]
+  let close = rest.find(']')
+  if rest.len > 2 and rest[0] == '[' and close > 1:
+    result = try: parseInt(rest[1 ..< close]) except ValueError: 0
+
 proc linkAt*(row, col: int): int =
   ## The number of the link shown at line `row` (of readWrapped), column `col`; 0 if there is none (or no address).
   ## Found from the "[n]" after the end of the link; a wrapped link continues on the next lines, which start with
   ## its marks again (and the indent of a list item).
   if row notin 0 ..< readWrapped.len or readWrapped[row].key.len > 0 or col < 0: return 0
   var lineText = readWrapped[row].text
-  var depth, shown, position = 0
-  while position < lineText.len:   # to the clicked cell
-    let character = lineText[position]
-    if character == LinkOn: inc depth
-    elif character == LinkOff: depth = max(0, depth - 1)
-    elif character notin StyleMarks and (ord(character) and 0xC0) != 0x80:
-      if shown == col: break
-      inc shown
-    inc position
-  if position >= lineText.len or depth == 0: return 0
+  var (position, depth) = openLinksAt(lineText, col)
+  if depth == 0: return 0
   var line = row
   while true:   # to the end of the link
-    while position < lineText.len:
-      if lineText[position] == LinkOn: inc depth
-      elif lineText[position] == LinkOff:
-        dec depth
-        if depth <= 0:
-          let rest = lineText[position + 1 .. ^1]
-          let close = rest.find(']')
-          if rest.len > 2 and rest[0] == '[' and close > 1:
-            try: return parseInt(rest[1 ..< close])
-            except ValueError: discard
-          return 0
-      inc position
+    let endMark = lineText.linkEnd(position, depth)
+    if endMark >= 0: return lineText.numberAfter(endMark)
     inc line
     if line >= readWrapped.len or readWrapped[line].key.len > 0: return 0
     lineText = readWrapped[line].text
@@ -186,51 +215,62 @@ proc applyMark(depth: var StyleDepth, mark: char) =
   let (style, on) = markIndex(mark)
   depth[style] = if on: depth[style] + 1 else: max(0, depth[style] - 1)
 
+proc applyMarks(depth: var StyleDepth, text: string) =
+  for character in text:
+    if character in StyleMarks: depth.applyMark(character)
+
 proc visibleLen(text: string): int =
   result = text.runeLen
   for character in text:
     if character in StyleMarks: dec result
 
+type StyledWrap = object
+  lines: seq[string]   # the finished ones
+  line: string
+  width: int           # of `line`, its marks not counted
+  depth: StyleDepth    # at the end of what was added so far
+
+proc endLine(wrapped: var StyledWrap) =
+  ## The next line starts with the marks of the styles still open.
+  wrapped.lines.add wrapped.line
+  wrapped.line = ""
+  for style in 0 ..< wrapped.depth.len:
+    for _ in 1 .. wrapped.depth[style]: wrapped.line.add char(ord(BoldOn) + 2 * style)
+  wrapped.width = 0
+
+proc addCutWord(wrapped: var StyledWrap, word: string, cols: int) =
+  ## A word longer than a line: cut where the line is full.
+  if wrapped.width > 0: wrapped.endLine()
+  for rune in word.runes:
+    let piece = rune.toUTF8
+    wrapped.line.add piece
+    if piece.len == 1 and piece[0] in StyleMarks:
+      wrapped.depth.applyMark(piece[0])
+      continue
+    inc wrapped.width
+    if wrapped.width == cols: wrapped.endLine()
+
+proc addWord(wrapped: var StyledWrap, word: string, wordWidth, cols: int) =
+  if wordWidth > 0:   # else marks between spaces: they stick to the text around them
+    if wrapped.width > 0 and wrapped.width + 1 + wordWidth > cols: wrapped.endLine()
+    if wrapped.width > 0:
+      wrapped.line.add ' '
+      inc wrapped.width
+    wrapped.width += wordWidth
+  wrapped.line.add word
+  wrapped.depth.applyMarks(word)
+
 proc wrapStyled*(text: string, cols: int): seq[string] =
   ## wrap() for a paragraph with style marks: the marks take no column, and every line starts with the marks of the
   ## styles still open at its start (each line is drawn on its own).
   if not text.contains(StyleMarks): return wrap(text, cols)
-  var depth: StyleDepth   # at the end of what was added so far
-  var line = ""
-  var width = 0
-  template flush() =
-    result.add line
-    line = ""
-    for style in 0 ..< depth.len:
-      for _ in 1 .. depth[style]: line.add char(ord(BoldOn) + 2 * style)
-    width = 0
+  var wrapped: StyledWrap
   for word in text.splitWhitespace():
     let wordWidth = visibleLen(word)
-    if wordWidth == 0: line.add word                       # marks between spaces: they stick to the text around them
-    elif wordWidth > cols:                                  # longer than a line: cut it where the line is full
-      if width > 0: flush()
-      for rune in word.runes:
-        let piece = rune.toUTF8
-        line.add piece
-        if piece.len == 1 and piece[0] in StyleMarks: depth.applyMark(piece[0])
-        else:
-          inc width
-          if width == cols: flush()
-      continue
-    elif width == 0:
-      line.add word
-      width = wordWidth
-    elif width + 1 + wordWidth <= cols:
-      line.add ' '
-      line.add word
-      width += 1 + wordWidth
-    else:
-      flush()
-      line.add word
-      width = wordWidth
-    for character in word:
-      if character in StyleMarks: depth.applyMark(character)
-  if width > 0 or result.len == 0: result.add line
+    if wordWidth > cols: wrapped.addCutWord(word, cols)
+    else: wrapped.addWord(word, wordWidth, cols)
+  result = move wrapped.lines
+  if wrapped.width > 0 or result.len == 0: result.add wrapped.line
 
 proc lineCells*(line: RLine): string =
   ## A READ line as its cells show it: without style marks, a label padded to KeyCols.
@@ -328,58 +368,68 @@ proc pushPicture(url: string, cols: int) =
   for _ in 1 ..< int(ceil(height * scale / rh)): readWrapped.add RLine(color: colorText)   # the picture's room
   readWrapped.add RLine(color: colorText)
 
+proc pushLine(key, value: string, lineColor: Color, bold = false) =
+  readWrapped.add RLine(key: key, text: value, color: lineColor, bold: bold)
+
+proc pushHead(content: string, readView: ReadView, cols: int) =
+  ## Title, author, time and reading time, what is missing of the text; then a blank line.
+  for line in wrap(body.title, cols):
+    pushLine("", line, colorBright, true)
+    readWrapped[^1].isTitle = true
+  pushLine("", "", colorText)
+  let age = max(0'i64, nowUnix() - readRow.published)
+  # translators: BY (author), TIME and READ (reading time) are labels in a narrow column, at most 5 characters each
+  if body.author.len > 0: pushLine(tr("BY"), body.author, colorText)
+  let ago = if age < 60: tr("just now") else: tr("$1 ago", [ageStr(age)])   # ageStr says "now" below a minute
+  pushLine(tr("TIME"), fromUnix(readRow.published).local.format("yyyy-MM-dd HH:mm") & "  (" & ago & ")", ageHeat(age))
+  let words = plainText(content).splitWhitespace().len
+  pushLine(trx("READ", "reading time"), trn("$1 min  ·  $2 word", "$1 min  ·  $2 words", words, max(words div 220, 1), words), colorDim)
+  if loading: pushLine("", tr("loading full text ..."), colorHot)
+  elif wantsPage(body.text, readView) and full.len == 0 and body.url.len > 0:
+    pushLine("", tr("no full text found, feed text below (o opens the page)"), colorDimmer)
+  pushLine("", "", colorText)
+
+proc pushWrapped(paragraphText: string, cols, hang: int) =
+  let color = if paragraphText == Rule: colorDimmer else: colorText
+  var first = true
+  for line in wrapStyled(paragraphText, max(10, cols - hang)):   # continuation lines indented under the item's text
+    pushLine("", (if first: line else: spaces(hang) & line), color)
+    readWrapped[^1].joins = not first
+    first = false
+
+proc pushParagraph(paragraphText: string, cols: int, showPictures, afterItem: bool): bool =
+  ## One paragraph and the blank line after it; returns whether it is a list item, `afterItem`: the one before was.
+  if paragraphText.startsWith(ImageMarker):
+    if showPictures: pushPicture(paragraphText[ImageMarker.len .. ^1].strip(), cols)
+    return false
+  if paragraphText[0] == PreMark:   # code: its lines as they are, indented, cut at the pane's edge instead of wrapped
+    for line in paragraphText.split(PreMark)[1 .. ^1]: pushLine("", ("  " & line).fit(cols), colorWarn)
+    pushLine("", "", colorText)
+    return false
+  if paragraphText[0] == HeadingMark:
+    for line in wrapStyled(paragraphText[1 .. ^1], cols): pushLine("", line, colorBright, true)
+    pushLine("", "", colorText)
+    return false
+  let hang = listHang(paragraphText)
+  if hang > 0 and afterItem: readWrapped.setLen(readWrapped.len - 1)   # the items of a list without blank lines between
+  pushWrapped(paragraphText, cols, hang)
+  pushLine("", "", colorText)
+  hang > 0
+
 proc buildReadLines*(cols: int) =
   readWrapped.setLen 0
   markTo = markFrom   # the rows move: the mark goes
   lineMark = false
-  proc push(key, value: string, lineColor: Color, bold = false) = readWrapped.add RLine(key: key, text: value, color: lineColor, bold: bold)
   let readView = viewOf(readRow.feedId)
   let showPictures = case readView
                      of rvStory: true
                      of rvText: false
                      else: picturesOn(readRow.feedId)
-  for line in wrap(body.title, cols):
-    push("", line, colorBright, true)
-    readWrapped[^1].isTitle = true
-  push("", "", colorText)
-  let age = max(0'i64, nowUnix() - readRow.published)
-  # translators: BY (author), TIME and READ (reading time) are labels in a narrow column, at most 5 characters each
-  if body.author.len > 0: push(tr("BY"), body.author, colorText)
-  let ago = if age < 60: tr("just now") else: tr("$1 ago", [ageStr(age)])   # ageStr says "now" below a minute
-  push(tr("TIME"), fromUnix(readRow.published).local.format("yyyy-MM-dd HH:mm") & "  (" & ago & ")", ageHeat(age))
   let content = cutUtf8(readContent(), MaxReadBytes)
-  let words = plainText(content).splitWhitespace().len
-  push(trx("READ", "reading time"), trn("$1 min  ·  $2 word", "$1 min  ·  $2 words", words, max(words div 220, 1), words), colorDim)
-  if loading: push("", tr("loading full text ..."), colorHot)
-  elif wantsPage(body.text, readView) and full.len == 0 and body.url.len > 0:
-    push("", tr("no full text found, feed text below (o opens the page)"), colorDimmer)
-  push("", "", colorText)
+  pushHead(content, readView, cols)
   if showPictures and leadPicture.len > 0 and not textHasPicture(content, leadPicture): pushPicture(leadPicture, cols)
   var lastItem = false
   for paragraph in numberLinks(content).split('\n'):
     let paragraphText = paragraph.strip(leading = false)
     if paragraphText.strip().len == 0: continue
-    if paragraphText.startsWith(ImageMarker):
-      if showPictures: pushPicture(paragraphText[ImageMarker.len .. ^1].strip(), cols)
-      lastItem = false
-      continue
-    if paragraphText[0] == PreMark:   # code: its lines as they are, indented, cut at the pane's edge instead of wrapped
-      for line in paragraphText.split(PreMark)[1 .. ^1]: push("", ("  " & line).fit(cols), colorWarn)
-      push("", "", colorText)
-      lastItem = false
-      continue
-    if paragraphText[0] == HeadingMark:
-      for line in wrapStyled(paragraphText[1 .. ^1], cols): push("", line, colorBright, true)
-      push("", "", colorText)
-      lastItem = false
-      continue
-    let hang = listHang(paragraphText)
-    if hang > 0 and lastItem: readWrapped.setLen(readWrapped.len - 1)   # the items of a list without blank lines between
-    let color = if paragraphText == Rule: colorDimmer else: colorText
-    var first = true
-    for line in wrapStyled(paragraphText, max(10, cols - hang)):   # continuation lines indented under the item's text
-      push("", (if first: line else: spaces(hang) & line), color)
-      readWrapped[^1].joins = not first
-      first = false
-    push("", "", colorText)
-    lastItem = hang > 0
+    lastItem = pushParagraph(paragraphText, cols, showPictures, lastItem)

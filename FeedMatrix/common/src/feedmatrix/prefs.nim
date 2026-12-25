@@ -47,36 +47,53 @@ proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
   root.hasKey(key) and root[key].kind in kinds
 
+proc take(root: JsonNode, key: string, value: var bool) =
+  if root.isKind(key, {JBool}): value = root[key].getBool
+
+proc take(root: JsonNode, key: string, value: var int, allowed: Slice[int]) =
+  if root.isKind(key, {JInt, JFloat}): value = clamp(root[key].getInt, allowed.a, allowed.b)
+
+proc take(root: JsonNode, key: string, value: var string) =
+  if root.isKind(key, {JString}): value = root[key].getStr
+
+proc take(root: JsonNode, key: string, value: var string, choices: openArray[string]) =
+  if root.isKind(key, {JString}) and root[key].getStr in choices: value = root[key].getStr
+
+proc takeLists(root: JsonNode, prefs: var Prefs) =
+  if root.isKind("collapsed", {JArray}):
+    for n in root["collapsed"]:
+      if n.kind == JInt: prefs.collapsed.add n.getBiggestInt
+  if root.isKind("muted", {JArray}):
+    for n in root["muted"]:
+      if n.kind == JString and n.getStr.len > 0: prefs.muted.add n.getStr
+
 proc fromJson*(root: JsonNode): Prefs =
   ## Missing or wrongly typed keys give the defaults, the font size is clamped.
   result = defaultPrefs()
   if root.kind != JObject: return
   if root.isKind("font", {JString}) and root["font"].getStr.strip().len > 0: result.font = root["font"].getStr.strip()
-  if root.isKind("fontSize", {JInt, JFloat}): result.fontPt = clamp(root["fontSize"].getInt, FontSizes.a, FontSizes.b)
-  if root.isKind("readView", {JString}) and root["readView"].getStr in ReadViews: result.readView = root["readView"].getStr
-  if root.isKind("wrapHeadlines", {JBool}): result.wrapHeadlines = root["wrapHeadlines"].getBool
-  if root.isKind("layout", {JString}) and root["layout"].getStr in Densities: result.density = Densities.find(root["layout"].getStr)
-  if root.isKind("feedBars", {JBool}): result.feedBars = root["feedBars"].getBool
-  if root.isKind("rankFeeds", {JBool}): result.rankFeeds = root["rankFeeds"].getBool
-  if root.isKind("featuredCount", {JInt, JFloat}): result.featuredCount = clamp(root["featuredCount"].getInt, 0, 50)
-  if root.isKind("showErrors", {JBool}): result.showErrors = root["showErrors"].getBool
-  if root.isKind("markAboveRead", {JBool}): result.markAboveRead = root["markAboveRead"].getBool
-  if root.isKind("mouseMode", {JBool}): result.mouseMode = root["mouseMode"].getBool
-  if root.isKind("imagesAll", {JBool}): result.imagesAll = root["imagesAll"].getBool
-  if root.isKind("navCols", {JInt, JFloat}): result.navCols = clamp(root["navCols"].getInt, NavCols.a, NavCols.b)
-  if root.isKind("readPct", {JInt, JFloat}): result.readPct = clamp(root["readPct"].getInt, ReadPcts.a, ReadPcts.b)
-  if root.isKind("fetchWorkers", {JInt, JFloat}): result.fetchWorkers = clamp(root["fetchWorkers"].getInt, FetchWorkers.a, FetchWorkers.b)
-  if root.isKind("blindSearch", {JString}) and root["blindSearch"].getStr in BlindSearches: result.blindSearch = root["blindSearch"].getStr
-  if root.isKind("theme", {JString}) and (root["theme"].getStr in Themes or root["theme"].getStr == AutoTheme): result.theme = root["theme"].getStr
+  root.take("fontSize", result.fontPt, FontSizes)
+  root.take("readView", result.readView, ReadViews)
+  root.take("wrapHeadlines", result.wrapHeadlines)
+  var layout = Densities[result.density]
+  root.take("layout", layout, Densities)
+  result.density = Densities.find(layout)
+  root.take("feedBars", result.feedBars)
+  root.take("rankFeeds", result.rankFeeds)
+  root.take("featuredCount", result.featuredCount, 0 .. 50)
+  root.take("showErrors", result.showErrors)
+  root.take("markAboveRead", result.markAboveRead)
+  root.take("mouseMode", result.mouseMode)
+  root.take("imagesAll", result.imagesAll)
+  root.take("navCols", result.navCols, NavCols)
+  root.take("readPct", result.readPct, ReadPcts)
+  root.take("fetchWorkers", result.fetchWorkers, FetchWorkers)
+  root.take("blindSearch", result.blindSearch, BlindSearches)
+  root.take("theme", result.theme, @Themes & AutoTheme)
   if root.isKind("language", {JString}) and root["language"].getStr.len > 0: result.language = root["language"].getStr
-  if root.isKind("sort", {JString}): result.sort = root["sort"].getStr
-  if root.isKind("lastSource", {JString}): result.lastSource = root["lastSource"].getStr
-  if root.isKind("collapsed", {JArray}):
-    for n in root["collapsed"]:
-      if n.kind == JInt: result.collapsed.add n.getBiggestInt
-  if root.isKind("muted", {JArray}):
-    for n in root["muted"]:
-      if n.kind == JString and n.getStr.len > 0: result.muted.add n.getStr
+  root.take("sort", result.sort)
+  root.take("lastSource", result.lastSource)
+  root.takeLists(result)
   result.daemon.setting = case root{"feedDaemon"}.getStr
                           of "never": dsNever
                           of "remote": dsRemote

@@ -155,24 +155,31 @@ proc openSel*() =
 
 proc focusStep*(delta: int) = setFocus(Pane(clamp(ord(focus) + delta, 0, ord(maxPane()))))
 
+proc foldIdOf(row: NavRow): int64 =
+  ## The `collapsed` entry of the group the row heads or is listed in, 0 = none.
+  if row.kind == nkErrors or row.inErrors: ErrorsFoldId
+  elif row.kind == nkFeatured or row.inFeatured: FeaturedFoldId
+  elif row.kind == nkFolder: row.id
+  elif row.kind == nkFeed: row.folderId
+  else: 0
+
+proc toggleAllFolds() =
+  if collapsed.len > 0: collapsed.clear()
+  else:
+    for folder in folderList: collapsed.incl folder.id
+    collapsed.incl ErrorsFoldId
+    collapsed.incl FeaturedFoldId
+
 proc toggleFold*(all = false) =
   ## `z`: close / open the folder of the selected SOURCES row (a feed selects its folder first, so the selection stays
   ## visible); `Z`: close every folder, or open all when some are closed.
-  if all:
-    if collapsed.len > 0: collapsed.clear()
-    else:
-      for folder in folderList: collapsed.incl folder.id
-      collapsed.incl ErrorsFoldId
-      collapsed.incl FeaturedFoldId
+  if all: toggleAllFolds()
   else:
-    let row = nav[selectedNavIndex]
-    let id = if row.kind == nkErrors or row.inErrors: ErrorsFoldId elif row.kind == nkFeatured or row.inFeatured: FeaturedFoldId
-             elif row.kind == nkFolder: row.id elif row.kind == nkFeed: row.folderId else: 0'i64
+    let id = foldIdOf(nav[selectedNavIndex])
     if id == 0: return
     if id in collapsed: collapsed.excl id else: collapsed.incl id
     for rowIndex, navRow in nav:
-      if (navRow.kind == nkFolder and navRow.id == id) or (navRow.kind == nkErrors and id == ErrorsFoldId) or
-         (navRow.kind == nkFeatured and id == FeaturedFoldId): selectedNavIndex = rowIndex
+      if navRow.kind in {nkFolder, nkErrors, nkFeatured} and foldIdOf(navRow) == id: selectedNavIndex = rowIndex
   reloadCounts()
   ensureNavVisible()
   rebuildView(0)
@@ -252,7 +259,7 @@ proc moveChar*(key: char, count: int): bool =
   case key
   of 'j': moveSel(step)
   of 'k': moveSel(-step)
-  of 'g': gotoSel(if count > 0: count - 1 else: 0)
+  of 'g': gotoSel(step - 1)
   of 'G': gotoSel(if count > 0: count - 1 else: lastIndex())
   of 'h': focusStep(-1)
   of 'l': focusStep(1)
@@ -265,14 +272,26 @@ proc moveChar*(key: char, count: int): bool =
   else: return false
   true
 
-proc actionChar*(key: char, count = 0) =
-  ## Everything of normal mode that is not a move (`count` = typed count, 0 = none).
-  if key notin {'V', 'r', 's', 'x'}: storyMarkId = 0
+proc storyChar(key: char, count: int): bool =
+  ## The keys that act on headlines or on the text read; false: another key.
   case key
   of 'o':
     if count > 0: openLink(count) else: openSel()
   of 'r': toggleRead(count)
   of 'R': markFeedRead(count)
+  of 's': toggleStar(count)
+  of 'x': toggleLater(count)
+  of 'y':
+    if not (lineMark and copyMarked()): copyLink()
+  of 'V':
+    if focus == pStories: startStoryMark()
+    else: startLineMark()
+  else: return false
+  true
+
+proc listingChar(key: char): bool =
+  ## The keys that change what the panes list and show; false: another key.
+  case key
   of 'u':
     unreadOnly = not unreadOnly
     rebuildView()
@@ -282,14 +301,8 @@ proc actionChar*(key: char, count = 0) =
     hideEmpty = not hideEmpty
     reloadCounts()
     rebuildView()
-  of 's': toggleStar(count)
   of 'S': toggleStarredView()
-  of 'x': toggleLater(count)
   of 'X': toggleLaterView()
-  of '/': mode = mSearch
-  of ':':
-    mode = mCmd
-    commandText = ""
   of 'z': toggleFold()
   of 'Z': toggleFold(all = true)
   of 'p':
@@ -299,11 +312,18 @@ proc actionChar*(key: char, count = 0) =
   of 'T':
     if sortCol == scNone: statusMessage = tr("sort: time cannot be reversed (t picks another order)")
     else: sortBy(sortCol)   # the same column again reverses
-  of 'y':
-    if not (lineMark and copyMarked()): copyLink()
-  of 'V':
-    if focus == pStories: startStoryMark()
-    else: startLineMark()
+  else: return false
+  true
+
+proc actionChar*(key: char, count = 0) =
+  ## Everything of normal mode that is not a move (`count` = typed count, 0 = none).
+  if key notin {'V', 'r', 's', 'x'}: storyMarkId = 0
+  if storyChar(key, count) or listingChar(key): return
+  case key
+  of '/': mode = mSearch
+  of ':':
+    mode = mCmd
+    commandText = ""
   of '?': (helpAbout = false; showHelp = true)
   of ',': openSettings()
   of '+', '=': fontStep(1)
@@ -374,6 +394,39 @@ proc historyKey(dir: int) =
   target[] = if historyAt < history[].len: history[][historyAt] else: historyDraft
   if mode == mSearch: searchTyped()
 
+proc textChanged() =
+  if mode == mSearch: searchTyped()
+
+proc enterLine() =
+  ## Enter in the `:` or `/` line.
+  let was = mode
+  mode = mNormal
+  if was == mCmd:
+    let line = commandText
+    commandText = ""
+    historyAdd(cmdHistory, line)
+    runCmd(line)
+  else:
+    killTimer(SearchTimer)
+    historyAdd(searchHistory, query)
+    if query.runeLen > 0: rebuildView(0)
+    focus = pStories
+
+proc clipboardLine(): string =
+  ## The clipboard on one line.
+  for character in fromClipboard():
+    if character in {'\r', '\n', '\t'}: result.add ' '
+    elif character >= ' ': result.add character
+  result = result.strip()
+
+proc eraseChar(target: var string) =
+  ## Backspace; on an empty line it leaves the input.
+  if target.len == 0:
+    mode = mNormal
+    return
+  popUtf8(target)
+  textChanged()
+
 proc inputChar*(typedChar: int) =
   let target = if mode == mSearch: addr query else: addr commandText
   historyAt = -1
@@ -384,41 +437,21 @@ proc inputChar*(typedChar: int) =
       query = ""
       rebuildView()
     mode = mNormal
-  of 13:
-    let was = mode
-    mode = mNormal
-    if was == mCmd:
-      let line = commandText
-      commandText = ""
-      historyAdd(cmdHistory, line)
-      runCmd(line)
-    else:
-      killTimer(SearchTimer)
-      historyAdd(searchHistory, query)
-      if query.runeLen > 0: rebuildView(0)
-      focus = pStories
+  of 13: enterLine()
   of 9:   # Tab: a feed or folder name fitting several opens the picker to choose; else completes as far as they agree
     if mode == mCmd and not openNamePicker(commandText): commandText = complete(commandText, feedTitles, folderNames)
-  of 8:
-    if target[].len == 0: mode = mNormal
-    else:
-      popUtf8(target[])
-      if mode == mSearch: searchTyped()
+  of 8: eraseChar(target[])
   of 21, 23:   # Ctrl-U: the line, Ctrl-W: the last word
     let kept = target[].strip(leading = false)
     target[].setLen(if typedChar == 21: 0 else: kept.rfind(' ') + 1)
-    if mode == mSearch: searchTyped()
+    textChanged()
   of 22:   # Ctrl-V (Shift-Insert comes here too): the clipboard on one line
-    var text = ""
-    for character in fromClipboard():
-      if character in {'\r', '\n', '\t'}: text.add ' '
-      elif character >= ' ': text.add character
-    target[].add text.strip()
-    if mode == mSearch: searchTyped()
+    target[].add clipboardLine()
+    textChanged()
   else:
     if typedChar >= 32:
       pushUtf8(target[], typedChar)
-      if mode == mSearch: searchTyped()
+      textChanged()
   invalidate()
 
 proc escKey*() =
@@ -432,8 +465,8 @@ proc escKey*() =
     rebuildView()
   else: focus = pStories
 
-proc specialKey*(key: Key, repeatCount: int): bool =
-  ## Arrows, paging, Enter, Esc, Tab, F keys, Space / Shift-Space (`repeatCount`: the typed count, at least 1); false: not handled.
+proc moveKey(key: Key, repeatCount: int): bool =
+  ## Arrows up / down, paging, Home / End, Space / Shift-Space; false: another key.
   case key
   of kDown: moveSel(repeatCount)
   of kUp: moveSel(-repeatCount)
@@ -441,11 +474,30 @@ proc specialKey*(key: Key, repeatCount: int): bool =
   of kPageUp: moveSel(-pageRows())
   of kHome: gotoSel(0)
   of kEnd: gotoSel(lastIndex())
+  of kSpace:
+    if focus == pRead and readFirstVisibleLine >= readMax() and not lineMark: nextUnread(1)   # end of the text: on to the next unread story
+    else: moveSel(pageRows())
+  of kShiftSpace: moveSel(-pageRows())
+  else: return false
+  true
+
+proc paneKey(key: Key): bool =
+  ## The keys that move the focus to another pane; false: another key.
+  case key
+  of kTab: setFocus(if focus >= maxPane(): pSources else: succ(focus))
+  of kBackTab: setFocus(if focus == pSources: maxPane() else: pred(focus))
+  of kLeft: focusStep(-1)
+  of kRight: focusStep(1)
+  else: return false
+  true
+
+proc specialKey*(key: Key, repeatCount: int): bool =
+  ## Arrows, paging, Enter, Esc, Tab, F keys, Space / Shift-Space (`repeatCount`: the typed count, at least 1); false: not handled.
+  if moveKey(key, repeatCount) or paneKey(key): return true
+  case key
   of kEnter:
     if focus == pSources: focus = pStories else: openSel()
   of kEsc: escKey()
-  of kTab: setFocus(if focus >= maxPane(): pSources else: succ(focus))
-  of kBackTab: setFocus(if focus == pSources: maxPane() else: pred(focus))
   of kF1: (helpAbout = false; showHelp = true)
   of kF11: setMouseMode(not mouseMode)
   of kF9: setLayout((density + 1) mod Densities.len)
@@ -455,12 +507,6 @@ proc specialKey*(key: Key, repeatCount: int): bool =
   of kF5: refreshNow()
   of kDelete:
     if focus == pSources: deleteCmd()
-  of kLeft: focusStep(-1)
-  of kRight: focusStep(1)
-  of kSpace:
-    if focus == pRead and readFirstVisibleLine >= readMax() and not lineMark: nextUnread(1)   # end of the text: on to the next unread story
-    else: moveSel(pageRows())
-  of kShiftSpace: moveSel(-pageRows())
   else: return false
   true
 
@@ -486,33 +532,37 @@ proc ctrlLetter*(letter: char, count = 1): bool =
   else: return false
   true
 
+proc keyInPicker(key: Key): bool =
+  case key
+  of kLetter: return false   # j / k / q come as characters
+  of kEnter, kEsc:
+    if pickerFill.len > 0: return false   # as characters: else the Enter's character would run the filled-in command at once
+    if key == kEnter: pickerChoose() else: pickerClose()
+  of kDown: pickerMove(1)
+  of kUp: pickerMove(-1)
+  else: discard
+  invalidate()
+  true
+
+proc keyInUndoWindow(key: Key): bool =
+  case key
+  of kLetter: return false   # j / k / q come as characters
+  of kDown: undoMove(1)
+  of kUp: undoMove(-1)
+  of kEnter: undoChoose()
+  of kEsc: undoClose()
+  else: discard
+  invalidate()
+  true
+
 proc onKeyDown*(key: Key, letter: char): bool =
   ## Returns true when handled.
   if showHelp:
     showHelp = false
     invalidate()
     return true
-  if picker.len > 0:
-    case key
-    of kLetter: return false   # j / k / q come as characters
-    of kEnter, kEsc:
-      if pickerFill.len > 0: return false   # as characters: else the Enter's character would run the filled-in command at once
-      if key == kEnter: pickerChoose() else: pickerClose()
-    of kDown: pickerMove(1)
-    of kUp: pickerMove(-1)
-    else: discard
-    invalidate()
-    return true
-  if undoOpen:
-    case key
-    of kLetter: return false   # j / k / q come as characters
-    of kDown: undoMove(1)
-    of kUp: undoMove(-1)
-    of kEnter: undoChoose()
-    of kEsc: undoClose()
-    else: discard
-    invalidate()
-    return true
+  if picker.len > 0: return keyInPicker(key)
+  if undoOpen: return keyInUndoWindow(key)
   if mode != mNormal:
     if key notin {kUp, kDown}: return false
     historyKey(if key == kUp: -1 else: 1)

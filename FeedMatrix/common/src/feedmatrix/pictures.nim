@@ -64,17 +64,20 @@ proc collectPictures*() =
     else: askedPictures.excl done.url   # not needed any more: asked for again when it is
   if more: invalidate()
 
+proc dropBitmaps() =
+  ## A new render target: the old bitmaps cannot be drawn on it.
+  for bitmap in bitmaps.values: releaseBitmap(bitmap)
+  bitmaps.clear()
+  bitmapGeneration = gfxGeneration()
+  var uploaded: seq[string]   # their pixels went with the upload: loaded again (from the disk cache)
+  for picture, pixels in decoded:
+    if pixels.data.len == 0: uploaded.add picture
+  for picture in uploaded: forget(picture)
+  if uploaded.len > 0: invalidate()
+
 proc bitmapFor*(url: string): pointer =
   ## The picture's bitmap on the current render target; nil while it is not decoded.
-  if gfxGeneration() != bitmapGeneration:   # a new target: the old bitmaps cannot be drawn on it
-    for bitmap in bitmaps.values: releaseBitmap(bitmap)
-    bitmaps.clear()
-    bitmapGeneration = gfxGeneration()
-    var uploaded: seq[string]   # their pixels went with the upload: loaded again (from the disk cache)
-    for picture, pixels in decoded:
-      if pixels.data.len == 0: uploaded.add picture
-    for picture in uploaded: forget(picture)
-    if uploaded.len > 0: invalidate()
+  if gfxGeneration() != bitmapGeneration: dropBitmaps()
   result = bitmaps.getOrDefault(url)
   if result == nil and url in decoded and decoded[url].data.len > 0:
     result = gfxBitmap(addr decoded[url].data[0], decoded[url].width, decoded[url].height)
