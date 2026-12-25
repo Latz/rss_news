@@ -3,7 +3,7 @@
 ##   A  register / deliver / ack / subscribe / unsubscribe / refresh
 ##   B  restart without registering: the daemon keeps fetching, delivery waits for the app
 ##   C  restart with articles nobody acked: retention_days removes them
-import std/[json, os, times, tables, strutils]
+import std/[json, os, times, tables, strutils, sequtils]
 import winim/lean
 import winim/inc/shellapi
 import sqlite
@@ -151,6 +151,7 @@ try:
   # --- log: the daemon's own lines, then only the newer ones
   let logAll = call(pipe, %*{"action": "log", "app_id": "newsboard", "since": 0})
   check logAll{"ok"}.getBool() and logAll{"lines"}.len > 0, "log returns the daemon's lines"
+  check logAll{"lines"}.getElems().anyIt(("feed " & urlA & ": ok, 2 new") in it.getStr()), "log has a line per fetched feed"
   let logNext = call(pipe, %*{"action": "log", "app_id": "newsboard", "since": logAll{"last"}.getBiggestInt()})
   check logNext{"ok"}.getBool() and logNext{"lines"}.len < logAll{"lines"}.len, "log with since returns only newer lines"
   sleep(800)

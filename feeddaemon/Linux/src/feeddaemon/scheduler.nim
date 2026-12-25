@@ -130,17 +130,7 @@ proc fetchPhase(): bool =
     pruned = true
   let pruneMs = elapsedMs(phaseStart)
   for feedResult in completedResults:
-    var line = "feed " & feedResult.url & ": "
-    if not feedResult.ok:
-      line.add "FAILED: " & feedResult.error & " (http " & $feedResult.newState.lastStatus & ", errors in a row: " &
-               $(feedResult.newState.consecutiveErrorCount + feedResult.newState.consecutive404Count) & ")"
-      if feedResult.newState.disabled: line.add ", disabled after repeated 404"
-    elif feedResult.notModified: line.add "unchanged (304)"
-    else: line.add "ok, " & $stats.freshByUrl.getOrDefault(feedResult.url, 0) & " new"
-    if feedResult.ok:
-      let minutesUntilNextCheck = max(0, int((feedResult.newState.nextEligibleCheck - getTime()).inSeconds) div 60)
-      line.add ", next check in ~" & $minutesUntilNextCheck & " min (quiet polls: " & $feedResult.newState.consecutiveNoChangeCount & ")"
-    logLine(line, if feedResult.ok: lvInfo else: lvWarn)
+    logLine(feedLogLine(feedResult, stats.freshByUrl.getOrDefault(feedResult.url, 0)), if feedResult.ok: lvInfo else: lvWarn)
   var summaryMessage = "fetched " & $urls.len & " feed(s): " & $stats.feedsOk & " ok"
   if stats.feedsFailed > 0: summaryMessage.add ", " & $stats.feedsFailed & " failed (" & stats.firstError & ")"
   if completedResults.len < urls.len: summaryMessage.add ", " & $(urls.len - completedResults.len) & " skipped (backoff)"

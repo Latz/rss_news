@@ -9,7 +9,7 @@ const
   ServiceDisplay* = "Feed Daemon"
   ApiVersion* = 1             ## feeddaemon/API.md; bumped only for incompatible changes
   DaemonVersion* = "0.1.0"    ## keep in step with feeddaemon.nimble
-  MaxLogBytes = 512 * 1024
+  MaxLogBytes = 2 * 1024 * 1024
 
 var
   stopEvent*: HANDLE   ## manual-reset: set once, on service stop / Ctrl+C
@@ -44,7 +44,7 @@ proc logTail*(since: int64): tuple[lines: seq[string], last: int64] =
       for n in max(since, logSeq - LogRingSize) ..< logSeq: result.lines.add logRing[n mod LogRingSize]
 
 proc logLine*(msg: string) =
-  ## Best-effort append to feeddaemon.log (rotated to .old past 512 KB). Never raises. The file stays
+  ## Best-effort append to feeddaemon.log (rotated to .old past 2 MB). Never raises. The file stays
   ## open between lines; lines from different threads do not interleave.
   let line = now().format("yyyy-MM-dd HH:mm:ss") & "  " & msg
   if consoleMode: echo line

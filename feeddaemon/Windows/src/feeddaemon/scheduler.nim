@@ -93,6 +93,7 @@ proc batchHandler(cycle: Cycle): BatchProc =
     cycle.ingestMs += int64(uint64(GetTickCount64()) - ingestStartTick)
     cycle.handled += batch.len
     cycle.stats.merge batchStats
+    for feedResult in batch: logLine(feedLogLine(feedResult, batchStats.freshByUrl.getOrDefault(feedResult.url, 0)))
     if batchStats.fresh > 0: scheduleDeliver()
     let nowTick = uint64(GetTickCount64())
     if nowTick - cycle.lastDeliverTick >= MidCycleDeliverMs:
@@ -158,6 +159,7 @@ proc fetchPhase(): bool =
   let stats = cycle.stats
   var msg = "fetched " & $urls.len & " feed(s): " & $stats.feedsOk & " ok"
   if stats.feedsFailed > 0: msg.add ", " & $stats.feedsFailed & " failed (" & stats.firstError & ")"
+  if complete and cycle.handled < urls.len: msg.add ", " & $(urls.len - cycle.handled) & " skipped (backoff)"
   logLine(msg & ", " & $stats.fresh & " new article(s); ms: load " & $loadMs & ", fetch " & $fetchMs &
           ", ingest " & $cycle.ingestMs)
   true

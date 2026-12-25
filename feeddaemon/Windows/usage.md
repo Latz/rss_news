@@ -177,7 +177,7 @@ feeddaemon.exe install     # in einer Administrator-Eingabeaufforderung
 sc start FeedDaemon
 ```
 
-Log: `%ProgramData%\FeedDaemon\feeddaemon.log` (rotiert bei 512 KB). `FEEDDAEMON_PIPE` und `FEEDDAEMON_DATA` ersetzen
+Log: `%ProgramData%\FeedDaemon\feeddaemon.log` (rotiert bei 2 MB). `FEEDDAEMON_PIPE` und `FEEDDAEMON_DATA` ersetzen
 Pipe-Namen und Datenordner; damit läuft `feeddaemon.exe run` neben dem installierten Dienst, und `nimble test` bleibt
 von ihm getrennt.
 

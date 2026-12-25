@@ -290,7 +290,7 @@ Gibt den Pfad des erzeugten Zertifikats und dessen SHA-256-Fingerprint aus.
   - `store.db` / `store.db-wal`: Die zentrale SQLite-Datenbank aller Feeds und Artikel.
   - `registry.json`: Registrierte Anwendungen, deren Standardintervalle und Benutzer-SIDs.
   - `feedstate.json`: Zwischengespeicherte HTTP-Zustände (ETags, `Last-Modified`, Backoff-Zeiten).
-  - `feeddaemon.log`: Protokolldatei des Dienstes (rotiert automatisch bei 512 KB).
+  - `feeddaemon.log`: Protokolldatei des Dienstes (rotiert automatisch bei 2 MB).
   - `config.json`: Optionale Konfigurationsdatei.
 * **Einstellungen der Steuerungs-GUI:** `%APPDATA%\FeedDaemon\feeddaemonctl.json` (gespeicherte Remote-Daemons, Sortierungen).
 * **Named Pipe:** `\\.\pipe\FeedDaemonPipe`

@@ -269,6 +269,19 @@ proc merge*(total: var FetchStats, batchStats: FetchStats) =
   if total.firstError.len == 0: total.firstError = batchStats.firstError
   for url, newCount in batchStats.freshByUrl: total.freshByUrl[url] = total.freshByUrl.getOrDefault(url, 0) + newCount
 
+proc feedLogLine*(feedResult: FeedResult, newCount: int): string =
+  ## The log line of one fetched feed. "feed <url>: ..." is what the apps' log windows filter on.
+  let state = feedResult.newState
+  result = "feed " & feedResult.url & ": "
+  if not feedResult.ok:
+    result.add "FAILED: " & feedResult.error & " (http " & $state.lastStatus & ", errors in a row: " &
+               $(state.consecutiveErrorCount + state.consecutive404Count) & ")"
+    if state.disabled: result.add ", disabled after repeated 404"
+    return
+  let minutesUntilNextCheck = max(0, int((state.nextEligibleCheck - getTime()).inSeconds) div 60)
+  result.add (if feedResult.notModified: "unchanged (304)" else: "ok, " & $newCount & " new") &
+             ", next check in ~" & $minutesUntilNextCheck & " min (quiet polls: " & $state.consecutiveNoChangeCount & ")"
+
 proc storeMarkDelivered*(appId: string, id: int64) =
   withStore(db):
     discard db.run("UPDATE cursors SET delivered_id=MAX(delivered_id,?2) WHERE app_id=?1", sqlArg(appId), sqlArg(id))
