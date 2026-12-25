@@ -167,6 +167,15 @@ proc storyRowBack*(x, y, width, rowHeight: float32, storyIndex, visibleRow: int,
     fillRect(x, y, width, rowHeight, colorStripe)
   if storyIndex != selectedStoryIndex: hline(x + cw, y + rowHeight - 1, width - cw * 2, colorLine)   # thin divider between headlines
 
+proc headline(x, y: float32, title: string, room: int, color: Color, bold: bool) =
+  ## One line, or two with wrapHeadlines.
+  if not wrapHeadlines:
+    text(x, y, title.fit(room), color, bold)
+    return
+  let lines = wrap(title, room)
+  text(x, y, (if lines.len > 0: lines[0] else: ""), color, bold)
+  if lines.len > 1: text(x, y + rh, lines[1 .. ^1].join(" ").fit(room), color, bold)
+
 proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, room: int, now: int64) =
   ## Star, age, source and headline (one or two lines) of a story.
   let age = max(0'i64, now - story.published)
@@ -180,13 +189,7 @@ proc storyRow*(x, y: float32, story: StoryRow, lit, withSource: bool, titleX, ro
     text(x + cw * 8, y, story.feedTitle.fit(11), if story.read: lerp(sourceColor, colorDim, 0.6) else: sourceColor)
   let textColor = if lit: colorBright elif story.read: colorDim else: colorBright
   let bold = not story.read or lit
-  let textX = x + cw * titleX.float32
-  if wrapHeadlines:
-    let lines = wrap(story.title, room)
-    text(textX, y, (if lines.len > 0: lines[0] else: ""), textColor, bold)
-    if lines.len > 1: text(textX, y + rh, lines[1 .. ^1].join(" ").fit(room), textColor, bold)
-  else:
-    text(textX, y, story.title.fit(room), textColor, bold)
+  headline(x + cw * titleX.float32, y, story.title, room, textColor, bold)
 
 proc drawStories*(x, panelTop, width, height: float32) =
   fillRect(x, panelTop, width, height, colorBackground)
@@ -217,6 +220,22 @@ proc drawStories*(x, panelTop, width, height: float32) =
   # always shown; total = len + rows lets the last headline scroll out over the top edge
   scrollbar(x + width, layoutListY, layoutListHeight, layoutListRows, view.len + max(1, layoutListRows), firstVisibleStoryIndex, always = true)
 
+proc markBar(x, y: float32, lineIndex: int) =
+  ## The background of the marked part of a READ line.
+  let (markStart, markEnd) = (min(markFrom, markTo), max(markFrom, markTo))
+  let line = readWrapped[lineIndex]
+  if markStart == markEnd or lineIndex notin markStart.row .. markEnd.row or line.picture.len > 0: return
+  let fromCol = if lineIndex == markStart.row: markStart.col else: 0
+  let toCol = if lineIndex == markEnd.row: markEnd.col else: lineCells(line).runeLen
+  if toCol > fromCol: fillRect(x + cw * float32(fromCol), y, cw * float32(toCol - fromCol), rh, colorSelected)
+
+proc readLine(x, y: float32, cols: int, line: RLine) =
+  if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), x, y, line.pictureW, line.pictureH)
+  elif line.key.len > 0:
+    text(x, y, line.key, colorDimmer, true)
+    text(x + cw * KeyCols, y, line.text.fit(cols - KeyCols), line.color, line.bold)
+  else: styledText(x, y, line.text, line.color, line.bold)
+
 proc drawRead*(x, panelTop, width, height: float32) =
   fillRect(x, panelTop, width, height, colorPanel)
   panelTitle(x, panelTop, width, trx("READ", "pane"), focus == pRead)
@@ -241,18 +260,9 @@ proc drawRead*(x, panelTop, width, height: float32) =
     let line = readWrapped[lineIndex]
     if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), textX, firstY + rh * float32(lineIndex - readFirstVisibleLine), line.pictureW, line.pictureH)
   var y = firstY
-  let (markStart, markEnd) = (min(markFrom, markTo), max(markFrom, markTo))
   for lineIndex in readFirstVisibleLine ..< min(readWrapped.len, readFirstVisibleLine + layoutReadRows):
-    let line = readWrapped[lineIndex]
-    if lineIndex in markStart.row .. markEnd.row and markStart != markEnd and line.picture.len == 0:
-      let fromCol = if lineIndex == markStart.row: markStart.col else: 0
-      let toCol = if lineIndex == markEnd.row: markEnd.col else: lineCells(line).runeLen
-      if toCol > fromCol: fillRect(textX + cw * float32(fromCol), y, cw * float32(toCol - fromCol), rh, colorSelected)
-    if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), textX, y, line.pictureW, line.pictureH)
-    elif line.key.len > 0:
-      text(textX, y, line.key, colorDimmer, true)
-      text(textX + cw * KeyCols, y, line.text.fit(cols - KeyCols), line.color, line.bold)
-    else: styledText(textX, y, line.text, line.color, line.bold)
+    markBar(textX, y, lineIndex)
+    readLine(textX, y, cols, readWrapped[lineIndex])
     y += rh
   scrollbar(x + width, panelTop + rh * 1.5, layoutReadRows.float32 * rh, layoutReadRows, readWrapped.len, readFirstVisibleLine, wide = true)   # only when the text does not fit
 
@@ -329,6 +339,17 @@ proc menuBox*(width, height: float32): tuple[x, y, w, h: float32, cols: int] =
   result.x = max(2'f32, min(pickerMenuX + cw, width - result.w - 2))
   result.y = max(2'f32, min(pickerMenuY, height - result.h - 2))
 
+proc pickerTitle(): string =
+  if pickerMenu.len > 0: pickerSite
+  elif pickerFill.len > 0: tr("WHICH ONE: $1", [pickerSite])
+  elif pickerGo: tr("STALE: $1", [pickerSite])
+  else: tr("FEEDS ON $1", [pickerSite])
+
+proc pickerHint(): string =
+  if pickerFill.len > 0: tr("j/k choose   Enter or click take   Esc back")
+  elif pickerGo: tr("j/k choose   Enter or click go there   Esc cancel")
+  else: tr("j/k choose   Enter or click add   Esc cancel")
+
 proc drawPicker*(width, height: float32) =
   ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
   ## Also the name choice of Tab, :stale and a feed's right-click menu.
@@ -343,7 +364,7 @@ proc drawPicker*(width, height: float32) =
   fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
   fillRect(x, y, boxWidth, boxHeight, colorBar)
   let naming = pickerFill.len > 0   # Tab: which of the names fitting the typed one
-  text(x + cw, y, (if pickerMenu.len > 0: pickerSite elif naming: tr("WHICH ONE: $1", [pickerSite]) elif pickerGo: tr("STALE: $1", [pickerSite]) else: tr("FEEDS ON $1", [pickerSite])).fit(cols - 2), colorAccent, true)
+  text(x + cw, y, pickerTitle().fit(cols - 2), colorAccent, true)
   (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (x, y + rh * 1.5, boxWidth, top, rows)
   for visibleRow in 0 ..< rows:
     let pickerIndex = top + visibleRow
@@ -361,7 +382,7 @@ proc drawPicker*(width, height: float32) =
     text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
     text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
   if pickerMenu.len > 0: return   # no key hint: it would set the menu's width
-  text(x + cw, y + rh * (float32(rows) + 2.5), if naming: tr("j/k choose   Enter or click take   Esc back") elif pickerGo: tr("j/k choose   Enter or click go there   Esc cancel") else: tr("j/k choose   Enter or click add   Esc cancel"), colorDim)
+  text(x + cw, y + rh * (float32(rows) + 2.5), pickerHint(), colorDim)
 
 proc drawUndo*(width, height: float32) =
   ## Ctrl-z: the last changes, newest first; Enter takes the chosen one back (only that one).
@@ -406,6 +427,62 @@ proc linkLine(x, y: float32, room, linkNumber: int, before, after: string) =
   text(urlX + cw * float32(head.runeLen), y, shown[head.len .. ^1], colorDim)
   text(urlX + cw * float32(shown.runeLen), y, after, colorDimmer)
 
+proc commandHints(x, y: float32) =
+  ## Behind the typed command, dimmed: how it goes on and which others fit.
+  let rest = suggestion(commandText, feedTitles, folderNames)
+  let found = matches(commandText, feedTitles, folderNames)
+  var others = ""
+  if found.len > 1: others = "     " & found[0 ..< min(found.len, 12)].join("  |  ")
+  if found.len > 12: others.add "  +" & $(found.len - 12)
+  if choices(commandText, feedTitles, folderNames).names.len > 1: others.add "     " & tr("Tab: choose")
+  if rest.len + others.len > 0: text(x, y, rest & others, lerp(colorBright, colorBackground, 0.45))
+
+proc ageStatusMessage() =
+  ## A new message is shown MessageSecs, then the line is free again; the delete question stays.
+  if statusMessage != statusSeen:
+    statusSeen = statusMessage
+    statusAt = epochTime()
+    if statusMessage.len > 0: setTimer(MessageTimer, int(MessageSecs * 1000) + 50)
+  if statusMessage.len > 0 and deleting.kind == nkAll and epochTime() - statusAt >= MessageSecs:
+    statusMessage = ""   # cleared, so the same message once more counts as new
+    statusSeen = ""
+
+proc seekText(): string =
+  let (done, total) = seekProgress()
+  let pct = min(99, done * 100 div max(1, total))   # 100 % only once the result is in
+  Spinner[int(epochTime() * 10) mod Spinner.len] & " " & tr("looking for feeds on $1  $2 %", [seekSite, $pct])
+
+proc visualText(): string =
+  ## What `V` has marked: headlines or lines of READ.
+  if storyMarkId != 0:
+    let count = markedStories().len
+    return trn("VISUAL: $1 story   j/k extend   r read   s star   x later   Esc ends", "VISUAL: $1 stories   j/k extend   r read   s star   x later   Esc ends", count, count)
+  let marked = markedText()
+  tr("LINES: $1 words, $2 characters   j/k extend   y copies   Esc ends", [$marked.splitWhitespace.len, $marked.runeLen])
+
+proc idleText(): (string, Color) =
+  ## Nothing to report: what is under the mouse or marked, else the most used keys.
+  if hoverText.len > 0: return (hoverText, colorText)
+  if markFrom != markTo:
+    let marked = markedText()
+    return (tr("marked: $1 words, $2 characters   Ctrl-c copies", [$marked.splitWhitespace.len, $marked.runeLen]), colorText)
+  if mouseMode: return (tr("click a headline to read it, double click opens it   right click a feed: menu   F11 / click the chip: keyboard mode"), colorDimmer)
+  (tr("? help   j/k move   Enter open   / search   : command   F5 refresh   , settings   F11 mouse mode"), colorDimmer)
+
+proc normalStatus(x, y: float32, room: int) =
+  ## The status line of normal mode: the first of these that applies.
+  let hovering = hoverLink in 1 .. shownLinks.len or hoverText.len > 0
+  if seekBusy(): text(x, y, seekText().fit(room), colorWarn, true)
+  elif deleting.kind != nkAll: text(x, y, statusMessage.fit(room), colorHot, true)   # the delete question stays
+  elif focus == pRead and pending.count in 1 .. shownLinks.len and shownLinks[pending.count - 1].len > 0:   # "3" typed: where 3o goes
+    linkLine(x, y, room, pending.count, tr("link $1: ", [$pending.count]), tr("   o opens"))
+  elif storyMarkId != 0 or lineMark: text(x, y, visualText().fit(room), colorText)
+  elif statusMessage.len > 0 and not (hovering and hoverAt > statusAt): text(x, y, statusMessage.fit(room), colorText)
+  elif hoverLink in 1 .. shownLinks.len: linkLine(x, y, room, hoverLink, "", "   " & $hoverLink & "o")
+  else:
+    let (line, color) = idleText()
+    text(x, y, line.fit(room), color)
+
 proc drawStatus*(y, width: float32) =
   fillRect(0, y, width, rh, colorBar)
   hline(0, y, width, colorLine)
@@ -423,47 +500,13 @@ proc drawStatus*(y, width: float32) =
     fillRect(x + cw * float32(query.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mCmd:
     text(x, y, ":" & commandText, colorBright)
-    let rest = suggestion(commandText, feedTitles, folderNames)
-    let found = matches(commandText, feedTitles, folderNames)
-    let choosing = choices(commandText, feedTitles, folderNames).names.len > 1
-    let others = (if found.len > 1: "     " & found[0 ..< min(found.len, 12)].join("  |  ") & (if found.len > 12: "  +" & $(found.len - 12) else: "") else: "") &
-                 (if choosing: "     " & tr("Tab: choose") else: "")
-    if rest.len + others.len > 0: text(x + cw * float32(commandText.runeLen + 1), y, rest & others, lerp(colorBright, colorBackground, 0.45))
+    commandHints(x + cw * float32(commandText.runeLen + 1), y)
     fillRect(x + cw * float32(commandText.runeLen + 1), y + 3, cw * 0.6, rh - 6, colorBright)
   of mNormal:
-    let room = max(10, int((width - x) / cw) - 8)
-    if statusMessage != statusSeen:   # a new message: shown MessageSecs, then the line is free again
-      statusSeen = statusMessage
-      statusAt = epochTime()
-      if statusMessage.len > 0: setTimer(MessageTimer, int(MessageSecs * 1000) + 50)
-    if statusMessage.len > 0 and deleting.kind == nkAll and epochTime() - statusAt >= MessageSecs:
-      statusMessage = ""   # cleared, so the same message once more counts as new
-      statusSeen = ""
-    let hovering = hoverLink in 1 .. shownLinks.len or hoverText.len > 0
-    if seekBusy():
-      let (done, total) = seekProgress()
-      let pct = min(99, done * 100 div max(1, total))   # 100 % only once the result is in
-      let line = Spinner[int(epochTime() * 10) mod Spinner.len] & " " & tr("looking for feeds on $1  $2 %", [seekSite, $pct])
-      text(x, y, line.fit(room), colorWarn, true)
-    elif deleting.kind != nkAll: text(x, y, statusMessage.fit(room), colorHot, true)   # the delete question stays
-    elif focus == pRead and pending.count in 1 .. shownLinks.len and shownLinks[pending.count - 1].len > 0:   # "3" typed: where 3o goes
-      linkLine(x, y, room, pending.count, tr("link $1: ", [$pending.count]), tr("   o opens"))
-    elif storyMarkId != 0:
-      text(x, y, trn("VISUAL: $1 story   j/k extend   r read   s star   x later   Esc ends", "VISUAL: $1 stories   j/k extend   r read   s star   x later   Esc ends",
-                    markedStories().len, markedStories().len).fit(room), colorText)
-    elif lineMark:
-      let marked = markedText()
-      text(x, y, tr("LINES: $1 words, $2 characters   j/k extend   y copies   Esc ends", [$marked.splitWhitespace.len, $marked.runeLen]).fit(room), colorText)
-    elif statusMessage.len > 0 and not (hovering and hoverAt > statusAt): text(x, y, statusMessage.fit(room), colorText)
-    elif hoverLink in 1 .. shownLinks.len: linkLine(x, y, room, hoverLink, "", "   " & $hoverLink & "o")
-    elif hoverText.len > 0: text(x, y, hoverText.fit(room), colorText)
-    elif markFrom != markTo:
-      let marked = markedText()
-      text(x, y, tr("marked: $1 words, $2 characters   Ctrl-c copies", [$marked.splitWhitespace.len, $marked.runeLen]).fit(room), colorText)
-    elif mouseMode: text(x, y, tr("click a headline to read it, double click opens it   right click a feed: menu   F11 / click the chip: keyboard mode").fit(room), colorDimmer)
-    else: text(x, y, tr("? help   j/k move   Enter open   / search   : command   F5 refresh   , settings   F11 mouse mode").fit(room), colorDimmer)
-    if pending.count > 0 or pending.gTyped:
-      textR(width - cw, y, (if pending.count > 0: $pending.count else: "") & (if pending.gTyped: "g" else: ""), colorWarn, true)
+    ageStatusMessage()
+    normalStatus(x, y, max(10, int((width - x) / cw) - 8))
+    let typed = (if pending.count > 0: $pending.count else: "") & (if pending.gTyped: "g" else: "")
+    if typed.len > 0: textR(width - cw, y, typed, colorWarn, true)
 
 # mouse mode, like the toolbars of other Windows readers: program-wide actions above, below each pane its own
 proc topButtons(): seq[(string, char)] =
@@ -543,9 +586,27 @@ proc layoutPanes*(width: float32) =
   layoutReadX = width - readWidth
   layoutTopY = chromeHeight() + barHeight()
 
+proc buttonBars(width, panelBottom: float32) =
+  ## Mouse mode: the bar on top and the one below each pane.
+  let navWidth = layoutNavWidth
+  let readWidth = width - layoutReadX
+  buttonBar(0, chromeHeight(), width, topButtons(), tr("Keyboard mode"), ModeKey)
+  # a hidden pane's buttons move under STORIES
+  var storyItems = storyButtons()
+  if navWidth == 0: storyItems = sourceButtons() & storyItems
+  if readWidth == 0: storyItems.add readButtons()
+  if navWidth > 0: buttonBar(0, panelBottom, navWidth, sourceButtons())
+  buttonBar(navWidth, panelBottom, layoutStoriesWidth, storyItems)
+  if readWidth > 0: buttonBar(layoutReadX, panelBottom, readWidth, readButtons())
+  hline(0, panelBottom, width, colorLine)
+
+proc drawOverlay(width, height: float32) =
+  if showHelp: drawHelp(width, height)
+  elif picker.len > 0: drawPicker(width, height)
+  elif undoOpen: drawUndo(width, height)
+
 proc render*() =
-  if not gfxHasTarget():
-    if not gfxEnsureTarget(): return
+  if not gfxHasTarget() and not gfxEnsureTarget(): return
   let (width, height) = clientSize()
   gfxBegin()
   clear(colorBackground)
@@ -557,16 +618,7 @@ proc render*() =
   buttons.setLen(0)
   let navWidth = layoutNavWidth
   let readWidth = width - layoutReadX
-  if barHeight() > 0:
-    buttonBar(0, chromeHeight(), width, topButtons(), tr("Keyboard mode"), ModeKey)
-    # a hidden pane's buttons move under STORIES
-    var storyItems = storyButtons()
-    if navWidth == 0: storyItems = sourceButtons() & storyItems
-    if readWidth == 0: storyItems.add readButtons()
-    if navWidth > 0: buttonBar(0, panelBottom, navWidth, sourceButtons())
-    buttonBar(navWidth, panelBottom, layoutStoriesWidth, storyItems)
-    if readWidth > 0: buttonBar(layoutReadX, panelBottom, readWidth, readButtons())
-    hline(0, panelBottom, width, colorLine)
+  if barHeight() > 0: buttonBars(width, panelBottom)
   if navWidth > 0:
     drawNav(0, panelTop, navWidth, panelBottom - panelTop)
     vline(navWidth - 1, panelTop, panelBottom - panelTop, colorLine)
@@ -579,9 +631,7 @@ proc render*() =
     layoutReadRows = 0
     if focus == pRead: focus = pStories
   if chromeHeight() > 0 or mode != mNormal: drawStatus(height - rh, width)
-  if showHelp: drawHelp(width, height)
-  elif picker.len > 0: drawPicker(width, height)
-  elif undoOpen: drawUndo(width, height)
+  drawOverlay(width, height)
   if not gfxEnd():
     gfxDropTarget()
     invalidate()
