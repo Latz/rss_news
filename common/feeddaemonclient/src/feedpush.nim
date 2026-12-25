@@ -43,6 +43,29 @@ else:
     if WinHttpQueryHeaders(request, WINHTTP_QUERY_STATUS_CODE or WINHTTP_QUERY_FLAG_NUMBER, LPCWSTR(nil),
                            addr code, addr size, nil) != 0: result = int(code)
 
+  proc sendStreamRequest(request: HINTERNET, token: string): bool =
+    ## Sends the request and waits for the response headers.
+    # raises on CR/LF in the token (header injection); identity: the stream is read as it arrives
+    let headers = newWideCString(buildHeaderBlock(@["Authorization: Bearer " & token,
+                                                    "Accept: text/event-stream"], compressed = false))
+    var sent = WinHttpSendRequest(request, headers, DWORD(-1), nil, 0, 0, DWORD_PTR(0)) != 0
+    if not sent and GetLastError() == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED:   # a daemon that asks for a client cert
+      discard WinHttpSetOption(request, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, nil, DWORD(0))
+      sent = WinHttpSendRequest(request, headers, DWORD(-1), nil, 0, 0, DWORD_PTR(0)) != 0
+    sent and WinHttpReceiveResponse(request, nil) != 0
+
+  proc readEvents(s: ptr PushShared, request: HINTERNET, afterId: var int64) =
+    ## Signals `event` for each announcement until the stream ends.
+    var pending = ""
+    while not s.stop.load:
+      var available: DWORD = 0
+      if WinHttpQueryDataAvailable(request, addr available) == 0 or available == 0: break   # closed, timed out, cancelled
+      var chunk = newString(int(available))
+      var got: DWORD = 0
+      if WinHttpReadData(request, addr chunk[0], available, addr got) == 0 or got == 0: break
+      chunk.setLen(int(got))
+      if scanEvents(pending, chunk, afterId): discard SetEvent(s.event)
+
   proc streamOnce(s: ptr PushShared, session: HINTERNET, args: PushArgs, afterId: var int64): bool =
     ## One `GET /events` until it ends; true if the daemon accepted it (200).
     let target = parseUri(normalizeDaemonUrl(args.url))
@@ -69,26 +92,11 @@ else:
     if args.insecure and tls:
       var flags = IgnoreCertErrors
       discard WinHttpSetOption(request, WINHTTP_OPTION_SECURITY_FLAGS, addr flags, DWORD(sizeof(flags)))
-    # raises on CR/LF in the token (header injection); identity: the stream is read as it arrives
-    let headers = newWideCString(buildHeaderBlock(@["Authorization: Bearer " & args.token,
-                                                    "Accept: text/event-stream"], compressed = false))
-    var sent = WinHttpSendRequest(request, headers, DWORD(-1), nil, 0, 0, DWORD_PTR(0)) != 0
-    if not sent and GetLastError() == ERROR_WINHTTP_CLIENT_AUTH_CERT_NEEDED:   # a daemon that asks for a client cert
-      discard WinHttpSetOption(request, WINHTTP_OPTION_CLIENT_CERT_CONTEXT, nil, DWORD(0))
-      sent = WinHttpSendRequest(request, headers, DWORD(-1), nil, 0, 0, DWORD_PTR(0)) != 0
-    if not sent or WinHttpReceiveResponse(request, nil) == 0: return
+    if not sendStreamRequest(request, args.token): return
     if request.statusCode != 200: return    # 401, 404 of an older daemon, ...: try again later
     result = true
     s.connected.store(true)
-    var pending = ""
-    while not s.stop.load:
-      var available: DWORD = 0
-      if WinHttpQueryDataAvailable(request, addr available) == 0 or available == 0: break   # closed, timed out, cancelled
-      var chunk = newString(int(available))
-      var got: DWORD = 0
-      if WinHttpReadData(request, addr chunk[0], available, addr got) == 0 or got == 0: break
-      chunk.setLen(int(got))
-      if scanEvents(pending, chunk, afterId): discard SetEvent(s.event)
+    s.readEvents(request, afterId)
 
   proc pushMain(args: PushArgs) {.thread.} =
     {.cast(gcsafe).}:

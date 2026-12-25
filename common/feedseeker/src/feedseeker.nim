@@ -61,6 +61,22 @@ type
     userAgent, proxy: string
     progress: ptr SeekProgress   ## nil = not counted
 
+proc record(pool: ptr Pool, index: int, outcome: ProbeResult) =
+  ## Keeps one result and decides whether the search goes on. Call with the lock held.
+  pool.results.add (index, outcome)
+  if outcome.challenged:
+    inc pool.challengeRun
+    inc pool.challenges
+    if pool.challengeRun >= ChallengeAbortRun: pool.stop = true
+  else:
+    pool.challengeRun = 0
+  if outcome.isFeed:
+    inc pool.feedsFound
+    if outcome.kind == "rss": pool.rssFound = true
+    if outcome.kind == "atom": pool.atomFound = true
+    if pool.feedsWanted > 0 and pool.feedsFound >= pool.feedsWanted: pool.stop = true
+    if pool.rssAndAtomStop and pool.rssFound and pool.atomFound: pool.stop = true
+
 proc worker(pool: ptr Pool) {.thread.} =
   var session: HttpSession = nil
   try: session = openSession(pool.userAgent, pool.proxy)
@@ -74,20 +90,7 @@ proc worker(pool: ptr Pool) {.thread.} =
     if index < 0: break
     let outcome = if session == nil: ProbeResult(error: "no HTTP session") else: probe(session, pool.urls[index], pool.timeoutMs)
     if pool.progress != nil: atomicInc pool.progress.done
-    withLock pool.lock:
-      pool.results.add (index, outcome)
-      if outcome.challenged:
-        inc pool.challengeRun
-        inc pool.challenges
-        if pool.challengeRun >= ChallengeAbortRun: pool.stop = true
-      else:
-        pool.challengeRun = 0
-      if outcome.isFeed:
-        inc pool.feedsFound
-        if outcome.kind == "rss": pool.rssFound = true
-        if outcome.kind == "atom": pool.atomFound = true
-        if pool.feedsWanted > 0 and pool.feedsFound >= pool.feedsWanted: pool.stop = true
-        if pool.rssAndAtomStop and pool.rssFound and pool.atomFound: pool.stop = true
+    withLock pool.lock: pool.record(index, outcome)
   if session != nil: closeSession(session)
 
 proc probeAll(urls: seq[string], opts: SeekOptions, feedsWanted: int, blindRules: bool, progress: ptr SeekProgress):
@@ -114,38 +117,49 @@ proc identity(url: string): string =
   if result.startsWith("http://"): result = "https://" & result[7 .. ^1]
   while result.endsWith("/"): result.setLen(result.len - 1)
 
+proc loadPage(site: var string, opts: SeekOptions, timeoutMs: int): ProbeResult =
+  ## The page at `site`, tried on the other scheme too; `site` becomes the address that answered.
+  var session: HttpSession = nil
+  try:
+    session = openSession(opts.userAgent, opts.proxy)
+    result = probe(session, site, timeoutMs, keepBody = true)
+    var otherScheme = ""
+    if (result.status == 0 or result.status >= 400) and site.startsWith("http://"):
+      otherScheme = "https://" & site[7 .. ^1]
+    elif result.status == 0 and not result.challenged and site.startsWith("https://"):
+      # no HTTPS at all (TLS refused, no certificate): some sites still answer on plain http; a 4xx would not change
+      otherScheme = "http://" & site[8 .. ^1]
+    if otherScheme.len > 0:
+      let second = probe(session, otherScheme, timeoutMs, keepBody = true)
+      if second.status in 200 .. 399:
+        result = second
+        site = otherScheme
+  except CatchableError as err:
+    result.error = err.msg.splitLines()[0]
+  finally:
+    if session != nil: closeSession(session)
+
+proc loadError(page: ProbeResult): string =
+  ## Why the start page gives nothing to search, "" when it answered.
+  if page.status != 0 or page.challenged: ""
+  elif page.error.len > 0: page.error
+  else: "no answer"
+
+proc untried(candidates: seq[Candidate], tried: var HashSet[string]): tuple[urls, titles: seq[string]] =
+  for candidate in candidates:
+    if not tried.containsOrIncl(identity(candidate.url)):
+      result.urls.add candidate.url
+      result.titles.add candidate.linkTitle
+
 proc seek(site: string, opts: SeekOptions, progress: ptr SeekProgress): SeekResult =
   result.site = normalizeSite(site)
   if not isHttpUrl(result.site):
     result.error = "not a web address: " & site
     return
-  let timeoutMs = max(1, opts.timeoutSec) * 1000
-  var page: ProbeResult
-  var session: HttpSession = nil
-  try:
-    session = openSession(opts.userAgent, opts.proxy)
-    page = probe(session, result.site, timeoutMs, keepBody = true)
-    if (page.status == 0 or page.status >= 400) and result.site.startsWith("http://"):
-      let https = "https://" & result.site[7 .. ^1]
-      let second = probe(session, https, timeoutMs, keepBody = true)
-      if second.status in 200 .. 399:
-        page = second
-        result.site = https
-    elif page.status == 0 and not page.challenged and result.site.startsWith("https://"):
-      # no HTTPS at all (TLS refused, no certificate): some sites still answer on plain http; a 4xx would not change
-      let http = "http://" & result.site[8 .. ^1]
-      let second = probe(session, http, timeoutMs, keepBody = true)
-      if second.status in 200 .. 399:
-        page = second
-        result.site = http
-  except CatchableError as err:
-    page.error = err.msg.splitLines()[0]
-  finally:
-    if session != nil: closeSession(session)
+  let page = loadPage(result.site, opts, max(1, opts.timeoutSec) * 1000)
   if progress != nil: atomicInc progress.done
-  if page.status == 0 and not page.challenged:
-    result.error = (if page.error.len > 0: page.error else: "no answer")
-    return
+  result.error = loadError(page)
+  if result.error.len > 0: return
   result.challenged = page.challenged
   let base = if page.permanentUrl.len > 0: page.permanentUrl else: result.site
   if page.isFeed:
@@ -158,12 +172,7 @@ proc seek(site: string, opts: SeekOptions, progress: ptr SeekProgress): SeekResu
   proc full(found: seq[FoundFeed], opts: SeekOptions): bool = opts.maxFeeds > 0 and found.len >= opts.maxFeeds
 
   template run(candidates: seq[Candidate], origin: FeedSource, blindRules: bool) =
-    var urls: seq[string]
-    var titles: seq[string]
-    for candidate in candidates:
-      if not tried.containsOrIncl(identity(candidate.url)):
-        urls.add candidate.url
-        titles.add candidate.linkTitle
+    let (urls, titles) = untried(candidates, tried)
     let wanted = if opts.maxFeeds > 0: opts.maxFeeds - result.feeds.len else: 0
     let (probed, challenges) = probeAll(urls, opts, wanted, blindRules, progress)
     if challenges >= ChallengeAbortRun: result.challenged = true

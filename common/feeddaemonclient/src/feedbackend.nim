@@ -400,21 +400,18 @@ proc scheduleFollowUps(backend: AutoBackend) =
   let currentMs = nowMs()
   for delay in FollowUpDelaysMs: backend.followUps.add currentMs + delay
 
+proc nameOf(feeds: seq[FeedEntry], url: string): string =
+  for feed in feeds:
+    if feed.url == url: result = feed.name
+
 proc mergeDaemonList(backend: AutoBackend) =
   ## The daemon is authoritative for what is subscribed; entries the user disabled stay in the cache.
   var merged: seq[FeedEntry]
   for info in backend.daemon.feedInfo:
-    var name = info.name
-    if name.len == 0:
-      for feed in backend.feeds:
-        if feed.url == info.url: name = feed.name
+    let name = if info.name.len > 0: info.name else: backend.feeds.nameOf(info.url)
     merged.add FeedEntry(url: info.url, name: name, enabled: true)
   for feed in backend.feeds:
-    if not feed.enabled:
-      var isDuplicate = false
-      for mergedEntry in merged:
-        if mergedEntry.url == feed.url: isDuplicate = true
-      if not isDuplicate: merged.add feed
+    if not feed.enabled and not merged.anyIt(it.url == feed.url): merged.add feed
   backend.feeds = merged
   backend.saveCache()
 
@@ -535,6 +532,16 @@ method refreshNow*(backend: AutoBackend) =
     if backend.config.setting != dsNever: backend.nextPing = 0   # a manual refresh looks for the daemon again right away
     backend.builtin.refreshNow()
 
+proc lookForDaemon(backend: AutoBackend, currentMs: int64): PollResult =
+  ## With the own fetching active: from time to time, whether a daemon is there now.
+  if backend.config.setting == dsNever or currentMs < backend.nextPing: return
+  backend.nextPing = currentMs + backend.pingEveryMs
+  if not backend.tryDaemon(): return
+  backend.builtin.shutdown()          # never both at once: stop the own fetching, the daemon takes over
+  backend.notice = "Feed daemon found – switching to the feed daemon"
+  backend.changed = true
+  result = backend.daemon.pollForNew()
+
 method pollForNew*(backend: AutoBackend): PollResult =
   let currentMs = nowMs()
   case backend.active
@@ -549,13 +556,7 @@ method pollForNew*(backend: AutoBackend): PollResult =
       result = backend.daemon.pollForNew()
       backend.checkFallback()
   of fmBuiltin:
-    if backend.config.setting != dsNever and currentMs >= backend.nextPing:
-      backend.nextPing = currentMs + backend.pingEveryMs
-      if backend.tryDaemon():
-        backend.builtin.shutdown()          # never both at once: stop the own fetching, the daemon takes over
-        backend.notice = "Feed daemon found – switching to the feed daemon"
-        backend.changed = true
-        result = backend.daemon.pollForNew()
+    result = backend.lookForDaemon(currentMs)
   if backend.changed:
     backend.changed = false
     result.modeChanged = true

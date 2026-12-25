@@ -63,19 +63,37 @@ proc initSettingsSpec*(title: string, width, height: int32): SettingsSpec =
 proc contentWidth*(spec: SettingsSpec): float32 = spec.width.float32 - 28
 proc contentHeight*(spec: SettingsSpec): float32 = spec.height.float32 - ContentY - StatusRoom
 
+proc drawTabs(w: SettingsWindow, dialog: GlassDialog) =
+  let spec = w.spec
+  if not beginTabBar("##tabs", 16, TabBarY): return
+  if beginTab(spec.feedsTitle & "##feeds"):
+    w.editor.draw(dialog, 14, ContentY, contentWidth(spec), contentHeight(spec))
+    if w.editor.status.len > 0:       # the editor's messages go to the window's status line
+      w.status = w.editor.status
+      w.editor.status = ""
+    endTab()
+  for tab in spec.tabs:
+    if beginTab(tab.title & "##" & tab.id):
+      tab.draw(dialog); endTab()
+  endTabBar()
+
+proc accept(w: SettingsWindow, dialog: GlassDialog) =
+  ## OK: the window closes, or the status line says why not.
+  let spec = w.spec
+  let feeds = w.editor.result()
+  if spec.requireFeed and feeds.len == 0:
+    w.status = spec.noFeedsMessage
+    return
+  let problem = if spec.onOk != nil: spec.onOk(feeds, w.editor.changed) else: ""
+  if problem.len > 0:
+    w.status = problem
+    return
+  w.accepted = true
+  dialog.requestClose()
+
 proc drawContents(w: SettingsWindow, dialog: GlassDialog) =
   let spec = w.spec
-  if beginTabBar("##tabs", 16, TabBarY):
-    if beginTab(spec.feedsTitle & "##feeds"):
-      w.editor.draw(dialog, 14, ContentY, contentWidth(spec), contentHeight(spec))
-      if w.editor.status.len > 0:       # the editor's messages go to the window's status line
-        w.status = w.editor.status
-        w.editor.status = ""
-      endTab()
-    for tab in spec.tabs:
-      if beginTab(tab.title & "##" & tab.id):
-        tab.draw(dialog); endTab()
-    endTabBar()
+  w.drawTabs(dialog)
 
   cursor(18, ContentY + contentHeight(spec) + 8)
   help(if w.status.len > 0: w.status else: spec.idleStatus, spec.width.float32 - 36)
@@ -84,15 +102,7 @@ proc drawContents(w: SettingsWindow, dialog: GlassDialog) =
   if spec.footerLeft != nil: spec.footerLeft(dialog, footerY)
   cursor(spec.width.float32 - FooterMargin - 90 - 8 - 84, footerY)
   if button(spec.okText, 84, FooterHeight) or ctrlEnterPressed():   # Ctrl-Enter: OK from any field (Tab stays inside a tab's card)
-    let feeds = w.editor.result()
-    if spec.requireFeed and feeds.len == 0:
-      w.status = spec.noFeedsMessage
-    else:
-      let problem = if spec.onOk != nil: spec.onOk(feeds, w.editor.changed) else: ""
-      if problem.len > 0: w.status = problem
-      else:
-        w.accepted = true
-        dialog.requestClose()
+    w.accept(dialog)
   sameLine()
   if button(spec.cancelText, 90, FooterHeight): dialog.requestClose()
 

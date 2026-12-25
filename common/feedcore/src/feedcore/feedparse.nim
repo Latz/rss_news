@@ -39,35 +39,41 @@ type ItemFields = object
   georssPoint, geoLat, geoLong, geoLon: XmlNode
   dcCreator, author, itunesAuthor: XmlNode
 
+template keepFirst(target: XmlNode, node: XmlNode) =
+  if target == nil: target = node
+
+proc keepDateOrExtension(fields: var ItemFields, child: XmlNode) =
+  ## The dates and the namespaced elements; fieldsOf handles the rest.
+  case child.tag
+  of "pubDate": keepFirst(fields.pubDate, child)
+  of "dc:date": keepFirst(fields.dcDate, child)
+  of "published": keepFirst(fields.published, child)
+  of "updated": keepFirst(fields.updated, child)
+  of "issued": keepFirst(fields.issued, child)
+  of "modified": keepFirst(fields.modified, child)
+  of "created": keepFirst(fields.created, child)
+  of "georss:point": keepFirst(fields.georssPoint, child)
+  of "geo:lat": keepFirst(fields.geoLat, child)
+  of "geo:long": keepFirst(fields.geoLong, child)
+  of "geo:lon": keepFirst(fields.geoLon, child)
+  of "dc:creator": keepFirst(fields.dcCreator, child)
+  of "itunes:author": keepFirst(fields.itunesAuthor, child)
+  else: discard
+
 proc fieldsOf(item: XmlNode): ItemFields =
   for child in item.items:
     if child.kind != xnElement: continue
-    template keepFirst(field: untyped) =
-      if result.field == nil: result.field = child
     case child.tag
-    of "title": keepFirst(title)
-    of "link": keepFirst(link)
-    of "description": keepFirst(description)
-    of "content:encoded": keepFirst(contentEncoded)
-    of "content": keepFirst(content)
-    of "summary": keepFirst(summary)
-    of "pubDate": keepFirst(pubDate)
-    of "dc:date": keepFirst(dcDate)
-    of "guid": keepFirst(guid)
-    of "id": keepFirst(id)
-    of "published": keepFirst(published)
-    of "updated": keepFirst(updated)
-    of "issued": keepFirst(issued)
-    of "modified": keepFirst(modified)
-    of "created": keepFirst(created)
-    of "georss:point": keepFirst(georssPoint)
-    of "geo:lat": keepFirst(geoLat)
-    of "geo:long": keepFirst(geoLong)
-    of "geo:lon": keepFirst(geoLon)
-    of "dc:creator": keepFirst(dcCreator)
-    of "author": keepFirst(author)
-    of "itunes:author": keepFirst(itunesAuthor)
-    else: discard
+    of "title": keepFirst(result.title, child)
+    of "link": keepFirst(result.link, child)
+    of "description": keepFirst(result.description, child)
+    of "content:encoded": keepFirst(result.contentEncoded, child)
+    of "content": keepFirst(result.content, child)
+    of "summary": keepFirst(result.summary, child)
+    of "guid": keepFirst(result.guid, child)
+    of "id": keepFirst(result.id, child)
+    of "author": keepFirst(result.author, child)
+    else: result.keepDateOrExtension(child)
 
 proc isImageType(mime: string): bool = mime.toLowerAscii().startsWith("image/")
 
@@ -77,28 +83,35 @@ proc hasImageExtension(url: string): bool =
 
 type ImageSource = enum fromEnclosure, fromEnclosureLink, fromMediaContent, fromMediaThumbnail
 
+proc mediaContentUrl(node: XmlNode): string =
+  ## The picture a <media:content> names, "" if it is something else.
+  let url = cleanImageUrl(node.attr("url"))
+  if url.len > 0 and node.attr("medium") != "video" and
+     (node.attr("medium") == "image" or isImageType(node.attr("type")) or hasImageExtension(url)):
+    result = url
+
+proc takeImage(child: XmlNode, firstUrlPerSource: var array[ImageSource, string]) =
+  ## The image URL `child` itself names, unless one of its kind is known already.
+  case child.tag
+  of "enclosure":
+    if firstUrlPerSource[fromEnclosure].len == 0 and isImageType(child.attr("type")):
+      firstUrlPerSource[fromEnclosure] = cleanImageUrl(child.attr("url"))
+  of "link":
+    if firstUrlPerSource[fromEnclosureLink].len == 0 and child.attr("rel") == "enclosure" and isImageType(child.attr("type")):
+      firstUrlPerSource[fromEnclosureLink] = cleanImageUrl(child.attr("href"))
+  of "media:content":
+    if firstUrlPerSource[fromMediaContent].len == 0: firstUrlPerSource[fromMediaContent] = mediaContentUrl(child)
+  of "media:thumbnail":
+    if firstUrlPerSource[fromMediaThumbnail].len == 0:
+      firstUrlPerSource[fromMediaThumbnail] = cleanImageUrl(child.attr("url"))
+  else: discard
+
 proc collectImages(node: XmlNode, firstUrlPerSource: var array[ImageSource, string]) =
   ## The first usable URL of each kind among all descendants of `node`, in document order (as
   ## findAll per kind would find them, in one walk).
   for child in node.items:
     if child.kind != xnElement: continue
-    case child.tag
-    of "enclosure":
-      if firstUrlPerSource[fromEnclosure].len == 0 and isImageType(child.attr("type")):
-        firstUrlPerSource[fromEnclosure] = cleanImageUrl(child.attr("url"))
-    of "link":
-      if firstUrlPerSource[fromEnclosureLink].len == 0 and child.attr("rel") == "enclosure" and isImageType(child.attr("type")):
-        firstUrlPerSource[fromEnclosureLink] = cleanImageUrl(child.attr("href"))
-    of "media:content":
-      if firstUrlPerSource[fromMediaContent].len == 0:
-        let url = cleanImageUrl(child.attr("url"))
-        if url.len > 0 and child.attr("medium") != "video" and
-           (child.attr("medium") == "image" or isImageType(child.attr("type")) or hasImageExtension(url)):
-          firstUrlPerSource[fromMediaContent] = url
-    of "media:thumbnail":
-      if firstUrlPerSource[fromMediaThumbnail].len == 0:
-        firstUrlPerSource[fromMediaThumbnail] = cleanImageUrl(child.attr("url"))
-    else: discard
+    child.takeImage(firstUrlPerSource)
     if firstUrlPerSource[fromEnclosure].len > 0: return  # the first kind wins anyway
     collectImages(child, firstUrlPerSource)
 
@@ -116,20 +129,23 @@ proc imageUrlOf(node: XmlNode, htmlCandidates: openArray[string]): string =
 
 const ThumbMinWidth* = 320   ## thumbUrlOf: the smallest variant at least this wide
 
+proc takeSizedImage(node: XmlNode, sized: var seq[tuple[url: string, width: int]], thumbnail: var string) =
+  if node.tag notin ["media:content", "media:thumbnail"] or node.attr("medium") == "video": return
+  let url = cleanImageUrl(node.attr("url"))
+  if url.len == 0: return
+  let isThumbnail = node.tag == "media:thumbnail"
+  if isThumbnail and thumbnail.len == 0: thumbnail = url
+  var width = 0
+  try: width = parseInt(node.attr("width").strip())
+  except ValueError: discard
+  if width > 0 and (isThumbnail or node.attr("medium") == "image" or isImageType(node.attr("type")) or hasImageExtension(url)):
+    sized.add (url, width)
+
 proc collectSizedImages(node: XmlNode, sized: var seq[tuple[url: string, width: int]], thumbnail: var string) =
   ## media:content images with a width, and the first media:thumbnail, among all descendants of `node`.
   for child in node.items:
     if child.kind != xnElement: continue
-    if child.tag in ["media:content", "media:thumbnail"] and child.attr("medium") != "video":
-      let url = cleanImageUrl(child.attr("url"))
-      if url.len > 0:
-        if child.tag == "media:thumbnail" and thumbnail.len == 0: thumbnail = url
-        var width = 0
-        try: width = parseInt(child.attr("width").strip())
-        except ValueError: discard
-        if width > 0 and (child.tag == "media:thumbnail" or child.attr("medium") == "image" or
-                          isImageType(child.attr("type")) or hasImageExtension(url)):
-          sized.add (url, width)
+    child.takeSizedImage(sized, thumbnail)
     collectSizedImages(child, sized, thumbnail)
 
 proc thumbUrlOf(node: XmlNode, imageUrl: string): string =
@@ -185,7 +201,7 @@ proc geoOf(fields: ItemFields): tuple[ok: bool, lat, lon: float] =
         result.ok = true
   except ValueError:
     result.ok = false
-  if result.ok and (lat != lat or lon != lon or lat < -90.0 or lat > 90.0 or lon < -180.0 or lon > 180.0): result.ok = false
+  if not (lat in -90.0 .. 90.0 and lon in -180.0 .. 180.0): result.ok = false   # NaN is in no range
   if result.ok: (result.lat, result.lon) = (lat, lon)
 
 proc categoriesOf(node: XmlNode): seq[string] =

@@ -151,58 +151,33 @@ proc buildHeaderBlock*(extraHeaders: seq[string], etag = "", lastModified = "", 
       raise newException(WinHttpError, "invalid control character in request header")
   lines.join("\r\n") & "\r\n"
 
-proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, etag: string = "",
-                  lastModified: string = "", extraHeaders: seq[string] = @[],
-                  reqBody: string = "", ignoreCertErrors = false,
-                  manualRedirects = false, maxBodyBytes = 0): HttpResponse =
-  ## `maxBodyBytes` > 0: reads at most about that many bytes of the body and stops (the start of a page, e.g. its
-  ## <head>), asking for it uncompressed; the body is then not checked against Content-Length.
-  ## `ignoreCertErrors` accepts an untrusted, expired or mismatching TLS certificate (self-signed servers on a LAN).
-  ## Fetches `url` on `httpSession` (see openSession) and returns its status
-  ## code, response headers, and body.
-  ## Raises WinHttpError ONLY on a transport-level failure (DNS/connect/TLS/
-  ## timeout/handle-open failure) -- an HTTP-level outcome (200, 304, 404,
-  ## 429, 5xx, ...) is a normal return via .statusCode, not an exception.
-  ##
-  ## `manualRedirects` turns WinHTTP's own redirect following off, so the caller sees each 3xx (httpGet).
-  ## Sends If-None-Match/If-Modified-Since only when the caller supplies a
-  ## non-empty `etag`/`lastModified` (values previously received from this
-  ## same host) -- never synthesizes either locally.
-  let parsedUrl   = parseUri(url)
-  let scheme   = parsedUrl.scheme.toLowerAscii()
+type RequestTarget = object
+  isHttps: bool
+  host, path: string        ## `path` with the query
+  port: uint16
+
+proc requestTarget(url: string): RequestTarget =
+  ## Raises WinHttpError if `url` is no http(s) address with a host and a valid port.
+  let parsedUrl = parseUri(url)
+  let scheme = parsedUrl.scheme.toLowerAscii()
   if scheme notin ["http", "https"]:
     raise newException(WinHttpError, "unsupported URL scheme in '" & url & "'")
-  let isHttps  = scheme == "https"
-  let host     = parsedUrl.hostname
-  if host.len == 0:
+  result.isHttps = scheme == "https"
+  result.host = parsedUrl.hostname
+  if result.host.len == 0:
     raise newException(WinHttpError, "missing host in URL '" & url & "'")
-  var portNumber  = if isHttps: 443 else: 80
+  var portNumber = if result.isHttps: 443 else: 80
   if parsedUrl.port.len > 0:
     try: portNumber = parseInt(parsedUrl.port)
     except ValueError: portNumber = -1
     if portNumber < 1 or portNumber > 65535:
       raise newException(WinHttpError, "invalid port '" & parsedUrl.port & "' in URL '" & url & "'")
-  let port     = portNumber.uint16
-  var requestPath     = parsedUrl.path
-  if requestPath.len == 0: requestPath = "/"
-  if parsedUrl.query.len > 0: requestPath &= "?" & parsedUrl.query
+  result.port = portNumber.uint16
+  result.path = parsedUrl.path
+  if result.path.len == 0: result.path = "/"
+  if parsedUrl.query.len > 0: result.path &= "?" & parsedUrl.query
 
-  let wideHost    = newWideCString(host)
-  let connectionHandle = WinHttpConnect(httpSession, wideHost, port.WORD, DWORD(0))
-  if connectionHandle == nil:
-    raise newException(WinHttpError, "WinHttpConnect failed for " & host)
-  defer: discard WinHttpCloseHandle(connectionHandle)
-
-  let wideVerb    = newWideCString(verb)
-  let widePath    = newWideCString(requestPath)
-  let openRequestFlags    = if isHttps: DWORD(WINHTTP_FLAG_SECURE) else: DWORD(0)
-  let requestHandle = WinHttpOpenRequest(connectionHandle, wideVerb, widePath,
-                                     LPCWSTR(nil), LPCWSTR(nil),
-                                     nil, openRequestFlags)
-  if requestHandle == nil:
-    raise newException(WinHttpError, "WinHttpOpenRequest failed")
-  defer: discard WinHttpCloseHandle(requestHandle)
-
+proc configureRequest(requestHandle: HINTERNET, timeoutMs: int, manualRedirects, ignoreCertErrors: bool) =
   # Per request, since the session is shared by callers with different timeouts.
   let timeoutMillis = effectiveTimeoutMs(timeoutMs)
   # resolve, connect, send, receive
@@ -213,20 +188,14 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
     var redirectPolicy = DWORD(WINHTTP_OPTION_REDIRECT_POLICY_NEVER) # a DWORD: the option checks the size
     if WinHttpSetOption(requestHandle, WINHTTP_OPTION_REDIRECT_POLICY, addr redirectPolicy, DWORD(sizeof(redirectPolicy))) == 0:
       raise newException(WinHttpError, "setting the redirect policy failed (error " & $GetLastError() & ")")
-  if ignoreCertErrors and isHttps:
+  if ignoreCertErrors:
     var securityFlags = IgnoreCertErrors
     if WinHttpSetOption(requestHandle, WINHTTP_OPTION_SECURITY_FLAGS, addr securityFlags, DWORD(sizeof(securityFlags))) == 0:
       raise newException(WinHttpError, "ignoring certificate errors failed (error " & $GetLastError() & ")")
 
-  # WinHTTP's own built-in decompression (WINHTTP_OPTION_DECOMPRESSION) only
-  # understands gzip/deflate, not Brotli, and ties our Accept-Encoding header
-  # to whatever it auto-generates. So it's left untouched here entirely:
-  # Accept-Encoding is sent explicitly below, the response body comes back
-  # exactly as the server sent it, and compression.decompressBody handles
-  # all three encodings uniformly (see there).
-  let headerBlock = buildHeaderBlock(extraHeaders, etag, lastModified, compressed = maxBodyBytes <= 0)
+proc sendAndReceive(requestHandle: HINTERNET, headerBlock, reqBody: string) =
+  ## Sends the request and waits for the response headers.
   let wideHeaders = newWideCString(headerBlock)
-
   let bodyPtr: pointer = if reqBody.len > 0: unsafeAddr reqBody[0] else: nil
   let bodyLen = DWORD(reqBody.len)
   proc sendRequest(): bool =
@@ -245,6 +214,79 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
   if WinHttpReceiveResponse(requestHandle, nil) == 0:
     raise newException(WinHttpError, winHttpErrorText(int(GetLastError())))
 
+proc readChunk(requestHandle: HINTERNET): string =
+  ## The next bytes of the body, "" at its end.
+  var bytesAvailable: DWORD = 0
+  if WinHttpQueryDataAvailable(requestHandle, addr bytesAvailable) == 0:
+    raise newException(WinHttpError, "WinHttpQueryDataAvailable failed (error " & $GetLastError() & ")")
+  if bytesAvailable == 0: return ""
+  result = newString(bytesAvailable.int)
+  var bytesRead: DWORD = 0
+  if WinHttpReadData(requestHandle, addr result[0], bytesAvailable, addr bytesRead) == 0:
+    raise newException(WinHttpError, "WinHttpReadData failed (error " & $GetLastError() & ")")
+  result.setLen(bytesRead.int)
+
+proc readBody(requestHandle: HINTERNET, declaredLength, maxBodyBytes: int): string =
+  ## The body as sent; `declaredLength`: its Content-Length, -1 = unknown. `maxBodyBytes`: see httpRequest.
+  # A feed is small: refuse a response that announces, or turns out to be, far more than that
+  # instead of buffering it until the timeout.
+  if maxBodyBytes <= 0 and declaredLength > MaxResponseBytes:
+    raise newException(WinHttpError, "response too large (" & $declaredLength & " bytes)")
+  while true:
+    let chunk = readChunk(requestHandle)
+    if chunk.len == 0: break
+    result.add(chunk)
+    if maxBodyBytes > 0 and result.len >= maxBodyBytes: break   # enough: the rest is not wanted
+    if result.len > MaxResponseBytes:
+      raise newException(WinHttpError, "response too large (over " & $MaxResponseBytes & " bytes)")
+  # Content-Length counts the bytes on the wire (before decompression), like `result` here.
+  if maxBodyBytes <= 0 and declaredLength >= 0 and result.len < declaredLength:
+    raise newException(WinHttpError, "truncated response (" & $result.len & " of " & $declaredLength & " bytes)")
+
+proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, etag: string = "",
+                  lastModified: string = "", extraHeaders: seq[string] = @[],
+                  reqBody: string = "", ignoreCertErrors = false,
+                  manualRedirects = false, maxBodyBytes = 0): HttpResponse =
+  ## `maxBodyBytes` > 0: reads at most about that many bytes of the body and stops (the start of a page, e.g. its
+  ## <head>), asking for it uncompressed; the body is then not checked against Content-Length.
+  ## `ignoreCertErrors` accepts an untrusted, expired or mismatching TLS certificate (self-signed servers on a LAN).
+  ## Fetches `url` on `httpSession` (see openSession) and returns its status
+  ## code, response headers, and body.
+  ## Raises WinHttpError ONLY on a transport-level failure (DNS/connect/TLS/
+  ## timeout/handle-open failure) -- an HTTP-level outcome (200, 304, 404,
+  ## 429, 5xx, ...) is a normal return via .statusCode, not an exception.
+  ##
+  ## `manualRedirects` turns WinHTTP's own redirect following off, so the caller sees each 3xx (httpGet).
+  ## Sends If-None-Match/If-Modified-Since only when the caller supplies a
+  ## non-empty `etag`/`lastModified` (values previously received from this
+  ## same host) -- never synthesizes either locally.
+  let target = requestTarget(url)
+  let wideHost    = newWideCString(target.host)
+  let connectionHandle = WinHttpConnect(httpSession, wideHost, target.port.WORD, DWORD(0))
+  if connectionHandle == nil:
+    raise newException(WinHttpError, "WinHttpConnect failed for " & target.host)
+  defer: discard WinHttpCloseHandle(connectionHandle)
+
+  let wideVerb    = newWideCString(verb)
+  let widePath    = newWideCString(target.path)
+  let openRequestFlags    = if target.isHttps: DWORD(WINHTTP_FLAG_SECURE) else: DWORD(0)
+  let requestHandle = WinHttpOpenRequest(connectionHandle, wideVerb, widePath,
+                                     LPCWSTR(nil), LPCWSTR(nil),
+                                     nil, openRequestFlags)
+  if requestHandle == nil:
+    raise newException(WinHttpError, "WinHttpOpenRequest failed")
+  defer: discard WinHttpCloseHandle(requestHandle)
+
+  configureRequest(requestHandle, timeoutMs, manualRedirects, ignoreCertErrors and target.isHttps)
+
+  # WinHTTP's own built-in decompression (WINHTTP_OPTION_DECOMPRESSION) only
+  # understands gzip/deflate, not Brotli, and ties our Accept-Encoding header
+  # to whatever it auto-generates. So it's left untouched here entirely:
+  # Accept-Encoding is sent explicitly below, the response body comes back
+  # exactly as the server sent it, and compression.decompressBody handles
+  # all three encodings uniformly (see there).
+  sendAndReceive(requestHandle, buildHeaderBlock(extraHeaders, etag, lastModified, compressed = maxBodyBytes <= 0), reqBody)
+
   let statusCode = queryStatusCode(requestHandle)
   let headers = parseRawHeaders(queryRawHeaders(requestHandle))
 
@@ -253,39 +295,24 @@ proc httpRequest*(httpSession: HINTERNET, verb, url: string, timeoutMs: int, eta
   # (avoids blocking on WinHttpQueryDataAvailable for a response that will
   # never deliver bytes on some servers) and abort immediately, per spec.
   if statusCode != 304:
-    # A feed is small: refuse a response that announces, or turns out to be, far more than that
-    # instead of buffering it until the timeout.
     var declaredLength = -1
     try: declaredLength = parseInt(headers.getOrDefault("content-length", "-1").strip())
     except ValueError: discard
-    if maxBodyBytes <= 0 and declaredLength > MaxResponseBytes:
-      raise newException(WinHttpError, "response too large (" & $declaredLength & " bytes)")
-    while true:
-      var bytesAvailable: DWORD = 0
-      if WinHttpQueryDataAvailable(requestHandle, addr bytesAvailable) == 0:
-        raise newException(WinHttpError, "WinHttpQueryDataAvailable failed (error " & $GetLastError() & ")")
-      if bytesAvailable == 0:
-        break
-      var chunk = newString(bytesAvailable.int)
-      var bytesRead: DWORD = 0
-      if WinHttpReadData(requestHandle, addr chunk[0], bytesAvailable, addr bytesRead) == 0:
-        raise newException(WinHttpError, "WinHttpReadData failed (error " & $GetLastError() & ")")
-      if bytesRead == 0:
-        break
-      chunk.setLen(bytesRead.int)
-      body.add(chunk)
-      if maxBodyBytes > 0 and body.len >= maxBodyBytes: break   # enough: the rest is not wanted
-      if body.len > MaxResponseBytes:
-        raise newException(WinHttpError, "response too large (over " & $MaxResponseBytes & " bytes)")
-    # Content-Length counts the bytes on the wire (before decompression), like `body` here.
-    if maxBodyBytes <= 0 and declaredLength >= 0 and body.len < declaredLength:
-      raise newException(WinHttpError, "truncated response (" & $body.len & " of " & $declaredLength & " bytes)")
-    body = decompressBody(body, headers.getOrDefault("content-encoding", ""))
+    body = decompressBody(readBody(requestHandle, declaredLength, maxBodyBytes), headers.getOrDefault("content-encoding", ""))
 
   HttpResponse(statusCode: statusCode, headers: headers, body: body)
 
 proc isHttpsDowngrade*(fromUrl, toUrl: string): bool =
   fromUrl.toLowerAscii().startsWith("https") and not toUrl.toLowerAscii().startsWith("https")
+
+proc redirectTarget(response: HttpResponse, currentUrl: string): string =
+  ## Where a 3xx leads, "" when it is not followed.
+  let location = response.headers.getOrDefault("location", "").strip()
+  if location.len == 0: return ""
+  try: result = $combine(parseUri(currentUrl), parseUri(location))
+  except CatchableError: return ""
+  if not result.toLowerAscii().startsWith("http"): return ""
+  if isHttpsDowngrade(currentUrl, result): return ""   # the 3xx is returned as is: never carry an https request on in clear text
 
 proc httpGet*(httpSession: HINTERNET, url: string, timeoutMs: int, etag: string = "",
               lastModified: string = "", maxBodyBytes = 0): HttpResponse =
@@ -299,13 +326,9 @@ proc httpGet*(httpSession: HINTERNET, url: string, timeoutMs: int, etag: string 
     result = httpRequest(httpSession, "GET", currentUrl, timeoutMs, etag, lastModified, manualRedirects = true,
                          maxBodyBytes = maxBodyBytes)
     if result.statusCode notin [301, 302, 303, 307, 308]: break
-    let location = result.headers.getOrDefault("location", "").strip()
-    if location.len == 0 or hopIndex == MaxRedirectHops: break
-    var nextUrl = ""
-    try: nextUrl = $combine(parseUri(currentUrl), parseUri(location))
-    except CatchableError: break
-    if not nextUrl.toLowerAscii().startsWith("http"): break
-    if isHttpsDowngrade(currentUrl, nextUrl): break   # the 3xx is returned as is: never carry an https request on in clear text
+    if hopIndex == MaxRedirectHops: break
+    let nextUrl = redirectTarget(result, currentUrl)
+    if nextUrl.len == 0: break
     if chainStillPermanent and result.statusCode in [301, 308]: permanentRedirectUrl = nextUrl
     else: chainStillPermanent = false
     currentUrl = nextUrl

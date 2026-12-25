@@ -53,6 +53,19 @@ const DateFormats = (proc (): seq[TimeFormat] =
   for pattern in PublishedDateFormats: result.add initTimeFormat(pattern))()
   ## PublishedDateFormats parsed once, at compile time, instead of on every parse() call
 
+proc parseKnownFormat(dateText: string, parsed: var Time): bool =
+  ## `dateText` in one of PublishedDateFormats; false if none fits.
+  # the last matching format first -- parse() raises on every miss, which is slow per item
+  for attempt in -1 ..< PublishedDateFormats.len:
+    let index = if attempt < 0: lastDateFormat else: attempt
+    if attempt >= 0 and index == lastDateFormat: continue
+    try:
+      parsed = dateText.parse(DateFormats[index], utc()).toTime()
+      lastDateFormat = index
+      return true
+    except CatchableError:
+      discard
+
 proc parsePublished*(dateText: string): Time =
   let trimmed = dateText.strip()
   if trimmed.len > 0:
@@ -61,16 +74,8 @@ proc parsePublished*(dateText: string): Time =
     # it is would first fail every format, and each miss raises
     let candidates = if normalized == trimmed: @[trimmed] else: @[normalized, trimmed]
     for candidate in candidates:
-      # the last matching format first -- parse() raises on every miss, which is slow per item
-      for attempt in -1 ..< PublishedDateFormats.len:
-        let index = if attempt < 0: lastDateFormat else: attempt
-        if attempt >= 0 and index == lastDateFormat: continue
-        try:
-          let parsed = candidate.parse(DateFormats[index], utc()).toTime()
-          lastDateFormat = index
-          return parsed
-        except CatchableError:
-          discard
+      var parsed: Time
+      if candidate.parseKnownFormat(parsed): return parsed
   fromUnix(0)
 
 proc withPublishedTime(headlines: seq[FeedItem]): seq[FeedItem] =
@@ -127,23 +132,23 @@ proc newestFirst*(headlines: seq[FeedItem], maxItems, maxAgeSecs: int): seq[Feed
   if maxItems > 0 and result.len > maxItems:
     result.setLen(maxItems)
 
+proc isNumericReferenceAt(body: string, startPos, lookaheadEnd: int): bool =
+  ## True when digits (or 'x' and hex digits) and a ';' start at `startPos`, just after "&#".
+  let isHex = startPos < body.len and body[startPos] in {'x', 'X'}
+  let digits = if isHex: HexDigits else: Digits
+  let digitsStart = if isHex: startPos + 1 else: startPos
+  var scanPos = digitsStart
+  while scanPos < lookaheadEnd and body[scanPos] in digits: inc scanPos
+  scanPos > digitsStart and scanPos < body.len and body[scanPos] == ';'
+
 proc isEntityAt(body: string, ampersandPos: int): bool =
   ## True when body[ampersandPos] ('&') starts amp/lt/gt/quot/apos or a numeric reference with its ';'
   ## (looking at most 11 bytes ahead), without allocating.
   let lookaheadEnd = min(ampersandPos + 11, body.len)
   let entityStart = ampersandPos + 1
   if entityStart >= body.len: return false
+  if body[entityStart] == '#': return isNumericReferenceAt(body, entityStart + 1, lookaheadEnd)
   var scanPos = entityStart
-  if body[entityStart] == '#':
-    inc scanPos
-    if scanPos < body.len and (body[scanPos] == 'x' or body[scanPos] == 'X'):
-      inc scanPos
-      let hexStart = scanPos
-      while scanPos < lookaheadEnd and body[scanPos] in HexDigits: inc scanPos
-      return scanPos > hexStart and scanPos < body.len and body[scanPos] == ';'
-    let decStart = scanPos
-    while scanPos < lookaheadEnd and body[scanPos] in {'0' .. '9'}: inc scanPos
-    return scanPos > decStart and scanPos < body.len and body[scanPos] == ';'
   while scanPos < lookaheadEnd and body[scanPos].isAlphaAscii(): inc scanPos
   if scanPos == entityStart or scanPos >= body.len or body[scanPos] != ';': return false
   template named(word: string): bool =
@@ -157,33 +162,37 @@ proc findCdataStart(body: string, startPos: int): int =
     if pos < 0 or body.continuesWith("![CDATA[", pos + 1): return pos
     inc pos
 
+type CdataSearch = object
+  ## CDATA is literal text: a bare '&' in it must stay as it is. Only a bare '&' needs to know
+  ## whether it sits in CDATA, so the sections are looked for lazily, never ahead of the scan.
+  searchFrom: int   # no CDATA section start is missed from here on
+  nextStart: int    # first CDATA start at or after searchFrom, -2 not looked up yet
+
+proc sectionEndAt(cdata: var CdataSearch, body: string, pos: int): int =
+  ## End of the CDATA section holding `pos`, -1 if there is none. `pos` never goes back between two calls.
+  while true:
+    if cdata.nextStart == -2: cdata.nextStart = findCdataStart(body, cdata.searchFrom)
+    if cdata.nextStart < 0 or cdata.nextStart > pos: return -1
+    let cdataEnd = body.find("]]>", cdata.nextStart + 9)
+    let sectionEnd = if cdataEnd < 0: body.len else: cdataEnd + 3
+    cdata.searchFrom = sectionEnd
+    cdata.nextStart = -2
+    if pos < sectionEnd: return sectionEnd
+
 proc repairScan(body: string, startPos: int, repaired: var string, dryRun: bool): bool =
   ## One left-to-right scan for a bare '&'. Returns true when there is one; unless `dryRun`, the
   ## repaired text from `startPos` on is appended to `repaired`. Text between two changes goes over in
   ## one piece, genuine entities are left in place.
   var pos = startPos
   var mark = startPos       # body[mark ..] has not been copied yet
-  # CDATA is literal text: a bare '&' in it must stay as it is. Only a bare '&' needs to know
-  # whether it sits in CDATA, so the sections are looked for lazily, never ahead of the scan.
-  var cdataFrom = startPos  # no CDATA section start is missed from here on
-  var cdataNext = -2        # first CDATA start at or after cdataFrom, -2 not looked up yet
+  var cdata = CdataSearch(searchFrom: startPos, nextStart: -2)
   while pos < body.len:
     let ampersandPos = body.findChar('&', pos)
     if ampersandPos < 0: break
     if isEntityAt(body, ampersandPos):
       pos = ampersandPos + 1
       continue
-    var cdataSectionEnd = -1  # end of the CDATA section holding ampersandPos, if there is one
-    while true:
-      if cdataNext == -2: cdataNext = findCdataStart(body, cdataFrom)
-      if cdataNext < 0 or cdataNext > ampersandPos: break
-      let cdataEnd = body.find("]]>", cdataNext + 9)
-      let sectionEnd = if cdataEnd < 0: body.len else: cdataEnd + 3
-      cdataFrom = sectionEnd
-      cdataNext = -2
-      if ampersandPos < sectionEnd:
-        cdataSectionEnd = sectionEnd
-        break
+    let cdataSectionEnd = cdata.sectionEndAt(body, ampersandPos)
     if cdataSectionEnd >= 0:
       pos = cdataSectionEnd
       continue
@@ -217,45 +226,48 @@ proc preRepairXml*(body: string): string =
   if not repairScan(body, contentStart, result, dryRun = false):
     result.addRange(body, contentStart, body.len - 1)
 
+proc skipSpaces(body: string, startPos: int): int =
+  ## The first position from `startPos` on that is no whitespace.
+  result = startPos
+  while result < body.len and body[result] in Whitespace: inc result
+
+proc contentStartOf(body: string): int =
+  ## Where the document starts, after a UTF-8 BOM and whitespace.
+  body.skipSpaces(if hasBom(body): 3 else: 0)
+
+proc isHtmlTagAt(body: string, pos: int): bool =
+  body.continuesWithLower("<html", pos) and (pos + 5 >= body.len or body[pos + 5] in Whitespace + {'>', '/'})
+
+proc prologPartEnd(body: string, pos: int): int =
+  ## Index after the XML declaration, comment or DOCTYPE at `pos`, -1 if it is not closed.
+  let closing = if body.continuesWith("<?", pos): "?>"
+                elif body.continuesWith("<!--", pos): "-->"
+                else: ">"
+  let closingPos = body.find(closing, pos + (if closing == "-->": 4 else: 2))
+  if closingPos < 0: -1 else: closingPos + closing.len
+
+proc isHtmlDocument(body: string, contentStart: int): bool =
+  ## Walks the prolog (XML declaration, comments, DOCTYPE) to the first real element: an HTML page
+  ## is a document whose doctype or root element is "html". Looking only there keeps a feed whose
+  ## comment or description merely mentions <html> from being rejected.
+  var pos = contentStart
+  while true:
+    pos = body.skipSpaces(pos)
+    if pos >= body.len or body[pos] != '<': return false
+    let isDoctype = body.continuesWithLower("<!doctype", pos)
+    if isDoctype and body.continuesWithLower("html", body.skipSpaces(pos + 9)): return true
+    if not (isDoctype or body.continuesWith("<?", pos) or body.continuesWith("<!--", pos)): return body.isHtmlTagAt(pos)
+    pos = body.prologPartEnd(pos)
+    if pos < 0: return false
+
 proc notAFeedReason*(body: string): string =
   ## "" if `body` may be a feed; otherwise why it is certainly none: empty, JSON, or an HTML page
   ## (the usual outcome of a dead feed URL -- redirected to the site or an error page). For HTML the
   ## feed the page advertises is named, so the user can fix the subscription.
-  var contentStart = 0
-  if body.len >= 3 and body.startsWith("\xEF\xBB\xBF"): contentStart = 3
-  while contentStart < body.len and body[contentStart] in Whitespace: inc contentStart
+  let contentStart = contentStartOf(body)
   if contentStart >= body.len: return "empty response"
   if body[contentStart] in {'{', '['}: return "not a feed: JSON"
-  # Walk the prolog (XML declaration, comments, DOCTYPE) to the first real element: an HTML page
-  # is a document whose doctype or root element is "html". Looking only there keeps a feed whose
-  # comment or description merely mentions <html> from being rejected.
-  var pos = contentStart
-  var isHtml = false
-  while pos < body.len:
-    while pos < body.len and body[pos] in Whitespace: inc pos
-    if pos >= body.len or body[pos] != '<': break
-    if body.continuesWith("<?", pos):
-      let closingPos = body.find("?>", pos + 2)
-      if closingPos < 0: break
-      pos = closingPos + 2
-    elif body.continuesWith("<!--", pos):
-      let closingPos = body.find("-->", pos + 4)
-      if closingPos < 0: break
-      pos = closingPos + 3
-    elif body.continuesWithLower("<!doctype", pos):
-      var doctypeNamePos = pos + 9
-      while doctypeNamePos < body.len and body[doctypeNamePos] in Whitespace: inc doctypeNamePos
-      if body.continuesWithLower("html", doctypeNamePos):
-        isHtml = true
-        break
-      let closingPos = body.findChar('>', pos)
-      if closingPos < 0: break
-      pos = closingPos + 1
-    else:
-      isHtml = body.continuesWithLower("<html", pos) and
-               (pos + 5 >= body.len or body[pos + 5] in Whitespace + {'>', '/'})
-      break
-  if not isHtml: return ""
+  if not isHtmlDocument(body, contentStart): return ""
   result = "not a feed: HTML page"
   let advertisedFeedUrl = findFeedLink(body)
   if advertisedFeedUrl.len > 0: result.add " (advertises feed: " & advertisedFeedUrl & ")"
@@ -279,23 +291,47 @@ proc xmlTooDeep(xml: string): bool =
   ## Cheap scan of the element nesting (comments/CDATA are not skipped, which only over-counts).
   var depth = 0
   var pos = 0
-  while pos < xml.len:
-    if xml[pos] == '<' and pos + 1 < xml.len:
-      let tagFirstChar = xml[pos + 1]
-      if tagFirstChar == '/': dec depth
-      elif tagFirstChar in {'a'..'z', 'A'..'Z', '_', ':'}:
-        inc depth
-        if depth > MaxXmlDepth: return true
-        let tagEnd = xml.find('>', pos)
-        if tagEnd < 0: return false
-        if xml[tagEnd - 1] == '/': dec depth
-        pos = tagEnd
+  while pos + 1 < xml.len:
+    let tagStart = pos
     inc pos
+    if xml[tagStart] != '<': continue
+    let tagFirstChar = xml[pos]
+    if tagFirstChar == '/': dec depth
+    elif tagFirstChar in {'a'..'z', 'A'..'Z', '_', ':'}:
+      inc depth
+      if depth > MaxXmlDepth: return true
+      let tagEnd = xml.find('>', pos)
+      if tagEnd < 0: return false
+      if xml[tagEnd - 1] == '/': dec depth
+      pos = tagEnd + 1
+
+type FeedBodyResult = tuple[items: seq[FeedItem], ok: bool, error: string]
+
+proc parseRssBody(root, channel: XmlNode, maxItems, maxAgeSecs: int, keepHtml: bool): FeedBodyResult =
+  # <description> is required by the RSS spec but left out by many real feeds (OBS, WinFuture,
+  # AvaxNews, ...); title and link are what identify a channel.
+  if channel.child("title") == nil or channel.child("link") == nil:
+    return (@[], false, "malformed RSS: missing title/link")
+  try:
+    let items = parseRssHeadlines(channel, (if root.tag == "rdf:RDF": root else: nil), keepHtml).withPublishedTime().withFeedPositions()
+    (newestFirst(items, maxItems, maxAgeSecs), true, "")
+  except CatchableError as err:
+    (@[], false, "RSS parse error: " & err.msg.splitLines()[0])
+
+proc parseAtomBody(root: XmlNode, maxItems, maxAgeSecs: int, keepHtml: bool): FeedBodyResult =
+  # Atom 0.3 feeds (still around, e.g. Movable Type) say <modified> where Atom 1.0 says <updated>
+  if root.child("title") == nil or
+     (root.child("id") == nil and root.child("updated") == nil and root.child("modified") == nil):
+    return (@[], false, "malformed Atom: missing title or id/updated")
+  try:
+    let items = parseAtomHeadlines(root, keepHtml).withPublishedTime().withFeedPositions()
+    (newestFirst(items, maxItems, maxAgeSecs), true, "")
+  except CatchableError as err:
+    (@[], false, "Atom parse error: " & err.msg.splitLines()[0])
 
 proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): tuple[items: seq[FeedItem], ok: bool, error: string] =
   var root: XmlNode
-  var jsonStart = if body.startsWith("\xEF\xBB\xBF"): 3 else: 0
-  while jsonStart < body.len and body[jsonStart] in Whitespace: inc jsonStart
+  let jsonStart = contentStartOf(body)
   if jsonStart < body.len and body[jsonStart] == '{':   # JSON Feed
     let jsonFeed = parseJsonFeedItems(body[jsonStart .. ^1])
     if not jsonFeed.ok: return (@[], false, jsonFeed.error)
@@ -316,26 +352,6 @@ proc parseFeedBody*(body: string, maxItems, maxAgeSecs: int, keepHtml = false): 
     return (@[], false, "invalid XML: " & err.msg.splitLines()[0])
 
   let channel = root.child("channel")
-  if channel != nil:
-    # <description> is required by the RSS spec but left out by many real feeds (OBS, WinFuture,
-    # AvaxNews, ...); title and link are what identify a channel.
-    if channel.child("title") == nil or channel.child("link") == nil:
-      return (@[], false, "malformed RSS: missing title/link")
-    try:
-      let items = parseRssHeadlines(channel, (if root.tag == "rdf:RDF": root else: nil), keepHtml).withPublishedTime().withFeedPositions()
-      return (newestFirst(items, maxItems, maxAgeSecs), true, "")
-    except CatchableError as err:
-      return (@[], false, "RSS parse error: " & err.msg.splitLines()[0])
-
-  if root.tag == "feed":
-    # Atom 0.3 feeds (still around, e.g. Movable Type) say <modified> where Atom 1.0 says <updated>
-    if root.child("title") == nil or
-       (root.child("id") == nil and root.child("updated") == nil and root.child("modified") == nil):
-      return (@[], false, "malformed Atom: missing title or id/updated")
-    try:
-      let items = parseAtomHeadlines(root, keepHtml).withPublishedTime().withFeedPositions()
-      return (newestFirst(items, maxItems, maxAgeSecs), true, "")
-    except CatchableError as err:
-      return (@[], false, "Atom parse error: " & err.msg.splitLines()[0])
-
+  if channel != nil: return parseRssBody(root, channel, maxItems, maxAgeSecs, keepHtml)
+  if root.tag == "feed": return parseAtomBody(root, maxItems, maxAgeSecs, keepHtml)
   return (@[], false, "unrecognized feed format (root: <" & root.tag & ">)")

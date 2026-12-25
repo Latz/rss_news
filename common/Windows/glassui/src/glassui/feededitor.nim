@@ -155,41 +155,8 @@ proc exportOpmlFile(editor: FeedEditor, owner: HWND) =
   except IOError as error:
     editor.status = editor.texts.fileFailed & error.msg
 
-proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
-  ## The list and the add card inside the rectangle (dialog coordinates).
-  let listHeight = h - AddCardHeight - 8
-  let urlX = 46 + NameWidth + 8
-  let buttons = if editor.showOptions: 2 else: 1
-  let intervalRoom = if editor.intervals.len > 0: IntervalWidth + 8 else: 0'f32
-  let urlWidth = w - 12 - ScrollbarRoom - urlX - buttons.float32 * (DeleteWidth + 8) - intervalRoom
-  if beginList("##feedlist", x, y, w, listHeight):
-    var removeIndex = -1
-    var rowY = 6'f32
-    for index in 0 ..< editor.rows.len:
-      cursor(8, rowY); discard checkbox("##on" & $index, editor.rows[index].enabled)
-      cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, editor.rows[index].name)
-      cursor(urlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, editor.rows[index].url)
-      if intervalRoom > 0:
-        cursor(urlX + urlWidth + 8, rowY + 5); textMuted(intervalText(editor.intervals.getOrDefault(fromBuffer(editor.rows[index].url).strip(), 0)))
-      cursor(urlX + urlWidth + 8 + intervalRoom, rowY)
-      if button("x##del" & $index, DeleteWidth, 0): removeIndex = index
-      if editor.showOptions:
-        cursor(urlX + urlWidth + 8 + intervalRoom + DeleteWidth + 8, rowY)
-        if button("...##opt" & $index, DeleteWidth, 0): editor.optionsOpen = if editor.optionsOpen == index: -1 else: index
-      rowY += RowHeight
-      if editor.showOptions and editor.optionsOpen == index:
-        cursor(46, rowY + 5); textMuted(editor.texts.minutesLabel)
-        cursor(46 + 250, rowY); itemWidth(110); discard spin("##min" & $index, editor.rows[index].refreshMinutes, 0, 1440)
-        cursor(46 + 250 + 130, rowY + 5); textMuted(editor.texts.weightLabel)
-        cursor(46 + 250 + 130 + 70, rowY); itemWidth(110); discard spin("##weight" & $index, editor.rows[index].weight, -2, 2)
-        rowY += RowHeight
-    if editor.rows.len == 0:
-      cursor(10, 10); textMuted(editor.texts.noFeeds)
-    if removeIndex >= 0:   # after the loop: the rows were still being drawn
-      editor.rows.delete(removeIndex)
-      editor.optionsOpen = -1
-  endCard()
-  if beginCard("##addfeed", x, y + listHeight + 8, w, AddCardHeight):
+proc drawAddCard(editor: FeedEditor, dialog: GlassDialog, x, y, w: float32) =
+  if beginCard("##addfeed", x, y, w, AddCardHeight):
     cursor(14, 12); itemWidth(w - 28 - 8 - 120); discard input("##newurl", editor.newUrl)
     cursor(w - 14 - 120, 12)
     if button(editor.texts.add, 120, 0): editor.addFeed(dialog)
@@ -200,3 +167,50 @@ proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
     if button(editor.texts.exportOpml & "##opmlout", OpmlButtonWidth, 0): dialog.runAfterFrame(proc () = editor.exportOpmlFile(dialog.hwnd))
     cursor(14, 76); help(editor.texts.addHelp, w - 28)
   endCard()
+
+const UrlX = 46'f32 + NameWidth + 8
+
+proc drawRow(editor: FeedEditor, index: int, rowY, urlWidth, intervalRoom: float32): bool =
+  ## One feed of the list; true when its delete button was pressed.
+  cursor(8, rowY); discard checkbox("##on" & $index, editor.rows[index].enabled)
+  cursor(46, rowY); itemWidth(NameWidth); discard input("##name" & $index, editor.rows[index].name)
+  cursor(UrlX, rowY); itemWidth(urlWidth); discard input("##url" & $index, editor.rows[index].url)
+  if intervalRoom > 0:
+    cursor(UrlX + urlWidth + 8, rowY + 5); textMuted(intervalText(editor.intervals.getOrDefault(fromBuffer(editor.rows[index].url).strip(), 0)))
+  cursor(UrlX + urlWidth + 8 + intervalRoom, rowY)
+  result = button("x##del" & $index, DeleteWidth, 0)
+  if editor.showOptions:
+    cursor(UrlX + urlWidth + 8 + intervalRoom + DeleteWidth + 8, rowY)
+    if button("...##opt" & $index, DeleteWidth, 0): editor.optionsOpen = if editor.optionsOpen == index: -1 else: index
+
+proc drawRowOptions(editor: FeedEditor, index: int, rowY: float32) =
+  cursor(46, rowY + 5); textMuted(editor.texts.minutesLabel)
+  cursor(46 + 250, rowY); itemWidth(110); discard spin("##min" & $index, editor.rows[index].refreshMinutes, 0, 1440)
+  cursor(46 + 250 + 130, rowY + 5); textMuted(editor.texts.weightLabel)
+  cursor(46 + 250 + 130 + 70, rowY); itemWidth(110); discard spin("##weight" & $index, editor.rows[index].weight, -2, 2)
+
+proc drawRows(editor: FeedEditor, urlWidth, intervalRoom: float32) =
+  var removeIndex = -1
+  var rowY = 6'f32
+  for index in 0 ..< editor.rows.len:
+    if editor.drawRow(index, rowY, urlWidth, intervalRoom): removeIndex = index
+    rowY += RowHeight
+    if editor.showOptions and editor.optionsOpen == index:
+      editor.drawRowOptions(index, rowY)
+      rowY += RowHeight
+  if editor.rows.len == 0:
+    cursor(10, 10); textMuted(editor.texts.noFeeds)
+  if removeIndex >= 0:   # after the loop: the rows were still being drawn
+    editor.rows.delete(removeIndex)
+    editor.optionsOpen = -1
+
+proc draw*(editor: FeedEditor, dialog: GlassDialog, x, y, w, h: float32) =
+  ## The list and the add card inside the rectangle (dialog coordinates).
+  let listHeight = h - AddCardHeight - 8
+  let buttons = if editor.showOptions: 2 else: 1
+  let intervalRoom = if editor.intervals.len > 0: IntervalWidth + 8 else: 0'f32
+  let urlWidth = w - 12 - ScrollbarRoom - UrlX - buttons.float32 * (DeleteWidth + 8) - intervalRoom
+  if beginList("##feedlist", x, y, w, listHeight):
+    editor.drawRows(urlWidth, intervalRoom)
+  endCard()
+  editor.drawAddCard(dialog, x, y + listHeight + 8, w)

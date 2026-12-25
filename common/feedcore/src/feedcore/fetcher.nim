@@ -108,6 +108,29 @@ proc markUnchanged(newState: var FeedState, previous: FeedState, headerIntervalH
     computeNextCheck(newState, baseSec, args.now, maxIntervalSec),
     args.now, args.policy.jitterPercent, jitterSeed)
 
+proc utf8BodyOf(response: HttpResponse): string =
+  let prefixLen = min(1024, response.body.len)
+  let charset = detectCharset(response.headers.getOrDefault("content-type", ""), response.body[0 ..< prefixLen])
+  transcodeToUtf8(response.body, charset)
+
+proc noteNotFound(newState: var FeedState, askedRedirectTarget: bool, notFoundThreshold: int) =
+  ## A 404 or 410.
+  if askedRedirectTarget:
+    # the remembered redirect target is gone: start over from the subscribed URL next time
+    newState.redirectUrl = ""
+    newState.etag = ""
+    newState.lastModified = ""
+  else:
+    newState.consecutive404Count.inc
+  if newState.consecutive404Count >= notFoundThreshold:
+    newState.disabled = true
+
+proc serverErrorDelaySec(response: HttpResponse, newState: FeedState, intervalSec: int, now: Time): int =
+  ## Seconds to the next try after a 401, 403, 429 or 5xx: the server's Retry-After within bounds, else the error backoff.
+  let retryAfterSec = parseRetryAfter(response.headers.getOrDefault("retry-after", ""), now)
+  if retryAfterSec > 0: clamp(retryAfterSec, min(intervalSec, MaxErrorBackoffSec), MaxErrorBackoffSec)
+  else: computeErrorBackoffSec(newState, intervalSec)
+
 proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: FetchArgs): FeedResult =
   ## One feed's fetch/parse and its FeedState transition. Never raises.
   var newState = state
@@ -144,9 +167,7 @@ proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: Fet
         newState.lastSuccessAt = args.now
         markUnchanged(newState, state, headerIntervalHintSec, intervalSec, maxIntervalSec, args, jitterSeed)
         return FeedResult(url: url, ok: true, notModified: true, items: @[], newState: newState)
-      let prefixLen = min(1024, response.body.len)
-      let charset = detectCharset(response.headers.getOrDefault("content-type", ""), response.body[0 ..< prefixLen])
-      let utf8Body = transcodeToUtf8(response.body, charset)
+      let utf8Body = utf8BodyOf(response)
       let parsedFeed = parseFeedBody(utf8Body, args.policy.maxItemsPerFeed, args.policy.maxAgeSeconds)
       if parsedFeed.ok:
         newState.bodyHash = newBodyHash
@@ -171,26 +192,14 @@ proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: Fet
         result = FeedResult(url: url, ok: false, error: parsedFeed.error, newState: newState)
 
     of 404, 410:
-      if state.redirectUrl.len > 0:
-        # the remembered redirect target is gone: start over from the subscribed URL next time
-        newState.redirectUrl = ""
-        newState.etag = ""
-        newState.lastModified = ""
-      else:
-        newState.consecutive404Count.inc
-      if newState.consecutive404Count >= args.policy.notFoundThreshold:
-        newState.disabled = true
+      noteNotFound(newState, state.redirectUrl.len > 0, args.policy.notFoundThreshold)
       newState.nextEligibleCheck = args.now + initDuration(seconds = intervalSec)
       result = FeedResult(url: url, ok: false, error: "HTTP " & $response.statusCode, newState: newState)
 
     of 401, 403, 429, 500..599: # 401/403 (blocked/paywalled) back off like server errors, not at the base rate
       newState.consecutive404Count = 0
       newState.consecutiveErrorCount.inc
-      let retryAfterSec = parseRetryAfter(response.headers.getOrDefault("retry-after", ""), args.now)
-      let delaySec = if retryAfterSec > 0:
-                       clamp(retryAfterSec, min(intervalSec, MaxErrorBackoffSec), MaxErrorBackoffSec)
-                     else:
-                       computeErrorBackoffSec(newState, intervalSec)
+      let delaySec = serverErrorDelaySec(response, newState, intervalSec, args.now)
       newState.nextEligibleCheck = args.now + initDuration(seconds = delaySec)
       result = FeedResult(url: url, ok: false, error: "HTTP " & $response.statusCode, newState: newState)
 
@@ -222,18 +231,20 @@ proc fetchWorker(args: FetchArgs) {.thread.} =
     workerChannel.send(fetchOne(httpSession, url, state, args))
     noteHostFetch(host)
 
-proc fetchThreadProc(args: FetchArgs) {.thread.} =
-  # Group due feeds by host: one host's feeds stay together on one worker.
-  var feedUrlsByHost = initOrderedTable[string, seq[string]]()
-  var dueCount = 0
+proc dueUrlsByHost(args: FetchArgs, dueCount: var int): OrderedTable[string, seq[string]] =
+  ## The due feeds grouped by host: one host's feeds stay together on one worker.
   for url in args.urls:
     let state = args.states.getOrDefault(url, defaultFeedState())
     if not isDue(state, args.now, args.policy.bypassSchedule, args.policy.bypassDisabled):
       continue # absent from results entirely -- mergeFetchResults (main
                # thread) fills the gap from its own cache
     let host = hostOf(url)
-    feedUrlsByHost.mgetOrPut(if host.len > 0: host else: url, @[]).add(url)
+    result.mgetOrPut(if host.len > 0: host else: url, @[]).add(url)
     inc dueCount
+
+proc fetchThreadProc(args: FetchArgs) {.thread.} =
+  var dueCount = 0
+  let feedUrlsByHost = dueUrlsByHost(args, dueCount)
 
   let workerCount = min(clamp(args.policy.maxWorkers, 1, MaxFetchWorkers), feedUrlsByHost.len)
   var workerArgs = newSeq[FetchArgs](workerCount)
@@ -314,6 +325,15 @@ var customFeedCheck*: FeedCheckHook
   ## Optional: a program whose feed list holds addresses that are not RSS/Atom (an API that answers JSON) answers the
   ## check for those itself (`handled`); every other address takes the normal way. nil = no hook.
 
+proc checkResponse(response: HttpResponse): tuple[status, title: string] =
+  if response.statusCode != 200:
+    result.status = if response.statusCode in 100 .. 599: $HttpCode(response.statusCode)
+                    else: "HTTP " & $response.statusCode
+    return
+  let parsedFeed = parseFeedBody(utf8BodyOf(response), 10, 0)
+  result.status = if parsedFeed.ok: "OK" else: "Not a valid feed"
+  if parsedFeed.ok and parsedFeed.items.len > 0: result.title = parsedFeed.items[0].feedTitle
+
 proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[status, title: string] =
   ## One-off reachability/validity test for the feed manager: status "OK", an
   ## HTTP status such as "404 Not Found", "Not a valid feed", or the error
@@ -327,15 +347,7 @@ proc checkFeed*(url: string, timeoutSec: int, userAgent, proxy: string): tuple[s
   try:
     httpSession = openSession(userAgent, proxy)
     let response = httpGet(httpSession, url, timeoutSec * 1000)
-    if response.statusCode == 200:
-      let prefixLen = min(1024, response.body.len)
-      let charset = detectCharset(response.headers.getOrDefault("content-type", ""), response.body[0 ..< prefixLen])
-      let parsedFeed = parseFeedBody(transcodeToUtf8(response.body, charset), 10, 0)
-      result.status = if parsedFeed.ok: "OK" else: "Not a valid feed"
-      if parsedFeed.ok and parsedFeed.items.len > 0: result.title = parsedFeed.items[0].feedTitle
-    else:
-      result.status = if response.statusCode in 100 .. 599: $HttpCode(response.statusCode)
-                      else: "HTTP " & $response.statusCode
+    result = checkResponse(response)
   except TransportError:
     result.status = "Connection failed"
   except CatchableError as err:

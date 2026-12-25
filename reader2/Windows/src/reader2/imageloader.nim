@@ -129,17 +129,20 @@ proc take(): Job =
       result = jobs[next]
       jobs.delete(next)
 
+proc download(session: HttpSession, url: string): string =
+  ## The picture's bytes, "" when it cannot be had or is too big.
+  try:
+    let res = httpGet(session, url, 15_000)
+    if res.statusCode == 200 and res.body.len <= MaxImageBytes: result = res.body
+  except CatchableError: discard
+
 proc work(hwnd: int) {.thread.} =
   let session = openSession("Mozilla/5.0 (Windows NT 10.0; Win64; x64) reader2/0.1")   # some image hosts refuse bare agents
   while true:
     let job = take()
     var bytes = readCached(job.url)
     let cached = bytes.len > 0
-    if not cached:
-      try:
-        let res = httpGet(session, job.url, 15_000)
-        if res.statusCode == 200 and res.body.len <= MaxImageBytes: bytes = res.body
-      except CatchableError: discard
+    if not cached: bytes = download(session, job.url)
     var done = Loaded(url: job.url)
     if job.thumb: done.thumb = decodeImage(bytes, ThumbWidth)
     if job.full: done.full = decodeImage(bytes, FullWidth)

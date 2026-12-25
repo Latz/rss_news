@@ -18,6 +18,18 @@ proc drainDaemonRows*(path: string, afterRowid: int64): tuple[rows: seq[DbArticl
       result.lastRowid = max(result.lastRowid, row.rowid)
     if chunk.len < DrainChunk: break
 
+proc updateKnown[T](feeds: var seq[T], entry: FeedEntry,
+                    urlOf: proc (feed: T): string,
+                    isEnabled: proc (feed: T): bool,
+                    setEnabled: proc (feed: var T, enabled: bool),
+                    fillName: proc (feed: var T, name: string): bool): tuple[known, changed: bool] =
+  ## Brings the program's feeds with the entry's address in line with it.
+  for feed in feeds.mitems:
+    if urlOf(feed) != entry.url: continue
+    result.known = true
+    if entry.enabled and not isEnabled(feed): setEnabled(feed, true); result.changed = true
+    if entry.name.len > 0 and fillName != nil and fillName(feed, entry.name): result.changed = true
+
 proc adoptFeedList*[T](feeds: var seq[T], list: seq[FeedEntry],
                        urlOf: proc (feed: T): string,
                        isEnabled: proc (feed: T): bool,
@@ -30,12 +42,8 @@ proc adoptFeedList*[T](feeds: var seq[T], list: seq[FeedEntry],
   var urls: seq[string]
   for entry in list:
     urls.add entry.url
-    var known = false
-    for feed in feeds.mitems:
-      if urlOf(feed) != entry.url: continue
-      known = true
-      if entry.enabled and not isEnabled(feed): setEnabled(feed, true); result = true
-      if entry.name.len > 0 and fillName != nil and fillName(feed, entry.name): result = true
+    let (known, changed) = updateKnown(feeds, entry, urlOf, isEnabled, setEnabled, fillName)
+    if changed: result = true
     if not known and entry.enabled:
       feeds.add make(entry.url, entry.name)
       result = true

@@ -9,39 +9,45 @@ type
     folders*: seq[string]   ## path from the root; empty = top level
     title*, url*: string    ## url "" = an (empty) folder entry: `folders` is its full path, the last element its name
 
+proc entityText(name: string): string =
+  ## What the entity `name` (without '&' and ';') stands for, "" if unknown.
+  case name
+  of "amp": return "&"
+  of "lt": return "<"
+  of "gt": return ">"
+  of "quot": return "\""
+  of "apos": return "'"
+  else: discard
+  var code = -1
+  try:
+    if name.startsWith("#x") or name.startsWith("#X"): code = parseHexInt(name[2 .. ^1])
+    elif name.startsWith("#"): code = parseInt(name[1 .. ^1])
+  except ValueError: discard
+  if code in 1 .. 0x10FFFF: result = Rune(code).toUTF8
+
 proc decodeEntities(text: string): string =
   if '&' notin text: return text
   var pos = 0
   while pos < text.len:
     if text[pos] == '&':
       let semi = text.find(';', pos, min(text.high, pos + 10))
-      if semi > pos:
-        let name = text[pos + 1 ..< semi]
-        var replacement = ""
-        case name
-        of "amp": replacement = "&"
-        of "lt": replacement = "<"
-        of "gt": replacement = ">"
-        of "quot": replacement = "\""
-        of "apos": replacement = "'"
-        else:
-          var code = -1
-          if name.startsWith("#x") or name.startsWith("#X"):
-            try: code = parseHexInt(name[2 .. ^1]) except ValueError: discard
-          elif name.startsWith("#"):
-            try: code = parseInt(name[1 .. ^1]) except ValueError: discard
-          if code > 0 and code <= 0x10FFFF:
-            replacement = ""
-            if code < 0x80: replacement.add char(code)
-            elif code < 0x800: replacement.add char(0xC0 or (code shr 6)); replacement.add char(0x80 or (code and 0x3F))
-            elif code < 0x10000:
-              replacement.add char(0xE0 or (code shr 12)); replacement.add char(0x80 or ((code shr 6) and 0x3F)); replacement.add char(0x80 or (code and 0x3F))
-            else:
-              replacement.add char(0xF0 or (code shr 18)); replacement.add char(0x80 or ((code shr 12) and 0x3F))
-              replacement.add char(0x80 or ((code shr 6) and 0x3F)); replacement.add char(0x80 or (code and 0x3F))
-        if replacement.len > 0:
-          result.add replacement; pos = semi + 1; continue
+      let replacement = if semi > pos: entityText(text[pos + 1 ..< semi]) else: ""
+      if replacement.len > 0:
+        result.add replacement; pos = semi + 1; continue
     result.add text[pos]; inc pos
+
+const Blanks = {' ', '\t', '\r', '\n'}
+
+proc skipBlanks(text: string, start: int): int =
+  result = start
+  while result < text.len and text[result] in Blanks: inc result
+
+proc quotedValueAt(tag: string, start: int): string =
+  ## The quoted value (" or ') at `start`, blanks before it skipped; "" if none is there.
+  let open = tag.skipBlanks(start)
+  if open >= tag.len or tag[open] notin {'"', '\''}: return
+  let close = tag.find(tag[open], open + 1)
+  decodeEntities(tag[open + 1 ..< (if close < 0: tag.len else: close)])
 
 proc attrOf(tag, name: string): string =
   ## Value of attribute `name` in the tag text (quotes " or '), "" if absent. Names match whole words only.
@@ -50,17 +56,34 @@ proc attrOf(tag, name: string): string =
     pos = tag.find(name, pos)
     if pos < 0: return
     let before = if pos > 0: tag[pos - 1] else: ' '
-    var after = pos + name.len
-    while after < tag.len and tag[after] in {' ', '\t', '\r', '\n'}: inc after
-    if before in {' ', '\t', '\r', '\n', '"', '\''} and after < tag.len and tag[after] == '=':
-      inc after
-      while after < tag.len and tag[after] in {' ', '\t', '\r', '\n'}: inc after
-      if after < tag.len and tag[after] in {'"', '\''}:
-        let quote = tag[after]
-        let close = tag.find(quote, after + 1)
-        return decodeEntities(tag[after + 1 ..< (if close < 0: tag.len else: close)])
-      return
+    let after = tag.skipBlanks(pos + name.len)
+    if before in Blanks + {'"', '\''} and after < tag.len and tag[after] == '=': return tag.quotedValueAt(after + 1)
     pos += name.len
+
+proc openOutline(tag: string, stack: var seq[string], hasContent: var seq[bool], entries: var seq[OpmlEntry]) =
+  ## An <outline ...>: a feed or an empty folder becomes an entry, any other folder is opened on `stack`.
+  let selfClosing = tag.endsWith("/")
+  let url = attrOf(tag, "xmlUrl").strip()
+  var name = attrOf(tag, "text").strip()
+  if name.len == 0: name = attrOf(tag, "title").strip()
+  if url.len > 0:
+    if httpLinkOnly(url).len > 0:
+      entries.add OpmlEntry(folders: stack, title: name, url: url)
+      for i in 0 ..< hasContent.len: hasContent[i] = true
+  elif not selfClosing:
+    stack.add(if name.len > 0: name else: "?"); hasContent.add false
+  elif name.len > 0:
+    entries.add OpmlEntry(folders: stack & name)           # an empty folder written as <outline .../>
+
+proc closeOutline(stack: var seq[string], hasContent: var seq[bool], entries: var seq[OpmlEntry]) =
+  ## An </outline>: a folder without any entry becomes one itself.
+  if stack.len == 0: return
+  if not hasContent[^1]: entries.add OpmlEntry(folders: stack)
+  stack.setLen(stack.len - 1); hasContent.setLen(hasContent.len - 1)
+
+proc commentEnd(raw: string, start: int): int =
+  let close = raw.find("-->", start + 4)
+  if close < 0: raw.len else: close + 3
 
 proc parseOpml*(raw: string): seq[OpmlEntry] =
   ## One entry per <outline> with an xmlUrl (http/https only), in document order, plus one per empty folder.
@@ -71,30 +94,16 @@ proc parseOpml*(raw: string): seq[OpmlEntry] =
     let open = raw.find('<', pos)
     if open < 0: break
     if raw.continuesWith("<!--", open):                       # a comment may hold anything, also '>'
-      let endComment = raw.find("-->", open + 4)
-      pos = if endComment < 0: raw.len else: endComment + 3
+      pos = raw.commentEnd(open)
       continue
     let close = raw.find('>', open)
     if close < 0: break
     pos = close + 1
     let tag = raw[open + 1 ..< close]
     if tag.startsWith("/outline"):
-      if stack.len > 0:
-        if not hasContent[^1]: result.add OpmlEntry(folders: stack)
-        stack.setLen(stack.len - 1); hasContent.setLen(hasContent.len - 1)
+      closeOutline(stack, hasContent, result)
     elif tag.startsWith("outline") and (tag.len == 7 or tag[7] in {' ', '\t', '\r', '\n', '/'}):   # also a bare <outline>: its </outline> must pair up
-      let selfClosing = tag.endsWith("/")
-      let url = attrOf(tag, "xmlUrl").strip()
-      var name = attrOf(tag, "text").strip()
-      if name.len == 0: name = attrOf(tag, "title").strip()
-      if url.len > 0:
-        if httpLinkOnly(url).len > 0:
-          result.add OpmlEntry(folders: stack, title: name, url: url)
-          for i in 0 ..< hasContent.len: hasContent[i] = true
-      elif not selfClosing:
-        stack.add(if name.len > 0: name else: "?"); hasContent.add false
-      elif name.len > 0:
-        result.add OpmlEntry(folders: stack & name)           # an empty folder written as <outline .../>
+      openOutline(tag, stack, hasContent, result)
 
 proc normalizeUtf8*(raw: string): string =
   ## Valid UTF-8 as is; otherwise the bytes are taken as Latin-1.

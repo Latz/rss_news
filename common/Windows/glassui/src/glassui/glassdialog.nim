@@ -110,115 +110,131 @@ proc renderFrame(dialog: GlassDialog) =
   dialog.keepDrawing = wantsFrames()
   dialog.bridge.endFrame(CornerRadius.float32)
 
+proc isInput(msg: UINT): bool =
+  (msg >= WM_MOUSEFIRST and msg <= WM_MOUSELAST) or (msg >= WM_KEYFIRST and msg <= WM_KEYLAST) or
+    msg == WM_SETFOCUS or msg == WM_KILLFOCUS or msg == 0x02A3   # WM_MOUSELEAVE
+
+proc takenByImGui(dialog: GlassDialog, hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): bool =
+  if dialog == nil or not dialog.ready: return false
+  if dialog.bridge.handleMessage(cast[pointer](hwnd), uint32(msg), uint64(wParam), int64(lParam)): return true
+  if isInput(msg): requestFrames(dialog)
+
+# The window messages; `dialog` is nil while CreateWindowExW has not returned yet.
+
+proc onPaint(dialog: GlassDialog, hwnd: HWND) =
+  discard ValidateRect(hwnd, nil)
+  if dialog == nil or dialog.closing: return
+  if gDrawing:
+    # A paint arriving while a frame is being built or presented (Present waits inside a COM call that
+    # pumps messages). Don't invalidate again here -- that would spin the pump; the frame in progress
+    # repaints the waiting dialogs when it is done.
+    dialog.framesLeft = max(dialog.framesLeft, 1); return
+  gDrawing = true
+  renderFrame(dialog)
+  gDrawing = false
+  for other in gDialogs:
+    if other != dialog and other.framesLeft > 0: discard InvalidateRect(other.hwnd, nil, FALSE)
+  if dialog.closing:
+    # requestClose + runAfterFrame: the action runs once the window is gone -- it may open other windows, which
+    # take the focus (a closeOnDeactivate popup destroyed inside its own frame took ImGui down with it)
+    let action = dialog.later
+    dialog.later = nil
+    closeNow(dialog)
+    if action != nil: action()
+    return
+  if dialog.later != nil:
+    let action = dialog.later
+    dialog.later = nil
+    action()
+    if dialog.closing:   # the action asked to close (OK after a blocking check): no later paint would do it
+      closeNow(dialog); return
+    requestFrames(dialog)
+  elif dialog.framesLeft > 0:
+    dec dialog.framesLeft
+    discard InvalidateRect(hwnd, nil, FALSE)
+
+proc onTimer(dialog: GlassDialog) =
+  if dialog != nil and (dialog.keepDrawing or dialog.ticking): requestFrames(dialog, 1)
+
+proc edgeSide(position, length: int32, corner: bool): int =
+  ## Which of two opposite edges `position` grips: 0 the near one, 2 the far one, 1 neither.
+  let reach = if corner: CornerRadius else: ResizeBorder
+  if position < reach: 0
+  elif position >= length - reach: 2
+  else: 1
+
+proc edgeAt(dialog: GlassDialog, point: POINT): LRESULT =
+  ## The edge or corner a resizable dialog is gripped at, HTCLIENT if none.
+  const Grips = [[HTTOPLEFT, HTTOP, HTTOPRIGHT], [HTLEFT, HTCLIENT, HTRIGHT], [HTBOTTOMLEFT, HTBOTTOM, HTBOTTOMRIGHT]]
+  let dx = min(point.x, dialog.width - 1 - point.x)    # distance to the nearer side edge
+  let dy = min(point.y, dialog.height - 1 - point.y)
+  # the rounded corners are cut away by the window region: there a corner grip reaches CornerRadius along both edges
+  let corner = dx < CornerRadius and dy < CornerRadius and min(dx, dy) < 2 * ResizeBorder
+  LRESULT(Grips[edgeSide(point.y, dialog.height, corner)][edgeSide(point.x, dialog.width, corner)])
+
+proc onHitTest(dialog: GlassDialog, hwnd: HWND, wParam: WPARAM, lParam: LPARAM): LRESULT =
+  result = DefWindowProcW(hwnd, WM_NCHITTEST, wParam, lParam)
+  if result != HTCLIENT or dialog == nil: return
+  var point = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))
+  discard ScreenToClient(hwnd, addr point)
+  if dialog.resizable: result = dialog.edgeAt(point)
+  if result == HTCLIENT and point.y < TitleBarHeight and
+     point.x < dialog.width - CloseButtonWidth - dialog.titleButtons * TitleButtonWidth:
+    result = HTCAPTION   # drag by the title bar
+
+proc onSize(dialog: GlassDialog, hwnd: HWND, wParam: WPARAM, lParam: LPARAM) =
+  if dialog == nil or not dialog.resizable or wParam == SIZE_MINIMIZED: return
+  let w = int32(LOWORD(lParam))
+  let h = int32(HIWORD(lParam))
+  if w > 0 and h > 0 and (w != dialog.width or h != dialog.height):
+    dialog.width = w; dialog.height = h
+    if not dialog.palette.flat: setRoundedRegion(hwnd, w, h, CornerRadius)
+    # the bridge takes the new back buffer at the next frame; if resizing fails it keeps drawing at the old size
+    if dialog.ready: discard resizeGpu(dialog.gpu, w, h)
+    requestFrames(dialog)
+
+proc onCalcSize(dialog: GlassDialog, hwnd: HWND, wParam: WPARAM, lParam: LPARAM): LRESULT =
+  if dialog != nil and dialog.resizable and wParam != 0: return 0   # the client area is the whole window
+  DefWindowProcW(hwnd, WM_NCCALCSIZE, wParam, lParam)
+
+proc onMinMaxInfo(dialog: GlassDialog, lParam: LPARAM) =
+  if dialog != nil and dialog.resizable:
+    let info = cast[ptr MINMAXINFO](lParam)
+    info.ptMinTrackSize = POINT(x: dialog.minWidth, y: dialog.minHeight)
+
+proc onActivate(dialog: GlassDialog, hwnd: HWND, wParam: WPARAM, lParam: LPARAM): LRESULT =
+  if dialog != nil and dialog.closeOnDeactivate and LOWORD(wParam) == WA_INACTIVE:
+    discard DestroyWindow(hwnd)   # no refocus of the owner: the window that took the focus keeps it
+    return 0
+  DefWindowProcW(hwnd, WM_ACTIVATE, wParam, lParam)   # gives the window the keyboard focus: without it no WM_CHAR reaches the text fields
+
+proc onDestroy(dialog: GlassDialog, hwnd: HWND) =
+  if dialog == nil: return
+  discard KillTimer(hwnd, 1)
+  if dialog.ready:
+    destroy(dialog.bridge)   # ImGui's DX11 objects first, then the device they live on
+    releaseGpu(dialog.gpu)
+    dialog.ready = false
+  let index = gDialogs.find(dialog)
+  if index >= 0: gDialogs.delete(index)
+  if dialog.onClosed != nil: dialog.onClosed()
+
 proc glassProc(hwnd: HWND, msg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
   let dialog = dialogOf(hwnd)
-  if dialog != nil and dialog.ready:
-    if dialog.bridge.handleMessage(cast[pointer](hwnd), uint32(msg), uint64(wParam), int64(lParam)): return 1
-    if (msg >= WM_MOUSEFIRST and msg <= WM_MOUSELAST) or (msg >= WM_KEYFIRST and msg <= WM_KEYLAST) or
-       msg == WM_SETFOCUS or msg == WM_KILLFOCUS or msg == 0x02A3:   # WM_MOUSELEAVE
-      requestFrames(dialog)
+  if dialog.takenByImGui(hwnd, msg, wParam, lParam): return 1
   case msg
-  of WM_PAINT:
-    discard ValidateRect(hwnd, nil)
-    if dialog == nil or dialog.closing: return 0
-    if gDrawing:
-      # A paint arriving while a frame is being built or presented (Present waits inside a COM call that
-      # pumps messages). Don't invalidate again here -- that would spin the pump; the frame in progress
-      # repaints the waiting dialogs when it is done.
-      dialog.framesLeft = max(dialog.framesLeft, 1); return 0
-    gDrawing = true
-    renderFrame(dialog)
-    gDrawing = false
-    for other in gDialogs:
-      if other != dialog and other.framesLeft > 0: discard InvalidateRect(other.hwnd, nil, FALSE)
-    if dialog.closing:
-      # requestClose + runAfterFrame: the action runs once the window is gone -- it may open other windows, which
-      # take the focus (a closeOnDeactivate popup destroyed inside its own frame took ImGui down with it)
-      let action = dialog.later
-      dialog.later = nil
-      closeNow(dialog)
-      if action != nil: action()
-      return 0
-    if dialog.later != nil:
-      let action = dialog.later
-      dialog.later = nil
-      action()
-      if dialog.closing:   # the action asked to close (OK after a blocking check): no later paint would do it
-        closeNow(dialog); return 0
-      requestFrames(dialog)
-    elif dialog.framesLeft > 0:
-      dec dialog.framesLeft
-      discard InvalidateRect(hwnd, nil, FALSE)
-    result = 0
-  of WM_TIMER:
-    if dialog != nil and (dialog.keepDrawing or dialog.ticking): requestFrames(dialog, 1)
-    result = 0
-  of WM_ERASEBKGND:
-    result = 1
-  of WM_NCHITTEST:
-    result = DefWindowProcW(hwnd, msg, wParam, lParam)
-    if result == HTCLIENT and dialog != nil:
-      var point = POINT(x: LONG(GET_X_LPARAM(lParam)), y: LONG(GET_Y_LPARAM(lParam)))
-      discard ScreenToClient(hwnd, addr point)
-      if dialog.resizable:
-        let dx = min(point.x, dialog.width - 1 - point.x)    # distance to the nearer side edge
-        let dy = min(point.y, dialog.height - 1 - point.y)
-        # the rounded corners are cut away by the window region: there a corner grip reaches CornerRadius along both edges
-        let corner = dx < CornerRadius and dy < CornerRadius and min(dx, dy) < 2 * ResizeBorder
-        let left = point.x < ResizeBorder or (corner and point.x < CornerRadius)
-        let right = point.x >= dialog.width - ResizeBorder or (corner and point.x >= dialog.width - CornerRadius)
-        let top = point.y < ResizeBorder or (corner and point.y < CornerRadius)
-        let bottom = point.y >= dialog.height - ResizeBorder or (corner and point.y >= dialog.height - CornerRadius)
-        if top and left: return HTTOPLEFT
-        if top and right: return HTTOPRIGHT
-        if bottom and left: return HTBOTTOMLEFT
-        if bottom and right: return HTBOTTOMRIGHT
-        if left: return HTLEFT
-        if right: return HTRIGHT
-        if top: return HTTOP
-        if bottom: return HTBOTTOM
-      if point.y < TitleBarHeight and point.x < dialog.width - CloseButtonWidth - dialog.titleButtons * TitleButtonWidth:
-        result = HTCAPTION   # drag by the title bar
-  of WM_SIZE:
-    if dialog != nil and dialog.resizable and wParam != SIZE_MINIMIZED:
-      let w = int32(LOWORD(lParam))
-      let h = int32(HIWORD(lParam))
-      if w > 0 and h > 0 and (w != dialog.width or h != dialog.height):
-        dialog.width = w; dialog.height = h
-        if not dialog.palette.flat: setRoundedRegion(hwnd, w, h, CornerRadius)
-        # the bridge takes the new back buffer at the next frame; if resizing fails it keeps drawing at the old size
-        if dialog.ready: discard resizeGpu(dialog.gpu, w, h)
-        requestFrames(dialog)
-    result = 0
-  of WM_NCCALCSIZE:
-    if dialog != nil and dialog.resizable and wParam != 0: return 0   # the client area is the whole window
-    result = DefWindowProcW(hwnd, msg, wParam, lParam)
-  of WM_GETMINMAXINFO:
-    if dialog != nil and dialog.resizable:
-      let info = cast[ptr MINMAXINFO](lParam)
-      info.ptMinTrackSize = POINT(x: dialog.minWidth, y: dialog.minHeight)
-    result = 0
-  of WM_ACTIVATE:
-    if dialog != nil and dialog.closeOnDeactivate and LOWORD(wParam) == WA_INACTIVE:
-      discard DestroyWindow(hwnd)   # no refocus of the owner: the window that took the focus keeps it
-      return 0
-    result = DefWindowProcW(hwnd, msg, wParam, lParam)   # gives the window the keyboard focus: without it no WM_CHAR reaches the text fields
+  of WM_PAINT: dialog.onPaint(hwnd)
+  of WM_TIMER: dialog.onTimer()
+  of WM_ERASEBKGND: result = 1
+  of WM_NCHITTEST: result = dialog.onHitTest(hwnd, wParam, lParam)
+  of WM_SIZE: dialog.onSize(hwnd, wParam, lParam)
+  of WM_NCCALCSIZE: result = dialog.onCalcSize(hwnd, wParam, lParam)
+  of WM_GETMINMAXINFO: dialog.onMinMaxInfo(lParam)
+  of WM_ACTIVATE: result = dialog.onActivate(hwnd, wParam, lParam)
   of WM_CLOSE:
     if dialog != nil: closeNow(dialog)
-    result = 0
-  of WM_DESTROY:
-    if dialog != nil:
-      discard KillTimer(hwnd, 1)
-      if dialog.ready:
-        destroy(dialog.bridge)   # ImGui's DX11 objects first, then the device they live on
-        releaseGpu(dialog.gpu)
-        dialog.ready = false
-      let index = gDialogs.find(dialog)
-      if index >= 0: gDialogs.delete(index)
-      if dialog.onClosed != nil: dialog.onClosed()
-    result = 0
-  else:
-    result = DefWindowProcW(hwnd, msg, wParam, lParam)
+  of WM_DESTROY: dialog.onDestroy(hwnd)
+  else: result = DefWindowProcW(hwnd, msg, wParam, lParam)
 
 proc openGlassDialog*(owner: HWND, title: string, width, height, offsetY: int32, blocksOwner: bool,
                       draw: proc (dialog: GlassDialog), onClosed: proc () = nil,

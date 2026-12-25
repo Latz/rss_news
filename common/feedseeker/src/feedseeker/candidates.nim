@@ -98,6 +98,15 @@ proc tagText(html: string, openEnd: int, closeTag: string): string =
     elif not inTag: inner.add ch
   inner.splitWhitespace().join(" ")
 
+proc tierOf(tag, url: string): int =
+  ## The tier of a <link> element (see metaCandidates), -1 if it names no feed.
+  let typeAttr = attrValue(tag, "type").toLowerAscii()
+  if typeAttr in MetaTypes: return 0
+  if "alternate" notin attrValue(tag, "rel").toLowerAscii(): return -1
+  if ["rss", "xml", "atom", "json"].anyIt(it in typeAttr): 1
+  elif FeedPathHints.anyIt(it in url.toLowerAscii()): 2
+  else: -1
+
 proc metaCandidates*(html, base: string): seq[Candidate] =
   ## <link> elements in three tiers (as feed-seeker's metaLinks): a feed MIME type; rel="alternate" with a
   ## type naming rss/xml/atom/json; rel="alternate" whose href looks like a feed path.
@@ -109,12 +118,8 @@ proc metaCandidates*(html, base: string): seq[Candidate] =
     let tag = html[tagPos .. tagEnd]
     let url = resolve(attrValue(tag, "href"), base)
     if url.len > 0:
-      let typeAttr = attrValue(tag, "type").toLowerAscii()
-      let alternate = "alternate" in attrValue(tag, "rel").toLowerAscii()
-      let candidate = Candidate(url: url, linkTitle: attrValue(tag, "title").splitWhitespace().join(" "))
-      if typeAttr in MetaTypes: tiers[0].add candidate
-      elif alternate and ["rss", "xml", "atom", "json"].anyIt(it in typeAttr): tiers[1].add candidate
-      elif alternate and FeedPathHints.anyIt(it in url.toLowerAscii()): tiers[2].add candidate
+      let tier = tierOf(tag, url)
+      if tier >= 0: tiers[tier].add Candidate(url: url, linkTitle: attrValue(tag, "title").splitWhitespace().join(" "))
     tagPos = html.findLower("<link", tagEnd)
   var seen = initHashSet[string]()
   for tier in tiers:
@@ -162,6 +167,12 @@ proc endpointsFor*(mode: SeekMode): seq[string] =
   if mode >= smStandard: result.add @Standard
   if mode >= smFull: result.add @Comprehensive
 
+proc addEndpoints(urls: var seq[string], basePath: string, endpoints: openArray[string]) =
+  for endpoint in endpoints:
+    if urls.len >= MaxGeneratedUrls: return
+    let url = basePath & "/" & endpoint
+    if url.len <= MaxUrlLength: urls.add url
+
 proc blindCandidates*(site: string, mode: SeekMode): seq[string] =
   ## Every path level of `site`, from the page itself up to the origin, joined with every endpoint
   ## (feed-seeker's generateEndpointUrls; the query of `site` is dropped).
@@ -172,11 +183,8 @@ proc blindCandidates*(site: string, mode: SeekMode): seq[string] =
   while path.len > origin.len and path.endsWith("/"): path.setLen(path.len - 1)
   let endpoints = endpointsFor(mode)
   while path.len >= origin.len:
-    let basePath = path
-    for endpoint in endpoints:
-      if result.len >= MaxGeneratedUrls: return
-      let url = basePath & "/" & endpoint
-      if url.len <= MaxUrlLength: result.add url
+    result.addEndpoints(path, endpoints)
+    if result.len >= MaxGeneratedUrls: return
     let slash = path.rfind('/')
     if slash < 0 or slash < origin.len: break
     path = path[0 ..< slash]

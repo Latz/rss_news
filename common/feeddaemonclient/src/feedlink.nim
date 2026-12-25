@@ -83,6 +83,38 @@ proc linkPoll*(): tuple[ok: bool, event: LinkEvent] =
   let received = events.tryRecv()
   (received.dataAvailable, received.msg)
 
+when defined(windows):
+  proc waitForWork(backend: AutoBackend) =
+    ## Until a command, news from the daemon or the time for the next poll.
+    let daemonWakeHandle = backend.wakeHandle()          # 0 without a daemon / with an older one: plain timed wait as before
+    if daemonWakeHandle == 0:
+      discard WaitForSingleObject(wakeEvent, DWORD(backend.waitMs()))
+    else:
+      var waitHandles = [wakeEvent, daemonWakeHandle]
+      if WaitForMultipleObjects(2, addr waitHandles[0], FALSE, DWORD(backend.waitMs())) == WAIT_OBJECT_0 + 1:
+        backend.pollNow()                    # the daemon delivered: ask for the status right away
+else:
+  proc emptyWakePipe() =
+    var bytes: array[64, uint8]
+    while read(wakeEvent[0], addr bytes[0], bytes.len) > 0: discard
+
+  proc waitForWork(backend: AutoBackend) =
+    ## Until a command, news from the daemon or the time for the next poll.
+    # one poll on {wake pipe, push connection}: a command ends the wait at once, so does news from the daemon
+    let deadline = getMonoTime() + initDuration(milliseconds = backend.waitMs())
+    while true:
+      let left = (deadline - getMonoTime()).inMilliseconds
+      if left <= 0: break
+      let pushFd = backend.wakeHandle()
+      var fds = [TPollfd(fd: wakeEvent[0], events: POLLIN), TPollfd(fd: cint(pushFd), events: POLLIN)]
+      if poll(addr fds[0], (if pushFd > 0: 2 else: 1), cint(left)) <= 0: continue   # timeout (left <= 0 next) or EINTR
+      if fds[0].revents != 0:
+        emptyWakePipe()
+        break
+      if fds[1].revents != 0:
+        backend.pollSoon()                   # an event: ask right away; a heartbeat: keep waiting; a hangup: closed
+        if backend.waitMs() <= 200: break      # it was news: poll now
+
 proc body(config: LinkConfig) =
   var lastShown = ""
   var lastFeeds = config.feeds
@@ -126,16 +158,11 @@ proc body(config: LinkConfig) =
       lastShown = text
       post(event)
 
-  backend.start()
-  report(true, false, 0)            # the first event tells the program which way is active
-
-  while true:
-    var quit = false
-    var acted = false
+  proc runCommands(): bool =
+    ## Everything queued since the last look; true: quit.
     while true:
       let received = commands.tryRecv()
       if not received.dataAvailable: break
-      acted = true
       let command = received.msg
       case command.kind
       of ckRefresh: backend.refreshNow()
@@ -147,34 +174,15 @@ proc body(config: LinkConfig) =
         let info = backend.listFeeds()
         report(false, false, 0, info, true)
       of ckLog: post(LinkEvent(status: lastShown, logValid: true, log: backend.logLines(command.upTo)))
-      of ckQuit: quit = true
-    if quit: break
+      of ckQuit: result = true
+
+  backend.start()
+  report(true, false, 0)            # the first event tells the program which way is active
+
+  while not runCommands():
     let pollResult = backend.pollForNew()
     report(pollResult.modeChanged, pollResult.newData, pollResult.upTo)
-    when defined(windows):
-      let daemonWakeHandle = backend.wakeHandle()          # 0 without a daemon / with an older one: plain timed wait as before
-      if daemonWakeHandle == 0:
-        discard WaitForSingleObject(wakeEvent, DWORD(backend.waitMs()))
-      else:
-        var waitHandles = [wakeEvent, daemonWakeHandle]
-        if WaitForMultipleObjects(2, addr waitHandles[0], FALSE, DWORD(backend.waitMs())) == WAIT_OBJECT_0 + 1:
-          backend.pollNow()                    # the daemon delivered: ask for the status right away
-    else:
-      # one poll on {wake pipe, push connection}: a command ends the wait at once, so does news from the daemon
-      let deadline = getMonoTime() + initDuration(milliseconds = backend.waitMs())
-      while true:
-        let left = (deadline - getMonoTime()).inMilliseconds
-        if left <= 0: break
-        let pushFd = backend.wakeHandle()
-        var fds = [TPollfd(fd: wakeEvent[0], events: POLLIN), TPollfd(fd: cint(pushFd), events: POLLIN)]
-        if poll(addr fds[0], (if pushFd > 0: 2 else: 1), cint(left)) <= 0: continue   # timeout (left <= 0 next) or EINTR
-        if fds[0].revents != 0:
-          var bytes: array[64, uint8]
-          while read(wakeEvent[0], addr bytes[0], bytes.len) > 0: discard
-          break
-        if fds[1].revents != 0:
-          backend.pollSoon()                   # an event: ask right away; a heartbeat: keep waiting; a hangup: closed
-          if backend.waitMs() <= 200: break      # it was news: poll now
+    waitForWork(backend)
 
 proc linkMain(config: LinkConfig) {.thread.} =
   {.cast(gcsafe).}:

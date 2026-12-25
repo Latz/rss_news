@@ -12,6 +12,11 @@ proc ask*(owner: HWND, title, prompt, busyText: string, onOk: proc (value: strin
   var value = toBuffer("", 1024)
   var status = ""
   var firstFrame = true
+  let submit = proc (d: GlassDialog, entered: string) =
+    status = busyText
+    d.runAfterFrame(proc () =
+      let problem = onOk(entered)
+      if problem.len == 0: d.requestClose() else: status = problem)
   discard openGlassDialog(owner, title, Width, Height, 120, true, proc (d: GlassDialog) =
     let w = Width.float32
     cursor(20, 52); text(prompt)
@@ -24,10 +29,6 @@ proc ask*(owner: HWND, title, prompt, busyText: string, onOk: proc (value: strin
     cursor(w - 14 - 90 - 8 - 84, y)
     if button("OK", 84, 32) or enterInField:
       let entered = fromBuffer(value).strip()
-      if entered.len > 0:
-        status = busyText
-        d.runAfterFrame(proc () =
-          let problem = onOk(entered)
-          if problem.len == 0: d.requestClose() else: status = problem)
+      if entered.len > 0: submit(d, entered)
     sameLine()
     if button("Cancel", 90, 32): d.requestClose())

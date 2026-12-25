@@ -175,6 +175,16 @@ proc drawLookTab(dialog: GlassDialog) =
       y += max(textFlowHeight(Samples[column], w - FontX - 14, face, size, spacing), 20) + 10
   endCard()
 
+proc drawFileButtons() =
+  ## settings.json and the fetch log, for the programs that have them.
+  if gSettingsFile.len > 0:
+    cursor(14, 464)
+    if button("Open settings.json", 180, 32):   # the editor registered for .json
+      discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
+  if gOnLog != nil:
+    cursor(210, 464)
+    if button("Fetch log", 140, 32): gOnLog()
+
 proc drawDisplayTab(dialog: GlassDialog) =
   ## reader's tab: its one font (any installed name), the size in pt and the page text.
   discard dialog
@@ -200,13 +210,7 @@ proc drawDisplayTab(dialog: GlassDialog) =
     cursor(14, 424); text("Colours")
     cursor(FieldX + 100, 420); itemWidth(160)
     if combo("##theme", Themes, gTheme): gLook.theme = Themes[gTheme]
-    if gSettingsFile.len > 0:
-      cursor(14, 464)
-      if button("Open settings.json", 180, 32):   # the editor registered for .json
-        discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
-    if gOnLog != nil:
-      cursor(210, 464)
-      if button("Fetch log", 140, 32): gOnLog()
+    drawFileButtons()
     cursor(FieldX + 150, 80); text("Display")
     cursor(FieldX + 230, 76); itemWidth(160)   # before READ view: its list opens over the rows below
     if combo("##display", Displays, gDisplay): gLook.density = gDisplay
@@ -222,6 +226,14 @@ proc drawSystemTab(dialog: GlassDialog) =
     cursor(14, 14); discard checkbox("Start with Windows", gAutostart)
     cursor(40, 42); help("starts when you sign in to Windows", Width.float32 - 80)
   endCard()
+
+proc chosenLook(withDisplayFont: bool): LookSettings =
+  ## The look as set in the tabs; `withDisplayFont`: the tab Display with its font field was shown.
+  result = gLook
+  result.layout = Layout(gLayout)
+  for column in Column:
+    if gFontIndex[column] in 0 ..< gFonts.len: result.fonts[column].font = gFonts[gFontIndex[column]]
+  if withDisplayFont and fromBuffer(gDisplayFont).strip().len > 0: result.fonts[colReading].font = fromBuffer(gDisplayFont).strip()
 
 proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, look: LookSettings,
                    onOk: proc (r: SettingsResult), lookTab = true, displayTab = false, settingsFile = "",
@@ -268,13 +280,8 @@ proc showSettings*(owner: HWND, feeds: seq[FeedRow], daemon: DaemonSettings, loo
   spec.onOk = proc (rows: seq[FeedRow], changed: bool): string =
     let d = chosen()
     if d.setting == dsRemote and d.url.len == 0: return "Enter the address of the external FeedDaemon (tab “FeedDaemon”)."
-    var look = gLook
-    look.layout = Layout(gLayout)
-    for column in Column:
-      if gFontIndex[column] in 0 ..< gFonts.len: look.fonts[column].font = gFonts[gFontIndex[column]]
-    if displayTab and fromBuffer(gDisplayFont).strip().len > 0: look.fonts[colReading].font = fromBuffer(gDisplayFont).strip()
     if autostartName.len > 0 and gAutostart != isAutostart(autostartName): setAutostart(autostartName, gAutostart)
-    onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, look: look))
+    onOk(SettingsResult(feeds: rows, feedsChanged: changed, daemon: d, look: chosenLook(displayTab)))
     ""
   spec.onClosed = proc (accepted: bool) = gOpen = false
   gWindow = openSettingsWindow(owner, spec)

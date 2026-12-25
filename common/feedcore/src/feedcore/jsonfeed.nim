@@ -23,10 +23,10 @@ proc nestingOk(text: string): bool =
       elif character == '\\': escaped = true
       elif character == '"': inString = false
     elif character == '"': inString = true
-    elif character == '{' or character == '[':
+    elif character in {'{', '['}:
       inc depth
       if depth > MaxJsonDepth: return false
-    elif character == '}' or character == ']':
+    elif character in {'}', ']'}:
       dec depth
   true
 
@@ -55,6 +55,29 @@ proc isJsonFeedBody*(body: string): bool =
   ## True for a JSON object that looks like a JSON Feed (cheap check, no full parse).
   body.contains("jsonfeed.org") or (body.contains("\"items\"") and body.contains("\"title\""))
 
+proc categoriesOf(item: JsonNode): seq[string] =
+  let tagsNode = item{"tags"}
+  if tagsNode == nil or tagsNode.kind != JArray: return
+  for tag in tagsNode:
+    if tag.kind != JString: continue
+    let categoryName = sanitizeToPlainText(tag.str)
+    if categoryName.len > 0: result.add categoryName
+
+proc feedItemOf(item: JsonNode, feedTitle: string): FeedItem =
+  let contentHtml = item.stringField("content_html")
+  let contentText = item.stringField("content_text")
+  let content = if contentHtml.len > 0: sanitizeToPlainText(contentHtml) else: sanitizeToPlainText(contentText)
+  var summary = sanitizeToPlainText(item.stringField("summary"))
+  if summary.len == 0: summary = cutUtf8(content, DerivedSummaryBytes)
+  var link = item.stringField("url")
+  if link.len == 0: link = item.stringField("external_url")
+  var published = item.stringField("date_published")
+  if published.len == 0: published = item.stringField("date_modified")
+  result = FeedItem(
+    title: sanitizeToPlainText(item.stringField("title")), link: httpLinkOnly(link), summary: summary,
+    body: cutUtf8(content, MaxBodyBytes), imageUrl: imageOf(item, contentHtml), feedTitle: feedTitle,
+    published: published, guid: item.stringField("id"), categories: categoriesOf(item))
+
 proc parseJsonFeedItems*(body: string): JsonFeedResult =
   ## Never raises. `ok` is false with a reason when the body is no JSON Feed.
   if not nestingOk(body):
@@ -74,25 +97,5 @@ proc parseJsonFeedItems*(body: string): JsonFeedResult =
 
   let feedTitle = sanitizeToPlainText(root.stringField("title"))
   for item in itemsNode:
-    if item.kind != JObject: continue
-    let contentHtml = item.stringField("content_html")
-    let contentText = item.stringField("content_text")
-    let content = if contentHtml.len > 0: sanitizeToPlainText(contentHtml) else: sanitizeToPlainText(contentText)
-    var summary = sanitizeToPlainText(item.stringField("summary"))
-    if summary.len == 0: summary = cutUtf8(content, DerivedSummaryBytes)
-    var link = item.stringField("url")
-    if link.len == 0: link = item.stringField("external_url")
-    var published = item.stringField("date_published")
-    if published.len == 0: published = item.stringField("date_modified")
-    var feedItem = FeedItem(
-      title: sanitizeToPlainText(item.stringField("title")), link: httpLinkOnly(link), summary: summary,
-      body: cutUtf8(content, MaxBodyBytes), imageUrl: imageOf(item, contentHtml), feedTitle: feedTitle,
-      published: published, guid: item.stringField("id"))
-    let tagsNode = item{"tags"}
-    if tagsNode != nil and tagsNode.kind == JArray:
-      for tag in tagsNode:
-        if tag.kind == JString:
-          let categoryName = sanitizeToPlainText(tag.str)
-          if categoryName.len > 0: feedItem.categories.add categoryName
-    result.items.add feedItem
+    if item.kind == JObject: result.items.add feedItemOf(item, feedTitle)
   result.ok = true

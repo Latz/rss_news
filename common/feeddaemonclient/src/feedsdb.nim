@@ -62,6 +62,25 @@ when defined(windows):
     result = newString(byteCount)
     if byteCount > 0: copyMem(addr result[0], textPointer, byteCount)
 
+  proc prepareArticles(api: Api, db: PDb, statement: var PStmt): int =
+    ## Prepares the query of readArticles; returns how many of the newer columns the table has, -1: no such table yet.
+    const Columns = "rowid,feed_url,feed_title,title,url,guid,summary,content,image_url,published_at,fetched_at"
+    const Rest = " FROM articles WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
+    # newer columns last: a feeds.db written by an older daemon lacks categories, then thumb_url, then author
+    for i, columns in [",author,thumb_url,categories", ",author,thumb_url", ",author", ""]:
+      let sql = "SELECT " & Columns & columns & Rest
+      if api.prepare(db, sql.cstring, cint(sql.len), addr statement, nil) == SqliteOk: return 3 - i
+    -1
+
+  proc articleAt(api: Api, statement: PStmt, extra: int): DbArticle =
+    DbArticle(rowid: api.colInt64(statement, 0), feedUrl: api.text(statement, 1), feedTitle: api.text(statement, 2),
+              title: api.text(statement, 3), url: api.text(statement, 4), guid: api.text(statement, 5), summary: api.text(statement, 6),
+              content: api.text(statement, 7), imageUrl: api.text(statement, 8),
+              publishedAt: api.colInt64(statement, 9), fetchedAt: api.colInt64(statement, 10),
+              author: (if extra >= 1: api.text(statement, 11) else: ""),
+              thumbUrl: (if extra >= 2: api.text(statement, 12) else: ""),
+              categories: (if extra >= 3: linesOf(api.text(statement, 13)) else: @[]))
+
   proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArticle] =
     ## Rows with rowid > afterRowid, oldest first. Call from any thread; opens and closes the DB each time.
     let (apiLoaded, api) = loadApi()
@@ -73,27 +92,13 @@ when defined(windows):
     defer: discard api.close(db)
     discard api.busyTimeout(db, 5000)
     var statement: PStmt
-    const Columns = "rowid,feed_url,feed_title,title,url,guid,summary,content,image_url,published_at,fetched_at"
-    const Rest = " FROM articles WHERE rowid > ?1 ORDER BY rowid LIMIT ?2"
-    # newer columns last: a feeds.db written by an older daemon lacks categories, then thumb_url, then author
-    var extra = -1
-    for i, columns in [",author,thumb_url,categories", ",author,thumb_url", ",author", ""]:
-      let sql = "SELECT " & Columns & columns & Rest
-      if api.prepare(db, sql.cstring, cint(sql.len), addr statement, nil) == SqliteOk:
-        extra = 3 - i
-        break
+    let extra = api.prepareArticles(db, statement)
     if extra < 0: return   # no such table yet
     defer: discard api.finalize(statement)
     discard api.bindInt64(statement, 1, afterRowid)
     discard api.bindInt64(statement, 2, int64(limit))
     while api.step(statement) == SqliteRow:
-      result.add DbArticle(rowid: api.colInt64(statement, 0), feedUrl: api.text(statement, 1), feedTitle: api.text(statement, 2),
-                           title: api.text(statement, 3), url: api.text(statement, 4), guid: api.text(statement, 5), summary: api.text(statement, 6),
-                           content: api.text(statement, 7), imageUrl: api.text(statement, 8),
-                           publishedAt: api.colInt64(statement, 9), fetchedAt: api.colInt64(statement, 10),
-                           author: (if extra >= 1: api.text(statement, 11) else: ""),
-                           thumbUrl: (if extra >= 2: api.text(statement, 12) else: ""),
-                           categories: (if extra >= 3: linesOf(api.text(statement, 13)) else: @[]))
+      result.add api.articleAt(statement, extra)
 else:
   proc readArticles*(dbPath: string, afterRowid: int64, limit = 5000): seq[DbArticle] =
     ## Pull model: no local database, so never any rows.

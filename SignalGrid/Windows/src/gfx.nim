@@ -196,19 +196,20 @@ proc dot*(cx, cy, r: float32, color: Color) =
   var e = Ellipse(p: Ptf(x: cx, y: cy), rx: r, ry: r)
   slot(rt, 21, proc(s: ComPtr, e: ptr Ellipse, b: ComPtr) {.stdcall.})(rt, addr e, brush)
 
+proc codepointAt(s: string, i: int): tuple[codepoint, byteCount: int] {.inline.} =
+  let b = s[i].ord
+  if b < 0x80: return (b, 1)
+  elif b < 0xE0: result = (b and 0x1F, 2)
+  elif b < 0xF0: result = (b and 0x0F, 3)
+  else: result = (b and 0x07, 4)
+  for k in 1 ..< result.byteCount:
+    result.codepoint = (result.codepoint shl 6) or (if i + k < s.len: s[i + k].ord and 0x3F else: 0)
+
 proc utf16Of(s: string, buf: var array[700, uint16]): int =
   var i = 0
   while i < s.len and result < 690:
-    let b = s[i].ord
-    var codepoint: int
-    var l: int
-    if b < 0x80: codepoint = b; l = 1
-    elif b < 0xE0: codepoint = b and 0x1F; l = 2
-    elif b < 0xF0: codepoint = b and 0x0F; l = 3
-    else: codepoint = b and 0x07; l = 4
-    for k in 1 ..< l:
-      codepoint = (codepoint shl 6) or (if i + k < s.len: s[i + k].ord and 0x3F else: 0)
-    i += l
+    let (codepoint, byteCount) = s.codepointAt(i)
+    i += byteCount
     if codepoint >= 0x10000:
       let v = codepoint - 0x10000
       buf[result] = uint16(0xD800 + (v shr 10))
