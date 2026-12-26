@@ -3,7 +3,6 @@
 ## platform.requestRedraw.
 import std/[unicode, strutils, os]
 import winim/lean
-import winim/inc/shellapi
 import winsys
 import d2d except rgb, rect
 import uitypes, platform, gfx, app

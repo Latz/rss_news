@@ -10,8 +10,8 @@ Small Windows helpers shared by the feed programs (MidashiGawa, Newsboard, NewsR
 - `registerWindowClass(name, wndProc, style, background, icon)` - true when the class is usable
   (also if it already existed), false on a real failure
 
-`winshell` (own module) declares the parts of `commdlg.h`, `commctrl.h` and `shellapi.h` the programs use. Import it
-instead of `winim/shell`, `winim/inc/shellapi`, `commdlg` or `commctrl`: those make every build much slower (see the module).
+`winshell` (own module) declares the parts of `commdlg.h`, `commctrl.h`, `shellapi.h`, `dwmapi.h` and `objbase.h` the programs use. Import it
+instead of `winim/shell`, `winim/inc/shellapi`, `commdlg`, `commctrl`, `dwmapi`, `uxtheme` or `objbase`: those make every build much slower (see the module).
 
 The module does not re-export winim; callers `import winim/lean` themselves.
 

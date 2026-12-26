@@ -5,7 +5,7 @@
 ##   C  restart with articles nobody acked: retention_days removes them
 import std/[json, os, times, tables, strutils, sequtils]
 import winim/lean
-import winim/inc/shellapi
+import winshell
 import sqlite
 import testserver
 

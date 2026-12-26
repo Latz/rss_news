@@ -2,7 +2,7 @@
 ## UI-thread messages (posted to the window), timers, URLs, the worker's wake-up event and the switches that differ
 ## from Linux (blur-behind glass, drawn settings window).
 import winim/lean
-import winim/inc/shellapi
+import winshell
 import std/[os, strutils]
 import feedbackend
 import uitypes

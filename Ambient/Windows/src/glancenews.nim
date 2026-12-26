@@ -4,9 +4,7 @@
 import std/[strutils, locks, os]
 from std/times import getTime, toUnix
 import winim/lean
-import winim/inc/dwmapi
-import winim/inc/uxtheme
-import winim/inc/shellapi
+import winshell
 import wingpu
 import feedlink, feedbackend
 import types, anim, selection, feeds, config, wstr, daemonfeed, theme, layout, settings, settingsdlg, impressions

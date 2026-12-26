@@ -7,7 +7,7 @@
 import std/[atomics, hashes, os, strutils, times]
 when defined(windows):
   import winim/lean
-  import winim/inc/shellapi
+  import winshell
 else:
   import std/osproc
 import uipost

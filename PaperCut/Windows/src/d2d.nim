@@ -2,7 +2,7 @@
 ## winim has no D2D/DWrite, so every method used by Papercut is declared here.
 ## Vtable indices were checked against the mingw-w64 d2d1.h / dwrite.h headers.
 import winim/lean
-import winim/inc/objbase
+import winshell
 
 type
   ComObj = object

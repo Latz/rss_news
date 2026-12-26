@@ -4,6 +4,8 @@ import winshell
 from winim/inc/commdlg import nil
 from winim/inc/commctrl import nil
 from winim/inc/shellapi import nil
+from winim/inc/uxtheme import nil
+from winim/inc/objbase import nil
 
 template sameLayout(ours, theirs: typedesc): bool =
   var a: ours
@@ -26,6 +28,10 @@ suite "winshell":
     doAssert sameLayout(winshell.LVCOLUMNW, commctrl.LVCOLUMNW)
     doAssert sameLayout(winshell.TNMCUSTOMDRAW, commctrl.TNMCUSTOMDRAW)
     doAssert sameLayout(winshell.NMLVCUSTOMDRAW, commctrl.NMLVCUSTOMDRAW)
+    doAssert sameLayout(winshell.TINITCOMMONCONTROLSEX, commctrl.TINITCOMMONCONTROLSEX)
+    doAssert sameLayout(winshell.NMLISTVIEW, commctrl.NMLISTVIEW)
+    doAssert sameLayout(winshell.TCITEMW, commctrl.TCITEMW)
+    doAssert sameLayout(winshell.MARGINS, uxtheme.MARGINS)
 
   test "constants have winim's values":
     doAssert winshell.OFN_OVERWRITEPROMPT == commdlg.OFN_OVERWRITEPROMPT
@@ -89,3 +95,26 @@ suite "winshell":
     doAssert winshell.NIF_MESSAGE == shellapi.NIF_MESSAGE
     doAssert winshell.NIF_ICON == shellapi.NIF_ICON
     doAssert winshell.NIF_TIP == shellapi.NIF_TIP
+    doAssert winshell.LVM_DELETEITEM == commctrl.LVM_DELETEITEM
+    doAssert winshell.LVM_SETITEMW == commctrl.LVM_SETITEMW
+    doAssert winshell.LVM_SETCOLUMNW == commctrl.LVM_SETCOLUMNW
+    doAssert winshell.LVIF_STATE == commctrl.LVIF_STATE
+    doAssert winshell.LVN_COLUMNCLICK == commctrl.LVN_COLUMNCLICK
+    doAssert winshell.NM_RCLICK == commctrl.NM_RCLICK
+    doAssert winshell.ICC_LISTVIEW_CLASSES == commctrl.ICC_LISTVIEW_CLASSES
+    doAssert winshell.ICC_TAB_CLASSES == commctrl.ICC_TAB_CLASSES
+    doAssert winshell.TCM_FIRST == commctrl.TCM_FIRST
+    doAssert winshell.TCM_INSERTITEMW == commctrl.TCM_INSERTITEMW
+    doAssert winshell.TCM_DELETEALLITEMS == commctrl.TCM_DELETEALLITEMS
+    doAssert winshell.TCM_GETCURSEL == commctrl.TCM_GETCURSEL
+    doAssert winshell.TCM_SETCURSEL == commctrl.TCM_SETCURSEL
+    doAssert winshell.TCN_FIRST == commctrl.TCN_FIRST
+    doAssert winshell.TCN_SELCHANGE == commctrl.TCN_SELCHANGE
+    doAssert winshell.TCIF_TEXT == commctrl.TCIF_TEXT
+    doAssert winshell.NIM_MODIFY == shellapi.NIM_MODIFY
+    doAssert winshell.NIF_INFO == shellapi.NIF_INFO
+    doAssert winshell.NIIF_INFO == shellapi.NIIF_INFO
+    doAssert winshell.SE_ERR_ACCESSDENIED == shellapi.SE_ERR_ACCESSDENIED
+    doAssert winshell.CLSCTX_INPROC_SERVER == objbase.CLSCTX_INPROC_SERVER
+    doAssert winshell.COINIT_APARTMENTTHREADED == objbase.COINIT_APARTMENTTHREADED
+    doAssert winshell.COINIT_MULTITHREADED == objbase.COINIT_MULTITHREADED

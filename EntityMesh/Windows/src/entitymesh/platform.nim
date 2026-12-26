@@ -3,7 +3,7 @@
 ## folder and the switches that differ from Linux (blur-behind glass).
 import std/[os, strutils]
 import winim/lean
-import winim/inc/shellapi
+import winshell
 import feedbackend
 import entitymesh/uitypes
 

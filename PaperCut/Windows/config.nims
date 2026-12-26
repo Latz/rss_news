@@ -14,3 +14,4 @@ if projectName() == "papercut":
 switch("path", "../../common/feeddaemonclient/src")
 switch("path", "../../common/feedcore/src")
 switch("path", "../../common/Windows/winhttp/src")
+switch("path", "../../common/Windows/winsys/src")

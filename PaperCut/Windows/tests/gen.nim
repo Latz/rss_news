@@ -1,7 +1,7 @@
 ## Headless pipeline check: nim c -r -p:src tests/gen.nim  (set PAPERCUT_HOME to keep AppData clean)
 import std/[os, times, tables]
 import winim/lean
-import winim/inc/objbase
+import winshell
 import model, store, press
 
 discard CoInitializeEx(nil, COINIT_MULTITHREADED)

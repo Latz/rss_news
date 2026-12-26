@@ -9,7 +9,7 @@
 ##   releaseradar.exe --shot FILE  same, and save a screenshot of the drawer as BMP
 import std/[atomics, os, strutils, times]
 import winim/lean
-import winim/inc/shellapi
+import winshell
 import feedlink, feedbackend, feedadapter
 import rr/[classify, config, drawer, ingest, links, store, tray, trace, view]
 import rr/win32/com

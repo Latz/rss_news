@@ -1,5 +1,5 @@
-## The parts of commdlg.h, commctrl.h and shellapi.h the programs use, under the names winim has for them.
-## Use it instead of winim/shell and winim/inc/[shellapi, commdlg, commctrl]: those load winim's objbase, and with that
+## The parts of commdlg.h, commctrl.h, shellapi.h, dwmapi.h and objbase.h the programs use, under the names winim has for them.
+## Use it instead of winim/shell and winim/inc/[shellapi, commdlg, commctrl, dwmapi, uxtheme, objbase]: those load winim's objbase, and with that
 ## anywhere in a program the compiler takes about twice as long, for unittest2's `check` over 20 times.
 ## tests/test_winshell.nim compares every declaration with winim's.
 import winim/lean
@@ -61,11 +61,34 @@ const
   LVM_GETTEXTCOLOR* = LVM_FIRST+35
   LVM_GETITEMTEXTW* = LVM_FIRST+115
   LVN_ITEMCHANGED* = LVN_FIRST-1
+  LVM_DELETEITEM* = LVM_FIRST+8
+  LVM_SETITEMW* = LVM_FIRST+76
+  LVM_SETCOLUMNW* = LVM_FIRST+96
+  LVIF_STATE* = 0x8
+  LVN_COLUMNCLICK* = LVN_FIRST-8
+  NM_RCLICK* = NM_FIRST-5
+  ICC_LISTVIEW_CLASSES* = 0x1
+  ICC_TAB_CLASSES* = 0x8
+  TCM_FIRST* = 0x1300
+  TCM_INSERTITEMW* = TCM_FIRST+62
+  TCM_DELETEALLITEMS* = TCM_FIRST+9
+  TCM_GETCURSEL* = TCM_FIRST+11
+  TCM_SETCURSEL* = TCM_FIRST+12
+  TCN_FIRST* = 0-550
+  TCN_SELCHANGE* = TCN_FIRST-1
+  TCIF_TEXT* = 0x1
   NIM_ADD* = 0x00000000
   NIM_DELETE* = 0x00000002
   NIF_MESSAGE* = 0x00000001
   NIF_ICON* = 0x00000002
   NIF_TIP* = 0x00000004
+  NIM_MODIFY* = 0x00000001
+  NIF_INFO* = 0x00000010
+  NIIF_INFO* = 0x00000001
+  SE_ERR_ACCESSDENIED* = 5
+  CLSCTX_INPROC_SERVER* = 0x1
+  COINIT_APARTMENTTHREADED* = 0x2
+  COINIT_MULTITHREADED* = 0x0
 
 type
   LPOFNHOOKPROC* = proc (P1: HWND, P2: UINT, P3: WPARAM, P4: LPARAM): UINT_PTR {.stdcall.}
@@ -211,6 +234,31 @@ type
     rcText*: RECT
     uAlign*: UINT
   LPNMLVCUSTOMDRAW* = ptr NMLVCUSTOMDRAW
+  TINITCOMMONCONTROLSEX* {.pure.} = object
+    dwSize*: DWORD
+    dwICC*: DWORD
+  NMLISTVIEW* {.pure.} = object
+    hdr*: NMHDR
+    iItem*: int32
+    iSubItem*: int32
+    uNewState*: UINT
+    uOldState*: UINT
+    uChanged*: UINT
+    ptAction*: POINT
+    lParam*: LPARAM
+  TCITEMW* {.pure.} = object
+    mask*: UINT
+    dwState*: DWORD
+    dwStateMask*: DWORD
+    pszText*: LPWSTR
+    cchTextMax*: int32
+    iImage*: int32
+    lParam*: LPARAM
+  MARGINS* {.pure.} = object
+    cxLeftWidth*: int32
+    cxRightWidth*: int32
+    cyTopHeight*: int32
+    cyBottomHeight*: int32
   SUBCLASSPROC* = proc (hWnd: HWND, uMsg: UINT, wParam: WPARAM, lParam: LPARAM, uIdSubclass: UINT_PTR, dwRefData: DWORD_PTR): LRESULT {.stdcall.}
 
 proc GetOpenFileNameW*(P1: ptr OPENFILENAMEW): WINBOOL {.discardable, stdcall, dynlib: "comdlg32", importc.}
@@ -222,6 +270,13 @@ proc Shell_NotifyIconW*(dwMessage: DWORD, lpData: ptr NOTIFYICONDATAW): WINBOOL 
 proc InitCommonControls*(): void {.stdcall, dynlib: "comctl32", importc.}
 proc SetWindowSubclass*(hWnd: HWND, pfnSubclass: SUBCLASSPROC, uIdSubclass: UINT_PTR, dwRefData: DWORD_PTR): WINBOOL {.discardable, stdcall, dynlib: "comctl32", importc.}
 proc DefSubclassProc*(hWnd: HWND, uMsg: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.discardable, stdcall, dynlib: "comctl32", importc.}
+proc InitCommonControlsEx*(P1: ptr TINITCOMMONCONTROLSEX): WINBOOL {.discardable, stdcall, dynlib: "comctl32", importc.}
+proc IsUserAnAdmin*(): WINBOOL {.discardable, stdcall, dynlib: "shell32", importc.}
+proc DwmExtendFrameIntoClientArea*(hWnd: HWND, pMarInset: ptr MARGINS): HRESULT {.discardable, stdcall, dynlib: "dwmapi", importc.}
+proc DwmSetWindowAttribute*(hwnd: HWND, dwAttribute: DWORD, pvAttribute: LPCVOID, cbAttribute: DWORD): HRESULT {.discardable, stdcall, dynlib: "dwmapi", importc.}
+proc CoInitializeEx*(pvReserved: LPVOID, dwCoInit: DWORD): HRESULT {.discardable, stdcall, dynlib: "ole32", importc.}
+proc CoUninitialize*(): void {.stdcall, dynlib: "ole32", importc.}
+proc CoCreateInstance*(rclsid: REFCLSID, pUnkOuter: pointer, dwClsContext: DWORD, riid: REFIID, ppv: ptr LPVOID): HRESULT {.discardable, stdcall, dynlib: "ole32", importc.}
 
 proc ListView_GetItemRect*(list: HWND, item: int32, rect: ptr RECT, part: int32): BOOL =
   rect.left = part   # in: which part of the item (LVIR_BOUNDS); out: the rectangle

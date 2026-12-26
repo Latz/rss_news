@@ -2,7 +2,7 @@
 ## and the context menu. No resources are needed: the icons are drawn into a 32x32 bitmap at start.
 import std/[math, strutils]
 import winim/lean
-import winim/inc/shellapi
+import winshell
 import store
 
 const

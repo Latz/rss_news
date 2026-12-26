@@ -1,7 +1,8 @@
 ## Papercut - the anti-scroll RSS newspaper. Window, input, paging, animation, edition lifecycle.
 import std/[os, strutils, tables, times, monotimes, math, osproc, atomics]
 import winim/lean
-import winim/inc/[objbase, shellapi, psapi]
+import winim/inc/psapi
+import winshell
 import model, d2d, layout, render, demo, store, scheduler, press
 
 const

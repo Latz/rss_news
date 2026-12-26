@@ -2,7 +2,8 @@
 ## Native Win32 + Direct2D/DirectWrite, zero CPU while idle (message-driven,
 ## animation timer only runs while something is moving).
 import std/[algorithm, strutils, sets, hashes, math]
-import winim/lean, winim/inc/shellapi
+import winim/lean
+import winshell
 import model, store, gfx, ownfetch, stream, clusterjob, saver
 import feedlink, feedbackend, daemonfeed
 import glass, popup, daemondlg

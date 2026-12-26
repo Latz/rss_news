@@ -3,7 +3,8 @@
 ## posts WmFetchDone when the results are ready; the UI thread converts and merges them.
 import std/[math, tables, sets, algorithm, strutils, os, random, times, monotimes, unicode]
 import winim/lean
-import winim/inc/[psapi, shellapi]
+import winim/inc/psapi
+import winshell
 import winsys
 import feedcore/identity
 import feedlink

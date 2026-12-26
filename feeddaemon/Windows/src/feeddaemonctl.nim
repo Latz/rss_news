@@ -14,7 +14,8 @@
 ## token create --all`) and has a read-only retention field.
 import std/[json, os, times, locks, atomics, strutils, uri, tables, algorithm, parseutils]
 import winim/lean
-import winim/inc/[commctrl, winsvc, shellapi]
+import winim/inc/winsvc
+import winshell
 import daemonclient, feedpair
 from feedremote import remoteCallTimeout
 import feedcore/[http, feedcheck]
