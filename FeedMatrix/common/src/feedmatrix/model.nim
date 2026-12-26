@@ -1,7 +1,7 @@
 ## The SOURCES tree and the STORIES list: counts, sorting, selection, read state.
 import std/[strutils, tables, sets, algorithm, sequtils, times]
 from std/unicode import runeLen
-import store, queries, grid
+import store/store, queries/queries, grid
 import gfx
 import state, undo, language
 from cmdline import categoryNames

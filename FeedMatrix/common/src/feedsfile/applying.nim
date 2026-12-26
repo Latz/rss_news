@@ -1,90 +1,18 @@
-## feeds.json: the subscriptions as a file a person (or another tool) can edit, and the two ways between it and the store.
-## The store stays the truth for stories and their state; the file holds only what is subscribed:
-##   {"version": 1, "folders": [["News"], ["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"]}]}
-## A folder is the list of names from the top; "folders" also keeps the empty ones. `title` and `folder` are optional, a feed
-## may also be a plain address string. Applying a file makes the store match it: a feed that is not in the file is deleted
-## with its stories (as in the settings window), a folder that is not in it goes too.
-import std/[json, os, strutils, sets, tables]
-import feedcore/types
-import store, queries, opml
+## feeds.json -> store: makes the store match the file, in one transaction.
+##
+## Input:  the open database and the text of feeds.json.
+## Output: the changed feed and folder tables; an ApplyResult with the counts, or the reason why nothing was applied.
+import std/[json, strutils, sets, tables]
+import ../store/store, ../queries/queries, ../opml/opml, parsing
 
 type ApplyResult* = object
   ok*: bool
   error*: string                 ## why nothing was applied (ok = false)
   added*, removed*, changed*, folders*: int   ## feeds added / deleted / renamed or moved; folders created or deleted
 
-proc folderPath(id: int64, byId: Table[int64, FolderInfo]): seq[string] =
-  ## Names from the top down to folder `id`; a damaged parent loop ends the walk.
-  var at = id
-  var steps = 0
-  while at != 0 and byId.hasKey(at) and steps <= byId.len:
-    result.insert(byId[at].name, 0)
-    at = byId[at].parent
-    inc steps
-
-proc feedsToJson*(db: PDb): string =
-  ## The current subscriptions, pretty-printed, feeds by title.
-  let feeds = db.feedInfos()
-  let folders = db.folderInfos(@[])
-  var byId: Table[int64, FolderInfo]
-  for f in folders: byId[f.id] = f
-  var root = newJObject()
-  root["version"] = %1
-  var folderList = newJArray()
-  for f in folders: folderList.add %folderPath(f.id, byId)
-  root["folders"] = folderList
-  var feedList = newJArray()
-  for f in feeds:
-    var item = newJObject()
-    item["url"] = %f.url
-    if f.title != f.url: item["title"] = %f.title      # an untitled feed shows its address as the title
-    if f.folderId != 0: item["folder"] = %folderPath(f.folderId, byId)
-    if f.images: item["images"] = %true                 # pictures in the reading pane; missing = off
-    if f.view != rvDefault: item["view"] = %($f.view)   # auto / feed / text / story; missing = the setting's default
-    feedList.add item
-  root["feeds"] = feedList
-  root.pretty() & "\n"
-
-proc writeFileAtomic*(path, text: string) =
-  ## Written beside the target and renamed over it, so a watcher or an editor never sees half a file.
-  let temp = path & ".tmp"
-  writeFile(temp, text)
-  moveFile(temp, path)
-
-proc pathOf(node: JsonNode): seq[string] =
-  case (if node == nil: JNull else: node.kind)
-  of JArray:
-    for name in node:
-      if name.kind == JString and name.getStr.strip().len > 0: result.add name.getStr.strip()
-  of JString:
-    if node.getStr.strip().len > 0: result.add node.getStr.strip()
-  else: discard
-
-type
-  Want = tuple[url, title: string, folder: seq[string], images: bool, view: ReadView]
-  Folders = object
-    ids: Table[string, int64]    ## path -> id, so a folder of many feeds is looked up once
-    keep: HashSet[int64]         ## the folders the file names, and their parents
-
-proc wantedFeeds(feeds: JsonNode): seq[Want] =
-  ## The usable entries of the "feeds" list: http(s) addresses, each once (case and trailing slashes ignored).
-  var seenKeys = initHashSet[string]()
-  for item in feeds:
-    var want: Want
-    case item.kind
-    of JString: want.url = item.getStr.strip()
-    of JObject:
-      want.url = item{"url"}.getStr.strip()
-      want.title = item{"title"}.getStr.strip()
-      want.folder = pathOf(item{"folder"})
-      want.images = item{"images"}.getBool
-      want.view = parseEnum[ReadView](item{"view"}.getStr, rvDefault)   # unknown names: the default
-    else: continue
-    if httpLinkOnly(want.url).len == 0: continue
-    let key = want.url.toLowerAscii().strip(chars = {'/'})
-    if key in seenKeys: continue
-    seenKeys.incl key
-    result.add want
+type Folders = object
+  ids: Table[string, int64]    ## path -> id, so a folder of many feeds is looked up once
+  keep: HashSet[int64]         ## the folders the file names, and their parents
 
 proc ensure(db: PDb, folders: var Folders, path: seq[string]): int64 =
   ## The folder at `path`, created on the way; it and its parents are kept.

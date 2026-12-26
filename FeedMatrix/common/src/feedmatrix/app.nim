@@ -7,7 +7,7 @@
 import std/[math, times, tables]
 import feedlink
 from feedseeker import FoundFeed
-import store, queries
+import store/store, queries/queries
 from std/os import `/`, fileExists
 from std/strutils import strip
 from std/unicode import runeLen

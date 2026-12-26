@@ -2,7 +2,7 @@ import std/[os, times]
 import unittest2
 import feedcore/types
 import feedsdb, feedbackend
-import store, queries, refresh, daemonfeed
+import store/store, queries/queries, refresh/refresh, daemonfeed
 
 suite "daemonfeed":
   let path = getTempDir() / ("reader2_daemon_" & $getCurrentProcessId() & ".db")

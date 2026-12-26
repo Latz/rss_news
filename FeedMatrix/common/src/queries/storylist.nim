@@ -1,0 +1,74 @@
+## Story lists, and the text and pictures of one story.
+##
+## Input:  the open database; the filters of a list (feed, folder, unread, starred, ...) or story ids.
+## Output: the rows of a list as seq[StoryRow]; one story's StoryBody or picture address. Nothing is changed.
+import std/strutils
+import ../store/store
+
+type
+  StoryRow* = object
+    id*, feedId*, published*: int64
+    title*, author*, feedTitle*: string
+    read*, starred*: bool
+    later*: int64             # when put on the read-later list, 0 = not on it
+  StoryBody* = object
+    title*, author*, url*, text*: string
+
+const StoryColumns = """SELECT s.id, s.feed_id, s.published, s.title, s.author,
+  CASE WHEN f.title = '' THEN f.url ELSE f.title END, s.read, s.starred, s.later FROM story s JOIN feed f ON f.id = s.feed_id """
+
+proc rowsOf(st: PStmt): seq[StoryRow] =
+  while st.step():
+    result.add StoryRow(id: st.colInt(0), feedId: st.colInt(1), published: st.colInt(2), title: st.colText(3),
+                        author: st.colText(4), feedTitle: st.colText(5), read: st.colInt(6) != 0, starred: st.colInt(7) != 0,
+                        later: st.colInt(8))
+
+proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
+              folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = []): seq[StoryRow] =
+  ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it; feedIds = only these feeds.
+  # Only the filters in use go into the SQL: a bound `?3 = 0 OR ...` cannot use story_starred or story_feed_unread.
+  var where: seq[string]
+  if feedId != 0: where.add "s.feed_id = ?1"
+  if unreadOnly: where.add "s.read = 0"
+  if starredOnly: where.add "s.starred = 1"
+  if laterOnly: where.add "s.later > 0"
+  if failedOnly: where.add "s.feed_id IN (SELECT id FROM feed WHERE error <> '')"
+  if feedIds.len > 0:   # numbers only: nothing to quote
+    var list: seq[string]
+    for id in feedIds: list.add $id
+    where.add "s.feed_id IN (" & list.join(",") & ")"
+  if folderId != 0: where.add "s.feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
+  let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
+                      StoryColumns & (if where.len > 0: "WHERE " & where.join(" AND ") & " " else: "") &
+                      (if laterOnly: "ORDER BY s.later, s.id " else: "ORDER BY s.published DESC, s.id DESC ") & "LIMIT ?4")
+  defer: finalize(st)
+  st.bindInt(1, feedId); st.bindInt(4, limit); st.bindInt(5, folderId)
+  result = rowsOf(st)
+
+proc storiesByIds*(db: PDb, ids: openArray[int64]): seq[StoryRow] =
+  ## In the order of `ids` (e.g. search ranking); unknown ids are skipped.
+  let st = db.prepare(StoryColumns & "WHERE s.id = ?1")
+  defer: finalize(st)
+  for id in ids:
+    st.reset(); st.bindInt(1, id)
+    result.add rowsOf(st)
+
+proc storyBody*(db: PDb, id: int64): StoryBody =
+  let st = db.prepare("SELECT title, author, url, text FROM story WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, id)
+  if st.step(): StoryBody(title: st.colText(0), author: st.colText(1), url: st.colText(2), text: st.colText(3)) else: StoryBody()
+
+proc storyImageUrl*(db: PDb, id: int64): string =
+  ## The feed's own picture of a story, "" if it had none (or was stored before pictures were kept).
+  let st = db.prepare("SELECT image_url FROM story WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, id)
+  if st.step(): st.colText(0) else: ""
+
+proc storyThumbUrl*(db: PDb, id: int64): string =
+  ## The feed's picture of a story for a thumbnail: its smaller variant when the feed offers one, "" if none.
+  let st = db.prepare("SELECT CASE WHEN thumb_url <> '' THEN thumb_url ELSE image_url END FROM story WHERE id = ?1")
+  defer: finalize(st)
+  st.bindInt(1, id)
+  if st.step(): st.colText(0) else: ""

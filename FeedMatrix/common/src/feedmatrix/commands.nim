@@ -3,7 +3,7 @@ import std/[strutils, times, tables, sets, sequtils]
 import feedcore/feedrules
 import feedseeker
 import feedlink
-import store, queries, opml
+import store/store, queries/queries, opml/opml
 from fulltext import forgetText
 import reader2/daemonfeed
 from reader2/settings import Themes, Densities, NavCols, ReadPcts, BlindSearches

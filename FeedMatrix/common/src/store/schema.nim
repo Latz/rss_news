@@ -1,11 +1,11 @@
-## SQLite store of the FeedMatrix: folders, feeds, stories.
-import std/[os, strutils]
-import sqlite
-export sqlite
+## The database schema and its version.
+##
+## Input:  none, constants only.
+## Output: SchemaVersion and Schema, the SQL that creates the tables, indexes and triggers.
 
 const
-  SchemaVersion = 11
-  Schema = """
+  SchemaVersion* = 11
+  Schema* = """
   CREATE TABLE folder (
     id INTEGER PRIMARY KEY, name TEXT NOT NULL, parent INTEGER REFERENCES folder(id));
   CREATE INDEX folder_parent ON folder (parent);
@@ -59,65 +59,3 @@ const
     INSERT INTO story_fts (rowid, title, author, text) VALUES (new.id, new.title, new.author, new.text);
   END;
   """
-
-proc schemaVersion*(db: PDb): int =
-  let st = db.prepare("PRAGMA user_version")
-  defer: finalize(st)
-  if st.step(): int(st.colInt(0)) else: 0
-
-proc openStore*(path: string): PDb =
-  ## Opens the database, a new one gets the schema. One of an earlier version is refused and left as it is.
-  createDir(parentDir(path))
-  result = openDb(path)
-  try:
-    let version = schemaVersion(result)
-    if version notin [0, SchemaVersion]:
-      raise newException(SqliteError, path & " has database version " & $version & ", this program needs " & $SchemaVersion)
-    result.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON")   # WAL + NORMAL: no fsync per commit (28 ms per mark-read), a power cut loses at most the last commits, not the file
-    if version == 0:
-      result.exec("BEGIN")
-      try: result.exec(Schema & "PRAGMA user_version = " & $SchemaVersion & "; COMMIT")
-      except SqliteError:
-        result.exec("ROLLBACK")
-        raise
-    # a feed's newest stories without sorting all of them; outside Schema: databases of version 11 get it too
-    result.exec("CREATE INDEX IF NOT EXISTS story_feed_published ON story (feed_id, published)")
-  except CatchableError:
-    close(result)
-    raise
-
-proc addFolder*(db: PDb, name: string, parent = 0'i64): int64 =
-  let st = db.prepare("INSERT INTO folder (name, parent) VALUES (?1, nullif(?2, 0))")
-  defer: finalize(st)
-  st.bindText(1, name); st.bindInt(2, parent)
-  discard st.step()
-  db.lastRowId()
-
-proc addFeed*(db: PDb, url: string, title = "", folderId = 0'i64): int64 =
-  ## Returns the id of the feed, also when the url exists already (folder and title stay as they are).
-  let st = db.prepare("INSERT OR IGNORE INTO feed (url, title, folder_id) VALUES (?1, ?2, nullif(?3, 0))")
-  defer: finalize(st)
-  st.bindText(1, url); st.bindText(2, title); st.bindInt(3, folderId)
-  discard st.step()
-  if db.changes() > 0: return db.lastRowId()
-  let q = db.prepare("SELECT id FROM feed WHERE url = ?1")
-  defer: finalize(q)
-  q.bindText(1, url)
-  if q.step(): q.colInt(0) else: 0
-
-proc searchStories*(db: PDb, query: string, limit = 100): seq[int64] =
-  ## Story ids matching all words of `query` (prefix match on the last word), best match first.
-  var terms: seq[string]
-  for w in query.splitWhitespace():
-    terms.add('"' & w.replace("\"", "\"\"") & '"')
-  if terms.len == 0: return
-  terms[^1].add('*')
-  let st = db.prepare("SELECT rowid FROM story_fts WHERE story_fts MATCH ?1 ORDER BY rank LIMIT ?2")
-  defer: finalize(st)
-  st.bindText(1, terms.join(" ")); st.bindInt(2, limit)
-  while st.step(): result.add st.colInt(0)
-
-proc deleteFolder*(db: PDb, id: int64) =
-  ## Deletes the folder with all its subfolders at any depth; feeds inside stay, without a folder.
-  db.exec("""WITH RECURSIVE sub(id) AS (SELECT """ & $id & """ UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id)
-             DELETE FROM folder WHERE id IN (SELECT id FROM sub)""")

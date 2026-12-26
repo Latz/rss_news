@@ -1,6 +1,6 @@
 import std/[os, strutils]
 import unittest2
-import store, fulltext
+import store/store, fulltext
 
 const Para = "This is a real paragraph of the article with enough words to count as reading matter for the test. "
 

@@ -4,7 +4,7 @@
 import std/[os, strutils, sets, tables]
 import winim/lean
 include ../../common/src/feedmatrix/app
-import queries, fulltext, procusage
+import queries/queries, fulltext, procusage
 from glassui/imguilite import Pixels
 
 proc GetGuiResources(process: HANDLE, flags: DWORD): DWORD {.stdcall, dynlib: "user32", importc.}

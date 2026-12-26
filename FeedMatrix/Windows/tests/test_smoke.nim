@@ -5,7 +5,7 @@
 import std/[os, osproc, times, net, atomics, strutils, json]
 import unittest2
 import winim/lean
-import store, queries
+import store/store, queries/queries
 
 const Closed = "http://127.0.0.1:9/rss"
 let exe = currentSourcePath().parentDir / "feedmatrix_smoke.exe"

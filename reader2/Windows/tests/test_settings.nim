@@ -2,7 +2,7 @@ import std/[os, tables, strutils]
 import unittest2
 import feedcore/feedrules
 import feedbackend
-import store, queries, settings
+import store/store, queries/queries, settings
 
 suite "settings":
   let dir = getTempDir() / ("reader2_settings_" & $getCurrentProcessId())

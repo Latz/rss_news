@@ -1,6 +1,6 @@
 ## The time grid: stories per feed and hour over the last `Hours` hours (a heat map).
 import std/[tables, math]
-import store
+import store/store
 
 const Hours* = 48
 

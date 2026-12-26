@@ -14,7 +14,7 @@ from std/posix import exitnow
 import nimqt
 import nimqt/[qwidget, qevent, qobject, qapplication, qguiapplication, qcursor, qicon]
 import feedcore/appdata
-import store, opml, fulltext, feedsfile
+import store/store, opml/opml, fulltext, feedsfile/feedsfile
 import ../../common/src/feedmatrix/app
 import dbus, desktop, kwinbridge
 import feedmatrix/[win, gfx, keys]

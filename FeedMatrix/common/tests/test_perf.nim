@@ -3,7 +3,7 @@
 ## does not trip them but a full table scan does.
 import std/[os, monotimes, times]
 import unittest2
-import store, queries
+import store/store, queries/queries
 
 const
   Stories = 50_000

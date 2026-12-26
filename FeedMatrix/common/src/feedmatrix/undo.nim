@@ -1,7 +1,7 @@
 ## Ctrl-Z: the last 100 changes the user made (read / star, feeds and folders added, renamed, deleted), each one can be
 ## taken back alone. The log lives for this session only. The stories of a deleted feed are kept in TEMP tables (they
 ## vanish with the connection) up to UndoByteLimit; older deletions lose their snapshot first.
-import state, store, queries
+import state, store/store, queries/queries
 import gettext_i18n
 
 useDomain "feedmatrix"

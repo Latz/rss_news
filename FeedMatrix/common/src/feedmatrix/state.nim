@@ -1,7 +1,7 @@
 ## FeedMatrix's module-level state (SignalGrid style): constants, types, colours, the variables every part shares,
 ## and the small helpers on them (ages, colours, settings.json and feeds.json).
 import std/[times, sets, math, strutils, sequtils, tables]
-import store, queries, grid, feedsfile
+import store/store, queries/queries, grid, feedsfile/feedsfile
 import reader2/settings
 import gfx
 import cmdline, prefs, theme, win, language

@@ -3,7 +3,7 @@
 import std/os
 import winim/lean
 import feedcore/appdata
-import store, opml, fulltext
+import store/store, opml/opml, fulltext
 import reader2/ui
 
 proc say(text: string) =

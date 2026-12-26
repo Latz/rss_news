@@ -2,7 +2,7 @@
 import std/[strutils, times, uri]
 import winim/lean
 import glassui/[glassdialog, imguilite]
-import queries
+import queries/queries
 from win import openUrl
 import glassui/palette
 from feedcore/fetcher import checkFeed

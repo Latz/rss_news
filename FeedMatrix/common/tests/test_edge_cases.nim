@@ -2,7 +2,7 @@
 import std/[os, strutils, times, monotimes]
 import unittest2
 import feedcore/types
-import store, queries, opml, ingest
+import store/store, queries/queries, opml/opml, ingest/ingest
 
 proc tempDb(name: string): (PDb, string) =
   let path = getTempDir() / ("feedmatrix_edge_" & name & "_" & $getCurrentProcessId() & ".db")

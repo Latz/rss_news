@@ -1,6 +1,6 @@
 import std/[os, tables]
 import unittest2
-import store, grid
+import store/store, grid
 
 suite "grid":
   let path = getTempDir() / ("reader2_grid_" & $getCurrentProcessId() & ".db")

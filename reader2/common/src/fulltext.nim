@@ -2,7 +2,7 @@
 ## (a small Readability-like extractor), and its cache in the reader database.
 import std/[strutils, uri]
 import feedcore/[charset, htmlsanitize]
-import store
+import store/store
 
 const
   MaxImages* = 6    # per story: the lead image and the first pictures of the article

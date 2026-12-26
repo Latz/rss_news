@@ -2,7 +2,7 @@
 import std/[os, times, strutils, monotimes]
 import winim/lean
 include ../../common/src/feedmatrix/app
-import queries, benchstore
+import queries/queries, benchstore
 
 let feedsWanted = if paramCount() > 0: parseInt(paramStr(1)) else: 5000
 let dir = getTempDir() / ("feedmatrix_bench_" & $getCurrentProcessId())

@@ -1,6 +1,6 @@
 import std/[os, json, strutils, tables, times]
 import unittest2
-import store, queries, feedsfile
+import store/store, queries/queries, feedsfile/feedsfile
 
 proc fresh(name: string): (PDb, string) =
   let path = getTempDir() / ("feedmatrix_feedsfile_" & name & "_" & $getCurrentProcessId() & ".db")

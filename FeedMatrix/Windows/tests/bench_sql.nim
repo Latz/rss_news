@@ -2,7 +2,7 @@
 ## 1 = index lookup, near the size ratio = scan of everything, so a missing index shows up without reading query plans.
 ##   nim c -r -d:release --hints:off --app:console -o:tests/bench_sql.exe tests/bench_sql.nim [smallFeeds] [largeFeeds] [storiesPerFeed]
 import std/[os, monotimes, times, strutils, algorithm]
-import store, queries, ingest, grid, fulltext
+import store/store, queries/queries, ingest/ingest, grid, fulltext
 
 type Result = tuple[name: string, ms: float]
 

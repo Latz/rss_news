@@ -1,6 +1,6 @@
 ## The filled store the benches measure on.
 import std/[os, strutils]
-import store, fulltext
+import store/store, fulltext
 
 proc openBenchStore*(dir: string, feedCount: int, title: string): PDb =
   ## A new store in `dir` with 20 stories per feed; `title`: $1 = story number, $2 = feed number.

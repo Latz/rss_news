@@ -5,7 +5,7 @@ import std/[json, os, strutils]
 import feedbackend
 import winsys
 import reader2/settings
-import ../../../common/src/feedsfile   # writeFileAtomic
+import ../../../common/src/feedsfile/feedsfile   # writeFileAtomic
 from theme import AutoTheme
 from language import AutoLanguage
 

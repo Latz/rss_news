@@ -4,7 +4,7 @@
 import std/[os, tables]
 import winim/lean
 import feedcore/appdata
-import store, opml, fulltext, feedsfile
+import store/store, opml/opml, fulltext, feedsfile/feedsfile
 import ../../common/src/feedmatrix/app
 import feedmatrix/win
 import feedmatrix/dialogstyle

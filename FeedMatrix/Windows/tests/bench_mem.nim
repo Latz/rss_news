@@ -3,7 +3,7 @@
 import std/[os, strutils]
 import winim/lean
 include ../../common/src/feedmatrix/app
-import queries, benchstore, procusage
+import queries/queries, benchstore, procusage
 
 var last = privateMb()
 proc step(label: string) =

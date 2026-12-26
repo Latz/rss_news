@@ -2,7 +2,7 @@
 from std/unicode import runeLen
 from std/strutils import strip, split, rfind
 import std/[sets, times]
-import queries
+import queries/queries
 import win, cmdline
 import state, model, readtext, fetching, commands, undo
 from prefs import DefaultPt

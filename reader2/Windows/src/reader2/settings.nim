@@ -6,7 +6,7 @@ export feedproto.normalizeDaemonUrl
 import feedcore/feedrules
 import feedbackend
 import winsys
-import store, queries
+import store/store, queries/queries
 
 type DaemonSettings* = object
   setting*: DaemonSetting          ## dsAuto = local daemon when it runs, dsNever = own fetching, dsRemote = external

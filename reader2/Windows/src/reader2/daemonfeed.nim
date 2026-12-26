@@ -6,7 +6,7 @@ import feedcore/types
 import feedsdb, feedbackend, feedadapter, daemonclient
 import feedremote
 export feedremote.remoteCall, feedremote.checkRemote
-import store, queries, refresh
+import store/store, queries/queries, refresh/refresh
 
 const DaemonAppId* = "reader2"
 

@@ -6,7 +6,7 @@ import winim/lean
 from winsys import openInShell
 import glassui/[glassdialog, imguilite]
 import feedcore/htmlsanitize
-import store, queries, refresh, fulltext, grid
+import store/store, queries/queries, refresh/refresh, fulltext, grid
 import textloader, imageloader, daemonfeed, settings, settingsdlg, askdlg, tray
 import feedcore/[fetcher, feedrules]
 import feedlink

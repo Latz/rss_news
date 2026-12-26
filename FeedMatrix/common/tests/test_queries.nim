@@ -1,6 +1,6 @@
 import std/[os, sequtils]
 import unittest2
-import store, queries
+import store/store, queries/queries
 
 suite "queries":
   let path = getTempDir() / ("feedmatrix_queries_" & $getCurrentProcessId() & ".db")

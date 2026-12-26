@@ -3,7 +3,7 @@ import std/[strutils, times, sets, math, tables]
 from std/unicode import runeLen, runes, toUTF8, toRunes, `$`
 from feedcore/htmlsanitize import cutUtf8
 from std/uri import parseUri
-import queries, fulltext
+import queries/queries, fulltext
 import reader2/textloader
 import gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap

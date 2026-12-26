@@ -5,7 +5,7 @@ import std/[os, strutils, sequtils, json, sets, algorithm]
 import unittest2
 import winim/lean
 include ../../common/src/feedmatrix/app
-import queries, fulltext, opml
+import queries/queries, fulltext, opml/opml
 import ../../common/src/feedmatrix/[cmdline, readtext]
 import feedseeker
 import gettext_i18n

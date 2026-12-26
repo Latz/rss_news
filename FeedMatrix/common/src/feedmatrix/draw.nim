@@ -1,7 +1,7 @@
 ## One frame: top strip, SOURCES, STORIES, READ, status line, help box.
 import std/[strutils, times, tables, math, sets]
 from std/unicode import runeLen
-import queries, grid
+import queries/queries, grid
 import gfx
 from ../../../../SignalGrid/common/src/types import fit, wrap
 import win, cmdline

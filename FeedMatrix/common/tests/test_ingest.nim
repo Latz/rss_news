@@ -1,7 +1,7 @@
 import std/[os, times]
 import unittest2
 import feedcore/types
-import store, ingest, queries
+import store/store, ingest/ingest, queries/queries
 
 proc item(guid, title: string, t = 1_700_000_000'i64): FeedItem =
   FeedItem(guid: guid, title: title, link: "https://x.example/" & guid, summary: "teaser", publishedTime: fromUnix(t))

@@ -1,7 +1,7 @@
 import std/[os, times, monotimes]
 import unittest2
 import feedcore/types
-import store, refresh
+import store/store, refresh/refresh
 import testserver
 
 proc count(db: PDb): int =

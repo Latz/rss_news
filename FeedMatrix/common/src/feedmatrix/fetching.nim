@@ -1,7 +1,7 @@
 ## Fetching (own fetcher or the feed daemon), settings.json / feeds.json reloads, the settings window.
 import std/[times, sets, strutils, tables]
 import feedlink, feedbackend
-import queries, refresh, feedsfile
+import queries/queries, refresh/refresh, feedsfile/feedsfile
 from sqlite import exec
 import reader2/[daemonfeed, settings, settingsdlg]
 import win, prefs, logwin
