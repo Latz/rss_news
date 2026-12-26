@@ -20,8 +20,8 @@ type
     opSleep       ## sleep `n` ms
     opClose       ## WM_CLOSE
     opKeyDown     ## WM_KEYDOWN with virtual-key code `n` on control `id`
-    opCheckHitTest ## logs a mismatch if the real screen point at control `id`'s
-                    ## center doesn't hit-test back to that same control (a
+    opCheckHitTest ## logs a mismatch if the dialog's topmost child at control `id`'s
+                    ## center is not that same control (a
                     ## sibling drawn on top would silently eat its clicks)
 
   Step* = object
@@ -112,17 +112,15 @@ proc runSteps() {.thread.} =
         discard PostMessageW(child, WM_KEYDOWN, WPARAM(step.n), 0)
         sleep(80)
       of opCheckHitTest:
-        # otherwise a window from the desktop's other, unrelated apps can
-        # legitimately be topmost over part of this one and produce a
-        # mismatch that has nothing to do with this dialog's own Z-order
-        discard SetForegroundWindow(win)
-        sleep(30)
         var rect: RECT
         discard GetWindowRect(child, addr rect)
         var point: POINT
         point.x = (rect.left + rect.right) div 2
         point.y = (rect.top + rect.bottom) div 2
-        let hit = WindowFromPoint(point)
+        # only the dialog's own children in their Z-order: WindowFromPoint also sees other programs' windows, and
+        # Windows does not let a background process bring its dialog in front of them
+        discard ScreenToClient(win, addr point)
+        let hit = ChildWindowFromPointEx(win, point, CWP_SKIPINVISIBLE or CWP_SKIPDISABLED)
         if hit != child:
           var hitClass: array[64, WCHAR]
           discard GetClassNameW(hit, cast[LPWSTR](addr hitClass[0]), 63)

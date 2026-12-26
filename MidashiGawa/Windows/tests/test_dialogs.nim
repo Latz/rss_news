@@ -323,11 +323,11 @@ suite "feed manager":
     # opCommand/opClick post synthetic messages straight to the dialog, so
     # they can't catch a sibling window drawn on top silently eating real
     # clicks (this happened once: the toolbar's background panel ended up
-    # above the buttons in Z-order) -- this checks real screen hit-testing.
+    # above the buttons in Z-order) -- this checks which child is on top.
     var feeds = threeFeeds()
     check not runManager(feeds, @[
       # row 1 (not the first/last): Up and Down are both enabled, since
-      # WindowFromPoint deliberately skips disabled windows (by design --
+      # the hit test deliberately skips disabled windows (by design --
       # that's not the bug this guards against) and would otherwise mask a
       # real Z-order regression on whichever of the two happens to be enabled.
       step(fm.FM_CLASS, opSelectRow, fm.IDC_LIST, n = 1),
