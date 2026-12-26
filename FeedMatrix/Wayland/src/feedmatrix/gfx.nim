@@ -1,6 +1,10 @@
 ## The drawing API of SignalGrid's gfx.nim (cells, rows, text, rectangles, clips, pictures) on QPainter, so FeedMatrix's
 ## platform-neutral drawing code (../../common/src/feedmatrix/draw) runs unchanged. The painter is the one of the main
 ## widget's current paintEvent (gfxPaintBegin / gfxPaintEnd); prepared texts are cached in C++ (qtglue.h).
+##
+## Input:  a font and its size, the widget being painted; places and sizes in pixels with text, colour or picture.
+## Output: the drawing on the widget; cw, rh, tOff: cell width, row height and text offset of the font; a bitmap made from
+##         pixels.
 from std/hashes import hash
 import std/os
 import ../../../../SignalGrid/common/src/color

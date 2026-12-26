@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Release build -> ./feedmatrix-release (optimised, stripped).
+#
+# Input:  the sources; $QMAKE_PATH and $NIMCACHE if set.
+# Output: ./feedmatrix-release
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export QMAKE_PATH="${QMAKE_PATH:-$(command -v qmake6 || command -v qmake)}"

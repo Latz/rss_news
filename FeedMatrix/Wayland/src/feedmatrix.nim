@@ -7,6 +7,11 @@
 ## `feedmatrix --import-opml <file>` imports an OPML file (in the running FeedMatrix when there is one) and exits.
 ## `feedmatrix --autostart` (the login entry) first runs `feedmatrix-sync` (../tools/sync_feedmatrix.py): the Windows FeedMatrix's
 ## database on the dual-boot partition and this one are made the same; its output goes to sync.log.
+##
+## Input:  the command line, Qt events (paint, keys, mouse, timers, wake-ups), D-Bus calls of a second start, the portal's
+##         settings, the files in ~/.config/feedmatrix.
+## Output: the window, kept up to date by the app... procs; the place of the window saved; with --import-opml the feeds in
+##         the database.
 from std/hashes import hash
 from std/monotimes import getMonoTime, ticks
 import std/[os, strutils, options, tables, osproc, times, sequtils]

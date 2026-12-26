@@ -1,4 +1,7 @@
 ## The feed's Details window (right-click menu, :stats); the menu itself is drawn by draw.drawPicker. The twin of ../../Windows/src/feedmatrix/feedmenu.nim.
+##
+## Input:  the owner window, a feed's title, statistics and stories per hour.
+## Output: the window on the screen.
 from std/hashes import hash
 import std/[os, strutils, times]
 import std/xmltree except `$`

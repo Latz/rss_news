@@ -1,3 +1,7 @@
+## settings.json read and written, and the colour themes. Also run on Linux (../../Wayland/tests/test_prefs.nim).
+##
+## Input:  settings.json files in a throw-away folder: missing, complete, damaged, with unknown keys.
+## Output: the test results.
 import std/[os, json, strutils, math]
 import unittest2
 import feedbackend

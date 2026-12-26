@@ -1,4 +1,8 @@
 ## The feed's Details window (right-click menu, :stats) and the notice of its "Find feed"; the menu itself is drawn by draw.drawPicker.
+##
+## Input:  the owner window with a title and text (showNotice), or with a feed's title, statistics and stories per hour
+##         (showStats).
+## Output: the window on the screen; its buttons call findFeed and deleteFeed, which commands sets.
 import std/[strutils, times, uri]
 import winim/lean
 import glassui/[glassdialog, imguilite]

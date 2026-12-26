@@ -1,5 +1,8 @@
 ﻿## Private memory of the big parts: lists at many feeds, DirectWrite layouts, picture bitmaps.
 ## `nim c -r -d:release tests/bench_mem.nim [feeds]`
+##
+## Input:  the number of feeds (default 5000).
+## Output: the private memory after each step on the console.
 import std/[os, strutils]
 import winim/lean
 import ../../common/src/feedmatrix/app/app

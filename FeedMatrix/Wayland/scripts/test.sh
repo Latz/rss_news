@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # All tests that need no desktop: the shared store tests (../common/tests), the neutral command line, and the
 # Wayland parts (Qt ones offscreen). scripts/e2e-test.sh drives the real window on a Plasma Wayland session.
+#
+# Input:  the sources and tests; $QMAKE_PATH if set.
+# Output: the results on the console; stops with an error at the first test program that fails.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export QMAKE_PATH="${QMAKE_PATH:-$(command -v qmake6 || command -v qmake)}"

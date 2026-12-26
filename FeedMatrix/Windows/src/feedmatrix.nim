@@ -1,6 +1,11 @@
 ## FeedMatrix (Windows) entry point: opens the database and the main window (Win32 + Direct2D, see feedmatrix/app/app.nim), then
 ## runs the message loop. `feedmatrix.exe --import-opml <file>` imports the feeds of an OPML file and exits (result on the
 ## console it was started from).
+##
+## Input:  the command line, the window's messages (keys, mouse, timers, size, DPI, theme, changed files), the files in
+##         %APPDATA%\feedmatrix.
+## Output: the window, kept up to date by the app... procs; with --import-opml the feeds in the database and a line on the
+##         console.
 import std/[os, tables]
 import winim/lean
 import feedcore/appdata

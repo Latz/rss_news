@@ -1,3 +1,7 @@
+## The dialogs take their colours from the theme in use.
+##
+## Input:  a dark and a light theme.
+## Output: "ok", or a failed assertion.
 import feedmatrix/dialogstyle
 from ../../common/src/feedmatrix/state/state import applyTheme, activePalette
 

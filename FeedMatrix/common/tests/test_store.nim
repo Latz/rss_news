@@ -1,3 +1,7 @@
+## Opening the database (schema, version check) and the subscriptions in it.
+##
+## Input:  database files in the temp folder: new ones and existing ones.
+## Output: the test results.
 import std/[os, strutils, tables, times]
 import unittest2
 import store/store, queries/queries

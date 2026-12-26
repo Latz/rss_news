@@ -1,3 +1,7 @@
+## The reading side of the store: feed list, story lists and filters, read and star state, feed statistics.
+##
+## Input:  a throw-away database with a few feeds and stories.
+## Output: the test results.
 import std/[os, sequtils]
 import unittest2
 import store/store, queries/queries

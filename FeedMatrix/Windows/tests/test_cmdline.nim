@@ -1,3 +1,7 @@
+## The command line without a window: counts and `gg`, parsing, completion, history and jumps.
+##
+## Input:  typed characters, `:` lines, feed titles and folder names.
+## Output: the test results.
 import unittest2
 import ../../common/src/feedmatrix/cmdline/cmdline
 

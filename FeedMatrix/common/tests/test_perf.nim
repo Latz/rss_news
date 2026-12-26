@@ -1,6 +1,9 @@
 ## Guards for the slow paths found in the performance audit: with a large store the queries behind a key press stay fast.
 ## The limits are several times the measured time (a few ms) and far below the old ones (50-130 ms), so a slow machine
 ## does not trip them but a full table scan does.
+##
+## Input:  a throw-away database with 50 000 stories in 300 feeds.
+## Output: the test results; a query over its time limit fails.
 import std/[os, monotimes, times]
 import unittest2
 import store/store, queries/queries

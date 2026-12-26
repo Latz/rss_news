@@ -2,6 +2,9 @@
 ## APPDATA with a seeded store, drive it like a user, check that it stays alive, draws, saves its state and quits on `:q`.
 ## Needs a desktop session; the window is briefly visible. The feed daemon is off ("never"); feeds point to a closed local
 ## port or to a tiny server in this test, so nothing leaves the machine.
+##
+## Input:  tests/feedmatrix_smoke.exe, a throw-away APPDATA with a seeded database, keys sent to the window.
+## Output: the test results.
 import std/[os, osproc, times, net, atomics, strutils, json]
 import unittest2
 import winim/lean

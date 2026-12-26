@@ -1,6 +1,9 @@
 ## The fetch log window: the daemon's log lines (feeds checked, new articles, errors), polled every 2 s while it is open.
 ## The request goes through the feedlink thread (linkRequestLog); the answer arrives in fetching.collectLink -> logAdd.
 ## The box at the top shows only the lines that contain its text (ignoring case).
+##
+## Input:  the daemon's log lines with a filter for those that matter (logAdd), window messages (logDialogMessage).
+## Output: the window with the lines; logDialogMessage: whether the message was its own.
 import std/strutils
 import winim/lean
 import feedlink, feedbackend

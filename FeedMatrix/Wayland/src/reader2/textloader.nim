@@ -6,6 +6,9 @@
 ## thumbnail of a magazine card whose feed has no picture.
 ## The queue is ordered by priority (lower = sooner, then first come): the selected story overtakes pages queued
 ## ahead.
+##
+## Input:  story ids with their page address and priority.
+## Output: pollText: the pages finished since the last call, with text, pictures and links or an error.
 import std/[tables, locks, strutils]
 import ../feedmatrix/win
 import feedcore/[http, htmlsanitize]

@@ -1,4 +1,7 @@
 ## Qt key events -> what FeedMatrix's neutral input code expects from Windows (WM_KEYDOWN key + WM_CHAR character).
+##
+## Input:  Qt key codes with their text.
+## Output: the test results.
 import nimqt   # Qt's include paths for win.nim (imported by keys.nim)
 import unittest2
 import ../src/feedmatrix/[keys, win]

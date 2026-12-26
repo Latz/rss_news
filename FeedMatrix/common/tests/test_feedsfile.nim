@@ -1,3 +1,7 @@
+## feeds.json: written from the store, applied to the store, saved in one step.
+##
+## Input:  databases and feeds.json texts, valid and damaged, in the temp folder.
+## Output: the test results.
 import std/[os, json, strutils, tables, times]
 import unittest2
 import store/store, queries/queries, feedsfile/feedsfile

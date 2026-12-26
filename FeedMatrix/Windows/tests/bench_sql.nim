@@ -1,6 +1,9 @@
 ## Timing of every SQL statement the FeedMatrix runs, at two store sizes. The "x" column is time(large) / time(small): about
 ## 1 = index lookup, near the size ratio = scan of everything, so a missing index shows up without reading query plans.
 ##   nim c -r -d:release --hints:off --app:console -o:tests/bench_sql.exe tests/bench_sql.nim [smallFeeds] [largeFeeds] [storiesPerFeed]
+##
+## Input:  the two store sizes in feeds and the stories per feed.
+## Output: a table of the statements with both times and their ratio on the console.
 import std/[os, monotimes, times, strutils, algorithm]
 import store/store, queries/queries, ingest/ingest, grid, fulltext
 

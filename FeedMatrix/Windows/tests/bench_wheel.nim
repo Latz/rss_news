@@ -1,4 +1,7 @@
 ## Timing of one wheel notch (appWheel) and of the frame it triggers (appRender): `nim c -r -d:release tests/bench_wheel.nim [feeds]`.
+##
+## Input:  the number of feeds (default 500).
+## Output: the measured times on the console.
 import std/[os, times, strutils, monotimes]
 import winim/lean
 import ../../common/src/feedmatrix/app/app

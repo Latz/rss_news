@@ -7,6 +7,10 @@
 ## ahead.
 ## The cache keeps the downloaded files (`<dir>/<hash of the address>.img`), the least recently used are deleted
 ## beyond MaxCacheBytes.
+##
+## Input:  the cache folder, picture addresses with priority and wanted size.
+## Output: pollImages: the decoded pictures finished since the last call, failed ones marked; the files in the cache
+##         folder.
 import std/[locks, os, times, algorithm, strutils]
 import ../feedmatrix/win
 import feedcore/http

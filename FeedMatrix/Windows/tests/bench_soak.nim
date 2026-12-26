@@ -1,6 +1,9 @@
 ## Leak search: the user's round (source change, headlines, READ, marks, counts, pictures, new render target, search)
 ## many times over; private bytes, handles, GDI and USER objects must stay flat after the warm-up.
 ## `nim c -r -d:release tests/bench_soak.nim [cycles]`
+##
+## Input:  the number of rounds (default 5000).
+## Output: memory, handles and object counts at intervals on the console.
 import std/[os, strutils, sets, tables]
 import winim/lean
 import ../../common/src/feedmatrix/app/app

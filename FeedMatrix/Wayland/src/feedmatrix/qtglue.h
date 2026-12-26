@@ -1,6 +1,9 @@
 // The few Qt things nimqt makes awkward from Nim: a cache of prepared texts (QStaticText, owned by C++ so Nim never
 // copies Qt objects), pictures (QImage), thread-safe wake-ups of the UI thread (QCoreApplication::postEvent) and
 // watching a file descriptor (QSocketNotifier with a lambda, no moc needed).
+//
+// Input:  calls from Nim with plain C types (pointers, numbers, UTF-8 text, pixels).
+// Output: the drawing, windows and wake-ups in Qt; sizes, decoded pixels and other results in plain C types.
 #pragma once
 #include <QCoreApplication>
 #include <QEvent>

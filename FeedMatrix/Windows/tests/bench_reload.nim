@@ -1,4 +1,7 @@
 ## Timing of reloadCounts / markRead / rebuildView with many feeds: `nim c -r -d:release tests/bench_reload.nim [feeds]`.
+##
+## Input:  the number of feeds (default 5000).
+## Output: the measured times on the console.
 import std/[os, times, strutils, monotimes]
 import winim/lean
 import ../../common/src/feedmatrix/app/app

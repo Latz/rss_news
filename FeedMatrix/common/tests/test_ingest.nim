@@ -1,3 +1,7 @@
+## Feed items stored as stories.
+##
+## Input:  made-up feed items; a throw-away database.
+## Output: the test results.
 import std/[os, times]
 import unittest2
 import feedcore/types

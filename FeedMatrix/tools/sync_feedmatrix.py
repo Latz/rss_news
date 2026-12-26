@@ -22,6 +22,11 @@ Not synchronised (per PC): settings.json, feedstate.json (HTTP caching), the pic
   sync_feedmatrix.py                       # finds the Windows folder under /mnt/*/Users/*/AppData/Roaming/feedmatrix
   sync_feedmatrix.py --windows DIR --dry-run
   feedmatrix --autostart                    # (Linux FeedMatrix, installed as feedmatrix-sync) runs this before it opens
+
+Input:  both folders' feeds.json and feedmatrix.db, sync-base.db; the options --linux, --windows, --prefer, --dry-run,
+        --no-backup.
+Output: both sides' feeds.json and feedmatrix.db made the same, sync-base.db, copies of the databases (.bak-sync); what
+        changed on the console.
 """
 import argparse
 import glob

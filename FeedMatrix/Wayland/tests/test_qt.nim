@@ -1,5 +1,8 @@
 ## The Qt parts that need no window system: cell metrics and font fallback (gfx.nim), picture decoding (pixels.nim).
 ## Run with QT_QPA_PLATFORM=offscreen.
+##
+## Input:  font names, made-up pictures, numbers of seconds.
+## Output: the test results.
 import std/os
 import nimqt
 import nimqt/qapplication

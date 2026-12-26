@@ -2,6 +2,9 @@
 ## (reader2's settings.nim, FeedMatrix's prefs.nim). Only what they use: the daemon token is kept as typed (Windows encrypts
 ## it with DPAPI for the user); feedmatrix.nim makes its folder ~/.config/feedmatrix readable by the user only instead.
 ## Autostart: an XDG autostart entry instead of the Run key.
+##
+## Input:  a token to keep or read back; the autostart entry's name and whether it is wanted.
+## Output: the token ("" for one encrypted by Windows); the .desktop file in the autostart folder, or whether it is there.
 import std/[os, strutils]
 
 const SecretPrefix* = "dpapi:"

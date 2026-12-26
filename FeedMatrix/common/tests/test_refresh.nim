@@ -1,3 +1,7 @@
+## A whole refresh cycle: fetch, store, outcome of each feed.
+##
+## Input:  feeds from a local test server; a throw-away database and state file.
+## Output: the test results.
 import std/[os, times, monotimes]
 import unittest2
 import feedcore/types

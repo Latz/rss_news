@@ -1,4 +1,7 @@
 ## What this process uses, for the benches: private memory and handles.
+##
+## Input:  none; the running process is asked.
+## Output: privateMb: the private memory in MB; usageText: memory and handles as text.
 import std/strutils
 import winim/lean
 

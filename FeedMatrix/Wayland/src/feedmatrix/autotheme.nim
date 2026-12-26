@@ -1,5 +1,8 @@
 ## Theme "auto" of FeedMatrix: the palette (blue, violet, teal, grass, amber; -dark / -light) nearest to the desktop's
 ## colour scheme and accent colour (common/Linux/qtwayland/src/desktop.nim reads them from the portal).
+##
+## Input:  the desktop's accent colour and light / dark preference, and Qt's own guess.
+## Output: the name of the accent, or of the whole palette (such as "teal-dark").
 import desktop
 
 const AccentHues = [("blue", 210.0), ("violet", 255.0), ("teal", 172.0), ("grass", 130.0), ("amber", 45.0)]   ## Radix accents

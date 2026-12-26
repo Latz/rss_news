@@ -3,6 +3,9 @@
 # folder and local feeds (python3 -m http.server), so neither the real ~/.config/feedmatrix nor the network is touched.
 # Checks: native Wayland window with app id de.latz.feedmatrix, KWin places it at the saved spot, a second start hands
 # over (OPML import in the running FeedMatrix), the taskbar signal (fetch progress), the place saved on close (client size kept).
+#
+# Input:  the program's file name in Wayland/ as argument (default: feedmatrix).
+# Output: "ok" or "FAIL" for each check on the console.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 BIN="$PWD/${1:-feedmatrix}"

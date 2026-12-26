@@ -1,3 +1,7 @@
+## OPML import and export, and the folder paths they use.
+##
+## Input:  OPML texts as other programs write them; a throw-away database.
+## Output: the test results.
 import std/[os, strutils]
 import unittest2
 import store/store, opml/opml

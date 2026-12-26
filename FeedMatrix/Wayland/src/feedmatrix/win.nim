@@ -2,6 +2,10 @@
 ## ../../Windows/src/feedmatrix/win.nim (same names, so the neutral modules import `win` without knowing which).
 ## The main widget (feedmatrix.nim) registers itself in `hwnd`; Qt work happens on the UI thread, `wake` / `wakeContext`
 ## may be called from any thread (a posted QEvent::User, coalesced).
+##
+## Input:  the main widget in `hwnd`; what to do there: a timer, address, text, question, folder to watch.
+## Output: the effect on the desktop (repaint, taskbar, browser, clipboard); keys held, clipboard text, answer, window
+##         size, theme name; filesChanged when a watched file changed.
 from std/hashes import hash
 import std/[os, strutils, tables, posix]
 import desktop, autotheme

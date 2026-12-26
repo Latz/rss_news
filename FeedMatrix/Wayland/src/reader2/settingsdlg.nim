@@ -3,6 +3,10 @@
 ## before it is added; OPML import / export), FeedDaemon (own fetching, local or external daemon, token pairing,
 ## connection test), Display (font, size, READ view, panes, colours) and System (autostart). OK hands
 ## everything to the caller; Cancel changes nothing. Modal while open (the main window keeps painting).
+##
+## Input:  the feeds, daemon and look settings to show, and what to do with the result (onOk).
+## Output: a SettingsResult to that proc after OK: feeds and whether they changed, daemon, look. intervalText: seconds as
+##         a short text.
 import std/[strutils, os, tables, osproc]
 import nimqt
 import nimqt/[qdialog, qwidget, qtabwidget, qtablewidget, qheaderview, qabstractitemview, qboxlayout,

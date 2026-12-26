@@ -1,4 +1,7 @@
 ## The dialog windows look like the main window: its theme colours, its font, square and opaque like draw.drawPicker.
+##
+## Input:  the palette and font name of the shared state.
+## Output: dialogPalette: the colours for the dialogs; installDialogStyle: every dialog opened from then on uses them.
 import std/[os, strutils]
 import glassui/[palette, glassdialog]
 from ../../../common/src/feedmatrix/state/state import activePalette, fontName

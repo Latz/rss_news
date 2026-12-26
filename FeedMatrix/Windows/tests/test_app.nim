@@ -1,6 +1,9 @@
 ## The window's logic without a window: the shared state (state.nim) is exported, so it is visible; keys go in through
 ## appChar / appKey like the window procedure sends them, and the state is read back.
 ## render() never runs (no Direct2D), so syncRead is called by hand where a frame would have.
+##
+## Input:  typed keys and commands, mouse positions, edited settings.json / feeds.json; a throw-away database.
+## Output: the test results.
 import std/[os, strutils, sequtils, json, sets, tables, times, algorithm]
 from std/unicode import runeLen
 import unittest2

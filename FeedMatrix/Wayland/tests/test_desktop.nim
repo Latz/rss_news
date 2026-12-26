@@ -1,5 +1,8 @@
 ## The desktop integration without a desktop: accent colour -> palette, the portal's SettingChanged, the taskbar
 ## properties, the single-instance hand-over and the KWin script pieces. No session bus needed.
+##
+## Input:  made-up accent colours, portal and D-Bus values; a throw-away folder.
+## Output: the test results.
 import std/[os, options, strutils]
 import unittest2
 import dbus, desktop, kwinbridge

@@ -1,4 +1,7 @@
 ## Odd input at the trust boundaries: OPML from other programs, feed items from the web, search lines typed by the user.
+##
+## Input:  odd OPML, feed items and search lines; throw-away databases.
+## Output: the test results.
 import std/[os, strutils, times, monotimes]
 import unittest2
 import feedcore/types

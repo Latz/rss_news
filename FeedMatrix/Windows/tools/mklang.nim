@@ -1,5 +1,8 @@
 ## `nimble lang`: collects the translatable texts into lang/feedmatrix.pot and compiles every lang/*.po to the .mo file
 ## the program reads. i18n_tool does the same for a single source directory; FeedMatrix's texts are in two.
+##
+## Input:  the sources of Windows/src and common/src, lang/*.po.
+## Output: lang/feedmatrix.pot and lang/*.mo; warnings about texts and placeholders on the console.
 import std/os
 import gettext_i18n/[extract, po]
 

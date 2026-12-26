@@ -2,6 +2,9 @@
 ## open. The request goes through the feedlink thread (linkRequestLog); the answer arrives in fetching.collectLink ->
 ## logAdd. The box at the top shows only the lines that contain its text (ignoring case).
 ## The Qt twin of ../../Windows/src/feedmatrix/logwin.nim.
+##
+## Input:  the daemon's log lines with a filter for those that matter (logAdd).
+## Output: the window with the lines.
 import std/strutils
 import nimqt
 import nimqt/[qwidget, qlineedit, qplaintextedit, qboxlayout, qtimer, qobject, qfont, qevent, qscrollbar]

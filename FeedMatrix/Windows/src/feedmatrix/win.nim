@@ -1,4 +1,8 @@
 ## The few Win32 calls the common code needs (window handle, repaint, timers, browser, clipboard), so it stays free of winim.
+##
+## Input:  the main window in `hwnd`; what to do there: a timer, address, text, question, folder to watch.
+## Output: the effect in Windows (repaint, title bar, icon, taskbar, browser, clipboard); keys held, clipboard text,
+##         answer, window size, theme name; WM_FILECHANGED when a watched file changed.
 import std/[strutils, math]
 import winim/lean
 from winsys import systemUsesDark, openInShell

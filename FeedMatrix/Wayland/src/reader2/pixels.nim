@@ -1,5 +1,8 @@
 ## The decoded picture of glassui's imguilite.Pixels, decoded by Qt (QImage reads JPEG, PNG, GIF, WebP, ... through
 ## its image plugins). Thread-safe: QImage needs no QApplication for loading and scaling.
+##
+## Input:  the bytes of an image file and the largest width wanted.
+## Output: the pixels with their size and hash; empty data when the bytes are no readable image.
 from std/hashes import hash
 import std/os
 

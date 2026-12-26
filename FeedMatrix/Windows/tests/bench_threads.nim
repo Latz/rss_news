@@ -1,6 +1,9 @@
 ## Leak search on the loader threads: pages (textloader) and pictures (imageloader, with disk cache) from a local
 ## server, many jobs; private bytes and handles must stay flat after the warm-up.
 ## `nim c -r -d:release tests/bench_threads.nim [jobs]`
+##
+## Input:  the number of jobs.
+## Output: memory and handles at intervals on the console.
 import std/[os, strutils, net, atomics, monotimes, times]
 import winim/lean
 import ../../../reader2/Windows/src/reader2/[textloader, imageloader]

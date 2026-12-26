@@ -1,4 +1,7 @@
 ## The translations in ../lang: complete, compiled, and found by the program.
+##
+## Input:  the texts in the sources, the .po and .mo files in ../lang.
+## Output: the test results.
 import std/[os, strutils, sets]
 import unittest2
 import gettext_i18n

@@ -1,4 +1,7 @@
 ## The filled store the benches measure on.
+##
+## Input:  the folder, the number of feeds, a pattern for the headlines.
+## Output: the open database.
 import std/[os, strutils]
 import store/store, fulltext
 

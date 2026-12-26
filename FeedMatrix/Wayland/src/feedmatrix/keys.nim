@@ -1,6 +1,9 @@
 ## Qt key events in the shape FeedMatrix's neutral input code expects from Windows: a Key for WM_KEYDOWN (onKeyDown) and
 ## the character WM_CHAR would carry (appChar) -- Windows sends both for one key press, so the neutral code is built
 ## for both. Pure (Qt key codes as numbers), unit-tested in tests/test_keys.nim.
+##
+## Input:  a Qt key code, the event's text, whether Ctrl is held.
+## Output: the Key, or the character code Windows would send for it.
 from std/unicode import runeAt
 import win
 
