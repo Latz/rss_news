@@ -1063,14 +1063,6 @@ msgid_plural "marked read: older than $1 days"
 msgstr[0] "als gelesen markiert: älter als $1 Tag"
 msgstr[1] "als gelesen markiert: älter als $1 Tage"
 
-#: feedmatrix/model.nim:475
-msgid "select a feed"
-msgstr "einen Feed auswählen"
-
-#: feedmatrix/model.nim:480
-msgid "feed marked read"
-msgstr "Feed als gelesen markiert"
-
 #: feedmatrix/model.nim:481
 msgid "marked $1 read (older than $2 d)"
 msgstr "$1 als gelesen markiert (älter als $2 Tage)"

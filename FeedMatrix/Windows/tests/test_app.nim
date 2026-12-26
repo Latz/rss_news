@@ -276,12 +276,34 @@ suite "app: reading state":
     keys "e"
     check nav.len == all
 
-  test "R marks the selected feed read, but not ALL":
-    keys "R"; check statusMessage == "select a feed" and nav[0].unread > 0
+  test "R marks the selected feed or ALL read, but not STARRED":
+    selectedNavIndex = nav.mapIt(it.kind).find(nkStar); rebuildView(0)
+    keys "R"; check statusMessage == "select a feed or folder" and nav[0].unread == 5
     selectedNavIndex = 3; rebuildView(0)
     check nav[selectedNavIndex].kind == nkFeed
     keys "R"
-    check nav[selectedNavIndex].unread == 0 and view.allIt(it.read)
+    check nav[selectedNavIndex].unread == 0 and view.allIt(it.read) and nav[0].unread > 0
+    selectedNavIndex = 0; rebuildView(0)
+    keys "R"
+    check nav[0].unread == 0 and view.allIt(it.read)
+
+  test "R on a folder marks the feeds in it and in its subfolders read, no others":
+    let outer = testDb.addFolder("Outer R")
+    let inner = testDb.addFolder("Inner R", outer)
+    try:
+      testDb.exec("UPDATE feed SET folder_id = " & $inner & " WHERE id = " & $feedA)
+      reloadCounts()
+      selectedNavIndex = nav.mapIt(it.kind == nkFolder and it.id == outer).find(true)
+      rebuildView(0)
+      keys "R"
+      check testDb.stories(feedId = feedA, unreadOnly = true).len == 0
+      check testDb.stories(feedId = feedB, unreadOnly = true).len == 2
+      check undoLog.len == 1 and undoLog[0].ids.len == 3
+    finally:
+      testDb.exec("UPDATE feed SET folder_id = NULL WHERE id = " & $feedA)
+      testDb.exec("DELETE FROM folder WHERE id = " & $inner)
+      testDb.exec("DELETE FROM folder WHERE id = " & $outer)
+      reset()
 
   test "s stars, S switches to the starred view and back":
     keys "s"; check view[0].starred
@@ -1193,8 +1215,10 @@ suite "app: undo":
     discard undoNewest()
     check testDb.stories().allIt(not it.read)
     reset()
-    keys "R"                                     # ALL: nothing to mark
-    check undoLog.len == 0
+    keys "R"                                     # ALL: every feed
+    check undoLog.len == 1 and undoLog[0].ids.len == testDb.stories().len
+    discard undoNewest()
+    check testDb.stories().allIt(not it.read)
 
   test "markAboveRead: a click marks the headlines above read in one undo step, keys and the option off do not":
     reset()

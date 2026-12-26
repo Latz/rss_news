@@ -501,8 +501,9 @@ proc markReadAbove*(storyIndex: int) =
     statusMessage = tr("marked $1 above read", [$changed.len])
     pushUndo(UndoEntry(kind: ukRead, ids: changed, label: statusMessage))
 
-proc markOlderRead(row: NavRow, olderThan: int64): seq[int64] =
-  ## Marks what is older in the feed or folder `row` (else in all feeds) read; returns the stories that were unread.
+proc markRowRead(row: NavRow, olderThan: int64): seq[int64] =
+  ## Marks the feed or folder `row` (else all feeds) read, with `olderThan` > 0 only what is older; returns the stories
+  ## that were unread.
   let feedId = if row.kind == nkFeed: row.id else: 0
   let folderId = if row.kind == nkFolder: row.id else: 0
   result = database.unreadIds(feedId, olderThan, folderId)
@@ -516,28 +517,19 @@ proc showRead(cutoff: int64) =
     if unreadOnly: hideOnLeave.incl story.id
 
 proc markFeedRead*(days = 0) =
-  ## The selected feed and every headline in it (also those beyond the list limit). With days > 0 (`7R`): only what is
-  ## older than that, in the selected feed, folder or ALL.
+  ## The selected feed, folder or ALL and every headline in it (also those beyond the list limit). With days > 0 (`7R`):
+  ## only what is older than that.
   let row = nav[selectedNavIndex]
-  var changed: seq[int64]
-  if days > 0:
-    if row.kind notin {nkAll, nkFolder, nkFeed}:
-      statusMessage = tr("select a feed or folder")
-      return
-    changed = markOlderRead(row, nowUnix() - int64(days) * 86400)
-    statusMessage = trn("marked read: older than $1 day", "marked read: older than $1 days", days, days)
-  elif row.kind != nkFeed:
-    statusMessage = tr("select a feed")
+  if row.kind notin {nkAll, nkFolder, nkFeed}:
+    statusMessage = tr("select a feed or folder")
     return
-  else:
-    changed = database.unreadIds(row.id)
-    database.markAllRead(row.id)
-    statusMessage = tr("feed marked read")
-  if changed.len > 0:
-    let label = if days > 0: tr("marked $1 read (older than $2 d)", [$changed.len, $days])
-                else: tr("marked $1 read in $2", [$changed.len, row.label])
-    pushUndo(UndoEntry(kind: ukRead, ids: changed, label: label))
-  showRead(if days > 0: nowUnix() - int64(days) * 86400 else: high(int64))
+  let cutoff = if days > 0: nowUnix() - int64(days) * 86400 else: 0'i64
+  let changed = markRowRead(row, cutoff)
+  let label = if days > 0: tr("marked $1 read (older than $2 d)", [$changed.len, $days])
+              else: tr("marked $1 read in $2", [$changed.len, row.label])
+  statusMessage = if days > 0: trn("marked read: older than $1 day", "marked read: older than $1 days", days, days) else: label
+  if changed.len > 0: pushUndo(UndoEntry(kind: ukRead, ids: changed, label: label))
+  showRead(if days > 0: cutoff else: high(int64))
   reloadCounts()
   rebuildView()
 
