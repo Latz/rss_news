@@ -1,7 +1,7 @@
 ## The dialog windows look like the main window: its theme colours, its font, square and opaque like draw.drawPicker.
 import std/[os, strutils]
 import glassui/[palette, glassdialog]
-from ../../../common/src/feedmatrix/state import activePalette, fontName
+from ../../../common/src/feedmatrix/state/state import activePalette, fontName
 
 const FontDirs = [r"C:\Windows\Fonts", r"C:\Users\Public\Fonts"]
 

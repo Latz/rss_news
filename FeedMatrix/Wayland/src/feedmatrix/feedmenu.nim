@@ -7,7 +7,7 @@ import nimqt/[qwidget, qdialog, qlabel, qboxlayout, qformlayout, qdialogbuttonbo
 import nimqt/tools/signals
 from feedcore/fetcher import checkFeed
 import queries/queries
-from ../../../common/src/feedmatrix/state import activePalette
+from ../../../common/src/feedmatrix/state/state import activePalette
 
 nimqt.init
 

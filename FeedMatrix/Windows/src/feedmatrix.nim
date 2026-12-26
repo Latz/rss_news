@@ -1,16 +1,16 @@
-## FeedMatrix (Windows) entry point: opens the database and the main window (Win32 + Direct2D, see feedmatrix/app.nim), then
+## FeedMatrix (Windows) entry point: opens the database and the main window (Win32 + Direct2D, see feedmatrix/app/app.nim), then
 ## runs the message loop. `feedmatrix.exe --import-opml <file>` imports the feeds of an OPML file and exits (result on the
 ## console it was started from).
 import std/[os, tables]
 import winim/lean
 import feedcore/appdata
 import store/store, opml/opml, fulltext, feedsfile/feedsfile
-import ../../common/src/feedmatrix/app
+import ../../common/src/feedmatrix/app/app
 import feedmatrix/win
 import feedmatrix/dialogstyle
 from feedmatrix/logwin import logDialogMessage
 from glassui/glassdialog import glassKeyboardNav
-from ../../common/src/feedmatrix/state import activePalette
+from ../../common/src/feedmatrix/state/state import activePalette
 import gfx
 import gettext_i18n
 

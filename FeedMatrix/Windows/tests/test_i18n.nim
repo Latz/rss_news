@@ -4,7 +4,7 @@ import unittest2
 import gettext_i18n
 import gettext_i18n/po
 import ../tools/mklang
-import ../../common/src/feedmatrix/[language, cmdline]
+import ../../common/src/feedmatrix/[prefs/language, cmdline/cmdline]
 
 useDomain "feedmatrix"
 

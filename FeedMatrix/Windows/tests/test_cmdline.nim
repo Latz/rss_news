@@ -1,5 +1,5 @@
 import unittest2
-import ../../common/src/feedmatrix/cmdline
+import ../../common/src/feedmatrix/cmdline/cmdline
 
 proc typed(keys: string): seq[Action] =
   var p: Pending

@@ -14,7 +14,7 @@ from feedcore/opml import opmlFeedRows, toOpml
 import feedbackend, feedpair
 import ../../../../reader2/Windows/src/reader2/settings
 import ../../../../reader2/Windows/src/reader2/daemonfeed
-from ../../../common/src/feedmatrix/theme import AutoTheme
+from ../../../common/src/feedmatrix/prefs/theme import AutoTheme
 from winsys import isAutostart, setAutostart
 
 nimqt.init

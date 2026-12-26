@@ -1,15 +1,19 @@
-## The window's logic without a window: app.nim is included and the shared state (state.nim) is exported, so it is
-## visible; keys go in through appChar / appKey like the window procedure sends them, and the state is read back.
+## The window's logic without a window: the shared state (state.nim) is exported, so it is visible; keys go in through
+## appChar / appKey like the window procedure sends them, and the state is read back.
 ## render() never runs (no Direct2D), so syncRead is called by hand where a frame would have.
-import std/[os, strutils, sequtils, json, sets, algorithm]
+import std/[os, strutils, sequtils, json, sets, tables, times, algorithm]
+from std/unicode import runeLen
 import unittest2
 import winim/lean
-include ../../common/src/feedmatrix/app
+import ../../common/src/feedmatrix/app/app
+import ../../common/src/feedmatrix/[state/state, model/model, readtext/pictures, readtext/readtext, fetching/fetching, commands/commands, input/input, draw/draw, undo/undo]
+import store/store
+import gfx, win
 import queries/queries, fulltext, opml/opml
-import ../../common/src/feedmatrix/[cmdline, readtext]
+import ../../common/src/feedmatrix/cmdline/cmdline
 import feedseeker
 import gettext_i18n
-import ../../common/src/feedmatrix/language
+import ../../common/src/feedmatrix/prefs/language
 from feedbackend import nil
 from glassui/imguilite import Pixels
 import ../../../reader2/Windows/src/reader2/settings

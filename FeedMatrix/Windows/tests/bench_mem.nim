@@ -2,7 +2,9 @@
 ## `nim c -r -d:release tests/bench_mem.nim [feeds]`
 import std/[os, strutils]
 import winim/lean
-include ../../common/src/feedmatrix/app
+import ../../common/src/feedmatrix/app/app
+import ../../common/src/feedmatrix/model/model
+import gfx, win
 import queries/queries, benchstore, procusage
 
 var last = privateMb()

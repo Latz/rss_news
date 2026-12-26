@@ -1,0 +1,79 @@
+## One headline read or put on the read-later list, with the counts that follow; leaving the headlines column.
+##
+## Input:  the index of a headline in view and its new state; a pane (setFocus).
+## Output: the state in the database, in view and in the counts of SOURCES; an undo entry for read later.
+import std/[sets, sequtils]
+import queries/queries
+import ../state/state, ../undo/undo
+import sources, storylist
+import gettext_i18n
+
+useDomain "feedmatrix"
+
+proc shiftFolders(feedFolder: int64, delta: int, crossesZero: var bool): seq[int64] =
+  ## Adds `delta` to the unread count of the folder and those above it; returns them.
+  var folderId = feedFolder
+  for step in 0 .. folderList.len:   # `step`: a damaged parent loop cannot hang this
+    if folderId == 0: break
+    result.add folderId
+    var parent = 0'i64
+    for folder in folderList.mitems:
+      if folder.id == folderId:
+        folder.unread += delta
+        crossesZero = crossesZero or folder.unread <= 0 or folder.unread == delta
+        parent = folder.parent
+    folderId = parent
+
+proc shiftUnread(feedId: int64, delta: int) =
+  ## One story of the feed was marked read / unread: the counts follow without reloading every feed (reloadCounts takes
+  ## ~30 ms with 5000 feeds). Feed, the folders above it and ALL, in feedList / folderList and in the nav rows.
+  var folderId = 0'i64
+  var crossesZero = false   # with hideEmpty a row appears / vanishes there: the full reload decides which
+  for feed in feedList.mitems:
+    if feed.id == feedId:
+      feed.unread += delta
+      crossesZero = crossesZero or feed.unread <= 0 or feed.unread == delta
+      folderId = feed.folderId
+  let chain = shiftFolders(folderId, delta, crossesZero)
+  for row in nav.mitems:
+    if row.kind == nkAll or (row.kind == nkFeed and row.id == feedId) or (row.kind == nkFolder and row.id in chain) or
+       (row.kind == nkFeatured and featured(feedId)): row.unread += delta
+  if crossesZero and hideEmpty: reloadCounts()
+
+proc setLater*(storyIndex: int, at: int64, label: string) =
+  ## Puts the story on / takes it off the read-later list; undoable, the count follows.
+  let was = view[storyIndex].later
+  pushUndo(UndoEntry(kind: ukLater, id: view[storyIndex].id, stamp: was, label: label))
+  database.setLater(view[storyIndex].id, at)
+  view[storyIndex].later = at
+  later += ord(at > 0) - ord(was > 0)
+  for row in nav.mitems:
+    if row.kind == nkLater: row.unread = later
+
+proc doneLater*(storyIndex: int) =
+  ## The story was read: off the read-later list. Its row stays in the view until the view is built again.
+  if storyIndex in 0 ..< view.len and view[storyIndex].later > 0: setLater(storyIndex, 0, tr("read, off later: $1", [view[storyIndex].title]))
+
+proc markRead*(storyIndex: int, isRead: bool, reading = true) =
+  ## `reading` = false: passed over (scrolled off), not read; it stays on the read-later list.
+  if reading and isRead and selectedNavIndex < nav.len and nav[selectedNavIndex].kind == nkLater: doneLater(storyIndex)
+  if storyIndex notin 0 ..< view.len or view[storyIndex].read == isRead: return
+  database.setRead(view[storyIndex].id, isRead)
+  view[storyIndex].read = isRead
+  shiftUnread(view[storyIndex].feedId, if isRead: -1 else: 1)
+
+proc dropHidden*() =
+  ## The headlines `R` marked read leave the list.
+  if hideOnLeave.len > 0:
+    view.keepItIf(it.id notin hideOnLeave)
+    hideOnLeave.clear()
+    rebuildView()
+
+proc setFocus*(pane: Pane) =
+  ## Leaving the headlines column: the selected headline counts as read now, the headlines `R` marked read go.
+  if pane != pStories: storyMarkId = 0
+  if focus == pStories and pane != pStories:
+    creditDwell()
+    markRead(selectedStoryIndex, true)
+    dropHidden()
+  focus = pane

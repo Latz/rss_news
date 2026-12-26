@@ -1,4 +1,4 @@
-## The few Win32 calls app.nim needs (window handle, repaint, timers, browser, clipboard), so app.nim stays free of winim.
+## The few Win32 calls the common code needs (window handle, repaint, timers, browser, clipboard), so it stays free of winim.
 import std/[strutils, math]
 import winim/lean
 from winsys import systemUsesDark, openInShell

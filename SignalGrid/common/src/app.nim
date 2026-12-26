@@ -9,7 +9,7 @@ from feedcore/feedrules import stripUtmSource
 from feedbackend import FeedMode, DaemonSetting, FeedInfo, fmBuiltin, fmDaemon, dsAuto, dsNever, dsRemote
 from feedsdb import DbArticle
 import types, feedload, http, gfx, analytics, daemonfeed, ai, uitypes, platform
-import feedmatrix/theme
+import feedmatrix/prefs/theme
 
 # ---------------------------------------------------------------- constants
 const

@@ -5,7 +5,7 @@ import unittest2
 import dbus, desktop, kwinbridge
 import ../src/feedmatrix/autotheme
 import ../src/winsys
-from ../../common/src/feedmatrix/theme import Palettes
+from ../../common/src/feedmatrix/prefs/theme import Palettes
 
 proc accent(r, g, b: float): Accent = Accent(known: true, r: r, g: g, b: b)
 

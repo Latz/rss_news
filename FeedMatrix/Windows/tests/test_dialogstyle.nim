@@ -1,5 +1,5 @@
 import feedmatrix/dialogstyle
-from ../../common/src/feedmatrix/state import applyTheme, activePalette
+from ../../common/src/feedmatrix/state/state import applyTheme, activePalette
 
 for theme in ["blue-dark", "blue-light"]:
   doAssert applyTheme(theme)

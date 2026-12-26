@@ -1,0 +1,92 @@
+## Draws the picker (found feeds, fitting names, stale feeds, a feed's menu) and the undo list over the window.
+##
+## Input:  the window's size; the picker's state, the undo log and the selected entry from the shared state.
+## Output: the drawing; the picker's place and rows for clicks (pickerX, pickerY, pickerWidth, pickerTop, pickerRows).
+from std/unicode import runeLen
+import gfx
+from ../../../../../SignalGrid/common/src/types import fit, wrap
+from feedseeker import seekBusy, seekProgress
+import ../state/state, ../undo/undo
+import gettext_i18n
+
+useDomain "feedmatrix"
+
+proc menuBox*(width, height: float32): tuple[x, y, w, h: float32, cols: int] =
+  ## A feed's right-click menu: right of the mouse, as wide as its longest line, kept inside the window.
+  result.cols = pickerSite.runeLen
+  for entry in picker: result.cols = max(result.cols, entry.title.runeLen)
+  result.cols = min(result.cols + 2, max(4, int(width / cw) - 1))
+  result.w = cw * float32(result.cols)
+  result.h = rh * float32(picker.len + 2)
+  result.x = max(2'f32, min(pickerMenuX + cw, width - result.w - 2))
+  result.y = max(2'f32, min(pickerMenuY, height - result.h - 2))
+
+proc pickerTitle(): string =
+  if pickerMenu.len > 0: pickerSite
+  elif pickerFill.len > 0: tr("WHICH ONE: $1", [pickerSite])
+  elif pickerGo: tr("STALE: $1", [pickerSite])
+  else: tr("FEEDS ON $1", [pickerSite])
+
+proc pickerHint(): string =
+  if pickerFill.len > 0: tr("j/k choose   Enter or click take   Esc back")
+  elif pickerGo: tr("j/k choose   Enter or click go there   Esc cancel")
+  else: tr("j/k choose   Enter or click add   Esc cancel")
+
+proc drawPicker*(width, height: float32) =
+  ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
+  ## Also the name choice of Tab, :stale and a feed's right-click menu.
+  var cols = clamp(int(width / cw) - 4, 20, 110)
+  let rows = min(picker.len, max(1, int(height / rh) - 6))
+  let top = clamp(pickerSel - rows div 2, 0, max(0, picker.len - rows))
+  var boxWidth = cw * float32(cols)
+  var boxHeight = rh * float32(rows + 4)
+  var x = max(0'f32, (width - boxWidth) / 2)
+  var y = max(0'f32, (height - boxHeight) / 2)
+  if pickerMenu.len > 0: (x, y, boxWidth, boxHeight, cols) = menuBox(width, height)
+  fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
+  fillRect(x, y, boxWidth, boxHeight, colorBar)
+  let naming = pickerFill.len > 0   # Tab: which of the names fitting the typed one
+  text(x + cw, y, pickerTitle().fit(cols - 2), colorAccent, true)
+  (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (x, y + rh * 1.5, boxWidth, top, rows)
+  for visibleRow in 0 ..< rows:
+    let pickerIndex = top + visibleRow
+    let feed = picker[pickerIndex]
+    let rowY = y + rh * (float32(visibleRow) + 1.5)
+    if pickerIndex == pickerSel:
+      fillRect(x, rowY, boxWidth, rh, colorSelected)
+      fillRect(x, rowY, 3, rh, colorAccent)
+    if naming or pickerMenu.len > 0:
+      text(x + cw, rowY, feed.title.fit(cols - 2), colorBright, pickerIndex == pickerSel)
+      continue
+    let name = (if feed.title.len > 0: feed.title elif feed.linkTitle.len > 0: feed.linkTitle else: tr("(no title)"))
+    let nameCols = min(36, cols div 3)
+    text(x + cw, rowY, name.fit(nameCols), colorBright, pickerIndex == pickerSel)
+    text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
+    text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
+  if pickerMenu.len > 0: return   # no key hint: it would set the menu's width
+  text(x + cw, y + rh * (float32(rows) + 2.5), pickerHint(), colorDim)
+
+proc drawUndo*(width, height: float32) =
+  ## Ctrl-z: the last changes, newest first; Enter takes the chosen one back (only that one).
+  let cols = clamp(int(width / cw) - 4, 20, 100)
+  let rows = min(undoLog.len, max(1, int(height / rh) - 6))
+  let top = clamp(undoSel - rows div 2, 0, max(0, undoLog.len - rows))
+  let boxWidth = cw * float32(cols)
+  let boxHeight = rh * float32(rows + 4)
+  let x = max(0'f32, (width - boxWidth) / 2)
+  let y = max(0'f32, (height - boxHeight) / 2)
+  let now = nowUnix()
+  fillRect(x - 2, y - 2, boxWidth + 4, boxHeight + 4, colorAccent)
+  fillRect(x, y, boxWidth, boxHeight, colorBar)
+  text(x + cw, y, trn("UNDO  $1 change", "UNDO  $1 changes", undoLog.len, undoLog.len).fit(cols - 2), colorAccent, true)
+  for visibleRow in 0 ..< rows:
+    let listIndex = top + visibleRow
+    let entry = undoLog[undoLog.high - listIndex]
+    let rowY = y + rh * (float32(visibleRow) + 1.5)
+    if listIndex == undoSel:
+      fillRect(x, rowY, boxWidth, rh, colorSelected)
+      fillRect(x, rowY, 3, rh, colorAccent)
+    let lost = entry.kind == ukDelFeed and entry.lost
+    text(x + cw, rowY, ageStr(max(0'i64, now - entry.at)), colorDim)
+    text(x + cw * 7, rowY, entry.label.fit(cols - 8), if lost: colorDimmer else: colorBright, listIndex == undoSel)
+  text(x + cw, y + rh * (float32(rows) + 2.5), tr("j/k choose   Enter undo this one   Esc cancel"), colorDim)

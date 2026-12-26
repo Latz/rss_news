@@ -3,7 +3,10 @@
 ## `nim c -r -d:release tests/bench_soak.nim [cycles]`
 import std/[os, strutils, sets, tables]
 import winim/lean
-include ../../common/src/feedmatrix/app
+import ../../common/src/feedmatrix/app/app
+import ../../common/src/feedmatrix/[state/state, model/model, readtext/pictures, undo/undo]
+import store/store
+import gfx, win
 import queries/queries, fulltext, procusage
 from glassui/imguilite import Pixels
 

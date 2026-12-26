@@ -1,0 +1,72 @@
+## What is at a point of the window: scrollbar, pane border, headline, link, title, picture, choice list row.
+## Changes nothing; the geometry mirrors draw.nim.
+##
+## Input:  a mouse position in window coordinates, and the layout of the last frame from the shared state.
+## Output: yes / no, or the row, link number, border number, text gap or picture address there (-1, 0 or "" = none).
+import std/math
+from std/unicode import runeLen
+import gfx
+import ../state/state, ../model/model, ../readtext/readtext, ../draw/draw
+
+proc onListBar*(mouseX, mouseY: float32): bool =
+  ## The right 10 px of STORIES (mirrors draw.scrollbar, which is always shown there).
+  view.len > 0 and mouseY >= layoutListY and mouseX < layoutStoriesX + layoutStoriesWidth and mouseX >= layoutStoriesX + layoutStoriesWidth - 10
+
+proc onNavBar*(mouseX, mouseY: float32): bool =
+  ## The right 10 px of SOURCES (mirrors the bar drawNav draws).
+  nav.len > layoutNavRows and layoutNavRows > 0 and mouseY >= layoutTopY + rh and mouseX < layoutNavWidth and mouseX >= layoutNavWidth - 10
+
+proc onReadBar*(mouseX, mouseY: float32): bool =
+  ## The right 10 px of READ, only while the text is longer than the pane (mirrors draw.drawRead).
+  layoutReadRows > 0 and readWrapped.len > layoutReadRows and mouseY >= layoutTopY + rh * 1.5 and mouseX >= layoutWidth - 10
+
+proc borderAt*(mouseX: float32): int =
+  ## 1: the border between the feed list and the stories, 2: between the stories and READ (4 px either side), else 0.
+  if layoutNavWidth > 0 and abs(mouseX - layoutNavWidth) <= 4: 1
+  elif layoutReadRows > 0 and abs(mouseX - layoutReadX) <= 4: 2
+  else: 0
+
+proc readGap*(mouseX, mouseY: float32): tuple[row, col: int] =
+  ## The gap between two READ cells nearest the mouse (mirrors draw.drawRead: first line at layoutTopY + rh * 1.5, text
+  ## at layoutReadX + 1 + cw); a mark runs from gap to gap.
+  let row = readFirstVisibleLine + int(floor((mouseY - layoutTopY - rh * 1.5) / rh))
+  (clamp(row, 0, max(0, readWrapped.high)), max(0, int(round((mouseX - layoutReadX - 1 - readMargin()) / cw))))
+
+proc overTitle*(mouseX, mouseY: float32): bool =
+  ## The mouse is on the text of a READ title line (mirrors draw.drawRead: text at layoutReadX + 1 + cw).
+  if layoutReadRows == 0 or mouseX < layoutReadX or mouseY < layoutTopY + rh * 1.5: return false
+  let row = readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh)
+  row in 0 ..< readWrapped.len and readWrapped[row].isTitle and
+    mouseX >= layoutReadX + 1 + readMargin() and mouseX < layoutReadX + 1 + readMargin() + cw * float32(readWrapped[row].text.runeLen)
+
+proc linkUnder*(mouseX, mouseY: float32): int =
+  ## The link number under the mouse, 0 = none; clickRead opens it.
+  if layoutReadRows > 0 and mouseX >= layoutReadX + 1 + readMargin() and mouseY >= layoutTopY + rh * 1.5:
+    result = linkAt(readFirstVisibleLine + int((mouseY - layoutTopY - rh * 1.5) / rh), int((mouseX - layoutReadX - 1 - readMargin()) / cw))
+
+proc pictureUnder*(mouseX, mouseY: float32): string =
+  ## The address of the READ picture under the mouse (mirrors draw.drawRead), "" = none.
+  if layoutReadRows == 0 or mouseX < layoutReadX: return ""
+  let firstY = layoutTopY + rh * 1.5
+  let textX = layoutReadX + 1 + readMargin()
+  if mouseY < firstY or mouseX < textX: return ""
+  for lineIndex in max(0, readFirstVisibleLine - layoutReadRows) ..< min(readWrapped.len, readFirstVisibleLine + layoutReadRows):
+    let line = readWrapped[lineIndex]
+    let top = firstY + rh * float32(lineIndex - readFirstVisibleLine)
+    if line.picture.len > 0 and mouseX < textX + line.pictureW and mouseY >= top and mouseY < top + line.pictureH: return line.picture
+
+proc pickerRowAt*(mouseX, mouseY: float32): int =
+  ## The shown picker row under the mouse, -1 = beside the rows.
+  let row = int(floor((mouseY - pickerY) / rh))
+  if mouseX >= pickerX and mouseX < pickerX + pickerWidth and row in 0 ..< pickerRows: row else: -1
+
+proc storyRowAt*(mouseX, mouseY: float32): int =
+  ## The shown row of STORIES with a headline under the mouse, -1 = none.
+  result = -1
+  if mouseX >= layoutStoriesX and mouseX < layoutStoriesX + layoutStoriesWidth and mouseY >= layoutListY:
+    let row = rowAt(mouseY - layoutListY)
+    if firstVisibleStoryIndex + row < view.len: result = row
+
+proc appOverBorder*(mouseX: float32): bool = dragging in 1 .. 2 or (dragging == 0 and borderAt(mouseX) != 0)
+
+proc appOverTitle*(mouseX, mouseY: float32): bool = dragging == 0 and (buttonAt(mouseX, mouseY) >= 0 or overTitle(mouseX, mouseY) or linkUnder(mouseX, mouseY) > 0)

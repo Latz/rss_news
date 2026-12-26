@@ -1,0 +1,51 @@
+## The menu of a feed in SOURCES (right click or menu key): rename, details, pictures on / off.
+##
+## Input:  a mouse position in window coordinates (appRightClick); the selected row (appMenuPoint).
+## Output: the feed selected and its menu open in the shared state, whose entries rename the feed, show its statistics or switch
+##         its pictures; appMenuPoint: where the menu key opens the menu, ok = false if no feed is selected in view.
+import std/[tables, times]
+from std/strutils import strip
+from feedseeker import FoundFeed
+import queries/queries
+from reader2/askdlg import ask
+import gfx
+import win, feedmenu
+import ../state/state, ../model/model, ../readtext/pictures, ../undo/undo
+import ../commands/commands
+import gettext_i18n
+
+useDomain "feedmatrix"
+
+proc appMenuPoint*(): tuple[x, y: float32, ok: bool] =
+  ## The menu key / Shift-F10: a point on the selected SOURCES row (window coordinates) when it is a feed in view.
+  let visibleRow = selectedNavIndex - firstVisibleNavIndex
+  if focus == pSources and layoutNavWidth > 0 and selectedNavIndex in 0 ..< nav.len and nav[selectedNavIndex].kind == nkFeed and
+     visibleRow in 0 ..< layoutNavRows:
+    result = (cw * 3, layoutTopY + rh * (float32(visibleRow) + 1.5), true)
+
+proc appRightClick*(mouseX, mouseY: float32) =
+  ## A feed name in SOURCES: select it and open its menu beside the mouse.
+  if showHelp or picker.len > 0 or undoOpen: return
+  if mouseX >= layoutNavWidth: return
+  let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)
+  if mouseY < layoutTopY + rh or navIndex < 0 or navIndex >= nav.len or nav[navIndex].kind != nkFeed: return
+  if navIndex != selectedNavIndex:
+    selectedNavIndex = navIndex
+    query = ""
+    rebuildView(0)
+    firstVisibleStoryIndex = 0
+    invalidate()
+  let (feedId, title) = (nav[navIndex].id, nav[navIndex].label)
+  let pictures = feedPictures(feedId)   # its own setting, also while :images all is on
+  picker = @[FoundFeed(title: tr("Rename feed")), FoundFeed(title: tr("Details")),
+             FoundFeed(title: if pictures: tr("Pictures: on") else: tr("Pictures: off"))]
+  pickerMenu = @[
+    proc () = ask(hwnd, tr("Rename feed"), tr("New name of \"$1\"", [title]), "", proc (value: string): string =
+      renameFeed(feedId, value.strip())
+      ""),
+    proc () = showStats(hwnd, title, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId))),
+    proc () = setPictures(feedId, not pictures)]
+  pickerSel = 0
+  pickerSite = title
+  (pickerMenuX, pickerMenuY) = (mouseX, mouseY)
+  invalidate()

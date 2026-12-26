@@ -1,7 +1,10 @@
 ## Timing of reloadCounts / markRead / rebuildView with many feeds: `nim c -r -d:release tests/bench_reload.nim [feeds]`.
 import std/[os, times, strutils, monotimes]
 import winim/lean
-include ../../common/src/feedmatrix/app
+import ../../common/src/feedmatrix/app/app
+import ../../common/src/feedmatrix/[state/state, model/model, commands/commands]
+import store/store
+import win
 import queries/queries, benchstore
 
 let feedsWanted = if paramCount() > 0: parseInt(paramStr(1)) else: 5000

@@ -1,7 +1,7 @@
 import std/[os, json, strutils, math]
 import unittest2
 import feedbackend
-import ../../common/src/feedmatrix/[prefs, theme]
+import ../../common/src/feedmatrix/[prefs/prefs, prefs/theme]
 import ../../../reader2/Windows/src/reader2/settings
 
 let dir = getTempDir() / ("feedmatrix_prefs_" & $getCurrentProcessId())

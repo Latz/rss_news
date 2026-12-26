@@ -14,8 +14,8 @@ feedmatrix.exe --import-opml feeds.opml
 
 Code: `src/feedmatrix.nim` (window procedure, start-up) and the Windows modules `src/feedmatrix/win.nim` (Win32 helpers),
 `feedmenu.nim`, `logwin.nim`. The program itself is platform-neutral and shared with `../Wayland`:
-`../common/src/feedmatrix/app.nim` (state, drawing, keys, commands), `cmdline.nim` (counts, `gg`, command parsing; tested)
-and the rest of that folder; they import `win`, `gfx`, `feedmenu`, `logwin` and `reader2/...` by name, `src/feedmatrix.nim.cfg`
+`../common/src/feedmatrix/app/app.nim` (entry points for the window procedure), `cmdline/cmdline.nim` (counts, `gg`, command parsing; tested)
+and the other folders beside them, each with a module of its name that passes its parts on; they import `win`, `gfx`, `feedmenu`, `logwin` and `reader2/...` by name, `src/feedmatrix.nim.cfg`
 puts the Windows ones on the path. Reused by import: SignalGrid's `gfx.nim` (Direct2D), reader2's `textloader`,
 `imageloader`, `daemonfeed`, `settings`, `settingsdlg` and `fulltext` / `grid`.
 

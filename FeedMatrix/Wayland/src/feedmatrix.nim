@@ -1,5 +1,5 @@
 ## FeedMatrix (Linux / Wayland) entry point: one Qt widget drawn with QPainter (feedmatrix/gfx.nim) running FeedMatrix's
-## platform-neutral code (../../common/src/feedmatrix/app.nim), plus what a Wayland desktop offers instead of Win32 habits:
+## platform-neutral code (../../common/src/feedmatrix/app/app.nim), plus what a Wayland desktop offers instead of Win32 habits:
 ## - one instance over D-Bus: a second `feedmatrix` hands its arguments and xdg-activation token to the first and exits;
 ## - the window's place: KWin scripting (Wayland clients cannot place themselves), saved on quit, restored on start;
 ## - the taskbar button shows the unread count and the fetch progress (LauncherEntry);
@@ -15,7 +15,7 @@ import nimqt
 import nimqt/[qwidget, qevent, qobject, qapplication, qguiapplication, qcursor, qicon]
 import feedcore/appdata
 import store/store, opml/opml, fulltext, feedsfile/feedsfile
-import ../../common/src/feedmatrix/app
+import ../../common/src/feedmatrix/app/app
 import dbus, desktop, kwinbridge
 import feedmatrix/[win, gfx, keys]
 
