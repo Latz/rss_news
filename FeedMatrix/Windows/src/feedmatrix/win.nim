@@ -1,8 +1,7 @@
 ## The few Win32 calls app.nim needs (window handle, repaint, timers, browser, clipboard), so app.nim stays free of winim.
 import std/[strutils, math]
 import winim/lean
-import winim/shell
-from winsys import systemUsesDark
+from winsys import systemUsesDark, openInShell
 
 type Key* = enum   ## the non-character keys the application reacts to
   kNone, kUp, kDown, kPageUp, kPageDown, kHome, kEnd, kEnter, kEsc, kTab, kBackTab, kF1, kF2, kF5, kF9, kF11, kDelete, kLeft, kRight, kSpace, kShiftSpace, kLetter
@@ -93,7 +92,7 @@ proc askYesNo*(question: string): bool =
 
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):
-    discard ShellExecuteW(0, newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
+    openInShell(url)
 
 proc openClipboard(): bool =
   ## Another program may hold the clipboard for a moment: a few tries before giving up.

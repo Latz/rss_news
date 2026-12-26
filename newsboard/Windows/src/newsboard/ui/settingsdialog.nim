@@ -7,7 +7,7 @@
 
 import std/[strutils, json, tables]
 import winim/lean
-import winim/inc/commdlg   # GetOpenFileNameW / GetSaveFileNameW
+import winshell   # GetOpenFileNameW / GetSaveFileNameW
 import config, model, i18n
 import ai/aiservice
 from fetcher import DefaultUserAgent

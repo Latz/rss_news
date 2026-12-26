@@ -6,7 +6,7 @@
 
 import std/[strutils, atomics]
 import winim/lean
-import winim/inc/commctrl
+import winshell
 import ../config
 import ../i18n
 import ../fetcher

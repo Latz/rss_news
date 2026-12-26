@@ -3,7 +3,7 @@
 
 import std/[unittest, strutils]
 import winim/lean
-import winim/inc/commctrl
+import winshell
 import infodrift/autostart
 import infodrift/dialogs/wincontrols
 

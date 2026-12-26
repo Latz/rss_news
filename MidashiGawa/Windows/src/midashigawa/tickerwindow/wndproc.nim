@@ -3,7 +3,7 @@
 
 import std/locks
 import winim/lean
-import winim/shell
+import winshell
 import winsys
 import ./state
 import ./fonts

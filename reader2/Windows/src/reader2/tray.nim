@@ -3,7 +3,7 @@
 ## window of its own, so the glass dialog's window procedure stays untouched. The icon is drawn at start (no resources).
 import std/math
 import winim/lean
-import winim/inc/shellapi
+import winshell
 
 const
   WmTray = WM_APP + 7

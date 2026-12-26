@@ -3,6 +3,7 @@
 import std/[base64, strutils]
 import winim/lean
 import winim/inc/wincrypt
+from winshell import ShellExecuteW
 
 proc systemUsesDark*(): bool =
   ## Windows Settings > Personalization > Colors > "Choose your default app
@@ -29,6 +30,10 @@ proc wakeWindow*(context: int) {.nimcall, gcsafe.} =
   ## the fetch thread, which is why it only posts a message. A failed post
   ## (window already destroyed) is ignored: nobody is left to refresh.
   discard PostMessageW(HWND(context), UINT(WmFetchDone), 0, 0)
+
+proc openInShell*(target: string) =
+  ## Opens a web address or a file with the program Windows has registered for it.
+  discard ShellExecuteW(0, newWideCString("open"), newWideCString(target), nil, nil, SW_SHOWNORMAL)
 
 proc setWindowTopmost*(hwnd: HWND, on: bool) =
   ## Keeps the window above all non-topmost windows (or releases it again),

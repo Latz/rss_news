@@ -3,7 +3,7 @@
 ## or instead of STORIES + READ the time grid (stories per feed and hour). All state is in `Reader`.
 import std/[times, unicode, sets, tables, strutils, uri, os, algorithm]
 import winim/lean
-import winim/shell
+from winsys import openInShell
 import glassui/[glassdialog, imguilite]
 import feedcore/htmlsanitize
 import store, queries, refresh, fulltext, grid
@@ -374,7 +374,7 @@ proc openSettings(r: Reader) =
       if linkBuiltinActive(): r.startRefreshNow())
 
 proc openInBrowser(url: string) =
-  if url.len > 0: discard ShellExecuteW(HWND(0), newWideCString("open"), newWideCString(url), nil, nil, SW_SHOWNORMAL)
+  if url.len > 0: openInShell(url)
 
 proc pickSource(r: Reader, row: TreeRow) =
   r.feedId = if row.isFolder: 0 else: row.id

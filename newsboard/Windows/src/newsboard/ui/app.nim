@@ -5,7 +5,7 @@
 ## board view (common/ui/boardview.nim); this file is the window, its timers and the mouse plumbing.
 
 import winim/lean
-import winim/shell
+import winshell
 import winsys
 import model, config, i18n, platform
 import glassui/glass

@@ -5,7 +5,7 @@
 import std/strutils
 import std/tables
 import winim/lean
-import winim/inc/commdlg
+import winshell
 import winsys
 import ../i18n
 

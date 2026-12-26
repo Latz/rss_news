@@ -4,7 +4,7 @@
 import std/[strutils]
 import unittest2
 import winim/lean
-import winim/inc/commctrl
+import winshell
 import midashigawa/autostart
 import midashigawa/dialogs/wincontrols
 

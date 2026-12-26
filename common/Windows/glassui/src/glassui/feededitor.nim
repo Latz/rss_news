@@ -7,7 +7,7 @@
 ##   let feeds = ed.result()                        # on OK (cleaned; empty = nothing valid)
 import std/[strutils, tables]
 import winim/lean
-import winim/inc/commdlg
+import winshell
 import feedcore/fetcher
 import feedcore/[feedrules, opml]
 import ./[glassdialog, imguilite]

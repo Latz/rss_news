@@ -2,7 +2,7 @@
 
 import std/os
 import winim/lean
-import winim/shell
+import winshell
 import controller
 import newsboard/platform_win
 import ui/dialogkit

@@ -3,7 +3,7 @@
 ## original config on Cancel so the caller can revert any live preview.
 
 import winim/lean
-import winim/inc/commdlg
+import winshell
 import ../config
 import ../i18n
 import ../theme

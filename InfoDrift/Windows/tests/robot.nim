@@ -5,7 +5,7 @@
 
 import std/[os, monotimes, times]
 import winim/lean
-import winim/inc/commctrl
+import winshell
 import infodrift/tickerlayout   # only for toUtf16Z
 
 type

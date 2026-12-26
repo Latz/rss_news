@@ -6,8 +6,7 @@
 
 import std/[os, times]
 import winim/lean
-import winim/inc/commdlg   # GetSaveFileNameW
-import winim/shell
+import winshell   # GetSaveFileNameW, ShellExecuteW
 import ./wincontrols
 import ../config/readlaterstore
 import ../theme

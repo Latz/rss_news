@@ -2,11 +2,10 @@
 ## reader2's own tabs after it. New options get a tab of their own here; OK hands everything to the caller.
 import std/[strutils, os, tables]
 import winim/lean
-from winim/inc/shellapi import ShellExecuteW
 import glassui/[settingswindow, glassdialog]
 import feedbackend, feedpair
 import settings, daemonfeed
-from winsys import isAutostart, setAutostart
+from winsys import isAutostart, setAutostart, openInShell
 
 const
   Width = 700'i32
@@ -180,7 +179,7 @@ proc drawFileButtons() =
   if gSettingsFile.len > 0:
     cursor(14, 464)
     if button("Open settings.json", 180, 32):   # the editor registered for .json
-      discard ShellExecuteW(0, newWideCString("open"), newWideCString(gSettingsFile), nil, nil, SW_SHOWNORMAL)
+      openInShell(gSettingsFile)
   if gOnLog != nil:
     cursor(210, 464)
     if button("Fetch log", 140, 32): gOnLog()

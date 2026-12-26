@@ -4,7 +4,7 @@
 ## The sub-dialogs that block (feed manager, font and colour pickers) run after the current frame is drawn.
 
 import winim/lean
-import winim/inc/commdlg   # ChooseFontW, TCHOOSEFONTW
+import winshell   # ChooseFontW, TCHOOSEFONTW
 import ../config           # Config and its enums
 import ../theme            # applyThemePreset
 import ../../glassui/[glassdialog, imguilite]

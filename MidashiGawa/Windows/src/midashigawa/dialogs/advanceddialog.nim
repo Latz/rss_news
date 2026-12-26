@@ -7,7 +7,7 @@
 
 import std/strutils
 import winim/lean
-import winim/inc/commdlg
+import winshell
 import ../config
 import ../theme
 import ../autostart

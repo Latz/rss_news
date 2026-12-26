@@ -5,7 +5,7 @@
 import std/strutils
 import std/tables
 import winim/lean
-import winim/inc/commdlg
+import winshell
 
 proc getEditText*(hwnd: HWND, id: int): string =
   ## Text of an edit control, ASCII only (each character is cut to its low byte) -
