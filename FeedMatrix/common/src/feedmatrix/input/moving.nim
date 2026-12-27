@@ -10,10 +10,16 @@ import gettext_i18n
 
 useDomain "feedmatrix"
 
-proc readMax*(): int = max(0, readWrapped.len - layoutReadRows)
+proc readMax*(): int =
+  ## How far READ can be scrolled down.
+  ## Input:  none (readWrapped, layoutReadRows)
+  ## Output: the largest readFirstVisibleLine, 0 = everything fits
+  max(0, readWrapped.len - layoutReadRows)
 
 proc selectStory*(storyIndex: int, mouse = false) =
   ## Selecting another headline leaves the current one: that counts as read. A click on a headline is one use of its feed.
+  ## Input:  storyIndex: index into view, clamped; mouse: true = clicked
+  ## Output: selectedStoryIndex, scrolled into view; the headline left marked read, the feed's use counted
   let newIndex = clamp(storyIndex, 0, view.high)
   let marking = storyMarkId != 0   # `V`: moving marks a range, nothing counts as read
   jumps.note(shownSource)
@@ -31,6 +37,8 @@ proc selectStory*(storyIndex: int, mouse = false) =
 
 proc stepFeed*(delta: int) =
   ## Another SOURCES row: its stories, from the top.
+  ## Input:  delta: rows, negative = up
+  ## Output: selectedNavIndex, the story list rebuilt; nothing at the ends of the list
   let newIndex = clamp(selectedNavIndex + delta, 0, nav.high)
   if newIndex != selectedNavIndex:
     selectedNavIndex = newIndex
@@ -41,12 +49,17 @@ proc stepFeed*(delta: int) =
 
 proc moveMarkCursor(row: int) =
   ## `V`: the marked lines end at `row`, which READ keeps in view.
+  ## Input:  row: index into readWrapped, clamped
+  ## Output: markCursor, the mark, the scroll position
   markCursor = clamp(row, 0, readWrapped.high)
   if markCursor < readFirstVisibleLine: readFirstVisibleLine = markCursor
   elif markCursor >= readFirstVisibleLine + layoutReadRows: readFirstVisibleLine = clamp(markCursor - layoutReadRows + 1, 0, readMax())
   setLineMark()
 
 proc moveSel*(delta: int) =
+  ## Moves in the pane with the focus: the selection, in READ the text or the end of the `V` mark.
+  ## Input:  delta: rows, negative = up
+  ## Output: selection, scroll position or mark
   case focus
   of pSources: stepFeed(delta)
   of pStories:
@@ -56,6 +69,9 @@ proc moveSel*(delta: int) =
     else: readFirstVisibleLine = clamp(readFirstVisibleLine + delta, 0, readMax())
 
 proc gotoSel*(position: int) =
+  ## Goes to a place in the pane with the focus.
+  ## Input:  position: index of the row, clamped
+  ## Output: selection, scroll position or mark
   case focus
   of pSources: moveSel(position - selectedNavIndex)
   of pStories:
@@ -65,6 +81,9 @@ proc gotoSel*(position: int) =
     else: readFirstVisibleLine = clamp(position, 0, readMax())
 
 proc lastIndex*(): int =
+  ## The last place gotoSel can go to in the pane with the focus.
+  ## Input:  none (focus)
+  ## Output: the index, -1 = an empty list
   case focus
   of pSources: nav.high
   of pStories: view.high
@@ -72,6 +91,8 @@ proc lastIndex*(): int =
 
 proc startLineMark*() =
   ## `V` in READ: the top line shown is marked; j/k, paging, gg/G move the mark's end, y / Ctrl-c copy, Esc ends.
+  ## Input:  none (focus, readFirstVisibleLine)
+  ## Output: lineMark, markAnchor, markCursor and the mark; nothing outside READ
   if focus != pRead or readWrapped.len == 0: return
   lineMark = true
   markAnchor = clamp(readFirstVisibleLine, 0, readWrapped.high)
@@ -80,6 +101,8 @@ proc startLineMark*() =
 
 proc startStoryMark*() =
   ## `V` in STORIES: the moves extend the range from here, r / s / x act on it, `V` / Esc end it.
+  ## Input:  none (selectedStoryIndex)
+  ## Output: storyMarkId, 0 = the mark ended
   if storyMarkId != 0: storyMarkId = 0
   elif selectedStoryIndex < view.len:
     storyMarkId = view[selectedStoryIndex].id
@@ -87,6 +110,8 @@ proc startStoryMark*() =
 
 proc visibleStory(key: char, step: int): int =
   ## `H` / `M` / `L`: the top / middle / bottom headline shown, inside the scroll margin so that the list stays put.
+  ## Input:  key: `H`, `M` or `L`; step: the typed count, at least 1: the n-th from the top / bottom
+  ## Output: index into view
   let first = firstVisibleStoryIndex
   var last = first
   var used = 0'f32
@@ -104,6 +129,8 @@ proc visibleStory(key: char, step: int): int =
 
 proc jumpSource*(dir: int) =
   ## Ctrl-o / Backspace, Ctrl-i: back / forth through the sources worked in; those not listed now are passed over.
+  ## Input:  dir: -1 = back, 1 = forth
+  ## Output: the source selected, or statusMessage when there is none
   if dir < 0: jumps.note(shownSource)
   var at = jumps.at + dir
   while at >= 0 and at < jumps.list.len:
@@ -117,14 +144,24 @@ proc jumpSource*(dir: int) =
   statusMessage = if dir < 0: tr("no older source") else: tr("no newer source")
 
 proc pageRows*(): int =
+  ## How many rows a page key moves in the pane with the focus.
+  ## Input:  none (focus, layout)
+  ## Output: the number, at least 1
   case focus
   of pSources: max(1, layoutNavRows - 1)
   of pStories: max(1, listRows() - 1)
   of pRead: max(1, layoutReadRows - 2)
 
-proc maxPane*(): Pane = (if showRead and layoutReadRows > 0: pRead else: pStories)
+proc maxPane*(): Pane =
+  ## The rightmost pane the focus can go to.
+  ## Input:  none (showRead, layoutReadRows)
+  ## Output: pRead while it is shown, else pStories
+  (if showRead and layoutReadRows > 0: pRead else: pStories)
 
 proc nextUnread*(dir: int) =
+  ## `n` / `N`: selects the next unread headline.
+  ## Input:  dir: 1 = down, -1 = up
+  ## Output: the selection, or statusMessage when there is none
   var index = selectedStoryIndex + dir
   while index >= 0 and index < view.len:
     if not view[index].read:
@@ -133,10 +170,16 @@ proc nextUnread*(dir: int) =
     index += dir
   statusMessage = tr("no more unread")
 
-proc focusStep*(delta: int) = setFocus(Pane(clamp(ord(focus) + delta, 0, ord(maxPane()))))
+proc focusStep*(delta: int) =
+  ## Moves the focus to the pane beside.
+  ## Input:  delta: 1 = right, -1 = left
+  ## Output: focus (setFocus); it stays at the outer panes
+  setFocus(Pane(clamp(ord(focus) + delta, 0, ord(maxPane()))))
 
 proc moveChar*(key: char, count: int): bool =
   ## The moves of normal mode (`count` = typed count, 0 = none); false: not a move.
+  ## Input:  key: the character; count: as above
+  ## Output: true: the key was a move and is done
   let step = max(1, count)
   case key
   of 'j': moveSel(step)

@@ -44,12 +44,16 @@ var
 
 proc pickNext*(queue: seq[Job]): int =
   ## Index of the job to run next: the lowest priority, the oldest among equals; -1 for an empty queue.
+  ## Input:  queue: the waiting jobs
+  ## Output: the index
   result = if queue.len > 0: 0 else: -1
   for i in 1 ..< queue.len:
     if queue[i].priority < queue[result].priority: result = i
 
 proc mergeJob*(queue: var seq[Job], job: Job, onlyRaise = false): bool =
   ## Adds `job`, or moves the job already waiting for the same story (and kind) up to its priority. `onlyRaise`: never adds. True if a job was added.
+  ## Input:  queue: the waiting jobs; job, onlyRaise: as above
+  ## Output: true / false as above, `queue`
   for waiting in queue.mitems:
     if waiting.id == job.id and waiting.head == job.head:
       waiting.priority = min(waiting.priority, job.priority)
@@ -62,6 +66,8 @@ proc mergeJob*(queue: var seq[Job], job: Job, onlyRaise = false): bool =
 
 proc take(): Job =
   ## The next job; blocks while there is none.
+  ## Input:  none (jobs)
+  ## Output: the job, no longer in `jobs`
   {.cast(gcsafe).}:
     withLock lock:
       while jobs.len == 0: wait(wake, lock)
@@ -70,9 +76,14 @@ proc take(): Job =
       jobs.delete(next)
 
 proc work(hwnd: int) {.thread.} =
+  ## A loader thread: takes jobs, loads the page, extracts its text and wakes the window.
+  ## Input:  hwnd: the main window
+  ## Output: one Done per job in `outbox`; it never ends
   let session = openSession("reader2/0.1")
   proc get(url: string, timeoutMs: int, maxBody = 0): HttpResponse =
     ## An https page that fails (e.g. it redirects to a host that does not answer) is tried once more over plain http.
+    ## Input:  url: the address; timeoutMs: time limit; maxBody: bytes to read at most, 0 = all
+    ## Output: the answer; raises when both attempts fail
     try:
       result = httpGet(session, url, timeoutMs, maxBodyBytes = maxBody)
       if result.statusCode == 200 or not url.startsWith("https://"): return
@@ -101,6 +112,8 @@ proc work(hwnd: int) {.thread.} =
 proc queueText*(hwnd: int, id: int64, url: string, priority = 0, onlyRaise = false, head = false) =
   ## Queues the page (with `head`: only its share image) of story `id`, see mergeJob. `onlyRaise`: for a story already
   ## asked for, whose page may be loading right now (no longer waiting), so adding it would load it twice.
+  ## Input:  hwnd: the main window; id, url: the story; priority: smaller = sooner; the others as above
+  ## Output: the job in `jobs`; the threads started by the first call
   if url.len == 0 and not onlyRaise: return
   if not running:
     initLock(lock); initCond(wake); outbox.open()
@@ -112,6 +125,9 @@ proc queueText*(hwnd: int, id: int64, url: string, priority = 0, onlyRaise = fal
   if added: signal(wake)
 
 proc pollText*(): seq[Done] =
+  ## The jobs finished since the last call.
+  ## Input:  none (outbox)
+  ## Output: their results
   if not running: return
   while true:
     let got = outbox.tryRecv()

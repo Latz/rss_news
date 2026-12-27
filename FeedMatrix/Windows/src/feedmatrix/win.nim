@@ -12,10 +12,16 @@ type Key* = enum   ## the non-character keys the application reacts to
 
 var hwnd*: HWND
 
-proc invalidate*() = discard InvalidateRect(hwnd, nil, FALSE)
+proc invalidate*() =
+  ## Asks for a repaint of the main window.
+  ## Input:  none (hwnd)
+  ## Output: WM_PAINT follows
+  discard InvalidateRect(hwnd, nil, FALSE)
 
 proc titleBar*(dark: bool, rgb: uint32) =
   ## Dark or light title bar, caption colour `rgb` (0xRRGGBB, Windows 11 only).
+  ## Input:  dark: true = dark; rgb: as above
+  ## Output: the title bar; nothing on Windows versions without it
   let dwmapi = LoadLibraryA("dwmapi.dll")
   if dwmapi == 0: return
   # nimqc:ignore(sink/cast) reason="GetProcAddress returns an untyped address; signature as in the Windows headers"
@@ -29,12 +35,31 @@ proc titleBar*(dark: bool, rgb: uint32) =
   discard SendMessage(hwnd, WM_NCACTIVATE, WPARAM(1) - active, 0)
   discard SendMessage(hwnd, WM_NCACTIVATE, active, 0)
 proc wake*(target: int, message: uint32) {.nimcall, gcsafe.} =
+  ## Called by the feedlink thread when it has news: the window repaints and collects them.
+  ## Input:  target: the main window's handle; message: not used
+  ## Output: WM_PAINT follows
   discard message
   discard InvalidateRect(HWND(target), nil, FALSE)   ## feedlink thread
-proc wakeContext*(context: int) {.nimcall, gcsafe.} = discard InvalidateRect(HWND(context), nil, FALSE)        ## refresh thread
-proc setTimer*(id, milliseconds: int) = discard SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)
-proc killTimer*(id: int) = discard KillTimer(hwnd, UINT_PTR(id))
-proc quitApp*() = discard DestroyWindow(hwnd)
+proc wakeContext*(context: int) {.nimcall, gcsafe.} =
+  ## The same for the refresh thread.
+  ## Input:  context: the main window's handle
+  ## Output: WM_PAINT follows
+  discard InvalidateRect(HWND(context), nil, FALSE)
+proc setTimer*(id, milliseconds: int) =
+  ## Starts a timer of the main window, or sets a running one anew.
+  ## Input:  id: the timer's number; milliseconds: its interval
+  ## Output: appTimer is called with `id` until killTimer
+  discard SetTimer(hwnd, UINT_PTR(id), UINT(milliseconds), nil)
+proc killTimer*(id: int) =
+  ## Stops a timer of the main window.
+  ## Input:  id: the timer's number
+  ## Output: none
+  discard KillTimer(hwnd, UINT_PTR(id))
+proc quitApp*() =
+  ## Ends the program by closing the main window.
+  ## Input:  none (hwnd)
+  ## Output: WM_DESTROY follows
+  discard DestroyWindow(hwnd)
 
 const IconFrames* = 24   ## the program icon (resource 1) and 23 steps of its hues turned round, made at run time
 var
@@ -43,6 +68,8 @@ var
 
 proc hueFrames(size: int32): seq[HICON] =
   ## Resource 1 at `size` px, then the same with its hue turned by 1/IconFrames each (rotation about the grey axis).
+  ## Input:  size: width and height in pixels
+  ## Output: the icons; only the first one when its pixels cannot be read
   let original = HICON(LoadImage(GetModuleHandle(nil), MAKEINTRESOURCE(1), IMAGE_ICON, size, size, LR_SHARED))
   result.add original
   var info: ICONINFO
@@ -74,33 +101,65 @@ proc hueFrames(size: int32): seq[HICON] =
     DeleteObject(color)
 
 proc showIconFrame(frame: int) =
+  ## Shows a frame of the program icon in taskbar and title bar.
+  ## Input:  frame: its number
+  ## Output: the window's icons, iconFrame
   if iconFrames[0].len == 0:
     iconFrames = [hueFrames(GetSystemMetrics(SM_CXICON)), hueFrames(GetSystemMetrics(SM_CXSMICON))]
   iconFrame = frame
   for (which, frames) in [(ICON_BIG, iconFrames[0]), (ICON_SMALL, iconFrames[1])]:
     discard SendMessage(hwnd, WM_SETICON, which, LPARAM(frames[frame mod frames.len]))   # 1 frame: no icon resource
 
-proc nextIconFrame*() = showIconFrame((iconFrame + 1) mod IconFrames)   ## the colours turn one step (IconTimer)
-proc resetIcon*() = showIconFrame(0)
+proc nextIconFrame*() =
+  ## The colours turn one step (IconTimer).
+  ## Input:  none (iconFrame)
+  ## Output: the window's icons
+  showIconFrame((iconFrame + 1) mod IconFrames)
+proc resetIcon*() =
+  ## Shows the program icon in its own colours again.
+  ## Input:  none
+  ## Output: the window's icons
+  showIconFrame(0)
 proc unreadChanged*(count: int) =
+  ## The number of unread stories changed.
+  ## Input:  count: the number
+  ## Output: none
   discard count   ## the taskbar badge of the Linux version; Windows shows none
 proc fetchProgress*(fraction: float) =
+  ## The own fetching went on.
+  ## Input:  fraction: 0 to 1, below 0 = finished
+  ## Output: none
   discard fraction   ## the taskbar bar of the Linux version (< 0: none); Windows turns the icon
-proc systemTheme*(): string =   ## the palette of theme "auto": light / dark as Windows is set
+proc systemTheme*(): string =
+  ## the palette of theme "auto": light / dark as Windows is set
+  ## Input:  none (the Windows setting)
+  ## Output: the theme's name
   if systemUsesDark(): "blue-dark" else: "blue-light"
-proc ctrlDown*(): bool = (GetKeyState(VK_CONTROL) and 0x8000) != 0
+proc ctrlDown*(): bool =
+  ## The Ctrl key is held down.
+  ## Input:  none
+  ## Output: true: it is
+  (GetKeyState(VK_CONTROL) and 0x8000) != 0
 
 proc openUrl*(url: string) =
+  ## Opens an address in the browser; anything but http(s) is ignored.
+  ## Input:  url: the address
+  ## Output: the browser
   if url.startsWith("http://") or url.startsWith("https://"):
     openInShell(url)
 
 proc openClipboard(): bool =
   ## Another program may hold the clipboard for a moment: a few tries before giving up.
+  ## Input:  none (hwnd)
+  ## Output: true: it is open, the caller closes it
   for attempt in 1 .. 10:
     if OpenClipboard(hwnd) != 0: return true
     Sleep(10)
 
 proc toClipboard*(text: string) =
+  ## Puts a text into the clipboard.
+  ## Input:  text: the text as UTF-8
+  ## Output: the clipboard; unchanged while another program holds it
   let wide = newWideCString(text)
   let bytes = (wide.len + 1) * 2
   if not openClipboard(): return
@@ -114,6 +173,8 @@ proc toClipboard*(text: string) =
 
 proc fromClipboard*(): string =
   ## The clipboard's text as UTF-8; "" when it holds none.
+  ## Input:  none
+  ## Output: the text
   if not openClipboard(): return
   let clipboardHandle = GetClipboardData(CF_UNICODETEXT)
   if clipboardHandle != 0:
@@ -127,6 +188,9 @@ proc fromClipboard*(): string =
   discard CloseClipboard()
 
 proc clientSize*(): (float32, float32) =
+  ## The size of the main window's content.
+  ## Input:  none (hwnd)
+  ## Output: width and height in pixels
   var rect: RECT
   discard GetClientRect(hwnd, addr rect)
   (float32(rect.right), float32(rect.bottom))
@@ -142,6 +206,8 @@ var watcher: Thread[WatchArgs]
 
 proc namesAny*(buffer: openArray[DWORD], bytes: int, names: seq[string]): bool =
   ## Whether a batch of ReadDirectoryChangesW names one of the files.
+  ## Input:  buffer: the batch as Windows wrote it; bytes: its length, 0 = overflow; names: the watched files
+  ## Output: true: one of them may have changed
   if bytes == 0: return true   # the buffer overflowed: something changed, we do not know what
   # FILE_NOTIFY_INFORMATION in DWORDs: offset of the next entry in bytes (0 = last), action, name length in bytes, UTF-16 name
   var entry = 0
@@ -156,6 +222,8 @@ proc namesAny*(buffer: openArray[DWORD], bytes: int, names: seq[string]): bool =
 
 proc watchMain(args: WatchArgs) {.thread.} =
   ## Blocks in ReadDirectoryChangesW; every batch that names one of the files becomes one WM_FILECHANGED. Ends with the process.
+  ## Input:  args: folder, file names and the window to tell
+  ## Output: WM_FILECHANGED posted to the window
   let folder = CreateFileW(newWideCString(args.dir), FILE_LIST_DIRECTORY, FILE_SHARE_READ or FILE_SHARE_WRITE or FILE_SHARE_DELETE,
                            nil, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, 0)
   if folder == INVALID_HANDLE_VALUE: return
@@ -169,4 +237,6 @@ proc watchMain(args: WatchArgs) {.thread.} =
 
 proc watchFiles*(dir: string, names: seq[string]) =
   ## Starts the watcher (once) for the files `names` directly in `dir`.
+  ## Input:  dir: the folder; names: the files' names
+  ## Output: the thread running
   createThread(watcher, watchMain, WatchArgs(dir: dir, names: names, target: int(hwnd)))

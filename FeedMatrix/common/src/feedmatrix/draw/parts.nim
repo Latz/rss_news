@@ -13,11 +13,17 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc panelTitle*(x, y, width: float32, title: string, focused: bool) =
+  ## The title row of a pane.
+  ## Input:  x, y, width: its place; title: the text; focused: the pane has the focus (lit)
+  ## Output: the row drawn
   fillRect(x, y, width, rh, colorRow)
   text(x + cw, y, title, if focused: colorAccent else: colorDim, true)
   hline(x, y + rh - 1, width, if focused: colorAccent else: colorLine)
 
 proc sparkBars*(x, y, width, height: float32, values: openArray[int], barColor: Color) =
+  ## A small bar chart; the highest value fills the height.
+  ## Input:  x, y, width, height: its place; values: one bar each; barColor: colour of the bars above 0
+  ## Output: the chart drawn
   var tallest = 1
   for value in values: tallest = max(tallest, value)
   let barWidth = width / values.len.float32
@@ -26,6 +32,9 @@ proc sparkBars*(x, y, width, height: float32, values: openArray[int], barColor: 
     fillRect(x + barIndex.float32 * barWidth, y + height - barHeight, max(1'f32, barWidth - 1), barHeight, if value == 0: colorDimmer else: barColor)
 
 proc drawHeader*(width: float32) =
+  ## The top row: time, stories of the last 48 hours, unread count, feeds and errors, fetch progress.
+  ## Input:  width: the window's width
+  ## Output: the row drawn, the unread count passed on to the taskbar
   fillRect(0, 0, width, rh, colorBar)
   text(cw, 0, "FEEDMATRIX", colorAccent, true)
   text(cw * 12, 0, now().format("HH:mm"), colorDim)
@@ -55,6 +64,9 @@ proc drawHeader*(width: float32) =
 proc scrollbar*(x, top, listHeight: float32, rows, total, pos: int, always = false, wide = false) =
   ## A thumb at the right edge `x` when `total` lines do not fit in `rows`; `pos` = first line shown.
   ## `always`: a wide, grabbable bar with a track, shown even when everything fits.
+  ## Input:  x: right edge; top, listHeight: its place; rows: lines that fit; total: all lines; pos: first line shown; always,
+  ##         wide: how it is drawn
+  ## Output: the bar drawn, nothing when everything fits (without `always`)
   if rows <= 0 or (total <= rows and not always): return
   let thumbHeight = max(8'f32, listHeight * rows.float32 / float32(max(total, rows)))
   let thumbY = top + (listHeight - thumbHeight) * pos.float32 / float32(max(1, total - rows))
@@ -63,16 +75,24 @@ proc scrollbar*(x, top, listHeight: float32, rows, total, pos: int, always = fal
     fillRect(x - 8, thumbY, 6, thumbHeight, colorDimmer)
   else: fillRect(x - 3, thumbY, 2, thumbHeight, colorDimmer)
 
-proc barHeight*(): float32 = (if mouseMode and density < 2: round(rh * 1.7) else: 0'f32)   # dense / insane: no button bars (F11 and the keys still work)
+proc barHeight*(): float32 =
+  ## The height of a button bar.
+  ## Input:  none (mouseMode, density, rh)
+  ## Output: pixels, 0 = no bars
+  (if mouseMode and density < 2: round(rh * 1.7) else: 0'f32)   # dense / insane: no button bars (F11 and the keys still work)
 
 proc chromeHeight*(): float32 =
   ## The header row on top and the status line at the bottom: dense and insane have neither (the status line shows over the panes
   ## only while / or : is typed).
+  ## Input:  none (density, rh)
+  ## Output: pixels of one of the two rows, 0 = none
   if density >= 2: 0'f32 else: rh
 
 proc layoutPanes*(width: float32) =
   ## The widths of SOURCES, STORIES and READ for a window `width` wide (narrow windows drop SOURCES, then READ),
   ## kept in the ly* variables for the mouse.
+  ## Input:  width: the window's width
+  ## Output: the layout... variables; a width of 0 = the pane is not shown
   let cols = width / cw
   let navWidth = if cols >= 70: floor(cw * navCols.float32) else: 0'f32
   # at least 30 characters stay for the stories, however wide the other panes are set

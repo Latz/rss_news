@@ -16,12 +16,16 @@ useDomain "feedmatrix"
 proc cachedPage(id: int64): tuple[found: bool, text: string, links: seq[string]] =
   ## The cached page text. Found = false for a text cached before link addresses were stored (it has link marks but no
   ## addresses): it is fetched again, else its links cannot be opened.
+  ## Input:  id: the story's id
+  ## Output: found, the text and the addresses of its links
   let cached = database.cachedText(id)
   let links = database.cachedLinks(id)
   (cached.found and not (LinkOn in cached.text and links.len == 0), cached.text, links)
 
 proc queuePage*(storyIndex, priority: int) =
   ## Loads a story's page in the background, so its text is ready when it is shown.
+  ## Input:  storyIndex: index into view, may be out of range; priority: smaller = sooner
+  ## Output: the request queued, requested; nothing when the page is cached or not wanted
   if storyIndex notin 0 ..< view.len: return
   let id = view[storyIndex].id
   if id in requested:
@@ -37,6 +41,8 @@ proc queuePage*(storyIndex, priority: int) =
 proc syncRead*() =
   ## The READ pane follows the selected story; shown in READ counts as read.
   ## While SOURCES has the focus it stays empty: a story shows once the user is in the headlines (key or click).
+  ## Input:  none (selection, focus)
+  ## Output: readRow, readFor, body, full, loading and leadPicture; pages and pictures requested; the story marked read
   if selectedStoryIndex >= view.len or focus == pSources:
     readFor = 0
     return
@@ -61,6 +67,9 @@ proc syncRead*() =
   picked = false
 
 proc collectTexts*() =
+  ## Takes the pages loaded since the last frame.
+  ## Input:  none (pollText)
+  ## Output: the texts in the store; full, loadedPageLinks and loading for the story shown; statusMessage after an error
   for done in pollText():
     if done.head: continue
     if done.error.len == 0: database.storeText(done.id, done.text, done.images, done.links)
@@ -72,6 +81,9 @@ proc collectTexts*() =
       if done.error.len > 0: statusMessage = tr("full text: $1", [done.error])
 
 proc pageShown*(): bool =
+  ## READ shows the text of the article page, not the feed's.
+  ## Input:  none (the story shown and its view)
+  ## Output: true: the page's text
   let readView = viewOf(readRow.feedId)
   case readView
   of rvFeed: false
@@ -79,6 +91,9 @@ proc pageShown*(): bool =
   else: wantsPage(body.text, readView) and preferPage(body.text, full)
 
 proc readContent*(): string =
+  ## The text READ shows.
   ## Feed: the feed text. Text / Story: the page text (the feed's while there is none). Auto: the longer of both,
   ## the feed's alone when it is complete.
+  ## Input:  none (the story shown and its view)
+  ## Output: the text with style, link and picture marks
   if pageShown(): full else: body.text

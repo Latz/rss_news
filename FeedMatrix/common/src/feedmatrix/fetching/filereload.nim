@@ -15,6 +15,8 @@ useDomain "feedmatrix"
 
 proc reloadFeedsFile*(startup = false) =
   ## feeds.json changed (or is read at start): the store is made to match it. At start nothing is reloaded, appInit does.
+  ## Input:  startup: true = called by appInit
+  ## Output: the store changed, lists reloaded, the daemon told, statusMessage; nothing when the text is the known one
   let text = try: readFile(feedsPath) except CatchableError: return
   if text == feedsSeen: return
   feedsSeen = text
@@ -33,6 +35,8 @@ proc reloadFeedsFile*(startup = false) =
 
 proc reloadPrefsFile*() =
   ## settings.json changed: font, page text and daemon follow it.
+  ## Input:  none (the file at prefsPath)
+  ## Output: the settings of the shared state changed; statusMessage when the file is no valid JSON
   let text = try: readFile(prefsPath) except CatchableError: return
   if text == prefsSeen: return
   prefsSeen = text

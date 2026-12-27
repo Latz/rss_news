@@ -13,6 +13,8 @@ useDomain "feedmatrix"
 
 proc copyMarked*(): bool =
   ## Copies the text marked in READ (mouse or `V`) and ends `V`; false when nothing is marked.
+  ## Input:  none (the mark in READ)
+  ## Output: true: the text is in the clipboard, statusMessage set
   let marked = markedText()
   if marked.len == 0: return false
   toClipboard(marked)
@@ -23,6 +25,9 @@ proc copyMarked*(): bool =
   true
 
 proc openSel*() =
+  ## Opens the selected story in the browser and marks it read.
+  ## Input:  none (selectedStoryIndex)
+  ## Output: the browser opened, the read and read-later state changed
   storyMarkId = 0
   if selectedStoryIndex < view.len:
     jumps.note(shownSource)
@@ -32,6 +37,8 @@ proc openSel*() =
 
 proc foldIdOf(row: NavRow): int64 =
   ## The `collapsed` entry of the group the row heads or is listed in, 0 = none.
+  ## Input:  row: a row of SOURCES
+  ## Output: the folder's id or one of the ...FoldId constants, 0 = none
   if row.kind == nkErrors or row.inErrors: ErrorsFoldId
   elif row.kind == nkFeatured or row.inFeatured: FeaturedFoldId
   elif row.kind in {nkSearches, nkSearch}: SearchFoldId
@@ -40,6 +47,9 @@ proc foldIdOf(row: NavRow): int64 =
   else: 0
 
 proc toggleAllFolds() =
+  ## `Z`: opens all folders and groups when some are closed, else closes all.
+  ## Input:  none (collapsed)
+  ## Output: collapsed
   if collapsed.len > 0: collapsed.clear()
   else:
     for folder in folderList: collapsed.incl folder.id
@@ -50,6 +60,8 @@ proc toggleAllFolds() =
 proc toggleFold*(all = false) =
   ## `z`: close / open the folder of the selected SOURCES row (a feed selects its folder first, so the selection stays
   ## visible); `Z`: close every folder, or open all when some are closed.
+  ## Input:  all: false = `z`, true = `Z`
+  ## Output: collapsed, the selected row and the lists; settings.json written
   if all: toggleAllFolds()
   else:
     let id = foldIdOf(nav[selectedNavIndex])
@@ -64,12 +76,17 @@ proc toggleFold*(all = false) =
   savePrefs()
 
 proc fontStep*(delta: int) =
+  ## Makes the font larger or smaller.
+  ## Input:  delta: points, negative = smaller
+  ## Output: fontPt (8-40) set and saved
   fontPt = clamp(fontPt + delta, 8, 40)
   applyFont()
   savePrefs()
 
 proc actionRange(count: int): Slice[int] =
   ## What r / s / x act on: the `V` range, else `count` headlines from the selected one; empty: the selected one alone.
+  ## Input:  count: the typed count, 0 or 1 = none
+  ## Output: indexes into view; the `V` mark is ended
   if storyMarkId != 0:
     result = markedStories()
     storyMarkId = 0
@@ -78,6 +95,9 @@ proc actionRange(count: int): Slice[int] =
   else: result = 1 .. 0
 
 proc toggleRead*(count = 0) =
+  ## `r`: marks the headline read or unread; several as toggleReadRange does.
+  ## Input:  count: the typed count, 0 = none
+  ## Output: the read state in list and store, an undo entry
   let range = actionRange(count)
   if range.len > 0: toggleReadRange(range)
   elif selectedStoryIndex < view.len:
@@ -86,6 +106,9 @@ proc toggleRead*(count = 0) =
     pushUndo(UndoEntry(kind: ukRead, ids: @[story.id], flag: story.read, label: (if story.read: tr("marked unread: $1", [story.title]) else: tr("marked read: $1", [story.title]))))
 
 proc toggleStar*(count = 0) =
+  ## `s`: gives the headline a star or takes it off; several as toggleStarRange does.
+  ## Input:  count: the typed count, 0 = none
+  ## Output: the star in list and store, an undo entry
   let range = actionRange(count)
   if range.len > 0: toggleStarRange(range)
   elif selectedStoryIndex < view.len:
@@ -96,6 +119,9 @@ proc toggleStar*(count = 0) =
     reloadCounts()
 
 proc toggleLater*(count = 0) =
+  ## `x`: puts the headline on the read-later list or takes it off; several as toggleLaterRange does.
+  ## Input:  count: the typed count, 0 = none
+  ## Output: the read-later time in list and store, an undo entry, statusMessage
   let range = actionRange(count)
   if range.len > 0: toggleLaterRange(range)
   elif selectedStoryIndex < view.len:
@@ -105,16 +131,29 @@ proc toggleLater*(count = 0) =
 
 proc toggleMarkedView(kind: NavKind) =
   ## S / X: to the STARRED / READ LATER row, again: back to ALL.
+  ## Input:  kind: nkStar or nkLater
+  ## Output: the selected row, the story list rebuilt
   selectedNavIndex = (if nav[selectedNavIndex].kind == kind: 0 else: 1 + ord(kind) - ord(nkStar))
   ensureNavVisible()
   query = ""
   rebuildView(0)
 
-proc toggleStarredView*() = toggleMarkedView(nkStar)
+proc toggleStarredView*() =
+  ## `S`: to the STARRED row, again: back to ALL.
+  ## Input:  none (the selected row)
+  ## Output: the selected row, the story list rebuilt
+  toggleMarkedView(nkStar)
 
-proc toggleLaterView*() = toggleMarkedView(nkLater)
+proc toggleLaterView*() =
+  ## `X`: to the READ LATER row, again: back to ALL.
+  ## Input:  none (the selected row)
+  ## Output: the selected row, the story list rebuilt
+  toggleMarkedView(nkLater)
 
 proc sortByTime*() =
+  ## Back to the normal order of the headlines, newest first.
+  ## Input:  none
+  ## Output: sortCol, sortRev, the list rebuilt, settings.json written, statusMessage
   sortCol = scNone
   sortRev = false
   rebuildView()
@@ -123,10 +162,15 @@ proc sortByTime*() =
 
 proc cycleSort*() =
   ## `t`: the next order, time -> age -> source -> headline -> time.
+  ## Input:  none (sortCol)
+  ## Output: the next order set (sortBy, sortByTime)
   if sortCol == SortCol.high: sortByTime()
   else: sortBy(succ(sortCol))
 
 proc copyLink*() =
+  ## Copies the address of the selected story.
+  ## Input:  none (selectedStoryIndex)
+  ## Output: the address in the clipboard, statusMessage
   if selectedStoryIndex < view.len:
     toClipboard(database.storyBody(view[selectedStoryIndex].id).url)
     statusMessage = tr("link copied")

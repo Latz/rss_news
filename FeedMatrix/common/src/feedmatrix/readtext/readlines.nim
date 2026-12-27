@@ -19,6 +19,8 @@ useDomain "feedmatrix"
 proc pictureKey*(url: string): string =
   ## A picture's address without query, extension and the last "-part" of its file name: the size or crop variants
   ## of one picture ("…-4ef.jpg" / "…-47a.jpg", "…-1024x683.jpg") get the same key.
+  ## Input:  url: the picture's address
+  ## Output: the key, only for comparing
   # shortcut: "photo-1.jpg" and "photo-2.jpg" count as one picture too; only used to drop a lead picture the text repeats
   let wix = wixMedia(url)
   if wix.len > 0: return wix
@@ -32,6 +34,8 @@ proc pictureKey*(url: string): string =
 proc slugKey(url: string): string =
   ## Host and descriptive file-name stem, "" for short stems ("photo"): one picture under two paths, e.g. hna.de
   ## "/assets/images/45/25/45025824-name-3X89.jpg" in the feed and "/asset/name-o18j.webp" on the page.
+  ## Input:  url: the picture's address
+  ## Output: the key, only for comparing; "" = none
   let key = pictureKey(url)
   var stem = key[key.rfind('/') + 1 .. ^1]
   let dash = stem.find('-')
@@ -39,6 +43,9 @@ proc slugKey(url: string): string =
   if stem.len >= 24: parseUri(url).hostname & "/" & stem else: ""
 
 proc textHasPicture(content, url: string): bool =
+  ## The text shows this picture already.
+  ## Input:  content: the text with its picture lines; url: the picture's address
+  ## Output: true: a picture line has the same key
   let key = pictureKey(url)
   let slug = slugKey(url)
   for line in content.split('\n'):
@@ -49,6 +56,8 @@ proc textHasPicture(content, url: string): bool =
 proc pushPicture(url: string, cols: int) =
   ## A picture as wide as the pane allows (never enlarged), at most 2/3 of its height, then a blank line; one line
   ## "loading picture" while it is on its way, nothing when it failed.
+  ## Input:  url: the picture's address; cols: characters that fit in a line
+  ## Output: the lines appended to readWrapped; the picture requested if it is missing
   if url in failedPictures: return
   if url notin decoded:
     requestPicture(url, ReadingPriority)
@@ -64,10 +73,15 @@ proc pushPicture(url: string, cols: int) =
   readWrapped.add RLine(color: colorText)
 
 proc pushLine(key, value: string, lineColor: Color, bold = false) =
+  ## Appends one line to READ.
+  ## Input:  key: the label, "" = none; value: the text; lineColor, bold: how it is drawn
+  ## Output: readWrapped
   readWrapped.add RLine(key: key, text: value, color: lineColor, bold: bold)
 
 proc pushHead(content: string, readView: ReadView, cols: int) =
   ## Title, author, time and reading time, what is missing of the text; then a blank line.
+  ## Input:  content: the story's text, for counting its words; readView: the view used; cols: characters that fit in a line
+  ## Output: the lines appended to readWrapped
   for line in wrap(body.title, cols):
     pushLine("", line, colorBright, true)
     readWrapped[^1].isTitle = true
@@ -85,6 +99,9 @@ proc pushHead(content: string, readView: ReadView, cols: int) =
   pushLine("", "", colorText)
 
 proc pushWrapped(paragraphText: string, cols, hang: int) =
+  ## Appends a paragraph, wrapped.
+  ## Input:  paragraphText: its text with style marks; cols: characters that fit; hang: width of its list or quote mark
+  ## Output: the lines appended to readWrapped
   let color = if paragraphText == Rule: colorDimmer else: colorText
   var first = true
   for line in wrapStyled(paragraphText, max(10, cols - hang)):   # continuation lines indented under the item's text
@@ -94,6 +111,9 @@ proc pushWrapped(paragraphText: string, cols, hang: int) =
 
 proc pushParagraph(paragraphText: string, cols: int, showPictures, afterItem: bool): bool =
   ## One paragraph and the blank line after it; returns whether it is a list item, `afterItem`: the one before was.
+  ## Input:  paragraphText: its text with style marks, not empty; cols: characters that fit; showPictures: false = leave
+  ##         pictures out; afterItem: as above
+  ## Output: true: it is a list item; the lines appended to readWrapped
   if paragraphText.startsWith(ImageMarker):
     if showPictures: pushPicture(paragraphText[ImageMarker.len .. ^1].strip(), cols)
     return false
@@ -112,6 +132,9 @@ proc pushParagraph(paragraphText: string, cols: int, showPictures, afterItem: bo
   hang > 0
 
 proc buildReadLines*(cols: int) =
+  ## Builds the lines of READ for the story shown: head, lead picture, text.
+  ## Input:  cols: characters that fit in a line
+  ## Output: readWrapped, shownLinks; the text mark ended
   readWrapped.setLen 0
   markTo = markFrom   # the rows move: the mark goes
   lineMark = false

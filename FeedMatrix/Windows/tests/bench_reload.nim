@@ -17,6 +17,9 @@ hwnd = CreateWindowEx(0, "STATIC", "bench", 0, 0, 0, 10, 10, 0, 0, 0, nil)
 appInit(benchDb, dir, dir / "feedstate.json")
 
 template timed(label: string, runs: int, body: untyped) =
+  ## Measures a piece of code.
+  ## Input:  label: its name; runs: how often it runs; body: the code
+  ## Output: the mean time per run on the console
   let started = getMonoTime()
   for _ in 1 .. runs: body
   echo label.alignLeft(34), formatFloat((getMonoTime() - started).inNanoseconds.float / 1e6 / runs.float, ffDecimal, 3), " ms"

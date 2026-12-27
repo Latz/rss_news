@@ -9,12 +9,18 @@ import store/store, refresh/refresh
 import testserver
 
 proc count(db: PDb): int =
+  ## How many stories the store holds.
+  ## Input:  db: the store
+  ## Output: the number
   let st = db.prepare("SELECT count(*) FROM story")
   defer: finalize(st)
   discard st.step()
   int(st.colInt(0))
 
 proc cycle(db: PDb, stateFile: string): RefreshOutcome =
+  ## Fetches all feeds once and waits for the end.
+  ## Input:  db: the store; stateFile: the fetcher's state file
+  ## Output: the outcome; the test fails after 15 s
   check db.startRefresh(stateFile, defaultPolicy(manual = true))
   let until = getMonoTime() + initDuration(seconds = 15)
   while getMonoTime() < until:

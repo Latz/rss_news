@@ -7,6 +7,8 @@ import ../store/store, ../queries/queries
 
 proc folderPath(id: int64, byId: Table[int64, FolderInfo]): seq[string] =
   ## Names from the top down to folder `id`; a damaged parent loop ends the walk.
+  ## Input:  id: the folder's id, 0 = top level; byId: all folders
+  ## Output: the names, empty for the top level
   var at = id
   var steps = 0
   while at != 0 and byId.hasKey(at) and steps <= byId.len:
@@ -16,6 +18,8 @@ proc folderPath(id: int64, byId: Table[int64, FolderInfo]): seq[string] =
 
 proc feedsToJson*(db: PDb): string =
   ## The current subscriptions, pretty-printed, feeds by title.
+  ## Input:  db: the store
+  ## Output: the text of feeds.json
   let feeds = db.feedInfos()
   let folders = db.folderInfos(@[])
   var byId: Table[int64, FolderInfo]

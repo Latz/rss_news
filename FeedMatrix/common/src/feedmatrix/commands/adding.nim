@@ -16,7 +16,10 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc feedKey(url: string): string =
+  ## What two addresses of the same feed have in common.
   ## http/https, "www." and a trailing "/" do not make another feed.
+  ## Input:  url: a feed's address
+  ## Output: the shortened address, only for comparing
   result = url.toLowerAscii().strip(chars = {'/'})
   let scheme = result.find("://")
   if scheme >= 0: result = result[scheme + 3 .. ^1]
@@ -24,14 +27,22 @@ proc feedKey(url: string): string =
 
 proc subscribed(url: string): string =
   ## The title of the feed already in the list under this address, "" if none.
+  ## Input:  url: a feed's address
+  ## Output: the feed's title (its address if it has none), "" = not subscribed
   let key = feedKey(url)
   for knownFeed in feedList:
     if feedKey(knownFeed.url) == key: return (if knownFeed.title.len > 0: knownFeed.title else: knownFeed.url)
 
-proc known(url: string): bool = subscribed(url).len > 0
+proc known(url: string): bool =
+  ## The feed is in the list already.
+  ## Input:  url: a feed's address
+  ## Output: true: subscribed
+  subscribed(url).len > 0
 
 proc addCheckedFeed*(url, title: string) =
   ## Subscribes a feed that was already found to be one, into :add's folder (by name, else the one selected then).
+  ## Input:  url: the feed's address; title: its title, may be empty
+  ## Output: the feed in the store, feeds.json and the daemon's list, an undo entry, statusMessage
   let folder = if seekFolder.len > 0: folderNamed(seekFolder) else: seekInto
   let name = title.splitWhitespace().join(" ")
   let rows = cleanFeedRows(@[FeedRow(url: url, name: name, enabled: true)])   # fills a missing name from the host
@@ -46,6 +57,8 @@ proc addCheckedFeed*(url, title: string) =
 
 proc addFeedCmd*(args: seq[string]) =
   ## A feed address is added as it is; for a web page the site's feeds are looked for in the background (collectSeek).
+  ## Input:  args: the address, then the words of a folder's name (optional)
+  ## Output: a search started (seek... variables, SeekTimer), or statusMessage saying why not
   if args.len == 0:
     statusMessage = tr("usage: :add <url|website> [folder]")
     return
@@ -71,6 +84,8 @@ var seekReplace* = ""   # the failed feed whose stats window started the search:
 proc replaceFeedUrl*(oldUrl, newUrl: string): bool =
   ## The failed feed gets the found address (name, folder, stories stay) and leaves ⚠ ERRORS at once.
   ## shortcut: no undo entry, add one if a replaced address ever needs taking back.
+  ## Input:  oldUrl: the failed feed's address; newUrl: the found one
+  ## Output: true: replaced in the store, feeds.json and the daemon's list; false: no feed has oldUrl
   var title = ""
   for feed in feedList:
     if feed.url == oldUrl: title = feed.title
@@ -87,6 +102,9 @@ proc replaceFeedUrl*(oldUrl, newUrl: string): bool =
   true
 
 proc takeFoundFeed*(url, title: string) =
+  ## A found feed is taken: it replaces the failed one it was looked for (seekReplace), else it is subscribed.
+  ## Input:  url: the feed's address; title: its title
+  ## Output: the feed list changed, seekReplace cleared
   let failed = seekReplace
   seekReplace = ""
   if failed.len == 0 or not replaceFeedUrl(failed, url): addCheckedFeed(url, title)
@@ -94,6 +112,9 @@ proc takeFoundFeed*(url, title: string) =
 when defined(windows):   # the Windows stats window's "Find feed" button (Wayland's has none)
   var seekFromStats* = false   # collectSeek shows its outcome in a window, not only in the status line
   proc findFromStats(address, failedUrl: string) =
+    ## "Find feed" of the stats window: looks for the site's feeds as :add does, the outcome comes in a window.
+    ## Input:  address: the website or feed address; failedUrl: address of the failed feed to replace
+    ## Output: a search started (seekFromStats, seekReplace), or a notice saying why not
     let busyBefore = seekSite.len > 0
     addFeedCmd(@[address])
     if not busyBefore and seekSite.len > 0:
@@ -104,6 +125,8 @@ when defined(windows):   # the Windows stats window's "Find feed" button (Waylan
 
 proc collectSeek*() =
   ## The search started by :add finished: one new feed is added, several open the picker.
+  ## Input:  none (the background search, pollSeek)
+  ## Output: a feed added, `picker` filled or statusMessage set; nothing while the search still runs
   let (ready, found) = pollSeek()
   if not ready: return
   killTimer(SeekTimer)

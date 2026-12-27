@@ -15,7 +15,12 @@ useDomain "feedmatrix"
 
 proc switchSetting(name, value: string): bool =
   ## :settings <name> on|off, without a value it shows it; false: `name` is no switch.
+  ## Input:  name: the setting's name; value: on, off or "" (show it)
+  ## Output: true: `name` is a switch; it is set and saved, or shown in statusMessage
   template switch(variable: bool, apply: untyped) =
+    ## One on / off setting.
+    ## Input:  variable: the setting's variable; apply: code to run after a change
+    ## Output: variable set and saved, or shown in statusMessage
     let wanted = onOff(value)
     if wanted < 0: statusMessage = name & ": " & (if variable: "on" else: "off") & "  (:settings " & name & " on|off)"
     else:
@@ -40,7 +45,12 @@ proc switchSetting(name, value: string): bool =
 
 proc numberSetting(name, value: string): bool =
   ## :settings <name> <number>, without a value it shows it; false: `name` is no number.
+  ## Input:  name: the setting's name; value: the number or "" (show it)
+  ## Output: true: `name` is a number; it is set and saved, or shown in statusMessage
   template number(variable: int, allowed: Slice[int], apply: untyped) =
+    ## One number setting.
+    ## Input:  variable: the setting's variable; allowed: its range; apply: code to run after a change
+    ## Output: variable set and saved, or statusMessage with its value or range
     let wanted = try: parseInt(value) except ValueError: -1
     if value.len == 0: statusMessage = name & ": " & $variable & "  (:settings " & name & " " & $allowed.a & "-" & $allowed.b & ")"
     elif wanted notin allowed: statusMessage = tr("$1: a number $2-$3", [name, $allowed.a, $allowed.b])
@@ -59,6 +69,8 @@ proc numberSetting(name, value: string): bool =
 
 proc settingsCmd*(args: seq[string]) =
   ## :settings opens the window; :settings <name> [value] sets one simple setting, without a value it shows it.
+  ## Input:  args: name and value, both may be missing
+  ## Output: the settings window opened, the setting changed, or statusMessage
   if args.len == 0:
     openSettings()
     return

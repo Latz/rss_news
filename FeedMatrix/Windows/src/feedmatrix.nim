@@ -33,6 +33,8 @@ var mouseTracked = false
 
 proc say(text: string) =
   ## Writes to the redirected stdout (pipe/file) or else the console the program was started from; a GUI exe has neither by default.
+  ## Input:  text: one line, without its line end
+  ## Output: the line on stdout or the console
   discard AttachConsole(ATTACH_PARENT_PROCESS)
   var outputHandle = GetStdHandle(STD_OUTPUT_HANDLE)
   if outputHandle == 0 or outputHandle == INVALID_HANDLE_VALUE:
@@ -42,6 +44,9 @@ proc say(text: string) =
   discard WriteFile(outputHandle, unsafeAddr line[0], DWORD(line.len), addr written, nil)
 
 proc importCommand(database: PDb, path: string) =
+  ## `--import-opml <file>`: imports the file without opening the window.
+  ## Input:  database: the store; path: the OPML file
+  ## Output: feeds and folders in the store, feeds.json, a message; ends the program with code 1 after an error
   try:
     let importResult = database.importOpml(readFile(path))
     writeFileAtomic(appDataFile("feedmatrix", "feeds.json"), database.feedsToJson())   # else the next start would apply the old file
@@ -55,6 +60,9 @@ const plainKeys = {VK_DOWN.int: kDown, VK_UP.int: kUp, VK_NEXT.int: kPageDown, V
   VK_F11.int: kF11, VK_DELETE.int: kDelete, VK_LEFT.int: kLeft, VK_RIGHT.int: kRight}.toTable   # the keys Shift does not change
 
 proc keyOf(virtualKey: int): Key =
+  ## The key of a WM_KEYDOWN as the application knows it.
+  ## Input:  virtualKey: the VK_ code
+  ## Output: the key, kNone = not used
   case virtualKey
   of VK_TAB.int: (if (GetKeyState(VK_SHIFT) and 0x8000) != 0: kBackTab else: kTab)
   of VK_SPACE.int: (if (GetKeyState(VK_SHIFT) and 0x8000) != 0: kShiftSpace else: kSpace)
@@ -62,11 +70,21 @@ proc keyOf(virtualKey: int): Key =
   of 'A'.ord .. 'Z'.ord: kLetter
   else: plainKeys.getOrDefault(virtualKey, kNone)
 
-proc lowWord(lParam: LPARAM): float32 = float32(GET_X_LPARAM(lParam))
-proc highWord(lParam: LPARAM): float32 = float32(GET_Y_LPARAM(lParam))
+proc lowWord(lParam: LPARAM): float32 =
+  ## The x coordinate in a mouse message.
+  ## Input:  lParam: the message's lParam
+  ## Output: pixels, may be negative
+  float32(GET_X_LPARAM(lParam))
+proc highWord(lParam: LPARAM): float32 =
+  ## The y coordinate in a mouse message.
+  ## Input:  lParam: the message's lParam
+  ## Output: pixels, may be negative
+  float32(GET_Y_LPARAM(lParam))
 
 proc setCursorAtMouse(windowHandle: HWND, lParam: LPARAM): bool =
   ## The cursor over a pane border or a title; false: DefWindowProc's turn.
+  ## Input:  windowHandle: the main window; lParam: of WM_SETCURSOR
+  ## Output: true: the cursor was set
   if (lParam and 0xFFFF) != HTCLIENT: return false
   var point: POINT
   GetCursorPos(addr point)
@@ -78,6 +96,8 @@ proc setCursorAtMouse(windowHandle: HWND, lParam: LPARAM): bool =
 
 proc mouseMessage(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): tuple[handled: bool, returnValue: LRESULT] =
   ## Wheel, moves, clicks, activation by click, border dragging and its cursor; handled = false: DefWindowProc's turn.
+  ## Input:  windowHandle: the main window; message, wParam, lParam: as Windows sent them
+  ## Output: handled, and the value the window procedure returns then
   result = (true, 0.LRESULT)
   case message
   of WM_MOUSEWHEEL:
@@ -107,6 +127,8 @@ proc mouseMessage(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPA
 
 proc keyDown(virtualKey: int): bool =
   ## False: the key does nothing here, DefWindowProc's turn.
+  ## Input:  virtualKey: the VK_ code
+  ## Output: true: the key is done
   if virtualKey == VK_INSERT.int and (GetKeyState(VK_SHIFT) and 0x8000) != 0:
     appChar(22)   # Shift-Insert pastes like Ctrl-V
     return true
@@ -115,6 +137,8 @@ proc keyDown(virtualKey: int): bool =
 
 proc keyboardMessage(message: UINT, wParam: WPARAM, lParam: LPARAM): bool =
   ## Keys, characters and the menu key; false: DefWindowProc's turn.
+  ## Input:  message, wParam, lParam: as Windows sent them
+  ## Output: true: the message is done
   case message
   of WM_KEYDOWN: result = keyDown(wParam.int)
   of WM_CHAR:
@@ -133,6 +157,9 @@ proc keyboardMessage(message: UINT, wParam: WPARAM, lParam: LPARAM): bool =
   else: discard
 
 proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  ## The window procedure: passes the messages on to the app... procs.
+  ## Input:  windowHandle: the main window; message, wParam, lParam: as Windows sent them
+  ## Output: the message's result
   let mouse = mouseMessage(windowHandle, message, wParam, lParam)
   if mouse.handled: return mouse.returnValue
   if keyboardMessage(message, wParam, lParam): return 0
@@ -170,6 +197,8 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
 
 proc createMainWindow(): HWND =
   ## Registers the window class and creates the (still hidden) main window.
+  ## Input:  none (activePalette, resource 1)
+  ## Output: the window's handle, 0 = failed
   let instance = GetModuleHandle(nil)
   var windowClass: WNDCLASSEX
   windowClass.cbSize = UINT(sizeof(WNDCLASSEX))
@@ -186,12 +215,16 @@ proc createMainWindow(): HWND =
 
 proc windowDpi(user32: HMODULE, windowHandle: HWND): float32 =
   ## The window's scale (1 = 96 dpi); 1 on Windows versions without GetDpiForWindow.
+  ## Input:  user32: the loaded user32.dll; windowHandle: the window
+  ## Output: the scale factor
   # nimqc:ignore(sink/cast) reason="GetProcAddress returns an untyped address; signature as in the Windows headers"
   let getDpi = cast[proc(windowHandle: HWND): UINT {.stdcall.}](GetProcAddress(user32, "GetDpiForWindow"))
   if getDpi != nil: float32(getDpi(windowHandle)) / 96 else: 1'f32
 
 proc centerWindow(windowHandle: HWND, dpi: float32) =
   ## 1500 x 900 (scaled), at most the work area, in its middle.
+  ## Input:  windowHandle: the window; dpi: its scale factor
+  ## Output: its size and position
   var workArea: RECT
   SystemParametersInfo(SPI_GETWORKAREA, 0, addr workArea, 0)
   let windowWidth = min(int32(1500 * dpi), workArea.right - workArea.left)
@@ -200,6 +233,9 @@ proc centerWindow(windowHandle: HWND, dpi: float32) =
                workArea.top + (workArea.bottom - workArea.top - windowHeight) div 2, windowWidth, windowHeight, SWP_NOZORDER)
 
 proc main() =
+  ## Starts the program: store, settings, window, then the message loop until the window closes.
+  ## Input:  none (the command line)
+  ## Output: the running program; with --import-opml only the import
   initI18n("feedmatrix")   # lang/feedmatrix-<locale>.mo next to the program; the system's language until the settings are read
   let database = openStore(appDataFile("feedmatrix", "feedmatrix.db"))
   if paramCount() == 2 and paramStr(1) == "--import-opml":

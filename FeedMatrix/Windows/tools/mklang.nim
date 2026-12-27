@@ -12,6 +12,9 @@ const
   SourceDirs = [WindowsDir / "src", WindowsDir.parentDir / "common" / "src"]
 
 proc collectTexts*(): tuple[pot: string, warnings: seq[string]] =
+  ## Collects the translatable texts of the sources.
+  ## Input:  none (SourceDirs)
+  ## Output: pot: the text of feedmatrix.pot; warnings: texts that could not be taken
   var extractor = Extractor(domain: "feedmatrix")
   for dir in SourceDirs: extractor.extractDir(dir)
   (extractor.toPot, extractor.warnings)

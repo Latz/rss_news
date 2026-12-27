@@ -8,6 +8,9 @@ import feedcore/types
 import ../queries/queries
 
 proc pathOf*(node: JsonNode): seq[string] =
+  ## A folder in feeds.json: a list of names from the top down, or one name.
+  ## Input:  node: the JSON value, nil = missing
+  ## Output: the names without blank ones, empty = top level
   case (if node == nil: JNull else: node.kind)
   of JArray:
     for name in node:
@@ -20,6 +23,8 @@ type Want* = tuple[url, title: string, folder: seq[string], images: bool, view: 
 
 proc wantedFeeds*(feeds: JsonNode): seq[Want] =
   ## The usable entries of the "feeds" list: http(s) addresses, each once (case and trailing slashes ignored).
+  ## Input:  feeds: the JSON list
+  ## Output: the entries in the file's order
   var seenKeys = initHashSet[string]()
   for item in feeds:
     var want: Want

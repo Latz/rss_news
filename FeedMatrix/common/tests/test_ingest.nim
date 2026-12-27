@@ -8,9 +8,15 @@ import feedcore/types
 import store/store, ingest/ingest, queries/queries
 
 proc item(guid, title: string, t = 1_700_000_000'i64): FeedItem =
+  ## A feed item for the tests.
+  ## Input:  guid, title: its own; t: when it was published, unix time
+  ## Output: the item
   FeedItem(guid: guid, title: title, link: "https://x.example/" & guid, summary: "teaser", publishedTime: fromUnix(t))
 
 proc count(db: PDb, where = "1"): int =
+  ## How many stories fulfil a condition.
+  ## Input:  db: the store; where: the condition in SQL
+  ## Output: the number
   let st = db.prepare("SELECT count(*) FROM story WHERE " & where)
   defer: finalize(st)
   discard st.step()

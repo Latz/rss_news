@@ -38,12 +38,18 @@ var
   undoByteLimit* = UndoByteLimit       # tests lower it
 
 proc scalar*(sql: string, a = 0'i64, b = 0'i64): int64 =
+  ## Runs a statement that gives one number.
+  ## Input:  sql: the statement; a, b: its parameters ?1 and ?2
+  ## Output: the number, 0 = no row
   let st = database.prepare(sql)
   defer: finalize(st)
   st.bindInt(1, a); st.bindInt(2, b)
   if st.step(): result = st.colInt(0)
 
 proc ensureTables() =
+  ## Makes the temporary tables for the snapshots if they are missing.
+  ## Input:  none (the store)
+  ## Output: the tables undo_...
   database.exec("""
     CREATE TEMP TABLE IF NOT EXISTS undo_feed (serial INTEGER, id INTEGER, url TEXT, title TEXT, folder_id INTEGER,
       etag TEXT, last_fetch INTEGER, error TEXT, rank REAL, rank_at INTEGER);
@@ -55,11 +61,17 @@ proc ensureTables() =
     CREATE TEMP TABLE IF NOT EXISTS undo_feedfolder (serial INTEGER, feed_id INTEGER, folder_id INTEGER);""")
 
 proc freeSnapshot(entry: UndoEntry) =
+  ## Deletes the snapshot of an undo entry.
+  ## Input:  entry: the entry
+  ## Output: its rows gone from the undo_... tables
   if entry.kind notin {ukDelFeed, ukDelFolder}: return   # only these have rows (and so tables)
   for table in ["undo_feed", "undo_story", "undo_folder", "undo_feedfolder"]:
     database.exec("DELETE FROM temp." & table & " WHERE serial = " & $entry.serial)
 
 proc enforceLimits() =
+  ## Keeps the undo list within UndoMax entries and undoByteLimit bytes.
+  ## Input:  none (undoLog)
+  ## Output: the oldest entries gone, or `lost` without their snapshot
   while undoLog.len > UndoMax:
     freeSnapshot(undoLog[0])
     undoLog.delete(0)
@@ -74,6 +86,9 @@ proc enforceLimits() =
       total -= entry.bytes
 
 proc pushUndo*(entry: UndoEntry) =
+  ## Adds a change to the undo list.
+  ## Input:  entry: the change; serial and time are set here
+  ## Output: undoLog, undoSerial
   var logged = entry
   inc undoSerial
   logged.serial = undoSerial
@@ -83,6 +98,8 @@ proc pushUndo*(entry: UndoEntry) =
 
 proc recordFeedDelete*(feedId: int64, url, label: string) =
   ## Call BEFORE the feed is deleted: keeps its row and stories.
+  ## Input:  feedId: the feed's id; url: its address; label: text for the undo list
+  ## Output: an undo entry with the snapshot, or marked `lost` when it is too large
   ensureTables()
   let bytes = scalar("SELECT coalesce(sum(length(html) + length(text) + length(title) + length(url) + 80), 0) FROM story WHERE feed_id = ?1", feedId)
   var entry = UndoEntry(kind: ukDelFeed, id: feedId, text: url, label: label, bytes: bytes)
@@ -99,6 +116,8 @@ proc recordFeedDelete*(feedId: int64, url, label: string) =
 
 proc recordFolderDelete*(folderId: int64, label: string) =
   ## Call BEFORE the folder is deleted: keeps the subtree and the folder of each feed in it.
+  ## Input:  folderId: the folder's id; label: text for the undo list
+  ## Output: an undo entry with the snapshot
   ensureTables()
   pushUndo(UndoEntry(kind: ukDelFolder, id: folderId, label: label))
   let serial = $undoLog[^1].serial
@@ -108,6 +127,8 @@ proc recordFolderDelete*(folderId: int64, label: string) =
 
 proc dropUndo*(index: int) =
   ## Removes an entry (applied or impossible) and its snapshot.
+  ## Input:  index: index into undoLog, may be out of range
+  ## Output: undoLog without the entry
   if index in 0 ..< undoLog.len:
     freeSnapshot(undoLog[index])
     undoLog.delete(index)

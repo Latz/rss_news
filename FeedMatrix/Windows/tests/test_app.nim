@@ -40,6 +40,9 @@ appInit(testDb, dir, dir / "feedstate.json")
 defaultView = rvFeed
 
 proc reset() =
+  ## Puts the store and the shared state back to the start, so that the tests do not depend on each other.
+  ## Input:  none
+  ## Output: store and shared state
   testDb.exec("UPDATE story SET read = 0, starred = 0, later = 0")
   testDb.exec("UPDATE feed SET rank = 0, rank_at = 0")
   mode = mNormal; query = ""; commandText = ""; statusMessage = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
@@ -53,9 +56,16 @@ proc reset() =
   selectedStoryIndex = 0
 
 proc keys(s: string) =
+  ## Types a text into the window.
+  ## Input:  s: the characters
+  ## Output: appChar called for each
   for c in s: appChar(ord(c))
 
-proc titles(): seq[string] = view.mapIt(it.title)
+proc titles(): seq[string] =
+  ## The headlines listed.
+  ## Input:  none (view)
+  ## Output: their titles in order
+  view.mapIt(it.title)
 
 suite "app: navigation":
   setup: reset()
@@ -238,8 +248,15 @@ suite "app: search":
 suite "app: saved searches":
   setup: reset()
 
-  proc labels(): seq[string] = nav.mapIt(it.label)
+  proc labels(): seq[string] =
+    ## The rows of SOURCES.
+    ## Input:  none (nav)
+    ## Output: their labels in order
+    nav.mapIt(it.label)
   proc save(line: string) =
+    ## Enters a line with Enter.
+    ## Input:  line: the characters
+    ## Output: appChar called for each
     keys line
     appChar(13)
 
@@ -299,6 +316,8 @@ suite "app: saved searches":
   test "the unread counts follow new and read stories":
     proc counted(): seq[int] =
       ## What frames do until the thread has answered the newest request.
+      ## Input:  none (nav)
+      ## Output: the unread counts of the / SEARCH rows
       for _ in 1 .. 500:
         collectSearchCounts()
         if not searchesStale and not countingSearches(): break
@@ -487,7 +506,11 @@ suite "app: reading state":
     check linkAt(row, 99) == 0 and linkAt(-1, 2) == 0
     layoutReadX = 100; layoutTopY = 0; layoutReadRows = 20; readFirstVisibleLine = 0   # hand cursor: same hit test as the click
     let lineY = layoutTopY + rh * 1.5 + float32(row) * rh + 1
-    proc cellX(col: int): float32 = layoutReadX + 1 + cw + float32(col) * cw + 1
+    proc cellX(col: int): float32 =
+      ## A point just inside the left edge of a cell of READ.
+      ## Input:  col: the column
+      ## Output: x in the window
+      layoutReadX + 1 + cw + float32(col) * cw + 1
     check appOverTitle(cellX(2), lineY)                   # on "alpha"
     check not appOverTitle(cellX(0), lineY)               # "A"
     check not appOverTitle(cellX(16), lineY)              # "mail" has no address
@@ -540,8 +563,16 @@ suite "app: reading state":
     let first = readWrapped.mapIt(plainText(it.text)).find("one two")
     check first >= 0 and readWrapped[first + 1].joins
     layoutReadX = 100; layoutTopY = 0; layoutReadRows = 20; readFirstVisibleLine = 0
-    proc gapX(col: int): float32 = layoutReadX + 1 + cw + float32(col) * cw + 1
-    proc rowY(row: int): float32 = layoutTopY + rh * 1.5 + float32(row) * rh + 1
+    proc gapX(col: int): float32 =
+      ## A point just right of the gap before a cell of READ.
+      ## Input:  col: the column
+      ## Output: x in the window
+      layoutReadX + 1 + cw + float32(col) * cw + 1
+    proc rowY(row: int): float32 =
+      ## A point in a line of READ.
+      ## Input:  row: the line counted from the first one shown
+      ## Output: y in the window
+      layoutTopY + rh * 1.5 + float32(row) * rh + 1
     appClick(gapX(4), rowY(first), false)
     check dragging == 6 and focus == pRead
     appMouseMove(gapX(5), rowY(first + 1))
@@ -569,7 +600,11 @@ suite "app: hiding what is read":
     hideEmpty = true
     reloadCounts()
 
-  proc labels(): seq[string] = nav.mapIt(it.label)
+  proc labels(): seq[string] =
+    ## The rows of SOURCES.
+    ## Input:  none (nav)
+    ## Output: their labels in order
+    nav.mapIt(it.label)
 
   test "feeds without unread headlines disappear, e brings them back":
     testDb.exec("UPDATE story SET read = 1 WHERE feed_id = " & $feedA)
@@ -693,7 +728,11 @@ suite "app: hiding what is read":
 suite "app: vim keys":
   setup: reset()
 
-  proc unread(): int = view.countIt(not it.read)
+  proc unread(): int =
+    ## The unread headlines listed.
+    ## Input:  none (view)
+    ## Output: their number
+    view.countIt(not it.read)
 
   test "3m marks three in one undo step":
     let all = unread()
@@ -772,7 +811,11 @@ suite "app: vim keys":
 suite "app: :settings <name> [value]":
   setup: reset()
 
-  proc saved(): JsonNode = parseJson(readFile(prefsPath))
+  proc saved(): JsonNode =
+    ## settings.json as it is now.
+    ## Input:  none (prefsPath)
+    ## Output: the parsed file
+    parseJson(readFile(prefsPath))
 
   test "switches and numbers are set and saved":
     for (name, key) in [("wrap", "wrapHeadlines"), ("bars", "feedBars"), ("rank", "rankFeeds"), ("markabove", "markAboveRead"),
@@ -846,9 +889,16 @@ suite "app: commands":
 
   test ":ren renames the selected feed, or the named one":
     proc select(label: string) =
+      ## Selects a feed's row in SOURCES.
+      ## Input:  label: the feed's title
+      ## Output: selectedNavIndex
       for i, row in nav:
         if row.kind == nkFeed and row.label == label: selectedNavIndex = i
-    proc has(label: string): bool = nav.anyIt(it.kind == nkFeed and it.label == label)
+    proc has(label: string): bool =
+      ## SOURCES lists a feed.
+      ## Input:  label: the feed's title
+      ## Output: true: it does
+      nav.anyIt(it.kind == nkFeed and it.label == label)
     select "Beta"
     keys ":ren Gamma Ray"; appChar(13)                        # no feed "Gamma": the whole text is the new name
     check has("Gamma Ray") and not has("Beta")
@@ -985,6 +1035,9 @@ suite "app: commands":
     decoded[picture] = Pixels(width: 100, height: 50)
     full = "page words here\n" & ImageMarker & picture & "\nmore page words"
     proc shown(readView: ReadView): tuple[page, picture: bool] =
+      ## What READ shows in a view.
+      ## Input:  readView: the view
+      ## Output: page: it is the page's text; picture: the picture is in it
       database.setFeedView(feedId, readView); reloadCounts()
       buildReadLines(60)
       (readContent() == full, readWrapped.anyIt(it.picture == picture))
@@ -1034,6 +1087,9 @@ suite "app: commands":
     collapsed.excl box; collapsed.excl ErrorsFoldId
     reloadCounts()
     proc deleteRow(label: string, inErrors = false) =
+      ## Deletes a feed with :del and `y`.
+      ## Input:  label: the feed's title; inErrors: take its row under ERRORS
+      ## Output: the feed gone
       for i, row in nav:
         if row.kind == nkFeed and row.label == label and row.inErrors == inErrors: selectedNavIndex = i
       keys ":del"; appChar(13); keys "y"
@@ -1129,6 +1185,9 @@ suite "app: settings.json and feeds.json":
   let baseStories = testDb.stories().len
 
   proc restoreFeeds() =
+    ## Puts the original feeds.json back and applies it.
+    ## Input:  none (original)
+    ## Output: the file, store and lists
     writeFile(feedsPath, original)
     reloadFeedsFile()
 
@@ -1305,6 +1364,9 @@ suite "app: helpers":
     check readWrapped.allIt(it.key != "LINK")
 
 proc addTestFeed(url, title: string, count: int): int64 =
+  ## Adds a feed with stories to the store.
+  ## Input:  url, title: the feed; count: how many stories
+  ## Output: the feed's id
   result = testDb.addFeed(url, title)
   for i in 1 .. count:
     testDb.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $result & ", '" & title & $i & "', '" & title &
@@ -1312,12 +1374,17 @@ proc addTestFeed(url, title: string, count: int): int64 =
   reloadCounts()
 
 proc deleteFeedByName(name: string) =
+  ## Deletes a feed as the answer `y` does.
+  ## Input:  name: the feed's title
+  ## Output: the feed gone
   for row in nav:
     if row.kind == nkFeed and row.label == name: deleting = row
   confirmDelete(true)
 
 proc undoNewest(): string =
   ## Ctrl-z, Enter on the newest entry; the status line afterwards.
+  ## Input:  none (undoLog)
+  ## Output: the text of the status line
   check ctrlLetter('Z')
   check undoOpen
   check appKey(kEnter, '\0')
@@ -1861,12 +1928,18 @@ suite "app: undo, edge cases":
 
 suite "app: feed ranking":
   proc rankOf(feedId: int64): float =
+    ## The stored rank of a feed.
+    ## Input:  feedId: the feed's id
+    ## Output: the rank, -1 = no such feed
     let st = testDb.prepare("SELECT rank FROM feed WHERE id = ?1")
     defer: finalize(st)
     st.bindInt(1, feedId)
     if st.step(): st.colText(0).parseFloat else: -1
 
   proc openFeed(name: string) =
+    ## Selects a feed and lists its stories.
+    ## Input:  name: the feed's title
+    ## Output: selectedNavIndex, view
     for i, row in nav:
       if row.kind == nkFeed and row.label == name: selectedNavIndex = i
     rebuildView(0)
@@ -2473,6 +2546,9 @@ suite "app: SOURCES order":
 
   test "the file watcher finds its names in a batch of directory changes":
     proc entry(name: string, last: bool): seq[DWORD] =   # FILE_NOTIFY_INFORMATION as Windows lays it out
+      ## One entry of a change batch.
+      ## Input:  name: the file's name; last: no entry follows
+      ## Output: the entry in DWORDs
       result = @[DWORD(0), DWORD(3), DWORD(name.len * 2)]
       for i in countup(0, name.high, 2):
         result.add DWORD(ord(name[i]) or (if i < name.high: ord(name[i + 1]) shl 16 else: 0))

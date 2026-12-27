@@ -10,13 +10,21 @@ import ../../../reader2/Windows/src/reader2/[textloader, imageloader]
 import procusage
 
 proc sample(label: string) =
+  ## Prints memory and handles.
+  ## Input:  label: the moment
+  ## Output: one line on the console
   echo label.alignLeft(14), usageText()
 
 proc bmp(width, height: int): string =
   ## A 24-bit BMP (rows padded to 4 bytes), a gradient.
+  ## Input:  width, height: its size
+  ## Output: the file's bytes
   let row = (width * 3 + 3) div 4 * 4
   let size = 54 + row * height
   proc le(value, bytes: int): string =
+    ## A number as little-endian bytes.
+    ## Input:  value: the number; bytes: how many
+    ## Output: the bytes
     for index in 0 ..< bytes: result.add char((value shr (8 * index)) and 0xFF)
   result = "BM" & le(size, 4) & le(0, 4) & le(54, 4) & le(40, 4) & le(width, 4) & le(height, 4) & le(1, 2) & le(24, 2) &
            le(0, 4) & le(row * height, 4) & le(2835, 4) & le(2835, 4) & le(0, 4) & le(0, 4)
@@ -37,6 +45,9 @@ var
   serverThread: Thread[ServerArgs]
 
 proc serve(args: ServerArgs) {.thread.} =
+  ## The thread of the test server: answers every request with the picture or the page.
+  ## Input:  args: the listening socket, the page and the picture
+  ## Output: the answers, until serverStop is set
   while not serverStop.load():
     var client: net.Socket
     try:
@@ -65,6 +76,9 @@ let window = CreateWindowEx(0, "STATIC", "threads", 0, 0, 0, 10, 10, 0, 0, 0, ni
 const Batch = 50
 
 proc waitFor(texts, images: int) =
+  ## Waits until the loaders have delivered, and checks what they bring.
+  ## Input:  texts, images: how many of each to wait for
+  ## Output: returns when all are there; fails after 60 s or for a wrong result
   var gotTexts, gotImages = 0
   let started = getMonoTime()
   while gotTexts < texts or gotImages < images:

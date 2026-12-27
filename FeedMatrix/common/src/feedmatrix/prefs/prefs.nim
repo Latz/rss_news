@@ -49,25 +49,46 @@ type Prefs* = object
   searches*: seq[SavedSearch]    # `/words > name`
   daemon*: DaemonSettings
 
-proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", density: 1, featuredCount: 10, showErrors: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", language: AutoLanguage, theme: DefaultTheme, lastSource: "all")
+proc defaultPrefs*(): Prefs =
+  ## The settings of a new installation.
+  ## Input:  none
+  ## Output: the settings
+  Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", density: 1, featuredCount: 10, showErrors: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", language: AutoLanguage, theme: DefaultTheme, lastSource: "all")
 
 proc isKind(root: JsonNode, key: string, kinds: set[JsonNodeKind]): bool =
   ## `root{key}` is nil for a missing key, so it cannot be asked for its kind.
+  ## Input:  root: the object; key: the key; kinds: the JSON types allowed
+  ## Output: true: the key is there with such a value
   root.hasKey(key) and root[key].kind in kinds
 
 proc take(root: JsonNode, key: string, value: var bool) =
+  ## Reads an on / off value.
+  ## Input:  root: the object; key: the key
+  ## Output: value; unchanged when the key is missing or wrongly typed
   if root.isKind(key, {JBool}): value = root[key].getBool
 
 proc take(root: JsonNode, key: string, value: var int, allowed: Slice[int]) =
+  ## Reads a number.
+  ## Input:  root: the object; key: the key; allowed: the range it is clamped to
+  ## Output: value; unchanged when the key is missing or wrongly typed
   if root.isKind(key, {JInt, JFloat}): value = clamp(root[key].getInt, allowed.a, allowed.b)
 
 proc take(root: JsonNode, key: string, value: var string) =
+  ## Reads a text.
+  ## Input:  root: the object; key: the key
+  ## Output: value; unchanged when the key is missing or wrongly typed
   if root.isKind(key, {JString}): value = root[key].getStr
 
 proc take(root: JsonNode, key: string, value: var string, choices: openArray[string]) =
+  ## Reads one of several texts.
+  ## Input:  root: the object; key: the key; choices: the texts allowed
+  ## Output: value; unchanged when the key is missing, wrongly typed or not one of them
   if root.isKind(key, {JString}) and root[key].getStr in choices: value = root[key].getStr
 
 proc takeLists(root: JsonNode, prefs: var Prefs) =
+  ## Reads the lists: closed folders, muted words, saved searches; broken entries are left out.
+  ## Input:  root: the object
+  ## Output: prefs.collapsed, prefs.muted, prefs.searches (each with an id of its own)
   if root.isKind("collapsed", {JArray}):
     for n in root["collapsed"]:
       if n.kind == JInt: prefs.collapsed.add n.getBiggestInt
@@ -84,7 +105,10 @@ proc takeLists(root: JsonNode, prefs: var Prefs) =
       prefs.searches.add search
 
 proc fromJson*(root: JsonNode): Prefs =
+  ## The settings a settings.json holds.
   ## Missing or wrongly typed keys give the defaults, the font size is clamped.
+  ## Input:  root: the parsed file
+  ## Output: the settings, the daemon token decrypted
   result = defaultPrefs()
   if root.kind != JObject: return
   if root.isKind("font", {JString}) and root["font"].getStr.strip().len > 0: result.font = root["font"].getStr.strip()
@@ -119,6 +143,9 @@ proc fromJson*(root: JsonNode): Prefs =
   result.daemon.insecure = root{"daemonInsecure"}.getBool
 
 proc intoJson*(root: JsonNode, prefs: Prefs) =
+  ## Writes the settings into the JSON object; its other keys stay.
+  ## Input:  root: the object; prefs: the settings
+  ## Output: `root` with the settings, the daemon token encrypted
   root["font"] = %prefs.font
   root["fontSize"] = %prefs.fontPt
   root["readView"] = %prefs.readView
@@ -148,7 +175,10 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["daemonInsecure"] = %prefs.daemon.insecure
 
 proc parsePrefs*(text: string): tuple[ok: bool, prefs: Prefs] =
+  ## The settings a settings.json holds, from its text.
   ## ok = false: not a JSON object (the caller keeps what it has).
+  ## Input:  text: the file's text
+  ## Output: ok and the settings
   try:
     let root = parseJson(text)
     if root.kind == JObject: result = (true, fromJson(root))
@@ -157,6 +187,8 @@ proc parsePrefs*(text: string): tuple[ok: bool, prefs: Prefs] =
 proc writePrefs*(path: string, prefs: Prefs): string =
   ## Merges `prefs` into the file (unknown keys stay; a file that is not a JSON object is replaced, a copy kept as .bad), writes it only when the
   ## text changes, and returns the text now in the file.
+  ## Input:  path: the file; prefs: the settings
+  ## Output: the text; raises when the file cannot be written
   var root = newJObject()
   if fileExists(path):
     try:
@@ -173,6 +205,8 @@ proc writePrefs*(path: string, prefs: Prefs): string =
 
 proc readPrefs*(path: string): tuple[prefs: Prefs, text: string] =
   ## The file's settings and its text. Without a file the defaults are written out as the new file.
+  ## Input:  path: the file
+  ## Output: prefs: the settings, the defaults for an unreadable file; text: "" when it cannot be read
   if fileExists(path):
     result.text = try: readFile(path) except CatchableError: ""
     let parsed = parsePrefs(result.text)

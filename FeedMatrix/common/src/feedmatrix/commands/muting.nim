@@ -13,6 +13,8 @@ useDomain "feedmatrix"
 proc muteCmd*(args: seq[string]) =
   ## :mute <word> hides the headlines holding it (and marks them read; starred and read-later ones stay);
   ## :mute alone lists the words.
+  ## Input:  args: the word or words, may be empty
+  ## Output: the word saved, its headlines marked read and hidden, statusMessage
   let word = args.join(" ").strip()
   if word.len == 0:
     statusMessage = if muted.len == 0: tr("nothing muted   (:mute <word>)") else: tr("muted: $1   (:unmute <word>)", [muted.join(", ")])
@@ -28,6 +30,8 @@ proc muteCmd*(args: seq[string]) =
 
 proc unmuteCmd*(args: seq[string]) =
   ## :unmute <word>: its headlines show again (they stay read).
+  ## Input:  args: the word or words
+  ## Output: the word removed from the settings, the list rebuilt, statusMessage
   let word = args.join(" ").strip()
   let before = muted.len
   muted.keepItIf(cmpIgnoreCase(it, word) != 0)

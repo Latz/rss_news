@@ -9,6 +9,8 @@ const AccentHues = [("blue", 210.0), ("violet", 255.0), ("teal", 172.0), ("grass
 
 proc accentName*(accent: Accent): string =
   ## The FeedMatrix accent (blue, violet, teal, grass, amber) nearest to the desktop's; blue without one or for grey.
+  ## Input:  accent: the desktop's accent colour
+  ## Output: the name
   if not accent.known: return "blue"
   let top = max(accent.r, max(accent.g, accent.b))
   if top - min(accent.r, min(accent.g, accent.b)) < 0.08: return "blue"   # grey: no hue to follow
@@ -20,5 +22,7 @@ proc accentName*(accent: Accent): string =
 
 proc themeFor*(look: Appearance, qtDark: bool): string =
   ## The palette name of theme "auto": the portal's colour scheme (Qt's guess when the portal has no preference).
+  ## Input:  look: the portal's settings; qtDark: Qt's guess
+  ## Output: the name
   accentName(look.accent) & (if look.prefersDark(qtDark): "-dark" else: "-light")
 

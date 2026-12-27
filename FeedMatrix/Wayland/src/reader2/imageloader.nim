@@ -48,16 +48,24 @@ var
 
 proc setImageCache*(dir: string) =
   ## Where downloaded pictures are kept ("" = no cache). Call before the first queueImage.
+  ## Input:  dir: the folder, made if missing
+  ## Output: cacheDir
   cacheDir = dir
   if dir.len > 0:
     try: createDir(dir) except OSError: cacheDir = ""
 
 proc cacheFile(url: string): string =
+  ## The cache file of a picture.
+  ## Input:  url: the picture's address
+  ## Output: its path
   var hash = 14695981039346656037'u64   # FNV-1a: stable across runs and Nim versions
   for c in url: hash = (hash xor uint64(c.uint8)) * 1099511628211'u64
   {.cast(gcsafe).}: cacheDir / (toHex(hash) & ".img")
 
 proc readCached(url: string): string =
+  ## A picture from the cache.
+  ## Input:  url: the picture's address
+  ## Output: the file's bytes, "" = not there
   {.cast(gcsafe).}:
     if cacheDir.len == 0: return
   let path = cacheFile(url)
@@ -68,6 +76,8 @@ proc readCached(url: string): string =
 
 proc pruneCache*(limit = MaxCacheBytes) =
   ## Deletes the least recently used files beyond `limit` bytes.
+  ## Input:  limit: bytes the cache may keep
+  ## Output: the files gone
   var files: seq[tuple[used: Time, size: int64, path: string]]
   {.cast(gcsafe).}:
     for kind, path in walkDir(cacheDir):
@@ -82,6 +92,9 @@ proc pruneCache*(limit = MaxCacheBytes) =
       try: removeFile(file.path) except CatchableError: discard
 
 proc writeCached(url, bytes: string) =
+  ## Puts a picture into the cache; every PruneEvery-th time the cache is cleaned up.
+  ## Input:  url: the picture's address; bytes: the file's bytes
+  ## Output: the cache file; errors are ignored
   {.cast(gcsafe).}:
     if cacheDir.len == 0: return
   let path = cacheFile(url)
@@ -100,6 +113,8 @@ proc writeCached(url, bytes: string) =
 
 proc pickNext*(queue: seq[Job]): int =
   ## Index of the job to run next: the lowest priority, the oldest among equals; -1 for an empty queue.
+  ## Input:  queue: the waiting jobs
+  ## Output: the index
   result = if queue.len > 0: 0 else: -1
   for i in 1 ..< queue.len:
     if queue[i].priority < queue[result].priority: result = i
@@ -107,6 +122,8 @@ proc pickNext*(queue: seq[Job]): int =
 proc mergeJob*(queue: var seq[Job], url: string, priority: int, thumb: bool, onlyRaise = false): bool =
   ## Adds a job for `url` at reading size (with `thumb` as a thumbnail), or adds that size to the job already waiting
   ## and moves it up to `priority`. `onlyRaise`: never adds. True if a job was added.
+  ## Input:  queue: the waiting jobs; the others as above
+  ## Output: true / false as above, `queue`
   for job in queue.mitems:
     if job.url == url:
       job.priority = min(job.priority, priority)
@@ -120,6 +137,8 @@ proc mergeJob*(queue: var seq[Job], url: string, priority: int, thumb: bool, onl
 
 proc take(): Job =
   ## The next job; blocks while there is none.
+  ## Input:  none (jobs)
+  ## Output: the job, no longer in `jobs`
   {.cast(gcsafe).}:
     withLock lock:
       while jobs.len == 0: wait(wake, lock)
@@ -128,6 +147,9 @@ proc take(): Job =
       jobs.delete(next)
 
 proc work(hwnd: int) {.thread.} =
+  ## A loader thread: takes jobs, reads the picture from cache or network, decodes it and wakes the window.
+  ## Input:  hwnd: the main window
+  ## Output: one Loaded per job in `outbox`; it never ends
   let session = openSession("Mozilla/5.0 (X11; Linux x86_64) reader2/0.1")   # some image hosts refuse bare agents
   while true:
     let job = take()
@@ -150,6 +172,8 @@ proc queueImage*(hwnd: int, url: string, priority = 0, thumb = false, onlyRaise 
   ## Queues `url` at reading size (or with `thumb` as a thumbnail), or adds that size to a job already waiting and
   ## moves it up to `priority`. `onlyRaise`: never adds a job -- for an address already asked for, which may be
   ## loading right now (not waiting any more), so adding it would load it twice.
+  ## Input:  hwnd: the main window; the others as above
+  ## Output: the job in `jobs`; the threads started by the first call
   if url.len == 0: return
   if not running:
     initLock(lock); initCond(wake); initLock(cacheLock); outbox.open()
@@ -161,6 +185,8 @@ proc queueImage*(hwnd: int, url: string, priority = 0, thumb = false, onlyRaise 
 
 proc pollImages*(limit: int): tuple[loaded: seq[Loaded], more: bool] =
   ## At most `limit` finished pictures (texture uploads per frame stay small); `more` = others are waiting.
+  ## Input:  limit: as above
+  ## Output: the pictures and `more`
   if not running: return
   while result.loaded.len < limit:
     let got = outbox.tryRecv()

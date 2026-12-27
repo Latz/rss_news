@@ -13,6 +13,8 @@ type
 
 proc press*(pending: var Pending, typed: char): Action =
   ## Feeds one typed character; returns the key to act on once it is complete.
+  ## Input:  pending: what was typed before; typed: the new character
+  ## Output: the key to act on and its count, key '\0' = wait for more; `pending` updated
   if typed in {'1' .. '9'} or (typed == '0' and pending.count > 0):
     pending.count = min(pending.count * 10 + (ord(typed) - ord('0')), 1_000_000)
     return

@@ -11,11 +11,18 @@ export parts, sourcespane, storiespane, readpane, helpbox, popups, statusline
 export buttonbars except buttonBars
 
 proc drawOverlay(width, height: float32) =
+  ## Draws the box that lies over the panes: help, picker or undo list.
+  ## Input:  width, height: the window's size
+  ## Output: the box drawn, nothing when none is open
   if showHelp: drawHelp(width, height)
   elif picker.len > 0: drawPicker(width, height)
   elif undoOpen: drawUndo(width, height)
 
 proc render*() =
+  ## Draws the whole window: layout first, then bars, panes, status line and the box above them.
+  ## Input:  none (the shared state, the window's size)
+  ## Output: the window's content; the layout... variables and `buttons` for the mouse; a repaint request when the drawing
+  ##         target was lost
   if not gfxHasTarget() and not gfxEnsureTarget(): return
   let (width, height) = clientSize()
   gfxBegin()

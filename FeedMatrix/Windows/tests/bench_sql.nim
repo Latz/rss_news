@@ -13,6 +13,9 @@ const Words = ["market", "climate", "election", "science", "software", "football
                "court", "festival", "network", "policy", "research", "weather"]
 
 proc medianMs(runs: int, body: proc()): float =
+  ## Measures a piece of code.
+  ## Input:  runs: how often it runs; body: the code
+  ## Output: the median time per run in ms
   var times: seq[float]
   for _ in 1 .. runs:
     let started = getMonoTime()
@@ -23,6 +26,9 @@ proc medianMs(runs: int, body: proc()): float =
 
 proc addStory(insert: PStmt, feed: int64, feedNumber, storyNumber: int, now: int64) =
   ## Runs the prepared INSERT for one story: varied words, some undated, read and starred ones.
+  ## Input:  insert: the prepared statement; feed: the feed's id; feedNumber, storyNumber: what the values are made from; now:
+  ##         unix time
+  ## Output: the story in the store
   let word = Words[(feedNumber + storyNumber) mod Words.len]
   insert.reset()
   insert.bindInt(1, feed); insert.bindText(2, "g" & $storyNumber)
@@ -35,6 +41,9 @@ proc addStory(insert: PStmt, feed: int64, feedNumber, storyNumber: int, now: int
   discard insert.step()
 
 proc buildStore(path: string, feedCount, perFeed: int): PDb =
+  ## Makes a store with folders, feeds and stories.
+  ## Input:  path: the database file; feedCount: feeds; perFeed: stories per feed
+  ## Output: the open store
   result = openStore(path)
   let db = result
   db.exec("BEGIN")
@@ -54,6 +63,9 @@ proc buildStore(path: string, feedCount, perFeed: int): PDb =
   db.ensureCache()
 
 proc measure(feedCount, perFeed: int): seq[Result] =
+  ## Measures the program's queries on a store of a given size.
+  ## Input:  feedCount: feeds; perFeed: stories per feed
+  ## Output: name and median time of each query
   let path = getTempDir() / ("feedmatrix_sqlbench_" & $getCurrentProcessId() & "_" & $feedCount & ".db")
   let db = buildStore(path, feedCount, perFeed)
   defer:
@@ -71,6 +83,9 @@ proc measure(feedCount, perFeed: int): seq[Result] =
     st.finalize()
     id
   template add(label: string, runs: int, body: untyped) =
+    ## Measures one query.
+    ## Input:  label: its name; runs: how often it runs; body: the query
+    ## Output: name and median time appended to `result`
     result.add((label, medianMs(runs, proc () = body)))
   add "feedInfos", 5: discard db.feedInfos(now)
   let feeds = db.feedInfos(now)

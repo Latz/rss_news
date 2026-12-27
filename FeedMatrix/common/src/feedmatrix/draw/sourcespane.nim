@@ -15,22 +15,32 @@ useDomain "feedmatrix"
 
 proc belowGroup(navIndex: int): bool =
   ## The first row after ⚠ ERRORS / ★ FEATURED / / SEARCH: it gets a line above, so it does not look like part of the group.
+  ## Input:  navIndex: index into nav
+  ## Output: true: draw the line
   let row = nav[navIndex]
   if navIndex == 0 or row.kind notin {nkFeed, nkFolder} or row.inErrors or row.inFeatured: return false
   let above = nav[navIndex - 1]
   above.kind in {nkErrors, nkFeatured, nkSearches, nkSearch} or above.inErrors or above.inFeatured
 
 proc navUnread(right, y: float32, row: NavRow, color: Color, bold = false) =
+  ## The number at the right end of a row.
+  ## Input:  right, y: its right edge and top; row: the row; color, bold: how it is drawn
+  ## Output: the number drawn, nothing for 0
   if row.unread > 0: textR(right, y, $row.unread, color, bold)
 
 proc foldableRow(x, y, width: float32, indent: int, row: NavRow, color: Color) =
   ## "+ label ------": a folder or group, folded or open.
+  ## Input:  x, y, width: the row's place; indent: characters to the right; row: the row; color: of the label
+  ## Output: the row drawn, without its number
   let label = ((if row.folded: "+ " else: "- ") & row.label).fit(max(4, int(width / cw) - indent - 8))
   text(x + cw * float32(1 + indent), y, label, color, true)
   let lineX = x + cw * float32(indent + label.runeLen + 2)
   hline(lineX, y + rh / 2, x + width - cw * 7 - lineX, colorLine)
 
 proc feedRow(x, y, width: float32, indent: int, row: NavRow) =
+  ## A feed's row: state dot, title, unread count and its stories of the last 24 hours as bars.
+  ## Input:  x, y, width: the row's place; indent: characters to the right; row: the row
+  ## Output: the row drawn
   dot(x + cw * (1.5 + indent.float32), y + rh / 2, 3, if row.failed: colorBad else: colorGood)
   let barCols = if feedBars: 9 else: 0
   let nameCols = max(4, int(width / cw) - 3 - indent - 4 - barCols)
@@ -42,6 +52,9 @@ proc feedRow(x, y, width: float32, indent: int, row: NavRow) =
     sparkBars(x + width - cw * 9, y + 3, cw * 8, rh - 6, counts[grid.Hours - 24 .. ^1], feedColor(row.label))
 
 proc navRow(x, y, width: float32, row: NavRow) =
+  ## One row of SOURCES, by its kind.
+  ## Input:  x, y, width: the row's place; row: the row
+  ## Output: the row drawn
   let right = x + width - cw
   case row.kind
   of nkAll:
@@ -66,6 +79,9 @@ proc navRow(x, y, width: float32, row: NavRow) =
   of nkFeed: feedRow(x, y, width, row.depth * 2, row)
 
 proc drawNav*(x, panelTop, fullWidth, height: float32) =
+  ## Draws the SOURCES pane.
+  ## Input:  x, panelTop, fullWidth, height: the pane's place
+  ## Output: the pane drawn; layoutNavRows, and the selection scrolled into view unless the user scrolled
   let width = fullWidth - 12   # text keeps clear of the scrollbar
   fillRect(x, panelTop, fullWidth, height, colorPanel)
   panelTitle(x, panelTop, width, tr("SOURCES"), focus == pSources)

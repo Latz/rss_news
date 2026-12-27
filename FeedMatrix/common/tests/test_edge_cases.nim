@@ -8,13 +8,22 @@ import feedcore/types
 import store/store, queries/queries, opml/opml, ingest/ingest
 
 proc tempDb(name: string): (PDb, string) =
+  ## Makes a new store in the temp folder.
+  ## Input:  name: part of the file name
+  ## Output: the open store and its path
   let path = getTempDir() / ("feedmatrix_edge_" & name & "_" & $getCurrentProcessId() & ".db")
   (openStore(path), path)
 
 proc cleanup(path: string) =
+  ## Deletes a store's files.
+  ## Input:  path: the database file
+  ## Output: the files gone
   for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
 
 proc urls(entries: seq[OpmlEntry]): seq[string] =
+  ## The feed addresses of an OPML file.
+  ## Input:  entries: the parsed file
+  ## Output: the addresses in order
   for e in entries:
     if e.url.len > 0: result.add e.url
 

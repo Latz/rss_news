@@ -14,7 +14,12 @@ var langDir* = getAppDir() / "lang"
 
 proc languageChoices*(): seq[string] =
   ## What the setting can be: "auto", English and every language with a file.
+  ## Input:  none (the .mo files in langDir)
+  ## Output: the names, "auto" and "en" first
   @[AutoLanguage, SourceLanguage] & sorted(availableLanguages(langDir, "feedmatrix"))
 
 proc applyLanguage*(name: string) =
+  ## Sets the language of the texts.
+  ## Input:  name: "auto" (the system's) or a language
+  ## Output: the gettext locale; a language without a file shows the English texts
   setLocale(if name == AutoLanguage: "" else: name)

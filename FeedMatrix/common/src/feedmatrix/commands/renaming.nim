@@ -12,6 +12,9 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc renameFeed*(feedId: int64, newTitle: string) =
+  ## Gives a feed another title.
+  ## Input:  feedId: the feed's id; newTitle: the title, "" is ignored
+  ## Output: store and feeds.json changed, an undo entry, a repaint request
   if newTitle.len == 0: return
   for feed in feedList:
     if feed.id == feedId and feed.title != newTitle:
@@ -26,6 +29,8 @@ proc renameFeed*(feedId: int64, newTitle: string) =
 proc renCmd*(args: seq[string]) =
   ## :ren <new name> renames the selected feed or saved search; :ren <old name> <new name> the feed with that name (case ignored).
   ## Names may hold spaces: the longest leading part that is a feed's name is the old one.
+  ## Input:  args: the words of both names, or of the new one only
+  ## Output: the feed or saved search renamed, statusMessage
   let current = nav[selectedNavIndex]
   for split in countdown(args.len - 1, 1):
     let oldName = args[0 ..< split].join(" ")
@@ -45,6 +50,8 @@ proc renCmd*(args: seq[string]) =
 proc mvCmd*(args: seq[string]) =
   ## :mv <feed> <folder> moves the feed into the folder (made if missing). Names may hold spaces:
   ## the longest leading part that is a feed's name is the feed, the rest the folder.
+  ## Input:  args: the words of the feed's name, then those of the folder's
+  ## Output: store and feeds.json changed, an undo entry, statusMessage
   for split in countdown(args.len - 1, 1):
     let feedName = args[0 ..< split].join(" ")
     for feed in feedList:

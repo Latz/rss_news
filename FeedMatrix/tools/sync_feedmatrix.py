@@ -45,7 +45,11 @@ VIEWS = ["default", "auto", "feed", "text", "story"]   # queries.nim ReadView: f
 
 # ---------------------------------------------------------------- feeds.json
 def parse_feeds(text):
-    """{url: {"title", "folder" (tuple), "images"}}, set of folder paths (tuples); like the FeedMatrix's wantedFeeds."""
+    """{url: {"title", "folder" (tuple), "images"}}, set of folder paths (tuples); like the FeedMatrix's wantedFeeds.
+
+    Input:  text: the text of a feeds.json, may be empty
+    Output: the feeds and the folders
+    """
     root = json.loads(text) if text.strip() else {}
     feeds, folders = {}, set()
     for item in root.get("feeds", []):
@@ -73,7 +77,11 @@ def parse_feeds(text):
 
 
 def feeds_json(feeds, folders):
-    """The file as the FeedMatrix writes it (feeds by title, `title` left out when it is the address)."""
+    """The file as the FeedMatrix writes it (feeds by title, `title` left out when it is the address).
+
+    Input:  feeds, folders: as parse_feeds returns them
+    Output: the file's text
+    """
     feed_list = []
     for url, f in sorted(feeds.items(), key=lambda kv: ((kv[1]["title"] or kv[0]).lower(), kv[0])):
         item = {"url": url}
@@ -91,6 +99,12 @@ def feeds_json(feeds, folders):
 
 
 def merge_value(linux, windows, base, prefer):
+    """Three-way merge of one value: the side that changed it since the last sync wins.
+
+    Input:  linux, windows: the values now; base: the value then, None = unknown; prefer: "linux" or "windows", who wins when
+            both changed it
+    Output: the value for both sides
+    """
     if linux == windows:
         return linux
     if base is not None:
@@ -102,7 +116,11 @@ def merge_value(linux, windows, base, prefer):
 
 
 def merge_feeds(linux, windows, base, prefer, log):
-    """Three-way merge of (feeds, folders); base None = first sync (nothing counts as removed)."""
+    """Three-way merge of (feeds, folders); base None = first sync (nothing counts as removed).
+
+    Input:  linux, windows, base: as parse_feeds returns them; prefer: see merge_value; log: list for the messages
+    Output: the feeds and folders for both sides; `log` with what was added and removed
+    """
     (lf, lfold), (wf, wfold) = linux, windows
     bf, bfold = base if base else ({}, set())
     merged = {}
@@ -136,6 +154,11 @@ def merge_feeds(linux, windows, base, prefer, log):
 
 # ---------------------------------------------------------------- databases
 def open_db(path):
+    """Opens a FeedMatrix database.
+
+    Input:  path: the file
+    Output: the connection, texts as bytes, no transaction open
+    """
     db = sqlite3.connect(path, timeout=10, isolation_level=None)
     db.text_factory = bytes   # texts are copied byte for byte: a cached page may be no valid UTF-8 (a PDF, ...)
     db.execute("PRAGMA foreign_keys = ON")   # a removed feed takes its stories, full texts and share images
@@ -144,10 +167,20 @@ def open_db(path):
 
 
 def text(value):
+    """A database text as str.
+
+    Input:  value: bytes, or any other value
+    Output: str for bytes, else the value itself
+    """
     return value.decode("utf-8", "replace") if isinstance(value, bytes) else value
 
 
 def ensure_folder(db, path, cache):
+    """The folder at a path, made on the way if missing.
+
+    Input:  db: the database; path: names from the top down; cache: {path: id} of the folders found so far
+    Output: the folder's id, None for an empty path; `cache` with it
+    """
     parent = None
     for i, name in enumerate(path):
         key = path[:i + 1]
@@ -163,7 +196,11 @@ def ensure_folder(db, path, cache):
 
 
 def apply_feeds(db, feeds):
-    """The database's feeds made to match `feeds`; returns (added, changed, removed). feed.view only where it exists."""
+    """The database's feeds made to match `feeds`; returns (added, changed, removed). feed.view only where it exists.
+
+    Input:  db: the database; feeds: as parse_feeds returns them
+    Output: the three counts; the feeds in the database
+    """
     view_col = "view" in table_columns(db, "feed")
     view_sql = "view" if view_col else "0"
     have = {text(url): (fid, text(title), folder, images, view) for fid, url, title, folder, images, view
@@ -195,14 +232,22 @@ def apply_feeds(db, feeds):
 
 
 def story_keys(db):
-    """{(feed url, guid_key): (story id, read, starred, later)}; later 0 where the column does not exist yet."""
+    """{(feed url, guid_key): (story id, read, starred, later)}; later 0 where the column does not exist yet.
+
+    Input:  db: the database
+    Output: the dictionary
+    """
     later = "s.later" if "later" in table_columns(db, "story") else "0"
     return {(url, guid): (sid, read, starred, lat) for sid, url, guid, read, starred, lat in db.execute(
         f"SELECT s.id, f.url, s.guid_key, s.read, s.starred, {later} FROM story s JOIN feed f ON f.id = s.feed_id")}
 
 
 def copy_stories(src, dst, src_keys, dst_keys, columns):
-    """Stories of `src` that `dst` lacks (for feeds `dst` holds); returns how many. `columns`: those both have."""
+    """Stories of `src` that `dst` lacks (for feeds `dst` holds); returns how many. `columns`: those both have.
+
+    Input:  src, dst: the databases; src_keys, dst_keys: their story_keys; columns: as above
+    Output: the number; the stories in `dst`
+    """
     feed_ids = dict(dst.execute("SELECT url, id FROM feed"))
     missing = [(key, v[0]) for key, v in src_keys.items() if key not in dst_keys and key[0] in feed_ids]
     cols = ", ".join(columns)
@@ -218,7 +263,11 @@ def copy_stories(src, dst, src_keys, dst_keys, columns):
 
 
 def copy_cache(src, dst, table, columns, src_keys, dst_keys):
-    """Rows of a per-story cache table (full text, share image) that `dst` lacks for a story both hold."""
+    """Rows of a per-story cache table (full text, share image) that `dst` lacks for a story both hold.
+
+    Input:  src, dst: the databases; table: its name; columns: those both have; src_keys, dst_keys: their story_keys
+    Output: the number of rows; the rows in `dst`
+    """
     by_id = {v[0]: key for key, v in src_keys.items()}
     have = {row[0] for row in dst.execute(f"SELECT story_id FROM {table}")}
     rows = []
@@ -232,12 +281,22 @@ def copy_cache(src, dst, table, columns, src_keys, dst_keys):
 
 
 def table_columns(db, table):
+    """The columns of a table.
+
+    Input:  db: the database; table: its name
+    Output: their names, empty when there is no such table
+    """
     return [text(r[1]) for r in db.execute(f"PRAGMA table_info({table})")]
 
 
 def merge_databases(ldb, wdb, merged, base, first, say):
     """Feeds, stories, caches and read / starred / later of both databases made the same, inside the transactions the
-    caller opened. Returns (number of changes, the new base state)."""
+    caller opened. Returns (number of changes, the new base state).
+
+    Input:  ldb, wdb: the Linux and Windows database; merged: the feeds for both; base: the database of the last sync; first:
+            True = there was none; say: prints a line
+    Output: as above; the base state is {(feed url, guid_key): (read, starred, later)}
+    """
     feed_changes = cache_changes = 0
     for name, db in (("Linux", ldb), ("Windows", wdb)):
         added, changed, removed = apply_feeds(db, merged)
@@ -294,7 +353,11 @@ def merge_databases(ldb, wdb, merged, base, first, say):
 
 # ---------------------------------------------------------------- the sync
 def feedmatrix_running():
-    """The Linux FeedMatrix holds de.latz.feedmatrix on the session bus while it runs."""
+    """The Linux FeedMatrix holds de.latz.feedmatrix on the session bus while it runs.
+
+    Input:  none (the session bus)
+    Output: True: it runs; False also without a bus
+    """
     try:
         out = subprocess.run(["busctl", "--user", "call", "org.freedesktop.DBus", "/org/freedesktop/DBus",
                               "org.freedesktop.DBus", "NameHasOwner", "s", "de.latz.feedmatrix"],
@@ -305,6 +368,11 @@ def feedmatrix_running():
 
 
 def find_windows_dir():
+    """Looks for the Windows FeedMatrix's folder on the mounted partitions.
+
+    Input:  none (/mnt, /media)
+    Output: the path, None = not found
+    """
     for path in sorted(glob.glob("/mnt/*/Users/*/AppData/Roaming/feedmatrix")) + \
                 sorted(glob.glob("/media/*/*/Users/*/AppData/Roaming/feedmatrix")):
         if os.path.exists(os.path.join(path, "feedmatrix.db")):
@@ -313,6 +381,11 @@ def find_windows_dir():
 
 
 def read_text(path):
+    """Reads a text file.
+
+    Input:  path: the file
+    Output: its text, "" when it does not exist
+    """
     try:
         with open(path, encoding="utf-8") as f:
             return f.read()
@@ -321,19 +394,33 @@ def read_text(path):
 
 
 def write_atomic(path, text):
+    """Writes a text file beside the target and renames it, so nobody sees half a file.
+
+    Input:  path: the file; text: its new content
+    Output: the file
+    """
     with open(path + ".tmp", "w", encoding="utf-8") as f:
         f.write(text)
     os.replace(path + ".tmp", path)
 
 
 def backup(db, path):
-    """A consistent copy beside the database (one, replaced each time)."""
+    """A consistent copy beside the database (one, replaced each time).
+
+    Input:  db: the database; path: its file
+    Output: the copy <path>.bak-sync
+    """
     target = sqlite3.connect(path + ".bak-sync")
     db.backup(target)
     target.close()
 
 
 def main():
+    """Runs the sync.
+
+    Input:  none (the command line, see above)
+    Output: both sides made the same, messages on the console; ends with an error message when it cannot start
+    """
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--linux", default=os.path.join(os.environ.get("XDG_CONFIG_HOME", os.path.expanduser("~/.config")), "feedmatrix"))
     parser.add_argument("--windows", help="the Windows FeedMatrix's folder (default: found under /mnt)")

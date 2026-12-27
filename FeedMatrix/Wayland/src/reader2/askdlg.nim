@@ -9,9 +9,19 @@ import std/strutils
 proc getText(parent: pointer, title, label, text: cstring, ok: ptr bool): cstring {.importcpp:
   "strdup(QInputDialog::getText((QWidget*)#, QString::fromUtf8(#), QString::fromUtf8(#), QLineEdit::Normal, QString::fromUtf8(#), #).toUtf8().constData())",
   header: "<QInputDialog>".}
+  ## Qt's window for one line of text.
+  ## Input:  parent: the window it lies over (QWidget*); title, label, text: title, question and what is filled in
+  ## Output: the text as UTF-8, the caller frees it with c_free; ok = false: cancelled
 proc c_free(p: cstring) {.importc: "free", header: "<stdlib.h>".}
+  ## Frees a string made by strdup.
+  ## Input:  p: the string
+  ## Output: none
 
 proc ask*(owner: int, title, prompt, busyText: string, onOk: proc (value: string): string) =
+  ## Asks for one line of text, again as long as it is not accepted.
+  ## Input:  owner: the window it lies over; title, prompt: title and question; busyText: not used here; onOk: gets the text and
+  ##         returns "" = accepted, else the problem to show
+  ## Output: onOk called; nothing when the user cancels
   discard busyText
   var value = ""
   var problem = ""

@@ -9,6 +9,8 @@ import ../store/store, storyrow
 
 proc ingestItems*(db: PDb, feedId: int64, feedUrl: string, items: openArray[FeedItem], now = getTime()): int =
   ## Inserts the items that are not stored yet and returns how many were new. One transaction per call.
+  ## Input:  db: the store; feedId, feedUrl: the feed; items: what it delivered; now: time for items without a date
+  ## Output: the number of new stories; raises (nothing stored) after an error
   let st = db.prepare("""INSERT OR IGNORE INTO story (feed_id, guid_key, title, author, url, published, html, text, image_url,
     thumb_url) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)""")
   # a story stored before pictures were kept gets them when the feed delivers it again; known ones stay

@@ -12,11 +12,16 @@ import names
 type Completion* = tuple[at: int, names: seq[string]]   # where the name being typed starts (-1: nothing to complete), what it may be
 
 proc skipSpaces(line: string, start: int): int =
+  ## Steps over the spaces in a line.
+  ## Input:  line: the text; start: index to begin at
+  ## Output: index of the first character that is no space, line.len = none
   result = start
   while result < line.len and line[result] == ' ': inc result
 
 proc folderStart(command, part: string, titles: openArray[string]): int =
   ## Where in `part`, the arguments of `command`, the folder begins: after :add's address or :mv's feed title; -1 = not reached.
+  ## Input:  command: the command's name; part: its arguments; titles: feed titles
+  ## Output: index into `part`, -1 = not reached
   result = -1
   if command == "add":
     let urlEnd = part.find(' ')
@@ -28,6 +33,8 @@ proc folderStart(command, part: string, titles: openArray[string]): int =
 
 proc settingsCompletion(part: string): Completion =
   ## The setting's name from 3 letters on; after a whole name its values.
+  ## Input:  part: what follows `:settings `
+  ## Output: where the name starts in `part` (-1 = nothing to complete) and what it may be
   let wordEnd = part.find(' ')
   if wordEnd >= 0: (part.skipSpaces(wordEnd + 1), settingValues(part[0 ..< wordEnd].toLowerAscii))
   elif part.runeLen >= 3: (0, @SettingsKeys)
@@ -35,6 +42,8 @@ proc settingsCompletion(part: string): Completion =
 
 proc argumentCompletion(command, part: string, titles, folders: openArray[string]): Completion =
   ## `at` counts from the start of `part`, the arguments of `command`.
+  ## Input:  command: the command's name; part: its arguments; titles: feed titles; folders: folder names
+  ## Output: where the name starts in `part` (-1 = nothing to complete) and what it may be
   let longEnough = part.runeLen >= 3
   let oneWord = ' ' notin part
   case command
@@ -54,6 +63,8 @@ proc completing*(line: string, titles, folders: openArray[string]): Completion =
   ## Where in `line` the name being typed starts, and the names it is one of; at = -1: nothing to complete.
   ## ":ren Alp" / ":del Alp" / ":stats Alp" -> feed titles, from 3 letters on; ":add url Te" -> folders, from 1 letter on;
   ## ":mv Alp" -> feed titles as :ren; ":mv Alpha News Te" (a whole title, then a space) -> folders as :add.
+  ## Input:  line: what is typed after `:`; titles: feed titles; folders: folder names
+  ## Output: at: index into `line`; names: the names, not yet filtered by the typed part of an argument
   result.at = -1
   let skipped = line.len - line.strip(trailing = false, chars = Whitespace + {':'}).len
   let space = line.find(' ', skipped)

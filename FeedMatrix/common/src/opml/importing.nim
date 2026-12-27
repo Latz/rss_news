@@ -13,6 +13,8 @@ type
 proc importOpml*(db: PDb, raw: string): ImportResult =
   ## One transaction. A feed that occurs in several folders lands in the first real folder (top level only if there is no other);
   ## a feed already in the database keeps its folder unless it has none.
+  ## Input:  db: the store; raw: the OPML file's bytes
+  ## Output: the counts; no entries when the text is no OPML; raises (nothing imported) after a database error
   let entries = parseOpml(normalizeUtf8(raw))
   let move = db.prepare("UPDATE feed SET folder_id = nullif(?2, 0) WHERE id = ?1 AND folder_id IS NULL AND ?2 <> 0")
   defer: finalize(move)

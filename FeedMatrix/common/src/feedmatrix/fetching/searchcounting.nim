@@ -24,6 +24,9 @@ var
   started, counting = false
 
 proc countSearches(job: Job): Counts =
+  ## Runs the saved searches of a job on a database connection of its own.
+  ## Input:  job: the database's path and the searches
+  ## Output: the unread stories each search finds; raises when the database cannot be read
   let db = openDb(job.path, readOnly = true)
   defer: close(db)
   var all: HashSet[int64]
@@ -35,6 +38,9 @@ proc countSearches(job: Job): Counts =
   result.ok = true
 
 proc work() {.thread.} =
+  ## The thread: waits for jobs, runs them one by one and wakes the window after each.
+  ## Input:  none (the channel `jobs`)
+  ## Output: one Counts per job in the channel `results`, ok = false after an error
   while true:
     # nimqc:ignore(sink/cast) reason="channels are made for this, the compiler cannot see it for a global"
     {.cast(gcsafe).}:
@@ -43,16 +49,25 @@ proc work() {.thread.} =
       wakeContext(job.window)
 
 proc takeCounts(done: Counts) =
+  ## Takes over the result of a job.
+  ## Input:  done: the result; ok = false is ignored
+  ## Output: searchCounts and the unread counts of the / SEARCH rows
   counting = false
   if not done.ok: return
   searchCounts = done.counts
   for row in nav.mitems:
     if row.kind in {nkSearches, nkSearch}: row.unread = searchCounts.getOrDefault(row.id)
 
-proc countingSearches*(): bool = counting   ## the thread is at work (tests)
+proc countingSearches*(): bool =
+  ## The thread is at work (tests).
+  ## Input:  none
+  ## Output: true: a job is running
+  counting
 
 proc collectSearchCounts*() =
   ## Once per frame: takes the counts that are ready, and has them made again when they are out of date (one run at a time).
+  ## Input:  none (the channel `results`, searchesStale, savedSearches)
+  ## Output: the counts taken over, a new job sent, the thread started for the first one
   if started:
     let done = results.tryRecv()
     if done.dataAvailable: takeCounts(done.msg)

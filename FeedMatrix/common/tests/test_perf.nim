@@ -14,6 +14,9 @@ const
   LimitMs = 40.0
 
 proc bestMs(body: proc()): float =
+  ## Measures a piece of code.
+  ## Input:  body: the code
+  ## Output: the best time of three runs in ms
   result = 1e9
   for _ in 1 .. 3:
     let t = getMonoTime()

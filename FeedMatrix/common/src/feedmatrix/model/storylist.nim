@@ -11,17 +11,30 @@ import gettext_i18n
 
 useDomain "feedmatrix"
 
-proc currentId*(): int64 = (if selectedStoryIndex < view.len: view[selectedStoryIndex].id else: 0)
+proc currentId*(): int64 =
+  ## The selected story.
+  ## Input:  none (view, selectedStoryIndex)
+  ## Output: its id, 0 = none
+  (if selectedStoryIndex < view.len: view[selectedStoryIndex].id else: 0)
 
 proc creditDwell*() =
   ## The headline that was selected for DwellSecs (keyboard reading) counts as one use of its feed; mouse picks were credited by the click.
+  ## Input:  none (selSince, selectedStoryIndex)
+  ## Output: the feed's rank in the store, selSince = 0
   if selSince > 0 and not selMouse and selectedStoryIndex < view.len and epochTime() - selSince >= DwellSecs:
     database.bumpRank(view[selectedStoryIndex].feedId, nowUnix())
   selSince = 0
 
-proc sortUp*(): bool = (sortCol in {scAge, scSource, scTitle}) != sortRev   ## arrow up
+proc sortUp*(): bool =
+  ## The direction of the arrow beside the sorted column's title.
+  ## Input:  none (sortCol, sortRev)
+  ## Output: true: it points up
+  (sortCol in {scAge, scSource, scTitle}) != sortRev
 
 proc sortView*() =
+  ## Sorts the headlines by the chosen column; equal ones newest first.
+  ## Input:  none (sortCol, sortRev)
+  ## Output: view; unchanged in the normal order
   if sortCol == scNone: return
   let column = sortCol
   let reverse = sortRev
@@ -39,6 +52,8 @@ var hideOnLeave*: HashSet[int64]   ## headlines `R` marked read: listed until th
 proc keepReadRows*(old: seq[StoryRow]) =
   ## Unread-only list of the same source again: the headlines read meanwhile stay in it (the query drops them), until
   ## another source, search or filter is chosen. Newest first, as the query sorts.
+  ## Input:  old: the list shown before
+  ## Output: view with these headlines
   var shown, feeds = initHashSet[int64]()
   for story in view: shown.incl story.id
   for feed in feedList: feeds.incl feed.id      # the stories of a feed deleted meanwhile are gone
@@ -51,6 +66,8 @@ proc keepReadRows*(old: seq[StoryRow]) =
 
 proc markedStories*(): Slice[int] =
   ## The range `V` marked in STORIES (indexes into view); empty when nothing is marked.
+  ## Input:  none (storyMarkId, selectedStoryIndex)
+  ## Output: indexes into view
   if storyMarkId != 0:
     for index, story in view:
       if story.id == storyMarkId:
@@ -59,6 +76,8 @@ proc markedStories*(): Slice[int] =
 
 proc storiesOf(row: NavRow, searching: bool): seq[StoryRow] =
   ## The stories of the source, or those the search finds, without the :mute words.
+  ## Input:  row: the row of SOURCES; searching: true = the search in `query` counts, not the row
+  ## Output: the stories, in the order of the query: newest first, a search by best match, READ LATER by when they were put there
   if searching: result = database.storiesByIds(database.searchStories(splitSearch(query).words, 300))
   elif row.kind == nkFeatured:
     let ids = featuredIds()
@@ -70,17 +89,24 @@ proc storiesOf(row: NavRow, searching: bool): seq[StoryRow] =
 
 proc leftEmptyRow(row: NavRow): bool =
   ## Another source than the one shown is selected now, and that one has no unread stories: with hideEmpty its row goes.
+  ## Input:  row: the row selected now
+  ## Output: true: SOURCES has to be loaded again
   hideEmpty and sourceKey(row) != shownSource and
     nav.anyIt(it.kind in {nkFeed, nkFolder} and it.unread == 0 and sourceKey(it) == shownSource)
 
 proc rowOf(stories: seq[StoryRow], id: int64): int =
+  ## Where a story stands in a list.
   ## -1 if it is not listed.
+  ## Input:  stories: the list; id: the story's id
+  ## Output: the index, -1 = not in it
   result = -1
   for index, story in stories:
     if story.id == id: result = index
 
 proc rebuildView*(keep = currentId()) =
   ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
+  ## Input:  keep: the id of the story to keep selected, 0 = the first one
+  ## Output: view, viewKey, shownSource, selectedStoryIndex and the scroll position
   var row = nav[selectedNavIndex]
   if leftEmptyRow(row):
     reloadCounts()   # the row left was kept only because it was selected (`R`): now it goes
@@ -104,6 +130,9 @@ proc rebuildView*(keep = currentId()) =
   else: ensureVisible()
 
 proc sortName*(column: SortCol): string =
+  ## The name of an order in the program's language.
+  ## Input:  column: the column
+  ## Output: the text
   case column
   of scAge: tr("age")
   of scSource: tr("source")
@@ -112,6 +141,8 @@ proc sortName*(column: SortCol): string =
 
 proc sortBy*(column: SortCol) =
   ## A column title was clicked / its key pressed; the same column again reverses the order.
+  ## Input:  column: the column, scNone is ignored
+  ## Output: sortCol, sortRev, the list rebuilt, settings.json written, statusMessage
   if column == scNone: return
   if sortCol == column: sortRev = not sortRev
   else:

@@ -10,7 +10,11 @@ import ../src/feedmatrix/autotheme
 import ../src/winsys
 from ../../common/src/feedmatrix/prefs/theme import Palettes
 
-proc accent(r, g, b: float): Accent = Accent(known: true, r: r, g: g, b: b)
+proc accent(r, g, b: float): Accent =
+  ## A known accent colour.
+  ## Input:  r, g, b: its channels, 0 to 1
+  ## Output: the colour as the portal gives it
+  Accent(known: true, r: r, g: g, b: b)
 
 setAppId("de.latz.feedmatrix")
 

@@ -22,27 +22,72 @@ var
   qtDark*: bool                  ## Qt's own guess, used when the portal states no preference
 
 proc widgetUpdate(widget: pointer) {.importcpp: "((QWidget*)#)->update()", header: "<QWidget>".}
+  ## Asks for a repaint.
+  ## Input:  widget: the widget (QWidget*)
+  ## Output: none
 proc widgetClose(widget: pointer) {.importcpp: "((QWidget*)#)->close()", header: "<QWidget>".}
+  ## Closes a window.
+  ## Input:  widget: the window (QWidget*)
+  ## Output: none
 proc widgetStartTimer(widget: pointer, ms: cint): cint {.importcpp: "((QObject*)#)->startTimer(#)", header: "<QObject>".}
+  ## Starts a timer.
+  ## Input:  widget: who gets its events (QObject*); ms: the interval
+  ## Output: Qt's timer id, 0 = failed
 proc widgetKillTimer(widget: pointer, id: cint) {.importcpp: "((QObject*)#)->killTimer(#)", header: "<QObject>".}
+  ## Stops a timer.
+  ## Input:  widget: whose it is (QObject*); id: Qt's timer id
+  ## Output: none
 proc widgetWidth(widget: pointer): cint {.importcpp: "((QWidget*)#)->width()", header: "<QWidget>".}
+  ## The width of a widget.
+  ## Input:  widget: the widget (QWidget*)
+  ## Output: logical pixels
 proc widgetHeight(widget: pointer): cint {.importcpp: "((QWidget*)#)->height()", header: "<QWidget>".}
+  ## The height of a widget.
+  ## Input:  widget: the widget (QWidget*)
+  ## Output: logical pixels
 proc glueWake() {.importcpp: "rg::wake()", header: glue.}
+  ## Wakes the UI thread; from any thread.
+  ## Input:  none
+  ## Output: see wake in qtglue.h
 proc ctrlHeld(): bool {.importcpp: "(QGuiApplication::keyboardModifiers() & Qt::ControlModifier)", header: "<QGuiApplication>".}
+  ## The Ctrl key is held down.
+  ## Input:  none
+  ## Output: true: it is
 proc openUrlQt(url: cstring): bool {.importcpp: "QDesktopServices::openUrl(QUrl(QString::fromUtf8(#)))", header: "<QDesktopServices>".}
+  ## Opens an address with the desktop's program for it.
+  ## Input:  url: the address as UTF-8
+  ## Output: true: the desktop took it
 proc setClipboardText(text: cstring) {.importcpp: "QGuiApplication::clipboard()->setText(QString::fromUtf8(#))", header: "<QClipboard>".}
+  ## Puts a text into the clipboard.
+  ## Input:  text: the text as UTF-8
+  ## Output: the clipboard
 proc clipboardText(): cstring {.importcpp: "strdup(QGuiApplication::clipboard()->text().toUtf8().constData())", header: "<QClipboard>".}
+  ## The clipboard's text.
+  ## Input:  none
+  ## Output: UTF-8, the caller frees it with c_free
 
 proc invalidate*() =
+  ## Asks for a repaint of the main window.
+  ## Input:  none (hwnd)
+  ## Output: a paintEvent follows
   if hwnd != 0: widgetUpdate(cast[pointer](hwnd))
 
 proc titleBar*(dark: bool, rgb: uint32) =
+  ## Nothing to do on Linux.
+  ## Input:  dark, rgb: not used
+  ## Output: none
   discard dark; discard rgb   ## KWin draws the decoration in the desktop's colours
 
 proc wake*(target: int, message: uint32) {.nimcall, gcsafe.} =
+  ## Called by the feedlink thread when it has news: the window repaints and collects them.
+  ## Input:  target, message: not used
+  ## Output: a customEvent follows
   discard target; discard message
   glueWake()   ## feedlink thread
 proc wakeContext*(context: int) {.nimcall, gcsafe.} =
+  ## The same for the refresh, seeker and loader threads.
+  ## Input:  context: not used
+  ## Output: a customEvent follows
   discard context
   glueWake()            ## refresh, seeker, loader threads
 
@@ -52,12 +97,18 @@ var
   ourTimers*: Table[cint, int]   # Qt's id -> our id (feedmatrix.nim's timerEvent)
 
 proc killTimer*(id: int) =
+  ## Stops a timer of the main window.
+  ## Input:  id: the timer's number
+  ## Output: qtTimers, ourTimers
   if id in qtTimers:
     if hwnd != 0: widgetKillTimer(cast[pointer](hwnd), qtTimers[id])
     ourTimers.del qtTimers[id]
     qtTimers.del id
 
 proc setTimer*(id, milliseconds: int) =
+  ## Starts a timer of the main window, or sets a running one anew.
+  ## Input:  id: the timer's number; milliseconds: its interval
+  ## Output: appTimer is called with `id` until killTimer; nothing before the window exists
   killTimer(id)
   if hwnd == 0: return
   let qtId = widgetStartTimer(cast[pointer](hwnd), cint(max(1, milliseconds)))
@@ -66,43 +117,83 @@ proc setTimer*(id, milliseconds: int) =
     ourTimers[qtId] = id
 
 proc quitApp*() =
+  ## Ends the program by closing the main window.
+  ## Input:  none (hwnd)
+  ## Output: a closeEvent follows
   if hwnd != 0: widgetClose(cast[pointer](hwnd))
 
 # ---------------------------------------------------------------- the taskbar entry
 proc unreadChanged*(count: int) =
+  ## The number of unread stories changed.
+  ## Input:  count: the number
+  ## Output: none
   discard count   ## no unread badge on the taskbar button (as on Windows)
 
 proc fetchProgress*(fraction: float) =
   ## The own fetching's progress as a bar on the taskbar button (< 0: none).
+  ## Input:  fraction: 0 to 1, below 0 = finished
+  ## Output: the taskbar entry
   setLauncher(0, fraction)
 
-proc nextIconFrame*() = discard   ## Windows turns its icon's colours while fetching; here the taskbar shows progress
-proc resetIcon*() = fetchProgress(-1)
+proc nextIconFrame*() =
+  ## Nothing to do on Linux.
+  ## Input:  none
+  ## Output: none
+  discard
+proc resetIcon*() =
+  ## Takes the progress bar off the taskbar button.
+  ## Input:  none
+  ## Output: the taskbar entry
+  fetchProgress(-1)
 
 proc systemTheme*(): string =
   ## The palette of theme "auto": the desktop's light / dark mode and accent colour (xdg-desktop-portal).
+  ## Input:  none (systemLook, qtDark)
+  ## Output: the theme's name
   themeFor(systemLook, qtDark)
 
 # ---------------------------------------------------------------- small things
-proc ctrlDown*(): bool = ctrlHeld()
+proc ctrlDown*(): bool =
+  ## The Ctrl key is held down.
+  ## Input:  none
+  ## Output: true: it is
+  ctrlHeld()
 
 proc openUrl*(url: string) =
   ## Through the portal's OpenURI when sandboxed, else the desktop's default browser (KIO / xdg-open).
+  ## Input:  url: the address; anything but http(s) is ignored
+  ## Output: the browser
   if url.startsWith("http://") or url.startsWith("https://"): discard openUrlQt(url.cstring)
 
 proc openFile*(path: string) =
+  ## Opens a file with the desktop's program for it.
+  ## Input:  path: the file's absolute path
+  ## Output: the program
   discard openUrlQt(("file://" & path).cstring)
 
-proc toClipboard*(text: string) = setClipboardText(text.cstring)
+proc toClipboard*(text: string) =
+  ## Puts a text into the clipboard.
+  ## Input:  text: the text as UTF-8
+  ## Output: the clipboard
+  setClipboardText(text.cstring)
 
 proc c_free(p: cstring) {.importc: "free", header: "<stdlib.h>".}
+  ## Frees a string made by strdup.
+  ## Input:  p: the string
+  ## Output: none
 
 proc fromClipboard*(): string =
+  ## The clipboard's text.
+  ## Input:  none
+  ## Output: the text as UTF-8, "" when it holds none
   let text = clipboardText()
   result = $text
   c_free(text)
 
 proc clientSize*(): (float32, float32) =
+  ## The size of the main window's content.
+  ## Input:  none (hwnd)
+  ## Output: width and height in logical pixels, 1500 x 900 before the window exists
   if hwnd == 0: (1500'f32, 900'f32)
   else: (widgetWidth(cast[pointer](hwnd)).float32, widgetHeight(cast[pointer](hwnd)).float32)
 
@@ -116,7 +207,13 @@ var
   filesChanged*: bool            ## set by the watcher thread, taken by feedmatrix.nim on the next wake
 
 proc inotify_init1(flags: cint): cint {.importc, header: "<sys/inotify.h>".}
+  ## Linux: a new inotify instance.
+  ## Input:  flags: 0 = blocking
+  ## Output: its file descriptor, below 0 = failed
 proc inotify_add_watch(fd: cint, path: cstring, mask: uint32): cint {.importc, header: "<sys/inotify.h>".}
+  ## Linux: watches a file or folder.
+  ## Input:  fd: the inotify instance; path: what to watch; mask: which events
+  ## Output: a watch number, below 0 = failed
 var
   IN_CLOSE_WRITE {.importc, header: "<sys/inotify.h>".}: uint32
   IN_MOVED_TO {.importc, header: "<sys/inotify.h>".}: uint32
@@ -124,6 +221,8 @@ var
 
 proc watchMain(args: WatchArgs) {.thread.} =
   ## Blocks in read(); an event naming one of the files sets filesChanged and wakes the UI thread.
+  ## Input:  args: folder and file names
+  ## Output: filesChanged, a customEvent
   let fd = inotify_init1(0)
   if fd < 0: return
   if inotify_add_watch(fd, args.dir.cstring, IN_CLOSE_WRITE or IN_MOVED_TO or IN_CREATE) < 0: return
@@ -148,5 +247,7 @@ proc watchMain(args: WatchArgs) {.thread.} =
 
 proc watchFiles*(dir: string, names: seq[string]) =
   ## Starts the watcher (once) for the files `names` directly in `dir`.
+  ## Input:  dir: the folder; names: the files' names
+  ## Output: the thread running
   createThread(watcher, watchMain, WatchArgs(dir: dir, names: names))
 

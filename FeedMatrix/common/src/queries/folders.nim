@@ -14,6 +14,8 @@ type
 proc folderInfos*(db: PDb, feeds: openArray[FeedInfo]): seq[FolderInfo] =
   ## All folders by name; `feeds` (from feedInfos) supplies the unread counts, which are summed up the parent chain
   ## iteratively, so the nesting depth is not limited by the stack.
+  ## Input:  db: the store; feeds: as above, empty = no counts wanted
+  ## Output: the folders
   let st = db.prepare("SELECT id, name, coalesce(parent, 0) FROM folder ORDER BY lower(name), id")
   defer: finalize(st)
   var index: Table[int64, int]

@@ -6,1213 +6,1213 @@ msgstr ""
 "Plural-Forms: nplurals=INTEGER; plural=EXPRESSION;\n"
 "X-Domain: feedmatrix\n"
 
-#: feedmatrix.nim:48
-#: feedmatrix/commands/opmlfiles.nim:22
+#: feedmatrix.nim:53
+#: feedmatrix/commands/opmlfiles.nim:25
 msgid "imported $1 feeds, $2 new folders, $3 skipped"
 msgstr ""
 
-#: feedmatrix.nim:50
-#: feedmatrix/commands/opmlfiles.nim:24
+#: feedmatrix.nim:55
+#: feedmatrix/commands/opmlfiles.nim:27
 msgid "import failed: $1"
 msgstr ""
 
-#: feedmatrix.nim:215
+#: feedmatrix.nim:251
 msgid "Direct2D/DirectWrite is not available."
 msgstr ""
 
-#: feedmatrix.nim:227
+#: feedmatrix.nim:263
 msgid "Direct2D/DirectWrite initialisation failed."
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:52
+#: feedmatrix/feedmenu.nim:74
 msgid "(feed daemon)"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:53
+#: feedmatrix/feedmenu.nim:75
 msgid "(this computer)"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:78
+#: feedmatrix/feedmenu.nim:104
 msgid "peak $1 per hour"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:96
+#: feedmatrix/feedmenu.nim:128
 msgid "Website"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:96
+#: feedmatrix/feedmenu.nim:128
 msgid "Feed address"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:97
+#: feedmatrix/feedmenu.nim:129
 msgid "Stories"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:97
+#: feedmatrix/feedmenu.nim:129
 msgid "$1  ($2 unread, $3 read, $4 starred)"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:98
+#: feedmatrix/feedmenu.nim:130
 msgid "Newest story"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:99
+#: feedmatrix/feedmenu.nim:131
 msgid "Oldest story"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:100
+#: feedmatrix/feedmenu.nim:132
 msgid "Last 7 days"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:100
+#: feedmatrix/feedmenu.nim:132
 msgid "$1 story"
 msgid_plural "$1 stories"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/feedmenu.nim:101
+#: feedmatrix/feedmenu.nim:133
 msgid "Last 30 days"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:101
+#: feedmatrix/feedmenu.nim:133
 msgid "$1 story  ($2 per day)"
 msgid_plural "$1 stories  ($2 per day)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/feedmenu.nim:102
+#: feedmatrix/feedmenu.nim:134
 msgid "Last fetch"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:104
+#: feedmatrix/feedmenu.nim:136
 msgid "fetches the feed once now"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:106
+#: feedmatrix/feedmenu.nim:138
 msgid "Details: $1"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:108
+#: feedmatrix/feedmenu.nim:140
 msgid "Stories per hour, last $1 h"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:114
+#: feedmatrix/feedmenu.nim:146
 msgid "Check"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:116
+#: feedmatrix/feedmenu.nim:148
 msgid "checking ..."
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:121
-#: feedmatrix/commands/adding.nim:102
-#: feedmatrix/commands/adding.nim:133
-#: feedmatrix/commands/choosing.nim:79
+#: feedmatrix/feedmenu.nim:153
+#: feedmatrix/commands/adding.nim:123
+#: feedmatrix/commands/adding.nim:156
+#: feedmatrix/commands/choosing.nim:92
 msgid "Find feed"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:125
-#: feedmatrix/app/contextmenu.nim:42
+#: feedmatrix/feedmenu.nim:157
+#: feedmatrix/app/contextmenu.nim:46
 msgid "Delete feed"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:131
+#: feedmatrix/feedmenu.nim:163
 msgid "Close"
 msgstr ""
 
-#: feedmatrix/logwin.nim:43
+#: feedmatrix/logwin.nim:51
 msgid "Fetch log - $1"
 msgstr ""
 
-#: feedmatrix/logwin.nim:43
-#: feedmatrix/logwin.nim:101
+#: feedmatrix/logwin.nim:51
+#: feedmatrix/logwin.nim:117
 msgid "Fetch log"
 msgstr ""
 
-#: feedmatrix/app/contextmenu.nim:40
 #: feedmatrix/app/contextmenu.nim:44
+#: feedmatrix/app/contextmenu.nim:48
 msgid "Rename feed"
 msgstr ""
 
-#: feedmatrix/app/contextmenu.nim:40
+#: feedmatrix/app/contextmenu.nim:44
 msgid "Details"
 msgstr ""
 
-#: feedmatrix/app/contextmenu.nim:41
+#: feedmatrix/app/contextmenu.nim:45
 msgid "Pictures: on"
 msgstr ""
 
-#: feedmatrix/app/contextmenu.nim:41
+#: feedmatrix/app/contextmenu.nim:45
 msgid "Pictures: off"
 msgstr ""
 
-#: feedmatrix/app/contextmenu.nim:44
+#: feedmatrix/app/contextmenu.nim:48
 msgid "New name of \"$1\""
 msgstr ""
 
 #. translators: the key on the keyboard
-#: feedmatrix/app/hover.nim:18
+#: feedmatrix/app/hover.nim:21
 msgid "Del"
 msgstr ""
 
-#: feedmatrix/app/hover.nim:19
+#: feedmatrix/app/hover.nim:22
 msgid "Ctrl-z"
 msgstr ""
 
-#: feedmatrix/app/hover.nim:41
+#: feedmatrix/app/hover.nim:50
 msgid "$1   key $2"
 msgstr ""
 
-#: feedmatrix/cmdline/names.nim:19
+#: feedmatrix/cmdline/names.nim:21
 msgid "ALL"
 msgstr ""
 
-#: feedmatrix/cmdline/names.nim:19
+#: feedmatrix/cmdline/names.nim:21
 msgid "STARRED"
 msgstr ""
 
-#: feedmatrix/cmdline/names.nim:19
+#: feedmatrix/cmdline/names.nim:21
 msgid "READ LATER"
 msgstr ""
 
-#: feedmatrix/cmdline/names.nim:19
+#: feedmatrix/cmdline/names.nim:21
 msgid "FEATURED"
 msgstr ""
 
-#: feedmatrix/cmdline/names.nim:19
+#: feedmatrix/cmdline/names.nim:21
 msgid "ERRORS"
 msgstr ""
 
-#: feedmatrix/cmdline/names.nim:19
-#: feedmatrix/draw/statusline.nim:97
+#: feedmatrix/cmdline/names.nim:21
+#: feedmatrix/draw/statusline.nim:117
 msgid "SEARCH"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:40
+#: feedmatrix/commands/adding.nim:51
 msgid "added feed $1"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:45
+#: feedmatrix/commands/adding.nim:56
 msgid "feed added: $1"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:50
+#: feedmatrix/commands/adding.nim:63
 msgid "usage: :add <url|website> [folder]"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:54
+#: feedmatrix/commands/adding.nim:67
 msgid "not a valid http(s) address"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:58
+#: feedmatrix/commands/adding.nim:71
 msgid "already subscribed: $1"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:64
+#: feedmatrix/commands/adding.nim:77
 msgid "still looking for feeds on the last site"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:86
+#: feedmatrix/commands/adding.nim:101
 msgid "feed address replaced: $1 now reads $2"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:124
+#: feedmatrix/commands/adding.nim:147
 msgid "$1 feed on $2"
 msgid_plural "$1 feeds on $2"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/adding.nim:125
+#: feedmatrix/commands/adding.nim:148
 msgid "the feeds of $1 are already in the list"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:127
+#: feedmatrix/commands/adding.nim:150
 msgid "no feed found on $1 (its bot protection got in the way)"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:128
+#: feedmatrix/commands/adding.nim:151
 msgid "no feed found on $1"
 msgstr ""
 
-#: feedmatrix/commands/appearance.nim:26
+#: feedmatrix/commands/appearance.nim:28
 msgid "font: $1"
 msgstr ""
 
-#: feedmatrix/commands/appearance.nim:26
+#: feedmatrix/commands/appearance.nim:28
 msgid "  ($1 not found)"
 msgstr ""
 
-#: feedmatrix/commands/appearance.nim:32
+#: feedmatrix/commands/appearance.nim:37
 msgid "mouse mode: buttons above and below  (F11 = keyboard mode)"
 msgstr ""
 
-#: feedmatrix/commands/appearance.nim:32
+#: feedmatrix/commands/appearance.nim:37
 msgid "keyboard mode  (F11 = mouse mode)"
 msgstr ""
 
-#: feedmatrix/commands/appearance.nim:45
+#: feedmatrix/commands/appearance.nim:56
 msgid "unknown theme: $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:29
+#: feedmatrix/commands/deletion.nim:34
 msgid " ($1 starred, $2 read later)"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:30
+#: feedmatrix/commands/deletion.nim:35
 msgid " ($1 starred)"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:31
+#: feedmatrix/commands/deletion.nim:36
 msgid " ($1 read later)"
 msgstr ""
 
 #. translators: $3 is empty or a note like " (2 starred)"; the text up to the "?" is also the title of a menu
-#: feedmatrix/commands/deletion.nim:39
+#: feedmatrix/commands/deletion.nim:46
 msgid "delete feed $1 and its $2 story$3?  y = delete, any other key = keep"
 msgid_plural "delete feed $1 and its $2 stories$3?  y = delete, any other key = keep"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/deletion.nim:42
+#: feedmatrix/commands/deletion.nim:49
 msgid "delete folder $1 (its feeds stay, at the top level)?  y = delete, any other key = keep"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:44
+#: feedmatrix/commands/deletion.nim:51
 msgid "delete search $1 (its stories stay)?  y = delete, any other key = keep"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:46
+#: feedmatrix/commands/deletion.nim:53
 msgid "select a feed or a folder in SOURCES first"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:57
-#: feedmatrix/commands/deletion.nim:71
-#: feedmatrix/commands/feedinfo.nim:27
-#: feedmatrix/commands/feedinfo.nim:39
-#: feedmatrix/commands/renaming.nim:64
+#: feedmatrix/commands/deletion.nim:66
+#: feedmatrix/commands/deletion.nim:86
+#: feedmatrix/commands/feedinfo.nim:32
+#: feedmatrix/commands/feedinfo.nim:46
+#: feedmatrix/commands/renaming.nim:71
 msgid "no feed named $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:121
+#: feedmatrix/commands/deletion.nim:151
 msgid "nothing deleted"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:128
-#: feedmatrix/commands/deletion.nim:131
+#: feedmatrix/commands/deletion.nim:158
+#: feedmatrix/commands/deletion.nim:161
 msgid "deleted feed $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:133
+#: feedmatrix/commands/deletion.nim:163
 msgid "deleted folder $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:135
+#: feedmatrix/commands/deletion.nim:165
 msgid "deleted folder $1 (its feeds stay, at the top level)"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:138
+#: feedmatrix/commands/deletion.nim:168
 msgid "deleted search $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:156
+#: feedmatrix/commands/deletion.nim:188
 msgid "Yes, delete"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:156
+#: feedmatrix/commands/deletion.nim:188
 msgid "No, keep"
 msgstr ""
 
-#: feedmatrix/commands/feedinfo.nim:27
-#: feedmatrix/commands/readviews.nim:36
-#: feedmatrix/commands/readviews.nim:54
-#: feedmatrix/commands/readviews.nim:60
-#: feedmatrix/commands/readviews.nim:114
+#: feedmatrix/commands/feedinfo.nim:32
+#: feedmatrix/commands/readviews.nim:43
+#: feedmatrix/commands/readviews.nim:65
+#: feedmatrix/commands/readviews.nim:73
+#: feedmatrix/commands/readviews.nim:139
 msgid "select a feed or a story first"
 msgstr ""
 
-#: feedmatrix/commands/feedinfo.nim:30
+#: feedmatrix/commands/feedinfo.nim:35
 msgid "opened $1"
 msgstr ""
 
-#: feedmatrix/commands/feedinfo.nim:39
+#: feedmatrix/commands/feedinfo.nim:46
 msgid "select a feed first"
 msgstr ""
 
-#: feedmatrix/commands/folders.nim:24
+#: feedmatrix/commands/folders.nim:31
 msgid "usage: :folder <name>"
 msgstr ""
 
-#: feedmatrix/commands/folders.nim:27
+#: feedmatrix/commands/folders.nim:34
 msgid "added folder $1"
 msgstr ""
 
-#: feedmatrix/commands/folders.nim:30
+#: feedmatrix/commands/folders.nim:37
 msgid "folder added: $1"
 msgstr ""
 
-#: feedmatrix/commands/muting.nim:18
+#: feedmatrix/commands/muting.nim:20
 msgid "nothing muted   (:mute <word>)"
 msgstr ""
 
-#: feedmatrix/commands/muting.nim:18
+#: feedmatrix/commands/muting.nim:20
 msgid "muted: $1   (:unmute <word>)"
 msgstr ""
 
-#: feedmatrix/commands/muting.nim:27
+#: feedmatrix/commands/muting.nim:29
 msgid "muted $1: $2 unread headline marked read and hidden"
 msgid_plural "muted $1: $2 unread headlines marked read and hidden"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/muting.nim:35
+#: feedmatrix/commands/muting.nim:39
 msgid "nothing muted"
 msgstr ""
 
-#: feedmatrix/commands/muting.nim:35
+#: feedmatrix/commands/muting.nim:39
 msgid "not muted: $1   (muted: $2)"
 msgstr ""
 
-#: feedmatrix/commands/muting.nim:40
+#: feedmatrix/commands/muting.nim:44
 msgid "unmuted $1 (its headlines stay read)"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:19
+#: feedmatrix/commands/navigation.nim:21
 msgid "$1 is not listed (folder closed or nothing unread: z / e)"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:43
+#: feedmatrix/commands/navigation.nim:49
 msgid "usage: :go <feed, folder or category>"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:53
+#: feedmatrix/commands/navigation.nim:59
 msgid "no feed, folder or category named $1"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:69
+#: feedmatrix/commands/navigation.nim:79
 msgid "usage: :stale [days]"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:74
+#: feedmatrix/commands/navigation.nim:84
 msgid "none"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:76
+#: feedmatrix/commands/navigation.nim:86
 msgid "every feed has a story from the last $1 day"
 msgid_plural "every feed has a story from the last $1 days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/navigation.nim:80
+#: feedmatrix/commands/navigation.nim:90
 msgid "$1 feed without a story for $2"
 msgid_plural "$1 feeds without a story for $2"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/navigation.nim:80
+#: feedmatrix/commands/navigation.nim:90
 msgid "$1 day"
 msgid_plural "$1 days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/opmlfiles.nim:18
+#: feedmatrix/commands/opmlfiles.nim:21
 msgid "usage: :import <file.opml>"
 msgstr ""
 
-#: feedmatrix/commands/opmlfiles.nim:36
+#: feedmatrix/commands/opmlfiles.nim:41
 msgid "usage: :export <file.opml>"
 msgstr ""
 
-#: feedmatrix/commands/opmlfiles.nim:44
+#: feedmatrix/commands/opmlfiles.nim:49
 msgid "exported $1 feeds, $2 folders to $3"
 msgstr ""
 
-#: feedmatrix/commands/opmlfiles.nim:46
+#: feedmatrix/commands/opmlfiles.nim:51
 msgid "export failed: $1"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:31
+#: feedmatrix/commands/readviews.nim:35
 msgid "pictures on for $1"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:31
+#: feedmatrix/commands/readviews.nim:35
 msgid "pictures off for $1"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:32
+#: feedmatrix/commands/readviews.nim:36
 msgid "  (all feeds show pictures now: :images all off)"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:49
+#: feedmatrix/commands/readviews.nim:58
 msgid "view $1 for $2"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:71
+#: feedmatrix/commands/readviews.nim:86
 msgid "pictures on for all feeds"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:72
+#: feedmatrix/commands/readviews.nim:87
 msgid "pictures for all feeds off ($1 feed keeps its own)"
 msgid_plural "pictures for all feeds off ($1 feeds keep theirs)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/readviews.nim:77
-#: feedmatrix/commands/readviews.nim:93
+#: feedmatrix/commands/readviews.nim:94
+#: feedmatrix/commands/readviews.nim:113
 msgid "default view: $1"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:82
+#: feedmatrix/commands/readviews.nim:99
 msgid "default view $1"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:89
+#: feedmatrix/commands/readviews.nim:109
 msgid "unknown view: $1"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:93
+#: feedmatrix/commands/readviews.nim:113
 msgid "view: $1"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:99
+#: feedmatrix/commands/readviews.nim:121
 msgid "select a story first"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:100
+#: feedmatrix/commands/readviews.nim:122
 msgid "the feed's view is Feed: no page"
 msgstr ""
 
-#: feedmatrix/commands/readviews.nim:106
+#: feedmatrix/commands/readviews.nim:128
 msgid "reloading page"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:18
-#: feedmatrix/commands/renaming.nim:36
-#: feedmatrix/commands/renaming.nim:43
-#: feedmatrix/commands/searches.nim:53
+#: feedmatrix/commands/renaming.nim:21
+#: feedmatrix/commands/renaming.nim:41
+#: feedmatrix/commands/renaming.nim:48
+#: feedmatrix/commands/searches.nim:60
 msgid "renamed $1 to $2"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:38
+#: feedmatrix/commands/renaming.nim:43
 msgid "usage: :ren [<old name>] <new name>"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:40
+#: feedmatrix/commands/renaming.nim:45
 msgid "select a feed, or name it: :ren <old name> <new name>"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:56
-#: feedmatrix/commands/renaming.nim:62
+#: feedmatrix/commands/renaming.nim:63
+#: feedmatrix/commands/renaming.nim:69
 msgid "moved $1 to $2"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:64
+#: feedmatrix/commands/renaming.nim:71
 msgid "usage: :mv <feed> <folder>"
 msgstr ""
 
-#: feedmatrix/commands/running.nim:64
+#: feedmatrix/commands/running.nim:70
 msgid "unknown command: $1"
 msgstr ""
 
-#: feedmatrix/commands/searches.nim:22
+#: feedmatrix/commands/searches.nim:26
 msgid "type the words before the >:  /words > name"
 msgstr ""
 
-#: feedmatrix/commands/searches.nim:35
+#: feedmatrix/commands/searches.nim:39
 msgid "search saved: $1"
 msgstr ""
 
-#: feedmatrix/commands/searches.nim:49
+#: feedmatrix/commands/searches.nim:56
 msgid "there is already a search named $1"
 msgstr ""
 
-#: feedmatrix/commands/simplesettings.nim:46
+#: feedmatrix/commands/simplesettings.nim:56
 msgid "$1: a number $2-$3"
 msgstr ""
 
-#: feedmatrix/commands/simplesettings.nim:88
+#: feedmatrix/commands/simplesettings.nim:100
 msgid "unknown setting: $1"
 msgstr ""
 
-#: feedmatrix/commands/undolist.nim:14
+#: feedmatrix/commands/undolist.nim:17
 msgid "nothing to undo"
 msgstr ""
 
-#: feedmatrix/commands/undolist.nim:34
+#: feedmatrix/commands/undolist.nim:46
 msgid "cannot undo ($1): $2"
 msgstr ""
 
-#: feedmatrix/commands/undolist.nim:36
+#: feedmatrix/commands/undolist.nim:48
 msgid "undone: $1"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:17
+#: feedmatrix/draw/buttonbars.nim:20
 msgid "Refresh"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:17
+#: feedmatrix/draw/buttonbars.nim:20
 msgid "Search"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:17
+#: feedmatrix/draw/buttonbars.nim:20
 msgid "Unread only"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:17
+#: feedmatrix/draw/buttonbars.nim:20
 msgid "Undo"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:17
+#: feedmatrix/draw/buttonbars.nim:20
 msgid "Settings"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:17
+#: feedmatrix/draw/buttonbars.nim:20
 msgid "Help"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:20
+#: feedmatrix/draw/buttonbars.nim:26
 msgid "+ Add"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:20
+#: feedmatrix/draw/buttonbars.nim:26
 msgid "Delete"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:20
+#: feedmatrix/draw/buttonbars.nim:26
 msgid "Mark read"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:23
+#: feedmatrix/draw/buttonbars.nim:32
 msgid "▲ Prev"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:23
+#: feedmatrix/draw/buttonbars.nim:32
 msgid "▼ Next"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:23
+#: feedmatrix/draw/buttonbars.nim:32
 msgid "◀ Unread"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:23
+#: feedmatrix/draw/buttonbars.nim:32
 msgid "Unread ▶"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:23
+#: feedmatrix/draw/buttonbars.nim:32
 msgid "✓ Read"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:23
+#: feedmatrix/draw/buttonbars.nim:32
 msgid "★ Star"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:24
+#: feedmatrix/draw/buttonbars.nim:33
 msgid "» Later"
 msgstr ""
 
 #. translators: "View " becomes the name of the view (Auto, Feed, Text, Story): at least 5 characters, fill up with spaces
-#: feedmatrix/draw/buttonbars.nim:28
+#: feedmatrix/draw/buttonbars.nim:40
 msgid "View "
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:29
+#: feedmatrix/draw/buttonbars.nim:41
 msgid "Open in browser"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:29
+#: feedmatrix/draw/buttonbars.nim:41
 msgid "Copy link"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:29
+#: feedmatrix/draw/buttonbars.nim:41
 msgid "Pictures"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:52
+#: feedmatrix/draw/buttonbars.nim:68
 msgid "View: $1"
 msgstr ""
 
-#: feedmatrix/draw/buttonbars.nim:79
+#: feedmatrix/draw/buttonbars.nim:102
 msgid "Keyboard mode"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:15
+#: feedmatrix/draw/helpbox.nim:19
 msgid "  A dense, keyboard-first RSS reader built for"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:16
+#: feedmatrix/draw/helpbox.nim:20
 msgid "  information junkies and terminal minimalists."
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:18
+#: feedmatrix/draw/helpbox.nim:22
 msgid "  ?  keys      :help  commands      any key  close"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:22
+#: feedmatrix/draw/helpbox.nim:30
 msgid "MOVE (every pane)"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:23
+#: feedmatrix/draw/helpbox.nim:31
 msgid "  j k  arrows      line          gg G  Home End     first / last      5j  12G  counted moves"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:24
+#: feedmatrix/draw/helpbox.nim:32
 msgid "  Space S-Space    page (PgDn PgUp)    Ctrl-d Ctrl-u  half page    H M L  top / middle / bottom headline"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:25
+#: feedmatrix/draw/helpbox.nim:33
 msgid "  Ctrl-e Ctrl-y    scroll READ   in READ, Space at the end of the text: the next unread story"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:26
+#: feedmatrix/draw/helpbox.nim:34
 msgid "PANES AND SOURCES"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:27
+#: feedmatrix/draw/helpbox.nim:35
 msgid "  h l / Tab S-Tab  focus sources <-> stories <-> read     Alt-1 2 3  straight to one"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:28
+#: feedmatrix/draw/helpbox.nim:36
 msgid "  J K              next / previous source      n N  next / previous unread"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:29
+#: feedmatrix/draw/helpbox.nim:37
 msgid "  Ctrl-o Backspace  Ctrl-i     back / forth through the sources you read"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:30
+#: feedmatrix/draw/helpbox.nim:38
 msgid "  z  Z             close / open the folder (+ = closed)  /  all folders"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:31
+#: feedmatrix/draw/helpbox.nim:39
 msgid "  ★ FEATURED       with \"rank feeds\" on: the top 10 by use per story of the last 30 days, also in their folder; ⚠ ERRORS: failed feeds"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:32
+#: feedmatrix/draw/helpbox.nim:40
 msgid "READ STATE (small letter: the selection, capital: the bigger thing)"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:33
+#: feedmatrix/draw/helpbox.nim:41
 msgid "  r                toggle read            R  the whole source read     <N>R  everything older than N days"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:34
+#: feedmatrix/draw/helpbox.nim:42
 msgid "  s  x             star / read later      S  X  their views"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:35
+#: feedmatrix/draw/helpbox.nim:43
 msgid "  V  5r 5s 5x      mark a range of headlines (moves extend it) / the next 5: r s x act on all"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:36
+#: feedmatrix/draw/helpbox.nim:44
 msgid "  Enter  o         open in browser (marks read)     <N>o  link [N] of the READ text"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:37
+#: feedmatrix/draw/helpbox.nim:45
 msgid "  Ctrl-z           the last 100 changes (read, star, later, feeds): choose one to undo"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:38
+#: feedmatrix/draw/helpbox.nim:46
 msgid "VIEW"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:39
+#: feedmatrix/draw/helpbox.nim:47
 msgid "  u  e  p          unread only / hide feeds and folders without unread / the READ pane"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:40
+#: feedmatrix/draw/helpbox.nim:48
 msgid "  t  T             next order (time, age, source, headline) / reverse it; or click a column title"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:41
+#: feedmatrix/draw/helpbox.nim:49
 msgid "  i  :images on|off  pictures in READ for this feed     :images all on|off  for every feed"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:42
+#: feedmatrix/draw/helpbox.nim:50
 msgid "  v  :view auto|feed|text|story  what READ shows of this feed   :view default <view>  for all others"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:43
+#: feedmatrix/draw/helpbox.nim:51
 msgid "  + -  Ctrl-0      font size / default      F9  row spacing (:layout <name>)      F11  mouse mode      ,  settings"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:44
+#: feedmatrix/draw/helpbox.nim:52
 msgid "COPY"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:45
+#: feedmatrix/draw/helpbox.nim:53
 msgid "  y  Ctrl-c        copy link; in READ the marked text       drag in READ  mark text"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:46
+#: feedmatrix/draw/helpbox.nim:54
 msgid "  V in READ        mark lines: j/k gg G extend, y / Ctrl-c copy, Esc ends"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:47
-#: feedmatrix/draw/parts.nim:43
+#: feedmatrix/draw/helpbox.nim:55
+#: feedmatrix/draw/parts.nim:52
 msgid "FEEDS"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:48
+#: feedmatrix/draw/helpbox.nim:56
 msgid "  F5  Ctrl-r       refresh       F2  Del  in SOURCES: rename (:ren) / delete the feed or folder (asks)"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:49
+#: feedmatrix/draw/helpbox.nim:57
 msgid "  menu key Shift-F10  in SOURCES: the feed's menu   in windows: Tab / arrows move, Space / Enter press, Ctrl-Enter OK"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:50
+#: feedmatrix/draw/helpbox.nim:58
 msgid "COMMAND LINE"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:51
+#: feedmatrix/draw/helpbox.nim:59
 msgid "  /text  Ctrl-f    full-text search (Esc clears)      Up Down  earlier lines   Ctrl-w Ctrl-u  delete word / line"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:52
+#: feedmatrix/draw/helpbox.nim:60
 msgid "  /text > name     saves the search as a row under / SEARCH in SOURCES (:ren renames, :del deletes it)"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:53
+#: feedmatrix/draw/helpbox.nim:61
 msgid "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:54
+#: feedmatrix/draw/helpbox.nim:62
 msgid "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats / :go (shown dimmed from 3 letters on)"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:55
+#: feedmatrix/draw/helpbox.nim:63
 msgid "  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:56
+#: feedmatrix/draw/helpbox.nim:64
 msgid "  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:57
+#: feedmatrix/draw/helpbox.nim:65
 msgid "  :site [<name>]  the feed's website   :stale [days]  feeds without a story for 90 days   :mute <word>  :unmute <word>  hide headlines"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:58
+#: feedmatrix/draw/helpbox.nim:66
 msgid "  :font [name] N   :theme [name]   :language [name]   :read   :refresh   :settings [name] [value] (Tab lists them)   :q"
 msgstr ""
 
-#: feedmatrix/draw/helpbox.nim:59
+#: feedmatrix/draw/helpbox.nim:67
 msgid "  ? F1  this help      Esc closes it"
 msgstr ""
 
-#: feedmatrix/draw/parts.nim:40
+#: feedmatrix/draw/parts.nim:49
 msgid "UNREAD"
 msgstr ""
 
-#: feedmatrix/draw/parts.nim:48
+#: feedmatrix/draw/parts.nim:57
 msgid "$1 err"
 msgstr ""
 
-#: feedmatrix/draw/parts.nim:49
+#: feedmatrix/draw/parts.nim:58
 msgid "fetching"
 msgstr ""
 
-#: feedmatrix/draw/parts.nim:51
+#: feedmatrix/draw/parts.nim:60
 msgid "daemon: $1 fetched, $2 new"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:27
+#: feedmatrix/draw/popups.nim:32
 msgid "WHICH ONE: $1"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:28
+#: feedmatrix/draw/popups.nim:33
 msgid "STALE: $1"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:29
+#: feedmatrix/draw/popups.nim:34
 msgid "FEEDS ON $1"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:32
+#: feedmatrix/draw/popups.nim:40
 msgid "j/k choose   Enter or click take   Esc back"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:33
+#: feedmatrix/draw/popups.nim:41
 msgid "j/k choose   Enter or click go there   Esc cancel"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:34
+#: feedmatrix/draw/popups.nim:42
 msgid "j/k choose   Enter or click delete (asks first)   Esc cancel"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:35
+#: feedmatrix/draw/popups.nim:43
 msgid "j/k choose   Enter or click add   Esc cancel"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:66
+#: feedmatrix/draw/popups.nim:76
 msgid "(no title)"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:87
+#: feedmatrix/draw/popups.nim:99
 msgid "UNDO  $1 change"
 msgid_plural "UNDO  $1 changes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/draw/popups.nim:98
+#: feedmatrix/draw/popups.nim:110
 msgid "j/k choose   Enter undo this one   Esc cancel"
 msgstr ""
 
-#: feedmatrix/draw/readpane.nim:33
+#: feedmatrix/draw/readpane.nim:41
 msgctxt "pane"
 msgid "READ"
 msgstr ""
 
-#: feedmatrix/draw/readpane.nim:36
+#: feedmatrix/draw/readpane.nim:44
 msgid "no story selected"
 msgstr ""
 
-#: feedmatrix/draw/readpane.nim:46
+#: feedmatrix/draw/readpane.nim:54
 msgid "all"
 msgstr ""
 
-#: feedmatrix/draw/sourcespane.nim:71
+#: feedmatrix/draw/sourcespane.nim:87
 msgid "SOURCES"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:43
+#: feedmatrix/draw/statusline.nim:49
 msgid "Tab: choose"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:59
+#: feedmatrix/draw/statusline.nim:70
 msgid "looking for feeds on $1  $2 %"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:65
+#: feedmatrix/draw/statusline.nim:78
 msgid "VISUAL: $1 story   j/k extend   r read   s star   x later   Esc ends"
 msgid_plural "VISUAL: $1 stories   j/k extend   r read   s star   x later   Esc ends"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/draw/statusline.nim:67
+#: feedmatrix/draw/statusline.nim:80
 msgid "LINES: $1 words, $2 characters   j/k extend   y copies   Esc ends"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:74
+#: feedmatrix/draw/statusline.nim:89
 msgid "marked: $1 words, $2 characters   Ctrl-c copies"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:75
+#: feedmatrix/draw/statusline.nim:90
 msgid "click a headline to read it, double click opens it   right click a feed: menu   F11 / click the chip: keyboard mode"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:76
+#: feedmatrix/draw/statusline.nim:91
 msgid "? help   j/k move   Enter open   / search   : command   F5 refresh   , settings   F11 mouse mode"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:84
+#: feedmatrix/draw/statusline.nim:101
 msgid "link $1: "
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:84
+#: feedmatrix/draw/statusline.nim:101
 msgid "   o opens"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:96
+#: feedmatrix/draw/statusline.nim:116
 msgid "NORMAL"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:98
+#: feedmatrix/draw/statusline.nim:118
 msgid "COMMAND"
 msgstr ""
 
-#: feedmatrix/draw/statusline.nim:101
+#: feedmatrix/draw/statusline.nim:121
 msgid "keyboard / mouse mode"
 msgstr ""
 
-#: feedmatrix/draw/storiespane.nim:18
+#: feedmatrix/draw/storiespane.nim:20
 msgid "STORIES"
 msgstr ""
 
-#: feedmatrix/draw/storiespane.nim:21
+#: feedmatrix/draw/storiespane.nim:23
 msgid "search"
 msgstr ""
 
-#: feedmatrix/draw/storiespane.nim:22
+#: feedmatrix/draw/storiespane.nim:24
 msgid "unread"
 msgstr ""
 
-#: feedmatrix/draw/storiespane.nim:23
+#: feedmatrix/draw/storiespane.nim:25
 msgid "by $1"
 msgstr ""
 
 #. translators: column title, at most 4 characters
-#: feedmatrix/draw/storiespane.nim:36
+#: feedmatrix/draw/storiespane.nim:43
 msgid "AGE"
 msgstr ""
 
 #. translators: column title, at most 11 characters
-#: feedmatrix/draw/storiespane.nim:37
+#: feedmatrix/draw/storiespane.nim:44
 msgid "SOURCE"
 msgstr ""
 
-#: feedmatrix/draw/storiespane.nim:38
+#: feedmatrix/draw/storiespane.nim:45
 msgid "HEADLINE"
 msgstr ""
 
-#: feedmatrix/fetching/filereload.nim:23
+#: feedmatrix/fetching/filereload.nim:25
 msgid "feeds.json not applied: $1"
 msgstr ""
 
-#: feedmatrix/fetching/filereload.nim:32
+#: feedmatrix/fetching/filereload.nim:34
 msgid "feeds.json: $1 added, $2 removed, $3 changed"
 msgstr ""
 
-#: feedmatrix/fetching/filereload.nim:41
+#: feedmatrix/fetching/filereload.nim:45
 msgid "settings.json is not valid JSON, the settings stay as they are"
 msgstr ""
 
-#: feedmatrix/fetching/ownfetch.nim:39
+#: feedmatrix/fetching/ownfetch.nim:47
 msgid "fetching $1 feed, $2 new"
 msgid_plural "fetching $1 feeds, $2 new"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/fetching/ownfetch.nim:46
+#: feedmatrix/fetching/ownfetch.nim:54
 msgid "$1 new stories, $2 feeds failed"
 msgstr ""
 
-#: feedmatrix/fetching/ownfetch.nim:53
+#: feedmatrix/fetching/ownfetch.nim:64
 msgid "refresh asked from the feed daemon"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:19
+#: feedmatrix/input/actions.nim:21
 msgid "text copied"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:86
+#: feedmatrix/input/actions.nim:106
 msgid "marked unread: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:86
+#: feedmatrix/input/actions.nim:106
 msgid "marked read: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:93
+#: feedmatrix/input/actions.nim:116
 msgid "unstarred: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:93
+#: feedmatrix/input/actions.nim:116
 msgid "starred: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:103
-#: feedmatrix/model/markranges.nim:83
+#: feedmatrix/input/actions.nim:129
+#: feedmatrix/model/markranges.nim:97
 msgid "off later: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:104
-#: feedmatrix/model/markranges.nim:83
+#: feedmatrix/input/actions.nim:130
+#: feedmatrix/model/markranges.nim:97
 msgid "read later: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:122
-#: feedmatrix/model/storylist.nim:122
+#: feedmatrix/input/actions.nim:161
+#: feedmatrix/model/storylist.nim:153
 msgid "sort: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:132
+#: feedmatrix/input/actions.nim:176
 msgid "link copied"
 msgstr ""
 
-#: feedmatrix/input/moving.nim:117
+#: feedmatrix/input/moving.nim:144
 msgid "no older source"
 msgstr ""
 
-#: feedmatrix/input/moving.nim:117
+#: feedmatrix/input/moving.nim:144
 msgid "no newer source"
 msgstr ""
 
-#: feedmatrix/input/moving.nim:134
+#: feedmatrix/input/moving.nim:171
 msgid "no more unread"
 msgstr ""
 
-#: feedmatrix/input/normalmode.nim:51
+#: feedmatrix/input/normalmode.nim:55
 msgid "sort: time cannot be reversed (t picks another order)"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:14
+#: feedmatrix/model/markranges.nim:17
 msgid "marked $1 read"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:14
+#: feedmatrix/model/markranges.nim:17
 msgid "marked $1 unread"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:35
+#: feedmatrix/model/markranges.nim:40
 msgid "marked $1 read, $2 off later"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:41
+#: feedmatrix/model/markranges.nim:49
 msgid "marked $1 read, $2 off read later"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:65
+#: feedmatrix/model/markranges.nim:77
 msgid "starred $1"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:65
+#: feedmatrix/model/markranges.nim:77
 msgid "unstarred $1"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:98
+#: feedmatrix/model/markranges.nim:114
 msgid "marked $1 above read"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:121
+#: feedmatrix/model/markranges.nim:143
 msgid "select a feed or folder"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:125
+#: feedmatrix/model/markranges.nim:147
 msgid "marked $1 read (older than $2 d)"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:126
+#: feedmatrix/model/markranges.nim:148
 msgid "marked $1 read in $2"
 msgstr ""
 
-#: feedmatrix/model/markranges.nim:127
+#: feedmatrix/model/markranges.nim:149
 msgid "marked read: older than $1 day"
 msgid_plural "marked read: older than $1 days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/model/readstate.nim:56
+#: feedmatrix/model/readstate.nim:64
 msgid "read, off later: $1"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:108
+#: feedmatrix/model/storylist.nim:137
 msgid "age"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:109
+#: feedmatrix/model/storylist.nim:138
 msgid "source"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:110
+#: feedmatrix/model/storylist.nim:139
 msgid "headline"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:111
+#: feedmatrix/model/storylist.nim:140
 msgid "time"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:122
+#: feedmatrix/model/storylist.nim:153
 msgid "newest first"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:122
+#: feedmatrix/model/storylist.nim:153
 msgid "oldest first"
 msgstr ""
 
-#: feedmatrix/readtext/readlines.nim:55
+#: feedmatrix/readtext/readlines.nim:64
 msgid "loading picture ..."
 msgstr ""
 
 #. translators: BY (author), TIME and READ (reading time) are labels in a narrow column, at most 5 characters each
-#: feedmatrix/readtext/readlines.nim:77
+#: feedmatrix/readtext/readlines.nim:91
 msgid "BY"
 msgstr ""
 
-#: feedmatrix/readtext/readlines.nim:78
+#: feedmatrix/readtext/readlines.nim:92
 msgid "just now"
 msgstr ""
 
-#: feedmatrix/readtext/readlines.nim:78
+#: feedmatrix/readtext/readlines.nim:92
 msgid "$1 ago"
 msgstr ""
 
-#: feedmatrix/readtext/readlines.nim:79
+#: feedmatrix/readtext/readlines.nim:93
 msgid "TIME"
 msgstr ""
 
-#: feedmatrix/readtext/readlines.nim:81
+#: feedmatrix/readtext/readlines.nim:95
 msgctxt "reading time"
 msgid "READ"
 msgstr ""
 
-#: feedmatrix/readtext/readlines.nim:81
+#: feedmatrix/readtext/readlines.nim:95
 msgid "$1 min  ·  $2 word"
 msgid_plural "$1 min  ·  $2 words"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/readtext/readlines.nim:82
+#: feedmatrix/readtext/readlines.nim:96
 msgid "loading full text ..."
 msgstr ""
 
-#: feedmatrix/readtext/readlines.nim:84
+#: feedmatrix/readtext/readlines.nim:98
 msgid "no full text found, feed text below (o opens the page)"
 msgstr ""
 
-#: feedmatrix/readtext/storytext.nim:72
+#: feedmatrix/readtext/storytext.nim:81
 msgid "full text: $1"
 msgstr ""
 
-#: feedmatrix/readtext/textlinks.nim:124
+#: feedmatrix/readtext/textlinks.nim:148
 msgid "link $1"
 msgstr ""
 
-#: feedmatrix/readtext/textlinks.nim:125
+#: feedmatrix/readtext/textlinks.nim:149
 msgid "no link $1"
 msgstr ""
 
 #. translators: age of a headline in a narrow column, at most 4 characters
-#: feedmatrix/state/basics.nim:17
+#: feedmatrix/state/basics.nim:24
 msgid "now"
 msgstr ""
 
-#: feedmatrix/state/saving.nim:19
+#: feedmatrix/state/saving.nim:22
 msgid "settings not saved: $1"
 msgstr ""
 
-#: feedmatrix/state/saving.nim:62
+#: feedmatrix/state/saving.nim:70
 msgid "feeds.json not saved: $1"
 msgstr ""
 
-#: feedmatrix/undo/recording.nim:91
+#: feedmatrix/undo/recording.nim:108
 msgid "$1 (too large to restore)"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:12
+#: feedmatrix/undo/restoring.nim:15
 msgid "no longer restorable (too much data kept)"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:13
+#: feedmatrix/undo/restoring.nim:16
 msgid "its id is in use again"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:18
+#: feedmatrix/undo/restoring.nim:21
 msgid "the feed was added again"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:35
+#: feedmatrix/undo/restoring.nim:41
 msgid "a folder with that id exists again"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:51
+#: feedmatrix/undo/restoring.nim:57
 msgid "the name is taken again"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:59
 #: feedmatrix/undo/restoring.nim:68
+#: feedmatrix/undo/restoring.nim:80
 msgid "the story is gone"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:72
+#: feedmatrix/undo/restoring.nim:87
 msgid "the folder is gone"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:74
+#: feedmatrix/undo/restoring.nim:89
 msgid "the folder is not empty"
 msgstr ""
 
-#: feedmatrix/undo/restoring.nim:88
-#: feedmatrix/undo/restoring.nim:92
-#: feedmatrix/undo/restoring.nim:98
+#: feedmatrix/undo/restoring.nim:105
+#: feedmatrix/undo/restoring.nim:109
+#: feedmatrix/undo/restoring.nim:115
 msgid "the feed is gone"
 msgstr ""

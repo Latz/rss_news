@@ -10,11 +10,16 @@ import std/[os, strutils]
 const SecretPrefix* = "dpapi:"
 
 proc protectSecret*(plain: string): string =
+  ## On Linux a secret is stored as it is; the folder's rights protect it.
+  ## Input:  plain: the secret
+  ## Output: `plain`
   discard plain
   plain
 
 proc unprotectSecret*(stored: string): string =
   ## A DPAPI value (a settings file from Windows) cannot be decrypted here: "" = enter it again.
+  ## Input:  stored: the value from the settings file
+  ## Output: the secret
   if stored.startsWith(SecretPrefix): "" else: stored
 
 # ---------------------------------------------------------------- autostart (XDG instead of the Run key)
@@ -22,11 +27,15 @@ const AutostartDesktopId = "de.latz.feedmatrix"   # the app id: the entry is <id
 
 proc autostartFile*(valueName: string): string =
   ## `$XDG_CONFIG_HOME/autostart/de.latz.feedmatrix.desktop` (`valueName` is the Run-key name on Windows; only "feedmatrix" here).
+  ## Input:  valueName: as above
+  ## Output: the path
   let config = getEnv("XDG_CONFIG_HOME", getHomeDir() / ".config")
   config / "autostart" / (if valueName == "feedmatrix": AutostartDesktopId else: valueName) & ".desktop"
 
 proc isAutostart*(valueName: string): bool =
   ## "Start with the session": the autostart entry exists and is not switched off (the file is the truth).
+  ## Input:  valueName: see autostartFile
+  ## Output: true: the program starts with the session
   let path = autostartFile(valueName)
   if not fileExists(path): return false
   try:
@@ -39,6 +48,8 @@ proc isAutostart*(valueName: string): bool =
 proc setAutostart*(valueName: string, enabled: bool) =
   ## Writes (pointing at the running program, with --autostart: it syncs with Windows first) or removes the
   ## autostart entry; errors are ignored like on Windows.
+  ## Input:  valueName: see autostartFile; enabled: true = start with the session
+  ## Output: the autostart entry
   let path = autostartFile(valueName)
   try:
     if enabled:

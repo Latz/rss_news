@@ -13,6 +13,8 @@ import hittest, hover, scrolling
 
 proc dragTo(mouseX, mouseY: float32) =
   ## The mouse is at this point with the button held: moves what `dragging` names.
+  ## Input:  mouse position
+  ## Output: pane width, scroll position or text mark in the shared state, a repaint request
   case dragging
   of 1: navCols = clamp(int(round(mouseX / cw)), NavCols.a, NavCols.b)
   of 2: readPct = clamp(int(round((layoutWidth - mouseX) / max(1'f32, layoutWidth - layoutNavWidth) * 100)), ReadPcts.a, ReadPcts.b)
@@ -28,6 +30,8 @@ proc dragTo(mouseX, mouseY: float32) =
 
 proc startBarDrag*(mouseX, mouseY: float32): bool =
   ## A press on a scrollbar jumps there and starts dragging it; false: there is none.
+  ## Input:  mouse position
+  ## Output: true: a scrollbar was hit; `dragging` set and the pane scrolled there
   if onReadBar(mouseX, mouseY): dragging = 5
   elif onNavBar(mouseX, mouseY): dragging = 4
   elif mouseX >= layoutNavWidth and onListBar(mouseX, mouseY): dragging = 3
@@ -36,6 +40,9 @@ proc startBarDrag*(mouseX, mouseY: float32): bool =
   true
 
 proc appMouseMove*(mouseX, mouseY: float32) =
+  ## The mouse moved: goes on dragging, or lights up what is under it.
+  ## Input:  mouse position
+  ## Output: the hover... variables or the dragged thing changed; a repaint request only when something changed
   if dragging != 0:
     dragTo(mouseX, mouseY)
     return
@@ -62,11 +69,17 @@ proc appMouseMove*(mouseX, mouseY: float32) =
     invalidate()
 
 proc appMouseUp*() =
+  ## The left button was released: ends dragging.
+  ## Input:  none (dragging)
+  ## Output: `dragging` = 0; settings.json written after a pane border was moved
   if dragging != 0:
     if dragging < 3: savePrefs()
     dragging = 0
 
 proc appMouseLeave*() =
+  ## The mouse left the window: nothing is lit any more.
+  ## Input:  none
+  ## Output: the hover... variables cleared, a repaint request if one was set
   if hoverRow != -1 or hoverButton != -1 or hoverLink != 0 or hoverText.len > 0:
     hoverRow = -1
     hoverButton = -1

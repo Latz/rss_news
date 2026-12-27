@@ -27,6 +27,9 @@ const Rss = """<?xml version="1.0"?><rss version="2.0"><channel><title>Served</t
 </channel></rss>"""
 
 proc serve(listener: net.Socket) {.thread.} =
+  ## The thread of the test server: answers every request with the feed.
+  ## Input:  listener: the listening socket
+  ## Output: the answers, counted in `served`, until serverStop is set
   while not serverStop.load():
     var client: net.Socket
     try:
@@ -42,6 +45,9 @@ proc serve(listener: net.Socket) {.thread.} =
       try: client.close() except CatchableError: discard
 
 proc startServer(): int =
+  ## Starts the test server.
+  ## Input:  none
+  ## Output: its port on 127.0.0.1
   serverSocket = newSocket()
   serverSocket.setSockOpt(OptReuseAddr, true)
   serverSocket.bindAddr(Port(0), "127.0.0.1")
@@ -50,6 +56,9 @@ proc startServer(): int =
   int(serverSocket.getLocalAddr()[1])
 
 proc stopServer() =
+  ## Stops the test server and waits for its thread.
+  ## Input:  none
+  ## Output: thread ended, socket closed
   serverStop.store(true)
   try:
     let wake = newSocket()                  # unblocks accept
@@ -61,6 +70,9 @@ proc stopServer() =
 
 # ------------------------------------------------------------------ driving the window
 proc windowOf(pid: int): HWND =
+  ## The visible main window of a process.
+  ## Input:  pid: the process id
+  ## Output: its handle, 0 = none
   while true:
     result = FindWindowExW(0, result, L"FeedMatrixGridWnd", nil)
     if result == 0: return
@@ -69,11 +81,17 @@ proc windowOf(pid: int): HWND =
     if owner == DWORD(pid) and IsWindowVisible(result) != 0: return
 
 proc post(h: HWND, text: string) =
+  ## Types a text into a window.
+  ## Input:  h: the window; text: the characters
+  ## Output: the messages posted
   for c in text:
     discard PostMessageW(h, WM_CHAR, WPARAM(ord(c)), 0)
     sleep(15)
 
 proc press(h: HWND, virtualKeys: varargs[int]) =
+  ## Presses keys in a window.
+  ## Input:  h: the window; virtualKeys: the VK_ codes
+  ## Output: the messages posted
   for k in virtualKeys:
     discard PostMessageW(h, WM_KEYDOWN, WPARAM(k), 0)
     discard PostMessageW(h, WM_KEYUP, WPARAM(k), 0)
@@ -81,6 +99,8 @@ proc press(h: HWND, virtualKeys: varargs[int]) =
 
 proc wipe(root: string) =
   ## The process may still be letting go of its files for a moment after it exited.
+  ## Input:  root: the folder to delete
+  ## Output: the folder gone, or left after 3 s
   for _ in 1 .. 30:
     try:
       removeDir(root)
@@ -88,6 +108,9 @@ proc wipe(root: string) =
     except OSError: sleep(100)
 
 proc seed(root, feedUrl: string, stories: int) =
+  ## Makes a data folder with one feed.
+  ## Input:  root: the folder, emptied first; feedUrl: the feed's address; stories: how many it has
+  ## Output: store and settings.json below `root`
   wipe(root)
   createDir(root / "feedmatrix")
   let database = openStore(root / "feedmatrix" / "feedmatrix.db")
@@ -103,6 +126,9 @@ proc seed(root, feedUrl: string, stories: int) =
 type App = tuple[p: Process, h: HWND]
 
 proc launch(root: string): App =
+  ## Starts the program with its data folder below `root` and waits for its window.
+  ## Input:  root: used as %APPDATA%
+  ## Output: process and window; the test fails without a window after 30 s
   putEnv("APPDATA", root)
   let started = epochTime()
   require fileExists(exe)
@@ -115,10 +141,16 @@ proc launch(root: string): App =
   sleep(500)
 
 proc stop(app: App) =
+  ## Ends the program at once if it still runs.
+  ## Input:  app: process and window
+  ## Output: the process ended
   if app.p.running: app.p.kill()
   app.p.close()
 
 proc quitApp(app: App) =
+  ## Closes the program with `:q` and checks that it ends properly.
+  ## Input:  app: process and window
+  ## Output: the checks
   post(app.h, ":q\r")
   let t = epochTime()
   while windowOf(app.p.processID) != 0 and epochTime() - t < 5: sleep(50)
@@ -126,6 +158,9 @@ proc quitApp(app: App) =
   check app.p.waitForExit(45_000) == 0         # ... the process may linger while a fetch is in flight (feed timeout: 20 s)
 
 proc countStories(root: string): int =
+  ## How many stories the program's store holds.
+  ## Input:  root: the data folder's parent
+  ## Output: the number
   let database = openStore(root / "feedmatrix" / "feedmatrix.db")
   defer: close(database)
   let st = database.prepare("SELECT count(*) FROM story")
@@ -136,6 +171,8 @@ proc countStories(root: string): int =
 proc picture(h: HWND): tuple[w, h, colors, lit: int] =
   ## Window content via PrintWindow: size, number of distinct colours (up to 64), share of pixels (per mille) that are
   ## not the background.
+  ## Input:  h: the window
+  ## Output: as above; w and h in pixels
   var rect: RECT
   discard GetClientRect(h, addr rect)
   let (w, ht) = (int(rect.right), int(rect.bottom))
@@ -255,6 +292,9 @@ suite "smoke":
     let feedsFile = root / "feedmatrix" / "feeds.json"
     let prefsFile = root / "feedmatrix" / "settings.json"
     proc waitFor(what: string, check: proc (): bool): bool =
+      ## Waits up to 15 s for something.
+      ## Input:  what: its name, for the message; check: says whether it has happened
+      ## Output: true: it has
       let until = epochTime() + 15
       while epochTime() < until:
         if check(): return true
@@ -262,8 +302,14 @@ suite "smoke":
       echo "  timed out: ", what
       false
     proc readJson(path: string): JsonNode =
+      ## Reads a JSON file the program may be writing.
+      ## Input:  path: the file
+      ## Output: the content, an empty object when it cannot be read
       try: parseJson(readFile(path)) except CatchableError: newJObject()
     proc feedCount(): int =
+      ## How many feeds the program's store holds.
+      ## Input:  none (root)
+      ## Output: the number
       let database = openStore(root / "feedmatrix" / "feedmatrix.db")
       defer: close(database)
       database.feedInfos().len

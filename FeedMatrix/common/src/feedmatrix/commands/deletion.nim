@@ -14,6 +14,9 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc storyCount*(feedId: int64): int =
+  ## How many stories of a feed the store holds.
+  ## Input:  feedId: the feed's id
+  ## Output: the number, 0 for an unknown feed
   let statement = database.prepare("SELECT count(*) FROM story WHERE feed_id = ?1")
   defer: finalize(statement)
   statement.bindInt(1, feedId)
@@ -21,6 +24,8 @@ proc storyCount*(feedId: int64): int =
 
 proc keptNote*(feedId: int64): string =
   ## " (2 starred, 1 read later)": what the delete takes with it that the user chose to keep; "" = nothing.
+  ## Input:  feedId: the feed's id
+  ## Output: the note with a leading space, "" = nothing
   let statement = database.prepare("SELECT count(*) FILTER (WHERE starred = 1), count(*) FILTER (WHERE later > 0) FROM story WHERE feed_id = ?1")
   defer: finalize(statement)
   statement.bindInt(1, feedId)
@@ -32,6 +37,8 @@ proc keptNote*(feedId: int64): string =
 
 proc askAbout(row: NavRow) =
   ## The question in the status line; `deleting` waits for the answer.
+  ## Input:  row: the row of SOURCES to delete
+  ## Output: statusMessage; `deleting` = row for a feed, folder or saved search
   case row.kind
   of nkFeed:
     let count = storyCount(row.id)
@@ -49,6 +56,8 @@ proc askAbout(row: NavRow) =
 
 proc deleteCmd*(name = "") =
   ## Asks first; `y` deletes (confirmDelete), any other key keeps it. `name`: that feed (or saved search) instead of the selected row.
+  ## Input:  name: as above, "" = the selected row
+  ## Output: the question asked (askAbout), or statusMessage when there is no such feed
   if name.len > 0:
     var found = false
     for index, navRow in nav:
@@ -60,7 +69,13 @@ proc deleteCmd*(name = "") =
 
 proc deleteByUrl(url: string) =
   ## Asks about the feed with this (unique) address, selected if SOURCES shows it.
-  proc isIt(navRow: NavRow): bool = navRow.kind == nkFeed and navRow.url == url
+  ## Input:  url: the feed's address
+  ## Output: the question asked (askAbout), or statusMessage when there is no such feed
+  proc isIt(navRow: NavRow): bool =
+    ## This row is the feed looked for.
+    ## Input:  navRow: a row of SOURCES
+    ## Output: true: a feed with the address `url`
+    navRow.kind == nkFeed and navRow.url == url
   if not nav[selectedNavIndex].isIt:   # else it stays: the feed may also stand in FEATURED or ERRORS
     let index = nav.findIt(it.isIt)
     if index < 0:   # hidden: nothing unread, or in a folded folder
@@ -76,6 +91,8 @@ proc deleteByUrl(url: string) =
 proc offerTwins*(name: string, feedId: int64): bool =
   ## Several feeds with that name (hidden ones too): the picker lists them with folder and address, feed `feedId` preselected.
   ## False: there is only one, or none.
+  ## Input:  name: the title, case ignored; feedId: the feed to preselect, 0 = none
+  ## Output: true: `picker` is open with the feeds
   let twins = feedList.filterIt(cmpIgnoreCase(it.title, name) == 0)
   if twins.len < 2: return false
   picker.setLen(0)
@@ -89,6 +106,8 @@ proc offerTwins*(name: string, feedId: int64): bool =
 
 proc delCmd*(args: seq[string]) =
   ## :del [<name>]
+  ## Input:  args: the words of the name, may be empty
+  ## Output: the picker opened or the question asked; statusMessage
   let selected = nav[selectedNavIndex]
   let feedId = if selected.kind == nkFeed: selected.id else: 0
   let name = if args.len == 0 and feedId != 0: selected.label else: args.join(" ")
@@ -96,16 +115,23 @@ proc delCmd*(args: seq[string]) =
 
 proc sameGroup(navRow, row: NavRow): bool =
   ## Both feeds stand under the same row of SOURCES (folder, ⚠ ERRORS, featured).
+  ## Input:  navRow, row: two rows of SOURCES
+  ## Output: true: `navRow` is a feed of the same group
   navRow.kind == nkFeed and navRow.inErrors == row.inErrors and navRow.inFeatured == row.inFeatured and
     (row.inErrors or row.inFeatured or navRow.folderId == row.folderId)
 
 proc isHeaderOf(navRow, row: NavRow): bool =
+  ## This row is the folder or group a feed stands under.
+  ## Input:  navRow: a row of SOURCES; row: the feed's row
+  ## Output: true: it is the feed's folder, ERRORS or FEATURED row
   if row.inErrors: navRow.kind == nkErrors
   elif row.inFeatured: navRow.kind == nkFeatured
   else: navRow.kind == nkFolder and navRow.id == row.folderId
 
 proc selectNear(row: NavRow, at: int) =
   ## Selects what stands where the deleted feed `row` was (index `at`).
+  ## Input:  row: the deleted feed's row; at: the index it had in nav
+  ## Output: selectedNavIndex, scrolled into view
   if at < nav.len and nav[at].sameGroup(row): selectedNavIndex = at   # the next feed of the group moved up into the row
   else:
     for index in countdown(min(at, nav.len) - 1, 0):   # else the one before it, else the group's own row
@@ -115,6 +141,10 @@ proc selectNear(row: NavRow, at: int) =
   ensureNavVisible()
 
 proc confirmDelete*(yes: bool) =
+  ## The answer to the delete question.
+  ## Input:  yes: true = delete what `deleting` names
+  ## Output: the feed, folder or saved search deleted (undo entry for the first two), lists and files brought up to date,
+  ##         statusMessage
   let row = deleting
   deleting = NavRow()
   if not yes:
@@ -147,6 +177,8 @@ proc confirmDelete*(yes: bool) =
 proc askInMenu() =
   ## The question of `deleting` as a menu like the right-click one, in the middle of the window (a caller may set another place).
   ## A feed's address is shown too: several feeds may have the same title.
+  ## Input:  none (deleting, statusMessage)
+  ## Output: `picker` / `pickerMenu` with yes and no; `deleting` cleared until yes is chosen
   if deleting.kind == nkAll: return
   let row = deleting
   deleting = NavRow()   # the menu asks, not the status line
@@ -167,11 +199,15 @@ proc askInMenu() =
 
 proc askDelete*() =
   ## Deletes the selected row after a yes in a menu.
+  ## Input:  none (the selected row of SOURCES)
+  ## Output: the menu open, or statusMessage when the row cannot be deleted
   deleteCmd()
   askInMenu()
 
 proc deleteFeedUrl*(url: string) =
   ## "Delete feed" of the right-click menu and the Details window, a feed chosen in the picker: deleted after a yes in a menu (undo brings it back).
+  ## Input:  url: the feed's address
+  ## Output: the menu open, a repaint request
   deleteByUrl(url)
   askInMenu()
   invalidate()

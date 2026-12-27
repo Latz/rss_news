@@ -36,26 +36,83 @@ const
 {.emit: "/* " & glue.extractFilename & " " & $hash(staticRead(glue)) & " */".}   # a changed header changes this file: Nim recompiles it
 
 proc glueWakeTaken() {.importcpp: "rg::wakeTaken()", header: glue.}
+  ## The wake-up event was handled: the next wake posts a new one.
+  ## Input:  none
+  ## Output: see wakeTaken in qtglue.h
 proc glueSetWakeTarget(target: pointer) {.importcpp: "rg::wakeTarget() = (QObject*)#", header: glue.}
+  ## Sets the object that gets the wake-up events.
+  ## Input:  target: the main widget (QObject*)
+  ## Output: none
 proc glueWatchFd(fd: cint, onReady: proc () {.cdecl.}) {.importcpp: "rg::watchFd(@)", header: glue.}
+  ## Calls a proc whenever there is something to read.
+  ## Input:  fd: the file descriptor; onReady: the proc
+  ## Output: none
 proc glueRequestActivate(widget: pointer) {.importcpp: "rg::requestActivate((QWidget*)#)", header: glue.}
+  ## Brings a window to the front.
+  ## Input:  widget: the window (QWidget*)
+  ## Output: none
 proc glueQtPrefersDark(): bool {.importcpp: "rg::qtPrefersDark()", header: glue.}
+  ## Qt's own guess at the desktop's mode.
+  ## Input:  none
+  ## Output: true: dark
 proc glueSaveGrab(widget: pointer, path: cstring) {.importcpp: "rg::saveGrab((QWidget*)#, #)", header: glue.}
+  ## Saves a picture of the window (tests).
+  ## Input:  widget: the window (QWidget*); path: the picture file
+  ## Output: the file
 
 # event details, straight from C++ (fewer guesses about nimqt's overloads)
 proc keyCode(e: ptr QKeyEvent): cint {.importcpp: "#->key()".}
+  ## The key of a key event.
+  ## Input:  e: the event
+  ## Output: Qt's key code
 proc keyText(e: ptr QKeyEvent): cstring {.importcpp: "strdup(#->text().toUtf8().constData())".}
+  ## The text a key event types.
+  ## Input:  e: the event
+  ## Output: UTF-8, the caller frees it with c_free
 proc modifierBits(e: ptr QInputEvent): cint {.importcpp: "(int)#->modifiers().toInt()".}
+  ## The modifier keys held during an event.
+  ## Input:  e: the event
+  ## Output: the bits ShiftBit, CtrlBit, AltBit
 proc mouseX(e: ptr QMouseEvent): cdouble {.importcpp: "#->position().x()".}
+  ## Where the mouse was.
+  ## Input:  e: the event
+  ## Output: x in the window
 proc mouseY(e: ptr QMouseEvent): cdouble {.importcpp: "#->position().y()".}
+  ## Where the mouse was.
+  ## Input:  e: the event
+  ## Output: y in the window
 proc mouseButton(e: ptr QMouseEvent): cint {.importcpp: "(int)#->button()".}
+  ## The button of a mouse event.
+  ## Input:  e: the event
+  ## Output: LeftButton, RightButton or another number
 proc wheelDelta(e: ptr QWheelEvent): cint {.importcpp: "#->angleDelta().y()".}
+  ## How far the wheel was turned.
+  ## Input:  e: the event
+  ## Output: eighths of a degree, positive = up
 proc wheelX(e: ptr QWheelEvent): cdouble {.importcpp: "#->position().x()".}
+  ## Where the mouse was when the wheel turned.
+  ## Input:  e: the event
+  ## Output: x in the window
 proc timerIdOf(e: ptr QTimerEvent): cint {.importcpp: "#->timerId()".}
+  ## The timer of a timer event.
+  ## Input:  e: the event
+  ## Output: Qt's timer id
 proc eventType(e: ptr QEvent): cint {.importcpp: "(int)#->type()".}
+  ## The type of an event.
+  ## Input:  e: the event
+  ## Output: the number of QEvent::Type
 proc isActiveWindow(widget: pointer): bool {.importcpp: "((QWidget*)#)->isActiveWindow()", header: "<QWidget>".}
+  ## The window has the keyboard focus.
+  ## Input:  widget: the window (QWidget*)
+  ## Output: true: it has
 proc setCursorShape(widget: pointer, shape: cint) {.importcpp: "((QWidget*)#)->setCursor(QCursor((Qt::CursorShape)#))".}
+  ## Sets the mouse pointer over a widget.
+  ## Input:  widget: the widget (QWidget*); shape: number of Qt::CursorShape
+  ## Output: none
 proc c_free(p: cstring) {.importc: "free", header: "<stdlib.h>".}
+  ## Frees a string made by strdup.
+  ## Input:  p: the string
+  ## Output: none
 
 const
   ShiftBit = 0x02000000
@@ -79,27 +136,46 @@ var
   eatingClick = false         # the activating press was swallowed: swallow its release too
 
 proc saveWindowGeometry(geometry: WindowGeometry) =
+  ## Keeps the window's place for the next start.
+  ## Input:  geometry: place and size
+  ## Output: window.txt; errors are ignored
   try: writeFile(workDir / "window.txt", $geometry.x & ":" & $geometry.y & ":" & $geometry.width & ":" & $geometry.height & "\n")
   except CatchableError: discard
 
 proc loadWindowGeometry(): Option[WindowGeometry] =
+  ## The window's place at the last exit.
+  ## Input:  none (window.txt)
+  ## Output: place and size, none = not known
   try: parseGeometry(readFile(workDir / "window.txt").strip())
   except CatchableError: none(WindowGeometry)
 
 proc handleBus()
 
-proc onBusReady() {.cdecl.} = handleBus()
+proc onBusReady() {.cdecl.} =
+  ## There is something to read on the D-Bus connection.
+  ## Input:  none
+  ## Output: see handleBus
+  handleBus()
 
 inheritQObject(FeedMatrixWidget, QWidget):
   override paintEvent(e: ptr QPaintEvent):
+    # Draws the window.
+    # Input:  e: the event
+    # Output: the window's content
     gfxPaintBegin(cast[pointer](this))
     appRender()
     gfxPaintEnd()
 
   override resizeEvent(e: ptr QResizeEvent):
+    # The window has another size.
+    # Input:  e: the event
+    # Output: a repaint request
     invalidate()
 
   override keyPressEvent(e: ptr QKeyEvent):
+    # A key was pressed: passes it on as key and as character.
+    # Input:  e: the event
+    # Output: appKey, appChar or appFocusPane called
     let code = keyCode(e).int
     let mods = modifierBits(cast[ptr QInputEvent](e)).int
     let ctrl = (mods and CtrlBit) != 0
@@ -119,9 +195,15 @@ inheritQObject(FeedMatrixWidget, QWidget):
     if character >= 0: appChar(character)
 
   override changeEvent(e: ptr QEvent):
+    # The window became active: notes when.
+    # Input:  e: the event
+    # Output: activatedAt
     if eventType(e) == ActivationChange and isActiveWindow(cast[pointer](this)): activatedAt = getMonoTime().ticks
 
   override mousePressEvent(e: ptr QMouseEvent):
+    # A mouse button went down.
+    # Input:  e: the event
+    # Output: appClick called, or the click swallowed
     # the click that brings the window back only activates it (Windows: MA_ACTIVATEANDEAT); else it moved the focus
     # to the pane under the mouse
     if activatedAt != 0 and getMonoTime().ticks - activatedAt < ActivationClickNs:
@@ -132,10 +214,16 @@ inheritQObject(FeedMatrixWidget, QWidget):
     if mouseButton(e) == LeftButton: appClick(mouseX(e).float32, mouseY(e).float32, false)
 
   override mouseDoubleClickEvent(e: ptr QMouseEvent):
+    # A double click.
+    # Input:  e: the event
+    # Output: appClick called
     if eatingClick: return
     if mouseButton(e) == LeftButton: appClick(mouseX(e).float32, mouseY(e).float32, true)
 
   override mouseReleaseEvent(e: ptr QMouseEvent):
+    # A mouse button was released.
+    # Input:  e: the event
+    # Output: appMouseUp or appRightClick called
     if eatingClick:
       eatingClick = false
       return
@@ -145,6 +233,9 @@ inheritQObject(FeedMatrixWidget, QWidget):
     else: discard
 
   override mouseMoveEvent(e: ptr QMouseEvent):
+    # The mouse moved.
+    # Input:  e: the event
+    # Output: appMouseMove called, the pointer's shape
     let (x, y) = (mouseX(e).float32, mouseY(e).float32)
     appMouseMove(x, y)
     let shape = if appOverBorder(x): SizeHorCursor elif appOverTitle(x, y): PointingHandCursor else: ArrowCursor
@@ -153,9 +244,15 @@ inheritQObject(FeedMatrixWidget, QWidget):
       setCursorShape(cast[pointer](this), shape.cint)
 
   override leaveEvent(e: ptr QEvent):
+    # The mouse left the window.
+    # Input:  e: the event
+    # Output: appMouseLeave called
     appMouseLeave()
 
   override wheelEvent(e: ptr QWheelEvent):
+    # The wheel was turned: whole steps are passed on, the rest is kept.
+    # Input:  e: the event
+    # Output: appWheel called, wheelRest
     wheelRest += wheelDelta(e).int
     let steps = wheelRest div 120
     wheelRest -= steps * 120
@@ -163,6 +260,9 @@ inheritQObject(FeedMatrixWidget, QWidget):
     if steps != 0: appWheel(steps, ctrl, wheelX(e).float32)
 
   override timerEvent(e: ptr QTimerEvent):
+    # A timer fired.
+    # Input:  e: the event
+    # Output: appTimer called, or the timer's own work done here
     let qtId = timerIdOf(e)
     if qtId notin ourTimers: return
     let id = ourTimers[qtId]
@@ -176,6 +276,9 @@ inheritQObject(FeedMatrixWidget, QWidget):
     else: appTimer(id)
 
   override customEvent(e: ptr QEvent):
+    # A thread has news (glueWake).
+    # Input:  e: the event
+    # Output: a repaint request, appFilesChanged called
     if eventType(e) != QtUser: return
     glueWakeTaken()               # wakes after this one post a new event
     if filesChanged:
@@ -184,6 +287,9 @@ inheritQObject(FeedMatrixWidget, QWidget):
     invalidate()                  # appRender collects what the threads delivered
 
   override closeEvent(e: ptr QCloseEvent):
+    # The window closes: keeps its place and ends the application's work.
+    # Input:  e: the event
+    # Output: window.txt, appShutdown called
     if busReady() and kwinAvailable() and requestGeometry():
       busWaitFor(1500, proc (): bool =
         handleBus()
@@ -198,12 +304,17 @@ inheritQObject(FeedMatrixWidget, QWidget):
 
 proc activated(activation: Activation) =
   ## A second `feedmatrix` was started: our window comes forward, its OPML import runs here.
+  ## Input:  activation: its arguments and the desktop's activation token
+  ## Output: the window in front, the feeds imported
   for path in opmlFiles(activation.args): appImport(path)
   if activation.token.len > 0: putEnv("XDG_ACTIVATION_TOKEN", activation.token)   # Qt's xdg_activation_v1 takes it
   glueRequestActivate(cast[pointer](hwnd))
   if activation.token.len == 0 and kwinAvailable(): activateWindow()            # no token: KWin's own way
 
 proc handleBus() =
+  ## Handles what arrived on the D-Bus connection: theme changes, a second start, the window's place from KWin.
+  ## Input:  none (the connection)
+  ## Output: systemLook, qtDark, geometryAnswer
   busProcess()
   for incoming in busTake():
     if incoming.signal:
@@ -217,9 +328,16 @@ proc handleBus() =
         if incoming.strings.len > 0: geometryAnswer = parseGeometry(incoming.strings[0])
       else: discard
 
-proc say(text: string) = stdout.writeLine(text)
+proc say(text: string) =
+  ## Writes a line to the console.
+  ## Input:  text: the line
+  ## Output: stdout
+  stdout.writeLine(text)
 
 proc importCommand(database: PDb, path: string) =
+  ## `--import-opml <file>`: imports the file without opening the window.
+  ## Input:  database: the store; path: the OPML file
+  ## Output: feeds and folders in the store, feeds.json, a message; ends the program with code 1 after an error
   try:
     let importResult = database.importOpml(readFile(path))
     writeFileAtomic(appDataFile("feedmatrix", "feeds.json"), database.feedsToJson())   # else the next start would apply the old file
@@ -231,6 +349,8 @@ proc importCommand(database: PDb, path: string) =
 proc syncWithWindows() =
   ## Login: the Windows FeedMatrix's database and this one made the same before either is opened (feedmatrix-sync, at most
   ## 120 s; backups only when something changes). Whatever goes wrong (no Windows partition, mounted read-only, another FeedMatrix running) only lands in the log.
+  ## Input:  none (feedmatrix-sync in the PATH)
+  ## Output: both databases made the same, sync.log
   let tool = findExe("feedmatrix-sync")
   if tool.len == 0: return
   let dir = appDataDir("feedmatrix")
@@ -241,6 +361,9 @@ proc syncWithWindows() =
   except CatchableError: discard
 
 proc main() =
+  ## Starts the program: single instance, store, settings, window, then the event loop until the window closes.
+  ## Input:  none (the command line)
+  ## Output: the running program; with --import-opml only the import
   setAppId(AppId)
   var args = commandLineParams()
   if "--autostart" in args:            # the login entry (winsys.setAutostart): sync first, then start as usual

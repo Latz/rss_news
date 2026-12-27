@@ -15,6 +15,8 @@ useDomain "feedmatrix"
 
 proc goTo(found: int, name: string) =
   ## Selects SOURCES row `found` (-1: not listed, `name` says which) with the focus on its headlines, as Enter there.
+  ## Input:  found: index into nav, -1 = not listed; name: for the message
+  ## Output: selection, scroll position, focus and jump list; or statusMessage
   if found < 0:
     statusMessage = tr("$1 is not listed (folder closed or nothing unread: z / e)", [name])
     return
@@ -32,12 +34,16 @@ proc goTo(found: int, name: string) =
 
 proc isCategory(index: int, name: string): bool =
   ## `name` is Categories[index], in English or the program's language; case ignored, also of letters like Ä.
+  ## Input:  index: index into Categories; name: what was typed
+  ## Output: true: it names this category
   let typed = unicode.toLower(name)
   typed in [unicode.toLower(Categories[index]), unicode.toLower(categoryNames()[index])]
 
 proc goCmd*(args: seq[string]) =
   ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS, SEARCH) or saved search of that name in SOURCES
   ## (case ignored); a feed also listed under ★ FEATURED / ⚠ ERRORS is taken in its folder (the tree comes last in nav).
+  ## Input:  args: the words of the name
+  ## Output: the row selected (goTo), or statusMessage
   let name = args.join(" ")
   if name.len == 0:
     statusMessage = tr("usage: :go <feed, folder or category>")
@@ -55,6 +61,8 @@ proc goCmd*(args: seq[string]) =
 
 proc goFeedUrl*(url, title: string) =
   ## The feed with this address in SOURCES (its folder's row, as :go).
+  ## Input:  url: the feed's address; title: for the message when it is not listed
+  ## Output: the row selected (goTo), or statusMessage
   var found = -1
   for index, row in nav:
     if row.kind == nkFeed and row.url == url: found = index
@@ -62,6 +70,8 @@ proc goFeedUrl*(url, title: string) =
 
 proc staleCmd*(args: seq[string]) =
   ## :stale [days]: the feeds without a story for that many days (90), stalest first, in the picker; Enter goes there.
+  ## Input:  args: the number of days, may be empty
+  ## Output: `picker` open with the feeds, or statusMessage
   var days = 90
   if args.len > 0:
     try: days = max(1, parseInt(args[0]))

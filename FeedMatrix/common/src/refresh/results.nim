@@ -11,6 +11,8 @@ type RefreshOutcome* = object
 
 proc applyResults*(db: PDb, results: openArray[FeedResult], now = getTime()): RefreshOutcome =
   ## Stores items and the outcome per feed. Feeds unknown to the database (removed meanwhile) are skipped.
+  ## Input:  db: the store; results: what the fetcher returned; now: the time of the fetch
+  ## Output: the counts; stories and feed rows in the store
   let find = db.prepare("SELECT id, title FROM feed WHERE url = ?1")
   let upd = db.prepare("UPDATE feed SET last_fetch = ?2, error = ?3, title = ?4, fetched_by = 'feedmatrix' WHERE id = ?1")
   defer: finalize(find); finalize(upd)

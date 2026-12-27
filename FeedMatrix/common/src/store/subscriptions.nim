@@ -5,6 +5,9 @@
 import sqlite
 
 proc addFolder*(db: PDb, name: string, parent = 0'i64): int64 =
+  ## Makes a folder.
+  ## Input:  db: the store; name: its name; parent: id of the folder around it, 0 = top level
+  ## Output: the folder's id
   let st = db.prepare("INSERT INTO folder (name, parent) VALUES (?1, nullif(?2, 0))")
   defer: finalize(st)
   st.bindText(1, name); st.bindInt(2, parent)
@@ -13,6 +16,8 @@ proc addFolder*(db: PDb, name: string, parent = 0'i64): int64 =
 
 proc addFeed*(db: PDb, url: string, title = "", folderId = 0'i64): int64 =
   ## Returns the id of the feed, also when the url exists already (folder and title stay as they are).
+  ## Input:  db: the store; url: the feed's address; title: its title, "" = not known yet; folderId: its folder, 0 = top level
+  ## Output: the feed's id
   let st = db.prepare("INSERT OR IGNORE INTO feed (url, title, folder_id) VALUES (?1, ?2, nullif(?3, 0))")
   defer: finalize(st)
   st.bindText(1, url); st.bindText(2, title); st.bindInt(3, folderId)
@@ -25,5 +30,7 @@ proc addFeed*(db: PDb, url: string, title = "", folderId = 0'i64): int64 =
 
 proc deleteFolder*(db: PDb, id: int64) =
   ## Deletes the folder with all its subfolders at any depth; feeds inside stay, without a folder.
+  ## Input:  db: the store; id: the folder's id
+  ## Output: the folders gone from the store
   db.exec("""WITH RECURSIVE sub(id) AS (SELECT """ & $id & """ UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id)
              DELETE FROM folder WHERE id IN (SELECT id FROM sub)""")

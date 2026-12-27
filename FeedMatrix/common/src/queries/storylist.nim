@@ -18,6 +18,9 @@ const StoryColumns = """SELECT s.id, s.feed_id, s.published, s.title, s.author,
   CASE WHEN f.title = '' THEN f.url ELSE f.title END, s.read, s.starred, s.later FROM story s JOIN feed f ON f.id = s.feed_id """
 
 proc rowsOf(st: PStmt): seq[StoryRow] =
+  ## Reads the rows of a StoryColumns query.
+  ## Input:  st: the prepared statement with its parameters bound
+  ## Output: the stories; the statement is not finalized
   while st.step():
     result.add StoryRow(id: st.colInt(0), feedId: st.colInt(1), published: st.colInt(2), title: st.colText(3),
                         author: st.colText(4), feedTitle: st.colText(5), read: st.colInt(6) != 0, starred: st.colInt(7) != 0,
@@ -26,6 +29,9 @@ proc rowsOf(st: PStmt): seq[StoryRow] =
 proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
               folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = [], match = ""): seq[StoryRow] =
   ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it; feedIds = only these feeds; match = only what this full-text expression (matchText) finds.
+  ## Input:  db: the store; feedId, folderId, feedIds: where from; unreadOnly, starredOnly, laterOnly, failedOnly (feeds with an
+  ##         error), match: which ones; limit: how many at most
+  ## Output: the stories
   # Only the filters in use go into the SQL: a bound `?3 = 0 OR ...` cannot use story_starred or story_feed_unread.
   var where: seq[string]
   if feedId != 0: where.add "s.feed_id = ?1"
@@ -49,6 +55,8 @@ proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, 
 
 proc storiesByIds*(db: PDb, ids: openArray[int64]): seq[StoryRow] =
   ## In the order of `ids` (e.g. search ranking); unknown ids are skipped.
+  ## Input:  db: the store; ids: the stories' ids
+  ## Output: the stories
   let st = db.prepare(StoryColumns & "WHERE s.id = ?1")
   defer: finalize(st)
   for id in ids:
@@ -56,6 +64,9 @@ proc storiesByIds*(db: PDb, ids: openArray[int64]): seq[StoryRow] =
     result.add rowsOf(st)
 
 proc storyBody*(db: PDb, id: int64): StoryBody =
+  ## What READ shows of a story.
+  ## Input:  db: the store; id: the story's id
+  ## Output: title, author, address and feed text, all empty for an unknown id
   let st = db.prepare("SELECT title, author, url, text FROM story WHERE id = ?1")
   defer: finalize(st)
   st.bindInt(1, id)
@@ -63,6 +74,8 @@ proc storyBody*(db: PDb, id: int64): StoryBody =
 
 proc storyImageUrl*(db: PDb, id: int64): string =
   ## The feed's own picture of a story, "" if it had none (or was stored before pictures were kept).
+  ## Input:  db: the store; id: the story's id
+  ## Output: the picture's address or ""
   let st = db.prepare("SELECT image_url FROM story WHERE id = ?1")
   defer: finalize(st)
   st.bindInt(1, id)
@@ -70,6 +83,8 @@ proc storyImageUrl*(db: PDb, id: int64): string =
 
 proc storyThumbUrl*(db: PDb, id: int64): string =
   ## The feed's picture of a story for a thumbnail: its smaller variant when the feed offers one, "" if none.
+  ## Input:  db: the store; id: the story's id
+  ## Output: the picture's address or ""
   let st = db.prepare("SELECT CASE WHEN thumb_url <> '' THEN thumb_url ELSE image_url END FROM story WHERE id = ?1")
   defer: finalize(st)
   st.bindInt(1, id)

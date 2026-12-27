@@ -13,7 +13,13 @@ WORK=$(mktemp -d)
 PORT=8766
 trap 'kill $SERVER 2>/dev/null || true; rm -rf "$WORK"' EXIT
 pass=0; fail=0
+# Counts and prints a passed check.
+# Input:  $1: its name
+# Output: a line on stdout, $pass
 ok() { echo "ok   $1"; pass=$((pass + 1)); }
+# Counts and prints a failed check.
+# Input:  $1: its name
+# Output: a line on stdout, $fail
 bad() { echo "FAIL $1"; fail=$((fail + 1)); }
 
 mkdir -p "$WORK/feeds" "$WORK/cfg/feedmatrix"
@@ -38,7 +44,10 @@ echo '{"feedDaemon": "never"}' > "$WORK/cfg/feedmatrix/settings.json"
 echo "300:200:1100:650" > "$WORK/cfg/feedmatrix/window.txt"
 "$BIN" --import-opml "$WORK/feeds/start.opml" >/dev/null
 
-kwin() {   # runs a KWin script once; its print() lines go to the journal
+# Runs a KWin script once.
+# Input:  $1: the script
+# Output: none; its print() lines go to the journal
+kwin() {
   printf '%s\n' "$1" > "$WORK/k.js"
   qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.loadScript "$WORK/k.js" feedmatrix-e2e >/dev/null
   qdbus6 org.kde.KWin /Scripting org.kde.kwin.Scripting.start >/dev/null

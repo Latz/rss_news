@@ -14,8 +14,14 @@ import queries/queries, fulltext, procusage
 from glassui/imguilite import Pixels
 
 proc GetGuiResources(process: HANDLE, flags: DWORD): DWORD {.stdcall, dynlib: "user32", importc.}
+  ## Windows: the number of GDI or USER objects of a process.
+  ## Input:  process: its handle; flags: 0 = GDI, 1 = USER
+  ## Output: the number
 
 proc sample(label: string) =
+  ## Prints memory, handles, GDI / USER objects and the sizes of the caches.
+  ## Input:  label: the moment
+  ## Output: one line on the console
   echo label.alignLeft(14), usageText(),
        "  GDI ", ($GetGuiResources(GetCurrentProcess(), 0)).align(3), "  USER ", ($GetGuiResources(GetCurrentProcess(), 1)).align(3),
        "  decoded ", decoded.len, "  undo ", undoLog.len, "  requested ", requested.len

@@ -12,6 +12,9 @@ import ../state/state, ../model/model
 import ownfetch, daemonevents
 
 proc lookChanged(look: LookSettings): bool =
+  ## The settings window's display page differs from the settings in use.
+  ## Input:  look: the page's values
+  ## Output: true: something was changed
   let readingFont = look.fonts[colReading]
   readingFont.font != fontName or readingFont.size != fontPt or look.readView != $defaultView or
     look.wrapHeadlines != wrapHeadlines or look.density != density or look.feedBars != feedBars or
@@ -19,6 +22,9 @@ proc lookChanged(look: LookSettings): bool =
     look.readPct != readPct or look.blindSearch != blindSearch or look.theme != themeName
 
 proc applyLook(look: LookSettings) =
+  ## Takes over the display page of the settings window.
+  ## Input:  look: the page's values
+  ## Output: the settings of the shared state, font and theme set, settings.json written
   let readingFont = look.fonts[colReading]
   wrapHeadlines = look.wrapHeadlines
   density = clamp(look.density, 0, Densities.high)
@@ -39,6 +45,9 @@ proc applyLook(look: LookSettings) =
   applyFont(); savePrefs()
 
 proc onSettingsOk*(dialogResult: SettingsResult) =
+    ## The settings window was closed with OK: takes over display, feeds and daemon settings.
+    ## Input:  dialogResult: what the window returned
+    ## Output: the shared state, store, feeds.json, settings.json and feed link brought up to date, a repaint request
     if lookChanged(dialogResult.look): applyLook(dialogResult.look)
     if dialogResult.feedsChanged:
       database.applyFeedRows(dialogResult.feeds)
@@ -57,6 +66,9 @@ proc onSettingsOk*(dialogResult: SettingsResult) =
     invalidate()
 
 proc openSettings*() =
+  ## Opens the settings window with the current settings.
+  ## Input:  none (the shared state)
+  ## Output: the window; onSettingsOk gets its result
   var look = defaultLook()
   look.fonts[colReading] = ColumnFont(font: fontName, size: fontPt)
   look.readView = $defaultView

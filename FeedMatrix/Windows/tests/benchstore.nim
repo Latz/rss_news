@@ -7,6 +7,8 @@ import store/store, fulltext
 
 proc openBenchStore*(dir: string, feedCount: int, title: string): PDb =
   ## A new store in `dir` with 20 stories per feed; `title`: $1 = story number, $2 = feed number.
+  ## Input:  dir: the folder, made if missing; feedCount: feeds; title: as above
+  ## Output: the open store
   createDir(dir)
   result = openStore(dir / "feedmatrix.db")
   result.exec("BEGIN")

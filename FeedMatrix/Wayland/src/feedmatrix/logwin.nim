@@ -29,16 +29,29 @@ inheritQObject(LogWindow, QWidget):
   slot_defer on_poll(): linkRequestLog(lastLine)
   slot_defer on_filter(): showLines(this)
   override closeEvent(e: ptr QCloseEvent):
+    # The window closes: stops asking for new lines.
+    # Input:  e: the event
+    # Output: openWindow = nil
     this.logPoll.stop()
     openWindow = nil
     this.deleteLater()
 
-template logWindow(): ptr LogWindow = cast[ptr LogWindow](openWindow)
+template logWindow(): ptr LogWindow =
+  ## The open log window.
+  ## Input:  none (openWindow)
+  ## Output: the window, nil = closed
+  cast[ptr LogWindow](openWindow)
 
 proc useFixedFont(widget: pointer) {.importcpp: "((QWidget*)#)->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont))",
                                      header: "<QFontDatabase>".}
+  ## Gives a widget the desktop's monospace font.
+  ## Input:  widget: the widget (QWidget*)
+  ## Output: none
 
 proc showLines(this: ptr LogWindow) =
+  ## Shows the kept lines that hold the text of the filter box, scrolled to the end.
+  ## Input:  this: the log window
+  ## Output: the window's text
   let needle = ($this.logBox.text()).toLowerAscii()
   var lines: seq[string]
   for line in kept:
@@ -49,6 +62,8 @@ proc showLines(this: ptr LogWindow) =
 
 proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
   ## New lines from the daemon that `wanted` accepts (an error replaces the title, the text stays).
+  ## Input:  reply: the daemon's answer; wanted: says whether a line is kept
+  ## Output: kept, lastLine, the window's text and title; nothing while it is closed
   if logWindow == nil: return
   logWindow.setWindowTitle(Q(if reply.error.len > 0: "Fetch log - " & reply.error else: "Fetch log"))
   if reply.error.len > 0: return
@@ -63,6 +78,9 @@ proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
   showLines(logWindow)
 
 proc openLogWindow*() =
+  ## Opens the log window, or brings the open one to the front.
+  ## Input:  none
+  ## Output: the window, its poll timer started, the first lines asked from the daemon
   if logWindow != nil:
     logWindow.raise()
     logWindow.activateWindow()

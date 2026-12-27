@@ -11,12 +11,16 @@ useDomain "feedmatrix"
 
 proc searchNamed(name: string): int =
   ## Index into savedSearches (case ignored), -1 = none.
+  ## Input:  name: the search's name
+  ## Output: the index, -1 = none
   result = -1
   for index, search in savedSearches:
     if cmpIgnoreCase(search.name, name) == 0: return index
 
 proc saveSearch*(words, name: string) =
   ## Saves the search and selects its row; a search of that name gets the new words. Ends the search typed.
+  ## Input:  words: what is searched; name: its name in SOURCES
+  ## Output: savedSearches and settings.json, its row selected, statusMessage; without words nothing is saved
   query = ""
   if words.len == 0:
     statusMessage = tr("type the words before the >:  /words > name")
@@ -44,6 +48,9 @@ proc saveSearch*(words, name: string) =
   jumps.note(shownSource)
 
 proc renameSearch*(id: int64, name: string) =
+  ## Gives a saved search another name.
+  ## Input:  id: the search's id; name: the new name
+  ## Output: savedSearches and settings.json, statusMessage; nothing when another search has that name
   let taken = searchNamed(name)
   if taken >= 0 and savedSearches[taken].id != id:
     statusMessage = tr("there is already a search named $1", [name])

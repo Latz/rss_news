@@ -8,6 +8,8 @@ import nameposition
 
 proc matches*(line: string, titles: openArray[string], folders: openArray[string] = []): seq[string] =
   ## The names the typed one may be: those starting with it first, then those holding it (case ignored, each once).
+  ## Input:  line: what is typed after `:`; titles: feed titles; folders: folder names
+  ## Output: the names in the order to offer them, empty = none
   let (at, names) = completing(line, titles, folders)
   if at < 0: return
   let part = line[at .. ^1].toLowerAscii
@@ -22,6 +24,8 @@ proc matches*(line: string, titles: openArray[string], folders: openArray[string
 proc choices*(line: string, titles: openArray[string], folders: openArray[string] = []): tuple[at: int, names: seq[string]] =
   ## The feed / folder names Tab offers in the picker: one typed whole first, then those `matches` gives.
   ## Nothing while the command's name is still typed. `at`: where the typed name starts in `line`.
+  ## Input:  line: what is typed after `:`; titles: feed titles; folders: folder names
+  ## Output: at: index into `line`, -1 = nothing to choose; names: the names to offer
   let (at, names) = completing(line, titles, folders)
   if at < 0 or line.strip(trailing = false, chars = Whitespace + {':'}).find(' ') < 0: return (-1, @[])
   result.at = at
@@ -32,6 +36,8 @@ proc choices*(line: string, titles: openArray[string], folders: openArray[string
 
 proc suggestion*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
   ## The rest of the first name that starts with the typed one, shown after it; "" if none.
+  ## Input:  line: what is typed after `:`; titles: feed titles; folders: folder names
+  ## Output: the text to show behind the typed one, "" = none
   let found = matches(line, titles, folders)
   if found.len == 0: return
   let at = completing(line, titles, folders).at
@@ -43,6 +49,8 @@ proc suggestion*(line: string, titles: openArray[string], folders: openArray[str
 proc complete*(line: string, titles: openArray[string], folders: openArray[string] = []): string =
   ## Tab: the one name that fits takes the typed one's place; of several feed / folder names, the start they share
   ## (as a shell does); a command's name only once a single one fits.
+  ## Input:  line: what is typed after `:`; titles: feed titles; folders: folder names
+  ## Output: the completed line; `line` itself when nothing can be added
   result = line
   let found = matches(line, titles, folders)
   if found.len == 0: return

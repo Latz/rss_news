@@ -11,6 +11,8 @@ import ../commands/commands
 
 proc collectEvents() =
   ## What the background threads delivered since the last frame: daemon events, fetch progress, full texts.
+  ## Input:  none (the queues of the background threads)
+  ## Output: the shared state brought up to date; a refresh started when it is due
   collectLink()
   if refreshing: collectRefresh()
   elif linkBuiltinActive() and epochTime() - lastRefresh > AutoRefreshSec: startRefreshNow(manual = false)
@@ -21,10 +23,16 @@ proc collectEvents() =
   syncRead()
 
 proc appRender*() =
+  ## One frame: takes over what the background threads delivered, then draws the window.
+  ## Input:  none (the shared state)
+  ## Output: the window's content
   collectEvents()
   render()
 
 proc appTimer*(timerId: int) =
+  ## A window timer fired: does its work (icon frame, changed files, daemon, message, search, clock).
+  ## Input:  timerId: one of the ...Timer constants
+  ## Output: changes of the shared state, one-shot timers stopped, a repaint request (none for the icon)
   if timerId == IconTimer:
     if refreshing or epochTime() < iconTurnUntil: nextIconFrame()
     else:

@@ -16,6 +16,8 @@ type Folders = object
 
 proc ensure(db: PDb, folders: var Folders, path: seq[string]): int64 =
   ## The folder at `path`, created on the way; it and its parents are kept.
+  ## Input:  db: the store; folders: the folders found so far; path: names from the top down
+  ## Output: the folder's id, 0 for an empty path; `folders` with it
   let key = path.join("\x1F")
   if key in folders.ids: return folders.ids[key]
   for i in 0 ..< path.len:
@@ -25,6 +27,9 @@ proc ensure(db: PDb, folders: var Folders, path: seq[string]): int64 =
 
 proc updateFeed(db: PDb, want: Want, have: FeedInfo, folder: int64, setFolder, setTitle: PStmt): bool =
   ## Gives the known feed `have` what the file says; true if anything differed.
+  ## Input:  db: the store; want: the file's entry; have: the feed as stored; folder: id of the wanted folder; setFolder,
+  ##         setTitle: prepared statements
+  ## Output: true as above, the feed changed in the store
   if folder != have.folderId:
     setFolder.reset(); setFolder.bindInt(1, have.id); setFolder.bindInt(2, folder); discard setFolder.step()
     result = true
@@ -40,6 +45,8 @@ proc updateFeed(db: PDb, want: Want, have: FeedInfo, folder: int64, setFolder, s
 
 proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: var Folders, res: var ApplyResult) =
   ## New feeds are added; known ones get the file's folder, title and picture setting.
+  ## Input:  db: the store; wanted: the file's entries; existing: the feeds stored; folders: the folders found so far
+  ## Output: the feeds in the store; `folders`, and `res` with the counts added and changed
   var known: Table[string, FeedInfo]
   for f in existing: known[f.url] = f
   let setFolder = db.prepare("UPDATE feed SET folder_id = nullif(?2, 0) WHERE id = ?1")
@@ -57,6 +64,8 @@ proc addOrUpdate(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: v
 
 proc removeUnwanted(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders: Folders, res: var ApplyResult) =
   ## Feeds the file does not name go with their stories, folders it does not name go too.
+  ## Input:  db: the store; wanted: the file's entries; existing: the feeds stored before; folders: the folders to keep
+  ## Output: the store without them, `res` with the count removed
   var wantedUrls = initHashSet[string]()
   for want in wanted: wantedUrls.incl want.url
   for f in existing:
@@ -69,6 +78,8 @@ proc removeUnwanted(db: PDb, wanted: seq[Want], existing: seq[FeedInfo], folders
 proc applyFeedsJson*(db: PDb, text: string): ApplyResult =
   ## Makes the store match `text`, in one transaction. Nothing changes (ok = false) when the text is not JSON of the
   ## shape above, or holds no usable feed while the store has some (a half-saved or emptied file must not wipe it).
+  ## Input:  db: the store; text: the file's text
+  ## Output: what was changed, or ok = false and the error
   var root: JsonNode
   try: root = parseJson(text)
   except CatchableError as e: return ApplyResult(error: "not valid JSON (" & e.msg.splitLines()[0] & ")")

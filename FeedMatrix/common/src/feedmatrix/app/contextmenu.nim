@@ -18,6 +18,8 @@ useDomain "feedmatrix"
 
 proc appMenuPoint*(): tuple[x, y: float32, ok: bool] =
   ## The menu key / Shift-F10: a point on the selected SOURCES row (window coordinates) when it is a feed in view.
+  ## Input:  none (focus, selection and layout of the shared state)
+  ## Output: x, y: where the menu opens; ok = false: no feed is selected in view
   let visibleRow = selectedNavIndex - firstVisibleNavIndex
   if focus == pSources and layoutNavWidth > 0 and selectedNavIndex in 0 ..< nav.len and nav[selectedNavIndex].kind == nkFeed and
      visibleRow in 0 ..< layoutNavRows:
@@ -25,6 +27,8 @@ proc appMenuPoint*(): tuple[x, y: float32, ok: bool] =
 
 proc appRightClick*(mouseX, mouseY: float32) =
   ## A feed name in SOURCES: select it and open its menu beside the mouse.
+  ## Input:  mouse position
+  ## Output: the feed selected and `picker` / `pickerMenu` filled with its menu, a repaint request; nothing beside a feed's row
   if showHelp or picker.len > 0 or undoOpen: return
   if mouseX >= layoutNavWidth: return
   let navIndex = firstVisibleNavIndex + int((mouseY - layoutTopY - rh) / rh)

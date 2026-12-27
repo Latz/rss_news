@@ -16,6 +16,8 @@ type
 
 proc originOf*(url: string): string =
   ## "https://host/" of an http(s) address, "" for anything else.
+  ## Input:  url: the address
+  ## Output: scheme and host with a trailing slash, or ""
   let scheme = url.find("://")
   if scheme <= 0 or not url.toLowerAscii().startsWith("http"): return ""
   var hostEnd = url.find({'/', '?', '#'}, scheme + 3)
@@ -25,6 +27,8 @@ proc originOf*(url: string): string =
 
 proc feedStats*(db: PDb, feedId, now: int64): FeedStats =
   ## Numbers about one feed's stored stories; a story counts for the last N days by its `published` time.
+  ## Input:  db: the store; feedId: the feed's id; now: unix time
+  ## Output: the numbers, all empty for an unknown feed
   let st = db.prepare("""SELECT f.url, f.error, f.last_fetch, count(s.id), coalesce(sum(s.read = 0), 0), coalesce(sum(s.read), 0),
     coalesce(sum(s.starred), 0), coalesce(min(nullif(s.published, 0)), 0), coalesce(max(s.published), 0),
     coalesce(sum(s.published >= ?2 - 7 * 86400), 0), coalesce(sum(s.published >= ?2 - 30 * 86400), 0), f.fetched_by
@@ -43,6 +47,8 @@ proc feedStats*(db: PDb, feedId, now: int64): FeedStats =
 
 proc staleFeeds*(db: PDb, before: int64): seq[tuple[id: int64, title, url: string, newest: int64]] =
   ## The feeds whose newest stored story was published before `before` (unix time), or that have none; the stalest first.
+  ## Input:  db: the store; before: as above
+  ## Output: the feeds; newest = 0: the feed has no story
   let st = db.prepare("SELECT f.id, f.title, f.url, coalesce(max(s.published), 0) AS newest FROM feed f " &
                       "LEFT JOIN story s ON s.feed_id = f.id GROUP BY f.id HAVING newest < ?1 ORDER BY newest, f.title")
   defer: finalize(st)

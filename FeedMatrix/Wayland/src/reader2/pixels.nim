@@ -17,10 +17,18 @@ type Pixels* = object
 
 proc glueDecode(bytes: pointer, len, maxWidth: cint, w, h: ptr cint, hash: ptr culonglong): ptr UncheckedArray[byte] {.
   importcpp: "rg::decodeImage(@)", header: glue.}
+  ## Decodes an image file.
+  ## Input:  bytes, len: the file's bytes; maxWidth: largest width wanted
+  ## Output: premultiplied BGRA, freed with glueFreePixels, nil = no readable image; w, h, hash: size and average hash
 proc glueFreePixels(pixels: ptr UncheckedArray[byte]) {.importcpp: "rg::freePixels(@)", header: glue.}
+  ## Frees what glueDecode returned.
+  ## Input:  pixels: the pixels
+  ## Output: none
 
 proc decodeImage*(bytes: string, maxWidth: int): Pixels {.gcsafe.} =
   ## Decodes an image file's bytes, scaled down to at most `maxWidth`. Any thread.
+  ## Input:  bytes: the file's bytes; maxWidth: as above
+  ## Output: the picture, `data` = "" when it cannot be read
   if bytes.len == 0: return
   var w, h: cint
   var hash: culonglong

@@ -12,6 +12,9 @@ import queries/queries, benchstore, procusage
 
 var last = privateMb()
 proc step(label: string) =
+  ## Prints the memory in use and how much was added since the last step.
+  ## Input:  label: what was done
+  ## Output: one line on the console, `last`
   let now = privateMb()
   echo label.alignLeft(40), formatFloat(now, ffDecimal, 1), " MB  (+", formatFloat(now - last, ffDecimal, 1), ")"
   last = now

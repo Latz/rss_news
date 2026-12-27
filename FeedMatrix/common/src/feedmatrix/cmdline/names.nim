@@ -16,6 +16,8 @@ const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS", "SEAR
 
 proc categoryNames*(): array[Categories.len, string] =
   ## Categories as SOURCES shows them, in the program's language.
+  ## Input:  none (the language set)
+  ## Output: the names in the order of Categories
   [tr("ALL"), tr("STARRED"), tr("READ LATER"), tr("FEATURED"), tr("ERRORS"), tr("SEARCH")]
 
 const
@@ -26,6 +28,8 @@ const
 
 proc settingValues*(name: string): seq[string] =
   ## What Tab offers after :settings <name>; none for numbers and fonts.
+  ## Input:  name: the setting's name in small letters
+  ## Output: the values, empty = none to offer
   if name in SwitchKeys: return @SwitchValues
   case name
   of "blindsearch": @BlindSearches

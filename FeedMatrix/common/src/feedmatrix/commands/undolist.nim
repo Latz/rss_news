@@ -10,20 +10,32 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc openUndo*() =
+  ## Ctrl-z: opens the list of the last changes.
+  ## Input:  none (undoLog)
+  ## Output: undoOpen with the newest chosen, or statusMessage when the list is empty
   if undoLog.len == 0:
     statusMessage = tr("nothing to undo")
     return
   undoOpen = true
   undoSel = 0                          # the list shows the newest change first
 
-proc undoMove*(delta: int) = undoSel = clamp(undoSel + delta, 0, undoLog.high)
+proc undoMove*(delta: int) =
+  ## Moves the choice in the undo list.
+  ## Input:  delta: rows, negative = up
+  ## Output: undoSel, kept inside the list
+  undoSel = clamp(undoSel + delta, 0, undoLog.high)
 
 proc undoClose*() =
+  ## Closes the undo list.
+  ## Input:  none
+  ## Output: undoOpen, undoSel
   undoOpen = false
   undoSel = 0
 
 proc undoChoose*() =
   ## Takes back the chosen change only; the newer ones stay.
+  ## Input:  none (undoLog, undoSel)
+  ## Output: the change taken back in the store, the lists and files brought up to date, statusMessage
   let index = undoLog.high - undoSel
   if index notin 0 ..< undoLog.len: return
   let entry = undoLog[index]

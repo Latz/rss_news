@@ -10,6 +10,9 @@ type StoryValues* = object
   published*: int64   ## unix seconds
 
 proc storyValues*(src: FeedItem, feedUrl: string, now: Time): StoryValues =
+  ## What the store keeps of a feed item.
+  ## Input:  src: the item; feedUrl: the feed's address; now: time for an item without a date
+  ## Output: the values of the story's row
   var item = src
   item.feedUrl = feedUrl                 # the key is namespaced by feed
   # shortcut: undated items count as "now"; they never age before they are read, when ordering matters upgrade to a first_seen column

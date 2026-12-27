@@ -25,11 +25,17 @@ var
   lastLine: int64     # number of the newest log line received (the next request asks for the ones after it)
 
 proc boxText(): string =
+  ## The text of the filter box.
+  ## Input:  none (boxEdit)
+  ## Output: the text, at most 255 characters
   var buffer: array[256, WCHAR]
   discard GetWindowTextW(boxEdit, addr buffer[0], 256)
   $(addr buffer[0])
 
 proc show() =
+  ## Shows the kept lines that hold the text of the filter box, scrolled to the end.
+  ## Input:  none (kept)
+  ## Output: the window's text
   let needle = boxText().toLowerAscii()
   var text = ""
   for line in kept:
@@ -39,6 +45,8 @@ proc show() =
 
 proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
   ## New lines from the daemon that `wanted` accepts (an error replaces the title, the text stays).
+  ## Input:  reply: the daemon's answer; wanted: says whether a line is kept
+  ## Output: kept, lastLine, the window's text and title; nothing while it is closed
   if logWnd == 0: return
   discard SetWindowTextW(logWnd, newWideCString(if reply.error.len > 0: tr("Fetch log - $1", [reply.error]) else: tr("Fetch log")))
   if reply.error.len > 0: return
@@ -53,6 +61,9 @@ proc logAdd*(reply: LogReply, wanted: proc (line: string): bool) =
   show()
 
 proc logProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM): LRESULT {.stdcall.} =
+  ## The window procedure of the log window.
+  ## Input:  windowHandle, message, wParam, lParam: as Windows sent them
+  ## Output: the message's result
   case message
   of WM_SIZE:
     discard MoveWindow(boxEdit, 0, 0, int32(LOWORD(lParam)), BoxHeight, TRUE)
@@ -79,6 +90,8 @@ proc logProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
 proc logDialogMessage*(msg: var MSG): bool =
   ## Keys of the open log window: Tab / Shift-Tab switch between the filter box and the log (the multi-line edit
   ## would keep Tab, IsDialogMessage does not help there), Esc closes the window.
+  ## Input:  msg: the message from the message loop
+  ## Output: true: it is done and must not be dispatched
   if logWnd == 0 or msg.message != WM_KEYDOWN or (msg.hwnd != boxEdit and msg.hwnd != logEdit): return false
   case msg.wParam.int
   of VK_TAB.int: discard SetFocus(if msg.hwnd == boxEdit: logEdit else: boxEdit)
@@ -87,6 +100,9 @@ proc logDialogMessage*(msg: var MSG): bool =
   true
 
 proc openLogWindow*() =
+  ## Opens the log window, or brings the open one to the front.
+  ## Input:  none
+  ## Output: the window, its poll timer started, the first lines asked from the daemon
   if logWnd != 0:
     discard SetForegroundWindow(logWnd)
     return

@@ -12,6 +12,9 @@ import ../commands/commands
 from ../prefs/theme import AutoTheme
 
 proc appInit*(openedDatabase: PDb, dir, feedState: string) =
+  ## The program starts: takes the store, loads settings and feeds.json and builds the first lists.
+  ## Input:  openedDatabase: the store; dir: the data folder; feedState: path of the fetcher's state file
+  ## Output: the shared state ready for the first frame; feeds.json written if it was missing
   database = openedDatabase
   workDir = dir
   stateFile = feedState
@@ -27,15 +30,23 @@ proc appInit*(openedDatabase: PDb, dir, feedState: string) =
   focus = pSources   # the arrows move the restored feed at once; j/k still go to the headlines
 
 proc appFont*(dpi: float32): (string, float32) =
+  ## The font the window has to create.
+  ## Input:  dpi: the screen's scale factor, 1 = 96 dpi
+  ## Output: font name and size in points times the scale; dpiScale set
   dpiScale = dpi
   (fontName, float32(fontPt) * dpiScale)
 
 proc appSetDpi*(scale: float32) =
+  ## The window moved to a screen with another scale.
+  ## Input:  scale: the new scale factor, 1 = 96 dpi
+  ## Output: dpiScale and the font set anew
   dpiScale = scale
   applyFont()
 
 proc appShown*() =
   ## The window is visible: clock timer and the feed link. Its first event starts the own fetching when no daemon runs.
+  ## Input:  none (data folder and daemon settings of the shared state)
+  ## Output: timer, file watch and feed link started
   setTimer(ClockTimer, 30_000)
   watchFiles(workDir, @["settings.json", "feeds.json"])
   startLink(linkConfig())
@@ -43,18 +54,27 @@ proc appShown*() =
 
 proc appFilesChanged*() =
   ## One of the watched files changed (WM_FILECHANGED); an editor writes in several steps, so wait a moment.
+  ## Input:  none
+  ## Output: FileTimer set; appTimer reads the files when it fires
   setTimer(FileTimer, FileSettleMs)
 
 proc appSystemThemeChanged*() =
   ## The desktop switched light / dark or its accent colour: theme "auto" follows.
+  ## Input:  none (themeName)
+  ## Output: the colours set anew, only with theme "auto"
   if themeName == AutoTheme: setTheme(AutoTheme)
 
 proc appImport*(path: string) =
   ## `--import-opml <file>` handed over by a second start (Linux: the running instance does the import).
+  ## Input:  path: the OPML file
+  ## Output: the feeds imported (importCmd), a repaint request
   importCmd(@[path])
   invalidate()
 
 proc appShutdown*() =
+  ## The window closes: credits the reading time, saves the last source and stops the link thread.
+  ## Input:  none (the shared state)
+  ## Output: settings.json written, the clock timer and the thread ended
   killTimer(ClockTimer)
   creditDwell()
   if selectedNavIndex < nav.len:

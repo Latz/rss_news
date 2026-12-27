@@ -124,6 +124,9 @@ suite "an existing database":
     let db = openStore(path)
     defer: close(db)
     proc plan(sql: string): string =
+      ## How SQLite would run a statement.
+      ## Input:  sql: the statement
+      ## Output: the lines of the query plan
       let st = db.prepare("EXPLAIN QUERY PLAN " & sql)
       defer: finalize(st)
       while st.step(): result.add st.colText(3) & "\n"
@@ -154,6 +157,9 @@ suite "an existing database":
     defer: close(db)
     let feed = db.addFeed("https://pictures.example/rss", "P")
     proc shown(): bool =
+      ## The feed's pictures are switched on.
+      ## Input:  none (db, feed)
+      ## Output: true: they are
       for f in db.feedInfos():
         if f.id == feed: return f.images
     check not shown()

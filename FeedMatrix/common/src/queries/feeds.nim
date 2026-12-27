@@ -25,9 +25,16 @@ type
 
 const RankHalfLife = 14 * 86400.0
 
-proc decayed(rank: float, at, now: int64): float = rank * pow(0.5, max(0.0, float(now - at)) / RankHalfLife)
+proc decayed(rank: float, at, now: int64): float =
+  ## A feed's rank after some time: half of it is left after RankHalfLife.
+  ## Input:  rank: the stored value; at: when it was stored; now: both unix time
+  ## Output: the value at `now`
+  rank * pow(0.5, max(0.0, float(now - at)) / RankHalfLife)
 
 proc feedInfos*(db: PDb, now = 0'i64): seq[FeedInfo] =
+  ## All feeds by title, with their unread counts.
+  ## Input:  db: the store; now: unix time, for `rank` and `recent`
+  ## Output: the feeds; one without a title has its address as the title
   let st = db.prepare("""SELECT f.id, CASE WHEN f.title = '' THEN f.url ELSE f.title END, f.url, f.error,
     (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.read = 0), coalesce(f.folder_id, 0), f.rank, f.rank_at, f.images, f.view,
     (SELECT count(*) FROM story s WHERE s.feed_id = f.id AND s.published >= ?1 - 30 * 86400)
@@ -41,18 +48,24 @@ proc feedInfos*(db: PDb, now = 0'i64): seq[FeedInfo] =
 
 proc setFeedView*(db: PDb, feedId: int64, view: ReadView) =
   ## What the reading pane shows of the feed's stories.
+  ## Input:  db: the store; feedId: the feed's id; view: the view, rvDefault = the setting's
+  ## Output: the feed's row in the store
   let st = db.prepare("UPDATE feed SET view = ?2 WHERE id = ?1")
   defer: finalize(st)
   st.bindInt(1, feedId); st.bindInt(2, int64(ord(view))); discard st.step()
 
 proc setFeedImages*(db: PDb, feedId: int64, on: bool) =
   ## Whether the reading pane shows the feed's pictures.
+  ## Input:  db: the store; feedId: the feed's id; on: true = show them
+  ## Output: the feed's row in the store
   let st = db.prepare("UPDATE feed SET images = ?2 WHERE id = ?1")
   defer: finalize(st)
   st.bindInt(1, feedId); st.bindInt(2, int64(ord(on))); discard st.step()
 
 proc bumpRank*(db: PDb, feedId, now: int64, by = 1.0) =
   ## One more use of the feed (a click, or a headline looked at for a while); older uses count half after 14 days.
+  ## Input:  db: the store; feedId: the feed's id; now: unix time; by: how much a use counts
+  ## Output: the feed's rank in the store; nothing for an unknown feed
   let get = db.prepare("SELECT rank, rank_at FROM feed WHERE id = ?1")
   defer: finalize(get)
   get.bindInt(1, feedId)
@@ -66,6 +79,8 @@ proc setFeedErrors*(db: PDb, errors: openArray[tuple[url, error: string, lastFet
   ## The fetch errors a feed daemon reported, by url ("" = fine), with the time of its last try (unix, 0 = unknown:
   ## last_fetch stays), so the time and the outcome come from the same fetcher; feeds not in the database are skipped.
   ## True when a feed's error or time changed (the SOURCES rows need a reload then).
+  ## Input:  db: the store; errors: address, error and time per feed
+  ## Output: true as above, the feeds' rows in the store
   var current = initTable[string, tuple[error: string, lastFetch: int64]]()
   let read = db.prepare("SELECT url, error, last_fetch FROM feed")
   while read.step(): current[read.colText(0)] = (read.colText(1), read.colInt(2))

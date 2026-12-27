@@ -8,6 +8,9 @@ from std/unicode import runeAt
 import win
 
 proc keyOf*(code: int): Key =
+  ## The key of a key event as the application knows it.
+  ## Input:  code: Qt's key code
+  ## Output: the key, kNone = not used
   case code
   of 0x01000015: kDown
   of 0x01000013: kUp
@@ -34,6 +37,8 @@ proc keyOf*(code: int): Key =
 proc typedChar*(code: int, text: string, ctrl: bool): int =
   ## What Windows' WM_CHAR would carry for this key (-1: none): control codes for Ctrl+letter, Backspace 8,
   ## Tab 9, Enter 13, Esc 27, else the first character typed (its code point).
+  ## Input:  code: Qt's key code; text: the text the key types; ctrl: Ctrl is down
+  ## Output: the character code, -1 = none
   if ctrl:
     if code in 'A'.ord .. 'Z'.ord: return code - 'A'.ord + 1
     if text.len == 1 and text[0].ord < 32: return text[0].ord

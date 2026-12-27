@@ -7,10 +7,16 @@ import win
 import ../state/state, ../model/model, ../input/input, ../undo/undo
 import ../commands/commands
 
-proc appKey*(key: Key, letter: char): bool = onKeyDown(key, letter)
+proc appKey*(key: Key, letter: char): bool =
+  ## A special key was pressed; onKeyDown does the work.
+  ## Input:  key: the key; letter: the letter typed with Ctrl or Alt
+  ## Output: true: the key was used, the window must not handle it again
+  onKeyDown(key, letter)
 
 proc pickerChar(typedChar: int) =
   ## The arrows come through onKeyDown, Enter and Esc too except for a name choice (pickerFill).
+  ## Input:  typedChar: character code
+  ## Output: the choice moved, taken or closed; a repaint request
   case chr(typedChar)
   of '\r': (if pickerFill.len > 0: pickerChoose())
   of '\e': (if pickerFill.len > 0: pickerClose())
@@ -22,6 +28,8 @@ proc pickerChar(typedChar: int) =
 
 proc undoChar(typedChar: int) =
   ## Enter, Esc and the arrows come through onKeyDown.
+  ## Input:  typedChar: character code
+  ## Output: the choice in the undo list moved or the list closed; a repaint request
   case chr(typedChar)
   of 'j': undoMove(1)
   of 'k': undoMove(-1)
@@ -31,6 +39,8 @@ proc undoChar(typedChar: int) =
 
 proc appChar*(typedChar: int) =
   ## A typed character (Esc = 27, Enter = 13, Backspace = 8 included).
+  ## Input:  typedChar: character code
+  ## Output: passed on to help, choice list, undo list, input line, delete question or normal mode, whichever is active
   if showHelp:
     if typedChar in [27, ord('q'), ord('?')]:
       showHelp = false
@@ -54,6 +64,8 @@ proc appChar*(typedChar: int) =
 
 proc appFocusPane*(pane: int) =
   ## Alt+1/2/3: SOURCES, STORIES, READ (READ only while it is shown).
+  ## Input:  pane: 1, 2 or 3; other values are clamped
+  ## Output: focus, a repaint request; nothing while a window or the input line is open
   if showHelp or picker.len > 0 or undoOpen or mode != mNormal: return
   setFocus(Pane(clamp(pane - 1, 0, ord(maxPane()))))
   invalidate()

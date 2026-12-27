@@ -13,6 +13,8 @@ useDomain "feedmatrix"
 
 proc menuBox*(width, height: float32): tuple[x, y, w, h: float32, cols: int] =
   ## A feed's right-click menu or the question before deleting: right of the mouse or in the middle, as wide as its longest line, kept inside the window.
+  ## Input:  width, height: the window's size
+  ## Output: x, y, w, h: the box; cols: characters that fit in a line
   result.cols = max(pickerSite.runeLen, pickerNote.runeLen)
   for entry in picker: result.cols = max(result.cols, entry.title.runeLen)
   result.cols = min(result.cols + 2, max(4, int(width / cw) - 1))
@@ -23,12 +25,18 @@ proc menuBox*(width, height: float32): tuple[x, y, w, h: float32, cols: int] =
   result.y = max(2'f32, min(pickerMenuY, height - result.h - 2))
 
 proc pickerTitle(): string =
+  ## The picker's heading, by what it is open for.
+  ## Input:  none (the picker... variables)
+  ## Output: the text
   if pickerMenu.len > 0: pickerSite
   elif pickerFill.len > 0 or pickerDel: tr("WHICH ONE: $1", [pickerSite])
   elif pickerGo: tr("STALE: $1", [pickerSite])
   else: tr("FEEDS ON $1", [pickerSite])
 
 proc pickerHint(): string =
+  ## The picker's key hint, by what it is open for.
+  ## Input:  none (the picker... variables)
+  ## Output: the text
   if pickerFill.len > 0: tr("j/k choose   Enter or click take   Esc back")
   elif pickerGo: tr("j/k choose   Enter or click go there   Esc cancel")
   elif pickerDel: tr("j/k choose   Enter or click delete (asks first)   Esc cancel")
@@ -37,6 +45,8 @@ proc pickerHint(): string =
 proc drawPicker*(width, height: float32) =
   ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
   ## Also the name choice of Tab, :stale, :del (feed title, folder, address) and a feed's right-click menu.
+  ## Input:  width, height: the window's size
+  ## Output: the box drawn; pickerX, pickerY, pickerWidth, pickerTop and pickerRows for the mouse
   var cols = clamp(int(width / cw) - 4, 20, 110)
   let rows = min(picker.len, max(1, int(height / rh) - 6))
   let top = clamp(pickerSel - rows div 2, 0, max(0, picker.len - rows))
@@ -74,6 +84,8 @@ proc drawPicker*(width, height: float32) =
 
 proc drawUndo*(width, height: float32) =
   ## Ctrl-z: the last changes, newest first; Enter takes the chosen one back (only that one).
+  ## Input:  width, height: the window's size
+  ## Output: the box drawn
   let cols = clamp(int(width / cw) - 4, 20, 100)
   let rows = min(undoLog.len, max(1, int(height / rh) - 6))
   let top = clamp(undoSel - rows div 2, 0, max(0, undoLog.len - rows))

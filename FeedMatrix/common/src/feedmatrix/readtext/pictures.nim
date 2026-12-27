@@ -25,19 +25,29 @@ var
 
 proc feedPictures*(feedId: int64): bool =
   ## The feed's own setting (kept while :images all is on).
+  ## Input:  feedId: the feed's id
+  ## Output: true: its pictures are switched on; false also for an unknown feed
   for feed in feedList:
     if feed.id == feedId: return feed.images
 
 proc picturesOn*(feedId: int64): bool =
   ## Switched on for all feeds, or for this one.
+  ## Input:  feedId: the feed's id
+  ## Output: true: READ shows the feed's pictures
   if imagesAll: return true
   for feed in feedList:
     if feed.id == feedId: return feed.images
 
-proc setPictureCache*(dir: string) = setImageCache(dir)
+proc setPictureCache*(dir: string) =
+  ## Sets the folder the loader keeps its pictures in.
+  ## Input:  dir: the folder
+  ## Output: the loader's setting
+  setImageCache(dir)
 
 proc requestPicture*(url: string, priority: int) =
   ## Asks the loader for `url` (again: it moves up in the queue); a decoded or failed one is not asked for.
+  ## Input:  url: the picture's address, "" is ignored; priority: smaller = sooner
+  ## Output: the request queued, wantedPictures
   if url.len == 0: return
   wantedPictures.incl url
   if url in decoded or url in failedPictures: return
@@ -45,6 +55,9 @@ proc requestPicture*(url: string, priority: int) =
   askedPictures.incl url
 
 proc forget(url: string) =
+  ## Frees a picture; it can be asked for again.
+  ## Input:  url: the picture's address
+  ## Output: decoded, askedPictures and bitmaps without it
   decoded.del url
   askedPictures.excl url
   if url in bitmaps:
@@ -54,6 +67,8 @@ proc forget(url: string) =
 proc beginPictures*() =
   ## The selection changed: what the last one asked for stays (the new story was prefetched with it), the rest goes;
   ## the requests that follow make the new set.
+  ## Input:  none (wantedPictures)
+  ## Output: the pictures no longer wanted freed, wantedPictures empty
   var drop: seq[string]
   for url in decoded.keys:
     if url notin wantedPictures: drop.add url
@@ -62,6 +77,8 @@ proc beginPictures*() =
 
 proc collectPictures*() =
   ## What the loader finished since the last frame.
+  ## Input:  none (pollImages)
+  ## Output: decoded, failedPictures; a repaint request when more are waiting
   let (loaded, more) = pollImages(PollPerFrame)
   for done in loaded:
     if done.failed or done.full.width < MinPictureSide or done.full.height < MinPictureSide: failedPictures.incl done.url
@@ -71,6 +88,8 @@ proc collectPictures*() =
 
 proc dropBitmaps() =
   ## A new render target: the old bitmaps cannot be drawn on it.
+  ## Input:  none (bitmaps, decoded)
+  ## Output: bitmaps empty, bitmapGeneration; the uploaded pictures asked for again
   for bitmap in bitmaps.values: releaseBitmap(bitmap)
   bitmaps.clear()
   bitmapGeneration = gfxGeneration()
@@ -82,6 +101,8 @@ proc dropBitmaps() =
 
 proc bitmapFor*(url: string): pointer =
   ## The picture's bitmap on the current render target; nil while it is not decoded.
+  ## Input:  url: the picture's address
+  ## Output: the bitmap or nil; it belongs to this file, the caller must not free it
   if gfxGeneration() != bitmapGeneration: dropBitmaps()
   result = bitmaps.getOrDefault(url)
   if result == nil and url in decoded and decoded[url].data.len > 0:

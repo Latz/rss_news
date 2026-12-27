@@ -23,6 +23,8 @@ const  # what all dark and all light themes share; the last heat colour is the t
 
 func withColors(base: Palette, colors: string): Palette =
   ## `base` with a theme's own colours, RRGGBB in the column order given at Palettes.
+  ## Input:  base: what all dark or light themes share; colors: 15 colours, separated by spaces
+  ## Output: the theme's palette
   let own = colors.splitWhitespace()
   doAssert own.len == 15, "a theme has 15 colours: " & colors
   result = base
@@ -49,5 +51,8 @@ const Palettes* = [
 ]
 
 proc palette*(name: string): tuple[ok: bool, p: Palette] =
+  ## The colours of a theme.
+  ## Input:  name: the theme's name
+  ## Output: ok = false: no theme has this name; p: its colours
   for (candidateName, candidate) in Palettes:
     if candidateName == name: return (true, candidate)

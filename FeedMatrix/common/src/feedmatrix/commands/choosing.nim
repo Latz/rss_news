@@ -11,9 +11,16 @@ import gettext_i18n
 
 useDomain "feedmatrix"
 
-proc pickerMove*(delta: int) = pickerSel = clamp(pickerSel + delta, 0, picker.high)
+proc pickerMove*(delta: int) =
+  ## Moves the choice in the picker.
+  ## Input:  delta: rows, negative = up
+  ## Output: pickerSel, kept inside the list
+  pickerSel = clamp(pickerSel + delta, 0, picker.high)
 
 proc pickerClose*() =
+  ## Closes the picker without choosing, whatever it was open for.
+  ## Input:  none (the picker... variables)
+  ## Output: the picker... variables cleared; seekReplace too when found feeds were listed
   picker.setLen(0)
   pickerNote = ""
   pickerSel = 0
@@ -33,6 +40,8 @@ proc pickerClose*() =
 
 proc openNamePicker*(line: string): bool =
   ## Tab: the typed feed / folder name fits several, so they are offered in the picker; false if it fits one or none.
+  ## Input:  line: what is typed after `:`
+  ## Output: true: `picker` is open with the names
   let line = if parseCommand(line) == ("language", newSeq[string]()): "language " else: line   # Tab right after the whole name lists them too
   let (at, names) = choices(line, feedTitles, folderNames)
   if names.len < 2: return false
@@ -44,6 +53,10 @@ proc openNamePicker*(line: string): bool =
   true
 
 proc pickerChoose*() =
+  ## Takes the chosen entry: runs the menu's action, goes to the feed, asks about deleting it, fills in the name or adds
+  ## the found feed.
+  ## Input:  none (picker, pickerSel and what the picker is open for)
+  ## Output: the picker closed and the action done
   if pickerMenu.len > 0:
     let action = pickerMenu[pickerSel]
     pickerClose()

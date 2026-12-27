@@ -17,6 +17,8 @@ const Spinner = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", 
 
 proc hostEnd*(url: string): int =
   ## Where scheme and host of an address end ("https://example.org" of "https://example.org/a"), 0 = no scheme.
+  ## Input:  url: the address
+  ## Output: the index after the host, 0 = no scheme
   let scheme = url.find("://")
   if scheme < 0: return 0
   result = url.find('/', scheme + 3)
@@ -24,6 +26,8 @@ proc hostEnd*(url: string): int =
 
 proc linkLine(x, y: float32, room, linkNumber: int, before, after: string) =
   ## Link `linkNumber`'s address like a browser's status bar: the host lit, so it shows where the link really goes.
+  ## Input:  x, y: the line's place; room: characters that fit; linkNumber: from 1 on; before, after: text around the address
+  ## Output: the line drawn
   let url = shownLinks[linkNumber - 1]
   let shown = url.fit(max(4, room - before.runeLen - after.runeLen))
   let head = if shown.startsWith(url[0 ..< hostEnd(url)]): url[0 ..< hostEnd(url)] else: ""
@@ -35,6 +39,8 @@ proc linkLine(x, y: float32, room, linkNumber: int, before, after: string) =
 
 proc commandHints(x, y: float32) =
   ## Behind the typed command, dimmed: how it goes on and which others fit.
+  ## Input:  x, y: where the typed command ends
+  ## Output: the hints drawn, nothing when none fits
   let rest = suggestion(commandText, feedTitles, folderNames)
   let found = matches(commandText, feedTitles, folderNames)
   var others = ""
@@ -45,6 +51,8 @@ proc commandHints(x, y: float32) =
 
 proc ageStatusMessage() =
   ## A new message is shown MessageSecs, then the line is free again; the delete question stays.
+  ## Input:  none (statusMessage)
+  ## Output: statusSeen, statusAt and MessageTimer for a new message; an old one cleared
   if statusMessage != statusSeen:
     statusSeen = statusMessage
     statusAt = epochTime()
@@ -54,12 +62,17 @@ proc ageStatusMessage() =
     statusSeen = ""
 
 proc seekText(): string =
+  ## The progress of the search for feeds.
+  ## Input:  none (seekProgress, seekSite)
+  ## Output: the text with spinner and per cent
   let (done, total) = seekProgress()
   let pct = min(99, done * 100 div max(1, total))   # 100 % only once the result is in
   Spinner[int(epochTime() * 10) mod Spinner.len] & " " & tr("looking for feeds on $1  $2 %", [seekSite, $pct])
 
 proc visualText(): string =
   ## What `V` has marked: headlines or lines of READ.
+  ## Input:  none (the mark)
+  ## Output: the text with the size of the mark and its keys
   if storyMarkId != 0:
     let count = markedStories().len
     return trn("VISUAL: $1 story   j/k extend   r read   s star   x later   Esc ends", "VISUAL: $1 stories   j/k extend   r read   s star   x later   Esc ends", count, count)
@@ -68,6 +81,8 @@ proc visualText(): string =
 
 proc idleText(): (string, Color) =
   ## Nothing to report: what is under the mouse or marked, else the most used keys.
+  ## Input:  none (the hover and mark variables)
+  ## Output: the text and its colour
   if hoverText.len > 0: return (hoverText, colorText)
   if markFrom != markTo:
     let marked = markedText()
@@ -77,6 +92,8 @@ proc idleText(): (string, Color) =
 
 proc normalStatus(x, y: float32, room: int) =
   ## The status line of normal mode: the first of these that applies.
+  ## Input:  x, y: the line's place; room: characters that fit
+  ## Output: the text drawn
   let hovering = hoverLink in 1 .. shownLinks.len or hoverText.len > 0
   if seekBusy(): text(x, y, seekText().fit(room), colorWarn, true)
   elif deleting.kind != nkAll: text(x, y, statusMessage.fit(room), colorHot, true)   # the delete question stays
@@ -90,6 +107,9 @@ proc normalStatus(x, y: float32, room: int) =
     text(x, y, line.fit(room), color)
 
 proc drawStatus*(y, width: float32) =
+  ## Draws the status line: mode, then the input line or the message, and the count typed so far.
+  ## Input:  y: its top; width: the window's width
+  ## Output: the line drawn, the mode chip added to `buttons`
   fillRect(0, y, width, rh, colorBar)
   hline(0, y, width, colorLine)
   let (label, modeColor) = case mode

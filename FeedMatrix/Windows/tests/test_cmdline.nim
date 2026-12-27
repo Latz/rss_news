@@ -6,6 +6,9 @@ import unittest2
 import ../../common/src/feedmatrix/cmdline/cmdline
 
 proc typed(keys: string): seq[Action] =
+  ## Types keys in normal mode.
+  ## Input:  keys: the characters
+  ## Output: the actions they give
   var p: Pending
   for c in keys:
     let a = p.press(c)

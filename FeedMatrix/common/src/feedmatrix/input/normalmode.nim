@@ -12,6 +12,8 @@ useDomain "feedmatrix"
 
 proc storyChar(key: char, count: int): bool =
   ## The keys that act on headlines or on the text read; false: another key.
+  ## Input:  key: the character; count: the typed count, 0 = none
+  ## Output: true: the key is done
   case key
   of 'o':
     if count > 0: openLink(count) else: openSel()
@@ -29,6 +31,8 @@ proc storyChar(key: char, count: int): bool =
 
 proc listingChar(key: char): bool =
   ## The keys that change what the panes list and show; false: another key.
+  ## Input:  key: the character
+  ## Output: true: the key is done
   case key
   of 'u':
     unreadOnly = not unreadOnly
@@ -55,6 +59,8 @@ proc listingChar(key: char): bool =
 
 proc actionChar*(key: char, count = 0) =
   ## Everything of normal mode that is not a move (`count` = typed count, 0 = none).
+  ## Input:  key: the character; count: as above
+  ## Output: what the key does; unknown keys are ignored
   if key notin {'V', 'r', 's', 'x'}: storyMarkId = 0
   if storyChar(key, count) or listingChar(key): return
   case key
@@ -70,6 +76,8 @@ proc actionChar*(key: char, count = 0) =
 
 proc pressButton*(key: char) =
   ## A click on a button of mouse mode: what its key does in normal mode, or :add, :del, undo, the mode switch.
+  ## Input:  key: the button's key
+  ## Output: what the button does, a repaint request
   statusMessage = ""
   pending = Pending()
   case key
@@ -88,6 +96,9 @@ proc pressButton*(key: char) =
   invalidate()
 
 proc normalChar*(typedChar: int) =
+  ## A character typed in normal mode: collects the count, then acts on the key.
+  ## Input:  typedChar: character code, 128 and above are ignored
+  ## Output: `pending`, or what the key does; a repaint request
   if typedChar >= 128: return
   let pressed = pending.press(chr(typedChar))
   if pressed.key == '\0':

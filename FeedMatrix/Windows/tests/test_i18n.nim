@@ -11,9 +11,16 @@ import ../../common/src/feedmatrix/[prefs/language, cmdline/cmdline]
 
 useDomain "feedmatrix"
 
-proc key(entry: PoEntry): string = entry.context & "\4" & entry.singular
+proc key(entry: PoEntry): string =
+  ## What identifies a text in a .po file.
+  ## Input:  entry: the entry
+  ## Output: context and source text
+  entry.context & "\4" & entry.singular
 
 proc keys(text: string): HashSet[string] =
+  ## The texts of a .po file.
+  ## Input:  text: the file's text
+  ## Output: their keys
   for entry in parsePo(text): result.incl entry.key
 
 suite "translations":

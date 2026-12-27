@@ -12,6 +12,8 @@ type
 
 proc note*(jumps: var Jumps, source: string) =
   ## A source was worked in: it becomes the newest, what lay ahead (after Ctrl-o) is dropped.
+  ## Input:  jumps: the list; source: the source's key, "" is ignored
+  ## Output: `jumps` with the source as its newest entry, JumpMax entries at most
   if source.len == 0 or (jumps.list.len > 0 and jumps.list[jumps.at] == source): return
   if jumps.list.len > 0: jumps.list.setLen(jumps.at + 1)
   jumps.list.add source

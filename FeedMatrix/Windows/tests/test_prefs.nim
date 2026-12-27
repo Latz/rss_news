@@ -11,6 +11,9 @@ import ../../../reader2/Windows/src/reader2/settings
 let dir = getTempDir() / ("feedmatrix_prefs_" & $getCurrentProcessId())
 
 proc fresh(): string =
+  ## Empties the test folder.
+  ## Input:  none (dir)
+  ## Output: the path of a settings.json that does not exist yet
   removeDir(dir)
   createDir(dir)
   dir / "settings.json"
@@ -54,10 +57,17 @@ suite "settings.json":
 
   test "every theme keeps its text readable (WCAG contrast)":
     proc lum(c: uint32): float =
+      ## The relative luminance of a colour (WCAG).
+      ## Input:  c: 0xRRGGBB
+      ## Output: 0 = black to 1 = white
       for (shift, w) in [(16, 0.2126), (8, 0.7152), (0, 0.0722)]:
         let v = float(c shr shift and 0xff) / 255
         result += w * (if v <= 0.03928: v / 12.92 else: pow((v + 0.055) / 1.055, 2.4))
-    proc contrast(a, b: uint32): float = (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05)
+    proc contrast(a, b: uint32): float =
+      ## The contrast of two colours (WCAG).
+      ## Input:  a, b: 0xRRGGBB
+      ## Output: 1 to 21
+      (max(lum(a), lum(b)) + 0.05) / (min(lum(a), lum(b)) + 0.05)
     for (name, t) in Palettes:
       checkpoint name
       check contrast(t.text, t.bg) >= 7 and contrast(t.dim, t.bg) >= 4.5 and contrast(t.accent, t.bg) >= 4.5

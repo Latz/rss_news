@@ -10,6 +10,8 @@ import moving, actions, inputline
 
 proc escKey*() =
   ## Esc steps back: `V` marking first, then the search, then to STORIES.
+  ## Input:  none (the shared state)
+  ## Output: the mark or the search ended, or the focus on STORIES
   if storyMarkId != 0: storyMarkId = 0
   elif lineMark:
     lineMark = false
@@ -21,6 +23,8 @@ proc escKey*() =
 
 proc moveKey(key: Key, repeatCount: int): bool =
   ## Arrows up / down, paging, Home / End, Space / Shift-Space; false: another key.
+  ## Input:  key: the key; repeatCount: rows for the arrows
+  ## Output: true: the key is done
   case key
   of kDown: moveSel(repeatCount)
   of kUp: moveSel(-repeatCount)
@@ -37,6 +41,8 @@ proc moveKey(key: Key, repeatCount: int): bool =
 
 proc paneKey(key: Key): bool =
   ## The keys that move the focus to another pane; false: another key.
+  ## Input:  key: the key
+  ## Output: true: the key is done
   case key
   of kTab: setFocus(if focus >= maxPane(): pSources else: succ(focus))
   of kBackTab: setFocus(if focus == pSources: maxPane() else: pred(focus))
@@ -47,6 +53,8 @@ proc paneKey(key: Key): bool =
 
 proc specialKey*(key: Key, repeatCount: int): bool =
   ## Arrows, paging, Enter, Esc, Tab, F keys, Space / Shift-Space (`repeatCount`: the typed count, at least 1); false: not handled.
+  ## Input:  key: the key; repeatCount: as above
+  ## Output: true: the key is done
   if moveKey(key, repeatCount) or paneKey(key): return true
   case key
   of kEnter:
@@ -67,6 +75,8 @@ proc specialKey*(key: Key, repeatCount: int): bool =
 proc ctrlLetter*(letter: char, count = 1): bool =
   ## Ctrl-d / Ctrl-u half pages, Ctrl-f search, Ctrl-r refresh, Ctrl-z undo list, Ctrl-c copy link, Ctrl-0 font size
   ## back to the default, Ctrl-e / Ctrl-y scroll READ, Ctrl-o / Ctrl-i source back / forth; false: not handled.
+  ## Input:  letter: the capital letter or digit; count: lines for Ctrl-e / Ctrl-y
+  ## Output: true: the key is done
   case letter
   of 'C':   # the text marked in READ, else the link
     if not (focus == pRead and copyMarked()): copyLink()
@@ -87,6 +97,9 @@ proc ctrlLetter*(letter: char, count = 1): bool =
   true
 
 proc keyInPicker(key: Key): bool =
+  ## A special key while the picker is open.
+  ## Input:  key: the key
+  ## Output: false: it comes as a character too and is handled there
   case key
   of kLetter: return false   # j / k / q come as characters
   of kEnter, kEsc:
@@ -99,6 +112,9 @@ proc keyInPicker(key: Key): bool =
   true
 
 proc keyInUndoWindow(key: Key): bool =
+  ## A special key while the undo list is open.
+  ## Input:  key: the key
+  ## Output: false: it comes as a character too and is handled there
   case key
   of kLetter: return false   # j / k / q come as characters
   of kDown: undoMove(1)
@@ -110,7 +126,11 @@ proc keyInUndoWindow(key: Key): bool =
   true
 
 proc onKeyDown*(key: Key, letter: char): bool =
+  ## A special key or Ctrl + letter was pressed; what is open (help, picker, undo list, input line, delete question) gets
+  ## it first.
   ## Returns true when handled.
+  ## Input:  key: the key; letter: the letter for kLetter
+  ## Output: the key's action, a repaint request
   if showHelp:
     showHelp = false
     invalidate()

@@ -7,17 +7,29 @@ import unittest2
 import store/store, queries/queries, feedsfile/feedsfile
 
 proc fresh(name: string): (PDb, string) =
+  ## Makes a new store in the temp folder.
+  ## Input:  name: part of the file name
+  ## Output: the open store and its path
   let path = getTempDir() / ("feedmatrix_feedsfile_" & name & "_" & $getCurrentProcessId() & ".db")
   (openStore(path), path)
 
 proc cleanup(db: PDb, path: string) =
+  ## Closes a store and deletes its files.
+  ## Input:  db: the store; path: the database file
+  ## Output: the files gone
   close(db)
   for ext in ["", "-wal", "-shm"]: removeFile(path & ext)
 
 proc urls(db: PDb): seq[string] =
+  ## The feeds in the store.
+  ## Input:  db: the store
+  ## Output: their addresses, by title
   for f in db.feedInfos(): result.add f.url
 
 proc storyCount(db: PDb): int =
+  ## How many stories the store holds.
+  ## Input:  db: the store
+  ## Output: the number
   let st = db.prepare("SELECT count(*) FROM story")
   defer: finalize(st)
   discard st.step()

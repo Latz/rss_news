@@ -14,10 +14,15 @@ useDomain "feedmatrix"
 
 proc turnIcon*(seconds: float) =
   ## The icon's colours turn for `seconds` (and while the own fetching runs); IconTimer stops itself.
+  ## Input:  seconds: how long, 0 = only while fetching
+  ## Output: iconTurnUntil, IconTimer set
   iconTurnUntil = epochTime() + seconds
   setTimer(IconTimer, 100)
 
 proc startRefreshNow*(manual = true) =
+  ## Starts the program's own fetching, unless it is running.
+  ## Input:  manual: true = asked for by the user, false = by the clock
+  ## Output: refreshing, lastRefresh, the timers set
   if refreshing: return
   lastRefresh = epochTime()
   if database.startRefresh(stateFile, defaultPolicy(manual, fetchWorkers), wakeContext, int(hwnd)):
@@ -26,6 +31,9 @@ proc startRefreshNow*(manual = true) =
     turnIcon(0)                   # the icon's colours turn while fetching
 
 proc collectRefresh*() =
+  ## Takes over the progress of the own fetching.
+  ## Input:  none (pollRefresh)
+  ## Output: lists reloaded now and then, refreshInfo and refreshing
   let poll = database.pollRefresh()
   if poll.changed: reloadPending = true
   if reloadPending and (poll.ready or epochTime() - lastReload > ReloadEverySec):   # not every 500 ms: ~16 ms per reload, 316 in 80 s measured
@@ -46,6 +54,9 @@ proc collectRefresh*() =
   statusMessage = tr("$1 new stories, $2 feeds failed", [$poll.outcome.newStories, $poll.outcome.feedsFailed])
 
 proc refreshNow*() =
+  ## F5: fetches the feeds now, by the program itself or by the daemon.
+  ## Input:  none (linkBuiltinActive)
+  ## Output: a refresh started, or asked from the daemon with a statusMessage
   if linkBuiltinActive(): startRefreshNow()
   else:
     linkRefresh()

@@ -13,6 +13,9 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc importCmd*(args: seq[string]) =
+  ## :import <file.opml> adds the file's feeds and folders.
+  ## Input:  args: the words of the path, quotes allowed
+  ## Output: feeds and folders in the store, feeds.json and the daemon's list, a refresh started, statusMessage
   let path = args.join(" ").strip(chars = {'"', ' '})
   if path.len == 0:
     statusMessage = tr("usage: :import <file.opml>")
@@ -31,6 +34,8 @@ proc importCmd*(args: seq[string]) =
 
 proc exportCmd*(args: seq[string]) =
   ## :export <file.opml>: every feed, in its folders, as OPML (what :import reads back).
+  ## Input:  args: the words of the path, quotes allowed
+  ## Output: the file written, statusMessage
   let path = args.join(" ").strip(chars = {'"', ' '})
   if path.len == 0:
     statusMessage = tr("usage: :export <file.opml>")

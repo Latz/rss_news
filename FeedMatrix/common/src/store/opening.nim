@@ -8,12 +8,17 @@ import sqlite
 import schema
 
 proc schemaVersion*(db: PDb): int =
+  ## The version of the database's tables.
+  ## Input:  db: the store
+  ## Output: the number, 0 = a new, empty database
   let st = db.prepare("PRAGMA user_version")
   defer: finalize(st)
   if st.step(): int(st.colInt(0)) else: 0
 
 proc openStore*(path: string): PDb =
   ## Opens the database, a new one gets the schema. One of an earlier version is refused and left as it is.
+  ## Input:  path: the database file, its folder is made if missing
+  ## Output: the open store, the caller closes it; raises when it is refused or cannot be opened
   createDir(parentDir(path))
   result = openDb(path)
   try:

@@ -144,6 +144,9 @@ suite "story filters":
   db.toggleStar(ids[0]); db.toggleStar(ids[1]); db.toggleStar(ids[6])
 
   proc titles(rows: seq[StoryRow]): seq[string] =
+    ## The titles of stories.
+    ## Input:  rows: the stories
+    ## Output: their titles in order
     for r in rows: result.add r.title
 
   test "no filter is newest first, ties broken by id":

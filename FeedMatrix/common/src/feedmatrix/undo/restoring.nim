@@ -9,6 +9,9 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc restoreFeed(entry: UndoEntry): string =
+  ## Brings a deleted feed back with its stories.
+  ## Input:  entry: the undo entry
+  ## Output: "" = done, else why not
   if entry.lost: return tr("no longer restorable (too much data kept)")
   if scalar("SELECT count(*) FROM feed WHERE id = ?1", entry.id) > 0: return tr("its id is in use again")
   let urlTaken = database.prepare("SELECT count(*) FROM feed WHERE url = ?1")
@@ -30,6 +33,9 @@ proc restoreFeed(entry: UndoEntry): string =
     return error.msg
 
 proc restoreFolder(entry: UndoEntry): string =
+  ## Brings a deleted folder back with its subfolders and puts the feeds into them again.
+  ## Input:  entry: the undo entry
+  ## Output: "" = done, else why not
   let serial = $entry.serial
   if scalar("SELECT count(*) FROM folder WHERE id IN (SELECT id FROM temp.undo_folder WHERE serial = " & serial & ")") > 0:
     return tr("a folder with that id exists again")
@@ -51,6 +57,9 @@ proc restoreFolder(entry: UndoEntry): string =
   if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return tr("the name is taken again")
 
 proc restoreStar(entry: UndoEntry): string =
+  ## Takes a change of stars back.
+  ## Input:  entry: the undo entry
+  ## Output: "" = done, else why not
   if entry.ids.len > 0:
     database.exec("BEGIN")
     for id in entry.ids: database.toggleStar(id)
@@ -60,6 +69,9 @@ proc restoreStar(entry: UndoEntry): string =
   database.toggleStar(entry.id)
 
 proc restoreLater(entry: UndoEntry): string =
+  ## Takes a change of the read-later list back.
+  ## Input:  entry: the undo entry
+  ## Output: "" = done, else why not
   if entry.laters.len > 0:
     database.exec("BEGIN")
     for (id, at) in entry.laters: database.setLater(id, at)
@@ -69,6 +81,9 @@ proc restoreLater(entry: UndoEntry): string =
   database.setLater(entry.id, entry.stamp)
 
 proc removeAddedFolder(entry: UndoEntry): string =
+  ## Removes a folder that was added, if it is still empty.
+  ## Input:  entry: the undo entry
+  ## Output: "" = done, else why not
   if scalar("SELECT count(*) FROM folder WHERE id = ?1", entry.id) == 0: return tr("the folder is gone")
   if scalar("SELECT count(*) FROM feed WHERE folder_id = ?1", entry.id) + scalar("SELECT count(*) FROM folder WHERE parent = ?1", entry.id) > 0:
     return tr("the folder is not empty")
@@ -76,6 +91,8 @@ proc removeAddedFolder(entry: UndoEntry): string =
 
 proc restoreEntry*(entry: UndoEntry): string =
   ## Takes the change back in the database; "" = done, else why it could not be (nothing is changed then).
+  ## Input:  entry: the undo entry
+  ## Output: as above; the lists are not reloaded here
   case entry.kind
   of ukRead:
     database.exec("BEGIN")

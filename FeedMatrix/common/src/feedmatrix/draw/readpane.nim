@@ -14,6 +14,8 @@ useDomain "feedmatrix"
 
 proc markBar(x, y: float32, lineIndex: int) =
   ## The background of the marked part of a READ line.
+  ## Input:  x, y: the line's place; lineIndex: index into readWrapped
+  ## Output: the background drawn, nothing when no part of the line is marked
   let (markStart, markEnd) = (min(markFrom, markTo), max(markFrom, markTo))
   let line = readWrapped[lineIndex]
   if markStart == markEnd or lineIndex notin markStart.row .. markEnd.row or line.picture.len > 0: return
@@ -22,6 +24,9 @@ proc markBar(x, y: float32, lineIndex: int) =
   if toCol > fromCol: fillRect(x + cw * float32(fromCol), y, cw * float32(toCol - fromCol), rh, colorSelected)
 
 proc readLine(x, y: float32, cols: int, line: RLine) =
+  ## One line of READ: a picture, a key with its value, or text.
+  ## Input:  x, y: its place; cols: characters that fit; line: the line
+  ## Output: the line drawn
   if line.picture.len > 0: drawBitmap(bitmapFor(line.picture), x, y, line.pictureW, line.pictureH)
   elif line.key.len > 0:
     text(x, y, line.key, colorDimmer, true)
@@ -29,6 +34,9 @@ proc readLine(x, y: float32, cols: int, line: RLine) =
   else: styledText(x, y, line.text, line.color, line.bold)
 
 proc drawRead*(x, panelTop, width, height: float32) =
+  ## Draws the READ pane; the text is only wrapped anew when something it depends on changed.
+  ## Input:  x, panelTop, width, height: the pane's place
+  ## Output: the pane drawn; readWrapped, readFirstVisibleLine and layoutReadRows updated
   fillRect(x, panelTop, width, height, colorPanel)
   panelTitle(x, panelTop, width, trx("READ", "pane"), focus == pRead)
   layoutReadRows = max(1, int((height - rh * 1.5) / rh))

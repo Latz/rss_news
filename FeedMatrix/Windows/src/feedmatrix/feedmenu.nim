@@ -17,11 +17,26 @@ useDomain "feedmatrix"
 
 var scale = 1'f32   # set when a popup opens: its text is as large as the main window's, the layout grows with it
 
-proc px(value: float32): float32 = value * scale   ## a layout distance at the popups' text size
-proc statsWidth(): float32 = px(600)
-proc statsHeight(): float32 = px(544) - 12
+proc px(value: float32): float32 =
+  ## A layout distance at the popups' text size.
+  ## Input:  value: the distance at scale 1
+  ## Output: pixels
+  value * scale
+proc statsWidth(): float32 =
+  ## The width of the stats window.
+  ## Input:  none (scale)
+  ## Output: pixels
+  px(600)
+proc statsHeight(): float32 =
+  ## The height of the stats window.
+  ## Input:  none (scale)
+  ## Output: pixels
+  px(544) - 12
 
 proc setScale() =
+  ## Sets the scale for a window that is about to open.
+  ## Input:  none (font settings, the screen's height)
+  ## Output: scale
   scale = min(dialogFontScale(), GetSystemMetrics(SM_CYSCREEN).float32 * 0.9 / 544)   # a huge font: Details still fits the screen
 
 var findFeed*: proc (address, failedUrl: string)   ## set by commands: looks for feeds on a site like :add (picker / status line);
@@ -29,6 +44,9 @@ var findFeed*: proc (address, failedUrl: string)   ## set by commands: looks for
 var deleteFeed*: proc (url: string)                ## set by commands: deletes the feed after a yes (a dead site)
 
 proc whenText(unix: int64): string =
+  ## A time as text.
+  ## Input:  unix: seconds since 1970
+  ## Output: "2026-12-27 14:05" in local time, "-" for none
   if unix <= 0: "-" else: fromUnix(unix).local.format("yyyy-MM-dd HH:mm")
 
 const
@@ -37,6 +55,8 @@ const
 
 proc showNotice*(owner: HWND, title, message: string) =
   ## A small glass window with one message and OK (the outcome of the stats window's "Find feed").
+  ## Input:  owner: the window it lies over; title: its title; message: its text
+  ## Output: the window
   setScale()
   let (noticeWidth, noticeHeight) = (px(420), px(170) - 12)
   discard openGlassDialog(owner, title, int32(noticeWidth), int32(noticeHeight), 0, false, proc (d: GlassDialog) =
@@ -46,6 +66,8 @@ proc showNotice*(owner: HWND, title, message: string) =
 
 proc lastFetchText(stats: FeedStats): string =
   ## When the feed was fetched last, how it went and by whom (the feed daemon or this computer).
+  ## Input:  stats: the feed's numbers
+  ## Output: the text, "-" = never fetched
   if stats.lastFetch <= 0 and stats.error.len == 0: return "-"
   result = if stats.lastFetch > 0: whenText(stats.lastFetch) & "   " else: ""
   result.add(if stats.error.len > 0: CrossIcon & " " & stats.error else: CheckIcon & " OK")
@@ -54,6 +76,8 @@ proc lastFetchText(stats: FeedStats): string =
 
 proc drawRows(rows: openArray[(string, string)], fetchFailed: bool): float32 =
   ## The label/value rows; returns the y below the last one.
+  ## Input:  rows: label and value of each; fetchFailed: the last row is shown in red
+  ## Output: the y in pixels; an address that was clicked opened in the browser
   result = 56.0'f32
   for rowIndex, (label, value) in rows:
     cursor(px(20), result); text(label)
@@ -66,6 +90,8 @@ proc drawRows(rows: openArray[(string, string)], fetchFailed: bool): float32 =
 
 proc drawHourBars(hourly: seq[int], chartTop, chartHeight: float32) =
   ## One bar per hour and the peak below them.
+  ## Input:  hourly: stories per hour; chartTop, chartHeight: the chart's place
+  ## Output: the chart drawn
   let barWidth = (statsWidth() - px(40)) / max(1, hourly.len).float32
   var tallest = 1
   for count in hourly: tallest = max(tallest, count)
@@ -79,6 +105,8 @@ proc drawHourBars(hourly: seq[int], chartTop, chartHeight: float32) =
 
 proc checkText(url: string): string =
   ## Fetches the feed once and says how it went; nothing is stored; the request blocks up to 10 s.
+  ## Input:  url: the feed's address
+  ## Output: the outcome with the time, for the window
   let outcome = checkFeed(url, 10, "FeedMatrix/0.1", "")
   result = now().format("HH:mm:ss") & "   "
   if outcome.status != "OK": return result & CrossIcon & " " & outcome.status
@@ -87,12 +115,16 @@ proc checkText(url: string): string =
 
 proc findFeedOf(stats: FeedStats) =
   ## Looks on the website, else on the feed's host: the feed address itself is already subscribed.
+  ## Input:  stats: the feed's numbers
+  ## Output: `findFeed` called with the address; the feed is to be replaced only when it failed
   let feedUri = parseUri(stats.url)
   let address = if stats.site.len > 0: stats.site else: feedUri.scheme & "://" & feedUri.hostname
   findFeed(address, if stats.error.len > 0: stats.url else: "")
 
 proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[int]) =
   ## `hourly`: stories per hour, the last entry is the current hour (the 48 h bars of the main window's top strip).
+  ## Input:  owner: the window it lies over; feedTitle: the feed's title; stats: its numbers; hourly: as above
+  ## Output: the window; its buttons check the feed, look for another address or delete it
   let rows = [(tr("Website"), if stats.site.len > 0: stats.site else: "-"), (tr("Feed address"), stats.url),
               (tr("Stories"), tr("$1  ($2 unread, $3 read, $4 starred)", [$stats.total, $stats.unread, $stats.read, $stats.starred])),
               (tr("Newest story"), whenText(stats.newest)),

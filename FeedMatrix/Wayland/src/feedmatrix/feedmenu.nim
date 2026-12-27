@@ -17,27 +17,58 @@ nimqt.init
 const glue = currentSourcePath().parentDir / "qtglue.h"
 {.emit: "/* " & glue.extractFilename & " " & $hash(staticRead(glue)) & " */".}   # a changed header changes this file: Nim recompiles it
 proc setBarChart(label: ptr QLabel, counts: ptr cint, n, w, h: cint, hot, muted: cuint) {.importcpp: "rg::setBarChart(@)", header: glue.}
+  ## Draws a bar chart into a label.
+  ## Input:  label: the label; counts, n: the values; w, h: the chart's size; hot, muted: colours of the bars and of empty
+  ##         hours, 0xRRGGBB
+  ## Output: the label's picture
 
 proc whenText(unix: int64): string =
+  ## A time as text.
+  ## Input:  unix: seconds since 1970
+  ## Output: "2026-12-27 14:05" in local time, "-" for none
   if unix <= 0: "-" else: fromUnix(unix).local.format("yyyy-MM-dd HH:mm")
 
-proc owner(handle: int): ptr QWidget = cast[ptr QWidget](handle)
+proc owner(handle: int): ptr QWidget =
+  ## A window handle as Qt's type.
+  ## Input:  handle: the QWidget* as a number
+  ## Output: the pointer
+  cast[ptr QWidget](handle)
 
 proc linksAndSelection(label: ptr QLabel) {.importcpp: "#->setTextInteractionFlags(Qt::TextBrowserInteraction)", header: "<QLabel>".}
+  ## A label's links can be clicked and its text selected.
+  ## Input:  label: the label
+  ## Output: none
 proc setDialogParent(dialog, owner: pointer) {.importcpp: "((QWidget*)#)->setParent((QWidget*)#, Qt::Dialog)", header: "<QWidget>".}
+  ## Makes a dialog belong to a window.
+  ## Input:  dialog, owner: both QWidget*
+  ## Output: none
 proc processEvents() {.importcpp: "QCoreApplication::processEvents()", header: "<QCoreApplication>".}
+  ## Lets Qt draw and handle what is waiting.
+  ## Input:  none
+  ## Output: none
 proc waitCursor() {.importcpp: "QGuiApplication::setOverrideCursor(QCursor(Qt::WaitCursor))", header: "<QGuiApplication>".}
+  ## Shows the waiting mouse pointer.
+  ## Input:  none
+  ## Output: none
 proc normalCursor() {.importcpp: "QGuiApplication::restoreOverrideCursor()", header: "<QGuiApplication>".}
+  ## Ends waitCursor.
+  ## Input:  none
+  ## Output: none
 
 const
   CheckIcon = "\xE2\x9C\x93"   # ✓
   CrossIcon = "\xE2\x9C\x97"   # ✗
 
 proc linkHtml(url: string): string =
+  ## An address as a link for a label.
+  ## Input:  url: the address
+  ## Output: HTML, "-" for ""
   if url.len == 0: "-" else: "<a href=\"" & xmltree.escape(url) & "\">" & xmltree.escape(url) & "</a>"
 
 proc lastFetchText(stats: FeedStats): string =
   ## When the feed was fetched last, how it went and by whom (the feed daemon or this computer).
+  ## Input:  stats: the feed's numbers
+  ## Output: the text, "-" = never fetched
   if stats.lastFetch <= 0 and stats.error.len == 0: return "-"
   result = if stats.lastFetch > 0: whenText(stats.lastFetch) & "   " else: ""
   result.add(if stats.error.len > 0: CrossIcon & " " & stats.error else: CheckIcon & " OK")
@@ -52,6 +83,8 @@ inheritQObject(StatsDialog, QDialog):
 
 proc runCheck(this: ptr StatsDialog) =
   ## Fetches the feed once now (feedcore.checkFeed: answers and parses?) and shows the outcome; nothing is stored.
+  ## Input:  this: the stats window
+  ## Output: the outcome in sdResult
   this.sdResult.setText(Q "checking …")
   processEvents()                       # show it before the request blocks
   waitCursor()
@@ -63,6 +96,8 @@ proc runCheck(this: ptr StatsDialog) =
 
 proc showStats*(owner: int, feedTitle: string, stats: FeedStats, hourly: seq[int]) =
   ## `hourly`: stories per hour, the last entry is the current hour (the 48 h bars of the main window's top strip).
+  ## Input:  owner: the main window; feedTitle: the feed's title; stats: its numbers; hourly: as above
+  ## Output: the window, open until it is closed
   let rows = [("Stories", $stats.total & "  (" & $stats.unread & " unread, " & $stats.read & " read, " & $stats.starred & " starred)"),
               ("Newest story", whenText(stats.newest)),
               ("Oldest story", whenText(stats.oldest)),

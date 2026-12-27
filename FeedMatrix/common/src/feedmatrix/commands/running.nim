@@ -13,6 +13,9 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc showHelpBox(about: bool) =
+  ## Opens the help, or the "about" text in the same box.
+  ## Input:  about: true = the "about" text
+  ## Output: helpAbout, showHelp
   helpAbout = about
   showHelp = true
 
@@ -53,6 +56,9 @@ let commandProcs: Table[string, CommandProc] = {
     dropHidden())}.toTable
 
 proc runCmd*(line: string) =
+  ## Runs an entered `:` line.
+  ## Input:  line: the line, with or without the colon
+  ## Output: what the command does; statusMessage for an unknown one
   let (name, args) = parseCommand(line)
   if name.len == 0: return
   if name in commandProcs: commandProcs[name](args)

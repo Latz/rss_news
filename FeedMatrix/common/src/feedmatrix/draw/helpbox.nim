@@ -9,7 +9,11 @@ import gettext_i18n
 
 useDomain "feedmatrix"
 
-proc aboutLines(): seq[string] = @[
+proc aboutLines(): seq[string] =
+  ## The text of :about.
+  ## Input:  none (the language set)
+  ## Output: its lines
+  @[
   "FeedMatrix",
   "",
   tr("  A dense, keyboard-first RSS reader built for"),
@@ -18,7 +22,11 @@ proc aboutLines(): seq[string] = @[
   tr("  ?  keys      :help  commands      any key  close")]
 
 # translators: in the help the spaces align the columns; keys and :commands stay as they are
-proc helpLines(): seq[string] = @[
+proc helpLines(): seq[string] =
+  ## The text of the help; a line without leading spaces is a heading.
+  ## Input:  none (the language set)
+  ## Output: its lines
+  @[
   tr("MOVE (every pane)"),
   tr("  j k  arrows      line          gg G  Home End     first / last      5j  12G  counted moves"),
   tr("  Space S-Space    page (PgDn PgUp)    Ctrl-d Ctrl-u  half page    H M L  top / middle / bottom headline"),
@@ -59,6 +67,9 @@ proc helpLines(): seq[string] = @[
   "", tr("  ? F1  this help      Esc closes it")]
 
 proc drawHelp*(width, height: float32) =
+  ## Draws the help or the "about" text in the middle of the window.
+  ## Input:  width, height: the window's size
+  ## Output: the box drawn
   let lines = if helpAbout: aboutLines() else: helpLines()
   var cols = 0
   for line in lines: cols = max(cols, line.runeLen)
