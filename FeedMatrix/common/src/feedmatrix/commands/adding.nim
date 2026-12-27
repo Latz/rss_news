@@ -117,6 +117,8 @@ proc collectSeek*() =
     picker = fresh
     pickerFill = ""   # replaces a name choice or feed menu that was open
     pickerMenu.setLen(0)
+    pickerGo = false
+    pickerDel = false
     pickerSel = 0
     pickerSite = found.site
     statusMessage = trn("$1 feed on $2", "$1 feeds on $2", fresh.len, fresh.len, found.site)

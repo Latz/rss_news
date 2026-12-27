@@ -41,7 +41,7 @@ other source) does not, and READ stays empty while SOURCES has the focus. Headli
 STORIES (wheel, scrollbar) count as read too. Read stories stay in the unread-only list, and a feed marked read with `R`
 stays in SOURCES, until another source is chosen.
 
-Right-click on a feed (a list as for `:add`: `j`/`k`, Enter or click, Esc): Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off. Links in the READ text are
+Right-click on a feed (a list as for `:add`: `j`/`k`, Enter or click, Esc): Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off, Delete feed (asks first; several feeds of the same name are listed to choose from). Links in the READ text are
 numbered `[n]` (a bare http(s) address too) and open with a click or `<n>o`.
 
 Feed ranking (Settings, `rankFeeds`): feeds used often (clicks, reading time on a headline) move up in their folder; the
@@ -137,7 +137,7 @@ Dragging the mouse in READ marks text.
 | Command | Action |
 |---|---|
 | `:add <url> [folder]` | subscribe; a page address is searched for its feeds (see `blindSearch`), warns when already subscribed; the folder is created when missing, Tab takes the suggested one, default: the selected folder |
-| `:del` | the selected feed with its stories (names the starred and read-later ones that go with it), or the selected folder (its feeds stay); asks first: `y` deletes, any other key keeps |
+| `:del` | the selected feed with its stories (names the starred and read-later ones that go with it), or the selected folder (its feeds stay); asks first: `y` deletes, any other key keeps. If several feeds have the same name (also with `:del <name>`), a list with folder and address comes first |
 | `:ren [old name] <new name>` | rename the selected feed, or the one with that name |
 | `:mv <feed> <folder>` | move a feed (folder made when missing; undoable) |
 | `:stats [name]` | statistics of the selected feed, or the one with that name |

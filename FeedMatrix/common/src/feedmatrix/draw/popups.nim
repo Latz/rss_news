@@ -12,29 +12,31 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc menuBox*(width, height: float32): tuple[x, y, w, h: float32, cols: int] =
-  ## A feed's right-click menu: right of the mouse, as wide as its longest line, kept inside the window.
-  result.cols = pickerSite.runeLen
+  ## A feed's right-click menu or the question before deleting: right of the mouse or in the middle, as wide as its longest line, kept inside the window.
+  result.cols = max(pickerSite.runeLen, pickerNote.runeLen)
   for entry in picker: result.cols = max(result.cols, entry.title.runeLen)
   result.cols = min(result.cols + 2, max(4, int(width / cw) - 1))
   result.w = cw * float32(result.cols)
-  result.h = rh * float32(picker.len + 2)
+  result.h = rh * float32(picker.len + 2 + ord(pickerNote.len > 0))
+  if pickerMenuX < 0: return (max(0'f32, (width - result.w) / 2), max(0'f32, (height - result.h) / 2), result.w, result.h, result.cols)
   result.x = max(2'f32, min(pickerMenuX + cw, width - result.w - 2))
   result.y = max(2'f32, min(pickerMenuY, height - result.h - 2))
 
 proc pickerTitle(): string =
   if pickerMenu.len > 0: pickerSite
-  elif pickerFill.len > 0: tr("WHICH ONE: $1", [pickerSite])
+  elif pickerFill.len > 0 or pickerDel: tr("WHICH ONE: $1", [pickerSite])
   elif pickerGo: tr("STALE: $1", [pickerSite])
   else: tr("FEEDS ON $1", [pickerSite])
 
 proc pickerHint(): string =
   if pickerFill.len > 0: tr("j/k choose   Enter or click take   Esc back")
   elif pickerGo: tr("j/k choose   Enter or click go there   Esc cancel")
+  elif pickerDel: tr("j/k choose   Enter or click delete (asks first)   Esc cancel")
   else: tr("j/k choose   Enter or click add   Esc cancel")
 
 proc drawPicker*(width, height: float32) =
   ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
-  ## Also the name choice of Tab, :stale and a feed's right-click menu.
+  ## Also the name choice of Tab, :stale, :del (feed title, folder, address) and a feed's right-click menu.
   var cols = clamp(int(width / cw) - 4, 20, 110)
   let rows = min(picker.len, max(1, int(height / rh) - 6))
   let top = clamp(pickerSel - rows div 2, 0, max(0, picker.len - rows))
@@ -47,6 +49,9 @@ proc drawPicker*(width, height: float32) =
   fillRect(x, y, boxWidth, boxHeight, colorBar)
   let naming = pickerFill.len > 0   # Tab: which of the names fitting the typed one
   text(x + cw, y, pickerTitle().fit(cols - 2), colorAccent, true)
+  if pickerMenu.len > 0 and pickerNote.len > 0:
+    y += rh   # the rows below start one line lower
+    text(x + cw, y, pickerNote.fit(cols - 2), colorDim)
   (pickerX, pickerY, pickerWidth, pickerTop, pickerRows) = (x, y + rh * 1.5, boxWidth, top, rows)
   for visibleRow in 0 ..< rows:
     let pickerIndex = top + visibleRow
@@ -60,9 +65,10 @@ proc drawPicker*(width, height: float32) =
       continue
     let name = (if feed.title.len > 0: feed.title elif feed.linkTitle.len > 0: feed.linkTitle else: tr("(no title)"))
     let nameCols = min(36, cols div 3)
+    let kindCols = if pickerDel: min(20, cols div 4) else: 4   # a folder name needs more room
     text(x + cw, rowY, name.fit(nameCols), colorBright, pickerIndex == pickerSel)
-    text(x + cw * float32(nameCols + 2), rowY, feed.kind, colorDim)
-    text(x + cw * float32(nameCols + 7), rowY, feed.url.fit(max(4, cols - nameCols - 8)), colorText)
+    text(x + cw * float32(nameCols + 2), rowY, if pickerDel: feed.kind.fit(kindCols) else: feed.kind, colorDim)
+    text(x + cw * float32(nameCols + kindCols + 3), rowY, feed.url.fit(max(4, cols - nameCols - kindCols - 4)), colorText)
   if pickerMenu.len > 0: return   # no key hint: it would set the menu's width
   text(x + cw, y + rh * (float32(rows) + 2.5), pickerHint(), colorDim)
 

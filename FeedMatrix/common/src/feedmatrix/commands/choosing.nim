@@ -1,4 +1,4 @@
-## The picker: a list to choose one entry from (found feeds, fitting names, stale feeds, a feed's menu).
+## The picker: a list to choose one entry from (found feeds, fitting names, stale feeds, feeds to delete, a feed's menu).
 ##
 ## Input:  the picker's state (entries, selected row, what it is for), a direction, a command line with a part of a name (Tab).
 ## Output: the choice carried out: feed added, name put into the command line, feed selected or menu action run; the picker closed.
@@ -6,7 +6,7 @@ from feedseeker import FoundFeed
 import win, feedmenu
 import ../cmdline/cmdline
 import ../state/state
-import adding, navigation
+import adding, deletion, navigation
 import gettext_i18n
 
 useDomain "feedmatrix"
@@ -15,8 +15,12 @@ proc pickerMove*(delta: int) = pickerSel = clamp(pickerSel + delta, 0, picker.hi
 
 proc pickerClose*() =
   picker.setLen(0)
+  pickerNote = ""
   pickerSel = 0
   pickerGo = false
+  if pickerDel:   # as the menu: a running search keeps its state
+    pickerDel = false
+    return
   if pickerMenu.len > 0:   # a search started by :add may still be running: its state stays
     pickerMenu.setLen(0)
     return
@@ -51,6 +55,12 @@ proc pickerChoose*() =
       let (url, title) = (picker[pickerSel].url, picker[pickerSel].title)
       pickerClose()
       goFeedUrl(url, title)
+    return
+  if pickerDel:   # :del, right-click Delete feed: the question follows in a menu
+    if pickerSel in 0 ..< picker.len:
+      let url = picker[pickerSel].url
+      pickerClose()
+      deleteFeedUrl(url)
     return
   if pickerFill.len > 0:   # a name choice: it takes the typed name's place, the command line stays open
     if pickerSel in 0 ..< picker.len:

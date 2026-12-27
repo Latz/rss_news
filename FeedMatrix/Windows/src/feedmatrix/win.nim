@@ -1,6 +1,6 @@
 ## The few Win32 calls the common code needs (window handle, repaint, timers, browser, clipboard), so it stays free of winim.
 ##
-## Input:  the main window in `hwnd`; what to do there: a timer, address, text, question, folder to watch.
+## Input:  the main window in `hwnd`; what to do there: a timer, address, text, folder to watch.
 ## Output: the effect in Windows (repaint, title bar, icon, taskbar, browser, clipboard); keys held, clipboard text,
 ##         answer, window size, theme name; WM_FILECHANGED when a watched file changed.
 import std/[strutils, math]
@@ -89,10 +89,6 @@ proc fetchProgress*(fraction: float) =
 proc systemTheme*(): string =   ## the palette of theme "auto": light / dark as Windows is set
   if systemUsesDark(): "blue-dark" else: "blue-light"
 proc ctrlDown*(): bool = (GetKeyState(VK_CONTROL) and 0x8000) != 0
-var testAnswer*: proc (question: string): bool   ## tests answer askYesNo here instead of a message box
-proc askYesNo*(question: string): bool =
-  if testAnswer != nil: return testAnswer(question)
-  MessageBoxW(hwnd, newWideCString(question), newWideCString("FeedMatrix"), MB_YESNO or MB_ICONQUESTION) == IDYES
 
 proc openUrl*(url: string) =
   if url.startsWith("http://") or url.startsWith("https://"):

@@ -2,7 +2,7 @@
 ##
 ## Input:  a typed character code (normalChar; counts are collected in `pending`), a key with its count, a button's key.
 ## Output: the move, action or mode change carried out, a repaint request.
-from std/strutils import strip, split, rfind
+from std/strutils import strip, rfind
 import win
 import ../cmdline/cmdline, ../state/state, ../model/model, ../readtext/readtext, ../fetching/fetching, ../commands/commands
 import moving, actions
@@ -77,9 +77,7 @@ proc pressButton*(key: char) =
   of AddKey:
     mode = mCmd
     commandText = "add "
-  of DelKey:
-    deleteCmd()
-    if deleting.kind != nkAll: confirmDelete(askYesNo(statusMessage.split("?")[0] & "?"))
+  of DelKey: askDelete()
   of UndoKey: openUndo()
   of ModeKey: setMouseMode(not mouseMode)
   of 'j', 'k':   # previous / next headline, whatever pane has the focus

@@ -3,7 +3,7 @@
 ## The main widget (feedmatrix.nim) registers itself in `hwnd`; Qt work happens on the UI thread, `wake` / `wakeContext`
 ## may be called from any thread (a posted QEvent::User, coalesced).
 ##
-## Input:  the main widget in `hwnd`; what to do there: a timer, address, text, question, folder to watch.
+## Input:  the main widget in `hwnd`; what to do there: a timer, address, text, folder to watch.
 ## Output: the effect on the desktop (repaint, taskbar, browser, clipboard); keys held, clipboard text, answer, window
 ##         size, theme name; filesChanged when a watched file changed.
 from std/hashes import hash
@@ -29,9 +29,6 @@ proc widgetWidth(widget: pointer): cint {.importcpp: "((QWidget*)#)->width()", h
 proc widgetHeight(widget: pointer): cint {.importcpp: "((QWidget*)#)->height()", header: "<QWidget>".}
 proc glueWake() {.importcpp: "rg::wake()", header: glue.}
 proc ctrlHeld(): bool {.importcpp: "(QGuiApplication::keyboardModifiers() & Qt::ControlModifier)", header: "<QGuiApplication>".}
-proc askQuestion(parent: pointer, title, question: cstring): bool {.importcpp:
-  "(QMessageBox::question((QWidget*)#, QString::fromUtf8(#), QString::fromUtf8(#), QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)",
-  header: "<QMessageBox>".}
 proc openUrlQt(url: cstring): bool {.importcpp: "QDesktopServices::openUrl(QUrl(QString::fromUtf8(#)))", header: "<QDesktopServices>".}
 proc setClipboardText(text: cstring) {.importcpp: "QGuiApplication::clipboard()->setText(QString::fromUtf8(#))", header: "<QClipboard>".}
 proc clipboardText(): cstring {.importcpp: "strdup(QGuiApplication::clipboard()->text().toUtf8().constData())", header: "<QClipboard>".}
@@ -88,9 +85,6 @@ proc systemTheme*(): string =
 
 # ---------------------------------------------------------------- small things
 proc ctrlDown*(): bool = ctrlHeld()
-
-proc askYesNo*(question: string): bool =
-  askQuestion(cast[pointer](hwnd), "FeedMatrix", question.cstring)
 
 proc openUrl*(url: string) =
   ## Through the portal's OpenURI when sandboxed, else the desktop's default browser (KIO / xdg-open).

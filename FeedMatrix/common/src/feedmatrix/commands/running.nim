@@ -22,7 +22,7 @@ let commandProcs: Table[string, CommandProc] = {
   "q": CommandProc(proc (_: seq[string]) = quitApp()),
   "quit": CommandProc(proc (_: seq[string]) = quitApp()),
   "add": CommandProc(addFeedCmd),
-  "del": CommandProc(proc (args: seq[string]) = deleteCmd(args.join(" "))),
+  "del": CommandProc(delCmd),
   "ren": CommandProc(renCmd),
   "mv": CommandProc(mvCmd),
   "stats": CommandProc(statsCmd),

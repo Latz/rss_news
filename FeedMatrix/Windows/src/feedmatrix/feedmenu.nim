@@ -9,17 +9,20 @@ import glassui/[glassdialog, imguilite]
 import queries/queries
 from win import openUrl
 import glassui/palette
+import dialogstyle
 from feedcore/fetcher import checkFeed
 import gettext_i18n
 
 useDomain "feedmatrix"
 
-const
-  Scale = 1.25'f32               # the popups' text is larger than the glass dialogs' usual size; layout grows with it
-  StatsWidth = int32(480 * Scale)
-  StatsHeight = int32(544 * Scale) - 12   # one more row: the Check result under the buttons
+var scale = 1'f32   # set when a popup opens: its text is as large as the main window's, the layout grows with it
 
-proc px(value: float32): float32 = value * Scale   ## a layout distance at the popups' text size
+proc px(value: float32): float32 = value * scale   ## a layout distance at the popups' text size
+proc statsWidth(): float32 = px(600)
+proc statsHeight(): float32 = px(544) - 12
+
+proc setScale() =
+  scale = min(dialogFontScale(), GetSystemMetrics(SM_CYSCREEN).float32 * 0.9 / 544)   # a huge font: Details still fits the screen
 
 var findFeed*: proc (address, failedUrl: string)   ## set by commands: looks for feeds on a site like :add (picker / status line);
                                                    ## a failed feed (failedUrl) takes the found address instead of a new feed
@@ -34,12 +37,12 @@ const
 
 proc showNotice*(owner: HWND, title, message: string) =
   ## A small glass window with one message and OK (the outcome of the stats window's "Find feed").
-  const NoticeWidth = int32(420 * Scale)
-  const NoticeHeight = int32(170 * Scale) - 12
-  discard openGlassDialog(owner, title, NoticeWidth, NoticeHeight, 0, false, proc (d: GlassDialog) =
-    cursor(px(20), 60); help(message, NoticeWidth.float32 - px(40))
-    cursor(NoticeWidth.float32 - 14 - px(84), NoticeHeight.float32 - px(46))
-    if button("OK", px(84), px(32)): d.requestClose(), fontScale = Scale)
+  setScale()
+  let (noticeWidth, noticeHeight) = (px(420), px(170) - 12)
+  discard openGlassDialog(owner, title, int32(noticeWidth), int32(noticeHeight), 0, false, proc (d: GlassDialog) =
+    cursor(px(20), 60); textMutedWrapped(message, noticeWidth - px(40))
+    cursor(noticeWidth - 14 - px(84), noticeHeight - px(46))
+    if button("OK", px(84), px(32)): d.requestClose(), fontScale = scale)
 
 proc lastFetchText(stats: FeedStats): string =
   ## When the feed was fetched last, how it went and by whom (the feed daemon or this computer).
@@ -54,16 +57,16 @@ proc drawRows(rows: openArray[(string, string)], fetchFailed: bool): float32 =
   result = 56.0'f32
   for rowIndex, (label, value) in rows:
     cursor(px(20), result); text(label)
-    cursor(px(140), result)
-    if rowIndex == rows.high and fetchFailed: textStatus(value, false, StatsWidth.float32 - px(160))   # Last fetch failed: red
-    else: help(value, StatsWidth.float32 - px(160))
+    cursor(px(152), result)
+    if rowIndex == rows.high and fetchFailed: textStatus(value, false, statsWidth() - px(172))   # Last fetch failed: red
+    else: textMutedWrapped(value, statsWidth() - px(172))
     if rowIndex < 2 and value.startsWith("http") and itemLink():   # Website / Feed address open in the browser
       openUrl(value)
     result += px(30)
 
 proc drawHourBars(hourly: seq[int], chartTop, chartHeight: float32) =
   ## One bar per hour and the peak below them.
-  let barWidth = (StatsWidth.float32 - px(40)) / max(1, hourly.len).float32
+  let barWidth = (statsWidth() - px(40)) / max(1, hourly.len).float32
   var tallest = 1
   for count in hourly: tallest = max(tallest, count)
   let colors = currentPalette()
@@ -97,9 +100,10 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
               (tr("Last 7 days"), trn("$1 story", "$1 stories", stats.last7, stats.last7)),
               (tr("Last 30 days"), trn("$1 story  ($2 per day)", "$1 stories  ($2 per day)", stats.last30, stats.last30, formatFloat(stats.last30 / 30, ffDecimal, 1))),
               (tr("Last fetch"), lastFetchText(stats))]
+  setScale()
   var checkResult = tr("fetches the feed once now")
   var checkPending = false   # set by the click: the next frame shows "checking ..." before the request blocks
-  let window = openGlassDialog(owner, tr("Details: $1", [feedTitle]), StatsWidth, StatsHeight, 120, false, proc (d: GlassDialog) =
+  let window = openGlassDialog(owner, tr("Details: $1", [feedTitle]), int32(statsWidth()), int32(statsHeight()), 120, false, proc (d: GlassDialog) =
     let y = drawRows(rows, stats.error.len > 0)
     cursor(px(20), y + px(6)); text(tr("Stories per hour, last $1 h", [$hourly.len]))
     let chartTop = y + px(38)
@@ -122,7 +126,7 @@ proc showStats*(owner: HWND, feedTitle: string, stats: FeedStats, hourly: seq[in
       let url = stats.url
       d.requestClose()
       d.runAfterFrame(proc () = deleteFeed(url))   # its question box takes the focus: only after the window is gone
-    cursor(px(20), checkY + px(44)); help(checkResult, StatsWidth.float32 - px(140))   # left of Close
-    cursor(StatsWidth.float32 - 14 - px(100), StatsHeight.float32 - px(46))
-    if button(tr("Close"), px(100), px(32)): d.requestClose(), fontScale = Scale)
+    cursor(px(20), checkY + px(44)); textMutedWrapped(checkResult, statsWidth() - px(140))   # left of Close
+    cursor(statsWidth() - 14 - px(100), statsHeight() - px(46))
+    if button(tr("Close"), px(100), px(32)): d.requestClose(), fontScale = scale)
   window.closeOnDeactivate = true   # a click anywhere else closes it

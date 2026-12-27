@@ -1,8 +1,8 @@
-## The menu of a feed in SOURCES (right click or menu key): rename, details, pictures on / off.
+## The menu of a feed in SOURCES (right click or menu key): rename, details, pictures on / off, delete.
 ##
 ## Input:  a mouse position in window coordinates (appRightClick); the selected row (appMenuPoint).
-## Output: the feed selected and its menu open in the shared state, whose entries rename the feed, show its statistics or switch
-##         its pictures; appMenuPoint: where the menu key opens the menu, ok = false if no feed is selected in view.
+## Output: the feed selected and its menu open in the shared state, whose entries rename the feed, show its statistics switch
+##         its pictures or delete it after a question; appMenuPoint: where the menu key opens the menu, ok = false if no feed is selected in view.
 import std/[tables, times]
 from std/strutils import strip
 from feedseeker import FoundFeed
@@ -35,16 +35,21 @@ proc appRightClick*(mouseX, mouseY: float32) =
     rebuildView(0)
     firstVisibleStoryIndex = 0
     invalidate()
-  let (feedId, title) = (nav[navIndex].id, nav[navIndex].label)
+  let (feedId, title, url) = (nav[navIndex].id, nav[navIndex].label, nav[navIndex].url)
   let pictures = feedPictures(feedId)   # its own setting, also while :images all is on
   picker = @[FoundFeed(title: tr("Rename feed")), FoundFeed(title: tr("Details")),
-             FoundFeed(title: if pictures: tr("Pictures: on") else: tr("Pictures: off"))]
+             FoundFeed(title: if pictures: tr("Pictures: on") else: tr("Pictures: off")),
+             FoundFeed(title: tr("Delete feed"))]
   pickerMenu = @[
     proc () = ask(hwnd, tr("Rename feed"), tr("New name of \"$1\"", [title]), "", proc (value: string): string =
       renameFeed(feedId, value.strip())
       ""),
     proc () = showStats(hwnd, title, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId))),
-    proc () = setPictures(feedId, not pictures)]
+    proc () = setPictures(feedId, not pictures),
+    proc () =
+      if not offerTwins(title, feedId):
+        deleteFeedUrl(url)
+        (pickerMenuX, pickerMenuY) = (mouseX, mouseY)]
   pickerSel = 0
   pickerSite = title
   (pickerMenuX, pickerMenuY) = (mouseX, mouseY)

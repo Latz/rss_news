@@ -329,7 +329,7 @@ Drücken Sie **`:`**, um die Befehlszeile am unteren Fensterrand zu aktivieren. 
 | Befehl | Parameter | Beschreibung |
 |---|---|---|
 | `:add` | `<url> [ordner]` | Neuen Feed abonnieren. Eine Webseiten-URL wird automatisch nach Feed-Links durchsucht. Ohne Ordnerangabe wird der aktuell markierte Ordner genutzt. |
-| `:del` | – | Löscht den aktuell markierten Feed (inklusive seiner Artikel) oder den markierten Ordner. Sicherheitsabfrage mit `y` bestätigen. |
+| `:del` | – | Löscht den aktuell markierten Feed (inklusive seiner Artikel) oder den markierten Ordner. Sicherheitsabfrage mit `y` bestätigen. Heißen mehrere Feeds gleich (auch bei `:del <Name>`), erscheint zuerst eine Liste mit Ordner und Adresse zur Auswahl. |
 | `:ren` | `[alter_name] <neuer_name>` | Benennt den aktuellen Feed bzw. den Feed mit `alter_name` um. |
 | `:mv` | `<feed> <ordner>` | Verschiebt einen Feed in einen anderen Ordner (wird bei Bedarf erstellt; via `Ctrl-z` widerrufbar). |
 | `:folder` | `<name>` | Erstellt einen neuen Ordner in der Quellenliste. |

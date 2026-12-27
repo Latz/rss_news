@@ -893,6 +893,42 @@ suite "app: commands":
     keys ":del nope"; appChar(13)
     check statusMessage == "no feed named nope"
 
+  test ":del with several feeds of that name lists them with folder and address, the chosen one is deleted":
+    reset()
+    hideEmpty = true
+    const urls = ["https://twin.example/a.xml", "https://twin.example/b.xml"]   # nothing unread: hidden in SOURCES
+    let folder = testDb.addFolder("TwinFolder")
+    discard testDb.addFeed(urls[0], "Twin")
+    discard testDb.addFeed(urls[1], "twin", folder)
+    reloadCounts()
+    let selected = nav[selectedNavIndex].id
+    keys ":del twin"; appChar(13)
+    check pickerDel and picker.len == 2 and deleting.kind == nkAll
+    check picker.anyIt(it.url == urls[0] and it.kind == "-") and picker.anyIt(it.url == urls[1] and it.kind == "TwinFolder")
+    discard appKey(kEsc, '\0')
+    check picker.len == 0 and not pickerDel and deleting.kind == nkAll and feedList.countIt(it.url in urls) == 2
+    keys ":del twin"; appChar(13)
+    pickerSel = picker.findIt(it.url == urls[1])
+    check appKey(kEnter, '\0')
+    appChar(13)                                               # Windows sends the Enter's character too: no answer
+    check pickerMenu.len == 2 and pickerNote == urls[1]
+    check appKey(kEnter, '\0') and picker.len == 0 and pickerNote == ""
+    check feedList.anyIt(it.url == urls[0]) and not feedList.anyIt(it.url == urls[1]) and nav[selectedNavIndex].id == selected
+    keys ":del twin"; appChar(13)                             # only one left: no list
+    check picker.len == 0
+    if deleting.kind != nkAll: keys "n"
+    discard testDb.addFeed(urls[1], "twin", folder)
+    hideEmpty = false
+    reloadCounts()
+    selectedNavIndex = nav.findIt(it.kind == nkFeed and it.url == urls[1])
+    keys ":del"; appChar(13)                                  # the selected feed is preselected
+    check picker.len == 2 and picker[pickerSel].url == urls[1]
+    discard appKey(kEsc, '\0')
+    selectedNavIndex = 0
+    testDb.exec("DELETE FROM feed WHERE url LIKE 'https://twin.example/%'")
+    testDb.exec("DELETE FROM folder WHERE id = " & $folder)
+    reloadCounts()
+
   test "marking read keeps the counts equal to a full reload":
     selectedNavIndex = 0
     rebuildView(0)
@@ -1471,16 +1507,21 @@ suite "app: undo":
     reset()
     let feed = testDb.addFeed("https://dead.example/rss", "Delta Dead")
     reloadCounts()
-    var asked = ""
-    testAnswer = proc (question: string): bool = asked = question; false
     deleteFeedUrl("https://dead.example/rss")
-    check asked.startsWith("delete feed Delta Dead") and feedList.anyIt(it.id == feed) and deleting.kind == nkAll
-    testAnswer = proc (question: string): bool = true
+    check pickerSite == "delete feed Delta Dead and its 0 stories?" and pickerNote == "https://dead.example/rss"
+    let box = menuBox(2000, 2000)
+    check abs(box.x + box.w / 2 - 1000) < 1 and box.h == rh * 5   # in the middle: title, address, two entries, margin
+    keys "j"
+    check appKey(kEnter, '\0') and statusMessage == "nothing deleted"
+    check feedList.anyIt(it.id == feed) and deleting.kind == nkAll and picker.len == 0
     deleteFeedUrl("https://dead.example/rss")
+    discard appKey(kEsc, '\0')
+    check feedList.anyIt(it.id == feed) and deleting.kind == nkAll and picker.len == 0
+    deleteFeedUrl("https://dead.example/rss")
+    discard appKey(kEnter, '\0')
     check not feedList.anyIt(it.url == "https://dead.example/rss") and statusMessage == "deleted feed Delta Dead"
     discard undoNewest()
     check feedList.anyIt(it.url == "https://dead.example/rss")
-    testAnswer = nil
     testDb.exec("DELETE FROM feed WHERE url = 'https://dead.example/rss'")
     reloadCounts()
 
@@ -2272,16 +2313,40 @@ suite "app: mouse mode":
     let before = feedPictures(feedId)
     seekReplace = "https://failed.example/rss"
     appRightClick(point.x, point.y)
-    check picker.len == 3 and pickerMenu.len == 3 and pickerSite == nav[selectedNavIndex].label
+    check picker.len == 4 and pickerMenu.len == 4 and pickerSite == nav[selectedNavIndex].label
     discard appKey(kEsc, '\0')
     check picker.len == 0 and pickerMenu.len == 0 and seekReplace == "https://failed.example/rss"   # a running search keeps its target
     seekReplace = ""
-    for expected in [not before, before]:                     # the last entry switches the pictures, and back
+    for expected in [not before, before]:                     # the third entry switches the pictures, and back
       appRightClick(point.x, point.y)
       keys "jj"
       check appKey(kEnter, '\0') and picker.len == 0 and feedPictures(feedId) == expected
     focus = pStories
     check not appMenuPoint().ok
+
+  test "Delete feed in the right-click menu lists two feeds with the same title, the clicked one preselected, and asks":
+    reset()
+    focus = pSources; layoutNavWidth = 100; layoutNavRows = 20; layoutTopY = 0
+    const urls = ["https://twin.example/a.xml?x=1", "https://twin.example/b.xml?x=1"]
+    for url in urls: discard testDb.addFeed(url, "Twin? News")
+    reloadCounts()
+    let row = nav.findIt(it.kind == nkFeed and it.url == urls[1])   # the second: by title the first would go
+    for answer in [false, true]:
+      firstVisibleNavIndex = row
+      appRightClick(cw * 3, rh * 1.5)
+      check picker[^1].title == "Delete feed"
+      keys "jjj"
+      check appKey(kEnter, '\0') and pickerDel and picker.len == 2 and picker[pickerSel].url == urls[1]
+      check appKey(kEnter, '\0') and pickerSite == "delete feed Twin? News and its 0 stories?" and pickerNote == urls[1]
+      if not answer: keys "j"
+      check appKey(kEnter, '\0') and picker.len == 0 and deleting.kind == nkAll
+      check feedList.anyIt(it.url == urls[0]) and feedList.anyIt(it.url == urls[1]) == not answer
+    discard undoNewest()
+    check feedList.countIt(it.title == "Twin? News") == 2
+    testDb.exec("DELETE FROM feed WHERE title = 'Twin? News'")
+    firstVisibleNavIndex = 0
+    focus = pStories
+    reloadCounts()
 
   test "the right-click menu opens beside the mouse, as wide as its longest line, inside the window":
     reset()

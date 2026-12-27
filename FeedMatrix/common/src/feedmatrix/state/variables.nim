@@ -31,8 +31,10 @@ var
   searchCounts*: Table[int64, int]   # unread stories each saved search finds, by its id; 0: all of them together
   searchesStale* = true           # searchCounts are to be made again (fetching/searchcounting)
   pickerMenu*: seq[proc ()]       # the picker is a feed's right-click menu: what each entry does (empty = no menu)
-  pickerMenuX*, pickerMenuY*: float32   # where the right click was: the menu opens beside it
+  pickerMenuX*, pickerMenuY*: float32   # where the right click was: the menu opens beside it; < 0: in the middle of the window
+  pickerNote* = ""                # a second line under the menu's title (the address of the feed to delete)
   pickerGo* = false               # the picker lists feeds to go to (:stale), not feeds to add
+  pickerDel* = false              # the picker lists feeds of the same name, one to delete (:del, right-click menu); `kind` is the folder
   focus* = pStories
   mode* = mNormal
   query*, commandText*, statusMessage* = ""

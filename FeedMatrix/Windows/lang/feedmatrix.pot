@@ -24,98 +24,99 @@ msgstr ""
 msgid "Direct2D/DirectWrite initialisation failed."
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:49
+#: feedmatrix/feedmenu.nim:52
 msgid "(feed daemon)"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:50
+#: feedmatrix/feedmenu.nim:53
 msgid "(this computer)"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:75
+#: feedmatrix/feedmenu.nim:78
 msgid "peak $1 per hour"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:93
+#: feedmatrix/feedmenu.nim:96
 msgid "Website"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:93
+#: feedmatrix/feedmenu.nim:96
 msgid "Feed address"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:94
+#: feedmatrix/feedmenu.nim:97
 msgid "Stories"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:94
+#: feedmatrix/feedmenu.nim:97
 msgid "$1  ($2 unread, $3 read, $4 starred)"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:95
+#: feedmatrix/feedmenu.nim:98
 msgid "Newest story"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:96
+#: feedmatrix/feedmenu.nim:99
 msgid "Oldest story"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:97
+#: feedmatrix/feedmenu.nim:100
 msgid "Last 7 days"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:97
+#: feedmatrix/feedmenu.nim:100
 msgid "$1 story"
 msgid_plural "$1 stories"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/feedmenu.nim:98
+#: feedmatrix/feedmenu.nim:101
 msgid "Last 30 days"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:98
+#: feedmatrix/feedmenu.nim:101
 msgid "$1 story  ($2 per day)"
 msgid_plural "$1 stories  ($2 per day)"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/feedmenu.nim:99
+#: feedmatrix/feedmenu.nim:102
 msgid "Last fetch"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:100
+#: feedmatrix/feedmenu.nim:104
 msgid "fetches the feed once now"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:102
+#: feedmatrix/feedmenu.nim:106
 msgid "Details: $1"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:104
+#: feedmatrix/feedmenu.nim:108
 msgid "Stories per hour, last $1 h"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:110
+#: feedmatrix/feedmenu.nim:114
 msgid "Check"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:112
+#: feedmatrix/feedmenu.nim:116
 msgid "checking ..."
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:117
+#: feedmatrix/feedmenu.nim:121
 #: feedmatrix/commands/adding.nim:102
-#: feedmatrix/commands/adding.nim:131
-#: feedmatrix/commands/choosing.nim:69
+#: feedmatrix/commands/adding.nim:133
+#: feedmatrix/commands/choosing.nim:79
 msgid "Find feed"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:121
+#: feedmatrix/feedmenu.nim:125
+#: feedmatrix/app/contextmenu.nim:42
 msgid "Delete feed"
 msgstr ""
 
-#: feedmatrix/feedmenu.nim:127
+#: feedmatrix/feedmenu.nim:131
 msgid "Close"
 msgstr ""
 
@@ -129,7 +130,7 @@ msgid "Fetch log"
 msgstr ""
 
 #: feedmatrix/app/contextmenu.nim:40
-#: feedmatrix/app/contextmenu.nim:43
+#: feedmatrix/app/contextmenu.nim:44
 msgid "Rename feed"
 msgstr ""
 
@@ -145,7 +146,7 @@ msgstr ""
 msgid "Pictures: off"
 msgstr ""
 
-#: feedmatrix/app/contextmenu.nim:43
+#: feedmatrix/app/contextmenu.nim:44
 msgid "New name of \"$1\""
 msgstr ""
 
@@ -215,21 +216,21 @@ msgstr ""
 msgid "feed address replaced: $1 now reads $2"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:122
+#: feedmatrix/commands/adding.nim:124
 msgid "$1 feed on $2"
 msgid_plural "$1 feeds on $2"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/adding.nim:123
+#: feedmatrix/commands/adding.nim:125
 msgid "the feeds of $1 are already in the list"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:125
+#: feedmatrix/commands/adding.nim:127
 msgid "no feed found on $1 (its bot protection got in the way)"
 msgstr ""
 
-#: feedmatrix/commands/adding.nim:126
+#: feedmatrix/commands/adding.nim:128
 msgid "no feed found on $1"
 msgstr ""
 
@@ -253,63 +254,72 @@ msgstr ""
 msgid "unknown theme: $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:28
+#: feedmatrix/commands/deletion.nim:29
 msgid " ($1 starred, $2 read later)"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:29
+#: feedmatrix/commands/deletion.nim:30
 msgid " ($1 starred)"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:30
+#: feedmatrix/commands/deletion.nim:31
 msgid " ($1 read later)"
 msgstr ""
 
+#. translators: $3 is empty or a note like " (2 starred)"; the text up to the "?" is also the title of a menu
 #: feedmatrix/commands/deletion.nim:39
+msgid "delete feed $1 and its $2 story$3?  y = delete, any other key = keep"
+msgid_plural "delete feed $1 and its $2 stories$3?  y = delete, any other key = keep"
+msgstr[0] ""
+msgstr[1] ""
+
+#: feedmatrix/commands/deletion.nim:42
+msgid "delete folder $1 (its feeds stay, at the top level)?  y = delete, any other key = keep"
+msgstr ""
+
+#: feedmatrix/commands/deletion.nim:44
+msgid "delete search $1 (its stories stay)?  y = delete, any other key = keep"
+msgstr ""
+
+#: feedmatrix/commands/deletion.nim:46
+msgid "select a feed or a folder in SOURCES first"
+msgstr ""
+
+#: feedmatrix/commands/deletion.nim:57
+#: feedmatrix/commands/deletion.nim:71
 #: feedmatrix/commands/feedinfo.nim:27
 #: feedmatrix/commands/feedinfo.nim:39
 #: feedmatrix/commands/renaming.nim:64
 msgid "no feed named $1"
 msgstr ""
 
-#. translators: $3 is empty or a note like " (2 starred)"; the text up to the "?" is also asked in a box
-#: feedmatrix/commands/deletion.nim:46
-msgid "delete feed $1 and its $2 story$3?  y = delete, any other key = keep"
-msgid_plural "delete feed $1 and its $2 stories$3?  y = delete, any other key = keep"
-msgstr[0] ""
-msgstr[1] ""
-
-#: feedmatrix/commands/deletion.nim:49
-msgid "delete folder $1 (its feeds stay, at the top level)?  y = delete, any other key = keep"
-msgstr ""
-
-#: feedmatrix/commands/deletion.nim:51
-msgid "delete search $1 (its stories stay)?  y = delete, any other key = keep"
-msgstr ""
-
-#: feedmatrix/commands/deletion.nim:53
-msgid "select a feed or a folder in SOURCES first"
-msgstr ""
-
-#: feedmatrix/commands/deletion.nim:81
+#: feedmatrix/commands/deletion.nim:121
 msgid "nothing deleted"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:88
-#: feedmatrix/commands/deletion.nim:91
+#: feedmatrix/commands/deletion.nim:128
+#: feedmatrix/commands/deletion.nim:131
 msgid "deleted feed $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:93
+#: feedmatrix/commands/deletion.nim:133
 msgid "deleted folder $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:95
+#: feedmatrix/commands/deletion.nim:135
 msgid "deleted folder $1 (its feeds stay, at the top level)"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:98
+#: feedmatrix/commands/deletion.nim:138
 msgid "deleted search $1"
+msgstr ""
+
+#: feedmatrix/commands/deletion.nim:156
+msgid "Yes, delete"
+msgstr ""
+
+#: feedmatrix/commands/deletion.nim:156
+msgid "No, keep"
 msgstr ""
 
 #: feedmatrix/commands/feedinfo.nim:27
@@ -805,41 +815,45 @@ msgstr ""
 msgid "daemon: $1 fetched, $2 new"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:26
+#: feedmatrix/draw/popups.nim:27
 msgid "WHICH ONE: $1"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:27
+#: feedmatrix/draw/popups.nim:28
 msgid "STALE: $1"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:28
+#: feedmatrix/draw/popups.nim:29
 msgid "FEEDS ON $1"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:31
+#: feedmatrix/draw/popups.nim:32
 msgid "j/k choose   Enter or click take   Esc back"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:32
+#: feedmatrix/draw/popups.nim:33
 msgid "j/k choose   Enter or click go there   Esc cancel"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:33
+#: feedmatrix/draw/popups.nim:34
+msgid "j/k choose   Enter or click delete (asks first)   Esc cancel"
+msgstr ""
+
+#: feedmatrix/draw/popups.nim:35
 msgid "j/k choose   Enter or click add   Esc cancel"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:61
+#: feedmatrix/draw/popups.nim:66
 msgid "(no title)"
 msgstr ""
 
-#: feedmatrix/draw/popups.nim:81
+#: feedmatrix/draw/popups.nim:87
 msgid "UNDO  $1 change"
 msgid_plural "UNDO  $1 changes"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/draw/popups.nim:92
+#: feedmatrix/draw/popups.nim:98
 msgid "j/k choose   Enter undo this one   Esc cancel"
 msgstr ""
 

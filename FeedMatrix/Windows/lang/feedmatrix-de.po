@@ -114,8 +114,17 @@ msgid "Find feed"
 msgstr "Feed suchen"
 
 #: feedmatrix/feedmenu.nim:103
+msgid "Yes, delete"
+msgstr "Ja, löschen"
+
+msgid "No, keep"
+msgstr "Nein, behalten"
+
 msgid "Delete feed"
 msgstr "Feed löschen"
+
+msgid "j/k choose   Enter or click delete (asks first)   Esc cancel"
+msgstr "j/k wählen   Enter oder Klick löschen (mit Rückfrage)   Esc abbrechen"
 
 #: feedmatrix/feedmenu.nim:109
 msgid "Close"

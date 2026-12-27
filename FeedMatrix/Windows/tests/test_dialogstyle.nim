@@ -10,4 +10,6 @@ for theme in ["blue-dark", "blue-light"]:
   let glass = dialogPalette()
   doAssert glass.flat and glass.bg == int(activePalette.bar) and glass.accent == int(activePalette.accent)
   doAssert glass.dark == activePalette.dark
+doAssert abs(lineToEm(readFile(r"C:\Windows\Fonts\segoeui.ttf")) - 1.33) < 0.01
+doAssert lineToEm("") > 1
 echo "ok"

@@ -8,7 +8,7 @@ export folders.selectedFolder
 export adding.addCheckedFeed, adding.addFeedCmd, adding.seekReplace, adding.replaceFeedUrl, adding.collectSeek
 export navigation.goCmd, navigation.staleCmd
 export choosing.pickerMove, choosing.pickerClose, choosing.openNamePicker, choosing.pickerChoose
-export deletion.storyCount, deletion.keptNote, deletion.deleteCmd, deletion.confirmDelete, deletion.deleteFeedUrl
+export deletion.storyCount, deletion.keptNote, deletion.deleteCmd, deletion.confirmDelete, deletion.askDelete, deletion.offerTwins, deletion.deleteFeedUrl
 export undolist.openUndo, undolist.undoMove, undolist.undoClose, undolist.undoChoose
 export opmlfiles.importCmd, opmlfiles.exportCmd
 export feedinfo.siteOf
