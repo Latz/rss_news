@@ -5,14 +5,18 @@
 import std/strutils
 import sqlite
 
-proc searchStories*(db: PDb, query: string, limit = 100): seq[int64] =
-  ## Story ids matching all words of `query` (prefix match on the last word), best match first.
+proc matchText*(query: string): string =
+  ## `query` for FTS5's MATCH: all its words, the last one as a prefix; "" without words.
   var terms: seq[string]
   for w in query.splitWhitespace():
     terms.add('"' & w.replace("\"", "\"\"") & '"')
-  if terms.len == 0: return
-  terms[^1].add('*')
+  if terms.len > 0: result = terms.join(" ") & "*"
+
+proc searchStories*(db: PDb, query: string, limit = 100): seq[int64] =
+  ## Story ids matching all words of `query` (prefix match on the last word), best match first.
+  let match = matchText(query)
+  if match.len == 0: return
   let st = db.prepare("SELECT rowid FROM story_fts WHERE story_fts MATCH ?1 ORDER BY rank LIMIT ?2")
   defer: finalize(st)
-  st.bindText(1, terms.join(" ")); st.bindInt(2, limit)
+  st.bindText(1, match); st.bindInt(2, limit)
   while st.step(): result.add st.colInt(0)

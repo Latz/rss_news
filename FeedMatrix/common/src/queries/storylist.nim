@@ -24,8 +24,8 @@ proc rowsOf(st: PStmt): seq[StoryRow] =
                         later: st.colInt(8))
 
 proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
-              folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = []): seq[StoryRow] =
-  ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it; feedIds = only these feeds.
+              folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = [], match = ""): seq[StoryRow] =
+  ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it; feedIds = only these feeds; match = only what this full-text expression (matchText) finds.
   # Only the filters in use go into the SQL: a bound `?3 = 0 OR ...` cannot use story_starred or story_feed_unread.
   var where: seq[string]
   if feedId != 0: where.add "s.feed_id = ?1"
@@ -37,12 +37,14 @@ proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, 
     var list: seq[string]
     for id in feedIds: list.add $id
     where.add "s.feed_id IN (" & list.join(",") & ")"
+  if match.len > 0: where.add "s.id IN (SELECT rowid FROM story_fts WHERE story_fts MATCH ?2)"
   if folderId != 0: where.add "s.feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
   let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
                       StoryColumns & (if where.len > 0: "WHERE " & where.join(" AND ") & " " else: "") &
                       (if laterOnly: "ORDER BY s.later, s.id " else: "ORDER BY s.published DESC, s.id DESC ") & "LIMIT ?4")
   defer: finalize(st)
   st.bindInt(1, feedId); st.bindInt(4, limit); st.bindInt(5, folderId)
+  if match.len > 0: st.bindText(2, match)
   result = rowsOf(st)
 
 proc storiesByIds*(db: PDb, ids: openArray[int64]): seq[StoryRow] =

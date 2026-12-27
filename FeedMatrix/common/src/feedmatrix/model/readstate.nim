@@ -38,6 +38,7 @@ proc shiftUnread(feedId: int64, delta: int) =
   for row in nav.mitems:
     if row.kind == nkAll or (row.kind == nkFeed and row.id == feedId) or (row.kind == nkFolder and row.id in chain) or
        (row.kind == nkFeatured and featured(feedId)): row.unread += delta
+  searchesStale = true
   if crossesZero and hideEmpty: reloadCounts()
 
 proc setLater*(storyIndex: int, at: int64, label: string) =

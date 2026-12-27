@@ -19,6 +19,10 @@ const
   FontSizes* = 8 .. 40
   FetchWorkers* = 1 .. 16        # parallel fetch threads (feedcore caps at 16)
 
+type SavedSearch* = object       # a row under / SEARCH in SOURCES
+  id*: int64                     # > 0, stays the same when it is renamed
+  name*, words*: string
+
 type Prefs* = object
   font*: string
   fontPt*: int
@@ -42,6 +46,7 @@ type Prefs* = object
   lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
   collapsed*: seq[int64]         # folder ids closed in SOURCES
   muted*: seq[string]            # :mute words: headlines holding one are hidden and marked read
+  searches*: seq[SavedSearch]    # `/words > name`
   daemon*: DaemonSettings
 
 proc defaultPrefs*(): Prefs = Prefs(font: DefaultFont, fontPt: DefaultPt, readView: "auto", density: 1, featuredCount: 10, showErrors: true, navCols: 32, readPct: 55, fetchWorkers: 16, blindSearch: "standard", language: AutoLanguage, theme: DefaultTheme, lastSource: "all")
@@ -69,6 +74,14 @@ proc takeLists(root: JsonNode, prefs: var Prefs) =
   if root.isKind("muted", {JArray}):
     for n in root["muted"]:
       if n.kind == JString and n.getStr.len > 0: prefs.muted.add n.getStr
+  if root.isKind("searches", {JArray}):
+    var highest = 0'i64
+    for n in root["searches"]:
+      var search = SavedSearch(id: n{"id"}.getBiggestInt, name: n{"name"}.getStr.strip(), words: n{"words"}.getStr.strip())
+      if search.name.len == 0 or search.words.len == 0: continue
+      if search.id <= highest: search.id = highest + 1   # added by hand: no id, or one already used
+      highest = search.id
+      prefs.searches.add search
 
 proc fromJson*(root: JsonNode): Prefs =
   ## Missing or wrongly typed keys give the defaults, the font size is clamped.
@@ -128,6 +141,7 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["lastSource"] = %prefs.lastSource
   root["collapsed"] = %prefs.collapsed
   root["muted"] = %prefs.muted
+  root["searches"] = %prefs.searches
   root["feedDaemon"] = %["auto", "never", "remote"][ord(prefs.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(prefs.daemon.url)
   root["daemonToken"] = %protectSecret(prefs.daemon.token)

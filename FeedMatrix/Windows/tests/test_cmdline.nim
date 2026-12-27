@@ -42,6 +42,12 @@ suite "commands":
   test "command name is lower-cased, the leading colon and spaces are optional":
     check parseCommand("FONT Cascadia Mono 14") == ("font", @["Cascadia", "Mono", "14"])
     check parseCommand("::q").name == "q"
+
+  test "splitSearch: the name after ' >', a '>' inside a word is searched":
+    check splitSearch("linux kernel > My Kernel") == ("linux kernel", "My Kernel", true)
+    check splitSearch("linux kernel >") == ("linux kernel", "linux kernel", true)
+    check splitSearch("> x") == ("", "x", true)
+    check splitSearch("a->b") == ("a->b", "", false)
     check parseCommand(":   ").name == ""
 
 suite "keys, edge cases":

@@ -707,6 +707,24 @@ msgstr "BEFEHLSZEILE"
 msgid "  /text  Ctrl-f    full-text search (Esc clears)      Up Down  earlier lines   Ctrl-w Ctrl-u  delete word / line"
 msgstr "  /text  Strg-f    Volltextsuche (Esc löscht sie)      Auf Ab  frühere Zeilen   Strg-w Strg-u  Wort / Zeile löschen"
 
+msgid "  /text > name     saves the search as a row under / SEARCH in SOURCES (:ren renames, :del deletes it)"
+msgstr "  /text > name     speichert die Suche als Zeile unter / SUCHE in QUELLEN (:ren benennt um, :del löscht sie)"
+
+msgid "type the words before the >:  /words > name"
+msgstr "die Suchwörter gehören vor das >:  /wörter > name"
+
+msgid "search saved: $1"
+msgstr "Suche gespeichert: $1"
+
+msgid "there is already a search named $1"
+msgstr "es gibt schon eine Suche namens $1"
+
+msgid "delete search $1 (its stories stay)?  y = delete, any other key = keep"
+msgstr "Suche $1 löschen (ihre Artikel bleiben)?  y = löschen, jede andere Taste = behalten"
+
+msgid "deleted search $1"
+msgstr "Suche $1 gelöscht"
+
 #: feedmatrix/draw.nim:289
 msgid "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>"
 msgstr "  :add <url|website> [ordner]   :del [<name>]   :folder <name>   :ren [<alt>] <neu>   :mv <feed> <ordner>   :stats [<name>]   :import <datei.opml>"

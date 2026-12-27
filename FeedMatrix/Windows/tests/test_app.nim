@@ -43,7 +43,7 @@ proc reset() =
   testDb.exec("UPDATE story SET read = 0, starred = 0, later = 0")
   testDb.exec("UPDATE feed SET rank = 0, rank_at = 0")
   mode = mNormal; query = ""; commandText = ""; statusMessage = ""; unreadOnly = false; hideEmpty = false; sortCol = scNone; sortRev = false
-  undoLog = @[]; undoOpen = false; undoByteLimit = UndoByteLimit; selSince = 0; selMouse = false; muted = @[]
+  undoLog = @[]; undoOpen = false; undoByteLimit = UndoByteLimit; selSince = 0; selMouse = false; muted = @[]; savedSearches = @[]; searchCounts.clear()
   focus = pStories; pending = Pending(); deleting = NavRow(); showHelp = false; picked = false; readFor = 0
   selectedNavIndex = 0; firstVisibleNavIndex = 0; firstVisibleStoryIndex = 0; hoverRow = -1; hoverLink = 0; hoverText = ""; lineMark = false; listFree = false; navFree = false
   layoutNavWidth = 0; layoutStoriesX = 0; layoutStoriesWidth = 0; layoutReadX = 0; layoutTopY = 0; layoutListY = 0; layoutListRows = 0; layoutNavRows = 0; layoutReadRows = 0; layoutListHeight = 0
@@ -234,6 +234,106 @@ suite "app: search":
     check query == "ü"
     appChar(8)
     check query == ""
+
+suite "app: saved searches":
+  setup: reset()
+
+  proc labels(): seq[string] = nav.mapIt(it.label)
+  proc save(line: string) =
+    keys line
+    appChar(13)
+
+  test "/ SEARCH is listed only while there are saved searches":
+    check "/ SEARCH" notin labels()
+    save "/apple > Fruit"
+    check mode == mNormal and query == "" and focus == pStories
+    check nav[selectedNavIndex].kind == nkSearch and nav[selectedNavIndex].label == "Fruit" and titles() == @["apple pie"]
+    check labels()[3 .. 4] == @["/ SEARCH", "Fruit"]
+    runCmd("del")
+    keys "y"
+    check savedSearches.len == 0 and "/ SEARCH" notin labels() and testDb.stories().len == 5
+
+  test "the words before the > are searched while the name is typed":
+    keys "/apple > Fr"
+    appTimer(SearchTimer)
+    check titles() == @["apple pie"]
+    appChar(27)
+    check savedSearches.len == 0
+
+  test "no name: the words are it; the same name gets the new words; no words: nothing saved":
+    save "/ap >"
+    check savedSearches.mapIt(it.name) == @["ap"] and titles() == @["apricot jam", "apple pie"]   # newest first
+    save "/cherry > AP"
+    check savedSearches.len == 1 and titles() == @["cherry tart"]
+    save "/ > x"
+    check savedSearches.len == 1 and "before the >" in statusMessage and query == ""
+
+  test "/ SEARCH itself lists the stories of all of them, z folds it":
+    save "/apple > One"
+    save "/cherry > Two"
+    runCmd("go search")
+    check titles() == @["cherry tart", "apple pie"]
+    keys "z"
+    check "One" notin labels() and "/ SEARCH" in labels()
+    keys "z"
+    check "One" in labels()
+
+  test "R marks only what the search finds, u hides it":
+    save "/ap > Fruit"
+    unreadOnly = true
+    rebuildView()
+    keys "R"
+    check testDb.unreadIds().len == 3 and statusMessage == "marked 2 read in Fruit"
+    setFocus(pSources)
+    check view.len == 0
+
+  test "a search whose words hold no letters finds nothing and marks nothing":
+    save "/++ > Plus"
+    check view.len == 0
+    keys "R"
+    check testDb.unreadIds().len == 5
+    save "/apple > Fruit"
+    runCmd("go search")
+    check titles() == @["apple pie"]
+
+  test "the unread counts follow new and read stories":
+    proc counted(): seq[int] =
+      ## What frames do until the thread has answered the newest request.
+      for _ in 1 .. 500:
+        collectSearchCounts()
+        if not searchesStale and not countingSearches(): break
+        sleep(10)
+      nav.filterIt(it.kind in {nkSearches, nkSearch}).mapIt(it.unread)
+    save "/ap > Fruit"
+    save "/apple > Apples"
+    check counted() == @[2, 2, 1]                  # / SEARCH counts the apple pie once
+    testDb.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feedA & ", 'new', 'apple strudel', 5000, 'x')")
+    defer:
+      testDb.exec("DELETE FROM story WHERE guid_key = 'new'")
+      reset()
+    reloadCounts()                                 # as after a refresh
+    rebuildView()
+    check counted() == @[3, 3, 2] and titles() == @["apple strudel", "apple pie"]
+    markRead(0, true)
+    check counted() == @[2, 2, 1]
+    runCmd("del")
+    keys "y"
+    check counted() == @[2, 2]
+
+  test ":ren, :go, settings.json":
+    save "/apple > One"
+    save "/cherry > Two"
+    runCmd("ren one")
+    check "already" in statusMessage
+    runCmd("ren Tart")
+    check nav[selectedNavIndex].label == "Tart" and savedSearches[1].words == "cherry"
+    runCmd("go one")
+    check titles() == @["apple pie"] and parseSourceKey(sourceKey(nav[selectedNavIndex])) == (nkSearch, 1'i64)
+    savedSearches = @[]
+    loadPrefs()
+    check savedSearches.mapIt(it.name) == @["One", "Tart"]
+    savedSearches = @[]
+    savePrefs()
 
 suite "app: reading state":
   setup: reset()

@@ -12,11 +12,11 @@ useDomain "feedmatrix"
 const Commands* = ["about", "add", "del", "export", "folder", "font", "go", "help", "images", "import", "language", "layout", "log", "mouse", "mute", "mv", "quit", "read", "refresh",
                   "ren", "settings", "site", "stale", "stats", "theme", "unmute", "view"]   # runCmd's, without the short q / r and the developer's reload
 
-const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS"]   # :go names of the rows above the tree, their sign left out; in NavKind's order
+const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS", "SEARCH"]   # :go names of the rows above the tree, their sign left out; in NavKind's order
 
 proc categoryNames*(): array[Categories.len, string] =
   ## Categories as SOURCES shows them, in the program's language.
-  [tr("ALL"), tr("STARRED"), tr("READ LATER"), tr("FEATURED"), tr("ERRORS")]
+  [tr("ALL"), tr("STARRED"), tr("READ LATER"), tr("FEATURED"), tr("ERRORS"), tr("SEARCH")]
 
 const
   SettingsKeys* = ["bars", "blindsearch", "errors", "featured", "font", "images", "language", "layout", "markabove", "mouse",

@@ -17,6 +17,7 @@ proc collectEvents() =
   collectTexts()
   collectPictures()
   collectSeek()
+  collectSearchCounts()
   syncRead()
 
 proc appRender*() =

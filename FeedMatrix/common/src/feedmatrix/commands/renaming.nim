@@ -1,4 +1,4 @@
-## :ren and :mv: another name or folder for a feed.
+## :ren and :mv: another name or folder for a feed, another name for a saved search.
 ##
 ## Input:  the arguments of the command: feed name (may hold spaces) and new name or folder; or a feed id and a name (renameFeed).
 ## Output: the change in the database and feeds.json with its undo entry, the lists rebuilt, a status message.
@@ -6,7 +6,7 @@ import std/strutils
 import store/store
 import win
 import ../state/state, ../model/model, ../undo/undo
-import folders
+import folders, searches
 import gettext_i18n
 
 useDomain "feedmatrix"
@@ -24,7 +24,7 @@ proc renameFeed*(feedId: int64, newTitle: string) =
   invalidate()
 
 proc renCmd*(args: seq[string]) =
-  ## :ren <new name> renames the selected feed; :ren <old name> <new name> the feed with that name (case ignored).
+  ## :ren <new name> renames the selected feed or saved search; :ren <old name> <new name> the feed with that name (case ignored).
   ## Names may hold spaces: the longest leading part that is a feed's name is the old one.
   let current = nav[selectedNavIndex]
   for split in countdown(args.len - 1, 1):
@@ -36,6 +36,7 @@ proc renCmd*(args: seq[string]) =
         statusMessage = tr("renamed $1 to $2", [oldTitle, args[split .. ^1].join(" ")])
         return
   if args.len == 0: statusMessage = tr("usage: :ren [<old name>] <new name>")
+  elif current.kind == nkSearch: renameSearch(current.id, args.join(" "))
   elif current.kind != nkFeed: statusMessage = tr("select a feed, or name it: :ren <old name> <new name>")
   else:
     renameFeed(current.id, args.join(" "))

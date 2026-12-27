@@ -106,6 +106,14 @@ suite "settings.json":
     p.lastSource = "feed:12"
     check parsePrefs(writePrefs(fresh(), p)).prefs.lastSource == "feed:12"
 
+  test "saved searches: broken ones are dropped, missing or double ids replaced":
+    let searches = parsePrefs("""{"searches": [{"id": 4, "name": "A", "words": "a"}, {"name": "B", "words": "b"}, {"id": 4, "name": "C", "words": "c"},
+                                               {"id": 9, "name": "", "words": "x"}, {"id": 9, "name": "y"}, 7]}""").prefs.searches
+    var p = defaultPrefs()
+    p.searches = searches
+    check searches.len == 3 and searches[0].id == 4 and searches[1].id == 5 and searches[2].id == 6 and searches[2].name == "C"
+    check parsePrefs(writePrefs(fresh(), p)).prefs.searches == searches
+
   test "the feed bars are off unless switched on":
     var p = defaultPrefs()
     check not p.feedBars

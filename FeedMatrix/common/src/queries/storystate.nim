@@ -18,25 +18,27 @@ proc setLater*(db: PDb, id, at: int64) =
   ## Puts the story on the read-later list as of `at` (unix seconds), 0 takes it off.
   db.exec("UPDATE story SET later = " & $at & " WHERE id = " & $id)
 
-proc unreadStatement(db: PDb, action: string, feedId, olderThan, folderId: int64): PStmt =
+proc unreadStatement(db: PDb, action: string, feedId, olderThan, folderId: int64, match: string): PStmt =
   var where = @["read = 0"]
   if feedId != 0: where.add "feed_id = ?1"
   if olderThan != 0: where.add "published < ?2"
   if folderId != 0: where.add "feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
+  if match.len > 0: where.add "id IN (SELECT rowid FROM story_fts WHERE story_fts MATCH ?4)"
   result = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?3 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
                       action & " WHERE " & where.join(" AND "))
   result.bindInt(1, feedId); result.bindInt(2, olderThan); result.bindInt(3, folderId)
+  if match.len > 0: result.bindText(4, match)
 
-proc markAllRead*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64) =
+proc markAllRead*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64, match = "") =
   ## feedId 0 and folderId 0 = every feed; folderId = that folder and all below it; olderThan (unix time, 0 = no limit):
-  ## only stories published before it.
-  let st = db.unreadStatement("UPDATE story SET read = 1", feedId, olderThan, folderId)
+  ## only stories published before it; match: only what this full-text expression (matchText) finds.
+  let st = db.unreadStatement("UPDATE story SET read = 1", feedId, olderThan, folderId, match)
   defer: finalize(st)
   discard st.step()
 
-proc unreadIds*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64): seq[int64] =
+proc unreadIds*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64, match = ""): seq[int64] =
   ## The stories markAllRead with the same arguments would change (for undo).
-  let st = db.unreadStatement("SELECT id FROM story", feedId, olderThan, folderId)
+  let st = db.unreadStatement("SELECT id FROM story", feedId, olderThan, folderId, match)
   defer: finalize(st)
   while st.step(): result.add st.colInt(0)
 

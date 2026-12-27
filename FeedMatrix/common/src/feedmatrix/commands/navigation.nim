@@ -36,7 +36,7 @@ proc isCategory(index: int, name: string): bool =
   typed in [unicode.toLower(Categories[index]), unicode.toLower(categoryNames()[index])]
 
 proc goCmd*(args: seq[string]) =
-  ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS) of that name in SOURCES
+  ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS, SEARCH) or saved search of that name in SOURCES
   ## (case ignored); a feed also listed under ★ FEATURED / ⚠ ERRORS is taken in its folder (the tree comes last in nav).
   let name = args.join(" ")
   if name.len == 0:
@@ -44,10 +44,11 @@ proc goCmd*(args: seq[string]) =
     return
   var found = -1
   for index, row in nav:
-    if row.kind in {nkFeed, nkFolder}:
+    if row.kind in {nkFeed, nkFolder, nkSearch}:
       if cmpIgnoreCase(row.label, name) == 0: found = index
     elif isCategory(ord(row.kind), name) and found < 0: found = index   # a feed of that name wins
-  if found < 0 and not (feedTitles.anyIt(cmpIgnoreCase(it, name) == 0) or folderNames.anyIt(cmpIgnoreCase(it, name) == 0) or
+  if found < 0 and not (savedSearches.anyIt(cmpIgnoreCase(it.name, name) == 0) or
+                        feedTitles.anyIt(cmpIgnoreCase(it, name) == 0) or folderNames.anyIt(cmpIgnoreCase(it, name) == 0) or
                         toSeq(0 .. Categories.high).anyIt(isCategory(it, name))):
     statusMessage = tr("no feed, folder or category named $1", [name])
   else: goTo(found, name)

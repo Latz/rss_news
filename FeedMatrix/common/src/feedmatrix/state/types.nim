@@ -18,6 +18,7 @@ const
   SearchDelayMs* = 150
   ErrorsFoldId* = -1'i64          # `collapsed` entry of the ⚠ ERRORS group (folder ids are > 0)
   FeaturedFoldId* = -2'i64        # `collapsed` entry of the ★ FEATURED group
+  SearchFoldId* = -3'i64          # `collapsed` entry of the / SEARCH group
   FeaturedMinRank* = 0.5         # rankFeeds: a feed needs this much use (rank) to be considered for ★ FEATURED
   FeaturedCounts* = 0 .. 50       # range of :settings featured N (0: no ★ FEATURED group)
   FeaturedCount* = 10            # ... and the best of them by rank per story of the last 30 days are listed
@@ -37,7 +38,7 @@ const
   RefreshKey* = '\5'
 
 type
-  NavKind* = enum nkAll, nkStar, nkLater, nkFeatured, nkErrors, nkFolder, nkFeed
+  NavKind* = enum nkAll, nkStar, nkLater, nkFeatured, nkErrors, nkSearches, nkFolder, nkFeed, nkSearch   # up to nkSearches in the order of Categories; nkSearch: a saved search
   NavRow* = object
     kind*: NavKind
     id*, folderId*: int64

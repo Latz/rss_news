@@ -99,12 +99,12 @@ proc markReadAbove*(storyIndex: int) =
     pushUndo(UndoEntry(kind: ukRead, ids: changed, label: statusMessage))
 
 proc markRowRead(row: NavRow, olderThan: int64): seq[int64] =
-  ## Marks the feed or folder `row` (else all feeds) read, with `olderThan` > 0 only what is older; returns the stories
+  ## Marks the feed, folder or saved search `row` (else all feeds) read, with `olderThan` > 0 only what is older; returns the stories
   ## that were unread.
   let feedId = if row.kind == nkFeed: row.id else: 0
   let folderId = if row.kind == nkFolder: row.id else: 0
-  result = database.unreadIds(feedId, olderThan, folderId)
-  database.markAllRead(feedId, olderThan, folderId)
+  result = database.unreadIds(feedId, olderThan, folderId, searchMatch(row))
+  database.markAllRead(feedId, olderThan, folderId, searchMatch(row))
 
 proc showRead(cutoff: int64) =
   ## The listed stories older than `cutoff` stay listed (as read) until the headlines column is left.
@@ -114,10 +114,10 @@ proc showRead(cutoff: int64) =
     if unreadOnly: hideOnLeave.incl story.id
 
 proc markFeedRead*(days = 0) =
-  ## The selected feed, folder or ALL and every headline in it (also those beyond the list limit). With days > 0 (`7R`):
+  ## The selected feed, folder, saved search or ALL and every headline in it (also those beyond the list limit). With days > 0 (`7R`):
   ## only what is older than that.
   let row = nav[selectedNavIndex]
-  if row.kind notin {nkAll, nkFolder, nkFeed}:
+  if row.kind notin {nkAll, nkFolder, nkFeed, nkSearches, nkSearch}:
     statusMessage = tr("select a feed or folder")
     return
   let cutoff = if days > 0: nowUnix() - int64(days) * 86400 else: 0'i64

@@ -49,6 +49,7 @@ proc helpLines(): seq[string] = @[
   tr("  menu key Shift-F10  in SOURCES: the feed's menu   in windows: Tab / arrows move, Space / Enter press, Ctrl-Enter OK"),
   "", tr("COMMAND LINE"),
   tr("  /text  Ctrl-f    full-text search (Esc clears)      Up Down  earlier lines   Ctrl-w Ctrl-u  delete word / line"),
+  tr("  /text > name     saves the search as a row under / SEARCH in SOURCES (:ren renames, :del deletes it)"),
   tr("  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>"),
   tr("  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats / :go (shown dimmed from 3 letters on)"),
   tr("  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)"),

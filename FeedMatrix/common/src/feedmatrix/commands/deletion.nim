@@ -1,9 +1,9 @@
-## :del: deleting a feed or folder, after a question.
+## :del: deleting a feed, folder or saved search, after a question.
 ##
 ## Input:  a feed's name or the selected row, the answer (confirmDelete), a feed address (Details window).
 ## Output: the question in the status line and `deleting`; after a yes the row gone from the database, feeds.json and the feed
 ##         link, its undo entry, and the selection near its old place. storyCount, keptNote: what the feed holds.
-import std/strutils
+import std/[strutils, sequtils]
 import feedlink
 import store/store
 import win, feedmenu
@@ -30,11 +30,11 @@ proc keptNote*(feedId: int64): string =
   elif laterKept != "0": result = tr(" ($1 read later)", [laterKept])
 
 proc deleteCmd*(name = "") =
-  ## Asks first; `y` deletes (confirmDelete), any other key keeps it. `name`: that feed instead of the selected row.
+  ## Asks first; `y` deletes (confirmDelete), any other key keeps it. `name`: that feed (or saved search) instead of the selected row.
   if name.len > 0:
     var found = false
     for index, navRow in nav:
-      if navRow.kind == nkFeed and cmpIgnoreCase(navRow.label, name) == 0: selectedNavIndex = index; found = true
+      if navRow.kind in {nkFeed, nkSearch} and cmpIgnoreCase(navRow.label, name) == 0: selectedNavIndex = index; found = true
     if not found:
       statusMessage = tr("no feed named $1", [name])
       return
@@ -47,6 +47,8 @@ proc deleteCmd*(name = "") =
                         count, row.label, count, keptNote(row.id))
   of nkFolder:
     statusMessage = tr("delete folder $1 (its feeds stay, at the top level)?  y = delete, any other key = keep", [row.label])
+  of nkSearch:
+    statusMessage = tr("delete search $1 (its stories stay)?  y = delete, any other key = keep", [row.label])
   else:
     statusMessage = tr("select a feed or a folder in SOURCES first")
     return
@@ -91,6 +93,10 @@ proc confirmDelete*(yes: bool) =
     recordFolderDelete(row.id, tr("deleted folder $1", [row.label]))
     database.deleteFolder(row.id)
     statusMessage = tr("deleted folder $1 (its feeds stay, at the top level)", [row.label])
+  of nkSearch:
+    savedSearches.keepItIf(it.id != row.id)
+    statusMessage = tr("deleted search $1", [row.label])
+    savePrefs()
   else: return
   selectedNavIndex = 0
   reloadCounts()

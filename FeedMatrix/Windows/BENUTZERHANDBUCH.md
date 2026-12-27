@@ -75,6 +75,7 @@ Links verwalten Sie Ihre Abonnements in übersichtlichen Kategorien:
   * `ALL`: Alle Artikel aller Feeds chronologisch zusammengefasst.
   * `★ STARRED`: Gespeicherte Lesezeichen / Favoriten (gehen nie verloren).
   * `» READ LATER`: Temporäre Leseliste für Artikel, die Sie zeitnah lesen möchten.
+  * `/ SUCHE`: Ihre gespeicherten Suchen (nur sichtbar, wenn es welche gibt).
   * `⚠ ERRORS`: Zeigt nur Feeds, deren letzter Abruf fehlgeschlagen ist (automatisch ein-/ausblendbar).
   * `★ FEATURED`: Ihre am häufigsten gelesenen Feeds (automatisch ermittelt via Feed-Ranking).
 * **Ordner & Feeds:** Ordner lassen sich mit `z` / `Z` bzw. Klick auf- und zuklappen.
@@ -170,6 +171,13 @@ FeedMatrix integriert SQLite mit der modernen **FTS5-Volltext-Engine**. Selbst b
 3. Nach einer winzigen Pause während des Tippens filtert FeedMatrix die gesamte Artikelliste in Echtzeit.
 4. Mit **`j` / `k`** bzw. den Pfeiltasten navigieren Sie direkt durch die gefundenen Treffer.
 5. Drücken Sie **`Esc`**, um die Suche zu beenden und zur normalen Übersicht zurückzukehren.
+
+### Suche als Kategorie speichern
+Hängen Sie an die Suche ` > Name` an und drücken Sie **`Enter`**, z. B. `/linux kernel > Kernel`:
+* Links erscheint unter **`/ SUCHE`** die Zeile „Kernel“. Nach jeder Aktualisierung der Feeds laufen die gespeicherten Suchen erneut: Neue Treffer kommen automatisch dazu, die neuesten stehen oben. Die Zahl rechts zeigt die ungelesenen Treffer.
+* Ohne Namen (`/linux kernel >`) heißt die Zeile wie die Suchwörter. Ein schon vergebener Name erhält die neuen Suchwörter.
+* `R` markiert alle Treffer als gelesen, `:go Kernel` springt hin, `:ren` benennt um, `:del` löscht die Suche (nie die Artikel).
+* `/ SUCHE` selbst zeigt die Treffer aller gespeicherten Suchen; `z` klappt die Gruppe zu.
 
 ### Schnelles Anspringen von Quellen mit `:go`
 Wenn Sie Hunderte von Quellen abonniert haben, müssen Sie nicht mühsam durch den Baum scrollen:

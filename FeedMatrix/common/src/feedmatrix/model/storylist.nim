@@ -5,6 +5,7 @@
 import std/[strutils, sets, algorithm, sequtils, times]
 import store/store, queries/queries
 import ../state/state
+from ../cmdline/cmdline import splitSearch
 import sources, listrows
 import gettext_i18n
 
@@ -58,13 +59,13 @@ proc markedStories*(): Slice[int] =
 
 proc storiesOf(row: NavRow, searching: bool): seq[StoryRow] =
   ## The stories of the source, or those the search finds, without the :mute words.
-  if searching: result = database.storiesByIds(database.searchStories(query, 300))
+  if searching: result = database.storiesByIds(database.searchStories(splitSearch(query).words, 300))
   elif row.kind == nkFeatured:
     let ids = featuredIds()
     if ids.len > 0: result = database.stories(unreadOnly = unreadOnly, feedIds = ids)
   else:
     result = database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
-                              starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0))
+                              starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0), match = searchMatch(row))
   if muted.len > 0: result.keepItIf(it.starred or it.later > 0 or not isMuted(it.title, muted))
 
 proc leftEmptyRow(row: NavRow): bool =

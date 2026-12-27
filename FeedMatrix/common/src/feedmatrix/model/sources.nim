@@ -82,6 +82,8 @@ proc sourceKey*(row: NavRow): string =
   of nkLater: "later"
   of nkFeatured: "featured"
   of nkErrors: "errors"
+  of nkSearches: "searches"
+  of nkSearch: "search:" & $row.id
   of nkFolder: "folder:" & $row.id
   of nkFeed: "feed:" & $row.id
 
@@ -93,8 +95,10 @@ proc parseSourceKey*(key: string): (NavKind, int64) =
   if key == "later": return (nkLater, 0'i64)
   if key == "errors": return (nkErrors, 0'i64)
   if key == "featured": return (nkFeatured, 0'i64)
-  if parts.len != 2 or parts[0] notin ["folder", "feed"]: return
-  try: result = ((if parts[0] == "folder": nkFolder else: nkFeed), int64(parseBiggestInt(parts[1])))
+  if key == "searches": return (nkSearches, 0'i64)
+  if parts.len != 2 or parts[0] notin ["folder", "feed", "search"]: return
+  let kind = if parts[0] == "folder": nkFolder elif parts[0] == "feed": nkFeed else: nkSearch
+  try: result = (kind, int64(parseBiggestInt(parts[1])))
   except ValueError: discard
 
 proc snapRanks*() =
@@ -134,6 +138,23 @@ proc addFeaturedRows(label: string, keep: (NavKind, int64), keepGroup: int) =
     row.ranked = true
     row.inFeatured = true
     nav.add row
+
+proc addSearchRows(label: string) =
+  ## / SEARCH: the saved searches, a foldable group; not listed without any.
+  if savedSearches.len == 0: return
+  let folded = SearchFoldId in collapsed
+  nav.add NavRow(kind: nkSearches, label: label, unread: searchCounts.getOrDefault(0), folded: folded)
+  if folded: return
+  for search in savedSearches:
+    nav.add NavRow(kind: nkSearch, id: search.id, depth: 1, label: search.name, unread: searchCounts.getOrDefault(search.id))
+
+proc searchMatch*(row: NavRow): string =
+  ## The full-text expression of a saved search, of / SEARCH: any of them; "" for other rows.
+  if row.kind notin {nkSearches, nkSearch}: return
+  var matches: seq[string]
+  for search in savedSearches:
+    if row.kind == nkSearches or search.id == row.id: matches.add "(" & matchText(search.words) & ")"
+  result = if matches.len > 0: matches.join(" OR ") else: "\"\""   # finds nothing; "" would mean every story
 
 proc addErrorRows(label: string, keep: (NavKind, int64)) =
   ## ⚠ ERRORS: the feeds whose last fetch failed, as a foldable group (only while there are some, or it is selected).
@@ -175,10 +196,12 @@ proc reloadCounts*() =
   let names = categoryNames()
   nav = @[NavRow(kind: nkAll, label: names[ord(nkAll)], unread: total), NavRow(kind: nkStar, label: "★ " & names[ord(nkStar)], unread: starred),
          NavRow(kind: nkLater, label: "» " & names[ord(nkLater)], unread: later)]
+  addSearchRows("/ " & names[ord(nkSearches)])
   addFeaturedRows("★ " & names[ord(nkFeatured)], keep, keepGroup)
   addErrorRows("⚠ " & names[ord(nkErrors)], keep)
   addTreeRows(if keepGroup == 0: keep else: (nkAll, 0'i64))   # selected in FEATURED / ERRORS: the tree copy needs no exemption
   selectRow(keep, keepGroup)
+  searchesStale = true   # new stories, others read: the saved searches are run again
 
 proc recomputeHeat*() =
   heatMap = database.heat(nowUnix())

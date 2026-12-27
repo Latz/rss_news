@@ -27,6 +27,9 @@ var
   starred*, later* = 0
   collapsed*: HashSet[int64]      # folder ids closed in SOURCES (`z`, `Z`), kept in settings.json
   muted*: seq[string]             # :mute words (kept in settings.json): their headlines are hidden and marked read
+  savedSearches*: seq[SavedSearch]   # `/words > name` (kept in settings.json): the rows under / SEARCH
+  searchCounts*: Table[int64, int]   # unread stories each saved search finds, by its id; 0: all of them together
+  searchesStale* = true           # searchCounts are to be made again (fetching/searchcounting)
   pickerMenu*: seq[proc ()]       # the picker is a feed's right-click menu: what each entry does (empty = no menu)
   pickerMenuX*, pickerMenuY*: float32   # where the right click was: the menu opens beside it
   pickerGo* = false               # the picker lists feeds to go to (:stale), not feeds to add

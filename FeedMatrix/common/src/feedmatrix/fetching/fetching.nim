@@ -1,8 +1,9 @@
 ## Fetching (own fetcher or the feed daemon), settings.json / feeds.json reloads, the settings window.
 ##
-## Input:  see ownfetch (feeds), daemonevents (the daemon's events), filereload (the two files), settingswindow (its result).
-## Output: see there; this file only passes on the four modules, their shared helpers stay internal.
-import ownfetch, daemonevents, filereload, settingswindow
-export filereload, settingswindow
+## Input:  see ownfetch (feeds), daemonevents (the daemon's events), filereload (the two files), settingswindow (its result),
+##         searchcounting (the saved searches).
+## Output: see there; this file only passes on the five modules, their shared helpers stay internal.
+import ownfetch, daemonevents, filereload, settingswindow, searchcounting
+export filereload, settingswindow, searchcounting
 export ownfetch except turnIcon
 export daemonevents except daemonInfo

@@ -14,11 +14,11 @@ import gettext_i18n
 useDomain "feedmatrix"
 
 proc belowGroup(navIndex: int): bool =
-  ## The first row after ⚠ ERRORS / ★ FEATURED: it gets a line above, so it does not look like part of the group.
+  ## The first row after ⚠ ERRORS / ★ FEATURED / / SEARCH: it gets a line above, so it does not look like part of the group.
   let row = nav[navIndex]
   if navIndex == 0 or row.kind notin {nkFeed, nkFolder} or row.inErrors or row.inFeatured: return false
   let above = nav[navIndex - 1]
-  above.kind in {nkErrors, nkFeatured} or above.inErrors or above.inFeatured
+  above.kind in {nkErrors, nkFeatured, nkSearches, nkSearch} or above.inErrors or above.inFeatured
 
 proc navUnread(right, y: float32, row: NavRow, color: Color, bold = false) =
   if row.unread > 0: textR(right, y, $row.unread, color, bold)
@@ -54,6 +54,12 @@ proc navRow(x, y, width: float32, row: NavRow) =
     let color = if row.kind == nkErrors: colorBad else: colorAccent
     foldableRow(x, y, width, 0, row, color)
     navUnread(right, y, row, color, true)
+  of nkSearches:
+    foldableRow(x, y, width, 0, row, colorWarn)
+    navUnread(right, y, row, colorWarn, true)
+  of nkSearch:
+    text(x + cw * 3, y, row.label.fit(max(4, int(width / cw) - 10)), if row.unread > 0: colorText else: colorDim)
+    navUnread(right, y, row, colorWarn)
   of nkFolder:
     foldableRow(x, y, width, row.depth * 2, row, colorDim)
     navUnread(right, y, row, colorText)

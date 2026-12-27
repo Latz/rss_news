@@ -182,6 +182,11 @@ msgstr ""
 msgid "ERRORS"
 msgstr ""
 
+#: feedmatrix/cmdline/names.nim:19
+#: feedmatrix/draw/statusline.nim:97
+msgid "SEARCH"
+msgstr ""
+
 #: feedmatrix/commands/adding.nim:40
 msgid "added feed $1"
 msgstr ""
@@ -263,7 +268,7 @@ msgstr ""
 #: feedmatrix/commands/deletion.nim:39
 #: feedmatrix/commands/feedinfo.nim:27
 #: feedmatrix/commands/feedinfo.nim:39
-#: feedmatrix/commands/renaming.nim:63
+#: feedmatrix/commands/renaming.nim:64
 msgid "no feed named $1"
 msgstr ""
 
@@ -279,24 +284,32 @@ msgid "delete folder $1 (its feeds stay, at the top level)?  y = delete, any oth
 msgstr ""
 
 #: feedmatrix/commands/deletion.nim:51
+msgid "delete search $1 (its stories stay)?  y = delete, any other key = keep"
+msgstr ""
+
+#: feedmatrix/commands/deletion.nim:53
 msgid "select a feed or a folder in SOURCES first"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:79
+#: feedmatrix/commands/deletion.nim:81
 msgid "nothing deleted"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:86
-#: feedmatrix/commands/deletion.nim:89
+#: feedmatrix/commands/deletion.nim:88
+#: feedmatrix/commands/deletion.nim:91
 msgid "deleted feed $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:91
+#: feedmatrix/commands/deletion.nim:93
 msgid "deleted folder $1"
 msgstr ""
 
-#: feedmatrix/commands/deletion.nim:93
+#: feedmatrix/commands/deletion.nim:95
 msgid "deleted folder $1 (its feeds stay, at the top level)"
+msgstr ""
+
+#: feedmatrix/commands/deletion.nim:98
+msgid "deleted search $1"
 msgstr ""
 
 #: feedmatrix/commands/feedinfo.nim:27
@@ -361,31 +374,31 @@ msgstr ""
 msgid "usage: :go <feed, folder or category>"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:52
+#: feedmatrix/commands/navigation.nim:53
 msgid "no feed, folder or category named $1"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:68
+#: feedmatrix/commands/navigation.nim:69
 msgid "usage: :stale [days]"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:73
+#: feedmatrix/commands/navigation.nim:74
 msgid "none"
 msgstr ""
 
-#: feedmatrix/commands/navigation.nim:75
+#: feedmatrix/commands/navigation.nim:76
 msgid "every feed has a story from the last $1 day"
 msgid_plural "every feed has a story from the last $1 days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/navigation.nim:79
+#: feedmatrix/commands/navigation.nim:80
 msgid "$1 feed without a story for $2"
 msgid_plural "$1 feeds without a story for $2"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/commands/navigation.nim:79
+#: feedmatrix/commands/navigation.nim:80
 msgid "$1 day"
 msgid_plural "$1 days"
 msgstr[0] ""
@@ -464,7 +477,8 @@ msgstr ""
 
 #: feedmatrix/commands/renaming.nim:18
 #: feedmatrix/commands/renaming.nim:36
-#: feedmatrix/commands/renaming.nim:42
+#: feedmatrix/commands/renaming.nim:43
+#: feedmatrix/commands/searches.nim:53
 msgid "renamed $1 to $2"
 msgstr ""
 
@@ -472,21 +486,33 @@ msgstr ""
 msgid "usage: :ren [<old name>] <new name>"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:39
+#: feedmatrix/commands/renaming.nim:40
 msgid "select a feed, or name it: :ren <old name> <new name>"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:55
-#: feedmatrix/commands/renaming.nim:61
+#: feedmatrix/commands/renaming.nim:56
+#: feedmatrix/commands/renaming.nim:62
 msgid "moved $1 to $2"
 msgstr ""
 
-#: feedmatrix/commands/renaming.nim:63
+#: feedmatrix/commands/renaming.nim:64
 msgid "usage: :mv <feed> <folder>"
 msgstr ""
 
 #: feedmatrix/commands/running.nim:64
 msgid "unknown command: $1"
+msgstr ""
+
+#: feedmatrix/commands/searches.nim:22
+msgid "type the words before the >:  /words > name"
+msgstr ""
+
+#: feedmatrix/commands/searches.nim:35
+msgid "search saved: $1"
+msgstr ""
+
+#: feedmatrix/commands/searches.nim:49
+msgid "there is already a search named $1"
 msgstr ""
 
 #: feedmatrix/commands/simplesettings.nim:46
@@ -732,30 +758,34 @@ msgid "  /text  Ctrl-f    full-text search (Esc clears)      Up Down  earlier li
 msgstr ""
 
 #: feedmatrix/draw/helpbox.nim:52
-msgid "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>"
+msgid "  /text > name     saves the search as a row under / SEARCH in SOURCES (:ren renames, :del deletes it)"
 msgstr ""
 
 #: feedmatrix/draw/helpbox.nim:53
-msgid "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats / :go (shown dimmed from 3 letters on)"
+msgid "  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>"
 msgstr ""
 
 #: feedmatrix/draw/helpbox.nim:54
-msgid "  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)"
+msgid "  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats / :go (shown dimmed from 3 letters on)"
 msgstr ""
 
 #: feedmatrix/draw/helpbox.nim:55
-msgid "  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log"
+msgid "  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)"
 msgstr ""
 
 #: feedmatrix/draw/helpbox.nim:56
-msgid "  :site [<name>]  the feed's website   :stale [days]  feeds without a story for 90 days   :mute <word>  :unmute <word>  hide headlines"
+msgid "  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log"
 msgstr ""
 
 #: feedmatrix/draw/helpbox.nim:57
-msgid "  :font [name] N   :theme [name]   :language [name]   :read   :refresh   :settings [name] [value] (Tab lists them)   :q"
+msgid "  :site [<name>]  the feed's website   :stale [days]  feeds without a story for 90 days   :mute <word>  :unmute <word>  hide headlines"
 msgstr ""
 
 #: feedmatrix/draw/helpbox.nim:58
+msgid "  :font [name] N   :theme [name]   :language [name]   :read   :refresh   :settings [name] [value] (Tab lists them)   :q"
+msgstr ""
+
+#: feedmatrix/draw/helpbox.nim:59
 msgid "  ? F1  this help      Esc closes it"
 msgstr ""
 
@@ -826,7 +856,7 @@ msgstr ""
 msgid "all"
 msgstr ""
 
-#: feedmatrix/draw/sourcespane.nim:65
+#: feedmatrix/draw/sourcespane.nim:71
 msgid "SOURCES"
 msgstr ""
 
@@ -870,10 +900,6 @@ msgstr ""
 
 #: feedmatrix/draw/statusline.nim:96
 msgid "NORMAL"
-msgstr ""
-
-#: feedmatrix/draw/statusline.nim:97
-msgid "SEARCH"
 msgstr ""
 
 #: feedmatrix/draw/statusline.nim:98
@@ -944,38 +970,38 @@ msgstr ""
 msgid "text copied"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:84
+#: feedmatrix/input/actions.nim:86
 msgid "marked unread: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:84
+#: feedmatrix/input/actions.nim:86
 msgid "marked read: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:91
+#: feedmatrix/input/actions.nim:93
 msgid "unstarred: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:91
+#: feedmatrix/input/actions.nim:93
 msgid "starred: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:101
+#: feedmatrix/input/actions.nim:103
 #: feedmatrix/model/markranges.nim:83
 msgid "off later: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:102
+#: feedmatrix/input/actions.nim:104
 #: feedmatrix/model/markranges.nim:83
 msgid "read later: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:120
-#: feedmatrix/model/storylist.nim:121
+#: feedmatrix/input/actions.nim:122
+#: feedmatrix/model/storylist.nim:122
 msgid "sort: $1"
 msgstr ""
 
-#: feedmatrix/input/actions.nim:130
+#: feedmatrix/input/actions.nim:132
 msgid "link copied"
 msgstr ""
 
@@ -1041,31 +1067,31 @@ msgid_plural "marked read: older than $1 days"
 msgstr[0] ""
 msgstr[1] ""
 
-#: feedmatrix/model/readstate.nim:55
+#: feedmatrix/model/readstate.nim:56
 msgid "read, off later: $1"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:107
+#: feedmatrix/model/storylist.nim:108
 msgid "age"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:108
+#: feedmatrix/model/storylist.nim:109
 msgid "source"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:109
+#: feedmatrix/model/storylist.nim:110
 msgid "headline"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:110
+#: feedmatrix/model/storylist.nim:111
 msgid "time"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:121
+#: feedmatrix/model/storylist.nim:122
 msgid "newest first"
 msgstr ""
 
-#: feedmatrix/model/storylist.nim:121
+#: feedmatrix/model/storylist.nim:122
 msgid "oldest first"
 msgstr ""
 
@@ -1130,7 +1156,7 @@ msgstr ""
 msgid "settings not saved: $1"
 msgstr ""
 
-#: feedmatrix/state/saving.nim:61
+#: feedmatrix/state/saving.nim:62
 msgid "feeds.json not saved: $1"
 msgstr ""
 

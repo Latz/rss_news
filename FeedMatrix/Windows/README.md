@@ -24,7 +24,7 @@ puts the Windows ones on the path. Reused by import: SignalGrid's `gfx.nim` (Dir
 | Zone | Content |
 |---|---|
 | Top strip | clock, 48 h volume sparkline, unread, feeds ok/total, failing feeds; right: fetch progress or the feed daemon state |
-| SOURCES | ALL, ★ STARRED, » READ LATER, ⚠ ERRORS (only while feeds failed their last fetch: those feeds, also kept in their folders; `z` / `Z` or a click fold it), folders (`z` / `Z` close and open them) and feeds (those without a folder above all folders); health dot (red = last fetch failed), unread count, 24 h sparkline (Settings) |
+| SOURCES | ALL, ★ STARRED, » READ LATER, / SEARCH (only while there are saved searches: those, newest stories first; they are run again after every refresh, the number is the unread stories they find), ⚠ ERRORS (only while feeds failed their last fetch: those feeds, also kept in their folders; `z` / `Z` or a click fold it), folders (`z` / `Z` close and open them) and feeds (those without a folder above all folders); health dot (red = last fetch failed), unread count, 24 h sparkline (Settings) |
 | STORIES | unread dot, star, age (heat-coloured), source, headline; read stories dimmed; click a column title to sort |
 | READ | headline, SRC / BY / TIME / LINK / READ, then the text wrapped to the pane; `p` hides the pane |
 | Bottom | mode chip (NORMAL / SEARCH / COMMAND), search or command line, messages, a pending count |
@@ -114,6 +114,7 @@ A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7R`). Smal
 | menu key / `Shift-F10` (SOURCES) | the feed's menu, as on a right click |
 | **Search and commands** | |
 | `/` / `Ctrl-f` | full-text search (FTS5, live after a typing pause; `Esc` clears) |
+| `/words > name` + `Enter` | saves the search as a row under / SEARCH in SOURCES (without a name: its words are it; an existing name gets the new words). `R`, `:go`, `:ren` and `:del` work on it |
 | `:` | command line (below) |
 | `Up` `Down` in `:` and `/` | earlier entries (this session); `Ctrl-w` / `Ctrl-u` delete a word / the line |
 | `Ctrl-v` / `Shift-Insert` | paste into the command or search line |
@@ -143,7 +144,7 @@ Dragging the mouse in READ marks text.
 | `:folder <name>` | new folder |
 | `:import <file.opml>` | import an OPML file |
 | `:export <file.opml>` | write every feed, in its folders (nested), as OPML; `:import` reads it back |
-| `:go <name>` | select the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS) of that name in SOURCES (Tab completes; from 3 letters on), focus on its headlines |
+| `:go <name>` | select the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS, SEARCH) or saved search of that name in SOURCES (Tab completes; from 3 letters on), focus on its headlines |
 | `:log` | the fetch log window (also Settings → Display → Fetch log) |
 | `:site [name]` | the website of the named feed, else of the selected feed or story, in the browser |
 | `:stale [days]` | the feeds without a story for that many days (90), stalest first, in a list: Enter goes there |

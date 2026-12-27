@@ -15,7 +15,7 @@ const SortNames: array[SortCol, string] = ["", "age", "source", "title"]   # set
 
 proc savePrefs*() =
   try: prefsSeen = writePrefs(prefsPath, Prefs(language: languageName, font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, density: density, feedBars: feedBars, rankFeeds: rankFeeds, featuredCount: featuredCount, showErrors: showErrors, markAboveRead: markAboveRead, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
-                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), muted: muted, daemon: daemon))
+                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), muted: muted, searches: savedSearches, daemon: daemon))
   except CatchableError as e: statusMessage = tr("settings not saved: $1", [e.msg])
 
 proc loadPrefs*() =
@@ -44,6 +44,7 @@ proc loadPrefs*() =
   lastSource = loaded.lastSource
   collapsed = toHashSet(loaded.collapsed)
   muted = loaded.muted
+  savedSearches = loaded.searches
   sortRev = loaded.sort.startsWith("-")
   sortCol = scNone
   for column in SortCol:

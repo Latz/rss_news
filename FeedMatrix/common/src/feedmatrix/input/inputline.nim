@@ -1,7 +1,7 @@
 ## Typing in the `:` and `/` line: characters, erasing, history, Tab, Enter, live search.
 ##
 ## Input:  a typed character code (inputChar), a direction in the history (historyKey); the clipboard on Ctrl-V.
-## Output: commandText or query in the shared state; on Enter the command run or the search done, the line in its history.
+## Output: commandText or query in the shared state; on Enter the command run or the search done or saved (`/words > name`), the line in its history.
 from std/unicode import runeLen
 from std/strutils import strip, split, rfind
 import win
@@ -55,8 +55,10 @@ proc enterLine() =
   else:
     killTimer(SearchTimer)
     historyAdd(searchHistory, query)
-    if query.runeLen > 0: rebuildView(0)
     focus = pStories
+    let typed = splitSearch(query)
+    if typed.save: saveSearch(typed.words, typed.name)
+    elif query.runeLen > 0: rebuildView(0)
 
 proc clipboardLine(): string =
   ## The clipboard on one line.

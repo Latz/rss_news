@@ -34,6 +34,7 @@ proc foldIdOf(row: NavRow): int64 =
   ## The `collapsed` entry of the group the row heads or is listed in, 0 = none.
   if row.kind == nkErrors or row.inErrors: ErrorsFoldId
   elif row.kind == nkFeatured or row.inFeatured: FeaturedFoldId
+  elif row.kind in {nkSearches, nkSearch}: SearchFoldId
   elif row.kind == nkFolder: row.id
   elif row.kind == nkFeed: row.folderId
   else: 0
@@ -44,6 +45,7 @@ proc toggleAllFolds() =
     for folder in folderList: collapsed.incl folder.id
     collapsed.incl ErrorsFoldId
     collapsed.incl FeaturedFoldId
+    collapsed.incl SearchFoldId
 
 proc toggleFold*(all = false) =
   ## `z`: close / open the folder of the selected SOURCES row (a feed selects its folder first, so the selection stays
@@ -54,7 +56,7 @@ proc toggleFold*(all = false) =
     if id == 0: return
     if id in collapsed: collapsed.excl id else: collapsed.incl id
     for rowIndex, navRow in nav:
-      if navRow.kind in {nkFolder, nkErrors, nkFeatured} and foldIdOf(navRow) == id: selectedNavIndex = rowIndex
+      if navRow.kind in {nkFolder, nkErrors, nkFeatured, nkSearches} and foldIdOf(navRow) == id: selectedNavIndex = rowIndex
   reloadCounts()
   ensureNavVisible()
   rebuildView(0)
