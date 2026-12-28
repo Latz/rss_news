@@ -1,4 +1,5 @@
-import std/[strutils, xmltree]
+import std/strutils except escape
+import std/xmltree
 import mutants, runner
 
 type Score* = object

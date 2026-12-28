@@ -8,7 +8,7 @@ suite "scan":
     let ms = scan("let x = a == b and not c")
     check ms.origs == @["==", "and", "not"]
     check ms[0].repl == "!="
-    check (ms[0].line, ms[0].col) == (1, 12)
+    check (ms[0].line, ms[0].col) == (1, 11)
 
   test "strings, chars, comments, backticks are skipped":
     let src = "let s = \"a == b\" # x + y\nlet c = '+'\nlet r = r\"1 + \"\"2\"\nproc `+`(a: int) = discard\n#[ a - b\n #[ 1 ]# 0 ]#\n"

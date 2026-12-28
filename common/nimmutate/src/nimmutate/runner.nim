@@ -16,12 +16,14 @@ type
 
 proc run*(cfg: Config): RunResult =
   let logFile = getTempDir() / "nimmutate_" & $getCurrentProcessId() & ".log"
+  # nimqc:ignore(sink/start-process) reason="testCmd is the developer's own shell command, log path quoted"
   let p = startProcess(cfg.testCmd & " > " & quoteShell(logFile) & " 2>&1",
                        workingDir = cfg.dir, options = {poEvalCommand, poUsePath})
   result.code = p.waitForExit(cfg.timeoutMs)
   if p.running:
     result.timedOut = true
     # kill the whole tree: the test binary is a grandchild of the shell
+    # nimqc:ignore(sink/exec-shell) reason="only a numeric PID is added"
     when defined(windows): discard execShellCmd("taskkill /T /F /PID " & $p.processID & " > nul 2>&1")
     else: p.kill()
     discard p.waitForExit(5000)
