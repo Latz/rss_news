@@ -105,6 +105,7 @@ proc hideToTray*(window: HWND, tooltip: string, onQuit: proc ()) =
   nid.hIcon = icon
   let tip = newWideCString(tooltip)
   for i in 0 ..< min(tooltip.len, nid.szTip.len - 1):
+    # nimqc:ignore(sink/cast) reason="same size: UTF-16 unit as a number"
     let unit = cast[uint16](tip[i])
     if unit == 0: break
     nid.szTip[i] = WCHAR(unit)
