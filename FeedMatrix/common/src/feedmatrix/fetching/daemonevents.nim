@@ -10,7 +10,7 @@ from sqlite import exec
 import reader2/daemonfeed, reader2/settings
 import win, logwin
 import ../state/state, ../model/model
-import ownfetch
+import ownfetch, alerting
 
 proc linkConfig*(): LinkConfig =
   ## What the feed link needs to know about this program and its daemon.
@@ -137,12 +137,14 @@ proc takeDaemonStories(event: LinkEvent) =
   ## Output: the stories in the store, lists and counters brought up to date, the acknowledgement sent
   # an external daemon hands the articles over, so does the Linux daemon (also local); the local Windows daemon
   # writes them into feeds.db
+  let newestBefore = database.newestStoryId()
   var added = if event.articles.len > 0: database.storeArticles(event.articles) else: 0
   if daemon.setting != dsRemote:
     let merged = database.mergeDaemonRows(daemonDbPath(workDir), daemonRowid)
     added += merged.added
     daemonRowid = merged.lastRowid
   if added > 0:
+    discard alertNew(newestBefore, epochTime() - startedAt < StartSecs)   # the lists are reloaded below
     daemonBusy()
     daemonNew += added
     turnIcon(3)   # the daemon does not report its fetching, only the new stories (they also end a refresh's 30 s)

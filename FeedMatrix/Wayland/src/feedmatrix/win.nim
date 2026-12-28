@@ -7,7 +7,7 @@
 ## Output: the effect on the desktop (repaint, taskbar, browser, clipboard); keys held, clipboard text, answer, window
 ##         size, theme name; filesChanged when a watched file changed.
 from std/hashes import hash
-import std/[os, strutils, tables, posix]
+import std/[os, osproc, strutils, tables, posix]
 import desktop, autotheme
 
 const glue = currentSourcePath().parentDir / "qtglue.h"
@@ -151,6 +151,13 @@ proc systemTheme*(): string =
   ## Input:  none (systemLook, qtDark)
   ## Output: the theme's name
   themeFor(systemLook, qtDark)
+
+proc showAlert*(title, text: string) =
+  ## A desktop notification, through notify-send (libnotify); none when that is not installed.
+  ## Input:  title: its heading; text: what is below (plain, its & and < are escaped: the body may hold markup)
+  ## Output: the notification
+  discard execCmd("notify-send -a FeedMatrix -i de.latz.feedmatrix -- " & quoteShell(title) & " " &
+                  quoteShell(text.multiReplace(("&", "&amp;"), ("<", "&lt;"))) & " &")   # &: the UI does not wait for it
 
 # ---------------------------------------------------------------- small things
 proc ctrlDown*(): bool =

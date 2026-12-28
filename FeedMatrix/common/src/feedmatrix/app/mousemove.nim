@@ -74,6 +74,7 @@ proc appMouseUp*() =
   ## Output: `dragging` = 0; settings.json written after a pane border was moved
   if dragging != 0:
     if dragging < 3: savePrefs()
+    if dragging == 3: invalidate()   # the next frame may load more headlines
     dragging = 0
 
 proc appMouseLeave*() =

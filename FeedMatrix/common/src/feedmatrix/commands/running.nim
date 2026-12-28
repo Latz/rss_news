@@ -7,7 +7,7 @@ import win
 from logwin import openLogWindow
 import ../cmdline/cmdline
 import ../state/state, ../model/model, ../fetching/fetching
-import adding, appearance, deletion, feedinfo, folders, muting, navigation, opmlfiles, readviews, renaming, simplesettings
+import adding, alertswitch, appearance, deletion, feedinfo, folders, muting, navigation, opmlfiles, readviews, renaming, simplesettings
 import gettext_i18n
 
 useDomain "feedmatrix"
@@ -48,6 +48,7 @@ let commandProcs: Table[string, CommandProc] = {
   "language": CommandProc(proc (args: seq[string]) = settingsCmd(@["language"] & args)),
   "help": CommandProc(proc (_: seq[string]) = showHelpBox(about = false)),
   "about": CommandProc(proc (_: seq[string]) = showHelpBox(about = true)),
+  "alert": CommandProc(alertCmd),
   "images": CommandProc(imagesCmd),
   "mouse": CommandProc(mouseCmd),
   "layout": CommandProc(layoutCmd),

@@ -57,6 +57,24 @@ proc unreadIds*(db: PDb, feedId = 0'i64, olderThan = 0'i64, folderId = 0'i64, ma
   defer: finalize(st)
   while st.step(): result.add st.colInt(0)
 
+proc addAlerts*(db: PDb, ids: openArray[int64]) =
+  ## Lists stories under ALERTS; those read meanwhile leave it.
+  ## Input:  db: the store; ids: the stories' ids
+  ## Output: the table alert_story
+  db.exec("BEGIN")
+  db.exec("DELETE FROM alert_story WHERE story_id IN (SELECT id FROM story WHERE read = 1)")
+  for id in ids: db.exec("INSERT OR IGNORE INTO alert_story (story_id) VALUES (" & $id & ")")
+  db.exec("COMMIT")
+
+proc unreadAlerts*(db: PDb, olderThan = 0'i64): seq[int64] =
+  ## The unread stories under ALERTS.
+  ## Input:  db: the store; olderThan: only those published before it (unix time), 0 = all
+  ## Output: their ids
+  let st = db.prepare("SELECT s.id FROM alert_story a JOIN story s ON s.id = a.story_id WHERE s.read = 0" &
+                      (if olderThan != 0: " AND s.published < " & $olderThan else: ""))
+  defer: finalize(st)
+  while st.step(): result.add st.colInt(0)
+
 proc isMuted*(title: string, words: openArray[string]): bool =
   ## The headline holds one of the :mute words (ASCII case ignored, as SQLite's LIKE in markMutedRead).
   ## Input:  title: the headline; words: the muted words

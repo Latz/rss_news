@@ -5,9 +5,10 @@
 ##         message. refreshNow asks the feed daemon when that one fetches.
 import std/times
 import feedlink
-import refresh/refresh
+import refresh/refresh, queries/queries
 import win
 import ../state/state, ../model/model
+import alerting
 import gettext_i18n
 
 useDomain "feedmatrix"
@@ -19,12 +20,15 @@ proc turnIcon*(seconds: float) =
   iconTurnUntil = epochTime() + seconds
   setTimer(IconTimer, 100)
 
+var newestBefore = 0'i64   # the newest story id when the running fetch began: one alert for all it brings
+
 proc startRefreshNow*(manual = true) =
   ## Starts the program's own fetching, unless it is running.
   ## Input:  manual: true = asked for by the user, false = by the clock
   ## Output: refreshing, lastRefresh, the timers set
   if refreshing: return
   lastRefresh = epochTime()
+  newestBefore = database.newestStoryId()
   if database.startRefresh(stateFile, defaultPolicy(manual, fetchWorkers), wakeContext, int(hwnd)):
     refreshing = true
     setTimer(RefreshTimer, 500)   # the fetcher notifies only at the end: show progress
@@ -36,6 +40,7 @@ proc collectRefresh*() =
   ## Output: lists reloaded now and then, refreshInfo and refreshing
   let poll = database.pollRefresh()
   if poll.changed: reloadPending = true
+  if poll.ready and alertNew(newestBefore, lastRefresh - startedAt < StartSecs): reloadPending = true
   if reloadPending and (poll.ready or epochTime() - lastReload > ReloadEverySec):   # not every 500 ms: ~16 ms per reload, 316 in 80 s measured
     reloadPending = false
     lastReload = epochTime()

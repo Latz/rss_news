@@ -42,8 +42,13 @@ proc shiftUnread(feedId: int64, delta: int) =
   for row in nav.mitems:
     if row.kind == nkAll or (row.kind == nkFeed and row.id == feedId) or (row.kind == nkFolder and row.id in chain) or
        (row.kind == nkFeatured and featured(feedId)): row.unread += delta
+  var alertsDone = false
+  for row in nav.mitems:
+    if row.kind == nkAlerts:
+      row.unread = database.unreadAlerts().len
+      alertsDone = row.unread == 0
   searchesStale = true
-  if crossesZero and hideEmpty: reloadCounts()
+  if crossesZero and hideEmpty or alertsDone: reloadCounts()
 
 proc setLater*(storyIndex: int, at: int64, label: string) =
   ## Puts the story on / takes it off the read-later list; undoable, the count follows.

@@ -47,7 +47,7 @@ proc argumentCompletion(command, part: string, titles, folders: openArray[string
   let longEnough = part.runeLen >= 3
   let oneWord = ' ' notin part
   case command
-  of "mv", "ren", "del", "stats", "site":
+  of "mv", "ren", "del", "stats", "site", "alert":
     if longEnough: return (0, @titles)
   of "go":   # feeds, folders and the categories
     if longEnough: return (0, @titles & @folders & @(categoryNames()) & @Categories)   # `matches` drops the doubles

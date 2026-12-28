@@ -24,8 +24,8 @@ puts the Windows ones on the path. Reused by import: SignalGrid's `gfx.nim` (Dir
 | Zone | Content |
 |---|---|
 | Top strip | clock, 48 h volume sparkline, unread, feeds ok/total, failing feeds; right: fetch progress or the feed daemon state |
-| SOURCES | ALL, ★ STARRED, » READ LATER, / SEARCH (only while there are saved searches: those, newest stories first; they are run again after every refresh, the number is the unread stories they find), ⚠ ERRORS (only while feeds failed their last fetch: those feeds, also kept in their folders; `z` / `Z` or a click fold it), folders (`z` / `Z` close and open them) and feeds (those without a folder above all folders); health dot (red = last fetch failed), unread count, 24 h sparkline (Settings) |
-| STORIES | unread dot, star, age (heat-coloured), source, headline; read stories dimmed; click a column title to sort |
+| SOURCES | ALL, ★ STARRED, » READ LATER, ! ALERTS (only while there are unread stories that came with an alert, see `:alert`), / SEARCH (only while there are saved searches: those, newest stories first; they are run again after every refresh, the number is the unread stories they find), ⚠ ERRORS (only while feeds failed their last fetch: those feeds, also kept in their folders; `z` / `Z` or a click fold it), folders (`z` / `Z` close and open them) and feeds (those without a folder above all folders); health dot (red = last fetch failed), unread count, 24 h sparkline (Settings) |
+| STORIES | unread dot, star, age (heat-coloured), source, headline; read stories dimmed; click a column title to sort. The list starts with 300 headlines and loads more when its end comes near, `+` behind the number (`12/300+`) = there are more; sorted by source or headline it only holds those loaded so far |
 | READ | headline, SRC / BY / TIME / LINK / READ, then the text wrapped to the pane; `p` hides the pane |
 | Bottom | mode chip (NORMAL / SEARCH / COMMAND), search or command line, messages, a pending count |
 
@@ -41,7 +41,7 @@ other source) does not, and READ stays empty while SOURCES has the focus. Headli
 STORIES (wheel, scrollbar) count as read too. Read stories stay in the unread-only list, and a feed marked read with `R`
 stays in SOURCES, until another source is chosen.
 
-Right-click on a feed (a list as for `:add`: `j`/`k`, Enter or click, Esc): Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off, Delete feed (asks first; several feeds of the same name are listed to choose from). Links in the READ text are
+Right-click on a feed (a list as for `:add`: `j`/`k`, Enter or click, Esc): Rename feed, Details (addresses, counts, stories per hour, Check, Find feed, Delete feed), Pictures on / off, Alert on / off (a system message with feed title and headline for new stories, see `:alert`), Delete feed (asks first; several feeds of the same name are listed to choose from). Links in the READ text are
 numbered `[n]` (a bare http(s) address too) and open with a click or `<n>o`.
 
 Feed ranking (Settings, `rankFeeds`): feeds used often (clicks, reading time on a headline) move up in their folder; the
@@ -73,7 +73,7 @@ A number before a key repeats it or picks a line (`5j`, `12G`, `3o`, `7R`). Smal
 |---|---|
 | **Moving** (the same in every pane) | |
 | `j` `k` / `↓` `↑` | next / previous line (headline, feed, or READ line when READ has the focus) |
-| `gg` `G` / `Home` `End`, `<n>G` | first / last, line n |
+| `gg` `G` / `Home` `End`, `<n>G` | first / last, line n. `G` loads up to about 10 000 headlines, pressed again it goes on |
 | `Space` `Shift-Space` / `PgDn` `PgUp` | page down / up; `Space` at the end of the READ text: next unread story |
 | `Ctrl-d` `Ctrl-u` | half a page down / up |
 | `H` `M` `L` | top / middle / bottom headline on screen |
@@ -144,7 +144,7 @@ Dragging the mouse in READ marks text.
 | `:folder <name>` | new folder |
 | `:import <file.opml>` | import an OPML file |
 | `:export <file.opml>` | write every feed, in its folders (nested), as OPML; `:import` reads it back |
-| `:go <name>` | select the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS, SEARCH) or saved search of that name in SOURCES (Tab completes; from 3 letters on), focus on its headlines |
+| `:go <name>` | select the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS, SEARCH, ALERTS) or saved search of that name in SOURCES (Tab completes; from 3 letters on), focus on its headlines |
 | `:log` | the fetch log window (also Settings → Display → Fetch log) |
 | `:site [name]` | the website of the named feed, else of the selected feed or story, in the browser |
 | `:stale [days]` | the feeds without a story for that many days (90), stalest first, in a list: Enter goes there |
@@ -153,11 +153,12 @@ Dragging the mouse in READ marks text.
 | `:font [name] N` | font and size |
 | `:view auto\|feed\|text\|story` | READ view of the feed; `:view default <view>` for feeds without their own |
 | `:images on\|off` | pictures of the feed; `:images all on\|off` for every feed (over the setting per feed) |
+| `:alert [name] [on\|off]` | a system message for new stories of the feed (Tab completes the name); those that arrive together share one, with the first headlines and the number of the others. What is fetched in the first minute after the start is listed in a window instead (feed and headline; Enter or a click goes to the story, Esc closes). Unread ones are also listed under ! ALERTS in SOURCES. Without a value it switches over. None for muted headlines. FeedMatrix has to run, minimized will do (then up to 30 s later). A click on the message brings the window back |
 | `:layout [light\|normal\|dense\|insane]` | row spacing in every pane, roomy to tight; F9 cycles through them |
 | `:mouse [on\|off]` | mouse mode |
 | `:language [name]` | language of the program: `auto`, `en`, `de`, …; Tab lists the available ones, see [Languages](#languages) |
 | `:theme [name]` | colours: blue / violet / teal / grass / amber, each `-dark` or `-light` (after Radix Colors), or `auto` |
-| `:read` | mark the view read; in READ LATER it also empties the list (one undo step) |
+| `:read` | mark the view read (the headlines loaded so far, see STORIES); in READ LATER it also empties the list (one undo step) |
 | `:r`, `:<n>r` | like the keys `R`, `<n>R` |
 | `:refresh` | refresh |
 | `:settings` | settings window |
@@ -225,7 +226,7 @@ the compiler sources that come with Nim). New texts go into the `.po` files with
 - `settings.json`: `font`, `fontSize`, `readView` (`auto` / `feed` / `text` / `story`), `theme` (also `auto`: light / dark as Windows is set), `mouseMode`, `wrapHeadlines`, `navCols`, `readPct`,
   `layout` (`light` / `normal` / `dense` / `insane`), `feedBars`, `rankFeeds`, `featuredCount` (0-50, default 10), `showErrors` (default `true`), `markAboveRead` (a click on a headline marks those above it read), `collapsed` (closed folders), `sort`, `lastSource` (the source shown at exit), `fetchWorkers`,
   `feedDaemon` (`auto` / `never` / `remote`), `daemonUrl`, `daemonToken` (DPAPI-encrypted), `daemonInsecure`, `imagesAll`
-  (pictures for every feed), `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths `:add`
+  (pictures for every feed), `alerts` (addresses of the feeds with an alert), `blindSearch` (`off` / `fast` / `standard` / `full`: how many well-known feed paths `:add`
   tries on a site whose pages name no feed). Unknown keys survive.
 - `feeds.json`: the subscriptions, `{"folders": [["News", "Tech"]], "feeds": [{"url": "...", "title": "...", "folder": ["News", "Tech"], "images": true, "view": "text"}]}`
   (`images`: pictures in READ, missing = off; `view`: READ view, missing = the default). A feed may also be a plain address string.

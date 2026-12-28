@@ -74,6 +74,7 @@ suite "cmdline: feed name suggestion":
     check suggestion("ren zzz", titles) == ""
     check suggestion("del alp", titles) == "ha News"
     check suggestion("stats alp", titles) == "ha News"
+    check suggestion("alert alp", titles) == "ha News"
     check suggestion("add alp", titles) == ""
     check suggestion("ren", titles) == ""
   test ":add suggests a folder name after the url":

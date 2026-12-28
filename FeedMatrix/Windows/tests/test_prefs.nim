@@ -124,6 +124,12 @@ suite "settings.json":
     check searches.len == 3 and searches[0].id == 4 and searches[1].id == 5 and searches[2].id == 6 and searches[2].name == "C"
     check parsePrefs(writePrefs(fresh(), p)).prefs.searches == searches
 
+  test "feeds with an alert are stored, entries of the wrong type dropped":
+    var p = defaultPrefs()
+    p.alerts = @["https://a.example/rss"]
+    check parsePrefs(writePrefs(fresh(), p)).prefs.alerts == p.alerts
+    check parsePrefs("""{"alerts": [5, "https://a.example/rss"]}""").prefs.alerts == p.alerts
+
   test "the feed bars are off unless switched on":
     var p = defaultPrefs()
     check not p.feedBars

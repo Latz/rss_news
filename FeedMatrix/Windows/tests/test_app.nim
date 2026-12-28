@@ -125,6 +125,58 @@ suite "app: layout":
     layoutListRows = 0
     check listRows() == 1                                # never 0: no division or empty window
 
+  test "a long list goes on at its end: selection and scroll position stay, nothing unseen is marked read":
+    let long = testDb.addFeed("https://long.example/rss", "Long")
+    testDb.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1000) INSERT INTO story " &
+                "(feed_id, guid_key, title, published, text) SELECT " & $long & ", i, 'long ' || i, 10000 + i, 'text' FROM n")
+    defer:
+      testDb.exec("DELETE FROM feed WHERE id = " & $long)
+      reset()
+    proc open() =
+      ## Selects the feed with the 1000 stories.
+      ## Input:  none
+      ## Output: its short list
+      reset(); layoutListRows = 3
+      for index, row in nav:
+        if row.kind == nkFeed and row.id == long: selectedNavIndex = index
+      rebuildView(0)
+    open()
+    growNearEnd(); check view.len == 300 and moreStories           # the end is far away
+    keys "290j"; growNearEnd(); check view.len == 300
+    keys "8j"
+    let top = firstVisibleStoryIndex
+    growNearEnd()
+    check view.len == 600 and view[selectedStoryIndex].title == "long 702" and firstVisibleStoryIndex == top
+    check view.countIt(it.read) == 2                               # the two headlines left, not those passed over
+    rebuildView(); check view.len == 600                           # a refresh keeps the length
+    keys "G"; check selectedStoryIndex == 999 and view[999].title == "long 1" and not moreStories
+    open(); check view.len == 300
+    keys "700G"; check selectedStoryIndex == 699
+    # the wheel and the scrollbar
+    open(); appWheel(-99, false, 300); growNearEnd()
+    check view.len == 600 and firstVisibleStoryIndex == 297 and selectedStoryIndex == 0 and view.countIt(it.read) == 297
+    open(); firstVisibleStoryIndex = 299; dragging = 3
+    growNearEnd(); check view.len == 300
+    dragging = 0; growNearEnd(); check view.len == 600
+    # n goes on where unread ones are left, and only there
+    open(); testDb.exec("UPDATE story SET read = 1 WHERE title <> 'long 5' AND feed_id = " & $long); reloadCounts(); rebuildView(0)
+    keys "n"; check view[selectedStoryIndex].title == "long 5"
+    open(); testDb.exec("UPDATE story SET read = 1 WHERE feed_id = " & $long); reloadCounts(); rebuildView(0)
+    keys "n"; check view.len == 300 and statusMessage == "no more unread"
+    # by age, oldest first: the oldest of all, not of the newest 300
+    sortCol = scAge; sortRev = true; rebuildView(0)
+    check view[0].title == "long 1"
+    selectedStoryIndex = 299; growNearEnd(); check view.len == 600 and view[299].title == "long 300" and selectedStoryIndex == 299
+    # by headline the new ones would land between the old ones: the list keeps its length
+    sortCol = scTitle; sortRev = false; rebuildView(0)
+    selectedStoryIndex = 299; growNearEnd(); check view.len == 300 and moreStories
+    # a search, and a list whose first headlines are all muted
+    open(); query = "long"; rebuildView(0)
+    selectedStoryIndex = 299; growNearEnd(); check view.len == 600 and view.mapIt(it.id).deduplicate.len == 600
+    open(); testDb.exec("UPDATE story SET title = 'xyz' WHERE published > 10100 AND feed_id = " & $long)
+    muted = @["xyz"]; rebuildView(0); check view.len == 0
+    growNearEnd(); check view.len == 100 and not moreStories
+
   test "SOURCES scrolls with its selection":
     focus = pSources
     keys "j"; keys "j"; keys "j"
@@ -2386,7 +2438,7 @@ suite "app: mouse mode":
     let before = feedPictures(feedId)
     seekReplace = "https://failed.example/rss"
     appRightClick(point.x, point.y)
-    check picker.len == 4 and pickerMenu.len == 4 and pickerSite == nav[selectedNavIndex].label
+    check picker.len == 5 and pickerMenu.len == 5 and pickerSite == nav[selectedNavIndex].label
     discard appKey(kEsc, '\0')
     check picker.len == 0 and pickerMenu.len == 0 and seekReplace == "https://failed.example/rss"   # a running search keeps its target
     seekReplace = ""
@@ -2396,6 +2448,73 @@ suite "app: mouse mode":
       check appKey(kEnter, '\0') and picker.len == 0 and feedPictures(feedId) == expected
     focus = pStories
     check not appMenuPoint().ok
+
+  test "Alert: the menu and :alert switch it; only new, unmuted stories of such feeds are announced":
+    reset()
+    alerts.clear()
+    focus = pSources; layoutNavWidth = 100; layoutNavRows = 20; layoutTopY = 0
+    selectedNavIndex = nav.findIt(it.kind == nkFeed and it.id == feedA)
+    let point = appMenuPoint()
+    for expected in [true, false]:
+      appRightClick(point.x, point.y)
+      check picker[3].title == (if expected: "Alert: off" else: "Alert: on")
+      keys "jjj"
+      check appKey(kEnter, '\0') and feedAlert(feedA) == expected
+      check ("https://a.example/rss" in readFile(dir / "settings.json")) == expected
+    runCmd("alert"); check feedAlert(feedA) and statusMessage == "alert on for Alpha"
+    let other = feedList.filterIt(it.id == feedB)[0].title   # an earlier test replaced it
+    runCmd("alert " & other & " on"); runCmd("alert " & other & " on"); check feedAlert(feedB)
+    runCmd("alert " & other); check not feedAlert(feedB)
+    runCmd("alert off"); check not feedAlert(feedA)
+    runCmd("alert nope off"); check statusMessage == "no feed named nope"
+    let before = testDb.newestStoryId()
+    muted = @["spam"]
+    for (feed, title) in [(feedA, "new one"), (feedB, "other feed"), (feedA, "Spam offer"), (feedA, "new two")]:
+      testDb.exec("INSERT INTO story (feed_id, guid_key, title) VALUES (" & $feed & ", 'alert " & title & "', '" & title & "')")
+    check alertStories(before).len == 0
+    setAlert(feedA, true)
+    check alertStories(before).mapIt((it.feedTitle, it.title)) == @[("Alpha", "new one"), ("Alpha", "new two")]
+    check alertStories(testDb.newestStoryId()).len == 0
+    proc story(feed: int64, feedTitle, title: string): StoryRow =
+      ## A new story.
+      ## Input:  feed: its feed's id; feedTitle, title: the texts
+      ## Output: the row
+      StoryRow(feedId: feed, feedTitle: feedTitle, title: title)
+    let (a, b) = (story(1, "Alpha", "one"), story(2, "Beta", "two"))
+    check alertMessage(@[a]) == ("Alpha", "one")
+    check alertMessage(@[a, a]) == ("Alpha - 2 new stories", "one\none")
+    check alertMessage(@[a, b, b, a]) == ("4 new stories", "Alpha: one\nBeta: two\nBeta: two\nAlpha: one")
+    check alertMessage(@[a, b, b, a, a]) == ("5 new stories", "Alpha: one\nBeta: two\nBeta: two\n... and 2 more")
+    check alertMessage(newSeqWith(9, story(1, repeat("x", 90), repeat("y", 90)))).text.runeLen < 255
+    alerts.clear(); muted = @[]
+    testDb.exec("DELETE FROM story WHERE guid_key LIKE 'alert %'")
+    focus = pStories
+
+  test "alert stories of the start open a window and the ALERTS row, which goes once they are read":
+    reset()
+    hideEmpty = true; unreadOnly = true
+    setAlert(feedA, true)
+    let before = testDb.newestStoryId()
+    check not alertNew(before, atStart = true)
+    for title in ["first", "second", "third"]:
+      testDb.exec("INSERT INTO story (feed_id, guid_key, title, published, text) VALUES (" & $feedA & ", 'alert " & title & "', '" & title & "', " & $(5000 + testDb.newestStoryId()) & ", 'text')")
+    check nav.allIt(it.kind != nkAlerts)
+    check alertNew(before, atStart = true)
+    reloadCounts(); rebuildView()
+    let row = nav.findIt(it.kind == nkAlerts)
+    check nav[row].unread == 3 and nav[row].label == "! ALERTS" and parseSourceKey(sourceKey(nav[row]))[0] == nkAlerts
+    mode = mCmd; showStartAlerts(); check picker.len == 0              # not while a command is typed
+    mode = mNormal; showStartAlerts()
+    check picker.mapIt((it.title, it.url)) == @[("Alpha", "first"), ("Alpha", "second"), ("Alpha", "third")]
+    keys "j"
+    check appKey(kEnter, '\0') and picker.len == 0 and pickerStories.len == 0
+    check nav[selectedNavIndex].kind == nkAlerts and titles() == @["third", "second", "first"] and view[selectedStoryIndex].title == "second"
+    syncRead(); check view[selectedStoryIndex].read and nav[selectedNavIndex].unread == 2
+    keys "R"; check nav[selectedNavIndex].kind == nkAlerts and nav[selectedNavIndex].unread == 0 and testDb.unreadAlerts().len == 0
+    runCmd("go all"); check nav.allIt(it.kind != nkAlerts) and nav[selectedNavIndex].kind == nkAll
+    alerts.clear()
+    testDb.exec("DELETE FROM story WHERE guid_key LIKE 'alert %'")
+    reset()
 
   test "Delete feed in the right-click menu lists two feeds with the same title, the clicked one preselected, and asks":
     reset()
@@ -2408,7 +2527,7 @@ suite "app: mouse mode":
       firstVisibleNavIndex = row
       appRightClick(cw * 3, rh * 1.5)
       check picker[^1].title == "Delete feed"
-      keys "jjj"
+      keys "jjjj"
       check appKey(kEnter, '\0') and pickerDel and picker.len == 2 and picker[pickerSel].url == urls[1]
       check appKey(kEnter, '\0') and pickerSite == "delete feed Twin? News and its 0 stories?" and pickerNote == urls[1]
       if not answer: keys "j"

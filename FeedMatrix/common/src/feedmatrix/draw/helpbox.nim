@@ -61,7 +61,7 @@ proc helpLines(): seq[string] =
   tr("  :add <url|website> [folder]   :del [<name>]   :folder <name>   :ren [<old>] <new>   :mv <feed> <folder>   :stats [<name>]   :import <file.opml>"),
   tr("  Tab completes a command (its rest shown dimmed once it is the one) and a feed name after :ren / :del / :stats / :go (shown dimmed from 3 letters on)"),
   tr("  Tab on a feed or folder name that fits several: a window to choose the one (j/k, Enter takes it, Esc back)"),
-  tr("  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log"),
+  tr("  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log   :alert [<name>] [on|off]  a system message for new stories"),
   tr("  :site [<name>]  the feed's website   :stale [days]  feeds without a story for 90 days   :mute <word>  :unmute <word>  hide headlines"),
   tr("  :font [name] N   :theme [name]   :language [name]   :read   :refresh   :settings [name] [value] (Tab lists them)   :q"),
   "", tr("  ? F1  this help      Esc closes it")]

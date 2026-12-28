@@ -3,7 +3,7 @@
 ## Input:  a step, position, direction or the key of a move with its count; the focus and layout of the shared state.
 ## Output: selection, scroll position, focus and marks in the shared state; the headline left behind marked read, a clicked one
 ##         counted as use of its feed. moveChar: whether the key was a move.
-import std/times
+import std/[sequtils, strutils, times]
 import queries/queries
 import ../cmdline/cmdline, ../state/state, ../model/model, ../readtext/readtext
 import gettext_i18n
@@ -20,6 +20,7 @@ proc selectStory*(storyIndex: int, mouse = false) =
   ## Selecting another headline leaves the current one: that counts as read. A click on a headline is one use of its feed.
   ## Input:  storyIndex: index into view, clamped; mouse: true = clicked
   ## Output: selectedStoryIndex, scrolled into view; the headline left marked read, the feed's use counted
+  while storyIndex > view.high and growView(): discard
   let newIndex = clamp(storyIndex, 0, view.high)
   let marking = storyMarkId != 0   # `V`: moving marks a range, nothing counts as read
   jumps.note(shownSource)
@@ -81,12 +82,15 @@ proc gotoSel*(position: int) =
     else: readFirstVisibleLine = clamp(position, 0, readMax())
 
 proc lastIndex*(): int =
-  ## The last place gotoSel can go to in the pane with the focus.
+  ## The last place gotoSel can go to in the pane with the focus; loads the headlines still missing.
   ## Input:  none (focus)
   ## Output: the index, -1 = an empty list
   case focus
   of pSources: nav.high
-  of pStories: view.high
+  of pStories:
+    # shortcut: at most about 10 000 headlines at once (0.1 s; all 245 000: 5 s), G again goes on; `T` by age shows the oldest at once
+    while view.len < 5000 and growView(): discard
+    view.high
   of pRead: (if lineMark: readWrapped.high else: readMax())
 
 proc startLineMark*() =
@@ -163,7 +167,12 @@ proc nextUnread*(dir: int) =
   ## Input:  dir: 1 = down, -1 = up
   ## Output: the selection, or statusMessage when there is none
   var index = selectedStoryIndex + dir
-  while index >= 0 and index < view.len:
+  while index >= 0:
+    if index >= view.len:
+      # further down only while the source has unread stories that are not loaded
+      if query.strip().len > 0 or view.countIt(not it.read) >= nav[selectedNavIndex].unread or not growView(): break
+      index = selectedStoryIndex + 1
+      continue
     if not view[index].read:
       selectStory(index)
       return

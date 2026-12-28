@@ -34,6 +34,8 @@ proc openStore*(path: string): PDb =
         raise
     # a feed's newest stories without sorting all of them; outside Schema: databases of version 11 get it too
     result.exec("CREATE INDEX IF NOT EXISTS story_feed_published ON story (feed_id, published)")
+    # stories announced by an alert (the ALERTS row in SOURCES); outside Schema for the same reason
+    result.exec("CREATE TABLE IF NOT EXISTS alert_story (story_id INTEGER PRIMARY KEY REFERENCES story(id) ON DELETE CASCADE)")
   except CatchableError:
     close(result)
     raise

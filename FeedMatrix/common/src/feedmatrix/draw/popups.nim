@@ -30,6 +30,7 @@ proc pickerTitle(): string =
   ## Output: the text
   if pickerMenu.len > 0: pickerSite
   elif pickerFill.len > 0 or pickerDel: tr("WHICH ONE: $1", [pickerSite])
+  elif pickerStories.len > 0: tr("ALERTS") & ": " & trn("$1 new story", "$1 new stories", picker.len, picker.len)
   elif pickerGo: tr("STALE: $1", [pickerSite])
   else: tr("FEEDS ON $1", [pickerSite])
 
@@ -38,13 +39,13 @@ proc pickerHint(): string =
   ## Input:  none (the picker... variables)
   ## Output: the text
   if pickerFill.len > 0: tr("j/k choose   Enter or click take   Esc back")
-  elif pickerGo: tr("j/k choose   Enter or click go there   Esc cancel")
+  elif pickerGo or pickerStories.len > 0: tr("j/k choose   Enter or click go there   Esc cancel")
   elif pickerDel: tr("j/k choose   Enter or click delete (asks first)   Esc cancel")
   else: tr("j/k choose   Enter or click add   Esc cancel")
 
 proc drawPicker*(width, height: float32) =
   ## :add found several feeds: one line each (feed title, kind, address), the chosen one highlighted.
-  ## Also the name choice of Tab, :stale, :del (feed title, folder, address) and a feed's right-click menu.
+  ## Also the name choice of Tab, :stale, :del (feed title, folder, address), the new alert stories (feed title, headline) and a feed's right-click menu.
   ## Input:  width, height: the window's size
   ## Output: the box drawn; pickerX, pickerY, pickerWidth, pickerTop and pickerRows for the mouse
   var cols = clamp(int(width / cw) - 4, 20, 110)

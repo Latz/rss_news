@@ -4,6 +4,7 @@
 ## Output: the shared state filled from the database, settings.json and feeds.json, the first story list, the clock timer, file
 ##         watch and feed link started; appFont: name and pixel size of the font. appShutdown saves the settings.
 from std/os import `/`, fileExists
+from std/times import epochTime
 import feedlink
 import store/store
 import win
@@ -47,6 +48,7 @@ proc appShown*() =
   ## The window is visible: clock timer and the feed link. Its first event starts the own fetching when no daemon runs.
   ## Input:  none (data folder and daemon settings of the shared state)
   ## Output: timer, file watch and feed link started
+  startedAt = epochTime()
   setTimer(ClockTimer, 30_000)
   watchFiles(workDir, @["settings.json", "feeds.json"])
   startLink(linkConfig())

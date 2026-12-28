@@ -46,6 +46,7 @@ type Prefs* = object
   lastSource*: string            # SOURCES row selected at the last exit: "all", "starred", "folder:<id>", "feed:<id>"
   collapsed*: seq[int64]         # folder ids closed in SOURCES
   muted*: seq[string]            # :mute words: headlines holding one are hidden and marked read
+  alerts*: seq[string]           # addresses of the feeds whose new stories are announced by a system message
   searches*: seq[SavedSearch]    # `/words > name`
   daemon*: DaemonSettings
 
@@ -86,15 +87,18 @@ proc take(root: JsonNode, key: string, value: var string, choices: openArray[str
   if root.isKind(key, {JString}) and root[key].getStr in choices: value = root[key].getStr
 
 proc takeLists(root: JsonNode, prefs: var Prefs) =
-  ## Reads the lists: closed folders, muted words, saved searches; broken entries are left out.
+  ## Reads the lists: closed folders, muted words, feeds with an alert, saved searches; broken entries are left out.
   ## Input:  root: the object
-  ## Output: prefs.collapsed, prefs.muted, prefs.searches (each with an id of its own)
+  ## Output: prefs.collapsed, prefs.muted, prefs.alerts, prefs.searches (each with an id of its own)
   if root.isKind("collapsed", {JArray}):
     for n in root["collapsed"]:
       if n.kind == JInt: prefs.collapsed.add n.getBiggestInt
   if root.isKind("muted", {JArray}):
     for n in root["muted"]:
       if n.kind == JString and n.getStr.len > 0: prefs.muted.add n.getStr
+  if root.isKind("alerts", {JArray}):
+    for n in root["alerts"]:
+      if n.kind == JString: prefs.alerts.add n.getStr
   if root.isKind("searches", {JArray}):
     var highest = 0'i64
     for n in root["searches"]:
@@ -168,6 +172,7 @@ proc intoJson*(root: JsonNode, prefs: Prefs) =
   root["lastSource"] = %prefs.lastSource
   root["collapsed"] = %prefs.collapsed
   root["muted"] = %prefs.muted
+  root["alerts"] = %prefs.alerts
   root["searches"] = %prefs.searches
   root["feedDaemon"] = %["auto", "never", "remote"][ord(prefs.daemon.setting)]   # DaemonSetting order: dsAuto, dsNever, dsRemote
   root["daemonUrl"] = %normalizeDaemonUrl(prefs.daemon.url)

@@ -24,7 +24,7 @@ proc storiesTitle*(x, panelTop, width: float32) =
   if unreadOnly and query.strip().len == 0: info.add "  [" & tr("unread") & "]"
   if sortCol != scNone: info.add "  [" & tr("by $1", [sortName(sortCol)]) & "]"
   if query.len > 0: info.add "  /" & query
-  let countText = (if view.len == 0: "0" else: $(selectedStoryIndex + 1)) & "/" & $view.len
+  let countText = (if view.len == 0: "0" else: $(selectedStoryIndex + 1)) & "/" & $view.len & (if moreStories: "+" else: "")
   text(x + cw * infoCol.float32, panelTop, info.fit(max(4, int(width / cw) - infoCol - 2 - countText.len)), colorDim)
   textR(x + width - cw, panelTop, countText, colorDim)
 

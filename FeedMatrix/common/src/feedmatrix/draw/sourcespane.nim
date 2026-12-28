@@ -60,7 +60,7 @@ proc navRow(x, y, width: float32, row: NavRow) =
   of nkAll:
     text(x + cw, y, row.label, colorText, true)
     navUnread(right, y, row, colorAccent, true)
-  of nkStar, nkLater:
+  of nkStar, nkLater, nkAlerts:
     text(x + cw, y, row.label, colorStar, true)
     navUnread(right, y, row, colorStar)
   of nkErrors, nkFeatured:   # foldable groups: failed feeds (count = feeds), the most used ones (count = unread)

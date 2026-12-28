@@ -77,22 +77,26 @@ proc markedStories*(): Slice[int] =
 proc storiesOf(row: NavRow, searching: bool): seq[StoryRow] =
   ## The stories of the source, or those the search finds, without the :mute words.
   ## Input:  row: the row of SOURCES; searching: true = the search in `query` counts, not the row
-  ## Output: the stories, in the order of the query: newest first, a search by best match, READ LATER by when they were put there
-  if searching: result = database.storiesByIds(database.searchStories(splitSearch(query).words, 300))
+  ## Output: moreStories; the stories, at most viewLimit, in the order of the query: newest first (or by age, as sorted), a search by best match, READ LATER by when they were put there
+  # by age the database sorts, so that a longer list only grows at its end
+  let order = if sortCol != scAge: soDefault elif sortRev: soOldest else: soNewest
+  if searching: result = database.storiesByIds(database.searchStories(splitSearch(query).words, viewLimit))
   elif row.kind == nkFeatured:
     let ids = featuredIds()
-    if ids.len > 0: result = database.stories(unreadOnly = unreadOnly, feedIds = ids)
+    if ids.len > 0: result = database.stories(unreadOnly = unreadOnly, feedIds = ids, limit = viewLimit, order = order)
   else:
     result = database.stories(feedId = (if row.kind == nkFeed: row.id else: 0), unreadOnly = unreadOnly,
-                              starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, folderId = (if row.kind == nkFolder: row.id else: 0), match = searchMatch(row))
+                              starredOnly = row.kind == nkStar, laterOnly = row.kind == nkLater, failedOnly = row.kind == nkErrors, alertsOnly = row.kind == nkAlerts, folderId = (if row.kind == nkFolder: row.id else: 0), match = searchMatch(row),
+                              limit = viewLimit, order = order)
+  moreStories = result.len >= viewLimit
   if muted.len > 0: result.keepItIf(it.starred or it.later > 0 or not isMuted(it.title, muted))
 
 proc leftEmptyRow(row: NavRow): bool =
-  ## Another source than the one shown is selected now, and that one has no unread stories: with hideEmpty its row goes.
+  ## Another source than the one shown is selected now, and that one has no unread stories: with hideEmpty its row goes, ALERTS always.
   ## Input:  row: the row selected now
   ## Output: true: SOURCES has to be loaded again
-  hideEmpty and sourceKey(row) != shownSource and
-    nav.anyIt(it.kind in {nkFeed, nkFolder} and it.unread == 0 and sourceKey(it) == shownSource)
+  sourceKey(row) != shownSource and
+    nav.anyIt((it.kind == nkAlerts or hideEmpty and it.kind in {nkFeed, nkFolder}) and it.unread == 0 and sourceKey(it) == shownSource)
 
 proc rowOf(stories: seq[StoryRow], id: int64): int =
   ## Where a story stands in a list.
@@ -105,10 +109,11 @@ proc rowOf(stories: seq[StoryRow], id: int64): int =
 
 proc rebuildView*(keep = currentId()) =
   ## The story list of the selected source (or the search), sorted; `keep` stays selected when it is still in it.
-  ## Input:  keep: the id of the story to keep selected, 0 = the first one
+  ## Input:  keep: the id of the story to keep selected, 0 = the first one, and the list is short again
   ## Output: view, viewKey, shownSource, selectedStoryIndex and the scroll position
   var row = nav[selectedNavIndex]
   if leftEmptyRow(row):
+    shownSource = ""
     reloadCounts()   # the row left was kept only because it was selected (`R`): now it goes
     row = nav[selectedNavIndex]
     ensureNavVisible()
@@ -120,6 +125,7 @@ proc rebuildView*(keep = currentId()) =
   if not sameView:
     hideOnLeave.clear()
     creditDwell()   # the new first headline was not chosen by the user: its time must not count, nor the old one's for the new feed
+  if keep == 0: viewLimit = ListStep
   view = storiesOf(row, searching)
   if storyMarkId != 0 and (not sameView or not view.anyIt(it.id == storyMarkId)): storyMarkId = 0
   if sameView and unreadOnly and not searching: keepReadRows(old)
@@ -128,6 +134,24 @@ proc rebuildView*(keep = currentId()) =
   selectedStoryIndex = max(0, view.rowOf(keep))
   if listFree and sameView: firstVisibleStoryIndex = clamp(firstVisibleStoryIndex, 0, max(0, view.high))   # a refresh does not undo wheel scrolling
   else: ensureVisible()
+
+proc growView*(): bool =
+  ## Loads twice as many headlines; the selected one and the scroll position stay.
+  ## Input:  none (moreStories, sortCol, query)
+  ## Output: view, viewLimit; false: nothing done, the list is complete or its order would put the new ones between the old
+  ##         ones, where a click (mark above read) would mark them unseen
+  # shortcut: by source or headline only the loaded stories are sorted; sorting all in the database took 0.3-1.7 s for 245 000,
+  # upgrade: an index on the sorted column
+  if not moreStories or sortCol in {scSource, scTitle} or (sortCol != scNone and query.strip().len > 0): return false
+  viewLimit *= 2
+  rebuildView(if view.len > 0: currentId() else: -1)   # 0 would make the list short again
+  true
+
+proc growNearEnd*() =
+  ## Loads more headlines when the selection or the rows shown come within a page of the list's end.
+  ## Input:  none (selection, scroll position, layout)
+  ## Output: see growView; nothing while the scrollbar is dragged: the thumb would run away from the mouse
+  while dragging != 3 and max(selectedStoryIndex, firstVisibleStoryIndex + listRows()) + listRows() >= view.len and growView(): discard
 
 proc sortName*(column: SortCol): string =
   ## The name of an order in the program's language.

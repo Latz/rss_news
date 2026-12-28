@@ -5,6 +5,7 @@
 ##         answer, window size, theme name; WM_FILECHANGED when a watched file changed.
 import std/[strutils, math]
 import winim/lean
+import winshell
 from winsys import systemUsesDark, openInShell
 
 type Key* = enum   ## the non-character keys the application reacts to
@@ -194,6 +195,59 @@ proc clientSize*(): (float32, float32) =
   var rect: RECT
   discard GetClientRect(hwnd, addr rect)
   (float32(rect.right), float32(rect.bottom))
+
+const WM_ALERTICON* = WM_APP + 2   ## the mouse on the alert icon or its message: the event is in lParam
+
+proc alertIconData(): NOTIFYICONDATAW =
+  ## What names the alert icon in the notification area.
+  ## Input:  none (hwnd)
+  ## Output: the structure for Shell_NotifyIconW
+  NOTIFYICONDATAW(cbSize: DWORD(sizeof(NOTIFYICONDATAW)), hWnd: hwnd, uID: 1)
+
+proc putText(field: var openArray[WCHAR], text: string) =
+  ## Copies a text into a field of fixed size.
+  ## Input:  text: UTF-8, cut to the field
+  ## Output: field: UTF-16, NUL-terminated
+  let wide = newWideCString(text)
+  let units = min(wide.len, field.len - 1)
+  if units > 0: copyMem(addr field[0], addr wide[0], units * sizeof(WCHAR))
+  field[units] = 0
+
+proc showAlert*(title, text: string) =
+  ## A system message. Windows ties it to an icon in the notification area: it appears with the first one and stays.
+  ## Input:  title: its heading; text: what is below, not empty
+  ## Output: the message; Windows shows several one after the other
+  var data = alertIconData()
+  data.uFlags = NIF_ICON or NIF_TIP or NIF_MESSAGE or NIF_INFO
+  data.uCallbackMessage = WM_ALERTICON
+  proc programIcon(size: int32): HICON =
+    ## Resource 1, kept by Windows.
+    ## Input:  size: width and height in pixels
+    ## Output: the icon
+    HICON(LoadImage(GetModuleHandle(nil), MAKEINTRESOURCE(1), IMAGE_ICON, size, size, LR_SHARED))
+  data.hIcon = programIcon(GetSystemMetrics(SM_CXSMICON))
+  data.dwInfoFlags = NIIF_USER or NIIF_LARGE_ICON   # the program's icon in the message
+  data.hBalloonIcon = programIcon(GetSystemMetrics(SM_CXICON))
+  data.szTip.putText("FeedMatrix")
+  data.szInfoTitle.putText(title)
+  data.szInfo.putText(text)
+  if Shell_NotifyIconW(NIM_MODIFY, addr data) == 0: discard Shell_NotifyIconW(NIM_ADD, addr data)   # the first one, or Explorer was restarted
+
+proc removeAlertIcon*() =
+  ## Takes the alert icon away, if there is one.
+  ## Input:  none (hwnd)
+  ## Output: the notification area
+  var data = alertIconData()
+  discard Shell_NotifyIconW(NIM_DELETE, addr data)
+
+proc alertIconClicked*(event: LPARAM) =
+  ## A click on the icon or on a message brings the window to the front.
+  ## Input:  event: lParam of WM_ALERTICON
+  ## Output: the window, restored if it was minimized
+  const NIN_BALLOONUSERCLICK = WM_USER + 5
+  if event notin [LPARAM(WM_LBUTTONUP), LPARAM(NIN_BALLOONUSERCLICK)]: return
+  if IsIconic(hwnd) != 0: ShowWindow(hwnd, SW_RESTORE)
+  SetForegroundWindow(hwnd)
 
 const WM_FILECHANGED* = WM_APP + 1   ## posted to the main window when one of the watched files in the folder changed
 

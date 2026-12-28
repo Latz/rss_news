@@ -181,6 +181,9 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
   of WM_FILECHANGED:
     appFilesChanged()
     return 0
+  of WM_ALERTICON:
+    alertIconClicked(lParam)
+    return 0
   of WM_DPICHANGED:
     appSetDpi(float32(wParam and 0xFFFF) / 96)
     # nimqc:ignore(sink/cast) reason="WM_DPICHANGED passes a RECT pointer in lParam"
@@ -189,6 +192,7 @@ proc wndProc(windowHandle: HWND, message: UINT, wParam: WPARAM, lParam: LPARAM):
     invalidate()
     return 0
   of WM_DESTROY:
+    removeAlertIcon()
     appShutdown()
     PostQuitMessage(0)
     return 0

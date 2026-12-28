@@ -115,10 +115,16 @@ proc markReadAbove*(storyIndex: int) =
     pushUndo(UndoEntry(kind: ukRead, ids: changed, label: statusMessage))
 
 proc markRowRead(row: NavRow, olderThan: int64): seq[int64] =
-  ## Marks the feed, folder or saved search `row` (else all feeds) read, with `olderThan` > 0 only what is older; returns the stories
+  ## Marks the feed, folder, ALERTS or saved search `row` (else all feeds) read, with `olderThan` > 0 only what is older; returns the stories
   ## that were unread.
   ## Input:  row: the row; olderThan: unix time, 0 = all
   ## Output: the ids of the stories, for the undo entry
+  if row.kind == nkAlerts:
+    result = database.unreadAlerts(olderThan)
+    database.exec("BEGIN")
+    for id in result: database.setRead(id)
+    database.exec("COMMIT")
+    return
   let feedId = if row.kind == nkFeed: row.id else: 0
   let folderId = if row.kind == nkFolder: row.id else: 0
   result = database.unreadIds(feedId, olderThan, folderId, searchMatch(row))
@@ -139,7 +145,7 @@ proc markFeedRead*(days = 0) =
   ## Input:  days: as above, 0 = all
   ## Output: list and store changed, an undo entry, statusMessage
   let row = nav[selectedNavIndex]
-  if row.kind notin {nkAll, nkFolder, nkFeed, nkSearches, nkSearch}:
+  if row.kind notin {nkAll, nkFolder, nkFeed, nkSearches, nkSearch, nkAlerts}:
     statusMessage = tr("select a feed or folder")
     return
   let cutoff = if days > 0: nowUnix() - int64(days) * 86400 else: 0'i64

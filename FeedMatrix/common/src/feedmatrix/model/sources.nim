@@ -110,6 +110,7 @@ proc sourceKey*(row: NavRow): string =
   of nkFeatured: "featured"
   of nkErrors: "errors"
   of nkSearches: "searches"
+  of nkAlerts: "alerts"
   of nkSearch: "search:" & $row.id
   of nkFolder: "folder:" & $row.id
   of nkFeed: "feed:" & $row.id
@@ -126,6 +127,7 @@ proc parseSourceKey*(key: string): (NavKind, int64) =
   if key == "errors": return (nkErrors, 0'i64)
   if key == "featured": return (nkFeatured, 0'i64)
   if key == "searches": return (nkSearches, 0'i64)
+  if key == "alerts": return (nkAlerts, 0'i64)
   if parts.len != 2 or parts[0] notin ["folder", "feed", "search"]: return
   let kind = if parts[0] == "folder": nkFolder elif parts[0] == "feed": nkFeed else: nkSearch
   try: result = (kind, int64(parseBiggestInt(parts[1])))
@@ -250,6 +252,9 @@ proc reloadCounts*() =
   let names = categoryNames()
   nav = @[NavRow(kind: nkAll, label: names[ord(nkAll)], unread: total), NavRow(kind: nkStar, label: "★ " & names[ord(nkStar)], unread: starred),
          NavRow(kind: nkLater, label: "» " & names[ord(nkLater)], unread: later)]
+  let alertCount = database.unreadAlerts().len
+  if alertCount > 0 or shownSource == "alerts":   # there while it has unread stories, or is the source shown
+    nav.add NavRow(kind: nkAlerts, label: "! " & names[ord(nkAlerts)], unread: alertCount)
   addSearchRows("/ " & names[ord(nkSearches)])
   addFeaturedRows("★ " & names[ord(nkFeatured)], keep, keepGroup)
   addErrorRows("⚠ " & names[ord(nkErrors)], keep)

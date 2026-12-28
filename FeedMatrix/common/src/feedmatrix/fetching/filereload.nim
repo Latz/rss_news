@@ -3,7 +3,7 @@
 ## Input:  the two files; a text already known (written here) is skipped.
 ## Output: the settings applied in the shared state; the subscriptions in the database made to match the file; a status message, also
 ##         for a file that is not valid.
-import std/[strutils, tables]
+import std/[sets, strutils, tables]
 import feedlink
 import queries/queries, feedsfile/feedsfile
 import reader2/daemonfeed, reader2/settings
@@ -62,6 +62,7 @@ proc reloadPrefsFile*() =
   if loadedPrefs.showErrors != showErrors:
     showErrors = loadedPrefs.showErrors
     reloadCounts()
+  alerts = toHashSet(loadedPrefs.alerts)
   navCols = loadedPrefs.navCols
   readPct = loadedPrefs.readPct
   fetchWorkers = loadedPrefs.fetchWorkers   # used from the next refresh on

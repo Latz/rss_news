@@ -18,7 +18,7 @@ proc savePrefs*() =
   ## Input:  none (the settings of the shared state)
   ## Output: the file, prefsSeen; statusMessage when it cannot be written
   try: prefsSeen = writePrefs(prefsPath, Prefs(language: languageName, font: fontName, fontPt: fontPt, readView: $defaultView, wrapHeadlines: wrapHeadlines, density: density, feedBars: feedBars, rankFeeds: rankFeeds, featuredCount: featuredCount, showErrors: showErrors, markAboveRead: markAboveRead, mouseMode: mouseMode, imagesAll: imagesAll, navCols: navCols, readPct: readPct, fetchWorkers: fetchWorkers, blindSearch: blindSearch, theme: themeName,
-                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), muted: muted, searches: savedSearches, daemon: daemon))
+                                           sort: (if sortRev: "-" else: "") & SortNames[sortCol], lastSource: lastSource, collapsed: toSeq(collapsed), muted: muted, alerts: toSeq(alerts), searches: savedSearches, daemon: daemon))
   except CatchableError as e: statusMessage = tr("settings not saved: $1", [e.msg])
 
 proc loadPrefs*() =
@@ -50,6 +50,7 @@ proc loadPrefs*() =
   lastSource = loaded.lastSource
   collapsed = toHashSet(loaded.collapsed)
   muted = loaded.muted
+  alerts = toHashSet(loaded.alerts)
   savedSearches = loaded.searches
   sortRev = loaded.sort.startsWith("-")
   sortCol = scNone

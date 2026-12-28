@@ -3,7 +3,7 @@
 ## Input:  the arguments of :add (address, folder), the found feeds when the search is done (collectSeek), an old and a new address.
 ## Output: the feed in the database, feeds.json and the feed link, with its undo entry; several found feeds in the picker; a
 ##         status message (on Windows also a notice, when the statistics window started the search).
-import std/strutils
+import std/[sets, strutils]
 import feedcore/feedrules
 import feedseeker
 import feedlink
@@ -48,6 +48,7 @@ proc addCheckedFeed*(url, title: string) =
   let rows = cleanFeedRows(@[FeedRow(url: url, name: name, enabled: true)])   # fills a missing name from the host
   if rows.len == 0: return
   let feedId = database.addFeed(rows[0].url, rows[0].name, folder)
+  if not alerts.missingOrExcl(rows[0].url): savePrefs()   # deleted with its alert on and added again: not a message for every old story
   pushUndo(UndoEntry(kind: ukAddFeed, id: feedId, text: rows[0].url, label: tr("added feed $1", [rows[0].name])))
   reloadCounts()
   writeFeedsFile()
@@ -92,6 +93,9 @@ proc replaceFeedUrl*(oldUrl, newUrl: string): bool =
   if title.len == 0: return false
   let update = database.prepare("UPDATE feed SET url = ?2, error = '' WHERE url = ?1")
   update.bindText(1, oldUrl); update.bindText(2, newUrl); discard update.step(); update.finalize()
+  if oldUrl in alerts:
+    alerts.excl oldUrl; alerts.incl newUrl
+    savePrefs()
   reloadCounts()
   rebuildView()
   writeFeedsFile()
@@ -141,6 +145,7 @@ proc collectSeek*() =
     pickerFill = ""   # replaces a name choice or feed menu that was open
     pickerMenu.setLen(0)
     pickerGo = false
+    pickerStories.setLen(0)
     pickerDel = false
     pickerSel = 0
     pickerSite = found.site

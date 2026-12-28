@@ -40,7 +40,7 @@ proc isCategory(index: int, name: string): bool =
   typed in [unicode.toLower(Categories[index]), unicode.toLower(categoryNames()[index])]
 
 proc goCmd*(args: seq[string]) =
-  ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS, SEARCH) or saved search of that name in SOURCES
+  ## :go <name>: the feed, folder or category (ALL, STARRED, READ LATER, FEATURED, ERRORS, SEARCH, ALERTS) or saved search of that name in SOURCES
   ## (case ignored); a feed also listed under ★ FEATURED / ⚠ ERRORS is taken in its folder (the tree comes last in nav).
   ## Input:  args: the words of the name
   ## Output: the row selected (goTo), or statusMessage
@@ -67,6 +67,18 @@ proc goFeedUrl*(url, title: string) =
   for index, row in nav:
     if row.kind == nkFeed and row.url == url: found = index
   goTo(found, title)
+
+proc goAlertStory*(id: int64) =
+  ## A story of the window with the new alert stories: ALERTS in SOURCES with this headline selected, READ shows it.
+  ## Input:  id: the story's id
+  ## Output: selection and focus (goTo), or statusMessage when ALERTS is empty by now
+  let found = nav.mapIt(it.kind).find(nkAlerts)
+  goTo(found, tr("ALERTS"))
+  if found < 0: return
+  query = ""
+  listFree = false
+  rebuildView(id)
+  picked = currentId() == id   # read meanwhile and not listed: another one is selected, that one is not read
 
 proc staleCmd*(args: seq[string]) =
   ## :stale [days]: the feeds without a story for that many days (90), stalest first, in the picker; Enter goes there.

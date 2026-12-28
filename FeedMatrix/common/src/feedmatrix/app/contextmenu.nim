@@ -1,8 +1,8 @@
-## The menu of a feed in SOURCES (right click or menu key): rename, details, pictures on / off, delete.
+## The menu of a feed in SOURCES (right click or menu key): rename, details, pictures on / off, alert on / off, delete.
 ##
 ## Input:  a mouse position in window coordinates (appRightClick); the selected row (appMenuPoint).
 ## Output: the feed selected and its menu open in the shared state, whose entries rename the feed, show its statistics switch
-##         its pictures or delete it after a question; appMenuPoint: where the menu key opens the menu, ok = false if no feed is selected in view.
+##         its pictures or alert or delete it after a question; appMenuPoint: where the menu key opens the menu, ok = false if no feed is selected in view.
 import std/[tables, times]
 from std/strutils import strip
 from feedseeker import FoundFeed
@@ -41,8 +41,10 @@ proc appRightClick*(mouseX, mouseY: float32) =
     invalidate()
   let (feedId, title, url) = (nav[navIndex].id, nav[navIndex].label, nav[navIndex].url)
   let pictures = feedPictures(feedId)   # its own setting, also while :images all is on
+  let alert = feedAlert(feedId)
   picker = @[FoundFeed(title: tr("Rename feed")), FoundFeed(title: tr("Details")),
              FoundFeed(title: if pictures: tr("Pictures: on") else: tr("Pictures: off")),
+             FoundFeed(title: if alert: tr("Alert: on") else: tr("Alert: off")),
              FoundFeed(title: tr("Delete feed"))]
   pickerMenu = @[
     proc () = ask(hwnd, tr("Rename feed"), tr("New name of \"$1\"", [title]), "", proc (value: string): string =
@@ -50,6 +52,7 @@ proc appRightClick*(mouseX, mouseY: float32) =
       ""),
     proc () = showStats(hwnd, title, database.feedStats(feedId, epochTime().int64), @(heatMap.counts.getOrDefault(feedId))),
     proc () = setPictures(feedId, not pictures),
+    proc () = setAlert(feedId, not alert),
     proc () =
       if not offerTwins(title, feedId):
         deleteFeedUrl(url)

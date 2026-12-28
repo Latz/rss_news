@@ -76,6 +76,7 @@ Links verwalten Sie Ihre Abonnements in übersichtlichen Kategorien:
   * `★ STARRED`: Gespeicherte Lesezeichen / Favoriten (gehen nie verloren).
   * `» READ LATER`: Temporäre Leseliste für Artikel, die Sie zeitnah lesen möchten.
   * `/ SUCHE`: Ihre gespeicherten Suchen (nur sichtbar, wenn es welche gibt).
+  * `! ALERTS`: Neue ungelesene Artikel der Feeds mit eingeschaltetem Alert; verschwindet, sobald alle gelesen sind.
   * `⚠ ERRORS`: Zeigt nur Feeds, deren letzter Abruf fehlgeschlagen ist (automatisch ein-/ausblendbar).
   * `★ FEATURED`: Ihre am häufigsten gelesenen Feeds (automatisch ermittelt via Feed-Ranking).
 * **Ordner & Feeds:** Ordner lassen sich mit `z` / `Z` bzw. Klick auf- und zuklappen.
@@ -88,6 +89,7 @@ Das Herzstück für das tägliche Scannen von Nachrichten:
 * **Optische Trennung:** Ungelesene Artikel sind hell hervorgehoben (mit blauem Punkt); gelesene Meldungen werden automatisch abgedunkelt.
 * **Favoriten- & Listenmarkierung:** Sterne (`★`) und Später-Lesen-Symbole (`»`) heben besondere Artikel sofort hervor.
 * **Spaltensortierung:** Ein Klick auf die Spaltenköpfe sortiert nach Alter, Quelle oder Titel (erneut: umgekehrt). `t` schaltet die Sortierung weiter (Zeit → Alter → Quelle → Titel), `T` kehrt sie um.
+* **Lange Listen:** Die Liste beginnt mit 300 Schlagzeilen und lädt weitere nach, sobald ihr Ende näher kommt. Ein `+` hinter der Anzahl (`12/300+`) heißt: Es gibt noch mehr. Nach Quelle oder Titel sortiert enthält sie nur die bis dahin geladenen.
 
 #### D. Spalte 3: READ (Leseansicht mit Volltext)
 Klicken Sie einen Artikel an oder steuern Sie ihn mit den Pfeiltasten an – der Inhalt erscheint augenblicklich:
@@ -341,6 +343,7 @@ Drücken Sie **`:`**, um die Befehlszeile am unteren Fensterrand zu aktivieren. 
 | `:stale` | `[tage]` | Listet inaktive Feeds auf, die seit n Tagen (Standard: 90) keinen neuen Artikel geliefert haben. `Enter` springt direkt zum Feed. |
 | `:view` | `auto\|feed\|text\|story` | Ändert den Leseansichts-Modus für den aktuellen Feed. Mit `:view default <typ>` ändern Sie den globalen Standard. |
 | `:images` | `on\|off` | Schaltet Bilder für den aktuellen Feed ein/aus. `:images all on\|off` ändert dies global für alle Feeds. |
+| `:alert` | `[name] [on\|off]` | Schaltet Systemmeldungen für den Feed ein/aus (auch per Rechtsklick auf den Feed: „Alert“): Neue Artikel werden mit Feed- und Artikeltitel gemeldet, solange FeedMatrix läuft (auch minimiert); gleichzeitig eingetroffene stehen in einer gemeinsamen Meldung. Was in der ersten Minute nach dem Programmstart geladen wird, erscheint stattdessen in einem Fenster mit Feeds und Artikeln (`Enter` oder Klick springt zum Artikel, `Esc` schließt). Ohne `on`/`off` wird umgeschaltet. |
 | `:layout` | `light\|normal\|dense\|insane` | Setzt die Zeilendichte der Benutzeroberfläche. |
 | `:language` | `<name>` | Schaltet die Programmsprache sofort um (`auto`, `en`, `de`, …). Tab öffnet die Liste der verfügbaren Sprachen. |
 | `:theme` | `<name>` | Setzt das Farbschema (z. B. `teal-dark`, `amber-dark`, `blue-light`, `auto`). |

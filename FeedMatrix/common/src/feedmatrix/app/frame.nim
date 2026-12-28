@@ -16,6 +16,7 @@ proc collectEvents() =
   collectLink()
   if refreshing: collectRefresh()
   elif linkBuiltinActive() and epochTime() - lastRefresh > AutoRefreshSec: startRefreshNow(manual = false)
+  showStartAlerts()
   collectTexts()
   collectPictures()
   collectSeek()
@@ -27,6 +28,7 @@ proc appRender*() =
   ## Input:  none (the shared state)
   ## Output: the window's content
   collectEvents()
+  growNearEnd()
   render()
 
 proc appTimer*(timerId: int) =
@@ -53,4 +55,5 @@ proc appTimer*(timerId: int) =
     if minute != lastMinute:
       lastMinute = minute
       recomputeHeat()
-  invalidate()
+  if clientSize()[0] <= 0: collectEvents()   # minimized: there are no frames, new stories (alerts) are taken over here
+  else: invalidate()

@@ -747,8 +747,8 @@ msgid "  Tab on a feed or folder name that fits several: a window to choose the 
 msgstr "  Tab bei einem Feed- oder Ordnernamen, der auf mehrere passt: ein Fenster zum Auswählen (j/k, Enter nimmt ihn, Esc zurück)"
 
 #: feedmatrix/draw.nim:292
-msgid "  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log"
-msgstr "  :go <name>  Feed, Ordner, Kategorie (Tab)     :export <datei.opml>   :log  das Abrufprotokoll"
+msgid "  :go <name>  feed, folder, category (Tab)     :export <file.opml>   :log  the fetch log   :alert [<name>] [on|off]  a system message for new stories"
+msgstr "  :go <name>  Feed, Ordner, Kategorie (Tab)     :export <datei.opml>   :log  das Abrufprotokoll   :alert [<name>] [on|off]  Systemmeldung bei neuen Artikeln"
 
 #: feedmatrix/draw.nim:293
 msgid "  :site [<name>]  the feed's website   :stale [days]  feeds without a story for 90 days   :mute <word>  :unmute <word>  hide headlines"
@@ -1205,3 +1205,26 @@ msgstr "der Ordner ist weg"
 #: feedmatrix/undo.nim:182
 msgid "the folder is not empty"
 msgstr "der Ordner ist nicht leer"
+
+msgid "Alert: on"
+msgstr "Alert: an"
+
+msgid "Alert: off"
+msgstr "Alert: aus"
+
+msgid "alert on for $1"
+msgstr "Alert an für $1"
+
+msgid "alert off for $1"
+msgstr "Alert aus für $1"
+
+msgid "$1 new story"
+msgid_plural "$1 new stories"
+msgstr[0] "$1 neuer Artikel"
+msgstr[1] "$1 neue Artikel"
+
+msgid "... and $1 more"
+msgstr "... und $1 weitere"
+
+msgid "ALERTS"
+msgstr "ALERTS"

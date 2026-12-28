@@ -11,6 +11,8 @@ type
     title*, author*, feedTitle*: string
     read*, starred*: bool
     later*: int64             # when put on the read-later list, 0 = not on it
+  StoryOrder* = enum        # of a list: newest first (the read-later list: first put on it first); by age whatever the list
+    soDefault, soNewest, soOldest
   StoryBody* = object
     title*, author*, url*, text*: string
 
@@ -27,10 +29,11 @@ proc rowsOf(st: PStmt): seq[StoryRow] =
                         later: st.colInt(8))
 
 proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, limit = 300,
-              folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = [], match = ""): seq[StoryRow] =
+              folderId = 0'i64, laterOnly = false, failedOnly = false, feedIds: openArray[int64] = [], match = "",
+              order = soDefault, alertsOnly = false): seq[StoryRow] =
   ## Newest first (laterOnly: first put on the list first). feedId 0 and folderId 0 = all feeds (river of news); folderId = that folder and all folders below it; feedIds = only these feeds; match = only what this full-text expression (matchText) finds.
   ## Input:  db: the store; feedId, folderId, feedIds: where from; unreadOnly, starredOnly, laterOnly, failedOnly (feeds with an
-  ##         error), match: which ones; limit: how many at most
+  ##         error), match: which ones; limit: how many at most; order: see StoryOrder; alertsOnly: those under ALERTS
   ## Output: the stories
   # Only the filters in use go into the SQL: a bound `?3 = 0 OR ...` cannot use story_starred or story_feed_unread.
   var where: seq[string]
@@ -38,6 +41,7 @@ proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, 
   if unreadOnly: where.add "s.read = 0"
   if starredOnly: where.add "s.starred = 1"
   if laterOnly: where.add "s.later > 0"
+  if alertsOnly: where.add "s.id IN (SELECT story_id FROM alert_story)"
   if failedOnly: where.add "s.feed_id IN (SELECT id FROM feed WHERE error <> '')"
   if feedIds.len > 0:   # numbers only: nothing to quote
     var list: seq[string]
@@ -47,7 +51,9 @@ proc stories*(db: PDb, feedId = 0'i64, unreadOnly = false, starredOnly = false, 
   if folderId != 0: where.add "s.feed_id IN (SELECT id FROM feed WHERE folder_id IN (SELECT id FROM sub))"
   let st = db.prepare("WITH RECURSIVE sub(id) AS (SELECT ?5 UNION SELECT f.id FROM folder f JOIN sub ON f.parent = sub.id) " &
                       StoryColumns & (if where.len > 0: "WHERE " & where.join(" AND ") & " " else: "") &
-                      (if laterOnly: "ORDER BY s.later, s.id " else: "ORDER BY s.published DESC, s.id DESC ") & "LIMIT ?4")
+                      (if order == soOldest: "ORDER BY s.published, s.id "
+                       elif laterOnly and order == soDefault: "ORDER BY s.later, s.id "
+                       else: "ORDER BY s.published DESC, s.id DESC ") & "LIMIT ?4")
   defer: finalize(st)
   st.bindInt(1, feedId); st.bindInt(4, limit); st.bindInt(5, folderId)
   if match.len > 0: st.bindText(2, match)
@@ -62,6 +68,23 @@ proc storiesByIds*(db: PDb, ids: openArray[int64]): seq[StoryRow] =
   for id in ids:
     st.reset(); st.bindInt(1, id)
     result.add rowsOf(st)
+
+proc newestStoryId*(db: PDb): int64 =
+  ## The highest story id: stories stored later get higher ones.
+  ## Input:  db: the store
+  ## Output: the id, 0 = no stories
+  let st = db.prepare("SELECT max(id) FROM story")
+  defer: finalize(st)
+  if st.step(): st.colInt(0) else: 0
+
+proc storiesAfter*(db: PDb, id: int64): seq[StoryRow] =
+  ## The stories stored after the one with this id.
+  ## Input:  db: the store; id: see newestStoryId
+  ## Output: the stories, in the order they were stored
+  let st = db.prepare(StoryColumns & "WHERE s.id > ?1 ORDER BY s.id")
+  defer: finalize(st)
+  st.bindInt(1, id)
+  rowsOf(st)
 
 proc storyBody*(db: PDb, id: int64): StoryBody =
   ## What READ shows of a story.

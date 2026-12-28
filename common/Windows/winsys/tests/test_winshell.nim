@@ -114,6 +114,8 @@ suite "winshell":
     doAssert winshell.NIM_MODIFY == shellapi.NIM_MODIFY
     doAssert winshell.NIF_INFO == shellapi.NIF_INFO
     doAssert winshell.NIIF_INFO == shellapi.NIIF_INFO
+    doAssert winshell.NIIF_USER == shellapi.NIIF_USER
+    doAssert winshell.NIIF_LARGE_ICON == shellapi.NIIF_LARGE_ICON
     doAssert winshell.SE_ERR_ACCESSDENIED == shellapi.SE_ERR_ACCESSDENIED
     doAssert winshell.CLSCTX_INPROC_SERVER == objbase.CLSCTX_INPROC_SERVER
     doAssert winshell.COINIT_APARTMENTTHREADED == objbase.COINIT_APARTMENTTHREADED

@@ -9,16 +9,16 @@ import gettext_i18n
 
 useDomain "feedmatrix"
 
-const Commands* = ["about", "add", "del", "export", "folder", "font", "go", "help", "images", "import", "language", "layout", "log", "mouse", "mute", "mv", "quit", "read", "refresh",
+const Commands* = ["about", "add", "alert", "del", "export", "folder", "font", "go", "help", "images", "import", "language", "layout", "log", "mouse", "mute", "mv", "quit", "read", "refresh",
                   "ren", "settings", "site", "stale", "stats", "theme", "unmute", "view"]   # runCmd's, without the short q / r and the developer's reload
 
-const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS", "SEARCH"]   # :go names of the rows above the tree, their sign left out; in NavKind's order
+const Categories* = ["ALL", "STARRED", "READ LATER", "FEATURED", "ERRORS", "SEARCH", "ALERTS"]   # :go names of the rows above the tree, their sign left out; in NavKind's order
 
 proc categoryNames*(): array[Categories.len, string] =
   ## Categories as SOURCES shows them, in the program's language.
   ## Input:  none (the language set)
   ## Output: the names in the order of Categories
-  [tr("ALL"), tr("STARRED"), tr("READ LATER"), tr("FEATURED"), tr("ERRORS"), tr("SEARCH")]
+  [tr("ALL"), tr("STARRED"), tr("READ LATER"), tr("FEATURED"), tr("ERRORS"), tr("SEARCH"), tr("ALERTS")]
 
 const
   SettingsKeys* = ["bars", "blindsearch", "errors", "featured", "font", "images", "language", "layout", "markabove", "mouse",

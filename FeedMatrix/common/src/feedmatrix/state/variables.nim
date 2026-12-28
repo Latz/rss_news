@@ -23,10 +23,13 @@ var
   nav*: seq[NavRow]
   selectedNavIndex*, firstVisibleNavIndex*, selectedStoryIndex*, firstVisibleStoryIndex* = 0
   view*: seq[StoryRow]
+  viewLimit* = ListStep           # how many stories `view` asks the database for (model/storylist: growView)
+  moreStories* = false            # there are more than that
   viewKey* = ""                   # source, search and filter `view` was built for (rebuildView keeps read rows while it stays)
   starred*, later* = 0
   collapsed*: HashSet[int64]      # folder ids closed in SOURCES (`z`, `Z`), kept in settings.json
   muted*: seq[string]             # :mute words (kept in settings.json): their headlines are hidden and marked read
+  alerts*: HashSet[string]        # addresses of the feeds whose new stories are announced (`:alert`, kept in settings.json)
   savedSearches*: seq[SavedSearch]   # `/words > name` (kept in settings.json): the rows under / SEARCH
   searchCounts*: Table[int64, int]   # unread stories each saved search finds, by its id; 0: all of them together
   searchesStale* = true           # searchCounts are to be made again (fetching/searchcounting)
@@ -34,6 +37,7 @@ var
   pickerMenuX*, pickerMenuY*: float32   # where the right click was: the menu opens beside it; < 0: in the middle of the window
   pickerNote* = ""                # a second line under the menu's title (the address of the feed to delete)
   pickerGo* = false               # the picker lists feeds to go to (:stale), not feeds to add
+  pickerStories*: seq[int64]      # the picker lists new alert stories to go to: the id of each entry (empty = something else)
   pickerDel* = false              # the picker lists feeds of the same name, one to delete (:del, right-click menu); `kind` is the folder
   focus* = pStories
   mode* = mNormal
@@ -77,6 +81,7 @@ var
   seekSite* = ""                  # the site :add is looking for feeds on (status line)
   refreshInfo* = ""                # progress of the own fetching, in the top strip (the status line stays for messages)
   lastRefresh* = 0.0
+  startedAt* = 0.0                # epochTime the window was first shown
   reloadPending* = false          # new stories arrived while fetching, the lists are reloaded at most every ReloadEverySec
   lastReload* = 0.0
   daemon*: DaemonSettings

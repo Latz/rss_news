@@ -25,6 +25,9 @@ proc pickerClose*() =
   pickerNote = ""
   pickerSel = 0
   pickerGo = false
+  if pickerStories.len > 0:   # as the menu: a running search keeps its state
+    pickerStories.setLen(0)
+    return
   if pickerDel:   # as the menu: a running search keeps its state
     pickerDel = false
     return
@@ -62,6 +65,11 @@ proc pickerChoose*() =
     pickerClose()
     invalidate()   # before the action: a dialog it opens may block
     action()
+    return
+  if pickerStories.len > 0:   # new alert stories: go to the chosen one
+    let id = pickerStories[pickerSel]
+    pickerClose()
+    goAlertStory(id)
     return
   if pickerGo:   # :stale: go to the chosen feed
     if pickerSel in 0 ..< picker.len:

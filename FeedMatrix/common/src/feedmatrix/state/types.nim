@@ -22,9 +22,11 @@ const
   FeaturedMinRank* = 0.5         # rankFeeds: a feed needs this much use (rank) to be considered for ★ FEATURED
   FeaturedCounts* = 0 .. 50       # range of :settings featured N (0: no ★ FEATURED group)
   FeaturedCount* = 10            # ... and the best of them by rank per story of the last 30 days are listed
+  ListStep* = 300           # headlines a list starts with; doubled whenever its end comes near
   FileSettleMs* = 300
   AutoRefreshSec* = 15 * 60
   ReloadEverySec* = 3.0
+  StartSecs* = 60.0               # new alert stories of a fetch in the first minute open a window instead of a system message
   Prefetch* = 2                   # stories after the selected one whose page is loaded ahead
   ReadingPriority* = -10          # text loader: the selected story first, then the ones after it
   FeedFullChars* = 1200           # a feed text this long is the article itself; shorter ones are teasers
@@ -38,7 +40,7 @@ const
   RefreshKey* = '\5'
 
 type
-  NavKind* = enum nkAll, nkStar, nkLater, nkFeatured, nkErrors, nkSearches, nkFolder, nkFeed, nkSearch   # up to nkSearches in the order of Categories; nkSearch: a saved search
+  NavKind* = enum nkAll, nkStar, nkLater, nkFeatured, nkErrors, nkSearches, nkAlerts, nkFolder, nkFeed, nkSearch   # up to nkAlerts in the order of Categories; nkSearch: a saved search
   NavRow* = object
     kind*: NavKind
     id*, folderId*: int64
