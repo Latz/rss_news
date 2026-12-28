@@ -156,6 +156,7 @@ proc showAlert*(title, text: string) =
   ## A desktop notification, through notify-send (libnotify); none when that is not installed.
   ## Input:  title: its heading; text: what is below (plain, its & and < are escaped: the body may hold markup)
   ## Output: the notification
+  # nimqc:ignore(sink/exec-cmd) reason="title and text quoted"
   discard execCmd("notify-send -a FeedMatrix -i de.latz.feedmatrix -- " & quoteShell(title) & " " &
                   quoteShell(text.multiReplace(("&", "&amp;"), ("<", "&lt;"))) & " &")   # &: the UI does not wait for it
 

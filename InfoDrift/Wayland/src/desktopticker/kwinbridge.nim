@@ -52,6 +52,7 @@ proc runCmd(exe: string, args: openArray[string]): string =
   if exe.len == 0:
     return ""
   try:
+    # nimqc:ignore(sink/exec-process) reason="no shell: the given options leave out poEvalCommand"
     execProcess(exe, args = @args, options = {poUsePath, poStdErrToStdOut})
   except CatchableError:
     ""

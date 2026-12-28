@@ -122,9 +122,11 @@ proc cmdCert(args: seq[string]) =
   let opensslCommand = "openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes -sha256" &
             " -days " & validityDays & " -subj /CN=feeddaemon -addext " & quoteShell("subjectAltName=" & subjectAltNames) &
             " -keyout " & quoteShell(keyPath) & " -out " & quoteShell(certPath)
+  # nimqc:ignore(sink/exec-shell) reason="days parsed as int, names and paths quoted"
   if execShellCmd(opensslCommand & " 2>/dev/null") != 0: quit "openssl failed (is it installed?)"
   discard chmod(keyPath.cstring, 0o600)
   echo "cert: ", certPath
+  # nimqc:ignore(sink/exec-shell) reason="days parsed as int, names and paths quoted"
   discard execShellCmd("openssl x509 -in " & quoteShell(certPath) & " -noout -fingerprint -sha256")
 
 proc cmdPair(args: seq[string]) =

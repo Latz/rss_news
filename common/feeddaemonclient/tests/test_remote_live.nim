@@ -48,6 +48,7 @@ proc waitReadable(fd: int, ms: int): bool =
 
 putEnv("FEEDDAEMON_DATA", tmp / "data")
 putEnv("FEEDDAEMON_SOCKET", tmp / "s.sock")
+# nimqc:ignore(sink/exec-cmd) reason="test build, paths quoted"
 doAssert execCmd("nim c -d:release --hints:off --warnings:off -o:" & quoteShell(bin) & " " &
                  quoteShell(root / "feeddaemon/Linux/src/feeddaemon.nim")) == 0
 let daemon = startProcess(bin, args = ["run", "--http", url], options = {poParentStreams})
@@ -55,6 +56,7 @@ var token = ""
 for _ in 1 .. 50:                                                     # until the socket answers
   if daemonCall(%*{"action": "ping"}).isOk: break
   sleep(100)
+# nimqc:ignore(sink/exec-process) reason="no shell: options are empty"
 token = execProcess(bin, args = ["token", "create", "remotetest", "5"], options = {}).strip()
 
 suite "feedremote against a live daemon":

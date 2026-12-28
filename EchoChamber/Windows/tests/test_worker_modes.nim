@@ -100,6 +100,7 @@ proc scenario(name: string) =
 
 if paramCount() == 0:
   for n in ["builtin", "daemon"]:
+    # nimqc:ignore(sink/exec-shell) reason="own executable path and fixed mode names"
     if execShellCmd("\"" & getAppFilename() & "\" " & n) != 0: failures += 1
   if failures > 0: quit(1)
 else:

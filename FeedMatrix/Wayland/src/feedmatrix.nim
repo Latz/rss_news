@@ -356,6 +356,7 @@ proc syncWithWindows() =
   let dir = appDataDir("feedmatrix")
   try:
     createDir(dir)
+    # nimqc:ignore(sink/exec-cmd-ex) reason="fixed command, tool path quoted"
     let (output, code) = execCmdEx("timeout 120 " & quoteShell(tool) & " 2>&1")
     writeFile(dir / "sync.log", now().format("yyyy-MM-dd HH:mm:ss") & "  exit " & $code & "\n" & output)
   except CatchableError: discard

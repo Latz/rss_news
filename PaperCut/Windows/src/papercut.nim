@@ -624,6 +624,7 @@ proc installTasks() =
     mins = (mins + 1440) mod 1440
     let timeText = align($(mins div 60), 2, '0') & ":" & align($(mins mod 60), 2, '0')
     let cmd = "schtasks /Create /F /SC DAILY /ST " & timeText & " /TN \"" & name & "\" /TR \"\\\"" & exe & "\\\" --generate\""
+    # nimqc:ignore(sink/exec-cmd-ex) reason="times parsed as numbers, rest fixed or own exe path; no cmd.exe"
     let (output, code) = execCmdEx(cmd)
     logLine "install-task " & name & " @" & timeText & " -> " & $code & " " & output.strip()
 
