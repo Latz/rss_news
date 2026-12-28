@@ -144,7 +144,7 @@ proc fetchOne(httpSession: HttpSession, url: string, state: FeedState, args: Fet
   try:
     if httpSession == nil:
       raise newException(TransportError, "HTTP session could not be opened")
-    let (etag, lastModified) = buildConditionalHeaders(state)
+    let (etag, lastModified) = buildConditionalHeaders(state, args.now)
     # a permanent redirect seen earlier is asked for directly: one request instead of two per poll
     let requestUrl = if state.redirectUrl.len > 0: state.redirectUrl else: url
     let response = httpGet(httpSession, requestUrl, args.policy.timeoutSec * 1000, etag, lastModified)

@@ -301,6 +301,13 @@ suite "fetcher.buildConditionalHeaders":
     check etag == "\"abc\""
     check lastMod == "Wed, 01 Jan 2025 00:00:00 GMT"
 
+  test "a Last-Modified in the future drops both validators, a slightly fast server clock does not":
+    let now = dateTime(2026, mDec, 28, 0, 0, 0, zone = utc()).toTime()
+    let future = "Sat, 16 Nov 2041 17:11:00 GMT"
+    check buildConditionalHeaders(FeedState(etag: "\"" & future & "\"", lastModified: future), now) == (etag: "", lastModified: "")
+    let soon = "Mon, 28 Dec 2026 01:00:00 GMT"
+    check buildConditionalHeaders(FeedState(etag: "\"a\"", lastModified: soon), now) == (etag: "\"a\"", lastModified: soon)
+
   test "a never-checked feed has no conditional headers":
     let (etag, lastMod) = buildConditionalHeaders(defaultFeedState())
     check etag == ""

@@ -125,8 +125,11 @@ proc bodyHashOf*(body: string, salt: int): uint64 =
   hashState = hashState xor (hashState shr 32)
   if hashState == 0: 1'u64 else: hashState
 
-proc buildConditionalHeaders*(state: FeedState): tuple[etag, lastModified: string] =
-  (state.etag, state.lastModified)
+proc buildConditionalHeaders*(state: FeedState, now: Time = getTime()): tuple[etag, lastModified: string] =
+  ## The stored validators, or none when Last-Modified lies in the future: such a server (shopblogger.de: the
+  ## year 2041, in the ETag too) answers 304 forever, whatever it publishes. One day of slack for wrong clocks.
+  if parsePublished(state.lastModified) > now + initDuration(days = 1): ("", "")
+  else: (state.etag, state.lastModified)
 
 proc stampFeedUrl*(items: seq[FeedItem], url: string): seq[FeedItem] =
   result = items
